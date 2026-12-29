@@ -18,6 +18,7 @@ func TestSecretAuditViewOmitsValueComparisonEvidence(t *testing.T) {
 	}{
 		{"secret.sync.queued", `{"id":"job-a","value_digest":"recorded-digest","sealed":"ciphertext"}`},
 		{"secret.rotated", `{"name":"name-a","sync":{"id":"job-a","value_digest":"recorded-digest","sealed":"ciphertext"}}`},
+		{"secret.copy.removal_requested", `{"id":"removal-a","seen":"holds:recorded-digest","remote_key":"ciphertext"}`},
 	} {
 		view, err := withoutSecretValueDigest(tc.eventType, []byte(tc.data))
 		if err != nil || !json.Valid(view) || bytes.Contains(view, []byte("recorded-digest")) || !bytes.Contains(view, []byte("ciphertext")) {

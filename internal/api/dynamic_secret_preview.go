@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"sort"
@@ -43,6 +44,8 @@ type dynamicSecretConfiguredProvider struct {
 	Type                  string   `json:"type"`
 	Label                 string   `json:"label"`
 	AllowedRoles          []string `json:"allowed_roles"`
+	StaticRotationRoles   []string `json:"static_rotation_roles"`
+	MinimumTTLSeconds     int      `json:"minimum_ttl_seconds"`
 	MaximumTTLSeconds     int64    `json:"maximum_ttl_seconds"`
 	Ready                 bool     `json:"ready"`
 	ConfigurationRevision string   `json:"configuration_revision"`
@@ -180,19 +183,26 @@ func dynamicSecretSupportedProviders() []dynamicSecretSupportedProvider {
 			credential("admin_dsn_ref", "Admin DSN reference", "Credential reference containing the least-privilege administrative DSN.", true),
 			value("database", "Database", "Optional database placed in the generated connection result.", false),
 			value("schema", "Schema", "Optional schema granted to the generated role.", false),
+			value("allow_static_rotation", "Stored credential rotation", "Optional. Enables long-lived PostgreSQL credentials for allowed roles. Leave disabled for temporary leases only.", false),
 			roleAccess,
 		)},
 		{Type: "mysql", Label: "MySQL / MariaDB", Purpose: "Creates and drops a scoped MySQL account.", Requirements: dynamicSecretProviderRequirements(
-			credential("admin_dsn_ref", "Admin DSN reference", "Credential reference containing the least-privilege administrative DSN.", true),
-			value("addr", "Client address", "Host and port applications use for the generated account.", true),
+			credential("admin_dsn_ref", "Admin DSN reference", "Use tls=true. The reader example needs CREATE USER, SELECT with GRANT OPTION on the chosen database, a direct global PROCESS grant and permission to end sessions (CONNECTION_ADMIN on MySQL 8).", true),
+			credential("tls_ca_ref", "Private database CA", "Optional 0600 file: reference to the CA certificate. Omit for system roots.", false),
+			value("tls_server_name", "Database certificate name", "Optional server name to verify when connecting by a different address.", false),
+			value("allow_static_rotation", "Stored credential rotation", "Optional. Enable only to issue long-lived accounts for allowed roles.", false),
+			value("addr", "Database address", "Database host and port applications connect to. Configure clients to verify TLS.", true),
 			value("database", "Database", "Database granted to the generated account.", true),
 			value("account_host", "Account host", "Required MySQL client host or network matcher; never defaults to %.", true),
 			value("allow_wildcard_account_host", "Wildcard account host opt-in", "Required to use % or _ in account_host; review the matched client range before enabling.", false),
 			roleAccess,
 		)},
 		{Type: "mongodb", Label: "MongoDB", Purpose: "Creates and drops a scoped MongoDB database user.", Requirements: dynamicSecretProviderRequirements(
-			credential("admin_dsn_ref", "Admin URI reference", "Credential reference containing the least-privilege administrative MongoDB URI.", true),
-			value("database", "Database", "Database in which the generated user is created.", true),
+			credential("admin_dsn_ref", "Admin URI reference", "Reference a MongoDB URI with tls=true. Use a dedicated user with permission to create users, grant the requested role and drop users in this database.", true),
+			credential("tls_ca_ref", "Private database CA", "Optional 0600 file reference to the private CA certificate. Omit for system roots.", false),
+			value("tls_server_name", "Database certificate name", "Optional server name to verify when connecting by a different address.", false),
+			value("database", "Database", "Database where the account is created. The reader example grants the built-in read role here.", true),
+			value("allow_static_rotation", "Stored credential rotation", "Optional. Enable only for long-lived accounts. Check that clients can reload the new credential.", false),
 			roleAccess,
 		)},
 		{Type: "aws-sts", Label: "AWS STS", Purpose: "Assumes a bounded IAM role and returns an expiring AWS session that can't assume other roles unless allow_role_chaining is set. Early lease revocation remains pending until AWS session expiry, unless revoke_with_deny_policy denies the revoked session through an inline policy on its role.", Requirements: dynamicSecretAWSRequirements(
@@ -243,7 +253,7 @@ func dynamicSecretSupportedProviders() []dynamicSecretSupportedProvider {
 		)},
 		{Type: "redis", Label: "Redis", Purpose: "Creates and deletes a scoped Redis ACL user.", Requirements: dynamicSecretProviderRequirements(
 			value("addr", "Redis address", "Redis host and port.", true),
-			credential("password_ref", "Admin password reference", "Required 0600 file: or tenant secret:// reference for the Redis ACL administrator.", true),
+			credential("password_ref", "Admin password reference", "Reference the Redis default user's password with a 0600 file: or tenant secret:// reference. This account needs ACL SETUSER, ACL DELUSER and ACL SAVE.", true),
 			value("redis_acl_roles", "Redis role policies", "For every allowed role, set literal key_prefixes and explicit safe commands. Raw ACL rules, categories, and global key access are refused. Redis must have a writable ACL file so ACL SAVE makes issue and revoke durable.", true),
 			value("redis_tls_server_name", "Verified Redis TLS name", "Required server certificate DNS name or IP identity. TLS is used by default and the lease URI is rediss://.", true),
 			credential("redis_tls_ca_ref", "Redis TLS CA reference", "Optional 0600 file: or tenant secret:// reference to the private Redis CA. When absent, system roots are used.", false),
@@ -774,9 +784,20 @@ func dynamicSecretConfiguredProviderFrom(provider dynsecret.Provider) dynamicSec
 		configured.ConfigurationRevision = strings.TrimSpace(identity.DynamicSecretConfigurationRevision())
 		configured.Ready = configured.Type != "" && configured.ConfigurationRevision != "" && len(configured.AllowedRoles) > 0
 	}
+	// Use the same per-role decision as the rotation handler. Only disclose
+	// roles already visible to this caller. No provider call or credential read.
+	configured.StaticRotationRoles = []string{}
+	if rotator, ok := provider.(dynsecret.StaticRotationProvider); ok && configured.Ready {
+		for _, role := range configured.AllowedRoles {
+			if rotator.AllowsStaticRotation(role) {
+				configured.StaticRotationRoles = append(configured.StaticRotationRoles, role)
+			}
+		}
+	}
 	if bounded, ok := provider.(dynamicSecretMaximumTTL); ok {
 		configured.MaximumTTLSeconds = int64(bounded.MaximumTTL() / time.Second)
 	}
+	configured.MinimumTTLSeconds = DynamicLeaseMinimumSeconds(configured.Type)
 	_, configured.Revocation = dynamicSecretProviderAuthority(configured.Type)
 	if stated, ok := provider.(interface{ DynamicSecretRevocation() string }); ok && stated.DynamicSecretRevocation() != "" {
 		configured.Revocation = stated.DynamicSecretRevocation()
@@ -849,6 +870,20 @@ func normalizeDynamicLeaseIssueRequest(req dynamicLeaseIssueRequest) (dynamicLea
 	return req, nil
 }
 
+// DynamicLeaseMinimumSeconds keeps catalog, lease and PAM validation on the same provider rules.
+// Compute the lower bound from the trusted provider type even for callers
+// constructing an internal request without the wire representation.
+func DynamicLeaseMinimumSeconds(providerType string) int {
+	switch providerType {
+	case "kubernetes":
+		return 600
+	case "aws-iam", "aws-sts":
+		return 900
+	default:
+		return 1
+	}
+}
+
 func validateDynamicLeaseProviderRequest(provider dynamicSecretConfiguredProvider, req dynamicLeaseIssueRequest) error {
 	if !provider.Ready {
 		return errStatus(http.StatusServiceUnavailable, "dynamic secret provider is not ready; repair its startup configuration and restart")
@@ -859,11 +894,15 @@ func validateDynamicLeaseProviderRequest(provider dynamicSecretConfiguredProvide
 	if provider.MaximumTTLSeconds > 0 && int64(req.TTLSeconds) > provider.MaximumTTLSeconds {
 		return errStatus(http.StatusUnprocessableEntity, "ttl_seconds exceeds the configured provider maximum")
 	}
-	if provider.Type == "kubernetes" && req.TTLSeconds < 600 {
-		return errStatus(http.StatusUnprocessableEntity, "Kubernetes token leases require at least 600 seconds")
-	}
-	if (provider.Type == "aws-iam" || provider.Type == "aws-sts") && req.TTLSeconds < 900 {
-		return errStatus(http.StatusUnprocessableEntity, "AWS STS sessions require at least 900 seconds")
+	if minimum := DynamicLeaseMinimumSeconds(provider.Type); req.TTLSeconds < minimum {
+		service := "Dynamic leases"
+		switch provider.Type {
+		case "kubernetes":
+			service = "Kubernetes token leases"
+		case "aws-iam", "aws-sts":
+			service = "AWS STS sessions"
+		}
+		return errStatus(http.StatusUnprocessableEntity, fmt.Sprintf("%s require at least %d seconds", service, minimum))
 	}
 	return nil
 }
@@ -1024,7 +1063,7 @@ func (a *API) previewDynamicSecretLease(w http.ResponseWriter, r *http.Request) 
 		ExecuteExternalEffects: []string{externalEffect},
 		RecoverySteps:          recoverySteps,
 		VerificationSteps:      verificationSteps,
-		CLIArgv:                []string{"trstctl", "secrets", "leases", "preview", "-f", "dynamic-lease.json"},
+		CLIArgv:                []string{"trstctl-cli", "secrets", "leases", "preview", "-f", "dynamic-lease.json"},
 		DataHandling:           "Preview never resolves or receives provider credentials. Issue returns the generated credential once; only sealed recovery state and non-secret lease/provider handles remain. Never place the generated credential in URLs, logs, screenshots, or browser storage.",
 	})
 }

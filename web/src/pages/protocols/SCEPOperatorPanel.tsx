@@ -4,7 +4,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useTranslation } from "@/i18n/I18nProvider";
-import { api, type SCEPQualificationResult } from "@/lib/api";
+import { api, type SCEPIssuer, type SCEPQualificationResult } from "@/lib/api";
 
 const previewChecks = [
   { method: "GET", endpoint: "/scep?operation=GetCACaps", outcomeKey: "protocols.scepCheck.capabilitiesExpected" as const },
@@ -36,6 +36,7 @@ function isSCEPQualificationResult(value: unknown): value is SCEPQualificationRe
 export function SCEPOperatorPanel() {
   const { t } = useTranslation();
   const [result, setResult] = useState<SCEPQualificationResult | null>(null);
+  const [issuer, setIssuer] = useState<SCEPIssuer | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -46,6 +47,8 @@ export function SCEPOperatorPanel() {
       const next = await api.scepQualification();
       if (!isSCEPQualificationResult(next)) throw new Error(t("protocols.scepCheck.invalidResult"));
       setResult(next);
+      // Which CA answers is the server's to say; a missing answer does not fail the check.
+      setIssuer(typeof api.scepIssuer === "function" ? await api.scepIssuer().catch(() => null) : null);
     } catch (cause) {
       setResult(null);
       setError(cause instanceof Error ? cause.message : t("protocols.scepCheck.failedBody"));
@@ -120,6 +123,12 @@ export function SCEPOperatorPanel() {
             <p className={`text-body font-semibold ${result.passed ? "text-status-success" : "text-status-warning"}`}>
               {result.passed ? t("protocols.scepCheck.ready") : t("protocols.scepCheck.blocked")}
             </p>
+            {issuer?.served ? (
+              <p className="text-sm">
+                <span className="font-semibold">{t(issuer.ca === "managed" ? "protocols.scepCheck.issuerManaged" : "protocols.scepCheck.issuerBuiltIn")}</span>{" "}
+                {issuer.detail}
+              </p>
+            ) : null}
             <p className="text-caption text-muted-foreground">{t("protocols.scepCheck.noIssuance")}</p>
             {!result.passed ? <p className="text-sm text-muted-foreground">{t("protocols.scepCheck.recovery")}</p> : null}
           </div>

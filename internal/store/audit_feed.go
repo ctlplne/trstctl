@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/auditsink"
 )
 
 var ErrAuditFeedBatchConflict = errors.New("store: audit feed batch conflicts with durable authority")
@@ -21,6 +23,10 @@ var ErrAuditFeedBatchConflict = errors.New("store: audit feed batch conflicts wi
 func (s *Store) EnsureAuditFeedNameAvailable(ctx context.Context, tenantID, id, name string) error {
 	return s.EnsureTenantNameAvailable(ctx, "audit_feed_destinations", tenantID, id, name)
 }
+
+// MaxAuditFeedInterval is the longest time, in seconds, between two sendings of a feed. A
+// feed that an earlier release stored with a longer one is sent once a day.
+const MaxAuditFeedInterval = 86400
 
 // AuditFeed is one tenant-owned standing collector instruction plus its latest
 // durable delivery posture. TokenRef is a pointer only; credential bytes never
@@ -123,7 +129,11 @@ func (s *Store) ApplyAuditFeedConfiguredTx(ctx context.Context, tx pgx.Tx, feed 
 		         config_event_sequence, next_run_at, created_at, updated_at, auth_scheme, client_cert_ref)
 		      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14,$14,$15,$16)
 		 ON CONFLICT (tenant_id, id) DO UPDATE
-		      SET name = EXCLUDED.name,
+		      SET consecutive_failures = 0,
+		          -- A batch queued with the earlier settings ends here; the next one has these.
+		          last_status = CASE WHEN audit_feed_destinations.last_status = 'queued' THEN 'failed' ELSE audit_feed_destinations.last_status END,
+		          last_error_code = CASE WHEN audit_feed_destinations.last_status = 'queued' THEN $17 ELSE audit_feed_destinations.last_error_code END,
+		          name = EXCLUDED.name,
 		          provider = EXCLUDED.provider,
 		          endpoint_url = EXCLUDED.endpoint_url,
 		          token_ref = EXCLUDED.token_ref,
@@ -140,7 +150,8 @@ func (s *Store) ApplyAuditFeedConfiguredTx(ctx context.Context, tx pgx.Tx, feed 
 		    WHERE audit_feed_destinations.config_event_sequence < EXCLUDED.config_event_sequence`,
 		feed.ID, feed.TenantID, feed.Name, feed.Provider, feed.EndpointURL, feed.TokenRef,
 		feed.IntervalSeconds, feed.BatchSize, feed.Enabled, feed.AllowPrivateEndpoint,
-		cidrs, feed.ConfigEventSequence, feed.NextRunAt, feed.UpdatedAt, feed.AuthScheme, feed.ClientCertRef)
+		cidrs, feed.ConfigEventSequence, feed.NextRunAt, feed.UpdatedAt, feed.AuthScheme, feed.ClientCertRef,
+		auditsink.FailureSuperseded)
 	return err
 }
 
@@ -154,7 +165,7 @@ func (s *Store) ApplyAuditFeedScheduleCheckedTx(
 ) error {
 	command, err := tx.Exec(ctx,
 		`UPDATE audit_feed_destinations
-		    SET next_run_at = $6::timestamptz + ($5::integer * interval '1 second'),
+		    SET next_run_at = $6::timestamptz + (LEAST($5::integer, 86400) * interval '1 second'),
 		        lag_records = 0,
 		        updated_at = $6::timestamptz
 		  WHERE tenant_id = $1 AND id = $2 AND config_event_sequence = $3
@@ -185,6 +196,9 @@ func (s *Store) ApplyAuditFeedBatchQueuedTx(ctx context.Context, tx pgx.Tx, batc
 	if err != nil {
 		return err
 	}
+	// Only a delivery that is new here may take the place of a failed one over the same range:
+	// an older event applied again must not.
+	added := command.RowsAffected() == 1
 	if command.RowsAffected() == 0 {
 		var existing AuditFeedBatch
 		if err := scanAuditFeedBatch(tx.QueryRow(ctx,
@@ -212,15 +226,14 @@ func (s *Store) ApplyAuditFeedBatchQueuedTx(ctx context.Context, tx pgx.Tx, batc
 		        lag_records = $8,
 		        last_attempt_at = $6::timestamptz,
 		        last_error_code = '',
-		        next_run_at = $6::timestamptz + ($7::integer * interval '1 second'),
+		        next_run_at = $6::timestamptz + (LEAST($7::integer, 86400) * interval '1 second'),
 		        updated_at = $6::timestamptz
 		  WHERE tenant_id = $1 AND id = $2
 		    AND last_delivered_sequence < $3
 		    AND (last_queued_sequence < $3 OR
-		         (last_queued_sequence = $3 AND last_status = 'failed'
-		          AND last_batch_id <> $4))`,
+		         ($9 AND last_status = 'failed' AND last_batch_id IS DISTINCT FROM $4))`,
 		batch.TenantID, batch.DestinationID, batch.EndSequence, batch.BatchID,
-		batch.OutboxIdempotencyKey, batch.QueuedAt, intervalSeconds, batch.RecordCount)
+		batch.OutboxIdempotencyKey, batch.QueuedAt, intervalSeconds, batch.RecordCount, added)
 	if err != nil {
 		return err
 	}
@@ -268,6 +281,7 @@ func (s *Store) ApplyAuditFeedBatchDeliveredTx(ctx context.Context, tx pgx.Tx, b
 	command, err = tx.Exec(ctx,
 		`UPDATE audit_feed_destinations
 		    SET last_delivered_sequence = $4,
+		        consecutive_failures = 0,
 		        last_status = 'delivered',
 		        lag_records = 0,
 		        last_delivered_at = $5,
@@ -333,9 +347,16 @@ func (s *Store) ApplyAuditFeedBatchFailedTx(ctx context.Context, tx pgx.Tx, batc
 	command, err = tx.Exec(ctx,
 		`UPDATE audit_feed_destinations
 		    SET last_status = 'failed', last_error_code = $4,
-		        last_attempt_at = $5, updated_at = $5
+		        last_attempt_at = $5, updated_at = $5,
+		        consecutive_failures = coalesce(consecutive_failures, 0) + 1,
+		        -- The pause doubles with each failure, from the feed's own interval up to an hour
+		        -- (or the interval where that is longer), and there is no last attempt.
+		        next_run_at = $5::timestamptz + LEAST(
+		            LEAST(interval_seconds, 86400) * power(2, LEAST(coalesce(consecutive_failures, 0), 20)),
+		            GREATEST(LEAST(interval_seconds, 86400), 3600)) * interval '1 second'
 	  WHERE tenant_id = $1 AND id = $2 AND last_batch_id = $3
 		    AND last_outbox_key = $6 AND last_delivered_sequence < $7
+		    AND last_status <> 'failed'
 		    AND (last_attempt_at IS NULL OR last_attempt_at <= $5)`,
 		batch.TenantID, batch.DestinationID, batch.BatchID, batch.ErrorCode,
 		batch.AcceptedAt, batch.OutboxIdempotencyKey, existing.EndSequence)
@@ -455,7 +476,7 @@ func (s *Store) AuditFeedsDue(ctx context.Context, tenantID string, now time.Tim
 			// records rather than skipping them, and next_run_at was already
 			// advanced by one interval when the batch was queued, so this resumes
 			// at the feed's configured cadence instead of spinning.
-			` WHERE f.tenant_id = $1 AND f.enabled AND f.next_run_at <= $2
+			` WHERE f.tenant_id = $1 AND f.enabled AND (f.next_run_at <= $2 OR f.next_run_at > $2::timestamptz + interval '1 day')
 			    AND f.last_status <> 'queued'
 			  ORDER BY f.next_run_at, f.id LIMIT $3`, tenantID, now, limit)
 		if err != nil {

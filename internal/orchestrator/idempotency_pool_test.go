@@ -171,3 +171,35 @@ func TestStalePendingClaimIsTakenOverByTheNextRetry(t *testing.T) {
 		t.Fatalf("command executed %d times, want once (takeover) then replay", n)
 	}
 }
+
+// Under a fence that every attempt of a command holds, an open claim is the claim of an
+// attempt that ended with its process. The next one, of the leader that took over, does not
+// wait until the claim is old. A key that the fence does not cover may belong to a command
+// that still runs, whatever its age.
+func TestAnAbandonedClaimUnderAFenceIsTakenOverAtOnce(t *testing.T) {
+	st := poolTestStore(t)
+	idem := orchestrator.NewIdempotency(st)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	t.Cleanup(cancel)
+	if _, err := st.SystemPool().Exec(ctx,
+		`INSERT INTO idempotency_keys (tenant_id, key, status, request_binding)
+		 VALUES ($1, 'fenced', 'pending', ''), ($1, 'shared', 'pending', '')`, poolTestTenant); err != nil {
+		t.Fatal(err)
+	}
+	fenced := orchestrator.WithExclusiveClaim(ctx, "fenced")
+	run := func(ctx context.Context, key string) ([]byte, error) {
+		return idem.Do(ctx, poolTestTenant, key, func(context.Context) ([]byte, error) { return []byte(`"done"`), nil })
+	}
+	began := time.Now()
+	if out, err := run(fenced, "fenced"); err != nil || string(out) != `"done"` {
+		t.Fatalf("the next attempt = %s %v", out, err)
+	}
+	if waited := time.Since(began); waited > 10*time.Second {
+		t.Fatalf("the next attempt waited %s for one that had ended", waited)
+	}
+	short, stop := context.WithTimeout(fenced, 2*time.Second)
+	defer stop()
+	if out, err := run(short, "shared"); err == nil {
+		t.Fatalf("a key outside the fence was taken over: %s", out)
+	}
+}

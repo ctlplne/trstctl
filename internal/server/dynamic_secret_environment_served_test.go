@@ -41,7 +41,9 @@ import (
 func TestServedDynamicProvidersInRestrictedEnvironmentsA235L2(t *testing.T) {
 	vault := vaultCLIBinary(t)
 	ctx := context.Background()
-	dsn := serverTestPostgresDSN(t)
+	// A provider proves every issued login over its own network connection.
+	// The control plane's peer-only socket cannot authenticate leased users.
+	dsn := serverTestProviderPostgresDSN(t)
 	parsed, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -99,6 +101,8 @@ func TestServedDynamicProvidersInRestrictedEnvironmentsA235L2(t *testing.T) {
 	developer := seedScopedTokenSubject(t, h.store, h.tenant, "a235p-developer", "secrets:read", "secrets:write")
 	viewer := seedScopedTokenSubject(t, h.store, h.tenant, "a235p-viewer", "secrets:read", "secrets:write")
 	outsider := seedScopedTokenSubject(t, h.store, h.tenant, "a235p-outsider", "secrets:read", "secrets:write")
+	// Managing access in general opens no team's restricted environment.
+	accessManager := seedScopedTokenSubject(t, h.store, h.tenant, "a235p-access", "access:write", "secrets:read", "secrets:write")
 
 	call := func(tok, method, path string, body any, want int) []byte {
 		t.Helper()
@@ -108,7 +112,7 @@ func TestServedDynamicProvidersInRestrictedEnvironmentsA235L2(t *testing.T) {
 		}
 		return raw
 	}
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", map[string]any{"slug": "vault236", "environments": []any{
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", map[string]any{"admins": []string{"a235p-admin"}, "slug": "vault236", "environments": []any{
 		map[string]any{"slug": "dev"}, map[string]any{"slug": "prod", "restricted": true},
 	}}, http.StatusCreated)
 	call(admin, http.MethodPut, "/api/v1/secrets/projects/vault236/members/a235p-developer", map[string]any{"role": "developer", "environments": []string{"prod"}}, http.StatusOK)
@@ -134,10 +138,11 @@ func TestServedDynamicProvidersInRestrictedEnvironmentsA235L2(t *testing.T) {
 		return ids
 	}
 	for tok, want := range map[string][]string{
-		outsider:  {"pg-dev@vault236/dev"},
-		admin:     {"pg-dev@vault236/dev"},
-		viewer:    {"pg-dev@vault236/dev", "pg-prod@vault236/prod"},
-		developer: {"pg-dev@vault236/dev", "pg-prod@vault236/prod"},
+		outsider:      {"pg-dev@vault236/dev"},
+		accessManager: {"pg-dev@vault236/dev"},
+		admin:         {"pg-dev@vault236/dev", "pg-prod@vault236/prod"},
+		viewer:        {"pg-dev@vault236/dev", "pg-prod@vault236/prod"},
+		developer:     {"pg-dev@vault236/dev", "pg-prod@vault236/prod"},
 	} {
 		if got := catalog(tok); !slices.Equal(got, want) {
 			t.Fatalf("catalog = %v, want %v", got, want)

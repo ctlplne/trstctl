@@ -44,7 +44,7 @@ func newTestIssuer(t *testing.T, pool *bulkhead.Pool, rec auditsink.Auditor) (*I
 		t.Fatal(err)
 	}
 	sign := func(_ context.Context, att attest.Attestation, pubDER []byte, ttl time.Duration) ([]byte, error) {
-		return crypto.SignSVID(caDER, ca, pubDER, "spiffe://example.org/"+att.Subject, ttl)
+		return crypto.SignSVID(caDER, ca, pubDER, "spiffe://example.org/"+att.Subject, ttl, crypto.RevocationPointers{})
 	}
 	iss, err := New(Config{
 		TenantID: "t1", Verifier: v, Sign: sign,

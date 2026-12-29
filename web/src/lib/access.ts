@@ -17,6 +17,11 @@ export const wildcardPermission = "*";
 export function hasPermission(user: Pick<Me, "permissions"> | null | undefined, permission: string): boolean {
   const permissions = user?.permissions;
   if (!permissions) return false;
+  // Mirrors the computed dispatcher permission. Individual tools still
+  // require a domain grant and a fresh decision by the server.
+  if (permission === "mcp:tools") {
+    return permissions.some((p) => !!p && !["mcp:tools", "approvals:review", "secrets:members.manage", "secrets:session.self"].includes(p));
+  }
   return permissions.includes(wildcardPermission) || permissions.includes(permission);
 }
 

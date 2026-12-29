@@ -28,6 +28,12 @@
     <Property Id="BOOTSTRAPTOKENFILE" Secure="yes">
       <RegistrySearch Id="RememberedBootstrapTokenFile" Root="HKLM" Key="Software\trstctl\agent" Name="BootstrapTokenFile" Type="raw" />
     </Property>
+    <!-- The machine owner's consent to upgrades: msiexec ... ALLOWUPGRADES=1 -->
+    <Property Id="ALLOWUPGRADES" Secure="yes">
+      <RegistrySearch Id="RememberedAllowUpgrades" Root="HKLM" Key="Software\trstctl\agent" Name="AllowUpgrades" Type="raw" />
+    </Property>
+    <CustomAction Id="SaveAllowUpgrades" Property="CMDLINE_ALLOWUPGRADES" Value="[ALLOWUPGRADES]" Execute="firstSequence" />
+    <CustomAction Id="RestoreAllowUpgrades" Property="ALLOWUPGRADES" Value="[CMDLINE_ALLOWUPGRADES]" Execute="firstSequence" />
     <CustomAction Id="SaveEnrollUrl" Property="CMDLINE_ENROLLURL" Value="[ENROLLURL]" Execute="firstSequence" />
     <CustomAction Id="RestoreEnrollUrl" Property="ENROLLURL" Value="[CMDLINE_ENROLLURL]" Execute="firstSequence" />
     <CustomAction Id="SaveServer" Property="CMDLINE_SERVER" Value="[SERVER]" Execute="firstSequence" />
@@ -41,6 +47,8 @@
     <CustomAction Id="DefaultCaBundle" Property="CABUNDLE" Value="[CommonAppDataFolder]trstctl\ca-bundle.pem" Execute="firstSequence" />
     <CustomAction Id="DefaultBootstrapTokenFile" Property="BOOTSTRAPTOKENFILE" Value="[CommonAppDataFolder]trstctl\bootstrap-token.txt" Execute="firstSequence" />
     <InstallUISequence>
+      <Custom Action="SaveAllowUpgrades" Before="AppSearch" />
+      <Custom Action="RestoreAllowUpgrades" After="AppSearch">CMDLINE_ALLOWUPGRADES</Custom>
       <Custom Action="SaveEnrollUrl" Before="AppSearch" />
       <Custom Action="RestoreEnrollUrl" After="AppSearch">CMDLINE_ENROLLURL</Custom>
       <Custom Action="SaveServer" Before="AppSearch" />
@@ -55,6 +63,8 @@
       <Custom Action="DefaultBootstrapTokenFile" After="RestoreBootstrapTokenFile">NOT BOOTSTRAPTOKENFILE</Custom>
     </InstallUISequence>
     <InstallExecuteSequence>
+      <Custom Action="SaveAllowUpgrades" Before="AppSearch" />
+      <Custom Action="RestoreAllowUpgrades" After="AppSearch">CMDLINE_ALLOWUPGRADES</Custom>
       <Custom Action="SaveEnrollUrl" Before="AppSearch" />
       <Custom Action="RestoreEnrollUrl" After="AppSearch">CMDLINE_ENROLLURL</Custom>
       <Custom Action="SaveServer" Before="AppSearch" />
@@ -73,6 +83,9 @@
     <Condition Message="SERVERNAME is required, for example SERVERNAME=cp.">Installed OR SERVERNAME</Condition>
 
     <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="CommonAppDataFolder">
+        <Directory Id="TRSTCTLDATA" Name="trstctl" />
+      </Directory>
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLFOLDER" Name="trstctl" />
       </Directory>
@@ -87,6 +100,29 @@
           <RegistryValue Name="CaBundle" Type="string" Value="[CABUNDLE]" />
           <RegistryValue Name="BootstrapTokenFile" Type="string" Value="[BOOTSTRAPTOKENFILE]" />
         </RegistryKey>
+      </Component>
+    </DirectoryRef>
+
+    <!-- The name under which the service writes to the Application event log.
+         Uninstalling removes it; the log file in ProgramData stays. -->
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="AgentEventSource" Guid="*">
+        <RegistryKey Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\EventLog\Application\trstctl-agent">
+          <RegistryValue Name="EventMessageFile" Type="expandable" Value="%SystemRoot%\System32\EventCreate.exe" KeyPath="yes" />
+          <RegistryValue Name="CustomSource" Type="integer" Value="1" />
+          <RegistryValue Name="TypesSupported" Type="integer" Value="7" />
+        </RegistryKey>
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="TRSTCTLDATA">
+      <Component Id="AgentUpgradeConsent" Guid="*">
+        <Condition>ALLOWUPGRADES = "1"</Condition>
+        <RegistryKey Root="HKLM" Key="Software\trstctl\agent">
+          <RegistryValue Name="AllowUpgrades" Type="string" Value="[ALLOWUPGRADES]" KeyPath="yes" />
+        </RegistryKey>
+        <IniFile Id="UpgradeConsent" Action="createLine" Directory="TRSTCTLDATA" Name="upgrade.conf"
+                 Section="upgrade" Key="allow" Value="yes" />
       </Component>
     </DirectoryRef>
 
@@ -124,6 +160,8 @@
     <Feature Id="AgentFeature" Title="trstctl agent" Level="1">
       <ComponentGroupRef Id="AgentComponents" />
       <ComponentRef Id="AgentSettings" />
+      <ComponentRef Id="AgentEventSource" />
+      <ComponentRef Id="AgentUpgradeConsent" />
     </Feature>
   </Product>
 </Wix>

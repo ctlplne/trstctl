@@ -93,7 +93,7 @@ func TestRollbackRefusesAMissingOrUnexportablePredecessorA166L1(t *testing.T) {
 	locked := kvCert("locked")
 	body := `{"value":"` + base64.StdEncoding.EncodeToString(append(kvKey("locked"), locked...)) +
 		`","policy":{"key_props":{"exportable":false},"secret_props":{"contentType":"application/x-pem-file"}}}`
-	req, err := http.NewRequest(http.MethodPut, srv.URL()+"/certificates/"+certName+"/import?api-version=7.4", strings.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, srv.URL()+"/certificates/"+certName+"/import?api-version=7.4", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}

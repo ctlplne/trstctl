@@ -83,6 +83,10 @@ func New(webhookURL string, opts ...Option) *Channel {
 // Name identifies the channel.
 func (c *Channel) Name() string { return "msteams" }
 
+func (c *Channel) TestDestination() (notify.TestDestination, error) {
+	return notify.IdentifyTestDestination(nil, c.webhookURL), nil
+}
+
 // Notify delivers the alert as a Teams MessageCard. It POSTs the card to the webhook
 // URL; any 2xx is success. A non-2xx response yields an error carrying the Teams
 // response body — which is the service's error message and never echoes the webhook URL
@@ -95,10 +99,13 @@ func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
 		}
 	}
 	// C0303: alert fields are untrusted text, shown literally.
-	text := notify.EscapeTeamsMarkdown(notify.FormatMessage(alert))
+	lines := notify.MessageLines(alert)
+	for i, line := range lines {
+		lines[i] = notify.EscapeTeamsMarkdown(line)
+	}
+	text := strings.Join(lines, "\n\n") // a MessageCard's text needs a blank line to break
 	if alert.PoweredBy != "" {
-		// MSP-1: a white-labeled tenant's card says so on its own line (a
-		// MessageCard's text needs a blank line to break).
+		// MSP-1: a white-labeled tenant's card says so on its own line.
 		text += "\n\n" + alert.PoweredBy
 	}
 	body, err := json.Marshal(messageCard{
@@ -144,8 +151,8 @@ func scrubURL(err error, secret string) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, netsec.ErrSSRFBlocked) {
-		return netsec.ErrSSRFBlocked
+	if refusal := notify.RedactedPolicyRefusal(err); refusal != nil {
+		return refusal
 	}
 	if secret != "" && strings.Contains(err.Error(), secret) {
 		return errRedacted
@@ -180,3 +187,6 @@ func (e *postError) Error() string {
 // DeliverySettled reports that the receiver answered with an error status, so
 // nothing is still running on its side (notification outcome rule).
 func (e *postError) DeliverySettled() bool { return true }
+
+// HTTPStatus is the status the receiver answered with, for the delivery failure class.
+func (e *postError) HTTPStatus() int { return e.status }

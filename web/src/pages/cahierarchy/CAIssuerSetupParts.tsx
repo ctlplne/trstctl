@@ -1,29 +1,59 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
+import { useAuth } from "@/auth/AuthProvider";
+import vaultOperatorConfig from "./vaultOperatorConfig.json";
 import { X } from "lucide-react";
 import { Dialog } from "@/components/Dialog";
+import { ScrollableRegion } from "@/components/ScrollableTableRegion";
 import { Button } from "@/components/ui/button";
 import { translateNow as t } from "@/i18n/I18nProvider";
 import type { IssuerTypeConfig } from "@/lib/issuerCatalog";
+import { CACheck } from "./CACheckParts";
+import { CAExampleSetup } from "./CAExampleParts";
+import { caExamples } from "./caExamples";
 
-export const vaultOperatorConfig = {
-  external_cas: [
-    {
-      id: "vault-prod",
-      type: "vaultpki",
-      name: "Production Vault PKI",
-      endpoint: "https://vault.internal:8200",
-      mount: "pki",
-      role: "web-certs",
-      bearer_token_ref: "file:/run/secrets/vault-token",
-      network: {
-        root_ca_file: "/etc/trstctl/vault-server-ca.pem",
-        allow_private_endpoint: true,
-        private_egress_cidrs: ["10.40.0.15/32"],
-        timeout: "15s",
-      },
-    },
-  ],
-};
+function VaultSetup() {
+  const { user } = useAuth();
+  const tenant = user?.tenant_id ?? "";
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(tenant) || tenant === "00000000-0000-0000-0000-000000000000") {
+    return <p role="alert">{t("enrollSetup.invalidTenant")}</p>;
+  }
+  return <VaultExample key={tenant} tenant={tenant} />;
+}
+
+function VaultExample({ tenant }: { tenant: string }) {
+  const [result, setResult] = useState<"idle" | "copying" | "copied" | "failed">("idle");
+  const text = JSON.stringify({ external_cas: [{ ...vaultOperatorConfig.external_cas[0], tenant_id: tenant }] }, null, 2);
+  async function copy() {
+    setResult("copying");
+    try {
+      await navigator.clipboard.writeText(text);
+      setResult("copied");
+    } catch {
+      setResult("failed");
+    }
+  }
+  return (
+    <>
+      <p className="text-sm">{t("caSetup.vaultExample")}</p>
+      <p className="text-sm break-words">{t("vaultSetup.workspace", { tenant })}</p>
+      <ScrollableRegion label={t("vaultSetup.example")} className="max-h-64 overflow-y-auto bg-muted/40">
+        <pre data-testid="vault-operator-config" className="p-3 font-mono text-xs">
+          {text}
+        </pre>
+      </ScrollableRegion>
+      <Button type="button" className="justify-self-start" variant="outline" disabled={result === "copying"} onClick={() => void copy()}>
+        {t("vaultSetup.copy")}
+      </Button>
+      {result === "copied" && <p role="status">{t("vaultSetup.copied")}</p>}
+      {result === "failed" && <p role="alert">{t("vaultSetup.failed")}</p>}
+      <p className="text-sm">{t("vaultSetup.verify")}</p>
+      <pre className="whitespace-pre-wrap break-all rounded-control bg-muted p-2 text-caption">
+        <code>{"TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config --expect-external-ca vault-prod"}</code>
+      </pre>
+      <p className="text-sm">{t("vaultSetup.prove")}</p>
+    </>
+  );
+}
 
 /** Setup selects a real operator configuration or a protected local-CA flow.
  * It never substitutes a metadata-only issuer mutation for either operation. */
@@ -77,15 +107,11 @@ export function IssuerSetupDialog({
             </ol>
             {type.id === "VaultPKI" && (
               <>
-                <p className="text-sm">{t("caSetup.vaultExample")}</p>
-                <pre
-                  data-testid="vault-operator-config"
-                  className="max-h-64 overflow-auto rounded-control border border-border bg-muted/40 p-3 font-mono text-xs"
-                >
-                  {JSON.stringify(vaultOperatorConfig, null, 2)}
-                </pre>
+                <VaultSetup />
+                <CACheck id="vault-prod" name="vault-prod" />
               </>
             )}
+            {caExamples[type.id] && <CAExampleSetup key={type.id} example={caExamples[type.id]} />}
             <p className="text-sm text-muted-foreground">{t("caSetup.reference")}</p>
           </>
         )}

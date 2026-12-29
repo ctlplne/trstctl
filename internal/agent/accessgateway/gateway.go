@@ -292,6 +292,10 @@ func (g *Gateway) start(ctx context.Context, job relay.Job) {
 			return
 		}
 	}
+	if _, records := g.cfg.Channel.(RecordingUploader); intent.Record && !records {
+		g.report(ctx, job, relay.OutcomeFailed, sessionReport(intent.SessionID, "recording_unavailable", 0))
+		return
+	}
 	if !g.cfg.Now().Before(intent.ExpiresAt) {
 		g.report(ctx, job, relay.OutcomeFailed, sessionReport(intent.SessionID, "deadline", 0))
 		return

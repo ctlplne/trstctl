@@ -133,6 +133,19 @@ func resolveCommand(cfg ExternalKMSConfig) ([]string, os.FileInfo, error) {
 		warn = func(message string) { _, _ = fmt.Fprintln(os.Stderr, message) }
 	}
 	command := strings.Fields(cfg.WrapCommand)
+	if len(command) >= 2 && command[1] == AdapterSubcommand && isSignerExecutableName(filepath.Base(command[0])) {
+		// The signer's own adapter named by a signer binary that is not there
+		// (the chart's default names trstctl-signer, which the HSM image does not
+		// ship) means this executable's own adapter. A named signer binary that
+		// exists runs as named: it may be the cgo build that loads PKCS#11.
+		if fi, err := os.Stat(command[0]); err != nil || !fi.Mode().IsRegular() {
+			exe, self, err := selfExecutable()
+			if err != nil {
+				return nil, nil, err
+			}
+			return append([]string{exe, AdapterSubcommand}, command[2:]...), self, nil
+		}
+	}
 	if len(command) > 0 {
 		if filepath.Base(command[0]) != legacyAdapterName {
 			return command, nil, nil
@@ -236,4 +249,10 @@ func (w *ExternalKMSWrapper) run(parent context.Context, operation string, input
 		return nil, fmt.Errorf("kmswrap: external KMS %s returned too much output", operation)
 	}
 	return out, nil
+}
+
+// isSignerExecutableName reports whether name is one of the shipped signer
+// binaries, whose kms-wrap subcommand is the built-in adapter.
+func isSignerExecutableName(name string) bool {
+	return name == "trstctl-signer" || name == "trstctl-signer-hsm"
 }

@@ -61,9 +61,6 @@ var ambientHTTPClientGuardPackages = map[string]bool{
 // conformance escape hatch, the perf live stack, and the PQC lab now default to
 // netsec.InsecureLoopbackClient.
 var reviewedAmbientHTTPClients = map[string]map[string]bool{
-	"cmd/trstctl-agent/main.go": {
-		"enrollmentHTTPClient": true,
-	},
 	"internal/crypto/mtls/server.go": {
 		"LoopbackProbeClient": true,
 	},
@@ -137,7 +134,7 @@ var reviewedExecUses = map[string]map[string]bool{
 		"stopPostgres":  true,
 	},
 	"third_party/embedded-postgres/prepare_database.go": {
-		"defaultInitDatabase": true,
+		"runInitdb": true,
 	},
 	"third_party/embedded-postgres/version_strategy.go": {
 		"linuxMachineName": true,
@@ -157,6 +154,15 @@ var reviewedExecUses = map[string]map[string]bool{
 	"cmd/trstctl/demo.go": {
 		"runDemoAgent": true,
 	},
+	// `trstctl stack restore` starts the signer of its own image for the second
+	// step of a restore and stops it again. The program is the fixed path of the
+	// image, every argument is a fixed flag with a path from the stack's own
+	// settings, no shell is involved, and nothing comes from a request. The
+	// signer stays a separate process (AN-4), so the restore never loads a
+	// signing key itself. Pinned by TestReviewedExecAllowlistPinsStackRestoreSigner.
+	"cmd/trstctl/stack.go": {
+		"startRestoreSigner": true,
+	},
 	// A80's NTLM login relays the handshake to a domain-joined helper. In
 	// command mode the helper is an operator-pinned absolute executable from
 	// deployment configuration (validated at startup), its argv is the fixed
@@ -166,6 +172,10 @@ var reviewedExecUses = map[string]map[string]bool{
 	// deadline and is killed on close. Pinned by TestReviewedExecAllowlistPinsNTLMHelper.
 	"ee/enterpriseauth/ntlm.go": {
 		"NTLMCommandHelper": true,
+	},
+	// Asks the Go toolchain for one fixed setting while a package is built.
+	"tools/notices/notices.go": {
+		"goEnv": true,
 	},
 	"tools/pqclab/main.go": {
 		"newValidatedCommand": true,
@@ -195,6 +205,21 @@ var reviewedExecUses = map[string]map[string]bool{
 	},
 	"cmd/trstctl-agent/sshtrust.go": {
 		"runCommandLine": true,
+	},
+	// The upgrade guard replaces the agent's program with rights that the agent
+	// may not have. runCommand runs the fixed commands of the platform's service
+	// manager, or the restart command that the administrator wrote on the guard's
+	// own command line; nothing from the agent's inbox, a rollout or the control
+	// plane reaches an argument. programVersion asks a program for its version and
+	// is given the installed one, never a build whose publisher's signature was not
+	// checked. startGuard starts a copy of the running program. No shell is
+	// involved. Pinned by TestReviewedExecAllowlistPinsTheUpgradeGuard.
+	"cmd/trstctl-agent/upgrade.go": {
+		"runCommand":     true,
+		"programVersion": true,
+	},
+	"cmd/trstctl-agent/upgrade_windows.go": {
+		"startGuard": true,
 	},
 	// A162's AD CS work on a domain-joined Windows relay runs certutil. The
 	// binary is the relay operator's --adcs-certutil (certutil.exe by default)

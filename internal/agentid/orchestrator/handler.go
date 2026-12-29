@@ -13,7 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/policy"
 )
 
-// handler.go assembles the composed AGID licensed-outbox handler from the live deps: it
+// handler.go assembles the composed AGID outbox handler from the live deps: it
 // builds the AGID-02 repo over the core store, a core outbox handle over the SAME shared
 // outbox table (so the per-descendant cascade jobs the cascade enqueues are drained by the
 // server's dispatcher), a conservative S10.1 policy engine (deny-by-default BaseModule),

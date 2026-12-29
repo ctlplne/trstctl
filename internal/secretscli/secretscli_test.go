@@ -51,24 +51,37 @@ func TestInjectAllowsExplicitTokenMapping(t *testing.T) {
 }
 
 // A257: WithoutEnv keeps the named variables out of the child too, while the
-// unfiltered CLI still passes them on and both drop TRSTCTL_TOKEN.
+// unfiltered CLI still passes the others on.
 func TestInjectWithoutEnvDropsNamedVariables(t *testing.T) {
-	t.Setenv("TRSTCTL_TOKEN", "parent-bearer")
-	t.Setenv("TRSTCTL_ADMIN_TOKEN", "admin-bearer")
+	t.Setenv("SOCKET_HINT", "/run/agent.sock")
 	t.Setenv("KEEP_ME", "kept")
-	script := []string{"sh", "-c", `printf '%s|%s|%s' "$TRSTCTL_TOKEN" "$TRSTCTL_ADMIN_TOKEN" "$KEEP_ME"`}
+	script := []string{"sh", "-c", `printf '%s|%s' "$SOCKET_HINT" "$KEEP_ME"`}
 	plain := New("t1", nil, nil)
 	out, err := plain.InjectBytes(context.Background(), nil, script)
-	if err != nil || string(out) != "|admin-bearer|kept" {
+	if err != nil || string(out) != "/run/agent.sock|kept" {
 		t.Fatalf("unfiltered child saw %q (%v)", out, err)
 	}
-	filtered := plain.WithoutEnv(func(name string) bool { return name == "TRSTCTL_ADMIN_TOKEN" })
+	filtered := plain.WithoutEnv(func(name string) bool { return name == "SOCKET_HINT" })
 	out, err = filtered.InjectBytes(context.Background(), nil, script)
-	if err != nil || string(out) != "||kept" {
+	if err != nil || string(out) != "|kept" {
 		t.Fatalf("filtered child saw %q (%v)", out, err)
 	}
-	if out, _ := plain.InjectBytes(context.Background(), nil, script); string(out) != "|admin-bearer|kept" {
+	if out, _ := plain.InjectBytes(context.Background(), nil, script); string(out) != "/run/agent.sock|kept" {
 		t.Fatalf("WithoutEnv changed the CLI it was called on: %q", out)
+	}
+}
+
+// Every launcher drops every variable that holds the caller's own token or names the file
+// that holds it, so a launched command gets only the credentials it was granted.
+func TestInjectDropsEveryCallerTokenVariable(t *testing.T) {
+	for _, name := range []string{"TRSTCTL_TOKEN", "TRSTCTL_TOKEN_FILE", "TRSTCTL_ADMIN_TOKEN"} {
+		t.Setenv(name, "caller-"+name)
+	}
+	t.Setenv("TRSTCTL_SERVER", "https://trstctl.example")
+	out, err := New("t1", nil, nil).InjectBytes(context.Background(), nil,
+		[]string{"sh", "-c", `printf '%s|%s|%s|%s' "$TRSTCTL_TOKEN" "$TRSTCTL_TOKEN_FILE" "$TRSTCTL_ADMIN_TOKEN" "$TRSTCTL_SERVER"`})
+	if err != nil || string(out) != "|||https://trstctl.example" {
+		t.Fatalf("child saw %q (%v)", out, err)
 	}
 }
 

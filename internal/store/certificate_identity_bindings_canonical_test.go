@@ -44,6 +44,11 @@ func TestCertificateBindingsPreserveCanonicalIdentityText(t *testing.T) {
 		{"braces", "{" + identity + "}", tenantA, false},
 		{"space", identity + " ", tenantA, false},
 		{"invalid", "not-a-uuid", tenantA, false},
+		{"not_hex", "g" + identity[1:], tenantA, false},
+		{"hyphen_for_digit", "-" + identity[1:], tenantA, false},
+		{"digit_for_hyphen", identity[:8] + "0" + identity[9:], tenantA, false},
+		{"newline", identity + "\n", tenantA, false},
+		{"one_short", identity[:35], tenantA, false},
 		{"foreign_tenant", identity, tenantB, false},
 		{"other_credential_kind", otherKind, tenantA, false},
 	}

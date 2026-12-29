@@ -1,4 +1,6 @@
 import { ApiError } from "@/lib/api";
+import type { CapabilityView } from "@/lib/api-types.gen";
+import { CapabilityFixtureProvider } from "@/lib/capabilities";
 import { AppQueryProvider } from "@/lib/query";
 import { installWizardWireFixture, wizardFixtureCSR } from "@/test/wizardWireFixture";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -23,6 +25,7 @@ const { apiMock } = vi.hoisted(() => ({
     editions: vi.fn(),
     createEnrollmentToken: vi.fn(),
     agents: vi.fn(),
+    notificationChannels: vi.fn(),
     createOwner: vi.fn(),
     attestOwner: vi.fn(),
     transitionIdentity: vi.fn(),
@@ -42,6 +45,48 @@ vi.mock("@/lib/api", async (orig) => {
   const actual = await orig<typeof import("@/lib/api")>();
   return { ...actual, api: apiMock };
 });
+
+// The warnings step follows the agent step. "Later" is an answer; Home asks once more.
+async function passWarnings(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: /next: warnings/i }));
+  await user.click(await screen.findByRole("button", { name: "Later" }));
+  await user.click(screen.getByRole("button", { name: /next: review setup/i }));
+}
+
+function storeView(state: "off" | "denied" | "enabled"): CapabilityView {
+  const off = state === "off";
+  return {
+    schema_version: 2,
+    contract_schema_version: 3,
+    enforcement_note: "Checked on execution.",
+    license: { tier: "community", state: "community" },
+    operations: [],
+    items: [
+      {
+        capability_id: "F63",
+        name: "Native store",
+        purpose: "Manage stored secrets",
+        tool: "secrets",
+        classification: "primary",
+        console_route: "/secrets",
+        maturity: "partial_workflow",
+        release_blocking: true,
+        edition: "core",
+        runtime_state: off ? "unavailable" : "available",
+        authorization_state: state === "enabled" ? "full" : "none",
+        dependency_state: "none",
+        dependencies: [],
+        stages: [{ name: "observe", completion: off ? "blocked" : "complete" }],
+        actions: {
+          allowed: state === "enabled" ? ["listSecrets"] : [],
+          scoped: [],
+          denied: state === "denied" ? ["listSecrets"] : [],
+          unavailable: off ? [{ operation_id: "listSecrets", code: "dependency_not_configured", detail: "Store disabled." }] : [],
+        },
+      },
+    ],
+  };
+}
 
 function renderWizard() {
   return render(
@@ -89,6 +134,7 @@ describe("first-run wizard", () => {
       roles: ["host"],
     });
     apiMock.agents.mockReset().mockResolvedValue([]);
+    apiMock.notificationChannels.mockReset().mockResolvedValue({ items: [] });
     apiMock.createOwner.mockReset().mockResolvedValue({
       id: "owner-1",
       kind: "workload",
@@ -136,10 +182,48 @@ describe("first-run wizard", () => {
     const choice = await screen.findByRole("combobox", { name: "Who approves requests?" });
     expect(choice).toHaveValue("others");
     expect(screen.getByText(text)).toBeVisible();
-    expect(choice).toHaveAccessibleDescription(/which actions require approval/i);
+    expect(choice).toHaveAccessibleDescription(/stored secrets, managed keys and privileged access.*decides which of them ask for approval/i);
     await user.selectOptions(choice, "self");
     expect(screen.getByText(text)).toBeVisible();
     expect(apiMock.putSingleOperator).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["disabled", storeView("off"), false, false, undefined, "Secret store is off"],
+    ["denied", storeView("denied"), false, false, undefined, "The server did not report its secret approval policy."],
+    ["older host", storeView("enabled"), false, false, undefined, "The server did not report its secret approval policy."],
+    ["unreadable catalog", null, false, false, undefined, "The server did not report its secret approval policy."],
+    ["loading catalog", storeView("off"), true, false, undefined, "The server did not report its secret approval policy."],
+    ["failed refresh", storeView("off"), false, true, undefined, "The server did not report its secret approval policy."],
+    ["explicit policy", storeView("off"), false, false, true, "Stored secret changes require approval."],
+    ["explicit immediate changes", storeView("off"), false, false, false, "Stored secret changes can take effect without approval."],
+  ] as const)("reports the host store separately from approval settings (%s)", async (scenario, view, loading, error, required, message) => {
+    apiMock.singleOperator.mockResolvedValue({ available: true, configured: true, enabled: false, secret_change_approval_required: required });
+    render(
+      <CapabilityFixtureProvider view={view} loading={loading} error={error}>
+        <MemoryRouter>
+          <AppQueryProvider>
+            <Wizard pollMs={50} />
+          </AppQueryProvider>
+        </MemoryRouter>
+      </CapabilityFixtureProvider>,
+    );
+    await screen.findByRole("combobox", { name: "Who approves requests?" });
+    expect(screen.getByText(message)).toBeVisible();
+    if (scenario === "disabled") {
+      expect(screen.getByText(/secrets\.enable_api/)).toBeVisible();
+      const link = screen.getByRole("link", { name: "Open Secrets in a new tab" });
+      expect(link).toHaveAttribute("href", "/secrets");
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+      expect(screen.queryByText(/ca\.policy\.require_approval/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/did not report its secret approval policy/)).not.toBeInTheDocument();
+    } else {
+      expect(screen.queryByText("Secret store is off")).not.toBeInTheDocument();
+      expect(screen.queryByText(/secrets\.enable_api/)).not.toBeInTheDocument();
+    }
+    expect(apiMock.putSingleOperator).not.toHaveBeenCalled();
+    expect(apiMock.renameTenant).not.toHaveBeenCalled();
   });
 
   it("saves the tenant name and changes approvals only after an explicit choice", async () => {
@@ -149,11 +233,32 @@ describe("first-run wizard", () => {
     await user.clear(field);
     await user.type(field, "Platform Engineering");
     expect(apiMock.putSingleOperator).not.toHaveBeenCalled();
+    // Without an answer the approvals would wait for a second person who may not exist.
+    expect(screen.getByRole("button", { name: "Save and continue" })).toBeDisabled();
     await user.selectOptions(screen.getByRole("combobox", { name: "Who approves requests?" }), "self");
     await user.click(screen.getByRole("button", { name: "Save and continue" }));
     expect(await screen.findByRole("heading", { name: "Confirm certificate signing" })).toBeInTheDocument();
-    expect(apiMock.renameTenant).toHaveBeenCalledWith("Platform Engineering", expect.any(String));
+    expect(apiMock.renameTenant).toHaveBeenCalledWith("Platform Engineering", expect.any(String), undefined);
     expect(apiMock.putSingleOperator).toHaveBeenCalledWith({ enabled: true }, expect.any(String));
+  });
+
+  it("says what is missing while it cannot go on", async () => {
+    const user = userEvent.setup();
+    apiMock.platformSystem.mockResolvedValue({ signer_mode: "child", deployment_key_loaded: true, dependencies: [{ name: "signer", ready: true }] });
+    apiMock.selectSetupIssuer.mockResolvedValue({ setup_issuer_source: "deferred" });
+    renderWizard();
+    await user.click(screen.getByRole("button", { name: "Skip for now" }));
+    const next = () => screen.getByRole("button", { name: "Next: enable protocols" });
+    expect(next()).toBeDisabled();
+    expect(next()).toHaveAccessibleDescription("First check signing health above.");
+    await user.click(screen.getByRole("button", { name: "Check signing health" }));
+    await waitFor(() => expect(next()).toHaveAccessibleDescription("First choose a certificate authority above, or decide later."));
+    await user.click(screen.getByRole("button", { name: /Decide later/ }));
+    await waitFor(() => expect(next()).toBeEnabled());
+    expect(next()).not.toHaveAccessibleDescription();
+    await user.click(next());
+    const following = screen.getByRole("button", { name: "Next: issue certificate" });
+    if (following.hasAttribute("disabled")) expect(following).toHaveAccessibleDescription("First finish this step above.");
   });
 
   it("offers the host-only kit and retries only the administrator's attestation", async () => {
@@ -166,6 +271,28 @@ describe("first-run wizard", () => {
     expect(await screen.findByText("Deployment encryption key loaded")).toBeInTheDocument();
     expect(screen.getByText("trstctl admin key-backup create --kit ./trstctl-deployment-key.jwe")).toBeInTheDocument();
     expect(screen.queryByLabelText(/passphrase/i)).not.toBeInTheDocument();
+    // A Compose install has two forms, and each names its folder: the installer's stack folder and a source checkout.
+    const stack = screen.getByText(/^docker compose exec -T trstctl .* create .* --passphrase-file - < passphrase.txt/);
+    expect(stack).toHaveTextContent("docker compose cp trstctl:/data/trstctl-deployment-key.jwe ./trstctl-deployment-key.jwe");
+    expect(stack).not.toHaveTextContent("deploy/docker/docker-compose.yml");
+    const checkout = screen.getByText(
+      /^docker compose -f deploy\/docker\/docker-compose.yml exec -T trstctl .* verify .* --passphrase-file - < passphrase.txt/,
+    );
+    expect(checkout).toBeInTheDocument();
+    expect(screen.getByText(/Started with the installer’s Compose option/)).toBeInTheDocument();
+    expect(screen.getByText(/Started from a source checkout/)).toBeInTheDocument();
+    // A Helm install has its own form of the same commands, against the control-plane pod.
+    expect(screen.getByText("Helm install commands")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /kubectl -n trstctl exec -it deploy\/trstctl -c trstctl -- \/usr\/local\/bin\/trstctl admin key-backup create --kit \/run\/trstctl\/backup\/trstctl-deployment-key.jwe/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /exec deploy\/trstctl -c trstctl -- \/usr\/local\/bin\/trstctl admin key-backup print --kit \/run\/trstctl\/backup\/trstctl-deployment-key.jwe > \.\/trstctl-deployment-key.jwe/,
+      ),
+    ).toBeInTheDocument();
     expect(apiMock.confirmSetupKeyBackup).not.toHaveBeenCalled();
     const confirm = screen.getByRole("button", { name: "I stored and verified the backup" });
     await user.click(confirm);
@@ -249,6 +376,8 @@ describe("first-run wizard", () => {
     await user.click(await screen.findByRole("button", { name: /decide later.*use the setup issuer/i }));
     await user.click(screen.getByRole("button", { name: /next: enable protocols/i }));
     await screen.findByText(/uses host settings for enrollment protocols/i);
+    expect(screen.queryByText(/activate the tenant-bound evaluation profile/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/the evaluation profile assembles/i)).not.toBeInTheDocument();
     const guide = screen.getByRole("link", { name: /open protocol setup and readiness/i });
     expect(guide).toHaveAttribute("href", "/protocols#protocol-guide-heading");
     expect(guide).toHaveAttribute("target", "_blank");
@@ -329,7 +458,7 @@ describe("first-run wizard", () => {
     expect(await screen.findByLabelText("Public certificate request (CSR)")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Install an agent first" }));
     await user.click(screen.getByRole("button", { name: "Skip agent for now" }));
-    await user.click(screen.getByRole("button", { name: "Next: review setup" }));
+    await passWarnings(user);
     expect(screen.getByText("Certificate", { selector: "dt" }).nextElementSibling).toHaveTextContent("Deferred");
     expect(screen.queryByText(/public certificate result is recorded/i)).not.toBeInTheDocument();
     expect(apiMock.createOwner).not.toHaveBeenCalled();
@@ -361,6 +490,7 @@ describe("first-run wizard", () => {
     // server appends durable tenant state before opening the responders.
     expect(await screen.findByRole("heading", { name: /enable enrollment protocols/i })).toBeInTheDocument();
     await waitFor(() => expect(apiMock.protocolProfileStatus).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/the evaluation profile assembles/i)).toBeVisible();
     await user.click(screen.getByRole("button", { name: /activate eval protocol profile/i }));
     await waitFor(() => expect(apiMock.activateProtocolProfile).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(/eval protocol profile is active/i)).toBeInTheDocument();
@@ -395,12 +525,19 @@ describe("first-run wizard", () => {
     // Step 5 — install an agent: a one-time token is minted and shown in the
     // install command, then the wizard detects the agent's registration.
     expect(await screen.findByText(/mint a one-time enrollment token to reveal the exact server-verified install command/i)).toBeInTheDocument();
+    const guide = screen.getByRole("button", { name: "Set up a local agent channel" });
+    await user.click(guide);
+    expect((screen.getByLabelText("Check the local agent settings") as HTMLTextAreaElement).value).toContain("127.0.0.1:19444");
+    expect(apiMock.createEnrollmentToken).not.toHaveBeenCalled();
+    await user.click(guide);
     expect(screen.queryByText(/did not publish its agent endpoint/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Runnable Linux agent command")).not.toBeInTheDocument();
     await user.type(await screen.findByLabelText(/agent identity/i), "edge-01");
+    await user.click(screen.getByRole("radio", { name: /No, only list what is on this host/ }));
     await user.click(screen.getByRole("button", { name: /mint enrollment token/i }));
     await waitFor(() => expect(apiMock.createEnrollmentToken).toHaveBeenCalledWith({ allowed_identity: "edge-01", require_unused_identity: true }));
     expect(await screen.findByText(/BOOT-TOKEN-XYZ/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Set up a local agent channel" })).toBeNull();
     const command = screen.getByLabelText("Runnable Linux agent command").textContent ?? "";
     expect(command).toContain("--enroll-url http://localhost");
     expect(command).toContain("--allow-insecure-loopback-enrollment");
@@ -414,6 +551,9 @@ describe("first-run wizard", () => {
     expect(command).not.toContain("BOOT-TOKEN-XYZ");
     await user.click(screen.getByRole("button", { name: "Copy command" }));
     expect(await navigator.clipboard.readText()).toBe(command);
+    expect(command).not.toContain("--relay-claim");
+    expect(screen.getByText(/data\/ca\/agent-ca\.crt/)).toHaveTextContent("trstctl-agent-ca.pem");
+    expect(screen.queryByText(/trstctl-https-ca\.pem/)).not.toBeInTheDocument();
     apiMock.agents.mockResolvedValue([
       { id: "ag-other", name: "edge-other", status: "active", first_heartbeat_at: "2026-12-01T00:00:00Z" },
       { id: "ag-1", name: "edge-01", status: "active", last_seen_at: "2026-12-02T00:00:00Z" },
@@ -422,11 +562,11 @@ describe("first-run wizard", () => {
     await waitFor(() => expect(apiMock.agents).toHaveBeenCalledWith("edge-01"));
     expect(screen.queryByText(/Agent .* registered/i)).not.toBeInTheDocument();
     expect(await screen.findByText(/waiting for edge-01 to send its first heartbeat/i)).toHaveTextContent(/agent\.crt.*19443/i);
-    expect(screen.getByRole("button", { name: /next: review setup/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /next: warnings/i })).toBeDisabled();
     apiMock.agents.mockResolvedValue([{ id: "ag-1", name: "edge-01", status: "active", first_heartbeat_at: "2026-12-02T00:00:10Z" }]);
     await user.click(screen.getByRole("button", { name: /check (for agent|now)/i }));
     expect(await screen.findByText(/Agent edge-01 registered/i)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /next: review setup/i }));
+    await passWarnings(user);
 
     expect(await screen.findByText(/review recorded setup/i)).toBeInTheDocument();
   });
@@ -456,7 +596,7 @@ describe("first-run wizard", () => {
     apiMock.agents.mockResolvedValue([{ id: "ag-1", name: "edge-01", status: "active", first_heartbeat_at: "2026-12-02T00:00:10Z" }]);
     await user.click(await screen.findByRole("button", { name: /check (for agent|now)/i }));
     expect(await screen.findByText(/Agent edge-01 registered/i)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /next: review setup/i }));
+    await passWarnings(user);
     await user.click(screen.getByRole("button", { name: /complete setup/i }));
 
     expect(await screen.findByText(/Deployment, TLS checks and renewal are separate lifecycle operations/)).toBeInTheDocument();
@@ -539,7 +679,7 @@ describe("first-run wizard", () => {
 
     await user.click(await screen.findByRole("button", { name: /skip agent for now/i }));
     expect(await screen.findByText(/no agent was enrolled/i)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /next: review setup/i }));
+    await passWarnings(user);
 
     expect(await screen.findByText(/optional step deferred/i)).toBeInTheDocument();
     expect(apiMock.createEnrollmentToken).not.toHaveBeenCalled();

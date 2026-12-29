@@ -39,7 +39,7 @@ func NewHandler(executor Executor) *Handler {
 	return &Handler{executor: executor}
 }
 
-// NewLicensedOutboxFactory returns the FeatureReconcile licensed-outbox factory.
+// NewLicensedOutboxFactory returns the XREC remediation outbox factory.
 // Until XREC-09c attaches the actual write-scoped connector, XREC remediation jobs
 // fail closed instead of being acknowledged without a corrective write.
 func NewLicensedOutboxFactory() editionseam.LicensedOutboxFactory {
@@ -70,7 +70,7 @@ func (h *Handler) Deliver(ctx context.Context, m orchestrator.Message) error {
 }
 
 // DeliverLicensed routes only the XREC remediation destination and lets the
-// composed licensed-outbox chain try the next handler for all other messages.
+// composed outbox chain try the next handler for all other messages.
 func (h *Handler) DeliverLicensed(ctx context.Context, m orchestrator.Message) (bool, error) {
 	if m.Destination != OutboxDestination {
 		return false, nil

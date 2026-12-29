@@ -51,6 +51,9 @@ func TestScheduledAuditSummaryMemoPinsHeadAndBoundsWindows(t *testing.T) {
 		t.Fatalf("tenant-window summary = %+v", first)
 	}
 	scanned := a.scheduledAuditMemo.scannedEvents.Load()
+	if scanned != 1 {
+		t.Fatalf("one tenant's report read %d events; another tenant's events must not be read", scanned)
+	}
 	if again := read(); again.RecordCount != first.RecordCount || a.scheduledAuditMemo.scannedEvents.Load() != scanned {
 		t.Fatalf("unchanged head replayed instead of reusing summary: %+v", again)
 	}

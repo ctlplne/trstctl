@@ -18,6 +18,12 @@ const { apiMock } = vi.hoisted(() => ({
   },
 }));
 
+// This direct mount performs a certificate review and reads deployment and job details.
+vi.mock("@/auth/AuthProvider", async (orig) => ({
+  ...(await orig<typeof import("@/auth/AuthProvider")>()),
+  useAuth: () => ({ user: { tenant_id: "trial", subject: "reviewer", permissions: ["certs:issue", "lifecycle:read", "connectors:read", "access:read"] } }),
+}));
+
 vi.mock("@/lib/api", async (orig) => {
   const actual = await orig<typeof import("@/lib/api")>();
   return { ...actual, api: { ...actual.api, ...apiMock } };
@@ -122,8 +128,8 @@ describe("C10-2 operations queue", () => {
     renderOperations();
 
     expect(await screen.findByRole("heading", { name: "Jobs and queues" })).toBeInTheDocument();
-    await waitFor(() => expect(apiMock.rotationRuns).toHaveBeenCalledWith({ limit: 50 }));
-    expect(apiMock.connectorDeliveries).toHaveBeenCalledWith({ limit: 50 });
+    await waitFor(() => expect(apiMock.rotationRuns).toHaveBeenCalledWith({ limit: 100, attention: true }));
+    expect(apiMock.connectorDeliveries).toHaveBeenCalledWith({ limit: 100, attention: true });
     expect(apiMock.approvalRequests).toHaveBeenCalled();
 
     const attention = screen.getByRole("list", { name: "Jobs needing attention" });
@@ -148,10 +154,10 @@ describe("C10-2 operations queue", () => {
     await waitFor(() => expect(apiMock.approveApprovalRequest).toHaveBeenCalledWith("019fec49-6641-7131-ae7f-17f7ea4b5e0e", "sha256:jit-db"));
     expect(await screen.findByRole("status")).toHaveTextContent("issue approval recorded for jit-db");
 
-    await user.click(within(approvalRow).getByRole("button", { name: "Reject issue for jit-db" }));
-    const dialog = await screen.findByRole("dialog", { name: "Reject issue for jit-db" });
+    await user.click(within(approvalRow).getByRole("button", { name: "Deny issue for jit-db" }));
+    const dialog = await screen.findByRole("dialog", { name: "Deny issue for jit-db" });
     await user.type(within(dialog).getByLabelText("Reason"), "missing CAB approval");
-    await user.click(within(dialog).getByRole("button", { name: "Reject request" }));
+    await user.click(within(dialog).getByRole("button", { name: "Deny request" }));
     await waitFor(() =>
       expect(apiMock.denyApprovalRequest).toHaveBeenCalledWith("019fec49-6641-7131-ae7f-17f7ea4b5e0e", "sha256:jit-db", "missing CAB approval"),
     );

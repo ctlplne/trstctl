@@ -119,9 +119,14 @@ type Log struct {
 	// eventIDLookups counts retained-history identity lookups made by the
 	// append path's duplicate check, for tests that pin which appends skip it.
 	eventIDLookups atomic.Uint64
+	// sourceReads counts the retained envelopes read and decoded.
+	sourceReads atomic.Uint64
+	// indexEntriesRead counts the tenant index entries read to find events.
+	indexEntriesRead atomic.Uint64
 	// appendAdmission encloses normalized Append and Import payloads before
 	// either reaches the common JetStream publish path.
-	appendAdmission AppendAdmission
+	appendAdmission  AppendAdmission
+	stagesCoreEvents bool // see WithStagingAppendAdmission
 	// ingressWireStage commits the exact serialized candidate hash before the
 	// first broker call. Production supplies a target-local journal adapter.
 	ingressWireStage IngressWireStage
@@ -149,9 +154,11 @@ type Log struct {
 	// for package-local helpers, but production operations resolve by subject
 	// ownership instead of trusting this cached handle across a generation switch.
 	stream jetstream.Stream
-	// activeName and stream move together under activeMu.
+	// activeName and stream move together under activeMu. activeSole says that
+	// stream's configuration alone proves it owns events.> (confirmActiveStream).
 	activeMu   sync.RWMutex
 	activeName string
+	activeSole bool
 	mode       string
 	// desiredReplicas is the durability contract the control plane was configured
 	// to require for the source-of-truth event stream. Readiness compares it with
@@ -199,6 +206,9 @@ type Log struct {
 	idIndexStop       context.CancelFunc
 	idIndexDone       chan struct{}
 	idIndexCloseOnce  sync.Once
+	// metadata answers the control-history read every append makes from memory
+	// (tenant_metadata_view.go).
+	metadata metadataViews
 	// tenantIndexMu serializes this process's source-ordered tenant index
 	// catch-up. The index stream's last-sequence CAS orders other replicas.
 	tenantIndexMu sync.Mutex
@@ -282,8 +292,19 @@ func WithBackupHistoryJournal(journal BackupHistoryJournal) OpenOption {
 }
 
 func WithAppendAdmission(admit AppendAdmission) OpenOption {
-	return func(log *Log) { log.appendAdmission = admit }
+	return func(log *Log) { log.appendAdmission, log.stagesCoreEvents = admit, false }
 }
+
+// WithStagingAppendAdmission is WithAppendAdmission for an admission that applies
+// every tenant core event to the read model, in the producer's own transaction, before
+// it publishes the event: an event that cannot be projected is refused there.
+func WithStagingAppendAdmission(admit AppendAdmission) OpenOption {
+	return func(log *Log) { log.appendAdmission, log.stagesCoreEvents = admit, admit != nil }
+}
+
+// StagesCoreEvents reports whether the log's admission is such a one
+// (WithStagingAppendAdmission), so its producers need no preview of their own.
+func (l *Log) StagesCoreEvents() bool { return l != nil && l.stagesCoreEvents }
 
 func WithIngressWireStage(stage IngressWireStage) OpenOption {
 	return func(log *Log) { log.ingressWireStage = stage }
@@ -695,7 +716,13 @@ func (l *Log) append(ctx context.Context, e Event, requireSourceEnvelope bool) (
 		return Event{}, errors.New(importMissingField)
 	}
 	if e.Time.IsZero() {
-		e.Time = time.Now().UTC()
+		e.Time = time.Now()
+	}
+	// A live producer may hand in a time with its own zone offset. One export
+	// must not mix offsets, so new events are always stamped in UTC. An imported
+	// event keeps the exact time it was recorded with.
+	if !requireSourceEnvelope {
+		e.Time = e.Time.UTC()
 	}
 	freshID := false
 	if e.ID == "" {
@@ -769,21 +796,28 @@ const ingressFenceAttempts = 16
 // admitAppendRetryingIngressFence retries only the ingress's own fence. A
 // caller that conditioned the append on a position it observed
 // (AppendAtSubjectPosition, AppendAtStreamPosition) still gets
-// ErrAppendPositionChanged at once: its observation is stale.
+// ErrAppendPositionChanged at once if its observation is stale. A subject position is
+// stale only when that subject has moved; any other event in the deployment moves
+// nothing but the ingress's fence.
 func (l *Log) admitAppendRetryingIngressFence(ctx context.Context, e Event, explicitTime, freshID bool) (Event, error) {
-	_, subjectFenced := ctx.Value(appendSubjectPositionKey{}).(AppendSubjectPosition)
+	subject, subjectFenced := ctx.Value(appendSubjectPositionKey{}).(AppendSubjectPosition)
 	_, streamFenced := ctx.Value(appendStreamPositionKey{}).(AppendStreamPosition)
 	var call *IngressAppend
-	if !subjectFenced && !streamFenced {
+	if !streamFenced {
 		call = &IngressAppend{eventID: e.ID}
 	}
 	for attempt := 1; ; attempt++ {
 		// Only the first attempt may trust the ID's provenance: a retry follows
 		// an attempt that may have reached the broker.
 		out, err := l.admitAppend(ctx, e, explicitTime, freshID && attempt == 1, call)
-		if err == nil || subjectFenced || streamFenced || attempt >= ingressFenceAttempts ||
+		if err == nil || streamFenced || attempt >= ingressFenceAttempts ||
 			!errors.Is(err, ErrAppendPositionChanged) {
 			return out, err
+		}
+		if subjectFenced {
+			if now, observeErr := l.ObserveAppendSubject(ctx, e.TenantID, e.Type); observeErr != nil || now != subject {
+				return out, err
+			}
 		}
 		wait := time.Duration(attempt)*2*time.Millisecond + rand.N(5*time.Millisecond) // #nosec G404 -- retry backoff jitter, not a security decision (CWE-338)
 		timer := time.NewTimer(wait)
@@ -878,6 +912,9 @@ func (l *Log) publishPreparedEvent(ctx context.Context, e Event) (Event, error) 
 		return Event{}, errPublishPositionChanged
 	}
 	if err != nil {
+		if storageFull(err) {
+			err = fmt.Errorf("%w: %w", ErrStorageFull, err)
+		}
 		return Event{}, fmt.Errorf("events: append: %w: %w", ErrPublish, err)
 	}
 	if ack.Duplicate {
@@ -994,6 +1031,19 @@ func (l *Log) acknowledgedCanonicalRaw(ctx context.Context, streamName string,
 	return canonical, crypto.SHA256Hex(raw.Data), nil
 }
 
+// EventRetained reports whether the log holds an event with this ID, without opening it.
+func (l *Log) EventRetained(ctx context.Context, eventID string) (retained bool, err error) {
+	err = l.withHistoryRead(ctx, func(readCtx context.Context) error {
+		var err error
+		_, retained, err = l.rawEventByID(readCtx, eventID)
+		if errors.Is(err, ErrConflictingEventIdentity) {
+			return nil // two of them are retained
+		}
+		return err
+	})
+	return retained, err
+}
+
 // EventByID reads the durable, generation-specific identity projection and then
 // verifies the exact canonical source envelope. The projection cursor must cover
 // the pinned head before absence or a conflict-free match is returned. A bounded
@@ -1028,6 +1078,9 @@ func (l *Log) rawEventByID(ctx context.Context, eventID string) (Event, bool, er
 	l.eventIDLookups.Add(1)
 	if strings.TrimSpace(eventID) == "" {
 		return Event{}, false, errors.New("events: event id lookup is empty")
+	}
+	if l.stillAbsent(ctx, eventID) {
+		return Event{}, false, nil
 	}
 	for pin := 1; ; pin++ {
 		canonical, found, err := l.rawEventByIDPinned(ctx, eventID)
@@ -1065,7 +1118,7 @@ func (l *Log) rawEventByIDPinned(ctx context.Context, eventID string) (Event, bo
 			l.idIndexMu.Unlock()
 			return err
 		}
-		covered, _, err := readEventIDCursor(ctx, index, epoch, l.eventAuth)
+		covered, cursor, err := readEventIDCursor(ctx, index, epoch, l.eventAuth)
 		if err != nil {
 			l.idIndexMu.Unlock()
 			return err
@@ -1076,8 +1129,7 @@ func (l *Log) rawEventByIDPinned(ctx context.Context, eventID string) (Event, bo
 		}
 		limit := min(head, covered+eventIDIndexReadLimit)
 		for covered < limit {
-			cut := min(limit, covered+eventIDIndexBatch)
-			covered, err = l.indexEventIDsThrough(ctx, stream, state, cut)
+			covered, cursor, err = l.indexEventIDsFrom(ctx, stream, index, epoch, state, covered, cursor, min(limit, covered+eventIDIndexBatch))
 			if err != nil {
 				l.idIndexMu.Unlock()
 				return err
@@ -1129,6 +1181,9 @@ func (l *Log) rawEventByIDPinned(ctx context.Context, eventID string) (Event, bo
 		if entry.Conflict {
 			return fmt.Errorf("%w: event id %q has conflicting retained envelopes", ErrConflictingEventIdentity, eventID)
 		}
+		if !found {
+			l.routeGrant(ctx).noteAbsent(eventID, state)
+		}
 		return nil
 	})
 	if err != nil && !errors.Is(err, ErrConflictingEventIdentity) {
@@ -1136,6 +1191,14 @@ func (l *Log) rawEventByIDPinned(ctx context.Context, eventID string) (Event, bo
 	}
 	return canonical, found, err
 }
+
+// SourceEnvelopesRead is how many retained envelopes this log has read and
+// decoded. The difference around one command is what the command cost in history.
+func (l *Log) SourceEnvelopesRead() uint64 { return l.sourceReads.Load() }
+
+// TenantIndexEntriesRead is how many tenant index entries readers have read. A
+// replay that steps over entries costs time without reading an envelope.
+func (l *Log) TenantIndexEntriesRead() uint64 { return l.indexEntriesRead.Load() }
 
 // EventAtSequence reads one exact immutable envelope without replaying the
 // prefix before it. Sparse command-side indexes use this after they have already
@@ -1329,10 +1392,7 @@ func (l *Log) replayResolvedPassingSealed(
 	if from == 0 {
 		from = 1
 	}
-	if err := readRetainedEventsThrough(ctx, stream, from, through, func(event Event) error {
-		if err := l.verifyAuthenticatedPosition(ctx, event); err != nil {
-			return err
-		}
+	positioned := l.positioned(func(event Event) error {
 		opened, err := l.openProtectedEvent(ctx, event)
 		if err != nil {
 			if sealed != nil && errors.Is(err, ErrEventProtectionUnavailable) {
@@ -1341,7 +1401,10 @@ func (l *Log) replayResolvedPassingSealed(
 			return err
 		}
 		return fn(opened)
-	}, l.decodeStored); err != nil {
+	})
+	if err := positioned.finish(ctx, readRetainedEventsThrough(ctx, stream, from, through, func(event Event) error {
+		return positioned.add(ctx, event)
+	}, l.decodeStored)); err != nil {
 		return err
 	}
 	current, err := l.activeStreamName(ctx)
@@ -1658,6 +1721,49 @@ func (l *Log) LastSequence(ctx context.Context) (uint64, error) {
 	return info.State.LastSeq, nil
 }
 
+// SequenceSince returns a sequence before which no event is as young as at, or one more than
+// the last sequence when all of them are older. It halves the log, whose events are in the
+// order they were written, so that a question about the last days does not read the years
+// before them. Clocks of replicas may differ a little: ask for a somewhat earlier time.
+func (l *Log) SequenceSince(ctx context.Context, at time.Time) (uint64, error) {
+	var since uint64
+	err := l.withHistoryRead(ctx, func(readCtx context.Context) error {
+		_, stream, head, err := l.resolveReplayStream(readCtx)
+		if err != nil {
+			return err
+		}
+		low, high := uint64(1), head+1
+		for low < high {
+			middle := low + (high-low)/2
+			next, older := middle, false
+			// A sequence that is gone says nothing: the next one that is there does.
+			for ; next < high; next++ {
+				raw, err := stream.GetMsg(readCtx, next)
+				if errors.Is(err, jetstream.ErrMsgNotFound) {
+					continue
+				}
+				if err != nil {
+					return fmt.Errorf("events: get seq %d: %w", next, err)
+				}
+				event, err := l.decodeStored(raw.Data, raw.Sequence)
+				if err != nil {
+					return err
+				}
+				older = event.Time.Before(at)
+				break
+			}
+			if older {
+				low = next + 1
+			} else {
+				high = middle
+			}
+		}
+		since = low
+		return nil
+	})
+	return since, err
+}
+
 // decodeStored converts a stored JetStream message at seq into an Event, applying
 // the legacy/zero schema-version normalization (SCHEMA-001).
 func decodeStored(data []byte, seq uint64) (Event, error) {
@@ -1750,6 +1856,36 @@ func (l *Log) TailFromAdmitted(
 	return l.tailFrom(ctx, checkpoint, admit, fn)
 }
 
+const (
+	// tailIdleInterval is how often an idle tail looks at the log's head, and so the
+	// longest it adds to the first event after a pause.
+	tailIdleInterval = 250 * time.Millisecond
+	// tailIdleLimit is how long it goes without a fetch. Only a fetch sees a replaced
+	// stream generation, and an event that was applied but not acknowledged.
+	tailIdleLimit = 5 * time.Second
+)
+
+// awaitTailWork returns once the log's head is not the one an empty fetch saw, once
+// tailIdleLimit has passed, or when ctx ends.
+func (l *Log) awaitTailWork(ctx context.Context, head uint64) {
+	limit := time.NewTimer(tailIdleLimit)
+	defer limit.Stop()
+	tick := time.NewTicker(tailIdleInterval)
+	defer tick.Stop()
+	for {
+		if current, err := l.LastSequence(ctx); err != nil || current != head {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-limit.C:
+			return
+		case <-tick.C:
+		}
+	}
+}
+
 func (l *Log) tailFrom(
 	ctx context.Context,
 	checkpoint TailCheckpointSource,
@@ -1765,12 +1901,20 @@ func (l *Log) tailFrom(
 		lastApplied        uint64
 		haveLastApplied    bool
 		responderRetries   int
+		idle               bool   // the last fetch found nothing to deliver
+		idleHead           uint64 // the log's head when it did
 	)
 
 	for {
+		// An empty fetch still costs an admission in PostgreSQL and a history view.
+		// While the log stands still the only question is whether it does.
+		if idle {
+			l.awaitTailWork(ctx, idleHead)
+		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		idle = false
 		read := func(admitted context.Context) error {
 			return l.withHistoryRead(admitted, func(readCtx context.Context) error {
 				name, stream, err := l.resolveActiveStream(readCtx)
@@ -1841,7 +1985,11 @@ func (l *Log) tailFrom(
 					}
 					return fmt.Errorf("events: tail fetch: %w", err)
 				}
+				if info := stream.CachedInfo(); info != nil {
+					idle, idleHead = true, info.State.LastSeq
+				}
 				for msg := range batch.Messages() {
+					idle = false
 					md, metadataErr := msg.Metadata()
 					if metadataErr != nil {
 						_ = msg.Nak()
@@ -2056,6 +2204,13 @@ func validateSharedTailConsumer(
 		)
 	}
 	return consumer, nil
+}
+
+// IsBrokerUnavailable distinguishes transport outages from malformed or
+// conflicting retained events. A timeout does not prove that a publish failed.
+func IsBrokerUnavailable(err error) bool {
+	return errors.Is(err, nats.ErrConnectionClosed) || errors.Is(err, nats.ErrDisconnected) ||
+		errors.Is(err, nats.ErrTimeout) || errors.Is(err, nats.ErrNoServers) || errors.Is(err, nats.ErrNoResponders)
 }
 
 // Close closes the connection and, in embedded mode, shuts the server down.

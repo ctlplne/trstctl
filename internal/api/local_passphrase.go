@@ -54,6 +54,10 @@ type localPassphraseChangedResponse struct {
 //
 //trstctl:mutation
 func (a *API) changeLocalPassphrase(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkReviewedAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	if !idempotencyKeyOK(idempotencyKey) {
 		a.writeProblem(w, problem.New(http.StatusBadRequest, "Idempotency-Key header is required for mutations"))
@@ -82,13 +86,13 @@ func (a *API) changeLocalPassphrase(w http.ResponseWriter, r *http.Request) {
 	}
 	var body localPassphraseChangeBody
 	if err := decodeJSON(r, &body); err != nil {
-		body.CurrentPassphrase.wipe()
-		body.NewPassphrase.wipe()
+		body.CurrentPassphrase.Wipe()
+		body.NewPassphrase.Wipe()
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 		return
 	}
-	defer body.CurrentPassphrase.wipe()
-	defer body.NewPassphrase.wipe()
+	defer body.CurrentPassphrase.Wipe()
+	defer body.NewPassphrase.Wipe()
 	binding := "local-passphrase:" + privacy.SubjectRef(sess.TenantID, sess.Subject)
 	a.mutateDurableBound(w, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
 		if tenantID != sess.TenantID {

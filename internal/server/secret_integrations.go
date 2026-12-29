@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -92,6 +93,17 @@ func (r integrationCredentialResolver) resolve(ctx context.Context, tenantID, re
 	return r.resolveBounded(ctx, tenantID, ref, 0)
 }
 
+// dropSingleValueLineBreak removes the one line break an editor or `echo`
+// leaves after a single-line token. A value with other line breaks, such as a
+// PEM block, is returned unchanged.
+func dropSingleValueLineBreak(value []byte) []byte {
+	trimmed := bytes.TrimSuffix(value, []byte("\n"))
+	if len(trimmed) == len(value) || bytes.IndexByte(trimmed, '\n') >= 0 {
+		return value
+	}
+	return bytes.TrimSuffix(trimmed, []byte("\r"))
+}
+
 func (r integrationCredentialResolver) resolveBounded(ctx context.Context, tenantID, ref string, limit int) (*secret.Buffer, error) {
 	ref = strings.TrimSpace(ref)
 	switch {
@@ -107,7 +119,11 @@ func (r integrationCredentialResolver) resolveBounded(ctx context.Context, tenan
 		if err != nil {
 			return nil, fmt.Errorf("load credential file: %w", err)
 		}
-		locked, lockErr := secret.NewFrom(value)
+		content := dropSingleValueLineBreak(value)
+		if len(content) == 0 {
+			return nil, errors.New("the credential file holds an empty secret")
+		}
+		locked, lockErr := secret.NewFrom(content)
 		secret.Wipe(value)
 		if lockErr != nil {
 			return nil, fmt.Errorf("lock credential file value: %w", lockErr)
@@ -644,6 +660,31 @@ func (p *configuredDynamicProvider) principalNamedRequest(req dynsecret.Generate
 	}
 	req.PrincipalSuffix = suffix
 	return req, nil
+}
+
+// LeaseLeftoverRef names the login that creating a lease may have left at its
+// target when the creation failed, or "" when this provider leaves none to
+// look for. Only the lease's own name is returned, never one it did not make.
+func (p *configuredDynamicProvider) LeaseLeftoverRef(ctx context.Context, req dynsecret.GenerateRequest) (string, error) {
+	if p.cfg.Type != "postgresql" {
+		return "", nil
+	}
+	named, err := p.principalNamedRequest(req)
+	if err != nil {
+		return "", err
+	}
+	backend, closeBackend, err := p.openBackend(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer closeBackend()
+	namer, ok := backend.(interface {
+		LeaseLeftoverRef(dynsecret.GenerateRequest) (string, error)
+	})
+	if !ok {
+		return "", nil
+	}
+	return namer.LeaseLeftoverRef(named)
 }
 
 func (p *configuredDynamicProvider) beforeDynamicReceiver(err error) error {
@@ -1333,7 +1374,7 @@ func newConfiguredSyncPusher(cfg config.SecretSyncTargetConfig, credentials inte
 func (p *configuredSyncPusher) ReconcilesReceiver() bool {
 	switch p.cfg.Type {
 	case "vault-kv-v2", "terraform-cloud-opentofu", "gcp-secret-manager", "azure-key-vault", "kubernetes-secrets",
-		"aws-parameter-store":
+		"aws-parameter-store", "aws-secrets-manager":
 		return true
 	default:
 		readBack := secretsync.HostedReadBack(p.cfg.Type)
@@ -1365,15 +1406,24 @@ func (p *configuredSyncPusher) ReconcileOperation(ctx context.Context, key strin
 }
 
 // ScopedKeys reports whether this target's receiver lists, reads back and
-// deletes keys for a scoped sync (A237): KV v2 and the hosted targets (A241).
+// deletes keys for a scoped sync (A237): KV v2, the stores of the three clouds
+// and the hosted targets (A241).
 func (p *configuredSyncPusher) ScopedKeys() bool {
+	switch p.cfg.Type {
+	case "vault-kv-v2", "aws-parameter-store", "aws-secrets-manager", "gcp-secret-manager", "azure-key-vault":
+		return true
+	}
 	_, hosted := synctarget.Lookup(p.cfg.Type)
-	return p.cfg.Type == "vault-kv-v2" || p.cfg.Type == "aws-parameter-store" || hosted
+	return hosted
 }
 
 // FlatKeys, ValidKey, ReadsBack and DigestOf answer a scoped sync's questions
 // from the configured type, without a credential (A241).
 func (p *configuredSyncPusher) FlatKeys() bool {
+	switch p.cfg.Type {
+	case "gcp-secret-manager", "azure-key-vault":
+		return true
+	}
 	t, hosted := synctarget.Lookup(p.cfg.Type)
 	return hosted && t.Keys == synctarget.FlatKeys
 }
@@ -1392,8 +1442,21 @@ func (p *configuredSyncPusher) ValidKey(key string) error {
 		return (&secretsync.KubernetesPusher{}).ValidKey(key)
 	case "aws-secrets-manager":
 		return (&secretsync.AWSSecretsManagerPusher{}).ValidKey(key)
+	case "gcp-secret-manager":
+		return (&secretsync.GCPSecretManagerPusher{}).ValidKey(key)
+	case "azure-key-vault":
+		return (&secretsync.AzureKeyVaultPusher{}).ValidKey(key)
 	}
 	return nil
+}
+
+// WorkedFromReceipts names the types that a scoped sync only wrote to up to 0.7.5.
+func (p *configuredSyncPusher) WorkedFromReceipts() bool {
+	switch p.cfg.Type {
+	case "aws-secrets-manager", "gcp-secret-manager", "azure-key-vault":
+		return true
+	}
+	return false
 }
 
 func (p *configuredSyncPusher) ReadsBack() bool {
@@ -1434,6 +1497,12 @@ func (p *configuredSyncPusher) Delete(ctx context.Context, key string) error {
 func (p *configuredSyncPusher) withScoped(ctx context.Context, key string, use func(secretsync.ScopedTarget) error) error {
 	if !p.ScopedKeys() {
 		return errors.New("server: this secret-sync target does not support scoped sync")
+	}
+	// A cloud that trusts a workload records which operation asked. A delivery brings its own
+	// name; a preview has one for each key and hour.
+	if secretsync.OperationID(ctx) == "" {
+		ctx = secretsync.WithOperationID(ctx, "preview-"+uuid.NewSHA1(secretSyncWorkloadIdentityEventNamespace,
+			[]byte(p.tenantID+"\x00"+p.cfg.ID+"\x00"+key+"\x00"+time.Now().UTC().Format("2006-01-02T15"))).String())
 	}
 	return withConfiguredSecretSyncPusher(ctx, p, key, func(concrete secretsync.Pusher) error {
 		scoped, ok := concrete.(secretsync.ScopedTarget)
@@ -2086,7 +2155,8 @@ func secretIntegrationHTTPClientWithTLSAndBoundary(endpoint string, allowPrivate
 		client.Transport = transport
 	}
 	clone := *client
-	clone.Transport = guard.WrapTransport(client.Transport)
+	// Deliveries learn from it whether the receiver answered.
+	clone.Transport = watchedTransport{guard.WrapTransport(client.Transport)}
 	previousRedirect := client.CheckRedirect
 	clone.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if req == nil || req.URL == nil {
@@ -2107,6 +2177,20 @@ func secretIntegrationHTTPClientWithTLSAndBoundary(endpoint string, allowPrivate
 // opted this provider in and the role is one it may mint for.
 func (p *configuredDynamicProvider) AllowsStaticRotation(role string) bool {
 	return p != nil && p.cfg.AllowStaticRotation && config.StaticRotationProviderTypes[strings.TrimSpace(p.cfg.Type)] && p.allowedRoles[role]
+}
+
+// StaticRotationValueForm implements dynsecret.StaticRotationValueFormer for
+// the types whose backends write a connection string or a key document.
+func (p *configuredDynamicProvider) StaticRotationValueForm(string) string {
+	switch strings.TrimSpace(p.cfg.Type) {
+	case "postgresql", "mongodb", "mssql", "azure-sql", "oracle":
+		return "connection_url"
+	case "mysql":
+		return "mysql_dsn"
+	case "aws-iam":
+		return "json"
+	}
+	return ""
 }
 
 func (p *configuredDynamicProvider) StaticRotationAuthority(role string) string {
@@ -2230,7 +2314,19 @@ func (p *configuredDynamicProvider) RotationPhase(role string) string {
 	return dynsecret.RotationTwoPhase
 }
 
-// rotationAccountPairs returns every role's two-user pair for the backend.
+// A provider can explicitly override the access implied by a role name.
+// Use the same classification as the lease backend before admitting a reader.
+func (p *configuredDynamicProvider) readOnlyDatabaseRole(role string) bool {
+	class, ok := p.databaseRoleClass(role)
+	return ok && class == dbaccess.Read
+}
+
+// databaseRoleClass is the access class the provider grants a role: its
+// role_access binding, else the class its name states.
+func (p *configuredDynamicProvider) databaseRoleClass(role string) (dbaccess.Access, bool) {
+	return dbaccess.OfRole(role, p.cfg.RoleAccess[role])
+}
+
 // databaseRoleAccess is the access class role_access gives each role of a
 // PostgreSQL, MySQL or MongoDB provider (A239-L1). Configuration validation
 // already refused a class that is neither read nor readwrite; a role without
@@ -2245,6 +2341,7 @@ func (p *configuredDynamicProvider) databaseRoleAccess() dynsecret.DatabaseRoleA
 	return dynsecret.DatabaseRoleAccess{RoleAccess: bound}
 }
 
+// rotationAccountPairs returns every role's two-user pair for the backend.
 func (p *configuredDynamicProvider) rotationAccountPairs() map[string][2]string {
 	pairs := map[string][2]string{}
 	for role := range p.cfg.RotationAccounts {

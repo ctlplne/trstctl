@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/observ"
 )
@@ -24,7 +25,12 @@ func managedKeyProvidersCheck(signer SignerProvider) observ.Check {
 		if client == nil {
 			return nil
 		}
-		providers, err := client.ManagedKeyProviderReadiness(ctx)
+		// A stopped signer must not hold /readyz for the signer RPC limit.
+		// This check only ever reports degraded and
+		// the signer check reports an unreachable signer, so it waits briefly.
+		bounded, cancel := context.WithTimeout(ctx, managedKeyReadinessTimeout)
+		defer cancel()
+		providers, err := client.ManagedKeyProviderReadiness(bounded)
 		if err != nil {
 			return nil
 		}
@@ -40,3 +46,6 @@ func managedKeyProvidersCheck(signer SignerProvider) observ.Check {
 		return nil
 	}}
 }
+
+// managedKeyReadinessTimeout bounds the managed-key provider readiness call.
+const managedKeyReadinessTimeout = 500 * time.Millisecond

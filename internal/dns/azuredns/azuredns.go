@@ -35,6 +35,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"time"
@@ -144,35 +145,132 @@ func (p *Provider) Capabilities() pluginhost.Grant {
 		WithPathPrefix(pluginhost.CapNetDial, p.host)
 }
 
-// PresentTXT publishes (or refreshes) the TXT record name=value with a PUT to the
-// record set's resource URL. Azure treats the PUT as an upsert of the whole record
-// set, so re-presenting the same record is idempotent (AN-5).
+// PresentTXT adds value to the TXT record set of name and keeps the records that
+// are there already: a PUT replaces the whole set. Presenting a value twice
+// changes nothing (AN-5).
 func (p *Provider) PresentTXT(ctx context.Context, name, value string) error {
-	body, err := json.Marshal(recordSet{
-		Properties: recordSetProperties{
-			TTL:        txtTTL,
-			TXTRecords: []txtRecord{{Value: []string{value}}},
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("azuredns: encode record set: %w", err)
+	return again(func() error { return p.present(ctx, name, value) })
+}
+
+// again repeats a change whose condition failed: another writer changed the set
+// after it was read, and the next attempt reads it anew.
+func again(change func() error) error {
+	err := change()
+	for range 2 {
+		var refused *apiError
+		if !errors.As(err, &refused) || refused.status != http.StatusPreconditionFailed {
+			break
+		}
+		err = change()
 	}
-	if err := p.do(ctx, http.MethodPut, name, body, false); err != nil {
+	return err
+}
+
+func (p *Provider) present(ctx context.Context, name, value string) error {
+	set, found, err := p.read(ctx, name)
+	if err != nil && !mayNotRead(err) {
+		return err
+	}
+	if !found {
+		set.Properties.TTL = txtTTL
+	}
+	if set.Properties.index(value) >= 0 {
+		return nil
+	}
+	set.Properties.TXTRecords = append(set.Properties.TXTRecords, txtRecord{Value: []string{value}})
+	// The write holds only if the set is still what was read; a credential that may not
+	// read has nothing to name.
+	unread := err != nil
+	if err := p.write(ctx, name, set, writeCondition(set, found, unread)); err != nil {
 		return fmt.Errorf("azuredns: present %s: %w", name, err)
 	}
 	return nil
 }
 
-// CleanupTXT removes the TXT record set for name with a DELETE. A 404 (the record
-// set is already gone) is treated as a no-op, so a retried cleanup never errors and
-// never leaves the zone in an inconsistent state (AN-5). value is unused: Azure
-// deletes the record set as a whole, which for a transient _acme-challenge record is
-// the intended cleanup.
+// CleanupTXT removes the record that holds value from the TXT record set of name,
+// and deletes the set only when nothing else is in it. A value that is already
+// gone is a no-op, so a retried cleanup never errors (AN-5).
 func (p *Provider) CleanupTXT(ctx context.Context, name, value string) error {
-	if err := p.do(ctx, http.MethodDelete, name, nil, true); err != nil {
+	return again(func() error { return p.cleanup(ctx, name, value) })
+}
+
+func (p *Provider) cleanup(ctx context.Context, name, value string) error {
+	set, found, err := p.read(ctx, name)
+	if mayNotRead(err) {
+		set.Properties.TXTRecords, found, err = []txtRecord{{Value: []string{value}}}, true, nil
+	}
+	if err != nil || !found {
+		return err
+	}
+	at := set.Properties.index(value)
+	if at < 0 {
+		return nil
+	}
+	set.Properties.TXTRecords = slices.Delete(set.Properties.TXTRecords, at, at+1)
+	if len(set.Properties.TXTRecords) != 0 {
+		err = p.write(ctx, name, set, writeCondition(set, true, false))
+	} else {
+		err = p.do(ctx, http.MethodDelete, name, nil, true, writeCondition(set, true, false))
+	}
+	if err != nil {
 		return fmt.Errorf("azuredns: cleanup %s: %w", name, err)
 	}
 	return nil
+}
+
+func (s recordSetProperties) index(value string) int {
+	return slices.IndexFunc(s.TXTRecords, func(r txtRecord) bool { return strings.Join(r.Value, "") == value })
+}
+
+// writeCondition is the header that makes Azure refuse a write of a set that changed
+// since it was read, or that appeared although there was none.
+func writeCondition(set recordSet, found, unread bool) http.Header {
+	switch {
+	case unread:
+		return nil
+	case !found:
+		return http.Header{"If-None-Match": {"*"}}
+	case set.Etag != "":
+		return http.Header{"If-Match": {set.Etag}}
+	}
+	return nil
+}
+
+func (p *Provider) write(ctx context.Context, name string, set recordSet, condition http.Header) error {
+	set.Etag = ""
+	body, err := json.Marshal(set)
+	if err != nil {
+		return fmt.Errorf("azuredns: encode record set: %w", err)
+	}
+	return p.do(ctx, http.MethodPut, name, body, false, condition)
+}
+
+// mayNotRead reports that the credential may write the zone and not read it. Such a
+// credential sets and removes its own value alone, as it always did.
+func mayNotRead(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.status == http.StatusForbidden
+}
+
+// read returns the TXT record set of name; a 404 means there is none.
+func (p *Provider) read(ctx context.Context, name string) (recordSet, bool, error) {
+	var set recordSet
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.recordSetURL(name), nil)
+	if err != nil {
+		return set, false, err
+	}
+	req.Header.Set("Authorization", secrettext.Prefixed("Bearer ", p.creds.BearerToken))
+	if err := cloudhttp.JSON(p.doer, req, &set); err != nil {
+		var se *cloudhttp.StatusError
+		if !errors.As(err, &se) {
+			return set, false, err
+		}
+		if se.StatusCode == http.StatusNotFound {
+			return recordSet{}, false, nil
+		}
+		return set, false, fmt.Errorf("azuredns: read %s: %w", name, &apiError{status: se.StatusCode})
+	}
+	return set, true, nil
 }
 
 // do builds an authorized request for the TXT record set named by the FQDN name and
@@ -180,7 +278,7 @@ func (p *Provider) CleanupTXT(ctx context.Context, name, value string) error {
 // normalization, drain; CODE-006). allow404 maps a 404 to success (the idempotent-
 // cleanup case); any other non-2xx becomes an *apiError whose text never carries the
 // bearer token (AN-8). Azure DNS returns no body the provider reads, so out is nil.
-func (p *Provider) do(ctx context.Context, method, name string, body []byte, allow404 bool) error {
+func (p *Provider) do(ctx context.Context, method, name string, body []byte, allow404 bool, condition http.Header) error {
 	endpoint := p.recordSetURL(name)
 	var reader io.Reader
 	if body != nil {
@@ -191,6 +289,9 @@ func (p *Provider) do(ctx context.Context, method, name string, body []byte, all
 		return err
 	}
 	req.Header.Set("Authorization", secrettext.Prefixed("Bearer ", p.creds.BearerToken))
+	for key, values := range condition {
+		req.Header[key] = values
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -240,12 +341,15 @@ func (p *Provider) relativeName(name string) string {
 
 // recordSet is the Azure DNS record-set resource body for a PUT upsert.
 type recordSet struct {
+	// Etag names the version of the set that was read; it is sent back as a condition.
+	Etag       string              `json:"etag,omitempty"`
 	Properties recordSetProperties `json:"properties"`
 }
 
 type recordSetProperties struct {
-	TTL        int         `json:"TTL"`
-	TXTRecords []txtRecord `json:"TXTRecords"`
+	TTL        int               `json:"TTL"`
+	Metadata   map[string]string `json:"metadata,omitempty"`
+	TXTRecords []txtRecord       `json:"TXTRecords"`
 }
 
 // txtRecord is one TXT record within the set; Value holds the (possibly chunked)

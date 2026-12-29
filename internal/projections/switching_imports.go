@@ -189,7 +189,7 @@ func addSwitchingImportPrivacyPolicies(policies map[privacyEventPolicyKey]events
 		privacyRule("/rows/*/source_route/deployment_target", text), privacyRule("/rows/*/source_route/conflict", opaque),
 		privacyRule("/rows/*/source_route/policy_named", opaque), privacyRule("/rows/*/source_route/ca_account_named", opaque))...)
 	sourceRoute := policies[privacyEventPolicyKey{EventSwitchingImportRowsRecorded, SwitchingSourceRouteVersion}]
-	policies[privacyEventPolicyKey{EventSwitchingImportRowsRecorded, SwitchingInventoryOnlyVersion}] = privacyRules(append(slices.Clone(sourceRoute.Rules), privacyRule("/rows/*/source_route/inventory_only", opaque))...)
+	policies[privacyEventPolicyKey{EventSwitchingImportRowsRecorded, SwitchingInventoryOnlyVersion}] = privacyRules(append(slices.Clone(sourceRoute.Rules), privacyRule("/rows/*/source_route/inventory_only", opaque), privacyRule("/rows/*/environment", text))...)
 	policies[privacyEventPolicyKey{EventSwitchingImportRowsApplied, 1}] = privacyRules(
 		privacyRule("/import_id", opaque), privacyRule("/rows/*/row_number", opaque), privacyRule("/rows/*/certificate_id", opaque),
 		privacyRule("/rows/*/owner_id", opaque), privacyRule("/rows/*/linked", opaque))

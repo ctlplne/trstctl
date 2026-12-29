@@ -78,7 +78,7 @@ func TestAirGapOverlayRendersTelemetryExplicitlyDisabled(t *testing.T) {
 	}
 }
 
-func TestPublishedHelmEvaluationBlocksRenderOnlyWithExplicitSingleReplicaOverrides(t *testing.T) {
+func TestPublishedHelmEvaluationBlocksRenderWithTheEvaluationOverlay(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
@@ -97,19 +97,13 @@ func TestPublishedHelmEvaluationBlocksRenderOnlyWithExplicitSingleReplicaOverrid
 				t.Fatal(err)
 			}
 			block := markedShellBlock(t, string(body), tc.marker)
-			for _, required := range []string{
-				"nats.replicas=1",
-				"nats.allowSingleReplica=true",
-				"signer.auth.allowCoResidentAuthorizer=true",
-			} {
-				if !strings.Contains(block, required) {
-					t.Fatalf("%s block is missing %q:\n%s", tc.marker, required, block)
-				}
+			if !strings.Contains(block, "-f deploy/helm/trstctl/values-evaluation.yaml") {
+				t.Fatalf("%s block does not use the evaluation overlay:\n%s", tc.marker, block)
 			}
 			if strings.Contains(block, "signer.auth.tokenCommand=") {
 				t.Fatalf("%s mixes production token-command and eval co-resident authorization", tc.marker)
 			}
-			render := strings.Replace(block, "helm install trstctl-eval", "helm template trstctl-eval", 1)
+			render := strings.Replace(block, "helm install trstctl", "helm template trstctl", 1)
 			render = strings.ReplaceAll(render, "deploy/helm/trstctl", "trstctl")
 			render = strings.ReplaceAll(render, "--create-namespace", "")
 			cmd := exec.Command("/bin/sh", "-c", render) // #nosec G204 -- executes the repo's own documented helm command under test (CWE-78)

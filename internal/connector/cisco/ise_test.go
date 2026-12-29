@@ -13,6 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/connector/cisco"
 	"trstctl.com/trstctl/internal/connector/cisco/ciscotest"
+	"trstctl.com/trstctl/internal/crypto"
 )
 
 func iseConnector(t *testing.T, srv *ciscotest.Server, roles ...string) *cisco.Connector {
@@ -24,8 +25,22 @@ func iseConnector(t *testing.T, srv *ciscotest.Server, roles ...string) *cisco.C
 
 func iseDeployment(label string) connector.Deployment {
 	cert := []byte("-----BEGIN CERTIFICATE-----\nise-" + label + "\n-----END CERTIFICATE-----\n")
-	return connector.NewDeployment(name, cert, sampleKey)
+	return connector.NewDeployment(name, cert, iseKey)
 }
+
+// iseKey is a real key, because ISE takes it only under a password.
+var iseKey = func() []byte {
+	signer, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		panic(err)
+	}
+	defer signer.Destroy()
+	key, err := signer.PrivateKeyPEM()
+	if err != nil {
+		panic(err)
+	}
+	return key
+}()
 
 // A122 (owner decision 2026-10-26): with node_hostname and certificate_roles,
 // each deploy imports a fingerprint-named ISE system certificate bound to the

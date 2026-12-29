@@ -18,6 +18,7 @@ import (
 	"io"
 	"net"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,7 +36,7 @@ const Format = "trstctl.switching-export/v1"
 // Fields are the canonical fields an export row may carry.
 var Fields = []string{
 	"certificate_pem", "fingerprint_sha256", "certificate_status", "common_name", "sans", "serial", "issuer", "not_after",
-	"folder", "application", "owner_email", "owner_name", "renewal_managed", "renewal_window_days",
+	"folder", "application", "environment", "owner_email", "owner_name", "renewal_managed", "renewal_window_days",
 	"key_algorithm", "endpoints", "inventory_only", "cutover_approval_required", "source_policy", "source_ca_account", "source_deployment_target",
 }
 
@@ -128,6 +129,7 @@ type Mapped struct {
 	KeyAlgorithm            string       `json:"key_algorithm,omitempty"`
 	Folder                  string       `json:"folder,omitempty"`
 	Application             string       `json:"application,omitempty"`
+	Environment             string       `json:"environment,omitempty"`
 	OwnerEmail              string       `json:"owner_email,omitempty"`
 	OwnerName               string       `json:"owner_name,omitempty"`
 	OwnerID                 string       `json:"owner_id,omitempty"`
@@ -158,9 +160,13 @@ type OwnerMatch struct {
 	Email       string `json:"email"`
 	Name        string `json:"name,omitempty"`
 	Application string `json:"application,omitempty"`
+	Environment string `json:"environment,omitempty"`
 	OwnerID     string `json:"owner_id,omitempty"`
 	Create      bool   `json:"create"`
 	Rows        int    `json:"rows"`
+	// Missing names what the export does not say about an owner it creates,
+	// so the owner is not complete: it needs an application and an environment.
+	Missing []string `json:"missing,omitempty"`
 }
 
 // OwnerKey is how an owner is matched: its email (any case) in its
@@ -731,8 +737,9 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 	// A duplicate must not turn an expired observation into a usable row
 	// just by appearing first or omitting the date.
 	expired := make(map[string]time.Time)
+	notes := newGapNotes()
 	for _, row := range rows {
-		m := mapRow(row, now)
+		m := mapRow(row, now, notes)
 		if m.Outcome == OutcomeExpired {
 			expired[m.Fingerprint] = m.NotAfter
 		}
@@ -741,7 +748,7 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 		if reason != "" || review {
 			// Retain restrictions even when an unrelated field is malformed.
 			if m.Fingerprint == "" && row.Fields["certificate_pem"] != "" {
-				leaf := mapRow(Row{Fields: map[string]string{"certificate_pem": row.Fields["certificate_pem"]}}, now)
+				leaf := mapRow(Row{Fields: map[string]string{"certificate_pem": row.Fields["certificate_pem"]}}, now, notes)
 				m.Fingerprint = leaf.Fingerprint
 			}
 			for _, fp := range []string{normalizeFingerprint(row.Fields["fingerprint_sha256"]), m.Fingerprint} {
@@ -763,6 +770,9 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 			withheld[m.Fingerprint] = "The export gives conflicting expiry information for this certificate. Check the original certificate and preview again."
 		}
 	}
+	// A file that names no folder anywhere has no folder policy to miss. A row without a folder is a gap
+	// only beside rows that have one.
+	namesFolders := slices.ContainsFunc(report.Items, func(m Mapped) bool { return m.Folder != "" })
 	for index, m := range report.Items {
 		if inventoryOnly[m.Fingerprint] && m.Outcome == "" {
 			m.mergeSourceRoute(&SourceRoute{InventoryOnly: true})
@@ -810,7 +820,7 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 					} else if f.KeyAlgorithm == "" {
 						f.KeyAlgorithm = m.KeyAlgorithm
 					}
-				} else {
+				} else if namesFolders {
 					m.Gaps = append(m.Gaps, "no folder policy")
 				}
 			}
@@ -818,13 +828,18 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 				key := OwnerKey(m.OwnerEmail, m.Application)
 				o := owners[key]
 				if o == nil {
-					o = &OwnerMatch{Email: m.OwnerEmail, Name: m.OwnerName, Application: m.Application}
+					o = &OwnerMatch{Email: m.OwnerEmail, Name: m.OwnerName, Application: m.Application, Environment: m.Environment}
 					if id, ok := existing[key]; ok {
 						o.OwnerID = id
 					} else {
 						o.Create = true
 					}
 					owners[key] = o
+				}
+				if o.Environment == "" {
+					o.Environment = m.Environment
+				} else if m.Environment != "" && !strings.EqualFold(o.Environment, m.Environment) {
+					m.Gaps = append(m.Gaps, "owner is named with conflicting environments")
 				}
 				o.Rows++
 				m.OwnerID = o.OwnerID
@@ -857,6 +872,9 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 	}
 	sort.Slice(report.Folders, func(i, j int) bool { return report.Folders[i].Folder < report.Folders[j].Folder })
 	for _, o := range owners {
+		if o.Create {
+			o.Missing = missingOwnerFacts(*o)
+		}
 		report.Owners = append(report.Owners, *o)
 	}
 	sort.Slice(report.Owners, func(i, j int) bool {
@@ -873,6 +891,124 @@ func Map(rows []Row, existing ExistingOwners, now time.Time) Report {
 	return report
 }
 
+// missingOwnerFacts lists what an owner needs to be complete and the export left out.
+func missingOwnerFacts(o OwnerMatch) []string {
+	var missing []string
+	if o.Application == "" {
+		missing = append(missing, "application")
+	}
+	if o.Environment == "" {
+		missing = append(missing, "environment")
+	}
+	return missing
+}
+
+// gapNotes keeps the note about unknown columns for each distinct set of them. The rows of one
+// file nearly always share their columns, so the note is worked out once for the file and not
+// once for each of its rows. The rows of a JSON export can each name other fields, so the
+// closest known column is also looked for once for each name, and only for the first names of
+// a file.
+type gapNotes struct {
+	notes   map[string]string
+	nearest map[string]string
+}
+
+// maxComparedColumnNames is how many different unknown names of one file are compared with
+// the known columns.
+const maxComparedColumnNames = 100
+
+func newGapNotes() gapNotes {
+	return gapNotes{notes: map[string]string{}, nearest: map[string]string{}}
+}
+
+func (n gapNotes) gap(row Row) string {
+	key := strconv.Itoa(row.UnmappedCount) + "\x00" + strings.Join(row.UnmappedColumns, "\x00")
+	note, ok := n.notes[key]
+	if !ok {
+		note = n.unmappedGap(row)
+		n.notes[key] = note
+	}
+	return note
+}
+
+func (n gapNotes) closest(header string) string {
+	near, ok := n.nearest[header]
+	if !ok && len(n.nearest) < maxComparedColumnNames {
+		near = closestField(header)
+		n.nearest[header] = near
+	}
+	return near
+}
+
+// unmappedGap names the columns of a row that the column map does not know, each
+// with the closest column that it does know.
+func (n gapNotes) unmappedGap(row Row) string {
+	parts := make([]string, 0, len(row.UnmappedColumns))
+	for _, header := range row.UnmappedColumns {
+		part := strconv.Quote(header)
+		if near := n.closest(header); near != "" {
+			part += " (closest known column: " + near + ")"
+		}
+		parts = append(parts, part)
+	}
+	gap := "export fields have no destination in the column map"
+	if len(parts) == 0 {
+		return gap
+	}
+	gap += ": " + strings.Join(parts, ", ")
+	if more := row.UnmappedCount - len(parts); more > 0 {
+		gap += fmt.Sprintf(" and %d more", more)
+	}
+	return gap
+}
+
+// closestField returns the canonical column that header most resembles, or an
+// empty string when none is near enough to be a likely misspelling or another name for it.
+func closestField(header string) string {
+	h := strings.NewReplacer(" ", "_", "-", "_").Replace(strings.ToLower(strings.TrimSpace(header)))
+	if len(h) > maxComparedColumnName {
+		return ""
+	}
+	best, bestDistance := "", 4
+	for _, field := range Fields {
+		d := fieldDistance(h, field)
+		if strings.HasPrefix(field, h) && len(h) >= 3 || strings.Contains(field, h) && len(h) >= 4 || strings.Contains(h, field) && len(field) >= 6 {
+			d = min(d, 1)
+		}
+		if d < bestDistance {
+			best, bestDistance = field, d
+		}
+	}
+	return best
+}
+
+// maxComparedColumnName is the longest column name that is compared with the known columns. A
+// longer name is no misspelling of one of them, and comparing it costs the product of the lengths.
+const maxComparedColumnName = 40
+
+// fieldDistance is how far a column name is from a known column.
+var fieldDistance = editDistance
+
+func editDistance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
+}
+
 func appendOnce(list []string, v string) []string {
 	for _, have := range list {
 		if have == v {
@@ -884,10 +1020,10 @@ func appendOnce(list []string, v string) []string {
 
 // mapRow reads one row's certificate facts; Outcome stays empty for a row
 // that is usable so far.
-func mapRow(row Row, now time.Time) Mapped {
+func mapRow(row Row, now time.Time, notes gapNotes) Mapped {
 	m := Mapped{Row: row.Number, OwnerID: row.ResolvedOwnerID, UnmappedCount: row.UnmappedCount, UnmappedColumns: row.UnmappedColumns}
 	if row.UnmappedCount > 0 {
-		m.Gaps = append(m.Gaps, "export fields have no destination in the column map")
+		m.Gaps = append(m.Gaps, notes.gap(row))
 	}
 	f := row.Fields
 	if msg, bad := f["_error"]; bad {
@@ -903,7 +1039,7 @@ func mapRow(row Row, now time.Time) Mapped {
 		required := value == "true"
 		m.CutoverApprovalRequired = &required
 	}
-	m.Application = f["application"]
+	m.Application, m.Environment = f["application"], f["environment"]
 	m.OwnerEmail, m.OwnerName = f["owner_email"], f["owner_name"]
 	m.KeyAlgorithm = f["key_algorithm"]
 	if days, err := strconv.Atoi(f["renewal_window_days"]); err == nil && days > 0 && days <= 365 {

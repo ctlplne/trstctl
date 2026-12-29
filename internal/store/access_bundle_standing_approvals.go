@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/authz"
 )
 
 // AccessBundleStandingApproval approves, in advance, the privileged session
@@ -231,7 +233,7 @@ func (s *Store) HasLiveAccessBundleStandingApprovalByGranter(ctx context.Context
 		if marked && !found {
 			// A single-operator approval stands beside its granter's own grant
 			// or run only while the tenant's only operator holds it.
-			standing, err := s.SingleOperatorStandingTx(ctx, tx, tenantID, granter)
+			standing, err := s.SingleOperatorStandingTx(ctx, tx, tenantID, granter, authz.ApprovalAccessBundles)
 			if err != nil {
 				return err
 			}

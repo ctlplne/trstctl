@@ -39,6 +39,9 @@ import (
 // defaultEndpoint is the public PagerDuty Events API v2 enqueue endpoint.
 const defaultEndpoint = "https://events.pagerduty.com/v2/enqueue"
 
+// maxSummaryBytes is the longest summary the Events API takes.
+const maxSummaryBytes = 1024
+
 // Channel satisfies the notification template.
 var _ notify.Notifier = (*Channel)(nil)
 
@@ -109,8 +112,13 @@ func (c *Channel) Close() {
 // Name identifies the channel.
 func (c *Channel) Name() string { return "pagerduty" }
 
+func (c *Channel) TestDestination() (notify.TestDestination, error) {
+	return notify.IdentifyLockedTestDestination(c.routingKey, c.endpoint)
+}
+
 // Notify triggers a PagerDuty incident for the alert. It POSTs an Events API v2 trigger
-// event whose payload summary is notify.FormatMessage(alert). Only the vendor's exact
+// event whose payload summary is the first line of the message; the custom details carry
+// the whole detail. Only the vendor's exact
 // 202 response acknowledging the submitted dedup key is success; remote response bodies
 // are discarded (AN-8). The dedup key makes outbox retries address one incident (AN-6).
 func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
@@ -130,7 +138,7 @@ func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
 		EventAction: "trigger",
 		DedupKey:    dedupKey,
 		Payload: eventPayload{
-			Summary:  notify.FormatMessage(alert),
+			Summary:  notify.Headline(alert, maxSummaryBytes),
 			Source:   "trstctl",
 			Severity: pagerDutySeverity(alert.Severity),
 			CustomDetails: eventCustomDetails{
@@ -244,8 +252,8 @@ func scrubEndpoint(err error, endpoint string) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, netsec.ErrSSRFBlocked) {
-		return netsec.ErrSSRFBlocked
+	if refusal := notify.RedactedPolicyRefusal(err); refusal != nil {
+		return refusal
 	}
 	if endpoint != "" && strings.Contains(err.Error(), endpoint) {
 		return errRedacted
@@ -291,3 +299,6 @@ func (e *apiError) Error() string {
 // DeliverySettled reports that the receiver answered with an error status, so
 // nothing is still running on its side (notification outcome rule).
 func (e *apiError) DeliverySettled() bool { return true }
+
+// HTTPStatus is the status the receiver answered with, for the delivery failure class.
+func (e *apiError) HTTPStatus() int { return e.status }

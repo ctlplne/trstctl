@@ -539,6 +539,31 @@ func LegacyBackupHistoryRecord(
 	}, nil
 }
 
+// checkBackupSource refuses a live source message that a restore could not put
+// back under the same identity.
+func checkBackupSource(record BackupHistoryRecord, messageIDs []string) error {
+	event := record.Event
+	if event.ID == "" || event.Type == "" || event.TenantID == "" {
+		return fmt.Errorf("events: backup seq %d has an incomplete event envelope", record.Sequence)
+	}
+	if len(messageIDs) != 1 || messageIDs[0] == "" {
+		return fmt.Errorf(
+			"events: backup seq %d must carry exactly one canonical %s",
+			record.Sequence, jetstream.MsgIDHeader,
+		)
+	}
+	if !validEventMessageID(messageIDs[0], event.ID, record.Sequence) {
+		return fmt.Errorf(
+			"events: backup seq %d message id %q does not match event id %q or its position",
+			record.Sequence, messageIDs[0], event.ID,
+		)
+	}
+	if strings.TrimSpace(record.Subject) == "" {
+		return fmt.Errorf("events: backup seq %d has no subject", record.Sequence)
+	}
+	return nil
+}
+
 // ExportBackupHistoryThrough pins one active generation and emits its exact
 // sequence layout through cut. The callback receives compact gap ranges as well
 // as live raw messages. cut may be zero only for the empty prefix, and it may
@@ -578,70 +603,48 @@ func (l *Log) ExportBackupHistoryThrough(
 			}
 		}
 
-		var gapStart uint64
-		flushGap := func(through uint64) error {
-			if gapStart == 0 {
-				return nil
-			}
-			record := BackupHistoryRecord{Sequence: gapStart, GapThrough: through}
-			gapStart = 0
-			return yield(record)
+		// A message waits here until the event in it is proven to stand at its
+		// position. gapFrom is where the deleted sequences before it begin.
+		type waiting struct {
+			record     BackupHistoryRecord
+			messageIDs []string
+			gapFrom    uint64
 		}
-		for sequence := uint64(1); sequence <= cut; sequence++ {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			raw, err := stream.GetMsg(ctx, sequence)
-			if errors.Is(err, jetstream.ErrMsgNotFound) {
-				if gapStart == 0 {
-					gapStart = sequence
+		var queue []waiting
+		next := uint64(1)
+		positioned := l.positioned(func(Event) error {
+			ready := queue[0]
+			queue = queue[1:]
+			if ready.gapFrom != 0 {
+				if err := yield(BackupHistoryRecord{Sequence: ready.gapFrom, GapThrough: ready.record.Sequence - 1}); err != nil {
+					return err
 				}
-				continue
 			}
-			if err != nil {
-				return fmt.Errorf("events: export backup seq %d: %w", sequence, err)
-			}
-			if err := flushGap(sequence - 1); err != nil {
+			if err := checkBackupSource(ready.record, ready.messageIDs); err != nil {
 				return err
 			}
+			ready.record.MessageID = ready.messageIDs[0]
+			return yield(ready.record)
+		})
+		if err := positioned.finish(ctx, readRetainedThrough(ctx, l.retainedTransport(stream, info), 1, cut, func(raw *jetstream.RawStreamMsg) error {
 			event, err := l.decodeStored(raw.Data, raw.Sequence)
 			if err != nil {
 				return err
 			}
-			if err := l.verifyAuthenticatedPosition(ctx, event); err != nil {
-				return err
+			message := waiting{messageIDs: raw.Header.Values(jetstream.MsgIDHeader), record: BackupHistoryRecord{
+				Sequence: raw.Sequence, Subject: raw.Subject, Stored: append([]byte(nil), raw.Data...), Event: event,
+			}}
+			if raw.Sequence > next {
+				message.gapFrom = next
 			}
-			if event.ID == "" || event.Type == "" || event.TenantID == "" {
-				return fmt.Errorf("events: backup seq %d has an incomplete event envelope", sequence)
-			}
-			messageIDs := raw.Header.Values(jetstream.MsgIDHeader)
-			if len(messageIDs) != 1 || messageIDs[0] == "" {
-				return fmt.Errorf(
-					"events: backup seq %d must carry exactly one canonical %s",
-					sequence, jetstream.MsgIDHeader,
-				)
-			}
-			if !validEventMessageID(messageIDs[0], event.ID, sequence) {
-				return fmt.Errorf(
-					"events: backup seq %d message id %q does not match event id %q or its position",
-					sequence, messageIDs[0], event.ID,
-				)
-			}
-			if strings.TrimSpace(raw.Subject) == "" {
-				return fmt.Errorf("events: backup seq %d has no subject", sequence)
-			}
-			if err := yield(BackupHistoryRecord{
-				Sequence:  sequence,
-				Subject:   raw.Subject,
-				MessageID: messageIDs[0],
-				Stored:    append([]byte(nil), raw.Data...),
-				Event:     event,
-			}); err != nil {
-				return err
-			}
+			next = raw.Sequence + 1
+			queue = append(queue, message)
+			return positioned.add(ctx, event)
+		})); err != nil {
+			return err
 		}
-		if cut > 0 {
-			if err := flushGap(cut); err != nil {
+		if next <= cut {
+			if err := yield(BackupHistoryRecord{Sequence: next, GapThrough: cut}); err != nil {
 				return err
 			}
 		}

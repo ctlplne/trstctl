@@ -68,7 +68,7 @@ func (c *IssuerController) syncKubernetesCSR(ctx context.Context, csr map[string
 	if c.approver != nil && backed && !csrNamesNamespacedIssuer(csr) && !isKubernetesCSRFinished(csr) && !isKubernetesCSRApproved(csr) {
 		decided, err := c.decideKubernetesCSR(ctx, csr, config)
 		if err != nil {
-			return false, failedPosture(current), err
+			return false, failedPostureBy(current, err), err
 		}
 		csr = decided
 		current = kubernetesCSRPosture(csr, backed, bindingReason)
@@ -78,7 +78,7 @@ func (c *IssuerController) syncKubernetesCSR(ctx context.Context, csr map[string
 	}
 	updated, err := c.signKubernetesCSR(ctx, csr, config)
 	if err != nil {
-		return false, failedPosture(current), err
+		return false, failedPostureBy(current, err), err
 	}
 	// Use the API server's update response, not the pre-reconcile list
 	// object. In particular, resourceVersion must describe the exact object
@@ -152,6 +152,11 @@ func (c *IssuerController) csrIssuerConfig(csr map[string]any, issuers, clusterI
 // same-named issuer supplies the lifetime cap; none of them may be looser
 // than the strictest.
 func strictestTTLCap(config issuerConfig, name string, issuers, clusterIssuers map[string]issuerConfig) issuerConfig {
+	// The rule of the ClusterIssuer wins over the one of a namespaced Issuer of the same name,
+	// for the same reason: the requester chooses which of them backs the request.
+	if rule := clusterIssuers[name].profileName; rule != "" {
+		config.profileName = rule
+	}
 	tighten := func(c issuerConfig) {
 		if c.ttlCap > 0 && (config.ttlCap == 0 || c.ttlCap < config.ttlCap) {
 			config.ttlCap = c.ttlCap
@@ -188,13 +193,17 @@ func (c *IssuerController) signKubernetesCSR(ctx context.Context, csr map[string
 	if err != nil {
 		return nil, err
 	}
-	ttl, err := kubernetesCSRRequestedTTL(spec)
+	ttl, named, err := kubernetesCSRRequestedTTL(spec)
 	if err != nil {
 		return nil, err
 	}
-	chainPEM, err := c.signer.Sign(withCSRUsages(ctx, specUsages(spec)), csrDER, config.limitTTL(ttl))
+	signCtx := withIssuerProfile(withCSRUsages(ctx, specUsages(spec)), config.profileName)
+	if !named {
+		signCtx = withDefaultLifetime(signCtx, config.ttlCap)
+	}
+	chainPEM, err := c.signer.Sign(signCtx, csrDER, config.limitTTL(ttl))
 	if err != nil {
-		return nil, fmt.Errorf("k8s: sign CertificateSigningRequest: %w", err)
+		return nil, permanentSignerRefusal(fmt.Errorf("k8s: sign CertificateSigningRequest: %w", err))
 	}
 	if strings.TrimSpace(string(chainPEM)) == "" {
 		return nil, fmt.Errorf("k8s: sign CertificateSigningRequest: empty certificate chain")

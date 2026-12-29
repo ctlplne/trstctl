@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,21 +28,51 @@ def load(name, file):
 units = load("go_test_units", "go-test-units.py")
 shard = load("go_test_shard", "go-test-shard.py")
 
-# A fake `go test`: -list prints the package's tests; a run records which tests it ran (by its -run pattern, or all),
-# writes an atomic profile, and fails when FAKE_FAIL names one of them.
+# A fake `go`: `test -c` writes a program that is this same script with the package's name, and logs the build and
+# whether another was going on. A program lists its tests or runs them; so does `go test`. A run records which tests
+# it ran (by its pattern, or all), writes an atomic profile, and fails when FAKE_FAIL names one of them.
 FAKE_GO = r'''
-import os, re, sys
+import os, re, shutil, sys, time
+from pathlib import Path
 args = sys.argv[1:]
 log = os.environ["FAKE_LOG"]
-tests = {"example/big": ["TestA", "TestB", "TestC", "TestD", "TestE", "ExampleF"], "example/small": ["TestS"], "example/other": ["TestO"]}
-if "-list" in args:
-    pkg = args[-1]
-    print("\n".join(tests[pkg]))
-    print("ok  \t" + pkg + "\t0.01s")
+tests = {"example/big": ["TestA", "TestB", "TestC", "TestD", "TestE", "ExampleF"], "example/large": ["TestL", "TestM"],
+         "example/small": ["TestS"], "example/other": ["TestO"]}
+me = Path(sys.argv[0])
+if args[:2] == ["test", "-c"]:
+    out = Path(args[args.index("-o") + 1])
+    busy = Path(log + ".building")
+    with open(log + ".builds", "a") as f:
+        f.write(args[-1] + (" beside another" if busy.exists() else "") + "\n")
+    busy.touch()
+    time.sleep(0.05)
+    shutil.copy2(me, out)
+    busy.unlink()
+    sys.exit(1 if os.environ.get("FAKE_NO_BUILD") == "1" else 0)
+if args[:1] == ["env"]:
+    print("/fake/goroot")
     sys.exit(0)
-pattern = args[args.index("-run") + 1] if "-run" in args else None
-profile = next(a.split("=", 1)[1] for a in args if a.startswith("-coverprofile="))
+if args[:1] == ["list"]:
+    print(Path(log).parent)
+    sys.exit(0)
+if me.name.endswith(".test"):
+    if os.environ["GOROOT"] != "/fake/goroot" or not os.environ["PATH"].startswith("/fake/goroot/bin") or Path.cwd().resolve() != Path(log).parent.resolve():
+        sys.exit("not in the place go test would run it")
+    args.append("example/" + me.name[:-len(".test")])
+if "-test.list" in args:
+    print("\n".join(tests[args[-1]]))
+    sys.exit(0)
+if args[:1] == ["test"]:
+    Path(log + ".toolexec").write_text("".join(a.split("=", 1)[1] for a in args if a.startswith("-toolexec=")))
+pattern = next((a.split("=", 1)[1] for a in args if a.startswith("-test.run=")), None)
+profile = next(a.split("=", 1)[1] for a in args if a.startswith(("-coverprofile=", "-test.coverprofile=")))
 pkgs = [a for a in args if a.startswith("example/")]
+if me.name.endswith(".test"):
+    helper = me.parent / "helper"  # two slices of one package must not meet here
+    if helper.exists():
+        sys.exit("another slice runs in the same directory")
+    helper.touch()
+    time.sleep(0.1)
 ran = []
 for pkg in pkgs:
     ran += [pkg + "." + t for t in tests[pkg] if pattern is None or re.fullmatch(pattern, t)]
@@ -103,6 +134,10 @@ class UnitsTests(unittest.TestCase):
                                      "--timeout", "1m", "--coverpkg", "./...", "--coverprofile", str(out), *unit_args],
                                     env={**os.environ, "FAKE_LOG": str(log), **(env or {})}, capture_output=True, text=True)
             ran = log.read_text().split() if log.exists() else []
+            builds = Path(str(log) + ".builds")
+            self.builds = builds.read_text().splitlines() if builds.exists() else []
+            toolexec = Path(str(log) + ".toolexec")
+            self.toolexec = toolexec.read_text() if toolexec.exists() else ""
             return result, ran, out.read_text() if out.exists() else None
 
     def test_slices_run_every_test_once_beside_the_plain_packages(self):
@@ -113,6 +148,40 @@ class UnitsTests(unittest.TestCase):
         self.assertEqual(len(big), len(set(big)))
         self.assertIn("example/small.TestS", ran)
         self.assertTrue(profile.startswith("mode: atomic\n") and profile.count("mode:") == 1 and "example/big.TestA.go" in profile)
+
+    def test_a_sliced_package_is_built_once_and_alone(self):
+        result, ran, _ = self.run_lane(["example/large#0/2", "example/big#0/2", "example/big#1/2", "example/large#1/2"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(sorted(self.builds), ["example/big", "example/large"])
+        self.assertEqual(len(ran), 8)
+
+    def test_the_plain_packages_link_one_at_a_time(self):
+        result, _, _ = self.run_lane(["example/small", "example/other"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.toolexec, str(units.ONE_LINK))
+        with tempfile.TemporaryDirectory(prefix="one-link-") as directory:
+            root = Path(directory)
+            for name in ("link", "compile"):
+                tool = root / name
+                tool.write_text(f'#!/bin/sh\nset -eu\nif [ "$1" = fail ]; then exit 7; fi\n'
+                                f'mkdir "{root}/{name}.busy" 2>/dev/null || echo "$1" >> "{root}/{name}.beside"\n'
+                                f'sleep 0.3\nrmdir "{root}/{name}.busy" 2>/dev/null || true\necho "$1" >> "{root}/{name}.ran"\n')
+                tool.chmod(0o700)
+            env = {**os.environ, "TMPDIR": directory}
+            for name in ("link", "compile"):
+                together = [subprocess.Popen([str(units.ONE_LINK), str(root / name), f"package {n}"], env=env) for n in range(3)]
+                self.assertEqual([one.wait() for one in together], [0, 0, 0])
+                self.assertEqual(sorted((root / f"{name}.ran").read_text().splitlines()), ["package 0", "package 1", "package 2"])
+                self.assertEqual(subprocess.call([str(units.ONE_LINK), str(root / name), "fail"], env=env), 7)
+            self.assertTrue((root / "compile.beside").exists(), "the other tools wait for nobody")
+            if shutil.which("flock"):
+                self.assertFalse((root / "link.beside").exists(), "two linkers ran side by side")
+
+    def test_a_package_that_does_not_build_fails_the_lane(self):
+        result, ran, profile = self.run_lane(["example/big#0/2"], {"FAKE_NO_BUILD": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not build the tests of example/big", result.stdout)
+        self.assertEqual((ran, profile), ([], None))
 
     def test_a_failing_slice_fails_the_lane_and_prints_its_output(self):
         # Sorted, the big package's tests are ExampleF TestA TestB TestC TestD TestE; slice 2 of 3 is TestB, TestE.

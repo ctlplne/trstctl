@@ -309,13 +309,11 @@ func (s *Store) ListSecretMigrations(ctx context.Context, tenantID string, limit
 // name until cutover, or "" when the store does.
 func (s *Store) SecretMigrationSourceWriter(ctx context.Context, tenantID, name string) (string, error) {
 	var id string
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `
+	err := s.tenantQueryRow(ctx, tenantID, `
 			SELECT o.migration_id::text FROM secret_migration_objects o
 			  JOIN secret_migrations m ON m.tenant_id = o.tenant_id AND m.id = o.migration_id
 			 WHERE o.tenant_id = $1 AND o.name = $2 AND o.writer = 'source' AND o.rollback = '' AND m.state = 'staged'
-			 LIMIT 1`, tenantID, name).Scan(&id)
-	})
+			 LIMIT 1`, []any{tenantID, name}, func(row pgx.Row) error { return row.Scan(&id) })
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

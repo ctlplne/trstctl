@@ -53,9 +53,10 @@ type AuditAnchoringStatus struct {
 }
 
 const auditAnchorVerification = "Each anchor is an audit.anchored record in this tenant's audit log. Export an unbroken run of records " +
-	"(no content filter) and verify it offline with `trstctl audit verify --tsa-root <root> --anchor-cadence <cadence>`: " +
-	"every anchor's head must be reproduced by the export's chain, no record may enter the chain after an anchor it predates, " +
-	"and every record must be covered by an anchor within the cadence."
+	"without content filters. For a signed JWS export, pin the audit keys and TSA root independently. " +
+	"Verify offline with `trstctl-cli audit verify --artifact audit-evidence.jws.json --audit-jwks audit.jwks.json --tsa-root tsa-root.pem --anchor-cadence <cadence>`. " +
+	"Use the configured interval in place of <cadence>. Each anchor must match the chain. " +
+	"Every record must be covered within the cadence, and no record may enter the chain after an anchor it predates."
 
 func auditAnchorParams() []param {
 	return []param{{name: "limit", typ: "integer", desc: "most recent anchors to return (default 50, maximum 500)"}}

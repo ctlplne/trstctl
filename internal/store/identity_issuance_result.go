@@ -25,15 +25,28 @@ type IdentityIssuanceResult struct {
 }
 
 // IdentityIssuanceDelivery exposes only safe bookkeeping from the exact
-// accepted command. Receiver payloads and diagnostics remain private.
+// accepted command. Only a closed local category may describe a failed attempt.
 type IdentityIssuanceDelivery struct {
-	Status   string
-	Attempts int
-	Agent    bool
+	Status      string
+	Attempts    int
+	Agent       bool
+	FailureCode string
 }
 
+// Keep the common lookup as a plain equality. A generic plan cannot simplify a
+// parameterized OR across legacy and agent CSR keys.
+const (
+	issuedCertificateSQL = `SELECT ` + certificateColumns + ` FROM certificates
+            WHERE tenant_id = $1 AND issuance_idempotency_key <> '' AND issuance_idempotency_key = $2 ORDER BY id LIMIT 2`
+	issuedByHostJobSQL = `SELECT ` + certificateColumns + ` FROM certificates
+            WHERE tenant_id = $1 AND issuance_idempotency_key <> '' AND (issuance_idempotency_key = $2 OR
+                ($3::text <> '' AND issuance_idempotency_key LIKE 'agentcsr:%' AND
+                  (split_part(issuance_idempotency_key,':',2)=$3 OR
+                    (split_part(issuance_idempotency_key,':',2)='v2' AND split_part(issuance_idempotency_key,':',3)=$4)))) ORDER BY id LIMIT 2`
+)
+
 // GetIdentityIssuanceResult never signs, drains work or replays the global log.
-// The bounded reads use the same tenant/RLS transaction. A certificate key is
+// The bounded reads run under the tenant's RLS, together as a rule. A certificate key is
 // derived only after the identity's own immutable transition proves that key.
 func (s *Store) GetIdentityIssuanceResult(ctx context.Context, tenantID, identityID, requestKey string) (IdentityIssuanceResult, error) {
 	requestKey = strings.TrimSpace(requestKey)
@@ -41,62 +54,49 @@ func (s *Store) GetIdentityIssuanceResult(ctx context.Context, tenantID, identit
 	if requestKey == "" || len(requestKey) > 256 {
 		return result, fmt.Errorf("store: bounded issuance request key required")
 	}
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT seq FROM identity_transitions
+	// Read the certificate after delivery bookkeeping. A receiver that
+	// records its public result before failing must still expose that leaf.
+	key := "issue:transition:" + requestKey
+	receiptArgs := []any{tenantID, "transition:" + requestKey, identityID}
+	certificateArgs := []any{tenantID, key}
+	ctx = s.WithUpcomingReads(ctx, tenantID, TenantRead{sql: issuanceReceiptsSQL, args: receiptArgs},
+		TenantRead{sql: issuedCertificateSQL, args: certificateArgs})
+	count := 0
+	if err := s.tenantQuery(ctx, tenantID, `SELECT seq FROM identity_transitions
 			WHERE tenant_id = $1 AND identity_id = $2 AND idempotency_key = $3
 			  AND event_type = 'identity.issued' AND from_state = 'requested' AND to_state = 'issued'
 			  AND idempotency_key <> ''
-			ORDER BY seq LIMIT 2`, tenantID, identityID, requestKey)
-		if err != nil {
-			return err
-		}
-		count := 0
+			ORDER BY seq LIMIT 2`, []any{tenantID, identityID, requestKey}, func(rows pgx.Rows) error {
 		for rows.Next() {
 			var seq int64
 			if err := rows.Scan(&seq); err != nil {
-				rows.Close()
 				return err
 			}
 			count++
 		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
-		if count == 0 {
-			return pgx.ErrNoRows
-		}
-		if count != 1 {
-			return ErrIdempotencyConflict
-		}
-		delivery, hostJob, err := issuanceReceiptsTx(ctx, tx, tenantID, identityID, requestKey)
-		if err != nil {
-			return err
-		}
-		result.Delivery = delivery
-		// Read the certificate after delivery bookkeeping. A receiver that
-		// records its public result before failing must still expose that leaf.
-		// Keep the common lookup as a plain equality. A generic plan cannot
-		// simplify a parameterized OR across legacy and agent CSR keys.
-		const lookup = `SELECT ` + certificateColumns + ` FROM certificates
-            WHERE tenant_id = $1 AND issuance_idempotency_key <> '' AND `
-		const order = ` ORDER BY id LIMIT 2`
-		key := "issue:transition:" + requestKey
-		if hostJob == 0 {
-			rows, err = tx.Query(ctx, lookup+`issuance_idempotency_key = $2`+order, tenantID, key)
-		} else {
-			legacy, ref := agentCSRJobKeyArgs(tenantID, hostJob)
-			rows, err = tx.Query(ctx, lookup+`(issuance_idempotency_key = $2 OR
-                ($3::text <> '' AND issuance_idempotency_key LIKE 'agentcsr:%' AND
-                  (split_part(issuance_idempotency_key,':',2)=$3 OR
-                    (split_part(issuance_idempotency_key,':',2)='v2' AND split_part(issuance_idempotency_key,':',3)=$4))))`+order,
-				tenantID, key, legacy, ref)
-		}
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
+		return rows.Err()
+	}); err != nil {
+		return result, err
+	}
+	if count == 0 {
+		return result, pgx.ErrNoRows
+	}
+	if count != 1 {
+		return result, ErrIdempotencyConflict
+	}
+	var hostJob int64
+	if err := s.tenantQuery(ctx, tenantID, issuanceReceiptsSQL, receiptArgs, func(rows pgx.Rows) (err error) {
+		result.Delivery, hostJob, err = readIssuanceReceipts(rows, identityID)
+		return err
+	}); err != nil {
+		return result, err
+	}
+	query := issuedCertificateSQL
+	if hostJob != 0 {
+		legacy, ref := agentCSRJobKeyArgs(tenantID, hostJob)
+		query, certificateArgs = issuedByHostJobSQL, []any{tenantID, key, legacy, ref}
+	}
+	err := s.tenantQuery(ctx, tenantID, query, certificateArgs, func(rows pgx.Rows) error {
 		for rows.Next() {
 			if result.Certificate != nil {
 				return ErrIdempotencyConflict
@@ -117,30 +117,26 @@ func (s *Store) GetIdentityIssuanceResult(ctx context.Context, tenantID, identit
 	return result, err
 }
 
-// issuanceReceiptsTx reads the CA command and its optional agent handoff in one
+// issuanceReceiptsSQL reads the CA command and its optional agent handoff in one
 // snapshot. Each key has a separate indexed lookup and duplicate check. A host
 // can still be waiting for a signature after the CA command reports delivery.
-func issuanceReceiptsTx(ctx context.Context, tx pgx.Tx, tenantID, identityID, requestKey string) (*IdentityIssuanceDelivery, int64, error) {
-	rows, err := tx.Query(ctx, `(SELECT false, id, status, attempts, destination, payload FROM outbox
+const issuanceReceiptsSQL = `(SELECT false, id, status, attempts, destination, payload, COALESCE(last_error,'') FROM outbox
         WHERE tenant_id=$1 AND idempotency_key=$2 LIMIT 2)
         UNION ALL
-        (SELECT true, id, status, attempts, destination, NULL::bytea FROM outbox
+        (SELECT true, id, status, attempts, destination, NULL::bytea, COALESCE(last_error,'') FROM outbox
         WHERE tenant_id=$1 AND idempotency_key='host-issue:issue:' || $2 AND destination='endpoint.renew'
-          AND required_agent_role IN ('host','network')
-          AND convert_from(payload,'UTF8')::jsonb->>'identity_id'=$3::text LIMIT 2)`,
-		tenantID, "transition:"+requestKey, identityID)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
+          AND required_agent_role IN ('host', 'host_led', 'network')
+          AND convert_from(payload,'UTF8')::jsonb->>'identity_id'=$3::text LIMIT 2)`
+
+func readIssuanceReceipts(rows pgx.Rows, identityID string) (*IdentityIssuanceDelivery, int64, error) {
 	var parent, host *IdentityIssuanceDelivery
 	var hostJob int64
 	for rows.Next() {
 		var delivery IdentityIssuanceDelivery
 		var id int64
-		var destination string
+		var destination, reason string
 		var payload []byte
-		if err := rows.Scan(&delivery.Agent, &id, &delivery.Status, &delivery.Attempts, &destination, &payload); err != nil {
+		if err := rows.Scan(&delivery.Agent, &id, &delivery.Status, &delivery.Attempts, &destination, &payload, &reason); err != nil {
 			return nil, 0, err
 		}
 		if delivery.Attempts < 0 {
@@ -151,6 +147,7 @@ func issuanceReceiptsTx(ctx context.Context, tx pgx.Tx, tenantID, identityID, re
 		default:
 			return nil, 0, fmt.Errorf("store: unknown issuance delivery state")
 		}
+		delivery.FailureCode = signingAttemptCode(delivery.Status, reason, delivery.Agent)
 		if delivery.Agent {
 			if host != nil || id <= 0 {
 				return nil, 0, ErrIdempotencyConflict

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // ---- DOCS-010: the ee/ README package listing equals `ls ee/` ------------------
@@ -42,6 +44,7 @@ var eePackageBullet = regexp.MustCompile("(?m)^- `ee/([A-Za-z0-9_.-]+)`:")
 // nothing it names under ee/ may be absent from the tree, and nothing in the tree
 // may be absent from it.
 func TestEEReadmeListingMatchesTree(t *testing.T) {
+	repotree.NeedPaidCode(t)
 	const readmeRel = "../ee/README.md"
 	const caption = "## Packages (`ls ee/`)"
 

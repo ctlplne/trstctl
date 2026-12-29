@@ -14,9 +14,25 @@ import (
 	"trstctl.com/trstctl/internal/connector"
 )
 
-// Do not copy a command line, path, arbitrary connector error or child output
-// into a renewal record. The control plane still receives the original phrase.
-func recordHostInstallFailure(job Job, intent DeployIntent, cause error) {
+// The reason is made of fixed sentences. A command line, an arbitrary connector
+// error and a whole child output are never copied; hostFailureDetail adds the
+// scrubbed, bounded lines that a repair needs.
+func recordHostInstallFailure(job Job, intent DeployIntent, cause error, material Material) []string {
+	step, reason := hostInstallFailureReason(intent, cause)
+	detail := hostFailureDetail(cause, material)
+	recordDeployFailure(job, intent, step, reason, detail...)
+	return detail
+}
+
+// hostInstallFailureReason says which step failed and why, in fixed sentences only.
+func hostInstallFailureReason(intent DeployIntent, cause error) (string, string) {
+	var material *hostMaterialError
+	if errors.As(cause, &material) {
+		return DeployStepMaterial, "Nothing was changed on this host: " + material.reason + "."
+	}
+	if why := connector.DeploymentMaterialReason(cause); why != "" {
+		return DeployStepMaterial, "Nothing was changed on this host: " + why + "."
+	}
 	step := DeployStepConnector
 	reason := "Installation failed."
 	switch hostInstallFailurePhrase(cause) {
@@ -24,6 +40,8 @@ func recordHostInstallFailure(job Job, intent DeployIntent, cause error) {
 		step, reason = DeployStepSandbox, "The connector was refused permission to install the files."
 	case transport.RenewInstallFailedConfigTest:
 		step, reason = DeployStepConfiguration, "The service configuration test failed before activation."
+	case transport.RenewInstallSignInRefused:
+		step, reason = DeployStepReload, "The local management interface refused the password. Trying again too often can lock the account, so the action waits 5, then 15, then 60 minutes; a changed password file is tried at once."
 	case transport.RenewInstallFailedReload:
 		step, reason = DeployStepReload, "The service reload failed."
 		if intent.Connector == "mysql" {
@@ -33,9 +51,12 @@ func recordHostInstallFailure(job Job, intent DeployIntent, cause error) {
 	var status *exec.ExitError
 	switch {
 	case errors.Is(cause, connector.ErrLocalPathRefused):
-		reason += " The destination path was refused by the local file policy."
+		reason += " The host refused a destination path: " + connector.LocalPathDetail(cause) + "."
 	case errors.Is(cause, os.ErrPermission):
 		reason += " The operating system reported permission denied."
+		if path := connector.LocalPathDetail(cause); path != "" {
+			reason += " " + path + "."
+		}
 	case errors.Is(cause, os.ErrNotExist):
 		reason += " A required file or command is missing."
 	case errors.Is(cause, context.DeadlineExceeded):
@@ -48,7 +69,7 @@ func recordHostInstallFailure(job Job, intent DeployIntent, cause error) {
 	if hint := connector.LocalActivationHint(cause); hint != "" {
 		reason += " " + hint
 	}
-	recordDeployFailure(job, intent, step, reason)
+	return step, reason
 }
 
 // Do not infer success from an earlier attempt or a successful reload.
@@ -73,11 +94,31 @@ func mysqlRecoveryDetail(cause error) string {
 	return ""
 }
 
+// serviceConfigurationTest is the command an administrator runs for the test
+// the connector ran.
+func serviceConfigurationTest(service string) string {
+	switch service {
+	case "nginx":
+		return "nginx -t"
+	case "apache":
+		return "apachectl configtest"
+	case "haproxy":
+		return "haproxy -c -f <its configuration file>"
+	}
+	return ""
+}
+
 func deployRecoveryHint(service, step, reason string) string {
 	var next string
 	switch step {
 	case DeployStepConfiguration:
-		next = "Review the service configuration and file access under the service account. Check the active certificate and the files on disk before retrying."
+		// The command's own output is never kept (it can quote a private
+		// file), so name the command that shows it.
+		next = "Run the service's configuration test on this host to see its own message"
+		if test := serviceConfigurationTest(service); test != "" {
+			next += ": " + test
+		}
+		next += ". Then review the configuration and file access under the service account. Check the active certificate and the files on disk before retrying."
 	case DeployStepReload:
 		next = "Check the service log, worker startup and file permissions. Compare the live certificate with the files on disk before retrying."
 		if service == "mysql" {
@@ -91,7 +132,9 @@ func deployRecoveryHint(service, step, reason string) string {
 		next = "Check the approved host profile and destination. Ask the administrator to review any mismatch."
 	case DeployStepIntent:
 		next = "Review the job and destination settings before requesting another deployment."
-	case DeployStepMaterial, DeployStepRedeem:
+	case DeployStepMaterial:
+		next = "Check that this agent is not older than the control plane, then the certificate_trust and TPM settings in its host profile, and start the deployment again."
+	case DeployStepRedeem:
 		next = "Check the job claim and credential references for this attempt."
 	default:
 		next = "Check the destination settings, service logs and active certificate before retrying."

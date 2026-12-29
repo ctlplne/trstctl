@@ -31,7 +31,7 @@ import (
 //     closed here rather than becoming a certificate that gets flagged later.
 //     Every issuance is appended to the journal file.
 //   - The journal IS the reconciliation artifact: when a path (or a courier)
-//     exists, `trstctl edge delegations reconcile -f <journal>` posts it. The
+//     exists, `trstctl-cli edge delegations reconcile -f <journal>` posts it. The
 //     agent needs no network client of its own for this.
 
 type edgeCAOptions struct {
@@ -372,7 +372,7 @@ func runEdgeIssue(opts edgeCAOptions, host string) error {
 	}
 	fmt.Printf("issued serial %s, expires %s\n", leaf.SerialHex, leaf.NotAfter.UTC().Format(time.RFC3339))
 	fmt.Printf("certificate: %s  key: %s  journal: %s\n", certOut, keyOut, opts.journal)
-	fmt.Println("reconcile the journal when a path exists: trstctl edge delegations reconcile <id> -f " + opts.journal)
+	fmt.Println("reconcile the journal when a path exists: trstctl-cli edge delegations reconcile <id> -f " + opts.journal)
 	return nil
 }
 

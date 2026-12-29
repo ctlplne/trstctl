@@ -60,8 +60,26 @@ func (o CBOMTLSOutcome) Coverage(id string, at time.Time) CBOMTLSCoverage {
 	default:
 		r.Reason = "No TLS observation was saved for this service. Its current cryptography is unknown."
 		r.NextStep = "Confirm the service address and availability with its owner, then review the service again."
+		if privateCBOMLocation(o.Location) {
+			r.Reason = "The address is private and the control plane refuses private addresses unless an operator allows the range, so no TLS observation was saved."
+			r.NextStep = "Ask the operator to list the range in TRSTCTL_CBOM_PRIVATE_EGRESS_CIDRS and restart the control plane, then review the service again with allow_private_endpoint. Discovery results already cover services a scan agent saw."
+		}
 	}
 	return r
+}
+
+// privateCBOMLocation reports whether a service address is a private, loopback or
+// link-local IP literal, or the name localhost: the addresses the probe refuses by default.
+func privateCBOMLocation(location string) bool {
+	host, _, err := net.SplitHostPort(location)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast())
 }
 
 // ApplyCBOMTLSAssessmentTx updates the latest outcome and latest successful
@@ -164,7 +182,7 @@ func (s *Store) CBOMTLSOwners(ctx context.Context, tenantID string, locations []
    JOIN deployment_targets d ON d.tenant_id=i.tenant_id AND d.id::text=member->>'target_id'
     AND d.revision_id=member->>'revision' AND d.enabled
    LEFT JOIN owners o ON o.tenant_id=i.tenant_id AND o.id=i.owner_id
-   WHERE i.tenant_id=$1 AND i.status NOT IN ('retired','revoked')
+   WHERE i.tenant_id=$1 AND i.status NOT IN ('retired','revoked','handed_over')
     AND i.application_backend_review IS NOT NULL
     AND lower(btrim(d.config->>'verify_address'))=ANY($2::text[])
    GROUP BY lower(btrim(d.config->>'verify_address'))

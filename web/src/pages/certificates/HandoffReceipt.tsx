@@ -108,6 +108,16 @@ export function HandoffReceipt({
               : "certHandoff.live",
         )}
       </p>
+      {wave.status === "rolled_back" && (
+        <>
+          <p>
+            {typeof wave.withdrawn === "number" && Number.isSafeInteger(wave.withdrawn) && wave.withdrawn >= 0
+              ? t("certHandoff.withdrawn", { count: wave.withdrawn })
+              : t("certHandoff.withdrawnUnknown")}
+          </p>
+          <p>{t("certHandoff.operatorRecovery")}</p>
+        </>
+      )}
       {wave.rollback_reason && <p>{wave.rollback_reason}</p>}
       {wave.issuer && (
         <p>

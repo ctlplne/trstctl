@@ -48,6 +48,11 @@ func CARegistrations(e eventspec.Event) ([]DependencyRegisteredV1, error) {
 				return nil, fmt.Errorf("depstate: historical managed CA leaf requires event id")
 			}
 			dependentID = caevent.LegacyManagedCAInventoryID(e)
+		case e.Type == caevent.EventCAIntermediateCSRIssued && caevent.SignedIntermediateKeepsCertificate(e.Data):
+			if leaf.ID == "" {
+				return nil, fmt.Errorf("depstate: signed CA certificate requires inventory id")
+			}
+			dependentID = leaf.ID
 		case e.Type == caevent.EventCAIssuedCertificate && e.SchemaVersion == caevent.CASecretInventorySchemaVersion:
 			if e.ID == "" {
 				return nil, fmt.Errorf("depstate: PKI secret leaf requires event id")

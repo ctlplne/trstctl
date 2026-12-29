@@ -16,13 +16,20 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
-const maxNHIInventoryRowsPerSource = 10000
+// maxNHIInventoryRowsPerSource is the most rows the inventory reads of one kind. A source that
+// has more is named in the response and the inventory says that it is not complete.
+var maxNHIInventoryRowsPerSource = 50000
+
+// nhiInventoryPageRows is how many rows one database read returns while the inventory pages
+// through a source.
+const nhiInventoryPageRows = 5000
 
 const nhiInventoryCountingMode = "durable_source_records_not_unique_credentials"
 
 var nhiInventoryCoverage = []string{
 	"certificate",
 	"ssh_key",
+	"private_key",
 	"secret",
 	"api_key",
 	"oauth_app",
@@ -42,6 +49,19 @@ type nhiInventoryResponse struct {
 	Summary       map[string]int            `json:"summary"`
 	RecordSummary nhiInventoryRecordSummary `json:"record_summary"`
 	Coverage      []string                  `json:"coverage"`
+	// WithoutOwnerByKind counts the records that name no owner, for each kind of
+	// record, and WithoutOwnerScope says what that covers.
+	WithoutOwnerByKind map[string]int `json:"without_owner_by_kind"`
+	WithoutOwnerScope  string         `json:"without_owner_scope"`
+	// Complete is false when a source has more records than the inventory reads. Every count
+	// then covers the records read, and TruncatedSources names the sources that were cut.
+	Complete         bool     `json:"complete"`
+	TruncatedSources []string `json:"truncated_sources"`
+	// ItemsTotal is the number of records the counts cover. Items holds the first rows of them
+	// when the request names a limit.
+	ItemsTotal int `json:"items_total"`
+	// Notice says in words that the counts are not complete; it is empty when they are.
+	Notice string `json:"notice,omitempty"`
 }
 
 // nhiInventoryRecordSummary names the denominator behind the Home cockpit.
@@ -77,6 +97,16 @@ type nhiInventoryItem struct {
 	NotAfter     *time.Time      `json:"not_after,omitempty"`
 	DiscoveredAt *time.Time      `json:"discovered_at,omitempty"`
 	CreatedAt    time.Time       `json:"created_at"`
+	// May says what the record may do, as far as trstctl knows it.
+	May []string `json:"may"`
+	// LastUsed is "recorded" with LastUsedAt, "never" where every use would have
+	// been recorded and there is none, or "not_recorded" where nothing can know.
+	LastUsed   string     `json:"last_used"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	// EndsBy says what ends it.
+	EndsBy string `json:"ends_by"`
+	// AlsoFound lists the other records of this same object.
+	AlsoFound []nhiAlsoFound `json:"also_found,omitempty"`
 }
 
 func (a *API) listNHIInventory(w http.ResponseWriter, r *http.Request) {
@@ -85,12 +115,65 @@ func (a *API) listNHIInventory(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
+	limit, err := topRows(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if limit == 0 {
+		totals, err := a.nhiTotals.get(r.Context(), tenantID, a.nhiInventory)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		a.writeJSON(w, http.StatusOK, totals)
+		return
+	}
 	out, err := a.nhiInventory(r.Context(), tenantID)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
+	out.Items = firstRows(out.Items, limit)
 	a.writeJSON(w, http.StatusOK, out)
+}
+
+// pageNHISource reads every row of one source in pages, up to maxNHIInventoryRowsPerSource.
+// It reads one row more than that, so it can tell a source that ends at the limit from one that
+// goes on, and it reports the second as cut.
+func pageNHISource[T any](fetch func(last *T, limit int) ([]T, error)) ([]T, bool, error) {
+	var rows []T
+	for len(rows) <= maxNHIInventoryRowsPerSource {
+		limit := min(nhiInventoryPageRows, maxNHIInventoryRowsPerSource+1-len(rows))
+		var last *T
+		if len(rows) > 0 {
+			last = &rows[len(rows)-1]
+		}
+		page, err := fetch(last, limit)
+		if err != nil {
+			return nil, false, err
+		}
+		rows = append(rows, page...)
+		if len(page) < limit {
+			break
+		}
+	}
+	if len(rows) > maxNHIInventoryRowsPerSource {
+		return rows[:maxNHIInventoryRowsPerSource], true, nil
+	}
+	return rows, false, nil
+}
+
+// identityInUse is false for a retired identity: no site depends on it and nobody has to act on it.
+func identityInUse(identity store.Identity) bool {
+	return identity.Status != "retired" && identity.Status != "handed_over"
+}
+
+// certificateInUse is true only for an active certificate. A root that a host trusts, a certificate
+// that no scan finds any more, one that a renewal replaced and one that was revoked are history.
+// restored names the replaced certificates that a rollback put back into service.
+func certificateInUse(cert store.Certificate, restored map[string]bool) bool {
+	return cert.Status == "active" || cert.Status == "superseded" && restored[cert.Fingerprint]
 }
 
 func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryResponse, error) {
@@ -100,7 +183,15 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		RecordSummary: nhiInventoryRecordSummary{
 			CountingMode: nhiInventoryCountingMode,
 		},
-		Coverage: append([]string(nil), nhiInventoryCoverage...),
+		Coverage:           append([]string(nil), nhiInventoryCoverage...),
+		WithoutOwnerByKind: map[string]int{},
+		WithoutOwnerScope:  nhiWithoutOwnerScope,
+		TruncatedSources:   []string{},
+	}
+	cut := func(source string, truncated bool) {
+		if truncated {
+			out.TruncatedSources = append(out.TruncatedSources, source)
+		}
 	}
 	add := func(item nhiInventoryItem) {
 		item.Kind = normalizeNHIInventoryKind(item.Kind)
@@ -138,6 +229,9 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		return out, err
 	}
 	for _, identity := range identities {
+		if !identityInUse(identity) {
+			continue
+		}
 		add(nhiInventoryItem{
 			ID:          "identity/" + identity.ID,
 			TenantID:    identity.TenantID,
@@ -154,29 +248,48 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		})
 	}
 
-	certificates, err := a.store.ListCertificatesPage(ctx, tenantID, store.ZeroUUID, nil, maxNHIInventoryRowsPerSource, nil)
+	certificates, truncated, err := pageNHISource(func(last *store.Certificate, limit int) ([]store.Certificate, error) {
+		after := store.ZeroUUID
+		if last != nil {
+			after = last.ID
+		}
+		return a.store.ListCertificatesPage(ctx, tenantID, after, nil, limit, nil)
+	})
+	if err != nil {
+		return out, err
+	}
+	cut("certificates", truncated)
+	restored, err := a.store.CertificateFingerprintsRestoredByRollback(ctx, tenantID)
 	if err != nil {
 		return out, err
 	}
 	for _, cert := range certificates {
+		if !certificateInUse(cert, restored) {
+			continue
+		}
 		ownerID := ""
 		if cert.OwnerID != nil {
 			ownerID = *cert.OwnerID
 		}
+		name, may, workload := workloadCertificateName(cert)
+		if !workload {
+			name = firstNonEmpty(cert.Subject, cert.Fingerprint)
+		}
 		add(nhiInventoryItem{
+			May:         may,
 			ID:          "certificate/" + cert.ID,
 			TenantID:    cert.TenantID,
 			Kind:        "certificate",
 			Source:      "certificate_inventory",
-			DisplayName: firstNonEmpty(cert.Subject, cert.Fingerprint),
+			DisplayName: name,
 			OwnerID:     ownerID,
-			Status:      cert.Status,
+			Status:      inventoryStatus(cert, out.GeneratedAt),
 			Ref:         cert.ID,
 			Fingerprint: cert.Fingerprint,
 			Metadata: marshalNHIInventoryMetadata(map[string]any{
 				"sans":                cert.SANs,
 				"issuer":              cert.Issuer,
-				"serial":              cert.Serial,
+				"serial":              store.DisplaySerial(cert.Serial),
 				"key_algorithm":       cert.KeyAlgorithm,
 				"deployment_location": cert.DeploymentLocation,
 				"inventory_source":    cert.Source,
@@ -187,10 +300,17 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		})
 	}
 
-	apiTokens, err := a.store.ListAPITokensPage(ctx, tenantID, store.ZeroUUID, "", true, maxNHIInventoryRowsPerSource)
+	apiTokens, truncated, err := pageNHISource(func(last *store.APITokenRecord, limit int) ([]store.APITokenRecord, error) {
+		after := store.ZeroUUID
+		if last != nil {
+			after = last.ID
+		}
+		return a.store.ListAPITokensPage(ctx, tenantID, after, "", true, limit)
+	})
 	if err != nil {
 		return out, err
 	}
+	cut("api_tokens", truncated)
 	tokenIDs := make([]string, 0, len(apiTokens))
 	for _, token := range apiTokens {
 		tokenIDs = append(tokenIDs, token.ID)
@@ -225,10 +345,17 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 
 	// M1: each machine login method in use, with the workloads that log in
 	// through it.
-	logins, err := a.store.ListCredentialUsage(ctx, tenantID, store.CredentialUsageMachineAuth, "", maxNHIInventoryRowsPerSource)
+	logins, truncated, err := pageNHISource(func(last *store.CredentialUsage, limit int) ([]store.CredentialUsage, error) {
+		after := ""
+		if last != nil {
+			after = last.CredentialID
+		}
+		return a.store.ListCredentialUsage(ctx, tenantID, store.CredentialUsageMachineAuth, after, limit)
+	})
 	if err != nil {
 		return out, err
 	}
+	cut("machine_logins", truncated)
 	methods := make([]string, 0, len(logins))
 	for _, login := range logins {
 		methods = append(methods, login.CredentialID)
@@ -253,10 +380,16 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		})
 	}
 
-	agents, err := a.store.ListAgentsPage(ctx, tenantID, nil, store.ZeroUUID, maxNHIInventoryRowsPerSource)
+	agents, truncated, err := pageNHISource(func(last *store.Agent, limit int) ([]store.Agent, error) {
+		if last == nil {
+			return a.store.ListAgentsPage(ctx, tenantID, nil, store.ZeroUUID, limit)
+		}
+		return a.store.ListAgentsPage(ctx, tenantID, &last.CreatedAt, last.ID, limit)
+	})
 	if err != nil {
 		return out, err
 	}
+	cut("agents", truncated)
 	for _, agent := range agents {
 		add(nhiInventoryItem{
 			ID:          "agent/" + agent.ID,
@@ -274,18 +407,28 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		})
 	}
 
-	findings, err := a.store.ListDiscoveryFindingsPage(ctx, tenantID, "", store.ZeroUUID, maxNHIInventoryRowsPerSource)
+	findings, truncated, err := pageNHISource(func(last *store.DiscoveryFinding, limit int) ([]store.DiscoveryFinding, error) {
+		after := store.ZeroUUID
+		if last != nil {
+			after = last.ID
+		}
+		return a.store.ListDiscoveryFindingsPage(ctx, tenantID, "", after, limit)
+	})
 	if err != nil {
 		return out, err
 	}
+	cut("discovery_findings", truncated)
 	for _, finding := range findings {
+		if finding.Kind == "trust-store" { // a root that a host trusts is no credential in use
+			continue
+		}
 		meta := decodeNHIInventoryMetadata(finding.Metadata)
 		add(nhiInventoryItem{
 			ID:           "finding/" + finding.ID,
 			TenantID:     finding.TenantID,
 			Kind:         discoveryFindingToNHIKind(finding.Kind, meta),
 			Source:       "discovery_finding",
-			DisplayName:  firstNonEmpty(metadataString(meta, "display_name"), metadataString(meta, "principal"), finding.Ref),
+			DisplayName:  findingDisplayName(finding, meta),
 			Status:       nhiFindingStatus(finding, out.GeneratedAt),
 			Ref:          finding.Ref,
 			Provenance:   finding.Provenance,
@@ -331,6 +474,10 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 		}
 	}
 
+	if err := a.addWorkloadRecords(ctx, tenantID, add); err != nil {
+		return out, err
+	}
+
 	// An ownership assignment (POST /api/v1/ownership/assignments, or a stale
 	// NHI handoff) names the accountable owner of a record whatever its source
 	// (A101). Identity and certificate rows already carry it through their own
@@ -349,6 +496,23 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 			out.Items[i].OwnerID = owner
 		}
 	}
+	shareCertificateOwners(out.Items)
+	if err := a.shareIdentityOwners(ctx, tenantID, out.Items); err != nil {
+		return out, err
+	}
+	out.mergeSameObject()
+	for i := range out.Items {
+		describeNHIRecord(&out.Items[i])
+		if out.Items[i].OwnerID == "" {
+			out.WithoutOwnerByKind[out.Items[i].Kind]++
+		}
+	}
+
+	out.Complete = len(out.TruncatedSources) == 0
+	if !out.Complete {
+		out.Notice = incompleteInventoryNotice(out.TruncatedSources)
+	}
+	out.ItemsTotal = len(out.Items)
 
 	sort.Slice(out.Items, func(i, j int) bool {
 		a, b := out.Items[i], out.Items[j]
@@ -365,6 +529,55 @@ func (a *API) nhiInventory(ctx context.Context, tenantID string) (nhiInventoryRe
 	})
 	return out, nil
 }
+
+// shareIdentityOwners gives a certificate record without an owner the owner of the identity
+// that the certificate belongs to, such as each renewal that an agent finds on its host.
+func (a *API) shareIdentityOwners(ctx context.Context, tenantID string, items []nhiInventoryItem) error {
+	var unowned []string
+	for _, item := range items {
+		if item.Kind == "certificate" && item.OwnerID == "" && item.Fingerprint != "" {
+			unowned = append(unowned, item.Fingerprint)
+		}
+	}
+	owners, err := a.store.IdentityOwnersOfFingerprints(ctx, tenantID, unowned)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if items[i].Kind == "certificate" && items[i].OwnerID == "" {
+			items[i].OwnerID = owners[items[i].Fingerprint]
+		}
+	}
+	return nil
+}
+
+// shareCertificateOwners gives every record of one certificate the owner that any of them
+// has: the certificate and each place discovery found it carry the same fingerprint, so
+// one assignment answers for all of them. The certificate's own owner wins over a place's.
+func shareCertificateOwners(items []nhiInventoryItem) {
+	ownerByFingerprint := map[string]string{}
+	for pass := 0; pass < 2; pass++ {
+		for _, item := range items {
+			if item.Kind != "certificate" || item.Fingerprint == "" || item.OwnerID == "" || (pass == 0 && item.Source != "certificate_inventory") {
+				continue
+			}
+			key := strings.ToLower(item.Fingerprint)
+			if _, ok := ownerByFingerprint[key]; !ok {
+				ownerByFingerprint[key] = item.OwnerID
+			}
+		}
+	}
+	for i := range items {
+		if items[i].Kind == "certificate" && items[i].OwnerID == "" && items[i].Fingerprint != "" {
+			items[i].OwnerID = ownerByFingerprint[strings.ToLower(items[i].Fingerprint)]
+		}
+	}
+}
+
+// nhiWithoutOwnerScope says what this inventory counts as without an owner.
+const nhiWithoutOwnerScope = "Counts every record in this inventory that names no owner: certificates, managed identities, API tokens, agents, " +
+	"discovery findings and the rest, each listed by kind. A certificate and the identity that manages it are separate records. " +
+	"The certificate health view counts active certificates only."
 
 func identityKindToNHIKind(kind store.IdentityKind) string {
 	switch kind {
@@ -424,8 +637,10 @@ func normalizeNHIInventoryKind(raw string) string {
 		return "unknown"
 	case "cert", "x509", "x509_cert", "x509_certificate", "tls_certificate", "certificate", "cloud_certificate", "ct_log":
 		return "certificate"
-	case "ssh", "ssh_key", "deploy_key", "private_key", "public_key", "ssh_certificate":
+	case "ssh", "ssh_key", "deploy_key", "public_key", "ssh_certificate":
 		return "ssh_key"
+	case "private_key":
+		return "private_key"
 	case "service_account", "svc_account", "machine_user", "service_principal":
 		return "service_account"
 	case "oauth", "oauth_app", "oauth_client", "oidc_client", "github_app", "oauth_grant":
@@ -499,6 +714,24 @@ func marshalNHIInventoryMetadata(v map[string]any) json.RawMessage {
 		return json.RawMessage(`{}`)
 	}
 	return json.RawMessage(b)
+}
+
+// findingDisplayName names a finding by what it is. A certificate seen at an endpoint or in a
+// file is named by its subject and says where, so a list of unowned records reads as a list of
+// certificates and not of addresses.
+func findingDisplayName(finding store.DiscoveryFinding, meta map[string]any) string {
+	if name := firstNonEmpty(metadataString(meta, "display_name"), metadataString(meta, "principal")); name != "" {
+		return name
+	}
+	if subject := strings.TrimPrefix(metadataString(meta, "subject"), "CN="); subject != "" && finding.Kind == "x509_certificate" && finding.Ref != "" {
+		return subject + " at " + finding.Ref
+	}
+	// An SSH key's comment is what its host's user wrote. It helps to tell whose key it
+	// is, and it proves nothing about who holds it.
+	if comment := metadataString(meta, "comment"); comment != "" && finding.Kind == "ssh_key" {
+		return finding.Ref + " (comment: " + comment + ")"
+	}
+	return finding.Ref
 }
 
 func metadataString(meta map[string]any, key string) string {

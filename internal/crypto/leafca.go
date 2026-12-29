@@ -56,6 +56,92 @@ func SelfSignedCACert(signer DigestSigner, commonName string, ttl time.Duration)
 	return der, nil
 }
 
+// RenewSelfSignedCACert issues a self-signed CA certificate that runs for ttl from now
+// and is otherwise the CA it renews: its key, its name and its constraints. Whatever the
+// CA has signed verifies under either certificate, and a party that trusts the old one
+// trusts no new key by accepting this one. It refuses a certificate of another key, and
+// one that another CA signed.
+func RenewSelfSignedCACert(signer DigestSigner, currentDER []byte, ttl time.Duration) ([]byte, error) {
+	current, err := x509.ParseCertificate(currentDER)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: parse the CA certificate to renew: %w", err)
+	}
+	if err := SameSelfSignedCA(currentDER, currentDER); err != nil {
+		return nil, err
+	}
+	public, err := x509.MarshalPKIXPublicKey(current.PublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: marshal the CA key to renew: %w", err)
+	}
+	if !bytes.Equal(public, signer.Public().DER) {
+		return nil, errors.New("crypto: the CA certificate to renew belongs to another key")
+	}
+	if len(current.UnhandledCriticalExtensions) > 0 {
+		return nil, errors.New("crypto: the CA certificate to renew carries a constraint that a renewal would drop")
+	}
+	adapter, err := newX509Signer(signer)
+	if err != nil {
+		return nil, err
+	}
+	serial, err := randomSerial()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	next := *current
+	next.SerialNumber, next.NotBefore, next.NotAfter = serial, IssuanceNotBefore(now), now.Add(ttl)
+	next.SignatureAlgorithm, next.ExtraExtensions = x509.UnknownSignatureAlgorithm, nil
+	if !next.NotAfter.After(current.NotAfter) {
+		return nil, errors.New("crypto: the renewed CA certificate would not outlive the current one")
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &next, &next, adapter.Public(), adapter)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: renew self-signed CA: %w", err)
+	}
+	return der, SameSelfSignedCA(currentDER, der)
+}
+
+// SameSelfSignedCA reports whether other is a certificate of the self-signed CA in
+// currentDER: the same key under the same name, signed by that key.
+func SameSelfSignedCA(currentDER, otherDER []byte) error {
+	current, err := x509.ParseCertificate(currentDER)
+	if err != nil {
+		return fmt.Errorf("crypto: parse CA certificate: %w", err)
+	}
+	other, err := x509.ParseCertificate(otherDER)
+	if err != nil {
+		return fmt.Errorf("crypto: parse CA certificate: %w", err)
+	}
+	for _, cert := range []*x509.Certificate{current, other} {
+		if !cert.IsCA || !cert.BasicConstraintsValid || !bytes.Equal(cert.RawSubject, cert.RawIssuer) || cert.CheckSignatureFrom(cert) != nil {
+			return errors.New("crypto: not a self-signed CA certificate")
+		}
+	}
+	if !bytes.Equal(current.RawSubject, other.RawSubject) || !bytes.Equal(current.RawSubjectPublicKeyInfo, other.RawSubjectPublicKeyInfo) {
+		return errors.New("crypto: the certificates belong to different CAs")
+	}
+	return nil
+}
+
+// IsSelfSignedCA reports whether the certificate in der is a root: a CA certificate that
+// names itself as its issuer and verifies with its own key.
+func IsSelfSignedCA(der []byte) bool {
+	cert, err := x509.ParseCertificate(der)
+	if err != nil || !cert.IsCA || !cert.BasicConstraintsValid || !bytes.Equal(cert.RawSubject, cert.RawIssuer) {
+		return false
+	}
+	pub, pure, err := purePublicKeyOfCertificate(cert)
+	if err != nil {
+		return false
+	}
+	if !pure {
+		return cert.CheckSignatureFrom(cert) == nil
+	}
+	var outer signedObject
+	rest, err := asn1.Unmarshal(der, &outer)
+	return err == nil && len(rest) == 0 && verifyPureSigned(pub, outer, cert.RawTBSCertificate, cert.Signature) == nil
+}
+
 // SelfSignedTransportCert creates a self-signed end-entity certificate for a
 // protocol transport identity (a SCEP/CMP registration authority, a SAML
 // service provider's encryption key): it can receive key transport and sign
@@ -193,6 +279,38 @@ func SignProtocolRACertFromCSR(caCertDER []byte, caSigner DigestSigner, csrDER [
 		return nil, fmt.Errorf("crypto: issued protocol RA cert failed verification (signer misbehaved): %w", err)
 	}
 	return der, nil
+}
+
+// VerifyProtocolRAChain checks that a protocol RA certificate is acceptable
+// under the CA chain that issued it, leaf issuer first and root last: the
+// signatures, the validity dates, the path length and the name and extended
+// key usage constraints of every CA on the way. A CA whose constraints refuse
+// the certificate gives an error naming the constraint.
+func VerifyProtocolRAChain(raDER []byte, issuerChainDER [][]byte, now time.Time) error {
+	if len(issuerChainDER) == 0 {
+		return errors.New("crypto: the issuing chain holds no certificate")
+	}
+	ra, err := x509.ParseCertificate(raDER)
+	if err != nil {
+		return fmt.Errorf("crypto: parse protocol RA certificate: %w", err)
+	}
+	roots, inter := x509.NewCertPool(), x509.NewCertPool()
+	for i, der := range issuerChainDER {
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			return fmt.Errorf("crypto: parse issuing chain certificate %d: %w", i, err)
+		}
+		if i == len(issuerChainDER)-1 {
+			roots.AddCert(cert)
+		} else {
+			inter.AddCert(cert)
+		}
+	}
+	if _, err := ra.Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, CurrentTime: now,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err != nil {
+		return fmt.Errorf("crypto: the issuing chain refuses the protocol RA certificate: %w", err)
+	}
+	return nil
 }
 
 // ProtocolRACertNeedsRenewal reports whether a stored protocol RA certificate
@@ -896,13 +1014,23 @@ func EnforceLeafProfileInfo(info CSRInfo, ttl time.Duration, prof LeafProfile) e
 		}
 	}
 	if leafSubjectPolicyEnabled(prof) {
-		if len(info.identity.subject) > 0 {
+		var err error
+		publisher := leafProfileCodeSigningOnly(prof)
+		if publisher && len(prof.AuthorizedSubjectNames) > 0 {
+			// A code-signing subject names the publisher, not a host: it is held
+			// to the names the profile lists, never to a DNS name of the request.
+			err = checkCodeSigningSubject(info, prof.AuthorizedSubjectNames)
+		} else if len(info.identity.subject) > 0 {
 			authorized := append(append([]string(nil), info.DNSNames...), prof.AuthorizedSubjectNames...)
-			if err := info.CheckExternalProfileSubject(authorized); err != nil {
-				return &leafProfileError{err.Error()}
-			}
+			err = info.CheckExternalProfileSubject(authorized)
 		} else if info.CommonName != "" && !leafSubjectNameAuthorized(info, prof.AuthorizedSubjectNames) {
-			return &leafProfileError{"common name is outside the profile-checked identifiers"}
+			err = errors.New("common name is outside the profile-checked identifiers")
+		}
+		if err != nil && publisher && len(prof.AuthorizedSubjectNames) == 0 {
+			err = fmt.Errorf("%w; a code-signing profile lists the publisher's name in allowed_subject_names", err)
+		}
+		if err != nil {
+			return &leafProfileError{err.Error()}
 		}
 	}
 	// ExtraExtensions is a non-core extension seam, not a second way to set
@@ -976,6 +1104,35 @@ func EnforceLeafProfileInfo(info CSRInfo, ttl time.Duration, prof LeafProfile) e
 		if !uriPrefixPermitted(raw, prof.PermittedURIPrefixes) {
 			return &leafProfileError{fmt.Sprintf("URI SAN %q is outside the permitted URI prefixes %v", raw, prof.PermittedURIPrefixes)}
 		}
+	}
+	return nil
+}
+
+// leafProfileCodeSigningOnly reports a profile that issues code-signing
+// certificates and nothing that authenticates a server or a client.
+func leafProfileCodeSigningOnly(prof LeafProfile) bool {
+	return slices.Contains(prof.AllowedExtKeyUsage, "codeSigning") &&
+		!slices.Contains(prof.AllowedExtKeyUsage, "serverAuth") &&
+		!slices.Contains(prof.AllowedExtKeyUsage, "clientAuth")
+}
+
+// checkCodeSigningSubject holds the whole signed subject of a code-signing
+// request to one common name that the profile lists.
+func checkCodeSigningSubject(info CSRInfo, listed []string) error {
+	if info.CommonName == "" {
+		return errors.New("crypto: a code-signing request needs a common name that the profile lists in allowed_subject_names")
+	}
+	only := info
+	only.IPAddresses, only.EmailAddresses, only.URIs = nil, nil, nil
+	if len(info.identity.subject) > 0 {
+		if err := only.CheckExternalProfileSubject(listed); err != nil {
+			return errors.New(strings.Replace(err.Error(), "common name is outside the profile-checked identifiers",
+				"common name is not one of the subject names the code-signing profile lists", 1))
+		}
+		return nil
+	}
+	if !leafSubjectNameAuthorized(CSRInfo{CommonName: info.CommonName}, listed) {
+		return errors.New("crypto: common name is not one of the subject names the code-signing profile lists")
 	}
 	return nil
 }

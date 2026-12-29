@@ -23,7 +23,7 @@ func TestC0341PAMTargetSecretScopeAppliesToEveryTargetType(t *testing.T) {
 	}
 	a := New(nil, nil, nil)
 	for _, targetType := range []string{"webconsole", "ssh", "rdp", "database"} {
-		body := pamTargetRequest{TargetType: targetType, AccountSecret: accountRef}
+		body := PAMTarget{TargetType: targetType, AccountSecret: accountRef}
 		err := a.requirePAMTargetSecretScope(as(authz.AccessWrite), tenant, body)
 		if ae, ok := err.(*apiError); !ok || ae.status != http.StatusForbidden {
 			t.Errorf("%s: err = %v, want 403", targetType, err)
@@ -32,7 +32,7 @@ func TestC0341PAMTargetSecretScopeAppliesToEveryTargetType(t *testing.T) {
 			t.Errorf("%s: a secrets:read registrar was refused: %v", targetType, err)
 		}
 	}
-	if err := a.requirePAMTargetSecretScope(as(authz.AccessWrite), tenant, pamTargetRequest{TargetType: "ssh"}); err != nil {
+	if err := a.requirePAMTargetSecretScope(as(authz.AccessWrite), tenant, PAMTarget{TargetType: "ssh"}); err != nil {
 		t.Errorf("a target without an account secret was refused: %v", err)
 	}
 }

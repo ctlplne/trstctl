@@ -503,6 +503,9 @@ func mockServer(t *testing.T, status int, respBody string, cap *capture) *httpte
 
 func run(t *testing.T, args []string, env cli.Env, stdin string) (code int, stdout, stderr string) {
 	t.Helper()
+	if env.ConfigDir == "" {
+		env.ConfigDir = t.TempDir()
+	}
 	var out, errBuf bytes.Buffer
 	code = cli.Run(context.Background(), args, env, strings.NewReader(stdin), &out, &errBuf)
 	return code, out.String(), errBuf.String()
@@ -1859,6 +1862,23 @@ func TestMachineLoginCommandSendsCredentialBody(t *testing.T) {
 	}
 }
 
+func TestMachineLoginWithoutATenantSaysHowToGiveOne(t *testing.T) {
+	var cap capture
+	srv := mockServer(t, 400, `{"detail":"X-Tenant-ID is required for machine login"}`, &cap)
+	body := `{"credential":"machine-token","method":"token"}`
+	code, _, stderr := run(t, []string{"secrets", "login", "-f", "-"}, cli.Env{Server: srv.URL, HTTPClient: srv.Client()}, body)
+	if code == 0 {
+		t.Fatal("a refused login exited 0")
+	}
+	if !strings.Contains(stderr, "--tenant <tenant-id>") || !strings.Contains(stderr, "TRSTCTL_TENANT") {
+		t.Errorf("stderr = %q, want a hint naming --tenant and TRSTCTL_TENANT", stderr)
+	}
+	code, _, stderr = run(t, []string{"--tenant", "t-1", "secrets", "login", "-f", "-"}, cli.Env{Server: srv.URL, HTTPClient: srv.Client()}, body)
+	if code == 0 || strings.Contains(stderr, "hint:") {
+		t.Errorf("with a tenant: exit=%d stderr=%q, want no tenant hint", code, stderr)
+	}
+}
+
 func TestMachineLoginPreviewCommandSendsNoIdempotencyKey(t *testing.T) {
 	var cap capture
 	srv := mockServer(t, 200, `{"capability":"F58","operation":"test_machine_login","ready":true,"effect_free":true}`, &cap)
@@ -2750,5 +2770,69 @@ func TestOwnerHelpSuppliesUsableJSON(t *testing.T) {
 				t.Errorf("printed example did not reach %s %s unchanged, exit %d: %s", method, path, code, errout)
 			}
 		})
+	}
+}
+
+// The evidence pack the CLI wrote was pretty-printed, so the
+// documented `compliance evidence-pack verify` refused its signature. The
+// command writes the server's exact signed bytes.
+func TestComplianceEvidencePackPreservesExactSignedBytes(t *testing.T) {
+	const wire = `{"manifest":{"framework":"soc2","controls":[{"id":"CC6.1"}]},"signature":"AQ==","public_key_der":"Ag=="}`
+	var captured capture
+	srv := mockServer(t, http.StatusOK, wire, &captured)
+	code, stdout, stderr := run(t, []string{"compliance", "evidence-pack", "soc2"}, cli.Env{Server: srv.URL, HTTPClient: srv.Client()}, "")
+	if code != 0 || stderr != "" || stdout != wire {
+		t.Fatalf("evidence pack CLI changed exact bytes: exit %d output %q stderr %q", code, stdout, stderr)
+	}
+	if captured.Method != http.MethodGet || captured.Path != "/api/v1/compliance/evidence-packs/soc2" {
+		t.Fatalf("evidence pack request = %s %s", captured.Method, captured.Path)
+	}
+}
+
+// Every command that the full list names answers --help: the local ones too.
+func TestEveryListedCommandAnswersHelp(t *testing.T) {
+	code, list, stderr := run(t, []string{"help", "--all"}, cli.Env{}, "")
+	if code != 0 {
+		t.Fatalf("help --all exit = %d, stderr = %q", code, stderr)
+	}
+	walked := 0
+	for _, line := range strings.Split(list, "\n") {
+		if !strings.HasPrefix(line, "  ") {
+			continue
+		}
+		var name []string
+		for _, word := range strings.Fields(line) {
+			// The summary starts at the first capitalized word.
+			if strings.ToLower(word[:1]) != word[:1] {
+				break
+			}
+			name = append(name, word)
+		}
+		// trust-bundle is offline and the binary's entry point runs it before this package.
+		if len(name) == 0 || name[0] == "trust-bundle" {
+			continue
+		}
+		walked++
+		for _, form := range []string{"--help", "-h"} {
+			code, out, stderr := run(t, append(append([]string{}, name...), form), cli.Env{}, "")
+			if code != 0 || out == "" {
+				t.Errorf("%s %s exit = %d, stderr = %q", strings.Join(name, " "), form, code, stderr)
+			}
+		}
+	}
+	if walked < len(cli.Commands()) {
+		t.Fatalf("walked %d commands of at least %d", walked, len(cli.Commands()))
+	}
+}
+
+// A channel test needs nothing but the channel: the command sends no request body.
+func TestNotificationChannelTestNeedsNoBody(t *testing.T) {
+	var captured capture
+	srv := mockServer(t, http.StatusAccepted, `{"status":"queued"}`, &captured)
+	env := cli.Env{Server: srv.URL, Token: "channel-token", Tenant: "tenant-a", HTTPClient: srv.Client()}
+
+	code, _, stderr := run(t, []string{"notifications", "channels", "test", "email"}, env, "")
+	if code != 0 || captured.Method != http.MethodPost || captured.Path != "/api/v1/notification-channels/email/test" || len(captured.Body) != 0 {
+		t.Fatalf("channel test = exit %d stderr=%q %s %s body=%q", code, stderr, captured.Method, captured.Path, captured.Body)
 	}
 }

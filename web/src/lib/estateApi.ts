@@ -15,6 +15,8 @@ import type {
   MigrationRunStartRequest,
   CARetirementReceipt,
   CARetirementRequest,
+  CARetirementStatement,
+  CARetirementStatementRequest,
   CARetirementRetryReceipt,
   CARetirementRetryRequest,
   CAKeyDependentReleaseRequest,
@@ -90,16 +92,29 @@ export const pauseMigrationRun = (id: string, request?: MigrationRunActionReques
 export const resumeMigrationRun = (id: string) => mutate<MigrationRun>("POST", `/api/v1/migrations/runs/${encodeURIComponent(id)}/resume`);
 export const rollbackMigrationRun = (id: string, request?: MigrationRunActionRequest) =>
   mutate<MigrationRun>("POST", `/api/v1/migrations/runs/${encodeURIComponent(id)}/rollback`, request);
+export const endMigrationRun = (id: string, request: MigrationRunActionRequest) =>
+  mutate<MigrationRun>("POST", `/api/v1/migrations/runs/${encodeURIComponent(id)}/end`, request);
 
 /** I1: managed identities whose ownership cannot answer an incident question. */
-export const unownedIdentities = () => req<UnownedQueue>("/api/v1/owners/unowned");
+export const unownedIdentities = (query = "") => req<UnownedQueue>("/api/v1/owners/unowned" + query);
 
 /** H4: what blocks a CA key's destruction, and the record once it does not. */
 export const caRetirementChecklist = (keyId: string) => req<RetirementChecklist>(`/api/v1/ca/keys/${encodeURIComponent(keyId)}/retirement`);
 
+/** Effect-free. Only the isolated signer decides whether the supplied approvals count. */
+export const caRetirementStatement = (keyId: string, request: CARetirementStatementRequest, reviewer: { tenant_id: string; subject: string }) =>
+  req<CARetirementStatement>(`/api/v1/ca/keys/${encodeURIComponent(keyId)}/retirement/approval-statement`, {
+    method: "POST",
+    cache: "no-store",
+    redirect: "error",
+    mode: "same-origin",
+    headers: { "Content-Type": "application/json", "X-Tenant-ID": reviewer.tenant_id, "X-Trstctl-Expected-Subject": encodeURIComponent(reviewer.subject) },
+    body: JSON.stringify(request),
+  });
+
 /** H4: record one exact irreversible command; the outbox owns signer I/O. */
-export const retireCAKey = (keyId: string, request: CARetirementRequest) =>
-  mutate<CARetirementReceipt>("POST", `/api/v1/ca/keys/${encodeURIComponent(keyId)}/retirement`, request);
+export const retireCAKey = (keyId: string, request: CARetirementRequest, key: string, reviewer: { tenant_id: string; subject: string }) =>
+  mutate<CARetirementReceipt>("POST", `/api/v1/ca/keys/${encodeURIComponent(keyId)}/retirement`, request, key, reviewer);
 
 /** H4: one audited attempt on the same failed outbox row and frozen signer command. */
 export const retryCAKeyRetirement = (keyId: string, request: CARetirementRetryRequest) =>

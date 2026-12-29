@@ -87,6 +87,7 @@ silently counted as a complete custody record.
 | Identity leaf, `subject_csr_pem` supplied | The requester | Wherever the requester put it | No |
 | Identity leaf, no CSR, agent-executed target | The host agent | Installed into the target's connector-specific host store; transient copies stay in locked host memory | No — only the CSR travels up |
 | Identity leaf, no CSR, retained control-plane target | The control plane | Tenant-bound encrypted recovery record; sealed deploy intent when a control-plane connector is configured | **Yes — deprecated**, see below |
+| Appliance renewal with a key in a BIG-IP's HSM (`key_storage`, Enterprise) | The HSM of the BIG-IP | In that HSM, not exportable (`key_storage=appliance`) | No — only the CSR travels up |
 | CA root / intermediate | The isolated signer | Inside the signer's key store or an HSM | No — it never leaves the signer |
 | Agent enrollment identity | The agent | The agent's own key store | No |
 | SSH host / user certificate | The requesting host or user | Wherever the requester put it | No |
@@ -192,7 +193,7 @@ agent-executed target.
 
 **Per-tenant switch.** Each tenant decides whether this fallback may run at all:
 `GET`/`PUT /api/v1/tenant/key-generation` (`access:read`/`access:write`),
-`trstctl tenant key-generation show|set`, or Platform → Configuration →
+`trstctl-cli tenant key-generation show|set`, or Platform → Configuration →
 Control-plane key generation. A tenant registered after the switch starts with
 it off; the evaluation preset starts with it on and records why; a tenant that
 predates the switch is decided once, on the leader's first start of a version that
@@ -445,6 +446,173 @@ Where the CA key can live today: in a signer you host, which is the recommended
 arrangement above; or, for an external CA of the Azure Key Vault type, in your own
 vault, which performs each signature itself. Signing a tenant CA hierarchy's own
 keys inside your cloud KMS, with no signer of yours to run, is what comes next.
+
+## A key that two named places share
+
+Some sites need the same private key in two places. A firewall that inspects a
+server's TLS traffic is one: it must hold the server's certificate and key. An
+ordered rollout can give a named destination a copy of the key that renewal
+makes. Without a rollout, and without the permission below, a key made on a host
+stays there.
+
+### Who can read the key, and when
+
+| Moment | Who can read the key |
+|---|---|
+| The sending host makes the key | the agent on that host (the key is in its memory) |
+| The key waits for the switch, for days if needed | the same agent; on disk it is encrypted with a key that only the agent's account and root can read |
+| The copy travels and waits at the control plane | nobody. It is encrypted to a one-time key that only the receiving agent holds (HPKE with ML-KEM-768 and P-256, HKDF-SHA-256, AES-256-GCM) |
+| The receiving agent uses it | that agent, in memory; then the server, load balancer or firewall that it gives the key to, which keeps it as that device keeps keys |
+| The run is over | the sending server, and each place that was given a copy. The agents delete their one-time keys and pending keys |
+
+The sealed copy is bound to the tenant, the rollout, the run, the destination,
+the receiving agent, the device and the certificate. Moved to another of any of
+these, it does not open. The device is the receiving agent's own reading of its
+destination's settings: it signs it into its offer, and it refuses a step whose
+settings name another one. The receiving agent also checks that the key belongs to the
+certificate before it uses it.
+
+The control plane does not see the private key on this path. It does see the
+certificate, and it decides which certificate authority signs it.
+
+The certificate then says that its key was copied, and to how many places. Its page names each
+destination, the agent that received the copy and the run. A copy that was sealed but never sent to
+its destination, because the run ended first, is not counted.
+
+### The sending host has to allow it
+
+Nothing is copied until an administrator of the sending host says so, in the
+host profile. The control plane cannot add to it. It is read again for every
+copy, so removing an entry counts at the next renewal. A copy that was already
+given stays where it is until you remove it there.
+
+```json
+"key_copies": [
+  {
+    "certificate_names": ["shop.example.com", "www.shop.example.com"],
+    "device": "firewall.example.com:443",
+    "receivers": [
+      {"agent": "edge-relay-1", "pin": "sha256:<64 hex digits>"}
+    ]
+  }
+]
+```
+
+Every name of the certificate must be listed. `device` is the one place where the
+receiving agent may put the key, `agent` is the name of that agent and `pin` its
+receiver key; all are required. The host asks twice: for the names of the request
+before it makes a key, and for the names of the certificate that comes back before
+it installs it. A certificate with one more name is not installed.
+
+| The receiving destination | Write as `device` |
+|---|---|
+| A firewall, load balancer or appliance | its management host and port, such as `firewall.example.com:443` |
+| Managed through Panorama | the Panorama's host and port |
+| A high-availability pair | both, in alphabetical order, joined by `+` |
+| AWS Certificate Manager | host and port, then `/region/access-key-id` |
+| Google Certificate Manager | host and port, then `/project/location` |
+| A server that the agent installs on its own host | `local/` and the listener's host and port, such as `local/web2.example.com:443` |
+| A server that takes the key through Envoy on its own host | the same, then `/envoy/` and Envoy's loopback port, such as `local/web2.example.com:443/envoy/9901` (`/envoy/localhost:9901` when the destination names another loopback name than `127.0.0.1`) |
+
+A device is always reached with TLS, except on the host's own loopback: an address
+with `http://` to anything else gets no permission, and no relay sends a key there.
+The Envoy address of a destination that gets a copy has nothing after its port,
+because a path would choose what behind that port gets the key.
+
+The preview of the order (`host_permissions`) and the check step of a run show the
+whole entry. Read the device before you allow it: the preview and the step come
+from the control plane, and you decide whether that device may have the key.
+
+The profile counts
+only when no other account
+than an administrator can change it: on Linux the file and every folder above it
+belong to root and are not writable by group or others, and the file does not lie
+in a folder of `allowed_roots`; on Windows only SYSTEM and Administrators may
+change the file and its folder. Extended Linux access lists are not read, so do
+not grant write access through them.
+
+First read the pin on the receiving host, for example on the relay
+`edge-relay-1`:
+
+```bash
+sudo trstctl-agent key-copy pin
+```
+
+An agent that you started by hand keeps its state elsewhere: add `--state` with the folder that it was
+given in `--host-rollback-dir`, or with `host-rollbacks` beside its `--key` when it was given none.
+
+Then, on a sending Linux host that uses the agent package (replace the pin):
+
+```bash
+sudo /usr/lib/trstctl-agent/allow-service key-copy edge-relay-1 shop.example.com,www.shop.example.com sha256:<64 hex digits> --device firewall.example.com:443
+```
+
+To take it back, give `--off` in place of the pin. Without `--device` it takes back
+every device for that agent and those names. When somebody changed the profile by
+hand, the command does not rewrite it: it names the entry to remove and ends with an
+error for as long as the file holds that receiver key.
+
+Elsewhere, including Windows:
+
+```bash
+trstctl-agent key-copy entry --names shop.example.com --agent edge-relay-1 --device firewall.example.com:443 --pin sha256:<64 hex digits>   # prints the entry to add
+trstctl-agent key-copy check --names shop.example.com --agent edge-relay-1 --device firewall.example.com:443   # says whether the profile allows it
+trstctl-agent key-copy show                                                  # lists what the profile allows
+```
+
+A relay that makes the key for a load balancer (because no server has an agent)
+needs the same entry in its own host profile for each copy. The entry covers the
+copies, not the load balancer that the relay itself installs the key on: that
+address comes with the job, as for any renewal that the relay runs.
+
+### Why the pin is required
+
+The pin names the receiver key: a key that the receiving agent made on its own
+host and keeps when its identity is renewed. The control plane cannot make a
+signature with it, so only the agent that you named gets a copy. An agent's name
+alone would not do: the control plane runs the certificate authority behind that
+name, so a control plane in wrong hands could enroll another agent under it and
+collect the next new key. Carry the pin from host to host yourself, not through
+the control plane.
+
+An agent that is set up again (its state folder is gone) has a new receiver key.
+The sending host then refuses it until you put the new pin in the profile.
+
+### What a party in wrong hands could do
+
+- **The control plane** can read no copy, cannot have a receiver put a copy on a
+  device that the entry does not name, and gets no key that a host already
+  has: a copy is made only of a new key, for names the host allowed, for the
+  receiver key the host pinned. The device is an address: how the receiver resolves
+  its name, and whose certificate authority it trusts for it, are the receiver
+  host's own. The control plane still chooses the management login and the rule or
+  template on that device. Where a relay makes the key for a load balancer itself,
+  the job names that load balancer's address, and no host entry checks it. It can ask for more renewals, make a receiver
+  install a certificate and key that it made itself (as it can with any deploy to
+  that destination; `certificate_trust` limits which certificates a host
+  accepts), leave a run waiting, or tell agents to forget a run.
+- **The receiving agent or its host** gets the keys that the sending host's entry
+  names it for, and only those. It can use them as the server could. Remove the
+  entry and revoke the certificate.
+- **The sending host** has the key in any case. It chooses nothing about who
+  receives a copy beyond its own profile.
+- **A firewall, server or load balancer** that received a copy holds it under its
+  own protection, which can be weaker than the sending host's. An administrator of
+  that device may be able to export it.
+- **Somebody who copies the control plane's database or backups** finds no key.
+
+### Keys that cannot be copied
+
+A key that is made in a TPM, or on an appliance that does not give it out, is not
+copied, and its protection is not lowered to make a copy possible. The renewal is
+refused with the reason. The ways out are a certificate made under rules that do
+not require the device-bound key, or leaving the site uninspected. A server whose
+installed key is a TPM key file does not receive a copy either.
+
+On IIS the new key is made by the agent, copied if the profile allows it, and
+then imported into the Windows store as not exportable. The store's protection of
+the installed key is unchanged; the copy exists only because the profile allows
+it.
 
 ## What this page does not claim
 

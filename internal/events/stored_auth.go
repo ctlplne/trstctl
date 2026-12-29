@@ -34,6 +34,10 @@ func (l *Log) authenticateStored(data []byte, seq uint64) error {
 	if l == nil || l.eventAuth == nil {
 		return nil
 	}
+	return authenticateStoredWith(data, seq, l.eventAuth.Verify)
+}
+
+func authenticateStoredWith(data []byte, seq uint64, verify func(body, tag []byte) error) error {
 	var stored storedEvent
 	if err := json.Unmarshal(data, &stored); err != nil {
 		return &EnvelopeDecodeError{Sequence: seq, Err: err}
@@ -44,7 +48,7 @@ func (l *Log) authenticateStored(data []byte, seq uint64) error {
 	if err != nil {
 		return &EnvelopeDecodeError{Sequence: seq, Err: ErrEventAuthentication}
 	}
-	if err := l.eventAuth.Verify(bare, tag); err != nil {
+	if err := verify(bare, tag); err != nil {
 		return &EnvelopeDecodeError{Sequence: seq, Err: err}
 	}
 	stored.Authentication = tag
@@ -56,6 +60,13 @@ func (l *Log) authenticateStored(data []byte, seq uint64) error {
 }
 
 func (l *Log) decodeStored(data []byte, seq uint64) (Event, error) {
+	l.sourceReads.Add(1)
+	return l.decodeUncounted(data, seq)
+}
+
+// decodeUncounted is for index upkeep, which reads every appended event once for
+// all tenants and is not the cost of any one command.
+func (l *Log) decodeUncounted(data []byte, seq uint64) (Event, error) {
 	if err := l.authenticateStored(data, seq); err != nil {
 		return Event{}, err
 	}

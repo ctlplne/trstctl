@@ -394,6 +394,7 @@ func (p *Projector) applyApplicationSecretTx(ctx context.Context, tx pgx.Tx, eve
 		ResultVersion: payload.ResultVersion, Sealed: payload.Sealed,
 		SourceVersion: payload.SourceVersion, SourceWrittenAt: payload.SourceWrittenAt,
 		OccurredAt: event.Time, ApprovalFrom: from, ApprovalTo: to, Approval: payload.Approval,
+		WrittenBy: eventActorSubject(event), WrittenVia: applicationSecretVia(payload),
 	}
 	verifier := p.applicationSecretReceiptVerifier
 	if recoveryVerifier, ok := ctx.Value(applicationSecretRecoveryVerifierContextKey{}).(func(context.Context, string, ApplicationSecretMutation) error); ok {
@@ -467,4 +468,26 @@ func (p *Projector) applyEmbeddedApplicationSecretSyncTx(ctx context.Context, tx
 		}
 	}
 	return p.store.ApplySecretSyncIntentTx(ctx, tx, job, "secret.sync."+payload.Sync.Target, outboxPayload)
+}
+
+// eventActorSubject is the subject the event was made under, empty for none.
+func eventActorSubject(event events.Event) string {
+	if event.Actor == nil {
+		return ""
+	}
+	return event.Actor.Subject
+}
+
+// applicationSecretVia is the means by which a mutation writes its version, as
+// the version history names it.
+func applicationSecretVia(payload ApplicationSecretMutation) string {
+	switch {
+	case payload.Action == "recover":
+		return "recovery"
+	case payload.Action == "undelete":
+		return "undelete"
+	case payload.Surface == "rotation" || payload.Surface == "static-rotation":
+		return "rotation"
+	}
+	return "person"
 }

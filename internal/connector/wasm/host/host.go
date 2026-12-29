@@ -208,6 +208,9 @@ func hostSandbox(ctx context.Context, m api.Module, ptr, size uint32) uint64 {
 	res := perform(state.ctx, state.sb, op)
 	wipe(op.Payload)
 	wipe(op.Data)
+	for _, f := range op.Files {
+		wipe(f.Data)
+	}
 	encoded, err := json.Marshal(res)
 	if res.Response != nil {
 		wipe(res.Response.Body)
@@ -246,6 +249,8 @@ func perform(ctx context.Context, sb connector.Sandbox, op abi.SandboxOp) abi.Sa
 		return abi.SandboxResult{Data: data}
 	case abi.SandboxWriteFile:
 		return fail(sb.WriteFile(op.Path, op.Data))
+	case abi.SandboxWriteFiles:
+		return fail(connector.WriteFiles(sb, op.Files))
 	case abi.SandboxExec:
 		return fail(sb.Exec(op.Name, op.Args...))
 	case abi.SandboxHTTP:
@@ -304,6 +309,15 @@ func (randomSource) Read(p []byte) (int, error) {
 func (r *Runtime) Bind(built connector.Connector, family string, config native.Target, credentials map[string][]byte) (connector.Connector, error) {
 	if r == nil || built == nil {
 		return nil, errors.New("connector sandbox: nothing to bind")
+	}
+	if cloud, ok := built.(*native.RenewableCloud); ok {
+		if cloud.Name() != family {
+			return nil, errors.New("connector sandbox: cloud family mismatch")
+		}
+		return cloud.BindGuest(r.Bind)
+	}
+	if config.OAuthCredentialsRef != "" {
+		return nil, errors.New("connector sandbox: renewable credential must stay on the host")
 	}
 	b := &bound{rt: r, native: built, family: family, config: config, credentials: credentials}
 	return b.withOperations(built)

@@ -69,6 +69,7 @@ type SwitchingImportRow struct {
 	Folder                  string                 `json:"folder"`
 	Profile                 string                 `json:"profile"`
 	Application             string                 `json:"application"`
+	Environment             string                 `json:"environment,omitempty"`
 	OwnerEmail              string                 `json:"owner_email"`
 	Endpoints               []string               `json:"endpoints"`
 	// CertificateDER is the public certificate when the export carried it.
@@ -169,17 +170,17 @@ func (s *Store) ApplySwitchingImportRowsRecordedTx(ctx context.Context, tx pgx.T
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO switching_import_rows (tenant_id, import_id, row_number, outcome, gaps, reason, duplicate_of, fingerprint,
 		                                   common_name, sans, key_algorithm, serial, issuer, not_after, folder, profile, application,
-		                                   owner_email, endpoints, certificate_der, cutover_approval_required, source_route, event_sequence)
+		                                   environment, owner_email, endpoints, certificate_der, cutover_approval_required, source_route, event_sequence)
 		SELECT $1, $2, r.row_number, r.outcome, coalesce(ARRAY(SELECT jsonb_array_elements_text(coalesce(r.gaps, '[]'::jsonb))), '{}'),
 		       coalesce(r.reason, ''), r.duplicate_of, coalesce(r.fingerprint, ''), coalesce(r.common_name, ''),
 		       coalesce(ARRAY(SELECT jsonb_array_elements_text(coalesce(r.sans, '[]'::jsonb))), '{}'), coalesce(r.key_algorithm, ''),
 		       coalesce(r.serial, ''), coalesce(r.issuer, ''), r.not_after, coalesce(r.folder, ''), coalesce(r.profile, ''),
-		       coalesce(r.application, ''), coalesce(r.owner_email, ''),
+		       coalesce(r.application, ''), coalesce(r.environment, ''), coalesce(r.owner_email, ''),
 		       coalesce(ARRAY(SELECT jsonb_array_elements_text(coalesce(r.endpoints, '[]'::jsonb))), '{}'),
 		       decode(nullif(r.certificate_der, ''), 'base64'), r.cutover_approval_required, r.source_route, $4
 		  FROM jsonb_to_recordset($3::jsonb) AS r(row_number integer, outcome text, gaps jsonb, reason text, duplicate_of integer,
 		       fingerprint text, common_name text, sans jsonb, key_algorithm text, serial text, issuer text, not_after timestamptz,
-		       folder text, profile text, application text, owner_email text, endpoints jsonb, certificate_der text, cutover_approval_required boolean, source_route jsonb)
+		       folder text, profile text, application text, environment text, owner_email text, endpoints jsonb, certificate_der text, cutover_approval_required boolean, source_route jsonb)
 		ON CONFLICT (tenant_id, import_id, row_number) DO NOTHING`, tenantID, importID, batch, seq)
 	if err != nil {
 		return err
@@ -282,14 +283,14 @@ func (s *Store) ListSwitchingImports(ctx context.Context, tenantID string, limit
 }
 
 const switchingRowColumns = `row_number, outcome, gaps, reason, duplicate_of, fingerprint, common_name, sans, key_algorithm, serial,
-	issuer, not_after, folder, profile, application, owner_email, endpoints, certificate_der, coalesce(certificate_id::text, ''),
+	issuer, not_after, folder, profile, application, environment, owner_email, endpoints, certificate_der, coalesce(certificate_id::text, ''),
 	coalesce(owner_id::text, ''), linked, applied_at, watch_round, watch_status, watch_endpoint, served_fingerprint, watch_detail,
 	watched_at, cutover_approval_required, source_route`
 
 func scanSwitchingRow(row pgx.Row) (SwitchingImportRow, error) {
 	var r SwitchingImportRow
 	err := row.Scan(&r.Row, &r.Outcome, &r.Gaps, &r.Reason, &r.DuplicateOf, &r.Fingerprint, &r.CommonName, &r.SANs, &r.KeyAlgorithm,
-		&r.Serial, &r.Issuer, &r.NotAfter, &r.Folder, &r.Profile, &r.Application, &r.OwnerEmail, &r.Endpoints, &r.CertificateDER,
+		&r.Serial, &r.Issuer, &r.NotAfter, &r.Folder, &r.Profile, &r.Application, &r.Environment, &r.OwnerEmail, &r.Endpoints, &r.CertificateDER,
 		&r.CertificateID, &r.OwnerID, &r.Linked, &r.AppliedAt, &r.WatchRound, &r.WatchStatus, &r.WatchEndpoint, &r.ServedFingerprint,
 		&r.WatchDetail, &r.WatchedAt, &r.CutoverApprovalRequired, &r.SourceRoute)
 	return r, err

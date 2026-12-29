@@ -23,6 +23,7 @@ import (
 	"trstctl.com/trstctl/internal/attest"
 	"trstctl.com/trstctl/internal/codesign"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
@@ -45,7 +46,11 @@ var codeSigningEventNamespace = uuid.MustParse("046f42f9-87a1-5f88-a8e1-f3804ea1
 // no private key or identity proof is persisted in plaintext.
 type CodeSigningConfig struct {
 	Keys codesign.KeyResolver
-	Gate codesign.Gate
+	// GenerateKey and BindKey make and find a key in the signer for the keys that the API
+	// makes; nil leaves only the keys of the configuration.
+	GenerateKey func(ctx context.Context, handle string, algorithm crypto.Algorithm) (crypto.DigestSigner, error)
+	BindKey     func(ctx context.Context, handle string) (crypto.DigestSigner, error)
+	Gate        codesign.Gate
 
 	Attestors          []attest.Attestor
 	AttestorsForTenant func(tenantID string) []attest.Attestor
@@ -60,6 +65,9 @@ type CodeSigningConfig struct {
 
 	RekorDestination    string
 	TransparencyHandler orchestrator.Handler
+	// TransparencyOff records each signature as not logged instead of
+	// publishing it (code_signing.transparency: off).
+	TransparencyOff bool
 
 	// KeyCertificates holds each key's configured certificate chain (DER, leaf
 	// first), keyed by codeSigningKeyIdentity (P9).
@@ -180,6 +188,17 @@ func codeSigningExecutionIsTerminal(err error) bool {
 	}
 }
 
+// projector builds the projector for every code-signing event. A command event
+// carries sealed values, so its projector needs the receipt key that the event
+// ingress staged it with; building one anywhere else would refuse that event.
+func (s *servedCodeSigningService) projector() *projections.Projector {
+	var options []projections.Option
+	if digest := protectedStageDigestFromKey(s.kek); digest != nil {
+		options = append(options, projections.WithProtectedStagedDigest(digest))
+	}
+	return projections.New(s.store, options...)
+}
+
 func newServedCodeSigningService(cfg CodeSigningConfig, st *store.Store, log *events.Log, kek seal.KeyWrapper, outbox *orchestrator.Outbox, wake func(), tenantCrypto ...tenantseal.Access) (*servedCodeSigningService, error) {
 	if !cfg.enabled() {
 		return nil, nil
@@ -205,25 +224,34 @@ func newServedCodeSigningService(cfg CodeSigningConfig, st *store.Store, log *ev
 	if len(tenantCrypto) > 0 {
 		access = tenantCrypto[0]
 	}
+	if st != nil && cfg.BindKey != nil {
+		cfg.Keys = &apiCodeSigningKeys{configured: cfg.Keys, store: st, bind: cfg.BindKey, bound: map[string]crypto.DigestSigner{}}
+	}
 	return &servedCodeSigningService{cfg: cfg, store: st, log: log, kek: kek, crypto: access, outbox: outbox, wake: wake}, nil
 }
 
 type codeSigningCommand struct {
-	Mode            string `json:"mode"`
-	Principal       string `json:"principal"`
-	KeyID           string `json:"key_id,omitempty"`
-	ArtifactType    string `json:"artifact_type"`
-	Digest          []byte `json:"digest"`
-	IdentityMethod  string `json:"identity_method,omitempty"`
-	IdentityPayload []byte `json:"identity_payload,omitempty"`
-	FulcioSAN       string `json:"fulcio_san,omitempty"`
-	FulcioIssuer    string `json:"fulcio_issuer,omitempty"`
+	Mode         string `json:"mode"`
+	Principal    string `json:"principal"`
+	KeyID        string `json:"key_id,omitempty"`
+	ArtifactType string `json:"artifact_type"`
+	Digest       []byte `json:"digest"`
+	// ArtifactName and Reason are the caller's words for the approval review.
+	ArtifactName string `json:"artifact_name,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	// ReviewFacts is read by the approver only; it is no part of the command.
+	ReviewFacts     []string `json:"-"`
+	IdentityMethod  string   `json:"identity_method,omitempty"`
+	IdentityPayload []byte   `json:"identity_payload,omitempty"`
+	FulcioSAN       string   `json:"fulcio_san,omitempty"`
+	FulcioIssuer    string   `json:"fulcio_issuer,omitempty"`
 }
 
 func (s *servedCodeSigningService) SignCode(ctx context.Context, tenantID, idempotencyKey string, req api.CodeSigningRequest) (api.CodeSigningResponse, error) {
 	return s.submitAndWait(ctx, tenantID, idempotencyKey, codeSigningCommand{
 		Mode: "key", Principal: req.Principal, KeyID: req.KeyID,
-		ArtifactType: req.ArtifactType, Digest: req.Digest,
+		ArtifactType: req.ArtifactType, Digest: req.Digest, ArtifactName: req.ArtifactName, Reason: req.Reason,
+		ReviewFacts: req.ReviewFacts,
 	})
 }
 
@@ -283,7 +311,9 @@ func (s *servedCodeSigningService) PreviewCodeSigning(_ context.Context, tenantI
 	} else {
 		status.Blockers = append(status.Blockers, "code-signing mode is unsupported")
 	}
-	if s.cfg.TransparencyHandler == nil {
+	if s.cfg.TransparencyOff {
+		status.TransparencyDestination, status.NotLogged = "", true
+	} else if s.cfg.TransparencyHandler == nil {
 		status.Blockers = append(status.Blockers, "verified transparency-log delivery is not configured")
 	}
 	configuration, err := json.Marshal(struct {
@@ -295,12 +325,13 @@ func (s *servedCodeSigningService) PreviewCodeSigning(_ context.Context, tenantI
 		SigningAlgorithm          string   `json:"signing_algorithm,omitempty"`
 		TransparencyDestination   string   `json:"transparency_destination"`
 		TransparencyConfigured    bool     `json:"transparency_configured"`
+		NotLogged                 bool     `json:"not_logged,omitempty"`
 		ApprovalRequired          bool     `json:"approval_required"`
 	}{
 		TenantID: tenantID, Mode: mode, KeyID: keyID, IdentityMethod: identityMethod,
 		ConfiguredIdentityMethods: configuredIdentityMethods, SigningAlgorithm: status.SigningAlgorithm,
 		TransparencyDestination: status.TransparencyDestination,
-		TransparencyConfigured:  s.cfg.TransparencyHandler != nil, ApprovalRequired: status.ApprovalRequired,
+		TransparencyConfigured:  s.cfg.TransparencyHandler != nil, NotLogged: status.NotLogged, ApprovalRequired: status.ApprovalRequired,
 	})
 	if err != nil {
 		return api.CodeSigningPreviewStatus{}, err
@@ -371,6 +402,9 @@ func (s *servedCodeSigningService) submitAndWaitFenced(ctx context.Context, tena
 				return api.CodeSigningResponse{}, err
 			}
 		case store.IsNotFound(fenceErr):
+			if refusal := s.refuseUnsignableCommand(ctx, tenantID, command); refusal != nil {
+				return api.CodeSigningResponse{}, refusal
+			}
 			approval, approvalErr := s.authorizeCodeSigningCommand(ctx, tenantID, idempotencyKey, requestHash, command)
 			if approvalErr != nil {
 				return api.CodeSigningResponse{}, approvalErr
@@ -485,7 +519,7 @@ func (s *servedCodeSigningService) projectRetainedCodeSigningCommand(
 	); err != nil {
 		return false, err
 	}
-	if err := projections.New(s.store).Apply(ctx, retained.event); err != nil {
+	if err := s.projector().Apply(ctx, retained.event); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -583,6 +617,39 @@ func (s *servedCodeSigningService) validateRetainedCodeSigningApproval(
 	return nil
 }
 
+// refuseUnsignableCommand refuses, before anybody is asked to approve it, a
+// command that cannot succeed: the policy denies it now, the key is switched
+// off, or the certificate that names the key has ended, has not begun, or is
+// revoked in trstctl. When the store cannot answer, the command fails with that
+// error and can be repeated: nobody is asked to approve what may be impossible.
+func (s *servedCodeSigningService) refuseUnsignableCommand(ctx context.Context, tenantID string, command codeSigningCommand) error {
+	if command.Mode != "key" || command.KeyID == "" {
+		return nil
+	}
+	// A name that is no key is answered before anybody is asked to approve it.
+	if metadata, ok := s.cfg.Keys.(codeSigningPreviewKeyResolver); ok {
+		if _, known := metadata.CodeSigningKeyMetadata(tenantID, command.KeyID); !known {
+			return api.ErrCodeSigningKeyNotFound
+		}
+	}
+	if gate := s.cfg.Gate; gate != nil {
+		if allowed, reason := gate.MaySign(ctx, tenantID, command.Principal, command.KeyID, fmt.Sprintf("%x", command.Digest)); !allowed {
+			return &api.CodeSigningRefusal{Code: api.CodeSigningPolicyDenied, Detail: reason +
+				". Ask the owner of the policy to allow this key, or sign with a key the policy allows."}
+		}
+	}
+	return s.refuseUnusableKey(ctx, tenantID, command.KeyID)
+}
+
+// codeSigningApprovalDenied answers a command whose approval request a reviewer
+// denied, so a caller reads a refusal and does not wait for a decision.
+func codeSigningApprovalDenied(authority api.ApprovalAuthority, detail string) error {
+	return &api.ApprovalDeniedError{
+		RequestID: authority.RequestID, DeniedBy: authority.DeniedBy, Reason: authority.DenialReason,
+		Detail: strings.TrimPrefix(detail, api.ApprovalDeniedCode+": "),
+	}
+}
+
 func (s *servedCodeSigningService) authorizeCodeSigningCommand(
 	ctx context.Context,
 	tenantID, idempotencyKey, requestHash string,
@@ -601,7 +668,7 @@ func (s *servedCodeSigningService) authorizeCodeSigningCommand(
 	intent := api.ApprovalIntent{
 		TenantID: tenantID, ResourceKind: "code_signing", ResourceID: resourceID,
 		ResourceName: resourceName, Action: codeSigningApprovalAction, Requester: command.Principal,
-		Reason: "authorize one exact code-signing command",
+		Reason: "authorize one exact code-signing command", Facts: command.ReviewFacts,
 		EvidenceRefs: []string{
 			"request-sha256:" + requestHash,
 			"idempotency-key-sha256:" + keyDigest,
@@ -610,16 +677,25 @@ func (s *servedCodeSigningService) authorizeCodeSigningCommand(
 			"mode:" + command.Mode,
 		},
 	}
+	if command.ArtifactName != "" {
+		intent.EvidenceRefs = append(intent.EvidenceRefs, "artifact-name:"+command.ArtifactName)
+	}
+	if command.Reason != "" {
+		intent.Reason += ": " + command.Reason
+	}
 	authority, approved, reason := gate.AuthorizeApproval(ctx, intent)
 	if authority.Failure != nil {
 		return nil, authority.Failure
 	}
 	if !approved {
+		if authority.Disposition == api.ApprovalDispositionDenied {
+			return nil, codeSigningApprovalDenied(authority, reason)
+		}
 		if reason == "" {
 			reason = "the exact code-signing command awaits distinct approval"
 		}
-		return nil, fmt.Errorf("codesign: approval_required:%s request_id=%s intent_digest=%s: %s",
-			resourceID, authority.RequestID, authority.IntentDigest, reason)
+		return nil, &api.ApprovalRequiredError{Resource: resourceID, RequestID: authority.RequestID,
+			IntentDigest: authority.IntentDigest, Reason: reason, Disposition: authority.Disposition, Withdrawn: authority.Withdrawn}
 	}
 	if authority.RequestID == "" || authority.IntentDigest == "" ||
 		authority.Requester != command.Principal || authority.ResourceKind != intent.ResourceKind ||
@@ -679,7 +755,7 @@ func (s *servedCodeSigningService) appendCodeSigningCommand(
 				return err
 			}
 		}
-		return projections.New(s.store).Apply(ctx, event)
+		return s.projector().Apply(ctx, event)
 	}
 	fence, _, err := s.store.ClaimApprovedTargetFence(ctx, store.ApprovedTargetFence{
 		TenantID: tenantID, TargetKind: store.ApprovedTargetCodeSigningCommand,
@@ -735,7 +811,7 @@ func (s *servedCodeSigningService) projectCodeSigningFenceUnbarriered(
 	if err != nil {
 		return err
 	}
-	projector := projections.New(s.store)
+	projector := s.projector()
 	return s.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		locked, use, privacyRewritten, err := s.store.LockApprovedTargetFenceTx(ctx, tx, tenantID,
 			store.ApprovedTargetCodeSigningCommand, fence.CommandKey)
@@ -897,7 +973,7 @@ func codeSigningFenceTimesMatch(eventTime, fenceTime time.Time, schemaVersion in
 // require the served feature to remain enabled: projecting the already-approved
 // immutable command is recovery, not fresh authorization. Any resulting worker
 // intent stays safely queued until its bounded dispatcher is configured.
-func reconcileApprovedTargetEventFences(ctx context.Context, st *store.Store, log *events.Log, orch *orchestrator.Orchestrator) (int, error) {
+func reconcileApprovedTargetEventFences(ctx context.Context, st *store.Store, log *events.Log, kek seal.KeyWrapper, orch *orchestrator.Orchestrator) (int, error) {
 	if st == nil || log == nil || orch == nil {
 		return 0, errors.New("server: approved target reconciliation requires store, event log, and orchestrator")
 	}
@@ -905,38 +981,49 @@ func reconcileApprovedTargetEventFences(ctx context.Context, st *store.Store, lo
 	if err != nil {
 		return 0, err
 	}
-	codeSigningRecovery := &servedCodeSigningService{store: st, log: log}
+	codeSigningRecovery := &servedCodeSigningService{store: st, log: log, kek: kek}
 	healed := 0
+	var pass store.RecoveryPass
 	for _, tenant := range tenants {
 		if err := st.WithPrivacyRecoveryBarrier(ctx, tenant.TenantID,
 			"approved-target reconciliation privacy barrier", func(context.Context) error { return nil }); err != nil {
-			return healed, err
+			if err := pass.Keep(tenant.TenantID, "", err); err != nil {
+				return healed, err
+			}
+			continue
 		}
 		fences, err := st.ListApprovedTargetFences(ctx, tenant.TenantID)
-		if err != nil {
+		if _, err := pass.Absorb(err); err != nil {
 			return healed, err
 		}
 		for _, fence := range fences {
+			var err error
 			switch fence.TargetKind {
 			case store.ApprovedTargetEphemeralCertificate:
-				if _, err := orch.ProjectApprovedCertificateFence(ctx, tenant.TenantID, fence); err != nil {
-					return healed, fmt.Errorf("server: reconcile approved certificate %s: %w", fence.EventID, err)
+				if _, err = orch.ProjectApprovedCertificateFence(ctx, tenant.TenantID, fence); err != nil {
+					err = fmt.Errorf("server: reconcile approved certificate %s: %w", fence.EventID, err)
 				}
 			case store.ApprovedTargetServiceReconciliation:
-				if err := api.ProjectServiceReconciliationFence(ctx, st, log, fence); err != nil {
-					return healed, fmt.Errorf("server: reconcile approved directory command %s: %w", fence.EventID, err)
+				if err = api.ProjectServiceReconciliationFence(ctx, st, log, fence); err != nil {
+					err = fmt.Errorf("server: reconcile approved directory command %s: %w", fence.EventID, err)
 				}
 			case store.ApprovedTargetCodeSigningCommand:
-				if err := codeSigningRecovery.projectCodeSigningFence(ctx, tenant.TenantID, fence); err != nil {
-					return healed, fmt.Errorf("server: reconcile approved code-signing command %s: %w", fence.EventID, err)
+				if err = codeSigningRecovery.projectCodeSigningFence(ctx, tenant.TenantID, fence); err != nil {
+					err = fmt.Errorf("server: reconcile approved code-signing command %s: %w", fence.EventID, err)
 				}
 			default:
-				return healed, fmt.Errorf("server: reconcile unsupported approved target kind %q", fence.TargetKind)
+				err = store.Contradiction(fmt.Errorf("server: reconcile unsupported approved target kind %q", fence.TargetKind))
+			}
+			if err != nil {
+				if err := pass.Keep(tenant.TenantID, fence.EventID, err); err != nil {
+					return healed, err
+				}
+				continue
 			}
 			healed++
 		}
 	}
-	return healed, nil
+	return healed, pass.Err()
 }
 
 func codeSigningCommandHash(command codeSigningCommand) (string, error) {
@@ -1081,20 +1168,25 @@ func (s *servedCodeSigningService) deliverCommand(ctx context.Context, message o
 			return err // crash-equivalent: retry, do not create a false terminal event
 		}
 	}
-	responseBytes, err := json.Marshal(response)
-	if err != nil {
+	eventType := projections.EventCodeSigningCompleted
+	completed := projections.CodeSigningCompleted{
+		OperationID: op.OperationID, RequestHash: op.RequestHash, EphemeralHandle: ephemeralHandle,
+	}
+	if s.cfg.TransparencyOff {
+		eventType = projections.EventCodeSigningCompletedNotLogged
+		response.TransparencyDestination, response.Transparency = "", projections.CodeSigningNotLogged
+		completed.Transparency = projections.CodeSigningNotLogged
+	} else {
+		transparency.QueuedAt = time.Now().UTC()
+		if completed.RekorPayload, err = json.Marshal(transparency); err != nil {
+			return err
+		}
+		completed.RekorDestination = s.cfg.RekorDestination
+	}
+	if completed.Response, err = json.Marshal(response); err != nil {
 		return err
 	}
-	transparency.QueuedAt = time.Now().UTC()
-	transparencyBytes, err := json.Marshal(transparency)
-	if err != nil {
-		return err
-	}
-	return s.appendAndProject(ctx, op.TenantID, projections.EventCodeSigningCompleted, op.OperationID, projections.CodeSigningCompleted{
-		OperationID: op.OperationID, RequestHash: op.RequestHash,
-		Response: responseBytes, RekorDestination: s.cfg.RekorDestination,
-		RekorPayload: transparencyBytes, EphemeralHandle: ephemeralHandle,
-	})
+	return s.appendAndProject(ctx, op.TenantID, eventType, op.OperationID, completed)
 }
 
 func (s *servedCodeSigningService) codeSigningCommandOperation(ctx context.Context, message orchestrator.Message) (store.CodeSigningOperation, bool, error) {
@@ -1157,17 +1249,29 @@ func (s *servedCodeSigningService) executeCommand(ctx context.Context, op store.
 	}
 	switch command.Mode {
 	case "key":
-		sig, err := svc.Sign(ctx, codesign.SignRequest{
+		if err := s.refuseUnusableKey(ctx, op.TenantID, command.KeyID); err != nil {
+			var refusal *api.CodeSigningRefusal
+			if errors.As(err, &refusal) {
+				err = terminalCodeSigningDomainError(refusal)
+			}
+			return api.CodeSigningResponse{}, codeSigningTransparencyPayload{}, "", err
+		}
+		request := codesign.SignRequest{
 			OperationID: op.OperationID, Principal: command.Principal,
 			KeyID: command.KeyID, ArtifactType: command.ArtifactType,
-			Digest: command.Digest,
-		})
+			Digest: command.Digest, ArtifactName: command.ArtifactName,
+		}
+		if err := s.describeSignature(ctx, op, &request); err != nil {
+			return api.CodeSigningResponse{}, codeSigningTransparencyPayload{}, "", err
+		}
+		sig, err := svc.Sign(ctx, request)
 		if err != nil {
 			return api.CodeSigningResponse{}, codeSigningTransparencyPayload{}, "", err
 		}
 		return api.CodeSigningResponse{
 				OperationID: op.OperationID, Algorithm: sig.Algorithm, KeyID: sig.KeyID, ArtifactType: sig.ArtifactType,
-				Signature: sig.Value, PublicKeyDER: sig.PublicKeyDER,
+				Digest: fmt.Sprintf("%x", command.Digest), Signature: sig.Value, PublicKeyDER: sig.PublicKeyDER,
+				ArtifactName: request.ArtifactName, CertificateSerial: request.CertificateSerial,
 				TransparencyDestination: s.cfg.RekorDestination,
 			}, codeSigningTransparencyPayload{
 				Mode: "key", Principal: command.Principal, KeyID: sig.KeyID,
@@ -1219,6 +1323,29 @@ func (s *servedCodeSigningService) executeCommand(ctx context.Context, op store.
 	default:
 		return api.CodeSigningResponse{}, codeSigningTransparencyPayload{}, "", terminalCodeSigningDomainError(fmt.Errorf("codesign: unsupported command mode %q", command.Mode))
 	}
+}
+
+// describeSignature adds what a record of the signature should name: the serial number of
+// the key's certificate and who approved.
+func (s *servedCodeSigningService) describeSignature(ctx context.Context, op store.CodeSigningOperation, request *codesign.SignRequest) error {
+	der, err := s.keyLeaf(ctx, op.TenantID, request.KeyID)
+	if err != nil {
+		return fmt.Errorf("codesign: read the certificate of key %s: %w", request.KeyID, err)
+	}
+	if len(der) > 0 {
+		if leaf, err := certinfo.Inspect(der); err == nil {
+			request.CertificateSerial = leaf.SerialNumber
+		}
+	}
+	if op.ApprovalRequestID == "" || s.store == nil {
+		return nil
+	}
+	approvals, err := s.store.OperationApprovalOutcomesByConsumedEvent(ctx, op.TenantID, []string{op.SourceEventID})
+	if err != nil {
+		return fmt.Errorf("codesign: read who approved: %w", err)
+	}
+	request.ApprovedBy = approvals[op.SourceEventID].Approvers
+	return nil
 }
 
 func (s *servedCodeSigningService) recordTerminalFailure(ctx context.Context, op store.CodeSigningOperation, failure error, handles ...string) error {
@@ -1329,7 +1456,7 @@ func (s *servedCodeSigningService) appendAndProject(ctx context.Context, tenantI
 	if err != nil {
 		return err
 	}
-	return projections.New(s.store).Apply(ctx, event)
+	return s.projector().Apply(ctx, event)
 }
 
 // codeSigningTransparencyKeyPrefix prefixes a signing operation's
@@ -1467,12 +1594,25 @@ func (emptyCodeSigningKeys) CodeSigningKeyMetadata(_, _ string) (string, bool) {
 	return "", false
 }
 
+// CodeSigningCounts counts every signing operation by transparency state.
+func (s *Server) CodeSigningCounts(ctx context.Context, tenantID, keyID string) (api.CodeSigningCounts, error) {
+	if s.store == nil {
+		return api.CodeSigningCounts{}, nil
+	}
+	destination := defaultRekorDestination
+	if s.codeSign != nil && s.codeSign.cfg.RekorDestination != "" {
+		destination = s.codeSign.cfg.RekorDestination
+	}
+	c, err := s.store.CountCodeSigningOperations(ctx, tenantID, destination, keyID)
+	return api.CodeSigningCounts{Total: c.Total, Verified: c.Verified, NotPublished: c.NotPublished, Failed: c.Failed}, err
+}
+
 // CodeSigningIdentities answers B-4: the tenant's recent signing operations
 // with the transparency-log state of each. The Rekor handler refuses to
 // acknowledge an entry whose signed receipt does not verify, so a delivered
 // transparency outbox row IS a verified entry — the store join reads that
 // state rather than a parallel flag that could drift from it.
-func (s *Server) CodeSigningIdentities(ctx context.Context, tenantID string) ([]api.CodeSigningIdentity, error) {
+func (s *Server) CodeSigningIdentities(ctx context.Context, tenantID, keyID string) ([]api.CodeSigningIdentity, error) {
 	if s.store == nil {
 		return nil, nil
 	}
@@ -1480,18 +1620,33 @@ func (s *Server) CodeSigningIdentities(ctx context.Context, tenantID string) ([]
 	if s.codeSign != nil && s.codeSign.cfg.RekorDestination != "" {
 		destination = s.codeSign.cfg.RekorDestination
 	}
-	rows, err := s.store.ListCodeSigningIdentities(ctx, tenantID, destination, 0)
+	rows, err := s.store.ListCodeSigningIdentities(ctx, tenantID, destination, keyID, 0)
+	if err != nil {
+		return nil, err
+	}
+	eventIDs := make([]string, 0, len(rows))
+	for _, row := range rows {
+		eventIDs = append(eventIDs, codeSigningApprovedEventID(tenantID, row.OperationID))
+	}
+	approvals, err := s.store.OperationApprovalOutcomesByConsumedEvent(ctx, tenantID, eventIDs)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]api.CodeSigningIdentity, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, api.CodeSigningIdentity{
+	for i, row := range rows {
+		identity := api.CodeSigningIdentity{
 			OperationID: row.OperationID, Mode: row.Mode, Status: row.Status,
 			RequestHash: row.RequestHash, Transparency: row.Transparency,
 			TransparencyError: row.TransparencyError, LastError: row.LastError,
+			KeyID: row.KeyID, ArtifactType: row.ArtifactType, Algorithm: row.Algorithm, Digest: row.Digest,
 			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
-		})
+			ArtifactName: row.ArtifactName, CertificateSerial: row.CertificateSerial,
+		}
+		if approval, ok := approvals[eventIDs[i]]; ok {
+			at := approval.ApprovedAt
+			identity.RequestedBy, identity.ApprovedBy, identity.ApprovedAt = approval.Requester, approval.Approvers, &at
+		}
+		out = append(out, identity)
 	}
 	return out, nil
 }

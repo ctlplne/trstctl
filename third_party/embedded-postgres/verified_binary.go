@@ -130,6 +130,18 @@ func (ep *EmbeddedPostgres) acquireVerifiedArchive() ([]byte, error) {
 }
 
 func (ep *EmbeddedPostgres) acquirePrivateArchive() (archive []byte, err error) {
+	if sources := ep.verifiedConfig.offlineArchiveSources; sources != nil {
+		for _, file := range sources {
+			if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
+				continue
+			} else if err != nil {
+				return nil, err
+			}
+			// A present but invalid source is an error. Never search past it.
+			return readBoundedArchive(filepath.Dir(file), filepath.Base(file))
+		}
+		return nil, errors.New("offline PostgreSQL archive unavailable")
+	}
 	source := ep.verifiedConfig.archiveSourcePath
 	if source != "" {
 		// The source is a convenience copy, authenticated like a download. One

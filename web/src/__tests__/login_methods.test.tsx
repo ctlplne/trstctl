@@ -57,6 +57,19 @@ describe("configured browser login methods", () => {
     expect(screen.queryByText(/configured sign-in provider/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Continue with SSO" })).not.toBeInTheDocument();
   });
+  it("says passkeys need a server name only where the passphrase is the way in", async () => {
+    Object.defineProperty(window, "location", { configurable: true, value: { ...originalLocation, hostname: "192.0.2.10", assign } });
+    bootstrapMock.authMethods.mockResolvedValue({ oidc: true, saml: false, ldap: false, local: true });
+    renderLogin();
+    expect(await screen.findByRole("button", { name: "Sign in with passphrase" })).toBeVisible();
+    expect(screen.queryByText(/Passkeys need a server name/)).not.toBeInTheDocument();
+  });
+  it("tells someone who opened a passphrase-only console by address that passkeys need a server name", async () => {
+    Object.defineProperty(window, "location", { configurable: true, value: { ...originalLocation, hostname: "192.0.2.10", assign } });
+    bootstrapMock.authMethods.mockResolvedValue({ oidc: false, saml: false, ldap: false, local: true });
+    renderLogin();
+    expect(await screen.findByText(/Passkeys need a server name/)).toBeVisible();
+  });
   it("starts SAML at the configured endpoint with the requested return target", async () => {
     bootstrapMock.authMethods.mockResolvedValue({ oidc: false, saml: true, ldap: false });
     const query = new URLSearchParams({ return_to: "/certificates?expiry=30d#inventory" }).toString();

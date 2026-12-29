@@ -3,6 +3,7 @@
 package host_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,16 +41,17 @@ func testModule(t *testing.T) []byte {
 	moduleOnce.Do(func() {
 		_, file, _, _ := runtime.Caller(0)
 		root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", "..", ".."))
-		out := filepath.Join(os.TempDir(), "trstctl-connector-module-test.wasm")
-		cmd := exec.Command("go", "build", "-buildmode=c-shared", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", out, "./internal/connector/wasm/module") // #nosec G204 -- fixed toolchain and package; output confined to the temp dir (CWE-78).
+		out := filepath.Join(t.TempDir(), "connector-module.wasm")
+		cmd := exec.Command("go", "build", "-buildmode=c-shared", "-trimpath", "-buildvcs=false", "-ldflags=-s -w -buildid=", "-o", out, "./internal/connector/wasm/module") // #nosec G204 -- fixed toolchain and package; output confined to the temp dir (CWE-78).
 		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm")
+		// The module records its build flags, so it is built as `make
+		// connector-wasm` builds it, without the tags of this test run.
+		cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "GOFLAGS=")
 		if msg, err := cmd.CombinedOutput(); err != nil {
 			moduleErr = errors.New(string(msg))
 			return
 		}
 		moduleBytes, moduleErr = os.ReadFile(out) // #nosec G304 -- the file this test just built (CWE-22).
-		_ = os.Remove(out)
 	})
 	if moduleErr != nil {
 		t.Fatalf("build connector module: %v", moduleErr)
@@ -72,7 +74,9 @@ var familyTargets = map[string]string{
 	"caddy": `{"profile":"p","cert_path":"/etc/caddy/tls.crt","key_path":"/etc/caddy/tls.key"}`, "traefik": `{"profile":"p","cert_path":"/etc/traefik/tls.crt","key_path":"/etc/traefik/tls.key"}`,
 	"postgresql": `{"profile":"p","cert_path":"/var/lib/pg/server.crt","key_path":"/var/lib/pg/server.key"}`, "mysql": `{"profile":"p","cert_path":"/etc/mysql/tls.crt","key_path":"/etc/mysql/tls.key"}`,
 	"rabbitmq": `{"profile":"p","cert_path":"/etc/rabbitmq/tls.crt","key_path":"/etc/rabbitmq/tls.key"}`, "elasticsearch": `{"profile":"p","cert_path":"/etc/es/tls.crt","key_path":"/etc/es/tls.key"}`,
-	"tomcat":                  `{"profile":"p","cert_path":"/opt/tomcat/tls.crt","key_path":"/opt/tomcat/tls.key"}`,
+	"tomcat": `{"profile":"p","cert_path":"/opt/tomcat/tls.crt","key_path":"/opt/tomcat/tls.key"}`,
+	"files": `{"profile":"p","cert_path":"/etc/app/tls.crt","key_path":"/etc/app/tls.key","chain_path":"/etc/app/chain.pem",` +
+		`"bundle_path":"/etc/app/bundle.pem","test_action":"app-test","reload_action":"app-reload"}`,
 	"iis":                     `{"profile":"p","binding":"0.0.0.0:443","import_dir":"C:/import"}`,
 	"haproxy":                 `{"profile":"p","crt_path":"/etc/haproxy/tls.pem","config_path":"/etc/haproxy/haproxy.cfg"}`,
 	"postfix":                 `{"profile":"p","postfix_cert_path":"/etc/postfix/c","postfix_key_path":"/etc/postfix/k","dovecot_cert_path":"/etc/dovecot/c","dovecot_key_path":"/etc/dovecot/k"}`,
@@ -131,7 +135,12 @@ type effects struct {
 func effectsOf(ops *connector.MemoryOps) effects {
 	targets := ops.Targets()
 	sort.Strings(targets)
-	return effects{Files: ops.Files(), Execs: ops.Execs(), Targets: targets, Requests: ops.Requests()}
+	requests := ops.Requests()
+	// A key file is protected afresh for each transfer.
+	for name, body := range requests {
+		requests[name] = connector.StableRequestBody(body)
+	}
+	return effects{Files: ops.Files(), Execs: ops.Execs(), Targets: targets, Requests: requests}
 }
 
 // A153: every shipped family deployed inside the sandbox has exactly the
@@ -299,6 +308,14 @@ func TestConnectorFamiliesUseErrorsIsForFilesystemErrors(t *testing.T) {
 				t.Errorf("%s uses %s, which an error crossing the connector sandbox never satisfies; use errors.Is", source, predicate)
 			}
 		}
+	}
+}
+
+// Even unused dependency edits can change the linker's action ID. Published
+// connector digests must track the actual module, independent of build caches.
+func TestConnectorBuildOmitsToolchainActionID(t *testing.T) {
+	if bytes.Contains(testModule(t), []byte("go:buildid")) {
+		t.Fatal("connector carries a Go build ID that can change without a change to executable code")
 	}
 }
 

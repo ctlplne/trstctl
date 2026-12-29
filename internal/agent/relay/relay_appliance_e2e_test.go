@@ -50,8 +50,9 @@ import (
 // compares bytes.
 
 func TestARelayDeployReachesEveryApplianceItAdvertises(t *testing.T) {
-	certPEM := []byte(testCertPEM)
-	keyPEM := []byte(testKeyPEM)
+	// A real certificate and its key: the Palo Alto connector reads the chain and
+	// matches the key before it sends either.
+	certPEM, keyPEM, _ := hostTestCredential(t)
 
 	const (
 		user  = "svc-trstctl"
@@ -69,7 +70,7 @@ func TestARelayDeployReachesEveryApplianceItAdvertises(t *testing.T) {
 		{
 			connector: "f5", target: "app",
 			start: func(t *testing.T) (string, *http.Client, relay.Material, relay.TargetConfig, func(*testing.T, string, string)) {
-				srv := f5test.New(user, pass)
+				srv := f5test.New(user, pass, "clientssl-app")
 				t.Cleanup(srv.Close)
 				return srv.URL(), srv.Client(),
 					relay.Material{"credential.f5_password": []byte(pass)},
@@ -92,7 +93,7 @@ func TestARelayDeployReachesEveryApplianceItAdvertises(t *testing.T) {
 		{
 			connector: "netscaler", target: "certkey-app",
 			start: func(t *testing.T) (string, *http.Client, relay.Material, relay.TargetConfig, func(*testing.T, string, string)) {
-				srv := netscalertest.New(user, pass)
+				srv := netscalertest.New(user, pass, "certkey-app")
 				t.Cleanup(srv.Close)
 				return srv.URL(), srv.Client(),
 					relay.Material{"credential.ns_password": []byte(pass)},
@@ -112,7 +113,7 @@ func TestARelayDeployReachesEveryApplianceItAdvertises(t *testing.T) {
 		{
 			connector: "a10", target: "payments-client-ssl",
 			start: func(t *testing.T) (string, *http.Client, relay.Material, relay.TargetConfig, func(*testing.T, string, string)) {
-				srv := a10test.New(user, pass)
+				srv := a10test.New(user, pass, "payments-client-ssl")
 				t.Cleanup(srv.Close)
 				return srv.URL(), srv.Client(),
 					relay.Material{"credential.a10_password": []byte(pass)},
@@ -131,7 +132,7 @@ func TestARelayDeployReachesEveryApplianceItAdvertises(t *testing.T) {
 		{
 			connector: "kemp", target: "vs-payments-443",
 			start: func(t *testing.T) (string, *http.Client, relay.Material, relay.TargetConfig, func(*testing.T, string, string)) {
-				srv := kemptest.New(token)
+				srv := kemptest.New([]byte(token), "vs-payments-443")
 				t.Cleanup(srv.Close)
 				return srv.URL(), srv.Client(),
 					relay.Material{"credential.kemp_token": []byte(token)},
@@ -141,7 +142,7 @@ func TestARelayDeployReachesEveryApplianceItAdvertises(t *testing.T) {
 						if !ok {
 							t.Fatalf("kemp virtual service %q is unbound after a relay deploy", target)
 						}
-						if !bytes.Equal(b.Certificate, certPEM) {
+						if !bytes.Equal(bytes.TrimSpace(b.Certificate), bytes.TrimSpace(certPEM)) {
 							t.Fatal("kemp bound different certificate bytes than the relay deployed")
 						}
 					}
@@ -199,7 +200,7 @@ func TestARelayDeployReachesEveryApplianceItAdvertises(t *testing.T) {
 						if !ok {
 							t.Fatalf("palo alto holds no object %q after a relay deploy", target)
 						}
-						if !bytes.Equal(obj.CertPEM, certPEM) {
+						if !bytes.Equal(bytes.TrimSpace(obj.CertPEM), bytes.TrimSpace(certPEM)) {
 							t.Fatal("palo alto stored different certificate bytes than the relay deployed")
 						}
 					}
@@ -326,7 +327,7 @@ func TestARelayDeployReachesEveryApplianceItAdvertises(t *testing.T) {
 // silently deployed with an empty password would either fail confusingly or —
 // against an appliance that does not enforce auth — succeed, which is worse.
 func TestARelayDeployWithoutItsRedeemedCredentialNeverReachesTheDevice(t *testing.T) {
-	srv := kemptest.New("appliance-token")
+	srv := kemptest.New([]byte("appliance-token"), "vs-payments-443")
 	t.Cleanup(srv.Close)
 
 	cfg, err := json.Marshal(relay.TargetConfig{Endpoint: srv.URL(), TokenRef: "credential.kemp_token"}) // #nosec G101 -- a credential REFERENCE NAME, not a credential: the relay looks the value up in redeemed material by this key, and the indirection is the point (CWE-798)
@@ -362,9 +363,9 @@ func TestARelayF5DeployReachesBothHAPeers(t *testing.T) {
 		user = "svc-trstctl"
 		pass = "appliance-secret"
 	)
-	active := f5test.New(user, pass)
+	active := f5test.New(user, pass, "clientssl-app")
 	t.Cleanup(active.Close)
-	standby := f5test.New(user, pass)
+	standby := f5test.New(user, pass, "clientssl-app")
 	t.Cleanup(standby.Close)
 
 	cfg, err := json.Marshal(relay.TargetConfig{ // #nosec G101 -- credential REFERENCE NAMES, not credentials: the relay looks values up in redeemed material by these keys (CWE-798)
@@ -406,8 +407,9 @@ func TestARelayF5DeployReachesBothHAPeers(t *testing.T) {
 // uses co-resident; without the declaration the relay refuses it before any
 // I/O, because that target belongs to a host agent.
 func TestARelayDeployReachesARemoteEnvoyOnlyWhenTheTargetDeclaresIt(t *testing.T) {
-	certPEM := []byte(testCertPEM)
-	keyPEM := []byte(testKeyPEM)
+	// A real certificate and its key: the Palo Alto connector reads the chain and
+	// matches the key before it sends either.
+	certPEM, keyPEM, _ := hostTestCredential(t)
 	sds := envoytest.New()
 	t.Cleanup(sds.Close)
 	fingerprint := connector.CertificateFingerprint(certPEM)

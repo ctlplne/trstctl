@@ -11,6 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"trstctl.com/trstctl/internal/tenancy"
 )
 
 // ProjectionTenantQuarantined reports whether replay found an immutable event
@@ -28,13 +30,30 @@ func (s *Store) ProjectionTenantQuarantined(ctx context.Context, tenantID string
 // ProjectionTenantQuarantinedTx sees an offboard deletion staged by atomic
 // rebuild before a later registration of the same tenant UUID is replayed.
 func (s *Store) ProjectionTenantQuarantinedTx(ctx context.Context, tx pgx.Tx, tenantID string) (bool, error) {
-	if err := lockProjectionTenantQuarantineTx(ctx, tx, tenantID); err != nil {
+	// The marker lock, then the read with a snapshot taken under it, in one
+	// round trip.
+	var quarantined bool
+	batch := &pgx.Batch{}
+	queueTenantQuarantineCheck(batch, tenantID)
+	if err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) (err error) {
+		quarantined, err = readTenantQuarantineCheck(r)
+		return err
+	}); err != nil {
 		return false, err
 	}
-	var quarantined bool
-	err := tx.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM projection_tenant_quarantines WHERE tenant_id=$1)`, tenantID).Scan(&quarantined)
-	if err != nil {
+	return quarantined, nil
+}
+
+func queueTenantQuarantineCheck(batch *pgx.Batch, tenantID string) {
+	batch.Queue(lockProjectionTenantQuarantineSQL, projectionTenantQuarantineLockName(tenantID))
+	batch.Queue(`SELECT EXISTS (SELECT 1 FROM projection_tenant_quarantines WHERE tenant_id=$1)`, tenantID)
+}
+
+func readTenantQuarantineCheck(r pgx.BatchResults) (quarantined bool, err error) {
+	if _, err := r.Exec(); err != nil {
+		return false, fmt.Errorf("store: lock projection tenant quarantine: %w", err)
+	}
+	if err := r.QueryRow().Scan(&quarantined); err != nil {
 		return false, fmt.Errorf("store: read projection tenant quarantine in transaction: %w", err)
 	}
 	return quarantined, nil
@@ -70,6 +89,57 @@ func scanProjectionTenantQuarantineMarker(row pgx.Row) (uint64, string, bool, er
 		return 0, "", false, fmt.Errorf("store: projection tenant quarantine marker has no sequence")
 	}
 	return uint64(seq), reason, true, nil // #nosec G115 -- checked positive above (CWE-190)
+}
+
+// ProjectionTenantQuarantine is one stopped organization: the first record that
+// could not be projected and its fixed reason code.
+type ProjectionTenantQuarantine struct {
+	TenantID       string
+	FailedSequence uint64
+	ReasonCode     string
+}
+
+// ListProjectionTenantQuarantines returns every stopped organization, by the order of
+// the records that stopped them.
+func (s *Store) ListProjectionTenantQuarantines(ctx context.Context) ([]ProjectionTenantQuarantine, error) {
+	rows, err := s.poolFor(ctx).Query(ctx,
+		//trstctl:system-query — cross-tenant by design: a start and the operator's health views name every stopped organization
+		`SELECT tenant_id::text, first_failed_seq, reason_code FROM projection_tenant_quarantines ORDER BY first_failed_seq`)
+	if err != nil {
+		return nil, fmt.Errorf("store: list projection tenant quarantines: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (ProjectionTenantQuarantine, error) {
+		var q ProjectionTenantQuarantine
+		var seq int64
+		err := row.Scan(&q.TenantID, &seq, &q.ReasonCode)
+		q.FailedSequence = uint64(seq) // #nosec G115 -- the table accepts only positive sequences (CWE-190)
+		return q, err
+	})
+}
+
+// ProjectionTenantStopped returns the refusal of a stopped organization, or nil.
+func (s *Store) ProjectionTenantStopped(ctx context.Context, tenantID string) error {
+	sequence, reason, found, err := s.ProjectionTenantQuarantineMarker(ctx, tenantID)
+	if err != nil || !found {
+		return err
+	}
+	return stoppedRefusal(sequence, reason)
+}
+
+func stoppedRefusal(sequence uint64, reasonCode string) error {
+	return &tenancy.Stopped{Record: sequence, NewerVersion: reasonCode == "unknown_core_schema"}
+}
+
+// DeleteAllProjectionTenantQuarantinesTx removes every marker at the start of an atomic
+// rebuild, which records again the ones that are still true.
+func (s *Store) DeleteAllProjectionTenantQuarantinesTx(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx,
+		//trstctl:system-query — cross-tenant by design: the rebuild of every tenant judges every marker again
+		`DELETE FROM projection_tenant_quarantines`)
+	if err != nil {
+		return fmt.Errorf("store: delete projection tenant quarantines: %w", err)
+	}
+	return nil
 }
 
 // DeleteProjectionTenantQuarantineTx ends the old tenant lifecycle during an
@@ -125,10 +195,14 @@ func (s *Store) RecordProjectionTenantQuarantineTx(ctx context.Context, tx pgx.T
 
 // A marker writer and event admission share this tenant key through commit,
 // so admission reads the committed marker after an in-flight writer settles.
+const lockProjectionTenantQuarantineSQL = `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`
+
+func projectionTenantQuarantineLockName(tenantID string) string {
+	return "projection-tenant-quarantine\x1f" + tenantID
+}
+
 func lockProjectionTenantQuarantineTx(ctx context.Context, tx pgx.Tx, tenantID string) error {
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		"projection-tenant-quarantine\x1f"+tenantID)
-	if err != nil {
+	if _, err := tx.Exec(ctx, lockProjectionTenantQuarantineSQL, projectionTenantQuarantineLockName(tenantID)); err != nil {
 		return fmt.Errorf("store: lock projection tenant quarantine: %w", err)
 	}
 	return nil

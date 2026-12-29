@@ -53,3 +53,28 @@ func TestLeafPreparationRetainsSignedSerialAndValidity(t *testing.T) {
 		}
 	}
 }
+
+// A retained preparation fixes a certificate's dates, so a caller that retries
+// late has to know when they are no longer worth signing.
+func TestLeafPreparationReuseWindowIsTwoThirdsOfTheUsableLife(t *testing.T) {
+	prepared, err := NewLeafPreparation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared.ValidityAnchor = prepared.ValidityAnchor.Truncate(time.Second)
+	if got := prepared.ReuseWindow(6*time.Minute, LeafProfile{}); got != 4*time.Minute {
+		t.Errorf("reuse window of a 6 minute certificate = %s, want 4m", got)
+	}
+	// A profile's maximum validity includes the backdate, and shortens the
+	// certificate the window is measured on.
+	limit := 6 * time.Minute
+	if got, want := prepared.ReuseWindow(time.Hour, LeafProfile{MaxValidity: IssuanceBackdateSkew() + limit}), 4*time.Minute; got != want {
+		t.Errorf("reuse window under a profile limit = %s, want %s", got, want)
+	}
+	if got := prepared.ReuseWindow(time.Hour, LeafProfile{MaxValidity: IssuanceBackdateSkew()}); got != 0 {
+		t.Errorf("reuse window with no usable validity = %s, want 0", got)
+	}
+	if got := (LeafPreparation{Serial: []byte{0x0a, 0x01}}).SerialHex(); got != "a01" {
+		t.Errorf("serial = %q, want the inventory's a01", got)
+	}
+}

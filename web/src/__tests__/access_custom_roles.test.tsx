@@ -95,4 +95,33 @@ describe("A207 tenant custom roles", () => {
     await waitFor(() => expect(apiMock.deleteTenantCustomRole).toHaveBeenCalledWith("payments-operator"));
     expect(await screen.findByText("Custom role payments-operator deleted.")).toBeInTheDocument();
   });
+  it("fills in the Responder template", async () => {
+    const user = userEvent.setup();
+    apiMock.accessRoles.mockReset();
+    apiMock.accessRoles.mockResolvedValue({
+      items: [
+        {
+          name: "operator",
+          permissions: [
+            "capabilities:read",
+            "certs:read",
+            "connectors:read",
+            "identities:read",
+            "notifications:read",
+            "notifications:write",
+            "owners:read",
+            "audit:read",
+          ],
+        },
+      ],
+    });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Define custom role" }));
+    const dialog = await screen.findByRole("dialog", { name: "Define custom role" });
+    await user.click(within(dialog).getByRole("button", { name: "Responder" }));
+    expect(within(dialog).getByLabelText(/Role name/)).toHaveValue("responder");
+    expect(within(dialog).getByRole("checkbox", { name: "identities:read" })).toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: "capabilities:read" })).toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: "audit:read" })).not.toBeChecked();
+  });
 });

@@ -8,7 +8,7 @@ export function useCertificateInventory(
   scope: readonly unknown[],
   query: string,
   limit: number,
-  filters: { expiringFrom?: string; expiringBefore?: string; order?: CertificateOrder } = {},
+  filters: { expiringFrom?: string; expiringBefore?: string; order?: CertificateOrder; status?: "active" | "superseded" | "revoked" } = {},
 ) {
   const client = useQueryClient();
   const normalized = query.trim();
@@ -29,8 +29,11 @@ export function useCertificateInventory(
     retry: false,
   });
   const certificates = useMemo(() => (waiting ? [] : (result.data?.pages.flatMap((page) => page.items ?? []) ?? [])), [result.data, waiting]);
+  // Only the first page carries the count of all matches.
+  const total = waiting ? undefined : result.data?.pages[0]?.total;
   return {
     certificates,
+    total,
     loading: waiting || result.isPending,
     loadingMore: result.isFetchingNextPage,
     fetching: result.isFetching,

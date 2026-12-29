@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -328,6 +329,16 @@ func (m codeSigningKeyMap) CodeSigningKeyMetadata(_ string, keyID string) (strin
 		return "", false
 	}
 	return string(signer.Algorithm()), true
+}
+
+// CodeSigningKeys lists every key in the map as the tenant's own, held in the signer.
+func (m codeSigningKeyMap) CodeSigningKeys(string) []codeSigningKeyInfo {
+	var out []codeSigningKeyInfo
+	for id, signer := range m.keys {
+		out = append(out, codeSigningKeyInfo{ID: id, Algorithm: string(signer.Algorithm())})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
 }
 
 var _ codesign.KeyResolver = codeSigningKeyMap{}

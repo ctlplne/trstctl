@@ -71,6 +71,7 @@ func (s *Server) signArtifact(ctx context.Context, req ArtifactSignRequest) (Art
 
 var auditEvidenceKinds = map[string]bool{
 	jose.ArtifactAuditExport:            true,
+	jose.ArtifactTenantErasureReceipt:   true,
 	jose.ArtifactAuditRetention:         true,
 	jose.ArtifactHistoryContinuity:      true,
 	jose.ArtifactEventKeyDestruction:    true,
@@ -82,9 +83,17 @@ var auditEvidenceKinds = map[string]bool{
 	jose.ArtifactPAMRecordingManifest:   true,
 	jose.ArtifactPAMCertificationResult: true,
 	jose.ArtifactAuditAnchorLog:         true,
+	jose.ArtifactOrderedRolloutRecord:   true,
 	jose.ArtifactAssuranceRecord:        true,
 	jose.ArtifactEvaluationPack:         true,
 	jose.ArtifactCBOMCycloneDX:          true,
+	jose.ArtifactEstateShare:            true,
+	jose.ArtifactEstateEvidence:         true,
+	jose.ArtifactPAMCaseExport:          true,
+	jose.ArtifactAccessCampaignResult:   true,
+	jose.ArtifactPolicyOffer:            true,
+	jose.ArtifactPolicyReport:           true,
+	jose.ArtifactADCSForestsEvidence:    true,
 	jose.ArtifactCBOMCycloneDXJSF:       true,
 }
 

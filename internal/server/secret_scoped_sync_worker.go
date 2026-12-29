@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	googleuuid "github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/secretsync"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -32,7 +34,17 @@ func scopedSyncEventID(tenantID, tenantEpoch, purpose, deleteID string) string {
 type scopedSyncDeleteCommand struct {
 	TenantEpoch string `json:"tenant_epoch"`
 	ID          string `json:"id"`
+	// Seen is what the preview of a removal, or the plan of a scoped sync, read at the
+	// target (see store.RemovalSawPrefix). A target that can't be read back has none.
+	Seen string `json:"seen,omitempty"`
 }
+
+// Why a waiting delete ends without deleting.
+const (
+	removalDeliveredAgain = "trstctl delivered this key again after the removal was asked for"
+	removalValueChanged   = "the value at the target is no longer the one the preview saw"
+	removalUnreadable     = "the account does not allow reading the value, so trstctl cannot know whether it is still the one the preview saw"
+)
 
 func (d *secretIntegrationOutboxDispatcher) scopedSyncDelete(ctx context.Context, m orchestrator.Message) (scopedSyncDeleteCommand, store.SecretScopedSyncDelete, error) {
 	var cmd scopedSyncDeleteCommand
@@ -69,11 +81,64 @@ func (d *secretIntegrationOutboxDispatcher) deleteScopedSyncKey(ctx context.Cont
 	if !ok {
 		return errors.New("server: the scoped sync's target does not support deletes")
 	}
-	if err := scoped.Delete(ctx, rec.RemoteKey); err != nil {
+	keep, gone, err := d.lookBeforeDelete(ctx, m, cmd, rec, scoped)
+	switch {
+	case err != nil:
 		return err
+	case keep != "":
+		return d.endScopedSyncDelete(ctx, m.TenantID, cmd, keep)
+	case !gone:
+		if err := scoped.Delete(ctx, rec.RemoteKey); err != nil {
+			return refusedByTarget(ctx, d.store, m, "deleting "+rec.RemoteKey+" from the target "+rec.Target, err)
+		}
 	}
 	return d.appendScopedSyncEvent(ctx, scopedSyncEventID(m.TenantID, cmd.TenantEpoch, "key-deleted", cmd.ID), m.TenantID,
 		projections.EventSecretScopedSyncKeyDeleted, projections.SecretScopedSyncKeyDeleted{TenantEpoch: cmd.TenantEpoch, DeleteID: cmd.ID})
+}
+
+// lookBeforeDelete says why a delete that waited must leave the key in place, or that the
+// key is gone already. A delete can wait for days for a right in the account, and what was
+// reviewed need not be what is there now.
+func (d *secretIntegrationOutboxDispatcher) lookBeforeDelete(ctx context.Context, m orchestrator.Message, cmd scopedSyncDeleteCommand,
+	rec store.SecretScopedSyncDelete, scoped secretsync.ScopedTarget) (keep string, gone bool, err error) {
+	written, err := d.store.SecretSyncWrittenSince(ctx, m.TenantID, rec.Target, rec.RemoteKey, rec.CreatedAt)
+	if err != nil || written {
+		if written {
+			keep = removalDeliveredAgain
+		}
+		return keep, false, err
+	}
+	if cmd.Seen == "" {
+		return "", false, nil
+	}
+	exists, held, err := scoped.ReadDigest(secretsync.WithOperationID(ctx, cmd.ID), rec.RemoteKey)
+	switch cause := secretsync.FailureCause(err); {
+	case cause == secretsync.CauseRightMissing || cause == secretsync.CauseCredentialRefused:
+		return removalUnreadable, false, nil
+	case err != nil:
+		return "", false, refusedByTarget(ctx, d.store, m, "reading "+rec.RemoteKey+" at the target "+rec.Target, err)
+	case !exists:
+		return "", true, nil
+	}
+	mac, ok := d.kek.(secretCommandMAC)
+	if !ok {
+		return "", false, errors.New("server: secret-sync value digest key is unavailable")
+	}
+	same, err := secretsync.ValueMatchesDigest(mac.KeyedDigest, m.TenantID, cmd.ID, []byte(held), strings.TrimPrefix(cmd.Seen, store.RemovalSawPrefix))
+	if err != nil {
+		return "", false, err
+	}
+	if !same {
+		return removalValueChanged, false, nil
+	}
+	return "", false, nil
+}
+
+// endScopedSyncDelete records that a queued delete is over and deleted nothing.
+func (d *secretIntegrationOutboxDispatcher) endScopedSyncDelete(ctx context.Context, tenantID string, cmd scopedSyncDeleteCommand, reason string) error {
+	return d.appendScopedSyncEvent(ctx, scopedSyncEventID(tenantID, cmd.TenantEpoch, "delete-failed", cmd.ID), tenantID,
+		projections.EventSecretScopedSyncDeleteFailed,
+		projections.SecretScopedSyncDeleteFailed{TenantEpoch: cmd.TenantEpoch, DeleteID: cmd.ID, Error: reason})
 }
 
 func (d *secretIntegrationOutboxDispatcher) failScopedSyncDelete(ctx context.Context, m orchestrator.Message, reason string) error {
@@ -84,9 +149,7 @@ func (d *secretIntegrationOutboxDispatcher) failScopedSyncDelete(ctx context.Con
 	if rec.State != store.SecretScopedSyncDeleteQueued {
 		return nil
 	}
-	return d.appendScopedSyncEvent(ctx, scopedSyncEventID(m.TenantID, cmd.TenantEpoch, "delete-failed", cmd.ID), m.TenantID,
-		projections.EventSecretScopedSyncDeleteFailed,
-		projections.SecretScopedSyncDeleteFailed{TenantEpoch: cmd.TenantEpoch, DeleteID: cmd.ID, Error: reason})
+	return d.endScopedSyncDelete(ctx, m.TenantID, cmd, reason)
 }
 
 // appendScopedSyncEvent appends one settle event under its stable ID (schema

@@ -264,6 +264,7 @@ func newServedHarnessWithOwnedStore(t *testing.T, protocols config.Protocols, ev
 		Protocols:      protocols,
 		APIOptions: []api.Option{
 			api.WithKubernetesCSRPosture(st),
+			api.WithKubernetesNativeCertificatePosture(st),
 			api.WithKubernetesTrustBundlePosture(st),
 			api.WithKubernetesTrustRollouts(st),
 		},
@@ -571,9 +572,6 @@ func TestServedACMEDNS01ProviderConfigAndPreflightTRACE003(t *testing.T) {
 		"expected_txt":   "txt-proof",
 		"observed_txt":   []string{"txt-proof"},
 		"observed_cname": "tenant-123.auth.acme-dns.example.net.",
-		"caa_records": []map[string]any{
-			{"name": "example.test", "tag": "issuewild", "issuer_domain": "trstctl.example"},
-		},
 	}
 	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/acme/dns-01/preflight", tok, preflight)
 	if status != http.StatusOK {
@@ -1257,7 +1255,7 @@ func TestServedACMEDNS01LiveCAAEnforcementTRACE015(t *testing.T) {
 	}
 
 	dns.setCAA("trace015.test", []acmesrv.CAARecord{{Tag: "issue", Value: "trstctl.example"}})
-	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/acme/dns-01/preflight", tok, map[string]any{
+	allowed := map[string]any{
 		"config_id":    created.ID,
 		"domain":       "allowed.trace015.test",
 		"expected_txt": "txt-proof",
@@ -1265,7 +1263,13 @@ func TestServedACMEDNS01LiveCAAEnforcementTRACE015(t *testing.T) {
 		"caa_records": []map[string]any{
 			{"name": "trace015.test", "tag": "issue", "issuer_domain": "other.ca"},
 		},
-	})
+	}
+	// The CAA records come from the DNS and never from the caller.
+	if status, body := secretsReq(t, h, http.MethodPost, "/api/v1/acme/dns-01/preflight", tok, allowed); status != http.StatusBadRequest || !strings.Contains(string(body), "caa_records") {
+		t.Fatalf("CAA records of the caller = %d %s, want them refused", status, body)
+	}
+	delete(allowed, "caa_records")
+	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/acme/dns-01/preflight", tok, allowed)
 	if status != http.StatusOK {
 		t.Fatalf("CAA live preflight: status %d body %s", status, body)
 	}
@@ -2072,7 +2076,7 @@ func TestServedACMEEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse served CRL after ACME revoke: %v", err)
 	}
-	if !protoContains(crlInfo.RevokedSerials, info.SerialNumber) {
+	if !serialListed(crlInfo.RevokedSerials, info.SerialNumber) {
 		t.Fatalf("CRL revoked serials = %v, want %s from ACME revoke", crlInfo.RevokedSerials, info.SerialNumber)
 	}
 }
@@ -2267,7 +2271,7 @@ func TestServedACMEStateRebuildsAfterServerRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse served CRL after restart revoke: %v", err)
 	}
-	if !protoContains(crlInfo.RevokedSerials, info.SerialNumber) {
+	if !serialListed(crlInfo.RevokedSerials, info.SerialNumber) {
 		t.Fatalf("post-restart CRL revoked serials = %v, want %s", crlInfo.RevokedSerials, info.SerialNumber)
 	}
 }
@@ -2371,6 +2375,17 @@ func rewriteServedBaseURL(t *testing.T, rawURL, base string) string {
 }
 
 // contains reports whether s contains v.
+// serialListed finds a serial in a CRL however either side writes it: the pages show whole bytes,
+// with a leading zero, and a parsed CRL has none.
+func serialListed(serials []string, serial string) bool {
+	for _, listed := range serials {
+		if store.StoredSerial(listed) == store.StoredSerial(serial) {
+			return true
+		}
+	}
+	return false
+}
+
 func protoContains(s []string, v string) bool {
 	for _, x := range s {
 		if x == v {

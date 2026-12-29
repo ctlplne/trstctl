@@ -590,7 +590,8 @@ func TestIssuerRejectsUnsupportedOrInconsistentConfig(t *testing.T) {
 		reason string
 	}{
 		{name: "missing-url", change: func(spec map[string]any) { delete(spec, "signerURL") }, reason: "SignerURLMismatch"},
-		{name: "profile-not-served", change: func(spec map[string]any) { spec["profileName"] = "unwired-profile" }, reason: "UnsupportedProfile"},
+		{name: "profile-not-a-name", change: func(spec map[string]any) { spec["profileName"] = float64(7) }, reason: "InvalidProfileName"},
+		{name: "profile-with-spaces", change: func(spec map[string]any) { spec["profileName"] = " cluster-leaf " }, reason: "InvalidProfileName"},
 		{name: "authority-id-mismatch", change: func(spec map[string]any) { spec["caAuthorityID"] = "other" }, reason: "CAAuthorityMismatch"},
 		{name: "invalid-ttl", change: func(spec map[string]any) { spec["ttlSeconds"] = float64(0) }, reason: "InvalidTTLSeconds"},
 	} {

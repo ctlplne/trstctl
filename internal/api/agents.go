@@ -23,7 +23,13 @@ import (
 )
 
 const agentInventoryReportPath = "agent.mtls.ReportInventory"
-const agentNameInUse = "This agent name already has an enrollment. Choose an unused name for the new agent."
+const (
+	agentNameInUse = "This agent name already has an enrollment. Choose an unused name for the new agent. To bring that agent back instead, use Enroll again in Agents."
+	// A token for the name of an agent that still has a certificate would be refused
+	// when the agent uses it.
+	agentStillEnrolled = "This agent still has a valid certificate. Wait until it ends (at most a day), or revoke its certificate (Revoke in Agents, or trstctl-cli agents revoke-cert), before you enroll the agent again. An agent that never connected is listed in Agents as enrolled, never connected."
+	agentWasOffboarded = "This agent was offboarded, so its name stays retired. Choose another name."
+)
 
 // Where an agent's reported roles came from (epic A2). The console shows this so
 // an operator can tell a real grant from a gap in reporting.
@@ -95,6 +101,7 @@ func agentDiscoveryCapabilities() []agentDiscoveryCapabilityResponse {
 
 // agentResponse is an in-network agent in the API's JSON shape.
 type agentResponse struct {
+	UpgradeRing           string                             `json:"upgrade_ring"`
 	FirstHeartbeatAt      *time.Time                         `json:"first_heartbeat_at,omitempty"`
 	ID                    string                             `json:"id"`
 	Name                  string                             `json:"name"`
@@ -163,6 +170,12 @@ type agentResponse struct {
 	// LiveClaims are the jobs this agent holds under an unexpired lease (A67):
 	// job id, kind, attempt and lease expiry from the ledger, never a payload.
 	LiveClaims []agentLiveClaimResponse `json:"live_claims"`
+	// HeldJobs are the jobs this agent holds and has not reported, also those whose
+	// lease ended. A person can end one that the agent can no longer finish.
+	HeldJobs []agentHeldJobResponse `json:"held_jobs"`
+	// SitesServed says how many sites this host agent serves and when the first of their
+	// certificates ends, so an agent that is offline can be weighed by what stops without it.
+	SitesServed agentSitesResponse `json:"sites_served"`
 	// ClaimQuota is the per-agent lease cap the channel enforces (A66); zero
 	// means none beyond the shared bulkhead. ClaimQuotaReached says new claims
 	// are being withheld until a lease completes, fails or lapses.
@@ -183,8 +196,15 @@ type agentPresenceResponse struct {
 	Online      bool    `json:"online"`
 	EvaluatedAt string  `json:"evaluated_at"`
 	FreshUntil  *string `json:"fresh_until,omitempty"`
-	Detail      string  `json:"detail"`
+	// OfflineSince is when this server first had no heartbeat of the agent to rely on: the last one,
+	// or the start of this server when that is later. A server that was down heard nothing from any
+	// agent, so none of them has been offline for the time the server itself was away.
+	OfflineSince *string `json:"offline_since,omitempty"`
+	Detail       string  `json:"detail"`
 }
+
+// processStartedAt is when this server started.
+var processStartedAt = time.Now().UTC()
 
 const (
 	agentPresenceOnline     = "online"
@@ -196,6 +216,42 @@ const (
 	defaultAgentPresenceHeartbeatInterval = 30 * time.Second
 )
 
+// agentAbsentSince is when an agent that stopped answering was last there, or nil for an agent
+// that is online or that was never there.
+func agentAbsentSince(a store.Agent, now time.Time, heartbeatInterval time.Duration) *time.Time {
+	presence := agentPresenceFor(a, now, heartbeatInterval)
+	if presence.OfflineSince == nil {
+		return nil
+	}
+	since, err := time.Parse(time.RFC3339Nano, *presence.OfflineSince)
+	if err != nil {
+		return nil
+	}
+	since = since.UTC()
+	return &since
+}
+
+// AgentAbsence says why an agent does not take its work now, by the rule of the agent list. It
+// is empty for an agent that is online.
+func AgentAbsence(a store.Agent, now time.Time, heartbeatInterval time.Duration) string {
+	presence := agentPresenceFor(a, now, heartbeatInterval)
+	switch presence.State {
+	case agentPresenceOnline:
+		return ""
+	case agentPresenceStale:
+		since, err := time.Parse(time.RFC3339Nano, *presence.OfflineSince)
+		if err != nil {
+			return "has not answered lately"
+		}
+		return "has not answered since " + since.UTC().Format("January 2, 2006, 15:04 UTC")
+	case agentPresenceOffboarded:
+		return "is offboarded"
+	case agentPresenceClockSkew:
+		return "reports a time that lies ahead of this server's clock"
+	}
+	return "has not connected yet"
+}
+
 func agentPresenceFor(a store.Agent, now time.Time, heartbeatInterval time.Duration) agentPresenceResponse {
 	now = now.UTC()
 	if heartbeatInterval <= 0 {
@@ -205,6 +261,11 @@ func agentPresenceFor(a store.Agent, now time.Time, heartbeatInterval time.Durat
 	if a.OffboardedAt != nil || strings.EqualFold(a.Status, "offboarded") {
 		out.State = agentPresenceOffboarded
 		out.Detail = "This agent is offboarded. A heartbeat cannot make it online until it is deliberately re-enrolled."
+		return out
+	}
+	if a.LastSeenAt == nil && a.Status == store.AgentStatusEnrolled {
+		out.State = agentPresenceUnreported
+		out.Detail = "Enrolled, never connected. The agent has a certificate but has not reported yet. Check its address, server name and CA bundle. If it is lost, revoke its certificate, then enroll it again."
 		return out
 	}
 	if a.LastSeenAt == nil {
@@ -222,6 +283,15 @@ func agentPresenceFor(a store.Agent, now time.Time, heartbeatInterval time.Durat
 	freshUntilText := freshUntil.Format(time.RFC3339Nano)
 	out.FreshUntil = &freshUntilText
 	if now.After(freshUntil) {
+		since := lastSeen
+		if processStartedAt.After(since) {
+			since = processStartedAt
+		}
+		if since.After(now) {
+			since = now
+		}
+		sinceText := since.Format(time.RFC3339Nano)
+		out.OfflineSince = &sinceText
 		out.State = agentPresenceStale
 		out.Detail = "This agent has a stale heartbeat: the last report is older than two expected heartbeat intervals, so it is offline until it reports again."
 		return out
@@ -431,6 +501,21 @@ func AgentReportedPendingReportError(a store.Agent) string {
 	return strings.TrimSpace(census.PendingReportError)
 }
 
+// AgentReportedHostRoots reads the folders the agent says its host profile lets it write in.
+// An agent that reported none, because it is older or reported nothing yet, gives nil.
+func AgentReportedHostRoots(a store.Agent) []string {
+	if a.ExecutorsReportedAt == nil || len(a.Executors) == 0 {
+		return nil
+	}
+	var census struct {
+		HostRoots []string `json:"host_roots"`
+	}
+	if err := json.Unmarshal(a.Executors, &census); err != nil {
+		return nil
+	}
+	return census.HostRoots
+}
+
 // RequireHostAgentProfileUsable refuses work bound to a host agent whose
 // executor census says it claims no host work: its host execution profile
 // could not be loaded (B7), or it paused job claims over a pending report it
@@ -551,6 +636,7 @@ func toAgentResponse(a store.Agent) agentResponse {
 func toAgentResponseAt(a store.Agent, now time.Time, heartbeatInterval time.Duration) agentResponse {
 	out := agentResponse{
 		ID: a.ID, Name: a.Name, Status: a.Status, Version: a.Version,
+		UpgradeRing:           a.UpgradeRing,
 		Presence:              agentPresenceFor(a, now, heartbeatInterval),
 		InventoryReportPath:   agentInventoryReportPath,
 		DiscoveryCapabilities: agentDiscoveryCapabilities(),
@@ -559,6 +645,7 @@ func toAgentResponseAt(a store.Agent, now time.Time, heartbeatInterval time.Dura
 		RelayCapabilities:     agentRelayCapabilities(a.Roles),
 		ReportedCapabilities:  agentReportedCapabilities(a),
 		LiveClaims:            []agentLiveClaimResponse{},
+		HeldJobs:              []agentHeldJobResponse{},
 		CapabilitySource:      agentCapabilitySourceServerCensus,
 		WorkloadAPI:           agentWorkloadAPIFor(a),
 		EnrollmentProxy:       agentEnrollmentProxyFor(a),
@@ -616,6 +703,82 @@ type agentLiveClaimResponse struct {
 	LeaseExpiresAt string `json:"lease_expires_at"`
 }
 
+// agentHeldJobResponse is one job an agent holds without a report.
+type agentHeldJobResponse struct {
+	JobID    int64  `json:"job_id"`
+	Kind     string `json:"kind"`
+	Identity string `json:"identity,omitempty"`
+	// IdentityHidden is true when the job is for an identity that the caller may not read, so
+	// the name is left out.
+	IdentityHidden bool   `json:"identity_hidden,omitempty"`
+	HeldSince      string `json:"held_since"`
+	// LeaseEndsAt is when the agent's right to report the job ends or ended.
+	LeaseEndsAt string `json:"lease_ends_at,omitempty"`
+	// CanEnd is true once the agent can no longer finish the job: its lease ended or it was offboarded.
+	CanEnd bool `json:"can_end"`
+}
+
+type agentSitesResponse struct {
+	// Names are the sites that only this agent serves, the first to end first. They are left
+	// out for a caller who may not read identities.
+	Names       []string `json:"names,omitempty"`
+	Count       int      `json:"count"`
+	FirstEndsAt *string  `json:"first_ends_at,omitempty"`
+}
+
+// attachServedSites fills what each agent serves.
+func (a *API) attachServedSites(ctx context.Context, tenantID string, items []agentResponse) error {
+	if len(items) == 0 {
+		return nil
+	}
+	served, err := a.store.AgentServedSites(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	namesSites := applicationSectionAllowed(ctx, tenantID, authz.IdentitiesRead)
+	for i := range items {
+		sites := served[items[i].ID]
+		items[i].SitesServed.Count = sites.Count
+		if namesSites {
+			items[i].SitesServed.Names = sites.Names
+		}
+		if sites.FirstEnds != nil {
+			ends := sites.FirstEnds.UTC().Format(time.RFC3339)
+			items[i].SitesServed.FirstEndsAt = &ends
+		}
+	}
+	return nil
+}
+
+// attachHeldJobs fills each agent's held jobs from the ledger.
+func (a *API) attachHeldJobs(ctx context.Context, tenantID string, items []agentResponse) error {
+	if len(items) == 0 {
+		return nil
+	}
+	held, err := a.store.HeldAgentJobs(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	namesIdentities := applicationSectionAllowed(ctx, tenantID, authz.IdentitiesRead)
+	for i := range items {
+		for _, listing := range held[items[i].ID] {
+			hold := listing.AgentHold
+			job := agentHeldJobResponse{JobID: tenantview.MaskID(tenantID, tenantview.OutboxID, hold.Row), Kind: hold.Destination,
+				HeldSince: hold.QueuedAt.UTC().Format(time.RFC3339), CanEnd: !hold.Live}
+			if namesIdentities {
+				job.Identity = listing.IdentityName
+			} else {
+				job.IdentityHidden = listing.IdentityName != ""
+			}
+			if hold.LeaseEnds != nil {
+				job.LeaseEndsAt = hold.LeaseEnds.UTC().Format(time.RFC3339)
+			}
+			items[i].HeldJobs = append(items[i].HeldJobs, job)
+		}
+	}
+	return nil
+}
+
 // attachLiveClaims fills each agent's live claims from the ledger's unexpired
 // leases (A67) and says whether the per-agent quota (A66) is reached.
 func (a *API) attachLiveClaims(ctx context.Context, tenantID string, items []agentResponse, now time.Time) error {
@@ -648,7 +811,7 @@ func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	limit, err := pageLimit(r)
+	limit, err := pageLimitUpTo(r, wholeListPage)
 	if err != nil {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return
@@ -664,13 +827,18 @@ func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
 		afterCreatedAt = ts
 		afterID = id
 	}
+	text, err := searchText(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	var agents []store.Agent
 	name := r.URL.Query().Get("name")
 	if name == "" {
-		agents, err = a.store.ListAgentsPage(r.Context(), tenantID, afterCreatedAt, afterID, limit)
+		agents, err = a.store.SearchAgentsPage(r.Context(), tenantID, text, afterCreatedAt, afterID, limit)
 	} else {
-		if afterCreatedAt != nil || mtls.ValidateAgentCommonName(name) != nil {
-			a.writeError(w, errStatus(http.StatusBadRequest, "use an exact agent name without a pagination cursor"))
+		if afterCreatedAt != nil || text != "" || mtls.ValidateAgentCommonName(name) != nil {
+			a.writeError(w, errStatus(http.StatusBadRequest, "use an exact agent name without a search or a pagination cursor"))
 			return
 		}
 		var ag store.Agent
@@ -691,6 +859,14 @@ func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
 		items = append(items, a.agentResponseAt(ag, evaluatedAt))
 	}
 	if err := a.attachLiveClaims(r.Context(), tenantID, items, evaluatedAt); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if err := a.attachHeldJobs(r.Context(), tenantID, items); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if err := a.attachServedSites(r.Context(), tenantID, items); err != nil {
 		a.writeError(w, err)
 		return
 	}
@@ -739,6 +915,9 @@ type enrollmentTokenResponse struct {
 	// the effective grant after normalization — an empty request comes back as
 	// ["host"], because that is what the certificate will actually say.
 	Roles []string `json:"roles"`
+	// PublicOrigin is server.public_origin, so the install command can name an address
+	// another computer reaches when the console is open on a loopback address.
+	PublicOrigin string `json:"public_origin,omitempty"`
 }
 
 type agentEnrollmentConnection struct {
@@ -801,9 +980,10 @@ func (a *API) agentEnrollmentBlockers() []string {
 }
 
 // agentCertRevocationRequest identifies one public certificate selector to deny
-// for an agent. Serial and fingerprint are public certificate identifiers; no key
-// material or certificate bytes are accepted on this API.
+// for an agent, or all of its working certificates. Serial and fingerprint are public
+// certificate identifiers; no key material or certificate bytes are accepted on this API.
 type agentCertRevocationRequest struct {
+	All         bool   `json:"all,omitempty"`
 	Agent       string `json:"agent,omitempty"`
 	Serial      string `json:"serial,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
@@ -817,6 +997,8 @@ type agentCertRevocationResponse struct {
 	Fingerprint string    `json:"fingerprint,omitempty"`
 	Reason      string    `json:"reason,omitempty"`
 	RevokedAt   time.Time `json:"revoked_at"`
+	// Serials are the certificates that a request for all of them revoked, newest first.
+	Serials []string `json:"serials,omitempty"`
 }
 
 type agentOffboardRequest struct {
@@ -844,19 +1026,19 @@ func (a *API) previewEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	blocked := a.agentEnrollmentBlockers()
-	if req.RequireUnusedIdentity {
+	if req.AllowedIdentity != "" && a.store != nil {
 		tenantID, ok := a.tenant(r)
 		if !ok {
 			a.writeProblem(w, problemUnauthorized())
 			return
 		}
-		available, err := a.store.AgentNameAvailableForEnrollment(r.Context(), tenantID, sshtrustrollout.EnrolledAgentID(tenantID, req.AllowedIdentity))
+		reason, err := a.agentNameBlocker(r.Context(), tenantID, req)
 		if err != nil {
 			a.writeError(w, err)
 			return
 		}
-		if !available {
-			blocked = append(blocked, agentNameInUse)
+		if reason != "" {
+			blocked = append(blocked, reason)
 		}
 	}
 	permissions := []string{string(authz.AgentsWrite)}
@@ -878,6 +1060,27 @@ func (a *API) previewEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 		DataHandling:          "This preview contains the selected agent identity, certificate roles, and public connection metadata only. A one-time token is not minted or returned.",
 		BlockedReasons:        blocked,
 	})
+}
+
+// agentNameBlocker says why a token for this name would be of no use, or nothing.
+func (a *API) agentNameBlocker(ctx context.Context, tenantID string, req enrollmentTokenRequest) (string, error) {
+	agentID := sshtrustrollout.EnrolledAgentID(tenantID, req.AllowedIdentity)
+	available, err := a.store.AgentNameAvailableForEnrollment(ctx, tenantID, agentID)
+	if err != nil || available {
+		return "", err
+	}
+	if req.RequireUnusedIdentity {
+		return agentNameInUse, nil
+	}
+	offboarded, err := a.store.AgentOffboarded(ctx, tenantID, agentID)
+	if err != nil || offboarded {
+		return agentWasOffboarded, err
+	}
+	_, ended, err := a.store.AgentCertificatesEnded(ctx, tenantID, agentID)
+	if err != nil || ended {
+		return "", err
+	}
+	return agentStillEnrolled, nil
 }
 
 // createEnrollmentToken mints a one-time agent bootstrap token (S5.1/F15) bound to
@@ -904,13 +1107,13 @@ func (a *API) createEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
-		if req.RequireUnusedIdentity {
-			available, err := a.store.AgentNameAvailableForEnrollment(ctx, tenantID, sshtrustrollout.EnrolledAgentID(tenantID, req.AllowedIdentity))
+		if req.AllowedIdentity != "" {
+			reason, err := a.agentNameBlocker(ctx, tenantID, req)
 			if err != nil {
 				return 0, nil, err
 			}
-			if !available {
-				return 0, nil, errStatus(http.StatusConflict, agentNameInUse)
+			if reason != "" {
+				return 0, nil, errStatus(http.StatusConflict, reason)
 			}
 		}
 		token, err := a.agentTokens.IssueBootstrapTokenWithRoles(ctx, tenantID, req.AllowedIdentity, roles)
@@ -923,6 +1126,7 @@ func (a *API) createEnrollmentToken(w http.ResponseWriter, r *http.Request) {
 			AgentServer:     a.agentConnection.Server,
 			AgentServerName: a.agentConnection.ServerName,
 			Roles:           effectiveAgentRoles(roles),
+			PublicOrigin:    a.consoleOrigin,
 		}, nil
 	})
 }
@@ -987,8 +1191,14 @@ func (a *API) revokeAgentCertificate(w http.ResponseWriter, r *http.Request) {
 		req.Serial = serial
 		req.Fingerprint = normalizeAgentCertFingerprint(req.Fingerprint)
 		req.Reason = strings.TrimSpace(req.Reason)
+		if req.All {
+			if req.Serial != "" || req.Fingerprint != "" {
+				return 0, nil, errStatus(http.StatusBadRequest, "all revokes every working certificate of the agent; do not name one as well")
+			}
+			return a.revokeWorkingAgentCertificates(ctx, tenantID, agentID, req)
+		}
 		if req.Serial == "" && req.Fingerprint == "" {
-			return 0, nil, errStatus(http.StatusBadRequest, "serial or fingerprint is required")
+			return 0, nil, errStatus(http.StatusBadRequest, `serial or fingerprint is required; when the host is gone, "all": true revokes every working certificate of this agent`)
 		}
 		known, err := a.store.AgentCertificateSelectorKnown(ctx, tenantID, agentID, req.Serial, req.Fingerprint)
 		if err != nil {
@@ -1008,6 +1218,32 @@ func (a *API) revokeAgentCertificate(w http.ResponseWriter, r *http.Request) {
 			Reason: result.Reason, RevokedAt: result.RevokedAt,
 		}, nil
 	})
+}
+
+// revokeWorkingAgentCertificates ends an agent whose host was lost or rebuilt. Nobody can
+// read the serial from it any more, and until its last certificate has ended the agent
+// cannot be enrolled again.
+func (a *API) revokeWorkingAgentCertificates(ctx context.Context, tenantID, agentID string, req agentCertRevocationRequest) (int, any, error) {
+	working, err := a.store.WorkingAgentCertificates(ctx, tenantID, agentID)
+	if err != nil {
+		return 0, nil, err
+	}
+	if len(working) == 0 {
+		return 0, nil, errStatus(http.StatusConflict, "this agent has no working certificate: each has ended or is revoked, so it can be enrolled again")
+	}
+	var out agentCertRevocationResponse
+	for _, certificate := range working {
+		result, err := a.orch.RevokeAgentCertificate(ctx, tenantID, agentID, req.Agent, certificate.Serial, certificate.Fingerprint, req.Reason, time.Now().UTC())
+		if err != nil {
+			return 0, nil, err
+		}
+		if len(out.Serials) == 0 {
+			out = agentCertRevocationResponse{AgentID: agentID, Agent: result.Agent, Serial: result.Serial, Fingerprint: result.Fingerprint,
+				Reason: result.Reason, RevokedAt: result.RevokedAt}
+		}
+		out.Serials = append(out.Serials, result.Serial)
+	}
+	return http.StatusCreated, out, nil
 }
 
 // offboardAgent records a terminal agent tombstone and makes the served mTLS
@@ -1035,8 +1271,13 @@ func (a *API) offboardAgent(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		// The answer names what nobody renews from now on.
+		left := []agentResponse{a.agentResponse(agent)}
+		if err := a.attachServedSites(ctx, tenantID, left); err != nil {
+			return 0, nil, err
+		}
 		return http.StatusOK, agentOffboardResponse{
-			Agent:              a.agentResponse(agent),
+			Agent:              left[0],
 			RevocationEvidence: "offboarded agent certificates are rejected by the served mTLS channel before heartbeat, renewal, or inventory RPCs",
 		}, nil
 	})

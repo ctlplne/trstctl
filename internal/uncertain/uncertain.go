@@ -46,6 +46,16 @@ type View struct {
 	BlocksRestore           bool      `json:"blocks_restore"`
 	Releasable              bool      `json:"releasable"`
 	NotReleasableBecause    string    `json:"not_releasable_because,omitempty"`
+	// Release is the caller's own open release request for what the row holds
+	// now, if there is one.
+	Release *PendingRelease `json:"release,omitempty"`
+}
+
+// PendingRelease is a release that was requested and not yet completed.
+type PendingRelease struct {
+	ApprovalRequestID string `json:"approval_request_id"`
+	// Approved says that nothing is missing but the requester completing it.
+	Approved bool `json:"approved"`
 }
 
 // Page is one page of the listing.
@@ -78,7 +88,8 @@ type Service struct{ orch *orchestrator.Orchestrator }
 func New(orch *orchestrator.Orchestrator) *Service { return &Service{orch: orch} }
 
 // List returns one page, oldest first, behind a sealed cursor.
-func (s *Service) List(ctx context.Context, tenantID, cursor string, limit int) (Page, error) {
+// caller is the signed-in person, or empty for a lane that shows no requests.
+func (s *Service) List(ctx context.Context, tenantID, caller, cursor string, limit int) (Page, error) {
 	var after int64
 	if cursor != "" {
 		n, ok := tenantview.OpenCursor(tenantID, cursorEndpoint, cursor)
@@ -91,13 +102,23 @@ func (s *Service) List(ctx context.Context, tenantID, cursor string, limit int) 
 	if err != nil {
 		return Page{}, err
 	}
+	var requests map[string]store.OperationApprovalRequest
+	if caller != "" {
+		if requests, err = s.orch.OpenReleaseRequests(ctx, tenantID, caller); err != nil {
+			return Page{}, err
+		}
+	}
 	page := Page{Items: []View{}}
 	for i, row := range rows {
 		if i == limit {
 			page.NextCursor = tenantview.SealCursor(tenantID, cursorEndpoint, uint64(rows[i-1].RowID)) // #nosec G115 -- a row ID is positive (CWE-190)
 			break
 		}
-		page.Items = append(page.Items, ViewOf(tenantID, row))
+		view := ViewOf(tenantID, row)
+		if request, ok := requests[orchestrator.OpenReleaseRequestKey(tenantID, row)]; ok {
+			view.Release = &PendingRelease{ApprovalRequestID: request.ID, Approved: request.Status == store.ApprovalStatusApproved}
+		}
+		page.Items = append(page.Items, view)
 	}
 	return page, nil
 }

@@ -174,8 +174,9 @@ func baseDryRunResult(kind DryRunKind, module, pkg, query string) DryRunResult {
 }
 
 func moduleOrBase(module, base string) string {
-	module = strings.TrimSpace(module)
-	if module == "" {
+	// The text is the authority: an earlier rule that is restored has to be the recorded
+	// one byte for byte, so only an empty module is replaced.
+	if strings.TrimSpace(module) == "" {
 		return base
 	}
 	return module

@@ -93,7 +93,7 @@ func TestEndpointPreviewValidatesCertificateProfileMetadata(t *testing.T) {
 // merely its display label. The configured default deliberately rejects this
 // hostname so silently ignoring the selection cannot pass.
 func TestEndpointEnrollmentSelectsAndRetainsProfile(t *testing.T) {
-	for _, scenario := range []string{"issue and replay", "changed revision", "selected approval", "unknown profile", "existing policy conflict"} {
+	for _, scenario := range []string{"issue and replay", "changed revision", "selected approval", "unknown profile", "existing policy conflict", "claimed identity takes the profile"} {
 		t.Run(scenario, func(t *testing.T) {
 			h := newServedHarness(t, config.Protocols{}, func(d *Deps) {
 				withAgentChannel(d)
@@ -149,6 +149,10 @@ func TestEndpointEnrollmentSelectsAndRetainsProfile(t *testing.T) {
 				create("/api/v1/identities", map[string]any{"kind": "x509_certificate", "name": "java-jks.partner-lab.example.com", "owner_id": owner,
 					"attributes": map[string]string{"profile_name": "mail-only"}})
 			}
+			if scenario == "claimed identity takes the profile" {
+				// A claimed certificate becomes an identity that has no profile yet.
+				create("/api/v1/identities", map[string]any{"kind": "x509_certificate", "name": "java-jks.partner-lab.example.com", "owner_id": owner})
+			}
 			request := map[string]any{"owner_id": owner, "identity_name": "java-jks.partner-lab.example.com", "target_id": target, "profile_name": "java-jks",
 				"issuer": map[string]any{"source": "platform", "id": "trstctl-issuing-ca"}, "reason": "select the endpoint policy explicitly"}
 			if scenario == "unknown profile" {
@@ -164,6 +168,9 @@ func TestEndpointEnrollmentSelectsAndRetainsProfile(t *testing.T) {
 				}
 				if code != want {
 					t.Fatalf("profile refusal: want=%d got=%d %s", want, code, body)
+				}
+				if scenario == "existing policy conflict" && !strings.Contains(string(body), "identities profile") {
+					t.Fatalf("the refusal does not name the command that changes the profile: %s", body)
 				}
 				if scenario == "unknown profile" && !strings.Contains(string(body), "not-in-this-tenant") {
 					t.Fatalf("unknown-profile refusal does not name the profile: %s", body)
@@ -210,7 +217,7 @@ func TestEndpointEnrollmentSelectsAndRetainsProfile(t *testing.T) {
 					jobs = append(jobs, row)
 				}
 			}
-			if scenario != "issue and replay" {
+			if scenario != "issue and replay" && scenario != "claimed identity takes the profile" {
 				if len(jobs) != 0 {
 					t.Fatalf("refused profile queued issuance: %d", len(jobs))
 				}

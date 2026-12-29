@@ -92,7 +92,22 @@ func externalCAsFromConfig(ctx context.Context, items []config.ExternalCAConfig,
 		if item.Type == "letsencrypt" {
 			ariFetch = externalARIFetchFromConfig(item, guard)
 		}
-		upstream := ExternalCA{EntrustGatewayV1: item.EntrustGatewayV1, AtlasV2: item.UsesGlobalSignAtlas(), ID: item.ID, Type: item.Type, Name: item.Name, TenantID: item.TenantID, Endpoint: item.Endpoint, Factory: factory, ARIFetch: ariFetch, ARIIssuerKeyIDs: append([]string(nil), item.ARIIssuerKeyIDs...), UpstreamDNS01: config.UpstreamDNS01Capable(item.Type) && item.UpstreamDNS01}
+		upstream := ExternalCA{EntrustGatewayV1: item.EntrustGatewayV1, AtlasV2: item.UsesGlobalSignAtlas(), ID: item.ID, Type: item.Type, Name: item.Name, TenantID: item.TenantID, Endpoint: externalCAConfigEndpoint(item), ClientCertFile: item.Network.ClientCertFile, Factory: factory, ARIFetch: ariFetch, ARIIssuerKeyIDs: append([]string(nil), item.ARIIssuerKeyIDs...), UpstreamDNS01: config.UpstreamDNS01Capable(item.Type) && item.UpstreamDNS01}
+		upstream.Probe = externalCAProbeFromConfig(item, guard)
+		if item.Type == "vaultpki" {
+			backdate, err := item.VaultBackdate()
+			if err != nil {
+				return nil, fmt.Errorf("external CA %q: %w", item.ID, err)
+			}
+			fallback, err := item.DefaultTTLDuration()
+			if err != nil {
+				return nil, fmt.Errorf("external CA %q: %w", item.ID, err)
+			}
+			upstream.issuerLifetime = vaultpki.LifetimeOption(backdate, fallback)
+		}
+		if item.VaultRecovery != nil {
+			upstream.vaultRecovery = configuredVaultRecovery(item, guard)
+		}
 		if item.Type == "adcs" && item.RevocationRelay != "" {
 			upstream.ADCSRevocation = ADCSRevocationRelay{CAConfig: item.CAConfig, Relay: item.RevocationRelay}
 		}
@@ -366,8 +381,13 @@ func buildCommercialExternalCA(item config.ExternalCAConfig, poll, defaultTTL ti
 		if err != nil {
 			return nil, err
 		}
+		password, err := secrets.LoadOptional(item.ProvisionerPasswordRef)
+		if err != nil {
+			return nil, err
+		}
 		return smallstep.New(smallstep.Config{
-			Name: item.Name, BaseURL: item.Endpoint, ProvisionerName: item.ProvisionerName, ProvisionerKey: key,
+			Name: item.Name, BaseURL: item.Endpoint, ProvisionerName: item.ProvisionerName,
+			ProvisionerKey: key, ProvisionerPassword: password,
 		}, smallstep.WithHTTPClient(client)), nil
 	case "vaultpki":
 		token, err := secrets.Load(item.BearerTokenRef)
@@ -576,6 +596,7 @@ func externalCAHTTPClient(endpoint string, network config.ExternalCANetworkConfi
 		if err != nil {
 			return nil, nil, err
 		}
+		client.Transport = watchedTransport{client.Transport}
 		return client, cleanup, nil
 	}
 	safe := netsec.SafeTransportWithOptions(netsec.SafeClientOptions{AllowPrivateCIDRs: prefixes})
@@ -622,7 +643,7 @@ func externalCAHTTPClient(endpoint string, network config.ExternalCANetworkConfi
 		cleanup()
 		return nil, nil, err
 	}
-	return netsec.ClientFor(roundTripper, timeout, func(req *http.Request, via []*http.Request) error {
+	return netsec.ClientFor(watchedTransport{roundTripper}, timeout, func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return fmt.Errorf("%w: external CA redirect limit exceeded", netsec.ErrSSRFBlocked)
 		}

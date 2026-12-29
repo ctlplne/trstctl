@@ -52,8 +52,9 @@ and the [existing-CA and connector journey](preserve-existing-ca.md).
 To bind a certificate profile, set `ca.default_profile` in the control plane's
 configuration file to an active profile name for the ACME tenant. Its
 `allowed_protocols` must include `acme`. The served adapter starts with a 30-day
-default; the profile's `max_validity` caps the full signed certificate interval,
-including its NotBefore backdate. With the default five-minute backdate, a
+default; set the profile's `default_validity` to change it (for example `8760h` for
+devices that renew once a year). The profile's `max_validity` caps the full signed
+certificate interval, including its NotBefore backdate. With the default five-minute backdate, a
 ten-minute profile leaves at most five minutes after issuance. A maximum that
 leaves no usable time fails before signing and appears as an ACME readiness
 blocker. Allow time for deployment and automatic renewal when choosing the ceiling.
@@ -293,7 +294,9 @@ verify it independently. For the platform issuer, the tenant CRL is served at
 its download URL. A default browser handshake does not prove revocation enforcement.
 Use a stock relying client configured to check revocation, and verify it rejects
 the revoked leaf. Inspect the leaf's **CRL Distribution Points** before choosing
-a list. For the built-in CA, set `ca.crl_distribution_points` to the reachable
+a list. For the built-in CA, [set the publication origin](../configuration.md#publishing-issuer-and-revocation-links-for-the-built-in-ca)
+before issuing to include issuer, CRL and OCSP links together. For a custom
+revocation publisher, set `ca.crl_distribution_points` to the reachable
 tenant route before issuance, for example
 `https://trstctl.example.com/crl/{tenant_id}`. The full CRL names the matching
 tenant distribution point in its signed scope.
@@ -306,7 +309,8 @@ leaf. Substitute the actual origin, tenant ID and certificate paths below.
 status_origin=https://trstctl.example.com
 tenant=11111111-1111-4111-8111-111111111111
 leaf=/etc/letsencrypt/live/api.example.com/cert.pem
-curl --fail --cacert directory-trust.pem "$status_origin/crl/$tenant" -o issuer.crl.der
+# Use the exact CDP in the leaf. The single publication origin uses .crl.
+curl --fail --cacert directory-trust.pem "$status_origin/crl/$tenant.crl" -o issuer.crl.der
 openssl crl -inform DER -in issuer.crl.der -out issuer.crl.pem
 openssl crl -in issuer.crl.pem -noout -verify -CAfile issuing-trust.pem
 openssl verify -CAfile issuing-trust.pem -CRLfile issuer.crl.pem -crl_check "$leaf"
@@ -326,6 +330,15 @@ curl --fail --cacert directory-trust.pem -H 'Content-Type: application/ocsp-requ
   --data-binary @status.req "$status_origin/ocsp/$tenant" -o status.der
 openssl ocsp -respin status.der -issuer issuing-ca.pem -cert "$leaf" \
   -CAfile issuing-trust.pem -no_nonce
+```
+
+When the origin is a [plain-HTTP publication
+address](../configuration.md#publishing-issuer-and-revocation-links-for-the-built-in-ca),
+OpenSSL asks the address in the certificate itself, in one command:
+
+```sh
+openssl ocsp -issuer issuing-ca.pem -cert "$leaf" -CAfile issuing-trust.pem -no_nonce \
+  -url "$(openssl x509 -in "$leaf" -noout -ocsp_uri)"
 ```
 
 Check for `Response verify OK`, a current validity interval, the leaf's

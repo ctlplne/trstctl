@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 
 const (
 	minAuditFeedInterval = 60
+	maxAuditFeedInterval = store.MaxAuditFeedInterval
 	maxAuditFeedBatch    = 500
 )
 
@@ -43,6 +45,8 @@ type auditFeedRequest struct {
 	// it presents to a receiver that requires RFC 5425 mutual TLS (P5-L2):
 	// an operator-approved env:NAME reference holding one PEM bundle.
 	ClientCertRef string `json:"client_cert_ref,omitempty"`
+	// Reason says why a feed that is on changes, where a second person decides that.
+	Reason string `json:"reason,omitempty"`
 }
 
 type auditFeedResponse struct {
@@ -204,6 +208,9 @@ func (a *API) putAuditFeed(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		if err := a.decideFeedChange(ctx, tenantID, idempotencyKey, configuration.Destination, body.Reason); err != nil {
+			return 0, nil, err
+		}
 		// A233-L3: a name another feed holds is a refusal, not an event. The
 		// projection lock spans the check, the append and its projection.
 		var feed store.AuditFeed
@@ -276,8 +283,8 @@ func (a *API) normalizeAuditFeedConfiguration(ctx context.Context, tenantID, raw
 			return normalizedAuditFeedConfiguration{}, err
 		}
 	}
-	if body.IntervalSeconds < minAuditFeedInterval {
-		return normalizedAuditFeedConfiguration{}, errStatus(http.StatusBadRequest, "interval_seconds must be at least 60")
+	if body.IntervalSeconds < minAuditFeedInterval || body.IntervalSeconds > maxAuditFeedInterval {
+		return normalizedAuditFeedConfiguration{}, errStatus(http.StatusBadRequest, "interval_seconds must be 60 to 86400 (one day)")
 	}
 	if body.BatchSize < 1 || body.BatchSize > maxAuditFeedBatch {
 		return normalizedAuditFeedConfiguration{}, errStatus(http.StatusBadRequest, "batch_size must be between 1 and 500")
@@ -372,6 +379,9 @@ func auditFeedFromStore(feed store.AuditFeed) auditFeedResponse {
 	errorCode := feed.LastErrorCode
 	if feed.EffectiveStatus() == "retrying" && errorCode == "" {
 		errorCode = "collector_retry_scheduled"
+		if slices.Contains(auditsink.FailureReasons(), feed.OutboxLastError) {
+			errorCode = feed.OutboxLastError
+		}
 	}
 	out := auditFeedResponse{
 		ID: feed.ID, TenantID: feed.TenantID, Name: feed.Name, Provider: feed.Provider,

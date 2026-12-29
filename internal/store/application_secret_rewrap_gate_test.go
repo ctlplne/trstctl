@@ -439,3 +439,78 @@ func TestRewrapGateRefusesUnresolvedTenantIngressStart(t *testing.T) {
 		})
 	}
 }
+
+// An append records its end a moment after its caller has gone on. A change of the tenant's
+// keys that follows it waits for that moment, and refuses one that does not end.
+func TestRewrapGateWaitsForAnAppendThatIsOver(t *testing.T) {
+	s := newOperationApprovalRewrapStore(t)
+	ctx := t.Context()
+	if _, err := s.ApplicationSecretTenantEpoch(ctx, tenantA); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = s.SystemPool().Exec(context.Background(), `DELETE FROM trstctl_recovery.restore_activity_tokens WHERE tenant_id=$1`, tenantA)
+	})
+	appending := func(operation string) (end func()) {
+		t.Helper()
+		began, over, ended := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		go func() {
+			ended <- s.WithRestoreActivity(ctx, tenantA, operation, "ingress", "event-append", func(context.Context) error {
+				close(began)
+				<-over
+				return nil
+			})
+		}()
+		<-began
+		return func() {
+			close(over)
+			if err := <-ended; err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	end := appending("a7770000-0000-4000-8000-000000009641")
+	if _, err := s.BeginTenantApplicationSecretRewrap(ctx, tenantA, "migrate"); !errors.Is(err, store.ErrRestoreActivityUnresolved) {
+		t.Fatalf("a change beside an append that does not end: %v", err)
+	}
+	time.AfterFunc(200*time.Millisecond, end)
+	if _, err := s.BeginTenantApplicationSecretRewrap(ctx, tenantA, "migrate"); err != nil {
+		t.Fatalf("a change right after an append: %v", err)
+	}
+}
+
+// A crash does not take the change of a tenant's keys away. A change that died part way
+// is repeated over its own abandoned start, and the start of anything else blocks it only
+// until it is settled from evidence.
+func TestRewrapGateRepeatsAnAbandonedChange(t *testing.T) {
+	s := newOperationApprovalRewrapStore(t)
+	ctx := t.Context()
+	if _, err := s.ApplicationSecretTenantEpoch(ctx, tenantA); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = s.SystemPool().Exec(context.Background(), `DELETE FROM trstctl_recovery.restore_activity_tokens WHERE tenant_id=$1`, tenantA)
+	})
+	const change, append1 = "a7770000-0000-4000-8000-000000009631", "a7770000-0000-4000-8000-000000009632"
+	if err := s.WithRestoreActivity(ctx, tenantA, change, "maintenance", "tenant-domain-migrate", func(context.Context) error {
+		if _, err := s.BeginTenantApplicationSecretRewrap(ctx, tenantA, "migrate"); !errors.Is(err, store.ErrRestoreActivityUnresolved) {
+			t.Errorf("a second change beside a running one: %v", err)
+		}
+		return errors.New("the process was killed")
+	}); err == nil {
+		t.Fatal("the interrupted change reported success")
+	}
+	if _, err := s.SystemPool().Exec(ctx, `INSERT INTO trstctl_recovery.restore_activity_tokens
+		(tenant_id,operation_id,activity_kind,lane,event_id) VALUES ($1,$2,'ingress','event-append','abandoned')`, tenantA, append1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BeginTenantApplicationSecretRewrap(ctx, tenantA, "migrate"); !errors.Is(err, store.ErrRestoreActivityUnresolved) {
+		t.Fatalf("a change over an event of unknown outcome: %v", err)
+	}
+	if n, err := s.SettleAbandonedActivities(ctx, tenantA, []string{append1}); err != nil || n != 1 {
+		t.Fatalf("settled %d starts: %v", n, err)
+	}
+	if _, err := s.BeginTenantApplicationSecretRewrap(ctx, tenantA, "migrate"); err != nil {
+		t.Fatalf("repeating the interrupted change: %v", err)
+	}
+}

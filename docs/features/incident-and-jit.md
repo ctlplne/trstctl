@@ -88,7 +88,7 @@ configured binding explicitly permits that private/eval endpoint and grants the
 destination CIDR.
 
 **Closing an incident (P13).** `POST /api/v1/incidents/executions/{id}/close`
-(`trstctl incidents executions close <id> -f close.json`) records the incident's
+(`trstctl-cli incidents executions close <id> -f close.json`) records the incident's
 closure with a `resolution`. Naming the approved ServiceNow binding
 (`servicenow.instance_url` and `token_ref`) also resolves the ServiceNow incident
 the response dispatch opened for it: tickets dispatched for an incident carry the
@@ -167,12 +167,24 @@ reference. A sign-in keeps the verdict of the run that first read it, the one it
 came from; a later run only refreshes when it was last seen. Access readers list them,
 newest first, under Access → Privileged access → **Sign-ins to managed accounts**, with
 `GET /api/v1/access/signins` (`provider_id`, `unexplained=true`, `limit` 1-500) or with
-`trstctl access signins list`. Recorded sign-ins are kept for `pam.signin_retention`
+`trstctl-cli access signins list`. Recorded sign-ins are kept for `pam.signin_retention`
 (default 90 days) and then purged; the findings they raised stay.
 
 Bypass detection counts only syslog lines tagged as the real `sshd` (the journal is read for the `sshd` processes only), and a host whose provider administrator can read none of its sign-in sources, or that has more than 5,000 matching sign-ins in one read, fails the run instead of reporting no sign-ins; a root-level intruder can still edit local logs, so ship them to a remote log host where that matters. Privileged account discovery marks every line of a host's authorized keys and sudoers files as content so no file can forge an account, a section or a key record.
 
 ### Fleet re-issuance for CA compromise (F32)
+
+**A CA of your own hierarchy** needs no registered issuer: give its ID as `issuer_id`, or
+choose **This CA is compromised** on its page. trstctl finds the certificates that it and
+the CAs below it signed, moves a first site and then groups by host, owner or hand, waits
+for you between groups, takes a group or a site back while nothing is revoked, and revokes
+the replaced certificates only when you ask. A host that trusts the new CA's root already
+needs no trust change. Afterwards it removes the trust files of the compromised CA that it wrote,
+and lists the files that somebody else filled with the command for each host. The steps are in
+[the incident runbook](../runbooks/incident-response.md#scenario-one-of-your-own-issuing-cas-is-compromised).
+
+The rest of this section describes a **registered issuer**, whose run revokes each cohort
+as soon as its successors are served.
 
 If an X.509 CA is compromised, every active identity whose current certificate is
 signed by that issuer must be replaced, and every exact trust consumer must be
@@ -306,34 +318,71 @@ resource.
 A person can request temporary access without supplying a machine identity when
 a registrar has explicitly allowed personal sessions on the destination.
 
+Search for **PAM** or **privileged access** in the console. The command opens
+**Privileged access** and focuses the session list. Reading the list
+requires `access:read`. Requesting a session also requires `access:sessions.open`
+or `access:write`. A viewer can still inspect evidence. If the server reports a
+disabled broker, the console shows the first registration example. For a
+temporary read failure, check service health and select **Reload privileged
+sessions** before changing configuration.
+
 The deployment administrator must first enable the broker with a configured
 target or [allow the first registration after startup](../configuration.md#privileged-access-broker-targets).
 For a database, configure the provider for the same tenant before registration.
 If the deployment already supplies the target, start at step 2.
 
-1. In **People and roles**, open **Sessions and access keys**. A registrar with
+1. Open **Privileged access**. A registrar with
    `access:targets.write` selects **Register target**, chooses a configured provider
    or host, sets the allowed roles or SSH principals and selects **Allow personal
-   sessions**. This option starts off. To change an existing tenant registration,
-   disable it and register a new target with a distinct ID. For operator-managed
-   targets, use [the server configuration](../configuration.md).
+   sessions**. This option starts off. The page then lists what is still missing
+   before a request can work. **Change target** edits every setting except the
+   target ID and type; end open sessions and check-outs first, and make requests
+   that were reviewed before the change again. **Make a template**, in the same
+   form or under **Access templates**, decides the reason on record, the number of
+   approvals, the longest access and whether sessions are recorded. A target takes
+   a template through its account folder. For operator-managed targets, use
+   [the server configuration](../configuration.md).
 2. Sign in with an account allowed to read targets and request access. Select
    **Request privileged session**, then **Use my sign-in**. Select the target
    type, target ID and role. Explain what you need to do and set the duration.
    For direct SSH, supply your public key and an allowed principal. Use
    **Open in the browser** for a supported gateway session.
-3. Select **Request review**. Keep the dialog open. The service records a
-   request without creating a login. Independent reviewers inspect the exact
-   target, role, purpose and duration under **Approvals**. A personal session
-   cannot use a sole-operator exception, automatic approval or emergency opening.
-4. Select **Refresh approval status**, then **Activate approved session** after
-   the required reviews. The original applicant must activate the same request.
-   If prompted, sign in again as that person and retry. For a direct PostgreSQL
-   connection, reveal the one-time credential only when ready to connect. A
+3. Select **Request review**. The service records a request without creating a
+   login. Independent reviewers inspect the exact target, role, purpose and
+   duration under **Approvals**. If you run the workspace alone in
+   [single-operator mode](policy-and-governance.md#approving-your-own-request),
+   approve it there yourself, in the browser where you are signed in. A personal
+   session cannot use automatic approval or emergency opening. You can close the
+   dialog or reload the page: **Your access requests**, under the session list,
+   shows every request you made with its target, role, reason, status and the time
+   until which it can be decided. If the answer to your request is lost, the page
+   looks for the request there before it offers to send it again.
+4. Select **Refresh approval status** in the dialog, or find the request under
+   **Your access requests**. When it reads **Approved, not activated**, select
+   **Activate**. A direct SSH target asks for the public key you named in the
+   request, because trstctl keeps only its digest. Select **Withdraw** on a
+   request that still waits and you no longer need. The original applicant must
+   activate the same request. If prompted, sign in again as that person and
+   retry; the same list shows your requests from the command line with
+   `trstctl-cli access sessions requests`, and
+   `trstctl-cli access sessions withdraw <approval_request_id>` withdraws one.
+   A withdrawn request reads `withdrawn` in that list and cannot be activated; activating,
+revealing or checking in a request that a reviewer denied, that expired or that you
+withdrew answers with what happened, not that it awaits approval. A check-out that you requested and
+nobody revealed yet can be read with `GET /api/v1/access/checkouts/{request_id}`
+(`pending`, `approved`, `denied`, `expired` or `withdrawn`); the answer of the request names
+`request_id` and `approval_request_id`. Through the assistant interface, the approval of
+`rest_request_pam_session` only records the request: the access policy's reviewers decide next, and the
+session starts when it is activated with `POST /api/v1/access/sessions`, which no tool does. For a direct PostgreSQL
+   connection, reveal the one-time credential only when ready to connect. The
+   window asks "Did you save it?" before it closes, because the credential is
+   never shown again. A lost credential or ticket is not issued a second time:
+   end the session from its page in **Privileged access** and request
+   access again. A
    gateway session keeps the upstream credential at the gateway. Continue
    personal sessions in your signed-in browser. An API token for the same
    account cannot operate the terminal or fetch a saved query result.
-5. Check the session in **Sessions and access keys** and confirm its deadline.
+5. Check the session in **Privileged access** and confirm its deadline.
    Check the destination independently. After expiry, check that a new login
    fails and that the session history records cleanup.
 
@@ -345,6 +394,127 @@ the applicant from that authenticated session. The wire method is
 reason. A retry checks the sign-in again before returning a cached grant.
 Existing targets keep their workload proof requirement. Checkout-only accounts
 and emergency access keep their separate procedures.
+
+#### Emergency access for a person: a worked example
+
+When reviewers cannot be reached, a named responder opens access at once, and every
+approver is told. A personal sign-in cannot open emergency access ("personal
+sessions require independent review"), so the responder proves a workload
+identity as well: here, a short-lived token from the Kubernetes service account
+they use on call. Their own access key authenticates the call; the token proves
+where it comes from.
+
+1. An administrator makes the cluster a trusted source of proof, once. The source
+   names the cluster's token issuer, the audience the tokens must carry and, to
+   keep it narrow, the namespace that holds the on-call service accounts:
+
+   ```sh
+   jq -n \
+     --argjson jwks "$(kubectl get --raw /openid/v1/jwks)" \
+     --arg issuer "$(kubectl get --raw /.well-known/openid-configuration | jq -r .issuer)" \
+     '{name: "oncall-cluster", method: "k8s_sat", issuer: $issuer, audience: "trstctl",
+       allowed_namespaces: ["oncall"], enabled: true, jwks: $jwks}' > trust.json
+   trstctl-cli workloads attester-trust-sources create --file trust.json
+   ```
+
+2. An administrator who holds `access:write`, `access:approve` and
+   `access:targets.write` names the responders, with their own token. They cannot
+   name themselves. Approval channels and, when named mail is on, each other
+   approver are told that the list changed:
+
+   ```sh
+   echo '{"subjects": ["bob"]}' > responders.json
+   trstctl-cli access emergency set-responders -f responders.json
+   ```
+
+3. During the incident, bob mints a ten-minute token for his on-call service
+   account, puts it in the request as the proof, and opens access with his own
+   access key (`TRSTCTL_TOKEN`). The reason is required, and the approvers read it:
+
+   ```sh
+   proof="$(kubectl -n oncall create token oncall-bob --audience trstctl --duration 10m | base64 | tr -d '\n')"
+   jq -n --arg proof "$proof" '{target_type: "postgres", target_id: "orders-db",
+     role: "readonly", reason: "INC-4712 orders API down", method: "k8s_sat",
+     payload_base64: $proof, ttl_seconds: 900}' > emergency.json
+   trstctl-cli access emergency open -f emergency.json
+   ```
+
+   The answer carries the one-time login for a database, or the short
+   certificate for an SSH target (add `ssh_public_key` and `ssh_principal` to the
+   body). The token is not stored. The session ends at its deadline, at most an
+   hour, and for a database the temporary role is dropped.
+
+4. Everybody else sees it at once: the approval channel gets "Emergency access
+   opened without approval", and each approver with an address on record gets
+   the same notice by name. An approver without an address gets only the shared
+   notice, and that notice names them as having none. Each person adds their own
+   address under **People and roles**, and the setup and the emergency access
+   page ask for it when it is missing. List what is open and what waits for review:
+
+   ```sh
+   trstctl-cli access emergency list
+   ```
+
+5. After the incident, an approver other than bob records whether it was
+   justified. bob cannot review his own grant. Check separately that the login no
+   longer works:
+
+   ```sh
+   echo '{"outcome": "justified", "notes": "INC-4712, database restarted"}' > review.json
+   trstctl-cli access emergency review <session-id> -f review.json
+   ```
+
+If the open is refused, check the proof first: it must not be expired and must come
+from the issuer, audience and namespace the trust source names. Then check that bob
+is on the list and that the target allows the role.
+
+#### Try emergency access without a cluster
+
+Emergency access needs a workload proof, and the worked example gets it from a
+Kubernetes cluster. An evaluation without a cluster can stand in for the cluster
+with a signing key of its own. This is for trying the feature on a test system
+only: whoever holds the key can mint proofs, so never register a stand-in key on a
+system that guards real access. Use a real cluster, or another proof method from
+[workload identity](workload-identity.md), there.
+
+1. Make a throwaway key and the matching key set, and mint a ten-minute token for a
+   service account in the `oncall` namespace. It needs `openssl`, `jq` and `xxd`:
+
+   ```sh
+   b64url() { base64 | tr '+/' '-_' | tr -d '=\n'; }
+   openssl genrsa -out oncall.pem 2048
+   n="$(openssl rsa -in oncall.pem -noout -modulus | cut -d= -f2 | xxd -r -p | b64url)"
+   jq -n --arg n "$n" '{keys: [{kty: "RSA", use: "sig", alg: "RS256", kid: "oncall-standin", n: $n, e: "AQAB"}]}' > jwks.json
+   now="$(date +%s)"
+   header="$(printf '%s' '{"alg":"RS256","typ":"JWT","kid":"oncall-standin"}' | b64url)"
+   claims="$(jq -nc --argjson now "$now" '{iss: "https://standin.example.test", aud: ["trstctl"],
+     sub: "system:serviceaccount:oncall:oncall-bob", iat: $now, nbf: $now, exp: ($now + 600),
+     "kubernetes.io": {namespace: "oncall", serviceaccount: {name: "oncall-bob", uid: "00000000-0000-4000-8000-000000000001"}}}' | b64url)"
+   signature="$(printf '%s.%s' "$header" "$claims" | openssl dgst -sha256 -sign oncall.pem | b64url)"
+   printf '%s.%s.%s' "$header" "$claims" "$signature" > token.jwt
+   ```
+
+2. Register the key set as the trusted source, as in step 1 of the example, with the
+   stand-in issuer and the key set from `jwks.json`:
+
+   ```sh
+   jq -n --slurpfile jwks jwks.json \
+     '{name: "oncall-standin", method: "k8s_sat", issuer: "https://standin.example.test", audience: "trstctl",
+       allowed_namespaces: ["oncall"], enabled: true, jwks: $jwks[0]}' > trust.json
+   trstctl-cli workloads attester-trust-sources create --file trust.json
+   ```
+
+3. Name the responders (step 2 of the example). When the incident drill starts, open
+   access with the token as the proof:
+
+   ```sh
+   jq -n --arg proof "$(base64 < token.jwt | tr -d '\n')" '{target_type: "postgres", target_id: "orders-db",
+     role: "readonly", reason: "drill", method: "k8s_sat", payload_base64: $proof, ttl_seconds: 900}' > emergency.json
+   trstctl-cli access emergency open -f emergency.json
+   ```
+
+   The token lives ten minutes. Run the script again for a new one. Delete `oncall.pem`
+   and revoke the trust source when the drill ends.
 
 #### Request access for a workload
 
@@ -371,7 +541,8 @@ The OpenAPI schema for `PendingApprovalRequest` lists supported actions per
 resource under `x-trstctl-approval-actions`. The same verb can have a different
 effect on different resources. Check the pair before displaying a decision.
 The original requester can read the current non-secret count and status at
-`GET /api/v1/access/session-requests/{approval_request_id}` with `access:write`.
+`GET /api/v1/access/session-requests/{approval_request_id}` with
+`access:sessions.open` or `access:write`.
 Other requesters receive 404, even in the same tenant. The console refreshes this
 exact status while its review dialog is open and lets the operator refresh it
 manually. It asks for custodians only while review is pending; approved review
@@ -390,18 +561,28 @@ tenant `secret://` reference. Issuance and removal run through its durable outbo
 the PAM expiry worker records completion only after provider removal completes.
 PostgreSQL also enforces the credential deadline with `rolvaliduntil` if the
 worker is unavailable. SSH access ends at the certificate `valid_before` time.
-The event trail is filterable by `pam.session.activation_requested`, `pam.session.started`, and
-`pam.session.expired`; credential material is not written into those events.
+The event trail is filterable by `pam.session.activation_requested` (or
+`pam.session.activation_repeated` for another try with an approval that was given back),
+`pam.session.started`, and `pam.session.expired`; credential material is not written into
+those events.
 For early incident containment, `POST /api/v1/access/sessions/{id}/revoke`
-requires `access:write`, an `Idempotency-Key`, and a nonempty `reason`. It first
+requires an `Idempotency-Key` and a nonempty `reason`. The original requester
+can revoke their own session with `access:sessions.open`. Revoking another
+requester's session requires `access:write`. The server first
 records `pam.session.revocation_requested` with the authenticated actor and moves
-the session to `revoking`. The worker marks it `revoked` only after the PostgreSQL
+the session to `revoking`. The server wakes the local worker when it records
+the request and again when it records the PostgreSQL provider’s result.
+The periodic check picks up pending work after a restart or a missed signal.
+The worker marks the session `revoked` only after the PostgreSQL
 provider confirms role removal, or after the tenant's served SSH KRL includes the
-exact PAM certificate serial and key ID. The latter confirms publication, not that
-every host downloaded the KRL: sshd must use `RevokedKeys` with the current
-`GET /ssh/krl` artifact. The console shows these two states and polls readback.
-`pam.session.revoked` records completion. Native expiry remains an independent
-deadline; a stopped worker cannot extend a PostgreSQL role beyond `rolvaliduntil`
+exact PAM certificate serial and key ID. For SSH, `pam.session.revoked` records
+publication. Until each host loads the updated list, it may accept new logins.
+With `certs:read`, follow **Check SSH host reports** from the session to compare
+the signed receipts with the published version. For a missing or stale receipt,
+verify that sshd uses `RevokedKeys` with the current `GET /ssh/krl` artifact.
+Confirm that a new login with the revoked certificate fails on each target.
+Close any existing connections separately. Native expiry imposes an independent
+deadline. A stopped worker cannot extend a PostgreSQL role beyond `rolvaliduntil`
 or an SSH certificate beyond `valid_before`.
 If PostgreSQL provider removal exhausts delivery retries, the session becomes
 `revocation_failed` with a closed, non-secret error class and failure time. This
@@ -454,7 +635,16 @@ through `POST /api/v1/access/session-requests`, `GET /api/v1/access/session-requ
 `POST /api/v1/access/sessions`,
 `GET /api/v1/access/sessions`, `GET /api/v1/access/sessions/{id}`, and
 `POST /api/v1/access/sessions/{id}/revoke` when
-`pam.enabled` is true. A registrar adds targets through the console or
+`pam.enabled` is true. Session history shows the newest grants first. To read
+older sessions, pass the response's `next_cursor` as the next request's
+`cursor`. Each page defaults to 20 sessions and accepts `limit` from 1 to 100.
+An absent `next_cursor` means you have reached the end of the history.
+
+Opening a session in the browser requires a target with an access gateway.
+For direct PostgreSQL or SSH access, use the native client. A browser
+request for a direct target stops before approval or credential creation.
+
+A registrar adds targets through the console or
 `POST /api/v1/access/targets`, reads them with `GET /api/v1/access/targets`,
 and disables tenant targets with `POST /api/v1/access/targets/{target_type}/{id}/disable`.
 These mutations require `access:targets.write`; `access:write` does not grant it.
@@ -462,9 +652,16 @@ The broker resolves attestors from
 the existing tenant-managed workload trust-source API at request time and refuses a
 method with no enabled tenant trust. Operator target configuration and tenant
 registration bind each target to one tenant. PostgreSQL targets require
-an existing tenant PostgreSQL dynamic-secret provider and an explicit role
-allowlist using `readonly` or `writer`; an unlisted role is
-rejected before a credential is created. SSH targets require a host, port, and
+an existing PostgreSQL provider in the same tenant. In **Register target**,
+enter that provider's ID and the exact roles to allow. Guided setup creates
+`reader`. Choose **Use reader** when the console offers it, or enter
+`reader` directly. A provider that offers only `readonly` requires that exact
+name. The broker checks each requested role against the provider before it
+creates a login. Both `reader` and `readonly` require read-only access. If a
+provider assigns either role write access, correct its `role_access` binding.
+For write access, explicitly configure and approve `writer`.
+
+SSH targets require a host, port, and
 principal list; only the `user` role is valid, and an empty principal list grants
 nobody.
 An SSH PAM target must belong to the tenant of the served SSH protocol and KRL;
@@ -483,13 +680,32 @@ Target commands are `trstctl-cli access targets list`,
 
 #### Sessions through the access gateway (A254)
 
+In **Privileged access targets → Register target**, choose **SSH** and enter the
+destination host, port and permitted principals. Leave both gateway fields
+empty for direct SSH. For gateway access, enter the enrolled **Gateway agent ID**
+and **Gateway address (host:port)**. Ask the owner of the destination SSH
+server for independently verified host key fingerprints. Enter one approved
+`SHA256:` fingerprint per line under **SSH host key fingerprints**. The
+console clears the list if you change the destination. Verify the values for
+the new destination before registering it.
+
+For an approved session through the gateway, select **Open in the browser**
+when requesting a terminal. Leave it unchecked to use the CLI tunnel. The
+gateway creates the session key in both cases. Direct SSH requires your own
+public key.
+
 A PostgreSQL or SSH target may be bound to an access gateway: a `trstctl-agent` in its own
 process with the **gateway** role (granted with `agents:relay.grant`) started with
-`--access-gateway-listen ADDR`. Register the target with `gateway_agent_id` (the agent)
+`--access-gateway-listen ADDR`; it needs no other role and no other flag, and an address
+that cannot be listened on ends its start. The control plane refuses to open a session
+for a gateway agent that does not serve or has not been heard from, and says why. Register the target with `gateway_agent_id` (the agent)
 and `gateway_address` (`host:port` where clients reach it), or set the same fields on a
 `pam.postgres_targets` or `pam.ssh_targets` entry; an SSH target also pins the host keys the
 gateway accepts from it (`host_key_fingerprints`, one to eight `SHA256:...` values as
-`ssh-keygen -lf` prints them). A session to a bound target never returns the credential:
+`ssh-keygen -lf` prints them). The gateway asks the server for one host key type at a
+time and accepts only a pinned key, so pin the key of every type you want it to use; one
+pin is enough when the server has that key. When no offered key is pinned, the client and
+the session's record say so and name the fingerprints the server offers. A session to a bound target never returns the credential:
 the open's response carries `delivery: "gateway"` and a `gateway` block — the agent, its
 address, its SPIFFE ID, the agent CA to verify it against, and a one-time `ticket`
 (returned once; only its SHA-256 is stored). The gateway claims the session as an agent
@@ -505,6 +721,43 @@ including at most eight from one source IP. The client has five seconds to send 
 preface and ticket. Excess sockets close immediately; temporary listener errors
 are retried. Missing and mismatched session tickets receive the same paced
 response. Refusal logging is capped at five lines per second.
+
+#### Set up a gateway in the right order
+
+A target names its gateway by the agent's ID, and the agent asks for its serving
+certificate only for the address of a target. So the agent starts first and the target
+comes second; the agent waits for it.
+
+1. Enroll the agent, grant it the gateway role (`trstctl-cli agents roles grant`) and
+   start it with `--access-gateway-listen` and `--access-gateway-hosts`. With no target yet
+   it says on one line that no target is bound to it, serves nothing, and asks again every
+   15 seconds.
+2. Read the agent's ID: **Agents** in the console shows it in the agent's row, and
+   `trstctl-cli agents list` prints it as `id`.
+3. Register the target with that ID as `gateway_agent_id` and the address clients use as
+   `gateway_address`. The agent begins to serve within 15 seconds, with no restart.
+
+Recording gateway sessions needs an object store: the control plane keeps each sealed
+recording there. For a local trial, start the pinned
+LocalStack image, create a bucket and point trstctl at it:
+
+```bash
+docker run --detach --name trstctl-recordings -p 127.0.0.1:4566:4566 -e SERVICES=s3 \
+  localstack/localstack:3.8.1@sha256:b279c01f4cfb8f985a482e4014cabc1e2697b9d7a6c8c8db2e40f4d9f93687c7
+aws --endpoint-url http://127.0.0.1:4566 s3 mb s3://trstctl-recordings
+```
+
+```json
+"object_store": {
+  "endpoint": "http://127.0.0.1:4566", "bucket": "trstctl-recordings", "path_style": true,
+  "allow_insecure_loopback": true, "access_key_id": "test",
+  "secret_access_key_file": "/etc/trstctl/object-store-secret"
+},
+"audit": { "archive_object_store": true }
+```
+
+The file holds LocalStack's own placeholder secret, `test`. In production use a private
+object store with TLS and real credentials; LocalStack keeps nothing across restarts.
 
 Connect a stock client through the CLI:
 
@@ -616,6 +869,13 @@ writes a private kubeconfig that names the tunnel with a local capability path
 removes that prefix and adds the session's cluster token on every
 request, exec and port-forward included. A client's own credential and `--as`
 impersonation are removed. Sessions must last at least ten minutes (`ttl_seconds` ≥ 600).
+AWS API and AWS console sessions require at least 900 seconds. The same limits apply if
+you leave the duration blank and use the configured default. Set an explicit duration if
+the default is too short. A request below the minimum stops before approval.
+
+The session clock starts at activation. Allow time for the gateway to connect. A retry
+keeps the original deadline. The provider lease and the privileged session share that
+deadline, so activation work cannot add time to the approved session.
 
 ```bash
 trstctl-cli access sessions connect <session-id> --ticket-file ticket.txt --listen 127.0.0.1:16443
@@ -643,7 +903,14 @@ configuring database TLS.
 A session can be worked in from the console instead (A259). Open it with `"browser": true`
 (Request privileged session → "Open in the browser"): the control plane keeps the session's
 ticket for the person who opened it, the reply carries none, and the gateway still signs in,
-records and masks. On an SSH session "Open terminal" opens a shell in the browser. On a
+records and masks. Browser delivery has no credential to reveal or copy. If you can read
+sessions, the request window checks the current session every five seconds while visible.
+**Refresh session status** checks it immediately. A stopped shell alone does not confirm
+revocation. Check the gateway's report in session details. If activation finishes after
+you close the request, find the session in **Privileged sessions** and revoke it if you
+no longer need it. A new request window cannot recover the previous credential.
+
+On an SSH session "Open terminal" opens a shell in the browser. On a
 PostgreSQL, MySQL, MongoDB or Redis session "Open database console" runs what the session's
 database takes and shows the last result (at most 1,000 rows) or the database's own refusal.
 Each query has a 1 MiB inbound reply budget; a larger reply ends the console connection.
@@ -653,11 +920,23 @@ unless it names `$db`. The gateway refuses a sign-in sent through a console (AUT
 AUTH and RESET on Redis; `saslStart` and its kin on MongoDB), and the console keeps the
 session's account. On a Kubernetes session the pod form lists the pods the
 session's service account can see, with their containers, and opens a terminal in the one you
-choose as that account. The list starts in the provider's namespace; name another namespace
-and choose **List pods** to read that one, which the cluster refuses where the account may not
-list pods. The control plane reads the list through the session's gateway, as kubectl would,
-so the gateway records it; when the account may not list pods, type the pod and container
-instead. The API is `POST /api/v1/access/sessions/{id}/terminals` (output by long-poll, typed
+choose as that account. The list starts in the provider's namespace. Changing the namespace
+clears the selected pod and container. Choose **List pods** and check both names before
+opening the terminal. A fresh lookup also clears any names you entered by hand. An earlier
+reply cannot fill in a different namespace.
+The control plane reads the list through the session's gateway, which records the request.
+If the account cannot list pods, enter the pod and container yourself. Kubernetes still
+checks whether the session's account may open a terminal there.
+
+Browser terminals send one batch of input at a time, in the order you typed it. If the
+gateway does not confirm a batch, the terminal stops accepting input. A command may have
+run even if the reply was lost. Check the target or the recording before repeating it.
+Close the terminal and open a new one to resume. Keep pending input within 64 KiB.
+A terminal opened within seconds of the activation waits up to ten seconds for the gateway to
+take the session. If it has not by then, the answer is `409` ("the gateway has not taken the
+session yet; try again in a few seconds"). The audit log records who opened and closed which
+terminal of which session (`pam.terminal.opened`, `pam.terminal.closed`), never keystrokes or output.
+`GET /api/v1/access/sessions/{id}/terminals` lists your open terminals of a session. The API is `POST /api/v1/access/sessions/{id}/terminals` (output by long-poll, typed
 input, resize, close), `GET /api/v1/access/sessions/{id}/pods` (`namespace` optional; the
 first 500 pods, marked `truncated` when there are more) and
 `POST /api/v1/access/sessions/{id}/queries` (`sql` for PostgreSQL and MySQL, `command` for
@@ -665,6 +944,20 @@ Redis and MongoDB); the CLI has `trstctl-cli access sessions pods` and
 `trstctl-cli access sessions query`.
 The control plane must reach the gateway's address; only the opener can use a session's
 terminals and list its pods.
+
+Check **Gateway connection ended** to see when the gateway observed the disconnect.
+The approved deadline tells you when permission runs out. The gateway reports its own
+time and reason, including **Approved time elapsed** or **Connection recalled**.
+If the expiry worker removes a terminal before the browser closes it, the server can
+acknowledge that late close for up to 50 seconds. It keeps at most 256 receipts
+and matches the tenant, opener, session and terminal. A receipt cannot reopen the
+shell or read its output. Retry the same close with its original idempotency key.
+
+To add a source under **Privileged account discovery**, check that the native secret
+store is enabled and that you can read the provider catalog (`secrets:read`).
+If the catalog is empty, first configure a supported provider in **Secrets**.
+If access or service availability cannot be confirmed, resolve the message shown
+in the panel and reload before choosing a provider.
 
 Privileged accounts the gateway does not broker yet can be found first (A260). Make one of
 the tenant's dynamic-secret providers a discovery source and scan it: the scan reads the
@@ -677,7 +970,7 @@ removed ones. Discovery grants nothing. Import the accounts to manage into a fol
 import is reviewed by people other than you, then you apply it with the approval; it is
 refused if an account changed since the review, and it grants nothing either. Dismiss one
 you will not manage, with the reason; it returns when a scan finds it changed. The console
-has the same flow under Access → Sessions and access keys → Privileged account discovery.
+has the same flow under **Privileged access → Privileged account discovery**.
 
 An Active Directory scan through either LDAP provider mode stays within one
 directory partition. The server must support the [domain scope control](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ldap/ldap-server-domain-scope-oid).
@@ -732,6 +1025,58 @@ trstctl-cli access discovery import apply <request-id> -f import-with-approval.j
 trstctl-cli access accounts --folder db-admins
 ```
 
+Importing an account into a folder puts it under management and gives its reviewers a
+record, but it does not vault it. The path from a discovered database account to a
+credential that can be checked out has four more steps; the example takes `legacy_dba`,
+found on the PostgreSQL provider `orders-pg`.
+
+1. Make a twin. Rotation alternates between two existing accounts, so the database owner
+   creates a second login with exactly the same privileges, here `legacy_dba_b`. Name the
+   pair on the provider in the server configuration, with `allow_static_rotation: true`:
+   `"allowed_roles": ["dba"]` and `"rotation_accounts": {"dba": ["legacy_dba", "legacy_dba_b"]}`
+   (see [dynamic secret providers](../configuration.md#database-connection-authority)). The
+   provider's administrator must be allowed to end the old account's sessions, for example
+   with `pg_signal_backend`.
+2. Store the account's current password as a secret named like the role:
+
+   ```sh
+   chmod 600 dba-secret.json
+   # {"name": "dba", "owner_id": "<owner-uuid>", "value": "<current password of legacy_dba>"}
+   trstctl-cli --idempotency-key dba-secret-1 secrets store put -f dba-secret.json
+   ```
+
+3. Rotate once, so that trstctl holds a password nobody else knows. The first rotation
+   sets a new password on the twin and then retires the original account, so every
+   password people shared before it stops working:
+
+   ```sh
+   printf '{"provider": "orders-pg", "key": "dba", "old_ref": "legacy_dba"}' \
+     | trstctl-cli secrets rotations preview -f -
+   printf '{"provider": "orders-pg", "key": "dba", "old_ref": "legacy_dba"}' \
+     | trstctl-cli --idempotency-key dba-rotation-1 secrets rotations run -f -
+   trstctl-cli secrets rotations get <command-id>    # wait for "completed"
+   ```
+
+   Keep it fresh with a schedule (`trstctl-cli secrets rotation-schedules create`, see the
+   [CLI guide](../cli.md)).
+4. Register the vaulted target. It names the provider and the secret, allows only the
+   secret's role, and must be bound to a gateway agent even when you only check it out
+   (see [the access gateway](../design/access-gateway.md) for what the agent needs):
+
+   ```sh
+   echo '{"id": "orders-vault", "target_type": "postgres", "provider_id": "orders-pg",
+          "account_secret": "dba", "allowed_roles": ["dba"],
+          "gateway_agent_id": "<gateway agent id>", "gateway_address": "gateway.example.com:5433"}' \
+     > vault-target.json
+   trstctl-cli access targets register -f vault-target.json
+   ```
+
+Now people check the account out as described below. Test with the address the database
+listens on for other hosts: a connection from the database's own container to
+`127.0.0.1` may match a trust rule that accepts any password, and then proves nothing.
+After a check-in the revealed password must fail, and the secret has moved to the
+next version.
+
 A shared privileged account can be vaulted instead of leased (A261): keep its credential in
 an application secret that an A240 static rotation maintains, and register the PostgreSQL or
 MySQL target with `account_secret` naming it (its only allowed role is that secret's role,
@@ -739,7 +1084,11 @@ and it must be bound to a gateway). Its sessions sign in as that account through
 the requester never sees the credential. Schedule the secret's rotation as for any static
 secret (`POST /api/v1/secrets/rotation-schedules` with the target's provider and the secret);
 sessions opened after a rotation sign in with the new credential, and the old one stops
-working.
+working. Store the secret in the form the rotation writes (a connection URL for PostgreSQL
+unless `admin_dsn_ref` holds keywords). A bare password makes the first rotation preview stop
+at a value-form change; accept it with `"accept_value_form_change": true` in the preview, run
+or schedule body once every consumer can read the new form (see
+[secrets](secrets.md)).
 
 When someone needs the vaulted credential itself, check it out. The request names the
 target, a reason and how long the credential may live; reviewers other than the requester
@@ -763,7 +1112,15 @@ always something a rotation can retire.
 A credential cannot be revealed while a rotation of its account is running. If a custodian or
 a schedule rotates the account after the reveal, that rotation replaces the revealed version,
 so checking in (or the deadline) adopts it: the check-out ends at once and names that rotation
-as the one that retires its credential, rather than waiting for it to finish.
+as the one that retires its credential, rather than waiting for it to finish. A rotation that
+would leave the shown account alive is not adopted.
+
+A check-out counts as retired only when a rotation completed that retired the account that was
+shown, or changed that account in place. When the retirement fails at the target (the rotation
+reads `retire_pending`), the check-out worker tries the same retirement again at growing
+intervals, from ten minutes to a day, and raises one critical alert that names the account.
+You can try it yourself once the cause is gone (`trstctl-cli secrets rotations retire
+<rotation-id>`), or remove the account at the target.
 
 If the deadline passes and no rotation can be queued, for example because the account's
 rotation provider was removed or no longer rotates the role, the check-out stays revealed (the
@@ -789,8 +1146,9 @@ trstctl-cli access folders delete production --revision 2 --force   # only after
 ```
 
 The console's account folders panel lists the saved templates, target counts and membership.
-It can change a template's recording rule at its read revision. Create templates with
-`access templates create`; use `require_recording` in its JSON body. Recording requires the
+It can change a template's recording rule at its read revision. Make, change and delete
+templates under **Access templates**, or with `access templates create` and
+`require_recording` in its JSON body. Recording requires the
 gateway, object store, tenant sealing and audit signing configuration described below. Existing template approvals from before this policy binding must be requested again after upgrade.
 
 PostgreSQL sessions can also use **Command guardrails** in that panel. A rule blocks
@@ -907,7 +1265,18 @@ Brokered accounts are certified through the access reviews: a review generated w
 brokered account — its owner, roles or principals, template and quorum, and any open flag
 (high risk) — every access template's approvers (members whose roles grant
 `access:approve`) and quorum, the approvers of access without a template, and the emergency
-responders. A reviewer's revoke of an account disables it (the item closes when it reads
+responders. It also lists each person, with the accounts and hosts they could open in the
+last 90 days and the approval behind each: who approved it, on which day, and whether the
+person opened it. That includes the people who were shown a password by a check-out, and a
+request that was approved and then expired unused or was taken back, because the person could
+have opened it until then. What a person opened as an emergency, without an approval, is listed as that, with high
+risk. An emergency responder's item says that they may open every account and
+host without review. The people appear as items of kind `person_access` in the review's
+items (`evidence_refs` begin with `pam-reach`), on the review's page, and in the signed
+result. A certification lists up to 400 accounts and approver lists, and after them the
+people. It holds 100 items, or more when the accounts alone fill them: at least 20 items
+are then kept for people. When the people do not all fit, those with the
+widest reach get an item each and the last item names the others. A reviewer's revoke of an account disables it (the item closes when it reads
 disabled); a revoked approver list is changed by hand. Once every item is decided,
 `GET /api/v1/access/reviews/{id}/result` (CLI `access reviews result`) returns the
 campaign's canonical result with the audit key's signature over it; verify it with
@@ -919,7 +1288,19 @@ starts the next such campaign when the last one began longer ago than the interv
 reviews → **Build from: Privileged accounts and their approvers**, and **Download the
 signed result** on a completed campaign.
 
+#### Cases for privileged access
+
+With an Enterprise license, a team that looks into an outage or a suspicion keeps it as a case:
+sessions, one timeline with sources, notes for a named circle, held recordings, a review and a signed
+export. See [Cases for privileged access](privileged-access-cases.md). Opening, replaying, verifying,
+exporting and holding one recording need neither a case nor a license.
+
 #### Search across recordings (A275)
+
+<!-- edition-ledger:begin paid-pam_recording_search -->
+> **Needs an Enterprise license:** search across session recordings (`pam_recording_search`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, search keeps working, because it only reads.
+<!-- edition-ledger:end paid-pam_recording_search -->
 
 Holders of `recordings:read` search every recorded gateway session of the tenant at once:
 SSH exec commands and terminal output, SQL statements and results, remote desktop index
@@ -931,6 +1312,10 @@ case-insensitively. Typed input is never searched (a password typed at an echo-o
 prompt can stand there); returned lines are masked again; each hit names its session,
 target, person and offset. Every search is recorded (`pam.recording.searched`: who, the
 query masked, the filters, how many recordings were read and which sessions matched).
+
+Search across recordings needs an Enterprise license (`pam_recording_search`). Without one the
+search answers 403 and says so. Opening, replaying, verifying, exporting and holding each
+recording need no license, and so does the index of one recording.
 
 ```sh
 trstctl-cli access recordings search --q "DROP TABLE" --target_type postgres --sessions 100
@@ -1081,6 +1466,15 @@ approver records it. In the console, the **Emergency responders** panel names th
 responders (one per line), the session dialog's **Open now in an emergency** opens a session
 after a confirmation that every approver is notified (a reason is required), and the
 **Break-glass accounts** panel's emergency grants table records the post-incident review.
+An opening that fails after the grant is recorded ends any session it started and closes
+the grant as `not_opened`, so the list never shows access nobody holds; open again with a new
+`Idempotency-Key`. Emergency access to an SSH server without a gateway signs its certificate as
+an approved open does. Match the **Grant ID** to the session in the incident record. Two openings of the
+same account have different IDs. Use **Refresh emergency grants** before you
+review the responder, reason and time window. After saving, match the ID in the
+confirmation to the selected grant. If a response is lost, refresh and inspect
+that grant before retrying. A review records the decision. Verify separately
+that the session ended or the account was checked in and its password rotated.
 
 A template is made high-risk with `reauthenticate_within_seconds` (A277; 60–3600, the
 console's **Fresh sign-in** column offers 5, 15 or 60 minutes): a session through it — an
@@ -1099,6 +1493,19 @@ the IdP answers from an earlier authentication. For a directory password it is t
 the password was verified. Kerberos and NTLM sign-ins reuse an earlier authentication, so
 they do not count as fresh. `GET /auth/me` returns the sign-in time as `signed_in_at`.
 
+For a local account, use the passphrase or a passkey registered to that person.
+The window keeps the user name fixed. Once the server verifies the credential,
+return to the pending request and retry it. A fresh sign-in grants no approval.
+If the session expired, sign in from the original window first.
+
+Local sessions advertise `local_reauthentication: true` in `GET /auth/me`.
+The console sends `X-Trstctl-Reauthenticate: 1` and the current CSRF token on
+`POST /auth/local/login` or both steps of `/auth/local/passkey/login`.
+The server checks the session, tenant, policy and account. A passkey challenge
+also belongs to that browser session. The window checks the account, tenant
+and newer sign-in time before reporting success. The original action checks
+the server's freshness limit again when retried.
+
 With an object store (`audit.archive_object_store`), tenant sealing and the audit signing
 key, every gateway session is recorded (A255): SSH bytes and requests, SFTP operations
 (never file contents), PostgreSQL and MySQL statements, Redis and MongoDB commands and ClickHouse requests with bounded results,
@@ -1110,10 +1517,10 @@ the gateway's final chunk returns `verified:false` with a final-chunk problem;
 the seal event retains `final_received:false`, a risk alert links the session,
 and the console marks the recording incomplete. Desktop replay refuses it.
 With `recordings:read`, play a complete recording back
-or watch a live session (`trstctl access sessions watch <id>`, which neutralizes terminal
+or watch a live session (`trstctl-cli access sessions watch <id>`, which neutralizes terminal
 control sequences in the replayed bytes and event text; `--raw` replays them untouched) (C0392); with `recordings:export`,
 export it with its signed manifest and place a legal hold. With `access:terminate`, end a
-live session (`trstctl access sessions terminate <id> -f reason.json`); until the gateway
+live session (`trstctl-cli access sessions terminate <id> -f reason.json`); until the gateway
 reports the end, the session reads `uncertain_until` its deadline. Recording uploads go
 through the outbox (A278): the control plane seals and stages each chunk with its outbox
 entry in one transaction and answers the gateway at once, then stores the chunks in order —
@@ -1225,10 +1632,15 @@ unclassified one included), and a data set that names stored secrets. Starting
 a run needs `incidents:game-day`, like a fleet re-issuance game day; saving a
 scenario needs `incidents:write`.
 
+The console does the same on Incidents → Failure rehearsals: a five-step form saves
+or revises a scenario (leave "Write my own steps" off to take the steps the server
+proposes), and a run is read as expected against observed with each observation's
+source and the run's label.
+
 ```sh
-trstctl rehearsals scenarios save -f scenario.json
-trstctl rehearsals run <scenario-id> -f run.json      # {"mode":"mocked_rehearsal"}
-trstctl rehearsals runs list <scenario-id>
+trstctl-cli rehearsals scenarios save -f scenario.json
+trstctl-cli rehearsals run <scenario-id> -f run.json      # {"mode":"mocked_rehearsal"}
+trstctl-cli rehearsals runs list <scenario-id>
 ```
 
 ### Response playbooks for SOAR tools (N7)
@@ -1318,7 +1730,7 @@ trstctl-cli incidents fleet-reissuance evidence 33333333-3333-4333-8333-33333333
 trstctl-cli incidents response-integrations dispatch -f response-dispatch.json
 trstctl-cli itsm servicenow tickets create -f servicenow-ticket.json
 trstctl-cli remediation playbooks
-trstctl-cli remediation playbooks run nhi-right-size -f right-size.json
+trstctl-cli remediation playbooks run nhi-right-size -f right-size.json --force
 trstctl-cli remediation playbook-runs list --playbook_id nhi-right-size
 trstctl-cli remediation owner-actions list
 trstctl-cli remediation owner-actions accept right-size-aWRlbnRpdHkvMTEx -f accept-owner-action.json
@@ -1395,6 +1807,22 @@ trstctl-cli incidents response-integrations dispatch -f response-dispatch.json
   ]
 }
 ```
+
+The `correlation_id` is a label that your own tools can search for. Several tickets may carry
+the same one; closing a ticket in trstctl closes that record alone, named by the ID that
+ServiceNow or Jira returned when it was opened. Each ServiceNow and Jira destination returns a
+`ticket_id`. The incident and the certificate (`certificate_id`) show those tickets in the
+console with their number, their last read state and **Close ticket**:
+
+```bash
+trstctl-cli itsm tickets list
+trstctl-cli itsm tickets close <ticket_id> -f close.json
+```
+
+`close.json` is `{"reason":"replaced and verified"}`. For Jira, add `"transition":"Resolve"` to
+name the transition; without it, trstctl takes the one that ends the issue, and an issue that
+somebody already closed counts as done. To have tickets open and close by themselves, set up a
+[ticket channel](../configuration.md#ticket-channels).
 
 Queue a ServiceNow incident ticket from the same response surface:
 
@@ -1474,14 +1902,26 @@ curl -fsS --cacert "$TRSTCTL_CA_FILE" -X POST "https://trstctl.example.com/api/v
 The caller needs `certs:issue`; audit readers can then confirm the result with
 `GET /api/v1/audit/events?type=breakglass.issued`.
 
-Open a short-lived Postgres session:
+Open a short-lived Postgres session in two steps. First ask for it, with a UUID of your
+own as `request_id`:
+
+```bash
+curl -fsS --cacert "$TRSTCTL_CA_FILE" -X POST "https://trstctl.example.com/api/v1/access/session-requests" \
+  -H "Authorization: Bearer $TRSTCTL_TOKEN" \
+  -H "Idempotency-Key: incident-2026-06-25-pg-request" \
+  -H "Content-Type: application/json" \
+  -d '{"request_id":"<uuid>","target_type":"postgres","target_id":"pg-main","role":"readonly","reason":"production incident 42","method":"k8s_sat","payload_base64":"...","ttl_seconds":900}'
+```
+
+The answer has an `approval_request_id` and an `intent_digest`. When the request is
+approved, send the same fields with these two values:
 
 ```bash
 curl -fsS --cacert "$TRSTCTL_CA_FILE" -X POST "https://trstctl.example.com/api/v1/access/sessions" \
   -H "Authorization: Bearer $TRSTCTL_TOKEN" \
   -H "Idempotency-Key: incident-2026-06-25-pg-readonly" \
   -H "Content-Type: application/json" \
-  -d '{"target_type":"postgres","target_id":"pg-main","role":"readonly","reason":"production incident 42","method":"k8s_sat","payload_base64":"...","ttl_seconds":900}'
+  -d '{"request_id":"<uuid>","approval_request_id":"<approval-request-id>","intent_digest":"<sha256>","target_type":"postgres","target_id":"pg-main","role":"readonly","reason":"production incident 42","method":"k8s_sat","payload_base64":"...","ttl_seconds":900}'
 ```
 
 The response includes the session id, expiry, and a one-time Postgres DSN. Store it
@@ -1492,18 +1932,19 @@ After `expires_at`, the worker also drops the generated database role and record
 omitted to use the configured default; a negative value or a value above the
 configured maximum returns HTTP 422 before any target credential is created.
 
-Open a short-lived SSH session:
+An SSH session goes the same way. Both requests also carry your public key and the login
+name:
 
 ```bash
 ssh-keygen -t ed25519 -N "" -f /tmp/pam_id
-curl -fsS --cacert "$TRSTCTL_CA_FILE" -X POST "https://trstctl.example.com/api/v1/access/sessions" \
+curl -fsS --cacert "$TRSTCTL_CA_FILE" -X POST "https://trstctl.example.com/api/v1/access/session-requests" \
   -H "Authorization: Bearer $TRSTCTL_TOKEN" \
-  -H "Idempotency-Key: incident-2026-06-25-ssh" \
+  -H "Idempotency-Key: incident-2026-06-25-ssh-request" \
   -H "Content-Type: application/json" \
-  -d '{"target_type":"ssh","target_id":"ssh-edge","role":"user","reason":"production incident 42","method":"k8s_sat","payload_base64":"...","ssh_public_key":"'"$(cat /tmp/pam_id.pub)"'","ssh_principal":"alice","ttl_seconds":900}'
+  -d '{"request_id":"<uuid>","target_type":"ssh","target_id":"ssh-edge","role":"user","reason":"production incident 42","method":"k8s_sat","payload_base64":"...","ssh_public_key":"'"$(cat /tmp/pam_id.pub)"'","ssh_principal":"alice","ttl_seconds":900}'
 ```
 
-Write the returned `ssh.certificate` value to `/tmp/pam_id-cert.pub` and connect with
+Once it is approved and you have activated it as above, write the returned `ssh.certificate` value to `/tmp/pam_id-cert.pub` and connect with
 the matching private key. The target host must trust the trstctl SSH CA through its
 `TrustedUserCAKeys` configuration.
 
@@ -1749,10 +2190,10 @@ The scan and host stay in the URL so a reader can reopen the same signed result.
 Use the CLI to page the same eligible hosts and scans:
 
 ```sh
-trstctl access discovery windows-local hosts --limit 25
-trstctl access discovery windows-local scan HOST_UUID
-trstctl access discovery windows-local runs HOST_UUID --limit 25
-trstctl access discovery windows-local run HOST_UUID RUN_UUID
+trstctl-cli access discovery windows-local hosts --limit 25
+trstctl-cli access discovery windows-local scan HOST_UUID
+trstctl-cli access discovery windows-local runs HOST_UUID --limit 25
+trstctl-cli access discovery windows-local run HOST_UUID RUN_UUID
 ```
 
 The equivalent API root is
@@ -1888,7 +2329,7 @@ through: set `desktop_clipboard` on the template (`deny`, the default;
 the templates API. Reviewers see the policy in the request's evidence; the
 gateway applies exactly what they approved. With `deny`, text the viewer offers is
 refused and indexed (`clipboard_refused`), and the session continues. Search a
-recording's index with `trstctl access sessions recording-index <session-id> --q
+recording's index with `trstctl-cli access sessions recording-index <session-id> --q
 clipboard`. Drives and printers are never redirected through the gateway.
 
 #### Check out an enrolled host's local administrator password
@@ -1902,13 +2343,13 @@ the native provider and the account secret, which is its only role.
 ```
 
 ```sh
-trstctl access targets register -f windows-local-target.json
+trstctl-cli access targets register -f windows-local-target.json
 ```
 
 Registration is refused unless that provider binds the secret's role to an
 exact local account SID on its enrolled host and the secret is readable. A
 `windows_local` target has no sessions: a session request for it is refused.
-Check it out like any vaulted account (`trstctl access checkouts request`,
+Check it out like any vaulted account (`trstctl-cli access checkouts request`,
 reviewed by others, then `reveal` once): the reveal shows the stored `host`,
 `username` and `password`. Checking it in, or its deadline passing, queues the
 account's native rotation. If the host is offline, the rotation waits in
@@ -1932,19 +2373,21 @@ sessions and no reviewed check-out: only a named emergency responder releases it
 ```
 
 ```sh
-trstctl access emergency checkout -f release.json
+trstctl-cli access emergency checkout -f release.json
 ```
 
 Every approver is notified on the approval channels first. The reply shows the credential
 once: the username, the password and, when the provider maps the role to a `totp`
 provider, the current TOTP code and when it stops being valid — never the seed. It also
 lists who holds the account's hardware security keys, which stay with those people. The
-same release is never shown again. Checking it in (`trstctl access checkouts checkin`), or
+same release is never shown again. Checking it in (`trstctl-cli access checkouts checkin`), or
 its deadline, rotates the password at the identity provider, and the grant waits for a
-post-incident review by someone else (`trstctl access emergency review`). The rotation
+post-incident review by someone else (`trstctl-cli access emergency review`). The rotation
 reports `completed` only after Okta, Entra ID or Google Workspace accepts a request to
 end the account's sessions and supported OAuth grants. If that call fails, the rotation
-stays `retire_pending`: retry its retirement and treat the released session as live.
+stays `retire_pending`: try its retirement again
+(`trstctl-cli secrets rotations retire <rotation-id>`, or **Try retirement again** in the
+rotation history) and treat the released session as live until it reports `completed`.
 Provider APIs have propagation and application-session limits; see
 [Break-glass identity provider limitations](../limitations.md#break-glass-identity-provider-accounts-a272--built-against-stand-ins).
 
@@ -1953,7 +2396,12 @@ administrator**: its provider and account secret, no gateway). The **Break-glass
 panel releases it — after a confirmation that every approver is notified — and shows the
 username, password, current one-time code and the hardware key holders once, with a check-in
 that rotates the password; its emergency grants table records another approver's
-post-incident review (never the responder's own).
+post-incident review. Only an eligible sole operator in a tenant with
+single-operator mode enabled can explicitly confirm their own review. When an automatic
+review rule approves its author's own request in single-operator mode, the approval records the
+reason that the operator gave with the request, or else who approved alone and why that was allowed. Regulated
+governance disallows this exception. The review table marks a single-operator
+decision separately.
 
 The credential health worker (A258) checks each break-glass account by signing in once
 with its vaulted password where the identity provider allows a non-interactive check
@@ -1979,7 +2427,7 @@ the account secret, which is its only role.
 
 Registration is refused unless that provider rotates the secret's role in place and the
 secret is readable. An `account` target has no sessions; check it out
-(`trstctl access checkouts request`, reviewed by others, then `reveal` once). Checking it
+(`trstctl-cli access checkouts request`, reviewed by others, then `reveal` once). Checking it
 in, or its deadline passing, queues the provider's rotation: the revealed password stops
 working at the target once the new one is proved there. In the console, register one under
 the access targets (type **Account rotated in place (check-out)**: the provider and the
@@ -2004,7 +2452,7 @@ Registration is refused for the enable secret's role and for a provider with no 
 route. Enable `access.gateway.session.netdevice.v1` (and
 `access.gateway.session.rules.netdevice.v1` for command rules) in
 `agent_channel.claimable_job_kinds`. A reviewed session is delivered only through
-the gateway: `trstctl access sessions connect` prints a stock `ssh` command for the
+the gateway: `trstctl-cli access sessions connect` prints a stock `ssh` command for the
 tunnel, the gateway signs in to the device as the vaulted account with its current
 password, and the client holds no credential. The session is recorded with the
 password masked. A template's command rules for the `netdevice` protocol name
@@ -2074,7 +2522,7 @@ the console origin in the request's evidence. A single sign-on request also
 shows the identity provider's origin. The target digest binds the complete
 route, and the gateway applies exactly the sign-in the reviewers approved.
 Enable `access.gateway.session.web.v1` in
-`agent_channel.claimable_job_kinds`. `trstctl access sessions connect` prints the tunnel's
+`agent_channel.claimable_job_kinds`. `trstctl-cli access sessions connect` prints the tunnel's
 address to open in a browser: the gateway signs in for the operator and the browser never
 receives the password, the token or the console's session cookies. A console page that
 shows the password gets asterisks; the browser cannot post to the sign-in page; a refused
@@ -2140,7 +2588,7 @@ In the console, register one under the access targets (type **Web admin console*
 secret, console address, optional CA and certificate name, optional rotation provider, gateway) and set a template's
 web sign-in from the template table. Request the session from the privileged session dialog
 (type **Web admin console**); once it is approved and activated, the dialog shows the
-`trstctl access sessions connect` command and, on request, the one-time gateway ticket to
+`trstctl-cli access sessions connect` command and, on request, the one-time gateway ticket to
 save for it. The dialog requests every gateway session type the same way.
 
 The generic migration pause, resume and rollback routes refuse a run an incident owns, resuming a legacy fleet-reissuance run needs `certs:issue`, a sandbox rehearsal run needs `connectors:write` and its ABAC check, a PAM target of any type that names an account secret needs `secrets:read` on it, and a signed post-quantum campaign closure names the authenticated subject.

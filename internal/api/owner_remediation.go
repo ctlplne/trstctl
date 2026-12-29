@@ -247,7 +247,7 @@ func (a *API) ownerRemediationActions(ctx context.Context, tenantID string) ([]o
 	for _, owner := range owners {
 		ownerByID[owner.ID] = owner
 	}
-	accepted, err := a.acceptedOwnerRemediationRuns(ctx, tenantID)
+	accepted, err := a.acceptedOwnerRemediationRuns(ctx, tenantID, posture.Findings)
 	if err != nil {
 		return nil, err
 	}
@@ -270,16 +270,18 @@ func (a *API) ownerRemediationActions(ctx context.Context, tenantID string) ([]o
 	return actions, nil
 }
 
-func (a *API) acceptedOwnerRemediationRuns(ctx context.Context, tenantID string) (map[string]store.RemediationPlaybookRun, error) {
-	runs, err := a.store.ListRemediationPlaybookRunsPage(ctx, tenantID, remediationPlaybookRightSizeNHI, store.ZeroUUID, 200)
+func (a *API) acceptedOwnerRemediationRuns(ctx context.Context, tenantID string, findings []nhiOverPrivilegeFinding) (map[string]store.LatestRemediationRun, error) {
+	ids := make([]string, 0, len(findings))
+	for _, f := range findings {
+		ids = append(ids, f.InventoryID)
+	}
+	runs, err := a.store.LatestInventoryRemediations(ctx, tenantID, ids, []string{remediationPlaybookRightSizeNHI}, "")
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]store.RemediationPlaybookRun, len(runs))
+	out := make(map[string]store.LatestRemediationRun, len(runs))
 	for _, run := range runs {
-		if run.InventoryID != "" {
-			out[run.InventoryID] = run
-		}
+		out[run.InventoryID] = run
 	}
 	return out, nil
 }

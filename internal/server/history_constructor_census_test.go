@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 func TestProductionEventLogConstructorsCannotBypassHistorySafety(t *testing.T) {
@@ -116,7 +118,7 @@ func TestProductionEventLogConstructorsCannotBypassHistorySafety(t *testing.T) {
 					found[rel] = true
 				case "WithFixtureAppendAdmission":
 					fixtureOptionFound[rel]++
-				case "WithRequiredAppendAdmission", "WithAppendAdmission",
+				case "WithRequiredAppendAdmission", "WithAppendAdmission", "WithStagingAppendAdmission",
 					"WithRequiredBackupHistoryAdmission", "WithBackupHistoryAdmission":
 					productionOptionFound[rel+":"+selector.Sel.Name]++
 				}
@@ -167,13 +169,14 @@ func TestProductionEventLogConstructorsCannotBypassHistorySafety(t *testing.T) {
 	// its own required admission, so neither path can silently lose custody.
 	expectedProductionOptions := map[string]int{
 		"internal/server/event_protection_source.go:WithRequiredAppendAdmission":        1,
-		"internal/server/event_protection_source.go:WithAppendAdmission":                2,
+		"internal/server/event_protection_source.go:WithStagingAppendAdmission":         2,
 		"internal/server/event_protection_source.go:WithRequiredBackupHistoryAdmission": 1,
 		"internal/server/event_protection_source.go:WithBackupHistoryAdmission":         1,
 		"ee/provider/grantcmd.go:WithRequiredAppendAdmission":                           1,
 		"ee/provider/grantcmd.go:WithAppendAdmission":                                   1,
 		"internal/eventstest/serving/serving.go:WithRequiredAppendAdmission":            1,
 	}
+	repotree.DropPaid(t, expectedProductionOptions)
 	if len(productionOptionFound) != len(expectedProductionOptions) {
 		t.Errorf("configured production source lost its event or raw-history admission adapter: %v", productionOptionFound)
 	}
@@ -181,6 +184,9 @@ func TestProductionEventLogConstructorsCannotBypassHistorySafety(t *testing.T) {
 		if productionOptionFound[option] != want {
 			t.Errorf("production admission %s called %d times, want %d", option, productionOptionFound[option], want)
 		}
+	}
+	if !repotree.HasPaidCode(t) {
+		return
 	}
 	providerSource, err := os.ReadFile(filepath.Join(root, "ee", "provider", "grantcmd.go"))
 	if err != nil {

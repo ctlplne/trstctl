@@ -70,6 +70,7 @@ func purposeSpecDigest(spec CASpec) string {
 		EKUs                []string      `json:"ekus"`
 		TTL                 time.Duration `json:"ttl"`
 		KeyAlgorithm        string        `json:"key_algorithm,omitempty"`
+		Organization        string        `json:"organization,omitempty"`
 	}{
 		CommonName:          spec.CommonName,
 		PermittedDNSDomains: permittedDNSDomains,
@@ -77,6 +78,7 @@ func purposeSpecDigest(spec CASpec) string {
 		EKUs:                ekus,
 		TTL:                 spec.TTL,
 		KeyAlgorithm:        spec.KeyAlgorithm,
+		Organization:        spec.Organization,
 	})
 	if err != nil {
 		panic(fmt.Sprintf("hierarchy: canonical CA ceremony purpose: %v", err))
@@ -87,6 +89,7 @@ func purposeSpecDigest(spec CASpec) string {
 // CASpec describes a CA to create or rotate.
 type CASpec struct {
 	CommonName          string
+	Organization        string
 	PermittedDNSDomains []string
 	MaxPathLen          int
 	EKUs                []string

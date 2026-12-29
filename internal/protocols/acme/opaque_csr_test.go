@@ -39,10 +39,10 @@ func (c *opaqueCapturingCA) Issue(ctx context.Context, req ca.IssueRequest) (ca.
 // TestACMEFinalizePassesOpaqueCSRBytesToCA pins the property the licensed
 // issuance path depends on: ACME finalize never parses or verifies the CSR
 // itself — it hands the exact submitted bytes to the CA seam, where the
-// licensed-aware issuer owns verification for subject algorithms the core
+// attached issuer owns verification for subject algorithms the core
 // toolchain cannot check (the same seam EST and CMP consult). The fixture CSR
 // carries a proof-of-possession the core parser would reject; the order still
-// completes because the CA (standing in for the licensed issuer) accepts it.
+// completes because the CA (standing in for the attached issuer) accepts it.
 // If someone "hardens" finalize with a core-parser check, this test fails and
 // points at the seam contract.
 func TestACMEFinalizePassesOpaqueCSRBytesToCA(t *testing.T) {

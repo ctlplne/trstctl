@@ -218,7 +218,7 @@ func (a *API) previewEphemeralAPIKey(w http.ResponseWriter, r *http.Request) {
 			"Confirm the token metadata ledger shows the reviewed subject, scopes, and expiry without the bearer value.",
 			"Revoke the key or wait for expiry, then confirm the same bearer receives an unauthorized response.",
 		},
-		CLIArgv:                 []string{"trstctl", "ephemeral", "api-keys", "preview", "-f", "ephemeral-api-key.json"},
+		CLIArgv:                 []string{"trstctl-cli", "ephemeral", "api-keys", "preview", "-f", "ephemeral-api-key.json"},
 		TokenDataHandling:       "Preview never creates or receives a bearer. Issuance returns it once; only its one-way hash enters the event log and token ledger. Never place the bearer in URLs, logs, screenshots, or browser storage.",
 		NativeSecretStoreNeeded: false,
 	})

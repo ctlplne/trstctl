@@ -28,3 +28,18 @@ func TestNoIDPOverlayLeavesTenantRegistrationToFirstRun(t *testing.T) {
 		t.Fatalf("protocol profile %q registers the SSO tenant before the new administrator can claim the installation", profile)
 	}
 }
+
+func TestSetupLinkNamesThePublishedConsolePort(t *testing.T) {
+	var cf composeFile
+	if err := yaml.Unmarshal([]byte(readArtifact(t, "docker-compose.yml")), &cf); err != nil {
+		t.Fatal(err)
+	}
+	env := cf.Services["trstctl"].Environment
+	if got, want := asEnvString(env["TRSTCTL_SERVER_PUBLISHED_PORT"]), "${TRSTCTL_CONSOLE_PORT:-8443}"; got != want {
+		t.Fatalf("server.published_port = %q, want %q so that the setup link carries the console port the stack publishes", got, want)
+	}
+	// server.public_origin would refuse everybody who opens the console by another name than localhost.
+	if origin, set := env["TRSTCTL_SERVER_PUBLIC_ORIGIN"]; set {
+		t.Fatalf("the evaluation limits the console to the origin %v", origin)
+	}
+}

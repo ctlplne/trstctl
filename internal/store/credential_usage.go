@@ -21,6 +21,9 @@ const (
 	// credential id is the tenant-bound subject reference, never the subject.
 	// It is a person's activity, so NHI posture never reads it.
 	CredentialUsageBrowserSession = "browser_session"
+	// CredentialUsageTokenExchange is a job that exchanges a platform token:
+	// the credential id is the SPIFFE ID it is given.
+	CredentialUsageTokenExchange = "token_exchange"
 
 	CredentialUsageSourceNetwork     = "network"
 	CredentialUsageSourceAttestation = "attestation"

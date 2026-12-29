@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"strings"
 	"time"
@@ -41,6 +42,44 @@ type RevocationDelivery struct {
 	LatestAt        time.Time
 	LatestDetail    string
 	LatestReceiptID string
+}
+
+// What a destination that received a certificate holds now.
+const (
+	DestinationReplaced      = "replaced"
+	DestinationRemoved       = "removed"
+	DestinationStillDeployed = "still_deployed"
+	DestinationFailed        = "failed"
+	// DestinationFilesChanged: the certificate was delivered and is presumably
+	// still in memory, but its files on the host are not as they were left.
+	DestinationFilesChanged = "files_changed"
+)
+
+// certificateRemovedStatusesSQL are the receipts of a host that serves the certificate no more.
+const certificateRemovedStatusesSQL = `('containment_stopped', 'purged', 'taken_down', 'purge_absent', 'takedown_absent')`
+
+// replacedByAnotherIdentitySQL holds for a receipt that put the certificate of another
+// identity on the same destination: the replacement of a revoked identity is a new one.
+func replacedByAnotherIdentitySQL(receipt, identityID, destination string) string {
+	return `(` + receipt + `.identity_id IS DISTINCT FROM ` + identityID + ` AND ` + receipt + `.connector = ` + destination + `.connector
+	   AND ` + receipt + `.destination IN ('connector.deploy', 'endpoint.renew', 'connector.rollback')
+	   AND ` + receipt + `.status IN ('delivered', 'verified', 'rolled_back'))`
+}
+
+// Now says what the destination holds, from the last receipt that bears on it.
+func (d RevocationDelivery) Now(fingerprint string) string {
+	switch {
+	case strings.HasSuffix(d.LatestStatus, "failed") || d.LatestStatus == "rollback_refused" || d.LatestStatus == "takedown_refused":
+		return DestinationFailed
+	case d.LatestPrint == fingerprint && (d.LatestStatus == "containment_stopped" || d.LatestStatus == "purged" ||
+		d.LatestStatus == "taken_down" || d.LatestStatus == "purge_absent" || d.LatestStatus == "takedown_absent"):
+		return DestinationRemoved
+	case d.LatestPrint != "" && d.LatestPrint != fingerprint &&
+		(d.LatestStatus == "delivered" || d.LatestStatus == "verified" || d.LatestStatus == "rolled_back"):
+		return DestinationReplaced
+	default:
+		return DestinationStillDeployed
+	}
 }
 
 // RevocationObservation is an endpoint's newest observation that bears on the
@@ -104,21 +143,55 @@ func crlListsSerial(der []byte, serial string) bool {
 	return false
 }
 
+type issuedSerialRecord struct {
+	caID      string
+	recorded  bool
+	revokedAt *time.Time
+}
+
+// issuingAuthorityRecord finds the authority that recorded the serial. It asks
+// the CA the caller expects first; a certificate from a private CA of the
+// installation sits under that CA's own id, so it falls back to the tenant's
+// other authorities. A leading zero in the serial does not hide it.
+func issuingAuthorityRecord(ctx context.Context, tx pgx.Tx, tenantID, caID, serial string) (issuedSerialRecord, error) {
+	canonical := strings.TrimLeft(strings.ToLower(strings.TrimPrefix(serial, "0x")), "0")
+	if isUUIDText(caID) {
+		var revokedAt *time.Time
+		err := tx.QueryRow(ctx, `SELECT revoked_at FROM ca_issued_certs WHERE tenant_id = $1 AND ca_id = $2::uuid AND serial IN ($3, $4)`,
+			tenantID, caID, serial, canonical).Scan(&revokedAt)
+		if err == nil {
+			return issuedSerialRecord{caID: caID, recorded: true, revokedAt: revokedAt}, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return issuedSerialRecord{}, err
+		}
+	}
+	var found issuedSerialRecord
+	err := tx.QueryRow(ctx, `SELECT ca_id::text, revoked_at FROM ca_issued_certs
+		WHERE tenant_id = $1 AND serial IN ($2, $3)
+		ORDER BY revoked_at IS NULL, issued_at DESC LIMIT 1`,
+		tenantID, serial, canonical).Scan(&found.caID, &found.revokedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return issuedSerialRecord{caID: caID}, nil
+	}
+	found.recorded = err == nil
+	return found, err
+}
+
 // CertificateRevocationEvidence reads the evidence for one certificate of an
-// identity. caID and serial name the built-in CA's record; caID is empty for
-// a certificate another CA issued.
+// identity. caID and serial name the CA's record; caID is the platform CA or
+// empty when the certificate row does not say which authority issued it.
 func (s *Store) CertificateRevocationEvidence(ctx context.Context, tenantID, identityID, caID, serial, fingerprint string, revokedAt time.Time) (RevocationEvidence, error) {
 	var out RevocationEvidence
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		if isUUIDText(caID) && serial != "" {
-			err := tx.QueryRow(ctx, `SELECT revoked_at FROM ca_issued_certs WHERE tenant_id = $1 AND ca_id = $2::uuid AND serial = $3`,
-				tenantID, caID, serial).Scan(&out.CA.RevokedAt)
-			switch {
-			case err == nil:
-				out.CA.Recorded = true
-			case err != pgx.ErrNoRows:
+		if serial != "" {
+			found, err := issuingAuthorityRecord(ctx, tx, tenantID, caID, serial)
+			if err != nil {
 				return err
 			}
+			out.CA.Recorded, out.CA.RevokedAt, caID = found.recorded, found.revokedAt, found.caID
+		}
+		if out.CA.Recorded {
 			if out.CA.RevokedAt != nil {
 				// Name the first full or shard CRL generated since the
 				// revocation that actually lists the serial. A delta CRL, or a
@@ -159,7 +232,8 @@ func (s *Store) CertificateRevocationEvidence(ctx context.Context, tenantID, ide
 			  CROSS JOIN LATERAL (
 			        SELECT x.status, x.fingerprint, x.updated_at, x.detail, x.id
 			          FROM connector_delivery_receipts x
-			         WHERE x.tenant_id = d.tenant_id AND x.identity_id = d.identity_id AND x.target = d.target
+			         WHERE x.tenant_id = d.tenant_id AND x.target = d.target
+			           AND (x.identity_id = d.identity_id OR `+replacedByAnotherIdentitySQL("x", "d.identity_id", "d")+`)
 			         ORDER BY x.updated_at DESC, x.id DESC LIMIT 1) l
 			 WHERE d.tenant_id = $1 AND d.identity_id = $2::uuid AND d.fingerprint = $3
 			   AND d.destination IN ('connector.deploy', 'endpoint.renew') AND d.status IN ('delivered', 'verified')
@@ -273,8 +347,8 @@ func (s *Store) IdentityRevokedCertificates(ctx context.Context, tenantID, ident
 		if err := agentCSRRefsForIdentityTx(ctx, tx, tenantID, identityID); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT `+certificateColumns+` FROM certificates
-   WHERE tenant_id=$1 AND status = 'revoked' AND `+identityRevocationBinding+`
+		rows, err := tx.Query(ctx, identityCertificatesSQL+` SELECT `+certificateColumns+` FROM certificates
+   WHERE tenant_id=$1 AND status = 'revoked' AND id IN (SELECT bound.id FROM bound)
    ORDER BY revoked_at DESC NULLS LAST, id LIMIT $3`, tenantID, identityID, limit)
 		if err != nil {
 			return err

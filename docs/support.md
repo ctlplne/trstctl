@@ -3,6 +3,8 @@
 Use this page when the product behaves differently from its documentation or a
 normal troubleshooting step does not recover it.
 
+[Supported releases](supported-releases.md) says which versions get fixes.
+
 ## Ordinary product defect
 
 Repository access is required because the trstctl source repository is private
@@ -18,7 +20,7 @@ gh issue create --repo ctlplne/trstctl \
 
 Put only these items in `defect-report.md`:
 
-1. the exact build version and source commit from **Trust Operations → System health**;
+1. the exact build version and source commit from **Operations → System health**;
 2. the page or command and the smallest safe reproduction sequence;
 3. what you expected and what happened instead;
 4. timestamps with timezone;

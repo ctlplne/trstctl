@@ -18,13 +18,19 @@ import (
 // neither ownership readers nor ticket writers acquire that authority.
 func (a *API) ownershipDataQualityRoutes() []route {
 	return append(a.cmdbCertificateExportRoutes(), []route{
+		{method: "GET", path: "/api/v1/owners/{id}/responsibility", opID: "getOwnerResponsibility", summary: "Read who an owner record asks to accept responsibility, each person's answer, and why anybody cannot be asked", handler: a.getOwnerResponsibility, pathParams: []param{pathUUID("id")}, resSchema: "OwnerResponsibility", successCode: "200", perm: authz.OwnersRead},
+		{method: "POST", path: "/api/v1/owners/{id}/responsibility/answer", opID: "answerOwnerRole", summary: "Accept or decline the role an owner record gives you; only the person it names can answer", handler: a.answerOwnerRole, pathParams: []param{pathUUID("id")}, reqSchema: "OwnerRoleAnswerRequest", resSchema: "OwnerRoleAnswerResult", successCode: "200", mutation: true, perm: authz.NotificationsWrite},
+		{method: "POST", path: "/api/v1/ownership/responsibility/ask", opID: "askOwnerRoles", summary: "Ask everybody an owner record names who has not answered, for one owner record or for all", handler: a.askOwnerRoles, reqSchema: "OwnerRoleAskRequest", reqOptional: true, resSchema: "OwnerRoleAskResult", successCode: "200", mutation: true, perm: authz.OwnersWrite},
+		{method: "GET", path: "/api/v1/ownership/responsibility/requests", opID: "listOwnerRoleRequests", summary: "List what you were asked to accept and have not answered", handler: a.listOwnerRoleRequests, resSchema: "OwnerRoleRequestList", successCode: "200", perm: authz.NotificationsRead},
+		{method: "GET", path: "/api/v1/ownership/expiry-coverage", opID: "getExpiryCoverage", summary: "Read interim expiry responsibility for unassigned certificates with ownership and notification read access", handler: a.getExpiryCoverage, resSchema: "ExpiryCoverage", successCode: "200", perm: authz.OwnersRead, alsoRequires: additionalTenantPermissions(authz.OwnersRead, expiryCoveragePermissions(false))},
+		{method: "PUT", path: "/api/v1/ownership/expiry-coverage", opID: "changeExpiryCoverage", summary: "Set or clear interim expiry responsibility with ownership and notification read and write access", handler: a.changeExpiryCoverage, reqSchema: "ExpiryCoverageChange", resSchema: "ExpiryCoverage", successCode: "200", mutation: true, perm: authz.OwnersWrite, alsoRequires: additionalTenantPermissions(authz.OwnersWrite, expiryCoveragePermissions(true))},
 		{method: "POST", path: "/api/v1/owners/import", opID: "importOwnership", summary: "Import ownership from CSV: fills in what is unrecorded, refuses to overwrite what a human attested", handler: a.importOwnership, reqSchema: "OwnershipCSV", reqContentType: "text/csv", resSchema: "OwnershipImportResult", successCode: "200", mutation: true, perm: authz.OwnersWrite},
 		{method: "POST", path: "/api/v1/owners/ownership-conflicts/{id}/resolve", opID: "resolveOwnershipConflict", summary: "Close an ownership disagreement with the reason it was decided", handler: a.resolveOwnershipConflict, pathParams: []param{pathUUID("id")}, reqSchema: "OwnershipResolveInput", successCode: "200", mutation: true, perm: authz.OwnersWrite},
-		{method: "GET", path: "/api/v1/owners/ownership-conflicts", opID: "listOwnershipConflicts", summary: "List unresolved ownership disagreements between recorded owners and an external source", handler: a.listOwnershipConflicts, resSchema: "OwnershipConflictList", successCode: "200", perm: authz.OwnersRead},
+		{method: "GET", path: "/api/v1/owners/ownership-conflicts", opID: "listOwnershipConflicts", summary: "List unresolved ownership disagreements between recorded owners and an external source", handler: a.listOwnershipConflicts, query: ownershipPageParams("Rows per page, 1-500, default 100. Refused counts cover this page."), resSchema: "OwnershipConflictList", successCode: "200", perm: authz.OwnersRead},
 		{method: "PUT", path: "/api/v1/owners/cmdb-schedule", opID: "putCMDBReconcileSchedule", summary: "Configure scheduled read-only reconciliation of ownership against a ServiceNow CMDB", handler: a.putCMDBSchedule, reqSchema: "CMDBReconcileScheduleInput", resSchema: "CMDBReconcileSchedule", successCode: "200", mutation: true, perm: authz.OwnersWrite},
 		{method: "POST", path: "/api/v1/owners/cmdb-schedule/run", opID: "runCMDBReconcileNow", summary: "Start a CMDB ownership sweep now, as the scheduler's own durable relay job, without waiting for the interval", handler: a.runCMDBScheduleNow, resSchema: "CMDBReconcileRunNow", successCode: "202", mutation: true, perm: authz.OwnersWrite},
 		{method: "GET", path: "/api/v1/owners/cmdb-schedule", opID: "getCMDBReconcileSchedule", summary: "Read the CMDB schedule, bounded-page coverage, retained cursor, terminal run, and last failure", handler: a.getCMDBSchedule, resSchema: "CMDBReconcileSchedule", successCode: "200", perm: authz.OwnersRead},
-		{method: "GET", path: "/api/v1/owners/unowned", opID: "listUnownedIdentities", summary: "List managed identities whose ownership cannot answer an incident question", handler: a.listUnownedIdentities, resSchema: "UnownedQueue", successCode: "200", perm: authz.OwnersRead},
+		{method: "GET", path: "/api/v1/owners/unowned", opID: "listUnownedIdentities", summary: "List managed identities whose ownership cannot answer an incident question", handler: a.listUnownedIdentities, query: ownershipPageParams("Rows per page, 1-500, default 200. Counts and total cover this page."), resSchema: "UnownedQueue", successCode: "200", perm: authz.OwnersRead},
 	}...)
 }
 
@@ -81,10 +87,11 @@ func (a *API) mdmDeviceRoutes() []route {
 // on the other.
 func (a *API) agentUpgradeRoutes() []route {
 	return []route{
-		{method: "GET", path: "/api/v1/agents/upgrade-campaign", opID: "getAgentUpgradeCampaign", summary: "Campaign state with the fleet's ring assignment and version histogram", handler: a.getUpgradeCampaign, resSchema: "AgentUpgradeCampaign", successCode: "200", perm: authz.AgentsRead},
+		{method: "GET", path: "/api/v1/agents/upgrade-campaign", opID: "getAgentUpgradeCampaign", summary: "Campaign state with the fleet's ring assignment and version histogram", handler: a.getUpgradeCampaign, query: []param{{name: "holding_state", typ: "string", desc: "list only machines in this state: queued, upgrading, off, held, newer, failed or silent"}, {name: "holding_offset", typ: "integer", desc: "how many machines of the list to skip"}, {name: "holding_limit", typ: "integer", desc: "how many machines to list, up to 200 (the default)"}}, resSchema: "AgentUpgradeCampaign", successCode: "200", perm: authz.AgentsRead},
 		{method: "POST", path: "/api/v1/agents/upgrade-campaign", opID: "openAgentUpgradeCampaign", summary: "Start a staged rollout that halts automatically when a ring fails", handler: a.openUpgradeCampaign, reqSchema: "AgentUpgradeCampaignInput", resSchema: "AgentUpgradeCampaign", successCode: "201", mutation: true, perm: authz.AgentsGrantRelay},
-		{method: "POST", path: "/api/v1/agents/upgrade-campaign/pause", opID: "pauseAgentUpgradeCampaign", summary: "Pause a rollout; this gates dispatch, not just the button", handler: a.campaignControl("pause"), resSchema: "AgentUpgradeCampaign", successCode: "200", mutation: true, perm: authz.AgentsWrite},
-		{method: "POST", path: "/api/v1/agents/upgrade-campaign/resume", opID: "resumeAgentUpgradeCampaign", summary: "Resume at the ring that halted, never past it", handler: a.campaignControl("resume"), resSchema: "AgentUpgradeCampaign", successCode: "200", mutation: true, perm: authz.AgentsGrantRelay},
+		{method: "POST", path: "/api/v1/agents/upgrade-campaign/pause", opID: "pauseAgentUpgradeCampaign", summary: "Pause a rollout; this gates dispatch, not just the button", handler: a.campaignControl("pause"), query: []param{{name: "expected_revision", typ: "string", desc: "Exact review_revision from the active campaign GET. Required with a browser session. A changed campaign returns 409 before applying the decision."}}, resSchema: "AgentUpgradeCampaign", successCode: "200", mutation: true, perm: authz.AgentsWrite},
+		{method: "POST", path: "/api/v1/agents/upgrade-campaign/resume", opID: "resumeAgentUpgradeCampaign", summary: "Resume at the ring that halted, never past it", handler: a.campaignControl("resume"), query: []param{{name: "expected_revision", typ: "string", desc: "Exact review_revision from the active campaign GET. Required with a browser session or when resuming a campaign paused before its first ring. A changed campaign returns 409 before applying the decision."}}, resSchema: "AgentUpgradeCampaign", successCode: "200", mutation: true, perm: authz.AgentsGrantRelay},
+		{method: "POST", path: "/api/v1/agents/upgrade-campaign/cancel", opID: "cancelAgentUpgradeCampaign", summary: "End a rollout that has installed nothing, so that another can be opened", handler: a.campaignControl("cancel"), query: []param{{name: "expected_revision", typ: "string", desc: "Exact review_revision from the active campaign GET. Required with a browser session. A changed campaign returns 409 before applying the decision."}}, resSchema: "AgentUpgradeCampaign", successCode: "200", mutation: true, perm: authz.AgentsWrite},
 		{method: "POST", path: "/api/v1/agents/upgrade-ring", opID: "assignAgentUpgradeRing", summary: "Place an agent in a rollout ring; empty unassigns and is never read as broad", handler: a.assignAgentRing, reqSchema: "AgentRingInput", successCode: "200", mutation: true, perm: authz.AgentsGrantRelay},
 		{method: "POST", path: "/api/v1/agents/upgrade-rings/auto-assign", opID: "autoAssignAgentUpgradeRings", summary: "Place every unassigned agent in a rollout ring deterministically: fresh, longest-enrolled agents become the canary; assigned agents are never moved", handler: a.autoAssignAgentRings, reqSchema: "AgentRingAutoAssignInput", resSchema: "AgentRingAutoAssignment", successCode: "200", mutation: true, perm: authz.AgentsGrantRelay},
 	}
@@ -106,6 +113,7 @@ func (a *API) brandingRoutes() []route {
 func (a *API) extractedRouteGroups() []route {
 	var out []route
 	out = append(out, a.ownershipDataQualityRoutes()...)
+	out = append(out, a.homeRoutes()...)
 	out = append(out, a.issuanceRequestRoutes()...)
 	out = append(out, a.mdmDeviceRoutes()...)
 	out = append(out, a.agentUpgradeRoutes()...)
@@ -122,12 +130,16 @@ func (a *API) extractedRouteGroups() []route {
 	out = append(out, a.decoyFileRoutes()...)           // see decoy_files.go
 	out = append(out, a.kubernetesDecoyRoutes()...)     // see decoy_kubernetes.go
 	out = append(out, a.brokerRevokeRoutes()...)        // see broker_revoke.go
+	out = append(out, a.workloadIdentityRoutes()...)    // see workload_identities.go
+	out = append(out, a.brokerAgentRoutes()...)         // see broker_agents.go
 	out = append(out, a.controlPlaneKeygenRoutes()...)  // see control_plane_keygen.go
 	out = append(out, a.acmeCAAPolicyRoutes()...)       // see acme_caa_policy.go (M0084)
 	out = append(out, a.tenantSetupRoutes()...)
 	out = append(out, a.singleOperatorRoutes()...)      // see single_operator.go
 	out = append(out, a.localPassphraseRoutes()...)     // see local_passphrase.go
 	out = append(out, a.providerPermissionsRoutes()...) // see provider_permissions.go
+	out = append(out, a.dnsNameRoutes()...)             // see dns_names.go
+	out = append(out, a.signInRoutes()...)              // see organization_signin.go
 	out = append(out, a.uncertainDeliveriesRoutes()...) // see uncertain_deliveries.go
 	out = append(out, a.revocationHealthRoutes()...)    // see revocation_health.go
 	out = append(out, a.verificationSuggestionRoutes()...)
@@ -138,6 +150,7 @@ func (a *API) extractedRouteGroups() []route {
 	out = append(out, a.secretRestoreRoutes()...)      // see secret_restore.go
 	out = append(out, a.deletedSecretRoutes()...)      // see secrets_deleted.go
 	out = append(out, a.secretScopedSyncRoutes()...)   // see secret_scoped_sync.go
+	out = append(out, a.cloudFootprintRoutes()...)     // see cloud_footprint.go
 	out = append(out, a.secretDeliveryRoutes()...)     // see secret_deliveries.go
 	out = append(out, a.secretMigrationRoutes()...)    // see secret_migrations.go
 	out = append(out, a.changeImpactRoutes()...)       // see approval_destination.go

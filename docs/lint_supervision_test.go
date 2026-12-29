@@ -128,3 +128,64 @@ finally:
         stop(int((root / "scanner.pid").read_text()), signal.SIGKILL)
     p.communicate(timeout=3)
 `
+
+// A controlled signal race complements the real processes above. A disappearing
+// group must preserve the timeout. A surviving group still needs the signal.
+func TestEELintLeaderExitDuringCleanup(t *testing.T) {
+	cmd := exec.Command("python3", "-I", "-B", "-c", lintLeaderExitDuringCleanup)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("leader exit during cleanup: %v\n%s", err, output)
+	}
+}
+
+const lintLeaderExitDuringCleanup = `
+import importlib.util, signal, subprocess, pathlib
+from unittest.mock import patch
+module = pathlib.Path("../scripts/ci/ee-lint-ratchet.py").resolve()
+spec = importlib.util.spec_from_file_location("ee_lint", module)
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+# Emulate the precise interval between poll() and signalling the group.
+# The leader exits just as the supervisor escalates from TERM to KILL.
+class Leader:
+    pid = 101
+    def __init__(self):
+        self.exited = self.reaped = False
+    def poll(self):
+        self.reaped = self.exited
+        return 1 if self.exited else None
+    def wait(self, timeout):
+        assert self.reaped
+        return 1
+
+for mode in ("gone", "children", "denied"):
+    proc = Leader()
+    signals = []
+    def send(group, sig):
+        assert group == proc.pid
+        signals.append(sig)
+        if sig == signal.SIGTERM:
+            return
+        assert sig == signal.SIGKILL
+        if not proc.exited:
+            proc.exited = True
+            raise PermissionError("leader exited during signal")
+        assert proc.reaped, "retry before collecting the leader"
+        if mode == "gone":
+            raise ProcessLookupError()
+        if mode == "denied":
+            raise PermissionError("surviving group refused the signal")
+
+    with patch.object(m.subprocess, "Popen", return_value=proc), patch.object(m.os, "killpg", side_effect=send):
+        try:
+            m.run_scanner(["controlled-scanner"], timeout=0)
+        except subprocess.TimeoutExpired:
+            assert mode != "denied", "real denial was concealed"
+        except PermissionError as err:
+            assert mode == "denied" and "surviving group" in str(err), (mode, str(err))
+        else:
+            raise AssertionError("a timed out scanner passed")
+        assert signals == [signal.SIGTERM, signal.SIGKILL, signal.SIGKILL], signals
+
+`

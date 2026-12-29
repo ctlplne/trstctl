@@ -33,8 +33,8 @@ func WithKMIPClientRegistrations(served func() bool) Option {
 func (a *API) kmipClientRoutes(idPath []param) []route {
 	return []route{
 		{method: "GET", path: "/api/v1/kmip/clients", opID: "listKMIPClients", summary: "List this tenant's registered KMIP clients", handler: a.listKMIPClients, resSchema: "KMIPClientList", successCode: "200", perm: authz.KeysRead},
-		{method: "POST", path: "/api/v1/kmip/clients", opID: "registerKMIPClient", summary: "Register a KMIP client and issue its one-time enrollment", handler: a.registerKMIPClient, reqSchema: "KMIPClientRegisterRequest", resSchema: "KMIPClientEnrollment", successCode: "201", mutation: true, perm: authz.KeysWrite},
-		{method: "POST", path: "/api/v1/kmip/clients/{id}/enrollment", opID: "issueKMIPClientEnrollment", summary: "Issue a KMIP client a new one-time enrollment, for a move to a new certificate", handler: a.issueKMIPClientEnrollment, pathParams: idPath, resSchema: "KMIPClientEnrollment", successCode: "200", mutation: true, perm: authz.KeysWrite},
+		{method: "POST", path: "/api/v1/kmip/clients", opID: "registerKMIPClient", summary: "Register a KMIP client and issue its one-time enrollment", handler: a.registerKMIPClient, reqSchema: "KMIPClientRegisterRequest", resSchema: "KMIPClientEnrollment", successCode: "201", mutation: true, sensitiveResponse: true, perm: authz.KeysWrite},
+		{method: "POST", path: "/api/v1/kmip/clients/{id}/enrollment", opID: "issueKMIPClientEnrollment", summary: "Issue a KMIP client a new one-time enrollment, for a move to a new certificate", handler: a.issueKMIPClientEnrollment, pathParams: idPath, resSchema: "KMIPClientEnrollment", successCode: "200", mutation: true, sensitiveResponse: true, perm: authz.KeysWrite},
 		{method: "DELETE", path: "/api/v1/kmip/clients/{id}", opID: "removeKMIPClient", summary: "Remove a KMIP client; its certificate is refused from its next request", handler: a.removeKMIPClient, pathParams: idPath, successCode: "204", mutation: true, perm: authz.KeysWrite},
 	}
 }

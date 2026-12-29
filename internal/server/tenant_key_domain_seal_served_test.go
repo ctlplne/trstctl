@@ -432,6 +432,16 @@ func TestServedTenantKeyDomainSealFailsSecretReadsClosedAndKeepsNeighborAvailabl
 	if err != nil {
 		t.Fatal(err)
 	}
+	oidcStored, err := buildOIDCClientSecretSource(config.OIDC{ClientSecretTenant: sealedTenant, ClientSecretRef: "secret://db/password"}, st, secrets.kek, deps.TenantCrypto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	openedStored, err := oidcStored(ctx)
+	if err != nil || !bytes.Equal(openedStored, []byte("tenant-a-secret")) {
+		secret.Wipe(openedStored)
+		t.Fatalf("migrated tenant A secret-store reference did not open: %v", err)
+	}
+	secret.Wipe(openedStored)
 	openedOIDCA, err := oidcA(ctx)
 	if err != nil || !bytes.Equal(openedOIDCA, []byte("tenant-a-oidc-secret")) {
 		secret.Wipe(openedOIDCA)
@@ -495,6 +505,12 @@ func TestServedTenantKeyDomainSealFailsSecretReadsClosedAndKeepsNeighborAvailabl
 		t.Fatal("sealed tenant A OIDC client secret opened")
 	} else if status, ok := tenantseal.StatusOf(err); !ok || status != tenantseal.StatusSealed {
 		t.Fatalf("sealed tenant A OIDC status = (%q, %t), want (%q, true): %v", status, ok, tenantseal.StatusSealed, err)
+	}
+	if value, err := oidcStored(ctx); err == nil {
+		secret.Wipe(value)
+		t.Fatal("sealed tenant A stored OIDC client secret opened")
+	} else if status, ok := tenantseal.StatusOf(err); !ok || status != tenantseal.StatusSealed {
+		t.Fatalf("sealed tenant A stored OIDC status = (%q, %t), want (%q, true): %v", status, ok, tenantseal.StatusSealed, err)
 	}
 	openedOIDCB, err = oidcB(ctx)
 	if err != nil || !bytes.Equal(openedOIDCB, []byte("tenant-b-oidc-secret")) {

@@ -7,13 +7,17 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/ca"
+	"trstctl.com/trstctl/internal/ca/vaultpki"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/issuancerequest"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/profile"
@@ -63,29 +67,44 @@ type issuanceRequestCSRIdentifiers struct {
 }
 
 type issuanceRequestResponse struct {
-	RequestedTTLSeconds int64                          `json:"requested_ttl_seconds,omitempty"`
-	CSRSupplied         bool                           `json:"csr_supplied"`
-	ID                  string                         `json:"id"`
-	TenantID            string                         `json:"tenant_id"`
-	Subject             string                         `json:"subject"`
-	OwnerID             string                         `json:"owner_id,omitempty"`
-	Profile             string                         `json:"profile,omitempty"`
-	Issuer              *issuanceRequestIssuer         `json:"issuer,omitempty"`
-	CSRIdentifiers      *issuanceRequestCSRIdentifiers `json:"csr_identifiers,omitempty"`
-	Requester           string                         `json:"requester"`
-	Justification       string                         `json:"justification,omitempty"`
-	Origin              string                         `json:"origin,omitempty"`
-	TicketRef           string                         `json:"ticket_ref,omitempty"`
-	Status              string                         `json:"status"`
-	DecidedBy           string                         `json:"decided_by,omitempty"`
-	SoleOperator        bool                           `json:"sole_operator,omitempty"`
-	DecisionReason      string                         `json:"decision_reason,omitempty"`
-	DecidedAt           string                         `json:"decided_at,omitempty"`
-	IdentityID          string                         `json:"identity_id,omitempty"`
-	IssuedBy            string                         `json:"issued_by,omitempty"`
-	IssuedAt            string                         `json:"issued_at,omitempty"`
-	ExpiresAt           string                         `json:"expires_at"`
-	CreatedAt           string                         `json:"created_at"`
+	IssuanceStatus           string                         `json:"issuance_status,omitempty"`
+	IssuanceFailureCode      string                         `json:"issuance_failure_code,omitempty"`
+	IssuanceFailureDetail    string                         `json:"issuance_failure_detail,omitempty"`
+	VaultAuditReference      string                         `json:"vault_audit_reference,omitempty"`
+	RequestedTTLSeconds      int64                          `json:"requested_ttl_seconds,omitempty"`
+	ProfileLimitedTTLSeconds int64                          `json:"profile_limited_ttl_seconds,omitempty"`
+	ProfileInactive          bool                           `json:"profile_inactive,omitempty"`
+	CSRSupplied              bool                           `json:"csr_supplied"`
+	ID                       string                         `json:"id"`
+	TenantID                 string                         `json:"tenant_id"`
+	Subject                  string                         `json:"subject"`
+	OwnerID                  string                         `json:"owner_id,omitempty"`
+	Profile                  string                         `json:"profile,omitempty"`
+	Issuer                   *issuanceRequestIssuer         `json:"issuer,omitempty"`
+	CSRIdentifiers           *issuanceRequestCSRIdentifiers `json:"csr_identifiers,omitempty"`
+	Requester                string                         `json:"requester"`
+	Justification            string                         `json:"justification,omitempty"`
+	Origin                   string                         `json:"origin,omitempty"`
+	TicketRef                string                         `json:"ticket_ref,omitempty"`
+	Status                   string                         `json:"status"`
+	// IssueApprovalsRequired is how many people besides the requester must approve the
+	// signing of an approved request; absent when signing needs no decision of its own.
+	// IssueApprovals is how many have.
+	IssueApprovalsRequired int `json:"issue_approvals_required,omitempty"`
+	IssueApprovals         int `json:"issue_approvals,omitempty"`
+	// IssueCoveredBy is set where the approval of this request stands for the
+	// signing approval, so no further approval is asked for.
+	IssueCoveredBy *store.ApprovalCover `json:"issue_covered_by,omitempty"`
+	DecidedBy      string               `json:"decided_by,omitempty"`
+	SoleOperator   bool                 `json:"sole_operator,omitempty"`
+	DecisionReason string               `json:"decision_reason,omitempty"`
+	DecidedAt      string               `json:"decided_at,omitempty"`
+	IdentityID     string               `json:"identity_id,omitempty"`
+	CertificateID  string               `json:"certificate_id,omitempty"`
+	IssuedBy       string               `json:"issued_by,omitempty"`
+	IssuedAt       string               `json:"issued_at,omitempty"`
+	ExpiresAt      string               `json:"expires_at"`
+	CreatedAt      string               `json:"created_at"`
 }
 
 type issuanceRequestPreparationResponse struct {
@@ -100,28 +119,32 @@ type issuanceRequestPreparationResponse struct {
 // metadata. A CSR is public, but echoing it would add no decision value and would
 // expand browser/evidence exposure, so only its presence and custody mode appear.
 type issuanceRequestPreviewResponse struct {
-	Ready                  bool                   `json:"ready"`
-	Subject                string                 `json:"subject"`
-	OwnerID                string                 `json:"owner_id"`
-	OwnerName              string                 `json:"owner_name,omitempty"`
-	OwnerKind              string                 `json:"owner_kind,omitempty"`
-	Profile                string                 `json:"profile,omitempty"`
-	ProfileName            string                 `json:"profile_name,omitempty"`
-	ProfileVersion         int                    `json:"profile_version,omitempty"`
-	Issuer                 *endpointIssuerSummary `json:"issuer,omitempty"`
-	Requester              string                 `json:"requester"`
-	CSRSupplied            bool                   `json:"csr_supplied"`
-	KeyOrigin              string                 `json:"key_origin"`
-	ApprovalRequired       bool                   `json:"approval_required"`
-	ApprovalPermission     string                 `json:"approval_permission"`
-	IssuancePermissions    []string               `json:"issuance_permissions"`
-	PreviewWrites          []string               `json:"preview_writes"`
-	PreviewExternalEffects []string               `json:"preview_external_effects"`
-	SubmissionEffects      []string               `json:"submission_effects"`
-	Steps                  []string               `json:"steps"`
-	Warnings               []string               `json:"warnings"`
-	Blockers               []string               `json:"blockers"`
-	Guidance               string                 `json:"guidance"`
+	Ready                    bool                   `json:"ready"`
+	Subject                  string                 `json:"subject"`
+	OwnerID                  string                 `json:"owner_id"`
+	OwnerName                string                 `json:"owner_name,omitempty"`
+	OwnerKind                string                 `json:"owner_kind,omitempty"`
+	Profile                  string                 `json:"profile,omitempty"`
+	ProfileName              string                 `json:"profile_name,omitempty"`
+	ProfileVersion           int                    `json:"profile_version,omitempty"`
+	RequestedTTLSeconds      int64                  `json:"requested_ttl_seconds,omitempty"`
+	ProfileLimitedTTLSeconds int64                  `json:"profile_limited_ttl_seconds,omitempty"`
+	LifetimeReason           string                 `json:"lifetime_reason,omitempty"`
+	Issuer                   *endpointIssuerSummary `json:"issuer,omitempty"`
+	Requester                string                 `json:"requester"`
+	CSRSupplied              bool                   `json:"csr_supplied"`
+	KeyOrigin                string                 `json:"key_origin"`
+	ApprovalRequired         bool                   `json:"approval_required"`
+	ApprovalPermission       string                 `json:"approval_permission"`
+	ProtectedBy              string                 `json:"protected_by,omitempty"`
+	IssuancePermissions      []string               `json:"issuance_permissions"`
+	PreviewWrites            []string               `json:"preview_writes"`
+	PreviewExternalEffects   []string               `json:"preview_external_effects"`
+	SubmissionEffects        []string               `json:"submission_effects"`
+	Steps                    []string               `json:"steps"`
+	Warnings                 []string               `json:"warnings"`
+	Blockers                 []string               `json:"blockers"`
+	Guidance                 string                 `json:"guidance"`
 }
 
 type issuanceRequestList struct {
@@ -129,11 +152,40 @@ type issuanceRequestList struct {
 	// Open is counted separately from the total. A single number cannot tell an
 	// operator whether the queue needs attention or is just long with history.
 	Open     int    `json:"open"`
+	Total    int    `json:"total"`
 	Guidance string `json:"guidance"`
 }
 
 type issuanceRequestIssuerList struct {
 	Items []endpointIssuerSummary `json:"items"`
+}
+
+// hierarchyLinkWarning is shown wherever a managed (hierarchy) CA is about to
+// issue without revocation links.
+const hierarchyLinkWarning = "This CA will issue without CRL or OCSP links because ca.hierarchy_revocation_base_url is not set, so relying parties that check revocation cannot learn that a certificate was revoked. Set it to an address those clients can reach and restart before issuing certificates you may need to revoke."
+
+// WithHierarchyRevocationLinks says whether managed (hierarchy) CAs put CRL and
+// OCSP links in the certificates they issue, which needs
+// ca.hierarchy_revocation_base_url.
+func WithHierarchyRevocationLinks(configured bool) Option {
+	return func(c *config) { c.hierarchyLinksMissing = !configured }
+}
+
+// WithPlatformPublication describes configured leaf extensions only. Do not
+// disclose custom publisher URLs or infer reachability from configuration.
+func WithPlatformPublication(issuer, status bool) Option {
+	return func(c *config) {
+		switch {
+		case !issuer && !status:
+			c.platformLinkWarning = "The built-in CA will omit issuer and revocation links. For online clients, set TRSTCTL_CA_PUBLICATION_BASE_URL to an address they can reach before issuing. For offline use, distribute the issuer and signed revocation list separately."
+		case !issuer:
+			c.platformLinkWarning = "The built-in CA has no issuer download link. Configure ca.issuer_urls or distribute the issuer separately."
+		case !status:
+			c.platformLinkWarning = "The built-in CA has no revocation link. Configure ca.crl_distribution_points or ca.ocsp_servers, or distribute a signed revocation list separately."
+		default:
+			c.platformLinkWarning = ""
+		}
+	}
 }
 
 // listIssuanceRequestIssuers exposes only choices needed to request a
@@ -191,11 +243,9 @@ func (a *API) listIssuanceRequestIssuers(w http.ResponseWriter, r *http.Request)
 	a.writeJSON(w, http.StatusOK, out)
 }
 
-const issuanceRequestGuidance = "A request has a real lifecycle: requested, then approved, denied, " +
-	"expired, or canceled — and approved is not the end, because issuance can still fail. Denial " +
-	"and expiry are deliberately different: a denial is somebody's decision with a reason, an expiry " +
-	"is nobody's. A requester can withdraw their own request and can never decide it; self-approval " +
-	"would leave an approval record that looks legitimate while nobody independent ever looked."
+const issuanceRequestGuidance = "The requester can withdraw a pending request. A reviewer can deny it with a reason. Expiry means nobody decided before the deadline. Approval permits issuance, which can still fail."
+
+const soleOperatorIssuanceGuidance = "Single-operator mode is enabled. If you are the only operator and have certs:issue, you can explicitly confirm sole approval in Approvals. The audit records this exception. Otherwise a different approver must decide."
 
 // The response gives reviewers the parsed public identifiers and CSR digest.
 // It omits the full PEM so a list stays bounded and useful for decisions.
@@ -216,6 +266,20 @@ func (a *API) toIssuanceRequestResponse(r store.IssuanceRequest) issuanceRequest
 	// of an already issued certificate from today's configuration.
 	if r.Status == issuancerequest.StateRequested || r.Status == issuancerequest.StateApproved {
 		out.RequestedTTLSeconds = int64(orchestrator.DefaultIdentityIssuanceTTL / time.Second)
+		out.ProfileInactive = r.ProfileInactive
+		// The prospective lifetime belongs to the request's exact rule. A legacy
+		// unbound request cannot borrow a limit from today's active rule.
+		maximum, maxErr := time.ParseDuration(r.ProfileMaxValidity)
+		fallback, defErr := time.ParseDuration(r.ProfileDefaultValidity)
+		if r.ProfileDefaultValidity == "" {
+			fallback, defErr = 0, nil
+		}
+		if maxErr == nil && maximum >= 0 && defErr == nil {
+			if lifetime, err := orchestrator.IdentityIssuanceLifetime(r.Profile, fallback, maximum); err == nil {
+				out.RequestedTTLSeconds = int64(lifetime.Requested / time.Second)
+				out.ProfileLimitedTTLSeconds = int64(lifetime.Effective / time.Second)
+			}
+		}
 	}
 	out.CSRSupplied = strings.TrimSpace(r.CSRPEM) != ""
 	if out.CSRSupplied {
@@ -253,6 +317,11 @@ func principalSubject(ctx context.Context) string {
 		return ""
 	}
 	return principal.Subject
+}
+
+func (a *API) canSuggestSoleIssuance(ctx context.Context, tenantID string) bool {
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	return principal.Can(authz.CertsIssue, authz.Scope{TenantID: tenantID}) && a.hasSingleOperatorStanding(ctx, tenantID, authz.ApprovalCertificates)
 }
 
 func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body issuanceRequestBody) (issuanceRequestPreviewResponse, error) {
@@ -296,6 +365,10 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 		Warnings: []string{}, Blockers: []string{},
 		Guidance: "This preview performed no write and contacted no certificate authority. Submitting opens a request only; it does not approve or mint a certificate.",
 	}
+	if a.canSuggestSoleIssuance(ctx, tenantID) {
+		preview.SubmissionEffects[1] = soleOperatorIssuanceGuidance
+		preview.Steps[1] = soleOperatorIssuanceGuidance
+	}
 	issuerRequest := body.Issuer
 	if issuerRequest.Source == "" && issuerRequest.ID == "" {
 		// Existing API and ticket clients predate explicit selection. Pin their
@@ -314,11 +387,15 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 		preview.Blockers = append(preview.Blockers, blocker)
 	} else {
 		preview.Issuer = &issuer
+		if issuer.Source == endpointIssuerPlatform && a.platformLinkWarning != "" {
+			preview.Warnings = append(preview.Warnings, a.platformLinkWarning)
+		}
+		if issuer.Source == endpointIssuerPrivate && a.hierarchyLinksMissing {
+			preview.Warnings = append(preview.Warnings, hierarchyLinkWarning)
+		}
 	}
-	if csrPEM == "" {
-		preview.KeyOrigin = "deprecated_control_plane_generation"
-		preview.Warnings = append(preview.Warnings,
-			"No CSR was supplied. A later compatibility path may generate a private key inside the control plane; use a requester-generated CSR to keep the private key on the machine.")
+	if err := a.blockNeverIssuable(ctx, tenantID, csrPEM, strings.TrimSpace(body.Profile), &preview); err != nil {
+		return issuanceRequestPreviewResponse{}, err
 	}
 
 	owner, err := a.store.GetOwner(ctx, tenantID, ownerID)
@@ -346,16 +423,36 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 		} else {
 			preview.ProfileName, preview.ProfileVersion = profileName, profileVersion
 			preview.Profile = profileName + ":" + strconv.Itoa(profileVersion)
+			record, err := a.store.GetProfileVersion(ctx, tenantID, profileName, profileVersion)
+			if err != nil {
+				return issuanceRequestPreviewResponse{}, err
+			}
+			var policy profile.CertificateProfile
+			if err := json.Unmarshal(record.Spec, &policy); err != nil {
+				return issuanceRequestPreviewResponse{}, err
+			}
+			policy.Name, policy.Version = profileName, profileVersion
+			// Intake has no user-specified lifetime. Validate the same capped
+			// duration that the identity command binds for signing. A local
+			// signer also needs room for its NotBefore clock-skew allowance.
+			maximum := time.Duration(policy.MaxValidity)
+			lifetime, ttlErr := orchestrator.IdentityIssuanceLifetime(profileName, time.Duration(policy.DefaultValidity), maximum)
+			ttl := lifetime.Effective
+			if ttlErr == nil {
+				preview.RequestedTTLSeconds = int64(lifetime.Requested / time.Second)
+				preview.ProfileLimitedTTLSeconds = int64(ttl / time.Second)
+				preview.LifetimeReason = lifetime.Reason
+			}
+			if err := validateProfileSigningLifetime(profileName, ttl, issuerRequest.Source); err != nil {
+				preview.Blockers = append(preview.Blockers, err.Error())
+			} else if ttlErr != nil {
+				preview.Blockers = append(preview.Blockers, ttlErr.Error())
+			} else if lifetime.Reason != "" {
+				preview.Warnings = append(preview.Warnings, "The selected rule limits the certificate lifetime to "+lifetimeText(ttl)+". Check the validity dates on the signed certificate.")
+			} else if note := unnamedDefaultLifetimeNote(time.Duration(policy.DefaultValidity), maximum, ttl); note != "" {
+				preview.Warnings = append(preview.Warnings, note)
+			}
 			if csrPEM != "" {
-				record, err := a.store.GetProfileVersion(ctx, tenantID, profileName, profileVersion)
-				if err != nil {
-					return issuanceRequestPreviewResponse{}, err
-				}
-				var policy profile.CertificateProfile
-				if err := json.Unmarshal(record.Spec, &policy); err != nil {
-					return issuanceRequestPreviewResponse{}, err
-				}
-				policy.Name, policy.Version = profileName, profileVersion
 				_, info, err := crypto.ParsePublicCSRPEMWithInspector([]byte(csrPEM), a.inspectSubjectCSR())
 				if err != nil {
 					return issuanceRequestPreviewResponse{}, errStatusFrom(http.StatusBadRequest, err)
@@ -364,22 +461,52 @@ func (a *API) issuanceRequestPreview(ctx context.Context, tenantID string, body 
 				if len(names) == 0 && info.CommonName != "" {
 					names = []string{info.CommonName}
 				}
-				if err := policy.Validate(profile.Request{
-					Protocol: "api", TTL: orchestrator.DefaultIdentityIssuanceTTL,
-					KeyAlgorithm: info.KeyAlgorithm, KeyBits: info.KeyBits, RequestedEKUs: info.RequestedEKUs,
-					DNSNames: names, IPAddresses: info.IPAddresses, EmailAddresses: info.EmailAddresses,
-					URIs: info.URIs, PlatformCA: issuerRequest.Source == endpointIssuerPlatform,
-				}); err != nil {
+				if err := policy.Validate(policy.RequestFromCSR(info, names, profile.RequestContext{
+					Protocol: "api", TTL: ttl, PlatformCA: issuerRequest.Source == endpointIssuerPlatform,
+				})); err != nil {
 					preview.Blockers = append(preview.Blockers, err.Error())
 				}
+			} else if err := policy.ValidateRequestMetadata(profile.Request{Protocol: "api", TTL: ttl}); err != nil {
+				preview.Blockers = append(preview.Blockers, err.Error())
 			}
 		}
 	} else {
 		preview.Warnings = append(preview.Warnings,
 			"No certificate profile was pinned. This compatibility request has no versioned certificate rule; normal console requests should select one.")
 	}
+	if err := a.previewNameProtection(ctx, tenantID, &preview, csrPEM); err != nil {
+		return issuanceRequestPreviewResponse{}, err
+	}
 	preview.Ready = len(preview.Blockers) == 0
 	return preview, nil
+}
+
+// blockNeverIssuable refuses, before anybody is asked to approve, a request
+// that could not be signed afterwards as it stands.
+func (a *API) blockNeverIssuable(ctx context.Context, tenantID, csrPEM, profileName string, preview *issuanceRequestPreviewResponse) error {
+	if profileName == "" && a.gate.Profile == "" {
+		var several *apiError
+		if _, err := a.ruleForUnnamedRequest(ctx, tenantID, ""); errors.As(err, &several) {
+			preview.Blockers = append(preview.Blockers, "this organization has several certificate rules; name one in profile")
+		} else if err != nil {
+			return err
+		}
+	}
+	if csrPEM != "" {
+		return nil
+	}
+	preview.KeyOrigin = "deprecated_control_plane_generation"
+	if err := a.refuseControlPlaneKeygen(ctx, tenantID, orchestrator.IdentityKeygenReplacement); errors.Is(err, orchestrator.ErrControlPlaneKeygenOff) {
+		preview.Blockers = append(preview.Blockers, "no certificate request (csr_pem) was supplied, and control-plane key generation is off for this organization: "+
+			"make the key and a certificate request on the machine that will hold the key (openssl req -new) and send it in csr_pem, "+
+			"or enroll the destination on the Connectors page, where the host makes its own key")
+	} else if err != nil {
+		return err
+	} else {
+		preview.Warnings = append(preview.Warnings,
+			"No CSR was supplied. A later compatibility path may generate a private key inside the control plane; use a requester-generated CSR to keep the private key on the machine.")
+	}
+	return nil
 }
 
 // issuerPreviewBlocker is the blocker text for an issuer resolution error that
@@ -446,9 +573,16 @@ func (a *API) createIssuanceRequest(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusCreated, a.toIssuanceRequestResponse(out), nil
+		response := a.toIssuanceRequestResponse(out)
+		if preview.RequestedTTLSeconds > 0 {
+			response.RequestedTTLSeconds = preview.RequestedTTLSeconds
+		}
+		response.ProfileLimitedTTLSeconds = preview.ProfileLimitedTTLSeconds
+		return http.StatusCreated, response, nil
 	})
 }
+
+const issuanceRequestListLimit = 200
 
 func (a *API) listIssuanceRequests(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := a.tenant(r)
@@ -462,19 +596,90 @@ func (a *API) listIssuanceRequests(w http.ResponseWriter, r *http.Request) {
 			"status must be one of: "+strings.Join(issuancerequest.States, ", ")))
 		return
 	}
-	rows, err := a.store.ListIssuanceRequests(r.Context(), tenantID, status, 200)
+	rows, err := a.store.ListIssuanceRequests(r.Context(), tenantID, status, issuanceRequestListLimit)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
 	out := issuanceRequestList{Items: []issuanceRequestResponse{}, Guidance: issuanceRequestGuidance}
+	if a.canSuggestSoleIssuance(r.Context(), tenantID) {
+		out.Guidance += " " + soleOperatorIssuanceGuidance
+	} else {
+		out.Guidance += " A different principal with certs:issue must decide the request."
+	}
 	for _, row := range rows {
-		if row.Status == issuancerequest.StateRequested {
-			out.Open++
-		}
 		out.Items = append(out.Items, a.toIssuanceRequestResponse(row))
 	}
+	// The list holds the newest requests; the counts cover every request.
+	var countErr error
+	out.Total, out.Open, countErr = a.store.CountIssuanceRequests(r.Context(), tenantID)
+	if countErr != nil {
+		a.writeError(w, countErr)
+		return
+	}
+	if err := a.observeApprovedIssuance(r.Context(), tenantID, out.Items); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
 	a.writeJSON(w, http.StatusOK, out)
+}
+
+// Approval belongs to the reviewer. Fulfillment belongs to the worker. Read
+// both without mutating, preparing a request or disclosing a signing key.
+func (a *API) observeApprovedIssuance(ctx context.Context, tenantID string, items []issuanceRequestResponse) error {
+	if err := a.observeIssueApprovals(ctx, tenantID, items); err != nil {
+		return err
+	}
+	keys := make(map[string]string)
+	for _, row := range items {
+		if row.Status != issuancerequest.StateApproved || row.IdentityID == "" {
+			continue
+		}
+		key := orchestrator.IssuanceRequestIssueIdempotencyKey(row.ID)
+		if prior, ok := keys[row.IdentityID]; ok && prior != key {
+			// Conflicting associations are not evidence for either request.
+			key = ""
+		}
+		keys[row.IdentityID] = key
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	states, err := a.store.ApprovedRequestIssuanceStates(ctx, tenantID, keys)
+	if err != nil {
+		return err
+	}
+	candidates := make(map[int]string)
+	var slots []string
+	for i, row := range items {
+		if row.Status == issuancerequest.StateApproved && keys[row.IdentityID] == orchestrator.IssuanceRequestIssueIdempotencyKey(row.ID) {
+			items[i].IssuanceStatus = states[row.IdentityID].Status
+			items[i].IssuanceFailureCode = states[row.IdentityID].FailureCode
+			items[i].IssuanceFailureDetail = states[row.IdentityID].FailureDetail
+			// Only an observed Vault response class on this approval permits
+			// an audit lookup hint. Do not infer delivery from the issuer name.
+			if enrollmentdiag.VaultSigningClass(items[i].IssuanceFailureCode) != "" &&
+				row.Issuer != nil && row.Issuer.Source == endpointIssuerExternal && row.Issuer.ID != "" {
+				cmd := ca.ExternalIssueKey(ca.EndpointIssueKey(keys[row.IdentityID]), row.Issuer.ID)
+				candidates[i] = cmd
+				slots = append(slots, ca.VaultResubmissionKey(cmd))
+			}
+		}
+	}
+	// Read the entire page in one query. As soon as the retry has a
+	// durable claim, its own reference is the only useful lookup hint.
+	used, err := a.store.ClaimedVaultAttempts(ctx, tenantID, slots)
+	if err != nil {
+		return err
+	}
+	for index, original := range candidates {
+		if second := ca.VaultResubmissionKey(original); used[second] {
+			original = second
+		}
+		items[index].VaultAuditReference = vaultpki.SigningAuditReference(tenantID, ca.ProviderIdempotencyKey(original))
+	}
+	return nil
 }
 
 func (a *API) getIssuanceRequest(w http.ResponseWriter, r *http.Request) {
@@ -489,7 +694,23 @@ func (a *API) getIssuanceRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	a.writeJSON(w, http.StatusOK, a.toIssuanceRequestResponse(row))
+	items := []issuanceRequestResponse{a.toIssuanceRequestResponse(row)}
+	if err := a.observeApprovedIssuance(r.Context(), tenantID, items); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if row.Status == issuancerequest.StateIssued && row.IdentityID != "" {
+		// An issued request names its certificate, so that whoever asked can fetch it.
+		result, err := a.store.GetIdentityIssuanceResult(r.Context(), tenantID, row.IdentityID, orchestrator.IssuanceRequestIssueIdempotencyKey(row.ID))
+		if err != nil && !store.IsNotFound(err) && !errors.Is(err, store.ErrIdempotencyConflict) {
+			a.writeError(w, err)
+			return
+		}
+		if err == nil && result.Certificate != nil {
+			items[0].CertificateID = result.Certificate.ID
+		}
+	}
+	a.writeJSON(w, http.StatusOK, items[0])
 }
 
 func validIssuanceState(s string) bool {
@@ -544,12 +765,12 @@ func (a *API) decideIssuanceRequest(to string) http.HandlerFunc {
 				}
 				if errors.Is(err, issuancerequest.ErrRequesterCannotDecide) {
 					if to == issuancerequest.StateApproved {
-						return 0, nil, a.selfApprovalRefusal(ctx, tenantID, err.Error())
+						return 0, nil, a.selfApprovalRefusal(ctx, tenantID, authz.ApprovalCertificates, err.Error())
 					}
 					return 0, nil, errStatusFrom(http.StatusForbidden, err)
 				}
 				if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
-					return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
+					return 0, nil, a.soleOperatorUnavailable(ctx, tenantID, authz.ApprovalCertificates)
 				}
 				if errors.Is(err, store.ErrApprovalSoleOperatorNotRequester) {
 					return 0, nil, errStatus(http.StatusForbidden, "single_operator is for the requester approving their own request; approve without it")
@@ -690,6 +911,7 @@ func (a *API) describeSigningReviews(r *http.Request, principal authz.Principal,
 	if err != nil {
 		return err
 	}
+	var unprepared []string
 	for _, item := range items {
 		view := item.CertificateReview
 		if view == nil || !view.CSRSupplied || item.FromState != "requested" {
@@ -697,10 +919,29 @@ func (a *API) describeSigningReviews(r *http.Request, principal authz.Principal,
 		}
 		req, found := byIdentity[item.ResourceID]
 		if !found || !matchesSigningCSR(req, item.EvidenceRefs) {
+			unprepared = append(unprepared, item.ID)
 			continue
 		}
 		view.IssuanceRequestID = req.ID
 		view.CSRIdentifiers = a.reviewCSR(req.CSRPEM)
+	}
+	return a.describeAttachedCSRs(r.Context(), tenantID, unprepared, items)
+}
+
+// describeAttachedCSRs reads the certificate request of a request made without a console
+// request behind it, such as one over the API.
+func (a *API) describeAttachedCSRs(ctx context.Context, tenantID string, ids []string, items []ApprovalRequestRecord) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	attached, err := a.store.OperationApprovalCSRs(ctx, tenantID, ids)
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if csr := attached[item.ID]; csr != "" && item.CertificateReview != nil {
+			item.CertificateReview.CSRIdentifiers = a.reviewCSR(csr)
+		}
 	}
 	return nil
 }
@@ -728,4 +969,103 @@ func matchesSigningCSR(req store.IssuanceRequest, refs []string) bool {
 		}
 	}
 	return attempt && csr
+}
+
+// lifetimeText writes a lifetime the way an operator reads it: whole days when
+// it is a whole number of days, else hours or the exact duration.
+// unnamedDefaultLifetimeNote says which lifetime a request without one gets when its
+// rule names no default and allows more than the installation's default: the rule's
+// maximum does not lengthen it.
+func unnamedDefaultLifetimeNote(defaultValidity, maximum, ttl time.Duration) string {
+	if defaultValidity != 0 || maximum <= profile.DefaultLifetime {
+		return ""
+	}
+	return "The selected rule names no default lifetime, so this certificate gets " + lifetimeText(ttl) +
+		", although the rule allows up to " + lifetimeText(maximum) + ". Set a default lifetime on the rule to change that."
+}
+
+func lifetimeText(ttl time.Duration) string {
+	switch {
+	case ttl >= 24*time.Hour && ttl%(24*time.Hour) == 0:
+		return strconv.Itoa(int(ttl/(24*time.Hour))) + " days"
+	case ttl%time.Hour == 0:
+		return strconv.Itoa(int(ttl/time.Hour)) + "h"
+	}
+	return ttl.String()
+}
+
+// observeIssueApprovals says, for each open request, how many approvals its signing
+// needs and has, so that nobody is offered a certificate that cannot be issued yet.
+func (a *API) observeIssueApprovals(ctx context.Context, tenantID string, items []issuanceRequestResponse) error {
+	for i, row := range items {
+		if row.Status != issuancerequest.StateApproved && row.Status != issuancerequest.StateRequested &&
+			row.Status != issuancerequest.StateIssued {
+			continue
+		}
+		governed := a.gate.RequireApproval
+		if !governed && row.Profile != "" && a.orch != nil {
+			requirement, err := a.orch.ProfileApprovalRequirementByName(ctx, tenantID, row.Profile)
+			var inactive *orchestrator.ProfileNotActiveError
+			if err != nil && !errors.As(err, &inactive) {
+				return err
+			}
+			asked := profile.AskedFromNames(row.Subject)
+			if csr := row.CSRIdentifiers; csr != nil && len(csr.DNSNames)+len(csr.IPAddresses)+len(csr.EmailAddresses)+len(csr.URIs) > 0 {
+				asked = profile.AskedFromNames(slices.Concat(csr.DNSNames, csr.IPAddresses, csr.EmailAddresses, csr.URIs)...)
+			}
+			requirement.ProfileName = row.Profile
+			if err := a.protectNames(ctx, tenantID, &requirement, asked, false); err != nil {
+				return err
+			}
+			governed = requirement.RequiresApproval
+		}
+		if !governed {
+			continue
+		}
+		items[i].IssueApprovalsRequired = a.requiredApprovals()
+		if err := a.observeSigningApproval(ctx, tenantID, row, &items[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// observeSigningApproval fills in how far the signing of one request is
+// approved. Where one approval is asked for, the person who approved the request
+// is that approver; a signing request in the queue says what really applies.
+func (a *API) observeSigningApproval(ctx context.Context, tenantID string, row issuanceRequestResponse, out *issuanceRequestResponse) error {
+	if out.IssueApprovalsRequired == 1 && row.Status == issuancerequest.StateApproved && humanDecider(row.DecidedBy) {
+		at, _ := time.Parse(time.RFC3339, row.DecidedAt)
+		out.IssueApprovals = 1
+		out.IssueCoveredBy = &store.ApprovalCover{IssuanceRequestID: row.ID, DecidedBy: row.DecidedBy, DecidedAt: at, SingleOperator: row.SoleOperator}
+	}
+	if row.IdentityID == "" || a.store == nil {
+		return nil
+	}
+	approval, err := a.store.LatestOperationApprovalForResource(ctx, tenantID, "identity", row.IdentityID, "issue")
+	if errors.Is(err, store.ErrApprovalRequestNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	switch approval.Status {
+	case store.ApprovalStatusPending, store.ApprovalStatusApproved, store.ApprovalStatusConsumed:
+	default:
+		return nil
+	}
+	cover, err := a.store.SigningCover(ctx, tenantID, approval.ID)
+	if err != nil {
+		return err
+	}
+	out.IssueApprovalsRequired, out.IssueApprovals, out.IssueCoveredBy = approval.RequiredApprovals, approval.ApprovalCount, cover
+	if cover != nil {
+		out.IssueApprovals = approval.RequiredApprovals
+	}
+	return nil
+}
+
+// humanDecider reports whether a person, not a rule or the server, decided.
+func humanDecider(decidedBy string) bool {
+	return decidedBy != "" && !strings.HasPrefix(decidedBy, "auto-approval:") && !strings.HasPrefix(decidedBy, "trstctl:")
 }

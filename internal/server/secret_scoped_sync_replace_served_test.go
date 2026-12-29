@@ -136,7 +136,7 @@ func TestServedScopedSyncDefinitionIsReplacedInPlaceA237L3(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := cli.Run(t.Context(), []string{"--server", h.ts.URL, "--token", tok, "--tenant", h.tenant,
 		"secrets", "scoped-syncs", "replace", defined.ID, "-f", body}, cli.Env{HTTPClient: h.ts.Client()}, nil, &stdout, &stderr); code != 0 {
-		t.Fatalf("trstctl secrets scoped-syncs replace: %s%s", stdout.String(), stderr.String())
+		t.Fatalf("trstctl-cli secrets scoped-syncs replace: %s%s", stdout.String(), stderr.String())
 	}
 	moved := decode(call(tok, http.MethodGet, sync, "", nil, http.StatusOK))
 	if moved.DestinationPrefix != "rep2" || len(moved.Keys) != 0 {

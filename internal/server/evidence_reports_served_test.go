@@ -91,6 +91,8 @@ func TestServedEvidenceReportTemplatesA252(t *testing.T) {
 	if code, _ := doBearer(t, h.ts, http.MethodGet, "/api/v1/certificates", decoy.Token, "", nil); code != http.StatusUnauthorized {
 		t.Fatalf("decoy use = %d, want 401", code)
 	}
+	// Incident response: an incident that a person opened. The signed report says who.
+	call(http.MethodPost, "/api/v1/incidents/records", "a252-incident", map[string]any{"title": "A laptop with keys was stolen"}, http.StatusCreated)
 	// Qualification: a target-outage rehearsal saved and previewed.
 	var target struct {
 		ID string `json:"id"`
@@ -154,9 +156,7 @@ func TestServedEvidenceReportTemplatesA252(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if processed, err := h.srv.runComplianceReportDue(ctx, schedule, time.Now().UTC().Add(2*time.Hour)); err != nil || !processed {
-			t.Fatalf("%s: due edge processed %v, %v", kind, processed, err)
-		}
+		produceScheduledReport(t, h.srv, schedule)
 		run, err := h.store.GetComplianceReportRunByDue(ctx, h.tenant, scheduleID, schedule.NextRunAt)
 		if err != nil || run.Status != "completed" {
 			t.Fatalf("%s: run = %+v, %v", kind, run, err)
@@ -176,6 +176,11 @@ func TestServedEvidenceReportTemplatesA252(t *testing.T) {
 		if report.Kind != kind || report.Format != "trstctl.report."+kind+".v1" || !report.WindowThrough.Equal(schedule.NextRunAt) ||
 			report.SourceHeadSequence == 0 || len(report.Scope) == 0 || len(report.CurrentState) == 0 || len(report.Unobserved) < 2 {
 			t.Fatalf("%s: report header = %+v", kind, report)
+		}
+		if kind == "incident_response_evidence" && !slices.ContainsFunc(report.Decisions, func(d api.IncidentDecision) bool {
+			return d.Action == "declared" && d.DecidedBy == "evidence-admin" && !d.At.IsZero()
+		}) {
+			t.Fatalf("the signed report does not say who opened the incident: %+v", report.Decisions)
 		}
 		filled := false
 		for _, s := range report.Sections {

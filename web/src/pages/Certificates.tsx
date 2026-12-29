@@ -1,5 +1,13 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { receivedText } from "@/lib/receivedText";
+import { onlyTrstctlCertificates } from "@/lib/kubernetesProvenance";
+import { readPages } from "@/lib/readPages";
+import { useLinkedSearch } from "@/lib/linkedSearch";
+import { FormEvent, useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCertificateHealth } from "@/lib/useCertificateHealth";
+import { useLifecycleAccess } from "@/lib/useLifecycleAccess";
+import { Link as RouterLink, useSearchParams, type LinkProps } from "react-router-dom";
+import { moveCertificatesPath } from "@/lib/issuerMovesApi";
+import { permissionAnyForPath } from "@/lib/navigation";
 import { Activity, AlertTriangle, FilePlus2, PlugZap, Send, ShieldCheck } from "lucide-react";
 import {
   ApiError,
@@ -28,37 +36,65 @@ import { DataGridToolbar } from "@/components/DataGridToolbar";
 import { DetailDrawer } from "@/components/DetailDrawer";
 import { Dialog } from "@/components/Dialog";
 import { CertificateRenewalReview } from "./certificates/CertificateRenewalReview";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { RevocationApprovalWait } from "@/components/RevocationApprovalWait";
+import { RevocationCommand, revocationApproval, type RevocationApproval } from "@/lib/revocationApproval";
+import { Select } from "@/components/ui/select";
+import { ChangedHostFiles } from "@/components/ChangedHostFiles";
+import { PlannedRenewal } from "@/components/certs/PlannedRenewal";
+import { CertificateDeployments } from "@/pages/certificates/CertificateDeployments";
+import { TicketsPanel } from "@/components/TicketsPanel";
+import { CertificatePlaces } from "@/pages/certificates/CertificatePlaces";
+import { CertificateHolders } from "@/pages/certificates/CertificateHolders";
+import { InstallationCheckPanel } from "@/components/certs/InstallationCheckPanel";
+import { OwnerExpiryCheck } from "@/components/ownership/OwnerExpiryCheck";
 import { OwnershipAssignmentDialog } from "@/components/ownership/OwnershipAssignmentDialog";
+import { AcceptProposedOwner } from "@/components/ownership/AcceptProposedOwner";
+import { acceptanceKey } from "@/components/ownership/OwnerResponsibility";
 import { CertificateSelectionExport } from "./certificates/CertificateSelectionExport";
+import { ClientRenewalNote } from "./certificates/ClientRenewalNote";
+import { renewalWaitText } from "@/components/certs/renewalWaits";
 import { PublicCertificateDownload } from "./certificates/PublicCertificateDownload";
+import { AskCANow } from "./certificates/AskCANow";
 import { BulkActionBar } from "@/components/bulk";
 import { useToast } from "@/components/ToastProvider";
 import { CertificateImport } from "@/pages/certificates/CertificateImport";
-import { hasPermission } from "@/lib/access";
+import { TakeBackCertificates } from "@/pages/certificates/TakeBackCertificates";
+import { ImportOwnerPicker } from "./certificates/ImportOwnerPicker";
+import { hasAnyPermission, hasPermission } from "@/lib/access";
 import { CertificateActivityEvidence } from "@/pages/certificates/CertificateActivityEvidence";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState, LoadingState, PermissionDeniedState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { PageHeader } from "@/components/PageHeader";
-import { validityBandForDates } from "@/lib/statusVocab";
+import { RevocationGapNotice } from "@/components/RevocationGapNotice";
+import { CameBackNotice, manageCameBack } from "@/pages/certificates/CameBack";
+import { describeStatus, expiryBadgeFor, validityBandForDates } from "@/lib/statusVocab";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import {
+  certificateDeadline,
   certificateDisplayName,
+  subjectName,
   certificateReplacementPath,
   certificateIdentity,
   certificateCanRenew,
+  certificateAtSnapshot,
+  certificateLifecycleActive,
   certificateIdentityPath,
+  certificateSerial,
 } from "@/lib/certificatePresentation";
 import type { MessageKey } from "@/i18n/messages";
 import { ReadinessPanel, ValidityReadinessPanel, DeploymentReceipts, RenewalHistory, AssuranceRecordPanel } from "@/components/certs";
 import { backendReviewPath } from "@/lib/backendReview";
 import { LifecycleCockpit } from "@/components/certs/LifecycleCockpit";
+import { FailedInstallations } from "@/components/certs/FailedInstallations";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import type { GridViewPrimitive } from "@/lib/gridViews";
 import { revocationReasons } from "@/lib/revocation";
-import { RevocationCenter } from "@/pages/certificates/RevocationCenter";
+import { RevocationCenter, RevocationTime } from "@/pages/certificates/RevocationCenter";
 import { CertificateRevocationObservations } from "@/pages/certificates/CertificateRevocationObservations";
 import { CertificateTransparency } from "@/pages/certificates/CertificateTransparency";
+import { KeyVaultDisablePanel, keyVaultSource } from "@/pages/certificates/KeyVaultDisablePanel";
 import { CertificateBytesRecovery } from "@/pages/certificates/CertificateBytesRecovery";
 import {
   certificateEnvironment,
@@ -66,6 +102,9 @@ import {
   certificateTeamID,
   certificateTeamLabel,
   effectiveOwnershipLabel,
+  replacedCertificate,
+  retiredButValid,
+  certificateProtocol,
   ownerIsReachable,
   teamFacetOptions,
 } from "@/pages/certificates/certificateInventory";
@@ -75,7 +114,7 @@ import { useCertificateInventory } from "@/pages/certificates/useCertificateInve
 import { HealthStat } from "@/pages/certificates/HealthStat";
 import { DAY_MS } from "@/lib/expiry";
 import { RogueCertificatePanel } from "@/pages/certificates/RogueCertificatePanel";
-import { formatNumber as formatNumberPolicy } from "@/i18n/format";
+import { formatDateTime as formatDateTimePolicy, formatNumber as formatNumberPolicy } from "@/i18n/format";
 
 type ExpiryFilter = "all" | "expired" | "7d" | "30d" | "60d" | "90d";
 
@@ -215,8 +254,10 @@ function CertificateHealthPanel({ health }: { health: CertificateHealthDashboard
       : state === "warning"
         ? t("certificates.health.stateWarning")
         : t("certificates.health.stateOk");
-  const topSources = health.source_breakdown.slice(0, 4);
-  const soon = health.expiring.slice(0, 5);
+  const sourcesMore = useShowMore(health.source_breakdown, 4);
+  const topSources = sourcesMore.visible;
+  const soonMore = useShowMore(health.expiring, 5);
+  const soon = soonMore.visible;
   return (
     <section aria-labelledby="cert-health-heading" className="border-y border-border py-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -232,9 +273,19 @@ function CertificateHealthPanel({ health }: { health: CertificateHealthDashboard
         </span>
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <HealthStat label={t("certificates.health.totalInventory")} value={health.summary.total} />
-        <HealthStat label={t("certificates.health.expiring7d")} value={health.summary.expiring_7d} />
-        <HealthStat label={t("certificates.health.expiring30d")} value={health.summary.expiring_30d} />
+        <HealthStat label={t("certificates.health.totalInventory")} value={health.summary.active} to="/certificates?status=active" />
+        <HealthStat
+          label={t("certificates.health.expiring7d")}
+          value={health.summary.expiring_7d}
+          to="/certificates?expiry=7d"
+          note={t("certificateCockpit.metric.renewing", { count: health.summary.expiring_7d_renewing ?? 0 })}
+        />
+        <HealthStat
+          label={t("certificates.health.expiring30d")}
+          value={health.summary.expiring_30d}
+          to="/certificates?expiry=30d"
+          note={t("certificateCockpit.metric.renewing", { count: health.summary.expiring_30d_renewing ?? 0 })}
+        />
         {/* H5: the strip stopped at 30 days and the buckets stopped at 90, so a
             hierarchy expiring in two years rendered identically to one expiring
             in twenty. This band is where CA expiry actually lives. */}
@@ -248,9 +299,10 @@ function CertificateHealthPanel({ health }: { health: CertificateHealthDashboard
             {t("certificates.health.sourcePosture")}
           </div>
           <div className="grid gap-2">
-            {topSources.map((source) => (
+            {topSources.map((source, index) => (
               <div
                 key={source.source}
+                {...sourcesMore.itemProps(index)}
                 className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 rounded-md border border-border px-3 py-2 text-sm"
               >
                 <span className="truncate font-medium">{source.source}</span>
@@ -261,6 +313,7 @@ function CertificateHealthPanel({ health }: { health: CertificateHealthDashboard
               </div>
             ))}
           </div>
+          <ShowMore state={sourcesMore} />
         </div>
         <div>
           <div className="mb-2 text-sm font-medium">{t("certificates.health.soonestExpirations")}</div>
@@ -268,8 +321,8 @@ function CertificateHealthPanel({ health }: { health: CertificateHealthDashboard
             <p className="rounded-md border border-border px-3 py-2 text-sm text-muted-foreground">{t("certificates.health.no90dExpirations")}</p>
           ) : (
             <div className="grid gap-2">
-              {soon.map((item) => (
-                <div key={item.id} className="grid gap-1 rounded-md border border-border px-3 py-2 text-sm">
+              {soon.map((item, index) => (
+                <div key={item.id} {...soonMore.itemProps(index)} className="grid gap-1 rounded-md border border-border px-3 py-2 text-sm">
                   <div className="flex items-center justify-between gap-3">
                     <span className="min-w-0 truncate font-medium">{item.subject}</span>
                     <span className={item.externally_issued ? "text-status-warning" : "text-muted-foreground"}>{item.days_remaining}d</span>
@@ -283,6 +336,7 @@ function CertificateHealthPanel({ health }: { health: CertificateHealthDashboard
               ))}
             </div>
           )}
+          <ShowMore state={soonMore} />
         </div>
       </div>
     </section>
@@ -290,7 +344,7 @@ function CertificateHealthPanel({ health }: { health: CertificateHealthDashboard
 }
 
 function CRLDistributionPanel({ distributions }: { distributions: CRLDistribution[] }) {
-  const { t, formatDate } = useTranslation();
+  const { t } = useTranslation();
   const totalShards = distributions.reduce((sum, item) => sum + (item.shards?.length ?? 0), 0);
   const totalRevoked = distributions.reduce((sum, item) => sum + item.revoked_count, 0);
   return (
@@ -298,6 +352,7 @@ function CRLDistributionPanel({ distributions }: { distributions: CRLDistributio
       <h2 id="crl-distribution-heading" className="text-base font-semibold">
         {t("certificates.crl.heading")}
       </h2>
+      {distributions.length > 0 && <p className="mt-1 text-sm">{t("certificates.crl.countScope")}</p>}
       <p className="mt-1 text-sm text-muted-foreground">
         {distributions.length > 0
           ? t("certificates.crl.summary", {
@@ -324,10 +379,25 @@ function CRLDistributionPanel({ distributions }: { distributions: CRLDistributio
                     {t("certificates.crl.deltaBase", { base: item.delta_base_number ?? "" })}
                   </a>
                 )}
-                <span>
-                  {formatDate(item.this_update)} → {formatDate(item.next_update)}
-                </span>
               </div>
+              <dl className="mt-2 grid gap-2 text-xs sm:grid-cols-3">
+                <div>
+                  <dt className="font-medium">{t("certificates.crl.listCount")}</dt>
+                  <dd>{formatNumberPolicy(item.revoked_count)}</dd>
+                </div>
+                <div>
+                  <dt className="font-medium">{t("certificates.crl.signedTime")}</dt>
+                  <dd>
+                    <RevocationTime value={item.this_update} />
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-medium">{t("certificates.crl.nextDue")}</dt>
+                  <dd>
+                    <RevocationTime value={item.next_update} />
+                  </dd>
+                </div>
+              </dl>
             </li>
           ))}
         </ul>
@@ -533,6 +603,14 @@ const keyOriginDerivationLabels: Record<string, MessageKey> = {
   external_ca_order: "certificateCockpit.derivation.externalCAOrder",
 };
 
+// Apply the same route permissions as the navigation to links in the
+// inventory, including the detail drawer and optional lifecycle column.
+function CertificateLink({ to, ...props }: Omit<LinkProps, "to"> & { to: string }) {
+  const { user } = useAuth();
+  if (!hasAnyPermission(user, permissionAnyForPath(to.split("#")[0]!))) return null;
+  return <RouterLink {...props} to={to} />;
+}
+
 export function Certificates() {
   // The app supplies a shared cache. Isolated component workbenches use the
   // same provider, never a second implementation of the live read behavior.
@@ -546,18 +624,23 @@ export function Certificates() {
 function CertificateWorkspace() {
   const { t, formatDate, formatDateTime } = useTranslation();
   const { user } = useAuth();
+  const { selectionReason } = useLifecycleAccess();
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = tabFromSearchParam(searchParams.get("tab"));
   const [query, setQuery] = useState("");
+  useLinkedSearch(searchParams, setQuery);
   // URL state is the source of truth. Metric links, saved views, and browser
   // history can change these parameters while this workspace stays mounted.
   const expiry = expiryFromSearchParam(searchParams.get("expiry"));
   const issuerFilter = searchParams.get("issuer") ?? "all";
   const profileFilter = searchParams.get("profile") ?? "all";
+  const protocolFilter = searchParams.get("protocol") ?? "all";
   const teamFilter = searchParams.get("team") ?? "all";
   const environmentFilter = searchParams.get("environment") ?? "all";
+  const statusParam = searchParams.get("status");
+  const listedStatus = statusParam === "active" || statusParam === "superseded" || statusParam === "revoked" ? statusParam : undefined;
   const [limit, setLimit] = useState(20);
-  const [sort, setSort] = useState<DataGridSort>();
+  const [sort, setSort] = useState<DataGridSort | undefined>({ columnId: "expires", direction: "asc" });
   function applyOrder(next?: DataGridSort) {
     const valid = next && (next.columnId === "subject" || next.columnId === "expires") && (next.direction === "asc" || next.direction === "desc");
     setSort(valid ? next : undefined);
@@ -567,17 +650,25 @@ function CertificateWorkspace() {
   // The revocation picker must not silently inherit an inventory search or date
   // range. A detail link always starts with its explicitly addressed record.
   const [recordQuery, setRecordQuery] = useState("");
+  // Only active certificates are offered by default. A superseded or revoked record is a
+  // deliberate choice, and the server's search reaches every one of them by page.
+  const [includeInactive, setIncludeInactive] = useState(false);
   const pickingRecord = tab === "crlct" && !searchParams.get("certificate_id") && !searchParams.get("identity_id");
   const activeQuery = tab === "crlct" ? (pickingRecord ? recordQuery : "") : query;
   const inventory = useCertificateInventory(
     [user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|")],
     activeQuery,
     limit,
-    tab === "crlct" ? {} : { ...expiryBounds, order },
+    tab === "crlct" ? { order: "subject_asc", status: includeInactive ? undefined : "active" } : { ...expiryBounds, order, status: listedStatus },
   );
-  const { certificates, loading, loadingMore, hasNextPage, loadNextPage } = inventory;
+  const { loading, loadingMore, hasNextPage, loadNextPage, total: matchTotal } = inventory;
   const error = inventory.error ? noticeForError(inventory.error, "read certificate inventory") : null;
   const [detailID, setDetailID] = useState<string | null>(null);
+  // The address of a record (/certificates/<id>) opens its details.
+  const linkedCertificate = searchParams.get("certificate");
+  useEffect(() => {
+    if (linkedCertificate) setDetailID(linkedCertificate);
+  }, [linkedCertificate]);
   const inspectFingerprint = searchParams.get("fingerprint");
   const inspectionOpen = Boolean(inspectFingerprint || detailID);
   const queryClient = useQueryClient();
@@ -587,22 +678,23 @@ function CertificateWorkspace() {
     () => (inspectFingerprint ? api.getCertificateByFingerprint(inspectFingerprint) : api.getCertificate(detailID!)),
     { enabled: inspectionOpen, retry: false, gcTime: 0 },
   );
-  const detail = inspection.data;
-  const detailBackendPath = detail && backendReviewPath(user, detail);
   const detailError = inspection.errorValue ? noticeForError(inspection.errorValue, "read certificate detail") : null;
   const [showIngest, setShowIngest] = useState(false);
   const [ingestStep, setIngestStep] = useState(0);
   const [pem, setPem] = useState("");
   const [ownerID, setOwnerID] = useState("");
+  const [ownerSearch, setOwnerSearch] = useState("");
   const [source, setSource] = useState("manual-ui");
   const [deploymentLocation, setDeploymentLocation] = useState("");
   const [ingestLoading, setIngestLoading] = useState(false);
   const [ingestError, setIngestError] = useState<Notice | null>(null);
-  const [ingestSuccess, setIngestSuccess] = useState<string | null>(null);
+  const [ingestSuccess, setIngestSuccess] = useState<(Pick<Certificate, "id" | "subject" | "fingerprint" | "owner_id"> & { changed: boolean }) | null>(null);
   const [rotationRuns, setRotationRuns] = useState<RotationRun[]>([]);
   const [deliveries, setDeliveries] = useState<ConnectorDelivery[]>([]);
   const [rotationRunsObserved, setRotationRunsObserved] = useState(false);
   const [deliveriesObserved, setDeliveriesObserved] = useState(false);
+  const [deliveriesCut, setDeliveriesCut] = useState(false);
+  const [rotationRunsCut, setRotationRunsCut] = useState(false);
   const [owners, setOwners] = useState<Owner[]>([]);
   const [identities, setIdentities] = useState<Identity[]>([]);
   const [ownersObserved, setOwnersObserved] = useState(false);
@@ -613,12 +705,25 @@ function CertificateWorkspace() {
   const [renewalSelection, setRenewalSelection] = useState<string[]>([]);
   const [reviewedDetail, setReviewedDetail] = useState<Certificate | null>(null);
   const renewingIds = useMemo(() => new Set(renewalSelection), [renewalSelection]);
-  const healthQuery = useApiQuery<CertificateHealthDashboard | null>(
-    ["certificate-health", user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|")],
-    async ({ signal }) => (await api.certificateHealth(signal)) ?? null,
-    { live: { intervalMs: 30_000 }, enabled: typeof api.certificateHealth === "function" },
-  );
+  const healthQuery = useCertificateHealth(user);
   const health = healthQuery.data;
+  const asOf = health?.generated_at;
+  const certificates = useMemo(() => inventory.certificates.map((row) => certificateAtSnapshot(row, asOf)), [inventory.certificates, asOf]);
+  const attentionQuery = useApiQuery(
+    ["certificates-needing-action", user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|")],
+    () => api.certificatePage({ needsAction: true, limit: 100 }),
+    { live: { intervalMs: 30_000 }, enabled: tab === "inventory", retry: false },
+  );
+  function refreshCounts() {
+    healthQuery.refetch();
+    attentionQuery.refetch();
+  }
+  const attention = useMemo(
+    () => (attentionQuery.error ? null : (attentionQuery.data?.items?.map((row) => certificateAtSnapshot(row, asOf)) ?? null)),
+    [attentionQuery.data, attentionQuery.error, asOf],
+  );
+  const detail = useMemo(() => inspection.data && certificateAtSnapshot(inspection.data, asOf), [inspection.data, asOf]);
+  const detailBackendPath = detail && backendReviewPath(user, detail);
   const revocationScope = [user?.tenant_id ?? null, user?.subject ?? null, (user?.permissions ?? []).join("|")];
   const crlQuery = useApiQuery<CRLDistribution[]>(
     ["certificate-revocation-crls", ...revocationScope],
@@ -648,7 +753,26 @@ function CertificateWorkspace() {
   const [ctResult, setCTResult] = useState<CTSubmission | null>(null);
   const [ctDialogOpen, setCTDialogOpen] = useState(false);
   const [assignmentIDs, setAssignmentIDs] = useState<string[]>([]);
-  const canAssignOwner = hasPermission(user, "owners:write") && hasPermission(user, "owners:read");
+  const [manageError, setManageError] = useState<string | null>(null);
+  const canReadOwners = hasPermission(user, "owners:read");
+  const canWriteCertificates = hasPermission(user, "certs:write");
+  const directoryTenant = user?.tenant_id;
+  const importContacts = useMemo(
+    () => (canReadOwners && ownersObserved && directoryTenant ? owners.filter((owner) => owner.tenant_id === directoryTenant) : null),
+    [canReadOwners, ownersObserved, owners, directoryTenant],
+  );
+  const exactID = ownerID.trim();
+  const importOwner = importContacts?.find((owner) => owner.id === exactID);
+  // Keep direct IDs usable without directory access. A search draft never
+  // reaches the API, including after editing an earlier selection.
+  const invalidOwnerID =
+    !!exactID && !importOwner && (/\s/.test(exactID) || (importContacts !== null && !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(exactID)));
+  const unresolvedOwner = !!ownerSearch.trim() || invalidOwnerID;
+  const canReadIdentities = hasPermission(user, "identities:read");
+  const canReadRuns = hasPermission(user, "lifecycle:read");
+  const canReadDeliveries = hasPermission(user, "connectors:read");
+  const canReadAlerts = hasPermission(user, "notifications:read");
+  const canAssignOwner = canReadOwners && hasPermission(user, "owners:write");
   const grantScope = (user?.permissions ?? []).join("|");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   useEffect(() => {
@@ -656,9 +780,11 @@ function CertificateWorkspace() {
     setAssignmentIDs([]);
     setRenewalSelection([]);
     setReviewedDetail(null);
-  }, [grantScope, query, expiry, limit, order, issuerFilter, profileFilter, teamFilter, environmentFilter, user?.tenant_id, user?.subject]);
+  }, [grantScope, query, expiry, limit, order, issuerFilter, profileFilter, protocolFilter, teamFilter, environmentFilter, user?.tenant_id, user?.subject]);
   const [bulkRevokeOpen, setBulkRevokeOpen] = useState(false);
   const [bulkReason, setBulkReason] = useState<BulkRevokeRequest["reason"]>("keyCompromise");
+  const [bulkCommand] = useState(() => new RevocationCommand());
+  const [bulkApproval, setBulkApproval] = useState<RevocationApproval | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const { toast } = useToast();
@@ -667,27 +793,24 @@ function CertificateWorkspace() {
     let cancelled = false;
     Promise.all([
       settleOptional(() => api.rogueCertificates()),
-      settleOptional(() => api.rotationRuns({ limit: 100 })),
-      settleOptional(() => api.connectorDeliveries({ limit: 50 })),
-      settleOptional(() => api.owners()),
-      settleOptional(() => api.identities()),
-      settleOptional(() => api.notifications({ limit: 100 })),
-      settleOptional(() => api.notificationChannels()),
-      settleOptional(() => api.notificationRoutingPolicies()),
-    ]).then(([rogueResult, rotationResult, deliveryResult, ownerResult, identityResult, notificationResult, channelResult, policyResult]) => {
+      canReadRuns ? settleOptional(() => readPages((options) => api.rotationRuns(options))) : undefined,
+      canReadDeliveries ? settleOptional(() => readPages((options) => api.connectorDeliveries(options))) : undefined,
+      canReadIdentities ? settleOptional(() => api.identities()) : undefined,
+      canReadAlerts ? settleOptional(() => api.notifications({ limit: 100 })) : undefined,
+      canReadAlerts ? settleOptional(() => api.notificationChannels()) : undefined,
+      canReadAlerts ? settleOptional(() => api.notificationRoutingPolicies()) : undefined,
+    ]).then(([rogueResult, rotationResult, deliveryResult, identityResult, notificationResult, channelResult, policyResult]) => {
       if (cancelled) return;
       if (rogueResult) setRoguePosture(rogueResult);
       if (rotationResult) {
         setRotationRuns(rotationResult.items ?? []);
+        setRotationRunsCut(Boolean(rotationResult.next_cursor));
         setRotationRunsObserved(true);
       }
       if (deliveryResult) {
         setDeliveries(deliveryResult.items ?? []);
+        setDeliveriesCut(Boolean(deliveryResult.next_cursor));
         setDeliveriesObserved(true);
-      }
-      if (ownerResult) {
-        setOwners(ownerResult);
-        setOwnersObserved(true);
       }
       if (identityResult) {
         setIdentities(identityResult);
@@ -700,7 +823,30 @@ function CertificateWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [canReadIdentities, canReadRuns, canReadDeliveries, canReadAlerts]);
+
+  // Owner names load on their own, so the Team column does not wait for the
+  // slowest of the other lists.
+  useEffect(() => {
+    if (!canReadOwners) return;
+    let cancelled = false;
+    void settleOptional(() => api.owners()).then((ownerResult) => {
+      if (cancelled || !ownerResult) return;
+      setOwners(ownerResult);
+      setOwnersObserved(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [canReadOwners]);
+
+  // Reload identities after an installation check or binding changes one.
+  const refreshIdentities = useCallback(() => {
+    if (!canReadIdentities) return;
+    void settleOptional(() => api.identities()).then((result) => {
+      if (result) setIdentities(result);
+    });
+  }, [canReadIdentities]);
 
   function selectTab(next: string) {
     const value = tabFromSearchParam(next);
@@ -733,7 +879,7 @@ function CertificateWorkspace() {
     );
   }
 
-  function selectFacet(key: "environment" | "issuer" | "profile" | "team", value: FacetFilter) {
+  function selectFacet(key: "environment" | "issuer" | "profile" | "protocol" | "team", value: FacetFilter) {
     setSearchParams(
       (current) => {
         const next = new URLSearchParams(current);
@@ -753,6 +899,7 @@ function CertificateWorkspace() {
     const nextExpiry = expiryFromGridMetadata(metadata);
     const nextIssuer = stringFromGridMetadata(metadata, "issuer");
     const nextProfile = stringFromGridMetadata(metadata, "profile");
+    const nextProtocol = stringFromGridMetadata(metadata, "protocol");
     const nextTeam = stringFromGridMetadata(metadata, "team");
     const nextEnvironment = stringFromGridMetadata(metadata, "environment");
 
@@ -764,6 +911,7 @@ function CertificateWorkspace() {
         setOptionalParam(next, "expiry", nextExpiry);
         setOptionalParam(next, "issuer", nextIssuer);
         setOptionalParam(next, "profile", nextProfile);
+        setOptionalParam(next, "protocol", nextProtocol);
         setOptionalParam(next, "team", nextTeam);
         setOptionalParam(next, "environment", nextEnvironment);
         return next;
@@ -774,6 +922,16 @@ function CertificateWorkspace() {
 
   function closeDetail() {
     setDetailID(null);
+    if (linkedCertificate) {
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          next.delete("certificate");
+          return next;
+        },
+        { replace: true },
+      );
+    }
     if (inspectFingerprint) {
       setSearchParams(
         (current) => {
@@ -791,7 +949,7 @@ function CertificateWorkspace() {
   async function downloadKeyAttestation(id: string) {
     try {
       const evidence = await api.certificateKeyAttestation(id);
-      const url = URL.createObjectURL(new Blob([JSON.stringify(evidence, null, 2)], { type: "application/json" }));
+      const url = URL.createObjectURL(new Blob([receivedText(evidence)], { type: "application/json" }));
       const anchor = document.createElement("a");
       anchor.href = url;
       anchor.download = `key-attestation-${id}.json`;
@@ -804,8 +962,8 @@ function CertificateWorkspace() {
 
   async function submitIngest(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (ingestStep !== 2 || ingestLoading || unresolvedOwner) return;
     setIngestError(null);
-    setIngestSuccess(null);
     if (!pem.trim()) {
       setIngestError({ kind: "error", message: translateNow("source.pem.is.required.0a8b6ce9cc") });
       return;
@@ -814,17 +972,26 @@ function CertificateWorkspace() {
     try {
       const cert = await api.ingestCertificate({
         pem,
-        owner_id: ownerID.trim() || undefined,
+        owner_id: exactID || undefined,
         source: source.trim() || undefined,
         deployment_location: deploymentLocation.trim() || undefined,
       });
       void inventory.refresh();
       setPem("");
       setOwnerID("");
+      setOwnerSearch("");
       setDeploymentLocation("");
       setSource("manual-ui");
-      setIngestSuccess(`Ingested ${cert.subject}.`);
-      healthQuery.refetch();
+      setIngestSuccess({
+        id: cert.id,
+        subject: cert.subject,
+        fingerprint: cert.fingerprint,
+        owner_id: cert.owner_id,
+        changed: Boolean(exactID && exactID !== cert.owner_id),
+      });
+      setIngestStep(0);
+      setShowIngest(false);
+      refreshCounts();
     } catch (err) {
       setIngestError(noticeForError(err, "ingest a certificate"));
     } finally {
@@ -873,18 +1040,25 @@ function CertificateWorkspace() {
     setBulkBusy(true);
     setBulkError(null);
     try {
-      const result = await api.bulkRevokeCertificates({ certificate_ids: ids, reason: bulkReason });
-      healthQuery.refetch();
+      const result = await api.bulkRevokeCertificates(
+        { certificate_ids: ids, reason: bulkReason },
+        bulkCommand.keyFor([...ids].sort().join(",") + "|" + bulkReason),
+      );
+      bulkCommand.renew();
+      setBulkApproval(null);
+      refreshCounts();
       setBulkRevokeOpen(false);
       setSelectedIds(new Set());
       toast({
-        kind: result.total_failed > 0 ? "warning" : "success",
+        kind: result.total_failed > 0 || result.items.some((item) => item.notice) ? "warning" : "success",
         title: `Revoked ${result.total_revoked} of ${result.total_matched}`,
-        description: `Skipped ${result.total_skipped}, failed ${result.total_failed}.`,
+        description: [`Skipped ${result.total_skipped}, failed ${result.total_failed}.`, ...result.items.flatMap((item) => item.notice ?? [])].join(" "),
       });
       await inventory.refresh();
     } catch (err) {
-      setBulkError(noticeForError(err, "bulk revoke certificates").message);
+      const approval = revocationApproval(err);
+      setBulkApproval(approval);
+      setBulkError(approval ? null : noticeForError(err, "bulk revoke certificates").message);
     } finally {
       setBulkBusy(false);
     }
@@ -895,9 +1069,9 @@ function CertificateWorkspace() {
     toast({
       kind: "success",
       title: t("certificates.revocation.accepted"),
-      description: t("certificates.revocation.description"),
+      description: t("certificates.revocation.checkLinkedCertificates"),
     });
-    healthQuery.refetch();
+    refreshCounts();
     void inventory.refresh();
     refreshRevocationEvidence();
   }
@@ -906,14 +1080,22 @@ function CertificateWorkspace() {
     toast({
       kind: "success",
       title: t("certificates.revocation.certificateAccepted"),
-      description: t("certificates.revocation.description"),
+      description: t("certificates.crl.countScope"),
     });
-    healthQuery.refetch();
+    refreshCounts();
     void inventory.refresh(updated);
     refreshRevocationEvidence();
   }
 
   const ownerByID = useMemo(() => new Map(owners.map((owner) => [owner.id, owner])), [owners]);
+  const savedOwner = ingestSuccess?.owner_id ? importContacts?.find((owner) => owner.id === ingestSuccess.owner_id) : undefined;
+  const alertCheck = importOwner ? (
+    <OwnerExpiryCheck owner={importOwner} showLink />
+  ) : (
+    <p className="text-sm text-muted-foreground">
+      {t(!ownerID.trim() ? "certificates.ingest.noContact" : canReadOwners ? "certificates.ingest.unknownContact" : "certificates.ingest.restrictedContact")}
+    </p>
+  );
 
   const issuerOptions = useMemo(
     () =>
@@ -930,6 +1112,14 @@ function CertificateWorkspace() {
         profileFilter,
       ),
     [certificates, profileFilter],
+  );
+  const protocolOptions = useMemo(
+    () =>
+      uniqueOptions(
+        certificates.map((certificate) => certificateProtocol(certificate)),
+        protocolFilter,
+      ),
+    [certificates, protocolFilter],
   );
   const environmentOptions = useMemo(
     () =>
@@ -948,11 +1138,12 @@ function CertificateWorkspace() {
         lifecycleColumn({
           identities,
           renewingIds,
+          selectionReason,
           onRenew: (c) => setRenewalSelection([c.id]),
           replaceLabel: t("certificates.lifecycle.replaceViaRequest"),
         }),
       ),
-    [ownerByID, identities, renewingIds, t, formatDate],
+    [ownerByID, identities, renewingIds, selectionReason, t, formatDate],
   );
 
   const filtered = useMemo(() => {
@@ -960,11 +1151,12 @@ function CertificateWorkspace() {
     return all.filter((c) => {
       if (issuerFilter !== "all" && c.issuer !== issuerFilter) return false;
       if (profileFilter !== "all" && certificateProfile(c) !== profileFilter) return false;
+      if (protocolFilter !== "all" && certificateProtocol(c) !== protocolFilter) return false;
       if (teamFilter !== "all" && certificateTeamID(c, ownerByID) !== teamFilter) return false;
       if (environmentFilter !== "all" && certificateEnvironment(c) !== environmentFilter) return false;
       return true;
     });
-  }, [certificates, environmentFilter, issuerFilter, ownerByID, profileFilter, teamFilter]);
+  }, [certificates, environmentFilter, issuerFilter, ownerByID, profileFilter, protocolFilter, teamFilter]);
 
   return (
     <section aria-labelledby="certs-heading" className="min-w-0 max-w-full">
@@ -975,7 +1167,7 @@ function CertificateWorkspace() {
         technicalDetails="Exact evidence includes the subject and SANs, serial number, issuer chain, validity window, source, owner, deployment receipt, renewal job, revocation state, CRL and CT state, and immutable events. Private keys are never displayed."
         actions={
           <>
-            {hasPermission(user, "certs:read") && (
+            {canWriteCertificates && hasPermission(user, "certs:read") && (
               <Button
                 type="button"
                 variant="outline"
@@ -990,13 +1182,53 @@ function CertificateWorkspace() {
                 {t("certImport.open")}
               </Button>
             )}
-            <Button type="button" onClick={() => setShowIngest((v) => !v)}>
-              {showIngest ? translateNow("source.close.ingest.9381182077") : translateNow("source.add.certificate.6fa2cfd67c")}
-            </Button>
+            {canWriteCertificates && (
+              <Button
+                type="button"
+                disabled={ingestLoading}
+                onClick={() => {
+                  setIngestSuccess(null);
+                  setShowIngest((v) => !v);
+                }}
+              >
+                {showIngest ? translateNow("source.close.ingest.9381182077") : translateNow("source.add.certificate.6fa2cfd67c")}
+              </Button>
+            )}
           </>
         }
       />
+      <RevocationGapNotice />
       <CertificateImport user={user} />
+      <TakeBackCertificates canWrite={canWriteCertificates} canRevoke={hasPermission(user, "certs:revoke")} />
+
+      {ingestSuccess && (
+        <section className="mb-6 grid gap-2 rounded-panel border border-border p-4 text-sm">
+          <div role="status" className="grid gap-1 wrap-anywhere">
+            <strong>{t("certificates.ingest.saved", { subject: ingestSuccess.subject })}</strong>
+            {ingestSuccess.fingerprint && (
+              <p>
+                {translateNow("source.fingerprint.ba7af0b704")} · <code className="text-xs">{ingestSuccess.fingerprint}</code>
+              </p>
+            )}
+            {ingestSuccess.owner_id ? (
+              <>
+                <p>
+                  {translateNow("source.owner.id.1611f5e055")} · {savedOwner?.name} <code>{ingestSuccess.owner_id}</code>
+                </p>
+                {ingestSuccess.changed && <p>{t("certificates.ingest.differentOwner")}</p>}
+              </>
+            ) : (
+              <p>{t("certificates.ingest.noOwnerSaved")}</p>
+            )}
+          </div>
+          {savedOwner && <OwnerExpiryCheck owner={savedOwner} showLink />}
+          {canReadOwners && (
+            <CertificateLink className="w-fit text-primary underline" to={`/owners?certificate=${encodeURIComponent(ingestSuccess.id)}`}>
+              {t("certificates.ingest.reviewOwner")}
+            </CertificateLink>
+          )}
+        </section>
+      )}
 
       {showIngest && (
         <form onSubmit={submitIngest} aria-labelledby="ingest-heading" className="mb-6 grid gap-4">
@@ -1006,10 +1238,10 @@ function CertificateWorkspace() {
           <StepShell
             steps={ingestSteps(t)}
             currentIndex={ingestStep}
-            nextDisabled={ingestStep === 0 ? !pem.trim() : ingestStep >= 2}
+            nextDisabled={ingestStep === 0 ? !pem.trim() : ingestStep >= 2 || unresolvedOwner}
             nextLabel={ingestStep === 0 ? t("certificates.ingest.nextPlacement") : t("certificates.ingest.nextReview")}
             onNext={ingestStep < 2 ? () => setIngestStep((current) => Math.min(current + 1, 2)) : undefined}
-            onPrevious={() => setIngestStep((current) => Math.max(current - 1, 0))}
+            onPrevious={ingestLoading ? undefined : () => setIngestStep((current) => Math.max(current - 1, 0))}
           >
             {ingestStep === 0 && (
               <label className="grid gap-1 text-sm font-medium" htmlFor="cert-pem">
@@ -1025,27 +1257,24 @@ function CertificateWorkspace() {
               </label>
             )}
             {ingestStep === 1 && (
-              <div className="grid gap-3 md:grid-cols-3">
-                <label className="grid gap-1 text-sm font-medium" htmlFor="cert-owner">
-                  {translateNow("source.owner.id.1611f5e055")}
-                  {/* Autocomplete from the loaded owner roster — no pasting owner
-                      UUIDs from another page. */}
-                  <input
-                    id="cert-owner"
-                    value={ownerID}
-                    onChange={(e) => setOwnerID(e.target.value)}
-                    list="cert-owner-options"
-                    className="rounded-md border border-border bg-background px-3 py-2 text-sm font-normal"
-                    placeholder={translateNow("source.optional.ec91fdd925")}
+              <div className="grid gap-3 md:grid-cols-2">
+                <div className="min-w-0 md:col-span-2">
+                  <ImportOwnerPicker
+                    contacts={importContacts}
+                    query={ownerSearch}
+                    ownerID={ownerID}
+                    selected={importOwner}
+                    invalidID={invalidOwnerID}
+                    onSearch={(value) => {
+                      setOwnerID("");
+                      setOwnerSearch(value);
+                    }}
+                    onSelect={(id) => {
+                      setOwnerSearch("");
+                      setOwnerID(id);
+                    }}
                   />
-                  <datalist id="cert-owner-options">
-                    {owners.map((owner) => (
-                      <option key={owner.id} value={owner.id}>
-                        {owner.name}
-                      </option>
-                    ))}
-                  </datalist>
-                </label>
+                </div>
                 <label className="grid gap-1 text-sm font-medium" htmlFor="cert-source">
                   {translateNow("source.source.0e570ca6fa")}
                   <input
@@ -1065,6 +1294,7 @@ function CertificateWorkspace() {
                     placeholder={translateNow("source.cluster.service.path.f9947d11c2")}
                   />
                 </label>
+                {!ownerSearch.trim() && <div className="md:col-span-2">{alertCheck}</div>}
               </div>
             )}
             {ingestStep === 2 && (
@@ -1076,7 +1306,16 @@ function CertificateWorkspace() {
                   </div>
                   <div className="flex items-center justify-between gap-3">
                     <dt className="text-caption text-muted-foreground">{translateNow("source.owner.id.1611f5e055")}</dt>
-                    <dd>{owners.find((owner) => owner.id === ownerID)?.name ?? (ownerID.trim() || t("certificates.ingest.ownerUnassigned"))}</dd>
+                    <dd className="min-w-0 text-end">
+                      {importOwner ? (
+                        <>
+                          <span>{importOwner.name}</span>
+                          <code className="block wrap-anywhere text-xs">{importOwner.id}</code>
+                        </>
+                      ) : (
+                        ownerID.trim() || t("certificates.ingest.ownerUnassigned")
+                      )}
+                    </dd>
                   </div>
                   <div className="flex items-center justify-between gap-3">
                     <dt className="text-caption text-muted-foreground">{translateNow("source.source.0e570ca6fa")}</dt>
@@ -1087,17 +1326,13 @@ function CertificateWorkspace() {
                     <dd>{deploymentLocation.trim() || "—"}</dd>
                   </div>
                 </dl>
+                {alertCheck}
                 {ingestError?.kind === "permission" && <PermissionDeniedState>{ingestError.message}</PermissionDeniedState>}
                 {ingestError?.kind === "error" && (
                   <ErrorState title={translateNow("source.could.not.ingest.certificate.f876a7f9c6")}>{ingestError.message}</ErrorState>
                 )}
-                {ingestSuccess && (
-                  <p role="status" className="text-sm text-status-success">
-                    {ingestSuccess}
-                  </p>
-                )}
                 <div>
-                  <Button type="submit" loading={ingestLoading}>
+                  <Button type="submit" loading={ingestLoading} disabled={unresolvedOwner}>
                     {translateNow("source.ingest.certificate.6c25a63cd4")}
                   </Button>
                 </div>
@@ -1154,6 +1389,10 @@ function CertificateWorkspace() {
                         failed: Boolean(error),
                         loadingMore,
                         loadMore: hasNextPage ? loadNextPage : undefined,
+                        loaded: certificates.length,
+                        total: matchTotal,
+                        includeInactive,
+                        onIncludeInactiveChange: setIncludeInactive,
                       }
                     : undefined
                 }
@@ -1166,9 +1405,18 @@ function CertificateWorkspace() {
                 onRevoked={recordReviewedRevocation}
               />
               <div>
-                <Button type="button" variant="outline" onClick={refreshRevocationEvidence} loading={crlQuery.fetching || revocationQuery.fetching}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  aria-describedby="revocation-refresh-help"
+                  onClick={refreshRevocationEvidence}
+                  loading={crlQuery.fetching || revocationQuery.fetching}
+                >
                   {t("source.refresh.0e91610117")}
                 </Button>
+                <p id="revocation-refresh-help" className="mt-1 text-xs text-muted-foreground">
+                  {t("certificates.revocation.refreshHelp")}
+                </p>
               </div>
               {revocationQuery.error ? (
                 <ErrorState title={t("certificates.revocation.propagationUnknown")}>{revocationQuery.error}</ErrorState>
@@ -1198,54 +1446,68 @@ function CertificateWorkspace() {
                       <p className="mt-1 text-sm text-muted-foreground">{t("certificates.ct.launchDescription")}</p>
                     )}
                   </div>
-                  <Button type="button" variant="secondary" onClick={() => setCTDialogOpen(true)}>
-                    <Send className="h-4 w-4" aria-hidden="true" />
-                    {t("certificates.ct.launch")}
-                  </Button>
+                  {canWriteCertificates && (
+                    <Button type="button" variant="secondary" onClick={() => setCTDialogOpen(true)}>
+                      <Send className="h-4 w-4" aria-hidden="true" />
+                      {t("certificates.ct.launch")}
+                    </Button>
+                  )}
                 </div>
               </section>
             </div>
           )}
           {tab === "renewal" && (
             <div {...tabPanelProps("certs", "renewal")} className="grid gap-4">
-              <ReadinessPanel certificates={certificates} rotationRuns={rotationRuns} />
+              <ReadinessPanel renewal={health?.renewal} />
               <ValidityReadinessPanel />
-              <DeploymentReceipts deliveries={deliveries} />
+              <DeploymentReceipts deliveries={deliveries} serverCut={deliveriesCut} />
             </div>
           )}
           {tab === "inventory" && (
             <div {...tabPanelProps("certs", "inventory")} className="grid min-w-0 max-w-full gap-4">
+              <FailedInstallations />
               {!health && healthQuery.error && <ErrorState title={t("certificateCockpit.snapshot.unavailable")} />}
               {health && (
                 <LifecycleCockpit
                   certificates={certificates}
+                  attention={attention}
                   health={health}
                   healthRefreshing={healthQuery.fetching}
                   healthUnavailable={healthQuery.error !== null}
-                  onExpiryBoundary={healthQuery.refetch}
+                  onExpiryBoundary={refreshCounts}
                   owners={ownersObserved ? owners : null}
                   identities={identitiesObserved ? identities : null}
                   rotationRuns={rotationRunsObserved ? rotationRuns : null}
                   deliveries={deliveriesObserved ? deliveries : null}
+                  outcomesCut={rotationRunsCut || deliveriesCut}
                   notifications={notifications}
                   channels={notificationChannels}
                   routingPolicies={notificationRoutingPolicies}
                 />
               )}
+              <CameBackNotice certificates={attention ?? []} onManage={canAssignOwner ? setAssignmentIDs : undefined} error={manageError} />
               <BulkActionBar count={selectedIds.size} onClear={() => setSelectedIds(new Set())} className="sticky top-0 z-10 mb-3 shadow-elevation1">
                 {user && hasPermission(user, "certs:read") && (
                   <CertificateSelectionExport key={JSON.stringify([...selectedIds])} ids={[...selectedIds]} account={user} />
                 )}
                 {user && hasPermission(user, "identities:write") && hasPermission(user, "certs:issue") && (
-                  <Button
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                    disabled={selectedIds.size === 0 || selectedIds.size > 100}
-                    onClick={() => setRenewalSelection([...selectedIds])}
-                  >
-                    {t("certificates.selectedRenewalReview")}
-                  </Button>
+                  <div>
+                    <Button
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                      disabled={!!selectionReason || selectedIds.size === 0 || selectedIds.size > 100}
+                      aria-describedby={selectionReason ? "bulk-renewal-restriction" : undefined}
+                      onClick={() => setRenewalSelection([...selectedIds])}
+                    >
+                      {t("certificates.selectedRenewalReview")}
+                    </Button>
+                    {selectionReason && (
+                      <p id="bulk-renewal-restriction" className="text-xs text-status-warning">
+                        {selectionReason}
+                      </p>
+                    )}
+                  </div>
                 )}
                 {canAssignOwner && (
                   <Button
@@ -1259,18 +1521,31 @@ function CertificateWorkspace() {
                   </Button>
                 )}
                 {canAssignOwner && selectedIds.size > 100 && <span>{t("certificates.bulkOwnerLimit")}</span>}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="destructive-outline"
-                  onClick={() => {
-                    setBulkError(null);
-                    setBulkRevokeOpen(true);
-                  }}
-                >
-                  {translateNow("source.revoke.selected.38b0352f6d")}
-                  {selectedIds.size})…
-                </Button>
+                {canAssignOwner && (
+                  <AcceptProposedOwner
+                    proposals={certificates.flatMap((cert) =>
+                      selectedIds.has(cert.id) && !cert.owner_id && cert.proposed_owner_id ? [{ id: cert.id, owner: cert.proposed_owner_id }] : [],
+                    )}
+                    onAccepted={() => {
+                      setSelectedIds(new Set());
+                      void inventory.refresh();
+                    }}
+                  />
+                )}
+                {hasPermission(user, "identities:write") && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive-outline"
+                    onClick={() => {
+                      setBulkError(null);
+                      setBulkRevokeOpen(true);
+                    }}
+                  >
+                    {translateNow("source.revoke.selected.38b0352f6d")}
+                    {selectedIds.size})…
+                  </Button>
+                )}
               </BulkActionBar>
               <DataGrid
                 ariaLabel="Inventoried certificates"
@@ -1294,6 +1569,7 @@ function CertificateWorkspace() {
                   expiry,
                   issuer: issuerFilter,
                   profile: profileFilter,
+                  protocol: protocolFilter,
                   team: teamFilter,
                   environment: environmentFilter,
                   limit,
@@ -1306,11 +1582,18 @@ function CertificateWorkspace() {
                     searchPlaceholder="Subject, issuer, serial, fingerprint..."
                     searchValue={query}
                     onSearchChange={setQuery}
-                    filterSummary={certificateFilterSummary(issuerFilter, profileFilter, teamFilter, environmentFilter, expiry)}
+                    filterSummary={certificateFilterSummary(issuerFilter, profileFilter, protocolFilter, teamFilter, environmentFilter, expiry)}
                     resultSummary={
-                      filtered.length === 1
-                        ? t("certificates.inventory.loadedOne")
-                        : t("certificates.inventory.loadedMany", { count: formatNumberPolicy(filtered.length) })
+                      loading
+                        ? t("source.loading.certificates.3ed54a94d8")
+                        : matchTotal !== undefined && matchTotal > certificates.length
+                          ? t("certificates.inventory.loadedOfTotal", {
+                              count: formatNumberPolicy(filtered.length),
+                              total: formatNumberPolicy(matchTotal),
+                            })
+                          : filtered.length === 1
+                            ? t("certificates.inventory.loadedOne")
+                            : t("certificates.inventory.loadedMany", { count: formatNumberPolicy(filtered.length) })
                     }
                     filters={
                       <>
@@ -1330,21 +1613,39 @@ function CertificateWorkspace() {
                             ))}
                           </select>
                         </label>
-                        <label className="grid gap-1 text-sm font-medium" htmlFor="cert-profile-filter">
-                          {translateNow("source.profile.filter.d447429270")}
-                          <select
-                            id="cert-profile-filter"
-                            value={profileFilter}
-                            onChange={(e) => selectFacet("profile", e.target.value)}
-                            className="min-h-9 rounded-md border border-border bg-background px-2 text-sm"
-                          >
-                            <option value="all">{translateNow("source.all.profiles.18f6aff3fe")}</option>
-                            {profileOptions.map((profile) => (
-                              <option key={profile} value={profile}>
-                                {profile}
+                        {issuerFilter !== "all" && (
+                          <RouterLink className="self-end text-sm text-link underline" to={moveCertificatesPath({ issuer: issuerFilter })}>
+                            {t("move.fromIssuer")}
+                          </RouterLink>
+                        )}
+                        {profileOptions.length > 0 && (
+                          <label className="grid gap-1 text-sm font-medium" htmlFor="cert-profile-filter">
+                            {translateNow("source.profile.filter.d447429270")}
+                            <select
+                              id="cert-profile-filter"
+                              value={profileFilter}
+                              onChange={(e) => selectFacet("profile", e.target.value)}
+                              className="min-h-9 rounded-md border border-border bg-background px-2 text-sm"
+                            >
+                              <option value="all">{translateNow("source.all.profiles.18f6aff3fe")}</option>
+                              {profileOptions.map((profile) => (
+                                <option key={profile} value={profile}>
+                                  {profile}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                        <label className="grid gap-1 text-sm font-medium" htmlFor="cert-protocol-filter">
+                          {t("certificates.inventory.protocolFilter")}
+                          <Select id="cert-protocol-filter" value={protocolFilter} onChange={(e) => selectFacet("protocol", e.target.value)}>
+                            <option value="all">{t("certificates.inventory.allProtocols")}</option>
+                            {protocolOptions.map((protocol) => (
+                              <option key={protocol} value={protocol}>
+                                {protocol}
                               </option>
                             ))}
-                          </select>
+                          </Select>
                         </label>
                         <label className="grid gap-1 text-sm font-medium" htmlFor="cert-team-filter">
                           {translateNow("source.team.filter.f485fa9dcf")}
@@ -1440,7 +1741,7 @@ function CertificateWorkspace() {
         </>
       }
 
-      {user && renewalSelection.length > 0 && (
+      {user && !selectionReason && renewalSelection.length > 0 && (
         <CertificateRenewalReview
           key={JSON.stringify([user.tenant_id, user.subject, user.permissions, renewalSelection])}
           ids={renewalSelection}
@@ -1457,9 +1758,26 @@ function CertificateWorkspace() {
       {canAssignOwner && assignmentIDs.length > 0 && (
         <OwnershipAssignmentDialog
           inventoryIDs={assignmentIDs}
+          currentOwners={Array.from(
+            new Set(
+              assignmentIDs
+                .map((id) => certificates.find((cert) => cert.id === id.replace(/^certificate\//, ""))?.owner_id)
+                .map((ownerID) => (ownerID ? (owners.find((owner) => owner.id === ownerID)?.name ?? ownerID) : ""))
+                .filter(Boolean),
+            ),
+          )}
           owners={owners}
           onClose={() => setAssignmentIDs([])}
-          onAssigned={() => {
+          onAssigned={(ownerID) => {
+            // A certificate that came back from the CA is managed from now on: it gets an identity.
+            const came = [...certificates, ...(attention ?? [])].filter(
+              (cert, i, all) => cert.came_back_unowned && assignmentIDs.includes("certificate/" + cert.id) && all.findIndex((c) => c.id === cert.id) === i,
+            );
+            void manageCameBack(came, ownerID).then((failed) => {
+              setManageError(failed ? t("certificates.cameBack.identityFailed", { count: failed }) : null);
+              refreshIdentities();
+              refreshCounts();
+            });
             setAssignmentIDs([]);
             setSelectedIds(new Set());
             void inventory.refresh();
@@ -1503,9 +1821,16 @@ function CertificateWorkspace() {
           </select>
         </label>
         {bulkError && <p className="mt-3 text-sm font-medium text-risk-critical">{bulkError}</p>}
+        <RevocationApprovalWait
+          approval={bulkApproval}
+          onAskAgain={() => {
+            bulkCommand.renew();
+            setBulkApproval(null);
+          }}
+        />
         <div className="mt-3 flex gap-2">
           <Button type="button" size="sm" variant="destructive" loading={bulkBusy} disabled={selectedIds.size === 0} onClick={() => void submitBulkRevoke()}>
-            {translateNow("source.confirm.bulk.revoke.d613327838")}
+            {bulkApproval && !bulkApproval.closed ? t("revocationApproval.finish") : translateNow("source.confirm.bulk.revoke.d613327838")}
           </Button>
           <Button type="button" size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setBulkRevokeOpen(false)}>
             {translateNow("source.cancel.19766ed6cc")}
@@ -1565,29 +1890,41 @@ function CertificateWorkspace() {
                 radius) and the incident form are one click away instead of a
                 copied id and two navigations. */}
             <nav aria-label={translateNow("certificates.detail.relatedViews")} className="mb-3 flex flex-wrap gap-3 text-sm">
-              <Link className="text-brand-accent underline" to={`/graph?node=${encodeURIComponent(`cert:${detail.id}`)}`}>
+              <a className="text-brand-accent underline" href={`/certificates/${encodeURIComponent(detail.id)}`}>
+                {translateNow("certificates.detail.ownLink")}
+              </a>
+              <CertificateLink className="text-brand-accent underline" to={`/graph?node=${encodeURIComponent(`cert:${detail.id}`)}`}>
                 {translateNow("certificates.detail.viewInGraph")}
-              </Link>
+              </CertificateLink>
               {certificateIdentity(detail, identities) && (
-                <Link className="text-brand-accent underline" to={`/incidents?identity=${encodeURIComponent(certificateIdentity(detail, identities)!.id)}`}>
+                <CertificateLink
+                  className="text-brand-accent underline"
+                  to={`/incidents?identity=${encodeURIComponent(certificateIdentity(detail, identities)!.id)}`}
+                >
                   {translateNow("certificates.detail.respond")}
-                </Link>
+                </CertificateLink>
               )}
               {detail.status !== "revoked" && (
-                <Link
-                  className="text-brand-accent underline"
+                <CertificateLink
+                  className={buttonVariants({ variant: "outline", size: "sm" })}
                   to={`/certificates?tab=crlct&certificate_id=${encodeURIComponent(detail.id)}`}
                   onClick={() => setDetailID(null)}
                 >
                   {t("certificates.lifecycle.reviewRevocation")}
-                </Link>
+                </CertificateLink>
               )}
             </nav>
             <PublicCertificateDownload key={detail.id} certificate={detail} />
+            {detail.issuing_external_ca_id && detail.status !== "revoked" ? <AskCANow key={`ari:${detail.id}`} certificateID={detail.id} /> : null}
             <dl className="grid min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere md:grid-cols-2 [&>div]:min-w-0 [&_dd]:min-w-0">
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.subject.6897128384")}</dt>
-                <dd className="break-all">{certificateDisplayName(detail)}</dd>
+                <dd className="break-all">
+                  {detail.subject.trim() ? subjectName(detail.subject.trim()) : certificateDisplayName(detail)}
+                  {detail.subject.trim() && detail.subject.trim() !== subjectName(detail.subject.trim()) ? (
+                    <span className="block text-xs text-muted-foreground">{detail.subject.trim()}</span>
+                  ) : null}
+                </dd>
               </div>
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.issuer.39e02c46a0")}</dt>
@@ -1603,11 +1940,11 @@ function CertificateWorkspace() {
               </div>
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.serial.8ea0949377")}</dt>
-                <dd className="mt-0.5">{detail.serial ? <CredentialChip value={detail.serial} label="serial number" /> : "-"}</dd>
+                <dd className="mt-0.5">{detail.serial ? <CredentialChip value={certificateSerial(detail.serial)} label="serial number" fullValue /> : "-"}</dd>
               </div>
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.fingerprint.ba7af0b704")}</dt>
-                <dd className="mt-0.5">{detail.fingerprint ? <CredentialChip value={detail.fingerprint} label="fingerprint" head={12} tail={8} /> : "-"}</dd>
+                <dd className="mt-0.5">{detail.fingerprint ? <CredentialChip value={detail.fingerprint} label="fingerprint" fullValue /> : "-"}</dd>
               </div>
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.validity.9c3050e867")}</dt>
@@ -1623,8 +1960,25 @@ function CertificateWorkspace() {
               </div>
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.status.920e413c7d")}</dt>
-                <dd>{detail.revocation_pending ? translateNow("certificates.revocation.authorityPendingLabel") : detail.status}</dd>
+                <dd>
+                  {detail.revocation_refusal
+                    ? t("certificates.revocation.refusedDetail", { answer: detail.revocation_refusal.answer })
+                    : detail.revocation_pending
+                      ? translateNow("certificates.revocation.authorityPendingLabel")
+                      : detail.status
+                        ? describeStatus("certificate", detail.status).label
+                        : t("source.unknown.b764cdc0ea")}
+                </dd>
               </div>
+              {detail.renewal_waits && (
+                <div className="md:col-span-2">
+                  <dt className="font-medium text-muted-foreground">{t("certificateCockpit.automation.waiting")}</dt>
+                  <dd>
+                    {renewalWaitText(t, formatDateTime, detail.renewal_waits)}{" "}
+                    {(!detail.renewal_waits.reason || detail.renewal_waits.reason === "agent_absent") && t("renewalWaits.next")}
+                  </dd>
+                </div>
+              )}
               {detail.status === "revoked" && (
                 <>
                   <div>
@@ -1695,24 +2049,72 @@ function CertificateWorkspace() {
               <CertificateBytesRecovery key={detail.id} detail={detail} onRecovered={(updated) => queryClient.setQueryData(inspectionKey, updated)} />
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.source.0e570ca6fa")}</dt>
-                <dd>{detail.source || "-"}</dd>
+                <dd>{detail.ca_signed_for_outside_key ? t("certificates.caSignedForOutsideKey") : detail.source || "-"}</dd>
+                {detail.ca_signed_for_outside_key && <dd className="text-xs text-muted-foreground">{t("certificates.caSignedForOutsideKey.detail")}</dd>}
               </div>
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.deployment.location.5a9f62f9fc")}</dt>
-                <dd>{detail.deployment_location || "-"}</dd>
+                {detail.deployment_location || !detail.deployments?.length ? <dd>{detail.deployment_location || "-"}</dd> : null}
+                <CertificateDeployments deployments={detail.deployments} />
+                {detail.replaced_at_address && detail.replaced_at && (
+                  <dd className="text-status-warning">
+                    {t("certificates.replacedAt", { address: detail.replaced_at_address, date: detail.replaced_at.slice(0, 10) })}
+                  </dd>
+                )}
+                {retiredButValid(detail) && (
+                  <dd className="text-status-warning">{t("certificates.retiredStillValid", { date: (detail.not_after ?? "").slice(0, 10) })}</dd>
+                )}
               </div>
+              <PlannedRenewal certificateId={detail.id} />
+              <ChangedHostFiles filter={{ certificate_id: detail.id }} />
+              <CertificateHolders certificate={detail} />
+              <CertificatePlaces places={detail.places} notShown={detail.places_not_shown} />
               <div>
-                <dt className="font-medium text-muted-foreground">{t("certificateCockpit.detail.effectiveOwnership")}</dt>
+                <dt className="font-medium text-muted-foreground">
+                  {t(replacedCertificate(detail) ? "certificateCockpit.detail.whileInUse" : "certificateCockpit.detail.effectiveOwnership")}
+                </dt>
                 <dd>
                   {(() => {
-                    if (!detail.owner_id) return t(detail.expected_ephemeral_expiry ? "certificates.jit.noStandingOwner" : "certificateCockpit.owner.missing");
+                    if (!detail.owner_id && detail.proposed_owner_id)
+                      return (
+                        <span className="grid gap-1">
+                          <span>{t("owners.proposal.name", { owner: ownerByID.get(detail.proposed_owner_id)?.name ?? detail.proposed_owner_id })}</span>
+                          {canAssignOwner && (
+                            <AcceptProposedOwner
+                              proposals={[{ id: detail.id, owner: detail.proposed_owner_id }]}
+                              onAccepted={() => {
+                                void inventory.refresh();
+                                void queryClient.invalidateQueries({ queryKey: ["certificate-inspection", user?.tenant_id, user?.subject] });
+                              }}
+                            />
+                          )}
+                        </span>
+                      );
+                    if (!detail.owner_id)
+                      return t(detail.expected_ephemeral_expiry ? meantToEndText(detail, "noStandingOwner") : "certificateCockpit.owner.missing");
+                    if (!canReadOwners)
+                      return (
+                        <>
+                          {detail.owner_id} · {t("certificateCockpit.owner.unchecked")}
+                        </>
+                      );
                     const owner = ownerByID.get(detail.owner_id);
                     return (
                       <span className="grid gap-0.5">
-                        <Link className="text-primary underline" to={`/owners?owner=${encodeURIComponent(detail.owner_id)}`}>
+                        <CertificateLink className="text-primary underline" to={`/owners?owner=${encodeURIComponent(detail.owner_id)}`}>
                           {owner?.name || detail.owner_id}
-                        </Link>
-                        {owner ? (
+                        </CertificateLink>
+                        {!replacedCertificate(detail) && detail.owner_acceptance && (
+                          <span className={detail.owner_acceptance === "accepted" ? "text-xs text-status-success" : "text-xs text-risk-critical"}>
+                            {t(acceptanceKey(detail.owner_acceptance))}
+                          </span>
+                        )}
+                        {canAssignOwner && !replacedCertificate(detail) && (
+                          <Button type="button" size="sm" variant="outline" className="w-fit" onClick={() => setAssignmentIDs(["certificate/" + detail.id])}>
+                            {t("owners.role.reassign")}
+                          </Button>
+                        )}
+                        {replacedCertificate(detail) ? null : owner ? (
                           <span className="text-xs text-muted-foreground">
                             {effectiveOwnershipLabel(owner)} ·{" "}
                             {ownerIsReachable(owner) ? t("certificateCockpit.detail.reachable") : t("certificateCockpit.detail.noAlertContact")}
@@ -1725,6 +2127,25 @@ function CertificateWorkspace() {
                   })()}
                 </dd>
               </div>
+              {replacedCertificate(detail) &&
+                (() => {
+                  const ownerID = certificateIdentity(detail, identities)?.owner_id;
+                  if (!ownerID) return null;
+                  return (
+                    <div>
+                      <dt className="font-medium text-muted-foreground">{t("certificateCockpit.detail.siteOwnerNow")}</dt>
+                      <dd>
+                        {canReadOwners ? (
+                          <CertificateLink className="text-primary underline" to={`/owners?owner=${encodeURIComponent(ownerID)}`}>
+                            {ownerByID.get(ownerID)?.name || t("identities.owner.unavailable")}
+                          </CertificateLink>
+                        ) : (
+                          t("certificateCockpit.owner.unchecked")
+                        )}
+                      </dd>
+                    </div>
+                  );
+                })()}
               <div className="md:col-span-2">
                 <dt className="flex items-center justify-between gap-2 font-medium text-muted-foreground">
                   {translateNow("source.renewal.history.771f739290")}
@@ -1733,51 +2154,49 @@ function CertificateWorkspace() {
                     if (identity && certificateCanRenew(detail, identity)) {
                       const busy = renewingIds.has(detail.id);
                       return (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
-                          aria-label={translateNow("source.renew.value1.c52ad584ec", { value1: certificateCN(detail.subject) || detail.subject })}
+                        <RenewButton
+                          certificate={detail}
+                          busy={busy}
+                          restriction={selectionReason}
+                          label={translateNow("source.renew.now.905758c33c")}
                           onClick={() => {
                             setReviewedDetail(detail);
                             setRenewalSelection([detail.id]);
                             closeDetail();
                           }}
-                        >
-                          {busy ? translateNow("source.renewing.81caaaa0e6") : translateNow("source.renew.now.905758c33c")}
-                        </Button>
+                        />
                       );
                     }
                     if (detail.identity_ids?.length) {
                       return (
-                        <Link to={certificateIdentityPath(detail)} className="text-caption font-medium text-brand-accent hover:underline">
+                        <CertificateLink to={certificateIdentityPath(detail)} className="text-caption font-medium text-brand-accent hover:underline">
                           {t("certificates.lifecycle.reviewIdentity")}
-                        </Link>
+                        </CertificateLink>
                       );
                     }
                     if (detail.kubernetes_provenance?.length) {
                       return (
-                        <Link
+                        <CertificateLink
                           to={`/workloads?kubernetes_request=${encodeURIComponent(detail.kubernetes_provenance[0]!.request_uid)}`}
                           className="text-caption font-medium text-brand-accent hover:underline"
                         >
-                          {t("certificates.lifecycle.reviewKubernetes")}
-                        </Link>
+                          {t(
+                            onlyTrstctlCertificates(detail.kubernetes_provenance)
+                              ? "certificates.lifecycle.reviewKubernetesNative"
+                              : "certificates.lifecycle.reviewKubernetes",
+                          )}
+                        </CertificateLink>
                       );
                     }
-                    if (detail.status === "active" && detail.expected_ephemeral_expiry) {
-                      return (
-                        <Link to="/workloads#ephemeral-credential-heading" className="text-caption font-medium text-brand-accent hover:underline">
-                          {t("certificates.jit.requestNew")}
-                        </Link>
-                      );
+                    if (certificateLifecycleActive(detail) && detail.expected_ephemeral_expiry) {
+                      return <MeantToEndLink certificate={detail} />;
                     }
-                    if (detail.status === "active") {
+                    if (certificateLifecycleActive(detail) && detail.client_renewal) return null;
+                    if (certificateLifecycleActive(detail)) {
                       return (
-                        <Link to={certificateReplacementPath(detail)} className="text-caption font-medium text-brand-accent hover:underline">
+                        <CertificateLink to={certificateReplacementPath(detail)} className="text-caption font-medium text-brand-accent hover:underline">
                           {t(detail.source?.startsWith("attested:") ? "certificates.lifecycle.replaceAttested" : "certificates.lifecycle.notManaged")}
-                        </Link>
+                        </CertificateLink>
                       );
                     }
                     return null;
@@ -1785,22 +2204,29 @@ function CertificateWorkspace() {
                 </dt>
                 <dd>
                   {detailBackendPath && (
-                    <Link to={detailBackendPath} className="text-sm font-semibold text-brand-accent hover:underline">
+                    <CertificateLink to={detailBackendPath} className="text-sm font-semibold text-brand-accent hover:underline">
                       {t("identities.backends.heading")}
-                    </Link>
+                    </CertificateLink>
                   )}
+                  <ClientRenewalNote certificate={detail} />
                   <RenewalHistory
+                    quiet={Boolean(detail.client_renewal || detail.replaces_id || detail.replaced_by_id)}
                     runs={rotationRuns.filter((r) => r.predecessor_fingerprint === detail.fingerprint || r.successor_fingerprint === detail.fingerprint)}
                     externalController={Boolean(detail.kubernetes_provenance?.length)}
+                    nativeController={onlyTrstctlCertificates(detail.kubernetes_provenance)}
                   />
                   {detail.kubernetes_provenance?.map((item) => (
                     <div key={`${item.cluster_id}:${item.request_uid}`} className="mt-2 rounded-md border border-border p-3 text-sm">
-                      <p className="font-semibold">{t("certificates.kubernetes.observed")}</p>
+                      <p className="font-semibold">
+                        {t(item.source === "native" ? "certificates.kubernetes.observedNative" : "certificates.kubernetes.observed")}
+                      </p>
                       <p>{t("certificates.kubernetes.certificate", { namespace: item.namespace, name: item.certificate_name })}</p>
                       <p className="font-mono text-xs text-muted-foreground">{t("certificates.kubernetes.certificateUID", { uid: item.certificate_uid })}</p>
-                      <p className="font-mono text-xs text-muted-foreground">
-                        {t("certificates.kubernetes.request", { name: item.request_name, uid: item.request_uid })}
-                      </p>
+                      {item.source !== "native" && (
+                        <p className="font-mono text-xs text-muted-foreground">
+                          {t("certificates.kubernetes.request", { name: item.request_name, uid: item.request_uid })}
+                        </p>
+                      )}
                       <p className="font-mono text-xs text-muted-foreground">{t("certificates.kubernetes.cluster", { cluster: item.cluster_id })}</p>
                       <p className="font-mono text-xs text-muted-foreground">
                         {t("certificates.kubernetes.report", { agent: item.controller_id, report: item.report_id })}
@@ -1811,12 +2237,41 @@ function CertificateWorkspace() {
                   ))}
                 </dd>
               </div>
+              {(() => {
+                const identity = certificateIdentity(detail, identities);
+                if (!identity || identity.kind !== "x509_certificate" || !canReadDeliveries || !canReadIdentities) return null;
+                if (identity.status !== "issued" && identity.status !== "deployed") return null;
+                // Who installs by hand asks whether it worked. What trstctl put there itself
+                // is shown with its own evidence above.
+                if (detail.deployments?.length) return null;
+                const bound = identity.attributes?.deployment_target_id;
+                return (
+                  <div className="md:col-span-2">
+                    <InstallationCheckPanel
+                      identityId={identity.id}
+                      identityStatus={identity.status}
+                      boundTargetId={typeof bound === "string" ? bound : undefined}
+                      canWrite={hasPermission(user, "connectors:write") && hasPermission(user, "identities:write")}
+                      canIssue={hasPermission(user, "certs:issue")}
+                      onChanged={refreshIdentities}
+                    />
+                  </div>
+                );
+              })()}
               <div className="md:col-span-2">
                 <dt className="sr-only">{t("certificateCockpit.detail.activity")}</dt>
                 <dd>
                   <CertificateActivityEvidence key={detail.id} certificate={detail} />
                 </dd>
               </div>
+              {detail.source === keyVaultSource ? (
+                <div className="md:col-span-2">
+                  <dt className="sr-only">{t("keyVaultDisable.heading")}</dt>
+                  <dd>
+                    <KeyVaultDisablePanel key={detail.id} certificateId={detail.id} location={detail.deployment_location} />
+                  </dd>
+                </div>
+              ) : null}
               <div className="md:col-span-2">
                 <dt className="font-medium text-muted-foreground">{t("certificates.assurance.heading")}</dt>
                 <dd>
@@ -1824,6 +2279,7 @@ function CertificateWorkspace() {
                 </dd>
               </div>
             </dl>
+            <TicketsPanel certificateId={detail.id} />
           </>
         )}
       </DetailDrawer>
@@ -1837,7 +2293,45 @@ export function certificateCN(subject: string): string {
   return (match?.[1] ?? "").trim().toLowerCase();
 }
 
+function RenewButton({
+  certificate,
+  busy,
+  restriction,
+  label,
+  onClick,
+}: {
+  certificate: Certificate;
+  busy: boolean;
+  restriction?: string;
+  label: string;
+  onClick: () => void;
+}) {
+  const reasonID = useId();
+  const reason = restriction || (busy && translateNow("identities.lifecycle.busy"));
+  return (
+    <span className="inline-grid max-w-xs gap-1 whitespace-normal">
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={Boolean(reason)}
+        aria-describedby={reason ? reasonID : undefined}
+        aria-label={translateNow("source.renew.value1.c52ad584ec", { value1: certificateCN(certificate.subject) || certificate.subject })}
+        onClick={onClick}
+      >
+        {busy ? translateNow("source.renewing.81caaaa0e6") : label}
+      </Button>
+      {reason && (
+        <span id={reasonID} className="text-xs text-status-warning">
+          {reason}
+        </span>
+      )}
+    </span>
+  );
+}
+
 type LifecycleColumnContext = {
+  selectionReason?: string;
   identities: Identity[];
   renewingIds: Set<string>;
   onRenew: (certificate: Certificate, identity: Identity) => void;
@@ -1858,52 +2352,55 @@ function lifecycleColumn(context: LifecycleColumnContext): DataGridColumn<Certif
       if (identity && certificateCanRenew(c, identity)) {
         const busy = context.renewingIds.has(c.id);
         return (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            aria-label={translateNow("source.renew.value1.c52ad584ec", { value1: certificateCN(c.subject) || c.subject })}
+          <RenewButton
+            certificate={c}
+            busy={busy}
+            restriction={context.selectionReason}
+            label={translateNow("source.renew.90c1689b0b")}
             onClick={() => context.onRenew(c, identity)}
-          >
-            {busy ? translateNow("source.renewing.81caaaa0e6") : translateNow("source.renew.90c1689b0b")}
-          </Button>
+          />
         );
       }
       if (c.identity_ids?.length) {
         return (
-          <Link to={certificateIdentityPath(c)} className="text-caption font-medium text-brand-accent hover:underline">
+          <CertificateLink to={certificateIdentityPath(c)} className="text-caption font-medium text-brand-accent hover:underline">
             {translateNow("certificates.lifecycle.reviewIdentity")}
-          </Link>
+          </CertificateLink>
         );
       }
       if (c.kubernetes_provenance?.length) {
         return (
-          <Link
+          <CertificateLink
             to={`/workloads?kubernetes_request=${encodeURIComponent(c.kubernetes_provenance[0]!.request_uid)}`}
             className="text-caption font-medium text-brand-accent hover:underline"
           >
-            {translateNow("certificates.lifecycle.reviewKubernetes")}
-          </Link>
+            {translateNow(
+              onlyTrstctlCertificates(c.kubernetes_provenance) ? "certificates.lifecycle.reviewKubernetesNative" : "certificates.lifecycle.reviewKubernetes",
+            )}
+          </CertificateLink>
         );
       }
-      if (c.status === "active" && c.expected_ephemeral_expiry) {
-        return (
-          <Link to="/workloads#ephemeral-credential-heading" className="text-caption font-medium text-brand-accent hover:underline">
-            {translateNow("certificates.jit.requestNew")}
-          </Link>
-        );
+      if (certificateLifecycleActive(c) && c.expected_ephemeral_expiry) {
+        return <MeantToEndLink certificate={c} />;
       }
-      if (c.status === "active") {
+      if (certificateLifecycleActive(c) && c.client_renewal) {
+        return <span className="text-muted-foreground">{translateNow("certificates.clientRenewal.renews", { client: c.client_renewal })}</span>;
+      }
+      if (certificateLifecycleActive(c)) {
         return (
-          <Link to={certificateReplacementPath(c)} className="text-caption font-medium text-brand-accent hover:underline">
+          <CertificateLink to={certificateReplacementPath(c)} className="text-caption font-medium text-brand-accent hover:underline">
             {c.source?.startsWith("attested:") ? translateNow("certificates.lifecycle.replaceAttested") : context.replaceLabel}
-          </Link>
+          </CertificateLink>
         );
       }
       return <span className="text-muted-foreground">—</span>;
     },
   };
+}
+
+const uuidText = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isUUID(value: string): boolean {
+  return uuidText.test(value);
 }
 
 function certificateColumns(
@@ -1918,9 +2415,14 @@ function certificateColumns(
       sortable: true,
       className: "min-w-64 align-middle",
       cell: (c) => (
-        <span title={certificateDisplayName(c)} className="block max-w-80 truncate font-medium">
-          {certificateDisplayName(c)}
-        </span>
+        <>
+          <span title={certificateDisplayName(c)} className="block max-w-80 truncate font-medium">
+            {c.subject.trim() ? subjectName(c.subject.trim()) : certificateDisplayName(c)}
+          </span>
+          {c.ca_signed_for_outside_key && (
+            <span className="block max-w-80 truncate text-caption text-muted-foreground">{translateNow("certificates.caSignedForOutsideKey")}</span>
+          )}
+        </>
       ),
     },
     {
@@ -1945,22 +2447,46 @@ function certificateColumns(
       cell: (c) => certificateProfile(c) || <span className="text-muted-foreground">-</span>,
     },
     {
+      id: "protocol",
+      header: "Enrolled by",
+      className: "whitespace-nowrap align-middle",
+      cell: (c) => certificateProtocol(c) || <span className="text-muted-foreground">-</span>,
+    },
+    {
       id: "team",
       header: "Team",
       className: "min-w-36 align-middle",
       cell: (c) => {
         const owner = c.owner_id ? ownerByID.get(c.owner_id) : undefined;
-        const label = certificateTeamLabel(c, ownerByID) || owner?.name || c.owner_id;
+        const named = certificateTeamLabel(c, ownerByID) || owner?.name || "";
+        // An owner ID is not a name: show it only as the fallback of a missing record.
+        const label = named && named !== c.owner_id && !isUUID(named) ? named : "";
+        if (!label && !c.owner_id && c.proposed_owner_id)
+          return (
+            <span className="text-muted-foreground">
+              {translateNow("owners.proposal.name", { owner: ownerByID.get(c.proposed_owner_id)?.name ?? c.proposed_owner_id })}
+            </span>
+          );
         if (!label)
           return (
             <span className="text-muted-foreground">
-              {translateNow(c.expected_ephemeral_expiry ? "certificates.jit.noStandingOwner" : "certificateCockpit.owner.missing")}
+              {translateNow(
+                c.owner_id
+                  ? "identities.owner.unavailable"
+                  : c.expected_ephemeral_expiry
+                    ? meantToEndText(c, "noStandingOwner")
+                    : "certificateCockpit.owner.missing",
+              )}
             </span>
           );
         return (
           <span className="grid gap-0.5">
             <span>{label}</span>
-            {owner ? <span className="text-xs text-muted-foreground">{effectiveOwnershipLabel(owner)}</span> : null}
+            {owner ? (
+              <span className="text-xs text-muted-foreground">
+                {replacedCertificate(c) ? translateNow("certificateCockpit.detail.whileInUse") : effectiveOwnershipLabel(owner)}
+              </span>
+            ) : null}
           </span>
         );
       },
@@ -1977,23 +2503,42 @@ function certificateColumns(
       header: "Expires",
       sortable: true,
       className: "whitespace-nowrap align-middle",
-      cell: (c) => (
-        <time dateTime={c.not_after} title={c.not_after}>
-          {formatDate(c.not_after)}
-        </time>
-      ),
+      cell: (c) =>
+        livesUnderSevenDays(c) ? (
+          <span className="grid gap-0.5">
+            <time dateTime={c.not_after} title={c.not_after}>
+              {formatDateTimePolicy(c.not_after)}
+            </time>
+            {c.status === "active" ? <span className="text-xs text-muted-foreground">{certificateDeadline(c.not_after, Date.now(), translateNow)}</span> : null}
+          </span>
+        ) : (
+          <time dateTime={c.not_after} title={c.not_after}>
+            {formatDate(c.not_after)}
+          </time>
+        ),
     },
     {
       id: "expiry-band",
       header: "Needs attention",
       className: "whitespace-nowrap align-middle",
       cell: (c) =>
-        c.revocation_pending ? (
+        c.renewal_waits ? (
+          <span className="block max-w-[18rem] whitespace-normal text-xs text-risk-critical">
+            {renewalWaitText(translateNow, formatDateTimePolicy, c.renewal_waits)}
+          </span>
+        ) : c.revocation_refusal ? (
+          <StatusBadge value="failed" label={translateNow("certificates.revocation.refusedLabel")} tone="warning" />
+        ) : c.revocation_pending ? (
           <StatusBadge value="pending" label={translateNow("certificates.revocation.authorityPendingLabel")} tone="warning" />
         ) : c.status === "active" && c.expected_ephemeral_expiry ? (
-          <span className="text-muted-foreground">{translateNow("certificates.jit.expectedExpiry")}</span>
+          <span className="text-muted-foreground">{translateNow(meantToEndText(c, "expectedExpiry"))}</span>
+        ) : c.status === "active" && clientKeepsUp(c) ? (
+          <span className="text-muted-foreground">{translateNow("certificates.clientRenewal.renews", { client: c.client_renewal ?? "" })}</span>
+        ) : c.came_back_unowned ? (
+          <span className="block max-w-[18rem] whitespace-normal text-xs text-status-warning">{translateNow("certificates.cameBack.row")}</span>
         ) : c.status === "active" ? (
-          <StatusBadge vocabulary="expiry" value={validityBandForDates(c.not_before, c.not_after)} />
+          // The server decides what needs a person; the days alone would mark every certificate that lives a short while.
+          <StatusBadge vocabulary="expiry" {...expiryBadgeFor(c.needs_action, c.not_before, c.not_after)} />
         ) : (
           <StatusBadge vocabulary="certificate" value={c.status} />
         ),
@@ -2005,7 +2550,9 @@ function certificateColumns(
       className: "whitespace-nowrap align-middle",
       cell: (c) => (
         <div className="grid gap-1">
-          {c.revocation_pending ? (
+          {c.revocation_refusal ? (
+            <StatusBadge value="failed" label={translateNow("certificates.revocation.refusedLabel")} tone="warning" />
+          ) : c.revocation_pending ? (
             <StatusBadge value="pending" label={translateNow("certificates.revocation.authorityPendingLabel")} tone="warning" />
           ) : (
             <StatusBadge vocabulary="certificate" value={c.status} />
@@ -2018,9 +2565,46 @@ function certificateColumns(
   return lifecycle ? [...base, lifecycle] : base;
 }
 
+// A certificate that is meant to end came from the just-in-time workflow, or a workload or a
+// brokered agent got it by proving itself, and gets the next one the same way.
+function fromWorkload(certificate: Certificate): boolean {
+  return /^(attested|broker)/.test(certificate.enrollment_protocol || certificate.source || "");
+}
+
+function meantToEndText<T extends "noStandingOwner" | "expectedExpiry">(certificate: Certificate, text: T) {
+  return fromWorkload(certificate) ? (`certificates.workload.${text}` as const) : (`certificates.jit.${text}` as const);
+}
+
+function MeantToEndLink({ certificate }: { certificate: Certificate }) {
+  const workload = fromWorkload(certificate);
+  return (
+    <CertificateLink
+      to={workload ? "/workloads" : "/workloads#ephemeral-credential-heading"}
+      className="text-caption font-medium text-brand-accent hover:underline"
+    >
+      {translateNow(workload ? "certificates.workload.next" : "certificates.jit.requestNew")}
+    </CertificateLink>
+  );
+}
+
+// clientKeepsUp is the server's answer for a certificate that its own client renews: the client is
+// not late, so the end of the certificate is no work yet.
+function clientKeepsUp(certificate: Certificate): boolean {
+  return Boolean(certificate.client_renewal) && certificate.needs_action === false;
+}
+
+const sevenDaysMs = 7 * 86_400_000;
+
+function livesUnderSevenDays(certificate: Certificate): boolean {
+  const start = Date.parse(certificate.not_before ?? "");
+  const end = Date.parse(certificate.not_after ?? "");
+  return Number.isFinite(start) && Number.isFinite(end) && end - start < sevenDaysMs;
+}
+
 function certificateRowActionLabel(certificate: Certificate): string {
   if (certificate.status !== "active") return translateNow("certificates.inventory.review");
   if (certificate.expected_ephemeral_expiry) return translateNow("certificates.inventory.view");
+  if (clientKeepsUp(certificate)) return translateNow("certificates.inventory.view");
   const expiry = validityBandForDates(certificate.not_before, certificate.not_after);
   return expiry === "healthy" || expiry === "planned" ? translateNow("certificates.inventory.view") : translateNow("certificates.inventory.review");
 }
@@ -2028,11 +2612,12 @@ function certificateRowActionLabel(certificate: Certificate): string {
 function certificateFilterSummary(
   issuer: FacetFilter,
   profile: FacetFilter,
+  protocol: FacetFilter,
   team: FacetFilter,
   environment: FacetFilter,
   expiry: ExpiryFilter,
 ): string | undefined {
-  const active = [issuer, profile, team, environment, expiry].filter((value) => value !== "all").length;
+  const active = [issuer, profile, protocol, team, environment, expiry].filter((value) => value !== "all").length;
   if (active === 0) return undefined;
   return active === 1
     ? translateNow("certificates.inventory.filterOne")

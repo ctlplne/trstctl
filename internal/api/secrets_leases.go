@@ -54,6 +54,18 @@ type dynamicLeaseResponse struct {
 	// RevocationMethod is how an AWS STS lease's session (N3) or a GitHub
 	// App or OAuth lease's token (OD-5) ended.
 	RevocationMethod string `json:"revocation_method,omitempty"`
+	// LastFailureCause says why a pending lease is not issued yet, from the
+	// closed set target_unreachable, target_certificate_untrusted,
+	// target_refused_sign_in and target_refused_change.
+	LastFailureCause string `json:"last_failure_cause,omitempty"`
+	// A waiting lease says what the provider answered; a waiting revocation
+	// keeps its own fields below.
+	targetRefusal
+	// While a revocation waits for the provider: how often it was tried, why
+	// the last try failed (the same closed set) and when the next try is.
+	RevocationAttempts      int        `json:"revocation_attempts,omitempty"`
+	RevocationLastCause     string     `json:"revocation_last_cause,omitempty"`
+	RevocationNextAttemptAt *time.Time `json:"revocation_next_attempt_at,omitempty"`
 }
 
 // ---- dynamic secret leases (dynsecret, F65) --------------------------------
@@ -128,7 +140,7 @@ func (a *API) issueDynamicLease(w http.ResponseWriter, r *http.Request) {
 			lease, credential, err = engine.Issue(ctx, req.Provider, req.Role, ttl, idempotencyKey)
 		}
 		if err != nil {
-			return 0, nil, dynamicLeaseError(err)
+			return 0, nil, a.dynamicLeaseIssueError(ctx, tenantID, err)
 		}
 		return http.StatusCreated, toDynamicLeaseResponse(lease, credential), nil
 	})
@@ -274,7 +286,40 @@ func (a *API) getDynamicLease(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, toDynamicLeaseResponse(lease, nil))
+	view := toDynamicLeaseResponse(lease, nil)
+	if lease.State == dynsecret.LeasePending {
+		if cause, err := a.store.DynamicLeaseIssueFailureCause(r.Context(), tenantID, lease.ID); err == nil {
+			view.LastFailureCause = cause
+		}
+	}
+	if lease.State != dynsecret.LeaseActive {
+		view.targetRefusal = refusalView(a.store.DynamicLeaseIssueRefusal(r.Context(), tenantID, lease.ID))
+	}
+	if lease.RevocationStatus == string(store.DynamicSecretRevocationPending) {
+		if progress, err := a.store.DynamicLeaseRevocationProgressOf(r.Context(), tenantID, lease.ID); err == nil && progress.NextAttemptAt != nil {
+			view.RevocationAttempts, view.RevocationLastCause, view.RevocationNextAttemptAt = progress.Attempts, progress.LastCause, progress.NextAttemptAt
+		}
+	}
+	a.writeJSON(w, http.StatusOK, view)
+}
+
+// dynamicLeaseIssueError answers a failed issue. A request that timed out
+// while the provider still cannot be reached names the cause, as the lease does.
+func (a *API) dynamicLeaseIssueError(ctx context.Context, tenantID string, err error) error {
+	answer := dynamicLeaseError(err)
+	var pending *dynsecret.PendingLeaseError
+	var public *apiError
+	if !errors.As(err, &pending) || pending.LeaseID == "" || !errors.As(answer, &public) {
+		return answer
+	}
+	if cause, lookupErr := a.store.DynamicLeaseIssueFailureCause(ctx, tenantID, pending.LeaseID); lookupErr == nil && cause != "" {
+		public.ext["last_failure_cause"] = cause
+	}
+	if refused := refusalView(a.store.DynamicLeaseIssueRefusal(ctx, tenantID, pending.LeaseID)); refused.Refusal != "" {
+		public.ext["refusal"], public.ext["next_attempt_at"] = refused.Refusal, refused.NextAttemptAt
+		public.detail += " The provider refused it: " + refused.Refusal
+	}
+	return answer
 }
 
 //trstctl:mutation
@@ -325,6 +370,10 @@ func (a *API) renewDynamicLease(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.secrets.isHoneyOnlyProvider(tenantID, current.Provider) || current.Role == dynsecret.DecoyRole {
 		a.writeProblem(w, problem.New(http.StatusNotFound, "no such dynamic secret lease"))
+		return
+	}
+	if err := CheckReviewedLease(r.Context(), current); err != nil {
+		a.writeError(w, err)
 		return
 	}
 	// A235-L2: renewing needs write in the provider's restricted environment.
@@ -401,6 +450,9 @@ func (a *API) revokeDynamicLease(w http.ResponseWriter, r *http.Request) {
 		}
 		if a.secrets.isHoneyOnlyProvider(tenantID, current.Provider) || current.Role == dynsecret.DecoyRole {
 			return 0, nil, errStatus(http.StatusNotFound, "no such dynamic secret lease")
+		}
+		if err := CheckReviewedLease(ctx, current); err != nil {
+			return 0, nil, err
 		}
 		// A235-L2: revoking needs write in the provider's restricted environment.
 		if err := a.requireDynamicLeaseProvider(ctx, tenantID, current.Provider, true); err != nil {
@@ -543,12 +595,12 @@ func (s *secretsService) dynamicLeaseEngine(tenantID string) (dynsecret.Lifecycl
 	return engine, nil
 }
 
-func (s *secretsService) dynamicLeaseEngines() []dynsecret.Lifecycle {
+func (s *secretsService) dynamicLeaseEngines() map[string]dynsecret.Lifecycle {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	engines := make([]dynsecret.Lifecycle, 0, len(s.leases))
-	for _, engine := range s.leases {
-		engines = append(engines, engine)
+	engines := make(map[string]dynsecret.Lifecycle, len(s.leases))
+	for tenant, engine := range s.leases {
+		engines[tenant] = engine
 	}
 	return engines
 }
@@ -564,8 +616,27 @@ func (s *secretsService) ensureDynamicLifecycleTenants() {
 
 func (s *secretsService) tickDynamicLeases(ctx context.Context) {
 	s.ensureDynamicLifecycleTenants()
-	for _, engine := range s.dynamicLeaseEngines() {
-		worker := leaseworker.New(engine, s.be.DynamicLeaseWorkerInterval)
-		_, _, _ = worker.Tick(ctx)
+	for tenant, engine := range s.dynamicLeaseEngines() {
+		s.tickDynamicLease(ctx, tenant, engine)
 	}
+}
+
+func (s *secretsService) tickDynamicLease(ctx context.Context, tenant string, engine dynsecret.Lifecycle) {
+	worker := leaseworker.New(engine, s.be.DynamicLeaseWorkerInterval)
+	_, _, err := worker.Tick(ctx)
+	source, ok := engine.(interface {
+		NextLeaseDeadline(context.Context) (time.Time, error)
+	})
+	if !ok || ctx.Err() != nil {
+		return
+	}
+	var at time.Time
+	if err == nil {
+		at, err = source.NextLeaseDeadline(ctx)
+	}
+	if err != nil {
+		// Do not spin on an overdue row while its publication lock is busy.
+		at = time.Now().Add(time.Second)
+	}
+	s.deadlines.offer(tenant, at)
 }

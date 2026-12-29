@@ -20,8 +20,10 @@ import (
 
 const (
 	// Independent tenant administrator review for a consequential MCP operation.
-	MCPApprovalKind   = "mcp_tool"
-	MCPApprovalAction = "execute"
+	MCPApprovalKind = "mcp_tool"
+	// PKIEngineApprovalKind is a certificate request of the secret store's PKI engine.
+	PKIEngineApprovalKind = "pki_engine"
+	MCPApprovalAction     = "execute"
 
 	// PAMPersonalMethod is the interactive proof reserved for a human request.
 	PAMPersonalMethod = "browser_session"
@@ -42,9 +44,12 @@ var (
 	ErrApprovalDigestMismatch         = errors.New("store: approval intent digest mismatch")
 	ErrApprovalSelfDecision           = errors.New("store: approval requester cannot decide their own request")
 	ErrApprovalReviewerNotIndependent = errors.New("store: approval reviewer is not independent")
+	// ErrApprovalNeedsSignedInPerson refuses the only operator's own approval when it does
+	// not come from the browser where they signed in; see RequiresSignedInPerson.
+	ErrApprovalNeedsSignedInPerson = errors.New("store: this approval needs the operator's signed-in browser session")
 	// ErrApprovalSoleOperatorUnavailable refuses a requester's approval of
 	// their own request when the tenant's single-operator mode is off or
-	// another member can operate the tenant.
+	// another person can decide this kind of request.
 	ErrApprovalSoleOperatorUnavailable = errors.New("store: single-operator approval is not available for this tenant")
 	// ErrApprovalSoleOperatorNotRequester refuses a single-operator approval
 	// from anyone but the request's own requester.
@@ -52,8 +57,16 @@ var (
 	ErrApprovalExpired                  = errors.New("store: approval request expired")
 	ErrApprovalSuperseded               = errors.New("store: approval request superseded")
 	ErrApprovalConsumed                 = errors.New("store: approval authority already consumed")
-	ErrApprovalDrifted                  = errors.New("store: approval target version or state drifted")
-	ErrApprovalNotReady                 = errors.New("store: approval request has not reached quorum")
+	// ErrApprovalGains refuses the approval of somebody who gains by the change.
+	ErrApprovalGains = errors.New("store: the approver gains by this change")
+	// ErrApprovalWithdrawn is the superseded refusal for a request its requester took back.
+	// ErrApprovalNotWithdrawable refuses to withdraw a request that a reviewer denied.
+	ErrApprovalNotWithdrawable = errors.New("store: a request that was denied cannot be withdrawn")
+	ErrApprovalWithdrawn       = fmt.Errorf("%w: the requester withdrew it", ErrApprovalSuperseded)
+	ErrApprovalDrifted         = errors.New("store: approval target version or state drifted")
+	ErrApprovalNotReady        = errors.New("store: approval request has not reached quorum")
+	// ErrApprovalDenied is the not-ready refusal for a request that a reviewer denied.
+	ErrApprovalDenied = fmt.Errorf("%w: a reviewer denied it", ErrApprovalNotReady)
 )
 
 const pamAutoRuleReviewerEvidencePrefix = "pam-auto-reviewer:"
@@ -117,19 +130,21 @@ func (s *Store) PAMAutoRuleReviewerConflictTx(ctx context.Context, tx pgx.Tx, te
 // decide and the eventual operation consumes. Resource/action alone is never
 // authority because a later operation can have the same words.
 type OperationApprovalRequest struct {
-	ID                string
-	TenantID          string
-	IntentDigest      string
-	ResourceKind      string
-	ResourceID        string
-	ResourceName      string
-	Action            string
-	Requester         string
-	FromState         string
-	ToState           string
-	TargetVersion     uint64
-	Reason            string
-	EvidenceRefs      []string
+	ID            string
+	TenantID      string
+	IntentDigest  string
+	ResourceKind  string
+	ResourceID    string
+	ResourceName  string
+	Action        string
+	Requester     string
+	FromState     string
+	ToState       string
+	TargetVersion uint64
+	Reason        string
+	EvidenceRefs  []string
+	// Facts is what a reviewer reads beside the request; no part of its digest.
+	Facts             []string
 	RequiredApprovals int
 	ApprovalCount     int
 	Status            string
@@ -138,7 +153,22 @@ type OperationApprovalRequest struct {
 	UpdatedAt         time.Time
 	ConsumedAt        *time.Time
 	ConsumedEventID   string
+	// EndedReason is EndedReasonWithdrawn when the requester took the request back.
+	EndedReason string
+	// IntakeStanding is what the request's event recorded about the standing of an only
+	// operator whose intake decision covers it: IntakeStandingConfirmed or IntakeStandingLapsed.
+	// Empty on a request that no such decision covers, and on one recorded before this existed.
+	IntakeStanding string
 }
+
+// Values of OperationApprovalRequest.IntakeStanding.
+const (
+	IntakeStandingConfirmed = "confirmed"
+	IntakeStandingLapsed    = "lapsed"
+)
+
+// EndedReasonWithdrawn marks a request that its requester took back.
+const EndedReasonWithdrawn = "withdrawn_by_requester"
 
 // PersonalPAMApproval identifies the exact evidence set by the PAM service.
 // Compare the whole reference so user-supplied notes and names never match.
@@ -146,44 +176,64 @@ func PersonalPAMApproval(kind, action string, evidence []string) bool {
 	return kind == "pam" && action == "activate" && slices.Contains(evidence, "pam-attestor:"+PAMPersonalMethod)
 }
 
-// RequiresIndependentDecision also applies when replaying an event into
-// the read model. A sole-operator vote cannot replace these reviews.
-func (r OperationApprovalRequest) RequiresIndependentDecision() bool {
+// RequiresSignedInPerson holds for a request whose requester may be a program or a session
+// left open: what an assistant asks for with a person's token, and a privileged session that
+// rests on a personal sign-in. The only operator may decide these too, but in the browser
+// where they signed in and never with a token.
+func (r OperationApprovalRequest) RequiresSignedInPerson() bool {
 	return r.ResourceKind == MCPApprovalKind || PersonalPAMApproval(r.ResourceKind, r.Action, r.EvidenceRefs)
 }
 
-// OperationApprovalDomainVisibility keeps the shared queue from flattening
-// independent review authorities. A caller sees only the closed-set operation
-// families for which the served API already proved its real domain permission.
-// Unknown kind/action pairs match no family and therefore stay hidden until an
-// explicit authorization mapping is added.
-type OperationApprovalDomainVisibility struct {
-	CertificateOperations bool
-	SecretOperations      bool
-	ManagedKeyOperations  bool
-	PAMOperations         bool
+// OperationApprovalVisibility is the rights whose requests a caller may see in the shared
+// queue. What each right decides is read from authz.ApprovalOperations, so a new kind of
+// request is in the queue of its reviewers with its one entry there. A pair without an entry
+// stays hidden from everybody.
+type OperationApprovalVisibility []authz.Permission
+
+// OperationApprovalVisibilityFor asks once for each right that decides a request in the queue
+// whether the caller holds it. Listing and deciding use the same rights.
+func OperationApprovalVisibilityFor(holds func(authz.Permission) bool) OperationApprovalVisibility {
+	var out OperationApprovalVisibility
+	for _, right := range authz.ApprovalRights() {
+		if holds(right) {
+			out = append(out, right)
+		}
+	}
+	return out
 }
 
-// AllOperationApprovalDomains is for trusted internal callers and tests that need
+// AllOperationApprovals is for trusted internal callers and tests that need
 // the complete tenant projection. Served reviewer traffic constructs the narrower
 // visibility from the authenticated principal instead.
-func AllOperationApprovalDomains() OperationApprovalDomainVisibility {
-	return OperationApprovalDomainVisibility{
-		CertificateOperations: true,
-		SecretOperations:      true,
-		ManagedKeyOperations:  true,
-		PAMOperations:         true,
+func AllOperationApprovals() OperationApprovalVisibility {
+	return OperationApprovalVisibilityFor(func(authz.Permission) bool { return true })
+}
+
+// operations lists the resource and the action of each request that the rights decide, side
+// by side.
+func (v OperationApprovalVisibility) operations() (resources, actions []string) {
+	for _, op := range authz.ApprovalOperations() {
+		if !slices.Contains(v, op.Kind.Right()) {
+			continue
+		}
+		for _, action := range op.Actions {
+			resources, actions = append(resources, op.Resource), append(actions, action)
+		}
 	}
+	return resources, actions
 }
 
 // OperationApprovalListOptions is a stable newest-first keyset page. CreatedAt
 // alone is not unique, so the cursor binds both created_at and id.
 type OperationApprovalListOptions struct {
+	// RequestIDs restricts the review to the given notification page.
+	// Nil uses the ordinary queue. An empty selection never widens access.
+	RequestIDs     []string
 	Status         string
 	AfterCreatedAt *time.Time
 	AfterID        string
 	Limit          int
-	Visibility     OperationApprovalDomainVisibility
+	Visibility     OperationApprovalVisibility
 }
 
 // OperationApprovalDecision is one immutable principal decision over an exact
@@ -206,6 +256,9 @@ type OperationApprovalDecision struct {
 	// SoleOperator is the requester approving their own request under the
 	// tenant's single-operator mode. It stands for the whole quorum.
 	SoleOperator bool
+	// SignedIn says that the approver decided in the browser session they signed in to.
+	// Only a new decision needs it; a recorded one was checked when it was made.
+	SignedIn bool
 }
 
 const (
@@ -346,19 +399,20 @@ const operationApprovalColumns = `
 	(SELECT count(*) FROM operation_approval_decisions d
 	  WHERE d.tenant_id = r.tenant_id AND d.request_id = r.id AND d.decision = 'approve'),
 	r.status, r.created_at, r.expires_at, r.updated_at, r.consumed_at,
-	coalesce(r.consumed_event_id::text, '')`
+	coalesce(r.consumed_event_id::text, ''), r.ended_reason, r.intake_standing, r.facts`
 
 func scanOperationApproval(row pgx.Row) (OperationApprovalRequest, error) {
 	var (
 		out      OperationApprovalRequest
 		version  int64
 		evidence []byte
+		facts    []byte
 	)
 	err := row.Scan(&out.ID, &out.TenantID, &out.IntentDigest, &out.ResourceKind,
 		&out.ResourceID, &out.ResourceName, &out.Action, &out.Requester,
 		&out.FromState, &out.ToState, &version, &out.Reason, &evidence,
 		&out.RequiredApprovals, &out.ApprovalCount, &out.Status, &out.CreatedAt,
-		&out.ExpiresAt, &out.UpdatedAt, &out.ConsumedAt, &out.ConsumedEventID)
+		&out.ExpiresAt, &out.UpdatedAt, &out.ConsumedAt, &out.ConsumedEventID, &out.EndedReason, &out.IntakeStanding, &facts)
 	if err != nil {
 		return OperationApprovalRequest{}, err
 	}
@@ -373,6 +427,11 @@ func scanOperationApproval(row pgx.Row) (OperationApprovalRequest, error) {
 	}
 	if out.EvidenceRefs == nil {
 		out.EvidenceRefs = []string{}
+	}
+	if len(facts) > 0 {
+		if err := json.Unmarshal(facts, &out.Facts); err != nil {
+			return OperationApprovalRequest{}, fmt.Errorf("store: decode approval facts: %w", err)
+		}
 	}
 	return out, nil
 }
@@ -389,6 +448,10 @@ func (s *Store) ApplyOperationApprovalRequestedTx(ctx context.Context, tx pgx.Tx
 	if err != nil {
 		return err
 	}
+	facts, err := json.Marshal(append([]string{}, r.Facts...))
+	if err != nil {
+		return err
+	}
 	if err := lockUpsertArbiterTx(ctx, tx, "operation_approval_requests", r.TenantID, r.ID); err != nil {
 		return err
 	}
@@ -397,14 +460,14 @@ func (s *Store) ApplyOperationApprovalRequestedTx(ctx context.Context, tx pgx.Tx
 		       (tenant_id, id, intent_digest, resource_kind, resource_id,
 		        resource_name, action, requester, from_state, to_state,
 		        target_version, reason, evidence_refs, required_approvals,
-		        status, created_at, expires_at, updated_at)
+		        status, created_at, expires_at, updated_at, intake_standing, facts)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-		        $11, $12, $13::jsonb, $14, 'pending', $15, $16, $15)
+		        $11, $12, $13::jsonb, $14, 'pending', $15, $16, $15, $17, $18::jsonb)
 		ON CONFLICT (tenant_id, id) DO NOTHING`,
 		r.TenantID, r.ID, r.IntentDigest, r.ResourceKind, r.ResourceID,
 		r.ResourceName, r.Action, r.Requester, r.FromState, r.ToState,
 		targetVersion, r.Reason, evidence, r.RequiredApprovals,
-		r.CreatedAt, r.ExpiresAt)
+		r.CreatedAt, r.ExpiresAt, r.IntakeStanding, string(facts))
 	if err != nil {
 		return err
 	}
@@ -431,8 +494,16 @@ func (s *Store) ApplyOperationApprovalRequestedTx(ctx context.Context, tx pgx.Tx
 		if !exact {
 			return fmt.Errorf("%w: approval request %s", ErrIdempotencyConflict, r.ID)
 		}
+		return nil
 	}
-	return nil
+	// A signing request that an approved issuance request's intake decision
+	// already covers starts approved (signingIntakeApprovalTx).
+	if intake, err := s.signingIntakeApprovalTx(ctx, tx, r); err != nil || !intake {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE operation_approval_requests SET status = 'approved'
+		WHERE tenant_id = $1 AND id = $2 AND status = 'pending'`, r.TenantID, r.ID)
+	return err
 }
 
 // ApplyOperationApprovalDecisionTx applies a review using the current
@@ -464,22 +535,26 @@ func (s *Store) applyOperationApprovalDecisionTx(ctx context.Context, tx pgx.Tx,
 	if d.Approver == "" {
 		return ErrAnonymousIssuanceApproval
 	}
-	if r.RequiresIndependentDecision() && d.SoleOperator {
-		return ErrApprovalSelfDecision
+	if d.SoleOperator && !recorded && !d.SignedIn && r.RequiresSignedInPerson() {
+		return ErrApprovalNeedsSignedInPerson
 	}
 	if d.SoleOperator {
 		// The one case a requester decides their own request: the tenant has
 		// turned single-operator mode on and nobody else can operate it. The
 		// recorded form is trusted as a fact; the live form is checked here,
 		// under the request row's lock.
-		if !authz.SameApprovalPrincipal(r.Requester, d.Approver) {
-			return ErrApprovalSoleOperatorNotRequester
-		}
 		if d.Decision != ApprovalDecisionApprove {
 			return fmt.Errorf("store: a single-operator decision is an approval; withdraw the request instead of denying it")
 		}
 		if !recorded {
-			standing, err := s.SingleOperatorStandingTx(ctx, tx, d.TenantID, d.Approver)
+			own, err := s.OwnRequestTx(ctx, tx, d.TenantID, r.Requester, d.Approver)
+			if err != nil {
+				return err
+			}
+			if !own {
+				return ErrApprovalSoleOperatorNotRequester
+			}
+			standing, err := s.RequestSingleOperatorStandingTx(ctx, tx, d.Approver, r)
 			if err != nil {
 				return err
 			}
@@ -607,9 +682,7 @@ func (s *Store) countIndependentOperationApprovalsTx(ctx context.Context, tx pgx
 			rows.Close()
 			return 0, err
 		}
-		if sole && authz.SameApprovalPrincipal(request.Requester, approver) {
-			soleOperator = true
-		}
+		soleOperator = soleOperator || sole
 		approvers = append(approvers, approver)
 	}
 	if err := rows.Err(); err != nil {
@@ -624,8 +697,14 @@ func (s *Store) countIndependentOperationApprovalsTx(ctx context.Context, tx pgx
 		// A recorded single-operator approval stands for the whole quorum.
 		return max(request.RequiredApprovals, 1), nil
 	}
+	base := 0
+	if intake, err := s.signingIntakeApprovalTx(ctx, tx, request); err != nil {
+		return 0, err
+	} else if intake {
+		base = 1
+	}
 	if len(approvers) == 0 {
-		return 0, nil
+		return base, nil
 	}
 	applicants, err := signingApplicantsTx(ctx, tx, request)
 	if err != nil {
@@ -674,7 +753,7 @@ func (s *Store) countIndependentOperationApprovalsTx(ctx context.Context, tx pgx
 			count++
 		}
 	}
-	return count, nil
+	return base + count, nil
 }
 
 func validateExistingOperationApprovalDecision(ctx context.Context, tx pgx.Tx, d OperationApprovalDecision) (bool, error) {
@@ -731,15 +810,15 @@ func (s *Store) MatchOperationApprovalDecisionCommandTx(ctx context.Context, tx 
 
 // ApplyOperationApprovalStatusTx projects expiry/supersession. A terminal or
 // consumed request never moves backward to a reusable state.
-func (s *Store) ApplyOperationApprovalStatusTx(ctx context.Context, tx pgx.Tx, tenantID, requestID, digest, status string, at time.Time) error {
+func (s *Store) ApplyOperationApprovalStatusTx(ctx context.Context, tx pgx.Tx, tenantID, requestID, digest, status, endedReason string, at time.Time) error {
 	if status != ApprovalStatusExpired && status != ApprovalStatusSuperseded {
 		return fmt.Errorf("store: invalid approval terminal status %q", status)
 	}
 	command, err := tx.Exec(ctx, `
 		UPDATE operation_approval_requests
-		   SET status = $4, updated_at = $5
+		   SET status = $4, updated_at = $5, ended_reason = $6
 		 WHERE tenant_id = $1 AND id = $2 AND intent_digest = $3
-		   AND status IN ('pending', 'approved')`, tenantID, requestID, digest, status, at)
+		   AND status IN ('pending', 'approved')`, tenantID, requestID, digest, status, at, endedReason)
 	if err != nil {
 		return err
 	}
@@ -771,6 +850,24 @@ func (s *Store) getOperationApprovalTx(ctx context.Context, tx pgx.Tx, tenantID,
 		return OperationApprovalRequest{}, ErrApprovalRequestNotFound
 	}
 	return r, err
+}
+
+// LatestOperationApprovalForResource reads the newest request that names one
+// resource, or ErrApprovalRequestNotFound.
+func (s *Store) LatestOperationApprovalForResource(ctx context.Context, tenantID, resourceKind, resourceID, action string) (OperationApprovalRequest, error) {
+	var out OperationApprovalRequest
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		out, err = scanOperationApproval(tx.QueryRow(ctx,
+			`SELECT `+operationApprovalColumns+` FROM operation_approval_requests r
+			  WHERE r.tenant_id = $1 AND r.resource_kind = $2 AND r.resource_id = $3 AND r.action = $4
+			  ORDER BY r.created_at DESC, r.id LIMIT 1`, tenantID, resourceKind, resourceID, action))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrApprovalRequestNotFound
+		}
+		return err
+	})
+	return out, err
 }
 
 func (s *Store) GetOperationApproval(ctx context.Context, tenantID, requestID string) (OperationApprovalRequest, error) {
@@ -837,8 +934,21 @@ func (s *Store) LockOperationApprovalScopeTx(ctx context.Context, tx pgx.Tx, ten
 // terminal status; time cannot turn an invalid grant back into authority.
 func (s *Store) ListOperationApprovals(ctx context.Context, tenantID, status string, limit int) ([]OperationApprovalRequest, error) {
 	return s.ListOperationApprovalsPage(ctx, tenantID, OperationApprovalListOptions{
-		Status: status, Limit: limit, Visibility: AllOperationApprovalDomains(),
+		Status: status, Limit: limit, Visibility: AllOperationApprovals(),
 	})
+}
+
+// CountApprovalsForAdministrators counts the waiting requests that only an administrator may
+// see, for example what an assistant asked for and the release of an uncertain delivery.
+func (s *Store) CountApprovalsForAdministrators(ctx context.Context, tenantID string) (int, error) {
+	resources, actions := OperationApprovalVisibility{authz.Wildcard}.operations()
+	var waiting int
+	err := s.tenantQueryRow(ctx, tenantID, `
+		SELECT count(*) FROM operation_approval_requests
+		 WHERE tenant_id = $1 AND status = 'pending' AND expires_at > now()
+		   AND (resource_kind, action) IN (SELECT * FROM unnest($2::text[], $3::text[]))`,
+		[]any{tenantID, resources, actions}, func(row pgx.Row) error { return row.Scan(&waiting) })
+	return waiting, err
 }
 
 // ListOperationApprovalsPage returns one tenant-scoped reviewer page. Status is
@@ -850,7 +960,8 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 	if options.Limit <= 0 || options.Limit > 500 {
 		options.Limit = 200
 	}
-	if !options.Visibility.CertificateOperations && !options.Visibility.SecretOperations && !options.Visibility.ManagedKeyOperations && !options.Visibility.PAMOperations {
+	resources, actions := options.Visibility.operations()
+	if len(resources) == 0 {
 		return []OperationApprovalRequest{}, nil
 	}
 	afterID := options.AfterID
@@ -891,7 +1002,8 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 			rows, err := tx.Query(ctx, `
 			SELECT `+operationApprovalColumns+` FROM operation_approval_requests r
 			 WHERE r.tenant_id = $1
-			   AND CASE
+			   AND ($8::uuid[] IS NULL OR r.id=ANY($8::uuid[]))
+               AND CASE
 			         WHEN $2 = '' THEN TRUE
 			         WHEN $2 = 'pending' THEN r.expires_at > now() AND (
 			           r.status = 'pending' OR
@@ -904,34 +1016,10 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 			       END
 			   AND ($3::timestamptz IS NULL OR r.created_at < $3
 			        OR (r.created_at = $3 AND r.id < $4::uuid))
-			   AND (
-			        ($6 AND (
-			          (r.resource_kind = 'identity' AND r.action IN ('issue', 'rotate', 'revoke', 'sign'))
-			          OR (r.resource_kind = 'ca_authority' AND r.action = 'issue')
-			          OR (r.resource_kind = 'ephemeral' AND r.action = 'issue')
-			          OR (r.resource_kind = 'code_signing' AND r.action = 'sign')
-			          OR (r.resource_kind IN ('migration_run', 'pqc_migration_run') AND r.action = 'start')
- OR (r.resource_kind = 'ssh_trust_rollout' AND r.action = 'apply')
-			          OR (r.resource_kind = 'ssh_krl_adoption' AND r.action = 'adopt')
-			          OR (r.resource_kind = 'uncertain_delivery' AND r.action = 'release')
-                      OR (r.resource_kind = 'mcp_tool' AND r.action = 'execute')
-			          OR (r.resource_kind = 'adcs_request' AND r.action IN ('approve', 'deny'))
-			          OR (r.resource_kind = 'mdm_device' AND r.action = 'check_in')
-			          OR (r.resource_kind = 'mdm_check_in_wave' AND r.action = 'check_in')
-			        ))
-			        OR ($7 AND r.resource_kind = 'secret' AND r.action IN ('create', 'rotate', 'recover', 'delete', 'undelete'))
-			        OR ($7 AND r.resource_kind = 'secret_promotion' AND r.action = 'promote')
-			        OR ($7 AND r.resource_kind = 'secret_scoped_sync' AND r.action = 'apply')
-		        OR ($8 AND r.resource_kind = 'managed_key'
-		             AND r.action IN ('managedkey:rotate', 'managedkey:revoke', 'managedkey:zeroize'))
-		        OR ($8 AND r.resource_kind = 'code_signing'
-		             AND r.action IN ('csr', 'attach_certificate', 'detach_certificate'))
-		        OR ($9 AND ((r.resource_kind = 'pam' AND r.action = 'activate') OR (r.resource_kind = 'pam_command' AND r.action = 'execute') OR (r.resource_kind = 'pam_service_reconcile' AND r.action = 'reconcile') OR (r.resource_kind = 'cloud_machine' AND r.action IN ('revoke_key','tighten_policy','replace_key'))))
-		       )
+			   AND (r.resource_kind, r.action) IN (SELECT * FROM unnest($6::text[], $7::text[]))
 			 ORDER BY r.created_at DESC, r.id DESC LIMIT $5`,
 				tenantID, options.Status, options.AfterCreatedAt, afterID, options.Limit,
-				options.Visibility.CertificateOperations, options.Visibility.SecretOperations,
-				options.Visibility.ManagedKeyOperations, options.Visibility.PAMOperations)
+				resources, actions, options.RequestIDs)
 			if err != nil {
 				return err
 			}
@@ -972,6 +1060,53 @@ func (s *Store) ListOperationApprovalsPage(ctx context.Context, tenantID string,
 		out = []OperationApprovalRequest{}
 	}
 	return out, err
+}
+
+// ListOpenOperationApprovalsRequestedBy returns the requests a person opened
+// that still wait or still carry an unused approval, oldest first. Offboarding
+// withdraws them.
+func (s *Store) ListOpenOperationApprovalsRequestedBy(ctx context.Context, tenantID, requester string, limit int) ([]OperationApprovalRequest, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 500
+	}
+	var out []OperationApprovalRequest
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT `+operationApprovalColumns+` FROM operation_approval_requests r
+			 WHERE r.tenant_id = $1 AND r.requester = $2
+			   AND r.status IN ('pending', 'approved') AND r.expires_at > now()
+			 ORDER BY r.created_at, r.id LIMIT $3`, tenantID, requester, limit)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (OperationApprovalRequest, error) {
+			return scanOperationApproval(row)
+		})
+		return err
+	})
+	return out, err
+}
+
+// ApprovedKeyCompromiseEventIDs are the events that spent an approval to revoke identityID for a
+// compromised key under one request key, the oldest first. A request key is bound to one request, so
+// there is one at most; the caller checks what the event holds.
+func (s *Store) ApprovedKeyCompromiseEventIDs(ctx context.Context, tenantID, identityID, requestKeyDigest string) ([]string, error) {
+	var ids []string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT consumed_event_id::text FROM operation_approval_requests
+			 WHERE tenant_id = $1 AND resource_kind = 'identity' AND resource_id = $2
+			   AND action = 'revoke' AND to_state = 'revoked' AND reason = 'keyCompromise'
+			   AND status = 'consumed' AND consumed_event_id IS NOT NULL
+			   AND evidence_refs @> jsonb_build_array($3::text)
+			 ORDER BY consumed_at, id LIMIT 4`, tenantID, identityID, "idempotency-key-sha256:"+requestKeyDigest)
+		if err != nil {
+			return err
+		}
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	return ids, err
 }
 
 // ConsumedOperationApprovalForAttempt finds the one already-spent authority for
@@ -1092,6 +1227,37 @@ func (s *Store) ActiveOperationApprovalsForScopeTx(ctx context.Context, tx pgx.T
 	return out, rows.Err()
 }
 
+// ApprovalKeyNamesAnotherCall reports whether requester already asked for approval of
+// another call under the idempotency key that keyRef names. callRef is the evidence that
+// identifies the exact call. Only the requests to run a call count: the operation's own
+// approval of the same call records the same key.
+func (s *Store) ApprovalKeyNamesAnotherCall(ctx context.Context, tenantID, requester, keyRef, callRef string) (bool, error) {
+	var found bool
+	err := s.tenantQueryRow(ctx, tenantID, `SELECT EXISTS (
+		SELECT 1 FROM operation_approval_requests
+		 WHERE tenant_id = $1 AND requester = $2 AND resource_kind = $5
+		   AND evidence_refs ? $3::text AND NOT evidence_refs ? $4::text)`,
+		[]any{tenantID, requester, keyRef, callRef, MCPApprovalKind}, func(row pgx.Row) error { return row.Scan(&found) })
+	return found, err
+}
+
+// ApprovalConsumedForCall says whether the requester's approval of exactly this call has been
+// spent.
+func (s *Store) ApprovalConsumedForCall(ctx context.Context, tenantID, requester, callRef string) (bool, error) {
+	var found bool
+	err := s.tenantQueryRow(ctx, tenantID, `SELECT EXISTS (
+		SELECT 1 FROM operation_approval_requests
+		 WHERE tenant_id = $1 AND requester = $2 AND resource_kind = $3 AND status = $5
+		   AND evidence_refs ? $4::text)`,
+		[]any{tenantID, requester, MCPApprovalKind, callRef, ApprovalStatusConsumed}, func(row pgx.Row) error { return row.Scan(&found) })
+	return found, err
+}
+
+// IdentityApprovalTargetRead is the question that IdentityApprovalTarget asks (WithUpcomingReads).
+func IdentityApprovalTargetRead(tenantID, identityID string) TenantRead {
+	return TenantRead{sql: identityApprovalTargetSQL, args: []any{tenantID, identityID}}
+}
+
 // IdentityApprovalTarget returns the lifecycle state and immutable projection
 // sequence an identity approval must bind. Sequence 0 is the created-but-never-
 // transitioned state. The transaction form locks the identity row so a target
@@ -1175,9 +1341,14 @@ func (s *Store) ValidateOperationApprovalUseTx(ctx context.Context, tx pgx.Tx, t
 		}
 		return r, nil
 	case ApprovalStatusSuperseded:
+		if r.EndedReason == EndedReasonWithdrawn {
+			return OperationApprovalRequest{}, ErrApprovalWithdrawn
+		}
 		return OperationApprovalRequest{}, ErrApprovalSuperseded
 	case ApprovalStatusConsumed:
 		return OperationApprovalRequest{}, ErrApprovalConsumed
+	case ApprovalStatusDenied:
+		return OperationApprovalRequest{}, ErrApprovalDenied
 	default:
 		return OperationApprovalRequest{}, ErrApprovalNotReady
 	}
@@ -1222,6 +1393,24 @@ func (s *Store) ConsumeOperationApprovalTx(ctx context.Context, tx pgx.Tx, tenan
 		return ErrApprovalConsumed
 	}
 	return nil
+}
+
+// ReleaseOperationApprovalTx gives back an approval that one activation consumed
+// when no session was ever started under it: its person got no credential, so
+// the approval may open one session still. It changes nothing when the
+// approval was consumed by another event or a session was started, so it errs
+// toward leaving authority spent.
+func (s *Store) ReleaseOperationApprovalTx(ctx context.Context, tx pgx.Tx, tenantID, requestID, consumedEventID string, at time.Time) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE operation_approval_requests
+		   SET status = 'approved', consumed_at = NULL, consumed_event_id = NULL, updated_at = $4
+		 WHERE tenant_id = $1 AND id = $2 AND status = 'consumed' AND consumed_event_id = $3
+		   AND NOT EXISTS (
+		       SELECT 1 FROM pam_session_approval_links l
+		         JOIN pam_sessions p ON p.tenant_id = l.tenant_id AND p.id = l.session_id
+		        WHERE l.tenant_id = $1 AND l.approval_request_id = $2)`,
+		tenantID, requestID, consumedEventID, at)
+	return err
 }
 
 func validateOperationApprovalUseBinding(r OperationApprovalRequest, use OperationApprovalUse) error {

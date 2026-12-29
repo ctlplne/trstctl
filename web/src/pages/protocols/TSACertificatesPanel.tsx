@@ -17,7 +17,7 @@ const revocationReasons = ["keyCompromise", "superseded", "cessationOfOperation"
 
 function stateTone(state: TSACertificate["state"]): "success" | "critical" | "neutral" {
   if (state === "active") return "success";
-  if (state === "revoked") return "critical";
+  if (state === "revoked" || state === "ended") return "critical";
   return "neutral";
 }
 
@@ -39,6 +39,8 @@ export function TSACertificatesPanel() {
         return t("protocols.tsaCertificates.state.active");
       case "revoked":
         return t("protocols.tsaCertificates.state.revoked");
+      case "ended":
+        return t("protocols.tsaCertificates.state.ended");
       default:
         return t("protocols.tsaCertificates.state.retired");
     }

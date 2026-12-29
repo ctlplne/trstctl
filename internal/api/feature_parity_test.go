@@ -420,6 +420,7 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// M0084 adds getACMECAAPolicy and putACMECAAPolicy (848).
 	// C0463 adds listSSHKRLAdoptions, getSSHKRLAdoption and resetSSHKRLAdoption (851).
 	// C0374 adds detachCodeSigningKeyCertificate (852).
+	// The code-signing key list, disable and enable add three more, withdrawing an approval request one, and getting a key's certificate from a CA one.
 	// C0385 adds the three TPM quote challenge operations (855).
 	// The tenant single-operator setting adds getSingleOperator and putSingleOperator (857).
 	// The tenant provider permissions add getProviderPermissions and putProviderPermissions (859).
@@ -432,6 +433,12 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 	// The application view adds a membership decision, a scoped recheck and a signed report.
 	// Pin both method and path so an unrelated operation cannot replace one.
 	for _, want := range []struct{ method, path, id string }{
+		{"get", "/api/v1/ownership/expiry-coverage", "getExpiryCoverage"},
+		{"put", "/api/v1/ownership/expiry-coverage", "changeExpiryCoverage"},
+		{"post", "/api/v1/notifications/{id}/accept", "acceptExpiryNotice"},
+		{"post", "/api/v1/notifications/{id}/handoff", "handOffExpiryNotice"},
+		{"post", "/api/v1/notifications/{id}/resolve", "resolveExpiryNotice"},
+		{"post", "/api/v1/connectors/deliveries/{id}/retry", "retryHostDelivery"},
 		{"post", "/api/v1/identities/{id}/application/backends", "reviewApplicationBackends"},
 		{"post", "/api/v1/identities/{id}/application/backends/verify", "verifyApplicationBackends"},
 		{"get", "/api/v1/identities/{id}/application/cbom", "exportApplicationCBOM"},
@@ -448,8 +455,35 @@ func openAPIOperationIDs(t *testing.T, doc map[string]any) map[string]bool {
 			t.Fatalf("OpenAPI %s %s = %v, want %s", want.method, want.path, op["operationId"], want.id)
 		}
 	}
-	if len(out) != 882 {
-		t.Fatalf("OpenAPI operationIds = %d, want 882", len(out))
+	// Listing the ServiceNow and Jira tickets and closing one make 936, trying the
+	// retirement of a rotation again 937, and checking an external CA 938. Five for the
+	// agents of the broker and testing a trust source make 944.
+	// The four Workload API identity routes make 948. Handing sites over and listing the
+	// handed-over ones make 950, ending a provider's work session 951. Taking certificates
+	// back, revoking a serial of a private CA and refusing a proposed rule make 954. Taking a
+	// handed-over site back makes 955. A person's own access keys and the organization's rule
+	// for them make 960. Taking services of a CA compromise run back, revoking what it
+	// replaced and removing the anchors of the CA make 963. Reading every change of a
+	// provider's work session makes 964. Asking a CA for a renewal window now makes 965.
+	// Listing, putting back and handing over changed host files make 968. Making and
+	// exchanging a code-signing key make 970. Reading how the installation is governed and
+	// trying a rule on past requests make 972. Deleting a discovery source, and listing and
+	// removing what was written into accounts, make 976. Listing, opening, showing and closing
+	// an incident of compromise make 980, listing the reconciled offline emergency certificates
+	// 981 and publishing the last revocation list of a CA 982. Reading a tenant's DNS names
+	// and asking for one more make 984. The estate routes make 1002. Marking a reconciled
+	// emergency certificate as to be revoked makes 1003. The estate's fetch list, its
+	// confirmation and the preview of a card make 1006. Reading, saving, switching on and
+	// switching off a tenant's recorded sign-in make 1010. The ServiceNow sync makes 1022,
+	// the cases for privileged access 1039, listing and revoking what is left of a
+	// move to another CA 1041, the recurring access reviews 1057, central policy
+	// for several installations 1087, the migration across forests 1107, reading one
+	// rule version 1108, ordered rollouts and their runs 1123, reading,
+	// setting and testing how the source of a sign-in is asked again 1126, and allowing
+	// and withdrawing a software key for one destination 1128.
+	// Keys in an appliance's HSM: the support table, the keys and marking one removed 1131.
+	if len(out) != 1131 {
+		t.Fatalf("OpenAPI operationIds = %d, want 1131", len(out))
 	}
 	return out
 }

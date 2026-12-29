@@ -234,9 +234,8 @@ const approvedTargetFenceColumns = `
 	event_type, schema_version, event_time, event_actor, event_payload, payload_sha256,
 	semantic_sha256, approval, claim_state, created_at, updated_at`
 
-func scanApprovedTargetFence(row pgx.Row) (ApprovedTargetFence, error) {
+func scanApprovedTargetFence(row pgx.Row) (out ApprovedTargetFence, failed error) {
 	var (
-		out      ApprovedTargetFence
 		actor    []byte
 		approval []byte
 	)
@@ -245,21 +244,22 @@ func scanApprovedTargetFence(row pgx.Row) (ApprovedTargetFence, error) {
 		&out.EventType, &out.SchemaVersion, &out.EventTime, &actor, &out.Payload,
 		&out.PayloadDigest, &out.SemanticDigest, &approval, &out.ClaimState,
 		&out.CreatedAt, &out.UpdatedAt); err != nil {
-		return ApprovedTargetFence{}, err
+		return out, err
 	}
+	defer func() { failed = Contradiction(failed) }()
 	if len(actor) != 0 {
 		if err := json.Unmarshal(actor, &out.Actor); err != nil {
-			return ApprovedTargetFence{}, fmt.Errorf("store: decode approved target fence actor: %w", err)
+			return out, fmt.Errorf("store: decode approved target fence actor: %w", err)
 		}
 	}
 	if len(out.PayloadDigest) != 64 || crypto.SHA256Hex(out.Payload) != out.PayloadDigest {
-		return ApprovedTargetFence{}, errors.New("store: approved target fence payload digest mismatch")
+		return out, errors.New("store: approved target fence payload digest mismatch")
 	}
 	if err := json.Unmarshal(approval, &out.Approval); err != nil {
-		return ApprovedTargetFence{}, fmt.Errorf("store: decode approved target fence capability: %w", err)
+		return out, fmt.Errorf("store: decode approved target fence capability: %w", err)
 	}
 	if out.ClaimState != ApprovedTargetClaimed {
-		return ApprovedTargetFence{}, fmt.Errorf("store: approved target fence has invalid claim state %q", out.ClaimState)
+		return out, fmt.Errorf("store: approved target fence has invalid claim state %q", out.ClaimState)
 	}
 	return out, nil
 }
@@ -293,14 +293,10 @@ func (s *Store) ListApprovedTargetFences(ctx context.Context, tenantID string) (
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
-			fence, err := scanApprovedTargetFence(rows)
-			if err != nil {
-				return err
-			}
-			out = append(out, fence)
-		}
-		return rows.Err()
+		found, err := scanCommands(rows, scanApprovedTargetFence,
+			func(f ApprovedTargetFence) (string, string) { return f.TenantID, f.EventID })
+		out = append(out, found...)
+		return err
 	})
 	return out, err
 }
@@ -605,6 +601,10 @@ func recoverUniquePostgresNanosecondRemainder(
 	return exact, nil
 }
 
+// ErrApprovedTargetSettled refuses a claim for a command that has already been
+// carried out.
+var ErrApprovedTargetSettled = fmt.Errorf("%w: this approved command has just been carried out", ErrIdempotencyConflict)
+
 // ClaimApprovedTargetFence atomically stores the first canonical event and
 // consumes the exact approval into that event ID before Append. A broker ACK can
 // now be lost with the SQL projection without making the grant reusable: the
@@ -694,6 +694,12 @@ func (s *Store) claimApprovedTargetFenceUnbarriered(
 		request, err := s.getOperationApprovalTx(ctx, tx, candidate.TenantID, canonical.Approval.RequestID, true)
 		if err != nil {
 			return err
+		}
+		// A claim that had to be made, although the approval is already spent on
+		// this event, follows a try that finished and removed its own claim.
+		// Keeping this one would leave a command that nothing can complete.
+		if created && request.Status == ApprovalStatusConsumed && request.ConsumedEventID == canonical.EventID {
+			return ErrApprovedTargetSettled
 		}
 		canonicalUse := canonical.Approval.use(request.Requester)
 		if err := s.ConsumeOperationApprovalTx(ctx, tx, candidate.TenantID, canonicalUse,

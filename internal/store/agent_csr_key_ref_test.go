@@ -151,11 +151,16 @@ func TestAgentCSRKeySQLMatchersAcceptBothShapes(t *testing.T) {
 	}
 	payload := fmt.Sprintf(`{"identity_id":%q,"target_id":"t-1"}`, identityID)
 	jobs := map[string]int64{}
-	for _, name := range []string{"legacy", "ref", "other"} {
+	for _, name := range []string{"legacy", "ref", "other", "led"} {
+		// A step of a run that a person leads is a host job of its own kind.
+		role := "host"
+		if name == "led" {
+			role = store.LedHostAgentRole
+		}
 		var id int64
 		if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `INSERT INTO outbox(tenant_id,destination,payload,idempotency_key,required_agent_role) VALUES($1,'endpoint.renew',$2,$3,'host') RETURNING id`,
-				tenantA, []byte(payload), "csr-ref-"+name).Scan(&id)
+			return tx.QueryRow(ctx, `INSERT INTO outbox(tenant_id,destination,payload,idempotency_key,required_agent_role) VALUES($1,'endpoint.renew',$2,$3,$4) RETURNING id`,
+				tenantA, []byte(payload), "csr-ref-"+name, role).Scan(&id)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -164,6 +169,7 @@ func TestAgentCSRKeySQLMatchersAcceptBothShapes(t *testing.T) {
 	const digest = "0123456789abcdef"
 	keys := map[string]string{"legacy": store.AgentCSRLegacyKey(jobs["legacy"], 0, digest)}
 	keys["ref"], _ = store.AgentCSRKey(tenantA, jobs["ref"], 0, digest)
+	keys["led"], _ = store.AgentCSRKey(tenantA, jobs["led"], 0, digest)
 	// Another tenant's reference for a job of this tenant names no job here.
 	keys["other"], _ = store.AgentCSRKey(tenantB, jobs["other"], 0, digest)
 	certs := map[string]store.Certificate{}
@@ -184,8 +190,8 @@ func TestAgentCSRKeySQLMatchersAcceptBothShapes(t *testing.T) {
 	for _, c := range got {
 		have[c.Fingerprint] = true
 	}
-	if !have["csr-ref-cert-legacy"] || !have["csr-ref-cert-ref"] || have["csr-ref-cert-other"] {
-		t.Fatalf("revocation candidates = %v, want the legacy and reference certificates and not another tenant's reference", have)
+	if !have["csr-ref-cert-legacy"] || !have["csr-ref-cert-ref"] || !have["csr-ref-cert-led"] || have["csr-ref-cert-other"] {
+		t.Fatalf("revocation candidates = %v, want the legacy, the reference and the led certificates and not another tenant's reference", have)
 	}
 	if ok, err := s.IdentityOwnsCertificateFingerprint(ctx, tenantA, identityID, "csr-ref-cert-ref"); err != nil || !ok {
 		t.Fatalf("identity does not own the reference-keyed certificate: %v %v", ok, err)
@@ -193,12 +199,16 @@ func TestAgentCSRKeySQLMatchersAcceptBothShapes(t *testing.T) {
 	if bound, err := s.CertificateBoundToAnotherIdentity(ctx, tenantA, "22000000-0000-4000-8000-0000000001ff", "csr-ref-cert-ref"); err != nil || !bound {
 		t.Fatalf("reference-keyed certificate is not bound to its job's identity: %v %v", bound, err)
 	}
-	bindings, err := s.CertificateIdentityBindings(ctx, tenantA, []string{certs["legacy"].ID, certs["ref"].ID, certs["other"].ID})
+	bindings, err := s.CertificateIdentityBindings(ctx, tenantA, []string{certs["legacy"].ID, certs["ref"].ID, certs["led"].ID, certs["other"].ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(bindings[certs["legacy"].ID]) != 1 || len(bindings[certs["ref"].ID]) != 1 || len(bindings[certs["other"].ID]) != 0 {
+	if len(bindings[certs["legacy"].ID]) != 1 || len(bindings[certs["ref"].ID]) != 1 || len(bindings[certs["led"].ID]) != 1 || len(bindings[certs["other"].ID]) != 0 {
 		t.Fatalf("bindings = %v", bindings)
+	}
+	// A page knows the keys and hands their references to the statement itself.
+	if facts := wantPageFacts(t, s, tenantA, time.Now()); len(facts.Identities) != 3 {
+		t.Fatalf("bindings on the page = %v", facts.Identities)
 	}
 	for name, job := range map[string]int64{"legacy": jobs["legacy"], "ref": jobs["ref"]} {
 		key, found, err := s.AgentJobSignedRequestKey(ctx, tenantA, job)

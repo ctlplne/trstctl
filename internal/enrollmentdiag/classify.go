@@ -3,11 +3,14 @@
 package enrollmentdiag
 
 import (
+	"context"
 	"errors"
 	"net"
 	"strings"
 
+	"trstctl.com/trstctl/internal/bulkhead"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/profile"
 )
 
 // Turning a real failure into a diagnosis (epic I4).
@@ -36,9 +39,39 @@ import (
 // not read the challenge at all, as opposed to reading a wrong value.
 var ErrChallengeNotVisible = errors.New("enrollmentdiag: challenge not visible")
 
+// Undecided reports whether an enrollment ended without a verdict, because the signer did
+// not answer or time ran out, with the reason for the audit log and how many seconds the
+// client should wait. Such a client must hear that it may ask again: a refusal tells a
+// device to stop, and stands in the audit log as a denial nobody made.
+func Undecided(err error) (reason, retryAfter string, undecided bool) {
+	switch {
+	case errors.Is(err, crypto.ErrSignerUnavailable):
+		return "the signer did not answer", "5", true
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "enrollment did not finish before its deadline", "1", true
+	}
+	return "", "", false
+}
+
 func ClassifyACME(step Step, problemType string, err error) Diagnosis {
+	if errors.Is(err, crypto.ErrSignerUnavailable) {
+		return Diagnose(ProtocolACME, StepIssue, CauseSignerUnavailable)
+	}
+	if errors.Is(err, profile.ErrApprovalRequired) {
+		return Diagnose(ProtocolACME, StepAuthorize, CauseApprovalRequired)
+	}
 	if step == StepIssue && crypto.IsLeafValidityViolation(err) {
 		return Diagnose(ProtocolACME, step, CauseValidityNotPermitted)
+	}
+	var failure *ChallengeFailure
+	if errors.As(err, &failure) {
+		return failure.diagnose(step)
+	}
+	var clientRecord *ClientRecordFailure
+	if errors.As(err, &clientRecord) {
+		d := Diagnose(ProtocolACME, orDefault(step, StepValidation), CauseChallengeNotVisible)
+		d.Summary, d.Remediation = clientRecord.words()
+		return d
 	}
 	switch normalizeProblem(problemType) {
 	case "dns", "connection":
@@ -80,6 +113,11 @@ func ClassifyACME(step Step, problemType string, err error) Diagnosis {
 // produce fewer confident diagnoses, not the same number with worse evidence.
 func ClassifyEST(step Step, status int, err error) Diagnosis {
 	switch {
+	case errors.Is(err, crypto.ErrSignerUnavailable):
+		return Diagnose(ProtocolEST, StepIssue, CauseSignerUnavailable)
+	case isCommonFailure(err):
+		d, _ := classifyCommon(ProtocolEST, step, err)
+		return d
 	case isUnreachable(err):
 		return Diagnose(ProtocolEST, orDefault(step, StepAccount), CauseResponderUnreachable)
 	case status == 401:
@@ -97,12 +135,75 @@ func ClassifyEST(step Step, status int, err error) Diagnosis {
 	return Diagnose(ProtocolEST, orDefault(step, StepUnknownStep), CauseUnknown)
 }
 
+func isCommonFailure(err error) bool {
+	_, ok := classifyCommon(ProtocolEST, "", err)
+	return ok
+}
+
+// classifyCommon places the failures every protocol shares: the worker pool
+// was full, the deadline passed, the request's key was refused, a renewal did
+// not keep its identity, or the issuer refused a name or the profile.
+func classifyCommon(p Protocol, step Step, err error) (Diagnosis, bool) {
+	switch {
+	case err == nil:
+		return Diagnosis{}, false
+	case errors.Is(err, bulkhead.ErrRejected):
+		return Diagnose(p, orDefault(step, StepIssue), CauseCapacityFull), true
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return Diagnose(p, orDefault(step, StepIssue), CauseTimedOut), true
+	case RefusedKey(err):
+		d := Diagnose(p, orDefault(step, StepIssue), CauseKeyRefused)
+		if detail := KeyRefusalDetail(err); detail != "" {
+			d.Summary = "The key in the request was refused: " + detail + "."
+		}
+		return d, true
+	case errors.Is(err, crypto.ErrCSRNotBoundToIdentity):
+		return identityMismatch(p, step, err), true
+	}
+	return Diagnosis{}, false
+}
+
+// RefusedKey reports whether err refuses the key of a request: a weak or compromised
+// key, a key type the server does not support, or a key below what the rule asks for.
+func RefusedKey(err error) bool {
+	return crypto.RefusedSubjectKey(err) || profile.KeyRefusalDetail(err) != ""
+}
+
+// KeyRefusalDetail says which key was refused and why, or returns "".
+func KeyRefusalDetail(err error) string {
+	if detail := crypto.SubjectKeyRefusalDetail(err); detail != "" {
+		return detail
+	}
+	return profile.KeyRefusalDetail(err)
+}
+
+// identityMismatch names what differs between a renewal request and the
+// certificate that authenticated it. The wrapped error carries the two
+// values, which come from the operator's own certificate and the request.
+func identityMismatch(p Protocol, step Step, err error) Diagnosis {
+	d := Diagnose(p, orDefault(step, StepAuthorize), CauseNameNotPermitted)
+	detail := strings.TrimPrefix(err.Error(), crypto.ErrCSRNotBoundToIdentity.Error()+": ")
+	d.Summary = "A renewal must keep the identity of the certificate that signs it: " + detail + "."
+	d.Remediation = "Renew with a request that has the same subject and the same subject alternative names as the current certificate; only the key may change. " +
+		"To change a name, enroll again on the main listener instead of renewing."
+	return d
+}
+
 // ClassifySCEP diagnoses a SCEP failure from its failInfo and step.
 //
 // The failInfo values are a closed set from RFC 8894, but a deliberately coarse
 // one: badRequest covers most of what can go wrong. So only the values that map
 // to exactly one remediation are classified.
 func ClassifySCEP(step Step, failInfo string, err error) Diagnosis {
+	if errors.Is(err, crypto.ErrSignerUnavailable) {
+		return Diagnose(ProtocolSCEP, StepIssue, CauseSignerUnavailable)
+	}
+	if errors.Is(err, profile.ErrApprovalRequired) {
+		return Diagnose(ProtocolSCEP, StepAuthorize, CauseApprovalRequired)
+	}
+	if d, ok := classifyCommon(ProtocolSCEP, step, err); ok {
+		return d
+	}
 	switch strings.ToLower(strings.TrimSpace(failInfo)) {
 	case "badalg", "badmessagecheck":
 		// The request did not verify. For SCEP that is the challenge password
@@ -131,19 +232,74 @@ const (
 	CMPReasonProtectionRejected CMPReason = "protection_rejected"
 	CMPReasonIdentityMismatch   CMPReason = "identity_mismatch"
 	CMPReasonCapacityRejected   CMPReason = "capacity_rejected"
-	CMPReasonUnknown            CMPReason = "unknown"
+	// CMPReasonBadRequest is a body that is empty, too large or not a PKIMessage
+	// this server accepts.
+	CMPReasonBadRequest CMPReason = "bad_request"
+	// CMPReasonTrustMissing and CMPReasonTrustInvalid: no client trust anchors
+	// are configured, or the configured file does not parse.
+	CMPReasonTrustMissing CMPReason = "trust_missing"
+	CMPReasonTrustInvalid CMPReason = "trust_invalid"
+	CMPReasonUnknown      CMPReason = "unknown"
+	// CMPReasonProtectionMissing: the request carried no protection
+	// certificate. CMPReasonChainIncomplete: it carried the certificate but
+	// not the CA that issued it.
+	CMPReasonProtectionMissing CMPReason = "protection_missing"
+	CMPReasonChainIncomplete   CMPReason = "chain_incomplete"
 )
+
+// CMPReasons lists every closed reason except CMPReasonUnknown. Each one is
+// placed at a specific cause.
+func CMPReasons() []CMPReason {
+	return []CMPReason{
+		CMPReasonProtectionRejected, CMPReasonIdentityMismatch, CMPReasonCapacityRejected,
+		CMPReasonBadRequest, CMPReasonTrustMissing, CMPReasonTrustInvalid,
+		CMPReasonProtectionMissing, CMPReasonChainIncomplete,
+	}
+}
 
 // ClassifyCMP diagnoses a CMP refusal from the handler's closed reason code.
 // Unrecognized codes are unknown on purpose: protocol prose and wrapped error
 // strings are not reliable evidence for sending an operator to a credential,
 // policy, or capacity control.
 func ClassifyCMP(step Step, reason CMPReason, err error) Diagnosis {
+	if errors.Is(err, crypto.ErrSignerUnavailable) {
+		return Diagnose(ProtocolCMP, StepIssue, CauseSignerUnavailable)
+	}
+	if errors.Is(err, profile.ErrApprovalRequired) {
+		return Diagnose(ProtocolCMP, StepAuthorize, CauseCMPApprovalRequired)
+	}
+	if d, ok := classifyCommon(ProtocolCMP, step, err); ok {
+		return d
+	}
 	switch reason {
+	case CMPReasonBadRequest:
+		d := Diagnose(ProtocolCMP, orDefault(step, StepOrder), CauseRequestMalformed)
+		d.Summary = "The request is not a PKIMessage this server accepts."
+		d.Remediation = "Send a DER PKIMessage by HTTP POST with Content-Type application/pkixcmp. Only a p10cr is answered; kur, ir and cr are not served yet. The body must arrive whole."
+		return d
+	case CMPReasonTrustMissing:
+		d := Diagnose(ProtocolCMP, orDefault(step, StepAccount), CauseTrustAnchorsMissing)
+		d.Summary = "No CMP client trust anchors are configured, so every request is refused."
+		return d
+	case CMPReasonTrustInvalid:
+		d := Diagnose(ProtocolCMP, orDefault(step, StepAccount), CauseTrustAnchorsMissing)
+		d.Summary = "The CMP client trust anchor file could not be read, so every request is refused."
+		d.Remediation = "Check that protocols.cmp_client_trust_anchor_file is a PEM bundle of certificates, then restart the control plane."
+		return d
 	case CMPReasonProtectionRejected:
 		return Diagnose(ProtocolCMP, orDefault(step, StepAccount), CauseClientCertRejected)
+	case CMPReasonProtectionMissing:
+		return Diagnose(ProtocolCMP, orDefault(step, StepAccount), CauseCMPNoProtection)
+	case CMPReasonChainIncomplete:
+		return Diagnose(ProtocolCMP, orDefault(step, StepAccount), CauseCMPIntermediate)
 	case CMPReasonIdentityMismatch:
-		return Diagnose(ProtocolCMP, orDefault(step, StepAuthorize), CauseNameNotPermitted)
+		d := Diagnose(ProtocolCMP, orDefault(step, StepAuthorize), CauseNameNotPermitted)
+		d.Summary = "The request does not match the identity on the CMP protection certificate."
+		if _, detail, found := strings.Cut(errText(err), crypto.ErrCSRNotBoundToIdentity.Error()+": "); found {
+			d.Summary = "The request does not match the identity on the CMP protection certificate: " + detail + "."
+		}
+		d.Remediation = "Compare the complete DER-encoded subject, including string types and organizational units. Identical printed names can have different encodings. Check each requested SAN against the protection certificate before retrying."
+		return d
 	case CMPReasonCapacityRejected:
 		return Diagnose(ProtocolCMP, orDefault(step, StepIssue), CauseCapacityFull)
 	}
@@ -225,4 +381,27 @@ func orDefault(step, fallback Step) Step {
 		return fallback
 	}
 	return step
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// ClientCertRefused diagnoses a client certificate that the EST mutual-TLS
+// listener refused during the handshake. reason is "unknown_issuer", "expired"
+// or anything else for another failure.
+func ClientCertRefused(reason string) Diagnosis {
+	d := Diagnose(ProtocolEST, StepAccount, CauseClientCertRejected)
+	switch reason {
+	case "unknown_issuer":
+		d.Summary = "A device presented a client certificate that the enrollment CA did not issue."
+		d.Remediation = "Check that the device renews with the certificate EST issued to it, and that it was not replaced by a certificate from another CA. A device without a valid certificate enrolls again on the main EST address with its access key."
+	case "expired":
+		d.Summary = "A device presented a client certificate that has expired."
+		d.Remediation = "Enroll the device again on the main EST address with its access key. To avoid this, renew on the mutual-TLS address before the certificate ends."
+	}
+	return d
 }

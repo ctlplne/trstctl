@@ -30,8 +30,8 @@ func (n *releasingNotifier) Release() { n.releases++ }
 
 type fixedChannelResolver struct{ channel notify.Notifier }
 
-func (r fixedChannelResolver) ResolveNotificationChannels(context.Context, string, []string) ([]notify.Notifier, error) {
-	return []notify.Notifier{r.channel}, nil
+func (r fixedChannelResolver) ResolveNotificationChannels(context.Context, string, []string) (notify.ChannelSelection, error) {
+	return notify.ChannelSelection{Channels: []notify.Notifier{r.channel}, Overrides: map[string]string{r.channel.Name(): "tenant:test"}}, nil
 }
 
 type contextBlockingNotifier struct {
@@ -550,6 +550,20 @@ func TestFormatMessage(t *testing.T) {
 	}
 }
 
+// A personal request is queued with the owner's ID only; the mail leaves the ID out
+// and the team's mail names the owner.
+func TestFormatMessageLeavesAnOwnerIDOutOfAPersonalRequest(t *testing.T) {
+	const id = "3b569a49-1111-2222-3333-444444444444"
+	personal := notify.FormatMessage(notify.Alert{Kind: notify.KindCertificateExpiry, Subject: "portal.test", OwnerID: id, Response: &notify.ExpiryRequest{}})
+	if strings.Contains(personal, id) || strings.Contains(personal, "owner") {
+		t.Errorf("personal request shows the owner ID: %q", personal)
+	}
+	team := notify.FormatMessage(notify.Alert{Kind: notify.KindCertificateExpiry, Subject: "portal.test", OwnerID: id, OwnerName: "David"})
+	if !strings.Contains(team, "owner David") {
+		t.Errorf("team message lost the owner's name: %q", team)
+	}
+}
+
 // A103: a scheduled report notice goes to exactly the channel its schedule
 // named, never fanned out to every channel, and a channel that is no longer
 // configured fails the delivery visibly instead of being skipped.
@@ -584,5 +598,27 @@ func TestContainmentAlertReferencesInText(t *testing.T) {
 		if !strings.Contains(message, ref) || strings.Contains(unrelated, ref) {
 			t.Errorf("expected %s only in the containment message", ref)
 		}
+	}
+}
+
+// Times in notices about expiry are in UTC, and the text says so.
+func TestExpiryNoticeNamesUTC(t *testing.T) {
+	at := time.Date(2026, 12, 23, 6, 7, 8, 0, time.FixedZone("CET", 3600))
+	got := notify.FormatMessage(notify.Alert{Kind: notify.KindCertificateExpiry, Subject: "site.example", NotAfter: at})
+	if !strings.Contains(got, "not after 2026-12-23 05:07:08 UTC") {
+		t.Fatalf("expiry message = %q; want the time in UTC and the word UTC", got)
+	}
+	got = notify.FormatMessage(notify.Alert{Kind: notify.KindCAHorizon, Subject: "root", NotAfter: at})
+	if !strings.Contains(got, "not after 2026-12-23 UTC") {
+		t.Fatalf("CA message = %q", got)
+	}
+}
+
+// An owner record's ID tells a reader nothing, so no message shows one in place of a name.
+func TestFormatMessageNeverShowsAnOwnerIDAsTheOwner(t *testing.T) {
+	const id = "3b569a49-1111-2222-3333-444444444444"
+	team := notify.FormatMessage(notify.Alert{Kind: notify.KindCertificateExpiry, Subject: "portal.test", OwnerID: id})
+	if strings.Contains(team, id) {
+		t.Errorf("message shows the owner ID: %q", team)
 	}
 }

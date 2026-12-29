@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
@@ -17,6 +18,7 @@ import (
 	"trstctl.com/trstctl/internal/firstrun"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/privacy"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 
 	"github.com/google/uuid"
@@ -25,6 +27,8 @@ import (
 // LocalResetOptions names the account whose local sign-in is recovered.
 type LocalResetOptions struct {
 	Username string
+	// Reason, HostUser and HostName are what a provider's customer reads about the command.
+	Reason, HostUser, HostName string
 }
 
 // LocalResetResult is what the host command shows. Link holds the one-time
@@ -60,10 +64,44 @@ func RunLocalSigninReset(ctx context.Context, cfg *config.Config, opts LocalRese
 	var result *LocalResetResult
 	err = withExistingLocalRecovery(ctx, cfg, "reset", func(ctx context.Context, st *store.Store, orch *orchestrator.Orchestrator, tenantID string) error {
 		var err error
-		result, err = issueHostReset(ctx, cfg, st, orch, tenantID, username, ttl)
+		result, err = recordedHostReset(ctx, cfg, st, orch, tenantID, username, ttl, opts)
 		return err
 	})
 	return result, err
+}
+
+// recordedHostReset is issueHostReset for a command: in a provider's customer that its own
+// people hold, it needs a reason and is put into their history.
+func recordedHostReset(ctx context.Context, cfg *config.Config, st *store.Store, orch *orchestrator.Orchestrator, tenantID, username string, ttl time.Duration, opts LocalResetOptions) (*LocalResetResult, error) {
+	opts.Reason = strings.TrimSpace(opts.Reason)
+	held, err := hostResetHeld(ctx, st, tenantID, opts.Reason)
+	if err != nil {
+		return nil, err
+	}
+	result, err := issueHostReset(ctx, cfg, st, orch, tenantID, username, ttl)
+	if err != nil || !held {
+		return result, err
+	}
+	ends := result.ExpiresAt.UTC()
+	if err := orch.RecordProviderHostAction(ctx, tenantID, projections.ProviderHostAction{Action: projections.HostActionSigninReset,
+		By: hostActor(opts.HostUser, opts.HostName), Subject: username, ExpiresAt: &ends, Reason: opts.Reason, At: time.Now().UTC()}); err != nil {
+		secret.Wipe(result.Link)
+		return nil, err
+	}
+	return result, nil
+}
+
+// hostResetHeld reports whether the reset is made in a provider's customer that its own
+// people hold, and refuses one there that says no reason.
+func hostResetHeld(ctx context.Context, st *store.Store, tenantID, reason string) (bool, error) {
+	held, err := heldProviderCustomer(ctx, st, tenantID)
+	if err != nil {
+		return false, fmt.Errorf("local-signin reset: %w", err)
+	}
+	if held && strings.TrimSpace(reason) == "" {
+		return false, errors.New("local-signin reset: this customer's own people hold the workspace and read what is done here. Add --reason <why>")
+	}
+	return held, nil
 }
 
 // RunLocalSigninEnable restores the claimed tenant's local sign-in policy when
@@ -80,7 +118,7 @@ func enableHostLocalSignin(ctx context.Context, orch *orchestrator.Orchestrator,
 
 func withExistingLocalRecovery(ctx context.Context, cfg *config.Config, operation string, run func(context.Context, *store.Store, *orchestrator.Orchestrator, string) error) error {
 	logger := slog.New(slog.NewTextHandler(discardWriter{}, &slog.HandlerOptions{Level: slog.LevelError}))
-	dsn, stopPG, err := openDatastore(cfg.Postgres, logger)
+	dsn, stopPG, err := openDatastore(cfg, logger)
 	if err != nil {
 		return err
 	}
@@ -104,7 +142,7 @@ func withExistingLocalRecovery(ctx context.Context, cfg *config.Config, operatio
 		return fmt.Errorf("local-signin %s: load existing deployment key: %w", operation, err)
 	}
 	defer deployment.Destroy()
-	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, cfg)
+	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, signerLicenseConfig(ctx, cfg, st))
 	if err != nil {
 		return fmt.Errorf("local-signin %s: audit signing key: %w", operation, err)
 	}
@@ -146,7 +184,22 @@ func issueHostReset(ctx context.Context, cfg *config.Config, st *store.Store, or
 	if _, have, err := st.LocalCredentialFor(ctx, tenantID, username); err != nil {
 		return nil, fmt.Errorf("local-signin reset: %w", err)
 	} else if !have {
+		count, err := st.TenantCountUpToTwo(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("local-signin reset: %w", err)
+		}
+		if count > 1 {
+			return nil, fmt.Errorf("local-signin reset: %q has no local passphrase on this install. If this person belongs to an organization other than the installation's first one: %s", username, api.OtherOrganizationSignInAdvice)
+		}
 		return nil, fmt.Errorf("local-signin reset: %q has no local passphrase on this install", username)
+	}
+	// A reset link only helps an account that can sign in locally. A former
+	// local account that was offboarded, or re-added through the member API,
+	// comes back with a new invitation instead.
+	if _, status, bound, found, _, err := st.MemberSessionAuthorityWithSource(ctx, tenantID, username); err != nil {
+		return nil, fmt.Errorf("local-signin reset: %w", err)
+	} else if !found || status != "active" || bound != "local" {
+		return nil, fmt.Errorf("local-signin reset: %q is not an active local account (it was offboarded, or re-added without local sign-in); an administrator brings it back with a new invitation from Operations, People and roles", username)
 	}
 
 	canonical, err := firstrun.GenerateSecret()

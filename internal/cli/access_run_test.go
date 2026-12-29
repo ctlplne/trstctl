@@ -92,6 +92,27 @@ func TestAccessRunGivesTheChildOnlyTheRunTokenAndRevokesIt(t *testing.T) {
 	}
 }
 
+// The caller's token file is as much the caller's own token as the variable is, so the
+// command is not told where it is.
+func TestAccessRunDoesNotTellTheChildWhereTheCallersTokenFileIs(t *testing.T) {
+	envPath, err := exec.LookPath("env")
+	if err != nil {
+		t.Skip("env command not available")
+	}
+	t.Setenv("TRSTCTL_TOKEN_FILE", "/run/secrets/callers-own-token")
+	s := &accessRunServer{}
+	srv := httptest.NewServer(s.handler(t))
+	t.Cleanup(srv.Close)
+	code, stdout, stderr := run(t, []string{"access", "run", "--bundle", "deploy", "--", envPath},
+		cli.Env{Server: srv.URL, Token: "machine-token", HTTPClient: srv.Client()}, "")
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr)
+	}
+	if strings.Contains(stdout, "TRSTCTL_TOKEN_FILE") || strings.Contains(stdout, "callers-own-token") {
+		t.Fatalf("the child was told where the caller's token file is:\n%s", stdout)
+	}
+}
+
 func TestAccessRunKeepsTheRunAndPassesTheExitCode(t *testing.T) {
 	shPath, err := exec.LookPath("sh")
 	if err != nil {

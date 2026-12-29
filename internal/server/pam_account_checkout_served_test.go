@@ -150,6 +150,19 @@ func TestServedAccountCheckoutA271(t *testing.T) {
 		if status != http.StatusAccepted || json.Unmarshal(raw, &review) != nil || review.RequiredApprovals < 1 || review.RequiredApprovals > len(reviewers) {
 			t.Fatalf("request %s = %d %s", a.target, status, raw)
 		}
+		// Asked too early, the answer names the review and its digest, so an
+		// approver at a command line need not look them up.
+		status, raw = secretsReqKey(t, sh, http.MethodPost, "/api/v1/access/checkouts/"+review.RequestID+"/reveal", requester, "a271co-early-"+a.target,
+			map[string]any{"approval_request_id": review.ApprovalRequestID, "intent_digest": review.IntentDigest})
+		var waiting struct {
+			Code              string `json:"code"`
+			ApprovalRequestID string `json:"approval_request_id"`
+			IntentDigest      string `json:"intent_digest"`
+		}
+		if status != http.StatusConflict || json.Unmarshal(raw, &waiting) != nil || waiting.Code != "pam_checkout_approval_required" ||
+			waiting.ApprovalRequestID != review.ApprovalRequestID || waiting.IntentDigest != review.IntentDigest {
+			t.Fatalf("reveal of %s before approval = %d %s", a.target, status, raw)
+		}
 		for i, reviewer := range reviewers[:review.RequiredApprovals] {
 			if status, body := secretsReqKey(t, sh, http.MethodPost, "/api/v1/approval-requests/"+review.ApprovalRequestID+"/approvals",
 				reviewer, "a271co-approve-"+a.target+"-"+strconv.Itoa(i), map[string]any{"intent_digest": review.IntentDigest}); status != http.StatusOK {

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -61,6 +62,10 @@ func newDatabaseWithConfig(config Config) *EmbeddedPostgres {
 	)
 	cacheLocator := defaultCacheLocator(config.cachePath, versionStrategy)
 	client := netsec.SafeClient(30 * time.Second)
+	initialize := defaultInitDatabase
+	if config.ephemeral {
+		initialize = ephemeralInitDatabase
+	}
 	return &EmbeddedPostgres{
 		config: config, cacheLocator: cacheLocator,
 		remoteFetchStrategy: defaultRemoteFetchStrategy(config.binaryRepositoryURL, versionStrategy, cacheLocator, client),
@@ -68,7 +73,7 @@ func newDatabaseWithConfig(config Config) *EmbeddedPostgres {
 			return defaultRemoteFetchStrategy(config.binaryRepositoryURL, versionStrategy,
 				func() (string, bool) { return destination, false }, client, expectedTXZName(versionStrategy))()
 		},
-		initDatabase: defaultInitDatabase, createDatabase: defaultCreateDatabase,
+		initDatabase: initialize, createDatabase: defaultCreateDatabase,
 	}
 
 }
@@ -288,19 +293,26 @@ func startPostgres(ep *EmbeddedPostgres) error {
 
 func postgresStartArgs(config Config, logPath string) []string {
 	return []string{
-		filepath.Join(config.binariesPath, "bin/pg_ctl"), "start", "-w",
+		filepath.Join(config.binariesPath, "bin/pg_ctl"), "start", "-w", "-t", pgCtlWait(config),
 		"-D", config.dataPath,
 		// pg_ctl otherwise discards the server process's stderr. Keep it in the
 		// same private temporary log already read into startup errors so a failed
 		// database never degrades into the unactionable "Examine the log output".
 		"-l", logPath,
-		"-o", encodeOptions(config.port, config.startParameters),
+		"-o", encodeOptions(config.port, config.serverParameters()),
 	}
+}
+
+// pgCtlWait is how many seconds pg_ctl waits for the server to start or stop. Its own limit of
+// 60 seconds is too short for a slow disk or a busy host, and a stop that gives up leaves the
+// server running.
+func pgCtlWait(config Config) string {
+	return strconv.Itoa(max(60, int(config.startTimeout.Seconds())))
 }
 
 func stopPostgres(ep *EmbeddedPostgres) error {
 	postgresBinary := filepath.Join(ep.config.binariesPath, "bin/pg_ctl")
-	postgresProcess := exec.Command(postgresBinary, "stop", "-w",
+	postgresProcess := exec.Command(postgresBinary, "stop", "-w", "-t", pgCtlWait(ep.config),
 		"-D", ep.config.dataPath)
 	postgresProcess.Stderr = ep.syncedLogger.file
 	postgresProcess.Stdout = ep.syncedLogger.file

@@ -71,17 +71,23 @@ func TestAgentInventoryAPIPaginatesDefaultMaxAndCursor(t *testing.T) {
 		t.Fatalf("default page len=%d next=%q, want 20 and next cursor", len(first.Agents), first.NextCursor)
 	}
 
-	code, maxPage, body := getAgentsPage(t, srv, "?limit=100")
+	code, larger, body := getAgentsPage(t, srv, "?limit=100")
 	if code != http.StatusOK {
-		t.Fatalf("max page status = %d body=%s", code, body)
+		t.Fatalf("larger page status = %d body=%s", code, body)
 	}
-	if len(maxPage.Agents) != 100 || maxPage.NextCursor == "" {
-		t.Fatalf("max page len=%d next=%q, want 100 and next cursor", len(maxPage.Agents), maxPage.NextCursor)
+	if len(larger.Agents) != 100 || larger.NextCursor == "" {
+		t.Fatalf("larger page len=%d next=%q, want 100 and next cursor", len(larger.Agents), larger.NextCursor)
 	}
 
-	code, _, body = getAgentsPage(t, srv, "?limit=101")
-	if code != http.StatusBadRequest || !strings.Contains(body, "limit must be an integer between 1 and 100") {
-		t.Fatalf("limit=101 status=%d body=%s, want 400 limit error", code, body)
+	// One request reads the whole fleet of up to 1,000 agents.
+	code, all, body := getAgentsPage(t, srv, "?limit=1000")
+	if code != http.StatusOK || len(all.Agents) != 105 || all.NextCursor != "" {
+		t.Fatalf("whole fleet status=%d len=%d next=%q body=%.200s, want all 105", code, len(all.Agents), all.NextCursor, body)
+	}
+
+	code, _, body = getAgentsPage(t, srv, "?limit=1001")
+	if code != http.StatusBadRequest || !strings.Contains(body, "limit must be an integer between 1 and 1000") {
+		t.Fatalf("limit=1001 status=%d body=%s, want 400 limit error", code, body)
 	}
 
 	code, second, body := getAgentsPage(t, srv, "?limit=20&cursor="+first.NextCursor)

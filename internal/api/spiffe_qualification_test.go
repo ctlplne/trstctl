@@ -73,6 +73,40 @@ func TestSPIFFEQualificationIsTenantScopedEffectFreeAndExact(t *testing.T) {
 	}
 }
 
+// The console reads the host agents when its page opens, so this is a plain read, and it names
+// nothing of a workload API that is not bound to the caller's tenant.
+func TestSPIFFEHostsIsAReadOfTheTenantsOwnHosts(t *testing.T) {
+	bound := true
+	handler := api.New(nil, nil, nil,
+		api.WithInsecureHeaderResolver(),
+		api.WithSPIFFEQualificationPosture(func(context.Context, string) api.SPIFFERuntimePosture {
+			return api.SPIFFERuntimePosture{TenantBound: bound, HostEntries: []api.SPIFFEHostEntry{
+				{SPIFFEID: "spiffe://workloads.example.test/worker", Agent: "host-a", AgentServing: true},
+				{SPIFFEID: "spiffe://workloads.example.test/batch", Agent: "host-b"},
+			}}
+		}),
+	)
+	for _, tc := range []struct {
+		bound            bool
+		serving, entries int
+	}{{true, 1, 2}, {false, 0, 0}} {
+		bound = tc.bound
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/protocols/spiffe/hosts", nil)
+		req.Header.Set("X-Tenant-ID", spiffeQualificationTenant)
+		req.Header.Set("X-Subject", "operator-a")
+		req.Header.Set("X-Roles", "admin")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		var got api.SPIFFEHosts
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.HostEntries == nil {
+			t.Fatalf("status=%d body=%s, want the hosts", rec.Code, rec.Body.String())
+		}
+		if got.HostAgentsServing != tc.serving || len(got.HostEntries) != tc.entries {
+			t.Errorf("bound=%v: %+v, want %d serving and %d entries", tc.bound, got, tc.serving, tc.entries)
+		}
+	}
+}
+
 func TestSPIFFEQualificationFailsClosedAndNamesEveryBlockedGate(t *testing.T) {
 	handler := api.New(nil, nil, nil,
 		api.WithInsecureHeaderResolver(),
@@ -100,6 +134,43 @@ func TestSPIFFEQualificationFailsClosedAndNamesEveryBlockedGate(t *testing.T) {
 		if !check.Passed && strings.TrimSpace(check.Recovery) == "" {
 			t.Errorf("failed check %q has no recovery action", check.ID)
 		}
+	}
+}
+
+func TestSPIFFEQualificationRedactsUnboundPosture(t *testing.T) {
+	handler := api.New(nil, nil, nil,
+		api.WithInsecureHeaderResolver(),
+		api.WithSPIFFEQualificationPosture(func(context.Context, string) api.SPIFFERuntimePosture {
+			return api.SPIFFERuntimePosture{
+				Configured: true, Served: true, Activated: true, TenantBound: false,
+				TrustDomain: "another.example.test", SocketURI: "unix:///private/other.sock",
+				SocketReady: true, SocketOwnerOnly: true, SocketMode: "Srwx------",
+				RegistrationEntryCount: 9, IssuingPathReady: true, BulkheadReady: true,
+				LocalWorkloadsServed: true, HybridSVIDs: true, SupportedOperations: []string{"FetchX509SVID"},
+			}
+		}),
+	)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/protocols/spiffe/qualification", nil)
+	req.Header.Set("X-Tenant-ID", spiffeQualificationTenant)
+	req.Header.Set("X-Subject", "operator-a")
+	req.Header.Set("X-Roles", "admin")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	var got api.SPIFFEQualification
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
+		t.Fatalf("expected a readable qualification, got %d", rec.Code)
+	}
+	if got.Ready || !got.EffectFree || got.TrustDomain != "" || got.SocketURI != "" || got.SocketMode != "" ||
+		got.RegistrationEntryCount != 0 || got.LocalWorkloadsServed || got.HybridSVIDs || got.SupportedOperations == nil || len(got.SupportedOperations) > 0 {
+		t.Fatal("unbound qualification disclosed tenant configuration or advertised unavailable operations")
+	}
+	for _, c := range got.Checks {
+		if c.Passed {
+			t.Errorf("unbound tenant received a positive result for %s", c.ID)
+		}
+	}
+	if len(got.Checks) != 9 || len(got.Blockers) != 9 {
+		t.Fatal("missing blocked checks for unbound tenant")
 	}
 }
 

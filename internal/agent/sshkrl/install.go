@@ -93,6 +93,11 @@ func Version(data []byte) (uint64, error) {
 	return binary.BigEndian.Uint64(data[12:20]), nil
 }
 
+// ContentSHA256 is the digest of a list without its signature sections. Two
+// signatures of one list differ; this digest does not, so every replica and
+// every host names the same list by the same digest.
+func ContentSHA256(data []byte) string { return crypto.SHA256Hex(crypto.SSHKRLContent(data)) }
+
 // Apply installs a newer, pinned KRL only at sshd's effective RevokedKeys path,
 // and only if it keeps every revocation the installed list holds.
 // A failed runtime check restores the last known-good bytes and checks the

@@ -10,6 +10,7 @@ import { AuthProvider } from "@/auth/AuthProvider";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AppRoutes } from "@/App";
 import { appRoutePaths, realGuiSurfaces } from "@/lib/navigation";
+import { repeatedRegionNames } from "./support/regions";
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = path.resolve(SRC, "..", "..");
@@ -774,6 +775,7 @@ describe("COVER-005 feature-specific a11y receipts", () => {
       }
     }
 
+    const repeated: string[] = [];
     for (const [route, featureIds] of routeFeatureIds) {
       cleanup();
       const user = userEvent.setup();
@@ -789,9 +791,12 @@ describe("COVER-005 feature-specific a11y receipts", () => {
       expect(await axe(container), `${route} axe receipt for ${[...featureIds].join(",")}`).toHaveNoViolations();
       await waitForRouteEffectsToSettle();
 
+      repeated.push(...repeatedRegionNames(container).map((name) => `${route}: ${name}`));
+
       await user.tab();
       await waitForRouteEffectsToSettle();
       await waitFor(() => expect(document.activeElement, `${route} should expose keyboard focus`).not.toBe(document.body));
     }
+    expect(repeated, "regions with the name of a region around them").toEqual([]);
   }, 30_000);
 });

@@ -57,24 +57,35 @@ func agentCertificateRecorded(st *store.Store, log *events.Log) enroll.Certifica
 				if len(registration) != 1 {
 					return errors.New("agent enrollment requires exactly one registration binding")
 				}
-				eventID = uuid.NewSHA1(uuid.NameSpaceURL, []byte("trstctl.agent.cert.enrolled/v1\x00"+tenantID+"\x00"+agentID+"\x00"+registration[0])).String()
-				if prior, found, err := log.EventByID(locked, eventID); err != nil {
+				enrollment := "trstctl.agent.cert.enrolled/v1\x00" + tenantID + "\x00" + agentID + "\x00" + registration[0]
+				eventID = uuid.NewSHA1(uuid.NameSpaceURL, []byte(enrollment)).String()
+				prior, enrolledBefore, err := log.EventByID(locked, eventID)
+				if err != nil {
 					return err
-				} else if found {
+				}
+				available := false
+				if enrolledBefore {
 					if prior.Type != projections.EventAgentCertEnrolled || prior.TenantID != tenantID {
 						return events.ErrConflictingEventIdentity
 					}
 					if err := projections.New(st).Apply(locked, prior); err != nil {
 						return err
 					}
-					return store.ErrAgentNameAlreadyEnrolled
-				}
-				available, err := st.AgentNameAvailableForEnrollment(locked, tenantID, agentID)
-				if err != nil {
+				} else if available, err = st.AgentNameAvailableForEnrollment(locked, tenantID, agentID); err != nil {
 					return err
 				}
 				if !available {
-					return store.ErrAgentNameAlreadyEnrolled
+					// The name belongs to an agent. Its host may have been off until its
+					// certificate ended, or have been rebuilt; an operator who makes a token
+					// for exactly this name brings the same agent back.
+					latest, ended, err := st.AgentCertificatesEnded(locked, tenantID, agentID)
+					if err != nil {
+						return err
+					}
+					if !ended || !enroll.PinnedEnrollment(ctx) {
+						return store.ErrAgentNameAlreadyEnrolled
+					}
+					eventID = uuid.NewSHA1(uuid.NameSpaceURL, []byte(enrollment+"\x00again\x00"+latest)).String()
 				}
 				eventType, schema = projections.EventAgentCertEnrolled, projections.AgentCertEnrolledPublicIDsSchemaVersion
 				payload = projections.AgentCertEnrolledPublicWire(projections.AgentCertEnrolled{ID: agentID, Agent: name,

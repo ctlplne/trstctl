@@ -56,17 +56,16 @@ func TestServedAnAgentFindingReobservedAtAnotherUrgentScoreIsRecordedP14L2O1(t *
 			t.Fatalf("report at risk %d = %+v %v", risk, resp, err)
 		}
 	}
-	var id string
 	var risk, alerts int
-	if err := h.store.SystemPool().QueryRow(ctx, `SELECT id::text, risk_score FROM discovery_findings WHERE tenant_id = $1 AND ref = $2`,
-		h.tenant, ref).Scan(&id, &risk); err != nil {
+	if err := h.store.SystemPool().QueryRow(ctx, `SELECT risk_score FROM discovery_findings WHERE tenant_id = $1 AND ref = $2`,
+		h.tenant, ref).Scan(&risk); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.store.SystemPool().QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id = $1 AND idempotency_key = $2`,
-		h.tenant, "urgent-risk:"+id).Scan(&alerts); err != nil {
+	if err := h.store.SystemPool().QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id = $1 AND destination = 'notification.risk'`,
+		h.tenant).Scan(&alerts); err != nil {
 		t.Fatal(err)
 	}
-	if risk != 95 || alerts != 1 {
-		t.Fatalf("the finding reads risk %d with %d urgent alerts, want 95 and the first alert alone", risk, alerts)
+	if risk != 95 || alerts != 2 {
+		t.Fatalf("the finding reads risk %d with %d risk messages, want 95 and one message for each report: urgent, then critical", risk, alerts)
 	}
 }

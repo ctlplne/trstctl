@@ -142,7 +142,7 @@ func (a *API) restoreDeletedSecret(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.mutateBound(w, r, idempotencyKey, requestBinding, func(ctx context.Context, tenantID string) (int, any, error) {
+	a.mutateBound(w, r, idempotencyKey, requestBinding, a.orSettled(name, "undelete", keyDigest, requestBinding, http.StatusOK, func(ctx context.Context, tenantID string) (int, any, error) {
 		if tenantID != bindingTenantID {
 			return 0, nil, errors.New("api: application-secret binding tenant changed")
 		}
@@ -151,7 +151,7 @@ func (a *API) restoreDeletedSecret(w http.ResponseWriter, r *http.Request) {
 		return withStoredSecretCreationFence(ctx, tenantID, func(work context.Context) (int, any, error) {
 			return a.executeSecretUndelete(work, tenantID, name, idempotencyKey, keyDigest, requestBinding)
 		})
-	})
+	}))
 }
 
 func (a *API) executeSecretUndelete(ctx context.Context, tenantID, name, idempotencyKey, keyDigest, requestBinding string) (int, any, error) {
@@ -262,7 +262,7 @@ func (a *API) purgeDeletedSecret(w http.ResponseWriter, r *http.Request) {
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
 		purged, err := a.secrets.be.Store.PurgeDeletedSecret(ctx, tenantID, name)
 		if errors.Is(err, store.ErrApplicationSecretMutationInFlight) {
-			return 0, nil, errStatus(http.StatusConflict, "a restore or change of this secret is in flight: retry when it finishes")
+			return 0, nil, a.secretInFlightError(ctx, tenantID, name)
 		}
 		if err != nil {
 			return 0, nil, err

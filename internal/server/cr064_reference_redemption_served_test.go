@@ -40,7 +40,7 @@ func TestCR064RemovedSecretMemberCannotRedeemRotatedNotificationCredential(t *te
 			t.Fatalf("%s %s: HTTP %d %s, want %d", method, path, status, body, want)
 		}
 	}
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", "cr064-project", map[string]any{"slug": "vault64", "environments": []any{map[string]any{"slug": "prod", "restricted": true}}}, http.StatusCreated)
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", "cr064-project", map[string]any{"admins": []string{"cr064-admin"}, "slug": "vault64", "environments": []any{map[string]any{"slug": "prod", "restricted": true}}}, http.StatusCreated)
 	for _, subject := range []string{"cr064-leaver", "cr064-stayer"} {
 		call(admin, http.MethodPut, "/api/v1/secrets/projects/vault64/members/"+subject, "cr064-member-"+subject,
 			map[string]any{"role": "developer", "environments": []string{"prod"}}, http.StatusOK)

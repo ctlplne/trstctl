@@ -160,7 +160,27 @@ func deniedRoutePermission(perm authz.Permission) *problem.Problem {
 	if authz.IsComputed(perm) {
 		return p.WithExtension("code", "problem.auth.scoped_access_required")
 	}
-	return p.WithExtension("code", "problem.auth.permission_required").WithExtension("required_permission", string(perm))
+	p = p.WithExtension("code", "problem.auth.permission_required").WithExtension("required_permission", string(perm))
+	// What a person needs to know: what the refused right does and the role to ask for.
+	summary, _, _ := strings.Cut(authz.Describe(perm), ";")
+	if summary == "" {
+		return p
+	}
+	return p.WithExtension("permission_summary", summary).WithExtension("suggested_role", suggestedRole(perm))
+}
+
+// askableRoles are the built-in roles that people are given, the narrowest first.
+var askableRoles = []string{"viewer", "ra-officer", "secrets-reader", "secrets-developer", "auditor", "operator", "admin"}
+
+// suggestedRole names the narrowest built-in role for people that allows perm.
+func suggestedRole(perm authz.Permission) string {
+	roles := authz.BuiltinRoles()
+	for _, name := range askableRoles {
+		if roles[name].Allows(perm) {
+			return name
+		}
+	}
+	return "admin"
 }
 
 func localizeProblemResponse(w http.ResponseWriter, p *problem.Problem) bool {

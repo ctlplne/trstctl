@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -106,6 +107,11 @@ func (a *API) fleetEnumerationOracle(ctx context.Context, tenantID, issuerID str
 	if a.store == nil || strings.TrimSpace(issuerID) == "" {
 		return fleetEnumerationOutcome{}
 	}
+	if ca, own, err := a.compromisedAuthority(ctx, tenantID, issuerID); err != nil {
+		return fleetEnumerationOutcome{}
+	} else if own {
+		return a.fleetAuthorityEnumeration(ctx, tenantID, ca, affected)
+	}
 	issuer, err := a.store.GetIssuer(ctx, tenantID, issuerID)
 	if err != nil || issuer.Kind != store.IssuerX509CA || len(issuer.Chain) == 0 {
 		return fleetEnumerationOutcome{}
@@ -179,12 +185,8 @@ func (a *API) fleetRevocationPublicationOracle(ctx context.Context, tenantID, is
 	if a.store == nil || strings.TrimSpace(issuerID) == "" {
 		return fleetRevocationPublicationOutcome{}
 	}
-	issuer, err := a.store.GetIssuer(ctx, tenantID, issuerID)
-	if err != nil || len(issuer.Chain) == 0 {
-		return fleetRevocationPublicationOutcome{}
-	}
-	caDER, err := certinfo.LeafDER([]byte(issuer.Chain[0]))
-	if err != nil {
+	caDER := a.compromisedCADER(ctx, tenantID, issuerID)
+	if len(caDER) == 0 {
 		return fleetRevocationPublicationOutcome{}
 	}
 	info, err := certinfo.Inspect(caDER)
@@ -196,6 +198,26 @@ func (a *API) fleetRevocationPublicationOracle(ctx context.Context, tenantID, is
 		return fleetRevocationPublicationOutcome{}
 	}
 	return fleetRevocationPublicationFromRows(rows, info.SHA256Fingerprint, len(revoked) > 0, watermark)
+}
+
+// fleetAuthorityEnumeration counts the services that still serve a certificate of an own
+// CA or of a CA below it, and names the movable ones that the run leaves out.
+func (a *API) fleetAuthorityEnumeration(ctx context.Context, tenantID string, ca compromisedCA, affected []string) fleetEnumerationOutcome {
+	estate, err := a.compromiseEstate(ctx, tenantID, ca)
+	if err != nil {
+		return fleetEnumerationOutcome{}
+	}
+	out := fleetEnumerationOutcome{Evaluated: true, Live: estate.Counts.Sites}
+	// A full run leaves the rest for the next one by design, so they are not missing from it.
+	if len(affected) >= maxFleetRunSites {
+		return out
+	}
+	for _, site := range estate.Sites {
+		if site.Movable && !slices.Contains(affected, site.IdentityID) && len(out.Missing) < maxFleetRunSites {
+			out.Missing = append(out.Missing, site.IdentityID)
+		}
+	}
+	return out
 }
 
 // fleetRevocationPublicationFromRows is the pure half of the oracle.

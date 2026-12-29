@@ -27,7 +27,7 @@ func TestCR064ConnectorCredentialStopsWhenItsConfigurerLosesSecretRead(t *testin
 		}
 		return raw
 	}
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", "cr064-connector-project", map[string]any{
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", "cr064-connector-project", map[string]any{"admins": []string{"cr064-connector-admin"},
 		"slug": "vault64connector", "environments": []any{map[string]any{"slug": "prod", "restricted": true}},
 	}, http.StatusCreated)
 	for _, subject := range []string{"cr064-connector-leaver", "cr064-connector-stayer"} {

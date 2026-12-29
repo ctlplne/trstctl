@@ -105,6 +105,41 @@ func TestServedBrowserTerminalA259(t *testing.T) {
 	if status, _ := secretsReqKey(t, h.servedHarness, http.MethodPost, base+"/input", f.requester, "a259-after", map[string]any{"data": base64.StdEncoding.EncodeToString([]byte("id\n"))}); status == http.StatusOK {
 		t.Fatal("an ended terminal took input")
 	}
+
+	// The expiry worker can dispose of the shell before the browser learns
+	// that the grant ended. Only its opener may confirm that exact close.
+	h.srv.pam.sweepBrowser(opened.ExpiresAt)
+	if status, _ := secretsReq(t, h.servedHarness, http.MethodGet, base+"/output?from=0&wait=0", f.requester, nil); status != http.StatusUnprocessableEntity {
+		t.Fatalf("swept terminal output = %d", status)
+	}
+	if status, _ := secretsReqKey(t, h.servedHarness, http.MethodPost, base+"/input", f.requester, "a259-swept-input", map[string]any{"data": base64.StdEncoding.EncodeToString([]byte("pwd\n"))}); status != http.StatusUnprocessableEntity {
+		t.Fatalf("swept terminal input = %d", status)
+	}
+	for i, tc := range []struct {
+		path, token string
+		want        int
+	}{
+		{base, f.operator, http.StatusForbidden},
+		{terminalPath + "/01cbabf4-8712-4486-b8ef-7142f3bf5ec1", f.requester, http.StatusUnprocessableEntity},
+		{"/api/v1/access/sessions/9543e978-b725-42d7-a20d-55e457530219/terminals/" + terminal.ID, f.requester, http.StatusNotFound},
+		{base, f.requester, http.StatusOK},
+		{base, f.requester, http.StatusOK},
+	} {
+		status, _ := secretsReqKey(t, h.servedHarness, http.MethodDelete, tc.path, tc.token, "a259-cleanup-"+strconv.Itoa(i), nil)
+		if status != tc.want {
+			t.Errorf("swept terminal close case %d = %d, want %d", i, status, tc.want)
+		}
+	}
+
+	h.srv.pam.sweepBrowser(opened.ExpiresAt.Add(2 * pamTerminalWaitMax))
+	if status, _ := secretsReqKey(t, h.servedHarness, http.MethodDelete, base, f.requester, "a259-after-close-window", nil); status != http.StatusUnprocessableEntity {
+		t.Fatalf("expired cleanup receipt = %d", status)
+	}
+	// A successful request's original idempotency key still replays after
+	// the short browser-cleanup interval.
+	if status, _ := secretsReqKey(t, h.servedHarness, http.MethodDelete, base, f.requester, "a259-cleanup-3", nil); status != http.StatusOK {
+		t.Fatalf("original close replay = %d", status)
+	}
 }
 
 // TestServedBrowserDatabaseConsoleA259: a PostgreSQL session opened for the

@@ -4,17 +4,20 @@
 // (A253) from the license table (internal/license) and the feature map
 // (internal/featureparity). Every edition and qualification statement in the
 // docs resolves to it: docs/editions-ledger.json and docs/editions-ledger.md
-// are rendered here, and so are the marked blocks in README.md and
-// docs/editions.md; the docs guard fails when any of them drifts.
+// are rendered here, and so are the marked blocks in README.md and in the pages
+// under docs/; the docs guard fails when any of them drifts.
 package editionledger
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/featureparity"
 	"trstctl.com/trstctl/internal/license"
@@ -269,17 +272,67 @@ func upperFirst(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
+// freeList is the no-license promise of docs/editions.md.
+func freeList() string {
+	items := license.FreeCommitments()
+	lines := make([]string, 0, len(items))
+	for _, item := range items {
+		lines = append(lines, "- "+upperFirst(item)+".")
+	}
+	return "None of the following needs a license, in any edition:\n\n" + strings.Join(lines, "\n")
+}
+
+// paidNotice is what a page of a paid feature says first: that it needs a
+// license, which one, and what stays when a license ends.
+func paidNotice(f license.Feature) string {
+	needs, included := "an Enterprise", " A Provider license includes it."
+	if license.FeatureTier(f) == license.TierProvider {
+		needs, included = "a Provider", ""
+	}
+	return fmt.Sprintf("> **Needs %s license:** %s (`%s`).%s Without one it is refused, and the message says that it needs a license.\n"+
+		"> When a license ends, everything goes on for %d days of grace; after that, %s",
+		needs, license.FeatureDisplay(f), f, included, int(license.GracePeriod/(24*time.Hour)), license.FeatureLapse(f))
+}
+
+// NoticeBlock is the name of the block that holds a paid feature's notice.
+func NoticeBlock(f license.Feature) string { return "paid-" + string(f) }
+
+// Pages are README.md and every page under docs/ that carries a generated block.
+func Pages(root string) ([]string, error) {
+	pages := []string{"README.md"}
+	tree := os.DirFS(root)
+	err := fs.WalkDir(tree, "docs", func(page string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(page, ".md") {
+			return err
+		}
+		content, err := fs.ReadFile(tree, page)
+		if err == nil && bytes.Contains(content, []byte("<!-- edition-ledger:begin ")) {
+			pages = append(pages, page)
+		}
+		return err
+	})
+	return pages, err
+}
+
 // Blocks are the generated passages other pages carry between
 // <!-- edition-ledger:begin NAME --> and <!-- edition-ledger:end NAME -->.
 func (l Ledger) Blocks() map[string]string {
 	ent, prov := l.edition(license.TierEnterprise), l.edition(license.TierProvider)
-	return map[string]string{
+	blocks := map[string]string{
+		"editions-free":       freeList(),
+		"enterprise-features": fmt.Sprintf("Enterprise features are %s.", joinAnd(ent.Features)),
 		"readme-editions": fmt.Sprintf("Enterprise adds %s. Provider / MSP adds %s on top of every Enterprise feature, with the rights to %s. "+
 			"See the [edition and qualification ledger](docs/editions-ledger.md).", joinAnd(ent.Features),
 			joinAnd(prov.Features[len(ent.Features):]), joinAnd(prov.Rights[1:])),
 		"editions-rights":       strings.TrimRight(l.rights(), "\n"),
 		"editions-buyer-matrix": l.buyerMatrix(),
 	}
+	for _, f := range license.AllFeatures() {
+		if !license.ArtifactOnly(f) {
+			blocks[NoticeBlock(f)] = paidNotice(f)
+		}
+	}
+	return blocks
 }
 
 // ReplaceBlocks rewrites every marked block in page; it fails on an unknown or

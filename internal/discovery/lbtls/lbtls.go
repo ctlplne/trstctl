@@ -44,10 +44,15 @@ type Listener struct {
 type HTTPStatusError struct {
 	Status     int
 	Diagnostic string
+	// Reason is the named reason the provider gave, cleaned and bounded.
+	Reason string
 }
 
 func (e *HTTPStatusError) Error() string       { return e.Diagnostic }
 func (e *HTTPStatusError) HTTPStatusCode() int { return e.Status }
+
+// ProviderReason is what the provider said, or "".
+func (e *HTTPStatusError) ProviderReason() string { return e.Reason }
 
 // versionOrder is the order versions are compared in.
 var versionOrder = []string{"SSLv3", "TLSv1.0", "TLSv1.1", "TLSv1.2", "TLSv1.3"}

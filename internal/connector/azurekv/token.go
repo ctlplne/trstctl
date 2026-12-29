@@ -120,11 +120,11 @@ func (p *ClientCredentials) Token(ctx context.Context) ([]byte, error) {
 		return secrettext.Clone(p.cached), nil
 	}
 
-	form := make([]byte, 0, len(p.clientID)+len(p.clientSecret)+len(p.scope)+64)
-	form = appendFormPair(form, "grant_type", []byte("client_credentials"))
-	form = appendFormPair(form, "client_id", []byte(p.clientID))
-	form = appendFormPair(form, "client_secret", p.clientSecret)
-	form = appendFormPair(form, "scope", []byte(p.scope))
+	form := make([]byte, 0, 3*(len(p.clientID)+len(p.clientSecret)+len(p.scope))+96)
+	form = secrettext.AppendFormPair(form, "grant_type", []byte("client_credentials"))
+	form = secrettext.AppendFormPair(form, "client_id", []byte(p.clientID))
+	form = secrettext.AppendFormPair(form, "client_secret", p.clientSecret)
+	form = secrettext.AppendFormPair(form, "scope", []byte(p.scope))
 	defer secret.Wipe(form)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.tokenURL, bytes.NewReader(form))
@@ -169,28 +169,4 @@ func (p *ClientCredentials) Token(ctx context.Context) ([]byte, error) {
 	p.cached = secrettext.Clone(tr.AccessToken)
 	p.exp = p.now().Add(time.Duration(ttl) * time.Second)
 	return secrettext.Clone(p.cached), nil
-}
-
-func appendFormPair(dst []byte, key string, value []byte) []byte {
-	if len(dst) > 0 {
-		dst = append(dst, '&')
-	}
-	dst = appendFormEncoded(dst, []byte(key))
-	dst = append(dst, '=')
-	return appendFormEncoded(dst, value)
-}
-
-func appendFormEncoded(dst, value []byte) []byte {
-	const hex = "0123456789ABCDEF"
-	for _, b := range value {
-		switch {
-		case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9', b == '-', b == '_', b == '.', b == '~':
-			dst = append(dst, b)
-		case b == ' ':
-			dst = append(dst, '+')
-		default:
-			dst = append(dst, '%', hex[b>>4], hex[b&0x0f])
-		}
-	}
-	return dst
 }

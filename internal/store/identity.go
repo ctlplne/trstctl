@@ -123,10 +123,64 @@ func (s *Store) ListIdentitiesPage(ctx context.Context, tenantID, afterID string
 	return out, err
 }
 
+// servedByAgentStatuses are the states of an identity that its host agent still has work for: a
+// site that was revoked or retired is no longer served.
+const servedByAgentStatuses = `('issued', 'deployed', 'renewing', 'renewal_failed')`
+
+// ListIdentitiesPageForAgent returns the identities whose destination is served by the host agent
+// with the given name or ID, in ID order. A destination names its agent in required_agent_id.
+func (s *Store) ListIdentitiesPageForAgent(ctx context.Context, tenantID, agent, afterID string, limit int) ([]Identity, error) {
+	var out []Identity
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT i.id::text, i.tenant_id::text, i.kind, i.name, i.owner_id::text, i.issuer_id::text,
+			        i.status, i.not_before, i.not_after, i.attributes, i.created_at
+			   FROM identities i
+			   JOIN deployment_targets t ON t.tenant_id = i.tenant_id AND t.id::text = i.attributes->>'deployment_target_id'
+			   JOIN agents a ON a.tenant_id = i.tenant_id AND a.id::text = t.config->>'required_agent_id'
+			  WHERE i.tenant_id = $1 AND i.id > $2 AND (a.name = $4 OR a.id::text = lower($4))
+			    AND i.status IN `+servedByAgentStatuses+`
+			  ORDER BY i.id LIMIT $3`,
+			tenantID, afterID, limit, agent)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var (
+				it    Identity
+				kind  string
+				attrs []byte
+			)
+			if err := rows.Scan(&it.ID, &it.TenantID, &kind, &it.Name, &it.OwnerID, &it.IssuerID,
+				&it.Status, &it.NotBefore, &it.NotAfter, &attrs, &it.CreatedAt); err != nil {
+				return err
+			}
+			it.Kind = IdentityKind(kind)
+			it.Attributes = attrs
+			out = append(out, it)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// IdentityPlaceSearch says which parts of the place of an identity a search may match.
+type IdentityPlaceSearch struct {
+	// Destinations lets the search match the destination name and the address checked there.
+	Destinations bool
+	// Agents lets the search match the name of the host's agent.
+	Agents bool
+}
+
 // SearchIdentitiesPage applies the operator's literal search within one RLS
 // tenant before keyset pagination. The empty case retains the indexed list
 // query; filtering never loads an unbounded estate into the control plane.
-func (s *Store) SearchIdentitiesPage(ctx context.Context, tenantID, afterID string, limit int, query string, filterKind IdentityKind) ([]Identity, error) {
+//
+// The search also finds the place that the list names under an identity: its destination and the
+// address checked there, and the host's agent. A reader sees each part in the list only with the
+// permission to read it, so the search matches only the parts the caller names in places.
+func (s *Store) SearchIdentitiesPage(ctx context.Context, tenantID, afterID string, limit int, query string, filterKind IdentityKind, places IdentityPlaceSearch) ([]Identity, error) {
 	query = strings.TrimSpace(query)
 	if query == "" && filterKind == "" {
 		return s.ListIdentitiesPage(ctx, tenantID, afterID, limit)
@@ -149,17 +203,22 @@ func (s *Store) SearchIdentitiesPage(ctx context.Context, tenantID, afterID stri
 			        i.status, i.not_before, i.not_after, i.attributes, i.created_at, matches.text_match
 			   FROM identities i
 			   LEFT JOIN owners o ON o.tenant_id = $1 AND o.tenant_id = i.tenant_id AND o.id = i.owner_id
+			   LEFT JOIN deployment_targets dt ON $7 AND dt.tenant_id = i.tenant_id AND dt.id::text = i.attributes->>'deployment_target_id'
+			   LEFT JOIN agents ag ON $8 AND ag.tenant_id = dt.tenant_id AND ag.id::text = dt.config->>'required_agent_id'
 			   CROSS JOIN LATERAL (SELECT ($5::text = '' OR
 			         strpos(lower(i.name), lower($5)) > 0 OR
 			         i.id::text = lower($5) OR
 			         strpos(lower(i.kind), lower($5)) > 0 OR
 			         strpos(lower(coalesce(o.name, '')), lower($5)) > 0 OR
-			         strpos(lower(coalesce(o.environment, '')), lower($5)) > 0) AS text_match) matches
+			         strpos(lower(coalesce(o.environment, '')), lower($5)) > 0 OR
+			         strpos(lower(coalesce(dt.name, '')), lower($5)) > 0 OR
+			         strpos(lower(coalesce(dt.config->>'verify_address', '')), lower($5)) > 0 OR
+			         strpos(lower(coalesce(ag.name, '')), lower($5)) > 0) AS text_match) matches
 			  WHERE i.tenant_id = $1 AND i.id > $2
 			    AND ($4::text = '' OR i.kind = $4)
 			    AND (matches.text_match OR strpos(lower(i.status),lower($5))>0
 			         OR ($6 AND i.status='issued' AND i.kind IN ('x509_certificate','x509')))
-			  ORDER BY i.id LIMIT $3`, tenantID, cursor, batch, string(filterKind), query, checkStatus)
+			  ORDER BY i.id LIMIT $3`, tenantID, cursor, batch, string(filterKind), query, checkStatus, places.Destinations, places.Agents)
 			if err != nil {
 				return err
 			}
@@ -286,6 +345,15 @@ func (s *Store) BindIdentityDeploymentTargetTx(ctx context.Context, tx pgx.Tx, t
 	return err
 }
 
+const identityByIDSQL = `SELECT id::text, tenant_id::text, kind, name, owner_id::text, issuer_id::text,
+		        status, not_before, not_after, attributes, created_at
+		   FROM identities WHERE tenant_id = $1 AND id = $2`
+
+// IdentityRead is the question that GetIdentity asks (WithUpcomingReads).
+func IdentityRead(tenantID, id string) TenantRead {
+	return TenantRead{sql: identityByIDSQL, args: []any{tenantID, id}}
+}
+
 // GetIdentity loads an identity in its tenant context.
 func (s *Store) GetIdentity(ctx context.Context, tenantID, id string) (Identity, error) {
 	var (
@@ -294,9 +362,7 @@ func (s *Store) GetIdentity(ctx context.Context, tenantID, id string) (Identity,
 		attrs []byte
 	)
 	err := s.tenantQueryRow(ctx, tenantID,
-		`SELECT id::text, tenant_id::text, kind, name, owner_id::text, issuer_id::text,
-		        status, not_before, not_after, attributes, created_at
-		   FROM identities WHERE tenant_id = $1 AND id = $2`, []any{tenantID, id},
+		identityByIDSQL, []any{tenantID, id},
 		func(row pgx.Row) error {
 			return row.Scan(&it.ID, &it.TenantID, &kind, &it.Name, &it.OwnerID, &it.IssuerID,
 				&it.Status, &it.NotBefore, &it.NotAfter, &attrs, &it.CreatedAt)
@@ -352,7 +418,7 @@ func (s *Store) FindIdentityByName(ctx context.Context, tenantID, name string) (
 			`SELECT id::text, tenant_id::text, kind, name, owner_id::text, issuer_id::text,
 			        status, not_before, not_after, attributes, created_at
 			   FROM identities
-			  WHERE tenant_id = $1 AND name = $2 AND status NOT IN ('revoked', 'retired')
+			  WHERE tenant_id = $1 AND name = $2 AND status NOT IN ('revoked', 'retired', 'handed_over')
 			  ORDER BY created_at DESC
 			  LIMIT 1`, tenantID, name).
 			Scan(&it.ID, &it.TenantID, &kind, &it.Name, &it.OwnerID, &it.IssuerID,

@@ -51,6 +51,11 @@ func printDeployFailures(w io.Writer, path string) error {
 			e.At.UTC().Format(time.RFC3339), e.JobID, e.Attempt, what, e.Step, e.Reason); err != nil {
 			return err
 		}
+		if e.Output != "" {
+			if _, err := fmt.Fprintf(w, "    %s\n", strings.ReplaceAll(e.Output, "\n", "\n    ")); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

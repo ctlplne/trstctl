@@ -115,14 +115,21 @@ func nativeConnectorReplaySafety(name string) connector.ReplaySafety {
 	// these exact implementations in run_connectors_test.go.
 	case "envoy", "kemp", "fortigate":
 		return connector.ReplaySafetyReconciled
-	// These connectors use import/create or un-reconciled exec paths. In
-	// particular, ACM permits an empty CertificateArn and then creates a new
-	// certificate. GCP Certificate Manager PATCH creates a fresh long-running
-	// operation and does not read back the named resource before retrying. Neither
-	// can receive a name-wide durable-safe classification.
+	// The cloud certificate stores converge on one certificate, so a store that
+	// answered late or not at all heals on the next attempt, and none is sent the
+	// same change blindly. Certificate Manager names a map-entry certificate for
+	// its fingerprint (a repeated create finds it), and a redelivered in-place
+	// update first reads what the earlier attempt applied. An in-place ACM import
+	// overwrites one ARN; a listener import has no idempotency token, so a
+	// redelivery looks for the certificate the earlier attempt tagged and imports
+	// nothing when it cannot look. A redelivered Key Vault import is skipped when
+	// the vault already serves the certificate; an identity that may only import
+	// adds one more version of the same certificate.
+	case "azure-keyvault", "aws-acm", "gcp-certificate-manager":
+		return connector.ReplaySafetyReconciled
+	// These connectors use import/create or un-reconciled exec paths.
 	case "nginx", "apache", "iis", "haproxy", "postgresql", "mysql", "rabbitmq",
-		"elasticsearch", "tomcat", "f5", "netscaler", "a10", "cisco", "paloalto",
-		"azure-keyvault", "aws-acm", "gcp-certificate-manager":
+		"elasticsearch", "tomcat", "files", "f5", "netscaler", "a10", "cisco", "paloalto":
 		return connector.ReplaySafetyAtMostOnce
 	default:
 		return connector.ReplaySafetyAtMostOnce
@@ -190,7 +197,7 @@ func connectorHTTPClientFromConfig(cfg config.Connectors, guard *egress.Guard) (
 func nativeConnectorFactory(r nativeConnectorRuntime, name string) (connector.Factory, error) {
 	switch name {
 	case "nginx", "apache", "caddy", "iis", "haproxy", "postfix", "traefik",
-		"java-keystore", "postgresql", "mysql", "rabbitmq", "elasticsearch", "tomcat":
+		"java-keystore", "postgresql", "mysql", "rabbitmq", "elasticsearch", "tomcat", "files":
 		return func(ctx context.Context, payload connector.DeployPayload) (connector.Connector, connector.Ops, func(), error) {
 			return buildLocalConnector(r, ctx, name, payload)
 		}, nil
@@ -235,6 +242,9 @@ func buildLocalConnector(r nativeConnectorRuntime, ctx context.Context, name str
 		AllowedRoots:      profile.AllowedRoots,
 		Actions:           actions,
 		ServiceReadGroups: profile.ServiceReadGroups,
+		// The control plane keeps no memory of where a folder led, so a link
+		// that its own profile's destinations go through stays in use.
+		Delivered: true,
 	})
 	if err != nil {
 		return nil, nil, nil, err
@@ -298,6 +308,11 @@ func validatedHTTPConnectorTarget(cfg config.Connectors, name string, raw json.R
 	if err != nil {
 		return native.Target{}, err
 	}
+	if target.OAuthCredentialsRef != "" {
+		if _, err := credref.Parse(target.OAuthCredentialsRef); err != nil {
+			return native.Target{}, err
+		}
+	}
 	if err := validateConnectorEndpoint(target.Endpoint, cfg); err != nil {
 		return native.Target{}, err
 	}
@@ -327,7 +342,7 @@ func validateConnectorEndpoint(raw string, cfg config.Connectors) error {
 		return fmt.Errorf("connector: endpoint must be an absolute URL without userinfo")
 	}
 	if parsed.Scheme != "https" && (!cfg.AllowInsecureHTTP || parsed.Scheme != "http" || !connectorLoopbackHost(parsed.Hostname())) {
-		return fmt.Errorf("connector: endpoint must use https (explicit insecure HTTP is allowed only for a loopback emulator)")
+		return fmt.Errorf("connector: endpoint must use https; a loopback laboratory may set connectors.allow_insecure_http (TRSTCTL_CONNECTORS_ALLOW_INSECURE_HTTP)")
 	}
 	prefixes := make([]netip.Prefix, 0, len(cfg.AllowPrivateCIDRs))
 	for _, value := range cfg.AllowPrivateCIDRs {

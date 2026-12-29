@@ -27,7 +27,7 @@ func TestServedSPIFFEHybridRequiresOperatorOptIn(t *testing.T) {
 				Enabled: true, TenantID: servedTestTenant, TrustDomain: "served.test",
 				SocketPath: filepath.Join(t.TempDir(), "workload.sock"), HybridSVIDs: hybrid,
 			}}, func(d *Deps) {
-				d.LicensedSPIFFESVIDFactory = func([]byte, crypto.DigestSigner) (spiffe.AdditionalX509SVIDIssuer, error) {
+				d.LicensedSPIFFESVIDFactory = func([]byte, crypto.DigestSigner, crypto.RevocationPointers) (spiffe.AdditionalX509SVIDIssuer, error) {
 					calls++
 					return spiffeHybridOptInIssuer{}, nil
 				}

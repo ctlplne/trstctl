@@ -1,0 +1,51 @@
+{{- if .Values.backup.enabled }}
+{{- include "trstctl.requiredInputs.guard" . -}}
+{{- $key := required "backup.encryptionKey.existingSecret is required when backup.enabled=true: a Secret that holds a raw 32-byte key under backup.encryptionKey.existingSecretKey. Keep a copy outside the cluster; a backup cannot be opened without it." .Values.backup.encryptionKey.existingSecret -}}
+{{- $steps := list (dict "name" "backup" "keyStore" "read" "args" (list (printf "--backup-encryption-key-file=/etc/trstctl/backup/backup.key") "--full-backup-dir=/backups/")) -}}
+{{- if .Values.backup.upload }}
+{{- $steps = append $steps (dict "name" "upload" "keyStore" "read" "args" (list "--full-backup-upload=/backups/")) -}}
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "trstctl.fullname" . }}-backup
+  labels:
+    {{- include "trstctl.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.backup.schedule | quote }}
+  suspend: {{ .Values.backup.suspend }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: {{ .Values.backup.historyLimit }}
+  failedJobsHistoryLimit: {{ .Values.backup.historyLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: {{ .Values.backup.timeoutSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "trstctl.baseSelectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: backup
+        spec:
+          {{- include "trstctl.maintenance.podSpec" (dict "root" . "steps" $steps "sidecar" true) | nindent 10 }}
+{{- if not .Values.backup.storage.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "trstctl.backup.claim" . }}
+  labels:
+    {{- include "trstctl.labels" . | nindent 4 }}
+  annotations:
+    # The sets are all that brings the installation back, so removing the release keeps them.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ .Values.backup.storage.accessMode | quote }}]
+  {{- with .Values.backup.storage.storageClass | default .Values.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.backup.storage.size | quote }}
+{{- end }}
+{{- end }}

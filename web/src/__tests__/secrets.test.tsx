@@ -7,11 +7,16 @@ import type { CapabilityView, CapabilityViewItem } from "@/lib/api-types.gen";
 import { CapabilityFixtureProvider } from "@/lib/capabilities";
 import { AppQueryProvider } from "@/lib/query";
 import { Secrets } from "@/pages/Secrets";
+import { RbacProvider } from "@/components/rbac";
+import { SecretRotationHistory } from "@/pages/secrets/SecretRotationHistory";
+import { RevealPanel } from "@/pages/secrets/SecretsPageParts";
 import { SecretImport } from "@/components/secrets/SecretImport";
+import { repeatedRegionNames } from "./support/regions";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     secretPage: vi.fn(),
+    secretDeliveries: vi.fn(),
     previewSecretAccess: vi.fn(),
     previewSecretCreate: vi.fn(),
     createSecret: vi.fn(),
@@ -22,11 +27,15 @@ const { apiMock } = vi.hoisted(() => ({
     rotateSecret: vi.fn(),
     previewSecretRotation: vi.fn(),
     runSecretRotation: vi.fn(),
+    secretRotations: vi.fn(),
+    secretRotation: vi.fn(),
+    retrySecretRotationRetirement: vi.fn(),
     createSecretRotationSchedule: vi.fn(),
     secretRotationSchedules: vi.fn(),
     runDueSecretRotations: vi.fn(),
     deleteSecret: vi.fn(),
     approvalRequests: vi.fn(),
+    approvalRequestHistory: vi.fn(),
     approveSecretChange: vi.fn(),
     previewPKISecret: vi.fn(),
     issuePKISecret: vi.fn(),
@@ -71,6 +80,8 @@ const { apiMock } = vi.hoisted(() => ({
     discoveryFindings: vi.fn(),
     cloudSecretManagers: vi.fn(),
     secretSyncTargets: vi.fn(),
+    secretSyncWorkloadIdentitySources: vi.fn(),
+    workloadAttesterTrustSources: vi.fn(),
     kubernetesSecretOperator: vi.fn(),
     secretWorkloadInjection: vi.fn(),
     unvaultedSecrets: vi.fn(),
@@ -126,7 +137,7 @@ function renderSecrets(path = "/secrets") {
 const nativeStoreUnavailableDetail =
   "The native secret store is turned off in this deployment. Enable it before storing, revealing, rotating, sharing, or leasing application secrets.";
 
-function secretsCapabilityItem(capabilityId: "F37" | "F58" | "F63", operations: string[], available: boolean): CapabilityViewItem {
+function secretsCapabilityItem(capabilityId: "F37" | "F58" | "F63" | "F65", operations: string[], available: boolean): CapabilityViewItem {
   return {
     capability_id: capabilityId,
     name: `Fixture ${capabilityId}`,
@@ -153,13 +164,33 @@ function secretsCapabilityItem(capabilityId: "F37" | "F58" | "F63", operations: 
   };
 }
 
+const independentReads = [
+  "getSecretRepositoryScanning",
+  "getThirdPartySecretScanning",
+  "getCloudSecretManagerIntegration",
+  "getKubernetesSecretOperator",
+  "getSecretWorkloadInjection",
+  "getUnvaultedSecretPosture",
+  "listSecretSyncTargets",
+];
+const postureClients = [
+  "secretRepositoryScanning",
+  "thirdPartySecretScanning",
+  "cloudSecretManagers",
+  "kubernetesSecretOperator",
+  "secretWorkloadInjection",
+  "unvaultedSecrets",
+  "secretSyncTargets",
+] as const;
+
 function secretsRuntime(available: boolean): CapabilityView {
   return {
     schema_version: 2,
     contract_schema_version: 3,
     enforcement_note: "The server checks every operation again when it executes.",
     license: { tier: "community", state: "community" },
-    operations: [],
+    // Disabling the native store alone does not disable independent posture routes.
+    operations: [...independentReads, "listOwners"].map((operation_id) => ({ operation_id, state: "allowed" })),
     items: [
       secretsCapabilityItem("F63", ["listSecrets"], available),
       secretsCapabilityItem("F37", ["listSecretRotationSchedules"], available),
@@ -211,6 +242,7 @@ function primeSecretsMocks() {
   sessionStorage.clear();
   vi.restoreAllMocks();
   for (const mock of Object.values(apiMock)) mock.mockReset();
+  apiMock.secretDeliveries.mockResolvedValue({ name: "app/db/password", current_version: 3, consumers: [] });
   apiMock.secretPage.mockResolvedValue({
     items: [
       {
@@ -264,7 +296,7 @@ function primeSecretsMocks() {
     execute_data_flow: ["return the value only to this authorized caller"],
     recovery_steps: ["Keep this reviewed plan and retry after restoring the dependency."],
     verification_steps: ["Confirm the response name and version match this plan."],
-    cli_argv: ["trstctl", "run", "--secret", "DB_PASSWORD=app/db/password", "--", "./service"],
+    cli_argv: ["trstctl-cli", "run", "--secret", "DB_PASSWORD=app/db/password", "--", "./service"],
     api_request: { method: "GET", path: "/api/v1/secrets/store/app/db/password" },
     typescript:
       'const secret = await client.secrets.get("app/db/password", { resolve: false });\nprocess.env["DB_PASSWORD"] = secret.value; // memory only; never log or persist',
@@ -363,6 +395,7 @@ function primeSecretsMocks() {
   });
   apiMock.deleteSecret.mockResolvedValue(undefined);
   apiMock.approvalRequests.mockResolvedValue([]);
+  apiMock.approvalRequestHistory.mockResolvedValue({ items: [] });
   apiMock.approveSecretChange.mockResolvedValue({
     resource: "secret:app/db/password",
     action: "rotate",
@@ -398,7 +431,7 @@ function primeSecretsMocks() {
     execute_external_effects: ["ask the signer to sign one certificate"],
     recovery_steps: ["revoke the exact issued serial"],
     verification_steps: ["verify the returned certificate"],
-    cli_argv: ["trstctl", "secrets", "pki", "-f", "pki-request.json"],
+    cli_argv: ["trstctl-cli", "secrets", "pki", "-f", "pki-request.json"],
     secret_data_handling: "The private key stays with the requester.",
   });
   apiMock.issuePKISecret.mockResolvedValue({
@@ -525,7 +558,7 @@ function primeSecretsMocks() {
       "Confirm the returned method, principal, scopes, and expiry match the reviewed plan.",
       "Confirm the session appears in Issued sessions.",
     ],
-    cli_argv: ["trstctl", "secrets", "login", "-f", "machine-login.json"],
+    cli_argv: ["trstctl-cli", "secrets", "login", "-f", "machine-login.json"],
     secret_data_handling: "Preview never receives a credential. Execution consumes it once, never echoes it, and clears the browser field after every attempt.",
   });
   apiMock.machineLogin.mockResolvedValue({
@@ -555,7 +588,7 @@ function primeSecretsMocks() {
     execute_external_effects: [],
     recovery_steps: ["Retry with the same recovery key after an ambiguous response."],
     verification_steps: ["Redeem once; confirm a second redeem fails closed."],
-    cli_argv: ["trstctl", "secrets", "shares", "create", "-f", "share-request.json"],
+    cli_argv: ["trstctl-cli", "secrets", "shares", "create", "-f", "share-request.json"],
     secret_data_handling: "Preview never receives the value. Execution seals it and returns the bearer token once.",
   });
   apiMock.redeemShare.mockResolvedValue({ value: "redeemed-secret" });
@@ -579,7 +612,7 @@ function primeSecretsMocks() {
     execute_external_effects: [],
     recovery_steps: ["Retry the same reviewed command with the same Idempotency-Key."],
     verification_steps: ["Use the bearer on an API allowed by its scopes.", "Revoke the key and confirm it is rejected."],
-    cli_argv: ["trstctl", "ephemeral", "api-keys", "issue", "-f", "ephemeral-api-key.json"],
+    cli_argv: ["trstctl-cli", "ephemeral", "api-keys", "issue", "-f", "ephemeral-api-key.json"],
     token_data_handling: "The raw bearer is returned once and is never written to events or metadata reads.",
     native_secret_store_needed: false,
   });
@@ -669,7 +702,7 @@ function primeSecretsMocks() {
     execute_external_effects: ["ask payments-db to create one readonly-reporting credential"],
     recovery_steps: ["Retry with the same Idempotency-Key after an ambiguous response."],
     verification_steps: ["Use the credential, revoke it, and prove the old login fails."],
-    cli_argv: ["trstctl", "secrets", "leases", "issue", "-f", "dynamic-secret-lease.json"],
+    cli_argv: ["trstctl-cli", "secrets", "leases", "issue", "-f", "dynamic-secret-lease.json"],
     secret_data_handling: "Execution returns the credential once; metadata reads cannot replay it.",
   });
   let currentDynamicLease: DynamicLease = {
@@ -722,7 +755,7 @@ function primeSecretsMocks() {
       objects: ["AES-256 SymmetricKey"],
       operations: ["Create", "Get", "Locate", "Revoke", "Destroy"],
       detail: "KMIP is not configured for this tenant.",
-      recovery: "Enable the licensed KMIP listener and bind it to this tenant.",
+      recovery: "Enable the KMIP listener and bind it to this tenant.",
     },
     recovery_steps: ["Keep the original ciphertext.", "Repair the original KEK or mount.", "Retry and prove the result."],
     proof: ["Effect-free.", "No keyring read.", "No key bytes returned."],
@@ -764,6 +797,8 @@ function primeSecretsMocks() {
   apiMock.discoveryFindings.mockResolvedValue({ items: [] });
   apiMock.cloudSecretManagers.mockResolvedValue(cloudSecretManagerFixture());
   apiMock.secretSyncTargets.mockResolvedValue(syncTargetCatalogFixture());
+  apiMock.secretSyncWorkloadIdentitySources.mockResolvedValue({ items: [] });
+  apiMock.workloadAttesterTrustSources.mockResolvedValue({ items: [] });
   apiMock.kubernetesSecretOperator.mockResolvedValue(kubernetesSecretOperatorFixture());
   apiMock.secretWorkloadInjection.mockResolvedValue(secretWorkloadInjectionFixture());
   apiMock.unvaultedSecrets.mockResolvedValue(unvaultedSecretPostureFixture());
@@ -786,7 +821,7 @@ function primeSecretsMocks() {
     execute_external_effects: ["deliver version 3 to durable-target at DB_PASSWORD"],
     recovery_steps: ["Retry the same command with the same Idempotency-Key after an ambiguous response."],
     verification_steps: ["Confirm the durable delivery receipt before retiring the prior remote value."],
-    cli_argv: ["trstctl", "secrets", "syncs", "run", "-f", "secret-sync.json"],
+    cli_argv: ["trstctl-cli", "secrets", "syncs", "run", "-f", "secret-sync.json"],
     secret_data_handling: "Preview reads metadata only and never opens, returns, logs, or sends the secret value.",
   });
   apiMock.previewSecretScan.mockResolvedValue(secretScanPreviewFixture());
@@ -903,7 +938,7 @@ function secretScanPreviewFixture() {
     execute_external_effects: ["start the pinned Gitleaks process with redaction enabled"],
     recovery_steps: ["Retry the identical reviewed request with the same Idempotency-Key."],
     verification_steps: ["Open the returned discovery run and confirm its completed state."],
-    cli_argv: ["trstctl", "secrets", "scans", "preview", "-f", "secret-scan.json"],
+    cli_argv: ["trstctl-cli", "secrets", "scans", "preview", "-f", "secret-scan.json"],
     secret_data_handling: "Matched secret values are dropped before events, API responses, logs, or evidence are created.",
   };
 }
@@ -1316,6 +1351,589 @@ describe("secrets surface", () => {
     }
   });
 
+  it.each(["Add source", "Open temporary credential"])("guides %s from a disabled store without calling disabled APIs", async (action) => {
+    const user = userEvent.setup();
+    const view = secretsRuntime(false);
+    view.items.push(secretsCapabilityItem("F65", ["listDynamicSecretProviders"], false));
+    renderSecretsWithRuntime(view, "/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: action }));
+    expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
+    const guide = within(await screen.findByRole("region", { name: "Enable the secret store before adding a source" }));
+    expect(guide.getByRole("heading", { level: 2 })).toHaveFocus();
+    expect(guide.getByText(/trstctl --check-config/)).toBeVisible();
+    expect(guide.getByText(/one dynamic_providers array/)).toBeVisible();
+    expect(guide.getByText(/cannot verify provider access/)).toBeVisible();
+    expect(guide.getByText(/Restart the control plane/)).toBeVisible();
+    const id = guide.getByRole("textbox", { name: /Source ID/ });
+    expect(guide.queryByLabelText("PostgreSQL configuration example")).toBeNull();
+    await user.type(id, "bad/id");
+    expect(guide.queryByLabelText("PostgreSQL configuration example")).toBeNull();
+    expect(guide.queryByText(/trstctl prepare-source/)).toBeNull();
+    await user.clear(id);
+    await user.type(id, "reports");
+    const example = () => JSON.parse((guide.getByLabelText("PostgreSQL configuration example") as HTMLTextAreaElement).value);
+    expect(example().secrets).toEqual({ enable_api: true });
+    expect(example().secret_integrations.dynamic_providers).toEqual([expect.objectContaining({ tenant_id: "t1", type: "postgresql", id: "reports" })]);
+    const config = () => example().secret_integrations.dynamic_providers[0];
+    expect(config().allow_static_rotation).toBeUndefined();
+    await user.click(guide.getByRole("checkbox", { name: "Include stored credential rotation" }));
+    expect(config().allow_static_rotation).toBe(true);
+    const command = "trstctl prepare-source --tenant t1 --type postgresql --id reports --enable-api";
+    expect(guide.getByText(/type add .*one restart/i)).toBeVisible();
+    expect(guide.getByText(command + " --allow-static-rotation")).toBeVisible();
+    await user.click(guide.getByRole("button", { name: "Copy Guided setup on the server" }));
+    expect(await navigator.clipboard.readText()).toBe(command + " --allow-static-rotation");
+    await user.type(id, "-new");
+    expect(guide.getByText(command.replace("reports", "reports-new"))).toBeVisible();
+    expect(guide.queryByText(/--allow-static-rotation/)).toBeNull();
+    expect(config().allow_static_rotation).toBeUndefined();
+    expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
+    expect(apiMock.previewDynamicLease).not.toHaveBeenCalled();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Use this source" })).toBeNull();
+  });
+
+  it.each(["denied", "unknown", "absent"] as const)("keeps %s source access separate from host activation", async (state) => {
+    const view = secretsRuntime(true);
+    const item = secretsCapabilityItem("F65", [], true);
+    if (state === "denied") item.actions.denied = ["listDynamicSecretProviders"];
+    if (state === "absent")
+      item.actions.unavailable = [{ operation_id: "listDynamicSecretProviders", code: "not_attached", detail: "Source catalog is absent." }];
+    view.items.push(item);
+    renderSecretsWithRuntime(view, "/secrets/engines");
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Add source" }));
+    expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText(state === "denied" ? /secrets:read/ : state === "absent" ? /Source catalog is absent/ : /Could not confirm source access/),
+    ).toBeVisible();
+    expect(screen.queryByText(/Enable the secret store before adding/)).toBeNull();
+  });
+
+  it("opens the live source setup after the provider operation becomes available", async () => {
+    const view = secretsRuntime(true);
+    view.items.push(secretsCapabilityItem("F65", ["listDynamicSecretProviders"], true));
+    renderSecretsWithRuntime(view, "/secrets/engines");
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Add source" }));
+    expect(await screen.findByRole("region", { name: "Set up a temporary credential source" })).toBeVisible();
+    expect(apiMock.dynamicSecretProviders).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/Enable the secret store before adding/)).toBeNull();
+  });
+
+  it("prepares a MySQL reader from a disabled store without reusing PostgreSQL rotation consent", async () => {
+    const user = userEvent.setup();
+    const view = secretsRuntime(false);
+    view.items.push(secretsCapabilityItem("F65", ["listDynamicSecretProviders"], false));
+    renderSecretsWithRuntime(view, "/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Enable the secret store before adding a source" }));
+    const kind = guide.getByRole("combobox", { name: "Source type" });
+    const id = guide.getByRole("textbox", { name: /Source ID/ });
+    const rotation = () => guide.getByRole("checkbox", { name: "Include stored credential rotation" });
+    await user.type(id, "payments");
+    await user.click(rotation());
+    await user.selectOptions(kind, "mysql");
+    expect(guide.queryByLabelText("PostgreSQL configuration example")).toBeNull();
+    expect(rotation()).not.toBeChecked();
+    const example = () => JSON.parse((guide.getByLabelText("MySQL configuration example") as HTMLTextAreaElement).value);
+    expect(example()).toEqual({
+      secrets: { enable_api: true },
+      secret_integrations: {
+        dynamic_providers: [
+          {
+            tenant_id: "t1",
+            type: "mysql",
+            id: "payments",
+            database: "REPLACE_DATABASE",
+            addr: "REPLACE_HOST:3306",
+            account_host: "REPLACE-CLIENT-IP",
+            allowed_roles: ["reader"],
+            max_ttl: "15m",
+            admin_dsn_ref: "file:/REPLACE/mysql-dsn",
+            tls_ca_ref: "file:/REPLACE/root.crt",
+          },
+        ],
+      },
+    });
+    expect(guide.getByText(/CONNECTION_ADMIN/)).toBeVisible();
+    await user.click(rotation());
+    expect(example().secret_integrations.dynamic_providers[0].allow_static_rotation).toBe(true);
+    await user.type(id, "/bad");
+    expect(guide.queryByLabelText("MySQL configuration example")).toBeNull();
+    await user.clear(id);
+    await user.type(id, "other");
+    expect(rotation()).not.toBeChecked();
+    expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
+    expect(apiMock.previewDynamicLease).not.toHaveBeenCalled();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+  });
+
+  it("prepares a Kubernetes reader with the store offline and keeps credentials and private network access out of the example", async () => {
+    const user = userEvent.setup();
+    const view = secretsRuntime(false);
+    view.items.push(secretsCapabilityItem("F65", ["listDynamicSecretProviders"], false));
+    renderSecretsWithRuntime(view, "/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Enable the secret store before adding a source" }));
+    const kind = guide.getByRole("combobox", { name: "Source type" });
+    const id = guide.getByRole("textbox", { name: /Source ID/ });
+    await user.type(id, "orders");
+    await user.click(guide.getByRole("checkbox", { name: "Include stored credential rotation" }));
+    await user.selectOptions(kind, "kubernetes");
+    expect(guide.getByText("trstctl prepare-source --tenant t1 --type kubernetes --id orders --enable-api")).toBeVisible();
+    const field = guide.getByLabelText("Kubernetes configuration example") as HTMLTextAreaElement;
+    expect(field.readOnly).toBe(true);
+    expect(JSON.parse(field.value)).toEqual({
+      secrets: { enable_api: true },
+      secret_integrations: {
+        dynamic_providers: [
+          {
+            tenant_id: "t1",
+            id: "orders",
+            type: "kubernetes",
+            endpoint: "https://REPLACE_HOST:6443",
+            namespace: "trstctl-credential-leases",
+            kubernetes_audience: "REPLACE_AUDIENCE",
+            kubernetes_tls_ca_ref: "file:/REPLACE/kubernetes-api-ca.pem",
+            bearer_token_ref: "file:/REPLACE/kubernetes-issuer-token",
+            allowed_roles: ["reader"],
+            role_bindings: { reader: "Role/lease-reader" },
+            max_ttl: "30m",
+          },
+        ],
+      },
+    });
+    expect(guide.queryByRole("checkbox", { name: /stored credential rotation/ })).toBeNull();
+    expect(guide.getByText(/serviceaccounts\/token/)).toBeVisible();
+    expect(guide.getByText(/private_egress_cidrs/)).toBeVisible();
+    await user.type(id, "/bad");
+    expect(guide.queryByLabelText("Kubernetes configuration example")).toBeNull();
+    expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
+    expect(apiMock.previewDynamicLease).not.toHaveBeenCalled();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+  });
+
+  it("offers a live Kubernetes example only when its required fields and credential references match the server", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.dynamicSecretProviders();
+    const requirements = [
+      { key: "tenant_id", required: true, kind: "tenant" },
+      { key: "id", required: true, kind: "identifier" },
+      { key: "allowed_roles", required: true, kind: "role_allowlist" },
+      { key: "max_ttl", required: false, kind: "duration" },
+      { key: "endpoint", required: true, kind: "value" },
+      { key: "namespace", required: true, kind: "value" },
+      { key: "kubernetes_audience", required: true, kind: "value" },
+      { key: "bearer_token_ref", required: true, kind: "credential_reference" },
+      { key: "kubernetes_tls_ca_ref", required: false, kind: "credential_reference" },
+      { key: "role_bindings", required: true, kind: "role_binding" },
+    ].map((r) => ({ ...r, label: r.key, description: "Check the source" }));
+    const provider = { type: "kubernetes", label: "Kubernetes", purpose: "Read a single ConfigMap.", requirements };
+    const source = { ...base.configured_providers[0], type: "kubernetes", id: "orders", allowed_roles: ["reader"] };
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [source], supported_providers: [provider] });
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Set up a temporary credential source" }));
+    await user.selectOptions(guide.getByRole("combobox", { name: "Source type" }), "kubernetes");
+    const id = guide.getByRole("textbox", { name: /Source ID/ });
+    const example = () => guide.queryByLabelText("Kubernetes configuration example") as HTMLTextAreaElement | null;
+    await user.type(id, "orders");
+    expect(example()).toBeNull();
+    expect(guide.getByRole("button", { name: "Use this source" })).toBeEnabled();
+    expect(guide.queryByText(/stored credential rotation/i)).toBeNull();
+    await user.type(id, "2");
+    const doc = JSON.parse(example()?.value ?? "{}");
+    expect(doc).not.toHaveProperty("secrets");
+    expect(doc.secret_integrations.dynamic_providers[0]).toMatchObject({
+      tenant_id: "t1",
+      id: "orders2",
+      type: "kubernetes",
+      role_bindings: { reader: "Role/lease-reader" },
+    });
+    for (const bad of [
+      requirements.filter((r) => r.key !== "namespace"),
+      requirements.map((r) => (r.key === "bearer_token_ref" ? { ...r, kind: "value" } : r)),
+      requirements.map((r) => (r.key === "kubernetes_audience" ? { ...r, required: false } : r)),
+      [...requirements, { key: "extra", label: "Extra field", kind: "value", description: "Next version", required: true }],
+    ]) {
+      apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [], supported_providers: [{ ...provider, requirements: bad }] });
+      await user.click(guide.getByRole("button", { name: "Check running sources" }));
+      await waitFor(() => expect(example()).toBeNull());
+      expect(guide.getByText("Source settings and requirements").closest("details")).toHaveAttribute("open");
+      apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [source], supported_providers: [provider] });
+      await user.click(guide.getByRole("button", { name: "Check running sources" }));
+      await waitFor(() => expect(example()).not.toBeNull());
+    }
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+  });
+
+  it("uses the running provider lifetime bounds for the first selection, changes and preview", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.dynamicSecretProviders();
+    const make = (type: string, min: number, max: number) => ({
+      ...base.configured_providers[0],
+      id: type,
+      type,
+      minimum_ttl_seconds: min,
+      maximum_ttl_seconds: max,
+    });
+    apiMock.dynamicSecretProviders.mockResolvedValue({
+      ...base,
+      configured_providers: [
+        make("kubernetes", 600, 600),
+        make("aws-sts", 900, 1080),
+        make("aws-iam", 900, 900),
+        make("future", 733, 800),
+        make("invalid", 900, 899),
+        make("no-maximum", 1234, 0),
+        base.configured_providers[0],
+      ],
+    });
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
+    const ttl = await screen.findByLabelText("Lifetime in seconds");
+    const source = screen.getByLabelText("Configured provider");
+    const review = screen.getByRole("button", { name: "Review without creating" });
+    await waitFor(() => expect(ttl).toHaveValue(600));
+    expect(ttl).toHaveAttribute("min", "600");
+    expect(ttl).toHaveAttribute("max", "600");
+    expect(screen.getByText(/no room to renew/i)).toBeVisible();
+    expect(review).toBeEnabled();
+    await user.selectOptions(source, "aws-iam");
+    expect(ttl).toHaveValue(900);
+    await user.selectOptions(source, "future");
+    expect(ttl).toHaveValue(733);
+    await user.selectOptions(source, "no-maximum");
+    expect(ttl).toHaveValue(1234);
+    expect(ttl).not.toHaveAttribute("max");
+    expect(review).toBeEnabled();
+    await user.selectOptions(source, "invalid");
+    expect(review).toBeDisabled();
+    expect(screen.getByText(/shorter than the provider minimum/i)).toBeVisible();
+    await user.selectOptions(source, "payments-db");
+    expect(ttl).toHaveValue(900);
+    expect(ttl).toHaveAttribute("min", "1");
+    await user.selectOptions(source, "aws-sts");
+    expect(ttl).toHaveValue(900);
+    expect(ttl).toHaveAttribute("min", "900");
+    for (const value of ["899", "1081", "900.5"]) {
+      await user.clear(ttl);
+      await user.type(ttl, value);
+      expect(review).toBeDisabled();
+    }
+    expect(apiMock.previewDynamicLease).not.toHaveBeenCalled();
+    await user.clear(ttl);
+    await user.type(ttl, "900");
+    await user.click(review);
+    await waitFor(() => expect(apiMock.previewDynamicLease).toHaveBeenCalledWith({ provider: "aws-sts", role: "readonly-reporting", ttl_seconds: 900 }));
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+  });
+
+  it("offers scoped Redis and MongoDB readers before activation without copying a previous rotation choice", async () => {
+    const user = userEvent.setup();
+    const view = secretsRuntime(false);
+    view.items.push(secretsCapabilityItem("F65", ["listDynamicSecretProviders"], false));
+    renderSecretsWithRuntime(view, "/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Enable the secret store before adding a source" }));
+    const kind = guide.getByRole("combobox", { name: "Source type" });
+    const id = guide.getByRole("textbox", { name: /Source ID/ });
+    const rotation = () => guide.queryByRole("checkbox", { name: "Include stored credential rotation" });
+    await user.type(id, "orders");
+    await user.click(guide.getByRole("checkbox", { name: "Include stored credential rotation" }));
+    const example = (name: string) => {
+      const input = guide.getByLabelText(name + " configuration example") as HTMLTextAreaElement;
+      expect(input.readOnly).toBe(true);
+      const template = JSON.parse(input.value);
+      expect(template.secrets).toEqual({ enable_api: true });
+      expect(template.secret_integrations.dynamic_providers).toHaveLength(1);
+      return template.secret_integrations.dynamic_providers[0];
+    };
+    const common = { tenant_id: "t1", id: "orders", allowed_roles: ["reader"], max_ttl: "15m" };
+    await user.selectOptions(kind, "redis");
+    expect(rotation()).toBeNull();
+    expect(example("Redis")).toEqual({
+      ...common,
+      type: "redis",
+      addr: "REPLACE_HOST:6379",
+      password_ref: "file:/REPLACE/redis-password",
+      redis_tls_ca_ref: "file:/REPLACE/root.crt",
+      redis_tls_server_name: "REPLACE_HOST",
+      redis_acl_roles: { reader: { key_prefixes: ["REPLACE_PREFIX:"], commands: ["get"] } },
+    });
+    expect(guide.getByText(/ACL SAVE/)).toBeVisible();
+    await user.selectOptions(kind, "mongodb");
+    expect(guide.queryByLabelText("Redis configuration example")).toBeNull();
+    expect(rotation()).not.toBeChecked();
+    expect(example("MongoDB")).toEqual({
+      ...common,
+      type: "mongodb",
+      database: "REPLACE_DATABASE",
+      admin_dsn_ref: "file:/REPLACE/mongodb-uri",
+      tls_ca_ref: "file:/REPLACE/root.crt",
+    });
+    expect(guide.getByText(/tls=true/)).toBeVisible();
+    await user.click(guide.getByRole("checkbox", { name: "Include stored credential rotation" }));
+    expect(example("MongoDB").allow_static_rotation).toBe(true);
+    await user.selectOptions(kind, "redis");
+    expect(example("Redis")).not.toHaveProperty("allow_static_rotation");
+    await user.type(id, "/bad");
+    expect(guide.queryByLabelText("Redis configuration example")).toBeNull();
+    expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+    expect(apiMock.previewDynamicLease).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["redis", "Redis", ["addr", "password_ref", "redis_acl_roles", "redis_tls_ca_ref", "redis_tls_server_name"]],
+    ["mongodb", "MongoDB", ["database", "admin_dsn_ref", "tls_ca_ref", "allow_static_rotation"]],
+  ] as const)("offers %s examples only for a matching catalog, before registration", async (type, label, keys) => {
+    const user = userEvent.setup();
+    const base = await apiMock.dynamicSecretProviders();
+    const requirements = keys.map((key) => ({
+      key,
+      label: key,
+      kind: key.endsWith("_ref") ? "credential_reference" : "value",
+      description: key,
+      required: !["tls_ca_ref", "redis_tls_ca_ref", "allow_static_rotation"].includes(key),
+    }));
+    const source = { ...base.configured_providers[0], id: "orders", type, allowed_roles: ["reader"], static_rotation_roles: [] };
+    const provider = { type, label, purpose: "Prepare a reader.", requirements };
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [source], supported_providers: [provider] });
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Set up a temporary credential source" }));
+    await user.selectOptions(guide.getByRole("combobox", { name: /Source type/ }), type);
+    const id = guide.getByRole("textbox", { name: /Source ID/ });
+    await user.type(id, "orders2");
+    const example = () => guide.queryByLabelText(label + " configuration example") as HTMLTextAreaElement | null;
+    const tpl = JSON.parse(example()?.value ?? "{}");
+    expect(tpl).not.toHaveProperty("secrets");
+    expect(tpl.secret_integrations.dynamic_providers[0]).toMatchObject({ type, id: "orders2", tenant_id: "t1" });
+    await user.clear(id);
+    await user.type(id, "orders");
+    expect(example()).toBeNull();
+    expect(guide.getByRole("button", { name: "Use this source" })).toBeEnabled();
+    if (type === "redis") expect(guide.queryByText(/stored credential rotation/i)).toBeNull();
+    await user.type(id, "3");
+    expect(example()).not.toBeNull();
+    const extra = { key: "required_option", label: "New required field", kind: "value", description: "Contact the administrator", required: true };
+    apiMock.dynamicSecretProviders.mockResolvedValue({
+      ...base,
+      configured_providers: [],
+      supported_providers: [{ ...provider, requirements: [...requirements, extra] }],
+    });
+    await user.click(guide.getByRole("button", { name: "Check running sources" }));
+    await waitFor(() => expect(example()).toBeNull());
+    expect(guide.getByText("New required field")).toBeVisible();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+  });
+
+  it("checks the running MySQL catalog before offering a template and does not replace a live source", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.dynamicSecretProviders();
+    const mysql = {
+      type: "mysql",
+      label: "MySQL / MariaDB",
+      purpose: "Scoped MySQL access.",
+      requirements: ["admin_dsn_ref", "database", "addr", "account_host", "tls_ca_ref", "allow_static_rotation"].map((key) => ({
+        key,
+        label: key,
+        kind: key.endsWith("_ref") ? "credential_reference" : "value",
+        required: !["tls_ca_ref", "allow_static_rotation"].includes(key),
+        description: key,
+      })),
+    };
+    const source = { ...base.configured_providers[0], id: "payments", type: "mysql", allowed_roles: ["reader"], static_rotation_roles: ["reader"] };
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [source], supported_providers: [mysql] });
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Set up a temporary credential source" }));
+    await user.selectOptions(guide.getByRole("combobox", { name: /Source type/ }), "mysql");
+    const id = guide.getByRole("textbox", { name: /Source ID/ });
+    await user.type(id, "payments-east");
+    const example = guide.getByLabelText("MySQL configuration example");
+    expect(example).toHaveAttribute("readonly");
+    const parsed = JSON.parse((example as HTMLTextAreaElement).value);
+    expect(parsed.secrets).toBeUndefined();
+    expect(parsed.secret_integrations.dynamic_providers[0]).toMatchObject({ tenant_id: "t1", type: "mysql", id: "payments-east" });
+    expect(parsed.secret_integrations.dynamic_providers[0].allow_static_rotation).toBeUndefined();
+    await user.clear(id);
+    await user.type(id, "payments");
+    expect(guide.queryByLabelText("MySQL configuration example")).toBeNull();
+    expect(guide.getByText(/running source permits stored credential rotation/)).toBeVisible();
+    expect(guide.getByRole("button", { name: "Use this source" })).toBeEnabled();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
+
+  it("takes Add source to a tenant-bound setup without requesting a credential or exposing infrastructure configuration", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.dynamicSecretProviders();
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [] });
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const panel = within(await screen.findByRole("region", { name: "Set up a temporary credential source" }));
+    expect(panel.getByRole("heading", { name: "Set up a temporary credential source" })).toHaveFocus();
+    const kind = panel.getByRole("combobox", { name: /Source type/ });
+    expect((kind as HTMLSelectElement).options).toHaveLength(base.supported_providers.length + 1);
+    await user.selectOptions(kind, "postgresql");
+    const id = panel.getByRole("textbox", { name: /Source ID/ });
+    await user.type(id, "orders-reports");
+    expect(panel.getByText("trstctl prepare-source --tenant t1 --type postgresql --id orders-reports")).toBeVisible();
+    expect(panel.getByText(/type add .*one restart/i)).toBeVisible();
+    expect(panel.queryByText(/--enable-api/)).toBeNull();
+    const json = panel.getByRole("textbox", { name: "PostgreSQL configuration example" });
+    expect(json).toHaveAttribute("readonly");
+    expect(json).toHaveClass("ui-input");
+    const config = JSON.parse((json as HTMLTextAreaElement).value);
+    expect(config.secret_integrations.dynamic_providers).toEqual([
+      expect.objectContaining({
+        type: "postgresql",
+        tenant_id: "t1",
+        id: "orders-reports",
+        allowed_roles: ["reader"],
+        max_ttl: "15m",
+        admin_dsn_ref: "file:/REPLACE/postgres-dsn",
+        tls_ca_ref: "file:/REPLACE/root.crt",
+      }),
+    ]);
+    expect(panel.getByText(/trstctl --check-config/)).toBeInTheDocument();
+    expect(panel.getByText(/one dynamic_providers array/)).toBeVisible();
+    expect(panel.getByText(/cannot verify provider access/)).toBeVisible();
+    expect(panel.getByText(/Restart the control plane/)).toBeInTheDocument();
+    expect(panel.getByText(/No matching source is visible/)).toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: "Use this source" })).not.toBeInTheDocument();
+    await user.selectOptions(kind, "mysql");
+    expect(panel.queryByLabelText("PostgreSQL configuration example")).not.toBeInTheDocument();
+    expect(panel.getByText("Issue short-lived mysql access.")).toBeInTheDocument();
+    expect(panel.getByText("Credential reference")).toBeInTheDocument();
+    expect(panel.getAllByRole("textbox")).toHaveLength(1);
+    expect(apiMock.previewDynamicLease).not.toHaveBeenCalled();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+  });
+
+  it("keeps static PostgreSQL permission explicit and clears it when the example changes", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.dynamicSecretProviders();
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [] });
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Set up a temporary credential source" }));
+    const kind = guide.getByRole("combobox", { name: /Source type/ });
+    const id = guide.getByRole("textbox", { name: /Source ID/ });
+    await user.selectOptions(kind, "postgresql");
+    await user.type(id, "reports-primary");
+    const readExample = () =>
+      JSON.parse((guide.getByLabelText("PostgreSQL configuration example") as HTMLTextAreaElement).value).secret_integrations.dynamic_providers[0];
+    const option = () => guide.getByRole("checkbox", { name: "Include stored credential rotation" });
+    expect(readExample().allow_static_rotation).toBeUndefined();
+    expect(option()).not.toBeChecked();
+    await user.click(option());
+    expect(readExample()).toMatchObject({ allow_static_rotation: true, id: "reports-primary", allowed_roles: ["reader"], tenant_id: "t1" });
+    expect(guide.getByText(/TRSTCTL_CONFIG_FILE=/)).toBeVisible();
+    expect(guide.getByText("TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config", { selector: "code" })).toBeVisible();
+    expect(guide.getByText(/one dynamic_providers array/)).toBeVisible();
+    expect(guide.getByText(/cannot verify provider access/)).toBeVisible();
+    expect(guide.getByText(/Replace the example path with the service configuration file/)).toBeVisible();
+    await user.type(id, "2");
+    expect(option()).not.toBeChecked();
+    expect(readExample().allow_static_rotation).toBeUndefined();
+    await user.click(option());
+    await user.selectOptions(kind, "mysql");
+    expect(guide.queryByRole("checkbox")).toBeNull();
+    await user.selectOptions(kind, "postgresql");
+    expect(readExample().allow_static_rotation).toBeUndefined();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
+  it("distinguishes unknown static permission, a lease-only source and an authorized stored role", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.dynamicSecretProviders();
+    const source = { ...base.configured_providers[0], id: "qa-primary", type: "postgresql", allowed_roles: ["reader", "temporary"] };
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [source] });
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Set up a temporary credential source" }));
+    await user.selectOptions(guide.getByRole("combobox", { name: /Source type/ }), "postgresql");
+    await user.type(guide.getByRole("textbox", { name: /Source ID/ }), "qa-primary");
+    expect(guide.getByText(/server did not report which roles/)).toBeVisible();
+    const refresh = async (roles: string[]) => {
+      apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [{ ...source, static_rotation_roles: roles }] });
+      await user.click(guide.getByRole("button", { name: "Check running sources" }));
+    };
+    await refresh([]);
+    expect(await guide.findByText(/Stored credential rotation is off/)).toBeVisible();
+    await refresh(["reader"]);
+    const summary = within(await guide.findByRole("region", { name: "Stored credential rotation" }));
+    expect(await summary.findByText("reader")).toBeVisible();
+    expect(summary.queryByText("temporary")).toBeNull();
+    expect(summary.getByText(/Review rotation plan/)).toBeVisible();
+    await refresh(["invisible"]);
+    expect(await summary.findByText(/server did not report which roles/)).toBeVisible();
+    expect(summary.queryByText("reader")).toBeNull();
+    expect(summary.queryByText("invisible")).toBeNull();
+    expect(apiMock.previewSecretRotation).not.toHaveBeenCalled();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
+  it("only hands a visible, matching source to the lease form after a refresh", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.dynamicSecretProviders();
+    const earlier = base.configured_providers[0];
+    const next = { ...earlier, id: "orders", type: "mysql", allowed_roles: ["reader"] };
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [earlier, next] });
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Add source" }));
+    const panel = within(await screen.findByRole("region", { name: "Set up a temporary credential source" }));
+    await user.selectOptions(panel.getByRole("combobox", { name: /Source type/ }), "postgresql");
+    await user.type(panel.getByRole("textbox", { name: /Source ID/ }), "orders");
+    expect(panel.getByText(/already used by another source type/)).toBeInTheDocument();
+    expect(panel.queryByText(/Restart the control plane/)).not.toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: "Use this source" })).not.toBeInTheDocument();
+    expect(panel.queryByLabelText("PostgreSQL configuration example")).not.toBeInTheDocument();
+    const refresh = panel.getByRole("button", { name: "Check running sources" });
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [earlier, { ...next, type: "postgresql", ready: false }] });
+    await user.click(refresh);
+    expect(await panel.findByText(/cannot offer a lease/)).toBeInTheDocument();
+    expect(panel.queryByRole("button", { name: "Use this source" })).not.toBeInTheDocument();
+    apiMock.dynamicSecretProviders.mockResolvedValue({ ...base, configured_providers: [earlier, { ...next, type: "postgresql" }] });
+    await user.click(refresh);
+    await user.click(await panel.findByRole("button", { name: "Use this source" }));
+    expect(screen.queryByRole("region", { name: "Set up a temporary credential source" })).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: /Configured provider/ })).toHaveValue("orders");
+    expect(screen.getByText("Configured source · orders")).toBeVisible();
+    expect(screen.getByText(/To verify access, issue a short-lived credential/)).toBeVisible();
+    expect(screen.queryByText(/Connected now/)).toBeNull();
+    expect(screen.getByRole("combobox", { name: /Allowed role/ })).toHaveValue("reader");
+    expect(apiMock.previewDynamicLease).not.toHaveBeenCalled();
+    expect(apiMock.issueDynamicLease).not.toHaveBeenCalled();
+  });
+
+  it("keeps a one-time credential visible when copying fails and reports success only after a confirmed write", async () => {
+    const user = userEvent.setup();
+    const copy = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValueOnce(new DOMException("Denied", "NotAllowedError"))
+      .mockResolvedValueOnce(undefined);
+    try {
+      render(
+        <RevealPanel value="disposable" title="Temporary access" onDismiss={() => undefined}>
+          Keep this private
+        </RevealPanel>,
+      );
+      const action = screen.getByRole("button", { name: "Copy once" });
+      await user.click(action);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Clipboard access failed");
+      expect(screen.getByText("disposable")).toBeInTheDocument();
+      expect(screen.queryByText("Copied from this reveal panel.")).not.toBeInTheDocument();
+      await user.click(action);
+      expect(await screen.findByText("Copied from this reveal panel.")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(copy).toHaveBeenCalledTimes(2);
+    } finally {
+      copy.mockRestore();
+    }
+  });
+
   it("takes the scanning primary action to the runnable local scan form", async () => {
     const user = userEvent.setup();
     renderSecrets("/secrets/scanning");
@@ -1472,6 +2090,9 @@ describe("secrets surface", () => {
     renderSecrets("/secrets/sync");
 
     expect(await screen.findByText("No destination is set up yet")).toBeInTheDocument();
+    expect(apiMock.secretSyncTargets).toHaveBeenCalledTimes(1);
+    expect(apiMock.secretSyncWorkloadIdentitySources).toHaveBeenCalledTimes(1);
+    expect(apiMock.workloadAttesterTrustSources).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/will not accept a made-up target name/i)).toBeInTheDocument();
     expect(screen.queryByRole("form", { name: "Sync stored secret" })).not.toBeInTheDocument();
     await user.click(within(screen.getByRole("group", { name: "Do next" })).getByRole("button", { name: "Set up secret sync" }));
@@ -1493,6 +2114,7 @@ describe("secrets surface", () => {
     renderSecrets("/secrets/sync");
 
     const table = await screen.findByRole("table", { name: "Secret sync provider catalog" });
+    expect(apiMock.secretSyncTargets).toHaveBeenCalledTimes(1);
     const signed = within(table).getAllByText("Signed: the receiver verifies X-Trstctl-Signature with the shared key");
     expect(signed).toHaveLength(1);
     const row = signed[0].closest("tr");
@@ -1551,7 +2173,7 @@ describe("secrets surface", () => {
     expect(within(metadataTable).queryByRole("columnheader", { name: "Created" })).not.toBeInTheDocument();
     expect(within(metadataTable).queryByText("native store")).not.toBeInTheDocument();
     expect(within(metadataTable).queryByText("v3")).not.toBeInTheDocument();
-    expect(screen.getByRole("form", { name: "Run connector rotation" })).toBeInTheDocument();
+    expect(screen.getByRole("form", { name: "Run provider or connector rotation" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Scheduled rotations" })).toBeInTheDocument();
     expect(screen.queryByText("Scheduled rotation and downstream sync aren't in the console yet")).not.toBeInTheDocument();
     expect(screen.getByText("Secret-change approvals")).toBeInTheDocument();
@@ -1565,7 +2187,8 @@ describe("secrets surface", () => {
     renderSecrets("/secrets/access");
     expect(await screen.findByRole("heading", { name: "Auth methods" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Issued sessions" })).toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "Issued sessions" })).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("group", { name: "Scrollable columns for Issued sessions" })).toHaveAttribute("tabindex", "0");
+    expect(repeatedRegionNames(document.body)).toEqual([]);
     expect(screen.getByText("Machine login administration").closest("details")).not.toHaveAttribute("open");
     expect(screen.queryByText(/isn't in the console yet/)).not.toBeInTheDocument();
 
@@ -1573,20 +2196,20 @@ describe("secrets surface", () => {
     cleanup();
     renderSecrets("/secrets/sync");
     await waitFor(() => expect(apiMock.cloudSecretManagers).toHaveBeenCalled());
-    expect(screen.getByText("CAP-SEC-04")).toBeInTheDocument();
+    expect(screen.queryByText("CAP-SEC-04")).not.toBeInTheDocument();
     expect(screen.getByText("4 discovery providers, 3 sync targets configured")).toBeInTheDocument();
     expect(screen.getAllByText("HashiCorp Vault KV").length).toBeGreaterThan(0);
     expect(screen.getByText("not supported")).toBeInTheDocument();
     await waitFor(() => expect(apiMock.kubernetesSecretOperator).toHaveBeenCalled());
-    expect(screen.getByText("CAP-SECR-04")).toBeInTheDocument();
+    expect(screen.queryByText("CAP-SECR-04")).not.toBeInTheDocument();
     expect(screen.getByText("TrstctlSecretSync - served")).toBeInTheDocument();
     expect(screen.getAllByText("StatefulSet").length).toBeGreaterThan(0);
     await waitFor(() => expect(apiMock.secretWorkloadInjection).toHaveBeenCalled());
-    expect(screen.getByText("CAP-SECR-05")).toBeInTheDocument();
+    expect(screen.queryByText("CAP-SECR-05")).not.toBeInTheDocument();
     expect(screen.getByText("TrstctlSecretInjection - served")).toBeInTheDocument();
     expect(screen.getByText("Shared-volume file injection")).toBeInTheDocument();
     await waitFor(() => expect(apiMock.unvaultedSecrets).toHaveBeenCalled());
-    expect(screen.getByText("CAP-SECR-07")).toBeInTheDocument();
+    expect(screen.queryByText("CAP-SECR-07")).not.toBeInTheDocument();
     expect(screen.getByText("1 leaked findings, 4 vaults visible, 3 sync targets configured")).toBeInTheDocument();
     expect(screen.getByText("Git repository secret scanning: 1")).toBeInTheDocument();
     expect(screen.getAllByText("AWS Secrets Manager").length).toBeGreaterThan(0);
@@ -1684,6 +2307,31 @@ describe("secrets surface", () => {
     expect(sessionStorage.length).toBe(0);
   });
 
+  it("checks application reports only when the operator opens metadata and never requests the value", async () => {
+    const user = userEvent.setup();
+    const view = secretsRuntime(true);
+    view.operations = [{ operation_id: "listSecretDeliveries", state: "scoped" }];
+    renderSecretsWithRuntime(view);
+    const row = await screen.findByRole("row", { name: /app\/db\/password/i });
+    expect(apiMock.secretDeliveries).not.toHaveBeenCalled();
+    await user.click(within(row).getByRole("button", { name: /view metadata for app\/db\/password/i }));
+    const drawer = screen.getByRole("dialog", { name: "Secret metadata" });
+    expect(await within(drawer).findByText(/No consumer has reported/)).toBeInTheDocument();
+    expect(apiMock.secretDeliveries).toHaveBeenCalledWith("app/db/password", expect.any(AbortSignal));
+    expect(apiMock.getSecret).not.toHaveBeenCalled();
+  });
+
+  it("keeps the native history usable when this deployment lacks the delivery operation", async () => {
+    const user = userEvent.setup();
+    renderSecretsWithRuntime(secretsRuntime(true));
+    const row = await screen.findByRole("row", { name: /app\/db\/password/i });
+    await user.click(within(row).getByRole("button", { name: /view metadata for app\/db\/password/i }));
+    const drawer = screen.getByRole("dialog", { name: "Secret metadata" });
+    expect(await within(drawer).findByText(/Delivery reports are unavailable/)).toBeInTheDocument();
+    expect(within(drawer).getByText("version 3")).toBeInTheDocument();
+    expect(apiMock.secretDeliveries).not.toHaveBeenCalled();
+  });
+
   it("updates the open metadata drawer and history immediately after recovery", async () => {
     const user = userEvent.setup();
     apiMock.recoverSecret.mockResolvedValueOnce({
@@ -1711,6 +2359,401 @@ describe("secrets surface", () => {
     expect(within(drawer).getByText("v4")).toBeInTheDocument();
   });
 
+  const commandID = "1a468235-1c34-4a6b-8722-c1087dcdc386";
+
+  const reviewedKey = expect.stringMatching(/^(?:[0-9a-f]{8}-[0-9a-f-]{27}|idem-\d+-[0-9a-f]+)$/i);
+  async function formForStatic() {
+    const user = userEvent.setup();
+    renderSecrets();
+    await screen.findByText("app/db/password");
+    await user.click(screen.getByText("Rotate, schedule, or delete"));
+    const form = within(screen.getByRole("form", { name: "Run provider or connector rotation" }));
+    await user.type(form.getByLabelText("Key"), "reader");
+    await user.type(form.getByLabelText("Old reference"), "old-login");
+    await user.type(form.getByLabelText("Provider"), "orders");
+    return { user, form, review: () => user.click(form.getByRole("button", { name: /review rotation plan/i })) };
+  }
+  const terms = { key: "reader", old_ref: "old-login", provider: "orders" };
+  const accepted = {
+    ...terms,
+    capability: "F37",
+    ready: true,
+    effect_free: true,
+    rotation_phase: "two_phase",
+    current_version: 2,
+    next_version: 3,
+    required_permission: "secrets:write",
+    request_fingerprint: "sha256:request",
+    blockers: [],
+    preview_writes: [],
+    preview_external_effects: [],
+    execute_writes: [],
+    execute_external_effects: [],
+    recovery_steps: [],
+    secret_data_handling: "Metadata only.",
+  };
+  it("distinguishes a blocked review from a failed rotation and clears the review warning on edit", async () => {
+    const { user, form, review } = await formForStatic();
+    await user.type(form.getByLabelText("Applications to confirm (one per line)"), "api");
+    await review();
+    expect(await screen.findByText(/Choose a deadline/)).toBeVisible();
+    expect(screen.getByText("Rotation plan needs attention")).toBeVisible();
+    expect(screen.queryByText("Secret rotation failed")).toBeNull();
+    await user.type(form.getByLabelText("Retirement deadline in seconds"), "600");
+    expect(screen.queryByText(/Choose a deadline/)).toBeNull();
+    expect(apiMock.previewSecretRotation).not.toHaveBeenCalled();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
+  it("validates application labels and deadline, binds both to the review and retries the same command after a lost response", async () => {
+    const { user, form, review } = await formForStatic();
+    const apps = form.getByLabelText("Applications to confirm (one per line)");
+    const deadline = form.getByLabelText("Retirement deadline in seconds");
+    expect(apps).toHaveAccessibleDescription(/delivery reports/);
+    expect(deadline).toHaveAccessibleDescription(/whichever happens first/);
+    await user.type(apps, "api{Enter}api");
+    await review();
+    expect(await screen.findByText(/Use up to 32 distinct application labels/)).toBeVisible();
+    await user.clear(apps);
+    await user.type(apps, "api{Enter}sync");
+    await review();
+    expect(await screen.findByText(/Choose a deadline/)).toBeVisible();
+    expect(apiMock.previewSecretRotation).not.toHaveBeenCalled();
+    await user.type(deadline, "600");
+    apiMock.previewSecretRotation.mockResolvedValueOnce(accepted).mockResolvedValueOnce(accepted);
+    await review();
+    const submit = () => screen.getByRole("button", { name: /run reviewed rotation/i });
+    expect(submit()).toBeEnabled();
+    expect(apiMock.previewSecretRotation).toHaveBeenCalledWith({ ...terms, consumers: ["api", "sync"], retire_after_seconds: 600 });
+    await user.clear(deadline);
+    expect(screen.queryByRole("button", { name: /run reviewed rotation/i })).toBeNull();
+    await user.type(deadline, "700");
+    await review();
+    apiMock.runSecretRotation.mockRejectedValueOnce(new Error("lost response"));
+    await user.click(submit());
+    expect(await screen.findByText(/The result is uncertain/)).toBeVisible();
+    expect(screen.getByText("Rotation result unknown")).toBeVisible();
+    expect(screen.queryByText("Secret rotation failed")).toBeNull();
+    expect(form.getByRole("button", { name: "Review rotation plan" })).toBeDisabled();
+    const retryKey = apiMock.runSecretRotation.mock.calls[0]?.[1];
+    expect(retryKey).toEqual(reviewedKey);
+    await user.click(submit());
+    const request = { ...terms, consumers: ["api", "sync"], retire_after_seconds: 700 };
+    expect(apiMock.runSecretRotation.mock.calls).toEqual([
+      [request, retryKey],
+      [request, retryKey],
+    ]);
+  });
+  it("uses an explicit second review for immediate invalidation and never transfers consent to a different role", async () => {
+    const { user, form, review } = await formForStatic();
+    const single = { ...accepted, rotation_phase: "single_phase" };
+    apiMock.previewSecretRotation.mockResolvedValueOnce({ ...single, ready: false, blockers: ["Immediate replacement"] }).mockResolvedValueOnce(single);
+    await review();
+    expect(screen.queryByRole("button", { name: /run reviewed rotation/i })).toBeNull();
+    const check = await form.findByRole("checkbox", { name: /I accept that the current credential stops working immediately/ });
+    expect(check).not.toBeChecked();
+    await user.click(check);
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+    await review();
+    expect(apiMock.previewSecretRotation).toHaveBeenLastCalledWith({ ...terms, acknowledge_single_phase: true });
+    expect(screen.getByRole("button", { name: /run reviewed rotation/i })).toBeEnabled();
+    await user.type(form.getByLabelText("Key"), "2");
+    expect(form.queryByRole("checkbox", { name: /I accept/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /run reviewed rotation/i })).toBeNull();
+    await review();
+    expect(apiMock.previewSecretRotation).toHaveBeenLastCalledWith({ ...terms, key: "reader2" });
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
+  it("explains a change of value form once and sends the acceptance only after it is checked", async () => {
+    const { user, form, review } = await formForStatic();
+    const blocked = {
+      ...accepted,
+      ready: false,
+      value_form_change: true,
+      current_value_form: "bare_value",
+      new_value_form: "connection_url",
+      new_value_description: "a complete connection URL (postgres://user:password@host/db)",
+      blockers: ["the rotation writes another form of value; set accept_value_form_change to true in the request body to accept it"],
+    };
+    const ready = { ...blocked, ready: true, blockers: [] };
+    apiMock.previewSecretRotation.mockResolvedValueOnce(blocked).mockResolvedValueOnce(ready);
+    await review();
+    expect(await form.findByText(/The stored value is a bare password or token\. This rotation writes a complete connection URL/)).toBeVisible();
+    // The blocker that names the request field is not repeated beside the explanation.
+    expect(screen.queryByText(/set accept_value_form_change to true/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /run reviewed rotation/i })).toBeNull();
+    const check = await form.findByRole("checkbox", { name: "I accept the change of form" });
+    expect(check).not.toBeChecked();
+    await user.click(check);
+    await review();
+    expect(apiMock.previewSecretRotation).toHaveBeenLastCalledWith({ ...terms, accept_value_form_change: true });
+    await user.click(await screen.findByRole("button", { name: /run reviewed rotation/i }));
+    expect(apiMock.runSecretRotation).toHaveBeenCalledWith({ ...terms, accept_value_form_change: true }, reviewedKey);
+  });
+  it("names the cause, the attempt and the next try of a command that keeps failing", async () => {
+    const retrying = {
+      ...lastRotation,
+      phase: "queued",
+      terminal: false,
+      credential_valid: false,
+      attempts: 2,
+      last_failure_cause: "target_refused_sign_in",
+      next_attempt_at: "2026-12-18T10:40:00Z",
+    };
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [retrying] });
+    apiMock.secretRotation.mockResolvedValueOnce(retrying);
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    expect(await screen.findByText(/Attempt 2 failed: The target refused the sign-in of the account\. Next attempt/)).toBeVisible();
+  });
+  it("shows the cause of a stopped command beside its error", async () => {
+    const stopped = {
+      ...lastRotation,
+      phase: "failed",
+      terminal: true,
+      credential_valid: false,
+      last_failure_cause: "target_unreachable",
+      error: "verify_failed",
+    };
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [stopped] });
+    apiMock.secretRotation.mockResolvedValueOnce(stopped);
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    expect(await screen.findByText(/Failed: The target could not be reached\./)).toBeVisible();
+    expect(screen.getByText("verify_failed")).toBeVisible();
+  });
+  it("asks for another try of a pending retirement and reads the rotation again", async () => {
+    const pending = { ...lastRotation, phase: "retire_pending", terminal: true };
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [pending] });
+    apiMock.secretRotation.mockResolvedValueOnce(pending).mockResolvedValueOnce({ ...pending, phase: "verified", terminal: false });
+    apiMock.retrySecretRotationRetirement.mockResolvedValueOnce({ ...pending, phase: "verified", terminal: false });
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    await user.click(await screen.findByRole("button", { name: "Try retirement again" }));
+    expect(apiMock.retrySecretRotationRetirement).toHaveBeenCalledWith(commandID, expect.any(String));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Try retirement again" })).toBeNull());
+  });
+  it("drops static retirement terms when switching to a connector and rejects a preview for another secret", async () => {
+    const { user, form, review } = await formForStatic();
+    await user.type(form.getByLabelText("Applications to confirm (one per line)"), "api");
+    await user.type(form.getByLabelText("Retirement deadline in seconds"), "12");
+    const provider = form.getByLabelText("Provider");
+    await user.clear(provider);
+    await user.type(provider, "connector:ci");
+    expect(form.queryByLabelText("Retirement deadline in seconds")).toBeNull();
+    apiMock.previewSecretRotation.mockResolvedValueOnce({ ...accepted, key: "wrong", provider: "connector:ci" });
+    await review();
+    expect(apiMock.previewSecretRotation).toHaveBeenLastCalledWith({ ...terms, provider: "connector:ci" });
+    expect(await screen.findByText(/Could not match the preview/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /run reviewed rotation/i })).toBeNull();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
+  const lastRotation = {
+    id: commandID,
+    key: "reader",
+    provider: "orders-reports",
+    old_ref: "old-login",
+    new_ref: "current-login",
+    phase: "completed",
+    terminal: true,
+    expected_version: 1,
+    result_version: 2,
+    restored_version: 0,
+    credential_valid: true,
+    verify_mode: "connected",
+    consumers: ["payments", "inventory"],
+    consumer_adoption: "pending",
+    consumer_states: [
+      { consumer: "payments", verified_version: 2, adopted: true },
+      { consumer: "inventory", verified_version: 1, adopted: false },
+    ],
+    retire_after_seconds: 600,
+    retire_not_before: "2026-12-18T10:30:00Z",
+    created_at: "2026-12-18T10:00:00Z",
+    updated_at: "2026-12-18T10:31:00Z",
+  };
+  async function openHistory() {
+    const user = userEvent.setup();
+    renderSecrets();
+    await screen.findByText("app/db/password");
+    await user.click(screen.getByText("Rotate, schedule, or delete"));
+    await user.click(screen.getByRole("button", { name: "View rotation history" }));
+    return user;
+  }
+  it("uses an earlier successful static rotation as a draft with the same applications, never automatic consent", async () => {
+    const completed = { ...lastRotation, rotation_phase: "two_phase" };
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [completed] });
+    apiMock.secretRotation.mockResolvedValueOnce(completed);
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    await user.click(await screen.findByRole("button", { name: "Prepare next rotation" }));
+    const form = within(screen.getByRole("form", { name: "Run provider or connector rotation" }));
+    expect(form.getByLabelText("Key")).toHaveValue("reader");
+    expect(form.getByLabelText("Old reference")).toHaveValue("current-login");
+    expect(form.getByLabelText("Provider")).toHaveValue("orders-reports");
+    expect(form.getByLabelText("Applications to confirm (one per line)")).toHaveValue("payments\ninventory");
+    expect(form.getByLabelText("Retirement deadline in seconds")).toHaveValue(600);
+    expect(apiMock.previewSecretRotation).not.toHaveBeenCalled();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /run reviewed rotation/i })).toBeNull();
+  });
+  it("cannot reuse a failed rotation or replace an existing draft with a history entry", async () => {
+    const failed = { ...lastRotation, phase: "rolled_back", restored_version: 3 };
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [failed] });
+    apiMock.secretRotation.mockResolvedValueOnce(failed).mockResolvedValueOnce(lastRotation);
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    await screen.findByText(/Rotation rolled back/);
+    expect(screen.queryByRole("button", { name: "Prepare next rotation" })).toBeNull();
+    const form = within(screen.getByRole("form", { name: "Run provider or connector rotation" }));
+    await user.type(form.getByLabelText("Key"), "other");
+    await user.click(screen.getByRole("button", { name: "Refresh rotation" }));
+    await screen.findByText("Provider login succeeded.");
+    expect(screen.queryByRole("button", { name: "Prepare next rotation" })).toBeNull();
+    expect(form.getByLabelText("Key")).toHaveValue("other");
+  });
+  it("reports authenticated provider checks and flags incomplete application evidence without offering reuse", async () => {
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [lastRotation] });
+    apiMock.secretRotation.mockResolvedValueOnce({ ...lastRotation, verify_mode: "authenticated", consumer_states: [] });
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    expect(await screen.findByText("Provider login succeeded.")).toBeVisible();
+    expect(screen.getByText("Application confirmation could not be verified.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Prepare next rotation" })).toBeNull();
+  });
+  it("requires new immediate-invalidation consent even on the same role after a successful submission", async () => {
+    const { user, form, review } = await formForStatic();
+    const single = { ...accepted, rotation_phase: "single_phase" };
+    const blocked = { ...single, ready: false, blockers: ["Immediate replacement"] };
+    apiMock.previewSecretRotation.mockResolvedValueOnce(blocked).mockResolvedValueOnce(single).mockResolvedValueOnce(blocked);
+    await review();
+    await user.click(await form.findByRole("checkbox", { name: /I accept that the current credential/ }));
+    await review();
+    await user.click(await screen.findByRole("button", { name: /Run reviewed rotation/ }));
+    expect(apiMock.runSecretRotation).toHaveBeenCalledWith({ ...terms, acknowledge_single_phase: true }, reviewedKey);
+    await review();
+    expect(apiMock.previewSecretRotation).toHaveBeenLastCalledWith(terms);
+    expect(await form.findByRole("checkbox", { name: /I accept that the current credential/ })).not.toBeChecked();
+  });
+  it("opens the rotation audit history with just the command identifier and the relevant event types", async () => {
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [lastRotation] });
+    apiMock.secretRotation.mockResolvedValueOnce(lastRotation);
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    const panel = within(await screen.findByRole("region", { name: "Rotation details" }));
+    await panel.findByText("Provider login succeeded.");
+    const link = panel.getByRole("link", { name: "View rotation audit history" });
+    const to = new URL(link.getAttribute("href")!, "https://console.example");
+    expect(to.pathname).toBe("/audit");
+    expect(Object.fromEntries(to.searchParams)).toEqual({ type: "secret.static_rotation.queued,secret.static_rotation.advanced,secret.rotated", q: commandID });
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
+  it("keeps the audit shortcut unavailable without audit read access", async () => {
+    apiMock.secretRotation.mockResolvedValueOnce(lastRotation);
+    render(
+      <MemoryRouter>
+        <RbacProvider permissions={["secrets:read"]}>
+          <SecretRotationHistory submitted={lastRotation} />
+        </RbacProvider>
+      </MemoryRouter>,
+    );
+    const panel = within(await screen.findByRole("region", { name: "Rotation details" }));
+    await panel.findByText("Provider login succeeded.");
+    expect(panel.queryByRole("link", { name: "View rotation audit history" })).toBeNull();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
+  it("keeps the session refusal visible even with all applications confirmed until retirement completes", async () => {
+    const job = {
+      ...lastRotation,
+      consumer_adoption: "adopted",
+      consumer_states: lastRotation.consumer_states.map((row) => ({ ...row, verified_version: 2, adopted: true })),
+      retirement_issue: "postgres_session_termination_denied",
+    };
+    const active = { ...job, terminal: false, phase: "verified" };
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [active] });
+    apiMock.secretRotation
+      .mockResolvedValueOnce(active)
+      .mockResolvedValueOnce({ ...job, phase: "retire_pending" })
+      .mockResolvedValueOnce(job);
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    const detail = within(await screen.findByRole("region", { name: "Rotation details" }));
+    expect(await detail.findByText(/PostgreSQL refused permission/)).toBeVisible();
+    expect(detail.getByText(/2 of 2 applications confirmed/)).toBeVisible();
+    expect(detail.getByText(/worker will retry/)).toBeVisible();
+    expect(detail.getByText(/database operator/)).toBeVisible();
+    expect(detail.queryByRole("button", { name: "Prepare next rotation" })).toBeNull();
+    const refresh = () => user.click(detail.getByRole("button", { name: "Refresh rotation" }));
+    await refresh();
+    expect(await detail.findByText(/Automatic retries have stopped/)).toBeVisible();
+    expect(detail.queryByText(/worker will retry/)).toBeNull();
+    expect(detail.getByText(/PostgreSQL refused permission/)).toBeVisible();
+    await refresh();
+    expect(await detail.findByText("Rotation completed.")).toBeVisible();
+    expect(detail.queryByText(/PostgreSQL refused permission/)).toBeNull();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+  });
+  it("never displays arbitrary worker details as a PostgreSQL permission diagnosis", async () => {
+    const job = { ...lastRotation, terminal: false, phase: "verified", retirement_issue: "private-test-fixture", error: "private-test-fixture" };
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [job] });
+    apiMock.secretRotation.mockResolvedValueOnce(job);
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    expect(await screen.findByText("Provider login succeeded.")).toBeVisible();
+    expect(screen.queryByText(/PostgreSQL refused permission|private-test-fixture/)).toBeNull();
+  });
+  it("rejects history details with a different provider for the same job identifier", async () => {
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [lastRotation] });
+    apiMock.secretRotation.mockResolvedValueOnce({ ...lastRotation, provider: "different" });
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    expect(await screen.findByText(/Could not check this rotation/)).toBeVisible();
+    expect(screen.queryByText("Provider login succeeded.")).toBeNull();
+  });
+  it("finds a previous job after reload and distinguishes provider proof from application adoption", async () => {
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [lastRotation] });
+    apiMock.secretRotation.mockResolvedValueOnce(lastRotation);
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    const detail = within(await screen.findByRole("region", { name: "Rotation details" }));
+    expect(apiMock.secretRotation).toHaveBeenCalledWith(commandID);
+    expect(detail.getByText("Provider login succeeded.")).toBeVisible();
+    expect(detail.getByText("1 of 2 applications confirmed version 2 or later.")).toBeVisible();
+    expect(detail.getByText(/Approved retirement deadline/)).toHaveTextContent(/10:30:00.*UTC/);
+    expect(detail.getByText(/Last state change/)).toHaveTextContent(/10:31:00.*UTC/);
+    expect(screen.getByText(/10:00:00.*UTC.*1a468235/)).toBeVisible();
+    expect(detail.getByText("inventory")).toBeVisible();
+    expect(detail.getByText("Still waiting")).toBeVisible();
+    expect(detail.getByText(/Retirement finished without confirmation from every application/)).toBeVisible();
+    expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
+    expect(apiMock.getSecret).not.toHaveBeenCalled();
+  });
+  it("keeps navigation through a filtered empty page and clears old evidence on a denied refresh", async () => {
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [], next_cursor: "more" }).mockResolvedValueOnce({ items: [lastRotation] });
+    apiMock.secretRotation.mockResolvedValueOnce(lastRotation).mockRejectedValueOnce(new Error("private-data"));
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Older rotations" }));
+    expect(apiMock.secretRotations).toHaveBeenLastCalledWith({ limit: 10, cursor: "more" });
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    await screen.findByText("Provider login succeeded.");
+    await user.click(screen.getByRole("button", { name: "Refresh rotation" }));
+    expect(await screen.findByText(/Could not check this rotation/)).toBeVisible();
+    expect(screen.queryByText("Provider login succeeded.")).not.toBeInTheDocument();
+    expect(screen.queryByText("private-data")).not.toBeInTheDocument();
+  });
+  it("refuses evidence for another command and labels missing or contradictory application proof", async () => {
+    apiMock.secretRotations.mockResolvedValueOnce({ items: [lastRotation] });
+    apiMock.secretRotation
+      .mockResolvedValueOnce({ ...lastRotation, id: "another-job" })
+      .mockResolvedValueOnce({ ...lastRotation, consumer_adoption: "adopted", verify_mode: "not_available" });
+    const user = await openHistory();
+    await user.click(await screen.findByRole("button", { name: "Review rotation for reader" }));
+    expect(await screen.findByText(/Could not check this rotation/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Refresh rotation" }));
+    expect(await screen.findByText("Application confirmation could not be verified.")).toBeVisible();
+    expect(screen.getByText("The provider has no independent login check.")).toBeVisible();
+    expect(screen.queryByText("Provider login succeeded.")).not.toBeInTheDocument();
+  });
+
   it("runs a reviewed dynamic-lease rotation with the lease TTL and names its command", async () => {
     const user = userEvent.setup();
     apiMock.runSecretRotation.mockResolvedValueOnce({
@@ -1727,7 +2770,7 @@ describe("secrets surface", () => {
     });
     renderSecrets();
     await screen.findByText("app/db/password");
-    const rotationForm = within(screen.getByRole("form", { name: "Run connector rotation" }));
+    const rotationForm = within(screen.getByRole("form", { name: "Run provider or connector rotation" }));
     await user.type(rotationForm.getByLabelText("Key"), "reporting");
     await user.type(rotationForm.getByLabelText("Old reference"), "lease-1");
     await user.type(rotationForm.getByLabelText("Provider"), "dynamic-lease:pg-leases");
@@ -1737,13 +2780,54 @@ describe("secrets surface", () => {
     await waitFor(() => expect(apiMock.previewSecretRotation).toHaveBeenLastCalledWith(request));
     expect(apiMock.runSecretRotation).not.toHaveBeenCalled();
     await user.click(await screen.findByRole("button", { name: /run reviewed rotation/i }));
-    await waitFor(() => expect(apiMock.runSecretRotation).toHaveBeenCalledWith(request));
+    await waitFor(() => expect(apiMock.runSecretRotation).toHaveBeenCalledWith(request, reviewedKey));
     expect(await screen.findByText(/command 4f0c6a3e-8d2b-4c71-9a51-2b7d0e6f1c90 runs in the background/i)).toBeInTheDocument();
   });
 
   // A201-L1: a dynamic-lease schedule asks for the lease TTL each run issues,
   // refuses to send without it, sends ttl_seconds with it, and the schedule
   // table names that lifetime.
+  it("asks to accept a change of value form when the server refuses a schedule for it", async () => {
+    apiMock.createSecretRotationSchedule
+      .mockRejectedValueOnce(
+        new ApiError(
+          409,
+          JSON.stringify({
+            status: 409,
+            detail: "another form",
+            code: "value_form_change",
+            current_value_form: "bare_value",
+            new_value_form: "connection_url",
+          }),
+        ),
+      )
+      .mockResolvedValueOnce({ id: "s1", name: "orders-daily", next_run_at: "2026-12-19T00:00:00Z" });
+    const user = userEvent.setup();
+    renderSecrets();
+    await screen.findByText("app/db/password");
+    await user.click(screen.getByRole("button", { name: /new schedule/i }));
+    const scheduleForm = within(screen.getByRole("form", { name: "Create rotation schedule" }));
+    await user.type(scheduleForm.getByLabelText("Schedule name"), "orders-daily");
+    await user.type(scheduleForm.getByLabelText("Key"), "db/orders");
+    await user.type(scheduleForm.getByLabelText("Old reference"), "orders_app_a");
+    await user.type(scheduleForm.getByLabelText("Provider"), "orders");
+    await user.click(scheduleForm.getByRole("button", { name: /create schedule/i }));
+    expect(await scheduleForm.findByText(/The stored value is a bare password or token\./)).toBeVisible();
+    expect(scheduleForm.queryByText("another form")).toBeNull();
+    await user.click(scheduleForm.getByRole("checkbox", { name: "I accept the change of form" }));
+    await user.click(scheduleForm.getByRole("button", { name: /create schedule/i }));
+    await waitFor(() =>
+      expect(apiMock.createSecretRotationSchedule).toHaveBeenLastCalledWith({
+        name: "orders-daily",
+        key: "db/orders",
+        old_ref: "orders_app_a",
+        provider: "orders",
+        interval_seconds: 86400,
+        enabled: true,
+        accept_value_form_change: true,
+      }),
+    );
+  });
   it("schedules a dynamic-lease rotation with the lease TTL each run issues", async () => {
     apiMock.secretRotationSchedules.mockResolvedValue({
       items: [
@@ -1801,7 +2885,7 @@ describe("secrets surface", () => {
     renderSecrets();
     await screen.findByText("app/db/password");
 
-    const rotationForm = within(screen.getByRole("form", { name: "Run connector rotation" }));
+    const rotationForm = within(screen.getByRole("form", { name: "Run provider or connector rotation" }));
     expect(rotationForm.getByLabelText("Lease TTL seconds (dynamic-lease only)")).toBeInTheDocument();
     await user.type(rotationForm.getByLabelText("Key"), "app/db/password");
     await user.type(rotationForm.getByLabelText("Old reference"), "version:3");
@@ -1834,13 +2918,16 @@ describe("secrets surface", () => {
     expect(await screen.findByText(/preview made no writes and contacted no external systems/i)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /run reviewed rotation/i }));
     await waitFor(() =>
-      expect(apiMock.runSecretRotation).toHaveBeenCalledWith({
-        key: "app/db/password",
-        old_ref: "version:3",
-        provider: "connector:ci",
-        target: "ci",
-        remote_key: "DATABASE_PASSWORD",
-      }),
+      expect(apiMock.runSecretRotation).toHaveBeenCalledWith(
+        {
+          key: "app/db/password",
+          old_ref: "version:3",
+          provider: "connector:ci",
+          target: "ci",
+          remote_key: "DATABASE_PASSWORD",
+        },
+        reviewedKey,
+      ),
     );
     expect(await screen.findByText("Rotation queued for delivery")).toBeInTheDocument();
 
@@ -1880,7 +2967,7 @@ describe("secrets surface", () => {
     const deferredRow = within(deferredList).getByRole("listitem");
     expect(within(deferredRow).getByText("77777777-7777-7777-7777-777777777777")).toBeInTheDocument();
     expect(within(deferredRow).getByText("Approval pending")).toBeInTheDocument();
-    expect(within(deferredRow).getByText("Due Jun 19, 2026, 10:00 AM")).toBeInTheDocument();
+    expect(within(deferredRow).getByText(/^Due Jun 19, 2026, 10:00 AM \S+$/)).toBeInTheDocument();
     expect(within(deferredRow).getByText("scheduled rotation is waiting for approval")).toBeInTheDocument();
 
     apiMock.runDueSecretRotations.mockRejectedValueOnce(
@@ -1980,22 +3067,47 @@ describe("secrets surface", () => {
     expect(screen.queryByText(maliciousSchedulerError)).not.toBeInTheDocument();
   });
 
+  it("stops waiting for a rotation that was denied and says the value stays", async () => {
+    const user = userEvent.setup();
+    const requestID = "019fec49-6641-7131-ae7f-17f7ea4b5e09";
+    const digest = `sha256:${"d".repeat(64)}`;
+    apiMock.rotateSecret.mockRejectedValueOnce(
+      new ApiError(
+        403,
+        JSON.stringify({
+          detail: `dual control: approval_required:secret:app/db/password request_id=${requestID} intent_digest=${digest}: awaits 2 distinct approvals`,
+        }),
+      ),
+    );
+    apiMock.approvalRequestHistory.mockResolvedValue({ items: [{ id: requestID, status: "denied" }] });
+    renderSecrets();
+    await screen.findByText("app/db/password");
+    await user.click(
+      within(screen.getAllByRole("row", { name: /app\/db\/password/i })[0]).getByRole("button", { name: /more actions for app\/db\/password/i }),
+    );
+    await user.click(screen.getByRole("button", { name: /prepare rotate/i }));
+    const form = within(screen.getByRole("form", { name: "Rotate secret" }));
+    await user.type(form.getByLabelText("Replacement value"), "denied-value");
+    await user.click(form.getByRole("button", { name: /rotate secret/i }));
+    const sentence = "The request to rotate app/db/password was denied. The secret keeps its present value.";
+    expect((await screen.findAllByText(sentence, {}, { timeout: 30_000 })).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Waiting for another person/)).not.toBeInTheDocument();
+  });
+
   it("queues denied secret changes for distinct approval and retry completion", async () => {
     const user = userEvent.setup();
     const rotateID = "019fec49-6641-7131-ae7f-17f7ea4b5e01";
     const deleteID = "019fec49-6641-7131-ae7f-17f7ea4b5e02";
     const rotateDigest = `sha256:${"a".repeat(64)}`;
     const deleteDigest = `sha256:${"b".repeat(64)}`;
-    apiMock.rotateSecret
-      .mockRejectedValueOnce(
-        new ApiError(
-          403,
-          JSON.stringify({
-            detail: `dual control: approval_required:secret:app/db/password request_id=${rotateID} intent_digest=${rotateDigest}: awaits 2 distinct approvals`,
-          }),
-        ),
-      )
-      .mockResolvedValueOnce({ name: "app/db/password", version: 4, updated_at: "2026-06-19T11:00:00Z" });
+    apiMock.rotateSecret.mockRejectedValueOnce(
+      new ApiError(
+        403,
+        JSON.stringify({
+          detail: `dual control: approval_required:secret:app/db/password request_id=${rotateID} intent_digest=${rotateDigest}: awaits 2 distinct approvals`,
+        }),
+      ),
+    );
     apiMock.deleteSecret
       .mockRejectedValueOnce(
         new ApiError(
@@ -2071,8 +3183,11 @@ describe("secrets surface", () => {
     await user.click(rotateForm.getByRole("button", { name: /rotate secret/i }));
 
     await waitFor(() => expect(apiMock.rotateSecret).toHaveBeenNthCalledWith(1, "app/db/password", { value: "approval-rotate-value" }, expect.any(String)));
-    expect(await screen.findByText("Rotation is waiting for secret-change approval.")).toBeInTheDocument();
+    // A wait is not a failure: the server writes the approved rotation, so nothing says "failed" and nothing needs a press.
+    expect((await screen.findAllByText("Waiting for another person. When it is approved, the new version is written by itself.")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Rotation failed")).not.toBeInTheDocument();
     expect(screen.getByText("Rotate/update - app/db/password")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("approval-rotate-value")).not.toBeInTheDocument();
 
     let approvalList = screen.getByRole("list", { name: "Pending secret-change approvals" });
     await user.click(within(approvalList).getByRole("button", { name: /approve rotate\/update for app\/db\/password/i }));
@@ -2086,11 +3201,11 @@ describe("secrets surface", () => {
     expect(await screen.findByText(/bob approved Rotate\/update for app\/db\/password/i)).toBeInTheDocument();
 
     approvalList = screen.getByRole("list", { name: "Pending secret-change approvals" });
-    await user.click(within(approvalList).getByRole("button", { name: /retry rotate\/update for app\/db\/password/i }));
-    await waitFor(() => expect(apiMock.rotateSecret).toHaveBeenCalledTimes(2));
-    expect(apiMock.rotateSecret).toHaveBeenLastCalledWith("app/db/password", { value: "approval-rotate-value" }, apiMock.rotateSecret.mock.calls[0][2]);
-    expect(await screen.findByText(/rotated to version 4 after approval/i)).toBeInTheDocument();
-    expect(screen.queryByDisplayValue("approval-rotate-value")).not.toBeInTheDocument();
+    expect(within(approvalList).queryByRole("button", { name: /retry rotate\/update for app\/db\/password/i })).not.toBeInTheDocument();
+    // Once the server has written the new version, the page shows it without a press.
+    apiMock.secretPage.mockResolvedValue({ items: [{ name: "app/db/password", version: 4, updated_at: "2026-06-19T11:00:00Z" }] });
+    expect(await screen.findByText(/rotated to version 4 after approval/i, {}, { timeout: 15000 })).toBeInTheDocument();
+    expect(apiMock.rotateSecret).toHaveBeenCalledTimes(1);
 
     const deniedDeleteRow = screen.getAllByRole("row", { name: /app\/db\/password/i })[0];
     await user.click(within(deniedDeleteRow).getByRole("button", { name: /more actions for app\/db\/password/i }));
@@ -2121,13 +3236,83 @@ describe("secrets surface", () => {
     expect(await screen.findByText(/deleted after approval/i)).toBeInTheDocument();
   });
 
+  it("disables access planning even when the store is readable and only preview is denied", async () => {
+    const view = secretsRuntime(true);
+    view.operations.push({ operation_id: "previewSecretAccess", state: "denied" }, { operation_id: "getSecret", state: "allowed" });
+    renderSecretsWithRuntime(view, "/secrets/developer");
+    await screen.findByDisplayValue("app/db/password");
+    expect(screen.getByRole("button", { name: "Plan access" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Review access plan" })).toBeDisabled();
+    expect(screen.getByLabelText("Secret name")).toBeDisabled();
+    const form = screen.getByRole("form", { name: "Review developer secret access" });
+    act(() => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(apiMock.previewSecretAccess).not.toHaveBeenCalled();
+    expect(apiMock.getSecret).not.toHaveBeenCalled();
+  });
+
+  it("allows scoped planning without offering a denied secret value test", async () => {
+    const user = userEvent.setup();
+    const view = secretsRuntime(true);
+    view.operations.push({ operation_id: "previewSecretAccess", state: "scoped" }, { operation_id: "getSecret", state: "denied" });
+    renderSecretsWithRuntime(view, "/secrets/developer");
+    await screen.findByDisplayValue("app/db/password");
+    await user.click(screen.getByRole("button", { name: "Review access plan" }));
+    expect(await screen.findByText("trstctl-cli run --secret DB_PASSWORD=app/db/password -- ./service")).toBeInTheDocument();
+    expect(screen.queryByText("Ready to test")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run reviewed access test" })).not.toBeInTheDocument();
+    expect(apiMock.getSecret).not.toHaveBeenCalled();
+  });
+
+  it("discards a late read result after losing and regaining the secret access permission", async () => {
+    const user = userEvent.setup();
+    const tree = (state: "allowed" | "denied") => {
+      const view = secretsRuntime(true);
+      view.operations.push({ operation_id: "previewSecretAccess", state: "allowed" }, { operation_id: "getSecret", state });
+      return (
+        <CapabilityFixtureProvider view={view}>
+          <MemoryRouter initialEntries={["/secrets/developer"]}>
+            <AppQueryProvider>
+              <Secrets />
+            </AppQueryProvider>
+          </MemoryRouter>
+        </CapabilityFixtureProvider>
+      );
+    };
+    const page = render(tree("allowed"));
+    await screen.findByDisplayValue("app/db/password");
+    await user.click(screen.getByRole("button", { name: "Review access plan" }));
+    let finish!: () => void;
+    apiMock.getSecret.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ name: "app/db/password", version: 3, value: "late-test-value" });
+        }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Run reviewed access test" }));
+    expect(apiMock.getSecret).toHaveBeenCalledTimes(1);
+    page.rerender(tree("denied"));
+    expect(screen.queryByText("Ready to test")).not.toBeInTheDocument();
+    page.rerender(tree("allowed"));
+    await act(async () => {
+      finish();
+    });
+    expect(screen.queryByText(/Verified app\/db\/password/)).not.toBeInTheDocument();
+    expect(screen.queryByText("late-test-value")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ready to test")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review access plan" }));
+    expect(await screen.findByText("Ready to test")).toBeInTheDocument();
+    expect(apiMock.previewSecretAccess).toHaveBeenCalledTimes(2);
+  });
+
   it("reviews, executes, retries, and verifies the exact developer access plan without rendering the value", async () => {
     const storageSpy = vi.spyOn(Storage.prototype, "setItem");
     const user = userEvent.setup();
     renderSecrets("/secrets/developer");
 
     const reviewForm = within(await screen.findByRole("form", { name: "Review developer secret access" }));
-    expect(screen.queryByText(/trstctl run --secret/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/trstctl-cli run --secret/)).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Bulk secret import" })).toBeInTheDocument();
     expect(screen.getByLabelText("Choose JSON import file")).toBeEnabled();
     expect(screen.queryByText("SUPER-SECRET")).not.toBeInTheDocument();
@@ -2141,7 +3326,7 @@ describe("secrets surface", () => {
       }),
     );
     expect(await screen.findByText("Ready to test")).toBeInTheDocument();
-    expect(screen.getByText("trstctl run --secret DB_PASSWORD=app/db/password -- ./service")).toBeInTheDocument();
+    expect(screen.getByText("trstctl-cli run --secret DB_PASSWORD=app/db/password -- ./service")).toBeInTheDocument();
     expect(screen.getByText(/client\.secrets\.get\("app\/db\/password", \{ resolve: false \}\)/)).toBeInTheDocument();
     expect(screen.getByText("secrets:read")).toBeInTheDocument();
     expect(screen.getByText(/preview made no writes and no external calls/i)).toBeInTheDocument();
@@ -2201,9 +3386,9 @@ describe("secrets surface", () => {
     expect(await screen.findByRole("heading", { name: "Temporary backend credentials" })).toBeInTheDocument();
     expect(await screen.findByText("When a lease is revoked")).toBeInTheDocument();
     expect(screen.getByText("The provider removes the credential, and the lease records its confirmation.")).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Connected provider"), "partner-oauth");
+    await user.selectOptions(screen.getByLabelText("Configured provider"), "partner-oauth");
     expect(await screen.findByText(/This provider cannot remove a credential early/)).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Connected provider"), "aws-sessions");
+    await user.selectOptions(screen.getByLabelText("Configured provider"), "aws-sessions");
     expect(await screen.findByText(/attaches a deny policy that refuses the credential before it expires/)).toBeInTheDocument();
   });
 
@@ -2233,7 +3418,7 @@ describe("secrets surface", () => {
     await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
     expect(await screen.findByText("When a lease is revoked")).toBeInTheDocument();
     expect(screen.queryByText("When a lease's time runs out")).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Connected provider"), "lab-directory");
+    await user.selectOptions(screen.getByLabelText("Configured provider"), "lab-directory");
     expect(await screen.findByText("When a lease's time runs out")).toBeInTheDocument();
     expect(screen.getByText(/The directory deletes the lease's entry itself, even if trstctl is down/)).toBeInTheDocument();
   });
@@ -2269,12 +3454,12 @@ describe("secrets surface", () => {
     await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
     expect(await screen.findByText("When a lease is revoked")).toBeInTheDocument();
     expect(screen.queryByText("How the client signs in to the authorization server")).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Connected provider"), "orders-jwt");
+    await user.selectOptions(screen.getByLabelText("Configured provider"), "orders-jwt");
     expect(await screen.findByText("How the client signs in to the authorization server")).toBeInTheDocument();
     expect(screen.getByText(/signs with its private key for each request \(private_key_jwt\), so no secret is sent/)).toBeInTheDocument();
     expect(screen.getByText("Roles drawn with the provider's refresh token")).toBeInTheDocument();
     expect(screen.getByText(/^reader: each lease is an access token drawn with the refresh token/)).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Connected provider"), "orders-basic");
+    await user.selectOptions(screen.getByLabelText("Configured provider"), "orders-basic");
     expect(await screen.findByText("With its client secret, sent over HTTP Basic.")).toBeInTheDocument();
     expect(screen.queryByText("Roles drawn with the provider's refresh token")).not.toBeInTheDocument();
   });
@@ -2323,8 +3508,8 @@ describe("secrets surface", () => {
     expect(await screen.findByRole("heading", { name: "Code and CI secret scanning bridge" })).toBeInTheDocument();
     await waitFor(() => expect(apiMock.secretRepositoryScanning).toHaveBeenCalled());
     await waitFor(() => expect(apiMock.thirdPartySecretScanning).toHaveBeenCalled());
-    expect(screen.getByText("CAP-SCAN-01")).toBeInTheDocument();
-    expect(screen.getByText("CAP-SCAN-04")).toBeInTheDocument();
+    expect(screen.queryByText("CAP-SCAN-01")).not.toBeInTheDocument();
+    expect(screen.queryByText("CAP-SCAN-04")).not.toBeInTheDocument();
     expect(screen.getByText("GitHub")).toBeInTheDocument();
     expect(screen.getByText("GitLab")).toBeInTheDocument();
     expect(screen.getByText("Bitbucket")).toBeInTheDocument();
@@ -2378,7 +3563,7 @@ describe("secrets surface", () => {
     renderSecrets("/secrets/engines");
     await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
     expect(await screen.findByRole("heading", { name: "Temporary backend credentials" })).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Connected provider"), "payments-db");
+    await user.selectOptions(screen.getByLabelText("Configured provider"), "payments-db");
     await user.clear(screen.getByLabelText("Lifetime in seconds"));
     await user.type(screen.getByLabelText("Lifetime in seconds"), "1200");
     await user.click(screen.getByRole("button", { name: "Review without creating" }));
@@ -2409,6 +3594,67 @@ describe("secrets surface", () => {
     expect(sessionStorage.length).toBe(0);
   });
 
+  it("reuses a saved request and releases the source selector after confirmed recovery", async () => {
+    const user = userEvent.setup();
+    const catalog = await apiMock.dynamicSecretProviders();
+    apiMock.dynamicSecretProviders.mockResolvedValue({
+      ...catalog,
+      configured_providers: [...catalog.configured_providers, { ...catalog.configured_providers[0], id: "orders-reader" }],
+    });
+    apiMock.issueDynamicLease.mockRejectedValueOnce(
+      new ApiError(504, JSON.stringify({ code: "lease_request_pending", lease_id: "lease-postgres-1", detail: "Request saved" })),
+    );
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
+    await user.selectOptions(await screen.findByLabelText("Configured provider"), "payments-db");
+    await user.clear(screen.getByLabelText("Lifetime in seconds"));
+    await user.type(screen.getByLabelText("Lifetime in seconds"), "1200");
+    await user.click(screen.getByRole("button", { name: "Review without creating" }));
+    await user.click(await screen.findByRole("button", { name: "Create reviewed credential" }));
+    await user.click(await screen.findByRole("button", { name: "Retry the exact request" }));
+    expect(await screen.findByText("postgres://lease-secret")).toBeVisible();
+    expect(apiMock.issueDynamicLease).toHaveBeenCalledTimes(2);
+    expect(apiMock.issueDynamicLease.mock.calls[0][1]).toEqual(expect.any(String));
+    expect(apiMock.issueDynamicLease.mock.calls[1]).toEqual(apiMock.issueDynamicLease.mock.calls[0]);
+    await user.click(screen.getByRole("button", { name: /dismiss/i }));
+    await user.click(screen.getByRole("button", { name: "Revoke lease" }));
+    expect(await screen.findByText("Revocation queued; provider removal pending")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Create another credential" }));
+    await user.click(screen.getByRole("button", { name: "Add source" }));
+    const guide = within(await screen.findByRole("region", { name: "Set up a temporary credential source" }));
+    await user.selectOptions(guide.getByRole("combobox", { name: "Source type" }), "postgresql");
+    await user.type(guide.getByRole("textbox", { name: /Source ID/ }), "orders-reader");
+    await user.click(guide.getByRole("button", { name: "Use this source" }));
+    expect(screen.getByLabelText("Configured provider")).toHaveValue("orders-reader");
+    expect(screen.queryByText(/Saved request lease-postgres-1/)).toBeNull();
+    expect(apiMock.issueDynamicLease).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["lost reply", new Error("offline")],
+    ["refused", new ApiError(403, JSON.stringify({ detail: "Denied" }))],
+  ] as const)("replaces preview readiness after a %s", async (state, cause) => {
+    const user = userEvent.setup();
+    apiMock.issueDynamicLease.mockRejectedValueOnce(cause);
+    renderSecrets("/secrets/engines");
+    await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
+    await user.selectOptions(await screen.findByLabelText("Configured provider"), "payments-db");
+    await user.clear(screen.getByLabelText("Lifetime in seconds"));
+    await user.type(screen.getByLabelText("Lifetime in seconds"), "1200");
+    await user.click(screen.getByRole("button", { name: "Review without creating" }));
+    expect(await screen.findByText("Ready to create one credential")).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "Create reviewed credential" }));
+    expect(await screen.findByText("Temporary credential needs attention")).toBeVisible();
+    expect(screen.queryByText("Ready to create one credential")).toBeNull();
+    if (state === "lost reply") {
+      expect(screen.getByText("Credential result unknown")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Retry the exact request" })).toBeEnabled();
+    } else {
+      expect(screen.getByText("Request refused")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Retry the exact request" })).toBeNull();
+    }
+  });
+
   it("finds a late grant after a new login without replaying the password and revokes that exact grant", async () => {
     const user = userEvent.setup();
     apiMock.myDynamicLeases.mockResolvedValue({
@@ -2429,12 +3675,15 @@ describe("secrets surface", () => {
     );
     renderSecrets("/secrets/engines");
     await user.click(await screen.findByRole("button", { name: "Open temporary credential" }));
-    await user.selectOptions(await screen.findByLabelText("Connected provider"), "payments-db");
+    await user.selectOptions(await screen.findByLabelText("Configured provider"), "payments-db");
     await user.clear(screen.getByLabelText("Lifetime in seconds"));
     await user.type(screen.getByLabelText("Lifetime in seconds"), "1200");
     await user.click(screen.getByRole("button", { name: "Review without creating" }));
     await user.click(await screen.findByRole("button", { name: "Create reviewed credential" }));
     expect(await screen.findByText(/Saved request lease-postgres-1/)).toBeInTheDocument();
+    expect(screen.queryByText("Ready to create one credential")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Request saved. Check for a late credential." })).toBeVisible();
+    expect(screen.getByText("Awaiting confirmation")).toBeVisible();
     expect(screen.getByRole("button", { name: "Retry the exact request" })).toBeEnabled();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
@@ -3021,7 +4270,7 @@ describe("secrets surface", () => {
       execute_external_effects: ["ask the signer to sign one certificate"],
       recovery_steps: ["revoke the exact issued serial"],
       verification_steps: ["verify the returned certificate"],
-      cli_argv: ["trstctl", "secrets", "pki", "-f", "pki-request.json"],
+      cli_argv: ["trstctl-cli", "secrets", "pki", "-f", "pki-request.json"],
       secret_data_handling: "The private key stays with the requester.",
     });
     apiMock.issuePKISecret.mockResolvedValueOnce({
@@ -3098,7 +4347,7 @@ describe("secrets surface", () => {
       execute_external_effects: ["ask the signer to sign one certificate"],
       recovery_steps: ["revoke the exact issued serial"],
       verification_steps: ["verify the returned certificate"],
-      cli_argv: ["trstctl", "secrets", "pki", "-f", "pki-request.json"],
+      cli_argv: ["trstctl-cli", "secrets", "pki", "-f", "pki-request.json"],
       secret_data_handling: "The control plane returns the private key once.",
     });
     await user.selectOptions(legacyForm.getByLabelText("Key custody"), "legacy");
@@ -3151,7 +4400,7 @@ describe("secrets surface", () => {
         expect.any(String),
       ),
     );
-    expect(await screen.findByText("SHARE-TOKEN-1")).toBeInTheDocument();
+    expect(await screen.findByText(/\/secrets\/sharing#share=SHARE-TOKEN-1$/)).toBeInTheDocument();
     expect(screen.queryByText("share-this-once")).not.toBeInTheDocument();
 
     const redeemForm = within(screen.getByRole("form", { name: "Redeem one-time share" }));
@@ -3212,11 +4461,31 @@ describe("secrets surface", () => {
       ttl_seconds: 300,
       preview_fingerprint: "sha256:reviewed-share",
     });
-    expect(await screen.findByText("SHARE-TOKEN-RECOVERED")).toBeInTheDocument();
+    expect(await screen.findByText(/\/secrets\/sharing#share=SHARE-TOKEN-RECOVERED$/)).toBeInTheDocument();
     expect(screen.queryByText("recover-this-without-leaking")).not.toBeInTheDocument();
     expect(screen.getByText("Secret-change approvals")).toBeInTheDocument();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
+  });
+
+  it("finds a secret without an owner on a later page of the stored secrets", async () => {
+    const owned = {
+      name: "app/db/password",
+      owner_id: "11111111-1111-4111-8111-111111111111",
+      version: 3,
+      created_at: "2026-06-18T10:00:00Z",
+      updated_at: "2026-06-19T10:00:00Z",
+    };
+    apiMock.secretPage.mockImplementation(async (options?: { cursor?: string }) =>
+      options?.cursor
+        ? { items: [{ name: "late/no-owner", version: 1, created_at: "2026-06-18T10:00:00Z", updated_at: "2026-06-19T10:00:00Z" }] }
+        : { items: [owned], next_cursor: "page-2" },
+    );
+    renderSecrets();
+
+    const health = await screen.findByRole("list", { name: "Secrets and access health" });
+    expect(await within(health).findByRole("link", { name: /1 secret without an owner/i })).toHaveAttribute("href", "/secrets?owner=missing");
+    expect(screen.queryByRole("heading", { name: "No urgent secrets work" })).not.toBeInTheDocument();
   });
 
   it("shows the fail-closed disabled state when secrets API or KEK is unavailable", async () => {
@@ -3230,6 +4499,7 @@ describe("secrets surface", () => {
     expect(screen.getByRole("heading", { name: "Secret urgency is not fully known" })).toBeInTheDocument();
     expect(screen.getByText(/Retry before treating this workspace as healthy/)).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Some secret checks are turned off" })).not.toBeInTheDocument();
+    expect(await screen.findByText("Leaked-secret findings")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "No urgent secrets work" })).not.toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Secrets and access health" })).not.toBeInTheDocument();
   });
@@ -3308,6 +4578,136 @@ describe("secrets surface", () => {
     expect(await screen.findByText(/secrets:read/)).toBeInTheDocument();
     expect(document.body.textContent).not.toContain("stale-store-name");
     expect(screen.getByRole("button", { name: /add secret/i })).toBeDisabled();
+  });
+
+  it("avoids the seven refused background reads and import control for a restricted viewer", async () => {
+    const view = secretsRuntime(true);
+    view.items[0].actions.allowed = [];
+    view.items[0].actions.denied = ["listSecrets"];
+    view.operations = [...independentReads, "importSecrets", "createSecret", "previewSecretCreate"].map((operation_id) => ({ operation_id, state: "denied" }));
+    view.operations.push({ operation_id: "listOwners", state: "allowed" });
+    renderSecretsWithRuntime(view);
+    expect(await screen.findByText(/This account cannot list secrets/)).toBeInTheDocument();
+    await waitFor(() => expect(apiMock.owners).toHaveBeenCalled());
+    expect(apiMock.secretPage).not.toHaveBeenCalled();
+    for (const client of postureClients) expect(apiMock[client]).not.toHaveBeenCalled();
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(screen.getByRole("button", { name: "Add secret" })).toBeDisabled();
+  });
+
+  it("separates scoped, unavailable, denied and missing operations on the same page", async () => {
+    const view = secretsRuntime(true);
+    view.operations = [
+      { operation_id: "getSecretRepositoryScanning", state: "scoped" },
+      { operation_id: "listSecretSyncTargets", state: "allowed" },
+      { operation_id: "getUnvaultedSecretPosture", state: "unavailable", code: "dependency_not_configured", detail: "Unavailable in this lab." },
+      { operation_id: "getSecretWorkloadInjection", state: "denied" },
+      { operation_id: "importSecrets", state: "denied" },
+      { operation_id: "createSecret", state: "denied" },
+    ];
+    renderSecretsWithRuntime(view);
+    expect(await screen.findByText("app/db/password")).toBeInTheDocument();
+    expect(apiMock.secretRepositoryScanning).toHaveBeenCalledTimes(1);
+    expect(apiMock.secretSyncTargets).toHaveBeenCalledTimes(1);
+    for (const client of postureClients.filter((name) => !["secretRepositoryScanning", "secretSyncTargets"].includes(name)))
+      expect(apiMock[client]).not.toHaveBeenCalled();
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(screen.getByRole("button", { name: "Add secret" })).toBeDisabled();
+    expect(screen.queryByText("No urgent secrets work")).not.toBeInTheDocument();
+  });
+
+  it("keeps import out of the developer workspace when access to files is denied", async () => {
+    const view = secretsRuntime(true);
+    view.operations.push({ operation_id: "importSecrets", state: "denied" });
+    renderSecretsWithRuntime(view, "/secrets/developer");
+    await screen.findByRole("heading", { name: "Use secrets in apps", level: 1 });
+    expect(screen.getByRole("button", { name: "Plan access" })).toBeDisabled();
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(apiMock.importSecrets).not.toHaveBeenCalled();
+  });
+
+  it("drops stale owner and leak evidence when a live capability change removes access", async () => {
+    const tree = (view: CapabilityView) => (
+      <CapabilityFixtureProvider view={view}>
+        <MemoryRouter initialEntries={["/secrets"]}>
+          <AppQueryProvider>
+            <Secrets />
+          </AppQueryProvider>
+        </MemoryRouter>
+      </CapabilityFixtureProvider>
+    );
+    const view = secretsRuntime(true);
+    view.operations.push({ operation_id: "importSecrets", state: "scoped" });
+    const posture = unvaultedSecretPostureFixture();
+    posture.summary.leaked_secret_findings = 2;
+    apiMock.unvaultedSecrets.mockResolvedValue(posture);
+    const page = render(tree(view));
+    expect(await screen.findByLabelText("Choose JSON import file")).toBeInTheDocument();
+    expect(await screen.findByText("Payments platform")).toBeInTheDocument();
+    expect(await screen.findByText("Leaked-secret findings")).toBeInTheDocument();
+    const changed = secretsRuntime(true);
+    changed.operations = view.operations.map((op) =>
+      ["getUnvaultedSecretPosture", "listOwners", "importSecrets"].includes(op.operation_id) ? { ...op, state: "denied" } : op,
+    );
+    page.rerender(tree(changed));
+    expect(screen.queryByText("Payments platform")).not.toBeInTheDocument();
+    expect(screen.queryByText("Leaked-secret findings")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Choose JSON import file")).not.toBeInTheDocument();
+    expect(screen.getByText("Unknown owner")).toBeInTheDocument();
+    expect(screen.queryByText(/No accountable owner is recorded/)).not.toBeInTheDocument();
+    expect(screen.queryByText("No urgent secrets work")).not.toBeInTheDocument();
+    expect(apiMock.owners).toHaveBeenCalledTimes(1);
+    expect(apiMock.unvaultedSecrets).toHaveBeenCalledTimes(1);
+  });
+
+  it("withdraws previous scan results and an unsent secret when refreshing permissions fails", async () => {
+    const user = userEvent.setup();
+    const view = secretsRuntime(true);
+    for (const operation_id of ["createSecret", "previewSecretCreate", "importSecrets"]) {
+      view.operations.push({ operation_id, state: "allowed" });
+    }
+    const tree = (error: boolean) => (
+      <CapabilityFixtureProvider view={view} error={error}>
+        <MemoryRouter initialEntries={["/secrets"]}>
+          <AppQueryProvider>
+            <Secrets />
+          </AppQueryProvider>
+        </MemoryRouter>
+      </CapabilityFixtureProvider>
+    );
+    const page = render(tree(false));
+    expect(await screen.findByText("Leaked-secret findings")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Choose JSON import file")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add secret" }));
+    await user.type(screen.getByLabelText("Secret value"), "sample-draft");
+    page.rerender(tree(true));
+    expect(screen.queryByText("Leaked-secret findings")).not.toBeInTheDocument();
+    expect(screen.queryByText("Payments platform")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Choose JSON import file")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Secret value")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add secret" })).toBeDisabled();
+    expect(screen.queryByText("No urgent secrets work")).not.toBeInTheDocument();
+    const fresh = unvaultedSecretPostureFixture();
+    fresh.summary.leaked_secret_findings = 3;
+    apiMock.unvaultedSecrets.mockResolvedValueOnce(fresh);
+    page.rerender(tree(false));
+    expect(screen.queryByText("1 findings need triage and revocation proof.")).not.toBeInTheDocument();
+    expect(await screen.findByText("3 findings need triage and revocation proof.")).toBeInTheDocument();
+    expect(await screen.findByText("Leaked-secret findings")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add secret" }));
+    expect(screen.getByLabelText("Secret value")).toHaveValue("");
+    expect(apiMock.createSecret).not.toHaveBeenCalled();
+    expect(apiMock.unvaultedSecrets).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not describe unavailable checks as live when the native store is off", async () => {
+    const view = secretsRuntime(false);
+    view.operations = [{ operation_id: "listOwners", state: "allowed" }];
+    renderSecretsWithRuntime(view);
+    await screen.findByText("Secret store is off");
+    expect(screen.queryByText(/The leak and integration checks shown here are still live/)).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Secret urgency is not fully known" })).toBeInTheDocument();
+    for (const client of postureClients) expect(apiMock[client]).not.toHaveBeenCalled();
   });
 
   it("preflights unavailable optional Secrets APIs while preserving independent posture reads", async () => {
@@ -3508,6 +4908,11 @@ describe("secrets access grant console (C-S1 / DA-02 interim)", () => {
     await user.click(screen.getByRole("button", { name: "Verify scoped read" }));
     expect(await screen.findByText(/Scoped read passed/)).toBeInTheDocument();
     await user.click(within(screen.getByRole("table", { name: "Granted access tokens" })).getByRole("button", { name: "Revoke" }));
+    expect(apiMock.revokeAPIToken).not.toHaveBeenCalled();
+    const review = within(screen.getByRole("alertdialog", { name: "Revoke this access key?" }));
+    expect(review.getByText("tok-3")).toBeInTheDocument();
+    expect(review.queryByText("trst_REVEAL_ONCE_abc")).not.toBeInTheDocument();
+    await user.click(review.getByRole("button", { name: "Confirm revocation" }));
     await waitFor(() => expect(apiMock.revokeAPIToken).toHaveBeenCalledWith("tok-3"));
     expect(screen.queryByText("trst_REVEAL_ONCE_abc")).not.toBeInTheDocument();
     expect(screen.queryByText(/Scoped read passed/)).not.toBeInTheDocument();
@@ -3537,6 +4942,29 @@ describe("secrets access grant console (C-S1 / DA-02 interim)", () => {
     await waitFor(() => expect(apiMock.createAPIToken).toHaveBeenCalledWith({ subject: "wl-1111", scopes: ["secrets:read"] }));
   });
 
+  it("does not advertise a stale key as active when the accepted revocation is missing from the reread", async () => {
+    const user = await openAccessTab();
+    const entry = await screen.findByText("tok-1");
+    const row = within(entry.closest("tr") as HTMLTableRowElement);
+    await user.click(row.getByRole("button", { name: "Revoke" }));
+    await user.click(screen.getByRole("button", { name: "Confirm revocation" }));
+    expect(await screen.findByText(/Revocation of key tok-1 was accepted/)).toBeInTheDocument();
+    expect(row.getByText("Awaiting confirmation")).toBeInTheDocument();
+    expect(row.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
+    expect(row.queryByText(/^active$/i)).not.toBeInTheDocument();
+    expect(apiMock.revokeAPIToken).toHaveBeenCalledExactlyOnceWith("tok-1");
+  });
+
+  it("distinguishes expired access from keys that can be revoked", async () => {
+    apiMock.apiTokens.mockResolvedValue({
+      items: [{ id: "expired-key", subject: "wl-1111", scopes: ["secrets:read"], created_at: "2001-01-01T10:00:00Z", expires_at: "2001-01-01T11:00:00Z" }],
+    });
+    await openAccessTab();
+    const row = within((await screen.findByText("expired-key")).closest("tr") as HTMLTableRowElement);
+    expect(row.getByText("Expired")).toBeInTheDocument();
+    expect(row.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
+  });
+
   it("lists granted tokens and revokes one", async () => {
     const user = await openAccessTab();
     // Ledger renders both rows, revoked one labeled as such.
@@ -3544,7 +4972,23 @@ describe("secrets access grant console (C-S1 / DA-02 interim)", () => {
     expect(screen.getByText("old-bot")).toBeInTheDocument();
 
     const row = screen.getByText("wl-1111").closest("tr") as HTMLTableRowElement;
+    expect(within(row).getByText("tok-1")).toBeInTheDocument();
+    const region = screen.getByRole("group", { name: "Granted access tokens" });
+    expect(region).toHaveClass("overflow-x-auto");
+    expect(region).toHaveAttribute("tabindex", "0");
+    expect(within(region).getByRole("table", { name: "Granted access tokens" })).toContainElement(row);
+    within(row).getByRole("button", { name: "Revoke" }).focus();
+    await user.tab({ shift: true });
+    expect(region).toHaveFocus();
+    await user.tab();
+    expect(within(row).getByRole("button", { name: "Revoke" })).toHaveFocus();
+    expect(within(screen.getByText("tok-2").closest("tr") as HTMLTableRowElement).queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument();
     await user.click(within(row).getByRole("button", { name: "Revoke" }));
+    expect(apiMock.revokeAPIToken).not.toHaveBeenCalled();
+    const review = within(screen.getByRole("alertdialog", { name: "Revoke this access key?" }));
+    expect(review.getByText("tok-1")).toBeInTheDocument();
+    expect(review.queryByText("trst_REVEAL_ONCE_abc")).not.toBeInTheDocument();
+    await user.click(review.getByRole("button", { name: "Confirm revocation" }));
     await waitFor(() => expect(apiMock.revokeAPIToken).toHaveBeenCalledWith("tok-1"));
   });
 
@@ -3610,13 +5054,17 @@ describe("secrets auth-method console (C-S4 / DA-02)", () => {
     const base = await apiMock.machineAuthMethods();
     apiMock.machineAuthMethods.mockResolvedValue({
       ...base,
-      items: base.items.map((method: { name: string }) => (method.name === "kubernetes" ? { ...method, exchange_uses: 3 } : method)),
+      items: base.items.map((method: { name: string }) =>
+        method.name === "kubernetes" ? { ...method, exchange_uses: 3, exchange_audiences: [{ subject: "ci-*", audiences: ["https://a.example"] }] } : method,
+      ),
     });
     await openAccessTab();
     const kubernetesRow = (await screen.findByText("https://kubernetes.default.svc.cluster.local")).closest("tr") as HTMLTableRowElement;
     expect(within(kubernetesRow).getByText("Token exchanges: one subject token may make 3 before it expires")).toBeInTheDocument();
     const jwtRow = screen.getByText("ci-jwt").closest("tr") as HTMLTableRowElement;
     expect(within(jwtRow).queryByText(/Token exchanges:/)).not.toBeInTheDocument();
+    expect(within(kubernetesRow).getByText("Token exchange: ci-* may ask for https://a.example")).toBeInTheDocument();
+    expect(within(jwtRow).getByText("Token exchange: any audience")).toBeInTheDocument();
   });
 
   it("reviews one exact method before accepting a credential, executes it once, and verifies the durable session", async () => {
@@ -3686,7 +5134,7 @@ describe("secrets auth-method console (C-S4 / DA-02)", () => {
       execute_external_effects: [],
       recovery_steps: ["Enable ci-jwt, then build a new review."],
       verification_steps: ["Confirm no session was issued while the method was disabled."],
-      cli_argv: ["trstctl", "secrets", "login", "preview", "-f", "machine-login.json"],
+      cli_argv: ["trstctl-cli", "secrets", "login", "preview", "-f", "machine-login.json"],
       secret_data_handling: "Preview never receives a credential.",
     });
     const user = await openAccessTab();

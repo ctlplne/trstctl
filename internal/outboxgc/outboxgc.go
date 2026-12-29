@@ -85,6 +85,21 @@ func (w *Sweeper) Sweep(ctx context.Context) (int64, error) {
 		  WHERE queued.status = 'delivered'
 		    AND queued.delivered_at IS NOT NULL
 		    AND queued.delivered_at < $1
+		    AND queued.expiry_due_at IS NULL
+		    AND (queued.destination<>'notification.expiry_owner' OR NOT EXISTS (
+		        SELECT 1 FROM notification_responses d
+		        WHERE d.tenant_id=queued.tenant_id AND d.notice_key=queued.idempotency_key
+		          AND (d.state='accepted' OR (d.state='changed' AND d.next_key='' AND EXISTS (
+		               SELECT 1 FROM certificates live
+		               WHERE live.tenant_id=d.tenant_id AND live.id=d.certificate_id
+		                 AND live.status='active' AND live.not_after>CURRENT_TIMESTAMP
+		          )))
+		    ))
+		    AND (queued.expiry_contact_checked_at IS NULL OR NOT EXISTS (
+		        SELECT 1 FROM certificates c
+		        WHERE c.tenant_id=queued.tenant_id AND c.id=queued.expiry_certificate_id
+		          AND c.status='active' AND c.not_after>CURRENT_TIMESTAMP
+		    ))
 		    AND cardinality(queued.receiver_pending_ids) = 0
 		    AND `+store.AgentAttemptsResolvedSQL("queued")+`
 		    AND (

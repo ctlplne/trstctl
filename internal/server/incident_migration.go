@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/migration"
@@ -83,10 +84,14 @@ func (d *issuanceDispatcher) handleIncidentMigrationRevoke(ctx context.Context, 
 			return err
 		}
 	} else {
-		if err := d.orch.RevokeCertificateForCAWithEventID(ctx, m.TenantID,
-			orchestrator.MigrationEventID(m.TenantID, intent.RunID, "predecessor-revoked:"+m.IdempotencyKey),
-			cert.Fingerprint, cert.Serial, intent.PredecessorCAID, reason, reasonCode); err != nil {
-			return err
+		// A redelivery after a later step failed finds the revocation made. The issuer
+		// takes one decision for a serial, so it is not asked for a second one.
+		if cert.Status != "revoked" {
+			if err := d.orch.RevokeCertificateForCAWithEventID(ctx, m.TenantID,
+				orchestrator.MigrationEventID(m.TenantID, intent.RunID, "predecessor-revoked:"+m.IdempotencyKey),
+				cert.Fingerprint, cert.Serial, intent.PredecessorCAID, reason, reasonCode); err != nil {
+				return err
+			}
 		}
 		// The predecessor's issuing authority owns its CRL. Publish that exact
 		// authority before acknowledging the revocation gate; a platform CRL
@@ -107,7 +112,7 @@ func (d *issuanceDispatcher) handleIncidentMigrationRevoke(ctx context.Context, 
 			}
 			return migration.Observe(current, migration.Observation{
 				WaveID: intent.WaveID, IdentityID: intent.IdentityID,
-				Stage: migration.StageRevocation, Verdict: migration.VerdictVerified,
+				Stage: migration.StageRevocation, Verdict: migration.VerdictVerified, At: time.Now().UTC(),
 			})
 		})
 	if err != nil {
@@ -126,7 +131,16 @@ func (d *issuanceDispatcher) publishPredecessorCRL(ctx context.Context, tenantID
 	if d.publishAuthorityCRL == nil {
 		return errors.New("server: predecessor managed CA CRL publication is unavailable")
 	}
-	return d.publishAuthorityCRL(ctx, tenantID, caID)
+	err := d.publishAuthorityCRL(ctx, tenantID, caID)
+	if err == nil || d.store == nil {
+		return err
+	}
+	// A revoked CA signs no revocation list any more. Its parent lists the CA itself,
+	// which ends every certificate below it.
+	if authority, lookupErr := d.store.GetCAAuthority(ctx, tenantID, caID); lookupErr == nil && authority.Status == "revoked" {
+		return nil
+	}
+	return err
 }
 
 // pauseSwitchOnVendorRefusal pauses a planned switch whose predecessor's

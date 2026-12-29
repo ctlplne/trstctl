@@ -81,6 +81,10 @@ func New(webhookURL string, opts ...Option) *Channel {
 // Name identifies the channel.
 func (c *Channel) Name() string { return "slack" }
 
+func (c *Channel) TestDestination() (notify.TestDestination, error) {
+	return notify.IdentifyTestDestination(nil, c.webhookURL), nil
+}
+
 // Notify delivers the alert as a Slack message. It renders the alert with the shared
 // FormatMessage (so every channel produces the same line) and POSTs {"text": ...} to
 // the webhook. Any 2xx is success; a non-2xx is returned as an error whose text is the
@@ -93,7 +97,11 @@ func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
 		}
 	}
 	// C0303: alert fields are untrusted text, shown literally.
-	text := notify.EscapeSlackMrkdwn(notify.FormatMessage(alert))
+	lines := notify.MessageLines(alert)
+	for i, line := range lines {
+		lines[i] = notify.EscapeSlackMrkdwn(line)
+	}
+	text := strings.Join(lines, "\n")
 	if alert.PoweredBy != "" {
 		// MSP-1: a white-labeled tenant's message says so on its own line.
 		text += "\n" + alert.PoweredBy
@@ -137,8 +145,8 @@ func scrubURL(err error, secret string) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, netsec.ErrSSRFBlocked) {
-		return netsec.ErrSSRFBlocked
+	if refusal := notify.RedactedPolicyRefusal(err); refusal != nil {
+		return refusal
 	}
 	if secret != "" && strings.Contains(err.Error(), secret) {
 		return errRedacted
@@ -171,3 +179,6 @@ func (e *apiError) Error() string {
 // DeliverySettled reports that the receiver answered with an error status, so
 // nothing is still running on its side (notification outcome rule).
 func (e *apiError) DeliverySettled() bool { return true }
+
+// HTTPStatus is the status the receiver answered with, for the delivery failure class.
+func (e *apiError) HTTPStatus() int { return e.status }

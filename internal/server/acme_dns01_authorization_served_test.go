@@ -166,8 +166,8 @@ func TestServedACMEDNS01RequiresActiveIdentifierScopeForPublication(t *testing.T
 			if tc.name == "no-binding" {
 				dns.setCAA(domain, []acmesrv.CAARecord{{Tag: "issue", Value: "different-issuer.example.test"}})
 				_, err = client.Accept(ctx, challenge)
-				if !errors.As(err, &problem) || problem.StatusCode != http.StatusBadRequest ||
-					!strings.Contains(problem.Detail, "CAA") {
+				if !errors.As(err, &problem) || problem.StatusCode != http.StatusForbidden ||
+					problem.ProblemType != "urn:ietf:params:acme:error:caa" || !strings.Contains(problem.Detail, "CAA") {
 					t.Fatalf("client-managed TXT with denying CAA = %v, want CAA refusal", err)
 				}
 				dns.setCAA(domain, []acmesrv.CAARecord{{Tag: "issue", Value: issuer}})

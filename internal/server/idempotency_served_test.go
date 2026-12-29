@@ -191,10 +191,7 @@ func TestServedMutationIdempotencyReplayMatrix(t *testing.T) {
 		key:    "arch-006-profile-create",
 		body: map[string]any{
 			"name": "arch-006-profile",
-			"spec": map[string]any{
-				"subject":         map[string]any{"common_name": "arch-006.example.test"},
-				"max_ttl_seconds": 3600,
-			},
+			"spec": map[string]any{"max_validity": "1h"},
 		},
 		wantStatus: http.StatusCreated,
 		eventType:  "profile.created",

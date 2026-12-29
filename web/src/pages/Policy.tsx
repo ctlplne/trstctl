@@ -1,10 +1,15 @@
+import { PolicyTryPast } from "@/pages/policy/PolicyTryPast";
+import { GovernanceSummary } from "@/components/GovernanceSummary";
+import { ConfirmChange } from "@/components/ConfirmChange";
+import { ReviewSubjectPicker } from "@/pages/policy/ReviewSubjectPicker";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { AuditEvidenceBundle } from "@/pages/audit/AuditEvidenceBundle";
 import { ComplianceEvidencePackPanel } from "@/components/ComplianceEvidencePackPanel";
 import { PolicyRuleEditor } from "@/pages/policy/PolicyRuleEditor";
 import { AccessReviewGenerate, AccessReviewItemEvidence, AccessReviewOutcome, AccessReviewSignedResult } from "@/pages/policy/AccessReviewActs";
 import { useAuth } from "@/auth/AuthProvider";
-import { SingleOperatorApproveAction, isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
+import { OnlyOperatorOffer, SingleOperatorApproveAction, isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { hasPermission } from "@/lib/access";
 import { AppQueryProvider, useApiQuery, useHasAppQueryProvider, useQueryClient } from "@/lib/query";
 import { useRuntimeOperationExecution } from "@/lib/capabilities";
@@ -14,24 +19,18 @@ import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { Button } from "@/components/ui/button";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
-import type { MessageKey } from "@/i18n/messages";
 import { ComplianceInventoryReportPanel, EvidenceList, NHIComplianceReportPanel } from "@/pages/policy/ComplianceReportingPanels";
-import {
-  ComplianceDispatchFields,
-  ComplianceScheduleReview,
-  complianceDispatchRequest,
-  emptyComplianceDispatchForm,
-} from "@/pages/policy/ComplianceScheduleParts";
+import { complianceFrameworks, frameworkLabel, type ComplianceFramework } from "@/pages/policy/complianceFrameworks";
+import { PaidPanel } from "@/edition/PaidPanel";
 import {
   api,
   ApiError,
   type AccessChangeDecisionRequest,
   type AccessChangeRequest,
+  type AuditBundle,
   type ComplianceEvidencePack,
   type ComplianceInventoryReport,
   type ComplianceReportSchedule,
-  type ComplianceReportSchedulePreview,
-  type ComplianceReportScheduleRequest,
   type NHIComplianceReport,
   type NHIReviewCampaign,
   type NHIReviewDecisionRequest,
@@ -40,47 +39,14 @@ import {
   type PolicyDryRunRequest,
   type PolicyVersion,
   type PolicyVersionRequest,
+  type NHIReviewItemRequest,
 } from "@/lib/api";
+import { who } from "@/lib/people";
 
-type ComplianceFramework = ComplianceEvidencePack["framework"];
-type ComplianceReportType = ComplianceReportScheduleRequest["report_type"];
 type PolicyDryRunKind = "lifecycle" | "abac";
 type SafeHref = { href: string; external: boolean };
 
 const NHI_REVIEW_ANY_DISTINCT_REVIEWER = "urn:trstctl:access-review:any-distinct";
-
-const complianceFrameworks: Array<{ id: ComplianceFramework; labelKey: MessageKey }> = [
-  { id: "pci-dss", labelKey: "policy.framework.pciDss" },
-  { id: "hipaa", labelKey: "policy.framework.hipaa" },
-  { id: "soc2", labelKey: "policy.framework.soc2" },
-  { id: "nist-800-53", labelKey: "policy.framework.nist80053" },
-  { id: "nist-csf-2.0", labelKey: "policy.framework.nistCsf20" },
-  { id: "fedramp", labelKey: "policy.framework.fedramp" },
-  { id: "cmmc-2.0", labelKey: "policy.framework.cmmc20" },
-  { id: "cnsa-2.0", labelKey: "policy.framework.cnsa20" },
-  { id: "fips-140", labelKey: "policy.framework.fips140" },
-  { id: "common-criteria", labelKey: "policy.framework.commonCriteria" },
-  { id: "cabf-br", labelKey: "policy.framework.cabfBR" },
-  { id: "webtrust", labelKey: "policy.framework.webtrust" },
-  { id: "etsi", labelKey: "policy.framework.etsi" },
-  { id: "eidas", labelKey: "policy.framework.eidas" },
-  { id: "nis2", labelKey: "policy.framework.nis2" },
-];
-
-const complianceReportTypes: Array<{ id: ComplianceReportType; labelKey: MessageKey }> = [
-  { id: "inventory_snapshot", labelKey: "policy.reportType.inventorySnapshot" },
-  { id: "framework_evidence_pack", labelKey: "policy.reportType.frameworkEvidencePack" },
-  { id: "cbom_posture", labelKey: "policy.reportType.cbomPosture" },
-  { id: "audit_summary", labelKey: "policy.reportType.auditSummary" },
-  { id: "nhi_compliance_mapping", labelKey: "policy.reportType.nhiComplianceMapping" },
-  { id: "crypto_risk", labelKey: "policy.reportType.cryptoRisk" },
-  { id: "customer_assurance", labelKey: "policy.reportType.customerAssurance" },
-  { id: "lifecycle_evidence", labelKey: "policy.reportType.lifecycleEvidence" },
-  { id: "access_evidence", labelKey: "policy.reportType.accessEvidence" },
-  { id: "rotation_evidence", labelKey: "policy.reportType.rotationEvidence" },
-  { id: "incident_response_evidence", labelKey: "policy.reportType.incidentResponseEvidence" },
-  { id: "qualification_evidence", labelKey: "policy.reportType.qualificationEvidence" },
-];
 
 function hasUnsafeHrefChar(href: string): boolean {
   for (let i = 0; i < href.length; i += 1) {
@@ -198,10 +164,6 @@ function PolicyContent() {
   const [reportError, setReportError] = useState<string | null>(null);
   const [reportNotice, setReportNotice] = useState<string | null>(null);
   const [scheduleAction, setScheduleAction] = useState<string | null>(null);
-  const [schedulePreview, setSchedulePreview] = useState<ComplianceReportSchedulePreview | null>(null);
-  const [evidenceBundle, setEvidenceBundle] = useState<string | null>(null);
-  const [evidenceError, setEvidenceError] = useState<string | null>(null);
-  const [exporting, setExporting] = useState(false);
   const [reviewCampaigns, setReviewCampaigns] = useState<NHIReviewCampaign[]>([]);
   const [activeReview, setActiveReview] = useState<NHIReviewCampaign | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -211,6 +173,7 @@ function PolicyContent() {
   const [decisionReasons, setDecisionReasons] = useState<Record<string, string>>({});
   const [reviewDecisionEvidenceRefs, setReviewDecisionEvidenceRefs] = useState<Record<string, string>>({});
   const [accessRequests, setAccessRequests] = useState<AccessChangeRequest[]>([]);
+  const [accessRequestsMore, setAccessRequestsMore] = useState(false);
   const [activeAccessRequest, setActiveAccessRequest] = useState<AccessChangeRequest | null>(null);
   const [accessReadError, setAccessReadError] = useState<string | null>(null);
   const [accessError, setAccessError] = useState<string | null>(null);
@@ -219,14 +182,11 @@ function PolicyContent() {
   const [accessAction, setAccessAction] = useState<string | null>(null);
   const [accessDecisionReasons, setAccessDecisionReasons] = useState<Record<string, string>>({});
   const [accessDecisionEvidenceRefs, setAccessDecisionEvidenceRefs] = useState<Record<string, string>>({});
+  const [ruleChange, setRuleChange] = useState<{ kind: "activate" | "rollback"; version: PolicyVersion } | null>(null);
   const [reviewForm, setReviewForm] = useState({
     name: "Quarterly NHI access certification",
     reviewer: "",
-    nhiId: "svc-payments-api",
-    displayName: "Payments API workload",
-    resource: "k8s://prod/payments",
-    entitlement: "secret:payments/db/read",
-    evidenceRefs: "audit:nhi-discovery/latest",
+    items: [] as NHIReviewItemRequest[],
     risk: "medium",
   });
   const [accessForm, setAccessForm] = useState({
@@ -243,14 +203,6 @@ function PolicyContent() {
     requiredApprovals: "2",
     risk: "high",
   });
-  const [scheduleForm, setScheduleForm] = useState({
-    name: "Quarterly SOC 2 inventory",
-    framework: "soc2" as ComplianceFramework,
-    reportType: "inventory_snapshot" as ComplianceReportType,
-    intervalDays: "90",
-    recipientRef: "",
-    ...emptyComplianceDispatchForm,
-  });
   const [dryRunKind, setDryRunKind] = useState<PolicyDryRunKind>("lifecycle");
   const [dryRunModule, setDryRunModule] = useState(lifecycleDryRunModule);
   const [dryRunInput, setDryRunInput] = useState(lifecycleDryRunInput);
@@ -263,10 +215,13 @@ function PolicyContent() {
   const queryClient = useQueryClient();
   const policyPage = policyQuery.error ? null : policyQuery.data;
   const policyVersions = policyPage?.items ?? [];
+  const versionTotal = policyPage?.counts?.total ?? policyVersions.length;
   const activePolicyVersion = policyPage?.active?.active && policyPage.active.status === "active" ? policyPage.active : null;
   const policyVersionLoading = policyQuery.loading;
-  const [policyActionError, setPolicyVersionError] = useState<string | null>(null);
-  const policyVersionError = policyQuery.error ?? policyActionError;
+  // A refused activation says nothing about the protection in force, so it is
+  // kept apart from a failed read.
+  const [policyActionError, setPolicyActionError] = useState<string | null>(null);
+  const policyVersionError = policyQuery.error;
   const [policySubmitError, setPolicySubmitError] = useState<string | null>(null);
   const enforcement = policyPage?.enforcement;
   const verifiedEnforcement =
@@ -364,6 +319,7 @@ function PolicyContent() {
         if (!active) return;
         const requests = page.items ?? [];
         setAccessRequests(requests);
+        setAccessRequestsMore(Boolean(page.next_cursor));
         if (!open.approvals || requests.length === 0) {
           setActiveAccessRequest(null);
           return;
@@ -382,20 +338,6 @@ function PolicyContent() {
     };
   }, [open.approvals]);
 
-  async function exportComplianceEvidence() {
-    setExporting(true);
-    setEvidenceError(null);
-    setEvidenceBundle(null);
-    try {
-      const bundle = await api.exportAudit({ limit: 500 });
-      setEvidenceBundle(`${bundle.format}: ${bundle.bundle}`);
-    } catch (err) {
-      setEvidenceError(`Could not export audit evidence: ${describePolicyError(err, "export failed")}`);
-    } finally {
-      setExporting(false);
-    }
-  }
-
   async function refreshComplianceReporting() {
     setReportLoading(true);
     setReportError(null);
@@ -412,70 +354,6 @@ function PolicyContent() {
       setReportError(describePolicyError(err, "compliance reporting unavailable"));
     } finally {
       setReportLoading(false);
-    }
-  }
-
-  function complianceScheduleRequest(): ComplianceReportScheduleRequest | null {
-    const intervalDays = Number.parseInt(scheduleForm.intervalDays, 10);
-    if (!Number.isFinite(intervalDays) || intervalDays < 1 || intervalDays > 366) {
-      setReportError(t("policy.reporting.intervalError"));
-      return null;
-    }
-    const dispatch = complianceDispatchRequest(scheduleForm);
-    return {
-      name: scheduleForm.name.trim(),
-      framework: scheduleForm.framework,
-      report_type: scheduleForm.reportType,
-      interval_seconds: intervalDays * 24 * 60 * 60,
-      enabled: true,
-      delivery: "audit_export",
-      recipient_ref: optionalText(scheduleForm.recipientRef),
-      ...(dispatch ? { dispatch } : {}),
-    };
-  }
-
-  async function previewReportSchedule() {
-    setScheduleAction("preview");
-    setReportError(null);
-    setReportNotice(null);
-    setSchedulePreview(null);
-    const request = complianceScheduleRequest();
-    if (!request) {
-      setScheduleAction(null);
-      return;
-    }
-    try {
-      setSchedulePreview(await api.previewComplianceReportSchedule(request));
-    } catch (err) {
-      setReportError(describePolicyError(err, "report schedule review failed"));
-    } finally {
-      setScheduleAction(null);
-    }
-  }
-
-  async function createReportSchedule(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!schedulePreview?.ready) {
-      setReportError(t("policy.reporting.reviewRequired"));
-      return;
-    }
-    setScheduleAction("create");
-    setReportError(null);
-    setReportNotice(null);
-    const request = complianceScheduleRequest();
-    if (!request) {
-      setScheduleAction(null);
-      return;
-    }
-    try {
-      const schedule = await api.createComplianceReportSchedule(request);
-      setReportNotice(`${schedule.name} scheduled for ${formatDate(schedule.next_run_at)}.`);
-      setSchedulePreview(null);
-      await refreshComplianceReporting();
-    } catch (err) {
-      setReportError(describePolicyError(err, "report schedule create failed"));
-    } finally {
-      setScheduleAction(null);
     }
   }
 
@@ -529,17 +407,7 @@ function PolicyContent() {
         name: reviewForm.name.trim(),
         reviewer_subject: optionalText(reviewForm.reviewer),
         scope: "quarterly_access",
-        items: [
-          {
-            nhi_id: reviewForm.nhiId.trim(),
-            nhi_kind: "workload",
-            display_name: optionalText(reviewForm.displayName),
-            resource: reviewForm.resource.trim(),
-            entitlement: reviewForm.entitlement.trim(),
-            risk: optionalText(reviewForm.risk),
-            evidence_refs: splitRefs(reviewForm.evidenceRefs),
-          },
-        ],
+        items: reviewForm.items.map((item) => ({ ...item, risk: optionalText(reviewForm.risk) })),
       });
       setActiveReview(campaign);
       setDecisionReasons({});
@@ -595,6 +463,7 @@ function PolicyContent() {
       const page = await api.accessChangeRequests({ limit: 5 });
       const requests = page.items ?? [];
       setAccessRequests(requests);
+      setAccessRequestsMore(Boolean(page.next_cursor));
       const id = preferredID ?? activeAccessRequest?.id ?? requests[0]?.id;
       if (id) {
         setActiveAccessRequest(await api.getAccessChangeRequest(id));
@@ -703,37 +572,37 @@ function PolicyContent() {
     }
   }
 
-  async function activatePolicyVersion(version: PolicyVersion) {
+  async function activatePolicyVersion(version: PolicyVersion, reason: string) {
     setPolicyVersionAction(`activate:${version.id}`);
-    setPolicyVersionError(null);
+    setPolicyActionError(null);
     setPolicyVersionNotice(null);
     try {
       const activated = await api.activatePolicyVersion(version.id, {
-        reason: "Operator activated from Policy console",
+        reason,
         evidence_refs: version.evidence_refs ?? [],
       });
       setPolicyVersionNotice(`Policy version ${activated.module_sha256.slice(0, 12)} activated.`);
       await refreshPolicyVersions();
     } catch (err) {
-      setPolicyVersionError(describePolicyError(err, "policy activation failed"));
+      setPolicyActionError(describePolicyError(err, "policy activation failed"));
     } finally {
       setPolicyVersionAction(null);
     }
   }
 
-  async function rollbackPolicyVersion(version: PolicyVersion) {
+  async function rollbackPolicyVersion(version: PolicyVersion, reason: string) {
     setPolicyVersionAction(`rollback:${version.id}`);
-    setPolicyVersionError(null);
+    setPolicyActionError(null);
     setPolicyVersionNotice(null);
     try {
       const rolledBack = await api.rollbackPolicyVersion(version.id, {
-        reason: "Operator rollback from Policy console",
+        reason,
         evidence_refs: version.evidence_refs ?? [],
       });
       setPolicyVersionNotice(`Policy version ${rolledBack.module_sha256.slice(0, 12)} rolled back.`);
       await refreshPolicyVersions();
     } catch (err) {
-      setPolicyVersionError(describePolicyError(err, "policy rollback failed"));
+      setPolicyActionError(describePolicyError(err, "policy rollback failed"));
     } finally {
       setPolicyVersionAction(null);
     }
@@ -792,6 +661,27 @@ function PolicyContent() {
         }
       />
 
+      <GovernanceSummary />
+
+      {ruleChange ? (
+        <ConfirmChange
+          title={ruleChange.kind === "activate" ? t("governance.rule.activateTitle") : t("governance.rule.rollbackTitle")}
+          changes={[
+            t(ruleChange.kind === "activate" ? "governance.rule.activates" : "governance.rule.restores", {
+              hash: ruleChange.version.module_sha256.slice(0, 12),
+            }),
+            t("governance.rule.effect"),
+          ]}
+          confirm={t("governance.rule.confirm")}
+          onClose={() => setRuleChange(null)}
+          onConfirm={(reason) => {
+            const { kind, version } = ruleChange;
+            setRuleChange(null);
+            void (kind === "activate" ? activatePolicyVersion(version, reason) : rollbackPolicyVersion(version, reason));
+          }}
+        />
+      ) : null}
+
       {policyVersionLoading ? (
         <LoadingState>{t("policy.design.checking")}</LoadingState>
       ) : policyVersionError || !enforcement || (enforcement.enabled && !verifiedEnforcement) ? (
@@ -821,16 +711,18 @@ function PolicyContent() {
                   ? t("policy.design.approvalsUnavailable")
                   : accessLoading
                     ? t("policy.design.approvalsChecking")
-                    : accessRequests.filter((request) => request.status === "pending").length === 1
-                      ? t("policy.design.oneApproval")
-                      : t("policy.design.manyApprovals", {
-                          count: String(accessRequests.filter((request) => request.status === "pending").length),
-                        })
+                    : accessRequestsMore
+                      ? t("policy.design.moreApprovals", { count: String(accessRequests.filter((request) => request.status === "pending").length) })
+                      : accessRequests.filter((request) => request.status === "pending").length === 1
+                        ? t("policy.design.oneApproval")
+                        : t("policy.design.manyApprovals", {
+                            count: String(accessRequests.filter((request) => request.status === "pending").length),
+                          })
               }
             />
             <Metric
               label={t("policy.design.changesLabel")}
-              value={policyVersions.length === 1 ? t("policy.design.oneVersion") : t("policy.design.manyVersions", { count: String(policyVersions.length) })}
+              value={versionTotal === 1 ? t("policy.design.oneVersion") : t("policy.design.manyVersions", { count: String(versionTotal) })}
             />
           </dl>
         </Card>
@@ -921,13 +813,14 @@ function PolicyContent() {
 
             {policyVersionLoading && <LoadingState>{t("policy.versions.loading")}</LoadingState>}
             {policyVersionError && <ErrorState title={t("policy.versions.unavailableTitle")}>{policyVersionError}</ErrorState>}
+            {policyActionError && <ErrorState title={t("approval.waiting.actionFailed")}>{policyActionError}</ErrorState>}
             {policyVersionNotice && (
               <p className="rounded-md border border-border bg-muted p-3 text-sm" role="status">
                 {policyVersionNotice}
               </p>
             )}
 
-            <ScrollableTableRegion label={t("policy.versions.tableLabel")}>
+            <ScrollableTableRegion label={t("grid.scrollableColumns", { label: t("policy.versions.tableLabel") })}>
               <table className="min-w-full text-left text-sm" aria-label={t("policy.versions.tableLabel")}>
                 <thead className="border-b border-border text-xs text-muted-foreground">
                   <tr>
@@ -950,7 +843,7 @@ function PolicyContent() {
                           <Button
                             type="button"
                             variant="outline"
-                            onClick={() => void activatePolicyVersion(version)}
+                            onClick={() => setRuleChange({ kind: "activate", version })}
                             disabled={!verifiedEnforcement || !activateRule.runnable || version.active || policyVersionAction === `activate:${version.id}`}
                           >
                             {policyVersionAction === `activate:${version.id}` ? t("policy.versions.activating") : t("policy.versions.activate")}
@@ -958,7 +851,7 @@ function PolicyContent() {
                           <Button
                             type="button"
                             variant="outline"
-                            onClick={() => void rollbackPolicyVersion(version)}
+                            onClick={() => setRuleChange({ kind: "rollback", version })}
                             disabled={
                               !verifiedEnforcement ||
                               !rollbackRule.runnable ||
@@ -1031,124 +924,19 @@ function PolicyContent() {
                 schedules={reportSchedules}
                 scheduleAction={scheduleAction}
                 onToggleSchedule={(schedule) => void toggleReportSchedule(schedule)}
+                onScheduleRunRequested={() => void refreshComplianceReporting()}
               />
             )}
             {nhiComplianceReport && <NHIComplianceReportPanel report={nhiComplianceReport} />}
 
-            <form
-              className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 rounded-md border border-border p-4 text-sm lg:grid-cols-6"
-              onSubmit={(event) => void createReportSchedule(event)}
-            >
-              <label className="grid gap-1 lg:col-span-2">
-                <span className="font-medium">{t("policy.reporting.schedule")}</span>
-                <input
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={scheduleForm.name}
-                  onChange={(event) => {
-                    setSchedulePreview(null);
-                    setScheduleForm((current) => ({ ...current, name: event.target.value }));
-                  }}
-                />
-              </label>
-              <label className="grid gap-1">
-                <span className="font-medium">{t("policy.reporting.framework")}</span>
-                <select
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={scheduleForm.framework}
-                  onChange={(event) => {
-                    setSchedulePreview(null);
-                    setScheduleForm((current) => ({ ...current, framework: event.target.value as ComplianceFramework }));
-                  }}
-                >
-                  {complianceFrameworks.map((framework) => (
-                    <option key={framework.id} value={framework.id}>
-                      {frameworkLabel(framework.id, t)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="grid gap-1">
-                <span className="font-medium">{t("policy.reporting.reportType")}</span>
-                <select
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={scheduleForm.reportType}
-                  onChange={(event) => {
-                    setSchedulePreview(null);
-                    setScheduleForm((current) => ({ ...current, reportType: event.target.value as ComplianceReportType }));
-                  }}
-                >
-                  {complianceReportTypes.map((reportType) => (
-                    <option key={reportType.id} value={reportType.id}>
-                      {t(reportType.labelKey)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="grid gap-1">
-                <span className="font-medium">{t("policy.reporting.cadenceDays")}</span>
-                <input
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  value={scheduleForm.intervalDays}
-                  onChange={(event) => {
-                    setSchedulePreview(null);
-                    setScheduleForm((current) => ({ ...current, intervalDays: event.target.value }));
-                  }}
-                />
-              </label>
-              <label className="grid gap-1">
-                <span className="font-medium">{t("policy.reporting.recipientRef")}</span>
-                <input
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={scheduleForm.recipientRef}
-                  onChange={(event) => {
-                    setSchedulePreview(null);
-                    setScheduleForm((current) => ({ ...current, recipientRef: event.target.value }));
-                  }}
-                />
-              </label>
-              <ComplianceDispatchFields
-                form={scheduleForm}
-                onChange={(patch) => {
-                  setSchedulePreview(null);
-                  setScheduleForm((current) => ({ ...current, ...patch }));
-                }}
-              />
-              <div className="flex flex-wrap items-end gap-2 lg:col-span-6">
-                <Button type="button" variant="outline" onClick={() => void previewReportSchedule()} disabled={scheduleAction !== null}>
-                  {scheduleAction === "preview" ? t("policy.reporting.reviewing") : t("policy.reporting.review")}
-                </Button>
-                <Button type="submit" disabled={scheduleAction !== null || !schedulePreview?.ready}>
-                  {scheduleAction === "create" ? t("policy.reporting.scheduling") : t("policy.reporting.createSchedule")}
-                </Button>
-              </div>
-            </form>
-            {schedulePreview && <ComplianceScheduleReview preview={schedulePreview} />}
+            <PaidPanel place="policy.reportSchedule" props={{ onCreated: () => void refreshComplianceReporting() }} />
             {reportNotice && (
               <p className="rounded-md border border-border bg-muted p-3 text-sm" role="status">
                 {reportNotice}
               </p>
             )}
 
-            <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
-              <Button type="button" onClick={() => void exportComplianceEvidence()} disabled={exporting}>
-                {exporting ? translateNow("source.exporting.639e45361b") : translateNow("source.export.audit.evidence.c3f3b4ad52")}
-              </Button>
-              <Link className="text-sm underline" to="/audit">
-                {translateNow("source.open.audit.explorer.e155d6131a")}
-              </Link>
-            </div>
-            {evidenceBundle && (
-              <p className="rounded-md border border-border bg-muted p-3 font-mono text-xs" role="status">
-                {evidenceBundle}
-              </p>
-            )}
-            {evidenceError && (
-              <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive" role="alert">
-                {evidenceError}
-              </p>
-            )}
+            <PolicyAuditExport key={JSON.stringify(policyQueryKey)} />
           </section>
         </div>
       </PolicyDetails>
@@ -1208,7 +996,7 @@ function PolicyContent() {
                     reviewAction === "start" ||
                     !user?.subject ||
                     !reviewForm.name.trim() ||
-                    !reviewForm.nhiId.trim() ||
+                    !reviewForm.items.length ||
                     !reviewForm.reviewer.trim() ||
                     reviewForm.reviewer.trim() === user.subject
                   }
@@ -1217,46 +1005,7 @@ function PolicyContent() {
                 </Button>
               </div>
               <p className="text-sm text-muted-foreground lg:col-span-6">{t("policy.nhiReview.distinctReviewerRequired")}</p>
-              <label className="grid gap-1 lg:col-span-2">
-                <span className="font-medium">{translateNow("source.nhi.id.52919bf0d5")}</span>
-                <input
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={reviewForm.nhiId}
-                  onChange={(event) => setReviewForm((current) => ({ ...current, nhiId: event.target.value }))}
-                />
-              </label>
-              <label className="grid gap-1 lg:col-span-2">
-                <span className="font-medium">{translateNow("source.display.name.2b7f6a84de")}</span>
-                <input
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={reviewForm.displayName}
-                  onChange={(event) => setReviewForm((current) => ({ ...current, displayName: event.target.value }))}
-                />
-              </label>
-              <label className="grid gap-1 lg:col-span-2">
-                <span className="font-medium">{translateNow("source.evidence.refs.edfa905c2f")}</span>
-                <input
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={reviewForm.evidenceRefs}
-                  onChange={(event) => setReviewForm((current) => ({ ...current, evidenceRefs: event.target.value }))}
-                />
-              </label>
-              <label className="grid gap-1 lg:col-span-3">
-                <span className="font-medium">{translateNow("source.resource.eb7a842ff9")}</span>
-                <input
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={reviewForm.resource}
-                  onChange={(event) => setReviewForm((current) => ({ ...current, resource: event.target.value }))}
-                />
-              </label>
-              <label className="grid gap-1 lg:col-span-3">
-                <span className="font-medium">{translateNow("source.entitlement.0d8f0b2d3a")}</span>
-                <input
-                  className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
-                  value={reviewForm.entitlement}
-                  onChange={(event) => setReviewForm((current) => ({ ...current, entitlement: event.target.value }))}
-                />
-              </label>
+              <ReviewSubjectPicker items={reviewForm.items} onChange={(items) => setReviewForm((current) => ({ ...current, items }))} />
             </form>
 
             {reviewLoading && <LoadingState>{translateNow("source.loading.nhi.access.reviews.cd87c4f77e")}</LoadingState>}
@@ -1552,6 +1301,7 @@ function PolicyContent() {
                 </Link>
               </div>
             </form>
+            {dryRunKind === "lifecycle" ? <PolicyTryPast module={dryRunModule} /> : null}
             {dryRunError && <ErrorState title={t("policy.dryRun.errorTitle")}>{dryRunError}</ErrorState>}
             {dryRunResult && <PolicyDryRunResultPanel result={dryRunResult} />}
           </section>
@@ -1568,6 +1318,45 @@ function PolicyContent() {
         initialModule={lifecycleDryRunModule}
       />
     </section>
+  );
+}
+
+function PolicyAuditExport() {
+  const [evidenceBundle, setEvidenceBundle] = useState<AuditBundle | null>(null);
+  const [evidenceError, setEvidenceError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+
+  async function exportComplianceEvidence() {
+    setExporting(true);
+    setEvidenceError(null);
+    setEvidenceBundle(null);
+    try {
+      const bundle = await api.exportAudit({ limit: 500 });
+      setEvidenceBundle(bundle);
+    } catch (err) {
+      setEvidenceError(`Could not export audit evidence: ${describePolicyError(err, "export failed")}`);
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-3 border-t border-border pt-4">
+        <Button type="button" onClick={() => void exportComplianceEvidence()} disabled={exporting}>
+          {exporting ? translateNow("source.exporting.639e45361b") : translateNow("source.export.audit.evidence.c3f3b4ad52")}
+        </Button>
+        <Link className="text-sm underline" to="/audit">
+          {translateNow("source.open.audit.explorer.e155d6131a")}
+        </Link>
+      </div>
+      {evidenceBundle && <AuditEvidenceBundle bundle={evidenceBundle} policy />}
+      {evidenceError && (
+        <p className="rounded-md border border-destructive/40 p-3 text-sm text-destructive" role="alert">
+          {evidenceError}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -1683,8 +1472,9 @@ function NHIReviewCampaignPanel({
             {campaign.name}
           </h3>
           <p className="mt-1 text-muted-foreground">
-            {campaign.status} {translateNow("source.requested.by.42aea0b1dd")} {campaign.requested_by} {translateNow("source.reviewer.63c2827d64")}{" "}
-            {isUnassigned ? t("policy.nhiReview.anyDistinctReviewer") : campaign.reviewer_subject}
+            {campaign.status} {translateNow("source.requested.by.42aea0b1dd")} {who(campaign.requested_by, campaign.requested_by_person)}{" "}
+            {translateNow("source.reviewer.63c2827d64")}{" "}
+            {isUnassigned ? t("policy.nhiReview.anyDistinctReviewer") : who(campaign.reviewer_subject, campaign.reviewer_subject_person)}
           </p>
         </div>
         <span className="rounded-md border border-border px-3 py-2 font-mono text-xs">{campaign.id}</span>
@@ -1704,7 +1494,7 @@ function NHIReviewCampaignPanel({
             ? t("policy.nhiReview.accessWriteRequired")
             : isUnassigned
               ? t("policy.nhiReview.signInAsDistinctReviewer")
-              : t("policy.nhiReview.signInAsReviewer", { subject: campaign.reviewer_subject })}
+              : t("policy.nhiReview.signInAsReviewer", { subject: who(campaign.reviewer_subject, campaign.reviewer_subject_person) })}
         </p>
       )}
 
@@ -1786,7 +1576,7 @@ function NHIReviewCampaignPanel({
                       ) : (
                         <div>
                           <p>{item.decision_reason || translateNow("source.recorded.c7175fa7a0")}</p>
-                          {item.decision_by && <p className="mt-1 text-xs text-muted-foreground">{item.decision_by}</p>}
+                          {item.decision_by && <p className="mt-1 text-xs text-muted-foreground">{who(item.decision_by, item.decision_by_person)}</p>}
                           {(item.decision_evidence_refs?.length ?? 0) > 0 && (
                             <p className="mt-1 break-all text-xs text-muted-foreground">{item.decision_evidence_refs?.join(", ")}</p>
                           )}
@@ -1827,7 +1617,7 @@ function AccessChangeRequestPanel({
   const { t } = useTranslation();
   const { user } = useAuth();
   const ownRequest = request.status === "pending" && isSignedInPerson(request.requester_subject, user);
-  const singleOperatorOn = useSingleOperatorMode(ownRequest);
+  const singleOperatorOn = useSingleOperatorMode(ownRequest, { kind: "access_changes" });
   const decisions = request.decisions ?? [];
   const reason = decisionReasons[request.id] ?? "";
   const evidenceRefs = decisionEvidenceRefs[request.id] ?? "";
@@ -1848,7 +1638,8 @@ function AccessChangeRequestPanel({
             {request.display_name}
           </h3>
           <p className="mt-1 text-muted-foreground">
-            {request.requested_action} · {request.status} {translateNow("source.requested.by.42aea0b1dd")} {request.requester_subject}
+            {request.requested_action} · {request.status} {translateNow("source.requested.by.42aea0b1dd")}{" "}
+            {who(request.requester_subject, request.requester_subject_person)}
           </p>
         </div>
         <span className="rounded-md border border-border px-3 py-2 font-mono text-xs">{request.id}</span>
@@ -1907,6 +1698,7 @@ function AccessChangeRequestPanel({
               {t("policy.accessChange.approve")}
             </Button>
             {singleOperatorOn && ownRequest ? <SingleOperatorApproveAction busy={busy} onConfirm={() => onDecision(request, "approved", true)} /> : null}
+            <OnlyOperatorOffer wanted={ownRequest} pick={{ kind: "access_changes" }} />
             <Button type="button" variant="outline" disabled={busy || !reason.trim()} onClick={deny}>
               {t("policy.accessChange.deny")}
             </Button>
@@ -1931,7 +1723,7 @@ function AccessChangeRequestPanel({
             <tbody>
               {decisions.map((decision) => (
                 <tr key={`${decision.request_id}:${decision.approver_subject}`} className="align-top">
-                  <td className="break-all">{decision.approver_subject}</td>
+                  <td className="break-all">{who(decision.approver_subject, decision.approver_subject_person)}</td>
                   <td>{decision.decision}</td>
                   <td>{decision.reason || t("policy.accessChange.recorded")}</td>
                   <td>{decision.decision_evidence_refs.join(", ") || t("policy.accessChange.noEvidenceRef")}</td>
@@ -1956,12 +1748,6 @@ function Metric({ label, mono = false, value }: { label: string; mono?: boolean;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function frameworkLabel(framework: ComplianceFramework, t: (key: MessageKey) => string): string {
-  const item = complianceFrameworks.find((candidate) => candidate.id === framework);
-  if (!item) return framework;
-  return t(item.labelKey);
 }
 
 function plural(count: number, singular: string): string {

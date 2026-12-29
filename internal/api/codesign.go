@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/projections"
 )
 
 // CodeSigningService is the served code-signing backend. The API owns transport,
@@ -39,6 +40,8 @@ type CodeSigningPreviewStatus struct {
 	SigningAlgorithm         string   `json:"signing_algorithm,omitempty"`
 	TransparencyDestination  string   `json:"transparency_destination,omitempty"`
 	ApprovalRequired         bool     `json:"approval_required"`
+	// NotLogged says the installation publishes to no transparency log.
+	NotLogged bool
 }
 
 // WithCodeSigning mounts the served code-signing surface (CLM-06/F50). When unset,
@@ -51,11 +54,20 @@ func WithCodeSigning(svc CodeSigningService) Option {
 func (a *API) CodeSigningServed() bool { return a.codeSigning != nil }
 
 type CodeSigningRequest struct {
-	Principal          string `json:"-"`
-	KeyID              string `json:"key_id"`
-	ArtifactType       string `json:"artifact_type"`
-	Digest             []byte `json:"digest"`
+	Principal    string `json:"-"`
+	KeyID        string `json:"key_id"`
+	ArtifactType string `json:"artifact_type"`
+	Digest       []byte `json:"digest"`
+	// ArtifactName names what is signed, such as the file name, and Reason says
+	// why. Both are shown to the person who approves the request.
+	ArtifactName       string `json:"artifact_name,omitempty"`
+	Reason             string `json:"reason,omitempty"`
 	PreviewFingerprint string `json:"preview_fingerprint,omitempty"`
+	// Payload is the bytes whose SHA-256 is Digest, such as cosign's image
+	// payload. When sent, the approver reads what it names.
+	Payload []byte `json:"payload,omitempty"`
+	// ReviewFacts is filled by the server from the fields above.
+	ReviewFacts []string `json:"-"`
 }
 
 type CodeSigningKeylessRequest struct {
@@ -84,6 +96,7 @@ type CodeSigningPreview struct {
 	ConfigurationFingerprint string   `json:"configuration_fingerprint"`
 	SigningAlgorithm         string   `json:"signing_algorithm,omitempty"`
 	TransparencyDestination  string   `json:"transparency_destination,omitempty"`
+	Transparency             string   `json:"transparency,omitempty"`
 	ApprovalRequired         bool     `json:"approval_required"`
 	Blockers                 []string `json:"blockers"`
 	PreviewReads             []string `json:"preview_reads"`
@@ -100,15 +113,24 @@ type CodeSigningPreview struct {
 type CodeSigningResponse struct {
 	// OperationID names the signing operation (P9-L2): its transparency
 	// entry is read by it once the log has recorded it.
-	OperationID             string `json:"operation_id,omitempty"`
-	Algorithm               string `json:"algorithm"`
-	KeyID                   string `json:"key_id,omitempty"`
-	ArtifactType            string `json:"artifact_type"`
+	OperationID  string `json:"operation_id,omitempty"`
+	Algorithm    string `json:"algorithm"`
+	KeyID        string `json:"key_id,omitempty"`
+	ArtifactType string `json:"artifact_type"`
+	// Digest is the hex SHA-256 digest that was signed, so a list of signatures can say what each one covers.
+	Digest string `json:"digest,omitempty"`
+	// ArtifactName is what the caller called the artifact, and CertificateSerial the serial
+	// number of the key's certificate at signing time.
+	ArtifactName            string `json:"artifact_name,omitempty"`
+	CertificateSerial       string `json:"certificate_serial,omitempty"`
 	Signature               []byte `json:"signature"`
 	PublicKeyDER            []byte `json:"public_key_der"`
 	FulcioSAN               string `json:"fulcio_san,omitempty"`
 	FulcioIssuer            string `json:"fulcio_issuer,omitempty"`
 	TransparencyDestination string `json:"transparency_destination,omitempty"`
+	// Transparency is "not_logged" when the installation publishes to no log;
+	// the destination is then empty.
+	Transparency string `json:"transparency,omitempty"`
 }
 
 func codeSigningDisabledProblem() *apiError {
@@ -118,6 +140,21 @@ func codeSigningDisabledProblem() *apiError {
 func mapCodeSigningError(err error) error {
 	if err == nil {
 		return nil
+	}
+	var denied *ApprovalDeniedError
+	if errors.As(err, &denied) {
+		return denied.problem()
+	}
+	var refused *CodeSigningRefusal
+	if errors.As(err, &refused) {
+		return refused.problem()
+	}
+	var waiting *ApprovalRequiredError
+	if errors.As(err, &waiting) {
+		return waiting.problem()
+	}
+	if errors.Is(err, ErrCodeSigningKeyNotFound) {
+		return errStatus(http.StatusNotFound, "no code-signing key with this id; list the keys with code-signing keys list")
 	}
 	msg := err.Error()
 	switch {
@@ -136,11 +173,27 @@ func mapCodeSigningError(err error) error {
 	}
 }
 
+// refuseUnboundKey refuses a signature with a key that the caller's token does not name.
+// keyID is empty for keyless signing, which a token bound to keys cannot do at all.
+func refuseUnboundKey(ctx context.Context, keyID string) error {
+	principal, err := requestAuthzPrincipal(ctx)
+	if err != nil {
+		return err
+	}
+	if principal.MaySignWith(keyID) {
+		return nil
+	}
+	return errStatus(http.StatusForbidden, "this token signs only with "+strings.Join(principal.SigningKeys, ", ")+
+		"; use a token for the key you asked for")
+}
+
 const codeSigningPreviewDomain = "trstctl.api.code-signing-preview.f50.v1"
 
 func normalizeCodeSigningRequest(req *CodeSigningRequest) {
 	req.KeyID = strings.TrimSpace(req.KeyID)
 	req.ArtifactType = strings.TrimSpace(req.ArtifactType)
+	req.ArtifactName = strings.TrimSpace(req.ArtifactName)
+	req.Reason = strings.TrimSpace(req.Reason)
 	req.PreviewFingerprint = strings.TrimSpace(req.PreviewFingerprint)
 }
 
@@ -232,6 +285,16 @@ func (a *API) previewCodeArtifact(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	facts, err := codeSigningReviewFacts(req)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	req.ReviewFacts = facts
+	if err := refuseUnboundKey(r.Context(), req.KeyID); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	a.previewCodeSigning(w, r, "key", req.KeyID, "", req.ArtifactType, req.Digest, codeSigningPreviewRequest(req))
 }
 
@@ -249,6 +312,10 @@ func (a *API) previewCodeArtifactKeyless(w http.ResponseWriter, r *http.Request)
 	defer secret.Wipe(req.IdentityPayload)
 	normalizeCodeSigningKeylessRequest(&req)
 	if err := validateCodeSigningKeylessRequest(req); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if err := refuseUnboundKey(r.Context(), ""); err != nil {
 		a.writeError(w, err)
 		return
 	}
@@ -284,12 +351,24 @@ func (a *API) previewCodeSigning(w http.ResponseWriter, r *http.Request, mode, k
 		cli = []string{"trstctl-cli", "code-signing", "keyless-preview", "-f", "code-signing.json"}
 		dataHandling = "During preview, the identity proof stays in wipeable request and keyed-MAC buffers; preview never logs, persists, attests, or sends it. During execution, trstctl seals the proof in the tenant-bound command and verifies it against the configured OIDC trust source. The proof is not sent to Fulcio or Rekor. Artifact bytes and private keys never enter the API process."
 	}
+	outboxIntent := "commit sealed signer and transparency outbox intents before delivery"
+	logState := ""
+	if status.NotLogged {
+		logState = projections.CodeSigningNotLogged
+	}
+	published := "after signing, the bounded transparency worker publishes and verifies the exact Rekor entry"
+	verifyLog := "Confirm the durable operation reaches completed and transparency reaches verified."
+	if status.NotLogged {
+		outboxIntent = "commit the sealed signer outbox intent before delivery"
+		published = "no transparency log: this installation records the signature as not logged"
+		verifyLog = "Confirm the durable operation reaches completed. It is recorded as not logged."
+	}
 	a.writeJSON(w, http.StatusOK, CodeSigningPreview{
 		Capability: "F50", Operation: operation, Mode: mode, Ready: status.Ready,
 		EffectFree: true, ArtifactType: artifactType, DigestSHA256: hex.EncodeToString(digest),
-		KeyID: keyID, IdentityMethod: identityMethod, RequiredPermission: "keys:write",
+		KeyID: keyID, IdentityMethod: identityMethod, RequiredPermission: "keys:sign",
 		RequestFingerprint: fingerprint, ConfigurationFingerprint: status.ConfigurationFingerprint,
-		SigningAlgorithm: status.SigningAlgorithm, TransparencyDestination: status.TransparencyDestination,
+		SigningAlgorithm: status.SigningAlgorithm, TransparencyDestination: status.TransparencyDestination, Transparency: logState,
 		ApprovalRequired: status.ApprovalRequired, Blockers: status.Blockers,
 		PreviewReads: []string{
 			"read tenant-scoped in-memory signer and identity-provider metadata",
@@ -299,11 +378,11 @@ func (a *API) previewCodeSigning(w http.ResponseWriter, r *http.Request, mode, k
 		ExecuteWrites: []string{
 			"append one immutable codesign.commanded event",
 			"project one tenant-scoped durable signing operation",
-			"commit sealed signer and transparency outbox intents before delivery",
+			outboxIntent,
 		},
 		ExecuteExternalEffects: []string{
 			"the bounded worker asks the isolated signer to sign this exact SHA-256 digest",
-			"after signing, the bounded transparency worker publishes and verifies the exact Rekor entry",
+			published,
 		},
 		RecoverySteps: []string{
 			"Before execution, go back or leave the page and nothing changes.",
@@ -313,7 +392,7 @@ func (a *API) previewCodeSigning(w http.ResponseWriter, r *http.Request, mode, k
 		},
 		VerificationSteps: []string{
 			"Verify the returned signature against this exact SHA-256 digest and returned public key.",
-			"Confirm the durable operation reaches completed and transparency reaches verified.",
+			verifyLog,
 			"Confirm immutable events and audit evidence contain no artifact, identity token, or private key.",
 		},
 		CLIArgv: cli, DataHandling: dataHandling,
@@ -339,6 +418,10 @@ func (a *API) signCodeArtifact(w http.ResponseWriter, r *http.Request) {
 	defer secret.Wipe(req.Digest)
 	normalizeCodeSigningRequest(&req)
 	if err := validateCodeSigningRequest(req); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if err := refuseUnboundKey(r.Context(), req.KeyID); err != nil {
 		a.writeError(w, err)
 		return
 	}
@@ -398,6 +481,10 @@ func (a *API) signCodeArtifactKeyless(w http.ResponseWriter, r *http.Request) {
 	defer secret.Wipe(req.IdentityPayload)
 	normalizeCodeSigningKeylessRequest(&req)
 	if err := validateCodeSigningKeylessRequest(req); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if err := refuseUnboundKey(r.Context(), ""); err != nil {
 		a.writeError(w, err)
 		return
 	}
@@ -474,7 +561,32 @@ func validateCodeSigningRequest(req CodeSigningRequest) error {
 	if len(req.Digest) != 32 {
 		return errStatus(http.StatusBadRequest, "digest must be exactly 32 bytes (SHA-256)")
 	}
+	if len(req.ArtifactName) > codeSigningArtifactNameMax || !codeSigningTextOK(req.ArtifactName) {
+		return errStatus(http.StatusBadRequest, "artifact_name must be printable text of at most 256 bytes")
+	}
+	if len(req.Reason) > codeSigningReasonMax || !codeSigningTextOK(req.Reason) {
+		return errStatus(http.StatusBadRequest, "reason must be printable text of at most 512 bytes")
+	}
 	return nil
+}
+
+const (
+	codeSigningArtifactNameMax = 256
+	codeSigningReasonMax       = 512
+)
+
+// codeSigningTextOK accepts valid UTF-8 without control characters, which the
+// approval review and the audit trail show as the caller wrote it.
+func codeSigningTextOK(text string) bool {
+	if !utf8.ValidString(text) {
+		return false
+	}
+	for _, r := range text {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // codeSigningLabelRefusal answers a key_id or artifact_type that could not be

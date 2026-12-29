@@ -27,8 +27,8 @@ func TestN0237OneWalkPerCredential(t *testing.T) {
 
 	once := &reachOnce{g: g}
 	for _, id := range []string{"c1", "c2", "c1"} {
-		direct := scoreCertificate(g, cert(id), now)
-		viaOnce := scoreCertificate(once, cert(id), now)
+		direct := scoreCertificate(g, cert(id), now, false)
+		viaOnce := scoreCertificate(once, cert(id), now, false)
 		if direct.Exposure != viaOnce.Exposure || direct.Score != viaOnce.Score {
 			t.Fatalf("%s: scores differ: %+v vs %+v", id, direct, viaOnce)
 		}

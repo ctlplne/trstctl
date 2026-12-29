@@ -468,32 +468,27 @@ func TestTest009CISpansBroadQualitySurface(t *testing.T) {
 
 // ---- CODE-103: embedded C EST client safety tests -------------------------------
 
-// TestCode103EmbeddedESTClientSafetyStaysGuarded locks CODE-103: the reference C EST
-// client validates path/host args against a conservative allow-list before shelling
-// out via system(), and caps the response size (failing closed on overflow rather
-// than decoding a truncated chain). The guard asserts both anchors in the .c source
-// and that the Go test exercises the oversize-response and shell-injection rejections.
-// ELI5: a constrained device's enroll client must not let a crafted workdir/host
-// inject shell commands, and must not silently accept a truncated certificate chain.
+// TestCode103EmbeddedESTClientSafetyStaysGuarded locks CODE-103: the reference C
+// client runs no other program, pins the server's CA, and caps the response size
+// (failing closed on overflow rather than decoding a truncated chain).
+// ELI5: a constrained device's enroll client must not let an argument reach a
+// shell, and must not silently accept a truncated certificate chain.
 func TestCode103EmbeddedESTClientSafetyStaysGuarded(t *testing.T) {
 	csrc := read(t, "../clients/embedded/csrc/est_client.c")
 	requireAllContained(t, "CODE-103", "clients/embedded/csrc/est_client.c", csrc,
-		"static int safe_path_arg(const char *s)",
-		"c == '-' || c == '.' || c == '_' || c == '/' || c == ':' || c == '@'", // allow-list charset
-		"refusing unsafe workdir",
-		"refusing unsafe host",
-		"if (!safe_path_arg(wd))",   // workdir validated before interpolation
-		"if (!safe_path_arg(host))", // parsed host validated before use
-		"const size_t RESP_CAP",     // response size cap
-		"response too large",        // fail-closed on overflow
+		"static int plain_name(const char *s)",
+		"SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL)",
+		"SSL_set1_host",
+		"RESPONSE_CAP",       // response size cap
+		"response too large", // fail-closed on overflow
 		"refusing to decode a truncated certificate chain",
 	)
 
 	test := read(t, "../clients/embedded/est_client_test.go")
 	requireAllContained(t, "CODE-103", "clients/embedded/est_client_test.go", test,
 		"func TestEmbeddedESTClientRejectsOversizedResponse(",
-		"func TestEmbeddedESTClientRejectsShellInjectionWorkdir(",
-		"unsafe workdir",
+		"func TestEmbeddedESTClientRunsNoOtherProgram(",
+		"func TestEmbeddedESTClientTrustsOnlyItsCAFile(",
 	)
 }
 

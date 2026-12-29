@@ -93,6 +93,14 @@
           "description": "Restricted local-testing override; never implied by private-range access."
         },
         {
+          "path": "new_certificate_alerts",
+          "label": "Certificates that nobody ordered",
+          "type": "boolean",
+          "required": false,
+          "advanced": true,
+          "description": "On by default. When a later scan finds a certificate that trstctl did not issue and the inventory did not hold, the message at the end of the scan lists it. Set false to leave that list out."
+        },
+        {
           "path": "mcp",
           "label": "Look for MCP servers",
           "type": "boolean",
@@ -250,6 +258,70 @@
         "prove"
       ],
       "documentation_ref": "docs/features/discovery-and-inventory.md#network-and-ssh-scopes"
+    },
+    {
+      "kind": "tls_inspection",
+      "label": "Firewall TLS inspection",
+      "purpose": "Find which SSL Inbound Inspection rules of a Palo Alto firewall hold which certificates, and which server each one belongs to.",
+      "data_handling": "A network relay reads the firewall's active decryption rules and the public certificates they name, with an API key held in the secret store. It changes nothing and never reads a private key.",
+      "tool": "Discover",
+      "route": "/discovery?tab=sources\u0026kind=tls_inspection",
+      "setup_surface": "source_wizard",
+      "permission": "discovery:write",
+      "edition": "core",
+      "execution": "network-role relay",
+      "configuration": [
+        {
+          "path": "endpoint",
+          "label": "Firewall management address",
+          "type": "url",
+          "required": true,
+          "description": "HTTPS address of the firewall's XML API."
+        },
+        {
+          "path": "api_key_ref",
+          "label": "API key reference",
+          "type": "credential_ref",
+          "required": true,
+          "secret_ref": true,
+          "description": "Vault secret:// reference to a read-only API key. The value never enters source configuration."
+        },
+        {
+          "path": "relay_agent_id",
+          "label": "Network relay",
+          "type": "agent_ref",
+          "required": true,
+          "description": "One enrolled network-role agent that reaches the management address."
+        },
+        {
+          "path": "expiry_warning_days",
+          "label": "Days before the end to warn",
+          "type": "integer",
+          "required": false,
+          "advanced": true,
+          "description": "30 unless set."
+        }
+      ],
+      "lifecycle": [
+        "not_configured",
+        "available",
+        "queued",
+        "planning",
+        "running",
+        "succeeded",
+        "succeeded_with_warnings",
+        "failed",
+        "blocked"
+      ],
+      "console_stages": [
+        "configure",
+        "preview",
+        "execute",
+        "observe",
+        "recover",
+        "prove"
+      ],
+      "documentation_ref": "docs/features/discovery-and-inventory.md#firewall-tls-inspection"
     },
     {
       "kind": "ssh_trust",
@@ -2660,6 +2732,30 @@
           "type": "domain_list",
           "required": true,
           "description": "Domains trstctl is authorized to monitor in public CT logs."
+        },
+        {
+          "path": "ca_bundle_pem",
+          "label": "CA certificate of your own log",
+          "type": "string",
+          "required": false,
+          "advanced": true,
+          "description": "PEM certificate of the CA that signed a log of your own, trusted beside the system roots."
+        },
+        {
+          "path": "allow_private_endpoint",
+          "label": "Allow approved private endpoints",
+          "type": "boolean",
+          "required": false,
+          "advanced": true,
+          "description": "Requires private-egress authorization and explicit CIDRs."
+        },
+        {
+          "path": "private_egress_cidrs",
+          "label": "Approved private endpoint CIDRs",
+          "type": "cidr_list",
+          "required": false,
+          "advanced": true,
+          "description": "Private destinations allowed for this source; metadata, loopback, and link-local ranges remain blocked."
         }
       ],
       "lifecycle": [

@@ -34,7 +34,24 @@ func envelopeMetadata(e Event) EnvelopeMetadata {
 	return result
 }
 
-// ReplayTenantMetadataTypesThrough visits source identities for at most sixteen
+// maxIndexedReplayTypes bounds the cursors of one indexed replay. The longest
+// list is the certificate metadata a recording verifies.
+const maxIndexedReplayTypes = 32
+
+// ReplayTenantTailThrough is ReplayTenantIndexedTypesThrough for a command that
+// cannot come back later: it brings a trailing index up to the cut, one page per
+// call, before any event is handed out. An index that stops advancing is
+// refused with ErrTenantIndexBehind.
+func (l *Log) ReplayTenantTailThrough(ctx context.Context, tenantID string, from, through uint64, types []string, fn func(Event) error) error {
+	for pages := through/tenantIndexReadLimit + 8; ; pages-- {
+		err := l.ReplayTenantIndexedTypesThrough(ctx, tenantID, from, through, types, fn)
+		if !errors.Is(err, ErrTenantIndexBehind) || pages == 0 || ctx.Err() != nil {
+			return err
+		}
+	}
+}
+
+// ReplayTenantMetadataTypesThrough visits source identities for at most thirty-two
 // event types without opening their protected bodies. Pointers must match the
 // retained source digest, tenant and type. Callers must keep results private until
 // this method succeeds, including its final history-generation check.
@@ -47,7 +64,7 @@ func (l *Log) ReplayTenantMetadataTypesThrough(ctx context.Context, tenantID str
 	})
 }
 
-// ReplayTenantIndexedTypesThrough visits the opened events of at most sixteen
+// ReplayTenantIndexedTypesThrough visits the opened events of at most thirty-two
 // types for one tenant, in source order, through the tenant index. Unlike
 // ReplayTenantTypesThrough it never fetches another tenant's events, so its
 // cost follows the tenant's own history of those types. Callers must keep
@@ -60,17 +77,29 @@ func (l *Log) ReplayTenantIndexedTypesThrough(ctx context.Context, tenantID stri
 	return l.replayTenantIndexedTypes(ctx, tenantID, from, through, types, true, fn)
 }
 
+// indexedReplayTypes is the closed set of event types an indexed replay selects.
+func indexedReplayTypes(types []string) (map[string]bool, error) {
+	if len(types) > maxIndexedReplayTypes {
+		return nil, errors.New("events: metadata replay requires bounded tenant/type scope")
+	}
+	selected := make(map[string]bool, len(types))
+	for _, kind := range types {
+		if kind == "" || strings.ContainsAny(kind, "*> ") || strings.HasPrefix(kind, ".") || strings.HasSuffix(kind, ".") || strings.Contains(kind, "..") {
+			return nil, errors.New("events: invalid metadata event type")
+		}
+		selected[kind] = true
+	}
+	return selected, nil
+}
+
 func (l *Log) replayTenantIndexedTypes(ctx context.Context, tenantID string, from, through uint64, types []string, open bool, visit func(Event) error) error {
-	if l == nil || tenantID == "" || visit == nil || len(types) > 16 {
+	if l == nil || tenantID == "" || visit == nil {
 		return errors.New("events: metadata replay requires bounded tenant/type scope")
 	}
 	tenantID = normalizedTenantScope(tenantID)
-	selected := make(map[string]bool, len(types))
-	for _, kind := range types {
-		if kind == "" || strings.ContainsAny(kind, "*>") || strings.HasPrefix(kind, ".") || strings.HasSuffix(kind, ".") || strings.Contains(kind, "..") {
-			return errors.New("events: invalid metadata event type")
-		}
-		selected[kind] = true
+	selected, err := indexedReplayTypes(types)
+	if err != nil {
+		return err
 	}
 	if from == 0 {
 		from = 1
@@ -107,7 +136,15 @@ func (l *Log) replayTenantIndexedTypes(ctx context.Context, tenantID string, fro
 			return err
 		}
 		if covered > head {
-			return ErrGenerationChanged
+			// Another reader can have indexed what was appended since this head was
+			// read. Only an index past the end of the source is one of another history.
+			now, err := l.schedulerSafetySnapshot(readCtx)
+			if err != nil {
+				return err
+			}
+			if covered > now.LastSequence || !appendOnlySince(state, now) {
+				return ErrGenerationChanged
+			}
 		}
 		if covered < through {
 			return ErrTenantIndexBehind
@@ -117,73 +154,86 @@ func (l *Log) replayTenantIndexedTypes(ctx context.Context, tenantID string, fro
 				return err
 			}
 		}
+		// Start at the first index entry at or after from: stepping over the
+		// earlier ones would cost a read for each of them.
+		first, err := l.tenantIndexSeek(readCtx, index, indexHead, from)
+		if err != nil {
+			return err
+		}
 		cursors := make([]typedReplayCursor, 0, len(selected))
 		for kind := range selected {
 			cursor := typedReplayCursor{subject: tenantIndexTypedEventSubject(epoch, tenantID, kind)}
-			if indexHead > 0 {
-				if err := cursor.next(readCtx, index, 1, indexHead); err != nil {
+			if first <= indexHead {
+				if err := cursor.next(readCtx, index, first, indexHead); err != nil {
 					return err
 				}
 			}
 			cursors = append(cursors, cursor)
 		}
 		var lastSource uint64
-		for {
-			pick := -1
-			for i := range cursors {
-				if cursors[i].raw != nil && (pick < 0 || cursors[i].raw.Sequence < cursors[pick].raw.Sequence) {
-					pick = i
+		positioned := l.positioned(func(event Event) error {
+			if open {
+				opened, err := l.openProtectedEvent(readCtx, event)
+				if err != nil {
+					return err
 				}
+				event = opened
 			}
-			if pick < 0 {
-				break
-			}
-			cursor := &cursors[pick]
-			entry, err := decodeTenantIndexEntry(cursor.raw)
-			if err != nil {
-				return err
-			}
-			if entry.SourceSequence <= lastSource {
-				return errors.New("events: metadata source order regressed")
-			}
-			lastSource = entry.SourceSequence
-			if entry.SourceSequence > through {
-				break
-			}
-			if entry.SourceSequence >= from {
-				raw, err := source.GetMsg(readCtx, entry.SourceSequence)
-				if !errors.Is(err, jetstream.ErrMsgNotFound) {
-					if err != nil {
-						return err
+			return visit(event)
+		})
+		if err := positioned.finish(readCtx, func() error {
+			for {
+				pick := -1
+				for i := range cursors {
+					if cursors[i].raw != nil && (pick < 0 || cursors[i].raw.Sequence < cursors[pick].raw.Sequence) {
+						pick = i
 					}
-					if crypto.SHA256Hex(raw.Data) != entry.Digest {
-						return errors.New("events: metadata index differs from source")
-					}
-					event, err := l.decodeStored(raw.Data, entry.SourceSequence)
-					if err != nil {
-						return err
-					}
-					if normalizedTenantScope(event.TenantID) != tenantID || !selected[event.Type] || cursor.raw.Subject != tenantIndexTypedEventSubject(epoch, tenantID, event.Type) {
-						return errors.New("events: metadata index selected another scope")
-					}
-					if err := l.verifyAuthenticatedPosition(readCtx, event); err != nil {
-						return err
-					}
-					if open {
-						if event, err = l.openProtectedEvent(readCtx, event); err != nil {
+				}
+				if pick < 0 {
+					return nil
+				}
+				cursor := &cursors[pick]
+				l.indexEntriesRead.Add(1)
+				entry, err := decodeTenantIndexEntry(cursor.raw)
+				if err != nil {
+					return err
+				}
+				if entry.SourceSequence <= lastSource {
+					return errors.New("events: metadata source order regressed")
+				}
+				lastSource = entry.SourceSequence
+				if entry.SourceSequence > through {
+					return nil
+				}
+				if entry.SourceSequence >= from {
+					raw, err := source.GetMsg(readCtx, entry.SourceSequence)
+					if !errors.Is(err, jetstream.ErrMsgNotFound) {
+						if err != nil {
+							return err
+						}
+						if crypto.SHA256Hex(raw.Data) != entry.Digest {
+							return errors.New("events: metadata index differs from source")
+						}
+						event, err := l.decodeStored(raw.Data, entry.SourceSequence)
+						if err != nil {
+							return err
+						}
+						if normalizedTenantScope(event.TenantID) != tenantID || !selected[event.Type] || cursor.raw.Subject != tenantIndexTypedEventSubject(epoch, tenantID, event.Type) {
+							return errors.New("events: metadata index selected another scope")
+						}
+						if err := positioned.add(readCtx, event); err != nil {
 							return err
 						}
 					}
-					if err := visit(event); err != nil {
-						return err
-					}
+				}
+				if cursor.raw.Sequence == indexHead {
+					cursor.raw = nil
+				} else if err := cursor.next(readCtx, index, cursor.raw.Sequence+1, indexHead); err != nil {
+					return err
 				}
 			}
-			if cursor.raw.Sequence == indexHead {
-				cursor.raw = nil
-			} else if err := cursor.next(readCtx, index, cursor.raw.Sequence+1, indexHead); err != nil {
-				return err
-			}
+		}()); err != nil {
+			return err
 		}
 		after, err := l.schedulerSafetySnapshot(readCtx)
 		if err != nil {

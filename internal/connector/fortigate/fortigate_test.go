@@ -113,7 +113,7 @@ func TestDeployUsesDefaultObjectNameWhenTargetEmpty(t *testing.T) {
 	}
 }
 
-// The FortiOS PUT is an upsert keyed by object name, so a replayed deploy — which
+// The object is found by its name, so a replayed deploy — which
 // the outbox will do (AN-5) — converges instead of accumulating objects.
 func TestDeployIsIdempotent(t *testing.T) {
 	certPEM, keyPEM := material(t)
@@ -275,8 +275,15 @@ func TestEmulatorRefusesWhatTheApplianceRefuses(t *testing.T) {
 	srv := fortigatetest.New(apiToken)
 	defer srv.Close()
 
-	object := srv.URL() + "/api/v2/cmdb/vpn.certificate/local/edge-tls"
-	good := `{"name":"edge-tls","certificate":` + quote(certPEM) + `,"private-key":` + quote(keyPEM) + `}`
+	seed := fortigate.New(srv.URL(), apiToken)
+	t.Cleanup(seed.Close)
+	if _, err := connector.Run(context.Background(), seed, connector.NewHTTPOps(srv.Client()), connector.NewDeployment("seeded", certPEM, keyPEM)); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	object := srv.URL() + "/api/v2/cmdb/vpn.certificate/local/seeded"
+	absent := srv.URL() + "/api/v2/cmdb/vpn.certificate/local/edge-tls"
+	imports := srv.URL() + "/api/v2/monitor/vpn-certificate/local/import"
+	good := `{"name":"seeded","certificate":` + quote(certPEM) + `,"private-key":` + quote(keyPEM) + `}`
 
 	cases := []struct {
 		name   string
@@ -293,8 +300,10 @@ func TestEmulatorRefusesWhatTheApplianceRefuses(t *testing.T) {
 		{"another method", http.MethodDelete, object, "Bearer " + string(apiToken), "", http.StatusMethodNotAllowed},
 		{"the collection, with no object named", http.MethodPut, srv.URL() + "/api/v2/cmdb/vpn.certificate/local/", "Bearer " + string(apiToken), good, http.StatusMethodNotAllowed},
 		{"malformed body", http.MethodPut, object, "Bearer " + string(apiToken), "{", http.StatusBadRequest},
+		{"a PUT does not create an object", http.MethodPut, absent, "Bearer " + string(apiToken), `{"name":"edge-tls","certificate":` + quote(certPEM) + `,"private-key":` + quote(keyPEM) + `}`, http.StatusNotFound},
+		{"an import that is not base64", http.MethodPost, imports, "Bearer " + string(apiToken), `{"type":"regular","certname":"edge-tls","scope":"vdom","file_content":` + quote(certPEM) + `,"key_file_content":` + quote(keyPEM) + `}`, http.StatusBadRequest},
 		{"body naming a different object", http.MethodPut, object, "Bearer " + string(apiToken), `{"name":"other","certificate":` + quote(certPEM) + `,"private-key":` + quote(keyPEM) + `}`, http.StatusBadRequest},
-		{"no private key", http.MethodPut, object, "Bearer " + string(apiToken), `{"name":"edge-tls","certificate":` + quote(certPEM) + `,"private-key":""}`, http.StatusBadRequest},
+		{"no private key", http.MethodPut, object, "Bearer " + string(apiToken), `{"name":"seeded","certificate":` + quote(certPEM) + `,"private-key":""}`, http.StatusBadRequest},
 		{"material that is not PEM", http.MethodPut, object, "Bearer " + string(apiToken), `{"name":"edge-tls","certificate":"not a certificate","private-key":"not a key"}`, http.StatusBadRequest},
 	}
 	for _, tc := range cases {

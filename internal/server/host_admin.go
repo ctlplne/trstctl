@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -18,11 +19,17 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 )
 
+// hostAdminPath is the socket of a running service whose datastores live on
+// this host. With the bundled database and an external event log there is no
+// event store directory here, so the socket is beside the database.
 func hostAdminPath(cfg *config.Config) (string, error) {
-	if cfg.NATS.Mode != config.NATSEmbedded {
-		return "", nil
+	switch {
+	case cfg.NATS.Mode == config.NATSEmbedded:
+		return hostadmin.Path(cfg.NATS.StoreDir)
+	case cfg.Postgres.Mode == config.PostgresBundled:
+		return hostadmin.Path(cfg.Postgres.DataDir)
 	}
-	return hostadmin.Path(cfg.NATS.StoreDir)
+	return "", nil
 }
 
 // CallHostAdmin connects only to the host's running embedded installation.
@@ -63,26 +70,24 @@ func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hos
 	tenantID := req.TenantID
 	var run func(context.Context) (hostadmin.Metadata, []byte, error)
 	switch req.Operation {
-	case hostadmin.TokenCreate, hostadmin.ClaimedTokenCreate:
-		claimed := req.Operation == hostadmin.ClaimedTokenCreate
+	case hostadmin.TokenCreate, hostadmin.ClaimedTokenCreate, hostadmin.AssistantKeyCreate, hostadmin.ClaimedAssistantKeyCreate:
+		claimed := req.Operation == hostadmin.ClaimedTokenCreate || req.Operation == hostadmin.ClaimedAssistantKeyCreate
+		assistant := req.Operation == hostadmin.AssistantKeyCreate || req.Operation == hostadmin.ClaimedAssistantKeyCreate
 		var meta hostadmin.Metadata
 		if claimed {
 			if tenantID != "" || req.TenantName != "" {
 				return zero, nil, errors.New("a claimed workspace command cannot specify a tenant")
 			}
-			var found bool
-			tenantID, found, err = s.store.LocalSignInTenant(ctx)
-			if err != nil {
+			if tenantID, err = installationWorkspace(ctx, s.log, s.store); err != nil {
 				return zero, nil, err
-			}
-			if !found {
-				return zero, nil, errors.New("no unique claimed workspace. Finish first administrator setup on this installation")
 			}
 			// Include the resolved workspace in the one-time delivery binding.
 			req.TenantID = tenantID
 			meta.TenantID = tenantID
 		}
-		command, err := prepareBootstrapToken(cfg, TokenCreateOptions{TenantID: tenantID, TenantName: req.TenantName, Subject: req.Subject, Scopes: req.Scopes, ExpiresIn: req.ExpiresIn})
+		command, err := prepareBootstrapToken(cfg, TokenCreateOptions{TenantID: tenantID, TenantName: req.TenantName, Subject: req.Subject, Scopes: req.Scopes, ExpiresIn: req.ExpiresIn, Reason: req.Reason,
+			AuthorityID: req.AuthorityID, ProfileName: req.ProfileName, HostUser: req.HostUser, HostName: req.HostName,
+			Assistant: assistant, OwnerID: req.OwnerID})
 		if err != nil {
 			return zero, nil, err
 		}
@@ -94,10 +99,21 @@ func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hos
 			// A vanished or stale claim must never create a new registration.
 			_, err = orchestrator.ResolveLiveTenantRegistrationAuthority(ctx, s.log, s.store, tenantID)
 		} else {
-			newTenant, err = registerOrVerifyBootstrapTenant(ctx, s.log, s.store, s.orch.RegisterTenant, tenantID, command.TenantName)
+			newTenant, err = registerOrVerifyBootstrapTenant(ctx, s.log, s.store, s.orch.RegisterTenant, tenantID, command.TenantName,
+				func(ctx context.Context) error {
+					return admitHostTenant(ctx, s.store, s.dnsNames, req.AllowUnassignedNames)
+				})
 		}
 		if err != nil {
 			return zero, nil, err
+		}
+		// A refusal is said here. Inside the at-most-once effect below the operator
+		// would only read that the outcome is unknown.
+		if !newTenant {
+			checked := command
+			if _, err := limitCustomerHostToken(ctx, s.store, &checked, time.Now()); err != nil {
+				return zero, nil, err
+			}
 		}
 		run = func(ctx context.Context) (hostadmin.Metadata, []byte, error) {
 			raw, err := mintBootstrapToken(ctx, s.store, s.orch, command, newTenant)
@@ -135,8 +151,12 @@ func (s *Server) runHostCommand(ctx context.Context, cfg *config.Config, req hos
 			}
 			return zero, nil, fmt.Errorf("local-signin reset: %q has no local passphrase on this install", username)
 		}
+		if _, err := hostResetHeld(ctx, s.store, tenantID, req.Reason); err != nil {
+			return zero, nil, err
+		}
 		run = func(ctx context.Context) (hostadmin.Metadata, []byte, error) {
-			res, err := issueHostReset(ctx, cfg, s.store, s.orch, tenantID, username, ttl)
+			res, err := recordedHostReset(ctx, cfg, s.store, s.orch, tenantID, username, ttl,
+				LocalResetOptions{Reason: req.Reason, HostUser: req.HostUser, HostName: req.HostName})
 			if err != nil {
 				return zero, nil, err
 			}

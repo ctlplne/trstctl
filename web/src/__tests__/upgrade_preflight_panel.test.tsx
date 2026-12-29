@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { AppQueryProvider } from "@/lib/query";
 import type { UpgradePreflight } from "@/lib/api";
 import { UpgradePreflightPanel } from "@/components/UpgradePreflightPanel";
@@ -42,6 +42,52 @@ describe("upgrade readiness (A246-L1)", () => {
   afterEach(() => {
     cleanup();
     read.mockReset();
+  });
+
+  it("offers a copyable stopped-site procedure only for standalone storage", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      read.mockResolvedValue({ ...verdict(), recovery_mode: "standalone" });
+      show();
+      expect(await screen.findByText("Standalone installation")).toBeInTheDocument();
+      expect(screen.getByText("Not ready")).toBeInTheDocument();
+      expect(screen.getByText("backup_required")).toBeInTheDocument();
+      expect(screen.getByText(/Stop the service/)).toBeInTheDocument();
+      expect(document.body.textContent).not.toContain("--upgrade-preflight");
+      const script = screen.getByText(/standalone backup --home/).textContent!;
+      expect(script).toContain("umask 077");
+      expect(script).toContain("mktemp -d");
+      expect(script).toContain("TRSTCTL_INSTALL_DIR");
+      expect(script).toContain('openssl rand -out "$key" 32');
+      expect(script).toContain('standalone verify --archive "$archive" --key-file "$key"');
+      expect(script).toContain('standalone preflight --archive "$archive" --key-file "$key"');
+      expect(script).not.toContain("standalone restore");
+      fireEvent.click(screen.getByRole("button", { name: /copy/i }));
+      expect(await screen.findByText("Copied")).toBeInTheDocument();
+      expect(writeText).toHaveBeenCalledWith(script);
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  });
+
+  it("keeps the target binary pipeline command available for external storage", async () => {
+    read.mockResolvedValue({ ...verdict(), recovery_mode: "external" });
+    show();
+    expect(await screen.findByText(/trstctl --upgrade-preflight --upgrade-preflight-format json/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("standalone backup");
+  });
+
+  it.each(["custom", undefined, "future"])("withholds storage commands for %s", async (mode) => {
+    read.mockResolvedValue({ ...verdict(), recovery_mode: mode });
+    show();
+    expect(await screen.findByText("Not ready")).toBeInTheDocument();
+    expect(screen.getByText(/recovery plan/i)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("--upgrade-preflight");
+    expect(document.body.textContent).not.toContain("standalone backup");
+    expect(screen.queryByRole("button", { name: /copy/i })).not.toBeInTheDocument();
   });
 
   it("shows what an upgrade would apply, what stops it and how it is rolled back", async () => {

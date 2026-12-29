@@ -86,7 +86,7 @@ func TestServedDeveloperSecretAccessPreviewIsExactEffectFreeAndValueFree(t *test
 		plan.RequiredPermission != "secrets:read" || !strings.HasPrefix(plan.RequestFingerprint, "sha256:") {
 		t.Fatalf("unexpected access plan: %+v", plan)
 	}
-	wantArgv := []string{"trstctl", "run", "--secret", "DATABASE_URL=app/db/dsn", "--resolve", "--", "./service"}
+	wantArgv := []string{"trstctl-cli", "run", "--secret", "DATABASE_URL=app/db/dsn", "--resolve", "--", "./service"}
 	if !slices.Equal(plan.CLIArgv, wantArgv) {
 		t.Fatalf("cli argv = %#v, want %#v", plan.CLIArgv, wantArgv)
 	}

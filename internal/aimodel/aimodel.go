@@ -96,6 +96,7 @@ func (a *Adapter) Reason(ctx context.Context, prompt string) (string, error) {
 		return "", ErrNoModel
 	}
 	redacted := a.redact(prompt)
+	redacted = serialNumber.ReplaceAllString(redacted, "serial=[REDACTED-SERIAL]")
 	if ResidualSecret(redacted) {
 		return "", ErrResidualSecret
 	}
@@ -112,7 +113,7 @@ func (a *Adapter) Reason(ctx context.Context, prompt string) (string, error) {
 // for callers that build prompts elsewhere. PII is redacted unless the policy
 // consents (AllowPII); block mode is enforced only on the Reason egress path.
 func (a *Adapter) Redact(prompt string) string {
-	out := a.redact(prompt)
+	out := serialNumber.ReplaceAllString(a.redact(prompt), "serial=[REDACTED-SERIAL]")
 	if a.pii.piiActive() {
 		out = RedactPII(out)
 	}
@@ -155,7 +156,7 @@ var (
 
 	// trstctl API tokens (trst_ prefix, base64url body) — the product's own token
 	// shape, which must never reach a model.
-	trstToken = regexp.MustCompile(`\btrst_[A-Za-z0-9_-]{16,}={0,2}`)
+	trstToken = regexp.MustCompile(`\btrsta?_[A-Za-z0-9_-]{16,}={0,2}`)
 
 	// Common vendor opaque tokens that are often pasted bare in incident prompts,
 	// not as key=value assignments: GitHub PATs, OpenAI-style sk keys, and Slack
@@ -221,16 +222,32 @@ func DefaultRedactor(prompt string) string {
 	out = basicAuth.ReplaceAllString(out, "[REDACTED-SECRET]")
 	out = flagSecret.ReplaceAllString(out, " [REDACTED-SECRET]")
 	out = secretKV.ReplaceAllString(out, "[REDACTED-SECRET]")
-	out = longBase64URL.ReplaceAllStringFunc(out, func(run string) string {
-		if mixedClasses(run) {
-			return "[REDACTED]"
-		}
-		return run
-	})
-	out = longBase64.ReplaceAllString(out, "[REDACTED]")
-	out = longHex.ReplaceAllString(out, "[REDACTED]")
-	return out
+	out = sweepRuns(out, longBase64URL, mixedClasses)
+	out = sweepRuns(out, longBase64, nil)
+	return sweepRuns(out, longHex, nil)
 }
+
+// LocalRedactor is the boundary for an answer that stays in the installation:
+// it strips every structured secret but keeps the operator's own serial numbers,
+// fingerprints and identifiers, which the high-entropy sweeps of
+// DefaultRedactor would remove.
+func LocalRedactor(text string) string {
+	out := pemBlock.ReplaceAllString(text, "[REDACTED-PEM]")
+	out = jwt.ReplaceAllString(out, "[REDACTED-JWT]")
+	out = trstToken.ReplaceAllString(out, "[REDACTED-TOKEN]")
+	out = vendorOpaqueToken.ReplaceAllString(out, "[REDACTED-TOKEN]")
+	out = bearer.ReplaceAllString(out, "[REDACTED-BEARER]")
+	out = awsSecret.ReplaceAllString(out, "[REDACTED-SECRET]")
+	out = awsKeyID.ReplaceAllString(out, "[REDACTED-AWS-KEY]")
+	out = connString.ReplaceAllString(out, "[REDACTED-URI]")
+	out = basicAuth.ReplaceAllString(out, "[REDACTED-SECRET]")
+	out = flagSecret.ReplaceAllString(out, " [REDACTED-SECRET]")
+	return secretKV.ReplaceAllString(out, "[REDACTED-SECRET]")
+}
+
+// serialNumber is a certificate serial written beside its name. It identifies a
+// certificate of the operator's estate, so it stays in the installation.
+var serialNumber = regexp.MustCompile(`(?i)\bserial([ _-]?number)?["']?[ \t]*[=:#]?[ \t]*["']?[0-9a-f]{2}(:?[0-9a-f]{2}){3,}`)
 
 // privatePEM is a PEM block holding a private key, of any algorithm.
 var privatePEM = regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
@@ -273,15 +290,10 @@ var residualHighEntropy = regexp.MustCompile(`[A-Za-z0-9+/]{24,}={0,2}|\b[0-9a-f
 // never receives a prompt that still matches a high-entropy detector. The
 // [REDACTED] markers themselves are plain words and never match.
 func ResidualSecret(prompt string) bool {
-	if residualHighEntropy.MatchString(prompt) || vendorOpaqueToken.MatchString(prompt) {
+	if vendorOpaqueToken.MatchString(prompt) {
 		return true
 	}
-	for _, run := range longBase64URL.FindAllString(prompt, -1) {
-		if mixedClasses(run) {
-			return true
-		}
-	}
-	return false
+	return sweepRuns(prompt, residualHighEntropy, nil) != prompt || sweepRuns(prompt, longBase64URL, mixedClasses) != prompt
 }
 
 // mixedClasses reports whether s holds a digit, an upper-case and a lower-case

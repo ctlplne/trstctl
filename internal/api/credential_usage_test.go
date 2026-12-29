@@ -22,9 +22,21 @@ import (
 
 type usageSinkStub struct {
 	uses    []projections.CredentialUsed
+	reads   []projections.SecretReadRecorded
 	gaps    []projections.CredentialUsageGap
 	failUse bool
 	failGap bool
+}
+
+func (s *usageSinkStub) RecordSecretRead(_ context.Context, _, eventID string, read projections.SecretReadRecorded) error {
+	if s.failUse {
+		return errors.New("event log unavailable")
+	}
+	if eventID == "" {
+		return errors.New("no event id")
+	}
+	s.reads = append(s.reads, read)
+	return nil
 }
 
 func (s *usageSinkStub) RecordCredentialUse(_ context.Context, _, eventID string, used projections.CredentialUsed) error {
@@ -332,5 +344,48 @@ func TestC0079CountsPastOneThousandAreRecorded(t *testing.T) {
 	}
 	if got := sink.uses[len(sink.uses)-1].Count; got != 4096 {
 		t.Fatalf("highest recorded count = %d, want 4096", got)
+	}
+}
+
+// B4-04: secret reads are recorded per reader, secret and outcome, with the
+// same hourly doubling as every other use, so "who read this secret" is
+// answerable from the audit log without a record per read.
+func TestSecretReadsAreRecordedPerReaderSecretAndOutcome(t *testing.T) {
+	now := time.Date(2026, 12, 22, 9, 15, 0, 0, time.UTC)
+	r := newCredentialUsageRecorder(func() time.Time { return now })
+	for i := 0; i < 5; i++ {
+		r.noteSecretRead("api_token", "t1", "tok-alice", "alice", "payments/db", projections.SecretReadOutcomeRead)
+	}
+	r.noteSecretRead("api_token", "t1", "tok-alice", "alice", "payments/api", projections.SecretReadOutcomeRead)
+	r.noteSecretRead("api_token", "t1", "tok-bob", "bob", "payments/db", projections.SecretReadOutcomeDenied)
+	sink := &usageSinkStub{}
+	if err := r.drain(context.Background(), sink); err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		who, secret, outcome string
+		count                int
+	}
+	got := map[row]bool{}
+	for _, read := range sink.reads {
+		got[row{read.Principal, read.Secret, read.Outcome, read.Count}] = true
+		if read.WindowStart != now.Truncate(time.Hour) || read.ReadAt != now {
+			t.Fatalf("read window/time = %v %v", read.WindowStart, read.ReadAt)
+		}
+	}
+	want := []row{
+		{"alice", "payments/db", "read", 1}, {"alice", "payments/db", "read", 2}, {"alice", "payments/db", "read", 4},
+		{"alice", "payments/api", "read", 1}, {"bob", "payments/db", "denied", 1},
+	}
+	if len(sink.reads) != len(want) {
+		t.Fatalf("recorded %d reads, want %d: %+v", len(sink.reads), len(want), sink.reads)
+	}
+	for _, w := range want {
+		if !got[w] {
+			t.Errorf("missing read record %+v", w)
+		}
+	}
+	if len(sink.uses) != 0 {
+		t.Fatalf("a secret read was recorded as a credential use: %+v", sink.uses)
 	}
 }

@@ -205,6 +205,11 @@ func (s *pamService) pamEnsureReviewedRequest(ctx context.Context, tenantID stri
 		// pam.auto_approval_alone).
 		if evaluated.Standing != nil || (evaluated.Rule != nil && s.autoApprovalAlone) {
 			intent.RequiredApprovals = 1
+		} else if evaluated.Rule != nil && intent.RequiredApprovals < 2 {
+			// A rule is not a person: in the two-person way it adds its
+			// approval to one human reviewer's, and never approves alone
+			// unless the deployment allows it (CR-001).
+			intent.RequiredApprovals = 2
 		}
 		if evaluated.Standing != nil {
 			// Activation checks the approval is still in force (OD-9).
@@ -241,7 +246,7 @@ func (s *pamService) pamEnsureReviewedRequest(ctx context.Context, tenantID stri
 			approver = intent.Requester
 			system = events.ContextWithActor(work, events.Actor{Subject: approver, Roles: slices.Clone(actor.Roles)})
 			decision.Approver, decision.SoleOperator = approver, true
-			decision.Reason = fmt.Sprintf("rule %s@%d matched; single-operator approval of its author's own request", evaluated.Rule.Name, evaluated.Rule.Revision)
+			decision.Reason = pamSoleRuleReason(intent.Requester, intent.Reason, *evaluated.Rule)
 		} else {
 			conflict, err := s.pamApprovalPrincipalConflict(work, tenantID, evaluated.Rule.SavedBy, intent.Requester)
 			if err != nil {
@@ -251,7 +256,7 @@ func (s *pamService) pamEnsureReviewedRequest(ctx context.Context, tenantID stri
 				return fmt.Errorf("%w: the automatic review rule's author is this requester", api.ErrPAMRejected)
 			}
 		}
-		approval, err = s.orch.RecordOperationApprovalDecision(system, tenantID, decision)
+		approval, err = s.orch.RecordOperationApprovalDecision(authz.WithoutDecisionBar(system), tenantID, decision)
 		if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
 			return fmt.Errorf("%w: %s", api.ErrPAMRejected, pamSoleOperatorUnavailableText)
 		}
@@ -445,7 +450,7 @@ func (s *pamService) pamApproveUnderStandingApproval(work context.Context, tenan
 		decision.Reason += "; single-operator approval of the granter's own run"
 		decisionCtx = events.ContextWithActor(work, events.Actor{Subject: intent.Requester, Roles: []string{"operator"}})
 	}
-	approval, err := s.orch.RecordOperationApprovalDecision(decisionCtx, tenantID, decision)
+	approval, err := s.orch.RecordOperationApprovalDecision(authz.WithoutDecisionBar(decisionCtx), tenantID, decision)
 	if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
 		return approval, fmt.Errorf("%w: %s", api.ErrPAMRejected, pamSoleOperatorUnavailableText)
 	}
@@ -537,4 +542,15 @@ func (s *pamService) pamStandingApprovalInForce(ctx context.Context, tenantID, r
 		}
 	}
 	return nil
+}
+
+// pamSoleRuleReason is the reason recorded when a rule approves its author's own request under
+// single-operator mode: the reason the operator gave, or else who acted alone and why that was
+// allowed.
+func pamSoleRuleReason(requester, operatorReason string, rule store.PAMAutoApprovalRule) string {
+	if reason := strings.TrimSpace(operatorReason); reason != "" {
+		return reason
+	}
+	return fmt.Sprintf("%s approved their own request alone. They are the only operator in this tenant and turned single-operator mode on, and rule %s@%d, which they saved, matched.",
+		requester, rule.Name, rule.Revision)
 }

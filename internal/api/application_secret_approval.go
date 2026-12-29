@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"slices"
@@ -69,6 +70,10 @@ func (e pendingApplicationSecretApprovalError) Is(target error) bool {
 
 const applicationSecretReconcileLegacyActorUnavailable tenantseal.Status = "legacy_actor_unavailable"
 const applicationSecretReconcilePrivacyPreparationActive tenantseal.Status = "privacy_erasure_prepared"
+
+// applicationSecretReconcileCommandConflict counts claims that can never be completed as they are
+// stored. Each holds one secret; the others go on, and so does the control plane.
+const applicationSecretReconcileCommandConflict tenantseal.Status = "command_conflict"
 
 type canonicalApplicationSecretCommand struct {
 	Domain          string    `json:"domain"`
@@ -157,6 +162,35 @@ func (a *API) applicationSecretMaterializedResult(
 			fmt.Errorf("%w: application-secret mutation receipt %s", store.ErrIdempotencyConflict, eventID)
 	}
 	return receipt, true, nil
+}
+
+// settledApplicationSecret looks once more for the result of a change that failed. The recovery
+// sweep finishes an approved change by itself and may do so while the same request is on its way: the
+// change is then made, and the failure of its duplicate is no answer.
+func (a *API) settledApplicationSecret(ctx context.Context, tenantID, name, operation, keyDigest, requestBinding string, actions ...string) (store.ApplicationSecretMutationReceipt, bool) {
+	epoch, err := a.applicationSecretTenantEpoch(ctx, tenantID)
+	if err != nil {
+		return store.ApplicationSecretMutationReceipt{}, false
+	}
+	receipt, ok, err := a.applicationSecretMaterializedResult(ctx, tenantID,
+		applicationSecretMutationEventID(tenantID, epoch, name, operation, keyDigest), requestBinding, name, actions...)
+	return receipt, err == nil && ok
+}
+
+// orSettled answers a failed change with the result of the same request when it was carried out meanwhile.
+func (a *API) orSettled(name, operation, keyDigest, requestBinding string, status int,
+	change func(context.Context, string) (int, any, error),
+) func(context.Context, string) (int, any, error) {
+	return func(ctx context.Context, tenantID string) (int, any, error) {
+		code, body, err := change(ctx, tenantID)
+		if err == nil {
+			return code, body, nil
+		}
+		if receipt, done := a.settledApplicationSecret(ctx, tenantID, name, operation, keyDigest, requestBinding, operation); done {
+			return status, applicationSecretReceiptMeta(receipt), nil
+		}
+		return code, body, err
+	}
 }
 
 func applicationSecretReceiptMeta(receipt store.ApplicationSecretMutationReceipt) secretMetaResponse {
@@ -298,7 +332,7 @@ func (a *API) claimApplicationSecretMutationFence(
 	if err != nil {
 		return store.ApplicationSecretMutationFence{}, projections.ApplicationSecretMutation{}, err
 	}
-	approvalRequired := payload.Action != "create" && a.gate.RequireApproval
+	approvalRequired := payload.Action != "create" && a.gate.RequireApproval && !reviewedPublicationCovers(ctx)
 	var requesterSealed []byte
 	requesterRef := ""
 	if approvalRequired {
@@ -337,6 +371,15 @@ func (a *API) claimApplicationSecretMutationFence(
 	canonicalPayload, err := validateApplicationSecretMutationFence(
 		tenantID, name, operation, eventID, requestBinding, canonical)
 	return canonical, canonicalPayload, err
+}
+
+// reviewedPublicationKey marks a write that another review covers: the undoing
+// of a reviewed change, or the end of a reviewed access.
+type reviewedPublicationKey struct{}
+
+func reviewedPublicationCovers(ctx context.Context) bool {
+	covered, _ := ctx.Value(reviewedPublicationKey{}).(bool)
+	return covered
 }
 
 func applicationSecretActorFromContext(ctx context.Context) *events.Actor {
@@ -423,7 +466,7 @@ func (a *API) authorizeRequiredApplicationSecretMutation(
 		ResourceName: secretApprovalResourceName(payload.Name), Action: payload.Action, Requester: principal.Subject,
 		FromState: from, ToState: to,
 		TargetVersion: uint64(payload.ExpectedVersion), // #nosec G115 -- ApplicationSecretApprovalBinding just proved the version is positive (CWE-190).
-		Reason:        "authorize exact " + payload.Surface + " application-secret " + payload.Action,
+		Reason:        applicationSecretApprovalReason(ctx, payload),
 		EvidenceRefs:  evidenceRefs,
 	}
 	authority, approved, reason := exact.AuthorizeApproval(ctx, intent)
@@ -451,6 +494,7 @@ func (a *API) authorizeRequiredApplicationSecretMutation(
 		denial := errStatus(http.StatusForbidden, fmt.Sprintf(
 			"dual control: approval_required:%s request_id=%s intent_digest=%s: %s",
 			intent.ResourceID, authority.RequestID, authority.IntentDigest, reason))
+		denial.ext = approvalRefusalExtension("secret_approval_required", &authority, map[string]any{"intent_digest": authority.IntentDigest})
 		if authority.Disposition.Terminal() {
 			return use, terminalApplicationSecretApproval(denial)
 		}
@@ -714,8 +758,40 @@ func applicationSecretFenceRetired(err error) bool {
 	return err != nil && store.IsNotFound(err) && !errors.Is(err, store.ErrSecretNotFound)
 }
 
+// applicationSecretApprovalReason says to the reviewer what the change is.
+func applicationSecretApprovalReason(ctx context.Context, payload projections.ApplicationSecretMutation) string {
+	if provider := staticRotationOriginFrom(ctx).provider; provider != "" && payload.Surface == staticRotationSurface {
+		return "rotate the credential that this secret holds at provider " + provider
+	}
+	return "authorize exact " + payload.Surface + " application-secret " + payload.Action
+}
+
+// secretInFlightError answers a call that meets another change of the same
+// secret. When that change waits for a review, the answer names the request.
+func (a *API) secretInFlightError(ctx context.Context, tenantID, name string) error {
+	fence, err := a.secrets.be.Store.GetApplicationSecretMutationFence(ctx, tenantID, name)
+	if err != nil || fence.Approval == nil {
+		return secretInFlight(name, "")
+	}
+	return secretInFlight(name, fence.Approval.RequestID)
+}
+
+func secretInFlight(name, requestID string) *apiError {
+	const base = "a restore or change of this secret is in flight"
+	if requestID == "" {
+		return errStatus(http.StatusConflict, base+": retry when it finishes")
+	}
+	return errStatus(http.StatusConflict, fmt.Sprintf(
+		"%s: it waits for the approval of request %s; a second person approves it with POST /api/v1/secrets/store/approvals/%s",
+		base, requestID, name))
+}
+
 func applicationSecretMutationError(err error) error {
+	var other *store.ApplicationSecretInFlight
 	switch {
+	case errors.As(err, &other):
+		// Without the cause: it also counts as a key conflict, which answers with a text about the key.
+		return secretInFlight(other.Name, other.RequestID)
 	case errors.Is(err, store.ErrSecretNotFound):
 		return errStatus(http.StatusNotFound, "no such secret")
 	case errors.Is(err, store.ErrApprovalRequestNotFound),
@@ -727,6 +803,10 @@ func applicationSecretMutationError(err error) error {
 		errors.Is(err, store.ErrApprovalDrifted),
 		errors.Is(err, store.ErrApprovalNotReady):
 		return approvalAPIError(err)
+	case errors.Is(err, store.ErrApplicationSecretMutationSettled):
+		out := errStatus(http.StatusConflict, "this change has just been made: send the same request again to read its result")
+		out.cause = err
+		return out
 	case errors.Is(err, store.ErrIdempotencyConflict):
 		return errStatus(http.StatusConflict, "Idempotency-Key belongs to a different application-secret command")
 	case errors.Is(err, store.ErrApplicationSecretTenantEpochMismatch):
@@ -736,6 +816,158 @@ func applicationSecretMutationError(err error) error {
 	default:
 		return err
 	}
+}
+
+// What became of one claim in a recovery pass.
+type applicationSecretFenceOutcome int
+
+const (
+	applicationSecretFenceWaits   applicationSecretFenceOutcome = iota // for an approval, or for the worker that owns it
+	applicationSecretFenceDone                                         // carried out, or put aside because it had been
+	applicationSecretFenceBlocked                                      // for the reason that comes with it
+	applicationSecretTenantWaits                                       // nothing of this tenant can go on now
+)
+
+// applicationSecretCommandCannotFinish says whether err is a contradiction in the stored command itself,
+// which stays the same however often it is tried, and not a fault of the database, the log or the signer.
+func applicationSecretCommandCannotFinish(err error) bool {
+	return errors.Is(err, store.ErrIdempotencyConflict) || errors.Is(err, store.ErrApprovalDrifted) ||
+		errors.Is(err, store.ErrApprovalRequestNotFound) || errors.Is(err, store.ErrApprovalDigestMismatch) ||
+		errors.Is(err, store.ErrApplicationSecretTenantEpochMismatch)
+}
+
+// sayApplicationSecretConflict logs a contradiction once for each command, and not at every sweep. The caller
+// holds applicationSecretReconcileRun.
+func (a *API) sayApplicationSecretConflict(command, what string, err error, where ...any) {
+	if a.applicationSecretConflictsSaid[command] {
+		return
+	}
+	if a.applicationSecretConflictsSaid == nil {
+		a.applicationSecretConflictsSaid = map[string]bool{}
+	}
+	a.applicationSecretConflictsSaid[command] = true
+	slog.Default().Error(what, append(where, slog.String("error", err.Error()))...)
+}
+
+// applicationSecretFenceReplaced says whether the secret's claim is no longer the one that was read.
+func (a *API) applicationSecretFenceReplaced(ctx context.Context, tenantID string, read store.ApplicationSecretMutationFence) bool {
+	now, err := a.secrets.be.Store.GetApplicationSecretMutationFence(ctx, tenantID, read.Name)
+	if err != nil {
+		return store.IsNotFound(err)
+	}
+	return now.EventID != read.EventID || now.RequestBinding != read.RequestBinding
+}
+
+// reconcileApplicationSecretMutationFence finishes one claim when it can be finished.
+func (a *API) reconcileApplicationSecretMutationFence(
+	ctx context.Context, tenantID string, fence store.ApplicationSecretMutationFence,
+) (applicationSecretFenceOutcome, tenantseal.Status, error) {
+	if retired, err := a.secrets.be.Store.RetireSettledApplicationSecretMutationFence(ctx, tenantID, fence.Name, fence.EventID); err != nil {
+		return applicationSecretFenceWaits, "", err
+	} else if retired {
+		return applicationSecretFenceDone, "", nil
+	}
+	payload, err := validateApplicationSecretMutationFence(
+		tenantID, fence.Name, fence.Operation, fence.EventID,
+		fence.RequestBinding, fence)
+	if err != nil {
+		return applicationSecretFenceWaits, "", err
+	}
+	if payload.Surface == staticRotationSurface {
+		// The rotation worker must complete any native effects before
+		// appending publication. This sweep may only replay that source.
+		if _, found, err := a.secrets.be.EventLog.EventByID(ctx, fence.EventID); err != nil {
+			return applicationSecretFenceWaits, "", err
+		} else if !found {
+			return applicationSecretFenceWaits, "", nil
+		}
+	}
+	// Migration 0152 cannot synthesize the actor of a command that was
+	// already fenced. Retained source history is the only canonical copy.
+	// Check before finalizing so an unavailable actor changes neither the
+	// target read model nor the durable fence while readiness is degraded.
+	if fence.Actor == nil {
+		if _, found, lookupErr := a.secrets.be.EventLog.EventByID(ctx, fence.EventID); lookupErr != nil {
+			return applicationSecretFenceWaits, "", lookupErr
+		} else if !found {
+			return applicationSecretFenceBlocked, applicationSecretReconcileLegacyActorUnavailable, nil
+		}
+	}
+	if fence.EventTime.IsZero() {
+		var use *store.OperationApprovalUse
+		if fence.ApprovalRequired && fence.Approval == nil {
+			requester, openErr := a.secrets.open(ctx, tenantID,
+				fence.RequesterSealed, applicationSecretFenceRequesterAAD(tenantID, fence.EventID))
+			if openErr != nil {
+				if status, ok := tenantseal.StatusOf(openErr); ok {
+					return applicationSecretFenceBlocked, status, nil
+				}
+				return applicationSecretFenceWaits, "", openErr
+			}
+			requesterSubject := string(requester)
+			secret.Wipe(requester)
+			authCtx := context.WithValue(ctx, principalCtxKey, authz.Principal{Subject: requesterSubject})
+			use, err = a.authorizeRequiredApplicationSecretMutation(authCtx, tenantID, payload)
+			if err != nil {
+				if use == nil {
+					if errors.Is(err, tenancy.ErrServiceUnavailable) {
+						return applicationSecretTenantWaits, "", nil
+					}
+					return applicationSecretFenceWaits, "", err
+				}
+				if _, bindErr := a.secrets.be.Store.BindApplicationSecretMutationFenceApproval(
+					ctx, tenantID, fence.Name, fence.EventID, *use); bindErr != nil {
+					return applicationSecretFenceWaits, "", bindErr
+				}
+				return applicationSecretFenceWaits, "", nil
+			}
+		} else if fence.ApprovalRequired {
+			use, err = a.secrets.be.Store.ApplicationSecretMutationFenceApprovalUse(
+				ctx, tenantID, fence)
+			if err != nil {
+				return applicationSecretFenceWaits, "", err
+			}
+		}
+		fence, err = a.secrets.be.Store.FinalizeApplicationSecretMutationFence(
+			ctx, tenantID, fence.Name, fence.EventID, use, time.Now().UTC())
+		if err != nil {
+			if applicationSecretFenceRetired(err) {
+				// The live retry completed and retired this fence under the
+				// sweep (DP2-058): nothing is stranded any more.
+				return applicationSecretFenceWaits, "", nil
+			}
+			if errors.Is(err, store.ErrApprovalNotReady) ||
+				errors.Is(err, store.ErrApprovalExpired) ||
+				errors.Is(err, store.ErrApprovalSuperseded) ||
+				errors.Is(err, store.ErrApprovalConsumed) {
+				return applicationSecretFenceWaits, "", nil
+			}
+			return applicationSecretFenceWaits, "", err
+		}
+	}
+	use, err := a.secrets.be.Store.ApplicationSecretMutationFenceApprovalUse(
+		ctx, tenantID, fence)
+	if err != nil {
+		if applicationSecretFenceRetired(err) {
+			return applicationSecretFenceWaits, "", nil
+		}
+		return applicationSecretFenceWaits, "", err
+	}
+	payload.Approval = use
+	if _, _, err := a.appendAndProjectApplicationSecretMutation(
+		ctx, tenantID, fence, payload, true); err != nil {
+		if applicationSecretFenceRetired(err) {
+			return applicationSecretFenceWaits, "", nil
+		}
+		if errors.Is(err, errApplicationSecretLegacyActorUnavailable) {
+			return applicationSecretFenceBlocked, applicationSecretReconcileLegacyActorUnavailable, nil
+		}
+		if errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+			return applicationSecretTenantWaits, applicationSecretReconcilePrivacyPreparationActive, nil
+		}
+		return applicationSecretFenceWaits, "", err
+	}
+	return applicationSecretFenceDone, "", nil
 }
 
 // ReconcileApplicationSecretMutationFences completes commands that crossed a
@@ -766,15 +998,29 @@ func (a *API) ReconcileApplicationSecretMutationFences(ctx context.Context) (rec
 	if err != nil {
 		return 0, err
 	}
-	if count, importErr := a.reconcileApplicationSecretImportBatches(ctx, tenants); importErr != nil {
+	imported, importErr := a.reconcileApplicationSecretImportBatches(ctx, tenants)
+	reconciled += imported
+	var waitingImports *store.WaitingCommandsError
+	if errors.As(importErr, &waitingImports) {
+		for _, waiting := range waitingImports.Commands {
+			a.sayApplicationSecretConflict(waiting.Command, "an import of secrets cannot be completed; its names take no other change until it can be", errors.New(waiting.Reason),
+				slog.String("tenant_id", waiting.TenantID), slog.String("event_id", waiting.Command))
+			blocked[applicationSecretReconcileCommandConflict]++
+		}
+	} else if importErr != nil {
 		return reconciled, importErr
-	} else {
-		reconciled += count
 	}
 tenantsLoop:
 	for _, tenant := range tenants {
 		fences, err := a.secrets.be.Store.ListApplicationSecretMutationFences(ctx, tenant.TenantID)
-		if err != nil {
+		var unreadable *store.WaitingCommandsError
+		if errors.As(err, &unreadable) {
+			for _, waiting := range unreadable.Commands {
+				a.sayApplicationSecretConflict(waiting.Command, "a change of a secret cannot be completed as it is stored; this secret takes no other change until it is resolved", errors.New(waiting.Reason),
+					slog.String("tenant_id", waiting.TenantID), slog.String("event_id", waiting.Command))
+				blocked[applicationSecretReconcileCommandConflict]++
+			}
+		} else if err != nil {
 			return reconciled, err
 		}
 		if len(fences) == 0 {
@@ -798,111 +1044,31 @@ tenantsLoop:
 			return reconciled, err
 		}
 		for _, fence := range fences {
-			payload, err := validateApplicationSecretMutationFence(
-				tenant.TenantID, fence.Name, fence.Operation, fence.EventID,
-				fence.RequestBinding, fence)
+			outcome, status, err := a.reconcileApplicationSecretMutationFence(ctx, tenant.TenantID, fence)
 			if err != nil {
-				return reconciled, err
-			}
-			if payload.Surface == staticRotationSurface {
-				// The rotation worker must complete any native effects before
-				// appending publication. This sweep may only replay that source.
-				if _, found, err := a.secrets.be.EventLog.EventByID(ctx, fence.EventID); err != nil {
-					return reconciled, err
-				} else if !found {
-					continue
-				}
-			}
-			// Migration 0152 cannot synthesize the actor of a command that was
-			// already fenced. Retained source history is the only canonical copy.
-			// Check before finalizing so an unavailable actor changes neither the
-			// target read model nor the durable fence while readiness is degraded.
-			if fence.Actor == nil {
-				if _, found, lookupErr := a.secrets.be.EventLog.EventByID(ctx, fence.EventID); lookupErr != nil {
-					return reconciled, lookupErr
-				} else if !found {
-					blocked[applicationSecretReconcileLegacyActorUnavailable]++
-					continue
-				}
-			}
-			if fence.EventTime.IsZero() {
-				var use *store.OperationApprovalUse
-				if fence.ApprovalRequired && fence.Approval == nil {
-					requester, openErr := a.secrets.open(ctx, tenant.TenantID,
-						fence.RequesterSealed, applicationSecretFenceRequesterAAD(tenant.TenantID, fence.EventID))
-					if openErr != nil {
-						if status, ok := tenantseal.StatusOf(openErr); ok {
-							blocked[status]++
-							continue
-						}
-						return reconciled, openErr
-					}
-					requesterSubject := string(requester)
-					secret.Wipe(requester)
-					authCtx := context.WithValue(ctx, principalCtxKey, authz.Principal{Subject: requesterSubject})
-					use, err = a.authorizeRequiredApplicationSecretMutation(authCtx, tenant.TenantID, payload)
-					if err != nil {
-						if use == nil {
-							if errors.Is(err, tenancy.ErrServiceUnavailable) {
-								continue tenantsLoop
-							}
-							return reconciled, err
-						}
-						if _, bindErr := a.secrets.be.Store.BindApplicationSecretMutationFenceApproval(
-							ctx, tenant.TenantID, fence.Name, fence.EventID, *use); bindErr != nil {
-							return reconciled, bindErr
-						}
-						continue
-					}
-				} else if fence.ApprovalRequired {
-					use, err = a.secrets.be.Store.ApplicationSecretMutationFenceApprovalUse(
-						ctx, tenant.TenantID, fence)
-					if err != nil {
-						return reconciled, err
-					}
-				}
-				fence, err = a.secrets.be.Store.FinalizeApplicationSecretMutationFence(
-					ctx, tenant.TenantID, fence.Name, fence.EventID, use, time.Now().UTC())
-				if err != nil {
-					if applicationSecretFenceRetired(err) {
-						// The live retry completed and retired this fence under the
-						// sweep (DP2-058): nothing is stranded any more.
-						continue
-					}
-					if errors.Is(err, store.ErrApprovalNotReady) ||
-						errors.Is(err, store.ErrApprovalExpired) ||
-						errors.Is(err, store.ErrApprovalSuperseded) ||
-						errors.Is(err, store.ErrApprovalConsumed) {
-						continue
-					}
+				if !applicationSecretCommandCannotFinish(err) {
 					return reconciled, err
 				}
+				if a.applicationSecretFenceReplaced(ctx, tenant.TenantID, fence) {
+					continue // a live request finished or replaced it meanwhile
+				}
+				// The stored command contradicts what was recorded. Trying again changes nothing, and
+				// it concerns one secret: the others go on, and the control plane starts.
+				a.sayApplicationSecretConflict(fence.EventID, "a change of a secret cannot be completed as it is stored; this secret takes no other change until it is resolved", err,
+					slog.String("tenant_id", tenant.TenantID), slog.String("event_id", fence.EventID))
+				outcome, status = applicationSecretFenceBlocked, applicationSecretReconcileCommandConflict
 			}
-			use, err := a.secrets.be.Store.ApplicationSecretMutationFenceApprovalUse(
-				ctx, tenant.TenantID, fence)
-			if err != nil {
-				if applicationSecretFenceRetired(err) {
-					continue
+			switch outcome {
+			case applicationSecretFenceDone:
+				reconciled++
+			case applicationSecretFenceBlocked:
+				blocked[status]++
+			case applicationSecretTenantWaits:
+				if status != "" {
+					blocked[status]++
 				}
-				return reconciled, err
+				continue tenantsLoop
 			}
-			payload.Approval = use
-			if _, _, err := a.appendAndProjectApplicationSecretMutation(
-				ctx, tenant.TenantID, fence, payload, true); err != nil {
-				if applicationSecretFenceRetired(err) {
-					continue
-				}
-				if errors.Is(err, errApplicationSecretLegacyActorUnavailable) {
-					blocked[applicationSecretReconcileLegacyActorUnavailable]++
-					continue
-				}
-				if errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
-					blocked[applicationSecretReconcilePrivacyPreparationActive]++
-					break
-				}
-				return reconciled, err
-			}
-			reconciled++
 		}
 	}
 	blockedCount := 0
@@ -932,6 +1098,9 @@ func (a *API) ApplicationSecretMutationReconcileHealth(context.Context) error {
 	blocked := 0
 	statuses := make([]string, 0, len(a.applicationSecretReconcileBlocked))
 	for status, count := range a.applicationSecretReconcileBlocked {
+		if status == applicationSecretReconcileCommandConflict {
+			continue // it holds one secret, and the log and the metric say so; the installation is ready
+		}
 		blocked += count
 		statuses = append(statuses, string(status))
 	}

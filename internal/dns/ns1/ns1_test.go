@@ -83,7 +83,19 @@ func (f *fakeNS1) handle(w http.ResponseWriter, r *http.Request) {
 	f.calls++
 
 	switch r.Method {
-	case http.MethodPut:
+	case http.MethodGet:
+		values, present := f.records[name]
+		if !present {
+			writeJSON(w, http.StatusNotFound, map[string]string{"message": "record not found"})
+			return
+		}
+		answers := []map[string][]string{}
+		for _, value := range values {
+			answers = append(answers, map[string][]string{"answer": {value}})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"answers": answers, "ttl": 60})
+
+	case http.MethodPut, http.MethodPost:
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		var rb struct {
 			Answers []struct {
@@ -259,4 +271,29 @@ func mustHost(t *testing.T, raw string) string {
 		t.Fatalf("parse %q: %v", raw, err)
 	}
 	return u.Host
+}
+
+// Another value may stand beside ours under the same name: somebody else's
+// record, or the second order for a name and its wildcard. Publishing and
+// removing ours leaves it in place.
+func TestTXTKeepsTheValueBesideOurs(t *testing.T) {
+	srv := newFakeNS1(testAPIKey)
+	defer srv.Close()
+	p := newProvider(t, srv, goodCreds())
+	ctx := context.Background()
+	const name = "_acme-challenge.example.com"
+	for _, value := range []string{"theirs", "ours"} {
+		if err := p.PresentTXT(ctx, name, value); err != nil {
+			t.Fatalf("present %s: %v", value, err)
+		}
+	}
+	if got, _ := srv.LookupTXT(ctx, name); len(got) != 2 {
+		t.Fatalf("after two values, records = %v", got)
+	}
+	if err := p.CleanupTXT(ctx, name, "ours"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := srv.LookupTXT(ctx, name); len(got) != 1 || got[0] != "theirs" {
+		t.Fatalf("after our cleanup, records = %v, want only theirs", got)
+	}
 }

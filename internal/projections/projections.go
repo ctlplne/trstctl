@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -43,11 +44,13 @@ import (
 	"trstctl.com/trstctl/internal/custody"
 	adcsdiscovery "trstctl.com/trstctl/internal/discovery/adcs"
 	"trstctl.com/trstctl/internal/discovery/segmentscan"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 	ephemerallib "trstctl.com/trstctl/internal/ephemeral"
 	"trstctl.com/trstctl/internal/eventprivacy"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventspec"
 	"trstctl.com/trstctl/internal/hostaccounts"
+	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/ownership"
 	"trstctl.com/trstctl/internal/pamdiscovery"
@@ -55,7 +58,6 @@ import (
 	"trstctl.com/trstctl/internal/privacyref"
 	"trstctl.com/trstctl/internal/revcacheposture"
 	"trstctl.com/trstctl/internal/revocationhealth"
-	"trstctl.com/trstctl/internal/risk"
 	"trstctl.com/trstctl/internal/rotationcommand"
 	"trstctl.com/trstctl/internal/sshkrlreceipt"
 	"trstctl.com/trstctl/internal/store"
@@ -77,6 +79,8 @@ const (
 	EventOwnershipAssigned           = "ownership.assigned"
 	EventOwnershipExceptionGranted   = "ownership.exception.granted"
 	EventOwnershipExceptionRevoked   = "ownership.exception.revoked"
+	EventOwnershipRoleAsked          = "ownership.role_asked"
+	EventOwnershipRoleAnswered       = "ownership.role_answered"
 	// I2: an external source's reconciliation against recorded ownership. It
 	// carries BOTH halves — what was applied and what was refused — because a
 	// replay that reconstructed only the applied half would rebuild an estate
@@ -170,30 +174,51 @@ const (
 	// EventProviderPermissionsSet records what the tenant allows or refuses a
 	// managed-service provider to do to it, class by class.
 	EventProviderPermissionsSet = "tenant.provider_permissions.set"
+	// EventProviderWorkOpened and EventProviderWorkEnded record the limited time in which a
+	// provider's operator works in the tenant under their own name.
+	EventProviderWorkOpened = "tenant.provider_work.opened"
+	EventProviderWorkEnded  = "tenant.provider_work.ended"
+	// EventProviderWorkAction records one change made in a work session.
+	EventProviderWorkAction = "tenant.provider_work.action"
+	// EventProviderHostAction records what a provider did in the tenant from its host. It is
+	// history only: no read model is built from it.
+	EventProviderHostAction = "tenant.provider_host_action"
 	// A5: a staged agent-upgrade campaign and every state change on it. The
 	// halt is the product, so it is an event: an automatic halt that lived only
 	// in a mutable column could not be audited after the fact.
 	EventAgentUpgradeCampaignOpened   = "agent.upgrade.campaign.opened"
 	EventAgentUpgradeCampaignAdvanced = "agent.upgrade.campaign.advanced"
 	EventAgentUpgradeRingAssigned     = "agent.upgrade.ring.assigned"
-	EventAgentUpgradeRingDispatched   = "agent.upgrade.ring.dispatched"
-	EventOwnerDeleted                 = "owner.deleted"
-	EventIssuerCreated                = "issuer.created"
-	EventIdentityCreated              = "identity.created"
-	EventIdentityIssued               = "identity.issued"
-	EventIdentityDeployed             = "identity.deployed"
-	EventIdentityUndeployed           = "identity.undeployed"
+	// An agent says whether it can be upgraded, or what its upgrade guard
+	// did. A type of its own, because readers of released versions hold the
+	// heartbeat to a closed shape.
+	EventAgentUpgradeReported       = "agent.upgrade.reported"
+	EventAgentUpgradeRingDispatched = "agent.upgrade.ring.dispatched"
+	EventOwnerDeleted               = "owner.deleted"
+	EventIssuerCreated              = "issuer.created"
+	EventIdentityCreated            = "identity.created"
+	EventIdentityIssued             = "identity.issued"
+	EventIdentityDeployed           = "identity.deployed"
+	EventIdentityUndeployed         = "identity.undeployed"
 	// EventIdentityRenewalPaused / Resumed record an operator's rollback pausing
 	// automatic renewal of one identity on one target, and the operator's
 	// resume (B4-8). The resume event is the audit record of that decision.
-	EventIdentityRenewalPaused      = "identity.renewal_paused"
-	EventIdentityRenewalResumed     = "identity.renewal_resumed"
+	EventIdentityRenewalPaused  = "identity.renewal_paused"
+	EventIdentityRenewalResumed = "identity.renewal_resumed"
+	// EventIdentityReplacementEnded records that a replacement no longer serves its
+	// site, so the identity it replaced is renewed there again.
+	EventIdentityReplacementEnded = "identity.replacement_ended"
+	// EventIdentityProfileChanged records the reviewed choice of the certificate
+	// profile an identity's issuance and renewals follow.
+	EventIdentityProfileChanged     = "identity.profile_changed"
 	EventIdentityRevoked            = "identity.revoked"
 	EventIdentityRenewing           = "identity.renewing"
 	EventIdentityRenewed            = "identity.renewed"
 	EventIdentityRenewalFailed      = "identity.renewal_failed"
 	EventIdentityRenewalRecovered   = "identity.renewal_recovered"
 	EventIdentityRetired            = "identity.retired"
+	EventIdentityHandedOver         = "identity.handed_over"
+	EventIdentityTakenBack          = "identity.taken_back"
 	EventCertificateRecorded        = "certificate.recorded"
 	EventCertificateCustodyAttested = "certificate.custody.attested"
 	// EventCertificateCustodyDeviceAttested records a device-bound custody
@@ -221,10 +246,12 @@ const (
 	EventCertificateRevoked              = "certificate.revoked"
 	EventKeyCompromiseCAEffectCompleted  = "identity.key_compromise_ca_effect_completed"
 	EventKeyCompromiseEffectRetried      = "identity.key_compromise_effect_retried"
+	EventCertificateExpiring             = "certificate.expiring"
 	EventCertificateSuperseded           = "certificate.superseded"
 	EventCertificateReprotectionCutover  = "certificate.reprotection_cutover"
 	EventCAIssuedCertificate             = caevent.EventCAIssuedCertificate
 	EventCACertificateInventoryRecovered = caevent.EventCACertificateInventoryRecovered
+	EventCACertificateTakenBack          = caevent.EventCACertificateTakenBack
 	EventCACertificateRevoked            = "ca.certificate.revoked"
 	EventCACeremonyStarted               = "ca.ceremony.started"
 	EventCACeremonyApproved              = "ca.ceremony.approved"
@@ -235,7 +262,10 @@ const (
 	EventCAAuthorityRekeyed              = caevent.EventCAAuthorityRekeyed
 	// EventCAAuthorityRevoked records the administrative revocation of a
 	// signer-backed CA authority's key (A128).
-	EventCAAuthorityRevoked             = "ca.authority.revoked"
+	EventCAAuthorityRevoked = "ca.authority.revoked"
+	// EventCAAuthorityLastCRLPublished records that custodians had the last
+	// revocation list of a replaced CA published.
+	EventCAAuthorityLastCRLPublished    = "ca.authority.last_crl_published"
 	EventCAAuthorityHorizonAlerted      = "ca.authority.horizon_alerted"
 	EventCAIntermediateCreated          = caevent.EventCAIntermediateCreated
 	EventCAIntermediateCSRSignRequested = "ca.intermediate_csr.sign_requested"
@@ -267,6 +297,7 @@ const (
 	EventDiscoveryScheduleResumed       = "discovery.schedule.resumed"
 	EventDiscoveryScheduleRetired       = "discovery.schedule.retired"
 	EventSSHTrustCollectionQueued       = "ssh.trust_collection.queued"
+	EventInspectionDiscoveryQueued      = "discovery.inspection.queued"
 	EventDiscoveryRunQueued             = "discovery.run.queued"
 	EventDiscoveryRunStarted            = "discovery.run.started"
 	EventDiscoveryFindingRecorded       = "discovery.finding.recorded"
@@ -274,14 +305,18 @@ const (
 	// EventDiscoveryFindingProviderAction records one step of an action taken at
 	// the provider on what a finding names: revoking an OAuth grant or blocking
 	// its application (A170, A171).
-	EventDiscoveryFindingProviderAction    = "discovery.finding.provider_action"
-	EventDiscoveryRunCompleted             = "discovery.run.completed"
-	EventADCSInventoryObserved             = "adcs.template.inventory.observed"
-	EventADCSTemplateDriftObserved         = "adcs.template.drift"
-	EventADCSTemplateDriftWorsened         = "adcs.template.drift.worsened"
-	EventRevocationProbeQueued             = "revocation.probe.queued"
-	EventRevocationHealthObserved          = "revocation.health.observed"
-	EventMigrationRunRecorded              = "migration.run.recorded"
+	EventDiscoveryFindingProviderAction = "discovery.finding.provider_action"
+	EventDiscoveryRunCompleted          = "discovery.run.completed"
+	EventADCSInventoryObserved          = "adcs.template.inventory.observed"
+	EventADCSTemplateDriftObserved      = "adcs.template.drift"
+	EventADCSTemplateDriftWorsened      = "adcs.template.drift.worsened"
+	EventRevocationProbeQueued          = "revocation.probe.queued"
+	EventRevocationHealthObserved       = "revocation.health.observed"
+	EventMigrationRunRecorded           = "migration.run.recorded"
+	// The start and the steps of a run that a person leads (migration.Led). Names of their
+	// own, which a release without these runs skips instead of driving them.
+	EventMigrationLedRunStarted            = "migration.led_run.started"
+	EventMigrationLedRunAdvanced           = "migration.led_run.advanced"
 	EventACMEDNS01ProviderConfigUpserted   = "acme.dns01.provider_config.upserted"
 	EventACMEDNS01ProviderConfigDeleted    = "acme.dns01.provider_config.deleted"
 	EventACMEDNS01Preflighted              = "acme.dns01.preflighted"
@@ -371,18 +406,25 @@ const (
 	EventHoneyTokenRevoked     = "honeytoken.revoked"
 	// EventHoneyTokenWatchGapOpened and EventHoneyTokenWatchGapClosed bound a
 	// decoy login's monitoring gap (Q6-L10).
-	EventHoneyTokenWatchGapOpened       = "honeytoken.watch_gap.opened"
-	EventHoneyTokenWatchGapClosed       = "honeytoken.watch_gap.closed"
-	EventAWSHoneyTokenCreated           = "honeytoken.aws.created"
-	EventAWSHoneyScanPage               = "honeytoken.aws.scan_page"
-	EventAWSHoneyTrailObjectScanned     = "honeytoken.aws.trail_object_scanned"
-	EventAWSHoneyTokenRearmed           = "honeytoken.aws.rearmed"
-	EventPAMSessionStarted              = "pam.session.started"
-	EventPAMTargetRegistered            = "pam.target.registered"
-	EventPAMTargetDisabled              = "pam.target.disabled"
-	EventPAMSessionActivationRequested  = "pam.session.activation_requested"
+	EventHoneyTokenWatchGapOpened      = "honeytoken.watch_gap.opened"
+	EventHoneyTokenWatchGapClosed      = "honeytoken.watch_gap.closed"
+	EventAWSHoneyTokenCreated          = "honeytoken.aws.created"
+	EventAWSHoneyScanPage              = "honeytoken.aws.scan_page"
+	EventAWSHoneyTrailObjectScanned    = "honeytoken.aws.trail_object_scanned"
+	EventAWSHoneyTokenRearmed          = "honeytoken.aws.rearmed"
+	EventPAMSessionStarted             = "pam.session.started"
+	EventPAMTargetRegistered           = "pam.target.registered"
+	EventPAMTargetDisabled             = "pam.target.disabled"
+	EventPAMTargetUpdated              = "pam.target.updated"
+	EventPAMSessionActivationRequested = "pam.session.activation_requested"
+	// EventPAMSessionActivationRepeated is the same for another try with an approval that an
+	// earlier try gave back. It has a name of its own: the last release knows no approval that
+	// was given back, takes it as spent and refuses the name above for it; it skips this one.
+	EventPAMSessionActivationRepeated   = "pam.session.activation_repeated"
 	EventPAMSSHSigningRecoveryRequested = "pam.session.ssh_signing_recovery_requested"
 	EventPAMSSHSigningRecovered         = "pam.session.ssh_signing_recovered"
+	EventPAMSessionActivationReleased   = "pam.session.activation_released"
+	EventPAMSessionTargetCleanup        = "pam.session.target_cleanup"
 	EventPAMSessionExpired              = "pam.session.expired"
 	EventPAMSessionRevocationRequested  = "pam.session.revocation_requested"
 	EventPAMSessionRevocationFailed     = "pam.session.revocation_failed"
@@ -396,6 +438,8 @@ const (
 	EventPAMSessionAccountRotationQueued = "pam.session.account_rotation_queued"
 	EventPAMRecordingLegalHold           = "pam.session.recording_legal_hold"
 	EventPAMRecordingDeleted             = "pam.session.recording_deleted"
+	EventPAMRecordingHoldAdded           = "pam.session.recording_hold_added"
+	EventPAMRecordingHoldRemoved         = "pam.session.recording_hold_removed"
 	// A274: the sign-ins a bypass detection run read, and their purge.
 	EventPAMSignInsCollected = "pam.signin.collected"
 	EventPAMSignInsPurged    = "pam.signin.records_purged"
@@ -425,7 +469,13 @@ const (
 	EventPAMFolderDeleted          = "pam.folder.deleted"
 	EventPAMTargetFolderSet        = "pam.target.folder_set"
 	EventPAMEmergencyRespondersSet = "pam.emergency.responders_set"
-	EventPAMEmergencyOpened        = "pam.emergency.opened"
+	// A responder leaves the list on their own, leaving every other entry and
+	// its author as they were: the member who named them was offboarded.
+	EventPAMEmergencyResponderRemoved = "pam.emergency.responder_removed"
+	EventPAMEmergencyOpened           = "pam.emergency.opened"
+	// An emergency opening that could not complete: the grant says no access
+	// was given.
+	EventPAMEmergencyFailed        = "pam.emergency.failed"
 	EventPAMEmergencyReviewed      = "pam.emergency.reviewed"
 	EventPAMDiscoverySourceSaved   = "pam.discovery.source_saved"
 	EventPAMDiscoverySourceDeleted = "pam.discovery.source_deleted"
@@ -644,7 +694,16 @@ type OwnerReattestationRequested struct {
 	OwnerName            string     `json:"owner_name"`
 	OwnerEmail           string     `json:"owner_email,omitempty"`
 	EscalationRecipients []string   `json:"escalation_recipients,omitempty"`
+	// Lapse is what a missing confirmation does to certificates in service: OwnershipLapseRenew
+	// or OwnershipLapseStop. An event of version 0.7.5 or earlier does not say it.
+	Lapse string `json:"lapse,omitempty"`
 }
+
+// What a missing confirmation of an owner record does to certificates in service.
+const (
+	OwnershipLapseRenew = "renew"
+	OwnershipLapseStop  = "stop"
+)
 
 type OwnershipExceptionGranted struct {
 	ID         string    `json:"id"`
@@ -653,6 +712,44 @@ type OwnershipExceptionGranted struct {
 	GrantedBy  string    `json:"granted_by"`
 	GrantedAt  time.Time `json:"granted_at"`
 	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+// Roles of a person in an owner record. A person answers for one role at a time.
+const (
+	OwnerRoleOwner  = "owner"
+	OwnerRoleBackup = "backup"
+)
+
+// Answers a named person can give to a request for acceptance.
+const (
+	RoleAnswerAccepted = "accepted"
+	RoleAnswerDeclined = "declined"
+)
+
+// MaxRoleAnswerReasonLength bounds the reason of a declined role.
+const MaxRoleAnswerReasonLength = 2000
+
+// OwnershipRoleAsked records that one named person was asked to accept a role in an owner
+// record. The person is held by reference, as the responder of an expiry warning is. Reminder
+// marks the second request that goes out when the first stayed unanswered.
+type OwnershipRoleAsked struct {
+	OwnerID   string `json:"owner_id"`
+	Role      string `json:"role"`
+	PersonRef string `json:"person_ref"`
+	// AskedByRef is the reference of the person who made the request, empty for a reminder.
+	AskedByRef string    `json:"asked_by_ref,omitempty"`
+	AskedAt    time.Time `json:"asked_at"`
+	Reminder   bool      `json:"reminder,omitempty"`
+}
+
+// OwnershipRoleAnswered records the answer of the named person themself.
+type OwnershipRoleAnswered struct {
+	OwnerID    string    `json:"owner_id"`
+	Role       string    `json:"role"`
+	PersonRef  string    `json:"person_ref"`
+	Answer     string    `json:"answer"`
+	Reason     string    `json:"reason,omitempty"`
+	AnsweredAt time.Time `json:"answered_at"`
 }
 
 type OwnershipExceptionRevoked struct {
@@ -677,6 +774,11 @@ type AgentUpgradeCampaignOpened struct {
 	// SoakSeconds is the per-ring soak window (A70); zero or absent advances a
 	// verified ring at once, which is what every campaign before it did.
 	SoakSeconds int `json:"soak_seconds,omitempty"`
+	// BatchSize and Windows pace the rollout; PreviousVersion is what going
+	// back returns to. All optional: an older reader ignores them.
+	BatchSize       int            `json:"batch_size,omitempty"`
+	Windows         []fleet.Window `json:"maintenance_windows,omitempty"`
+	PreviousVersion string         `json:"previous_version,omitempty"`
 }
 
 // AgentUpgradeCampaignAdvanced records every state change, including the halt.
@@ -689,6 +791,13 @@ type AgentUpgradeCampaignAdvanced struct {
 	CurrentRing  string `json:"current_ring,omitempty"`
 	HaltedAtRing string `json:"halted_at_ring,omitempty"`
 	Reason       string `json:"reason"`
+}
+
+// AgentUpgradeReported is the payload of agent.upgrade.reported. It is the
+// agent's own account over its authenticated channel; it authorizes nothing.
+type AgentUpgradeReported struct {
+	AgentID string       `json:"agent_id"`
+	Report  fleet.Report `json:"report"`
 }
 
 // AgentUpgradeRingAssigned places an agent in a rollout ring. Empty ring means
@@ -710,6 +819,36 @@ type IdentityRenewalPaused struct {
 type IdentityRenewalResumed struct {
 	IdentityID string `json:"identity_id"`
 	TargetID   string `json:"target_id"`
+}
+
+// IdentityReplacementEnded is the payload of identity.replacement_ended.
+type IdentityReplacementEnded struct {
+	IdentityID string `json:"identity_id"`
+	OriginalID string `json:"original_identity_id"`
+	TargetID   string `json:"target_id"`
+	Reason     string `json:"reason"`
+}
+
+// IdentityProfileChanged is the payload of identity.profile_changed: the profile
+// an identity follows from now on, the one it followed before (empty when it had
+// none), and why an operator changed it.
+type IdentityProfileChanged struct {
+	IdentityID string `json:"identity_id"`
+	Profile    string `json:"profile_name"`
+	Previous   string `json:"previous_profile_name,omitempty"`
+	Reason     string `json:"reason"`
+	// Approval is the independent review that the change used, when the present
+	// profile or the deployment asked for one.
+	Approval *store.OperationApprovalUse `json:"approval,omitempty"`
+}
+
+// IdentityProfileApprovalState names a side of a reviewed profile change: the
+// profile, or the deployment's default for an identity that names none.
+func IdentityProfileApprovalState(profile string) string {
+	if profile == "" {
+		return "deployment default"
+	}
+	return profile
 }
 
 // AgentUpgradeRingDispatched records one ring's dispatch: which agents were
@@ -775,6 +914,8 @@ type SingleOperatorSet struct {
 	Enabled bool      `json:"enabled"`
 	SetBy   string    `json:"set_by"`
 	SetAt   time.Time `json:"set_at"`
+	// Reason is why, when the operator gave one.
+	Reason string `json:"reason,omitempty"`
 }
 
 // ProviderPermissionsSet is the payload of tenant.provider_permissions.set: the
@@ -783,6 +924,43 @@ type ProviderPermissionsSet struct {
 	Operations map[string]string `json:"operations"`
 	SetBy      string            `json:"set_by"`
 	SetAt      time.Time         `json:"set_at"`
+	// ByHost marks a change made with a token of the deployment host.
+	ByHost            bool     `json:"by_host,omitempty"`
+	WorkRoles         []string `json:"work_roles"`
+	MaxHostTokenHours *int     `json:"max_host_token_hours,omitempty"`
+}
+
+// The host commands of a provider that are seen in the customer.
+const (
+	HostActionToken       = "token_create"
+	HostActionSigninReset = "local_signin_reset"
+	HostActionGrant       = "provider_grant"
+)
+
+// ProviderHostAction is the payload of tenant.provider_host_action.
+type ProviderHostAction struct {
+	Action    string     `json:"action"`
+	By        string     `json:"by"`
+	Subject   string     `json:"subject"`
+	Scopes    []string   `json:"scopes,omitempty"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Reason    string     `json:"reason"`
+	At        time.Time  `json:"at"`
+}
+
+// ProviderWorkChanged is the payload of tenant.provider_work.opened and .ended.
+type ProviderWorkChanged struct {
+	ID         string    `json:"id"`
+	OperatorID string    `json:"operator_id"`
+	Operator   string    `json:"operator"`
+	Role       string    `json:"role,omitempty"`
+	Reason     string    `json:"reason,omitempty"`
+	At         time.Time `json:"at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	EndedBy    string    `json:"ended_by,omitempty"`
+	// Action and Path say what a tenant.provider_work.action changed.
+	Action string `json:"action,omitempty"`
+	Path   string `json:"path,omitempty"`
 }
 
 // ProviderAccessPolicySet is the payload of tenant.provider_access.policy_set
@@ -1182,6 +1360,8 @@ type IssuanceRequestDecided struct {
 	DecidedAt  time.Time `json:"decided_at"`
 	// SoleOperator marks the requester's own approval under single-operator mode.
 	SoleOperator bool `json:"sole_operator,omitempty"`
+	// Names are the certificate names that were decided on.
+	Names []string `json:"names,omitempty"`
 }
 
 // IssuanceRequestPrepared links an approved business request to the exact
@@ -1218,6 +1398,10 @@ type EnrollmentDiagnosticObserved struct {
 	VerificationKind       string `json:"verification_kind,omitempty"`
 	VerificationAddress    string `json:"verification_address,omitempty"`
 	VerificationServerName string `json:"verification_server_name,omitempty"`
+	// RefinedCause and RefinedRemediation hold a cause that the last release does not
+	// know. The record then says "unknown" to that release, which gives no remediation.
+	RefinedCause       string `json:"refined_cause,omitempty"`
+	RefinedRemediation string `json:"refined_remediation,omitempty"`
 }
 
 // enrollmentDiagnosticObservedV1 is the replay-only shape written before
@@ -1387,22 +1571,30 @@ type IdentityCreated struct {
 // backward-compatible — older v1 events without it decode to nil — so the schema
 // version is unchanged.
 type CertificateRecorded struct {
-	ID                     string                `json:"id"`
-	CAID                   string                `json:"ca_id,omitempty"`
-	OwnerID                *string               `json:"owner_id"`
-	Subject                string                `json:"subject"`
-	SANs                   []string              `json:"sans"`
-	Issuer                 string                `json:"issuer"`
-	Serial                 string                `json:"serial"`
-	Fingerprint            string                `json:"fingerprint"`
-	KeyAlgorithm           string                `json:"key_algorithm"`
-	NotBefore              *time.Time            `json:"not_before"`
-	NotAfter               *time.Time            `json:"not_after"`
-	ValidityAnchor         *time.Time            `json:"validity_anchor,omitempty"`
-	DeploymentLocation     string                `json:"deployment_location"`
-	Source                 string                `json:"source"`
-	ObservationOnly        bool                  `json:"observation_only,omitempty"`
-	ReplacesID             *string               `json:"replaces_id,omitempty"`
+	ID                 string     `json:"id"`
+	CAID               string     `json:"ca_id,omitempty"`
+	OwnerID            *string    `json:"owner_id"`
+	Subject            string     `json:"subject"`
+	SANs               []string   `json:"sans"`
+	Issuer             string     `json:"issuer"`
+	Serial             string     `json:"serial"`
+	Fingerprint        string     `json:"fingerprint"`
+	KeyAlgorithm       string     `json:"key_algorithm"`
+	KeyBits            int        `json:"key_bits,omitempty"`
+	SignatureAlgorithm string     `json:"signature_algorithm,omitempty"`
+	NotBefore          *time.Time `json:"not_before"`
+	NotAfter           *time.Time `json:"not_after"`
+	ValidityAnchor     *time.Time `json:"validity_anchor,omitempty"`
+	DeploymentLocation string     `json:"deployment_location"`
+	Source             string     `json:"source"`
+	ObservationOnly    bool       `json:"observation_only,omitempty"`
+	// Imported marks an import by a person, under whatever source label they gave.
+	Imported   bool    `json:"imported,omitempty"`
+	ReplacesID *string `json:"replaces_id,omitempty"`
+	// RetiresIDs names earlier certificates of the same host site that were signed
+	// and never installed. The projection supersedes those that are still active, in
+	// the transaction that supersedes the predecessor. Schema versions 1, 4 and 6 carry it.
+	RetiresIDs             []string              `json:"retires_ids,omitempty"`
 	CertificateDER         []byte                `json:"certificate_der,omitempty"`
 	CertificatePEM         []byte                `json:"certificate_pem,omitempty"`
 	IssuanceResponse       []byte                `json:"issuance_response,omitempty"`
@@ -1445,6 +1637,9 @@ type CertificateRecorded struct {
 	// without it projects an unrecorded path, and the first recorded path
 	// stays.
 	EnrollmentProtocol string `json:"enrollment_protocol,omitempty"`
+	// IssuanceProfile is the certificate profile the enrollment protocol applied; empty is
+	// unknown.
+	IssuanceProfile string `json:"issuance_profile,omitempty"`
 }
 
 // CertificateCustodyAttested is the signed host-agent terminal receipt that
@@ -1625,14 +1820,7 @@ func ApprovedCertificateSemanticDigest(event events.Event, payload CertificateRe
 	return cryptoboundary.SHA256Hex(append([]byte("trstctl:approved-certificate-event:v1\x00"), raw...)), nil
 }
 
-func certificateInfoSANs(info certinfo.Info) []string {
-	sans := make([]string, 0, len(info.DNSNames)+len(info.IPAddresses)+len(info.EmailAddresses)+len(info.URIs))
-	sans = append(sans, info.DNSNames...)
-	sans = append(sans, info.IPAddresses...)
-	sans = append(sans, info.EmailAddresses...)
-	sans = append(sans, info.URIs...)
-	return sans
-}
+func certificateInfoSANs(info certinfo.Info) []string { return info.Names() }
 
 func (p *Projector) validateApprovedCertificateTx(ctx context.Context, tx pgx.Tx, event events.Event, payload CertificateRecorded) error {
 	if err := ValidateApprovedCertificatePayload(event, payload); err != nil {
@@ -1844,6 +2032,34 @@ type PrivacySubjectErased struct {
 	Counts                map[string]int                                   `json:"counts,omitempty"`
 	RecoveryFences        []store.PrivacyRecoveryFenceDisposition          `json:"recovery_fences"`
 	SchedulerDispositions []store.SecretRotationSchedulePrivacyDisposition `json:"scheduler_dispositions"`
+	// PersonColumnRows counts the rows of the registry of person columns. The last
+	// release refuses a count that it does not know, so it is not one of Counts.
+	PersonColumnRows *int `json:"person_column_rows,omitempty"`
+}
+
+// personColumnsCount names PersonColumnRows among the counts of an erasure.
+const personColumnsCount = "person_columns"
+
+// SetCounts records the counts of an erasure in the form that the last release reads.
+func (p *PrivacySubjectErased) SetCounts(counts map[string]int) {
+	p.Counts, p.PersonColumnRows = maps.Clone(counts), nil
+	if rows, ok := counts[personColumnsCount]; ok {
+		p.PersonColumnRows = &rows
+		delete(p.Counts, personColumnsCount)
+	}
+}
+
+// AllCounts is every count of the erasure.
+func (p PrivacySubjectErased) AllCounts() map[string]int {
+	if p.PersonColumnRows == nil {
+		return p.Counts
+	}
+	counts := maps.Clone(p.Counts)
+	if counts == nil {
+		counts = map[string]int{}
+	}
+	counts[personColumnsCount] = *p.PersonColumnRows
+	return counts
 }
 
 // ValidatePrivacySubjectErasedPayload applies the versioned privacy payload
@@ -1927,6 +2143,9 @@ type NHIAccessReviewCampaignStarted struct {
 	RequestedBy     string                `json:"requested_by"`
 	DueAt           *time.Time            `json:"due_at,omitempty"`
 	Items           []NHIAccessReviewItem `json:"items"`
+	// SoleOperator is true when the tenant's only operator named themself
+	// the reviewer (single-operator mode, checked live when started).
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 // NHIAccessReviewItem is one campaign item in
@@ -1955,6 +2174,9 @@ type NHIAccessReviewItemDecided struct {
 	DecidedAt            time.Time `json:"decided_at,omitempty"`
 	// NextReviewAt is a keep decision's next review date (Q1).
 	NextReviewAt *time.Time `json:"next_review_at,omitempty"`
+	// SoleOperator is true when the requester decided their own campaign as
+	// the tenant's only operator.
+	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
 // PQCPilotStarted is the full rebuildable plan of a staged post-quantum
@@ -2380,6 +2602,9 @@ type CACeremonyStarted struct {
 	Purpose    string `json:"purpose"`
 	Threshold  int    `json:"threshold"`
 	Opener     string `json:"opener,omitempty"`
+	// Reviewed is the reviewed CA settings as JSON text, so that a later request that differs
+	// from them can name the setting.
+	Reviewed string `json:"reviewed,omitempty"`
 }
 
 // CACeremonyApproved is the payload of ca.ceremony.approved. The immutable event
@@ -2444,6 +2669,15 @@ type CAAuthorityRotated struct {
 	Reason          string `json:"reason,omitempty"`
 	IssuePath       string `json:"issue_path,omitempty"`
 	ActiveIssuePath string `json:"active_issue_path,omitempty"`
+}
+
+// CAAuthorityLastCRLPublished is the payload of ca.authority.last_crl_published.
+type CAAuthorityLastCRLPublished struct {
+	ID               string    `json:"id"`
+	CeremonyID       string    `json:"ceremony_id"`
+	CRLNumber        int64     `json:"crl_number"`
+	NextUpdate       time.Time `json:"next_update"`
+	ApprovalEventIDs []string  `json:"approval_event_ids,omitempty"`
 }
 
 // CAAuthorityRevoked is the payload of ca.authority.revoked: a revoke_ca
@@ -2793,6 +3027,9 @@ type AgentExecutorCensus struct {
 	// HostProfileError: why the host exec profile could not be loaded (B7);
 	// empty when it loaded.
 	HostProfileError string `json:"host_profile_error,omitempty"`
+	// HostRoots: the folders the host exec profile lets the agent write in, as a fact about the
+	// host. Older agents report none.
+	HostRoots []string `json:"host_roots,omitempty"`
 	// PendingReportError: why the agent has paused job claims over a pending
 	// report it cannot send under its current registration (B13-R1); empty
 	// while claims run.
@@ -3012,7 +3249,10 @@ func ValidateAgentHeartbeat(schemaVersion int, tenantID string, heartbeat AgentH
 	if err := validateAgentHeartbeatClock(schemaVersion, heartbeat); err != nil {
 		return err
 	}
-	return validateAgentHeartbeatRelayEgress(schemaVersion, heartbeat)
+	if err := validateAgentHeartbeatRelayEgress(schemaVersion, heartbeat); err != nil {
+		return err
+	}
+	return validateAgentHeartbeatHostRoots(heartbeat)
 }
 
 // EnrollmentProxyReport is the durable, replayable topology/health evidence
@@ -3222,6 +3462,9 @@ const (
 	EventProfileEditApprovalRequested = "profile.edit_approval.requested"
 	EventProfileEditApprovalApproved  = "profile.edit_approval.approved"
 	EventProfileEditApprovalRefused   = "profile.edit_approval.refused"
+	// EventProfileEditApprovalDenied ends a parked request without applying it: a
+	// reviewer refused it, or the person who proposed it took it back.
+	EventProfileEditApprovalDenied = "profile.edit_approval.denied"
 )
 
 // ProfileEditApprovalRequested is the payload of profile.edit_approval.requested
@@ -3254,6 +3497,17 @@ type ProfileEditApprovalApproved struct {
 	Resource  string `json:"resource"`
 	// SoleOperator marks the requester's own approval under single-operator mode.
 	SoleOperator bool `json:"sole_operator,omitempty"`
+}
+
+// ProfileEditApprovalDenied is the payload of profile.edit_approval.denied.
+type ProfileEditApprovalDenied struct {
+	ID        string `json:"id"`
+	Approver  string `json:"approver"`
+	Requester string `json:"requester"`
+	Resource  string `json:"resource"`
+	Reason    string `json:"reason"`
+	// Withdrawn marks the requester taking their own request back.
+	Withdrawn bool `json:"withdrawn,omitempty"`
 }
 
 // DiscoverySourceUpserted is the payload of discovery.source.upserted.
@@ -3611,6 +3865,9 @@ type WorkloadAttesterTrustSourceUpserted struct {
 	// AllowedNamespaces limits a k8s_sat source to these namespaces. Events
 	// without it keep the older any-namespace behavior (C0066).
 	AllowedNamespaces []string `json:"allowed_namespaces,omitempty"`
+	// AllowedServiceAccounts limits a k8s_sat source to these service
+	// accounts, each as namespace/name.
+	AllowedServiceAccounts []string `json:"allowed_service_accounts,omitempty"`
 	// MaxAgeSeconds bounds the age of an aws_iid or azure_imds document
 	// (M0037). Events without it keep the older no-age-limit behavior.
 	MaxAgeSeconds int `json:"max_age_seconds,omitempty"`
@@ -3657,6 +3914,10 @@ type ComplianceReportScheduleUpserted struct {
 	// Dispatch names the channels and ticket a completed run is announced to
 	// (A103); absent means archive only.
 	Dispatch *store.ComplianceReportDispatch `json:"dispatch,omitempty"`
+	// RunNow makes the schedule due at the event's time instead of one
+	// interval later: an operator asked for a run now. The interval after that
+	// run is unchanged.
+	RunNow bool `json:"run_now,omitempty"`
 }
 
 // ComplianceReportRunRecorded is one durable state transition for an exact
@@ -3715,6 +3976,10 @@ type SecretStaticRotationQueued struct {
 	// SinglePhaseAcknowledged records that the request accepted a provider
 	// that invalidates the current credential when it issues the next (A240).
 	SinglePhaseAcknowledged bool `json:"single_phase_acknowledged,omitempty"`
+	// ReviewedAs names the access that this rotation ends: a check-out, a console
+	// session or an approved action on an account. The review of that access covers
+	// the change of the secret, which is not asked for again.
+	ReviewedAs string `json:"reviewed_as,omitempty"`
 }
 
 // SecretStaticRotationAdvanced records one phase transition of a static
@@ -3740,6 +4005,10 @@ type SecretStaticRotationAdvanced struct {
 	// RetireNotBefore is the approved retirement deadline, fixed when the
 	// successor verifies (A240).
 	RetireNotBefore *time.Time `json:"retire_not_before,omitempty"`
+	// RetireAttempt numbers a later try of a retirement that ended as
+	// retire_pending. The event that goes back from retire_pending to verified
+	// asks for that try.
+	RetireAttempt int `json:"retire_attempt,omitempty"`
 }
 
 type SecretRotationScheduleUpserted struct {
@@ -3756,6 +4025,9 @@ type SecretRotationScheduleUpserted struct {
 	Consumers               []string `json:"consumers,omitempty"`
 	RetireAfterSeconds      int      `json:"retire_after_seconds,omitempty"`
 	SinglePhaseAcknowledged bool     `json:"single_phase_acknowledged,omitempty"`
+	// ValueFormAccepted records that the first run may change what the secret holds, such as
+	// from a password to a connection URL.
+	ValueFormAccepted bool `json:"value_form_accepted,omitempty"`
 	// TTLSeconds is the lease lifetime every scheduled dynamic-lease
 	// rotation requests (A201-L1).
 	TTLSeconds int `json:"ttl_seconds,omitempty"`
@@ -3839,6 +4111,10 @@ type SecretRotationScheduleRan struct {
 	Status         string `json:"status"`
 	NewRef         string `json:"new_ref,omitempty"`
 	Error          string `json:"error,omitempty"`
+	// MissedEdges is how many further due times had passed when this run began. The run
+	// stands for them, so the schedule goes on at the next one. Earlier releases recorded
+	// none and ran once for each.
+	MissedEdges int `json:"missed_edges,omitempty"`
 }
 
 // Resolve returns the raw registration and configuration stream sequences the
@@ -3904,6 +4180,9 @@ type NotificationDeliveryRecorded struct {
 	RoutingPolicyID     string    `json:"routing_policy_id,omitempty"`
 	RoutingPolicyScope  string    `json:"routing_policy_scope,omitempty"`
 	RoutingPolicyDigest string    `json:"routing_policy_digest,omitempty"`
+	// RefinedRoutingSource is a source that the last release does not know;
+	// RoutingSource then holds one that it does.
+	RefinedRoutingSource string `json:"refined_routing_source,omitempty"`
 }
 
 // NotificationDeliveryRoutingSchemaVersion adds dispatch-time routing evidence.
@@ -3990,6 +4269,8 @@ type CBOMAssetObserved struct {
 	// before them is a stated fact.
 	ConfigSource   string `json:"config_source,omitempty"`
 	ProductVersion string `json:"product_version,omitempty"`
+	// ObservedBy names the agent whose report this fact came from.
+	ObservedBy string `json:"observed_by,omitempty"`
 }
 
 // CBOMAssetsObserved records a batch of a CBOM import's observations in one
@@ -4469,6 +4750,7 @@ type RemediationPlaybookRunRecorded struct {
 type ResponseIntegrationDispatched struct {
 	ID               string                                     `json:"id"`
 	IncidentID       string                                     `json:"incident_id,omitempty"`
+	CertificateID    string                                     `json:"certificate_id,omitempty"`
 	RemediationRunID string                                     `json:"remediation_run_id,omitempty"`
 	Title            string                                     `json:"title"`
 	Summary          string                                     `json:"summary,omitempty"`
@@ -4673,6 +4955,9 @@ type identityTransitionEffect struct {
 	Payload           []byte `json:"payload,omitempty"`
 	RequiredAgentRole string `json:"required_agent_role,omitempty"`
 	Completed         bool   `json:"completed,omitempty"`
+	// ConfirmedBy names the check that completed the effect when no connector delivered
+	// it. The last release knows only the destination of the edge, and skips this field.
+	ConfirmedBy string `json:"confirmed_by,omitempty"`
 }
 
 // Projector derives PostgreSQL read models from the event stream (AN-2). The
@@ -4690,8 +4975,13 @@ type Projector struct {
 	// whatever waited on it (a first issuance's CRL step, in CI).
 	// extensionsFoldedThrough is the highest sequence the last replay folded;
 	// the tail skips events at or below it, which the replay already holds.
-	extensionRebuildMu                       sync.RWMutex
-	extensionsFoldedThrough                  atomic.Uint64
+	extensionRebuildMu      sync.RWMutex
+	extensionsFoldedThrough atomic.Uint64
+	// catchUpKept is what the last catch-up learned of the retained history. catchUpMu
+	// guards it: the projection lock lives in the database, where Go does not see it.
+	catchUpMu                                sync.Mutex
+	catchUpKept                              *catchUpMemory
+	catchUpReread                            func(reason string)
 	allowSecretSyncRecoveryBootstrap         bool
 	ownershipAttestationCadence              time.Duration
 	restoreDrillVerificationKeys             *jose.JWKSet
@@ -4828,6 +5118,12 @@ func (p *Projector) requireCurrentCanonicalEventTx(ctx context.Context, tx pgx.T
 	if err != nil {
 		return err
 	}
+	return p.requireCanonicalUnderGateTx(ctx, tx, e, gate, found)
+}
+
+// requireCanonicalUnderGateTx is requireCurrentCanonicalEventTx for a caller that
+// has just read the tenant's rewrap gate in this transaction.
+func (p *Projector) requireCanonicalUnderGateTx(ctx context.Context, tx pgx.Tx, e events.Event, gate store.ApplicationSecretRewrapGate, found bool) error {
 	if !found || gate.Generation == 0 && !gate.InProgress {
 		return nil
 	}
@@ -5130,6 +5426,18 @@ type APITokenCreated struct {
 	// provider setting a tenant up); true is a recovery or an intrusion, and the
 	// tenant's history says which.
 	TenantClaimed bool `json:"tenant_claimed,omitempty"`
+	// MadeOnHostBy and MadeOnHost are the operating-system user and the host name of the host
+	// command that made the token.
+	MadeOnHostBy string `json:"made_on_host_by,omitempty"`
+	MadeOnHost   string `json:"made_on_host,omitempty"`
+	// AuthorityID and ProfileName limit the token to one certificate authority and one
+	// certificate rule. Both are empty for a token without a limit.
+	AuthorityID string `json:"authority_id,omitempty"`
+	ProfileName string `json:"profile_name,omitempty"`
+	// OwnerID names the owner record that answers for an assistant key. A release without
+	// assistant keys ignores it, and cannot use the key either: it looks a key up by a
+	// hash that an assistant key does not have.
+	OwnerID string `json:"owner_id,omitempty"`
 }
 
 // apiTokenOrigin resolves a token's origin from its event: the fixed host
@@ -5314,6 +5622,32 @@ type PAMSessionActivationRequested struct {
 	Approval       store.OperationApprovalUse `json:"approval"`
 }
 
+// PAMSessionActivationReleased records that an activation failed before its
+// person received any credential, and gives its approval back. Cause is one
+// of the closed target causes, never text of the target.
+type PAMSessionActivationReleased struct {
+	ID                string `json:"id"`
+	RequestID         string `json:"request_id"`
+	ActivationEventID string `json:"activation_event_id"`
+	ApprovalRequestID string `json:"approval_request_id"`
+	Cause             string `json:"cause,omitempty"`
+}
+
+// PAM session target cleanup states.
+const (
+	PAMTargetCleanupWaiting = "waiting"
+	PAMTargetCleanupRemoved = "removed"
+)
+
+// PAMSessionTargetCleanup records what became of a login that a failed try may
+// have left at the target: it still waits for the target to answer, or it is
+// removed. It changes no read model; the record is the answer.
+type PAMSessionTargetCleanup struct {
+	ID      string `json:"id"`
+	LeaseID string `json:"lease_id"`
+	Status  string `json:"status"`
+}
+
 // PAMSSHSigningRecovered closes an approved signing attempt for which no
 // session was recorded. The deterministic key ID revokes every possible cert
 // signed under that attempt, including a signature lost in a process crash.
@@ -5368,6 +5702,28 @@ type PAMTargetRegistered struct {
 	Folder string `json:"folder,omitempty"`
 	// Web is a web console target's route (A273): public facts.
 	Web *accessweb.Route `json:"web,omitempty"`
+}
+
+// PAMTargetUpdated replaces a registered target's changeable settings; its ID
+// and type never change. A session request binds a digest of the settings, so
+// one reviewed before the change no longer opens.
+type PAMTargetUpdated struct {
+	AllowPersonalSessions bool             `json:"allow_personal_sessions,omitempty"`
+	TargetType            string           `json:"target_type"`
+	ID                    string           `json:"id"`
+	ProviderID            string           `json:"provider_id,omitempty"`
+	AllowedRoles          []string         `json:"allowed_roles,omitempty"`
+	Host                  string           `json:"host,omitempty"`
+	Port                  int              `json:"port,omitempty"`
+	Principals            []string         `json:"principals,omitempty"`
+	GatewayAgentID        string           `json:"gateway_agent_id,omitempty"`
+	GatewayAddress        string           `json:"gateway_address,omitempty"`
+	HostKeyFingerprints   []string         `json:"host_key_fingerprints,omitempty"`
+	AccountSecret         string           `json:"account_secret,omitempty"`
+	Folder                string           `json:"folder,omitempty"`
+	Web                   *accessweb.Route `json:"web,omitempty"`
+	Revision              int64            `json:"revision"`
+	UpdatedBy             string           `json:"updated_by"`
 }
 
 // PAMRecordingChunkStored records one sealed chunk of a gateway session's
@@ -5475,6 +5831,9 @@ type PAMAccountHealthChecked struct {
 	Status     string    `json:"status"`
 	Attempts   int       `json:"attempts"`
 	CheckedAt  time.Time `json:"checked_at"`
+	// RefinedStatus is a status that the last release does not know; Status then
+	// holds the nearest one that it does.
+	RefinedStatus string `json:"refined_status,omitempty"`
 }
 
 // PAMTemplateSaved records an access template at a revision (A258).
@@ -5592,6 +5951,15 @@ type PAMEmergencyRespondersSet struct {
 	SoleOperator bool `json:"sole_operator,omitempty"`
 }
 
+// PAMEmergencyResponderRemoved records that one named responder left the
+// tenant's list; no other entry changes.
+type PAMEmergencyResponderRemoved struct {
+	Subject string    `json:"subject"`
+	Actor   string    `json:"actor"`
+	Reason  string    `json:"reason,omitempty"`
+	At      time.Time `json:"at"`
+}
+
 // PAMEmergencyOpened records a session a named responder opened without
 // waiting for approval; its post-incident review is pending (A258).
 type PAMEmergencyOpened struct {
@@ -5607,6 +5975,14 @@ type PAMEmergencyOpened struct {
 	// addressed to by name; absent before A258-L2 and when no channel
 	// addresses named recipients.
 	NotifiedApprovers []string `json:"notified_approvers,omitempty"`
+}
+
+// PAMEmergencyFailed records that an emergency opening did not complete: the
+// session, if one started, was ended, and no access was given.
+type PAMEmergencyFailed struct {
+	SessionID string    `json:"session_id"`
+	Failure   string    `json:"failure"`
+	At        time.Time `json:"at"`
 }
 
 // MaxPAMEmergencyNamedApprovers bounds the approvers one emergency grant's
@@ -5746,6 +6122,26 @@ type PAMRecordingLegalHold struct {
 	Reason string    `json:"reason,omitempty"`
 	Actor  string    `json:"actor"`
 	At     time.Time `json:"at"`
+}
+
+// PAMRecordingHoldAdded adds one hold on a recording: of a case (CaseID), of a
+// person (Subject), or, with neither, the one from before holds were rows.
+type PAMRecordingHoldAdded struct {
+	ID      string    `json:"id"`
+	CaseID  string    `json:"case_id"`
+	Subject string    `json:"subject"`
+	Reason  string    `json:"reason"`
+	Actor   string    `json:"actor"`
+	At      time.Time `json:"at"`
+}
+
+// PAMRecordingHoldRemoved ends one hold on a recording.
+type PAMRecordingHoldRemoved struct {
+	ID      string    `json:"id"`
+	CaseID  string    `json:"case_id"`
+	Subject string    `json:"subject"`
+	Actor   string    `json:"actor"`
+	At      time.Time `json:"at"`
 }
 
 // PAMRecordingDeleted records retention removing a recording's objects.
@@ -6133,10 +6529,10 @@ func (p *Projector) applyTenantLifecycleEventProjectionsTx(
 			continue
 		}
 		if err := lifecycle.ApplyTx(ctx, tx, event); err != nil {
-			return fmt.Errorf(
+			return &erasureStepError{step: proj.Name(), err: fmt.Errorf(
 				"projections: transactionally apply tenant lifecycle extension %s seq %d: %w",
 				proj.Name(), event.Sequence, err,
-			)
+			)}
 		}
 	}
 	return nil
@@ -6156,13 +6552,30 @@ func (p *Projector) replayRetainedTenantLifecycleEventProjections(
 				continue
 			}
 			if err := lifecycle.ReplayTenantLifecycleTx(ctx, tx, event); err != nil {
-				return fmt.Errorf(
+				return &erasureStepError{step: proj.Name(), err: fmt.Errorf(
 					"projections: replay tenant lifecycle extension %s seq %d: %w",
 					proj.Name(), event.Sequence, err,
-				)
+				)}
 			}
 		}
 		return nil
+	})
+}
+
+// ApplyImported projects one event taken from another cluster's log. An
+// organization's creation and removal commit with every extension in one
+// transaction, as they do when recorded here. A repeated registration of an
+// organization that is already here, as older histories hold, only updates it.
+func (p *Projector) ApplyImported(ctx context.Context, event events.Event) error {
+	if !isTenantLifecycleEventType(event.Type) || len(p.eventProjections) == 0 {
+		return p.Apply(ctx, event)
+	}
+	err := p.ApplyRetainedTenantLifecycle(ctx, event)
+	if !errors.Is(err, store.ErrTenantRegistrationConflict) {
+		return err
+	}
+	return p.store.WithGlobalKeyStateAdmission(ctx, store.KeyStateShared, func(admitted context.Context) error {
+		return p.applyCore(admitted, event)
 	})
 }
 
@@ -6252,55 +6665,6 @@ func (p *Projector) applyEventProjectionsTx(ctx context.Context, tx pgx.Tx, even
 	return nil
 }
 
-func (p *Projector) rebuildEventProjectionsThrough(
-	ctx context.Context,
-	log *events.Log,
-	replayHead uint64,
-	quarantine *tenantPoisonQuarantine,
-	plans ...*retainedLifecycleQuarantinePlan,
-) error {
-	if len(p.eventProjections) == 0 {
-		return nil
-	}
-	p.extensionRebuildMu.Lock()
-	defer p.extensionRebuildMu.Unlock()
-	if err := p.resetEventProjections(ctx); err != nil {
-		return err
-	}
-	if replayHead == 0 {
-		return nil
-	}
-	err := replayProjectionThrough(ctx, log, 0, replayHead, func(e events.Event) error {
-		for _, plan := range plans {
-			if plan.contains(e) {
-				return nil
-			}
-		}
-		if skip, err := quarantine.skipForExtensions(ctx, e); err != nil {
-			return err
-		} else if skip {
-			return nil
-		}
-		if isTenantLifecycleEventType(e.Type) {
-			return quarantine.apply(ctx, e, func() error { return p.replayRetainedTenantLifecycleEventProjections(ctx, e) })
-		}
-		for _, proj := range p.eventProjections {
-			if proj == nil {
-				continue
-			}
-			if err := proj.Apply(ctx, e); err != nil {
-				return quarantine.finishApply(ctx, e,
-					fmt.Errorf("projections: replay extension %s seq %d: %w", proj.Name(), e.Sequence, err))
-			}
-		}
-		return nil
-	})
-	if err == nil {
-		p.extensionsFoldedThrough.Store(replayHead)
-	}
-	return err
-}
-
 // knownSchemaVersions records, per event type the projector decodes, the set of
 // payload-shape versions it knows how to apply (SCHEMA-001). A *known* type that
 // arrives with a version not in its set is rejected rather than decoded with the
@@ -6316,8 +6680,14 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventSSHTrustFleetStarted:                     {1: true},
 	EventSSHTrustFleetObserved:                    {1: true},
 	EventSSHKRLAdoptionAuthorized:                 {1: true},
+	EventAgentManagedFilesObserved:                {1: true},
+	EventAgentManagedFileReleased:                 {1: true},
 	EventOutboxUncertainDeliveryReleased:          {1: true},
+	EventOutboxUncertainDeliverySettled:           {1: true},
 	EventMCPToolAuthorized:                        {1: true},
+	EventPKIEngineRequestAuthorized:               {1: true},
+	EventPersonalKeysSet:                          {1: true},
+	EventGovernanceChangeAuthorized:               {1: true},
 	"cmdb.certificate_export.requested":           {1: true},
 	"cmdb.certificate_export.verified":            {1: true},
 	audit.EventTypeArchived:                       {audit.ArchivedEventSchemaVersion: true, audit.ArchivedEventRefSchemaVersion: true},
@@ -6354,6 +6724,9 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventArchiveLegalHoldPlaced:                   {1: true},
 	EventArchiveLegalHoldReleaseRequested:         {1: true},
 	EventArchiveLegalHoldRecorded:                 {1: true},
+	EventProfileEvaluated:                         {1: true},
+	EventInstallationCheckRequested:               {1: true},
+	EventInstallationCheckAnswered:                {1: true},
 	EventEndpointRecoveryCheckRequested:           {1: true},
 	EventEndpointRecoveryChecked:                  {1: true},
 	EventEndpointRecoveryCheckFailed:              {1: true},
@@ -6361,9 +6734,12 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventCertificateSCTRecorded:                   {1: true},
 	EventCertificateSCTInclusion:                  {1: true},
 	EventCertificateDERRecovered:                  {1: true},
+	EventCertificatePresenceChanged:               {1: true},
+	EventCertificateInServiceAgain:                {1: true},
 	EventCARolloverDrafted:                        {1: true},
 	EventTenantCustomRoleUpserted:                 {1: true},
 	EventTenantCustomRoleDeleted:                  {1: true},
+	EventTenantCustomRoleDefined:                  {1: true},
 	EventTSACertificateRevoked:                    {1: true},
 	EventTenantRegistered:                         {1: true},
 	EventTenantOffboarded:                         {1: true},
@@ -6379,6 +6755,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventOwnershipAssigned:                        {1: true},
 	EventOwnershipExceptionGranted:                {1: true},
 	EventOwnershipExceptionRevoked:                {1: true},
+	EventOwnershipRoleAsked:                       {1: true},
+	EventOwnershipRoleAnswered:                    {1: true},
 	EventOwnershipReconciled:                      {1: true},
 	EventCMDBScheduleConfigured:                   {1: true},
 	EventCMDBSweepDispatched:                      {1: true},
@@ -6393,6 +6771,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventPAMCommandApprovalRequested:              {1: true},
 	EventApprovalDecisionRecorded:                 {1: true},
 	EventApprovalStatusChanged:                    {1: true},
+	EventApprovalCSRAttached:                      {1: true},
+	EventApprovalSelfRefused:                      {1: true},
 	EventTicketIntakeConfigured:                   {1: true, 2: true},
 	EventTicketIntakeDeleted:                      {1: true},
 	EventTicketIntakeSweepDispatched:              {1: true, 2: true},
@@ -6426,11 +6806,18 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventKeyBackupConfirmed:                       {1: true},
 	EventKeyBackupReminder:                        {1: true},
 	EventProviderPermissionsSet:                   {1: true},
+	EventProviderWorkOpened:                       {1: true},
+	EventProviderWorkEnded:                        {1: true},
+	EventProviderWorkAction:                       {1: true},
+	EventProviderHostAction:                       {1: true},
 	EventAgentUpgradeCampaignOpened:               {1: true},
 	EventAgentUpgradeCampaignAdvanced:             {1: true},
 	EventAgentUpgradeRingAssigned:                 {1: true},
+	EventAgentUpgradeReported:                     {1: true},
 	EventIdentityRenewalPaused:                    {1: true},
 	EventIdentityRenewalResumed:                   {1: true},
+	EventIdentityReplacementEnded:                 {1: true},
+	EventIdentityProfileChanged:                   {1: true},
 	EventAgentUpgradeRingDispatched:               {1: true},
 	EventOwnerDeleted:                             {1: true},
 	EventIssuerCreated:                            {1: true},
@@ -6444,6 +6831,9 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventIdentityRenewalFailed:                    {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleRenewalFailureRefEventSchemaVersion: true},
 	EventIdentityRenewalRecovered:                 {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true, LifecycleOwnershipReadinessEventSchemaVersion: true},
 	EventIdentityRetired:                          {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true},
+	EventIdentityHandedOver:                       {1: true, LifecycleEventSchemaVersion: true, LifecycleSideEffectEventSchemaVersion: true, LifecycleApprovalEventSchemaVersion: true},
+	EventIdentityTakenBack:                        {1: true},
+	EventIdentityHandOverBatchAuthorized:          {1: true},
 	EventCertificateRecorded:                      {1: true, CertificateApprovalEventSchemaVersion: true, CertificateValidityEventSchemaVersion: true, CertificateObservationEventSchemaVersion: true},
 	EventCertificateCustodyAttested:               {1: true},
 	EventCertificateCustodyDeviceAttested:         {1: true},
@@ -6452,10 +6842,13 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventKeyCompromiseCAEffectCompleted:           {1: true, KeyCompromiseCAEffectCompletedRefSchemaVersion: true},
 	EventKeyCompromiseEffectRetried:               {1: true, KeyCompromiseEffectRetriedRefSchemaVersion: true},
 	EventCertificateRevocationBatchApplied:        {1: true, CertificateExternalRevocationSchemaVersion: true},
+	EventIdentityRevocationBatchAuthorized:        {1: true},
+	EventCertificateExpiring:                      {1: true},
 	EventCertificateSuperseded:                    {1: true},
 	EventCertificateReprotectionCutover:           {1: true},
 	EventCAIssuedCertificate:                      {1: true, CAIssuedCertificateEvidenceSchemaVersion: true, CASecretInventorySchemaVersion: true},
 	EventCACertificateInventoryRecovered:          {1: true},
+	EventCACertificateTakenBack:                   {1: true},
 	EventCACertificateRevoked:                     {1: true},
 	EventCACeremonyStarted:                        {1: true},
 	EventCACeremonyApproved:                       {1: true},
@@ -6464,9 +6857,11 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventCAAuthorityImported:                      {1: true, CAAuthorityCreatedEventSchemaVersion: true},
 	EventCAIntermediateCreated:                    {1: true, CAAuthorityCreatedEventSchemaVersion: true},
 	EventCAEndEntityIssued:                        {1: true, CAIssuedCertificateEvidenceSchemaVersion: true, CAEndEntityInventorySchemaVersion: true, CAEndEntityApprovedInventorySchemaVersion: true},
+	EventCAIntermediateCSRIssued:                  {1: true},
 	EventCAAuthorityRotated:                       {1: true},
 	EventCAAuthorityRekeyed:                       {1: true},
 	EventCAAuthorityRevoked:                       {1: true},
+	EventCAAuthorityLastCRLPublished:              {1: true},
 	EventCAAuthorityHorizonAlerted:                {1: true, CAAuthorityHorizonAlertEventSchemaVersion: true},
 	EventCACrossSigned:                            {1: true},
 	EventBreakglassIssued:                         {1: true, BreakglassReconcileEventSchemaVersion: true, BreakglassOfflineEvidenceEventSchemaVersion: true},
@@ -6486,6 +6881,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventAgentCertRevoked:                         {1: true},
 	EventAgentOffboarded:                          {1: true},
 	EventKubernetesControllerPostureReported:      {1: true},
+	EventKubernetesControllerPostureObserved:      {1: true},
 	EventKubernetesTrustRolloutStarted:            {1: true, KubernetesTrustRolloutStartedSchemaVersion: true},
 	EventKubernetesTrustRolloutPaused:             {1: true},
 	EventKubernetesTrustRolloutResumed:            {1: true},
@@ -6494,7 +6890,9 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventProfileEditApprovalRequested:             {1: true},
 	EventProfileEditApprovalApproved:              {1: true},
 	EventProfileEditApprovalRefused:               {1: true},
+	EventProfileEditApprovalDenied:                {1: true},
 	EventDiscoverySegmentUpserted:                 {1: true},
+	EventDiscoverySourceDeleted:                   {1: true},
 	EventDiscoverySourceUpserted:                  {1: true},
 	EventDiscoveryScheduleUpserted:                {1: true},
 	EventDiscoverySchedulePaused:                  {1: true, 2: true},
@@ -6502,6 +6900,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventDiscoveryScheduleRetired:                 {1: true, 2: true},
 	EventDiscoveryRunQueued:                       {1: true, DiscoveryEnrollmentGroupsQueuedSchemaVersion: true, DiscoveryEndpointProbeQueuedSchemaVersion: true, DiscoveryDirectoryTLSQueuedSchemaVersion: true},
 	EventSSHTrustCollectionQueued:                 {1: true},
+	EventInspectionDiscoveryQueued:                {1: true},
 	EventDiscoveryRunStarted:                      {1: true},
 	EventDiscoveryFindingRecorded:                 {1: true, DiscoveryAttackPathFindingSchemaVersion: true},
 	EventDiscoveryFindingTriageChanged:            {1: true},
@@ -6513,6 +6912,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventRevocationProbeQueued:                    {1: true, RevocationDirectoryTLSQueuedSchemaVersion: true},
 	EventRevocationHealthObserved:                 {1: true},
 	EventMigrationRunRecorded:                     {1: true},
+	EventMigrationLedRunStarted:                   {1: true},
+	EventMigrationLedRunAdvanced:                  {1: true},
 	EventACMEDNS01ProviderConfigUpserted:          {1: true},
 	EventACMEDNS01ProviderConfigDeleted:           {1: true},
 	EventACMEDNS01Preflighted:                     {1: true},
@@ -6540,6 +6941,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventSecretRotationScheduleRan:                {1: true, rotationcommand.LegacyBoundEventSchemaVersion: true, SecretRotationScheduleRanEventSchemaVersion: true, SecretRotationScheduleRanRefSchemaVersion: true},
 	EventSecretStaticRotationQueued:               {1: true, SecretStaticRotationReferenceQueueSchemaVersion: true, SecretStaticRotationBoundQueueSchemaVersion: true},
 	EventSecretStaticRotationAdvanced:             {1: true, 2: true, SecretStaticRotationHostedStageSchemaVersion: true},
+	EventNotificationRetryRequested:               {1: true},
 	EventNotificationRead:                         {1: true, NotificationReadRefSchemaVersion: true},
 	EventNotificationChannelUpserted:              {1: true},
 	EventNotificationChannelDeleted:               {1: true},
@@ -6597,6 +6999,7 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventPAMSessionStarted:                        {1: true, PAMCommandRulesEventSchemaVersion: true, PAMDatabaseGatewayStartSchemaVersion: true},
 	EventPAMTargetRegistered:                      {1: true},
 	EventPAMTargetDisabled:                        {1: true},
+	EventPAMTargetUpdated:                         {1: true},
 	EventPAMRecordingChunkStored:                  {1: true},
 	EventPAMRecordingChunkRewrapped:               {1: true},
 	EventPAMRecordingSealed:                       {1: true},
@@ -6604,6 +7007,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventPAMSessionAccountRotationQueued:          {1: true},
 	EventPAMRecordingLegalHold:                    {1: true},
 	EventPAMRecordingDeleted:                      {1: true},
+	EventPAMRecordingHoldAdded:                    {1: true},
+	EventPAMRecordingHoldRemoved:                  {1: true},
 	EventPAMSignInsCollected:                      {1: true},
 	EventPAMSignInsPurged:                         {1: true},
 	EventPAMAccountFlagged:                        {1: true},
@@ -6630,6 +7035,8 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventPAMFolderDeleted:                         {1: true},
 	EventPAMTargetFolderSet:                       {1: true},
 	EventPAMEmergencyRespondersSet:                {1: true},
+	EventPAMEmergencyResponderRemoved:             {1: true},
+	EventPAMEmergencyFailed:                       {1: true},
 	EventPAMEmergencyOpened:                       {1: true},
 	EventPAMEmergencyReviewed:                     {1: true},
 	EventServiceReconciliationReviewProposed:      {1: true, ServiceDependentManifestReviewSchemaVersion: true},
@@ -6663,8 +7070,11 @@ var knownSchemaVersions = map[string]map[int]bool{
 	EventPAMCheckoutEmergencyReleased:             {1: true},
 	EventPAMCheckoutEnded:                         {1: true},
 	EventPAMSessionActivationRequested:            {1: true},
+	EventPAMSessionActivationRepeated:             {1: true},
 	EventPAMSSHSigningRecoveryRequested:           {1: true},
 	EventPAMSSHSigningRecovered:                   {1: true},
+	EventPAMSessionActivationReleased:             {1: true},
+	EventPAMSessionTargetCleanup:                  {1: true},
 	EventMachineSessionStarted:                    {1: true},
 	EventMachineSessionRevoked:                    {1: true},
 	EventMachineAuthMethodDisabled:                {1: true},
@@ -6736,6 +7146,8 @@ var lifecycleEventTypes = map[string]bool{
 	EventIdentityRenewalFailed:    true,
 	EventIdentityRenewalRecovered: true,
 	EventIdentityRetired:          true,
+	EventIdentityHandedOver:       true,
+	EventIdentityTakenBack:        true,
 }
 
 // LifecycleEventRegistered reports whether the projector decodes eventType as
@@ -6816,6 +7228,18 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	if handled, err := p.applyEventProtectionTx(ctx, tx, e); handled {
 		return err
 	}
+	if err := p.applyCompromiseIncidentTx(ctx, tx, e); err != nil {
+		return err
+	}
+	if handled, err := p.applyOrderedRolloutTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyIncidentDeclarationTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyBreakglassOfflineTx(ctx, tx, e); handled {
+		return err
+	}
 	switch e.Type {
 	case eventprivacy.EventAuthorizationDecision:
 		if schemaVersionOf(e) == eventprivacy.MinimalAuthzSchemaVersion {
@@ -6866,13 +7290,25 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	if handled, err := p.applySecretIntegrationTx(ctx, tx, e); handled {
 		return err
 	}
+	if handled, err := p.applySecretReadTx(ctx, tx, e); handled {
+		return err
+	}
 	if handled, err := p.applyCredentialUsageTx(ctx, tx, e); handled {
 		return err
 	}
-	if handled, err := applyTokenExchangedTx(e); handled {
+	if handled, err := p.applyTokenExchangedTx(ctx, tx, e); handled {
 		return err
 	}
 	if handled, err := p.applyLocalSignInTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applySSOSignInTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applySignInCheckTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyRestoreNoticeTx(ctx, tx, e); handled {
 		return err
 	}
 	if handled, err := p.applyDiscoverySecretMoveTx(ctx, tx, e); handled {
@@ -6893,6 +7329,18 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	if handled, err := p.applySwitchingWaveTx(ctx, tx, e); handled {
 		return err
 	}
+	if handled, err := p.applyITSMTicketTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyIssuerMoveTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyWorkloadIdentityTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyBrokerAgentTx(ctx, tx, e); handled {
+		return err
+	}
 	if handled, err := p.applyManagedKeyTx(ctx, tx, e); handled {
 		return err
 	}
@@ -6908,6 +7356,18 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	if handled, err := p.applyExternalCAHeldTx(ctx, tx, e); handled {
 		return err
 	}
+	if handled, err := p.applyInstallationRetryTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyDestinationCertificateTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyKeyStorageTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyExternalCAAnswersTx(ctx, tx, e); handled {
+		return err
+	}
 	if handled, err := p.applyMDMCheckInTx(ctx, tx, e); handled {
 		return err
 	}
@@ -6916,6 +7376,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	}
 	if handled, err := p.applyFactoryTx(ctx, tx, e); handled {
 		return err
+	}
+	if e.Type == EventExpiryCoverageChanged {
+		return p.applyExpiryCoverageTx(ctx, tx, e)
+	}
+	if e.Type == EventExpiryResponse {
+		return p.applyExpiryResponseTx(ctx, tx, e)
 	}
 	if handled, err := p.applyIncidentClosedTx(ctx, tx, e); handled {
 		return err
@@ -6989,13 +7455,31 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 	if handled, err := p.applySSHTrustFleetTx(ctx, tx, e); handled {
 		return err
 	}
+	if handled, err := p.applyHostFilesTx(ctx, tx, e); handled {
+		return err
+	}
 	if handled, err := p.applySSHKRLAdoptionTx(ctx, tx, e); handled {
 		return err
+	}
+	if e.Type == EventPKIEngineRequestAuthorized {
+		return p.applyPKIEngineRequestAuthorizedTx(ctx, tx, e)
+	}
+	if e.Type == EventGovernanceChangeAuthorized {
+		return p.applyGovernanceChangeAuthorizedTx(ctx, tx, e)
 	}
 	if e.Type == EventMCPToolAuthorized {
 		return p.applyMCPToolAuthorizedTx(ctx, tx, e)
 	}
+	if handled, err := p.applyUncertainDeliverySettledTx(ctx, tx, e); handled {
+		return err
+	}
 	if handled, err := p.applyUncertainDeliveryReleasedTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyProfileEvaluatedTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyInstallationCheckTx(ctx, tx, e); handled {
 		return err
 	}
 	if handled, err := p.applyEndpointRecoveryCheckTx(ctx, tx, e); handled {
@@ -7005,6 +7489,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return err
 	}
 	if handled, err := p.applyCertificateSCTTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyCertificateInServiceAgainTx(ctx, tx, e); handled {
+		return err
+	}
+	if handled, err := p.applyCertificatePresenceChangedTx(ctx, tx, e); handled {
 		return err
 	}
 	if handled, err := p.applyCertificateDERRecoveredTx(ctx, tx, e); handled {
@@ -7120,6 +7610,27 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			}
 		}
 		return nil
+	case EventOwnershipRoleAsked:
+		var pl OwnershipRoleAsked
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.OwnerID == "" || !validOwnerRole(pl.Role) || pl.PersonRef == "" || (strings.TrimSpace(pl.AskedByRef) == "" && !pl.Reminder) ||
+			pl.AskedAt.IsZero() || !pl.AskedAt.Equal(e.Time) {
+			return fmt.Errorf("projections: %s requires owner, role, person, asker (except for a reminder) and event time", e.Type)
+		}
+		return p.store.ApplyOwnerRoleAskedTx(ctx, tx, e.TenantID, pl.OwnerID, pl.Role, pl.PersonRef, pl.AskedByRef, pl.AskedAt, pl.Reminder, e.Sequence)
+	case EventOwnershipRoleAnswered:
+		var pl OwnershipRoleAnswered
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.OwnerID == "" || !validOwnerRole(pl.Role) || pl.PersonRef == "" || pl.AnsweredAt.IsZero() || !pl.AnsweredAt.Equal(e.Time) ||
+			(pl.Answer != RoleAnswerAccepted && pl.Answer != RoleAnswerDeclined) || len(pl.Reason) > MaxRoleAnswerReasonLength ||
+			(pl.Answer == RoleAnswerDeclined && strings.TrimSpace(pl.Reason) == "") {
+			return fmt.Errorf("projections: %s requires owner, role, person, answer, a reason for a decline, and event time", e.Type)
+		}
+		return p.store.ApplyOwnerRoleAnsweredTx(ctx, tx, e.TenantID, pl.OwnerID, pl.Role, pl.PersonRef, pl.Answer, pl.Reason, pl.AnsweredAt, e.Sequence)
 	case EventOwnershipExceptionGranted:
 		var pl OwnershipExceptionGranted
 		if err := decode(e, &pl); err != nil {
@@ -7153,7 +7664,16 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err != nil {
 			return err
 		}
-		return p.store.ApplyAgentUpgradeCampaignOpenedTx(ctx, tx, e.TenantID, pl.ID, pl.TargetVersion, pl.CreatedBy, artifacts, pl.SoakSeconds, e.Time)
+		var windows []byte
+		if len(pl.Windows) > 0 {
+			if windows, err = json.Marshal(pl.Windows); err != nil {
+				return err
+			}
+		}
+		if err := p.store.ApplyAgentUpgradeCampaignOpenedTx(ctx, tx, e.TenantID, pl.ID, pl.TargetVersion, pl.CreatedBy, artifacts, pl.SoakSeconds, e.Time); err != nil {
+			return err
+		}
+		return p.store.ApplyAgentUpgradeCampaignPacingTx(ctx, tx, e.TenantID, pl.ID, pl.BatchSize, windows, pl.PreviousVersion)
 	case EventAgentUpgradeRingDispatched:
 		var pl AgentUpgradeRingDispatched
 		if err := decode(e, &pl); err != nil {
@@ -7170,6 +7690,16 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		return p.store.ApplyAgentUpgradeCampaignAdvancedTx(ctx, tx, e.TenantID, pl.ID, pl.Status, pl.CurrentRing, pl.HaltedAtRing, pl.Reason)
+	case EventAgentUpgradeReported:
+		var pl AgentUpgradeReported
+		if err := json.Unmarshal(e.Data, &pl); err != nil {
+			return fmt.Errorf("projections: decode %s: %w", e.Type, err)
+		}
+		report, err := json.Marshal(pl.Report)
+		if err != nil {
+			return err
+		}
+		return p.store.ApplyAgentUpgradeReportedTx(ctx, tx, e.TenantID, pl.AgentID, report)
 	case EventAgentUpgradeRingAssigned:
 		var pl AgentUpgradeRingAssigned
 		if err := decode(e, &pl); err != nil {
@@ -7198,12 +7728,35 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		return p.store.ApplyIdentityRenewalPauseTx(ctx, tx, e.TenantID, pl.IdentityID, pl.TargetID, false, "", e.Time)
+	case EventIdentityReplacementEnded:
+		var pl IdentityReplacementEnded
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplyIdentityReplacementEndedTx(ctx, tx, e.TenantID, pl.IdentityID, pl.Reason, e.Time)
+	case EventIdentityProfileChanged:
+		var pl IdentityProfileChanged
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if use := pl.Approval; use != nil {
+			if use.ResourceKind != "identity_profile" || use.ResourceID != pl.IdentityID || use.Action != "change" ||
+				use.FromState != IdentityProfileApprovalState(pl.Previous) || use.ToState != pl.Profile || use.Reason != pl.Reason {
+				return fmt.Errorf("projections: %s does not match its approval", e.Type)
+			}
+			if err := p.store.ConsumeOperationApprovalTx(ctx, tx, e.TenantID, *use, e.ID, e.Time); err != nil {
+				return err
+			}
+		}
+		return p.store.ApplyIdentityProfileChangedTx(ctx, tx, e.TenantID, pl.IdentityID, pl.Profile)
 	case EventOwnershipConflictResolved:
 		var pl OwnershipConflictResolved
 		if err := decode(e, &pl); err != nil {
 			return err
 		}
 		return p.store.ApplyOwnershipConflictResolvedTx(ctx, tx, e.TenantID, pl.ID, pl.ResolvedBy, pl.Resolution, pl.ResolvedAt)
+	case EventPersonalKeysSet:
+		return p.applyPersonalKeysSetTx(ctx, tx, e)
 	case EventControlPlaneKeygenSet:
 		var pl ControlPlaneKeygenSet
 		if err := decode(e, &pl); err != nil {
@@ -7294,8 +7847,32 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		return p.store.ApplyProviderPermissionsSetTx(ctx, tx, store.ProviderPermissions{
-			TenantID: e.TenantID, Operations: pl.Operations, SetBy: pl.SetBy, SetAt: pl.SetAt,
+			TenantID: e.TenantID, Operations: pl.Operations, SetBy: pl.SetBy, SetAt: pl.SetAt, ByHost: pl.ByHost,
+			WorkRoles: pl.WorkRoles, MaxHostTokenHours: pl.MaxHostTokenHours,
 		})
+	case EventProviderWorkOpened:
+		var pl ProviderWorkChanged
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplyProviderWorkOpenedTx(ctx, tx, e.TenantID, store.ProviderWork{
+			ID: pl.ID, OperatorID: pl.OperatorID, Operator: pl.Operator, Role: pl.Role, Reason: pl.Reason,
+			OpenedAt: pl.At, ExpiresAt: pl.ExpiresAt,
+		})
+	case EventProviderWorkEnded:
+		var pl ProviderWorkChanged
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplyProviderWorkEndedTx(ctx, tx, e.TenantID, pl.ID, pl.EndedBy, pl.At)
+	case EventProviderHostAction:
+		return nil
+	case EventProviderWorkAction:
+		var pl ProviderWorkChanged
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.ApplyProviderWorkActionTx(ctx, tx, e.TenantID, pl.ID, e.Sequence, store.ProviderWorkAction{At: pl.At, Action: pl.Action, Path: pl.Path})
 	case EventProviderAccessPolicySet:
 		var pl ProviderAccessPolicySet
 		if err := decode(e, &pl); err != nil {
@@ -7378,6 +7955,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		}
 		if err := validateEnrollmentDiagnosticObserved(pl); err != nil {
 			return err
+		}
+		if pl.RefinedCause != "" {
+			if pl.Cause != "unknown" || !enrollmentdiag.KnownCause(pl.RefinedCause) {
+				return fmt.Errorf("projections: enrollment diagnostic refined cause %q is not known", pl.RefinedCause)
+			}
+			pl.Cause, pl.Remediation = pl.RefinedCause, pl.RefinedRemediation
 		}
 		return p.store.ApplyEnrollmentDiagnosticObservedTx(ctx, tx, store.EnrollmentDiagnostic{
 			TenantID: e.TenantID, DiagnosticID: pl.DiagnosticID, Protocol: pl.Protocol, Step: pl.Step, Cause: pl.Cause,
@@ -7724,6 +8307,10 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := validateCertificateAgentCSRKeySchema(e, pl); err != nil {
 			return err
 		}
+		if len(pl.RetiresIDs) > 0 && (schemaVersionOf(e) == CertificateApprovalEventSchemaVersion ||
+			schemaVersionOf(e) == CertificateObservationEventSchemaVersion) {
+			return fmt.Errorf("projections: %s schema version %d cannot retire certificates", e.Type, schemaVersionOf(e))
+		}
 		approvedSchema := schemaVersionOf(e) == CertificateApprovalEventSchemaVersion
 		if (pl.Approval != nil) != approvedSchema || (pl.ApprovalBinding != nil) != approvedSchema {
 			return fmt.Errorf("projections: %s approval payload/schema mismatch", e.Type)
@@ -7760,6 +8347,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := p.store.ApplyCertificateRecordedTx(ctx, tx, store.Certificate{
 			ID: pl.ID, TenantID: e.TenantID, CAID: pl.CAID, OwnerID: pl.OwnerID, Subject: pl.Subject, SANs: pl.SANs,
 			Issuer: pl.Issuer, Serial: pl.Serial, Fingerprint: pl.Fingerprint, KeyAlgorithm: pl.KeyAlgorithm,
+			KeyBits: pl.KeyBits, SignatureAlgorithm: pl.SignatureAlgorithm,
 			NotBefore: pl.NotBefore, NotAfter: pl.NotAfter, DeploymentLocation: pl.DeploymentLocation,
 			ValidityAnchor: pl.ValidityAnchor,
 			Source:         pl.Source, ObservationOnly: pl.ObservationOnly || strings.HasPrefix(pl.Source, "discovery:"), IssuingExternalCAID: externalIssuerID,
@@ -7767,7 +8355,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			IssuanceResponse:       pl.IssuanceResponse,
 			IssuanceIdempotencyKey: pl.IssuanceIdempotencyKey, IssuanceRequestBinding: pl.IssuanceRequestBinding,
 			BrokerIssuance: broker,
-			ReplacesID:     pl.ReplacesID, CreatedAt: e.Time,
+			ReplacesID:     pl.ReplacesID, RetiresIDs: pl.RetiresIDs, CreatedAt: e.Time,
 			// B5/B2: the custody claim is projected like any other field, so a
 			// Rebuild() reproduces it. Without this the column stayed empty no
 			// matter what the issuing path recorded.
@@ -7778,6 +8366,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			KeyOriginDerivation:   derivation,
 			KeyOriginProofEventID: proofEventID,
 			EnrollmentProtocol:    pl.EnrollmentProtocol,
+			IssuanceProfile:       pl.IssuanceProfile,
+			Imported:              importedByAPerson(pl),
 		}); err != nil {
 			return err
 		}
@@ -7862,8 +8452,22 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return p.store.CompleteCertificateRevocationAuthorityTx(ctx, tx, e, nil)
 	case EventCertificateRevocationBatchApplied:
 		return p.applyCertificateRevocationBatchTx(ctx, tx, e)
+	case EventIdentityHandOverBatchAuthorized:
+		return p.applyIdentityHandOverBatchAuthorizedTx(ctx, tx, e)
+	case EventIdentityRevocationBatchAuthorized:
+		return p.applyIdentityRevocationBatchAuthorizedTx(ctx, tx, e)
 	case EventCertificateSubjectKeyCompromised:
 		return p.applyCertificateSubjectKeyCompromisedTx(ctx, tx, e)
+	case EventCertificateExpiring:
+		var pl struct {
+			CertificateID string    `json:"certificate_id"`
+			Serial        string    `json:"serial"`
+			NotAfter      time.Time `json:"not_after"`
+		}
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		return p.store.RestoreCertificateAlertTx(ctx, tx, e.TenantID, pl.CertificateID, pl.Serial, pl.NotAfter, e.Time)
 	case EventCertificateSuperseded:
 		var pl CertificateSuperseded
 		if err := decode(e, &pl); err != nil {
@@ -7975,6 +8579,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pl.CertificateDER}),
 			CreatedAt:      e.Time,
 		})
+	case EventCACertificateTakenBack:
+		return p.applyCertificateTakenBackTx(ctx, tx, e)
 	case EventCAEndEntityIssued:
 		legacyManagedLeaf, err := LegacyManagedCALeafEvidence(e)
 		if err != nil {
@@ -8113,6 +8719,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			issuedAt = e.Time
 		}
 		return p.store.RecordIssuedCertEventTx(ctx, tx, e, pl.CAID, pl.Serial, issuedAt)
+	case EventCAIntermediateCSRIssued:
+		return p.applyCAIntermediateCSRIssuedTx(ctx, tx, e)
 	case EventCACertificateRevoked:
 		var pl CACertificateRevoked
 		if err := decode(e, &pl); err != nil {
@@ -8136,7 +8744,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		}
 		return p.store.ApplyKeyCeremonyStartedTx(ctx, tx, store.KeyCeremony{
 			ID: pl.CeremonyID, TenantID: e.TenantID, Purpose: pl.Purpose, Threshold: pl.Threshold,
-			Status: "pending", Opener: pl.Opener, CreatedAt: e.Time,
+			Status: "pending", Opener: pl.Opener, CreatedAt: e.Time, Reviewed: pl.Reviewed,
 		})
 	case EventCACeremonyApproved:
 		var pl CACeremonyApproved
@@ -8211,6 +8819,15 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: %s requires predecessor_ca_id and successor_ca_id", e.Type)
 		}
 		return p.store.ApplyCAAuthorityRotatedTx(ctx, tx, e.TenantID, pl.PredecessorCAID, pl.SuccessorCAID)
+	case EventCAAuthorityLastCRLPublished:
+		var pl CAAuthorityLastCRLPublished
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.ID == "" || pl.CeremonyID == "" || pl.NextUpdate.IsZero() {
+			return fmt.Errorf("projections: %s requires the authority, ceremony and next update", e.Type)
+		}
+		return p.store.ApplyKeyCeremonyCompletedTx(ctx, tx, e.TenantID, pl.CeremonyID, e.Time)
 	case EventCAAuthorityRevoked:
 		var pl CAAuthorityRevoked
 		if err := decode(e, &pl); err != nil {
@@ -8418,83 +9035,18 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := ValidateAgentHeartbeat(schemaVersionOf(e), e.TenantID, pl); err != nil {
 			return err
 		}
-		lastSeen := e.Time
-		row := store.Agent{
-			ID: pl.ID, TenantID: e.TenantID, Name: pl.Agent, Status: pl.Status,
-			Version: pl.Version, Roles: pl.Roles, LastSeenAt: &lastSeen, CreatedAt: e.Time,
+		row, err := AgentHeartbeatRow(e.TenantID, pl, e.Time)
+		if err != nil {
+			return err
 		}
-		// A194: the agent's clock against the time this heartbeat was
-		// recorded. Both come off the event, so a replay records the same
-		// skew.
-		if pl.AgentTimeUnixMilli > 0 {
-			skew := pl.AgentTimeUnixMilli - e.Time.UnixMilli()
-			observed := e.Time
-			row.ClockSkewMillis, row.ClockSkewObservedAt = &skew, &observed
+		if row.HeartbeatDigest, err = AgentHeartbeatDigest(e.Data); err != nil {
+			return err
 		}
-		// B3: posture is written only when the beat carried it. A nil pointer
-		// leaves ReportedAt nil, and the upsert reads that as "this beat says
-		// nothing" rather than "this host is not serving".
-		if pl.WorkloadAPIServed != nil {
-			row.WorkloadAPIServed = *pl.WorkloadAPIServed
-			if pl.WorkloadAPISVIDs != nil {
-				row.WorkloadAPISVIDs = *pl.WorkloadAPISVIDs
-			}
-			reported := e.Time
-			row.WorkloadAPIReportedAt = &reported
+		row.HeartbeatRecordedAt = &e.Time
+		if err := p.store.ApplyAgentHeartbeatTx(ctx, tx, row); err != nil {
+			return err
 		}
-		if report := pl.EnrollmentProxy; report != nil {
-			row.EnrollmentProxyServing = report.Serving
-			row.EnrollmentProxySegment = report.Segment
-			row.EnrollmentProxyPublicURL = report.PublicURL
-			row.EnrollmentProxyHealthyUpstreams = report.HealthyUpstreams
-			row.EnrollmentProxyUnhealthyUpstreams = report.UnhealthyUpstreams
-			row.EnrollmentProxyUnknownUpstreams = report.UnknownUpstreams
-			row.EnrollmentProxyUpstreamFailures = report.UpstreamFailures
-			row.EnrollmentProxyForwarded = report.ForwardedRequests
-			row.EnrollmentProxyRefused = report.RefusedRequests
-			row.EnrollmentProxyLastForwardedAt = report.LastForwardedAt
-			row.EnrollmentProxyLastFailoverAt = report.LastFailoverAt
-			reported := e.Time
-			row.EnrollmentProxyReportedAt = &reported
-		}
-		if report := pl.RelayPlugins; report != nil {
-			row.RelayPlugins = report.Plugins
-			row.RelayPluginsStatement = report.Statement
-			row.RelayPluginsSignature = append([]byte(nil), report.Signature...)
-			row.RelayPluginsSignerFingerprint = report.SignerFingerprint
-			reported := time.Unix(report.IssuedAtUnix, 0).UTC()
-			row.RelayPluginsReportedAt = &reported
-		}
-		if report := pl.Executors; report != nil {
-			encoded, err := json.Marshal(report)
-			if err != nil {
-				return err
-			}
-			row.Executors = encoded
-			reported := e.Time
-			row.ExecutorsReportedAt = &reported
-		}
-		if report := pl.SSHKRL; report != nil {
-			encoded, err := json.Marshal(report.Receipt)
-			if err != nil {
-				return err
-			}
-			row.SSHKRL = encoded
-			row.SSHKRLStatement = report.Statement
-			row.SSHKRLSignature = append([]byte(nil), report.Signature...)
-			row.SSHKRLSignerFingerprint = report.SignerFingerprint
-			reported := time.Unix(report.IssuedAtUnix, 0).UTC()
-			row.SSHKRLReportedAt = &reported
-		}
-		if report := pl.RevocationCaches; report != nil {
-			row.RevocationCaches = report.Entries
-			row.RevocationCachesStatement = report.Statement
-			row.RevocationCachesSignature = append([]byte(nil), report.Signature...)
-			row.RevocationCachesSignerFingerprint = report.SignerFingerprint
-			reported := time.Unix(report.IssuedAtUnix, 0).UTC()
-			row.RevocationCachesReportedAt = &reported
-		}
-		return p.store.ApplyAgentHeartbeatTx(ctx, tx, row)
+		return p.store.MarkAgentCertificateUsedTx(ctx, tx, e.TenantID, pl.ID, pl.CertSerial)
 	case EventAgentCertEnrolled, EventAgentCertLegacyBound:
 		var pl AgentCertEnrolled
 		if err := decode(e, &pl); err != nil {
@@ -8505,10 +9057,16 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 				return err
 			}
 		}
-		return p.store.ApplyAgentCertificateBindingTx(ctx, tx, store.AgentCertificateBinding{
+		if err := p.store.ApplyAgentCertificateBindingTx(ctx, tx, store.AgentCertificateBinding{
 			TenantID: e.TenantID, AgentID: pl.ID, Serial: pl.Serial,
 			Fingerprint: pl.Fingerprint, NotAfter: pl.NotAfter, EventSeq: e.Sequence,
-		})
+		}); err != nil {
+			return err
+		}
+		if e.Type != EventAgentCertEnrolled {
+			return nil
+		}
+		return p.store.ApplyAgentEnrolledTx(ctx, tx, store.Agent{ID: pl.ID, TenantID: e.TenantID, Name: pl.Agent, CreatedAt: e.Time})
 	case EventAgentCertRenewed:
 		var pl AgentCertRenewed
 		if err := decode(e, &pl); err != nil {
@@ -8671,6 +9229,21 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		return p.store.ApplyProfileEditApprovalDecisionTx(ctx, tx, e.TenantID, pl.ID, pl.Approver, pl.SoleOperator, e.Time)
 	case EventProfileEditApprovalRefused:
 		return nil // audit only: a refused self-approval changes no parked state
+	case EventProfileEditApprovalDenied:
+		var pl ProfileEditApprovalDenied
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.ID == "" || pl.Approver == "" {
+			return nil
+		}
+		decision := "deny"
+		if pl.Withdrawn {
+			decision = "withdraw"
+		}
+		return p.store.ApplyProfileEditApprovalDeniedTx(ctx, tx, e.TenantID, pl.ID, store.ProfileEditApprovalDecision{
+			Approver: pl.Approver, Decision: decision, Reason: pl.Reason, At: e.Time.UTC(),
+		})
 	case EventDiscoverySegmentUpserted:
 		var pl DiscoverySegmentUpserted
 		if err := decode(e, &pl); err != nil {
@@ -8682,6 +9255,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			ProjectionEventID: e.ID, ProjectionEventSequence: e.Sequence,
 		})
 		return err
+	case EventDiscoverySourceDeleted:
+		return p.applyDiscoverySourceDeletedTx(ctx, tx, e)
 	case EventDiscoverySourceUpserted:
 		var pl DiscoverySourceUpserted
 		if err := decode(e, &pl); err != nil {
@@ -8750,6 +9325,12 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		}
 		return p.store.ApplyDiscoveryScheduleControlTx(ctx, tx, e.TenantID, pl.ID,
 			action, int64(e.Sequence), e.Time) // #nosec G115 -- checked against MaxInt64 above.
+	case EventInspectionDiscoveryQueued:
+		pl, err := inspectiondiscovery.DecodeCommand(e.Data)
+		if err != nil {
+			return err
+		}
+		return p.store.ApplyDiscoveryRunQueuedTx(ctx, tx, store.DiscoveryRun{ID: pl.ID, TenantID: e.TenantID, SourceID: pl.SourceID, ScheduleID: pl.ScheduleID, RetryOfRunID: pl.RetryOfRunID, Status: "queued", RequestedBy: pl.RequestedBy, Execution: pl.Execution, RequiredAgentRole: pl.RequiredAgentRole, RequiredAgentID: pl.RequiredAgentID, CreatedAt: e.Time})
 	case EventSSHTrustCollectionQueued:
 		pl, err := sshcollection.DecodeCommand(e.Data)
 		if err != nil {
@@ -8792,13 +9373,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			}
 			finding.AttackPathRefusedOrigin = receipt.RefusedOrigin
 		}
-		alertDestination, alertPayload, alertKey, err := discoveryUrgentRiskAlert(finding)
-		if err != nil {
-			return err
-		}
-		if err := p.store.ApplyDiscoveryFindingRecordedWithAlertTx(
-			ctx, tx, finding, alertDestination, alertPayload, alertKey,
-		); err != nil {
+		if err := p.store.ApplyDiscoveryFindingProjectedTx(ctx, tx, finding); err != nil {
 			return err
 		}
 		if pl.Kind != "ssh_key" || pl.Fingerprint == "" {
@@ -8903,7 +9478,10 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		// Fold the completed run into its source's coverage rollup in the
 		// same transaction; the run row just applied supplies the source
 		// identity (AN-2, idempotent by event sequence).
-		return p.store.ApplyDiscoveryCoverageRunTx(ctx, tx, e.TenantID, pl.ID, pl.Status, completedAt, e.Sequence)
+		if err := p.store.ApplyDiscoveryCoverageRunTx(ctx, tx, e.TenantID, pl.ID, pl.Status, completedAt, e.Sequence); err != nil {
+			return err
+		}
+		return p.applyDiscoveryRunDigest(ctx, tx, e.TenantID, pl.ID, completedAt)
 	case EventADCSInventoryObserved:
 		pl, err := adcsdiscovery.DecodeInventoryObservation(schemaVersionOf(e), e.Data)
 		if err != nil {
@@ -9077,7 +9655,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			})
 		}
 		return p.store.ApplyRevocationEndpointHealthObservedTx(ctx, tx, rows)
-	case EventMigrationRunRecorded:
+	case EventMigrationRunRecorded, EventMigrationLedRunStarted, EventMigrationLedRunAdvanced:
 		var pl MigrationRunRecorded
 		if err := decode(e, &pl); err != nil {
 			return err
@@ -9265,7 +9843,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			Fingerprint: pl.Fingerprint, Status: pl.Status,
 			WindowStart: pl.WindowStart, WindowEnd: pl.WindowEnd,
 			UpdatedAt: e.Time, FetchedAt: fetchedAt, NextPollAt: pl.NextPollAt,
-			FailureCount: pl.FailureCount, ErrorClass: pl.ErrorClass, Provenance: pl.Provenance,
+			FailureCount: pl.FailureCount, ExplanationURL: pl.ExplanationURL, ErrorClass: pl.ErrorClass, Provenance: pl.Provenance,
 			EventID: e.ID, EventSequence: e.Sequence,
 		})
 	case EventACMEDNS01Preflighted:
@@ -9325,7 +9903,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		if pl.ID == "" || pl.Name == "" || pl.Method == "" {
-			return fmt.Errorf("projections: %s requires id, name, and method", e.Type)
+			return store.Contradiction(fmt.Errorf("projections: %s requires id, name, and method", e.Type))
 		}
 		// M0066: an older event replayed after a newer one changes nothing.
 		if stale, err := p.store.WorkloadAttesterTrustEventStaleTx(ctx, tx, e.TenantID, pl.ID, e.Sequence); err != nil || stale {
@@ -9339,7 +9917,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			RotationVersion: pl.RotationVersion, CreatedAt: e.Time, UpdatedAt: e.Time,
 			SelfAuthenticating: pl.SelfAuthenticating, AllowedOwners: pl.AllowedOwners,
 			AllowedOwnerIDs: pl.AllowedOwnerIDs, AllowedRepositoryIDs: pl.AllowedRepositoryIDs,
-			AllowedAccounts: pl.AllowedAccounts, AllowedNamespaces: pl.AllowedNamespaces,
+			AllowedAccounts: pl.AllowedAccounts, AllowedNamespaces: pl.AllowedNamespaces, AllowedServiceAccounts: pl.AllowedServiceAccounts,
 			MaxAgeSeconds: pl.MaxAgeSeconds,
 		}); err != nil {
 			return err
@@ -9434,11 +10012,15 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if delivery == "" {
 			delivery = "audit_export"
 		}
+		nextRunAt := e.Time.Add(time.Duration(pl.IntervalSeconds) * time.Second)
+		if pl.RunNow {
+			nextRunAt = e.Time
+		}
 		return p.store.ApplyComplianceReportScheduleUpsertedTx(ctx, tx, store.ComplianceReportSchedule{
 			ID: pl.ID, TenantID: e.TenantID, Framework: pl.Framework, Name: pl.Name,
 			ReportType: pl.ReportType, IntervalSeconds: pl.IntervalSeconds, Enabled: pl.Enabled,
 			Delivery: delivery, RecipientRef: pl.RecipientRef, Dispatch: pl.Dispatch,
-			NextRunAt: e.Time.Add(time.Duration(pl.IntervalSeconds) * time.Second),
+			NextRunAt: nextRunAt,
 			CreatedAt: e.Time, UpdatedAt: e.Time,
 		})
 	case EventComplianceReportRunRecorded:
@@ -9478,8 +10060,17 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if pl.ID == "" || pl.FromPhase == "" || pl.Phase == "" {
 			return fmt.Errorf("projections: %s requires id, from_phase and phase", e.Type)
 		}
+		if pl.FromPhase == store.SecretStaticRotationRetirePending {
+			if pl.Phase != store.SecretStaticRotationVerified {
+				return fmt.Errorf("projections: %s from retire_pending can only verify again", e.Type)
+			}
+			return p.store.ApplySecretStaticRotationRetirementRetriedTx(ctx, tx, store.SecretStaticRotationAdvance{
+				TenantID: e.TenantID, ID: pl.ID, TenantEpoch: pl.TenantEpoch, RetireAttempt: pl.RetireAttempt, At: e.Time,
+			})
+		}
 		err := p.store.ApplySecretStaticRotationAdvancedTx(ctx, tx, store.SecretStaticRotationAdvance{
-			TenantID: e.TenantID, ID: pl.ID, TenantEpoch: pl.TenantEpoch, FromPhase: pl.FromPhase, Phase: pl.Phase,
+			RetireAttempt: pl.RetireAttempt,
+			TenantID:      e.TenantID, ID: pl.ID, TenantEpoch: pl.TenantEpoch, FromPhase: pl.FromPhase, Phase: pl.Phase,
 			ProviderType: pl.ProviderType, NewRef: pl.NewRef, SealedNew: pl.SealedNew, SealedOld: pl.SealedOld, SealedPreparation: pl.SealedPreparation,
 			ResultVersion: pl.ResultVersion, RestoredVersion: pl.RestoredVersion, VerifyMode: pl.VerifyMode,
 			Error: pl.Error, NewExpiresAt: pl.NewExpiresAt, RetireNotBefore: pl.RetireNotBefore, At: e.Time,
@@ -9514,7 +10105,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			Key: pl.Key, OldRef: pl.OldRef, ReferenceProviderType: referenceProviderType, IntervalSeconds: pl.IntervalSeconds,
 			ConfigEventSequence: e.Sequence, Enabled: pl.Enabled, NextRunAt: nextRunAt,
 			CreatedAt: e.Time, UpdatedAt: e.Time, Consumers: pl.Consumers, RetireAfterSeconds: pl.RetireAfterSeconds,
-			SinglePhaseAcknowledged: pl.SinglePhaseAcknowledged, TTLSeconds: pl.TTLSeconds,
+			SinglePhaseAcknowledged: pl.SinglePhaseAcknowledged, ValueFormAccepted: pl.ValueFormAccepted, TTLSeconds: pl.TTLSeconds,
+			DefinedByRef: eventActorRef(e),
 		})
 	case EventSecretRotationSchedulePaused, EventSecretRotationScheduleResumed, EventSecretRotationScheduleRetired:
 		expectedAction := map[string]string{
@@ -9564,7 +10156,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		case rotationcommand.LegacyBoundEventSchemaVersion:
 			if pl.Provider == "" || pl.Key == "" || pl.OldRef == "" || pl.IntervalSeconds <= 0 ||
 				configSequence == 0 || pl.RequestBinding == "" ||
-				e.Actor == nil || e.Actor.Subject != "secret-rotation-schedule:"+pl.ScheduleID ||
+				e.Actor == nil || e.Actor.Subject != store.SecretRotationScheduleAuthority+pl.ScheduleID ||
 				!rotationcommand.LegacyMatches(e.TenantID, pl.ScheduleID, pl.RunID,
 					pl.DueAt, pl.CommandKey, e.ID) {
 				return fmt.Errorf("projections: %s v%d requires one exact deterministic due-edge tuple", e.Type, schemaVersionOf(e))
@@ -9573,7 +10165,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			if pl.Provider == "" || pl.Key == "" || pl.OldRef == "" || pl.IntervalSeconds <= 0 ||
 				configSequence == 0 || pl.RequestBinding == "" ||
 				pl.TenantRegistrationEventID == "" || registrationSequence == 0 ||
-				e.Actor == nil || e.Actor.Subject != "secret-rotation-schedule:"+pl.ScheduleID ||
+				e.Actor == nil || e.Actor.Subject != store.SecretRotationScheduleAuthority+pl.ScheduleID ||
 				!rotationcommand.MatchesVersion(schemaVersionOf(e), e.TenantID, registrationSequence,
 					pl.ScheduleID, pl.RunID, pl.DueAt, pl.CommandKey, e.ID) {
 				return fmt.Errorf("projections: %s v%d requires one exact deterministic due-edge tuple", e.Type, schemaVersionOf(e))
@@ -9588,7 +10180,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			Key: pl.Key, OldRef: pl.OldRef, IntervalSeconds: pl.IntervalSeconds,
 			ConfigEventSequence: configSequence, CommandKey: pl.CommandKey,
 			RequestBinding: pl.RequestBinding, Status: pl.Status,
-			NewRef: pl.NewRef, Error: pl.Error, RanAt: e.Time,
+			NewRef: pl.NewRef, Error: pl.Error, RanAt: e.Time, MissedEdges: pl.MissedEdges,
 			EventID: e.ID, EventType: e.Type, EventSequence: e.Sequence,
 			EventDigest: cryptoboundary.SHA256Hex(e.Data),
 		})
@@ -9618,6 +10210,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		}
 		if e.SchemaVersion < NotificationDeliveryRoutingSchemaVersion && (pl.RoutingSource != "" || pl.RoutingPolicyID != "" || pl.RoutingPolicyScope != "" || pl.RoutingPolicyDigest != "") {
 			return fmt.Errorf("projections: notification delivery schema 1 cannot carry routing evidence")
+		}
+		if pl.RefinedRoutingSource != "" {
+			pl.RoutingSource = pl.RefinedRoutingSource
 		}
 		deliveredAt := pl.DeliveredAt
 		if deliveredAt.IsZero() {
@@ -9707,6 +10302,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		return p.store.DeleteNotificationRoutingPolicyTx(ctx, tx, e.TenantID, pl.ID)
+	case EventNotificationRetryRequested:
+		return p.applyNotificationRetryTx(ctx, tx, e)
 	case EventNotificationRead:
 		var pl NotificationRead
 		if err := decode(e, &pl); err != nil {
@@ -9854,11 +10451,11 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		if pl.Destination == "connector.rollback" && pl.Status == "rolled_back" && pl.Fingerprint != "" {
-			// A180: and about a rollback, which changes what the endpoint serves.
 			identityID := ""
 			if pl.IdentityID != nil {
 				identityID = *pl.IdentityID
 			}
+			// A180: and about a rollback, which changes what the endpoint serves.
 			if err := p.store.QueueObserverEventTx(ctx, tx, store.ObserverEvent{
 				ID: "rollback:" + pl.ID, Type: store.ObserverEventRollbackCompleted, TenantID: e.TenantID,
 				OccurredAt: e.Time, IdentityID: identityID, CurrentFingerprint: pl.Fingerprint, RollbackReceiptID: pl.ID,
@@ -10227,7 +10824,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			RequestedByRef: pl.RequestedByRef,
 			Reason:         pl.Reason,
 			Selectors:      pl.Selectors,
-			Counts:         pl.Counts,
+			Counts:         pl.AllCounts(),
 			ErasedAt:       e.Time,
 		}
 		if schemaVersionOf(e) >= PrivacySubjectErasedOperationEventSchemaVersion {
@@ -10286,7 +10883,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: SCIM member metadata requires schema %d", TenantMemberSCIMSchemaVersion)
 		}
 		if pl.Subject == "" {
-			return fmt.Errorf("projections: %s requires subject", e.Type)
+			return store.Contradiction(fmt.Errorf("projections: %s requires subject", e.Type))
 		}
 		if err := p.store.CompleteTenantMemberUpsertCommandTx(ctx, tx, e.TenantID, pl.Subject, e); err != nil {
 			return err
@@ -10302,10 +10899,15 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if source == "" {
 			source = "manual"
 		}
+		if err := p.store.NoteRemovedRolesTx(ctx, tx, e.TenantID, pl.Subject, pl.Roles, actorSubject(e), e.Time, e.Sequence); err != nil {
+			return err
+		}
 		return p.store.ApplyTenantMemberUpsertedTx(ctx, tx, store.TenantMember{
 			TenantID: e.TenantID, Subject: pl.Subject, DisplayName: pl.DisplayName, SCIM: normalizedSCIMIdentity(pl.SCIM),
 			Email: pl.Email, Roles: pl.Roles, Source: source, Status: "active",
-			CreatedAt: e.Time, UpdatedAt: e.Time, EventSequence: e.Sequence,
+			// The record of the change says who made it: a member who made it wrote their own name.
+			NameBySelf: actorSubject(e) == pl.Subject,
+			CreatedAt:  e.Time, UpdatedAt: e.Time, EventSequence: e.Sequence,
 		})
 	case EventTenantMemberLoginSourceBound:
 		var pl TenantMemberLoginSourceBound
@@ -10325,7 +10927,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: SCIM member metadata requires schema %d", TenantMemberSCIMSchemaVersion)
 		}
 		if pl.Subject == "" {
-			return fmt.Errorf("projections: %s requires subject", e.Type)
+			return store.Contradiction(fmt.Errorf("projections: %s requires subject", e.Type))
 		}
 		if err := p.store.CompleteTenantMemberOffboardCommandTx(ctx, tx, e.TenantID, pl.Subject, e); err != nil {
 			return err
@@ -10341,6 +10943,9 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 				return p.store.RevokeLocalPasskeysTx(ctx, tx, e.TenantID, privacyref.SubjectRef(e.TenantID, pl.Subject), e.Sequence)
 			}
 			return nil
+		}
+		if err := p.store.NoteRemovedRolesTx(ctx, tx, e.TenantID, pl.Subject, nil, actorSubject(e), e.Time, e.Sequence); err != nil {
+			return err
 		}
 		if err := p.store.ApplyTenantMemberOffboardedTx(ctx, tx, store.TenantMember{
 			TenantID: e.TenantID, Subject: pl.Subject, Status: "offboarded", SCIM: normalizedSCIMIdentity(pl.SCIM),
@@ -10367,6 +10972,8 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			ID: pl.ID, TenantID: e.TenantID, TokenHash: pl.TokenHash, Subject: pl.Subject,
 			Scopes: pl.Scopes, ExpiresAt: pl.ExpiresAt, CreatedAt: e.Time,
 			Delegated: apiTokenMintedForAnother(e.Actor, pl.Subject), MintedBy: apiTokenMinter(e.Actor), MintedVia: pl.MintedVia, Origin: apiTokenOrigin(e.Actor, pl.Origin), EventSequence: e.Sequence,
+			MadeOnHostBy: pl.MadeOnHostBy, MadeOnHost: pl.MadeOnHost,
+			LimitAuthorityID: pl.AuthorityID, LimitProfileName: pl.ProfileName, OwnerID: pl.OwnerID,
 		})
 	case EventAPITokenRevoked:
 		var pl APITokenRevoked
@@ -10374,7 +10981,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return err
 		}
 		if pl.ID == "" {
-			return fmt.Errorf("projections: %s requires id", e.Type)
+			return store.Contradiction(fmt.Errorf("projections: %s requires id", e.Type))
 		}
 		// Recovery already owns this command row before it projects the event.
 		// Catch-up replay must take the same lock first; touching api_tokens
@@ -10480,7 +11087,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: incomplete %s", e.Type)
 		}
 		return p.store.ApplyAWSHoneyTokenRearmedTx(ctx, tx, e.TenantID, pl.ID, pl.ExpectedGeneration)
-	case EventPAMSessionActivationRequested:
+	case EventPAMSessionActivationRequested, EventPAMSessionActivationRepeated:
 		var pl PAMSessionActivationRequested
 		if err := decode(e, &pl); err != nil {
 			return err
@@ -10503,6 +11110,24 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		}
 		if pl.TargetType != "" && !PAMDatabaseTargetType(pl.TargetType) {
 			return fmt.Errorf("projections: invalid PAM activation target type %q", pl.TargetType)
+		}
+		return nil
+	case EventPAMSessionActivationReleased:
+		var pl PAMSessionActivationReleased
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.ID == "" || pl.RequestID == "" || pl.ActivationEventID == "" || pl.ApprovalRequestID == "" {
+			return fmt.Errorf("projections: incomplete %s", e.Type)
+		}
+		return p.store.ReleaseOperationApprovalTx(ctx, tx, e.TenantID, pl.ApprovalRequestID, pl.ActivationEventID, e.Time)
+	case EventPAMSessionTargetCleanup:
+		var pl PAMSessionTargetCleanup
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.ID == "" || pl.LeaseID == "" || (pl.Status != PAMTargetCleanupWaiting && pl.Status != PAMTargetCleanupRemoved) {
+			return fmt.Errorf("projections: incomplete %s", e.Type)
 		}
 		return nil
 	case EventPAMSSHSigningRecoveryRequested:
@@ -10538,6 +11163,23 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			Port: pl.Port, Principals: pl.Principals, RegisteredBy: pl.RegisteredBy,
 			RegisteredAt: e.Time, GatewayAgentID: pl.GatewayAgentID, GatewayAddress: pl.GatewayAddress,
 			HostKeyFingerprints: pl.HostKeyFingerprints, AccountSecret: pl.AccountSecret, Folder: pl.Folder, Web: pl.Web,
+		})
+	case EventPAMTargetUpdated:
+		var pl PAMTargetUpdated
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.ID == "" || pl.TargetType == "" || pl.UpdatedBy == "" || pl.Revision < 2 {
+			return fmt.Errorf("projections: incomplete %s", e.Type)
+		}
+		changed := e.Time
+		return p.store.ApplyPAMTargetUpdatedTx(ctx, tx, store.PAMTarget{
+			AllowPersonalSessions: pl.AllowPersonalSessions,
+			TenantID:              e.TenantID, TargetType: pl.TargetType, ID: pl.ID,
+			ProviderID: pl.ProviderID, AllowedRoles: pl.AllowedRoles, Host: pl.Host,
+			Port: pl.Port, Principals: pl.Principals, GatewayAgentID: pl.GatewayAgentID, GatewayAddress: pl.GatewayAddress,
+			HostKeyFingerprints: pl.HostKeyFingerprints, AccountSecret: pl.AccountSecret, Folder: pl.Folder, Web: pl.Web,
+			Revision: pl.Revision, UpdatedAt: &changed,
 		})
 	case EventPAMRecordingChunkStored:
 		var pl PAMRecordingChunkStored
@@ -10638,9 +11280,10 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 		if err := decode(e, &pl); err != nil {
 			return err
 		}
-		switch pl.Status {
-		case "healthy", "rejected", "expired", "locked", "unreachable", "error", "not_supported", "lockout_risk":
-		default:
+		if pl.RefinedStatus != "" {
+			pl.Status = pl.RefinedStatus
+		}
+		if !slices.Contains(PAMAccountHealthStatuses(), pl.Status) {
 			return fmt.Errorf("projections: %s has an unknown status", e.Type)
 		}
 		if pl.TargetType == "" || pl.TargetID == "" || pl.ProviderID == "" || pl.Attempts < 0 || pl.CheckedAt.IsZero() {
@@ -10879,6 +11522,15 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: incomplete %s", e.Type)
 		}
 		return p.store.ApplyPAMEmergencyRespondersSetSoleTx(ctx, tx, e.TenantID, pl.Subjects, pl.Actor, pl.At, pl.SoleOperator)
+	case EventPAMEmergencyResponderRemoved:
+		var pl PAMEmergencyResponderRemoved
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.Subject == "" || pl.At.IsZero() {
+			return fmt.Errorf("projections: incomplete %s", e.Type)
+		}
+		return p.store.ApplyPAMEmergencyResponderRemovedTx(ctx, tx, e.TenantID, pl.Subject)
 	case EventPAMEmergencyOpened:
 		var pl PAMEmergencyOpened
 		if err := decode(e, &pl); err != nil {
@@ -10888,9 +11540,27 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			len(pl.NotifiedApprovers) > MaxPAMEmergencyNamedApprovers || slices.Contains(pl.NotifiedApprovers, "") {
 			return fmt.Errorf("projections: incomplete %s", e.Type)
 		}
-		return p.store.ApplyPAMEmergencyOpenedTx(ctx, tx, e.TenantID, store.PAMEmergencyGrant{SessionID: pl.SessionID, Responder: pl.Responder,
+		if err := p.store.ApplyPAMEmergencyOpenedTx(ctx, tx, e.TenantID, store.PAMEmergencyGrant{SessionID: pl.SessionID, Responder: pl.Responder,
 			Reason: pl.Reason, TargetType: pl.TargetType, TargetID: pl.TargetID, Role: pl.Role, OpenedAt: pl.OpenedAt, ExpiresAt: pl.ExpiresAt,
-			NotifiedApprovers: pl.NotifiedApprovers})
+			NotifiedApprovers: pl.NotifiedApprovers}); err != nil {
+			return err
+		}
+		if pl.TargetType == "ssh" {
+			// The opening signs a certificate next. Recording the signing
+			// before it starts lets the recovery worker revoke a certificate
+			// whose session never became durable, as for an approved open.
+			return p.store.ApplyPAMSSHActivationRequestedTx(ctx, tx, e.TenantID, pl.SessionID, pl.SessionID, e.Time)
+		}
+		return nil
+	case EventPAMEmergencyFailed:
+		var pl PAMEmergencyFailed
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.SessionID == "" || pl.At.IsZero() {
+			return fmt.Errorf("projections: incomplete %s", e.Type)
+		}
+		return p.store.ApplyPAMEmergencyFailedTx(ctx, tx, e.TenantID, pl.SessionID, pl.Failure)
 	case EventPAMEmergencyReviewed:
 		var pl PAMEmergencyReviewed
 		if err := decode(e, &pl); err != nil {
@@ -11023,6 +11693,25 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 			return fmt.Errorf("projections: incomplete %s", e.Type)
 		}
 		return p.store.ApplyPAMRecordingLegalHoldTx(ctx, tx, e.TenantID, pl.ID, pl.Hold, pl.Reason)
+	case EventPAMRecordingHoldAdded:
+		var pl PAMRecordingHoldAdded
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.ID == "" || pl.Reason == "" {
+			return fmt.Errorf("projections: incomplete %s", e.Type)
+		}
+		return p.store.ApplyPAMRecordingHoldAddedTx(ctx, tx, store.PAMRecordingHold{TenantID: e.TenantID, SessionID: pl.ID,
+			CaseID: pl.CaseID, Subject: pl.Subject, Reason: pl.Reason, PlacedBy: pl.Actor, PlacedAt: pl.At})
+	case EventPAMRecordingHoldRemoved:
+		var pl PAMRecordingHoldRemoved
+		if err := decode(e, &pl); err != nil {
+			return err
+		}
+		if pl.ID == "" || pl.Actor == "" {
+			return fmt.Errorf("projections: incomplete %s", e.Type)
+		}
+		return p.store.ApplyPAMRecordingHoldRemovedTx(ctx, tx, e.TenantID, pl.ID, pl.CaseID, pl.Subject)
 	case EventPAMRecordingDeleted:
 		var pl PAMRecordingDeleted
 		if err := decode(e, &pl); err != nil {
@@ -11719,8 +12408,7 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 					!pl.OwnershipReadiness.EvaluatedAt.Equal(e.Time) {
 					return fmt.Errorf("projections: %s v%d is missing exact ownership-readiness authority", e.Type, schemaVersionOf(e))
 				}
-				if err := p.store.ValidateOwnershipReadinessEvidenceTx(ctx, tx, e.TenantID,
-					*pl.OwnershipReadiness, p.ownershipAttestationCadence); err != nil {
+				if err := p.store.ValidateOwnershipReadinessEvidenceTx(ctx, tx, e.TenantID, *pl.OwnershipReadiness); err != nil {
 					return fmt.Errorf("projections: %s ownership-readiness authority: %w", e.Type, err)
 				}
 			} else if pl.OwnershipReadiness != nil {
@@ -11754,6 +12442,11 @@ func (p *Projector) applyCoreEventTx(ctx context.Context, tx pgx.Tx, e events.Ev
 				}); err != nil {
 					return err
 				}
+			}
+			if pl.To == "handed_over" {
+				// Work queued for the site ends here; nothing else is terminal about it.
+				_, err := p.stopIdentityWorkTx(ctx, tx, e.TenantID, pl.IdentityID, time.Now().UTC())
+				return err
 			}
 			if pl.To == "revoked" || pl.To == "retired" {
 				if _, err := p.stopIdentityWorkTx(ctx, tx, e.TenantID, pl.IdentityID, time.Now().UTC()); err != nil {
@@ -11847,18 +12540,6 @@ type adcsTemplateDriftAlert struct {
 	Severity    string `json:"severity,omitempty"`
 }
 
-// discoveryRiskAlert mirrors the credential-free subset consumed by notify.
-// Importing notify here would create a cycle because notification delivery
-// projects its own receipt events; JSON is the stable outbox boundary.
-type discoveryRiskAlert struct {
-	Kind        string `json:"kind"`
-	TenantID    string `json:"tenant_id"`
-	OperationID string `json:"operation_id"`
-	Subject     string `json:"subject"`
-	Detail      string `json:"detail"`
-	Severity    string `json:"severity"`
-}
-
 // pamCommandRiskAlertPayload mirrors the subset of notify.Alert a session
 // risk alert carries (A275); JSON is the outbox contract, as for discovery.
 type pamCommandRiskAlertPayload struct {
@@ -11926,52 +12607,6 @@ func PAMCommandRiskAlert(tenantID string, pl PAMCommandAlerted) ([]byte, string,
 	return payload, key, nil
 }
 
-func discoveryUrgentRiskAlert(finding store.DiscoveryFinding) (string, []byte, string, error) {
-	urgency := risk.DiscoveryUrgency(finding.RiskScore)
-	if urgency == "" {
-		return "", nil, "", nil
-	}
-	var metadata struct {
-		DisplayName string `json:"display_name"`
-		Principal   string `json:"principal"`
-	}
-	if len(finding.Metadata) != 0 {
-		if err := json.Unmarshal(finding.Metadata, &metadata); err != nil {
-			return "", nil, "", fmt.Errorf("projections: decode discovery risk metadata: %w", err)
-		}
-	}
-	subject := strings.TrimSpace(metadata.DisplayName)
-	if subject == "" {
-		subject = strings.TrimSpace(metadata.Principal)
-	}
-	if subject == "" {
-		subject = strings.TrimSpace(finding.Ref)
-	}
-	if subject == "" {
-		subject = finding.ID
-	}
-	severity := "warning"
-	if urgency == "critical" {
-		severity = "critical"
-	}
-	key := "urgent-risk:" + finding.ID
-	payload, err := json.Marshal(discoveryRiskAlert{
-		Kind:        "risk.urgent",
-		TenantID:    finding.TenantID,
-		OperationID: key,
-		Subject:     subject,
-		Detail: fmt.Sprintf(
-			"Canonical urgent-risk summary includes this discovery at score %d; review discovery.finding:%s.",
-			finding.RiskScore, finding.ID,
-		),
-		Severity: severity,
-	})
-	if err != nil {
-		return "", nil, "", fmt.Errorf("projections: encode discovery risk alert: %w", err)
-	}
-	return "notification.risk", payload, key, nil
-}
-
 func adcsDriftTemplateNames(pl ADCSTemplateDriftObserved) []string {
 	seen := make(map[string]bool)
 	for _, change := range pl.Changes {
@@ -12037,6 +12672,11 @@ func validateLifecycleApprovalShape(e events.Event, pl identityTransition) error
 	if pl.OwnershipReadiness != nil &&
 		(pl.IdentityID == "" || pl.OwnershipReadiness.IdentityID != pl.IdentityID) {
 		return fmt.Errorf("projections: %s ownership-readiness target mismatch", e.Type)
+	}
+	// Only a certificate that was in service may go on without a confirmed owner record.
+	if pl.OwnershipReadiness != nil && pl.OwnershipReadiness.Mode == store.OwnershipReadinessLapsed &&
+		e.Type != EventIdentityRenewed && e.Type != EventIdentityRenewalRecovered {
+		return fmt.Errorf("projections: %s needs a confirmed owner record", e.Type)
 	}
 	hasApproval := pl.Approval != nil
 	hasIssuance := pl.Issuance != nil
@@ -12151,7 +12791,11 @@ func validateLifecycleApprovalShape(e events.Event, pl identityTransition) error
 		if pl.SideEffect == nil || !pl.SideEffect.Completed ||
 			pl.SideEffect.Destination != destination ||
 			pl.SideEffect.IdempotencyKey != lifecycleApprovalOutboxKey(e.ID, pl.IdempotencyKey) ||
-			len(pl.SideEffect.Payload) != 0 || pl.SideEffect.RequiredAgentRole != "" {
+			len(pl.SideEffect.Payload) != 0 || pl.SideEffect.RequiredAgentRole != "" ||
+			// A host's signed installation check completes the first deployed edge of a
+			// certificate that the requester installed, and no other.
+			pl.SideEffect.ConfirmedBy != "" &&
+				(e.Type != EventIdentityDeployed || pl.SideEffect.ConfirmedBy != InstallationCheckCompletedDestination) {
 			return fmt.Errorf("projections: %s completed side-effect receipt mismatch", e.Type)
 		}
 		return nil
@@ -12746,6 +13390,13 @@ func (p *Projector) projectCatchUpAdmitted(ctx context.Context, log *events.Log)
 
 func (p *Projector) projectCatchUpWithPrivacyBarrier(ctx context.Context, log *events.Log) error {
 	return p.store.WithProjectionLock(ctx, func(locked context.Context) error {
+		p.catchUpMu.Lock()
+		defer p.catchUpMu.Unlock()
+		// The erasure plan and the checks of retained history are only needed
+		// for events that are read.
+		if done, err := p.catchUpNothingNew(locked, log); err != nil || done {
+			return err
+		}
 		for {
 			err := p.withErasedHistory(locked, log, func(read context.Context) error {
 				// The tail can advance PostgreSQL while the finite privacy plan is
@@ -12792,8 +13443,11 @@ func requireCatchUpHead(ctx context.Context, log *events.Log, from, plannedHead 
 
 func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *events.Log) error {
 	quarantine := newTenantPoisonQuarantine(p.store)
-	if err := p.validateSecretSyncRetainedHistory(ctx, log, true, true); err != nil {
-		return err
+	var kept *catchUpMemory
+	rebuilt := false
+	rebuild := func(ctx context.Context) error {
+		rebuilt, p.catchUpKept = true, nil
+		return p.rebuildWithPrivacyBarrier(ctx, log)
 	}
 	// The caller already owns the projection advisory lock and one finite
 	// current-custody verified history view. Preflights, optional projections,
@@ -12804,7 +13458,7 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 			return fmt.Errorf("projections: inspect external issuer provenance: %w", err)
 		}
 		if externalIssuer {
-			if err := p.rebuildWithPrivacyBarrier(ctx, log); err != nil {
+			if err := rebuild(ctx); err != nil {
 				return fmt.Errorf("projections: rebuild external issuer provenance from retained history: %w", err)
 			}
 			return nil
@@ -12814,7 +13468,7 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 			return fmt.Errorf("projections: inspect derivable key origins: %w", err)
 		}
 		if derivedOrigin {
-			if err := p.rebuildWithPrivacyBarrier(ctx, log); err != nil {
+			if err := rebuild(ctx); err != nil {
 				return fmt.Errorf("projections: rebuild derived key origins from retained history: %w", err)
 			}
 			return nil
@@ -12824,7 +13478,7 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 			return fmt.Errorf("projections: inspect legacy managed CA inventory: %w", err)
 		}
 		if legacyManagedLeaf {
-			if err := p.rebuildWithPrivacyBarrier(ctx, log); err != nil {
+			if err := rebuild(ctx); err != nil {
 				return fmt.Errorf("projections: rebuild legacy managed CA inventory from retained history: %w", err)
 			}
 			return nil
@@ -12838,7 +13492,7 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 			// Rebuild atomically from retained authority before a lagging durable tail
 			// can consume old successes over them. A crash/error leaves the old model
 			// intact, so the next boot still takes this recovery path.
-			if err := p.rebuildWithPrivacyBarrier(ctx, log); err != nil {
+			if err := rebuild(ctx); err != nil {
 				return fmt.Errorf("projections: rebuild legacy rollback receipt order from retained history: %w", err)
 			}
 			return nil
@@ -12860,6 +13514,12 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 			if err := requireCatchUpHead(readCtx, log, from, replayHead); err != nil {
 				return err
 			}
+			if kept, err = p.lifecyclesThrough(readCtx, log, replayHead, from, quarantine); err != nil {
+				return err
+			}
+			if err := p.checkSecretSyncTerminalRows(readCtx, kept.secret, quarantine, true, true); err != nil {
+				return err
+			}
 			if err := p.backfillBreakglassIssueReceipts(readCtx, log, replayHead); err != nil {
 				return fmt.Errorf("projections: backfill online break-glass issue receipts: %w", err)
 			}
@@ -12872,14 +13532,10 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 			if err := p.backfillCertificateReprotectionIssuerNames(readCtx, log, replayHead); err != nil {
 				return fmt.Errorf("projections: backfill CA re-protection issuer names: %w", err)
 			}
-			secretAuthority, err := classifySecretSyncLifecycleThrough(readCtx, log, replayHead, quarantine)
-			if err != nil {
-				return fmt.Errorf("projections: classify catch-up secret-sync lifecycle: %w", err)
+			if err := p.completeRotationSchedules(readCtx, log); err != nil {
+				return fmt.Errorf("projections: complete rotation schedules: %w", err)
 			}
-			dynamicSecretAuthority, err := classifyDynamicSecretLifecycleThrough(readCtx, log, replayHead, quarantine)
-			if err != nil {
-				return fmt.Errorf("projections: classify catch-up dynamic-secret lifecycle: %w", err)
-			}
+			secretAuthority, dynamicSecretAuthority := kept.secret, kept.dynamic
 			if err := p.rebuildEventProjectionsThrough(readCtx, log, replayHead, quarantine,
 				secretAuthority.quarantinePlan, dynamicSecretAuthority.quarantinePlan); err != nil {
 				return err
@@ -12909,8 +13565,10 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 						}
 						skip = skip || skipDynamicSecret
 						if !skip {
-							if err := quarantine.apply(readCtx, e, func() error {
-								return p.applyCore(governanceDecisionHistoryReplay(readCtx), e)
+							if err := p.holdFailedErasure(readCtx, e, func() error {
+								return quarantine.apply(readCtx, e, func() error {
+									return p.applyCore(governanceDecisionHistoryReplay(readCtx), e)
+								})
 							}); err != nil {
 								return err
 							}
@@ -12935,13 +13593,24 @@ func (p *Projector) projectCatchUpFromPlannedHistory(ctx context.Context, log *e
 				if err := p.store.AdvanceProjectionCheckpoint(readCtx, replayHead); err != nil {
 					return fmt.Errorf("projections: advance checkpoint: %w", err)
 				}
+				// This program projected these events itself, so the recovery
+				// passes for older programs need not look at them.
+				if err := p.store.AdvanceProjectionRecoveryCursors(readCtx, from, replayHead); err != nil {
+					return err
+				}
 			}
+			kept.checkpoint = replayHead
 			return nil
 		})
 	}); err != nil {
 		return err
 	}
-	return p.validateSecretSyncRetainedHistory(ctx, log, true, false)
+	if rebuilt || kept == nil {
+		return nil // the rebuild checked the retained history itself
+	}
+	return log.WithHistoryRead(ctx, func(readCtx context.Context) error {
+		return p.checkSecretSyncTerminalRows(readCtx, kept.secret, quarantine, true, false)
+	})
 }
 
 // checkpointEvery is how many events ProjectCatchUp applies between watermark
@@ -12988,8 +13657,9 @@ func (p *Projector) rebuildFromPlannedHistory(ctx context.Context, log *events.L
 		eventCheckpoints := map[string]audit.Checkpoint{}
 		quarantine := newTenantPoisonQuarantine(p.store)
 		// This rebuild re-derives every tenant from the start of history, so it
-		// alone may end a quarantine whose failed event has an audited resolution.
-		quarantine.clearResolved = true
+		// judges every quarantine again: a marker returns only for a record that
+		// still cannot be applied.
+		quarantine.rejudge = true
 		secretAuthority, err := classifySecretSyncLifecycleThrough(readCtx, log, replayHead, quarantine)
 		if err != nil {
 			return fmt.Errorf("projections: preflight secret-sync lifecycle: %w", err)
@@ -13100,6 +13770,9 @@ func (p *Projector) rebuildFromPlannedHistory(ctx context.Context, log *events.L
 			readCtx = rebuildCtx
 			crlReplay, err := newCRLPublicationReplay(readCtx, tx)
 			if err != nil {
+				return err
+			}
+			if err := quarantine.startRejudging(readCtx, tx); err != nil {
 				return err
 			}
 			if err := p.resetEventProjectionsTx(readCtx, tx); err != nil {
@@ -13484,6 +14157,11 @@ func (p *Projector) restoreFromSnapshotWithPrivacyBarrier(
 //     rebuilt from the log.
 //   - everything else    -> set the tenant GUC on the tx, then ApplyTx.
 func (p *Projector) applyForRebuild(ctx context.Context, tx pgx.Tx, e events.Event) error {
+	return p.applyOnTx(store.WithRebuild(ctx), tx, e)
+}
+
+// applyOnTx applies one record of the pinned history on the caller's transaction.
+func (p *Projector) applyOnTx(ctx context.Context, tx pgx.Tx, e events.Event) error {
 	ctx = context.WithValue(ctx, canonicalReplayContextKey{}, true)
 	if events.IsLegacyProviderCoreProjectionNoop(e) {
 		return ValidateSchemaVersion(e)
@@ -13601,6 +14279,8 @@ func (p *Projector) applyCBOMAssetObserved(ctx context.Context, tx pgx.Tx, e eve
 		Cipher: pl.Cipher, Library: pl.Library, Strength: pl.Strength,
 		QuantumVulnerable: pl.QuantumVulnerable, OutOfPolicy: pl.OutOfPolicy,
 		Reasons: pl.Reasons, ImportSource: pl.ImportSource,
-		ConfigSource: pl.ConfigSource, ProductVersion: pl.ProductVersion, Supplier: pl.Supplier,
+		ConfigSource: pl.ConfigSource, ProductVersion: pl.ProductVersion, Supplier: pl.Supplier, ObservedBy: pl.ObservedBy,
 	}, e.Sequence, e.Time)
 }
+
+func validOwnerRole(role string) bool { return role == OwnerRoleOwner || role == OwnerRoleBackup }

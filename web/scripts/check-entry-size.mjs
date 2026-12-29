@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants } from "node:zlib";
 import { JSDOM } from "jsdom";
 import ts from "typescript";
+import { sourceRoots } from "../edition.mjs";
 
 // Count what the browser must load for the shell, including shared chunks.
 // A route's dynamic import remains lazy; a modulepreload in index.html is eager.
@@ -86,6 +87,20 @@ export function measurePages(dist, pageNames) {
   return pages;
 }
 
+// The largest-page ceiling holds for every page except the ones that name their own.
+export function pagesOverBudget(pages, budget) {
+  const bytes = (limit) => {
+    if (!/^\d+(?:\.\d+)? kB$/.test(limit ?? "")) throw new Error("unsupported page budget configuration");
+    return Number.parseFloat(limit) * 1000;
+  };
+  const shared = bytes(budget?.limit);
+  const own = new Map(Object.entries(budget.pages ?? {}).map(([page, limit]) => [page, bytes(limit)]));
+  for (const page of own.keys()) {
+    if (!pages.some((measured) => measured.page === page)) throw new Error(`page budget names ${page}, which has no chunk of its own`);
+  }
+  return pages.map((page) => ({ ...page, limit: own.get(page.page) ?? shared })).filter((page) => page.bytes > page.limit);
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const webRoot = path.resolve(import.meta.dirname, "..");
   const pkg = JSON.parse(fs.readFileSync(path.join(webRoot, "package.json"), "utf8"));
@@ -98,13 +113,20 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(JSON.stringify({ name: "complete entry import graph (Brotli)", ...result, limit }, null, 2));
   if (result.bytes > limit) process.exitCode = 1;
   const pageBudget = pkg["page-budget"];
-  if (!pageBudget || !/^\d+(?:\.\d+)? kB$/.test(pageBudget.limit)) throw new Error("unsupported page budget configuration");
-  const pageLimit = Number.parseFloat(pageBudget.limit) * 1000;
-  const pageNames = fs
-    .readdirSync(path.join(webRoot, "src/pages"))
+  const pageNames = sourceRoots()
+    .map((root) => path.join(root, "pages"))
+    .filter((folder) => fs.existsSync(folder))
+    .flatMap((folder) => fs.readdirSync(folder))
     .filter((name) => name.endsWith(".tsx") && !name.endsWith(".stories.tsx") && !name.endsWith(".test.tsx"))
     .map((name) => name.slice(0, -".tsx".length));
   const pages = measurePages(dist, pageNames);
-  console.log(JSON.stringify({ name: pageBudget.name, largest: pages[0], measured: pages.length, largestFive: pages.slice(0, 5), limit: pageLimit }, null, 2));
-  if (pages[0].bytes > pageLimit) process.exitCode = 1;
+  const over = pagesOverBudget(pages, pageBudget);
+  console.log(
+    JSON.stringify(
+      { name: pageBudget.name, measured: pages.length, largestFive: pages.slice(0, 5), limit: pageBudget.limit, own: pageBudget.pages, over },
+      null,
+      2,
+    ),
+  );
+  if (over.length > 0) process.exitCode = 1;
 }

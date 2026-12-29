@@ -28,7 +28,16 @@ ARG COMMIT=none
 ARG DATE=1970-01-01T00:00:00Z
 ENV CGO_ENABLED=1 GOOS=${TARGETOS} GOARCH=${TARGETARCH} GOFLAGS=-mod=readonly
 ARG LDFLAGS="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=${VERSION} -X trstctl.com/trstctl/internal/buildinfo.commit=${COMMIT} -X trstctl.com/trstctl/internal/buildinfo.date=${DATE}"
-RUN go build -trimpath -buildvcs=false -tags=pkcs11cgo -ldflags "${LDFLAGS}" -o /out/trstctl-signer-hsm ./cmd/trstctl-signer
+# The vendor's public license keys, as the main image gets them: a release
+# passes them, a build from source may leave them empty, and then no license
+# verifies. Never pass a test key here.
+ARG LICENSE_KEYS_B64=""
+RUN go build -trimpath -buildvcs=false -tags=pkcs11cgo -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64}" -o /out/trstctl-signer-hsm ./cmd/trstctl-signer
+
+# License texts, third-party notices and the source address of the program,
+# read from its own build record.
+RUN GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" CGO_ENABLED=0 go run ./tools/notices \
+      -version "${VERSION}" -commit "${COMMIT}" -binary /out/trstctl-signer-hsm -out /out/licenses
 
 # Every image uses the same checksum-pinned Alpine bundle after the shipped
 # exclusions are applied. The expected count makes any bundle change fail the
@@ -81,5 +90,10 @@ COPY --from=trust /out/trust/ca-certificates.crt /etc/ssl/certs/ca-certificates.
 COPY --from=build /out/trstctl-signer-hsm /usr/local/bin/trstctl-signer-hsm
 # The wrap adapter is this signer's own `kms-wrap` mode (the cgo build above:
 # PKCS#11 as well as the cloud KMS providers), run as a separate child process.
+COPY --from=build /out/licenses /usr/share/licenses/trstctl
+# The packages of this image and where their source is.
+ARG VERSION=dev
+COPY deploy/docker/os-packages.sh /tmp/os-packages.sh
+RUN sh /tmp/os-packages.sh "${VERSION}" / /usr/share/licenses/trstctl/OS_PACKAGES.txt && rm /tmp/os-packages.sh
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/trstctl-signer-hsm"]

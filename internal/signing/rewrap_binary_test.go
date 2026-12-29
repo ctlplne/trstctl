@@ -14,6 +14,7 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/signing"
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // A200-L2 restore drill against the real binary: a signer serving from a
@@ -23,6 +24,7 @@ import (
 // original public keys verify; the local KEK no longer starts it; and the
 // rollback copy still does.
 func TestSignerBinaryRewrapsALocalKEKKeyStoreOntoTheKMSAdapterA200L2(t *testing.T) {
+	repotree.NeedPaidCode(t)
 	bin, licenseFile := buildLicensedSigner(t)
 	dir, err := os.MkdirTemp("", "rewrap")
 	if err != nil {
@@ -127,6 +129,7 @@ func TestSignerBinaryRewrapsALocalKEKKeyStoreOntoTheKMSAdapterA200L2(t *testing.
 // under --kek. The same binary still refuses to serve or to wrap under KMS
 // without the license.
 func TestSignerBinaryRewrapsAKMSKeyStoreBackOntoALocalKEKWithoutALicense(t *testing.T) {
+	repotree.NeedPaidCode(t)
 	bin, licenseFile := buildLicensedSigner(t)
 	dir, err := os.MkdirTemp("", "unwrap")
 	if err != nil {

@@ -1,10 +1,14 @@
-import { lazy, Suspense, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { deadlineTime } from "@/lib/deadline";
+import { plainCapability } from "@/lib/plainValues";
+import { readRows } from "@/lib/countAcrossPages";
 import { Link, useSearchParams } from "react-router-dom";
 import { Ban, Network, Plus, RefreshCw, RotateCw, ServerOff, ShieldAlert, Trash2, Waypoints } from "lucide-react";
 import { z } from "zod";
 import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
 import { Dialog } from "@/components/Dialog";
 import { PageHeader } from "@/components/PageHeader";
+import { RevocationGapNotice } from "@/components/RevocationGapNotice";
 import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useCan } from "@/components/rbac";
@@ -13,11 +17,16 @@ import { Card } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Num } from "@/components/typography";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { useProtocolOperation } from "@/lib/useProtocolOperation";
+import { connectorReceiptStatus } from "@/lib/statusVocab";
 import { useApiQuery } from "@/lib/query";
+import { useFailedInstallations } from "@/lib/useFailedInstallations";
 import { EphemeralCredentialWorkflow } from "@/pages/workloads/EphemeralCredentialWorkflow";
 import { AttestedSVIDWorkflow } from "@/pages/workloads/AttestedSVIDWorkflow";
 import { BrokerIdentityWorkflow } from "@/pages/workloads/BrokerIdentityWorkflow";
+import { TrustSourceActions } from "@/pages/workloads/TrustSourceActions";
+import { trustSourceReplacement } from "@/pages/workloads/trustSourceReplacement";
 import { OIDCIssuerPanel } from "@/pages/workloads/OIDCIssuerPanel";
 import { KubernetesControllerState, kubernetesControllerBadgeValue } from "@/pages/workloads/KubernetesControllerState";
 const KubernetesTrustRolloutsPanel = lazy(() => import("@/pages/workloads/KubernetesTrustRolloutsPanel"));
@@ -43,6 +52,7 @@ import { LeaseRequestHistory, pendingLeaseID } from "@/pages/secrets/LeaseReques
 import { useLeaseDeadlines } from "@/pages/secrets/useLeaseDeadlines";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { RevealPanel } from "@/pages/secrets/SecretsPageParts";
+import { OtherIdentitiesNotice } from "@/components/OtherIdentitiesNotice";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 
@@ -152,7 +162,10 @@ const attesterMethods: Array<{ value: TrustSourceMethod; labelKey: MessageKey }>
 
 export function Workloads() {
   const { t, formatDateTime: formatDate } = useTranslation();
+  const installations = useFailedInstallations();
   const canManageTrust = useCan("issuers:write");
+  const canIssueLeases = useCan("secrets:write");
+  const canIssueCertificates = useCan("certs:issue");
   const [searchParams] = useSearchParams();
   const [overviewNow] = useState(() => Date.now());
   const [provider, setProvider] = useState("postgresql");
@@ -199,6 +212,23 @@ export function Workloads() {
     retry: false,
     live: { intervalMs: 30_000 },
   });
+  // Read from the start, not only when the evidence below is open: a person who has just connected
+  // a cluster looks for it here first.
+  const nativeQuery = useApiQuery(["kubernetes", "native-certificate-posture"], () => api.kubernetesCertificates(), {
+    enabled: true,
+    retry: false,
+    live: { intervalMs: 30_000 },
+  });
+  const connectedClusters = useMemo(() => {
+    const latest = new Map<string, { id: string; lastSync: string; stale: boolean }>();
+    for (const controller of nativeQuery.data?.controllers ?? []) {
+      const known = latest.get(controller.cluster_id);
+      if (!known || controller.last_sync > known.lastSync) {
+        latest.set(controller.cluster_id, { id: controller.cluster_id, lastSync: controller.last_sync, stale: controller.stale });
+      }
+    }
+    return [...latest.values()];
+  }, [nativeQuery.data]);
   const csrSupport = csrQuery.data;
   const trustBundleSupport = trustBundleQuery.data;
   const csrSupportError = csrQuery.errorValue ? apiProblemMessage(csrQuery.errorValue, t("workloads.kubernetesCSR.errorFallback")) : null;
@@ -241,8 +271,8 @@ export function Workloads() {
       readOverview(() => api.contextualRiskPriorities()),
       canReadSSH ? readOverview(() => api.sshStatus()) : null,
       canReadFleet ? readOverview(() => api.sshFleet()) : null,
-      readOverview(() => api.connectorDeliveries({ limit: 100 })),
-      readOverview(() => api.rotationRuns({ limit: 100 })),
+      readOverview(() => readRows((options) => api.connectorDeliveries({ ...options, attention: true }))),
+      readOverview(() => readRows((options) => api.rotationRuns({ ...options, attention: true }))),
     ]).then(([agents, identities, risks, ssh, sshFleet, deliveries, rotations]) => {
       if (!active) return;
       setWorkloadAPIHosts(agents ?? []);
@@ -447,21 +477,7 @@ export function Workloads() {
     try {
       // A deliberate issuer-admin replacement creates a v2 approval event.
       // Include both GitHub ID arrays so a pinned source cannot lose its pins.
-      const reviewed = await api.updateWorkloadAttesterTrustSource(source.id, {
-        name: source.name,
-        method: source.method,
-        issuer: source.issuer,
-        audience: source.audience,
-        jwks: source.jwks,
-        root_certs_pem: source.root_certs_pem,
-        expected_nonce_base64: source.expected_nonce_base64,
-        enabled: source.configured_enabled,
-        self_authenticating: source.self_authenticating,
-        allowed_owners: source.allowed_owners,
-        allowed_owner_ids: source.allowed_owner_ids ?? [],
-        allowed_repository_ids: source.allowed_repository_ids ?? [],
-        ...(cloudAccountMethods.includes(source.method) ? { allowed_accounts: source.allowed_accounts ?? [] } : {}),
-      });
+      const reviewed = await api.updateWorkloadAttesterTrustSource(source.id, { ...trustSourceReplacement(source), edit_revision: source.edit_revision });
       upsertTrustSource(reviewed);
       setReviewTrustSource(null);
     } catch (err) {
@@ -509,22 +525,29 @@ export function Workloads() {
     (risk) => machineKinds.has(risk.kind.toLowerCase()) && (risk.severity === "critical" || risk.severity === "high"),
   );
   const expiringIdentities = identities.filter((identity) => {
-    const expires = new Date(identity.not_after ?? "").getTime();
-    return Number.isFinite(expires) && expires <= overviewNow + 30 * 86_400_000;
+    const expires = deadlineTime(identity.not_after);
+    return expires !== null && expires <= overviewNow + 30 * 86_400_000;
   });
+  // Serving a Workload API socket is a host's own choice: most hosts have an agent for
+  // their certificates only, so its absence is nothing to attend to.
   const agentsNeedingAttention = workloadAPIHosts.filter((agent) => {
     const lastSeen = new Date(agent.last_seen_at ?? "").getTime();
     const stale = Number.isFinite(lastSeen) && lastSeen < overviewNow - 15 * 60_000;
-    return agent.status !== "active" || stale || agent.workload_api.state === "not_serving";
+    return agent.status !== "active" || stale;
   });
   const failedDeliveries = (overview.deliveries ?? []).filter(
     (delivery) =>
-      Boolean(delivery.identity_id && identityIDs.has(delivery.identity_id)) && ["failed", "verify_failed", "rollback_failed"].includes(delivery.status),
+      !installations.some((site) => site.identity_id === delivery.identity_id) &&
+      Boolean(delivery.identity_id && identityIDs.has(delivery.identity_id)) &&
+      ["failed", "verify_failed", "rollback_failed"].includes(connectorReceiptStatus(delivery)),
   );
   const failedRotations = (overview.rotations ?? []).filter((rotation) => identityIDs.has(rotation.identity_id) && rotation.status === "failed");
+  const failedCount = failedDeliveries.length + failedRotations.length + installations.length;
   const identityHealthAvailable = overview.identities !== null && overview.risks !== null;
   const agentHealthAvailable = overview.agents !== null;
-  const sshHealthAvailable = overview.ssh !== null && overview.sshFleet !== null;
+  // A deployment without SSH certificates has no SSH workflow to read, which is no failure.
+  const sshNotApplicable = sshAccess.unavailable?.code === "dependency_not_configured";
+  const sshHealthAvailable = (sshNotApplicable || overview.ssh !== null) && overview.sshFleet !== null;
   const sshSummary = overview.sshFleet
     ? t(overview.sshFleet.standing_key_count === 1 ? "workloads.overview.sshOne" : "workloads.overview.sshMany", {
         count: String(overview.sshFleet.standing_key_count),
@@ -533,6 +556,17 @@ export function Workloads() {
   const sshSupplement = sshAccess.unavailable?.code === "dependency_not_configured" ? t("workloads.overview.sshOff") : t("workloads.overview.sshUnavailable");
   const deliveryHealthAvailable = overview.identities !== null && overview.deliveries !== null && overview.rotations !== null;
   const overviewComplete = identityHealthAvailable && agentHealthAvailable && sshHealthAvailable && deliveryHealthAvailable;
+  const unreadChecks = [
+    overview.identities === null && t("workloads.overview.checkIdentities"),
+    overview.risks === null && t("workloads.overview.checkRisks"),
+    overview.agents === null && t("workloads.overview.checkAgents"),
+    !sshNotApplicable && overview.ssh === null && t("workloads.overview.checkSSH"),
+    overview.sshFleet === null && t("workloads.overview.checkSSHFleet"),
+    overview.deliveries === null && t("workloads.overview.checkDeliveries"),
+    overview.rotations === null && t("workloads.overview.checkRotations"),
+  ]
+    .filter(Boolean)
+    .join(", ");
   const attentionRows: Array<{
     id: string;
     name: string;
@@ -569,9 +603,19 @@ export function Workloads() {
       id: `agent:${agent.id}`,
       name: agent.name,
       detail: t("workloads.overview.agentDetail", { status: agent.status }),
-      owner: agent.workload_api.state === "not_serving" ? t("workloads.overview.socketOff") : agent.workload_api.detail,
+      owner: agent.presence?.detail ?? "",
       to: "/agents",
       action: t("workloads.overview.reviewAgent"),
+    });
+  }
+  for (const site of installations) {
+    attentionRows.push({
+      id: `installation:${site.identity_id}`,
+      name: site.name,
+      detail: site.detail,
+      owner: t("workloads.overview.deliveryConsequence"),
+      to: `/identities?identity=${encodeURIComponent(site.identity_id)}`,
+      action: t("workloads.overview.reviewDelivery"),
     });
   }
   for (const delivery of failedDeliveries) {
@@ -597,6 +641,8 @@ export function Workloads() {
     });
   }
 
+  const attentionMore = useShowMore(attentionRows, 8);
+
   return (
     <section aria-labelledby="workload-heading" className="grid gap-6">
       <PageHeader
@@ -618,6 +664,30 @@ export function Workloads() {
         }
       />
 
+      <RevocationGapNotice />
+
+      {connectedClusters.length > 0 && (
+        <section aria-labelledby="workload-clusters-heading" className="ui-panel space-y-3 p-comfortable">
+          <h2 id="workload-clusters-heading" className="text-title font-semibold">
+            {t("workloads.clusters.heading", { count: String(connectedClusters.length) })}
+          </h2>
+          <p className="text-sm text-muted-foreground">{t("workloads.clusters.help")}</p>
+          <ul className="grid gap-1 text-sm">
+            {connectedClusters.map((cluster) => (
+              <li key={cluster.id}>
+                <span className="font-mono">{cluster.id}</span>{" "}
+                <span className={cluster.stale ? "font-medium text-status-warning" : "text-muted-foreground"}>
+                  {t(cluster.stale ? "workloads.clusters.stale" : "workloads.clusters.lastContact", { time: formatDate(cluster.lastSync) })}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <Button type="button" variant="outline" onClick={() => setKubernetesOpened(true)}>
+            {t("workloads.clusters.open")}
+          </Button>
+        </section>
+      )}
+
       {overviewLoading ? (
         <LoadingState>{t("workloads.overview.loading")}</LoadingState>
       ) : (
@@ -631,17 +701,21 @@ export function Workloads() {
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
                 {attentionRows.length > 0
-                  ? t(overviewComplete ? "workloads.overview.attentionHelp" : "workloads.overview.attentionPartialHelp")
-                  : t(overviewComplete ? "workloads.overview.attentionHealthyHelp" : "workloads.overview.attentionUnknownHelp")}
+                  ? t(overviewComplete ? "workloads.overview.attentionHelp" : "workloads.overview.attentionPartialHelp", { checks: unreadChecks })
+                  : t(overviewComplete ? "workloads.overview.attentionHealthyHelp" : "workloads.overview.attentionUnknownHelp", { checks: unreadChecks })}
               </p>
             </div>
             {attentionRows.length > 0 ? (
               <ul aria-label={t("workloads.overview.attentionLabel")} className="divide-y divide-border">
-                {attentionRows.slice(0, 8).map((row) => (
-                  <li key={row.id} className="grid gap-3 py-4 first:pt-0 last:pb-0 lg:grid-cols-[minmax(14rem,1fr)_minmax(14rem,1fr)_auto] lg:items-center">
+                {attentionMore.visible.map((row, index) => (
+                  <li
+                    key={row.id}
+                    {...attentionMore.itemProps(index)}
+                    className="grid gap-3 py-4 first:pt-0 last:pb-0 lg:grid-cols-[minmax(14rem,1fr)_minmax(14rem,1fr)_auto] lg:items-center"
+                  >
                     <strong className="min-w-0 break-all text-body">{row.name}</strong>
                     <div className="text-sm">
-                      <p>{row.detail}</p>
+                      <p className="whitespace-pre-line">{row.detail}</p>
                       <p className="mt-1 text-muted-foreground">{row.owner}</p>
                     </div>
                     <Link to={row.to} className="text-sm font-semibold text-brand-accent hover:underline">
@@ -651,6 +725,7 @@ export function Workloads() {
                 ))}
               </ul>
             ) : null}
+            <ShowMore state={attentionMore} />
           </section>
 
           <section aria-labelledby="workload-health-heading" className="space-y-3">
@@ -690,7 +765,7 @@ export function Workloads() {
               <WorkloadHealthLink
                 to="/ssh"
                 icon={<Network className="h-4 w-4" aria-hidden="true" />}
-                label={[sshSummary, sshHealthAvailable ? null : sshSupplement].filter(Boolean).join(" · ")}
+                label={[sshSummary, sshHealthAvailable && !sshNotApplicable ? null : sshSupplement].filter(Boolean).join(" · ")}
                 urgent={(overview.sshFleet?.standing_key_count ?? 0) > 0 || overview.ssh?.served === false}
               />
               <WorkloadHealthLink
@@ -698,14 +773,13 @@ export function Workloads() {
                 icon={<ShieldAlert className="h-4 w-4" aria-hidden="true" />}
                 label={
                   deliveryHealthAvailable
-                    ? t(failedDeliveries.length + failedRotations.length === 1 ? "workloads.overview.deliveriesOne" : "workloads.overview.deliveriesMany", {
-                        count: String(failedDeliveries.length + failedRotations.length),
-                      })
+                    ? t(failedCount === 1 ? "workloads.overview.deliveriesOne" : "workloads.overview.deliveriesMany", { count: String(failedCount) })
                     : t("workloads.overview.deliveriesUnavailable")
                 }
-                urgent={deliveryHealthAvailable && failedDeliveries.length + failedRotations.length > 0}
+                urgent={deliveryHealthAvailable && failedCount > 0}
               />
             </ul>
+            {identityHealthAvailable && <OtherIdentitiesNotice shown={identities.length} />}
             <p className="text-sm text-muted-foreground">
               {t("workloads.overview.identityCountHelp")}{" "}
               <Link to="/certificates" className="text-brand-accent underline">
@@ -761,7 +835,7 @@ export function Workloads() {
                            setting when the fix is an upgrade. */
                         <span className="text-muted-foreground">{translateNow("source.workload.api.unreported.b3wla0009")}</span>
                       ) : (
-                        <span className="text-status-warning">{translateNow("source.workload.api.not.serving.b3wla0010")}</span>
+                        <span className="text-muted-foreground">{translateNow("source.workload.api.not.serving.b3wla0010")}</span>
                       )}
                       <span className="mt-1 block text-xs text-muted-foreground">{host.workload_api.detail}</span>
                     </td>
@@ -786,6 +860,25 @@ export function Workloads() {
       <details className="group border-y border-border py-3" open={kubernetesOpened} onToggle={(event) => setKubernetesOpened(event.currentTarget.open)}>
         <summary className="cursor-pointer font-semibold text-foreground marker:text-muted-foreground">{t("workloads.advanced.kubernetesSummary")}</summary>
         <div className="mt-3 grid gap-4">
+          <section aria-labelledby="native-certificates-heading" className="grid gap-3 border-y border-border py-4">
+            <h2 id="native-certificates-heading" className="text-title font-semibold">
+              {t("workloads.nativeCertificates.heading")}
+            </h2>
+            <p className="text-sm text-muted-foreground">{t("workloads.nativeCertificates.description")}</p>
+            {nativeQuery.errorValue ? (
+              <ErrorState title={t("workloads.nativeCertificates.errorTitle")}>
+                {apiProblemMessage(nativeQuery.errorValue, t("workloads.certManager.errorFallback"))}
+              </ErrorState>
+            ) : null}
+            <KubernetesControllerState
+              kind="native"
+              report={nativeQuery.data}
+              failed={Boolean(nativeQuery.errorValue)}
+              loading={nativeQuery.loading}
+              onRefresh={nativeQuery.refetch}
+              requestUID={requestUID || undefined}
+            />
+          </section>
           <section id="cert-manager" aria-labelledby="cert-manager-heading" className="grid gap-3 border-y border-border py-4">
             <h2 id="cert-manager-heading" className="text-title font-semibold">
               {t("workloads.certManager.heading")}
@@ -799,6 +892,7 @@ export function Workloads() {
             <KubernetesControllerState
               kind="cert-manager"
               report={certManagerQuery.data}
+              failed={Boolean(certManagerQuery.errorValue)}
               loading={certManagerQuery.loading}
               onRefresh={certManagerQuery.refetch}
               requestUID={requestUID || undefined}
@@ -816,12 +910,18 @@ export function Workloads() {
               <StatusBadge vocabulary="certificate" value={kubernetesControllerBadgeValue(csrSupport, Boolean(csrSupportError))} />
             </div>
             {csrSupportError && <ErrorState title={t("workloads.kubernetesCSR.errorTitle")}>{csrSupportError}</ErrorState>}
-            <KubernetesControllerState kind="csr" report={csrSupport} loading={csrQuery.loading} onRefresh={csrQuery.refetch} />
+            <KubernetesControllerState
+              kind="csr"
+              report={csrSupport}
+              loading={csrQuery.loading}
+              onRefresh={csrQuery.refetch}
+              failed={Boolean(csrSupportError)}
+            />
             <div className="ui-panel grid gap-4 p-comfortable">
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                 <div>
                   <p className="text-xs font-semibold text-muted-foreground">{t("workloads.kubernetesCSR.capability")}</p>
-                  <p className="mt-1 font-mono text-sm">{csrSupport?.capability ?? translateNow("source.cap.k8s.04.8591b21c0c")}</p>
+                  <p className="mt-1 font-mono text-sm">{plainCapability(csrSupport?.capability) || translateNow("source.cap.k8s.04.8591b21c0c")}</p>
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-muted-foreground">{t("workloads.kubernetesCSR.apiGroup")}</p>
@@ -833,7 +933,9 @@ export function Workloads() {
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-muted-foreground">{t("workloads.kubernetesCSR.generated")}</p>
-                  <p className="mt-1 text-sm">{csrSupport ? formatDate(csrSupport.generated_at) : t("workloads.kubernetesCSR.loading")}</p>
+                  <p className="mt-1 text-sm">
+                    {csrSupport ? formatDate(csrSupport.generated_at) : csrSupportError ? "—" : t("workloads.kubernetesCSR.loading")}
+                  </p>
                 </div>
               </div>
               <div className="grid gap-3 lg:grid-cols-3">
@@ -853,6 +955,9 @@ export function Workloads() {
                     {(csrSupport?.architecture_controls ?? []).slice(0, 4).map((control) => (
                       <li key={control}>{control}</li>
                     ))}
+                    {(csrSupport?.architecture_controls?.length ?? 0) > 4 && (
+                      <li>{t("showMore.andMore", { count: (csrSupport?.architecture_controls?.length ?? 0) - 4 })}</li>
+                    )}
                   </ul>
                 </div>
                 <div>
@@ -897,6 +1002,7 @@ export function Workloads() {
             <KubernetesControllerState
               kind="trust-bundle"
               report={trustBundleSupport}
+              failed={Boolean(trustBundleError)}
               loading={trustBundleQuery.loading}
               onRefresh={trustBundleQuery.refetch}
             />
@@ -904,7 +1010,7 @@ export function Workloads() {
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                 <div>
                   <p className="text-xs font-semibold text-muted-foreground">{t("workloads.trustBundles.capability")}</p>
-                  <p className="mt-1 font-mono text-sm">{trustBundleSupport?.capability ?? translateNow("source.cap.k8s.07.5ce4e8b7f7")}</p>
+                  <p className="mt-1 font-mono text-sm">{plainCapability(trustBundleSupport?.capability) || translateNow("source.cap.k8s.07.5ce4e8b7f7")}</p>
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-muted-foreground">{t("workloads.trustBundles.apiGroup")}</p>
@@ -916,7 +1022,9 @@ export function Workloads() {
                 </div>
                 <div>
                   <p className="text-xs font-semibold text-muted-foreground">{t("workloads.trustBundles.generated")}</p>
-                  <p className="mt-1 text-sm">{trustBundleSupport ? formatDate(trustBundleSupport.generated_at) : t("workloads.trustBundles.loading")}</p>
+                  <p className="mt-1 text-sm">
+                    {trustBundleSupport ? formatDate(trustBundleSupport.generated_at) : trustBundleError ? "—" : t("workloads.trustBundles.loading")}
+                  </p>
                 </div>
               </div>
               <div className="grid gap-3 lg:grid-cols-3">
@@ -934,6 +1042,9 @@ export function Workloads() {
                     {(trustBundleSupport?.architecture_controls ?? []).slice(0, 4).map((control) => (
                       <li key={control}>{control}</li>
                     ))}
+                    {(trustBundleSupport?.architecture_controls?.length ?? 0) > 4 && (
+                      <li>{t("showMore.andMore", { count: (trustBundleSupport?.architecture_controls?.length ?? 0) - 4 })}</li>
+                    )}
                   </ul>
                 </div>
                 <div>
@@ -1045,10 +1156,12 @@ export function Workloads() {
                     required
                   />
                 </label>
-                <Button type="submit" className="self-end" disabled={busy === "issue"}>
-                  {busy === "issue" ? <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
-                  {interruptedLease ? t("secrets.dynamic.retry") : t("workloads.leases.issueButton")}
-                </Button>
+                {canIssueLeases ? (
+                  <Button type="submit" className="self-end" disabled={busy === "issue"}>
+                    {busy === "issue" ? <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+                    {interruptedLease ? t("secrets.dynamic.retry") : t("workloads.leases.issueButton")}
+                  </Button>
+                ) : null}
               </div>
               {interruptedLease ? (
                 <Button
@@ -1217,15 +1330,17 @@ export function Workloads() {
               {t("workloads.attestation.rotateTrustSource")}
             </Button>
           ) : null}
-          <Button
-            type="button"
-            variant="outline"
-            aria-expanded={showAttestedIssue}
-            aria-controls="attested-svid-issue-form"
-            onClick={() => setShowAttestedIssue((visible) => !visible)}
-          >
-            {t("workloads.attestation.issueButton")}
-          </Button>
+          {canIssueCertificates ? (
+            <Button
+              type="button"
+              variant="outline"
+              aria-expanded={showAttestedIssue}
+              aria-controls="attested-svid-issue-form"
+              onClick={() => setShowAttestedIssue((visible) => !visible)}
+            >
+              {t("workloads.attestation.issueButton")}
+            </Button>
+          ) : null}
         </div>
 
         {canManageTrust && showTrustSourceSetup ? (
@@ -1281,6 +1396,19 @@ export function Workloads() {
                 placeholder={translateNow("source.begin.certificate.ddddb6cbd3")}
               />
             </label>
+            {trustSourceMethod === "k8s_sat" ? (
+              <div className="grid gap-3 md:grid-cols-2">
+                <label className="grid gap-1 text-sm font-medium">
+                  {t("workloads.trustActions.namespaces")}
+                  <Input className="font-mono text-xs" name="allowed_namespaces" />
+                </label>
+                <label className="grid gap-1 text-sm font-medium">
+                  {t("workloads.trustActions.serviceAccounts")}
+                  <Input className="font-mono text-xs" name="allowed_service_accounts" />
+                  <span className="text-xs font-normal text-muted-foreground">{t("workloads.trustActions.serviceAccountsHelp")}</span>
+                </label>
+              </div>
+            ) : null}
             {cloudAccountMethods.includes(trustSourceMethod) ? (
               <label className="grid gap-1 text-sm font-medium">
                 {t("workloads.attestation.allowedAccounts")}
@@ -1460,6 +1588,7 @@ export function Workloads() {
                               {t("workloads.attestation.reviewButton")}
                             </Button>
                           ) : null}
+                          <TrustSourceActions source={source} onChanged={upsertTrustSource} />
                           <Button
                             type="button"
                             size="sm"
@@ -1526,6 +1655,8 @@ export function Workloads() {
                   allowed_owner_ids: reviewTrustSource.allowed_owner_ids,
                   allowed_repository_ids: reviewTrustSource.allowed_repository_ids,
                   allowed_accounts: reviewTrustSource.allowed_accounts,
+                  allowed_namespaces: reviewTrustSource.allowed_namespaces,
+                  allowed_service_accounts: reviewTrustSource.allowed_service_accounts,
                   configured_enabled: reviewTrustSource.configured_enabled,
                 },
                 null,
@@ -1667,6 +1798,12 @@ function trustSourceRequestFromForm(data: FormData, method: TrustSourceMethod): 
     if (data.get("self_authenticating") === "on") input.self_authenticating = true;
   }
   if (cloudAccountMethods.includes(method)) input.allowed_accounts = splitFormList(data, "allowed_accounts");
+  if (method === "k8s_sat") {
+    const namespaces = splitFormList(data, "allowed_namespaces");
+    if (namespaces.length > 0) input.allowed_namespaces = namespaces;
+    const accounts = splitFormList(data, "allowed_service_accounts");
+    if (accounts.length > 0) input.allowed_service_accounts = accounts;
+  }
   return input;
 }
 

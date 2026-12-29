@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // These tests encode the S1.3 acceptance criteria for a design spike: the design
@@ -116,8 +118,11 @@ func TestSignerHasNoHTTPServerCall(t *testing.T) {
 	roots := []string{
 		filepath.Join(sourceDir(t)), // internal/signing
 		filepath.Join(sourceDir(t), "..", "..", "cmd", "trstctl-signer"),
-		filepath.Join(sourceDir(t), "..", "..", "ee", "managedkeys", "signerwiring"),
-		filepath.Join(sourceDir(t), "..", "..", "ee", "tenantkek"),
+	}
+	if repotree.HasPaidCode(t) { // the parts of the signer that live under ee/
+		roots = append(roots,
+			filepath.Join(sourceDir(t), "..", "..", "ee", "managedkeys", "signerwiring"),
+			filepath.Join(sourceDir(t), "..", "..", "ee", "tenantkek"))
 	}
 	needles := []string{
 		"http.Serve(",

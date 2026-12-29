@@ -3,13 +3,18 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/agent"
 	"trstctl.com/trstctl/internal/agent/k8s"
@@ -25,10 +30,13 @@ type k8sOptions struct {
 	controller      bool   // run the trstctl Issuer/ClusterIssuer CRD controller
 	signerURL       string // control-plane issuance URL the bridge forwards CSRs to
 	signerTokenFile string // file containing the API token for the signer URL
-	reconcileEvery  time.Duration
-	resync          time.Duration // the controller's full re-check beyond its watches
-	trustRollouts   bool          // apply TrustBundles the control plane rolls out here
-	trustNamespaces string        // exact local list for namespaced TrustBundle targets
+	// signerTokenSecret is namespace/name/key of the Secret behind that file, named in
+	// messages so that an operator knows what to replace.
+	signerTokenSecret string
+	reconcileEvery    time.Duration
+	resync            time.Duration // the controller's full re-check beyond its watches
+	trustRollouts     bool          // apply TrustBundles the control plane rolls out here
+	trustNamespaces   string        // exact local list for namespaced TrustBundle targets
 	// csrApprover lets the issuing CA approve or deny native CSRs for trstctl
 	// signer names (A195); off leaves approval to a Kubernetes approver.
 	csrApprover bool
@@ -92,12 +100,12 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 	if err != nil {
 		return fmt.Errorf("read CA bundle: %w", err)
 	}
-	token, err := bootstrapTokenForRun(o)
+	token, err := bootstrapTokenForRun(o, caPEM)
 	if err != nil {
 		return err
 	}
 	defer secret.Wipe(token)
-	enrollClient, err := enrollmentHTTPClient(caPEM)
+	enrollClient, err := enrollmentHTTPClientFromFile(o.caBundle, caPEM)
 	if err != nil {
 		return fmt.Errorf("build enrollment TLS trust: %w", err)
 	}
@@ -106,14 +114,14 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 	if serverName == "" {
 		serverName = o.commonName
 	}
-	a := agent.New(agent.Config{
+	a, err := bootstrapAgent(ctx, o, agent.Config{
 		CommonName: o.commonName, BootstrapToken: token,
 		KeyPath: o.keyPath, CertPath: o.certPath,
 		ServerName: serverName, ServerCAPEM: caPEM, RefreshBefore: o.rotateEvery,
 		Version: buildinfo.Version(),
 	}, enroller)
-	if err := a.Bootstrap(ctx); err != nil {
-		return fmt.Errorf("bootstrap: %w", err)
+	if err != nil {
+		return err
 	}
 
 	var bridge *k8s.Bridge
@@ -122,12 +130,10 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 	case k.issuer == "" && !k.controller:
 		// No cert-manager integration configured.
 	default:
-		signerToken, err := os.ReadFile(k.signerTokenFile)
-		if err != nil {
+		if _, err := os.Stat(k.signerTokenFile); err != nil {
 			return fmt.Errorf("read cert-manager signer token: %w", err)
 		}
-		defer secret.Wipe(signerToken)
-		signer := k8s.NewHTTPSigner(k.signerURL, enrollClient, k8s.WithBearerToken(bytes.TrimSpace(signerToken)))
+		signer := k8s.NewHTTPSigner(k.signerURL, enrollClient, k8s.WithBearerTokenFile(k.signerTokenFile), k8s.WithTokenEnd(signerTokenEndNotice(k.signerTokenFile, os.Stderr)))
 		if k.issuer != "" {
 			bridge = k8s.NewBridge(client, signer, k.issuer, k.group)
 			fmt.Printf("trstctl-agent: cert-manager bridge active for issuer %q\n", k.issuer)
@@ -137,6 +143,10 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 			if err != nil {
 				return err
 			}
+			issuerController.WithTokenSecret(k.signerTokenSecret)
+			issuerController.WithLogger(func(format string, args ...any) {
+				fmt.Fprintf(os.Stderr, "trstctl-agent: "+format+"\n", args...)
+			})
 			fmt.Printf("trstctl-agent: trstctl Issuer/ClusterIssuer/Certificate controller active for group %q\n", k.group)
 			if k.csrApprover {
 				issuerController.WithCSRApprover(signer).WithCSRRequesters(k.csrApproverRequesters)
@@ -150,17 +160,12 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 		return nil
 	}
 	if issuerController != nil {
-		creds, err := a.Credentials()
-		if err != nil {
-			return fmt.Errorf("build Kubernetes posture channel credentials: %w", err)
+		channel := &controllerChannel{agent: a, server: o.serverAddr}
+		if err := channel.connect(); err != nil {
+			return err
 		}
-		conn, err := transport.Dial(o.serverAddr, creds)
-		if err != nil {
-			return fmt.Errorf("connect Kubernetes posture channel: %w", err)
-		}
-		defer func() { _ = conn.Close() }()
-		postureClient := transport.NewAgentClient(conn, transport.WithAgentVersion(buildinfo.Version()))
-		return runKubernetesController(ctx, client, issuerController, postureClient, k)
+		defer channel.keep(ctx, o.rotateEvery)()
+		return runKubernetesController(ctx, client, issuerController, channel, k)
 	}
 
 	ticker := time.NewTicker(k.reconcileEvery)
@@ -184,6 +189,21 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 	}
 }
 
+// signerTokenEndNotice says once a day that the token in file has to be replaced.
+func signerTokenEndNotice(file string, out io.Writer) func(time.Time) {
+	var mu sync.Mutex
+	var last time.Time
+	return func(end time.Time) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !last.IsZero() && time.Since(last) < 24*time.Hour {
+			return
+		}
+		last = time.Now()
+		_, _ = fmt.Fprintf(out, "trstctl-agent: the API token in %s ends %s; put a new one there before then, or this cluster gets no more certificates\n", file, end.UTC().Format(time.RFC3339))
+	}
+}
+
 // runKubernetesController runs the cluster-scoped controller event-driven:
 // informers watch its resources and a work queue converges each object as it
 // changes, re-checking everything every k.resync and reporting posture after
@@ -192,20 +212,31 @@ func runKubernetes(ctx context.Context, o agentOptions, k k8sOptions) error {
 // The dedicated Deployment uses a coordination.k8s.io Lease to coordinate
 // watches across replacement pods. A follower takes over within one lease
 // duration when the holder stops.
-func runKubernetesController(ctx context.Context, client *k8s.Client, controller *k8s.IssuerController, postureClient *transport.AgentClient, k k8sOptions) error {
+func runKubernetesController(ctx context.Context, client *k8s.Client, controller *k8s.IssuerController, channel *controllerChannel, k k8sOptions) error {
+	// A control plane from before the too_many failure code refuses a report that carries it.
+	// The controller then says reconcile_failed, which every version knows, and goes on
+	// doing so.
+	var olderControlPlane atomic.Bool
 	opts := k8s.RunOptions{
 		ClusterID: client.ClusterID(), ReportEvery: k.reconcileEvery, Resync: k.resync,
-		Report: func(ctx context.Context, report k8s.ControllerPostureReport) {
-			response, err := postureClient.ReportKubernetesPosture(ctx, transportKubernetesPostureReport(report))
+		Report: func(ctx context.Context, report k8s.ControllerPostureReport) error {
+			response, err := channel.client.Load().ReportKubernetesPosture(ctx, transportKubernetesPostureReport(report, olderControlPlane.Load()))
+			if err != nil && !olderControlPlane.Load() && status.Code(err) == codes.InvalidArgument && reportsTooMany(report) {
+				response, err = channel.client.Load().ReportKubernetesPosture(ctx, transportKubernetesPostureReport(report, true))
+				if err == nil {
+					olderControlPlane.Store(true)
+					fmt.Fprintln(os.Stderr, "trstctl-agent: the control plane does not know the too_many failure code; reporting reconcile_failed instead")
+				}
+			}
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "trstctl-agent: Kubernetes posture report:", err)
-				return
+				return err
 			}
 			// The control plane answers with the TrustBundles it is rolling
 			// out to this cluster; the controller's watch distributes them and
 			// the next report proves them.
 			if !k.trustRollouts || len(response.DesiredTrustBundles) == 0 {
-				return
+				return nil
 			}
 			desired := make([]k8s.DesiredTrustBundle, 0, len(response.DesiredTrustBundles))
 			for _, bundle := range response.DesiredTrustBundles {
@@ -219,6 +250,7 @@ func runKubernetesController(ctx context.Context, client *k8s.Client, controller
 			} else if n > 0 {
 				fmt.Printf("trstctl-agent: applied %d rolled-out TrustBundle(s)\n", n)
 			}
+			return nil
 		},
 	}
 	lease := k8s.NewLease(client, k8sControllerLeaseName, k.leaseIdentity())
@@ -284,7 +316,18 @@ func (k k8sOptions) leaseIdentity() string {
 	return "trstctl-agent"
 }
 
-func transportKubernetesPostureReport(report k8s.ControllerPostureReport) *transport.KubernetesPostureRequest {
+func reportsTooMany(report k8s.ControllerPostureReport) bool {
+	for _, section := range []k8s.PostureSection{report.CertificateSigning, report.CertificateRequests, report.NativeCertificates, report.TrustBundles} {
+		if section.FailureCode == k8s.FailureTooMany {
+			return true
+		}
+	}
+	return false
+}
+
+// transportKubernetesPostureReport is the wire form of a report. For a control plane that
+// does not know the too_many failure code, that code becomes reconcile_failed.
+func transportKubernetesPostureReport(report k8s.ControllerPostureReport, olderControlPlane bool) *transport.KubernetesPostureRequest {
 	convert := func(section k8s.PostureSection) transport.KubernetesPostureSection {
 		resources := make([]transport.KubernetesPostureResource, 0, len(section.Resources))
 		for _, resource := range section.Resources {
@@ -295,13 +338,18 @@ func transportKubernetesPostureReport(report k8s.ControllerPostureReport) *trans
 				ParentUID: resource.ParentUID, ParentName: resource.ParentName,
 			})
 		}
-		return transport.KubernetesPostureSection{Complete: section.Complete, FailureCode: section.FailureCode, Resources: resources}
+		out := transport.KubernetesPostureSection{Complete: section.Complete, FailureCode: section.FailureCode, Resources: resources, Total: section.Total}
+		if olderControlPlane && out.FailureCode == k8s.FailureTooMany {
+			out.FailureCode, out.Total = "reconcile_failed", 0
+		}
+		return out
 	}
 	return &transport.KubernetesPostureRequest{
 		ReportID: report.ReportID, ClusterID: report.ClusterID,
 		ReconcileIntervalSeconds: report.ReconcileIntervalSeconds,
 		CertificateSigning:       convert(report.CertificateSigning), TrustBundles: convert(report.TrustBundles),
 		CertificateRequests: ptrKubernetesPostureSection(convert(report.CertificateRequests)),
+		NativeCertificates:  ptrKubernetesPostureSection(convert(report.NativeCertificates)),
 	}
 }
 

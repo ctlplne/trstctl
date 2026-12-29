@@ -97,6 +97,16 @@ describe("api error handling (SURFACE-007)", () => {
     expect((vi.mocked(fetch).mock.calls[3]?.[1]?.headers as Record<string, string>)["Idempotency-Key"]).toBeTruthy();
   });
 
+  it("binds owner creation and attestation to the reviewed operator with separate retry keys", async () => {
+    mockFetch(200, "{}");
+    const reviewer = { tenant_id: "tenant-a", subject: "a@example.test" };
+    const expected = { "X-Tenant-ID": "tenant-a", "X-Trstctl-Expected-Subject": "a%40example.test" };
+    await api.createOwner({ kind: "user", name: "test" }, "create-a", reviewer);
+    expect(lastSentHeaders()).toMatchObject({ ...expected, "Idempotency-Key": "create-a" });
+    await api.attestOwner("owner-a", "attest-a", reviewer);
+    expect(lastSentHeaders()).toMatchObject({ ...expected, "Idempotency-Key": "attest-a" });
+  });
+
   it("preserves caller-supplied endpoint and direct-deploy request keys", async () => {
     mockFetch(201, "{}");
     await api.createEndpointBinding(
@@ -179,12 +189,12 @@ describe("api error handling (SURFACE-007)", () => {
 
   it("maps 401 to UnauthorizedError", async () => {
     mockFetch(401, "no");
-    await expect(api.certificates()).rejects.toBeInstanceOf(UnauthorizedError);
+    await expect(api.certificatePage()).rejects.toBeInstanceOf(UnauthorizedError);
   });
 
   it("surfaces a 429 as a rate-limited ApiError with Retry-After seconds", async () => {
     mockFetch(429, "slow down", { "Retry-After": "30" });
-    const err = await api.certificates().catch((e) => e);
+    const err = await api.certificatePage().catch((e) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(429);
     expect((err as ApiError).isRateLimited).toBe(true);
@@ -195,7 +205,7 @@ describe("api error handling (SURFACE-007)", () => {
   it("parses a 429 Retry-After HTTP-date into seconds", async () => {
     const tenSecondsOut = new Date(Date.now() + 10_000).toUTCString();
     mockFetch(429, "slow down", { "Retry-After": tenSecondsOut });
-    const err = (await api.certificates().catch((e) => e)) as ApiError;
+    const err = (await api.certificatePage().catch((e) => e)) as ApiError;
     expect(err.status).toBe(429);
     // Allow a little clock slack around the 10s target.
     expect(err.retryAfterSeconds).toBeGreaterThanOrEqual(8);
@@ -204,14 +214,14 @@ describe("api error handling (SURFACE-007)", () => {
 
   it("a 429 without Retry-After is still rate-limited (no seconds)", async () => {
     mockFetch(429, "slow down");
-    const err = (await api.certificates().catch((e) => e)) as ApiError;
+    const err = (await api.certificatePage().catch((e) => e)) as ApiError;
     expect(err.isRateLimited).toBe(true);
     expect(err.retryAfterSeconds).toBeUndefined();
   });
 
   it("maps other non-2xx to a generic ApiError", async () => {
     mockFetch(500, "boom");
-    const err = (await api.certificates().catch((e) => e)) as ApiError;
+    const err = (await api.certificatePage().catch((e) => e)) as ApiError;
     expect(err).toBeInstanceOf(ApiError);
     expect(err.status).toBe(500);
     expect(err.isRateLimited).toBe(false);
@@ -701,6 +711,7 @@ describe("exported API surface census", () => {
     const catalog = JSON.stringify({ version: 1, application_id: "order/entry", tenant_id: tenantId }, null, 2) + "\n";
     const ticket = { application_id: "order/entry", review_id: "first/review", case_id: "case", scope_digest: "scope", action: "reopen" };
     const readInputs: Record<string, unknown[]> = {
+      owner: ["owner/id", signal],
       getApplicationTicketSync: ["request/+one", signal],
       getApplicationEstate: ["order/entry", signal],
       exportApplicationCoverage: ["order/entry", "approval+one", signal],
@@ -745,11 +756,22 @@ describe("exported API surface census", () => {
       syncApplicationTicket: [ticket, "ticket-update"],
       reviewApplicationCatalog: [catalog, "reviewed+digest", "first/review", "save-catalog"],
     };
+    const reviewer = { tenant_id: tenantId, subject: "operator/name" };
+    const statement = { final_epoch: 7, operator: "approver", not_after: 1900000000 };
+    const retirement = {
+      final_epoch: 7,
+      confirm_irreversible: true,
+      approvals: [{ operator: statement.operator, not_after: statement.not_after, signature: "signature" }],
+    };
+    const retirementInputs: Record<string, unknown[]> = {
+      caRetirementStatement: ["authority/id", statement, reviewer],
+      retireCAKey: ["authority/id", retirement, "retirement-key", reviewer],
+    };
     for (const [name, member] of Object.entries(api)) {
       const before = transport.mock.calls.length;
       const operation = member as unknown as GenericOperation;
       await expect(
-        operation(...(readInputs[name] ?? writeInputs[name] ?? [universalInput, optionBag, "operator reason"])),
+        operation(...(readInputs[name] ?? writeInputs[name] ?? retirementInputs[name] ?? [universalInput, optionBag, "operator reason"])),
         `api.${name}`,
       ).resolves.not.toBeUndefined();
       expect(transport.mock.calls.length, `api.${name} bypassed the shared fetch seam`).toBeGreaterThan(before);
@@ -780,7 +802,7 @@ describe("exported API surface census", () => {
         expect(init?.body).toBe(catalog);
         continue;
       }
-      expect(init?.signal).toBe(signal);
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
       expect(headers.has("Idempotency-Key")).toBe(false);
       if (url === "/api/v1/cbom/application/compare") {
         expect(headers.get("X-CSRF-Token")).toBe("csrf-census");
@@ -810,8 +832,35 @@ describe("exported API surface census", () => {
     expect(downloadAnchors.map((anchor) => anchor.download)).toContain("trstctl-report-item/id.json");
     for (const anchor of downloadAnchors) expect(anchor.href).toMatch(/^blob:/);
 
+    // The server renders bytes for the reviewer before a separate, idempotent retirement command.
+    const retirePath = "/api/v1/ca/keys/authority%2Fid/retirement";
+    const statementPath = retirePath + "/approval-statement";
+    for (const [path, payload, key] of [
+      [statementPath, statement, null],
+      [retirePath, retirement, "retirement-key"],
+    ] as const) {
+      const calls = transport.mock.calls.filter(([url]) => url === path);
+      expect(calls).toHaveLength(1);
+      const init = calls[0][1];
+      const headers = new Headers(init?.headers);
+      expect(init?.method).toBe("POST");
+      expect(init?.body).toBe(JSON.stringify(payload));
+      expect(headers.get("Content-Type")).toBe("application/json");
+      expect(headers.get("X-Tenant-ID")).toBe(tenantId);
+      expect(headers.get("X-Trstctl-Expected-Subject")).toBe("operator%2Fname");
+      expect(headers.get("X-CSRF-Token")).toBe("csrf-census");
+      expect(headers.get("Idempotency-Key")).toBe(key);
+      if (path === statementPath) {
+        expect(init?.cache).toBe("no-store");
+        expect(init?.mode).toBe("same-origin");
+        expect(init?.redirect).toBe("error");
+      }
+    }
     const readOnlyPosts = new Set([
+      // getCAKeyRetirementApprovalStatement is a KeysRead operation. No signer command is created.
+      statementPath,
       // Computes the column mapping against current inventory. Apply is a separate POST.
+      "/api/v1/policy/try-past",
       "/api/v1/switching/imports/preview",
       "/api/v1/switching/imports/certificate%2Fid/waves/preview",
       // H2: assess enumerates what a migration WOULD touch and writes nothing.
@@ -819,6 +868,8 @@ describe("exported API surface census", () => {
       // idempotency key would imply a side effect it does not have.
       "/api/v1/migrations/assess",
       "/api/v1/agents/enrollment-tokens/preview",
+      // Names what a removal would delete in the cloud account; it removes nothing.
+      "/api/v1/cloud-footprint/removals/preview",
       "/api/v1/issuance-requests/preview",
       // F32: reads the exact H1/H2 incident scope and game-day boundaries
       // without recording a run, queuing a cohort, or contacting the signer.
@@ -830,9 +881,15 @@ describe("exported API surface census", () => {
       // F25: the temporary-credential review computes the exact bounded plan
       // and proof digests without persisting, signing, or contacting a target.
       "/api/v1/ephemeral/preview",
+      // Says what an issuance from this CA would be refused for; it signs and stores nothing.
+      "/api/v1/ca/authorities/item%2Fid/issue/evaluate",
       // F38: normalizes subject, caller-held scopes, and bounded lifetime into
       // a server-keyed fingerprint without minting or storing any bearer.
       "/api/v1/ephemeral/api-keys/preview",
+      // Says what a revocation would do to the hosts; it revokes and records nothing.
+      "/api/v1/workloads/identities/revocation-preview",
+      // Reads one proof against a trust source; it issues and records nothing.
+      "/api/v1/workloads/attester-trust-sources/item%2Fid/test",
       // F30: exact trust configuration, key/proof digests, and lifetime bounds;
       // no attestation verification, signing, event append, or durable write.
       "/api/v1/workloads/attested-issuance/preview",
@@ -907,7 +964,7 @@ describe("exported API surface census", () => {
       // F60: validates only the requested share lifetime and returns a
       // value-free plan; it creates no share, event, audit, idempotency, or egress.
       "/api/v1/secrets/shares/preview",
-      // F55: this POST reads assembled in-memory CMP posture. It carries no
+      // F55: this POST reads the CMP mount and tenant certificate policy. It carries no
       // body and performs no enrollment, write, signer call, or network call.
       "/api/v1/protocols/cmp/qualification",
       // F24: server-owned UDS metadata only; no workload request, signer call,
@@ -1700,13 +1757,13 @@ describe("agent contract", () => {
             last_seen_at: "2026-06-19T12:00:00Z",
           },
         ],
-        next_cursor: "cursor-2",
+        next_cursor: "",
       }),
     );
 
     const agents = await api.agents();
 
-    expect(vi.mocked(fetch).mock.calls[0][0]).toBe("/api/v1/agents");
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe("/api/v1/agents?limit=1000");
     expect(agents).toEqual([
       {
         id: "ag-1",
@@ -1817,6 +1874,19 @@ describe("secrets contract", () => {
     expect(calls.length).toBeGreaterThan(0);
     return calls[0][1]?.headers as Record<string, string>;
   }
+
+  it("requests only delivery metadata and encodes the entire secret name as one parameter", async () => {
+    const name = "edge/a+b & x?secret=1#ok";
+    const signal = new AbortController().signal;
+    mockFetch(200, JSON.stringify({ name, current_version: 3, consumers: [] }));
+    await expect(api.secretDeliveries(name, signal)).resolves.toEqual({ name, current_version: 3, consumers: [] });
+    const [[path, init]] = vi.mocked(fetch).mock.calls;
+    expect(path).toBe("/api/v1/secrets/deliveries?name=edge%2Fa%2Bb+%26+x%3Fsecret%3D1%23ok");
+    expect(init?.body).toBeUndefined();
+    expect(init?.method ?? "GET").toBe("GET");
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
 
   it("lists secret metadata without values through the served store page", async () => {
     mockFetch(
@@ -2857,9 +2927,41 @@ describe("risk query contract", () => {
 
     mockFetch(200, JSON.stringify({ credentials: [] }));
 
-    await api.risk({ sort: "expiry", minScore: 70, privilege: 3, owner: "platform" });
+    await api.risk({ sort: "expiry", minScore: 70, privilege: "critical", owner: "inactive", limit: 10 });
 
-    expect(vi.mocked(fetch).mock.calls[0][0]).toBe("/api/v1/risk/credentials?sort=expiry&min_score=70&privilege=3&owner=platform");
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe("/api/v1/risk/credentials?sort=expiry&min_score=70&privilege=critical&owner=inactive&limit=10");
+  });
+
+  it("asks for the first rows, or for named records, of the reports that cover a whole tenant", async () => {
+    mockFetch(200, "{}");
+    await api.contextualRiskPriorities({ limit: 10 });
+    await api.nhiInventory({ limit: 0 });
+    await api.ownershipAttribution({ match: ["cert-1", "CN=a b"] });
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([
+      "/api/v1/risk/contextual-priorities?limit=10",
+      "/api/v1/nhi/inventory?limit=0",
+      "/api/v1/ownership/attribution?match=cert-1&match=CN%3Da+b",
+    ]);
+  });
+
+  it("reads every page of the lists that counts, pickers and lookups need whole", async () => {
+    for (const [read, path, field] of [
+      [() => api.agents(), "/api/v1/agents", "agents"],
+      [() => api.identities(), "/api/v1/identities", "items"],
+      [() => api.owners(), "/api/v1/owners", "items"],
+      [() => api.issuers(), "/api/v1/issuers", "items"],
+    ] as const) {
+      const pages = [
+        { [field]: [{ id: "1" }, { id: "2" }], next_cursor: "page two" },
+        { [field]: [{ id: "3" }], next_cursor: "" },
+      ];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response(JSON.stringify(pages.shift()), { status: 200, headers: { "Content-Type": "application/json" } })),
+      );
+      expect((await read()).map((row) => row.id)).toEqual(["1", "2", "3"]);
+      expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([`${path}?limit=1000`, `${path}?limit=1000&cursor=page+two`]);
+    }
   });
 });
 
@@ -3163,6 +3265,13 @@ describe("CLI-parity client methods (S3.3)", () => {
       method: "GET",
       path: "/api/v1/connectors/deliveries?limit=20&identity_id=i1",
     },
+    {
+      name: "retryHostDelivery",
+      call: () => api.retryHostDelivery("d1", { identity_id: "i1", target_id: "t1", target_revision: "r1", attempt: 1, fingerprint: "f1" }),
+      method: "POST",
+      path: "/api/v1/connectors/deliveries/d1/retry",
+      status: 202,
+    },
     { name: "connectorDelivery", call: () => api.connectorDelivery("d1"), method: "GET", path: "/api/v1/connectors/deliveries/d1" },
     {
       name: "requestEphemeralCredential",
@@ -3242,6 +3351,13 @@ describe("CLI-parity client methods (S3.3)", () => {
       method: "GET",
       path: "/api/v1/secrets/rotation-schedules?limit=20",
     },
+    {
+      name: "secretRotations",
+      call: () => api.secretRotations({ limit: 10, cursor: "next" }),
+      method: "GET",
+      path: "/api/v1/secrets/rotations?limit=10&cursor=next",
+    },
+    { name: "secretRotation", call: () => api.secretRotation("job-1"), method: "GET", path: "/api/v1/secrets/rotations/job-1" },
     { name: "runDueSecretRotations", call: () => api.runDueSecretRotations(), method: "POST", path: "/api/v1/secrets/rotation-schedules/run-due" },
     {
       name: "pamServiceDependentHosts",

@@ -22,8 +22,8 @@ type IngressAppend struct {
 }
 
 // RetryableIngressAppend lets a borrowed producer transaction associate a
-// rolled-back staging attempt with its retry. Caller-fenced appends never
-// retry internally and have no such identity.
+// rolled-back staging attempt with its retry. An append at a stream position never
+// retries internally and has no such identity.
 func RetryableIngressAppend(ctx context.Context) *IngressAppend {
 	scope, _ := ctx.Value(ingressProducerContextKey{}).(*ingressProducerScope)
 	if scope == nil {
@@ -63,6 +63,69 @@ type ingressHistoryReadGrant struct {
 	// until the wall closes, and never past it: the grant ends with the wall.
 	routeMu   sync.Mutex
 	routeName string
+	// routeClear is that same stream once the wall has also seen that no backup
+	// restore is bound to it.
+	routeClear string
+	// absent holds the event IDs that a lookup inside this wall proved absent, with
+	// the state of the log it proved that for. outer is the wall this one opened in.
+	absent map[string]schedulerSafetyState
+	outer  *ingressHistoryReadGrant
+}
+
+// noteAbsent remembers that the log held no event with this ID when it was at state.
+func (g *ingressHistoryReadGrant) noteAbsent(eventID string, state schedulerSafetyState) {
+	if g == nil {
+		return
+	}
+	g.routeMu.Lock()
+	defer g.routeMu.Unlock()
+	if g.absent == nil {
+		g.absent = make(map[string]schedulerSafetyState)
+	}
+	if len(g.absent) < 64 {
+		g.absent[eventID] = state
+	}
+}
+
+func (g *ingressHistoryReadGrant) absentAt(eventID string) (state schedulerSafetyState, known bool) {
+	for ; g != nil && !known; g = g.outer {
+		if g.active.Load() {
+			g.routeMu.Lock()
+			state, known = g.absent[eventID]
+			g.routeMu.Unlock()
+		}
+	}
+	return state, known
+}
+
+// stillAbsent reports that this read wall has already looked for the ID and that the
+// log is exactly as it was then. A command asks for the identity of its event before it
+// prepares it, and its append asks twice more; when nothing was appended in between,
+// the broker's word for that is the whole answer.
+func (l *Log) stillAbsent(ctx context.Context, eventID string) bool {
+	state, known := l.routeGrant(ctx).absentAt(eventID)
+	if !known {
+		return false
+	}
+	now, err := l.schedulerSafetySnapshot(ctx)
+	return err == nil && now.LastSequence == state.LastSequence && appendOnlySince(state, now)
+}
+
+// clearRoute returns the wall's stream if the wall has already proven it owns
+// events.> and has no pending restore.
+func (g *ingressHistoryReadGrant) clearRoute() string {
+	g.routeMu.Lock()
+	defer g.routeMu.Unlock()
+	if g.routeName == "" || g.routeName != g.routeClear {
+		return ""
+	}
+	return g.routeName
+}
+
+func (g *ingressHistoryReadGrant) setRouteClear(name string) {
+	g.routeMu.Lock()
+	g.routeName, g.routeClear = name, name
+	g.routeMu.Unlock()
 }
 
 func (g *ingressHistoryReadGrant) cachedRouteName() string {

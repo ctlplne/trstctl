@@ -31,8 +31,7 @@
 //     extends it, and stands up no persisted graph store (the tenant graph is built on
 //     demand and cached per tenant keyed by a freshness watermark). The guarantee is
 //     refusal-on-computation as of the watermark, NOT omniscient runtime containment.
-//   - EE fence (§1.6): proprietary Enterprise/Provider material behind ee/; core never
-//     imports it, and package reach (the signer-linked half) imports nothing that would
+//   - Signer link (AN-4): package reach (the signer-linked half) imports nothing that would
 //     drag a datastore into the isolated signer's verify path.
 package engine
 

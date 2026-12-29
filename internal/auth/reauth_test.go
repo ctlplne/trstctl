@@ -53,6 +53,12 @@ func TestFreshSignInIsCarriedFromTheProviderA277(t *testing.T) {
 	if q := u.Query(); q.Get("prompt") != "login" || q.Get("max_age") != "0" || q.Get("code_challenge_method") != "S256" {
 		t.Fatalf("re-authentication parameters: %v", q)
 	}
+	for _, build := range []func(string, string, string, string, string, string, ...string) (string, error){auth.AuthCodeURL, auth.ReauthenticationCodeURL} {
+		wide, err := build("https://idp.example/authorize", "c", "r", "s", "n", "ch", "groups", "email")
+		if u, _ := url.Parse(wide); err != nil || u.Query().Get("scope") != "openid email profile groups" {
+			t.Fatalf("a further scope: %s %v", wide, err)
+		}
+	}
 	if _, err := auth.ReauthenticationCodeURL("https://idp.example/authorize", "c", "r", "s", "n", ""); err == nil {
 		t.Fatal("a re-authentication without PKCE was built")
 	}

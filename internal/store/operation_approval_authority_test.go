@@ -406,7 +406,7 @@ func TestOperationApprovalAuthorityExpiryAndSupersessionFailClosed(t *testing.T)
 	}
 	if err := s.WithTenant(ctx, tenantA, func(tx pgx.Tx) error {
 		return s.ApplyOperationApprovalStatusTx(ctx, tx, tenantA, superseded.ID,
-			superseded.IntentDigest, store.ApprovalStatusSuperseded, operationApprovalBaseTime.Add(5*time.Minute))
+			superseded.IntentDigest, store.ApprovalStatusSuperseded, "", operationApprovalBaseTime.Add(5*time.Minute))
 	}); err != nil {
 		t.Fatalf("supersede: %v", err)
 	}

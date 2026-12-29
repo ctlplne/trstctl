@@ -11,10 +11,12 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/heldkey"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -161,6 +163,28 @@ func (d *issuanceDispatcher) enqueueHostRenewal(
 	if d.outbox == nil {
 		return fmt.Errorf("server: cannot queue host-generated renewal for %s: the outbox is not configured", ident.ID)
 	}
+	intent, requiredAgentRole, requiredAgentID, err := d.hostRenewalIntent(ctx, tenantID, ident, target, commonName,
+		dnsNames, ipAddresses, emailAddresses, uris, predecessorCertificateID, rotationRunID, requireCompleteDNSSubject, issuance)
+	if err != nil {
+		return err
+	}
+	return d.queueHostRenewal(ctx, tenantID, intent, requiredAgentRole, requiredAgentID, idempotencyKey)
+}
+
+// hostRenewalIntent is the renewal job of one identity at one destination, and
+// who has to execute it.
+func (d *issuanceDispatcher) hostRenewalIntent(
+	ctx context.Context,
+	tenantID string,
+	ident store.Identity,
+	target store.DeploymentTarget,
+	commonName string,
+	dnsNames, ipAddresses, emailAddresses, uris []string,
+	predecessorCertificateID, rotationRunID string,
+	requireCompleteDNSSubject bool,
+	issuance *store.OperationApprovalIssuanceBinding,
+) (RelayDeployIntent, string, string, error) {
+	none := func(err error) (RelayDeployIntent, string, string, error) { return RelayDeployIntent{}, "", "", err }
 	// A host renewal goes to the exact host agent; an appliance renewal to
 	// the exact network relay the target pins, which asks the appliance for
 	// the key (A122).
@@ -171,7 +195,7 @@ func (d *issuanceDispatcher) enqueueHostRenewal(
 		requiredAgentID, err = d.store.ValidateRelayTargetAssignment(ctx, tenantID, target.Type, target.Config)
 	}
 	if err != nil {
-		return err
+		return none(err)
 	}
 	_, routed := deploymentRoutingAttrs(ident.Attributes)
 	if routed == "" {
@@ -180,20 +204,21 @@ func (d *issuanceDispatcher) enqueueHostRenewal(
 	verifyAddress, verifyServerName := verifyTargetFromConfig(target.Config)
 	selection, err := endpointIssuingAuthority(ident.Attributes)
 	if err != nil {
-		return err
+		return none(err)
 	}
 
 	algorithm, err := hostRenewalSubjectAlgorithm(ident.Attributes)
 	if err != nil {
-		return err
+		return none(err)
 	}
 	// TPM-O1: the served profile decides whether the agent makes the key in
 	// the host's TPM; SignJobCSR re-reads the choice from this payload.
 	keyCustody, err := d.hostRenewalKeyCustody(ctx, tenantID, target, issuance)
 	if err != nil {
-		return err
+		return none(err)
 	}
 	intent := RelayDeployIntent{
+		NeedsApplianceHSM:         target.Type == "f5" && connector.KeysInHSM(target.Config),
 		Connector:                 target.Type,
 		Target:                    routed,
 		TargetID:                  target.ID,
@@ -212,11 +237,32 @@ func (d *issuanceDispatcher) enqueueHostRenewal(
 		SubjectEmailAddresses:     emailAddresses,
 		SubjectURIs:               uris,
 		PredecessorCertificateID:  predecessorCertificateID,
+		NamesApproved:             namesApproved(ctx),
 		RotationRunID:             rotationRunID,
 		IssuingAuthoritySource:    selection.Source,
 		IssuingAuthorityID:        selection.ID,
 		Issuance:                  issuance,
 	}
+
+	if requiredAgentRole == mtls.AgentRoleHost {
+		if intent.HeldKey, err = heldkey.ForTarget(ctx, d.store, tenantID, target, requiredAgentID, dnsNames); err != nil {
+			return none(err)
+		}
+	}
+
+	if reviewed, ok := ctx.Value(selectedRenewalTargetKey{}).(store.CertificateRenewalSelection); ok {
+		if predecessorCertificateID == "" || reviewed.CertificateID != predecessorCertificateID || rotationRunID == "" {
+			return none(errors.New("server: host renewal does not match the reviewed predecessor"))
+		}
+		intent.ReviewedRenewalOwners = renewalOwnerDigest(reviewed.OwnerID, reviewed.CertificateOwnerID)
+	}
+	return intent, requiredAgentRole, requiredAgentID, nil
+}
+
+// queueHostRenewal puts a prepared renewal job on the queue, once per key.
+func (d *issuanceDispatcher) queueHostRenewal(ctx context.Context, tenantID string, intent RelayDeployIntent,
+	requiredAgentRole, requiredAgentID, idempotencyKey string,
+) error {
 
 	// HOST role demanded per row, not just per kind. The kind-level vantage map
 	// already says endpoint.renew is host work; stamping the demand on the row
@@ -229,19 +275,30 @@ func (d *issuanceDispatcher) enqueueHostRenewal(
 	return d.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		// Keep deletion ordered with this insert even though renewals
 		// use the identity lane and can be prepared outside this transaction.
-		if err := d.store.LockTargetBindingTx(ctx, tx, tenantID, target.ID); err != nil {
+		if err := d.store.LockTargetBindingTx(ctx, tx, tenantID, intent.TargetID); err != nil {
 			return fmt.Errorf("server: confirm host renewal target: %w", err)
 		}
 		// A36 heal: say which renewals for this target have ended, so its
 		// agent can wipe a key an ended job left unsigned instead of refusing
 		// every later renewal as another job's.
-		ended, err := d.store.HostRenewalEndedJobsTx(ctx, tx, tenantID, target.ID)
+		ended, err := d.store.HostRenewalEndedJobsTx(ctx, tx, tenantID, intent.TargetID)
 		if err != nil {
 			return err
 		}
 		intent.EndedJobIDs = nil
 		for _, row := range ended {
 			intent.EndedJobIDs = append(intent.EndedJobIDs, agentWireJobID(tenantID, row))
+		}
+		// A renewal of an identity that left service, for example during a
+		// key-compromise response, may have left a signed key nobody will
+		// install; name those jobs so the agent frees the slot for this one.
+		retired, err := d.store.HostRenewalRetiredJobsTx(ctx, tx, tenantID, intent.TargetID)
+		if err != nil {
+			return err
+		}
+		intent.RetiredJobIDs = nil
+		for _, row := range retired {
+			intent.RetiredJobIDs = append(intent.RetiredJobIDs, agentWireJobID(tenantID, row))
 		}
 		payload, err := json.Marshal(intent)
 		if err != nil {
@@ -252,7 +309,7 @@ func (d *issuanceDispatcher) enqueueHostRenewal(
 			Destination:       agentJobKindEndpointRenew,
 			IdempotencyKey:    idempotencyKey,
 			Payload:           payload,
-			EffectLane:        agentJobKindEndpointRenew + ":identity:" + ident.ID,
+			EffectLane:        agentJobKindEndpointRenew + ":identity:" + intent.IdentityID,
 			RequiredAgentRole: requiredAgentRole,
 			RequiredAgentID:   requiredAgentID,
 		})
@@ -336,6 +393,13 @@ func (s *Server) completeHostRenewal(ctx context.Context, tenantID string, paylo
 	if identityID == "" {
 		return nil
 	}
+	if intent.Rollout != nil {
+		seen, err := s.keyHomeReported(ctx, tenantID, intent, outcome)
+		if err != nil || seen == "" {
+			return err
+		}
+		outcome = seen
+	}
 	state, err := s.orch.State(ctx, tenantID, identityID)
 	if err != nil {
 		return err
@@ -400,7 +464,7 @@ func (s *Server) completeHostRenewal(ctx context.Context, tenantID string, paylo
 	case orchestrator.StateRenewalFailed:
 		if outcome == transport.JobOutcomeExecuted || outcome == transport.JobOutcomeVerified {
 			return s.orch.Transition(ctx, tenantID, identityID, orchestrator.StateDeployed,
-				"host-generated renewal retry deployed")
+				store.RenewalRetryDeployedReason)
 		}
 		return nil
 	default:
@@ -438,6 +502,19 @@ func (d *issuanceDispatcher) dispatchHostRenewal(
 	dnsNames, ipAddresses, emailAddresses, uris, hostRenewable := hostRenewalSubject(predecessor)
 	if !hostExecuted || !hostRenewable {
 		return false, nil
+	}
+	if predecessor.KeyOrigin == string(custody.OriginRequester) {
+		// The requester holds this key. A host renewal would replace it, so it
+		// needs the operator's recorded choice for this exact certificate and
+		// destination. Without it the renewal keeps the requester's key.
+		consented, err := d.store.HostKeyConsent(ctx, tenantID, ident.ID, predecessor.ID, target.ID)
+		if err != nil {
+			_ = d.recordRotationRun(ctx, tenantID, run, "failed", err.Error())
+			return false, err
+		}
+		if !consented {
+			return false, nil
+		}
 	}
 	commonName := hostRenewalCommonName(dnsNames, ipAddresses, emailAddresses, uris)
 	reviewed, err := d.reviewedSwitchingDNSNames(ctx, tenantID, ident)

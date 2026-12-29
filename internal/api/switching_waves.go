@@ -42,10 +42,10 @@ func (a *API) switchingWaveRoutes() []route {
 	idPath := []param{pathUUID("id")}
 	return []route{
 		{method: "POST", path: "/api/v1/switching/imports/{id}/waves/preview", opID: "previewSwitchingWave", summary: "Plan a renewal wave without changing state: the imported rows it moves to trstctl, each with the deployment target it is assigned and the identity it gets, every assigned row it leaves out and why, and the certificates the other product must stop renewing", handler: a.previewSwitchingWave, pathParams: idPath, reqSchema: "SwitchingWaveRequest", resSchema: "SwitchingWavePreview", successCode: "200", readOnly: true, perm: authz.ConnectorsWrite, alsoRequires: switchingAccountOrderPermissions()},
-		{method: "POST", path: "/api/v1/switching/imports/{id}/waves", opID: "cutOverSwitchingWave", summary: "Cut over a previewed renewal wave: each row's identity is bound to its deployment target and issued through the ordinary issuance policy, and trstctl renews it from then on; a changed plan refuses the stale digest", handler: a.cutOverSwitchingWave, pathParams: idPath, reqSchema: "SwitchingWaveRequest", resSchema: "SwitchingWave", successCode: "201", mutation: true, perm: authz.ConnectorsWrite, alsoRequires: switchingAccountOrderPermissions()},
+		{method: "POST", path: "/api/v1/switching/imports/{id}/waves", opID: "cutOverSwitchingWave", summary: "Cut over a previewed renewal wave: each row's identity is bound to its deployment target and issued through the ordinary issuance policy, and trstctl renews it from then on; a changed plan refuses the stale digest", handler: a.cutOverSwitchingWave, pathParams: idPath, reqSchema: "SwitchingWaveRequest", resSchema: "SwitchingWave", successCode: "201", mutation: true, perm: authz.ConnectorsWrite, alsoRequires: append(requiredTenantPermissions(authz.CertsIssue), switchingAccountOrderPermissions()...)},
 		{method: "GET", path: "/api/v1/switching/imports/{id}/waves", opID: "listSwitchingWaves", summary: "List an import's renewal waves, newest first", handler: a.listSwitchingWaves, pathParams: idPath, resSchema: "SwitchingWaveList", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/switching/waves/{id}", opID: "getSwitchingWave", summary: "Get a renewal wave: each row's identity and its state, the certificates trstctl issued for it and what its endpoint serves", handler: a.getSwitchingWave, pathParams: idPath, resSchema: "SwitchingWave", successCode: "200", perm: authz.CertsRead},
-		{method: "POST", path: "/api/v1/switching/waves/{id}/resume", opID: "resumeSwitchingWave", summary: "Continue the original operator's reviewed handoff using the assignments saved with its receipt. Recheck the signing authority, policy, approvals and destinations before issuance.", handler: a.resumeSwitchingWave, pathParams: idPath, reqSchema: "SwitchingWaveResumeRequest", resSchema: "SwitchingWave", successCode: "200", mutation: true, perm: authz.ConnectorsWrite, alsoRequires: switchingAccountOrderPermissions()},
+		{method: "POST", path: "/api/v1/switching/waves/{id}/resume", opID: "resumeSwitchingWave", summary: "Continue the original operator's reviewed handoff using the assignments saved with its receipt. Recheck the signing authority, policy, approvals and destinations before issuance.", handler: a.resumeSwitchingWave, pathParams: idPath, reqSchema: "SwitchingWaveResumeRequest", resSchema: "SwitchingWave", successCode: "200", mutation: true, perm: authz.ConnectorsWrite, alsoRequires: append(requiredTenantPermissions(authz.CertsIssue), switchingAccountOrderPermissions()...)},
 		{method: "POST", path: "/api/v1/switching/waves/{id}/rollback", opID: "rollbackSwitchingWave", summary: "Roll a renewal wave back once no issuance or renewal of it is in flight: withdraw its queued deploys, pause each identity's renewal on its target and return the rows to watch-only, with a receipt of what trstctl issued", handler: a.rollbackSwitchingWave, pathParams: idPath, reqSchema: "SwitchingWaveRollbackRequest", resSchema: "SwitchingWave", successCode: "200", mutation: true, perm: authz.ConnectorsWrite},
 	}
 }
@@ -339,7 +339,7 @@ func (a *API) planSwitchingWave(ctx context.Context, tenantID, importID string, 
 				return switchingWavePreview{}, nil, err
 			}
 		}
-		requirement, err := a.endpointIssuanceRequirement(ctx, tenantID, existing, as.ProfileName)
+		requirement, err := a.endpointIssuanceRequirement(ctx, tenantID, existing, as.ProfileName, names...)
 		if err == nil && requirement.ProfileName != "" && out.Issuer == nil && rowIssuer.Source == endpointIssuerExternal {
 			rowIssuer, err = a.resolveEndpointIssuer(ctx, tenantID, endpointIssuerRequest{Source: rowIssuer.Source, ID: rowIssuer.ID})
 		}
@@ -694,7 +694,8 @@ type switchingWaveView struct {
 	RollbackReason string                        `json:"rollback_reason,omitempty"`
 	Rows           []switchingWaveRowView        `json:"rows"`
 	// Withdrawn counts the queued deploys a rollback withdrew or recalled.
-	Withdrawn int `json:"withdrawn,omitempty"`
+	// Historical rollbacks and active transfers omit this count.
+	Withdrawn *int `json:"withdrawn,omitempty"`
 }
 
 func switchingWaveNotFound(err error) error {
@@ -733,7 +734,7 @@ func (a *API) switchingWaveDetail(ctx context.Context, tenantID, waveID string) 
 	}
 	view := switchingWaveView{ID: wave.ID, ImportID: wave.ImportID, Name: wave.Name, Status: wave.Status,
 		IssuerID: wave.IssuerID, PreviewDigest: wave.PreviewDigest, CreatedBy: wave.CreatedBy, CreatedAt: wave.CreatedAt,
-		RolledBackAt: wave.RolledBackAt, RolledBackBy: wave.RolledBackBy, RollbackReason: wave.RollbackReason,
+		RolledBackAt: wave.RolledBackAt, RolledBackBy: wave.RolledBackBy, RollbackReason: wave.RollbackReason, Withdrawn: wave.Withdrawn,
 		Rows: make([]switchingWaveRowView, 0, len(rows))}
 	if wave.Authority.Source != "" {
 		view.Issuer = &wave.Authority
@@ -888,12 +889,11 @@ func (a *API) undoSwitchingWave(ctx context.Context, tenantID, waveID string, re
 		return 0, nil, errStatus(http.StatusConflict, fmt.Sprintf(
 			"a renewal of identity %s started while the wave was rolling back; its renewals are paused now, so retry the rollback once it settles", busy[0]))
 	}
-	if err := a.orch.RecordSwitchingWaveRolledBack(ctx, tenantID, projections.SwitchingWaveRolledBack{WaveID: waveID,
-		Reason: req.Reason, RolledBackBy: principal.Subject}); err != nil {
+	rolled := projections.SwitchingWaveRolledBack{WaveID: waveID, Reason: req.Reason, RolledBackBy: principal.Subject, Withdrawn: &withdrawn}
+	if err := a.orch.RecordSwitchingWaveRolledBack(ctx, tenantID, rolled); err != nil {
 		return 0, nil, err
 	}
 	view, err := a.switchingWaveDetail(ctx, tenantID, waveID)
-	view.Withdrawn = withdrawn
 	return http.StatusOK, view, err
 }
 

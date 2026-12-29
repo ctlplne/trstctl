@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	guuid "github.com/google/uuid"
 	"net/http"
 	"slices"
 	"strconv"
@@ -31,6 +32,8 @@ var (
 	ErrPAMRejected       = errors.New("api: PAM session rejected")
 	ErrPAMTerminal       = errors.New("api: PAM session already ending or ended")
 	ErrPAMTargetConflict = errors.New("api: PAM target conflicts with existing registration")
+	// ErrPAMNotRecorded means there is no recording to read, and says why.
+	ErrPAMNotRecorded = errors.New("api: PAM session is not recorded")
 )
 
 // PAMService is the served privileged-access broker. The API owns the
@@ -191,6 +194,15 @@ type PAMTarget struct {
 	// Web (A273) is a webconsole target's route: the console's origin, CA and
 	// server name.
 	Web *accessweb.Route `json:"web,omitempty"`
+	// Revision counts a registered target's saves; a change names the one it
+	// read. Deployment-configured targets carry none.
+	Revision int64 `json:"revision,omitempty"`
+}
+
+// PAMTargetUpdater changes a registered target in place. The served PAM broker
+// implements it beside PAMService.
+type PAMTargetUpdater interface {
+	UpdatePAMTarget(ctx context.Context, tenantID, actor, idempotencyKey string, target PAMTarget) (PAMTarget, error)
 }
 
 // PAMAccountHealth is a brokered account's credential health (A258).
@@ -202,6 +214,10 @@ type PAMAccountHealth struct {
 	// NotRetried says the server judged and refused the credential: no
 	// scheduled check signs in with it again until it changes.
 	NotRetried bool `json:"not_retried"`
+	// Cause names where a failed check stopped: target_unreachable,
+	// target_certificate_untrusted or target_refused_sign_in. It is never the
+	// database's own text.
+	Cause string `json:"cause,omitempty"`
 }
 
 // PAMAccountHealthChecker checks one brokered account's credential now
@@ -255,6 +271,8 @@ type PAMSessionRequest struct {
 	ResolvedCommandPolicy *accessrules.Policy
 	ResolvedWebSignIn     *accessweb.SignIn
 	ResolvedTemplateRefs  []string
+	// ResolvedUnrecorded says why the session will not be recorded, or "".
+	ResolvedUnrecorded string
 	// ResolvedDatabaseGatewayRequestDigest is set by the control plane before
 	// template resolution, from the decoded command and authenticated requester.
 	ResolvedDatabaseGatewayRequestDigest string
@@ -377,6 +395,9 @@ type PAMSession struct {
 	DatabaseGatewayReplay bool `json:"-"`
 	// Delivery is "direct" or "gateway".
 	Delivery string `json:"delivery,omitempty"`
+	// UnrecordedReason says why the session is not recorded; a recorded
+	// session has none.
+	UnrecordedReason string `json:"unrecorded_reason,omitempty"`
 	// GatewayEnd (A255) is the gateway's own report that it ended the
 	// session. A revoked or terminated gateway session without one is
 	// uncertain until UncertainUntil, its native deadline: the gateway may be
@@ -502,7 +523,7 @@ func (a *API) requestPAMSession(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) getPAMRequestProgress(w http.ResponseWriter, r *http.Request) {
 	if a.pam == nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled"))
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled").WithExtension("code", "pam_broker_disabled"))
 		return
 	}
 	tenantID, ok := a.tenant(r)
@@ -679,7 +700,7 @@ func (a *API) openPAMSession(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) listPAMSessions(w http.ResponseWriter, r *http.Request) {
 	if a.pam == nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled"))
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled").WithExtension("code", "pam_broker_disabled"))
 		return
 	}
 	tenantID, ok := a.tenant(r)
@@ -706,7 +727,7 @@ func (a *API) listPAMSessions(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) getPAMSession(w http.ResponseWriter, r *http.Request) {
 	if a.pam == nil {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled"))
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled").WithExtension("code", "pam_broker_disabled"))
 		return
 	}
 	tenantID, ok := a.tenant(r)
@@ -726,8 +747,53 @@ func (a *API) getPAMSession(w http.ResponseWriter, r *http.Request) {
 // and check its seal (A255).
 func (a *API) getPAMRecording(w http.ResponseWriter, r *http.Request) {
 	a.pamRecordingRead(w, r, func(svc PAMRecordingService, tenantID, id string) (any, error) {
-		return svc.GetPAMRecording(r.Context(), tenantID, id)
+		rec, err := svc.GetPAMRecording(r.Context(), tenantID, id)
+		if err != nil {
+			return nil, err
+		}
+		return a.withHoldReason(r, tenantID, rec)
 	})
+}
+
+// withHoldReason leaves out why a recording is held for everybody who may not
+// hold it themselves, and always for whoever held or asked for the session.
+func (a *API) withHoldReason(r *http.Request, tenantID string, rec PAMRecording) (PAMRecording, error) {
+	if rec.LegalHoldReason == "" {
+		return rec, nil
+	}
+	principal, err := requestAuthzPrincipal(r.Context())
+	if err != nil {
+		return rec, err
+	}
+	in, err := a.inSession(r.Context(), tenantID, rec.SessionID, principal.Subject)
+	if err != nil {
+		return rec, err
+	}
+	if in || !a.Permits(r, tenantID, authz.RecordingsExport) {
+		rec.LegalHoldReason = ""
+	}
+	return rec, nil
+}
+
+// inSession reports whether the person held or asked for the session.
+func (a *API) inSession(ctx context.Context, tenantID, sessionID, subject string) (bool, error) {
+	session, err := a.store.GetPAMSession(ctx, tenantID, sessionID)
+	if store.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, who := range []string{session.Subject, session.RequestedBy} {
+		if who == "" {
+			continue
+		}
+		own, err := a.ownRequest(ctx, tenantID, who, subject)
+		if err != nil || own {
+			return own, err
+		}
+	}
+	return false, nil
 }
 
 func (a *API) verifyPAMRecording(w http.ResponseWriter, r *http.Request) {
@@ -791,12 +857,50 @@ func (a *API) pamRecordingLegalHold(r *http.Request, hold bool) func(ctx context
 		if actor == "" {
 			return 0, nil, errStatus(http.StatusUnauthorized, "authenticated actor required")
 		}
-		out, err := svc.SetPAMRecordingLegalHold(ctx, tenantID, strings.TrimSpace(r.PathValue("id")), actor, hold, body.Reason)
+		id := strings.TrimSpace(r.PathValue("id"))
+		if !hold {
+			if err := a.mayEndHolds(ctx, tenantID, r, id, actor); err != nil {
+				return 0, nil, err
+			}
+		}
+		out, err := svc.SetPAMRecordingLegalHold(ctx, tenantID, id, actor, hold, body.Reason)
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusOK, out, nil
+		if cases, ok := a.pamCases.(PAMCaseHoldKeeper); ok && !hold {
+			if err := cases.HoldsEndedElsewhere(ctx, tenantID, id, actor); err != nil {
+				return 0, nil, err
+			}
+		}
+		out, err = a.withHoldReason(r, tenantID, out)
+		return http.StatusOK, out, err
 	}
+}
+
+// mayEndHolds is what releasing a recording takes, beside the right to hold it:
+// it was not the caller's own session, no case is reviewing what it keeps, and,
+// where a second person releases the other legal holds, one releases this one.
+func (a *API) mayEndHolds(ctx context.Context, tenantID string, r *http.Request, sessionID, actor string) error {
+	if _, err := guuid.Parse(sessionID); err != nil {
+		return nil // the release reports the missing recording
+	}
+	in, err := a.inSession(ctx, tenantID, sessionID, actor)
+	if err != nil {
+		return err
+	}
+	if in {
+		return errStatus(http.StatusForbidden, "you held or asked for this session, so somebody else releases its recording")
+	}
+	if cases, ok := a.pamCases.(PAMCaseHoldKeeper); ok {
+		reviewing, err := cases.HoldInReview(ctx, tenantID, sessionID)
+		if err != nil {
+			return err
+		}
+		if reviewing {
+			return errStatus(http.StatusConflict, "a review is deciding whether this recording stays; its reviewer releases it or keeps it")
+		}
+	}
+	return a.DecideRecordingRelease(ctx, tenantID, r, sessionID)
 }
 
 // terminatePAMSession ends another principal's live gateway session (A255).
@@ -839,6 +943,10 @@ func (a *API) pamRecordingRead(w http.ResponseWriter, r *http.Request, read func
 	}
 	out, err := read(svc, tenantID, strings.TrimSpace(r.PathValue("id")))
 	if err != nil {
+		if errors.Is(err, ErrPAMNotRecorded) {
+			a.writePAMError(w, err)
+			return
+		}
 		a.writeError(w, err)
 		return
 	}
@@ -870,10 +978,11 @@ func (a *API) revokePAMSession(w http.ResponseWriter, r *http.Request) {
 			// access:sessions.open (A257) revokes the caller's own sessions
 			// only; another principal's needs access:write.
 			current, err := a.pam.GetPAMSession(ctx, tenantID, id)
-			if err != nil {
+			if err != nil && !store.IsNotFound(err) {
 				return 0, nil, err
 			}
-			if current.RequestedBy != principal.Subject {
+			// A session that does not exist is refused like one that is not theirs.
+			if err != nil || current.RequestedBy != principal.Subject {
 				return 0, nil, errStatus(http.StatusForbidden, "access:sessions.open revokes your own sessions; another principal's needs access:write")
 			}
 		}
@@ -917,7 +1026,10 @@ func (a *API) writePAMError(w http.ResponseWriter, err error) bool {
 			"Sign in again in the console within %d seconds and retry. An API token cannot prove a fresh sign-in.", maxAge)).
 			WithExtension("error", "insufficient_user_authentication").WithExtension("max_age", maxAge))
 	case errors.Is(err, ErrPAMUnavailable):
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled"))
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "PAM broker is not enabled").WithExtension("code", "pam_broker_disabled"))
+	case errors.Is(err, ErrPAMNotRecorded):
+		a.writeProblem(w, problem.New(http.StatusNotFound, "There is no recording: "+strings.TrimPrefix(err.Error(), ErrPAMNotRecorded.Error()+": ")).
+			WithExtension("code", "pam_session_not_recorded"))
 	case errors.Is(err, ErrPAMInvalid):
 		a.writeProblem(w, problem.New(http.StatusUnprocessableEntity, strings.TrimPrefix(err.Error(), ErrPAMInvalid.Error()+": ")))
 	case errors.Is(err, ErrPAMRejected):
@@ -926,6 +1038,10 @@ func (a *API) writePAMError(w http.ResponseWriter, err error) bool {
 		a.writeProblem(w, problem.New(http.StatusConflict, "PAM session is already ending or ended"))
 	case errors.Is(err, ErrPAMTargetConflict):
 		a.writeProblem(w, problem.New(http.StatusConflict, strings.TrimPrefix(err.Error(), ErrPAMTargetConflict.Error()+": ")))
+	case errors.Is(err, store.ErrApprovalDenied):
+		a.writeProblem(w, problem.New(http.StatusConflict, "A reviewer denied this request, so nothing is waiting. Make a new request if the access is still needed."))
+	case errors.Is(err, store.ErrApprovalWithdrawn):
+		a.writeProblem(w, problem.New(http.StatusConflict, "You withdrew this request, so it cannot start a session. Make a new request if the access is still needed."))
 	case errors.Is(err, store.ErrApprovalNotReady):
 		a.writeProblem(w, problem.New(http.StatusConflict, "PAM session is awaiting distinct approval"))
 	case errors.Is(err, store.ErrApprovalExpired):

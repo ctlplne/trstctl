@@ -75,7 +75,7 @@ const (
 )
 
 // DeliverKind routes by resolved family rather than by destination literal; the
-// licensed handler resolves the family from the operator's configured topics.
+// outbox handler resolves the family from the operator's configured topics.
 func (w *BreadthWorker) DeliverKind(ctx context.Context, kind breadthKind, m coreorch.Message) error {
 	switch kind {
 	case breadthKEM:

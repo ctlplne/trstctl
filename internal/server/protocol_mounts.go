@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,6 +23,7 @@ import (
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/audit"
+	"trstctl.com/trstctl/internal/auditanchor"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/bulkhead"
 	"trstctl.com/trstctl/internal/config"
@@ -34,6 +34,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
 	mdmchallenge "trstctl.com/trstctl/internal/mdm/challenge"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/protocols/acme"
@@ -52,6 +53,12 @@ import (
 const (
 	// protocolRATTL is the validity of the in-process SCEP/CMP transport RA cert.
 	protocolRATTL = 365 * 24 * time.Hour
+	// transportRenewBefore is when a start renews a timestamping or SAML encryption
+	// certificate for its key: long before the end, because a server may run for months.
+	transportRenewBefore = 180 * 24 * time.Hour
+	// samlEncryptionTTL is long because an identity provider keeps a copy of the
+	// certificate, which somebody has to replace by hand.
+	samlEncryptionTTL = 10 * 365 * 24 * time.Hour
 	// sshCAHandle is the fixed signer handle for the SSH CA key (stable across
 	// restarts, constrained to PurposeSSHCert).
 	sshCAHandle = "ssh-ca"
@@ -64,6 +71,28 @@ const (
 	// directory owned by the control-plane uid, not a shared temporary directory.
 	defaultSPIFFESocket = "/run/trstctl-spiffe/workload.sock"
 )
+
+// SPIFFESocketPath resolves the path used for both startup and diagnostics.
+func SPIFFESocketPath(cfg config.SPIFFEProtocol) string {
+	if cfg.SocketPath == "" {
+		return defaultSPIFFESocket
+	}
+	return cfg.SocketPath
+}
+
+// CheckSPIFFESocket inspects the effective protocol profile before startup.
+// The listener repeats all checks and decides if an existing socket is stale.
+func CheckSPIFFESocket(protocols config.Protocols) error {
+	effective, err := protocols.Effective()
+	if err != nil || !effective.SPIFFE.Enabled {
+		return err
+	}
+	path := SPIFFESocketPath(effective.SPIFFE)
+	if err := spiffe.CheckWorkloadSocket(path); err != nil {
+		return fmt.Errorf("SPIFFE Workload API socket %q: %w. Set TRSTCTL_PROTOCOLS_SPIFFE_SOCKET_PATH to an absolute socket path in a private 0700 directory owned by the service account", path, err)
+	}
+	return nil
+}
 
 // servedProtocols holds the issuance-protocol servers the control plane mounts on
 // its TLS listener (EXC-WIRE-02). It is assembled only when an issuing CA is
@@ -89,6 +118,8 @@ type servedProtocols struct {
 
 	estTenant                 string
 	acmeTenant                string
+	acmePrivateValidation     bool
+	scepPlainHTTP             bool
 	scepTenant                string
 	cmpTenant                 string
 	tsaTenant                 string
@@ -139,16 +170,21 @@ func (s *Server) buildServedProtocols(ctx context.Context, cfg config.Protocols,
 		}
 		sp.acme = acmeSrv
 		sp.acmeTenant = firstNonEmpty(cfg.ACME.TenantID, tenantFallback)
+		sp.acmePrivateValidation = len(cfg.ACMEValidation.PrivateCIDRs) > 0
 		sp.names = append(sp.names, "acme")
 	}
 
 	if cfg.EST.Enabled {
 		sp.estTenant = firstNonEmpty(cfg.EST.TenantID, tenantFallback)
-		estAuth := servedEnrollAuth{store: s.store, tenantID: sp.estTenant, tenantServiceCheck: s.tenantServiceCheck, perm: authz.CertsIssue}
+		estAuth := servedEnrollAuth{store: s.store, tenantID: sp.estTenant, tenantServiceCheck: s.tenantServiceCheck, perm: authz.CertsIssue,
+			authority: func(ctx context.Context, rec store.APITokenRecord) (authz.Principal, error) {
+				return s.api.TokenAuthority(ctx, rec)
+			}}
 		estSrv := est.New(est.Config{
 			Enroller:            enrollerAdapter{tenantID: sp.estTenant, issuer: issuer},
 			Auth:                estAuth,
 			AuthorizeEnrollment: s.estEnrollmentAdmission(sp.estTenant, issuer, estAuth),
+			RefusalCause:        protocolRefusalCause,
 			// CR-059, CR-058: the mutual-TLS listener renews only active EST
 			// leaves the platform CA issued into this mount's tenant.
 			MTLSClientCertificate: s.estMTLSClientCertificate(sp.estTenant),
@@ -200,6 +236,7 @@ func (s *Server) buildServedProtocols(ctx context.Context, cfg config.Protocols,
 				return nil, err
 			}
 			sp.scepTenant = scepTenant
+			sp.scepPlainHTTP = cfg.SCEPPlainHTTP
 			sp.scep = scepHandler
 			sp.scepChallenge = s.mdmSCEPChallengePage(scepTenant, keyWrapper)
 			sp.names = append(sp.names, "scep")
@@ -217,6 +254,7 @@ func (s *Server) buildServedProtocols(ctx context.Context, cfg config.Protocols,
 		if err != nil {
 			return nil, fmt.Errorf("server: build SSH CA: %w", err)
 		}
+		sshCA.userRules = slices.Clone(cfg.SSHUserCertificateRules)
 		sshCA.resetKeysFile = strings.TrimSpace(cfg.SSHKRLResetKeysFile)
 		sp.ssh = sshCA
 		sp.names = append(sp.names, "ssh")
@@ -299,7 +337,11 @@ func (s *Server) buildServedACME(ctx context.Context, cfg config.Protocols, tena
 	// (the acceptance test points a loopback-capable validator at a test challenge
 	// server; production never sets the override).
 	acmeTenant := firstNonEmpty(cfg.ACME.TenantID, tenantFallback)
-	validators := acme.DefaultValidators()
+	network, err := acmeValidationNetwork(cfg.ACMEValidation)
+	if err != nil {
+		return nil, err
+	}
+	validators := acme.ValidatorsFor(network)
 	if acmeValidators != nil {
 		validators = *acmeValidators
 	}
@@ -339,9 +381,14 @@ func (s *Server) buildServedACME(ctx context.Context, cfg config.Protocols, tena
 			}
 		}
 		if txtResolver == nil {
-			txtResolver = net.DefaultResolver
+			txtResolver = netsec.ExactResolver{}
 		}
 		s.acmeDNS01.txtResolvers = []acme.Resolver{txtResolver}
+		if acmeValidators != nil {
+			// An injected network replaces the DNS that is asked, the zone's
+			// name servers included.
+			s.acmeDNS01.zones = nil
+		}
 		acmeSrv = acmeSrv.WithDNS01Automation(s.acmeDNS01).WithDomainValidationPolicy(s.acmeDNS01)
 	}
 	// P1: persistent DNS validation for standing records that name this CA.
@@ -460,8 +507,9 @@ func (s *Server) buildServedSCEP(cfg config.Protocols, tenantFallback string, is
 	// signer and cannot be one, AN-4), then the reply-signing certificate, then
 	// the platform CA that signed both. The device leaf can have its own
 	// issuing chain, resolved from the active profile for this tenant.
-	ra, caCertDER := s.protoRA, s.caCertDER
+	ra := s.protoRA
 	scepSrv := scep.New(scep.Config{
+		AdmitRenewal: s.scepRenewalAdmission(tenantID, issuer),
 		Enroller:     enrollerAdapter{tenantID: tenantID, issuer: issuer},
 		CSRVerifier:  issuer.verifyCSR,
 		CSRInspector: issuer.inspectCSRInfo,
@@ -475,7 +523,7 @@ func (s *Server) buildServedSCEP(cfg config.Protocols, tenantFallback string, is
 				return nil
 			}
 			return &scep.Identity{
-				ChainDER:         [][]byte{id.EncCertDER, id.SCEPSignCertDER, caCertDER},
+				ChainDER:         append([][]byte{id.EncCertDER, id.SCEPSignCertDER}, id.scepIssuer.ChainDER...),
 				RecipientCertDER: id.EncCertDER, RecipientKeyPKCS8: id.EncKeyPKCS8,
 				SignerCertDER: id.SCEPSignCertDER, Signer: id.scepSigner,
 			}
@@ -484,6 +532,7 @@ func (s *Server) buildServedSCEP(cfg config.Protocols, tenantFallback string, is
 		Log:                       s.log,
 		ChallengeProfileValidator: challengeValidator,
 		RefusalCount:              countRefusal,
+		RefusalCause:              protocolRefusalCause,
 		FailureDiagnosis: func(requestCtx context.Context, diagnosis enrollmentdiag.Diagnosis) {
 			if s.api == nil {
 				return
@@ -521,9 +570,8 @@ func (sp *servedProtocols) routes(mux *http.ServeMux, bulk *bulkhead.Set) {
 		}
 	}
 	if sp.scep != nil {
-		h := tenantCtxHandler(sp.scepSourceAdmission(sp.scep), func(ctx context.Context) context.Context { return scep.WithTenant(ctx, sp.scepTenant) })
 		for _, pattern := range protocolHTTPMountPatterns("scep") {
-			mux.Handle(pattern, wrap(h))
+			mux.Handle(pattern, wrap(sp.scepMount()))
 		}
 		if sp.scepChallenge != nil {
 			// A154: the per-device challenge page an MDM fetches with an
@@ -548,6 +596,27 @@ func (sp *servedProtocols) routes(mux *http.ServeMux, bulk *bulkhead.Set) {
 		for _, pattern := range protocolHTTPMountPatterns("ssh") {
 			mux.Handle(pattern, wrap(sp.ssh))
 		}
+	}
+}
+
+// scepMount is the SCEP handler with its tenant binding and source admission.
+// The TLS mount and the plain-HTTP publication mount share it, so both carry
+// the same limits, tenant and diagnostics.
+func (sp *servedProtocols) scepMount() http.Handler {
+	return tenantCtxHandler(sp.scepSourceAdmission(sp.scep), func(ctx context.Context) context.Context { return scep.WithTenant(ctx, sp.scepTenant) })
+}
+
+// routesSCEPPlainHTTP mounts SCEP on the plain-HTTP publication mux. A SCEP
+// message is signed and encrypted (RFC 8894), so the transport adds nothing the
+// protocol lacks. The per-device challenge page is not mounted: it takes the
+// policy's password, which must not cross a plain connection.
+func (sp *servedProtocols) routesSCEPPlainHTTP(mux *http.ServeMux, bulk *bulkhead.Set) {
+	if sp == nil || sp.scep == nil || !sp.scepPlainHTTP {
+		return
+	}
+	handler := bulkheadHandler(bulk, bulkhead.SubsystemProtocolHTTP, protocolActivationHandler(sp.activation, sp.scepMount()))
+	for _, pattern := range protocolHTTPMountPatterns("scep") {
+		mux.Handle(pattern, handler)
 	}
 }
 
@@ -681,10 +750,21 @@ func (s *Server) buildSCEPChallengeProfileValidator(cfg config.SCEPIntuneChallen
 			CSRDER:        req.CSRDER,
 			TransactionID: req.TransactionID,
 		}
+		var profile string
+		var err error
 		if mdmchallenge.IsDynamic(req.Challenge) {
-			return dynamic.ValidateProfile(ctx, decision)
+			profile, err = dynamic.ValidateProfile(ctx, decision)
+		} else {
+			profile, err = validator.ValidateProfile(ctx, decision)
 		}
-		return validator.ValidateProfile(ctx, decision)
+		if err != nil {
+			refused := err
+			err = &scep.ChallengeError{
+				Kind: scep.ChallengeRefusal(mdmchallenge.RefusalKind(refused)), Err: refused,
+				Record: func(ctx context.Context) { mdmchallenge.RecordRefusal(ctx, s.log, req.TenantID, decision, refused) },
+			}
+		}
+		return profile, err
 	}, nil
 }
 
@@ -801,7 +881,7 @@ func decodeMDMSCEPTrustAnchorSecret(raw []byte) ([][]byte, error) {
 }
 
 func loadSCEPIntuneTrustAnchor(path string) ([]byte, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- operator-configured local file path from deployment config (CWE-22)
+	raw, err := os.ReadFile(path) // #nosec G304,G703 -- operator-configured local file path from deployment config (CWE-22)
 	if err != nil {
 		return nil, fmt.Errorf("server: read SCEP Intune trust anchor %q: %w", path, err)
 	}
@@ -896,9 +976,10 @@ func (s *Server) tsaCertificate(_ context.Context, tsaSigner crypto.DigestSigner
 				return nil, fmt.Errorf("parse TSA certificate public key: %w", err)
 			}
 			if bytes.Equal(pub, tsaSigner.Public().DER) {
-				return certDER, nil
-			}
-			if !allowReplace {
+				if !s.tsaCertificateNeedsRenewal(certDER) {
+					return certDER, nil
+				}
+			} else if !allowReplace {
 				return nil, errors.New("persisted TSA certificate does not match signer-held timestamping key")
 			}
 		}
@@ -920,6 +1001,17 @@ func (s *Server) tsaCertificate(_ context.Context, tsaSigner crypto.DigestSigner
 		}
 	}
 	return certDER, nil
+}
+
+// tsaCertificateNeedsRenewal reports whether the certificate nears its end and the
+// issuing CA lives long enough for a new one to last longer.
+func (s *Server) tsaCertificateNeedsRenewal(certDER []byte) bool {
+	_, end, err := crypto.CertValidity(certDER)
+	if err != nil || time.Until(end) > transportRenewBefore {
+		return false
+	}
+	_, issuerEnd, err := crypto.CertValidity(s.caCertDER)
+	return err == nil && issuerEnd.After(end.Add(24*time.Hour))
 }
 
 func readCertPEM(path string) ([]byte, bool, error) {
@@ -954,7 +1046,7 @@ func newProtocolTransportIdentity(commonName string) (certDER, keyPKCS8 []byte, 
 		return nil, nil, err
 	}
 	defer signer.Destroy()
-	der, err := crypto.SelfSignedTransportCert(signer, commonName, protocolRATTL)
+	der, err := crypto.SelfSignedTransportCert(signer, commonName, samlEncryptionTTL)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -982,15 +1074,15 @@ func SAMLEncryptionIdentity(path string, wrapper sealKeyWrapper) (certDER, keyPK
 		return nil, nil, errors.New("SAML SP encryption key requires a KEK (secrets.kek_file)")
 	}
 	if certDER, keyPKCS8, err := loadSealedTransportIdentity(path, wrapper, samlSPEncryptionAAD); err == nil {
-		return certDER, keyPKCS8, nil
+		return renewSAMLEncryptionCertificate(path, wrapper, certDER, keyPKCS8), keyPKCS8, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, nil, err
 	}
-	der, pkcs8, err := newProtocolTransportIdentity("trstctl SAML SP encryption")
+	der, pkcs8, err := newProtocolTransportIdentity(samlEncryptionName)
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := saveSealedTransportIdentity(path, wrapper, samlSPEncryptionAAD, der, pkcs8); err != nil {
+	if err := saveSealedTransportIdentity(path, wrapper, samlSPEncryptionAAD, der, pkcs8, os.Link); err != nil {
 		secret.Wipe(pkcs8)
 		if errors.Is(err, os.ErrExist) {
 			return SAMLEncryptionIdentity(path, wrapper)
@@ -998,6 +1090,28 @@ func SAMLEncryptionIdentity(path string, wrapper sealKeyWrapper) (certDER, keyPK
 		return nil, nil, err
 	}
 	return der, pkcs8, nil
+}
+
+const samlEncryptionName = "trstctl SAML SP encryption"
+
+// renewSAMLEncryptionCertificate returns a certificate for the same key when certDER nears
+// its end. An identity provider that still has the previous one encrypts to that key all
+// the same. If a renewal cannot be made or kept, the previous certificate stays in use.
+func renewSAMLEncryptionCertificate(path string, wrapper sealKeyWrapper, certDER, keyPKCS8 []byte) []byte {
+	_, end, err := crypto.CertValidity(certDER)
+	if err != nil || time.Until(end) > transportRenewBefore {
+		return certDER
+	}
+	signer, err := crypto.LockedKeyFromPKCS8(keyPKCS8)
+	if err != nil {
+		return certDER
+	}
+	defer signer.Destroy()
+	renewed, err := crypto.SelfSignedTransportCert(signer, samlEncryptionName, samlEncryptionTTL)
+	if err != nil || saveSealedTransportIdentity(path, wrapper, samlSPEncryptionAAD, renewed, keyPKCS8, os.Rename) != nil {
+		return certDER
+	}
+	return renewed
 }
 
 func loadSealedTransportIdentity(path string, wrapper sealKeyWrapper, aad string) (certDER, keyPKCS8 []byte, err error) {
@@ -1013,7 +1127,9 @@ func loadSealedTransportIdentity(path string, wrapper sealKeyWrapper, aad string
 	return decodeProtocolTransportKey(plaintext)
 }
 
-func saveSealedTransportIdentity(path string, wrapper sealKeyWrapper, aad string, certDER, keyPKCS8 []byte) error {
+// saveSealedTransportIdentity publishes the sealed identity under path with os.Link, which
+// loses to a file that is there, or os.Rename, which replaces it.
+func saveSealedTransportIdentity(path string, wrapper sealKeyWrapper, aad string, certDER, keyPKCS8 []byte, publish func(from, to string) error) error {
 	plaintext := encodeProtocolTransportKey(certDER, keyPKCS8)
 	defer secret.Wipe(plaintext)
 	sealed, err := seal.Seal(wrapper, plaintext, []byte(aad))
@@ -1040,10 +1156,7 @@ func saveSealedTransportIdentity(path string, wrapper sealKeyWrapper, aad string
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Link(tmpName, path); err != nil {
-		return err
-	}
-	return nil
+	return publish(tmpName, path)
 }
 
 func encodeProtocolTransportKey(certDER, keyPKCS8 []byte) []byte {
@@ -1118,6 +1231,9 @@ func (s *Server) buildSSHCA(ctx context.Context, tenantID string, pool *bulkhead
 	if err := protocol.restoreRevocations(ctx, s.log); err != nil {
 		return nil, err
 	}
+	if err := protocol.enableKRLTimestamps(ctx); err != nil {
+		return nil, err
+	}
 	return protocol, nil
 }
 
@@ -1146,6 +1262,10 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 	if err != nil {
 		return nil, err
 	}
+	pointers, err := s.buildSPIFFERevocation(ctx, c, tenant, caSigner, caCertDER)
+	if err != nil {
+		return nil, err
+	}
 	jwtAlgorithm := spiffeJWTKeyAlgorithm(cfg)
 	jwtSigner, err := s.spiffeJWTSigner(ctx, c, jwtAlgorithm)
 	if err != nil {
@@ -1155,6 +1275,7 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 	issuer := &spiffe.CAIssuer{
 		CACertDER: caCertDER,
 		CASigner:  caSigner, // tenant-specific signer-held root (AN-1/AN-4)
+		Status:    pointers,
 		JWTSigner: jwtSigner,
 		JWTKeyID:  projections.WorkloadJWTKeyID(1),
 	}
@@ -1172,6 +1293,10 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 	// A default registration entry so the served socket is immediately usable: a
 	// local UDS caller (selector "unix") receives an SVID for the trust domain's
 	// default workload ID. Production registers per-workload entries.
+	x509TTL, err := config.ParseSPIFFEX509TTL(cfg.X509SVIDTTL, config.DefaultSPIFFEX509TTL)
+	if err != nil {
+		return nil, fmt.Errorf("server: protocols.spiffe.x509_svid_ttl: %w", err)
+	}
 	entries := []spiffe.RegistrationEntry{{
 		SPIFFEID:  "spiffe://" + td + "/workload",
 		Selectors: []string{"unix"},
@@ -1182,7 +1307,12 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 	// other agent can obtain it and the control plane's own socket never
 	// serves it.
 	for _, e := range cfg.Entries {
+		ttl, err := config.ParseSPIFFEX509TTL(e.X509TTL, x509TTL)
+		if err != nil {
+			return nil, fmt.Errorf("server: protocols.spiffe.entries: %w", err)
+		}
 		entries = append(entries, spiffe.RegistrationEntry{
+			X509TTL:  ttl,
 			SPIFFEID: e.SPIFFEID, Selectors: append([]string(nil), e.Selectors...),
 			ParentID: mtls.AgentSPIFFEID(tenant, e.Agent),
 		})
@@ -1193,15 +1323,19 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 		TenantServiceWork: s.store.BeginTenantService,
 		// AN-2: SVID issuance is audited into the event log (the source of truth),
 		// the same adapter the rest of the spine uses.
-		Audit: audit.NewAuditor(s.log),
+		Audit:          audit.NewAuditor(s.log),
+		DefaultX509TTL: x509TTL,
+		Admit: func(ctx context.Context, spiffeID, nodeID string) error {
+			return s.admitWorkloadIdentity(ctx, tenant, spiffeID, nodeID)
+		},
+		Record: func(ctx context.Context, entry spiffe.RegistrationEntry, nodeID string, certDER []byte) error {
+			return s.recordWorkloadIdentity(ctx, tenant, entry, nodeID, certDER)
+		},
 	})
 	if err != nil {
 		return nil, err
 	}
-	socket := cfg.SocketPath
-	if socket == "" {
-		socket = defaultSPIFFESocket
-	}
+	socket := SPIFFESocketPath(cfg)
 	var workloadOpts []spiffe.WorkloadAPIOption
 	if !cfg.ServeLocalWorkloads {
 		// A85: the control plane's own socket no longer issues to local
@@ -1225,7 +1359,7 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 		if s.licensedSPIFFESVIDFactory == nil {
 			return nil, errors.New("server: hybrid SPIFFE SVIDs requested but the additional issuer is unavailable")
 		}
-		additional, err := s.licensedSPIFFESVIDFactory(caCertDER, caSigner)
+		additional, err := s.licensedSPIFFESVIDFactory(caCertDER, caSigner, pointers)
 		if err != nil {
 			return nil, fmt.Errorf("server: build licensed SPIFFE X509-SVID issuer: %w", err)
 		}
@@ -1239,7 +1373,10 @@ func (s *Server) buildSPIFFE(ctx context.Context, cfg config.SPIFFEProtocol, ten
 		server:                 spiffe.NewWorkloadAPIServer(wl, []string{"unix"}, workloadOpts...),
 		socket:                 socket,
 		tenantID:               tenant,
-		registrationEntryCount: len(entries),
+		registrationEntryCount: registrationEntryCount(cfg),
+		hostEntries:            slices.Clone(cfg.Entries),
+		entries:                entries,
+		issued:                 newSPIFFEIssuanceLedger(spiffeEntryIDs(cfg.Entries)),
 		bulkheadReady:          pool != nil,
 		localWorkloadsServed:   cfg.ServeLocalWorkloads,
 		// B3: the agent channel issues through the SAME server, so a workload
@@ -1408,38 +1545,43 @@ type auditTimestamper struct{ srv *Server }
 func (a auditTimestamper) Timestamp(ctx context.Context, hashedMessage []byte) (tsa.Token, error) {
 	if a.srv == nil || a.srv.protocols == nil || a.srv.protocols.tsa == nil {
 		return tsa.Token{}, fmt.Errorf(
-			"server: the timestamp authority is not served, so audit exports cannot be anchored; " +
-				"enable protocols.tsa to countersign audit chain heads")
+			"server: %w: enable protocols.tsa to countersign audit chain heads", auditanchor.ErrNoTimestamper)
 	}
 	return a.srv.protocols.tsa.Timestamp(ctx, hashedMessage)
 }
 
-// loadCMPClientTrustAnchors reads the PEM bundle whose certificates a CMP
-// client's PKIMessage protection identity must chain to. An unset path yields no
-// anchors, which leaves the served CMP mount refusing to enroll (fail closed)
-// rather than accepting a self-signed protection identity.
-func loadCMPClientTrustAnchors(path string) ([][]byte, error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return nil, nil
-	}
-	pemBytes, err := os.ReadFile(path) // #nosec G304 -- operator-configured trust bundle path (CWE-22)
+// acmeValidationNetwork turns the operator's validation settings into the
+// network the validators may use.
+func acmeValidationNetwork(cfg config.ACMEValidation) (acme.ValidationNetwork, error) {
+	prefixes, err := cfg.PrivatePrefixes()
 	if err != nil {
-		return nil, fmt.Errorf("server: read CMP client trust anchors: %w", err)
+		return acme.ValidationNetwork{}, fmt.Errorf("protocols.acme_validation.private_cidrs: %w", err)
 	}
-	var anchors [][]byte
-	for rest := pemBytes; len(rest) > 0; {
-		var block *pem.Block
-		block, rest = pem.Decode(rest)
-		if block == nil {
-			break
-		}
-		if block.Type == "CERTIFICATE" {
-			anchors = append(anchors, append([]byte(nil), block.Bytes...))
-		}
+	network := acme.ValidationNetwork{PrivateCIDRs: prefixes}
+	if resolver := strings.TrimSpace(cfg.Resolver); resolver != "" {
+		network.Resolver, network.ResolverAddr = acme.NewValidationResolver(resolver), resolver
 	}
-	if len(anchors) == 0 {
-		return nil, fmt.Errorf("server: CMP client trust anchor file %q contains no certificates", path)
+	return network, nil
+}
+
+func spiffeEntryIDs(entries []config.SPIFFEEntry) []string {
+	ids := make([]string, 0, len(entries))
+	for _, e := range entries {
+		ids = append(ids, e.SPIFFEID)
 	}
-	return anchors, nil
+	return ids
+}
+
+// registrationEntryCount is how many entries the operator can count on: their
+// own, and the control plane's default one where its own socket serves
+// workloads. Without any of their own it is the default one that is attached.
+func registrationEntryCount(cfg config.SPIFFEProtocol) int {
+	switch {
+	case len(cfg.Entries) == 0:
+		return 1
+	case cfg.ServeLocalWorkloads:
+		return len(cfg.Entries) + 1
+	default:
+		return len(cfg.Entries)
+	}
 }

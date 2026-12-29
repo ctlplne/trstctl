@@ -213,7 +213,7 @@ func TestMySQLHostPreviewAndPostDeployNegotiateSSLRequest(t *testing.T) {
 	}
 	intent.VerifyServerName = "database.example.test"
 	intent.VerifyAddress = mysqlVerificationListener(t, server.Addr, false)
-	if got := probeHostListener(t.Context(), intent.VerifyAddress, intent.VerifyServerName, connectorTLSNegotiation(intent.Connector)); got.Status != StepFailed {
+	if got := probeHostListener(t.Context(), intent.VerifyAddress, intent.VerifyServerName, listenerNegotiation(intent.Connector, intent.VerifyAddress, "")); got.Status != StepFailed {
 		t.Fatal("TLS refusal accepted in preview")
 	}
 	if outcome, _, _ := postDeployVerification(t.Context(), intent, material); outcome != transport.OutcomeVerifyFailed {
@@ -244,7 +244,7 @@ func TestMySQLReloadHistoryPreservesRecoveryAndTrustGuidance(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			intent := DeployIntent{Connector: tc.connector, Target: "test service"}
-			recordHostInstallFailure(Job{JobID: 123}, intent, errors.New(tc.message+" "+sensitive))
+			recordHostInstallFailure(Job{JobID: 123}, intent, errors.New(tc.message+" "+sensitive), nil)
 			entries, err := ReadDeployFailures(path)
 			if err != nil || len(entries) == 0 {
 				t.Fatalf("read deployment history: %v", err)

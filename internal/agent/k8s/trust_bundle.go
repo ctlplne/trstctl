@@ -283,16 +283,12 @@ func (c *IssuerController) markTrustBundleReady(ctx context.Context, obj map[str
 	status["conditions"] = upsertTrustBundleReady(status["conditions"], targets)
 	obj["status"] = status
 
-	st, body, err := c.client.request(ctx, http.MethodPut, trustBundleCollectionPath()+"/"+url.PathEscape(name)+"/status", obj)
+	updated, err := c.writeStatus(ctx, "trstctl TrustBundle "+name, trustBundleCollectionPath()+"/"+url.PathEscape(name), obj)
 	if err != nil {
 		return nil, err
 	}
-	if st/100 != 2 {
-		return nil, fmt.Errorf("k8s: update trstctl TrustBundle %s status: %d: %s", name, st, string(body))
-	}
-	var updated map[string]any
-	if err := json.Unmarshal(body, &updated); err != nil {
-		return nil, fmt.Errorf("k8s: decode updated trstctl TrustBundle %s: %w", name, err)
+	if updated == nil {
+		updated = obj
 	}
 	return updated, nil
 }
@@ -332,14 +328,8 @@ func (c *IssuerController) markTrustBundleNotReady(ctx context.Context, obj map[
 	}
 	status["conditions"] = conds
 	obj["status"] = status
-	st, body, err := c.client.request(ctx, http.MethodPut, trustBundleCollectionPath()+"/"+url.PathEscape(name)+"/status", obj)
-	if err != nil {
-		return err
-	}
-	if st/100 != 2 {
-		return fmt.Errorf("k8s: update trstctl TrustBundle %s status: %d: %s", name, st, string(body))
-	}
-	return nil
+	_, err = c.writeStatus(ctx, "trstctl TrustBundle "+name, trustBundleCollectionPath()+"/"+url.PathEscape(name), obj)
+	return err
 }
 
 func trustBundleReadyCondition(targets trustBundleTargets) map[string]any {

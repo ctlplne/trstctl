@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"trstctl.com/trstctl/internal/store"
@@ -41,6 +42,10 @@ type Elector struct {
 	store    *store.Store
 	logger   *slog.Logger
 	interval time.Duration
+	// name is what the other replicas call this one while it leads.
+	name string
+	// leads reports whether this replica leads now.
+	leads atomic.Bool
 	// onLeader runs the leader-only work. It is given a context that is canceled the
 	// moment leadership is lost (the lock dropped) or the Elector is stopped, so the
 	// continuous workers it starts stop promptly and another replica can take over
@@ -62,6 +67,11 @@ func WithInterval(d time.Duration) Option {
 	}
 }
 
+// WithName names this replica for the others and for operators.
+func WithName(name string) Option {
+	return func(e *Elector) { e.name = name }
+}
+
 // WithLogger sets the structured logger for leadership transitions (nil discards).
 func WithLogger(l *slog.Logger) Option {
 	return func(e *Elector) { e.logger = l }
@@ -81,6 +91,9 @@ func New(s *store.Store, onLeader func(ctx context.Context), opts ...Option) *El
 	return e
 }
 
+// Leads reports whether this replica runs the continuous background workers now.
+func (e *Elector) Leads() bool { return e.leads.Load() }
+
 // Run campaigns for leadership until ctx is canceled (RESIL-004). It loops: try to
 // become leader; if it loses the race it waits one interval and retries (staying a
 // follower); if it wins, it runs onLeader with a leadership-scoped context and
@@ -90,14 +103,20 @@ func New(s *store.Store, onLeader func(ctx context.Context), opts ...Option) *El
 func (e *Elector) Run(ctx context.Context) {
 	t := time.NewTicker(e.interval)
 	defer t.Stop()
+	following := false
 	for {
 		if ctx.Err() != nil {
 			return
 		}
-		lease, err := e.store.TryBecomeLeader(ctx)
+		lease, err := e.store.TryBecomeLeader(ctx, e.name)
 		switch {
 		case errors.Is(err, store.ErrNotLeader):
-			// Another replica leads. Stay a follower and retry next tick.
+			// Another replica leads. Stay a follower and retry next tick. Say so
+			// once: an operator comparing two logs otherwise learns nothing here.
+			if !following {
+				following = true
+				e.logger.Info("leader election: this replica follows; it serves requests and takes over if the leader stops", slog.String("leader", e.leaderName(ctx)))
+			}
 		case err != nil:
 			// Transient error acquiring the lock (e.g. the DB is briefly unreachable). Log
 			// and retry; we do NOT assume leadership on error (fail safe).
@@ -106,6 +125,7 @@ func (e *Elector) Run(ctx context.Context) {
 			}
 		default:
 			// We are the leader. Serve the leader work until we lose the lock or shut down.
+			following = false
 			e.serveAsLeader(ctx, lease)
 		}
 		select {
@@ -116,11 +136,20 @@ func (e *Elector) Run(ctx context.Context) {
 	}
 }
 
+func (e *Elector) leaderName(ctx context.Context) string {
+	if current, found, err := e.store.CurrentLeader(ctx); err == nil && found {
+		return current.Name
+	}
+	return "unknown"
+}
+
 // serveAsLeader runs onLeader under a context canceled on leadership loss, and
 // monitors the lease. It returns (and the lease is released) when the lock is lost,
 // onLeader returns, or ctx is canceled — so the next campaign can re-elect.
 func (e *Elector) serveAsLeader(ctx context.Context, lease *store.LeaderLease) {
 	defer lease.Release()
+	e.leads.Store(true)
+	defer e.leads.Store(false)
 	e.logger.Info("leader election: this replica is now the leader (running continuous background workers)")
 
 	leaderCtx, cancel := context.WithCancel(ctx)

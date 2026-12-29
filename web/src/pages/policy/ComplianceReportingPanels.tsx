@@ -1,10 +1,15 @@
+import { ConfirmChange } from "@/components/ConfirmChange";
 import { Fragment, useState } from "react";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { Button } from "@/components/ui/button";
+import { PaidPanel } from "@/edition/PaidPanel";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { api, type ComplianceInventoryReport, type ComplianceReportSchedule, type NHIComplianceReport } from "@/lib/api";
+import { useFeatureMode } from "@/lib/featureMode";
 import { useApiQuery, useQueryClient } from "@/lib/query";
+import { who } from "@/lib/people";
 
 // A208: the state of the legal hold a report hold sets in the archive bucket.
 const storageHoldMessageKeys: Record<string, MessageKey> = {
@@ -30,6 +35,8 @@ const reportTypeMessageKeys: Record<string, MessageKey> = {
   cbom_posture: "policy.reportType.cbomPosture",
   audit_summary: "policy.reportType.auditSummary",
   nhi_compliance_mapping: "policy.reportType.nhiComplianceMapping",
+  crypto_risk: "policy.reportType.cryptoRisk",
+  customer_assurance: "policy.reportType.customerAssurance",
   lifecycle_evidence: "policy.reportType.lifecycleEvidence",
   access_evidence: "policy.reportType.accessEvidence",
   rotation_evidence: "policy.reportType.rotationEvidence",
@@ -37,20 +44,30 @@ const reportTypeMessageKeys: Record<string, MessageKey> = {
   qualification_evidence: "policy.reportType.qualificationEvidence",
 };
 
+// Resuming a schedule and retrying a run make new reports, which needs a current license. Pausing,
+// reading, holding and downloading what exists never does.
+function useNewReportsAllowed(): boolean {
+  const mode = useFeatureMode("audit_compliance");
+  return mode === null || mode === "enabled";
+}
+
 export function ComplianceInventoryReportPanel({
   report,
   schedules,
   scheduleAction,
   onToggleSchedule,
+  onScheduleRunRequested,
 }: {
   report: ComplianceInventoryReport;
   schedules: ComplianceReportSchedule[];
   scheduleAction: string | null;
   onToggleSchedule: (schedule: ComplianceReportSchedule) => void;
+  onScheduleRunRequested?: (schedule: ComplianceReportSchedule) => void;
 }) {
   const { formatDate, formatDateTime, t } = useTranslation();
   const rows = schedules.length > 0 ? schedules : report.schedules;
   const [expandedSchedule, setExpandedSchedule] = useState<string | null>(null);
+  const newReports = useNewReportsAllowed();
 
   return (
     <section aria-labelledby="compliance-inventory-report-heading" className="ui-panel min-w-0 p-comfortable text-sm">
@@ -119,15 +136,17 @@ export function ComplianceInventoryReportPanel({
                         {overdue && <strong className="mt-1 block text-destructive">{t("policy.reporting.overdue")}</strong>}
                       </td>
                       <td>
-                        <Button type="button" variant="outline" onClick={() => onToggleSchedule(schedule)} disabled={scheduleAction !== null}>
-                          {scheduleAction === `${schedule.enabled ? "pause" : "resume"}:${schedule.id}`
-                            ? schedule.enabled
-                              ? t("policy.reporting.pausing")
-                              : t("policy.reporting.resuming")
-                            : schedule.enabled
-                              ? t("policy.reporting.pause")
-                              : t("policy.reporting.resume")}
-                        </Button>
+                        {(schedule.enabled || newReports) && (
+                          <Button type="button" variant="outline" onClick={() => onToggleSchedule(schedule)} disabled={scheduleAction !== null}>
+                            {scheduleAction === `${schedule.enabled ? "pause" : "resume"}:${schedule.id}`
+                              ? schedule.enabled
+                                ? t("policy.reporting.pausing")
+                                : t("policy.reporting.resuming")
+                              : schedule.enabled
+                                ? t("policy.reporting.pause")
+                                : t("policy.reporting.resume")}
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           variant="outline"
@@ -137,6 +156,7 @@ export function ComplianceInventoryReportPanel({
                         >
                           {t("policy.reporting.runs")}
                         </Button>
+                        <PaidPanel place="policy.reportRunNow" props={{ schedule, onRequested: onScheduleRunRequested }} />
                       </td>
                     </tr>
                     {expandedSchedule === schedule.id && (
@@ -184,11 +204,13 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
   const [notice, setNotice] = useState<string | null>(null);
   const [holdFor, setHoldFor] = useState<string | null>(null);
   const [holdReason, setHoldReason] = useState("");
+  const [releaseFor, setReleaseFor] = useState<string | null>(null);
+  const newReports = useNewReportsAllowed();
   const cursor = cursors[cursors.length - 1];
   const key = ["compliance-report-runs", schedule.id, cursor];
   const runs = useApiQuery(key, () => api.complianceReportRuns(schedule.id, { limit: 10, cursor: cursor || undefined }), { live: { intervalMs: 60_000 } });
 
-  async function act(id: string, action: "requeue" | "download" | "hold" | "release") {
+  async function act(id: string, action: "requeue" | "download" | "hold" | "release", reason = "") {
     setBusy(id);
     setNotice(null);
     try {
@@ -203,7 +225,7 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
         await queryClient.invalidateQueries({ queryKey: ["compliance-report-runs", schedule.id] });
         setNotice(t("policy.reporting.held"));
       } else if (action === "release") {
-        await api.releaseComplianceReportLegalHold(id);
+        await api.releaseComplianceReportLegalHold(id, reason);
         await queryClient.invalidateQueries({ queryKey: ["compliance-report-runs", schedule.id] });
         setNotice(t("policy.reporting.released"));
       } else {
@@ -224,6 +246,7 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
           {t("policy.reporting.refreshRuns")}
         </Button>
       </div>
+      <PaidPanel place="policy.reportSigningKey" props={{}} />
       {runs.loading && <p role="status">{t("policy.reporting.loadingRuns")}</p>}
       {runs.error && (
         <p role="alert" className="text-destructive">
@@ -261,7 +284,11 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
             )}
             {run.legal_hold && (
               <p className="text-sm">
-                {t("policy.reporting.legalHold", { by: run.legal_hold.by, date: formatDateTime(run.legal_hold.at), reason: run.legal_hold.reason })}
+                {t("policy.reporting.legalHold", {
+                  by: who(run.legal_hold.by, run.legal_hold.by_person),
+                  date: formatDateTime(run.legal_hold.at),
+                  reason: run.legal_hold.reason,
+                })}
               </p>
             )}
             {run.legal_hold?.storage && (
@@ -342,11 +369,11 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
               </Button>
             )}
             {run.legal_hold && (
-              <Button type="button" variant="outline" disabled={busy !== null} onClick={() => void act(run.id, "release")}>
+              <Button type="button" variant="outline" disabled={busy !== null} onClick={() => setReleaseFor(run.id)}>
                 {t("policy.reporting.releaseHold")}
               </Button>
             )}
-            {run.status === "failed" && (
+            {run.status === "failed" && newReports && (
               <Button type="button" variant="outline" disabled={busy !== null} onClick={() => void act(run.id, "requeue")}>
                 {t("policy.reporting.requeueRun")}
               </Button>
@@ -354,6 +381,19 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
           </div>
         </div>
       ))}
+      {releaseFor ? (
+        <ConfirmChange
+          title={t("policy.reporting.releaseHold")}
+          changes={[t("governance.hold.releases")]}
+          confirm={t("governance.rule.confirm")}
+          onClose={() => setReleaseFor(null)}
+          onConfirm={(reason) => {
+            const id = releaseFor;
+            setReleaseFor(null);
+            void act(id, "release", reason);
+          }}
+        />
+      ) : null}
       <div className="mt-2 flex gap-2">
         {cursors.length > 1 && (
           <Button type="button" variant="outline" onClick={() => setCursors(cursors.slice(0, -1))}>
@@ -377,7 +417,8 @@ function ScheduledReportRuns({ schedule }: { schedule: ComplianceReportSchedule 
 
 export function NHIComplianceReportPanel({ report }: { report: NHIComplianceReport }) {
   const { formatDate, t } = useTranslation();
-  const controlRows = report.controls.slice(0, 8);
+  const controlsMore = useShowMore(report.controls, 8);
+  const controlRows = controlsMore.visible;
 
   return (
     <section aria-labelledby="nhi-compliance-report-heading" className="ui-panel min-w-0 p-comfortable text-sm">
@@ -426,8 +467,8 @@ export function NHIComplianceReportPanel({ report }: { report: NHIComplianceRepo
               </tr>
             </thead>
             <tbody>
-              {controlRows.map((control) => (
-                <tr key={`${control.framework}:${control.control_id}`} className="align-top">
+              {controlRows.map((control, index) => (
+                <tr key={`${control.framework}:${control.control_id}`} {...controlsMore.itemProps(index)} className="align-top">
                   <td>{control.framework}</td>
                   <td>
                     <p className="font-medium">{control.title}</p>
@@ -444,6 +485,7 @@ export function NHIComplianceReportPanel({ report }: { report: NHIComplianceRepo
           </table>
         </ScrollableTableRegion>
       )}
+      <ShowMore state={controlsMore} />
 
       <div className="mt-4 grid gap-3 lg:grid-cols-2">
         <EvidenceList title={t("policy.reporting.reportTypeList")} items={report.report_types.map((reportType) => reportTypeLabel(reportType, t))} />

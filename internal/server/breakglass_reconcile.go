@@ -8,7 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/orchestrator"
 
 	"github.com/jackc/pgx/v5"
 
@@ -16,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/breakglass"
 	"trstctl.com/trstctl/internal/breakglass/offline"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -24,7 +28,8 @@ import (
 // reconcileVerifiedBreakglassBundles is the common event write path for both
 // offline-only and online-custody deployments. Callers verify every signature
 // against their pinned trust set before entering this function.
-func reconcileVerifiedBreakglassBundles(ctx context.Context, tenantID string, bundles []breakglass.Bundle, st *store.Store, log *events.Log) (int, error) {
+func reconcileVerifiedBreakglassBundles(ctx context.Context, tenantID string, bundles []breakglass.Bundle, st *store.Store, log *events.Log,
+	named map[string]bool) (int, error) {
 	if st == nil || log == nil {
 		return 0, errors.New("breakglass: reconciliation requires PostgreSQL and the event log")
 	}
@@ -54,6 +59,13 @@ func reconcileVerifiedBreakglassBundles(ctx context.Context, tenantID string, bu
 		}
 		if added {
 			reconciled++
+		}
+		if err := recordEmergencyCertificate(ctx, tenantID, bundle, named[bundle.RequestID], st, log); err != nil {
+			return reconciled, err
+		}
+		// Keyed by the request, so a repeat after a failure tells nobody twice.
+		if err := tellOfEmergencyCertificate(ctx, tenantID, bundle, st); err != nil {
+			return reconciled, err
 		}
 	}
 	return reconciled, nil
@@ -149,4 +161,75 @@ func breakglassReconcileData(bundle breakglass.Bundle, digest string, issuedAt t
 		Approvals    int    `json:"approvals"`
 		BundleSHA256 string `json:"bundle_sha256"`
 	}{bundle.RequestID, bundle.Subject, bundle.Reason, issuedAt.Format(time.RFC3339), len(bundle.Approvals), digest})
+}
+
+// recordEmergencyCertificate keeps who asked for the certificate and which one it is, so that
+// the console lists it and a scan knows it. A repeat records nothing more.
+func recordEmergencyCertificate(ctx context.Context, tenantID string, bundle breakglass.Bundle, requesterNamed bool,
+	st *store.Store, log *events.Log) error {
+	info, err := certinfo.Inspect(bundle.CertDER)
+	if err != nil {
+		return fmt.Errorf("%w: %v", api.ErrBreakglassInvalidBundle, err)
+	}
+	record := projections.BreakglassOfflineRecorded{RequestID: bundle.RequestID, Subject: bundle.Subject, Reason: bundle.Reason,
+		Approvals: append([]string{}, bundle.Approvals...), Fingerprint: info.SHA256Fingerprint,
+		Serial: info.SerialNumber, IssuedAt: bundle.IssuedAt.UTC(), NotAfter: info.NotAfter.UTC()}
+	if bundle.OfflineRequest != nil {
+		record.Requester = bundle.OfflineRequest.Requester
+		record.RequesterNamed = requesterNamed
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	identity, err := json.Marshal([]string{tenantID, bundle.RequestID})
+	if err != nil {
+		return err
+	}
+	id := "breakglass-offline-recorded-" + crypto.SHA256Hex(identity)
+	return st.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+			"breakglass-reconcile\x1f"+tenantID+"\x1f"+bundle.RequestID); err != nil {
+			return err
+		}
+		// The first record stands, so a later replay changes nothing.
+		event, found, err := log.EventByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !found {
+			event, err = log.Append(ctx, events.Event{ID: id, Type: projections.EventBreakglassOfflineRecorded, TenantID: tenantID,
+				Data: data, Time: time.Now().UTC()})
+			if err != nil {
+				return err
+			}
+		}
+		return projections.New(st, projections.WithCanonicalEventSource(log)).ApplyTx(ctx, tx, event)
+	})
+}
+
+// tellOfEmergencyCertificate tells the team's channels that an emergency
+// certificate was issued, once its bundle is reconciled.
+func tellOfEmergencyCertificate(ctx context.Context, tenantID string, bundle breakglass.Bundle, st *store.Store) error {
+	requester := ""
+	if bundle.OfflineRequest != nil {
+		requester = " Requested by " + bundle.OfflineRequest.Requester + "."
+	}
+	key := "breakglass-told:" + bundle.RequestID
+	payload, err := json.Marshal(notify.Alert{Kind: notify.KindEmergencyCertificate, TenantID: tenantID, OperationID: key,
+		Subject: bundle.Subject, Severity: notify.AlertSeverityCritical,
+		Detail: fmt.Sprintf("An emergency certificate for %s was issued offline at %s. Reason: %s. Approved by %s.%s Replace it with an ordinary certificate before it ends.",
+			bundle.Subject, notify.TimeText(bundle.IssuedAt), bundle.Reason, strings.Join(bundle.Approvals, ", "), requester)})
+	if err != nil {
+		return err
+	}
+	outbox := orchestrator.NewOutbox(st)
+	return st.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		done, err := st.OutboxKeyQueuedTx(ctx, tx, tenantID, key)
+		if err != nil || done {
+			return err
+		}
+		_, err = outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{TenantID: tenantID, Destination: notify.DestinationRevocation, IdempotencyKey: key, Payload: payload})
+		return err
+	})
 }

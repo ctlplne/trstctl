@@ -279,10 +279,16 @@ func (h *caHierarchyService) issueIntermediateCSRUnderStandingApproval(ctx conte
 	var issued crypto.IssuedHierarchyCA
 	var info certinfo.Info
 	var signed events.Event
+	var recorded projections.CAIntermediateSigned
 	// WithTenantEvent binds the appends to this transaction: the signed event's
 	// projection updates the approval row this transaction holds FOR SHARE, and
 	// a staged apply on a second session would wait on that lock forever.
 	err = h.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		// The signing becomes a certificate record. Its order comes before every row lock, as in
+		// the other commands that record one, so that two of them never wait for each other.
+		if err := h.store.LockCertificateMetadataOrderTx(ctx, tx, tenantID); err != nil {
+			return err
+		}
 		// C0373: re-read the authority under a row lock and require it to
 		// still be active, so a superseded authority stops signing.
 		lockedCA, err := h.store.GetCAAuthorityForUpdateTx(ctx, tx, tenantID, caID)
@@ -346,10 +352,8 @@ func (h *caHierarchyService) issueIntermediateCSRUnderStandingApproval(ctx conte
 		if err != nil {
 			return err
 		}
-		if err := h.emit(ctx, tenantID, projections.EventCAIntermediateCSRIssued, map[string]any{
-			"ca_id": caID, "serial": info.SerialNumber, "subject": info.Subject, "ceremony_id": approval.CeremonyID,
-			"csr_sha256": csrSHA,
-		}); err != nil {
+		recorded = signedIntermediate(caID, approval.CeremonyID, approval.ID, req.CSRDER, issued.CertificateDER, info)
+		if err := h.recordSignedIntermediate(ctx, tx, tenantID, recorded); err != nil {
 			return err
 		}
 		signed, err = h.appendEvent(ctx, tenantID, projections.EventCAUpstreamStandingApprovalSigned, projections.CAUpstreamStandingApprovalSigned{
@@ -365,5 +369,5 @@ func (h *caHierarchyService) issueIntermediateCSRUnderStandingApproval(ctx conte
 	}
 	out := append([]byte{}, issued.CertificatePEM...)
 	out = append(out, []byte(ca.CertificatePEM)...)
-	return api.CAIssuedIntermediate{CertificatePEM: string(out), Serial: info.SerialNumber, NotAfter: info.NotAfter}, nil
+	return api.CAIssuedIntermediate{CertificatePEM: string(out), Serial: info.SerialNumber, NotAfter: info.NotAfter, CertificateID: recorded.ID}, nil
 }

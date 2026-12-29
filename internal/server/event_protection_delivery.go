@@ -96,7 +96,7 @@ func parseEventKeyDestructionMessage(message orchestrator.Message) (eventprivacy
 }
 
 func (s *Server) newEventKeyOutbox(d Deps, check tenancy.ServiceCheck) *orchestrator.Outbox {
-	return orchestrator.NewOutbox(d.Store,
+	options := []orchestrator.Option{
 		orchestrator.WithTenantServiceCheck(check),
 		orchestrator.WithDeliveryTimeout(d.OutboxDeliveryTimeout),
 		orchestrator.WithDeliveryTimeoutObserver(func(message orchestrator.Message) {
@@ -105,7 +105,11 @@ func (s *Server) newEventKeyOutbox(d Deps, check tenancy.ServiceCheck) *orchestr
 		orchestrator.WithCircuitObserver(func(transition orchestrator.CircuitTransition) {
 			s.recordOutboxCircuitTransitionMetric(transition)
 		}),
-	)
+	}
+	if d.RehearsalCopy {
+		options = append(options, orchestrator.WithDeliveryRefused())
+	}
+	return orchestrator.NewOutbox(d.Store, options...)
 }
 
 // Boot and live delivery share the same parser, committed-claim/source checks

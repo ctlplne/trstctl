@@ -132,6 +132,11 @@ func (a *API) revokeReviewedCredentialWithKey(ctx context.Context, tenantID, cam
 	reason := nhiReviewRevokeReason(campaignID, item)
 	kind, id, _ := strings.Cut(item.NHIID, ":")
 	switch kind {
+	case "member":
+		return a.removeReviewedPerson(ctx, tenantID, id, reason, key)
+	case "member-role":
+		role, subject, _ := strings.Cut(id, ":")
+		return a.removeReviewedRole(ctx, tenantID, role, subject)
 	case "pam":
 		if a.pam == nil {
 			return store.NHIReviewRevocationManual, "PAM is not served here; revoke the session where it is served"
@@ -211,6 +216,10 @@ func (a *API) revokeReviewedCertificate(ctx context.Context, tenantID, certifica
 		bulkRevokeRequest{CertificateIDs: []string{certificateID}, Reason: reviewRevocationReason})
 	var denial *gateError
 	switch {
+	case errors.As(err, &denial) && denial.approval != nil && !denial.approval.Disposition.Terminal():
+		// Failed keeps the item open for the retry that follows the approval.
+		return store.NHIReviewRevocationFailed, "the revocation waits for a second person to approve request " + denial.approval.RequestID +
+			"; once they have, retry this revocation"
 	case errors.As(err, &denial):
 		return store.NHIReviewRevocationManual, "the certificate's revocation gate refused the reviewer: " + denial.detail +
 			"; revoke it through Certificates with that authority, and the item closes when it reads revoked"
@@ -405,6 +414,11 @@ func (a *API) nhiReviewTargetState(ctx context.Context, tenantID, nhiID string, 
 		return " at " + t.UTC().Format(time.RFC3339)
 	}
 	switch kind {
+	case "member":
+		return a.reviewedMemberState(ctx, tenantID, "", id)
+	case "member-role":
+		role, subject, _ := strings.Cut(id, ":")
+		return a.reviewedMemberState(ctx, tenantID, role, subject)
 	case "pam":
 		if a.pam == nil {
 			return "", "", nil

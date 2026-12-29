@@ -30,6 +30,17 @@ func DefaultCAAResolver() CAAResolver {
 	return DNSCAAResolver{}
 }
 
+// String names the servers that are asked.
+func (r DNSCAAResolver) String() string {
+	if server := strings.TrimSpace(r.Server); server != "" {
+		return "the resolver " + server
+	}
+	if len(r.Servers) > 0 {
+		return "the resolvers " + strings.Join(r.Servers, ", ")
+	}
+	return "the system resolver"
+}
+
 func (r DNSCAAResolver) LookupCAA(ctx context.Context, name string) ([]CAARecord, error) {
 	name = strings.TrimSuffix(strings.TrimSpace(name), ".")
 	if name == "" {

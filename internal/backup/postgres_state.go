@@ -319,7 +319,10 @@ func WritePostgresStateTxWithKey(ctx context.Context, snapshot *PostgresStateSna
 	if err := guardPostgresStateSnapshotTx(ctx, tx); err != nil {
 		return PostgresStateSummary{}, err
 	}
-	tables := postgresStateTables()
+	tables, err := presentStateTables(ctx, tx)
+	if err != nil {
+		return PostgresStateSummary{}, err
+	}
 	bw := bufio.NewWriter(w)
 	dig := newDigest(key)
 	mw := io.MultiWriter(bw, dig)
@@ -609,7 +612,13 @@ func restorePostgresStateAdmitted(ctx context.Context, st *store.Store, r io.Rea
 		return summary, err
 	}
 
-	truncateList, err := joinQuotedTables(postgresStateTables())
+	// A table of an extension that this database never had holds nothing to clear. Rows of the set
+	// for it still end the restore, where they are written.
+	present, err := presentStateTables(ctx, tx)
+	if err != nil {
+		return summary, err
+	}
+	truncateList, err := joinQuotedTables(present)
 	if err != nil {
 		return summary, err
 	}
@@ -639,10 +648,14 @@ func restorePostgresStateAdmitted(ctx context.Context, st *store.Store, r io.Rea
 		if err != nil {
 			return summary, err
 		}
+		columns, err := restoredColumns(ctx, tx, table, rows)
+		if err != nil {
+			return summary, err
+		}
 		q := fmt.Sprintf(
-			`INSERT INTO %s OVERRIDING SYSTEM VALUE
-			 SELECT * FROM jsonb_populate_recordset(NULL::%s, $1::jsonb)`,
-			quotedTable, quotedTable)
+			`INSERT INTO %s (%s) OVERRIDING SYSTEM VALUE
+			 SELECT %s FROM jsonb_populate_recordset(NULL::%s, $1::jsonb)`,
+			quotedTable, columns, columns, quotedTable)
 		if table == "ca_signer_handle_claims" {
 			// PostgreSQL renders both SQL NULL and the JSONB value `null` as
 			// JSON null in to_jsonb(record). A prepared claim cannot have a SQL
@@ -717,6 +730,12 @@ func normalizePostgresStateRows(table string, rows []json.RawMessage) ([]json.Ra
 				return nil, fmt.Errorf("backup: encode legacy idempotency result codec: %w", err)
 			}
 			fields["result_codec"] = encoded
+		}
+		// A pending claim may mark that its effect had not begun when the
+		// backup was taken (orchestrator.DoResumableEffect). It may have begun
+		// since, so a restored claim is held like any unfinished one.
+		if bytes.Equal(bytes.TrimSpace(fields["status"]), []byte(`"pending"`)) {
+			fields["result"] = json.RawMessage("null")
 		}
 		encoded, err := json.Marshal(fields)
 		if err != nil {
@@ -1359,7 +1378,17 @@ func verifyPostgresStateSignature(tr postgresStateTrailer, anchors [][]byte) err
 
 func validatePostgresStateTables(tables []string) error {
 	got := append([]string(nil), tables...)
-	want := postgresStateTables()
+	listed := make(map[string]bool, len(got))
+	for _, table := range got {
+		listed[table] = true
+	}
+	// A set from an older release does not have the tables that came later.
+	var want []string
+	for _, table := range postgresStateTables() {
+		if _, later := stateTablesAddedIn[table]; !later || listed[table] {
+			want = append(want, table)
+		}
+	}
 	sort.Strings(got)
 	sort.Strings(want)
 	if len(got) != len(want) {
@@ -1375,6 +1404,7 @@ func validatePostgresStateTables(tables []string) error {
 
 func postgresStateTables() []string {
 	out := append([]string(nil), RecoveredFromPostgresBackup...)
+	out = append(out, extensionStateTables...)
 	sort.Strings(out)
 	return out
 }
@@ -1388,6 +1418,8 @@ func postgresStateRestoreOrder() ([]string, error) {
 		// Admission must remain denied after restore even when privacy retention
 		// removed the original poison event from the paired log artifact.
 		"projection_tenant_quarantines",
+		// An erasure that is owed comes back with the marker it belongs to.
+		"projection_held_erasures",
 		// Restore the global CA signer-handle first-writer fence with the
 		// independent receivers before the recovered server accepts CA work.
 		// Its pending public CSR receipt is not a CA authority projection.
@@ -1504,6 +1536,8 @@ func postgresStateRestoreOrder() ([]string, error) {
 		"deployment_kek_domain",
 		// C0432: the installation's ID and license clock floor. No foreign keys.
 		"installation_identity",
+		// The certificates of the deployment's own CAs. No foreign keys.
+		"own_ca_certificates",
 		// L2: provider billing meters. No foreign keys, so placement is free —
 		// but they restore LAST on purpose: they are the provider's record of
 		// what to invoice, and if a restore fails partway the absence of these
@@ -1575,6 +1609,8 @@ func postgresStateRestoreOrder() ([]string, error) {
 		// N8: the Slack app's single-use codes (tenant rows, no foreign keys).
 		"slack_one_time_codes",
 	}
+	// An extension's state tables hold tenant rows with no foreign keys.
+	parentFirst = append(parentFirst, extensionStateTables...)
 	if err := validatePostgresStateRestoreOrder(parentFirst); err != nil {
 		return nil, err
 	}
@@ -1587,8 +1623,10 @@ func validatePostgresStateRestoreOrder(order []string) error {
 			return fmt.Errorf("backup: postgres-state restore order invalid: %w", err)
 		}
 	}
-	if err := validatePostgresStateTables(order); err != nil {
-		return fmt.Errorf("backup: postgres-state restore order invalid: %w", err)
+	// Every classified table, not only those a set lists: a table left out of the
+	// order stops every restore.
+	if err := validatePostgresStateTables(order); err != nil || len(order) != len(postgresStateTables()) {
+		return fmt.Errorf("backup: postgres-state restore order invalid: it has %d tables, the table manifest has %d: %v", len(order), len(postgresStateTables()), err)
 	}
 	return nil
 }

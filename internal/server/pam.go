@@ -31,6 +31,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/dbaccess"
 	"trstctl.com/trstctl/internal/dynsecret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/graph"
@@ -151,6 +152,11 @@ type PAMConfig struct {
 	// GatewayLostAfter is how long a pooled gateway may go without a
 	// heartbeat before it is lost (A278); zero is two minutes.
 	GatewayLostAfter time.Duration
+	// GatewayRecordingOptional opens gateway sessions that cannot be recorded
+	// instead of refusing them (pam.gateway_recording), and RecordingGap says
+	// which setting is missing for recordings.
+	GatewayRecordingOptional bool
+	RecordingGap             string
 	// RecordingStagingBytes bounds the sealed bytes one session's recording
 	// may have waiting for the object store (A278); a tenant may stage
 	// sixteen times this. Zero is 16 MiB.
@@ -253,11 +259,16 @@ type pamService struct {
 	defaultTTL                          time.Duration
 	maxTTL                              time.Duration
 	expiryInterval                      time.Duration
+	revocationWake                      chan struct{}
 	// checkoutExpiryMu serializes check-out expiry passes: the keyset cursor
 	// below is shared by every pass, and two overlapping passes would race on
 	// it and could end one check-out twice.
 	checkoutExpiryMu     *sync.Mutex
 	checkoutExpiryCursor *store.PAMCheckout
+	// The next pass over ended check-outs whose credential was not retired, and the tenant
+	// it begins after.
+	checkoutRetireNext   time.Time
+	checkoutRetireTenant string
 	// accountRotationMu serializes ended-session account rotation passes,
 	// which share the tenant cursor below.
 	accountRotationMu           *sync.Mutex
@@ -284,14 +295,23 @@ type pamService struct {
 	// recordings stores gateway session recordings (A255); nil when the
 	// deployment has no object store, tenant sealing or audit signing key.
 	// recordingRetention deletes sealed ones past it (zero keeps them).
-	recordings         *pamRecordings
-	recordingRetention time.Duration
+	recordings *pamRecordings
+	// gatewayRecordingOptional and recordingGap decide and explain what
+	// happens to a gateway session that nothing records.
+	gatewayRecordingOptional bool
+	recordingGap             string
+	recordingRetention       time.Duration
 	// signInRetention is how long recorded sign-ins are kept (A274).
 	signInRetention time.Duration
 	// unusedAfter is how long a brokered account may go unused before it
 	// is flagged (A276); lastFlagScan is when the worker last scanned.
 	unusedAfter  time.Duration
 	lastFlagScan time.Time
+	// lastOffboardSweep is when the offboarding sweep last ran.
+	lastOffboardSweep time.Time
+	// offboardSweptThrough is the log position through which the sweep has
+	// revoked each offboarded person's SSH certificates, in this process.
+	offboardSweptThrough map[string]uint64
 	// certificationInterval starts a certification campaign of brokered
 	// accounts and approver lists this often (A276; zero never), assigned to
 	// certificationReviewer when it is set; auditSigner signs completed
@@ -373,6 +393,7 @@ type pamDeps struct {
 	Log                                 *events.Log
 	SSHCA                               *sshca.CA
 	SSHProtocol                         *sshProtocol
+	SSHWorkflowAvailable                func(string) bool
 	Audit                               auditsink.Auditor
 	Clock                               func() time.Time
 	Providers                           DynamicSecretProviderRegistry
@@ -425,10 +446,7 @@ func newPAMService(d pamDeps) (*pamService, error) {
 	if approvalTTL <= 0 {
 		approvalTTL = defaultPAMApprovalTTL
 	}
-	requiredApprovals := cfg.RequiredApprovals
-	if requiredApprovals <= 0 {
-		requiredApprovals = 2
-	}
+	requiredApprovals := twoPersonApprovals(cfg.RequiredApprovals, d.RegulatedGovernance)
 	clock := d.Clock
 	if clock == nil {
 		clock = time.Now
@@ -470,21 +488,22 @@ func newPAMService(d pamDeps) (*pamService, error) {
 		windowsDependentInventoryEnabled:    d.WindowsDependentInventoryEnabled,
 		windowsLocalAccountInventoryEnabled: d.WindowsLocalAccountInventoryEnabled,
 		browser:                             newPAMBrowser(),
-		recordings:                          recordings, recordingRetention: cfg.RecordingRetention, signInRetention: signInRetentionOrDefault(cfg.SignInRetention), unusedAfter: unusedAfterOrDefault(cfg.UnusedAfter), gatewayLostAfter: gatewayLostAfterOrDefault(cfg.GatewayLostAfter), recordingStagingBytes: cfg.RecordingStagingBytes, uploader: newPAMRecordingUploader(), certificationInterval: cfg.CertificationInterval, certificationReviewer: cfg.CertificationReviewer, auditSigner: d.AuditSigner, healthInterval: healthInterval, health: health,
+		recordings:                          recordings, gatewayRecordingOptional: cfg.GatewayRecordingOptional, recordingGap: cfg.RecordingGap, recordingRetention: cfg.RecordingRetention, signInRetention: signInRetentionOrDefault(cfg.SignInRetention), unusedAfter: unusedAfterOrDefault(cfg.UnusedAfter), gatewayLostAfter: gatewayLostAfterOrDefault(cfg.GatewayLostAfter), recordingStagingBytes: cfg.RecordingStagingBytes, uploader: newPAMRecordingUploader(), certificationInterval: cfg.CertificationInterval, certificationReviewer: cfg.CertificationReviewer, auditSigner: d.AuditSigner, healthInterval: healthInterval, health: health,
 		store: d.Store, log: d.Log, projector: projections.New(d.Store), audit: audit,
 		attestors: cfg.Attestors, databases: databaseTargets,
 		providers: d.Providers, kek: d.KEK, outbox: d.Outbox, wakeOutbox: d.WakeOutbox, tenantCrypto: d.TenantCrypto,
 		sshTargets: sshTargets, sshCA: d.SSHCA, sshProtocol: d.SSHProtocol, defaultTTL: defaultTTL,
 		maxTTL: maxTTL, expiryInterval: expiryInterval, clock: clock,
-		orch: d.Orch, approvalTTL: approvalTTL, requiredApprovals: requiredApprovals, autoApprovalAlone: cfg.AutoApprovalAlone, regulatedGovernance: d.RegulatedGovernance,
+		revocationWake: make(chan struct{}, 1),
+		orch:           d.Orch, approvalTTL: approvalTTL, requiredApprovals: requiredApprovals, autoApprovalAlone: cfg.AutoApprovalAlone, regulatedGovernance: d.RegulatedGovernance,
 		targetDeps: d, agentCAPEM: d.AgentCAPEM, secretReader: d.SecretReader, rotation: d.AccountRotation,
 	}, nil
 }
 
 // buildPAMDatabaseTargets checks every configured database target against
 // its tenant's providers: a provider of the type's kind that enables each
-// allowed role. A PostgreSQL target's roles are the provider's readonly and
-// writer; every other type must name its gateway.
+// allowed role. PostgreSQL roles use exact provider names. Every other
+// database type must name its gateway.
 func buildPAMDatabaseTargets(d pamDeps) (map[pamDatabaseID]*pamDatabaseTarget, error) {
 	cfg := d.Config
 	all := make([]PAMDatabaseTarget, 0, len(cfg.PostgresTargets)+len(cfg.DatabaseTargets))
@@ -542,9 +561,6 @@ func buildPAMDatabaseTargets(d pamDeps) (map[pamDatabaseID]*pamDatabaseTarget, e
 		}
 		roles := make(map[string]struct{}, len(target.AllowedRoles))
 		for _, role := range target.AllowedRoles {
-			if target.TargetType == pamTargetPostgres && target.AccountSecret == "" && role != "readonly" && role != "writer" {
-				return nil, fmt.Errorf("server: PAM postgres target %q has unsupported role %q", target.ID, role)
-			}
 			if strings.TrimSpace(role) == "" {
 				return nil, fmt.Errorf("server: PAM %s target %q has an empty role", kind, target.ID)
 			}
@@ -670,6 +686,27 @@ func buildPAMDatabaseTargets(d pamDeps) (map[pamDatabaseID]*pamDatabaseTarget, e
 				if !providerRoles[role] {
 					return nil, fmt.Errorf("server: PAM target %q role %q is not enabled on its provider", target.ID, role)
 				}
+				if target.TargetType == pamTargetPostgres && target.AccountSecret == "" {
+					// The provider classifies a role by its name or its role_access
+					// binding; a role with neither has no access to grant.
+					classify := func(role string) (dbaccess.Access, bool) { return dbaccess.OfRole(role, "") }
+					if classifier, ok := provider.(interface {
+						databaseRoleClass(string) (dbaccess.Access, bool)
+					}); ok {
+						classify = classifier.databaseRoleClass
+					}
+					if _, classified := classify(role); !classified {
+						return nil, fmt.Errorf("server: PAM postgres target %q role %q has no access class: name it readonly, reader, read, writer or readwrite, or bind it with role_access on provider %q",
+							target.ID, role, target.ProviderID)
+					}
+				}
+				if target.TargetType == pamTargetPostgres && target.AccountSecret == "" && (role == "reader" || role == "readonly") {
+					// An explicit role_access binding takes precedence over the name.
+					source, ok := provider.(interface{ readOnlyDatabaseRole(string) bool })
+					if !ok || !source.readOnlyDatabaseRole(role) {
+						return nil, fmt.Errorf("server: PAM target %q requires a read-only provider binding for %q", target.ID, role)
+					}
+				}
 			}
 			if target.AccountSecret != "" {
 				static, ok := provider.(dynsecret.StaticRotationProvider)
@@ -729,6 +766,9 @@ func buildPAMSSHTargets(d pamDeps) (map[pamTargetID]PAMSSHTarget, error) {
 	return sshTargets, nil
 }
 
+// PAMAvailable reports whether this server has a configured privileged access broker.
+func (s *Server) PAMAvailable() bool { return s.pam != nil }
+
 func (s *Server) OpenPAMSession(ctx context.Context, tenantID, idempotencyKey, requester string, req api.PAMSessionRequest) (api.PAMSession, error) {
 	if s.pam == nil {
 		return api.PAMSession{}, api.ErrPAMUnavailable
@@ -769,7 +809,7 @@ func (s *pamService) GetPAMRequestProgress(ctx context.Context, tenantID, reques
 	if row.ResourceKind != "pam" || row.Action != "activate" || row.Requester != requester || !strings.HasPrefix(row.ResourceID, "pam:") {
 		return api.PAMRequestProgress{}, store.ErrApprovalRequestNotFound
 	}
-	status := row.Status
+	status := pamRequestStatus(row)
 	if (status == store.ApprovalStatusPending || status == store.ApprovalStatusApproved) && !time.Now().Before(row.ExpiresAt) {
 		status = store.ApprovalStatusExpired
 	}
@@ -823,6 +863,7 @@ func (s *pamService) RequestPAMSession(ctx context.Context, tenantID, requester 
 		FromState: "attested", ToState: "active", TargetVersion: 0,
 		Reason:            req.Reason,
 		EvidenceRefs:      evidenceRefs,
+		Facts:             sessionRecordingFacts(req.TargetType, req.ResolvedUnrecorded),
 		RequiredApprovals: requiredApprovals, TTL: s.approvalTTL,
 	}, pamAutoApprovalRequest{Kind: "session", TargetType: req.TargetType, TargetID: req.TargetID, Role: req.Role, RunID: req.RunID, Reason: originalReason, TTLSeconds: int(s.ttl(req.TTLSeconds) / time.Second)}, req.RequestID)
 	if err != nil {
@@ -1107,7 +1148,20 @@ func (s *pamService) RevokePAMSession(ctx context.Context, tenantID, id, request
 		current.RevocationRequestedBy != requester || current.RevocationReason != reason {
 		return api.PAMSession{}, api.ErrPAMTerminal
 	}
+	if current.Status == store.PAMSessionStatusRevoking {
+		s.wakeRevocations()
+	}
 	return current, nil
+}
+
+// Wake the existing worker after a durable request or provider outcome.
+// A single queued signal covers a burst. The store retains the pending work,
+// including across restarts, missed local signals and delivery on a peer.
+func (s *pamService) wakeRevocations() {
+	select {
+	case s.revocationWake <- struct{}{}:
+	default:
+	}
 }
 
 func (s *pamService) preparePAMSessionOpen(ctx context.Context, tenantID, idempotencyKey, requester string, req api.PAMSessionRequest) (api.PAMSessionRequest, error) {
@@ -1244,14 +1298,20 @@ func (s *pamService) activatePAMSession(ctx context.Context, tenantID, idempoten
 		return api.PAMSession{}, fmt.Errorf("server: bind PAM attestation: %w", err)
 	}
 
+	var session api.PAMSession
 	switch {
 	case isPAMDatabaseType(req.TargetType):
-		return s.openDatabase(ctx, tenantID, idempotencyKey, requester, id, now, expiresAt, att, req)
+		session, err = s.openDatabase(ctx, tenantID, idempotencyKey, requester, id, now, expiresAt, att, req)
 	case req.TargetType == pamTargetSSH:
 		return s.openSSH(ctx, tenantID, idempotencyKey, requester, id, now, expiresAt, att, req)
 	default:
 		return api.PAMSession{}, fmt.Errorf("%w: unsupported target_type %q", api.ErrPAMInvalid, req.TargetType)
 	}
+	var notGranted *pamNotGranted
+	if errors.As(err, &notGranted) {
+		return api.PAMSession{}, s.releaseActivation(ctx, tenantID, idempotencyKey, id, req, notGranted)
+	}
+	return session, err
 }
 
 // authorizeActivation appends one canonical, non-secret command while the exact
@@ -1282,7 +1342,13 @@ func (s *pamService) authorizeActivation(ctx context.Context, tenantID, idempote
 	if err != nil {
 		return time.Time{}, err
 	}
-	eventID := uuid.NewSHA1(uuid.NameSpaceOID, []byte("trstctl-pam-activation\x00"+tenantID+"\x00"+req.RequestID)).String()
+	eventID := pamActivationEventID(tenantID, req.RequestID, idempotencyKey)
+	if released, err := s.activationReleased(ctx, tenantID, eventID); err != nil || released {
+		if err == nil {
+			err = fmt.Errorf("%w: this try ended before any credential was handed out and its approval was given back; try again with a new Idempotency-Key", api.ErrPAMRejected)
+		}
+		return time.Time{}, err
+	}
 	payload := projections.PAMSessionActivationRequested{
 		ID: sessionID, RequestID: req.RequestID, TargetType: req.TargetType, CommandDigest: digest,
 		IdempotencyKey: idempotencyKey, TTLSeconds: int64(s.ttl(req.TTLSeconds) / time.Second),
@@ -1296,7 +1362,8 @@ func (s *pamService) authorizeActivation(ctx context.Context, tenantID, idempote
 	if err != nil {
 		return time.Time{}, err
 	}
-	if found && (canonical.Type != projections.EventPAMSessionActivationRequested || canonical.TenantID != tenantID || !bytes.Equal(canonical.Data, data)) {
+	if found && (canonical.Type != projections.EventPAMSessionActivationRequested && canonical.Type != projections.EventPAMSessionActivationRepeated ||
+		canonical.TenantID != tenantID || !bytes.Equal(canonical.Data, data)) {
 		return time.Time{}, fmt.Errorf("%w: PAM request_id already belongs to a different activation", orchestrator.ErrIdempotencyConflict)
 	}
 	if found && req.TargetType == pamTargetSSH {
@@ -1310,6 +1377,11 @@ func (s *pamService) authorizeActivation(ctx context.Context, tenantID, idempote
 			candidate := events.Event{
 				ID: eventID, Type: projections.EventPAMSessionActivationRequested,
 				TenantID: tenantID, Time: s.clock().UTC().Truncate(time.Microsecond), Data: data,
+			}
+			if again, err := s.store.PAMApprovalTriedBeforeTx(ctx, tx, tenantID, sessionID, use.RequestID); err != nil {
+				return err
+			} else if again {
+				candidate.Type = projections.EventPAMSessionActivationRepeated
 			}
 			if actor, ok := events.ActorFromContext(ctx); ok {
 				candidate.Actor = &actor
@@ -1328,6 +1400,67 @@ func (s *pamService) authorizeActivation(ctx context.Context, tenantID, idempote
 		return time.Time{}, err
 	}
 	return canonical.Time, nil
+}
+
+// pamActivationEventID names one try to activate an approval. Each
+// idempotency key is one try; the approval itself is spent by the first try
+// that is not given back.
+func pamActivationEventID(tenantID, requestID, idempotencyKey string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("trstctl-pam-activation\x00"+tenantID+"\x00"+requestID+"\x00"+idempotencyKey)).String()
+}
+
+func pamActivationReleaseEventID(tenantID, activationEventID string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("trstctl-pam-activation-released\x00"+tenantID+"\x00"+activationEventID)).String()
+}
+
+func (s *pamService) activationReleased(ctx context.Context, tenantID, activationEventID string) (bool, error) {
+	_, found, err := s.log.EventByID(ctx, pamActivationReleaseEventID(tenantID, activationEventID))
+	return found, err
+}
+
+// pamNotGranted marks an open that failed before any credential could reach
+// the person: the target refused, or no gateway was there to take the
+// session. Only such a failure gives the approval back. An open whose outcome
+// is unknown, such as a lease still pending, never carries it, so the
+// approval stays spent.
+type pamNotGranted struct {
+	err   error
+	cause string
+}
+
+func (e *pamNotGranted) Error() string { return e.err.Error() }
+func (e *pamNotGranted) Unwrap() error { return e.err }
+
+// releaseActivation gives the approval of a failed try back and returns the
+// open's error. When the release cannot be recorded the approval stays spent.
+func (s *pamService) releaseActivation(ctx context.Context, tenantID, idempotencyKey, sessionID string, req api.PAMSessionRequest, failure *pamNotGranted) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	activationID := pamActivationEventID(tenantID, req.RequestID, idempotencyKey)
+	data, err := json.Marshal(projections.PAMSessionActivationReleased{
+		ID: sessionID, RequestID: req.RequestID, ActivationEventID: activationID,
+		ApprovalRequestID: req.ApprovalRequestID, Cause: failure.cause,
+	})
+	if err == nil {
+		err = s.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+			candidate := events.Event{
+				ID: pamActivationReleaseEventID(tenantID, activationID), Type: projections.EventPAMSessionActivationReleased,
+				TenantID: tenantID, Time: s.clock().UTC().Truncate(time.Microsecond), Data: data,
+			}
+			if actor, ok := events.ActorFromContext(ctx); ok {
+				candidate.Actor = &actor
+			}
+			canonical, err := s.log.Append(ctx, candidate)
+			if err != nil {
+				return err
+			}
+			return s.projector.ApplyTx(ctx, tx, canonical)
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("%w; the approval could not be given back and stays spent", failure.err)
+	}
+	return failure.err
 }
 
 func containsExactString(items []string, want string) bool {
@@ -1400,51 +1533,82 @@ func (s *pamService) GetPAMSession(ctx context.Context, tenantID, id string) (ap
 	return session, nil
 }
 
-func (s *pamService) ListPAMSessions(ctx context.Context, tenantID string, limit int, _ string) ([]api.PAMSession, string, error) {
-	recs, err := s.store.ListPAMSessions(ctx, tenantID, limit)
+func (s *pamService) ListPAMSessions(ctx context.Context, tenantID string, limit int, cursor string) ([]api.PAMSession, string, error) {
+	before, beforeID, err := pamHistoryPosition(limit, cursor)
 	if err != nil {
 		return nil, "", err
+	}
+	recs, err := s.store.ListPAMSessions(ctx, tenantID, limit+1, before, beforeID)
+	if err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(recs) > limit {
+		recs = recs[:limit]
+		last := recs[len(recs)-1]
+		next = pamHistoryCursor(last.StartedAt, last.ID)
 	}
 	out := make([]api.PAMSession, 0, len(recs))
 	for _, rec := range recs {
 		out = append(out, pamSessionFromStore(rec))
 	}
-	return out, "", nil
+	return out, next, nil
 }
 
 func (s *pamService) RunExpiry(ctx context.Context) {
 	ticker := time.NewTicker(s.expiryInterval)
 	defer ticker.Stop()
+	s.runMaintenance(ctx)
 	for {
-		_ = s.expireOnce(ctx)
-		s.reconcileEmergencyNotices(ctx)
-		s.sweepBrowser(s.clock())
-		s.ensureGatewayJobs(ctx)
-		s.markLostGateways(ctx)
-		s.sealIdleRecordings(ctx)
-		s.deleteExpiredRecordings(ctx)
-		s.purgeExpiredSignIns(ctx)
-		s.scanAccountFlags(ctx)
-		s.certifyPeriodically(ctx)
-		s.expireCheckouts(ctx, s.clock().UTC())
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.revocationWake:
+			_ = s.processRevocations(ctx)
 		case <-ticker.C:
+			s.runMaintenance(ctx)
 		}
 	}
 }
 
-func (s *pamService) expireOnce(ctx context.Context) error {
-	first := s.recoverIncompleteSSHActivations(ctx)
+func (s *pamService) runMaintenance(ctx context.Context) {
+	_ = s.expireOnce(ctx)
+	s.reconcileEmergencyNotices(ctx)
+	s.sweepBrowser(s.clock())
+	s.ensureGatewayJobs(ctx)
+	s.markLostGateways(ctx)
+	s.sealIdleRecordings(ctx)
+	s.deleteExpiredRecordings(ctx)
+	s.purgeExpiredSignIns(ctx)
+	s.scanAccountFlags(ctx)
+	s.certifyPeriodically(ctx)
+	now := s.clock().UTC()
+	s.expireCheckouts(ctx, now)
+	if !now.Before(s.checkoutRetireNext) {
+		s.checkoutRetireNext = now.Add(checkoutRetireEvery)
+		s.retireShownCredentials(ctx, now)
+	}
+	s.sweepOffboardedMembers(ctx)
+}
+
+func (s *pamService) processRevocations(ctx context.Context) error {
+	var first error
 	revoking, err := s.store.ListRevokingPAMSessions(ctx, 100)
 	if err != nil {
-		return errors.Join(first, err)
+		return err
 	}
 	for _, rec := range revoking {
 		if err := s.revokeSession(ctx, rec); err != nil && first == nil {
 			first = err
 		}
+	}
+	return first
+}
+
+func (s *pamService) expireOnce(ctx context.Context) error {
+	first := s.recoverIncompleteSSHActivations(ctx)
+	if err := s.processRevocations(ctx); err != nil {
+		first = errors.Join(first, err)
 	}
 	due, err := s.store.ListDuePAMSessions(ctx, s.clock().UTC(), 100)
 	if err != nil {
@@ -1649,6 +1813,9 @@ func (s *pamService) openDatabase(ctx context.Context, tenantID, idempotencyKey,
 	if err != nil {
 		return api.PAMSession{}, err
 	}
+	if err := s.requireTargetUnchangedSince(ctx, tenantID, req.TargetType, req.TargetID, now); err != nil {
+		return api.PAMSession{}, err
+	}
 	return s.openDatabaseProvider(ctx, tenantID, idempotencyKey, requester, id, now, expiresAt, att, req, target)
 }
 
@@ -1726,10 +1893,13 @@ func (s *pamService) openDatabaseProvider(ctx context.Context, tenantID, idempot
 	}
 	binding := crypto.SHA256Hex(material)
 	secret.Wipe(material)
-	lease, credential, err := lifecycle.IssueBoundNonRenewable(ctx, target.cfg.ProviderID, req.Role,
-		expiresAt.Sub(s.clock().UTC()), "pam-"+req.TargetType+":"+idempotencyKey, binding)
+	// Both bounds come from the same retained activation. Subtracting a
+	// second clock reading loses part of the approved duration and makes an
+	// exact minimum fail. Starting the full interval again would extend it.
+	duration := expiresAt.Sub(now)
+	lease, credential, err := lifecycle.issueAt(ctx, target.cfg.ProviderID, req.Role, duration, duration, "pam-"+req.TargetType+":"+idempotencyKey, binding, now)
 	if err != nil {
-		return api.PAMSession{}, fmt.Errorf("%w: %s target %q refused session: %v", api.ErrPAMRejected, req.TargetType, req.TargetID, err)
+		return api.PAMSession{}, pamIssueFailure(req, err)
 	}
 	if target.cfg.GatewayAgentID != "" {
 		// A254: the requester receives a ticket for the target's gateway,
@@ -1759,9 +1929,29 @@ func (s *pamService) openDatabaseProvider(ctx context.Context, tenantID, idempot
 	return session, nil
 }
 
+// pamIssueFailure is the error of a refused lease. When the provider
+// definitely failed, no credential exists and the try is given back; any
+// other failure leaves the outcome unknown.
+func pamIssueFailure(req api.PAMSessionRequest, err error) error {
+	var failed *dynamicIssueFailure
+	if !errors.As(err, &failed) {
+		return fmt.Errorf("%w: %s target %q refused session: %v", api.ErrPAMRejected, req.TargetType, req.TargetID, err)
+	}
+	cause := store.StaticRotationCauseOfClass(failed.class)
+	reason := "the target could not create the login"
+	if cause != "" {
+		reason = "the target stopped it: " + cause
+	}
+	return &pamNotGranted{cause: cause, err: fmt.Errorf("%w: %s target %q refused the session (%s). Nothing was handed out and your approval is still valid until it ends: open the session again",
+		api.ErrPAMRejected, req.TargetType, req.TargetID, reason)}
+}
+
 func (s *pamService) openSSH(ctx context.Context, tenantID, idempotencyKey, requester, id string, now, expiresAt time.Time, att attest.Attestation, req api.PAMSessionRequest) (api.PAMSession, error) {
 	target, err := s.sshTarget(ctx, tenantID, req.TargetID)
 	if err != nil {
+		return api.PAMSession{}, err
+	}
+	if err := s.requireTargetUnchangedSince(ctx, tenantID, pamTargetSSH, req.TargetID, now); err != nil {
 		return api.PAMSession{}, err
 	}
 	principal := req.SSHPrincipal
@@ -1782,15 +1972,10 @@ func (s *pamService) openSSH(ctx context.Context, tenantID, idempotencyKey, requ
 		})
 	}
 	issued, err := s.sshCA.IssueUserCert(ctx, sshca.Profile{
-		Name:           "pam-jit",
-		MaxTTL:         s.maxTTL,
-		AllowUserCerts: true,
-		DefaultExtensions: map[string]string{
-			"permit-pty":              "",
-			"permit-user-rc":          "",
-			"permit-port-forwarding":  "",
-			"permit-agent-forwarding": "",
-		},
+		Name:              "pam-jit",
+		MaxTTL:            s.maxTTL,
+		AllowUserCerts:    true,
+		DefaultExtensions: sshTerminalPermissions(),
 	}, sshca.IssueRequest{
 		SubjectPublicKey: req.SSHPublicKey,
 		KeyID:            keyID,
@@ -1814,28 +1999,55 @@ func (s *pamService) openSSH(ctx context.Context, tenantID, idempotencyKey, requ
 	activation, err := s.store.GetPAMSSHActivation(ctx, tenantID, id)
 	if err != nil || activation.Status != "completed" {
 		secret.Wipe(issued.Certificate)
-		return api.PAMSession{}, fmt.Errorf("%w: SSH activation was not durably completed", api.ErrPAMRejected)
+		return api.PAMSession{}, s.endUnservedSession(ctx, tenantID, id, requester,
+			fmt.Errorf("%w: SSH activation was not durably completed", api.ErrPAMRejected))
 	}
 	session.SSH = api.NewPAMSSHCredential(issued.Certificate, principal, keyID, issued.Serial, issued.ValidBefore)
 	return session, nil
 }
 
+// endUnservedSession ends a session whose open recorded it as started but then
+// failed, so no caller holds a credential for it. It returns the open's error,
+// extended when the session could not be ended here; the revocation worker
+// finishes one that was requested.
+func (s *pamService) endUnservedSession(ctx context.Context, tenantID, id, actor string, cause error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	rec, err := s.store.GetPAMSession(ctx, tenantID, id)
+	if store.IsNotFound(err) || (err == nil && rec.Status != api.PAMSessionStatusActive) {
+		return cause
+	}
+	if err == nil {
+		key := crypto.SHA256Hex([]byte("pam-open-failed\x00" + tenantID + "\x00" + id))
+		_, err = s.RevokePAMSession(ctx, tenantID, id, actor, "the open did not complete", key)
+	}
+	if err != nil && !errors.Is(err, api.ErrPAMTerminal) {
+		return fmt.Errorf("%w; the session could not be ended: %v", cause, err)
+	}
+	return cause
+}
+
 func (s *pamService) startedPayload(tenantID, idempotencyKey, requester, id string, now, expiresAt time.Time, att attest.Attestation, req api.PAMSessionRequest, backendRef, sshKeyID string, sshSerial uint64) (api.PAMSession, projections.PAMSessionStarted) {
-	audit := json.RawMessage(`{}`)
-	if data, err := json.Marshal(map[string]any{
+	facts := map[string]any{
 		"target_type":  req.TargetType,
 		"target_id":    req.TargetID,
 		"role":         req.Role,
 		"requested_by": requester,
 		"subject":      att.Subject,
 		"method":       att.Method,
-	}); err == nil {
+	}
+	if req.ResolvedUnrecorded != "" {
+		// The free-form audit record is one every release reads.
+		facts[pamAuditUnrecorded] = req.ResolvedUnrecorded
+	}
+	audit := json.RawMessage(`{}`)
+	if data, err := json.Marshal(facts); err == nil {
 		audit = data
 	}
 	session := api.PAMSession{
 		ID: id, TargetID: req.TargetID, TargetType: req.TargetType, Role: req.Role, CommandPolicy: req.ResolvedCommandPolicy,
 		Status: api.PAMSessionStatusActive, Subject: att.Subject, RequestedBy: requester,
-		Reason: req.Reason, StartedAt: now, ExpiresAt: expiresAt, Attestation: &att,
+		Reason: req.Reason, StartedAt: now, ExpiresAt: expiresAt, Attestation: &att, UnrecordedReason: req.ResolvedUnrecorded,
 		Audit: jsonMap(audit),
 	}
 	return session, projections.PAMSessionStarted{
@@ -1952,6 +2164,17 @@ func (s *pamService) validate(ctx context.Context, tenantID, idempotencyKey, req
 		if _, allowed := target.roles[req.Role]; !allowed {
 			return fmt.Errorf("%w: role %q is not allowed on %s target %q", api.ErrPAMInvalid, req.Role, req.TargetType, req.TargetID)
 		}
+		if req.Browser && target.cfg.GatewayAgentID == "" {
+			return fmt.Errorf("%w: browser access requires a gateway. Use a database client or choose a target with a gateway", api.ErrPAMInvalid)
+		}
+		// Reject an unusable grant before anyone reviews it. A stored account
+		// has no per-session provider token to mint.
+		if target.cfg.AccountSecret == "" {
+			minimum := api.DynamicLeaseMinimumSeconds(pamDatabaseProviderTypes[req.TargetType])
+			if minimum > 1 && s.ttl(req.TTLSeconds) < time.Duration(minimum)*time.Second {
+				return fmt.Errorf("%w: %s sessions require at least %d seconds. Set ttl_seconds before requesting approval", api.ErrPAMInvalid, pamDatabaseKinds[req.TargetType], minimum)
+			}
+		}
 	case req.TargetType == pamTargetSSH:
 		target, err := s.sshTarget(ctx, tenantID, req.TargetID)
 		if err != nil {
@@ -1959,6 +2182,9 @@ func (s *pamService) validate(ctx context.Context, tenantID, idempotencyKey, req
 		}
 		if req.Method == api.PAMPersonalMethod && !target.AllowPersonalSessions {
 			return personalAccessOff()
+		}
+		if req.Browser && target.GatewayAgentID == "" {
+			return fmt.Errorf("%w: browser access requires a gateway. Use an SSH client or choose a target with a gateway", api.ErrPAMInvalid)
 		}
 		switch {
 		case target.GatewayAgentID != "" && len(req.SSHPublicKey) != 0:
@@ -2018,13 +2244,28 @@ func pamSessionFromStore(rec store.PAMSession) api.PAMSession {
 		RevocationRequestedBy: rec.RevocationRequestedBy, RevocationReason: rec.RevocationReason,
 		RevocationRequestedAt: rec.RevocationRequestedAt,
 		RevocationFailure:     rec.RevocationFailure, RevocationFailedAt: rec.RevocationFailedAt,
-		Attestation: verified,
-		Audit:       jsonMap(rec.Audit),
-		Delivery:    pamDeliveryName(rec.Delivery),
-		GatewayEnd:  pamGatewayEnd(rec), UncertainUntil: pamUncertainUntil(rec),
+		Attestation:      verified,
+		Audit:            jsonMap(rec.Audit),
+		UnrecordedReason: pamUnrecordedReason(rec),
+		Delivery:         pamDeliveryName(rec.Delivery),
+		GatewayEnd:       pamGatewayEnd(rec), UncertainUntil: pamUncertainUntil(rec),
 		// A278: revoked because the pooled gateway that owned it was lost.
 		GatewayLost: rec.Delivery == "gateway" && rec.RevocationRequestedBy == pamGatewayHealthActor,
 	}
+}
+
+// pamAuditUnrecorded is where a session's start keeps why it is not recorded.
+const pamAuditUnrecorded = "unrecorded"
+
+func pamUnrecordedReason(session store.PAMSession) string {
+	reason, _ := jsonMap(session.Audit)[pamAuditUnrecorded].(string)
+	// Earlier builds stored this scope notice as a missing recording.
+	// Preserve the original event and keep real recording gaps visible.
+	const legacyHandoffNotice = "the AWS console runs in the browser: the handoff to it is recorded, what happens in the console is not"
+	if session.TargetType == pamTargetAWSConsole && session.Delivery == "gateway" && reason == legacyHandoffNotice {
+		return ""
+	}
+	return reason
 }
 
 // pamGatewayEnd is the gateway's report of a session's end, if it came.
@@ -2071,7 +2312,7 @@ func jsonMap(raw []byte) map[string]any {
 // broker. The provider's protected administrator ref stays in its own config;
 // tenant-managed attester trust is resolved per request.
 func pamFromConfig(c config.PAM) PAMConfig {
-	out := PAMConfig{Enabled: c.Enabled, RequiredApprovals: c.RequiredApprovals, AutoApprovalAlone: c.AutoApprovalAlone}
+	out := PAMConfig{GatewayRecordingOptional: c.GatewayRecording == config.GatewayRecordingOptional, Enabled: c.Enabled, RequiredApprovals: c.RequiredApprovals, AutoApprovalAlone: c.AutoApprovalAlone}
 	if d, err := time.ParseDuration(strings.TrimSpace(c.DefaultTTL)); err == nil {
 		out.DefaultTTL = d
 	}

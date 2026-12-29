@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"time"
@@ -138,34 +139,82 @@ func (p *Provider) Capabilities() pluginhost.Grant {
 		WithPathPrefix(pluginhost.CapNetDial, p.host)
 }
 
-// PresentTXT publishes the TXT record name=value by posting a Change with the record
-// in `additions`. Cloud DNS rejects adding a record that already exists; that
-// rejection is treated as a no-op so re-presenting the same record is idempotent
-// (AN-5).
+// PresentTXT adds value to the TXT record set of name and keeps the values that
+// are there already: Cloud DNS changes a set as a whole, in one Change that
+// deletes the old set and adds the new one. Presenting a value twice changes
+// nothing (AN-5).
 func (p *Provider) PresentTXT(ctx context.Context, name, value string) error {
-	rrset := p.rrset(name, value)
-	if err := p.change(ctx, changeBody{Additions: []resourceRecordSet{rrset}}); err != nil {
-		if isAlreadyExists(err) {
+	set, found, err := p.read(ctx, name)
+	if err != nil && !mayNotRead(err) {
+		return err
+	}
+	next := p.rrset(name, value)
+	change := changeBody{}
+	if found {
+		if slices.Contains(set.RRDatas, quote(value)) {
 			return nil
 		}
+		next = set
+		next.RRDatas = append(slices.Clone(set.RRDatas), quote(value))
+		change.Deletions = []resourceRecordSet{set}
+	}
+	change.Additions = []resourceRecordSet{next}
+	if err := p.change(ctx, change); err != nil && !isAlreadyExists(err) {
 		return err
 	}
 	return nil
 }
 
-// CleanupTXT removes the TXT record name=value by posting a Change with the record in
-// `deletions`. Cloud DNS rejects deleting a record that is already gone; that
-// rejection is treated as a no-op, so a retried cleanup never errors and never leaves
-// the zone in an inconsistent state (AN-5).
+// CleanupTXT removes value from the TXT record set of name and leaves every other
+// value. A value that is already gone is a no-op, so a retried cleanup never
+// errors (AN-5).
 func (p *Provider) CleanupTXT(ctx context.Context, name, value string) error {
-	rrset := p.rrset(name, value)
-	if err := p.change(ctx, changeBody{Deletions: []resourceRecordSet{rrset}}); err != nil {
-		if isNotFound(err) {
-			return nil
-		}
+	set, found, err := p.read(ctx, name)
+	if mayNotRead(err) {
+		set, found, err = p.rrset(name, value), true, nil
+	}
+	if err != nil || !found || !slices.Contains(set.RRDatas, quote(value)) {
+		return err
+	}
+	change := changeBody{Deletions: []resourceRecordSet{set}}
+	rest := set
+	rest.RRDatas = slices.DeleteFunc(slices.Clone(set.RRDatas), func(v string) bool { return v == quote(value) })
+	if len(rest.RRDatas) != 0 {
+		change.Additions = []resourceRecordSet{rest}
+	}
+	if err := p.change(ctx, change); err != nil && !isNotFound(err) {
 		return err
 	}
 	return nil
+}
+
+// mayNotRead reports that the credential may write the zone and not read it. Such a
+// credential sets and removes its own value alone, as it always did.
+func mayNotRead(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.status == http.StatusForbidden
+}
+
+// read returns the TXT record set of name.
+func (p *Provider) read(ctx context.Context, name string) (resourceRecordSet, bool, error) {
+	query := url.Values{"name": {fqdn(name)}, "type": {"TXT"}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.endpoint+"/projects/"+p.project+"/managedZones/"+p.zone+"/rrsets?"+query, nil)
+	if err != nil {
+		return resourceRecordSet{}, false, err
+	}
+	req.Header.Set("Authorization", secrettext.Prefixed("Bearer ", p.creds.BearerToken))
+	var listed struct {
+		RRSets []resourceRecordSet `json:"rrsets"`
+	}
+	if err := cloudhttp.JSON(p.doer, req, &listed, cloudhttp.WithStatusMapper(mapGoogleDNSStatus)); err != nil {
+		return resourceRecordSet{}, false, fmt.Errorf("googledns: read %s: %w", name, err)
+	}
+	for _, set := range listed.RRSets {
+		if set.Type == "TXT" && strings.EqualFold(set.Name, fqdn(name)) {
+			return set, true, nil
+		}
+	}
+	return resourceRecordSet{}, false, nil
 }
 
 // rrset builds the Cloud DNS resource-record set for a validation TXT record: an

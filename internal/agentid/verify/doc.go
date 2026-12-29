@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package verify is the proprietary, OFFLINE relying-party verifier for AGID
+// Package verify is the OFFLINE relying-party verifier for AGID
 // agent credentials (patent independent AGID-claim-28, dependent AGID-claim-29, and the
 // short-TTL / offline-validity half of AGID-claim-7; establishing the relying-party
 // half of INV-A7). A relying party receives an AGID credential a caller presents

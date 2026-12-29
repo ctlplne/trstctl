@@ -13,6 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/usage"
@@ -23,6 +24,12 @@ import (
 // these policy, approval, profile, version and replay checks.
 func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, principal authz.Principal, id string, req transitionRequest, idempotencyKey string, reviewed ...endpointBindingPreviewResponse) (int, any, error) {
 	state := orchestrator.State(req.To)
+	if a.store != nil && (state == orchestrator.StateIssued || state == orchestrator.StateRenewing) {
+		ctx = a.store.WithUpcomingReads(ctx, tenantID,
+			store.IdentityApprovalTargetRead(tenantID, id), store.IdentityRead(tenantID, id).Times(4),
+			store.IdentityInitialIssuanceRead(tenantID, id), store.ControlPlaneKeygenRead(tenantID),
+			store.LiveSwitchingIssuanceSubjectRead(tenantID, id))
+	}
 	identity, targetVersion, err := a.store.IdentityApprovalTarget(ctx, tenantID, id)
 	if err != nil {
 		return 0, nil, err
@@ -31,7 +38,7 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 	idempotencyKeyDigest, subjectCSRDigest := identityTransitionAttemptDigests(idempotencyKey, csrPEM)
 	if csrPEM != "" {
 		if state != orchestrator.StateIssued {
-			return 0, nil, errStatus(http.StatusBadRequest, "subject_csr_pem is only meaningful on a transition to issued")
+			return 0, nil, a.csrRefusal(ctx, tenantID, id, state)
 		}
 		if err := a.validateSubjectCSRPEM(ctx, tenantID, csrPEM); err != nil {
 			if store.IsBusy(err) {
@@ -53,7 +60,26 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 			return http.StatusBadRequest, refused, nil
 		}
 	}
-	if _, ok := orchestrator.EventTypeFor(orchestrator.State(identity.Status), state); !ok {
+	// An attempt that ended before it recorded its answer may have made this change
+	// already. Doing it again would be refused, or for a renewal that has since finished,
+	// would renew a second time.
+	if orchestrator.ResumesCommand(ctx) && req.compromise == nil {
+		made, err := a.orch.TransitionMadeByKey(ctx, tenantID, id, state, idempotencyKey)
+		if err != nil {
+			return 0, nil, err
+		}
+		if made {
+			return acceptedTransitionResponse(identity, state)
+		}
+	}
+	_, ok := orchestrator.EventTypeFor(orchestrator.State(identity.Status), state)
+	if !ok {
+		var err error
+		if ok, err = a.renewsUnconfirmed(ctx, tenantID, identity, state); err != nil {
+			return 0, nil, err
+		}
+	}
+	if !ok {
 		if orchestrator.State(identity.Status) == state {
 			if req.compromise != nil {
 				return a.replayIdentityKeyCompromise(ctx, tenantID, principal, id,
@@ -73,7 +99,7 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 				return acceptedTransitionResponse(updated, state)
 			}
 		}
-		return 0, nil, &orchestrator.TransitionError{IdentityID: id, From: orchestrator.State(identity.Status), To: state}
+		return 0, nil, a.transitionError(ctx, tenantID, id, orchestrator.State(identity.Status), state)
 	}
 	if orchestrator.KeyCompromiseNeedsContainment(identity, state, req.Reason) && req.compromise == nil {
 		return 0, nil, lifecyclePreviewAPIError(orchestrator.ErrKeyCompromiseContainmentRequired)
@@ -90,6 +116,29 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 			return 0, nil, errStatus(http.StatusConflict, refusal)
 		}
 	}
+	if refusal := deliveryReceiptRefusal(identity, state); refusal != "" {
+		return 0, nil, errStatus(http.StatusConflict, refusal)
+	}
+	if state == orchestrator.StateRenewing && req.SelectedCertificateID == "" {
+		refusal, err := a.nothingToRenew(ctx, tenantID, identity)
+		if err != nil {
+			return 0, nil, err
+		}
+		if refusal != "" {
+			denial := errStatus(http.StatusConflict, refusal)
+			denial.ext = map[string]any{"code": "nothing_to_renew"}
+			return 0, nil, denial
+		}
+	}
+	if req.PreviewFingerprint != "" && req.SelectedCertificateID == "" && req.compromise == nil {
+		plan, err := a.identityTransitionPlan(ctx, tenantID, id, req)
+		if err != nil {
+			return 0, nil, err
+		}
+		if plan.RequestFingerprint != req.PreviewFingerprint {
+			return 0, nil, lifecyclePreviewAPIError(orchestrator.ErrStaleLifecyclePreview)
+		}
+	}
 	gate := a.gate
 	var selected *store.ReviewedCertificateRenewal
 	if req.SelectedCertificateID != "" {
@@ -98,14 +147,19 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 			return 0, nil, err
 		}
 		if !plan.Ready || req.ExpectedVersion == nil || plan.ExpectedVersion != *req.ExpectedVersion || req.PreviewFingerprint == "" || req.PreviewFingerprint != plan.RequestFingerprint {
-			return 0, nil, errStatus(http.StatusConflict, "the selected renewal needs a fresh review of this certificate, account and destination")
+			return 0, nil, errStatus(http.StatusConflict, "the certificate, account or destination changed after this preview, or it is not the latest one; preview the renewal again and send its preview_fingerprint")
 		}
 		selected = plan.SelectedRenewal
 		req.reviewedIdentity = &identity
 	}
+	// Whether the caller may do this at all comes before what the certificate profile and
+	// the CA say about it.
+	if refusal := separationRefusal(principal, state, authz.Scope{TenantID: tenantID}); refusal != nil {
+		return 0, nil, errStatus(refusal.status, refusal.detail)
+	}
 	var profileReq orchestrator.ProfileApprovalRequirement
 	if (state == orchestrator.StateIssued || state == orchestrator.StateRenewing) && a.orch != nil {
-		profileReq, err = a.issuanceProfileRequirement(ctx, tenantID, id, gate.Profile)
+		profileReq, err = a.issuanceProfileRequirement(ctx, tenantID, id, gate.Profile, csrPEM, state)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -118,7 +172,7 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 	} else if state == orchestrator.StateDeployed && a.orch != nil {
 		// A deployment is judged against the profile the identity was issued
 		// under, read where issuance recorded it, not the served-path default.
-		profileReq, err = a.issuanceProfileRequirement(ctx, tenantID, id, gate.Profile)
+		profileReq, err = a.issuanceProfileRequirement(ctx, tenantID, id, gate.Profile, csrPEM, state)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -194,19 +248,37 @@ func (a *API) executeIdentityTransition(ctx context.Context, tenantID string, pr
 		}
 		resourceAttrs["transition.to"] = req.To
 	}
-	authority, err := gate.checkWithApproval(ctx, principal, tenantID, id, state, resourceAttrs, &ApprovalIntent{
+	gateCtx := ctx
+	if csrPEM != "" {
+		gateCtx = contextWithCSR(ctx, []byte(csrPEM))
+	}
+	var facts []string
+	if gate.RequireApproval && (issuanceBinding != nil || state == orchestrator.StateRenewing) {
+		var names []string
+		if facts, names, err = a.furtherNamesAsked(ctx, tenantID, identity, state, profileReq.ProtectedBy); err != nil {
+			return 0, nil, err
+		}
+		evidenceRefs = append(evidenceRefs, names...)
+	}
+	authority, err := gate.checkWithApproval(gateCtx, principal, tenantID, id, state, resourceAttrs, &ApprovalIntent{
 		ResourceKind: "identity", ResourceID: id, ResourceName: identity.Name,
 		FromState: identity.Status, ToState: req.To, TargetVersion: targetVersion,
-		Reason: req.Reason, EvidenceRefs: evidenceRefs,
+		Reason: req.Reason, EvidenceRefs: evidenceRefs, Facts: facts,
 	})
 	if err != nil {
 		var ge *gateError
 		if errors.As(err, &ge) {
-			denial := errStatus(ge.status, ge.detail)
-			if ge.approval != nil && ge.approval.RequestID != "" {
-				denial.ext = map[string]any{"code": "identity_approval_required", "identity_id": id,
-					"approval_request_id": ge.approval.RequestID, "approval_status": ge.approval.Disposition}
+			if csrPEM != "" && ge.approval != nil && ge.approval.RequestID != "" && a.orch != nil {
+				// The approver reads the names, key and lifetime from this request.
+				if err := a.orch.AttachApprovalCSR(ctx, tenantID, ge.approval.RequestID, csrPEM); err != nil {
+					return 0, nil, err
+				}
 			}
+			if ge.approval != nil && profileReq.ProtectedBy != "" {
+				ge.detail += ". " + profileReq.ProtectedBy
+			}
+			denial := errStatus(ge.status, ge.detail)
+			denial.ext = approvalRefusalExtension("identity_approval_required", ge.approval, map[string]any{"identity_id": id})
 			return 0, nil, denial
 		}
 		return 0, nil, err
@@ -294,4 +366,31 @@ func acceptedIssuanceResponse(updated store.Identity) identityResponse {
 		response.InventoryState = store.IdentityIssuing
 	}
 	return response
+}
+
+// csrRefusal answers a certificate request sent with a transition that takes none.
+// For a renewal of an identity whose requester holds the key, that is the whole
+// story: a renewal in place has no key to sign with, and the answer says what to do.
+func (a *API) csrRefusal(ctx context.Context, tenantID, id string, to orchestrator.State) error {
+	if to == orchestrator.StateRenewing && a.requesterHoldsKey(ctx, tenantID, id) {
+		return errStatus(http.StatusBadRequest, orchestrator.RequesterKeyRenewal)
+	}
+	if to == orchestrator.StateRenewing {
+		return errStatus(http.StatusBadRequest, "a renewal in place takes no certificate request; send the transition to renewing without subject_csr_pem")
+	}
+	return errStatus(http.StatusBadRequest, "subject_csr_pem is only meaningful on a transition to issued")
+}
+
+// transitionError is the refusal of a transition the state machine does not allow.
+// A renewal of an identity whose requester holds the key says why it cannot work.
+func (a *API) transitionError(ctx context.Context, tenantID, id string, from, to orchestrator.State) error {
+	return &orchestrator.TransitionError{IdentityID: id, From: from, To: to,
+		RequesterKey: to == orchestrator.StateRenewing && a.requesterHoldsKey(ctx, tenantID, id)}
+}
+
+// requesterHoldsKey reports whether the identity's newest active certificate has
+// a private key that its requester made and kept.
+func (a *API) requesterHoldsKey(ctx context.Context, tenantID, id string) bool {
+	cert, found, err := a.store.LatestActiveIdentityCertificate(ctx, tenantID, id)
+	return err == nil && found && cert.KeyOrigin == string(custody.OriginRequester)
 }

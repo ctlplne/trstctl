@@ -359,6 +359,11 @@
           "go_type": "[]string",
           "name": "audience",
           "presence": "optional"
+        },
+        {
+          "go_type": "bool",
+          "name": "jwt_bundle",
+          "presence": "optional"
         }
       ]
     },
@@ -378,11 +383,26 @@
           "go_type": "[][]uint8",
           "name": "bundle",
           "presence": "optional"
+        },
+        {
+          "go_type": "bytes_base64",
+          "name": "jwt_bundle",
+          "presence": "optional"
+        },
+        {
+          "go_type": "string",
+          "name": "trust_domain",
+          "presence": "optional"
         }
       ]
     },
     "HeartbeatRequest": {
       "fields": [
+        {
+          "go_type": "*transport.WorkloadEntriesReport",
+          "name": "workload_entries",
+          "presence": "optional"
+        },
         {
           "go_type": "string",
           "name": "agent_id",
@@ -437,6 +457,11 @@
           "go_type": "int64",
           "name": "agent_time_unix_ms",
           "presence": "optional"
+        },
+        {
+          "go_type": "*transport.ManagedFilesReport",
+          "name": "managed_files",
+          "presence": "optional"
         }
       ]
     },
@@ -465,6 +490,16 @@
         {
           "go_type": "bool",
           "name": "clock_skew_warning",
+          "presence": "optional"
+        },
+        {
+          "go_type": "*transport.WorkloadEntries",
+          "name": "workload",
+          "presence": "optional"
+        },
+        {
+          "go_type": "[]transport.ManagedFileRelease",
+          "name": "release_files",
           "presence": "optional"
         }
       ]
@@ -579,6 +614,11 @@
           "presence": "optional"
         },
         {
+          "go_type": "*transport.KubernetesPostureSection",
+          "name": "native_certificates",
+          "presence": "optional"
+        },
+        {
           "go_type": "transport.KubernetesPostureSection",
           "name": "trust_bundles",
           "presence": "required"
@@ -674,6 +714,11 @@
           "go_type": "[]KubernetesPostureResource",
           "name": "resources",
           "presence": "required"
+        },
+        {
+          "go_type": "int",
+          "name": "total",
+          "presence": "optional"
         }
       ]
     },
@@ -983,6 +1028,16 @@
         {
           "go_type": "bytes_base64",
           "name": "key_attestation",
+          "presence": "optional"
+        },
+        {
+          "go_type": "*transport.HeldKeyProof",
+          "name": "held_key_proof",
+          "presence": "optional"
+        },
+        {
+          "go_type": "[]transport.SealedKeyCopy",
+          "name": "key_copies",
           "presence": "optional"
         }
       ]

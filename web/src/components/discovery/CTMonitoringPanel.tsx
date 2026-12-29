@@ -44,13 +44,23 @@ function linesOf(text: string): string[] {
 /** The certificate an unexpected-issuance finding is about, as far as the
  * finding records it. Metadata is free-form, so read defensively rather than
  * rendering "undefined" at an operator. */
-function findingDetail(finding: DiscoveryFinding): { subject: string; issuer: string } {
+function findingDetail(finding: DiscoveryFinding): { subject: string; issuer: string; serial: string; nextStep: string } {
   const metadata = (finding.metadata ?? {}) as Record<string, unknown>;
   const read = (key: string) => (typeof metadata[key] === "string" ? (metadata[key] as string) : "");
   return {
     subject: read("subject") || read("common_name") || finding.ref,
     issuer: read("issuer") || read("issuer_name"),
+    serial: read("serial"),
+    nextStep: read("next_step"),
   };
+}
+
+/** A setting of the saved source that the form keeps, so that saving from here
+ * does not drop it. */
+function savedText(monitoring: CTMonitoring | null, key: string): string {
+  const value = (monitoring?.source?.config as Record<string, unknown> | undefined)?.[key];
+  if (Array.isArray(value)) return value.join("\n");
+  return typeof value === "string" ? value : "";
 }
 
 function pollStatusLabel(status: string, t: I18nContextValue["t"]): string {
@@ -92,6 +102,9 @@ export function CTMonitoringPanel({ refreshToken = 0, pollIntervalMs = 1000, onR
   const [domains, setDomains] = useState<string | null>(null);
   const [logs, setLogs] = useState<string | null>(null);
   const [batch, setBatch] = useState<string | null>(null);
+  const [pollMinutes, setPollMinutes] = useState<string | null>(null);
+  const [caBundle, setCABundle] = useState<string | null>(null);
+  const [privateCIDRs, setPrivateCIDRs] = useState<string | null>(null);
   const [planPreview, setPlanPreview] = useState<{ key: string; value: DiscoveryPlanPreview } | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -138,13 +151,21 @@ export function CTMonitoringPanel({ refreshToken = 0, pollIntervalMs = 1000, onR
   const domainsValue = domains ?? (monitoring?.watched_domains ?? []).join("\n");
   const logsValue = logs ?? (monitoring?.logs ?? []).map((log) => log.url).join("\n");
   const batchValue = batch ?? "25";
+  const pollValue = pollMinutes ?? String(Math.round((monitoring?.poll_interval_seconds || 300) / 60));
   const findings = monitoring?.findings ?? [];
 
   const parsedBatch = Number.parseInt(batchValue, 10);
+  const caValue = caBundle ?? savedText(monitoring, "ca_bundle_pem");
+  const cidrValue = privateCIDRs ?? savedText(monitoring, "private_egress_cidrs");
+  const ownLog = {
+    ...(caValue.trim() ? { ca_bundle_pem: caValue.trim() } : {}),
+    ...(linesOf(cidrValue).length ? { allow_private_endpoint: true, private_egress_cidrs: linesOf(cidrValue) } : {}),
+  };
   const planConfig = {
     watched_domains: linesOf(domainsValue),
     logs: linesOf(logsValue),
     max_batch: Number.isFinite(parsedBatch) && parsedBatch > 0 ? parsedBatch : 25,
+    ...ownLog,
   };
   const planInput: DiscoverySourceRequest = {
     name: monitoring?.source?.name || "certificate-transparency",
@@ -186,12 +207,18 @@ export function CTMonitoringPanel({ refreshToken = 0, pollIntervalMs = 1000, onR
         watched_domains: planConfig.watched_domains,
         logs: planConfig.logs,
         max_batch: planConfig.max_batch,
+        ...ownLog,
+        ...(pollMinutes !== null && Number(pollMinutes) > 0 ? { poll_interval_seconds: Math.round(Number(pollMinutes) * 60) } : {}),
         run_now: true,
+        edit_revision: monitoring?.edit_revision,
       });
       setResult(next.run?.id ? `run ${next.run.id}` : "saved");
       setDomains(null);
       setLogs(null);
       setBatch(null);
+      setPollMinutes(null);
+      setCABundle(null);
+      setPrivateCIDRs(null);
       setPlanPreview(null);
       setRead({ kind: "ready", monitoring: next });
       if (discoveryRunIsActive(next.run)) {
@@ -320,8 +347,12 @@ export function CTMonitoringPanel({ refreshToken = 0, pollIntervalMs = 1000, onR
                   <li key={finding.id} className="grid gap-0.5 border-l-2 border-risk-critical/60 pl-2">
                     <span className="text-sm font-medium">{detail.subject}</span>
                     {detail.issuer ? <span className="text-2xs text-muted-foreground">{detail.issuer}</span> : null}
+                    {detail.serial ? (
+                      <span className="break-all font-mono text-2xs text-muted-foreground">{t("discovery.ct.serial", { serial: detail.serial })}</span>
+                    ) : null}
                     <span className="break-all font-mono text-2xs text-muted-foreground">{finding.fingerprint}</span>
                     <span className="text-2xs text-muted-foreground">{formatDateTime(finding.discovered_at)}</span>
+                    {detail.nextStep ? <span className="text-xs">{detail.nextStep}</span> : null}
                     {/* One click to the rogue-certificate posture, which owns
                         revoke and the incident hand-off. The finding is the
                         detection; remediation already has a home. */}
@@ -403,6 +434,37 @@ export function CTMonitoringPanel({ refreshToken = 0, pollIntervalMs = 1000, onR
               onChange={(event) => setBatch(event.target.value)}
             />
           </label>
+          <label className="grid gap-1 text-sm sm:max-w-64">
+            <span className="font-medium">{t("discovery.ct.pollMinutes")}</span>
+            <input
+              className="rounded-control border border-border bg-transparent p-2 font-mono text-xs"
+              inputMode="numeric"
+              value={pollValue}
+              onChange={(event) => setPollMinutes(event.target.value)}
+            />
+          </label>
+          <details className="text-sm">
+            <summary className="cursor-pointer font-medium">{t("discovery.ct.ownLog")}</summary>
+            <div className="mt-2 grid gap-2">
+              <label className="grid gap-1">
+                <span>{t("discovery.ct.ownLogCA")}</span>
+                <textarea
+                  className="min-h-16 rounded-control border border-border bg-transparent p-2 font-mono text-xs"
+                  value={caValue}
+                  onChange={(event) => setCABundle(event.target.value)}
+                />
+              </label>
+              <label className="grid gap-1">
+                <span>{t("discovery.ct.ownLogNetworks")}</span>
+                <textarea
+                  className="min-h-10 rounded-control border border-border bg-transparent p-2 font-mono text-xs"
+                  value={cidrValue}
+                  onChange={(event) => setPrivateCIDRs(event.target.value)}
+                />
+              </label>
+              <p className="text-xs text-muted-foreground">{t("discovery.ct.ownLogSetting")}</p>
+            </div>
+          </details>
           {currentPreview ? (
             <div className="grid gap-2 rounded-control border border-brand-accent/35 bg-brand-accent/5 p-3 text-xs">
               <div>

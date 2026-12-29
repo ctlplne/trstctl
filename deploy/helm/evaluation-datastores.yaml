@@ -1,0 +1,136 @@
+# PostgreSQL and NATS for evaluating trstctl on a small Kubernetes cluster, beside
+# the chart's values-evaluation.yaml. See "Evaluate on a small cluster" in
+# docs/install.md for the Secret this needs and the complete commands.
+#
+# Not for production: one copy of each, no TLS, and a broker without credentials.
+# Only trstctl's own pods in this namespace may connect to them.
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: trstctl-eval-postgres
+  labels: &postgres
+    app.kubernetes.io/name: trstctl-eval-postgres
+    app.kubernetes.io/part-of: trstctl-evaluation
+spec:
+  serviceName: trstctl-eval-postgres
+  replicas: 1
+  selector:
+    matchLabels: *postgres
+  template:
+    metadata:
+      labels: *postgres
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: postgres
+          image: postgres:16.15-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+          env:
+            - {name: POSTGRES_USER, value: trstctl}
+            - {name: POSTGRES_DB, value: trstctl}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: trstctl-eval-postgres, key: password}}
+          ports: [{name: postgres, containerPort: 5432}]
+          readinessProbe:
+            exec: {command: [pg_isready, -h, 127.0.0.1, -U, trstctl]}
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+            - {name: run, mountPath: /var/run/postgresql}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: run, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 2Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trstctl-eval-postgres
+spec:
+  selector: {app.kubernetes.io/name: trstctl-eval-postgres}
+  ports: [{name: postgres, port: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: trstctl-eval-nats
+  labels: &nats
+    app.kubernetes.io/name: trstctl-eval-nats
+    app.kubernetes.io/part-of: trstctl-evaluation
+spec:
+  serviceName: trstctl-eval-nats
+  replicas: 1
+  selector:
+    matchLabels: *nats
+  template:
+    metadata:
+      labels: *nats
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: nats
+          image: nats:2.11-alpine@sha256:e4bf19f15fd3218814a4e3c9e0064e1334bd8aa20d5984b9f1a0afd084f8cc00
+          args: ["--jetstream", "--store_dir=/data", "--http_port=8222"]
+          ports: [{name: nats, containerPort: 4222}]
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8222}
+            periodSeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts: [{name: data, mountPath: /data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 2Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trstctl-eval-nats
+spec:
+  selector: {app.kubernetes.io/name: trstctl-eval-nats}
+  ports: [{name: nats, port: 4222}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trstctl-eval-datastores
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/part-of: trstctl-evaluation}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: trstctl}

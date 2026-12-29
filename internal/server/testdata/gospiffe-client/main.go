@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
@@ -38,6 +40,10 @@ func main() {
 	defer cancel()
 	if len(os.Args) == 3 && os.Args[2] == "jwt" {
 		runJWT(ctx, os.Args[1])
+		return
+	}
+	if len(os.Args) == 3 && os.Args[2] == "jwt-source" {
+		runJWTSource(os.Args[1])
 		return
 	}
 
@@ -106,6 +112,45 @@ func runJWT(ctx context.Context, endpoint string) {
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {
 		fail("encode: %v", err)
+	}
+}
+
+// runJWTSource opens a JWT source, as spiffe-helper and a service that validates JWT-SVIDs do,
+// and prints one line each time the set of signing key IDs of the trust domain changes. It
+// stops after the second set, which is what a rotation produces.
+func runJWTSource(endpoint string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	source, err := workloadapi.NewJWTSource(ctx, workloadapi.WithClientOptions(workloadapi.WithAddr(endpoint)))
+	if err != nil {
+		fail("NewJWTSource: %v", err)
+	}
+	defer source.Close()
+	td, err := spiffeid.TrustDomainFromString("served.test")
+	if err != nil {
+		fail("trust domain: %v", err)
+	}
+	last := ""
+	printed := 0
+	for ctx.Err() == nil && printed < 2 {
+		if bundle, err := source.GetJWTBundleForTrustDomain(td); err == nil {
+			ids := make([]string, 0, len(bundle.JWTAuthorities()))
+			for id := range bundle.JWTAuthorities() {
+				ids = append(ids, id)
+			}
+			sort.Strings(ids)
+			if joined := strings.Join(ids, ","); joined != last {
+				last = joined
+				printed++
+				if err := json.NewEncoder(os.Stdout).Encode(map[string][]string{"key_ids": ids}); err != nil {
+					fail("encode: %v", err)
+				}
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if printed < 2 {
+		fail("the JWT source saw %d key sets, want 2", printed)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/connector/native/fileaccess"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -18,13 +19,56 @@ import (
 // the revision that will actually govern signing; a configured label without a
 // stored revision is an error, never approval evidence, so it fails before any
 // approval request could advertise authority the dispatcher must reject.
-func (a *API) issuanceProfileRequirement(ctx context.Context, tenantID, identityID, servedProfile string) (orchestrator.ProfileApprovalRequirement, error) {
-	req, err := a.orch.ProfileApprovalRequirement(ctx, tenantID, identityID)
-	if err != nil || req.ProfileName != "" || servedProfile == "" {
+// It asks the rules that protect names about the certificate that the command would make;
+// csrPEM is the request that comes with the command, and to the state it moves to.
+func (a *API) issuanceProfileRequirement(ctx context.Context, tenantID, identityID, servedProfile, csrPEM string, to orchestrator.State) (orchestrator.ProfileApprovalRequirement, error) {
+	req, err := a.selectedIssuanceRequirement(ctx, tenantID, identityID, servedProfile)
+	if err != nil {
 		return req, err
+	}
+	return req, a.protectIdentityNames(ctx, tenantID, identityID, csrPEM, to, &req)
+}
+
+// selectedIssuanceRequirement reads the chosen rule by itself.
+func (a *API) selectedIssuanceRequirement(ctx context.Context, tenantID, identityID, servedProfile string) (orchestrator.ProfileApprovalRequirement, error) {
+	req, err := a.orch.ProfileApprovalRequirement(ctx, tenantID, identityID)
+	if err != nil || req.ProfileName != "" {
+		return req, err
+	}
+	if servedProfile == "" {
+		if servedProfile, err = a.ruleOfFirstIssuance(ctx, tenantID, identityID); err != nil || servedProfile == "" {
+			return req, err
+		}
 	}
 	return a.orch.ProfileApprovalRequirementByName(ctx, tenantID, servedProfile)
 }
+
+// ruleOfFirstIssuance is the rule of a certificate that names none and that no default rule
+// covers: the organization's only rule, so that leaving the name out is no way past it. An
+// identity that has its certificate goes on as it was issued, so that no renewal stops when
+// an organization makes its first rule.
+//
+// Where the organization has several, the refusal wraps errRuleNotChosen: it stops the
+// certificate, never a page about it nor the choice of a rule.
+func (a *API) ruleOfFirstIssuance(ctx context.Context, tenantID, identityID string) (string, error) {
+	identity, err := a.store.GetIdentity(ctx, tenantID, identityID)
+	if err != nil || identity.Status != string(orchestrator.StateRequested) ||
+		(identity.Kind != store.KindX509Certificate && identity.Kind != "x509") {
+		return "", err
+	}
+	rule, err := a.ruleForUnnamedRequest(ctx, tenantID, "")
+	var several *apiError
+	if errors.As(err, &several) {
+		refusal := errStatus(several.status, "this organization has several certificate rules and "+identity.Name+" names none; choose one on its page or with 'trstctl-cli identities profile "+fileaccess.ShellWord(identityID)+"', then issue again")
+		refusal.cause = errRuleNotChosen
+		return "", refusal
+	}
+	return rule, err
+}
+
+// errRuleNotChosen marks the refusal of a first certificate that names no rule while the
+// organization has several.
+var errRuleNotChosen = errors.New("no certificate rule is chosen")
 
 // revocationGate adds profile review without replacing deployment policy
 // inputs or granting signing authority. It is shared by preview and execution.
@@ -41,13 +85,15 @@ func (a *API) revocationGate(ctx context.Context, tenantID string, identity stor
 	return gate, nil
 }
 
-// A batch cannot carry a separate reviewed intent for each selected identity.
-// Keep ordinary permission and policy denials unchanged.
+// A selection by criteria cannot say what an approval covers, so where two
+// people must decide it is refused; naming the identities or certificates one
+// by one opens one approval for exactly those. Ordinary permission and policy
+// denials stay unchanged.
 func (g MutationGate) checkBulkRevocation(ctx context.Context, principal authz.Principal, tenantID, id string, attrs map[string]string) error {
 	err := g.check(ctx, principal, tenantID, id, orchestrator.StateRevoked, attrs)
 	var denial *gateError
 	if errors.As(err, &denial) && denial.exactApprovalRequired {
-		denial.detail = "This selection requires dual control. No revocations were submitted. Preview each affected identity, check the certificates in scope, and request independent approval for each revocation."
+		denial.detail = "This selection requires dual control, and a selection by owner, issuer, kind or status cannot say what a second person approves. No revocations were submitted. Name the identities or certificates to revoke (ids or certificate_ids), and one approval covers exactly those."
 	}
 	return err
 }
@@ -61,9 +107,15 @@ func (g MutationGate) checkBulkRevocation(ctx context.Context, principal authz.P
 // refusal names the route that can carry one. A denial is an *apiError with
 // the gate's status; any other error passes through.
 func (a *API) gateOperatorTransition(ctx context.Context, p authz.Principal, tenantID, identityID string, to orchestrator.State) error {
+	return a.gateTransitionDecision(ctx, p, tenantID, identityID, to, false)
+}
+
+// gateTransitionDecision is gateOperatorTransition. With approvalCarried it takes every decision
+// but the approval, for a caller whose next step asks for the exact approval itself.
+func (a *API) gateTransitionDecision(ctx context.Context, p authz.Principal, tenantID, identityID string, to orchestrator.State, approvalCarried bool) error {
 	gate := a.gate
 	if (to == orchestrator.StateIssued || to == orchestrator.StateRenewing || to == orchestrator.StateDeployed) && a.orch != nil {
-		profileReq, err := a.issuanceProfileRequirement(ctx, tenantID, identityID, gate.Profile)
+		profileReq, err := a.issuanceProfileRequirement(ctx, tenantID, identityID, gate.Profile, "", to)
 		if err != nil {
 			return err
 		}
@@ -77,6 +129,9 @@ func (a *API) gateOperatorTransition(ctx context.Context, p authz.Principal, ten
 		if err != nil {
 			return err
 		}
+	}
+	if approvalCarried {
+		gate.RequireApproval = false
 	}
 	var resourceAttrs map[string]string
 	if gate.ABAC != nil {
@@ -94,8 +149,8 @@ func (a *API) gateOperatorTransition(ctx context.Context, p authz.Principal, ten
 	}
 	detail := ge.detail
 	if ge.exactApprovalRequired {
-		detail += "; this action cannot carry an exact approval: apply the " + string(to) +
-			" through POST /api/v1/identities/{id}/transitions and have a distinct approver approve it"
+		detail += ". This action cannot carry an exact approval. Move the identity to the state \"" + string(to) +
+			"\" with POST /api/v1/identities/{id}/transitions (tool rest_transition_identity), and have a distinct approver approve it."
 	}
 	return errStatus(ge.status, detail)
 }

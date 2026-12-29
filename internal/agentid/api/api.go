@@ -4,7 +4,7 @@
 // is the production caller that DRIVES the two AGID user journeys the mechanisms were
 // built for but nothing yet invoked from cmd/trstctl.
 //
-//  1. Chain-bound agent-credential issuance (the paid "chains of authority" feature):
+//  1. Chain-bound agent-credential issuance (the "chains of authority" feature):
 //     a POST accepts a delegation chain + agent-stack representation + attestation
 //     (+ optional task envelope) + validity, enqueues an agentid.issue-chain-bound
 //     outbox message, and returns an issuance id. The orchestrator (internal/agentid/
@@ -40,11 +40,13 @@ import (
 	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/agentid/delegation"
+	"trstctl.com/trstctl/internal/agentid/receiver"
 	"trstctl.com/trstctl/internal/agentid/revoke"
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -106,6 +108,8 @@ type IssuanceStatusResponse struct {
 	CredentialID string `json:"credential_id,omitempty"`
 	Attempts     int    `json:"attempts"`
 	Found        bool   `json:"found"`
+	// Reason says why a refused request was refused.
+	Reason string `json:"reason,omitempty"`
 }
 
 // RevokeRequest asks to revoke a subject (a delegation record, agent identity, or
@@ -270,6 +274,9 @@ type Service interface {
 	// GetIssuance follows the receipt through the durable outbox and the exact
 	// immutable issuance result event; it never guesses a credential from a subject.
 	GetIssuance(ctx context.Context, tenantID, issuanceID string) (IssuanceStatusResponse, error)
+	// CheckCall answers whether a service that received a delegated call may
+	// act on it.
+	CheckCall(ctx context.Context, tenantID string, req CallCheckRequest) (receiver.Answer, error)
 	// Revoke stages a revocation directive as an idempotent outbox job
 	// (agentid.revoke-directive) for the orchestrator's cascade to drive.
 	Revoke(ctx context.Context, tenantID string, req RevokeRequest) (RevokeResponse, error)
@@ -289,8 +296,8 @@ type Service interface {
 	CredentialStatus(ctx context.Context, tenantID, credentialID string) (CredentialStatusResponse, error)
 }
 
-// NewAPIOptionsFactory returns the licensed-route factory that attaches the AGID API
-// under the FeatureAgentDelegation block (ee_attach). The concrete service is built from
+// NewAPIOptionsFactory returns the route factory that attaches the AGID API
+// in every build. The concrete service is built from
 // the server-provided store, event log, and outbox — exactly like PCAS
 // NewAPIOptionsFactory.
 func NewAPIOptionsFactory() editionseam.LicensedAPIOptionsFactory {
@@ -411,6 +418,13 @@ func Routes(svc Service) []api.LicensedRoute {
 			Summary:        "Fetch the tenant's agent issuing CA for relying services to pin",
 			Handler:        func(a *api.API) http.HandlerFunc { return issuingCAHandler(a, svc) },
 			ResponseSchema: "AGIDIssuingCA", SuccessCode: "200", Permission: authz.AgentsRead,
+		},
+		{
+			Method: "POST", Path: "/api/v1/agent-delegation/verify", OperationID: "checkAgentDelegationCall",
+			Summary:       "Check a delegated call that a service received: the chain behind the credential, its limits, audience, end and withdrawal",
+			Handler:       func(a *api.API) http.HandlerFunc { return verifyHandler(a, svc) },
+			RequestSchema: "AGIDCallCheckRequest", ResponseSchema: "AGIDCallCheck",
+			SuccessCode: "200", Permission: authz.AgentsVerify,
 		},
 		{
 			Method: "GET", Path: "/api/v1/agent-delegation/credential-status", OperationID: "getAgentDelegationCredentialStatus",
@@ -611,6 +625,12 @@ func issueHandler(a *api.API, svc Service) http.HandlerFunc {
 				opErr = err
 				if errors.Is(err, ErrChainTenantMismatch) {
 					return 0, nil, api.ErrStatus(http.StatusBadRequest, "delegation chain contains a record signed for another tenant")
+				}
+				if errors.Is(err, orchestrator.ErrAgentIDTaken) {
+					return 0, nil, api.ErrStatus(http.StatusForbidden, err.Error())
+				}
+				if errors.Is(err, ErrDelegationRefused) {
+					return 0, nil, api.ErrStatus(http.StatusUnprocessableEntity, strings.TrimPrefix(err.Error(), ErrDelegationRefused.Error()+": "))
 				}
 				if errors.Is(err, ErrInvalidIssuanceChain) {
 					return 0, nil, api.ErrStatus(http.StatusBadRequest, "delegation chain encoding is invalid")
@@ -814,6 +834,9 @@ func writeProblem(w http.ResponseWriter, status int, detail string) {
 func schemas() map[string]*api.Schema {
 	out := baseSchemas()
 	for name, schema := range relyingPartySchemas() {
+		out[name] = schema
+	}
+	for name, schema := range callCheckSchemas() {
 		out[name] = schema
 	}
 	return out

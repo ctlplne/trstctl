@@ -10,6 +10,29 @@ import (
 
 const enterpriseSupportCapability = "CAP-MODEL-04"
 
+// EnterpriseSupportUnlicensed is what the support posture says when no license
+// attached the catalog of contracted support.
+const EnterpriseSupportUnlicensed = "Contracted support and professional services need an Enterprise license. Public fixes, backups, restores and recovery need none."
+
+// EnterpriseSupportCatalog is what a support contract can give with an
+// Enterprise license. Core reports the posture; the catalog is attached from
+// outside.
+type EnterpriseSupportCatalog struct {
+	Coverage             []EnterpriseSupportCoverage
+	Tiers                []EnterpriseSupportTier
+	SLATargets           []EnterpriseSupportSLATarget
+	ProfessionalServices []EnterpriseProfessionalService
+}
+
+// EnterpriseSupportCatalogSource returns the catalog as it stands under the
+// license's current mode.
+type EnterpriseSupportCatalogSource func(license.Mode) EnterpriseSupportCatalog
+
+// WithEnterpriseSupportCatalog attaches the licensed catalog.
+func WithEnterpriseSupportCatalog(source EnterpriseSupportCatalogSource) Option {
+	return func(c *config) { c.supportCatalog = source }
+}
+
 type enterpriseSupportStatus struct {
 	Served               bool                            `json:"served"`
 	Capability           string                          `json:"capability"`
@@ -18,13 +41,43 @@ type enterpriseSupportStatus struct {
 	SupportMode          license.Mode                    `json:"support_mode"`
 	LicenseFeature       license.Feature                 `json:"license_feature"`
 	ContractBoundary     string                          `json:"contract_boundary"`
-	SupportTiers         []enterpriseSupportTier         `json:"support_tiers"`
-	SLATargets           []enterpriseSupportSLATarget    `json:"sla_targets"`
-	ProfessionalServices []enterpriseProfessionalService `json:"professional_services"`
+	Coverage             []EnterpriseSupportCoverage     `json:"coverage"`
+	SupportTiers         []EnterpriseSupportTier         `json:"support_tiers"`
+	SLATargets           []EnterpriseSupportSLATarget    `json:"sla_targets"`
+	ProfessionalServices []EnterpriseProfessionalService `json:"professional_services"`
 	EvidenceRefs         []string                        `json:"evidence_refs"`
 }
 
-type enterpriseSupportTier struct {
+// The four words for what support covers: what everybody gets, what only a
+// contract gives, what a test in the repository proves, and what nobody gets.
+const (
+	SupportOffered     = "offered"
+	SupportContracted  = "contracted"
+	SupportEvidenced   = "evidenced"
+	SupportUnavailable = "unavailable"
+)
+
+// EnterpriseSupportCoverage is one line of the support entitlement.
+type EnterpriseSupportCoverage struct {
+	Status string `json:"status"`
+	Item   string `json:"item"`
+}
+
+// supportCoverage is what holds for every installation, license or not.
+func supportCoverage() []EnterpriseSupportCoverage {
+	return []EnterpriseSupportCoverage{
+		{Status: SupportOffered, Item: "Fixes and security fixes in the newest release"},
+		{Status: SupportOffered, Item: "Backup, restore, a rehearsal copy and self-service recovery"},
+		{Status: SupportOffered, Item: "Private reporting of security problems"},
+		{Status: SupportEvidenced, Item: "A full backup restores into an empty installation that issues again, tested on every change"},
+		{Status: SupportEvidenced, Item: "The platforms, database and browsers in the supported releases page are tested by the repository's checks"},
+		{Status: SupportUnavailable, Item: "Fixes for older releases"},
+		{Status: SupportUnavailable, Item: "Guaranteed response or restore times"},
+		{Status: SupportUnavailable, Item: "A product certification"},
+	}
+}
+
+type EnterpriseSupportTier struct {
 	ID                 string       `json:"id"`
 	Name               string       `json:"name"`
 	Coverage           string       `json:"coverage"`
@@ -35,7 +88,7 @@ type enterpriseSupportTier struct {
 	ContractBoundary   string       `json:"contract_boundary"`
 }
 
-type enterpriseSupportSLATarget struct {
+type EnterpriseSupportSLATarget struct {
 	Severity           string `json:"severity"`
 	AppliesTo          string `json:"applies_to"`
 	InitialResponseSLA string `json:"initial_response_sla"`
@@ -44,7 +97,7 @@ type enterpriseSupportSLATarget struct {
 	Escalation         string `json:"escalation"`
 }
 
-type enterpriseProfessionalService struct {
+type EnterpriseProfessionalService struct {
 	ID              string   `json:"id"`
 	Name            string   `json:"name"`
 	EngagementModel string   `json:"engagement_model"`
@@ -52,107 +105,39 @@ type enterpriseProfessionalService struct {
 }
 
 func (a *API) getEnterpriseSupportStatus(w http.ResponseWriter, _ *http.Request) {
-	a.writeJSON(w, http.StatusOK, buildEnterpriseSupportStatus(a.licenseManager()))
+	a.writeJSON(w, http.StatusOK, buildEnterpriseSupportStatus(a.licenseManager(), a.supportCatalog))
 }
 
-func buildEnterpriseSupportStatus(mgr *license.Manager) enterpriseSupportStatus {
+func buildEnterpriseSupportStatus(mgr *license.Manager, catalog EnterpriseSupportCatalogSource) enterpriseSupportStatus {
 	if mgr == nil {
 		mgr = license.Community()
 	}
 	mode := mgr.Mode(license.FeatureHASupport)
-	return enterpriseSupportStatus{
-		Served:           true,
-		Capability:       enterpriseSupportCapability,
-		Tier:             mgr.Tier(),
-		LicenseState:     mgr.State(),
-		SupportMode:      mode,
-		LicenseFeature:   license.FeatureHASupport,
-		ContractBoundary: "Commercial support terms control legal SLA credits and named contacts; this served endpoint exposes the product posture and standard package catalog.",
-		SupportTiers: []enterpriseSupportTier{
-			{
-				ID:                 "business-hours",
-				Name:               "Enterprise business-hours support",
-				Coverage:           "Monday-Friday regional business hours, excluding published holidays",
-				InitialResponseSLA: "P1: 4 hours; P2: 1 business day; P3: 2 business days",
-				UpdateCadenceSLA:   "P1: every business day; P2/P3: on material status change",
-				Escalation:         "Named support engineer with security engineering escalation for credential-impacting incidents",
-				LicenseMode:        mode,
-				ContractBoundary:   "Requires the ha_support Enterprise feature to be enabled.",
-			},
-			{
-				ID:                 "24x7-production",
-				Name:               "Enterprise 24x7 production support",
-				Coverage:           "24x7 for production outages and credential-security incidents",
-				InitialResponseSLA: "P1: 1 hour; P2: 4 hours; P3: 1 business day",
-				UpdateCadenceSLA:   "P1: every 4 hours until mitigated; P2: every business day; P3: on material status change",
-				Escalation:         "On-call support engineer, incident commander escalation, and security engineering bridge for P1 incidents",
-				LicenseMode:        mode,
-				ContractBoundary:   "Requires the ha_support Enterprise feature to be enabled and a production-support order form.",
-			},
-		},
-		SLATargets: []enterpriseSupportSLATarget{
-			{
-				Severity:           "P1",
-				AppliesTo:          "Production outage, signer unavailability, active credential compromise, or failed revocation path",
-				InitialResponseSLA: "1 hour for 24x7 production support; 4 business hours for business-hours support",
-				UpdateCadenceSLA:   "Every 4 hours for 24x7 P1 incidents until mitigated",
-				TargetRestore:      "Mitigation path or documented workaround; contractual restoration target is set in the support order form",
-				Escalation:         "Incident commander plus security engineering escalation",
-			},
-			{
-				Severity:           "P2",
-				AppliesTo:          "Degraded issuance, delayed rotation, connector backlog, or non-critical protocol outage",
-				InitialResponseSLA: "4 hours for 24x7 production support; 1 business day for business-hours support",
-				UpdateCadenceSLA:   "Every business day while active",
-				TargetRestore:      "Workaround, patch, or operational guidance as appropriate",
-				Escalation:         "Support engineer with product engineering escalation when reproduction is confirmed",
-			},
-			{
-				Severity:           "P3",
-				AppliesTo:          "How-to questions, non-production defects, documentation gaps, and planned upgrade guidance",
-				InitialResponseSLA: "1 business day for 24x7 production support; 2 business days for business-hours support",
-				UpdateCadenceSLA:   "On material status change",
-				TargetRestore:      "Answer, documentation patch, or backlog classification",
-				Escalation:         "Support engineer triage",
-			},
-		},
-		ProfessionalServices: []enterpriseProfessionalService{
-			{
-				ID:              "deployment-architecture",
-				Name:            "Deployment architecture review",
-				EngagementModel: "Fixed-scope design review for production rollout",
-				Deliverables: []string{
-					"Tenant and RLS boundary review",
-					"PostgreSQL, NATS JetStream, signer isolation, backup, and disaster-recovery topology review",
-					"Production readiness report with required remediations and residual risks",
-				},
-			},
-			{
-				ID:              "migration-readiness",
-				Name:            "Credential migration readiness",
-				EngagementModel: "Project package for PKI, SSH CA, secrets, or workload-identity migration",
-				Deliverables: []string{
-					"Source inventory and ownership map",
-					"Migration wave plan with rollback checkpoints",
-					"Operator handoff covering issuance, rotation, revocation, audit, and connector delivery paths",
-				},
-			},
-			{
-				ID:              "incident-retainer",
-				Name:            "Credential incident retainer",
-				EngagementModel: "Pre-arranged response support for credential compromise events",
-				Deliverables: []string{
-					"Pre-incident access and escalation runbook",
-					"Compromise-response tabletop for issuance, revocation, rotation, and audit evidence",
-					"Post-incident evidence pack and control-improvement backlog",
-				},
-			},
-		},
+	status := enterpriseSupportStatus{
+		// Empty, not null: the schema declares arrays.
+		SupportTiers: []EnterpriseSupportTier{}, SLATargets: []EnterpriseSupportSLATarget{},
+		ProfessionalServices: []EnterpriseProfessionalService{},
+		Served:               true,
+		Capability:           enterpriseSupportCapability,
+		Tier:                 mgr.Tier(),
+		LicenseState:         mgr.State(),
+		SupportMode:          mode,
+		LicenseFeature:       license.FeatureHASupport,
+		Coverage:             supportCoverage(),
+		ContractBoundary:     "Your support contract sets response times, contacts and remedies. This product promises none of them.",
 		EvidenceRefs: []string{
 			"internal/license/license.go: FeatureHASupport",
 			"internal/api/enterprise_support.go: CAP-MODEL-04",
 			"docs/editions.md: ha_support",
-			"docs/features/platform-and-api.md: Enterprise support",
+			"docs/supported-releases.md",
 		},
 	}
+	if catalog == nil {
+		status.ContractBoundary = EnterpriseSupportUnlicensed
+		return status
+	}
+	offered := catalog(mode)
+	status.Coverage = append(status.Coverage, offered.Coverage...)
+	status.SupportTiers, status.SLATargets, status.ProfessionalServices = offered.Tiers, offered.SLATargets, offered.ProfessionalServices
+	return status
 }

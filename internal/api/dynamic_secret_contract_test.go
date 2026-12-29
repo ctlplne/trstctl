@@ -35,6 +35,14 @@ func TestDynamicSecretContractsExposeProviderConfigurationAndEffectFreePreview(t
 			t.Fatalf("provider catalog does not require %s: %#v", field, catalog["required"])
 		}
 	}
+	configured := schemas["DynamicSecretConfiguredProvider"].(map[string]any)
+	fields := configured["properties"].(map[string]any)
+	for _, key := range []string{"minimum_ttl_seconds", "maximum_ttl_seconds"} {
+		field, ok := fields[key].(map[string]any)
+		if !ok || field["type"] != "integer" {
+			t.Errorf("provider catalog needs an integer %s", key)
+		}
+	}
 	preview := schemas["DynamicLeasePreview"].(map[string]any)
 	for _, field := range []string{"capability", "operation", "ready", "effect_free", "provider_id", "provider_type", "role", "effective_ttl_seconds", "maximum_ttl_seconds", "request_fingerprint", "preview_writes", "preview_external_effects", "execute_writes", "execute_external_effects", "recovery_steps", "verification_steps", "secret_data_handling"} {
 		if !dynamicSecretContractContains(preview["required"], field) {
@@ -79,9 +87,9 @@ func TestDynamicLeaseHistoryContract(t *testing.T) {
 	}
 	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
 	fields := schemas["DynamicLeaseReceipt"].(map[string]any)["properties"].(map[string]any)
-	for _, k := range []string{"id", "provider", "role", "state", "requested_at", "expires_at", "revocation_status"} {
-		if len(fields) != 7 || fields[k] == nil {
-			t.Fatal("history must contain only the seven receipt fields")
+	for _, k := range []string{"id", "provider", "role", "state", "requested_at", "expires_at", "revocation_status", "last_failure_cause"} {
+		if len(fields) != 8 || fields[k] == nil {
+			t.Fatal("history must contain only the eight receipt fields")
 		}
 	}
 }

@@ -75,6 +75,16 @@ func TestDiscoveryFindingFilterSelectsByFingerprintA172L2(t *testing.T) {
 	if !slices.Equal(all, want) {
 		t.Fatalf("findings with the fingerprint = %v; want %v (every kind, source and run)", all, want)
 	}
+	// Many certificates are looked up in one read.
+	for _, tc := range []struct {
+		fingerprints []string
+		want         int
+	}{{[]string{shared, "a172l2-other", "a172l2-none"}, 4}, {[]string{"a172l2-other"}, 1}, {[]string{}, 0}} {
+		rows, err := s.ListDiscoveryFindingsFiltered(ctx, tenantA, store.DiscoveryFindingFilter{Fingerprints: tc.fingerprints}, store.ZeroUUID, 100)
+		if err != nil || len(rows) != tc.want {
+			t.Errorf("findings of %v = %d, want %d (%v)", tc.fingerprints, len(rows), tc.want, err)
+		}
+	}
 	first := page(store.ZeroUUID, 2)
 	if len(first) != 2 || !slices.Equal(append(first, page(first[1], 2)...), want) {
 		t.Fatalf("pages = %v then %v; want the same three in id order", first, page(first[1], 2))

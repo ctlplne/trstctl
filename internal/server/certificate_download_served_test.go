@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // Start again as a reader who has only the inventory ID, without the
@@ -33,8 +34,8 @@ func checkSavedCertificateDownload(t *testing.T, h *servedHarness, id, serial st
 		PEM                     string `json:"certificate_pem"`
 		State                   string `json:"public_chain_state"`
 	}
-	if code != http.StatusOK || json.Unmarshal(body, &detail) != nil || detail.ID != id || detail.Serial != serial || detail.PEM == "" {
-		t.Fatalf("later download by ID returned HTTP %d, identity match=%t, serial match=%t, PEM present=%t", code, detail.ID == id, detail.Serial == serial, detail.PEM != "")
+	if code != http.StatusOK || json.Unmarshal(body, &detail) != nil || detail.ID != id || detail.Serial != store.DisplaySerial(serial) || detail.PEM == "" {
+		t.Fatalf("later download by ID returned HTTP %d, identity match=%t, serial match=%t, PEM present=%t", code, detail.ID == id, detail.Serial == store.DisplaySerial(serial), detail.PEM != "")
 	}
 	stored, err := h.store.GetCertificate(t.Context(), h.tenant, id)
 	if err != nil {
@@ -49,7 +50,7 @@ func checkSavedCertificateDownload(t *testing.T, h *servedHarness, id, serial st
 		t.Fatal("downloaded leaf differs from the retained certificate")
 	}
 	info, err := certinfo.Inspect(leaf)
-	if err != nil || info.SerialNumber != serial || info.SHA256Fingerprint != detail.Fingerprint || info.SHA256Fingerprint != stored.Fingerprint {
+	if err != nil || store.DisplaySerial(info.SerialNumber) != store.DisplaySerial(serial) || info.SHA256Fingerprint != detail.Fingerprint || info.SHA256Fingerprint != stored.Fingerprint {
 		t.Fatal("downloaded certificate does not match the selected serial and fingerprint")
 	}
 	for _, query := range []string{"?include_public_chain=invalid", "?include_public_chain=true&include_public_chain=false"} {

@@ -29,7 +29,7 @@ func TestF5DeploysRenewedCertViaOutbox(t *testing.T) {
 	ob := orchestrator.NewOutbox(s)
 
 	const profile = "clientssl_app"
-	srv := f5test.New("admin", "s3cret")
+	srv := f5test.New("admin", "s3cret", profile)
 	defer srv.Close()
 
 	reg := connector.NewRegistry(func(string) connector.Ops {

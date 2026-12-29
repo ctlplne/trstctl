@@ -8,13 +8,17 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/cli"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
@@ -130,10 +134,14 @@ func TestServedAuditFeedsDeliverSplunkAndSentinelWithRetryAUD52(t *testing.T) {
 	t.Setenv("TRSTCTL_AUD52_SPLUNK_TOKEN", "aud52-splunk-token")
 	t.Setenv("TRSTCTL_AUD52_SENTINEL_TOKEN", "aud52-sentinel-token")
 
+	feedExportKey, err := jose.GenerateRSASigningKey("aud52-export")
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := newOperatingServedHarness(t, config.Protocols{}, bindOutboundEnvCredentialRefs("audit_feed", []string{collector.URL("/")},
 		"env:TRSTCTL_AUD52_SPLUNK_TOKEN",
 		"env:TRSTCTL_AUD52_SENTINEL_TOKEN",
-	))
+	), func(d *Deps) { d.AuditSigningKey = feedExportKey })
 	token := seedServedAPIToken(t, t.Context(), h.store, h.tenant, "aud52-operator", []string{
 		string(authz.AuditRead), string(authz.AuditWrite), string(authz.OwnersWrite), string(authz.PrivateEgress),
 	})
@@ -327,6 +335,7 @@ func TestServedAuditFeedsDeliverSplunkAndSentinelWithRetryAUD52(t *testing.T) {
 	if err != nil || queued != 2 {
 		t.Fatalf("queue terminal audit batches: queued=%d err=%v", queued, err)
 	}
+	const sentinelPath = "/dataCollectionRules/dcr-aud52/streams/Custom-trstctl"
 	collector.SetSentinelFailure(true)
 	terminalWorker := orchestrator.NewOutbox(h.store, orchestrator.WithMaxAttempts(1))
 	processed, err = terminalWorker.DispatchScoped(t.Context(), h.srv.obHandler, orchestrator.DestinationScope{
@@ -354,6 +363,86 @@ func TestServedAuditFeedsDeliverSplunkAndSentinelWithRetryAUD52(t *testing.T) {
 	}
 	if bytes.Contains([]byte(retainedErrors), []byte("collector-secret-echo-must-not-persist")) {
 		t.Fatalf("collector response body leaked into durable error posture: %q", retainedErrors)
+	}
+
+	// A failed feed goes on trying: after its pause it sends the same records as a new delivery.
+	var failures int
+	var pause float64
+	if err := h.store.SystemPool().QueryRow(t.Context(),
+		`SELECT consecutive_failures, extract(epoch FROM next_run_at - last_attempt_at) FROM audit_feed_destinations
+		  WHERE tenant_id = $1 AND id = $2`, h.tenant, auditFeedSentinelID).Scan(&failures, &pause); err != nil || failures != 1 || pause != 300 {
+		t.Fatalf("after one failure: %d failures, a pause of %v s: %v", failures, pause, err)
+	}
+	beforeRetry := collector.CountPath(sentinelPath)
+	retryDue := func() {
+		t.Helper()
+		if _, err := h.store.SystemPool().Exec(t.Context(),
+			`UPDATE audit_feed_destinations SET next_run_at = now() - interval '1 second' WHERE tenant_id = $1 AND id = $2`,
+			h.tenant, auditFeedSentinelID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.srv.RunAuditFeedSchedulerOnce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := terminalWorker.DispatchScoped(t.Context(), h.srv.obHandler, orchestrator.DestinationScope{
+			IncludePrefixes: []string{orchestrator.DestinationAuditFeedSentinel},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retryDue()
+	if err := h.store.SystemPool().QueryRow(t.Context(),
+		`SELECT consecutive_failures, extract(epoch FROM next_run_at - last_attempt_at) FROM audit_feed_destinations
+		  WHERE tenant_id = $1 AND id = $2`, h.tenant, auditFeedSentinelID).Scan(&failures, &pause); err != nil || failures != 2 || pause != 600 {
+		t.Fatalf("after two failures: %d failures, a pause of %v s: %v", failures, pause, err)
+	}
+	collector.SetSentinelFailure(false)
+	refused := collector.CountPath(sentinelPath)
+	retryDue()
+	assertAuditFeedStatusAUD52(t, getAuditFeedsAUD52(t, h, token), auditFeedSentinelID, "delivered", 2)
+	if collector.CountPath(sentinelPath) != refused+1 || refused != beforeRetry+1 {
+		t.Fatalf("attempts: %d, %d, %d", beforeRetry, refused, collector.CountPath(sentinelPath))
+	}
+
+	// What arrived carries the hashes of the signed export, and the batches are chained: the
+	// command that compares the two finds nothing, and finds a record that was changed.
+	var accepted [][]byte
+	sent := collector.Bodies(sentinelPath)
+	// The attempt before the terminal one succeeded; the two after it were refused.
+	accepted = append(append(accepted, sent[:beforeRetry-1]...), sent[len(sent)-1])
+	dir := t.TempDir()
+	received, export, keys := filepath.Join(dir, "siem.log"), filepath.Join(dir, "export.json"), filepath.Join(dir, "jwks.json")
+	for path, url := range map[string]string{export: "/api/v1/audit/export", keys: "/api/v1/audit/verification-keys"} {
+		status, body := doBearer(t, h.ts, http.MethodGet, url, token, "", nil)
+		if status != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", url, status, body)
+		}
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	compare := func(copied []byte) (int, string) {
+		t.Helper()
+		if err := os.WriteFile(received, copied, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut bytes.Buffer
+		code := cli.Run(t.Context(), []string{"audit", "feeds", "compare", "--received", received, "--export", export, "--audit-jwks", keys},
+			cli.Env{}, strings.NewReader(""), &out, &errOut)
+		return code, out.String() + errOut.String()
+	}
+	whole := bytes.Join(accepted, []byte("\n"))
+	if code, out := compare(whole); code != 0 {
+		t.Fatalf("compare of everything received = %d:\n%s\n%s", code, out, whole)
+	}
+	if code, out := compare(bytes.Replace(whole, []byte("Audit Feed Team"), []byte("Audit Feed Tean"), 1)); code != 1 || !strings.Contains(out, "changed: record") {
+		t.Fatalf("compare of a changed copy = %d:\n%s", code, out)
+	}
+	if code, out := compare(bytes.Join(accepted[1:], []byte("\n"))); code != 1 || !strings.Contains(out, "missing: record") {
+		t.Fatalf("compare without the first batch = %d:\n%s", code, out)
+	}
+	if code, out := compare(append(append([]byte(nil), whole...), accepted[0]...)); code != 1 || !strings.Contains(out, "doubled: record") {
+		t.Fatalf("compare with a batch twice = %d:\n%s", code, out)
 	}
 
 	tenantB := "52525252-5252-4525-8525-525252525299"
@@ -504,6 +593,18 @@ func (c *auditFeedCollectorAUD52) CountPath(path string) int {
 		}
 	}
 	return n
+}
+
+func (c *auditFeedCollectorAUD52) Bodies(path string) [][]byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out [][]byte
+	for _, record := range c.records {
+		if record.Path == path {
+			out = append(out, record.Body)
+		}
+	}
+	return out
 }
 
 func (c *auditFeedCollectorAUD52) Last(path string) auditFeedCollectorRecordAUD52 {

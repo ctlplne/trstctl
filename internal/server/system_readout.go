@@ -22,15 +22,10 @@ import (
 // can serve trustworthy read state, which is the failure mode that makes an
 // operator distrust both.
 
-// systemReadoutTimeout bounds one readout so a hung dependency degrades this
-// endpoint instead of hanging the caller. It is deliberately shorter than a
-// typical HTTP client timeout.
+// systemReadoutTimeout bounds what the readout measures beside the readiness
+// answer, so a hung dependency degrades this endpoint instead of hanging the
+// caller. The readiness probes keep the bound of the public answer.
 const systemReadoutTimeout = 3 * time.Second
-
-// systemDependencyOrder makes the operator readout deterministic. Keep the
-// source-of-truth path together (database -> event log -> projection), then the
-// isolated signer. Missing optional dependencies are skipped in place.
-var systemDependencyOrder = [...]string{"db", "nats", "projection", "signer"}
 
 func (s *Server) systemReadout(ctx context.Context) api.SystemReadout {
 	keyLoaded := s.kek != nil
@@ -44,6 +39,8 @@ func (s *Server) systemReadout(ctx context.Context) api.SystemReadout {
 		SignerMode:          s.signerMode(),
 		FIPSModuleActive:    crypto.FIPSEnabled(),
 		Dependencies:        []api.SystemDependency{},
+		UnboundedLogins:     s.unboundedLogins,
+		Connections:         s.connections(),
 	}
 	if !s.startedAt.IsZero() {
 		readout.UptimeSeconds = int64(time.Since(s.startedAt).Seconds())
@@ -53,19 +50,17 @@ func (s *Server) systemReadout(ctx context.Context) api.SystemReadout {
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, systemReadoutTimeout)
 	defer cancel()
-	_, results := s.readiness.Evaluate(probeCtx)
-	// Stable order: the readiness map is unordered, and a console table that
-	// reshuffles on every poll is unreadable.
-	for _, name := range systemDependencyOrder {
-		status, ok := results[name]
-		if !ok {
-			continue
-		}
-		dep := api.SystemDependency{Name: name, Ready: status == "ok"}
-		if !dep.Ready {
-			dep.Error = status
-		}
-		readout.Dependencies = append(readout.Dependencies, dep)
+	readout.Replica = s.replicaReadout(probeCtx)
+	readout.Extensions = s.extensions()
+	// The same answer that the load balancer gets, so the two cannot disagree.
+	readout.Ready, readout.Dependencies = s.readinessDependencies(ctx)
+	if readout.Dependencies == nil {
+		readout.Dependencies = []api.SystemDependency{}
+	}
+	readout.Region = s.regionPeers(probeCtx)
+	markRegionOfOthers(readout.Dependencies, readout.Region)
+	if dependency, configured := s.approvalDependency(probeCtx); configured {
+		readout.Dependencies = append(readout.Dependencies, dependency)
 	}
 	return readout
 }

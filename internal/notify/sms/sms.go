@@ -25,6 +25,9 @@ import (
 // Channel satisfies the notification template.
 var _ notify.Notifier = (*Channel)(nil)
 
+// maxTextBytes keeps one alert within the longest text that carriers join from parts.
+const maxTextBytes = 1500
+
 // HTTPDoer is the minimal HTTP client seam: production uses netsec.SafeClient, tests
 // inject the double's client.
 type HTTPDoer interface {
@@ -72,6 +75,10 @@ func New(endpoint, from string, to []string, token []byte, opts ...Option) *Chan
 // Name identifies the channel.
 func (c *Channel) Name() string { return "sms" }
 
+func (c *Channel) TestDestination() (notify.TestDestination, error) {
+	return notify.IdentifyTestDestination(c.token, append([]string{c.endpoint, c.from}, c.to...)...), nil
+}
+
 // Notify posts one SMS alert request. Delivery is at-least-once via the notification
 // outbox, so the gateway must tolerate a retry of the same alert.
 func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
@@ -83,7 +90,7 @@ func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
 	body, err := json.Marshal(request{
 		From:      c.from,
 		To:        append([]string(nil), c.to...),
-		Text:      notify.FormatMessage(alert),
+		Text:      notify.Truncate(strings.Join(notify.MessageLines(alert), "\n"), maxTextBytes),
 		TenantID:  alert.TenantID,
 		Severity:  alert.Severity,
 		Kind:      alert.Kind,
@@ -125,8 +132,8 @@ func scrubEndpoint(err error, endpoint string) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, netsec.ErrSSRFBlocked) {
-		return netsec.ErrSSRFBlocked
+	if refusal := notify.RedactedPolicyRefusal(err); refusal != nil {
+		return refusal
 	}
 	if endpoint != "" && strings.Contains(err.Error(), endpoint) {
 		return errRedacted
@@ -162,3 +169,6 @@ func (e *apiError) Error() string {
 // DeliverySettled reports that the receiver answered with an error status, so
 // nothing is still running on its side (notification outcome rule).
 func (e *apiError) DeliverySettled() bool { return true }
+
+// HTTPStatus is the status the receiver answered with, for the delivery failure class.
+func (e *apiError) HTTPStatus() int { return e.status }

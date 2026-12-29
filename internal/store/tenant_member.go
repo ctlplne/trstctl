@@ -42,6 +42,8 @@ type TenantMember struct {
 	OffboardedBy   string
 	OffboardReason string
 	EventSequence  uint64
+	// NameBySelf says that the member made this change of the record themselves.
+	NameBySelf bool
 }
 
 // ShouldApplyTenantMemberEventTx locks the member projection and rejects an
@@ -98,10 +100,13 @@ func (s *Store) ApplyTenantMemberUpsertedTx(ctx context.Context, tx pgx.Tx, m Te
 	}
 	_, err := tx.Exec(ctx,
 		`INSERT INTO tenant_members
-		        (tenant_id, subject, subject_ref, display_name, email, roles, source, status, created_at, updated_at, scim_identity, last_event_sequence)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', $8, $9, $10, $11::bigint)
+		        (tenant_id, subject, subject_ref, display_name, email, roles, source, status, created_at, updated_at, scim_identity, last_event_sequence, name_by_self)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', $8, $9, $10, $11::bigint, $12)
 		 ON CONFLICT (tenant_id, subject) DO UPDATE
 		    SET subject_ref = EXCLUDED.subject_ref,
+		        -- Whoever last changed the name or the address wrote it.
+		        name_by_self = CASE WHEN tenant_members.display_name = EXCLUDED.display_name AND tenant_members.email = EXCLUDED.email
+		          THEN tenant_members.name_by_self ELSE EXCLUDED.name_by_self END,
 		        display_name = EXCLUDED.display_name,
 		        email = EXCLUDED.email,
 		        roles = EXCLUDED.roles,
@@ -115,7 +120,7 @@ func (s *Store) ApplyTenantMemberUpsertedTx(ctx context.Context, tx pgx.Tx, m Te
 		        last_event_sequence = EXCLUDED.last_event_sequence
 		  WHERE tenant_members.last_event_sequence < EXCLUDED.last_event_sequence
 		     OR (tenant_members.last_event_sequence = 0 AND EXCLUDED.last_event_sequence = 0)`,
-		m.TenantID, m.Subject, privacy.SubjectRef(m.TenantID, m.Subject), m.DisplayName, m.Email, roles, m.Source, m.CreatedAt, m.UpdatedAt, m.SCIM, strconv.FormatUint(m.EventSequence, 10))
+		m.TenantID, m.Subject, privacy.SubjectRef(m.TenantID, m.Subject), m.DisplayName, m.Email, roles, m.Source, m.CreatedAt, m.UpdatedAt, m.SCIM, strconv.FormatUint(m.EventSequence, 10), m.NameBySelf)
 	return err
 }
 
@@ -279,13 +284,18 @@ func (s *Store) ListTenantMembersByRole(ctx context.Context, tenantID, role stri
 	return out, err
 }
 
+// SCIMDeletedReason is the offboarding reason of a person whom the directory deleted,
+// rather than deactivated. Their user name is free for another person: someone who is
+// hired again can come back from the directory with a new login subject.
+const SCIMDeletedReason = "scim delete"
+
 // TenantMemberSCIMUserNameExists checks a provisioning alias before its event is
 // appended. SCIM writers hold the cross-replica projection lock across this check
 // and append; a database constraint independently protects the projection.
 func (s *Store) TenantMemberSCIMUserNameExists(ctx context.Context, tenantID, userName, exceptSubject string) (bool, error) {
 	var exists bool
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_members WHERE tenant_id = $1 AND subject <> $3 AND scim_identity IS NOT NULL AND lower(scim_identity->>'user_name') = lower($2))`, tenantID, userName, exceptSubject).Scan(&exists)
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM tenant_members WHERE tenant_id = $1 AND subject <> $3 AND scim_identity IS NOT NULL AND offboard_reason <> '`+SCIMDeletedReason+`' AND lower(scim_identity->>'user_name') = lower($2))`, tenantID, userName, exceptSubject).Scan(&exists)
 	})
 	return exists, err
 }
@@ -318,4 +328,40 @@ func (s *Store) TenantMemberDirectoryOwnedTx(ctx context.Context, tx pgx.Tx, ten
 		return false, nil
 	}
 	return owned, err
+}
+
+// RecentlyOffboardedMember names one offboarded member of one tenant.
+type RecentlyOffboardedMember struct {
+	TenantID     string
+	Subject      string
+	OffboardedBy string
+}
+
+// ListRecentlyOffboardedMembers returns members offboarded since the cut,
+// newest first. The offboarding sweep reads it before any request tenant
+// exists and finishes ending what a stopped offboarding left open.
+func (s *Store) ListRecentlyOffboardedMembers(ctx context.Context, since time.Time, limit int) ([]RecentlyOffboardedMember, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 500
+	}
+	rows, err := s.pool.Query(ctx,
+		//trstctl:system-query — cross-tenant by design: the offboarding sweep has no request tenant; it returns only tenant and subject, and every follow-up read and event is tenant-scoped.
+		`SELECT tenant_id::text, subject, offboarded_by
+		   FROM tenant_members
+		  WHERE status = 'offboarded' AND offboarded_at >= $1
+		  ORDER BY offboarded_at DESC, tenant_id, subject
+		  LIMIT $2`, since, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RecentlyOffboardedMember
+	for rows.Next() {
+		var m RecentlyOffboardedMember
+		if err := rows.Scan(&m.TenantID, &m.Subject, &m.OffboardedBy); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }

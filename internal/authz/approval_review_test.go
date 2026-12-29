@@ -40,7 +40,8 @@ func TestApprovalReviewPermissionRequiresOneRealDomainApprovalGrant(t *testing.T
 		{name: "secret reviewer", perm: authz.SecretsWrite, want: true},
 		{name: "managed key reviewer", perm: authz.KeysApprove, want: true},
 		{name: "privileged access reviewer", perm: authz.AccessApprove, want: true},
-		{name: "privileged access writer cannot review", perm: authz.AccessWrite, want: false},
+		{name: "who decides the grant of a role", perm: authz.AccessWrite, want: true},
+		{name: "who decides a certificate rule elsewhere", perm: authz.ProfilesWrite, want: false},
 		{name: "read only is not a reviewer", perm: authz.CertsRead, want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

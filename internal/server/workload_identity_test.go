@@ -3,7 +3,6 @@
 package server
 
 import (
-	"encoding/hex"
 	"strings"
 	"testing"
 	"testing/quick"
@@ -71,10 +70,10 @@ func TestWorkloadSPIFFEIdentityNaming(t *testing.T) {
 		{"agent-7", "agent-7"},
 		{"ns/qa/sa/revocation-reader", "ns/qa/sa/revocation-reader"},
 		{"Agent_7/v1.0", "Agent_7/v1.0"},
-		{"a:b", "trstctl-hex-613a62"},
-		{"a%2Fb", "trstctl-hex-6125324662"},
-		{"repo:org/project:ref:refs/heads/main", "trstctl-hex-7265706f3a6f7267/trstctl-hex-70726f6a6563743a7265663a72656673/heads/main"},
-		{"trstctl-hex-613a62", "trstctl-hex-" + hex.EncodeToString([]byte("trstctl-hex-613a62"))},
+		{"a:b", "esc.a_3ab"},
+		{"a%2Fb", "esc.a_252Fb"},
+		{"repo:org/project:ref:refs/heads/main", "esc.repo_3aorg/esc.project_3aref_3arefs/heads/main"},
+		{"trstctl-hex-613a62", "esc.trstctl-hex-613a62"},
 	} {
 		for _, route := range []string{"broker", "attested"} {
 			want := testWorkloadIdentityPrefix("served.test", "attested") + tc.path

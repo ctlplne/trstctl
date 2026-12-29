@@ -60,7 +60,7 @@ func TestCoreAuditExportsExplainUnlicensedAnchoring(t *testing.T) {
 			if code != http.StatusOK {
 				t.Fatalf("core history export %s: status=%d body=%s", format, code, body)
 			}
-			if !bytes.Contains(body, []byte("anchoring requires an Enterprise licence")) {
+			if !bytes.Contains(body, []byte("anchoring requires an Enterprise license")) {
 				t.Fatalf("core export %s does not explain the edition boundary: %s", format, body)
 			}
 			if bytes.Contains(body, []byte("timestamp authority did not answer")) || bytes.Contains(body, []byte("rfc3161")) {

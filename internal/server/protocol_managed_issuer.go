@@ -50,6 +50,10 @@ func (p *protocolIssuer) profileRoute(ctx context.Context, tenantID, selectedPro
 	return enrollmentRouteFor(prof)
 }
 
+// errEnrollmentAuthorityUnavailable is a managed CA that cannot sign now: revoked, retired,
+// expired or without a key. A read that failed is another error and says nothing about the CA.
+var errEnrollmentAuthorityUnavailable = errors.New("server: selected managed enrollment authority is unavailable")
+
 func (p *protocolIssuer) enrollmentAuthority(ctx context.Context, tenantID, id string) (store.CAAuthority, error) {
 	if p.store == nil || p.hierarchy == nil {
 		return store.CAAuthority{}, api.ErrCAHierarchyUnavailable
@@ -59,7 +63,7 @@ func (p *protocolIssuer) enrollmentAuthority(ctx context.Context, tenantID, id s
 		return store.CAAuthority{}, err
 	}
 	if ca.Status != "active" || ca.SignerHandle == "" || ca.NotAfter == nil || !time.Now().Before(*ca.NotAfter) {
-		return store.CAAuthority{}, errors.New("server: selected managed enrollment authority is unavailable")
+		return store.CAAuthority{}, errEnrollmentAuthorityUnavailable
 	}
 	return ca, nil
 }

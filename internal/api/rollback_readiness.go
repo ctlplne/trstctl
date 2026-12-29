@@ -6,7 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/store"
@@ -32,6 +32,8 @@ type rollbackReadiness struct {
 	IdentityID             string `json:"identity_id,omitempty"`
 	PredecessorFingerprint string `json:"predecessor_fingerprint,omitempty"`
 	PredecessorSerial      string `json:"predecessor_serial,omitempty"`
+	// PredecessorNotAfter is when the certificate that would come back ends.
+	PredecessorNotAfter *time.Time `json:"predecessor_not_after,omitempty"`
 }
 
 // rollbackReadinessInputs are the resolved facts the verdict is computed from,
@@ -46,6 +48,8 @@ type rollbackReadinessInputs struct {
 	HostIdentityID             string
 	HostFingerprint            string
 	HostPredecessorFingerprint string
+	// HostJobRefused is why no agent may carry out a rollback now, or empty.
+	HostJobRefused string
 
 	BoundIdentityID string
 
@@ -79,6 +83,10 @@ func rollbackReadinessFrom(in rollbackReadinessInputs) rollbackReadiness {
 			out.Reason = "the retained predecessor is revoked; a rollback would be refused rather than restore a revoked certificate"
 			return out
 		}
+		if in.HostJobRefused != "" {
+			out.Reason = in.HostJobRefused
+			return out
+		}
 		out.Ready = true
 		return out
 	case in.Rebind:
@@ -103,7 +111,7 @@ func rollbackReadinessFrom(in rollbackReadinessInputs) rollbackReadiness {
 			return out
 		}
 		if !in.PredecessorDeliveredHere {
-			out.Reason = "the predecessor was never delivered to this target through trstctl, so no installed object of its name exists to re-bind; the target becomes rollable after one more deployment"
+			out.Reason = "the previous certificate was never delivered here or the delivery could not be verified. Check the delivery history for this identity and destination before retrying"
 			return out
 		}
 		out.Ready = true
@@ -131,6 +139,13 @@ func (a *API) rollbackReadiness(ctx context.Context, tenantID string, target sto
 	if a.store == nil {
 		return rollbackReadinessFrom(in)
 	}
+	if !target.Enabled && (in.HostRollback || in.Rebind) {
+		model := "re-bind"
+		if in.HostRollback {
+			model = "host"
+		}
+		return rollbackReadiness{Model: model, Reason: "this destination is disabled. Verify the endpoint and its agent or relay before enabling it."}
+	}
 	switch {
 	case in.HostRollback:
 		evidence, found, err := a.store.SettledHostDeployEvidence(ctx, tenantID, target.ID)
@@ -142,6 +157,9 @@ func (a *API) rollbackReadiness(ctx context.Context, tenantID string, target sto
 		}
 		in.HostEvidenceFound, in.HostIdentityID, in.HostFingerprint, in.HostPredecessorFingerprint =
 			found, evidence.IdentityID, evidence.Fingerprint, evidence.PredecessorFingerprint
+		if err := a.requireAgentJobKind("connector.rollback", "a rollback on this host"); err != nil {
+			in.HostJobRefused = err.Error()
+		}
 		if in.HostPredecessorFingerprint != "" {
 			if previous, err := a.store.GetCertificateByFingerprint(ctx, tenantID, in.HostPredecessorFingerprint); err == nil {
 				in.PredecessorKnown, in.PredecessorSerial, in.PredecessorRevoked = true, previous.Serial, previous.Status == "revoked"
@@ -151,30 +169,16 @@ func (a *API) rollbackReadiness(ctx context.Context, tenantID string, target sto
 		if rebindBindingMissing(target.Type, target.Config) != "" {
 			return rollbackReadinessFrom(in)
 		}
-		ids, err := a.store.IdentityIDsBoundToDeploymentTarget(ctx, tenantID, target.ID)
+		candidate, err := a.store.TargetRebindCandidate(ctx, tenantID, target.ID)
 		if err != nil {
-			return rollbackReadiness{Model: "re-bind", Reason: "bound identities could not be read: " + err.Error()}
+			return rollbackReadiness{Model: "re-bind", Reason: "could not verify the previous certificate and delivery history. Retry before requesting rollback."}
 		}
-		for _, id := range ids {
-			predecessor := a.store.ResolvePredecessorCertificate(ctx, tenantID, id)
-			if in.BoundIdentityID == "" || predecessor.Fingerprint != "" {
-				in.BoundIdentityID = id
-			}
-			if predecessor.Fingerprint == "" {
-				continue
-			}
-			in.PredecessorKnown, in.PredecessorFingerprint, in.PredecessorSerial = true, predecessor.Fingerprint, predecessor.Serial
-			if previous, err := a.store.GetCertificateByFingerprint(ctx, tenantID, predecessor.Fingerprint); err == nil {
-				in.PredecessorRevoked = previous.Status == "revoked"
-			}
-			route := strings.TrimSpace(target.Name)
-			delivered, err := a.store.DeployDeliveredToTarget(ctx, tenantID, route, predecessor.Fingerprint)
-			if err != nil {
-				return rollbackReadiness{Model: "re-bind", Reason: "delivery receipts could not be read: " + err.Error()}
-			}
-			in.PredecessorDeliveredHere = delivered
-			break
-		}
+		in.BoundIdentityID = candidate.IdentityID
+		in.PredecessorKnown = candidate.Fingerprint != ""
+		in.PredecessorFingerprint = candidate.Fingerprint
+		in.PredecessorSerial = candidate.Serial
+		in.PredecessorRevoked = candidate.Revoked
+		in.PredecessorDeliveredHere = candidate.Delivered
 	}
 	return rollbackReadinessFrom(in)
 }

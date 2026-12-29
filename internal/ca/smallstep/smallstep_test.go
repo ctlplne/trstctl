@@ -51,7 +51,7 @@ func TestPluginIssuesEndToEnd(t *testing.T) {
 		t.Errorf("Name = %q", p.Name())
 	}
 	cert, err := p.Issue(context.Background(), ca.IssueRequest{
-		TenantID: "t1", CSR: smallstepCSR(t, "svc.smallstep.test"), DNSNames: []string{"svc.smallstep.test"}, TTL: 24 * time.Hour,
+		TenantID: "t1", CSR: smallstepCSR(t, "svc.smallstep.test"), DNSNames: []string{"svc.smallstep.test"}, TTL: 15 * time.Minute,
 	})
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
@@ -72,6 +72,10 @@ func TestPluginIssuesEndToEnd(t *testing.T) {
 	if !found {
 		t.Errorf("issued cert SANs = %v, want svc.smallstep.test", info.DNSNames)
 	}
+	// The lifetime that was asked for is sent: step-ca would give 24 hours.
+	if lifetime := info.NotAfter.Sub(info.NotBefore); lifetime != 15*time.Minute {
+		t.Errorf("lifetime = %s, want 15m", lifetime)
+	}
 	if !info.NotAfter.After(time.Now()) {
 		t.Errorf("issued cert already expired: %s", info.NotAfter)
 	}
@@ -80,7 +84,8 @@ func TestPluginIssuesEndToEnd(t *testing.T) {
 // TestPluginPassesConformance: the Smallstep plugin passes the shared CA-plugin
 // conformance suite (S4.6).
 func TestPluginPassesConformance(t *testing.T) {
-	srv, err := smallstepfake.NewServer()
+	// The suite asks for 90 days, more than step-ca's default 24 hours allows.
+	srv, err := smallstepfake.NewServer(smallstepfake.WithMaxDuration(2160 * time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +107,7 @@ func TestRejectsBadProvisionerKey(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	cfg := config(srv)
+	// What the plugin did before: HS256 over the bytes of the key file.
 	cfg.ProvisionerKey = []byte("the-wrong-provisioner-secret")
 	p := smallstep.New(cfg, smallstep.WithHTTPClient(&http.Client{Timeout: 5 * time.Second}))
 	if _, err := p.Issue(context.Background(), ca.IssueRequest{

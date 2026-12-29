@@ -628,7 +628,7 @@ func (h *harness) issueAgent(t *testing.T, agentID, nonce string) issuedAgent {
 func (h *harness) drain(t *testing.T, max int) {
 	t.Helper()
 	handler := coreorch.HandlerFunc(func(ctx context.Context, m coreorch.Message) error {
-		// The REAL licensed handler owns every AGID destination now, including
+		// The REAL AGID handler owns every AGID destination now, including
 		// agid.attestation.bound (AUD-5) — this drain no longer stands in for a
 		// missing worker. An unowned destination is a wiring bug worth failing on.
 		handled, err := h.handler.DeliverLicensed(ctx, m)
@@ -636,7 +636,7 @@ func (h *harness) drain(t *testing.T, max int) {
 			return err
 		}
 		if !handled {
-			return fmt.Errorf("licensed handler did not own destination %q", m.Destination)
+			return fmt.Errorf("AGID handler did not own destination %q", m.Destination)
 		}
 		return nil
 	})
@@ -1029,7 +1029,7 @@ func startPostgres(t *testing.T) (string, func()) {
 	if err != nil {
 		t.Fatalf("free port: %v", err)
 	}
-	inst := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	inst := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).
 		Port(uint32(port)).
 		RuntimePath(filepath.Join(dir, "rt")).

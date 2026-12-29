@@ -58,6 +58,69 @@ func ciJobByName(wf ciWorkflow, name string) (string, ciJob, bool) {
 	return "", ciJob{}, false
 }
 
+// These jobs use tags and ancestry for versioning. Fetching all historical
+// binaries in each matrix entry wastes most of the checkout transfer.
+func TestVersionedCICheckoutsKeepHistoryAndFetchCurrentFiles(t *testing.T) {
+	wf := readCIWorkflow(t)
+	for _, id := range []string{
+		"go-test-packages", "go-test-server", "go-test-extra",
+		"build-lint", "sdk-terraform", "os-package-checks", "perf-gates",
+		"core-integration-succession", "core-integration-wire", "build-test-lint", "fips-build",
+	} {
+		job, ok := wf.Jobs[id]
+		if !ok {
+			t.Errorf("missing job %s", id)
+			continue
+		}
+		count := 0
+		for _, step := range job.Steps {
+			if !strings.HasPrefix(step.Uses, "actions/checkout@") {
+				continue
+			}
+			count++
+			if fmt.Sprint(step.With["fetch-depth"]) != "0" || step.With["filter"] != "blob:none" {
+				t.Errorf("%s checkout must keep all commits and tags and defer file contents until checkout", id)
+			}
+			if _, sparse := step.With["sparse-checkout"]; sparse {
+				t.Errorf("%s needs the complete candidate tree", id)
+			}
+		}
+		if count != 1 {
+			t.Errorf("%s has %d source checkouts, want one", id, count)
+		}
+	}
+}
+
+// A second fetch can time out after the complete contract history is already
+// available. A push must still compare against the pre-push revision.
+func TestProtoContractBaselineUsesCheckoutSnapshot(t *testing.T) {
+	job := readCIWorkflow(t).Jobs["proto"]
+	checkedOut, compared := false, false
+	for _, step := range job.Steps {
+		if strings.HasPrefix(step.Uses, "actions/checkout@") {
+			checkedOut = fmt.Sprint(step.With["fetch-depth"]) == "0"
+		}
+		if step.Name != "Materialize the contract baseline" {
+			continue
+		}
+		if !checkedOut || strings.Contains(step.Run, "git fetch") {
+			t.Fatal("resolve the baseline from a complete checkout without fetching again")
+		}
+		if step.Env["PUSH_BEFORE"] != "${{ github.event.before }}" || step.Env["EVENT_NAME"] != "${{ github.event_name }}" {
+			t.Fatal("missing event identity for the protocol baseline")
+		}
+		for _, part := range []string{"baseline=refs/remotes/origin/main", `[ "$EVENT_NAME" = push ]`, `baseline="$PUSH_BEFORE"`, `git rev-parse --verify "${baseline}^{commit}"`, `git update-ref refs/heads/contract-baseline "$baseline_sha"`} {
+			if !strings.Contains(step.Run, part) {
+				t.Errorf("missing contract baseline operation %q", part)
+			}
+		}
+		compared = true
+	}
+	if !compared {
+		t.Fatal("protocol baseline check missing")
+	}
+}
+
 func TestWebUmbrellaChecksOutBeforeRunningCoverageGate(t *testing.T) {
 	job, ok := readCIWorkflow(t).Jobs["web"]
 	if !ok {
@@ -107,11 +170,11 @@ func TestWebCoverageShardRetainsFailureReport(t *testing.T) {
 // umbrellas (whose lanes are all skipped by design in that call) skip too. In
 // every other event the input is unset and the umbrella still runs after a
 // failed or skipped lane.
-const ciGatesOnlyAlways = "${{ always() && !inputs.release_gates_only }}"
+const ciGatesOnlyAlways = "${{ always() && !inputs.release_gates_only && !inputs.windows_agent_only }}"
 
 // ciGatesOnlySkip is the job-level condition every ordinary ci.yml job carries so
 // the release's gates-only call skips it; it is true whenever the input is unset.
-const ciGatesOnlySkip = "${{ !inputs.release_gates_only }}"
+const ciGatesOnlySkip = "${{ !inputs.release_gates_only && !inputs.windows_agent_only }}"
 
 // ciRunsAlways reports whether an umbrella's `if:` keeps it running after a
 // failed lane: bare always(), or always() narrowed only by release_gates_only.
@@ -395,7 +458,7 @@ func TestEditionsGateTestsThePackagesTheTagChanges(t *testing.T) {
 func TestScheduledCIRunsHaveTheirOwnConcurrencyGroup(t *testing.T) {
 	const cancel = "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == '1') }}"
 	for _, tc := range []struct{ file, group string }{
-		{"ci.yml", "ci-${{ github.event_name == 'workflow_dispatch' && inputs.release_gates && 'full-release' || github.event_name }}-${{ github.ref }}"},
+		{"ci.yml", "ci-${{ github.event_name == 'workflow_dispatch' && (inputs.windows_agent_only && 'windows-agent' || inputs.release_gates && 'full-release') || github.event_name }}-${{ github.ref }}"},
 		{"codeql.yml", "codeql-${{ github.event_name }}-${{ github.ref }}"},
 		{"security.yml", "security-${{ github.event_name }}-${{ github.ref }}"},
 	} {
@@ -795,7 +858,9 @@ func TestCIRunsTheKubernetesSecretDryRunKindProof(t *testing.T) {
 
 // Run 49455911175 validated every binary, then lost the checked archive
 // when its upload ran into the build deadline. Keep validation bounded
-// while reserving time for the separate transfer and setup.
+// while reserving time for the separate transfer and setup. The bound is well
+// above the slowest build: with 45 minutes, run 51851181042 ended a build that
+// other runners finished in 37 to 44.
 func TestClusterFuzzCheckedTransferHasItsOwnTime(t *testing.T) {
 	var wf struct {
 		Jobs struct {
@@ -821,7 +886,7 @@ func TestClusterFuzzCheckedTransferHasItsOwnTime(t *testing.T) {
 			transfer = step.Minutes
 		}
 	}
-	if build != 45 || transfer < 10 || job.Minutes < build+transfer+5 {
-		t.Fatalf("ClusterFuzzLite has %d minutes for the job, %d for validation and %d for transfer. Keep 45 for validation, at least 10 for upload and 5 for setup and packing", job.Minutes, build, transfer)
+	if build != 65 || transfer < 10 || job.Minutes < build+transfer+5 {
+		t.Fatalf("ClusterFuzzLite has %d minutes for the job, %d for validation and %d for transfer. Keep 65 for validation, at least 10 for upload and 5 for setup and packing", job.Minutes, build, transfer)
 	}
 }

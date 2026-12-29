@@ -37,11 +37,27 @@ import (
 func TestCR016DuplicateNameDeniedBeforeFirstHeartbeat(t *testing.T) {
 	const name = "cr016-before-heartbeat"
 	h := newRoleHarnessNamedWithEventOptions(t, name, []string{mtls.AgentRoleHost}, nil, nil, withIsolatedTenant)
-	writer := seedScopedToken(t, h.store, h.tenant, "agents:write")
-	token := mintServedEnrollmentToken(t, h.servedHarness, writer, "cr016-before-heartbeat-clone", name)
+	token := tokenFromBeforeTheEnrollment(t, h.servedHarness, name)
 	if _, code, body := v8Enroll(t, h.servedHarness, token, name); code != http.StatusConflict {
 		t.Fatalf("second enrollment before first heartbeat = HTTP %d %s, want 409", code, body)
 	}
+}
+
+// tokenFromBeforeTheEnrollment returns a token for a live host's name, as one that was handed
+// out before that host enrolled. A new one is refused when it is asked for, so the enrollment
+// itself has to refuse the older ones.
+func tokenFromBeforeTheEnrollment(t *testing.T, h *servedHarness, name string) string {
+	t.Helper()
+	writer := seedScopedToken(t, h.store, h.tenant, "agents:write")
+	if code, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/agents/enrollment-tokens", writer, "live-name-"+name,
+		map[string]any{"allowed_identity": name}); code != http.StatusConflict {
+		t.Fatalf("a new token for the live host %s = HTTP %d %s, want 409", name, code, body)
+	}
+	token, err := h.srv.agentEnroll.IssueBootstrapTokenWithRoles(t.Context(), h.tenant, name, []string{mtls.AgentRoleHost})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(token)
 }
 
 func TestCR016ConcurrentBootstrapAdmitsOneCertificate(t *testing.T) {
@@ -140,9 +156,15 @@ func TestCR016LostEnrollmentProjectionDoesNotAdmitClone(t *testing.T) {
 	h := newRoleHarnessNamedWithEventOptions(t, name, []string{mtls.AgentRoleHost}, nil, nil, withIsolatedTenant)
 	agentID := agentRowID(h.tenant, name)
 	if err := h.store.WithTenant(context.Background(), h.tenant, func(tx pgx.Tx) error {
-		_, err := tx.Exec(context.Background(),
-			`DELETE FROM agent_certificate_bindings WHERE tenant_id=$1 AND agent_id=$2`, h.tenant, agentID)
-		return err
+		for _, lost := range []string{
+			`DELETE FROM agent_certificate_bindings WHERE tenant_id=$1 AND agent_id=$2`,
+			`DELETE FROM agents WHERE tenant_id=$1 AND id=$2`,
+		} {
+			if _, err := tx.Exec(context.Background(), lost, h.tenant, agentID); err != nil {
+				return err
+			}
+		}
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -295,9 +317,8 @@ func TestCR016CloneOfALiveHostCannotRedeemPinnedDeployKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// An agents:write principal mints a token pinned to the LIVE victim's name.
-	writer := seedScopedToken(t, h.store, h.tenant, "agents:write")
-	token := mintServedEnrollmentToken(t, h.servedHarness, writer, "v8-l2-clone", victim)
+	// Somebody holds a token that is pinned to the LIVE victim's name.
+	token := tokenFromBeforeTheEnrollment(t, h.servedHarness, victim)
 	clone, st, body := v8Enroll(t, h.servedHarness, token, victim)
 	if st == http.StatusConflict {
 		return

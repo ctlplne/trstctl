@@ -537,6 +537,9 @@ func buildSAMLServerWithDeps(t *testing.T, ctx context.Context, dsn string, saml
 		mutate(&deps)
 	}
 	openAuthEventSource(t, &deps)
+	for _, mapping := range samlCfg.TenantMappings {
+		registerSignInTenants(t, deps, mapping.TenantID)
+	}
 	srv, err := server.Build(ctx, deps)
 	if err != nil {
 		t.Fatalf("build control plane: %v", err)

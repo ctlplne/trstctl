@@ -12,6 +12,7 @@
 package authz
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -52,7 +53,10 @@ const (
 	AgentsWrite  Permission = "agents:write"
 	// AgentsTrustManage registers signer-provisioned AGID roots and attestors.
 	// Trust placement must not come with routine fleet enrollment authority.
-	AgentsTrustManage  Permission = "agents:trust.manage"
+	AgentsTrustManage Permission = "agents:trust.manage"
+	// AgentsVerify asks whether a delegated call may be honored. It reads
+	// nothing else, for a service that receives such calls.
+	AgentsVerify       Permission = "agents:verify"
 	AgentsHeartbeat    Permission = "agents:heartbeat"
 	AgentsJobPoll      Permission = "agents:job.poll"
 	AgentsJobComplete  Permission = "agents:job.complete"
@@ -83,7 +87,9 @@ const (
 	// (A248). Every object in the set also needs its own write permission.
 	ChangesWrite Permission = "changes:write"
 	AccessRead   Permission = "access:read"
-	AccessWrite  Permission = "access:write"
+	// ProviderPermissionsWrite decides what a managed-service provider may do to the tenant.
+	ProviderPermissionsWrite Permission = "provider-permissions:write"
+	AccessWrite              Permission = "access:write"
 	// AccessApprove lets a distinct custodian review PAM access without the
 	// authority to request or activate a privileged session.
 	AccessApprove Permission = "access:approve"
@@ -131,6 +137,10 @@ const (
 	// to review approvals, so a response integration can hold revocation alone
 	// (N0083). CertsIssue includes it.
 	CertsRevoke Permission = "certs:revoke"
+	// CertsAttest asks for a certificate by proving a workload identity, and
+	// nothing else: the attested X.509 and SSH routes take it. A job that holds
+	// it alone gets nothing without its proof. CertsIssue includes it.
+	CertsAttest Permission = "certs:attest"
 
 	// Managed-key (BYOK/HSM) lifecycle permissions (CRYPTO-005 / EXC-CRYPTO-01).
 	// KeysRead lists managed keys; KeysWrite drives the remote-custody lifecycle
@@ -142,6 +152,11 @@ const (
 	KeysRead    Permission = "keys:read"
 	KeysWrite   Permission = "keys:write"
 	KeysApprove Permission = "keys:approve"
+	// KeysSign signs digests with managed code-signing keys and nothing more.
+	// KeysWrite includes it, so a token made before it existed keeps working;
+	// a pipeline's token holds this one alone, which cannot rotate, revoke
+	// or destroy a key.
+	KeysSign Permission = "keys:sign"
 
 	// ApprovalsReview is a computed route-admission predicate, not a grantable
 	// authority. Principal.Can derives it from one of the real domain review
@@ -167,6 +182,16 @@ const (
 	// (a CSI volume's session holds only secrets:read and ends itself when the
 	// pod's volume goes). Never grantable and never in a role.
 	SecretsSessionSelf Permission = "secrets:session.self"
+
+	// OwnKeys is a computed route-admission predicate: every principal holds it
+	// within its own tenant. Its routes make, list and revoke the access keys of
+	// the person who calls them, with no more than that person's own rights, so
+	// it gives no authority. Never grantable and never in a role.
+	OwnKeys Permission = "access:keys.own"
+	// SigningKeyStop is a computed route-admission predicate for the emergency
+	// brake of a code-signing key: whoever may use, manage or approve for a key
+	// may switch it off. The handler decides for the key that is named.
+	SigningKeyStop Permission = "access:signing_keys.stop"
 
 	// MCPTools admits an authenticated tenant member to the tool dispatcher.
 	// It confers no domain permissions and cannot be assigned to a role.
@@ -196,6 +221,27 @@ const (
 	// includes DecoysRead and SecretsWrite includes DecoysWrite.
 	DecoysRead  Permission = "decoys:read"
 	DecoysWrite Permission = "decoys:write"
+	// EstateRead reads the consolidated picture of several installations, for the
+	// business units its holder was given. EstateManage registers installations,
+	// allows and ends the sharing of this one, decides conflicts and gives readers
+	// their business units; it sees every unit.
+	EstateRead   Permission = "estate:read"
+	EstateManage Permission = "estate:manage"
+	// EstateExport fetches what this installation agreed to share with one center,
+	// and nothing else. It is the whole scope of the token a center holds.
+	EstateExport Permission = "estate:export"
+	// AccessReview decides the rows of a recurring access review that are
+	// assigned to its holder. It changes no right by itself.
+	AccessReview Permission = "access:review"
+	// PolicyFleetRead reads the releases of rules that go to several
+	// installations and where each installation stands. PolicyFleetManage makes
+	// and publishes releases, offers them, and accepts and ends a center here.
+	// Applying a release needs ChangesWrite and the rights for what it writes.
+	PolicyFleetRead   Permission = "policy_fleet:read"
+	PolicyFleetManage Permission = "policy_fleet:manage"
+	// PolicyFleetSync fetches the offer of one site and brings back its report.
+	// It is the whole scope of the token a site holds.
+	PolicyFleetSync Permission = "policy_fleet:sync"
 	// OperationsPlatformRead reads exact process-wide counters, such as the
 	// worker-pool bulkheads, that every tenant shares (C0340). A tenant that
 	// lacks it sees only coarse pressure bands. It is separate from AccessRead
@@ -215,16 +261,18 @@ func allResourcePermissions() []Permission {
 		OwnersRead, OwnersWrite, IssuersRead, IssuersWrite,
 		IdentitiesRead, IdentitiesWrite, CertsRead, CertsWrite,
 		AuditWrite, PrivacyRead, PrivacyWrite,
-		GraphRead, RiskRead, AgentsRead, AgentsWrite, AgentsGrantRelay, AgentsTrustManage,
+		GraphRead, RiskRead, AgentsRead, AgentsWrite, AgentsGrantRelay, AgentsTrustManage, AgentsVerify,
 		AgentsHeartbeat, AgentsJobPoll, AgentsJobComplete, AgentsJobReport,
 		DiscoveryRead, DiscoveryWrite, NHIRead, PolicyRead, PolicyWrite, NotificationsRead, NotificationsWrite,
 		ConnectorsRead, ConnectorsWrite, LifecycleRead,
 		IncidentsRead, IncidentsWrite, IncidentsGameDay, PrivateEgress, CapabilitiesRead, ChangesWrite,
 		AccessRead, AccessWrite, AccessApprove, AccessTargetsWrite, AccessRoleAssign, AccessBundleRun,
-		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport,
-		ProfilesRead, ProfilesWrite, CertsRequest, CertsIssue, CertsRevoke,
+		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport, ProviderPermissionsWrite,
+		ProfilesRead, ProfilesWrite, CertsRequest, CertsIssue, CertsRevoke, CertsAttest,
 		SecretsRead, SecretsWrite, DecoyEventsReport, DecoysRead, DecoysWrite,
-		KeysRead, KeysWrite, KeysApprove, OperationsPlatformRead,
+		KeysRead, KeysWrite, KeysApprove, KeysSign, OperationsPlatformRead,
+		EstateRead, EstateManage, EstateExport, AccessReview,
+		PolicyFleetRead, PolicyFleetManage, PolicyFleetSync,
 	}
 }
 
@@ -237,6 +285,39 @@ func CustomRoleVocabulary() []Permission {
 		AgentsHeartbeat, AgentsJobPoll, AgentsJobComplete, AgentsJobReport), AuditRead, AuditArchiveRead, SSHKRLAdopt)
 }
 
+// KnownPermissions lists, sorted, every permission a token or role may carry:
+// the wildcard, each built-in role's permissions and the custom-role vocabulary.
+func KnownPermissions() []string {
+	set := map[string]bool{string(Wildcard): true}
+	for _, p := range allResourcePermissions() {
+		set[string(p)] = true
+	}
+	for _, p := range CustomRoleVocabulary() {
+		set[string(p)] = true
+	}
+	for _, role := range BuiltinRoles() {
+		for _, p := range role.Permissions {
+			set[string(p)] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for p := range set {
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// KnownPermission reports whether p is one of KnownPermissions.
+func KnownPermission(p string) bool {
+	if _, oneKey := SigningKeyOf(Permission(p)); oneKey {
+		return true
+	}
+	known := KnownPermissions()
+	i := sort.SearchStrings(known, p)
+	return i < len(known) && known[i] == p
+}
+
 // Role is a named set of permissions.
 type Role struct {
 	Name        string
@@ -246,10 +327,14 @@ type Role struct {
 // Allows reports whether the role grants the permission (Wildcard grants all).
 // A broader permission includes the narrower one split out of it, so roles
 // granted before the split keep what they could do: AccessWrite includes
-// AccessSessionsOpen, CertsIssue includes CertsRevoke, SecretsRead includes
+// AccessSessionsOpen, KeysWrite includes KeysSign, CertsIssue includes CertsRevoke and CertsAttest, SecretsRead includes
 // DecoysRead and SecretsWrite includes DecoysWrite (N0083).
 func (r Role) Allows(p Permission) bool {
 	for _, have := range r.Permissions {
+		if _, oneKey := SigningKeyOf(have); oneKey && p == KeysSign {
+			// Enough to reach the signing routes, which then check the key.
+			return true
+		}
 		if have == Wildcard || have == p || includes(have, p) {
 			return true
 		}
@@ -262,13 +347,19 @@ func includes(have, p Permission) bool {
 	case AccessWrite:
 		return p == AccessSessionsOpen
 	case CertsIssue:
-		return p == CertsRevoke
+		return p == CertsRevoke || p == CertsAttest
 	case SecretsRead:
 		return p == DecoysRead
 	case SecretsWrite:
 		return p == DecoysWrite
+	case KeysWrite:
+		if p == KeysSign {
+			return true
+		}
 	}
-	return false
+	// A right to sign includes the right to sign with one named key.
+	_, oneKey := SigningKeyOf(p)
+	return oneKey && (have == KeysSign || have == KeysWrite)
 }
 
 // BuiltinRoles returns the platform's built-in roles: human/operator roles plus
@@ -290,12 +381,16 @@ func BuiltinRoles() map[string]Role {
 	// withheld the same way: they belong to an operator or auditor, not to a
 	// machine token. AccessSessionsOpen (A257) is not listed: the role's
 	// AccessWrite includes it. DecoyEventsReport (Q6-O2) belongs to a cluster's
-	// audit webhook token, not to a person's CLI.
-	cli := withPermissions(withoutPermissions(allResourcePermissions(), AccessRoleAssign, AccessTargetsWrite, AgentsGrantRelay, AgentsTrustManage,
-		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport, DecoyEventsReport, OperationsPlatformRead), AuditRead)
+	// audit webhook token, not to a person's CLI. AccessReview belongs to the
+	// person a review names, not to a machine token.
+	cli := withPermissions(withoutPermissions(allResourcePermissions(), AccessRoleAssign, AccessTargetsWrite, AgentsGrantRelay, AgentsTrustManage, AgentsVerify,
+		AccessTerminate, AccessSessionsOpen, RecordingsRead, RecordingsExport, DecoyEventsReport, OperationsPlatformRead,
+		ProviderPermissionsWrite, EstateRead, EstateManage, EstateExport, AccessReview,
+		PolicyFleetRead, PolicyFleetManage, PolicyFleetSync), AuditRead)
 	return map[string]Role{
-		"admin":    {Name: "admin", Permissions: []Permission{Wildcard}},
-		"operator": {Name: "operator", Permissions: withPermissions(allResourcePermissions(), ProviderTenantsProvision)},
+		"admin": {Name: "admin", Permissions: []Permission{Wildcard}},
+		// Deciding what a provider may do to the tenant is the administrator's alone.
+		"operator": {Name: "operator", Permissions: withPermissions(withoutPermissions(allResourcePermissions(), ProviderPermissionsWrite), ProviderTenantsProvision)},
 		"viewer":   {Name: "viewer", Permissions: readOnly},
 		"auditor":  {Name: "auditor", Permissions: []Permission{AuditRead, AuditArchiveRead, CapabilitiesRead, RecordingsRead, RecordingsExport}},
 		"agent":    {Name: "agent", Permissions: agent},
@@ -304,6 +399,12 @@ func BuiltinRoles() map[string]Role {
 		// Registration authority: may author/read profiles and REQUEST certificates,
 		// but may NOT approve/issue them (no certs:issue) — the RA separation (S8.1).
 		"ra-officer": {Name: "ra-officer", Permissions: []Permission{OwnersRead, ProfilesRead, ProfilesWrite, CertsRead, CertsRequest, CapabilitiesRead}},
+		// For people who work with secrets and manage no access: a team's
+		// developers read and write secrets, and a reader only reads them.
+		// Neither holds access:write, so neither can add itself to a
+		// restricted project; the project's own admins decide that.
+		"secrets-developer": {Name: "secrets-developer", Permissions: []Permission{SecretsRead, SecretsWrite, OwnersRead, CapabilitiesRead}},
+		"secrets-reader":    {Name: "secrets-reader", Permissions: []Permission{SecretsRead, OwnersRead, CapabilitiesRead}},
 	}
 }
 
@@ -381,43 +482,74 @@ func BundleRunPrincipal(subject string) (string, bool) {
 	return principal, ok && principal != ""
 }
 
+// ProviderMark ends the name under which a provider's person works in a customer's workspace.
+const ProviderMark = " (provider)"
+
+// ProviderSubject is how a provider's person is named in a customer's history.
+func ProviderSubject(operator string) string { return operator + ProviderMark }
+
+// ProviderPerson returns the person behind a work session's subject, and whether subject is one.
+func ProviderPerson(subject string) (string, bool) {
+	at := len(subject) - len(ProviderMark)
+	if at <= 0 || !strings.EqualFold(subject[at:], ProviderMark) {
+		return subject, false
+	}
+	return subject[:at], true
+}
+
+// approvalPerson is the person a subject stands for where two people are asked for: the owner
+// of a bundle run, and the person behind a provider's work session, who is nobody else when
+// they sign in with their own account of the organization.
+func approvalPerson(subject string) string {
+	if principal, ok := BundleRunPrincipal(subject); ok {
+		subject = principal
+	}
+	person, _ := ProviderPerson(subject)
+	return person
+}
+
 // SameApprovalPrincipal compares requester and reviewer subjects for separation
-// of duties. It unwraps one valid bundle-run prefix and compares with Unicode
-// case folding (C0525), so a case-variant spelling of one account cannot
-// fill a second approval seat. Surrounding whitespace is still significant.
+// of duties. It unwraps one valid bundle-run prefix and a work session's mark and
+// compares with Unicode case folding (C0525), so a case-variant spelling of one
+// account cannot fill a second approval seat. Surrounding whitespace is still significant.
 func SameApprovalPrincipal(requester, reviewer string) bool {
-	if principal, ok := BundleRunPrincipal(requester); ok {
-		requester = principal
-	}
-	if principal, ok := BundleRunPrincipal(reviewer); ok {
-		reviewer = principal
-	}
-	return strings.EqualFold(requester, reviewer)
+	return strings.EqualFold(approvalPerson(requester), approvalPerson(reviewer))
 }
 
 // SameEmergencyPrincipal is deliberately conservative for a quorum-free
 // grant: identity casing and surrounding whitespace cannot let a list author
 // name themselves. Existing bundle-run aliases are unwrapped as well.
 func SameEmergencyPrincipal(author, responder string) bool {
-	if principal, ok := BundleRunPrincipal(strings.TrimSpace(author)); ok {
-		author = principal
-	}
-	if principal, ok := BundleRunPrincipal(strings.TrimSpace(responder)); ok {
-		responder = principal
-	}
-	return strings.EqualFold(strings.TrimSpace(author), strings.TrimSpace(responder))
+	return SameApprovalPrincipal(strings.TrimSpace(author), strings.TrimSpace(responder))
 }
+
+// TokenLimit names the one certificate authority and the one certificate rule that an API
+// token may issue under. A token that carries it holds certs:issue for that pair and
+// nothing else.
+type TokenLimit struct {
+	AuthorityID string
+	ProfileName string
+}
+
+// IsSet reports whether the token is limited.
+func (l TokenLimit) IsSet() bool { return l.AuthorityID != "" || l.ProfileName != "" }
 
 // Principal is an authenticated caller with its resolved grants.
 type Principal struct {
 	TenantID string
 	Subject  string
 	Grants   []Grant
+	// TokenLimit is set for a token limited to one authority and one rule. Its grant
+	// carries the same two facts, so a route that names no authority or rule refuses it.
+	TokenLimit TokenLimit
 	// Delegated marks an API token that one person minted for another subject
 	// (F262). Historical cross-subject tokens may read in that subject's scope,
 	// but mutation and approval routes refuse them so a
 	// minter cannot cast a second person's vote.
 	Delegated bool
+	// Assistant marks a key made for an AI assistant. It is accepted by the assistant
+	// interface alone, and whatever its scopes say it changes nothing by itself.
+	Assistant bool
 	// RunID is set when the principal is an access bundle run (A251): the run
 	// whose live grants give its authority, and whose bundles name the
 	// accounts it may open privileged sessions to (A257).
@@ -429,6 +561,9 @@ type Principal struct {
 	// TokenExpiresAt bounds the lifetime of a successor minted with this
 	// bearer. It is zero for browser sessions and non-expiring credentials.
 	TokenExpiresAt time.Time
+	// TokenEndsSoon marks a bearer that should be replaced before TokenExpiresAt. The
+	// answers to its requests say so.
+	TokenEndsSoon bool
 	// TokenID is the API token or machine session the request authenticated
 	// with, empty for browser sessions (M0021).
 	TokenID string
@@ -437,6 +572,25 @@ type Principal struct {
 	// host's credential, not the tenant's: once the tenant has a member it
 	// may not change the tenant's own trust switches.
 	HostOrigin bool
+	// SigningKeys binds a token to these code-signing keys; nil binds it to none.
+	SigningKeys []string
+	// ProviderWork marks the browser session of a provider's operator working in the tenant.
+	ProviderWork bool
+	// ProviderWorkID and ProviderWorkEnds name that work session and when it runs out.
+	ProviderWorkID   string
+	ProviderWorkEnds time.Time
+}
+
+// keptFromProviderWork reports the rights that decide who gets in, what a person asked for
+// is approved, and what a provider may do. They stay with the customer: a provider's work
+// session never holds them, whatever its role lists.
+func keptFromProviderWork(perm Permission) bool {
+	switch perm {
+	case Wildcard, AccessWrite, AccessApprove, AccessRoleAssign, AccessReview, ProviderPermissionsWrite, EstateManage, EstateExport,
+		PolicyFleetManage, PolicyFleetSync:
+		return true
+	}
+	return false
 }
 
 // Can reports whether the principal may perform perm on a target scope. It
@@ -444,6 +598,14 @@ type Principal struct {
 // scope covers the target and whose role allows the permission.
 func (p Principal) Can(perm Permission, target Scope) bool {
 	if p.TenantID != target.TenantID {
+		return false
+	}
+	if p.ProviderWork && keptFromProviderWork(perm) {
+		return false
+	}
+	// The two computed admissions below do not look at the target, so a limited token
+	// gets no part of them.
+	if p.TokenLimit.IsSet() && (perm == MCPTools || perm == SecretsSessionSelf || perm == OwnKeys || perm == SigningKeyStop) {
 		return false
 	}
 	if perm == MCPTools {
@@ -463,12 +625,20 @@ func (p Principal) Can(perm Permission, target Scope) bool {
 		return false
 	}
 	if perm == ApprovalsReview {
-		return p.Can(CertsIssue, target) || p.Can(SecretsWrite, target) || p.Can(KeysApprove, target) || p.Can(AccessApprove, target) || p.Can(SSHKRLAdopt, target)
+		// A key for an assistant that reads who may do what may look at the queue. The
+		// routes that decide refuse it.
+		if p.Assistant && p.Can(AccessRead, target) {
+			return true
+		}
+		return slices.ContainsFunc(ApprovalRights(), func(right Permission) bool { return p.Can(right, target) })
 	}
 	if perm == SecretsMembersManage {
 		return p.Can(AccessWrite, target) || p.Can(SecretsWrite, target)
 	}
-	if perm == SecretsSessionSelf {
+	if perm == SigningKeyStop {
+		return slices.ContainsFunc(SigningKeyStopRights(), func(right Permission) bool { return p.Can(right, target) })
+	}
+	if perm == SecretsSessionSelf || perm == OwnKeys {
 		return true
 	}
 	for _, g := range p.Grants {
@@ -484,7 +654,14 @@ func (p Principal) Can(perm Permission, target Scope) bool {
 // route admission does not send it through ABAC, and its handlers evaluate
 // ABAC against the real permission the caller acts under.
 func IsComputed(perm Permission) bool {
-	return perm == MCPTools || perm == ApprovalsReview || perm == SecretsMembersManage || perm == SecretsSessionSelf
+	return perm == MCPTools || perm == ApprovalsReview || perm == SecretsMembersManage || perm == SecretsSessionSelf || perm == OwnKeys || perm == SigningKeyStop
+}
+
+// SigningKeyStopRights are the rights of which one lets a person switch a
+// code-signing key off: to manage it, to sign with it, to approve a change of it
+// or to approve its signatures.
+func SigningKeyStopRights() []Permission {
+	return []Permission{KeysWrite, KeysSign, KeysApprove, CertsIssue}
 }
 
 // Registry is the catalog of role definitions — the built-in roles plus any

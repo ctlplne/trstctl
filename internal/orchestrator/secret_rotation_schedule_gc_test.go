@@ -89,6 +89,7 @@ func TestSecretRotationCommandGCPreservesRebuildFenceAndSuccessorProgress(t *tes
 		if err != nil || !acquired {
 			t.Fatalf("claim %s: got=%+v acquired=%t err=%v", runID, got, acquired, err)
 		}
+		beginScheduleRunWhenDue(t, st, runID)
 		activeTicks[runID] = tick
 		return got
 	}

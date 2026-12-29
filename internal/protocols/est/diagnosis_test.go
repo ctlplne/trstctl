@@ -5,14 +5,61 @@ package est_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/protocols/est"
 )
+
+// HTTP/2 supplies its own body object even for an empty POST. Check the
+// actual transport so the console's connection probe stays out of device
+// failure counts without hiding an unauthenticated enrollment request.
+func TestESTHTTP2ChallengeDistinguishesEmptyProbeFromEnrollment(t *testing.T) {
+	const challenge = `Bearer realm="est", scope="certs:issue"`
+	for _, tc := range []struct {
+		name         string
+		body         io.Reader
+		wantFailures int
+	}{
+		{"empty probe", nil, 0},
+		{"known length", strings.NewReader("unauthenticated request"), 1},
+		{"streamed request", io.NopCloser(strings.NewReader("unauthenticated request")), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var failures atomic.Int32
+			handler := est.New(est.Config{
+				Auth: aud72ChallengeAuthenticator{result: est.AuthenticationResult{
+					StatusCode: http.StatusUnauthorized, Challenge: challenge, DenialCause: enrollmentdiag.CauseESTKeyRequired,
+				}},
+				FailureDiagnosis: func(context.Context, enrollmentdiag.Diagnosis) { failures.Add(1) },
+			})
+			server := httptest.NewUnstartedServer(handler)
+			server.EnableHTTP2 = true
+			server.StartTLS()
+			defer server.Close()
+			response, err := server.Client().Post(server.URL+"/.well-known/est/simpleenroll", "application/pkcs10", tc.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := response.Body.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if response.ProtoMajor != 2 || response.StatusCode != http.StatusUnauthorized || response.Header.Get("WWW-Authenticate") != challenge {
+				t.Fatalf("expected an HTTP/2 Bearer challenge, got %s %s with %q", response.Proto, response.Status, response.Header.Get("WWW-Authenticate"))
+			}
+			if got := int(failures.Load()); got != tc.wantFailures {
+				t.Fatalf("recorded %d device failures, want %d", got, tc.wantFailures)
+			}
+		})
+	}
+}
 
 type refusingEnroller struct{}
 
@@ -75,5 +122,27 @@ func TestESTDeadlineIsRetryableNotRefused(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
 		t.Fatalf("deadline status=%d retry-after=%q, want 503 with Retry-After", rec.Code, rec.Header().Get("Retry-After"))
+	}
+}
+
+type signerlessEnroller struct{}
+
+func (signerlessEnroller) Enroll(context.Context, []byte, string, string, string) ([]byte, error) {
+	return nil, fmt.Errorf("enroll: %w", crypto.ErrSignerUnavailable)
+}
+
+// While the signer is away nothing is decided about an enrollment. The device used to be
+// told that it was refused (403), and the audit log named a denial.
+func TestESTTellsADeviceToRetryWhileTheSignerIsAway(t *testing.T) {
+	var got []enrollmentdiag.Diagnosis
+	srv := est.New(est.Config{Enroller: signerlessEnroller{}, Auth: allowAuth{}, ProfileName: "iot",
+		FailureDiagnosis: func(_ context.Context, diagnosis enrollmentdiag.Diagnosis) { got = append(got, diagnosis) }})
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "https://est.example.test/.well-known/est/simpleenroll", b64Body(deviceCSR(t))))
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "5" {
+		t.Fatalf("status=%d retry-after=%q, want 503 and 5", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	if len(got) != 1 || got[0].Cause != enrollmentdiag.CauseSignerUnavailable || !got[0].Actionable() {
+		t.Fatalf("diagnoses = %+v, want one that names the signer", got)
 	}
 }

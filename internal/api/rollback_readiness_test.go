@@ -5,6 +5,8 @@ package api
 import (
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/store"
 )
 
 // A target says whether a rollback would find anything to restore (A46), with
@@ -30,6 +32,7 @@ func TestRollbackReadinessMirrorsTheRollbackRouteRefusals(t *testing.T) {
 		"host target deployed once":                      {rollbackReadinessInputs{Family: "nginx", HostRollback: true, HostEvidenceFound: true, HostIdentityID: "id-1", HostFingerprint: "ff"}, "host", false, "second successful deploy"},
 		"host target with retained predecessor":          {rollbackReadinessInputs{Family: "nginx", HostRollback: true, HostEvidenceFound: true, HostIdentityID: "id-1", HostFingerprint: "ff", HostPredecessorFingerprint: "ee", PredecessorKnown: true}, "host", true, ""},
 		"host predecessor revoked":                       {rollbackReadinessInputs{Family: "nginx", HostRollback: true, HostEvidenceFound: true, HostIdentityID: "id-1", HostFingerprint: "ff", HostPredecessorFingerprint: "ee", PredecessorKnown: true, PredecessorRevoked: true}, "host", false, "revoked"},
+		"host rollback that no agent may claim":          {rollbackReadinessInputs{Family: "nginx", HostRollback: true, HostEvidenceFound: true, HostIdentityID: "id-1", HostFingerprint: "ff", HostPredecessorFingerprint: "ee", PredecessorKnown: true, HostJobRefused: "a rollback on this host needs connector.rollback enabled"}, "host", false, "connector.rollback"},
 		"fortigate without bind_to":                      {rollbackReadinessInputs{Family: "fortigate", Rebind: true, Config: []byte(`{"endpoint":"https://fgt"}`)}, "re-bind", false, "bind_to"},
 		"paloalto without commit_admin":                  {rollbackReadinessInputs{Family: "paloalto", Rebind: true, Config: []byte(`{"ssl_tls_profile":"web"}`)}, "re-bind", false, "commit_admin"},
 		"f5 with no bound identity":                      {rollbackReadinessInputs{Family: "f5", Rebind: true, Config: []byte(`{}`)}, "re-bind", false, "no identity is bound"},
@@ -46,5 +49,15 @@ func TestRollbackReadinessMirrorsTheRollbackRouteRefusals(t *testing.T) {
 				t.Fatalf("a ready verdict names no predecessor or identity: %+v", got)
 			}
 		})
+	}
+}
+
+func TestDisabledDestinationCannotOfferRollback(t *testing.T) {
+	for family, model := range map[string]string{"nginx": "host", "aws-acm": "re-bind"} {
+		api := API{store: &store.Store{}}
+		got := api.rollbackReadiness(t.Context(), "", store.DeploymentTarget{Type: family, Enabled: false})
+		if got.Ready || got.Model != model || !strings.Contains(got.Reason, "disabled") {
+			t.Fatalf("disabled %s rollback preview = %+v", family, got)
+		}
 	}
 }

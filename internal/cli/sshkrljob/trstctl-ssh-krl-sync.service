@@ -1,0 +1,17 @@
+[Unit]
+Description=Fetch the SSH revocation list from trstctl
+Documentation=https://docs.trstctl.com/features/ssh/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/trstctl-ssh-krl-sync
+# The list goes to one directory: the one that holds sshd's RevokedKeys file.
+# Change it here if your RevokedKeys file lives elsewhere.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/ssh
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes

@@ -122,6 +122,8 @@ var stopGrace = 20 * time.Second
 // SCM stop/shutdown requests into context cancellation.
 type handler struct {
 	loop func(ctx context.Context) error
+	// failure is why the loop ended by itself; Run returns it.
+	failure error
 }
 
 func (h *handler) Execute(_ []string, r <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
@@ -166,6 +168,7 @@ func (h *handler) Execute(_ []string, r <-chan svc.ChangeRequest, status chan<- 
 			// leaving an automatic service stopped.
 			status <- svc.Status{State: svc.StopPending}
 			if err != nil {
+				h.failure = err
 				return false, 1
 			}
 			return false, 0
@@ -174,14 +177,18 @@ func (h *handler) Execute(_ []string, r <-chan svc.ChangeRequest, status chan<- 
 }
 
 // Run runs the agent loop under the Windows SCM as service name, returning when
-// the service is stopped. Connect the dispatcher first: Windows holds the
+// the service is stopped, with the loop's error when it ended by itself. Connect the dispatcher first: Windows holds the
 // service startup lock until it processes SERVICE_RUNNING. The worker applies
 // the recovery policy before enrollment, while the dispatcher can still report
 // status and accept a stop. A restricted service account keeps its existing
 // policy if changing it is denied.
 func Run(name string, loop func(ctx context.Context) error) error {
-	return svc.Run(name, &handler{loop: func(ctx context.Context) error {
+	h := &handler{loop: func(ctx context.Context) error {
 		_ = setRecovery(name)
 		return loop(ctx)
-	}})
+	}}
+	if err := svc.Run(name, h); err != nil {
+		return err
+	}
+	return h.failure
 }

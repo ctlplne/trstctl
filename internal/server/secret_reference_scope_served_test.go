@@ -46,7 +46,7 @@ func TestServedSecretReferencesIntoRestrictedEnvironmentsNeedAGrantA235L2(t *tes
 		}
 		return raw
 	}
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", map[string]any{"slug": "vault235", "environments": []any{
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", map[string]any{"admins": []string{"a235l2-admin"}, "slug": "vault235", "environments": []any{
 		map[string]any{"slug": "dev"}, map[string]any{"slug": "prod", "restricted": true},
 	}}, http.StatusCreated)
 	call(admin, http.MethodPut, "/api/v1/secrets/projects/vault235/members/a235l2-member",

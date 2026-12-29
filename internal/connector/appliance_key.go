@@ -34,6 +34,11 @@ type ApplianceKeyRequest struct {
 	// (Cisco ISE's CSR IDs). The generator reuses that request; empty asks
 	// for a new one.
 	Reference string
+	// Target is the destination's routing name, which names the binding that
+	// would take the key where the connector's own settings do not.
+	Target string `json:",omitempty"`
+	// SoftwareKeyAllowed is as in Deployment.
+	SoftwareKeyAllowed bool `json:",omitempty"`
 }
 
 // ApplianceKey is a key the appliance holds and the CSR that requests a
@@ -112,7 +117,6 @@ func IsApplianceKeyObjectName(name string) bool {
 // checked against the code in both directions: a family listed here must
 // implement ApplianceKeyGenerator, and one that implements it must be listed.
 var applianceKeyFamilies = []string{
-	"a10",
 	"cisco",
 	"f5",
 	"netscaler",

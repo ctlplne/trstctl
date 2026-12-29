@@ -1,5 +1,9 @@
 # MCP authorization with a trstctl agent identity
 
+This page is about an agent that calls **other companies' MCP servers** with its
+trstctl identity. To let an AI assistant call trstctl itself, read
+[Connect an AI assistant](connect-an-assistant.md).
+
 An MCP server that follows the MCP authorization specification (revision
 2026-07-28) is an OAuth resource server: it accepts access tokens issued by your
 authorization server for that MCP server only. This page shows how an agent that

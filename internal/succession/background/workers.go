@@ -30,6 +30,7 @@ import (
 	"trstctl.com/trstctl/internal/succession/recovery"
 	"trstctl.com/trstctl/internal/succession/retirement"
 	pcasstore "trstctl.com/trstctl/internal/succession/store"
+	"trstctl.com/trstctl/internal/tenancy"
 	"trstctl.com/trstctl/internal/translog"
 )
 
@@ -78,6 +79,51 @@ func intervalOr(raw string, fallback time.Duration) time.Duration {
 	return d
 }
 
+// retryAfter is the longest wait after a pass that failed, however long the interval is.
+const retryAfter = time.Minute
+
+// repeat runs pass at once and then at every interval. A pass tries every tenant before it
+// reports what failed. After a failed one, repeat waits a little and returns the error: the
+// host counts it, logs it and starts the worker again.
+func repeat(ctx context.Context, interval time.Duration, pass func(context.Context) error) error {
+	for {
+		failed := pass(ctx)
+		wait := interval
+		if failed != nil {
+			wait = min(interval, retryAfter)
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		if failed != nil {
+			return failed
+		}
+	}
+}
+
+// eachTenant does work for every tenant. What fails for one is reported after the others
+// have had their turn.
+func eachTenant(ctx context.Context, worker string, tenants []corestore.Tenant, work func(ctx context.Context, tenantID string) error) error {
+	var failures corestore.RowFailures
+	for _, tenant := range tenants {
+		err := work(ctx, tenant.TenantID)
+		if errors.Is(err, tenancy.ErrServiceUnavailable) {
+			continue // a tenant out of service has its turn when it is back
+		}
+		if stop := failures.Keep(ctx, "tenant "+tenant.TenantID, err); stop != nil {
+			return fmt.Errorf("%s: %w", worker, stop)
+		}
+	}
+	if err := failures.Err(); err != nil {
+		return fmt.Errorf("%s: %w", worker, err)
+	}
+	return nil
+}
+
 type checkpointWorker struct {
 	store    *corestore.Store
 	repo     *pcasstore.Repo
@@ -90,23 +136,7 @@ type checkpointWorker struct {
 
 func (w *checkpointWorker) Name() string { return "pcas.checkpoints" }
 
-func (w *checkpointWorker) Run(ctx context.Context) error {
-	if err := w.runOnce(ctx); err != nil {
-		return err
-	}
-	t := time.NewTicker(w.interval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-t.C:
-			if err := w.runOnce(ctx); err != nil {
-				return err
-			}
-		}
-	}
-}
+func (w *checkpointWorker) Run(ctx context.Context) error { return repeat(ctx, w.interval, w.runOnce) }
 
 func (w *checkpointWorker) runOnce(ctx context.Context) error {
 	if w.store == nil || w.repo == nil || w.signer == nil {
@@ -120,8 +150,8 @@ func (w *checkpointWorker) runOnce(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("pcas checkpoint worker: list tenants: %w", err)
 	}
-	for _, t := range tenants {
-		records, err := w.repo.ListRecords(ctx, t.TenantID)
+	return eachTenant(ctx, "pcas checkpoint worker", tenants, func(ctx context.Context, tenantID string) error {
+		records, err := w.repo.ListRecords(ctx, tenantID)
 		if err != nil {
 			return err
 		}
@@ -136,11 +166,11 @@ func (w *checkpointWorker) runOnce(ctx context.Context) error {
 		// placeholder root could not. (PCAS-audit E-3b.)
 		logHead, err := transparencyHead(records)
 		if err != nil {
-			return fmt.Errorf("pcas checkpoint worker: transparency-log head: %w", err)
+			return fmt.Errorf("transparency-log head: %w", err)
 		}
 		logTreeSize, err := checkpointTreeSize(logHead.TreeSize)
 		if err != nil {
-			return fmt.Errorf("pcas checkpoint worker: %w", err)
+			return err
 		}
 		for _, rec := range latestByIdentity(records) {
 			fields := recordFields(rec)
@@ -148,7 +178,7 @@ func (w *checkpointWorker) runOnce(ctx context.Context) error {
 			cp := succession.SignedEpochCheckpoint{
 				DeploymentScope: fields.DeploymentScope,
 				IdentityID:      rec.IdentityID,
-				TenantID:        t.TenantID,
+				TenantID:        tenantID,
 				Epoch:           rec.Epoch,
 				Algorithm:       crypto.Algorithm(rec.SuccessorAlg),
 				PublicKeyDER:    rec.SuccessorPub,
@@ -158,13 +188,13 @@ func (w *checkpointWorker) runOnce(ctx context.Context) error {
 			}
 			signed, err := succession.SignEpochCheckpoint(crypto.SignerFromDigestSigner(cpSigner), cp)
 			if err != nil {
-				return fmt.Errorf("pcas checkpoint worker: sign checkpoint: %w", err)
+				return fmt.Errorf("sign checkpoint: %w", err)
 			}
 			raw, err := json.Marshal(signed)
 			if err != nil {
 				return err
 			}
-			if err := w.repo.SaveCheckpoint(ctx, t.TenantID, pcasstore.EpochCheckpoint{
+			if err := w.repo.SaveCheckpoint(ctx, tenantID, pcasstore.EpochCheckpoint{
 				IdentityID:     signed.IdentityID,
 				Epoch:          signed.Epoch,
 				LogTreeSize:    signed.LogTreeSize,
@@ -175,8 +205,8 @@ func (w *checkpointWorker) runOnce(ctx context.Context) error {
 				return err
 			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 func (w *checkpointWorker) checkpointSigner(ctx context.Context) (*signing.RemoteSigner, error) {
@@ -207,23 +237,7 @@ type misissuanceWorker struct {
 
 func (w *misissuanceWorker) Name() string { return "pcas.misissuance" }
 
-func (w *misissuanceWorker) Run(ctx context.Context) error {
-	if err := w.runOnce(ctx); err != nil {
-		return err
-	}
-	t := time.NewTicker(w.interval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-t.C:
-			if err := w.runOnce(ctx); err != nil {
-				return err
-			}
-		}
-	}
-}
+func (w *misissuanceWorker) Run(ctx context.Context) error { return repeat(ctx, w.interval, w.runOnce) }
 
 func (w *misissuanceWorker) runOnce(ctx context.Context) error {
 	if w.store == nil || w.repo == nil {
@@ -233,8 +247,8 @@ func (w *misissuanceWorker) runOnce(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("pcas misissuance worker: list tenants: %w", err)
 	}
-	for _, t := range tenants {
-		rows, err := w.repo.ListRecords(ctx, t.TenantID)
+	return eachTenant(ctx, "pcas misissuance worker", tenants, func(ctx context.Context, tenantID string) error {
+		rows, err := w.repo.ListRecords(ctx, tenantID)
 		if err != nil {
 			return err
 		}
@@ -249,7 +263,7 @@ func (w *misissuanceWorker) runOnce(ctx context.Context) error {
 		// A second record for an occupied epoch cannot be a row of the record
 		// table (one row per identity and epoch); it is kept beside it, and
 		// joins the scan here so the two are compared (N0271).
-		conflicts, err := w.repo.ListRecordConflicts(ctx, t.TenantID)
+		conflicts, err := w.repo.ListRecordConflicts(ctx, tenantID)
 		if err != nil {
 			return err
 		}
@@ -261,19 +275,19 @@ func (w *misissuanceWorker) runOnce(ctx context.Context) error {
 			}
 		}
 		if len(records) < 2 {
-			continue
+			return nil
 		}
 		detections, err := monitor.New(map[string][]byte{}, nil).ScanAll(ctx, records)
 		if err != nil {
 			return err
 		}
 		for _, det := range detections {
-			if err := w.saveDetection(ctx, t.TenantID, det); err != nil {
+			if err := w.saveDetection(ctx, tenantID, det); err != nil {
 				return err
 			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // saveDetection records one detected equivocation once.
@@ -295,7 +309,7 @@ func (w *misissuanceWorker) saveDetection(ctx context.Context, tenantID string, 
 	}
 	if det.Event.Type != "" && w.log != nil {
 		if _, err := w.log.Append(ctx, det.Event); err != nil {
-			return fmt.Errorf("pcas misissuance worker: append event: %w", err)
+			return fmt.Errorf("append event: %w", err)
 		}
 	}
 	return w.repo.SaveMisissuance(ctx, tenantID, pcasstore.Misissuance{

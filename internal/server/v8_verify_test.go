@@ -96,9 +96,8 @@ func TestV8L2CloneOfALiveHostRedeemsItsPinnedDeployKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// An agents:write principal mints a token pinned to the LIVE victim's name.
-	writer := seedScopedToken(t, h.store, h.tenant, "agents:write")
-	token := mintServedEnrollmentToken(t, h.servedHarness, writer, "v8-l2-clone", victim)
+	// Somebody holds a token that is pinned to the LIVE victim's name.
+	token := tokenFromBeforeTheEnrollment(t, h.servedHarness, victim)
 	clone, st, body := v8Enroll(t, h.servedHarness, token, victim)
 	if st != http.StatusOK {
 		t.Logf("second enrollment for the live host refused (%d %s): the secure outcome", st, body)

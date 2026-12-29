@@ -288,7 +288,7 @@ func newPlainAuditVerifyFixture(t *testing.T) plainAuditVerifyFixture {
 	}
 	return plainAuditVerifyFixture{signer: signer, keysPath: path,
 		bundle: audit.Bundle{TenantID: "plain-customer", GeneratedAt: at.Add(time.Minute), Query: audit.Query{TenantID: "plain-customer"}, Records: records, Count: len(records), ChainHead: head},
-		anchor: auditanchor.Anchor{Kind: auditanchor.KindNone, ChainHead: head, Detail: "anchoring requires an Enterprise licence"}}
+		anchor: auditanchor.Anchor{Kind: auditanchor.KindNone, ChainHead: head, Detail: "anchoring requires an Enterprise license"}}
 }
 
 func (f plainAuditVerifyFixture) envelope(t *testing.T, bundle audit.Bundle, anchor auditanchor.Anchor) []byte {
@@ -314,4 +314,31 @@ func runPlainAuditVerify(t *testing.T, artifact []byte, flags ...string) (int, [
 	args := append([]string{"audit", "verify"}, flags...)
 	code := cli.Run(t.Context(), args, cli.Env{Server: "https://must-not-be-contacted.invalid"}, bytes.NewReader(artifact), &stdout, &stderr)
 	return code, stdout.Bytes(), stderr.String()
+}
+
+// A signed export that states the selection it was asked for prints that
+// statement from the verified bundle; one whose identifiers were changed is refused.
+func TestAuditVerifyPrintsTheStatedSelection(t *testing.T) {
+	t.Parallel()
+	f := newPlainAuditVerifyFixture(t)
+	bundle := f.bundle
+	bundle.Query.About = audit.NewAbout("site01.web.test", "name", "site01.web.test", []string{"ident-one", "cert-one"}, nil)
+	code, stdout, stderr := runPlainAuditVerify(t, f.envelope(t, bundle, f.anchor), "--artifact", "-", "--audit-jwks", f.keysPath)
+	if code != 0 {
+		t.Fatalf("exit=%d stderr=%q", code, stderr)
+	}
+	var result auditanchor.VerificationResult
+	if err := json.Unmarshal(stdout, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.About == nil || result.About.Asked != "site01.web.test" || result.About.IdentifierCount != 2 || strings.Join(result.About.Identifiers, ",") != "cert-one,ident-one" {
+		t.Fatalf("receipt does not state the selection: %s", stdout)
+	}
+
+	forged := *bundle.Query.About
+	forged.Identifiers = []string{"cert-one"}
+	bundle.Query.About = &forged
+	if code, _, _ := runPlainAuditVerify(t, f.envelope(t, bundle, f.anchor), "--artifact", "-", "--audit-jwks", f.keysPath); code == 0 {
+		t.Fatal("a selection whose identifiers do not match its count and digest verified")
+	}
 }

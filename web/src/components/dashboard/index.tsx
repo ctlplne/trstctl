@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 export function DashboardGrid({ children, className }: { children: ReactNode; className?: string }) {
@@ -44,6 +44,10 @@ export function AttentionList({ children, ariaLabel }: { children: ReactNode; ar
   );
 }
 
-export function AttentionRow({ children, className }: { children: ReactNode; className?: string }) {
-  return <li className={cn("flex items-center gap-3 py-2 text-body", className)}>{children}</li>;
+export function AttentionRow({ children, className, ...rest }: { children: ReactNode; className?: string } & HTMLAttributes<HTMLLIElement>) {
+  return (
+    <li className={cn("flex items-center gap-3 py-2 text-body", className)} {...rest}>
+      {children}
+    </li>
+  );
 }

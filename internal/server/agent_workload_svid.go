@@ -4,12 +4,15 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/protocols/spiffe"
 )
@@ -46,10 +49,11 @@ func (a *agentService) FetchWorkloadSVID(ctx context.Context, req *transport.Fet
 		return nil, status.Error(codes.FailedPrecondition,
 			"this control plane does not serve workload identity")
 	}
-	if req == nil || len(req.PublicKeyDER) == 0 {
+	bundleOnly := req != nil && req.JWTBundle
+	if req == nil || (len(req.PublicKeyDER) == 0 && !bundleOnly) {
 		return nil, status.Error(codes.InvalidArgument, "public_key_der is required")
 	}
-	if len(req.Selectors) == 0 {
+	if len(req.Selectors) == 0 && !bundleOnly {
 		// No observation means no claim, and a claim of nothing must not match
 		// an entry that requires nothing — entries with no selectors are
 		// already unreachable by construction, and this keeps the request side
@@ -73,6 +77,9 @@ func (a *agentService) FetchWorkloadSVID(ctx context.Context, req *transport.Fet
 	resp, err := a.issueWorkloadSVID(ctx, info.TenantID, nodeID, req)
 	if err != nil {
 		return nil, err
+	}
+	if bundleOnly {
+		return resp, nil
 	}
 	a.recordAgentJobEvent(ctx, info.TenantID, "spiffe.workload.svid_issued_via_agent", map[string]any{
 		"agent": info.CommonName, "node": nodeID,
@@ -113,6 +120,18 @@ func (s *Server) issueWorkloadSVID(
 	wl := s.protocols.spiffe.wl
 	out := &transport.FetchWorkloadSVIDResponse{}
 
+	if req.JWTBundle {
+		bundle, err := wl.FetchJWTBundle(ctx)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "fetch JWT bundle: %v", err)
+		}
+		if out.JWTBundle, err = json.Marshal(bundle); err != nil {
+			return nil, status.Errorf(codes.Internal, "marshal JWT bundle: %v", err)
+		}
+		out.TrustDomain = wl.TrustDomain()
+		return out, nil
+	}
+
 	if len(req.Audience) > 0 {
 		jwts, err := wl.FetchJWTSVIDsForNode(ctx, nodeID, req.Audience, req.Selectors)
 		if err != nil {
@@ -132,6 +151,7 @@ func (s *Server) issueWorkloadSVID(
 		return nil, workloadSVIDError(err)
 	}
 	for _, svid := range svids {
+		s.noteSPIFFEIssuance(svid.SPIFFEID, svid.CertChain, nodeID)
 		out.X509SVIDs = append(out.X509SVIDs, transport.WorkloadX509SVID{
 			SPIFFEID: svid.SPIFFEID, CertChainDER: svid.CertChain,
 			ExpiresAtUnix: svid.ExpiresAt.Unix(),
@@ -150,6 +170,10 @@ func (s *Server) issueWorkloadSVID(
 // but an entry that exists and has not been scoped to this node, which reads as
 // "my registration is right there and the workload still cannot get an SVID".
 func workloadSVIDError(err error) error {
+	if errors.Is(err, spiffe.ErrHeld) {
+		return status.Error(codes.PermissionDenied,
+			"this identity was revoked and is held; a person has to release it (trstctl-cli workloads identities release)")
+	}
 	if errors.Is(err, spiffe.ErrNoIdentity) {
 		return status.Error(codes.PermissionDenied,
 			"no registration entry is both matched by these selectors and scoped to this node; "+
@@ -181,4 +205,18 @@ func workloadAPIPosture(inv map[string]int64) (served bool, svids int64, reporte
 		return false, 0, false
 	}
 	return raw != 0, inv[workloadAPIIssuedKey], true
+}
+
+// noteSPIFFEIssuance remembers the newest SVID fetched for an entry.
+func (s *Server) noteSPIFFEIssuance(spiffeID string, chain [][]byte, nodeID string) {
+	if s.protocols == nil || s.protocols.spiffe == nil || len(chain) == 0 {
+		return
+	}
+	info, err := certinfo.Inspect(chain[0])
+	if err != nil {
+		return
+	}
+	s.protocols.spiffe.issued.record(spiffeID, spiffeIssuance{
+		Serial: info.SerialNumber, NotAfter: info.NotAfter, Agent: agentNameFromNode(nodeID), IssuedAt: time.Now().UTC(),
+	})
 }

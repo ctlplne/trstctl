@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"trstctl.com/trstctl/internal/authz"
 )
 
 // DecodeJSON is the licensed-route wrapper for the core request decoder.
@@ -18,6 +20,9 @@ func DecodeJSON(r *http.Request, v any) error { return decodeJSON(r, v) }
 func DecodeJSONStrict(r *http.Request, v any) error {
 	return decodeJSONWithLimitOptions(r, v, defaultRESTJSONBodyLimit, true)
 }
+
+// DecodeOptionalJSON is DecodeJSONStrict for a body that may be left out.
+func DecodeOptionalJSON(r *http.Request, v any) error { return decodeOptionalJSON(r, v) }
 
 // AuthenticatedPrincipalSubject returns the exact authenticated subject already
 // placed in the request context by the shared authorization middleware. Licensed
@@ -55,6 +60,31 @@ func ErrorDetail(err error) string {
 	return ""
 }
 
+// Permits reports whether the authenticated caller holds perm in the tenant at
+// this moment, by role and by policy, so that a licensed handler never gives
+// anybody more than they have.
+func (a *API) Permits(r *http.Request, tenantID string, perm authz.Permission) bool {
+	principal, err := a.principal(r)
+	scope := authz.Scope{TenantID: tenantID}
+	return err == nil && principal.Can(perm, scope) && a.checkABAC(r.Context(), r, principal, perm, scope) == nil
+}
+
+// SubjectRights answers what a person holds now, whoever is asking: their roles
+// while they are a member, else the scopes of their live access keys. A licensed
+// route uses it to notice that somebody who agreed to something no longer could.
+func (a *API) SubjectRights(ctx context.Context, tenantID, subject string) (func(authz.Permission) bool, error) {
+	found, err := a.secretAccessSubjectOf(ctx, tenantID, subject)
+	if err != nil {
+		return nil, err
+	}
+	return found.can, nil
+}
+
+// MutateWithBodyLimit is Mutate for a licensed route that takes a larger file.
+func (a *API) MutateWithBodyLimit(w http.ResponseWriter, r *http.Request, idempotencyKey string, limit int64, fn func(ctx context.Context, tenantID string) (int, any, error)) {
+	a.mutateWithBodyLimit(w, r, idempotencyKey, limit, fn)
+}
+
 // Mutate runs a licensed mutating handler through the same idempotency path as
 // core routes.
 func (a *API) Mutate(w http.ResponseWriter, r *http.Request, idempotencyKey string, fn func(ctx context.Context, tenantID string) (int, any, error)) {
@@ -85,4 +115,17 @@ func (a *API) WriteError(w http.ResponseWriter, err error) { a.writeError(w, err
 
 func (a *API) WriteProblemUnauthorized(w http.ResponseWriter) {
 	a.writeProblem(w, problemUnauthorized())
+}
+
+// MutateDurable is Mutate for a licensed command that records its own steps and
+// waits for workers, so it holds no database transaction while it runs.
+func (a *API) MutateDurable(w http.ResponseWriter, r *http.Request, idempotencyKey string, fn func(ctx context.Context, tenantID string) (int, any, error)) {
+	a.mutateDurable(w, r, idempotencyKey, fn)
+}
+
+// PrincipalPermits asks for another person what Permits asks for the caller: the
+// right itself and every rule about the address of r.
+func (a *API) PrincipalPermits(r *http.Request, principal authz.Principal, perm authz.Permission) bool {
+	scope := authz.Scope{TenantID: principal.TenantID}
+	return principal.Can(perm, scope) && a.checkABAC(r.Context(), r, principal, perm, scope) == nil
 }

@@ -40,7 +40,7 @@ func (o *Orchestrator) reconcileAPITokenRevocation(ctx context.Context, command 
 				}
 				if current.Event.ID != command.Event.ID || !bytes.Equal(current.Event.Data, command.Event.Data) ||
 					!reflect.DeepEqual(current.Event.Actor, command.Event.Actor) {
-					return errors.New("orchestrator: API-token revocation command changed during recovery")
+					return store.Contradiction(errors.New("orchestrator: API-token revocation command changed during recovery"))
 				}
 				var retained events.Event
 				var found bool
@@ -56,7 +56,7 @@ func (o *Orchestrator) reconcileAPITokenRevocation(ctx context.Context, command 
 						!retained.Time.Equal(current.Event.Time) ||
 						!bytes.Equal(retained.Data, current.Event.Data) ||
 						!reflect.DeepEqual(retained.Actor, current.Event.Actor) {
-						return errors.New("orchestrator: retained API-token revocation conflicts with first command")
+						return store.Contradiction(errors.New("orchestrator: retained API-token revocation conflicts with first command"))
 					}
 				} else {
 					retained, err = o.log.Append(barrierCtx, current.Event)
@@ -78,22 +78,27 @@ func (o *Orchestrator) ReconcilePendingAPITokenRevocations(ctx context.Context) 
 		return 0, err
 	}
 	healed := 0
+	var pass store.RecoveryPass
 	for _, tenant := range tenants {
 		for {
-			pending, err := o.store.ListPendingAPITokenRevocations(ctx, tenant.TenantID, 100)
+			pending, err := o.store.ListPendingAPITokenRevocations(ctx, tenant.TenantID, 100, pass.Commands(tenant.TenantID)...)
+			unreadable, err := pass.Absorb(err)
 			if err != nil {
 				return healed, err
 			}
-			if len(pending) == 0 {
+			if len(pending) == 0 && unreadable == 0 {
 				break
 			}
 			for _, command := range pending {
 				if err := o.reconcileAPITokenRevocation(ctx, command, false); err != nil {
-					return healed, fmt.Errorf("orchestrator: reconcile API-token revocation %s: %w", command.Event.ID, err)
+					if err := pass.Keep(tenant.TenantID, command.Event.ID, err); err != nil {
+						return healed, fmt.Errorf("orchestrator: reconcile API-token revocation %s: %w", command.Event.ID, err)
+					}
+					continue
 				}
 				healed++
 			}
 		}
 	}
-	return healed, nil
+	return healed, pass.Err()
 }

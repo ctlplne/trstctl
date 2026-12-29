@@ -295,6 +295,9 @@ func jsonFieldsOf(v any) []agentField {
 	fields := make([]agentField, 0, t.NumField())
 	for i := 0; i < t.NumField(); i++ {
 		sf := t.Field(i)
+		if !sf.IsExported() {
+			continue // it does not travel
+		}
 		name, opts, _ := strings.Cut(sf.Tag.Get("json"), ",")
 		if name == "" || name == "-" {
 			name = sf.Name

@@ -99,13 +99,13 @@ func TestServedHistoryReadsStayFairUnderOneTenantsLargeHistoryLoadC0312(t *testi
 		go func(route string) {
 			defer wg.Done()
 			<-start
-			req, err := http.NewRequest(http.MethodGet, h.ts.URL+route, nil)
+			req, err := http.NewRequest(http.MethodGet, h.ts.URL+route, nil) // #nosec G704 -- fixed routes of the test's own server (CWE-918)
 			if err != nil {
 				t.Error(err)
 				return
 			}
 			req.Header.Set("Authorization", "Bearer "+tokA)
-			resp, err := h.ts.Client().Do(req)
+			resp, err := h.ts.Client().Do(req) // #nosec G704 -- fixed routes of the test's own server (CWE-918)
 			if err != nil {
 				t.Error(err)
 				return

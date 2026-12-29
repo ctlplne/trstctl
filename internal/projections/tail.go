@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -106,6 +107,11 @@ func (w *TailWorker) Run(ctx context.Context) error {
 	}
 	runCtx, cancelRun := context.WithCancel(ctx)
 	var sampler sync.WaitGroup
+	sampler.Add(1)
+	go func() {
+		defer sampler.Done()
+		w.retryHeldErasureLoop(runCtx)
+	}()
 	if w.sampler != nil {
 		sampler.Add(1)
 		go func() {
@@ -249,7 +255,9 @@ func (w *TailWorker) Run(ctx context.Context) error {
 						case skip:
 							return w.proj.applyEventProjections(ownerCtx, e)
 						case isTenantLifecycleEventType(e.Type):
-							return w.proj.ApplyRetainedTenantLifecycle(ownerCtx, e)
+							return w.proj.holdFailedErasure(ownerCtx, e, func() error {
+								return w.proj.ApplyRetainedTenantLifecycle(ownerCtx, e)
+							})
 						default:
 							// The command side can project before this durable consumer ACKs
 							// the same event. Use retained-history replay semantics for the
@@ -378,4 +386,50 @@ func (w *TailWorker) sampleLagLoop(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// heldErasureRetryPeriod is how often a waiting customer erasure is tried again.
+const heldErasureRetryPeriod = 15 * time.Second
+
+func (w *TailWorker) retryHeldErasureLoop(ctx context.Context) {
+	t := time.NewTicker(heldErasureRetryPeriod)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := w.RetryHeldErasures(ctx); err != nil && ctx.Err() == nil {
+				slog.WarnContext(ctx, "a waiting customer erasure failed again", slog.String("error", err.Error()))
+			}
+		}
+	}
+}
+
+// RetryHeldErasures tries each waiting erasure once. One that still fails keeps
+// waiting and does not keep the others from being tried. The erasure removes its
+// own waiting row when it succeeds.
+func (w *TailWorker) RetryHeldErasures(ctx context.Context) error {
+	waiting, err := w.proj.store.HeldTenantErasures(ctx)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, held := range waiting {
+		e, found, err := w.log.EventByID(ctx, held.EventID)
+		if err == nil && (!found || e.Sequence != held.Sequence || e.TenantID != held.TenantID || e.Type != EventTenantOffboarded) {
+			err = errors.New("projections: the retained erasure event is not the one that waits")
+		}
+		if err == nil {
+			err = w.proj.store.WithRestoreActivity(ctx, held.TenantID, uuid.NewString(), "worker", "held-erasure",
+				func(owned context.Context) error { return w.proj.ApplyRetainedTenantLifecycle(owned, e) })
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("tenant %s: %w", held.TenantID, err))
+			if recordErr := w.proj.store.HoldTenantErasure(ctx, held.TenantID, held.EventID, held.Sequence, held.Step); recordErr != nil {
+				failures = append(failures, recordErr)
+			}
+		}
+	}
+	return errors.Join(failures...)
 }

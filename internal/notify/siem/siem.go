@@ -73,6 +73,10 @@ func New(endpoint string, token []byte, opts ...Option) *Channel {
 // Name identifies the channel.
 func (c *Channel) Name() string { return "siem" }
 
+func (c *Channel) TestDestination() (notify.TestDestination, error) {
+	return notify.IdentifyTestDestination(c.token, c.endpoint, c.source), nil
+}
+
 // Notify posts one structured event. Delivery is at-least-once via the notification
 // outbox, so collectors should deduplicate using tenant_id plus alert identifiers.
 func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
@@ -123,8 +127,8 @@ func scrubEndpoint(err error, endpoint string) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, netsec.ErrSSRFBlocked) {
-		return netsec.ErrSSRFBlocked
+	if refusal := notify.RedactedPolicyRefusal(err); refusal != nil {
+		return refusal
 	}
 	if endpoint != "" && strings.Contains(err.Error(), endpoint) {
 		return errRedacted
@@ -157,3 +161,6 @@ func (e *apiError) Error() string {
 // DeliverySettled reports that the receiver answered with an error status, so
 // nothing is still running on its side (notification outcome rule).
 func (e *apiError) DeliverySettled() bool { return true }
+
+// HTTPStatus is the status the receiver answered with, for the delivery failure class.
+func (e *apiError) HTTPStatus() int { return e.status }

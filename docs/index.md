@@ -52,8 +52,12 @@ complete task, choose a journey:
 - [Manage application secrets](journeys/manage-secrets.md)
 - [Issue and trust SSH at scale](journeys/ssh-at-scale.md)
 - [Replace your existing certificate authority (optional)](journeys/migrate-from-existing-ca.md)
+- [Set up a production installation](production.md), with its own signer and the
+  [approval authority](approval-authority.md).
 
-Starting from a specific place? [Web servers: Apache, NGINX, and IIS on one host](start-here/web-servers.md)
+Starting from a specific place? [Web servers: Apache, NGINX, and IIS on one host](start-here/web-servers.md),
+[Certificates you already have](start-here/existing-estate.md),
+[An enterprise-wide evaluation](start-here/enterprise-evaluation.md)
 and [Managed service providers](start-here/managed-service-providers.md) each begin
 where that reader stands.
 
@@ -62,7 +66,8 @@ where that reader stands.
 Open [Respond to a compromise](journeys/respond-to-compromise.md). It starts with
 evidence preservation and blast-radius discovery, then replaces and revokes in an
 order designed to avoid turning containment into an outage. Keep the
-[incident-response runbook](runbooks/incident-response.md) open during the event.
+[incident-response runbook](runbooks/incident-response.md) and
+[what to do when an identity leaked](runbooks/leaked-identity.md) open during the event.
 
 ### I need assurance evidence
 

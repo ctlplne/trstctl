@@ -17,7 +17,7 @@ import (
 )
 
 func TestLocalActivationInterrupted(t *testing.T) {
-	for _, scenario := range []string{"second-write", "cancel", "partial-publish", "intervening-edit"} {
+	for _, scenario := range []string{"second-write", "cancel", "edit-before-publish", "partial-publish", "intervening-edit"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir := t.TempDir()
 			raw, err := NewLocalOps(LocalOpsConfig{AllowedRoots: []string{dir}})
@@ -54,11 +54,21 @@ func TestLocalActivationInterrupted(t *testing.T) {
 				if err := a.WriteFile(key, []byte("fixture")); err != nil {
 					t.Fatal(err)
 				}
+				// The host stopped between the two renames.
+				first := a.files[0]
+				if err := first.root.Rename(first.staged, first.rel); err != nil {
+					t.Fatal(err)
+				}
+				first.staged, first.installed = "", true
+			case "edit-before-publish":
+				if err := a.WriteFile(key, []byte("fixture")); err != nil {
+					t.Fatal(err)
+				}
 				if err := host.WriteFile(key, []byte("operator")); err != nil {
 					t.Fatal(err)
 				}
-				if err := a.ExecContext(ctx, "validate", nil); err == nil || !a.files[0].installed || a.files[1].installed {
-					t.Fatalf("expected interruption between renames: %v", err)
+				if err := a.ExecContext(ctx, "validate", nil); err == nil || a.files[0].installed || a.files[1].installed {
+					t.Fatalf("an operator's edit of one file must keep the whole set out: %v", err)
 				}
 				if got, err := host.ReadFile(key); err != nil || !bytes.Equal(got, []byte("operator")) {
 					t.Fatal("overwrote an operator's new file")
@@ -228,7 +238,7 @@ func TestLocalOpsRejectsShellAndSymlinkExecutables(t *testing.T) {
 	if _, err := NewLocalOps(LocalOpsConfig{
 		AllowedRoots: []string{root},
 		Actions:      []LocalAction{{LogicalName: "reload", Command: symlink}},
-	}); err == nil || !strings.Contains(err.Error(), "non-symlink") {
+	}); err == nil || !strings.Contains(err.Error(), "is a symbolic link") {
 		t.Fatalf("symlink action error = %v", err)
 	}
 }
@@ -302,3 +312,34 @@ func TestPreflightLocalOpsChecksPathsAndCommandsWithoutEffects(t *testing.T) {
 }
 
 func TestLocalOpsCommandHelper(t *testing.T) {}
+
+// A package manager often installs a program behind a symbolic link. The
+// profile still refuses the link, and the refusal names the program it points
+// to so the operator can check it and pin that path.
+func TestLocalActionSymlinkRefusalNamesTheResolvedProgram(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need extra privileges on Windows")
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "nginx")
+	if err := os.Symlink(executable, link); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = NewLocalOps(LocalOpsConfig{AllowedRoots: []string{t.TempDir()}, Actions: []LocalAction{{LogicalName: "nginx", Command: link, PassArgs: true}}})
+	if err == nil || !strings.Contains(err.Error(), "symbolic link to") || !strings.Contains(err.Error(), resolved) {
+		t.Fatalf("symlink refusal = %v, want it to name %s", err, resolved)
+	}
+	if _, err := NewLocalOps(LocalOpsConfig{AllowedRoots: []string{t.TempDir()}, Actions: []LocalAction{{LogicalName: "nginx", Command: resolved, PassArgs: true}}}); err != nil {
+		t.Fatalf("pinning the resolved program: %v", err)
+	}
+	if _, err := NewLocalOps(LocalOpsConfig{AllowedRoots: []string{t.TempDir()}, Actions: []LocalAction{{LogicalName: "nginx", Command: filepath.Join(t.TempDir(), "missing")}}}); err == nil || !strings.Contains(err.Error(), "cannot be read") {
+		t.Fatalf("missing program refusal = %v", err)
+	}
+}

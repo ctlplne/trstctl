@@ -1,48 +1,53 @@
 import { useSecretChangeDraft } from "./secrets/useSecretChangeDraft";
+import { CapabilityTag } from "@/components/CapabilityTag";
+import { readRows } from "@/lib/countAcrossPages";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { SecretChangePolicy } from "@/components/SecretChangePolicy";
 import { Eyebrow } from "@/components/typography";
-import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { AlertTriangle, Clock3, Copy, Eye, KeyRound, Loader2, MoreHorizontal, RefreshCw, RotateCw, Send, Trash2, UserRoundX } from "lucide-react";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { DataGridToolbar } from "@/components/DataGridToolbar";
 import { DetailDrawer } from "@/components/DetailDrawer";
+import { AccessKeyLedger } from "@/components/AccessKeyLedger";
 import { Dialog } from "@/components/Dialog";
 import { PageHeader } from "@/components/PageHeader";
 import { ProgressiveTaskList } from "@/components/ProgressiveTaskList";
 import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { useCan } from "@/components/rbac";
 import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
+import { SecretRotationHistory } from "./secrets/SecretRotationHistory";
 import { ErrorState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { ValueFormChangeNotice, isValueFormBlocker, type ValueFormFacts, valueFormRefusal } from "@/pages/secrets/ValueFormChange";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { SecretTree, ReferenceResolver, EnvDiffPanel, VersionHistory } from "@/components/secrets";
 import { formatDateTime as formatDate } from "@/i18n/format";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
+import type { MessageKey } from "@/i18n/messages";
 import {
   ApiError,
   api,
-  type APIToken,
-  type CloudSecretManagerIntegration,
+  type PendingApprovalRequest,
+  type APITokenList,
   type EphemeralCredential,
-  type KubernetesSecretOperator,
   type MachineAuthMethod,
   type MachineSession as MachineSessionRecord,
-  type Owner,
   type SecretApprovalAction,
   type SecretAccessPreview,
   type SecretMeta,
   type SecretStoreCreatePreview,
-  type SecretRepositoryScanPosture,
   type SecretRotation,
   type SecretRotationPreview,
   type SecretRotationRequest,
   type SecretRotationSchedule,
   type SecretRotationScheduleRun,
-  type SecretSyncTargetCatalog,
-  type SecretWorkloadInjection,
-  type ThirdPartySecretScanPosture,
-  type UnvaultedSecretPosture,
   type SecretValue,
 } from "@/lib/api";
 import {
@@ -64,13 +69,21 @@ import {
   type SecretRotationDueEvidence,
 } from "./secrets/SecretsPageParts";
 import { apiProblemMessage } from "@/lib/apiProblem";
+import { forgetCommand, recallCommand, rememberCommand, settleRefused } from "@/lib/openCommands";
+import { pendingScope } from "@/lib/pendingEndpointBindings";
 import { newIdempotencyKey } from "@/lib/apiTransport";
-import { useCapabilities, useCapabilityExecution } from "@/lib/capabilities";
+import { useCapabilities, useCapabilityExecution, useRuntimeOperationExecution } from "@/lib/capabilities";
+import { invalidateAppQueryKeys } from "@/lib/query";
+import { useSecretPosture } from "./secrets/useSecretPosture";
 import { SecretSyncWorkloadIdentityPanel } from "./secrets/SecretSyncWorkloadIdentityPanel";
+import { SecretDeliveriesPanel } from "./secrets/SecretDeliveriesPanel";
 import { PKISecretWorkflow } from "./secrets/PKISecretWorkflow";
 import { MachineAuthWorkflow } from "./secrets/MachineAuthWorkflow";
 import { SecretScanningWorkflow } from "./secrets/SecretScanningWorkflow";
 import { DynamicSecretWorkflow } from "./secrets/DynamicSecretWorkflow";
+import { hasShareToken, shareTokenFrom } from "./secrets/shareLink";
+import { fragmentWasLost } from "@/auth/keptFragment";
+import { who } from "@/lib/people";
 
 const SecretImport = lazy(() => import("@/components/secrets/SecretImport").then((module) => ({ default: module.SecretImport })));
 const SecretRotationScheduleTable = lazy(() =>
@@ -88,6 +101,7 @@ const DecoyFileWorkflow = lazy(() => import("./secrets/DecoyFileWorkflow").then(
 const DecoyKubernetesWorkflow = lazy(() => import("./secrets/DecoyKubernetesWorkflow").then((module) => ({ default: module.DecoyKubernetesWorkflow })));
 const TransitOperations = lazy(() => import("./secrets/TransitOperations").then((module) => ({ default: module.TransitOperations })));
 const SecretSyncWorkflow = lazy(() => import("./secrets/SecretSyncWorkflow").then((module) => ({ default: module.SecretSyncWorkflow })));
+const CloudFootprintPanel = lazy(() => import("./secrets/CloudFootprintPanel").then((module) => ({ default: module.CloudFootprintPanel })));
 const ScopedSyncsWorkflow = lazy(() => import("./secrets/ScopedSyncsWorkflow").then((module) => ({ default: module.ScopedSyncsWorkflow })));
 
 function SecretsWorkflowFallback() {
@@ -156,7 +170,7 @@ const secretsRouteUX = {
     answerKey: "secrets.route.enginesAnswer",
     detailKey: "secrets.route.enginesDetails",
     actionKey: "secrets.route.enginesAction",
-    destination: "/integrate",
+    focusID: "source-setup-heading",
   },
   scanning: {
     titleKey: "secrets.tabs.scanning",
@@ -191,19 +205,63 @@ function SecretsHealthLink({ to, label, urgent, icon }: { to: string; label: str
   );
 }
 
+const rotationWatchMs = 5000;
+
+/** What to say when a rotation that waited will never be carried out; a request that may still be approved has none. */
+function endedRotationKey(request: PendingApprovalRequest): MessageKey | undefined {
+  if (request.ended_reason === "withdrawn_by_requester") return "secrets.approvals.rotateWithdrawn";
+  if (request.status === "denied") return "secrets.approvals.rotateDenied";
+  if (request.status === "expired") return "secrets.approvals.rotateExpired";
+  if (request.status === "superseded") return "secrets.approvals.rotateSuperseded";
+  return undefined;
+}
+
 export function Secrets() {
+  const { user } = useAuth();
+  const { pathname } = useLocation();
+  const { t } = useTranslation();
+  const storeRead = useCan("secrets:read");
+  const decoyRead = useCan("decoys:read");
+  // A responder can inspect decoys without reading a single secret. Do this
+  // before mounting the store, its posture queries or any sibling engines.
+  if (!storeRead || (user && !hasPermission(user, "secrets:read"))) {
+    if (pathname !== "/secrets/engines" || !user?.tenant_id || !user.subject || !decoyRead || !hasPermission(user, "decoys:read")) {
+      return (
+        <div className="grid gap-3">
+          <h1 className="text-title font-semibold">{t("nav.item.secrets")}</h1>
+          <p role="alert">{t("secrets.awsHoney.accessDenied")}</p>
+        </div>
+      );
+    }
+    return (
+      <Suspense fallback={<SecretsWorkflowFallback />}>
+        <h1 className="text-title font-semibold">{t("secrets.route.engines")}</h1>
+        <p className="text-sm text-muted-foreground">{t("secrets.awsHoney.limited")}</p>
+        <AWSHoneyTokenWorkflow />
+      </Suspense>
+    );
+  }
+  return <SecretsWorkspace />;
+}
+
+function SecretsWorkspace() {
   const { t } = useTranslation();
   const { user } = useAuth();
   const { error: capabilityError, refetch: refreshCapabilities } = useCapabilities();
   const nativeStoreList = useCapabilityExecution("F63", "listSecrets");
   const canListStore = nativeStoreList.runnable && !capabilityError;
+  const writeStore = useCan("secrets:write");
+  const createAccess = useRuntimeOperationExecution("createSecret");
+  const previewAccess = useRuntimeOperationExecution("previewSecretCreate");
+  const importAccess = useRuntimeOperationExecution("importSecrets");
+  const canCreate = writeStore && createAccess.runnable && previewAccess.runnable && !capabilityError;
+  const canImport = writeStore && importAccess.runnable && !capabilityError;
   const loadGeneration = useRef<symbol | null>(null);
   const rotationScheduleList = useCapabilityExecution("F37", "listSecretRotationSchedules");
   const machineAuthMethodList = useCapabilityExecution("F58", "listMachineAuthMethods");
   const machineSessionList = useCapabilityExecution("F58", "listMachineSessions");
   const [overviewNow] = useState(() => Date.now());
   const location = useLocation();
-  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   // S-C2: the route decides the workspace; ?tab= is legacy-redirect input only.
   const tab = secretsTabFromPath(location.pathname);
@@ -218,6 +276,11 @@ export function Secrets() {
   const [loading, setLoading] = useState(true);
   const [storeProblem, setStoreProblem] = useState<{ status: number; message: string } | null>(null);
   const loadError = !canListStore || storeProblem !== null;
+  const readStore = useCan("secrets:read");
+  const previewOperation = useRuntimeOperationExecution("previewSecretAccess");
+  const valueOperation = useRuntimeOperationExecution("getSecret");
+  const canPlan = !loadError && readStore && previewOperation.runnable;
+  const canTestValue = canPlan && valueOperation.runnable;
   const [notice, setNotice] = useState<string | null>(null);
   const [secretSearch, setSecretSearch] = useState("");
   const [detailSecretName, setDetailSecretName] = useState<string | null>(null);
@@ -228,8 +291,6 @@ export function Secrets() {
   const [createOwnerID, setCreateOwnerID] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const createNameRef = useRef<HTMLInputElement>(null);
-  const [owners, setOwners] = useState<Owner[]>([]);
-  const [ownersAvailable, setOwnersAvailable] = useState<boolean | null>(null);
   const [createBusy, setCreateBusy] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [createPreview, setCreatePreview] = useState<SecretStoreCreatePreview | null>(null);
@@ -255,6 +316,15 @@ export function Secrets() {
     field: replacementField,
     prepare: prepareRotation,
   } = useSecretChangeDraft();
+  // The version of the secret that the person chose to rotate, so that a second rotation
+  // made meanwhile is not replaced without a word.
+  const rotateBase = useRef<string | undefined>(undefined);
+  const rotateRecord = items.find((item) => item.name === rotateName)?.edit_revision;
+  useEffect(() => {
+    rotateBase.current = rotateRecord;
+    // Only choosing another secret moves the base.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rotateName]);
   const [rotateBusy, setRotateBusy] = useState(false);
   const {
     name: deleteName,
@@ -267,10 +337,12 @@ export function Secrets() {
     prepare: prepareDeletion,
   } = useSecretChangeDraft();
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [rotateWaiting, setRotateWaiting] = useState<string | null>(null);
   const [approvalQueue, setApprovalQueue] = useState<SecretApprovalQueueItem[]>([]);
   const [approvalBusy, setApprovalBusy] = useState<string | null>(null);
 
   const [accessName, setAccessName] = useState("");
+  const accessAttempt = useRef<symbol | null>(null);
   const [accessEnvVar, setAccessEnvVar] = useState("DB_PASSWORD");
   const [accessResolve, setAccessResolve] = useState(false);
   const [accessReview, setAccessReview] = useState<{ requestKey: string; plan: SecretAccessPreview } | null>(null);
@@ -292,8 +364,7 @@ export function Secrets() {
   const [grantBusy, setGrantBusy] = useState(false);
   const [grantError, setGrantError] = useState<string | null>(null);
   const [grantResult, setGrantResult] = useState<{ id: string; token: string; subject: string; expiresAt?: string } | null>(null);
-  const [tokenRows, setTokenRows] = useState<APIToken[] | null>(null);
-  const [revokingTokenId, setRevokingTokenId] = useState<string | null>(null);
+  const [tokenRows, setTokenRows] = useState<APITokenList | null>(null);
   // C-S4 (DA-02 faithful): auth-method console state over the C-S2/C-S3
   // endpoints — methods projection + overlay, and the issued-session ledger.
   const canAdminMethods = useCan("secrets:write");
@@ -305,16 +376,12 @@ export function Secrets() {
   const [sessionError, setSessionError] = useState<string | null>(null);
 
   const [sharingTask, setSharingTask] = useState<"share" | "machine" | null>(null);
+  const [shareLinkToken, setShareLinkToken] = useState("");
+  const [sourceSetup, setSourceSetup] = useState(0);
   const [engineTask, setEngineTask] = useState<"dynamic" | "honeytokens" | "transit" | "pki" | null>(null);
 
-  const [repoScanPosture, setRepoScanPosture] = useState<SecretRepositoryScanPosture | null>(null);
-  const [thirdPartyPosture, setThirdPartyPosture] = useState<ThirdPartySecretScanPosture | null>(null);
-
-  const [cloudManagers, setCloudManagers] = useState<CloudSecretManagerIntegration | null>(null);
-  const [syncCatalog, setSyncCatalog] = useState<SecretSyncTargetCatalog | null>(null);
-  const [operatorPosture, setOperatorPosture] = useState<KubernetesSecretOperator | null>(null);
-  const [workloadInjection, setWorkloadInjection] = useState<SecretWorkloadInjection | null>(null);
-  const [unvaultedPosture, setUnvaultedPosture] = useState<UnvaultedSecretPosture | null>(null);
+  const { owners, ownersAvailable, repoScanPosture, thirdPartyPosture, cloudManagers, operatorPosture, workloadInjection, unvaultedPosture, syncCatalog } =
+    useSecretPosture();
 
   const [rotationRunKey, setRotationRunKey] = useState("");
   const [rotationRunOldRef, setRotationRunOldRef] = useState("");
@@ -322,17 +389,52 @@ export function Secrets() {
   const [rotationRunTarget, setRotationRunTarget] = useState("");
   const [rotationRunRemoteKey, setRotationRunRemoteKey] = useState("");
   const [rotationRunTTL, setRotationRunTTL] = useState("");
+  const rotationKeyInput = useRef<HTMLInputElement>(null);
+  const draftEmpty = ![rotationRunKey, rotationRunOldRef, rotationRunProvider, rotationRunTarget, rotationRunRemoteKey, rotationRunTTL].some(Boolean);
+  const [applicationLabels, setApplicationLabels] = useState("");
+  const [retirementDelay, setRetirementDelay] = useState("");
+  const [acceptedTerms, setAcceptedTerms] = useState<string | null>(null);
+  const staticProvider = !!rotationRunProvider.trim() && !/^(connector:|dynamic-lease:)/.test(rotationRunProvider.trim());
+  // Consent belongs to the displayed terms and the current operator only.
+  const termsKey = JSON.stringify([
+    user?.tenant_id,
+    user?.subject,
+    rotationRunProvider,
+    rotationRunKey,
+    rotationRunOldRef,
+    rotationRunTarget,
+    rotationRunRemoteKey,
+    rotationRunTTL,
+    applicationLabels,
+    retirementDelay,
+  ]);
+  const acceptedSinglePhase = staticProvider && termsKey === acceptedTerms;
+  const [acceptedFormTerms, setAcceptedFormTerms] = useState<string | null>(null);
+  const acceptedFormChange = staticProvider && termsKey === acceptedFormTerms;
   const [rotationRunBusy, setRotationRunBusy] = useState(false);
-  const [rotationRunError, setRotationRunError] = useState<string | null>(null);
+  const [rotationRunError, setRotationRunError] = useState<{ stage: "review" | "rejected" | "unknown"; message: string } | null>(null);
+  const uncertainRotation = rotationRunError?.stage === "unknown";
   const [rotationRun, setRotationRun] = useState<SecretRotation | null>(null);
   const [rotationPreview, setRotationPreview] = useState<{
     requestKey: string;
     request: SecretRotationRequest;
     plan: SecretRotationPreview;
+    termsKey: string;
+    idempotencyKey: string;
   } | null>(null);
   const rotationRequest = useMemo<SecretRotationRequest>(() => {
     const ttlSeconds = Number(rotationRunTTL.trim());
+    const consumers = staticProvider
+      ? applicationLabels
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+      : [];
     return {
+      ...(consumers.length ? { consumers } : {}),
+      ...(staticProvider && retirementDelay ? { retire_after_seconds: Number(retirementDelay) } : {}),
+      ...(acceptedSinglePhase ? { acknowledge_single_phase: true } : {}),
+      ...(acceptedFormChange ? { accept_value_form_change: true } : {}),
       key: rotationRunKey.trim(),
       old_ref: rotationRunOldRef.trim(),
       provider: rotationRunProvider.trim(),
@@ -340,16 +442,41 @@ export function Secrets() {
       ...(rotationRunRemoteKey.trim() ? { remote_key: rotationRunRemoteKey.trim() } : {}),
       ...(rotationRunTTL.trim() && Number.isInteger(ttlSeconds) && ttlSeconds > 0 ? { ttl_seconds: ttlSeconds } : {}),
     };
-  }, [rotationRunKey, rotationRunOldRef, rotationRunProvider, rotationRunRemoteKey, rotationRunTarget, rotationRunTTL]);
-  const rotationRequestKey = JSON.stringify(rotationRequest);
-  const reviewedRotation = rotationPreview?.requestKey === rotationRequestKey ? rotationPreview : null;
+  }, [
+    rotationRunKey,
+    rotationRunOldRef,
+    rotationRunProvider,
+    rotationRunRemoteKey,
+    rotationRunTarget,
+    rotationRunTTL,
+    staticProvider,
+    applicationLabels,
+    retirementDelay,
+    acceptedSinglePhase,
+    acceptedFormChange,
+  ]);
+  const rotationRequestKey = JSON.stringify([termsKey, rotationRequest]);
+  const canRotate = writeStore && !loadError && !capabilityError;
+  const reviewedRotation = canRotate && rotationPreview?.requestKey === rotationRequestKey ? rotationPreview : null;
+  const showConsent = canRotate && staticProvider && rotationPreview?.termsKey === termsKey && rotationPreview.plan.rotation_phase === "single_phase";
+  // The preview answers with the forms of the current and the new value; the
+  // generated type does not list them yet.
+  const formFacts: ValueFormFacts & { value_form_change?: boolean } = (rotationPreview?.plan ?? {}) as ValueFormFacts & { value_form_change?: boolean };
+  const showFormConsent = canRotate && staticProvider && rotationPreview?.termsKey === termsKey && formFacts.value_form_change === true;
 
   const [rotationSchedules, setRotationSchedules] = useState<SecretRotationSchedule[] | null>(null);
+  // The attention board looks at every stored secret, not the page the list
+  // shows: with more pages behind it, every page is read (up to a cap).
+  const [fullItems, setFullItems] = useState<SecretMeta[] | null>(null);
+  const [fullItemsCapped, setFullItemsCapped] = useState(false);
   const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
   const [scheduleName, setScheduleName] = useState("");
   const [scheduleKey, setScheduleKey] = useState("");
   const [scheduleOldRef, setScheduleOldRef] = useState("");
   const [scheduleProvider, setScheduleProvider] = useState("");
+  // The server refuses a destination that nobody configured; the form says so before it is sent.
+  const scheduleTarget = scheduleProvider.trim().startsWith("connector:") ? scheduleProvider.trim().slice("connector:".length).trim() : "";
+  const unknownScheduleTarget = !!scheduleTarget && !!syncCatalog && !syncCatalog.configured_targets.includes(scheduleTarget);
   const [scheduleInterval, setScheduleInterval] = useState("86400");
   // A201-L1: the lease lifetime each scheduled dynamic-lease rotation issues.
   const [scheduleTTL, setScheduleTTL] = useState("");
@@ -357,6 +484,10 @@ export function Secrets() {
   const [scheduleEnabled, setScheduleEnabled] = useState(true);
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
+  // Set when the server refuses a static schedule because it would change the
+  // form of the stored value; the operator may then accept the change.
+  const [scheduleFormChange, setScheduleFormChange] = useState<ValueFormFacts | null>(null);
+  const [scheduleAcceptForm, setScheduleAcceptForm] = useState(false);
   const [runDueBusy, setRunDueBusy] = useState(false);
   const [runDueError, setRunDueError] = useState<string | null>(null);
   const [dueRuns, setDueRuns] = useState<SecretRotationScheduleRun[] | null>(null);
@@ -389,43 +520,7 @@ export function Secrets() {
     }
     setLoading(true);
     try {
-      const posturePromise =
-        typeof api.secretRepositoryScanning === "function"
-          ? api.secretRepositoryScanning().catch(() => null)
-          : Promise.resolve<SecretRepositoryScanPosture | null>(null);
-      const thirdPartyPosturePromise =
-        typeof api.thirdPartySecretScanning === "function"
-          ? api.thirdPartySecretScanning().catch(() => null)
-          : Promise.resolve<ThirdPartySecretScanPosture | null>(null);
-      const syncCatalogPromise =
-        typeof api.secretSyncTargets === "function" ? api.secretSyncTargets().catch(() => null) : Promise.resolve<SecretSyncTargetCatalog | null>(null);
-      const cloudManagersPromise =
-        typeof api.cloudSecretManagers === "function"
-          ? api.cloudSecretManagers().catch(() => null)
-          : Promise.resolve<CloudSecretManagerIntegration | null>(null);
-      const operatorPosturePromise =
-        typeof api.kubernetesSecretOperator === "function"
-          ? api.kubernetesSecretOperator().catch(() => null)
-          : Promise.resolve<KubernetesSecretOperator | null>(null);
-      const workloadInjectionPromise =
-        typeof api.secretWorkloadInjection === "function"
-          ? api.secretWorkloadInjection().catch(() => null)
-          : Promise.resolve<SecretWorkloadInjection | null>(null);
-      const unvaultedPosturePromise =
-        typeof api.unvaultedSecrets === "function" ? api.unvaultedSecrets().catch(() => null) : Promise.resolve<UnvaultedSecretPosture | null>(null);
-      const ownersPromise = typeof api.owners === "function" ? api.owners().catch(() => null) : Promise.resolve<Owner[] | null>(null);
-      const pagePromise = canListStore ? api.secretPage({ limit: 20, cursor }) : Promise.resolve(null);
-      const [page, posture, thirdParty, catalog, cloudManagerPosture, operator, injection, unvaulted, ownerRows] = await Promise.all([
-        pagePromise,
-        posturePromise,
-        thirdPartyPosturePromise,
-        syncCatalogPromise,
-        cloudManagersPromise,
-        operatorPosturePromise,
-        workloadInjectionPromise,
-        unvaultedPosturePromise,
-        ownersPromise,
-      ]);
+      const page = canListStore ? await api.secretPage({ limit: 20, cursor }) : null;
       if (generation !== loadGeneration.current) return;
       if (canListStore && !page) throw new Error(t("secrets.store.unknown"));
       setStoreProblem(null);
@@ -435,28 +530,6 @@ export function Secrets() {
         setNextCursor(page.next_cursor);
         setAccessName((current) => current || page.items[0]?.name || "");
       }
-      if (posture) setRepoScanPosture(posture);
-      if (thirdParty) setThirdPartyPosture(thirdParty);
-      if (catalog) {
-        setSyncCatalog(catalog);
-      }
-      if (cloudManagerPosture) {
-        setCloudManagers(cloudManagerPosture);
-      }
-      if (operator) {
-        setOperatorPosture(operator);
-      }
-      if (injection) {
-        setWorkloadInjection(injection);
-      }
-      if (unvaulted) {
-        setUnvaultedPosture(unvaulted);
-      }
-      if (ownerRows) {
-        const orderedOwners = [...ownerRows].sort((left, right) => left.name.localeCompare(right.name));
-        setOwners(orderedOwners);
-      }
-      setOwnersAvailable(ownerRows !== null);
     } catch (err) {
       if (generation !== loadGeneration.current) return;
       const status = err instanceof ApiError ? err.status : 0;
@@ -468,7 +541,6 @@ export function Secrets() {
       }
       setReviewRequired(undefined);
       setStoreProblem({ status, message: apiProblemMessage(err, t("secrets.store.unknown")) });
-      setOwnersAvailable(false);
     } finally {
       if (generation === loadGeneration.current) setLoading(false);
     }
@@ -491,10 +563,29 @@ export function Secrets() {
       return Promise.resolve();
     }
     return Promise.resolve()
-      .then(() => api.secretRotationSchedules({ limit: 20 }))
-      .then((page) => setRotationSchedules(page.items ?? []))
+      .then(() => readRows(api.secretRotationSchedules, 10))
+      .then((page) => setRotationSchedules(page.items))
       .catch(() => undefined);
   };
+
+  // Further pages are read once, when the list first shows that it has them,
+  // and not again on each refresh. A list longer than the cap is said to be
+  // the first rows only.
+  const fullRead = useRef(false);
+  useEffect(() => {
+    if (loading || !nextCursor || fullRead.current) return;
+    fullRead.current = true;
+    void readRows(api.secretPage).then(
+      (page) => {
+        setFullItems(page.items);
+        setFullItemsCapped(page.more);
+      },
+      () => {
+        fullRead.current = false;
+      },
+    );
+  }, [loading, nextCursor]);
+  const overviewItems = nextCursor ? fullItems : items;
 
   useEffect(() => {
     if (!rotationScheduleList.checking) void refreshRotationSchedules();
@@ -507,7 +598,8 @@ export function Secrets() {
     [accessEnvVar, accessName, accessResolve, selectedMeta?.name],
   );
   const accessRequestKey = JSON.stringify(accessRequest);
-  const reviewedAccess = accessReview?.requestKey === accessRequestKey ? accessReview : null;
+  const reviewedAccess = canPlan && accessReview?.requestKey === accessRequestKey ? accessReview : null;
+  const readyToTest = reviewedAccess?.plan.ready && canTestValue;
   const ownerByID = useMemo(() => new Map(owners.map((owner) => [owner.id, owner])), [owners]);
   const filteredItems = useMemo(() => {
     const needle = secretSearch.trim().toLowerCase();
@@ -515,8 +607,8 @@ export function Secrets() {
     return items.filter((item) =>
       [
         item.name,
-        ownerByID.get(item.owner_id ?? "")?.name ?? "unassigned",
-        ownerByID.get(item.owner_id ?? "")?.environment ?? "",
+        ownerByID.get(item.owner_id ?? "")?.name ?? (item.owner_id && !ownersAvailable ? "" : "unassigned"),
+        item.environment ?? ownerByID.get(item.owner_id ?? "")?.environment ?? "",
         String(item.version ?? ""),
         item.created_at ?? "",
         item.updated_at ?? "",
@@ -526,9 +618,12 @@ export function Secrets() {
         .toLowerCase()
         .includes(needle),
     );
-  }, [items, ownerByID, secretSearch]);
+  }, [items, ownerByID, ownersAvailable, secretSearch]);
   const detailSecret = useMemo(() => items.find((item) => item.name === detailSecretName) ?? null, [detailSecretName, items]);
-  const unownedSecrets = useMemo(() => items.filter((item) => !item.owner_id || !ownerByID.has(item.owner_id)), [items, ownerByID]);
+  const unownedSecrets = useMemo(
+    () => (overviewItems ?? items).filter((item) => !item.owner_id || (ownersAvailable && !ownerByID.has(item.owner_id))),
+    [items, overviewItems, ownerByID, ownersAvailable],
+  );
   const overdueSchedules = useMemo(
     () =>
       (rotationSchedules ?? []).filter((schedule) => {
@@ -542,8 +637,13 @@ export function Secrets() {
     [rotationSchedules],
   );
   const leakedFindings = unvaultedPosture?.summary.leaked_secret_findings ?? 0;
-  const nativeStoreUnavailable = !capabilityError && !nativeStoreList.checking && nativeStoreList.unavailable?.code === "dependency_not_configured";
-  const secretOverviewComplete = !loading && !loadError && rotationSchedules !== null && unvaultedPosture !== null && ownersAvailable === true;
+  const independentChecksLive = Boolean(
+    unvaultedPosture && repoScanPosture && thirdPartyPosture && cloudManagers && operatorPosture && workloadInjection && syncCatalog,
+  );
+  const nativeStoreUnavailable =
+    independentChecksLive && !capabilityError && !nativeStoreList.checking && nativeStoreList.unavailable?.code === "dependency_not_configured";
+  const secretOverviewComplete =
+    !loading && !loadError && rotationSchedules !== null && overviewItems !== null && unvaultedPosture !== null && ownersAvailable === true;
   const secretAttention = useMemo(() => {
     const rows: Array<{ id: string; name: string; detail: string; consequence: string; to: string; action: string }> = [];
     const failed = new Set<string>();
@@ -579,7 +679,7 @@ export function Secrets() {
         action: t("secrets.overview.reviewLeaks"),
       });
     }
-    for (const secret of unownedSecrets.slice(0, 3)) {
+    for (const secret of unownedSecrets) {
       rows.push({
         id: `owner:${secret.name}`,
         name: secret.name,
@@ -591,6 +691,10 @@ export function Secrets() {
     }
     return rows;
   }, [failedSchedules, leakedFindings, overdueSchedules, t, unownedSecrets]);
+  // Keep independent findings actionable during an inventory outage without
+  // presenting their count as the full scope of the incident.
+  const attentionMore = useShowMore(secretAttention, 8);
+  const showAttentionCount = secretAttention.length > 0 && !storeProblem;
 
   const secretColumns = useMemo<Array<DataGridColumn<SecretMeta>>>(
     () => [
@@ -612,12 +716,13 @@ export function Secrets() {
       {
         id: "owner",
         header: translateNow("source.owner.4b1b8aa360"),
-        cell: (item) => ownerByID.get(item.owner_id ?? "")?.name ?? t("secrets.store.unassignedOwner"),
+        cell: (item) =>
+          ownerByID.get(item.owner_id ?? "")?.name ?? t(item.owner_id && !ownersAvailable ? "secrets.projects.ownerUnknown" : "secrets.store.unassignedOwner"),
       },
       {
         id: "environment",
         header: t("owners.readiness.environment"),
-        cell: (item) => ownerByID.get(item.owner_id ?? "")?.environment || "—",
+        cell: (item) => item.environment || ownerByID.get(item.owner_id ?? "")?.environment || "—",
       },
       { id: "updated", header: "Updated", cell: (item) => formatDate(item.updated_at) },
       {
@@ -678,7 +783,7 @@ export function Secrets() {
         ),
       },
     ],
-    [ownerByID, prepareDeletion, prepareRotation, revealBusy, secretMenuName, t],
+    [ownerByID, ownersAvailable, prepareDeletion, prepareRotation, revealBusy, secretMenuName, t],
   );
 
   function queueSecretApproval(action: SecretApprovalAction, name: string, idempotencyKey: string, err: unknown): boolean {
@@ -701,8 +806,9 @@ export function Secrets() {
           intentDigest: match[2],
           idempotencyKey,
           openedAt: existing?.openedAt ?? new Date().toISOString(),
+          versionAtRequest: existing?.versionAtRequest ?? items.find((secret) => secret.name === name)?.version,
           status: "pending",
-          error: message,
+          error: action === "rotate" ? undefined : message,
         },
         ...current.filter((item) => item.id !== id),
       ];
@@ -745,9 +851,16 @@ export function Secrets() {
         status: "approved",
         approvals: approval.approvals,
         approver: approval.approver,
+        approver_person: approval.approver_person,
         error: undefined,
       });
-      setNotice(t("secrets.approvals.approvedNotice", { approver: approval.approver, action: secretApprovalActionLabel(item.action, t), name: item.name }));
+      setNotice(
+        t("secrets.approvals.approvedNotice", {
+          approver: who(approval.approver, approval.approver_person),
+          action: secretApprovalActionLabel(item.action, t),
+          name: item.name,
+        }),
+      );
     } catch (err) {
       updateApprovalQueueItem(item.id, { error: apiProblemMessage(err, t("secrets.approvals.approveFailed")) });
     } finally {
@@ -763,7 +876,7 @@ export function Secrets() {
         if (rotateName !== item.name || rotateValue.trim() === "") {
           throw new Error(t("secrets.approvals.rotateRetryNeedsForm", { name: item.name }));
         }
-        const meta = await api.rotateSecret(item.name, { value: rotateValue }, item.idempotencyKey);
+        const meta = await api.rotateSecret(item.name, { value: rotateValue, edit_revision: rotateBase.current }, item.idempotencyKey);
         setItems((current) => mergeMeta(current, [meta]));
         setRotateName("");
         setRotateValue("");
@@ -777,6 +890,7 @@ export function Secrets() {
           throw new Error(t("secrets.approvals.deleteRetryNeedsForm", { name: item.name }));
         }
         await api.deleteSecret(item.name, item.idempotencyKey);
+        forgetCommand(pendingScope(user), ["delete-secret", item.name]);
         setItems((current) => current.filter((secret) => secret.name !== item.name));
         setDeletedRefresh((n) => n + 1);
         setDeleteName("");
@@ -859,6 +973,10 @@ export function Secrets() {
     setCreateOpen(false);
   }
 
+  useEffect(() => {
+    if (!canCreate && createOpen) closeCreateForm();
+  }, [canCreate, createOpen]);
+
   async function revealSecret(name: string) {
     setRevealError(null);
     setRevealed(null);
@@ -872,22 +990,67 @@ export function Secrets() {
     }
   }
 
+  // The server writes an approved rotation by itself; watch the version instead of asking the person to press anything.
+  const waitingRotations = approvalQueue.filter((item) => item.action === "rotate" && item.status !== "completed" && item.status !== "closed");
+  const waitingRotationKey = waitingRotations.map((item) => item.name).join("\n");
+  useEffect(() => {
+    if (waitingRotationKey === "") return;
+    const timer = window.setInterval(() => {
+      // A request that was turned down writes nothing, so the version alone would wait for ever.
+      void api
+        .approvalRequestHistory({ cursor: "", limit: 100 })
+        .then((page) => {
+          for (const item of waitingRotations) {
+            const request = page.items.find((candidate) => candidate.id === item.requestId);
+            const key = request && endedRotationKey(request);
+            if (!key) continue;
+            const ended = t(key, { name: item.name });
+            updateApprovalQueueItem(item.id, { status: "closed", ended, error: undefined });
+            setRotateWaiting((current) => (current === item.name ? null : current));
+            setNotice(ended);
+          }
+        })
+        // A person who may not read the requests keeps the waiting message.
+        .catch(() => undefined);
+      for (const item of waitingRotations) {
+        void api
+          .secretPage({ limit: 20, query: item.name })
+          .then((page) => {
+            const meta = page.items.find((secret) => secret.name === item.name);
+            if (!meta || item.versionAtRequest === undefined || meta.version <= item.versionAtRequest) return;
+            setItems((current) => mergeMeta(current, [meta]));
+            updateApprovalQueueItem(item.id, { status: "completed", error: undefined });
+            setRotateWaiting((current) => (current === item.name ? null : current));
+            setNotice(t("secrets.approvals.rotatedAfterApproval", { name: meta.name, version: meta.version }));
+          })
+          .catch(() => undefined);
+      }
+    }, rotationWatchMs);
+    return () => window.clearInterval(timer);
+    // The list of waiting names is the dependency: a re-render with the same names keeps one timer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waitingRotationKey]);
+
   async function submitRotate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setRotateError(null);
+    setRotateWaiting(null);
     setNotice(null);
     setRotateBusy(true);
     const pendingName = rotateName;
     const idempotencyKey = newIdempotencyKey();
     try {
-      const meta = await api.rotateSecret(pendingName, { value: rotateValue }, idempotencyKey);
+      const meta = await api.rotateSecret(pendingName, { value: rotateValue, edit_revision: rotateBase.current }, idempotencyKey);
       setItems((current) => mergeMeta(current, [meta]));
       setRotateName("");
       setRotateValue("");
       setNotice(`Secret ${meta.name} rotated to version ${meta.version}. The replacement value was not rendered.`);
     } catch (err) {
       if (queueSecretApproval("rotate", pendingName, idempotencyKey, err)) {
-        setRotateError(t("secrets.approvals.rotatePending"));
+        // The server keeps the new value with the request and writes it once the change is approved.
+        setRotateWaiting(pendingName);
+        setRotateName("");
+        setRotateValue("");
       } else {
         setRotateError(apiProblemMessage(err, "Could not rotate secret"));
       }
@@ -902,9 +1065,12 @@ export function Secrets() {
     setNotice(null);
     setDeleteBusy(true);
     const pendingName = deleteName;
-    const idempotencyKey = newIdempotencyKey();
+    const command = ["delete-secret", pendingName];
+    const idempotencyKey = recallCommand(pendingScope(user), command)?.key ?? newIdempotencyKey();
+    rememberCommand(pendingScope(user), command, { key: idempotencyKey });
     try {
       await api.deleteSecret(pendingName, idempotencyKey);
+      forgetCommand(pendingScope(user), command);
       setItems((current) => current.filter((item) => item.name !== pendingName));
       setDeletedRefresh((n) => n + 1);
       setNotice(`Secret ${pendingName} deleted from the native store.`);
@@ -914,6 +1080,7 @@ export function Secrets() {
       if (queueSecretApproval("delete", pendingName, idempotencyKey, err)) {
         setDeleteError(t("secrets.approvals.deletePending"));
       } else {
+        settleRefused(pendingScope(user), command, err);
         setDeleteError(apiProblemMessage(err, "Could not delete secret"));
       }
     } finally {
@@ -921,7 +1088,23 @@ export function Secrets() {
     }
   }
 
+  // If the operator or operation changes, a late reply cannot restore the
+  // previous plan or attach an old successful read to a new review.
+  useEffect(() => {
+    accessAttempt.current = null;
+    setAccessReviewBusy(false);
+    setAccessBusy(false);
+    setAccessReview(null);
+    setAccessReviewError(null);
+    setAccessReviewStale(false);
+    setAccessError(null);
+    setAccessResult(null);
+  }, [canPlan, canTestValue, previewOperation.state, valueOperation.state, user?.tenant_id, user?.subject]);
+
   function invalidateAccessReview() {
+    accessAttempt.current = null;
+    setAccessReviewBusy(false);
+    setAccessBusy(false);
     if (accessReview) setAccessReviewStale(true);
     setAccessReview(null);
     setAccessReviewError(null);
@@ -931,12 +1114,17 @@ export function Secrets() {
 
   async function reviewAccess(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canPlan || accessReviewBusy || accessBusy || !accessRequest.name || !accessRequest.env_var) return;
+    const attempt = Symbol();
+    accessAttempt.current = attempt;
+    setAccessReview(null);
     setAccessReviewError(null);
     setAccessError(null);
     setAccessResult(null);
     setAccessReviewBusy(true);
     try {
       const plan = await api.previewSecretAccess(accessRequest);
+      if (accessAttempt.current !== attempt) return;
       if (
         plan.capability !== "F64" ||
         plan.operation !== "read_for_process" ||
@@ -950,24 +1138,29 @@ export function Secrets() {
       setAccessReview({ requestKey: accessRequestKey, plan });
       setAccessReviewStale(false);
     } catch (err) {
+      if (accessAttempt.current !== attempt) return;
       setAccessReview(null);
       setAccessReviewError(apiProblemMessage(err, t("secrets.developer.reviewFailed")));
     } finally {
-      setAccessReviewBusy(false);
+      if (accessAttempt.current === attempt) setAccessReviewBusy(false);
     }
   }
 
   async function runAccessTest() {
+    if (!canTestValue || accessReviewBusy || accessBusy) return;
     if (!reviewedAccess?.plan.ready) {
       setAccessError(t("secrets.developer.reviewRequired"));
       return;
     }
     const plan = reviewedAccess.plan;
+    const attempt = Symbol();
+    accessAttempt.current = attempt;
     setAccessError(null);
     setAccessResult(null);
     setAccessBusy(true);
     try {
       const value = await api.getSecret(plan.name, { resolve: plan.resolve_references });
+      if (accessAttempt.current !== attempt) return;
       if (value.name !== plan.name || (plan.version != null && value.version !== plan.version)) {
         setAccessReview(null);
         setAccessReviewStale(true);
@@ -976,9 +1169,10 @@ export function Secrets() {
       }
       setAccessResult({ name: value.name, version: value.version, fingerprint: plan.request_fingerprint });
     } catch (err) {
+      if (accessAttempt.current !== attempt) return;
       setAccessError(apiProblemMessage(err, t("secrets.developer.testFailed")));
     } finally {
-      setAccessBusy(false);
+      if (accessAttempt.current === attempt) setAccessBusy(false);
     }
   }
 
@@ -996,7 +1190,7 @@ export function Secrets() {
 
   async function refreshTokenLedger() {
     const page = await readGrantRoster(() => api.apiTokens({ includeRevoked: true, limit: 50 }));
-    setTokenRows(page?.items ?? null);
+    setTokenRows(page?.items ? page : null);
   }
 
   async function refreshAuthMethods() {
@@ -1051,7 +1245,7 @@ export function Secrets() {
     let active = true;
     if (canReadTokens) {
       void readGrantRoster(() => api.apiTokens({ includeRevoked: true, limit: 50 })).then((page) => {
-        if (active) setTokenRows(page?.items ?? null);
+        if (active) setTokenRows(page?.items ? page : null);
       });
     }
     return () => {
@@ -1116,22 +1310,10 @@ export function Secrets() {
     }
   }
 
-  async function revokeGrantedToken(id: string) {
-    setRevokingTokenId(id);
-    setGrantError(null);
-    try {
-      await api.revokeAPIToken(id);
-      setGrantResult((current) => (current?.id === id ? null : current));
-      await refreshTokenLedger();
-    } catch (err) {
-      setGrantError(apiProblemMessage(err, t("secrets.grant.failedTitle")));
-    } finally {
-      setRevokingTokenId(null);
-    }
-  }
-
   async function submitRollbackRotation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // Keep the original request key available when a submitted command lost its response.
+    if (!canRotate || rotationRunBusy || (uncertainRotation && reviewedRotation)) return;
     setRotationRunError(null);
     setRotationRun(null);
     setRotationPreview(null);
@@ -1140,25 +1322,46 @@ export function Secrets() {
       if (!rotationRequest.key) throw new Error("Key is required");
       if (!rotationRequest.old_ref) throw new Error("Old reference is required");
       if (!rotationRequest.provider) throw new Error("Provider is required");
+      const labels = rotationRequest.consumers ?? [];
+      if (labels.length > 32 || new Set(labels).size !== labels.length || labels.some((label) => !/^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/.test(label)))
+        throw new Error(t("secrets.rotationTerms.badApps"));
+      const seconds = rotationRequest.retire_after_seconds ?? 0;
+      if (staticProvider && (retirementDelay || labels.length) && (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > 2592000))
+        throw new Error(t("secrets.rotationTerms.badDeadline"));
       const plan = await api.previewSecretRotation(rotationRequest);
-      setRotationPreview({ requestKey: rotationRequestKey, request: rotationRequest, plan });
+      if (
+        plan.capability !== "F37" ||
+        !plan.effect_free ||
+        !plan.request_fingerprint ||
+        plan.provider !== rotationRequest.provider ||
+        plan.key !== rotationRequest.key ||
+        plan.old_ref !== rotationRequest.old_ref ||
+        plan.required_permission !== "secrets:write" ||
+        (plan.ready && plan.rotation_phase === "single_phase" && !acceptedSinglePhase)
+      )
+        throw new Error(t("secrets.rotationTerms.mismatch"));
+      const idempotencyKey = reviewedRotation?.idempotencyKey ?? newIdempotencyKey();
+      setRotationPreview({ requestKey: rotationRequestKey, request: rotationRequest, plan, termsKey, idempotencyKey });
     } catch (err) {
-      setRotationRunError(apiProblemMessage(err, "Could not preview secret rotation"));
+      setRotationRunError({ stage: "review", message: apiProblemMessage(err, "Could not preview secret rotation") });
     } finally {
       setRotationRunBusy(false);
     }
   }
 
   async function runReviewedRollbackRotation() {
-    if (!reviewedRotation?.plan.ready) return;
+    if (!reviewedRotation?.plan.ready || rotationRunBusy) return;
     setRotationRunError(null);
     setRotationRun(null);
     setRotationRunBusy(true);
     try {
-      setRotationRun(await api.runSecretRotation(reviewedRotation.request));
+      setRotationRun(await api.runSecretRotation(reviewedRotation.request, reviewedRotation.idempotencyKey));
+      setAcceptedTerms(null);
+      setAcceptedFormTerms(null);
       setRotationPreview(null);
     } catch (err) {
-      setRotationRunError(apiProblemMessage(err, "Could not run reviewed secret rotation"));
+      const rejected = err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408;
+      setRotationRunError({ stage: rejected ? "rejected" : "unknown", message: apiProblemMessage(err, "Could not run reviewed secret rotation") });
     } finally {
       setRotationRunBusy(false);
     }
@@ -1167,6 +1370,8 @@ export function Secrets() {
   function closeScheduleDialog() {
     setScheduleDialogOpen(false);
     setScheduleError(null);
+    setScheduleFormChange(null);
+    setScheduleAcceptForm(false);
   }
 
   async function submitRotationSchedule(event: FormEvent<HTMLFormElement>) {
@@ -1214,7 +1419,10 @@ export function Secrets() {
         enabled: scheduleEnabled,
         ...(nextRunAt ? { next_run_at: nextRunAt } : {}),
         ...(dynamicLease ? { ttl_seconds: ttlSeconds } : {}),
+        ...(scheduleAcceptForm && scheduleFormChange ? { accept_value_form_change: true } : {}),
       });
+      setScheduleFormChange(null);
+      setScheduleAcceptForm(false);
       setScheduleDialogOpen(false);
       setScheduleName("");
       setScheduleKey("");
@@ -1224,6 +1432,14 @@ export function Secrets() {
       setNotice(`Rotation schedule ${created.name} created; next run ${formatDate(created.next_run_at)}.`);
       await refreshRotationSchedules();
     } catch (err) {
+      const change = valueFormRefusal(err);
+      if (change) {
+        // The notice below says it in full; do not repeat the server's sentence.
+        setScheduleFormChange(change);
+        setScheduleAcceptForm(false);
+        setScheduleError(null);
+        return;
+      }
       setScheduleError(apiProblemMessage(err, "Could not create rotation schedule"));
     } finally {
       setScheduleBusy(false);
@@ -1322,11 +1538,20 @@ export function Secrets() {
     }
   }
 
+  // A sign-in at another site brings the person back without the token of the link.
+  const shareLinkLost = tab === "sharing" && !shareLinkToken && fragmentWasLost(searchParams);
   useEffect(() => {
-    if (tab === "sharing" && sharingTask === "share") {
-      document.getElementById("share-value")?.focus();
-    }
-  }, [sharingTask, tab]);
+    if (shareLinkLost) setSharingTask("share");
+  }, [shareLinkLost]);
+
+  // A share link carries the token in its fragment. Open the form with it and remove it
+  // from the address, so that the history does not keep it.
+  useEffect(() => {
+    if (tab !== "sharing" || !hasShareToken(window.location.hash)) return;
+    setShareLinkToken(shareTokenFrom(window.location.hash));
+    setSharingTask("share");
+    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  }, [tab, location]);
 
   // C-A1 precedent: historical /secrets?tab=<id> deep links redirect
   // permanently to the sub-routes; any other query params survive the hop.
@@ -1348,7 +1573,7 @@ export function Secrets() {
           <>
             <Button
               type="button"
-              disabled={tab === "store" && Boolean(loadError)}
+              disabled={(tab === "store" && (loadError || !canCreate)) || (tab === "developer" && !canPlan)}
               onClick={() => {
                 if (tab === "store") {
                   if (createOpen) createNameRef.current?.focus();
@@ -1359,8 +1584,9 @@ export function Secrets() {
                   setSharingTask("share");
                   return;
                 }
-                if ("destination" in routeUX) {
-                  navigate(routeUX.destination);
+                if (tab === "engines") {
+                  setEngineTask("dynamic");
+                  setSourceSetup((sequence) => sequence + 1);
                   return;
                 }
                 document.getElementById(routeUX.focusID)?.focus();
@@ -1373,6 +1599,7 @@ export function Secrets() {
               variant="outline"
               onClick={() => {
                 refreshCapabilities();
+                invalidateAppQueryKeys([["secret-posture"]]);
                 void load();
               }}
               disabled={loading || nativeStoreList.checking}
@@ -1397,7 +1624,7 @@ export function Secrets() {
           <section aria-labelledby="secrets-attention-heading" className="ui-panel space-y-4 p-comfortable">
             <div>
               <h2 id="secrets-attention-heading" className="text-title font-semibold">
-                {secretAttention.length > 0
+                {showAttentionCount
                   ? t("secrets.overview.attentionTitle", { count: String(secretAttention.length) })
                   : t(
                       secretOverviewComplete
@@ -1408,7 +1635,7 @@ export function Secrets() {
                     )}
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
-                {secretAttention.length > 0
+                {showAttentionCount
                   ? t(
                       secretOverviewComplete
                         ? "secrets.overview.attentionHelp"
@@ -1427,8 +1654,12 @@ export function Secrets() {
             </div>
             {secretAttention.length > 0 ? (
               <ul aria-label={t("secrets.overview.attentionLabel")} className="divide-y divide-border">
-                {secretAttention.slice(0, 8).map((row) => (
-                  <li key={row.id} className="grid gap-3 py-4 first:pt-0 last:pb-0 lg:grid-cols-[minmax(14rem,1fr)_minmax(14rem,1fr)_auto] lg:items-center">
+                {attentionMore.visible.map((row, index) => (
+                  <li
+                    key={row.id}
+                    {...attentionMore.itemProps(index)}
+                    className="grid gap-3 py-4 first:pt-0 last:pb-0 lg:grid-cols-[minmax(14rem,1fr)_minmax(14rem,1fr)_auto] lg:items-center"
+                  >
                     <strong className="min-w-0 break-all text-body">{row.name}</strong>
                     <div className="text-sm">
                       <p>{row.detail}</p>
@@ -1441,6 +1672,7 @@ export function Secrets() {
                 ))}
               </ul>
             ) : null}
+            <ShowMore state={attentionMore} />
           </section>
 
           {secretOverviewComplete ? (
@@ -1449,7 +1681,11 @@ export function Secrets() {
                 <h2 id="secrets-health-heading" className="text-title font-semibold">
                   {t("secrets.overview.healthTitle")}
                 </h2>
-                <p className="mt-1 text-sm text-muted-foreground">{t("secrets.overview.healthHelp", { count: String(items.length) })}</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {t(nextCursor && fullItemsCapped ? "secrets.overview.healthHelpFirst" : "secrets.overview.healthHelp", {
+                    count: String((overviewItems ?? items).length),
+                  })}
+                </p>
               </div>
               <ul aria-label={t("secrets.overview.healthLabel")} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <SecretsHealthLink
@@ -1510,11 +1746,13 @@ export function Secrets() {
             </div>
 
             {!loading && !loadError && <SecretChangePolicy required={reviewRequired} />}
-            <Suspense fallback={<SecretsWorkflowFallback />}>
-              <SecretImport onImported={() => void load()} />
-            </Suspense>
+            {canImport && (
+              <Suspense fallback={<SecretsWorkflowFallback />}>
+                <SecretImport onImported={() => void load()} />
+              </Suspense>
+            )}
 
-            {createOpen && (
+            {canCreate && createOpen && (
               <NativeSecretCreateForm
                 name={createName}
                 value={createValue}
@@ -1595,7 +1833,7 @@ export function Secrets() {
             <DetailDrawer
               open={!!detailSecret}
               title={translateNow("source.secret.metadata.ad1b1e1608")}
-              description="Native-store metadata only; secret values are never shown here."
+              description={t("secrets.store.detailIntro")}
               onClose={() => setDetailSecretName(null)}
             >
               {detailSecret && (
@@ -1614,11 +1852,14 @@ export function Secrets() {
                   </div>
                   <div>
                     <dt className="font-medium text-muted-foreground">{translateNow("source.owner.4b1b8aa360")}</dt>
-                    <dd>{ownerByID.get(detailSecret.owner_id ?? "")?.name ?? t("secrets.store.unassignedOwner")}</dd>
+                    <dd>
+                      {ownerByID.get(detailSecret.owner_id ?? "")?.name ??
+                        t(detailSecret.owner_id && !ownersAvailable ? "secrets.projects.ownerUnknown" : "secrets.store.unassignedOwner")}
+                    </dd>
                   </div>
                   <div>
                     <dt className="font-medium text-muted-foreground">{t("owners.readiness.environment")}</dt>
-                    <dd>{ownerByID.get(detailSecret.owner_id ?? "")?.environment || "—"}</dd>
+                    <dd>{detailSecret.environment || ownerByID.get(detailSecret.owner_id ?? "")?.environment || "—"}</dd>
                   </div>
                   <div>
                     <dt className="font-medium text-muted-foreground">{translateNow("source.updated.3a5ecca188")}</dt>
@@ -1634,6 +1875,7 @@ export function Secrets() {
                   </div>
                 </dl>
               )}
+              {detailSecret && <SecretDeliveriesPanel name={detailSecret.name} version={detailSecret.version} />}
               {detailSecret && (
                 <VersionHistory
                   name={detailSecret.name}
@@ -1663,71 +1905,128 @@ export function Secrets() {
                 </div>
                 <form
                   aria-label={t("parity.runRollbackSafeRotation_5a7f2d")}
+                  onChange={(e) => {
+                    if (!uncertainRotation) setRotationRunError(null);
+                    if (!(e.target instanceof HTMLInputElement && e.target.type === "checkbox")) setAcceptedTerms(null);
+                  }}
                   onSubmit={(event) => void submitRollbackRotation(event)}
                   className="grid gap-3 md:grid-cols-2 xl:grid-cols-3"
                 >
-                  <label className="grid gap-1 text-body font-medium">
-                    {translateNow("source.key.99a52df3ff")}
-                    <input
-                      className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
-                      value={rotationRunKey}
-                      onChange={(event) => setRotationRunKey(event.target.value)}
-                      placeholder={t("parity.paymentsDbPassword_50e8d6")}
-                      required
-                    />
-                  </label>
-                  <label className="grid gap-1 text-body font-medium">
-                    {t("parity.oldReference_69d1f6")}
-                    <input
-                      className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
-                      value={rotationRunOldRef}
-                      onChange={(event) => setRotationRunOldRef(event.target.value)}
-                      placeholder="ref:v3"
-                      required
-                    />
-                  </label>
-                  <label className="grid gap-1 text-body font-medium">
-                    {translateNow("source.provider.472590ae97")}
-                    <input
-                      className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
-                      value={rotationRunProvider}
-                      onChange={(event) => setRotationRunProvider(event.target.value)}
-                      placeholder={t("secrets.rotation.scheduleProviderPlaceholder")}
-                      required
-                    />
-                  </label>
-                  <label className="grid gap-1 text-body font-medium">
-                    {t("parity.syncTargetOptional_189fc7")}
-                    <input
-                      className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
-                      value={rotationRunTarget}
-                      onChange={(event) => setRotationRunTarget(event.target.value)}
-                      placeholder={translateNow("source.kubernetes.prod.16a7f7e17a")}
-                    />
-                  </label>
-                  <label className="grid gap-1 text-body font-medium">
-                    {t("parity.remoteKeyOptional_b6dff8")}
-                    <input
-                      className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
-                      value={rotationRunRemoteKey}
-                      onChange={(event) => setRotationRunRemoteKey(event.target.value)}
-                      placeholder={translateNow("source.secret.payments.db.password.cf46ca15a9")}
-                    />
-                  </label>
-                  <label className="grid gap-1 text-body font-medium">
-                    {t("secrets.rotation.leaseTTLLabel")}
-                    <input
-                      className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
-                      type="number"
-                      min={1}
-                      step={1}
-                      inputMode="numeric"
-                      value={rotationRunTTL}
-                      onChange={(event) => setRotationRunTTL(event.target.value)}
-                    />
-                  </label>
+                  <Field className="content-start" label={translateNow("source.key.99a52df3ff")} required>
+                    {(control) => (
+                      <Input
+                        {...control}
+                        ref={rotationKeyInput}
+                        value={rotationRunKey}
+                        onChange={(event) => setRotationRunKey(event.target.value)}
+                        placeholder={t("parity.paymentsDbPassword_50e8d6")}
+                        required
+                      />
+                    )}
+                  </Field>
+                  <Field className="content-start" label={t("parity.oldReference_69d1f6")} required>
+                    {(control) => (
+                      <Input
+                        {...control}
+                        value={rotationRunOldRef}
+                        onChange={(event) => setRotationRunOldRef(event.target.value)}
+                        placeholder="ref:v3"
+                        required
+                      />
+                    )}
+                  </Field>
+                  <Field className="content-start" label={translateNow("source.provider.472590ae97")} required>
+                    {(control) => (
+                      <Input
+                        {...control}
+                        value={rotationRunProvider}
+                        onChange={(event) => {
+                          setRotationRunProvider(event.target.value);
+                          setApplicationLabels("");
+                          setRetirementDelay("");
+                        }}
+                        placeholder={t("secrets.rotation.scheduleProviderPlaceholder")}
+                        required
+                      />
+                    )}
+                  </Field>
+                  <Field className="content-start" label={t("parity.syncTargetOptional_189fc7")}>
+                    {(control) => (
+                      <Input
+                        {...control}
+                        value={rotationRunTarget}
+                        onChange={(event) => setRotationRunTarget(event.target.value)}
+                        placeholder={translateNow("source.kubernetes.prod.16a7f7e17a")}
+                      />
+                    )}
+                  </Field>
+                  <Field className="content-start" label={t("parity.remoteKeyOptional_b6dff8")}>
+                    {(control) => (
+                      <Input
+                        {...control}
+                        value={rotationRunRemoteKey}
+                        onChange={(event) => setRotationRunRemoteKey(event.target.value)}
+                        placeholder={translateNow("source.secret.payments.db.password.cf46ca15a9")}
+                      />
+                    )}
+                  </Field>
+                  <Field className="content-start" label={t("secrets.rotation.leaseTTLLabel")}>
+                    {(control) => (
+                      <Input
+                        {...control}
+                        type="number"
+                        min={1}
+                        step={1}
+                        inputMode="numeric"
+                        value={rotationRunTTL}
+                        onChange={(event) => setRotationRunTTL(event.target.value)}
+                      />
+                    )}
+                  </Field>
+                  {staticProvider && (
+                    <>
+                      <Field className="content-start md:col-span-2" label={t("secrets.rotationTerms.apps")} description={t("secrets.rotationTerms.appHint")}>
+                        {(control) => (
+                          <Textarea
+                            {...control}
+                            className="min-h-20"
+                            rows={3}
+                            value={applicationLabels}
+                            onChange={(e) => setApplicationLabels(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                      <Field className="content-start" label={t("secrets.rotationTerms.deadline")} description={t("secrets.rotationTerms.deadlineHint")}>
+                        {(control) => (
+                          <Input
+                            {...control}
+                            type="number"
+                            min={1}
+                            max={2592000}
+                            step={1}
+                            value={retirementDelay}
+                            onChange={(e) => setRetirementDelay(e.target.value)}
+                          />
+                        )}
+                      </Field>
+                      {showFormConsent && (
+                        <ValueFormChangeNotice
+                          className="md:col-span-2 xl:col-span-3"
+                          facts={formFacts}
+                          checked={acceptedFormChange}
+                          onChange={(accepted) => setAcceptedFormTerms(accepted ? termsKey : null)}
+                        />
+                      )}
+                      {showConsent && (
+                        <label className="flex items-start gap-3 p-3 rounded-control border border-status-warning/50 text-sm font-medium md:col-span-2 xl:col-span-3">
+                          <Checkbox checked={acceptedSinglePhase} onChange={(e) => setAcceptedTerms(e.target.checked ? termsKey : null)} />
+                          {t("secrets.rotationTerms.agree")}
+                        </label>
+                      )}
+                    </>
+                  )}
                   <div className="md:col-span-2 xl:col-span-3">
-                    <Button type="submit" disabled={rotationRunBusy || Boolean(loadError)}>
+                    <Button type="submit" disabled={rotationRunBusy || !canRotate || (uncertainRotation && !!reviewedRotation)}>
                       {rotationRunBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
                       {t("secrets.rotation.previewAction")}
                     </Button>
@@ -1789,13 +2088,15 @@ export function Secrets() {
                     <p className="rounded-control border border-status-info/30 bg-status-info/10 px-3 py-2 text-sm text-status-info">
                       {reviewedRotation.plan.secret_data_handling}
                     </p>
-                    {reviewedRotation.plan.blockers.length > 0 && (
+                    {reviewedRotation.plan.blockers.filter((blocker) => !isValueFormBlocker(blocker)).length > 0 && (
                       <div>
                         <h5 className="text-sm font-semibold text-risk-critical">{t("secrets.rotation.blockersHeading")}</h5>
                         <ul className="mt-1 list-disc space-y-1 ps-5 text-sm text-risk-critical">
-                          {reviewedRotation.plan.blockers.map((blocker) => (
-                            <li key={blocker}>{blocker}</li>
-                          ))}
+                          {reviewedRotation.plan.blockers
+                            .filter((blocker) => !isValueFormBlocker(blocker))
+                            .map((blocker) => (
+                              <li key={blocker}>{blocker}</li>
+                            ))}
                         </ul>
                       </div>
                     )}
@@ -1817,6 +2118,7 @@ export function Secrets() {
                         </ol>
                       </div>
                     </div>
+                    {reviewedRotation.plan.rotation_phase === "single_phase" && <p className="text-risk-critical">{t("secrets.rotationTerms.single")}</p>}
                     {reviewedRotation.plan.ready && (
                       <div>
                         <Button type="button" onClick={() => void runReviewedRollbackRotation()} disabled={rotationRunBusy}>
@@ -1831,9 +2133,45 @@ export function Secrets() {
                     )}
                   </section>
                 )}
-                {rotationRunError && <ErrorState title={t("parity.rollbackSafeRotationFailed_5f1a57")}>{rotationRunError}</ErrorState>}
+                {rotationRunError && (
+                  <ErrorState
+                    title={
+                      rotationRunError.stage === "review"
+                        ? t("secrets.rotationTerms.reviewError")
+                        : uncertainRotation
+                          ? t("secrets.rotationTerms.unknown")
+                          : t("parity.rollbackSafeRotationFailed_5f1a57")
+                    }
+                  >
+                    {rotationRunError.message}
+                    {uncertainRotation && <p>{reviewedRotation ? t("secrets.rotationTerms.retryHelp") : t("secrets.rotationTerms.edited")}</p>}
+                  </ErrorState>
+                )}
+                {readStore && !loadError && (
+                  <SecretRotationHistory
+                    onPrepare={
+                      canRotate && draftEmpty && !rotationRunBusy && !uncertainRotation
+                        ? (job) => {
+                            setRotationRunKey(job.key);
+                            setRotationRunProvider(job.provider);
+                            setRotationRunOldRef(job.new_ref);
+                            setApplicationLabels(job.consumers?.join("\n") ?? "");
+                            setRetirementDelay(job.retire_after_seconds ? String(job.retire_after_seconds) : "");
+                            setAcceptedTerms(null);
+                            setRotationPreview(null);
+                            setRotationRun(null);
+                            setRotationRunError(null);
+                            rotationKeyInput.current?.focus();
+                          }
+                        : undefined
+                    }
+                    key={JSON.stringify([user?.tenant_id, user?.subject, rotationRun?.command_id])}
+                    submitted={rotationRun?.command_id ? { id: rotationRun.command_id, key: rotationRun.key } : undefined}
+                  />
+                )}
                 {rotationRun && (
                   <div role="status" className="grid gap-2 rounded-control border border-border bg-background p-3 text-sm">
+                    <h4 className="font-medium">{t("secrets.rotationTerms.receipt")}</h4>
                     <div className="flex flex-wrap items-center gap-2">
                       <StatusBadge
                         vocabulary="lifecycle"
@@ -2001,6 +2339,11 @@ export function Secrets() {
                 </Button>
               </form>
               {rotateError && <ErrorState title={translateNow("source.rotation.failed.2d3e7bd0f1")}>{rotateError}</ErrorState>}
+              {rotateWaiting ? (
+                <p role="status" className="rounded-control border border-border bg-muted/30 px-3 py-2 text-sm">
+                  <span className="font-medium">{t("secrets.approvals.rotateWaitingTitle", { name: rotateWaiting })}</span> {t("secrets.approvals.rotateWaits")}
+                </p>
+              ) : null}
 
               <form
                 aria-label={translateNow("source.delete.secret.1a48c8c830")}
@@ -2110,56 +2453,22 @@ export function Secrets() {
               </form>
               {grantError && <ErrorState title={t("secrets.grant.failedTitle")}>{grantError}</ErrorState>}
               {grantResult && (
-                <GrantSecretVerification token={grantResult.token} secretNames={items.map((item) => item.name)} onDismiss={() => setGrantResult(null)} />
+                <>
+                  <p className="text-sm">
+                    {t("admin.access.keyId")} <code className="break-all">{grantResult.id}</code>
+                  </p>
+                  <GrantSecretVerification token={grantResult.token} secretNames={items.map((item) => item.name)} onDismiss={() => setGrantResult(null)} />
+                </>
               )}
               {canReadTokens && tokenRows && (
-                <ScrollableTableRegion label={t("secrets.grant.ledgerCaption")}>
-                  <table className="ui-table min-w-176">
-                    <caption className="sr-only">{t("secrets.grant.ledgerCaption")}</caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">{t("secrets.grant.ledgerSubject")}</th>
-                        <th scope="col">{t("secrets.grant.ledgerMinter")}</th>
-                        <th scope="col">{t("secrets.grant.ledgerScopes")}</th>
-                        <th scope="col">{t("secrets.grant.ledgerStatus")}</th>
-                        <th scope="col">{t("secrets.grant.ledgerExpires")}</th>
-                        <th scope="col">{t("secrets.grant.ledgerActions")}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {tokenRows.map((token) => (
-                        <tr key={token.id} className="align-top">
-                          <td className="font-medium">{token.subject}</td>
-                          <td>{token.minted_by || "—"}</td>
-                          <td className="font-mono text-xs">{token.scopes.join(", ")}</td>
-                          <td>{token.revoked_at ? t("secrets.grant.statusRevoked") : t("secrets.grant.statusActive")}</td>
-                          <td>{token.expires_at ? formatDate(token.expires_at) : "—"}</td>
-                          <td>
-                            {!token.revoked_at && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={revokingTokenId === token.id}
-                                onClick={() => void revokeGrantedToken(token.id)}
-                              >
-                                <Trash2 className="h-4 w-4" aria-hidden="true" />
-                                {t("secrets.grant.revoke")}
-                              </Button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                      {tokenRows.length === 0 && (
-                        <tr>
-                          <td colSpan={5} className="text-muted-foreground">
-                            {t("secrets.grant.ledgerEmpty")}
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </ScrollableTableRegion>
+                <AccessKeyLedger
+                  key={JSON.stringify([user?.tenant_id, user?.subject])}
+                  page={tokenRows}
+                  renderRegion={(table) => <ScrollableTableRegion label={t("secrets.grant.ledgerCaption")}>{table}</ScrollableTableRegion>}
+                  canRevoke={canGrant}
+                  onRefresh={setTokenRows}
+                  onAccepted={(id) => setGrantResult((old) => (old?.id === id ? null : old))}
+                />
               )}
             </section>
           )}
@@ -2193,7 +2502,7 @@ export function Secrets() {
                 {authMethods === null ? (
                   <p className="text-sm text-muted-foreground">{machineAuthMethodList.unavailable?.detail ?? t("secrets.methods.unavailable")}</p>
                 ) : (
-                  <ScrollableTableRegion className="rounded-panel" label={t("secrets.methods.heading")}>
+                  <ScrollableTableRegion className="rounded-panel" label={t("grid.scrollableColumns", { label: t("secrets.methods.heading") })}>
                     <table className="ui-table min-w-208">
                       <caption className="sr-only">{t("secrets.methods.heading")}</caption>
                       <thead>
@@ -2231,6 +2540,7 @@ export function Secrets() {
                                   {t("secrets.methods.exchangeUses", { count: String(method.exchange_uses) })}
                                 </p>
                               ) : null}
+                              <ExchangeAudiences method={method} />
                             </td>
                             {canAdminMethods && (
                               <td>
@@ -2271,7 +2581,7 @@ export function Secrets() {
                 {machineSessions === null ? (
                   <p className="text-sm text-muted-foreground">{machineSessionList.unavailable?.detail ?? t("secrets.sessions.unavailable")}</p>
                 ) : (
-                  <ScrollableTableRegion className="rounded-panel" label={t("secrets.sessions.heading")}>
+                  <ScrollableTableRegion className="rounded-panel" label={t("grid.scrollableColumns", { label: t("secrets.sessions.heading") })}>
                     <table className="ui-table min-w-208">
                       <caption className="sr-only">{t("secrets.sessions.heading")}</caption>
                       <thead>
@@ -2297,7 +2607,7 @@ export function Secrets() {
                                 <span className="block text-xs text-muted-foreground">
                                   {row.revoked_by === row.principal
                                     ? t("secrets.sessions.endedItself")
-                                    : t("secrets.sessions.revokedBy", { subject: row.revoked_by })}
+                                    : t("secrets.sessions.revokedBy", { subject: who(row.revoked_by, row.revoked_by_person) })}
                                 </span>
                               )}
                             </td>
@@ -2354,6 +2664,7 @@ export function Secrets() {
                   <span className="font-medium">{t("secrets.developer.secretName")}</span>
                   <input
                     id="developer-secret-name"
+                    disabled={!canPlan}
                     className="min-h-10 rounded-control border border-border bg-background px-3 py-2"
                     value={accessName}
                     onChange={(event) => {
@@ -2370,6 +2681,7 @@ export function Secrets() {
                   <input
                     className="min-h-10 rounded-control border border-border bg-background px-3 py-2 font-mono"
                     value={accessEnvVar}
+                    disabled={!canPlan}
                     onChange={(event) => {
                       invalidateAccessReview();
                       setAccessEnvVar(event.target.value);
@@ -2387,6 +2699,7 @@ export function Secrets() {
               <div className="flex items-start gap-2 text-sm">
                 <input
                   id="developer-secret-resolve"
+                  disabled={!canPlan}
                   type="checkbox"
                   aria-labelledby="developer-secret-resolve-label"
                   aria-describedby="developer-secret-resolve-help"
@@ -2406,11 +2719,11 @@ export function Secrets() {
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-3">
-                <Button type="submit" disabled={accessReviewBusy || accessBusy || Boolean(loadError) || !accessRequest.name || !accessRequest.env_var}>
+                <Button type="submit" disabled={accessReviewBusy || accessBusy || !canPlan || !accessRequest.name || !accessRequest.env_var}>
                   {accessReviewBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
                   {t("secrets.developer.reviewAction")}
                 </Button>
-                <p className="text-sm text-muted-foreground">{t("secrets.developer.reviewHelp")}</p>
+                <p className="text-sm text-muted-foreground">{canPlan ? t("secrets.developer.reviewHelp") : t("secrets.developer.planUnavailable")}</p>
               </div>
             </form>
 
@@ -2425,13 +2738,14 @@ export function Secrets() {
               <section aria-label={t("secrets.developer.reviewedPlan")} className="ui-panel grid gap-5 p-comfortable">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h3 className="text-title font-semibold">{t(reviewedAccess.plan.ready ? "secrets.developer.ready" : "secrets.developer.blocked")}</h3>
+                    <h3 className="text-title font-semibold">{t(readyToTest ? "secrets.developer.ready" : "secrets.developer.blocked")}</h3>
+                    {!canTestValue && <p role="status">{t("secrets.developer.testUnavailable")}</p>}
                     <p className="mt-1 text-sm text-muted-foreground">{t("secrets.developer.noEffects")}</p>
                   </div>
                   <StatusBadge
-                    value={reviewedAccess.plan.ready ? "ready" : "blocked"}
-                    label={t(reviewedAccess.plan.ready ? "secrets.developer.readyBadge" : "secrets.developer.blockedBadge")}
-                    tone={reviewedAccess.plan.ready ? "success" : "warning"}
+                    value={readyToTest ? "ready" : "blocked"}
+                    label={t(readyToTest ? "secrets.developer.readyBadge" : "secrets.developer.blockedBadge")}
+                    tone={readyToTest ? "success" : "warning"}
                   />
                 </div>
                 <dl className="grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-4">
@@ -2495,7 +2809,7 @@ export function Secrets() {
                   </div>
                 </details>
                 {accessError && <ErrorState title={t("secrets.developer.testFailed")}>{accessError}</ErrorState>}
-                {reviewedAccess.plan.ready && (
+                {readyToTest && (
                   <Button type="button" className="w-fit" onClick={() => void runAccessTest()} disabled={accessBusy}>
                     {accessBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <KeyRound className="h-4 w-4" aria-hidden="true" />}
                     {t(accessError ? "secrets.developer.retryAction" : "secrets.developer.runAction")}
@@ -2504,7 +2818,7 @@ export function Secrets() {
               </section>
             )}
 
-            {accessResult && (
+            {canTestValue && accessResult && (
               <div
                 role="status"
                 className="grid gap-1 rounded-control border border-status-success/30 bg-status-success/10 px-3 py-2 text-sm text-status-success"
@@ -2515,13 +2829,15 @@ export function Secrets() {
               </div>
             )}
 
-            <Suspense fallback={<SecretsWorkflowFallback />}>
-              <SecretImport
-                reason={reviewedAccess?.plan.bulk_import.reason}
-                safePath={reviewedAccess?.plan.bulk_import.safe_path}
-                onImported={() => void load()}
-              />
-            </Suspense>
+            {canImport && (
+              <Suspense fallback={<SecretsWorkflowFallback />}>
+                <SecretImport
+                  reason={reviewedAccess?.plan.bulk_import.reason}
+                  safePath={reviewedAccess?.plan.bulk_import.safe_path}
+                  onImported={() => void load()}
+                />
+              </Suspense>
+            )}
           </section>
         </div>
       )}
@@ -2550,9 +2866,17 @@ export function Secrets() {
             ]}
           />
 
+          {shareLinkLost && (
+            <p role="status" className="rounded-control border border-border bg-muted/30 px-3 py-2 text-sm">
+              {t("secrets.share.openLinkAgain")}
+            </p>
+          )}
+
           {sharingTask === "share" && (
             <Suspense fallback={<div className="min-h-24 animate-pulse rounded-md bg-muted" aria-hidden="true" />}>
               <SecretSharingWorkflow
+                key={shareLinkToken}
+                linkToken={shareLinkToken}
                 approvalItems={approvalQueue}
                 approvalBusyKey={approvalBusy}
                 canRetryApproval={canRetryApproval}
@@ -2708,7 +3032,10 @@ export function Secrets() {
             description={t("progressiveTasks.description")}
             activeTask={engineTask}
             closeLabel={t("progressiveTasks.close")}
-            onTaskChange={(task) => setEngineTask(task as typeof engineTask)}
+            onTaskChange={(task) => {
+              setSourceSetup(0);
+              setEngineTask(task as typeof engineTask);
+            }}
             tasks={[
               {
                 id: "dynamic",
@@ -2743,7 +3070,7 @@ export function Secrets() {
                   POST /api/v1/secrets/leases and require secrets:read. The
                   workflow below renders the effect-free review, one-time
                   credential reveal, durable metadata, renewal, and revocation. */}
-              <DynamicSecretWorkflow loadBlocked={Boolean(loadError)} />
+              <DynamicSecretWorkflow loadBlocked={Boolean(loadError)} setupRequest={sourceSetup} closeSetup={() => setSourceSetup(0)} />
             </div>
           )}
 
@@ -2804,7 +3131,10 @@ export function Secrets() {
                 {cloudManagers && (
                   <div className="ui-panel grid gap-3 p-comfortable text-sm">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground">{cloudManagers.capability}</span>
+                      <CapabilityTag
+                        value={cloudManagers.capability}
+                        className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground"
+                      />
                       <span className="text-muted-foreground">
                         {t("secrets.cloudManagers.coverage", {
                           discovery: cloudManagers.summary.discovery_configured,
@@ -2855,6 +3185,7 @@ export function Secrets() {
                         {cloudManagers.residuals.slice(0, 2).map((item) => (
                           <li key={item}>{item}</li>
                         ))}
+                        {cloudManagers.residuals.length > 2 && <li>{t("showMore.andMore", { count: cloudManagers.residuals.length - 2 })}</li>}
                       </ul>
                     )}
                   </div>
@@ -2862,7 +3193,10 @@ export function Secrets() {
                 {syncCatalog && (
                   <div className="ui-panel grid gap-3 p-comfortable text-sm">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground">{syncCatalog.capability}</span>
+                      <CapabilityTag
+                        value={syncCatalog.capability}
+                        className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground"
+                      />
                       <span className="text-muted-foreground">{t("secrets.sync.configuredCount", { count: syncCatalog.configured_targets.length })}</span>
                     </div>
                     <div className="overflow-x-auto">
@@ -2925,9 +3259,10 @@ export function Secrets() {
                 {operatorPosture && (
                   <div className="ui-panel grid gap-3 p-comfortable text-sm">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground">
-                        {operatorPosture.capability}
-                      </span>
+                      <CapabilityTag
+                        value={operatorPosture.capability}
+                        className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground"
+                      />
                       <span className="text-muted-foreground">{t("secrets.sync.operatorCoverage")}</span>
                     </div>
                     <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -2958,6 +3293,7 @@ export function Secrets() {
                         {operatorPosture.residuals.slice(0, 2).map((item) => (
                           <li key={item}>{item}</li>
                         ))}
+                        {operatorPosture.residuals.length > 2 && <li>{t("showMore.andMore", { count: operatorPosture.residuals.length - 2 })}</li>}
                       </ul>
                     )}
                   </div>
@@ -2965,9 +3301,10 @@ export function Secrets() {
                 {workloadInjection && (
                   <div className="ui-panel grid gap-3 p-comfortable text-sm">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground">
-                        {workloadInjection.capability}
-                      </span>
+                      <CapabilityTag
+                        value={workloadInjection.capability}
+                        className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground"
+                      />
                       <span className="text-muted-foreground">{t("secrets.sync.injectionCoverage")}</span>
                     </div>
                     <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]">
@@ -3004,6 +3341,7 @@ export function Secrets() {
                         {workloadInjection.residuals.slice(0, 2).map((item) => (
                           <li key={item}>{item}</li>
                         ))}
+                        {workloadInjection.residuals.length > 2 && <li>{t("showMore.andMore", { count: workloadInjection.residuals.length - 2 })}</li>}
                       </ul>
                     )}
                   </div>
@@ -3011,9 +3349,10 @@ export function Secrets() {
                 {unvaultedPosture && (
                   <div className="ui-panel grid gap-3 p-comfortable text-sm">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground">
-                        {unvaultedPosture.capability}
-                      </span>
+                      <CapabilityTag
+                        value={unvaultedPosture.capability}
+                        className="rounded-control border border-border px-2 py-1 font-mono text-xs text-muted-foreground"
+                      />
                       <span className="text-muted-foreground">
                         {t("secrets.sync.unvaultedCoverage", {
                           findings: unvaultedPosture.summary.leaked_secret_findings,
@@ -3062,11 +3401,12 @@ export function Secrets() {
                         {unvaultedPosture.residuals.slice(0, 2).map((item) => (
                           <li key={item}>{item}</li>
                         ))}
+                        {unvaultedPosture.residuals.length > 2 && <li>{t("showMore.andMore", { count: unvaultedPosture.residuals.length - 2 })}</li>}
                       </ul>
                     )}
                   </div>
                 )}
-                <SecretSyncWorkloadIdentityPanel />
+                <SecretSyncWorkloadIdentityPanel catalog={syncCatalog} />
               </div>
             </details>
             <Suspense fallback={<SecretsWorkflowFallback />}>
@@ -3074,6 +3414,7 @@ export function Secrets() {
             </Suspense>
             <Suspense fallback={<SecretsWorkflowFallback />}>
               <ScopedSyncsWorkflow targets={syncCatalog?.configured_targets ?? []} />
+              <CloudFootprintPanel />
             </Suspense>
           </section>
         </div>
@@ -3136,9 +3477,17 @@ export function Secrets() {
                 value={scheduleProvider}
                 onChange={(event) => setScheduleProvider(event.target.value)}
                 placeholder={t("secrets.rotation.scheduleProviderPlaceholder")}
+                aria-invalid={unknownScheduleTarget || undefined}
                 required
               />
             </label>
+            {unknownScheduleTarget && (
+              <p role="alert" className="text-sm text-destructive">
+                {syncCatalog?.configured_targets.length
+                  ? t("secrets.rotation.scheduleTargetUnknown", { targets: syncCatalog.configured_targets.join(", ") })
+                  : t("secrets.rotation.scheduleNoTargets")}
+              </p>
+            )}
             <label className="grid gap-1 text-body font-medium">
               {translateNow("source.interval.seconds.5f0f5b832a")}
               <input
@@ -3177,6 +3526,7 @@ export function Secrets() {
               <input type="checkbox" checked={scheduleEnabled} onChange={(event) => setScheduleEnabled(event.target.checked)} />
               {translateNow("source.enabled.92c1cdfdf4")}
             </label>
+            {scheduleFormChange && <ValueFormChangeNotice facts={scheduleFormChange} checked={scheduleAcceptForm} onChange={setScheduleAcceptForm} />}
             {scheduleError && (
               <p role="alert" className="text-sm text-destructive">
                 {scheduleError}
@@ -3186,7 +3536,7 @@ export function Secrets() {
               <Button type="button" variant="outline" onClick={closeScheduleDialog}>
                 {translateNow("source.cancel.19766ed6cc")}
               </Button>
-              <Button type="submit" disabled={scheduleBusy}>
+              <Button type="submit" disabled={scheduleBusy || unknownScheduleTarget}>
                 {scheduleBusy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 {translateNow("source.create.schedule.5b08f3c719")}
               </Button>
@@ -3195,5 +3545,26 @@ export function Secrets() {
         </Dialog>
       )}
     </section>
+  );
+}
+
+/** Which audiences a token exchange may ask this login method for. */
+function ExchangeAudiences({ method }: { method: MachineAuthMethod }) {
+  const { t } = useTranslation();
+  // Only a method that verifies a token takes part in a token exchange.
+  if (!method.issuer) return null;
+  const rules = method.exchange_audiences ?? [];
+  if (rules.length === 0) return <p className="mt-1 text-xs text-muted-foreground">{t("secrets.methods.audiencesAny")}</p>;
+  return (
+    <>
+      {rules.map((rule) => (
+        <p key={`${rule.subject ?? ""} ${(rule.audiences ?? []).join(" ")}`} className="mt-1 text-xs text-muted-foreground wrap-anywhere">
+          {t("secrets.methods.audiences", {
+            subject: rule.subject || t("secrets.methods.audiencesEvery"),
+            audiences: (rule.audiences ?? []).join(", "),
+          })}
+        </p>
+      ))}
+    </>
   );
 }

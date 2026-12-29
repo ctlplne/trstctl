@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Package licenseboundary enforces PACKAGING-007: BUSL-1.1 core files, MPL-2.0
-// client files under clients/, proprietary ee/ files, and no core imports of ee/.
+// client files under clients/, proprietary ee/ files, copied code
+// under its upstream license, and no core imports of ee/.
 package licenseboundary
 
 import (
@@ -20,6 +21,7 @@ const (
 	clientSPDX = "SPDX-License-Identifier: MPL-2.0"
 	eeSPDX     = "SPDX-License-Identifier: LicenseRef-trstctl-EE"
 	mitSPDX    = "SPDX-License-Identifier: MIT"
+	apacheSPDX = "SPDX-License-Identifier: Apache-2.0"
 )
 
 var Analyzer = &analysis.Analyzer{
@@ -95,6 +97,12 @@ func checkSPDX(pass *analysis.Pass, file *ast.File, sourcePath string, isEE, isC
 		}
 		return
 	}
+	if isCopiedWorkloadAPI(sourcePath) {
+		if !strings.Contains(header, apacheSPDX) || strings.Contains(header, coreSPDX) || strings.Contains(header, clientSPDX) || strings.Contains(header, eeSPDX) {
+			pass.Reportf(file.Package, "copied SPIFFE Workload API file must preserve upstream %s", apacheSPDX)
+		}
+		return
+	}
 	if isClient {
 		// The client tree (SDKs, embedded client, GitHub Action) stays MPL-2.0 so it
 		// can be embedded in a customer's own software without the core's BSL use
@@ -129,6 +137,17 @@ func isEmbeddedPostgresSource(sourcePath string) bool {
 	return strings.HasPrefix(sourcePath, "third_party/embedded-postgres/")
 }
 
+// isCopiedWorkloadAPI names the one folder of generated code copied from
+// go-spiffe. It holds those two files and no code of this repository.
+func isCopiedWorkloadAPI(sourcePath string) bool {
+	switch sourcePath {
+	case "internal/protocols/spiffe/workloadpb/workload.pb.go",
+		"internal/protocols/spiffe/workloadpb/workload_grpc.pb.go":
+		return true
+	}
+	return false
+}
+
 func spdxHeaderWindow(body string) string {
 	lines := strings.Split(body, "\n")
 	if len(lines) > 8 {
@@ -149,7 +168,7 @@ func checkCoreImports(pass *analysis.Pass, file *ast.File, filename string) {
 		if isTaggedAttachSeam(filename) {
 			continue
 		}
-		pass.Reportf(imp.Pos(), "core file imports %q; only cmd/trstctl/ee_attach.go may import ee/ behind the tagged attach seam", path)
+		pass.Reportf(imp.Pos(), "core file imports %q; only the tagged attach files (ee_attach.go of trstctl, trstctl-signer and trstctl-agent, ee_attach_hsm.go of the hardware-token agent) may import ee/", path)
 	}
 }
 
@@ -159,11 +178,14 @@ func isEEPath(filename string) bool {
 
 func isTaggedAttachSeam(filename string) bool {
 	rel := strings.TrimPrefix(shortPath(filename), "/")
-	// The workload agent's co-sign seam (cmd/trstctl-agent/cosign_attach.go) is
-	// no longer listed: PCAS moved into the core on 2026-09-20, so it imports
-	// nothing from ee/ and needs no fence.
+	// The agent's seam is for the image that keeps an offline site's CA key in a
+	// hardware token; its build tags keep ee/ out of every ordinary agent. The
+	// co-sign seam (cmd/trstctl-agent/cosign_attach.go) is not listed: PCAS is
+	// core code and imports nothing from ee/.
 	return rel == "cmd/trstctl/ee_attach.go" ||
-		rel == "cmd/trstctl-signer/ee_attach.go"
+		rel == "cmd/trstctl-signer/ee_attach.go" ||
+		rel == "cmd/trstctl-agent/ee_attach_hsm.go" ||
+		rel == "cmd/trstctl-agent/ee_attach.go"
 }
 
 func shortPath(filename string) string {

@@ -33,7 +33,19 @@ ARG COMMIT=none
 ARG DATE=1970-01-01T00:00:00Z
 ENV CGO_ENABLED=1 GOOS=${TARGETOS} GOARCH=${TARGETARCH} GOFLAGS=-mod=readonly
 ARG LDFLAGS="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=${VERSION} -X trstctl.com/trstctl/internal/buildinfo.commit=${COMMIT} -X trstctl.com/trstctl/internal/buildinfo.date=${DATE}"
-RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-agent ./cmd/trstctl-agent
+# trstctl_agent_hsm adds the Enterprise option of keeping an offline site's CA
+# key in an HSM. This image alone sets it. The agent holds no license key: the
+# control plane checks the license. A copy of the source without ee/ sets
+# EDITION_TAGS=trstctl_core and gets the Core agent with token inventory.
+ARG EDITION_TAGS=trstctl_agent_hsm
+# The public key of the official agent release publisher, as in Dockerfile.
+ARG AGENT_RELEASE_PUBLIC_KEY_B64=""
+RUN go build -trimpath -buildvcs=false -tags="${EDITION_TAGS}" -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64}" -o /out/trstctl-agent ./cmd/trstctl-agent
+
+# License texts, third-party notices and the source address of the program,
+# read from its own build record.
+RUN GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" CGO_ENABLED=0 go run ./tools/notices \
+      -version "${VERSION}" -commit "${COMMIT}" -binary /out/trstctl-agent -out /out/licenses
 
 # Every image uses the same checksum-pinned Alpine bundle after the shipped
 # exclusions are applied. The expected count makes any bundle change fail the
@@ -85,5 +97,10 @@ RUN export LC_ALL=C \
 COPY --from=trust /out/trust/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 
 COPY --from=build /out/trstctl-agent /usr/local/bin/trstctl-agent
+COPY --from=build /out/licenses /usr/share/licenses/trstctl
+# The packages of this image and where their source is.
+ARG VERSION=dev
+COPY deploy/docker/os-packages.sh /tmp/os-packages.sh
+RUN sh /tmp/os-packages.sh "${VERSION}" / /usr/share/licenses/trstctl/OS_PACKAGES.txt && rm /tmp/os-packages.sh
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/trstctl-agent"]

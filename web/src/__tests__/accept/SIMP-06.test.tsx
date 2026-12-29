@@ -5,6 +5,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { Connectors } from "@/pages/Connectors";
+import { AppQueryProvider } from "@/lib/query";
 import { ToastProvider } from "@/components/ToastProvider";
 
 const { apiMock } = vi.hoisted(() => ({
@@ -22,9 +23,11 @@ vi.mock("@/lib/api", async (orig) => {
 function renderConnectors() {
   return render(
     <MemoryRouter>
-      <ToastProvider>
-        <Connectors />
-      </ToastProvider>
+      <AppQueryProvider>
+        <ToastProvider>
+          <Connectors />
+        </ToastProvider>
+      </AppQueryProvider>
     </MemoryRouter>,
   );
 }

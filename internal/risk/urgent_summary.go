@@ -139,6 +139,9 @@ func urgentIdentity(id, kind, subject string) string {
 	return strings.ToLower(strings.TrimSpace(kind)) + "\x1f" + strings.ToLower(strings.TrimSpace(subject))
 }
 
+// MinUrgentDiscoveryScore is the lowest stored discovery score that DiscoveryUrgency calls urgent.
+const MinUrgentDiscoveryScore = 70
+
 // DiscoveryUrgency applies the contextual projection's already-published
 // severity bands to one stored discovery score. The projector uses this same
 // decision when it raises the durable operator alert; it does not invent a

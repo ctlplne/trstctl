@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -47,6 +49,9 @@ type UpgradeBackup struct {
 	// Fresh is a verified backup taken within backup.FreshFor.
 	Fresh  bool   `json:"fresh"`
 	Detail string `json:"detail,omitempty"`
+	// unusable marks a named folder that was checked and holds no backup that
+	// could be restored. A check that has not finished does not set it.
+	unusable bool
 }
 
 // UpgradeRollback is how this upgrade is undone.
@@ -65,6 +70,8 @@ const UpgradePreflightFormat = "trstctl.upgrade-preflight.v1"
 
 // UpgradePreflight is the verdict.
 type UpgradePreflight struct {
+	// RecoveryMode is present on the live API. Offline and pipeline JSON retain their existing contract.
+	RecoveryMode string `json:"recovery_mode,omitempty"`
 	// Format is UpgradePreflightFormat.
 	Format             string                    `json:"format"`
 	GeneratedAt        time.Time                 `json:"generated_at"`
@@ -76,24 +83,71 @@ type UpgradePreflight struct {
 	NewerThanBinary    []int64                   `json:"newer_than_binary"`
 	InvalidIndexes     []string                  `json:"invalid_indexes"`
 	LockHeld           bool                      `json:"lock_held"`
-	Backup             UpgradeBackup             `json:"backup"`
-	Blockers           []UpgradeFinding          `json:"blockers"`
-	Warnings           []UpgradeFinding          `json:"warnings"`
-	Rollback           UpgradeRollback           `json:"rollback"`
+	// ReadModelThrough is the number that a stopping server logs. Before going
+	// back to an older release, the two must agree.
+	ReadModelThrough uint64           `json:"read_model_complete_through_record,omitempty"`
+	Backup           UpgradeBackup    `json:"backup"`
+	Blockers         []UpgradeFinding `json:"blockers"`
+	Warnings         []UpgradeFinding `json:"warnings"`
+	Rollback         UpgradeRollback  `json:"rollback"`
+}
+
+// A schema check on the live database cannot authenticate an offline
+// archive. Only the external recovery path uses the full-backup verifier.
+// Pass a small classification to the API, never paths or connection details.
+const (
+	recoveryExternal   = "external"
+	recoveryStandalone = "standalone"
+	recoveryCustom     = "custom"
+)
+
+func upgradeRecoveryMode(cfg *config.Config) string {
+	if cfg.Postgres.Mode == config.PostgresExternal && cfg.NATS.Mode == config.NATSExternal {
+		return recoveryExternal
+	}
+	defaults := config.Default()
+	if cfg.Postgres.Mode == config.PostgresBundled && cfg.NATS.Mode == config.NATSEmbedded &&
+		cfg.Signer.Mode == config.SignerChild && cfg.Postgres.DataDir == defaults.Postgres.DataDir &&
+		cfg.NATS.StoreDir == defaults.NATS.StoreDir && cfg.Signer.KeyStoreDir == defaults.Signer.KeyStoreDir &&
+		cfg.Signer.AuthSecretFile == defaults.Signer.AuthSecretFile && cfg.Secrets.KEKFile == defaults.Secrets.KEKFile &&
+		cfg.CA.CertFile == defaults.CA.CertFile && cfg.EffectiveAuthSessionSecretFile() == config.DefaultAuthSessionSecretFile {
+		return recoveryStandalone
+	}
+	return recoveryCustom
+}
+
+func servedUpgradePreflight(plan store.UpgradePlan, mode, dir string, verify func() (backup.VerifyReport, error), now time.Time) UpgradePreflight {
+	var bk UpgradeBackup
+	switch mode {
+	case recoveryExternal:
+		bk = upgradeBackupState(dir, now, verify)
+	case recoveryStandalone:
+		bk.Detail = "This check covers the running database. Verify a stopped installation with the target build using trstctl standalone preflight."
+	default:
+		mode = recoveryCustom
+		bk.Detail = "Confirm the backup and restore procedure for all configured data stores and signing keys before upgrading."
+	}
+	return evaluateUpgradePreflight(plan, bk, now, mode)
 }
 
 // EvaluateUpgradePreflight turns the database's position against this binary
 // and the backup it would fall back on into the verdict.
 func EvaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time.Time) UpgradePreflight {
+	return evaluateUpgradePreflight(plan, bk, now, "")
+}
+
+func evaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time.Time, mode string) UpgradePreflight {
 	out := UpgradePreflight{
-		Format:      UpgradePreflightFormat,
-		GeneratedAt: now.UTC(), SchemaVersion: plan.SchemaVersion, BinaryVersion: plan.BinaryVersion,
+		RecoveryMode: mode,
+		Format:       UpgradePreflightFormat,
+		GeneratedAt:  now.UTC(), SchemaVersion: plan.SchemaVersion, BinaryVersion: plan.BinaryVersion,
 		Pending:            []UpgradePendingMigration{},
 		ChecksumMismatches: append([]string{}, plan.ChecksumMismatches...),
 		NewerThanBinary:    append([]int64{}, plan.NewerThanBinary...),
 		InvalidIndexes:     append([]string{}, plan.InvalidIndexes...),
 		LockHeld:           plan.LockHeld, Backup: bk,
-		Blockers: []UpgradeFinding{}, Warnings: []UpgradeFinding{},
+		ReadModelThrough: plan.ReadModelThrough,
+		Blockers:         []UpgradeFinding{}, Warnings: []UpgradeFinding{},
 	}
 	var destructive, outside []string
 	for _, m := range plan.Pending {
@@ -122,6 +176,11 @@ func EvaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time
 	if len(plan.NewerThanBinary) > 0 {
 		warn("schema_newer_than_binary", fmt.Sprintf("a newer binary migrated this database (versions %v); this binary runs against it only because those migrations were additive", plan.NewerThanBinary))
 	}
+	// Somebody named a folder to fall back on. Saying "ready" over it would have
+	// them upgrade with nothing to go back to.
+	if bk.unusable && !fresh {
+		block("backup_unusable", "the backup folder that TRSTCTL_BACKUP_DIRECTORY names holds no complete backup that verifies: "+bk.Detail)
+	}
 	if len(plan.InvalidIndexes) > 0 {
 		warn("invalid_index", strings.Join(plan.InvalidIndexes, ", ")+" was left invalid by a failed concurrent build; the migration that builds it drops and rebuilds it, and any other must be dropped by hand")
 	}
@@ -129,20 +188,34 @@ func EvaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time
 		warn("outside_transaction", strings.Join(outside, ", ")+" run outside a transaction: a failure keeps what they did so far, the next run completes them, and an index a failed build left is dropped at once")
 	}
 
+	backupHint := "take one first (trstctl --full-backup-dir)"
+	restoreHint := "restoring the pre-upgrade backup (trstctl --full-restore-dir)"
+	switch mode {
+	case recoveryStandalone:
+		backupHint = "stop the installation, take an encrypted backup with trstctl standalone backup and check it with trstctl standalone preflight"
+		restoreHint = "restoring the pre-upgrade archive into a fresh directory with trstctl standalone restore"
+	case recoveryCustom:
+		backupHint = "verify your deployment's recovery plan for all data stores and signing keys"
+		restoreHint = "restoring all data stores and signing keys together using your deployment's recovery plan"
+	}
 	switch {
 	case len(plan.Pending) == 0:
 		out.Rollback = UpgradeRollback{Method: "none", Detail: "this binary applies no migrations: rolling back is running the previous binary"}
 	case fresh:
 		out.Rollback = UpgradeRollback{Method: "rerun", Detail: "a new database: a failed run keeps the migrations before the failure, and the next run continues from there"}
 	case len(destructive) == 0:
-		out.Rollback = UpgradeRollback{Method: "redeploy_previous_binary", Detail: "every pending migration is additive: one that fails is undone or completed by the next run, and the previous binary runs against whatever was applied"}
+		detail := "every pending migration is additive: one that fails is undone or completed by the next run, and the previous binary runs against whatever was applied"
+		if mode == recoveryStandalone {
+			detail += ". To go back, stop the service and start the previous programs on the same directory; keep the backup from before the upgrade in case they do not start"
+		}
+		out.Rollback = UpgradeRollback{Method: "redeploy_previous_binary", Detail: detail}
 		if !bk.Fresh {
-			warn("no_fresh_backup", "no verified backup from the last 26 hours is visible: take one first (trstctl --full-backup-dir) so an unexpected failure still has a restore point")
+			warn("no_fresh_backup", "no verified backup from the last 26 hours is visible: "+backupHint+" so an unexpected failure still has a restore point")
 		}
 	default:
-		out.Rollback = UpgradeRollback{Method: "restore_backup", Detail: "destructive: " + strings.Join(destructive, ", ") + ". Once applied, the previous binary may not find data it needs: rolling back is restoring the pre-upgrade backup (trstctl --full-restore-dir) and running the previous binary"}
+		out.Rollback = UpgradeRollback{Method: "restore_backup", Detail: "destructive: " + strings.Join(destructive, ", ") + ". Once applied, the previous binary may not find data it needs: rolling back is " + restoreHint + " and running the previous binary"}
 		if !bk.Fresh {
-			block("backup_required", "a pending migration cannot be undone by running the previous binary, and no verified backup from the last 26 hours is visible to restore: take one first (trstctl --full-backup-dir)")
+			block("backup_required", "a pending migration cannot be undone by running the previous binary, and no verified backup from the last 26 hours is visible to restore: "+backupHint)
 		}
 	}
 	out.Ready = len(out.Blockers) == 0
@@ -152,7 +225,7 @@ func EvaluateUpgradePreflight(plan store.UpgradePlan, bk UpgradeBackup, now time
 // upgradeBackupState reads the configured backup directory's latest backup.
 func upgradeBackupState(dir string, now time.Time, verify func() (backup.VerifyReport, error)) UpgradeBackup {
 	if dir == "" {
-		return UpgradeBackup{Detail: "no backup directory is configured (TRSTCTL_BACKUP_DIRECTORY), so a backup taken elsewhere is not visible here"}
+		return UpgradeBackup{Detail: "no backup folder is set in the server settings, so a backup taken elsewhere is not visible here"}
 	}
 	if verify == nil {
 		return UpgradeBackup{Configured: true, Detail: "the deployment backup verifier is unavailable"}
@@ -162,7 +235,7 @@ func upgradeBackupState(dir string, now time.Time, verify func() (backup.VerifyR
 		if errors.Is(err, backup.ErrVerificationPending) {
 			return UpgradeBackup{Configured: true, Detail: "backup verification is still running"}
 		}
-		return UpgradeBackup{Configured: true, Detail: "the configured backup directory holds no readable backup"}
+		return UpgradeBackup{Configured: true, unusable: true, Detail: "the configured backup directory holds no readable backup"}
 	}
 	out := UpgradeBackup{Configured: true, Verified: report.Verified}
 	if !report.CreatedAt.IsZero() {
@@ -170,16 +243,40 @@ func upgradeBackupState(dir string, now time.Time, verify func() (backup.VerifyR
 		out.Fresh = report.Verified && now.Sub(report.CreatedAt) <= backup.FreshFor
 	}
 	if !report.Verified {
+		out.unusable = true
 		out.Detail = "the latest backup did not verify against its manifest"
 	}
 	return out
+}
+
+// unreadableBackup says why a configured directory shows no backup. The usual reason
+// is that it is the parent of the backups rather than one of them.
+func unreadableBackup(dir string, cause error) string {
+	if _, err := os.Stat(filepath.Join(dir, backup.FullManifestName)); err == nil {
+		return fmt.Sprintf("the backup in %s could not be checked against the deployment key (TRSTCTL_SECRETS_KEK_FILE): %v", dir, cause)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "the configured backup directory " + dir + " cannot be read"
+	}
+	latest, taken := "", time.Time{}
+	for _, entry := range entries {
+		manifest, err := os.Stat(filepath.Join(dir, entry.Name(), backup.FullManifestName))
+		if err == nil && manifest.ModTime().After(taken) {
+			latest, taken = filepath.Join(dir, entry.Name()), manifest.ModTime()
+		}
+	}
+	if latest != "" {
+		return dir + " holds backups but is not one itself; set TRSTCTL_BACKUP_DIRECTORY to the backup's own directory, the newest being " + latest
+	}
+	return "the configured backup directory " + dir + " holds no readable backup"
 }
 
 // RunUpgradePreflight reads where the database stands against this binary's
 // migrations, core and every extension source, and the configured backup, and
 // returns the verdict. It backs `trstctl --upgrade-preflight` and never
 // migrates.
-func RunUpgradePreflight(ctx context.Context, cfg *config.Config, extraMigrations []fs.FS, now time.Time) (UpgradePreflight, error) {
+func RunUpgradePreflight(ctx context.Context, cfg *config.Config, extraMigrations []fs.FS, now time.Time, factories ...EditionProjectionOptionsFactory) (UpgradePreflight, error) {
 	if err := requireExternalPostgres(cfg); err != nil {
 		return UpgradePreflight{}, err
 	}
@@ -187,15 +284,45 @@ func RunUpgradePreflight(ctx context.Context, cfg *config.Config, extraMigration
 	if err != nil {
 		return UpgradePreflight{}, fmt.Errorf("open store: %w", err)
 	}
-	defer st.Close()
+	closed := false
+	release := func() {
+		if !closed {
+			closed = true
+			st.Close()
+		}
+	}
+	defer release()
 	registerExtraMigrations(st, extraMigrations)
 	plan, err := st.UpgradePlan(ctx)
 	if err != nil {
 		return UpgradePreflight{}, fmt.Errorf("read the upgrade plan: %w", err)
 	}
-	return EvaluateUpgradePreflight(plan, upgradeBackupState(cfg.Backup.Directory, now, func() (backup.VerifyReport, error) {
-		return verifyConfiguredFullBackup(cfg, cfg.Backup.Directory)
-	}), now), nil
+	var unreadable error
+	state := upgradeBackupState(cfg.Backup.Directory, now, func() (backup.VerifyReport, error) {
+		report, err := verifyConfiguredFullBackup(cfg, cfg.Backup.Directory)
+		unreadable = err
+		return report, err
+	})
+	if unreadable != nil {
+		// Only here: the served verdict names no path of the server.
+		state.Detail = unreadableBackup(cfg.Backup.Directory, unreadable)
+	}
+	var notices []UpgradeFinding
+	if plan.SchemaVersion >= issuanceProfileSchema {
+		if notices, err = pkiEngineNotices(ctx, st, now); err != nil {
+			return UpgradePreflight{}, fmt.Errorf("read the PKI engine's recent use: %w", err)
+		}
+	}
+	// The rehearsal needs connections of its own, and this check is done with
+	// these.
+	release()
+	// Only here as well: the running service leaves rehearsals to its restore drill.
+	state = withRestoreRehearsal(state, func() error {
+		return rehearseRestore(ctx, cfg, cfg.Backup.Directory, extraMigrations, factories...)
+	})
+	verdict := EvaluateUpgradePreflight(plan, state, now)
+	verdict.Warnings = append(verdict.Warnings, notices...)
+	return verdict, nil
 }
 
 // WriteJSON writes the verdict as JSON for a pipeline (A246-L1): the same
@@ -237,9 +364,15 @@ func (p UpgradePreflight) WriteText(w io.Writer) {
 			_, _ = fmt.Fprintf(w, "  %s\n", m.Name)
 		}
 	}
+	if p.ReadModelThrough > 0 {
+		_, _ = fmt.Fprintf(w, "read model: complete up to record %d of the event log\n", p.ReadModelThrough)
+	}
 	switch {
 	case p.Backup.Fresh:
 		_, _ = fmt.Fprintf(w, "backup: verified, taken %s\n", p.Backup.TakenAt)
+		if p.Backup.Detail != "" {
+			_, _ = fmt.Fprintf(w, "  %s\n", p.Backup.Detail)
+		}
 	case p.Backup.TakenAt != "":
 		_, _ = fmt.Fprintf(w, "backup: taken %s, verified %t, older than 26 hours or unverified\n", p.Backup.TakenAt, p.Backup.Verified)
 	default:
@@ -261,10 +394,11 @@ const failedUpgradeHint = "every migration before the failed one is applied and 
 
 // startupUpgradeAttrs are the log fields for the migrations a starting server
 // is about to apply: how many, which are destructive or run outside a
-// transaction, and how the upgrade is undone. Startup does not read the backup.
-func startupUpgradeAttrs(plan store.UpgradePlan) []any {
-	v := EvaluateUpgradePreflight(plan, UpgradeBackup{}, time.Now())
-	attrs := []any{"count", len(v.Pending), "rollback", v.Rollback.Method}
+// transaction, and how the upgrade is undone and why. Startup does not read the
+// backup.
+func startupUpgradeAttrs(plan store.UpgradePlan, mode string) []any {
+	v := evaluateUpgradePreflight(plan, UpgradeBackup{}, time.Now(), mode)
+	attrs := []any{"count", len(v.Pending), "rollback", v.Rollback.Method, "rollback_reason", v.Rollback.Detail}
 	if plan.SchemaVersion == 0 {
 		return attrs
 	}

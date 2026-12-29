@@ -18,7 +18,9 @@ package lifecycle
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -40,9 +42,10 @@ const destinationRevoke = "revocation.publish"
 // Config sets the renewal and alert thresholds and the lifetime of issued
 // replacements.
 type Config struct {
-	RenewBefore time.Duration // renew certificates expiring within this window
-	AlertBefore time.Duration // alert on certificates expiring within this window
-	TTL         time.Duration // lifetime requested for renewed/rotated certificates
+	ExpiryOwners *notify.ExpiryOwners // nil unless the operator opts into direct expiry email
+	RenewBefore  time.Duration        // renew certificates expiring within this window
+	AlertBefore  time.Duration        // alert on certificates expiring within this window
+	TTL          time.Duration        // lifetime requested for renewed/rotated certificates
 	// LeafValidity is the reference leaf lifetime the CA calendar measures a
 	// parent authority's remaining horizon against (H5). It is a yardstick for
 	// "can this parent still issue a full-length leaf", not a limit on issuance.
@@ -216,68 +219,139 @@ func (m *Manager) Revoke(ctx context.Context, tenantID, certID, reason, idempote
 // alerted, stamping each so it is alerted at most once. Returns how many alerts
 // were raised.
 func (m *Manager) AlertExpiring(ctx context.Context, tenantID string) (int, error) {
-	now := m.now()
+	return m.AlertExpiringAt(ctx, tenantID, m.now())
+}
+
+// AlertExpiringAt is AlertExpiring at the caller's time. The alert sweep passes
+// its own time to every stage, this one included, so a sweep run at a given
+// time (a time-travel test, or a sweep that started a moment ago) sees one
+// consistent clock.
+func (m *Manager) AlertExpiringAt(ctx context.Context, tenantID string, now time.Time) (int, error) {
 	certs, err := m.store.ListAlertableCertificates(ctx, tenantID, now, now.Add(m.cfg.AlertBefore))
 	if err != nil {
 		return 0, err
 	}
+	clients, err := m.store.ClientRenewalProtocols(ctx, tenantID, certs)
+	if err != nil {
+		return 0, err
+	}
 	alerted := 0
+	// A certificate whose warning cannot be prepared is reported, and the ones after it are
+	// still warned about.
+	var failures store.RowFailures
 	for _, c := range certs {
-		var na time.Time
-		if c.NotAfter != nil {
-			na = *c.NotAfter
-		}
-		ownerID := certificateOwnerID(c)
-		if ownerID == "" {
-			// DP2-020: a certificate discovery observed carries no owner of its own; once
-			// its finding is claimed into a managed identity, that identity's current
-			// owner is the one to alert.
-			viaClaim, err := m.store.CertificateOwnerIDViaClaim(ctx, tenantID, c.Fingerprint)
-			if err != nil {
-				return alerted, err
+		client, lateClient := clients[c.ID]
+		sent, err := m.alertExpiring(ctx, tenantID, c, client, lateClient, now)
+		if err != nil {
+			if stop := failures.Keep(ctx, "certificate "+c.ID, err); stop != nil {
+				return alerted, stop
 			}
-			ownerID = viaClaim
+			continue
 		}
-		alertContext, err := m.store.CertificateAlertContextForOwner(ctx, tenantID, ownerID)
+		if sent {
+			alerted++
+		}
+	}
+	return alerted, failures.Err()
+}
+
+// alertExpiring queues the warning about one certificate, once, and says whether it did.
+func (m *Manager) alertExpiring(ctx context.Context, tenantID string, c store.Certificate, client string, lateClient bool, now time.Time) (bool, error) {
+	if !lateClient && !automaticRenewalWarningDue(c, now, m.cfg.RenewBefore) {
+		automatic, err := m.renewedAutomatically(ctx, tenantID, c)
 		if err != nil {
-			return alerted, err
+			return false, err
 		}
-		thresholdDays := expiryThresholdDays(now, na)
-		alert := notify.Alert{
-			Kind: notify.KindCertificateExpiry, TenantID: tenantID, CertificateID: c.ID,
-			Subject: c.Subject, Serial: c.Serial, NotAfter: na,
-			Detail:               "certificate expiring within the alert window",
-			Severity:             expirySeverity(thresholdDays),
-			ThresholdDays:        &thresholdDays,
-			EscalationRecipients: alertRecipients(alertContext),
+		if automatic {
+			return false, nil
 		}
-		if alertContext.Owner != nil {
-			alert.OwnerID = alertContext.Owner.ID
-			alert.OwnerName = alertContext.Owner.Name
-			alert.OwnerEmail = alertContext.Owner.Email
-		}
-		payload, err := json.Marshal(alert)
+	}
+	var na time.Time
+	if c.NotAfter != nil {
+		na = *c.NotAfter
+	}
+	ownerID := certificateOwnerID(c)
+	if ownerID == "" {
+		// DP2-020: a certificate discovery observed carries no owner of its own; once
+		// its finding is claimed into a managed identity, that identity's current
+		// owner is the one to alert.
+		viaClaim, err := m.store.CertificateOwnerIDViaClaim(ctx, tenantID, c.Fingerprint)
 		if err != nil {
-			return alerted, err
+			return false, err
 		}
-		if err := m.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-			if _, err := m.outbox.Enqueue(ctx, tx, orchestrator.Entry{
-				TenantID: tenantID, Destination: notify.DestinationExpiry, IdempotencyKey: "expiry:" + c.ID, Payload: payload,
-			}); err != nil {
+		ownerID = viaClaim
+	}
+	alertContext, err := m.store.CertificateAlertContextForOwner(ctx, tenantID, ownerID)
+	if err != nil {
+		return false, err
+	}
+	thresholdDays := expiryThresholdDays(now, na)
+	alert := notify.Alert{
+		Kind: notify.KindCertificateExpiry, TenantID: tenantID, CertificateID: c.ID,
+		Subject: notify.CertificateName(c.Subject, c.SANs), Serial: c.Serial, NotAfter: na, Place: c.DeploymentLocation,
+		Detail:               expiryDetail(c, client),
+		Severity:             expirySeverity(thresholdDays),
+		ThresholdDays:        &thresholdDays,
+		EscalationRecipients: alertRecipients(alertContext),
+	}
+	if alertContext.Owner != nil {
+		alert.OwnerID = alertContext.Owner.ID
+		alert.OwnerName = alertContext.Owner.Name
+		alert.OwnerEmail = alertContext.Owner.Email
+	}
+	var notice *notify.Alert
+	if m.cfg.ExpiryOwners != nil {
+		notice, err = m.cfg.ExpiryOwners.Notice(ctx, alert, now)
+		if err != nil {
+			return false, err
+		}
+		if notice == nil {
+			alert.Detail = strings.TrimSuffix(alert.Detail, ".") + ". No eligible personal contact. Check owner attestation, active members, permitted domains and backups."
+		}
+	}
+	payload, err := json.Marshal(alert)
+	if err != nil {
+		return false, err
+	}
+	var inserted bool
+	if err := m.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var enqueueErr error
+		inserted, enqueueErr = m.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
+			TenantID: tenantID, Destination: notify.DestinationExpiry, IdempotencyKey: "expiry:" + c.ID, Payload: payload,
+		})
+		if enqueueErr != nil {
+			return enqueueErr
+		}
+		if inserted && m.cfg.ExpiryOwners != nil {
+			if notice == nil {
+				if err := m.store.TrackExpiryContactTx(ctx, tx, tenantID, c.ID, now); err != nil {
+					return err
+				}
+			} else if err := m.queueExpiryRequest(ctx, tx, *notice, "expiry-person:"+notice.CertificateID); err != nil {
 				return err
 			}
-			return m.store.MarkCertificateAlertedTx(ctx, tx, tenantID, c.ID, now)
-		}); err != nil {
-			return alerted, err
 		}
-		if err := m.emit(ctx, tenantID, "certificate.expiring", map[string]any{
-			"certificate_id": c.ID, "serial": c.Serial, "not_after": na,
-		}); err != nil {
-			return alerted, err
+		return m.store.MarkCertificateAlertedTx(ctx, tx, tenantID, c.ID, now)
+	}); err != nil {
+		var queued *orchestrator.OutboxCommandConflictError
+		if errors.As(err, &queued) && queued.ExistingDestination == notify.DestinationExpiry {
+			// The warning about this certificate was queued before and its stamp was lost. One
+			// warning is what the certificate gets, whatever that one said about the days left.
+			return false, m.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+				return m.store.MarkCertificateAlertedTx(ctx, tx, tenantID, c.ID, now)
+			})
 		}
-		alerted++
+		return false, err
 	}
-	return alerted, nil
+	if !inserted {
+		return false, nil
+	}
+	if err := m.emit(ctx, tenantID, "certificate.expiring", map[string]any{
+		"certificate_id": c.ID, "serial": c.Serial, "not_after": na,
+	}); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func certificateOwnerID(c store.Certificate) string {

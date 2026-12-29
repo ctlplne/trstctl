@@ -4,6 +4,7 @@ package acme
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -65,6 +66,14 @@ func (c CAAChecker) Check(ctx context.Context, domain string, wildcard bool) err
 // when err is non-nil; Authorized remains false for both a policy denial and a lookup
 // failure.
 func (c CAAChecker) Inspect(ctx context.Context, domain string, wildcard bool) (CAAInspection, error) {
+	inspection, err := c.inspect(ctx, domain, wildcard)
+	if named, ok := c.Resolver.(fmt.Stringer); ok && err != nil {
+		err = fmt.Errorf("%w (asked %s)", err, named.String())
+	}
+	return inspection, err
+}
+
+func (c CAAChecker) inspect(ctx context.Context, domain string, wildcard bool) (CAAInspection, error) {
 	inspection := CAAInspection{RelevantTag: "issue"}
 	if wildcard {
 		inspection.RelevantTag = "issuewild"
@@ -92,6 +101,16 @@ func (c CAAChecker) Inspect(ctx context.Context, domain string, wildcard bool) (
 	return inspection, nil // no CAA anywhere up the tree => unrestricted
 }
 
+// ErrCAAForbids marks a refusal by the CAA records themselves, as opposed to
+// records that could not be read: RFC 8555's "caa" error.
+var ErrCAAForbids = errors.New("acme: CAA forbids issuance")
+
+type caaForbidden struct{ err error }
+
+func (e caaForbidden) Error() string        { return e.err.Error() }
+func (e caaForbidden) Unwrap() error        { return e.err }
+func (e caaForbidden) Is(target error) bool { return target == ErrCAAForbids }
+
 func (c CAAChecker) evaluateInspection(inspection CAAInspection, wildcard bool) (CAAInspection, error) {
 	var issue, issuewild, issuemail []CAARecord
 	for _, r := range inspection.Records {
@@ -107,7 +126,7 @@ func (c CAAChecker) evaluateInspection(inspection CAAInspection, wildcard bool) 
 			// RFC 8659 section 4.1: an unknown property with the issuer-critical
 			// flag set forbids issuance (C0084).
 			if r.Flag&0x80 != 0 {
-				return inspection, fmt.Errorf("acme: CAA at %s has an unrecognized critical property %q", inspection.GoverningName, r.Tag)
+				return inspection, caaForbidden{fmt.Errorf("acme: CAA at %s has an unrecognized critical property %q", inspection.GoverningName, r.Tag)}
 			}
 		}
 	}
@@ -134,7 +153,7 @@ func (c CAAChecker) evaluateInspection(inspection CAAInspection, wildcard bool) 
 		}
 	}
 	if len(relevant) == 0 {
-		return inspection, fmt.Errorf("acme: CAA at %s authorizes no issuer for this request", inspection.GoverningName)
+		return inspection, caaForbidden{fmt.Errorf("acme: CAA at %s authorizes no issuer for this request", inspection.GoverningName)}
 	}
 	for _, r := range relevant {
 		if c.authorizes(r.Value) {
@@ -142,7 +161,8 @@ func (c CAAChecker) evaluateInspection(inspection CAAInspection, wildcard bool) 
 			return inspection, nil
 		}
 	}
-	return inspection, fmt.Errorf("acme: CAA at %s does not authorize issuer %q", inspection.GoverningName, c.IssuerDomain)
+	return inspection, caaForbidden{fmt.Errorf("acme: CAA at %s does not authorize issuer %q (%s records decide)",
+		inspection.GoverningName, c.IssuerDomain, inspection.RelevantTag)}
 }
 
 // authorizes parses a CAA issue/issuewild property value ("ca.example; account=1") and

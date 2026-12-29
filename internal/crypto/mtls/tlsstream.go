@@ -36,11 +36,7 @@ func (s *ServerCert) streamTLSConfig() *tls.Config {
 		cfg.MinVersion = tls.VersionTLS12
 		cfg.CipherSuites = tls12AEADSuites()
 	}
-	if s.reload != nil {
-		cfg.GetCertificate = s.reload.GetCertificate
-	} else {
-		cfg.Certificates = []tls.Certificate{s.cert}
-	}
+	s.present(cfg)
 	return cfg
 }
 

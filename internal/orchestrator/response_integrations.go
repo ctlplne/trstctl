@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
 
 const (
@@ -25,6 +26,7 @@ const (
 type ResponseIntegrationDispatch struct {
 	ID               string                           `json:"id"`
 	IncidentID       string                           `json:"incident_id,omitempty"`
+	CertificateID    string                           `json:"certificate_id,omitempty"`
 	RemediationRunID string                           `json:"remediation_run_id,omitempty"`
 	Title            string                           `json:"title"`
 	Summary          string                           `json:"summary,omitempty"`
@@ -50,7 +52,9 @@ type ResponseIntegrationDestination struct {
 }
 
 type ResponseIntegrationPayload struct {
-	DispatchID           string   `json:"dispatch_id"`
+	DispatchID string `json:"dispatch_id"`
+	// TicketID names the ticket a Jira delivery opens; rows queued before it have none.
+	TicketID             string   `json:"ticket_id,omitempty"`
 	TenantID             string   `json:"tenant_id"`
 	Provider             string   `json:"provider"`
 	EndpointURL          string   `json:"endpoint_url,omitempty"`
@@ -84,6 +88,8 @@ type ResponseIntegrationQueuedDestination struct {
 	Status         string `json:"status"`
 	OutboxID       int64  `json:"outbox_id"`
 	IdempotencyKey string `json:"idempotency_key"`
+	// TicketID names the ticket a ServiceNow or Jira destination opens.
+	TicketID string `json:"ticket_id,omitempty"`
 }
 
 func NormalizeResponseIntegrationProvider(provider string) (string, bool) {
@@ -152,9 +158,17 @@ func (o *Orchestrator) DispatchResponseIntegrations(ctx context.Context, tenantI
 				tenantID, key).Scan(&outboxID); err != nil {
 				return err
 			}
+			ticketID := responseTicketID(req, dst)
+			if ticketID != "" {
+				step := projections.ITSMTicketRecorded{TicketID: ticketID, System: dst.Provider, Step: store.ITSMStepOpening,
+					CertificateID: req.CertificateID, IncidentID: req.IncidentID, Summary: req.Title}
+				if err := o.recordTicketStepTx(ctx, tx, tenantID, ticketStepEventID(tenantID, ticketID, store.ITSMStepOpening), step); err != nil {
+					return err
+				}
+			}
 			queued.Destinations = append(queued.Destinations, ResponseIntegrationQueuedDestination{
 				ID: dst.ID, Provider: dst.Provider, Destination: outboxDestination,
-				Status: "queued", OutboxID: outboxID, IdempotencyKey: key,
+				Status: "queued", OutboxID: outboxID, IdempotencyKey: key, TicketID: ticketID,
 			})
 		}
 		return nil
@@ -168,6 +182,7 @@ func normalizeResponseIntegrationDispatch(ctx context.Context, in ResponseIntegr
 	out := ResponseIntegrationDispatch{
 		ID:               strings.TrimSpace(in.ID),
 		IncidentID:       strings.TrimSpace(in.IncidentID),
+		CertificateID:    strings.TrimSpace(in.CertificateID),
 		RemediationRunID: strings.TrimSpace(in.RemediationRunID),
 		Title:            strings.TrimSpace(in.Title),
 		Summary:          strings.TrimSpace(in.Summary),
@@ -235,12 +250,14 @@ func responseIntegrationOutboxPayload(tenantID string, req ResponseIntegrationDi
 			return "", nil, fmt.Errorf("orchestrator: unsupported ServiceNow table %q", dst.Table)
 		}
 		body, err := json.Marshal(ServiceNowTicketRequest{
-			ID: req.ID + "-servicenow", InstanceURL: dst.InstanceURL, Table: table, TokenRef: dst.TokenRef,
+			ID: responseTicketID(req, dst), InstanceURL: dst.InstanceURL, Table: table, TokenRef: dst.TokenRef,
 			ShortDescription: req.Title, Description: req.Summary, Category: "security",
 			Urgency: serviceNowPriority(req.Severity), Impact: serviceNowPriority(req.Severity),
 			CorrelationID: req.CorrelationID, AllowPrivateEndpoint: dst.AllowPrivateEndpoint,
 			PrivateEgressCIDRs: dst.PrivateEgressCIDRs,
 			RequestedBy:        req.RequestedBy,
+			CertificateID:      req.CertificateID,
+			IncidentID:         req.IncidentID,
 		})
 		return DestinationITSMServiceNow, body, err
 	default:
@@ -250,13 +267,21 @@ func responseIntegrationOutboxPayload(tenantID string, req ResponseIntegrationDi
 
 func marshalResponseDestination(destination, tenantID string, req ResponseIntegrationDispatch, dst ResponseIntegrationDestination) (string, []byte, error) {
 	body, err := json.Marshal(ResponseIntegrationPayload{
-		DispatchID: req.ID, TenantID: tenantID, Provider: dst.Provider, EndpointURL: dst.EndpointURL,
+		DispatchID: req.ID, TicketID: responseTicketID(req, dst), TenantID: tenantID, Provider: dst.Provider, EndpointURL: dst.EndpointURL,
 		TokenRef: dst.TokenRef, ProjectKey: dst.ProjectKey, IssueType: dst.IssueType,
 		Title: req.Title, Summary: req.Summary, Severity: req.Severity, CorrelationID: req.CorrelationID,
 		IncidentID: req.IncidentID, RemediationRunID: req.RemediationRunID, EvidenceRefs: req.EvidenceRefs,
 		AllowPrivateEndpoint: dst.AllowPrivateEndpoint, PrivateEgressCIDRs: dst.PrivateEgressCIDRs,
 	})
 	return destination, body, err
+}
+
+// responseTicketID names the ticket a destination of a dispatch opens, if it opens one.
+func responseTicketID(req ResponseIntegrationDispatch, dst ResponseIntegrationDestination) string {
+	if dst.Provider != "servicenow" && dst.Provider != "jira" {
+		return ""
+	}
+	return req.ID + "-" + dst.ID
 }
 
 func serviceNowPriority(severity string) string {

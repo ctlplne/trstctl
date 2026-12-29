@@ -3,7 +3,7 @@
 // Package azurekvtest is a faithful in-process double of the Azure Key Vault
 // certificate endpoints the azurekv connector uses, for testing it without a
 // real vault. It is an httptest.Server that requires the expected Entra ID
-// (AAD) bearer token. PUT /certificates/{name}/import decodes the base64 PEM
+// (AAD) bearer token. POST /certificates/{name}/import decodes the base64 PEM
 // bundle and records it as a new version of that certificate, as Key Vault
 // keeps every imported version and serves the newest by name. It also serves
 // what a rollback and a readback read (A166-L1): GET /certificates/{name} (the
@@ -16,6 +16,8 @@
 package azurekvtest
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -36,6 +38,8 @@ type Imported struct {
 	// Exportable is the import policy's key_props.exportable (Key Vault's
 	// default for an import, true, when the policy does not say).
 	Exportable bool
+	// KeyType is the key's kty: RSA, EC, RSA-HSM or EC-HSM.
+	KeyType string
 }
 
 // Server is a fake Key Vault certificate-import endpoint.
@@ -48,11 +52,14 @@ type Server struct {
 	calls    int
 	preview  int
 	secrets  int
+	policies map[string]string // certificate name -> policy.key_props.kty
+	issuers  map[string]string // certificate name -> policy.issuer.name; "Unknown" after an import
+	keyRead  int               // the status that answers a key read, 0 for normal
 }
 
 // New starts a fake vault that accepts requests bearing expectedToken.
 func New(expectedToken string) *Server {
-	s := &Server{token: expectedToken, versions: map[string][]Imported{}}
+	s := &Server{token: expectedToken, versions: map[string][]Imported{}, policies: map[string]string{}}
 	s.srv = httptest.NewServer(http.HandlerFunc(s.handle))
 	return s
 }
@@ -65,6 +72,36 @@ func (s *Server) Client() *http.Client { return s.srv.Client() }
 
 // Close shuts the server down.
 func (s *Server) Close() { s.srv.Close() }
+
+// SetIssuer says who the policy names as the issuer of the certificate; an
+// import leaves "Unknown".
+func (s *Server) SetIssuer(name, issuer string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.issuers == nil {
+		s.issuers = map[string]string{}
+	}
+	s.issuers[name] = issuer
+}
+
+// SeedKey adds a version that was made in the vault: its key's type, and the
+// type the certificate's policy asks of the next version.
+func (s *Server) SeedKey(name, kty, policyKty string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	version := fmt.Sprintf("%032x", len(s.versions[name])+1)
+	s.versions[name] = append(s.versions[name], Imported{PEM: []byte("-----BEGIN CERTIFICATE-----\nc2VlZGVk\n-----END CERTIFICATE-----\n"),
+		Version: version, ContentType: "application/x-pem-file", KeyType: kty})
+	s.policies[name] = policyKty
+}
+
+// RefuseKeyReads answers every key read with status, as for an identity
+// without the permission to get keys.
+func (s *Server) RefuseKeyReads(status int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.keyRead = status
+}
 
 // Imported returns the certificate's current version: the newest import.
 func (s *Server) Imported(name string) (Imported, bool) {
@@ -124,7 +161,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"value":[]}`))
 		return
 	}
-	if r.Method == http.MethodGet && (strings.HasPrefix(r.URL.Path, "/certificates/") || strings.HasPrefix(r.URL.Path, "/secrets/")) {
+	if r.Method == http.MethodGet && (strings.HasPrefix(r.URL.Path, "/certificates/") || strings.HasPrefix(r.URL.Path, "/secrets/") || strings.HasPrefix(r.URL.Path, "/keys/")) {
 		if r.URL.Query().Get("api-version") == "" {
 			s.fail(w, http.StatusBadRequest, "BadParameter", "api-version is required")
 			return
@@ -133,7 +170,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, ok := importName(r.URL.Path)
-	if !ok || r.Method != http.MethodPut {
+	if !ok || r.Method != http.MethodPost {
 		s.fail(w, http.StatusNotFound, "ResourceNotFound", "no such operation")
 		return
 	}
@@ -163,6 +200,12 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Key Vault imports a PEM key only in PKCS #8 form.
+	if bytes.Contains(pem, []byte("RSA PRIVATE KEY")) || bytes.Contains(pem, []byte("EC PRIVATE KEY")) {
+		s.fail(w, http.StatusBadRequest, "BadParameter", "the private key must be PKCS#8")
+		return
+	}
+
 	exportable := true
 	if in.Policy.KeyProps != nil && in.Policy.KeyProps.Exportable != nil {
 		exportable = *in.Policy.KeyProps.Exportable
@@ -170,7 +213,8 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.calls++
 	version := fmt.Sprintf("%032x", len(s.versions[name])+1)
-	s.versions[name] = append(s.versions[name], Imported{PEM: pem, ContentType: in.Policy.SecretProps.ContentType, Version: version, Exportable: exportable})
+	s.versions[name] = append(s.versions[name], Imported{PEM: pem, ContentType: in.Policy.SecretProps.ContentType, Version: version, Exportable: exportable, KeyType: "RSA"})
+	s.policies[name] = "RSA"
 	s.mu.Unlock()
 
 	w.Header().Set("Content-Type", "application/json")
@@ -200,6 +244,19 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 		return Imported{}, false
 	}
 	switch {
+	// Get Key: the type of one version's key.
+	case parts[0] == "keys" && len(parts) == 3:
+		if s.keyRead != 0 {
+			s.fail(w, s.keyRead, "Forbidden", "the caller may not get keys")
+			return
+		}
+		v, ok := find(parts[2])
+		if !ok {
+			s.fail(w, http.StatusNotFound, "KeyNotFound", "key version not found")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"key": map[string]string{"kid": s.srv.URL + "/keys/" + parts[1] + "/" + v.Version, "kty": v.KeyType}})
 	case parts[0] == "certificates" && len(parts) == 2:
 		if len(versions) == 0 {
 			s.fail(w, http.StatusNotFound, "CertificateNotFound", "certificate not found")
@@ -255,8 +312,12 @@ func (s *Server) writeBundle(w http.ResponseWriter, name string, v Imported) {
 		rest = more
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{
+	// A certificate bundle names its key (kid) and carries the policy.
+	_ = json.NewEncoder(w).Encode(map[string]any{
 		"id": s.srv.URL + "/certificates/" + name + "/" + v.Version, "cer": base64.StdEncoding.EncodeToString(leaf),
+		"kid": s.srv.URL + "/keys/" + name + "/" + v.Version,
+		"policy": map[string]any{"key_props": map[string]string{"kty": s.policies[name]},
+			"issuer": map[string]string{"name": cmp.Or(s.issuers[name], "Unknown")}},
 	})
 }
 

@@ -28,7 +28,7 @@ func TestValidateRefusalsSayWhetherTheyRefuseAName(t *testing.T) {
 		says       string
 	}{
 		"key algorithm": {func(r *Request) { r.KeyAlgorithm = "RSA" }, false, "does not allow key algorithm"},
-		"curve":         {func(r *Request) { r.KeyBits = 256 }, false, "requires ECDSA curves of at least 384 bits"},
+		"curve":         {func(r *Request) { r.KeyBits = 256 }, false, "a 256-bit curve is below the 384 bits that this rule asks for"},
 		"eku":           {func(r *Request) { r.RequestedEKUs = []string{"clientAuth"} }, false, "does not allow extended key usage"},
 		"protocol":      {func(r *Request) { r.Protocol = "est" }, false, "does not permit enrollment protocol"},
 		"validity":      {func(r *Request) { r.TTL = 48 * time.Hour }, false, "caps validity at"},
@@ -53,5 +53,26 @@ func TestValidateRefusalsSayWhetherTheyRefuseAName(t *testing.T) {
 	var refusal *Refusal
 	if err := broken.Validate(r); err == nil || errors.As(err, &refusal) {
 		t.Fatalf("a profile that cannot be evaluated read as a refusal: %v", err)
+	}
+}
+
+func TestKeyRefusalDetailSaysTheSizeAndTheFloor(t *testing.T) {
+	p := CertificateProfile{Name: "servers-short", Version: 1, AllowedEKUs: []string{"serverAuth"}}
+	r := Request{KeyAlgorithm: "RSA", KeyBits: 1024, RequestedEKUs: []string{"serverAuth"}, TTL: time.Hour, Protocol: "est"}
+	err := p.Validate(r)
+	detail := KeyRefusalDetail(err)
+	if !strings.Contains(detail, "RSA-1024 is below the 2048 bits that this rule asks for") || !strings.Contains(detail, `"servers-short"`) {
+		t.Fatalf("detail = %q; want the key, the floor and the rule", detail)
+	}
+	r.KeyAlgorithm, r.KeyBits = "ECDSA", 256
+	p.MinECDSABits = 384
+	if detail := KeyRefusalDetail(p.Validate(r)); !strings.Contains(detail, "a 256-bit curve is below the 384 bits") {
+		t.Fatalf("curve detail = %q", detail)
+	}
+	r.DNSNames = []string{"a.outside.test"}
+	p.AllowedDNSSuffixes = []string{"internal.test"}
+	p.MinECDSABits = 0
+	if detail := KeyRefusalDetail(p.Validate(r)); detail != "" {
+		t.Fatalf("a name refusal reported as a key refusal: %q", detail)
 	}
 }

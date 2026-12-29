@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -166,6 +167,70 @@ func (s *Store) ListIssuanceRequestsAfter(ctx context.Context, tenantID, status,
 				return err
 			}
 			out = append(out, r)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// OperationApprovalDenial returns who denied an approval request and the
+// reason they gave. Found is false when no denial is recorded.
+func (s *Store) OperationApprovalDenial(ctx context.Context, tenantID, requestID string) (approver, reason string, found bool, err error) {
+	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		scanErr := tx.QueryRow(ctx,
+			`SELECT approver, reason
+			   FROM operation_approval_decisions
+			  WHERE tenant_id = $1 AND request_id::text = $2 AND decision = 'deny'
+			  ORDER BY decided_at DESC, approver
+			  LIMIT 1`, tenantID, requestID).Scan(&approver, &reason)
+		if errors.Is(scanErr, pgx.ErrNoRows) {
+			return nil
+		}
+		found = scanErr == nil
+		return scanErr
+	})
+	return approver, reason, found, err
+}
+
+// OperationApprovalOutcome is who asked for the command an approval request
+// covered, who approved it and when the last approval came in.
+type OperationApprovalOutcome struct {
+	Requester  string
+	Approvers  []string
+	ApprovedAt time.Time
+}
+
+// OperationApprovalOutcomesByConsumedEvent returns, per consumed event ID, the
+// requester and approvers of the approval request that event consumed.
+func (s *Store) OperationApprovalOutcomesByConsumedEvent(ctx context.Context, tenantID string, eventIDs []string) (map[string]OperationApprovalOutcome, error) {
+	out := make(map[string]OperationApprovalOutcome, len(eventIDs))
+	if len(eventIDs) == 0 {
+		return out, nil
+	}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT r.consumed_event_id::text, r.requester, d.approver, d.decided_at
+			   FROM operation_approval_requests r
+			   JOIN operation_approval_decisions d
+			     ON d.tenant_id = r.tenant_id AND d.request_id = r.id AND d.decision = 'approve'
+			  WHERE r.tenant_id = $1 AND r.consumed_event_id::text = ANY($2::text[])
+			  ORDER BY r.consumed_event_id, d.decided_at, d.approver`,
+			tenantID, eventIDs)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var eventID, requester, approver string
+			var decided time.Time
+			if err := rows.Scan(&eventID, &requester, &approver, &decided); err != nil {
+				return err
+			}
+			outcome := out[eventID]
+			outcome.Requester = requester
+			outcome.Approvers = append(outcome.Approvers, approver)
+			outcome.ApprovedAt = decided.UTC()
+			out[eventID] = outcome
 		}
 		return rows.Err()
 	})

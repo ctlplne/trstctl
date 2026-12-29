@@ -1,7 +1,14 @@
 import { chromium, expect, test } from "@playwright/test";
 import { createHash, randomBytes, X509Certificate } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { localSetupLink } from "./local-install";
+import { localSetupLink, parseLocalSetupLink } from "./local-install";
+
+test("reject extra setup-link output before submitting a claim", () => {
+  const link = "https://127.0.0.1:8443/setup#code=example";
+  expect(parseLocalSetupLink(link)).toEqual({ origin: "https://127.0.0.1:8443", code: "example" });
+  expect(() => parseLocalSetupLink(link + "\nExpires: 2026-12-01T00:00:00Z")).toThrow(/first line/);
+  expect(() => parseLocalSetupLink(link + "\r\n" + link)).toThrow(/first line/);
+});
 
 test("register a discoverable passkey and use it to sign in, retaining passphrase access on a new server name", async () => {
   const { origin, code } = await localSetupLink();
@@ -58,6 +65,38 @@ test("register a discoverable passkey and use it to sign in, retaining passphras
       return { status: r.status, subject: x.subject, local: x.passkey_enrollment };
     });
     expect(me).toEqual({ status: 200, subject: "passkey-admin", local: "available" });
+    const readSession = () =>
+      page.evaluate(async () => {
+        const response = await fetch("/auth/me", { cache: "no-store" });
+        if (!response.ok) throw Error("The account session is missing");
+        const { subject, tenant_id, signed_in_at, local_reauthentication } = await response.json();
+        return { subject, tenant_id, time: Date.parse(signed_in_at), local_reauthentication };
+      });
+    for (const method of ["passkey", "passphrase"]) {
+      const before = await readSession();
+      expect(before.local_reauthentication).toBe(true);
+      // Local signed_in_at has whole-second precision. Exercise the actual
+      // clock boundary so a reused session cannot satisfy the check.
+      await expect.poll(() => Date.now()).toBeGreaterThanOrEqual(before.time + 1000);
+      await page.goto("/login?reauth=1&return_to=%2Freauthenticated");
+      const account = page.getByLabel("User name", { exact: true });
+      await expect(account).toHaveValue("passkey-admin");
+      await expect(account).toHaveAttribute("readonly", "");
+      if (method === "passkey") {
+        await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+      } else {
+        try {
+          await page.getByLabel("Passphrase", { exact: true }).fill(password);
+          await page.getByRole("button", { name: "Sign in with passphrase" }).click();
+        } catch {
+          throw Error("Could not confirm the local account using its passphrase");
+        }
+      }
+      await page.waitForURL("**/reauthenticated", { timeout: 15000 });
+      const after = await readSession();
+      expect(after).toMatchObject({ subject: before.subject, tenant_id: before.tenant_id, local_reauthentication: true });
+      expect(after.time).toBeGreaterThan(before.time);
+    }
     for (const name of ["127.0.0.1", "trstctl"]) {
       const host = new URL(endpoint.origin);
       host.hostname = name;

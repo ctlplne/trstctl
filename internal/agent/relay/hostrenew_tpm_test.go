@@ -101,7 +101,7 @@ func TestHostExecutorRefusesTPMKeyFromAnotherCertificateBeforeWrite(t *testing.T
 		Connector: "nginx", Target: "host", KeyCustody: relay.HostKeyCustodyTPM,
 		TargetConfig: renewTargetConfig(t, certPath, filepath.Join(root, "key.pem")), Fingerprint: fingerprint,
 	}, relay.Material{"credential.cert_pem": cert, "credential.key_pem": keyFile})
-	if err == nil || !strings.Contains(err.Error(), "does not match") {
+	if err == nil || !strings.Contains(err.Error(), "does not belong to the certificate") {
 		t.Fatalf("TPM key from another certificate accepted: %v", err)
 	}
 	if _, err := os.Stat(certPath); !os.IsNotExist(err) {

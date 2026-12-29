@@ -62,6 +62,22 @@ throughput, error count, queue saturation, projection lag, and resource metrics.
 Each measurement starts with one warm-up operation. A failed warm-up appears in
 the error count and fails the workload. Latency and throughput use the timed
 samples that follow it.
+
+Read each result's `min_throughput_per_second` to see the enforced throughput
+floor. The default live run makes 32 timed calls per path in `realistic` and
+64 in `peak`. One request completes before the next starts. The peak phase
+doubles the sample count. The `target_rate_per_second` figures are planning
+targets. The harness neither schedules calls at those rates nor simulates
+concurrent users. Throughput is the number of timed calls divided by elapsed
+seconds. A request error still fails the path regardless of speed.
+
+The direct performance command accepts optional `--observations` data for each
+path. Without an entry for a path, its `queue_saturation`, `projection_lag_events`
+and `error_budget_percent` fields default to zero. The standard CI live run
+supplies no observations file. Use the paired serving and controlled soak
+records for queue and projection evidence. A zero in the live report alone
+cannot establish an empty queue or a caught-up projection.
+
 The receipt also carries an `event_spine_burst` reference to the CAP-SMALL
 PostgreSQL/JetStream replay and bounded-outbox gate so live review does not lose
 the heavier spine evidence.
@@ -97,7 +113,10 @@ PERF_LIVE_BASELINE=/path/on/this/host/live-baseline.json \
   PERF_LIVE_OUT=/path/on/this/host/live-candidate.json make perf-live-wall
 ```
 
-The first command saves the baseline only if the existing absolute SLOs pass.
+Keep the candidate and baseline in separate files. The comparison target refuses
+an output path that points to the baseline, including a symbolic or hard link.
+The first command stamps the receipt only after the absolute SLOs pass.
+A failed run can still leave an unstamped JSON report for diagnosis.
 Both receipts carry a hashed machine fingerprint. The second command fails on a
 different host, incompatible phase/sample set, or an absolute SLO failure, and
 prints p99 and throughput side by side; it adds no new relative SLO budget. Record
@@ -152,6 +171,13 @@ capture writes a series file, it also writes each completed window to
 measurements for diagnosis. CI checks the completed series against its
 requested window count and measured issuances per window before grading
 the trends.
+
+On Linux each window also has `host`: how much processor time the hypervisor
+took away, and how long work that was ready waited for a processor or for the
+disk while the requests were measured. No threshold reads it. A window in which
+the database, the event log and the signer are all slow, and the machine shows
+such waits, was slowed by the machine; run the job again. A slow window on a quiet
+machine is a finding.
 
 A separate database and stream keep a controlled backlog for the same workload
 windows. Its readings are in `controlled_backlog`. Both series include the

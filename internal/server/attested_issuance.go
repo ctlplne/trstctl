@@ -60,6 +60,8 @@ type AttestedIssuanceConfig struct {
 }
 
 type attestedIssuerService struct {
+	// The platform CA's revocation addresses go on every certificate.
+	leafProfile crypto.LeafProfile
 	trustDomain string
 	defaultTTL  time.Duration
 	maxTTL      time.Duration
@@ -76,6 +78,8 @@ type attestedIssuerService struct {
 }
 
 type attestedIssuerDeps struct {
+	// The platform CA's revocation addresses go on every certificate.
+	LeafProfile crypto.LeafProfile
 	Config      AttestedIssuanceConfig
 	Store       *store.Store
 	Log         *events.Log
@@ -124,6 +128,7 @@ func newAttestedIssuerService(d attestedIssuerDeps) (*attestedIssuerService, err
 		d.Audit = auditsink.Nop{}
 	}
 	return &attestedIssuerService{
+		leafProfile: d.LeafProfile,
 		trustDomain: strings.TrimSpace(cfg.TrustDomain),
 		defaultTTL:  cfg.DefaultTTL,
 		maxTTL:      cfg.MaxTTL,
@@ -139,6 +144,9 @@ func newAttestedIssuerService(d attestedIssuerDeps) (*attestedIssuerService, err
 		caID:        d.CAID,
 	}, nil
 }
+
+// AttestedIssuanceAvailable reports whether the workload issuer behind this server is enabled.
+func (s *Server) AttestedIssuanceAvailable() bool { return s.attestedIssuance != nil }
 
 func (s *Server) IssueAttestedSVID(ctx context.Context, tenantID, idempotencyKey string, req api.AttestedSVIDRequest) (api.AttestedSVID, error) {
 	if s.attestedIssuance == nil {
@@ -289,13 +297,19 @@ func (s *attestedIssuerService) IssueAttestedSVID(ctx context.Context, tenantID,
 	if err != nil {
 		return api.AttestedSVID{}, fmt.Errorf("%w: verifier is invalid: %v", api.ErrAttestedIssuanceInvalid, err)
 	}
-	att, err := verifier.Verify(ctx, method, req.Payload)
+	att, err := verifier.Check(ctx, method, req.Payload)
 	if err != nil {
 		// N0143: the verifier's text can name decoder internals. Log it and
 		// answer with a closed reason; the audit event carries the rejection.
 		slog.WarnContext(ctx, "attested issuance: proof verification failed",
 			slog.String("tenant_id", tenantID), slog.String("method", method), slog.String("error", err.Error()))
-		return api.AttestedSVID{}, fmt.Errorf("%w: %s", api.ErrAttestedIssuanceRejected, attestedRejectionReason)
+		var rejected *attest.Rejected
+		if !errors.As(err, &rejected) {
+			return api.AttestedSVID{}, fmt.Errorf("%w: %s", api.ErrAttestedIssuanceRejected, attestedRejectionReason)
+		}
+		return api.AttestedSVID{}, &api.AttestedRefusal{
+			Detail: auditsink.RefusalSentence("attestation rejected", rejected.Class, rejected.Reference),
+		}
 	}
 
 	ttl := s.ttl(req.TTLSeconds)
@@ -349,7 +363,7 @@ func resolveWorkloadAttestors(ctx context.Context, st *store.Store, processAttes
 			if err != nil {
 				return nil, err
 			}
-			candidates = append(candidates, a)
+			candidates = append(candidates, trustSourceAttestor{Attestor: a, id: source.ID})
 		}
 	}
 	switch len(candidates) {
@@ -360,6 +374,20 @@ func resolveWorkloadAttestors(ctx context.Context, st *store.Store, processAttes
 	default:
 		return []attest.Attestor{multiAttestor{method: method, attestors: candidates}}, nil
 	}
+}
+
+// trustSourceAttestor names the trust source in what it verifies.
+type trustSourceAttestor struct {
+	attest.Attestor
+	id string
+}
+
+func (t trustSourceAttestor) Attest(ctx context.Context, payload []byte) (attest.Attestation, error) {
+	att, err := t.Attestor.Attest(ctx, payload)
+	if err == nil {
+		att.TrustSource = t.id
+	}
+	return att, err
 }
 
 type multiAttestor struct {
@@ -381,6 +409,20 @@ func (m multiAttestor) Attest(ctx context.Context, payload []byte) (attest.Attes
 	return attest.Attestation{}, fmt.Errorf("%s: no trust source accepted proof: %s", m.method, strings.Join(failures, "; "))
 }
 
+// testTrustSourceProof reads one proof with the verifier that issuance would use.
+func testTrustSourceProof(ctx context.Context, tenantID string, source store.WorkloadAttesterTrustSource, proof []byte) (attest.Attestation, error) {
+	if source.RequiresImmutableGitHubPin() || source.RequiresAccountBinding() {
+		return attest.Attestation{}, errors.New("this trust source accepts no proof until it names whose it accepts")
+	}
+	attestor, err := attestorFromTrustSource(source)
+	if err != nil {
+		return attest.Attestation{}, err
+	}
+	att, err := attestor.Attest(ctx, proof)
+	att.Method = source.Method
+	return att, err
+}
+
 func attestorFromTrustSource(source store.WorkloadAttesterTrustSource) (attest.Attestor, error) {
 	switch source.Method {
 	case "k8s_sat":
@@ -398,7 +440,7 @@ func attestorFromTrustSource(source store.WorkloadAttesterTrustSource) (attest.A
 			namespaces[ns] = true
 		}
 		return &k8ssat.Attestor{JWKS: jwks, Issuer: source.Issuer, Audience: source.Audience,
-			AllowedNamespaces: namespaces}, nil
+			AllowedNamespaces: namespaces, AllowedServiceAccounts: boolMap(source.AllowedServiceAccounts)}, nil
 	case "gcp_iit":
 		jwks, err := crypto.ParseJWKS(source.JWKS)
 		if err != nil {
@@ -499,6 +541,7 @@ func (s *attestedIssuerService) finish(ctx context.Context, tenantID string, ver
 		return api.AttestedSVID{}, err
 	}
 	credentialID := "cred:" + crypto.SHA256Hex(certDER)
+	verifier.Record(ctx, att)
 	if err := verifier.Bind(ctx, att, credentialID); err != nil {
 		return api.AttestedSVID{}, fmt.Errorf("server: bind attestation: %w", err)
 	}
@@ -615,4 +658,10 @@ func (s *Server) ResolveAttestedPrincipal(ctx context.Context, tenantID string, 
 		return api.AttestedPrincipal{}, errors.New("server: the tenant has no enabled self-authenticating github_oidc trust source")
 	}
 	return api.AttestedPrincipal{}, fmt.Errorf("server: no self-authenticating trust source accepted the bearer proof: %s", strings.Join(failures, "; "))
+}
+
+// refuseUsedProof records and refuses a proof that already got a certificate for
+// another key or command.
+func refuseUsedProof(ctx context.Context, verifier *attest.Verifier, method string) error {
+	return api.AttestedProofAlreadyUsed(verifier.Refuse(ctx, method, "the proof was already used for another key or request"))
 }

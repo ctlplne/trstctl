@@ -20,7 +20,8 @@ type RunOptions struct {
 	ClusterID string
 	// Report receives each posture report: one once a burst of changes has
 	// been processed, and a heartbeat every ReportEvery.
-	Report func(context.Context, ControllerPostureReport)
+	// It returns nil once the control plane has accepted the report.
+	Report func(context.Context, ControllerPostureReport) error
 	// ReportEvery is the posture heartbeat, and the reconcile interval the
 	// control plane judges staleness by. Zero means thirty seconds.
 	ReportEvery time.Duration
@@ -53,9 +54,10 @@ const (
 
 // Posture sections, as reported.
 const (
-	sectionCSR      = "csr"
-	sectionRequests = "requests"
-	sectionBundles  = "bundles"
+	sectionCSR          = "csr"
+	sectionRequests     = "requests"
+	sectionCertificates = "certificates"
+	sectionBundles      = "bundles"
 )
 
 // controllerRuntime is the informer/work-queue form of IssuerController: each
@@ -75,7 +77,10 @@ type controllerRuntime struct {
 	issuersSynced                 bool
 	posture                       map[string]map[string]PostureResource
 	failing                       map[string]map[string]bool
-	changed                       bool
+	// delivered holds, per section, the objects (by UID and version) of reports that the
+	// control plane accepted in this run.
+	delivered map[string]map[string]struct{}
+	changed   bool
 }
 
 // Run converges trstctl issuers, cert-manager CertificateRequests, trstctl
@@ -94,9 +99,13 @@ func (c *IssuerController) Run(ctx context.Context, opts RunOptions) error {
 	}
 	rt := &controllerRuntime{
 		c: c, opts: opts, queue: newWorkQueue(time.Second, 5*time.Minute),
-		posture: map[string]map[string]PostureResource{sectionCSR: {}, sectionRequests: {}, sectionBundles: {}},
-		failing: map[string]map[string]bool{sectionCSR: {}, sectionRequests: {}, sectionBundles: {}},
+		posture:   map[string]map[string]PostureResource{sectionCSR: {}, sectionRequests: {}, sectionCertificates: {}, sectionBundles: {}},
+		failing:   map[string]map[string]bool{sectionCSR: {}, sectionRequests: {}, sectionCertificates: {}, sectionBundles: {}},
+		delivered: map[string]map[string]struct{}{sectionCSR: {}, sectionRequests: {}, sectionCertificates: {}, sectionBundles: {}},
 	}
+	c.token.mu.Lock()
+	c.token.changed = func() { rt.queue.add(keyIssuers) }
+	c.token.mu.Unlock()
 	issuersChanged := func(string, map[string]any) { rt.queue.add(keyIssuers) }
 	prefixed := func(prefix string) func(string, map[string]any) {
 		return func(key string, _ map[string]any) { rt.queue.add(prefix + key) }
@@ -252,20 +261,20 @@ func (rt *controllerRuntime) process(ctx context.Context, key string) {
 			return
 		}
 		rt.record(sectionRequests, key, name, posture, err)
+		if posture.recheck > 0 {
+			rt.queue.addAfter(key, posture.recheck)
+		}
 	case strings.HasPrefix(key, keyCertificate):
-		obj, ok := rt.certificates.get(strings.TrimPrefix(key, keyCertificate))
+		name := strings.TrimPrefix(key, keyCertificate)
+		obj, ok := rt.certificates.get(name)
 		if !ok {
-			rt.queue.forget(key)
+			rt.forget(sectionCertificates, key, name)
 			return
 		}
 		now := time.Now()
-		_, renewAt, err := rt.c.syncNativeCertificate(ctx, obj, issuerConfigs, clusterConfigs, now)
-		if err != nil {
-			rt.retry(key, err)
-			return
-		}
-		rt.queue.forget(key)
-		if !renewAt.IsZero() {
+		_, renewAt, posture, err := rt.c.syncNativeCertificate(ctx, obj, issuerConfigs, clusterConfigs, now)
+		rt.record(sectionCertificates, key, name, posture, err)
+		if err == nil && !renewAt.IsZero() {
 			rt.queue.addAfter(key, renewAt.Sub(now))
 		}
 	}
@@ -291,6 +300,14 @@ func (rt *controllerRuntime) processIssuers(ctx context.Context) {
 		return
 	}
 	rt.queue.forget(keyIssuers)
+	if _, refused := rt.c.token.state(); refused {
+		// A repaired Secret is found by comparing it with the refused one, so objects
+		// that wait try again at once instead of after their back-off.
+		rt.queue.addAfter(keyIssuers, tokenPoll)
+		if rt.c.token.credentialChanged(rt.c.signer) {
+			rt.enqueueDependents()
+		}
+	}
 	rt.mu.Lock()
 	changed := !rt.issuersSynced || !maps.Equal(rt.clusterConfigs, clusterConfigs) || !maps.Equal(rt.issuerConfigs, issuerConfigs)
 	rt.clusterConfigs, rt.issuerConfigs, rt.issuersSynced = clusterConfigs, issuerConfigs, true
@@ -335,6 +352,11 @@ func (rt *controllerRuntime) retry(key string, err error) {
 		rt.queue.forget(key)
 		return
 	}
+	if errors.Is(err, ErrSecretAccessDenied) {
+		rt.queue.forget(key)
+		rt.queue.addAfter(key, accessRetry)
+		return
+	}
 	rt.queue.retry(key)
 }
 
@@ -350,7 +372,26 @@ func (rt *controllerRuntime) report(ctx context.Context) {
 	if rt.opts.Report == nil {
 		return
 	}
-	rt.opts.Report(ctx, rt.postureReport())
+	report := rt.postureReport()
+	if rt.opts.Report(ctx, report) == nil {
+		rt.markDelivered(report)
+	}
+}
+
+// markDelivered remembers which ready objects the control plane has now heard of.
+func (rt *controllerRuntime) markDelivered(report ControllerPostureReport) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	for name, section := range map[string]PostureSection{
+		sectionCSR: report.CertificateSigning, sectionRequests: report.CertificateRequests,
+		sectionCertificates: report.NativeCertificates, sectionBundles: report.TrustBundles,
+	} {
+		for _, resource := range section.Resources {
+			if resource.State == "ready" {
+				rt.delivered[name][deliveredKey(resource)] = struct{}{}
+			}
+		}
+	}
 }
 
 // postureReport describes what the controller holds now. A section is
@@ -367,7 +408,7 @@ func (rt *controllerRuntime) postureReport() ControllerPostureReport {
 			issuerFailure = issuerFailure || err != nil
 		}
 	}
-	section := func(name string, inf *informer, optional bool) PostureSection {
+	gather := func(name string, inf *informer) []PostureResource {
 		byKey := make(map[string]PostureResource, len(rt.posture[name]))
 		for key, resource := range rt.posture[name] {
 			byKey[key] = resource
@@ -384,24 +425,34 @@ func (rt *controllerRuntime) postureReport() ControllerPostureReport {
 		for _, resource := range byKey {
 			resources = append(resources, resource)
 		}
-		sort.Slice(resources, func(i, j int) bool {
-			if resources[i].Namespace != resources[j].Namespace {
-				return resources[i].Namespace < resources[j].Namespace
-			}
-			return resources[i].Name < resources[j].Name
-		})
+		sortPosture(resources)
+		if name == sectionRequests {
+			resources = currentRequests(resources)
+		}
+		forgetDelivered(rt.delivered[name], resources)
+		return resources
+	}
+	held := map[string][]PostureResource{
+		sectionCSR: gather(sectionCSR, rt.csrs), sectionRequests: gather(sectionRequests, rt.requests),
+		sectionCertificates: gather(sectionCertificates, rt.certificates), sectionBundles: gather(sectionBundles, rt.bundles),
+	}
+	budgets := postureBudgets(held)
+	section := func(name string, inf *informer, optional bool) PostureSection {
+		resources, total := limitSection(held[name], rt.delivered[name], budgets[name])
 		synced, installed, lastErr := inf.state()
+		result := PostureSection{Complete: true, Resources: resources}
 		switch {
 		case optional && errors.Is(lastErr, errNotInstalled):
-			return PostureSection{Complete: true, Resources: resources}
 		case lastErr != nil || (!rt.issuersSynced && issuerFailure):
-			return PostureSection{FailureCode: "reconcile_failed", Resources: resources}
+			result = PostureSection{FailureCode: "reconcile_failed", Resources: resources}
 		case !synced || !rt.issuersSynced:
-			return PostureSection{FailureCode: "not_reconciled", Resources: resources}
+			result = PostureSection{FailureCode: "not_reconciled", Resources: resources}
 		case (!installed && !optional) || len(rt.failing[name]) > 0:
-			return PostureSection{FailureCode: "reconcile_failed", Resources: resources}
+			result = PostureSection{FailureCode: "reconcile_failed", Resources: resources}
+		case total > len(resources):
+			result = PostureSection{FailureCode: FailureTooMany, Resources: resources, Total: total}
 		}
-		return PostureSection{Complete: true, Resources: resources}
+		return result
 	}
 	seconds := int(rt.opts.ReportEvery / time.Second)
 	seconds = max(1, min(seconds, 86400))
@@ -409,6 +460,7 @@ func (rt *controllerRuntime) postureReport() ControllerPostureReport {
 		ReportID: uuid.NewString(), ClusterID: rt.opts.ClusterID, ReconcileIntervalSeconds: seconds,
 		CertificateSigning:  section(sectionCSR, rt.csrs, false),
 		CertificateRequests: section(sectionRequests, rt.requests, true),
+		NativeCertificates:  section(sectionCertificates, rt.certificates, true),
 		TrustBundles:        section(sectionBundles, rt.bundles, false),
 	}
 }

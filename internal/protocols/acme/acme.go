@@ -318,8 +318,9 @@ type order struct {
 	status            string
 	authMode          profile.ACMEAuthMode
 	certID            string
-	replaces          string // ARI: the certificate identifier this order renews (RFC 9773)
-	profile           string // A55/A56: the selected certificate profile; "" is the mount default
+	replaces          string    // ARI: the certificate identifier this order renews (RFC 9773)
+	profile           string    // A55/A56: the selected certificate profile; "" is the mount default
+	notAfter          time.Time // the end of validity the client asked for; zero names none
 	attestedKeySHA256 string
 	deviceAttestation *acmeDeviceAttestationState // A131: evidence of a device-bound attested key
 	identType         string                      // P15: "email" for an S/MIME order; "" is dns
@@ -813,6 +814,17 @@ func (s *Server) challengeAllowed(ctx context.Context, domain, challengeType, pr
 		}
 	}
 	return fmt.Errorf("%w: %s for %q", errDVMethodNotAllowed, challengeType, domain)
+}
+
+// writeValidationRefusal answers a challenge that was refused before anything
+// was checked at the client's own end: by CAA with RFC 8555's "caa" error,
+// otherwise as not authorized.
+func (s *Server) writeValidationRefusal(w http.ResponseWriter, r *http.Request, err error) {
+	status, problemType := http.StatusBadRequest, "unauthorized"
+	if errors.Is(err, ErrCAAForbids) {
+		status, problemType = http.StatusForbidden, "caa"
+	}
+	s.problem(w, r, status, problemType, "challenge validation failed: "+err.Error())
 }
 
 func (s *Server) writeDVPolicyProblem(w http.ResponseWriter, r *http.Request, err error) {
@@ -1383,6 +1395,10 @@ func (s *Server) newOrder(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 		s.problem(w, r, http.StatusBadRequest, "malformed", err.Error())
 		return
 	}
+	if !req.NotAfter.IsZero() && !req.NotAfter.After(time.Now()) {
+		s.problem(w, r, http.StatusBadRequest, "malformed", "acme: notAfter is in the past")
+		return
+	}
 	s.mu.Lock()
 	sourceNow := time.Now()
 	s.pruneExpiredLocked(sourceNow)
@@ -1534,7 +1550,7 @@ func (s *Server) newOrder(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 	if pendingAuthzDelta == 0 {
 		orderStatus = statusReady
 	}
-	o := &order{id: s.nextID(), accountURL: acct.url, status: orderStatus, authMode: authMode, replaces: req.Replaces, profile: selectedProfile, identType: identType, createdAt: now}
+	o := &order{id: s.nextID(), accountURL: acct.url, status: orderStatus, authMode: authMode, replaces: req.Replaces, profile: selectedProfile, notAfter: req.NotAfter, identType: identType, createdAt: now}
 	// Persist this identity before issuance. A new order must renew even when
 	// the client reuses identical CSR bytes; retries must recover the same mint.
 	o.issuanceKey = ca.ProviderIdempotencyKey(strings.Join([]string{"acme-order-v1", s.stateTenantID, acct.url, o.id}, "\x00"))
@@ -1717,11 +1733,11 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 		}
 	case ChallengeDNSPersist01:
 		if err := s.checkManagedCAA(r.Context(), az.domain); err != nil {
-			s.problem(w, r, http.StatusBadRequest, "unauthorized", "challenge validation failed: "+err.Error())
+			s.writeValidationRefusal(w, r, err)
 			return
 		}
 		if err := s.validateDNSPersist(r.Context(), az.domain, acct); err != nil {
-			s.problem(w, r, http.StatusBadRequest, "unauthorized", "challenge validation failed: "+err.Error())
+			s.writeValidationRefusal(w, r, err)
 			return
 		}
 	default:
@@ -1730,7 +1746,7 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 			// M0084: the tenant CAA policy applies to every validation method
 			// for a managed domain, not only DNS-01.
 			if err := s.checkManagedCAA(r.Context(), az.domain); err != nil {
-				s.problem(w, r, http.StatusBadRequest, "unauthorized", "challenge validation failed: "+err.Error())
+				s.writeValidationRefusal(w, r, err)
 				return
 			}
 		}
@@ -1742,7 +1758,7 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 				err = policy.CheckDNS01CAA(r.Context(), s.stateTenantID, az.domain)
 			}
 			if err != nil {
-				s.problem(w, r, http.StatusBadRequest, "unauthorized", "challenge validation failed: "+err.Error())
+				s.writeValidationRefusal(w, r, err)
 				return
 			}
 		}
@@ -1754,15 +1770,28 @@ func (s *Server) acceptChallenge(w http.ResponseWriter, r *http.Request, msg *jo
 			// C0450: the cause (resolver or SSRF-guard text) stays server-side.
 			// A dns-01 record that was read and did not match is the client's
 			// own record, so that one message is passed on.
+			validators, _ := s.validator.(Validators)
+			if failure := challengeFailure(ch.typ, az.domain, validateErr, validators.Network); failure != nil {
+				s.problemWithError(w, r, http.StatusBadRequest, failure.Problem(), failure.ClientDetail(), failure)
+				return
+			}
 			detail := "challenge validation failed"
 			if (ch.typ != ChallengeHTTP01 && ch.typ != ChallengeDNS01) || errors.Is(validateErr, errDNS01Mismatch) {
 				detail += ": " + validateErr.Error()
 			}
-			cause := validateErr
+			cause, problemType := validateErr, "unauthorized"
 			if ch.typ == ChallengeDNS01 && !errors.Is(validateErr, errDNS01Mismatch) {
 				cause = fmt.Errorf("%w: %w", enrollmentdiag.ErrChallengeNotVisible, validateErr)
+				problemType = "dns"
+				detail = "The server could not read the TXT record at " + DNS01RecordName(az.domain) + "."
+				if cleanup == nil {
+					// The client publishes this record; this server did not.
+					record := DNS01RecordName(az.domain)
+					cause = &enrollmentdiag.ClientRecordFailure{Record: record, Target: validators.alias(r.Context(), record), Err: validateErr}
+					detail += " Your ACME client publishes that record. If the name is an alias (CNAME), publish it at the alias target."
+				}
 			}
-			s.problemWithError(w, r, http.StatusBadRequest, "unauthorized", detail, cause)
+			s.problemWithError(w, r, http.StatusBadRequest, problemType, detail, cause)
 			return
 		}
 	}
@@ -2062,18 +2091,29 @@ func (s *Server) finalize(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 	}
 
 	cert, err := s.ca.Issue(r.Context(), ca.IssueRequest{
-		CSR: csr, DNSNames: dnsNames, TTL: 90 * 24 * time.Hour,
+		CSR: csr, DNSNames: dnsNames, TTL: o.requestedLifetime(time.Now()),
 		ProviderIdempotencyKey: o.issuanceKey,
+		Requester:              "acme:" + o.accountURL,
 		// A55/A56: the profile the order selected; empty keeps the mount default.
 		ProfileName: o.profile, Protocol: "acme",
 		// A131: a device-bound attested key becomes a device-bound custody
 		// claim on the certificate, with this evidence.
 		DeviceAttestation: o.deviceAttestation.issueEvidence(),
+		RenewsLeafDER:     s.earlierLeafOfAccount(o),
 	})
 	if err != nil {
 		if detail := crypto.SubjectKeyRefusalDetail(err); detail != "" {
 			// RFC 8555 §7.4: an unacceptable CSR, here its key, is badCSR.
 			s.problemWithError(w, r, http.StatusBadRequest, "badCSR", detail, err)
+			return
+		}
+		var protected *profile.NameProtectedError
+		if errors.As(err, &protected) {
+			s.problemWithError(w, r, http.StatusForbidden, "unauthorized", protected.Error(), err)
+			return
+		}
+		if errors.Is(err, profile.ErrApprovalRequired) {
+			s.problemWithError(w, r, http.StatusForbidden, "unauthorized", "This request requires certificate approval outside ACME.", err)
 			return
 		}
 		// P15-L10: the certificate profile refusing the request is the
@@ -2087,6 +2127,12 @@ func (s *Server) finalize(w http.ResponseWriter, r *http.Request, msg *jose.ACME
 				problem = "rejectedIdentifier"
 			}
 			s.problemWithError(w, r, http.StatusBadRequest, problem, refusal.Error(), err)
+			return
+		}
+		if reason, retryAfter, undecided := enrollmentdiag.Undecided(err); undecided {
+			// The order stays ready, so the client may finalize it again.
+			w.Header().Set("Retry-After", retryAfter)
+			s.problemWithError(w, r, http.StatusServiceUnavailable, "serverInternal", reason+"; finalize this order again", err)
 			return
 		}
 		// N0226: only a typed issuing-profile refusal is named to the client,
@@ -2649,6 +2695,9 @@ func (s *Server) orderJSON(base string, o *order, authzURLs []string) map[string
 		"authorizations": authzURLs,
 		"finalize":       base + "/acme/order/" + o.id + "/finalize",
 	}
+	if !o.notAfter.IsZero() {
+		out["notAfter"] = o.notAfter.Format(time.RFC3339)
+	}
 	if o.certID != "" {
 		out["certificate"] = base + "/acme/cert/" + o.certID
 	}
@@ -2877,4 +2926,13 @@ func leafProfileRefusalText(err error) string {
 		}
 		err = next
 	}
+}
+
+// requestedLifetime is the validity the client asked for with notAfter, counted
+// from now, or zero when it named none: the certificate profile then decides.
+func (o *order) requestedLifetime(now time.Time) time.Duration {
+	if o.notAfter.IsZero() {
+		return 0
+	}
+	return max(o.notAfter.Sub(now).Truncate(time.Second), time.Second)
 }

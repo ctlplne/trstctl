@@ -20,11 +20,18 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/lifetime"
 )
+
+// ErrApprovalRequired means an enrollment attempted to use an approval-gated
+// profile without a decision bound to this exact certificate request.
+var ErrApprovalRequired = errors.New("profile: issuance requires an exact approval intent")
 
 // ACMEAuthMode selects how an ACME profile proves identifier control.
 type ACMEAuthMode string
@@ -46,11 +53,14 @@ type CertificateProfile struct {
 	Version int    `json:"version"`
 
 	RequiresApproval      bool                        `json:"requires_approval,omitempty"`       // dual control for profile changes, issuance and operator revocation
+	ApprovalCovers        string                      `json:"approval_covers,omitempty"`         // names, or rule; empty on an older rule means rule
+	ApprovalExceptions    []ApprovalException         `json:"approval_exceptions,omitempty"`     // who may have which protected names alone
 	AllowedKeyAlgorithms  []string                    `json:"allowed_key_algorithms"`            // e.g. ["ECDSA","RSA"]; empty = any
 	MinRSABits            int                         `json:"min_rsa_bits"`                      // floor for RSA keys; 0 = DefaultMinRSABits
 	MinECDSABits          int                         `json:"min_ecdsa_bits"`                    // floor for ECDSA curve size
 	AllowedEKUs           []string                    `json:"allowed_ekus"`                      // e.g. ["serverAuth","clientAuth"]; empty = DefaultEKUs; never ocspSigning or any
 	MaxValidity           Duration                    `json:"max_validity"`                      // full signed validity ceiling, including backdating; 0 = no ceiling
+	DefaultValidity       Duration                    `json:"default_validity,omitempty"`        // lifetime of a certificate when the request names none; 0 = 30 days, or max_validity when that is shorter
 	AllowedProtocols      []string                    `json:"allowed_protocols"`                 // enrollment protocols permitted; empty = any
 	AllowWildcards        bool                        `json:"allow_wildcards,omitempty"`         // ACME only. DNS proof remains mandatory.
 	ACMEAuthMode          ACMEAuthMode                `json:"acme_auth_mode,omitempty"`          // public_trust (default) or trust_authenticated
@@ -58,6 +68,7 @@ type CertificateProfile struct {
 	AllowedIPCIDRs        []string                    `json:"allowed_ip_cidrs"`                  // IP SAN ranges; set to permit IP SANs under a SAN policy
 	AllowedEmailDomains   []string                    `json:"allowed_email_domains"`             // rfc822Name domains; set to permit email SANs under a SAN policy
 	AllowedURIPrefixes    []string                    `json:"allowed_uri_prefixes"`              // URI authority and whole-path-segment prefixes; set to permit URI SANs under a SAN policy
+	AllowedSubjectNames   []string                    `json:"allowed_subject_names,omitempty"`   // code-signing profiles only: the publisher names a request's common name may take
 	ACMEDeviceAttestation ACMEDeviceAttestationPolicy `json:"acme_device_attestation,omitempty"` // explicit, default-off device-attest-01 policy
 	// HostKeyAttestation makes a host-generated renewal under this profile
 	// keep its key in the host's TPM and prove it (TPM-O1).
@@ -78,6 +89,22 @@ type CertificateProfile struct {
 	// ManagedCAID binds explicitly selected enrollment profiles to one
 	// signer-backed authority in the tenant's private hierarchy.
 	ManagedCAID string `json:"managed_ca_id,omitempty"`
+	// DefaultOwnerID is the team that answers for the certificates this profile issues to
+	// clients that enroll by themselves. It applies when nothing else names an owner.
+	DefaultOwnerID string `json:"default_owner_id,omitempty"`
+	// EndsAt is when the rule stops: from then on it issues nothing. Empty means it stands
+	// until somebody changes it. An exception that allows one weak key for a while sets it.
+	EndsAt *time.Time `json:"ends_at,omitempty"`
+}
+
+// EndedAt reports whether the rule has ended at the given time.
+func (p CertificateProfile) EndedAt(now time.Time) bool {
+	return p.EndsAt != nil && !now.Before(*p.EndsAt)
+}
+
+// EndsWithin reports whether the rule ends in the window that starts now, and has not ended.
+func (p CertificateProfile) EndsWithin(now time.Time, window time.Duration) bool {
+	return p.EndsAt != nil && !p.EndedAt(now) && p.EndsAt.Sub(now) <= window
 }
 
 // DefaultEKUs are the extended key usages a profile that lists none allows:
@@ -98,6 +125,15 @@ func (p CertificateProfile) EffectiveEKUs() []string {
 // key usage; an empty allow-list permits the default pair, which includes it.
 func (p CertificateProfile) AllowsServerAuth() bool {
 	return contains(p.EffectiveEKUs(), "serverAuth")
+}
+
+const maxAllowedSubjectNames = 50
+
+// codeSigningOnly reports a profile that issues code-signing certificates and
+// nothing that authenticates a server or a client.
+func (p CertificateProfile) codeSigningOnly() bool {
+	ekus := p.EffectiveEKUs()
+	return contains(ekus, "codeSigning") && !contains(ekus, "serverAuth") && !contains(ekus, "clientAuth")
 }
 
 // DefaultMinRSABits is the RSA floor a profile enforces when it sets none
@@ -213,6 +249,16 @@ var upstreamExternalCAPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0
 // the event log. Served profile selection must reject unknown algorithm labels
 // here, before an unsupported policy can be listed or selected later.
 func ValidateSpec(spec json.RawMessage) error {
+	p, _, err := Decode(spec)
+	if err != nil {
+		return err
+	}
+	return p.ValidateDefinition()
+}
+
+// ValidateStoredSpec checks a rule that an earlier release stored. It reads the rule as
+// issuance does, also when the rule has a second spelling that Decode refuses today.
+func ValidateStoredSpec(spec json.RawMessage) error {
 	var p CertificateProfile
 	if err := json.Unmarshal(spec, &p); err != nil {
 		return fmt.Errorf("profile: decode certificate profile: %w", err)
@@ -220,15 +266,72 @@ func ValidateSpec(spec json.RawMessage) error {
 	return p.ValidateDefinition()
 }
 
+// canonicalDurations rewrites the lengths of time that a person wrote in days, weeks or years
+// into the form that is stored, which every release reads.
+func canonicalDurations(fields map[string]any) {
+	rewriteDuration(fields, "max_validity")
+	rewriteDuration(fields, "default_validity")
+	if attestation, ok := fields["acme_device_attestation"].(map[string]any); ok {
+		rewriteDuration(attestation, "max_age")
+	}
+}
+
+func rewriteDuration(fields map[string]any, name string) {
+	if text, ok := fields[name].(string); ok {
+		fields[name] = lifetime.GoForm(text)
+	}
+}
+
+// validateDefaultValidity checks the lifetime a profile gives a request that names
+// none. A default that the signer's NotBefore backdate would use up, or that is
+// longer than the ceiling, would make every certificate it asks for refused.
+func (p CertificateProfile) validateDefaultValidity(id string) error {
+	if p.DefaultValidity == 0 {
+		return nil
+	}
+	if p.DefaultValidity < 0 {
+		return fmt.Errorf("%s: default_validity must be positive", id)
+	}
+	if skew := crypto.IssuanceBackdateSkew(); time.Duration(p.DefaultValidity) <= skew {
+		return fmt.Errorf("%s: default_validity %s leaves no usable lifetime after the %s NotBefore backdate; use a longer lifetime", id, time.Duration(p.DefaultValidity), skew)
+	}
+	if p.MaxValidity > 0 && p.DefaultValidity > p.MaxValidity {
+		return fmt.Errorf("%s: default_validity %s is longer than max_validity %s; lower the default or raise the maximum", id, time.Duration(p.DefaultValidity), time.Duration(p.MaxValidity))
+	}
+	return nil
+}
+
+// label names the profile at the start of an error. A profile that is being written has
+// no version yet, and often no name in its own body.
+func (p CertificateProfile) label() string {
+	switch {
+	case p.Name == "":
+		return "certificate profile"
+	case p.Version == 0:
+		return fmt.Sprintf("profile %q", p.Name)
+	default:
+		return fmt.Sprintf("profile %q v%d", p.Name, p.Version)
+	}
+}
+
 // ValidateDefinition checks profile authoring-time constraints. Validate checks a
 // concrete issuance request against an already-authored profile.
 func (p CertificateProfile) ValidateDefinition() error {
-	id := fmt.Sprintf("profile %q v%d", p.Name, p.Version)
+	id := p.label()
 	if _, err := NormalizeACMEAuthMode(p.ACMEAuthMode); err != nil {
 		return fmt.Errorf("%s: %w", id, err)
 	}
 	if p.MinRSABits < 0 || p.MinECDSABits < 0 {
 		return fmt.Errorf("%s: min_rsa_bits and min_ecdsa_bits must not be negative", id)
+	}
+	if p.EndsAt != nil && p.EndsAt.IsZero() {
+		return fmt.Errorf("%s: ends_at must be a date", id)
+	}
+	if err := p.validateDefaultValidity(id); err != nil {
+		return err
+	}
+	if err := p.validateApprovalScope(id); err != nil {
+		return err
 	}
 	if err := p.ACMEDeviceAttestation.validate(id); err != nil {
 		return err
@@ -246,6 +349,19 @@ func (p CertificateProfile) ValidateDefinition() error {
 			return fmt.Errorf("%s allowed_uri_prefixes[%d]: %w", id, i, err)
 		}
 	}
+	if len(p.AllowedSubjectNames) > 0 {
+		if !p.codeSigningOnly() {
+			return fmt.Errorf("%s: allowed_subject_names belongs to a code-signing profile, whose allowed_ekus lists codeSigning and neither serverAuth nor clientAuth", id)
+		}
+		if len(p.AllowedSubjectNames) > maxAllowedSubjectNames {
+			return fmt.Errorf("%s allowed_subject_names: at most %d names", id, maxAllowedSubjectNames)
+		}
+		for i, name := range p.AllowedSubjectNames {
+			if strings.TrimSpace(name) == "" || len(name) > 256 || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
+				return fmt.Errorf("%s allowed_subject_names[%d]: a name is 1 to 256 characters without control characters", id, i)
+			}
+		}
+	}
 	if p.PublicTLS && !p.AllowsServerAuth() {
 		return fmt.Errorf("%s: public_tls requires serverAuth in allowed_ekus", id)
 	}
@@ -261,14 +377,20 @@ func (p CertificateProfile) ValidateDefinition() error {
 			return fmt.Errorf("%s: a managed private authority cannot issue publicly trusted TLS certificates", id)
 		}
 		if len(p.AllowedProtocols) == 0 {
-			return fmt.Errorf("%s: select the enrollment protocols for managed_ca_id", id)
+			return fmt.Errorf("%s: managed_ca_id needs allowed_protocols naming one or more of acme, est, scep and cmp", id)
 		}
 		for _, protocol := range p.AllowedProtocols {
 			switch protocol {
 			case "acme", "est", "scep", "cmp":
 			default:
-				return fmt.Errorf("%s: managed_ca_id supports acme, est, scep and cmp enrollment", id)
+				return fmt.Errorf("%s: managed_ca_id needs allowed_protocols naming one or more of acme, est, scep and cmp, and no other protocol", id)
 			}
+		}
+	}
+	if p.DefaultOwnerID != "" {
+		owner, err := uuid.Parse(p.DefaultOwnerID)
+		if err != nil || owner == uuid.Nil || owner.String() != p.DefaultOwnerID {
+			return fmt.Errorf("%s: default_owner_id must be a canonical team UUID", id)
 		}
 	}
 	if p.UpstreamExternalCA != "" && !upstreamExternalCAPattern.MatchString(p.UpstreamExternalCA) {
@@ -277,7 +399,11 @@ func (p CertificateProfile) ValidateDefinition() error {
 	for _, label := range p.AllowedKeyAlgorithms {
 		classification, err := crypto.ClassifyAlgorithmLabel(label)
 		if err != nil {
-			return fmt.Errorf("%s allowed_key_algorithms: %w", id, err)
+			// CA specs and code-signing settings spell a label in lower case.
+			canonical := strings.ToUpper(strings.TrimSpace(label))
+			if classification, err = crypto.ClassifyAlgorithmLabel(canonical); err != nil {
+				return fmt.Errorf("%s allowed_key_algorithms: %w", id, err)
+			}
 		}
 		if classification.Kind != "signature" {
 			return fmt.Errorf("%s allowed_key_algorithms: %q is a %s primitive, not a certificate signing algorithm", id, label, classification.Kind)
@@ -360,6 +486,34 @@ func supportedTPMCOSEAlgorithm(algorithm int64) bool {
 	}
 }
 
+// sizedKeyAlgorithm names a request key the way sized profile labels do:
+// "ECDSA-P256" or "RSA-3072". Other families keep their name.
+func sizedKeyAlgorithm(family string, bits int) string {
+	switch family {
+	case "ECDSA":
+		return fmt.Sprintf("ECDSA-P%d", bits)
+	case "RSA":
+		return fmt.Sprintf("RSA-%d", bits)
+	default:
+		return family
+	}
+}
+
+// keyAlgorithmAllowed reports whether a profile's allowed labels admit a
+// request key. A family label ("ECDSA", "RSA") admits every size of that
+// family; a sized label ("ECDSA-P256", "RSA-3072") admits exactly that size.
+// Both are accepted when a profile is saved, so both must match here.
+func keyAlgorithmAllowed(allowed []string, family string, bits int) bool {
+	sized := sizedKeyAlgorithm(family, bits)
+	for _, label := range allowed {
+		label = strings.TrimSpace(label)
+		if strings.EqualFold(label, family) || strings.EqualFold(label, sized) {
+			return true
+		}
+	}
+	return false
+}
+
 // Request is the backend-agnostic view of an issuance request to validate.
 type Request struct {
 	KeyAlgorithm   string        // from internal/crypto.CSRInfo
@@ -373,6 +527,92 @@ type Request struct {
 	EmailAddresses []string      // SAN rfc822Names
 	URIs           []string      // SAN uniformResourceIdentifiers
 	Protocol       string        // "api" | "acme" | "est" | "scep" | "cmp" | ...
+	// Now is the time the request is judged at; zero means the present.
+	Now time.Time
+}
+
+// DefaultLifetime is the lifetime of a certificate when neither the request nor
+// the profile names one.
+const DefaultLifetime = 30 * 24 * time.Hour
+
+// Lifetime is the validity a certificate gets and why it is not the one wanted.
+type Lifetime struct {
+	Requested time.Duration // what the request, or the profile's default, asked for
+	Effective time.Duration // what the certificate gets
+	Reason    string        // empty when Effective equals Requested
+}
+
+// LifetimeFor decides the validity of a certificate under this profile.
+// requested is zero when the client names none: the profile's default_validity
+// applies, or 30 days. A client that names one gets it, up to max_validity, or,
+// with no maximum, up to 30 days or the profile's default when that is longer.
+func (p CertificateProfile) LifetimeFor(requested time.Duration) Lifetime {
+	maximum := time.Duration(p.MaxValidity)
+	if requested <= 0 {
+		requested = time.Duration(p.DefaultValidity)
+		if requested <= 0 {
+			requested = DefaultLifetime
+		}
+		if maximum > 0 && requested > maximum {
+			return Lifetime{Requested: requested, Effective: maximum, Reason: fmt.Sprintf("%s caps validity at %s", p.label(), maximum)}
+		}
+		return Lifetime{Requested: requested, Effective: requested}
+	}
+	ceiling := maximum
+	cause := fmt.Sprintf("%s caps validity at %s", p.label(), maximum)
+	if ceiling <= 0 {
+		ceiling = max(DefaultLifetime, time.Duration(p.DefaultValidity))
+		cause = fmt.Sprintf("the longest lifetime a request may name is %s; set default_validity or max_validity on the profile to allow more", ceiling)
+	}
+	if requested > ceiling {
+		return Lifetime{Requested: requested, Effective: ceiling, Reason: cause}
+	}
+	return Lifetime{Requested: requested, Effective: requested}
+}
+
+// RequestContext is what a request carries besides its CSR: where it comes from
+// and the lifetime it asks for.
+type RequestContext struct {
+	Protocol       string        // "api", "acme", "est", ...; empty for an administrative action
+	TTL            time.Duration // requested validity
+	DeploymentEKUs []string      // the deployment leaf profile's EKU allow-list, when it sets one
+	PlatformCA     bool          // the platform's issuing CA signs the leaf
+}
+
+// IntendedEKUs is the extended key usages a leaf gets: those the CSR asks for,
+// or, when it asks for none, the profile's list.
+func IntendedEKUs(requested, allowed []string) []string {
+	if len(requested) > 0 {
+		return slices.Clone(requested)
+	}
+	if len(allowed) == 0 {
+		return nil
+	}
+	return slices.Clone(allowed)
+}
+
+// RequestFromCSR turns an inspected CSR into the request Validate checks. Every
+// path that decides whether this profile admits a CSR builds its request here, so
+// the request that is refused when it is made and the one refused when it is
+// signed cannot differ. fallbackNames stand in for a CSR without DNS names.
+func (p CertificateProfile) RequestFromCSR(info crypto.CSRInfo, fallbackNames []string, ctx RequestContext) Request {
+	names := slices.Clone(info.DNSNames)
+	if len(names) == 0 {
+		names = slices.Clone(fallbackNames)
+	}
+	return Request{
+		KeyAlgorithm:   info.KeyAlgorithm,
+		KeyBits:        info.KeyBits,
+		RequestedEKUs:  IntendedEKUs(info.RequestedEKUs, p.AllowedEKUs),
+		DeploymentEKUs: ctx.DeploymentEKUs,
+		PlatformCA:     ctx.PlatformCA,
+		TTL:            ctx.TTL,
+		DNSNames:       names,
+		IPAddresses:    info.IPAddresses,
+		EmailAddresses: info.EmailAddresses,
+		URIs:           info.URIs,
+		Protocol:       ctx.Protocol,
+	}
 }
 
 // Refusal is a request the certificate profile refuses (P15-L10), as
@@ -382,14 +622,40 @@ type Request struct {
 // request.
 type Refusal struct {
 	Identifier bool
-	reason     string
-	cause      error
+	// Key marks a refusal of the request's key type or size, so an enrollment
+	// protocol can tell the device which key to replace.
+	Key    bool
+	reason string
+	cause  error
 }
 
 func (r *Refusal) Error() string { return r.reason }
 
 // Unwrap is the error that kept a name from being evaluated, if any.
 func (r *Refusal) Unwrap() error { return r.cause }
+
+// RefusedNames is a refusal of the requested names by the issuing CA instead of a profile.
+// An enrollment protocol answers both alike.
+func RefusedNames(cause error) error {
+	return &Refusal{Identifier: true, reason: cause.Error(), cause: cause}
+}
+
+// refuseKey is refuse for a key that the rule does not accept.
+func refuseKey(format string, args ...any) error {
+	err := refuse(false, format, args...).(*Refusal)
+	err.Key = true
+	return err
+}
+
+// KeyRefusalDetail says why a rule refused the request's key, or returns "" when
+// err is no such refusal.
+func KeyRefusalDetail(err error) string {
+	var refusal *Refusal
+	if errors.As(err, &refusal) && refusal.Key {
+		return refusal.reason
+	}
+	return ""
+}
 
 // refuse builds a Refusal from a format, keeping a wrapped cause.
 func refuse(identifier bool, format string, args ...any) error {
@@ -401,25 +667,33 @@ func refuse(identifier bool, format string, args ...any) error {
 // violation (so a rejection has a clear reason — S8.1 acceptance). It enforces by
 // construction, never "best effort".
 func (p CertificateProfile) Validate(r Request) error {
-	id := fmt.Sprintf("profile %q v%d", p.Name, p.Version)
+	id := p.label()
+
+	now := r.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if p.EndedAt(now) {
+		return refuse(false, "%s ended on %s and issues nothing now. Ask for a new rule, or have its end date moved", id, p.EndsAt.UTC().Format("2006-01-02"))
+	}
 
 	if err := p.ValidateRequestMetadata(r); err != nil {
 		return err
 	}
-	if len(p.AllowedKeyAlgorithms) > 0 && !contains(p.AllowedKeyAlgorithms, r.KeyAlgorithm) {
-		return refuse(false, "%s does not allow key algorithm %q (allowed: %s)", id, r.KeyAlgorithm, strings.Join(p.AllowedKeyAlgorithms, ", "))
+	if len(p.AllowedKeyAlgorithms) > 0 && !keyAlgorithmAllowed(p.AllowedKeyAlgorithms, r.KeyAlgorithm, r.KeyBits) {
+		return refuseKey("%s does not allow key algorithm %q (allowed: %s)", id, sizedKeyAlgorithm(r.KeyAlgorithm, r.KeyBits), strings.Join(p.AllowedKeyAlgorithms, ", "))
 	}
 	switch r.KeyAlgorithm {
 	case "RSA":
 		if floor := p.EffectiveMinRSABits(); r.KeyBits < floor {
 			if p.MinRSABits == 0 {
-				return refuse(false, "%s requires RSA keys of at least %d bits (the default when min_rsa_bits is unset), got %d", id, floor, r.KeyBits)
+				return refuseKey("%s refuses this key: RSA-%d is below the %d bits that this rule asks for (the default when min_rsa_bits is unset)", id, r.KeyBits, floor)
 			}
-			return refuse(false, "%s requires RSA keys of at least %d bits, got %d", id, floor, r.KeyBits)
+			return refuseKey("%s refuses this key: RSA-%d is below the %d bits that this rule asks for", id, r.KeyBits, floor)
 		}
 	case "ECDSA":
 		if p.MinECDSABits > 0 && r.KeyBits < p.MinECDSABits {
-			return refuse(false, "%s requires ECDSA curves of at least %d bits, got %d", id, p.MinECDSABits, r.KeyBits)
+			return refuseKey("%s refuses this key: a %d-bit curve is below the %d bits that this rule asks for", id, r.KeyBits, p.MinECDSABits)
 		}
 	}
 	// CR-052: a profile stored before profile writes refused ocspSigning and
@@ -453,9 +727,9 @@ func (p CertificateProfile) Validate(r Request) error {
 // a key or CSR exists. It performs no I/O. Issuance must still call Validate with
 // the actual CSR to enforce key strength and requested extended key usages.
 func (p CertificateProfile) ValidateRequestMetadata(r Request) error {
-	id := fmt.Sprintf("profile %q v%d", p.Name, p.Version)
+	id := p.label()
 	if len(p.AllowedProtocols) > 0 && r.Protocol != "" && !contains(p.AllowedProtocols, r.Protocol) {
-		return refuse(false, "%s does not permit enrollment protocol %q", id, r.Protocol)
+		return refuse(false, "%s does not permit enrollment protocol %q, only %s", id, r.Protocol, strings.Join(p.AllowedProtocols, ", "))
 	}
 	if p.MaxValidity > 0 && r.TTL > time.Duration(p.MaxValidity) {
 		return refuse(false, "%s caps validity at %s, requested %s", id, time.Duration(p.MaxValidity), r.TTL)
@@ -613,7 +887,7 @@ func (d *Duration) UnmarshalJSON(b []byte) error {
 	}
 	parsed, err := time.ParseDuration(s)
 	if err != nil {
-		return fmt.Errorf("profile: invalid duration %q: %w", s, err)
+		return fmt.Errorf("profile: invalid duration %q: write one in hours such as 2160h", s)
 	}
 	*d = Duration(parsed)
 	return nil
@@ -649,6 +923,9 @@ func (prof CertificateProfile) LeafProfile(base crypto.LeafProfile, intendedEKUs
 	}
 	if len(prof.AllowedURIPrefixes) > 0 && len(out.PermittedURIPrefixes) == 0 {
 		out.PermittedURIPrefixes = slices.Clone(prof.AllowedURIPrefixes)
+	}
+	if prof.codeSigningOnly() {
+		out.AuthorizedSubjectNames = slices.Clone(prof.AllowedSubjectNames)
 	}
 	return out
 }

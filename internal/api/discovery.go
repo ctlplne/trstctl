@@ -36,9 +36,12 @@ import (
 	"trstctl.com/trstctl/internal/discovery/segmentscan"
 	"trstctl.com/trstctl/internal/discovery/serviceaccount"
 	"trstctl.com/trstctl/internal/discovery/sourcecatalog"
+	"trstctl.com/trstctl/internal/inputtext"
+	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/pamsignin"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/sshcollection"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -207,6 +210,18 @@ func (a *API) discoveryPlanPreview(ctx context.Context, tenantID string, req dis
 		return discoveryPlanPreviewResponse{}, err
 	}
 
+	if cloudSourceKinds[req.Kind] {
+		var declared struct {
+			Providers []cloudSourceEndpoints `json:"providers"`
+		}
+		if json.Unmarshal(cfg, &declared) == nil {
+			if blockers := cloudEndpointBlockers(declared.Providers); len(blockers) > 0 {
+				preview.Ready = false
+				preview.BlockedReasons = append(preview.BlockedReasons, blockers...)
+			}
+		}
+	}
+
 	if req.Kind == azureiam.SourceKind {
 		config, err := azureiam.DecodeConfig(cfg)
 		if err != nil {
@@ -283,6 +298,7 @@ func (a *API) discoveryPlanPreview(ctx context.Context, tenantID string, req dis
 			MaxBatch:             raw.MaxBatch,
 			AllowPrivateEndpoint: raw.AllowPrivateEndpoint,
 			PrivateEgressCIDRs:   raw.PrivateEgressCIDRs,
+			CABundlePEM:          raw.CABundlePEM,
 		}, a.ctLogLoopbackHTTPForTests)
 		if err != nil {
 			return discoveryPlanPreviewResponse{}, err
@@ -490,28 +506,31 @@ type discoveryRunRequest struct {
 }
 
 type discoveryRunResponse struct {
-	ID                string     `json:"id"`
-	TenantID          string     `json:"tenant_id"`
-	SourceID          string     `json:"source_id"`
-	ScheduleID        *string    `json:"schedule_id,omitempty"`
-	RetryOfRunID      string     `json:"retry_of_run_id,omitempty"`
-	Status            string     `json:"status"`
-	DryRun            bool       `json:"dry_run"`
-	RequestedBy       string     `json:"requested_by"`
-	Execution         string     `json:"execution"`
-	Segment           string     `json:"segment"`
-	RequiredAgentRole string     `json:"required_agent_role"`
-	RequiredAgentID   string     `json:"required_agent_id"`
-	ExecutedByAgentID string     `json:"executed_by_agent_id"`
-	Targets           int        `json:"targets"`
-	Discovered        int        `json:"discovered"`
-	Failed            int        `json:"failed"`
-	Rejected          int        `json:"rejected"`
-	Blocked           int        `json:"blocked"`
-	Error             string     `json:"error"`
-	StartedAt         *time.Time `json:"started_at,omitempty"`
-	CompletedAt       *time.Time `json:"completed_at,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
+	ID                string  `json:"id"`
+	TenantID          string  `json:"tenant_id"`
+	SourceID          string  `json:"source_id"`
+	ScheduleID        *string `json:"schedule_id,omitempty"`
+	RetryOfRunID      string  `json:"retry_of_run_id,omitempty"`
+	Status            string  `json:"status"`
+	DryRun            bool    `json:"dry_run"`
+	RequestedBy       string  `json:"requested_by"`
+	Execution         string  `json:"execution"`
+	Segment           string  `json:"segment"`
+	RequiredAgentRole string  `json:"required_agent_role"`
+	RequiredAgentID   string  `json:"required_agent_id"`
+	ExecutedByAgentID string  `json:"executed_by_agent_id"`
+	Targets           int     `json:"targets"`
+	Discovered        int     `json:"discovered"`
+	Failed            int     `json:"failed"`
+	Rejected          int     `json:"rejected"`
+	Blocked           int     `json:"blocked"`
+	Error             string  `json:"error"`
+	// WaitingFor says what a queued run waits for and what to do about it. It is present
+	// only while a run waits for an agent to claim it.
+	WaitingFor  string     `json:"waiting_for,omitempty"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
 	// TargetResults names every assigned target's outcome for network, SSH and
 	// cloud-provider runs, and each Kubernetes TLS resource a run could not
 	// deliver to (empty for runs recorded before per-target outcomes and for
@@ -562,6 +581,9 @@ type discoveryFindingResponse struct {
 	// inventory each time, last reported without it (P7-L2: an MCP server
 	// whose configuration left the host).
 	RemovedAt *time.Time `json:"removed_at,omitempty"`
+	// SameCertificateSources lists the other sources whose findings hold this same certificate at the
+	// same place; each of those findings says so too.
+	SameCertificateSources []string `json:"same_certificate_sources,omitempty"`
 }
 
 type discoveryFindingTriageRequest struct {
@@ -639,18 +661,20 @@ type DiscoveryMonitoringSummary struct {
 }
 
 type DiscoveryMonitoringSource struct {
-	SourceID                  string     `json:"source_id"`
-	Kind                      string     `json:"kind"`
-	Name                      string     `json:"name"`
-	ExecutionReady            bool       `json:"execution_ready"`
-	ConnectionOrigin          string     `json:"connection_origin"`
-	BlockedReasons            []string   `json:"blocked_reasons"`
-	Scheduled                 bool       `json:"scheduled"`
-	ScheduleID                string     `json:"schedule_id"`
-	MonitoringIntervalSeconds int        `json:"monitoring_interval_seconds"`
-	LastRunID                 string     `json:"last_run_id"`
-	LastRunStatus             string     `json:"last_run_status"`
-	LastRunError              string     `json:"last_run_error"`
+	SourceID                  string   `json:"source_id"`
+	Kind                      string   `json:"kind"`
+	Name                      string   `json:"name"`
+	ExecutionReady            bool     `json:"execution_ready"`
+	ConnectionOrigin          string   `json:"connection_origin"`
+	BlockedReasons            []string `json:"blocked_reasons"`
+	Scheduled                 bool     `json:"scheduled"`
+	ScheduleID                string   `json:"schedule_id"`
+	MonitoringIntervalSeconds int      `json:"monitoring_interval_seconds"`
+	LastRunID                 string   `json:"last_run_id"`
+	LastRunStatus             string   `json:"last_run_status"`
+	LastRunError              string   `json:"last_run_error"`
+	// LastRunWaitingFor says what a queued last run waits for; empty when it waits for nothing.
+	LastRunWaitingFor         string     `json:"last_run_waiting_for,omitempty"`
 	LastRunCompletedAt        *time.Time `json:"last_run_completed_at,omitempty"`
 	LastDiscoveryAt           *time.Time `json:"last_discovery_at,omitempty"`
 	RunCount                  int        `json:"run_count"`
@@ -929,6 +953,27 @@ func sourceKindsContain(xs []string, want string) bool {
 	return false
 }
 
+// maxListedDiscoverySegments bounds the answer; an operator declares segments one by one.
+const maxListedDiscoverySegments = 1000
+
+func (a *API) listDiscoverySegments(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	rows, err := a.store.ListDiscoverySegments(r.Context(), tenantID)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	items := make([]discoverySegmentResponse, 0, min(len(rows), maxListedDiscoverySegments))
+	for _, row := range rows[:min(len(rows), maxListedDiscoverySegments)] {
+		items = append(items, toDiscoverySegmentResponse(row))
+	}
+	a.writeJSON(w, http.StatusOK, listResponse{Items: items})
+}
+
 //trstctl:mutation
 func (a *API) createDiscoverySegment(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
@@ -957,134 +1002,298 @@ func (a *API) createDiscoverySource(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
-		cfg, err := validateDiscoverySourceRequest(req)
+		in, err := a.admitDiscoverySource(ctx, r, tenantID, req)
 		if err != nil {
 			return 0, nil, err
 		}
-		if err := a.requireDiscoveryCredentialRefsBound(tenantID, strings.TrimSpace(req.Kind), cfg); err != nil {
-			return 0, nil, err
-		}
-		// A235-L2: an SSH collection key or an AD CS bind password the relay
-		// redeems by name; a caller may name only secrets it could read.
-		if err := a.requireSecretReferencesRead(ctx, tenantID, "config", secretReferencesIn(cfg)...); err != nil {
-			return 0, nil, err
-		}
-		kind := strings.TrimSpace(req.Kind)
-		preparationAuthorized := false
-		if kind == k8stls.SourceKind {
-			delivery, err := k8stls.DeliverySettings(cfg)
+		// A source with the same name is replaced.
+		if stored, err := a.store.GetDiscoverySourceByName(ctx, tenantID, in.Name); err == nil {
+			err = requireClusterMoveAuthority(ctx, tenantID, stored, in)
 			if err != nil {
-				return 0, nil, errStatusFrom(http.StatusBadRequest, err)
-			}
-			if delivery.ClusterAgentID != "" {
-				principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
-				if !ok {
-					return 0, nil, errStatus(http.StatusUnauthorized, "authenticated principal is required")
-				}
-				scope := authz.Scope{TenantID: tenantID}
-				for _, permission := range []authz.Permission{authz.IdentitiesWrite, authz.ConnectorsWrite} {
-					if !principal.Can(permission, scope) {
-						return 0, nil, errStatus(http.StatusForbidden, "bound Kubernetes TLS source preparation requires "+string(permission))
-					}
-					if err := a.checkABAC(ctx, r, principal, permission, scope); err != nil {
-						return 0, nil, err
-					}
-				}
-				preparationAuthorized = true
-			}
-		}
-		if kind == "drift" {
-			if _, _, resolveErr := driftplan.ResolveForTenant(cfg, a.driftRoots, tenantID); resolveErr != nil {
-				return 0, nil, errStatusFrom(http.StatusBadRequest, resolveErr)
-			}
-		}
-		// Agent inventory sources are created by the mTLS receiver under a
-		// deterministic agent: name. Letting a generic tenant declaration claim
-		// that name first would block the real host's source/run projection.
-		if reason, reserved := reservedProductDiscoveryDeclaration(kind, req.Name); reserved {
-			return 0, nil, errStatus(http.StatusBadRequest, reason)
-		}
-		if kind == "network" || kind == "ssh" {
-			intent, resolveErr := segmentscan.Resolve(kind, cfg)
-			if resolveErr != nil {
-				return 0, nil, errStatusFrom(http.StatusBadRequest, resolveErr)
-			}
-			segment, segmentErr := a.store.GetDiscoverySegmentByName(ctx, tenantID, intent.Segment)
-			if segmentErr != nil {
-				if store.IsNotFound(segmentErr) {
-					return 0, nil, errStatus(http.StatusBadRequest, "segment must be declared before creating a network or SSH source")
-				}
-				return 0, nil, segmentErr
-			}
-			if segment.Excluded {
-				return 0, nil, errStatus(http.StatusBadRequest, "an excluded segment cannot back an executable discovery source")
-			}
-			if err := segmentscan.ValidateDeclaredSegment(intent, segment.Ranges); err != nil {
-				return 0, nil, errStatusFrom(http.StatusBadRequest, err)
-			}
-			if intent.RequiredAgentID != "" {
-				readiness, err := a.orch.DiscoveryNetworkRelayReadiness(ctx, tenantID, intent.RequiredAgentID)
-				if err != nil {
-					return 0, nil, err
-				}
-				if !readiness.Ready {
-					return 0, nil, errStatus(http.StatusBadRequest, readiness.BlockedReason)
-				}
-			}
-		}
-		if kind == sshcollection.SourceKind {
-			var preview discoveryPlanPreviewResponse
-			if err := a.previewSSHCollection(ctx, tenantID, cfg, &preview); err != nil {
 				return 0, nil, err
 			}
-			if !preview.Ready {
-				return 0, nil, errStatus(http.StatusBadRequest, strings.Join(preview.BlockedReasons, "; "))
-			}
-		}
-		if kind == adcsdiscovery.SourceKind {
-			intent, resolveErr := adcsdiscovery.ResolveInventoryIntent(cfg)
-			if resolveErr != nil {
-				return 0, nil, errStatusFrom(http.StatusBadRequest, resolveErr)
-			}
-			if intent.RequiredAgentID != "" {
-				agent, agentErr := a.store.GetAgent(ctx, tenantID, intent.RequiredAgentID)
-				if agentErr != nil {
-					return 0, nil, errStatus(http.StatusBadRequest, "relay_agent_id must name an enrolled tenant agent")
-				}
-				if agent.Status == "offboarded" || !sourceKindsContain(agent.Roles, adcsdiscovery.RequiredRoleNetwork) {
-					return 0, nil, errStatus(http.StatusBadRequest, "relay_agent_id must name an active network-role agent")
-				}
-			}
-		}
-		if kind == "ct_log" {
-			if err := validateCTLogSourceURLs(cfg, a.ctLogLoopbackHTTPForTests); err != nil {
-				return 0, nil, err
-			}
-		}
-		privateEgress, err := a.discoveryPrivateEgressRequested(cfg)
-		if err != nil {
+		} else if !store.IsNotFound(err) {
 			return 0, nil, err
 		}
-		if privateEgress {
-			if err := a.requirePrivateEgressPermission(ctx, tenantID); err != nil {
-				return 0, nil, err
-			}
-		}
-		src, err := a.orch.UpsertDiscoverySource(ctx, tenantID, store.DiscoverySource{
-			Kind: kind, Name: strings.TrimSpace(req.Name), Config: cfg,
-			PreparationAuthorized: preparationAuthorized,
-		})
+		src, err := a.orch.CreateDiscoverySource(ctx, tenantID, in)
 		if err != nil {
-			if errors.Is(err, orchestrator.ErrDiscoverySourceConfigTooLarge) {
-				return 0, nil, errStatusFrom(http.StatusRequestEntityTooLarge, err)
-			}
-			if errors.Is(err, orchestrator.ErrDiscoverySourceQuota) {
-				return 0, nil, errStatusFrom(http.StatusConflict, err)
-			}
+			return 0, nil, discoverySourceWriteError(err)
+		}
+		if err := a.pollNewCTSource(ctx, tenantID, src); err != nil {
 			return 0, nil, err
 		}
 		return http.StatusCreated, toDiscoverySourceResponse(src), nil
 	})
+}
+
+// updateDiscoverySource changes a saved source under the same checks as creating one. A read
+// leaves credential references out of the configuration, so a reference that the request does
+// not mention is kept; an empty one removes it.
+//
+//trstctl:mutation
+func (a *API) updateDiscoverySource(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.discoveryUUIDPathID(w, r)
+	if !ok {
+		return
+	}
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		var req discoverySourceRequest
+		if err := decodeJSON(r, &req); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		stored, err := a.store.GetDiscoverySource(ctx, tenantID, id)
+		if err != nil {
+			return 0, nil, err
+		}
+		if strings.TrimSpace(req.Kind) != stored.Kind {
+			return 0, nil, errStatus(http.StatusConflict, "the kind of a discovery source cannot change, because its runs and findings belong to it; create a new source for the "+strings.TrimSpace(req.Kind)+" kind")
+		}
+		if reason, reserved := reservedProductDiscoveryDeclaration(stored.Kind, stored.Name); reserved {
+			return 0, nil, errStatus(http.StatusBadRequest, reason)
+		}
+		if req.Config, err = keepHiddenConfig(stored.Config, req.Config); err != nil {
+			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
+		}
+		in, err := a.admitDiscoverySource(ctx, r, tenantID, req)
+		if err != nil {
+			return 0, nil, err
+		}
+		if err := requireClusterMoveAuthority(ctx, tenantID, stored, in); err != nil {
+			return 0, nil, err
+		}
+		in.ID = stored.ID
+		src, err := a.orch.UpsertDiscoverySource(ctx, tenantID, in)
+		if err != nil {
+			return 0, nil, discoverySourceWriteError(err)
+		}
+		src.CreatedAt = stored.CreatedAt
+		if err := a.pollNewCTSource(ctx, tenantID, src); err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, toDiscoverySourceResponse(src), nil
+	})
+}
+
+//trstctl:mutation
+func (a *API) deleteDiscoverySource(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.discoveryUUIDPathID(w, r)
+	if !ok {
+		return
+	}
+	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
+		findings := r.URL.Query().Get("findings")
+		if findings != "keep" && findings != "delete" {
+			return 0, nil, errStatus(http.StatusBadRequest, "say what happens to what the source found: findings=keep or findings=delete")
+		}
+		if _, err := a.store.GetDiscoverySource(ctx, tenantID, id); err != nil {
+			return 0, nil, err
+		}
+		subject, err := requestPrincipalSubject(ctx)
+		if err != nil {
+			return 0, nil, err
+		}
+		if err := a.orch.DeleteDiscoverySource(ctx, tenantID, projections.DiscoverySourceDeleted{
+			ID: id, KeepFindings: findings == "keep", DeletedBy: subject,
+		}); err != nil {
+			return 0, nil, err
+		}
+		return http.StatusNoContent, nil, nil
+	})
+}
+
+func discoverySourceWriteError(err error) error {
+	var taken *orchestrator.DiscoverySourceNameTaken
+	switch {
+	case errors.As(err, &taken):
+		return errStatus(http.StatusConflict, "a discovery source with this name already exists with other settings, so nothing was changed; update source "+taken.ID+", or choose another name")
+	case errors.Is(err, orchestrator.ErrDiscoverySourceConfigTooLarge):
+		return errStatusFrom(http.StatusRequestEntityTooLarge, err)
+	case errors.Is(err, orchestrator.ErrDiscoverySourceQuota):
+		return errStatusFrom(http.StatusConflict, err)
+	}
+	return err
+}
+
+// keepHiddenConfig copies into the requested configuration each field that a read of the stored
+// one leaves out and that the request does not mention. Lists are matched entry by entry, and
+// only when their length is unchanged.
+func keepHiddenConfig(stored, requested json.RawMessage) (json.RawMessage, error) {
+	var was, now any
+	if len(requested) == 0 {
+		requested = json.RawMessage(`{}`)
+	}
+	if err := json.Unmarshal(requested, &now); err != nil {
+		return nil, errors.New("config must be a JSON object")
+	}
+	if err := json.Unmarshal(stored, &was); err != nil {
+		return requested, nil
+	}
+	keepHiddenFields(was, now)
+	return json.Marshal(now)
+}
+
+func keepHiddenFields(was, now any) {
+	switch w := was.(type) {
+	case map[string]any:
+		n, ok := now.(map[string]any)
+		if !ok {
+			return
+		}
+		for key, value := range w {
+			if _, mentioned := n[key]; mentioned {
+				keepHiddenFields(value, n[key])
+			} else if hiddenConfigKey(key) {
+				n[key] = value
+			}
+		}
+	case []any:
+		n, ok := now.([]any)
+		if !ok || len(n) != len(w) {
+			return
+		}
+		for i := range w {
+			keepHiddenFields(w[i], n[i])
+		}
+	}
+}
+
+// requireClusterMoveAuthority holds another cluster agent of a Kubernetes TLS source to the
+// authority of a changed destination: the next renewal of each of its certificates goes there.
+func requireClusterMoveAuthority(ctx context.Context, tenantID string, stored, next store.DiscoverySource) error {
+	if stored.Kind != k8stls.SourceKind {
+		return nil
+	}
+	before, beforeErr := k8stls.DeliverySettings(stored.Config)
+	after, err := k8stls.DeliverySettings(next.Config)
+	if err != nil || beforeErr == nil && (before.ClusterAgentID == "" || strings.EqualFold(before.ClusterAgentID, after.ClusterAgentID)) {
+		return err
+	}
+	return requireTargetRepointAuthority(ctx, tenantID)
+}
+
+// admitDiscoverySource applies every check that saving a discovery source needs, for a new
+// source and for a change to one, and returns what to record.
+func (a *API) admitDiscoverySource(ctx context.Context, r *http.Request, tenantID string, req discoverySourceRequest) (store.DiscoverySource, error) {
+	cfg, err := validateDiscoverySourceRequest(req)
+	if err != nil {
+		return store.DiscoverySource{}, err
+	}
+	if err := a.requireDiscoveryCredentialRefsBound(tenantID, strings.TrimSpace(req.Kind), cfg); err != nil {
+		return store.DiscoverySource{}, err
+	}
+	// A235-L2: an SSH collection key or an AD CS bind password the relay
+	// redeems by name; a caller may name only secrets it could read.
+	if err := a.requireSecretReferencesRead(ctx, tenantID, "config", secretReferencesIn(cfg)...); err != nil {
+		return store.DiscoverySource{}, err
+	}
+	kind := strings.TrimSpace(req.Kind)
+	preparationAuthorized := false
+	if kind == k8stls.SourceKind {
+		delivery, err := k8stls.DeliverySettings(cfg)
+		if err != nil {
+			return store.DiscoverySource{}, errStatusFrom(http.StatusBadRequest, err)
+		}
+		if delivery.ClusterAgentID != "" {
+			principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
+			if !ok {
+				return store.DiscoverySource{}, errStatus(http.StatusUnauthorized, "authenticated principal is required")
+			}
+			scope := authz.Scope{TenantID: tenantID}
+			for _, permission := range []authz.Permission{authz.IdentitiesWrite, authz.ConnectorsWrite} {
+				if !principal.Can(permission, scope) {
+					return store.DiscoverySource{}, errStatus(http.StatusForbidden, "bound Kubernetes TLS source preparation requires "+string(permission))
+				}
+				if err := a.checkABAC(ctx, r, principal, permission, scope); err != nil {
+					return store.DiscoverySource{}, err
+				}
+			}
+			preparationAuthorized = true
+		}
+	}
+	if kind == "drift" {
+		if _, _, resolveErr := driftplan.ResolveForTenant(cfg, a.driftRoots, tenantID); resolveErr != nil {
+			return store.DiscoverySource{}, errStatusFrom(http.StatusBadRequest, resolveErr)
+		}
+	}
+	// Agent inventory sources are created by the mTLS receiver under a
+	// deterministic agent: name. Letting a generic tenant declaration claim
+	// that name first would block the real host's source/run projection.
+	if reason, reserved := reservedProductDiscoveryDeclaration(kind, req.Name); reserved {
+		return store.DiscoverySource{}, errStatus(http.StatusBadRequest, reason)
+	}
+	if kind == "network" || kind == "ssh" {
+		intent, resolveErr := segmentscan.Resolve(kind, cfg)
+		if resolveErr != nil {
+			return store.DiscoverySource{}, errStatusFrom(http.StatusBadRequest, resolveErr)
+		}
+		segment, segmentErr := a.store.GetDiscoverySegmentByName(ctx, tenantID, intent.Segment)
+		if segmentErr != nil {
+			if store.IsNotFound(segmentErr) {
+				return store.DiscoverySource{}, errStatus(http.StatusBadRequest, "segment must be declared before creating a network or SSH source")
+			}
+			return store.DiscoverySource{}, segmentErr
+		}
+		if segment.Excluded {
+			return store.DiscoverySource{}, errStatus(http.StatusBadRequest, "an excluded segment cannot back an executable discovery source")
+		}
+		if err := segmentscan.ValidateDeclaredSegment(intent, segment.Ranges); err != nil {
+			return store.DiscoverySource{}, errStatusFrom(http.StatusBadRequest, err)
+		}
+		if intent.RequiredAgentID != "" {
+			readiness, err := a.orch.DiscoveryNetworkRelayReadiness(ctx, tenantID, intent.RequiredAgentID)
+			if err != nil {
+				return store.DiscoverySource{}, err
+			}
+			if !readiness.Ready {
+				return store.DiscoverySource{}, errStatus(http.StatusBadRequest, readiness.BlockedReason)
+			}
+		}
+	}
+	if kind == inspectiondiscovery.SourceKind {
+		if err := a.validateInspectionSource(ctx, tenantID, cfg); err != nil {
+			return store.DiscoverySource{}, err
+		}
+	}
+	if kind == sshcollection.SourceKind {
+		var preview discoveryPlanPreviewResponse
+		if err := a.previewSSHCollection(ctx, tenantID, cfg, &preview); err != nil {
+			return store.DiscoverySource{}, err
+		}
+		if !preview.Ready {
+			return store.DiscoverySource{}, errStatus(http.StatusBadRequest, strings.Join(preview.BlockedReasons, "; "))
+		}
+	}
+	if kind == adcsdiscovery.SourceKind {
+		intent, resolveErr := adcsdiscovery.ResolveInventoryIntent(cfg)
+		if resolveErr != nil {
+			return store.DiscoverySource{}, errStatusFrom(http.StatusBadRequest, resolveErr)
+		}
+		if intent.RequiredAgentID != "" {
+			agent, agentErr := a.store.GetAgent(ctx, tenantID, intent.RequiredAgentID)
+			if agentErr != nil {
+				return store.DiscoverySource{}, errStatus(http.StatusBadRequest, "relay_agent_id must name an enrolled tenant agent")
+			}
+			if agent.Status == "offboarded" || !sourceKindsContain(agent.Roles, adcsdiscovery.RequiredRoleNetwork) {
+				return store.DiscoverySource{}, errStatus(http.StatusBadRequest, "relay_agent_id must name an active network-role agent")
+			}
+		}
+	}
+	if kind == "ct_log" {
+		if err := validateCTLogSourceURLs(cfg, a.ctLogLoopbackHTTPForTests); err != nil {
+			return store.DiscoverySource{}, err
+		}
+	}
+	privateEgress, err := a.discoveryPrivateEgressRequested(cfg)
+	if err != nil {
+		return store.DiscoverySource{}, err
+	}
+	if privateEgress {
+		if err := a.requirePrivateEgressPermission(ctx, tenantID); err != nil {
+			return store.DiscoverySource{}, err
+		}
+	}
+	return store.DiscoverySource{Kind: kind, Name: strings.TrimSpace(req.Name), Config: cfg, PreparationAuthorized: preparationAuthorized}, nil
 }
 
 func (a *API) listDiscoverySources(w http.ResponseWriter, r *http.Request) {
@@ -1260,7 +1469,7 @@ func (a *API) startDiscoveryRun(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusCreated, toDiscoveryRunResponse(run), nil
+		return http.StatusCreated, a.discoveryRunWithWaiting(ctx, tenantID, run), nil
 	})
 }
 
@@ -1279,8 +1488,25 @@ func (a *API) runWeakKeyAudit(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusAccepted, toDiscoveryRunResponse(run), nil
+		return http.StatusAccepted, a.discoveryRunWithWaiting(ctx, tenantID, run), nil
 	})
+}
+
+// discoveryRetryRefusal says why this run cannot be retried, or nil. The check before an
+// assistant's request uses it too.
+func discoveryRetryRefusal(run store.DiscoveryRun) error {
+	switch run.Status {
+	case "failed", "partial":
+		// Recoverable terminal outcomes intentionally create a new run. The old
+		// row and its immutable completion event remain the failure evidence.
+		return nil
+	case "queued", "running":
+		return errStatus(http.StatusConflict, "This discovery run is still active. Wait for its terminal result before retrying.")
+	case "succeeded":
+		return errStatus(http.StatusConflict, "This discovery run succeeded. Start a new run from the source if you want a fresh scan.")
+	default:
+		return errStatus(http.StatusConflict, "This discovery run does not have a recoverable terminal result.")
+	}
 }
 
 //trstctl:mutation
@@ -1294,16 +1520,8 @@ func (a *API) retryDiscoveryRun(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		switch original.Status {
-		case "failed", "partial":
-			// Recoverable terminal outcomes intentionally create a new run. The old
-			// row and its immutable completion event remain the failure evidence.
-		case "queued", "running":
-			return 0, nil, errStatus(http.StatusConflict, "This discovery run is still active. Wait for its terminal result before retrying.")
-		case "succeeded":
-			return 0, nil, errStatus(http.StatusConflict, "This discovery run succeeded. Start a new run from the source if you want a fresh scan.")
-		default:
-			return 0, nil, errStatus(http.StatusConflict, "This discovery run does not have a recoverable terminal result.")
+		if err := discoveryRetryRefusal(original); err != nil {
+			return 0, nil, err
 		}
 		run, err := a.orch.QueueDiscoveryRun(ctx, tenantID, store.DiscoveryRun{
 			SourceID: original.SourceID, ScheduleID: original.ScheduleID, RetryOfRunID: original.ID,
@@ -1315,7 +1533,7 @@ func (a *API) retryDiscoveryRun(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusCreated, toDiscoveryRunResponse(run), nil
+		return http.StatusCreated, a.discoveryRunWithWaiting(ctx, tenantID, run), nil
 	})
 }
 
@@ -1348,7 +1566,7 @@ func (a *API) getDiscoveryRun(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	response := toDiscoveryRunResponse(run)
+	response := a.discoveryRunWithWaiting(r.Context(), tenantID, run)
 	if cursor := r.URL.Query().Get("account_changes_after"); r.URL.Query().Has("account_changes_after") {
 		after, err := strconv.ParseInt(cursor, 10, 64)
 		if err != nil || after < 0 {
@@ -1403,8 +1621,11 @@ func (a *API) listDiscoveryRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := make([]discoveryRunResponse, 0, len(rows))
+	waiting := a.relayWaiting(r.Context(), tenantID)
 	for _, row := range rows {
-		items = append(items, toDiscoveryRunResponse(row))
+		item := toDiscoveryRunResponse(row)
+		item.WaitingFor = waiting(row)
+		items = append(items, item)
 	}
 	next := ""
 	if len(rows) == limit {
@@ -1477,6 +1698,11 @@ func (a *API) listDiscoveryMonitoring(w http.ResponseWriter, r *http.Request) {
 			item.ConnectionOrigin = preview.ConnectionOrigin
 			item.BlockedReasons = append([]string(nil), preview.BlockedReasons...)
 		}
+		if row.LastRunStatus == "queued" {
+			if run, runErr := a.store.GetDiscoveryRun(r.Context(), tenantID, row.LastRunID); runErr == nil {
+				item.LastRunWaitingFor = a.relayWaiting(r.Context(), tenantID)(run)
+			}
+		}
 		out.Sources = append(out.Sources, item)
 		out.Summary.SourceCount++
 		if item.Scheduled {
@@ -1509,6 +1735,11 @@ func (a *API) listDiscoveryFindings(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return
 	}
+	wantTotals, err := discoveryTotalsRequested(r)
+	if err != nil {
+		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
+		return
+	}
 	rows, err := a.store.ListDiscoveryFindingsFiltered(r.Context(), tenantID, filter, after, limit)
 	if err != nil {
 		a.writeError(w, err)
@@ -1526,11 +1757,57 @@ func (a *API) listDiscoveryFindings(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	if err := a.withSameCertificateSources(r.Context(), tenantID, items); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	next := ""
 	if len(rows) == limit {
 		next = encodeFindingCursor(filter.Order, rows[len(rows)-1].ID)
 	}
-	a.writeJSON(w, http.StatusOK, listResponse{Items: items, NextCursor: next})
+	out := discoveryFindingListResponse{Items: items, NextCursor: next}
+	if wantTotals {
+		totals, err := a.store.DiscoveryFindingTotals(r.Context(), tenantID, filter)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		out.Totals = &discoveryFindingTotalsResponse{
+			Findings: totals.Findings, Unmanaged: totals.Unmanaged, HighRisk: totals.HighRisk, Kinds: totals.Kinds, Drift: totals.Drift,
+		}
+	}
+	a.writeJSON(w, http.StatusOK, out)
+}
+
+// discoveryFindingTotalsResponse counts every finding the list's filters
+// match, whatever page the reader is on.
+type discoveryFindingTotalsResponse struct {
+	Findings  int `json:"findings"`
+	Unmanaged int `json:"unmanaged"`
+	HighRisk  int `json:"high_risk"`
+	Kinds     int `json:"kinds"`
+	Drift     int `json:"drift"`
+}
+
+type discoveryFindingListResponse struct {
+	Items      any                             `json:"items"`
+	NextCursor string                          `json:"next_cursor"`
+	Totals     *discoveryFindingTotalsResponse `json:"totals,omitempty"`
+}
+
+// discoveryTotalsRequested reads totals=true. Only a first page carries
+// totals, so a cursor makes the request a later page and drops them.
+func discoveryTotalsRequested(r *http.Request) (bool, error) {
+	q := r.URL.Query()
+	switch q.Get("totals") {
+	case "":
+		return false, nil
+	case "true":
+		return q.Get("cursor") == "", nil
+	case "false":
+		return false, nil
+	}
+	return false, errors.New("totals must be true or false")
 }
 
 //trstctl:mutation
@@ -1693,6 +1970,9 @@ func validateDiscoverySourceRequest(req discoverySourceRequest) (json.RawMessage
 	}
 	if len(cfg) > 64*1024 {
 		return nil, errStatus(http.StatusRequestEntityTooLarge, "discovery source config exceeds 64 KiB")
+	}
+	if err := inputtext.OneSpelling(cfg); err != nil {
+		return nil, errStatusFrom(http.StatusBadRequest, err)
 	}
 	if err := sourcecatalog.ValidateControlFieldCase(cfg); err != nil {
 		return nil, errStatusFrom(http.StatusBadRequest, err)
@@ -1908,6 +2188,16 @@ func (a *API) requireDiscoveryCredentialRefsBound(tenantID, kind string, cfg jso
 	return a.requireDiscoveryCredentialRefsBoundValue(tenantID, kind, "config", decoded)
 }
 
+// environmentRefsOnly names the cloud kinds whose runs resolve env: references and nothing
+// else. A secret:// reference is refused when it is entered, not on every run.
+func environmentRefsOnly(kind string) bool {
+	switch kind {
+	case "cloud_certificate", "cloud_secret", "cloud_access_key", "cloud_kms_key", "load_balancer_tls", "cloud_network_path":
+		return true
+	}
+	return false
+}
+
 // awsIAMSourceEndpoint is the IAM endpoint a cloud_machine_entitlement source and
 // its reviewed changes are sent to: the configured one or the AWS default.
 func awsIAMSourceEndpoint(source assessment.SourceConfig) string {
@@ -1935,6 +2225,9 @@ func (a *API) requireDiscoveryCredentialRefsBoundValue(tenantID, kind, path stri
 			childPath := path + "." + key
 			if strings.HasSuffix(key, "_ref") {
 				if ref, ok := child.(string); ok {
+					if environmentRefsOnly(kind) && strings.HasPrefix(strings.TrimSpace(ref), "secret://") {
+						return errStatus(http.StatusBadRequest, childPath+": this source reads its credential from the server's environment, not from the secret store. Use env:NAME and bind the name to this workspace.")
+					}
 					if err := a.requireOutboundEnvCredentialRefBound(tenantID, kind, ref, childPath, destinations...); err != nil {
 						return err
 					}
@@ -2160,12 +2453,17 @@ func publicDiscoverySourceConfig(kind string, raw json.RawMessage) json.RawMessa
 	return out
 }
 
+// hiddenConfigKey names a configuration field that no read returns.
+func hiddenConfigKey(key string) bool {
+	refField := strings.HasSuffix(strings.ToLower(strings.ReplaceAll(key, "-", "_")), "_ref")
+	return refField || inlineSecretKey(key) || credentialReferenceField(key)
+}
+
 func redactDiscoveryConfigValue(value any, evidence bool) {
 	switch x := value.(type) {
 	case map[string]any:
 		for key, child := range x {
-			refField := strings.HasSuffix(strings.ToLower(strings.ReplaceAll(key, "-", "_")), "_ref")
-			if inlineSecretKey(key) || ((refField || credentialReferenceField(key)) && (!evidence || key != "credential_ref")) {
+			if hiddenConfigKey(key) && (inlineSecretKey(key) || !evidence || key != "credential_ref") {
 				delete(x, key)
 				continue
 			}
@@ -2194,6 +2492,59 @@ func toDiscoveryScheduleResponse(s store.DiscoverySchedule) discoveryScheduleRes
 		IntervalSeconds: s.IntervalSeconds, Enabled: s.Enabled,
 		RetiredAt: s.RetiredAt,
 		CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
+	}
+}
+
+// discoveryRunWithWaiting is the run's response with what a queued run waits for.
+func (a *API) discoveryRunWithWaiting(ctx context.Context, tenantID string, run store.DiscoveryRun) discoveryRunResponse {
+	response := toDiscoveryRunResponse(run)
+	response.WaitingFor = a.relayWaiting(ctx, tenantID)(run)
+	return response
+}
+
+const (
+	relayOnlineWindow = 5 * time.Minute
+	// relayClaimGrace is how long a queued run is no cause for concern: an agent that takes
+	// scan work asks for it more than once in that time.
+	relayClaimGrace = 90 * time.Second
+)
+
+// relayWaiting returns, for a queued run that an agent in a network segment executes, the
+// sentence that says which agent it waits for, what to start it with and whether one is
+// online. It counts the agents once for each role, and only when a run waits.
+func (a *API) relayWaiting(ctx context.Context, tenantID string) func(store.DiscoveryRun) string {
+	online := map[string]int{}
+	return func(run store.DiscoveryRun) string {
+		if run.Status != "queued" || run.Execution != segmentscan.ExecutionRelay {
+			return ""
+		}
+		role := firstNonEmpty(run.RequiredAgentRole, "network")
+		count, counted := online[role]
+		if !counted {
+			var err error
+			if count, err = a.store.CountAgentsWithRole(ctx, tenantID, role, time.Now().Add(-relayOnlineWindow)); err != nil {
+				return ""
+			}
+			online[role] = count
+		}
+		return relayWaitingText(role, run.Segment, count, time.Since(run.CreatedAt))
+	}
+}
+
+func relayWaitingText(role, segment string, online int, waited time.Duration) string {
+	agent := "an agent with the " + role + " role"
+	if segment != "" {
+		agent += " in the segment " + segment
+	}
+	switch {
+	case online == 0:
+		return "This run waits for " + agent + ", and none is online. Enroll one and start it with --relay-claim."
+	case waited < relayClaimGrace:
+		return "This run waits for " + agent + " to take it."
+	case online == 1:
+		return "This run waits for " + agent + ". One agent with that role is online and does not take scan work: restart it with --relay-claim."
+	default:
+		return fmt.Sprintf("This run waits for %s. %d agents with that role are online and none takes scan work here: restart one with --relay-claim.", agent, online)
 	}
 }
 

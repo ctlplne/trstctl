@@ -8,7 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/store"
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
@@ -170,6 +174,13 @@ func graphIncludesSecrets(r *http.Request, tenantID string) bool {
 // is a sentence — "trusted by N stores across M hosts" — and making the console
 // derive it from array lengths invites two surfaces disagreeing about the same
 // number.
+type trustAnchor struct {
+	Host       string    `json:"host"`
+	Store      string    `json:"store"`
+	Path       string    `json:"path"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+}
+
 type trustStoresResponse struct {
 	Issuer string `json:"issuer"`
 	// Stores are the discovered trust stores holding this CA's anchor.
@@ -189,6 +200,10 @@ type trustStoresResponse struct {
 	// Guidance travels with the data rather than living in documentation nobody
 	// opens during a rollover.
 	Guidance string `json:"guidance"`
+	// Anchors are the files and store entries that hold the CA's certificate now,
+	// and RemovedAnchors those that a later scan no longer found.
+	Anchors        []trustAnchor `json:"anchors"`
+	RemovedAnchors []trustAnchor `json:"removed_anchors"`
 }
 
 const trustStoreGuidance = "Every row here is a trust store some agent actually read on some host, " +
@@ -201,36 +216,126 @@ func trustStoreGuidanceForCounts(candidateStores, candidateHosts int) string {
 	return fmt.Sprintf("%d unverified subject-only candidate stores across %d hosts are excluded from authoritative counts and automation. ", candidateStores, candidateHosts) + trustStoreGuidance
 }
 
-// graphTrustStores lists the trust stores that carry a given issuer's anchor.
+// graphTrustStores lists the trust stores that carry a CA's anchor, for a
+// registered issuer node or for one of this product's CA authorities by its ID.
 func (a *API) graphTrustStores(w http.ResponseWriter, r *http.Request) {
 	g, tenantOK := a.buildGraph(w, r)
 	if !tenantOK {
 		return
 	}
-	id := r.PathValue("id")
-	node, ok := g.Node(id)
+	tenantID, ok := a.tenant(r)
 	if !ok {
-		a.writeError(w, errStatus(http.StatusNotFound, "graph node not found"))
+		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	if node.Kind != graph.KindIssuer {
+	id := r.PathValue("id")
+	out, err := a.trustStoresOf(r.Context(), tenantID, g, id)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeJSON(w, http.StatusOK, out)
+}
+
+func (a *API) trustStoresOf(ctx context.Context, tenantID string, g *graph.Graph, id string) (trustStoresResponse, error) {
+	node, found := g.Node(id)
+	var certificatePEM string
+	switch {
+	case found && node.Kind == graph.KindIssuer:
+		issuer, err := a.store.GetIssuer(ctx, tenantID, strings.TrimPrefix(id, "iss:"))
+		if err != nil && !store.IsNotFound(err) {
+			return trustStoresResponse{}, err
+		}
+		if len(issuer.Chain) > 0 {
+			certificatePEM = issuer.Chain[0]
+		}
+	case validUUIDText(strings.TrimPrefix(id, "iss:")):
+		authority, err := a.store.GetCAAuthority(ctx, tenantID, strings.TrimPrefix(id, "iss:"))
+		if store.IsNotFound(err) {
+			return trustStoresResponse{}, errStatus(http.StatusNotFound, "no CA authority or graph node has this ID")
+		}
+		if err != nil {
+			return trustStoresResponse{}, err
+		}
+		certificatePEM = authority.CertificatePEM
+	case !found:
+		return trustStoresResponse{}, errStatus(http.StatusNotFound, "no CA authority or graph node has this ID")
+	default:
 		// Refused rather than answered with an empty list. "No stores trust this"
 		// and "you asked about something that is not a CA" are different
 		// statements, and an empty list for the second reads as the first.
-		a.writeError(w, errStatus(http.StatusBadRequest,
-			"trust stores are listed for an issuer node; "+id+" is a "+string(node.Kind)))
-		return
+		return trustStoresResponse{}, errStatus(http.StatusBadRequest,
+			"trust stores are listed for a CA; "+id+" is a "+string(node.Kind))
 	}
 	stores, hosts := g.TrustStoresForIssuer(id)
 	candidateStores, candidateHosts := g.TrustCandidatesForIssuer(id)
-	a.writeJSON(w, http.StatusOK, trustStoresResponse{
-		Issuer: id,
-		Stores: nonNilNodes(stores), Hosts: nonNilNodes(hosts),
-		StoreCount: len(stores), HostCount: len(hosts),
-		CandidateStores: nonNilNodes(candidateStores), CandidateHosts: nonNilNodes(candidateHosts),
-		CandidateStoreCount: len(candidateStores), CandidateHostCount: len(candidateHosts),
-		Guidance: trustStoreGuidanceForCounts(len(candidateStores), len(candidateHosts)),
-	})
+	out := trustStoresResponse{Issuer: id, Anchors: []trustAnchor{}, RemovedAnchors: []trustAnchor{}}
+	if info, err := certinfo.Inspect([]byte(certificatePEM)); err == nil {
+		sightings, err := a.store.TrustAnchorSightings(ctx, tenantID, info.SHA256Fingerprint, info.SPKISHA256)
+		if err != nil {
+			return trustStoresResponse{}, err
+		}
+		if found {
+			stores, hosts = stillHeld(stores, hosts, sightings)
+		} else {
+			stores, hosts = trustStoreNodes(sightings)
+		}
+		for _, s := range sightings {
+			anchor := trustAnchor{Host: s.Host, Store: s.StoreKind, Path: s.Path, LastSeenAt: s.LastSeenAt}
+			if s.Present {
+				out.Anchors = append(out.Anchors, anchor)
+			} else {
+				out.RemovedAnchors = append(out.RemovedAnchors, anchor)
+			}
+		}
+	}
+	out.Stores, out.Hosts = nonNilNodes(stores), nonNilNodes(hosts)
+	out.StoreCount, out.HostCount = len(stores), len(hosts)
+	out.CandidateStores, out.CandidateHosts = nonNilNodes(candidateStores), nonNilNodes(candidateHosts)
+	out.CandidateStoreCount, out.CandidateHostCount = len(candidateStores), len(candidateHosts)
+	out.Guidance = trustStoreGuidanceForCounts(len(candidateStores), len(candidateHosts))
+	return out, nil
+}
+
+// stillHeld drops the graph's stores, and the hosts, where a later scan no
+// longer found the anchor.
+func stillHeld(stores, hosts []graph.Node, sightings []store.TrustAnchorSighting) ([]graph.Node, []graph.Node) {
+	present := map[string]bool{}
+	for _, s := range sightings {
+		id := graph.TrustStoreNodeID(s.Host, s.StoreKind, s.Profile)
+		present[id] = present[id] || s.Present
+	}
+	keptHosts := map[string]bool{}
+	var kept []graph.Node
+	for _, node := range stores {
+		// A store with no sighting here was matched by the graph alone; it stays.
+		if held, seen := present[node.ID]; held || !seen {
+			kept = append(kept, node)
+			keptHosts["res:"+node.Attrs["host"]] = true
+		}
+	}
+	return kept, slices.DeleteFunc(hosts, func(node graph.Node) bool { return !keptHosts[node.ID] })
+}
+
+// trustStoreNodes names the stores and hosts that hold an anchor now.
+func trustStoreNodes(sightings []store.TrustAnchorSighting) (stores, hosts []graph.Node) {
+	seen := map[string]bool{}
+	for _, s := range sightings {
+		if !s.Present {
+			continue
+		}
+		id := graph.TrustStoreNodeID(s.Host, s.StoreKind, s.Profile)
+		if !seen[id] {
+			seen[id] = true
+			stores = append(stores, graph.Node{ID: id, Kind: graph.KindTrustStore, Name: s.StoreKind + " on " + s.Host,
+				Attrs: map[string]string{"host": s.Host, "trust_store_kind": s.StoreKind, "profile": s.Profile}})
+		}
+		if s.Host != "" && !seen["host:"+s.Host] {
+			seen["host:"+s.Host] = true
+			hosts = append(hosts, graph.Node{ID: "res:" + s.Host, Kind: graph.KindResource, Name: s.Host})
+		}
+	}
+	return stores, hosts
 }
 
 // nonNilNodes keeps JSON arrays as [] rather than null, so a console can render

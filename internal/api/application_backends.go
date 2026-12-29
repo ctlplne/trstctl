@@ -72,46 +72,7 @@ func (a *API) applicationVerification(ctx context.Context, tenantID, identityID,
 	if err != nil {
 		return nil, err
 	}
-	return evaluateApplication(time.Now().UTC(), tenantID, bound, review, members, cert, before, hasActive, delivery, rows), nil
-}
-
-// Use the same rollout decision for an identity export and an application snapshot.
-func evaluateApplication(now time.Time, tenantID, bound string, review store.ApplicationBackendReview, members []store.ApplicationBackend, cert, before store.Certificate, hasActive bool, delivery store.InventoryEvidence, rows []store.EndpointVerification) *cbom.ApplicationVerification {
-	if review.ReviewID == "" {
-		return nil
-	}
-	change := cbom.ApplicationChange{TenantID: tenantID, ReviewID: review.ReviewID, Direction: "replace", StartedAt: review.ReviewedAt}
-	included := bound == ""
-	for _, member := range members {
-		change.Backends = append(change.Backends, cbom.ReviewedBackend{TargetID: member.TargetID, Name: member.Name, Address: strings.TrimSpace(member.Address), ServerName: strings.TrimSpace(member.ServerName), Revision: member.Revision, RevisionChanged: !member.Current})
-		included = included || member.TargetID == bound
-	}
-	if hasActive && included {
-		change.Fingerprint = cert.Fingerprint
-		if cert.CreatedAt.After(change.StartedAt) {
-			change.StartedAt = cert.CreatedAt
-		}
-		canRestore := false
-		if cert.ReplacesID != nil {
-			change.Previous = before.Fingerprint
-			canRestore = before.Status == "active" || before.Status == "superseded"
-		}
-		// Use the same target-bound delivery as the inventory. A late
-		// receipt from a previous route must not reverse this change.
-		if bound != "" && !delivery.DeliveredAt.Before(cert.CreatedAt) {
-			if delivery.DeliveredAt.After(change.StartedAt) {
-				change.StartedAt = delivery.DeliveredAt
-			}
-			if delivery.ReceiptStatus == "rolled_back" {
-				change.Direction = "rollback"
-				if !canRestore || delivery.Fingerprint != change.Previous {
-					change.Previous = ""
-				}
-			}
-		}
-	}
-	result := change.Evaluate(now, rows)
-	return &result
+	return cbom.EvaluateApplication(time.Now().UTC(), tenantID, bound, review, members, cert, before, hasActive, delivery, rows), nil
 }
 
 func applicationVerificationSchema() *Schema {

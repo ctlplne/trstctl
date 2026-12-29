@@ -58,7 +58,7 @@ func endpointIssuingAuthority(raw json.RawMessage) (endpointAuthoritySelection, 
 
 func endpointBindingIssueKey(p transitionTrigger, message orchestrator.Message) string {
 	if key := strings.TrimSpace(p.IdempotencyKey); key != "" {
-		return "endpoint-binding:" + key
+		return ca.EndpointIssueKey(key)
 	}
 	return "lifecycle:" + strings.TrimSpace(message.IdempotencyKey)
 }
@@ -80,6 +80,11 @@ func (d *issuanceDispatcher) issueEndpointCSR(
 ) (leafPEM, chainPEM []byte, caID, source string, anchor *time.Time, err error) {
 	if err := refuseCompromisedCSRKey(ctx, d.store, tenantID, csrDER); err != nil {
 		return nil, nil, "", "", nil, err
+	}
+	if selection.Source != "platform" {
+		// The authority is another system: what is recorded for it is on the disk
+		// before it is asked.
+		ctx = store.FlushHere(ctx)
 	}
 	var issued crypto.IssuedLeaf
 	switch selection.Source {
@@ -154,6 +159,7 @@ func (d *issuanceDispatcher) issueEndpointCSRExternal(
 		crypto.SHA256Hex(bindingBody), api.ExternalCAIssueRequest{
 			ProfileName: profileName, ProfileRevision: revision,
 			CSRDER: append([]byte(nil), csrDER...), DNSNames: append([]string(nil), dnsNames...), TTLSeconds: int64(ttl / time.Second),
+			IdentityID: profileDecisionIdentity(ctx),
 		})
 	if issueErr != nil {
 		return nil, nil, "", "", issueErr

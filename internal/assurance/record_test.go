@@ -3,6 +3,7 @@
 package assurance_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -201,6 +202,15 @@ func TestSignedRecordVerifiesOfflineAndTamperingFails(t *testing.T) {
 	}, "signature")
 	tamper("digest", func(doc map[string]any) { doc["record_sha256"] = "sha256:00" }, "record_sha256")
 	tamper("unsigned", func(doc map[string]any) { delete(doc, "signed_record") }, "no signed_record")
+	for _, place := range [][2]string{
+		{"{", `{"rendering":"forged",`}, {"{", `{"Record":{},`},
+		{`"status":`, `"status":"revoked","status":`}, {`"status":`, `"Status":"revoked","status":`},
+	} {
+		twice := bytes.Replace(document, []byte(place[0]), []byte(place[1]), 1)
+		if _, err := assurance.Verify(twice, pinned(t, key)); err == nil {
+			t.Errorf("a record with %s before the true field verified", place[1])
+		}
+	}
 
 	if _, err := assurance.Verify(document, pinned(t, signer(t, "audit-export"))); err == nil {
 		t.Fatal("a record verified under keys that did not sign it")

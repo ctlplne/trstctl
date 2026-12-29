@@ -331,3 +331,46 @@ c484a49d3c12e2c224b9ddc3e548e21eab5c7674:internal/crypto/c0142_opaque_smtputf8_t
 8c3fe28ac06c7a4b41fbd0d4549b7ca9cecd04f8:tools/dodcensus/substrates/secret_integrations.py:generic-api-key:1108
 # C0543 event-reference test: the matched value is the literal idempotency key "c0543-takedown", not a credential.
 edaee0a96a2be7057b1713cbdaa377b5c83909ef:internal/orchestrator/c0543_event_refs_test.go:generic-api-key:66
+# ACM stand-in: the matched value is "EC_prime256v1", AWS's public name for the P-256 key type, assigned to a variable named keyType; not a credential.
+526ddde041dab1ceb82955ede81121c3814c6672:internal/connector/acm/acmtest/acmtest.go:generic-api-key:244
+# OIDC runbook: the matched value is the setting name TRSTCTL_SECRETS_ENABLE_API after the words "secrets surface"; not a credential.
+fe0094fce2d8d2ece6fb5fc8588239035de8a3ff:docs/operator/oidc-runbooks/index.md:generic-api-key:98
+# Typed-facts test: the matched values are made-up UUIDs (…7f11 and …7f12) under the names "client_secret" and "token_id" that the rule must leave out; not credentials.
+a17b39f559707c9c9a390a9814952e97d6399e74:internal/api/mcp_change_facts_test.go:generic-api-key:146
+a17b39f559707c9c9a390a9814952e97d6399e74:internal/api/mcp_change_facts_test.go:generic-api-key:147
+# TLS reader: the matched value is the public name of the hybrid key exchange group after the words "KeyExchangeGroup"; not a credential.
+542078c448565943cf9e93a146fa7457fa7bf491:internal/crypto/tlsprobe/tls13.go:generic-api-key:774
+542078c448565943cf9e93a146fa7457fa7bf491:internal/crypto/tlsprobe/tlsprobe.go:generic-api-key:249
+# Stock BIND test: a made-up key of a throwaway lab server in a container; the test builds its value at run time now.
+b581cf17b1a2e2e81be1a14eeb608712eae05615:internal/server/validation_dns_stock_test.go:generic-api-key:37
+# Purge test: a PEM frame around the word "compromised", which stands for a key file; not a key.
+ff41832eee49ea79666867e372aa3b26aab76368:internal/agent/relay/purge_places_test.go:private-key:20
+# Adoption test: the matched value is the host name of a self-signed certificate made at run time, after a variable named selfKey; not a credential.
+ff41832eee49ea79666867e372aa3b26aab76368:internal/server/rollback_predecessor_adoption_served_test.go:generic-api-key:462
+# Redaction tests: two made-up values with the shape of a cloud key and of an access token, which the tests expect to be hidden. Neither was ever a credential.
+62bd353b9871bcfb23e8e6f5b74fe87cea418678:internal/aimodel/paths_test.go:generic-api-key:10
+62bd353b9871bcfb23e8e6f5b74fe87cea418678:internal/api/mcp_review_plain_test.go:github-pat:37
+# Console test of the estate's card: a made-up fingerprint of a public key, which two people compare by phone; not a credential.
+03724bd669c54372ebbb878d5f5a5d76b5d8a748:ee/web/src/__tests__/estate.test.tsx:generic-api-key:82
+# Self-test of the release settings: the words "not a key" in base64, which the check has to refuse; not a credential.
+7ae38f2a40539a53767745aeab867c887b32256a:scripts/release/check-owner-settings_selftest.py:generic-api-key:42
+# A made-up webhook key: the test proves that the person who approves sees it covered.
+41a405ffd732495935cb51fd2c3fcce1f2bb1d43:internal/server/assistant_approver_reads_what_runs_test.go:generic-api-key:179
+# The published test vector for receivers of delegated work: a certificate and a digest, both public.
+955fae58079022c714770ce3b8c5264f00607003:docs/examples/agent-delegation-vector.json:generic-api-key:5
+955fae58079022c714770ce3b8c5264f00607003:docs/examples/agent-delegation-vector.json:generic-api-key:15
+# A sentence about NetScaler certkeys.
+03ea72f5e64efe9d196385ca9421214578eb329b:internal/connector/support_matrix.go:generic-api-key:299
+# The words that the stand-in of a firewall looks for to refuse a key without a passphrase.
+03cae62a32331247a4bfa85ef9fb1f37c9230d81:tools/dodcensus/substrates/connector_target.py:private-key:305
+# The name of a key object on a BIG-IP in a test of removal, not a key.
+3cf9a25768390cc1af6cdfa9d012307d54002c56:internal/server/appliance_hsm_served_test.go:generic-api-key:108
+# The name of a key object on a BIG-IP in a test of who may report it, not a key.
+39924a2b713ea6e8849870c3f7f417a563590111:internal/server/appliance_hsm_served_test.go:generic-api-key:216
+# Public certificates and digests of the published test vector for delegated calls.
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:5
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:15
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:83
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:88
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:96
+a56bd26affc5cdbd44808aabd2f6cfdb138d6b58:docs/examples/agent-delegation-vector.json:generic-api-key:101

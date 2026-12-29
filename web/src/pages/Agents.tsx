@@ -1,22 +1,35 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Loader2, RefreshCw, ShieldOff, UserCog, UserX, X } from "lucide-react";
+import { KeyRound, Loader2, RefreshCw, ShieldOff, UserCog, UserX, X } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
+import { AgentHeldJobs } from "@/pages/agents/AgentHeldJobs";
+import { hasPermission } from "@/lib/access";
+import { useCan } from "@/components/rbac";
+import { useAuth } from "@/auth/AuthProvider";
+import { AgentRollout } from "./AgentRollout";
+import { rolloutWords } from "./agentRolloutWords";
 import { CredentialChip } from "@/components/CredentialChip";
-import { CopyAgentInstallCommand } from "@/components/CopyAgentInstallCommand";
+import { AgentInstallInstructions } from "@/components/AgentInstallInstructions";
+import { HostDeployChoice } from "@/components/HostDeployChoice";
+import { AgentChannelSetup } from "@/components/AgentChannelSetup";
+import { HostRenewalGuide } from "@/components/HostRenewalGuide";
 import { Dialog } from "@/components/Dialog";
 import { useToast } from "@/components/ToastProvider";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { PageHeader } from "@/components/PageHeader";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
+import { DataGridToolbar } from "@/components/DataGridToolbar";
+import { useLinkedSearch } from "@/lib/linkedSearch";
 import { api, type Agent, type AgentJobPosture, type AgentUpgradeCampaign, type EnrollmentPlanPreview, type EnrollmentToken } from "@/lib/api";
 import { optionalApiCall } from "@/lib/optionalApi";
 import { buildAgentInstallPlan } from "@/lib/agentInstall";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
+import { who } from "@/lib/people";
 
 const certRevocationReasons = [
   "unspecified",
@@ -107,20 +120,55 @@ function AgentRoleBadges({ agent }: { agent: Agent }) {
   );
 }
 
+// The sites that only this agent serves, named before the operator confirms.
+function OffboardedSites({ agent }: { agent: Agent }) {
+  const count = agent.sites_served?.count ?? 0;
+  if (count === 0) return null;
+  const names = agent.sites_served?.names ?? [];
+  return (
+    <div className="grid gap-1 text-sm" role="note">
+      <p className="font-medium text-risk-critical">{translateNow("agents.offboard.sites", { count })}</p>
+      <ul className="list-disc pl-5">
+        {names.map((name) => (
+          <li key={name}>{name}</li>
+        ))}
+      </ul>
+      {names.length === 0 && <p>{translateNow("agents.offboard.sites.hidden")}</p>}
+      {names.length > 0 && count > names.length && <p>{translateNow("agents.offboard.sites.more", { count: count - names.length })}</p>}
+    </div>
+  );
+}
+
 export function Agents() {
-  const { t, formatDateTime: formatAgentTime, formatDate: formatAgentDate } = useTranslation();
+  const { user, loading, preview } = useAuth();
+  return <ScopedAgents key={JSON.stringify([loading, preview, user?.tenant_id, user?.subject, user?.signed_in_at, user?.permissions])} />;
+}
+
+function ScopedAgents() {
+  const { user } = useAuth();
+  const canEnroll = useCan("agents:write");
+  const { t, formatDateTime: formatAgentTime, formatDate: formatAgentDate, formatNumber } = useTranslation();
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [fleetQuery, setFleetQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // A link may name the agent to open (?agent=, from the graph: G1-L3).
   const [searchParams] = useSearchParams();
-  const [selectedID, setSelectedID] = useState<string | null>(() => searchParams.get("agent"));
+  const linkedAgent = searchParams.get("agent");
+  const [selectedID, setSelectedID] = useState<string | null>(linkedAgent);
+  useEffect(() => {
+    if (linkedAgent) setSelectedID(linkedAgent);
+  }, [linkedAgent]);
+  useLinkedSearch(searchParams, setFleetQuery);
   const [token, setToken] = useState<EnrollmentToken | null>(null);
   const [tokenAllowedIdentity, setTokenAllowedIdentity] = useState("");
+  const [enrollAgain, setEnrollAgain] = useState<string | null>(null);
   // The capability grant this token will carry into the enrolled certificate
   // (epic A2). Host is the default because it is what an agent with no grant
   // already is — offering "none" would offer something that does not exist.
   const [tokenRoles, setTokenRoles] = useState<AgentRole[]>(["host"]);
+  // Asked before the token exists: it decides which command the person copies.
+  const [deployHere, setDeployHere] = useState(true);
   const [enrollmentPlan, setEnrollmentPlan] = useState<{ requestKey: string; preview: EnrollmentPlanPreview } | null>(null);
   const [tokenIdentity, setTokenIdentity] = useState("");
   const [tokenBusy, setTokenBusy] = useState(false);
@@ -140,6 +188,7 @@ export function Agents() {
   const [roleRecorded, setRoleRecorded] = useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<Agent | null>(null);
   const [revokeReason, setRevokeReason] = useState("keyCompromise");
+  const [revokeOne, setRevokeOne] = useState(false);
   const [revokeSerial, setRevokeSerial] = useState("");
   const [revokeFingerprint, setRevokeFingerprint] = useState("");
   const [revokeConfirmed, setRevokeConfirmed] = useState(false);
@@ -147,6 +196,10 @@ export function Agents() {
   const [revokeError, setRevokeError] = useState<string | null>(null);
   const [enrollmentOpen, setEnrollmentOpen] = useState(false);
   const [open, setOpen] = useState<Record<AgentDisclosure, boolean>>(() => ({ fleet: searchParams.has("agent"), trust: false, operations: false }));
+  // A link to one agent, as from the rollout's list, opens the fleet.
+  useEffect(() => {
+    if (linkedAgent) setOpen((current) => ({ ...current, fleet: true }));
+  }, [linkedAgent]);
   const [campaign, setCampaign] = useState<AgentUpgradeCampaign | null>(null);
   const [jobPosture, setJobPosture] = useState<AgentJobPosture | null>(null);
   const [operationsLoading, setOperationsLoading] = useState(false);
@@ -189,19 +242,15 @@ export function Agents() {
     setOperationsLoading(true);
     setOperationsError(null);
     try {
-      const [nextCampaign, nextJobPosture] = await Promise.all([
-        optionalApiCall<AgentUpgradeCampaign>("agentUpgradeCampaign", { active: false, rings: {}, versions: {}, guidance: "" }),
-        optionalApiCall<AgentJobPosture>("agentJobPosture", {
-          served: false,
-          claimable_kinds: [],
-          generated_at: "",
-          queues: [],
-          redemptions: { total: 0, live: 0 },
-          receipts: { verified: 0, rejected: 0 },
-        }),
+      // Job ledger access and fleet reads are separate permissions.
+      // A restricted or unavailable ledger must never look like zero jobs.
+      const [nextCampaign, nextJobPosture] = await Promise.allSettled([
+        optionalApiCall<AgentUpgradeCampaign | null>("agentUpgradeCampaign", null),
+        user && !hasPermission(user, "access:read") ? null : optionalApiCall<AgentJobPosture | null>("agentJobPosture", null),
       ]);
-      setCampaign(nextCampaign);
-      setJobPosture(nextJobPosture);
+      setJobPosture(nextJobPosture.status === "fulfilled" ? nextJobPosture.value : null);
+      if (nextCampaign.status === "rejected") throw nextCampaign.reason;
+      setCampaign(nextCampaign.value);
       setOperationsLoaded(true);
     } catch (err) {
       setOperationsError(err instanceof Error ? err.message : String(err));
@@ -243,27 +292,60 @@ export function Agents() {
   }
 
   const selected = useMemo(() => agents.find((agent) => agent.id === selectedID) ?? agents[0] ?? null, [agents, selectedID]);
+  const foundAgents = useMemo(() => {
+    const needle = fleetQuery.trim().toLowerCase();
+    if (!needle) return agents;
+    return agents.filter((agent) =>
+      [agent.name, agent.id, agent.status, agent.version, agent.presence?.state, ...(agent.roles ?? [])].join(" ").toLowerCase().includes(needle),
+    );
+  }, [agents, fleetQuery]);
+  // The agents without evidence come first, and a large fleet is not listed twice.
+  const trustRows = useMemo(
+    () =>
+      agents
+        .map((agent) => ({ agent, trusted: !isOffboarded(agent) && agent.role_source === "certificate" && (agent.roles ?? []).length > 0 }))
+        .sort((a, b) => Number(a.trusted) - Number(b.trusted))
+        .slice(0, 100),
+    [agents],
+  );
   const installPlan = token
     ? buildAgentInstallPlan({
-        origin: typeof window !== "undefined" ? window.location.origin : "https://trstctl.example.test",
+        origin: typeof window !== "undefined" ? window.location.origin : "",
         agentName: tokenIdentity.trim() || "edge-agent-1",
         roles: token.roles,
         agentServer: token.agent_server,
         agentServerName: token.agent_server_name,
+        publicOrigin: token.public_origin,
       })
     : { command: "" };
-  const command = installPlan.command;
   const activeAgents = useMemo(() => agents.filter((agent) => !isOffboarded(agent)), [agents]);
-  const onlineAgents = useMemo(() => activeAgents.filter((agent) => agentPresence(agent).online), [activeAgents]);
+  const onlineAgents = useMemo(() => activeAgents.filter((agent) => agentConnection(agent).state === "online"), [activeAgents]);
   const trustedAgents = useMemo(() => activeAgents.filter((agent) => agent.role_source === "certificate" && (agent.roles ?? []).length > 0), [activeAgents]);
-  const currentEvidenceAgents = useMemo(() => activeAgents.filter((agent) => Boolean(agent.version?.trim()) && agentPresence(agent).online), [activeAgents]);
+  const currentEvidenceAgents = useMemo(() => onlineAgents.filter((agent) => Boolean(agent.version?.trim())), [onlineAgents]);
 
   function closeEnrollment() {
     if (tokenBusy) return;
+    if (enrollAgain) {
+      setEnrollAgain(null);
+      setTokenAllowedIdentity("");
+      setTokenRoles(["host"]);
+    }
     setEnrollmentOpen(false);
     setToken(null);
     setEnrollmentPlan(null);
     setTokenError(null);
+  }
+
+  // An agent whose certificate has ended comes back under its own name and with its roles.
+  function openEnrollAgain(agent: Agent) {
+    setSelectedID(agent.id);
+    setEnrollAgain(agent.name);
+    setTokenAllowedIdentity(agent.name);
+    setTokenRoles(agent.roles?.length ? (agent.roles as AgentRole[]) : ["host"]);
+    setToken(null);
+    setEnrollmentPlan(null);
+    setTokenError(null);
+    setEnrollmentOpen(true);
   }
 
   function openOffboard(agent: Agent) {
@@ -320,6 +402,7 @@ export function Agents() {
   function openRevokeCert(agent: Agent) {
     setRevokeTarget(agent);
     setRevokeReason("keyCompromise");
+    setRevokeOne(false);
     setRevokeSerial("");
     setRevokeFingerprint("");
     setRevokeConfirmed(false);
@@ -328,18 +411,19 @@ export function Agents() {
 
   async function revokeCert() {
     if (!revokeTarget || !revokeConfirmed) return;
-    if (!revokeSerial.trim() && !revokeFingerprint.trim()) {
+    if (revokeOne && !revokeSerial.trim() && !revokeFingerprint.trim()) {
       setRevokeError(t("agents.revoke.selectorRequired"));
       return;
     }
     setRevokeBusy(true);
     setRevokeError(null);
     try {
-      const revocation = await api.revokeAgentCert(revokeTarget.id, {
-        reason: revokeReason,
-        serial: revokeSerial.trim() || undefined,
-        fingerprint: revokeFingerprint.trim() || undefined,
-      });
+      const revocation = await api.revokeAgentCert(
+        revokeTarget.id,
+        revokeOne
+          ? { reason: revokeReason, serial: revokeSerial.trim() || undefined, fingerprint: revokeFingerprint.trim() || undefined }
+          : { reason: revokeReason, all: true },
+      );
       toast({
         kind: "success",
         title: `Certificate revoked for ${revokeTarget.name}`,
@@ -355,36 +439,60 @@ export function Agents() {
 
   const agentColumns: DataGridColumn<Agent>[] = [
     { id: "name", header: "Name", className: "font-medium", cell: (agent) => agent.name },
-    { id: "status", header: "Status", cell: (agent) => <StatusBadge vocabulary="agent" value={agent.status} /> },
+    {
+      id: "connection",
+      header: t("agents.connection.heading"),
+      cell: (agent) => {
+        const connection = agentConnection(agent);
+        const clockWarning = clockSkewWarning(agent);
+        return (
+          <>
+            <ConnectionBadge state={connection.state} />
+            {connection.state !== "offboarded" && (
+              <>
+                <details className="text-xs text-muted-foreground">
+                  <summary className="cursor-pointer">
+                    {agent.last_seen_at ? (
+                      <>
+                        {t("source.last.seen.21fd79c7de")} <span>{formatAgentTime(agent.last_seen_at)}</span>
+                      </>
+                    ) : (
+                      t("source.no.heartbeat.timestamp.7c01a4e0ea")
+                    )}
+                  </summary>
+                  <p>{connection.detail}</p>
+                </details>
+                {clockWarning && <p className="text-xs font-medium text-status-warning">{clockWarning}</p>}
+              </>
+            )}
+          </>
+        );
+      },
+    },
+    {
+      id: "status",
+      header: t("agents.connection.enrollment"),
+      cell: (agent) => {
+        const status = enrollmentStatus(agent);
+        return (
+          <>
+            <StatusBadge vocabulary="agent" value={status} tone={status.toLowerCase() === "degraded" ? "warning" : "neutral"} />
+            {isOffboarded(agent) && (
+              <>
+                {agent.offboarded_at && <p>{t("agents.design.offboardedAt", { date: formatAgentDate(agent.offboarded_at) })}</p>}
+                <p className="text-xs text-muted-foreground">{agent.offboard_reason || translateNow("source.terminal.tombstone.f332513267")}</p>
+              </>
+            )}
+          </>
+        );
+      },
+    },
     {
       id: "roles",
       header: translateNow("source.agent.role.a2r0le0001"),
       cell: (agent: Agent) => <AgentRoleBadges agent={agent} />,
     },
     { id: "version", header: "Version", className: "font-mono text-xs", cell: (agent) => agent.version || "-" },
-    {
-      id: "lastSeen",
-      header: "Last seen",
-      cell: (agent) => {
-        if (isOffboarded(agent)) {
-          return (
-            <>
-              <p>{t("agents.design.offboardedAt", { date: formatAgentDate(agent.offboarded_at) })}</p>
-              <p className="text-xs text-muted-foreground">{agent.offboard_reason || translateNow("source.terminal.tombstone.f332513267")}</p>
-            </>
-          );
-        }
-        const presence = agentPresence(agent);
-        const clockWarning = clockSkewWarning(agent);
-        return (
-          <>
-            <p>{formatAgentTime(agent.last_seen_at)}</p>
-            <p className={presence.online ? "text-xs text-muted-foreground" : "text-xs font-medium text-status-warning"}>{presence.detail}</p>
-            {clockWarning && <p className="text-xs font-medium text-status-warning">{clockWarning}</p>}
-          </>
-        );
-      },
-    },
     {
       id: "action",
       header: "Action",
@@ -395,6 +503,12 @@ export function Agents() {
           </Button>
           {!isOffboarded(agent) && (
             <>
+              {agentConnection(agent).state !== "online" && (
+                <Button type="button" size="sm" variant="outline" onClick={() => openEnrollAgain(agent)}>
+                  <KeyRound className="h-4 w-4" aria-hidden="true" />
+                  {t("agents.enrollAgain.action")}
+                </Button>
+              )}
               <Button type="button" size="sm" variant="outline" onClick={() => openRoleChange(agent)}>
                 <UserCog className="h-4 w-4" aria-hidden="true" />
                 {t("agents.roles.change")}
@@ -434,9 +548,11 @@ export function Agents() {
         description={t("agents.design.answer")}
         technicalDetails={t("agents.design.technicalDetails")}
         actions={
-          <Button type="button" onClick={() => setEnrollmentOpen(true)}>
-            {t("agents.design.add")}
-          </Button>
+          canEnroll ? (
+            <Button type="button" onClick={() => setEnrollmentOpen(true)}>
+              {t("agents.design.add")}
+            </Button>
+          ) : undefined
         }
       />
       {loading ? (
@@ -491,9 +607,31 @@ export function Agents() {
                     {roleRecorded}
                   </p>
                 )}
-                <DataGrid ariaLabel="Registered in-network agents" rows={agents} columns={agentColumns} getRowId={(agent) => agent.id} state="ready" />
+                <DataGrid
+                  ariaLabel="Registered in-network agents"
+                  rows={foundAgents}
+                  columns={agentColumns}
+                  getRowId={(agent) => agent.id}
+                  state={foundAgents.length > 0 ? "ready" : "empty"}
+                  stateTitle={t("agents.fleet.noMatch")}
+                  toolbar={
+                    agents.length > 10 ? (
+                      <DataGridToolbar
+                        searchLabel={t("agents.fleet.search")}
+                        searchPlaceholder={t("agents.fleet.searchPlaceholder")}
+                        searchValue={fleetQuery}
+                        onSearchChange={setFleetQuery}
+                        resultSummary={t("agents.fleet.count", { shown: formatNumber(foundAgents.length), total: formatNumber(agents.length) })}
+                      />
+                    ) : undefined
+                  }
+                />
               </div>
-              {selected && <AgentDetail agent={selected} />}
+              {selected && (
+                <div ref={selected.id === linkedAgent ? bringIntoView : undefined}>
+                  <AgentDetail agent={selected} onChanged={() => void load()} />
+                </div>
+              )}
             </section>
           )}
         </div>
@@ -506,8 +644,7 @@ export function Agents() {
             <p className="text-sm text-muted-foreground">{t("agents.design.noTrustEvidence")}</p>
           ) : (
             <ul className="grid gap-2 sm:grid-cols-2">
-              {agents.map((agent) => {
-                const trusted = !isOffboarded(agent) && agent.role_source === "certificate" && (agent.roles ?? []).length > 0;
+              {trustRows.map(({ agent, trusted }) => {
                 return (
                   <li key={agent.id} className="rounded-control border border-border p-3 text-sm">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -528,6 +665,11 @@ export function Agents() {
               })}
             </ul>
           )}
+          {trustRows.length < agents.length ? (
+            <p className="text-sm text-muted-foreground">
+              {t("agents.trust.first", { shown: formatNumber(trustRows.length), total: formatNumber(agents.length) })}
+            </p>
+          ) : null}
         </div>
       </AgentDetails>
 
@@ -546,6 +688,17 @@ export function Agents() {
           </Button>
         </div>
         <AgentOperationsEvidence campaign={campaign} posture={jobPosture} loading={operationsLoading} error={operationsError} />
+        {open.operations && campaign && !operationsLoading && !operationsError && !error && (
+          <AgentRollout
+            campaign={campaign}
+            agents={agents}
+            reload={(verified) => {
+              if (verified) toast({ kind: "success", title: t("agents.rollout.verified") });
+              void load();
+              void loadOperationsEvidence(true);
+            }}
+          />
+        )}
       </AgentDetails>
 
       <Dialog
@@ -559,10 +712,10 @@ export function Agents() {
         <div className="grid gap-4">
           <div>
             <h2 id="agent-enrollment-title" className="text-title font-semibold">
-              {t("agents.design.add")}
+              {enrollAgain ? t("agents.enrollAgain.title", { name: enrollAgain }) : t("agents.design.add")}
             </h2>
             <p id="agent-enrollment-description" className="mt-1 max-w-3xl text-sm text-muted-foreground">
-              {t("agents.design.addHelp")}
+              {enrollAgain ? t("agents.enrollAgain.help") : t("agents.design.addHelp")}
             </p>
           </div>
           <label className="grid gap-1 text-sm font-medium">
@@ -575,7 +728,7 @@ export function Agents() {
                 setTokenAllowedIdentity(event.target.value);
                 setEnrollmentPlan(null);
               }}
-              disabled={tokenBusy}
+              disabled={tokenBusy || enrollAgain !== null}
               autoComplete="off"
               spellCheck={false}
             />
@@ -610,6 +763,7 @@ export function Agents() {
             {tokenRoles.includes("network") && <p className="text-sm text-status-warning">{translateNow("source.agent.role.relay.warning.a2r0le0007")}</p>}
             {tokenRoles.length === 0 && <p className="text-sm text-muted-foreground">{translateNow("source.agent.role.empty.a2r0le0008")}</p>}
           </fieldset>
+          {tokenRoles.includes("host") && !token && <HostDeployChoice deploy={deployHere} onChange={setDeployHere} disabled={tokenBusy} />}
           {tokenError && <ErrorState title={translateNow("source.could.not.mint.enrollment.token.7b0b6374e9")}>{tokenError}</ErrorState>}
           {currentEnrollmentPlan && (
             <section
@@ -618,7 +772,7 @@ export function Agents() {
             >
               <div>
                 <h3 className="font-semibold">{t("agents.enrollment.planHeading")}</h3>
-                <p className="mt-1 text-muted-foreground">{t("agents.enrollment.noToken")}</p>
+                {!token && !tokenBusy && !tokenError && <p className="mt-1 text-muted-foreground">{t("agents.enrollment.noToken")}</p>}
               </div>
               <dl className="grid gap-2 sm:grid-cols-2">
                 <div>
@@ -656,8 +810,12 @@ export function Agents() {
                   <dd>{currentEnrollmentPlan.renewal_authentication}</dd>
                 </div>
               </dl>
-              <p className="text-muted-foreground">{currentEnrollmentPlan.data_handling}</p>
-              <p className="font-medium text-status-success">{t("agents.enrollment.noEffects")}</p>
+              {!token && !tokenBusy && !tokenError && (
+                <>
+                  <p className="text-muted-foreground">{currentEnrollmentPlan.data_handling}</p>
+                  <p className="font-medium text-status-success">{t("agents.enrollment.noEffects")}</p>
+                </>
+              )}
               {currentEnrollmentPlan.blocked_reasons.length > 0 && (
                 <div className="rounded-control border border-status-warning/40 bg-status-warning/10 p-3" role="alert">
                   <p className="font-medium">{t("agents.enrollment.blocked")}</p>
@@ -668,6 +826,13 @@ export function Agents() {
                   </ul>
                 </div>
               )}
+              {!token && currentEnrollmentPlan.ready && currentEnrollmentPlan.roles.includes("host") && <HostRenewalGuide />}
+              {!token &&
+                !currentEnrollmentPlan.ready &&
+                currentEnrollmentPlan.side_effects === false &&
+                !currentEnrollmentPlan.renewal_ready &&
+                !currentEnrollmentPlan.agent_server &&
+                !currentEnrollmentPlan.agent_server_name && <AgentChannelSetup key={enrollmentRequestKey} />}
               <div className="border-t border-border pt-3">
                 <p className="font-medium">{t("agents.enrollment.recoveryHeading")}</p>
                 <p className="mt-1 text-muted-foreground">{t("agents.enrollment.recoveryBody")}</p>
@@ -690,7 +855,7 @@ export function Agents() {
                 <div>
                   <dt className="font-medium text-muted-foreground">{translateNow("source.bootstrap.token.2996dc8b78")}</dt>
                   <dd className="mt-0.5">
-                    <CredentialChip value={token.token} label="bootstrap token" head={14} tail={8} />
+                    <CredentialChip value={token.token} label="bootstrap token" fullValue />
                   </dd>
                 </div>
                 <div>
@@ -701,12 +866,11 @@ export function Agents() {
                         {installPlan.blockedReason}
                       </p>
                     ) : (
-                      <code className="block overflow-x-auto rounded-sm bg-muted px-3 py-2 text-xs">{command}</code>
+                      <AgentInstallInstructions plan={installPlan} deploy={deployHere} />
                     )}
                   </dd>
                 </div>
               </dl>
-              <CopyAgentInstallCommand key={command} command={command} />
             </div>
           )}
           <div className="flex flex-wrap justify-end gap-2">
@@ -752,6 +916,7 @@ export function Agents() {
                 {translateNow("source.the.agent.row.remains.as.an.offboarded.tom.42a25faa10")}
               </p>
             </div>
+            <OffboardedSites agent={offboardTarget} />
             <label className="grid gap-1 text-sm font-medium">
               {translateNow("source.reason.f81ab834de")}
               <textarea
@@ -875,12 +1040,16 @@ export function Agents() {
                 {translateNow("source.revoke.certificate.for.a0ed3562dc")} {revokeTarget.name}
               </h2>
               <p id="agent-revoke-cert-description" className="mt-1 text-sm text-muted-foreground">
-                {t("agents.revoke.exactSelectorHelp")}
-              </p>
-              <p className="mt-2 text-xs text-muted-foreground">
-                {t("agents.revoke.inspectHelp")} <code>{t("agents.revoke.inspectCommand")}</code>
+                {t("agents.revoke.effect")}
               </p>
             </div>
+            <label className="grid gap-1 text-body font-medium" htmlFor="agent-revoke-which">
+              {t("agents.revoke.which")}
+              <Select id="agent-revoke-which" value={revokeOne ? "one" : "all"} onChange={(event) => setRevokeOne(event.target.value === "one")}>
+                <option value="all">{t("agents.revoke.all")}</option>
+                <option value="one">{t("agents.revoke.one")}</option>
+              </Select>
+            </label>
             <label className="grid gap-1 text-body font-medium" htmlFor="agent-revoke-reason">
               {translateNow("source.reason.f81ab834de")}
               <select
@@ -896,28 +1065,35 @@ export function Agents() {
                 ))}
               </select>
             </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="agent-revoke-serial">
-              {t("agents.revoke.serialLabel")}
-              <input
-                id="agent-revoke-serial"
-                className="min-h-9 rounded-control border border-border bg-background px-3 py-2 font-mono text-xs font-normal"
-                value={revokeSerial}
-                onChange={(event) => setRevokeSerial(event.target.value)}
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="agent-revoke-fingerprint">
-              {t("agents.revoke.fingerprintLabel")}
-              <input
-                id="agent-revoke-fingerprint"
-                className="min-h-9 rounded-control border border-border bg-background px-3 py-2 font-mono text-xs font-normal"
-                value={revokeFingerprint}
-                onChange={(event) => setRevokeFingerprint(event.target.value)}
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </label>
+            {revokeOne && (
+              <>
+                <p className="text-xs text-muted-foreground">
+                  {t("agents.revoke.inspectHelp")} <code>{t("agents.revoke.inspectCommand")}</code>
+                </p>
+                <label className="grid gap-1 text-body font-medium" htmlFor="agent-revoke-serial">
+                  {t("agents.revoke.serialLabel")}
+                  <input
+                    id="agent-revoke-serial"
+                    className="min-h-9 rounded-control border border-border bg-background px-3 py-2 font-mono text-xs font-normal"
+                    value={revokeSerial}
+                    onChange={(event) => setRevokeSerial(event.target.value)}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </label>
+                <label className="grid gap-1 text-body font-medium" htmlFor="agent-revoke-fingerprint">
+                  {t("agents.revoke.fingerprintLabel")}
+                  <input
+                    id="agent-revoke-fingerprint"
+                    className="min-h-9 rounded-control border border-border bg-background px-3 py-2 font-mono text-xs font-normal"
+                    value={revokeFingerprint}
+                    onChange={(event) => setRevokeFingerprint(event.target.value)}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </label>
+              </>
+            )}
             <label className="flex items-start gap-2 text-body font-medium" htmlFor="agent-revoke-confirm">
               <input
                 id="agent-revoke-confirm"
@@ -933,7 +1109,7 @@ export function Agents() {
               <Button type="button" variant="ghost" onClick={() => setRevokeTarget(null)} disabled={revokeBusy}>
                 {translateNow("source.cancel.19766ed6cc")}
               </Button>
-              <Button type="submit" disabled={revokeBusy || !revokeConfirmed || (!revokeSerial.trim() && !revokeFingerprint.trim())}>
+              <Button type="submit" disabled={revokeBusy || !revokeConfirmed || (revokeOne && !revokeSerial.trim() && !revokeFingerprint.trim())}>
                 {revokeBusy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 {t("parity.revokeCertificate_338ad7")}
               </Button>
@@ -943,6 +1119,11 @@ export function Agents() {
       </Dialog>
     </section>
   );
+}
+
+// bringIntoView shows the agent that a link named: the link may sit far below it.
+function bringIntoView(element: HTMLElement | null) {
+  element?.scrollIntoView?.({ block: "start" });
 }
 
 function AgentDetails({ title, open, onToggle, children }: { title: string; open: boolean; onToggle: (open: boolean) => void; children: ReactNode }) {
@@ -966,9 +1147,10 @@ function AgentOperationsEvidence({
   error: string | null;
 }) {
   const { t, formatDateTime: formatAgentTime } = useTranslation();
+  const words = rolloutWords(t);
   if (loading) return <LoadingState>{t("agents.design.operationsLoading")}</LoadingState>;
   if (error) return <ErrorState title={t("agents.design.operationsError")}>{error}</ErrorState>;
-  if (!campaign || !posture) return <p className="text-sm text-muted-foreground">{t("agents.design.operationsWaiting")}</p>;
+  if (!campaign) return <p className="text-sm text-muted-foreground">{t("agents.design.operationsWaiting")}</p>;
 
   const rings = Object.entries(campaign.rings ?? {});
   const versions = Object.entries(campaign.versions ?? {});
@@ -984,7 +1166,7 @@ function AgentOperationsEvidence({
         <dl className="grid gap-2 text-sm">
           <div>
             <dt className="font-medium text-muted-foreground">{t("agents.design.campaignState")}</dt>
-            <dd>{campaign.active ? (campaign.status ?? t("agents.design.campaignActive")) : t("agents.design.noCampaign")}</dd>
+            <dd>{campaign.active ? (campaign.status ? words.status(campaign.status) : t("agents.design.campaignActive")) : t("agents.design.noCampaign")}</dd>
           </div>
           {campaign.target_version && (
             <div>
@@ -1007,7 +1189,13 @@ function AgentOperationsEvidence({
         )}
         {rings.length > 0 && (
           <p className="text-sm text-muted-foreground">
-            {t("agents.design.rings", { rings: rings.map(([ring, count]) => `${ring} ${String(count)}`).join(", ") })}
+            {t("agents.design.rings", {
+              rings: rings
+                .map(([ring, count]) =>
+                  t("agents.rollout.stateCount", { state: ring === "unassigned" ? t("agents.rollout.unassigned") : words.ring(ring), count: String(count) }),
+                )
+                .join(", "),
+            })}
           </p>
         )}
         {campaign.guidance && <p className="text-sm text-muted-foreground">{campaign.guidance}</p>}
@@ -1020,44 +1208,51 @@ function AgentOperationsEvidence({
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">{t("agents.design.queueHelp")}</p>
         </div>
-        {!posture.served ? (
-          <p className="text-sm text-status-warning">{t("agents.design.queueUnavailable")}</p>
-        ) : posture.queues.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t("agents.design.queueEmpty")}</p>
+        {!posture ? (
+          <p className="text-sm text-status-warning">{t("agents.rollout.ledgerMissing")}</p>
         ) : (
-          <ul className="grid gap-2">
-            {posture.queues.map((queue) => (
-              <li key={queue.kind} className="rounded-control border border-border p-3 text-sm">
-                <span className="font-mono text-xs">{queue.kind}</span>
-                <span className="mt-1 block text-muted-foreground">
-                  {t("agents.design.queueCounts", { pending: String(queue.pending), claimed: String(queue.claimed) })}
-                </span>
-                {!queue.enabled && <span className="mt-1 block text-status-warning">{t("agents.design.queueDisabled")}</span>}
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="text-sm text-muted-foreground">
-          {t("agents.design.receipts", {
-            verified: String(posture.receipts.verified),
-            rejected: String(posture.receipts.rejected),
-            live: String(posture.redemptions.live),
-          })}
-        </p>
-        {posture.claimable_kinds.length > 0 && (
-          <p className="wrap-break-word text-xs text-muted-foreground">
-            {t("agents.design.claimableKinds")} <span className="font-mono">{posture.claimable_kinds.join(", ")}</span>
-          </p>
-        )}
-        {posture.generated_at && (
-          <p className="text-xs text-muted-foreground">{t("agents.design.measuredAt", { date: formatAgentTime(posture.generated_at) })}</p>
+          <>
+            {" "}
+            {!posture.served ? (
+              <p className="text-sm text-status-warning">{t("agents.design.queueUnavailable")}</p>
+            ) : posture.queues.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{t("agents.design.queueEmpty")}</p>
+            ) : (
+              <ul className="grid gap-2">
+                {posture.queues.map((queue) => (
+                  <li key={queue.kind} className="rounded-control border border-border p-3 text-sm">
+                    <span className="font-mono text-xs">{queue.kind}</span>
+                    <span className="mt-1 block text-muted-foreground">
+                      {t("agents.design.queueCounts", { pending: String(queue.pending), claimed: String(queue.claimed) })}
+                    </span>
+                    {!queue.enabled && <span className="mt-1 block text-status-warning">{t("agents.design.queueDisabled")}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="text-sm text-muted-foreground">
+              {t("agents.design.receipts", {
+                verified: String(posture.receipts.verified),
+                rejected: String(posture.receipts.rejected),
+                live: String(posture.redemptions.live),
+              })}
+            </p>
+            {posture.claimable_kinds.length > 0 && (
+              <p className="wrap-break-word text-xs text-muted-foreground">
+                {t("agents.design.claimableKinds")} <span className="font-mono">{posture.claimable_kinds.join(", ")}</span>
+              </p>
+            )}
+            {posture.generated_at && (
+              <p className="text-xs text-muted-foreground">{t("agents.design.measuredAt", { date: formatAgentTime(posture.generated_at) })}</p>
+            )}
+          </>
         )}
       </section>
     </div>
   );
 }
 
-function AgentDetail({ agent }: { agent: Agent }) {
+function AgentDetail({ agent, onChanged }: { agent: Agent; onChanged: () => void }) {
   const { t, formatDateTime: formatAgentTime } = useTranslation();
   // Capability comes from the served response only. The console used to fall back
   // to its own hardcoded list — which named PKCS#11, the Windows certificate
@@ -1067,10 +1262,10 @@ function AgentDetail({ agent }: { agent: Agent }) {
   // (truth-integrity 1).
   const capabilities = agent.discovery_capabilities ?? [];
   const reportPath = agent.inventory_report_path || "agent.mtls.ReportInventory";
-  const presence = agentPresence(agent);
+  const connection = agentConnection(agent);
 
   return (
-    <div aria-labelledby="agent-detail-heading" className="grid content-start gap-3 border-y border-border py-4">
+    <div role="region" aria-labelledby="agent-detail-heading" className="grid content-start gap-3 border-y border-border py-4">
       <div>
         <h2 id="agent-detail-heading" className="text-title font-semibold">
           {agent.name}
@@ -1079,14 +1274,27 @@ function AgentDetail({ agent }: { agent: Agent }) {
       </div>
       <dl className="grid gap-2 text-sm">
         <div>
+          <dt className="font-medium text-muted-foreground">{t("agents.connection.heading")}</dt>
+          <dd>
+            <ConnectionBadge state={connection.state} />
+            {connection.detail && <p className="text-xs text-muted-foreground">{connection.detail}</p>}
+          </dd>
+        </div>
+        <div>
+          <dt className="font-medium text-muted-foreground">{t("source.last.seen.21fd79c7de")}</dt>
+          <dd>{agent.last_seen_at ? formatAgentTime(agent.last_seen_at) : t("source.no.heartbeat.timestamp.7c01a4e0ea")}</dd>
+        </div>
+        <div>
+          <dt className="font-medium text-muted-foreground">{t("agents.connection.enrollment")}</dt>
+          <dd className="capitalize">{enrollmentStatus(agent)}</dd>
+        </div>
+        <div>
           <dt className="font-medium text-muted-foreground">{translateNow("source.agent.id.510bce732d")}</dt>
           <dd className="mt-0.5">
             <CredentialChip value={agent.id} label="agent ID" />
           </dd>
         </div>
         <div>
-          <dt className="font-medium text-muted-foreground">{translateNow("source.status.920e413c7d")}</dt>
-          <dd>{agent.status}</dd>
           {agent.clock_skew && (
             <>
               <dt className="font-medium text-muted-foreground">{t("agents.clock.heading")}</dt>
@@ -1126,6 +1334,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
                     : t("agents.claims.noQuota")}
                 </span>
                 {agent.claim_quota_reached ? <span className="block text-xs text-status-warning">{t("agents.claims.quotaReached")}</span> : null}
+                <AgentHeldJobs agent={agent} onChanged={onChanged} />
               </dd>
               <dt className="font-medium text-muted-foreground">{t("agents.executors.reportedHeading")}</dt>
               <dd>
@@ -1223,20 +1432,18 @@ function AgentDetail({ agent }: { agent: Agent }) {
           <dt className="font-medium text-muted-foreground">{translateNow("source.version.dd167905de")}</dt>
           <dd className="font-mono text-xs">{agent.version || "-"}</dd>
         </div>
-        <div>
-          <dt className="font-medium text-muted-foreground">{translateNow("source.last.seen.21fd79c7de")}</dt>
-          <dd>{formatAgentTime(agent.last_seen_at)}</dd>
-        </div>
         {isOffboarded(agent) && (
           <>
-            <div>
-              <dt className="font-medium text-muted-foreground">{translateNow("source.offboarded.bc5f0c93d1")}</dt>
-              <dd>{formatAgentTime(agent.offboarded_at)}</dd>
-            </div>
+            {agent.offboarded_at && (
+              <div>
+                <dt className="font-medium text-muted-foreground">{translateNow("source.offboarded.bc5f0c93d1")}</dt>
+                <dd>{formatAgentTime(agent.offboarded_at)}</dd>
+              </div>
+            )}
             {agent.offboarded_by && (
               <div>
                 <dt className="font-medium text-muted-foreground">{translateNow("source.offboarded.by.4c49b0d40c")}</dt>
-                <dd className="break-all font-mono text-xs">{agent.offboarded_by}</dd>
+                <dd className="break-all font-mono text-xs">{who(agent.offboarded_by, agent.offboarded_by_person)}</dd>
               </div>
             )}
             {agent.offboard_reason && (
@@ -1285,7 +1492,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
             {t("agents.endpointDiscovery.viewFindings")}
           </Link>
         </div>
-        {!presence.online && !isOffboarded(agent) && (
+        {connection.state === "offline" && (
           <p className="rounded-control border border-status-warning/35 bg-status-warning/5 p-3 text-sm text-muted-foreground">
             {t("agents.endpointDiscovery.staleRecovery")}
           </p>
@@ -1348,16 +1555,37 @@ function AgentDetail({ agent }: { agent: Agent }) {
   );
 }
 
-function agentPresence(agent: Agent): Agent["presence"] {
-  if (agent.presence) return agent.presence;
-  return {
-    state: "unreported",
-    online: false,
-    evaluated_at: "",
-    detail: translateNow("source.no.heartbeat.timestamp.7c01a4e0ea"),
-  };
+const connectionLabels = {
+  online: "agents.connection.online",
+  offline: "agents.connection.offline",
+  unknown: "agents.connection.unknown",
+  offboarded: "agents.connection.offboarded",
+} as const satisfies Record<string, MessageKey>;
+type ConnectionState = keyof typeof connectionLabels;
+
+// The control plane owns the heartbeat interval. An active enrollment or a
+// recent-looking timestamp alone never establishes a live connection.
+function agentConnection(agent: Agent): { state: ConnectionState; detail: string } {
+  const p = agent.presence;
+  if (isOffboarded(agent)) return { state: "offboarded", detail: p?.state === "offboarded" ? p.detail : "" };
+  if (p?.state === "online" && p.online === true) return { state: "online", detail: p.detail };
+  if (p?.online === false) {
+    if (p.state === "stale" || p.state === "clock_skew") return { state: "offline", detail: p.detail };
+    if (p.state === "unreported") return { state: "unknown", detail: p.detail };
+  }
+  return { state: "unknown", detail: translateNow("agents.connection.unavailable") };
+}
+
+function ConnectionBadge({ state }: { state: ConnectionState }) {
+  const { t } = useTranslation();
+  const tone = state === "online" ? "success" : state === "offline" ? "warning" : "neutral";
+  return <StatusBadge vocabulary="agent" value={state} label={t(connectionLabels[state])} tone={tone} />;
+}
+
+function enrollmentStatus(agent: Agent): string {
+  return isOffboarded(agent) ? "offboarded" : agent.status || translateNow("agents.connection.unknown");
 }
 
 function isOffboarded(agent: Agent): boolean {
-  return agent.status.toLowerCase() === "offboarded";
+  return Boolean(agent.offboarded_at) || agent.status?.toLowerCase() === "offboarded" || agent.presence?.state === "offboarded";
 }

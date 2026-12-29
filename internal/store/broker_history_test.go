@@ -176,7 +176,7 @@ func TestBrokerHistorySignedIDComesOnlyFromFingerprintBoundCanonicalLeaf(t *test
 		t.Fatal(err)
 	}
 	canonical := "spiffe://history.test/retained/exact-identity"
-	leaf, err := crypto.SignSVID(ca, key, key.Public().DER, canonical, time.Minute)
+	leaf, err := crypto.SignSVID(ca, key, key.Public().DER, canonical, time.Minute, crypto.RevocationPointers{})
 	if err != nil {
 		t.Fatal(err)
 	}

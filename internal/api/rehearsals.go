@@ -309,6 +309,9 @@ func (a *API) startRehearsalRun(w http.ResponseWriter, r *http.Request) {
 		} else if err != nil {
 			return 0, nil, err
 		}
+		if err := checkReviewedRehearsal(ctx, tenantID, req.Mode, row); err != nil {
+			return 0, nil, err
+		}
 		sc, err := rehearsalScenarioView(row)
 		if err != nil {
 			return 0, nil, err

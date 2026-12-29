@@ -220,8 +220,9 @@ func TestPollAllAggregatesAcrossLogs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PollAll: %v", err)
 	}
-	if len(findings) != 2 || len(alerter.Raised()) != 2 {
-		t.Errorf("PollAll across 2 logs: findings=%d raised=%d, want 2/2", len(findings), len(alerter.Raised()))
+	// Both logs hold the same certificate: one finding for each log, and one alert for the certificate.
+	if len(findings) != 2 || len(alerter.Raised()) != 1 {
+		t.Errorf("PollAll across 2 logs: findings=%d raised=%d, want 2/1", len(findings), len(alerter.Raised()))
 	}
 	for _, s := range states {
 		if s.Checkpoint != 1 {

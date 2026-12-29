@@ -63,11 +63,8 @@ func deployMessage(t *testing.T, family string) orchestrator.Message {
 
 func TestAMigratedFamilyIsRefusedWhenARelayIsEnrolled(t *testing.T) {
 	t.Parallel()
-	// kemp is relay-migrated: device proof, rollback, readback, support row and
-	// a relay execution proof. If this stops being true the census test says so
-	// first, which is why this reads it rather than hardcoding the answer.
 	if !connector.RelayMigrated("kemp") {
-		t.Skip("kemp is no longer relay-migrated; the census test covers that change")
+		t.Fatal("Kemp lost its relay migration gates")
 	}
 	relays := &relayPresenceStore{present: true}
 	d := &issuanceDispatcher{relayPresence: relays}
@@ -107,21 +104,66 @@ func TestAMigratedFamilyStillDeploysWhenNoRelayIsEnrolled(t *testing.T) {
 	}
 }
 
-// An un-migrated family is never refused, whatever the relay situation. cisco
-// has no rollback and no readback, so removing the control plane's fallback
-// would take away recovery without providing the path that justifies it.
+// Cisco ISE acquired rollback and readback. It now delegates to the
+// enrolled relay, keeps the fallback in estates without one and defers
+// when presence cannot be established.
+func TestCiscoDeploymentFollowsRelayPresence(t *testing.T) {
+	t.Parallel()
+	if !connector.RelayMigrated("cisco") {
+		t.Fatal("Cisco lost its relay migration gates")
+	}
+	for _, tc := range []struct {
+		name      string
+		present   bool
+		lookupErr error
+		wantDefer bool
+	}{
+		{"enrolled", true, nil, true},
+		{"absent", false, nil, false},
+		{"unavailable", false, errors.New("relay lookup unavailable"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			relays := &relayPresenceStore{present: tc.present, err: tc.lookupErr}
+			d := &issuanceDispatcher{relayPresence: relays}
+			err := d.handleDeploy(context.Background(), deployMessage(t, "cisco"))
+			if relays.asked != 1 || orchestrator.IsDeliveryDeferred(err) != tc.wantDefer {
+				t.Fatalf("relay lookups = %d, deploy result = %v, want one lookup and deferred=%v", relays.asked, err, tc.wantDefer)
+			}
+			if tc.lookupErr != nil && !errors.Is(err, tc.lookupErr) {
+				t.Fatalf("missing relay lookup cause: %v", err)
+			}
+			if !tc.wantDefer {
+				assertControlPlanePluginLookup(t, err)
+			}
+		})
+	}
+}
+
+// No retained appliance remains in the current census. An unknown connector
+// still belongs to the control plane until explicitly eligible for a relay.
 func TestAnUnmigratedFamilyIsNeverRefused(t *testing.T) {
 	t.Parallel()
-	if connector.RelayMigrated("cisco") {
-		t.Skip("cisco became relay-migrated; update this test deliberately")
+	const family = "fixture-control-plane"
+	if _, shipped := connector.ShippedTargetVantage(family); shipped {
+		t.Fatal("choose an unlisted family for the control-plane fallback test")
 	}
 	relays := &relayPresenceStore{present: true}
 	d := &issuanceDispatcher{relayPresence: relays}
 
-	err := d.handleDeploy(context.Background(), deployMessage(t, "cisco"))
-	if orchestrator.IsDeliveryDeferred(err) {
-		t.Fatal("cisco is not through its gates and was refused anyway; the control plane is its " +
-			"only executor and refusing strands the deploy")
+	err := d.handleDeploy(context.Background(), deployMessage(t, family))
+	if orchestrator.IsDeliveryDeferred(err) || relays.asked != 0 {
+		t.Fatalf("unmigrated connector reached relay routing: lookups=%d, result=%v", relays.asked, err)
+	}
+	assertControlPlanePluginLookup(t, err)
+}
+
+// The fixture has no native registry or plugin surface. Reaching this
+// specific refusal proves the control plane took responsibility and did
+// not accidentally acknowledge unknown work as delivered.
+func assertControlPlanePluginLookup(t *testing.T, err error) {
+	t.Helper()
+	if !orchestrator.IsDefiniteNoEffect(err) || !strings.Contains(err.Error(), "signed connector plugin surface is not configured") {
+		t.Fatalf("expected the control plane to look up the connector before refusing an unconfigured plugin: %v", err)
 	}
 }
 
@@ -174,7 +216,7 @@ func TestAnUnknownRoleStampFailsClosedBeforePayloadDecode(t *testing.T) {
 func TestAFailedRelayLookupDefersRatherThanExecuting(t *testing.T) {
 	t.Parallel()
 	if !connector.RelayMigrated("kemp") {
-		t.Skip("kemp is no longer relay-migrated")
+		t.Fatal("Kemp lost its relay migration gates")
 	}
 	relays := &relayPresenceStore{err: errors.New("database unreachable")}
 	d := &issuanceDispatcher{relayPresence: relays}

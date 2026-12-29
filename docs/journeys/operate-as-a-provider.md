@@ -1,5 +1,10 @@
 # Operate as a managed-service provider
 
+<!-- edition-ledger:begin paid-provider_plane -->
+> **Needs a Provider license:** Provider plane (`provider_plane`). Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, the Provider console only reads. Each customer's own sign-in and its control over provider access keep working.
+<!-- edition-ledger:end paid-provider_plane -->
+
 <!-- trstctl:journey-census:start -->
 !!! success "Served path — wiring census 84/84"
 
@@ -21,9 +26,144 @@ its metering evidence, and proof that the plane refuses what it must refuse. Thi
 is for the operations lead of an MSP, an internal platform team selling a hosted
 service to business units, or an evaluator checking those claims.
 
+## From an empty machine to the third customer
+
+This is the order. Each step links to the detail further down.
+
+1. **What you need.** A host with PostgreSQL and NATS ([install](../install.md)), an Enterprise
+   Provider license file ([plan and license](../editions.md)), an identity provider for your own
+   staff that signs a role claim and a second-factor claim, and a DNS name and server
+   certificate for the console.
+2. **Configure and start.** Set the provider sign-in (`provider.oidc` and
+   `provider.oidc.login`, or `provider.saml`; see [configuration](../configuration.md)), install
+   the license, start, and claim the installation.
+3. **First grants.** On the host, give your first administrator authority over each customer you
+   are about to create. The customer's ID follows from its short name, so you can grant first:
+
+   ```sh
+   trstctl provider-grant -operator <subject> -customer acme \
+     -operations read,provision,suspend,resume,offboard,break-glass,work \
+     -granted-by <your name> -idempotency-key grant-acme-1
+   ```
+
+4. **Sign in** at `/provider` with your second factor.
+5. **Take on the customer** under **Take on a customer** in the Provider console. The page leads
+   through the five steps below and says which are done. No step needs a restart, and each change
+   holds on every replica at once. The same steps from a script, with a provider operator's token
+   (`--token`) and `--server`:
+
+6. **Name.** A short name uses letters, digits, hyphens, dots and underscores.
+
+   ```sh
+   echo '{"slug":"acme","name":"Acme"}' > customer.json
+   trstctl-cli provider customers create -f customer.json
+   ```
+
+7. **Domain names.** Say which domains the built-in CA may certify for this customer. The names
+   below each one are included.
+
+   ```sh
+   echo '{"name":"acme.example"}' > name.json
+   trstctl-cli provider customers dns-names permit <customer ID> -f name.json
+   ```
+
+   The first answer is a refusal that names a TXT record, `_trstctl-domain.acme.example`, and a
+   value that belongs to this customer. Whoever runs the domain publishes it; then repeat the
+   command. To permit a name without the proof, add `"reason_without_proof": "..."` to the file.
+   The reason is recorded in the customer's history. The list shows each name as proven or not
+   proven and since when; the record is looked up again once a day, and at once with
+   `provider customers dns-names check <customer ID> <name>`. A name that stops being proven
+   stays permitted until you withdraw it. A customer's own request for more names needs the proof.
+
+8. **Sign-in.** Use the customer's own OpenID Connect provider, or a group of your own shared one
+   (`auth.oidc`, which then needs `auth.oidc.groups_claim`). Save it as a draft:
+
+   ```sh
+   echo '{"kind":"group","groups":[{"group":"acme-admins","roles":["admin"]}]}' > signin.json
+   trstctl-cli provider customers sign-in set <customer ID> -f signin.json
+   ```
+
+   For the customer's own identity provider the file is
+   `{"kind":"own","issuer":"https://login.acme.example","client_id":"...","groups":[...]}`. Register
+   `<your address>/auth/callback` there as the redirect address. A client secret is given by
+   reference only: the customer's organization keeps it as the secret
+   `sign-in/login.acme.example` and the file says
+   `"client_secret_ref":"secret://sign-in/login.acme.example"`, so no other secret can be sent there.
+   The address has to be `https` and public: the server never calls its own machine or your private
+   network for a customer. An identity provider inside your network goes into the settings file.
+
+   Test the draft: a member of the administrator group opens `test_path` from the answer on your
+   console's address and signs in. No session is opened; the draft is marked as tested. Then:
+
+   ```sh
+   trstctl-cli provider customers sign-in switch-on <customer ID>
+   ```
+
+   The customer signs in at `/login?organization=<short name or ID>`; with your shared identity
+   provider the plain sign-in page finds the customer by the person's group. An identity provider
+   and a group belong to one customer only, and a customer's identity provider lets nobody into
+   another customer. A draft, a wrong setting or `sign-in switch-off` signs nobody out. The
+   customer's administrator may later change its own identity provider
+   (`tenant sign-in`); a group of yours only you change. Once the customer's own people hold it,
+   you can save, switch on or switch off a sign-in only if they allow you to `enroll`, because a sign-in
+   decides who becomes an administrator. Where the customer requires two people, switching on a
+   sign-in whose groups give a role that decides or administers also waits for one of their people to
+   approve it; run the command again afterwards. Lines in `auth.oidc.tenant_mappings`
+   keep working and are shown as fixed. SAML, LDAP and Windows sign-in per customer are still set
+   in the settings file.
+
+9. **Staff.** Grant each operator only the operations they need, per customer. `work` lets them
+   open a work session once the customer allows a role.
+
+   ```sh
+   echo '{"customer_id":"<customer ID>","operations":["read","provision"]}' > grant.json
+   trstctl-cli provider operators grant <operator ID> -f grant.json
+   ```
+
+10. **First administrator.** For a customer that never had one, make one link:
+
+    ```sh
+    echo '{"username":"jane.doe"}' > admin.json
+    trstctl-cli provider customers administrator invite <customer ID> -f admin.json
+    ```
+
+    The link is shown once, works once, ends after 72 hours and can be withdrawn
+    (`administrator withdraw <customer ID> <invitation ID> --force`). The person chooses a
+    passphrase and signs in at `/login?organization=<customer ID>`, with that passphrase or a
+    passkey, also while the new sign-in is not yet working. The customer's history names who made
+    the link. Once the customer has an administrator, no further link can be made. Set
+    `server.public_origin`, or the link has no host name.
+
+11. **Repeat** steps 3 and 6 to 10 for the next customer.
+
+After that, day by day:
+
+- **Overview** in the Provider console shows what has ended, failed or waits in every customer:
+  `trstctl-cli provider customers overview`.
+- **A customer's DNS names.** Two customers never hold the same name, or one name below the
+  other. The customer sees its names under **Platform**, where an administrator asks you for one
+  more; the request shows in the overview (`names_requested`) and in the customer's list of
+  names. To decline it or take a name away, use
+  `trstctl-cli provider customers dns-names withdraw <customer ID> <name> --force`. Nothing is
+  revoked. The answer lists the certificates that hold the name: they stay valid until they end
+  and are not renewed. Names in `ca.tenant_dns_namespaces` still count, and are changed only in
+  the settings file.
+- **Emergency access** needs a second operator, and the customer's consent where it asks for it.
+  The customer is told by its channels, on Home and under Approvals.
+- **A leaver.** Under **An operator left**, or
+  `trstctl-cli provider operators leave <operator> -f leaver.json` with
+  `{"reason": "left the company"}`. It ends their sign-in, grants, work sessions and the tokens
+  of your host that act as them, and lists the other tokens of your host that still work.
+  A session of your identity provider is checked again every ten minutes when it issues a
+  refresh token; otherwise it lasts fifteen minutes.
+- **Offboarding** a customer ends with a signed receipt:
+  `trstctl-cli provider customers erasure-receipt <customer ID>`.
+- **Backup and upgrade** work as for any installation: [disaster recovery](../disaster-recovery.md)
+  and [upgrade and rollback](../runbooks/upgrade-rollback.md). Back up before each upgrade.
+
 ## Before you start
 
-- An Enterprise Provider license from the vendor, installed the way
+- A Provider license from the vendor, installed the way
   [Plan and license](../editions.md) describes: a `0600` file supplied to both
   the control plane and the isolated signer with its bound deployment ID and
   environment. The provider plane is absent from an unlicensed build. After
@@ -37,6 +177,15 @@ service to business units, or an evaluator checking those claims.
 - The partner lab ships both in its licensed profile
   (`deploy/demo/lab/README.md`), with a local identity provider whose operator
   sign-in page is `http://127.0.0.1:19081/provider/sign-in`.
+
+When the license has lapsed, or the program has no Provider services, nothing new
+is sent to your customers' billing, ticket, device or documentation systems. Work
+that was already accepted stays queued and unsent. The System page
+(`/admin/system`, under **Exceptions**) reports how much is waiting, and it goes out
+when a current Provider license is in place.
+Alerts that arrive while the license is lapsed open no ticket afterwards. What a
+customer sees, approves and withdraws about your access does not depend on the
+license.
 
 ## Provider API contract
 
@@ -318,7 +467,7 @@ a core registration.
 Acting for one customer, issue a certificate for a real endpoint, deploy it
 through that customer's connector, verify it on the wire, and renew it: the same
 journey as [Keep your existing CA](preserve-existing-ca.md), inside the customer's
-boundary. The customer's endpoint is served by the customer's own agent, enrolled
+boundary. One of the customer's administrators makes the deployment target first. The customer's endpoint is served by the customer's own agent, enrolled
 with a token minted in the customer tenant, never by the provider's agent; in the
 partner lab that is the customer listener on port 10449
 (`deploy/demo/lab/README.md`). Then pull the customer's metering (`/provider/v1/tenants/{id}/quota` and
@@ -453,6 +602,24 @@ Keep that key and the request reference for recovery. HTTP 204 records completed
 deletion; in **Recent activity**, check for **Deletion verified**. If work is still
 running or the response is lost, follow the recovery steps below instead of
 assuming that the customer was deleted.
+
+When deletion is verified, save the signed receipt:
+
+```bash
+trstctl-cli provider customers erasure-receipt <tenant-id> > receipt.json
+```
+
+`GET /provider/v1/tenants/{id}/erasure-receipt` returns what the customer held
+when the erasure was accepted, counted by kind of record, with no content. It is
+signed with the audit-evidence key (verify it with the keys at
+`/provider/v1/evidence/verification-keys`) and stays readable after the customer
+is gone, by the operator who asked for the erasure and by a Provider
+administrator.
+
+If the database refuses a step of an erasure, only that customer waits. The other
+customers keep working, `/readyz` stays ready, the overview names the step, and
+the control plane tries it again by itself. **Continue offboarding** also works
+without a restart once the cause is gone.
 
 ### Recover an interrupted offboarding request
 
@@ -680,6 +847,24 @@ new attempt. Rebuilding the read model can recover a lost registration position
 when the original event is retained; it cannot replace missing source history.
 Do not create a new registration merely to bypass this refusal.
 
+### See every customer at once
+
+**All customers** on the Provider page shows every customer you may read, the
+worst first: certificates in service that have ended or end within 7 and 30 days,
+renewals that failed or wait, host agents that are off, approvals that wait and
+the last contact of an agent. The numbers are those that the customer's own Home
+shows. Filter by name or state, sort, or export the list as CSV.
+
+```bash
+trstctl-cli provider customers overview --state attention
+trstctl-cli provider customers overview --format csv > customers.csv
+```
+
+API: `GET /provider/v1/overview` (`q`, `state`, `sort`, `format`). **Healthy**
+means that none of these is wrong; a certificate that ends soon and renews by
+itself on time is not counted as wrong. A customer whose permissions refuse
+`read` shows as **Not shared**, never as healthy.
+
 ### Read a customer's isolation assurance
 
 Open a customer's setup view, or call `GET /provider/v1/tenants/{id}/isolation`
@@ -733,7 +918,7 @@ server records `provider.breakglass_withdrawn` and the queue shows
 keep their original immutable event type; their derived queue state uses the
 recorded requester identity to distinguish them from approver denials.
 
-A customer may require its own consent as well (`trstctl provider-access
+A customer may require its own consent as well (`trstctl-cli provider-access
 policy set` on the customer's side). Its people then approve or deny the grant
 by id; until the configured number of distinct customer approvals is recorded,
 the results call below is refused with `tenant_consent_pending`, and a customer
@@ -751,23 +936,85 @@ record another use. A retry after access is revoked or the grant expires returns
 use a new idempotency key. These emergency approvals do not grant lifecycle
 operations such as suspend or offboard.
 
+### Work in a customer's workspace
+
+A provider's staff can work inside a customer under their own names, for a limited time.
+
+1. The customer's administrator opens **Operations, System**, and under **Work by your
+   provider's staff** names the roles the staff may use. None is allowed until then. An access
+   key that does the same needs the scope `provider-permissions:write`.
+2. A provider administrator grants the operator the `work` operation on that customer.
+3. The operator opens **Work in a customer** in the Provider console, chooses the role, gives a
+   reason and a time of at most eight hours, and lands in the customer's console. A bar says
+   whose workspace it is and until when. Opening and entering take a sign-in with a second
+   factor.
+
+Events in the customer's history name the person, followed by `(provider)`. Where two people
+are asked for, that name and the person's own account in the customer are one person.
+
+A work session cannot approve requests, change who is a member or what a role allows, erase a
+person, make credentials, or change what the provider may do. It also sets up no new way in: no
+trust source, machine sign-in method, KMIP client, EAB or enrollment credential, edge
+delegation or Slack app, and no change to how privileged access is approved and recorded. A
+token made on the provider's host is refused the same things once the customer's own people
+hold the workspace. Ask one of the customer's administrators to do them.
+
+A work session also cannot set up anything that would go on sending after it ends: an audit
+stream, an observer, a notification channel or a scheduled report delivery, each with its key;
+a deployment target, a privileged access target, a DNS provider, a schedule that signs in to a
+device, inventory or ticket service, and a secret sync that runs by itself. The customer's
+administrators set these up, and the session then works with them.
+Certificates that the session issues are part of the allowed work. They stay valid until they
+expire or somebody revokes them.
+
+The customer ends a session at once on the same page. That also ends the operator's own
+privileged sessions, SSH certificates and project memberships in the workspace. The page keeps
+ended sessions with everything that was changed in them; so does
+`trstctl-cli tenant provider-work changes <session ID>`.
+
+**When the identity provider says no.** One sign-in to a work session lasts 45 minutes. To go
+on, the operator enters again from the Provider console, whose own sign-in the identity
+provider confirmed within the last 15 minutes, so a person it refuses is out within an hour,
+with or without SCIM. To end sessions at once, register
+`https://<your host>/provider/v1/auth/oidc/back-channel-logout` as the OpenID Connect
+back-channel logout URL of the Provider's client. It works with the browser sign-in
+(`provider.oidc.login`) and needs a logout token that names the subject (`sub`).
+
+### Before you switch on the directory (SCIM)
+
+With Provider SCIM on, only operators who have an active account with a provider role in the
+directory can sign in. Prepare it first:
+
+- See who would be locked out: the Provider console lists them beside the operators, and so do
+  `trstctl provider-grant -directory-check` and
+  `trstctl-cli provider operators directory-check`.
+- In your identity provider, give each of them an `externalId` equal to the subject it signs
+  (`sub`), and put each in a provider role group.
+- Then switch SCIM on and let the identity provider push the accounts. An account pushed with
+  the subject of somebody who holds grants keeps those grants.
+
+Somebody who is not prepared is refused at sign-in, and the page says why.
+
 ### What the customer lets you do
 
 A customer tenant holds its own list of what a provider may do to it. The provider
 cannot change that list: only the tenant's own administrator can.
 
-| Class | Covers | Before the customer has a member | Once it has one, unless it says otherwise |
+| Class | Covers | While the customer is unclaimed | Once it is claimed, unless it says otherwise |
 |---|---|---|---|
 | `read` | Tenant snapshots, reports, isolation assurance, quota and brand reads | allow | allow |
 | `configure` | Templates, baselines, quota | allow | allow |
 | `brand` | The tenant's brand | allow | allow |
 | `suspend` | Pause and resume | allow | allow |
 | `export` | Sending tenant records to a PSA or documentation system | allow | refuse |
-| `enroll` | Enrolling agents through an RMM | allow | refuse |
+| `enroll` | Enrolling agents through an RMM; changing who can sign in once the customer is claimed | allow | refuse |
 | `offboard` | Offboarding the tenant | allow | refuse |
 
-A tenant with no member yet allows everything, so you can set it up. From its
-first member on, exporting its records, enrolling agents into it and offboarding
+A customer is **claimed** as soon as one of its own people has signed in with an
+administrative right (through single sign-on, a directory, a passphrase or a
+passkey), has set these permissions, or has been added as a member. An
+unclaimed customer allows everything, so you can set it up. Once it is claimed,
+exporting its records, enrolling agents into it and offboarding
 it need the customer to allow that class first:
 
 ```bash
@@ -805,18 +1052,25 @@ What this does not cover, stated plainly:
   history naming the operator, the delegated operations and who granted it.
 
 Tokens minted on the host. `trstctl token create` on the deployment host is how a
-tenant gets its first token. Any token minted that way carries `origin: host_cli`
-in the token list and in its `api_token.created` event, together with whether the
-tenant already had a member (`tenant_claimed`). Once a tenant has a member, a
-host-minted token (and any token minted with one) cannot change that tenant's
-provider permissions, its single-operator mode or its emergency-access policy,
-and cannot give the customer's consent to emergency access: those answer 403.
+tenant gets its first token. Any token minted that way, and any token minted with
+one, carries `origin: host_cli` in the token list and in its `api_token.created`
+event, together with whether the tenant was already claimed (`tenant_claimed`).
+In a claimed tenant such a token cannot change the provider permissions, the
+single-operator mode or the emergency-access policy, and cannot give the
+customer's consent to emergency access. In a claimed **customer of a provider**
+it also gives no approval or denial, adds or removes no member, changes no role,
+access bundle or approval rule, and makes no other access key. Those requests
+answer 403. Whoever runs the host needs the customer's consent or the emergency
+access, which the customer sees.
 
-A provider with host access can still, without the product stopping it: read the
-database and the keys that wrap tenant data; set up a tenant that has no member
-yet, including its first member; and mint a marked host token for a tenant that
-has members. The marks make the last one visible; nothing here makes the host
-untrusted.
+What the owner of the machine can always do, said plainly: read and change the
+database, use the keys that wrap tenant data, restore or rebuild from the event
+log and backups, run `trstctl token create` (the token is marked, and limited as
+above), give an operator a delegation with `trstctl provider-grant` (the
+customer's permissions still apply, and the grant is in the customer's history)
+and issue a passphrase reset link with `trstctl admin local-signin reset` for a
+local account, which is recorded in that tenant's history. Nothing here makes the
+host untrusted.
 
 ### 6. Prove the refusals
 

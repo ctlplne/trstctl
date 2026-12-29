@@ -49,7 +49,7 @@ func TestProviderRestrictionSurvivesCoreOnlyAdmissionAndRebuild(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer secret.Wipe(raw)
-			if _, err := st.CreateAPIToken(ctx, corestore.APITokenRecord{TenantID: id, TokenHash: hash, Subject: "customer", Scopes: []string{"owners:read"}}); err != nil {
+			if _, err := st.CreateAPIToken(ctx, corestore.APITokenRecord{TenantID: id, TokenHash: hash, Subject: "customer", MintedBy: "customer", Scopes: []string{"owners:read"}}); err != nil {
 				t.Fatal(err)
 			}
 			customer := api.New(st, idem, orchestrator.NewOrchestrator(log, st, nil), api.WithTenantServiceCheck(st.RequireLiveTenantService))

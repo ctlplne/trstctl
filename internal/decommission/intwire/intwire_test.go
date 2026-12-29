@@ -232,7 +232,7 @@ func TestVDEC_ServedRetirementRefusesThenProjectsOfflineRecordAcrossRestart(t *t
 		retryOperation.XPermission != string(authz.KeysWrite) ||
 		served.Spec().Components.Schemas["VDECRetirementRetryRequest"] == nil ||
 		served.Spec().Components.Schemas["VDECRetirementRetryReceipt"] == nil {
-		t.Fatal("bounded retirement recovery is missing from the served licensed OpenAPI contract")
+		t.Fatal("bounded retirement recovery is missing from the served OpenAPI contract")
 	}
 	licensedHandler, err := runtime.RetirementOutboxFactory(editionseam.LicensedOutboxDeps{
 		Store: h.store, Log: h.log, GatedDestruction: h.signer, DestructionAuthorizer: h.approval,
@@ -288,6 +288,14 @@ func TestVDEC_ServedRetirementRefusesThenProjectsOfflineRecordAcrossRestart(t *t
 	var firstReceipt retirement.Receipt
 	if err := json.Unmarshal(first, &firstReceipt); err != nil {
 		t.Fatalf("decode first retirement receipt: %v", err)
+	}
+	var told struct {
+		Count  int      `json:"outstanding_count"`
+		Names  []string `json:"outstanding_dependents"`
+		Notice string   `json:"notice"`
+	}
+	if err := json.Unmarshal(first, &told); err != nil || told.Count == 0 || len(told.Names) != told.Count || told.Notice == "" {
+		t.Fatalf("the answer does not say at once what still depends on the key: %s", first)
 	}
 	commandEvent, found, err := h.log.EventByID(h.ctx, firstReceipt.CommandEventID)
 	if err != nil || !found {
@@ -1157,7 +1165,7 @@ func startPostgres(t *testing.T) (string, func()) {
 	if err != nil {
 		t.Fatalf("free port: %v", err)
 	}
-	inst := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	inst := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).
 		Port(uint32(port)).
 		RuntimePath(filepath.Join(dir, "rt")).

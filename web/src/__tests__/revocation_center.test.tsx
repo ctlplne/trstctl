@@ -12,6 +12,7 @@ const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     bulkRevokeCertificates: vi.fn(),
     getCertificate: vi.fn(),
+    getIdentity: vi.fn(),
     graphBlastRadius: vi.fn(),
     connectorTargets: vi.fn(),
     connectorDelivery: vi.fn(),
@@ -115,6 +116,32 @@ function renderCenter() {
 }
 
 describe("RevocationCenter", () => {
+  it("says how many certificates match when the list shows only a page", () => {
+    renderWithApp(
+      <MemoryRouter>
+        <RevocationCenter
+          identities={[]}
+          distributions={[]}
+          health={null}
+          certificates={[]}
+          recordSearch={{
+            query: "",
+            onChange: () => undefined,
+            loading: false,
+            failed: false,
+            loadingMore: false,
+            loadMore: () => undefined,
+            loaded: 20,
+            total: 24,
+            includeInactive: false,
+            onIncludeInactiveChange: () => undefined,
+          }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Showing 20 of 24 matching certificates");
+    expect(screen.getByRole("button", { name: "Load next page" })).toBeInTheDocument();
+  });
   it("reopens a cold incident without submitting another revocation", async () => {
     const result = {
       identity: { ...identities[0], status: "revoked" },
@@ -154,6 +181,22 @@ describe("RevocationCenter", () => {
     expect(apiMock.readKeyCompromise).toHaveBeenCalledWith(identities[0].id, "original-incident-91");
     expect(apiMock.executeKeyCompromise).not.toHaveBeenCalled();
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+  });
+
+  it("fills the incident from a containment alert link and still waits for the operator to read it", async () => {
+    apiMock.readKeyCompromise.mockReset();
+    apiMock.executeKeyCompromise.mockReset();
+    const key = "identity-compromise-" + "c".repeat(64);
+    renderWithApp(
+      <MemoryRouter initialEntries={[`/certificates?tab=crlct&incident_identity=${identities[0].id}&incident_key=${key}`]}>
+        <RevocationCenter identities={[]} distributions={[]} health={null} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByLabelText("Compromised identity ID")).toHaveValue(identities[0].id);
+    expect(screen.getByLabelText("Original incident request key")).toHaveValue(key);
+    expect(screen.getByRole("button", { name: "Read both incident results" })).toBeEnabled();
+    expect(apiMock.readKeyCompromise).not.toHaveBeenCalled();
+    expect(apiMock.executeKeyCompromise).not.toHaveBeenCalled();
   });
 
   it("retries only a failed CA job while keeping a legacy request key unchanged in the body", async () => {
@@ -333,6 +376,7 @@ describe("RevocationCenter", () => {
         target_revision: "revision-7",
         required_agent_id: "agent-payments",
         expected_fingerprint: fingerprint,
+        host_readiness: { state: "cannot_stop", detail: "The host said its profile has no containment binding for this destination." },
       },
       certificates: [{ id: "certificate-payments", fingerprint, serial: "0a", authority: "qa-ca" }],
       preview_fingerprint: "reviewed-compromise-7",
@@ -383,6 +427,7 @@ describe("RevocationCenter", () => {
     expect(screen.getByText("No changes were made")).toBeInTheDocument();
     expect(screen.getByText("1 exact certificate records will be sent to their issuing CA for revocation.")).toBeInTheDocument();
     expect(apiMock.previewIdentityTransition).not.toHaveBeenCalled();
+    expect(screen.getByRole("region", { name: "Can this host stop the listener?" })).toHaveTextContent("no containment binding");
 
     await user.click(screen.getByRole("button", { name: "Continue to confirmation" }));
     const confirmation = screen.getByRole("region", { name: "Confirm irreversible revocation" });
@@ -427,7 +472,11 @@ describe("RevocationCenter", () => {
   });
 
   it("requires an effect-free, version-bound review before one exact revoke", async () => {
-    apiMock.previewIdentityTransition.mockReset().mockResolvedValue(plan);
+    apiMock.previewIdentityTransition.mockReset().mockResolvedValue({
+      ...plan,
+      served_certificate_id: "certificate-payments",
+      warnings: ["Nothing replaces the certificate of payments.example.test after this."],
+    });
     apiMock.graphBlastRadius.mockReset().mockResolvedValue({
       node: { id: "cert:certificate-payments", kind: "certificate", name: "payments.example.test" },
       affected: [
@@ -458,6 +507,11 @@ describe("RevocationCenter", () => {
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
 
     await waitFor(() => expect(apiMock.previewIdentityTransition).toHaveBeenCalledWith("identity-payments", "revoked", "cessationOfOperation"));
+    expect(await screen.findByText("Nothing replaces the certificate of payments.example.test after this.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Replace this certificate" })).toHaveAttribute(
+      "href",
+      "/certificates?tab=crlct&certificate_id=certificate-payments",
+    );
     // N0296: the node comes from the server-assigned identity id, never from
     // the identity's client-writable certificate_id attribute.
     expect(apiMock.graphBlastRadius).toHaveBeenCalledWith("id:identity-payments");
@@ -479,6 +533,8 @@ describe("RevocationCenter", () => {
       expect(apiMock.transitionIdentity).toHaveBeenCalledWith("identity-payments", "revoked", "cessationOfOperation", undefined, expect.any(String), 7),
     );
     expect(await screen.findByRole("status")).toHaveTextContent("Revocation accepted and the identity now reads revoked.");
+    expect(screen.getByText("Check the revocation status of each certificate linked to this identity.")).toBeInTheDocument();
+    expect(screen.queryByText("Local revocation time")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open immutable audit evidence" })).toHaveAttribute("href", "/audit?type=identity.revoked&q=identity-payments");
   });
 
@@ -569,6 +625,39 @@ describe("RevocationCenter", () => {
     expect(screen.getByRole("heading", { name: "Choose credential and reason" })).toBeInTheDocument();
   });
 
+  it.each([
+    { name: "a deployed identity renews it", identity: { status: "deployed" }, says: "A new certificate starts by itself" },
+    { name: "its identity was revoked", identity: { status: "revoked" }, says: "nothing renews this one" },
+    { name: "the service has ended", reason: "cessationOfOperation", identity: { status: "deployed" }, says: "trstctl starts no new certificate" },
+    { name: "the reader may not see the identity", says: "Your role does not show whether it does" },
+    { name: "a newer certificate has replaced it", status: "superseded", identity: { status: "deployed" }, says: "nothing renews this one" },
+  ])("says before and at confirmation what happens to the sites when $name", async ({ identity, reason, says, status }) => {
+    const certificate = { ...brokerCertificate, status: (status ?? "active") as "active", identity_ids: ["identity-outside-the-loaded-page"] };
+    apiMock.getIdentity.mockReset();
+    if (identity) apiMock.getIdentity.mockResolvedValue({ ...identities[0], ...identity });
+    else apiMock.getIdentity.mockRejectedValue(new Error("forbidden"));
+    apiMock.getCertificate.mockReset().mockResolvedValue(certificate);
+    apiMock.graphBlastRadius.mockReset().mockResolvedValue({
+      node: { id: `cert:${certificate.id}`, kind: "certificate", name: certificate.subject },
+      affected: [{ id: "res-1", kind: "resource", name: "shop-1.example.test" }],
+      by_kind: {},
+      paths: [],
+    });
+    const user = userEvent.setup();
+    renderWithApp(
+      <MemoryRouter>
+        <RevocationCenter certificates={[]} targetCertificateID={certificate.id} identities={identities} health={null} distributions={[]} />
+      </MemoryRouter>,
+    );
+    await screen.findByRole("option", { name: new RegExp(certificate.subject) });
+    if (reason) await user.selectOptions(screen.getByLabelText("RFC 5280 reason"), reason);
+    await user.click(screen.getByRole("button", { name: "Review exact plan" }));
+    expect(await screen.findByText(/keep serving the revoked certificate until .*: shop-1\.example\.test/)).toHaveTextContent(says);
+    await user.click(screen.getByRole("button", { name: "Continue to confirmation" }));
+    const confirmation = screen.getByRole("region", { name: "Confirm irreversible revocation" });
+    expect(within(confirmation).getByText(/keep serving the revoked certificate/)).toHaveTextContent(says);
+  });
+
   it("recovers an exact broker certificate from a durable deep link without inventing a lifecycle identity", async () => {
     const revoked = {
       ...brokerCertificate,
@@ -589,7 +678,7 @@ describe("RevocationCenter", () => {
       paths: [],
     });
     apiMock.bulkRevokeCertificates.mockReset().mockResolvedValue({
-      items: [{ id: brokerCertificate.id, status: "revoked" }],
+      items: [{ id: brokerCertificate.id, status: "revoked", notice: "payments still serves this certificate." }],
       total_matched: 1,
       total_revoked: 1,
       total_skipped: 0,
@@ -613,7 +702,7 @@ describe("RevocationCenter", () => {
       </MemoryRouter>,
     );
 
-    await screen.findByRole("option", { name: `${brokerCertificate.subject} · active · exact certificate record` });
+    await screen.findByRole("option", { name: `${brokerCertificate.subject} · serial 0a · ends Aug 31, 2026` });
     expect(screen.getByLabelText("Managed certificate")).toHaveValue(`certificate:${brokerCertificate.id}`);
     expect(screen.queryByText("No managed X.509 identity is currently in a revocable lifecycle state.")).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("RFC 5280 reason"), "cessationOfOperation");
@@ -635,16 +724,80 @@ describe("RevocationCenter", () => {
     await user.click(within(confirmation).getByRole("button", { name: "Revoke reviewed credential" }));
 
     await waitFor(() =>
-      expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledWith({ certificate_ids: [brokerCertificate.id], reason: "cessationOfOperation" }),
+      expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledWith(
+        { certificate_ids: [brokerCertificate.id], reason: "cessationOfOperation" },
+        expect.any(String),
+      ),
     );
+    expect(await screen.findByText("payments still serves this certificate.")).toBeInTheDocument();
     expect(apiMock.getCertificate).toHaveBeenCalledTimes(4);
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
     expect(onCertificateRevoked).toHaveBeenCalledWith(revoked);
     expect(await screen.findByRole("status")).toHaveTextContent("Revocation accepted and the exact certificate now reads revoked.");
+    expect(screen.getByText("Local revocation time")).toBeInTheDocument();
+    expect(screen.getByRole("time")).toHaveAttribute("datetime", revoked.revoked_at);
+    expect(screen.getByText(revoked.serial)).toBeInTheDocument();
+    expect(screen.getByText(revoked.issuer)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing changes until you confirm/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Verify that the issuer’s signed CRL or OCSP response marks the certificate serial as revoked/)).toHaveTextContent(
+      "Confirm rejection on a new connection with revocation checking enabled.",
+    );
     expect(screen.getByRole("link", { name: "Open immutable audit evidence" })).toHaveAttribute(
       "href",
       `/audit?type=certificate.revocation.batch.applied&q=${brokerCertificate.id}`,
     );
+  });
+
+  it("waits for a second person to approve the revocation, then finishes it under the same key without typing again", async () => {
+    const approvalID = "33333333-3333-4333-8333-333333333333";
+    const revoked = { ...brokerCertificate, status: "revoked" as const, revoked_at: "2026-09-01T13:50:00Z", revocation_reason: "cessationOfOperation" };
+    apiMock.getCertificate.mockReset().mockResolvedValue(brokerCertificate);
+    apiMock.getCertificate.mockResolvedValueOnce(brokerCertificate).mockResolvedValueOnce(brokerCertificate).mockResolvedValueOnce(brokerCertificate);
+    apiMock.graphBlastRadius.mockReset().mockResolvedValue({
+      node: { id: `cert:${brokerCertificate.id}`, kind: "certificate", name: brokerCertificate.subject },
+      affected: [],
+      by_kind: {},
+      paths: [],
+    });
+    apiMock.bulkRevokeCertificates
+      .mockReset()
+      .mockRejectedValueOnce(
+        new ApiError(
+          403,
+          JSON.stringify({ code: "certificate_approval_required", approval_request_id: approvalID, approval_status: "pending", detail: "waits" }),
+        ),
+      )
+      .mockResolvedValueOnce({
+        items: [{ id: brokerCertificate.id, status: "revoked" }],
+        total_matched: 1,
+        total_revoked: 1,
+        total_skipped: 0,
+        total_failed: 0,
+      });
+    const user = userEvent.setup();
+    renderWithApp(
+      <MemoryRouter>
+        <RevocationCenter certificates={[]} targetCertificateID={brokerCertificate.id} identities={[]} health={null} distributions={[]} />
+      </MemoryRouter>,
+    );
+    await screen.findByRole("option", { name: new RegExp(brokerCertificate.subject) });
+    await user.selectOptions(screen.getByLabelText("RFC 5280 reason"), "cessationOfOperation");
+    await user.click(screen.getByRole("button", { name: "Review exact plan" }));
+    await user.click(await screen.findByRole("button", { name: "Continue to confirmation" }));
+    const confirmation = screen.getByRole("region", { name: "Confirm irreversible revocation" });
+    await user.type(within(confirmation).getByLabelText("Type the exact credential label"), brokerCertificate.subject);
+    await user.click(within(confirmation).getByRole("button", { name: "Revoke reviewed credential" }));
+
+    const link = await screen.findByRole("link", { name: "Open the approval request" });
+    expect(link).toHaveAttribute("href", `/approvals?request=${approvalID}`);
+    expect(screen.getByText(/second person has to approve this revocation/)).toBeInTheDocument();
+    apiMock.getCertificate.mockResolvedValue(revoked);
+    apiMock.getCertificate.mockResolvedValueOnce(brokerCertificate);
+    await user.click(screen.getByRole("button", { name: "Finish revocation" }));
+    await waitFor(() => expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledTimes(2));
+    const [first, second] = apiMock.bulkRevokeCertificates.mock.calls;
+    expect(second[0]).toEqual(first[0]);
+    expect(second[1]).toBe(first[1]);
   });
 
   it("uses the exact certificate ID when a broker record has no subject and never accepts an empty destructive confirmation", async () => {
@@ -677,7 +830,7 @@ describe("RevocationCenter", () => {
       </MemoryRouter>,
     );
 
-    await screen.findByRole("option", { name: `${subjectless.id} · active · exact certificate record` });
+    await screen.findByRole("option", { name: `${subjectless.id} · serial 0a · ends Aug 31, 2026` });
     await user.selectOptions(screen.getByLabelText("RFC 5280 reason"), "cessationOfOperation");
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
     await user.click(await screen.findByRole("button", { name: "Continue to confirmation" }));
@@ -696,10 +849,13 @@ describe("RevocationCenter", () => {
     await user.click(execute);
 
     await waitFor(() =>
-      expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledWith({
-        certificate_ids: [subjectless.id],
-        reason: "cessationOfOperation",
-      }),
+      expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledWith(
+        {
+          certificate_ids: [subjectless.id],
+          reason: "cessationOfOperation",
+        },
+        expect.any(String),
+      ),
     );
     expect(await screen.findByRole("status")).toHaveTextContent("Revocation accepted and the exact certificate now reads revoked.");
   });
@@ -754,7 +910,7 @@ describe("RevocationCenter", () => {
       </MemoryRouter>,
     );
 
-    await screen.findByRole("option", { name: `${brokerCertificate.subject} · active · exact certificate record` });
+    await screen.findByRole("option", { name: `${brokerCertificate.subject} · serial 0a · ends Aug 31, 2026` });
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
     await user.click(await screen.findByRole("button", { name: "Continue to confirmation" }));
     const confirmation = screen.getByRole("region", { name: "Confirm irreversible revocation" });
@@ -764,6 +920,50 @@ describe("RevocationCenter", () => {
     expect(await within(confirmation).findByRole("alert")).toHaveTextContent("The certificate changed after review");
     expect(apiMock.bulkRevokeCertificates).not.toHaveBeenCalled();
   });
+
+  it("withholds the local receipt if the immediate readback returns another fingerprint for the reviewed ID", async () => {
+    apiMock.getCertificate
+      .mockReset()
+      .mockResolvedValueOnce(brokerCertificate)
+      .mockResolvedValueOnce(brokerCertificate)
+      .mockResolvedValueOnce(brokerCertificate)
+      .mockResolvedValue({ ...brokerCertificate, status: "revoked", serial: "00af9862", fingerprint: "c".repeat(64) });
+    apiMock.graphBlastRadius.mockReset().mockResolvedValue({ node: null, affected: [], by_kind: {}, paths: [] });
+    apiMock.bulkRevokeCertificates.mockReset().mockResolvedValue({
+      items: [{ id: brokerCertificate.id, status: "revoked" }],
+      total_matched: 1,
+      total_revoked: 1,
+      total_skipped: 0,
+      total_failed: 0,
+    });
+    const onCertificateRevoked = vi.fn();
+    const user = userEvent.setup();
+    renderWithApp(
+      <MemoryRouter>
+        <RevocationCenter
+          certificates={[]}
+          targetCertificateID={brokerCertificate.id}
+          identities={[]}
+          health={null}
+          distributions={[]}
+          onCertificateRevoked={onCertificateRevoked}
+        />
+      </MemoryRouter>,
+    );
+    await screen.findByRole("option", { name: `${brokerCertificate.subject} · serial 0a · ends Aug 31, 2026` });
+    await user.click(screen.getByRole("button", { name: "Review exact plan" }));
+    await user.click(await screen.findByRole("button", { name: "Continue to confirmation" }));
+    await user.type(screen.getByLabelText("Type the exact credential label"), brokerCertificate.subject);
+    await user.click(screen.getByRole("button", { name: "Revoke reviewed credential" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The exact certificate did not verify as revoked after execution.");
+    expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledTimes(1);
+    expect(apiMock.getCertificate).toHaveBeenCalledTimes(4);
+    expect(onCertificateRevoked).not.toHaveBeenCalled();
+    expect(screen.queryByText("Local revocation time")).not.toBeInTheDocument();
+    expect(screen.queryByText("00af9862")).not.toBeInTheDocument();
+  });
+
   it("keeps an external command pending through a failed read and confirms only the selected leaf without resubmitting", async () => {
     apiMock.getCertificate.mockReset().mockResolvedValue(brokerCertificate);
     apiMock.graphBlastRadius.mockReset().mockResolvedValue({ node: null, affected: [], by_kind: {}, paths: [] });
@@ -791,12 +991,14 @@ describe("RevocationCenter", () => {
         </AppQueryProvider>
       </MemoryRouter>,
     );
-    await screen.findByRole("option", { name: `${brokerCertificate.subject} · active · exact certificate record` });
+    await screen.findByRole("option", { name: `${brokerCertificate.subject} · serial 0a · ends Aug 31, 2026` });
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
     await user.click(await screen.findByRole("button", { name: "Continue to confirmation" }));
     await user.type(screen.getByLabelText("Type the exact credential label"), brokerCertificate.subject);
     await user.click(screen.getByRole("button", { name: "Revoke reviewed credential" }));
     expect(await screen.findByRole("status")).toHaveTextContent("the issuing CA has not yet confirmed it");
+    expect(screen.queryByText("Local revocation time")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Verify that the issuer’s signed CRL or OCSP response marks the certificate serial as revoked/)).not.toBeInTheDocument();
     expect(onCertificateRevoked).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Revoke reviewed credential" })).not.toBeInTheDocument();
 
@@ -810,11 +1012,23 @@ describe("RevocationCenter", () => {
     await waitFor(() => expect(apiMock.getCertificate).toHaveBeenCalled());
     expect(onCertificateRevoked).not.toHaveBeenCalled();
     expect(screen.getByRole("status")).toHaveTextContent("the issuing CA has not yet confirmed it");
+    expect(screen.queryByRole("link", { name: "Open issuer confirmation" })).not.toBeInTheDocument();
 
     const revoked = { ...brokerCertificate, status: "revoked", revocation_reason: "keyCompromise" };
     apiMock.getCertificate.mockResolvedValue(revoked);
     // The visibility-aware live query detects the issuer result without another mutation.
     expect(await screen.findByText("Revocation accepted and the exact certificate now reads revoked.", {}, { timeout: 4000 })).toBeInTheDocument();
+    expect(screen.getByText("Local revocation time")).toBeInTheDocument();
+    expect(screen.getByText("Time unavailable")).toBeInTheDocument();
+    expect(screen.queryByRole("time")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open issuer confirmation" })).toHaveAttribute(
+      "href",
+      `/audit?type=certificate.revoked&q=${brokerCertificate.fingerprint}`,
+    );
+    expect(screen.getByRole("link", { name: "Open immutable audit evidence" })).toHaveAttribute(
+      "href",
+      `/audit?type=certificate.revocation.batch.applied&q=${brokerCertificate.id}`,
+    );
     expect(onCertificateRevoked).toHaveBeenCalledExactlyOnceWith(revoked);
     expect(apiMock.bulkRevokeCertificates).toHaveBeenCalledTimes(1);
   });

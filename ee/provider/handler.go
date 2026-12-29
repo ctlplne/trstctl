@@ -21,21 +21,28 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"trstctl.com/trstctl/ee/billing"
+	"trstctl.com/trstctl/ee/providerservices"
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/orchestrator"
 	corestore "trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantnames"
 )
 
 // NewHandler returns the licensed Provider/MSP HTTP surface.
 func NewHandler(cfg Config) http.Handler {
-	return &handler{
+	h := &handler{
 		svc: NewService(cfg), idem: cfg.Idempotency, saml: cfg.SAML, oidcLogin: cfg.OIDCLogin,
 		scim:     newSCIMHandler(cfg.SCIM, cfg.Access, cfg.Mutations, cfg.Clock),
 		evidence: cfg.Evidence, evidenceVerificationJWKS: append([]byte(nil), cfg.EvidenceVerificationJWKS...),
 	}
+	if h.scim != nil {
+		h.scim.writable = func() bool { return h.svc.license.Mode(license.FeatureProviderPlane) == license.ModeEnabled }
+	}
+	return h
 }
 
 type handler struct {
@@ -49,6 +56,10 @@ type handler struct {
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// A browser session asks the identity provider again when its last answer is due.
+	if h.oidcLogin != nil && h.oidcLogin.holdsSession(r) {
+		h.oidcLogin.Revalidate(w, r)
+	}
 	if h.svc == nil || h.svc.license.Mode(license.FeatureProviderPlane) == license.ModeOff {
 		http.NotFound(w, r)
 		return
@@ -56,7 +67,22 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.serveIdentityRoute(w, r) {
 		return
 	}
+	// Every other route is an act of the Provider plane. It is asked here once, before a
+	// stored receipt can answer, so that no route can leave the second factor out. Ending
+	// one's own session is the exception.
+	if op, ok := h.operatorFromRequest(r); ok && r.URL.Path != "/provider/v1/auth/logout" {
+		if err := h.svc.requireOperator(op); err != nil {
+			writeProviderError(w, err)
+			return
+		}
+	}
 	if h.isMutation(r) {
+		// Entering a work session sets cookies, which a stored receipt cannot replay.
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/enter") && strings.Contains(r.URL.Path, "/work-sessions/") &&
+			h.svc.license.Mode(license.FeatureProviderPlane) != license.ModeReadOnly {
+			h.enterWorkSession(w, r)
+			return
+		}
 		// Authentication runs before idempotency validation so an anonymous
 		// caller receives 401, not details about a missing/reused mutation key.
 		op, ok := h.operatorForMutation(r)
@@ -72,7 +98,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Apply the current entitlement before that shortcut, including for an
 		// exact replay of a previously successful customer-data result. Logout
 		// remains available so an operator can clear a browser session.
-		if r.URL.Path != "/provider/v1/auth/logout" && h.svc.license.Mode(license.FeatureProviderPlane) == license.ModeReadOnly {
+		if r.URL.Path != "/provider/v1/auth/logout" && !takesAccessAway(r) && h.svc.license.Mode(license.FeatureProviderPlane) == license.ModeReadOnly {
 			writeProviderError(w, ErrReadOnly)
 			return
 		}
@@ -118,6 +144,13 @@ func (h *handler) serveIdentityRoute(w http.ResponseWriter, r *http.Request) boo
 			h.oidcLogin.ServeCallback(w, r)
 		}
 		return true
+	case r.Method == http.MethodPost && r.URL.Path == "/provider/v1/auth/oidc/back-channel-logout":
+		if h.oidcLogin == nil {
+			http.NotFound(w, r)
+		} else {
+			h.backChannelLogout(w, r)
+		}
+		return true
 	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/auth/saml/login":
 		if h.saml == nil {
 			http.NotFound(w, r)
@@ -142,9 +175,8 @@ func (h *handler) serveIdentityRoute(w http.ResponseWriter, r *http.Request) boo
 	case strings.HasPrefix(r.URL.Path, "/provider/scim/v2"):
 		if h.scim == nil {
 			http.NotFound(w, r)
-		} else if h.svc.license.Mode(license.FeatureProviderPlane) == license.ModeReadOnly && r.Method != http.MethodGet {
-			writeProviderSCIMError(w, http.StatusForbidden, "mutability", "Provider plane is read-only under the current entitlement")
 		} else {
+			// The directory handler refuses what adds; what takes away goes through.
 			h.scim.ServeHTTP(w, r)
 		}
 		return true
@@ -196,11 +228,17 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if tenantID, name, ok := customerNameRoute(r.URL.EscapedPath()); ok {
+		h.serveCustomerNames(w, r, tenantID, name)
+		return
+	}
 	switch {
 	case r.Method == http.MethodPost && r.URL.Path == "/provider/v1/tenants":
 		h.createTenant(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/tenants":
 		h.listTenants(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/overview":
+		h.overview(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/activity":
 		h.listActivity(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/roles":
@@ -209,12 +247,18 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 		h.putRole(w, r)
 	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/provider/v1/roles/"):
 		h.deleteRole(w, r)
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/provider/v1/operators/") && strings.HasSuffix(r.URL.Path, "/leave"):
+		h.operatorLeave(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/directory/readiness":
+		h.getDirectoryReadiness(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/operators":
 		h.listOperatorAccess(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/access/customers":
 		h.listAccessCustomers(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/provider/v1/evidence/verification-keys":
 		h.serveEvidenceVerificationKeys(w, r)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") && strings.HasSuffix(r.URL.Path, "/erasure-receipt"):
+		h.erasureReceipt(w, r)
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") && strings.HasSuffix(r.URL.Path, "/health"):
 		h.serveTenantHealth(w, r)
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") && strings.HasSuffix(r.URL.Path, "/isolation"):
@@ -231,6 +275,8 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 		h.setOperatorRole(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/provider/v1/auth/logout":
 		h.logout(w, r)
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") && strings.HasSuffix(r.URL.Path, "/work-sessions"):
+		h.openWorkSession(w, r)
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") && strings.HasSuffix(r.URL.Path, "/suspend"):
 		h.updateTenant(w, r, TenantSuspended, "/suspend")
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/provider/v1/tenants/") && strings.HasSuffix(r.URL.Path, "/resume"):
@@ -286,6 +332,9 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request) {
 		h.getAssuranceReport(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == "/provider/v1/isolation-drill":
 		h.runIsolationDrill(w, r)
+	case isTakeOnRoute(r.URL.Path):
+		tenantID, part, rest, _ := takeOnRoute(r.URL.Path)
+		h.serveTakeOn(w, r, tenantID, part, rest)
 	case r.Method == http.MethodPost && r.URL.Path == "/provider/v1/breakglass":
 		h.requestBreakGlass(w, r)
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/provider/v1/breakglass/") && strings.HasSuffix(r.URL.Path, "/consent"):
@@ -312,12 +361,25 @@ func (h *handler) listActivity(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = parsed
 	}
-	items, err := h.svc.ListActivity(r.Context(), op, limit)
+	var before uint64
+	if raw := strings.TrimSpace(r.URL.Query().Get("cursor")); raw != "" {
+		parsed, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || parsed == 0 {
+			writeProviderError(w, operatorInput(errors.New("provider: activity cursor is not one this server issued")))
+			return
+		}
+		before = parsed
+	}
+	items, more, err := h.svc.ListActivity(r.Context(), op, limit, before)
 	if err != nil {
 		writeProviderError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	next := ""
+	if more && len(items) > 0 {
+		next = strconv.FormatUint(items[len(items)-1].Sequence, 10)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": next})
 }
 
 func (h *handler) isMutation(r *http.Request) bool {
@@ -380,6 +442,10 @@ func (h *handler) serveIdempotentMutation(w http.ResponseWriter, r *http.Request
 	}
 	if len(body) > maxProviderMutationBody {
 		writeProviderError(w, operatorInput(errors.New("provider: mutation body exceeds 2 MiB")))
+		return
+	}
+	if err := inputtext.OneSpelling(body); errors.Is(err, inputtext.ErrSecondSpelling) {
+		writeProviderError(w, operatorInput(fmt.Errorf("provider: %w", err)))
 		return
 	}
 	op, ok := h.operatorForMutation(r)
@@ -512,7 +578,11 @@ func (h *handler) admitIdempotencyTenant(r *http.Request, op Operator, tenant st
 	}
 	ctx := r.Context()
 	if strings.HasPrefix(strings.TrimPrefix(r.URL.Path, "/provider/v1/"), "operators/") {
-		if _, err := h.svc.mutationPermissions(ctx, op, PermOperatorsAdmin); err != nil {
+		allowed := h.svc.requirePermission
+		if takesAccessAway(r) {
+			allowed = h.svc.removalPermission
+		}
+		if err := allowed(ctx, op, PermOperatorsAdmin); err != nil {
 			return err
 		}
 		if _, err := h.svc.store.Tenant(ctx, tenant); err != nil {
@@ -619,7 +689,7 @@ func (h *handler) grantOperatorAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	operatorID := providerOperatorPathID(r.URL.Path, "/delegations")
 	var body providerDelegationRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeProviderBody(r, &body); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}
@@ -652,7 +722,7 @@ func (h *handler) revokeOperatorAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	operatorID := providerOperatorPathID(r.URL.Path, "/revocations")
 	var body providerDelegationRequest
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeProviderBody(r, &body); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}
@@ -681,7 +751,7 @@ func (h *handler) setOperatorRole(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Role OperatorRole `json:"role"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeProviderBody(r, &body); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}
@@ -732,7 +802,7 @@ func (h *handler) createTenant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req ProvisionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeProviderBody(r, &req); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}
@@ -756,6 +826,53 @@ func (h *handler) listTenants(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tenants": tenants})
+}
+
+// overview answers for every customer that the operator may read, as JSON or,
+// with format=csv, as a file for a spreadsheet.
+func (h *handler) overview(w http.ResponseWriter, r *http.Request) {
+	op, ok := h.operatorFromRequest(r)
+	if !ok {
+		writeProviderError(w, ErrProviderUnauthenticated)
+		return
+	}
+	values := r.URL.Query()
+	format := values.Get("format")
+	if format != "" && format != "json" && format != "csv" {
+		writeProviderError(w, operatorInput(errors.New("provider: format must be json or csv")))
+		return
+	}
+	lines, err := h.svc.Overview(r.Context(), op, OverviewQuery{Text: values.Get("q"), State: values.Get("state"), Sort: values.Get("sort")})
+	if err != nil {
+		writeProviderError(w, err)
+		return
+	}
+	if format != "csv" {
+		writeJSON(w, http.StatusOK, map[string]any{"customers": lines})
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="customers.csv"`)
+	_ = writeOverviewCSV(w, lines)
+}
+
+func (h *handler) erasureReceipt(w http.ResponseWriter, r *http.Request) {
+	op, ok := h.operatorFromRequest(r)
+	if !ok {
+		writeProviderError(w, ErrProviderUnauthenticated)
+		return
+	}
+	customerID, ok := providerTenantPathID(r.URL.Path, "/erasure-receipt")
+	if !ok {
+		writeProviderError(w, operatorInput(errors.New("provider: the receipt path must name exactly one customer")))
+		return
+	}
+	receipt, err := h.svc.ErasureReceipt(r.Context(), op, customerID)
+	if err != nil {
+		writeProviderError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, receipt)
 }
 
 func (h *handler) runIsolationDrill(w http.ResponseWriter, r *http.Request) {
@@ -1269,7 +1386,7 @@ func (h *handler) requestBreakGlass(w http.ResponseWriter, r *http.Request) {
 		Reason   string `json:"reason"`
 		TTL      string `json:"ttl"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeProviderBody(r, &body); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}
@@ -1342,7 +1459,7 @@ func (h *handler) consentBreakGlass(w http.ResponseWriter, r *http.Request) {
 		Subject  string `json:"subject"`
 		Approve  *bool  `json:"approve"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeProviderBody(r, &body); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}
@@ -1478,6 +1595,14 @@ func writeProviderError(w http.ResponseWriter, err error) {
 		status, code = http.StatusForbidden, "read_only"
 	case errors.Is(err, ErrTenantSnapshotUnavailable):
 		status, code = http.StatusServiceUnavailable, "customer_health_unavailable"
+	case errors.Is(err, tenantnames.ErrTaken):
+		status, code = http.StatusConflict, "dns_name_taken"
+	case errors.Is(err, tenantnames.ErrUnproven):
+		status, code = http.StatusConflict, "dns_name_unproven"
+	case errors.Is(err, errDNSNameFixed):
+		status, code = http.StatusConflict, "dns_name_fixed"
+	case errors.Is(err, errDNSNameUnknown):
+		status, code = http.StatusNotFound, "dns_name_unknown"
 	case errors.Is(err, ErrTenantStateConflict):
 		status, code = http.StatusConflict, "customer_state_conflict"
 	case errors.Is(err, ErrOperatorIdentityAmbiguous):
@@ -1511,9 +1636,9 @@ func writeProviderError(w http.ResponseWriter, err error) {
 		status, code = http.StatusBadRequest, "rmm_action_invalid"
 	case errors.Is(err, ErrRMMActionsUnavailable):
 		status, code = http.StatusServiceUnavailable, "rmm_actions_unavailable"
-	case errors.Is(err, orchestrator.ErrRMMDeviceUnknown):
+	case errors.Is(err, providerservices.ErrRMMDeviceUnknown):
 		status, code = http.StatusNotFound, "rmm_device_unknown"
-	case errors.Is(err, orchestrator.ErrRMMActionInFlight):
+	case errors.Is(err, providerservices.ErrRMMActionInFlight):
 		status, code = http.StatusConflict, "rmm_action_in_flight"
 	case errors.Is(err, ErrTemplateInvalid):
 		status, code = http.StatusBadRequest, "template_invalid"
@@ -1563,6 +1688,14 @@ func (e operatorInputError) Error() string { return e.err.Error() }
 func (e operatorInputError) Unwrap() error { return e.err }
 
 // operatorInput marks err as operator input (C0228).
+// decodeProviderBody reads one request and refuses a field that v does not have, so a
+// misspelled or invented one never passes without a word.
+func decodeProviderBody(r *http.Request, v any) error {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(v)
+}
+
 func operatorInput(err error) error {
 	if err == nil {
 		return nil
@@ -1651,7 +1784,7 @@ func (h *handler) putRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body RoleDefinition
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeProviderBody(r, &body); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}

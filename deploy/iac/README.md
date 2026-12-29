@@ -4,12 +4,15 @@ This folder contains copyable integration examples for teams that manage trstctl
 resources from infrastructure pipelines:
 
 - `gitops/base/` is a Kustomize bundle that runs Terraform with the
-  `terraform-provider-trstctl` provider to create a profile, issue a short-lived
-  PKI secret, and store an application secret.
+  `terraform-provider-trstctl` provider to create an owner and a profile, and
+  store an application secret.
 - `gitops/argocd/application.yaml` points ArgoCD at that base.
 - `gitops/flux/kustomization.yaml` points Flux at the same base.
 - `pulumi/trstctl-resources/` is a Pulumi TypeScript dynamic-provider example
-  that provisions the same resources through the served REST API.
+  that provisions the same owner, profile and secret through the served REST API.
+  Set the secret's value with `pulumi config set --secret secretValue ...`. Run
+  `npm test` there to check its requests against the API contract; it needs no
+  Pulumi account.
 - `gitlab/trstctl-iac.gitlab-ci.yml` is a GitLab CI template for plan/apply.
 
 All examples expect `TRSTCTL_ENDPOINT` and `TRSTCTL_TOKEN` from your CI or

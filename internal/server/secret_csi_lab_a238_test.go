@@ -82,7 +82,7 @@ func TestServedSecretCSIVolumeOnKindA238(t *testing.T) {
 		body         any
 		want         int
 	}{
-		{http.MethodPost, "/api/v1/secrets/projects", map[string]any{"slug": "csi238", "name": "CSI proof",
+		{http.MethodPost, "/api/v1/secrets/projects", map[string]any{"slug": "csi238", "name": "CSI proof", "admins": []string{"a238-csi-operator"},
 			"environments": []any{map[string]any{"slug": "prod", "restricted": true}}}, http.StatusCreated},
 		{http.MethodPut, "/api/v1/secrets/projects/csi238/members/a238-csi-operator", map[string]any{"role": "admin"}, http.StatusOK},
 		{http.MethodPut, "/api/v1/secrets/projects/csi238/members/" + url.PathEscape(reader),

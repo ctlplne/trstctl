@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/pem"
+	"fmt"
 	"net"
 	"slices"
 	"strings"
@@ -54,7 +55,7 @@ func (a *agentService) SignGatewayServerCertificate(ctx context.Context, req *tr
 			return nil, status.Error(codes.PermissionDenied, "gateway serving certificate cannot use the control-plane agent-channel name")
 		}
 		if h == "" || !slices.Contains(bound, h) {
-			return nil, status.Errorf(codes.PermissionDenied, "host %q is not the address of a target bound to this gateway", h)
+			return nil, status.Error(codes.PermissionDenied, gatewayHostRefusal(h, agentID, bound))
 		}
 		if !slices.Contains(hosts, h) {
 			hosts = append(hosts, h)
@@ -130,6 +131,17 @@ func (b *bulkheadedAgentService) SignGatewayServerCertificate(ctx context.Contex
 	return runAgentBulkhead(ctx, b.pool, "sign_gateway_server_certificate", b.metrics, func(ctx context.Context) (*transport.SignGatewayServerCertificateResponse, error) {
 		return b.next.SignGatewayServerCertificate(ctx, req)
 	})
+}
+
+// gatewayHostRefusal says why a gateway gets no certificate for host and what to
+// change. The agent waits while the text says that the host is not bound (see
+// gatewayHostNotBound in cmd/trstctl-agent).
+func gatewayHostRefusal(host, agentID string, bound []string) string {
+	text := fmt.Sprintf("host %q is not the address of a target bound to this gateway: ", host)
+	if len(bound) == 0 {
+		return text + "no enabled target names this agent yet. Set gateway_agent_id to " + agentID + " on a target, with this host in its gateway_address"
+	}
+	return text + "the targets that name this agent use " + strings.Join(bound, ", ") + ". Start the agent with --access-gateway-hosts set to these names, or correct gateway_address on the target"
 }
 
 // gatewayBoundHosts lists the hosts of every enabled target bound to one

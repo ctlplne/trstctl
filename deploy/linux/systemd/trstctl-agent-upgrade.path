@@ -1,0 +1,14 @@
+# Starts the upgrade guard when the agent hands over a signed build. It does
+# nothing until the machine's owner allows upgrades:
+#
+#   sudo trstctl-agent upgrade-setup --allow
+[Unit]
+Description=trstctl agent upgrade requests
+Documentation=https://trstctl.com/docs/install/
+
+[Path]
+PathExists=/var/lib/trstctl-agent-upgrade/inbox/request.json
+Unit=trstctl-agent-upgrade.service
+
+[Install]
+WantedBy=paths.target

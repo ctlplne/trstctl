@@ -187,3 +187,33 @@ func TestCSVRowsAreNumberedByTheirLine(t *testing.T) {
 		t.Fatalf("rows = %+v", rows)
 	}
 }
+
+// A file that names no folder has no folder policy to miss: a row with its owner, application and
+// endpoint is mapped whole. In a file that has folders, a row without one is still a gap.
+func TestARowWithoutAFolderIsAGapOnlyBesideRowsThatHaveOne(t *testing.T) {
+	header := "Thumbprint,Subject CN,Valid To,App Group,Owner,Installed At,Policy Folder\n"
+	row := func(i int, folder string) string {
+		return fmt.Sprintf("%s,svc-%d.example.test,%s,billing,ops-billing@example.test,svc-%d.example.test:443,%s\n",
+			fingerprintOf(i), i, now.AddDate(0, 0, 60).Format("2006-01-02"), i, folder)
+	}
+	byName := map[string]string{
+		"Thumbprint": "fingerprint_sha256", "Subject CN": "common_name", "Valid To": "not_after", "App Group": "application",
+		"Owner": "owner_email", "Installed At": "endpoints", "Policy Folder": "folder",
+	}
+	for name, tc := range map[string]struct {
+		file string
+		want string
+	}{
+		"no folder anywhere": {header + row(1, "") + row(2, ""), OutcomeMapped},
+		"folders elsewhere":  {header + row(3, "") + row(4, "Root"), OutcomeMappedWithGaps},
+	} {
+		rows, err := Parse([]byte(tc.file), byName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		report := Map(rows, nil, now)
+		if got := report.Items[0].Outcome; got != tc.want {
+			t.Errorf("%s: first row is %q with gaps %v, want %q", name, got, report.Items[0].Gaps, tc.want)
+		}
+	}
+}

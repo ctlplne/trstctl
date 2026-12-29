@@ -7,7 +7,7 @@ import { AuthProvider } from "@/auth/AuthProvider";
 import { IntlProvider } from "@/i18n/I18nProvider";
 import { Login } from "@/pages/Login";
 import { Reauthenticated } from "@/pages/Reauthenticated";
-import { REAUTH_MESSAGE, ReauthenticationNotice } from "@/components/ReauthenticationNotice";
+import { REAUTH_MESSAGE, REAUTH_WINDOW, ReauthenticationNotice } from "@/components/ReauthenticationNotice";
 import { ReauthenticationRequiredError, UnauthorizedError, req, stepUpChallenge } from "@/lib/apiTransport";
 
 // A277: a high-risk access template answers 401 with an RFC 9470 step-up
@@ -75,7 +75,10 @@ describe("the fresh sign-in notice", () => {
     const { view, onSignedIn } = mount();
     expect(screen.getByRole("status")).toHaveTextContent("This needs a fresh sign-in: sign in again (within the last 5 min), then try again.");
     expect(await axe(view.container)).toHaveNoViolations();
+    expect(screen.getByRole("status")).toHaveTextContent("What you typed stays on this page.");
     await userEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+    // The page says what is going on: a window is open and this page continues by itself.
+    expect(screen.getByRole("status")).toHaveTextContent("A sign-in window is open. Sign in there. This page goes on by itself when you are done.");
     expect(open).toHaveBeenCalledWith("/login?reauth=1&return_to=%2Freauthenticated", "trstctl-reauthenticate", "popup,width=520,height=720");
     act(() => {
       window.dispatchEvent(new MessageEvent("message", { data: { type: REAUTH_MESSAGE }, origin: "https://elsewhere.example" }));
@@ -85,7 +88,7 @@ describe("the fresh sign-in notice", () => {
       window.dispatchEvent(new MessageEvent("message", { data: { type: REAUTH_MESSAGE }, origin: window.location.origin }));
     });
     expect(onSignedIn).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("status")).toHaveTextContent("You signed in again. Try again now.");
+    expect(screen.getByRole("status")).toHaveTextContent("You signed in again. Going on now.");
     expect(screen.queryByRole("button", { name: "Sign in again" })).not.toBeInTheDocument();
   });
 
@@ -129,7 +132,23 @@ describe("the fresh sign-in notice", () => {
     );
     await waitFor(() => expect(onSignedIn).toHaveBeenCalledTimes(1));
     expect(close).not.toHaveBeenCalled();
-    expect(view.container).toHaveTextContent("You signed in again. Try again now.");
+    expect(view.container).toHaveTextContent("You signed in again. Going on now.");
+  });
+
+  it("closes the window the console named even when the sign-in cut it off from its opener", () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    const name = window.name;
+    window.name = REAUTH_WINDOW;
+    try {
+      render(
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <Reauthenticated />
+        </IntlProvider>,
+      );
+      expect(close).toHaveBeenCalled();
+    } finally {
+      window.name = name;
+    }
   });
 
   it("never messages an opener that has closed", () => {
@@ -154,7 +173,7 @@ describe("the fresh sign-in notice", () => {
 describe("the login page's fresh sign-in mode", () => {
   function renderLogin(entry: string) {
     Object.defineProperty(window, "location", { configurable: true, value: { ...originalLocation, assign } });
-    render(
+    return render(
       <AuthProvider>
         <MemoryRouter initialEntries={[entry]}>
           <Login />
@@ -162,6 +181,59 @@ describe("the login page's fresh sign-in mode", () => {
       </AuthProvider>,
     );
   }
+
+  const prior = { subject: "alex", tenant_id: "lab", signed_in_at: "2026-10-01T12:00:00Z", local_reauthentication: true };
+  const renewed = { ...prior, signed_in_at: "2026-10-01T12:10:00Z" };
+
+  async function localStepUp(readback: object) {
+    bootstrapMock.authMethods.mockResolvedValue({ local: true, oidc: true, saml: true, ldap: true, kerberos: true, ntlm: true });
+    bootstrapMock.me.mockResolvedValueOnce(prior).mockResolvedValueOnce(readback);
+    const post = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", post);
+    renderLogin("/login?reauth=1&return_to=%2Freauthenticated");
+    const username = await screen.findByLabelText(/User name/);
+    expect(username).toHaveValue("alex");
+    expect(username).toHaveAttribute("readonly");
+    expect(screen.queryByText(/Continue with|Directory username|Preview UI/)).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/Passphrase/), " test passphrase ");
+    await userEvent.click(screen.getByRole("button", { name: "Sign in with passphrase" }));
+    await waitFor(() => expect(bootstrapMock.me).toHaveBeenCalledTimes(2));
+    return post;
+  }
+
+  it("checks the local account again before reporting a fresh sign-in to the original request", async () => {
+    const post = await localStepUp(renewed);
+    expect(post).toHaveBeenCalledWith(
+      "/auth/local/login",
+      expect.objectContaining({
+        headers: expect.objectContaining({ "X-Trstctl-Reauthenticate": "1" }),
+        body: JSON.stringify({ username: "alex", passphrase: " test passphrase " }),
+      }),
+    );
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("/reauthenticated"));
+  });
+
+  it.each([
+    prior,
+    { ...renewed, subject: "another" },
+    { ...renewed, tenant_id: "elsewhere" },
+    { ...renewed, signed_in_at: undefined },
+    { ...renewed, signed_in_at: "invalid" },
+    { ...renewed, local_reauthentication: false },
+  ])("keeps the original request blocked without a newer sign-in for the same local identity (%#)", async (readback) => {
+    await localStepUp(readback);
+    expect(await screen.findByText(/could not confirm a new sign-in/i)).toBeVisible();
+    expect(screen.getByLabelText(/Passphrase/)).toHaveValue("");
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("explains how to resume when a local-only browser session has expired", async () => {
+    bootstrapMock.authMethods.mockResolvedValue({ local: true });
+    renderLogin("/login?reauth=1&return_to=%2Freauthenticated");
+    expect(await screen.findByText(/sign in from the original window/i)).toBeVisible();
+    expect(screen.queryByLabelText(/Passphrase/)).not.toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
+  });
 
   it("asks the provider to sign the person in again and hides methods that reuse an earlier sign-in", async () => {
     bootstrapMock.authMethods.mockResolvedValue({ oidc: true, saml: true, ldap: true, kerberos: true, ntlm: true });
@@ -176,6 +248,23 @@ describe("the login page's fresh sign-in mode", () => {
     // A277-O1: a SAML identity provider is asked to sign the person in again too.
     await userEvent.click(screen.getByRole("button", { name: "Continue with SAML" }));
     expect(assign).toHaveBeenLastCalledWith(`/auth/saml/login?${new URLSearchParams({ return_to: "/reauthenticated", reauth: "1" })}`);
+  });
+
+  it("explains a refused single sign-on answer", async () => {
+    bootstrapMock.authMethods.mockResolvedValue({ oidc: false, saml: true, ldap: false });
+    renderLogin("/login?error=sign_in_refused");
+    expect(await screen.findByText("Sign-in was refused")).toBeInTheDocument();
+    expect(screen.getByText(/an administrator can find the reason in the trstctl server log/)).toBeInTheDocument();
+  });
+
+  it("explains why a person whom the provider did verify gets no session", async () => {
+    bootstrapMock.authMethods.mockResolvedValue({ oidc: true, saml: false, ldap: true });
+    const removed = renderLogin("/login?error=access_removed");
+    expect(await screen.findByText("Your access was removed")).toBeInTheDocument();
+    expect(screen.getByText(/Ask an administrator to give it access again/)).toBeInTheDocument();
+    removed.unmount();
+    renderLogin("/login?error=other_sign_in_method");
+    expect(await screen.findByText("This account signs in another way")).toBeInTheDocument();
   });
 
   it("says when the provider reused an earlier sign-in", async () => {

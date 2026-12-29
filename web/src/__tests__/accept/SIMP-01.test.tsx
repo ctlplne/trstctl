@@ -340,9 +340,9 @@ describe("SIMP-01 Platform served-data reduction", () => {
     await waitFor(() => expect(apiMock.oidcMappingStatus).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("access-admins")).toBeInTheDocument();
     expect(screen.getAllByText("access-admin@example.test").length).toBeGreaterThan(0);
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(screen.getByText("Access keys", { exact: true }));
     await waitFor(() => expect(apiMock.apiTokens).toHaveBeenCalledWith({ includeRevoked: true, limit: 50 }));
-    expect(apiMock.pamSessions).toHaveBeenCalledWith({ limit: 20 });
+    expect(apiMock.pamSessions).not.toHaveBeenCalled();
     expect(screen.getByText("ops-automation")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "API capability view" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "CLI companion" })).not.toBeInTheDocument();
@@ -375,7 +375,7 @@ describe("SIMP-01 Platform served-data reduction", () => {
     await user.click(screen.getByText("Exceptions", { exact: true }));
     expect(await screen.findByRole("heading", { name: "Managed offering" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Enterprise support" })).toBeInTheDocument();
-    expect(screen.getByText("CAP-MODEL-04")).toBeInTheDocument();
+    expect(screen.queryByText(/CAP-MODEL/)).not.toBeInTheDocument();
     expect(apiMock.members).not.toHaveBeenCalled();
     expect(apiMock.apiTokens).not.toHaveBeenCalled();
     expect(apiMock.activeActiveIssuance).not.toHaveBeenCalled();
@@ -392,7 +392,7 @@ describe("SIMP-01 Platform served-data reduction", () => {
     await user.click(screen.getByText("Entitlement evidence", { exact: true }));
     await user.click(screen.getByText("Deployment architecture evidence", { exact: true }));
     expect(await screen.findByRole("heading", { name: "Regional issuance reference" })).toBeInTheDocument();
-    expect(screen.getByText("CAP-SCALE-02 reference available")).toBeInTheDocument();
+    expect(screen.getByText("Reference architecture available")).toBeInTheDocument();
     expect(screen.getByText("idempotency")).toBeInTheDocument();
     expect(apiMock.members).not.toHaveBeenCalled();
     expect(apiMock.scaleOrchestration).not.toHaveBeenCalled();

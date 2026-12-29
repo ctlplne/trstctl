@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useCan } from "@/components/rbac";
+import { HostRenewalGuide } from "@/components/HostRenewalGuide";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, ApiError, type AgentJobPosture } from "@/lib/api";
 
@@ -50,13 +51,22 @@ export function AgentJobLedgerPanel({ posture: providedPosture, unavailable = fa
   }, [refresh]);
 
   if (!canRead) return null;
-  const posture = readsOwnPosture ? (read?.kind === "ready" ? read.posture : null) : providedPosture;
+  const readFailed = unavailable || (readsOwnPosture && read?.kind === "unavailable");
+  const latest = readsOwnPosture ? (read?.kind === "ready" ? read.posture : null) : providedPosture;
+  const posture = readFailed ? null : latest;
   // Read the arrays defensively. The served response always carries them, but a
   // missing field must not take the whole Operations page down — the panel is a
   // health readout, and a health readout that crashes the page it reports on is
   // worse than one that shows nothing.
-  const kinds = posture?.claimable_kinds ?? [];
-  const queues = posture?.queues ?? [];
+  const kinds = posture?.claimable_kinds;
+  const queues = posture?.served === true ? (posture.queues ?? []) : [];
+  // Tenant readers can see the allowed job kinds even when queue counts
+  // are withheld. An empty queue alone says nothing about permission.
+  const listKnown = Array.isArray(kinds) && kinds.every((kind) => typeof kind === "string" && kind.trim() === kind && kind.length > 0);
+  const renewalAllowed = listKnown && kinds.includes("endpoint.renew");
+  const renewalConflict = queues.some((queue) => queue.kind === "endpoint.renew" && queue.enabled !== renewalAllowed);
+  const permissionKnown = posture?.served === true && listKnown && !renewalConflict;
+  const unknown = readFailed || (posture && posture.served !== false && !permissionKnown);
   // A3: how much credential material is outside the seal right now. Read
   // defensively for the same reason the arrays are — a health readout that
   // crashes the page it reports on is worse than one that shows nothing.
@@ -72,11 +82,17 @@ export function AgentJobLedgerPanel({ posture: providedPosture, unavailable = fa
         <p className="mt-1 text-sm text-muted-foreground">{t("operations.jobs.description")}</p>
       </div>
 
-      {unavailable || (readsOwnPosture && read?.kind === "unavailable") || (posture && !posture.served) ? (
+      {unknown ? (
+        <p className="text-sm text-status-warning">{t("agents.renewal.unknown")}</p>
+      ) : posture?.served === false ? (
         <p className="text-sm text-muted-foreground">{t("operations.jobs.notServed")}</p>
-      ) : posture && kinds.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("operations.jobs.noneEnabled")}</p>
+      ) : posture?.served ? (
+        <div className="grid gap-1 text-sm">
+          {kinds?.length === 0 && <p className="text-muted-foreground">{t("operations.jobs.noneEnabled")}</p>}
+          <p>{t(renewalAllowed ? "agents.renewal.allowed" : "agents.renewal.disabled")}</p>
+        </div>
       ) : null}
+      <HostRenewalGuide />
 
       {posture?.served && redemptions ? (
         <div className="grid gap-2 rounded-md border border-border p-3 text-sm">

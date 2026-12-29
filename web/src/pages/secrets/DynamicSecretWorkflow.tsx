@@ -3,7 +3,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { KeyRound, RotateCw, Trash2 } from "lucide-react";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
-import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
+import { ErrorState, LoadingState, PermissionDeniedState, UnavailableState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,11 +12,12 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { StepShell } from "@/components/wizard/StepShell";
 import { useTranslation } from "@/i18n/I18nProvider";
-import { ApiError, api, type DynamicLease, type DynamicLeasePreview, type DynamicLeaseRequest, type DynamicSecretProviderCatalog } from "@/lib/api";
+import { ApiError, api, type DynamicLease, type DynamicLeasePreview, type DynamicLeaseRequest, type DynamicSecretConfiguredProvider } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
-import { useCapabilities, useCapabilityAction } from "@/lib/capabilities";
+import { useCapabilities, useCapabilityAction, useCapabilityExecution } from "@/lib/capabilities";
 import { useApiQuery } from "@/lib/query";
-import { formatCommandArgv, leaseMetadataOnly } from "./SecretsPageParts";
+import { formatCommandArgv, hasRemovalReceipt, leaseMetadataOnly } from "./SecretsPageParts";
+import { DynamicSourceSetup, RequirementList, SourceActivation } from "./DynamicSourceSetup";
 import { LeaseRequestHistory, pendingLeaseID } from "./LeaseRequestHistory";
 import { DynamicLeaseEvidence } from "./DynamicLeaseEvidence";
 import { TOTPSeedReplacePanel } from "./TOTPSeedReplacePanel";
@@ -31,11 +32,23 @@ type DynamicLeaseForm = {
 const preferredLeaseTTLSeconds = 900;
 const preferredRenewalSeconds = 300;
 
-function defaultLeaseTiming(maximumTTLSeconds: number): { ttl: number; renewal: number } {
-  const maximum = Math.max(1, Math.floor(maximumTTLSeconds));
-  if (maximum === 1) return { ttl: 1, renewal: 1 };
-  const renewal = Math.min(preferredRenewalSeconds, Math.max(1, Math.floor(maximum / 3)));
-  return { ttl: Math.max(1, Math.min(preferredLeaseTTLSeconds, maximum - renewal)), renewal };
+function leaseBounds(provider: DynamicSecretConfiguredProvider) {
+  return { minimum: provider.minimum_ttl_seconds ?? 1, maximum: provider.maximum_ttl_seconds };
+}
+
+function validLifetime(provider: DynamicSecretConfiguredProvider, ttl: number) {
+  const { minimum, maximum } = leaseBounds(provider);
+  return Number.isSafeInteger(ttl) && ttl >= minimum && (maximum === 0 || ttl <= maximum);
+}
+
+function defaultLeaseTiming(provider: DynamicSecretConfiguredProvider): { ttl: number; renewal: number } {
+  const { minimum, maximum } = leaseBounds(provider);
+  // An unbounded source reports zero. It still enforces its minimum.
+  if (maximum === 0) return { ttl: Math.max(minimum, preferredLeaseTTLSeconds), renewal: preferredRenewalSeconds };
+  // Leave room for renewal only if the initial credential can still be issued.
+  const reserve = Math.min(preferredRenewalSeconds, Math.max(1, Math.floor(maximum / 3)));
+  const ttl = Math.max(minimum, Math.min(preferredLeaseTTLSeconds, maximum - reserve));
+  return { ttl, renewal: Math.min(reserve, Math.max(0, maximum - ttl)) };
 }
 
 function newDynamicLeaseIdempotencyKey(): string {
@@ -58,7 +71,30 @@ const revocationMessages = {
   deny_policy: "secrets.dynamic.revocationDenyPolicy",
 } as const;
 
-export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean }) {
+type DynamicWorkflowProps = { loadBlocked: boolean; setupRequest: number; closeSetup: () => void };
+
+// Keep the catalog and lease hooks unmounted until the exact operation is available.
+// A disabled store has a host setup path. A denial or a missing route does not.
+export function DynamicSecretWorkflow(props: DynamicWorkflowProps) {
+  const { t } = useTranslation();
+  const { error } = useCapabilities();
+  const access = useCapabilityExecution("F65", "listDynamicSecretProviders");
+  const store = useCapabilityExecution("F63", "listSecrets");
+  if (access.checking) return <LoadingState>{t("capabilities.loading")}</LoadingState>;
+  if (error || (access.enforced && access.state === "unknown")) {
+    return <UnavailableState title={t("secrets.source.unknown")}>{t("secrets.store.refresh")}</UnavailableState>;
+  }
+  if (access.state === "denied") return <PermissionDeniedState>{t("secrets.source.denied")}</PermissionDeniedState>;
+  if (!access.runnable) {
+    if (access.unavailable?.code === "dependency_not_configured" && store.unavailable?.code === "dependency_not_configured") {
+      return <SourceActivation request={props.setupRequest} />;
+    }
+    return <UnavailableState title={t("secrets.dynamic.catalogFailed")}>{access.unavailable?.detail ?? t("secrets.store.refresh")}</UnavailableState>;
+  }
+  return <LiveDynamicSecretWorkflow {...props} />;
+}
+
+function LiveDynamicSecretWorkflow({ loadBlocked, setupRequest, closeSetup }: DynamicWorkflowProps) {
   const { t } = useTranslation();
   const capabilities = useCapabilities();
   const previewAction = useCapabilityAction("F65", "previewDynamicSecretLease");
@@ -85,14 +121,29 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
     if (receipt && !metadata.active) setCredential(null);
   }, [receipt, metadata.active]);
 
+  function describeLifetime(source: DynamicSecretConfiguredProvider) {
+    const bounds = leaseBounds(source);
+    if (bounds.maximum === 0) return t("secrets.dynamic.lifetimeMinimum", { minimum: bounds.minimum });
+    if (bounds.minimum > bounds.maximum) return t("secrets.dynamic.lifetimeConflict");
+    if (bounds.minimum === bounds.maximum) return t("secrets.dynamic.lifetimeExact", { seconds: bounds.minimum });
+    return t("secrets.dynamic.lifetimeRange", bounds);
+  }
+
   const schema = useMemo(
     () =>
-      z.object({
-        provider: z.string().trim().min(1, t("secrets.dynamic.required")),
-        role: z.string().trim().min(1, t("secrets.dynamic.required")),
-        ttlSeconds: z.number().int().positive(t("secrets.dynamic.ttlError")),
-      }),
-    [t],
+      z
+        .object({
+          provider: z.string().trim().min(1, t("secrets.dynamic.required")),
+          role: z.string().trim().min(1, t("secrets.dynamic.required")),
+          ttlSeconds: z.number().int().positive(t("secrets.dynamic.ttlError")),
+        })
+        .superRefine((request, ctx) => {
+          const source = catalog?.configured_providers.find((p) => p.id === request.provider);
+          if (source && !validLifetime(source, request.ttlSeconds)) {
+            ctx.addIssue({ code: "custom", path: ["ttlSeconds"], message: t("secrets.dynamic.lifetimeInvalid") });
+          }
+        }),
+    [catalog, t],
   );
   const {
     control,
@@ -115,16 +166,15 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
   useEffect(() => {
     if (!catalog || catalog.configured_providers.length === 0 || providerID) return;
     const provider = catalog.configured_providers[0];
-    const timing = defaultLeaseTiming(provider.maximum_ttl_seconds);
+    const timing = defaultLeaseTiming(provider);
     setValue("provider", provider.id, { shouldValidate: true });
     setValue("role", provider.allowed_roles[0] ?? "", { shouldValidate: true });
-    if (provider.maximum_ttl_seconds > 0) {
-      setValue("ttlSeconds", timing.ttl, { shouldValidate: true });
-      setExtendSeconds(String(timing.renewal));
-    }
+    setValue("ttlSeconds", timing.ttl, { shouldValidate: true });
+    setExtendSeconds(String(timing.renewal));
   }, [catalog, providerID, setValue]);
 
   function invalidateReview() {
+    setPendingID("");
     setReview(null);
     setIssueKey(null);
     setRetryable(false);
@@ -136,7 +186,7 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
 
   function selectProvider(id: string) {
     const next = catalog?.configured_providers.find((provider) => provider.id === id);
-    const timing = next ? defaultLeaseTiming(next.maximum_ttl_seconds) : null;
+    const timing = next ? defaultLeaseTiming(next) : null;
     invalidateReview();
     setValue("provider", id, { shouldDirty: true, shouldValidate: true });
     setValue("role", next?.allowed_roles[0] ?? "", { shouldDirty: true, shouldValidate: true });
@@ -193,12 +243,14 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
         },
         issueKey,
       );
+      setPendingID("");
       setReceipt(leaseMetadataOnly(issued));
       setCredential(issued.credential ? { leaseID: issued.id, value: issued.credential } : null);
       setRetryable(false);
       setStep(2);
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 409) {
+        setPendingID("");
         setReview(null);
         setIssueKey(null);
         setRetryable(false);
@@ -260,20 +312,14 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
 
   function startAgain() {
     const firstProvider = catalog?.configured_providers[0];
-    const timing = firstProvider ? defaultLeaseTiming(firstProvider.maximum_ttl_seconds) : { ttl: 900, renewal: 300 };
+    const timing = firstProvider ? defaultLeaseTiming(firstProvider) : { ttl: 900, renewal: 300 };
     reset({
       provider: firstProvider?.id ?? "",
       role: firstProvider?.allowed_roles[0] ?? "",
       ttlSeconds: timing.ttl,
     });
-    setReview(null);
-    setIssueKey(null);
-    setRetryable(false);
-    setReceipt(null);
-    setCredential(null);
-    setError(null);
+    invalidateReview();
     setExtendSeconds(String(timing.renewal));
-    setStep(0);
   }
 
   if (catalogQuery.loading) return <LoadingState>{t("secrets.dynamic.loading")}</LoadingState>;
@@ -284,10 +330,19 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
   const configured = catalog.configured_providers;
   const currentRequest: DynamicLeaseRequest = { provider: providerID ?? "", role: role ?? "", ttl_seconds: Number(ttlSeconds) || 0 };
   const currentReview = review?.requestKey === requestKey(currentRequest) ? review.plan : null;
-  const configureReady = Boolean(selectedProvider?.ready && role && Number(ttlSeconds) > 0 && previewRunnable && !loadBlocked);
+  const bounds = selectedProvider ? leaseBounds(selectedProvider) : null;
+  const lifetimeHelp = [
+    selectedProvider && describeLifetime(selectedProvider),
+    bounds && bounds.maximum > 0 && Number(ttlSeconds) === bounds.maximum && t("secrets.dynamic.fullLifetime"),
+    t("secrets.dynamic.ttlHelp"),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const configureReady = Boolean(selectedProvider?.ready && role && validLifetime(selectedProvider, Number(ttlSeconds)) && previewRunnable && !loadBlocked);
   const renewalHeadroom = metadata.headroom;
   const renewalSeconds = Number(extendSeconds);
   const renewalReady = Number.isSafeInteger(renewalSeconds) && renewalSeconds > 0 && renewalSeconds <= renewalHeadroom;
+  const refused = step === 1 && Boolean(error) && !retryable;
   const steps = [
     {
       id: "configure",
@@ -299,20 +354,43 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
       id: "review",
       label: t("secrets.dynamic.reviewStep"),
       description: t("secrets.dynamic.reviewStepHelp"),
-      progressState: currentReview?.ready ? ("done" as const) : currentReview ? ("blocked" as const) : ("pending" as const),
+      progressState: refused
+        ? ("blocked" as const)
+        : retryable || issueBusy
+          ? ("pending" as const)
+          : currentReview?.ready
+            ? ("done" as const)
+            : currentReview
+              ? ("blocked" as const)
+              : ("pending" as const),
     },
     {
       id: "verify",
       label: t("secrets.dynamic.verifyStep"),
       description: t("secrets.dynamic.verifyStepHelp"),
-      progressState: lease?.revocation_status === "completed" && lease.revocation_completed_at && !metadata.error ? ("done" as const) : ("pending" as const),
+      progressState: hasRemovalReceipt(lease) && !metadata.error ? ("done" as const) : ("pending" as const),
     },
   ];
 
   return (
     <section aria-labelledby="dynamic-secrets-heading" className="grid gap-4">
+      {setupRequest > 0 && (
+        <DynamicSourceSetup
+          catalog={catalog}
+          refreshing={catalogQuery.fetching}
+          refresh={catalogQuery.refetch}
+          close={closeSetup}
+          request={setupRequest}
+          canSelect={previewRunnable && issueRunnable && !loadBlocked && step === 0 && !reviewBusy && !issueBusy && !pendingID && !retryable && !receipt}
+          select={(id) => {
+            selectProvider(id);
+            closeSetup();
+            document.getElementById("dynamic-secrets-heading")?.focus();
+          }}
+        />
+      )}
       <div>
-        <h2 id="dynamic-secrets-heading" className="text-title font-semibold">
+        <h2 id="dynamic-secrets-heading" tabIndex={-1} className="scroll-mt-24 text-title font-semibold">
           {t("secrets.dynamic.title")}
         </h2>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t("secrets.dynamic.answer")}</p>
@@ -381,14 +459,14 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
                   </Select>
                 )}
               </Field>
-              <Field label={t("secrets.dynamic.ttl")} description={t("secrets.dynamic.ttlHelp")} error={errors.ttlSeconds?.message} required>
+              <Field label={t("secrets.dynamic.ttl")} description={lifetimeHelp} error={errors.ttlSeconds?.message} required>
                 {(field) => (
                   <Input
                     {...field}
                     {...register("ttlSeconds", { valueAsNumber: true, onChange: invalidateReview })}
                     type="number"
-                    min="1"
-                    max={selectedProvider?.maximum_ttl_seconds || undefined}
+                    min={bounds?.minimum ?? 1}
+                    max={bounds?.maximum || undefined}
                     step="1"
                     required
                   />
@@ -486,32 +564,61 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
 
         {step === 1 && currentReview ? (
           <div className="grid gap-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h3 className="font-semibold">{t("secrets.dynamic.readyTitle")}</h3>
-                <p className="mt-1 text-sm text-muted-foreground">{t("secrets.dynamic.noPreviewEffects")}</p>
+            {issueBusy || retryable || refused ? (
+              <div role="status" className="grid gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="font-semibold">
+                    {issueBusy
+                      ? t("secrets.dynamic.submitting")
+                      : refused
+                        ? t("secrets.dynamic.refused")
+                        : pendingID
+                          ? t("secrets.dynamic.savedTitle")
+                          : t("secrets.dynamic.unknownTitle")}
+                  </h3>
+                  {refused ? (
+                    <StatusBadge value="blocked" tone="warning" label={t("secrets.dynamic.stopped")} />
+                  ) : (
+                    <StatusBadge value="pending" tone="warning" label={t("secrets.dynamic.awaiting")} />
+                  )}
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  {issueBusy ? t("secrets.dynamic.waitHelp") : refused ? t("secrets.dynamic.refusedHelp") : t("secrets.dynamic.retryHelp")}
+                </p>
+                {pendingID && <p className="break-words text-sm">{t("secrets.dynamic.requestNumber", { id: pendingID })}</p>}
               </div>
-              <StatusBadge value="ready" label={t("secrets.dynamic.ready")} tone="success" />
-            </div>
+            ) : (
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-semibold">{t("secrets.dynamic.readyTitle")}</h3>
+                  <p className="mt-1 text-sm text-muted-foreground">{t("secrets.dynamic.noPreviewEffects")}</p>
+                </div>
+                <StatusBadge value="ready" label={t("secrets.dynamic.ready")} tone="success" />
+              </div>
+            )}
             <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
               <ReviewFact label={t("secrets.dynamic.provider")} value={`${currentReview.provider_id} — ${currentReview.provider_label}`} />
               <ReviewFact label={t("secrets.dynamic.role")} value={currentReview.role} />
               <ReviewFact label={t("secrets.dynamic.effectiveTTL")} value={`${currentReview.effective_ttl_seconds}s`} mono />
               <ReviewFact label={t("secrets.dynamic.permission")} value={currentReview.required_permission} mono />
             </dl>
-            <div className="grid gap-4 md:grid-cols-3">
-              <PlanList title={t("secrets.dynamic.effects")} items={[...currentReview.execute_writes, ...currentReview.execute_external_effects]} />
-              <PlanList title={t("secrets.dynamic.recovery")} items={currentReview.recovery_steps} />
-              <PlanList title={t("secrets.dynamic.verification")} items={currentReview.verification_steps} />
-            </div>
-            <div className="rounded-control border border-border bg-muted/40 p-3 text-sm">
-              <p className="text-muted-foreground">{t("secrets.dynamic.cliParity")}</p>
-              <code className="mt-1 block break-all font-mono text-xs">{formatCommandArgv(currentReview.cli_argv)}</code>
-            </div>
-            <p className="text-sm text-muted-foreground">{currentReview.secret_data_handling}</p>
-            <p className="break-all font-mono text-xs text-muted-foreground">
-              {t("secrets.dynamic.fingerprint")}: {currentReview.request_fingerprint}
-            </p>
+            {!issueBusy && !retryable && !refused && (
+              <>
+                <div className="grid gap-4 md:grid-cols-3">
+                  <PlanList title={t("secrets.dynamic.effects")} items={[...currentReview.execute_writes, ...currentReview.execute_external_effects]} />
+                  <PlanList title={t("secrets.dynamic.recovery")} items={currentReview.recovery_steps} />
+                  <PlanList title={t("secrets.dynamic.verification")} items={currentReview.verification_steps} />
+                </div>
+                <div className="rounded-control border border-border bg-muted/40 p-3 text-sm">
+                  <p className="text-muted-foreground">{t("secrets.dynamic.cliParity")}</p>
+                  <code className="mt-1 block break-all font-mono text-xs">{formatCommandArgv(currentReview.cli_argv)}</code>
+                </div>
+                <p className="text-sm text-muted-foreground">{currentReview.secret_data_handling}</p>
+                <p className="break-all font-mono text-xs text-muted-foreground">
+                  {t("secrets.dynamic.fingerprint")}: {currentReview.request_fingerprint}
+                </p>
+              </>
+            )}
           </div>
         ) : null}
 
@@ -540,8 +647,9 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
                       type="number"
                       min="1"
                       max={renewalHeadroom || undefined}
+                      disabled={renewalHeadroom <= 0}
                       step="1"
-                      value={extendSeconds}
+                      value={renewalHeadroom > 0 ? extendSeconds : ""}
                       onChange={(event) => setExtendSeconds(event.target.value)}
                     />
                   )}
@@ -590,7 +698,7 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
         <Button type="button" variant="ghost" onClick={startAgain} disabled={reviewBusy || issueBusy || lifecycleBusy !== null}>
           {retryable ? t("secrets.history.forget") : step === 2 ? t("secrets.dynamic.startAgain") : t("secrets.dynamic.cancel")}
         </Button>
-        {step === 1 && currentReview ? (
+        {step === 1 && currentReview && !refused ? (
           <Button
             type="button"
             onClick={() => void issueReviewed()}
@@ -603,39 +711,6 @@ export function DynamicSecretWorkflow({ loadBlocked }: { loadBlocked: boolean })
         ) : null}
       </div>
     </section>
-  );
-}
-
-function RequirementList({
-  provider,
-  requiredOnly = false,
-}: {
-  provider: DynamicSecretProviderCatalog["supported_providers"][number] | null | undefined;
-  requiredOnly?: boolean;
-}) {
-  const { t } = useTranslation();
-  const requirements = provider?.requirements.filter((requirement) => !requiredOnly || requirement.required) ?? [];
-  if (requirements.length === 0) return <p className="text-sm text-muted-foreground">{t("secrets.dynamic.chooseProviderHelp")}</p>;
-  return (
-    <ul className="space-y-3">
-      {requirements.map((requirement) => (
-        <li key={requirement.key} className="border-s-2 border-border ps-3 text-sm">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium">{requirement.label}</span>
-            <span className="rounded-control border border-border bg-muted/50 px-1.5 py-0.5 text-caption text-muted-foreground">
-              {requirement.required ? t("secrets.dynamic.requiredLabel") : t("secrets.dynamic.optionalLabel")}
-            </span>
-            {requirement.kind === "credential_reference" ? (
-              <span className="rounded-control border border-border bg-muted/50 px-1.5 py-0.5 text-caption text-muted-foreground">
-                {t("secrets.dynamic.referenceOnly")}
-              </span>
-            ) : null}
-          </div>
-          <p className="mt-1 text-muted-foreground">{requirement.description}</p>
-          <code className="mt-1 block break-all font-mono text-caption text-foreground">{requirement.key}</code>
-        </li>
-      ))}
-    </ul>
   );
 }
 

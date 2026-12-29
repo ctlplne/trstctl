@@ -363,9 +363,10 @@ func (s *pamService) signIn(ctx context.Context, a pamHealthAccount, judged *[32
 }
 
 func (s *pamService) recordHealth(ctx context.Context, a pamHealthAccount, status string, attempts int) error {
+	recorded, refined := projections.RecordedPAMAccountHealth(status)
 	return s.appendProject(ctx, a.tenantID, projections.EventPAMAccountHealthChecked, projections.PAMAccountHealthChecked{
-		TargetType: a.targetType, TargetID: a.targetID, ProviderID: a.providerID, Status: status, Attempts: attempts,
-		CheckedAt: s.clock().UTC(),
+		TargetType: a.targetType, TargetID: a.targetID, ProviderID: a.providerID, Status: recorded, RefinedStatus: refined,
+		Attempts: attempts, CheckedAt: s.clock().UTC(),
 	})
 }
 
@@ -421,7 +422,7 @@ func (s *pamService) CheckPAMAccountHealth(ctx context.Context, tenantID, target
 // healthView is a target's recorded credential health for reads.
 func healthView(h store.PAMAccountHealth) *api.PAMAccountHealth {
 	return &api.PAMAccountHealth{Status: h.Status, Attempts: h.Attempts, CheckedAt: h.CheckedAt.UTC(), FailingSince: h.FailingSince,
-		NotRetried: dynsecret.SignInJudged(h.Status)}
+		NotRetried: dynsecret.SignInJudged(h.Status), Cause: dynsecret.SignInCause(h.Status)}
 }
 
 // providerCredentialRefs are every reference to a credential a provider's

@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/cloudanswer"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/secrettext"
@@ -278,7 +279,14 @@ func (r *Reader) lastAuthentications(ctx context.Context, project string) (map[s
 }
 
 // StatusError is a Google API answer other than 200, without its body.
-type StatusError struct{ Code int }
+type StatusError struct {
+	Code int
+	// Reason is the named reason Google gave, cleaned and bounded.
+	Reason string
+}
+
+// ProviderReason is what Google said, or "".
+func (e *StatusError) ProviderReason() string { return e.Reason }
 
 func (e *StatusError) Error() string { return fmt.Sprintf("status %d", e.Code) }
 
@@ -304,7 +312,7 @@ func (r *Reader) get(ctx context.Context, client *http.Client, endpoint, p strin
 		return errors.New("response too large")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return &StatusError{Code: resp.StatusCode}
+		return &StatusError{Code: resp.StatusCode, Reason: cloudanswer.Reason(resp.StatusCode, resp.Header, body, []byte(req.Header.Get("Authorization")))}
 	}
 	return json.NewDecoder(bytes.NewReader(body)).Decode(out)
 }

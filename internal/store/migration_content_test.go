@@ -1179,6 +1179,13 @@ func TestMigration0197KeepsExistingRoutesManualAndConstrainsAutomaticScopes(t *t
 const contentPrefixVersion = 31
 
 var valueChangingMigrationContentHarnesses = map[int]bool{
+	724: true, // TestMigrations0724And0725StartJobsAndDestinationsWithoutAnAnswer
+	725: true, // TestMigrations0724And0725StartJobsAndDestinationsWithoutAnAnswer
+	726: true, // TestMigration0726KeepsEmergencyCertificates
+	649: true, // TestMigration0649SupersedesWhatItsClientReplaced
+	647: true, // TestMigrationDataContentBackfills/0647_secret_rotation_value_form
+	643: true, // TestMigrationDataContentBackfills/0643_outbox_outage_attempts
+	636: true, // TestMigrationDataContentBackfills/0636_expiry_interim
 	624: true, // TestMigrationDataContentBackfills/0624_pam_personal_sessions_require_opt_in
 	617: true, // TestMigrationDataContentBackfills/0617_application_backends_start_unreviewed
 	609: true, // TestMigrationDataContentBackfills/0609_switching_wave_authority
@@ -1227,6 +1234,32 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	502: true, // TestMigration0502KeepsV1ReceiptsUnverifiedUntilAuthenticatedBackfill (new gate writes no legacy rows)
 	472: true, // TestMigration0472KeepsScopedSyncsOnTheDefaultInterval
 	473: true, // TestMigration0473KeepsCertificatesWithNoEnrollmentPath
+	655: true, // TestMigrations0655And0656KeepRowsAndStartWithUnknownFacts
+	656: true, // TestMigrations0655And0656KeepRowsAndStartWithUnknownFacts
+	657: true, // TestMigration0657KeepsFindingsAndStartsWithNoneReported
+	659: true, // TestMigrations0655And0656KeepRowsAndStartWithUnknownFacts
+	660: true, // TestMigration0660KeepsApprovalsAndTokensAndNamesNobody
+	661: true, // TestMigration0661KeepsApprovalsAndClaimsNoStanding
+	662: true, // TestMigration0662KeepsCeremonies
+	663: true, // TestMigration0663TakesTrustAnchorsOutOfUse
+	664: true, // TestMigration0664KeepsImportedRows
+	665: true, // TestMigration0665KeepsProjectMembersAsOrdinaryGrants
+	666: true, // TestMigration0666KeepsInvitationsAndAdmitsTheSecretsRoles
+	672: true, // TestMigration0672KeepsSchedulesAndNamesNobody
+	673: true, // TestMigration0673KeepsTokensWithoutALimit
+	677: true, // TestMigration0677KeepsCertificatesAndProposesNoOwner
+	678: true, // TestMigration0678KeepsTargetsAtTheirFirstRevision
+	681: true, // TestMigration0681KeepsRotationsWithoutAnotherTry
+	697: true, // TestMigration0697KeepsWhatTheProviderMayDo
+	698: true, // TestMigration0698KeepsEnrollmentTokens
+	699: true, // TestMigrations0699And0704KeepApprovalRequests
+	701: true, // TestMigration0701KeepsAgentIDs
+	711: true, // TestMigration0711KeepsRenewalWindows
+	714: true, // TestMigration0714KeepsTokensAndNamesNoOwner
+	715: true, // TestMigration0715KeepsCommandsAndSyncs
+	722: true, // TestMigration0722CountsEarlierAgentCertificatesAsUsed
+	723: true, // TestMigration0723KeepsThePersonalKeyRule
+	728: true, // TestMigration0728LetsAssistantKeysRead
 	454: true, // TestMigration0454KeepsPilotsAndRequiresNoObservedTraffic
 	456: true, // TestMigration0456KeepsCryptoAssetsAndNamesNoImportSource
 	453: true, // TestMigration0453KeepsFeedsAndStartsWithNoClientCertificate
@@ -1387,6 +1420,10 @@ var valueChangingMigrationContentHarnesses = map[int]bool{
 	583: true, // TestMigration0583KeepsRulesAndStandingApprovalsAndMarksNoneSoleOperator
 	584: true, // TestMigration0584KeepsTokensAndMarksThemApiOrigin
 	586: true, // TestMigrationDataContentBackfills/0586_ca_release_schema_admits_v4
+	736: true, // shape only: no failed attempt was counted before this release
+	738: true, // shape only: an empty object says that the time was not recorded
+	739: true, // shape only: empty says that no device was asked yet
+	740: true, // shape only: empty says that nobody allowed a software key
 }
 
 func TestMigration0184BackfillsCTWatchlistAuthorityWithoutLosingCheckpointsAUD70(t *testing.T) {
@@ -2650,6 +2687,9 @@ func testMigration0527MemberRecoveryStateStartsClear(t *testing.T) {
 
 // TestMigrationDataContentBackfills checks each SCHEMA-002 value change on populated tenants at the exact N-1 -> N boundary.
 func TestMigrationDataContentBackfills(t *testing.T) {
+	t.Run("0647_secret_rotation_value_form", testMigration0647AcceptsNoChangeOfForm)
+	t.Run("0643_outbox_outage_attempts", testMigration0643CountsNoEarlierOutage)
+	t.Run("0636_expiry_interim", testMigration0636RetainsExpiryRouting)
 	t.Run("0624_pam_personal_sessions_require_opt_in", testMigration0624PAMPersonalSessionsRequireOptIn)
 	t.Run("0617_application_backends_start_unreviewed", testMigration0617ApplicationBackendsStartUnreviewed)
 	t.Run("0609_switching_wave_authority", TestMigration0609PreservesHistoricalWaveAuthority)
@@ -7733,6 +7773,85 @@ func testMigration0599AdministratorInvitations(t *testing.T) {
 	}
 }
 
+// Existing alerts must retain their original recipient, deadline and retry state.
+// The new interim responder policy only applies to explicitly routed messages.
+func testMigration0636RetainsExpiryRouting(t *testing.T) {
+	const stable = `SELECT (to_jsonb(o) - 'expiry_interim')::text FROM outbox o ORDER BY tenant_id, id`
+	runPopulatedDefaultMigrationHarness(t, 636, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			seedOutboxClaimContent(t, ctx, pool)
+			for i, tenantID := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO outbox
+                    (tenant_id,destination,payload,idempotency_key,status,attempts,expiry_due_at,
+                     expiry_responder_ref,expiry_certificate_id,expiry_identity_id,expiry_owner_since_seq)
+                    VALUES ($1,'notification.expiry_owner',$2,'historical-owner','pending',1,
+                            '2026-12-19T23:00:00Z',$3,$4,$5,$6)`,
+					tenantID, []byte(`{"message":"renew"}`), fmt.Sprintf("responder-%d", i), tenantID, tenantID, 42+i); err != nil {
+					t.Fatalf("seed pre-0636 owner alert: %v", err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var original, policies int
+			err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE expiry_interim IS FALSE),
+                    (SELECT count(*) FROM expiry_interim_responders) FROM outbox`).Scan(&original, &policies)
+			if err != nil || original != want || policies != 0 {
+				t.Fatalf("0636 unchanged routing on %d/%d deliveries, interim policies=%d: %v", original, want, policies, err)
+			}
+			var interim bool
+			if err := pool.QueryRow(ctx, `INSERT INTO outbox (tenant_id,destination,payload,idempotency_key,status)
+              VALUES ($1,'notification.expiry_owner',$2,'new-owner','pending') RETURNING expiry_interim`, tenantB, []byte("{}")).Scan(&interim); err != nil || interim {
+				t.Fatalf("0636 ordinary new owner message interim=%t: %v", interim, err)
+			}
+		})
+}
+
+// Nobody was asked about the form of the value when these schedules were made, so none of them
+// has accepted that it changes. Everything else in them stays, a recorded failure among it.
+func testMigration0647AcceptsNoChangeOfForm(t *testing.T) {
+	stable := fmt.Sprintf(`SELECT (to_jsonb(s) - 'value_form_accepted')::text
+        FROM secret_rotation_schedules s WHERE tenant_id IN ('%s','%s') ORDER BY tenant_id, id`, tenantA, tenantB)
+	runPopulatedDefaultMigrationHarness(t, 647, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for _, tenant := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO secret_rotation_schedules
+                    (tenant_id, id, name, provider, secret_key, old_ref, interval_seconds, enabled, next_run_at, last_run_status, last_error, created_at, updated_at)
+                    VALUES ($1, gen_random_uuid(), 'daily', 'static:db', 'db/app', 'app_a', 86400, true, now(), 'failed', 'scheduled rotation failed', now(), now()),
+                           ($1, gen_random_uuid(), 'paused', 'static:db', 'db/other', 'other_a', 3600, false, now(), '', '', now(), now())`, tenant); err != nil {
+					t.Fatalf("seed pre-0647 schedules: %v", err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var asked int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM secret_rotation_schedules WHERE tenant_id IN ($1,$2) AND NOT value_form_accepted`, tenantA, tenantB).Scan(&asked); err != nil || asked != want {
+				t.Fatalf("0647 left %d of %d schedules without an acceptance: %v", asked, want, err)
+			}
+		})
+}
+
+// Commands that are under way when the column arrives keep their attempts, and none of
+// those counts as spent on an outage.
+func testMigration0643CountsNoEarlierOutage(t *testing.T) {
+	stable := fmt.Sprintf(`SELECT (to_jsonb(o) - 'outage_attempts')::text
+        FROM outbox o WHERE tenant_id IN ('%s','%s') ORDER BY id`, tenantA, tenantB)
+	runPopulatedDefaultMigrationHarness(t, 643, stable,
+		func(ctx context.Context, pool *pgxpool.Pool) {
+			for _, tenant := range []string{tenantA, tenantB} {
+				if _, err := pool.Exec(ctx, `INSERT INTO outbox (tenant_id, destination, payload, idempotency_key, status, attempts)
+                    VALUES ($1, 'ca.issue', '{}', 'waiting', 'pending', 3), ($1, 'ca.renew', '{}', 'ended', 'failed', 10)`, tenant); err != nil {
+					t.Fatalf("seed pre-0643 commands: %v", err)
+				}
+			}
+		},
+		func(ctx context.Context, pool *pgxpool.Pool, want int) {
+			var none int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id IN ($1,$2) AND outage_attempts = 0`, tenantA, tenantB).Scan(&none); err != nil || none != want {
+				t.Fatalf("0643 left %d of %d commands without an outage: %v", none, want, err)
+			}
+		})
+}
+
 func testMigration0624PAMPersonalSessionsRequireOptIn(t *testing.T) {
 	stable := fmt.Sprintf(`SELECT (to_jsonb(p) - 'allow_personal_sessions')::text
         FROM pam_targets p WHERE tenant_id IN ('%s','%s') ORDER BY tenant_id, target_type, id`, tenantA, tenantB)
@@ -7766,6 +7885,9 @@ func testMigration0624PAMPersonalSessionsRequireOptIn(t *testing.T) {
                        ($2, 'postgres', 'new', 'operator', now(), true)`, tenantA, tenantB); err != nil {
 				t.Fatalf("insert restored and new PAM targets: %v", err)
 			}
+			// The store reads the columns that a later migration adds to this table.
+			_, later := splitMigrationsAtVersion(t, 678)
+			applyMigrationFiles(t, ctx, pool, []migrationFile{later})
 			st, err := corestore.Open(ctx, pool.Config().ConnString())
 			if err != nil {
 				t.Fatal(err)

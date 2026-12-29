@@ -29,6 +29,9 @@ func TestEvaluatorFollowsOnlyTheExactSigningResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The server writes a serial in whole bytes, so one in sixteen has a zero that the parsed
+	// certificate has not.
+	serial := "0" + info.SerialNumber
 	for _, tc := range []struct{ name, request, state, status, fingerprint, refusal string }{
 		{"host", "a + b", "issued", "issued", info.SHA256Fingerprint, ""},
 		{"other request", "other", "issued", "issued", info.SHA256Fingerprint, "does not match this identity and request"},
@@ -46,7 +49,7 @@ func TestEvaluatorFollowsOnlyTheExactSigningResult(t *testing.T) {
 					}
 					body := map[string]any{"state": tc.state, "identity_id": "host", "request_key": tc.request}
 					if tc.state == "issued" {
-						body["certificate"] = map[string]string{"id": "cert", "serial": info.SerialNumber, "fingerprint": tc.fingerprint, "key_origin": "host_agent"}
+						body["certificate"] = map[string]string{"id": "cert", "serial": serial, "fingerprint": tc.fingerprint, "key_origin": "host_agent"}
 						body["certificate_pem"] = string(crypto.EncodeCertificatePEM(der))
 					}
 					_ = json.NewEncoder(w).Encode(body)

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { readAllDiscoverySources } from "@/lib/discoverySources";
 import { Bell, FileWarning, Radar, ShieldAlert } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
+import { AuthorityQuarantines } from "@/components/AuthorityQuarantines";
 import { AuthorityAgreementPanel } from "@/components/AuthorityAgreementPanel";
 import { ADCSIssuerHealthPanel } from "@/components/posture/ADCSIssuerHealthPanel";
 import { ADCSTemplatePanel } from "@/components/posture/ADCSTemplatePanel";
@@ -50,6 +52,7 @@ const emptyCBOMProgress: CBOMMigrationProgress = {
   total_assets: 0,
   out_of_policy_assets: 0,
   quantum_vulnerable_assets: 0,
+  unknown_algorithm_assets: 0,
   post_quantum_ready_assets: 0,
   percent_migrated: 0,
 };
@@ -87,6 +90,17 @@ export function Posture() {
   const [params] = useSearchParams();
   const applicationID = params.get("application")?.trim() ?? "";
   const [inventoryOpen, setInventoryOpen] = useState(Boolean(applicationID));
+  const location = useLocation();
+  const cbomHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (params.get("task") !== "cbom") return;
+    setInventoryOpen(true);
+    const frame = requestAnimationFrame(() => {
+      cbomHeading.current?.focus();
+      cbomHeading.current?.scrollIntoView?.({ block: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [location.key, params]);
   const [planningOpen, setPlanningOpen] = useState(false);
   const planningDisclosureRef = useRef<HTMLDetailsElement>(null);
   const assessmentHeading = useRef<HTMLHeadingElement>(null);
@@ -117,19 +131,19 @@ export function Posture() {
       setDiscoveryLoading(true);
       setDiscoveryError(null);
       const [sourceResult, runResult, monitoringResult] = await Promise.allSettled([
-        api.discoverySources({ limit: 50 }),
+        readAllDiscoverySources(api.discoverySources),
         api.discoveryRuns({ limit: 50 }),
         api.discoveryMonitoring({ limit: 100 }),
       ]);
       if (cancelled) return;
 
-      if (sourceResult.status === "fulfilled") setDiscoverySources(sourceResult.value.items ?? []);
+      if (sourceResult.status === "fulfilled") setDiscoverySources(sourceResult.value);
       else setDiscoverySources([]);
       const rejected = [sourceResult, runResult, monitoringResult].find((result) => result.status === "rejected");
       if (rejected?.status === "rejected") setDiscoveryError(rejected.reason instanceof Error ? rejected.reason.message : "Unable to load discovery findings");
       else if (sourceResult.status === "fulfilled" && runResult.status === "fulfilled" && monitoringResult.status === "fulfilled") {
         try {
-          const latest = await loadLatestDriftRuns(sourceResult.value.items ?? [], runResult.value.items ?? [], monitoringResult.value, api.getDiscoveryRun);
+          const latest = await loadLatestDriftRuns(sourceResult.value, runResult.value.items ?? [], monitoringResult.value, api.getDiscoveryRun);
           if (cancelled) return;
           setDriftLatestRuns(latest);
         } catch (error) {
@@ -344,6 +358,8 @@ export function Posture() {
         incomplete={incomplete}
         assets={upgradeAssets}
         total={cbomProgress.total_assets}
+        needsAttention={cbomProgress.needs_attention_assets}
+        unknownAlgorithm={cbomProgress.unknown_algorithm_assets}
         loading={cbomLoading}
         error={cbomError}
       />
@@ -414,6 +430,7 @@ export function Posture() {
           the AD CS template posture because both answer "what does that
           authority actually say", one about policy and one about inventory. */}
           <AuthorityAgreementPanel />
+          <AuthorityQuarantines />
 
           <section aria-labelledby="drift-heading" className="grid gap-3 border-y border-border py-4">
             <div className="flex items-start gap-3">
@@ -470,7 +487,7 @@ export function Posture() {
           <div className="flex items-start gap-3">
             <ShieldAlert className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <div>
-              <h2 id="cbom-heading" className="text-title font-semibold">
+              <h2 ref={cbomHeading} id="cbom-heading" tabIndex={-1} className="text-title font-semibold">
                 {translateNow("source.cbom.and.cryptographic.observability.11b90cf944")}
               </h2>
               <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{translateNow("source.the.cbom.scanner.inventories.algorithms.ke.94de5272b7")}</p>
@@ -596,9 +613,19 @@ export function Posture() {
                 <td>{transportLabel(asset)}</td>
                 <td>
                   <StatusBadge
-                    value={asset.out_of_policy ? "out_of_policy" : asset.quantum_vulnerable ? "quantum_vulnerable" : "allowed"}
-                    label={asset.out_of_policy ? "Out of policy" : asset.quantum_vulnerable ? "Quantum vulnerable" : "Allowed"}
-                    tone={asset.out_of_policy ? "critical" : asset.quantum_vulnerable ? "warning" : "success"}
+                    value={
+                      asset.out_of_policy ? "out_of_policy" : asset.quantum_vulnerable ? "quantum_vulnerable" : asset.unknown_algorithm ? "unknown" : "allowed"
+                    }
+                    label={
+                      asset.out_of_policy
+                        ? "Out of policy"
+                        : asset.quantum_vulnerable
+                          ? "Quantum vulnerable"
+                          : asset.unknown_algorithm
+                            ? t("posture.design.unknownAlgorithmBadge")
+                            : "Allowed"
+                    }
+                    tone={asset.out_of_policy ? "critical" : asset.quantum_vulnerable || asset.unknown_algorithm ? "warning" : "success"}
                     vocabulary="risk"
                   />
                 </td>
@@ -718,6 +745,8 @@ function TLSCoverageList({ rows, truncated }: { rows: NonNullable<CBOMInventory[
 function CryptoUpgradeSummary({
   assets,
   total,
+  needsAttention,
+  unknownAlgorithm,
   loading,
   error,
   incomplete,
@@ -727,9 +756,14 @@ function CryptoUpgradeSummary({
   incomplete: boolean;
   assets: CBOMAsset[];
   total: number;
+  /** The server counts each asset once, over every asset, not only the listed ones. */
+  needsAttention?: number;
+  unknownAlgorithm: number;
   loading: boolean;
   error: string | null;
 }) {
+  const attentionCount = Math.max(needsAttention ?? 0, assets.length);
+  const { t } = useTranslation();
   return (
     <section aria-labelledby="crypto-upgrade-status" className="ui-panel grid gap-4 p-comfortable">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -748,13 +782,14 @@ function CryptoUpgradeSummary({
           <div className="grid gap-3 sm:grid-cols-2">
             <DecisionCount value={total} label={translateNow("source.checked.d2ver00006")} />
             <DecisionCount
-              value={assets.length}
-              label={translateNow(assets.length === 1 ? "dashboard.attention.needsAttentionOne" : "dashboard.attention.needsAttentionMany", {
-                count: assets.length,
-              })}
-              tone={assets.length > 0 ? "critical" : "neutral"}
+              value={attentionCount}
+              label={t(attentionCount === 1 ? "posture.design.assetsToChangeOne" : "posture.design.assetsToChangeMany", { count: attentionCount })}
+              href={assets.length > 0 ? "#crypto-upgrade-assets" : undefined}
+              tone={attentionCount > 0 ? "critical" : "neutral"}
             />
           </div>
+
+          {unknownAlgorithm > 0 ? <p className="text-sm">{t("posture.design.unknownAlgorithm", { count: unknownAlgorithm })}</p> : null}
 
           {incomplete && assets.length === 0 ? (
             <p className="text-sm">{translateNow("posture.coverage.inconclusive")}</p>
@@ -762,10 +797,10 @@ function CryptoUpgradeSummary({
             <EmptyState title={translateNow("posture.cbom.noUpgradeObservations")}>
               {translateNow("source.run.a.scan.against.tls.endpoints.or.host.c.e657e656ce")}
             </EmptyState>
-          ) : assets.length === 0 ? (
+          ) : attentionCount === 0 ? (
             <EmptyState title={translateNow("dashboard.attention.healthy")} />
           ) : (
-            <ul aria-labelledby="crypto-upgrade-status" className="grid gap-3">
+            <ul id="crypto-upgrade-assets" aria-labelledby="crypto-upgrade-status" className="grid gap-3">
               {assets.map((asset) => (
                 <li key={asset.id} className="rounded-control border border-border bg-background p-4">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -801,12 +836,20 @@ function CryptoUpgradeSummary({
   );
 }
 
-function DecisionCount({ value, label, tone = "neutral" }: { value: number; label: string; tone?: "neutral" | "critical" }) {
+function DecisionCount({ value, label, href, tone = "neutral" }: { value: number; label: string; href?: string; tone?: "neutral" | "critical" }) {
   const toneClass = tone === "critical" ? "border-destructive/30 bg-destructive/5" : "border-border";
   return (
     <div className={`rounded-control border p-3 ${toneClass}`}>
       <p className="text-display-sm font-semibold text-foreground">{value}</p>
-      <p className="mt-1 text-sm text-muted-foreground">{label}</p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        {href ? (
+          <a className="underline" href={href}>
+            {label}
+          </a>
+        ) : (
+          label
+        )}
+      </p>
     </div>
   );
 }
@@ -928,6 +971,7 @@ type AlgorithmRollupRow = {
   total: number;
   quantumVulnerable: number;
   outOfPolicy: number;
+  unknown: number;
   migrationTarget: string;
   migrationStandard: string;
   futureReady: boolean;
@@ -942,6 +986,7 @@ export function rollupByAlgorithm(assets: CBOMAsset[]): AlgorithmRollupRow[] {
       total: 0,
       quantumVulnerable: 0,
       outOfPolicy: 0,
+      unknown: 0,
       // The served inventory carries the target per asset; assets sharing an
       // algorithm share it, so the first non-empty value describes the group.
       migrationTarget: asset.migration_target ?? "",
@@ -951,6 +996,7 @@ export function rollupByAlgorithm(assets: CBOMAsset[]): AlgorithmRollupRow[] {
     row.total += 1;
     if (asset.quantum_vulnerable) row.quantumVulnerable += 1;
     if (asset.out_of_policy) row.outOfPolicy += 1;
+    if (asset.unknown_algorithm) row.unknown += 1;
     if (!row.migrationTarget && asset.migration_target) {
       row.migrationTarget = asset.migration_target;
       row.migrationStandard = asset.migration_standard ?? "";
@@ -984,15 +1030,17 @@ function AlgorithmRollup({ assets, loading }: { assets: CBOMAsset[]; loading: bo
           </td>
           <td>
             <StatusBadge
-              value={row.outOfPolicy > 0 ? "out_of_policy" : row.quantumVulnerable > 0 ? "quantum_vulnerable" : "ready"}
+              value={row.outOfPolicy > 0 ? "out_of_policy" : row.quantumVulnerable > 0 ? "quantum_vulnerable" : row.unknown > 0 ? "unknown" : "ready"}
               label={
                 row.outOfPolicy > 0
                   ? translateNow("posture.algorithmRollup.outOfPolicyCount", { count: String(row.outOfPolicy) })
                   : row.quantumVulnerable > 0
                     ? translateNow("posture.algorithmRollup.quantumVulnerableCount", { count: String(row.quantumVulnerable) })
-                    : translateNow("posture.algorithmRollup.noExposure")
+                    : row.unknown > 0
+                      ? translateNow("posture.design.unknownAlgorithmBadge")
+                      : translateNow("posture.algorithmRollup.noExposure")
               }
-              tone={row.outOfPolicy > 0 ? "critical" : row.quantumVulnerable > 0 ? "warning" : "success"}
+              tone={row.outOfPolicy > 0 ? "critical" : row.quantumVulnerable > 0 || row.unknown > 0 ? "warning" : "success"}
               vocabulary="risk"
             />
           </td>

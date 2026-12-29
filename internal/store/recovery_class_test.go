@@ -614,3 +614,22 @@ func TestPAMAccountHealthChecksUseEventRecoveryAndSnapshotsA274L1L1(t *testing.T
 		t.Fatalf("snapshot format %d could restore accounts without their recent health checks", SnapshotFormatVersion)
 	}
 }
+
+func TestExpiryInterimUsesEventRecoveryAndSnapshots(t *testing.T) {
+	const table = "expiry_interim_responders"
+	for _, tables := range [][]string{TenantScopedTables, ReadModelTables, snapshotTables} {
+		if !containsRecoveryTable(tables, table) {
+			t.Fatal("interim responder missing from tenant removal, replay or snapshots")
+		}
+	}
+	if SnapshotFormatVersion < 166 {
+		t.Fatal("older snapshots lose the interim responder revision")
+	}
+}
+
+func TestExpiryResponsesUseEventRecoveryAndSnapshots(t *testing.T) {
+	const table = "notification_responses"
+	if !containsRecoveryTable(ReadModelTables, table) || !containsRecoveryTable(snapshotTables, table) || SnapshotFormatVersion < 165 {
+		t.Fatal("restoring old snapshots would lose expiry decisions")
+	}
+}

@@ -349,8 +349,15 @@ func TestBaseModuleDeniesIssueWithoutProfile(t *testing.T) {
 
 	// No profile bound -> the base policy denies an issue.
 	gNoProfile := MutationGate{Policy: eng}
-	if ge := asGateErr(t, gNoProfile.check(ctx, issuer, gateTenant, "id-1", "issued", nil)); ge == nil || ge.status != http.StatusForbidden {
+	ge := asGateErr(t, gNoProfile.check(ctx, issuer, gateTenant, "id-1", "issued", nil))
+	if ge == nil || ge.status != http.StatusForbidden {
 		t.Fatalf("base policy must deny issue without a bound profile, got %v", ge)
+	}
+	// B8-03: the refusal says how to bind one.
+	for _, way := range []string{"profile_name", "TRSTCTL_CA_DEFAULT_PROFILE"} {
+		if !strings.Contains(ge.detail, way) {
+			t.Errorf("the missing-profile refusal does not name %s: %s", way, ge.detail)
+		}
 	}
 
 	// A bound profile -> the base policy allows the issue.

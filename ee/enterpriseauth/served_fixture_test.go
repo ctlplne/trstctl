@@ -24,7 +24,9 @@ import (
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventstest/serving"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/secrettext"
 	"trstctl.com/trstctl/internal/server"
 	"trstctl.com/trstctl/internal/store"
@@ -137,7 +139,7 @@ func startVerifiedAuthPostgres(dir string) (string, func() error, error) {
 		return "", nil, err
 	}
 	archive := filepath.Join(os.TempDir(), "trstctl-pg-bin", fmt.Sprintf("embedded-postgres-binaries-%s-%s-%s.txz", identity.OS, identity.Arch, manifest.PostgresVersion))
-	pg, err := embeddedpostgres.NewVerifiedDatabase(embeddedpostgres.DefaultConfig().Version(identity.Version).Port(uint32(port)).DataPath(filepath.Join(dir, "db")).CachePath(cache.Path()).ArchiveSourcePath(archive).StartParameters(map[string]string{"listen_addresses": "127.0.0.1", "unix_socket_directories": ""}).Logger(io.Discard).StartTimeout(90*time.Second), identity)
+	pg, err := embeddedpostgres.NewVerifiedDatabase(embeddedpostgres.DefaultConfig().Ephemeral().Version(identity.Version).Port(uint32(port)).DataPath(filepath.Join(dir, "db")).CachePath(cache.Path()).ArchiveSourcePath(archive).StartParameters(map[string]string{"listen_addresses": "127.0.0.1", "unix_socket_directories": ""}).Logger(io.Discard).StartTimeout(90*time.Second), identity)
 	if err != nil {
 		return "", nil, errors.Join(err, cache.Close())
 	}
@@ -154,6 +156,24 @@ func openAuthEventSource(t *testing.T, deps *server.Deps) {
 	t.Helper()
 	nats := config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir(), SyncAlways: true}
 	serving.NewLocalSource(t, deps.Store, nats).OpenForServer(t, deps)
+}
+
+// registerSignInTenants provisions the organizations that a sign-in mapping names. The
+// mapping alone gives nobody a service: a sign-in is recorded in the organization's history.
+func registerSignInTenants(t *testing.T, deps server.Deps, tenantIDs ...string) {
+	t.Helper()
+	ctx := context.Background()
+	for _, tenantID := range tenantIDs {
+		if _, err := deps.Log.Append(ctx, events.Event{
+			Type: projections.EventTenantRegistered, TenantID: tenantID,
+			Time: time.Now(), Data: []byte(`{"name":"served sign-in tenant"}`),
+		}); err != nil {
+			t.Fatalf("append tenant registration: %v", err)
+		}
+	}
+	if err := projections.New(deps.Store).Project(ctx, deps.Log); err != nil {
+		t.Fatalf("project tenant registration: %v", err)
+	}
 }
 
 func newServerTestStore(t *testing.T) *store.Store {
@@ -209,11 +229,11 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 		 RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("reset shared server postgres: %v", err)
 	}
-	if _, err := st.SystemPool().Exec(ctx,
-		`UPDATE projection_checkpoint
-		    SET applied_seq = 0, failed_seq = NULL, last_error = NULL,
-		        failed_at = NULL, updated_at = now()
-		  WHERE id = 1`); err != nil {
+	// The row of a new installation, whatever cursors later migrations add to it.
+	if _, err := st.SystemPool().Exec(ctx, `DELETE FROM projection_checkpoint`); err != nil {
+		t.Fatalf("reset projection checkpoint: %v", err)
+	}
+	if _, err := st.SystemPool().Exec(ctx, `INSERT INTO projection_checkpoint (id, applied_seq) VALUES (1, 0)`); err != nil {
 		t.Fatalf("reset projection checkpoint: %v", err)
 	}
 	if _, err := st.SystemPool().Exec(ctx, `UPDATE outbox_reconciliation_checkpoint SET reconciled_seq = 0, updated_at = now() WHERE id = 1`); err != nil {
@@ -226,7 +246,7 @@ func seedServedAPIToken(t *testing.T, ctx context.Context, st *store.Store, tena
 	if err != nil {
 		t.Fatalf("generate API token: %v", err)
 	}
-	if _, err := st.CreateAPIToken(ctx, store.APITokenRecord{TenantID: tenantID, TokenHash: hash, Subject: subject, Scopes: scopes}); err != nil {
+	if _, err := st.CreateAPIToken(ctx, store.APITokenRecord{TenantID: tenantID, TokenHash: hash, Subject: subject, MintedBy: subject, Scopes: scopes}); err != nil {
 		t.Fatalf("seed API token: %v", err)
 	}
 	token := secrettext.String(raw)

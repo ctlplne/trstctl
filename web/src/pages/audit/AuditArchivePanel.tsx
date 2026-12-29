@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/StatePrimitives";
 import { useTranslation } from "@/i18n/I18nProvider";
-import { api, type AuditArchiveSegment } from "@/lib/api";
+import { api, ApiError, type AuditArchiveSegment } from "@/lib/api";
+import { useAuth } from "@/auth/AuthProvider";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { useApiQuery } from "@/lib/query";
 
@@ -11,7 +12,8 @@ import { useApiQuery } from "@/lib/query";
  * the server records every download in the audit log before releasing it. */
 export function AuditArchivePanel() {
   const { t, formatDateTime } = useTranslation();
-  const query = useApiQuery(["audit", "archives"], () => api.auditArchives(), { retry: false });
+  const { user } = useAuth();
+  const query = useApiQuery(["audit", "archives", user?.tenant_id, user?.subject, user?.permissions], () => api.auditArchives(), { retry: false });
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -44,15 +46,18 @@ export function AuditArchivePanel() {
     }
   }
 
-  const segments = query.data?.items ?? [];
+  const segments = query.errorValue ? [] : (query.data?.items ?? []);
   return (
     <section aria-labelledby="audit-archive-heading" className="ui-panel p-comfortable text-sm">
       <h2 id="audit-archive-heading" className="text-title font-semibold">
         {t("audit.archives.heading")}
       </h2>
-      <p className="mt-1 max-w-3xl text-muted-foreground">{t("audit.archives.description")}</p>
-      {query.errorValue ? (
+      {query.errorValue instanceof ApiError && query.errorValue.status === 404 ? (
+        <p className="mt-1 max-w-3xl text-muted-foreground">{t("audit.archives.notServed")}</p>
+      ) : query.errorValue ? (
         <ErrorState title={t("audit.archives.unavailable")}>{apiProblemMessage(query.errorValue, t("audit.archives.unavailable"))}</ErrorState>
+      ) : segments.length > 0 ? (
+        <p className="mt-1 max-w-3xl text-muted-foreground">{t("audit.archives.description")}</p>
       ) : null}
       {error ? <ErrorState title={t("audit.archives.downloadFailed")}>{error}</ErrorState> : null}
       {notice ? (
@@ -60,7 +65,7 @@ export function AuditArchivePanel() {
           {notice}
         </p>
       ) : null}
-      {query.data && segments.length === 0 ? <p className="mt-2 text-muted-foreground">{t("audit.archives.empty")}</p> : null}
+      {!query.errorValue && query.data && segments.length === 0 ? <p className="mt-2 text-muted-foreground">{t("audit.archives.empty")}</p> : null}
       {segments.length > 0 ? (
         <table className="mt-3 w-full text-left" aria-label={t("audit.archives.heading")}>
           <thead>
@@ -95,7 +100,7 @@ export function AuditArchivePanel() {
           </tbody>
         </table>
       ) : null}
-      <p className="mt-3 text-caption text-muted-foreground">{t("audit.archives.verifyHint")}</p>
+      {segments.length > 0 && <p className="mt-3 text-caption text-muted-foreground">{t("audit.archives.verifyHint")}</p>}
     </section>
   );
 }

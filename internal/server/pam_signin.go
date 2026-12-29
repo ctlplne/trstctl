@@ -206,7 +206,8 @@ func (s *pamService) signInWindows(ctx context.Context, tenantID string, src pam
 			}
 			add(roles[target.cfg.AccountSecret], rec.StartedAt, end, kind, rec.ID)
 		case rec.TargetType == pamTargetSSH && hostAddress != "" && rec.SSHPrincipal != "":
-			target, err := s.sshTarget(ctx, tenantID, rec.TargetID)
+			// Historical attribution does not open a session or require a live CA.
+			target, err := s.configuredSSHTarget(ctx, tenantID, rec.TargetID)
 			if err != nil || normalizedHostPort(net.JoinHostPort(target.Host, strconv.Itoa(target.Port))) != hostAddress {
 				continue
 			}

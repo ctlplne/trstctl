@@ -940,7 +940,7 @@ func seedScopedTokenSubject(t *testing.T, st *store.Store, tenant, subject strin
 		t.Fatalf("generate api token: %v", err)
 	}
 	if _, err := st.CreateAPIToken(context.Background(), store.APITokenRecord{
-		TenantID: tenant, TokenHash: hash, Subject: subject, Scopes: scopes,
+		TenantID: tenant, TokenHash: hash, Subject: subject, MintedBy: subject, Scopes: scopes,
 	}); err != nil {
 		t.Fatalf("seed api token: %v", err)
 	}

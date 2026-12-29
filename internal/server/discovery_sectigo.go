@@ -114,7 +114,7 @@ func (p *sectigoDiscovery) read(ctx context.Context, client *http.Client, token 
 	}
 	req.Header.Set("Authorization", secrettext.Prefixed("Bearer ", token))
 	req.Header.Set("Accept", accept)
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) // #nosec G704 -- the source's saved endpoint, through the egress-guarded client (CWE-918)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -18,8 +18,19 @@ import "time"
 const (
 	// DestinationExpiry carries certificate-expiration alerts (F6).
 	DestinationExpiry = "notification.expiry"
+	// DestinationExpiryOwner carries one separately authorized personal notice.
+	DestinationExpiryOwner = "notification.expiry_owner"
 	// DestinationRenewalFailure carries a failed lifecycle renewal attempt.
 	DestinationRenewalFailure = "notification.renewal_failure"
+	// DestinationAgentOffline carries the news that an agent that renews certificates
+	// has been quiet for longer than its sites can wait.
+	DestinationAgentOffline = "notification.agent_offline"
+	// DestinationCertificateEnded carries the end of certificates that nobody was told
+	// about before they ended, such as while the control plane was off.
+	DestinationCertificateEnded = "notification.certificate_ended"
+	// DestinationRenewalRecovered carries the end of a renewal incident: the
+	// identity is deployed again after a failed renewal.
+	DestinationRenewalRecovered = "notification.renewal_recovered"
 	// DestinationCTLog carries Certificate Transparency monitoring alerts
 	// (F17) — a sibling destination on the same notification surface, so the
 	// same channel integrations (Slack, Teams, email, ... F29) consume both.
@@ -71,6 +82,9 @@ const (
 	// host stop could not be verified. It is separate from ordinary endpoint
 	// verification because a compromised leaf may still be serving.
 	DestinationContainment = "notification.containment"
+	// DestinationAgentJob carries the end of an agent job that cannot go on
+	// by itself: its result could not be recorded, or its report was set aside.
+	DestinationAgentJob = "notification.agent_job"
 	// DestinationComplianceReport announces a signed scheduled report on the
 	// channels its schedule names (A103). The notice references the archived
 	// report; it never carries the report body.
@@ -78,6 +92,11 @@ const (
 	// DestinationBillingSync carries the Provider billing sync's held and
 	// failed period alerts (MSP-2).
 	DestinationBillingSync = "notification.billing_sync"
+	// DestinationAccessReview asks a reviewer, or whom the review escalates to,
+	// about rows of a recurring access review.
+	DestinationAccessReview = "notification.access_review"
+	// DestinationPAMCase tells the lead of a case that something it keeps changed.
+	DestinationPAMCase = "notification.pam_case"
 )
 
 // Alert kinds.
@@ -86,6 +105,13 @@ const (
 	// approaching expiry.
 	KindCertificateExpiry = "certificate.expiry"
 	KindRenewalFailed     = "identity.renewal_failed"
+	// KindRenewalRecovered ends a renewal incident: after a failed renewal the
+	// identity is deployed again, by a retried renewal or by an operator who
+	// accepted the certificate it serves.
+	KindRenewalRecovered = "identity.renewal_recovered"
+	// KindRevokedInService means that endpoints still present certificates that were revoked
+	// together with their identities, which nothing renews or replaces any more.
+	KindRevokedInService = "certificate.revoked_in_service"
 	// KindUnexpectedIssuance marks an alert raised because a certificate was
 	// found in a CT log for a watched domain that trstctl did not expect —
 	// shadow IT or rogue issuance (F17).
@@ -93,6 +119,9 @@ const (
 	// KindCredentialDrift marks an alert raised because a credential no longer
 	// matches the state the agent/control plane declared.
 	KindCredentialDrift = "credential.drift" // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
+	// KindHostFileChanged says that a certificate or key file an agent installed
+	// was deleted, replaced or opened to more accounts.
+	KindHostFileChanged = "host.file_changed"
 	// KindResponseIntegration marks an operator-dispatched incident/remediation
 	// response packet for chat notification integrations.
 	KindResponseIntegration = "response.integration"
@@ -108,6 +137,9 @@ const (
 	// KindEmergencyRespondersChanged reports a replacement of the principals
 	// who can bypass ordinary access review. It carries identities only.
 	KindEmergencyRespondersChanged = "access.emergency_responders_changed"
+	// KindSigningKeyStopped tells the approval channels that one person switched a
+	// code-signing key off.
+	KindSigningKeyStopped = "code_signing.key_stopped"
 	// KindCAHorizon marks a CA authority crossing into a tighter expiry band
 	// (H5). Replacing a trust anchor is a quarters-long program, so this fires
 	// years ahead and again at each tightening.
@@ -135,11 +167,27 @@ const (
 	KindRevocationHealth       = "revocation.health"
 	KindOwnershipReattestation = "ownership.reattestation_requested"
 	KindOwnershipHandoff       = "ownership.handoff"
-	KindComplianceReportReady  = "compliance.report_ready"
-	KindRestoreDrillFailed     = "backup.restore_drill_failed"
-	KindRestoreDrillSkipped    = "backup.restore_drill_skipped"
-	KindRestoreDrillObjective  = "backup.restore_drill_objective_breached"
-	KindUrgentRisk             = "risk.urgent"
+	// KindOwnershipRoleRequest asks one named person to accept the role an owner record gives them.
+	KindOwnershipRoleRequest = "ownership.role_requested"
+	// KindKeyCompromised tells the person who answers for a certificate, and the
+	// deputy, that its private key was compromised.
+	KindKeyCompromised = "certificate.key_compromised"
+	// KindCompromiseDeclared tells the team's channels of one revocation for compromise.
+	KindCompromiseDeclared = "compromise.declared"
+	// KindEmergencyCertificate tells the team that an offline emergency certificate was used.
+	KindEmergencyCertificate = "breakglass.certificate_issued"
+	// KindProviderAccess tells a customer's administrators what their provider did or asks.
+	KindProviderAccess = "provider.access"
+	// KindSignInChanged tells the administrators that the way into the organization changed.
+	KindSignInChanged = "access.sign_in_changed"
+	// KindSitesHandedOver tells the person who answers for sites, and the
+	// deputy, that somebody else looks after them now.
+	KindSitesHandedOver       = "identity.sites_handed_over"
+	KindComplianceReportReady = "compliance.report_ready"
+	KindRestoreDrillFailed    = "backup.restore_drill_failed"
+	KindRestoreDrillSkipped   = "backup.restore_drill_skipped"
+	KindRestoreDrillObjective = "backup.restore_drill_objective_breached"
+	KindUrgentRisk            = "risk.urgent"
 	// KindSessionRiskAlert (A275): a command in a privileged session matched
 	// an alert rule of its access template; the alert links the recording.
 	KindSessionRiskAlert = "pam.session.risk"
@@ -159,9 +207,38 @@ const (
 	// so a use of the bait is not seen until it can.
 	KindHoneyTokenWatchGap        = "honeytoken.watch_gap"
 	KindEndpointContainmentFailed = "endpoint.containment_failed"
+	// KindAgentResultNotRecorded means a host finished a job and the control
+	// plane could not record its result, so the job was ended.
+	KindAgentResultNotRecorded = "agent.result_not_recorded"
+	// KindHeldKeyNotProven means a host was asked to prove that it holds the key of a
+	// certificate it reported, and did not: nothing was signed for it.
+	KindHeldKeyNotProven = "agent.held_key_not_proven"
+	// KindAgentKeyReused means that two holders of one agent key asked to renew.
+	KindAgentKeyReused = "agent.key_in_two_places"
+	// KindAgentOffline means an agent that renews certificates has been quiet for longer
+	// than its sites can wait.
+	KindAgentOffline = "agent.offline"
+	// KindValidationRecordLeft means a domain validation TXT record that
+	// trstctl made could not be removed for a day.
+	KindValidationRecordLeft = "dns.validation_record_left"
+	// KindRevocationRefused means a CA refused to revoke a certificate, which
+	// is still trusted.
+	KindRevocationRefused = "certificate.revocation_refused"
+	// KindCertificateEnded means certificates in service ended without a warning before.
+	KindCertificateEnded = "certificate.ended"
+	// KindDeliveryFailed means a new certificate did not reach its destination.
+	KindDeliveryFailed = "identity.delivery_failed"
+	// KindCAReplacement means a CA moved a renewal window forward.
+	KindCAReplacement = "certificate.ca_replacement"
 	// KindScopedSyncDeliveryFailed (A237-L4): a scoped secret sync could not
 	// write or delete a destination key it manages.
 	KindScopedSyncDeliveryFailed = "secret.scoped_sync.delivery_failed" // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
+	// KindSecretChangedOutside means somebody changed, at its target, a secret that a
+	// scoped sync keeps there.
+	KindSecretChangedOutside = "secret.changed_outside" // #nosec G101 -- identifier/constant matching the secret-name heuristic; no credential value present (CWE-798)
+	// KindTargetRefuses means a cloud account or another target has refused the same
+	// work three times; trstctl goes on trying.
+	KindTargetRefuses = "target.refused"
 	// KindBillingSyncHeld and KindBillingSyncFailed (MSP-2): a customer's
 	// usage period was not sent to a billing target because it cannot be
 	// signed, or its delivery failed for good.
@@ -170,6 +247,22 @@ const (
 	// KindPSATicketFailed (MSP-3): opening, noting or closing a customer's
 	// PSA ticket failed for good.
 	KindPSATicketFailed = "psa_ticket.failed"
+	// KindCMDBConflict says that a ServiceNow record needs a person: somebody
+	// changed a field that trstctl writes, or the record is doubled or gone.
+	KindCMDBConflict = "cmdb.sync_conflict"
+	// KindPolicyDrift says that a setting differs from the release of a center,
+	// or that the exemption of one has ended.
+	KindPolicyDrift = "policy_fleet.drift"
+	// KindChannelFailing says that a notification channel has failed several times in a
+	// row. It goes out through the other channels of the installation, since the failing
+	// one cannot carry it.
+	KindChannelFailing = "notification.channel_failing"
+	// KindAccessReviewWaiting tells one person which access review rows or
+	// exceptions wait for them.
+	KindAccessReviewWaiting = "access.review_waiting"
+	// KindCaseHoldEnded tells one person that a legal hold that their work relies
+	// on was ended somewhere else. It names no case, session or person.
+	KindCaseHoldEnded = "access.hold_ended"
 )
 
 // Alert severity tiers. Low is the safe fallback tier for unknown or missing
@@ -212,28 +305,49 @@ type Alert struct {
 	RotationRunID          string     `json:"rotation_run_id,omitempty"`
 	// SessionID and RecordingPath name a privileged session and the console
 	// page that opens its recording (A275).
-	SessionID            string           `json:"session_id,omitempty"`
-	RecordingPath        string           `json:"recording_path,omitempty"`
-	FinalReceived        *bool            `json:"final_received,omitempty"`
-	RenewalJobID         int64            `json:"renewal_job_id,omitempty"`
-	RenewalAttempt       int              `json:"renewal_attempt,omitempty"`
-	Subject              string           `json:"subject,omitempty"`
-	Serial               string           `json:"serial,omitempty"`
-	NotAfter             time.Time        `json:"not_after,omitempty"`
-	Detail               string           `json:"detail,omitempty"`
-	Severity             string           `json:"severity,omitempty"`
-	RoutingPolicyID      string           `json:"routing_policy_id,omitempty"`
-	TargetChannel        string           `json:"target_channel,omitempty"`
-	ThresholdDays        *int             `json:"threshold_days,omitempty"`
-	OwnerID              string           `json:"owner_id,omitempty"`
-	OwnerName            string           `json:"owner_name,omitempty"`
-	OwnerEmail           string           `json:"owner_email,omitempty"`
+	SessionID      string `json:"session_id,omitempty"`
+	RecordingPath  string `json:"recording_path,omitempty"`
+	FinalReceived  *bool  `json:"final_received,omitempty"`
+	RenewalJobID   int64  `json:"renewal_job_id,omitempty"`
+	RenewalAttempt int    `json:"renewal_attempt,omitempty"`
+	Subject        string `json:"subject,omitempty"`
+	// Headline replaces the first words of the alert's kind where they would say
+	// the wrong thing.
+	Headline string `json:"headline,omitempty"`
+	Serial   string `json:"serial,omitempty"`
+	// Place is where the certificate is deployed, when trstctl knows.
+	Place string `json:"place,omitempty"`
+	// LinkBase is the public address of the console, set by the dispatcher for one
+	// delivery. It is never stored or sent on.
+	LinkBase string `json:"-"`
+	// Link leads to the page to act on, IdentityName is what the identity is called, and
+	// References are the IDs behind the names in the texts. All three are set for one
+	// delivery, never stored.
+	Link               string           `json:"link,omitempty"`
+	IdentityName       string           `json:"-"`
+	References         []AlertReference `json:"references,omitempty"`
+	NotAfter           time.Time        `json:"not_after,omitempty"`
+	Detail             string           `json:"detail,omitempty"`
+	Severity           string           `json:"severity,omitempty"`
+	RoutingPolicyID    string           `json:"routing_policy_id,omitempty"`
+	TargetChannel      string           `json:"target_channel,omitempty"`
+	TestChannelBinding string           `json:"test_channel_binding,omitempty"`
+	ThresholdDays      *int             `json:"threshold_days,omitempty"`
+	OwnerID            string           `json:"owner_id,omitempty"`
+	// MoreOwnerIDs are further owners whose names are in what the alert is about.
+	MoreOwnerIDs []string `json:"more_owner_ids,omitempty"`
+	OwnerName    string   `json:"owner_name,omitempty"`
+	OwnerEmail   string   `json:"owner_email,omitempty"`
+	// OwnerAddresses are filled in as the notice is sent: the addresses of the owner that a
+	// mail channel adds to its list. They are never stored or serialized.
+	OwnerAddresses       []string         `json:"-"`
 	EscalationRecipients []AlertRecipient `json:"escalation_recipients,omitempty"`
 	// Recipient names the one person the alert is addressed to (A258-L2: an
 	// approver notified by name). Only a channel that addresses people
 	// (RecipientChannel) delivers it, to that person alone; routing policy
 	// does not widen it.
 	Recipient *AlertRecipient `json:"recipient,omitempty"`
+	Response  *ExpiryRequest  `json:"expiry_response,omitempty"`
 
 	// CA calendar fields (H5), set only on KindCAHorizon and
 	// KindCAValidityCompression. AuthorityID names the CA rather than a

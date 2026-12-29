@@ -98,13 +98,17 @@ func TestServedAccessAdminOnboardsAndOffboardsDistinctApprover(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("create requester token role = %d body=%s", code, body)
 	}
+	assertRoleHolders(t, ts, adminToken, "requester-token-writer", 0)
 	upsertMember(t, ts, adminToken, "requester", []string{"ra-officer", "requester-token-writer"})
+	assertRoleHolders(t, ts, adminToken, "requester-token-writer", 1)
 	assertAccessMemberEvidenceOrderAUD68(t, ctx, log, tenantID, "requester")
-	upsertMember(t, ts, adminToken, "issuer", []string{"operator"})
-	upsertMember(t, ts, adminToken, "approver-one", []string{"operator"})
-	upsertMember(t, ts, adminToken, "approver-two", []string{"operator"})
-
 	requesterBootstrap := seedServedAPIToken(t, ctx, st, tenantID, "requester", []string{string(authz.AccessWrite), string(authz.IdentitiesWrite), string(authz.CertsRequest)})
+	// From the first person on who can decide access changes, the grant of a role that
+	// decides needs the two approvals of this deployment.
+	otherAdministrator := seedServedAPIToken(t, ctx, st, tenantID, "access-administrator", []string{string(authz.AccessWrite)})
+	for _, subject := range []string{"issuer", "approver-one", "approver-two"} {
+		grantWithSecondPerson(t, ts, adminToken, subject, "operator", requesterBootstrap, otherAdministrator)
+	}
 	issuerBootstrap := seedServedAPIToken(t, ctx, st, tenantID, "issuer", []string{string(authz.AccessWrite), string(authz.IdentitiesWrite), string(authz.CertsIssue), string(authz.CertsRequest)})
 	requesterToken := createServedToken(t, ts, requesterBootstrap, "requester", []string{string(authz.IdentitiesWrite), string(authz.CertsRequest)})
 	issuerToken := createServedToken(t, ts, issuerBootstrap, "issuer", []string{string(authz.IdentitiesWrite), string(authz.CertsIssue), string(authz.CertsRequest)})
@@ -160,6 +164,31 @@ func TestServedAccessAdminOnboardsAndOffboardsDistinctApprover(t *testing.T) {
 	}
 }
 
+// The console says how many people a change of a custom role reaches, from this count.
+func assertRoleHolders(t *testing.T, ts *httptest.Server, token, name string, want int) {
+	t.Helper()
+	code, body := doBearer(t, ts, http.MethodGet, "/api/v1/access/roles", token, "", nil)
+	var listed struct {
+		Items []struct {
+			Name    string `json:"name"`
+			Holders *int   `json:"holders"`
+		} `json:"items"`
+	}
+	if code != http.StatusOK || json.Unmarshal(body, &listed) != nil {
+		t.Fatalf("role catalog = %d body=%s", code, body)
+	}
+	for _, role := range listed.Items {
+		if role.Name != name {
+			continue
+		}
+		if role.Holders == nil || *role.Holders != want {
+			t.Fatalf("role %s holders = %v, want %d; body=%s", name, role.Holders, want, body)
+		}
+		return
+	}
+	t.Fatalf("role %s is not listed: %s", name, body)
+}
+
 func assertAccessMemberEvidenceOrderAUD68(
 	t *testing.T,
 	ctx context.Context,
@@ -203,13 +232,20 @@ func assertAccessMemberEvidenceOrderAUD68(
 	}
 }
 
+// seedServedAPIToken seeds the access key that a person made for themselves.
 func seedServedAPIToken(t *testing.T, ctx context.Context, st *store.Store, tenantID, subject string, scopes []string) string {
+	t.Helper()
+	return seedTokenRecord(t, ctx, st, store.APITokenRecord{TenantID: tenantID, Subject: subject, MintedBy: subject, Scopes: scopes})
+}
+
+func seedTokenRecord(t *testing.T, ctx context.Context, st *store.Store, record store.APITokenRecord) string {
 	t.Helper()
 	raw, hash, err := auth.GenerateAPIToken()
 	if err != nil {
 		t.Fatalf("generate API token: %v", err)
 	}
-	if _, err := st.CreateAPIToken(ctx, store.APITokenRecord{TenantID: tenantID, TokenHash: hash, Subject: subject, Scopes: scopes}); err != nil {
+	record.TokenHash = hash
+	if _, err := st.CreateAPIToken(ctx, record); err != nil {
 		t.Fatalf("seed API token: %v", err)
 	}
 	token := secrettext.String(raw)
@@ -241,6 +277,16 @@ func upsertMember(t *testing.T, ts *httptest.Server, adminToken, subject string,
 	if code != http.StatusOK {
 		t.Fatalf("upsert member %s = %d, want 200; body=%s", subject, code, body)
 	}
+}
+
+// grantWithSecondPerson gives a role that decides requests: somebody else approves the grant.
+func grantWithSecondPerson(t *testing.T, ts *httptest.Server, adminToken, subject, role string, approvers ...string) {
+	t.Helper()
+	afterASecondPerson(t, ts, func() (int, []byte) {
+		return doBearer(t, ts, http.MethodPut, "/api/v1/access/members/"+subject, adminToken, "member-"+subject, map[string]any{
+			"display_name": subject, "roles": []string{role}, "source": "manual", "reason": "joins the PKI team",
+		})
+	}, approvers...)
 }
 
 func createServedToken(t *testing.T, ts *httptest.Server, adminToken, subject string, scopes []string) string {

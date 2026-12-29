@@ -92,11 +92,14 @@ func TestCatchUpPreservesCompletedWorkloadSourceReplacement(t *testing.T) {
 			t.Fatalf("source event %d receipt=%t, err=%v", event.Sequence, applied, err)
 		}
 	}
+	inline := len(recording.sequences)
 	if err := projector.ProjectCatchUp(ctx, log); err != nil {
 		t.Fatalf("catch-up after inline projection: %v", err)
 	}
-	if len(recording.sequences) != 3 {
-		t.Fatalf("extension replayed %d source events, want 3", len(recording.sequences))
+	// Core skips what already has a receipt; the extension still receives the
+	// three source events of the catch-up, on top of what it holds.
+	if replayed := len(recording.sequences) - inline; replayed != 3 {
+		t.Fatalf("extension replayed %d source events, want 3", replayed)
 	}
 	if quarantined, err := st.ProjectionTenantQuarantined(ctx, tenantA); err != nil || quarantined {
 		t.Fatalf("replacement tenant quarantined=%t, err=%v", quarantined, err)

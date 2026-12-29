@@ -25,15 +25,22 @@ type CertificateKeyObservation struct {
 }
 
 // ListCertificateKeyObservations returns the newest private-key observations
-// whose public-key fingerprint is spkiSHA256, from agent inventory sources only.
+// whose public-key fingerprint is spkiSHA256, from agent inventory sources only,
+// and only where the key is still there (currentSightingsSQL).
 func (s *Store) ListCertificateKeyObservations(ctx context.Context, tenantID, spkiSHA256 string) ([]CertificateKeyObservation, error) {
 	var out []CertificateKeyObservation
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
-			`SELECT COALESCE(s.config->>'agent', ''), f.ref, f.metadata, f.first_seen_at, f.last_seen_at
-			   FROM discovery_findings f
-			   JOIN discovery_sources s ON s.tenant_id = f.tenant_id AND s.id = f.source_id
-			  WHERE f.tenant_id = $1 AND f.kind = 'private_key' AND f.fingerprint = $2 AND s.kind = 'agent'
+			`WITH read AS MATERIALIZED (
+			       SELECT df.id, df.kind, df.ref
+			         FROM discovery_findings df
+			        WHERE df.tenant_id = $1 AND df.kind = 'private_key' AND df.fingerprint = $2
+			          AND `+notClosedByPersonSQL+`),
+			     `+currentSightingsSQL+`
+			 SELECT COALESCE(s.config->>'agent', ''), f.ref, f.metadata, f.first_seen_at, f.last_seen_at
+			   FROM shown f
+			   JOIN discovery_sources s ON s.tenant_id = $1 AND s.id = f.source_id
+			  WHERE s.kind = 'agent'
 			  ORDER BY f.last_seen_at DESC, f.ref
 			  LIMIT $3`, tenantID, spkiSHA256, MaxCertificateKeyObservations)
 		if err != nil {

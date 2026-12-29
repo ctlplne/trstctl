@@ -173,7 +173,7 @@ func TestServedAuditCollectorKeepsSourceAndUsesCurrentProtectedDetails(t *testin
 
 func TestAuditFeedSourceFailuresHaveDistinctClosedStatus(t *testing.T) {
 	for _, detail := range []string{"server: collector source reader is unavailable", "server: collector source unavailable", "server: collector commitment changed"} {
-		if got := auditFeedFailureCode(errors.New(detail)); got != "collector_source_unavailable" {
+		if got := auditsink.FailureReason(errors.New(detail)); got != "collector_source_unavailable" {
 			t.Fatalf("source failure classified as %q", got)
 		}
 	}

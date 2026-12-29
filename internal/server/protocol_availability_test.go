@@ -30,7 +30,7 @@ func TestServedProtocolAvailability(t *testing.T) {
 			h := newOperatingServedHarness(t, protocols)
 			registerServedTenantID(t, h, other, "Independent tenant")
 			for _, tenant := range []string{h.tenant, other} {
-				token := seedScopedToken(t, h.store, tenant, "capabilities:read", "certs:read", "issuers:write")
+				token := seedScopedToken(t, h.store, tenant, "capabilities:read", "certs:read", "issuers:read", "issuers:write")
 				status, raw := secretsReq(t, h, http.MethodGet, "/api/v1/capabilities", token, nil)
 				var view struct {
 					Operations []struct {
@@ -50,11 +50,13 @@ func TestServedProtocolAvailability(t *testing.T) {
 				full := mode == "all" && tenant == h.tenant
 				keys := mode != "off" && tenant == h.tenant
 				expected := map[string]check{
-					"getSSHStatus":         {full, "/api/v1/ssh/status"},
-					"getSSHKRLFleet":       {full, "/api/v1/ssh/krl/receipts"},
-					"getOIDCIssuer":        {full, "/api/v1/workloads/oidc-issuer"},
-					"listWorkloadJWTKeys":  {keys, "/api/v1/workloads/jwt-keys"},
-					"rotateWorkloadJWTKey": {keys, ""},
+					"getProtocolProfile":      {false, "/api/v1/setup/protocols"},
+					"activateProtocolProfile": {false, ""},
+					"getSSHStatus":            {full, "/api/v1/ssh/status"},
+					"getSSHKRLFleet":          {full, "/api/v1/ssh/krl/receipts"},
+					"getOIDCIssuer":           {full, "/api/v1/workloads/oidc-issuer"},
+					"listWorkloadJWTKeys":     {keys, "/api/v1/workloads/jwt-keys"},
+					"rotateWorkloadJWTKey":    {keys, ""},
 				}
 				for _, op := range view.Operations {
 					want, ok := expected[op.ID]

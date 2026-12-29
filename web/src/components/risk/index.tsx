@@ -41,3 +41,22 @@ export function useRisk(options?: RiskQuery): { loading: boolean; data: RiskItem
   }, [sort, minScore, privilege, owner]);
   return state;
 }
+
+/** The server's count of every credential the query matches, not of the rows a list returns. */
+export function useRiskTotal(options?: Pick<RiskQuery, "owner">): number | null {
+  const [total, setTotal] = useState<number | null>(null);
+  const owner = options?.owner;
+  useEffect(() => {
+    let active = true;
+    const read = typeof api.riskRanking === "function" ? api.riskRanking : null;
+    if (!read) return;
+    Promise.resolve()
+      .then(() => read({ owner, limit: 1 }))
+      .then((list) => active && setTotal(typeof list?.total === "number" ? list.total : null))
+      .catch(() => active && setTotal(null));
+    return () => {
+      active = false;
+    };
+  }, [owner]);
+  return total;
+}

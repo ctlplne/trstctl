@@ -1100,12 +1100,16 @@ func TestLegacyApprovedCodeSigningFenceWithoutRetainedEventRejectsSemanticDrift(
 		t.Fatalf("claim corrupt legacy fence = created %t err=%v", created, err)
 	}
 
-	if _, err := Build(ctx, Deps{
+	// The start goes on: one command that contradicts its record concerns nobody else. Nothing is
+	// signed for it, and it stays where it is, as the checks below say.
+	restarted, err := Build(ctx, Deps{
 		Store: h.store, Log: h.log, Signer: h.signer,
 		SignAuthorizer: h.authz, CACertFile: h.caFile,
-	}); !errors.Is(err, store.ErrIdempotencyConflict) {
-		t.Fatalf("restart with corrupt legacy semantic = %v, want ErrIdempotencyConflict", err)
+	})
+	if err != nil {
+		t.Fatalf("a restart with one corrupt legacy command: %v", err)
 	}
+	cleanupServedServer(t, restarted)
 	if _, found, err := h.log.EventByID(ctx, event.ID); err != nil || found {
 		t.Fatalf("corrupt legacy fence appended event = found %t err=%v", found, err)
 	}
@@ -1268,11 +1272,14 @@ func TestCodeSigningPolicyFailureProjectsTerminalWithoutRetry(t *testing.T) {
 	}
 	t.Cleanup(inner.Destroy)
 	signer := &countingOperationSigner{DigestSigner: inner}
+	// The policy allows the request when it arrives and denies it when the
+	// worker signs, as a policy changed in between does.
+	var denied atomic.Bool
 	h := newServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.CodeSigning = CodeSigningConfig{
 			Keys: codeSigningKeyMap{keys: map[string]crypto.DigestSigner{"release-key": signer}},
 			Gate: codeSigningGateFunc(func(context.Context, string, string, string, string) (bool, string) {
-				return false, "explicit policy denial"
+				return !denied.Load(), "explicit policy denial"
 			}),
 		}
 	})
@@ -1285,6 +1292,7 @@ func TestCodeSigningPolicyFailureProjectsTerminalWithoutRetry(t *testing.T) {
 		return submitErr
 	})
 	command := loadCodeSigningOutboxMessage(t, h.store, h.tenant, op.CommandOutboxID)
+	denied.Store(true)
 	if err := h.srv.obHandler.Deliver(context.Background(), command); err != nil {
 		t.Fatalf("terminal policy delivery should be acknowledged after projection: %v", err)
 	}

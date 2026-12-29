@@ -27,7 +27,7 @@ func (a *API) removedFromSource(ctx context.Context, tenantID string, findings [
 	var certificates []string
 	sources := map[string]bool{}
 	for _, f := range findings {
-		if f.Kind == "x509_certificate" {
+		if f.Kind == "x509_certificate" || f.Kind == "private_key" {
 			certificates = append(certificates, f.ID)
 		}
 		if completeInventoryKind(f.Kind) {
@@ -68,6 +68,25 @@ func (a *API) withRemovedFromSource(ctx context.Context, tenantID string, findin
 			at := at
 			items[i].RemovedAt = &at
 		}
+	}
+	return nil
+}
+
+// withSameCertificateSources names, on each finding, the other sources that found the same certificate
+// at the same place.
+func (a *API) withSameCertificateSources(ctx context.Context, tenantID string, items []discoveryFindingResponse) error {
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		if item.Fingerprint != "" {
+			ids = append(ids, item.ID)
+		}
+	}
+	others, err := a.store.OtherSourcesOfFindings(ctx, tenantID, ids)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		items[i].SameCertificateSources = others[items[i].ID]
 	}
 	return nil
 }

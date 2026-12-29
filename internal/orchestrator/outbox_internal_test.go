@@ -564,6 +564,36 @@ func TestOutboxDeferredUntilNativeExpiryDoesNotPollOrUseRetryBudget(t *testing.T
 	}
 }
 
+// A failure that the receiver counts against a limit of its own uses an attempt
+// and makes the next one wait, longer than the backoff would.
+func TestOutboxRetryNoSoonerThanDelaysTheNextAttempt(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	ob := orchestrator.NewOutbox(s,
+		orchestrator.WithBackoff(func(int) time.Duration { return time.Second }),
+		orchestrator.WithNow(func() time.Time { return now }),
+	)
+	id := enqueue(t, s, ob, orchestrator.Entry{
+		TenantID: tenantA, Destination: "test.no-sooner", IdempotencyKey: "no-sooner", Payload: []byte(`{}`),
+	})
+	now = time.Now().UTC().Add(time.Second).Truncate(time.Microsecond)
+	handler := orchestrator.HandlerFunc(func(context.Context, orchestrator.Message) error {
+		return fmt.Errorf("delivery: %w", orchestrator.RetryNoSoonerThan(errors.New("refused"), 10*time.Minute))
+	})
+	if n, err := ob.Dispatch(ctx, handler); err != nil || n != 1 {
+		t.Fatalf("dispatch = (%d, %v)", n, err)
+	}
+	var next time.Time
+	var attempts int
+	if err := s.SystemPool().QueryRow(ctx, `SELECT next_attempt_at, attempts FROM outbox WHERE id = $1`, id).Scan(&next, &attempts); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 1 || !next.Equal(now.Add(10*time.Minute)) {
+		t.Fatalf("attempts %d, next at %s; want one used and the next 10 minutes on from %s", attempts, next, now)
+	}
+}
+
 type terminalFailureFixture struct {
 	called bool
 }

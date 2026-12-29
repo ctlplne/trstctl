@@ -3,7 +3,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,10 +17,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/protocols/bodylimit"
 	"trstctl.com/trstctl/internal/protocols/spiffe"
@@ -65,6 +71,9 @@ type sshProtocol struct {
 	// direct (non-attested) user certificate may carry. Empty refuses direct user
 	// certificates.
 	userPrincipals []string
+	// userRules is protocols.ssh_user_certificate_rules, which holds the raw
+	// user route as it holds the API's.
+	userRules []config.SSHUserCertificateRule
 	// hostPrincipals is protocols.ssh_host_principals: exact operator-approved
 	// host identities. Empty refuses host certificates on both served routes.
 	hostPrincipals []string
@@ -73,9 +82,12 @@ type sshProtocol struct {
 	attestedPrincipalClaims []string
 
 	// krlVersion is the monotonic OpenSSH KRL version a host uses to reject an older
-	// KRL; it counts the tenant revocation events applied, so replicas at the same
+	// KRL; it advances only on tenant publication events, so replicas at the same
 	// log position serve the same version.
 	krlVersion atomic.Uint64
+	// Guarded by syncMu. These travel with the staged version during replay.
+	krlTimestamps  bool
+	krlGeneratedAt time.Time
 
 	// The served KRL is a read model of the tenant's ssh.cert.revoked events
 	// (AN-2). syncMu serializes catch-up; applied is the highest event sequence
@@ -98,6 +110,13 @@ type sshProtocol struct {
 	// revocation: served lists only grow, and a host refuses one that drops a
 	// revocation it enforces.
 	listedIn map[string]uint64
+	// signedContent is the list signed last, signed its bytes with the CA's
+	// signature, and signedVersion the highest version signed; all guarded by
+	// signMu.
+	signMu        sync.Mutex
+	signedContent []byte
+	signed        []byte
+	signedVersion uint64
 }
 
 type sshKRLRebuild struct {
@@ -127,10 +146,11 @@ const sshKRLSyncTimeout = 5 * time.Second
 const sshKRLSyncInterval = 2 * time.Second
 
 // A public host poll must not make one request consume an arbitrarily long
-// source tail. A lagging replica advances in finite pages and refuses to serve
-// a partial KRL until it reaches the captured head. Startup is a separate
-// recovery operation and must rebuild the entire retained source before HTTP.
-const sshKRLRequestReplayLimit uint64 = 1024
+// source tail. A lagging replica advances in finite pages, as many as fit in the
+// request's time, and refuses to serve a partial KRL until it reaches the
+// captured head. Startup is a separate recovery operation and must rebuild the
+// entire retained source before HTTP.
+const sshKRLRequestReplayLimit uint64 = 8192
 
 var errSSHKRLBehind = errors.New("server: SSH revocation projection is behind the event log")
 
@@ -151,7 +171,10 @@ func newSSHProtocol(ca *ssh.CA, tenantID string, guard sshMutationGuard, workflo
 	mux := http.NewServeMux()
 	// Public trust material — a host must read these before it can trust anything.
 	mux.HandleFunc("GET /ssh/ca", p.authorityKey)
-	mux.HandleFunc("GET /ssh/krl", p.serveKRL)
+	mux.HandleFunc("GET /ssh/krl", func(w http.ResponseWriter, r *http.Request) {
+		p.serveKRL(w, r, func() ([]byte, error) { return p.KRLBytes(), nil })
+	})
+	mux.HandleFunc("GET /ssh/krl/signed", func(w http.ResponseWriter, r *http.Request) { p.serveKRL(w, r, p.signedKRL) })
 	mux.HandleFunc("GET /ssh/krl/resets", p.serveKRLResets)
 	// Mutating routes: issuance needs certs:issue; revocation needs certs:write,
 	// the authority the product revoke route requires.
@@ -206,6 +229,9 @@ func readSSHJSON(r *http.Request, v any) error {
 	if err != nil {
 		return api.ProtocolRequestError(http.StatusBadRequest, "ssh: cannot read body")
 	}
+	if err := inputtext.OneSpelling(body); errors.Is(err, inputtext.ErrSecondSpelling) {
+		return api.ProtocolRequestError(http.StatusBadRequest, "ssh: "+err.Error())
+	}
 	if err := json.Unmarshal(body, v); err != nil {
 		return api.ProtocolRequestError(http.StatusBadRequest, "ssh: malformed request")
 	}
@@ -222,7 +248,7 @@ func (p *sshProtocol) issue(certificateType string) api.ProtocolMutationFunc {
 		if err := readSSHJSON(r, &req); err != nil {
 			return 0, nil, err
 		}
-		issued, err := p.workflow.IssueSSHCertificate(ctx, tenantID, r.Header.Get("Idempotency-Key"), api.SSHCertificateRequest{
+		request := api.SSHCertificateRequest{
 			CertificateType: certificateType,
 			PublicKey:       req.PublicKey,
 			KeyID:           req.KeyID,
@@ -230,7 +256,11 @@ func (p *sshProtocol) issue(certificateType string) api.ProtocolMutationFunc {
 			TTLSeconds:      req.TTLSeconds,
 			CriticalOptions: req.CriticalOptions,
 			Extensions:      req.Extensions,
-		})
+		}
+		if err := api.CheckSSHUserRules(ctx, p.userRules, request); err != nil {
+			return 0, nil, err
+		}
+		issued, err := p.workflow.IssueSSHCertificate(ctx, tenantID, r.Header.Get("Idempotency-Key"), request)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -298,6 +328,32 @@ func (p *sshProtocol) restoreRevocations(ctx context.Context, log *events.Log) e
 	return p.syncRevocationsWithLimit(ctx, true, 0)
 }
 
+const eventSSHKRLTimestampEnabled = "ssh.krl.timestamps.enabled"
+const sshKRLTimestampPayload = `{"format":"openssh-generated-date-v1"}`
+
+// enableKRLTimestamps runs once at SSH mount, before serving requests. A host
+// refuses new bytes at an installed nonempty version. A durable format change
+// advances that version exactly once and leaves an empty bootstrap at zero.
+// Concurrent mounts use the same event ID. GET /ssh/krl never writes an event.
+func (p *sshProtocol) enableKRLTimestamps(ctx context.Context) error {
+	if p.krlTimestamps {
+		return nil
+	}
+	id := uuid.NewSHA1(uuid.NameSpaceURL, []byte("trstctl/ssh/krl/generated-date/v1/"+p.tenantID)).String()
+	if _, err := p.log.Append(ctx, events.Event{
+		ID: id, Type: eventSSHKRLTimestampEnabled, TenantID: p.tenantID, Data: []byte(sshKRLTimestampPayload),
+	}); err != nil {
+		return fmt.Errorf("server: record SSH KRL timestamp activation: %w", err)
+	}
+	if err := p.syncRevocationsWithLimit(ctx, true, 0); err != nil {
+		return err
+	}
+	if !p.krlTimestamps {
+		return errors.New("server: SSH KRL timestamp activation missing after replay")
+	}
+	return nil
+}
+
 // syncRevocations applies tenant ssh.cert.revoked events appended since the
 // last source cut this process read, whichever replica appended them. Catch-ups are
 // serialized and coalesced. Unless force is set (startup or after a local
@@ -305,7 +361,17 @@ func (p *sshProtocol) restoreRevocations(ctx context.Context, log *events.Log) e
 // an unchanged generation/head/retained-state snapshot skips the indexed read.
 // Every changed snapshot still passes the full event-history safety floor.
 func (p *sshProtocol) syncRevocations(ctx context.Context, force bool) error {
-	return p.syncRevocationsWithLimit(ctx, force, sshKRLRequestReplayLimit)
+	ctx, cancel := context.WithTimeout(ctx, sshKRLSyncTimeout)
+	defer cancel()
+	// A page of the source is bounded; the request is bounded by its time. After
+	// a burst of events one answer pages to the head instead of failing and
+	// leaving the next requests to cover the rest.
+	for {
+		err := p.syncRevocationsWithLimit(ctx, force, sshKRLRequestReplayLimit)
+		if !errors.Is(err, errSSHKRLBehind) || ctx.Err() != nil {
+			return err
+		}
+	}
 }
 
 func (p *sshProtocol) syncRevocationsWithLimit(ctx context.Context, force bool, limit uint64) error {
@@ -357,11 +423,13 @@ func (p *sshProtocol) syncRevocationsWithLimit(ctx context.Context, force bool, 
 		candidate = &sshProtocol{krl: previous.krl.Clone(), layers: previous.layers.clone(), tenantID: p.tenantID,
 			applied: previous.applied, listedIn: maps.Clone(previous.listedIn)}
 		candidate.krlVersion.Store(previous.krlVersion.Load())
+		candidate.krlTimestamps, candidate.krlGeneratedAt = previous.krlTimestamps, previous.krlGeneratedAt
 	} else {
 		p.rebuild = nil
 		candidate = &sshProtocol{krl: p.krl.Clone(), layers: p.layers.clone(), tenantID: p.tenantID,
 			applied: p.applied, listedIn: map[string]uint64{}}
 		candidate.krlVersion.Store(p.krlVersion.Load())
+		candidate.krlTimestamps, candidate.krlGeneratedAt = p.krlTimestamps, p.krlGeneratedAt
 	}
 	through := before.LastSequence
 	if candidate.applied > through {
@@ -375,7 +443,7 @@ func (p *sshProtocol) syncRevocationsWithLimit(ctx context.Context, force bool, 
 	// use to change the KRL. Omitting a type makes a durable PAM revocation
 	// invisible even though the decoder below knows how to apply it.
 	if err := p.log.ReplayTenantTypesThrough(ctx, p.tenantID, candidate.applied+1, through,
-		[]string{eventSSHCertRevoked, eventSSHKRLAdopted, eventSSHKRLAdoptionReset, projections.EventPAMSessionRevocationRequested, projections.EventPAMSSHSigningRecoveryRequested}, candidate.applyRevocationEvent); err != nil {
+		[]string{eventSSHCertRevoked, eventSSHKRLTimestampEnabled, eventSSHKRLAdopted, eventSSHKRLAdoptionReset, projections.EventPAMSessionRevocationRequested, projections.EventPAMSSHSigningRecoveryRequested}, candidate.applyRevocationEvent); err != nil {
 		return fmt.Errorf("server: replay SSH revocations: %w", err)
 	}
 	after, err := p.log.Snapshot(ctx)
@@ -397,6 +465,9 @@ func (p *sshProtocol) syncRevocationsWithLimit(ctx context.Context, force bool, 
 			p.syncedFrom = time.Time{}
 			return fmt.Errorf("%w: rebuilt %d of %d replacement positions", errSSHKRLBehind, through, before.LastSequence)
 		}
+		if p.krlTimestamps && (!candidate.krlTimestamps || candidate.KRLVersion() == p.KRLVersion() && !candidate.krlGeneratedAt.Equal(p.krlGeneratedAt)) {
+			return errors.New("server: replacement SSH history changed a published KRL generation time")
+		}
 		// A replacement history may narrow the list only by a reset this
 		// process already applied or the replacement itself records.
 		if !candidate.krl.ContainsAll(p.krl) && !candidate.layers.withReleased(candidate.krl).ContainsAll(p.krl) || candidate.krlVersion.Load() < p.krlVersion.Load() {
@@ -405,6 +476,7 @@ func (p *sshProtocol) syncRevocationsWithLimit(ctx context.Context, force bool, 
 	}
 	p.krl = candidate.krl
 	p.layers = candidate.layers
+	p.krlTimestamps, p.krlGeneratedAt = candidate.krlTimestamps, candidate.krlGeneratedAt
 	p.krlVersion.Store(candidate.krlVersion.Load())
 	p.applied = candidate.applied
 	if generationChanged {
@@ -431,6 +503,19 @@ func (p *sshProtocol) syncRevocationsWithLimit(ctx context.Context, force bool, 
 // applyRevocationEvent applies one selected event under syncMu. The caller
 // advances the source cursor to the verified cut, including unrelated gaps.
 func (p *sshProtocol) applyRevocationEvent(event events.Event) error {
+	previous := p.KRLVersion()
+	if event.Type == eventSSHKRLTimestampEnabled && event.TenantID == p.tenantID {
+		var activation struct {
+			Format string `json:"format"`
+		}
+		if err := json.Unmarshal(event.Data, &activation); err != nil || activation.Format != "openssh-generated-date-v1" {
+			return fmt.Errorf("decode SSH KRL format event %d: invalid format", event.Sequence)
+		}
+		if !p.krlTimestamps && previous > 0 {
+			p.krlVersion.Add(1)
+		}
+		p.krlTimestamps = true
+	}
 	if event.Type == eventSSHCertRevoked && event.TenantID == p.tenantID {
 		var req sshRevokeRequest
 		if err := json.Unmarshal(event.Data, &req); err != nil {
@@ -485,6 +570,17 @@ func (p *sshProtocol) applyRevocationEvent(event events.Event) error {
 		}
 		p.Revoke(0, req.KeyID)
 	}
+	if version := p.KRLVersion(); version != previous {
+		if version < previous {
+			return errors.New("server: SSH KRL version exhausted")
+		}
+		if p.krlTimestamps {
+			if event.Time.Unix() <= 0 {
+				return fmt.Errorf("server: missing generation time on SSH KRL event %d", event.Sequence)
+			}
+			p.krlGeneratedAt = event.Time.UTC()
+		}
+	}
 	if event.Sequence > p.applied {
 		p.applied = event.Sequence
 	}
@@ -520,7 +616,10 @@ func (p *sshProtocol) RevokedCount() int {
 // a KRL from any replica lists every revocation recorded more than that long
 // before the request; if it cannot, it answers 503 and the host keeps its last
 // KRL rather than loading an incomplete one.
-func (p *sshProtocol) serveKRL(w http.ResponseWriter, r *http.Request) {
+//
+// The list with the CA's signature has a path of its own. Agents of earlier versions refuse a
+// signed list, and a host that cannot read its list would go on accepting what was revoked.
+func (p *sshProtocol) serveKRL(w http.ResponseWriter, r *http.Request, list func() ([]byte, error)) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Trstctl-Tenant-ID", p.tenantID)
 	ctx, cancel := context.WithTimeout(r.Context(), sshKRLSyncTimeout)
@@ -529,7 +628,11 @@ func (p *sshProtocol) serveKRL(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ssh: the revocation list cannot be brought up to date; keep the last KRL and retry", http.StatusServiceUnavailable)
 		return
 	}
-	der := p.KRLBytes()
+	der, err := list()
+	if err != nil {
+		http.Error(w, "ssh: the revocation list cannot be signed; keep the last KRL and retry", http.StatusServiceUnavailable)
+		return
+	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="trstctl.krl"`)
 	_, _ = w.Write(der)
@@ -546,21 +649,56 @@ func (p *sshProtocol) CA() *ssh.CA { return p.ca }
 func (p *sshProtocol) KRLBytes() []byte {
 	p.syncMu.Lock()
 	defer p.syncMu.Unlock()
-	return p.krl.DistributeKRL(p.krlVersion.Load())
+	return p.krl.DistributeKRLAt(p.krlVersion.Load(), p.krlGeneratedAt)
+}
+
+// errSSHKRLVersionBackwards stops a list whose version is lower than one
+// already signed here. Hosts refuse such a list; signing it would only make a
+// replica look newer than it is.
+var errSSHKRLVersionBackwards = errors.New("server: the SSH revocation list version would go backwards")
+
+// signedKRL is the current list with the SSH CA's signature, made in the
+// signer. One content is signed once: the same bytes answer every read until
+// the list changes, so a host sees the same digest on every poll.
+func (p *sshProtocol) signedKRL() ([]byte, error) {
+	content := p.KRLBytes()
+	p.signMu.Lock()
+	defer p.signMu.Unlock()
+	if p.signedContent != nil && bytes.Equal(p.signedContent, content) {
+		return p.signed, nil
+	}
+	if len(content) < 20 || binary.BigEndian.Uint64(content[12:20]) < p.signedVersion {
+		return nil, errSSHKRLVersionBackwards
+	}
+	signed, err := p.ca.SignKRL(content)
+	if err != nil {
+		return nil, err
+	}
+	p.signedContent, p.signed, p.signedVersion = content, signed, binary.BigEndian.Uint64(content[12:20])
+	return signed, nil
 }
 
 // spiffeProtocol holds the assembled SPIFFE Workload API gRPC server and its UDS
 // path. It is served over the socket by Server.RunSPIFFE (a gRPC service, not on the
 // HTTP mux).
 type spiffeProtocol struct {
+	// entries are the registration entries as the Workload API serves them.
+	entries                []spiffe.RegistrationEntry
 	server                 *spiffe.WorkloadAPIServer
 	socket                 string
 	tenantID               string
 	registrationEntryCount int
 	bulkheadReady          bool
+	// activated is the listener an eval profile's activation bound. It is set
+	// before the activation gate opens and read only after it.
+	activated net.Listener
 	// localWorkloadsServed (A85): protocols.spiffe.serve_local_workloads.
 	localWorkloadsServed bool
 	running              atomic.Bool
+	// hostEntries are the entries the settings name for host agents, and issued
+	// holds the newest SVID fetched for each (epic B8).
+	hostEntries []config.SPIFFEEntry
+	issued      *spiffeIssuanceLedger
 	// wl is the underlying issuance server, kept so the agent channel can reach
 	// it for node-scoped fetches (epic B3). The Workload API server above wraps
 	// the same value for the control plane's own socket; the agent path needs
@@ -627,6 +765,9 @@ func (s *Server) runSPIFFE(ctx context.Context, bound net.Listener) error {
 		return nil
 	}
 	sp := s.protocols.spiffe
+	if bound == nil {
+		bound = sp.activated
+	}
 	sp.running.Store(true)
 	defer sp.running.Store(false)
 	if bound != nil {

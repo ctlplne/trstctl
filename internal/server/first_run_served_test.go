@@ -57,6 +57,8 @@ func newFirstRunLab(t *testing.T, mutate func(*FirstRunSettings), extra ...func(
 	settings := FirstRunSettingsFromConfig(cfg)
 	settings.Fingerprint = strings.Repeat("ab", 32)
 	settings.IsTerminal = func() bool { return false }
+	// The lab is no container, wherever the tests run.
+	settings.InContainer = func() bool { return false }
 	settings.Stderr = lab.stderr
 	settings.Now = lab.clock
 	if mutate != nil {
@@ -154,7 +156,7 @@ func TestFirstRunRegistersOneDefaultOrganizationAndOneLiveSecret(t *testing.T) {
 		t.Fatalf("keygen decision = %+v found=%v err=%v", keygen, found, err)
 	}
 	// The registration names the first-run actor.
-	if ours, err := a.registeredByFirstRun(t.Context(), tenant); err != nil || !ours {
+	if ours, err := registeredByFirstRun(t.Context(), a.log, a.st, tenant); err != nil || !ours {
 		t.Fatalf("registration actor not first-run: %v %v", ours, err)
 	}
 }
@@ -232,6 +234,14 @@ func TestFirstRunClaimedInstallNeverIssuesAgain(t *testing.T) {
 	if state, err := lab.runner().Status(t.Context()); err != nil || state != SetupStatusClaimed {
 		t.Fatalf("status = %q %v", state, err)
 	}
+	// Single sign-on configured later leaves nothing to claim, and the install claimed.
+	withSSO := *lab.deps.FirstRun
+	withSSO.Eligible = false
+	later := lab.deps
+	later.FirstRun = &withSSO
+	if state, err := newFirstRunner(later).Status(t.Context()); err != nil || state != SetupStatusClaimed {
+		t.Fatalf("status with an identity provider = %q %v", state, err)
+	}
 	if err := lab.runner().Run(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -246,6 +256,37 @@ func TestFirstRunClaimedInstallNeverIssuesAgain(t *testing.T) {
 	}
 	if !firstrun.IsMarkedClaimed(lab.link) {
 		t.Fatal("no claimed marker")
+	}
+}
+
+// A claimed install stays claimed after a second organization exists, and nothing
+// can be claimed or issued again. An install nobody claimed stays disabled then.
+func TestFirstRunStatusAfterASecondOrganization(t *testing.T) {
+	lab := newFirstRunLab(t, nil)
+	if err := lab.runner().Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	tenant := lab.soleTenant(t)
+	active, _, _ := lab.h.store.ActiveSetupSecret(t.Context(), tenant)
+	ctx := events.ContextWithActor(t.Context(), events.Actor{Subject: "someone"})
+	registerServerTestTenant(t, lab.h.store, lab.h.log, uuid.NewString(), "Second organization before the claim")
+	if state, err := lab.runner().Status(t.Context()); err != nil || state != SetupStatusDisabled {
+		t.Fatalf("unclaimed install with two organizations = %q %v, want disabled", state, err)
+	}
+	if err := orchestrator.NewOrchestrator(lab.h.log, lab.h.store, nil).RecordInstallClaimed(ctx, tenant, projections.InstallClaimed{
+		SecretID: active.SecretID, ClaimedBy: "admin", ClaimedAt: lab.clock(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	registerServerTestTenant(t, lab.h.store, lab.h.log, uuid.NewString(), "Third organization")
+	if state, err := lab.runner().Status(t.Context()); err != nil || state != SetupStatusClaimed {
+		t.Fatalf("claimed install with three organizations = %q %v, want claimed", state, err)
+	}
+	if err := lab.runner().Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, _ := lab.h.store.ActiveSetupSecret(t.Context(), tenant); found {
+		t.Fatal("a claimed install with several organizations issued a setup secret")
 	}
 }
 

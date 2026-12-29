@@ -220,7 +220,7 @@ func (t *WebEnrollmentTransport) roundTrip(req *http.Request) (Submission, error
 		return Submission{Disposition: DispUnderSubmission}, nil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return Submission{}, fmt.Errorf("adcs: Web Enrollment returned status %d", resp.StatusCode)
+		return Submission{}, ca.WithStatus(resp.StatusCode, fmt.Errorf("adcs: Web Enrollment returned status %d", resp.StatusCode))
 	}
 	if chain := decodeWebEnrollmentCertificate(body, resp.Header.Get("Content-Type")); len(chain) != 0 {
 		return Submission{Disposition: DispIssued, CertChainPEM: chain}, nil

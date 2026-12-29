@@ -18,7 +18,8 @@ import (
 
 // TSACertificate is one certificate the timestamping authority signs or
 // signed under (A145). State is "active" for the one tokens are issued under,
-// "retired" for one rotated out without revocation, and "revoked".
+// "retired" for one rotated out without revocation, "revoked", and "ended" for the current one
+// past its end.
 type TSACertificate struct {
 	Serial     string     `json:"serial"`
 	State      string     `json:"state"`
@@ -36,6 +37,9 @@ type TSACertificateList struct {
 	Items []TSACertificate `json:"items"`
 	CRL   string           `json:"crl"`
 	OCSP  string           `json:"ocsp"`
+	// CACertificatePEM is the certificate of the CA that issued these, which a
+	// verifier of timestamps trusts.
+	CACertificatePEM string `json:"ca_certificate_pem"`
 }
 
 // TSARotation is the result of moving the TSA onto a new certificate.

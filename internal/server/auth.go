@@ -21,9 +21,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -33,12 +33,12 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/credref"
 	"trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/crypto/secretfile"
 	"trstctl.com/trstctl/internal/editionseam"
-	"trstctl.com/trstctl/internal/netsec"
+	"trstctl.com/trstctl/internal/secretjson"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenantseal"
 )
@@ -52,22 +52,6 @@ const maxTokenResponseBytes = 1 << 20 // 1 MiB
 const localSessionTTL = 12 * time.Hour
 
 type oidcClientSecretSource func(context.Context) ([]byte, error)
-
-// decodeIDToken extracts the id_token from an RFC 6749 token-endpoint JSON
-// response, reading at most maxTokenResponseBytes.
-func decodeIDToken(resp *http.Response) (string, error) {
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenResponseBytes))
-	if err != nil {
-		return "", fmt.Errorf("server: read oidc token response: %w", err)
-	}
-	var tr struct {
-		IDToken string `json:"id_token"`
-	}
-	if err := json.Unmarshal(body, &tr); err != nil {
-		return "", fmt.Errorf("server: decode oidc token response: %w", err)
-	}
-	return tr.IDToken, nil
-}
 
 // buildOIDCAuth constructs the served OIDC login option from config (EXC-WIRE-01).
 // It returns (nil, nil) when OIDC is disabled — the binary then authenticates only
@@ -90,15 +74,34 @@ func buildOIDCAuth(o config.OIDC, secure bool, httpClient *http.Client) (api.Opt
 // browserLoginMethods names the browser login methods that are configured.
 func browserLoginMethods(oidcCfg *api.AuthConfig, extra editionseam.TenantAuthConfig) []string {
 	var methods []string
-	for _, m := range []struct {
-		name string
-		cfg  *api.AuthConfig
-	}{{"oidc", oidcCfg}, {"saml", extra.SAML}, {"ldap", extra.LDAP}, {"kerberos", extra.Kerberos}, {"ntlm", extra.NTLM}} {
-		if m.cfg != nil {
-			methods = append(methods, m.name)
-		}
+	if oidcCfg != nil {
+		methods = append(methods, "oidc")
+	}
+	for _, way := range extra.Ways {
+		methods = append(methods, way.Name)
 	}
 	return methods
+}
+
+// withSignInWays adds the licensed sign-in ways to the OIDC configuration. With
+// no OIDC the first way's settings carry the sessions.
+func withSignInWays(base *api.AuthConfig, ways []api.SignInWay) *api.AuthConfig {
+	for _, way := range ways {
+		if base == nil {
+			first := way.Base
+			base = &first
+		}
+		if base.LoginRedirect == "" {
+			base.LoginRedirect = way.Base.LoginRedirect
+		}
+		if base.Sessions == nil {
+			base.Sessions = way.Base.Sessions
+		}
+	}
+	if base != nil {
+		base.Ways = ways
+	}
+	return base
 }
 
 // buildBrowserAuthWithDirectory builds the browser login options and also
@@ -115,7 +118,8 @@ func buildBrowserAuthWithDirectory(d Deps) (options []api.Option, scimConfig *ap
 	var extra editionseam.TenantAuthConfig
 	if d.TenantAuthFactory != nil {
 		deps := editionseam.TenantAuthDeps{
-			SAML: d.SAML, LDAP: d.LDAP, Kerberos: d.Kerberos, NTLM: d.NTLM, SCIM: d.SCIM, Secure: d.SecurityHeaders.TLS,
+			Store: d.Store,
+			SAML:  d.SAML, LDAP: d.LDAP, Kerberos: d.Kerberos, NTLM: d.NTLM, SCIM: d.SCIM, Secure: d.SecurityHeaders.TLS,
 			NewSessionIssuer: func(secret []byte, ttl time.Duration) *auth.SessionIssuer {
 				return newBrowserSessionIssuer(secret, ttl, d.Store)
 			},
@@ -140,27 +144,8 @@ func buildBrowserAuthWithDirectory(d Deps) (options []api.Option, scimConfig *ap
 			"so until a member has signed in, another method that can issue the same subject could claim the record (C0065)",
 			"methods", strings.Join(methods, ","))
 	}
-	base := oidcCfg
-	if base == nil {
-		base = extra.SAML
-	} else if extra.SAML != nil {
-		mergeSAMLAuthConfig(base, extra.SAML)
-	}
-	if base == nil {
-		base = extra.LDAP
-	} else if extra.LDAP != nil {
-		mergeLDAPAuthConfig(base, extra.LDAP)
-	}
-	if base == nil {
-		base = extra.Kerberos
-	} else if extra.Kerberos != nil {
-		mergeKerberosAuthConfig(base, extra.Kerberos)
-	}
-	if base == nil {
-		base = extra.NTLM
-	} else if extra.NTLM != nil {
-		mergeNTLMAuthConfig(base, extra.NTLM)
-	}
+	options = append(options, api.WithRuleRoles(ruleRoles(d)))
+	base := withSignInWays(oidcCfg, extra.Ways)
 	// Local sign-in rides on the same session issuer the identity providers use,
 	// so a cookie it issues verifies whatever is configured. With no identity
 	// provider the base config exists only to carry sessions: that is what makes
@@ -183,7 +168,25 @@ func buildBrowserAuthWithDirectory(d Deps) (options []api.Option, scimConfig *ap
 				base.LoginSources = append(base.LoginSources, source)
 			}
 		}
+		if d.SignInSource != nil {
+			if oidcSource := auth.LoginSource("oidc"); !slices.Contains(base.LoginSources, oidcSource) {
+				base.LoginSources = append(base.LoginSources, oidcSource)
+			}
+			options = append(options, api.WithOrganizationSignIn(d.SignInSource, organizationSignInBuilder(d)))
+		}
 		options = append(options, api.WithAuth(*base))
+		if d.Store != nil {
+			// A provider's token is sealed under the tenant's key before it is
+			// kept, like the passphrase hash of a local sign-in.
+			options = append(options, api.WithSignInChecks(api.SignInCheckConfig{
+				Seal: func(ctx context.Context, tenantID string, plaintext, aad []byte) ([]byte, error) {
+					return sealTenantValue(ctx, d.TenantCrypto, d.KEK, tenantID, plaintext, aad)
+				},
+				Open: func(ctx context.Context, tenantID string, sealed, aad []byte) ([]byte, error) {
+					return openTenantValue(ctx, d.TenantCrypto, d.KEK, tenantID, sealed, aad)
+				},
+			}))
+		}
 		if localEnabled {
 			// The device cookie's MAC key is derived from the session secret, so it
 			// lives where that secret lives and rotates with it.
@@ -229,22 +232,28 @@ func buildOIDCAuthConfig(o config.OIDC, secure bool, httpClient *http.Client, st
 		return nil, fmt.Errorf("server: OIDC login enabled but misconfigured (fail closed): %w", err)
 	}
 
-	// IdP signing keys (offline verification — no JWKS fetch on the hot path).
-	keys, err := loadOIDCKeys(o)
+	if httpClient == nil {
+		client, err := oidcHTTPClient(o)
+		if err != nil {
+			return nil, err
+		}
+		httpClient = client
+	}
+	provider, err := newOIDCProvider(o, httpClient)
 	if err != nil {
 		return nil, err
 	}
 	verifier := auth.OIDCVerifier{
 		Issuer:      o.Issuer,
 		ClientID:    o.ClientID,
-		Keys:        keys,
+		Keys:        provider,
 		TenantClaim: o.TenantClaim,
 		GroupsClaim: o.GroupsClaim,
 	}
 	logoutVerifier := auth.OIDCLogoutVerifier{
 		// PostgreSQL owns exact-JTI replay and the login cutoff across replicas.
 		// A process-local cache cannot be the authority after a restart.
-		Issuer: o.Issuer, ClientID: o.ClientID, Keys: keys,
+		Issuer: o.Issuer, ClientID: o.ClientID, Keys: provider,
 	}
 
 	// Persistent session HMAC secret: a restart must not log users out, and HA
@@ -277,54 +286,81 @@ func buildOIDCAuthConfig(o config.OIDC, secure bool, httpClient *http.Client, st
 		}
 	}
 
-	if httpClient == nil {
-		httpClient = netsec.HardenedClient(10 * time.Second)
+	if len(o.TenantMappings) == 0 && !o.ClaimIsTenant && (!o.AllowDefaultTenant || o.DefaultTenant == "") {
+		slog.Warn("OIDC sign-in is enabled, but nobody can use it yet: no user maps to a workspace. Set auth.oidc.default_tenant with " +
+			"allow_default_tenant, tenant_mappings, or claim_is_tenant beside tenant_claim")
 	}
 	secretSource, err := buildOIDCClientSecretSource(o, st, kek, tenantCrypto...)
 	if err != nil {
 		return nil, err
 	}
 	cfg := &api.AuthConfig{
-		OIDCEnabled:                            o.Enabled,
-		Issuer:                                 o.Issuer,
-		AuthEndpoint:                           o.AuthEndpoint,
-		ClientID:                               o.ClientID,
-		RedirectURI:                            o.RedirectURI,
-		AuthorizationResponseIssParamSupported: o.AuthorizationResponseIssParamSupported,
-		DefaultTenant:                          o.DefaultTenant, // legacy field; applied ONLY via the mapper's AllowDefault
-		DefaultRoles:                           o.DefaultRoles,
-		TenantClaim:                            o.TenantClaim,
-		GroupsClaim:                            o.GroupsClaim,
-		ClaimIsTenant:                          o.ClaimIsTenant,
-		TenantMappings:                         authMappingsForAPI(o),
-		AllowDefaultTenant:                     o.AllowDefaultTenant,
-		Exchange:                               oidcExchange(o, httpClient, secretSource),
-		VerifyIDToken:                          verifier.Verify,
-		VerifyOIDCLogoutToken:                  logoutVerifier.Verify,
-		ResolveTenant:                          mapper.ResolveTenant,
-		Sessions:                               sessions,
-		LoginRedirect:                          o.LoginRedirect,
-		Secure:                                 secure,
+		OIDCEnabled: o.Enabled,
+		Issuer:      o.Issuer,
+		OIDCEndpoints: func(ctx context.Context) (string, bool, error) {
+			endpoints, err := provider.endpoints(ctx)
+			return endpoints.authorization, endpoints.issParameter, err
+		},
+		ClientID:              o.ClientID,
+		RedirectURI:           o.RedirectURI,
+		DefaultTenant:         o.DefaultTenant, // legacy field; applied ONLY via the mapper's AllowDefault
+		DefaultRoles:          o.DefaultRoles,
+		TenantClaim:           o.TenantClaim,
+		GroupsClaim:           o.GroupsClaim,
+		Scopes:                o.Scopes,
+		ClaimIsTenant:         o.ClaimIsTenant,
+		TenantMappings:        authMappingsForAPI(o),
+		AllowDefaultTenant:    o.AllowDefaultTenant,
+		VerifyIDToken:         verifier.Verify,
+		VerifyOIDCLogoutToken: logoutVerifier.Verify,
+		ResolveTenant:         mapper.ResolveTenant,
+		Sessions:              sessions,
+		LoginRedirect:         o.LoginRedirect,
+		Secure:                secure,
 	}
+	(&oidcAsker{o: o, provider: provider, client: httpClient, secret: secretSource, verifier: verifier}).attach(cfg)
 	return cfg, nil
 }
 
 func buildOIDCClientSecretSource(o config.OIDC, st *store.Store, kek sealKeyWrapper, tenantCrypto ...tenantseal.Access) (oidcClientSecretSource, error) {
-	if strings.TrimSpace(o.ClientSecretRef) == "" {
+	ref := strings.TrimSpace(o.ClientSecretRef)
+	if ref == "" {
 		return nil, nil
-	}
-	if st == nil {
-		return nil, errors.New("server: auth.oidc.client_secret_ref requires a credential store")
-	}
-	if kek == nil {
-		return nil, errors.New("server: auth.oidc.client_secret_ref requires a credential KEK")
 	}
 	var access tenantseal.Access
 	if len(tenantCrypto) > 0 {
 		access = tenantCrypto[0]
 	}
 	tenantID := strings.TrimSpace(o.ClientSecretTenant)
-	ref := strings.TrimSpace(o.ClientSecretRef)
+	fileRef := strings.HasPrefix(ref, "file:")
+	if !fileRef && st == nil {
+		return nil, errors.New("server: auth.oidc.client_secret_ref requires a credential store")
+	}
+	if !fileRef && kek == nil {
+		return nil, errors.New("server: auth.oidc.client_secret_ref requires a credential KEK")
+	}
+	if fileRef || credref.IsStored(ref) {
+		// The same references every other integration takes. The value is read
+		// for each token exchange, so a rotated secret needs no restart.
+		resolver := integrationCredentialResolver{store: st, kek: kek, crypto: access}
+		return func(ctx context.Context) ([]byte, error) {
+			value, err := resolver.resolve(ctx, tenantID, ref)
+			if err != nil {
+				return nil, fmt.Errorf("server: read auth.oidc.client_secret_ref: %w", err)
+			}
+			defer value.Destroy()
+			plaintext := value.Bytes()
+			if fileRef {
+				// An editor or `echo` ends a secret file with a line break that
+				// is not part of the secret.
+				plaintext = bytes.TrimRight(plaintext, "\r\n")
+			}
+			if len(plaintext) == 0 {
+				return nil, errors.New("server: auth.oidc.client_secret_ref names an empty secret")
+			}
+			return append([]byte(nil), plaintext...), nil
+		}, nil
+	}
 	return func(ctx context.Context) ([]byte, error) {
 		var plaintext []byte
 		err := withTenantCipher(ctx, access, kek, tenantID, func(scoped context.Context, cipher tenantseal.Cipher) (err error) {
@@ -347,58 +383,6 @@ func oidcClientSecretAAD(tenantID, ref string) []byte {
 	// Keep this exact wire scope compatible with internal/secrets.Vault. The
 	// tenant cipher owns the open after migration; a deployment-only Vault cannot.
 	return []byte(tenantID + "/" + auth.OIDCClientSecretScope + "/" + ref + "/" + auth.OIDCClientSecretName)
-}
-
-func mergeSAMLAuthConfig(dst, src *api.AuthConfig) {
-	dst.SAMLEnabled = src.SAMLEnabled
-	dst.SAMLLoginRedirect = src.SAMLLoginRedirect
-	dst.SAMLFreshLoginRedirect = src.SAMLFreshLoginRedirect
-	dst.VerifySAMLResponse = src.VerifySAMLResponse
-	dst.ResolveSAMLTenant = src.ResolveSAMLTenant
-	dst.SAMLMetadata = src.SAMLMetadata
-	if dst.LoginRedirect == "" {
-		dst.LoginRedirect = src.LoginRedirect
-	}
-	if dst.Sessions == nil {
-		dst.Sessions = src.Sessions
-	}
-}
-
-func mergeLDAPAuthConfig(dst, src *api.AuthConfig) {
-	dst.LDAPEnabled = src.LDAPEnabled
-	dst.VerifyLDAPLogin = src.VerifyLDAPLogin
-	dst.ResolveLDAPTenant = src.ResolveLDAPTenant
-	dst.ChangeLDAPPassword = src.ChangeLDAPPassword
-	if dst.LoginRedirect == "" {
-		dst.LoginRedirect = src.LoginRedirect
-	}
-	if dst.Sessions == nil {
-		dst.Sessions = src.Sessions
-	}
-}
-
-func mergeKerberosAuthConfig(dst, src *api.AuthConfig) {
-	dst.KerberosEnabled = src.KerberosEnabled
-	dst.KerberosLogin = src.KerberosLogin
-	dst.ResolveKerberosTenant = src.ResolveKerberosTenant
-	if dst.LoginRedirect == "" {
-		dst.LoginRedirect = src.LoginRedirect
-	}
-	if dst.Sessions == nil {
-		dst.Sessions = src.Sessions
-	}
-}
-
-func mergeNTLMAuthConfig(dst, src *api.AuthConfig) {
-	dst.NTLMEnabled = src.NTLMEnabled
-	dst.NTLMLogin = src.NTLMLogin
-	dst.ResolveNTLMTenant = src.ResolveNTLMTenant
-	if dst.LoginRedirect == "" {
-		dst.LoginRedirect = src.LoginRedirect
-	}
-	if dst.Sessions == nil {
-		dst.Sessions = src.Sessions
-	}
 }
 
 func authMappingsForAPI(o config.OIDC) []api.AuthTenantMapping {
@@ -430,69 +414,108 @@ func tenantMapperFromConfig(o config.OIDC) auth.TenantMapper {
 	}
 }
 
-// loadOIDCKeys parses the IdP JWKS from the inline JSON or the file path.
-func loadOIDCKeys(o config.OIDC) (*jose.JWKSet, error) {
-	switch {
-	case strings.TrimSpace(o.JWKSJSON) != "":
-		return jose.ParseJWKSet([]byte(o.JWKSJSON))
-	case strings.TrimSpace(o.JWKSFile) != "":
-		data, err := os.ReadFile(o.JWKSFile)
-		if err != nil {
-			return nil, fmt.Errorf("server: read auth.oidc.jwks_file %q: %w", o.JWKSFile, err)
-		}
-		return jose.ParseJWKSet(data)
-	default:
-		return nil, errors.New("server: auth.oidc requires jwks_file or jwks_json")
-	}
-}
-
 // oidcExchange returns the authorization-code → id_token exchange against the IdP
 // token endpoint (RFC 6749 §4.1.3). It posts the code and returns the id_token from
-// the response. The IdP host is the operator-configured token_endpoint (already
-// validated as an absolute https URL), so this is not an attacker-chosen fetch.
-func oidcExchange(o config.OIDC, client *http.Client, secretSource oidcClientSecretSource) func(context.Context, string, string) (string, error) {
-	return func(ctx context.Context, code, pkceVerifier string) (string, error) {
-		if pkceVerifier == "" {
-			return "", errors.New("server: oidc PKCE verifier is required")
-		}
-		form := url.Values{}
-		form.Set("grant_type", "authorization_code")
-		form.Set("code", code)
-		form.Set("code_verifier", pkceVerifier)
-		form.Set("redirect_uri", o.RedirectURI)
-		form.Set("client_id", o.ClientID)
-		clientSecret, err := oidcClientSecretBytes(ctx, o, secretSource)
-		if err != nil {
-			return "", err
-		}
-		if len(clientSecret) > 0 {
-			defer secret.Wipe(clientSecret)
-		}
-		body := oidcTokenRequestBody(form, clientSecret)
-		defer secret.Wipe(body)
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.TokenEndpoint, bytes.NewReader(body))
-		if err != nil {
-			return "", err
-		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("Accept", "application/json")
-		resp, err := client.Do(req)
-		if err != nil {
-			return "", fmt.Errorf("server: oidc token exchange: %w", err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("server: oidc token endpoint returned %d", resp.StatusCode)
-		}
-		idToken, err := decodeIDToken(resp)
-		if err != nil {
-			return "", err
-		}
-		if idToken == "" {
-			return "", errors.New("server: oidc token response carried no id_token")
-		}
-		return idToken, nil
+// the response. The operator configures that endpoint, or the issuer that publishes
+// it, and both are https URLs, so this is not an attacker-chosen fetch.
+// oidcTokens is what the token endpoint of a provider answers. The tokens are
+// held as bytes and wiped by whoever receives them.
+type oidcTokens struct {
+	IDToken          string                 `json:"id_token"`
+	Access           secretjson.StringBytes `json:"access_token"`
+	Refresh          secretjson.StringBytes `json:"refresh_token"`
+	ExpiresIn        json.Number            `json:"expires_in"`
+	RefreshExpiresIn json.Number            `json:"refresh_expires_in"`
+}
+
+func (t *oidcTokens) wipe() {
+	secret.Wipe(t.Access)
+	secret.Wipe(t.Refresh)
+}
+
+// oidcRefusal is an error answer of a token endpoint (RFC 6749 section 5.2).
+type oidcRefusal struct {
+	status            int
+	code, description string
+}
+
+func (e *oidcRefusal) Error() string {
+	return fmt.Sprintf("server: oidc token endpoint returned %d (%.100q: %.300q)", e.status, e.code, e.description)
+}
+
+// requestOIDCTokens posts one grant to the token endpoint with the client's
+// authentication. extra carries a secret value that must not become a string.
+func requestOIDCTokens(ctx context.Context, o config.OIDC, address string, client *http.Client, secretSource oidcClientSecretSource,
+	form url.Values, extraName string, extra []byte) ([]byte, error) {
+	form.Set("client_id", o.ClientID)
+	clientSecret, err := oidcClientSecretBytes(ctx, o, secretSource)
+	if err != nil {
+		return nil, err
 	}
+	defer secret.Wipe(clientSecret)
+	body := oidcTokenRequestBody(form, clientSecret)
+	defer func() { secret.Wipe(body) }()
+	if extraName != "" {
+		body = append(body, "&"+extraName+"="...)
+		body = appendFormEscapedBytes(body, extra)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req) // #nosec G704 -- the operator's configured https token endpoint (CWE-918)
+	if err != nil {
+		return nil, fmt.Errorf("server: oidc token exchange: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		// The code says whether the client secret, the redirect address or the
+		// grant was refused.
+		var refusal struct {
+			Error       string `json:"error"`
+			Description string `json:"error_description"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&refusal)
+		return nil, &oidcRefusal{status: resp.StatusCode, code: refusal.Error, description: refusal.Description}
+	}
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenResponseBytes))
+	if err != nil {
+		return nil, fmt.Errorf("server: read oidc token response: %w", err)
+	}
+	return answer, nil
+}
+
+// exchangeOIDCCode redeems an authorization code.
+func exchangeOIDCCode(ctx context.Context, o config.OIDC, provider *oidcProvider, client *http.Client,
+	secretSource oidcClientSecretSource, code, pkceVerifier string) (oidcTokens, error) {
+	var out oidcTokens
+	if pkceVerifier == "" {
+		return out, errors.New("server: oidc PKCE verifier is required")
+	}
+	endpoints, err := provider.endpoints(ctx)
+	if err != nil {
+		return out, err
+	}
+	form := url.Values{}
+	form.Set("grant_type", "authorization_code")
+	form.Set("code", code)
+	form.Set("code_verifier", pkceVerifier)
+	form.Set("redirect_uri", o.RedirectURI)
+	answer, err := requestOIDCTokens(ctx, o, endpoints.token, client, secretSource, form, "", nil)
+	if err != nil {
+		return out, err
+	}
+	defer secret.Wipe(answer)
+	if err := json.Unmarshal(answer, &out); err != nil {
+		return out, fmt.Errorf("server: decode oidc token response: %w", err)
+	}
+	if out.IDToken == "" {
+		out.wipe()
+		return out, errors.New("server: oidc token response carried no id_token")
+	}
+	return out, nil
 }
 
 func oidcClientSecretBytes(ctx context.Context, o config.OIDC, source oidcClientSecretSource) ([]byte, error) {

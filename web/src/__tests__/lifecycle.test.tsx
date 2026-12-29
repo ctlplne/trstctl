@@ -1,13 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
+import { RbacProvider } from "@/components/rbac";
 import { Identities, graphNodeIdForIdentity } from "@/pages/Identities";
 // The real ApiError class (the vi.mock below spreads the real module and only
 // replaces `api`), used to simulate a 429 with a Retry-After hint (SURFACE-007).
 import { ApiError } from "@/lib/api";
 import { AppQueryProvider } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
+import * as auth from "@/auth/AuthProvider";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -27,7 +29,13 @@ const { apiMock } = vi.hoisted(() => ({
     connectorDeliveries: vi.fn(),
     rotationRuns: vi.fn(),
     lifecycleAutomationPlan: vi.fn(),
+    getCertificate: vi.fn(),
+    previewSelectedRenewal: vi.fn(),
+    applySelectedRenewal: vi.fn(),
     bulkRevokeIdentities: vi.fn(),
+    closeIdentities: vi.fn(),
+    handOverIdentities: vi.fn(),
+    profiles: vi.fn(),
   },
 }));
 
@@ -157,6 +165,28 @@ describe("lifecycle actions from the UI", () => {
     expect(row).not.toHaveTextContent("Delivered successfully.");
   });
 
+  it("reports an agent's negative readback before a separate probe or inventory summary arrives", async () => {
+    apiMock.identities.mockResolvedValue([{ id: "mail-1", name: "mail.example.test", kind: "x509_certificate", status: "deployed" }]);
+    apiMock.connectorDeliveries.mockResolvedValue({
+      items: [
+        {
+          id: "host-deploy",
+          identity_id: "mail-1",
+          destination: "connector.deploy",
+          connector: "nginx",
+          target: "mail",
+          status: "delivered",
+          reason: "agent_delivered_verification_failed",
+          updated_at: "2026-09-12T23:11:26.384Z",
+        },
+      ],
+    });
+    renderIdentities();
+    const row = (await screen.findByText("mail.example.test")).closest("tr")!;
+    await waitFor(() => expect(row).toHaveTextContent("Delivery needs attention."));
+    expect(row).not.toHaveTextContent("Delivered successfully.");
+  });
+
   it.each([
     ["verified", "Delivered successfully."],
     ["verify_failed", "Delivery needs attention."],
@@ -202,6 +232,7 @@ describe("lifecycle actions from the UI", () => {
   it.each([
     { issuing_authority_source: "external", issuing_authority_name: "Incomplete" },
     { issuing_authority_source: "unknown", issuing_authority_id: "not-a-default" },
+    { issuing_authority_id: 42 },
   ])("does not infer a CA from an incomplete selection %j", async (attributes) => {
     const identity = { id: "endpoint-ca", name: "endpoint.example", kind: "x509_certificate", owner_id: "own-1", status: "deployed", attributes };
     apiMock.identities.mockResolvedValue([identity]);
@@ -210,6 +241,93 @@ describe("lifecycle actions from the UI", () => {
     const drawer = await screen.findByRole("dialog", { name: "Identity detail" });
     expect(await within(drawer).findByText("CA selection is incomplete or unsupported")).toBeInTheDocument();
     expect(within(drawer).queryByText("No issuer bound")).not.toBeInTheDocument();
+  });
+
+  it("explains where to find the active issuer when a wizard identity has no saved CA", async () => {
+    const identity = { id: "wizard-ca", name: "wizard.example", kind: "x509_certificate", owner_id: "own-1", status: "issued", issuer_id: null };
+    apiMock.identities.mockResolvedValue([identity]);
+    apiMock.getIdentity.mockResolvedValue(identity);
+    renderIdentities("/identities?identity=wizard-ca");
+    const drawer = within(await screen.findByRole("dialog", { name: "Identity detail" }));
+    expect(await drawer.findByText("No CA is saved on this identity.")).toBeVisible();
+    expect(drawer.getByText("CA for future issuance")).toBeVisible();
+    expect(drawer.getByText(/See Application view below for the issuer/)).toBeVisible();
+    expect(drawer.queryByText("No issuer bound")).toBeNull();
+    expect(drawer.queryByText("Selected issuance CA")).toBeNull();
+  });
+
+  it("distinguishes revoking the identity from confirming a missing issuer result", async () => {
+    apiMock.previewIdentityTransition.mockImplementation(async (id: string, to: string) => ({
+      ...transitionPlanFor(id, to),
+      from: "issued",
+      observed_status: "issuance_failed",
+      verification_steps: ["Read /api/v1/identities/ba746a4f-8c24-41c7-8eab-a9a20f697157 and check for revocation."],
+    }));
+    const identity = { id: "missing-signature", name: "pending.example", kind: "x509_certificate", owner_id: "own-1", status: "issuance_failed" };
+    apiMock.identities.mockResolvedValue([identity]);
+    apiMock.getIdentity.mockResolvedValue(identity);
+    const user = userEvent.setup();
+    renderIdentities("/identities?identity=missing-signature");
+    const drawer = await screen.findByRole("dialog", { name: "Identity detail" });
+    await user.click(await within(drawer).findByRole("button", { name: "Revoke" }));
+    const review = await screen.findByRole("alertdialog", { name: /^Review Revoke for pending.example$/ });
+    expect(within(review).getByText(/Confirm revocation of any signed certificate with its issuer/)).toBeVisible();
+    expect(within(review).getByText(/cannot be undone/)).toBeVisible();
+    expect(await within(review).findByRole("heading", { name: "Issuance failed → revoked" })).toBeVisible();
+    const path = within(review).getByText(/Read .*ba746a4f-8c24-41c7-8eab-a9a20f697157/);
+    expect(path.closest("section")).toHaveClass("wrap-anywhere");
+    expect(path.closest("div")).toHaveClass("sm:col-span-2");
+    expect(within(review).queryByText("issued → revoked")).not.toBeInTheDocument();
+    expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+  });
+
+  it.each(["issuing", "issuance_unconfirmed"])("uses the preview’s fresh %s observation when the inventory had said issued", async (state) => {
+    const identity = { id: "stale-row", name: "stale.example", kind: "x509_certificate", owner_id: "own-1", status: "issued" };
+    apiMock.identities.mockResolvedValue([identity]);
+    apiMock.getIdentity.mockResolvedValue(identity);
+    apiMock.previewIdentityTransition.mockImplementation(async (id: string, to: string) => ({
+      ...transitionPlanFor(id, to),
+      from: "issued",
+      observed_status: state,
+    }));
+    const user = userEvent.setup();
+    renderIdentities("/identities?identity=stale-row");
+    const drawer = await screen.findByRole("dialog", { name: "Identity detail" });
+    await user.click(await within(drawer).findByRole("button", { name: "Revoke" }));
+    const review = await screen.findByRole("alertdialog", { name: /^Review Revoke for stale.example$/ });
+    const label = state === "issuing" ? "Issuing" : "Issuance unconfirmed";
+    expect(await within(review).findByRole("heading", { name: label + " → revoked" })).toBeVisible();
+    expect(within(review).getByText(/Confirm revocation of any signed certificate with its issuer/)).toBeVisible();
+    expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+  });
+
+  it("ignores a late response from a closed review of the same identity", async () => {
+    const identity = { id: "reopen", name: "reopen.example", kind: "x509_certificate", owner_id: "own-1", status: "issued" };
+    apiMock.identities.mockResolvedValue([identity]);
+    apiMock.getIdentity.mockResolvedValue(identity);
+    const plan = { ...transitionPlanFor(identity.id, "revoked"), from: "issued" };
+    let reply!: () => void;
+    apiMock.previewIdentityTransition
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            reply = () => resolve({ ...plan, observed_status: "issued" });
+          }),
+      )
+      .mockResolvedValueOnce({ ...plan, observed_status: "issuance_failed" });
+    const user = userEvent.setup();
+    renderIdentities("/identities?identity=reopen");
+    const drawer = await screen.findByRole("dialog", { name: "Identity detail" });
+    const revoke = await within(drawer).findByRole("button", { name: "Revoke" });
+    await user.click(revoke);
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: /cancel/i }));
+    await user.click(revoke);
+    const review = await screen.findByRole("alertdialog");
+    expect(await within(review).findByText("Issuance failed → revoked")).toBeVisible();
+    await act(async () => reply());
+    expect(within(review).getByText("Issuance failed → revoked")).toBeVisible();
+    expect(within(review).queryByText("issued → revoked")).not.toBeInTheDocument();
+    expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
   });
 
   it("explains that retirement preserves history and does not revoke a certificate", async () => {
@@ -498,6 +616,7 @@ describe("lifecycle actions from the UI", () => {
   });
 
   beforeEach(() => {
+    apiMock.closeIdentities.mockReset();
     apiMock.issuers.mockReset().mockResolvedValue([{ id: "iss-1", kind: "x509_ca", name: "LE" }]);
     apiMock.owners.mockReset().mockResolvedValue([
       {
@@ -515,6 +634,9 @@ describe("lifecycle actions from the UI", () => {
     // and that identityState() reads (SURFACE-005: the FE no longer guesses `state`).
     apiMock.issueCertificate.mockReset().mockResolvedValue({ id: "new-1", name: "svc", status: "issued" });
     apiMock.getIdentity.mockReset();
+    apiMock.getCertificate.mockReset();
+    apiMock.previewSelectedRenewal.mockReset();
+    apiMock.applySelectedRenewal.mockReset();
     apiMock.previewIdentityTransition.mockReset().mockImplementation(async (id: string, to: string) => transitionPlanFor(id, to));
     apiMock.transitionIdentity.mockReset().mockImplementation(async (id: string, to: string) => ({ id, name: id, status: to }));
     apiMock.decommissionNHI.mockReset().mockResolvedValue({
@@ -593,6 +715,35 @@ describe("lifecycle actions from the UI", () => {
       for (const identity of items) by_status[identity.status] = (by_status[identity.status] ?? 0) + 1;
       return { total: items.length, by_status };
     });
+  });
+
+  it.each([
+    ["connectors:read", "lifecycle:read", apiMock.connectorDeliveries, apiMock.rotationRuns],
+    ["lifecycle:read", "connectors:read", apiMock.rotationRuns, apiMock.connectorDeliveries],
+  ] as const)("limits evidence requests to %s in both the inventory and details", async (grant, missing, allowed, denied) => {
+    const identity = { id: "restricted", name: "limited.example", kind: "x509_certificate", owner_id: "own-1", status: "deployed" };
+    apiMock.identities.mockResolvedValue([identity]);
+    apiMock.getIdentity.mockResolvedValue(identity);
+    render(
+      <MemoryRouter>
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <AppQueryProvider>
+            <RbacProvider permissions={["identities:read", "certs:read", grant]}>
+              <Identities />
+            </RbacProvider>
+          </AppQueryProvider>
+        </IntlProvider>
+      </MemoryRouter>,
+    );
+    const detail = await openIdentityDetails(userEvent.setup(), identity.name);
+    await waitFor(() => expect(allowed.mock.calls.some(([opts]) => opts.identity_id === identity.id || opts.identityId === identity.id)).toBe(true));
+    expect(denied).not.toHaveBeenCalled();
+    expect(apiMock.owners).not.toHaveBeenCalled();
+    if (missing === "lifecycle:read") expect(apiMock.lifecycleAutomationPlan).not.toHaveBeenCalled();
+    expect(within(detail).getAllByText(new RegExp(missing)).length).toBeGreaterThan(0);
+    expect(within(detail).getAllByText(/owners:read/).length).toBeGreaterThan(0);
+    expect(detail.querySelector('a[href^="/owners"]')).toBeNull();
+    expect(screen.queryByText(/Delivery evidence failed to load/)).toBeNull();
   });
 
   it("keeps each identity row to one review action and moves lifecycle choices into detail", async () => {
@@ -745,6 +896,27 @@ describe("lifecycle actions from the UI", () => {
     expect(within(review).getByRole("button", { name: "Run reviewed action" })).toBeDisabled();
   });
 
+  it("tells the lifetime an issuance will get and why it is shorter than the rule asks", async () => {
+    const identity = { id: "req-3", name: "capped-svc", kind: "x509_certificate", owner_id: "own-1", status: "requested" };
+    apiMock.identities.mockResolvedValue([identity]);
+    apiMock.getIdentity.mockResolvedValue(identity);
+    apiMock.previewIdentityTransition.mockImplementation(async (id: string, to: string) => ({
+      ...transitionPlanFor(id, to),
+      requested_ttl_seconds: 31536000,
+      effective_ttl_seconds: 864000,
+      lifetime_reason: 'profile "capped" caps validity at 240h0m0s',
+    }));
+    const user = userEvent.setup();
+    renderIdentities();
+
+    const detail = await openIdentityDetails(user, "capped-svc");
+    await user.click(within(detail).getByRole("button", { name: /^issue$/i }));
+    const review = await screen.findByRole("dialog", { name: /Review Issue for capped-svc/i });
+    const lifetime = await within(review).findByTestId("issue-lifetime");
+    expect(lifetime).toHaveTextContent("The certificate will be valid for 10 days.");
+    expect(lifetime).toHaveTextContent('The rule asks for 365 days, but it is shortened: profile "capped" caps validity at 240h0m0s');
+  });
+
   it("reviews an exact server-owned lifecycle plan before execution and verifies the returned state", async () => {
     const identity = { id: "dep-1", name: "deployed-svc", kind: "x509_certificate", owner_id: "own-1", status: "deployed" };
     apiMock.identities.mockResolvedValue([identity]);
@@ -863,6 +1035,35 @@ describe("lifecycle actions from the UI", () => {
     const releaseRow = (await screen.findByText("release-deploy")).closest("tr")!;
     expect(within(releaseRow).getByText("SSH key")).toBeInTheDocument();
     expect(within(releaseRow).getByText("Owner record unavailable")).toBeInTheDocument();
+  });
+
+  it.each([true, false])("keeps the operator renewal controls separate from generic attributes (held=%s)", async (held) => {
+    const pause = { paused_at: "2026-10-01T12:00:00Z", reason: "Operator restored the previous certificate" };
+    const identity = {
+      id: "edge-paused",
+      name: "edge-paused.example.test",
+      kind: "x509_certificate",
+      status: "deployed",
+      attributes: { renewal_paused: held ? { "target-west": pause } : {}, dns_names: ["west.example.test"] },
+      renewal_paused: held ? [{ ...pause, target_id: "target-west" }] : [],
+    };
+    apiMock.identities.mockResolvedValue([identity]);
+    apiMock.getIdentity.mockResolvedValue(identity);
+    const user = userEvent.setup();
+    renderIdentities();
+    const row = (await screen.findByText(identity.name)).closest("tr")!;
+    await user.click(within(row).getByRole("button", { name: /view details/i }));
+    const drawer = within(await screen.findByRole("dialog", { name: "Identity detail" }));
+    expect(await drawer.findByText(/west.example.test/)).toBeVisible();
+    expect(drawer.queryByText("renewal_paused")).toBeNull();
+    expect(drawer.queryByText("{}")).toBeNull();
+    if (held) {
+      expect(drawer.getByText("target-west")).toBeVisible();
+      expect(drawer.getByText(/Operator restored the previous certificate/)).toBeVisible();
+      expect(drawer.getByRole("button", { name: "Resume renewal" })).toBeEnabled();
+    } else {
+      expect(drawer.queryByRole("button", { name: "Resume renewal" })).toBeNull();
+    }
   });
 
   it("loads kind-specific identity details and links owner plus issuer", async () => {
@@ -1055,6 +1256,7 @@ describe("lifecycle actions from the UI", () => {
     expect(within(dialog).getAllByText(/to-revoke/).length).toBeGreaterThan(0);
     expect(within(dialog).getByRole("heading", { level: 2, name: /review revoke for to-revoke/i })).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: /yes, revoke/i })).toBeDisabled();
+    expect(within(dialog).getByText("Type to-revoke exactly to confirm.")).toBeInTheDocument();
     expect(within(dialog).getByLabelText(/type credential name/i)).toHaveFocus();
 
     await user.tab({ shift: true });
@@ -1067,8 +1269,8 @@ describe("lifecycle actions from the UI", () => {
     await user.type(within(dialog).getByLabelText(/type credential name/i), "to-revoke");
     const reason = within(dialog).getByLabelText(/revocation reason/i);
     await user.selectOptions(reason, "cessationOfOperation");
-    expect(within(dialog).getByRole("button", { name: /yes, revoke/i })).toBeDisabled();
-    await user.click(within(dialog).getByRole("button", { name: "Review updated action" }));
+    // The review follows the chosen reason, so the button is not left disabled for a click
+    // that nothing on the screen points to.
     await waitFor(() => expect(apiMock.previewIdentityTransition).toHaveBeenLastCalledWith("dep-9", "revoked", "cessationOfOperation"));
     await user.click(within(dialog).getByRole("button", { name: /yes, revoke/i }));
     await waitFor(() => expect(apiMock.transitionIdentity).toHaveBeenCalledWith("dep-9", "revoked", "cessationOfOperation", undefined, expect.any(String), 2));
@@ -1089,7 +1291,6 @@ describe("lifecycle actions from the UI", () => {
     await user.click(within(detail).getByRole("button", { name: /^revoke$/i }));
     const dialog = await screen.findByRole("alertdialog");
     await user.selectOptions(within(dialog).getByLabelText(/revocation reason/i), "keyCompromise");
-    await user.click(within(dialog).getByRole("button", { name: "Review updated action" }));
     const link = await within(dialog).findByRole("link", { name: "Review CA revocation and host containment together" });
     expect(link).toHaveAttribute("href", "/certificates?tab=crlct&identity_id=serving-compromise");
     expect(within(dialog).getByRole("button", { name: /yes, revoke/i })).toBeDisabled();
@@ -1192,9 +1393,18 @@ describe("lifecycle actions from the UI", () => {
     await waitFor(() => expect(apiMock.transitionIdentity).toHaveBeenCalledTimes(2));
     expect(apiMock.transitionIdentity.mock.calls[0]?.[4]).toEqual(expect.any(String));
     expect(apiMock.transitionIdentity.mock.calls[0]).toEqual(apiMock.transitionIdentity.mock.calls[1]);
+    // Nothing runs before the plan of the new reason has arrived.
+    let reviewed = () => {};
+    apiMock.previewIdentityTransition.mockImplementation(async (id: string, to: string, reason: string) => {
+      await new Promise<void>((resolve) => {
+        reviewed = resolve;
+      });
+      return { ...transitionPlanFor(id, to), request_fingerprint: `sha256:${id}:${to}:${reason}` };
+    });
     await user.selectOptions(within(dialog).getByLabelText(/revocation reason/i), "keyCompromise");
     expect(within(dialog).getByRole("button", { name: /yes, revoke/i })).toBeDisabled();
-    await user.click(within(dialog).getByRole("button", { name: "Review updated action" }));
+    reviewed();
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: /yes, revoke/i })).toBeEnabled());
     await user.click(within(dialog).getByRole("button", { name: /yes, revoke/i }));
     await waitFor(() => expect(apiMock.transitionIdentity).toHaveBeenCalledTimes(3));
     expect(apiMock.transitionIdentity.mock.calls[2]?.[2]).toBe("keyCompromise");
@@ -1326,11 +1536,120 @@ describe("lifecycle actions from the UI", () => {
     await user.click(within(dialog).getByRole("button", { name: "Confirm bulk revoke" }));
 
     await waitFor(() => expect(apiMock.bulkRevokeIdentities).toHaveBeenCalledTimes(1));
-    expect(apiMock.bulkRevokeIdentities).toHaveBeenCalledWith({ identity_ids: ["dep-1", "dep-2"], reason: "keyCompromise" });
+    expect(apiMock.bulkRevokeIdentities).toHaveBeenCalledWith({ identity_ids: ["dep-1", "dep-2"], reason: "keyCompromise" }, expect.any(String));
     // No client-side fan-out through single-item transitions.
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
     expect(await screen.findByText(/Revoked 1 of 2 \(skipped 0, failed 1\)/i)).toBeInTheDocument();
     expect(screen.getByText(/bulk-fail failed: connector queue unavailable/)).toBeInTheDocument();
+  });
+
+  it("takes selected sites out of service in one request, reads the list again and lets go of the selection", async () => {
+    apiMock.identities.mockResolvedValue([
+      { id: "site-1", name: "one.example.test", kind: "x509_certificate", owner_id: "owner-1", status: "deployed" },
+      { id: "site-2", name: "two.example.test", kind: "x509_certificate", owner_id: "owner-1", status: "deployed" },
+    ]);
+    const answer = (preview: boolean, result: string) => ({
+      preview,
+      approval_required: false,
+      items: ["one", "two"].map((name, at) => ({
+        identity_id: `site-${at + 1}`,
+        name: `${name}.example.test`,
+        state: "deployed",
+        result,
+        steps: ["Renewal stops."],
+        yours: [],
+      })),
+    });
+    apiMock.closeIdentities.mockResolvedValueOnce(answer(true, "would_close"));
+    const user = userEvent.setup();
+    renderIdentities();
+
+    await user.click(await screen.findByLabelText("Select one.example.test"));
+    await user.click(screen.getByLabelText("Select two.example.test"));
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(screen.queryByText("2 selected")).not.toBeInTheDocument();
+    await user.click(screen.getByLabelText("Select one.example.test"));
+    await user.click(screen.getByLabelText("Select two.example.test"));
+    await user.click(screen.getByRole("button", { name: "Take selected sites out of service" }));
+
+    const dialog = await screen.findByRole("alertdialog", { name: "Take 2 sites out of service" });
+    const reads = apiMock.identities.mock.calls.length;
+    apiMock.closeIdentities.mockResolvedValueOnce(answer(false, "closed"));
+    await user.click(await within(dialog).findByRole("button", { name: "Take 2 sites out of service" }));
+    expect(await within(dialog).findAllByText("is closed")).toHaveLength(2);
+    expect(apiMock.closeIdentities).toHaveBeenLastCalledWith({ identity_ids: ["site-1", "site-2"] }, expect.any(String));
+    await waitFor(() => expect(apiMock.identities.mock.calls.length).toBeGreaterThan(reads));
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("2 selected")).not.toBeInTheDocument();
+  });
+
+  it("hands selected sites over in one request, reads the list again and lets go of the selection", async () => {
+    apiMock.identities.mockResolvedValue([
+      { id: "site-1", name: "one.example.test", kind: "x509_certificate", owner_id: "owner-1", status: "deployed" },
+      { id: "site-2", name: "two.example.test", kind: "x509_certificate", owner_id: "owner-1", status: "deployed" },
+    ]);
+    const answer = (preview: boolean, result: string) => ({
+      preview,
+      items: ["one", "two"].map((name, at) => ({ identity_id: `site-${at + 1}`, name: `${name}.example.test`, state: "deployed", result })),
+    });
+    apiMock.handOverIdentities.mockResolvedValueOnce(answer(true, "would_hand_over"));
+    const user = userEvent.setup();
+    renderIdentities();
+
+    await user.click(await screen.findByLabelText("Select one.example.test"));
+    await user.click(screen.getByLabelText("Select two.example.test"));
+    await user.click(screen.getByRole("button", { name: "Hand over" }));
+    const dialog = await screen.findByRole("dialog", { name: "Hand over 2 sites" });
+    await user.type(within(dialog).getByLabelText("Who takes them"), "Web hosting team");
+    await user.click(within(dialog).getByRole("button", { name: "Review" }));
+
+    const reads = apiMock.identities.mock.calls.length;
+    apiMock.handOverIdentities.mockResolvedValueOnce(answer(false, "handed_over"));
+    await user.click(await within(dialog).findByRole("button", { name: "Hand over 2" }));
+    expect(await within(dialog).findAllByText("Handed over")).toHaveLength(2);
+    expect(apiMock.handOverIdentities).toHaveBeenLastCalledWith(
+      { identity_ids: ["site-1", "site-2"], handed_to: "Web hosting team", preview: false },
+      expect.any(String),
+    );
+    await waitFor(() => expect(apiMock.identities.mock.calls.length).toBeGreaterThan(reads));
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("2 selected")).not.toBeInTheDocument();
+  });
+
+  it("offers the hand-over and another certificate profile from the details of a site", async () => {
+    apiMock.identities.mockResolvedValue([{ id: "site-1", name: "one.example.test", kind: "x509_certificate", owner_id: "owner-1", status: "deployed" }]);
+    apiMock.profiles.mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderIdentities();
+    const details = await openIdentityDetails(user, "one.example.test");
+    await user.click(await within(details).findByRole("button", { name: "Hand over to somebody else" }));
+    const handOver = await screen.findByRole("dialog", { name: /one\.example\.test/ });
+    await user.click(within(handOver).getByRole("button", { name: "Cancel" }));
+    await user.click(await within(details).findByRole("button", { name: "Change certificate profile" }));
+    const profile = await screen.findByRole("dialog", { name: "Change the certificate profile of one.example.test" });
+    await user.click(within(profile).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: /certificate profile of/ })).not.toBeInTheDocument();
+    expect(apiMock.handOverIdentities).not.toHaveBeenCalled();
+  });
+
+  it("opens the same review for one site from its details and changes nothing when it is cancelled", async () => {
+    apiMock.identities.mockResolvedValue([{ id: "site-1", name: "one.example.test", kind: "x509_certificate", owner_id: "owner-1", status: "deployed" }]);
+    apiMock.closeIdentities.mockResolvedValueOnce({
+      preview: true,
+      approval_required: false,
+      items: [{ identity_id: "site-1", name: "one.example.test", state: "deployed", result: "would_close", steps: ["Renewal stops."], yours: [] }],
+    });
+    const user = userEvent.setup();
+    renderIdentities();
+    const details = await openIdentityDetails(user, "one.example.test");
+    await user.click(await within(details).findByRole("button", { name: "Take this site out of service" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Take one.example.test out of service" });
+    expect(await within(dialog).findByText("Renewal stops.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(apiMock.closeIdentities).toHaveBeenCalledTimes(1);
   });
 
   it("finds and selects exact bulk-revoke targets beyond the default identity page", async () => {
@@ -1455,7 +1774,7 @@ describe("lifecycle actions from the UI", () => {
       reason: "vendor termination CAB-22",
       signals: [{ type: "vendor_term", vendor_name: "Acme SaaS", evidence_refs: ["ui:identities/decommission"] }],
     });
-    expect(await screen.findByText(/CAP-GOV-04: matched 1; revoked 1; retired 0; refused 0; failed 0/)).toBeInTheDocument();
+    expect(await screen.findByText(/Matched 1; revoked 1; retired 0; refused 0; failed 0/)).toBeInTheDocument();
     expect(screen.getByText("payments-api revoked via vendor_term")).toBeInTheDocument();
   });
 
@@ -1491,7 +1810,7 @@ describe("lifecycle actions from the UI", () => {
     await user.type(within(form).getByLabelText("Reason"), "vendor termination CAB-23");
     await user.click(within(form).getByRole("button", { name: "Decommission" }));
 
-    expect(await screen.findByText(/CAP-GOV-04: matched 1; revoked 0; retired 0; refused 1; failed 0/)).toBeInTheDocument();
+    expect(await screen.findByText(/Matched 1; revoked 0; retired 0; refused 1; failed 0/)).toBeInTheDocument();
     expect(screen.getByText("dual control: a distinct approver must approve this revoke")).toBeInTheDocument();
   });
 
@@ -1543,7 +1862,7 @@ describe("lifecycle actions from the UI", () => {
       reason: "departure decommission via UI",
       signals: [{ type: "departure", identity_id: identityID, evidence_refs: ["ui:identities/decommission"] }],
     });
-    expect(await screen.findByText(/CAP-GOV-04: matched 1; revoked 1; retired 0; refused 0; failed 0/)).toBeInTheDocument();
+    expect(await screen.findByText(/Matched 1; revoked 1; retired 0; refused 0; failed 0/)).toBeInTheDocument();
   });
 
   it("removes static revocation endpoint prose from the identities page", async () => {
@@ -1712,6 +2031,89 @@ describe("lifecycle actions from the UI", () => {
     expect(await screen.findByText(/Destination target-1 also has active identity competitor-2/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Renewals to review or unblock" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review renewal now" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Review renewal now" })).toHaveAccessibleDescription(/Retire or move the competing identity/);
+    expect(screen.queryByRole("option", { name: /payments.svc/ })).not.toBeInTheDocument();
+  });
+
+  it.each(["viewer", "missing issuer access", "superseded", "eligible"])("protects early renewal review for %s", async (scenario) => {
+    const user = userEvent.setup();
+    const current = { id: "srv-id", name: "early.example.test", kind: "x509_certificate", status: "deployed", owner_id: "own-1" };
+    const item = {
+      identity_id: current.id,
+      identity_name: current.name,
+      identity_status: current.status,
+      owner_id: "own-1",
+      owner_name: "ops",
+      certificate_id: "leaf-early",
+      due: false,
+      renewal_source: "not_due",
+      reason: "No renewal is due yet.",
+      blockers: [],
+    };
+    const plan = await apiMock.lifecycleAutomationPlan();
+    apiMock.lifecycleAutomationPlan.mockResolvedValue({
+      ...plan,
+      summary: { ...plan.summary, monitored: 2 },
+      items: [item, { ...item, identity_id: "blocked", certificate_id: "another", identity_name: "blocked.example.test", blockers: ["Renewal paused."] }],
+    });
+    apiMock.identities.mockResolvedValue([current]);
+    apiMock.getIdentity.mockResolvedValue(current);
+    apiMock.getCertificate.mockResolvedValue({
+      id: "leaf-early",
+      subject: current.name,
+      fingerprint: "leaf-fp",
+      identity_ids: [current.id],
+      status: scenario === "superseded" ? "superseded" : "active",
+    });
+    apiMock.previewSelectedRenewal.mockResolvedValue({
+      ...transitionPlanFor(current.id, "renewing"),
+      selected_renewal: { certificate_id: "leaf-early", fingerprint: "leaf-fp", issuer_id: "exact-ca", target_id: "exact-host" },
+    });
+    const permissions =
+      scenario === "viewer"
+        ? ["identities:read", "certs:read"]
+        : scenario === "missing issuer access"
+          ? ["identities:read", "identities:write", "certs:read", "certs:issue", "profiles:read", "connectors:read"]
+          : ["*"];
+    const state = renderHook(auth.useAuth).result.current;
+    const session = vi.spyOn(auth, "useAuth").mockReturnValue({ ...state, user: { tenant_id: "tenant-1", subject: "operator", permissions } });
+    try {
+      renderIdentities();
+      await user.click(await screen.findByText("Renew a certificate early"));
+      const open = screen.getByRole("button", { name: "Review early renewal" });
+      expect(open).toBeDisabled();
+      expect(screen.queryByRole("option", { name: /blocked.example/ })).not.toBeInTheDocument();
+      if (scenario === "viewer" || scenario === "missing issuer access") {
+        expect(open).toHaveAccessibleDescription(scenario === "viewer" ? /identities:write/ : /issuers:read/);
+        if (scenario === "viewer") {
+          const detail = await openIdentityDetails(user, current.name);
+          const renew = within(detail).getByRole("button", { name: "Renew" });
+          expect(renew).toBeDisabled();
+          expect(renew).toHaveAccessibleDescription(/identities:write/);
+          expect(apiMock.previewIdentityTransition).not.toHaveBeenCalled();
+        }
+        expect(apiMock.previewSelectedRenewal).not.toHaveBeenCalled();
+        return;
+      }
+      await user.selectOptions(screen.getByRole("combobox", { name: "Certificate to renew" }), screen.getByRole("option", { name: /early.example.test/ }));
+      await user.click(open);
+      if (scenario === "superseded") {
+        expect(await screen.findByText(/no longer eligible/i)).toBeVisible();
+        expect(apiMock.previewSelectedRenewal).not.toHaveBeenCalled();
+      } else {
+        expect(await screen.findByText(/exact-ca.*exact-host/)).toBeVisible();
+        expect(apiMock.previewSelectedRenewal).toHaveBeenCalledWith(
+          current.id,
+          "leaf-early",
+          expect.objectContaining({ subject: "operator" }),
+          expect.any(AbortSignal),
+        );
+      }
+      expect(apiMock.applySelectedRenewal).not.toHaveBeenCalled();
+      expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
+    } finally {
+      session.mockRestore();
+    }
   });
 
   it("renders the server-owned lifecycle automation plan with safe controls, scheduler evidence, and narrow-screen containment", async () => {
@@ -1790,7 +2192,8 @@ describe("lifecycle actions from the UI", () => {
     expect(await within(panel!).findByTestId("lifecycle-automation-body")).toHaveClass("min-w-0", "grid-cols-[minmax(0,1fr)]");
     expect(within(panel!).getByText(longIdentityName)).toHaveClass("break-all");
     expect(screen.getByText("Automatic renewals are running")).toBeInTheDocument();
-    expect(screen.getByText(/Renew 30 days before expiry/)).toBeInTheDocument();
+    expect(screen.getByText(/Renew up to 30 days before expiry/)).toBeInTheDocument();
+    expect(screen.getByText(/lives for less than this renews in the last third of its lifetime/)).toBeInTheDocument();
     expect(screen.getByText(/ARI window opens first/)).toBeInTheDocument();
     expect(screen.getByText(/Maintenance windows pause new starts/)).toBeInTheDocument();
     expect(screen.getByText(/Revocation or retirement cancels queued issuance and renewal retries/)).toBeInTheDocument();

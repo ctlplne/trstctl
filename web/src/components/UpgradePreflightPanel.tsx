@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useTranslation } from "@/i18n/I18nProvider";
@@ -14,10 +16,66 @@ const rollbackCopy = {
   restore_backup: "platform.upgrade.rollback.restore",
 } as const;
 
+const offlineCheck = `(
+  set -eu
+  umask 077
+  root="\${TRSTCTL_INSTALL_DIR:-$HOME/.local/share/trstctl}"
+  safe="$(mktemp -d "$HOME/trstctl-recovery.XXXXXXXX")"
+  printf 'Recovery directory %s\\n' "$safe"
+  key="$safe/recovery.key"
+  archive="$safe/site.trstctl"
+  openssl rand -out "$key" 32
+  ./trstctl standalone backup --home "$root/evaluation" --archive "$archive" --key-file "$key"
+  ./trstctl standalone verify --archive "$archive" --key-file "$key"
+  ./trstctl standalone preflight --archive "$archive" --key-file "$key"
+)`;
+const externalCheck = "./trstctl --upgrade-preflight --upgrade-preflight-format json";
+
+// Only the server can identify the site's stores. Missing information
+// must never become a recommendation to run a storage-specific command.
+function TargetVersionCheck({ mode }: { mode: UpgradePreflight["recovery_mode"] }) {
+  const { t } = useTranslation();
+  const [copyState, setCopyState] = useState<"copied" | "failed" | null>(null);
+  if (mode !== "standalone" && mode !== "external") {
+    return <p className="text-muted-foreground">{t("platform.upgrade.custom")}</p>;
+  }
+  const local = mode === "standalone";
+  const command = local ? offlineCheck : externalCheck;
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopyState("copied");
+    } catch {
+      setCopyState("failed");
+    }
+  }
+  return (
+    <div className="grid min-w-0 gap-2 border-t pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-medium">{t("platform.upgrade.next")}</h3>
+        <span className="text-muted-foreground">{t(local ? "platform.upgrade.standalone" : "platform.upgrade.external")}</span>
+      </div>
+      <p className="max-w-3xl">{t(local ? "platform.upgrade.stop" : "platform.upgrade.target")}</p>
+      {local && <p className="max-w-3xl text-muted-foreground">{t("platform.upgrade.location")}</p>}
+      <div className="flex flex-wrap items-start gap-2">
+        <pre className="min-w-0 flex-1 basis-96 whitespace-pre-wrap break-all rounded-md bg-muted p-3 text-xs" dir="ltr">
+          <code>{command}</code>
+        </pre>
+        <Button type="button" size="sm" variant="outline" onClick={() => void copy()}>
+          {t("journeys.copy")}
+        </Button>
+      </div>
+      <span role="status" className={copyState ? "text-xs text-muted-foreground" : "sr-only"}>
+        {copyState === "copied" ? t("journeys.copied") : copyState === "failed" ? t("credentialChip.copyFailed") : null}
+      </span>
+      {local && <p className="max-w-3xl text-muted-foreground">{t("platform.upgrade.key")}</p>}
+    </div>
+  );
+}
+
 // A246-L1: the upgrade preflight, read against this deployment's database with
 // the running build's migrations: what an upgrade would apply, what would stop
-// it, and how it is rolled back. The same verdict a pipeline reads from
-// `trstctl --upgrade-preflight --upgrade-preflight-format json`.
+// it, and how it is rolled back. Checking a new binary is a separate step.
 export function UpgradePreflightPanel() {
   const { t } = useTranslation();
   const result = useApiQuery(["upgrade-preflight"], () => api.upgradePreflight(), { retry: false });
@@ -45,6 +103,7 @@ function UpgradePreflightVerdict({ verdict }: { verdict: UpgradePreflight }) {
   return (
     <div className="grid gap-3 text-sm">
       <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium">{t("platform.upgrade.running")}</span>
         <StatusBadge
           value={verdict.ready ? "ready" : "not_ready"}
           tone={(verdict.ready ? "success" : "danger") as StatusTone}
@@ -101,6 +160,7 @@ function UpgradePreflightVerdict({ verdict }: { verdict: UpgradePreflight }) {
           ? t("platform.upgrade.backupFresh", { at: verdict.backup.taken_at })
           : verdict.backup.detail || t("platform.upgrade.backupStale")}
       </p>
+      <TargetVersionCheck key={verdict.recovery_mode} mode={verdict.recovery_mode} />
     </div>
   );
 }

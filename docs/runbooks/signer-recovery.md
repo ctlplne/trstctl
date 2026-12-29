@@ -47,7 +47,7 @@ Then check the control plane:
 ```sh
 curl -fsS --cacert "$TRSTCTL_CA_FILE" https://cp.example.com/readyz
 curl --config "$TRSTCTL_METRICS_CURL_CONFIG" -fsS --cacert "$TRSTCTL_CA_FILE" https://cp.example.com/metrics | grep trstctl_signer_up
-trstctl-cli agents list
+trstctl-cli agents list --all
 trstctl-cli certificates list
 ```
 
@@ -124,7 +124,7 @@ unknown key store.
 1. `/readyz` is `200`.
 2. `trstctl_signer_up == 1`.
 3. Agent heartbeat age returns to the normal interval.
-4. `trstctl-cli agents list` still has the expected fleet count.
+4. `trstctl-cli agents list --all` still has the expected fleet count.
 5. `trstctl-cli certificates list` and other inventory counts match the
    pre-incident baseline.
 6. Record whether recovery used restart only, storage restore, or CA key ceremony.

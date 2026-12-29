@@ -73,6 +73,7 @@ func (o *TenantOffboarder) completeUnregistered(ctx context.Context, requested e
 	// The completion ID is outside the UUID namespace of client-selected keys.
 	// A prior result is recovered before inspecting current rows: it must never
 	// erase a later provisioning or registration that reused the same UUID.
+	now = now.UTC() // as the log returns it on a retry
 	id := "provider-unregistered-offboard-" + requested.ID
 	canonical, found, err := o.log.EventByID(ctx, id)
 	if err != nil {

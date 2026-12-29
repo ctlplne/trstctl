@@ -1,10 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { plainCapability } from "@/lib/plainValues";
 import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { Building2, ChevronDown, Gauge, Headphones, Network, Plus } from "lucide-react";
 import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
 import { AdminHeaderActions } from "@/components/AdminHeaderActions";
+import { SupportAddendumAction } from "@/components/SupportAddendumAction";
 import { PageHeader } from "@/components/PageHeader";
+import { RevocationGapNotice } from "@/components/RevocationGapNotice";
+import { ConnectionsPanel } from "@/components/ConnectionsPanel";
+import { SystemChecksPanel, SystemExtensionList, SystemRegionPanel } from "@/components/SystemChecks";
+import { systemChecks } from "@/lib/systemChecks";
+import { cn } from "@/lib/utils";
+import { RecordingNotices } from "@/components/RecordingNotices";
 import { DRPosturePanel } from "@/components/DRPosturePanel";
 import { UpgradePreflightPanel } from "@/components/UpgradePreflightPanel";
 import { DetailDrawer } from "@/components/DetailDrawer";
@@ -25,9 +33,10 @@ import {
   type SystemReadout,
   type DRPosture,
 } from "@/lib/api";
-import type { MessageKey } from "@/i18n/messages";
 import { optionalApiCall } from "@/lib/optionalApi";
-import { ManagedTenantProvisioning } from "@/pages/platform/ManagedTenantProvisioning";
+import { PaidPanel } from "@/edition/PaidPanel";
+import { TenantProviderPermissionsPanel } from "@/components/TenantProviderPermissionsPanel";
+import { TenantDNSNamesPanel } from "@/components/TenantDNSNamesPanel";
 import { ProviderAccessConsentPanel } from "@/components/ProviderAccessConsentPanel";
 import { LocalSigninPolicyPanel } from "@/components/LocalSigninPolicyPanel";
 import { SingleOperatorPanel } from "@/components/SingleOperatorPanel";
@@ -148,6 +157,8 @@ function PlatformOverview() {
   );
 }
 
+const systemHealthIntervalMs = 30_000;
+
 export function AdminSystem() {
   const { user, preview } = useAuth();
   const { locale, timeZone, t } = useTranslation();
@@ -231,6 +242,30 @@ export function AdminSystem() {
     };
   }, [systemAttempt]);
 
+  // This page stays open during an incident. Read the answer again without clearing it.
+  useEffect(() => {
+    let active = true;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      api
+        .platformSystem()
+        .then((readout) => {
+          if (!active) return;
+          setSystemReadout(readout);
+          setProtectionError(null);
+        })
+        .catch(() => {
+          if (!active) return;
+          setSystemReadout(null);
+          setProtectionError(translateNow("admin.system.healthReadFailed"));
+        });
+    }, systemHealthIntervalMs);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   useEffect(() => {
     if (!open.dependencies) return;
     let active = true;
@@ -253,29 +288,42 @@ export function AdminSystem() {
 
   const dependencies = systemReadout?.dependencies ?? [];
   const dependencyIssues = dependencies.filter((dependency) => !dependency.ready);
+  const signerNotAnswering = dependencyIssues.some((dependency) => dependency.name === "signer");
   const resultProtectionState = systemReadout?.idempotency_results?.state;
-  const resultProtectionNeedsWork = Boolean(systemReadout && resultProtectionState !== "complete");
+  // A new installation is healthy while the sealed-only floor is still to be set: that is
+  // a step after an upgrade of every node, not a fault.
+  const resultProtectionNeedsWork = Boolean(systemReadout && !["complete", "ready_for_ratchet", "empty"].includes(resultProtectionState ?? ""));
   const deliveryIssues = systemReadout?.deployment?.verify_failed ?? 0;
-  const issueCount = dependencyIssues.length + (resultProtectionNeedsWork ? 1 : 0) + deliveryIssues;
+  const silentSignIns = systemReadout?.silent_sign_ins ? 1 : 0;
+  const issueCount = dependencyIssues.length + (resultProtectionNeedsWork ? 1 : 0) + deliveryIssues + silentSignIns;
+  // "Healthy" is the load balancer's answer: only a failed check takes it away.
+  const takesRequests = systemReadout?.ready;
+  const unknownHealth = Boolean(protectionError) || (systemReadout !== null && takesRequests === undefined);
   const healthTitle = protectionLoading
     ? t("admin.system.healthChecking")
-    : protectionError
+    : unknownHealth
       ? t("admin.system.healthUnknown")
-      : issueCount === 0
-        ? t("admin.system.healthReady")
-        : issueCount === 1
-          ? t("admin.system.healthIssueOne")
-          : t("admin.system.healthIssues", { count: String(issueCount) });
+      : takesRequests === false
+        ? issueCount === 1
+          ? t("admin.system.notHealthyOne")
+          : t("admin.system.notHealthy", { count: String(issueCount) })
+        : issueCount === 0
+          ? t("admin.system.healthReady")
+          : issueCount === 1
+            ? t("admin.system.healthIssueOne")
+            : t("admin.system.healthIssues", { count: String(issueCount) });
   const healthBody = protectionLoading
     ? t("admin.system.healthCheckingBody")
-    : protectionError
+    : unknownHealth
       ? t("admin.system.healthUnknownBody")
-      : issueCount === 0
-        ? t("admin.system.healthReadyBody")
-        : t("admin.system.healthIssuesBody");
+      : takesRequests === false
+        ? t("admin.system.notHealthyBody")
+        : issueCount === 0
+          ? t("admin.system.healthReadyBody")
+          : t("admin.system.healthIssuesBody");
 
   function openFirstIssue() {
-    const target = dependencyIssues.length > 0 || deliveryIssues > 0 ? "dependencies" : "configuration";
+    const target = dependencyIssues.length > 0 || silentSignIns > 0 ? "checks" : deliveryIssues > 0 ? "dependencies" : "configuration";
     setOpen((current) => ({ ...current, [target]: true }));
     window.setTimeout(() => document.getElementById(`admin-system-${target}-summary`)?.focus(), 0);
   }
@@ -288,6 +336,8 @@ export function AdminSystem() {
         description={t("admin.system.description")}
         actions={<AdminHeaderActions />}
       />
+      <RevocationGapNotice />
+      <RecordingNotices notices={systemReadout?.recording_notices} />
       {systemError && (
         <p role="alert" className="rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           {systemError}
@@ -300,6 +350,24 @@ export function AdminSystem() {
             {healthTitle}
           </h2>
           <p className="max-w-3xl text-sm text-muted-foreground">{healthBody}</p>
+          {dependencyIssues.length > 0 && !protectionLoading && !protectionError ? (
+            <ul className="mt-1 grid max-w-3xl gap-1 text-sm" aria-label={t("admin.system.servicesNotReady")}>
+              {dependencyIssues.map((dependency) => {
+                const copy = systemChecks[dependency.name];
+                return (
+                  <li key={dependency.name}>
+                    <span className="font-medium text-status-warning">
+                      {t(dependency.state === "degraded" ? "admin.system.serviceAttention" : "admin.system.serviceNotReady", {
+                        service: copy ? t(copy.titleKey) : dependency.name,
+                      })}
+                    </span>{" "}
+                    {copy ? t(copy.adviceKey) : null}
+                    {dependency.name === "approval_authority" ? <span className="block">{dependency.error}</span> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-2">
           {issueCount > 0 && !protectionLoading && !protectionError ? (
@@ -311,6 +379,7 @@ export function AdminSystem() {
             {protectionError ? t("admin.system.tryAgain") : t("admin.system.refreshHealth")}
           </Button>
         </div>
+        <p className="text-caption text-muted-foreground">{t("admin.system.healthCadence", { seconds: String(systemHealthIntervalMs / 1000) })}</p>
       </section>
 
       <div className="grid gap-3">
@@ -335,9 +404,23 @@ export function AdminSystem() {
             ) : null}
             {systemReadout ? (
               <>
+                {systemReadout.own_organization_only ? <p className="text-sm text-muted-foreground">{t("admin.check.ownOnly")}</p> : null}
                 <dl className="grid gap-3 text-sm sm:grid-cols-2 xl:grid-cols-3">
                   <SystemFact label={t("admin.system.runningBuild")} value={systemReadout.version || "-"} />
                   <SystemFact label={t("admin.system.runningCommit")} value={systemReadout.commit || "-"} mono />
+                  {systemReadout.replica?.leader_election ? (
+                    <SystemCheck
+                      label={t("admin.system.replicaCheck")}
+                      value={
+                        !systemReadout.replica.leader
+                          ? t("admin.system.replicaNoLeader")
+                          : systemReadout.replica.leads
+                            ? t("admin.system.replicaLeads", { name: systemReadout.replica.name })
+                            : t("admin.system.replicaFollows", { name: systemReadout.replica.name, leader: systemReadout.replica.leader })
+                      }
+                      issue={!systemReadout.replica.leader}
+                    />
+                  ) : null}
                   <SystemCheck
                     label={t("admin.system.dependenciesCheck")}
                     value={t("admin.system.dependenciesReady", {
@@ -346,7 +429,11 @@ export function AdminSystem() {
                     })}
                     issue={dependencyIssues.length > 0}
                   />
-                  <SystemCheck label={t("admin.system.signerCheck")} value={systemReadout.signer_mode} issue={systemReadout.signer_mode === "none"} />
+                  <SystemCheck
+                    label={t("admin.system.signerCheck")}
+                    value={signerNotAnswering ? t("admin.system.signerNotAnswering", { mode: systemReadout.signer_mode }) : systemReadout.signer_mode}
+                    issue={signerNotAnswering || systemReadout.signer_mode === "none"}
+                  />
                   <SystemCheck
                     label={t("admin.system.retryProtectionCheck")}
                     value={resultProtectionState ? resultProtectionState.replaceAll("_", " ") : t("platform.idempotency.stateUnavailable")}
@@ -358,7 +445,27 @@ export function AdminSystem() {
                     issue={deliveryIssues > 0}
                   />
                 </dl>
+                {systemReadout.silent_sign_ins ? (
+                  <p className="text-sm text-status-warning">
+                    {t("admin.system.silentSignIns", {
+                      count: String(systemReadout.silent_sign_ins.sessions),
+                      since: formatDateTime(systemReadout.silent_sign_ins.since, formatPolicy),
+                    })}
+                  </p>
+                ) : null}
+                {(systemReadout.unbounded_logins ?? []).map((login) => (
+                  <p key={`${login.method} ${login.issuer}`} className="text-sm text-status-warning">
+                    {t("admin.system.unboundedLogin", { method: login.method, issuer: login.issuer })}
+                  </p>
+                ))}
+                {(systemReadout.approver_gaps ?? []).map((gap) => (
+                  <p key={gap} className="text-sm text-status-warning">
+                    {gap}
+                  </p>
+                ))}
                 <p className="text-caption text-muted-foreground">{t("admin.system.deliveryScope")}</p>
+                <SystemChecksPanel dependencies={dependencies} formatPolicy={formatPolicy} />
+                <SystemRegionPanel peers={systemReadout.region ?? []} ownOnly={Boolean(systemReadout.own_organization_only)} formatPolicy={formatPolicy} />
               </>
             ) : null}
           </div>
@@ -372,14 +479,28 @@ export function AdminSystem() {
           onToggle={(value) => setOpen((current) => ({ ...current, configuration: value }))}
         >
           <div className="grid gap-6">
-            <TenantKeyDomainPanel canWrite={Boolean(user?.permissions?.includes("keys:write"))} />
+            <TenantKeyDomainPanel canWrite={hasPermission(user, "keys:write")} />
             <DeploymentKEKPanel />
             <IdempotencyResultProtectionPanel readout={systemReadout} loading={protectionLoading} requestError={protectionError} />
             <UsageEvidencePanel />
             <ProviderAccessConsentPanel />
+            <TenantProviderPermissionsPanel />
+            <TenantDNSNamesPanel />
             <SingleOperatorPanel />
             {user && <LocalSigninPolicyPanel key={JSON.stringify([user.tenant_id, user.subject])} tenant={user.tenant_id} subject={user.subject} />}
             <ControlPlaneKeygenPanel />
+            <section className="ui-panel grid justify-items-start gap-2 p-comfortable" aria-labelledby="extensions-heading">
+              <h2 id="extensions-heading" className="text-title font-semibold">
+                {t("admin.system.extensions.heading")}
+              </h2>
+              <p className="max-w-3xl text-sm text-muted-foreground">{t("admin.system.extensions.body")}</p>
+              {systemReadout ? <SystemExtensionList extensions={systemReadout.extensions ?? []} /> : null}
+              {hasPermission(user, "connectors:read") ? (
+                <Link className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-auto whitespace-normal py-1 text-left")} to="/connectors">
+                  {t("admin.system.extensions.link")}
+                </Link>
+              ) : null}
+            </section>
           </div>
         </SystemDisclosure>
 
@@ -391,27 +512,7 @@ export function AdminSystem() {
           onToggle={(value) => setOpen((current) => ({ ...current, dependencies: value }))}
         >
           <div className="grid gap-6">
-            {dependencies.length > 0 ? (
-              <section className="grid gap-3" aria-labelledby="dependency-readiness-heading">
-                <h2 id="dependency-readiness-heading" className="text-title font-semibold">
-                  {t("admin.system.serviceReadiness")}
-                </h2>
-                <dl className="grid gap-3 text-sm sm:grid-cols-2">
-                  {dependencies.map((dependency) => {
-                    const copy = dependencyMessages.get(dependency.name);
-                    return (
-                      <div key={dependency.name} className="rounded-control border border-border p-3">
-                        <dt className="font-medium">{copy ? t(copy.labelKey) : dependency.name}</dt>
-                        <dd className={dependency.ready ? "text-status-success" : "text-status-warning"}>
-                          {dependency.ready ? t("admin.system.serviceReady") : t("admin.system.serviceUnavailable")}
-                        </dd>
-                        {!dependency.ready && copy ? <dd className="mt-1 text-muted-foreground">{t(copy.recoveryKey)}</dd> : null}
-                      </div>
-                    );
-                  })}
-                </dl>
-              </section>
-            ) : null}
+            <ConnectionsPanel connections={systemReadout?.connections ?? []} formatPolicy={formatPolicy} />
             <DRPosturePanel posture={drPosture} error={drError} formatPolicy={formatPolicy} />
             {open.dependencies ? <UpgradePreflightPanel /> : null}
 
@@ -601,7 +702,7 @@ export function AdminSystem() {
                         </tr>
                       </thead>
                       <tbody>
-                        {(scaleOrchestration?.execution_lanes ?? []).slice(0, 6).map((lane) => (
+                        {(scaleOrchestration?.execution_lanes ?? []).map((lane) => (
                           <tr key={lane.id} className="align-top">
                             <td>
                               <span className="font-medium">{lane.subsystem}</span>
@@ -659,7 +760,7 @@ export function AdminSystem() {
                     </SystemTableRegion>
                   </div>
                   <div className="grid gap-2 text-sm md:grid-cols-2">
-                    {(scaleOrchestration?.residuals ?? []).slice(0, 2).map((residual) => (
+                    {(scaleOrchestration?.residuals ?? []).map((residual) => (
                       <p key={residual} className="rounded-panel border border-border bg-muted/40 p-3 text-muted-foreground">
                         {residual}
                       </p>
@@ -689,11 +790,12 @@ export function AdminSystem() {
                 </div>
                 <span className={supportModeClass(enterpriseSupport?.support_mode)}>{supportModeLabel(enterpriseSupport?.support_mode)}</span>
               </div>
+              <SupportCoverage lines={enterpriseSupport?.coverage ?? []} />
               <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(16rem,0.45fr)_minmax(0,1fr)]">
                 <dl className="grid content-start gap-2 text-sm">
                   <div>
                     <dt className="font-medium text-muted-foreground">{translateNow("source.capability.5faf58a69d")}</dt>
-                    <dd>{enterpriseSupport?.capability ?? translateNow("source.cap.model.04.d945df90f4")}</dd>
+                    <dd>{plainCapability(enterpriseSupport?.capability) || translateNow("source.cap.model.04.d945df90f4")}</dd>
                   </div>
                   <div>
                     <dt className="font-medium text-muted-foreground">{translateNow("source.license.feature.de93785a58")}</dt>
@@ -705,7 +807,7 @@ export function AdminSystem() {
                   </div>
                   <div>
                     <dt className="font-medium text-muted-foreground">{translateNow("source.contract.boundary.67a4070e64")}</dt>
-                    <dd>{enterpriseSupport?.contract_boundary ?? translateNow("source.commercial.support.terms.control.legal.sla.dd90f4015f")}</dd>
+                    <dd>{enterpriseSupport?.contract_boundary ?? translateNow("platform.support.boundary")}</dd>
                   </div>
                 </dl>
                 <div className="grid gap-4">
@@ -716,7 +818,7 @@ export function AdminSystem() {
                         <tr>
                           <th scope="col">{translateNow("source.tier.cb9e8664ed")}</th>
                           <th scope="col">{translateNow("source.coverage.523487a5de")}</th>
-                          <th scope="col">{translateNow("source.initial.sla.ee9124e35d")}</th>
+                          <th scope="col">{translateNow("platform.support.firstResponse")}</th>
                           <th scope="col">{translateNow("source.updates.22e2bada8f")}</th>
                         </tr>
                       </thead>
@@ -735,9 +837,9 @@ export function AdminSystem() {
                       </tbody>
                     </table>
                   </SystemTableRegion>
-                  <SystemTableRegion label={translateNow("source.enterprise.sla.target.table.dfd20c29f8")}>
+                  <SystemTableRegion label={translateNow("platform.support.severities")}>
                     <table className="ui-table min-w-176">
-                      <caption className="sr-only">{translateNow("source.enterprise.sla.target.table.dfd20c29f8")}</caption>
+                      <caption className="sr-only">{translateNow("platform.support.severities")}</caption>
                       <thead>
                         <tr>
                           <th scope="col">{translateNow("source.severity.5e9f98120d")}</th>
@@ -784,6 +886,7 @@ export function AdminSystem() {
                   </SystemTableRegion>
                 </div>
               </div>
+              <SupportAddendumAction />
             </section>
 
             <section className="ui-panel p-comfortable" aria-labelledby="managed-offering-heading">
@@ -796,6 +899,11 @@ export function AdminSystem() {
                 </div>
                 <span className={providerPlaneClass(managedOffering?.provider_plane_mode)}>{providerPlaneLabel(managedOffering?.provider_plane_mode)}</span>
               </div>
+              {managedOffering?.waiting_provider_work ? (
+                <p role="alert" className="mt-3 rounded-control border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                  {t("platform.editions.providerWorkWaiting", { count: formatNumberPolicy(managedOffering.waiting_provider_work, formatPolicy) })}
+                </p>
+              ) : null}
               <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,0.75fr)_minmax(22rem,1fr)]">
                 <dl className="grid content-start gap-2 text-sm">
                   <div>
@@ -833,7 +941,10 @@ export function AdminSystem() {
                     <dd>{managedOffering?.idempotency_required ? translateNow("source.required.d0a3630555") : "-"}</dd>
                   </div>
                 </dl>
-                <ManagedTenantProvisioning enabled={managedOffering?.provisioning_available === true && hasPermission(user, "provider:tenants.provision")} />
+                <PaidPanel
+                  place="platform.providerProvisioning"
+                  props={{ enabled: managedOffering?.provisioning_available === true && hasPermission(user, "provider:tenants.provision") }}
+                />
               </div>
             </section>
           </div>
@@ -876,13 +987,6 @@ function SystemDisclosure({
   );
 }
 
-const dependencyMessages = new Map<string, { labelKey: MessageKey; recoveryKey: MessageKey }>([
-  ["db", { labelKey: "admin.system.serviceDatabase", recoveryKey: "admin.system.checkDatabase" }],
-  ["nats", { labelKey: "admin.system.serviceEventLog", recoveryKey: "admin.system.checkEventLog" }],
-  ["projection", { labelKey: "admin.system.serviceProjection", recoveryKey: "admin.system.checkProjection" }],
-  ["signer", { labelKey: "admin.system.serviceSigner", recoveryKey: "admin.system.checkSigner" }],
-]);
-
 function SystemCheck({ label, value, issue }: { label: string; value: string; issue: boolean }) {
   return (
     <div className="rounded-control border border-border bg-background p-3">
@@ -924,6 +1028,8 @@ function SystemTableRegion({ label, children }: { label: string; children: React
  * read is /editions; HA and distribution evidence are not fetched until the
  * operator opens the nested architecture proof. */
 export function AdminEditions() {
+  const { user } = useAuth();
+  const mayChangeLicense = hasPermission(user, "access:write");
   const { locale, timeZone, t } = useTranslation();
   const formatPolicy = useMemo<FormatPolicy>(() => ({ locale, timeZone }), [locale, timeZone]);
   const [editions, setEditions] = useState<EditionsInfo | null>(null);
@@ -941,7 +1047,8 @@ export function AdminEditions() {
   // The fips row records commercial assurance packaging, while the crypto
   // module itself is selected by the artifact and checked at startup.
   const runtimeLicensedFeatures = editions?.features.filter((feature) => feature.name !== "fips") ?? [];
-  const licensedFeatures = runtimeLicensedFeatures.filter((feature) => feature.licensed && feature.mode !== "off").length;
+  const licensedFeatures = runtimeLicensedFeatures.filter((feature) => feature.licensed && feature.mode === "enabled").length;
+  const readOnlyFeatures = runtimeLicensedFeatures.filter((feature) => feature.licensed && feature.mode === "read_only").length;
 
   useEffect(() => {
     let active = true;
@@ -987,6 +1094,8 @@ export function AdminEditions() {
   const planToken = humanizeToken(editions?.tier ?? "community");
   const planName = `${planToken.charAt(0).toUpperCase()}${planToken.slice(1)}`;
   const answer = editions ? licenseAnswer(editions, planName, t) : t("admin.editions.unavailableAnswer");
+  const licensed = editions != null && editions.state !== "community";
+  const guideTitle = t(licensed ? "admin.editions.replaceLicense" : "admin.editions.addLicense");
   const signatureSummary = editions?.state === "community" ? t("admin.editions.noSignedLicense") : t("admin.editions.signatureVerified");
 
   return (
@@ -998,14 +1107,26 @@ export function AdminEditions() {
         technicalDetails={t("admin.editions.technical")}
         actions={
           <>
-            <Button ref={addLicenseRef} type="button" onClick={() => setGuideOpen(true)}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              {t("admin.editions.addLicense")}
+            <Button
+              ref={addLicenseRef}
+              type="button"
+              variant={licensed ? "outline" : undefined}
+              disabled={!mayChangeLicense}
+              aria-describedby={mayChangeLicense ? undefined : "license-role-note"}
+              onClick={() => setGuideOpen(true)}
+            >
+              {licensed ? null : <Plus className="h-4 w-4" aria-hidden="true" />}
+              {guideTitle}
             </Button>
             <AdminHeaderActions />
           </>
         }
       />
+      {mayChangeLicense ? null : (
+        <p id="license-role-note" className="text-sm text-muted-foreground">
+          {t("admin.editions.roleNeeded")}
+        </p>
+      )}
       <section className="ui-panel p-comfortable" aria-labelledby="license-answer-heading" aria-busy={!editions && !editionsError}>
         {!editions && !editionsError ? (
           <>
@@ -1045,7 +1166,13 @@ export function AdminEditions() {
                 <div className="rounded-control border border-border bg-background p-3">
                   <dt className="text-sm text-muted-foreground">{t("admin.editions.featuresEnabled")}</dt>
                   <dd className="mt-1 font-semibold">
-                    {t("admin.editions.featureCount", { enabled: licensedFeatures, total: runtimeLicensedFeatures.length })}
+                    {readOnlyFeatures > 0
+                      ? t("admin.editions.readOnlyCount", {
+                          readOnly: readOnlyFeatures,
+                          enabled: licensedFeatures,
+                          total: runtimeLicensedFeatures.length,
+                        })
+                      : t("admin.editions.featureCount", { enabled: licensedFeatures, total: runtimeLicensedFeatures.length })}
                   </dd>
                 </div>
                 <div className="rounded-control border border-border bg-background p-3">
@@ -1256,7 +1383,7 @@ export function AdminEditions() {
         open={guideOpen}
         onClose={() => setGuideOpen(false)}
         returnFocusRef={addLicenseRef}
-        title={t("admin.editions.addLicense")}
+        title={guideTitle}
         description={t("admin.editions.guideVerify")}
       >
         <div className="grid gap-5 text-sm">
@@ -1278,7 +1405,7 @@ export function AdminEditions() {
   );
 }
 
-const licenseRuntimeBindings = ["TRSTCTL_LICENSE_FILE", "TRSTCTL_LICENSE_DEPLOYMENT_ID", "TRSTCTL_LICENSE_ENVIRONMENT"] as const;
+const licenseRuntimeBindings = ["TRSTCTL_LICENSE_FILE", "TRSTCTL_LICENSE_ENVIRONMENT"] as const;
 
 function LicenseFact({ label, value, mono = false }: { label: string; value: ReactNode; mono?: boolean }) {
   return (
@@ -1292,6 +1419,8 @@ function LicenseFact({ label, value, mono = false }: { label: string; value: Rea
 function licenseAnswer(editions: EditionsInfo, planName: string, t: ReturnType<typeof useTranslation>["t"]): string {
   if (editions.state === "active") return t("admin.editions.activeAnswer", { plan: planName });
   if (editions.state === "grace") return t("admin.editions.graceAnswer", { plan: planName });
+  // Read-only for the other reason: the start date is still ahead.
+  if (editions.not_yet_valid) return t("admin.editions.notYetValidAnswer", { plan: planName });
   if (editions.state === "read_only") return t("admin.editions.readOnlyAnswer", { plan: planName });
   return t("admin.editions.communityAnswer");
 }
@@ -1336,6 +1465,7 @@ function RegionalIssuanceEvidence({ plan, formatPolicy }: { plan: ActiveActiveIs
         </span>
       </div>
       <p className="mt-2 text-sm text-muted-foreground">{t("platform.ha.description")}</p>
+      <p className="mt-2 text-sm text-muted-foreground">{t("platform.ha.setup")}</p>
       {/* TRACE-014 source anchor: follower regions expose a served worker's
           projected read state; they never become a second tenant writer. */}
       <p className="mt-2 text-sm text-muted-foreground">{t("source.passive.read.state.model.projections.can.b.9f2d6a2da6")}</p>
@@ -1365,7 +1495,7 @@ function RegionalIssuanceEvidence({ plan, formatPolicy }: { plan: ActiveActiveIs
                 </tr>
               </thead>
               <tbody>
-                {plan.regions.slice(0, 3).map((region) => (
+                {plan.regions.map((region) => (
                   <tr key={region.id}>
                     <td>
                       {region.region}
@@ -1447,6 +1577,40 @@ function featureStateLabel(licensed: boolean, mode: EditionsInfo["features"][num
   if (!licensed) return "Not licensed";
   if (mode === "read_only") return "Read-only";
   return "Enabled";
+}
+
+const supportWords = {
+  offered: "platform.support.offered",
+  contracted: "platform.support.contracted",
+  evidenced: "platform.support.evidenced",
+  unavailable: "platform.support.unavailable",
+} as const;
+
+/** What support covers, in the four words the supported releases page uses. */
+function SupportCoverage({ lines }: { lines: NonNullable<EnterpriseSupportStatus["coverage"]> }) {
+  const { t } = useTranslation();
+  if (lines.length === 0) return null;
+  return (
+    <SystemTableRegion label={t("platform.support.coverage")}>
+      <table className="ui-table mt-4 min-w-136">
+        <caption className="sr-only">{t("platform.support.coverage")}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{t("platform.support.status")}</th>
+            <th scope="col">{t("platform.support.item")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map((line) => (
+            <tr key={`${line.status}:${line.item}`}>
+              <td className="font-medium">{t(supportWords[line.status])}</td>
+              <td>{line.item}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </SystemTableRegion>
+  );
 }
 
 function supportModeLabel(mode?: EnterpriseSupportStatus["support_mode"]): string {

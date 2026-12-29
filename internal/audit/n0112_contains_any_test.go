@@ -79,3 +79,53 @@ func TestN0112OneSearchForManySubjectsKeepsFullChainHashes(t *testing.T) {
 		t.Fatalf("a filtered result no longer verifies as its own chain: %v", err)
 	}
 }
+
+func TestAssuranceSelectsOnlyExactOriginIDsWithFullChainHashes(t *testing.T) {
+	ctx := t.Context()
+	log := openLog(t)
+	add := func(tenant, kind, data string) string {
+		t.Helper()
+		event, err := log.Append(ctx, events.Event{TenantID: tenant, Type: kind, Data: []byte(data)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return event.ID
+	}
+	origin := add(tenantA, "identity.issued", "{}")
+	add(tenantA, "identity.issued", fmt.Sprintf(`{"note":%q}`, origin))
+	neighbor := add(tenantB, "identity.issued", "{}")
+	add(tenantA, "certificate.recorded", `{"certificate_id":"cert-A"}`)
+	service := newService(t, log)
+	all, err := service.Search(ctx, audit.Query{TenantID: tenantA})
+	if err != nil || len(all) != 3 {
+		t.Fatalf("full history length %d: %v", len(all), err)
+	}
+	q := audit.Query{TenantID: tenantA, AnyEventIDs: map[string]struct{}{origin: {}, neighbor: {}}, FullChainHashes: true}
+	check := func(want ...uint64) {
+		t.Helper()
+		records, err := service.Search(ctx, q)
+		if err != nil || len(records) != len(want) {
+			t.Fatalf("got %d results (%v), want sequences %v", len(records), err, want)
+		}
+		for i, r := range records {
+			source := all[want[i]-1]
+			if r.TenantID != tenantA || r.Sequence != want[i] || r.ID != source.ID || r.Hash == "" || r.Hash != source.Hash {
+				t.Fatalf("wrong full-chain reference at position %d", i)
+			}
+		}
+	}
+	if !q.ContentFiltered() {
+		t.Fatal("an event ID selection must be treated as a content filter")
+	}
+	check(1)
+	q.ContainsAny = []string{"cert-A"}
+	check(1, 3)
+	q.AfterSequence = 1
+	check(3)
+	q.AfterSequence = 0
+	q.Types = []string{"certificate.recorded"}
+	check(3)
+	q.Types = nil
+	q.Contains = "missing"
+	check()
+}

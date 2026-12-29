@@ -12,13 +12,13 @@ import (
 )
 
 // seam.go proves the third property: the ONLY sanctioned production root is the
-// ee_attach seam, and reachability through a test helper does NOT satisfy the gate.
+// attach_families seam, and reachability through a test helper does NOT satisfy the gate.
 //
 // It works lexically over the non-test call graph the floor already computes. A
 // constructor is "seam-rooted" iff there is a chain of non-test callers from a
 // SanctionedSeams file down to it:
 //
-//	ee_attach.go --calls--> {api.NewAPIOptionsFactory, orchestrator.NewLicensedOutboxFactory,
+//	attach_families.go --calls--> {api.NewAPIOptionsFactory, orchestrator.NewLicensedOutboxFactory,
 //	                         brokerstore.NewFailClosedBrokerPrecondition, delegation.NewSignerGate}
 //	     --transitively calls--> every other REQUIRED constructor.
 //
@@ -28,8 +28,8 @@ import (
 // "a test-helper-only reachability still fails" requirement.
 
 // seamAttachTargets returns the set of constructors DIRECTLY called (non-test) from any
-// sanctioned seam file. These are the seam's own attach roots (the four the ee_attach
-// blocks invoke). Keyed by "pkg\x00Name" to disambiguate a bare "New" across packages.
+// sanctioned seam file. These are the seam's own attach roots (the four the attach_families
+// stages invoke). Keyed by "pkg\x00Name" to disambiguate a bare "New" across packages.
 func seamAttachTargets(root string) (map[string]bool, error) {
 	seamAbs := map[string]bool{}
 	for _, s := range SanctionedSeams {

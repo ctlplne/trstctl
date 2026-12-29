@@ -8,7 +8,7 @@
 // Both attach through the feature-neutral api.Option seam (the internal/succession
 // precedent); no VDEC route, handler, or DTO lives in the static API package. Before this
 // adapter existed the core route was registered and published in OpenAPI but its
-// source had no production caller, so every deployment — licensed or not —
+// source had no production caller, so every deployment
 // answered 501 (AUD-3), and the re-protection pipeline behind the outbox handler
 // had no producer at all (AUD-2). This package is the missing wiring, not new
 // capability: the read model, the planner, and the executors all predate it.
@@ -17,6 +17,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -499,6 +500,9 @@ func retirementHandler(a *api.API, coordinator *retirement.Coordinator) http.Han
 				opErr = err
 				return 0, nil, err
 			}
+			// Read before the command, whose own event changes nothing about them. A failure to
+			// read them only leaves the notice out: the signer decides.
+			outstanding, outstandingErr := coordinator.Outstanding(ctx, tenantID, keyID)
 			receipt, err := coordinator.Request(ctx, tenantID, keyID, retirement.Request{
 				FinalEpoch: input.FinalEpoch, ConfirmIrreversible: input.ConfirmIrreversible,
 				Approvals:          []string{principal},
@@ -518,12 +522,39 @@ func retirementHandler(a *api.API, coordinator *retirement.Coordinator) http.Han
 			}
 			// The ledger position is a place in the stream every tenant shares.
 			receipt.LedgerPosition = tenantview.Mask(tenantID, tenantview.StreamPosition, receipt.LedgerPosition)
-			return http.StatusAccepted, receipt, nil
+			answer := retirementAnswer{Receipt: receipt}
+			if outstandingErr == nil {
+				answer.OutstandingCount, answer.OutstandingDependents, answer.Notice = retirementNotice(outstanding)
+			}
+			return http.StatusAccepted, answer, nil
 		})
 	}
 }
 
-// Routes declares the licensed VDEC REST surface. The start-re-protection route
+// retirementAnswer is the receipt of a retirement command. While something still depends on the
+// key it says so at once: the isolated signer refuses the destruction, and its signed refusal,
+// the record that the key was not destroyed and why, is in the checklist soon after.
+type retirementAnswer struct {
+	retirement.Receipt
+	OutstandingCount      int      `json:"outstanding_count,omitempty"`
+	OutstandingDependents []string `json:"outstanding_dependents,omitempty"`
+	Notice                string   `json:"notice,omitempty"`
+}
+
+// retirementNoticeNames is how many dependents an answer names; the checklist lists them all.
+const retirementNoticeNames = 10
+
+func retirementNotice(outstanding []string) (int, []string, string) {
+	if len(outstanding) == 0 {
+		return 0, nil, ""
+	}
+	return len(outstanding), outstanding[:min(len(outstanding), retirementNoticeNames)],
+		fmt.Sprintf("This key will not be destroyed: %d dependents have no evidence that they were re-protected or released. "+
+			"The signer refuses the command and signs the refusal; the retirement checklist shows it. "+
+			"Re-protect or release each dependent, then retire the key again.", len(outstanding))
+}
+
+// Routes declares the VDEC REST surface. The start-re-protection route
 // is a mutation with no request body: the key id in the path and the header
 // idempotency key are the whole request (AN-5).
 func Routes(enq *reprotect.Enqueuer, coordinator *retirement.Coordinator, releaser *release.Coordinator) []api.LicensedRoute {
@@ -664,6 +695,10 @@ func schemas() map[string]*api.Schema {
 			"status":           api.StringSchema(),
 			"ledger_position":  api.IntegerSchema(),
 			"final_epoch":      api.IntegerSchema(),
+			"outstanding_count": {Type: "integer", Description: "How many dependents have no evidence of re-protection or release. " +
+				"The signer refuses the destruction while any stands."},
+			"outstanding_dependents": api.ArraySchema(api.StringSchema()),
+			"notice":                 api.StringSchema(),
 		}, "key_id", "command_event_id", "status", "ledger_position", "final_epoch"),
 		"VDECRetirementRetryRequest": api.ObjectSchema(map[string]*api.Schema{
 			"command_event_id":     api.StringSchema(),

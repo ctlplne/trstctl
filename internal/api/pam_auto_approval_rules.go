@@ -56,7 +56,7 @@ func (a *API) pamAutoApprovalRuleRoutes() []route {
 	id := []param{pathString("id", "rule UUID")}
 	// A rule approves future requests in reviewers' place (CR-001), so
 	// changing one is approval authority as well as access configuration.
-	authority := []conditionalPermission{{Permission: authz.AccessApprove, When: "every rule change: a rule approves requests in reviewers' place, so its author must be able to approve access; a token minted for its subject by someone else, or an access bundle run, is refused with 403"}}
+	authority := []conditionalPermission{{Permission: authz.AccessApprove, When: "every rule change: a rule approves requests in reviewers' place, so its author must be able to approve access; a token minted for its subject by someone else, or an access bundle run, is refused with 403", tenantRequired: true}}
 	return []route{
 		{method: "GET", path: "/api/v1/access/auto-approval-rules", opID: "listPAMAutoApprovalRules", summary: "List automatic access reviews in rule ID order", handler: a.listPAMAutoApprovalRules, resSchema: "PAMAutoApprovalRuleList", successCode: "200", perm: authz.AccessRead},
 		{method: "PUT", path: "/api/v1/access/auto-approval-rules/{id}", opID: "savePAMAutoApprovalRule", summary: "Save a scoped automatic access review rule at the revision read; needs access:approve too (a rule never approves its author's own requests)", handler: a.savePAMAutoApprovalRule, pathParams: id, reqSchema: "PAMAutoApprovalRuleRequest", resSchema: "PAMAutoApprovalRule", successCode: "200", mutation: true, perm: authz.AccessWrite, alsoRequires: authority},

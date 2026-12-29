@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -149,6 +150,7 @@ func (cm configuredMachineAuthMethod) methodForTenant(tenantID string) authmetho
 			Scopes:                 append([]string(nil), c.Scopes...),
 			AllowTokenReuse:        c.AllowTokenReuse,
 			ExchangeUses:           c.ExchangeUses,
+			ExchangeAudiences:      audienceRules(c.ExchangeAudiences),
 		}
 	case "aws-iam":
 		return authmethod.AWSIAMMethod{
@@ -161,15 +163,16 @@ func (cm configuredMachineAuthMethod) methodForTenant(tenantID string) authmetho
 		}
 	case "gcp":
 		return authmethod.GCPMethod{
-			JWKS:            cm.jwks,
-			Issuer:          c.Issuer,
-			Audience:        c.Audience,
-			TenantID:        tenantID,
-			TenantClaim:     c.TenantClaim,
-			AllowedProjects: boolMap(c.AllowedProjects),
-			Scopes:          append([]string(nil), c.Scopes...),
-			AllowTokenReuse: c.AllowTokenReuse,
-			ExchangeUses:    c.ExchangeUses,
+			JWKS:              cm.jwks,
+			Issuer:            c.Issuer,
+			Audience:          c.Audience,
+			TenantID:          tenantID,
+			TenantClaim:       c.TenantClaim,
+			AllowedProjects:   boolMap(c.AllowedProjects),
+			Scopes:            append([]string(nil), c.Scopes...),
+			AllowTokenReuse:   c.AllowTokenReuse,
+			ExchangeUses:      c.ExchangeUses,
+			ExchangeAudiences: audienceRules(c.ExchangeAudiences),
 		}
 	case "azure":
 		return authmethod.AzureMethod{
@@ -183,31 +186,38 @@ func (cm configuredMachineAuthMethod) methodForTenant(tenantID string) authmetho
 			Scopes:              append([]string(nil), c.Scopes...),
 			AllowTokenReuse:     c.AllowTokenReuse,
 			ExchangeUses:        c.ExchangeUses,
+			ExchangeAudiences:   audienceRules(c.ExchangeAudiences),
 		}
 	case "oidc":
 		return authmethod.OIDCMethod{
-			JWKS:            cm.jwks,
-			Issuer:          c.Issuer,
-			Audience:        c.Audience,
-			TenantID:        tenantID,
-			TenantClaim:     c.TenantClaim,
-			Scopes:          append([]string(nil), c.Scopes...),
-			ScopesClaim:     c.ScopesClaim,
-			PrincipalPrefix: machinePrincipalPrefix(c),
-			ExchangeUses:    c.ExchangeUses,
+			JWKS:              cm.jwks,
+			Issuer:            c.Issuer,
+			Audience:          c.Audience,
+			TenantID:          tenantID,
+			TenantClaim:       c.TenantClaim,
+			Scopes:            append([]string(nil), c.Scopes...),
+			ScopesClaim:       c.ScopesClaim,
+			PrincipalPrefix:   machinePrincipalPrefix(c),
+			BoundSubjects:     c.BoundSubjects,
+			BoundClaims:       c.BoundClaims,
+			ExchangeUses:      c.ExchangeUses,
+			ExchangeAudiences: audienceRules(c.ExchangeAudiences),
 		}
 	case "jwt":
 		return authmethod.JWTMethod{
-			JWKS:            cm.jwks,
-			Issuer:          c.Issuer,
-			Audience:        c.Audience,
-			TenantID:        tenantID,
-			TenantClaim:     c.TenantClaim,
-			SubjectClaim:    c.SubjectClaim,
-			Scopes:          append([]string(nil), c.Scopes...),
-			ScopesClaim:     c.ScopesClaim,
-			PrincipalPrefix: machinePrincipalPrefix(c),
-			ExchangeUses:    c.ExchangeUses,
+			JWKS:              cm.jwks,
+			Issuer:            c.Issuer,
+			Audience:          c.Audience,
+			TenantID:          tenantID,
+			TenantClaim:       c.TenantClaim,
+			SubjectClaim:      c.SubjectClaim,
+			Scopes:            append([]string(nil), c.Scopes...),
+			ScopesClaim:       c.ScopesClaim,
+			PrincipalPrefix:   machinePrincipalPrefix(c),
+			BoundSubjects:     c.BoundSubjects,
+			BoundClaims:       c.BoundClaims,
+			ExchangeUses:      c.ExchangeUses,
+			ExchangeAudiences: audienceRules(c.ExchangeAudiences),
 		}
 	default:
 		return nil
@@ -253,6 +263,14 @@ func boolMap(values []string) map[string]bool {
 	}
 	if len(out) == 0 {
 		return nil
+	}
+	return out
+}
+
+func audienceRules(rules []config.ExchangeAudienceRule) []authmethod.AudienceRule {
+	var out []authmethod.AudienceRule
+	for _, rule := range rules {
+		out = append(out, authmethod.AudienceRule{Subject: rule.Subject, Audiences: slices.Clone(rule.Audiences)})
 	}
 	return out
 }

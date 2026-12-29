@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -71,8 +72,8 @@ func (a *API) createAccessChangeRequest(w http.ResponseWriter, r *http.Request) 
 			return 0, nil, errStatus(http.StatusBadRequest, "access change requests accept PR/change/evidence references, not inline credential or token values")
 		}
 		var req orchestrator.AccessChangeRequestCreateRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
-			return 0, nil, errStatus(http.StatusBadRequest, "invalid access change request")
+		if err := decodeStrictRaw(r.Context(), raw, &req); err != nil {
+			return 0, nil, errStatus(http.StatusBadRequest, "invalid access change request: "+err.Error())
 		}
 		// C0367: a client-supplied ID that already names a request is refused
 		// before any event is appended, so no second "created" event is logged
@@ -156,8 +157,8 @@ func (a *API) decideAccessChangeRequest(w http.ResponseWriter, r *http.Request) 
 			return 0, nil, errStatus(http.StatusBadRequest, "access change decisions accept evidence references, not inline credential or token values")
 		}
 		var req orchestrator.AccessChangeDecisionRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
-			return 0, nil, errStatus(http.StatusBadRequest, "invalid access change decision")
+		if err := decodeStrictRaw(r.Context(), raw, &req); err != nil {
+			return 0, nil, errStatus(http.StatusBadRequest, "invalid access change decision: "+err.Error())
 		}
 		if req.SingleOperator && a.regulatedGovernance {
 			return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available under regulated governance")
@@ -165,13 +166,13 @@ func (a *API) decideAccessChangeRequest(w http.ResponseWriter, r *http.Request) 
 		updated, err := a.orch.DecideAccessChangeRequest(ctx, tenantID, requestID, req)
 		if err != nil {
 			if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
-				return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
+				return 0, nil, a.soleOperatorUnavailable(ctx, tenantID, authz.ApprovalAccessChanges)
 			}
 			if errors.Is(err, store.ErrApprovalSoleOperatorNotRequester) {
 				return 0, nil, errStatus(http.StatusForbidden, "single_operator is for the requester approving their own request; approve without it")
 			}
 			if errors.Is(err, store.ErrApprovalSelfDecision) {
-				return 0, nil, a.selfApprovalRefusal(ctx, tenantID, "approval requester cannot approve their own request")
+				return 0, nil, a.selfApprovalRefusal(ctx, tenantID, authz.ApprovalAccessChanges, "approval requester cannot approve their own request")
 			}
 			if errors.Is(err, store.ErrAccessChangeActorUnauthorized) {
 				return 0, nil, errStatusFrom(http.StatusForbidden, err)
@@ -181,6 +182,11 @@ func (a *API) decideAccessChangeRequest(w http.ResponseWriter, r *http.Request) 
 			}
 			if store.IsNotFound(err) {
 				return 0, nil, errStatus(http.StatusNotFound, "access change request not found")
+			}
+			// A refusal that already says its status, such as who may decide, keeps it.
+			var refused *apiError
+			if errors.As(err, &refused) {
+				return 0, nil, refused
 			}
 			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
 		}

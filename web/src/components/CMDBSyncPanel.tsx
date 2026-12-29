@@ -62,6 +62,7 @@ export function CMDBSyncPanel() {
     defaultValues: { instance_url: "", token_ref: "", ci_query: "", interval_seconds: "3600", enabled: false },
   });
   const [editing, setEditing] = useState(false);
+  const [opened, setOpened] = useState<string | undefined>(undefined);
   const [reviewed, setReviewed] = useState<ReviewedSchedule | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -75,6 +76,7 @@ export function CMDBSyncPanel() {
   if (typeof api.cmdbSchedule !== "function") return null;
 
   function openEditor() {
+    setOpened(s?.edit_revision);
     form.reset({
       instance_url: s?.instance_url ?? "",
       token_ref: s?.token_ref ?? "",
@@ -98,6 +100,7 @@ export function CMDBSyncPanel() {
         enabled: values.enabled,
         execution: "relay",
         allow_private_endpoint: false,
+        edit_revision: opened,
       },
       idempotencyKey: newIdempotencyKey(),
     });

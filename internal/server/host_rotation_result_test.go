@@ -454,3 +454,40 @@ func (f *hostRotationResultFixture) receiver() *agentService {
 func (f *hostRotationResultFixture) jobRow() int64 {
 	return agentJobRow(f.h.tenant, f.job.JobID)
 }
+
+// A host renewal that fails terminally before delivering closes its run as
+// failed with no successor, from the report and, when that recording fails,
+// from the recovery worker. The worker then has nothing left to revisit, so it
+// does not warn about the same job every pass.
+func TestHostRotationThatFailedBeforeDeliveryClosesItsRun(t *testing.T) {
+	for _, viaRecovery := range []bool{false, true} {
+		t.Run(map[bool]string{false: "report", true: "recovery"}[viaRecovery], func(t *testing.T) {
+			f := newHostRotationResultFixture(t)
+			before := eventCount(t, f.h.log, f.h.tenant, projections.EventLifecycleRotationRecorded)
+			stop := func() {}
+			if viaRecovery {
+				stop = rejectHostRotationUpdate(t, f.h.store, "lifecycle_rotation_runs", "NEW.status = 'failed'")
+			}
+			result, err := f.h.client.ReportJobResult(t.Context(), f.h.report(t, f.job.JobID, f.job.Attempt, transport.JobOutcomeFailed, transport.HostRenewSlotBusyDetail, ""))
+			if err != nil || !result.Accepted {
+				t.Fatalf("terminal failure report: %+v %v", result, err)
+			}
+			stop()
+			var cursor hostRotationRecoveryCursor
+			if err := f.h.srv.reconcileHostRotationResults(t.Context(), &cursor); err != nil {
+				t.Fatalf("recovery still reports the ended job: %v", err)
+			}
+			run := f.run(t)
+			if run.Status != "failed" || run.CompletedAt == nil || run.SuccessorFingerprint != "" || run.Error != hostRotationEndedBeforeDelivery {
+				t.Fatalf("run = %+v, want failed without a successor", run)
+			}
+			cursor = hostRotationRecoveryCursor{}
+			if err := f.h.srv.reconcileHostRotationResults(t.Context(), &cursor); err != nil {
+				t.Fatal(err)
+			}
+			if got := eventCount(t, f.h.log, f.h.tenant, projections.EventLifecycleRotationRecorded); got != before+1 {
+				t.Fatalf("terminal events=%d, want one", got-before)
+			}
+		})
+	}
+}

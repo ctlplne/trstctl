@@ -13,6 +13,7 @@ import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/connector/paloalto"
 	"trstctl.com/trstctl/internal/connector/paloalto/paloaltotest"
+	"trstctl.com/trstctl/internal/crypto/certtest"
 	"trstctl.com/trstctl/internal/pluginhost"
 )
 
@@ -27,10 +28,27 @@ const (
 
 var (
 	// #nosec G101 -- fabricated fixture credential; the test needs the shape, no value is real (CWE-798)
-	testAPIKey = []byte("pan-os-api-key-do-not-log")
-	sampleCert = []byte("-----BEGIN CERTIFICATE-----\npan-leaf\n-----END CERTIFICATE-----\n")
-	sampleKey  = []byte("-----BEGIN PRIVATE KEY-----\npan-key\n-----END PRIVATE KEY-----\n")
+	testAPIKey            = []byte("pan-os-api-key-do-not-log")
+	issuer                = newIssuer()
+	sampleCert, sampleKey = serverCertificate("web.example.test")
 )
+
+func newIssuer() *certtest.Issuer {
+	issuer, err := certtest.NewIssuer()
+	if err != nil {
+		panic(err)
+	}
+	return issuer
+}
+
+// serverCertificate issues a certificate, its issuer behind it, and its key.
+func serverCertificate(name string) (chain, key []byte) {
+	chain, key, err := issuer.Server(name)
+	if err != nil {
+		panic(err)
+	}
+	return chain, key
+}
 
 // deploy runs the real connector against the double and returns the error.
 func deploy(t *testing.T, srv *paloaltotest.Server, apiKey []byte, dep connector.Deployment) error {
@@ -42,11 +60,11 @@ func deploy(t *testing.T, srv *paloaltotest.Server, apiKey []byte, dep connector
 }
 
 // The acceptance: a renewed credential lands in the named PAN-OS certificate
-// object as two imports under one certificate-name, and the double — which
-// rejects a bad key, bad parameters, and a non-PEM body — has both parts
-// verbatim.
+// object as one key pair import, the certificate, its issuer and the protected
+// key in one file.
 func TestDeployImportsCertificateAndKey(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 
 	if err := deploy(t, srv, testAPIKey, connector.NewDeployment(certName, sampleCert, sampleKey)); err != nil {
@@ -57,41 +75,61 @@ func TestDeployImportsCertificateAndKey(t *testing.T) {
 	if !ok {
 		t.Fatalf("no certificate object imported under %q", certName)
 	}
-	if !bytes.Equal(obj.CertPEM, sampleCert) {
+	if !bytes.Equal(bytes.TrimSpace(obj.CertPEM), bytes.TrimSpace(sampleCert)) {
 		t.Errorf("imported certificate = %q, want %q", obj.CertPEM, sampleCert)
 	}
 	if !bytes.Equal(obj.KeyPEM, sampleKey) {
 		t.Error("imported private key does not match the deployed key")
 	}
-	if srv.Calls() != 2 {
-		t.Errorf("accepted imports = %d, want 2 (certificate + private-key)", srv.Calls())
+	imports := srv.Imports()
+	if len(imports) != 1 || imports[0].Category != "keypair" || imports[0].Name != certName {
+		t.Fatalf("imports = %+v, want one keypair import", imports)
+	}
+	file := imports[0].File
+	if !bytes.HasPrefix(file, sampleCert) || !bytes.Contains(file, []byte("-----BEGIN ENCRYPTED PRIVATE KEY-----")) ||
+		bytes.Contains(file, []byte("-----BEGIN PRIVATE KEY-----")) {
+		t.Error("the file must hold the certificate, its issuer and then the protected key")
+	}
+	if len(imports[0].Passphrase) < 24 {
+		t.Error("the key was not protected with a long passphrase")
 	}
 }
 
-// PAN-OS attaches a key to a certificate object, so the certificate import must
-// come first. The double refuses a key for an unknown name, but assert the order
-// directly too: a reversed connector would fail with a confusing "does not
-// exist" rather than a clear statement of what it got wrong.
-func TestDeployImportsCertificateBeforeKey(t *testing.T) {
+// Every import has a passphrase of its own.
+func TestEveryImportHasItsOwnPassphrase(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
-
-	if err := deploy(t, srv, testAPIKey, connector.NewDeployment(certName, sampleCert, sampleKey)); err != nil {
-		t.Fatalf("deploy: %v", err)
-	}
-
-	imports := srv.Imports()
-	if len(imports) != 2 {
-		t.Fatalf("imports = %+v, want 2", imports)
-	}
-	if imports[0].Category != "certificate" || imports[1].Category != "private-key" {
-		t.Errorf("import order = %q then %q; want certificate then private-key",
-			imports[0].Category, imports[1].Category)
-	}
-	for _, imp := range imports {
-		if imp.Name != certName {
-			t.Errorf("import %+v used name %q, want the single object name %q", imp, imp.Name, certName)
+	for i := 0; i < 2; i++ {
+		if err := deploy(t, srv, testAPIKey, connector.NewDeployment(certName, sampleCert, sampleKey)); err != nil {
+			t.Fatalf("deploy: %v", err)
 		}
+	}
+	if imports := srv.Imports(); len(imports) != 2 || bytes.Equal(imports[0].Passphrase, imports[1].Passphrase) {
+		t.Fatal("two imports used one passphrase")
+	}
+}
+
+// A chain out of order or a key of another certificate is refused before
+// anything is sent.
+func TestDeployRefusesAWrongChainOrKeyBeforeSendingIt(t *testing.T) {
+	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
+	defer srv.Close()
+	leafEnd := bytes.Index(sampleCert, []byte("-----END CERTIFICATE-----")) + len("-----END CERTIFICATE-----\n")
+	swapped := append(append([]byte(nil), sampleCert[leafEnd:]...), sampleCert[:leafEnd]...)
+	_, otherKey := serverCertificate("other.example.test")
+	for name, dep := range map[string]connector.Deployment{
+		"issuer before the leaf": connector.NewDeployment(certName, swapped, sampleKey),
+		"key of another":         connector.NewDeployment(certName, sampleCert, otherKey),
+		"not a certificate":      connector.NewDeployment(certName, []byte("this is not a certificate"), sampleKey),
+	} {
+		if err := deploy(t, srv, testAPIKey, dep); err == nil {
+			t.Errorf("%s: deployed", name)
+		}
+	}
+	if len(srv.Queries()) != 0 {
+		t.Errorf("%d requests reached the firewall", len(srv.Queries()))
 	}
 }
 
@@ -99,6 +137,7 @@ func TestDeployImportsCertificateBeforeKey(t *testing.T) {
 // who names nothing still gets a predictable object rather than a rejected call.
 func TestDeployUsesDefaultObjectNameForEmptyTarget(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 
 	if err := deploy(t, srv, testAPIKey, connector.NewDeployment("", sampleCert, sampleKey)); err != nil {
@@ -114,6 +153,7 @@ func TestDeployUsesDefaultObjectNameForEmptyTarget(t *testing.T) {
 // private-key import, which the double would reject as a non-PEM body.
 func TestDeployImportsCertificateOnlyWhenNoKeySupplied(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 
 	if err := deploy(t, srv, testAPIKey, connector.NewDeployment(certName, sampleCert, nil)); err != nil {
@@ -126,8 +166,8 @@ func TestDeployImportsCertificateOnlyWhenNoKeySupplied(t *testing.T) {
 	if len(obj.KeyPEM) != 0 {
 		t.Error("a private key was imported despite none being supplied")
 	}
-	if srv.Calls() != 1 {
-		t.Errorf("accepted imports = %d, want 1 (certificate only)", srv.Calls())
+	if imports := srv.Imports(); len(imports) != 1 || imports[0].Category != "certificate" || len(imports[0].Passphrase) != 0 {
+		t.Errorf("imports = %+v, want one certificate import without a passphrase", imports)
 	}
 }
 
@@ -135,6 +175,7 @@ func TestDeployImportsCertificateOnlyWhenNoKeySupplied(t *testing.T) {
 // import overwrites the named object in place, so nothing accumulates.
 func TestDeployIsIdempotent(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 
 	dep := connector.NewDeployment(certName, sampleCert, sampleKey)
@@ -147,7 +188,7 @@ func TestDeployIsIdempotent(t *testing.T) {
 		t.Errorf("certificate objects = %d after redeploy, want 1", n)
 	}
 	obj, _ := srv.Object(certName)
-	if !bytes.Equal(obj.CertPEM, sampleCert) {
+	if !bytes.Equal(bytes.TrimSpace(obj.CertPEM), bytes.TrimSpace(sampleCert)) {
 		t.Errorf("after redeploy certificate = %q, want %q", obj.CertPEM, sampleCert)
 	}
 }
@@ -158,6 +199,7 @@ func TestDeployIsIdempotent(t *testing.T) {
 // every call.
 func TestDeployFailsOnWrongAPIKey(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 
 	err := deploy(t, srv, []byte("wrong-key"), connector.NewDeployment(certName, sampleCert, sampleKey))
@@ -173,6 +215,7 @@ func TestDeployFailsOnWrongAPIKey(t *testing.T) {
 // mistaken for "no authentication required".
 func TestDeployFailsOnMissingAPIKey(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 
 	if err := deploy(t, srv, nil, connector.NewDeployment(certName, sampleCert, sampleKey)); err == nil {
@@ -184,18 +227,18 @@ func TestDeployFailsOnMissingAPIKey(t *testing.T) {
 }
 
 // PAN-OS reports some failures inside a 200 with <response status="error">, so a
-// 2xx is necessary but not sufficient. The double produces that shape for a body
-// the config engine cannot parse; the connector must still fail.
+// 2xx is necessary but not sufficient.
 func TestDeployFailsWhenDeviceReportsErrorInsideA200(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
+	srv.InjectFailure(http.StatusOK, []byte(`<response status="error"><msg><line>refused</line></msg></response>`))
 
-	notPEM := []byte("this is not a certificate")
-	if err := deploy(t, srv, testAPIKey, connector.NewDeployment(certName, notPEM, sampleKey)); err == nil {
+	if err := deploy(t, srv, testAPIKey, connector.NewDeployment(certName, sampleCert, sampleKey)); err == nil {
 		t.Fatal("a PAN-OS status=\"error\" envelope inside a 200 was treated as success")
 	}
 	if _, ok := srv.Object(certName); ok {
-		t.Error("an object was recorded for a body the device rejected")
+		t.Error("an object was recorded for an import the device rejected")
 	}
 }
 
@@ -209,6 +252,7 @@ func TestDeployFailsWhenDeviceReportsErrorInsideA200(t *testing.T) {
 // both, so the assertion is exact rather than incidental.
 func TestNon2xxErrorRedactsTheDeviceResponseBody(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 
 	leak := append([]byte("<response status=\"error\">import failed for key="), testAPIKey...)
@@ -251,7 +295,8 @@ func TestNon2xxErrorRedactsTheDeviceResponseBody(t *testing.T) {
 // device-scoped injection is what closes it.
 func TestPrivateKeyNeverAppearsInAnyError(t *testing.T) {
 	// A distinct key so a match cannot come from anywhere but the deployment.
-	secretKey := []byte("-----BEGIN PRIVATE KEY-----\nultra-secret-pan-key-material\n-----END PRIVATE KEY-----\n")
+	chain, secretKey := serverCertificate("secret.example.test")
+	body := secretKey[bytes.IndexByte(secretKey, '\n')+1:][:40]
 	secretAPIKey := []byte("ultra-secret-pan-os-api-key")
 	echoed := append(append([]byte("failed: "), secretKey...), secretAPIKey...)
 
@@ -266,15 +311,16 @@ func TestPrivateKeyNeverAppearsInAnyError(t *testing.T) {
 		// earlier one land.
 		injectOn string
 	}{
-		{name: "rejected credential", apiKey: secretAPIKey, cert: sampleCert},
+		{name: "rejected credential", apiKey: secretAPIKey, cert: chain},
 		{name: "error inside a 200", apiKey: testAPIKey, cert: []byte("not pem at all")},
-		{name: "device 502 echoing the request", apiKey: testAPIKey, cert: sampleCert, inject: echoed},
-		{name: "private-key import rejected after the certificate landed",
-			apiKey: testAPIKey, cert: sampleCert, inject: echoed, injectOn: "private-key"},
+		{name: "device 502 echoing the request", apiKey: testAPIKey, cert: chain, inject: echoed},
+		{name: "key pair import rejected",
+			apiKey: testAPIKey, cert: chain, inject: echoed, injectOn: "keypair"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := paloaltotest.New(testAPIKey)
+			noKeyReads(t, srv)
 			defer srv.Close()
 			switch {
 			case tc.injectOn != "":
@@ -296,7 +342,7 @@ func TestPrivateKeyNeverAppearsInAnyError(t *testing.T) {
 			}
 			// Even a fragment is a leak: PEM armor is public, the base64 payload
 			// between the markers is the secret.
-			if bytes.Contains(msg, []byte("ultra-secret-pan-key-material")) {
+			if bytes.Contains(msg, body) {
 				t.Errorf("error leaked private key material: %q", msg)
 			}
 			if bytes.Contains(msg, secretAPIKey) {
@@ -311,68 +357,53 @@ func TestPrivateKeyNeverAppearsInAnyError(t *testing.T) {
 	}
 }
 
-// A private-key import the firewall refuses must fail the deploy, and the state
-// it leaves behind must be the state that actually exists.
-//
-// This is the half-applied deploy: the certificate object was created and the
-// key was not, so the firewall is holding a certificate it cannot serve. The
-// connector's job is to report that as a failure — reporting success here would
-// mark the credential delivered while TLS on that firewall is broken, which is
-// worse than never having deployed.
-func TestKeyImportFailureFailsTheDeployAndLeavesTheCertificateKeyless(t *testing.T) {
+// A key pair import the firewall refuses fails the deploy, says which object it
+// was, and leaves no certificate without its key behind.
+func TestRefusedKeyPairImportLeavesNothingBehind(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
-	srv.InjectFailureFor("private-key", http.StatusBadGateway,
+	srv.InjectFailureFor("keypair", http.StatusBadGateway,
 		[]byte(`<response status="error"><result><msg>key rejected</msg></result></response>`))
 
 	err := deploy(t, srv, testAPIKey, connector.NewDeployment(certName, sampleCert, sampleKey))
 	if err == nil {
-		t.Fatal("a rejected private-key import was reported as a successful deploy")
+		t.Fatal("a rejected key pair import was reported as a successful deploy")
 	}
-	if !strings.Contains(err.Error(), "private key") {
+	if !strings.Contains(err.Error(), certName) {
 		t.Errorf("error does not say which import failed: %q", err)
 	}
-
-	// The certificate import really did happen first, so this also proves the
-	// injection scoped to one category rather than failing everything.
-	obj, ok := srv.Object(certName)
-	if !ok {
-		t.Fatal("the certificate import did not land; the failure was not scoped to the key")
-	}
-	if !bytes.Equal(obj.CertPEM, sampleCert) {
-		t.Errorf("certificate = %q, want %q", obj.CertPEM, sampleCert)
-	}
-	if len(obj.KeyPEM) != 0 {
-		t.Error("a key is recorded on the object the device refused the key for")
+	if _, ok := srv.Object(certName); ok {
+		t.Error("a certificate object exists without its key")
 	}
 }
 
-// The API key travels in a header and must never appear in a request URL.
-//
-// PAN-OS accepts its key as a key= query parameter, so a connector that sent it
-// that way would work — and would write the key in clear into the firewall's own
-// log, into every proxy in between, and into request tracing. The device will
-// not catch that, so the test does.
-func TestAPIKeyNeverAppearsInARequestURL(t *testing.T) {
+// Neither the API key nor the passphrase of a key file stands in a request
+// address: a device and every proxy log addresses.
+func TestNoSecretAppearsInARequestURL(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
+	c := paloalto.New(srv.URL(), testAPIKey, paloalto.WithSSLTLSProfile("web-profile", "trstctl"))
+	defer c.Close()
 
-	if err := deploy(t, srv, testAPIKey, connector.NewDeployment(certName, sampleCert, sampleKey)); err != nil {
+	dep := connector.NewDeployment(certName, sampleCert, sampleKey)
+	if _, err := connector.Run(context.Background(), c, connector.NewHTTPOps(srv.Client()), dep); err != nil {
 		t.Fatalf("deploy: %v", err)
 	}
-	queries := srv.Queries()
-	// Guards the assertion below against passing because nothing was recorded.
-	if len(queries) != 2 {
-		t.Fatalf("recorded queries = %d, want 2", len(queries))
+	queries, imports := srv.Queries(), srv.Imports()
+	// Guards the assertions below against passing because nothing was recorded.
+	if len(queries) < 3 || len(imports) != 1 {
+		t.Fatalf("recorded %d requests and %d imports", len(queries), len(imports))
 	}
 	for _, q := range queries {
-		if bytes.Contains(q, testAPIKey) {
-			t.Errorf("API key present in a request URL: %q", q)
+		if bytes.Contains(q, testAPIKey) || bytes.Contains(q, imports[0].Passphrase) || bytes.Contains(q, []byte("PRIVATE")) {
+			t.Error("a secret stands in a request address")
 		}
-		// The parameters that must be there, so this is not asserting on an
-		// empty query string.
-		if !bytes.Contains(q, []byte("type=import")) {
-			t.Errorf("query %q is missing type=import", q)
+	}
+	for _, q := range queries {
+		if bytes.Contains(q, []byte("type=import")) {
+			t.Errorf("the import put its parameters in the address: %q", q)
 		}
 	}
 }
@@ -433,4 +464,11 @@ func TestPaloAltoWithoutAProfileRefusesRollback(t *testing.T) {
 	if !errors.Is(err, connector.ErrRollbackNotConfigured) {
 		t.Errorf("RunRollback err = %v, want ErrRollbackNotConfigured", err)
 	}
+}
+
+// noKeyReads fails the test when a request gets a private key in its answer: the
+// sealed keys of every site stay on the firewall.
+func noKeyReads(t *testing.T, srv *paloaltotest.Server) {
+	t.Helper()
+	srv.OnKeyRead(func(xpath string) { t.Errorf("a private key left the firewall with %s", xpath) })
 }

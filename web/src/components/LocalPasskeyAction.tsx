@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { withOrganization } from "@/lib/organizationSignIn";
 import { Button } from "@/components/ui/button";
 import { translateNow } from "@/i18n/I18nProvider";
 import { csrfHeaders } from "@/lib/apiTransport";
-import { bootstrapApi } from "@/lib/bootstrapApi";
+import type { Me } from "@/lib/api";
+import { confirmLocalSession, localReauthenticationHeaders } from "@/auth/localReauthentication";
 import { returnPath } from "@/pages/login/returnPath";
 
 type Purpose = "login" | "register";
@@ -20,7 +22,7 @@ interface Challenge<T> {
   publicKey: T;
 }
 
-export function LocalPasskeyAction({ purpose, returnTo }: { purpose: Purpose; returnTo?: string }) {
+export function LocalPasskeyAction({ purpose, returnTo, prior }: { purpose: Purpose; returnTo?: string; prior?: Me }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const pending = useRef<AbortController | null>(null);
@@ -45,7 +47,7 @@ export function LocalPasskeyAction({ purpose, returnTo }: { purpose: Purpose; re
     try {
       const flow = registering ? "" : flowHandle();
       async function post(stage: "begin" | "finish", command: string, body: unknown) {
-        const response = await fetch(`/auth/local/passkey/${purpose}/${stage}`, {
+        const response = await fetch(withOrganization(`/auth/local/passkey/${purpose}/${stage}`), {
           method: "POST",
           credentials: "same-origin",
           cache: "no-store",
@@ -54,7 +56,7 @@ export function LocalPasskeyAction({ purpose, returnTo }: { purpose: Purpose; re
             "Content-Type": "application/json",
             Accept: "application/json",
             "Idempotency-Key": command,
-            ...(registering ? csrfHeaders("POST") : { "X-Trstctl-Passkey-Flow": flow }),
+            ...(registering ? csrfHeaders("POST") : { "X-Trstctl-Passkey-Flow": flow, ...localReauthenticationHeaders(prior) }),
           },
           body: JSON.stringify(body),
           signal: controller.signal,
@@ -89,8 +91,8 @@ export function LocalPasskeyAction({ purpose, returnTo }: { purpose: Purpose; re
       if (registering) {
         setMessage(translateNow("auth.passkey.added"));
       } else {
-        await bootstrapApi.me();
-        window.location.assign(returnPath(returnTo));
+        if (await confirmLocalSession(prior)) window.location.assign(returnPath(returnTo));
+        else setMessage(translateNow("auth.login.reauthMismatch"));
       }
     } catch (error) {
       if (!controller.signal.aborted) {

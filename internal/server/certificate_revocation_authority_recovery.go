@@ -20,6 +20,7 @@ func reconcilePendingCertificateRevocationAuthority(ctx context.Context, st *sto
 		return 0, fmt.Errorf("server: certificate revocation recovery needs store and event log")
 	}
 	healed := 0
+	var pass store.RecoveryPass
 	var afterTenant, afterEvent string
 	for {
 		keys, err := st.PendingCertificateRevocationKeysSystem(ctx, afterTenant, afterEvent, 100)
@@ -27,7 +28,7 @@ func reconcilePendingCertificateRevocationAuthority(ctx context.Context, st *sto
 			return healed, err
 		}
 		if len(keys) == 0 {
-			return healed, nil
+			return healed, pass.Err()
 		}
 		for _, key := range keys {
 			err := st.WithPrivacyRecoveryBarrier(ctx, key[0], "certificate revocation authority recovery", func(barrierCtx context.Context) error {
@@ -51,12 +52,15 @@ func reconcilePendingCertificateRevocationAuthority(ctx context.Context, st *sto
 				if retained.ID != command.Event.ID || retained.TenantID != command.Event.TenantID ||
 					retained.Type != command.Event.Type || retained.SchemaVersion != command.Event.SchemaVersion ||
 					!retained.Time.Equal(command.Event.Time) || !bytes.Equal(retained.Data, command.Event.Data) {
-					return fmt.Errorf("server: certificate revocation %s differs from first command", key[1])
+					return store.Contradiction(fmt.Errorf("server: certificate revocation %s differs from first command", key[1]))
 				}
 				return projections.New(st).Apply(barrierCtx, retained)
 			})
 			if err != nil {
-				return healed, fmt.Errorf("server: recover certificate revocation %s: %w", key[1], err)
+				if err := pass.Keep(key[0], key[1], err); err != nil {
+					return healed, fmt.Errorf("server: recover certificate revocation %s: %w", key[1], err)
+				}
+				continue
 			}
 			healed++
 		}

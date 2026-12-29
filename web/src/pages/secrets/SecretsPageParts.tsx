@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { CapabilityTag } from "@/components/CapabilityTag";
 import { Copy, Loader2, PlayCircle, ShieldCheck, X } from "lucide-react";
 import { ErrorState, PermissionDeniedState, UnavailableState } from "@/components/StatePrimitives";
 import type { CapabilityExecutionPosture } from "@/lib/capabilities";
@@ -24,6 +25,7 @@ import {
   type ThirdPartySecretScanPosture,
 } from "@/lib/api";
 import { StatusBadge } from "@/components/StatusBadge";
+import { who } from "@/lib/people";
 
 export { GrantSecretVerification } from "./GrantSecretVerification";
 
@@ -266,9 +268,14 @@ export type SecretApprovalQueueItem = {
   intentDigest: string;
   idempotencyKey: string;
   openedAt: string;
-  status: "pending" | "approved" | "completed";
+  /** The version the secret had when the change was asked for: a higher one shows that the change was written. */
+  versionAtRequest?: number;
+  status: "pending" | "approved" | "completed" | "closed";
+  /** Why a request that will never be carried out ended, in a sentence for the person who asked. */
+  ended?: string;
   approvals?: number;
   approver?: string;
+  approver_person?: string;
   error?: string;
 };
 
@@ -598,13 +605,15 @@ export function RotationHealthBadges({ schedule, now }: { schedule: SecretRotati
 }
 
 export function RevealPanel({ title, value, children, onDismiss }: { title: string; value: string; children: ReactNode; onDismiss: () => void }) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "writing" | "copied" | "failed">("idle");
   async function copyValue() {
+    setCopyState("writing");
     try {
-      await navigator.clipboard?.writeText(value);
-      setCopied(true);
+      if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
+      await navigator.clipboard.writeText(value);
+      setCopyState("copied");
     } catch {
-      setCopied(true);
+      setCopyState("failed");
     }
   }
   return (
@@ -621,11 +630,20 @@ export function RevealPanel({ title, value, children, onDismiss }: { title: stri
       </div>
       <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-sm bg-muted px-3 py-2 font-mono text-xs">{value}</pre>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" variant="outline" onClick={() => void copyValue()}>
+        <Button type="button" size="sm" variant="outline" disabled={copyState === "writing"} onClick={() => void copyValue()}>
           <Copy className="h-4 w-4" aria-hidden="true" />
           {translateNow("source.copy.once.acfaa3d4d6")}
         </Button>
-        {copied && <span className="text-xs text-muted-foreground">{translateNow("source.copied.from.this.reveal.panel.0707425cf6")}</span>}
+        {copyState === "copied" && (
+          <span role="status" className="text-xs text-muted-foreground">
+            {translateNow("source.copied.from.this.reveal.panel.0707425cf6")}
+          </span>
+        )}
+        {copyState === "failed" && (
+          <span role="alert" className="text-xs text-status-warning">
+            {translateNow("secrets.developer.copyFailed")}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -714,61 +732,91 @@ export function nativeExpiryKind(lease: DynamicLease): DynamicLease["native_expi
   return lease.native_expiry_kind ?? (lease.native_expires_at ? "aws_session" : undefined);
 }
 
+function recordedLeaseTime(value?: string): value is string {
+  return !!value && new Date(value).getUTCFullYear() > 1;
+}
+
+export function hasRemovalReceipt(lease: DynamicLease | null | undefined) {
+  return lease?.state === "revoked" && lease.revocation_status === "completed" && recordedLeaseTime(lease.revocation_completed_at);
+}
+
 export function DynamicLeaseMetadata({ lease }: { lease: DynamicLease }) {
   const awsLease = nativeExpiryKind(lease) === "aws_session";
+  const { formatDateTime } = useTranslation();
+  const leaseTime = (value?: string) => {
+    if (!recordedLeaseTime(value)) return "—";
+    return (
+      <time dateTime={value} title={value}>
+        {formatDateTime(value, undefined, { timeStyle: "long" })}
+      </time>
+    );
+  };
   return (
-    <dl className="grid gap-2 md:grid-cols-2">
-      <div>
-        <dt className="font-medium text-muted-foreground">{translateNow("source.lease.id.9730377afc")}</dt>
-        <dd className="break-all font-mono text-xs">{lease.id}</dd>
+    <div className="space-y-3">
+      <div className="space-y-2 rounded-control border border-border bg-muted/40 p-3">
+        <h4 className="font-semibold">{translateNow("source.state.a3b50c4767")}</h4>
+        <dl className="grid gap-2 md:grid-cols-3">
+          <div>
+            <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.localState")}</dt>
+            <dd>{lease.state}</dd>
+          </div>
+          {lease.state === "revoked" && lease.revoked_at && (
+            <div>
+              <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.closedAt")}</dt>
+              <dd>{leaseTime(lease.revoked_at)}</dd>
+            </div>
+          )}
+          <div>
+            <dt className="font-medium text-muted-foreground">{translateNow(completedAtLabel(lease, awsLease))}</dt>
+            <dd>{leaseTime(lease.revocation_completed_at)}</dd>
+          </div>
+        </dl>
       </div>
-      <div>
-        <dt className="font-medium text-muted-foreground">{translateNow("source.state.a3b50c4767")}</dt>
-        <dd>{lease.state}</dd>
-      </div>
-      <div>
-        <dt className="font-medium text-muted-foreground">{translateNow("source.provider.472590ae97")}</dt>
-        <dd>{lease.provider}</dd>
-      </div>
-      <div>
-        <dt className="font-medium text-muted-foreground">{translateNow("source.role.14736a2eb9")}</dt>
-        <dd>{lease.role}</dd>
-      </div>
-      <div>
-        <dt className="font-medium text-muted-foreground">
-          {lease.state === "pending" || lease.state === "failed" ? translateNow("secrets.history.requestTime") : translateNow("source.issued.0221e48751")}
-        </dt>
-        <dd>{formatDate(lease.issued_at)}</dd>
-      </div>
-      {lease.requested_by ? (
+      <dl className="grid gap-2 md:grid-cols-2">
         <div>
-          <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.requestedBy")}</dt>
-          <dd className="break-all">{lease.requested_by}</dd>
+          <dt className="font-medium text-muted-foreground">{translateNow("source.lease.id.9730377afc")}</dt>
+          <dd className="break-all font-mono text-xs">{lease.id}</dd>
         </div>
-      ) : null}
-      <div>
-        <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.revocationDeadline")}</dt>
-        <dd>{formatDate(lease.expires_at)}</dd>
-      </div>
-      <div>
-        <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.renewalCeiling")}</dt>
-        <dd>{formatDate(lease.hard_expires_at)}</dd>
-      </div>
-      {lease.native_expires_at && (
+        <div>
+          <dt className="font-medium text-muted-foreground">{translateNow("source.provider.472590ae97")}</dt>
+          <dd>{lease.provider}</dd>
+        </div>
+        <div>
+          <dt className="font-medium text-muted-foreground">{translateNow("source.role.14736a2eb9")}</dt>
+          <dd>{lease.role}</dd>
+        </div>
         <div>
           <dt className="font-medium text-muted-foreground">
-            {translateNow(
-              lease.role_chaining ? "secrets.dynamic.chainedSessionsEndBy" : awsLease ? "secrets.dynamic.nativeExpiresAt" : "secrets.dynamic.tokenExpiresAt",
-            )}
+            {lease.state === "pending" || lease.state === "failed" ? translateNow("secrets.history.requestTime") : translateNow("source.issued.0221e48751")}
           </dt>
-          <dd>{formatDate(lease.native_expires_at)}</dd>
+          <dd>{leaseTime(lease.issued_at)}</dd>
         </div>
-      )}
-      <div>
-        <dt className="font-medium text-muted-foreground">{translateNow(completedAtLabel(lease, awsLease))}</dt>
-        <dd>{formatDate(lease.revocation_completed_at)}</dd>
-      </div>
-    </dl>
+        {lease.requested_by ? (
+          <div>
+            <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.requestedBy")}</dt>
+            <dd className="break-all">{who(lease.requested_by, lease.requested_by_person)}</dd>
+          </div>
+        ) : null}
+        <div>
+          <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.revocationDeadline")}</dt>
+          <dd>{leaseTime(lease.expires_at)}</dd>
+        </div>
+        <div>
+          <dt className="font-medium text-muted-foreground">{translateNow("secrets.dynamic.renewalCeiling")}</dt>
+          <dd>{leaseTime(lease.hard_expires_at)}</dd>
+        </div>
+        {lease.native_expires_at && (
+          <div>
+            <dt className="font-medium text-muted-foreground">
+              {translateNow(
+                lease.role_chaining ? "secrets.dynamic.chainedSessionsEndBy" : awsLease ? "secrets.dynamic.nativeExpiresAt" : "secrets.dynamic.tokenExpiresAt",
+              )}
+            </dt>
+            <dd>{leaseTime(lease.native_expires_at)}</dd>
+          </div>
+        )}
+      </dl>
+    </div>
   );
 }
 
@@ -777,7 +825,7 @@ export function RepositoryScanPosture({ posture }: { posture: SecretRepositorySc
   return (
     <div className="ui-panel grid min-w-0 max-w-full grid-cols-[minmax(0,1fr)] gap-3 p-comfortable text-sm">
       <div className="flex min-w-0 flex-wrap items-center gap-3">
-        <span className="rounded-md bg-status-success/10 px-2 py-1 font-mono text-xs text-status-success">{posture.capability}</span>
+        <CapabilityTag value={posture.capability} className="rounded-md bg-status-success/10 px-2 py-1 font-mono text-xs text-status-success" />
         <span className="font-medium">{posture.served ? t("secrets.repoScan.active") : t("secrets.repoScan.unavailable")}</span>
         <span className="text-muted-foreground">{t("secrets.repoScan.ruleFloor", { scanner: posture.scanner, rules: posture.minimum_rules_active })}</span>
       </div>
@@ -839,7 +887,7 @@ export function ThirdPartyScanPosture({ posture }: { posture: ThirdPartySecretSc
   return (
     <div className="ui-panel grid min-w-0 max-w-full grid-cols-[minmax(0,1fr)] gap-3 p-comfortable text-sm">
       <div className="flex min-w-0 flex-wrap items-center gap-3">
-        <span className="rounded-md bg-status-success/10 px-2 py-1 font-mono text-xs text-status-success">{posture.capability}</span>
+        <CapabilityTag value={posture.capability} className="rounded-md bg-status-success/10 px-2 py-1 font-mono text-xs text-status-success" />
         <span className="font-medium">{posture.served ? t("secrets.thirdPartyScan.active") : t("secrets.thirdPartyScan.unavailable")}</span>
         <span className="text-muted-foreground">{t("secrets.repoScan.ruleFloor", { scanner: posture.scanner, rules: posture.minimum_rules_active })}</span>
       </div>
@@ -947,23 +995,35 @@ export function SecretApprovalQueue({
                     size="sm"
                     variant="outline"
                     aria-label={t("secrets.approvals.approveAction", { action: actionLabel, name: item.name })}
-                    disabled={approveBusy || retryBusy || item.status === "completed"}
+                    disabled={approveBusy || retryBusy || item.status === "completed" || item.status === "closed"}
                     onClick={() => onApprove(item)}
                   >
                     {approveBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <ShieldCheck className="h-4 w-4" aria-hidden="true" />}
                     {t("secrets.approvals.approve")}
                   </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={approveBusy || retryBusy || !retryReady}
-                    aria-label={t("secrets.approvals.retryAction", { action: actionLabel, name: item.name })}
-                    onClick={() => onRetry(item)}
-                  >
-                    {retryBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <PlayCircle className="h-4 w-4" aria-hidden="true" />}
-                    {t("secrets.approvals.retry")}
-                  </Button>
+                  {item.action === "rotate" ? null : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={approveBusy || retryBusy || !retryReady}
+                      aria-label={t("secrets.approvals.retryAction", { action: actionLabel, name: item.name })}
+                      onClick={() => onRetry(item)}
+                    >
+                      {retryBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <PlayCircle className="h-4 w-4" aria-hidden="true" />}
+                      {t("secrets.approvals.retry")}
+                    </Button>
+                  )}
                 </div>
+                {item.ended ? (
+                  <p role="status" className="text-sm">
+                    {item.ended}
+                  </p>
+                ) : null}
+                {item.action === "rotate" && item.status !== "completed" && item.status !== "closed" ? (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {t("secrets.approvals.rotateWaits")}
+                  </p>
+                ) : null}
                 {item.error && <ErrorState title={t("secrets.approvals.errorTitle")}>{item.error}</ErrorState>}
               </article>
             );
@@ -1011,9 +1071,11 @@ export function secretApprovalActionLabel(action: SecretApprovalAction, t: Trans
 
 function secretApprovalStatusLabel(item: SecretApprovalQueueItem, t: Translate): string {
   if (item.status === "completed") return t("secrets.approvals.statusCompleted");
+  if (item.status === "closed") return t("secrets.approvals.statusClosed");
   if (item.status === "approved") {
-    if (item.approver && item.approvals != null) return t("secrets.approvals.statusApprovedWithCount", { approver: item.approver, count: item.approvals });
-    if (item.approver) return t("secrets.approvals.statusApprovedBy", { approver: item.approver });
+    if (item.approver && item.approvals != null)
+      return t("secrets.approvals.statusApprovedWithCount", { approver: who(item.approver, item.approver_person), count: item.approvals });
+    if (item.approver) return t("secrets.approvals.statusApprovedBy", { approver: who(item.approver, item.approver_person) });
     return t("secrets.approvals.statusApproved");
   }
   return item.approvals != null ? t("secrets.approvals.statusCount", { count: item.approvals }) : t("secrets.approvals.statusAwaiting");

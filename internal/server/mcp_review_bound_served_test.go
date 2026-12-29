@@ -14,7 +14,7 @@ import (
 // Always inspect the owner using an ordinary GET. A new proposal, a refusal
 // and a successful write must be distinguishable without trusting the tool.
 func TestServedMCPReviewBoundToOneOperation(t *testing.T) {
-	h := newOperatingServedHarness(t, config.Protocols{}, withMCPWriteToolsEnabled())
+	h := newOperatingServedHarness(t, config.Protocols{}, withMCPWriteToolsEnabled(), func(d *Deps) { d.AIRateMax = 50 })
 	reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "mcp-operation-admin", "*")
 	requester := seedScopedTokenSubject(t, h.store, h.tenant, "mcp-operation-author", "owners:read", "owners:write")
 	reader := seedScopedTokenSubject(t, h.store, h.tenant, "mcp-operation-reader", "owners:read")
@@ -35,7 +35,11 @@ func TestServedMCPReviewBoundToOneOperation(t *testing.T) {
 		t.Fatalf("review = %d", status)
 	}
 	otherCaller := proposeOwnerDeletion(t, h, peer, reviewer, one, key)
-	otherTarget := proposeOwnerDeletion(t, h, requester, reviewer, two, key)
+	// The key belongs to the first call: another target needs a key of its own.
+	if status, raw := doBearer(t, h.ts, http.MethodPost, op, requester, key, map[string]any{"path_params": map[string]string{"id": two}}); status != http.StatusConflict {
+		t.Fatalf("another target under the same key = %d %s, want 409", status, raw)
+	}
+	otherTarget := proposeOwnerDeletion(t, h, requester, reviewer, two, "independent-op-two")
 	if original.ID == otherCaller.ID || original.ID == otherTarget.ID || otherTarget.ID == otherCaller.ID {
 		t.Fatal("a different principal or target reused an existing decision")
 	}
@@ -59,12 +63,13 @@ func TestServedMCPReviewBoundToOneOperation(t *testing.T) {
 }
 
 func TestServedMCPChangedArgumentsRequireReview(t *testing.T) {
-	h := newOperatingServedHarness(t, config.Protocols{}, withMCPWriteToolsEnabled())
+	h := newOperatingServedHarness(t, config.Protocols{}, withMCPWriteToolsEnabled(), func(d *Deps) { d.AIRateMax = 50 })
 	requester := seedScopedTokenSubject(t, h.store, h.tenant, "mcp-change-requester", "owners:read", "owners:write")
 	reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "mcp-change-admin", "*")
 	id := servedCreateID(t, h, requester, "create-change-record", "/api/v1/owners", map[string]any{"kind": "workload", "name": "original-owner"})
+	key := "update-disposable-owner"
 	call := func(name string) (int, []byte) {
-		return doBearer(t, h.ts, http.MethodPost, "/api/v1/mcp/tools/rest_update_owner", requester, "update-disposable-owner", map[string]any{"path_params": map[string]string{"id": id}, "body": map[string]string{"kind": "workload", "name": name}})
+		return doBearer(t, h.ts, http.MethodPost, "/api/v1/mcp/tools/rest_update_owner", requester, key, map[string]any{"path_params": map[string]string{"id": id}, "body": map[string]string{"kind": "workload", "name": name}})
 	}
 	propose := func(name string) string {
 		t.Helper()
@@ -91,15 +96,21 @@ func TestServedMCPChangedArgumentsRequireReview(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("approve change = %d", status)
 	}
+	if status, _ := call("changed"); status != http.StatusConflict {
+		t.Fatalf("another body under the same key = %d, want 409", status)
+	}
+	key = "update-disposable-owner-changed"
 	if fresh := propose("changed"); fresh == first {
 		t.Fatal("different body reused the existing approval")
-	}
-	if status, _ := call("reviewed"); status != http.StatusConflict {
-		t.Fatalf("superseded update = %d, want 409", status)
 	}
 	status, raw = doBearer(t, h.ts, http.MethodGet, "/api/v1/owners/"+id, requester, "", nil)
 	var record struct{ Name string }
 	if status != http.StatusOK || json.Unmarshal(raw, &record) != nil || record.Name != "original-owner" || h.hasEvent(t, "mcp.tool.authorized") {
 		t.Fatalf("unapproved replacement changed the owner, status %d", status)
+	}
+	// The later proposal stands beside the approved one, which still runs.
+	key = "update-disposable-owner"
+	if status, body := call("reviewed"); status != http.StatusOK {
+		t.Fatalf("the approved update after a later proposal = %d %s", status, body)
 	}
 }

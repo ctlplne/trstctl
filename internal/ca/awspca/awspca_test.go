@@ -118,3 +118,20 @@ func TestRejectsUnknownCA(t *testing.T) {
 		t.Error("Issue accepted an unknown CA ARN")
 	}
 }
+
+// The lifetime of the rule reaches the CA also when it is not a number of whole
+// days: a short one must not fall back to a year.
+func TestValidityAsksForTheLifetimeOfTheRule(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	for ttl, want := range map[time.Duration]awspca.Validity{
+		0:                {Value: 365, Type: "DAYS"},
+		48 * time.Hour:   {Value: 2, Type: "DAYS"},
+		time.Hour:        {Value: now.Add(time.Hour).Unix(), Type: "ABSOLUTE"},
+		36 * time.Hour:   {Value: now.Add(36 * time.Hour).Unix(), Type: "ABSOLUTE"},
+		90 * time.Minute: {Value: now.Add(90 * time.Minute).Unix(), Type: "ABSOLUTE"},
+	} {
+		if got := awspca.ValidityFor(ttl, now); got != want {
+			t.Errorf("%s: %+v, want %+v", ttl, got, want)
+		}
+	}
+}

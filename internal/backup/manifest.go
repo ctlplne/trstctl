@@ -42,6 +42,9 @@ var RecoveredFromPostgresBackup = []string{
 	// restore the marker with PostgreSQL so service never opens on an unsafe
 	// partial read model after a backup restore.
 	"projection_tenant_quarantines",
+	// An erasure that the database refused waits here to be tried again. Restore it
+	// with PostgreSQL, so that an owed erasure is not forgotten with its marker.
+	"projection_held_erasures",
 	// CA signer-handle first-writer claims and retired digests are independent
 	// security authority. A log replay cannot reconstruct a reservation that
 	// committed before its CA event append.
@@ -228,6 +231,10 @@ var RecoveredFromPostgresBackup = []string{
 	// it would mint a new ID and the installation's license would stop
 	// matching.
 	"installation_identity",
+	// The certificates of the deployment's own CAs. The certificate files and the
+	// signer's keys restore the CA itself; losing this table would lose the earlier
+	// certificates that issued leaves name.
+	"own_ca_certificates",
 	// L2: provider-plane billing meters. RecoveredFromPostgresBackup, NOT a log
 	// projection — usage is counted from live activity, never replayed from the
 	// event log, so a rebuild cannot reconstruct it. Losing these to a
@@ -338,6 +345,9 @@ var TargetLocal = []string{
 	"trstctl_recovery.restore_markers",
 	"trstctl_recovery.restore_activity_tokens",
 	"trstctl_recovery.event_ingress_journal",
+	// The notice that a restore leaves for administrators belongs to the
+	// deployment that was restored, never to the backup that it came from.
+	"trstctl_recovery.restore_notices",
 }
 
 // Ephemeral state is not required for a correct restore (it regenerates).
@@ -367,6 +377,9 @@ var Ephemeral = []string{
 	// Locators name only live browser cookies. Restored cookies are invalidated,
 	// so these are cleared with the browser-session authority on restore.
 	"oidc_session_locators",
+	// Ten-minute sign-in starts. A restore that drops them only makes a
+	// browser start its sign-in again.
+	"oidc_prelogin_states",
 	// This durable deployment-local red light is recreated by migration and then
 	// managed by the restore coordinator. Copying it from the source PostgreSQL
 	// artifact would be wrong in both directions: an event-only target must remain
@@ -397,6 +410,14 @@ var Ephemeral = []string{
 	// Without it the next collection dates connections from the lookback
 	// start, as before; it is never needed for a correct restore.
 	"pam_signin_cursors",
+	// Sealed copies of private keys that a run of an ordered rollout carries from
+	// the key home to a destination, deleted as soon as the destination used them.
+	// They are in no backup on purpose: a backup is kept for long, and a run that
+	// lost its copies ends or stops and starts again with a new key.
+	"ordered_rollout_sealed_copies",
+	// What an open session asks its identity provider with, and the last answer: both are
+	// asked again after the next sign-in.
+	"sign_in_answers", "sign_in_tokens",
 }
 
 // RecoveryClass names how a table is recovered in a disaster.

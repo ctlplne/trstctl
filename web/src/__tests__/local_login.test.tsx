@@ -78,6 +78,17 @@ describe("local passphrase sign-in", () => {
     expect(meMock).not.toHaveBeenCalled();
   });
 
+  it("shows what the server says about a stopped organization", async () => {
+    const detail =
+      "This organization is stopped: a record of its history was written by a newer version of trstctl than the one that is running. Start the newer version again.";
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ code: "organization_stopped", detail }), { status: 503 }));
+    render(<LocalLoginForm />);
+    const user = await fill();
+    await user.click(screen.getByRole("button", { name: "Sign in with passphrase" }));
+    expect(await screen.findByText(detail)).toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
   it("does not move on when the session cannot be verified", async () => {
     fetchMock.mockResolvedValue(new Response("{}", { status: 200 }));
     meMock.mockRejectedValue(new Error("no session"));

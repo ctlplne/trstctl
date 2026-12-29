@@ -92,7 +92,10 @@ needs it, always runs and fails unless it succeeded.
 | `compose e2e + PKI conformance (EXC-GATE-01)` | `ci.yml` | Docker Compose stack: real PostgreSQL, JetStream, isolated signer, served issuance/revocation, PKI profile linting |
 | `vault compat (real openbao client)` | `ci.yml` | Vault-compat shim acceptance against a pinned real OpenBao CLI, non-skipped |
 | `ee / unit tests + vdec gates` | `ci.yml` | `make ee-test` checks commercial code and its coverage floor; direct integration and conformance commands also check the core decommission implementation. The check name is retained for compatibility with existing branch protection |
+| `core from source (without ee/)` | `ci.yml` | The Core builds and passes its tests from a copy without `ee/`, and nothing of the paid code is in the programs or the console |
+| `paid locks removed (core build)` | `ci.yml` | With the license checks removed from a Core build, no paid feature works on any way in |
 | `restore rehearsal / full DR loop` | `ci.yml` | Backup from a populated instance restores via the shipped binary into a fresh instance that boots, reads data, and issues credentials; a corrupted backup fails closed |
+| `federation rehearsal / two installations` | `ci.yml` | Two installations with external NATS: the passive one imports issue and revocation, goes on after a stop, is promoted and issues |
 | `reproducible build (byte-identical rebuild)` | `ci.yml` | Shipped binaries and image layers rebuild byte/layer-identical on every PR |
 | `windows cross-build` | `ci.yml` | Whole module cross-compiles for Windows |
 | `fips-capable build (GOFIPS140)` | `ci.yml` | All binaries build with the FIPS-capable Go toolchain setting (`GOFIPS140`) and run the FIPS self-test path |
@@ -149,6 +152,12 @@ the selected commit finishes qualification.
 assembly against the release's `linux/arm64` control plane and cgo HSM signer. It
 is exempt from the required set until it has run green on that runner; adding it
 to `.github/branch-protection.json` is then the repository owner's decision.
+
+`license states on the release archive and package` runs on every push. It builds
+both files as a release builds them, with a license key of the run, and takes
+them through every state of a license. It is exempt from the required set until
+it has run green; adding it to `.github/branch-protection.json` is then the
+repository owner's decision.
 
 ### Release-time gate
 
@@ -229,6 +238,16 @@ SBOM, and only then add the version tag and `latest` with
 A signing failure therefore never leaves an unsigned `latest`.
 
 To cut a version, create and push one new `vX.Y.Z` Git tag on the green main commit. GitHub starts the Release workflow automatically. Leave publication to the workflow. Clicking **Publish release** yourself exposes the page immediately, even if the build is still running. Each standalone runner builds all four executables, extracts them, and runs their version checks. The final job checks the uploaded archive, component inventory, and checksum files for every supported platform before making the draft public.
+
+After the release is public, and only then, write down the event types and versions that it
+reads, and commit the list:
+
+```sh
+go test ./internal/projections -run SinceTheLastRelease\|OfTheLastRelease -update-released-versions
+```
+
+The test keeps every later change readable by that release, so that going back to it never
+stops an organization. Do not run the command to make a failing test pass.
 
 To retry, fix the cause and use **Re-run failed jobs** on the same workflow
 run. If the release is already public, this checks the original release ID,

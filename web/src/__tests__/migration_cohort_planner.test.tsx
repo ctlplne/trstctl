@@ -101,6 +101,8 @@ describe("migration cohort planner", () => {
         { id: "canary", ordinal: 1, members: [webA] },
         { id: "cohort-2", ordinal: 2, members: [webB] },
       ],
+      new_authority_id: "40400000-0000-4000-8000-000000000042",
+      member_bindings: [webA, webB].map((identity_id) => ({ identity_id, agent_id: agentID, trust_anchor_path: "/etc/trstctl/next-root.pem" })),
     });
     expect(await screen.findByRole("button", { name: "Start migration" })).toBeInTheDocument();
   });

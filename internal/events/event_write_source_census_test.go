@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // Every new event-log constructor or direct JetStream write needs an ingress
@@ -23,7 +25,7 @@ func TestEventWriteSourceCensus(t *testing.T) {
 		// that installs required store-backed custody admission.
 		"internal/eventstest/serving/serving.go": {"Open": 1, "WithRequiredAppendAdmission": 1},
 		"internal/server/history_rewrite.go":     {"Open": 1},
-		"internal/server/event_protection_source.go": {"WithAppendAdmission": 2,
+		"internal/server/event_protection_source.go": {"WithStagingAppendAdmission": 2,
 			"WithBackupHistoryAdmission": 1, "WithBackupHistoryJournal": 1,
 			"WithRequiredAppendAdmission":        1,
 			"WithRequiredBackupHistoryAdmission": 1,
@@ -34,7 +36,7 @@ func TestEventWriteSourceCensus(t *testing.T) {
 		"ee/provider/grantcmd.go": {"WithRequiredAppendAdmission": 1, "WithAppendAdmission": 1},
 	}
 	allowedDirectWrites := map[string]map[string]int{
-		"internal/events/event_id_index.go":      {"Publish": 3},
+		"internal/events/event_id_index.go":      {"Publish": 2, "PublishAsync": 1},
 		"internal/events/tenant_data_rewrite.go": {"Publish": 4, "SecureDeleteMsg": 3},
 		"internal/events/backup_history.go":      {"Publish": 1, "PublishMsg": 1, "SecureDeleteMsg": 2},
 		"internal/events/tenant_index.go":        {"Publish": 2},
@@ -43,7 +45,7 @@ func TestEventWriteSourceCensus(t *testing.T) {
 	}
 	seenEvents := map[string]map[string]int{}
 	seenDirect := map[string]map[string]int{}
-	for _, dir := range []string{"internal", "cmd", "ee"} {
+	for _, dir := range repotree.Trees(t, "internal", "cmd", "ee") {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
@@ -88,7 +90,7 @@ func TestEventWriteSourceCensus(t *testing.T) {
 				}
 				if ident, ok := sel.X.(*ast.Ident); ok && ident.Name == eventsAlias && eventsAlias != "" {
 					switch sel.Sel.Name {
-					case "Open", "WithFixtureAppendAdmission", "WithAppendAdmission",
+					case "Open", "WithFixtureAppendAdmission", "WithAppendAdmission", "WithStagingAppendAdmission",
 						"WithIngressWireStage", "WithIngressCanonicalProof",
 						"WithBackupHistoryAdmission", "WithBackupHistoryJournal", "WithRequiredAppendAdmission",
 						"WithRequiredBackupHistoryAdmission":
@@ -97,7 +99,7 @@ func TestEventWriteSourceCensus(t *testing.T) {
 				}
 				if strings.HasPrefix(rel, "internal/events/") {
 					switch sel.Sel.Name {
-					case "Publish", "PublishMsg", "SecureDeleteMsg":
+					case "Publish", "PublishMsg", "PublishAsync", "PublishMsgAsync", "SecureDeleteMsg":
 						countSourceCall(seenDirect, rel, sel.Sel.Name)
 					}
 				}
@@ -109,7 +111,7 @@ func TestEventWriteSourceCensus(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	compareSourceCalls(t, "event constructor/admission", seenEvents, allowedEventsCalls)
+	compareSourceCalls(t, "event constructor/admission", seenEvents, repotree.DropPaid(t, allowedEventsCalls))
 	compareSourceCalls(t, "direct broker write", seenDirect, allowedDirectWrites)
 }
 

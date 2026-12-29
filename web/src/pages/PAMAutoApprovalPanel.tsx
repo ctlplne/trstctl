@@ -110,6 +110,7 @@ export function PAMAutoApprovalPanel({ canManage }: { canManage: boolean }) {
       max_ttl_seconds: v.ttl,
       enabled: v.enabled,
       revision: editing?.revision ?? 0,
+      edit_revision: editing?.edit_revision,
       ...(v.start
         ? { window: { days: days as NonNullable<PAMAutoApprovalRuleRequest["window"]>["days"], start: v.start, end: v.end, time_zone: v.zone.trim() } }
         : {}),

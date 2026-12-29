@@ -12,10 +12,10 @@ import (
 // IssuanceGate is a generic issuance-precondition extension attached to the AN-4
 // signer. The core defines only this generic seam; the concrete precondition
 // semantics -- what the opaque bodies mean and how a decision is reached -- live in
-// an edition implementation attached via WithIssuanceGate. The core-only build
-// attaches none and the gated issuance path is inert.
+// the AGID implementation attached via WithIssuanceGate. Without one the gated
+// issuance path is inert.
 //
-// The interface names nothing edition-specific: it takes a generic
+// The interface names nothing AGID-specific: it takes a generic
 // IssuancePreconditions request whose bodies are opaque to core and returns a
 // generic IssuanceDecision whose bodies are likewise opaque. It mirrors the
 // SuccessionMinter seam precisely.
@@ -99,8 +99,8 @@ type IssuanceDecision struct {
 	EncodedRecord []byte
 }
 
-// ErrNoIssuanceGate is returned when no issuance gate is attached (core-only
-// build). The gated issuance path fails closed with this error, mirroring
+// ErrNoIssuanceGate is returned when no issuance gate is attached. The gated
+// issuance path fails closed with this error, mirroring
 // ErrNoMinter.
 var ErrNoIssuanceGate = errors.New("signing: no issuance gate attached")
 
@@ -133,11 +133,11 @@ func (s *Server) verifyIssuancePreconditions(ctx context.Context, req IssuancePr
 // gatedIssue is the generic issuance path that enforces INV-A1: the issuance gate
 // is consulted BEFORE any keystore key operation, and the supplied key op runs only
 // when the gate returns an Approved decision. It fails closed when no gate is
-// attached (ErrNoIssuanceGate, core-only build), and when the gate errors or
+// attached (ErrNoIssuanceGate), and when the gate errors or
 // refuses it returns the decision and performs NO key op.
 //
 // The core intentionally keeps the orchestration minimal: keyOp is an opaque
-// closure the caller supplies (in production, the edition's issuance wiring), and
+// closure the caller supplies (in production, the attached issuance wiring), and
 // the core guarantees only the ordering -- gate first, key op only on approval.
 // AGID-04b fills in the real key-op/binding orchestration behind this seam; the
 // core proves the ordering with an instrumented keystore.

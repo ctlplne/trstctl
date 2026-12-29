@@ -15,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/breakglass"
+	"trstctl.com/trstctl/internal/breakglass/offline"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
@@ -131,7 +132,15 @@ func (r breakglassReconciler) ReconcileBreakglass(ctx context.Context, tenantID 
 			return 0, fmt.Errorf("%w: %v", api.ErrBreakglassInvalidBundle, err)
 		}
 	}
-	return reconcileVerifiedBreakglassBundles(ctx, tenantID, bundles, r.store, r.log)
+	var policy *offline.OfflinePolicy
+	if r.offlineKit != nil {
+		policy = &r.offlineKit.Policy
+	}
+	named := map[string]bool{}
+	for _, bundle := range bundles {
+		named[bundle.RequestID] = policyNamesRequester(policy, bundle)
+	}
+	return reconcileVerifiedBreakglassBundles(ctx, tenantID, bundles, r.store, r.log, named)
 }
 
 func (i breakglassOnlineIssuer) IssueBreakglass(ctx context.Context, tenantID string, req breakglass.EmergencyRequest, ttl time.Duration) (breakglass.Bundle, int, error) {
@@ -205,4 +214,9 @@ func readPEMOrDERFile(path, wantType string) ([]byte, error) {
 		return nil, errors.New("file is empty")
 	}
 	return append([]byte(nil), raw...), nil
+}
+
+// policyNamesRequester reports whether the pinned policy names who asked for the bundle.
+func policyNamesRequester(policy *offline.OfflinePolicy, bundle breakglass.Bundle) bool {
+	return policy != nil && bundle.OfflineRequest != nil && policy.KnowsRequester(bundle.OfflineRequest.Requester)
 }

@@ -28,6 +28,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/dynsecret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -253,7 +254,7 @@ func (a *API) approveSecretChange(w http.ResponseWriter, r *http.Request) {
 	a.mutateDurableBound(w, r, r.Header.Get("Idempotency-Key"), binding, func(ctx context.Context, tenantID string) (int, any, error) {
 		record, err := a.approvals.RecordApproval(ctx, tenantID, command)
 		if err != nil {
-			return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, err)
+			return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, command.kind(), err)
 		}
 		return http.StatusOK, approvalResponseFor(record, principal.Subject), nil
 	})
@@ -268,6 +269,8 @@ type pkiSecretRequest struct {
 	// private key never enters the control plane (AUD-24/B1).
 	CSRPEM     string `json:"csr_pem,omitempty"`
 	TTLSeconds int    `json:"ttl_seconds"`
+	// Role names the certificate rule. An organization with rules is held to one.
+	Role string `json:"role,omitempty"`
 	// PreviewFingerprint optionally binds execution to the exact server-owned,
 	// effect-free plan the caller reviewed. API/CLI callers may omit it for
 	// backward compatibility; the console always supplies it.
@@ -283,6 +286,9 @@ type pkiSecretResponse struct {
 	CommonName    string          `json:"common_name"`
 	Certificate   secretJSONBytes `json:"certificate"`           // leaf cert PEM
 	PrivateKey    secretJSONBytes `json:"private_key,omitempty"` // legacy leaf private key PEM (PKCS#8)
+	Role          string          `json:"role,omitempty"`        // the certificate rule that applied
+	IssuingCA     string          `json:"issuing_ca,omitempty"`  // the chain of a CA other than the platform's
+	Warnings      []string        `json:"warnings,omitempty"`
 }
 
 // issuePKISecret issues a short-lived certificate + key as a dynamic secret (F67),
@@ -340,10 +346,14 @@ func (a *API) issuePKISecret(w http.ResponseWriter, r *http.Request) {
 	}
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	a.mutateWithRecorder(w, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
+		role, err := a.pkiRoleFor(ctx, tenantID, req.Role)
+		if err != nil {
+			return 0, nil, err
+		}
 		provider := a.secrets.pkiProvider(ctx, tenantID, caCertDER, caSigner, a.compromisedKeyGuard(tenantID))
-		plan, planErr := pkiSecretIssuancePlan(provider, req, csrDER)
+		plan, _, planErr := a.pkiSecretPlan(ctx, tenantID, role, provider, req, csrDER)
 		if planErr != nil {
-			return 0, nil, errStatusFrom(http.StatusUnprocessableEntity, planErr)
+			return 0, nil, planErr
 		}
 		if req.PreviewFingerprint != "" {
 			want, fingerprintErr := a.pkiSecretPreviewFingerprint(tenantID, principal, req, plan, caCertDER, csrDER)
@@ -354,13 +364,7 @@ func (a *API) issuePKISecret(w http.ResponseWriter, r *http.Request) {
 				return 0, nil, errStatus(http.StatusConflict, "reviewed PKI issuance plan is stale; preview the current request again")
 			}
 		}
-		var (
-			cred dynsecret.Credential
-			err  error
-		)
-		if req.CSRPEM != "" {
-			cred, err = provider.GenerateFromCSR(ctx, csrDER, plan.EffectiveTTL)
-		} else {
+		if req.CSRPEM == "" {
 			// The tenant's switch decides first: refused, nothing is recorded or
 			// generated (owner decision 2026-10-24).
 			if err := a.refuseControlPlaneKeygen(ctx, tenantID, orchestrator.PKICommonNameKeygenReplacement); err != nil {
@@ -371,35 +375,150 @@ func (a *API) issuePKISecret(w http.ResponseWriter, r *http.Request) {
 			if evidenceErr := a.recordPKIServerSideKeygen(ctx, tenantID, req.CommonName, "native_pki_secret"); evidenceErr != nil {
 				return 0, nil, errStatusFrom(http.StatusServiceUnavailable, evidenceErr)
 			}
-			cred, err = provider.Generate(ctx, dynsecret.GenerateRequest{Role: req.CommonName, TTL: plan.EffectiveTTL})
 		}
+		issued, err := a.signPKISecret(ctx, tenantID, role, provider, pkiSignRequest{
+			commonName: req.CommonName, csrDER: csrDER, ttl: pkiSecondsTTL(req.TTLSeconds),
+			planned: plan.EffectiveTTL, idempotencyKey: idempotencyKey,
+		})
 		if err != nil {
-			return 0, nil, errStatusFrom(http.StatusUnprocessableEntity, err)
+			return 0, nil, err
 		}
-		certPEM, keyPEM := splitCertKeyPEM(cred.Secret)
-		public, err := certinfo.Inspect(certPEM)
+		inventory, err := a.secrets.be.Store.GetCertificateByFingerprint(ctx, tenantID, issued.info.SHA256Fingerprint)
 		if err != nil {
-			secret.Wipe(cred.Secret)
-			return 0, nil, fmt.Errorf("api: inspect issued PKI certificate: %w", err)
-		}
-		inventory, err := a.secrets.be.Store.GetCertificateByFingerprint(ctx, tenantID, public.SHA256Fingerprint)
-		if err != nil {
-			secret.Wipe(cred.Secret)
+			secret.Wipe(issued.keyPEM)
 			return 0, nil, fmt.Errorf("api: issued PKI certificate has no exact inventory readback: %w", err)
 		}
-		if inventory.Serial != cred.BackendRef || inventory.IssuanceEventID == "" {
-			secret.Wipe(cred.Secret)
+		if inventory.Serial != issued.serial || (role == nil && inventory.IssuanceEventID == "") {
+			secret.Wipe(issued.keyPEM)
 			return 0, nil, errors.New("api: issued PKI certificate inventory differs from issuance evidence")
 		}
 		resp := pkiSecretResponse{
 			CertificateID: inventory.ID,
-			Serial:        cred.BackendRef, CommonName: req.CommonName,
-			Certificate: secretJSONBytes(certPEM), PrivateKey: secretJSONBytes(keyPEM),
+			Serial:        issued.serial, CommonName: req.CommonName,
+			Certificate: secretJSONBytes(issued.certPEM), PrivateKey: secretJSONBytes(issued.keyPEM),
+			IssuingCA: string(issued.chainPEM), Warnings: issued.warnings,
 		}
-		secret.Wipe(cred.Secret) // cert/key PEM bytes now live only in resp until JSON encoding finishes
+		if role != nil {
+			resp.Role = role.name
+		}
 		a.auditSecret(ctx, "pkisecret.issued", tenantID, req.CommonName, 0)
 		return http.StatusCreated, resp, nil
 	}, false)
+}
+
+// pkiSecretPlan says what execution would issue and refuses what it would refuse.
+func (a *API) pkiSecretPlan(ctx context.Context, tenantID string, role *pkiRole, provider *pkisecret.PKIProvider, req pkiSecretRequest, csrDER []byte) (pkisecret.IssuancePlan, PKIRuleJudgement, error) {
+	if role == nil {
+		plan, err := pkiSecretIssuancePlan(provider, req, csrDER)
+		if err != nil {
+			return plan, PKIRuleJudgement{}, errStatusFrom(http.StatusUnprocessableEntity, err)
+		}
+		return plan, PKIRuleJudgement{}, nil
+	}
+	judged, err := a.judgePKIRole(ctx, tenantID, pkiRuleRequestFor(role, req.CommonName, csrDER, pkiSecondsTTL(req.TTLSeconds), ""))
+	if err != nil {
+		return pkisecret.IssuancePlan{}, judged, pkiRuleError(http.StatusUnprocessableEntity, err)
+	}
+	return pkisecret.IssuancePlan{
+		Profile: role.name, CommonName: req.CommonName, DNSNames: append([]string{}, judged.DNSNames...),
+		EffectiveTTL: judged.TTL, KeyAlgorithm: judged.KeyAlgorithm, KeyBits: judged.KeyBits,
+	}, judged, nil
+}
+
+// pkiSignRequest is one signature of the engine. Without a CSR the control plane
+// generates the subject key.
+type pkiSignRequest struct {
+	commonName     string
+	csrDER         []byte
+	ttl            time.Duration // what the caller asked for
+	planned        time.Duration // what the built-in limits allow
+	idempotencyKey string
+}
+
+type pkiIssued struct {
+	serial                    string
+	certPEM, keyPEM, chainPEM []byte
+	info                      certinfo.Info
+	lifetime                  time.Duration
+	warnings                  []string
+}
+
+// pkiBuiltInAsk is what a request without a certificate rule asks for under the
+// built-in limits.
+func (a *API) pkiBuiltInAsk(provider *pkisecret.PKIProvider, req pkiSignRequest) (pkiAsk, error) {
+	ask := pkiAsk{commonName: req.commonName, csrDER: req.csrDER, ownKey: len(req.csrDER) > 0, ttl: req.ttl,
+		issuer: pkiIssuerFacts(PKIRuleJudgement{}), scopeIssuer: a.secrets.be.CAID, idempotencyKey: req.idempotencyKey}
+	if !ask.ownKey {
+		plan, err := provider.PlanGenerated(req.commonName, req.planned)
+		if err != nil {
+			return ask, err
+		}
+		ask.info, ask.lifetime = pkiGeneratedSubject(req.commonName, crypto.ECDSAP256), plan.EffectiveTTL
+		return ask, nil
+	}
+	plan, err := provider.PlanFromCSR(req.csrDER, req.planned)
+	if err != nil {
+		return ask, err
+	}
+	ask.info, err = crypto.InspectCSR(req.csrDER)
+	ask.lifetime = plan.EffectiveTTL
+	return ask, err
+}
+
+// signPKISecret issues under the rule, or under the built-in limits when the
+// organization has no rule. The caller wipes keyPEM.
+func (a *API) signPKISecret(ctx context.Context, tenantID string, role *pkiRole, provider *pkisecret.PKIProvider, req pkiSignRequest) (pkiIssued, error) {
+	if role == nil {
+		ask, err := a.pkiBuiltInAsk(provider, req)
+		if err != nil {
+			return pkiIssued{}, errStatusFrom(http.StatusUnprocessableEntity, err)
+		}
+		if _, err := a.authorizePKIRequest(ctx, tenantID, nil, ask); err != nil {
+			return pkiIssued{}, err
+		}
+		var cred dynsecret.Credential
+		if len(req.csrDER) > 0 {
+			cred, err = provider.GenerateFromCSR(ctx, req.csrDER, req.planned)
+		} else {
+			cred, err = provider.Generate(ctx, dynsecret.GenerateRequest{Role: req.commonName, TTL: req.planned})
+		}
+		if err != nil {
+			return pkiIssued{}, errStatusFrom(http.StatusUnprocessableEntity, err)
+		}
+		defer secret.Wipe(cred.Secret)
+		certPEM, keyPEM := splitCertKeyPEM(cred.Secret)
+		info, err := certinfo.Inspect(certPEM)
+		if err != nil {
+			secret.Wipe(keyPEM)
+			return pkiIssued{}, fmt.Errorf("api: inspect issued PKI certificate: %w", err)
+		}
+		return pkiIssued{serial: cred.BackendRef, certPEM: certPEM, keyPEM: keyPEM, info: info,
+			lifetime: req.planned, warnings: []string{noCertificateRuleNote}}, nil
+	}
+	csrDER := req.csrDER
+	var keyPEM []byte
+	if len(csrDER) == 0 {
+		var err error
+		if csrDER, keyPEM, err = pkiSubjectCSR(req.commonName, pkiSubjectKey(role.spec)); err != nil {
+			return pkiIssued{}, err
+		}
+	}
+	request := pkiRuleRequestFor(role, req.commonName, csrDER, req.ttl, req.idempotencyKey)
+	if len(req.csrDER) == 0 {
+		request.KeyOrigin = custody.OriginControlPlane
+	}
+	leaf, judged, err := a.issuePKIUnderRule(ctx, tenantID, role, request)
+	if err != nil {
+		secret.Wipe(keyPEM)
+		return pkiIssued{}, pkiRuleError(http.StatusUnprocessableEntity, err)
+	}
+	certPEM, info, err := pkiLeaf(leaf.CertificateDER)
+	if err != nil {
+		secret.Wipe(keyPEM)
+		return pkiIssued{}, err
+	}
+	return pkiIssued{serial: info.SerialNumber, certPEM: certPEM, keyPEM: keyPEM, chainPEM: leaf.IssuerChainPEM,
+		info: info, lifetime: judged.TTL, warnings: pkiLifetimeNote(role, req.ttl, judged.TTL)}, nil
 }
 
 func pkiSecretRequestBinding(principal, method, escapedPath string, req pkiSecretRequest) (string, error) {
@@ -572,7 +691,7 @@ func (a *API) machineLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	tenantID := r.Header.Get("X-Tenant-ID")
 	if tenantID == "" {
-		a.writeProblem(w, problem.New(http.StatusBadRequest, "X-Tenant-ID is required for machine login"))
+		a.writeProblem(w, problem.New(http.StatusBadRequest, "X-Tenant-ID is required for machine login: send the X-Tenant-ID header (the CLI takes --tenant <tenant-id> or TRSTCTL_TENANT)"))
 		return
 	}
 	if a.tenantCrypto != nil {
@@ -660,7 +779,12 @@ func (a *API) machineLoginForTenant(w http.ResponseWriter, r *http.Request, tena
 		}
 		if loginErr != nil || sess.TenantID != resolvedTenantID || len(sess.Scopes) == 0 {
 			// Never echo the credential or the verifier's failure detail.
-			return 0, nil, errStatus(http.StatusUnauthorized, "machine login failed")
+			detail := "machine login failed"
+			var refused *authmethod.Refused
+			if errors.As(loginErr, &refused) {
+				detail = auditsink.RefusalSentence(detail, refused.Class, refused.Reference)
+			}
+			return 0, nil, errStatus(http.StatusUnauthorized, detail)
 		}
 		if scopeErr := a.validatePermissionScopes(sess.Scopes); scopeErr != nil {
 			// Configuration and signed claims are still untrusted input at this
@@ -760,6 +884,8 @@ type machineAuthMethodInfo struct {
 	PrincipalPrefix        string              `json:"principal_prefix,omitempty"`
 	Scopes                 []string            `json:"scopes,omitempty"`
 	ScopesByPrincipal      map[string][]string `json:"scopes_by_principal,omitempty"`
+	BoundSubjects          []string            `json:"bound_subjects,omitempty"`
+	BoundClaims            map[string][]string `json:"bound_claims,omitempty"`
 	AllowedNamespaces      []string            `json:"allowed_namespaces,omitempty"`
 	AllowedServiceAccounts []string            `json:"allowed_service_accounts,omitempty"`
 	AllowedProjects        []string            `json:"allowed_projects,omitempty"`
@@ -775,6 +901,9 @@ type machineAuthMethodInfo struct {
 	// ExchangeUses (M4-L4) is how many token exchanges one subject token of
 	// the method may make before it expires; absent means one.
 	ExchangeUses int `json:"exchange_uses,omitempty"`
+	// ExchangeAudiences limits what a token exchange may ask for; absent means
+	// any audience.
+	ExchangeAudiences []authmethod.AudienceRule `json:"exchange_audiences,omitempty"`
 	// Disabled reflects the event-sourced per-tenant overlay (C-S3): a
 	// disabled method is refused by the login exchange until re-enabled.
 	Disabled bool `json:"disabled,omitempty"`
@@ -836,7 +965,8 @@ func machineAuthMethodProjection(m authmethod.Method, source string) machineAuth
 		info.Scopes = append([]string(nil), v.DefaultScopes...)
 		info.ScopesByPrincipal = copyScopesByPrincipal(v.Scopes)
 	case authmethod.OIDCMethod:
-		info.ExchangeUses = exchangeUsesView(v.ExchangeUses)
+		info.BoundSubjects, info.BoundClaims = v.BoundSubjects, v.BoundClaims
+		info.ExchangeUses, info.ExchangeAudiences = exchangeUsesView(v.ExchangeUses), v.ExchangeAudiences
 		info.Type = "oidc"
 		info.Issuer = v.Issuer
 		info.Audience = v.Audience
@@ -847,7 +977,8 @@ func machineAuthMethodProjection(m authmethod.Method, source string) machineAuth
 		info.RequiredClaims = copyRequiredClaims(v.RequiredClaims)
 		info.JWKSConfigured = len(v.JWKS.Keys) > 0
 	case authmethod.JWTMethod:
-		info.ExchangeUses = exchangeUsesView(v.ExchangeUses)
+		info.BoundSubjects, info.BoundClaims = v.BoundSubjects, v.BoundClaims
+		info.ExchangeUses, info.ExchangeAudiences = exchangeUsesView(v.ExchangeUses), v.ExchangeAudiences
 		info.Type = "jwt"
 		info.Issuer = v.Issuer
 		info.Audience = v.Audience
@@ -859,7 +990,7 @@ func machineAuthMethodProjection(m authmethod.Method, source string) machineAuth
 		info.RequiredClaims = copyRequiredClaims(v.RequiredClaims)
 		info.JWKSConfigured = len(v.JWKS.Keys) > 0
 	case authmethod.KubernetesSATMethod:
-		info.ExchangeUses = exchangeUsesView(v.ExchangeUses)
+		info.ExchangeUses, info.ExchangeAudiences = exchangeUsesView(v.ExchangeUses), v.ExchangeAudiences
 		info.Type = "kubernetes"
 		info.Issuer = v.Issuer
 		info.Audience = v.Audience
@@ -870,7 +1001,7 @@ func machineAuthMethodProjection(m authmethod.Method, source string) machineAuth
 		info.JWKSConfigured = len(v.JWKS.Keys) > 0
 		info.AllowTokenReuse = v.AllowTokenReuse
 	case authmethod.GCPMethod:
-		info.ExchangeUses = exchangeUsesView(v.ExchangeUses)
+		info.ExchangeUses, info.ExchangeAudiences = exchangeUsesView(v.ExchangeUses), v.ExchangeAudiences
 		info.Type = "gcp"
 		info.Issuer = v.Issuer
 		info.Audience = v.Audience
@@ -880,7 +1011,7 @@ func machineAuthMethodProjection(m authmethod.Method, source string) machineAuth
 		info.JWKSConfigured = len(v.JWKS.Keys) > 0
 		info.AllowTokenReuse = v.AllowTokenReuse
 	case authmethod.AzureMethod:
-		info.ExchangeUses = exchangeUsesView(v.ExchangeUses)
+		info.ExchangeUses, info.ExchangeAudiences = exchangeUsesView(v.ExchangeUses), v.ExchangeAudiences
 		info.Type = "azure"
 		info.Issuer = v.Issuer
 		info.Audience = v.Audience
@@ -929,7 +1060,9 @@ func (a *API) listMachineAuthMethods(w http.ResponseWriter, r *http.Request) {
 // display status computed from expires_at; the projection stores only
 // active/revoked so the ledger needs no expiry worker.
 type machineSessionInfo struct {
-	ID        string     `json:"id"`
+	ID string `json:"id"`
+	// SessionID repeats ID under the name the login response uses.
+	SessionID string     `json:"session_id"`
 	Principal string     `json:"principal"`
 	Method    string     `json:"method"`
 	Scopes    []string   `json:"scopes,omitempty"`
@@ -946,7 +1079,7 @@ func machineSessionDisplay(m store.MachineSession, now time.Time) machineSession
 		status = "expired"
 	}
 	return machineSessionInfo{
-		ID: m.ID, Principal: m.Principal, Method: m.Method, Scopes: m.Scopes,
+		ID: m.ID, SessionID: m.ID, Principal: m.Principal, Method: m.Method, Scopes: m.Scopes,
 		Status: status, IssuedAt: m.IssuedAt, ExpiresAt: m.ExpiresAt,
 		RevokedAt: m.RevokedAt, RevokedBy: m.RevokedBy,
 	}
@@ -1042,6 +1175,15 @@ func (a *API) revokeMachineSession(w http.ResponseWriter, r *http.Request) {
 		if id == "" {
 			return 0, nil, errStatus(http.StatusBadRequest, "session id is required")
 		}
+		token, err := a.secrets.be.Store.GetAPIToken(ctx, tenantID, id)
+		if err != nil && !store.IsNotFound(err) {
+			return 0, nil, err
+		}
+		if err == nil && token.RevokedAt == nil {
+			if err := a.requireTokenRevocationAuthority(ctx, tenantID, token); err != nil {
+				return 0, nil, err
+			}
+		}
 		return a.endMachineSession(ctx, tenantID, id, "machine session revoked", "machine session not found")
 	})
 }
@@ -1095,7 +1237,9 @@ func (a *API) presentedAPITokenID(r *http.Request) (string, bool) {
 }
 
 // endMachineSession revokes machine session id and its bearer, and returns
-// the session as it now reads. A session already ended reads as it is.
+// the session as it now reads. A session already ended reads as it is. Whether the caller
+// may end this session is the caller's to check: a login that replaces its own earlier
+// session has no signed-in principal to check.
 func (a *API) endMachineSession(ctx context.Context, tenantID, id, reason, notFound string) (int, any, error) {
 	session, err := a.secrets.be.Store.GetMachineSession(ctx, tenantID, id)
 	if store.IsNotFound(err) {
@@ -1271,11 +1415,15 @@ func (s *secretsService) pkiProvider(ctx context.Context, tenantID string, caCer
 		if err != nil || count == 0 {
 			return false, "tenant registry unavailable"
 		}
-		if count == 1 && len(s.be.TenantDNSNamespaces) == 0 {
+		names, err := s.be.DNSNames.For(ctx, tenantID)
+		if err != nil {
+			return false, "tenant DNS names unavailable"
+		}
+		if count == 1 && !names.Shared {
 			return true, ""
 		}
-		if !s.be.TenantDNSNamespaces.Allows(tenantID, name) {
-			return false, "outside the deployment-owned tenant DNS namespace"
+		if !names.Allows(name) {
+			return false, "outside the DNS names assigned to this organization"
 		}
 		return true, ""
 	}
@@ -1420,6 +1568,10 @@ func (a *API) requirePKISecretIssuer(w http.ResponseWriter, r *http.Request) boo
 	principal, err := a.principal(r)
 	if err != nil || !principal.Can(authz.CertsIssue, authz.Scope{TenantID: principal.TenantID}) {
 		a.writeProblem(w, problem.New(http.StatusForbidden, "issuing a PKI secret needs certs:issue as well as secrets:write"))
+		return false
+	}
+	if err := a.checkABAC(r.Context(), r, principal, authz.CertsIssue, authz.Scope{TenantID: principal.TenantID}); err != nil {
+		a.writeError(w, err)
 		return false
 	}
 	return true

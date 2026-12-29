@@ -154,7 +154,7 @@ func TestCompoundKeyCompromiseEffectsRecoverAfterFailure(t *testing.T) {
 		orchestrator.KeyCompromiseEffectHost, "incident-commander"); err == nil {
 		t.Fatal("retrying a queued host containment must be refused")
 	}
-	failHostContainment := func(attempt int) {
+	failHostContainment := func(attempt int, status string) {
 		t.Helper()
 		current, err := h.store.GetConnectorDeliveryReceipt(ctx, h.tenant, queued.ID)
 		if err != nil {
@@ -166,7 +166,7 @@ func TestCompoundKeyCompromiseEffectsRecoverAfterFailure(t *testing.T) {
 			t.Fatalf("dead-letter host job rows=%d err=%v", tag.RowsAffected(), err)
 		}
 		failed := current
-		failed.Status, failed.Attempts = "containment_failed", attempt
+		failed.Status, failed.Attempts = status, attempt
 		failed.Reason = "host containment profile is unusable"
 		failed.Detail = `{"reason":"host containment profile is unusable"}`
 		if _, err := h.orch.RecordEndpointContainmentFailure(ctx, h.tenant,
@@ -174,7 +174,7 @@ func TestCompoundKeyCompromiseEffectsRecoverAfterFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	failHostContainment(1)
+	failHostContainment(1, "containment_failed")
 	_, host, err := h.orch.KeyCompromiseStatus(ctx, h.tenant, identity.ID, key)
 	if err != nil || host.Status != "containment_failed" {
 		t.Fatalf("failed host status = %+v, %v", host, err)
@@ -215,8 +215,9 @@ func TestCompoundKeyCompromiseEffectsRecoverAfterFailure(t *testing.T) {
 	if err != nil || statusHost.Status != "containment_queued" || *statusHost.OutboxID != *retried.OutboxID || ca.ID != again.ID {
 		t.Fatalf("status after retry = %+v, %+v, %v", ca, statusHost, err)
 	}
-	// A second failure of the retried job recovers again, as a third exact job.
-	failHostContainment(2)
+	// The retried job ends in another way than the first: the host's report is taken all the same,
+	// and the job recovers again, as a third exact job.
+	failHostContainment(2, "containment_unverified")
 	_, second, err := h.orch.RetryKeyCompromiseEffect(ctx, h.tenant, identity.ID, key,
 		orchestrator.KeyCompromiseEffectHost, "incident-commander")
 	if err != nil || second.Status != "containment_queued" || *second.OutboxID == *retried.OutboxID {
@@ -266,7 +267,7 @@ func TestCompoundKeyCompromiseEffectsRecoverAfterFailure(t *testing.T) {
 	if _, _, err := h.orch.KeyCompromiseStatus(ctx, h.tenant, identity.ID, key); err != nil {
 		t.Fatalf("status after retirement: %v", err)
 	}
-	failHostContainment(3)
+	failHostContainment(3, "containment_failed")
 	if _, third, err := h.orch.RetryKeyCompromiseEffect(ctx, h.tenant, identity.ID, key,
 		orchestrator.KeyCompromiseEffectHost, "incident-commander"); err != nil || third.Status != "containment_queued" {
 		t.Fatalf("retry after retirement = %+v, %v", third, err)

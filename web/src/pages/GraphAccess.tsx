@@ -1,3 +1,4 @@
+import { shortPath } from "@/lib/shortPath";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -21,7 +22,7 @@ function byKindThenName(a: GraphNode, b: GraphNode) {
 }
 
 function nodeLabel(node: GraphNode) {
-  return `${node.name || node.id} · ${graphNodeKindLabel(node.kind)}`;
+  return `${shortPath(node.name) || node.id} · ${graphNodeKindLabel(node.kind)}`;
 }
 
 type GraphEdge = GraphAccessLink["edge"];

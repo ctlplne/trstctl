@@ -180,7 +180,12 @@ func TestServedGatewayAWSSTSAccountA263(t *testing.T) {
 	if status, body := secretsReqKey(t, f.h.servedHarness, http.MethodPost, "/api/v1/access/targets", f.operator, "a263-aws-register", map[string]any{"id": "aws-api", "target_type": "aws", "provider_id": "pam-aws-provider", "allowed_roles": []string{"reader"}, "gateway_agent_id": agentRowID(servedTestTenant, "role-agent"), "gateway_address": f.gatewayAddr}); status != http.StatusCreated {
 		t.Fatalf("register AWS gateway account = %d %s", status, body)
 	}
+	short := map[string]any{"request_id": uuid.NewString(), "target_type": "aws", "target_id": "aws-api", "role": "reader", "ttl_seconds": 899, "reason": "native minimum", "method": "stub_pam", "payload_base64": base64.StdEncoding.EncodeToString([]byte("genuine"))}
+	if status, body := secretsReqKey(t, f.h.servedHarness, http.MethodPost, "/api/v1/access/session-requests", f.requester, "a263-too-short", short); status != http.StatusUnprocessableEntity || !strings.Contains(string(body), "900 seconds") {
+		t.Fatalf("AWS grant below the STS minimum returned %d, want 422 and the minimum lifetime", status)
+	}
 	session := f.open("a263-aws", map[string]any{"target_type": "aws", "target_id": "aws-api", "role": "reader", "ttl_seconds": 900})
+	assertPAMCredentialWindow(t, f.h.servedHarness, session.ID, 15*time.Minute)
 	if session.Gateway == nil || session.Delivery != "gateway" {
 		t.Fatal("AWS session exposed credentials instead of a gateway ticket")
 	}

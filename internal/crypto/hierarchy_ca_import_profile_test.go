@@ -125,3 +125,21 @@ func TestExistingCAIssuerPreparationRequiresUsableSigningChain(t *testing.T) {
 		t.Fatalf("unrelated issuer chain accepted: %v", err)
 	}
 }
+
+// A root whose name constraints differ from the ceremony's is refused with what
+// each side has and which one to change.
+func TestImportedOfflineRootNameConstraintMismatchSaysWhatToChange(t *testing.T) {
+	key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(key.Destroy)
+	root, err := crypto.SelfSignedHierarchyCA(key, crypto.HierarchyCAProfile{CommonName: "Constrained root", MaxPathLen: 1, TTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = crypto.VerifyImportedOfflineRoot(root.CertificateDER, crypto.HierarchyCAProfile{CommonName: "Constrained root", MaxPathLen: 1, TTL: time.Hour, PermittedDNSDomains: []string{"trial.test"}})
+	if err == nil || !strings.Contains(err.Error(), "ceremony asked for [trial.test]") || !strings.Contains(err.Error(), "permitted_dns_domains") {
+		t.Fatalf("mismatch error = %v", err)
+	}
+}

@@ -12,10 +12,34 @@ package issuancerequest
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"trstctl.com/trstctl/internal/authz"
 )
+
+// ParseProfileBinding identifies the precise certificate rule reviewed at
+// intake. A legacy bare name carries no version and must not be presented
+// as evidence of a particular revision.
+func ParseProfileBinding(binding string) (string, int, error) {
+	binding = strings.TrimSpace(binding)
+	if binding == "" {
+		return "", 0, nil
+	}
+	name := binding
+	version := 0
+	if split := strings.LastIndex(binding, ":"); split > 0 {
+		parsed, err := strconv.ParseInt(binding[split+1:], 10, 32)
+		if err != nil || parsed <= 0 {
+			return "", 0, fmt.Errorf("request profile %q must end in a positive version", binding)
+		}
+		name, version = strings.TrimSpace(binding[:split]), int(parsed)
+	}
+	if name == "" {
+		return "", 0, errors.New("request profile name is empty")
+	}
+	return name, version, nil
+}
 
 // The states a request can be in.
 //
@@ -69,20 +93,28 @@ var legal = map[string][]string{
 // second reviewer who did not notice, and the audit trail would show both.
 func Transition(from, to string) (string, error) {
 	if from == to {
-		return "", fmt.Errorf("issuancerequest: request is already %s", from)
+		if from == StateApproved {
+			return "", fmt.Errorf("%w: this request is already approved; any further approval its issuance needs is collected at the issuance step", ErrStateConflict)
+		}
+		return "", fmt.Errorf("%w: request is already %s", ErrStateConflict, from)
 	}
 	if Terminal(from) {
 		return "", fmt.Errorf(
-			"issuancerequest: %s is final and cannot become %s; re-deciding a closed request would "+
-				"let a second reviewer overturn the first without either of them knowing", from, to)
+			"%w: %s is final and cannot become %s; re-deciding a closed request would "+
+				"let a second reviewer overturn the first without either of them knowing", ErrStateConflict, from, to)
 	}
 	for _, allowed := range legal[from] {
 		if allowed == to {
 			return to, nil
 		}
 	}
-	return "", fmt.Errorf("issuancerequest: %s cannot become %s", from, to)
+	return "", fmt.Errorf("%w: %s cannot become %s", ErrStateConflict, from, to)
 }
+
+// ErrStateConflict marks a change the request's current state does not allow,
+// such as a second approval of an approved request. It is the caller's
+// conflict with the request's state (HTTP 409), not a server failure.
+var ErrStateConflict = errors.New("issuancerequest")
 
 // CanDecide reports whether a principal may approve or deny.
 //

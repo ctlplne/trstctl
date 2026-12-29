@@ -158,3 +158,14 @@ func TestM0032ClaimIsTenantRefusesReservedPartitions(t *testing.T) {
 		t.Fatalf("the default tenant was refused: %q %v", gotT, err)
 	}
 }
+
+// Groups that never arrive look like a person without a mapping. The log has to say which.
+func TestTenantMapperSaysThatTheProviderSentNoGroups(t *testing.T) {
+	m := TenantMapper{Mappings: []TenantMapping{{Group: "admins", TenantID: "11111111-1111-4111-8111-111111111111"}}}
+	if _, _, err := m.ResolveTenant(Claims{Subject: "a"}); err == nil || !strings.Contains(err.Error(), "the identity provider sent none") {
+		t.Fatalf("no groups: %v", err)
+	}
+	if _, _, err := m.ResolveTenant(Claims{Subject: "a", Groups: []string{"others"}}); err == nil || strings.Contains(err.Error(), "sent none") {
+		t.Fatalf("another group: %v", err)
+	}
+}

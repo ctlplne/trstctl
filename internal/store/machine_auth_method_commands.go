@@ -34,14 +34,14 @@ const machineAuthMethodCommandColumns = `tenant_id::text, method_name,
     target_disabled, event_id::text, event_time, event_actor, event_payload,
     payload_sha256, status`
 
-func scanMachineAuthMethodCommand(row pgx.Row) (MachineAuthMethodCommand, error) {
-	var c MachineAuthMethodCommand
+func scanMachineAuthMethodCommand(row pgx.Row) (c MachineAuthMethodCommand, failed error) {
 	var actor, payload []byte
 	var digest *string
 	if err := row.Scan(&c.TenantID, &c.MethodName, &c.TargetDisabled,
 		&c.Event.ID, &c.Event.Time, &actor, &payload, &digest, &c.Status); err != nil {
 		return c, err
 	}
+	defer func() { failed = Contradiction(failed) }()
 	c.Event.TenantID = c.TenantID
 	c.Event.SchemaVersion = events.DefaultSchemaVersion
 	if c.TargetDisabled {
@@ -191,7 +191,7 @@ func (s *Store) CompleteMachineAuthMethodCommandTx(ctx context.Context, tx pgx.T
 	if !c.Event.Time.Equal(event.Time) || !bytes.Equal(c.Event.Data, event.Data) ||
 		!reflect.DeepEqual(c.Event.Actor, event.Actor) || c.Event.Type != event.Type ||
 		c.Event.SchemaVersion != event.SchemaVersion {
-		return errors.New("store: machine-auth event differs from durable first command")
+		return Contradiction(errors.New("store: machine-auth event differs from durable first command"))
 	}
 	_, err = tx.Exec(ctx,
 		`UPDATE machine_auth_method_commands
@@ -202,7 +202,7 @@ func (s *Store) CompleteMachineAuthMethodCommandTx(ctx context.Context, tx pgx.T
 	return err
 }
 
-func (s *Store) ListPendingMachineAuthMethodCommands(ctx context.Context, tenantID string, limit int) ([]MachineAuthMethodCommand, error) {
+func (s *Store) ListPendingMachineAuthMethodCommands(ctx context.Context, tenantID string, limit int, except ...string) ([]MachineAuthMethodCommand, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
@@ -211,19 +211,15 @@ func (s *Store) ListPendingMachineAuthMethodCommands(ctx context.Context, tenant
 		rows, err := tx.Query(ctx,
 			`SELECT `+machineAuthMethodCommandColumns+` FROM machine_auth_method_commands
 			 WHERE tenant_id = $1 AND status = 'pending'
-			 ORDER BY updated_at, method_name LIMIT $2`, tenantID, limit)
+			 AND event_id::text <> ALL($3::text[])
+			 ORDER BY updated_at, method_name LIMIT $2`, tenantID, limit, exceptCommands(except))
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
-			c, err := scanMachineAuthMethodCommand(rows)
-			if err != nil {
-				return err
-			}
-			out = append(out, c)
-		}
-		return rows.Err()
+		out, err = scanCommands(rows, scanMachineAuthMethodCommand,
+			func(c MachineAuthMethodCommand) (string, string) { return c.TenantID, c.Event.ID })
+		return err
 	})
 	return out, err
 }

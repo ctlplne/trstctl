@@ -27,7 +27,8 @@ var customerTemplate = template.Must(template.New("customer").Funcs(template.Fun
 		}
 		return t.UTC().Format("2006-01-02")
 	},
-	"stamp": func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
+	"stamp":    func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
+	"duration": func(seconds int64) string { return (time.Duration(seconds) * time.Second).String() },
 	"incidentKind": func(kind string) string {
 		if kind == "issuer_compromise" {
 			return "Issuer compromise"
@@ -99,6 +100,7 @@ table.report-frame > tbody > tr > td, table.report-frame > tfoot > tr > td { pad
 <tr><th>Active certificates</th><td class="num">{{.R.Inventory.ActiveCertificates}}</td></tr>
 <tr><th>With a named owner</th><td class="num">{{.R.Inventory.OwnedCertificates}}{{with .R.Inventory.OwnershipCoveragePercent}} ({{.}}%){{end}}</td></tr>
 <tr><th>Cryptographic assets</th><td class="num">{{.R.Inventory.CryptoAssets}}</td></tr>
+<tr><th>&hellip; with an algorithm that could not be read</th><td class="num">{{.R.Inventory.CryptoAssetsUnknownAlgorithm}}</td></tr>
 <tr><th>Discovery inventory records</th><td class="num">{{.R.Inventory.DiscoveryInventoryRows}}</td></tr>
 </table>
 {{if .R.Inventory.Unowned}}<p>Certificates without an owner, soonest expiry first:</p>
@@ -113,11 +115,16 @@ table.report-frame > tbody > tr > td, table.report-frame > tfoot > tr > td { pad
 <tr><th>Expiring within {{.R.Credentials.ExpiringWithinDays}} days</th><td class="num">{{.R.Credentials.Expiring}}</td></tr>
 <tr><th>Expired but still active</th><td class="num">{{.R.Credentials.ExpiredActive}}</td></tr>
 <tr><th>Renewed in the period</th><td class="num">{{.R.Credentials.Renewed}}</td></tr>
+<tr><th>Replaced in the period (renewals included)</th><td class="num">{{.R.Credentials.Replaced}}</td></tr>
 <tr><th>Added to the inventory in the period</th><td class="num">{{.R.Credentials.Added}}</td></tr>
 <tr><th>Revoked in the period</th><td class="num">{{.R.Credentials.Revoked}}</td></tr>
 <tr><th>Failed renewals</th><td class="num">{{.R.Credentials.FailedRenewals}}</td></tr>
 <tr><th>Failed deliveries</th><td class="num">{{.R.Credentials.FailedDeliveries}}</td></tr>
 </table>
+{{if .R.Credentials.Replacements}}<p>Replaced, newest first:</p>
+<table><tr><th>Where</th><th>Certificate</th><th>From</th><th>To</th><th>When</th></tr>
+{{range .R.Credentials.Replacements}}<tr><td>{{if .Site}}{{.Site}}{{else}}<span class="muted">not recorded</span>{{end}}</td><td>{{.Subject}}</td><td>{{.From}}</td><td>{{if .To}}{{.To}}{{else}}<span class="muted">not recorded</span>{{end}}</td><td>{{stamp .At}}</td></tr>{{end}}
+</table>{{end}}
 {{if .R.Credentials.ExpiringSoonest}}<p>Expiring soonest:</p>
 <table><tr><th>Certificate</th><th>Owner</th><th>Expires</th></tr>
 {{range .R.Credentials.ExpiringSoonest}}<tr><td>{{.Subject}}</td><td>{{if .Owner}}{{.Owner}}{{else}}<span class="muted">none</span>{{end}}</td><td>{{dayp .NotAfter}}</td></tr>{{end}}
@@ -148,7 +155,14 @@ table.report-frame > tbody > tr > td, table.report-frame > tfoot > tr > td { pad
 <h2>Incidents</h2>
 {{if .R.Incidents.Items}}<table><tr><th>Incident</th><th>Status</th><th>Opened</th><th>Updated</th><th>Evidence</th></tr>
 {{range .R.Incidents.Items}}<tr><td>{{incidentKind .Kind}}{{with .Reason}}<br><span class="muted">{{.}}</span>{{end}}</td><td>{{.Status}} ({{.Phase}})</td><td>{{stamp .OpenedAt}}</td><td>{{stamp .UpdatedAt}}</td><td>{{if .EvidenceSHA256}}{{.EvidenceFormat}} <code>sha256:{{short .EvidenceSHA256}}</code>{{else}}<span class="muted">none recorded</span>{{end}}</td></tr>{{end}}
-</table>{{else}}<p>No incident was open or active in this period.</p>{{end}}
+</table>{{else if and (eq .R.Incidents.CompromisedCertificates 0) (eq .R.Incidents.CompromisedAuthorities 0) (not .R.Incidents.Actions)}}<p>No incident was open or active in this period.</p>{{end}}
+{{if or .R.Incidents.CompromisedCertificates .R.Incidents.CompromisedAuthorities}}<p>Revoked for compromise in this period: {{.R.Incidents.CompromisedCertificates}} certificates and {{.R.Incidents.CompromisedAuthorities}} certificate authorities.</p>{{end}}
+{{if .R.Incidents.Exposure}}<h3>Sites that presented a compromised certificate</h3><table><tr><th>Site</th><th>Declared</th><th>Stopped</th><th>Presented for</th></tr>
+{{range .R.Incidents.Exposure}}<tr><td>{{with .Site}}{{.}} at {{end}}{{.Address}}</td><td>{{stamp .DeclaredAt}}</td><td>{{with .StoppedAt}}{{stamp .}}{{else}}<span class="muted">still seen at the last check</span>{{end}}</td><td>{{duration .ExposedSeconds}}</td></tr>{{end}}
+</table>{{end}}
+{{if .R.Incidents.Actions}}<h3>What was done</h3><table><tr><th>When</th><th>What</th></tr>
+{{range .R.Incidents.Actions}}<tr><td>{{stamp .At}}</td><td>{{.Action}}</td></tr>{{end}}
+</table>{{end}}
 </section>
 
 <section>

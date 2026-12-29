@@ -14,6 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 // CycloneDX CBOM import (X6). A vendor-published CBOM, a source-code scan's
@@ -99,6 +100,10 @@ func (a *API) importCBOM(w http.ResponseWriter, r *http.Request) {
 		source := strings.TrimSpace(r.URL.Query().Get("source"))
 		if !strings.HasPrefix(source, "vendor:") && !strings.HasPrefix(source, "source:") && !strings.HasPrefix(source, "image:") {
 			return 0, nil, errStatus(http.StatusBadRequest, "source must start with vendor:, source: or image:")
+		}
+		// The document is another program's; its names may differ in letter case alone.
+		if err := inputtext.OneKey(doc); err != nil {
+			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
 		}
 		bom, err := cbom.ParseCycloneDXImport(doc, source, cbom.DefaultPolicy())
 		if err != nil {

@@ -165,7 +165,7 @@ func (s *Service) RevokeDelegations(
 	operations []Operation,
 	reason string,
 ) (OperatorAccess, error) {
-	if err := s.requirePermission(ctx, actor, PermOperatorsAdmin); err != nil {
+	if err := s.removalPermission(ctx, actor, PermOperatorsAdmin); err != nil {
 		return OperatorAccess{}, err
 	}
 	if s.access == nil {

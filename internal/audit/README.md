@@ -5,6 +5,23 @@ ciphertext envelope and source schema, with no readable actor or payload. Hashes
 signed bundles and managed archives use this stable record. Removing the tenant
 key leaves those bytes and offline verification intact.
 
+## Long histories
+
+The service remembers in memory, per tenant, what it found when it inspected each retained
+entry (`history.go`): its place in the source, the digest of its bytes, time, type and the
+chain head after it, never a payload or an actor. A question reads again only the records it
+returns or has to look into, and compares each with the remembered digest and chain head. The
+memory is thrown away when the source generation changes in any way other than growing, when
+the archived prefix moves, and when a person is erased. `compare_test.go` keeps the algorithm
+that reads everything and compares both, answer by answer.
+
+The memory is bounded by a quarter of the memory limit of the process
+(`rememberedEntriesBound`). `Warm` fills it after a start, a few chunks at a time, and rests
+between them, so that a question can take over at any point (`history_warm.go`).
+
+An entry that was inspected is not read again until a question returns it or searches it.
+Changes to the stored bytes of other entries are found at the next restart.
+
 Callers authorize the tenant audit query before requesting readable details.
 SearchReadableView returns those details separately from the signed Record. Both views come from one history read and the same privacy,
 tenant, content and limit filters. Match details by tenant-local sequence and

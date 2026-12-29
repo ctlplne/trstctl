@@ -124,7 +124,7 @@ func loadSecretReaders(ctx context.Context, st *store.Store, tenantID string, no
 	hidden = mergeHiddenPrefixes(hidden, every)
 	projectsCut := len(projects) == maxGraphSecretProjects
 	for after := ""; ; {
-		page, err := st.ListSecretNamesAfter(ctx, tenantID, after, hidden, pageSize)
+		page, err := st.ListSecretNamesAfter(ctx, tenantID, after, "", hidden, pageSize)
 		if err != nil {
 			return in, err
 		}

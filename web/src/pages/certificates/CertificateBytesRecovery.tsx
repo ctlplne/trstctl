@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
 import { formatDateTime } from "@/i18n/format";
@@ -61,7 +62,22 @@ export function CertificateBytesRecovery({ detail, onRecovered }: { detail: Cert
           </Button>
         ) : null}
       </dd>
-      {result && result.outcome !== "recovered" ? (
+      {result?.outcome === "private_address" && result.private_address ? (
+        <dd className="mt-2 space-y-2 text-sm">
+          <p role="status">{t("certificateCockpit.detail.bytesPrivate", { address: address ?? "", private: result.private_address })}</p>
+          <Button type="button" size="sm" disabled={busy} onClick={() => void recover(privateRequest(result.private_address ?? ""))}>
+            {t("certificateCockpit.detail.bytesPrivateAction", { private: result.private_address })}
+          </Button>
+          {result.relay_read_possible ? (
+            <p className="text-xs text-muted-foreground">
+              {t("certificateCockpit.detail.bytesRelay")}{" "}
+              <Link className="underline" to="/discovery">
+                {t("certificateCockpit.detail.bytesRelayAction")}
+              </Link>
+            </p>
+          ) : null}
+        </dd>
+      ) : result && result.outcome !== "recovered" ? (
         <dd role="status" className="mt-1 text-xs text-muted-foreground">
           {t(outcomeMessages[result.outcome] ?? "certificateCockpit.detail.bytesNotFound", { detail: result.detail ?? "" })}
         </dd>
@@ -75,12 +91,12 @@ export function CertificateBytesRecovery({ detail, onRecovered }: { detail: Cert
   );
 }
 
-const outcomeMessages = {
+const outcomeMessages: Partial<Record<CertificateDERRecovery["outcome"], Parameters<ReturnType<typeof useTranslation>["t"]>[0]>> = {
   already_held: "certificateCockpit.detail.bytesAlreadyHeld",
   not_found: "certificateCockpit.detail.bytesNotFound",
   mismatch: "certificateCockpit.detail.bytesMismatch",
   unreachable: "certificateCockpit.detail.bytesUnreachable",
-} as const;
+};
 
 // endpointAddress is the row's deployment location when it is host:port.
 function endpointAddress(location: string | undefined): string | null {
@@ -88,12 +104,16 @@ function endpointAddress(location: string | undefined): string | null {
   return /^(\[[0-9a-fA-F:.]+\]|[^\s/:]+):\d{1,5}$/.test(value) ? value : null;
 }
 
-// endpointRequest allows a private address only for the exact address the row
-// names, so the control plane dials that one host and nothing else.
+// privateRequest allows one private address and nothing beside it, so the control
+// plane dials that one host.
+function privateRequest(address: string): CertificateDERRecoveryRequest {
+  return { method: "endpoint", allow_private_endpoint: true, private_egress_cidrs: [`${address}/${address.includes(":") ? 128 : 32}`] };
+}
+
+// endpointRequest allows a private address at once when the row writes it as an address:
+// the button then names exactly what will be dialed. A name is sent without an allowance,
+// and the answer says which private address it leads to.
 function endpointRequest(address: string): CertificateDERRecoveryRequest {
   const host = address.slice(0, address.lastIndexOf(":")).replace(/^\[|\]$/g, "");
-  if (/^(10|127)\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\./.test(host)) {
-    return { method: "endpoint", allow_private_endpoint: true, private_egress_cidrs: [`${host}/32`] };
-  }
-  return { method: "endpoint" };
+  return /^10\.|^192\.168\.|^172\.(1[6-9]|2\d|3[01])\./.test(host) && /^[\d.]+$/.test(host) ? privateRequest(host) : { method: "endpoint" };
 }

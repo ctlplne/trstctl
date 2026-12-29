@@ -78,17 +78,17 @@ func (a AWSIAMMethod) Authenticate(ctx context.Context, credential []byte) (stri
 		return "", nil, fmt.Errorf("aws-iam: STS response missing account or ARN")
 	}
 	if len(a.AllowedAccounts) > 0 && !a.AllowedAccounts[id.Account] {
-		return "", nil, fmt.Errorf("aws-iam: account is not allowed")
+		return "", nil, &RejectionError{Issuer: "aws-sts", Subject: id.ARN, Claim: "account", Err: fmt.Errorf("aws-iam: account is not allowed")}
 	}
 	if len(a.AllowedARNs) > 0 && !a.AllowedARNs[id.ARN] {
-		return "", nil, fmt.Errorf("aws-iam: ARN is not allowed")
+		return "", nil, &RejectionError{Issuer: "aws-sts", Subject: id.ARN, Claim: "arn", Err: fmt.Errorf("aws-iam: ARN is not allowed")}
 	}
 	first, err := a.Guard.FirstUse(ctx, a.Name(), "sig:"+crypto.SHA256Hex([]byte(proof.signature)), proof.expires.Add(ReplayRecordMargin))
 	if err != nil {
 		return "", nil, fmt.Errorf("aws-iam: record single use: %w", err)
 	}
 	if !first {
-		return "", nil, fmt.Errorf("aws-iam: %w", ErrCredentialReplayed)
+		return "", nil, &RejectionError{Issuer: "aws-sts", Subject: id.ARN, Claim: "replay", Err: fmt.Errorf("aws-iam: %w", ErrCredentialReplayed)}
 	}
 	return id.ARN, append([]string(nil), a.Scopes...), nil
 }

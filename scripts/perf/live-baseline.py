@@ -25,29 +25,54 @@ def read(path):
     return json.loads(pathlib.Path(path).read_text())
 
 
+def separate_files(baseline, candidate):
+    baseline, candidate = pathlib.Path(baseline), pathlib.Path(candidate)
+    if not baseline.is_file():
+        raise ValueError("baseline must be an existing file")
+    if candidate.exists() and baseline.samefile(candidate):
+        raise ValueError("baseline and candidate must be separate files")
+
+
+def measurements(receipt):
+    rows = {}
+    for row in receipt["results"]:
+        key = row["hot_path"], row["phase"]
+        if key in rows:
+            raise ValueError(f"duplicate live measurement for {key}")
+        if row.get("met", True) is not True or row.get("errors", 0) != 0 or row.get("failures"):
+            raise ValueError(f"failed live measurement for {key}")
+        rows[key] = row
+    summary = receipt["summary"]
+    if (not rows or summary.get("measurements", len(rows)) != len(rows)
+            or summary.get("met", len(rows)) != len(rows) or summary.get("failed", 0) != 0):
+        raise ValueError("live summary disagrees with measurements")
+    return rows
+
+
 def stamp(path):
     receipt = read(path)
-    if receipt.get("profile") not in ("live", "live-beta") or not receipt.get("summary", {}).get("ok"):
+    if receipt.get("profile") not in ("live", "live-beta") or receipt.get("summary", {}).get("ok") is not True:
         raise ValueError("only a passing live receipt can become a baseline")
+    measurements(receipt)
     receipt["machine_fingerprint_sha256"] = machine_fingerprint()
     pathlib.Path(path).write_text(json.dumps(receipt, indent=2) + "\n")
 
 
 def compare(baseline_path, candidate_path):
+    separate_files(baseline_path, candidate_path)
     baseline, candidate = read(baseline_path), read(candidate_path)
     host = machine_fingerprint()
     if baseline.get("machine_fingerprint_sha256") != host:
         raise ValueError("baseline was not stamped on this machine; capture a same-machine baseline")
     if candidate.get("machine_fingerprint_sha256") != host:
         raise ValueError("candidate was not stamped on this machine")
-    if not baseline.get("summary", {}).get("ok") or not candidate.get("summary", {}).get("ok"):
+    if baseline.get("summary", {}).get("ok") is not True or candidate.get("summary", {}).get("ok") is not True:
         raise ValueError("baseline and candidate must both pass the unchanged absolute SLO gate")
     for key in ("profile", "stack_profile", "load_phases"):
         if baseline.get(key) != candidate.get(key):
             raise ValueError(f"incompatible live receipt: {key} differs")
-    old = {(row["hot_path"], row["phase"]): row for row in baseline["results"]}
-    new = {(row["hot_path"], row["phase"]): row for row in candidate["results"]}
-    if not old or old.keys() != new.keys():
+    old, new = measurements(baseline), measurements(candidate)
+    if old.keys() != new.keys():
         raise ValueError("live hot-path and phase sets differ")
     deltas = []
     for key in sorted(old):
@@ -71,13 +96,16 @@ def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("stamp").add_argument("receipt")
-    comparison = commands.add_parser("compare")
-    comparison.add_argument("baseline")
-    comparison.add_argument("candidate")
+    for command in ("preflight", "compare"):
+        comparison = commands.add_parser(command)
+        comparison.add_argument("baseline")
+        comparison.add_argument("candidate")
     args = parser.parse_args()
     try:
         if args.command == "stamp":
             stamp(args.receipt)
+        elif args.command == "preflight":
+            separate_files(args.baseline, args.candidate)
         else:
             print(json.dumps(compare(args.baseline, args.candidate), indent=2))
     except (OSError, KeyError, ValueError, json.JSONDecodeError) as exc:

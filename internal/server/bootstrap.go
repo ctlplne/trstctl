@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/app"
+	"trstctl.com/trstctl/internal/assistant"
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/config"
@@ -21,6 +24,7 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/secrets"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantnames"
 )
 
 // TokenCreateOptions parameterizes the local bootstrap/recovery command that
@@ -32,6 +36,10 @@ type TokenCreateOptions struct {
 	// before minting (so the read model and audit trail stay projections of the log,
 	// AN-2). A single-tenant deployment uses one well-known tenant id here.
 	TenantID string
+	// AllowUnassignedNames registers a second tenant although the first one's
+	// certificates from the built-in issuing CA then no longer renew (see
+	// admitSecondTenant).
+	AllowUnassignedNames bool
 	// TenantName is the human label recorded for a freshly registered tenant. It is
 	// ignored when the tenant already exists.
 	TenantName string
@@ -50,6 +58,73 @@ type TokenCreateOptions struct {
 	// longer one is refused. Where the operator set that limit to 0 (unlimited)
 	// and names no lifetime, the token does not expire (C0193).
 	ExpiresIn time.Duration
+	// Assistant makes a key for an AI assistant in place of an access key. Subject then
+	// names the assistant, and OwnerID may name the owner record that answers for it.
+	Assistant bool
+	OwnerID   string
+	// Reason says why a provider makes the token; a customer that its own people hold reads it.
+	Reason string
+	// AuthorityID and ProfileName limit the token to one certificate authority and one
+	// certificate rule. Naming either makes the token's scope exactly certs:issue.
+	AuthorityID, ProfileName string
+	// Claimed selects the installation's own workspace instead of TenantID (see
+	// installationWorkspace). It never registers a workspace.
+	Claimed bool
+	// HostUser and HostName are the operating-system user and the host of the command; the token
+	// records them as who made it on the host.
+	HostUser, HostName string
+}
+
+// claimedPlaceholderTenant stands in for a claimed workspace while the other
+// options are validated, before the store that names it is open.
+const claimedPlaceholderTenant = "00000000-0000-4000-8000-000000000000"
+
+var errNoClaimedWorkspace = errors.New("no unique workspace of this installation: no first administrator claimed one, and it has none or several. " +
+	"Name one with --tenant <UUID>; an unknown UUID registers a new one")
+
+// installationWorkspace names this installation's own workspace: the one that its first
+// administrator claimed or, before that, the one that its first start registered. So a first
+// token needs no browser, and no second workspace beside the first: with two, the built-in CA
+// signs only names assigned to each. Whoever runs the command can read the setup link too.
+func installationWorkspace(ctx context.Context, log *events.Log, st *store.Store) (string, error) {
+	tenantID, found, err := st.LocalSignInTenant(ctx)
+	if err != nil || found {
+		return tenantID, err
+	}
+	tenantID, count, err := st.SoleTenantID(ctx)
+	if err != nil {
+		return "", err
+	}
+	if count == 1 {
+		ours, err := registeredByFirstRun(ctx, log, st, tenantID)
+		if err != nil {
+			return "", err
+		}
+		if ours {
+			return tenantID, nil
+		}
+	}
+	return "", errNoClaimedWorkspace
+}
+
+// resolveClaimedWorkspace is installationWorkspace with its retained registration proved. A
+// missing, ambiguous or vanished workspace is an error, never a new registration.
+func resolveClaimedWorkspace(ctx context.Context, log *events.Log, st *store.Store) (string, error) {
+	tenantID, err := installationWorkspace(ctx, log, st)
+	if err != nil {
+		return "", err
+	}
+	if _, err := orchestrator.ResolveLiveTenantRegistrationAuthority(ctx, log, st, tenantID); err != nil {
+		return "", err
+	}
+	return tenantID, nil
+}
+
+// TokenCreateUsesExternalStore reports whether a direct token command reaches
+// the deployment's own PostgreSQL rather than starting a bundled database in
+// its working directory.
+func TokenCreateUsesExternalStore(cfg *config.Config) bool {
+	return cfg != nil && cfg.Postgres.Mode == config.PostgresExternal
 }
 
 // bootstrapTokenExpiry resolves the expiry of a locally minted token against
@@ -73,6 +148,63 @@ func bootstrapTokenExpiry(cfg *config.Config, requested time.Duration, now time.
 	}
 	at := now.Add(requested).UTC()
 	return &at, nil
+}
+
+// limitCustomerHostToken keeps a token of the deployment host short in a provider's customer
+// that its own people hold: at most the hours that the customer allows.
+func limitCustomerHostToken(ctx context.Context, st *store.Store, command *bootstrapTokenCommand, now time.Time) (bool, error) {
+	held, err := heldProviderCustomer(ctx, st, command.TenantID)
+	if err != nil || !held {
+		return false, err
+	}
+	if command.Reason == "" {
+		return false, errors.New("bootstrap: this customer's own people hold the workspace and read what is done here. Add --reason <why>")
+	}
+	own, _, err := st.ProviderPermissionsFor(ctx, command.TenantID)
+	if err != nil {
+		return false, err
+	}
+	hours := store.DefaultHostTokenHours
+	if own.MaxHostTokenHours != nil && *own.MaxHostTokenHours > 0 {
+		hours = *own.MaxHostTokenHours
+	}
+	command.expiresAt, err = hostTokenExpiry(command.ExpiresIn, command.expiresAt, time.Duration(hours)*time.Hour, now)
+	return true, err
+}
+
+// heldProviderCustomer reports whether the tenant is a provider's customer that its own people
+// hold.
+func heldProviderCustomer(ctx context.Context, st *store.Store, tenantID string) (bool, error) {
+	customer, err := st.ProviderCustomer(ctx, tenantID)
+	if err != nil || !customer {
+		return false, err
+	}
+	return st.TenantClaimed(ctx, tenantID)
+}
+
+// hostActor names who ran a host command.
+func hostActor(user, host string) string {
+	if user == "" {
+		user = "an unnamed user"
+	}
+	if host == "" {
+		return user
+	}
+	return user + "@" + host
+}
+
+// hostTokenExpiry ends a token within limit: a request for longer is refused, and a request for
+// no particular lifetime gets the limit.
+func hostTokenExpiry(requested time.Duration, planned *time.Time, limit time.Duration, now time.Time) (*time.Time, error) {
+	if requested > limit {
+		return nil, fmt.Errorf("bootstrap: this customer's own people hold the workspace, so a token made on this host lives at most %s. "+
+			"Use --expires-in %s or less, or ask the customer's administrator to allow longer", limit, limit)
+	}
+	latest := now.Add(limit).UTC()
+	if planned != nil && planned.Before(latest) {
+		return planned, nil
+	}
+	return &latest, nil
 }
 
 // BootstrapAdminScopes is the bounded default scope set for the first bootstrap
@@ -121,9 +253,32 @@ func BootstrapAdminScopes() []string {
 // credential and nothing else, so bootstrapping a first token cannot open
 // self-issue (RED-004).
 func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOptions) (rawToken []byte, err error) {
-	command, err := prepareBootstrapToken(cfg, opts)
+	_, raw, err := runTokenCreate(ctx, cfg, opts)
+	return raw, err
+}
+
+// RunClaimedTokenCreate mints a token for the claimed workspace of a
+// deployment on external PostgreSQL, such as Compose, and names that
+// workspace. A bundled database is refused: the command would start a new one.
+func RunClaimedTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOptions) (tenantID string, rawToken []byte, err error) {
+	if !TokenCreateUsesExternalStore(cfg) {
+		return "", nil, errors.New("bootstrap: --claimed without the running embedded service needs postgres.mode external")
+	}
+	if opts.TenantID != "" || opts.TenantName != "" {
+		return "", nil, errors.New("bootstrap: a claimed workspace command cannot specify a tenant")
+	}
+	opts.Claimed = true
+	return runTokenCreate(ctx, cfg, opts)
+}
+
+func runTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOptions) (tenantID string, rawToken []byte, err error) {
+	probe := opts
+	if opts.Claimed {
+		probe.TenantID = claimedPlaceholderTenant
+	}
+	command, err := prepareBootstrapToken(cfg, probe)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 
 	// A quiet logger: the bundled-datastore startup logs through it, but the token
@@ -131,9 +286,9 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 	// stdout clean for the one thing it prints — the raw token.
 	logger := slog.New(slog.NewTextHandler(discardWriter{}, &slog.HandlerOptions{Level: slog.LevelError}))
 
-	dsn, stopPG, err := openDatastore(cfg.Postgres, logger)
+	dsn, stopPG, err := openDatastore(cfg, logger)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	defer func() {
 		if stopPG != nil {
@@ -143,7 +298,7 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 
 	st, err := store.Open(ctx, dsn)
 	if err != nil {
-		return nil, fmt.Errorf("bootstrap: open store: %w", err)
+		return "", nil, fmt.Errorf("bootstrap: open store: %w", err)
 	}
 	defer st.Close()
 
@@ -151,42 +306,49 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 	// migration runner serializes on a PostgreSQL advisory lock, so this is safe to
 	// run alongside a starting control plane.
 	if err := st.Migrate(ctx); err != nil {
-		return nil, fmt.Errorf("bootstrap: migrate: %w", err)
+		return "", nil, fmt.Errorf("bootstrap: migrate: %w", err)
 	}
 
 	// Register the tenant through the event-sourced spine so the tenants read model
 	// is built by a projection of the log, never written directly (AN-2). The fixed
 	// idempotency key makes re-running the bootstrap for the same tenant a no-op
 	// rather than a second registration (AN-5).
-	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, cfg)
+	signerRuntime, auditKey, err := openAdminAuditSigningRuntime(ctx, signerLicenseConfig(ctx, cfg, st))
 	if err != nil {
-		return nil, fmt.Errorf("bootstrap: audit signing key: %w", err)
+		return "", nil, fmt.Errorf("bootstrap: audit signing key: %w", err)
 	}
 	defer signerRuntime.Close()
 	kek, err := secrets.LoadOrCreateKEK(cfg.Secrets.KEKFile)
 	if err != nil {
-		return nil, fmt.Errorf("bootstrap: provision credential KEK: %w", err)
+		return "", nil, fmt.Errorf("bootstrap: provision credential KEK: %w", err)
 	}
 	defer kek.Destroy()
 	core, err := newRunTenantCustodyCore(cfg, st, kek, signerRuntime.signer)
 	if err != nil {
-		return nil, fmt.Errorf("bootstrap: tenant result protection: %w", err)
+		return "", nil, fmt.Errorf("bootstrap: tenant result protection: %w", err)
 	}
 	log, protection, err := openConfiguredEventSourceWithCustody(ctx, cfg, st, auditKey, true, nil, core)
 	if err != nil {
-		return nil, fmt.Errorf("bootstrap: open event log: %w", err)
+		return "", nil, fmt.Errorf("bootstrap: open event log: %w", err)
 	}
 	defer func() { _ = protection.Close() }()
 	defer func() { _ = log.Close() }()
 	if _, err := core.migrator.MigrateAll(ctx); err != nil {
-		return nil, fmt.Errorf("bootstrap: migrate historical idempotency results before mutation: %w", err)
+		return "", nil, fmt.Errorf("bootstrap: migrate historical idempotency results before mutation: %w", err)
 	}
 
 	svc := app.New(log, st, core.protector)
 	defer svc.Close()
-	newTenant, err := registerOrVerifyBootstrapTenant(ctx, log, st, svc.RegisterTenant, command.TenantID, command.TenantName)
-	if err != nil {
-		return nil, err
+	newTenant := false
+	if opts.Claimed {
+		if command.TenantID, err = resolveClaimedWorkspace(ctx, log, st); err != nil {
+			return "", nil, fmt.Errorf("bootstrap: %w", err)
+		}
+	} else if newTenant, err = registerOrVerifyBootstrapTenant(ctx, log, st, svc.RegisterTenant, command.TenantID, command.TenantName,
+		func(ctx context.Context) error {
+			return admitHostTenant(ctx, st, tenantnames.Book{File: cfg.CA.TenantDNSNamespaces}, command.AllowUnassignedNames)
+		}); err != nil {
+		return "", nil, err
 	}
 	// The local command has no served startup worker. Catch the read model up
 	// before attaching the same projection admission used by served mutations.
@@ -196,10 +358,11 @@ func RunTokenCreate(ctx context.Context, cfg *config.Config, opts TokenCreateOpt
 		AuditSigningKey: auditKey, eventProtection: protection,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("bootstrap: catch up read model: %w", err)
+		return "", nil, fmt.Errorf("bootstrap: catch up read model: %w", err)
 	}
 	protection.attachAdmissionProjector(projector)
-	return mintBootstrapToken(ctx, st, orchestrator.NewOrchestrator(log, st, nil), command, newTenant)
+	raw, err := mintBootstrapToken(ctx, st, orchestrator.NewOrchestrator(log, st, nil), command, newTenant)
+	return command.TenantID, raw, err
 }
 
 type bootstrapTokenCommand struct {
@@ -211,6 +374,13 @@ func prepareBootstrapToken(cfg *config.Config, opts TokenCreateOptions) (bootstr
 	if opts.TenantID == "" {
 		return bootstrapTokenCommand{}, errors.New("bootstrap: a tenant id is required (--tenant); it must be a UUID")
 	}
+	if opts.Assistant {
+		if err := shapeHostAssistantKey(cfg, &opts); err != nil {
+			return bootstrapTokenCommand{}, err
+		}
+	} else if opts.OwnerID != "" || strings.HasPrefix(opts.Subject, auth.AssistantSubjectPrefix) {
+		return bootstrapTokenCommand{}, errors.New("bootstrap: an owner and a subject that starts with " + auth.AssistantSubjectPrefix + " belong to a key for an assistant; add --assistant")
+	}
 	if opts.Subject == "" {
 		opts.Subject = "bootstrap-admin"
 	}
@@ -218,7 +388,10 @@ func prepareBootstrapToken(cfg *config.Config, opts TokenCreateOptions) (bootstr
 		return bootstrapTokenCommand{}, fmt.Errorf("bootstrap: token subject must not start with %q (reserved for the control plane)", auth.ReservedSubjectPrefix)
 	}
 	scopes := opts.Scopes
-	if len(scopes) == 0 {
+	switch {
+	case len(scopes) == 0 && (opts.AuthorityID != "" || opts.ProfileName != ""):
+		scopes = []string{string(authz.CertsIssue)}
+	case len(scopes) == 0:
 		scopes = BootstrapAdminScopes()
 	}
 	expiresAt, err := bootstrapTokenExpiry(cfg, opts.ExpiresIn, time.Now())
@@ -232,6 +405,7 @@ func prepareBootstrapToken(cfg *config.Config, opts TokenCreateOptions) (bootstr
 
 func registerOrVerifyBootstrapTenant(ctx context.Context, log *events.Log, st *store.Store,
 	register func(context.Context, string, string, string) error, tenantID, tenantName string,
+	admit func(context.Context) error,
 ) (bool, error) {
 	// A new tenant still goes through the event-sourced registration command. An
 	// existing tenant instead has its read-model pointer verified against the
@@ -248,6 +422,9 @@ func registerOrVerifyBootstrapTenant(ctx context.Context, log *events.Log, st *s
 			return false, fmt.Errorf("bootstrap: verify existing tenant registration: %w", err)
 		}
 	case errors.Is(tenantErr, pgx.ErrNoRows):
+		if err := admit(ctx); err != nil {
+			return false, fmt.Errorf("bootstrap: %w. To go on without them, add --allow-unassigned-names", err)
+		}
 		if err := register(ctx, tenantID, tenantName, "bootstrap-tenant:"+tenantID); err != nil {
 			return false, fmt.Errorf("bootstrap: register tenant: %w", err)
 		}
@@ -272,6 +449,14 @@ func mintBootstrapToken(ctx context.Context, st *store.Store, orch *orchestrator
 		}
 	}
 
+	held := false
+	if !newTenant {
+		var err error
+		if held, err = limitCustomerHostToken(ctx, st, &command, time.Now()); err != nil {
+			return nil, err
+		}
+	}
+
 	// Bootstrap is a local custody-authorized command, not the target subject's
 	// authenticated HTTP session. Name that mechanism honestly in the audit actor.
 	// Reuse the served token command so the immutable event is the source of truth
@@ -289,8 +474,14 @@ func mintBootstrapToken(ctx context.Context, st *store.Store, orch *orchestrator
 		err := st.WithTenantEventProtection(ctx, command.TenantID, func(protected context.Context) error {
 			entered = true
 			mintCtx := events.ContextWithActor(protected, events.Actor{Subject: eventspec.LocalTokenCreateActor})
-			_, minted, mintErr := orch.CreateAPIToken(mintCtx, command.TenantID, command.Subject, command.Scopes, command.expiresAt)
+			mintCtx = orchestrator.WithHostMinter(mintCtx, command.HostUser, command.HostName)
+			minted, mintErr := mintHostCredential(mintCtx, st, orch, command)
 			raw = minted
+			if mintErr == nil && held {
+				mintErr = orch.RecordProviderHostAction(protected, command.TenantID, projections.ProviderHostAction{
+					Action: projections.HostActionToken, By: hostActor(command.HostUser, command.HostName), Subject: command.Subject,
+					Scopes: command.Scopes, ExpiresAt: command.expiresAt, Reason: command.Reason, At: time.Now().UTC()})
+			}
 			return mintErr
 		})
 		if err == nil {
@@ -307,6 +498,54 @@ func mintBootstrapToken(ctx context.Context, st *store.Store, orch *orchestrator
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// hostAssistantKeyLifetime is how long an assistant key made on the host lasts when the
+// command names no lifetime.
+const hostAssistantKeyLifetime = 90 * 24 * time.Hour
+
+// shapeHostAssistantKey fills in what a key for an assistant always has: a name of its
+// own, an end, and read scopes unless the command names others.
+func shapeHostAssistantKey(cfg *config.Config, opts *TokenCreateOptions) error {
+	if opts.Subject = auth.AssistantSubject(opts.Subject); opts.Subject == "" {
+		return errors.New("bootstrap: a key for an assistant needs --subject, a short name for the assistant such as chat")
+	}
+	if opts.AuthorityID != "" || opts.ProfileName != "" {
+		return errors.New("bootstrap: a key for an assistant takes no authority or rule limit")
+	}
+	if len(opts.Scopes) == 0 {
+		opts.Scopes = assistant.ReadScopes()
+	}
+	if opts.ExpiresIn == 0 {
+		limit, err := cfg.Auth.APITokens.MaxLifetimeValue()
+		if err != nil {
+			return fmt.Errorf("bootstrap: %w", err)
+		}
+		opts.ExpiresIn = hostAssistantKeyLifetime
+		if limit > 0 && limit < opts.ExpiresIn {
+			opts.ExpiresIn = limit
+		}
+	}
+	return nil
+}
+
+// mintHostCredential records the access key or the assistant key that a host command asks for.
+func mintHostCredential(ctx context.Context, st *store.Store, orch *orchestrator.Orchestrator, command bootstrapTokenCommand) ([]byte, error) {
+	if !command.Assistant {
+		_, raw, err := orch.CreateLimitedAPIToken(ctx, command.TenantID, command.Subject, command.Scopes, command.expiresAt,
+			orchestrator.APITokenLimit{AuthorityID: command.AuthorityID, ProfileName: command.ProfileName})
+		return raw, err
+	}
+	if command.OwnerID != "" {
+		if _, err := uuid.Parse(command.OwnerID); err != nil {
+			return nil, errors.New("--owner takes the ID of an owner")
+		}
+		if _, err := st.GetOwner(ctx, command.TenantID, command.OwnerID); err != nil {
+			return nil, fmt.Errorf("--owner names no owner of this workspace: %w", err)
+		}
+	}
+	_, raw, err := orch.CreateAssistantKey(ctx, command.TenantID, command.Subject, command.Scopes, command.expiresAt, command.OwnerID)
+	return raw, err
 }
 
 // discardWriter is an io.Writer that drops everything written to it. It backs the
@@ -357,4 +596,23 @@ func (s *Server) demoAgentToken(ctx context.Context, cfg *config.Config) ([]byte
 		case <-tick.C:
 		}
 	}
+}
+
+// signerLicenseConfig is the configuration for a command that starts a signer
+// of its own. The signer checks a configured license against this
+// installation's ID, which startup reads from the database; without it every
+// such command failed on a licensed installation ("installation id is
+// required"). A database that has no ID yet, such as the target of a restore,
+// has no licensed state either, so its signer starts without the license.
+func signerLicenseConfig(ctx context.Context, cfg *config.Config, st *store.Store) *config.Config {
+	if strings.TrimSpace(cfg.License.File) == "" || strings.TrimSpace(cfg.License.InstallID) != "" {
+		return cfg
+	}
+	copied := *cfg
+	if identity, err := st.InstallationIdentity(ctx); err == nil && identity.InstallID != "" {
+		copied.License.InstallID = identity.InstallID
+	} else {
+		copied.License.File = ""
+	}
+	return &copied
 }

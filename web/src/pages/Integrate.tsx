@@ -1,8 +1,10 @@
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The wide GitOps comparison viewport must be keyboard-scrollable. */
+import { readAllDiscoverySources } from "@/lib/discoverySources";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, BookOpen, Clipboard, Download, ShieldCheck } from "lucide-react";
 import { CMDBCertificateExportPanel } from "@/pages/integrate/CMDBCertificateExportPanel";
+import { ExternalObserversPanel } from "@/pages/integrate/ExternalObserversPanel";
 import { Dialog } from "@/components/Dialog";
 import { PageHeader } from "@/components/PageHeader";
 import { SectionCard } from "@/components/dashboard";
@@ -50,12 +52,13 @@ interface DriftRow {
   status: DriftStatus;
 }
 
-type IntegrateDisclosure = "developer" | "gitops" | "delivery";
+type IntegrateDisclosure = "developer" | "gitops" | "delivery" | "observers";
 
 const closedDisclosures: Record<IntegrateDisclosure, boolean> = {
   developer: false,
   gitops: false,
   delivery: false,
+  observers: false,
 };
 
 const manifestTypes: Array<{ value: ManifestType; labelKey: MessageKey }> = [
@@ -122,11 +125,11 @@ export function Integrate() {
     let active = true;
     setLoading(true);
     setLoadError("");
-    Promise.all([api.profiles(), api.discoverySources({ limit: 50 }), api.notificationRoutingPolicies()])
+    Promise.all([api.profiles(), readAllDiscoverySources(api.discoverySources), api.notificationRoutingPolicies()])
       .then(([nextProfiles, nextSources, nextPolicies]) => {
         if (!active) return;
         setProfiles(nextProfiles);
-        setSources(nextSources.items ?? []);
+        setSources(nextSources);
         setPolicies(nextPolicies.items ?? []);
       })
       .catch((err: unknown) => {
@@ -498,6 +501,14 @@ export function Integrate() {
           </div>
         </SectionCard>
         <CMDBCertificateExportPanel />
+      </IntegrationDisclosurePanel>
+
+      <IntegrationDisclosurePanel
+        title={t("integrate.design.disclosure.observers")}
+        open={open.observers}
+        onToggle={(value) => setOpen((current) => ({ ...current, observers: value }))}
+      >
+        <ExternalObserversPanel />
       </IntegrationDisclosurePanel>
 
       <Dialog

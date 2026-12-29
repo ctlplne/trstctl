@@ -2,7 +2,7 @@
 
 // Command editionledger writes the edition and qualification ledger (A253):
 // docs/editions-ledger.json, docs/editions-ledger.md, and the marked blocks in
-// README.md and docs/editions.md. With -check it changes nothing and exits 1 if
+// README.md and the pages under docs/. With -check it changes nothing and exits 1 if
 // any of them differs from what it would write.
 package main
 
@@ -39,7 +39,11 @@ func run(root string, check bool) error {
 		"docs/editions-ledger.json": ledgerJSON,
 		"docs/editions-ledger.md":   []byte(l.Markdown()),
 	}
-	for _, page := range []string{"README.md", "docs/editions.md"} {
+	pages, err := editionledger.Pages(root)
+	if err != nil {
+		return err
+	}
+	for _, page := range pages {
 		current, err := os.ReadFile(filepath.Join(root, page)) // #nosec G304 -- developer tool reading the repo paths it is pointed at (CWE-22)
 		if err != nil {
 			return err

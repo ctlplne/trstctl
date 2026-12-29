@@ -37,12 +37,16 @@ import (
 	"net"
 	"net/mail"
 	"net/textproto"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // Channel satisfies the notification template.
@@ -196,6 +200,26 @@ func (c *Channel) admitNamed(tenantID, deliveryID string) bool {
 // one person to that person (notify.RecipientChannel).
 func (c *Channel) AddressesRecipients() bool { return c.named }
 
+// AcceptsNamedAddress checks eligibility without consuming a delivery slot.
+// NotifyDelivery enforces the same rules again before contacting the relay.
+func (c *Channel) AcceptsNamedAddress(email string) bool {
+	address, err := namedAddress(&notify.AlertRecipient{Email: email})
+	return c.named && err == nil && c.allowedNamedDomain(address)
+}
+
+// withOwner adds the owner's addresses to the list, when this channel addresses people and
+// their domain is allowed.
+func (c *Channel) withOwner(list, owner []string) []string {
+	out := append([]string(nil), list...)
+	for _, address := range owner {
+		listed := slices.ContainsFunc(out, func(one string) bool { return strings.EqualFold(one, address) })
+		if !listed && c.AcceptsNamedAddress(address) {
+			out = append(out, address)
+		}
+	}
+	return out
+}
+
 // namedAddress is a recipient's address as an SMTP envelope recipient: a bare
 // addr-spec of printable ASCII, no display name, at most 254 characters, so
 // nothing a member record carries can reach the SMTP exchange as a command.
@@ -246,6 +270,14 @@ func New(addr, from string, to []string, opts ...Option) *Channel {
 // Name identifies the channel.
 func (c *Channel) Name() string { return "email" }
 
+func (c *Channel) TestDestination() (notify.TestDestination, error) {
+	addr := ""
+	if relay, ok := c.sender.(*realSender); ok {
+		addr = relay.addr
+	}
+	return notify.IdentifyTestDestination(nil, append([]string{addr, c.from}, c.to...)...), nil
+}
+
 // Notify supports direct/compatibility callers without an outbox envelope. Its
 // Message-ID derives from the entire alert and configured sender/recipients.
 // Identical direct alerts are indistinguishable; the served dispatcher uses
@@ -285,6 +317,8 @@ func (c *Channel) NotifyDelivery(ctx context.Context, alert notify.Alert, delive
 			return fmt.Errorf("email: this tenant has reached the hourly limit on named notices; retry later")
 		}
 		to = []string{address}
+	} else {
+		to = c.withOwner(to, alert.OwnerAddresses)
 	}
 	binding, err := json.Marshal(struct {
 		Version, Delivery, Payload, From string
@@ -295,7 +329,26 @@ func (c *Channel) NotifyDelivery(ctx context.Context, alert notify.Alert, delive
 	}
 	// The reserved domain is an identifier namespace, not a delivery address.
 	messageID := "<" + crypto.SHA256Base64URL(binding) + "@trstctl.invalid>"
-	body := notify.FormatMessage(alert)
+	// Approvals, role requests, provider notices and owner records end with their own
+	// link below; every other message carries the one the alert has.
+	text := alert
+	if path, _ := consolePath(alert.Kind); path != "" || alert.Kind == notify.KindApprovalRequest && alert.RequestBinding != "" {
+		text.Link = ""
+	}
+	body := notify.FormatMessage(text) + expiryReview(alert, delivery)
+	// A shared SMTP receiver is not an authenticated reviewer. Include
+	// only a same-console path, never an approval token or a guessed host.
+	if alert.Kind == notify.KindApprovalRequest && alert.TenantID != "" && alert.RequestBinding != "" {
+		if raw, ok := strings.CutPrefix(alert.OperationID, "approval-"); ok {
+			if id, err := uuid.Parse(raw); err == nil && id != uuid.Nil && id.String() == raw {
+				body += "\n\nCheck the action, target and current decision before responding.\n" +
+					consoleLink(alert.LinkBase, "/approvals?request="+raw, "Approvals", "this request")
+			}
+		}
+	}
+	if path, page := consolePath(alert.Kind); path != "" {
+		body += "\n\n" + consoleLink(alert.LinkBase, path, page, "this message")
+	}
 	if alert.PoweredBy != "" {
 		// MSP-1: a white-labeled tenant's email carries the line in its header,
 		// ahead of the message.
@@ -359,6 +412,11 @@ func (s *realSender) Send(ctx context.Context, from string, to []string, msg []b
 	// have queued the message.
 	var live *smtpSession
 	defer func() {
+		if err != nil {
+			err = &relayError{err: err, target: s.addr}
+		}
+	}()
+	defer func() {
 		var reply *textproto.Error
 		if err != nil && (live == nil || !live.bodyStarted || errors.As(err, &reply)) {
 			err = notify.Settled(err)
@@ -381,7 +439,7 @@ func (s *realSender) Send(ctx context.Context, from string, to []string, msg []b
 	}()
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", s.addr)
 	if err != nil {
-		return err
+		return classedDialError(err)
 	}
 	defer func() { _ = conn.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -400,17 +458,17 @@ func (s *realSender) Send(ctx context.Context, from string, to []string, msg []b
 	}
 	if session.extension("STARTTLS") {
 		if err := session.startTLS(); err != nil {
-			return err
+			return classed(store.NotificationMailTLSRefused, err)
 		}
 	} else if s.requireTLS {
-		return errors.New("SMTP relay does not offer STARTTLS and plaintext relay is not allowed")
+		return classed(store.NotificationMailTLSRefused, errors.New("SMTP relay does not offer STARTTLS and plaintext relay is not allowed"))
 	}
 	if s.plain != nil {
 		if !session.extension("AUTH") {
-			return fmt.Errorf("SMTP relay does not support AUTH")
+			return classed(store.NotificationMailSignInRefused, fmt.Errorf("SMTP relay does not support AUTH"))
 		}
 		if err := session.authPlain(s.plain.username, s.plain.password); err != nil {
-			return err
+			return classed(store.NotificationMailSignInRefused, err)
 		}
 	}
 	// RFC 6531: an address with non-ASCII characters goes only to a relay that
@@ -426,15 +484,98 @@ func (s *realSender) Send(ctx context.Context, from string, to []string, msg []b
 		}
 	}
 	if err := session.mail(from); err != nil {
-		return err
+		return classedReply(store.NotificationMailRefused, err)
 	}
 	for _, recipient := range to {
 		if err := session.rcpt(recipient); err != nil {
-			return err
+			return classedReply(store.NotificationMailRecipientRefused, err)
 		}
 	}
 	if err := session.data(msg); err != nil {
-		return err
+		return classedReply(store.NotificationMailRefused, err)
 	}
 	return session.quit()
+}
+
+// relayError names the relay the installation tried to reach and, when the relay
+// answered with a reply code, that code. Neither is secret: the address is the
+// operator's own setting and the reply text is never kept.
+type relayError struct {
+	err    error
+	target string
+}
+
+func (e *relayError) Error() string          { return e.err.Error() }
+func (e *relayError) Unwrap() error          { return e.err }
+func (e *relayError) DeliveryTarget() string { return e.target }
+
+func (e *relayError) DeliveryDetail() string {
+	var reply *textproto.Error
+	if errors.As(e.err, &reply) {
+		return fmt.Sprintf("SMTP %d", reply.Code)
+	}
+	return ""
+}
+
+// classedError carries one closed delivery class. The class is the only part
+// that is stored; the wrapped cause stays in memory for the log.
+type classedError struct {
+	class string
+	err   error
+}
+
+func (e *classedError) Error() string             { return e.err.Error() }
+func (e *classedError) Unwrap() error             { return e.err }
+func (e *classedError) SafeDeliveryClass() string { return e.class }
+
+func classed(class string, err error) error { return &classedError{class: class, err: err} }
+
+// classedReply classes an error only when the relay answered with a reply code, so a
+// dropped connection stays unclassified and uncertain.
+func classedReply(class string, err error) error {
+	var reply *textproto.Error
+	if errors.As(err, &reply) {
+		return classed(class, err)
+	}
+	return err
+}
+
+// classedDialError tells a name that does not resolve from an address that does not answer.
+func classedDialError(err error) error {
+	var wait net.Error
+	if errors.As(err, &wait) && wait.Timeout() {
+		return err
+	}
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return classed(store.NotificationMailNameNotFound, err)
+	}
+	return classed(store.NotificationMailUnreachable, err)
+}
+
+// consolePath is the console page where the reader of an ownership mail acts on it.
+func consolePath(kind string) (path, page string) {
+	switch kind {
+	case notify.KindOwnershipRoleRequest:
+		return "/notifications", "Notifications"
+	case notify.KindProviderAccess:
+		return "/", "Home"
+	case notify.KindAccessReviewWaiting:
+		return "/access/campaigns", "Recurring access reviews"
+	case notify.KindCaseHoldEnded:
+		return "/access/cases", "Access cases"
+	case notify.KindOwnershipReattestation:
+		return "/owners", "Owners"
+	}
+	return "", ""
+}
+
+// consoleLink gives the whole address of a console page when the installation knows its
+// public address. Without it, a path leads nowhere from a mail, so the text names the page
+// and what to look for. Home and the notifications page tell the operator which setting is missing.
+func consoleLink(origin, path, page, lookFor string) string {
+	if origin != "" {
+		return "Open " + origin + path
+	}
+	return "Sign in to your trstctl console, open " + page + " and look for " + lookFor + "."
 }

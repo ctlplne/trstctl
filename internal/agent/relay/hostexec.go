@@ -21,6 +21,8 @@ import (
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/connector/caddy"
+	"trstctl.com/trstctl/internal/connector/files"
+	"trstctl.com/trstctl/internal/connector/iis"
 	"trstctl.com/trstctl/internal/connector/javakeystore"
 	"trstctl.com/trstctl/internal/connector/mysql"
 	"trstctl.com/trstctl/internal/connector/native/filepolicy"
@@ -61,7 +63,7 @@ import (
 // trusted, the same way the relay refuses appliance work it does not carry.
 func HostConnectorKinds() []string {
 	return []string{
-		"apache", "caddy", "elasticsearch", "envoy", "haproxy", "iis", "java-keystore",
+		"apache", "caddy", "elasticsearch", "envoy", "files", "haproxy", "iis", "java-keystore",
 		KubernetesSecretConnector, "mysql", "nginx", "postfix", "postgresql", "rabbitmq", "tomcat", "traefik",
 	}
 }
@@ -95,6 +97,7 @@ func ExecutesOnHost(name string) bool {
 // argv would expose it in the process table and make it something a deployment
 // system rewrites; putting it in a file makes it something an operator owns.
 type HostProfile struct {
+	IISBindings                   []connector.IISBinding                 `json:"iis_bindings,omitempty"`
 	WindowsLocalAccountWrites     []hostaccounts.RotationGrant           `json:"windows_local_account_writes,omitempty"`
 	WindowsLocalAccountsInventory bool                                   `json:"windows_local_accounts_inventory,omitempty"`
 	WindowsDependentWrites        []connector.WindowsDependentWriteGrant `json:"windows_dependent_writes,omitempty"`
@@ -106,6 +109,9 @@ type HostProfile struct {
 	// AllowedRoots are the only directories a connector may write into. Every
 	// path is canonicalized and symlinked parents fail closed.
 	AllowedRoots []string `json:"allowed_roots"`
+	// AllowedLinks names the links that are on the way to a delivered file by
+	// design. Any other link that was not there before is refused.
+	AllowedLinks []string `json:"allowed_links,omitempty"`
 	// ServiceReadGroups grants read access to individual installed files.
 	ServiceReadGroups []filepolicy.ReadGroup `json:"service_read_groups,omitempty"`
 	// Actions bind a connector's logical command ("reload") to one exact
@@ -128,6 +134,10 @@ type HostProfile struct {
 	// pinned root or names anything outside the lists, whatever the control
 	// plane says.
 	CertificateTrust *HostCertificateTrust `json:"certificate_trust,omitempty"`
+	// KeyCopies names the other agents that may receive a copy of a new private
+	// key made on this host, for which certificate names. Nothing without an
+	// entry. See docs/custody.md.
+	KeyCopies []KeyCopyGrant `json:"key_copies,omitempty"`
 }
 
 // HostCertificateTrust is the host profile's certificate rule. The roots file
@@ -256,6 +266,12 @@ type HostAction struct {
 	Args        []string `json:"args,omitempty"`
 	PassArgs    bool     `json:"pass_args,omitempty"`
 	TimeoutSecs int      `json:"timeout_seconds,omitempty"`
+	// Env are the variables this program needs, for example PGDATA or HOME.
+	// The action otherwise runs without the service's environment.
+	Env map[string]string `json:"env,omitempty"`
+	// HideOutput keeps what this program writes out of the agent's log and the
+	// console, for a program that prints secrets.
+	HideOutput bool `json:"hide_output,omitempty"`
 }
 
 // LoadHostProfile reads and validates the operator's profile.
@@ -272,6 +288,9 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 	var profile HostProfile
 	if err := json.Unmarshal(raw, &profile); err != nil {
 		return connector.LocalOpsConfig{}, fmt.Errorf("relay: decode host profile: %w", err)
+	}
+	if err := validateKeyCopyGrants(profile.KeyCopies); err != nil {
+		return connector.LocalOpsConfig{}, err
 	}
 	if err := filepolicy.Validate(profile.ServiceReadGroups, profile.AllowedRoots); err != nil {
 		return connector.LocalOpsConfig{}, fmt.Errorf("relay: invalid host profile: %w", err)
@@ -304,7 +323,7 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 			}
 		}
 	}
-	if len(profile.AllowedRoots) == 0 && len(namespaces) == 0 && len(profile.WindowsDependentSIDs) == 0 && len(profile.WindowsDependentWrites) == 0 && !profile.WindowsLocalAccountsInventory && len(profile.WindowsLocalAccountWrites) == 0 {
+	if len(profile.AllowedRoots) == 0 && len(namespaces) == 0 && len(profile.WindowsDependentSIDs) == 0 && len(profile.WindowsDependentWrites) == 0 && !profile.WindowsLocalAccountsInventory && len(profile.WindowsLocalAccountWrites) == 0 && len(profile.KeyCopies) == 0 {
 		return connector.LocalOpsConfig{}, errors.New("relay: host profile must allow at least one filesystem root, Kubernetes namespace or Windows inventory account SID")
 	}
 	hostKeyTPM, err := profile.HostKeyTPM.config()
@@ -318,7 +337,7 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 	if len(profile.AllowedRoots) == 0 {
 		// A cluster agent writes Secrets through the API and touches no host
 		// files, so it carries no roots, commands or listener containments.
-		if len(profile.Actions) > 0 || len(profile.Containments) > 0 {
+		if len(profile.Actions) > 0 || len(profile.Containments) > 0 || len(profile.IISBindings) > 0 {
 			return connector.LocalOpsConfig{}, errors.New("relay: a host profile with actions or containments must name the allowed roots they act in")
 		}
 		if hostKeyTPM != nil {
@@ -329,11 +348,22 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 				return connector.LocalOpsConfig{}, err
 			}
 		}
-		return connector.LocalOpsConfig{WindowsLocalAccountsInventory: profile.WindowsLocalAccountsInventory, WindowsLocalAccountWrites: neutralLocalAccountGrants(profile.WindowsLocalAccountWrites), KubernetesSecretNamespaces: namespaces, TLSProbeOpenSSL: profile.TLSProbeOpenSSL, WindowsDependentSIDs: profile.WindowsDependentSIDs, WindowsDependentWrites: profile.WindowsDependentWrites, WindowsDependentProbes: profile.WindowsDependentProbes, CertificateTrust: certificateTrust}, nil
+		return connector.LocalOpsConfig{WindowsLocalAccountsInventory: profile.WindowsLocalAccountsInventory, WindowsLocalAccountWrites: neutralLocalAccountGrants(profile.WindowsLocalAccountWrites), KubernetesSecretNamespaces: namespaces, TLSProbeOpenSSL: profile.TLSProbeOpenSSL, WindowsDependentSIDs: profile.WindowsDependentSIDs, WindowsDependentWrites: profile.WindowsDependentWrites, WindowsDependentProbes: profile.WindowsDependentProbes, CertificateTrust: certificateTrust, KeyCopyProfile: path}, nil
 	}
 	if profile.TLSProbeOpenSSL != "" {
 		if err := tlsprobe.ValidateOpenSSLExecutable(profile.TLSProbeOpenSSL); err != nil {
 			return connector.LocalOpsConfig{}, fmt.Errorf("relay: invalid tls_probe_openssl: %w", err)
+		}
+	}
+	setsEnv, holdsSecret := false, false
+	for _, action := range profile.Actions {
+		for name := range action.Env {
+			setsEnv, holdsSecret = true, holdsSecret || connector.NamesSecret(name)
+		}
+	}
+	if setsEnv {
+		if err := requireOwnerOnlyProfile(path, holdsSecret); err != nil {
+			return connector.LocalOpsConfig{}, err
 		}
 	}
 	actions := make([]connector.LocalAction, 0, len(profile.Actions))
@@ -353,6 +383,8 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 			Args:        action.Args,
 			PassArgs:    action.PassArgs,
 			Timeout:     timeout,
+			Env:         action.Env,
+			HideOutput:  action.HideOutput,
 		})
 	}
 	containments := make([]connector.LocalContainment, 0, len(profile.Containments))
@@ -363,12 +395,14 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 		})
 	}
 	configured := connector.LocalOpsConfig{
+		IISBindings:                   profile.IISBindings,
 		WindowsLocalAccountsInventory: profile.WindowsLocalAccountsInventory,
 		WindowsLocalAccountWrites:     neutralLocalAccountGrants(profile.WindowsLocalAccountWrites),
 		WindowsDependentWrites:        profile.WindowsDependentWrites,
 		WindowsDependentProbes:        profile.WindowsDependentProbes,
 		WindowsDependentSIDs:          profile.WindowsDependentSIDs,
 		AllowedRoots:                  profile.AllowedRoots,
+		AllowedLinks:                  profile.AllowedLinks,
 		ServiceReadGroups:             profile.ServiceReadGroups,
 		Actions:                       actions,
 		Containments:                  containments,
@@ -376,6 +410,10 @@ func LoadHostProfile(path string) (connector.LocalOpsConfig, error) {
 		KubernetesSecretNamespaces:    namespaces,
 		HostKeyTPM:                    hostKeyTPM,
 		CertificateTrust:              certificateTrust,
+		KeyCopyProfile:                path,
+	}
+	if err := validateIISBindings(configured); err != nil {
+		return connector.LocalOpsConfig{}, err
 	}
 	if _, err := connector.NewLocalOps(configured); err != nil {
 		return connector.LocalOpsConfig{}, fmt.Errorf("relay: invalid host profile: %w", err)
@@ -425,6 +463,28 @@ type HostTargetConfig struct {
 	Alias               string `json:"alias,omitempty"`
 	Format              string `json:"format,omitempty"`
 	ReloadAction        string `json:"reload_action,omitempty"`
+
+	// Files: a service without a connector of its own.
+	ChainPath  string `json:"chain_path,omitempty"`
+	BundlePath string `json:"bundle_path,omitempty"`
+	TestAction string `json:"test_action,omitempty"`
+}
+
+func resolveHostKeyCustody(intent *DeployIntent, keyPEM []byte) error {
+	// Rollback records retain the provider key file but the rollback intent has
+	// no custody field. Recognize only the TPM format on a TPM-capable service;
+	// validation below still loads that file through this host's TPM and checks
+	// its public key against the certificate before any write or re-exec.
+	if intent.KeyCustody == "" && bytes.HasPrefix(bytes.TrimSpace(keyPEM), []byte("-----BEGIN "+"TSS2 PRIVATE KEY-----")) {
+		if !slices.Contains(tpmHostKeyConnectors, intent.Connector) {
+			return errors.New("relay: this connector cannot restore a TPM host key")
+		}
+		intent.KeyCustody = HostKeyCustodyTPM
+	}
+	if intent.KeyCustody == HostKeyCustodyTPM && !slices.Contains(tpmHostKeyConnectors, intent.Connector) {
+		return errors.New("relay: this connector cannot install a TPM host key")
+	}
+	return nil
 }
 
 // ExecuteOnHost deploys a credential to a service on the machine this agent runs
@@ -466,18 +526,14 @@ func ExecuteOnHost(
 			return connector.Stats{}, errors.New("relay: haproxy certificate bundle cannot overwrite its config")
 		}
 	}
-	// Rollback records retain the provider key file but the rollback intent has
-	// no custody field. Recognize only the TPM format on a TPM-capable service;
-	// validation below still loads that file through this host's TPM and checks
-	// its public key against the certificate before any write or re-exec.
-	if intent.KeyCustody == "" && bytes.HasPrefix(bytes.TrimSpace(material["credential.key_pem"]), []byte("-----BEGIN "+"TSS2 PRIVATE KEY-----")) {
-		if !slices.Contains(tpmHostKeyConnectors, intent.Connector) {
-			return connector.Stats{}, errors.New("relay: this connector cannot restore a TPM host key")
-		}
-		intent.KeyCustody = HostKeyCustodyTPM
+	if err := resolveHostKeyCustody(&intent, material["credential.key_pem"]); err != nil {
+		return connector.Stats{}, err
 	}
-	if intent.KeyCustody == HostKeyCustodyTPM && !slices.Contains(tpmHostKeyConnectors, intent.Connector) {
-		return connector.Stats{}, errors.New("relay: this connector cannot install a TPM host key")
+	pinnedIIS := intent.Connector == "iis" && len(profile.IISBindings) > 0
+	if pinnedIIS {
+		if _, err := iisProfile(profile, target, nil); err != nil {
+			return connector.Stats{}, err
+		}
 	}
 	servingCertPEM, keyBuffer, err := validateHostMaterial(profile, intent, material)
 	if err != nil {
@@ -485,6 +541,13 @@ func ExecuteOnHost(
 	}
 	defer keyBuffer.Destroy()
 	keyPEM := keyBuffer.Bytes()
+	if pinnedIIS {
+		profile, err = iisProfile(profile, target, servingCertPEM)
+		if err != nil {
+			return connector.Stats{}, err
+		}
+		intent.Fingerprint = connector.CertificateFingerprint(servingCertPEM)
+	}
 
 	if intent.Connector == KubernetesSecretConnector {
 		return installKubernetesSecret(ctx, profile, intent, servingCertPEM, keyPEM)
@@ -498,6 +561,21 @@ func ExecuteOnHost(
 	built, err := buildHostConnector(intent.Connector, target, material)
 	if err != nil {
 		return connector.Stats{}, err
+	}
+	// Said before the connector reads or writes anything, so that the operator
+	// gets the reason and what to do, not a bare refusal by the system.
+	if err := keepsOwners(profile, intent.Connector, target); err != nil {
+		return connector.Stats{}, fmt.Errorf("relay: %w", err)
+	}
+	// A held password stops the deploy before it writes anything.
+	if planned, planErr := hostPreflightActions(intent.Connector, target); planErr == nil {
+		names := make([]string, 0, len(planned))
+		for _, action := range planned {
+			names = append(names, action.LogicalName)
+		}
+		if err := connector.SignInHeld(profile, names); err != nil {
+			return connector.Stats{}, fmt.Errorf("relay: %w", err)
+		}
 	}
 	if closer, ok := built.(interface{ Close() }); ok {
 		defer closer.Close()
@@ -517,13 +595,45 @@ func ExecuteOnHost(
 			return connector.Stats{}, fmt.Errorf("relay: host exec profile is not usable: %w", localErr)
 		}
 		ops = local
+		if pinnedIIS {
+			ops = iis.RestrictHostOps(local, profile.IISBindings[0], intent.Fingerprint)
+		}
 	}
-	return connector.Run(ctx, built, ops, connector.Deployment{
+	dep := connector.Deployment{
 		Target:      intent.Target,
 		CertPEM:     servingCertPEM,
 		KeyPEM:      keyPEM,
 		Fingerprint: intent.Fingerprint,
-	})
+	}
+	if err := connector.CheckDeployment(intent.Connector, dep, time.Now()); err != nil {
+		return connector.Stats{}, err
+	}
+	return connector.Run(ctx, built, ops, dep)
+}
+
+// keepsOwners reports whether every file that the destination replaces can stay
+// with its owner and group.
+func keepsOwners(profile connector.LocalOpsConfig, name string, target HostTargetConfig) error {
+	public := func(path string) connector.ServiceFile { return connector.ServiceFile{Path: path} }
+	secret := func(path string) connector.ServiceFile { return connector.ServiceFile{Path: path, Secret: true} }
+	var files []connector.ServiceFile
+	switch name {
+	case "haproxy":
+		files = []connector.ServiceFile{secret(target.CRTPath)}
+	case "files":
+		files = []connector.ServiceFile{public(target.CertPath), secret(target.KeyPath), public(target.ChainPath), secret(target.BundlePath)}
+	case "postfix":
+		files = []connector.ServiceFile{public(target.PostfixCertPath), secret(target.PostfixKeyPath), public(target.DovecotCertPath), secret(target.DovecotKeyPath)}
+	default:
+		files = []connector.ServiceFile{public(target.CertPath), secret(target.KeyPath)}
+		if target.CertPath == target.KeyPath {
+			files = files[1:]
+		}
+	}
+	if !slices.ContainsFunc(files, func(f connector.ServiceFile) bool { return f.Path != "" }) {
+		return nil
+	}
+	return connector.PreflightServiceFiles(profile, name, files...)
 }
 
 // A fixed command can discard the connector's arguments. Refuse a stale
@@ -720,6 +830,13 @@ func DryRunOnHost(
 				return plan, nil
 			}
 		}
+		if intent.Connector == "iis" && len(profile.IISBindings) > 0 {
+			profile, err = iisProfile(profile, target, nil)
+			if err != nil {
+				plan.Steps = append(plan.Steps, PlanStep{Name: "host-authority", Status: StepFailed, Detail: err.Error()})
+				return plan, nil
+			}
+		}
 		if err := connector.PreflightLocalOps(profile, built.Capabilities(), actions); err != nil {
 			plan.Steps = append(plan.Steps, PlanStep{
 				Name: "host-authority", Status: StepFailed,
@@ -727,20 +844,21 @@ func DryRunOnHost(
 			})
 			return plan, nil
 		}
-		var paths []string
-		switch intent.Connector {
-		case "haproxy":
-			paths = []string{target.CRTPath}
-		case "nginx", "apache":
-			paths = []string{target.CertPath, target.KeyPath}
-		}
-		if len(paths) > 0 {
-			if err := connector.PreflightServiceFiles(profile, intent.Connector, paths...); err != nil {
-				plan.Steps = append(plan.Steps, PlanStep{Name: "host-authority", Status: StepFailed, Detail: err.Error()})
-				return plan, nil
-			}
+		if err := keepsOwners(profile, intent.Connector, target); err != nil {
+			plan.Steps = append(plan.Steps, PlanStep{Name: "host-authority", Status: StepFailed, Detail: err.Error()})
+			return plan, nil
 		}
 		detail := "target directories and logical commands fit inside the operator-owned host exec profile"
+		if intent.Connector == "iis" {
+			if len(profile.IISBindings) > 0 {
+				detail = "The IIS binding and import directory match this host. Test a real renewal to verify Windows store permissions and the served certificate."
+			} else {
+				detail = "The command names and directory match. An exact PowerShell pin for one certificate can reject the next fingerprint. Configure iis_bindings on the host for automatic renewal."
+			}
+		}
+		if intent.Connector == "files" && target.ReloadAction == "" {
+			detail += ". No reload_action is set, so nothing tells the service to read the new files: it must watch them, or it keeps serving the old certificate until it is restarted."
+		}
 		if intent.Connector == "mysql" {
 			detail += ". Preview does not verify MySQL server or client trust. Check ssl_ca or ssl_capath for the current and replacement chains. The agent does not change CA trust."
 		}
@@ -760,7 +878,7 @@ func DryRunOnHost(
 		reachability = probeEndpoint(ctx, client, plan.Endpoint)
 	} else {
 		plan.Endpoint = strings.TrimSpace(intent.VerifyAddress)
-		reachability = probeHostListenerWithNative(ctx, plan.Endpoint, strings.TrimSpace(intent.VerifyServerName), connectorTLSNegotiation(intent.Connector), profile.TLSProbeOpenSSL)
+		reachability = probeHostListenerWithNative(ctx, plan.Endpoint, strings.TrimSpace(intent.VerifyServerName), listenerNegotiation(intent.Connector, plan.Endpoint, verifyProtocolOf(intent.TargetConfig)), profile.TLSProbeOpenSSL)
 	}
 	plan.Steps = append(plan.Steps, reachability)
 	if reachability.Status == StepFailed {
@@ -826,7 +944,7 @@ func hostPreflightActions(name string, target HostTargetConfig) ([]connector.Loc
 		if err := require(field("cert_path", target.CertPath), field("key_path", target.KeyPath)); err != nil {
 			return nil, err
 		}
-		return []connector.LocalActionInvocation{action("rabbitmqctl", "rotate_certs")}, nil
+		return []connector.LocalActionInvocation{action("rabbitmqctl", "eval", "ssl:clear_pem_cache().")}, nil
 	case "tomcat":
 		if err := require(field("cert_path", target.CertPath), field("key_path", target.KeyPath)); err != nil {
 			return nil, err
@@ -870,6 +988,17 @@ func hostPreflightActions(name string, target HostTargetConfig) ([]connector.Loc
 			return nil, err
 		}
 		return nil, nil
+	case "files":
+		if err := filesTarget(target).Validate(); err != nil {
+			return nil, err
+		}
+		var actions []connector.LocalActionInvocation
+		for _, name := range []string{target.TestAction, target.ReloadAction} {
+			if name != "" {
+				actions = append(actions, action(name))
+			}
+		}
+		return actions, nil
 	case "traefik":
 		if err := require(field("cert_path", target.CertPath), field("key_path", target.KeyPath), field("config_path", target.ConfigPath)); err != nil {
 			return nil, err
@@ -924,13 +1053,19 @@ func probeHostListenerWithNative(ctx context.Context, address, serverName string
 		return PlanStep{Name: "reachability", Status: StepFailed,
 			Detail: "the configured listener presented an unreadable certificate"}
 	}
-	if serverName != "" && certinfo.VerifyHostname(observed.PeerCertificates[0], serverName) != nil {
-		return PlanStep{Name: "reachability", Status: StepFailed,
-			Detail: "the listener is reachable but its current certificate is not valid for verify_server_name " + serverName}
-	}
 	fingerprint := strings.ToLower(strings.ReplaceAll(leaf.SHA256Fingerprint, ":", ""))
 	if len(fingerprint) > 12 {
 		fingerprint = fingerprint[:12]
+	}
+	if serverName != "" && certinfo.VerifyHostname(observed.PeerCertificates[0], serverName) != nil {
+		// Before the first install a listener usually serves a placeholder or
+		// another name's certificate. The deploy replaces it and its own TLS
+		// proof checks verify_server_name against the new certificate, so this
+		// observation informs rather than blocks.
+		return PlanStep{Name: "reachability", Status: StepOK,
+			Detail: "TLS handshake reached " + address + " and observed current public leaf " + fingerprint +
+				", which is not yet valid for verify_server_name " + serverName +
+				"; the deploy replaces it and then requires a certificate valid for " + serverName + " on fresh connections; CA trust was not assumed or changed"}
 	}
 	return PlanStep{Name: "reachability", Status: StepOK,
 		Detail: "TLS handshake reached " + address + " and observed current public leaf " + fingerprint + "; CA trust was not assumed or changed"}
@@ -951,6 +1086,11 @@ func wouldMutateOnHost(name string, target HostTargetConfig, actions []connector
 	case "iis":
 		changes = append(changes, "import the certificate into the Windows "+nonemptyHost(target.Store, "MY")+" store")
 		changes = append(changes, "bind it to IIS listener "+target.Binding)
+	case "files":
+		appendPath("certificate and intermediates", target.CertPath)
+		appendPath("private key", target.KeyPath)
+		appendPath("intermediate certificates", target.ChainPath)
+		appendPath("key, certificate and intermediates", target.BundlePath)
 	case "postfix":
 		appendPath("Postfix certificate", target.PostfixCertPath)
 		appendPath("Postfix private key", target.PostfixKeyPath)
@@ -989,7 +1129,7 @@ func nonemptyHost(value, fallback string) string {
 func buildHostConnector(name string, target HostTargetConfig, material Material) (connector.Connector, error) {
 	switch name {
 	case "nginx", "apache", "caddy", "postgresql", "mysql", "rabbitmq", "elasticsearch",
-		"tomcat", "haproxy", "postfix", "iis":
+		"tomcat", "haproxy", "postfix", "iis", "files":
 	case "traefik":
 		if strings.TrimSpace(target.ConfigPath) == "" {
 			return nil, errors.New("relay: traefik target needs config_path so its file provider can be notified after credential changes")
@@ -1010,6 +1150,13 @@ func buildHostConnector(name string, target HostTargetConfig, material Material)
 		return nil, fmt.Errorf("relay: connector %q is not host-executable", name)
 	}
 	return buildShipped(name, hostTarget(target), material)
+}
+
+// filesTarget is the files connector a host target describes, for the checks
+// that run before any certificate exists.
+func filesTarget(t HostTargetConfig) *files.Connector {
+	return files.New(files.Paths{Cert: t.CertPath, Key: t.KeyPath, Chain: t.ChainPath, Bundle: t.BundlePath},
+		files.WithTestAction(t.TestAction), files.WithReloadAction(t.ReloadAction))
 }
 
 func validateCoResidentEnvoyEndpoint(raw string) error {

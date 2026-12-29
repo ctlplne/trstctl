@@ -76,6 +76,9 @@ type secretSyncRequest struct {
 	Target             string `json:"target"`
 	RemoteKey          string `json:"remote_key"`
 	PreviewFingerprint string `json:"preview_fingerprint,omitempty"`
+	// Overwrite replaces a value at the target that trstctl did not deliver. Without it the
+	// job stops where the target can be read and holds such a value.
+	Overwrite bool `json:"overwrite,omitempty"`
 }
 
 type secretSyncResponse struct {
@@ -111,21 +114,26 @@ type secretSyncJobResponse struct {
 	// Reconcilable says whether this job's target can read its receiver back.
 	Reconcilable bool   `json:"reconcilable"`
 	LastError    string `json:"last_error,omitempty"`
+	targetRefusal
 }
 
 type secretSyncPreviewResponse struct {
-	Capability             string   `json:"capability"`
-	Operation              string   `json:"operation"`
-	Ready                  bool     `json:"ready"`
-	EffectFree             bool     `json:"effect_free"`
-	Name                   string   `json:"name"`
-	SecretVersion          int      `json:"secret_version"`
-	Target                 string   `json:"target"`
-	RemoteKey              string   `json:"remote_key"`
-	RequiredPermission     string   `json:"required_permission"`
-	RequestFingerprint     string   `json:"request_fingerprint,omitempty"`
-	Blockers               []string `json:"blockers"`
-	PreviewReads           []string `json:"preview_reads"`
+	Capability         string   `json:"capability"`
+	Operation          string   `json:"operation"`
+	Ready              bool     `json:"ready"`
+	EffectFree         bool     `json:"effect_free"`
+	Name               string   `json:"name"`
+	SecretVersion      int      `json:"secret_version"`
+	Target             string   `json:"target"`
+	RemoteKey          string   `json:"remote_key"`
+	RequiredPermission string   `json:"required_permission"`
+	RequestFingerprint string   `json:"request_fingerprint,omitempty"`
+	Blockers           []string `json:"blockers"`
+	PreviewReads       []string `json:"preview_reads"`
+	// ValueKind and AtTarget say what will be written: a text or bytes, and
+	// whether the key is new at the target, unchanged or holds another value.
+	ValueKind              string   `json:"value_kind,omitempty"`
+	AtTarget               string   `json:"at_target,omitempty"`
 	PreviewWrites          []string `json:"preview_writes"`
 	PreviewExternalEffects []string `json:"preview_external_effects"`
 	ExecuteWrites          []string `json:"execute_writes"`
@@ -378,7 +386,8 @@ func (a *API) previewSecretSync(w http.ResponseWriter, r *http.Request) {
 		Name: req.Name, Target: req.Target, RemoteKey: req.RemoteKey,
 		RequiredPermission: "secrets:write", Blockers: []string{},
 		PreviewReads: []string{
-			"read one tenant-scoped application-secret metadata row without opening its sealed value",
+			"read one tenant-scoped application-secret row and open its value only to compare it",
+			"read the key at the target where the target can be read, and compare digests only where trstctl wrote its value",
 			"read this tenant's in-memory configured target registry",
 		},
 		PreviewWrites:          []string{},
@@ -403,8 +412,8 @@ func (a *API) previewSecretSync(w http.ResponseWriter, r *http.Request) {
 			"Read the external platform independently and verify its version or value digest without putting the value in evidence.",
 			"Confirm audit and event evidence contain metadata only.",
 		},
-		CLIArgv:      []string{"trstctl", "secrets", "syncs", "preview", "-f", "secret-sync.json"},
-		DataHandling: "Preview reads metadata only and never decrypts, returns, logs, sends, or enqueues the secret value. Execution opens it only long enough to seal the outbox payload, then wipes the plaintext buffer.",
+		CLIArgv:      []string{"trstctl-cli", "secrets", "syncs", "preview", "-f", "secret-sync.json"},
+		DataHandling: "Preview opens the value in memory only to say whether it is a text and, where trstctl wrote what the target holds, whether that is this value, then wipes it; it never returns, logs, sends, or enqueues it. Execution opens it only long enough to seal the outbox payload, then wipes the plaintext buffer.",
 	}
 	if a.secrets.be.QueueSecretSync == nil {
 		plan.Blockers = append(plan.Blockers, "event-backed secret sync queue is not configured")
@@ -425,6 +434,11 @@ func (a *API) previewSecretSync(w http.ResponseWriter, r *http.Request) {
 	} else {
 		plan.SecretVersion = record.Version
 		plan.RequestFingerprint, err = a.secretSyncPreviewFingerprint(tenantID, principal, req, record.Version)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		plan.ValueKind, plan.AtTarget, err = a.describeSecretWrite(r.Context(), tenantID, req.Target, req.RemoteKey, record)
 		if err != nil {
 			a.writeError(w, err)
 			return
@@ -549,6 +563,9 @@ func (a *API) syncSecret(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, err
 		}
 		defer secret.Wipe(value)
+		if !req.Overwrite {
+			ctx = secretsync.WithReadBeforeWrite(ctx)
+		}
 		if err := a.secrets.be.QueueSecretSync(ctx, tenantID, req.Name, rec.Version, req.Target, req.RemoteKey, idempotencyKey, binding, value); err != nil {
 			if errors.Is(err, store.ErrIdempotencyConflict) {
 				return 0, nil, errStatus(http.StatusConflict, "Idempotency-Key was already used for a different secret sync command")
@@ -611,9 +628,10 @@ func secretSyncRequestBinding(principal string, req secretSyncRequest) (string, 
 		Target             string `json:"target"`
 		RemoteKey          string `json:"remote_key"`
 		PreviewFingerprint string `json:"preview_fingerprint,omitempty"`
+		Overwrite          bool   `json:"overwrite,omitempty"`
 	}{
 		Operation: "secret.sync", Principal: principal, Name: req.Name, Target: req.Target,
-		RemoteKey: req.RemoteKey, PreviewFingerprint: req.PreviewFingerprint,
+		RemoteKey: req.RemoteKey, PreviewFingerprint: req.PreviewFingerprint, Overwrite: req.Overwrite,
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {

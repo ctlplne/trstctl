@@ -86,7 +86,7 @@ func (l acmeRegistrationLog) Replay(ctx context.Context, from uint64, apply func
 		if err != nil {
 			return err
 		}
-		return l.log.ReplayTenantTypesThrough(readCtx, l.tenantID, from, head,
+		return l.log.ReplayTenantTailThrough(readCtx, l.tenantID, from, head,
 			acme.StateEventTypes(), func(event events.Event) error {
 				// Event positions can change during restore, and a publish can finish
 				// after a database session disappears. New producers bind the immutable

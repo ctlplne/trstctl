@@ -8,15 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/cmdbexport"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
@@ -117,20 +118,21 @@ type Orchestrator struct {
 	// Zero keeps source-compatible embedded/test orchestrators disabled; the
 	// shipped composition always supplies its validated production setting.
 	ownershipAttestationCadence time.Duration
+	// ownershipLapseStopsRenewal refuses to start the renewal of a certificate
+	// whose owner record nobody confirmed in time.
+	ownershipLapseStopsRenewal bool
+	// twoPersonRules is set where the installation asks a second person for privileged
+	// actions; a new certificate rule that grants more than the others then waits too.
+	twoPersonRules bool
+	// authority says which changes of rights need a decision of two people.
+	authority AuthorityRules
 	// claimableAgentJobKinds is the server-owned dispatch allowlist. The
 	// configured bit distinguishes legacy embedded orchestrators (which did not
 	// supply this production concern) from a served agent channel whose explicit
 	// empty set must fail closed instead of admitting work nobody can claim.
 	claimableAgentJobKinds map[string]struct{}
-	// scimWritebackTenants names the tenants whose SCIM token writes member
-	// changes back to the directory (A73); a change an operator makes to a
-	// directory-owned member in one of them queues a scim.writeback row in the
-	// same transaction as its event.
-	scimWritebackTenants map[string]bool
-	// ldapWritebackBaseDNs maps tenants that write member changes back to
-	// their LDAP directory (A83) to the base DN their directory members live
-	// under.
-	ldapWritebackBaseDNs             map[string]string
+	// memberChangeHooks queue licensed follow-up work with a member change.
+	memberChangeHooks                []MemberChangeHook
 	claimableAgentJobKindsConfigured bool
 	// keepScannedChains has TLS discovery sweeps return their certificates'
 	// public bytes (A211, agent_channel.probe_scanned_certificates).
@@ -145,6 +147,9 @@ type Orchestrator struct {
 	// again: at most one receipt page per recording.
 	certificateRecoveryVisited   atomic.Uint64
 	certificateHistoryReverified atomic.Uint64
+	certificateReverifyEvery     time.Duration
+	certificateReverifyMu        sync.Mutex
+	certificateReverifiedAt      map[string]time.Time
 }
 
 // OrchestratorOption configures served command-side behavior while keeping the
@@ -161,6 +166,11 @@ func WithProjector(projector *projections.Projector) OrchestratorOption {
 			orchestrator.proj = projector
 		}
 	}
+}
+
+// WithTwoPersonRules says that the installation asks a second person for privileged actions.
+func WithTwoPersonRules(on bool) OrchestratorOption {
+	return func(orchestrator *Orchestrator) { orchestrator.twoPersonRules = on }
 }
 
 // WithDurableIdempotency supplies the production result-protected recorder used
@@ -208,6 +218,12 @@ func WithOwnershipAttestationCadence(cadence time.Duration) OrchestratorOption {
 			orchestrator.ownershipAttestationCadence = cadence
 		}
 	}
+}
+
+// WithOwnershipLapseStoppingRenewal makes a lapsed owner confirmation end the renewals of the
+// certificates in service too, and not only the first deployment of new ones.
+func WithOwnershipLapseStoppingRenewal() OrchestratorOption {
+	return func(orchestrator *Orchestrator) { orchestrator.ownershipLapseStopsRenewal = true }
 }
 
 // KeepsScannedCertificateChains reports whether discovery keeps the public
@@ -265,7 +281,7 @@ func WithTenantDataRewriteOptions(options ...events.TenantDataRewriteOption) Orc
 func NewOrchestrator(log *events.Log, st *store.Store, ob *Outbox, options ...OrchestratorOption) *Orchestrator {
 	orch := &Orchestrator{
 		log: log, store: st, outbox: ob, proj: projections.New(st, projections.WithCanonicalEventSource(log)),
-		durableIdem: NewIdempotency(st),
+		durableIdem: NewIdempotency(st), certificateReverifyEvery: certificateHistoryReverifyEvery,
 	}
 	for _, option := range options {
 		if option != nil {
@@ -298,6 +314,34 @@ type SideEffectPayloadTransform func(context.Context, SideEffectPayloadContext) 
 // so the external call is recorded with the state change (AN-6).
 func (o *Orchestrator) Transition(ctx context.Context, tenantID, identityID string, to State, reason string) error {
 	return o.transition(ctx, tenantID, identityID, to, reason, nil, "", "", nil, nil, nil, nil, "")
+}
+
+// HandOver ends trstctl's part in a site without touching its certificate. The
+// reason records to whom the site went.
+func (o *Orchestrator) HandOver(ctx context.Context, tenantID, identityID, reason string) error {
+	return o.transition(ctx, tenantID, identityID, StateHandedOver, reason, nil, "", "", nil, nil, nil, nil, "",
+		transitionOptions{handOver: true})
+}
+
+// TakeBack gives trstctl a handed-over site again, in the state that it can work
+// from: renewal and watching go on. The reason records who took it back.
+func (o *Orchestrator) TakeBack(ctx context.Context, tenantID, identityID string, to State, reason string) error {
+	return o.transition(ctx, tenantID, identityID, to, reason, nil, "", "", nil, nil, nil, nil, "",
+		transitionOptions{takeBack: true})
+}
+
+// RequireDeploymentReadiness refuses a first deployment whose owner is not
+// ready, before anything is queued. The deployed edge is checked again when the
+// delivery's receipt records it.
+func (o *Orchestrator) RequireDeploymentReadiness(ctx context.Context, tenantID, identityID string) error {
+	if o.ownershipAttestationCadence <= 0 {
+		return nil
+	}
+	return o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := o.store.ResolveOwnershipReadinessTx(ctx, tx, tenantID, identityID,
+			time.Now().UTC(), o.ownershipAttestationCadence)
+		return err
+	})
 }
 
 // TransitionAfterCompletedSideEffect records the lifecycle edge after a trusted
@@ -444,15 +488,25 @@ func (o *Orchestrator) TransitionWithSideEffectPayloadTransform(ctx context.Cont
 }
 
 type transitionOptions struct {
-	selectedRenewal  *store.ReviewedCertificateRenewal
-	reviewed         []*store.Identity
-	renewalAttempt   *store.RenewalAttempt
+	// handOver admits the edges to handed_over, which the generic mutation does not take.
+	handOver bool
+	// takeBack admits the edges out of handed_over.
+	takeBack        bool
+	selectedRenewal *store.ReviewedCertificateRenewal
+	reviewed        []*store.Identity
+	renewalAttempt  *store.RenewalAttempt
+	// undelivered marks a failed renewal whose certificate its destination did not take.
+	undelivered      bool
 	compromise       *EndpointContainmentRequest
 	verifiedRollback bool
 	// verifiedPurge is the host's signed statement that the deployed material was
 	// removed (B5-3): the identity is issued but served nowhere, and no rollback
 	// is queued or claimed.
 	verifiedPurge bool
+	// verifiedInstallation names the host's verified installation check that
+	// lets an issued, requester-installed certificate become deployed. The
+	// check is the completed effect: no connector delivery is claimed.
+	verifiedInstallation string
 }
 
 // FailRenewalAttempt records the exact authenticated job attempt in the durable
@@ -461,7 +515,50 @@ func (o *Orchestrator) FailRenewalAttempt(ctx context.Context, tenantID, identit
 	return o.transition(ctx, tenantID, identityID, StateRenewalFailed, reason, nil, "", "", nil, nil, nil, nil, "", transitionOptions{renewalAttempt: &attempt})
 }
 
+// FailRenewalDelivery ends a renewal whose certificate its destination did not take. The words
+// stay the same for every attempt, so that a repeated one records the same event; the notice
+// takes the destination and the reason from the delivery's receipt.
+func (o *Orchestrator) FailRenewalDelivery(ctx context.Context, tenantID, identityID string) error {
+	return o.transition(ctx, tenantID, identityID, StateRenewalFailed, "the renewed certificate did not reach its destination; its delivery receipt says why",
+		nil, "", "", nil, nil, nil, nil, "", transitionOptions{undelivered: true})
+}
+
 func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID string, to State, reason string, sideEffectPayload []byte, idempotencyKey, subjectCSRPEM string, transform SideEffectPayloadTransform, approval *store.OperationApprovalUse, issuance *store.OperationApprovalIssuanceBinding, expectedVersion *uint64, completedDestination string, options ...transitionOptions) error {
+	if err := o.applyTransition(ctx, tenantID, identityID, to, reason, sideEffectPayload, idempotencyKey, subjectCSRPEM, transform, approval, issuance, expectedVersion, completedDestination, options...); err != nil {
+		return err
+	}
+	if to == StateRevoked || to == StateRetired {
+		// The site has left service by now. An error here must not tell the caller that it has not.
+		if err := o.retireUnusedSiteCertificates(ctx, tenantID, identityID); err != nil {
+			slog.Default().WarnContext(ctx, "certificates that no host installed stay active for a site that left service; revoke or retire them in the inventory",
+				slog.String("tenant_id", tenantID), slog.String("identity_id", identityID), slog.String("error", err.Error()))
+		}
+	}
+	return nil
+}
+
+// retireUnusedSiteCertificates supersedes the certificates that were signed for a site
+// that has now left service and that no host ever installed. No renewal will follow to
+// retire them, so they would stay active beside nothing.
+func (o *Orchestrator) retireUnusedSiteCertificates(ctx context.Context, tenantID, identityID string) error {
+	ids, err := o.store.UnusedSignedCertificateIDsOfClosedSite(ctx, tenantID, identityID)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	for _, id := range ids {
+		cert, err := o.store.GetCertificate(ctx, tenantID, id)
+		if err != nil {
+			return err
+		}
+		if err := o.SupersedeCertificate(ctx, tenantID, cert.Fingerprint, cert.Serial, "", now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (o *Orchestrator) applyTransition(ctx context.Context, tenantID, identityID string, to State, reason string, sideEffectPayload []byte, idempotencyKey, subjectCSRPEM string, transform SideEffectPayloadTransform, approval *store.OperationApprovalUse, issuance *store.OperationApprovalIssuanceBinding, expectedVersion *uint64, completedDestination string, options ...transitionOptions) error {
 	if to == StateRevoked {
 		reason = strings.TrimSpace(reason)
 		if reason == "" {
@@ -479,7 +576,7 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 
 	if (to == StateRevoked || to == StateRetired) && !o.store.IdentityIssuanceFenceHeld(ctx, tenantID, identityID) {
 		return o.store.WithIdentityIssuanceFence(ctx, tenantID, identityID, func(fenced context.Context) error {
-			return o.transition(fenced, tenantID, identityID, to, reason, sideEffectPayload, idempotencyKey, subjectCSRPEM, transform, approval, issuance, expectedVersion, completedDestination, options...)
+			return o.applyTransition(fenced, tenantID, identityID, to, reason, sideEffectPayload, idempotencyKey, subjectCSRPEM, transform, approval, issuance, expectedVersion, completedDestination, options...)
 		})
 	}
 	var option transitionOptions
@@ -533,7 +630,7 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 		if approval != nil {
 			binding = approval.Issuance
 		}
-		if err := o.issuanceAdmissionGuard(ctx, tenantID, ident, binding); err != nil {
+		if err := o.issuanceAdmissionGuard(ctx, tenantID, ident, subjectCSRPEM, binding); err != nil {
 			return err
 		}
 	}
@@ -542,15 +639,26 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 		(option.verifiedPurge && completedDestination != "endpoint.purge") {
 		return errors.New("orchestrator: deployed-to-issued requires a verified host rollback or purge")
 	}
-	if o.ownershipAttestationCadence > 0 && from == StateRequested && to == StateIssued &&
-		boundDeploymentTargetID(ident) != "" {
+	if (completedDestination == projections.InstallationCheckCompletedDestination) != (option.verifiedInstallation != "") {
+		return errors.New("orchestrator: an installation check completes only the verified-installation edge")
+	}
+	if option.verifiedInstallation != "" && (from != StateIssued || to != StateDeployed) {
+		if from == StateDeployed && to == StateDeployed {
+			return nil
+		}
+		return &TransitionError{IdentityID: identityID, From: from, To: to}
+	}
+	firstIssuance := from == StateRequested && to == StateIssued && boundDeploymentTargetID(ident) != ""
+	if o.ownershipAttestationCadence > 0 &&
+		(firstIssuance || o.ownershipLapseStopsRenewal && to == StateRenewing && from != to) {
 		// A deployment-bound first issuance ends at the deployed edge, where the
 		// ownership-readiness gate below is enforced. By then the external work
 		// has happened: a host agent has generated a key, the CA has signed it,
 		// and the listener serves it, so a refusal there can only fail the job
 		// after the fact. Resolve the same authority now, before any effect is
 		// queued, so an unattested owner is refused at the deploy call with the
-		// same reason instead of after the host has done the work.
+		// same reason instead of after the host has done the work. A renewal is
+		// refused here only when the installation asks for it, and never later.
 		if err := o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 			_, resolveErr := o.store.ResolveOwnershipReadinessTx(ctx, tx, tenantID, identityID,
 				time.Now().UTC(), o.ownershipAttestationCadence)
@@ -598,10 +706,30 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 	}
 
 	evType, ok := EventTypeFor(from, to)
+	if option.handOver || option.takeBack {
+		evType, ok = transitionEvents[edge{from, to}]
+	}
 	if option.verifiedRollback || option.verifiedPurge {
 		// The deployed -> issued edge is reachable only through a verified host
 		// rollback or purge, never through the generic lifecycle mutation.
 		evType, ok = transitionEvents[edge{from, to}]
+	}
+	if from == StateIssued && to == StateRenewing {
+		// Only a certificate that is on its host and that no check has found, or one
+		// whose delivery failed, may be renewed before it counts as deployed. The
+		// first could let the site run out, and a new certificate is how the second
+		// reaches its destination once the key of the old one cannot be sent again.
+		unconfirmed, err := o.store.ListUnconfirmedInstallations(ctx, tenantID, []string{identityID}, 1)
+		if err != nil {
+			return err
+		}
+		undelivered, err := o.store.DeliveryFailedSite(ctx, tenantID, identityID)
+		if err != nil {
+			return err
+		}
+		if len(unconfirmed) == 1 || undelivered {
+			evType, ok = transitionEvents[edge{from, to}]
+		}
 	}
 	if !ok {
 		return &TransitionError{IdentityID: identityID, From: from, To: to}
@@ -615,15 +743,22 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 		commandTime = commandTime.Truncate(time.Microsecond)
 	}
 	var ownershipReadiness *store.OwnershipReadinessEvidence
-	if o.ownershipAttestationCadence > 0 && to == StateDeployed {
+	// A site that is taken back was installed before it left: nothing is deployed now.
+	if o.ownershipAttestationCadence > 0 && to == StateDeployed && from != StateHandedOver {
 		if approval != nil || issuance != nil {
 			return errors.New("orchestrator: ownership-readiness deployment cannot carry issuance authority")
+		}
+		resolve := o.store.ResolveOwnershipReadinessTx
+		if from == StateRenewing || from == StateRenewalFailed {
+			// The certificate was in service before. Its renewal is not refused for
+			// an owner record that nobody confirmed in time: that would turn a
+			// missed reminder into an outage. The event records the lapse.
+			resolve = o.store.ResolveRenewalOwnershipTx
 		}
 		var evidence store.OwnershipReadinessEvidence
 		if err := o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 			var resolveErr error
-			evidence, resolveErr = o.store.ResolveOwnershipReadinessTx(ctx, tx, tenantID, identityID,
-				commandTime, o.ownershipAttestationCadence)
+			evidence, resolveErr = resolve(ctx, tx, tenantID, identityID, commandTime, o.ownershipAttestationCadence)
 			return resolveErr
 		}); err != nil {
 			return err
@@ -632,11 +767,17 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 	}
 
 	sideEffectDest, hasSideEffect := sideEffectFor(from, to)
-	sideEffectCompleted := completedDestination != ""
+	sideEffectCompleted, confirmedBy := completedDestination != "", ""
 	if completedDestination != "" {
 		purgeCompletes := option.verifiedPurge && completedDestination == "endpoint.purge"
-		if !hasSideEffect || (sideEffectDest != completedDestination && !purgeCompletes) {
+		installationCompletes := option.verifiedInstallation != "" && from == StateIssued && to == StateDeployed &&
+			completedDestination == projections.InstallationCheckCompletedDestination
+		if !hasSideEffect || (sideEffectDest != completedDestination && !purgeCompletes && !installationCompletes) {
 			return fmt.Errorf("orchestrator: completed side effect %q does not satisfy %s -> %s", completedDestination, from, to)
+		}
+		if installationCompletes {
+			// The event says that the check completed the edge, not a connector.
+			confirmedBy = completedDestination
 		}
 	}
 	schemaVersion := 0
@@ -661,7 +802,13 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 		sideEffectKey = transitionOutboxIdempotencyKey(eventID, idempotencyKey)
 		schemaVersion = projections.LifecycleSideEffectEventSchemaVersion
 	}
-	basePayload := transitionPayload{SelectedRenewal: option.selectedRenewal, IdentityID: identityID, From: from, To: to, Reason: reason, IdempotencyKey: idempotencyKey, SubjectCSRPEM: subjectCSRPEM, Approval: approval, Issuance: issuance, OwnershipReadiness: ownershipReadiness}
+	var coveredBy *store.ApprovalCover
+	if approval != nil && from == StateRequested && to == StateIssued {
+		if coveredBy, err = o.store.SigningCover(ctx, tenantID, approval.RequestID); err != nil {
+			return err
+		}
+	}
+	basePayload := transitionPayload{ApprovalCoveredBy: coveredBy, SelectedRenewal: option.selectedRenewal, IdentityID: identityID, From: from, To: to, Reason: reason, IdempotencyKey: idempotencyKey, SubjectCSRPEM: subjectCSRPEM, Approval: approval, Issuance: issuance, OwnershipReadiness: ownershipReadiness}
 	terminalRequestBinding := ""
 	if terminal {
 		boundRequest, err := json.Marshal(struct {
@@ -779,6 +926,7 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 			RequiredAgentRole: requiredAgentRole,
 			RequiredAgentID:   requiredAgentID,
 			Completed:         sideEffectCompleted,
+			ConfirmedBy:       confirmedBy,
 		}
 		payload, err = json.Marshal(basePayload)
 		if err != nil {
@@ -799,6 +947,17 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 			if err != nil {
 				return err
 			}
+			if from == StateRequested && to == StateIssued {
+				// A preview or a different idempotency key cannot authorize
+				// using another rule after the initial request was approved.
+				binding := issuance
+				if approval != nil {
+					binding = approval.Issuance
+				}
+				if err := ValidatePreparedIssuanceProfile(locked, binding); err != nil {
+					return err
+				}
+			}
 			// Resolve a prepared deployment against the current target before
 			// appending its durable intent. Deletion takes this same row lock.
 			// Replay of an existing event follows the reconciliation path.
@@ -812,6 +971,11 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 			}
 			if option.selectedRenewal != nil {
 				if err := o.store.ValidateSelectedRenewalTx(ctx, tx, tenantID, locked, *option.selectedRenewal); err != nil {
+					return err
+				}
+			}
+			if option.verifiedInstallation != "" && State(locked.Status) == from {
+				if err := o.validateInstallationProofTx(ctx, tx, tenantID, locked, option.verifiedInstallation); err != nil {
 					return err
 				}
 			}
@@ -840,12 +1004,12 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 						return err
 					}
 				}
-				pending, err := o.store.IdentityRenewalWorkPendingTx(ctx, tx, tenantID, identityID)
+				work, err := o.store.IdentityRenewalWorkTx(ctx, tx, tenantID, identityID, time.Now())
 				if err != nil {
 					return err
 				}
-				if pending {
-					return ErrRenewalWorkPending
+				if work.Pending {
+					return RenewalWorkPending(work)
 				}
 				replacement, err := o.store.ActiveEndpointReplacementTx(ctx, tx, tenantID, identityID)
 				if err != nil {
@@ -864,7 +1028,9 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 					}
 				}
 				if binding.TargetID != "" {
-					if err := o.store.LockTargetBindingTx(ctx, tx, tenantID, binding.TargetID); err != nil {
+					if err := o.store.LockTargetBindingTx(ctx, tx, tenantID, binding.TargetID); errors.Is(err, pgx.ErrNoRows) {
+						return fmt.Errorf("%w: its destination %s no longer exists; bind it to a destination or retire it", store.ErrIdentityEnrollmentConflict, binding.TargetID)
+					} else if err != nil {
 						return err
 					}
 					conflicts, err := o.store.ConflictingTargetBindingsTx(ctx, tx, tenantID, binding.TargetID, identityID, binding.PredecessorID, false)
@@ -956,8 +1122,7 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 				// under the final identity/owner locks before append: if an owner edit
 				// won the gap, refuse without publishing a permanently unprojectable
 				// event. The projector validates once more in this same transaction.
-				if err := o.store.ValidateOwnershipReadinessEvidenceTx(ctx, tx, tenantID,
-					*ownershipReadiness, o.ownershipAttestationCadence); err != nil {
+				if err := o.store.ValidateOwnershipReadinessEvidenceTx(ctx, tx, tenantID, *ownershipReadiness); err != nil {
 					return err
 				}
 			}
@@ -980,6 +1145,11 @@ func (o *Orchestrator) transition(ctx context.Context, tenantID, identityID stri
 					evidence.RenewalJobID = execution.RenewalJobID
 					evidence.RenewalAttempt = execution.RenewalAttempt
 					evidence.Cause = execution.Cause
+				}
+				if option.undelivered {
+					if err := o.store.UndeliveredRenewalTx(ctx, tx, tenantID, identityID, &evidence); err != nil {
+						return err
+					}
 				}
 				alertBody, err := renewalFailureNotification(locked, eventID, evidence)
 				if err != nil {
@@ -1438,6 +1608,7 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 	if err != nil {
 		return 0, err
 	}
+	feedBatches := o.newFeedRebuild(log)
 	err = log.Replay(ctx, from+1, func(ev events.Event) (reconcileErr error) {
 		if events.IsLegacyProviderGlobalAudit(ev) {
 			// This retained audit event has no core outbox intent and its old
@@ -1551,20 +1722,11 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 				queued.ChainHead == "" {
 				return fmt.Errorf("orchestrator: reconcile %s (seq %d): queued range authority is incomplete", ev.Type, ev.Sequence)
 			}
-			auditService := audit.NewService(log, nil,
-				audit.WithCheckpoints(o.store), audit.WithPrivacyErasures(o.store))
-			records, seed, err := auditService.SearchWithSeed(ctx, audit.Query{
-				TenantID: ev.TenantID, AfterSequence: queued.StartSequence - 1,
-				AsOfSequence: queued.EndSequence, ExcludeTypePrefixes: []string{"audit.feed."},
-				Limit: queued.RecordCount,
-			})
+			records, seed, err := feedBatches.records(ctx, ev.TenantID, queued)
 			if err != nil {
 				return fmt.Errorf("orchestrator: reconstruct %s (seq %d): %w", ev.Type, ev.Sequence, err)
 			}
-			if seed != queued.PrevHash || len(records) != queued.RecordCount ||
-				records[0].Sequence != queued.StartSequence ||
-				records[len(records)-1].Sequence != queued.EndSequence ||
-				records[len(records)-1].Hash != queued.ChainHead {
+			if !queuedBatchMatches(queued, records, seed) {
 				return fmt.Errorf("orchestrator: reconcile %s (seq %d): reconstructed range changed", ev.Type, ev.Sequence)
 			}
 			entry, err := auditFeedOutboxEntry(ev.TenantID, queued, records)
@@ -1802,6 +1964,30 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 			}
 			return o.store.AdvanceOutboxReconciliationCheckpoint(ctx, ev.Sequence)
 		}
+		if ev.Type == EventITSMTicketCloseRequested {
+			if err := o.store.WithTenant(ctx, ev.TenantID, func(tx pgx.Tx) error {
+				var request ServiceNowCloseRequest
+				if err := json.Unmarshal(ev.Data, &request); err != nil {
+					return err
+				}
+				inserted, err := o.outbox.EnqueueIfAbsent(ctx, tx, Entry{
+					TenantID:       ev.TenantID,
+					Destination:    ticketCloseDestination(request.System),
+					IdempotencyKey: ticketCloseKey(request.TicketID, ev.ID, ev.TenantID),
+					Payload:        ev.Data,
+				})
+				if err != nil {
+					return err
+				}
+				if inserted {
+					healed++
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+			return o.store.AdvanceOutboxReconciliationCheckpoint(ctx, ev.Sequence)
+		}
 		if ev.Type == EventITSMTicketRequested {
 			if err := o.store.WithTenant(ctx, ev.TenantID, func(tx pgx.Tx) error {
 				inserted, err := o.outbox.EnqueueIfAbsent(ctx, tx, Entry{
@@ -1819,6 +2005,16 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 				return nil
 			}); err != nil {
 				return err
+			}
+			return o.store.AdvanceOutboxReconciliationCheckpoint(ctx, ev.Sequence)
+		}
+		if ev.Type == projections.EventInspectionDiscoveryQueued {
+			inserted, err := o.reconcileInspectionRun(ctx, ev)
+			if err != nil {
+				return err
+			}
+			if inserted {
+				healed++
 			}
 			return o.store.AdvanceOutboxReconciliationCheckpoint(ctx, ev.Sequence)
 		}
@@ -1940,7 +2136,7 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 			healed += inserted
 			return o.store.AdvanceOutboxReconciliationCheckpoint(ctx, ev.Sequence)
 		}
-		if ev.Type == projections.EventMigrationRunRecorded {
+		if isMigrationRunEvent(ev.Type) {
 			inserted, err := o.reconcileMigrationRun(ctx, ev)
 			if err != nil {
 				return err
@@ -2383,12 +2579,13 @@ func (o *Orchestrator) ReconcileOutbox(ctx context.Context, log *events.Log) (in
 	if err != nil {
 		return healed, err
 	}
+	var failures []error
 	for _, tenant := range tenants {
 		if _, err := o.proj.ReconcileStoppedIdentityWork(ctx, tenant, time.Now().UTC()); err != nil {
-			return healed, err
+			failures = append(failures, fmt.Errorf("orchestrator: stopped identity work of tenant %s: %w", tenant, err))
 		}
 	}
-	return healed, nil
+	return healed, errors.Join(failures...)
 }
 
 func (o *Orchestrator) quarantineOutboxReconciliationConflict(ctx context.Context, log *events.Log, source events.Event, conflict *OutboxCommandConflictError) error {

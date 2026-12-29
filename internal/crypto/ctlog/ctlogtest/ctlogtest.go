@@ -15,6 +15,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"math/big"
 	"net"
@@ -168,6 +169,21 @@ type Server struct {
 
 // NewServer starts a CT log whose tree contains the given entries in order.
 func NewServer(entries ...LogEntry) *Server {
+	return newServer(httptest.NewServer, entries)
+}
+
+// NewTLSServer is NewServer over HTTPS with a certificate that no public CA
+// signed, like a log an organization runs itself.
+func NewTLSServer(entries ...LogEntry) *Server {
+	return newServer(httptest.NewTLSServer, entries)
+}
+
+// CACertificatePEM is the certificate a client must trust to read a TLS log.
+func (s *Server) CACertificatePEM() []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.httptest.Certificate().Raw})
+}
+
+func newServer(start func(http.Handler) *httptest.Server, entries []LogEntry) *Server {
 	s := &Server{entries: entries}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ct/v1/get-sth", s.getSTH)
@@ -175,7 +191,7 @@ func NewServer(entries ...LogEntry) *Server {
 	mux.HandleFunc("/ct/v1/add-pre-chain", s.addPreChain)
 	mux.HandleFunc("/ct/v1/add-chain", s.addChain)
 	mux.HandleFunc("/ct/v1/get-proof-by-hash", s.getProofByHash)
-	s.httptest = httptest.NewServer(mux)
+	s.httptest = start(mux)
 	return s
 }
 

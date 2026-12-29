@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/custody"
 )
@@ -61,7 +63,21 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		report(ctx, ch, job, OutcomeFailed, "job payload is not a renewal intent")
 		return false
 	}
-	if custody.TargetGeneratesKeyOnAppliance(intent.Connector, intent.TargetConfig) {
+	if intent.Rollout != nil && (intent.PQCRunID != "" || intent.ReprotectJobID != "" || hostRollback == nil) {
+		report(ctx, ch, job, OutcomeFailed, "this renewal cannot run as a step of an ordered rollout on this agent")
+		return false
+	}
+	if intent.Rollout != nil && len(intent.Rollout.Recipients) > 0 && intent.KeyCustody != "" {
+		report(ctx, ch, job, OutcomeFailed, "the certificate's rules require a private key that cannot leave this host's TPM, so no copy is made. "+
+			"Use a key made for this purpose under rules that do not require the TPM, or leave this site uninspected")
+		return false
+	}
+	if intent.NeedsApplianceHSM || custody.TargetGeneratesKeyOnAppliance(intent.Connector, intent.TargetConfig) {
+		if intent.Rollout != nil && len(intent.Rollout.Recipients) > 0 {
+			report(ctx, ch, job, OutcomeFailed, "the appliance makes this key and does not give it out, so no copy can be made. "+
+				"Make the key on an agent instead (turn off key generation on the appliance for this destination), or leave this site uninspected")
+			return false
+		}
 		// A122: the appliance generates the key; this relay only asks for it.
 		return runApplianceRenew(ctx, ch, client, job, intent)
 	}
@@ -94,8 +110,10 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			return false
 		}
 	}
-	if !ExecutesOnHost(intent.Connector) {
-		// B2 is host-only by construction. A relay generating a key for an
+	if !ExecutesOnHost(intent.Connector) && (intent.Rollout == nil || !Executes(intent.Connector)) {
+		// B2 is host-only by construction, but for an ordered rollout in which
+		// no server has an agent: there the relay that reaches the load
+		// balancer makes the key. A relay generating a key for an
 		// appliance it merely reaches would rebuild the custody hop this epic
 		// removes, with one more machine in the chain rather than one fewer.
 		report(ctx, ch, job, OutcomeFailed,
@@ -104,7 +122,7 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 	}
 	if RequiresHostExecProfile(intent.Connector) && len(profile.AllowedRoots) == 0 {
 		report(ctx, ch, job, OutcomeFailed,
-			"this agent has no host exec profile configured for file and reload deploys")
+			transport.HostRenewNoExecProfileDetail)
 		return false
 	}
 	if intent.Connector == KubernetesSecretConnector {
@@ -114,11 +132,12 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			return false
 		}
 	}
-	// Go's TLS client cannot authenticate a pure ML-DSA server leaf. Require
-	// the operator-pinned native probe before taking custody of the predecessor
-	// or changing the listener; otherwise a real successful deploy is reported
-	// as failed and the original files may already have been replaced.
-	if intent.PQCRunID != "" && strings.HasPrefix(intent.SubjectKeyAlgorithm, "ML-DSA-") && profile.TLSProbeOpenSSL == "" {
+	// The agent reads a listener that serves an ML-DSA certificate itself. A composite one
+	// it cannot check: require the operator-pinned native probe before taking custody of the
+	// predecessor or changing the listener; otherwise a real successful deploy is reported as
+	// failed and the original files may already have been replaced.
+	if (intent.PQCRunID != "" || intent.VerifyAddress != "") && profile.TLSProbeOpenSSL == "" &&
+		crypto.IsComposite(crypto.Algorithm(strings.TrimSpace(intent.SubjectKeyAlgorithm))) {
 		report(ctx, ch, job, OutcomeFailed, transport.RenewRefusedNoPQCProbe)
 		return false
 	}
@@ -199,26 +218,74 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		}
 		defer wipePQCPending(pending)
 	} else if hostRollback != nil {
-		// A36 heal: a job the control plane ended before its key was signed
-		// left that key in the target's slot; this job says it has ended, so
-		// wipe it rather than refuse this renewal as another job's.
+		// A36 heal: a job the control plane ended may have left its key in the
+		// target's slot; this job says it has ended, so wipe that key rather
+		// than refuse this renewal as another job's.
 		if len(intent.EndedJobIDs) > 0 {
 			if _, err := hostRollback.ReleaseEndedHostRenewPending(intent.Connector, intent.TargetID, intent.EndedJobIDs, job.JobID); err != nil {
 				report(ctx, ch, job, OutcomeFailed, "the ended job's pending host key could not be released")
 				return false
 			}
 		}
+		// A job of an identity that left service (revoked or retired) may have
+		// left a signed key that nothing will install; free the slot for this one.
+		if len(intent.RetiredJobIDs) > 0 {
+			if _, err := hostRollback.ReleaseRetiredHostRenewPending(intent.Connector, intent.TargetID, intent.RetiredJobIDs, job.JobID); err != nil {
+				report(ctx, ch, job, OutcomeFailed, "the retired job's pending host key could not be released")
+				return false
+			}
+		}
+		// A record that no job can use must not refuse this one, whatever the
+		// control plane could or could not name. It is kept, set aside, and said so.
+		setAside, err := hostRollback.SetAsideHostRenewPending(intent.Connector, intent.TargetID, job.JobID, time.Now())
+		if err != nil {
+			report(ctx, ch, job, OutcomeFailed, transport.HostRenewSlotBusyDetail)
+			return false
+		}
+		if setAside != nil {
+			log.Printf("trstctl-agent: job %d attempt %d: the pending host key of another job for target %s cannot be used (%s). It is kept, set aside, at %s; this job makes a new key",
+				job.JobID, job.Attempt, intent.TargetID, setAside.Reason, setAside.Path)
+		}
+		if err := hostRollback.PruneSetAsideHostRenewPending(time.Now()); err != nil {
+			log.Printf("trstctl-agent: job %d attempt %d: old set-aside host keys could not be removed: %v", job.JobID, job.Attempt, err)
+		}
 		ordinaryPending, err = hostRollback.LoadHostRenewPending(intent.Connector, intent.TargetID, job.JobID, ordinaryBinding)
 		if err != nil {
-			report(ctx, ch, job, OutcomeFailed, "the encrypted pending host key belongs to another job or cannot be read")
+			report(ctx, ch, job, OutcomeFailed, transport.HostRenewSlotBusyDetail)
 			return false
 		}
 		defer wipeHostRenewPending(ordinaryPending)
-		if ordinaryPending == nil && job.Attempt > 1 {
-			report(ctx, ch, job, OutcomeFailed, transport.HostRenewNoRetainedKeyDetail)
+	}
+	// A certificate signed for this job was proven when it was signed, and may be installed
+	// by now. Otherwise the proof is tried before a key is made for a request that would fail.
+	proofNeeded := intent.HeldKey != nil && (pending == nil || len(pending.CertPEM) == 0) &&
+		(ordinaryPending == nil || len(ordinaryPending.CertPEM) == 0)
+	prover, canSendProof := ch.(HeldKeyCSRSigner)
+	if proofNeeded {
+		if !canSendProof {
+			report(ctx, ch, job, OutcomeFailed, transport.HostHeldKeyUnsupportedDetail)
+			return false
+		}
+		if _, refusal := heldKeyProof(profile, intent, job.JobID, job.Attempt, nil); refusal != "" {
+			report(ctx, ch, job, OutcomeFailed, refusal)
 			return false
 		}
 	}
+	// Who receives a copy, and whether this host allows it, is settled before a
+	// key exists. A held request was sent with its copies before.
+	var recipients []keyCopyRecipient
+	held := ordinaryPending != nil && ordinaryPending.Held
+	if intent.Rollout != nil && len(intent.Rollout.Recipients) > 0 && !held && (ordinaryPending == nil || len(ordinaryPending.CertPEM) == 0) {
+		var refusal string
+		if recipients, refusal = keyCopyRecipients(ch, profile, hostRollback, intent); refusal != "" {
+			report(ctx, ch, job, OutcomeFailed, refusal)
+			return false
+		}
+	}
+	// Without a kept key this claim makes a new one, also when the job was claimed before:
+	// that claim may have ended before it had a key. Whether it got as far as a signature is
+	// recorded at the control plane, which then refuses this request.
+	reclaimedWithoutKey := hostRollback != nil && intent.PQCRunID == "" && ordinaryPending == nil && job.Attempt > 1
 	if pending != nil {
 		csrDER, certPEM, chainPEM, fingerprint = pending.CSRDER, pending.CertPEM, pending.ChainPEM, pending.Fingerprint
 		keyBuf, err = secret.NewFrom(pending.KeyPEM)
@@ -270,6 +337,47 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		return false
 	}
 	defer keyBuf.Destroy()
+	if intent.Rollout != nil && !held {
+		if err := hostRollback.MarkHostRenewRollout(intent.Connector, intent.TargetID, job.JobID, ordinaryBinding, intent.Rollout.Ref.RunID, false); err != nil {
+			report(ctx, ch, job, OutcomeFailed, "host subject key could not be locked and retained")
+			return false
+		}
+	}
+	var made []copyMade
+	if ordinaryPending != nil {
+		made = ordinaryPending.Copies
+	}
+	attested, _ := ch.(AttestedCSRSigner)
+	if proofNeeded && len(certPEM) == 0 {
+		proof, refusal := heldKeyProof(profile, intent, job.JobID, job.Attempt, csrDER)
+		if refusal != "" {
+			report(ctx, ch, job, OutcomeFailed, refusal)
+			return false
+		}
+		signer, attested = provingSigner{prover, proof}, provingSigner{prover, proof}
+	}
+	if len(certPEM) == 0 && len(recipients) > 0 {
+		copies, err := sealKeyCopies(recipients, csrDER, keyBuf.Bytes())
+		if err != nil {
+			report(ctx, ch, job, OutcomeFailed, "the copies of the new private key could not be sealed")
+			return false
+		}
+		sending := keyCopySigner{signer: ch.(KeyCopyCSRSigner), copies: copies}
+		if proving, ok := signer.(provingSigner); ok {
+			sending.proof = &proving.proof
+		}
+		signer = sending
+		for _, one := range copiesMade(recipients) {
+			if !slices.Contains(made, one) {
+				made = append(made, one)
+			}
+		}
+		if err := hostRollback.markHostRenewCopies(intent.Connector, intent.TargetID, job.JobID, ordinaryBinding, made); err != nil {
+			report(ctx, ch, job, OutcomeFailed, "host subject key could not be locked and retained")
+			return false
+		}
+		logKeyCopies(job, recipients)
+	}
 	if len(certPEM) == 0 && intent.KeyCustody == HostKeyCustodyTPM {
 		// The TPM proves the key under its attestation key, over this job's
 		// binding; a reclaimed job's retained key file is certified again.
@@ -282,7 +390,7 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			report(ctx, ch, job, OutcomeFailed, "this host's TPM could not attest the renewal key")
 			return false
 		}
-		certPEM, chainPEM, fingerprint, err = signHostCSRWithKeyAttestation(ctx, ch.(AttestedCSRSigner), job, csrDER, attestation, retry)
+		certPEM, chainPEM, fingerprint, err = signHostCSRWithKeyAttestation(ctx, attested, job, csrDER, attestation, retry)
 		if err == nil && hostRollback != nil {
 			err = hostRollback.RecordHostRenewCertificate(intent.Connector, intent.TargetID, job.JobID, ordinaryBinding, certPEM, chainPEM, fingerprint)
 		}
@@ -294,9 +402,31 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			err = hostRollback.RecordHostRenewCertificate(intent.Connector, intent.TargetID, job.JobID, ordinaryBinding, certPEM, chainPEM, fingerprint)
 		}
 	}
+	if err != nil && intent.Rollout != nil && transport.RolloutHeld(err) {
+		// Signed and waiting for its turn: key and request stay, and nothing is
+		// reported. The control plane has taken the job back and offers it again.
+		if err := hostRollback.MarkHostRenewRollout(intent.Connector, intent.TargetID, job.JobID, ordinaryBinding, intent.Rollout.Ref.RunID, true); err != nil {
+			log.Printf("trstctl-agent: job %d: the pending key could not be marked as waiting: %v", job.JobID, err)
+		}
+		log.Printf("trstctl-agent: job %d: the certificate waits until its rollout reaches the switch", job.JobID)
+		return false
+	}
 	if err != nil {
+		if transport.IsHeldKeyRefused(err) {
+			report(ctx, ch, job, OutcomeFailed, transport.HostHeldKeyRefusedDetail)
+			return false
+		}
 		if transport.IsCSRValidityRefusal(err) {
 			report(ctx, ch, job, OutcomeFailed, transport.CSRValidityRefusalDetail)
+			return false
+		}
+		if reclaimedWithoutKey && transport.IsJobSignedOtherRequest(err) {
+			// The key of the signed request is gone, with this host's folder or its disk.
+			// The new key has no use either, so the next job finds the target's slot free.
+			if _, releaseErr := hostRollback.ReleaseEndedHostRenewPending(intent.Connector, intent.TargetID, []int64{job.JobID}, 0); releaseErr != nil {
+				log.Printf("trstctl-agent: job %d attempt %d: the unused key could not be removed: %v", job.JobID, job.Attempt, releaseErr)
+			}
+			report(ctx, ch, job, OutcomeFailed, transport.HostRenewNoRetainedKeyDetail)
 			return false
 		}
 		// The control plane holds the reason — a name outside the binding, a
@@ -309,6 +439,31 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 	if len(certPEM) == 0 {
 		report(ctx, ch, job, OutcomeFailed, "signing returned no certificate")
 		return false
+	}
+	// A job resumed after a long outage can hold a certificate that has expired
+	// in the meantime. Installing it would replace a listener's certificate with
+	// one every client refuses, so the job ends and the next renewal starts with
+	// its own key and certificate.
+	if notAfter, expired := expiredCertificate(certPEM, time.Now()); expired {
+		log.Printf("trstctl-agent: job %d attempt %d: the certificate signed for it expired at %s and was not installed (this host's clock reads %s)",
+			job.JobID, job.Attempt, notAfter.Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339))
+		report(ctx, ch, job, OutcomeFailed, transport.HostRenewCertificateExpiredDetail)
+		return false
+	}
+	if len(made) > 0 {
+		tenantID := ""
+		if channel, ok := ch.(RolloutChannel); ok && channel.RolloutIdentity() != nil {
+			tenantID = channel.RolloutIdentity().TenantID()
+		}
+		if err := checkCopiedCertificate(profile, tenantID, certPEM, made); err != nil {
+			// The key was copied, so no certificate that is refused here may
+			// stay with it for a later attempt.
+			if _, releaseErr := hostRollback.ReleaseEndedHostRenewPending(intent.Connector, intent.TargetID, []int64{job.JobID}, 0); releaseErr != nil {
+				log.Printf("trstctl-agent: job %d attempt %d: the unused key could not be removed: %v", job.JobID, job.Attempt, releaseErr)
+			}
+			report(ctx, ch, job, OutcomeFailed, "the certificate was not installed: "+err.Error())
+			return false
+		}
 	}
 	if claim != nil {
 		if err := claim.confirm(); err != nil {
@@ -342,18 +497,22 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		installIntent.Fingerprint = fingerprint
 	}
 
-	// A45: before this agent's first deploy to the target, keep what the host
-	// already serves so a rollback can restore it. Adopted after the deploy and
-	// its ledger record succeed; reported with the receipt so the control
-	// plane can name it.
-	adopted := readAdoptablePredecessor(profile, hostRollback, true, intent)
+	if !ExecutesOnHost(intent.Connector) {
+		return installRolloutOnLoadBalancer(ctx, ch, client, profile, hostRollback, job, installIntent, material, ordinaryBinding, fingerprint)
+	}
+
+	// Compare against the newly signed leaf, including on a retried install.
+	adopted := readAdoptablePredecessor(ctx, profile, hostRollback, true, installIntent)
 	defer adopted.wipe()
+	if ctx.Err() != nil {
+		return false
+	}
 	deployStarted := time.Now()
 	if _, err := ExecuteOnHost(ctx, profile, installIntent, material, client); err != nil {
 		// Issuance completed. Preserve the installation failure locally even
 		// if reporting the receipt is interrupted.
-		recordHostInstallFailure(job, installIntent, err)
-		report(ctx, ch, job, OutcomeFailed, hostInstallFailurePhrase(err))
+		detail := recordHostInstallFailure(job, installIntent, err, material)
+		report(ctx, ch, job, OutcomeFailed, transport.JoinHostDetail(hostInstallFailurePhrase(err), detail))
 		return false
 	}
 	if (intent.MigrationRunID != "" || intent.PQCRunID != "") && hostRollback == nil {
@@ -372,15 +531,9 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 			failDeploy(ctx, ch, job, intent, DeployStepPredecessor, "host predecessor state could not be assembled", nil, nil)
 			return false
 		}
-		if err := hostRollback.RecordDeploy(intent.Connector, intent.TargetID, fingerprint, servingCertPEM, keyPEM); err != nil {
+		if err := hostRollback.recordHostDeploy(intent.Connector, intent.TargetID, fingerprint, servingCertPEM, keyPEM, adopted, job); err != nil {
 			failDeploy(ctx, ch, job, intent, DeployStepPredecessor, "host predecessor state could not be committed", nil, nil)
 			return false
-		}
-		if adopted.ok {
-			if err := hostRollback.AdoptPredecessor(intent.Connector, intent.TargetID, adopted.fingerprint, adopted.certPEM, adopted.keyPEM); err != nil {
-				log.Printf("trstctl-agent: job %d: installed predecessor could not be adopted into the rollback ledger: %v", job.JobID, err)
-				adopted.ok = false
-			}
 		}
 	}
 
@@ -393,6 +546,7 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		// A245-L2: the listener's sessions against the renewal's start.
 		detail, evidence = withListenerSessions(installIntent, detail, evidence, deployStarted)
 	}
+	detail = profile.Notes.AppendTo(detail)
 	record, err := HostRenewCustody(intent.Connector, intent.KeyCustody, "")
 	if err != nil {
 		report(ctx, ch, job, OutcomeFailed, "the installed key custody could not be classified")
@@ -403,9 +557,9 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 	if claim != nil {
 		claim.reporting.Store(true)
 	}
-	if adoptive, ok := hostRenewReporter.(HostRenewAdoptionReceiptChannel); ok && adopted.ok {
+	if adoptive, ok := hostRenewReporter.(HostRenewAdoptionReceiptChannel); ok && adopted.retained {
 		accepted, reportErr = adoptive.ReportHostRenewResultWithAdoption(ctx, job.JobID, job.Attempt,
-			outcome, detail, evidence, fingerprint, record, intent.Connector, intent.TargetID, ordinaryBinding, adopted.fingerprint, adopted.certPEM)
+			outcome, detail, evidence, fingerprint, record, intent.Connector, intent.TargetID, ordinaryBinding, adopted.fingerprint, adopted.leafPEM)
 	} else if hostRenewReporter != nil {
 		accepted, reportErr = hostRenewReporter.ReportHostRenewResultWithCustody(ctx, job.JobID, job.Attempt,
 			outcome, detail, evidence, fingerprint, record, intent.Connector, intent.TargetID, ordinaryBinding)
@@ -425,6 +579,16 @@ func runHostRenew(ctx context.Context, ch Channel, client *http.Client, profile 
 		}
 	}
 	return outcome != OutcomeFailed
+}
+
+// expiredCertificate reports whether the leaf's validity has ended, and when. A
+// leaf that cannot be read is left to the checks that install and verify it.
+func expiredCertificate(certPEM []byte, now time.Time) (time.Time, bool) {
+	leaf, err := certinfo.Inspect(certPEM)
+	if err != nil || leaf.NotAfter.IsZero() {
+		return time.Time{}, false
+	}
+	return leaf.NotAfter.UTC(), !now.Before(leaf.NotAfter)
 }
 
 // HostRenewCustody maps a host connector to the storage boundary it actually
@@ -509,12 +673,18 @@ func hostInstallFailurePhrase(err error) string {
 	// Apache and HAProxy say "not reloading" when validation failed.
 	// A path or a preflight message can also contain the word "reload".
 	message := err.Error()
+	var material *hostMaterialError
 	switch {
+	case errors.As(err, &material), errors.Is(err, connector.ErrDeploymentMaterial):
+		return transport.RenewInstallRefusedMaterial
+	case errors.Is(err, connector.ErrSignInRefused):
+		return transport.RenewInstallSignInRefused
 	case errors.Is(err, connector.ErrDenied):
 		return transport.RenewInstallRefusedWrite
 	case strings.Contains(message, "nginx: configuration test failed, not reloading:"),
 		strings.Contains(message, "apache: configtest failed, not reloading:"),
-		strings.Contains(message, "haproxy: configuration check failed, not reloading:"):
+		strings.Contains(message, "haproxy: configuration check failed, not reloading:"),
+		strings.Contains(message, "files: configuration test failed, not reloading:"):
 		return transport.RenewInstallFailedConfigTest
 	case strings.Contains(message, ": reload:"), strings.Contains(message, ": graceful reload:"),
 		strings.Contains(message, ": reload failed"), strings.Contains(message, ": TLS reload failed"):

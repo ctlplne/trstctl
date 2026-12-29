@@ -40,6 +40,26 @@ groups:
           summary: "trstctl p99 request latency above 1s"
           description: "The 99th percentile HTTP request latency has exceeded 1 second over the last 5 minutes."
 
+      - alert: TrstctlEventLogStorageFilling
+        expr: |
+          predict_linear(trstctl_event_log_storage_bytes[1d], 30 * 86400)
+            > (trstctl_event_log_storage_limit_bytes > 0)
+        for: 6h
+        labels:
+          severity: warning
+        annotations:
+          summary: "at its present growth the event log fills its storage within 30 days"
+          description: "The event log keeps every event for good, and trstctl changes nothing once its storage is full. Give the data directory or the NATS volume more room; see docs/operations.md, section \"Room for the event log\"."
+
+      - alert: TrstctlEventLogStorageNearlyFull
+        expr: trstctl_event_log_storage_bytes > 0.85 * (trstctl_event_log_storage_limit_bytes > 0)
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "the event log's storage is more than 85% full"
+          description: "When it is full, every change is refused with event_log_full, certificate renewals among them. Give the data directory or the NATS volume more room now; see docs/operations.md, section \"Room for the event log\"."
+
       - alert: TrstctlEventLogUnderReplicated
         expr: trstctl_event_log_replicas_actual < trstctl_event_log_replicas_desired
         for: 1m
@@ -582,6 +602,15 @@ groups:
 
   - name: trstctl-async-spine
     rules:
+      - alert: TrstctlOrganizationStopped
+        expr: max(trstctl_projection_quarantined_tenants) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "A trstctl organization is stopped"
+          description: "An organization refuses every request and renews nothing because a record of its history cannot be applied. The server log names it. If the server was taken back to an older version, start the newer version again; otherwise follow docs/runbooks/poisoned-event-quarantine.md."
+
       - alert: TrstctlProjectionLagHigh
         expr: trstctl_projection_lag_events > 1000
         for: 10m
@@ -628,7 +657,7 @@ groups:
           description: "The snapshot worker has failed recently; boot still replays from the log, but cold-start/DR time can grow until snapshots resume."
 
       - alert: TrstctlReadModelSnapshotStale
-        expr: trstctl_read_model_snapshots_written_total > 0 and (time() - trstctl_read_model_snapshot_last_success_timestamp_seconds) > 7200
+        expr: trstctl_read_model_snapshots_written_total > 0 and (time() - trstctl_read_model_snapshot_last_success_timestamp_seconds) > 7200 unless trstctl_read_model_snapshot_too_large == 1
         for: 10m
         labels:
           severity: warning
@@ -748,6 +777,42 @@ groups:
           summary: "trstctl agent listener server certificate has under one hour remaining"
           description: "Automatic server-leaf renewal has not preserved one hour of validity. Expiry blocks fresh agent connections and can stop application renewals. Restore signer availability and verify the expiry metric advances; see docs/runbooks/fleet-rollout.md."
 
+      - alert: TrstctlOwnCertificateExpiring
+        expr: (trstctl_own_certificate_expiry_timestamp_seconds - time()) < 60 * 86400
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "a certificate that trstctl signs for itself ends in under 60 days"
+          description: "The certificate named {{ $labels.certificate }} is renewed when a control plane starts, so this one has run for a very long time or could not renew it. When it ends, what it signs ends too. Restart the control plane and read its log; see docs/operations.md, section \"The certificates trstctl signs for itself\"."
+
+      - alert: TrstctlAPITokensEnding
+        expr: max(trstctl_api_tokens_ending) > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "an API token that somebody relies on ends soon"
+          description: "A pipeline, a Kubernetes issuer or an integration that uses such a token is refused from that moment. List them with 'trstctl-cli access tokens list' (ends_soon) or in Access. Make a new token, put it wherever the old one is used, then revoke the old one; the alert clears with the revocation."
+
+      - alert: TrstctlExternalCAClientCertificateExpiring
+        expr: (trstctl_external_ca_client_certificate_expiry_timestamp_seconds - time()) < 30 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "the certificate that trstctl shows to an external CA ends within 30 days"
+          description: "When it ends, the external CA {{ $labels.external_ca }} refuses trstctl and nothing is issued or renewed there. Get a new client certificate from that CA and replace network.client_cert_file and network.client_key_file. The next request uses the new files; no restart is needed."
+
+      - alert: TrstctlLicenseEnding
+        expr: (trstctl_license_expiry_timestamp_seconds - time()) < 30 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "the trstctl license ends within 30 days, or has ended"
+          description: "After its end a license keeps working for 30 more days. Then commercial features become read-only; everything in the free core keeps working. Install the new license file and restart the control plane."
+
       - alert: TrstctlAgentBulkheadSaturated
         expr: sum(increase(trstctl_agent_bulkhead_rejections_total[5m])) > 0
         for: 1m
@@ -756,6 +821,54 @@ groups:
         annotations:
           summary: "trstctl agent channel is shedding load"
           description: "The agent-channel bulkhead rejected heartbeat or renewal RPCs. Slow or pause the rollout and follow docs/runbooks/fleet-rollout.md."
+
+      # Certificate renewal. These watch the certificates endpoints serve, so
+      # they fire for a renewal that was signed and never installed too. The
+      # counts are platform-wide; the Certificates page names the identities.
+      - alert: TrstctlManagedCertificateExpired
+        expr: max(trstctl_lifecycle_certificates_expired) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "a managed certificate has expired and is still in service"
+          description: "Clients that check certificates refuse this endpoint now. Open Certificates in the console (or GET /api/v1/lifecycle/automation-plan) for the identity, read why its last renewal failed, and choose Retry renewal once that is fixed."
+
+      - alert: TrstctlRenewalsOverdue
+        expr: max(trstctl_lifecycle_renewals_overdue) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "a managed certificate is close to expiry, or revoked, without a replacement"
+          description: "Under a sixth of the certificate's lifetime is left, and renewal started in its last third or earlier; or the certificate was revoked and is still in service. Check the signer (trstctl_signer_up), the agent of the destination, and the identity's renewal failure."
+
+      - alert: TrstctlSecretRotationSchedulesOverdue
+        expr: max(trstctl_secret_rotation_schedules_overdue) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "a secret rotation schedule is more than ten minutes past its due time"
+          description: "The leader runs due schedules every secrets.rotation_scheduler_interval. If you turned that off, make sure your own scheduler calls POST /api/v1/secrets/rotation-schedules/run-due. Otherwise open Secrets in the console, read the schedule's last status, and check the server log for a scheduled secret rotation tick that did not finish."
+
+      - alert: TrstctlRenewalsFailing
+        expr: max(trstctl_lifecycle_renewals_failing) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "certificate renewals have been failing for 15 minutes"
+          description: "The endpoints still serve their current certificates. The identity page names the cause and whether the renewal retries on its own."
+
+      - alert: TrstctlLifecycleSchedulerStale
+        expr: max(trstctl_lifecycle_scheduler_last_success_timestamp_seconds) > 0 and (time() - max(trstctl_lifecycle_scheduler_last_success_timestamp_seconds)) > 900
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "the renewal scheduler has not completed a pass for 15 minutes"
+          description: "No certificate renews on its own until it does. Check trstctl_lifecycle_scheduler_failures_total, the leader replica's log and PostgreSQL."
 
       # A6: job-ledger health. A queue that has stopped draining looks exactly
       # like a quiet estate until something expires, which is why the ALERT is on

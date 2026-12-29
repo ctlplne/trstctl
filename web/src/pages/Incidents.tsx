@@ -1,4 +1,7 @@
+import { receivedText } from "@/lib/receivedText";
+import { useCan } from "@/components/rbac";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { plainCapability } from "@/lib/plainValues";
 import { useSearchParams } from "react-router-dom";
 import { CheckCircle, Play, RotateCcw, Send } from "lucide-react";
 import {
@@ -40,10 +43,14 @@ import { CapabilityActionNotice, capabilityExecutionReason } from "@/components/
 import { useTranslation, type I18nContextValue, translateNow } from "@/i18n/I18nProvider";
 import { IncidentExecutionProof, IncidentSeverityBadge, IncidentSituationSummary } from "./incidents/IncidentsPageParts";
 import { FleetReissuanceConfiguration, FleetReissuanceTable } from "./incidents/FleetReissuanceParts";
+import { OwnCACompromise } from "./incidents/OwnCACompromise";
+import { IncidentRecordsPanel } from "@/components/incidents/IncidentRecords";
 import { OutboxRecoveryPanel } from "./incidents/OutboxRecoveryPanel";
+import { RehearsalsPanel } from "./incidents/RehearsalsPanel";
 import { formatDateTime } from "@/i18n/format";
 import { describeStatus, humanizeStatus, type StatusTone } from "@/lib/statusVocab";
 import { useCapabilityExecution } from "@/lib/capabilities";
+import { who } from "@/lib/people";
 
 const defaultExecution: IncidentExecutionRequest = {
   identity_id: "",
@@ -58,7 +65,7 @@ function downloadFleetEvidence(evidence: FleetReissuanceEvidence, requestedRunID
   if (evidence.run_id !== requestedRunID || evidence.evidence_bundle_format !== "jws" || !evidence.evidence_bundle) {
     throw new Error("The exported evidence does not match this signed fleet run.");
   }
-  const blob = new Blob([JSON.stringify(evidence, null, 2) + "\n"], { type: "application/json" });
+  const blob = new Blob([receivedText(evidence)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   try {
@@ -99,9 +106,9 @@ type ResponseIntegrationForm = {
   servicenow_instance_url: string;
   servicenow_token_ref: string;
 };
-type IncidentWorkspaceTab = "overview" | "execute" | "remediation" | "integrations" | "fleet";
+type IncidentWorkspaceTab = "overview" | "execute" | "remediation" | "integrations" | "fleet" | "rehearsals";
 
-const incidentWorkspaceTabIDs: readonly IncidentWorkspaceTab[] = ["overview", "execute", "remediation", "integrations", "fleet"];
+const incidentWorkspaceTabIDs: readonly IncidentWorkspaceTab[] = ["overview", "execute", "remediation", "integrations", "fleet", "rehearsals"];
 
 function incidentWorkspaceTabFromSearchParam(value: string | null, hasIdentityDeepLink: boolean): IncidentWorkspaceTab {
   if (incidentWorkspaceTabIDs.includes(value as IncidentWorkspaceTab)) return value as IncidentWorkspaceTab;
@@ -158,6 +165,7 @@ const breakGlassChecklist = [
 
 export function Incidents() {
   const { t } = useTranslation();
+  const canRespond = useCan("incidents:write");
   const listIncidentExecutionsAction = useCapabilityExecution("F31", "listIncidentExecutions");
   const listFleetRunsAction = useCapabilityExecution("F32", "listFleetReissuanceRuns");
   const listPlaybooksAction = useCapabilityExecution("F31", "listRemediationPlaybooks");
@@ -214,6 +222,9 @@ export function Incidents() {
   const [ticketing, setTicketing] = useState(false);
   const [evidenceRuns, setEvidenceRuns] = useState<RemediationPlaybookRun[] | null>(null);
   const [evidenceRunsCursor, setEvidenceRunsCursor] = useState<string | undefined>(undefined);
+  const [olderCursor, setOlderCursor] = useState<{ executions?: string; fleet?: string; playbook?: string }>({});
+  const [olderBusy, setOlderBusy] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
   const [evidenceRunsLoadingMore, setEvidenceRunsLoadingMore] = useState(false);
   const [evidenceRunsError, setEvidenceRunsError] = useState<string | null>(null);
   const [evidenceRunDetail, setEvidenceRunDetail] = useState<RemediationPlaybookRun | null>(null);
@@ -242,7 +253,8 @@ export function Incidents() {
     void readRoster(() => api.connectorCatalog()).then((catalog) => {
       if (active && catalog?.items) setConnectorRoster(catalog.items);
     });
-    void readRoster(() => api.nhiInventory()).then((inventory) => {
+    // Suggestions only. The field takes any ID.
+    void readRoster(() => api.nhiInventory({ limit: 1000 })).then((inventory) => {
       if (active && inventory?.items) setInventoryRoster(inventory.items);
     });
     return () => {
@@ -323,12 +335,18 @@ export function Incidents() {
       collect(
         listIncidentExecutionsAction.runnable,
         () => api.incidentExecutions({ limit: 10 }),
-        (result) => setExecutions(result.items ?? []),
+        (result) => {
+          setExecutions(result.items ?? []);
+          setOlderCursor((current) => ({ ...current, executions: result.next_cursor }));
+        },
       ),
       collect(
         listFleetRunsAction.runnable,
         () => api.fleetReissuanceRuns({ limit: 10 }),
-        (result) => setFleetRuns(result.items ?? []),
+        (result) => {
+          setFleetRuns(result.items ?? []);
+          setOlderCursor((current) => ({ ...current, fleet: result.next_cursor }));
+        },
       ),
       collect(
         listPlaybooksAction.runnable,
@@ -338,7 +356,10 @@ export function Incidents() {
       collect(
         listPlaybookRunsAction.runnable,
         () => api.remediationPlaybookRuns({ limit: 10 }),
-        (result) => setPlaybookRuns(result.items ?? []),
+        (result) => {
+          setPlaybookRuns(result.items ?? []);
+          setOlderCursor((current) => ({ ...current, playbook: result.next_cursor }));
+        },
       ),
       collect(listOwnerActionsAction.runnable, () => api.ownerRemediationActions(), setOwnerRemediation),
     ]).then(() => {
@@ -391,6 +412,47 @@ export function Incidents() {
       active = false;
     };
   }, [listOwnerActionsAction.checking, listOwnerActionsAction.runnable, listPlaybookRunsAction.checking, listPlaybookRunsAction.runnable]);
+
+  async function loadOlder(kind: "executions" | "fleet" | "playbook") {
+    const cursor = olderCursor[kind];
+    if (!cursor || olderBusy) return;
+    setOlderBusy(true);
+    setOlderError(null);
+    try {
+      if (kind === "executions") {
+        const page = await api.incidentExecutions({ limit: 10, cursor });
+        setExecutions((current) => [...current, ...(page.items ?? [])]);
+        setOlderCursor((current) => ({ ...current, executions: page.next_cursor }));
+      } else if (kind === "fleet") {
+        const page = await api.fleetReissuanceRuns({ limit: 10, cursor });
+        setFleetRuns((current) => [...current, ...(page.items ?? [])]);
+        setOlderCursor((current) => ({ ...current, fleet: page.next_cursor }));
+      } else {
+        const page = await api.remediationPlaybookRuns({ limit: 10, cursor });
+        setPlaybookRuns((current) => [...current, ...(page.items ?? [])]);
+        setOlderCursor((current) => ({ ...current, playbook: page.next_cursor }));
+      }
+    } catch (err) {
+      setOlderError(apiProblemMessage(err, t("incidents.older.failed")));
+    } finally {
+      setOlderBusy(false);
+    }
+  }
+
+  const olderControl = (kind: "executions" | "fleet" | "playbook") =>
+    olderCursor[kind] ? (
+      <div className="mt-2 flex flex-wrap items-center gap-3">
+        <Button type="button" size="sm" variant="outline" disabled={olderBusy} onClick={() => void loadOlder(kind)}>
+          {t("incidents.older.load")}
+        </Button>
+        <p className="text-caption text-muted-foreground">{t("incidents.older.note")}</p>
+        {olderError && (
+          <p role="alert" className="text-caption text-risk-critical">
+            {olderError}
+          </p>
+        )}
+      </div>
+    ) : null;
 
   async function loadMoreEvidenceRuns() {
     if (!evidenceRunsCursor) return;
@@ -468,7 +530,7 @@ export function Incidents() {
         remove_scopes: splitList(removeScopesText),
         rollback_ref: playbookForm.rollback_ref?.trim() ?? "",
       });
-      setPlaybookRuns((prev) => [result, ...prev.filter((item) => item.id !== result.id)].slice(0, 10));
+      setPlaybookRuns((prev) => [result, ...prev.filter((item) => item.id !== result.id)]);
       setLatestPlaybookRun(result);
     } catch (err) {
       setPlaybookError(apiProblemMessage(err, t("incidents.playbooks.loadError")));
@@ -496,7 +558,7 @@ export function Incidents() {
       });
       setLatestOwnerRemediationRun(result);
       setOwnerRemediation((prev) => (prev ? markOwnerActionAccepted(prev, result) : prev));
-      setPlaybookRuns((prev) => [result.remediation_run, ...prev.filter((item) => item.id !== result.remediation_run.id)].slice(0, 10));
+      setPlaybookRuns((prev) => [result.remediation_run, ...prev.filter((item) => item.id !== result.remediation_run.id)]);
     } catch (err) {
       setOwnerRemediationError(apiProblemMessage(err, t("incidents.ownerRemediation.loadError")));
     } finally {
@@ -616,7 +678,7 @@ export function Incidents() {
         cohorts: request.cohorts,
         rollback_ref: request.rollback_ref?.trim() || "H2 restores the failed cohort before predecessor revocation",
       });
-      setFleetRuns((prev) => [result, ...prev.filter((item) => item.id !== result.id)].slice(0, 10));
+      setFleetRuns((prev) => [result, ...prev.filter((item) => item.id !== result.id)]);
       setLatestFleetRun(result);
     } catch (err) {
       setFleetError(apiProblemMessage(err, "Could not start fleet reissuance"));
@@ -644,7 +706,7 @@ export function Incidents() {
           : kind === "resume"
             ? await api.resumeFleetReissuance(run.id, input)
             : await api.rollbackFleetReissuance(run.id, input);
-      setFleetRuns((prev) => [updated, ...prev.filter((item) => item.id !== updated.id)].slice(0, 10));
+      setFleetRuns((prev) => [updated, ...prev.filter((item) => item.id !== updated.id)]);
       setLatestFleetRun(updated);
       if (kind === "rollback") {
         setFleetEvidence({
@@ -692,9 +754,11 @@ export function Incidents() {
         description={t("incidents.page.answer")}
         technicalDetails={t("incidents.page.details")}
         actions={
-          <Button type="button" onClick={continueResponse}>
-            {t(loading || executions.length > 0 || fleetRuns.length > 0 ? "incidents.action.continue" : "incidents.action.start")}
-          </Button>
+          canRespond ? (
+            <Button type="button" onClick={continueResponse}>
+              {t(loading || executions.length > 0 || fleetRuns.length > 0 ? "incidents.action.continue" : "incidents.action.start")}
+            </Button>
+          ) : undefined
         }
       />
 
@@ -707,12 +771,19 @@ export function Incidents() {
           { id: "remediation", label: t("incidents.workspace.tabs.remediation") },
           { id: "integrations", label: t("incidents.workspace.tabs.integrations") },
           { id: "fleet", label: t("incidents.workspace.tabs.fleet") },
+          { id: "rehearsals", label: t("incidents.workspace.tabs.rehearsals") },
         ]}
         active={tab}
         onChange={selectTab}
         ariaLabel={t("incidents.workspace.label")}
         idPrefix="incidents"
       />
+
+      {tab === "rehearsals" && (
+        <section {...tabPanelProps("incidents", "rehearsals")} className="border-y border-border py-4">
+          <RehearsalsPanel />
+        </section>
+      )}
 
       <section {...tabPanelProps("incidents", "execute")} className={tab === "execute" ? "grid gap-4 border-y border-border py-4" : "hidden"}>
         <div>
@@ -1278,6 +1349,7 @@ export function Incidents() {
       </section>
 
       <section {...tabPanelProps("incidents", "overview")} className={tab === "overview" ? "grid gap-3 border-y border-border py-4" : "hidden"}>
+        <IncidentRecordsPanel />
         <div>
           <h2 id="evidence-heading" className="text-title font-semibold">
             {translateNow("source.execution.evidence.81ad27c5fa")}
@@ -1289,7 +1361,9 @@ export function Incidents() {
         {!loading && !loadError && (
           <>
             <IncidentExecutionTable executions={executions} />
+            {olderControl("executions")}
             <RemediationPlaybookRunTable runs={playbookRuns} t={t} />
+            {olderControl("playbook")}
           </>
         )}
       </section>
@@ -1344,6 +1418,7 @@ export function Incidents() {
           </h2>
           <p className="mt-1 max-w-4xl text-sm text-muted-foreground">{translateNow("incidents.fleet.planSummary")}</p>
         </div>
+        <OwnCACompromise />
         <FleetReissuanceConfiguration initialReason={form.reason} running={runningFleet} onStart={(request) => startFleetReissuance(request)} />
         {fleetError && <ErrorState title={translateNow("source.fleet.reissuance.failed.734d656156")}>{fleetError}</ErrorState>}
         {latestFleetRun && (
@@ -1383,6 +1458,7 @@ export function Incidents() {
           </section>
         )}
         <FleetReissuanceTable runs={fleetRuns} action={fleetAction} onAction={recordFleetAction} />
+        {olderControl("fleet")}
       </section>
 
       <section aria-labelledby="incident-help-heading" className={tab === "fleet" ? "grid gap-3 border-y border-border py-4" : "hidden"}>
@@ -1464,7 +1540,9 @@ export function Incidents() {
             <IncidentDetailRow term="Phase">{evidenceRunDetail.phase}</IncidentDetailRow>
             <IncidentDetailRow term="Created">
               {formatDateTime(evidenceRunDetail.created_at)}
-              {evidenceRunDetail.created_by ? translateNow("source.value1.d610afc356", { value1: evidenceRunDetail.created_by }) : ""}
+              {evidenceRunDetail.created_by
+                ? translateNow("source.value1.d610afc356", { value1: who(evidenceRunDetail.created_by, evidenceRunDetail.created_by_person) })
+                : ""}
             </IncidentDetailRow>
             <IncidentDetailRow term="Updated">{formatDateTime(evidenceRunDetail.updated_at)}</IncidentDetailRow>
             <IncidentDetailRow term="Reason">{evidenceRunDetail.reason || "-"}</IncidentDetailRow>
@@ -1799,7 +1877,8 @@ function OwnerRemediationQueuePanel({ queue }: { queue: OwnerRemediationQueue })
         <StatusBadge value={queue.status ?? "queued"} label={queueStatusLabel} tone={remediationRunTone(queue.status)} />
       </div>
       <p className="text-xs text-muted-foreground">
-        {translateNow("source.generated.827ec8d9f9")} {formatDateTime(queue.generated_at)} · {queue.capability}
+        {translateNow("source.generated.827ec8d9f9")} {formatDateTime(queue.generated_at)}
+        {capabilitySuffix(queue.capability)}
       </p>
       {(queue.items ?? []).length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("parity.noOwnerRemediationActionsAreQueued_596b9b")}</p>
@@ -1867,4 +1946,9 @@ function IncidentDetailRow({ term, children, mono = false }: { term: string; chi
       <dd className={mono ? "break-all font-mono text-xs" : "wrap-break-word"}>{children}</dd>
     </div>
   );
+}
+
+function capabilitySuffix(value: string | undefined): string {
+  const text = plainCapability(value);
+  return text ? ` · ${text}` : "";
 }

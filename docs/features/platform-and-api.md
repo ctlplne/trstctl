@@ -50,6 +50,16 @@ REST JSON request strings and URL path values must be valid UTF-8 without U+0000
 An invalid value returns `400` before a mutation is appended to the event log;
 other control characters remain subject to each route's own field rules.
 
+A field that the operation does not know returns `400`, and the message names the field
+and the ones that the operation takes. So a misspelled option is never silently left out
+of what happens. An update with `PUT` also accepts what the matching read returned,
+such as `id` and timestamps, and ignores the fields that cannot be changed: read, edit
+and send back works.
+
+A list is served in pages of 20 unless you ask for more with `limit` (at most 100, or
+1,000 for identities, agents, owners and issuers). When the answer has a `next_cursor`,
+there are more rows; the CLI reads them all with `--all`.
+
 The CAP-API-07 receipt: the served `POST /api/v1/identities/{id}/transitions`
 route requires an `Idempotency-Key`, appends the lifecycle event once, and binds the
 matching `ca.issue` outbox row to that same key so a retry returns the first result
@@ -149,9 +159,69 @@ way, by the tenant the NameID alone maps to.
 
 Operators can start from the per-IdP OIDC runbooks for
 [Keycloak, Authentik, Okta, Auth0, Microsoft Entra ID, and Google Workspace](../operator/oidc-runbooks/index.md).
-Those pages use the real `TRSTCTL_AUTH_OIDC_*` settings, including PKCE S256,
-authorization response `iss` validation, back-channel logout, and the encrypted
-tenant-scoped credential-store reference for confidential-client secrets.
+You name the issuer, the client and the callback address. trstctl reads the provider's
+endpoints and signing keys from its discovery document and follows the keys when the
+provider replaces them; an installation that must not fetch them can pin both. Every
+sign-in uses PKCE S256, and a refused one returns to the sign-in page with the reason in
+the server log.
+
+#### When a person leaves
+
+While somebody is signed in, trstctl asks their identity provider or directory again: every 15
+minutes, and before a change made with their session. A "no" (the account is deleted or switched
+off, the session there was ended, or no group gives access any more) ends every session of that
+sign-in and lets their own access keys rest until they sign in again. It is recorded as
+`auth.sso.provider_refused`, and a changed group changes their roles (`auth.sso.roles_changed`).
+
+No answer is not a "no". A session goes on for one hour without an answer, then waits and goes on
+again when the answer comes. System health shows the waiting sessions, and their keys keep working
+in the meantime.
+
+Set both times in **People and roles** under **When somebody leaves**, or with
+`trstctl-cli access sign-in-checks set` (`interval_minutes` 1 to 720, `silence_minutes` 0 to 720).
+**Ask now about my session** (`trstctl-cli access sign-in-checks show` shows the last answer) tries
+your own provider.
+
+| Way of sign-in | What happens by itself | After how long | What a person still does |
+| --- | --- | --- | --- |
+| OIDC, the provider gives a refresh token | Asked again with it. Sessions end, keys rest, roles follow the groups | At most the interval (15 minutes), at once before a change | **Remove access** if the person has no open session: see below |
+| OIDC, no refresh token, a userinfo or introspection endpoint | Asked with the session's access token | The interval, while the access token lives (often one hour). After that it cannot be asked | Allow refresh tokens (often the `offline_access` scope), or **Remove access** |
+| OIDC, nothing to ask with | Nothing | The session's end (12 hours by default) | **Remove access** |
+| OIDC back-channel logout | Ends the sessions the message names; a message that names only the person also revokes their own keys | Seconds | Give the provider the address `/auth/oidc/back-channel-logout`. Some providers send it for a sign-out but not for a deleted account |
+| LDAP (Enterprise), with `bind_dn` | The entry is read again: gone, or switched off, or in no mapped group | The interval | Nothing while a session is open |
+| SAML, Kerberos, NTLM (Enterprise) with LDAP also set up | The directory is asked for the account by name: gone or switched off. Groups are not read for these | The interval, if the directory found the account at sign-in | Check the **Last asked** column shows the person as asked |
+| SAML, without a directory | Single logout ends the sessions when the provider sends it | Seconds after it is sent | **Remove access** |
+| Kerberos, NTLM, without a directory | Nothing | The session's end | **Remove access** |
+| SCIM (Enterprise) | The provider removes or switches off the person here | Seconds | Nothing |
+| Removed in trstctl | Sessions and tokens end on every replica; the person stays removed | At once | Also remove them at the provider |
+
+**What asking cannot reach.** Only an open session holds something to ask with, and it is deleted
+with the session. A person who has signed out, or whose session has ended, is not asked: their own
+access keys keep working until **sign-in days** of the personal key rule have passed (30 by
+default), or until you remove their access. Lower that number, or remove access when somebody
+leaves. Keys that an administrator made for a service do not follow anybody.
+
+To remove access: in **People and roles**, open **SSO groups and role bindings**, find the person
+under **People who sign in through your identity provider** and choose **Remove access**, or run
+`trstctl-cli access members offboard <subject> --force`. **End sessions**
+(`trstctl-cli access members end-sessions <subject>`) ends only the sessions. The list shows for
+each person when the source was asked last and what it said; `trstctl-cli access members signed-in`
+prints the same.
+
+The provider's token is sealed under the organization's key, is never written to an event, a log or
+an answer of the API, is used by one replica at a time, and is deleted with its session. Asking
+also counts as activity at providers that end idle sessions.
+
+#### Several replicas behind a load balancer
+
+A sign-in may start on one replica and finish on another. The load balancer must send the callback
+to any healthy replica (check `/readyz`), keep one public address as the redirect URI, and, when it
+terminates the connection, be listed in `server.trusted_proxies` so that the browser keeps one client
+address from the start to the end of the sign-in. Every replica must use the same session secret
+(`auth.session_secret_file`). It need not use sticky sessions or cookie affinity. Sign-in state is kept in
+PostgreSQL, and an answer from the provider is accepted once, by whichever replica gets it first.
+
+One method needs affinity: an NTLM sign-in is three requests on one connection, and the replica that got the first keeps the directory helper session. Keep the connection to one replica for that method (most load balancers do this for a kept-alive connection). Kerberos, OIDC, SAML, LDAP and passphrase sign-in need none.
 
 ### SCIM 2.0 provisioning
 
@@ -325,6 +395,12 @@ trstctl-cli --idempotency-key hosted-acme-create-001 \
 }
 ```
 
+When the hosted tenant would be the second one of the deployment and no DNS names are
+assigned to its tenants, the request returns `409` with the code
+`tenant_names_unassigned`: the tenant that is already there could no longer renew its
+certificates from the built-in CA. [Assign the names](../configuration.md#tenant-names-under-the-platform-ca)
+first, or send `"allow_unassigned_names": true` when no tenant uses that CA.
+
 The mutation is idempotent like every other state change. It emits
 `tenant.registered` for the hosted tenant and includes `managed_offering` metadata in the
 immutable event payload (`provider_tenant_id`, region, residency, plan, support tier, SLO
@@ -454,25 +530,26 @@ regional issue/renew/revoke smoke and a multi-host failover drill before claimin
 HA or the target recovery times. If write fences degrade, issuance must fail closed
 instead of minting from two independent writers.
 
-### Enterprise support, SLAs, and professional services (CAP-MODEL-04)
+### Support status and contracted services (CAP-MODEL-04)
 
-trstctl serves an Enterprise support posture endpoint so an operator can inspect the
-standard support packages without relying on static sales copy. The
-`GET /api/v1/support/enterprise` API and `trstctl-cli support enterprise` return:
+The **System health** page, `GET /api/v1/support/enterprise` and `trstctl-cli support enterprise` say
+what support covers, in four words:
 
-- the live `ha_support` license mode (`enabled`, `read_only`, or `off`);
-- the business-hours and 24x7 production support tiers;
-- P1, P2, and P3 response/update SLA targets;
-- deployment-architecture, migration-readiness, and credential-incident-retainer
-  professional-services packages;
-- the explicit contract boundary: commercial support terms control legal SLA credits,
-  named contacts, and any customer-specific restoration target.
+| Word | Meaning |
+| --- | --- |
+| `offered` | Everybody gets it, with or without a license. |
+| `contracted` | Only a support contract gives it. Listed only with an Enterprise license. |
+| `evidenced` | A test in the repository proves it. |
+| `unavailable` | Nobody gets it. |
 
-The endpoint is read-only and guarded by `access:read`. It does not call an external
-support system, write an outbox row, or mint a customer secret. Its job is to expose the
-served product posture and standard Enterprise package catalog, while a signed license and
-commercial agreement decide whether support is active for the deployment. The Platform page
-renders the same data beside Editions and the managed-offering controls.
+The answer also holds the live `ha_support` license mode (`enabled`, `read_only` or `off`). With
+an Enterprise license it lists the support tiers, the problem severities and the professional
+services that a contract can name. It states no hours and no times: your contract does. Without a
+license those lists are empty and the status says that contracted support needs an Enterprise
+license.
+
+The endpoint only reads, needs `access:read`, and calls no outside support system.
+[Supported releases](../supported-releases.md) says which versions get fixes and what is tested.
 
 ### Federation (F41)
 
@@ -516,6 +593,37 @@ Each event is checked against the peer's event-authentication key before it is
 imported. Set `TRSTCTL_FEDERATION_PEER_TENANTS` to the tenant ids the peer is
 the source for; an event for any other tenant is then passed over and logged,
 and never reaches this cluster's log.
+
+#### What the passive region gets, and what it does not
+
+Federation needs a license with the `ha_support` feature on the importing cluster.
+Start the passive cluster empty: while federation is on, it creates no default
+organization of its own, holds automatic renewal, and queues none of the peer's
+deliveries or signing work. It reports how far it is behind in the
+`trstctl_federation_events_behind` metric, and `/readyz` marks
+`federation_import` degraded when a backlog lasts or a peer cannot be read.
+
+It carries organizations, owners, identities, certificates, revocations, rules,
+destinations and the audit history. It does not carry:
+
+- private keys, including the issuing CA keys in the source signer, the source
+  secrets KEK and event-field protection keys. After promotion the passive region
+  issues from its own issuing CA, so relying parties must trust that CA too, and
+  it cannot sign a new revocation list for certificates the source CA issued.
+  Keep the source's last CRL published.
+- access tokens. Create one on the promoted host with
+  `trstctl token create --tenant <organization id>`.
+- organizations with event-field protection. The worker names each in the log
+  before the import starts, with the reason.
+- agents' connections. Point them at the promoted region.
+
+To promote the passive region after the source is lost, stop it, set
+`federation.enabled=false`, start it again, create a token and move clients or
+ingress to it. Automatic renewal starts again with that restart. Do not promote
+while the source still writes: there is no active-active merge.
+
+`scripts/ci/federation-rehearsal.sh` walks this with two installations and two
+NATS servers in containers, and runs in continuous integration.
 
 The RPO target is the maximum import polling gap plus the health of the peer's
 replicated JetStream stream. The RTO target is the time for the passive region to finish

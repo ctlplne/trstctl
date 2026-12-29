@@ -4,6 +4,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -92,6 +93,50 @@ func TestServedPasskeyEnrollmentBeginAndAccountRecovery(t *testing.T) {
 		t.Fatalf("replacement passphrase sign-in returned %d", st)
 	}
 
+}
+
+func TestServedPasskeyReauthenticationBindsBrowser(t *testing.T) {
+	c, _ := claimedLab(t)
+	u, err := url.Parse(c.h.ts.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Host = "localhost:" + u.Port()
+	headers := map[string]string{
+		"Host": u.Host, "Origin": u.Scheme + "://" + u.Host,
+		"Idempotency-Key":        uuid.NewString(),
+		"X-Trstctl-Passkey-Flow": base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)),
+	}
+	first, second := newJar(), newJar()
+	for _, jar := range []http.CookieJar{first, second} {
+		if st, _, _ := c.login(t, claimUser, claimPass, postOpts{jar: jar, headers: headers}); st != http.StatusOK {
+			t.Fatalf("initial login = %d", st)
+		}
+	}
+	begin := func(jar http.CookieJar, want int) []byte {
+		t.Helper()
+		st, b, _ := c.post(t, "/auth/local/passkey/login/begin", struct{}{}, postOpts{jar: jar, headers: headers})
+		if st != want {
+			t.Fatalf("passkey begin returned %d, want %d", st, want)
+		}
+		return b
+	}
+	ordinary := begin(nil, http.StatusOK)
+	headers["X-Trstctl-Reauthenticate"] = "1"
+	begin(nil, http.StatusUnauthorized)
+	begin(first, http.StatusForbidden)
+	for _, jar := range []http.CookieJar{first, second} {
+		for _, ck := range jar.Cookies(u) {
+			if ck.Name == "trstctl_csrf" {
+				headers["X-CSRF-Token"] = ck.Value
+			}
+		}
+		fresh := begin(jar, http.StatusOK)
+		if !bytes.Equal(fresh, begin(jar, http.StatusOK)) || bytes.Equal(ordinary, fresh) {
+			t.Fatal("challenge was not stable within a session or crossed session boundaries")
+		}
+		ordinary = fresh
+	}
 }
 
 func TestServerFixtureClearsPasskeyChallengesAndRetirement(t *testing.T) {

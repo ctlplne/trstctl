@@ -18,8 +18,8 @@ func (s *Store) CertificateIdentityBindings(ctx context.Context, tenantID string
 	if len(certificateIDs) == 0 {
 		return result, nil
 	}
-	if len(certificateIDs) > 1000 {
-		return nil, fmt.Errorf("store: certificate binding page exceeds 1000 records")
+	if len(certificateIDs) > maxCertificatePage {
+		return nil, fmt.Errorf("store: certificate binding page exceeds %d records", maxCertificatePage)
 	}
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return readCertificateBindings(ctx, tx, tenantID, certificateIDs, result)
@@ -30,8 +30,8 @@ func (s *Store) CertificateIdentityBindings(ctx context.Context, tenantID string
 // CertificateIdentityBindingsTx uses the revocation transaction's snapshot and
 // connection. A batch must not wait for a second pool slot while holding locks.
 func (s *Store) CertificateIdentityBindingsTx(ctx context.Context, tx pgx.Tx, tenantID string, certificateIDs []string) (map[string][]string, error) {
-	if len(certificateIDs) > 1000 {
-		return nil, fmt.Errorf("store: certificate binding page exceeds 1000 records")
+	if len(certificateIDs) > maxCertificatePage {
+		return nil, fmt.Errorf("store: certificate binding page exceeds %d records", maxCertificatePage)
 	}
 	result := make(map[string][]string)
 	err := readCertificateBindings(ctx, tx, tenantID, certificateIDs, result)
@@ -121,7 +121,21 @@ func walkInventoryCertificateBindingsTx(ctx context.Context, tx pgx.Tx, tenantID
 // selected certificate so PostgreSQL can seek each matching job and transition
 // by its indexed key, even before a new installation has table statistics.
 func visitCertificateBindings(ctx context.Context, tx pgx.Tx, selection, identitySQL string, visit func(string, string) error, args ...any) error {
-	rows, err := tx.Query(ctx, `WITH selected AS MATERIALIZED (
+	rows, err := tx.Query(ctx, certificateBindingsSQL(selection, identitySQL), args...)
+	if err != nil {
+		return err
+	}
+	var cert, identity string
+	_, err = pgx.ForEachRow(rows, []any{&cert, &identity}, func() error {
+		return visit(cert, identity)
+	})
+	return err
+}
+
+// certificateBindingsSQL reads the certificate and the identity of every binding of the
+// selected certificates of tenant $1.
+func certificateBindingsSQL(selection, identitySQL string) string {
+	return `WITH selected AS MATERIALIZED (
             SELECT id, fingerprint, issuance_idempotency_key,
                    CASE WHEN starts_with(issuance_idempotency_key,'issue:') THEN 'ca.issue'
                         WHEN starts_with(issuance_idempotency_key,'renew:') THEN 'ca.renew' END AS ca_destination,
@@ -130,7 +144,7 @@ func visitCertificateBindings(ctx context.Context, tx pgx.Tx, selection, identit
                         WHEN starts_with(issuance_idempotency_key,'renew:transition:') THEN 'identity.renewing' END AS transition_type,
                    substr(issuance_idempotency_key, length('issue:transition:')+1) AS transition_key
             FROM certificates
-            WHERE tenant_id=$1 AND `+selection+`), matching_jobs AS MATERIALIZED (
+            WHERE tenant_id=$1 AND ` + selection + `), matching_jobs AS MATERIALIZED (
 			SELECT c.id AS certificate_id, j.payload FROM selected c
 			JOIN outbox j ON j.tenant_id=$1 AND j.destination IN ('ca.issue','ca.renew')
 			 AND j.destination=c.ca_destination AND j.idempotency_key=c.ca_key
@@ -138,7 +152,12 @@ func visitCertificateBindings(ctx context.Context, tx pgx.Tx, selection, identit
 			SELECT c.id, j.payload FROM selected c
 			JOIN outbox j ON j.tenant_id=$1 AND j.destination='endpoint.renew'
 			 AND j.required_agent_role='host'
-			 AND `+agentCSRKeyJoinSQL("c.issuance_idempotency_key", "j.id::text")+`
+			 AND ` + agentCSRKeyJoinSQL("c.issuance_idempotency_key", "j.id::text") + `
+			UNION ALL
+			SELECT c.id, j.payload FROM selected c
+			JOIN outbox j ON j.tenant_id=$1 AND j.destination='endpoint.renew'
+			 AND j.required_agent_role='host_led'
+			 AND ` + agentCSRKeyJoinSQL("c.issuance_idempotency_key", "j.id::text") + `
 		), bindings AS MATERIALIZED (
 			SELECT c.id AS certificate_id, t.identity_id::text FROM selected c
 			JOIN identity_transitions t ON t.tenant_id=$1 AND t.idempotency_key <> ''
@@ -152,25 +171,19 @@ func visitCertificateBindings(ctx context.Context, tx pgx.Tx, selection, identit
 			 OR (r.destination='connector.rollback' AND r.status='rolled_back'))
 			UNION ALL
 			SELECT j.certificate_id, convert_from(j.payload,'UTF8')::jsonb->>'identity_id' FROM matching_jobs j
-		), `+identitySQL, args...)
-	if err != nil {
-		return err
-	}
-	var cert, identity string
-	_, err = pgx.ForEachRow(rows, []any{&cert, &identity}, func() error {
-		return visit(cert, identity)
-	})
-	return err
+		), ` + identitySQL
 }
 
 // The bounded path validates each distinct reference through the identity primary
 // key. Keep the kind and canonical spelling checks outside that lookup so a cold
-// import cannot turn a single probe into a scan of every X.509 identity.
+// import cannot turn a single probe into a scan of every X.509 identity. The evidence
+// is made distinct before the guard of the cast runs: a regular expression with counts
+// is dear in PostgreSQL, and most certificates are bound by more than one record.
 const pointBindingIdentitySQL = `exact_references AS MATERIALIZED (
-			SELECT DISTINCT certificate_id, identity_id,
+			SELECT certificate_id, identity_id,
 				CASE WHEN identity_id COLLATE "C" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 				     THEN identity_id::uuid END AS reference
-			FROM bindings
+			FROM (SELECT DISTINCT certificate_id, identity_id FROM bindings) AS evidence
 		)
 		SELECT b.certificate_id, i.id::text FROM exact_references b
 		CROSS JOIN LATERAL (

@@ -1,11 +1,13 @@
 import { ApiError } from "@/lib/api";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
+import { IntlProvider } from "@/i18n/I18nProvider";
 import { Connectors } from "@/pages/Connectors";
 import { AppQueryProvider } from "@/lib/query";
 import { ToastProvider } from "@/components/ToastProvider";
+import { repeatedRegionNames } from "./support/regions";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -43,20 +45,39 @@ vi.mock("@/lib/api", async (orig) => {
   return { ...actual, api: apiMock };
 });
 
-function renderConnectors() {
+function renderConnectors(timeZone?: string) {
   return render(
     <MemoryRouter>
       <ToastProvider>
         <AppQueryProvider>
-          <Connectors />
+          {timeZone ? (
+            <IntlProvider initialLocale="en-US" initialTimeZone={timeZone}>
+              <Connectors />
+            </IntlProvider>
+          ) : (
+            <Connectors />
+          )}
         </AppQueryProvider>
       </ToastProvider>
     </MemoryRouter>,
   );
 }
 
+const predecessorFingerprint = "ab01".repeat(16);
+function readyHostTarget(identityId: string) {
+  return {
+    id: "target-1",
+    tenant_id: "tenant-1",
+    enabled: true,
+    revision_id: "target-revision",
+    rollback_readiness: { model: "host", identity_id: identityId, ready: true, predecessor_fingerprint: predecessorFingerprint },
+    renewal_paused_identities: [],
+  };
+}
+
 describe("connector deployment disclosure surface", () => {
   beforeEach(() => {
+    window.localStorage.clear();
     apiMock.agentPage.mockReset().mockResolvedValue({ agents: [] });
     apiMock.verificationSuggestions.mockReset().mockResolvedValue({ target_id: "target-1", target_revision: "rev-1", suggestions: [], note: "" });
     apiMock.identityPage.mockReset().mockImplementation(async () => ({ items: await apiMock.identities() }));
@@ -184,6 +205,7 @@ describe("connector deployment disclosure surface", () => {
         },
       ],
     });
+    apiMock.connectorTarget.mockReset().mockResolvedValue(readyHostTarget("identity-1"));
     apiMock.connectorTargets.mockReset().mockResolvedValue({
       items: [
         {
@@ -191,6 +213,7 @@ describe("connector deployment disclosure surface", () => {
           tenant_id: "tenant-1",
           name: "edge/prod/payments",
           connector: "nginx",
+          revision_id: "target-revision",
           config: { credential_ref: "secret://connectors/nginx", verify_server_name: "payments.example.test" },
           enabled: true,
           created_at: "2026-06-20T00:00:00Z",
@@ -426,6 +449,71 @@ describe("connector deployment disclosure surface", () => {
     expect(screen.getByText("2 of 3 targets generate keys on the host or appliance that uses them (66%).")).toBeInTheDocument();
   });
 
+  it("adds a host only after reviewing the same pool, issuer and separately generated key", async () => {
+    const user = userEvent.setup();
+    const original = {
+      id: "orders-source",
+      kind: "x509_certificate",
+      name: "payments.example.test",
+      owner_id: "owner-1",
+      status: "deployed",
+      attributes: {
+        deployment_target_id: "first-destination",
+        target: "first server",
+        issuing_authority_source: "external",
+        issuing_authority_id: "corporate-digicert",
+        profile_name: "payments-tls",
+      },
+    };
+    apiMock.identities.mockResolvedValue([original]);
+    const base = await apiMock.previewEndpointBinding.getMockImplementation()?.();
+    apiMock.previewEndpointBinding
+      .mockResolvedValueOnce({ ...base, pool_identity_id: "another" })
+      .mockResolvedValueOnce({ ...base, pool_identity_id: original.id });
+    renderConnectors();
+    await user.click(await screen.findByText("Destinations and safe actions", { exact: true }));
+    await user.selectOptions(await screen.findByLabelText("Certificate action"), "pool");
+    await user.selectOptions(screen.getByLabelText("Destination"), "target-1");
+    await user.selectOptions(await screen.findByLabelText("First server"), original.id);
+    apiMock.getIdentity.mockImplementation(async (id: string) =>
+      id === original.id
+        ? original
+        : {
+            ...original,
+            id: "identity-bound",
+            attributes: { ...original.attributes, deployment_target_id: "target-1", endpoint_pool_identity_id: original.id },
+          },
+    );
+    await user.type(screen.getByLabelText("Enrollment reason"), "add the payment server");
+    await user.click(screen.getByRole("button", { name: "Choose CA" }));
+    expect(await screen.findByLabelText("Issuing CA")).toHaveValue("external:corporate-digicert");
+    expect(screen.getByLabelText("Certificate profile")).toHaveValue("payments-tls");
+    await user.click(screen.getByRole("button", { name: "Build safe preview" }));
+    await screen.findByText(/preview did not confirm the selected pool/i);
+    expect(apiMock.createEndpointBinding).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Build safe preview" }));
+    await user.click(await screen.findByRole("button", { name: "Authorize issuance and deployment" }));
+    const submitted = apiMock.createEndpointBinding.mock.calls[0][0];
+    expect(submitted).toMatchObject({
+      pool_identity_id: original.id,
+      owner_id: "owner-1",
+      profile_name: "payments-tls",
+      issuer: { source: "external", id: "corporate-digicert" },
+      target_id: "target-1",
+      identity_name: original.name,
+      preview_fingerprint: base.request_fingerprint,
+    });
+    expect(submitted).not.toHaveProperty("replace_identity_id");
+    expect(apiMock.previewEndpointBinding.mock.calls[1][0]).toEqual({ ...submitted, preview_fingerprint: undefined });
+    await user.click(await screen.findByRole("button", { name: "Add another server" }));
+    expect(await screen.findByLabelText("Certificate action")).toHaveValue("pool");
+    expect(screen.getByLabelText("Destination")).toHaveValue("");
+    expect(screen.getByLabelText("Enrollment reason")).toHaveValue("");
+    expect(screen.getByLabelText("First server")).toHaveValue("");
+    expect(within(screen.getByLabelText("First server")).queryByRole("option", { name: /identity-bound/ })).not.toBeInTheDocument();
+    expect(apiMock.createEndpointBinding).toHaveBeenCalledTimes(1);
+  });
+
   it("shows receipt activity timestamps beside each delivery", async () => {
     const user = userEvent.setup();
     renderConnectors();
@@ -437,6 +525,28 @@ describe("connector deployment disclosure surface", () => {
     expect(time).toHaveAttribute("dateTime", "2026-06-20T00:00:00Z");
     expect(time).not.toHaveTextContent(/^$/);
     expect(within(table).getByRole("button", { name: "Details" })).toBeInTheDocument();
+  });
+
+  it("keeps listener checks, delivery rows and details on the same local date across UTC midnight", async () => {
+    const user = userEvent.setup();
+    renderConnectors("America/New_York");
+    await user.click(await screen.findByText("Health, retries, and rollback", { exact: true }));
+    const table = await screen.findByRole("table", { name: "Loaded connector delivery receipts" });
+    expect(await screen.findByText(/^Jun 19, 2026, 8:01 PM \S+$/)).toBeInTheDocument();
+    const time = table.querySelector("tbody time");
+    expect(time).toHaveAttribute("dateTime", "2026-06-20T00:00:00Z");
+    expect(time).toHaveTextContent("Jun 19, 2026, 8:00 PM");
+    const details = within(table).getByRole("button", { name: "Details" });
+    expect(
+      within(table)
+        .getAllByRole("cell")
+        .slice(0, 3)
+        .some((cell) => cell.contains(details)),
+    ).toBe(true);
+    await user.click(details);
+    const dialog = await screen.findByRole("dialog", { name: "Delivery receipt receipt-1" });
+    expect(within(dialog).getAllByText(/^Jun 19, 2026, 8:00 PM \S+$/)).toHaveLength(2);
+    expect(within(dialog).getByText(/America\/New_York/)).toBeVisible();
   });
 
   it("opens receipt evidence at its heading and keeps keyboard focus in the dialog", async () => {
@@ -481,6 +591,7 @@ describe("connector deployment disclosure surface", () => {
     expect(screen.getAllByText("edge/prod/payments").length).toBeGreaterThan(0);
     expect(screen.getAllByText("native registry, signed plugin, or receipt").length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { name: "Verified relay plugins" })).toBeInTheDocument();
+    expect(repeatedRegionNames(document.body)).toEqual([]);
     expect(screen.getByText("partner-f5")).toBeInTheDocument();
     expect(screen.getAllByText("relay-plant-7").length).toBe(2);
     expect(screen.getAllByText("network_relay_wasm").length).toBe(2);
@@ -768,9 +879,9 @@ describe("connector deployment disclosure surface", () => {
     await user.click(screen.getByRole("button", { name: "Build safe preview" }));
     expect(await screen.findByText("mail-short-life · version 3")).toBeInTheDocument();
     expect(screen.getByText("Requested certificate lifetime (CA may issue shorter)")).toBeInTheDocument();
-    expect(screen.getByText("720 seconds")).toBeInTheDocument();
+    expect(screen.getByText("12 minutes")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Authorize issuance and deployment" }));
-    const retry = await screen.findByRole("button", { name: "Retry this request" });
+    const retry = await screen.findByRole("button", { name: "Check again" });
     expect(await screen.findAllByText("Waiting for approval")).not.toHaveLength(0);
     expect(screen.queryByRole("heading", { name: "Ready to authorize — nothing changed" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open approvals in another tab" })).toHaveAttribute("target", "_blank");
@@ -783,6 +894,79 @@ describe("connector deployment disclosure surface", () => {
     await waitFor(() => expect(apiMock.createEndpointBinding).toHaveBeenCalledTimes(2));
     expect(apiMock.createEndpointBinding.mock.calls[1]).toEqual(first);
     expect(await screen.findByRole("heading", { name: "Work authorized" })).toBeInTheDocument();
+  });
+
+  it("finishes an approved request after the page was closed and opened again", async () => {
+    const user = userEvent.setup();
+    const base = await apiMock.previewEndpointBinding.getMockImplementation()?.();
+    const binding = await apiMock.createEndpointBinding.getMockImplementation()?.();
+    apiMock.getIdentity.mockResolvedValue(binding.identity);
+    apiMock.previewEndpointBinding.mockResolvedValue({ ...base, approval_required: true, request_fingerprint: "first-review" });
+    apiMock.createEndpointBinding.mockRejectedValueOnce(
+      new ApiError(
+        403,
+        JSON.stringify({
+          detail: "two distinct reviewers must approve",
+          code: "identity_approval_required",
+          approval_request_id: "5f1d2c34-1111-4222-8333-944455556666",
+          approval_status: "pending",
+        }),
+      ),
+    );
+    const fill = async () => {
+      await screen.findByRole("heading", { name: "Where credentials are installed" });
+      await user.click(screen.getByText("Destinations and safe actions", { exact: true }));
+      await screen.findByRole("heading", { name: "Name the endpoint" });
+      await user.selectOptions(screen.getByLabelText("Destination"), "target-1");
+      await user.selectOptions(screen.getByLabelText("Owner"), "owner-1");
+      await user.type(screen.getByLabelText("Enrollment reason"), "approve exact mail enrollment");
+      await user.click(screen.getByRole("button", { name: "Choose CA" }));
+      await user.selectOptions(await screen.findByLabelText("Issuing CA"), "external:corporate-digicert");
+      await user.click(screen.getByRole("button", { name: "Build safe preview" }));
+    };
+    const first = renderConnectors();
+    await fill();
+    await user.click(await screen.findByRole("button", { name: "Authorize issuance and deployment" }));
+    await screen.findByRole("button", { name: "Check again" });
+    const firstCall = apiMock.createEndpointBinding.mock.calls[0];
+    first.unmount();
+
+    // Opened again after the approval: the preview of a site that has its request differs, the request must not.
+    apiMock.previewEndpointBinding.mockResolvedValue({ ...base, approval_required: true, request_fingerprint: "second-review" });
+    renderConnectors();
+    const waiting = await screen.findByRole("region", { name: "Requests that wait for a decision" });
+    expect(waiting).toHaveTextContent("payments.example.test");
+    await fill();
+    expect(await screen.findByText("This is your open request from earlier. If it was approved, it finishes now.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(apiMock.createEndpointBinding).toHaveBeenCalledTimes(2));
+    const second = apiMock.createEndpointBinding.mock.calls[1];
+    expect(second?.[1]).toBe(firstCall?.[1]);
+    expect(second?.[0]).toEqual(firstCall?.[0]);
+    expect(second?.[0].preview_fingerprint).toBe("first-review");
+    expect(await screen.findByRole("heading", { name: "Work authorized" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Requests that wait for a decision" })).not.toBeInTheDocument();
+  });
+
+  it("finishes an approved request from the list without the form", async () => {
+    const user = userEvent.setup();
+    const binding = await apiMock.createEndpointBinding.getMockImplementation()?.();
+    apiMock.getIdentity.mockResolvedValue(binding.identity);
+    const request = {
+      identity_name: "payments.example.test",
+      issuer: { source: "platform", id: "ca" },
+      owner_id: "owner-1",
+      preview_fingerprint: "first-review",
+    };
+    window.localStorage.setItem(
+      "trstctl.pending-endpoint-requests.f90c4a3b",
+      JSON.stringify([{ key: "kept-key", request, siteName: "payments.example.test", destinationName: "Mail", savedAt: "2026-12-20T10:00:00Z" }]),
+    );
+    renderConnectors();
+    await user.click(await screen.findByRole("button", { name: "Finish payments.example.test" }));
+    await waitFor(() => expect(apiMock.createEndpointBinding).toHaveBeenCalledWith(request, "kept-key"));
+    expect(await screen.findByText("payments.example.test is approved and queued for issuance.")).toBeInTheDocument();
+    expect(window.localStorage.length).toBe(0);
   });
 
   it("explains an in-flight renewal without allowing concurrent replacement or mixing destinations", async () => {
@@ -1061,6 +1245,11 @@ describe("connector deployment disclosure surface", () => {
     await screen.findByRole("heading", { name: "Where credentials are installed" });
     await user.click(screen.getByRole("button", { name: "Add destination" }));
     const dialog = screen.getByRole("dialog", { name: "Add destination" });
+    await user.type(within(dialog).getByRole("textbox", { name: /name/i }), "edge/prod/payments");
+    const json = within(dialog).getByLabelText("Configuration (JSON)") as HTMLTextAreaElement;
+    fireEvent.change(json, {
+      target: { value: JSON.stringify({ ...JSON.parse(json.value), verify_address: "service.example.com:443", verify_server_name: "service.example.com" }) },
+    });
     await user.click(within(dialog).getByRole("button", { name: "Add destination" }));
     await waitFor(() =>
       expect(apiMock.createConnectorTarget).toHaveBeenCalledWith({
@@ -1175,6 +1364,7 @@ describe("connector deployment disclosure surface", () => {
       .mockResolvedValueOnce({ items: [first, late], next_cursor: "" })
       .mockResolvedValue({ items: [first], next_cursor: "later-page" });
     apiMock.getIdentity.mockResolvedValue(late);
+    apiMock.connectorTarget.mockResolvedValue(readyHostTarget(late.id));
     const user = userEvent.setup();
     renderConnectors();
     await screen.findByRole("heading", { name: "Where credentials are installed" });
@@ -1208,6 +1398,7 @@ describe("connector deployment disclosure surface", () => {
     const retired = { ...identity, id: "954f89b3-7a8c-516e-8502-000000000001", status: "retired" };
     const active = { ...identity, id: "954f89b3-7a8c-516e-8502-000000000002", status: "deployed" };
     apiMock.identities.mockResolvedValue([retired, active]);
+    apiMock.connectorTarget.mockResolvedValue(readyHostTarget(active.id));
     const user = userEvent.setup();
     renderConnectors();
     await screen.findByRole("heading", { name: "Where credentials are installed" });
@@ -1236,7 +1427,48 @@ describe("connector deployment disclosure surface", () => {
     );
   });
 
+  it.each([
+    ["a different identity", readyHostTarget("other-identity")],
+    ["a different tenant", { ...readyHostTarget("identity-1"), tenant_id: "tenant-2" }],
+    ["a different destination", { ...readyHostTarget("identity-1"), id: "target-2" }],
+    ["a disabled destination", { ...readyHostTarget("identity-1"), enabled: false }],
+    ["a different revision", { ...readyHostTarget("identity-1"), revision_id: "new-revision" }],
+    [
+      "an unbound identity",
+      { ...readyHostTarget("identity-1"), rollback_readiness: { ready: true, model: "host", predecessor_fingerprint: predecessorFingerprint } },
+    ],
+    ["missing readiness", { ...readyHostTarget("identity-1"), rollback_readiness: undefined }],
+    ["missing fingerprint", { ...readyHostTarget("identity-1"), rollback_readiness: { ready: true, model: "host", identity_id: "identity-1" } }],
+  ])("refuses a restore review with %s and lets the operator recheck without writing", async (_, changed) => {
+    // The target was ready at selection time. Review must read it again.
+    apiMock.connectorTarget.mockResolvedValueOnce(readyHostTarget("identity-1")).mockResolvedValueOnce(changed);
+    const user = userEvent.setup();
+    renderConnectors();
+    await screen.findByRole("heading", { name: "Where credentials are installed" });
+    await user.click(screen.getByText("Destinations and safe actions", { exact: true }));
+    await screen.findByRole("heading", { name: "Configured destinations" });
+    await user.selectOptions(screen.getByLabelText("Target"), "target-1");
+    await user.selectOptions(screen.getByLabelText("Identity"), "identity-1");
+    await user.type(screen.getByLabelText("Reason"), "Verify the earlier certificate");
+    await user.click(screen.getByRole("button", { name: "Review restore" }));
+    const dialog = within(screen.getByRole("dialog"));
+    const submit = dialog.getByRole("button", { name: "Queue restore" });
+    expect(submit).toBeDisabled();
+    expect(dialog.queryByText(new RegExp(predecessorFingerprint))).not.toBeInTheDocument();
+    await user.click(submit);
+    expect(apiMock.rollbackConnectorTarget).not.toHaveBeenCalled();
+    await user.click(await dialog.findByRole("button", { name: "Recheck destination" }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(dialog.getByRole("status")).toHaveTextContent(predecessorFingerprint);
+    expect(apiMock.rollbackConnectorTarget).not.toHaveBeenCalled();
+  });
+
   it("reads the exact completed restore without submitting another mutation", async () => {
+    const target = readyHostTarget("identity-1");
+    apiMock.connectorTarget
+      .mockResolvedValueOnce(target)
+      .mockResolvedValueOnce(target)
+      .mockResolvedValueOnce({ ...target, renewal_paused_identities: ["identity-1"] });
     const queued = {
       id: "rollback-exact",
       tenant_id: "tenant-1",
@@ -1266,11 +1498,17 @@ describe("connector deployment disclosure surface", () => {
     await user.selectOptions(screen.getByLabelText("Identity"), "identity-1");
     await user.type(screen.getByLabelText("Reason"), "Restore the proven predecessor");
     await user.click(screen.getByRole("button", { name: "Review restore" }));
-    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Queue restore" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await waitFor(() => expect(dialog.getByRole("status")).toHaveTextContent(predecessorFingerprint));
+    await user.click(dialog.getByRole("button", { name: "Queue restore" }));
     expect(await screen.findByRole("heading", { name: "Previous version restored" })).toBeInTheDocument();
     expect(apiMock.connectorDelivery).toHaveBeenCalledWith("rollback-exact");
     expect(apiMock.rollbackConnectorTarget).toHaveBeenCalledTimes(1);
     expect(screen.getByText("The exact host restored and verified the predecessor")).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Review renewal for payments.example.test — identity-1" })).toHaveAttribute(
+      "href",
+      "/identities?identity=identity-1",
+    );
     // A new identity selection must not retain the prior identity's success.
     await user.selectOptions(screen.getByLabelText("Identity"), "");
     expect(screen.queryByRole("heading", { name: "Previous version restored" })).not.toBeInTheDocument();

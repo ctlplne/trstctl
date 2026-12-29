@@ -51,7 +51,8 @@ func (a *scimHandler) runSCIMBulk(ctx context.Context, tok scimToken, base strin
 	for _, op := range req.Operations {
 		result := a.scimBulkOperation(ctx, tok, base, op, resolved)
 		out.Operations = append(out.Operations, result)
-		if result.Failed() {
+		// After the license ran out, a refused addition must not stop the removals behind it.
+		if result.Failed() && !a.lapsed() {
 			failures++
 			if req.FailOnErrors > 0 && failures >= req.FailOnErrors {
 				break

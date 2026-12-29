@@ -18,9 +18,11 @@ import (
 // report variants. A policy registration must not turn off closed validation.
 func TestAgentAuditPayloadsKeepClosedProductionSchemas(t *testing.T) {
 	fixtures := map[string][]string{
+		"agent.cert.key_reused":                   {`{"agent":"agent-1","serial":"0a","fingerprint":"fp-1","successor_serial":"0b"}`},
 		"agent.jobs.claimed":                      {`{"agent":"agent-1","count":1,"kinds":["connector.deploy"]}`},
 		"agent.jobs.role_refused":                 {`{"agent":"agent-1","roles":["host"],"refused_kinds":["discovery.scan"]}`},
 		"agent.jobs.envelope_refused":             {`{"agent":"agent-1","job_id":12,"kind":"connector.deploy"}`},
+		"agent.jobs.key_proof_refused":            {`{"agent":"agent-1","job_id":12,"identity_id":"id-1","fingerprint":"fp-1","reason":"it sent no proof that it holds the key"}`},
 		"agent.jobs.csr_signed":                   {`{"agent":"agent-1","job_id":12,"names":["edge.example.test"],"fingerprint":"fp-1"}`},
 		"agent.jobs.signed_result_recovered":      {`{"agent":"agent-1","job_id":12,"fingerprint":"fp-1"}`},
 		"agent.gateway.server_certificate_signed": {`{"agent":"gateway-1","hosts":["gateway.example.test"]}`},

@@ -30,10 +30,7 @@ func buildManagedKeyService(d Deps, idem *orchestrator.Idempotency, outbox appro
 	if orch == nil {
 		return nil, errors.New("server: managed-key dual control requires the event-sourced orchestrator")
 	}
-	required := d.RequiredApprovals
-	if required < defaultRequiredApprovals {
-		required = defaultRequiredApprovals
-	}
+	required := twoPersonApprovals(d.RequiredApprovals, d.RegulatedGovernance)
 	checker := storeApprovalChecker{store: d.Store, orch: orch, required: required, logger: d.Logger}
 	return d.ManagedKeyFactory(ManagedKeyServiceDeps{
 		Store:           d.Store,

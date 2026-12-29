@@ -22,10 +22,11 @@ import (
 // still loses the row to recovery, as before. One goroutine per claim in
 // flight, ended by the returned release (or the dispatch context).
 func (o *Outbox) holdClaim(ctx context.Context, claim claimedOutboxEntry) (release func()) {
-	if o.leaseTTL <= 0 || o.deliveryTimeout <= 0 || claim.claimedAt.IsZero() {
+	timeout := o.deliveryTimeoutFor(claim.msg.Destination)
+	if o.leaseTTL <= 0 || timeout <= 0 || claim.claimedAt.IsZero() {
 		return func() {}
 	}
-	limit := claim.claimedAt.Add(o.deliveryTimeout + o.leaseTTL)
+	limit := claim.claimedAt.Add(timeout + o.leaseTTL)
 	holdCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {

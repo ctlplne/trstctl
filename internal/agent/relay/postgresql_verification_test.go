@@ -177,7 +177,7 @@ func TestPostgreSQLHostPreviewAndPostDeployNegotiateSSLRequest(t *testing.T) {
 	}
 	intent.VerifyServerName = "database.example.test"
 	intent.VerifyAddress = postgresVerificationListener(t, server.Addr, false)
-	if got := probeHostListener(t.Context(), intent.VerifyAddress, intent.VerifyServerName, connectorTLSNegotiation(intent.Connector)); got.Status != StepFailed {
+	if got := probeHostListener(t.Context(), intent.VerifyAddress, intent.VerifyServerName, listenerNegotiation(intent.Connector, intent.VerifyAddress, "")); got.Status != StepFailed {
 		t.Fatal("TLS refusal accepted in preview")
 	}
 	if outcome, _, _ := postDeployVerification(t.Context(), intent, material); outcome != transport.OutcomeVerifyFailed {

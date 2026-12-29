@@ -39,7 +39,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	port := freePort()
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).
 		Port(port).
 		RuntimePath(dir + "/rt").
@@ -435,7 +435,7 @@ func TestCoreOnly_AppliesZeroVDECMigrations(t *testing.T) {
 		t.Fatalf("core-only migrate created a VDEC table: %q", *reg)
 	}
 	if reg := regclass(t, core, "decommission_retirements"); reg != nil {
-		t.Fatalf("core-only migrate created the licensed retirement table: %q", *reg)
+		t.Fatalf("core-only migrate created the VDEC retirement table: %q", *reg)
 	}
 
 	seamed, err := corestore.Open(ctx, dsn)

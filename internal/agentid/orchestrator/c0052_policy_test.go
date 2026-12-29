@@ -30,7 +30,7 @@ func (g *c0052CountingGate) VerifyIssuancePreconditions(context.Context, signing
 }
 
 // TestC0052ChainBoundIssuanceHonorsInjectedLifecyclePolicy proves the engine the
-// licensed outbox deps carry is the one consulted for chain-bound issuance: a policy
+// outbox deps carry is the one consulted for chain-bound issuance: a policy
 // that denies action=issue yields ErrPolicyDenied and no signer GatedIssue call.
 func TestC0052ChainBoundIssuanceHonorsInjectedLifecyclePolicy(t *testing.T) {
 	pol := &c0052DenyPolicy{}

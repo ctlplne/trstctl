@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import path from "node:path";
+import { sourceFolders } from "@/test/consoleSources";
 
 /** S-R1: permanent ratchets that keep the defect classes this IA train fixed
  * from silently returning. These are source-level guards (they read the shipped
@@ -20,7 +21,7 @@ function walk(dir: string): string[] {
 
 describe("IA ratchets (S-R1)", () => {
   it("keeps preview data out of every route component (DA-01)", () => {
-    const pages = walk(path.join(SRC, "pages"));
+    const pages = sourceFolders("pages").flatMap(walk);
     const offenders: string[] = [];
     for (const file of pages) {
       const src = readFileSync(file, "utf8");
@@ -41,7 +42,9 @@ describe("IA ratchets (S-R1)", () => {
     const dashboard = readFileSync(path.join(SRC, "pages", "Dashboard.tsx"), "utf8");
     expect(dashboard).not.toMatch(/demoDashboard|useDemo|demoData/);
     expect(dashboard).toMatch(/readOpenIncidents|openIncidents\.data/);
-    expect(dashboard).toMatch(/expiresWithinDays|servedAlgoMix/);
+    // Its counts are the server's. A list has pages, and a page has 20 rows.
+    expect(dashboard).toMatch(/useCertificateHealth/);
+    expect(dashboard).not.toMatch(/api\.(certificatePage|identities|identityPage|agents|agentPage)\b/);
   });
 
   it("keeps the behavioral IA guards present in the test suite", () => {
@@ -74,8 +77,8 @@ describe("IA ratchets (S-R1)", () => {
   });
 
   it("keeps every rail nav item pointing at a registered route (no orphan chrome)", async () => {
-    const { navGroups, primaryNavItems, appRoutePaths } = await import("@/lib/navigation");
-    const registered = new Set<string>(appRoutePaths);
+    const { navGroups, primaryNavItems, consoleRoutePaths } = await import("@/lib/navigation");
+    const registered = new Set<string>(consoleRoutePaths);
     for (const item of [...primaryNavItems, ...navGroups.flatMap((g) => g.items)]) {
       const base = item.to.split("?")[0] || "/";
       expect(registered.has(base), `${item.to} is not a registered route`).toBe(true);

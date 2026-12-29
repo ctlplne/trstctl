@@ -28,6 +28,14 @@ func validateNonUnixParent(path string, info os.FileInfo) error {
 	if info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("secretfile: parent %s is a link", path)
 	}
+	return validateWindowsFolder(path, false)
+}
+
+// validateNonUnixFolder is the check behind ValidateFolders: adding entries is
+// allowed in every folder.
+func validateNonUnixFolder(path string) error { return validateWindowsFolder(path, true) }
+
+func validateWindowsFolder(path string, othersMayAdd bool) error {
 	_, owner, dacl, err := windowsPathSecurity(path)
 	if err != nil {
 		return fmt.Errorf("secretfile: inspect parent %s: %w", path, err)
@@ -46,7 +54,7 @@ func validateNonUnixParent(path string, info os.FileInfo) error {
 		return fmt.Errorf("secretfile: parent directory %s is owned by %s, not by this account, Local System or Administrators", path, ownerSID)
 	}
 	trusted["S-1-3-4"] = struct{}{} // Owner Rights: the owner was just checked.
-	shared := ownerSID == "S-1-5-18" || ownerSID == windowsTrustedInstaller
+	shared := othersMayAdd || ownerSID == "S-1-5-18" || ownerSID == windowsTrustedInstaller
 	aces, err := windowsAllowedACEs(dacl)
 	if err != nil {
 		return fmt.Errorf("secretfile: inspect parent %s: %w", path, err)
@@ -192,18 +200,51 @@ func windowsTrustedWriters(user *windows.SID) map[string]struct{} {
 }
 
 func publicWindowsPathTamperSafe(path string) (bool, error) {
-	_, owner, dacl, err := windowsPathSecurity(path)
-	if err != nil {
-		return false, err
-	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return false, err
 	}
-	if dacl == nil || !windowsTrustedOwner(owner, user.User.Sid) {
+	return tamperSafeFor(path, user.User.Sid)
+}
+
+// tamperSafeFor judges path as a process of account would; nil leaves only
+// Local System and Administrators.
+func tamperSafeFor(path string, account *windows.SID) (bool, error) {
+	_, owner, dacl, err := windowsPathSecurity(path)
+	if err != nil {
+		return false, err
+	}
+	return tamperSafe(owner, dacl, account)
+}
+
+// OpenFileTamperSafe is PublicFileTamperSafe for a file that is already open,
+// so that what is judged is what is read.
+func OpenFileTamperSafe(f *os.File) (bool, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return false, err
+	}
+	sd, err := windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return false, err
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return false, err
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return false, err
+	}
+	return tamperSafe(owner, dacl, user.User.Sid)
+}
+
+func tamperSafe(owner *windows.SID, dacl *windows.ACL, account *windows.SID) (bool, error) {
+	if dacl == nil || !windowsTrustedOwner(owner, account) {
 		return false, nil
 	}
-	allowedWriters := windowsTrustedWriters(user.User.Sid)
+	allowedWriters := windowsTrustedWriters(account)
 	allowedWriters["S-1-3-4"] = struct{}{} // Owner Rights: the owner was just checked.
 	aces, err := windowsAllowedACEs(dacl)
 	if err != nil || len(aces) == 0 {
@@ -281,4 +322,76 @@ func windowsMaskMayWrite(mask windows.ACCESS_MASK) bool {
 	// treated as mutation authority. This includes generic/full write, append,
 	// delete, DACL/owner changes, and any future mask this verifier does not know.
 	return uint32(mask)&^readOnly != 0
+}
+
+// OwnedByTrustedAccount refuses a path that another account than this one,
+// Local System or Administrators owns: an owner can always open it again.
+func OwnedByTrustedAccount(path string) error {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return err
+	}
+	_, owner, _, err := windowsPathSecurity(path)
+	if err != nil {
+		return fmt.Errorf("secretfile: inspect %s owner: %w", path, err)
+	}
+	if !windowsTrustedOwner(owner, user.User.Sid) {
+		return fmt.Errorf("secretfile: %s is owned by another account", path)
+	}
+	return nil
+}
+
+// GiveToAdministrators hands a folder that an administrator just made to the
+// Administrators group, so that a service running as Local System accepts it.
+// A process without elevation leaves it, and a folder of another account is
+// left to the checks that refuse it.
+func GiveToAdministrators(path string) error {
+	token := windows.GetCurrentProcessToken()
+	if !token.IsElevated() {
+		return nil
+	}
+	user, err := token.GetTokenUser()
+	if err != nil {
+		return err
+	}
+	_, owner, _, err := windowsPathSecurity(path)
+	if err != nil {
+		return fmt.Errorf("secretfile: inspect %s owner: %w", path, err)
+	}
+	if owner == nil || !owner.Equals(user.User.Sid) {
+		return nil
+	}
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION, admins, nil, nil, nil)
+}
+
+func tamperSafeForService(path string) (bool, error) { return tamperSafeFor(path, nil) }
+
+// ShareWithServices makes a file that an elevated administrator wrote one that
+// a service of Local System accepts: owned by Administrators, written by them
+// and by Local System only, read by every user. Without elevation it does
+// nothing, and the checks that read the file judge it as it is.
+func ShareWithServices(path string) error {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return nil
+	}
+	sd, err := windows.SecurityDescriptorFromString("O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;GR;;;BU)")
+	if err != nil {
+		return fmt.Errorf("secretfile: build protected DACL: %w", err)
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return err
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		owner, nil, dacl, nil)
 }

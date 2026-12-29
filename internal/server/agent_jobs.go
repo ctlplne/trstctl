@@ -6,12 +6,15 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"trstctl.com/trstctl/internal/sshcollection"
 	"trstctl.com/trstctl/internal/sshtrustrollout"
@@ -23,6 +26,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/aimodel"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
@@ -33,11 +37,14 @@ import (
 	"trstctl.com/trstctl/internal/discovery/segmentscan"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/hostaccounts"
+	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/orderedrollout"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/servedstatus"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenancy"
+	"trstctl.com/trstctl/internal/ticketintake"
 )
 
 // The served job claim protocol (epic A1).
@@ -76,15 +83,24 @@ var agentJobKindAllowlist = map[string]bool{
 	relay.KindWindowsLocalAccountRestore:    true,
 	relay.KindWindowsDependentRotation:      true,
 	sshcollection.Destination:               true,
+	inspectiondiscovery.Destination:         true,
 	sshtrustrollout.Destination:             true,
 	"connector.deploy":                      true,
 	"connector.rollback":                    true,
 	relay.KindEndpointContain:               true,
 	relay.KindEndpointPurge:                 true,
 	relay.KindConnectorTakedown:             true,
+	// The removal of keys from an appliance's HSM after their overlap.
+	connector.ApplianceHSMRemoveKind: true,
 	// A210: the read-only recovery check that follows a containment. It is
 	// enabled with endpoint.contain (see AgentClaimableJobKinds).
 	relay.KindEndpointRecoveryCheck: true,
+	// The read-only installation check of a requester-installed certificate.
+	// It is enabled with endpoint.renew (see AgentClaimableJobKinds).
+	relay.KindEndpointInstallationCheck: true,
+	// A host's repeated look at its own listeners. It is enabled with the kinds that put
+	// certificates on hosts, and with endpoint.verify (see AgentClaimableJobKinds).
+	relay.KindEndpointLocalVerify: true,
 	// A64: the entitlement right-size for bindings that name a relay.
 	relay.KindConnectorRightSize: true,
 	// D5: the dry-run. It is a first-class job kind rather than a flag on
@@ -109,6 +125,9 @@ var agentJobKindAllowlist = map[string]bool{
 	// deliberately and target by target rather than have it arrive with a
 	// version bump.
 	agentJobKindEndpointRenew:    true,
+	orderedrollout.JobOffer:      true,
+	orderedrollout.JobStep:       true,
+	orderedrollout.JobObserve:    true,
 	relay.KindPQCPosture:         true,
 	relay.KindPQCPostureRollback: true,
 	// A5: agent self-upgrade. Every row is narrowed to ONE agent by
@@ -133,6 +152,8 @@ var agentJobKindAllowlist = map[string]bool{
 	// A162: relay-executed AD CS CA database read. Counts return; rows stay
 	// on the domain-joined relay.
 	relay.KindADCSDatabase: true,
+	// One page of a forest read for a migration across forests.
+	relay.KindADCSForestRead: true,
 	// A162: AD CS revocation through certutil on the issuer's relay.
 	relay.KindADCSRevoke: true,
 	// N1: an approved decision on a pending AD CS request, on the issuer's relay.
@@ -157,6 +178,24 @@ var agentJobKindAllowlist = map[string]bool{
 	relay.KindAccessGatewayWebSession: true,
 }
 
+// Agent-only jobs stay in the operator's queue until a qualified agent
+// claims them. The five shared kinds have control-plane executors too.
+// Their handlers check the target, role and any permitted cloud fallback.
+// Enabling an agent changes its claim rights, never who can execute a kind.
+func agentOnlyDestinations() []string {
+	kinds := make([]string, 0, len(agentJobKindAllowlist))
+	for kind := range agentJobKindAllowlist {
+		switch kind {
+		case "connector.deploy", relay.KindConnectorTest, relay.KindConnectorRollback, relay.KindConnectorRightSize, relay.KindDiscoveryRun:
+			continue
+		default:
+			kinds = append(kinds, kind)
+		}
+	}
+	sort.Strings(kinds)
+	return kinds
+}
+
 // agentJobKindUpgrade is the self-upgrade kind (epic A5).
 const agentJobKindUpgrade = "agent.upgrade"
 
@@ -166,7 +205,15 @@ const agentJobKindEndpointRenew = "endpoint.renew"
 // The claim role gate and API capability census share the executable agent's
 // role declarations. A kind omitted there is refused at claim time.
 // Connector-specific host/appliance locality remains a separate target gate.
-var agentJobKindVantage = relay.ShippedJobVantages()
+var agentJobKindVantage = withRolloutVantages(relay.ShippedJobVantages())
+
+// The rollout jobs run on a host for a server and on a relay for an appliance.
+func withRolloutVantages(shipped map[string][]string) map[string][]string {
+	for _, kind := range []string{orderedrollout.JobOffer, orderedrollout.JobStep, orderedrollout.JobObserve} {
+		shipped[kind] = []string{"host", "network"}
+	}
+	return shipped
+}
 
 // agentRolePermitsKind reports whether an agent holding roles may execute kind.
 // A kind with no declared vantage is refused rather than allowed: adding a job
@@ -221,7 +268,7 @@ func (a *agentService) ClaimJobs(ctx context.Context, req *transport.ClaimJobsRe
 	// recorded, because a host agent asking for relay work is either misconfigured
 	// or is the thing this gate exists to catch, and both are worth seeing.
 	permitted, refused := partitionByAgentRole(info.Roles, kinds)
-	if len(refused) > 0 {
+	if len(refused) > 0 && a.roleRefusals.first(roleRefusalKey(info.TenantID, info.CommonName, info.Roles, refused), time.Now()) {
 		a.recordAgentJobEvent(ctx, info.TenantID, "agent.jobs.role_refused", map[string]any{
 			"agent": info.CommonName, "roles": info.Roles, "refused_kinds": refused,
 		})
@@ -280,6 +327,10 @@ func (a *agentService) ClaimJobs(ctx context.Context, req *transport.ClaimJobsRe
 			limit = remaining
 		}
 	}
+	kinds, err = a.withholdUpgradeOutsideWindow(ctx, info.TenantID, kinds)
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "rollout maintenance windows are unavailable")
+	}
 	claimed, err := a.store.ClaimAgentJobs(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), kinds, info.Roles, limit, lease, time.Now().UTC())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "claim agent jobs: %v", err)
@@ -296,6 +347,30 @@ func (a *agentService) ClaimJobs(ctx context.Context, req *transport.ClaimJobsRe
 		// and must never hold it: shipping ciphertext it has no key for is
 		// pointless at best, and at worst it is a copy of the credential sitting
 		// on a host, waiting for a future key compromise to make it readable.
+		// A step of an ordered rollout goes out only while its run still waits for
+		// it. This is asked before the copy of a key is added to it.
+		if a.claimedRolloutJob != nil && (job.Destination == orderedrollout.JobStep || job.Destination == orderedrollout.JobOffer ||
+			job.Destination == agentJobKindEndpointRenew) {
+			verdict, err := a.claimedRolloutJob(ctx, info.TenantID, job.Destination, job.Payload)
+			if err != nil {
+				return nil, status.Error(codes.Unavailable, "the run of this job cannot be read")
+			}
+			if verdict == orderedRolloutRecall {
+				if err := a.store.CancelOrderedRolloutJob(ctx, info.TenantID, job.IdempotencyKey); err != nil {
+					return nil, status.Error(codes.Unavailable, "a job that nobody waits for cannot be taken back")
+				}
+			}
+			// A job that stays on the queue holds no lease: it would count against
+			// what this agent may hold, and keep the work that ends its wait away.
+			if verdict == orderedRolloutKeep {
+				if err := a.store.ReleaseAgentJobClaim(ctx, info.TenantID, job.IdempotencyKey, time.Now().Add(lease)); err != nil {
+					return nil, status.Error(codes.Unavailable, "a job that has to wait cannot be set back")
+				}
+			}
+			if verdict != orderedRolloutHandOut {
+				continue
+			}
+		}
 		var payload []byte
 		var projectErr error
 		switch job.Destination {
@@ -310,6 +385,9 @@ func (a *agentService) ClaimJobs(ctx context.Context, req *transport.ClaimJobsRe
 		default:
 			payload, projectErr = a.projectClaimedJobPayloadContext(ctx, job)
 		}
+		if projectErr == nil && job.Destination == orderedrollout.JobStep && a.handOutSealedCopy != nil {
+			payload, projectErr = a.handOutSealedCopy(ctx, info.TenantID, payload)
+		}
 		if projectErr != nil {
 			// A job whose envelope cannot be built is not handed out at all.
 			// Leaving it claimed is correct: the lease lapses and it returns.
@@ -323,6 +401,11 @@ func (a *agentService) ClaimJobs(ctx context.Context, req *transport.ClaimJobsRe
 				continue
 			}
 			if err := a.startSSHCollection(ctx, info.TenantID, info.CommonName, job.IdempotencyKey, payload); err != nil {
+				continue
+			}
+		}
+		if job.Destination == inspectiondiscovery.Destination {
+			if !agentHasRole(info.Roles, "network") || a.startInspectionDiscovery(ctx, info.TenantID, info.CommonName, job.IdempotencyKey, payload) != nil {
 				continue
 			}
 		}
@@ -576,6 +659,23 @@ func AgentClaimableJobKinds(configured []string) map[string]bool {
 	if out[relay.KindEndpointContain] {
 		out[relay.KindEndpointRecoveryCheck] = true
 	}
+	// A host trusted to renew certificates may also confirm, read-only, that
+	// an operator-installed certificate is served before managed renewal
+	// begins. It changes nothing on the host and reports digests only.
+	if out[agentJobKindEndpointRenew] {
+		// A renewal with a key in an appliance's HSM ends with the removal of
+		// the key before it; an agent's asking for that job also says that it
+		// carries the code.
+		out[connector.ApplianceHSMRemoveKind] = true
+		out[relay.KindEndpointInstallationCheck] = true
+		// An ordered rollout renews through the key home and these jobs.
+		out[orderedrollout.JobOffer], out[orderedrollout.JobStep], out[orderedrollout.JobObserve] = true, true, true
+	}
+	// An agent that puts a certificate on its host looks at the listener afterwards. The
+	// repeated look, for a listener that only the host can reach, asks for no more trust.
+	if out[agentJobKindEndpointRenew] || out["connector.deploy"] || out[relay.KindEndpointVerify] {
+		out[relay.KindEndpointLocalVerify] = true
+	}
 	return out
 }
 
@@ -590,9 +690,23 @@ func AgentClaimableJobKinds(configured []string) map[string]bool {
 // belongs beside itself.
 func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerCertInfo,
 	agentID string, req *transport.ReportJobResultRequest, now time.Time) (*transport.ReportJobResultResponse, error) {
+	// A restore that was done is a fact about the server, also when the lease ran
+	// out while the control plane was away. Nobody else took the job: record it.
+	if err := a.store.RenewLapsedRestoreClaim(ctx, info.TenantID, agentID, req.JobID, req.Attempt, now, now.Add(agentJobDefaultLease)); err != nil {
+		return nil, status.Errorf(codes.Unavailable, "keep the restore's claim: %v", err)
+	}
 	claim, held, err := a.store.AgentJobClaimForResult(ctx, info.TenantID, agentID, req.JobID, req.Attempt, now)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "load agent job claim: %v", err)
+	}
+	if held && claim.Destination == agentJobKindUpgrade {
+		// The rollout may have stopped since the agent last asked: its hand-over
+		// is then only recorded, and the agent installs nothing.
+		stopped, err := a.store.AgentUpgradeOrderStopped(ctx, info.TenantID, req.JobID)
+		if err != nil {
+			return nil, status.Errorf(codes.Unavailable, "check the rollout of this order: %v", err)
+		}
+		held = !stopped
 	}
 	if !held {
 		return a.acceptLateTerminalReceipt(ctx, info, agentID, req, now)
@@ -603,6 +717,22 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 	if hostReprotectJob(claim) && req.Outcome != transport.JobOutcomeVerified {
 		return a.refuseExecutedReportPermanently(ctx, info, agentID, claim, req, now,
 			errors.New("CA re-protection requires a signed verified served-leaf readback"))
+	}
+	if req, err = a.takeHeldHSMReport(ctx, info, req); err != nil {
+		return nil, err
+	}
+
+	if claim.Destination == relay.KindDiscoveryRun {
+		recording, done, err := a.holdScanReport(ctx, info.TenantID, agentID, req, now)
+		if err != nil {
+			return nil, err
+		}
+		if done == nil {
+			// Another send of this report has just ended. What it left decides this one.
+			return a.acceptExecutedReport(ctx, info, agentID, req, now)
+		}
+		defer done()
+		ctx = recording
 	}
 
 	if ingestErr := a.ingestExecutedReport(ctx, info, agentID, claim, req); ingestErr != nil {
@@ -628,10 +758,10 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 		if claim.Destination == relay.KindRevocationProbe && errors.Is(ingestErr, errRevocationReportRefused) {
 			return a.failRefusedRevocationReport(ctx, info, agentID, claim, req, now, ingestErr)
 		}
-		return nil, status.Errorf(codes.Internal, "ingest signed agent result: %v", ingestErr)
+		return a.resultNotRecorded(ctx, info, agentID, claim, req, now, ingestErr, "ingest signed agent result")
 	}
 	if err := a.recordCertificateCustodyFromJob(ctx, info, claim, req); err != nil {
-		return nil, status.Errorf(codes.Internal, "record signed certificate custody: %v", err)
+		return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "record signed certificate custody")
 	}
 	if pqcCertificateJob(claim) {
 		if a.recordPQCCertificateResult == nil {
@@ -650,15 +780,24 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 	}
 
 	if receiptErr := a.recordAgentConnectorDelivery(ctx, info, claim, req); receiptErr != nil {
-		return nil, status.Errorf(codes.Internal, "record signed agent connector delivery: %v", receiptErr)
+		return a.resultNotRecorded(ctx, info, agentID, claim, req, now, receiptErr, "record signed agent connector delivery")
 	}
 	if claim.Destination == agentJobKindEndpointRenew && a.completeHostRenewal != nil {
 		if err := a.completeHostRenewal(ctx, info.TenantID, claim.Payload, req.Outcome, &store.RenewalAttempt{JobID: req.JobID, Attempt: req.Attempt}); err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return nil, status.Errorf(codes.Unavailable, "complete host-managed lifecycle: %v", err)
+			if lifecycleUndecided(err) {
+				if a.logger != nil {
+					a.logger.Warn("the lifecycle did not take the result of a finished host job yet; the agent sends the report again",
+						slog.String("tenant_id", info.TenantID), slog.Int64("job_id", req.JobID), slog.Int("attempt", req.Attempt),
+						slog.String("cause", err.Error()))
+				}
+				return nil, status.Error(codes.Unavailable, "the lifecycle could not take the result yet; retry the same report")
 			}
 			return a.refuseExecutedReportPermanently(ctx, info, agentID, claim, req, now, err)
 		}
+	}
+
+	if err := a.recordExecutedReportResult(ctx, info, claim, req); err != nil {
+		return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "record signed job result")
 	}
 
 	if err := a.recordVerifiedReceipt(ctx, info, req, claim.Destination, now); err != nil {
@@ -706,6 +845,68 @@ func (a *agentService) acceptExecutedReport(ctx context.Context, info mtls.PeerC
 	}
 	a.recordExecutedReportObservations(ctx, info, agentID, claim, req, now)
 	return &transport.ReportJobResultResponse{Accepted: true}, nil
+}
+
+// recordExecutedReportResult records the answers that a job's receipt is: a restore and a
+// target test. It runs before the claim is retired, so that the agent sends the report
+// again when the answer could not be stored.
+func (a *agentService) recordExecutedReportResult(ctx context.Context, info mtls.PeerCertInfo,
+	claim store.AgentJobResultClaim, req *transport.ReportJobResultRequest) error {
+	switch {
+	case claim.Destination == "connector.test" && a.recordDryRun != nil:
+		// D5: a dry run's whole output is its plan. C0487: the receipt names the
+		// connector and target the control plane queued, never the ones the agent
+		// says it tested.
+		if plan, ok := dryRunPlanForJob(claim.Payload, req.Detail, info.CommonName); ok {
+			return a.recordDryRun(ctx, info.TenantID, info.CommonName, claim.IdempotencyKey, plan)
+		}
+	case claim.Destination == "connector.rollback" && a.recordRollback != nil:
+		// D4: the receipt is written from the job payload rather than from the
+		// agent's report, so an agent cannot name another target as fact. An executed
+		// report may carry the closed legacy-object phrase (A45).
+		return a.recordRollbackFromJob(ctx, info.TenantID, info.CommonName, req.JobID, req.Attempt,
+			claim.IdempotencyKey, req.Outcome, strings.TrimSpace(req.Detail))
+	}
+	return nil
+}
+
+// scanRecordTimeout bounds how long recording one scan's report may take, and
+// scanResendWait how long a second send of the same report waits for it.
+const (
+	scanRecordTimeout = 5 * time.Minute
+	scanResendWait    = 15 * time.Second
+)
+
+// holdScanReport lets a scan's report be recorded to its end. A report of many findings can take
+// longer than the few seconds the agent waits for the answer. Ending the work with that wait left
+// the findings written and the run "running" until the job was offered again, so the recording
+// keeps going and the claim is extended for it. A second send meanwhile waits; when the first has
+// ended, both the function that ends the hold and the error are nil.
+func (a *agentService) holdScanReport(ctx context.Context, tenantID, agentID string,
+	req *transport.ReportJobResultRequest, now time.Time) (context.Context, func(), error) {
+	key := tenantID + "/" + strconv.FormatInt(req.JobID, 10)
+	ended := make(chan struct{})
+	if first, busy := a.scansRecording.LoadOrStore(key, ended); busy {
+		wait, stop := context.WithTimeout(ctx, scanResendWait)
+		defer stop()
+		select {
+		case <-first.(chan struct{}):
+			return nil, nil, nil
+		case <-wait.Done():
+			return nil, nil, status.Error(codes.Unavailable, "this scan report is still being recorded; send it again shortly")
+		}
+	}
+	recording, cancel := context.WithTimeout(context.WithoutCancel(ctx), scanRecordTimeout)
+	done := func() {
+		cancel()
+		a.scansRecording.Delete(key)
+		close(ended)
+	}
+	if _, err := a.store.ExtendAgentJobClaim(recording, tenantID, agentID, req.JobID, req.Attempt, now, now.Add(scanRecordTimeout)); err != nil {
+		done()
+		return nil, nil, status.Error(codes.Unavailable, "the job claim could not be extended; send the report again")
+	}
+	return recording, done, nil
 }
 
 // failInconsistentDiscoveryReport retains the signed original, then closes
@@ -780,7 +981,7 @@ func (a *agentService) failRefusedRevocationReport(ctx context.Context, info mtl
 // these callbacks add audit and verification observations.
 func (a *agentService) recordExecutedReportObservations(ctx context.Context, info mtls.PeerCertInfo, agentID string,
 	claim store.AgentJobResultClaim, req *transport.ReportJobResultRequest, now time.Time) {
-	destination, idemKey := claim.Destination, claim.IdempotencyKey
+	destination := claim.Destination
 	// The receipt travels WITH the event, not beside it. An event that says
 	// an agent executed a deploy, with the agent's own signature over that
 	// exact claim in the same row, is checkable by anyone later. Store the
@@ -813,33 +1014,12 @@ func (a *agentService) recordExecutedReportObservations(ctx context.Context, inf
 	}
 	a.attachJobReceipt(executed, info, req)
 	a.recordAgentJobEvent(ctx, info.TenantID, "agent.job.executed", executed)
-	// D5: a dry-run's whole output is its plan, and the relay carries it in
-	// Detail. It becomes a delivery receipt an operator can read rather than
-	// an event nobody looks at, and the status distinguishes "a deploy would
-	// work" from "a deploy would not" — reporting only that the JOB
-	// succeeded would bury the answer the operator asked for.
-	if destination == "connector.test" && a.recordDryRun != nil {
-		// C0487: the receipt names the connector and target the control
-		// plane queued, never the ones the agent says it tested.
-		if plan, ok := dryRunPlanForJob(claim.Payload, req.Detail); ok {
-			a.recordDryRun(ctx, info.TenantID, info.CommonName, idemKey, plan)
-		}
-	}
 	// D2 + D4: the deploy applied and the listener is not serving it. That is
 	// the one condition under which a rollback is unambiguously the right
 	// response, and it is the decision D4's executed re-bind was waiting for.
 	// Opt-in per target — see maybeAutoRollbackAfterVerifyFailure.
 	if req.Outcome == transport.JobOutcomeVerifyFailed && (destination == "connector.deploy" || destination == agentJobKindEndpointRenew) {
 		a.maybeAutoRollbackAfterVerifyFailure(ctx, info.TenantID, agentID, claim, req.CredentialFingerprint)
-	}
-	// D4: a re-bind that actually happened. The receipt is written from the
-	// JOB payload rather than from the agent's report, because the payload
-	// is what the control plane itself queued — an agent cannot name a
-	// different target in its result and have that recorded as fact.
-	if destination == "connector.rollback" && a.recordRollback != nil {
-		// An executed report may carry the closed legacy-object phrase (A45);
-		// verified reports carry their transcript, which the receipt ignores.
-		a.recordRollbackFromJob(ctx, info.TenantID, info.CommonName, req.JobID, req.Attempt, idemKey, req.Outcome, strings.TrimSpace(req.Detail))
 	}
 }
 
@@ -909,24 +1089,55 @@ func (a *agentService) recordAgentConnectorDelivery(
 		fingerprint = ""
 		detail = "attempt failed on enrolled agent " + info.CommonName + "; delivery is not confirmed"
 		if safe := a.agentDetailForHistory(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), req); safe != "" {
+			safe, err := a.withOwnReason(ctx, info.TenantID, req.JobID, safe)
+			if err != nil {
+				return err
+			}
 			detail += ": " + safe
 		}
 	}
 	adopted := ""
 	if !failed {
 		var err error
-		if adopted, err = a.recordAdoptedHostPredecessor(ctx, info, intent, req); err != nil {
+		if adopted, err = a.recordAdoptedHostPredecessor(ctx, info, intent, fingerprint, req); err != nil {
 			return err
 		}
 	}
 	receiptID := evidenceID("connector-delivery", info.TenantID, claim.IdempotencyKey, req.JobID)
+	receiptKey, outboxID := claim.IdempotencyKey, outboxPtr(req.JobID)
+	if failed && a.store != nil {
+		// An attempt that did not get as far as the installation says nothing about
+		// what an earlier attempt of this job put on the host. It gets its own receipt.
+		installed, err := a.store.JobInstalledCertificate(ctx, info.TenantID, req.JobID)
+		if err != nil {
+			return err
+		}
+		if installed {
+			receiptKey = fmt.Sprintf("%s:failed-attempt:%d", claim.IdempotencyKey, req.Attempt)
+			receiptID, outboxID = evidenceID("connector-delivery", info.TenantID, receiptKey, req.JobID), nil
+		}
+	}
+	warn := false
+	if failed && a.store != nil && identityID != nil && refusalNeedsPerson(detail) {
+		var err error
+		if warn, err = a.refusalIsDue(ctx, info.TenantID, *identityID, claim.Destination, req); err != nil {
+			return err
+		}
+	}
+	if !failed {
+		note, err := softwareKeyNote(ctx, a.store, info.TenantID, intent.TargetID)
+		if err != nil {
+			return err
+		}
+		detail += note
+	}
 	eventKey := fmt.Sprintf("%s:attempt:%d", claim.IdempotencyKey, req.Attempt)
 	eventID, err := a.retainedEvidenceID(ctx, "connector-delivery-agent-event", info.TenantID, eventKey, req.JobID)
 	if err != nil {
 		return err
 	}
 	_, err = a.orch.RecordConnectorDeliveryWithEventID(ctx, info.TenantID, eventID, store.ConnectorDeliveryReceipt{
-		ID: receiptID, OutboxID: outboxPtr(req.JobID), IdentityID: identityID,
+		ID: receiptID, OutboxID: outboxID, IdentityID: identityID,
 		// endpoint.renew is the agent job kind, not an operator-facing delivery
 		// destination. Both first host issuance and later renewal are certificate
 		// deliveries and belong to the same identity-bound connector.deploy
@@ -937,11 +1148,22 @@ func (a *agentService) recordAgentConnectorDelivery(
 		Attempts: req.Attempt, Reason: reason,
 		Detail:             detail,
 		RollbackRef:        rollbackRef,
-		IdempotencyKey:     claim.IdempotencyKey,
+		IdempotencyKey:     receiptKey,
 		AdoptedPredecessor: adopted,
 	})
 	if err != nil {
 		return err
+	}
+	if warn {
+		a.warnRefusedInstallation(ctx, info.TenantID, *identityID, intent.Target, req.JobID, detail)
+	}
+	// A host's own renewal job moves the lifecycle itself (completeHostRenewal).
+	if claim.Destination == "connector.deploy" && identityID != nil {
+		if err := followDelivery(ctx, a.orch, a.store, a.outbox, info.TenantID, deliveryOutcome{identityID: *identityID,
+			fingerprint: fingerprint, delivered: !failed, unverified: req.Outcome == transport.JobOutcomeVerifyFailed,
+			told: true, detail: detail}); err != nil {
+			return err
+		}
 	}
 	if (req.Outcome != transport.JobOutcomeVerified && req.Outcome != transport.JobOutcomeVerifyFailed) || req.EvidenceDigest == "" {
 		return nil
@@ -1008,6 +1230,12 @@ func (a *agentService) ingestExecutedReport(
 	if ingestErr != nil {
 		return ingestErr
 	}
+	if isRolloutJob(claim.Destination) {
+		if a.rolloutJobReport == nil {
+			return errors.New("ordered rollout result receiver is not configured")
+		}
+		return a.rolloutJobReport(ctx, info.TenantID, claim.Destination, claim.Payload, req.Detail, false)
+	}
 	switch claim.Destination {
 	case relay.KindWindowsDependentRotation:
 		return a.ingestServiceDependentRotation(ctx, info, agentID, claim, req)
@@ -1059,6 +1287,8 @@ func (a *agentService) ingestExecutedReport(
 		return a.recordEndpointPurgeResult(ctx, info, claim, req, result)
 	case relay.KindEndpointRecoveryCheck:
 		return a.recordEndpointRecoveryCheckResult(ctx, info, claim, req)
+	case relay.KindEndpointInstallationCheck:
+		return a.recordInstallationCheckResult(ctx, info, claim, req)
 	case relay.KindConnectorRightSize:
 		return a.ingestRightSizeReport(ctx, info.TenantID, claim, req)
 	case relay.KindTrustDistribute:
@@ -1094,7 +1324,7 @@ func (a *agentService) ingestExecutedReport(
 			return errors.New("deployment verification receiver is not configured")
 		}
 		return a.recordDeployVerification(ctx, info.TenantID, info.CommonName, claim, req)
-	case relay.KindEndpointVerify:
+	case relay.KindEndpointVerify, relay.KindEndpointLocalVerify:
 		if a.recordEndpointVerification == nil {
 			return errors.New("endpoint verification receiver is not configured")
 		}
@@ -1134,6 +1364,11 @@ func (a *agentService) ingestExecutedReport(
 			return errors.New("CA database result receiver is not configured")
 		}
 		return a.recordADCSDatabase(ctx, info.TenantID, info.CommonName, claim.IdempotencyKey, claim.Payload, req.Detail)
+	case relay.KindADCSForestRead:
+		if req.Outcome != transport.JobOutcomeExecuted {
+			return errors.New("a forest read result needs a terminal executed report")
+		}
+		return a.recordADCSForestPage(ctx, info.TenantID, info.CommonName, claim.Payload, req.Detail)
 	case relay.KindADCSRevoke:
 		// A162: the revocation's report is checked against its job before the
 		// job closes; the revocation's own delivery records it.
@@ -1166,14 +1401,16 @@ func (a *agentService) ingestExecutedReport(
 			return nil
 		}
 		return a.endGatewaySession(ctx, info.TenantID, claim.Payload, req.Detail, req.Attempt)
-	case relay.KindDiscoveryRun, sshcollection.Destination, relay.KindADCSInventory, relay.KindADCSNestedGroups, relay.KindADCSEndpointProbe:
+	case relay.KindDiscoveryRun, sshcollection.Destination, inspectiondiscovery.Destination, relay.KindADCSInventory, relay.KindADCSNestedGroups, relay.KindADCSEndpointProbe:
 		return a.ingestDiscoveryJobReport(ctx, info, claim, req)
 	case relay.KindRevocationProbe:
 		if a.recordRevocationHealth == nil {
 			return errors.New("revocation health result receiver is not configured")
 		}
 		return a.recordRevocationHealth(ctx, info.TenantID, info.CommonName, claim.IdempotencyKey, claim.Payload, req.Detail, req.EvidenceDigest)
-	case "connector.test", agentJobKindUpgrade, relay.KindAgentSelfCheck:
+	case "connector.test", agentJobKindUpgrade, relay.KindAgentSelfCheck, connector.ApplianceHSMRemoveKind:
+		// A removal of HSM keys is recorded from the report before this point.
+		//
 		// Nothing to apply before the lease closes: the signed receipt and the
 		// observations recorded after it (recordExecutedReportObservations) are
 		// the whole record.
@@ -1268,6 +1505,9 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 	if !held {
 		return a.acceptLateTerminalReceipt(ctx, info, agentID, req, now)
 	}
+	if req, err = a.takeHeldHSMReport(ctx, info, req); err != nil {
+		return nil, err
+	}
 	if claim.Destination == relay.KindWindowsDependentRotation {
 		if err := a.ingestServiceDependentRotation(ctx, info, agentID, claim, req); err != nil {
 			return nil, status.Error(codes.Unavailable, "native dependent failure observation could not be retained")
@@ -1290,13 +1530,40 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 			return nil, status.Error(codes.Unavailable, "native inventory failure could not be retained")
 		}
 	}
+	// The run of an ordered rollout says why its key home failed, in the agent's
+	// words; the lifecycle below only hears that it failed.
+	if claim.Destination == agentJobKindEndpointRenew && a.keyHomeFailed != nil {
+		if err := a.keyHomeFailed(ctx, info.TenantID, claim.Payload, a.agentDetailForHistory(ctx, info.TenantID, agentID, req)); err != nil {
+			return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "take the failed renewal into its run")
+		}
+	}
 	migrationHandled, detail, err := a.recordFailedJobOutcome(ctx, info, agentID, claim, req)
 	if err != nil {
-		return nil, err
+		return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "record failed agent job outcome")
+	}
+	a.reportHeldKeyFailure(ctx, info, claim, req.JobID, detail)
+	if err := a.recordRefusedKey(ctx, info.TenantID, claim, req); err != nil {
+		return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "record where the key is held")
 	}
 	permanent, terminalReason := a.failedJobDisposition(ctx, info, claim, req, migrationHandled, detail)
+	if claim.Destination == "connector.rollback" && a.recordRollback != nil {
+		// The agent's reported detail is a closed-set reason for this kind, so it
+		// classifies contact. It is not free text and is not rendered as the
+		// agent's words.
+		if err := a.recordRollbackFromJob(ctx, info.TenantID, info.CommonName, req.JobID, req.Attempt, claim.IdempotencyKey,
+			transport.JobOutcomeFailed, strings.TrimSpace(req.Detail)); err != nil {
+			return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "record failed restore result")
+		}
+	}
 	if err := a.recordVerifiedReceipt(ctx, info, req, claim.Destination, now); err != nil {
 		return nil, status.Error(codes.Unavailable, "signed job receipt could not be stored; retry the same report")
+	}
+	// The run hears before the job is closed, as for an executed one: a job that
+	// is closed while its run still waits is never answered.
+	if isRolloutJob(claim.Destination) && a.rolloutJobReport != nil {
+		if err := a.rolloutJobReport(ctx, info.TenantID, claim.Destination, claim.Payload, req.Detail, true); err != nil {
+			return a.resultNotRecorded(ctx, info, agentID, claim, req, now, err, "take the failed rollout job into its run")
+		}
 	}
 	var ok bool
 	var releaseErr error
@@ -1304,7 +1571,7 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 		// C0483: a reason that is still the agent's raw text is redacted the
 		// way the event log is (a credential-bearing attempt gets the closed
 		// marker) and capped before it reaches outbox.last_error.
-		if terminalReason == strings.TrimSpace(req.Detail) {
+		if reported, _ := transport.SplitHostDetail(req.Detail); terminalReason == strings.TrimSpace(reported) {
 			if claim.Destination == relay.KindMDMCheckIn {
 				// The check-in's failure reason is the operator-facing
 				// answer by design (N9); it is still secret-redacted and
@@ -1321,20 +1588,23 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 	if releaseErr != nil {
 		return nil, status.Errorf(codes.Internal, "release agent job: %v", releaseErr)
 	}
-
-	if ok && a.recordRollback != nil {
-		if dest, derr := a.store.AgentJobDestination(ctx, info.TenantID, req.JobID); derr == nil && dest == "connector.rollback" {
-			// The agent's reported detail is a closed-set reason for this
-			// kind, so it classifies contact. It is not free text and is
-			// not rendered as the agent's words.
-			a.recordRollbackFromJob(ctx, info.TenantID, info.CommonName, req.JobID, req.Attempt, "",
-				transport.JobOutcomeFailed, strings.TrimSpace(req.Detail))
+	if ok && !permanent && claim.Destination == agentJobKindEndpointRenew && a.parkKeyHomeJob != nil {
+		a.parkKeyHomeJob(ctx, info.TenantID, claim.IdempotencyKey, claim.Payload)
+	}
+	if ok && permanent && claim.Destination == agentJobKindEndpointRenew {
+		// A host renewal that ended before delivering closes its run now. If
+		// this fails, the recovery worker derives the same result from history.
+		if err := a.recordHostRotationResult(ctx, info.TenantID, req.JobID); err != nil && !errors.Is(err, errHostRotationLookupPending) && a.logger != nil {
+			a.logger.Warn("record failed host rotation", slog.String("tenant_id", info.TenantID), slog.Int64("job_id", req.JobID), slog.String("error", err.Error()))
 		}
 	}
+
 	if ok {
+		history := a.agentDetailForHistory(ctx, info.TenantID, agentID, req)
+		a.logFailedJob(info, claim, req, history, permanent)
 		failed := map[string]any{
 			"agent": info.CommonName, "job_id": req.JobID,
-			"detail": a.agentDetailForHistory(ctx, info.TenantID, agentID, req),
+			"detail": history,
 		}
 		// A failure receipt matters more than a success one, not less: it is
 		// the record that says a machine tried and could not, and it is the
@@ -1343,6 +1613,21 @@ func (a *agentService) acceptFailedReport(ctx context.Context, info mtls.PeerCer
 		a.recordAgentJobEvent(ctx, info.TenantID, "agent.job.failed", failed)
 	}
 	return &transport.ReportJobResultResponse{Accepted: ok}, nil
+}
+
+// logFailedJob writes one line per failed attempt, so a renewal that keeps
+// failing is visible in the server's own log and not only in the agent's.
+// history is the detail the tenant's history keeps, already redacted.
+func (a *agentService) logFailedJob(info mtls.PeerCertInfo, claim store.AgentJobResultClaim,
+	req *transport.ReportJobResultRequest, history string, ended bool) {
+	if a.logger == nil {
+		return
+	}
+	intent, _ := deployIntentForVerificationReceipt(claim.Payload)
+	a.logger.Warn("agent job attempt failed",
+		slog.String("tenant_id", info.TenantID), slog.String("agent", info.CommonName), slog.String("kind", claim.Destination),
+		slog.String("identity_id", intent.IdentityID), slog.String("target_id", intent.TargetID),
+		slog.Int64("job_id", req.JobID), slog.Int("attempt", req.Attempt), slog.Bool("retries", !ended), slog.String("reason", history))
 }
 
 // recordFailedJobOutcome runs every per-kind receiver for a failed report
@@ -1356,7 +1641,7 @@ func (a *agentService) recordFailedJobOutcome(ctx context.Context, info mtls.Pee
 	migrationHandled := false
 	if a.recordMigrationResult == nil {
 		if _, handled, decodeErr := decodeMigrationReceiptClaim(claim.Destination, claim.Payload); decodeErr != nil {
-			return false, "", status.Errorf(codes.Internal, "decode failed migration result: %v", decodeErr)
+			return false, "", fmt.Errorf("decode failed migration result: %w", decodeErr)
 		} else if handled {
 			return false, "", status.Error(codes.Internal, "migration result receiver is not configured")
 		}
@@ -1365,7 +1650,7 @@ func (a *agentService) recordFailedJobOutcome(ctx context.Context, info mtls.Pee
 			claim.IdempotencyKey, req.Attempt, claim.Payload, req.Outcome, req.Detail, req.EvidenceDigest,
 			req.CredentialFingerprint)
 		if err != nil {
-			return false, "", status.Errorf(codes.Internal, "ingest signed failed migration result: %v", err)
+			return false, "", fmt.Errorf("ingest signed failed migration result: %w", err)
 		}
 	}
 
@@ -1374,14 +1659,15 @@ func (a *agentService) recordFailedJobOutcome(ctx context.Context, info mtls.Pee
 			return false, "", status.Error(codes.Internal, "record SSH trust failure")
 		}
 	}
-	detail := strings.TrimSpace(req.Detail)
+	phrase, _ := transport.SplitHostDetail(req.Detail)
+	detail := strings.TrimSpace(phrase)
 	if claim.Destination == relay.KindPQCPosture || claim.Destination == relay.KindPQCPostureRollback {
 		if a.recordPQCPostureResult == nil {
 			return false, "", status.Error(codes.Internal, "PQC host posture result receiver is not configured")
 		}
 		if err := a.recordPQCPostureResult(ctx, info.TenantID, agentID, claim, req,
 			string(jobReceiptStatement(info, req).Canonical()), info.FingerprintSHA256); err != nil {
-			return false, "", status.Errorf(codes.Internal, "ingest signed failed PQC host posture: %v", err)
+			return false, "", fmt.Errorf("ingest signed failed PQC host posture: %w", err)
 		}
 	}
 	if err := a.recordFailedPQCCertificateResult(ctx, info, agentID, claim, req); err != nil {
@@ -1389,44 +1675,57 @@ func (a *agentService) recordFailedJobOutcome(ctx context.Context, info mtls.Pee
 	}
 	if claim.Destination == relay.KindEndpointContain {
 		if err := a.recordEndpointContainmentFailure(ctx, info, claim, req); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record failed endpoint containment: %v", err)
+			return false, "", fmt.Errorf("record failed endpoint containment: %w", err)
 		}
 	}
 	if claim.Destination == relay.KindEndpointPurge {
 		if err := a.recordEndpointPurgeFailure(ctx, info, claim, req); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record failed endpoint purge: %v", err)
+			return false, "", fmt.Errorf("record failed endpoint purge: %w", err)
 		}
 	}
 	if claim.Destination == relay.KindConnectorTakedown {
 		if err := a.recordConnectorTakedownFailure(ctx, info, claim, req); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record failed connector takedown: %v", err)
+			return false, "", fmt.Errorf("record failed connector takedown: %w", err)
 		}
 	}
 	if claim.Destination == relay.KindEndpointRecoveryCheck {
 		if err := a.recordEndpointRecoveryCheckFailure(ctx, info, claim, req); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record failed recovery check: %v", err)
+			return false, "", fmt.Errorf("record failed recovery check: %w", err)
+		}
+	}
+	if claim.Destination == relay.KindEndpointInstallationCheck {
+		if err := a.recordInstallationCheckFailure(ctx, info, claim, req); err != nil {
+			return false, "", fmt.Errorf("record failed installation check: %w", err)
 		}
 	}
 	if err := a.recordDistrustRemovalFailure(ctx, info, claim, req); err != nil {
-		return false, "", status.Errorf(codes.Internal, "record failed distrusted root removal: %v", err)
+		return false, "", fmt.Errorf("record failed distrusted root removal: %w", err)
 	}
 	if claim.Destination == relay.KindConnectorRightSize && a.recordRightSize != nil {
 		// A64: a relay's failure closes the operation; the operator re-runs the
 		// playbook rather than the queue retrying a mutation the endpoint
 		// already refused.
 		if err := a.recordRightSize(ctx, info.TenantID, req.JobID, req.Attempt, claim.Payload, nil, strings.TrimSpace(req.Detail)); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record failed connector right-size: %v", err)
+			return false, "", fmt.Errorf("record failed connector right-size: %w", err)
 		}
 	}
 	// Keep the exact failed attempt in the identity timeline before releasing
 	// its lease. A projection failure leaves the signed result retryable;
 	// response loss reuses the same event ID instead of duplicating history.
 	if err := a.recordAgentConnectorDelivery(ctx, info, claim, req); err != nil {
-		return false, "", status.Errorf(codes.Internal, "record failed agent connector delivery: %v", err)
+		return false, "", fmt.Errorf("record failed agent connector delivery: %w", err)
 	}
 	if claim.Destination == agentJobKindEndpointRenew && a.completeHostRenewal != nil {
 		if err := a.completeHostRenewal(ctx, info.TenantID, claim.Payload, req.Outcome, &store.RenewalAttempt{JobID: req.JobID, Attempt: req.Attempt}); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record failed host-managed lifecycle: %v", err)
+			return false, "", fmt.Errorf("record failed host-managed lifecycle: %w", err)
+		}
+	}
+	if claim.Destination == inspectiondiscovery.Destination {
+		if a.recordInspectionDiscovery == nil {
+			return false, "", errors.New("inspection discovery failure receiver is unavailable")
+		}
+		if err := a.recordInspectionDiscovery(ctx, info.TenantID, info.CommonName, claim.IdempotencyKey, claim.Payload, "", ""); err != nil {
+			return false, "", err
 		}
 	}
 	if claim.Destination == sshcollection.Destination {
@@ -1447,7 +1746,7 @@ func (a *agentService) recordFailedJobOutcome(ctx context.Context, info mtls.Pee
 		}
 		if err := a.recordCMDBSyncFailure(ctx, info.TenantID, claim.IdempotencyKey,
 			claim.Payload, req.Attempt, time.Unix(req.IssuedAtUnix, 0).UTC(), cmdbDetail); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record CMDB page failure: %v", err)
+			return false, "", fmt.Errorf("record CMDB page failure: %w", err)
 		}
 	}
 	if claim.Destination == agentJobKindTicketSync {
@@ -1460,10 +1759,29 @@ func (a *agentService) recordFailedJobOutcome(ctx context.Context, info mtls.Pee
 		}
 		if err := a.recordTicketSyncFailure(ctx, info.TenantID, claim.IdempotencyKey,
 			claim.Payload, req.Attempt, time.Unix(req.IssuedAtUnix, 0).UTC(), ticketDetail); err != nil {
-			return false, "", status.Errorf(codes.Internal, "record ticket page failure: %v", err)
+			return false, "", fmt.Errorf("record ticket page failure: %w", err)
 		}
 	}
 	return migrationHandled, detail, nil
+}
+
+// Only return a fixed public phrase for the exact matching failure and job
+// kind. Do not retain any extra agent text after a credential redemption.
+func deviceSaveFailure(kind, detail string) string {
+	switch kind {
+	case "connector.deploy", agentJobKindEndpointRenew, relay.KindConnectorRollback:
+		switch detail {
+		case transport.DeviceSaveBlocked:
+			return transport.DeviceSaveBlocked
+		case transport.DeviceSaveUnconfirmed:
+			return transport.DeviceSaveUnconfirmed
+		}
+	case relay.KindConnectorTakedown:
+		if detail == transport.DeviceSaveUnconfirmed {
+			return transport.DeviceSaveUnconfirmed
+		}
+	}
+	return ""
 }
 
 // failedJobDisposition decides whether a failed report retires the job or
@@ -1481,10 +1799,21 @@ func (a *agentService) failedJobDisposition(ctx context.Context, info mtls.PeerC
 	// A failed containment report may follow an attempted stop whose after
 	// probes could not complete. Re-executing it without an operator review
 	// would repeat an ambiguous emergency action indefinitely.
-	permanent := migrationHandled || claim.Destination == sshcollection.Destination || claim.Destination == relay.KindEndpointContain ||
+	permanent := migrationHandled || isRolloutJob(claim.Destination) || claim.Destination == sshcollection.Destination ||
+		claim.Destination == inspectiondiscovery.Destination || claim.Destination == relay.KindEndpointContain ||
 		claim.Destination == relay.KindEndpointPurge || claim.Destination == relay.KindConnectorTakedown ||
 		claim.Destination == relay.KindPQCPosture || claim.Destination == relay.KindPQCPostureRollback
 	terminalReason := detail
+	// The key in use stops the next attempt the same way. The renewal is held
+	// until a new reading of the destination says otherwise.
+	if reading, ok := keyRefusalFor(req); ok {
+		return true, keyStorageRefused(reading)
+	}
+	// Never replay a device-wide save across an operator review boundary.
+	// A new deployment or rollback must be authorized after reconciliation.
+	if reason := deviceSaveFailure(claim.Destination, req.Detail); reason != "" {
+		return true, reason
+	}
 	if claim.Destination == relay.KindEndpointContain {
 		terminalReason = "containment_failed"
 	}
@@ -1499,6 +1828,11 @@ func (a *agentService) failedJobDisposition(ctx context.Context, info mtls.PeerC
 	if claim.Destination == relay.KindEndpointRecoveryCheck {
 		permanent, terminalReason = true, "recovery_check_failed"
 	}
+	// A failed installation check is answered, not retried; the operator
+	// corrects the installation or destination and checks again.
+	if claim.Destination == relay.KindEndpointInstallationCheck {
+		permanent, terminalReason = true, "installation_check_failed"
+	}
 	if _, removal := distrustRemovalJob(claim); removal {
 		// A refused or failed removal is reviewed by an operator, never
 		// retried against the host's trust store unattended.
@@ -1510,6 +1844,11 @@ func (a *agentService) failedJobDisposition(ctx context.Context, info mtls.PeerC
 	// A162: a failed CA database read is answered with the relay's reason, not
 	// retried; the operator fixes the relay or the CA and reads again.
 	if claim.Destination == relay.KindADCSDatabase {
+		permanent = true
+	}
+	// A failed forest page is answered, not retried: the forest shows as
+	// unknown and the next read starts again.
+	if claim.Destination == relay.KindADCSForestRead {
 		permanent = true
 	}
 	// A162: a failed AD CS revocation attempt is answered, not reclaimed; the
@@ -1553,7 +1892,25 @@ func (a *agentService) failedJobDisposition(ctx context.Context, info mtls.PeerC
 	// A reclaimed host issuance whose retained key is gone cannot succeed on
 	// any later attempt; requeueing it would claim the same job forever.
 	if claim.Destination == agentJobKindEndpointRenew && detail == transport.HostRenewNoRetainedKeyDetail {
-		permanent, terminalReason = true, "host_key_not_retained"
+		permanent, terminalReason = true, store.OutboxLastErrorHostKeyNotRetained
+	}
+	// Another job's key holds the target's slot, so this job stopped before
+	// creating a key. A later attempt of the same job could only meet the rule
+	// above; end it now so the identity names the cause and Retry renewal
+	// queues a fresh job that tells the agent which keys it may release.
+	if claim.Destination == agentJobKindEndpointRenew && detail == transport.HostRenewSlotBusyDetail {
+		permanent, terminalReason = true, store.OutboxLastErrorHostSlotBusy
+	}
+	// A host that refused the paths or the material, or has no profile for file deploys, refuses
+	// them again on the next attempt. The job ends with that reason; a retry of the renewal
+	// after the repair starts a new one.
+	if claim.Destination == agentJobKindEndpointRenew && transport.HostRefusalAdvice(detail) != "" {
+		permanent, terminalReason = true, store.OutboxLastErrorHostRefused
+	}
+	// One job has one certificate; once that has expired uninstalled, only a new
+	// job can put a valid one on the host.
+	if claim.Destination == agentJobKindEndpointRenew && detail == transport.HostRenewCertificateExpiredDetail {
+		permanent, terminalReason = true, store.OutboxLastErrorHostCertificateExpired
 	}
 	if dest, derr := a.store.AgentJobDestination(ctx, info.TenantID, req.JobID); derr == nil &&
 		dest == "connector.rollback" && transport.RollbackReasonIsPermanent(detail) {
@@ -1687,10 +2044,37 @@ func jobReceiptStatement(info mtls.PeerCertInfo, req *transport.ReportJobResultR
 	return transport.JobReceiptStatement{
 		TenantID: info.TenantID, AgentCommonName: info.CommonName, JobID: signedJobID,
 		Attempt: req.Attempt, Outcome: strings.TrimSpace(req.Outcome), EvidenceDigest: req.EvidenceDigest,
-		DetailDigest: transport.DetailDigest(req.Detail), CredentialFingerprint: req.CredentialFingerprint,
+		DetailDigest: req.SignedDetailDigest(), CredentialFingerprint: req.CredentialFingerprint,
 		Custody: record, AdoptedPredecessorFingerprint: strings.TrimSpace(req.AdoptedPredecessorFingerprint),
 		IssuedAtUnix: req.IssuedAtUnix,
 	}
+}
+
+// adoptedFromStranger reports whether a certificate found on the host belongs to an
+// identity that the delivering one has nothing to do with. A replacement takes over the
+// files of the identity it replaces, so that identity's certificate is its predecessor,
+// and a rollback of the replacement restores it.
+func (a *agentService) adoptedFromStranger(ctx context.Context, tenantID, identityID, fingerprint string) (bool, error) {
+	bound, err := a.store.CertificateBoundToAnotherIdentity(ctx, tenantID, identityID, fingerprint)
+	if err != nil || !bound {
+		return bound, err
+	}
+	identity, err := a.store.GetIdentity(ctx, tenantID, identityID)
+	if err != nil {
+		return false, err
+	}
+	var attrs struct {
+		Replaces string `json:"endpoint_replaces_identity_id"`
+	}
+	if len(identity.Attributes) > 0 {
+		if err := json.Unmarshal(identity.Attributes, &attrs); err != nil {
+			return false, err
+		}
+	}
+	if attrs.Replaces == "" {
+		return true, nil
+	}
+	return a.store.CertificateBoundToAnotherIdentity(ctx, tenantID, attrs.Replaces, fingerprint)
 }
 
 // recordAdoptedHostPredecessor records the pair a host agent found installed
@@ -1698,9 +2082,11 @@ func jobReceiptStatement(info mtls.PeerCertInfo, req *transport.ReportJobResultR
 // signed fingerprint must match the public leaf that travels beside it; the
 // leaf is recorded as an observation so the predecessor is named in the
 // inventory and the rollback path can accept it. It returns the fingerprint
-// the receipt records, or "" when the report carried no adoption.
+// the receipt records, or "" when the report carried no adoption, or adopted a
+// certificate that belongs to another identity or shares no name with the
+// delivered one.
 func (a *agentService) recordAdoptedHostPredecessor(ctx context.Context, info mtls.PeerCertInfo,
-	intent relay.DeployIntent, req *transport.ReportJobResultRequest) (string, error) {
+	intent relay.DeployIntent, delivered string, req *transport.ReportJobResultRequest) (string, error) {
 	fingerprint := strings.ToLower(strings.TrimSpace(req.AdoptedPredecessorFingerprint))
 	if fingerprint == "" {
 		return "", nil
@@ -1716,19 +2102,41 @@ func (a *agentService) recordAdoptedHostPredecessor(ctx context.Context, info mt
 	if err != nil || strings.ToLower(leaf.SHA256Fingerprint) != fingerprint {
 		return "", errors.New("adopted predecessor leaf does not match the signed fingerprint")
 	}
+	// A host serves an end-entity certificate. A CA certificate here would let the host
+	// name an authority of its own, so it is not adopted; the delivery it reports stands.
+	if leaf.IsCA {
+		return "", nil
+	}
+	if ours, err := a.sharesADeliveredName(ctx, info.TenantID, delivered, leaf); err != nil || !ours {
+		return "", err
+	}
 	if a.orch == nil {
 		return "", errors.New("adopted predecessor recording is not configured")
 	}
 	// A pre-trstctl pair may already be in the inventory (discovered, or
 	// delivered to another target); the receipt names it without re-recording.
-	if _, err := a.store.GetCertificateByFingerprint(ctx, info.TenantID, fingerprint); err == nil {
+	if known, err := a.store.GetCertificateByFingerprint(ctx, info.TenantID, fingerprint); err == nil {
+		// A scan records a certificate without its bytes. Putting it back is checked
+		// against them, so keep the ones the host read from the files it replaced.
+		if len(known.CertificateDER) == 0 && a.orch != nil {
+			eventID := orchestrator.DiscoveryRelayEventID(info.TenantID, "host-adopted:"+intent.TargetID, "certificate-bytes:"+fingerprint)
+			if err := a.orch.RecordCertificateDERRecoveredWithEventID(ctx, info.TenantID, eventID, projections.CertificateDERRecovered{
+				CertificateID: known.ID, Fingerprint: fingerprint, Method: store.DERRecoveredFromEndpoint,
+				Evidence: "host-adopted:" + intent.TargetID, CertificateDER: der,
+			}); err != nil {
+				return "", fmt.Errorf("keep the adopted certificate's bytes: %w", err)
+			}
+		}
 		if intent.IdentityID != "" {
-			bound, err := a.store.CertificateBoundToAnotherIdentity(ctx, info.TenantID, intent.IdentityID, fingerprint)
+			bound, err := a.adoptedFromStranger(ctx, info.TenantID, intent.IdentityID, fingerprint)
 			if err != nil {
 				return "", err
 			}
 			if bound {
-				return "", errors.New("adopted predecessor is bound to another identity")
+				// The files at this path held the certificate of another identity, for example
+				// of a site that was closed and is set up again. The delivery happened, so it is
+				// recorded; the old certificate is not this identity's to restore or to revoke.
+				return "", nil
 			}
 		}
 		return fingerprint, nil
@@ -1737,12 +2145,12 @@ func (a *agentService) recordAdoptedHostPredecessor(ctx context.Context, info mt
 	}
 	notBefore, notAfter := leaf.NotBefore, leaf.NotAfter
 	if _, err := a.orch.RecordCertificate(ctx, info.TenantID, store.Certificate{
-		Subject: leaf.Subject, SANs: append([]string(nil), leaf.DNSNames...), Issuer: leaf.Issuer,
+		Subject: leaf.Subject, SANs: leaf.Names(), Issuer: leaf.Issuer,
 		Serial: leaf.SerialNumber, Fingerprint: fingerprint, KeyAlgorithm: leaf.KeyAlgorithm,
 		NotBefore: &notBefore, NotAfter: &notAfter,
-		DeploymentLocation: intent.Target, Source: "host-adopted:" + intent.Connector,
-		ObservationOnly: true, CertificateDER: der, CertificatePEM: append([]byte(nil), req.AdoptedPredecessorPEM...),
-		IssuanceIdempotencyKey: "host-adopted:" + intent.TargetID + ":" + fingerprint,
+		DeploymentLocation: intent.Target, Source: store.HostAdoptedKeyPrefix + intent.Connector,
+		ObservationOnly: true, CertificateDER: der, CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		IssuanceIdempotencyKey: store.HostAdoptedKeyPrefix + intent.TargetID + ":" + fingerprint,
 	}); err != nil {
 		return "", fmt.Errorf("record adopted predecessor: %w", err)
 	}
@@ -1778,6 +2186,9 @@ func (a *agentService) validateCertificateCustodyReceipt(ctx context.Context, in
 	expected, err := relay.HostRenewCustody(intent.Connector, intent.KeyCustody, info.CommonName)
 	if origin == custody.OriginAppliance {
 		expected, err = relay.ApplianceRenewCustody(info.CommonName), nil
+		if intent.NeedsApplianceHSM {
+			expected.Exportable = custody.NonExportable
+		}
 	}
 	if err != nil || *req.Custody != expected {
 		return "certificate custody differs from the renewal connector and authenticated agent"
@@ -1833,18 +2244,18 @@ func (a *agentService) attachJobReceipt(payload map[string]any, info mtls.PeerCe
 // control plane queued; a receipt built from what an agent said would let an
 // agent name a target it was never given and have that written into the
 // tenant's evidence chain as fact.
-func (a *agentService) recordRollbackFromJob(ctx context.Context, tenantID, agentName string, jobID int64, attempt int, idemKey, outcome, reason string) {
+func (a *agentService) recordRollbackFromJob(ctx context.Context, tenantID, agentName string, jobID int64, attempt int, idemKey, outcome, reason string) error {
 	if a.store == nil || a.recordRollback == nil {
-		return
+		return errors.New("restore result receiver is not configured")
 	}
 	payload, key, err := a.store.AgentJobPayload(ctx, tenantID, jobID)
 	if err != nil {
-		return
+		return err
 	}
 	if idemKey == "" {
 		idemKey = key
 	}
-	a.recordRollback(ctx, tenantID, agentName, jobID, attempt, idemKey, string(payload), outcome, reason)
+	return a.recordRollback(ctx, tenantID, agentName, jobID, attempt, idemKey, string(payload), outcome, reason)
 }
 
 // recordVerifiedReceipt stores the verified statement, signature and signer
@@ -1971,7 +2382,8 @@ func (a *agentService) recordAgentJobEvent(ctx context.Context, tenantID, eventT
 	if err != nil {
 		return
 	}
-	if (eventType == "agent.jobs.role_refused" || eventType == "agent.job.receipt.rejected") && a.store != nil {
+	// A host that was refused may ask again as fast as it likes; its refusals are bounded too.
+	if (eventType == "agent.jobs.role_refused" || eventType == "agent.job.receipt.rejected" || eventType == "agent.jobs.key_proof_refused") && a.store != nil {
 		info, peerErr := peerInfo(ctx)
 		if peerErr == nil {
 			// A malformed receipt can carry a large attacker-chosen outcome. Keep
@@ -2134,6 +2546,20 @@ func (a *agentService) projectClaimedJobPayload(job store.AgentJob) ([]byte, err
 }
 
 func (a *agentService) projectClaimedJobPayloadContext(ctx context.Context, job store.AgentJob) ([]byte, error) {
+	payload, err := a.projectJobIntent(ctx, job)
+	if err != nil {
+		return nil, err
+	}
+	if payload, err = a.withApplianceHSMPlan(ctx, job, payload); err != nil {
+		return nil, err
+	}
+	return a.withSoftwareKeyPermission(ctx, job, payload)
+}
+
+func (a *agentService) projectJobIntent(ctx context.Context, job store.AgentJob) ([]byte, error) {
+	if job.Destination == ticketintake.NoteJobKind {
+		return a.nameTicketDecider(ctx, job)
+	}
 	if job.Destination == relay.KindADCSNestedGroups || job.Destination == relay.KindADCSEndpointProbe {
 		if a.orch == nil {
 			return nil, errors.New("AD CS nested source verifier is unavailable")
@@ -2145,6 +2571,16 @@ func (a *agentService) projectClaimedJobPayloadContext(ctx context.Context, job 
 		return json.Marshal(command)
 	}
 
+	if job.Destination == inspectiondiscovery.Destination {
+		if a.orch == nil {
+			return nil, errors.New("inspection discovery source verifier is unavailable")
+		}
+		command, err := a.orch.BoundInspectionCommand(ctx, job.TenantID, job.IdempotencyKey, job.Payload)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(command)
+	}
 	if job.Destination == sshcollection.Destination {
 		if a.orch == nil {
 			return nil, errors.New("SSH collection source verifier is unavailable")
@@ -2224,9 +2660,35 @@ func (a *agentService) projectClaimedJobPayloadContext(ctx context.Context, job 
 //
 // An attempt that redeemed nothing never held a secret to echo, so its detail
 // flows through redaction as before.
+// agentDetailForHistory is the part of an agent's detail that history keeps:
+// the classified or redacted phrase, then the host's own bounded lines. An
+// attempt that redeemed a credential keeps neither.
 func (a *agentService) agentDetailForHistory(ctx context.Context, tenantID, agentID string, req *transport.ReportJobResultRequest) string {
+	phrase, lines := transport.SplitHostDetail(req.Detail)
+	kept := a.agentPhraseForHistory(ctx, tenantID, agentID, req, phrase)
+	if kept == "" || kept == agentDetailCredentialBearing || len(lines) == 0 {
+		return kept
+	}
+	for i := range lines {
+		lines[i] = redactAgentDetail(lines[i])
+	}
+	return transport.JoinHostDetail(kept, lines)
+}
+
+func (a *agentService) agentPhraseForHistory(ctx context.Context, tenantID, agentID string, req *transport.ReportJobResultRequest, phrase string) string {
+	// A stopped key change is a closed word and object names, checked field by
+	// field, so it is kept for an attempt that redeemed a credential too.
+	if reading, ok := keyRefusalFor(req); ok {
+		return connector.KeyRefusalPhrase + ". " + reading.Words()
+	}
 	if a.store != nil {
-		if req.Outcome == transport.JobOutcomeFailed && req.Detail == transport.CSRValidityRefusalDetail {
+		if req.Outcome == transport.JobOutcomeFailed && (phrase == transport.DeviceSaveBlocked || phrase == transport.DeviceSaveUnconfirmed) {
+			kind, err := a.store.AgentJobDestination(ctx, tenantID, req.JobID)
+			if reason := deviceSaveFailure(kind, phrase); err == nil && reason != "" {
+				return reason
+			}
+		}
+		if req.Outcome == transport.JobOutcomeFailed && phrase == transport.CSRValidityRefusalDetail {
 			kind, err := a.store.AgentJobDestination(ctx, tenantID, req.JobID)
 			if err == nil && kind == agentJobKindEndpointRenew {
 				return k8stls.SigningValidityRefused
@@ -2237,7 +2699,7 @@ func (a *agentService) agentDetailForHistory(ctx context.Context, tenantID, agen
 		// a leaf, so do not claim that no certificate was minted. Require the
 		// stored job kind and failed outcome; never trim, match a prefix or
 		// append agent-supplied bytes to this public classification.
-		if req.Outcome == transport.JobOutcomeFailed && req.Detail == "the control plane did not sign this host's request" {
+		if req.Outcome == transport.JobOutcomeFailed && phrase == "the control plane did not sign this host's request" {
 			kind, err := a.store.AgentJobDestination(ctx, tenantID, req.JobID)
 			if err == nil && kind == agentJobKindEndpointRenew {
 				return k8stls.SigningResultUnavailable
@@ -2250,7 +2712,7 @@ func (a *agentService) agentDetailForHistory(ctx context.Context, tenantID, agen
 			return agentDetailCredentialBearing
 		}
 	}
-	return redactAgentDetail(req.Detail)
+	return redactAgentDetail(phrase)
 }
 
 // redactAgentDetail strips secret-shaped material out of agent-supplied text
@@ -2319,4 +2781,62 @@ func boundedTerminalReason(reason string) string {
 		return string(r[:maxTerminalReasonRunes])
 	}
 	return reason
+}
+
+// roleRefusalWindow is how long an identical role refusal stays recorded.
+const roleRefusalWindow = time.Hour
+
+// refusalWindow remembers when each refusal key was last recorded. It is
+// bounded: past refusalWindowMax keys it forgets those older than the window,
+// and if every key is fresh it starts over (a refusal is then recorded again,
+// never lost).
+type refusalWindow struct {
+	mu   sync.Mutex
+	seen map[string]time.Time
+}
+
+const refusalWindowMax = 4096
+
+// first reports whether key should be recorded now: the first time, or once
+// the window has passed since it was last recorded.
+func (w *refusalWindow) first(key string, now time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if last, ok := w.seen[key]; ok && now.Sub(last) < roleRefusalWindow {
+		return false
+	}
+	if w.seen == nil || len(w.seen) >= refusalWindowMax {
+		kept := make(map[string]time.Time)
+		for k, at := range w.seen {
+			if now.Sub(at) < roleRefusalWindow && len(kept) < refusalWindowMax/2 {
+				kept[k] = at
+			}
+		}
+		w.seen = kept
+	}
+	w.seen[key] = now
+	return true
+}
+
+// roleRefusalKey names one agent asking for one set of kinds with one role set.
+func roleRefusalKey(tenantID, agent string, roles, refused []string) string {
+	r := slices.Clone(roles)
+	slices.Sort(r)
+	k := slices.Clone(refused)
+	slices.Sort(k)
+	return tenantID + "\x00" + agent + "\x00" + strings.Join(r, ",") + "\x00" + strings.Join(k, ",")
+}
+
+// withOwnReason replaces the host's lines under a refused proof with the control plane's
+// own reason, which the host's fixed phrase does not carry.
+func (a *agentService) withOwnReason(ctx context.Context, tenantID string, jobID int64, detail string) (string, error) {
+	phrase, _ := transport.SplitHostDetail(detail)
+	if phrase != transport.HostHeldKeyRefusedDetail || a.store == nil {
+		return detail, nil
+	}
+	reason, err := a.store.AgentJobRefusal(ctx, tenantID, jobID)
+	if err != nil || reason == "" {
+		return detail, err
+	}
+	return transport.JoinHostDetail(phrase, []string{reason}), nil
 }

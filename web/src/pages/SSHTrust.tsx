@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { PageHeader } from "@/components/PageHeader";
 import { ProgressiveTaskList } from "@/components/ProgressiveTaskList";
@@ -26,8 +26,10 @@ import { SSHHostTrustPanel } from "@/pages/ssh/SSHHostTrustPanel";
 import { SSHTrustFleetPanel } from "@/pages/ssh/SSHTrustFleetPanel";
 import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
+import { SSHKRLAdoptionPanel } from "@/pages/ssh/SSHKRLAdoptionPanel";
 import { SSHKRLFleetPanel } from "@/pages/ssh/SSHKRLFleetPanel";
 import { SSHRevocationWorkflow, type SSHRevocationSeed } from "@/pages/ssh/SSHRevocationWorkflow";
+import { who } from "@/lib/people";
 
 const rolloutStatuses: SSHTrustRolloutRequest["status"][] = ["planned", "validating", "health_passed", "rolled_back", "failed"];
 
@@ -98,13 +100,24 @@ export function SSHTrust() {
   const statusAccess = useProtocolOperation("getSSHStatus");
   const { runnable: canReadStatus } = statusAccess;
   const { runnable: canReadFleet } = useProtocolOperation("getSSHFleet");
-  const { runnable: canReadReceipts } = useProtocolOperation("getSSHKRLFleet");
+  const { runnable: canReadReceipts, checking: checkingReceipts } = useProtocolOperation("getSSHKRLFleet");
+  const [receiptReadFinished, setReceiptReadFinished] = useState(false);
+  const { key: locationKey, hash } = useLocation();
+  const requestedReports = hash === "#ssh-krl-fleet-heading";
   const [loadedStatus, setStatus] = useState<SSHStatus | null>(null);
   const status = canReadStatus ? loadedStatus : null;
   const [loadedFleet, setFleet] = useState<SSHFleetInventory | null>(null);
   const fleet = canReadFleet ? loadedFleet : null;
   const [loadedReceipts, setKRLFleet] = useState<SSHKRLFleet | null>(null);
   const krlFleet = canReadReceipts ? loadedReceipts : null;
+  const reportsAvailable = Boolean(krlFleet?.served && krlFleet.summary);
+  const showReportWarning = requestedReports && !checkingReceipts && (!canReadReceipts || receiptReadFinished) && !reportsAvailable;
+  useEffect(() => {
+    if (!requestedReports || !(reportsAvailable || showReportWarning)) return;
+    const heading = document.getElementById("ssh-krl-fleet-heading");
+    heading?.focus();
+    heading?.scrollIntoView?.({ block: "center" });
+  }, [locationKey, requestedReports, reportsAvailable, showReportWarning]);
   const [error, setError] = useState<string | null>(null);
   const [actionResult, setActionResult] = useState<string | null>(null);
   const [rollout, setRollout] = useState<SSHTrustRollout | null>(null);
@@ -117,7 +130,7 @@ export function SSHTrust() {
   const attestedRetryKey = useRef<string | null>(null);
   const [retirement, setRetirement] = useState<SSHHostRetirement | null>(null);
   const [sourceId, setSourceId] = useState("");
-  const [hosts, setHosts] = useState("edge-1.internal");
+  const [hosts, setHosts] = useState("");
   const [fingerprint, setFingerprint] = useState("");
   const [reloadCommand, setReloadCommand] = useState("systemctl reload sshd");
   const [healthCommand, setHealthCommand] = useState("ssh -o BatchMode=yes localhost true");
@@ -129,11 +142,11 @@ export function SSHTrust() {
   const [publicKey, setPublicKey] = useState("");
   const [keyId, setKeyId] = useState("jit-deployer");
   const [ttlSeconds, setTTLSeconds] = useState("900");
-  const [principals, setPrincipals] = useState("web");
-  const [sourceAddresses, setSourceAddresses] = useState("10.0.0.0/24");
-  const [forceCommand, setForceCommand] = useState("/usr/local/bin/deploy");
+  const [principals, setPrincipals] = useState("");
+  const [sourceAddresses, setSourceAddresses] = useState("");
+  const [forceCommand, setForceCommand] = useState("");
   const [revocationSeed, setRevocationSeed] = useState<SSHRevocationSeed>();
-  const [retireHost, setRetireHost] = useState("edge-1.internal");
+  const [retireHost, setRetireHost] = useState("");
   const [retireSourceId, setRetireSourceId] = useState("");
   const [retireRunId, setRetireRunId] = useState("");
   const [retireIdentityId, setRetireIdentityId] = useState("");
@@ -153,6 +166,7 @@ export function SSHTrust() {
     setStatus(null);
     setFleet(null);
     setKRLFleet(null);
+    setReceiptReadFinished(false);
     setError(null);
     Promise.allSettled([canReadStatus ? api.sshStatus() : null, canReadFleet ? api.sshFleet() : null, canReadReceipts ? api.sshKRLFleet() : null]).then(
       ([statusResult, fleetResult, krlFleetResult]) => {
@@ -163,6 +177,7 @@ export function SSHTrust() {
         // Host receipts are secondary, like the fleet inventory: a failure
         // leaves the panel out rather than hiding the workflow status.
         if (krlFleetResult.status === "fulfilled") setKRLFleet(krlFleetResult.value);
+        setReceiptReadFinished(canReadReceipts);
 
         // The status response says whether SSH exists at all; the fleet response
         // is secondary inventory. During overload both can fail, and Promise.all
@@ -315,7 +330,7 @@ export function SSHTrust() {
               {t("sshTrust.certificate.taskAction")}
             </Button>
           ) : workflowUnavailable ? (
-            <Link className={buttonVariants()} to="/protocols">
+            <Link className={buttonVariants()} to="/protocols?setup=ssh">
               {t("sshTrust.page.setupAction")}
             </Link>
           ) : null
@@ -353,6 +368,13 @@ export function SSHTrust() {
               {t("sshTrust.readiness.readyHeading")}
             </h2>
             <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t("sshTrust.readiness.readyBody")}</p>
+            {status.host_principals_configured === false && <p className="mt-2 text-sm text-status-warning">{t("sshTrust.policy.noHosts")}</p>}
+            {status.user_principals_configured === false && <p className="mt-2 text-sm text-status-warning">{t("sshTrust.policy.noUsers")}</p>}
+            {(status.host_principals_configured === false || status.user_principals_configured === false) && (
+              <Link to="/protocols?setup=ssh" className="mt-2 inline-block text-sm text-primary underline">
+                {t("sshTrust.policy.setup")}
+              </Link>
+            )}
           </div>
           <p className="text-sm text-muted-foreground">
             {t("sshTrust.readiness.technicalSummary", { revoked: status.revoked_count, attestors: attestors.length })}
@@ -388,6 +410,11 @@ export function SSHTrust() {
       {fleet?.host_trust && <SSHHostTrustPanel view={fleet.host_trust} />}
 
       {krlFleet && <SSHKRLFleetPanel fleet={krlFleet} />}
+      {showReportWarning ? (
+        <p id="ssh-krl-fleet-heading" tabIndex={-1} className="text-sm text-status-warning" role="status">
+          {t("command.action.hostReportsMissing")}
+        </p>
+      ) : null}
 
       {fleet && (
         <section aria-labelledby="ssh-fleet-heading" className="grid gap-3 border-y border-border py-4">
@@ -471,7 +498,7 @@ export function SSHTrust() {
 
           {activeTask === "certificate" && (
             <div id="task-panel-certificate" className="border-y border-border py-4">
-              <SSHCertificateWorkflow onIssued={setRevocationSeed} />
+              <SSHCertificateWorkflow onIssued={setRevocationSeed} status={status} />
             </div>
           )}
 
@@ -604,9 +631,13 @@ export function SSHTrust() {
                   <textarea
                     id="ssh-attested-principals"
                     className="ui-input min-h-20 font-mono text-xs"
+                    aria-describedby="ssh-attested-allowed"
                     value={principals}
                     onChange={(event) => setPrincipals(event.target.value)}
                   />
+                  <p id="ssh-attested-allowed" className="text-caption text-muted-foreground">
+                    {status?.user_principals?.length ? t("sshTrust.policy.allowedUsers", { names: status.user_principals.join(", ") }) : null}
+                  </p>
                 </div>
                 <div className="grid gap-1 text-sm">
                   <label htmlFor="ssh-attested-source-addresses">{t("sshTrust.attested.sourceAddresses")}</label>
@@ -680,7 +711,7 @@ export function SSHTrust() {
                       </div>
                       <div>
                         <dt className="text-caption text-muted-foreground">{t("sshTrust.attested.approver")}</dt>
-                        <dd className="mt-1 wrap-break-word font-mono text-sm">{exactAttestedPlan.approver}</dd>
+                        <dd className="mt-1 wrap-break-word font-mono text-sm">{who(exactAttestedPlan.approver, exactAttestedPlan.approver_person)}</dd>
                       </div>
                     </dl>
                     <p className="text-sm text-muted-foreground">{t("workloads.attested.proofDeferred")}</p>
@@ -767,6 +798,8 @@ export function SSHTrust() {
                   setActionResult(`krl:${next.krl_version}`);
                 }}
               />
+
+              <SSHKRLAdoptionPanel />
 
               <section aria-labelledby="retire-heading" className="grid gap-3 border-y border-border py-4">
                 <div>

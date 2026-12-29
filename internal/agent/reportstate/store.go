@@ -122,7 +122,8 @@ func Open(path, binding string) (*Store, error) {
 // ErrInvalidPending: it is renamed, intact and still sealed, to
 // set-aside-<UTC>.state in the same directory and is never sent under the
 // current binding. It returns that path, or "" when nothing needed moving; a
-// report that opens stays in place for the agent to send. At most
+// report that opens stays in place for the agent to send, unless the control
+// plane refused it (NoteRefused), which the operator may also set aside. At most
 // setAsideLimit reports are kept aside. The agent must not be running.
 func SetAsideUnopenable(path, binding string) (string, error) {
 	s, err := lockStore(path, binding)
@@ -131,7 +132,20 @@ func SetAsideUnopenable(path, binding string) (string, error) {
 	}
 	defer func() { _ = s.Close() }()
 	err = s.load()
-	if err == nil || (!errors.Is(err, ErrUnopenable) && !errors.Is(err, ErrInvalidPending)) {
+	if err == nil {
+		// A report that opens is the agent's to send, unless the control
+		// plane refused it: then the operator may decide to set it aside.
+		pending, readErr := s.read()
+		if readErr != nil || pending == nil {
+			return "", readErr
+		}
+		defer pending.Destroy()
+		if !s.refusedPending(pending) {
+			return "", nil
+		}
+		return s.setAsideKept(time.Now())
+	}
+	if !errors.Is(err, ErrUnopenable) && !errors.Is(err, ErrInvalidPending) {
 		return "", err
 	}
 	return s.setAside(time.Now())
@@ -440,6 +454,7 @@ func (s *Store) Acknowledge(value Observation) error {
 	if err := s.root.Remove("pending.state"); err != nil {
 		return err
 	}
+	_ = s.root.Remove(refusalFile)
 	if err := syncDirectory(s.root); err != nil {
 		s.fault = err
 		return err

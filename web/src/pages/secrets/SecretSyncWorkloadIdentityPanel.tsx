@@ -13,7 +13,7 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime } from "@/i18n/format";
 import { useTranslation } from "@/i18n/I18nProvider";
-import { api, type SecretSyncWorkloadIdentitySource, type SecretSyncWorkloadIdentitySourceRequest } from "@/lib/api";
+import { api, type SecretSyncTargetCatalog, type SecretSyncWorkloadIdentitySource, type SecretSyncWorkloadIdentitySourceRequest } from "@/lib/api";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { apiProblemMessage } from "@/lib/apiProblem";
 
@@ -87,7 +87,7 @@ const wizardFields: Record<number, Array<keyof SourceValues>> = {
   3: ["proofRef", "trustSourceId", "enabled"],
 };
 
-export function SecretSyncWorkloadIdentityPanel() {
+export function SecretSyncWorkloadIdentityPanel({ catalog }: { catalog?: SecretSyncTargetCatalog | null }) {
   const { t } = useTranslation();
   const canRead = useCan("secrets:read");
   const canWrite = useCan("secrets:write");
@@ -95,9 +95,14 @@ export function SecretSyncWorkloadIdentityPanel() {
   const available = typeof api.secretSyncWorkloadIdentitySources === "function";
   const sources = useApiQuery(["secret-sync-workload-identities"], api.secretSyncWorkloadIdentitySources, { enabled: canRead && available });
   const trustSources = useApiQuery(["workload-attester-trust-sources"], api.workloadAttesterTrustSources, { enabled: canRead && available });
-  const targets = useApiQuery(["secret-sync-targets"], api.secretSyncTargets, { enabled: canRead && available });
+  // On the sync page all destinations must come from the same observation.
+  // A supplied null means the page has no catalog yet, even if a previous
+  // standalone query still has cached targets.
+  const standalone = useApiQuery(["secret-sync-targets"], api.secretSyncTargets, { enabled: catalog === undefined && canRead && available });
+  const targets = catalog === undefined ? standalone.data : catalog;
   const [step, setStep] = useState(1);
   const [editingID, setEditingID] = useState<string | null>(null);
+  const [opened, setOpened] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState<string | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -126,10 +131,10 @@ export function SecretSyncWorkloadIdentityPanel() {
 
   const providerTargets = useMemo(
     () =>
-      (targets.data?.targets ?? []).filter(
+      (targets?.targets ?? []).filter(
         (target) => target.configured && target.capabilities.includes("workload-identity") && target.platform.toLowerCase().includes(selectedProvider),
       ),
-    [selectedProvider, targets.data],
+    [selectedProvider, targets],
   );
   const oidcTrustSources = useMemo(
     () =>
@@ -167,6 +172,7 @@ export function SecretSyncWorkloadIdentityPanel() {
       enabled: source.enabled,
     });
     setEditingID(source.id);
+    setOpened(source.edit_revision);
     setStep(1);
     setOperationError(null);
     setNotice(null);
@@ -202,7 +208,7 @@ export function SecretSyncWorkloadIdentityPanel() {
     };
     try {
       if (editingID) {
-        await api.updateSecretSyncWorkloadIdentitySource(editingID, input);
+        await api.updateSecretSyncWorkloadIdentitySource(editingID, { ...input, edit_revision: opened });
         setNotice(t("secrets.wif.updated"));
       } else {
         await api.createSecretSyncWorkloadIdentitySource(input);

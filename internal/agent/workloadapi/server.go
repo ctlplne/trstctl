@@ -3,9 +3,11 @@
 package workloadapi
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"strings"
@@ -21,7 +23,9 @@ import (
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/grpcdrain"
 	"trstctl.com/trstctl/internal/protocols/spiffe/workloadpb"
+	"trstctl.com/trstctl/internal/protocols/spiffe/workloadstream"
 )
 
 // The Workload API, served on the host that runs the workloads (epic B3).
@@ -45,6 +49,12 @@ import (
 // upward is explicit and small.
 type Upstream interface {
 	FetchWorkloadSVID(ctx context.Context, publicKeyDER []byte, selectors, audience []string) (*SVIDSet, error)
+}
+
+// JWTBundleUpstream is the optional second call of an Upstream: the trust domain's JWT signing
+// keys as a JWKS document. An Upstream without it answers a JWT bundle stream as not served.
+type JWTBundleUpstream interface {
+	FetchJWTBundle(ctx context.Context) (trustDomain string, jwks []byte, err error)
 }
 
 // SVIDSet is what the control plane issued.
@@ -93,7 +103,7 @@ const (
 // Short on purpose. Workloads reconnect — that is what a Workload API client
 // does — so the cost of cutting a stream is one reconnect, and the cost of
 // waiting is a restart that appears to hang.
-const shutdownGrace = 2 * time.Second
+const shutdownGrace = grpcdrain.Grace
 
 // Server is the host-local SPIFFE Workload API.
 type Server struct {
@@ -103,11 +113,71 @@ type Server struct {
 	// show per-host Workload API health. Nil disables reporting.
 	onIssue func(spiffeID string, selectors []string)
 	limiter *issueLimiter
+	cache   *svidCache
+	streams *streamLimiter
+	// jwtRefresh is how often an open JWT bundle stream asks the control plane for the keys.
+	jwtRefresh time.Duration
+
+	// The entries the control plane says this host may serve. allowed is nil
+	// until it has said; changed closes when an identity was taken back.
+	entriesMu sync.Mutex
+	allowed   map[string]string
+	applied   string
+	changed   chan struct{}
 }
 
 // New builds the host-local Workload API server.
 func New(up Upstream, onIssue func(string, []string)) *Server {
-	return &Server{up: up, onIssue: onIssue, limiter: newIssueLimiter(issueBurst, issueRefillEvery)}
+	return &Server{
+		up: up, onIssue: onIssue, limiter: newIssueLimiter(issueBurst, issueRefillEvery),
+		cache: newSVIDCache(), streams: newStreamLimiter(maxOpenStreams, maxStreamsPerUID),
+		jwtRefresh: defaultJWTBundleRefresh, changed: make(chan struct{}),
+	}
+}
+
+// AppliedEntries is the digest of the set of entries this server has taken.
+func (s *Server) AppliedEntries() string {
+	s.entriesMu.Lock()
+	defer s.entriesMu.Unlock()
+	return s.applied
+}
+
+// ApplyEntries takes the set of identities this host may serve, keyed by SPIFFE
+// ID with the digest of each entry's terms. It forgets the keys of identities
+// that are gone or changed and ends or renews the streams that carried them.
+func (s *Server) ApplyEntries(digest string, allowed map[string]string) {
+	s.entriesMu.Lock()
+	s.allowed, s.applied = maps.Clone(allowed), digest
+	if s.allowed == nil {
+		s.allowed = map[string]string{}
+	}
+	current := s.allowed
+	s.entriesMu.Unlock()
+	if s.cache.withdraw(current) {
+		s.entriesMu.Lock()
+		close(s.changed)
+		s.changed = make(chan struct{})
+		s.entriesMu.Unlock()
+	}
+}
+
+func (s *Server) entryTerms() map[string]string {
+	s.entriesMu.Lock()
+	defer s.entriesMu.Unlock()
+	return maps.Clone(s.allowed)
+}
+
+func (s *Server) identitiesChanged() <-chan struct{} {
+	s.entriesMu.Lock()
+	defer s.entriesMu.Unlock()
+	return s.changed
+}
+
+// WithJWTBundleRefresh sets how often an open JWT bundle stream asks the control plane for the
+// keys, so that a rotated key reaches a workload within that time, and returns s.
+func (s *Server) WithJWTBundleRefresh(every time.Duration) *Server {
+	s.jwtRefresh = every
+	return s
 }
 
 // Serve runs the Workload API on a UDS until ctx is canceled.
@@ -134,33 +204,20 @@ func (s *Server) Serve(ctx context.Context, socketPath string) error {
 	}
 	// Credentials that attest at the handshake: a connection whose peer cannot
 	// be identified never reaches a handler.
-	grpcServer := grpc.NewServer(serverOptions()...)
+	grpcServer := grpc.NewServer(s.serverOptions()...)
 	workloadpb.RegisterSpiffeWorkloadAPIServer(grpcServer, s)
 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		<-ctx.Done()
-		// Graceful first, then forced. GracefulStop waits for open connections
-		// to finish, and a Workload API connection is long-lived by design — the
-		// X.509 stream stays open so the server can push a rotated SVID ahead of
-		// expiry. Waiting on it unboundedly would mean one idle workload could
-		// stop the agent from ever shutting down, which turns a routine restart
-		// into a hang an operator has to go kill by hand.
-		stopped := make(chan struct{})
-		go func() {
-			grpcServer.GracefulStop()
-			close(stopped)
-		}()
-		select {
-		case <-stopped:
-		case <-time.After(shutdownGrace):
-			grpcServer.Stop()
-			<-stopped
-		}
+		// A Workload API connection is long-lived by design, so a graceful stop
+		// alone would wait for as long as one idle workload holds its stream.
+		grpcdrain.Stop(grpcServer, shutdownGrace)
 	}()
 	err = grpcServer.Serve(ln)
 	<-done
+	s.cache.close()
 	if err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 		return err
 	}
@@ -181,14 +238,14 @@ const (
 	maxAudienceBytes = 256
 )
 
-func serverOptions() []grpc.ServerOption {
+func (s *Server) serverOptions() []grpc.ServerOption {
 	b := newBulkhead(maxInflightCalls, perCallTimeout)
 	return []grpc.ServerOption{
 		grpc.Creds(udsPeerCredentials{}),
 		grpc.MaxConcurrentStreams(maxConcurrentStreams),
 		grpc.MaxRecvMsgSize(maxRequestBytes),
 		grpc.UnaryInterceptor(b.unary),
-		grpc.StreamInterceptor(b.stream),
+		grpc.StreamInterceptor(s.streamInterceptor),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 10 * time.Second}),
 		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionIdle: 10 * time.Minute}),
 	}
@@ -253,13 +310,19 @@ func (l *issueLimiter) allow(key string) bool {
 	return true
 }
 
-func (s *Server) admitIssue(ctx context.Context, selectors []string) error {
+// peerKey names the attested workload: its user and what the kernel says about it.
+func peerKey(ctx context.Context, selectors []string) string {
 	key := strings.Join(selectors, "\x00")
 	if p, ok := peer.FromContext(ctx); ok {
 		if info, ok := p.AuthInfo.(peerAuthInfo); ok {
 			key = fmt.Sprintf("%d|%s", info.identity.UID, key)
 		}
 	}
+	return key
+}
+
+func (s *Server) admitIssue(ctx context.Context, selectors []string) error {
+	key := peerKey(ctx, selectors)
 	if s.limiter != nil && !s.limiter.allow(key) {
 		return status.Error(codes.ResourceExhausted, "workloadapi: too many SVID requests from this workload; retry later")
 	}
@@ -297,23 +360,57 @@ func (b *bulkhead) unary(ctx context.Context, req any, _ *grpc.UnaryServerInfo, 
 	return handler(ctx, req)
 }
 
-func (b *bulkhead) stream(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-	release, err := b.admit()
+// Streams are open for as long as a workload runs, so they take no in-flight
+// slot and carry no deadline. They are counted instead: in all, and per user.
+const (
+	maxOpenStreams   = 64
+	maxStreamsPerUID = 16
+)
+
+type streamLimiter struct {
+	mu     sync.Mutex
+	total  int
+	perUID map[int]int
+	maxAll int
+	maxUID int
+}
+
+func newStreamLimiter(maxAll, maxUID int) *streamLimiter {
+	return &streamLimiter{perUID: map[int]int{}, maxAll: maxAll, maxUID: maxUID}
+}
+
+func (l *streamLimiter) admit(uid int) (release func(), err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.total >= l.maxAll || l.perUID[uid] >= l.maxUID {
+		return nil, status.Error(codes.ResourceExhausted, "workloadapi: too many open streams; close the ones you no longer use")
+	}
+	l.total++
+	l.perUID[uid]++
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.total--
+		if l.perUID[uid]--; l.perUID[uid] <= 0 {
+			delete(l.perUID, uid)
+		}
+	}, nil
+}
+
+func (s *Server) streamInterceptor(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+	uid := -1
+	if p, ok := peer.FromContext(ss.Context()); ok {
+		if info, ok := p.AuthInfo.(peerAuthInfo); ok {
+			uid = info.identity.UID
+		}
+	}
+	release, err := s.streams.admit(uid)
 	if err != nil {
 		return err
 	}
 	defer release()
-	ctx, cancel := context.WithTimeout(ss.Context(), b.timeout)
-	defer cancel()
-	return handler(srv, deadlineStream{ServerStream: ss, ctx: ctx})
+	return handler(srv, ss)
 }
-
-type deadlineStream struct {
-	grpc.ServerStream
-	ctx context.Context
-}
-
-func (d deadlineStream) Context() context.Context { return d.ctx }
 
 // requireSecurityHeader enforces the mandatory workload.spiffe.io:true metadata.
 //
@@ -352,9 +449,56 @@ func attest(ctx context.Context) ([]string, error) {
 	return info.identity.Selectors(), nil
 }
 
-// FetchX509SVID streams X.509-SVIDs to the calling workload.
-func (s *Server) FetchX509SVID(_ *workloadpb.X509SVIDRequest, stream workloadpb.SpiffeWorkloadAPI_FetchX509SVIDServer) error {
-	ctx := stream.Context()
+// retryWhileValid is how long a stream waits to ask again after a renewal
+// failed while the certificate it already sent is still good.
+const retryWhileValid = 10 * time.Second
+
+// mint asks the control plane for the workload's SVIDs.
+//
+// The key is generated HERE, on the machine that runs the workload asking for
+// it, in locked memory (AN-8); only its public half crosses the network, and
+// only its PKCS#8 encoding crosses the local socket to the process that will
+// use it.
+func (s *Server) mint(selectors []string) func(context.Context) (*issued, error) {
+	return func(ctx context.Context) (*issued, error) {
+		if err := s.admitIssue(ctx, selectors); err != nil {
+			return nil, err
+		}
+		key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "workloadapi: generate workload key: %v", err)
+		}
+		callCtx, cancel := context.WithTimeout(ctx, perCallTimeout)
+		defer cancel()
+		terms := s.entryTerms()
+		set, err := s.up.FetchWorkloadSVID(callCtx, key.Public().DER, selectors, nil)
+		if err != nil {
+			key.Destroy()
+			return nil, err
+		}
+		if set == nil || len(set.X509) == 0 {
+			key.Destroy()
+			return nil, status.Error(codes.PermissionDenied, "workloadapi: no identity issued for this workload")
+		}
+		is, err := newIssued(key, set)
+		if err != nil {
+			return nil, err
+		}
+		is.terms = terms
+		if s.onIssue != nil {
+			for _, svid := range set.X509 {
+				s.onIssue(svid.SPIFFEID, selectors)
+			}
+		}
+		return is, nil
+	}
+}
+
+// watchIssued keeps a stream open for the workload's SVIDs. It calls send each
+// time the workload has a new set, which is at the first call, at half of the
+// certificate's life, and when another stream of the same workload has renewed.
+// A workload that reconnects is given the certificate that is still good.
+func (s *Server) watchIssued(ctx context.Context, send func(*issued) error) error {
 	if err := requireSecurityHeader(ctx); err != nil {
 		return err
 	}
@@ -362,49 +506,57 @@ func (s *Server) FetchX509SVID(_ *workloadpb.X509SVIDRequest, stream workloadpb.
 	if err != nil {
 		return err
 	}
-	if err := s.admitIssue(ctx, selectors); err != nil {
-		return err
-	}
-
-	// The key is generated HERE, on the machine that runs the workload asking
-	// for it. It is a LockedSigner (AN-8) destroyed before this call returns;
-	// only its public half crosses the network, and only its PKCS#8 encoding
-	// crosses the local socket to the process that will use it.
-	key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
-	if err != nil {
-		return status.Errorf(codes.Internal, "workloadapi: generate workload key: %v", err)
-	}
-	defer key.Destroy()
-
-	set, err := s.up.FetchWorkloadSVID(ctx, key.Public().DER, selectors, nil)
-	if err != nil {
-		return err
-	}
-	if set == nil || len(set.X509) == 0 {
-		return status.Error(codes.PermissionDenied, "workloadapi: no identity issued for this workload")
-	}
-
-	keyPKCS8, err := key.PKCS8()
-	if err != nil {
-		return status.Errorf(codes.Internal, "workloadapi: marshal workload key: %v", err)
-	}
-	defer secret.Wipe(keyPKCS8)
-
-	resp := &workloadpb.X509SVIDResponse{}
-	for _, svid := range set.X509 {
-		resp.Svids = append(resp.Svids, &workloadpb.X509SVID{
-			SpiffeId:    svid.SPIFFEID,
-			X509Svid:    concatDER(svid.CertChainDER),
-			X509SvidKey: append([]byte(nil), keyPKCS8...),
-			Bundle:      concatDER(set.Bundle),
-			Hint:        svid.Hint,
-		})
-		if s.onIssue != nil {
-			s.onIssue(svid.SPIFFEID, selectors)
+	key := peerKey(ctx, selectors)
+	var sent *issued
+	return workloadstream.LoopWake(ctx, s.identitiesChanged, func(ctx context.Context) (time.Duration, error) {
+		cur, err := s.cache.current(ctx, key, s.mint(selectors))
+		if err != nil {
+			if sent != nil && !sent.retired() && time.Now().Before(sent.notAfter) {
+				return retryWhileValid, nil
+			}
+			return 0, err
 		}
-	}
-	defer destroyX509SVIDResponse(resp)
-	return stream.Send(resp)
+		if cur != sent {
+			if err := send(cur); err != nil {
+				return 0, err
+			}
+			sent = cur
+		}
+		return workloadstream.Wait(time.Now(), cur.renewAt), nil
+	})
+}
+
+// FetchX509SVID streams X.509-SVIDs to the calling workload.
+func (s *Server) FetchX509SVID(_ *workloadpb.X509SVIDRequest, stream workloadpb.SpiffeWorkloadAPI_FetchX509SVIDServer) error {
+	return s.watchIssued(stream.Context(), func(is *issued) error {
+		resp, err := is.response()
+		if err != nil {
+			return err
+		}
+		defer destroyX509SVIDResponse(resp)
+		return stream.Send(resp)
+	})
+}
+
+// FetchX509Bundles streams the trust domain's X.509 bundle to a workload that
+// has an identity here. It sends again when the bundle in a renewed set differs.
+func (s *Server) FetchX509Bundles(_ *workloadpb.X509BundlesRequest, stream workloadpb.SpiffeWorkloadAPI_FetchX509BundlesServer) error {
+	var last []byte
+	return s.watchIssued(stream.Context(), func(is *issued) error {
+		if len(is.set.X509) == 0 {
+			return nil
+		}
+		id, err := crypto.ParseSPIFFEID(is.set.X509[0].SPIFFEID)
+		if err != nil {
+			return status.Errorf(codes.Internal, "workloadapi: issued SPIFFE ID: %v", err)
+		}
+		raw := concatDER(is.set.Bundle)
+		if last != nil && bytes.Equal(raw, last) {
+			return nil
+		}
+		last = raw
+		return stream.Send(&workloadpb.X509BundlesResponse{Bundles: map[string][]byte{id.Host: raw}})
+	})
 }
 
 // FetchJWTSVID issues JWT-SVIDs for the calling workload.
@@ -447,6 +599,40 @@ func (s *Server) FetchJWTSVID(ctx context.Context, req *workloadpb.JWTSVIDReques
 		}
 	}
 	return out, nil
+}
+
+// defaultJWTBundleRefresh is how often an open JWT bundle stream asks the control plane for the
+// keys, so that a rotated key reaches a workload within that time.
+const defaultJWTBundleRefresh = 30 * time.Second
+
+// FetchJWTBundles streams the trust domain's JWT signing keys, as go-spiffe's JWT source and
+// spiffe-helper read them. The keys are public, so the caller needs no identity here, only the
+// security header. The stream sends again when the keys change.
+func (s *Server) FetchJWTBundles(_ *workloadpb.JWTBundlesRequest, stream workloadpb.SpiffeWorkloadAPI_FetchJWTBundlesServer) error {
+	ctx := stream.Context()
+	if err := requireSecurityHeader(ctx); err != nil {
+		return err
+	}
+	up, ok := s.up.(JWTBundleUpstream)
+	if !ok {
+		return status.Error(codes.Unimplemented, "workloadapi: this agent has no JWT bundle source")
+	}
+	var last []byte
+	return workloadstream.Loop(ctx, func(ctx context.Context) (time.Duration, error) {
+		callCtx, cancel := context.WithTimeout(ctx, perCallTimeout)
+		defer cancel()
+		trustDomain, jwks, err := up.FetchJWTBundle(callCtx)
+		if err != nil {
+			return 0, err
+		}
+		if !bytes.Equal(jwks, last) {
+			if err := stream.Send(&workloadpb.JWTBundlesResponse{Bundles: map[string][]byte{trustDomain: jwks}}); err != nil {
+				return 0, err
+			}
+			last = jwks
+		}
+		return s.jwtRefresh, nil
+	})
 }
 
 // concatDER joins DER blobs, the encoding the Workload API uses for chains and

@@ -20,7 +20,7 @@ describe("CMP qualification transport", () => {
       preview_writes: [],
       preview_external_effects: [],
       preview_signer_calls: [],
-      proof: ["in-memory posture only"],
+      proof: ["running configuration and active tenant policy"],
       blockers: [],
     };
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(

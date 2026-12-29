@@ -7,12 +7,36 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/agent/transport"
 )
 
 // OutboxLastErrorSupersededByRetry is the closed last_error class of a host
 // renewal job, and of the certificate authority request it left waiting, that
 // a renewal retry ended (A36 heal).
 const OutboxLastErrorSupersededByRetry = "superseded_by_retry"
+
+// The closed last_error classes of a host renewal job that ended before it
+// changed anything on its host, so the host still serves what it served.
+const (
+	OutboxLastErrorHostKeyNotRetained     = "host_key_not_retained"
+	OutboxLastErrorHostSlotBusy           = "host_slot_busy"
+	OutboxLastErrorHostCertificateExpired = "host_certificate_expired"
+	// OutboxLastErrorHostRefused is a job the host refused for a reason that no repetition
+	// repairs: a path outside the allowed roots, or no profile for file deploys.
+	OutboxLastErrorHostRefused = "host_refused"
+)
+
+// HostRefusalAdvice says what to change after a host refused a renewal for a reason that no
+// repetition repairs, or "" for any other text.
+func HostRefusalAdvice(text string) string { return transport.HostRefusalAdvice(text) }
+
+// failedHostRenewalSQL holds for a host renewal job that already failed and that no agent holds
+// at now, the SQL of a time.
+func failedHostRenewalSQL(now string) string {
+	return `(status = 'pending' AND delivered_at IS NULL AND claim_completed_at IS NULL
+		    AND attempts >= 1 AND (claimed_by_agent_id IS NULL OR claim_expires_at <= ` + now + `))`
+}
 
 // SupersedeFailedHostRenewalTx ends, for a renewal retry, the identity's host
 // renewal jobs that already failed and that no agent holds right now. Each is
@@ -28,9 +52,7 @@ func (s *Store) SupersedeFailedHostRenewalTx(ctx context.Context, tx pgx.Tx, ten
 	rows, err := tx.Query(ctx,
 		`SELECT id FROM outbox
 		  WHERE tenant_id = $1 AND destination = 'endpoint.renew'
-		    AND status = 'pending' AND delivered_at IS NULL AND claim_completed_at IS NULL
-		    AND attempts >= 1
-		    AND (claimed_by_agent_id IS NULL OR claim_expires_at <= $3)
+		    AND `+failedHostRenewalSQL("$3")+`
 		    AND convert_from(payload, 'UTF8')::jsonb ->> 'identity_id' = $2
 		  ORDER BY id
 		    FOR UPDATE`, tenantID, identityID, at)
@@ -81,25 +103,43 @@ func (s *Store) SupersedeFailedHostRenewalTx(ctx context.Context, tx pgx.Tx, ten
 	return ended, nil
 }
 
+// HostRenewalRetiredJobsTx lists the host renewal jobs for the target whose
+// identity has left service (revoked or retired) and that are no longer open,
+// newest first, at most HostRenewalEndedJobsLimit. Their agent may wipe a
+// pending record one of them left even when its certificate was signed: that
+// certificate belongs to an identity no destination may serve again.
+func (s *Store) HostRenewalRetiredJobsTx(ctx context.Context, tx pgx.Tx, tenantID, targetID string) ([]int64, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT o.id FROM outbox o
+		   JOIN identities i ON i.tenant_id = o.tenant_id
+		    AND i.id::text = convert_from(o.payload, 'UTF8')::jsonb ->> 'identity_id'
+		  WHERE o.tenant_id = $1 AND o.destination = 'endpoint.renew'
+		    AND convert_from(o.payload, 'UTF8')::jsonb ->> 'target_id' = $2
+		    AND o.status IN ('delivered', 'failed', 'cancelled')
+		    AND i.status IN ('revoked', 'retired', 'handed_over')
+		  ORDER BY o.id DESC LIMIT $3`,
+		tenantID, targetID, HostRenewalEndedJobsLimit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
 // HostRenewalEndedJobsLimit bounds the ended jobs one renewal job names.
 const HostRenewalEndedJobsLimit = 256
 
 // HostRenewalEndedJobsTx lists the host renewal jobs for the target that have
-// ended (completed, failed or cancelled) and are older than the oldest job
-// still pending or processing, newest first, at most
-// HostRenewalEndedJobsLimit. It stops below the oldest open job, so a key an
-// open job holds is never released. A new job carries the list so its agent
-// may wipe a key one of those jobs left unsigned, including a target stuck
-// behind an older job before this check existed.
+// ended (completed, failed or cancelled), newest first, at most
+// HostRenewalEndedJobsLimit. A job that is still open is never in the list, so a
+// key an open job holds is never released. A new job carries the list so its
+// agent may wipe a key one of those jobs left unsigned, however old the oldest
+// open job of the target is.
 func (s *Store) HostRenewalEndedJobsTx(ctx context.Context, tx pgx.Tx, tenantID, targetID string) ([]int64, error) {
 	rows, err := tx.Query(ctx,
-		`WITH target_jobs AS (
-		   SELECT id, status FROM outbox
-		    WHERE tenant_id = $1 AND destination = 'endpoint.renew'
-		      AND convert_from(payload, 'UTF8')::jsonb ->> 'target_id' = $2)
-		 SELECT id FROM target_jobs
-		  WHERE status IN ('delivered', 'failed', 'cancelled')
-		    AND id < COALESCE((SELECT MIN(id) FROM target_jobs WHERE status IN ('pending', 'processing')), 9223372036854775807)
+		`SELECT id FROM outbox
+		  WHERE tenant_id = $1 AND destination = 'endpoint.renew'
+		    AND convert_from(payload, 'UTF8')::jsonb ->> 'target_id' = $2
+		    AND status IN ('delivered', 'failed', 'cancelled')
 		  ORDER BY id DESC LIMIT $3`,
 		tenantID, targetID, HostRenewalEndedJobsLimit)
 	if err != nil {

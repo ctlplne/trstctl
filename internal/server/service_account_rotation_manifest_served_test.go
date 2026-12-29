@@ -237,6 +237,7 @@ func interruptManifestProjection(t *testing.T, h *roleHarness, token, method, pa
 		}
 	}
 	cancelRequest()
+	h.srv.api.Stop() // a change outlives its client, so the server's own stop is what cuts it off here
 	select {
 	case code := <-returned:
 		if code == http.StatusCreated {

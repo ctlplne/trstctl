@@ -21,7 +21,7 @@ func TestSmallstepPluginRidesIssuanceRails(t *testing.T) {
 	s := newStore(t)
 	ctx := context.Background()
 
-	srv, err := smallstepfake.NewServer()
+	srv, err := smallstepfake.NewServer(smallstepfake.WithAddress(externalCATestBaseURL("smallstep")))
 	if err != nil {
 		t.Fatal(err)
 	}

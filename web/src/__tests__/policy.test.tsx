@@ -1,9 +1,11 @@
+import { asServed } from "@/test/asServed";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { Policy } from "@/pages/Policy";
 import type { AccessChangeRequest, ComplianceEvidencePack, PolicyVersion } from "@/lib/api";
+import { repeatedRegionNames } from "./support/regions";
 
 const { apiMock, authSubject, authPermissions } = vi.hoisted(() => ({
   authSubject: { current: "ra@example.test" },
@@ -15,14 +17,11 @@ const { apiMock, authSubject, authPermissions } = vi.hoisted(() => ({
     createAccessChangeRequest: vi.fn(),
     nhiComplianceReport: vi.fn(),
     complianceReportSchedules: vi.fn(),
-    notificationChannels: vi.fn(),
     complianceReportRuns: vi.fn(),
     requeueComplianceReportRun: vi.fn(),
     placeComplianceReportLegalHold: vi.fn(),
     releaseComplianceReportLegalHold: vi.fn(),
     downloadScheduledReport: vi.fn(),
-    createComplianceReportSchedule: vi.fn(),
-    previewComplianceReportSchedule: vi.fn(),
     pauseComplianceReportSchedule: vi.fn(),
     resumeComplianceReportSchedule: vi.fn(),
     decideAccessChangeRequest: vi.fn(),
@@ -37,6 +36,9 @@ const { apiMock, authSubject, authPermissions } = vi.hoisted(() => ({
     rollbackPolicyVersion: vi.fn(),
     policyDryRun: vi.fn(),
     startNHIReviewCampaign: vi.fn(),
+    members: vi.fn().mockResolvedValue({ items: [{ subject: "erin@example.test", roles: ["operator"] }] }),
+    apiTokens: vi.fn().mockResolvedValue({ items: [] }),
+    identities: vi.fn().mockResolvedValue([]),
   },
 }));
 
@@ -242,35 +244,6 @@ function complianceSchedule(name = "Quarterly SOC 2 inventory") {
   };
 }
 
-function complianceSchedulePreview() {
-  return {
-    capability: "F62",
-    operation: "create_report_schedule",
-    ready: true,
-    effect_free: true,
-    request_fingerprint: "sha256:reviewed-compliance-schedule",
-    required_permission: "audit:write",
-    normalized_request: {
-      framework: "soc2",
-      name: "Quarterly SOC 2 inventory",
-      report_type: "inventory_snapshot",
-      interval_seconds: 90 * 24 * 60 * 60,
-      enabled: true,
-      delivery: "audit_export",
-      recipient_ref: "audit-vault",
-    },
-    blockers: [],
-    warnings: [],
-    preview_writes: [],
-    preview_external_effects: [],
-    execute_writes: ["Append and project one tenant-scoped compliance report-schedule event."],
-    execute_external_effects: [],
-    recovery_steps: ["Pause the schedule before its next run; resume it after correcting the definition."],
-    verification_steps: ["Read the schedule list and confirm its exact enabled state and next run."],
-    secret_data_handling: "recipient_ref is a correlation label only. Preview reads and returns no credential value.",
-  };
-}
-
 function policyDryRunResult() {
   return {
     kind: "lifecycle",
@@ -433,14 +406,11 @@ describe("policy governance surface", () => {
     apiMock.createAccessChangeRequest.mockReset().mockResolvedValue(accessChangeRequest());
     apiMock.nhiComplianceReport.mockReset().mockResolvedValue(nhiComplianceReport());
     apiMock.complianceReportSchedules.mockReset().mockResolvedValue({ items: [complianceSchedule()] });
-    apiMock.notificationChannels.mockReset().mockResolvedValue({ items: [] });
     apiMock.complianceReportRuns.mockReset().mockResolvedValue({ items: [] });
     apiMock.requeueComplianceReportRun.mockReset();
     apiMock.placeComplianceReportLegalHold.mockReset();
     apiMock.releaseComplianceReportLegalHold.mockReset();
     apiMock.downloadScheduledReport.mockReset().mockResolvedValue("trstctl-report-run.json");
-    apiMock.createComplianceReportSchedule.mockReset().mockResolvedValue(complianceSchedule("Quarterly SOC 2 inventory"));
-    apiMock.previewComplianceReportSchedule.mockReset().mockResolvedValue(complianceSchedulePreview());
     apiMock.pauseComplianceReportSchedule.mockReset().mockResolvedValue({ ...complianceSchedule(), enabled: false });
     apiMock.resumeComplianceReportSchedule.mockReset().mockResolvedValue(complianceSchedule());
     apiMock.decideAccessChangeRequest.mockReset().mockResolvedValue(accessChangeRequest("approved"));
@@ -467,236 +437,238 @@ describe("policy governance surface", () => {
     apiMock.policyDryRun.mockReset().mockResolvedValue(policyDryRunResult());
     apiMock.startNHIReviewCampaign.mockReset().mockResolvedValue(nhiReviewCampaign());
     apiMock.complianceEvidencePack.mockImplementation((framework: ComplianceEvidencePack["framework"]) =>
-      Promise.resolve({
-        format: "trstctl.compliance.evidence-pack.v4",
-        framework,
-        public_key_der: "BASE64PUBLICKEY",
-        custody: {
-          total: 2,
-          recorded: 1,
-          unrecorded: 1,
-          origins: { requester: 0, host_agent: 2, device: 0, control_plane: 0, signer: 0 },
-          storage: { locked_memory: 0, file: 1, os_store: 0, pkcs11: 0, device_bound: 0, service: 0 },
-          exportability: { exportable: 1, non_exportable: 0 },
-          unrecorded_certificates: [
-            { id: "cert-gap", fingerprint: "sha256:gap", subject: "gap.example.test", missing_fields: ["key_storage", "key_exportable"] },
-          ],
-        },
-        adcs: complianceADCSEvidence,
-        signed_export: {
-          manifest: {
-            tenant_id: "tenant-policy-audit",
-            generated_at: "2026-07-01T12:00:00Z",
-            evidence_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
-            custody: {
-              total: 2,
-              recorded: 1,
-              unrecorded: 1,
-              origins: { requester: 0, host_agent: 2, device: 0, control_plane: 0, signer: 0 },
-              storage: { locked_memory: 0, file: 1, os_store: 0, pkcs11: 0, device_bound: 0, service: 0 },
-              exportability: { exportable: 1, non_exportable: 0 },
-              unrecorded_certificates: [
-                { id: "cert-gap", fingerprint: "sha256:gap", subject: "gap.example.test", missing_fields: ["key_storage", "key_exportable"] },
-              ],
-            },
-            adcs: complianceADCSEvidence,
-            controls: [
-              {
-                id: `${framework}-crypto-inventory`,
-                title: "Cryptographic inventory maintained",
-                status: "evidenced",
-                evidence: ["current tenant CBOM cryptographic inventory"],
-                evidence_refs: [
-                  {
-                    ref: "object:crypto-asset-001",
-                    source: "tenant_graph_snapshot",
-                    type: "crypto-asset",
-                    observed_at: "2026-07-01T12:00:00Z",
-                  },
-                ],
-                missing: [],
-                coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
-              },
-              {
-                id: `${framework}-audit-trail`,
-                title: "Tamper-evident audit trail",
-                status: "evidenced",
-                evidence: ["credential lifecycle audit events"],
-                evidence_refs: [
-                  {
-                    ref: "event:evt-certificate-recorded",
-                    source: "audit_event",
-                    type: "certificate.recorded",
-                    observed_at: "2026-06-30T12:00:00Z",
-                    sequence: 41,
-                    digest: "sha256:certificate-recorded",
-                  },
-                ],
-                missing: [],
-                coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
-              },
-              ...(framework === "cabf-br"
-                ? [
-                    {
-                      id: "cabf-br-profile-lint",
-                      title: "TLS server-certificate profiles are linted against CA/Browser Forum Baseline Requirements",
-                      status: "evidenced",
-                      evidence: ["profilelint structural CA/B checks", "external zlint corpus gate"],
-                    },
-                    {
-                      id: "cabf-br-public-trust-residual",
-                      title: "Public-trust policy operation remains an operator responsibility",
-                      status: "gap",
-                      evidence: ["external practitioner report"],
-                    },
-                  ]
-                : []),
-              ...(framework === "soc2"
-                ? [
-                    {
-                      id: "soc2-cc6-access-control",
-                      title: "Logical access controls for NHI credentials are evidenced",
-                      status: "evidenced",
-                      evidence: ["complete credential ownership attribution", "completed NHI access-review campaign and item decisions"],
-                      evidence_refs: [
-                        {
-                          ref: "event:evt-soc2-review",
-                          source: "audit_event",
-                          type: "nhi.access_review.campaign.started",
-                          observed_at: "2026-06-15T12:00:00Z",
-                          sequence: 42,
-                          digest: "sha256:soc2-review",
-                        },
-                        {
-                          ref: "object:credential-payments-api",
-                          source: "tenant_graph_snapshot",
-                          type: "credential",
-                          observed_at: "2026-07-01T12:00:00Z",
-                        },
-                      ],
-                      missing: [],
-                      coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
-                    },
-                    {
-                      id: "soc2-attestation-residual",
-                      title: "CPA examination and trust-service scope remain operator responsibilities",
-                      status: "gap",
-                      evidence: [],
-                      evidence_refs: [],
-                      missing: ["independent CPA SOC 2 examination report"],
-                      coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
-                    },
-                  ]
-                : []),
-              ...(framework === "fips-140"
-                ? [
-                    {
-                      id: "fips-140-module-post",
-                      title: "FIPS-capable build path and fail-closed power-on self-test are evidenced",
-                      status: "evidenced",
-                      evidence: ["make fips-build artifact gate", "--fips fail-closed POST"],
-                    },
-                    {
-                      id: "fips-140-cmvp-certificate-residual",
-                      title: "NIST CMVP validation certificate remains an external artifact",
-                      status: "gap",
-                      evidence: ["NIST CMVP certificate"],
-                    },
-                  ]
-                : []),
-              ...(framework === "common-criteria"
-                ? [
-                    {
-                      id: "common-criteria-security-target-evidence",
-                      title: "Security-target evidence map covers the served TOE controls",
-                      status: "evidenced",
-                      evidence: ["security-target evidence map"],
-                    },
-                    {
-                      id: "common-criteria-evaluation-residual",
-                      title: "External lab evaluation and certificate remain operator responsibilities",
-                      status: "gap",
-                      evidence: ["Common Criteria certificate"],
-                    },
-                  ]
-                : []),
-              ...(framework === "webtrust" || framework === "etsi"
-                ? [
-                    {
-                      id: `${framework}-ca-audit-posture`,
-                      title: framework === "webtrust" ? "CA lifecycle evidence supports WebTrust review" : "CA operations evidence supports ETSI review",
-                      status: "evidenced",
-                      evidence: ["CA issuance and revocation audit evidence"],
-                    },
-                  ]
-                : []),
-              ...((["nist-800-53", "nist-csf-2.0", "fedramp", "cmmc-2.0", "eidas", "nis2"] as Array<ComplianceEvidencePack["framework"]>).includes(framework)
-                ? [
-                    {
-                      id: `${framework}-regulatory-mapping`,
-                      title: "Regulatory control mapping from NHI posture and audit evidence",
-                      status: "evidenced",
-                      evidence: ["NHI inventory and posture evidence mappings", "signed audit evidence mapped to framework controls"],
-                    },
-                  ]
-                : []),
-              {
-                id: `${framework}-operator-attest`,
-                title: "Operator attestation needed",
-                status: "gap",
-                evidence: [],
-                evidence_refs: [],
-                missing: ["operator attestation"],
-                coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
-              },
+      Promise.resolve(
+        asServed({
+          format: "trstctl.compliance.evidence-pack.v4",
+          framework,
+          public_key_der: "BASE64PUBLICKEY",
+          custody: {
+            total: 2,
+            recorded: 1,
+            unrecorded: 1,
+            origins: { requester: 0, host_agent: 2, device: 0, control_plane: 0, signer: 0 },
+            storage: { locked_memory: 0, file: 1, os_store: 0, pkcs11: 0, device_bound: 0, service: 0 },
+            exportability: { exportable: 1, non_exportable: 0 },
+            unrecorded_certificates: [
+              { id: "cert-gap", fingerprint: "sha256:gap", subject: "gap.example.test", missing_fields: ["key_storage", "key_exportable"] },
             ],
-            posture: { total_crypto_assets: 4, quantum_vulnerable: framework === "cnsa-2.0" ? 1 : 0, post_quantum: 2 },
-            product_evidences:
-              framework === "cabf-br"
-                ? ["CA/Browser Forum profile lint evidence", "external zlint corpus gate", "served CA issuance and revocation audit evidence"]
-                : framework === "soc2"
-                  ? ["event:evt-certificate-recorded", "event:evt-soc2-review", "object:credential-payments-api"]
-                  : framework === "fips-140"
-                    ? ["FIPS-capable build and fail-closed POST evidence"]
-                    : framework === "common-criteria"
-                      ? ["security-target evidence map over served controls"]
-                      : framework === "webtrust" || framework === "etsi"
-                        ? ["CA issuance and revocation audit evidence", "isolated signer and HSM-capable key-management posture"]
-                        : (["nist-800-53", "nist-csf-2.0", "fedramp", "cmmc-2.0", "eidas", "nis2"] as Array<ComplianceEvidencePack["framework"]>).includes(
-                              framework,
-                            )
-                          ? ["NHI inventory and posture evidence mappings", "signed audit evidence mapped to framework controls"]
-                          : ["FIPS 203/204/205 migration posture from the CBOM"],
-            operator_attests:
-              framework === "cabf-br"
-                ? ["independent WebTrust practitioner opinion for public-trust issuance", "CA/Browser Forum policy program operation"]
-                : framework === "soc2"
-                  ? ["SOC 2 trust-services category scope", "independent CPA SOC 2 examination report"]
-                  : framework === "fips-140"
-                    ? ["NIST CMVP certificate number for the deployed validated module"]
-                    : framework === "common-criteria"
-                      ? ["Common Criteria certificate and evaluation report"]
-                      : framework === "webtrust"
-                        ? ["WebTrust practitioner audit opinion"]
-                        : framework === "etsi"
-                          ? ["ETSI conformity assessment"]
-                          : framework === "eidas"
-                            ? ["eIDAS conformity assessment"]
-                            : framework === "nis2"
-                              ? ["NIS2 entity scope and national transposition obligations"]
-                              : framework === "fedramp"
-                                ? ["FedRAMP authorization package"]
-                                : framework === "cmmc-2.0"
-                                  ? ["CMMC scope and CUI boundary"]
-                                  : framework === "nist-800-53"
-                                    ? ["NIST SP 800-53 control tailoring"]
-                                    : framework === "nist-csf-2.0"
-                                      ? ["NIST CSF organizational profile"]
-                                      : ["organizational policies & governance"],
           },
-          signature: "signed-by-export-key",
-        },
-      }),
+          adcs: complianceADCSEvidence,
+          signed_export: {
+            manifest: {
+              tenant_id: "tenant-policy-audit",
+              generated_at: "2026-07-01T12:00:00Z",
+              evidence_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
+              custody: {
+                total: 2,
+                recorded: 1,
+                unrecorded: 1,
+                origins: { requester: 0, host_agent: 2, device: 0, control_plane: 0, signer: 0 },
+                storage: { locked_memory: 0, file: 1, os_store: 0, pkcs11: 0, device_bound: 0, service: 0 },
+                exportability: { exportable: 1, non_exportable: 0 },
+                unrecorded_certificates: [
+                  { id: "cert-gap", fingerprint: "sha256:gap", subject: "gap.example.test", missing_fields: ["key_storage", "key_exportable"] },
+                ],
+              },
+              adcs: complianceADCSEvidence,
+              controls: [
+                {
+                  id: `${framework}-crypto-inventory`,
+                  title: "Cryptographic inventory maintained",
+                  status: "evidenced",
+                  evidence: ["current tenant CBOM cryptographic inventory"],
+                  evidence_refs: [
+                    {
+                      ref: "object:crypto-asset-001",
+                      source: "tenant_graph_snapshot",
+                      type: "crypto-asset",
+                      observed_at: "2026-07-01T12:00:00Z",
+                    },
+                  ],
+                  missing: [],
+                  coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
+                },
+                {
+                  id: `${framework}-audit-trail`,
+                  title: "Tamper-evident audit trail",
+                  status: "evidenced",
+                  evidence: ["credential lifecycle audit events"],
+                  evidence_refs: [
+                    {
+                      ref: "event:evt-certificate-recorded",
+                      source: "audit_event",
+                      type: "certificate.recorded",
+                      observed_at: "2026-06-30T12:00:00Z",
+                      sequence: 41,
+                      digest: "sha256:certificate-recorded",
+                    },
+                  ],
+                  missing: [],
+                  coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
+                },
+                ...(framework === "cabf-br"
+                  ? [
+                      {
+                        id: "cabf-br-profile-lint",
+                        title: "TLS server-certificate profiles are linted against CA/Browser Forum Baseline Requirements",
+                        status: "evidenced",
+                        evidence: ["profilelint structural CA/B checks", "external zlint corpus gate"],
+                      },
+                      {
+                        id: "cabf-br-public-trust-residual",
+                        title: "Public-trust policy operation remains an operator responsibility",
+                        status: "gap",
+                        evidence: ["external practitioner report"],
+                      },
+                    ]
+                  : []),
+                ...(framework === "soc2"
+                  ? [
+                      {
+                        id: "soc2-cc6-access-control",
+                        title: "Logical access controls for NHI credentials are evidenced",
+                        status: "evidenced",
+                        evidence: ["complete credential ownership attribution", "completed NHI access-review campaign and item decisions"],
+                        evidence_refs: [
+                          {
+                            ref: "event:evt-soc2-review",
+                            source: "audit_event",
+                            type: "nhi.access_review.campaign.started",
+                            observed_at: "2026-06-15T12:00:00Z",
+                            sequence: 42,
+                            digest: "sha256:soc2-review",
+                          },
+                          {
+                            ref: "object:credential-payments-api",
+                            source: "tenant_graph_snapshot",
+                            type: "credential",
+                            observed_at: "2026-07-01T12:00:00Z",
+                          },
+                        ],
+                        missing: [],
+                        coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
+                      },
+                      {
+                        id: "soc2-attestation-residual",
+                        title: "CPA examination and trust-service scope remain operator responsibilities",
+                        status: "gap",
+                        evidence: [],
+                        evidence_refs: [],
+                        missing: ["independent CPA SOC 2 examination report"],
+                        coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
+                      },
+                    ]
+                  : []),
+                ...(framework === "fips-140"
+                  ? [
+                      {
+                        id: "fips-140-module-post",
+                        title: "FIPS-capable build path and fail-closed power-on self-test are evidenced",
+                        status: "evidenced",
+                        evidence: ["make fips-build artifact gate", "--fips fail-closed POST"],
+                      },
+                      {
+                        id: "fips-140-cmvp-certificate-residual",
+                        title: "NIST CMVP validation certificate remains an external artifact",
+                        status: "gap",
+                        evidence: ["NIST CMVP certificate"],
+                      },
+                    ]
+                  : []),
+                ...(framework === "common-criteria"
+                  ? [
+                      {
+                        id: "common-criteria-security-target-evidence",
+                        title: "Security-target evidence map covers the served TOE controls",
+                        status: "evidenced",
+                        evidence: ["security-target evidence map"],
+                      },
+                      {
+                        id: "common-criteria-evaluation-residual",
+                        title: "External lab evaluation and certificate remain operator responsibilities",
+                        status: "gap",
+                        evidence: ["Common Criteria certificate"],
+                      },
+                    ]
+                  : []),
+                ...(framework === "webtrust" || framework === "etsi"
+                  ? [
+                      {
+                        id: `${framework}-ca-audit-posture`,
+                        title: framework === "webtrust" ? "CA lifecycle evidence supports WebTrust review" : "CA operations evidence supports ETSI review",
+                        status: "evidenced",
+                        evidence: ["CA issuance and revocation audit evidence"],
+                      },
+                    ]
+                  : []),
+                ...((["nist-800-53", "nist-csf-2.0", "fedramp", "cmmc-2.0", "eidas", "nis2"] as Array<ComplianceEvidencePack["framework"]>).includes(framework)
+                  ? [
+                      {
+                        id: `${framework}-regulatory-mapping`,
+                        title: "Regulatory control mapping from NHI posture and audit evidence",
+                        status: "evidenced",
+                        evidence: ["NHI inventory and posture evidence mappings", "signed audit evidence mapped to framework controls"],
+                      },
+                    ]
+                  : []),
+                {
+                  id: `${framework}-operator-attest`,
+                  title: "Operator attestation needed",
+                  status: "gap",
+                  evidence: [],
+                  evidence_refs: [],
+                  missing: ["operator attestation"],
+                  coverage_window: { from: "2026-04-02T12:00:00Z", through: "2026-07-01T12:00:00Z" },
+                },
+              ],
+              posture: { total_crypto_assets: 4, quantum_vulnerable: framework === "cnsa-2.0" ? 1 : 0, post_quantum: 2 },
+              product_evidences:
+                framework === "cabf-br"
+                  ? ["CA/Browser Forum profile lint evidence", "external zlint corpus gate", "served CA issuance and revocation audit evidence"]
+                  : framework === "soc2"
+                    ? ["event:evt-certificate-recorded", "event:evt-soc2-review", "object:credential-payments-api"]
+                    : framework === "fips-140"
+                      ? ["FIPS-capable build and fail-closed POST evidence"]
+                      : framework === "common-criteria"
+                        ? ["security-target evidence map over served controls"]
+                        : framework === "webtrust" || framework === "etsi"
+                          ? ["CA issuance and revocation audit evidence", "isolated signer and HSM-capable key-management posture"]
+                          : (["nist-800-53", "nist-csf-2.0", "fedramp", "cmmc-2.0", "eidas", "nis2"] as Array<ComplianceEvidencePack["framework"]>).includes(
+                                framework,
+                              )
+                            ? ["NHI inventory and posture evidence mappings", "signed audit evidence mapped to framework controls"]
+                            : ["FIPS 203/204/205 migration posture from the CBOM"],
+              operator_attests:
+                framework === "cabf-br"
+                  ? ["independent WebTrust practitioner opinion for public-trust issuance", "CA/Browser Forum policy program operation"]
+                  : framework === "soc2"
+                    ? ["SOC 2 trust-services category scope", "independent CPA SOC 2 examination report"]
+                    : framework === "fips-140"
+                      ? ["NIST CMVP certificate number for the deployed validated module"]
+                      : framework === "common-criteria"
+                        ? ["Common Criteria certificate and evaluation report"]
+                        : framework === "webtrust"
+                          ? ["WebTrust practitioner audit opinion"]
+                          : framework === "etsi"
+                            ? ["ETSI conformity assessment"]
+                            : framework === "eidas"
+                              ? ["eIDAS conformity assessment"]
+                              : framework === "nis2"
+                                ? ["NIS2 entity scope and national transposition obligations"]
+                                : framework === "fedramp"
+                                  ? ["FedRAMP authorization package"]
+                                  : framework === "cmmc-2.0"
+                                    ? ["CMMC scope and CUI boundary"]
+                                    : framework === "nist-800-53"
+                                      ? ["NIST SP 800-53 control tailoring"]
+                                      : framework === "nist-csf-2.0"
+                                        ? ["NIST CSF organizational profile"]
+                                        : ["organizational policies & governance"],
+            },
+            signature: "signed-by-export-key",
+          },
+        }),
+      ),
     );
   });
 
@@ -859,7 +831,8 @@ describe("policy governance surface", () => {
 
     await user.click(screen.getByText("Rule versions and change history", { exact: true }));
     expect(await screen.findByRole("table", { name: "Policy versions" })).toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "Policy versions" })).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("group", { name: "Scrollable columns for Policy versions" })).toHaveAttribute("tabindex", "0");
+    expect(repeatedRegionNames(document.body)).toEqual([]);
     expect(screen.getByText("Emergency issuance guard", { exact: true })).toBeInTheDocument();
 
     await user.click(screen.getByText("Test a rule safely", { exact: true }));
@@ -895,6 +868,21 @@ describe("policy governance surface", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("0 requests need approval", { exact: true })).toBeInTheDocument();
     expect(screen.getByText("0 rule versions recorded", { exact: true })).toBeInTheDocument();
+  });
+
+  it("says more requests wait when the list has another page, and counts every rule version", async () => {
+    apiMock.policyVersions.mockResolvedValue({
+      items: [],
+      active: null,
+      counts: { total: 41, active: 0, draft: 41, inactive: 0, rolled_back: 0 },
+      enforcement: { enabled: true, module_sha256: "boot-hash" },
+    });
+    apiMock.accessChangeRequests.mockResolvedValue({ items: [accessChangeRequest()], next_cursor: "more" });
+
+    renderPolicy();
+
+    expect(await screen.findByText("1 or more requests need approval", { exact: true })).toBeInTheDocument();
+    expect(screen.getByText("41 rule versions recorded", { exact: true })).toBeInTheDocument();
   });
 
   it("reports an unknown protection state when the opening APIs cannot be verified", async () => {
@@ -972,10 +960,14 @@ describe("policy governance surface", () => {
 
     const activateButtons = screen.getAllByRole("button", { name: "Activate" });
     await user.click(activateButtons[1]);
+    await user.type(screen.getByLabelText("Why (recorded with the change)"), "quarterly update");
+    await user.click(screen.getByRole("button", { name: "Record and continue" }));
     await waitFor(() => expect(apiMock.activatePolicyVersion).toHaveBeenCalledWith("22222222-2222-4222-8222-222222222222", expect.any(Object)));
 
     const rollbackButtons = screen.getAllByRole("button", { name: "Rollback" });
     await user.click(rollbackButtons[0]);
+    await user.type(screen.getByLabelText("Why (recorded with the change)"), "quarterly update");
+    await user.click(screen.getByRole("button", { name: "Record and continue" }));
     await waitFor(() => expect(apiMock.rollbackPolicyVersion).toHaveBeenCalledWith("11111111-1111-4111-8111-111111111111", expect.any(Object)));
   });
 
@@ -996,8 +988,25 @@ describe("policy governance surface", () => {
     expect(screen.queryByRole("button", { name: /test delivery|configure channel|send notification/i })).not.toBeInTheDocument();
   });
 
+  it("drops downloaded audit evidence when the active policy operator changes", async () => {
+    apiMock.exportAudit.mockResolvedValue(asServed({ format: "jws", bundle: "signed.first.operator" }));
+    const user = userEvent.setup();
+    const page = renderPolicy();
+    await user.click(await screen.findByText("Framework evidence and reports"));
+    await user.click(await screen.findByRole("button", { name: "Export audit evidence" }));
+    expect(await screen.findByRole("link", { name: "Download audit evidence" })).toBeInTheDocument();
+    authSubject.current = "other@example.test";
+    page.rerender(
+      <MemoryRouter>
+        <Policy />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("link", { name: "Download audit evidence" })).not.toBeInTheDocument();
+    expect(screen.queryByText("jws: signed.first.operator")).not.toBeInTheDocument();
+  });
+
   it("renders served compliance evidence packs and still exports audit evidence", async () => {
-    apiMock.exportAudit.mockResolvedValue({ format: "jws", bundle: "signed.audit.bundle" });
+    apiMock.exportAudit.mockResolvedValue(asServed({ format: "jws", bundle: "signed.audit.bundle" }));
     const user = userEvent.setup();
     renderPolicy();
 
@@ -1096,25 +1105,11 @@ describe("policy governance surface", () => {
 
     await waitFor(() => expect(apiMock.exportAudit).toHaveBeenCalledWith({ limit: 500 }));
     expect(await screen.findByText("jws: signed.audit.bundle")).toBeInTheDocument();
-
-    expect(screen.getByRole("button", { name: "Create schedule" })).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Review exact schedule" }));
-    await waitFor(() => expect(apiMock.previewComplianceReportSchedule).toHaveBeenCalled());
-    expect(screen.getByText("No state changed.")).toBeInTheDocument();
-    expect(screen.getByText("sha256:reviewed-compliance-schedule")).toBeInTheDocument();
-    expect(screen.getByText(/Pause the schedule before its next run/i)).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Create schedule" }));
-    await waitFor(() =>
-      expect(apiMock.createComplianceReportSchedule).toHaveBeenCalledWith(
-        expect.objectContaining({
-          framework: "soc2",
-          report_type: "inventory_snapshot",
-          interval_seconds: 90 * 24 * 60 * 60,
-          delivery: "audit_export",
-        }),
-      ),
-    );
+    const auditDownload = screen.getByRole("link", { name: "Download audit evidence" });
+    expect(auditDownload).toHaveAttribute("download", "audit-evidence.jws.json");
+    const auditHref = auditDownload.getAttribute("href")!;
+    expect(JSON.parse(decodeURIComponent(auditHref.slice(auditHref.indexOf(",") + 1)))).toEqual({ format: "jws", bundle: "signed.audit.bundle" });
+    expect(screen.getByText("Up to 500 events, earliest first", { exact: true })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Pause schedule" }));
     await waitFor(() => expect(apiMock.pauseComplianceReportSchedule).toHaveBeenCalledWith("33333333-3333-4333-8333-333333333333"));
@@ -1263,51 +1258,17 @@ describe("policy governance surface", () => {
     expect(screen.getByText(/Report held\./)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Release legal hold" }));
-    await waitFor(() => expect(apiMock.releaseComplianceReportLegalHold).toHaveBeenCalledWith(completed.id));
+    await user.type(screen.getByLabelText("Why (recorded with the change)"), "case closed");
+    await user.click(screen.getByRole("button", { name: "Record and continue" }));
+    await waitFor(() => expect(apiMock.releaseComplianceReportLegalHold).toHaveBeenCalledWith(completed.id, "case closed"));
     expect(await screen.findByText(/Hold released\./)).toBeInTheDocument();
   });
 
-  it("offers the tenant's enabled report destinations and invalidates the review when one changes", async () => {
-    apiMock.notificationChannels.mockResolvedValue({
-      items: [
-        { id: "webhook", label: "PKI operations", configured: true, enabled: true },
-        { id: "email", label: "Retired mailbox", configured: false, enabled: false },
-      ],
-    });
-    const user = userEvent.setup();
-    renderPolicy();
-    await user.click(await screen.findByText("Framework evidence and reports", { exact: true }));
-    const destination = await screen.findByRole("checkbox", { name: "PKI operations" });
-    expect(screen.queryByRole("checkbox", { name: "Retired mailbox" })).toBeNull();
-    await user.click(destination);
-    expect(screen.getByLabelText("Announce on notification channels (optional)")).toHaveValue("webhook");
-    await user.click(screen.getByRole("button", { name: "Review exact schedule" }));
-    await waitFor(() => expect(apiMock.previewComplianceReportSchedule).toHaveBeenCalledWith(expect.objectContaining({ dispatch: { channels: ["webhook"] } })));
-    expect(await screen.findByText("sha256:reviewed-compliance-schedule")).toBeInTheDocument();
-    await user.click(destination);
-    expect(screen.getByRole("button", { name: "Create schedule" })).toBeDisabled();
-    expect(screen.getByLabelText("Announce on notification channels (optional)")).toHaveValue("");
-  });
-
-  it("keeps report authoring available without listing channels for a reader lacking notification access", async () => {
-    authPermissions.current = ["audit:read"];
-    const user = userEvent.setup();
-    renderPolicy();
-    await user.click(await screen.findByText("Framework evidence and reports", { exact: true }));
-    expect(await screen.findByLabelText("Announce on notification channels (optional)")).toBeEnabled();
-    expect(apiMock.notificationChannels).not.toHaveBeenCalled();
-    expect(screen.queryByRole("link", { name: "Configure delivery channels" })).toBeNull();
-  });
-
   // A103: a schedule can announce each completed run on named channels and in
-  // one ServiceNow ticket; the review lists those announcements and the run
-  // list says where a run was announced or why its ticket was skipped.
-  it("schedules report announcements and shows where each run went", async () => {
+  // one ServiceNow ticket; the run list says where a run was announced or why
+  // its ticket was skipped.
+  it("shows where a schedule announces reports and where each run went", async () => {
     const user = userEvent.setup();
-    apiMock.previewComplianceReportSchedule.mockResolvedValue({
-      ...complianceSchedulePreview(),
-      execute_external_effects: ["After each completed run, queue one compliance.report_ready notice on notification channel webhook."],
-    });
     const announced = {
       ...complianceSchedule(),
       dispatch: {
@@ -1345,55 +1306,9 @@ describe("policy governance surface", () => {
     await screen.findByRole("heading", { name: "Compliance inventory report" });
     expect(screen.getByText("Announced on: webhook, ServiceNow sc_task")).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText("Announce on notification channels (optional)"), "webhook, email");
-    await user.click(screen.getByLabelText("Open a ServiceNow ticket for each completed run"));
-    await user.type(screen.getByLabelText("ServiceNow instance URL"), "https://grc.service-now.com");
-    await user.type(screen.getByLabelText("ServiceNow token reference"), "secret://itsm/grc");
-    await user.selectOptions(screen.getByLabelText("ServiceNow table"), "sc_task");
-    await user.click(screen.getByRole("button", { name: "Review exact schedule" }));
-    const dispatch = {
-      channels: ["webhook", "email"],
-      ticket: { provider: "servicenow", instance_url: "https://grc.service-now.com", table: "sc_task", token_ref: "secret://itsm/grc" },
-    };
-    await waitFor(() => expect(apiMock.previewComplianceReportSchedule).toHaveBeenCalledWith(expect.objectContaining({ dispatch })));
-    expect(await screen.findByText("After each completed run")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Create schedule" }));
-    await waitFor(() => expect(apiMock.createComplianceReportSchedule).toHaveBeenCalledWith(expect.objectContaining({ dispatch })));
-
     await user.click(screen.getByRole("button", { name: "Signed runs" }));
     expect(await screen.findByText("Announced on: webhook")).toBeInTheDocument();
     expect(screen.getByText("Ticket not opened: the ServiceNow binding is no longer approved in the server configuration")).toBeInTheDocument();
-  });
-
-  it("explains signer and archive setup blockers before schedule creation", async () => {
-    const user = userEvent.setup();
-    apiMock.previewComplianceReportSchedule.mockResolvedValue({
-      ...complianceSchedulePreview(),
-      ready: false,
-      blockers: ["The licensed governance signer is unavailable.", "Configure audit.archive_dir as a private 0700 directory."],
-    });
-    renderPolicy();
-    await user.click(await screen.findByText("Framework evidence and reports", { exact: true }));
-    await screen.findByRole("heading", { name: "Compliance inventory report" });
-    await user.click(screen.getByRole("button", { name: "Review exact schedule" }));
-    expect(await screen.findByText("The licensed governance signer is unavailable.")).toBeInTheDocument();
-    expect(screen.getByText("Configure audit.archive_dir as a private 0700 directory.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Create schedule" })).toBeDisabled();
-  });
-
-  it("invalidates an exact compliance schedule review after the draft changes", async () => {
-    const user = userEvent.setup();
-    renderPolicy();
-    await user.click(await screen.findByText("Framework evidence and reports", { exact: true }));
-    await screen.findByRole("heading", { name: "Compliance posture and reports" });
-
-    await user.click(screen.getByRole("button", { name: "Review exact schedule" }));
-    expect(await screen.findByText("sha256:reviewed-compliance-schedule")).toBeInTheDocument();
-    await user.clear(screen.getByLabelText("Schedule"));
-    await user.type(screen.getByLabelText("Schedule"), "Monthly SOC 2 inventory");
-
-    expect(screen.queryByText("sha256:reviewed-compliance-schedule")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Create schedule" })).toBeDisabled();
   });
 
   it("serves NHI access certification campaigns from the Policy surface", async () => {
@@ -1410,12 +1325,14 @@ describe("policy governance surface", () => {
     expect(screen.getByRole("button", { name: "Exception" })).toBeDisabled();
 
     await user.type(screen.getByLabelText("Reviewer"), "other-reviewer@example.test");
+    await user.type(screen.getByLabelText("Find people, access keys and identities"), "erin");
+    await user.click(await screen.findByRole("button", { name: "Add erin@example.test (person)" }));
     await user.click(screen.getByRole("button", { name: "Start campaign" }));
     await waitFor(() =>
       expect(apiMock.startNHIReviewCampaign).toHaveBeenCalledWith(
         expect.objectContaining({
           name: "Quarterly NHI access certification",
-          items: [expect.objectContaining({ nhi_id: "svc-payments-api", resource: "k8s://prod/payments" })],
+          items: [expect.objectContaining({ nhi_id: "member:erin@example.test", nhi_kind: "person" })],
         }),
       ),
     );
@@ -1431,6 +1348,8 @@ describe("policy governance surface", () => {
     expect(screen.getByRole("button", { name: "Start campaign" })).toBeDisabled();
     await user.clear(screen.getByLabelText("Reviewer"));
     await user.type(screen.getByLabelText("Reviewer"), "other-reviewer@example.test");
+    await user.type(screen.getByLabelText("Find people, access keys and identities"), "erin");
+    await user.click(await screen.findByRole("button", { name: "Add erin@example.test (person)" }));
     expect(screen.getByRole("button", { name: "Start campaign" })).toBeEnabled();
   });
 

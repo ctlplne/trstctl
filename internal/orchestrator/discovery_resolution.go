@@ -50,10 +50,13 @@ func (o *Orchestrator) ResolveDiscoveryFinding(ctx context.Context, tenantID, fi
 	if from == "" {
 		from = discovery.TriageUnmanaged
 	}
-	if err := discovery.ValidateTriageTransition(from, res.Status); err != nil {
+	// A person's decision is final; what a scan closed as managed is opened again by a scan
+	// when the certificate is no longer in order where it was seen.
+	reopened := res.Status == discovery.TriageUnmanaged && discovery.ClaimedByScan(from, current.TriageActor, current.TriageReason)
+	if err := discovery.ValidateTriageTransition(from, res.Status); err != nil && !reopened {
 		return store.DiscoveryFinding{}, err
 	}
-	if from == res.Status && current.TriageAssignee == res.Assignee && sameInstant(current.TriageDueAt, res.DueAt) &&
+	if from == res.Status && current.TriageReason == strings.TrimSpace(res.Reason) && current.TriageAssignee == res.Assignee && sameInstant(current.TriageDueAt, res.DueAt) &&
 		current.TriageEvidenceRef == res.EvidenceRef && sameInstant(current.RiskAcceptedUntil, res.RiskAcceptedUntil) {
 		return current, nil
 	}
@@ -61,8 +64,12 @@ func (o *Orchestrator) ResolveDiscoveryFinding(ctx context.Context, tenantID, fi
 	if a, ok := events.ActorFromContext(ctx); ok {
 		actor = a.Subject
 	}
+	identity := current.ManagedIdentityID
+	if reopened {
+		identity = nil
+	}
 	payload, err := json.Marshal(projections.DiscoveryFindingTriageChanged{
-		ID: findingID, Status: string(res.Status), ManagedIdentityID: current.ManagedIdentityID,
+		ID: findingID, Status: string(res.Status), ManagedIdentityID: identity,
 		Actor: actor, Reason: strings.TrimSpace(res.Reason),
 		Assignee: res.Assignee, DueAt: utcInstant(res.DueAt), EvidenceRef: res.EvidenceRef, RiskAcceptedUntil: utcInstant(res.RiskAcceptedUntil),
 	})

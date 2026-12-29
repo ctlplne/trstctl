@@ -24,6 +24,7 @@ export interface ACMEARICertificatePosture {
   suggested_window?: ACMEARIWindow;
   upstream_authority_id?: string;
   upstream_error_class?: "not_advertised" | "upstream_timeout" | "upstream_unavailable";
+  upstream_explanation_url?: string;
   upstream_fetched_at?: string;
   upstream_next_poll_at?: string;
   upstream_provenance?: "authenticated_issuer" | "issuer_key_id";
@@ -48,6 +49,10 @@ export interface ACMEARIPostureSummary {
   scheduler_consumed: number;
   scheduler_failed: number;
   scheduler_pending: number;
+}
+
+export interface ACMEARIRefresh {
+  certificate_id: string;
 }
 
 export interface ACMEARIWindow {
@@ -79,14 +84,17 @@ export interface ACMEAuthorization {
 }
 
 export interface ACMECAAPolicy {
+  edit_revision?: string;
   enforced: boolean;
   guidance: string;
   issuer_domain: string;
   set_at?: string;
   set_by?: string;
+  set_by_person?: string;
 }
 
 export interface ACMECAAPolicyInput {
+  edit_revision?: string;
   issuer_domain: string;
 }
 
@@ -177,6 +185,7 @@ export interface ACMEDNS01ProviderConfig {
   created_at: string;
   credential_refs: Record<string, unknown>;
   delegation_target?: string;
+  edit_revision?: string;
   id: string;
   name: string;
   persist_delegation_target?: string;
@@ -202,6 +211,7 @@ export interface ACMEDNS01ProviderConfigRequest {
   config?: Record<string, unknown>;
   credential_refs?: Record<string, unknown>;
   delegation_target?: string;
+  edit_revision?: string;
   name: string;
   persist_delegation_target?: string;
   private_egress_cidrs?: string[];
@@ -254,6 +264,7 @@ export interface ACMEDNS01QualificationRun {
   duration_ms: number;
   error_category?: string;
   id: string;
+  looked_at?: string;
   propagation_status: "not_run" | "pending" | "passed" | "failed";
   provider: string;
   record_name: string;
@@ -293,6 +304,7 @@ export interface ACMEEABCredential {
   allowed_identifiers?: string[];
   disabled_by_operator: boolean;
   disabled_in_config: boolean;
+  edit_revision?: string;
   hmac_key_ref?: string;
   key_id: string;
   last_used_at?: string;
@@ -307,6 +319,7 @@ export interface ACMEEABCredential {
 
 export interface ACMEEABPolicyUpdate {
   allowed_identifiers?: string[];
+  edit_revision?: string;
   max_orders?: number;
   not_after?: string;
   profile?: string;
@@ -350,6 +363,7 @@ export interface ACMEOperatorPlan {
   next_action: ACMEOperatorAction;
   preview_external_effects: string[];
   preview_writes: string[];
+  private_network_validation: boolean;
   ready: boolean;
   recovery_steps: string[];
   served: boolean;
@@ -413,6 +427,20 @@ export interface ADCSAuditReference {
   sequence: number;
 }
 
+export interface ADCSAuthorityRetirement {
+  ca_config: string;
+  criteria: ADCSCriterion[];
+  forest: string;
+  forest_id: string;
+  issued_since_retirement: number;
+  reach: ADCSReach;
+  ready: boolean;
+  remaining: ADCSRemaining[];
+  retired_at?: string;
+  retired_by?: string;
+  retired_by_person?: string;
+}
+
 export interface ADCSComplianceDrift {
   agent_id: string;
   changes: ADCSTemplateDriftChange[];
@@ -441,6 +469,18 @@ export interface ADCSComplianceObservation {
   reference: ADCSAuditReference;
   run_id: string;
   source_id: string;
+}
+
+export interface ADCSCount {
+  count: number;
+  name: string;
+}
+
+export interface ADCSCriterion {
+  detail: string;
+  met: boolean;
+  name: string;
+  step?: string;
 }
 
 export interface ADCSDatabaseCollectRequest {
@@ -502,6 +542,7 @@ export interface ADCSDecision {
   reason: string;
   request_id: number;
   requested_by: string;
+  requested_by_person?: string;
   serial?: string;
   status: "queued" | "decided" | "failed";
 }
@@ -521,7 +562,7 @@ export interface ADCSDecisionApproval {
 }
 
 export interface ADCSDecisionList {
-  items: ({ approval_request_id: string; ca_config: string; decided_at?: string; decision: "approve" | "deny"; disposition?: string; failure?: string; id: string; issuer_id: string; queued_at: string; reason: string; request_id: number; requested_by: string; serial?: string; status: "queued" | "decided" | "failed" })[];
+  items: ({ approval_request_id: string; ca_config: string; decided_at?: string; decision: "approve" | "deny"; disposition?: string; failure?: string; id: string; issuer_id: string; queued_at: string; reason: string; request_id: number; requested_by: string; requested_by_person?: string; serial?: string; status: "queued" | "decided" | "failed" })[];
 }
 
 export interface ADCSDecisionRequest {
@@ -532,6 +573,28 @@ export interface ADCSDecisionRequest {
 export interface ADCSDecisionStart {
   approval_intent_digest: string;
   approval_request_id: string;
+}
+
+export interface ADCSDependencies {
+  authorities: ADCSDependency[];
+  forest: string;
+  reach: ADCSReach;
+  trust_error?: string;
+  trusts: ADCSTrust[];
+  trusts_read_at?: string;
+}
+
+export interface ADCSDependency {
+  applications: ADCSCount[];
+  at_known_sites: number;
+  ca_config: string;
+  certificates: number;
+  enrolled_by: ADCSCount[];
+  if_ended_today: string[];
+  moved: number;
+  sites: string[];
+  templates: ADCSForestTemplate[];
+  unplaced: number;
 }
 
 export interface ADCSDriftHistory {
@@ -627,9 +690,176 @@ export interface ADCSEnrollmentTrustee {
   state: "complete" | "unresolved" | "read_failed" | "invalid_identity" | "non_security_group" | "membership_unconfirmed" | "incomplete_search" | "incomplete_attributes" | "ambiguous_identity" | "matching_rule_unconfirmed";
 }
 
+export interface ADCSEvidencePackage {
+  format: string;
+  signed: string;
+  table: string;
+}
+
+export interface ADCSExceptionRequest {
+  ca_config: string;
+  forest_id: string;
+  reason: string;
+  serial: string;
+}
+
 export interface ADCSFindingEvidence {
   attribute: string;
   observed: string;
+}
+
+export interface ADCSForest {
+  ca_configs: string[];
+  certificates?: number;
+  dns_name: string;
+  id: string;
+  last_read_at?: string;
+  name: string;
+  reach: ADCSReach;
+  reading: boolean;
+  relay_id?: string;
+  rows_rejected?: number;
+  source_id: string;
+  trust_error?: string;
+  trusts?: ADCSTrust[];
+}
+
+export interface ADCSForestCertificate {
+  ca_config: string;
+  common_name?: string;
+  domain: string;
+  enrolled_by?: string;
+  inventoried: boolean;
+  not_after: string;
+  places: string[];
+  request_id: number;
+  serial: string;
+  template?: string;
+}
+
+export interface ADCSForestCertificateList {
+  items: ADCSForestCertificate[];
+  next_cursor?: string;
+}
+
+export interface ADCSForestList {
+  items: ADCSForest[];
+  next_cursor?: string;
+}
+
+export interface ADCSForestRequest {
+  ca_configs: string[];
+  dns_name: string;
+  name: string;
+  source_id: string;
+}
+
+export interface ADCSForestTemplate {
+  certificates: number;
+  display_name?: string;
+  may_enroll: string[];
+  name: string;
+  observed_at?: string;
+}
+
+export interface ADCSGroup {
+  approver: string;
+  ca_config: string;
+  confirm_found_sites?: boolean;
+  connector?: string;
+  forest_id: string;
+  host_profile?: string;
+  id?: string;
+  issuer_id: string;
+  issuer_source: string;
+  name?: string;
+  owner_id?: string;
+  profile_name?: string;
+  verify_addresses?: Record<string, unknown>;
+  wave: number;
+}
+
+export interface ADCSGroupDecisionRequest {
+  approve: boolean;
+  digest: string;
+  reason?: string;
+}
+
+export interface ADCSGroupPreview {
+  approver: string;
+  approver_person?: string;
+  ca_config: string;
+  can_start: boolean;
+  cannot_move: ADCSSite[];
+  confirm_found_sites?: boolean;
+  connector?: string;
+  decided_at?: string;
+  decided_by?: string;
+  decided_by_person?: string;
+  digest: string;
+  forest: string;
+  forest_id: string;
+  held?: number;
+  host_profile?: string;
+  id: string;
+  issuer_id?: string;
+  issuer_source?: string;
+  moved: ADCSSite[];
+  name: string;
+  owner_id?: string;
+  plan_note?: string;
+  planned: ADCSPlanSite[];
+  profile_name?: string;
+  reach: ADCSReach;
+  reason?: string;
+  shared_names?: string[];
+  state: string;
+  to_move: ADCSSite[];
+  unplaced: number;
+  verify_addresses?: Record<string, unknown>;
+  wave: number;
+  why?: string;
+}
+
+export interface ADCSGroupResult {
+  detail?: string;
+  forest: string;
+  group: string;
+  group_id: string;
+  sites: number;
+  started: boolean;
+}
+
+export interface ADCSGroupView {
+  approver: string;
+  approver_person?: string;
+  ca_config: string;
+  cannot_move: ADCSSite[];
+  confirm_found_sites?: boolean;
+  connector?: string;
+  decided_at?: string;
+  decided_by?: string;
+  decided_by_person?: string;
+  digest: string;
+  forest: string;
+  forest_id: string;
+  held?: number;
+  host_profile?: string;
+  id: string;
+  issuer_id?: string;
+  issuer_source?: string;
+  moved: ADCSSite[];
+  name: string;
+  owner_id?: string;
+  profile_name?: string;
+  reach: ADCSReach;
+  reason?: string;
+  state: string;
+  to_move: ADCSSite[];
+  unplaced: number;
+  verify_addresses?: Record<string, unknown>;
+  wave: number;
+  why?: string;
 }
 
 export interface ADCSInventorySource {
@@ -741,9 +971,17 @@ export interface ADCSObservedTemplate {
 export interface ADCSPendingRequests {
   ca_config: string;
   issuer_id: string;
-  items: { common_name?: string; held_issuance: boolean; request_id: number; requester?: string; template?: string }[];
+  items: { common_name?: string; held_issuance: boolean; request_id: number; requester?: string; requester_person?: string; template?: string }[];
   read_at?: string;
   truncated: boolean;
+}
+
+export interface ADCSPlanSite {
+  key: string;
+  movable: boolean;
+  name: string;
+  place: string;
+  reason?: string;
 }
 
 export interface ADCSPosture {
@@ -758,6 +996,73 @@ export interface ADCSPosture {
   templates: ADCSTemplate[];
 }
 
+export interface ADCSProgram {
+  created_at: string;
+  created_by: string;
+  created_by_person?: string;
+  groups: ADCSGroupView[];
+  id: string;
+  name: string;
+  windows: ADCSWindow[];
+}
+
+export interface ADCSProgramList {
+  items: ADCSProgramSummary[];
+  next_cursor?: string;
+}
+
+export interface ADCSProgramPreview {
+  groups: ADCSGroupPreview[];
+  windows: ADCSWindow[];
+}
+
+export interface ADCSProgramRequest {
+  groups: ADCSGroup[];
+  name: string;
+  program_id?: string;
+  windows: ADCSWindow[];
+}
+
+export interface ADCSProgramSummary {
+  created_at: string;
+  created_by: string;
+  created_by_person?: string;
+  groups: number;
+  id: string;
+  name: string;
+}
+
+export interface ADCSReach {
+  as_of?: string;
+  known: boolean;
+  since?: string;
+  why?: string;
+}
+
+export interface ADCSRemaining {
+  accepted_by?: string;
+  accepted_by_person?: string;
+  accepted_reason?: string;
+  common_name?: string;
+  enrolled_by?: string;
+  not_after: string;
+  places: string[];
+  serial: string;
+}
+
+export interface ADCSRetireRequest {
+  ca_config: string;
+  forest_id: string;
+}
+
+export interface ADCSRetirement {
+  authorities: ADCSAuthorityRetirement[];
+}
+
+export interface ADCSRollbackRequest {
+  reason: string;
+}
+
 export interface ADCSRuleFinding {
   evidence?: ADCSFindingEvidence[];
   id: string;
@@ -768,6 +1073,15 @@ export interface ADCSRuleFinding {
   severity: "medium" | "high" | "critical";
   summary: string;
   template: string;
+}
+
+export interface ADCSSite {
+  detail?: string;
+  key: string;
+  move_id?: string;
+  name: string;
+  place: string;
+  state: string;
 }
 
 export interface ADCSTemplate {
@@ -823,6 +1137,24 @@ export interface ADCSTemplateLifecycleChange {
   was_dangerous?: boolean;
 }
 
+export interface ADCSTrust {
+  direction: string;
+  forest?: string;
+  kind: string;
+  partner: string;
+}
+
+export interface ADCSWaveResult {
+  groups: ADCSGroupResult[];
+  wave: number;
+}
+
+export interface ADCSWindow {
+  from: string;
+  until: string;
+  wave: number;
+}
+
 export interface AIAnswer {
   citations?: string[];
   grounded?: boolean;
@@ -857,33 +1189,58 @@ export interface AIStatus {
 }
 
 export interface APIToken {
+  assistant?: boolean;
+  authority_id?: string;
   created_at: string;
+  effective_scopes?: string[];
+  ends_soon: boolean;
   expires_at?: string;
   id: string;
+  made_on_host?: string;
+  made_on_host_by?: string;
   minted_by: string;
+  minted_by_person?: string;
   origin?: "api" | "host_cli";
+  owner_id?: string;
+  profile_name?: string;
+  rests_because?: "sign_in_too_old" | "access_ended" | "change_pending";
   revocation_reason?: string;
   revoked_at?: string;
   revoked_by?: string;
+  revoked_by_person?: string;
   scopes: string[];
   subject: string;
+  subject_person?: string;
   tenant_id: string;
 }
 
 export interface APITokenCreateRequest {
+  assistant?: boolean;
+  authority_id?: string;
   expires_at?: string;
+  owner_id?: string;
+  profile_name?: string;
   scopes: string[];
   subject: string;
 }
 
 export interface APITokenCreateResponse {
+  assistant?: boolean;
+  authority_id?: string;
   created_at: string;
+  ends_soon: boolean;
   expires_at?: string;
   id: string;
+  made_on_host?: string;
+  made_on_host_by?: string;
   minted_by: string;
+  minted_by_person?: string;
   origin?: "api" | "host_cli";
+  owner_id?: string;
+  profile_name?: string;
   scopes: string[];
   subject: string;
+  subject_person?: string;
   tenant_id: string;
   token: string;
 }
@@ -1034,26 +1391,27 @@ export interface AWSHoneyUse {
 export interface AccessActivityExport {
   excludes: string[];
   fields: string[];
-  filters: { bundle?: string; principal?: string; q?: string };
+  filters: { bundle?: string; principal?: string; principal_person?: string; q?: string };
   generated_at: string;
-  items: ({ action: "saved" | "deleted" | "granted" | "ungranted" | "run_issued" | "run_revoked" | "run_used" | "standing_approval_granted" | "standing_approval_revoked" | "standing_approval_used"; actor?: string; at: string; bundle_ids: string[]; bundle_names: string[]; detail?: string; grant_id?: string; principal?: string; run_id?: string })[];
+  items: ({ action: "saved" | "deleted" | "granted" | "ungranted" | "run_issued" | "run_revoked" | "run_used" | "standing_approval_granted" | "standing_approval_revoked" | "standing_approval_used"; actor?: string; actor_person?: string; at: string; bundle_ids: string[]; bundle_names: string[]; detail?: string; grant_id?: string; principal?: string; principal_person?: string; run_id?: string })[];
   kind: string;
   rows: number;
   truncated: boolean;
 }
 
 export interface AccessActivityList {
-  items: ({ action: "saved" | "deleted" | "granted" | "ungranted" | "run_issued" | "run_revoked" | "run_used" | "standing_approval_granted" | "standing_approval_revoked" | "standing_approval_used"; actor?: string; at: string; bundle_ids: string[]; bundle_names: string[]; detail?: string; grant_id?: string; principal?: string; run_id?: string })[];
+  items: ({ action: "saved" | "deleted" | "granted" | "ungranted" | "run_issued" | "run_revoked" | "run_used" | "standing_approval_granted" | "standing_approval_revoked" | "standing_approval_used"; actor?: string; actor_person?: string; at: string; bundle_ids: string[]; bundle_names: string[]; detail?: string; grant_id?: string; principal?: string; principal_person?: string; run_id?: string })[];
   next_cursor: string;
 }
 
 export interface AccessAuthority {
   bounds: { lasting: string; max_run_ttl_seconds: number; outage: string; revocation: string };
   computed_at: string;
-  grants: ({ bundle_id: string; expires_at?: string; granted_at: string; granted_by: string; id: string; live: boolean; principal: string; principal_type: "user" | "machine"; removed_at?: string; removed_by?: string; removed_reason?: string })[];
+  grants: ({ bundle_id: string; expires_at?: string; granted_at: string; granted_by: string; granted_by_person?: string; id: string; live: boolean; principal: string; principal_person?: string; principal_type: "user" | "machine"; removed_at?: string; removed_by?: string; removed_by_person?: string; removed_reason?: string })[];
   permissions: { permission: string; via: { bundle_id: string; bundle_name: string; expires_at?: string; grant_id: string }[] }[];
   principal: string;
-  runs: ({ bundle_ids: string[]; bundle_names: string[]; chain: ({ actor: string; at: string; detail: string; step: "bundle_saved" | "granted" | "run_issued" })[]; effective: string[]; expires_at: string; grant_ids: string[]; id: string; issued_at: string; issued_by: string; label?: string; permissions: string[]; principal: string; revoked_at?: string; revoked_by?: string; status: "active" | "no_authority" | "expired" | "revoked" })[];
+  principal_person?: string;
+  runs: ({ bundle_ids: string[]; bundle_names: string[]; chain: ({ actor: string; actor_person?: string; at: string; detail: string; step: "bundle_saved" | "granted" | "run_issued" })[]; effective: string[]; expires_at: string; grant_ids: string[]; id: string; issued_at: string; issued_by: string; issued_by_person?: string; label?: string; permissions: string[]; principal: string; principal_person?: string; revoked_at?: string; revoked_by?: string; revoked_by_person?: string; status: "active" | "no_authority" | "expired" | "revoked" })[];
 }
 
 export interface AccessBundle {
@@ -1062,15 +1420,17 @@ export interface AccessBundle {
   audiences: ("custom_agent" | "ci" | "mcp_server")[];
   created_at: string;
   created_by: string;
+  created_by_person?: string;
   description: string;
-  grants?: ({ bundle_id: string; expires_at?: string; granted_at: string; granted_by: string; id: string; live: boolean; principal: string; principal_type: "user" | "machine"; removed_at?: string; removed_by?: string; removed_reason?: string })[];
+  edit_revision?: string;
+  grants?: ({ bundle_id: string; expires_at?: string; granted_at: string; granted_by: string; granted_by_person?: string; id: string; live: boolean; principal: string; principal_person?: string; principal_type: "user" | "machine"; removed_at?: string; removed_by?: string; removed_by_person?: string; removed_reason?: string })[];
   id: string;
   live_grants: number;
   max_run_ttl_seconds: number;
   name: string;
   permissions: string[];
   revision: number;
-  runs?: ({ bundle_ids: string[]; bundle_names: string[]; chain: ({ actor: string; at: string; detail: string; step: "bundle_saved" | "granted" | "run_issued" })[]; effective: string[]; expires_at: string; grant_ids: string[]; id: string; issued_at: string; issued_by: string; label?: string; permissions: string[]; principal: string; revoked_at?: string; revoked_by?: string; status: "active" | "no_authority" | "expired" | "revoked" })[];
+  runs?: ({ bundle_ids: string[]; bundle_names: string[]; chain: ({ actor: string; actor_person?: string; at: string; detail: string; step: "bundle_saved" | "granted" | "run_issued" })[]; effective: string[]; expires_at: string; grant_ids: string[]; id: string; issued_at: string; issued_by: string; issued_by_person?: string; label?: string; permissions: string[]; principal: string; principal_person?: string; revoked_at?: string; revoked_by?: string; revoked_by_person?: string; status: "active" | "no_authority" | "expired" | "revoked" })[];
   updated_at: string;
 }
 
@@ -1084,8 +1444,8 @@ export interface AccessBundleDeleted {
 }
 
 export interface AccessBundleGrantChange {
-  authority: { bounds: { lasting: string; max_run_ttl_seconds: number; outage: string; revocation: string }; computed_at: string; grants: ({ bundle_id: string; expires_at?: string; granted_at: string; granted_by: string; id: string; live: boolean; principal: string; principal_type: "user" | "machine"; removed_at?: string; removed_by?: string; removed_reason?: string })[]; permissions: { permission: string; via: { bundle_id: string; bundle_name: string; expires_at?: string; grant_id: string }[] }[]; principal: string; runs: ({ bundle_ids: string[]; bundle_names: string[]; chain: ({ actor: string; at: string; detail: string; step: "bundle_saved" | "granted" | "run_issued" })[]; effective: string[]; expires_at: string; grant_ids: string[]; id: string; issued_at: string; issued_by: string; label?: string; permissions: string[]; principal: string; revoked_at?: string; revoked_by?: string; status: "active" | "no_authority" | "expired" | "revoked" })[] };
-  grant: { bundle_id: string; expires_at?: string; granted_at: string; granted_by: string; id: string; live: boolean; principal: string; principal_type: "user" | "machine"; removed_at?: string; removed_by?: string; removed_reason?: string };
+  authority: { bounds: { lasting: string; max_run_ttl_seconds: number; outage: string; revocation: string }; computed_at: string; grants: ({ bundle_id: string; expires_at?: string; granted_at: string; granted_by: string; granted_by_person?: string; id: string; live: boolean; principal: string; principal_person?: string; principal_type: "user" | "machine"; removed_at?: string; removed_by?: string; removed_by_person?: string; removed_reason?: string })[]; permissions: { permission: string; via: { bundle_id: string; bundle_name: string; expires_at?: string; grant_id: string }[] }[]; principal: string; principal_person?: string; runs: ({ bundle_ids: string[]; bundle_names: string[]; chain: ({ actor: string; actor_person?: string; at: string; detail: string; step: "bundle_saved" | "granted" | "run_issued" })[]; effective: string[]; expires_at: string; grant_ids: string[]; id: string; issued_at: string; issued_by: string; issued_by_person?: string; label?: string; permissions: string[]; principal: string; principal_person?: string; revoked_at?: string; revoked_by?: string; revoked_by_person?: string; status: "active" | "no_authority" | "expired" | "revoked" })[] };
+  grant: { bundle_id: string; expires_at?: string; granted_at: string; granted_by: string; granted_by_person?: string; id: string; live: boolean; principal: string; principal_person?: string; principal_type: "user" | "machine"; removed_at?: string; removed_by?: string; removed_by_person?: string; removed_reason?: string };
 }
 
 export interface AccessBundleGrantRequest {
@@ -1095,13 +1455,14 @@ export interface AccessBundleGrantRequest {
 }
 
 export interface AccessBundleList {
-  items: ({ access_targets: ({ roles: string[]; target_id: string; target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh" })[]; active_runs: number; audiences: ("custom_agent" | "ci" | "mcp_server")[]; created_at: string; created_by: string; description: string; grants?: ({ bundle_id: string; expires_at?: string; granted_at: string; granted_by: string; id: string; live: boolean; principal: string; principal_type: "user" | "machine"; removed_at?: string; removed_by?: string; removed_reason?: string })[]; id: string; live_grants: number; max_run_ttl_seconds: number; name: string; permissions: string[]; revision: number; runs?: ({ bundle_ids: string[]; bundle_names: string[]; chain: ({ actor: string; at: string; detail: string; step: "bundle_saved" | "granted" | "run_issued" })[]; effective: string[]; expires_at: string; grant_ids: string[]; id: string; issued_at: string; issued_by: string; label?: string; permissions: string[]; principal: string; revoked_at?: string; revoked_by?: string; status: "active" | "no_authority" | "expired" | "revoked" })[]; updated_at: string })[];
+  items: ({ access_targets: ({ roles: string[]; target_id: string; target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh" })[]; active_runs: number; audiences: ("custom_agent" | "ci" | "mcp_server")[]; created_at: string; created_by: string; created_by_person?: string; description: string; edit_revision?: string; grants?: ({ bundle_id: string; expires_at?: string; granted_at: string; granted_by: string; granted_by_person?: string; id: string; live: boolean; principal: string; principal_person?: string; principal_type: "user" | "machine"; removed_at?: string; removed_by?: string; removed_by_person?: string; removed_reason?: string })[]; id: string; live_grants: number; max_run_ttl_seconds: number; name: string; permissions: string[]; revision: number; runs?: ({ bundle_ids: string[]; bundle_names: string[]; chain: ({ actor: string; actor_person?: string; at: string; detail: string; step: "bundle_saved" | "granted" | "run_issued" })[]; effective: string[]; expires_at: string; grant_ids: string[]; id: string; issued_at: string; issued_by: string; issued_by_person?: string; label?: string; permissions: string[]; principal: string; principal_person?: string; revoked_at?: string; revoked_by?: string; revoked_by_person?: string; status: "active" | "no_authority" | "expired" | "revoked" })[]; updated_at: string })[];
 }
 
 export interface AccessBundleRequest {
   access_targets?: ({ roles: string[]; target_id: string; target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh" })[];
   audiences?: ("custom_agent" | "ci" | "mcp_server")[];
   description?: string;
+  edit_revision?: string;
   max_run_ttl_seconds?: number;
   name: string;
   permissions: string[];
@@ -1114,12 +1475,14 @@ export interface AccessBundleStandingApproval {
   expires_at: string;
   granted_at: string;
   granted_by: string;
+  granted_by_person?: string;
   id: string;
   last_approved_at?: string;
   reason: string;
   revoke_reason?: string;
   revoked_at?: string;
   revoked_by?: string;
+  revoked_by_person?: string;
   role: string;
   sole_operator?: boolean;
   status: "active" | "expired" | "revoked";
@@ -1128,7 +1491,7 @@ export interface AccessBundleStandingApproval {
 }
 
 export interface AccessBundleStandingApprovalList {
-  items: ({ approvals: number; bundle_id: string; expires_at: string; granted_at: string; granted_by: string; id: string; last_approved_at?: string; reason: string; revoke_reason?: string; revoked_at?: string; revoked_by?: string; role: string; sole_operator?: boolean; status: "active" | "expired" | "revoked"; target_id: string; target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh" })[];
+  items: ({ approvals: number; bundle_id: string; expires_at: string; granted_at: string; granted_by: string; granted_by_person?: string; id: string; last_approved_at?: string; reason: string; revoke_reason?: string; revoked_at?: string; revoked_by?: string; revoked_by_person?: string; role: string; sole_operator?: boolean; status: "active" | "expired" | "revoked"; target_id: string; target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh" })[];
 }
 
 export interface AccessBundleStandingApprovalRequest {
@@ -1145,12 +1508,41 @@ export interface AccessBundleStandingApprovalRevokeRequest {
 }
 
 export interface AccessBundleStandingApprovalRevoked {
-  approval: { approvals: number; bundle_id: string; expires_at: string; granted_at: string; granted_by: string; id: string; last_approved_at?: string; reason: string; revoke_reason?: string; revoked_at?: string; revoked_by?: string; role: string; sole_operator?: boolean; status: "active" | "expired" | "revoked"; target_id: string; target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh" };
+  approval: { approvals: number; bundle_id: string; expires_at: string; granted_at: string; granted_by: string; granted_by_person?: string; id: string; last_approved_at?: string; reason: string; revoke_reason?: string; revoked_at?: string; revoked_by?: string; revoked_by_person?: string; role: string; sole_operator?: boolean; status: "active" | "expired" | "revoked"; target_id: string; target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh" };
   ended_sessions: PAMSession[];
+}
+
+export interface AccessCampaign {
+  created_at: string;
+  definition: AccessCampaignRequest;
+  id: string;
+  next_start?: string;
+  requested_by: string;
+  requested_by_person?: string;
+  rounds?: AccessRoundSummary[];
+  stopped_at?: string;
+}
+
+export interface AccessCampaignList {
+  items: AccessCampaign[];
+}
+
+export interface AccessCampaignRequest {
+  escalate_days?: number;
+  escalate_to: string;
+  every_months: number;
+  first_start?: string;
+  name: string;
+  remind_days?: number;
+  reviewers: AccessReviewerRule[];
+  scope: AccessScope;
+  undecided?: "leave" | "withdraw";
+  window_days?: number;
 }
 
 export interface AccessChangeDecision {
   approver_subject: string;
+  approver_subject_person?: string;
   decided_at: string;
   decision: "approved" | "denied";
   decision_evidence_refs: string[];
@@ -1185,6 +1577,7 @@ export interface AccessChangeRequest {
   reason: string;
   requested_action: "grant" | "modify" | "revoke" | "rotate" | "deploy" | "break_glass";
   requester_subject: string;
+  requester_subject_person?: string;
   required_approvals: number;
   resource: string;
   risk: string;
@@ -1217,33 +1610,251 @@ export interface AccessChangeRequestList {
   next_cursor?: string;
 }
 
+export interface AccessDecision {
+  accountable?: string;
+  control?: string;
+  decision: "keep" | "withdraw" | "exception";
+  ends_at?: string;
+  item_id: string;
+  reason?: string;
+}
+
+export interface AccessDecisions {
+  decided: string[];
+  refused: AccessRefusedRow[];
+}
+
+export interface AccessDecisionsRequest {
+  decisions: AccessDecision[];
+}
+
+export interface AccessDelegation {
+  active: boolean;
+  created_by: string;
+  created_by_person?: string;
+  delegate: string;
+  ended_at?: string;
+  from: string;
+  id: string;
+  reason: string;
+  reviewer: string;
+  reviewer_person?: string;
+  until: string;
+}
+
+export interface AccessDelegationList {
+  items: AccessDelegation[];
+}
+
+export interface AccessDelegationRequest {
+  delegate: string;
+  from?: string;
+  reason: string;
+  reviewer?: string;
+  until: string;
+}
+
+export interface AccessException {
+  access_ref: string;
+  accountable: string;
+  asked_at?: string;
+  control: string;
+  display_name: string;
+  end_reason?: string;
+  ended_at?: string;
+  ends_at: string;
+  granted_at: string;
+  granted_by: string;
+  granted_by_person?: string;
+  id: string;
+  item_id: string;
+  reason: string;
+  round_id: string;
+}
+
+export interface AccessExceptionAnswer {
+  accountable?: string;
+  answer: "renew" | "end";
+  control?: string;
+  ends_at?: string;
+  reason: string;
+}
+
+export interface AccessExceptionList {
+  items: AccessException[];
+}
+
+export interface AccessItem {
+  access_ref: string;
+  by_default?: boolean;
+  carried_by?: string;
+  carried_by_person?: string;
+  change: string;
+  checked_at?: string;
+  decided_at?: string;
+  decided_by?: string;
+  decided_by_person?: string;
+  decision?: "keep" | "withdraw" | "exception";
+  display_name: string;
+  entitlement: string;
+  exception_id?: string;
+  facts: string[];
+  holder?: string;
+  item_id: string;
+  kind: "person" | "role" | "access_key" | "machine" | "privileged_account" | "secrets_project";
+  last_used_at?: string;
+  on_behalf_of?: string;
+  owner_record?: string;
+  previous_decision?: string;
+  reason?: string;
+  resource: string;
+  reviewer?: string;
+  reviewer_person?: string;
+  reviewer_rule: string;
+  risk: "high" | "medium" | "low";
+  round_id: string;
+  since?: string;
+  withdrawal?: "due" | "open" | "proven";
+  withdrawal_detail?: string;
+}
+
+export interface AccessQueue {
+  exceptions: AccessException[];
+  items: AccessQueueRow[];
+}
+
+export interface AccessQueueRow {
+  access_ref: string;
+  by_default?: boolean;
+  campaign_name: string;
+  carried_by?: string;
+  carried_by_person?: string;
+  change: string;
+  checked_at?: string;
+  decided_at?: string;
+  decided_by?: string;
+  decided_by_person?: string;
+  decision?: "keep" | "withdraw" | "exception";
+  display_name: string;
+  ends_at: string;
+  entitlement: string;
+  exception_id?: string;
+  facts: string[];
+  holder?: string;
+  item_id: string;
+  kind: "person" | "role" | "access_key" | "machine" | "privileged_account" | "secrets_project";
+  last_used_at?: string;
+  on_behalf_of?: string;
+  owner_record?: string;
+  previous_decision?: string;
+  reason?: string;
+  resource: string;
+  reviewer?: string;
+  reviewer_person?: string;
+  reviewer_rule: string;
+  risk: "high" | "medium" | "low";
+  round_id: string;
+  since?: string;
+  withdrawal?: "due" | "open" | "proven";
+  withdrawal_detail?: string;
+}
+
+export interface AccessReassignRequest {
+  item_ids: string[];
+  reason: string;
+  reviewer: string;
+}
+
+export interface AccessRefusedRow {
+  item_id: string;
+  why: string;
+}
+
+export interface AccessReviewerRule {
+  kind: "owner" | "manager" | "named" | "role";
+  role?: string;
+  subjects?: string[];
+}
+
+export interface AccessRound {
+  campaign_id: string;
+  campaign_name: string;
+  closed_at?: string;
+  closed_by?: string;
+  closed_by_person?: string;
+  counts?: AccessRoundCounts;
+  ends_at: string;
+  id: string;
+  items: AccessItem[];
+  number: number;
+  problems: string[];
+  started_at: string;
+  state: "collecting" | "open" | "closed";
+}
+
+export interface AccessRoundCounts {
+  excepted: number;
+  kept: number;
+  proven_gone: number;
+  rows: number;
+  still_open: number;
+  waiting: number;
+  withdrawn: number;
+}
+
+export interface AccessRoundRequest {
+  ends_at?: string;
+}
+
+export interface AccessRoundResult {
+  artifact: string;
+  result: Record<string, unknown>;
+  signature: string;
+}
+
+export interface AccessRoundSummary {
+  campaign_id: string;
+  closed_at?: string;
+  closed_by?: string;
+  closed_by_person?: string;
+  counts?: AccessRoundCounts;
+  ends_at: string;
+  id: string;
+  number: number;
+  started_at: string;
+  state: "collecting" | "open" | "closed";
+}
+
 export interface AccessRun {
   bundle_ids: string[];
   bundle_names: string[];
-  chain: ({ actor: string; at: string; detail: string; step: "bundle_saved" | "granted" | "run_issued" })[];
+  chain: ({ actor: string; actor_person?: string; at: string; detail: string; step: "bundle_saved" | "granted" | "run_issued" })[];
   effective: string[];
   expires_at: string;
   grant_ids: string[];
   id: string;
   issued_at: string;
   issued_by: string;
+  issued_by_person?: string;
   label?: string;
   permissions: string[];
   principal: string;
+  principal_person?: string;
   revoked_at?: string;
   revoked_by?: string;
+  revoked_by_person?: string;
   status: "active" | "no_authority" | "expired" | "revoked";
 }
 
 export interface AccessRunIssued {
   bounds: { lasting: string; max_run_ttl_seconds: number; outage: string; revocation: string };
   launch: { ci: string; custom_agent: string; mcp_server: string; server_env: string; token_env: string };
-  run: { bundle_ids: string[]; bundle_names: string[]; chain: ({ actor: string; at: string; detail: string; step: "bundle_saved" | "granted" | "run_issued" })[]; effective: string[]; expires_at: string; grant_ids: string[]; id: string; issued_at: string; issued_by: string; label?: string; permissions: string[]; principal: string; revoked_at?: string; revoked_by?: string; status: "active" | "no_authority" | "expired" | "revoked" };
+  run: { bundle_ids: string[]; bundle_names: string[]; chain: ({ actor: string; actor_person?: string; at: string; detail: string; step: "bundle_saved" | "granted" | "run_issued" })[]; effective: string[]; expires_at: string; grant_ids: string[]; id: string; issued_at: string; issued_by: string; issued_by_person?: string; label?: string; permissions: string[]; principal: string; principal_person?: string; revoked_at?: string; revoked_by?: string; revoked_by_person?: string; status: "active" | "no_authority" | "expired" | "revoked" };
   token: string;
 }
 
 export interface AccessRunList {
-  items: ({ bundle_ids: string[]; bundle_names: string[]; chain: ({ actor: string; at: string; detail: string; step: "bundle_saved" | "granted" | "run_issued" })[]; effective: string[]; expires_at: string; grant_ids: string[]; id: string; issued_at: string; issued_by: string; label?: string; permissions: string[]; principal: string; revoked_at?: string; revoked_by?: string; status: "active" | "no_authority" | "expired" | "revoked" })[];
+  items: ({ bundle_ids: string[]; bundle_names: string[]; chain: ({ actor: string; actor_person?: string; at: string; detail: string; step: "bundle_saved" | "granted" | "run_issued" })[]; effective: string[]; expires_at: string; grant_ids: string[]; id: string; issued_at: string; issued_by: string; issued_by_person?: string; label?: string; permissions: string[]; principal: string; principal_person?: string; revoked_at?: string; revoked_by?: string; revoked_by_person?: string; status: "active" | "no_authority" | "expired" | "revoked" })[];
 }
 
 export interface AccessRunRequest {
@@ -1252,6 +1863,16 @@ export interface AccessRunRequest {
   permissions?: string[];
   principal?: string;
   ttl_seconds?: number;
+}
+
+export interface AccessScope {
+  kinds?: ("person" | "role" | "access_key" | "machine" | "privileged_account" | "secrets_project")[];
+  type: "organization" | "department" | "application" | "administrators";
+  value?: string;
+}
+
+export interface AccessWithdrawalRequest {
+  item_id: string;
 }
 
 export interface ActiveActiveIssuancePlan {
@@ -1283,6 +1904,7 @@ export interface Agent {
   discovery_capabilities: AgentDiscoveryCapability[];
   enrollment_proxy: AgentEnrollmentProxyStatus;
   first_heartbeat_at?: string;
+  held_jobs?: AgentHeldJob[];
   id: string;
   inventory_report_path: string;
   last_seen_at?: string;
@@ -1291,6 +1913,7 @@ export interface Agent {
   offboard_reason?: string;
   offboarded_at?: string;
   offboarded_by?: string;
+  offboarded_by_person?: string;
   presence: AgentPresence;
   relay_capabilities: AgentRelayCapability[];
   reported_capabilities?: AgentReportedCapability[];
@@ -1304,7 +1927,9 @@ export interface Agent {
   role_grant?: AgentRoleGrant;
   role_source: "certificate" | "unreported";
   roles: ("host" | "network" | "observer" | "gateway" | "session-observer")[];
+  sites_served?: AgentSitesServed;
   status: string;
+  upgrade_ring?: string;
   version?: string;
   workload_api: AgentWorkloadAPIStatus;
 }
@@ -1316,10 +1941,12 @@ export interface AgentCertRevocation {
   reason?: string;
   revoked_at: string;
   serial?: string;
+  serials?: string[];
 }
 
 export interface AgentCertRevocationRequest {
   agent?: string;
+  all?: boolean;
   fingerprint?: string;
   reason?: string;
   serial?: string;
@@ -1356,6 +1983,28 @@ export interface AgentEnrollmentProxyStatus {
   unhealthy_upstreams: number;
   unknown_upstreams: number;
   upstream_failures: number;
+}
+
+export interface AgentHeldJob {
+  can_end: boolean;
+  held_since: string;
+  identity?: string;
+  identity_hidden?: boolean;
+  job_id: number;
+  kind: string;
+  lease_ends_at?: string;
+}
+
+export interface AgentJobEndRequest {
+  reason: string;
+}
+
+export interface AgentJobEndResponse {
+  agent_id: string;
+  detail: string;
+  job_id: number;
+  kind: string;
+  state: string;
 }
 
 export interface AgentJobPosture {
@@ -1413,6 +2062,7 @@ export interface AgentPresence {
   detail: string;
   evaluated_at: string;
   fresh_until?: string;
+  offline_since?: string;
   online: boolean;
   state: "online" | "stale" | "unreported" | "offboarded" | "clock_skew";
 }
@@ -1468,28 +2118,47 @@ export interface AgentRoleGrantRequest {
   roles: ("host" | "network" | "observer" | "gateway" | "session-observer")[];
 }
 
+export interface AgentSitesServed {
+  count: number;
+  first_ends_at?: string;
+  names?: string[];
+}
+
 export interface AgentUpgradeCampaign {
   active: boolean;
+  batch_size?: number;
   current_ring?: string;
   dispatch_round?: number;
   dispatched_ring?: string;
   functional_checks?: { failed: number; passed: number; pending: number };
   guidance: string;
   halted_at_ring?: string;
+  holding?: ({ agent_id: string; name: string; reason?: string; ring: string; self_healing: boolean; state: "queued" | "upgrading" | "off" | "held" | "failed" | "silent" | "newer"; version: string })[];
+  holding_total?: number;
   id?: string;
+  machines?: Record<string, unknown>;
+  maintenance_windows?: UpgradeWindow[];
   observe_only?: boolean;
+  previous_version?: string;
   reason?: string;
+  releases?: string[];
+  review_revision?: string;
   rings: Record<string, unknown>;
   soak_seconds?: number;
-  status?: "pending" | "running" | "halted" | "paused" | "complete";
+  status?: "pending" | "running" | "halted" | "paused" | "complete" | "cancelled";
   target_version?: string;
   versions: Record<string, unknown>;
 }
 
 export interface AgentUpgradeCampaignInput {
   artifacts?: UpgradeArtifact[];
+  batch_size?: number;
+  expected_revision?: string;
+  go_back?: boolean;
+  maintenance_windows?: UpgradeWindow[];
+  release?: string;
   soak_seconds?: number;
-  target_version: string;
+  target_version?: string;
 }
 
 export interface AgentWorkloadAPIStatus {
@@ -1505,6 +2174,58 @@ export interface AlertRecipient {
   kind: string;
   roles?: string[];
   subject: string;
+}
+
+export interface ApplianceHSMKey {
+  bound_at?: string;
+  certificate_fingerprint?: string;
+  custody?: string;
+  destination?: string;
+  identity_id?: string;
+  keep_until?: string;
+  key_id?: string;
+  key_object: string;
+  key_storage?: string;
+  license_note?: string;
+  made_at?: string;
+  partition?: string;
+  previous_key_object?: string;
+  read_at?: string;
+  removal_marked_at?: string;
+  removal_marked_by?: string;
+  removal_marked_by_person?: string;
+  removed_at?: string;
+  set_up_by?: string;
+  set_up_by_person?: string;
+  state: string;
+  target_id: string;
+  unit?: string;
+  why?: string;
+}
+
+export interface ApplianceHSMKeyList {
+  items: ApplianceHSMKey[];
+}
+
+export interface ApplianceHSMKeyRemovedRequest {
+  key_object: string;
+  target_id: string;
+}
+
+export interface ApplianceHSMSupport {
+  key_note?: string;
+  key_storage: string;
+  keys: string[];
+  name: string;
+  page: string;
+  pair_how?: string;
+  pair_refused?: string;
+  removal: string;
+  vendor?: string;
+}
+
+export interface ApplianceHSMSupportList {
+  items: ApplianceHSMSupport[];
 }
 
 export interface ApplicationBackendReview {
@@ -1549,6 +2270,7 @@ export interface ApplicationCatalogReview {
   review_id: string;
   reviewed_at: string;
   reviewer: string;
+  reviewer_person?: string;
 }
 
 export interface ApplicationEstate {
@@ -1610,10 +2332,11 @@ export interface ApplicationTicketStatus {
 }
 
 export interface Approval {
-  action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "approve" | "change" | "allow" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
+  approver_person?: string;
   id: string;
   intent_digest: string;
   required_approvals: number;
@@ -1622,10 +2345,11 @@ export interface Approval {
 }
 
 export interface ApprovalDecision {
-  action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "approve" | "change" | "allow" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
   approvals: number;
   approver: string;
+  approver_person?: string;
   id: string;
   intent_digest: string;
   required_approvals: number;
@@ -1635,6 +2359,7 @@ export interface ApprovalDecision {
 
 export interface ApprovalDecisionInput {
   intent_digest: string;
+  reason?: string;
   single_operator?: boolean;
 }
 
@@ -1651,6 +2376,7 @@ export interface ApprovalRequest {
 }
 
 export interface ApprovalRequestList {
+  awaiting_administrator?: number;
   items: PendingApprovalRequest[];
   next_cursor?: string;
 }
@@ -1661,6 +2387,7 @@ export interface ArchiveLegalHold {
   object: string;
   placed_at: string;
   placed_by: string;
+  placed_by_person?: string;
   reason: string;
   released_at?: string;
   report_run_id?: string;
@@ -1790,6 +2517,7 @@ export interface AssuranceRecord {
   generated_at: string;
   independently_observed: ("discovery" | "owner" | "issuance" | "deployment" | "verification" | "renewal" | "revocation")[];
   issuance: AssuranceIssuance;
+  ordered_rollouts?: ({ as: "new" | "old"; basis: "recorded" | "observed" | "signed_observation"; ended_at?: string; evidence_id: string; key_copies?: number; rollout?: string; run_id: string; started_at: string; status: string; step: string })[];
   owner?: unknown;
   recorded_only: ("discovery" | "owner" | "issuance" | "deployment" | "verification" | "renewal" | "revocation")[];
   renewals: AssuranceRenewals;
@@ -1850,6 +2578,7 @@ export interface Attestation {
   method: string;
   selectors: string[];
   subject: string;
+  subject_person?: string;
   verified_at: string;
 }
 
@@ -1894,6 +2623,7 @@ export interface AttestedSVIDPreview {
   recovery_steps: string[];
   requested_ttl_seconds: number;
   requester: string;
+  requester_person?: string;
   required_permission: string;
   steps: string[];
   supported_methods: string[];
@@ -1907,6 +2637,19 @@ export interface AttestedSVIDRequest {
   payload_base64: string;
   public_key_pem: string;
   ttl_seconds?: number;
+}
+
+export interface AuditAbout {
+  asked: string;
+  cut?: string[];
+  identifier_count: number;
+  identifiers?: string[];
+  identifiers_digest: string;
+  matched: string;
+  name?: string;
+  note?: string;
+  owner_records?: string[];
+  rule: string;
 }
 
 export interface AuditAnchor {
@@ -1994,7 +2737,7 @@ export interface AuditChainAnchor {
 }
 
 export interface AuditEvent {
-  actor?: Record<string, unknown>;
+  actor?: { roles?: string[]; subject?: string; subject_person?: string };
   data?: Record<string, unknown>;
   hash?: string;
   id?: string;
@@ -2005,6 +2748,7 @@ export interface AuditEvent {
 }
 
 export interface AuditEventList {
+  about?: AuditAbout;
   archived_prefix?: AuditArchivedPrefix;
   count?: number;
   events: AuditEvent[];
@@ -2019,6 +2763,7 @@ export interface AuditFeed {
   batch_size: number;
   client_cert_ref?: string;
   collector_request_id?: string;
+  edit_revision?: string;
   enabled: boolean;
   endpoint_url: string;
   id: string;
@@ -2075,17 +2820,19 @@ export interface AuditFeedRequest {
   auth_scheme?: "api_key" | "basic" | "bearer";
   batch_size: number;
   client_cert_ref?: string;
+  edit_revision?: string;
   enabled: boolean;
   endpoint_url: string;
   interval_seconds: number;
   name: string;
   private_egress_cidrs?: string[];
   provider: "splunk-hec" | "sentinel" | "syslog" | "elastic";
+  reason?: string;
   token_ref: string;
 }
 
 export interface AuditReadableEvent {
-  actor?: Record<string, unknown>;
+  actor?: { roles?: string[]; subject?: string; subject_person?: string };
   data?: Record<string, unknown>;
   id: string;
   sensitive_erased?: boolean;
@@ -2139,6 +2886,7 @@ export interface BreakglassAuthorityReceipt {
   request_digest: string;
   rotation?: BreakglassRotation;
   subject: string;
+  subject_person?: string;
   tenant_id: string;
 }
 
@@ -2226,6 +2974,7 @@ export interface BreakglassIssuePlanPreview {
   requested_ttl_seconds: number;
   required_permission: string;
   subject: string;
+  subject_person?: string;
   verification_steps: string[];
 }
 
@@ -2237,6 +2986,7 @@ export interface BreakglassIssueReceipt {
   request_digest: string;
   request_id: string;
   subject: string;
+  subject_person?: string;
   tenant_id: string;
 }
 
@@ -2251,6 +3001,7 @@ export interface BreakglassIssueRequest {
   reason: string;
   request_id: string;
   subject: string;
+  subject_person?: string;
   ttl_seconds?: number;
 }
 
@@ -2258,6 +3009,33 @@ export interface BreakglassIssueResponse {
   audit_event_type: string;
   bundle: BreakglassBundle;
   reconciled: number;
+}
+
+export interface BreakglassOfflineCertificate {
+  approvals: string[];
+  fingerprint: string;
+  issued_at: string;
+  not_after: string;
+  reason: string;
+  request_id: string;
+  requester: string;
+  requester_named: boolean;
+  requester_person?: string;
+  revocation_note?: string;
+  revocation_requested_at?: string;
+  revocation_requested_by?: string;
+  revocation_requested_by_person?: string;
+  serial?: string;
+  subject: string;
+}
+
+export interface BreakglassOfflineCertificateList {
+  items: BreakglassOfflineCertificate[];
+  next_cursor?: string;
+}
+
+export interface BreakglassOfflineRevocationRequest {
+  reason: string;
 }
 
 export interface BreakglassPrerequisite {
@@ -2295,6 +3073,28 @@ export interface BreakglassRotationRequest {
   ceremony_id: string;
   reason: string;
   ttl_seconds: number;
+}
+
+export interface BrokerAgent {
+  agent_id: string;
+  bound_source: "" | "first_use" | "history" | "registration";
+  edit_revision?: string;
+  issuer: string;
+  max_ttl_seconds: number;
+  method: string;
+  principals: string[];
+  reason: string;
+  registered: boolean;
+  requesters: string[];
+  scopes: string[];
+  state: "active" | "released" | "withdrawn" | "waiting";
+  subject: string;
+  subject_pattern: boolean;
+  subject_person?: string;
+  trust_source: string;
+  updated_at?: string;
+  updated_by: string;
+  updated_by_person?: string;
 }
 
 export interface BrokerAgentIdentity {
@@ -2362,6 +3162,7 @@ export interface BrokerAgentIdentityPreview {
   recovery_steps: string[];
   requested_ttl_seconds: number;
   requester: string;
+  requester_person?: string;
   required_permission: string;
   scopes: string[];
   steps: string[];
@@ -2398,21 +3199,71 @@ export interface BrokerAgentIdentityRevokeResult {
   total_skipped: number;
 }
 
+export interface BrokerAgentList {
+  items: BrokerAgent[];
+  next_cursor: string;
+}
+
+export interface BrokerAgentRegistrationRequest {
+  edit_revision?: string;
+  issuer?: string;
+  max_ttl_seconds?: number;
+  method: string;
+  principals?: string[];
+  requesters?: string[];
+  scopes: string[];
+  subject: string;
+  trust_source?: string;
+}
+
+export interface BrokerAgentReleaseRequest {
+  reason: string;
+}
+
+export interface BrokerAgentResult {
+  agent: BrokerAgent;
+  revoked_certificates: number;
+  runs: string[];
+  sessions: { id: string; role: string; status: string; target_id: string; target_type: string }[];
+}
+
+export interface BrokerAgentWithdrawRequest {
+  also_agent_ids?: string[];
+  reason: string;
+}
+
+export interface BrokerAgentWithdrawal {
+  agents: BrokerAgent[];
+  revoked_certificates: number;
+}
+
+export interface BrokerAgentWithdrawalPreview {
+  agent: BrokerAgent;
+  guidance: string;
+  live_certificates: number;
+  requested_agent_ids: string[];
+  searched_requesters: string[];
+}
+
 export interface BrokerIssuanceFacts {
   agent_id: string;
   effective_ttl_seconds: number;
+  issuer?: string;
   method: string;
   owner_id: string;
   requested_by?: string;
+  requested_by_person?: string;
   requested_ttl_seconds: number;
   scopes: string[];
   subject: string;
+  subject_person?: string;
   task_envelope_digest?: string;
 }
 
 export interface BulkRevokeItem {
   error?: string;
   id: string;
+  notice?: string;
   status: "revoked" | "queued" | "skipped" | "failed";
 }
 
@@ -2424,7 +3275,7 @@ export interface BulkRevokeRequest {
   kind?: "x509_certificate" | "ssh_certificate" | "ssh_key" | "secret" | "api_key" | "workload_identity";
   owner_id?: string;
   reason: "unspecified" | "keyCompromise" | "caCompromise" | "affiliationChanged" | "superseded" | "cessationOfOperation" | "certificateHold" | "privilegeWithdrawn" | "aaCompromise";
-  status?: "requested" | "issued" | "deployed" | "renewing" | "renewal_failed" | "revoked" | "retired";
+  status?: "requested" | "issued" | "deployed" | "renewing" | "renewal_failed" | "revoked" | "retired" | "handed_over";
 }
 
 export interface BulkRevokeResult {
@@ -2462,6 +3313,7 @@ export interface CAAuthority {
   id: string;
   key_algorithm?: string;
   kind: string;
+  leaf_revocation_links?: boolean;
   max_path_len: number;
   not_after?: string;
   parent_id?: string;
@@ -2575,7 +3427,7 @@ export interface CACeremonyPlanPreview {
   changes: string[];
   existing_root_ceremony?: { authority_id?: string; id: string; purpose: string };
   normalized_spec: CASpec;
-  operation: "create_root" | "import_offline_root" | "import_existing_ca" | "prepare_existing_ca" | "create_intermediate" | "create_offline_intermediate" | "issue_intermediate_csr" | "rekey_ca" | "cross_sign_ca" | "import_offline_cross_sign" | "rekey_offline_root" | "release_managed_ca_leaf" | "revoke_ca" | "import_ca_key" | "grant_upstream_standing_approval";
+  operation: "create_root" | "import_offline_root" | "import_existing_ca" | "prepare_existing_ca" | "create_intermediate" | "create_offline_intermediate" | "issue_intermediate_csr" | "rekey_ca" | "cross_sign_ca" | "import_offline_cross_sign" | "rekey_offline_root" | "release_managed_ca_leaf" | "revoke_ca" | "import_ca_key" | "grant_upstream_standing_approval" | "publish_last_crl";
   parent?: CACeremonyPlanAuthority;
   preview_external_effects: string[];
   preview_writes: string[];
@@ -2597,7 +3449,7 @@ export interface CACeremonyStartRequest {
   dependent_id?: string;
   expected_certificate_sha256?: string;
   find_existing_root?: boolean;
-  operation: "create_root" | "import_offline_root" | "import_existing_ca" | "prepare_existing_ca" | "create_intermediate" | "create_offline_intermediate" | "issue_intermediate_csr" | "rekey_ca" | "cross_sign_ca" | "import_offline_cross_sign" | "rekey_offline_root" | "release_managed_ca_leaf" | "revoke_ca" | "import_ca_key" | "grant_upstream_standing_approval";
+  operation: "create_root" | "import_offline_root" | "import_existing_ca" | "prepare_existing_ca" | "create_intermediate" | "create_offline_intermediate" | "issue_intermediate_csr" | "rekey_ca" | "cross_sign_ca" | "import_offline_cross_sign" | "rekey_offline_root" | "release_managed_ca_leaf" | "revoke_ca" | "import_ca_key" | "grant_upstream_standing_approval" | "publish_last_crl";
   parent_id?: string;
   principal?: string;
   reason?: string;
@@ -2722,10 +3574,13 @@ export interface CAIssueIntermediateRequest {
 
 export interface CAIssueLeafRequest {
   csr_pem: string;
-  ttl_seconds: number;
+  profile_name?: string;
+  ttl_seconds?: number;
+  usages?: string[];
 }
 
 export interface CAIssuedIntermediate {
+  certificate_id: string;
   certificate_pem: string;
   not_after: string;
   serial: string;
@@ -2742,14 +3597,23 @@ export interface CAKeyCeremony {
   close_reason?: string;
   closed_at?: string;
   closed_by?: string;
+  closed_by_person?: string;
   created_at: string;
   id: string;
+  notice?: string;
   opener?: string;
   purpose: string;
+  quorum_met: boolean;
   release_review?: CAReleaseCeremonyReview;
+  review?: { approved_request?: CACeremonyStartRequest; authority?: string; certificate_sha256?: string; common_name?: string; excluded_names: string[]; extended_key_usages: string[]; key_algorithm?: string; max_path_len?: number; not_after?: string; operation: string; organization?: string; other_permitted_names: string[]; outside_key?: boolean; parent?: string; permitted_dns_domains: string[]; principal?: string; principal_person?: string; public_key_sha256?: string; reason?: string; trust_domain?: string; ttl_seconds?: number; valid_for_seconds?: number };
   status: string;
   tenant_id: string;
   threshold: number;
+}
+
+export interface CAKeyCeremonyList {
+  items: CAKeyCeremony[];
+  next_cursor?: string;
 }
 
 export interface CAKeyImportOffer {
@@ -2775,6 +3639,17 @@ export interface CAKeyImportOfferRequest {
   certificate_pem: string;
   parent_id?: string;
   spec: CASpec;
+}
+
+export interface CALastCRL {
+  ca_id: string;
+  next_update: string;
+  revoked_count: number;
+  this_update: string;
+}
+
+export interface CALastCRLRequest {
+  ceremony_id: string;
 }
 
 export interface CALeafEvaluation {
@@ -2842,10 +3717,62 @@ export interface CARolloverDraft {
   ttl_seconds?: number;
 }
 
+export interface CASerialRevocation {
+  ca_id: string;
+  reason: string;
+  serial: string;
+}
+
+export interface CASerialRevocationRequest {
+  confirm_serial: string;
+  reason: string;
+  serial: string;
+}
+
+export interface CASignedIntermediate {
+  ceremony_approved_by: string[];
+  ceremony_approved_by_people?: string[];
+  ceremony_id: string;
+  ceremony_opened_by: string;
+  ceremony_opened_by_person?: string;
+  certificate_id: string;
+  certificate_pem: string;
+  excluded_dns_domains: string[];
+  fingerprint: string;
+  max_path_len: number;
+  not_after: string;
+  not_before: string;
+  permitted_dns_domains: string[];
+  permitted_uri_domains: string[];
+  revocation_reason?: string;
+  revoked_at?: string;
+  serial: string;
+  signed_at: string;
+  standing_approval_id?: string;
+  standing_approval_principal?: string;
+  standing_approval_principal_person?: string;
+  status: "active" | "ended" | "revoked";
+  subject: string;
+}
+
+export interface CASignedIntermediateList {
+  before: CASignedIntermediatesBefore;
+  items: CASignedIntermediate[];
+  next_cursor: string;
+}
+
+export interface CASignedIntermediatesBefore {
+  complete_since?: string;
+  count: number;
+  oldest_serial?: string;
+  oldest_signed_at?: string;
+}
+
 export interface CASpec {
   common_name: string;
   extended_key_usages?: string[];
   max_path_len?: number;
+  organization?: string;
   permitted_dns_domains?: string[];
   signature_algorithm?: string;
   ttl_seconds?: number;
@@ -2857,12 +3784,15 @@ export interface CAUpstreamStandingApproval {
   expires_at: string;
   granted_at: string;
   granted_by: string;
+  granted_by_person?: string;
   id: string;
   last_signed_at?: string;
   principal: string;
+  principal_person?: string;
   revoke_reason?: string;
   revoked_at?: string;
   revoked_by?: string;
+  revoked_by_person?: string;
   signings: number;
   spec: CASpec;
   status: "active" | "expired" | "revoked";
@@ -2899,20 +3829,24 @@ export interface CBOMAsset {
   migration_generation: string;
   migration_standard: string;
   migration_target: string;
+  observed_at?: string;
+  observed_by?: string;
   out_of_policy: boolean;
   product_version?: string;
   protocol?: string;
   quantum_vulnerable: boolean;
   reasons?: string[];
   strength: string;
+  unknown_algorithm?: boolean;
 }
 
 export interface CBOMCertificateKey {
   algorithm?: string;
   certificate_id: string;
-  evidence: "verified_leaf" | "metadata_only" | "unverified_leaf";
+  evidence: "verified_leaf" | "recorded_facts" | "metadata_only" | "unverified_leaf";
   fingerprint: string;
   key_bits?: number;
+  signature_algorithm?: string;
   status: string;
   subject: string;
 }
@@ -2957,11 +3891,13 @@ export interface CBOMInventory {
 }
 
 export interface CBOMMigrationProgress {
+  needs_attention_assets?: number;
   out_of_policy_assets: number;
   percent_migrated: number;
   post_quantum_ready_assets: number;
   quantum_vulnerable_assets: number;
   total_assets: number;
+  unknown_algorithm_assets: number;
 }
 
 export interface CBOMReport {
@@ -3065,6 +4001,7 @@ export interface CMDBReconcileSchedule {
   configured: boolean;
   coverage_complete: boolean;
   coverage_status: "not_configured" | "paused" | "not_started" | "in_progress" | "failed" | "complete";
+  edit_revision?: string;
   enabled: boolean;
   execution?: "relay" | "";
   expected_count?: number;
@@ -3086,11 +4023,153 @@ export interface CMDBReconcileSchedule {
 export interface CMDBReconcileScheduleInput {
   allow_private_endpoint?: boolean;
   ci_query?: string;
+  edit_revision?: string;
   enabled?: boolean;
   execution?: "relay";
   instance_url: string;
   interval_seconds: number;
   token_ref: string;
+}
+
+export interface CMDBSyncConflict {
+  field: string;
+  ours: string;
+  seen_at: string;
+  theirs: string;
+}
+
+export interface CMDBSyncCredentialRequest {
+  credential: string;
+}
+
+export interface CMDBSyncDecisionRequest {
+  decision: "keep" | "overwrite" | "recreate";
+  field?: string;
+  reason: string;
+}
+
+export interface CMDBSyncEnableRequest {
+  reason?: string;
+}
+
+export interface CMDBSyncField {
+  column: string;
+  ownership: "trstctl" | "customer" | "nobody";
+  value?: string;
+}
+
+export interface CMDBSyncInstance {
+  checked_at?: string;
+  counts: Record<string, unknown>;
+  created_at: string;
+  disabled_at?: string;
+  edit_revision?: string;
+  enabled_at?: string;
+  enabled_by?: string;
+  enabled_by_person?: string;
+  id: string;
+  last_error?: string;
+  last_success_at?: string;
+  paused_until?: string;
+  previewed: boolean;
+  settings: CMDBSyncSettings;
+  state: "draft" | "enabled" | "off";
+  waiting: number;
+}
+
+export interface CMDBSyncInstanceList {
+  items: CMDBSyncInstance[];
+  next_cursor?: string;
+}
+
+export interface CMDBSyncInstanceRequest {
+  api?: "cmdb_instance" | "table";
+  auth?: "basic" | "api_key" | "bearer";
+  ca_pem?: string;
+  check_minutes?: number;
+  class?: string;
+  credential?: string;
+  edit_revision?: string;
+  fields?: CMDBSyncField[];
+  max_writes_per_minute?: number;
+  mode?: "update" | "link";
+  name: string;
+  private_egress_cidrs?: string[];
+  relation_type?: string;
+  scope?: CMDBSyncScope;
+  source: string;
+  url: string;
+  username?: string;
+}
+
+export interface CMDBSyncItem {
+  certificate_id: string;
+  conflicts?: CMDBSyncConflict[];
+  decision?: CMDBSyncDecisionRequest;
+  digest?: string;
+  error?: string;
+  fingerprint: string;
+  instance_id: string;
+  item_id: string;
+  kept?: Record<string, unknown>;
+  name: string;
+  note?: string;
+  related_to?: string;
+  retry_at?: string;
+  status: "synced" | "conflict" | "duplicate" | "failed" | "missing";
+  synced_at?: string;
+  sys_id?: string;
+  written?: Record<string, unknown>;
+}
+
+export interface CMDBSyncItemList {
+  items: CMDBSyncItem[];
+  next_cursor?: string;
+}
+
+export interface CMDBSyncPreview {
+  instance_id: string;
+  records: CMDBSyncPreviewRecord[];
+  total: number;
+}
+
+export interface CMDBSyncPreviewRecord {
+  action: "create" | "update" | "unchanged" | "conflict" | "duplicate" | "missing" | "cannot_write";
+  certificate_id: string;
+  changes?: string[];
+  name: string;
+  note?: string;
+  sys_id?: string;
+}
+
+export interface CMDBSyncScope {
+  include_imported?: boolean;
+  issuer_contains?: string;
+  name_suffixes?: string[];
+  owner_ids?: string[];
+}
+
+export interface CMDBSyncSettings {
+  api: "cmdb_instance" | "table";
+  auth?: "basic" | "api_key" | "bearer";
+  ca_pem?: string;
+  check_minutes?: number;
+  class: string;
+  fields: CMDBSyncField[];
+  max_writes_per_minute?: number;
+  mode: "update" | "link";
+  name: string;
+  private_egress_cidrs?: string[];
+  relation_type?: string;
+  scope?: CMDBSyncScope;
+  source: string;
+  url: string;
+  username?: string;
+}
+
+export interface CMDBSyncStopped {
+  instance: CMDBSyncInstance;
+  stays: string;
 }
 
 export interface CMPQualification {
@@ -3176,12 +4255,15 @@ export interface CTLogSubmissionRequest {
 
 export interface CTMonitoring {
   capability: string;
+  edit_revision?: string;
   findings: DiscoveryFinding[];
   findings_path: string;
   logs: CTMonitoringLog[];
   next_cursor?: string;
   notification_destination: string;
   outbox_backed_alerts: boolean;
+  poll_interval_seconds: number;
+  poll_paused?: boolean;
   retired_logs: CTMonitoringLog[];
   run?: DiscoveryRun;
   runs_path: string;
@@ -3203,10 +4285,13 @@ export interface CTMonitoringLog {
 
 export interface CTMonitoringRequest {
   allow_private_endpoint?: boolean;
+  ca_bundle_pem?: string;
   dry_run?: boolean;
+  edit_revision?: string;
   logs: string[];
   max_batch?: number;
   name?: string;
+  poll_interval_seconds?: number;
   private_egress_cidrs?: string[];
   run_now?: boolean;
   source_id?: string;
@@ -3292,18 +4377,29 @@ export interface CapabilityViewStage {
 }
 
 export interface Certificate {
+  already_known?: boolean;
+  ca_signed_for_outside_key?: boolean;
+  came_back_unowned?: boolean;
   certificate_bytes_held?: boolean;
   certificate_pem?: string;
+  client_renewal?: string;
   created_at?: string;
   custody_summary?: string;
   deployment_location?: string;
+  deployments?: ({ at: string; connector: string; now: "replaced" | "removed" | "still_deployed" | "failed" | "files_changed"; target: string; verified: boolean })[];
   der_recovery?: CertificateDERRecoveryRecord;
+  enrollment_protocol?: string;
   expected_ephemeral_expiry?: boolean;
   fingerprint: string;
+  holders?: ({ destination?: string; destination_id: string; kind?: string; seen_at: string; since: string; state: "active" | "beside"; unit?: string; unit_id: string })[];
   id: string;
   identity_ids?: string[];
+  issued_by_trstctl?: boolean;
   issuer?: string;
+  issuing_external_ca_id?: string;
   key_algorithm?: string;
+  key_bits?: number;
+  key_copies?: { agent_id: string; destination?: string; destination_id: string; made_at: string; run_id: string }[];
   key_exportable?: "" | "exportable" | "non_exportable";
   key_generated_by?: string;
   key_observations?: CertificateKeyObservation[];
@@ -3312,18 +4408,37 @@ export interface Certificate {
   key_origin_proof_event_id?: string;
   key_storage?: "" | "locked_memory" | "sealed_store" | "file" | "os_store" | "pkcs11" | "device_bound" | "service" | "kubernetes_secret" | "appliance";
   kubernetes_provenance?: KubernetesCertificateProvenance[];
+  last_seen_at?: string;
+  last_seen_place?: string;
+  lifecycle_status?: "active" | "superseded" | "revoked" | "not_found" | "trust_anchor";
+  needs_action?: boolean;
   not_after?: string;
   not_before?: string;
+  owner_acceptance?: "accepted" | "not_answered" | "declined" | "offboarded" | "not_asked";
+  owner_change?: string;
   owner_id?: string;
+  owner_kept?: string;
+  places?: ({ address: string; managed: boolean; seen_at: string; server?: string; source: "discovery" | "verified" | "firewall" })[];
+  places_not_shown?: number;
+  profile_name?: string;
+  proposed_owner_id?: string;
   public_chain_state?: "chain" | "leaf_only" | "unavailable" | "inconsistent";
+  renewal_waits?: RenewalWait;
+  replaced_at?: string;
+  replaced_at_address?: string;
+  replaced_by_id?: string;
+  replaces_id?: string;
   revocation_observations?: RevocationEndpointHealth[];
   revocation_pending?: boolean;
   revocation_reason?: string;
+  revocation_refusal?: { answer: string; authority_id: string; refused_at: string };
   revoked_at?: string;
+  rollout_runs?: ({ as: "new" | "old"; ended_at?: string; rollout?: string; rollout_id: string; run_id: string; started_at: string; status: string; step: string })[];
   sans?: string[];
   serial?: string;
+  signature_algorithm?: string;
   source?: string;
-  status: "active" | "superseded" | "revoked";
+  status: "active" | "superseded" | "revoked" | "expired" | "not_yet_valid" | "not_found" | "trust_anchor";
   subject: string;
   tenant_id: string;
   transparency?: CertificateTransparencyEntry[];
@@ -3334,6 +4449,8 @@ export interface CertificateAssuranceRecord {
   record: AssuranceRecord;
   record_sha256: string;
   rendering: string;
+  requester?: string;
+  requester_person?: string;
   signed_record: string;
 }
 
@@ -3353,7 +4470,9 @@ export interface CertificateDERRecovery {
   evidence?: string;
   fingerprint: string;
   method: "ca_ledger" | "endpoint";
-  outcome: "recovered" | "already_held" | "not_found" | "mismatch" | "unreachable";
+  outcome: "recovered" | "already_held" | "not_found" | "mismatch" | "unreachable" | "private_address";
+  private_address?: string;
+  relay_read_possible?: boolean;
 }
 
 export interface CertificateDERRecoveryRecord {
@@ -3368,6 +4487,11 @@ export interface CertificateDERRecoveryRequest {
   private_egress_cidrs?: string[];
 }
 
+export interface CertificateDayCount {
+  count: number;
+  day: string;
+}
+
 export interface CertificateExpiryBucket {
   count: number;
   name: "expired" | "expiring_7d" | "expiring_30d" | "expiring_90d" | "expiring_180d" | "expiring_1y" | "expiring_2y" | "expiring_3y" | "later" | "unknown" | "expected_ephemeral";
@@ -3375,12 +4499,22 @@ export interface CertificateExpiryBucket {
 
 export interface CertificateHealthDashboard {
   expiring: CertificateHealthItem[];
+  expiring_by_15_days: number[];
+  expiring_by_day: CertificateDayCount[];
   expiring_path: string;
   expiry_buckets: CertificateExpiryBucket[];
   generated_at: string;
   inventory_path: string;
+  key_algorithms: { count: number; name: string }[];
+  recorded_by_day: CertificateDayCount[];
+  renewal: { automatic: number; client_renewed?: number; manual: number; manual_expiring_47d: number; needs_action: number };
+  revoked_in_service?: { identity_id: string; name: string; revoked_at: string; serial: string; target: string }[];
+  revoked_in_service_total?: number;
   source_breakdown: CertificateSourceHealth[];
   summary: CertificateHealthSummary;
+  without_owner: number;
+  without_owner_by_kind?: Record<string, unknown>;
+  without_owner_scope?: string;
 }
 
 export interface CertificateHealthItem {
@@ -3389,9 +4523,10 @@ export interface CertificateHealthItem {
   externally_issued: boolean;
   fingerprint: string;
   id: string;
+  lifecycle_status?: "active" | "superseded" | "revoked" | "not_found" | "trust_anchor";
   not_after?: string;
   source: string;
-  status: "active" | "superseded" | "revoked";
+  status: "active" | "superseded" | "revoked" | "expired" | "not_yet_valid" | "not_found" | "trust_anchor";
   subject: string;
 }
 
@@ -3404,15 +4539,19 @@ export interface CertificateHealthSummary {
   expiring_1y?: number;
   expiring_2y?: number;
   expiring_30d: number;
+  expiring_30d_renewing?: number;
   expiring_3y?: number;
   expiring_7d: number;
+  expiring_7d_renewing?: number;
   expiring_90d: number;
   external_source_count: number;
   health: "ok" | "warning" | "critical";
   imported_count: number;
+  not_found?: number;
   revoked: number;
   superseded: number;
   total: number;
+  trust_anchor?: number;
   unknown_expiry_count: number;
 }
 
@@ -3451,6 +4590,7 @@ export interface CertificateKeyObservation {
 export interface CertificateList {
   items: Certificate[];
   next_cursor?: string;
+  total?: number;
 }
 
 export interface CertificateProfileSpec {
@@ -3463,7 +4603,13 @@ export interface CertificateProfileSpec {
   allowed_ip_cidrs?: string[];
   allowed_key_algorithms?: string[];
   allowed_protocols?: string[];
+  allowed_subject_names?: string[];
   allowed_uri_prefixes?: string[];
+  approval_covers?: "names" | "rule";
+  approval_exceptions?: { by: string; names: string[] }[];
+  default_owner_id?: string;
+  default_validity?: string;
+  ends_at?: string;
   host_key_attestation?: HostKeyAttestationPolicy;
   managed_ca_id?: string;
   max_validity?: string;
@@ -3474,6 +4620,10 @@ export interface CertificateProfileSpec {
   requires_approval?: boolean;
   upstream_external_ca?: string;
   version?: number;
+}
+
+export interface CertificateReport {
+  items: { ends?: string; issuer: string; last_renewal?: string; name: string; owner: string; places: string[]; serial: string; state: string }[];
 }
 
 export interface CertificateSigningReview {
@@ -3494,6 +4644,18 @@ export interface CertificateSourceHealth {
   expiring_30d: number;
   external: boolean;
   source: string;
+}
+
+export interface CertificateTakeBackRequest {
+  audit_exports?: string[];
+  certificates_pem?: string;
+}
+
+export interface CertificateTakeBackResult {
+  already_in_inventory: number;
+  items: ({ ca_id?: string; certificate_id?: string; detail?: string; fingerprint: string; identity_id?: string; newer_certificate_id?: string; newer_serial?: string; not_after?: string; outcome: "taken_back" | "already_in_inventory" | "refused"; owner_id?: string; proof?: string; revocation_reason?: string; revoked_at?: string; sans: string[]; serial: string; subject: string })[];
+  refused: number;
+  taken_back: number;
 }
 
 export interface CertificateTransparencyEntry {
@@ -3536,7 +4698,7 @@ export interface ChangeApplyRequest {
 export interface ChangeDraft {
   change_set: { agent_roles?: { agent_id: string; roles: string[] }[]; deployment_targets?: { config: unknown; connector: string; enabled?: boolean; key: string; name: string }[]; description?: string; issuers?: { chain?: string[]; internal?: boolean; key: string; kind: string; name: string; public_key?: string }[]; members?: { display_name?: string; email?: string; roles: string[]; subject: string }[]; name: string; notification_channels?: { channel_type: string; credential_ref?: string; enabled?: boolean; endpoint_url?: string; endpoint_url_sealed?: string; label?: string }[]; owners?: { application_id?: string; business_unit?: string; email?: string; environment?: string; escalation_chain?: string[]; key: string; kind: string; name: string; service?: string }[]; policy?: { description?: string; module: string }; profiles?: { name: string; spec: unknown }[]; report_schedules?: { dispatch?: { channels?: string[]; ticket?: { instance_url: string; provider: string; table: string; token_ref: string } }; enabled?: boolean; framework: string; interval_seconds: number; key: string; name: string; report_type: string }[]; secret_projects?: ({ environments: { name?: string; restricted?: boolean; slug: string }[]; members?: ({ environments?: string[]; role: "viewer" | "developer" | "admin" | "none"; subject: string })[]; name?: string; owner_id?: string; slug: string })[] };
   model: string;
-  plan?: { change_set_digest: string; changes: number; items: ({ action: "create" | "update" | "unchanged"; actual_digest?: string; approvals: string[]; credentials: string[]; destinations: string[]; detail?: string; effects: string[]; expected_digest: string; grants: string[]; identities: string[]; key: string; kind: string; object_id?: string; verification: string })[]; name: string; plan_digest: string };
+  plan?: { change_set_digest: string; changes: number; items: ({ action: "create" | "update" | "unchanged"; actual_digest?: string; approvals: string[]; credentials: string[]; destinations: string[]; detail?: string; effects: string[]; expected_digest: string; fields?: { current: string; field: string; planned: string }[]; grants: string[]; identities: string[]; key: string; kind: string; object_id?: string; verification: string })[]; name: string; plan_digest: string };
   refused?: string;
 }
 
@@ -3554,7 +4716,7 @@ export interface ChangeImpact {
 export interface ChangePlan {
   change_set_digest: string;
   changes: number;
-  items: ({ action: "create" | "update" | "unchanged"; actual_digest?: string; approvals: string[]; credentials: string[]; destinations: string[]; detail?: string; effects: string[]; expected_digest: string; grants: string[]; identities: string[]; key: string; kind: string; object_id?: string; verification: string })[];
+  items: ({ action: "create" | "update" | "unchanged"; actual_digest?: string; approvals: string[]; credentials: string[]; destinations: string[]; detail?: string; effects: string[]; expected_digest: string; fields?: { current: string; field: string; planned: string }[]; grants: string[]; identities: string[]; key: string; kind: string; object_id?: string; verification: string })[];
   name: string;
   plan_digest: string;
 }
@@ -3572,6 +4734,10 @@ export interface ChangeSet {
   profiles?: { name: string; spec: unknown }[];
   report_schedules?: { dispatch?: { channels?: string[]; ticket?: { instance_url: string; provider: string; table: string; token_ref: string } }; enabled?: boolean; framework: string; interval_seconds: number; key: string; name: string; report_type: string }[];
   secret_projects?: ({ environments: { name?: string; restricted?: boolean; slug: string }[]; members?: ({ environments?: string[]; role: "viewer" | "developer" | "admin" | "none"; subject: string })[]; name?: string; owner_id?: string; slug: string })[];
+}
+
+export interface CloudFootprint {
+  items: ({ first_written_at?: string; how_to_remove: string; kind: "secret" | "certificate" | "decoy_user" | "retired_access_key"; last_written_at?: string; name: string; removable: boolean; source?: string; state?: string; system: string })[];
 }
 
 export interface CloudKeyActionResult {
@@ -3600,6 +4766,7 @@ export interface CloudMachineChange {
   intent: CloudMachineChangeIntent;
   intent_digest: string;
   requested_by: string;
+  requested_by_person?: string;
   result?: CloudMachineChangeResult;
   state: "awaiting_approval" | "queued" | "preparing_replacement" | "waiting_adoption" | "verified" | "failed";
   tenant_id: string;
@@ -3612,6 +4779,7 @@ export interface CloudMachineChangeAdoption {
   name: string;
   sequence: number;
   subject: string;
+  subject_person?: string;
   verified_at: string;
   version: number;
 }
@@ -3691,6 +4859,29 @@ export interface CloudMachineChangeResult {
   replacement_version?: number;
 }
 
+export interface CloudRemovalPlan {
+  action: "delete" | "blocked" | "queued";
+  approval_required: boolean;
+  at_target: "holds_delivered" | "changed" | "missing" | "unreadable";
+  name: string;
+  plan_digest: string;
+  reason: string;
+  source: string;
+  target: string;
+}
+
+export interface CloudRemovalReceipt {
+  name: string;
+  removal_id: string;
+  target: string;
+}
+
+export interface CloudRemovalRequest {
+  name: string;
+  plan_digest?: string;
+  target: string;
+}
+
 export interface CloudSecretManagerIntegration {
   architecture_controls: string[];
   capability: string;
@@ -3737,18 +4928,32 @@ export interface CloudSecretManagerSummary {
 }
 
 export interface CodeSigningIdentity {
+  algorithm?: string;
+  approved_at?: string;
+  approved_by?: string[];
+  approved_by_people?: string[];
+  artifact_name?: string;
+  artifact_type?: string;
+  certificate_serial?: string;
   created_at: string;
+  digest?: string;
+  key_id?: string;
   last_error?: string;
   mode: "managed" | "keyless";
   operation_id: string;
   request_hash: string;
+  requested_by?: string;
+  requested_by_person?: string;
   status: string;
-  transparency: "verified" | "pending" | "failed" | "not-published";
+  transparency: "verified" | "pending" | "failed" | "not-published" | "not_logged";
   transparency_error?: string;
+  transparency_hint?: string;
   updated_at: string;
 }
 
 export interface CodeSigningIdentityList {
+  enabled: boolean;
+  failed_count: number;
   items: CodeSigningIdentity[];
   not_published_count: number;
   total: number;
@@ -3768,8 +4973,10 @@ export interface CodeSigningKeyCertificate {
   algorithm: string;
   attached_at?: string;
   attached_by?: string;
+  attached_by_person?: string;
   chain_pem: string;
   code_signing_eku: boolean;
+  edit_revision?: string;
   key_id: string;
   leaf_fingerprint: string;
   not_after: string;
@@ -3779,12 +4986,68 @@ export interface CodeSigningKeyCertificate {
 
 export interface CodeSigningKeyCertificateAttach {
   chain_pem: string;
+  edit_revision?: string;
 }
 
 export interface CodeSigningKeyCertificateDetached {
   configured_chain_served: boolean;
   key_id: string;
   leaf_fingerprint: string;
+}
+
+export interface CodeSigningKeyCreateRequest {
+  algorithm?: "ecdsa-p256" | "rsa-2048" | "rsa-3072" | "rsa-4096";
+  key_id: string;
+}
+
+export interface CodeSigningKeyExchangeRequest {
+  ca_id?: string;
+  common_name?: string;
+  new_key_id: string;
+  profile_name?: string;
+  reason: string;
+  ttl_seconds?: number;
+}
+
+export interface CodeSigningKeyIssueRequest {
+  ca_id: string;
+  common_name?: string;
+  profile_name: string;
+  ttl_seconds?: number;
+}
+
+export interface CodeSigningKeyList {
+  items: CodeSigningKeyStatus[];
+}
+
+export interface CodeSigningKeyStateRequest {
+  reason: string;
+}
+
+export interface CodeSigningKeyStatus {
+  algorithm: string;
+  certificate_ends_soon?: boolean;
+  certificate_fingerprint?: string;
+  certificate_issuer?: string;
+  certificate_not_after?: string;
+  certificate_revocation_reason?: string;
+  certificate_revoked_at?: string;
+  certificate_source?: "attached" | "configured";
+  certificate_subject?: string;
+  compromised?: boolean;
+  disabled_at?: string;
+  disabled_by?: string;
+  disabled_by_person?: string;
+  disabled_reason?: string;
+  key_id: string;
+  last_used_at?: string;
+  location: string;
+  replaced_by?: string;
+  replaced_by_person?: string;
+  replaces?: string;
+  retired_at?: string;
+  source: "configuration" | "api";
+  state: "active" | "disabled" | "revoked" | "retired" | "ended" | "not_yet_valid";
 }
 
 export interface CodeSigningKeylessRequest {
@@ -3821,6 +5084,7 @@ export interface CodeSigningPreview {
   required_permission: string;
   secret_data_handling: string;
   signing_algorithm?: string;
+  transparency?: "not_logged";
   transparency_destination?: string;
   verification_steps: string[];
 }
@@ -3836,21 +5100,28 @@ export interface CodeSigningRekorBundle {
 }
 
 export interface CodeSigningRequest {
+  artifact_name?: string;
   artifact_type: string;
   digest: string;
   key_id: string;
+  payload?: string;
   preview_fingerprint?: string;
+  reason?: string;
 }
 
 export interface CodeSigningSignature {
   algorithm: string;
+  artifact_name?: string;
   artifact_type: string;
+  certificate_serial?: string;
+  digest?: string;
   fulcio_issuer?: string;
   fulcio_san?: string;
   key_id?: string;
   operation_id?: string;
   public_key_der: string;
   signature: string;
+  transparency?: "not_logged";
   transparency_destination?: string;
 }
 
@@ -3878,6 +5149,7 @@ export interface ComplianceInventoryReport {
 export interface ComplianceInventorySummary {
   certificates: number;
   crypto_assets: number;
+  crypto_assets_unknown_algorithm: number;
   discovery_schedules: number;
   enabled_report_schedules: number;
   frameworks_supported: number;
@@ -3910,7 +5182,7 @@ export interface ComplianceReportRun {
   event_sequence: number;
   framework: string;
   id: string;
-  legal_hold?: { at: string; by: string; reason: string; storage?: { detail?: string; id: string; status: "pending" | "applied" | "release_pending" | "released" | "failed" } };
+  legal_hold?: { at: string; by: string; by_person?: string; reason: string; storage?: { detail?: string; id: string; status: "pending" | "applied" | "release_pending" | "released" | "failed" } };
   next_attempt_at?: string;
   report_type: string;
   retry_generation: number;
@@ -3943,6 +5215,7 @@ export interface ComplianceReportSchedule {
   name: string;
   next_run_at: string;
   recipient_ref?: string;
+  recipient_ref_person?: string;
   report_type: "framework_evidence_pack" | "inventory_snapshot" | "cbom_posture" | "audit_summary" | "nhi_compliance_mapping" | "crypto_risk" | "customer_assurance" | "lifecycle_evidence" | "access_evidence" | "rotation_evidence" | "incident_response_evidence" | "qualification_evidence";
   tenant_id: string;
   updated_at: string;
@@ -3990,6 +5263,29 @@ export interface ComplianceReportTicket {
   token_ref: string;
 }
 
+export interface CompromiseDeclaration {
+  count: number;
+  decided_by?: string;
+  decided_by_person?: string;
+  declared_at: string;
+  event: string;
+  event_id: string;
+  reason: string;
+}
+
+export interface CompromiseExposure {
+  address: string;
+  declared_at: string;
+  destination?: string;
+  endpoint_id: string;
+  exposed_seconds: number;
+  fingerprint: string;
+  last_seen_at: string;
+  site?: string;
+  stopped_at?: string;
+  vantage?: string;
+}
+
 export interface ConnectorCatalog {
   items: ConnectorCatalogItem[];
   relay_plugins?: RelayPluginRuntime[];
@@ -4028,6 +5324,8 @@ export interface ConnectorDelivery {
   identity_id?: string;
   outbox_id?: number;
   reason?: string;
+  retry?: HostDeliveryRetry;
+  retry_pending?: boolean;
   rollback_ref?: string;
   status: "containment_queued" | "containment_stopped" | "containment_different_leaf" | "containment_unverified" | "containment_failed" | "cancelled" | "purge_queued" | "purged" | "purge_different_leaf" | "purge_absent" | "purge_failed" | "takedown_queued" | "taken_down" | "takedown_bound" | "takedown_absent" | "takedown_failed" | "trust_anchor_removal_queued" | "trust_anchor_removed" | "trust_anchor_absent" | "trust_anchor_removal_refused" | "trust_anchor_removal_failed" | "takedown_refused" | "queued" | "delivered" | "failed" | "verified" | "verify_failed" | "config_validated" | "rollback_recorded" | "rollback_queued" | "rolled_back" | "rollback_refused" | "rollback_failed" | "dry_run_queued" | "dry_run_planned" | "dry_run_blocked" | "test_succeeded";
   target: string;
@@ -4036,8 +5334,10 @@ export interface ConnectorDelivery {
 }
 
 export interface ConnectorDeliveryList {
+  failed?: number;
   items: ConnectorDelivery[];
   next_cursor?: string;
+  total?: number;
 }
 
 export interface ConnectorRelayParity {
@@ -4090,22 +5390,27 @@ export interface ContextualRiskPriority {
   credential_id: string;
   crypto_asset_blast_radius: number;
   evidence_refs: string[];
-  expires_at: string;
+  expires_at?: string;
+  key_findings?: string[];
   kind: string;
   owner_active: boolean;
+  places?: string[];
   priority_reasons: string[];
   privilege: number;
   rank: number;
+  reason?: string;
   recommended_action: string;
   resource_blast_radius: number;
   sensitivity: number;
   severity: "critical" | "high" | "medium" | "low";
   subject: string;
+  subject_person?: string;
   weak_crypto_context: number;
   workload_blast_radius: number;
 }
 
 export interface ContextualRiskSummary {
+  certificates_analyzed: number;
   critical: number;
   high: number;
   high_blast_radius: number;
@@ -4122,6 +5427,7 @@ export interface ContextualRiskSummary {
 export interface ControlPlaneKeygen {
   control_plane_identities: number;
   decided: boolean;
+  edit_revision?: string;
   enabled: boolean;
   evidence?: { control_plane_certificates: number; deprecation_events: number; unrecorded_served_certificates: number; workload_api_socket: boolean };
   guidance: string;
@@ -4129,10 +5435,12 @@ export interface ControlPlaneKeygen {
   reason?: string;
   set_at?: string;
   set_by?: string;
+  set_by_person?: string;
   source?: "registration" | "upgrade" | "operator";
 }
 
 export interface ControlPlaneKeygenInput {
+  edit_revision?: string;
   enabled: boolean;
   reason: string;
 }
@@ -4154,18 +5462,23 @@ export interface CoverageCandidates {
 export interface CredentialRisk {
   components: RiskComponents;
   credential_id: string;
-  expires_at: string;
+  expires_at?: string;
   exposure: number;
+  key_findings?: string[];
   kind: string;
   owner_active: boolean;
   privilege: number;
   score: number;
   sensitivity: number;
   subject: string;
+  subject_person?: string;
 }
 
 export interface CredentialRiskList {
   credentials: CredentialRisk[];
+  critical: number;
+  high: number;
+  total: number;
 }
 
 export interface CryptoDependent {
@@ -4250,7 +5563,7 @@ export interface CryptoRiskItem {
   dependents: { by_kind: Record<string, unknown>; count: number; names: string[]; source: "crypto_readiness" | "blast_radius" };
   distrust?: { entry: string; how: string };
   evidence_ids: string[];
-  exposures: ("distrusted" | "weak" | "quantum_vulnerable" | "out_of_policy")[];
+  exposures: ("distrusted" | "weak" | "quantum_vulnerable" | "out_of_policy" | "unknown_algorithm")[];
   key: string;
   key_bits?: number;
   kind: "certificate" | "crypto_asset";
@@ -4280,7 +5593,7 @@ export interface CryptoRiskReport {
   input_limit?: string;
   items: CryptoRiskItem[];
   sources: string[];
-  summary: { deprecated: number; distrusted: number; items: number; quantum_vulnerable: number; replace_now: number; upcoming: number; weak: number; with_plan: number; without_plan: number };
+  summary: { deprecated: number; distrusted: number; items: number; quantum_vulnerable: number; replace_now: number; unknown_algorithm: number; upcoming: number; weak: number; with_plan: number; without_plan: number };
   tenant_id: string;
   truncated?: boolean;
 }
@@ -4321,13 +5634,13 @@ export interface CustomerAssuranceCertificate {
 export interface CustomerAssuranceReport {
   brand: { accent: string; custom: boolean; footer?: string; logo_data_uri?: string; product_name: string };
   changes: { comparable: boolean; metrics: { current: number; delta: number; key: string; label: string; previous: number; sentence: string }[]; note?: string; previous_generated_at?: string; previous_period_from?: string; previous_period_through?: string };
-  credentials: { added: number; expired_active: number; expiring: number; expiring_soonest: CustomerAssuranceCertificate[]; expiring_within_days: number; failed_deliveries: number; failed_renewals: number; failures: ({ at: string; id: string; kind: "renewal" | "delivery"; reason?: string; status: string; subject: string; via?: string })[]; renewed: number; revoked: number };
+  credentials: { added: number; expired_active: number; expiring: number; expiring_soonest: CustomerAssuranceCertificate[]; expiring_within_days: number; failed_deliveries: number; failed_renewals: number; failures: ({ at: string; id: string; kind: "renewal" | "delivery"; reason?: string; status: string; subject: string; subject_person?: string; via?: string })[]; renewed: number; replaced: number; replacements: { at: string; from: string; id: string; site?: string; subject: string; subject_person?: string; to?: string }[]; revoked: number };
   format: string;
   generated_at: string;
   html: string;
   html_sha256: string;
-  incidents: { in_period: number; items: ({ evidence?: string; evidence_format?: string; evidence_sha256?: string; id: string; kind: "credential_compromise" | "issuer_compromise"; opened_at: string; phase: string; reason?: string; status: string; updated_at: string })[]; open: number; opened_in_period: number };
-  inventory: { active_certificates: number; crypto_assets: number; discovery_inventory_rows: number; owned_certificates: number; ownership_coverage_percent?: number; unowned: CustomerAssuranceCertificate[] };
+  incidents: { actions?: { action: string; at: string }[]; compromised_authorities?: number; compromised_certificates?: number; exposure?: { address: string; declared_at: string; exposed_seconds: number; site?: string; stopped_at?: string }[]; in_period: number; items: ({ evidence?: string; evidence_format?: string; evidence_sha256?: string; id: string; kind: "credential_compromise" | "issuer_compromise"; opened_at: string; phase: string; reason?: string; status: string; updated_at: string })[]; open: number; opened_in_period: number };
+  inventory: { active_certificates: number; crypto_assets: number; crypto_assets_unknown_algorithm: number; discovery_inventory_rows: number; owned_certificates: number; ownership_coverage_percent?: number; unowned: CustomerAssuranceCertificate[] };
   limits: string[];
   period_from: string;
   period_through: string;
@@ -4335,6 +5648,10 @@ export interface CustomerAssuranceReport {
   tenant_id: string;
   tenant_name: string;
   verification: { changed_credentials: number; changed_credentials_truncated?: boolean; endpoint_observations: number; endpoints_checked_in_period: number; endpoints_matching: number; endpoints_mismatched: number; endpoints_unreachable: number; independently_verified: number; not_verified: number; note?: string; recorded_only: number; verified_deliveries: number };
+}
+
+export interface DNSNameInput {
+  name: string;
 }
 
 export interface DRArtifactFailure {
@@ -4450,6 +5767,7 @@ export interface DecoyFile {
   trigger_method?: string;
   trigger_path?: string;
   trigger_subject?: string;
+  trigger_subject_person?: string;
   triggered_at?: string;
 }
 
@@ -4473,6 +5791,7 @@ export interface DecoySecret {
   trigger_method?: string;
   trigger_path?: string;
   trigger_subject?: string;
+  trigger_subject_person?: string;
   triggered_at?: string;
 }
 
@@ -4553,12 +5872,14 @@ export interface DeploymentTarget {
   config: Record<string, unknown>;
   connector: string;
   created_at: string;
+  edit_revision?: string;
   enabled: boolean;
   id: string;
+  key_storage?: { binding?: string; device?: string; object?: string; read_at?: string; said?: "fips" | "nethsm" | "hsm"; software_key_permission?: { allowed_at: string; allowed_by: string; allowed_by_person?: string; approved_by?: string[]; approved_by_people?: string[]; reason: string }; stops?: string; storage?: "software" | "hardware" | "unknown" | "none"; why?: "forbidden" | "not_found" | "no_field" | "unknown_word" | "read_failed" };
   name: string;
   renewal_paused_identities?: string[];
   revision_id: string;
-  rollback_readiness?: { identity_id?: string; model: "re-bind" | "host" | "none"; predecessor_fingerprint?: string; predecessor_serial?: string; ready: boolean; reason?: string };
+  rollback_readiness?: { identity_id?: string; model: "re-bind" | "host" | "none"; predecessor_fingerprint?: string; predecessor_not_after?: string; predecessor_serial?: string; ready: boolean; reason?: string };
   tenant_id: string;
 }
 
@@ -4570,6 +5891,7 @@ export interface DeploymentTargetList {
 export interface DeploymentTargetRequest {
   config?: Record<string, unknown>;
   connector: string;
+  edit_revision?: string;
   enabled?: boolean;
   name: string;
 }
@@ -4589,7 +5911,7 @@ export interface DiscoveryCapability {
   documentation_ref: string;
   edition: string;
   execution: string;
-  kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust";
+  kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust" | "tls_inspection";
   label: string;
   lifecycle: string[];
   permission: string;
@@ -4662,12 +5984,15 @@ export interface DiscoveryFinding {
   risk_accepted_until?: string;
   risk_score?: number;
   run_id: string;
-  secret_move?: { consumer_read_at?: string; consumer_read_version?: number; consumer_reader?: string; history_residue: { commit: string; file: string; line: number; rule_id: string }[]; history_residue_checked_at?: string; history_residue_run_id?: string; moved_at: string; moved_by?: string; reference: string; secret_name: string; secret_version: number };
+  same_certificate_sources?: string[];
+  secret_move?: { consumer_read_at?: string; consumer_read_version?: number; consumer_reader?: string; history_residue: { commit: string; file: string; line: number; rule_id: string }[]; history_residue_checked_at?: string; history_residue_run_id?: string; moved_at: string; moved_by?: string; moved_by_person?: string; reference: string; secret_name: string; secret_version: number };
   seen_count: number;
   source_id: string;
   tenant_id: string;
   triage_actor?: string;
+  triage_actor_person?: string;
   triage_assignee?: string;
+  triage_assignee_person?: string;
   triage_due_at?: string;
   triage_evidence_ref?: string;
   triage_reason?: string;
@@ -4678,6 +6003,7 @@ export interface DiscoveryFinding {
 export interface DiscoveryFindingList {
   items: DiscoveryFinding[];
   next_cursor?: string;
+  totals?: DiscoveryFindingTotals;
 }
 
 export interface DiscoveryFindingResolutionRequest {
@@ -4693,6 +6019,14 @@ export interface DiscoveryFindingSecretMoveRequest {
   history_residue?: { commit: string; file: string; line: number; rule_id: string }[];
   secret_name: string;
   secret_version: number;
+}
+
+export interface DiscoveryFindingTotals {
+  drift: number;
+  findings: number;
+  high_risk: number;
+  kinds: number;
+  unmanaged: number;
 }
 
 export interface DiscoveryFindingTriageRequest {
@@ -4725,12 +6059,13 @@ export interface DiscoveryMonitoringSource {
   failed_run_count: number;
   finding_count: number;
   findings_path: string;
-  kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust" | "weak_key_audit";
+  kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust" | "tls_inspection" | "weak_key_audit";
   last_discovery_at?: string;
   last_run_completed_at?: string;
   last_run_error: string;
   last_run_id: string;
   last_run_status: string;
+  last_run_waiting_for?: string;
   monitoring_interval_seconds: number;
   name: string;
   open_finding_count: number;
@@ -4764,7 +6099,7 @@ export interface DiscoveryPlanPreview {
   estimated_upper_seconds: number;
   excluded_target_count: number;
   execution: string;
-  kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust";
+  kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust" | "tls_inspection";
   normalized_target_count: number;
   normalized_targets?: string[];
   permission: string;
@@ -4798,6 +6133,7 @@ export interface DiscoveryRun {
   id: string;
   rejected: number;
   requested_by?: string;
+  requested_by_person?: string;
   required_agent_id?: string;
   required_agent_role?: string;
   retry_of_run_id?: string;
@@ -4809,6 +6145,7 @@ export interface DiscoveryRun {
   target_results: ({ error?: string; kind: "network" | "ssh" | "cloud_provider" | "k8s_tls_auto_issuance" | "filesystem"; status: "succeeded" | "failed" | "blocked" | "rejected" | "not_delivered" | "delivery_queued" | "delivered"; target: string })[];
   targets: number;
   tenant_id: string;
+  waiting_for?: string;
 }
 
 export interface DiscoveryRunList {
@@ -4870,6 +6207,11 @@ export interface DiscoverySegmentCoverage {
   status: "swept" | "stale" | "never" | "excluded";
 }
 
+export interface DiscoverySegmentList {
+  items: DiscoverySegment[];
+  next_cursor?: string;
+}
+
 export interface DiscoverySegmentRequest {
   excluded?: boolean;
   exclusion_reason?: string;
@@ -4881,8 +6223,9 @@ export interface DiscoverySegmentRequest {
 export interface DiscoverySource {
   config: Record<string, unknown>;
   created_at: string;
+  edit_revision?: string;
   id: string;
-  kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust" | "weak_key_audit";
+  kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust" | "tls_inspection" | "weak_key_audit";
   name: string;
   preparation_authorized?: boolean;
   tenant_id: string;
@@ -4896,7 +6239,8 @@ export interface DiscoverySourceList {
 
 export interface DiscoverySourceRequest {
   config?: Record<string, unknown>;
-  kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust";
+  edit_revision?: string;
+  kind: "adcs" | "agent" | "api_key" | "azure_machine_identity" | "cloud_access_key" | "cloud_certificate" | "cloud_kms_key" | "cloud_machine_entitlement" | "cloud_network_path" | "cloud_secret" | "credential_compromise" | "ct_log" | "drift" | "gcp_machine_identity" | "k8s_ingress_gateway" | "load_balancer_tls" | "manual" | "network" | "nhi_behavior" | "nhi_cross_surface" | "oauth_grant" | "pam_signin" | "secret_store" | "service_account" | "ssh" | "ssh_trust" | "tls_inspection";
   name: string;
 }
 
@@ -4905,6 +6249,7 @@ export interface DiscoveryUnknown {
   detail: string;
   kind: "segment_never_swept" | "segment_stale" | "segment_excluded" | "segment_read_failed" | "class_unobservable" | "inventory_unobserved" | "addresses_outside_segments" | "source_never_run" | "source_failed" | "source_stale" | "source_time_conflict";
   subject: string;
+  subject_person?: string;
 }
 
 export interface DistrustedRootRemovalRequest {
@@ -4960,7 +6305,9 @@ export interface DriftRemediationFinding {
   source_id: string;
   source_name: string;
   triage_actor?: string;
+  triage_actor_person?: string;
   triage_assignee?: string;
+  triage_assignee_person?: string;
   triage_due_at?: string;
   triage_evidence_ref?: string;
   triage_reason?: string;
@@ -4995,12 +6342,20 @@ export interface DynamicLease {
   hard_expires_at?: string;
   id: string;
   issued_at: string;
+  last_failure_cause?: "target_unreachable" | "target_certificate_untrusted" | "target_refused_sign_in" | "target_refused_change";
   native_expires_at?: string;
   native_expiry_kind?: "aws_session" | "oauth_token" | "github_app_token";
+  next_attempt_at?: string;
   provider: string;
+  refusal?: string;
+  refusals?: number;
   requested_by?: string;
+  requested_by_person?: string;
+  revocation_attempts?: number;
   revocation_completed_at?: string;
+  revocation_last_cause?: "target_unreachable" | "target_certificate_untrusted" | "target_refused_sign_in" | "target_refused_change";
   revocation_method?: "deny_policy" | "native_expiry" | "token_revoked";
+  revocation_next_attempt_at?: string;
   revocation_status?: "none" | "pending" | "completed" | "failed";
   revoked_at?: string;
   role: string;
@@ -5042,6 +6397,7 @@ export interface DynamicLeasePreview {
 export interface DynamicLeaseReceipt {
   expires_at: string;
   id: string;
+  last_failure_cause?: "target_unreachable" | "target_certificate_untrusted" | "target_refused_sign_in" | "target_refused_change";
   provider: string;
   requested_at: string;
   revocation_status: string;
@@ -5069,9 +6425,11 @@ export interface DynamicSecretConfiguredProvider {
   id: string;
   label: string;
   maximum_ttl_seconds: number;
+  minimum_ttl_seconds?: number;
   ready: boolean;
   refresh_token_roles?: string[];
   revocation?: "confirmed" | "ttl_only" | "deny_policy";
+  static_rotation_roles?: string[];
   type: string;
 }
 
@@ -5121,6 +6479,7 @@ export interface EdgeDelegation {
   not_before: string;
   permitted_dns_domains: string[];
   renewed_by?: string;
+  renewed_by_person?: string;
   renewed_from?: string;
   revoke_reason?: string;
   revoked_at?: string;
@@ -5185,6 +6544,7 @@ export interface EdgeReconcileResult {
 export interface EdgeSegmentPolicy {
   allowed_key_providers: ("tpm2" | "pkcs11" | "software")[];
   attestation_roots: number;
+  edit_revision?: string;
   enabled: boolean;
   excluded_dns_domains?: string[];
   permitted_dns_domains?: string[];
@@ -5200,6 +6560,7 @@ export interface EdgeSegmentPolicy {
 export interface EdgeSegmentPolicyInput {
   allowed_key_providers?: ("tpm2" | "pkcs11" | "software")[];
   attestation_roots_pem?: string[];
+  edit_revision?: string;
   enabled: boolean;
   excluded_dns_domains?: string[];
   permitted_dns_domains?: string[];
@@ -5278,6 +6639,16 @@ export interface EndpointBinding {
   target: DeploymentTarget;
 }
 
+export interface EndpointBindingBatchPreview {
+  blocked: number;
+  items: { agent_id?: string; agent_name?: string; cert_path?: string; current_key?: string; identity_name?: string; index: number; key_path?: string; key_type_changes?: boolean; movable: boolean; new_key?: string; preview?: EndpointBindingPreview; reason?: string }[];
+  movable: number;
+}
+
+export interface EndpointBindingBatchRequest {
+  sites: EndpointBindingPlanRequest[];
+}
+
 export interface EndpointBindingCustody {
   detail: string;
   key_origin: string;
@@ -5285,29 +6656,36 @@ export interface EndpointBindingCustody {
 }
 
 export interface EndpointBindingPlanRequest {
+  confirmed_certificate_sha256?: string;
   identity_name: string;
   issuer: EndpointIssuer;
   owner_id: string;
+  pool_identity_id?: string;
   profile_name?: string;
   reason?: string;
   replace_identity_id?: string;
   subject_key_algorithm?: "ECDSA-P256" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
   target?: DeploymentTargetRequest;
   target_id?: string;
+  wildcard_blast_radius_acknowledged?: boolean;
 }
 
 export interface EndpointBindingPreview {
   approval_required: boolean;
   capability: string;
   changes: string[];
+  current_key?: string;
   custody: EndpointBindingCustody;
+  destination_certificate?: EndpointDestinationCertificate;
   effect_free: boolean;
   existing_identity?: Identity;
   existing_identity_version?: number;
   identity_name: string;
   issuance: { effective_ttl_seconds: number; profile_id?: string; profile_name?: string; profile_spec_digest?: string; profile_version?: number; requested_ttl_seconds: number };
   issuer: EndpointIssuer;
+  new_key?: string;
   owner_id: string;
+  pool_identity_id?: string;
   preview_external_effects: string[];
   preview_writes: string[];
   queued_lifecycle_intents: string[];
@@ -5320,12 +6698,15 @@ export interface EndpointBindingPreview {
   subject_key_algorithm?: "ECDSA-P256" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
   target: EndpointBindingTarget;
   verification_steps: string[];
+  wildcard_blast_radius_acknowledged?: boolean;
 }
 
 export interface EndpointBindingRequest {
+  confirmed_certificate_sha256?: string;
   identity_name: string;
   issuer: EndpointIssuer;
   owner_id: string;
+  pool_identity_id?: string;
   preview_fingerprint: string;
   profile_name?: string;
   reason?: string;
@@ -5333,6 +6714,7 @@ export interface EndpointBindingRequest {
   subject_key_algorithm?: "ECDSA-P256" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
   target?: DeploymentTargetRequest;
   target_id?: string;
+  wildcard_blast_radius_acknowledged?: boolean;
 }
 
 export interface EndpointBindingTarget {
@@ -5351,6 +6733,7 @@ export interface EndpointContainmentPreview {
   effect_free: boolean;
   execution_effects: string[];
   expected_fingerprint: string;
+  host_readiness?: EndpointHostReadiness;
   identity_id: string;
   identity_name: string;
   identity_status: string;
@@ -5381,6 +6764,25 @@ export interface EndpointCustodySummary {
   host_generated: number;
   migrated_percent: number;
   targets: number;
+}
+
+export interface EndpointDestinationCertificate {
+  authority_known: boolean;
+  certificate_sha256: string;
+  confirmed: boolean;
+  host: string;
+  host_can_prove_key: boolean;
+  issuer?: string;
+  names?: string[];
+  path: string;
+  question: string;
+  self_signed: boolean;
+}
+
+export interface EndpointHostReadiness {
+  checked_at?: string;
+  detail: string;
+  state: "can_stop_and_restore" | "can_stop" | "cannot_stop" | "unchecked" | "queued" | "stale" | "failed";
 }
 
 export interface EndpointIssuer {
@@ -5425,6 +6827,7 @@ export interface EndpointRecoveryCheck {
   recovery_action?: string;
   requested_at: string;
   requested_by?: string;
+  requested_by_person?: string;
   serving_fingerprint?: string;
   status: "queued" | "checked" | "failed";
   target_id: string;
@@ -5557,6 +6960,7 @@ export interface EnrollmentToken {
   agent_server: string;
   agent_server_name: string;
   enroll_path?: string;
+  public_origin?: string;
   roles: ("host" | "network" | "observer" | "gateway" | "session-observer")[];
   token: string;
 }
@@ -5574,6 +6978,11 @@ export interface EnterpriseProfessionalService {
   name: string;
 }
 
+export interface EnterpriseSupportCoverage {
+  item: string;
+  status: "offered" | "contracted" | "evidenced" | "unavailable";
+}
+
 export interface EnterpriseSupportSLATarget {
   applies_to: string;
   escalation: string;
@@ -5586,6 +6995,7 @@ export interface EnterpriseSupportSLATarget {
 export interface EnterpriseSupportStatus {
   capability: string;
   contract_boundary: string;
+  coverage: EnterpriseSupportCoverage[];
   evidence_refs: string[];
   license_feature: string;
   license_state: "community" | "active" | "grace" | "read_only";
@@ -5614,6 +7024,7 @@ export interface EphemeralAPIKey {
   id: string;
   scopes: string[];
   subject: string;
+  subject_person?: string;
   tenant_id: string;
   token: string;
 }
@@ -5639,6 +7050,7 @@ export interface EphemeralAPIKeyPreview {
   required_permission: string;
   scopes: string[];
   subject: string;
+  subject_person?: string;
   token_data_handling: string;
   verification_steps: string[];
 }
@@ -5655,6 +7067,7 @@ export interface EphemeralApproval {
   approval_count: number;
   approvals: number;
   approver: string;
+  approver_person?: string;
   id: string;
   intent_digest: string;
   required_approvals: number;
@@ -5691,6 +7104,7 @@ export interface EphemeralCredentialPreview {
   approval_required: boolean;
   approval_ttl_seconds: number;
   attestation_verification: string;
+  attested_subject?: string;
   blockers: string[];
   capability: string;
   data_handling: string[];
@@ -5713,6 +7127,7 @@ export interface EphemeralCredentialPreview {
   request_permission: string;
   requested_ttl_seconds: number;
   requester: string;
+  requester_person?: string;
   required_approvals: number;
   steps: string[];
   submission_external_effects: string[];
@@ -5730,6 +7145,290 @@ export interface EphemeralCredentialRequest {
   public_key_pem: string;
   request_id: string;
   ttl_seconds?: number;
+}
+
+export interface EstateBundle {
+  body: string;
+  format: string;
+  key_fingerprint?: string;
+  signed: string;
+}
+
+export interface EstateCard {
+  center: string;
+  data: string[];
+  expires_at: string;
+  fingerprint?: string;
+  format: string;
+  public_jwks: Record<string, unknown>;
+  share_id: string;
+}
+
+export interface EstateCardPreview {
+  center: string;
+  data: string[];
+  earlier: EstateEarlier[];
+  expires_at: string;
+  key_fingerprint: string;
+}
+
+export interface EstateCardPreviewRequest {
+  card: EstateCard;
+}
+
+export interface EstateConflict {
+  attribute: string;
+  decision?: EstateDecision;
+  identity: string;
+  name?: string;
+  open: boolean;
+  values: EstateConflictValue[];
+}
+
+export interface EstateConflictList {
+  items: EstateConflict[];
+  next_cursor?: string;
+}
+
+export interface EstateConflictValue {
+  installation: string;
+  installation_id: string;
+  observed_at?: string;
+  value: string;
+}
+
+export interface EstateCounts {
+  at_risk: number;
+  certificates: number;
+  conflicts: number;
+  items: number;
+  keys: number;
+  quantum_vulnerable: number;
+  unknown_algorithm: number;
+}
+
+export interface EstateDecision {
+  at: string;
+  by: string;
+  by_person?: string;
+  reason: string;
+  value: string;
+}
+
+export interface EstateDecisionRequest {
+  attribute: string;
+  identity: string;
+  reason: string;
+  value: string;
+}
+
+export interface EstateEarlier {
+  key_fingerprint: string;
+  name: string;
+  removed: boolean;
+}
+
+export interface EstateEvidencePackage {
+  format: string;
+  signed: string;
+  table: string;
+}
+
+export interface EstateExport {
+  csv?: string;
+  cyclonedx?: Record<string, unknown>;
+  format: string;
+}
+
+export interface EstateFetch {
+  count: number;
+  digest: string;
+  entries: number;
+  first_at: string;
+  last_at: string;
+  parts: Record<string, unknown>;
+  reader: string;
+}
+
+export interface EstateFetchList {
+  items: EstateFetch[];
+  next_cursor?: string;
+}
+
+export interface EstateGroup {
+  at_risk: number;
+  items: number;
+  quantum_vulnerable: number;
+  value: string;
+}
+
+export interface EstateImport {
+  data_taken_at: string;
+  installation_id: string;
+  state: string;
+}
+
+export interface EstateInstallation {
+  age_seconds?: number;
+  business_unit: string;
+  data_taken_at?: string;
+  id: string;
+  import?: EstateUpload;
+  items: number;
+  key_fingerprint: string;
+  last_attempt_at?: string;
+  last_error?: string;
+  method: "network" | "file";
+  missing: string[];
+  name: string;
+  next_collect_at?: string;
+  received_at?: string;
+  registered_at: string;
+  removed_at?: string;
+  share_id: string;
+  stale: boolean;
+  url?: string;
+  why: string;
+}
+
+export interface EstateInstallationList {
+  items: EstateInstallation[];
+  next_cursor?: string;
+}
+
+export interface EstateInstallationRequest {
+  business_unit: string;
+  ca_pem?: string;
+  card: EstateCard;
+  fingerprint: string;
+  interval_minutes?: number;
+  name: string;
+  private_egress_cidrs?: string[];
+  token?: string;
+  url?: string;
+}
+
+export interface EstateItem {
+  algorithm?: string;
+  application?: string;
+  at_risk: boolean;
+  business_unit?: string;
+  class: string;
+  conflicts: string[];
+  identity: string;
+  issuer?: string;
+  key_bits?: number;
+  migration_target?: string;
+  name: string;
+  not_after?: string;
+  out_of_policy: boolean;
+  owner?: string;
+  places: EstatePlace[];
+  quantum_vulnerable: boolean;
+  strength?: string;
+  subject?: string;
+}
+
+export interface EstateItemList {
+  items: EstateItem[];
+  next_cursor?: string;
+}
+
+export interface EstatePicture {
+  groups: EstateGroup[];
+  installations: EstateInstallation[];
+  not_covered: string[];
+  risk: boolean;
+  total: EstateCounts;
+  truncated: boolean;
+  view: string;
+}
+
+export interface EstatePlace {
+  data_taken_at: string;
+  evidence: string;
+  installation: string;
+  installation_id: string;
+  locations: string[];
+  observed_at?: string;
+}
+
+export interface EstatePoint {
+  at: string;
+  at_risk: number;
+  installations: number;
+  items: number;
+  quantum_vulnerable: number;
+  unknown_algorithm: number;
+}
+
+export interface EstateProgress {
+  points: EstatePoint[];
+}
+
+export interface EstateShare {
+  active: boolean;
+  agreed_by?: string;
+  agreed_by_person?: string;
+  card?: EstateCard;
+  center: string;
+  created_at: string;
+  current_key_fingerprint?: string;
+  data: string[];
+  ended_at?: string;
+  expires_at: string;
+  fetches: number;
+  id: string;
+  key_fingerprint?: string;
+  last_fetch?: EstateFetch;
+  needs_confirmation: boolean;
+  reader: string;
+  why?: string;
+}
+
+export interface EstateShareList {
+  items: EstateShare[];
+  next_cursor?: string;
+}
+
+export interface EstateShareRequest {
+  center: string;
+  data: string[];
+  expires_at: string;
+  reader: string;
+}
+
+export interface EstateUpload {
+  added: number;
+  changed: number;
+  data_taken_at: string;
+  entries: number;
+  error?: string;
+  received_at: string;
+  recorded: number;
+  removed: number;
+  source: string;
+  state: "queued" | "working" | "done" | "failed";
+  to_record: number;
+  unchanged: boolean;
+}
+
+export interface EstateViewer {
+  business_units: string[];
+  edit_revision?: string;
+  subject: string;
+  subject_person?: string;
+}
+
+export interface EstateViewerList {
+  items: EstateViewer[];
+  next_cursor?: string;
+}
+
+export interface EstateViewerRequest {
+  business_units: string[];
+  edit_revision?: string;
+  subject: string;
 }
 
 export interface EventProtectionAccepted {
@@ -5777,12 +7476,30 @@ export interface EventProtectionStatus {
   state: "not_enabled" | "preparing" | "active";
 }
 
+export interface EvidenceIncident {
+  closed_at?: string;
+  closed_by?: string;
+  closed_by_person?: string;
+  covers: { kind: string; name?: string; ref: string }[];
+  covers_count: number;
+  declared_at: string;
+  declared_by?: string;
+  declared_by_person?: string;
+  id: string;
+  reason: string;
+  source: string;
+  title: string;
+}
+
 export interface EvidenceReport {
+  compromises?: CompromiseDeclaration[];
   current_state: Record<string, unknown>;
+  decisions?: IncidentDecision[];
+  exposure?: CompromiseExposure[];
   format: string;
   kind: "lifecycle_evidence" | "access_evidence" | "rotation_evidence" | "incident_response_evidence" | "qualification_evidence";
   scope: string[];
-  sections: { by_type: { count: number; type: string }[]; events: number; name: string; outcomes: Record<string, unknown>; subject_ids: string[]; truncated: boolean }[];
+  sections: { by_type: { count: number; type: string }[]; events: number; incidents?: EvidenceIncident[]; name: string; outcomes: Record<string, unknown>; subject_ids: string[]; truncated: boolean }[];
   source_head_sequence: number;
   title: string;
   unobserved: string[];
@@ -5790,15 +7507,64 @@ export interface EvidenceReport {
   window_through: string;
 }
 
+export interface ExpiryCoverage {
+  responder_id: string;
+  responder_id_person?: string;
+  revision: string;
+}
+
+export interface ExpiryCoverageChange {
+  action: "assign" | "clear";
+  previous_revision?: string;
+  responder_id?: string;
+}
+
+export interface ExpiryResolutionRequest {
+  expected_fingerprint: string;
+  identity_id: string;
+  previous_version?: string;
+  review_id: string;
+  shared_evidence_sha256?: string;
+  successor_id: string;
+}
+
+export interface ExpiryResponse {
+  accepted_at?: string;
+  actor?: string;
+  actor_person?: string;
+  assigned_to_you?: boolean;
+  decided_at?: string;
+  due_at: string;
+  next_id?: string;
+  recovery?: { evidence_sha256: string; reopened_at?: string; resolved_at: string; servers: number; state: "resolved" | "reopened"; version: string };
+  renewal_path?: { current_fingerprint: string; identity_id: string; original_fingerprint: string; previous_fingerprint: string; renewals: number; review_id: string; successor_id: string };
+  responder?: string;
+  responder_person?: string;
+  shared_recovery?: { applications: { current_fingerprint: string; identity_id: string; name: string; renewals: number; review_id: string; servers: number; successor_id: string }[]; evidence_sha256: string; servers: number; valid_until: string };
+  state: "waiting" | "accepted" | "escalated" | "handed_off" | "exhausted" | "changed";
+}
+
 export interface ExternalCA {
   id: string;
+  issues: boolean;
+  last_answer?: { at: string; ok: boolean; reason?: string; to: "check" | "order" };
   name: string;
+  reads_status: boolean;
+  renews: boolean;
   revoke_by?: "thumbprint" | "certificate_dn";
+  revokes: boolean;
   revokes_by_certificate: boolean;
   revokes_by_serial: boolean;
   revokes_managed_certificates?: boolean;
   status: string;
   type: string;
+}
+
+export interface ExternalCACheck {
+  checked_at: string;
+  id: string;
+  ok: boolean;
+  steps: { detail: string; name: string; ok: boolean }[];
 }
 
 export interface ExternalCAHeldIssue {
@@ -5829,6 +7595,7 @@ export interface ExternalCAHeldIssueResume {
 export interface ExternalCAIssueRequest {
   csr_pem: string;
   dns_names: string[];
+  owner_id?: string;
   profile_name?: string;
   requested_ekus?: string[];
   ttl_seconds?: number;
@@ -5912,6 +7679,7 @@ export interface FactoryBatch {
   birth_ttl_seconds: number;
   created_at: string;
   created_by: string;
+  created_by_person?: string;
   delegation_id: string;
   device_attestation_roots_pem?: string[];
   enrolled: number;
@@ -5929,6 +7697,7 @@ export interface FactoryBatchDetail {
   births: ({ attestation?: "verified" | "missing" | "refused"; device_name: string; enrolled: boolean; enrolled_at?: string; fingerprint: string; not_after: string; operational_serial?: string; over_quota: boolean; renewals: number; serial: string })[];
   created_at: string;
   created_by: string;
+  created_by_person?: string;
   delegation_id: string;
   device_attestation_roots_pem?: string[];
   enrolled: number;
@@ -5942,7 +7711,7 @@ export interface FactoryBatchDetail {
 }
 
 export interface FactoryBatchList {
-  items: { birth_ttl_seconds: number; created_at: string; created_by: string; delegation_id: string; device_attestation_roots_pem?: string[]; enrolled: number; id: string; label: string; operational_profile?: string; over_quota: number; quota: number; recorded: number; unattested?: number }[];
+  items: { birth_ttl_seconds: number; created_at: string; created_by: string; created_by_person?: string; delegation_id: string; device_attestation_roots_pem?: string[]; enrolled: number; id: string; label: string; operational_profile?: string; over_quota: number; quota: number; recorded: number; unattested?: number }[];
 }
 
 export interface FactoryBatchRequest {
@@ -6003,8 +7772,10 @@ export interface FirstIssuanceRetry {
 }
 
 export interface FirstIssuanceRetryRequest {
+  confirmed_certificate_sha256?: string;
   reason: string;
-  request_key: string;
+  request_key?: string;
+  vault_refusal_sha256?: string;
 }
 
 export interface FleetReissuanceActionRequest {
@@ -6036,33 +7807,58 @@ export interface FleetReissuanceHealthGate {
 
 export interface FleetReissuancePreview {
   affected_identity_ids: string[];
+  authorities_below?: { id: string; name: string; status: string }[];
   blockers: string[];
   candidate_trust_hosts?: string[];
   candidate_trust_store_ids?: string[];
   capability: string;
+  cohorts?: MigrationRunStartWave[];
+  compromised_ca?: { id: string; name: string; status: string };
+  counts?: { certificates: number; hosts: number; movable_sites: number; sites: number; trusting_hosts: number; unmovable_certificates: number };
   durable_writes: string[];
   effect_free: boolean;
   exact_trust_hosts: string[];
   exact_trust_store_ids: string[];
+  host_trust?: { agent_id: string; command?: string; holds_new_root: boolean; host_name: string; path?: string }[];
+  new_root_pem?: string;
+  next_sites_after?: string;
+  next_trusting_after?: string;
+  next_unmovable_after?: string;
   outside_calls: string[];
   ready: boolean;
   signer_calls: number;
+  sites?: { agent_id?: string; ca_name: string; host_name?: string; identity_id: string; movable: boolean; name: string; owner_id?: string; owner_name?: string; reason?: string; serial: string; service: string }[];
+  sites_left_for_later_runs?: number;
+  sites_per_run?: number;
+  trusting_hosts?: string[];
+  unmovable_certificates?: { action: string; ca_name: string; certificate_id: string; names: string[]; serial: string; where?: string }[];
 }
 
 export interface FleetReissuanceRequest {
-  cohorts: MigrationRunStartWave[];
+  accept_untrusted_hosts_reason?: string;
+  cohorts?: MigrationRunStartWave[];
+  confirm_groups?: boolean;
+  first_identity_ids?: string[];
+  group_by?: "host" | "owner";
   issuer_id: string;
   mode: "live" | "game_day";
   reason?: string;
   replacement_authority_id: string;
   rollback_ref?: string;
+  sites_after?: string;
+  trust_anchor_path?: string;
+  trusting_after?: string;
+  unmovable_after?: string;
 }
 
 export interface FleetReissuanceRun {
   affected_identity_ids: string[];
+  anchors?: ({ agent_id: string; at?: string; command?: string; detail?: string; host_name: string; path: string; state: "can_remove" | "blocked" | "removing" | "removed" | "failed" | "by_hand" })[];
+  awaiting_confirmation?: string;
   batch_count: number;
   batch_size: number;
   batches: FleetReissuanceBatch[];
+  can_revoke_replaced?: boolean;
   candidate_trust_hosts: string[];
   candidate_trust_store_ids: string[];
   connector?: string;
@@ -6070,6 +7866,7 @@ export interface FleetReissuanceRun {
   connector_delivery_ids?: string[];
   created_at: string;
   created_by?: string;
+  created_by_person?: string;
   evidence_bundle?: string;
   evidence_bundle_format?: string;
   exact_trust_hosts: string[];
@@ -6093,8 +7890,10 @@ export interface FleetReissuanceRun {
   replacement_identities?: Identity[];
   replacement_identity_ids: string[];
   revocation_publication?: { current?: boolean; expiring?: number; fresh?: number; observed?: boolean; stale?: number; unreachable?: number };
+  revocation_started?: boolean;
   revoked_identity_ids: string[];
   rollback_refs: string[];
+  sites?: FleetReissuanceSite[];
   status: string;
   target?: string;
   tenant_id: string;
@@ -6104,6 +7903,33 @@ export interface FleetReissuanceRun {
 export interface FleetReissuanceRunList {
   items: FleetReissuanceRun[];
   next_cursor?: string;
+}
+
+export interface FleetReissuanceSite {
+  can_take_back: boolean;
+  cannot_take_back?: string;
+  group: string;
+  identity_id: string;
+  moved_at?: string;
+  name: string;
+  revoked_at?: string;
+  service: string;
+  state: "waiting" | "moving" | "moved" | "failed" | "going_back" | "taken_back" | "rolled_back" | "replaced_revoked";
+  taken_back_at?: string;
+}
+
+export interface FleetReissuanceTakeBackRequest {
+  group?: string;
+  identity_ids?: string[];
+  reason?: string;
+  rollback_ref?: string;
+}
+
+export interface Governance {
+  approvals_required: number;
+  kinds: { deciders: string[]; enough: boolean; kind: string; title: string }[];
+  mode: "regulated" | "standard";
+  second_person: boolean;
 }
 
 export interface GraphAccessGrant {
@@ -6186,6 +8012,7 @@ export interface GraphResponse {
 }
 
 export interface GraphTrustStores {
+  anchors?: { host: string; last_seen_at: string; path: string; store: string }[];
   candidate_host_count?: number;
   candidate_hosts?: GraphNode[];
   candidate_store_count?: number;
@@ -6194,8 +8021,51 @@ export interface GraphTrustStores {
   host_count: number;
   hosts: GraphNode[];
   issuer: string;
+  removed_anchors?: { host: string; last_seen_at: string; path: string; store: string }[];
   store_count: number;
   stores: GraphNode[];
+}
+
+export interface HandOverItem {
+  certificate?: { dns_names: string[]; fingerprint: string; issuer: string; not_after?: string; serial: string };
+  destination?: { agent?: string; connector: string; files: Record<string, unknown>; name: string };
+  detail?: string;
+  handed_over_at?: string;
+  handed_to?: string;
+  identity_id: string;
+  name: string;
+  owner?: { email?: string; name: string };
+  result?: "handed_over" | "would_hand_over" | "already_handed_over" | "cannot_hand_over" | "failed" | "taken_back" | "would_take_back" | "not_handed_over" | "cannot_take_back";
+  state: string;
+}
+
+export interface HandedOverList {
+  items: HandOverItem[];
+  truncated?: boolean;
+}
+
+export interface HomeAttention {
+  agents_to_replace?: { agent_name: string; agent_release: string; ends_at: string; identity_id: string; name: string }[];
+  deliveries_failed?: number;
+  ended_served?: HomeCount;
+  installations_refused?: { at: string; destination: string; destination_certificate?: EndpointDestinationCertificate; detail: string; ended: boolean; identity_id: string; name: string; next_attempt_at?: string; not_signed?: boolean; question?: boolean; renewal: boolean; unavailable_ca?: string }[];
+  installations_unconfirmed?: number;
+  lapsed_sites?: number;
+  old_agents?: { count: number; ends_at: string; names: string[] };
+  owners_lapsed?: number;
+  ownership_lapse_stops_renewal: boolean;
+  refused_certificates?: { detail: string; identity_id: string }[];
+  renewals_failed?: number;
+  renewals_held?: number;
+  renewals_waiting?: RenewalWait[];
+  revocation_lists_failed?: number;
+  revoked_served?: number;
+  rules_ending?: { ends_at: string; identities: number; name: string }[];
+}
+
+export interface HomeCount {
+  count: number;
+  first_ends_at?: string;
 }
 
 export interface HoneyToken {
@@ -6229,6 +8099,43 @@ export interface HoneyTokenCreateResponse {
 export interface HoneyTokenList {
   items: HoneyToken[];
   next_cursor?: string;
+}
+
+export interface HostDeliveryRetry {
+  attempt: number;
+  fingerprint: string;
+  identity_id: string;
+  target_id: string;
+  target_revision: string;
+}
+
+export interface HostDeliveryRetryAccepted {
+  receipt_id: string;
+  retry: HostDeliveryRetry;
+  status: "queued";
+}
+
+export interface HostFileChange {
+  agent_id: string;
+  certificate_id?: string;
+  connector: string;
+  consequence: string;
+  detected_at: string;
+  difference: string;
+  differences: ("missing" | "content" | "mode" | "owner" | "not_a_file" | "unreadable")[];
+  fingerprint: string;
+  host: string;
+  id: string;
+  key_file: boolean;
+  path: string;
+  put_back: "same_certificate" | "new_key";
+  status: "open" | "resolved" | "handed_over";
+  target?: string;
+  target_id: string;
+}
+
+export interface HostFileChangeList {
+  items: ({ agent_id: string; certificate_id?: string; connector: string; consequence: string; detected_at: string; difference: string; differences: ("missing" | "content" | "mode" | "owner" | "not_a_file" | "unreadable")[]; fingerprint: string; host: string; id: string; key_file: boolean; path: string; put_back: "same_certificate" | "new_key"; status: "open" | "resolved" | "handed_over"; target?: string; target_id: string })[];
 }
 
 export interface HostKeyAttestationPolicy {
@@ -6266,16 +8173,22 @@ export interface Identity {
   attributes?: Record<string, unknown>;
   created_at?: string;
   id: string;
-  inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "served" | "revoked" | "retired";
+  install_refusal?: { at: string; destination: string; destination_certificate?: EndpointDestinationCertificate; detail: string; ended: boolean; next_attempt_at?: string; not_signed?: boolean; question?: boolean; renewal: boolean; unavailable_ca?: string };
+  installation_check?: { address?: string; checked_at?: string; destination?: string; found: "unreachable" | "another_certificate" | "not_checked"; since: string };
+  installed_on?: { address?: string; destination: string; server?: string };
+  inventory_state?: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivering" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";
   issuance_failure_code?: string;
+  issuance_failure_detail?: string;
   issuer_id?: string;
   kind: "x509_certificate" | "ssh_certificate" | "ssh_key" | "secret" | "api_key" | "workload_identity";
   name: string;
   not_after?: string;
   not_before?: string;
   owner_id: string;
-  renewal_failure?: { attempt: number; cause: string; job_id: number };
+  renewal_blocked?: string;
+  renewal_failure?: { attempt: number; cause: string; job_id: number; unavailable_ca?: string };
   renewal_paused?: IdentityRenewalPause[];
+  replaced_by_identity_id?: string;
   status: string;
   tenant_id?: string;
   terminal_pending?: boolean;
@@ -6301,18 +8214,40 @@ export interface IdentityApplicationView {
   backend_verification?: { as_of: string; backends: { address: string; agent?: string; checked_at?: string; evidence_digest?: string; name: string; next_action?: string; observed_fingerprint?: string; revision: string; revision_changed?: boolean; server_name?: string; state: string; target_id: string }[]; direction: string; expected: number; fingerprint?: string; previous?: string; review_id: string; started_at: string; state: string; verified: number };
   can_export_cbom?: boolean;
   can_review_backends?: boolean;
-  certificate?: { fingerprint: string; id: string; not_after?: string; serial: string; status: string };
+  certificate?: { fingerprint: string; id: string; not_after?: string; placement?: "on_server" | "waiting"; serial: string; status: string; waiting_reason?: string };
   defaults: { connector?: string; issuer_id?: string; issuer_source?: string; owner_id?: string; profile_name?: string };
   destination?: { connector: string; enabled: boolean; last_delivery_at?: string; last_delivery_fingerprint?: string; last_delivery_status?: string; name: string; revision: string; target_id: string; verify_address?: string };
   enrollment?: { current_method?: string; first_certificate_id?: string; first_method?: string };
+  host_pool?: { can_renew: boolean; id: string; members: ({ address?: string; certificate_id?: string; checked_at?: string; fingerprint?: string; identity_id: string; observed_fingerprint?: string; receipt_id?: string; revision?: string; state: "verified" | "unconfirmed" | "blocked" | "pending" | "failed"; target_id: string; target_name: string })[]; truncated?: boolean; verified: number };
   identity: Identity;
-  inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivered" | "served" | "revoked" | "retired";
+  inventory_state: "requested" | "issuing" | "issuance_failed" | "issuance_unconfirmed" | "issued" | "delivering" | "delivery_failed" | "delivered" | "verify_failed" | "served" | "revoked" | "retired" | "handed_over";
   issuer: { certificate_issuer?: string; id?: string; name?: string; source: "platform" | "private" | "external" };
   owner?: { application?: string; environment?: string; id: string; kind: string; name: string; service?: string };
   profile?: { enrollment_methods: string[]; name: string; requires_approval: boolean; spec_digest: string; version: number };
   renewal: { blockers: string[]; due: boolean; latest_run_status?: string; next_action: string; not_after?: string; source?: string };
-  review_plan: ({ action: "approve" | "issue" | "deploy" | "verify"; preview: { event_type?: string; from?: string; policy: string[]; readback: string[]; ready: boolean; refusals: string[]; state: "previewed" | "accepted" | "later"; to?: string; waits_on?: "approve" | "issue" | "deploy"; warnings: string[] }; subject: string })[];
+  review_plan: ({ action: "approve" | "issue" | "deploy" | "verify"; preview: { event_type?: string; from?: string; policy: string[]; readback: string[]; ready: boolean; refusals: string[]; state: "previewed" | "accepted" | "later"; to?: string; waits_on?: "approve" | "issue" | "deploy"; warnings: string[] }; subject: string; subject_person?: string })[];
   served?: { at?: string; fingerprint: string; matches_current: boolean; vantage: "connector" | "local" | "relay" };
+}
+
+export interface IdentityCloseItem {
+  detail?: string;
+  identity_id: string;
+  name: string;
+  result: "closed" | "would_close" | "already_closed" | "cannot_close" | "failed";
+  state: string;
+  steps: string[];
+  yours: string[];
+}
+
+export interface IdentityCloseRequest {
+  identity_ids: string[];
+  preview?: boolean;
+}
+
+export interface IdentityCloseResult {
+  approval_required: boolean;
+  items: IdentityCloseItem[];
+  preview: boolean;
 }
 
 export interface IdentityConnectorTargetRequest {
@@ -6326,13 +8261,27 @@ export interface IdentityDeploymentEvidence {
   receipt?: ConnectorDelivery;
 }
 
+export interface IdentityHandOverRequest {
+  handed_to: string;
+  identity_ids: string[];
+  preview?: boolean;
+}
+
+export interface IdentityHandOverResult {
+  approval_required: boolean;
+  items: HandOverItem[];
+  preview: boolean;
+}
+
 export interface IdentityIssuanceResult {
   certificate?: Certificate;
   certificate_pem?: string;
   delivery?: { attempts: number; status: "pending" | "processing" | "delivered" | "failed" | "cancelled" };
   identity_id: string;
+  issuance_failure_code?: string;
+  issuance_failure_detail?: string;
   request_key: string;
-  retry?: { allowed: boolean; reason: string };
+  retry?: { allowed: boolean; reason: string; vault_refusal_sha256?: string };
   state: "pending" | "issued" | "failed" | "unavailable" | "cancelled";
 }
 
@@ -6340,6 +8289,25 @@ export interface IdentityList {
   items: Identity[];
   next_cursor?: string;
   summary?: IdentityStatusSummary;
+}
+
+export interface IdentityProfileRequest {
+  preview?: boolean;
+  profile_name: string;
+  reason: string;
+}
+
+export interface IdentityProfileResult {
+  approval_required: boolean;
+  change_approval_required: boolean;
+  changed: boolean;
+  effective_ttl_seconds: number;
+  identity_id: string;
+  name: string;
+  preview: boolean;
+  previous_profile_name?: string;
+  profile_name: string;
+  steps: string[];
 }
 
 export interface IdentityRenewalPause {
@@ -6361,7 +8329,7 @@ export interface IdentityRequest {
 }
 
 export interface IdentityRevocationReport {
-  certificates: ({ ca_status: { at?: string; detail: string; state: "confirmed" | "pending" | "failed" | "not_observed" }; certificate_id: string; deployed_material: { at?: string; detail: string; state: "confirmed" | "pending" | "failed" | "not_observed" }; destinations: ({ at: string; now: "replaced" | "removed" | "still_deployed" | "failed"; state: "confirmed" | "pending" | "failed" | "not_observed"; target: string })[]; endpoints: ({ checked_at: string; detail: string; endpoint_id: string; state: "confirmed" | "pending" | "failed" | "not_observed"; vantage: string })[]; existing_sessions: { at?: string; detail: string; state: "confirmed" | "pending" | "failed" | "not_observed" }; fingerprint: string; new_connections: { at?: string; detail: string; state: "confirmed" | "pending" | "failed" | "not_observed" }; reason?: string; revoked_at?: string; serial: string })[];
+  certificates: ({ ca_status: { at?: string; detail: string; state: "confirmed" | "pending" | "failed" | "not_observed" }; certificate_id: string; deployed_material: { at?: string; detail: string; state: "confirmed" | "pending" | "failed" | "not_observed" }; destinations: ({ at: string; now: "replaced" | "removed" | "still_deployed" | "failed"; state: "confirmed" | "pending" | "failed" | "not_observed"; target: string })[]; endpoints: ({ checked_at: string; detail: string; endpoint_id: string; state: "confirmed" | "pending" | "failed" | "not_observed"; vantage: string })[]; existing_sessions: { at?: string; detail: string; state: "confirmed" | "pending" | "failed" | "not_observed" }; fingerprint: string; new_connections: { at?: string; detail: string; state: "confirmed" | "pending" | "failed" | "not_observed" }; not_after?: string; reason?: string; revoked_at?: string; serial: string })[];
   identity_id: string;
 }
 
@@ -6370,8 +8338,19 @@ export interface IdentityStatusSummary {
   total: number;
 }
 
+export interface IdentityTakeBackRequest {
+  identity_ids: string[];
+  preview?: boolean;
+}
+
+export interface IdentityTakeBackResult {
+  items: HandOverItem[];
+  preview: boolean;
+}
+
 export interface IdentityTransitionPreview {
   capability: string;
+  effective_ttl_seconds?: number;
   event_type: string;
   execution_external_effects: string[];
   execution_writes: string[];
@@ -6381,7 +8360,11 @@ export interface IdentityTransitionPreview {
   identity_id: string;
   identity_kind: "x509_certificate" | "ssh_certificate" | "ssh_key" | "secret" | "api_key" | "workload_identity";
   identity_name: string;
+  key_plan?: { consent_by?: string; consent_by_person?: string; consent_check_id?: string; explanation: string; next_key: "host_generated" | "requester_retained" | "appliance" | "control_plane" | "unknown"; replaces_requester_key: boolean; target_id?: string };
   keygen_refused?: boolean;
+  lifetime_reason?: string;
+  no_notification_channel?: boolean;
+  observed_status?: string;
   owner_id: string;
   owner_name?: string;
   prerequisites: string[];
@@ -6391,8 +8374,10 @@ export interface IdentityTransitionPreview {
   profile_refused?: boolean;
   ready: boolean;
   request_fingerprint: string;
+  requested_ttl_seconds?: number;
   required_permission: string;
-  selected_renewal?: { approval_required: boolean; certificate_id: string; fingerprint: string; identity_digest: string; issuer_id: string; issuer_source: string; owner_id: string; profile: { effective_ttl_seconds: number; profile_id?: string; profile_name?: string; profile_spec_digest?: string; profile_version?: number; requested_ttl_seconds: number }; target_id?: string; target_revision?: string };
+  selected_renewal?: { approval_required: boolean; certificate_id: string; certificate_owner_id?: string; fingerprint: string; identity_digest: string; issuer_id: string; issuer_source: string; owner_id: string; profile: { effective_ttl_seconds: number; profile_id?: string; profile_name?: string; profile_spec_digest?: string; profile_version?: number; requested_ttl_seconds: number }; target_id?: string; target_revision?: string };
+  served_certificate_id?: string;
   side_effect: boolean;
   side_effect_destination?: string;
   to: string;
@@ -6408,10 +8393,28 @@ export interface IncidentCloseRequest {
 export interface IncidentClosure {
   closed_at: string;
   closed_by: string;
+  closed_by_person?: string;
   incident_id: string;
   resolution: string;
   servicenow?: "queued" | "resolved" | "failed";
   servicenow_error?: string;
+}
+
+export interface IncidentDecision {
+  action: string;
+  at: string;
+  decided_by?: string;
+  decided_by_person?: string;
+  event: string;
+  event_id: string;
+  section: string;
+  subject?: string;
+  subject_person?: string;
+}
+
+export interface IncidentDeclareRequest {
+  reason?: string;
+  title: string;
 }
 
 export interface IncidentExecution {
@@ -6421,6 +8424,7 @@ export interface IncidentExecution {
   connector_delivery_id?: string;
   created_at: string;
   created_by?: string;
+  created_by_person?: string;
   evidence_bundle?: string;
   evidence_bundle_format?: string;
   failed_targets: string[];
@@ -6451,6 +8455,96 @@ export interface IncidentExecutionRequest {
   target?: string;
 }
 
+export interface IncidentRecord {
+  close_note?: string;
+  closed_at?: string;
+  closed_by?: string;
+  closed_by_person?: string;
+  covers: { kind: string; name?: string; ref: string }[];
+  covers_count: number;
+  declared_at: string;
+  declared_by: string;
+  declared_by_person?: string;
+  id: string;
+  last_act_at: string;
+  left_open: ({ count: number; task: "sites_presenting" | "trust_hosts" | "revocation_lists" | "host_credentials" | "report" })[];
+  reason: string;
+  remaining: ({ count: number; items: { detail?: string; name: string }[]; task: "sites_presenting" | "trust_hosts" | "revocation_lists" | "host_credentials" | "report" })[];
+  source: "revocation" | "manual";
+  state: "open" | "closed";
+  title: string;
+}
+
+export interface IncidentRecordCloseRequest {
+  note: string;
+}
+
+export interface IncidentRecordList {
+  items: IncidentRecord[];
+}
+
+export interface InstallationCheck {
+  agent_id: string;
+  certificate_id: string;
+  check_id: string;
+  connector: string;
+  evidence_digest?: string;
+  explanation: string;
+  failure_code?: "invalid_request" | "unreadable_files" | "material_mismatch" | "listener_mismatch" | "host_refused";
+  fingerprint: string;
+  identity_id: string;
+  managed_renewal: boolean;
+  next_step?: string;
+  observed_at?: string;
+  renewal_key: "unchanged" | "host_generated";
+  requested_at: string;
+  requested_by: string;
+  requested_by_person?: string;
+  server_name: string;
+  status: "queued" | "verified" | "failed";
+  target_id: string;
+  target_revision: string;
+  verify_address: string;
+}
+
+export interface InstallationCheckPreview {
+  agent_id?: string;
+  certificate_id?: string;
+  checks: string[];
+  connector?: string;
+  current?: InstallationCheck;
+  fingerprint?: string;
+  identity_id: string;
+  identity_name?: string;
+  identity_status?: string;
+  issuer?: string;
+  key_origin?: string;
+  not_after?: string;
+  ready: boolean;
+  reasons: string[];
+  renewal_key: "unchanged" | "host_generated";
+  renewal_key_options: InstallationRenewalKeyOption[];
+  review_sha256?: string;
+  serial?: string;
+  server_name?: string;
+  target_id: string;
+  target_name?: string;
+  target_revision?: string;
+  verify_address?: string;
+}
+
+export interface InstallationCheckRequest {
+  renewal_key: "unchanged" | "host_generated";
+  review_sha256: string;
+  target_id: string;
+}
+
+export interface InstallationRenewalKeyOption {
+  consequence: string;
+  label: string;
+  value: "unchanged" | "host_generated";
+}
+
 export interface IssuanceDecisionInput {
   identity_id?: string;
   reason?: string;
@@ -6469,29 +8563,43 @@ export interface IssuanceRegion {
 }
 
 export interface IssuanceRequest {
+  certificate_id?: string;
   created_at: string;
   csr_identifiers?: IssuanceRequestCSRIdentifiers;
   csr_supplied?: boolean;
   decided_at?: string;
   decided_by?: string;
+  decided_by_person?: string;
   decision_reason?: string;
   expires_at: string;
   id: string;
   identity_id?: string;
+  issuance_failure_code?: string;
+  issuance_failure_detail?: string;
+  issuance_status?: string;
+  issue_approvals?: number;
+  issue_approvals_required?: number;
+  issue_covered_by?: { decided_at: string; decided_by: string; decided_by_person?: string; issuance_request_id: string; single_operator?: boolean };
   issued_at?: string;
   issued_by?: string;
+  issued_by_person?: string;
   issuer?: IssuanceRequestIssuer;
   justification?: string;
   origin?: string;
   owner_id?: string;
   profile?: string;
+  profile_inactive?: boolean;
+  profile_limited_ttl_seconds?: number;
   requested_ttl_seconds?: number;
   requester: string;
+  requester_person?: string;
   sole_operator?: boolean;
   status: "requested" | "approved" | "denied" | "expired" | "cancelled" | "issued";
   subject: string;
+  subject_person?: string;
   tenant_id: string;
   ticket_ref?: string;
+  vault_audit_reference?: string;
 }
 
 export interface IssuanceRequestCSRIdentifiers {
@@ -6532,6 +8640,7 @@ export interface IssuanceRequestList {
   guidance: string;
   items: IssuanceRequest[];
   open: number;
+  total: number;
 }
 
 export interface IssuanceRequestPreparation {
@@ -6550,18 +8659,24 @@ export interface IssuanceRequestPreview {
   issuance_permissions: string[];
   issuer?: EndpointIssuer;
   key_origin: "requester_csr" | "deprecated_control_plane_generation";
+  lifetime_reason?: string;
   owner_id: string;
   owner_kind?: string;
   owner_name?: string;
   preview_external_effects: string[];
   preview_writes: string[];
   profile?: string;
+  profile_limited_ttl_seconds?: number;
   profile_name?: string;
   profile_version?: number;
+  protected_by?: string;
   ready: boolean;
+  requested_ttl_seconds?: number;
   requester: string;
+  requester_person?: string;
   steps: string[];
   subject: string;
+  subject_person?: string;
   submission_effects: string[];
   warnings: string[];
 }
@@ -6605,12 +8720,85 @@ export interface IssuerList {
   next_cursor?: string;
 }
 
+export interface IssuerMove {
+  authority: string;
+  can_continue: boolean;
+  created_at: string;
+  created_by: string;
+  created_by_person?: string;
+  id: string;
+  issuer_name: string;
+  sites: ({ approval_request_id?: string; can_retry: boolean; can_rollback: boolean; current_key?: string; detail?: string; identity_id?: string; key: string; name: string; new_key?: string; ordinal: number; place: string; rollback_refused?: string; state: "cannot_move" | "not_started" | "waiting_approval" | "issuing" | "installed" | "served" | "failed" | "rolling_back" | "rolled_back"; target_id?: string; unused_certificate?: { identity_id: string; issuer: string; not_after?: string; serial: string } })[];
+  way_back: string;
+}
+
+export interface IssuerMoveActionRequest {
+  reason?: string;
+  sites?: number[];
+}
+
+export interface IssuerMoveLeftovers {
+  certificates: { identity_id: string; issuer: string; not_after?: string; serial: string; site: string; superseded: boolean }[];
+  digest: string;
+  refused: { answer: string; ca: string; refused_at: string; serial: string; site: string }[];
+}
+
+export interface IssuerMoveList {
+  items: { authority: string; awaiting_approval: number; cannot_move: number; created_at: string; created_by: string; created_by_person?: string; failed: number; id: string; issuer_name: string; not_started: number; requested: number; sites: number }[];
+}
+
+export interface IssuerMovePreview {
+  authority: string;
+  blocked: number;
+  digest: string;
+  issuer_name: string;
+  items: ({ address?: string; agent_id?: string; agent_name?: string; cert_path?: string; certificate_id: string; connector?: string; current_key?: string; fingerprint: string; identity_id?: string; key: string; key_path?: string; key_type_changes?: boolean; kind: "managed" | "found" | "cannot_move"; movable: boolean; name: string; needs?: string[]; new_key?: string; owner_id?: string; preview?: EndpointBindingPreview; proof?: "host" | "person"; proof_note?: string; reason?: string; target_id?: string; target_name?: string })[];
+  movable: number;
+  selected: number;
+  total: number;
+  truncated?: boolean;
+}
+
+export interface IssuerMoveRequest {
+  authority_id?: string;
+  connector?: string;
+  distrust_entry?: string;
+  host_profile?: string;
+  issuer?: string;
+  owner_id?: string;
+  preview_digest?: string;
+  profile_name?: string;
+  reason?: string;
+  sites?: { cert_path?: string; confirmed?: boolean; connector?: string; host_profile?: string; key: string; key_path?: string; owner_id?: string; skip?: boolean; verify_address?: string; verify_server_name?: string; wildcard_blast_radius_acknowledged?: boolean }[];
+  subject_key_algorithm?: string;
+  to_issuer: EndpointIssuer;
+}
+
+export interface IssuerMoveRevokeRequest {
+  digest: string;
+  reason?: string;
+}
+
+export interface IssuerMoveRevokeResult {
+  note: string;
+  results: ({ error?: string; identity_id: string; issuer: string; not_after?: string; notice?: string; serial: string; site: string; status: "revoked" | "skipped" | "failed"; superseded: boolean })[];
+}
+
 export interface IssuerRequest {
   chain?: string[];
   internal?: boolean;
   kind: "x509_ca" | "ssh_ca";
   name: string;
   public_key?: string;
+}
+
+export interface IssuerSiteList {
+  authority: string;
+  issuer_name: string;
+  items: ({ address?: string; agent_id?: string; agent_name?: string; cert_path?: string; certificate_id: string; connector?: string; current_key?: string; fingerprint: string; identity_id?: string; key: string; key_path?: string; kind: "managed" | "found" | "cannot_move"; name: string; owner_id?: string; proof?: "host" | "person"; proof_note?: string; reason?: string; target_id?: string; target_name?: string })[];
+  next_cursor?: string;
+  total: number;
+  truncated?: boolean;
 }
 
 export interface KMIPClient {
@@ -6732,6 +8920,7 @@ export interface KeyVaultDisable {
   reason: string;
   requested_at: string;
   requested_by: string;
+  requested_by_person?: string;
   resource_id: string;
   revoked: boolean;
   status: "queued" | "disabled" | "failed";
@@ -6739,7 +8928,7 @@ export interface KeyVaultDisable {
 }
 
 export interface KeyVaultDisableList {
-  items: ({ certificate_id: string; disabled_at?: string; failure?: string; id: string; note: string; reason: string; requested_at: string; requested_by: string; resource_id: string; revoked: boolean; status: "queued" | "disabled" | "failed"; vault_updated_at?: string })[];
+  items: ({ certificate_id: string; disabled_at?: string; failure?: string; id: string; note: string; reason: string; requested_at: string; requested_by: string; requested_by_person?: string; resource_id: string; revoked: boolean; status: "queued" | "disabled" | "failed"; vault_updated_at?: string })[];
 }
 
 export interface KeyVaultDisableRequest {
@@ -6768,6 +8957,7 @@ export interface KubernetesCSRSupport {
   last_sync?: string;
   objects?: KubernetesPostureObject[];
   rbac_rules: KubernetesCSRSupportRule[];
+  reason?: "no_cluster";
   recommended_next_actions: string[];
   residuals: string[];
   resource: string;
@@ -6790,6 +8980,7 @@ export interface KubernetesCertManagerRequests {
   generated_at: string;
   last_sync?: string;
   objects: KubernetesPostureObject[];
+  reason?: "no_cluster";
   served: boolean;
   summary: KubernetesPostureSummary;
 }
@@ -6805,6 +8996,18 @@ export interface KubernetesCertificateProvenance {
   report_id: string;
   request_name: string;
   request_uid: string;
+  source: "cert-manager" | "native";
+}
+
+export interface KubernetesCertificates {
+  capability: string;
+  controllers: KubernetesPostureController[];
+  generated_at: string;
+  last_sync?: string;
+  objects: KubernetesPostureObject[];
+  reason?: "no_cluster";
+  served: boolean;
+  summary: KubernetesPostureSummary;
 }
 
 export interface KubernetesDecoy {
@@ -6825,6 +9028,7 @@ export interface KubernetesDecoy {
   trigger_method?: string;
   trigger_path?: string;
   trigger_subject?: string;
+  trigger_subject_person?: string;
   triggered_at?: string;
 }
 
@@ -6862,6 +9066,7 @@ export interface KubernetesDecoyRegistration {
   trigger_method?: string;
   trigger_path?: string;
   trigger_subject?: string;
+  trigger_subject_person?: string;
   triggered_at?: string;
 }
 
@@ -6877,6 +9082,7 @@ export interface KubernetesPostureController {
   reconcile_complete: boolean;
   report_id: string;
   stale: boolean;
+  total?: number;
 }
 
 export interface KubernetesPostureObject {
@@ -6940,6 +9146,7 @@ export interface KubernetesTrustBundleDistribution {
   last_sync?: string;
   objects?: KubernetesPostureObject[];
   rbac_rules: KubernetesCSRSupportRule[];
+  reason?: "no_cluster";
   recommended_next_actions: string[];
   residuals: string[];
   resource: string;
@@ -7003,12 +9210,18 @@ export interface LifecycleAutomationItem {
   identity_status: string;
   latest_run_id?: string;
   latest_run_status?: string;
+  next_attempt_at?: string;
   not_after?: string;
   owner_id: string;
   owner_name: string;
+  planned_renewal_at?: string;
+  planned_renewal_because?: string;
   reason: string;
-  renewal_source: "ari" | "fixed_deadline" | "not_due" | "in_flight" | "target_conflict" | "unverified_delivery";
+  renewal_source: "ari" | "fixed_deadline" | "revoked" | "not_due" | "in_flight" | "target_conflict" | "unverified_delivery" | "delivery_waiting" | "paused_by_operator_rollback";
   rollback_ref?: string;
+  rule_ends_at?: string;
+  rule_ends_before_renewal?: boolean;
+  rule_name?: string;
 }
 
 export interface LifecycleAutomationPlan {
@@ -7041,7 +9254,9 @@ export interface LifecycleAutomationScheduler {
 }
 
 export interface LifecycleAutomationSummary {
+  deliveries_failed: number;
   due_now: number;
+  installations_unconfirmed: number;
   monitored: number;
   outbox_failed: number;
   outbox_pending: number;
@@ -7064,16 +9279,19 @@ export interface MCPFinding {
   evidence_ids: string[];
   finding_id: string;
   kind: string;
-  observed_at: string;
+  observed_at: unknown;
   source: string;
   summary: string;
 }
 
 export interface MCPToolCall {
   authority_id?: string;
+  body?: Record<string, unknown>;
   csr_pem?: string;
   identity_id?: string;
+  path_params?: Record<string, unknown>;
   previous_serial?: string;
+  query?: Record<string, unknown>;
   reason?: string;
   subject?: string;
   ttl_seconds?: number;
@@ -7083,9 +9301,13 @@ export interface MCPToolList {
   descriptions?: Record<string, unknown>;
   identity?: string;
   impact?: Record<string, unknown>;
+  input_schemas?: Record<string, unknown>;
   read_only: boolean;
   result_schema?: Record<string, unknown>;
+  set?: "all" | "everyday";
   tools: string[];
+  total?: number;
+  truncated?: boolean;
 }
 
 export interface MCPToolResult {
@@ -7095,6 +9317,7 @@ export interface MCPToolResult {
   findings: MCPFinding[];
   generated_at: string;
   identity_id?: string;
+  next_cursor?: string;
   not_after?: string;
   outcome?: "queued" | "proposed";
   schema: string;
@@ -7117,6 +9340,7 @@ export interface MDMCheckIn {
   queued_at: string;
   reason: string;
   requested_by: string;
+  requested_by_person?: string;
   status: "queued" | "checked_in" | "failed";
 }
 
@@ -7134,7 +9358,7 @@ export interface MDMCheckInApproval {
 }
 
 export interface MDMCheckInList {
-  items: ({ approval_request_id: string; checked_in_at?: string; device_id: string; device_name?: string; failure?: string; id: string; mdm: "intune" | "jamf"; provider_status?: number; queued_at: string; reason: string; requested_by: string; status: "queued" | "checked_in" | "failed" })[];
+  items: ({ approval_request_id: string; checked_in_at?: string; device_id: string; device_name?: string; failure?: string; id: string; mdm: "intune" | "jamf"; provider_status?: number; queued_at: string; reason: string; requested_by: string; requested_by_person?: string; status: "queued" | "checked_in" | "failed" })[];
 }
 
 export interface MDMCheckInRequest {
@@ -7157,6 +9381,7 @@ export interface MDMCheckInWave {
   queued_at: string;
   reason: string;
   requested_by: string;
+  requested_by_person?: string;
 }
 
 export interface MDMCheckInWaveApproval {
@@ -7172,7 +9397,7 @@ export interface MDMCheckInWaveApproval {
 }
 
 export interface MDMCheckInWaveList {
-  items: ({ approval_request_id: string; checked_in: number; device_count: number; failed: number; id: string; mdm: "intune" | "jamf"; queued: number; queued_at: string; reason: string; requested_by: string })[];
+  items: ({ approval_request_id: string; checked_in: number; device_count: number; failed: number; id: string; mdm: "intune" | "jamf"; queued: number; queued_at: string; reason: string; requested_by: string; requested_by_person?: string })[];
 }
 
 export interface MDMCheckInWaveRequest {
@@ -7202,10 +9427,12 @@ export interface MDMDevice {
 }
 
 export interface MDMDeviceList {
+  counts_complete?: boolean;
   failed: number;
   guidance: string;
   items: MDMDevice[];
   renewal_at_risk?: number;
+  total?: number;
   unobserved: number;
 }
 
@@ -7228,6 +9455,7 @@ export interface MDMPollSchedule {
   base_url?: string;
   client_credentials?: MDMEntraAppRegistration;
   configured: boolean;
+  edit_revision?: string;
   enabled: boolean;
   execution?: "relay" | "";
   filter?: string;
@@ -7246,6 +9474,7 @@ export interface MDMPollSchedule {
 export interface MDMPollScheduleInput {
   base_url: string;
   client_credentials?: MDMEntraAppRegistration;
+  edit_revision?: string;
   enabled?: boolean;
   execution?: "relay" | "";
   filter?: string;
@@ -7288,6 +9517,7 @@ export interface MDMSCEPPolicy {
   challenge_mode: string;
   challenge_path?: string;
   created_at: string;
+  edit_revision?: string;
   enabled: boolean;
   expected_audience?: string;
   id: string;
@@ -7335,6 +9565,7 @@ export interface MDMSCEPPolicyPreview {
 export interface MDMSCEPPolicyRequest {
   challenge_credential_ref?: string;
   challenge_mode?: "intune-jws" | "hmac-dynamic";
+  edit_revision?: string;
   enabled?: boolean;
   expected_audience?: string;
   name: string;
@@ -7379,7 +9610,10 @@ export interface MachineAuthMethod {
   allowed_projects?: string[];
   allowed_service_accounts?: string[];
   audience?: string;
+  bound_claims?: Record<string, unknown>;
+  bound_subjects?: string[];
   disabled?: boolean;
+  exchange_audiences?: { audiences?: string[]; subject?: string; subject_person?: string }[];
   exchange_uses?: number;
   issuer?: string;
   jwks_configured: boolean;
@@ -7454,6 +9688,7 @@ export interface MachineLoginResponse {
   expires_at: string;
   method: string;
   principal: string;
+  principal_person?: string;
   replaced?: boolean;
   scopes: string[];
   session_id: string;
@@ -7466,9 +9701,12 @@ export interface MachineSession {
   issued_at: string;
   method: string;
   principal: string;
+  principal_person?: string;
   revoked_at?: string;
   revoked_by?: string;
+  revoked_by_person?: string;
   scopes?: string[];
+  session_id?: string;
   status: "active" | "expired" | "revoked";
 }
 
@@ -7498,6 +9736,7 @@ export interface ManagedKeyApproval {
   action: "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize";
   approvals: number;
   approver: string;
+  approver_person?: string;
   resource: string;
 }
 
@@ -7595,6 +9834,7 @@ export interface ManagedKeyOperation {
 
 export interface ManagedKeyRecord {
   algorithm: string;
+  compromised?: boolean;
   created_at: string;
   custody_checked_at?: string;
   custody_status: "not_checked" | "pending" | "verified" | "unavailable";
@@ -7628,6 +9868,8 @@ export interface ManagedOfferingStatus {
   served: boolean;
   tenant_band?: number;
   tier: "community" | "enterprise" | "provider";
+  waiting_provider_work?: number;
+  waiting_provider_work_note?: string;
 }
 
 export interface ManagedTenant {
@@ -7640,6 +9882,7 @@ export interface ManagedTenant {
   plan?: string;
   provider_tenant_id: string;
   provisioned_by?: string;
+  provisioned_by_person?: string;
   region?: string;
   slo_tier?: string;
   support_tier?: string;
@@ -7647,6 +9890,7 @@ export interface ManagedTenant {
 }
 
 export interface ManagedTenantProvisionRequest {
+  allow_unassigned_names?: boolean;
   data_residency?: string;
   name: string;
   plan?: string;
@@ -7659,6 +9903,7 @@ export interface ManagedTenantProvisionRequest {
 export interface Member {
   created_at: string;
   display_name?: string;
+  edit_revision?: string;
   email?: string;
   last_sign_in_at?: string;
   last_sign_in_network?: string;
@@ -7666,6 +9911,7 @@ export interface Member {
   offboard_reason?: string;
   offboarded_at?: string;
   offboarded_by?: string;
+  offboarded_by_person?: string;
   roles: string[];
   scim_identity?: { external_id?: string; subject_attribute: "userName" | "externalId"; user_name: string };
   source: string;
@@ -7680,9 +9926,17 @@ export interface MemberList {
   next_cursor?: string;
 }
 
+export interface MemberProfileRequest {
+  display_name: string;
+  edit_revision?: string;
+  email: string;
+}
+
 export interface MemberRequest {
   display_name?: string;
+  edit_revision?: string;
   email?: string;
+  reason?: string;
   roles: string[];
   scim_identity?: { external_id?: string; subject_attribute: "userName" | "externalId"; user_name: string };
   source?: string;
@@ -7697,6 +9951,7 @@ export interface MigrationApprovalUse {
   reason?: string;
   request_id: string;
   requester: string;
+  requester_person?: string;
   required_approvals: number;
   resource_id: string;
   resource_kind: string;
@@ -7705,7 +9960,11 @@ export interface MigrationApprovalUse {
 }
 
 export interface MigrationAssessRequest {
+  member_bindings?: MigrationRunStartMember[];
   min_trust_percent?: number;
+  new_authority_id?: string;
+  new_external_ca_id?: string;
+  new_trust_anchor_pem?: string;
   plan_id?: string;
   require_full_trust?: boolean;
   revoke_predecessors?: boolean;
@@ -7724,9 +9983,11 @@ export interface MigrationAssessment {
   guidance: string;
   members: number;
   migratable: number;
+  needs?: ({ detail: string; kind: "job_kind" | "agent"; members: string[]; name: string; ready: boolean })[];
   plan_id: string;
   predecessors?: MigrationPredecessorPreview[];
   revoke_predecessors: boolean;
+  trust_held?: { detail: string; member: string }[];
   unknowns: MigrationUnknown[];
   waves: MigrationAssessedWave[];
 }
@@ -7752,6 +10013,7 @@ export interface MigrationMemberBinding {
   predecessor_certificate_id: string;
   predecessor_external_ca_id?: string;
   predecessor_fingerprint: string;
+  predecessor_not_after?: string;
   predecessor_source?: string;
   required_agent_id?: string;
   subject_common_name: string;
@@ -7764,6 +10026,7 @@ export interface MigrationMemberBinding {
   target_config: Record<string, unknown>;
   target_id: string;
   target_revision: string;
+  trust_already_held?: string;
   trust_anchor_fingerprint: string;
   trust_anchor_path: string;
   trust_anchor_pem: string;
@@ -7797,6 +10060,8 @@ export interface MigrationPredecessorPreview {
 
 export interface MigrationRun {
   approval?: MigrationApprovalUse;
+  awaiting_confirmation?: string;
+  end_reason?: string;
   halt_reason?: string;
   id: string;
   observed_traffic_window_seconds?: number;
@@ -7805,9 +10070,12 @@ export interface MigrationRun {
   require_observed_traffic?: boolean;
   revoke_predecessors?: boolean;
   rollback_attempt?: number;
+  rollback_preview?: { refused?: string; services: { detail: string; fingerprint: string; goes_back: boolean; identity_id: string; identity_name?: string; issuer?: string; not_after?: string; serial?: string; service: string }[] };
   rollback_stage?: string;
   rollback_wave_id?: string;
-  status: "planned" | "running" | "paused" | "halted" | "rolling_back" | "rolled_back" | "complete";
+  status: "planned" | "running" | "paused" | "halted" | "rolling_back" | "rolled_back" | "complete" | "ended";
+  take_back?: string[];
+  waiting?: ({ agent_name?: string; detail: string; identity_id: string; job_kind: string; reason: "job_kind_not_allowed" | "agent_removed" | "agent_not_reporting" | "agent_working" | "waiting_for_agent" | "waiting_for_control_plane" | "delivery_failed" | "waiting_for_traffic"; service: string; since?: string; wave_id: string })[];
   waves: MigrationRunWave[];
 }
 
@@ -7818,18 +10086,26 @@ export interface MigrationRunActionRequest {
 export interface MigrationRunList {
   items: MigrationRun[];
   next_cursor?: string;
+  summary: { active: number; attention: number; total: number };
 }
 
 export interface MigrationRunMember {
   attempt?: number;
   binding: MigrationMemberBinding;
+  generation?: number;
   identity_id: string;
+  kept_successor?: string;
+  kept_trust?: boolean;
   live_verified_at?: string;
   revocation_verdict?: string;
+  revoked_at?: string;
   rollback_successor_verdict?: string;
   rollback_trust_verdict?: string;
   successor_verdict?: string;
+  taken_back?: boolean;
+  taken_back_at?: string;
   traffic_verdict?: string;
+  trust_unchanged?: boolean;
   trust_verdict?: string;
 }
 
@@ -7842,6 +10118,8 @@ export interface MigrationRunStartMember {
 export interface MigrationRunStartPending {
   approval_disposition: string;
   approval_request_id: string;
+  approval_status: string;
+  code: "migration_approval_required";
   detail: string;
   intent_digest: string;
   required_approvals: number;
@@ -7860,12 +10138,14 @@ export interface MigrationRunStartRequest {
 }
 
 export interface MigrationRunStartWave {
+  confirm?: boolean;
   id: string;
   members: MigrationRunStartMember[];
   ordinal: number;
 }
 
 export interface MigrationRunWave {
+  confirm?: boolean;
   halt_reason?: string;
   id: string;
   members: MigrationRunMember[];
@@ -7876,7 +10156,7 @@ export interface MigrationRunWave {
 
 export interface MigrationUnknown {
   detail: string;
-  kind: "no_trust_store_observed" | "no_verification_address" | "no_deployment_target" | "predecessor_not_revocable";
+  kind: "no_trust_store_observed" | "no_verification_address" | "no_deployment_target" | "predecessor_not_revocable" | "start_refused" | "job_kind_not_allowed";
   member: string;
 }
 
@@ -8092,20 +10372,31 @@ export interface NHIExposureSummary {
 }
 
 export interface NHIInventory {
+  complete?: boolean;
   coverage: string[];
   generated_at: string;
   items: NHIInventoryItem[];
+  items_total?: number;
+  notice?: string;
   record_summary: NHIInventoryRecordSummary;
   summary: Record<string, unknown>;
+  truncated_sources?: string[];
+  without_owner_by_kind?: Record<string, unknown>;
+  without_owner_scope?: string;
 }
 
 export interface NHIInventoryItem {
+  also_found?: { id: string; provenance?: string; source: string }[];
   created_at: string;
   discovered_at?: string;
   display_name: string;
+  ends_by?: string;
   fingerprint?: string;
   id: string;
   kind: string;
+  last_used?: string;
+  last_used_at?: string;
+  may?: string[];
   metadata: Record<string, unknown>;
   not_after?: string;
   not_before?: string;
@@ -8281,9 +10572,12 @@ export interface NHIReviewCampaign {
   name: string;
   pending_count: number;
   requested_by: string;
+  requested_by_person?: string;
   reviewer_subject: string;
+  reviewer_subject_person?: string;
   revoked_count: number;
   scope: string;
+  sole_operator?: boolean;
   status: "open" | "completed";
   tenant_id: string;
   updated_at: string;
@@ -8300,6 +10594,7 @@ export interface NHIReviewCampaignStartRequest {
   name: string;
   reviewer_subject?: string;
   scope?: string;
+  single_operator?: boolean;
 }
 
 export interface NHIReviewDecisionRequest {
@@ -8315,7 +10610,8 @@ export interface NHIReviewGenerateRequest {
   name: string;
   older_than_days?: number;
   reviewer_subject?: string;
-  source: "graph_reachers" | "stale_owner_attestation" | "pam_accounts";
+  single_operator?: boolean;
+  source: "people_and_keys" | "graph_reachers" | "stale_owner_attestation" | "pam_accounts";
   target?: string;
 }
 
@@ -8331,6 +10627,7 @@ export interface NHIReviewItem {
   created_at: string;
   decided_at?: string;
   decision_by?: string;
+  decision_by_person?: string;
   decision_evidence_refs?: string[];
   decision_reason?: string;
   display_name: string;
@@ -8456,6 +10753,7 @@ export interface NHIStaleHandoffRequest {
 export interface NHIStaleHandoffResult {
   assigned_at: string;
   assigned_by: string;
+  assigned_by_person?: string;
   items: NHIStaleHandoffItem[];
   notice_queued: boolean;
   owner_id: string;
@@ -8560,9 +10858,11 @@ export interface NHIStaticThresholds {
 }
 
 export interface Notification {
+  approval?: { action: string; expires_at: string; operation?: string; request_id: string; resource_id: string; resource_kind: string; resource_name?: string; status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed" };
   attempts: number;
   certificate_fingerprint?: string;
   certificate_id?: string;
+  certificate_renewed?: boolean;
   created_at: string;
   delivered_at?: string;
   deliveries?: NotificationDelivery[];
@@ -8571,6 +10871,10 @@ export interface Notification {
   destination: string;
   detail?: string;
   escalation_recipients?: AlertRecipient[];
+  failure_channel?: string;
+  failure_detail?: string;
+  failure_target?: string;
+  has_retry_history?: boolean;
   id: string;
   idempotency_key?: string;
   identity_id?: string;
@@ -8582,16 +10886,20 @@ export interface Notification {
   owner_id?: string;
   owner_name?: string;
   read_at?: string;
+  recovered?: boolean;
   renewal_attempt?: number;
   renewal_job_id?: number;
+  response?: ExpiryResponse;
   rotation_run_id?: string;
   routing_policy_id?: string;
   serial?: string;
   severity?: "low" | "informational" | "warning" | "critical";
-  status: "pending" | "sent" | "dead" | "read";
+  site_closed?: boolean;
+  status: "pending" | "sent" | "dead" | "read" | "canceled";
   subject?: string;
   tenant_id: string;
   threshold_days?: number;
+  waiting_for_channel?: boolean;
 }
 
 export interface NotificationChannel {
@@ -8600,26 +10908,31 @@ export interface NotificationChannel {
   configured: boolean;
   credential_ref?: string;
   delivery: string;
+  delivery_problem?: { class: string; detail?: string; failures: number; last_delivered_at?: string; since: string; target?: string; waiting: number };
   description?: string;
+  edit_revision?: string;
   enabled: boolean;
   endpoint_configured?: boolean;
   id: string;
   label: string;
   secret_handling?: string;
+  server_fallback_configured?: boolean;
   source?: string;
+  updated_at?: string;
 }
 
 export interface NotificationChannelList {
   items: NotificationChannel[];
-  next_cursor?: string;
+  links_work: boolean;
 }
 
 export interface NotificationChannelRequest {
-  channel_type?: string;
+  channel_type?: "slack" | "msteams" | "webhook" | "pagerduty" | "opsgenie" | "siem" | "servicenow" | "jira";
   credential_ref?: string;
+  edit_revision?: string;
   enabled?: boolean;
   endpoint_url?: string;
-  id?: string;
+  id?: "slack" | "msteams" | "webhook" | "pagerduty" | "opsgenie" | "siem" | "servicenow" | "jira";
   label?: string;
 }
 
@@ -8651,7 +10964,7 @@ export interface NotificationDelivery {
   routing_policy_digest?: string;
   routing_policy_id?: string;
   routing_policy_scope?: string;
-  routing_source?: "explicit_policy" | "inherited_policy" | "default_policy" | "all_channels" | "channel_test" | "report_schedule";
+  routing_source?: "explicit_policy" | "inherited_policy" | "default_policy" | "all_channels" | "channel_test" | "report_schedule" | "named_recipient";
 }
 
 export interface NotificationDigestPreview {
@@ -8663,6 +10976,7 @@ export interface NotificationDigestPreview {
 export interface NotificationList {
   items: Notification[];
   next_cursor?: string;
+  next_reply?: Notification;
 }
 
 export interface NotificationRoutingPolicy {
@@ -8672,6 +10986,7 @@ export interface NotificationRoutingPolicy {
   digest_interval_seconds: number;
   digest_preview: NotificationDigestPreview;
   digest_timezone: string;
+  edit_revision?: string;
   id: string;
   name: string;
   owner_email?: string;
@@ -8719,6 +11034,7 @@ export interface NotificationRoutingPolicyRequest {
   default_channels?: string[];
   digest_interval_seconds?: number;
   digest_timezone?: string;
+  edit_revision?: string;
   id?: string;
   name: string;
   owner_email?: string;
@@ -8745,6 +11061,7 @@ export interface OAuthProviderActionResult {
   app_id: string;
   finding_id: string;
   principal?: string;
+  principal_person?: string;
   provider: "okta" | "microsoft" | "google";
   request_id: string;
   status: "queued";
@@ -8779,6 +11096,7 @@ export interface OIDCTenantMapping {
   group?: string;
   roles?: string[];
   subject?: string;
+  subject_person?: string;
   tenant_id: string;
 }
 
@@ -8818,6 +11136,7 @@ export interface ObservationRequest {
 export interface Observer {
   created_at: string;
   credential_ref: string;
+  edit_revision?: string;
   enabled: boolean;
   events_url: string;
   id: string;
@@ -8831,6 +11150,7 @@ export interface ObserverList {
 
 export interface ObserverRequest {
   credential_ref?: string;
+  edit_revision?: string;
   enabled?: boolean;
   events_url?: string;
   name: string;
@@ -8841,6 +11161,7 @@ export interface OffboardMemberRequest {
 }
 
 export interface OffboardMemberResponse {
+  ended: { approval_requests: number; certificate_requests?: { id: string; subject: string; subject_person?: string }[]; emergency_responders: number; pam_sessions: number; secret_projects: number; ssh_certificates: number; ssh_reach?: SSHRevocationReach };
   member: Member;
   revoked_token_count: number;
   rotation_evidence: string;
@@ -8893,6 +11214,98 @@ export interface OperationsDashboard {
   signer: { detail: string; healthy: boolean; state: "ok" | "warning" | "critical" | "unknown" };
 }
 
+export interface OrderedRollout {
+  created_at?: string;
+  held_why?: string;
+  id: string;
+  identity_id: string;
+  name: string;
+  not_ready?: string[];
+  open_run_id?: string;
+  order: Record<string, unknown>;
+  revision: number;
+  statement?: string[];
+  status: string;
+  updated_at?: string;
+}
+
+export interface OrderedRolloutActRequest {
+  destination_id?: string;
+  reason?: string;
+  sequence?: number;
+  unit_id?: string;
+}
+
+export interface OrderedRolloutEndRequest {
+  reason?: string;
+}
+
+export interface OrderedRolloutList {
+  items: { created_at?: string; held_why?: string; id: string; identity_id: string; name: string; not_ready?: string[]; open_run_id?: string; order: Record<string, unknown>; revision: number; statement?: string[]; status: string; updated_at?: string }[];
+  next_cursor?: string;
+}
+
+export interface OrderedRolloutPreview {
+  host_permissions?: { agent: string; destination_id: string; device?: string; entry?: string; why?: string }[];
+  not_ready?: string[];
+  order: Record<string, unknown>;
+  statement: string[];
+}
+
+export interface OrderedRolloutRecord {
+  record: Record<string, unknown>;
+  signature: string;
+}
+
+export interface OrderedRolloutRequest {
+  compromise_overlap_minutes?: number;
+  identity_id: string;
+  key_home?: string;
+  name: string;
+  observe?: { address: string; agent_id: string; server_name?: string };
+  overlap_hours?: number;
+  reason?: string;
+  revision?: number;
+  revoke_old?: boolean;
+  stages: ({ destinations: { copy_key?: boolean; owner_id?: string; target_id: string; window_allowed?: boolean }[]; mode: "beside" | "serve"; together?: boolean })[];
+}
+
+export interface OrderedRolloutRun {
+  changed_at?: string;
+  compromise?: boolean;
+  destinations: { mode: string; name: string; phase?: string; state?: string; target_id: string; why?: string }[];
+  ended_at?: string;
+  id: string;
+  identity_id: string;
+  key_copies: { agent_id: string; destination_id: string; fingerprint?: string; made_at?: string; offer_sha256?: string; rollout_id?: string; run_id?: string; sealed_sha256?: string }[];
+  left_out?: { after_take_back?: boolean; at?: string; destination_id: string; name?: string; reason?: string; undoing?: boolean; unit_id: string }[];
+  new_fingerprint?: string;
+  next?: string;
+  old_fingerprint?: string;
+  overlap_until?: string;
+  probe?: { at?: string; fingerprint?: string; from?: string; server_name?: string; to?: string };
+  revision?: number;
+  rollout_id: string;
+  sequence: number;
+  started_at?: string;
+  status: string;
+  step: string;
+  traffic?: string;
+  trigger?: string;
+  units: { active?: string[]; destination_id: string; kind?: string; name?: string; next?: string; phase?: string; run_id?: string; seen_at?: string; state: string; unit_id: string; version?: string; why?: string }[];
+  waiting?: { agent?: string; agent_last_seen_at?: string; destination_id: string; look_at: string; name?: string; phase?: string; since: string; why: string }[];
+  why?: string;
+}
+
+export interface OrderedRolloutRunList {
+  items: { changed_at?: string; compromise?: boolean; destinations: { mode: string; name: string; phase?: string; state?: string; target_id: string; why?: string }[]; ended_at?: string; id: string; identity_id: string; key_copies: { agent_id: string; destination_id: string; fingerprint?: string; made_at?: string; offer_sha256?: string; rollout_id?: string; run_id?: string; sealed_sha256?: string }[]; left_out?: { after_take_back?: boolean; at?: string; destination_id: string; name?: string; reason?: string; undoing?: boolean; unit_id: string }[]; new_fingerprint?: string; next?: string; old_fingerprint?: string; overlap_until?: string; probe?: { at?: string; fingerprint?: string; from?: string; server_name?: string; to?: string }; revision?: number; rollout_id: string; sequence: number; started_at?: string; status: string; step: string; traffic?: string; trigger?: string; units: { active?: string[]; destination_id: string; kind?: string; name?: string; next?: string; phase?: string; run_id?: string; seen_at?: string; state: string; unit_id: string; version?: string; why?: string }[]; waiting?: { agent?: string; agent_last_seen_at?: string; destination_id: string; look_at: string; name?: string; phase?: string; since: string; why: string }[]; why?: string }[];
+  next_cursor?: string;
+}
+
+export interface OrderedRolloutStartRequest {
+  reason?: string;
+}
+
 export interface OutboxCircuit {
   destination: string;
   failures: number;
@@ -8936,13 +11349,24 @@ export interface OutboxReconciliationConflictList {
   items: OutboxReconciliationConflict[];
 }
 
+export interface OwnAPIKeyRequest {
+  assistant?: boolean;
+  expires_at?: string;
+  name?: string;
+  scopes?: string[];
+}
+
 export interface Owner {
+  acceptance?: "accepted" | "not_answered" | "declined" | "offboarded" | "not_asked";
   application_id?: string;
   business_unit?: string;
   created_at?: string;
+  edit_revision?: string;
   email?: string;
   environment?: string;
   escalation_chain: string[];
+  expiry_readiness?: OwnerExpiryReadiness;
+  expiry_response_access?: OwnerExpiryResponseAccess;
   id: string;
   kind: "user" | "team" | "workload" | "service" | "vendor";
   name: string;
@@ -8955,8 +11379,20 @@ export interface Owner {
   ownership_source_ref?: string;
   ownership_verified_at?: string;
   ownership_verified_by?: string;
+  ownership_verified_by_person?: string;
   service?: string;
   tenant_id: string;
+}
+
+export interface OwnerExpiryReadiness {
+  backup_eligible: boolean;
+  primary_eligible: boolean;
+  status: "disabled" | "review_required" | "checked" | "unavailable";
+}
+
+export interface OwnerExpiryResponseAccess {
+  next_backup: "granted" | "missing" | "unknown" | "unavailable";
+  primary: "granted" | "missing" | "unknown" | "unavailable";
 }
 
 export interface OwnerList {
@@ -9029,6 +11465,7 @@ export interface OwnerRemediationSummary {
 export interface OwnerRequest {
   application_id?: string;
   business_unit?: string;
+  edit_revision?: string;
   email?: string;
   environment?: string;
   escalation_chain?: string[];
@@ -9037,24 +11474,89 @@ export interface OwnerRequest {
   service?: string;
 }
 
+export interface OwnerResponsibility {
+  asset_names?: string[];
+  assets: number;
+  mail: "mail" | "console_only";
+  owner_id: string;
+  people: ({ answered_at?: string; display_name?: string; mine?: boolean; missing_rights?: string[]; name: string; problem?: "no_address" | "no_account" | "shared_address" | "offboarded" | "address_not_allowed" | "cannot_answer"; reason?: string; repair?: "set_address" | "invite_person" | "use_personal_address" | "choose_another_person" | "use_allowed_address" | "grant_rights"; role: "owner" | "backup"; since?: string; state: "accepted" | "not_answered" | "declined" | "nobody_to_ask" | "offboarded" | "not_asked" })[];
+  state: "accepted" | "not_answered" | "declined" | "nobody_to_ask" | "offboarded" | "not_asked";
+}
+
+export interface OwnerRoleAnswerRequest {
+  answer: "accepted" | "declined";
+  reason?: string;
+  role?: "owner" | "backup";
+}
+
+export interface OwnerRoleAnswerResult {
+  asset_names?: string[];
+  assets: number;
+  assigned_by?: string;
+  assigned_by_person?: string;
+  mail: "mail" | "console_only";
+  owner_id: string;
+  people: ({ answered_at?: string; display_name?: string; mine?: boolean; missing_rights?: string[]; name: string; problem?: "no_address" | "no_account" | "shared_address" | "offboarded" | "address_not_allowed" | "cannot_answer"; reason?: string; repair?: "set_address" | "invite_person" | "use_personal_address" | "choose_another_person" | "use_allowed_address" | "grant_rights"; role: "owner" | "backup"; since?: string; state: "accepted" | "not_answered" | "declined" | "nobody_to_ask" | "offboarded" | "not_asked" })[];
+  state: "accepted" | "not_answered" | "declined" | "nobody_to_ask" | "offboarded" | "not_asked";
+  told: boolean;
+}
+
+export interface OwnerRoleAskRequest {
+  owner_id?: string;
+}
+
+export interface OwnerRoleAskResult {
+  asked: number;
+  owners: number;
+}
+
+export interface OwnerRolePerson {
+  answered_at?: string;
+  display_name?: string;
+  mine?: boolean;
+  missing_rights?: string[];
+  name: string;
+  problem?: "no_address" | "no_account" | "shared_address" | "offboarded" | "address_not_allowed" | "cannot_answer";
+  reason?: string;
+  repair?: "set_address" | "invite_person" | "use_personal_address" | "choose_another_person" | "use_allowed_address" | "grant_rights";
+  role: "owner" | "backup";
+  since?: string;
+  state: "accepted" | "not_answered" | "declined" | "nobody_to_ask" | "offboarded" | "not_asked";
+}
+
+export interface OwnerRoleRequestList {
+  items: ({ asset_names?: string[]; assets: number; assigned_by?: string; assigned_by_person?: string; other?: string; owner_id: string; owner_name: string; role: "owner" | "backup"; since: string })[];
+}
+
 export interface OwnershipAssignmentRequest {
+  certificate_only?: boolean;
   inventory_ids: string[];
   owner_id: string;
+  preview?: boolean;
   reason: string;
 }
 
 export interface OwnershipAssignmentResult {
+  also_assigned: string[];
   assigned: string[];
   assigned_at: string;
   assigned_by: string;
+  assigned_by_person?: string;
   owner_id: string;
+  preview?: boolean;
 }
 
 export interface OwnershipAttribution {
+  complete?: boolean;
   coverage: string[];
   generated_at: string;
   items: OwnershipAttributionItem[];
+  items_total?: number;
+  notice?: string;
   summary: Record<string, unknown>;
+  truncated_sources?: string[];
+  without_owner_by_kind?: Record<string, unknown>;
+  without_owner_scope?: string;
 }
 
 export interface OwnershipAttributionItem {
@@ -9064,9 +11566,11 @@ export interface OwnershipAttributionItem {
   created_at: string;
   discovered_at?: string;
   display_name: string;
+  fingerprint?: string;
   id: string;
   kind: string;
   owner?: OwnershipAttributionOwner;
+  places?: { ref?: string; source: string }[];
   ref?: string;
   source: string;
   tenant_id: string;
@@ -9098,6 +11602,7 @@ export interface OwnershipConflict {
 export interface OwnershipConflictList {
   guidance: string;
   items: OwnershipConflict[];
+  next_cursor?: string;
   refused: number;
 }
 
@@ -9106,12 +11611,14 @@ export interface OwnershipException {
   expires_at: string;
   granted_at: string;
   granted_by: string;
+  granted_by_person?: string;
   id: string;
   identity_id: string;
   reason: string;
   revocation_reason?: string;
   revoked_at?: string;
   revoked_by?: string;
+  revoked_by_person?: string;
 }
 
 export interface OwnershipExceptionList {
@@ -9143,6 +11650,7 @@ export interface OwnershipResolveInput {
 export interface PAMAccessTemplate {
   command_rules?: PAMCommandRule[];
   desktop_clipboard?: "deny" | "to_target" | "from_target" | "both";
+  edit_revision?: string;
   id: string;
   max_ttl_seconds: number;
   name: string;
@@ -9153,6 +11661,7 @@ export interface PAMAccessTemplate {
   revision: number;
   saved_at: string;
   saved_by?: string;
+  saved_by_person?: string;
   web_sign_in?: PAMWebSignIn;
 }
 
@@ -9168,6 +11677,7 @@ export interface PAMAccessTemplateList {
 export interface PAMAccessTemplateRequest {
   command_rules?: PAMCommandRule[];
   desktop_clipboard?: "deny" | "to_target" | "from_target" | "both";
+  edit_revision?: string;
   max_ttl_seconds: number;
   name: string;
   reason: string;
@@ -9205,6 +11715,7 @@ export interface PAMAccountFlag {
   action_rotation_id?: string;
   actioned_at?: string;
   actioned_by?: string;
+  actioned_by_person?: string;
   approval_request_id?: string;
   cleared_at?: string;
   detail?: string;
@@ -9231,12 +11742,14 @@ export interface PAMApprovalRequest {
   role: string;
   status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
   subject: string;
+  subject_person?: string;
   target_id: string;
   target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh" | "netdevice" | "webconsole";
 }
 
 export interface PAMAutoApprovalRule {
   applies_to: ("session" | "checkout")[];
+  edit_revision?: string;
   enabled: boolean;
   folders?: string[];
   id: string;
@@ -9246,6 +11759,7 @@ export interface PAMAutoApprovalRule {
   revision: number;
   saved_at: string;
   saved_by?: string;
+  saved_by_person?: string;
   single_operator?: boolean;
   target_ids?: string[];
   target_types?: string[];
@@ -9264,6 +11778,7 @@ export interface PAMAutoApprovalRuleList {
 
 export interface PAMAutoApprovalRuleRequest {
   applies_to: ("session" | "checkout")[];
+  edit_revision?: string;
   enabled: boolean;
   folders?: string[];
   max_ttl_seconds: number;
@@ -9284,21 +11799,233 @@ export interface PAMAutoApprovalWindow {
   time_zone: string;
 }
 
+export interface PAMCase {
+  closed_at?: string;
+  done?: string;
+  evidence: PAMCaseEvidence[];
+  finding?: string;
+  holds: PAMCaseHold[];
+  id: string;
+  lead: string;
+  looks: PAMCaseLook[];
+  may_change: boolean;
+  may_manage_team: boolean;
+  may_release_holds: boolean;
+  may_review_alone: boolean;
+  member: boolean;
+  open_items?: string;
+  opened_at: string;
+  opened_by: string;
+  opened_by_person?: string;
+  people: PAMCasePerson[];
+  reason?: string;
+  reopen_reason?: string;
+  review_comment?: string;
+  reviewed_by?: string;
+  reviewed_by_person?: string;
+  revision: number;
+  sessions: PAMCaseSession[];
+  single_operator_review?: boolean;
+  state: string;
+  title: string;
+}
+
+export interface PAMCaseChanged {
+  id: string;
+}
+
+export interface PAMCaseEvidence {
+  added_at: string;
+  added_by: string;
+  added_by_person?: string;
+  bytes: number;
+  chunks: number;
+  id: string;
+  installation: string;
+  installation_id: string;
+  manifest_sha256: string;
+  sealed_at: string;
+  session_id: string;
+  started_at: string;
+}
+
+export interface PAMCaseEvidenceRequest {
+  frames: Record<string, unknown>[];
+  installation_id: string;
+  manifest?: Record<string, unknown>;
+  manifest_signature: string;
+  session_id?: string;
+}
+
+export interface PAMCaseExport {
+  document: string;
+  format: string;
+  left_out: string[];
+  signed: string;
+}
+
+export interface PAMCaseHold {
+  at: string;
+  by: string;
+  by_person?: string;
+  held_now: boolean;
+  meaning: string;
+  session_id: string;
+  state: string;
+}
+
+export interface PAMCaseHoldList {
+  items: PAMCaseHold[];
+}
+
+export interface PAMCaseLineRequest {
+  happened_at: string;
+  text: string;
+}
+
+export interface PAMCaseList {
+  items: PAMCaseSummary[];
+  truncated: boolean;
+}
+
+export interface PAMCaseLook {
+  at: string;
+  by: string;
+  by_person?: string;
+  read: string[];
+  refused: string[];
+  what: string;
+}
+
+export interface PAMCaseNote {
+  added_at: string;
+  author: string;
+  body: string;
+  id: string;
+  readers: string[];
+  whole_team: boolean;
+}
+
+export interface PAMCaseNoteList {
+  items: PAMCaseNote[];
+  withheld: number;
+}
+
+export interface PAMCaseNoteRequest {
+  body: string;
+  readers?: string[];
+}
+
+export interface PAMCaseOpenRequest {
+  investigators?: string[];
+  lead?: string;
+  reason: string;
+  subjects?: string[];
+  title: string;
+}
+
+export interface PAMCasePerson {
+  added_at: string;
+  added_by: string;
+  added_by_person?: string;
+  cannot_read?: string[];
+  role: string;
+  subject: string;
+  subject_person?: string;
+}
+
+export interface PAMCasePersonRequest {
+  remove?: boolean;
+  role: string;
+  subject: string;
+}
+
+export interface PAMCaseReopenRequest {
+  reason: string;
+}
+
+export interface PAMCaseReviewRequest {
+  accept: boolean;
+  comment?: string;
+  holds?: string;
+  revision?: number;
+  single_operator?: boolean;
+}
+
+export interface PAMCaseSession {
+  gateway_id?: string;
+  held?: boolean;
+  holder?: string;
+  id: string;
+  linked_at: string;
+  linked_by: string;
+  linked_by_person?: string;
+  recording?: string;
+  requested_by?: string;
+  requested_by_person?: string;
+  started_at?: string;
+  status?: string;
+  target_id?: string;
+  target_type?: string;
+  withheld?: string;
+}
+
+export interface PAMCaseSessionRequest {
+  session_id: string;
+}
+
+export interface PAMCaseSubmitRequest {
+  done: string;
+  finding: string;
+  open_items: string;
+  revision?: number;
+}
+
+export interface PAMCaseSummary {
+  closed_at?: string;
+  id: string;
+  lead: string;
+  member: boolean;
+  opened_at: string;
+  sessions: number;
+  state: string;
+  title: string;
+}
+
+export interface PAMCaseTimeline {
+  items: PAMCaseTimelineItem[];
+  left_out: string[];
+  sessions: PAMCaseSession[];
+  truncated: boolean;
+}
+
+export interface PAMCaseTimelineItem {
+  at: string;
+  by?: string;
+  by_person?: string;
+  kind: string;
+  session_id?: string;
+  source: string;
+  text: string;
+}
+
 export interface PAMCheckout {
   account_secret: string;
   approval_request_id: string;
   emergency?: boolean;
   ended_at?: string;
   ended_by?: string;
+  ended_by_person?: string;
   expires_at: string;
   provider_id: string;
   reason: string;
   request_id: string;
   requested_by: string;
+  requested_by_person?: string;
   revealed_at: string;
   rotation_command_id?: string;
   secret_version: number;
-  status: "revealed" | "checked_in" | "expired";
+  status: "revealed" | "checked_in" | "expired" | "pending" | "approved" | "denied" | "withdrawn";
   target_id: string;
   target_type: string;
 }
@@ -9635,6 +12362,7 @@ export interface PAMDiscoveryRun {
   provider_id: string;
   removed: number;
   requested_by: string;
+  requested_by_person?: string;
   started_at: string;
   status: "queued" | "completed" | "failed";
 }
@@ -9644,12 +12372,14 @@ export interface PAMDiscoveryRunList {
 }
 
 export interface PAMDiscoverySource {
+  edit_revision?: string;
   interval_seconds: number;
-  last_run?: { accounts: number; added: number; changed: number; changes?: PAMDiscoveryChange[]; delivery_status?: string; failure?: "unreachable" | "rejected" | "expired" | "locked" | "error" | "not_supported" | "too_many" | "source_changed" | "delivery_failed"; finished_at?: string; id: string; provider_id: string; removed: number; requested_by: string; started_at: string; status: "queued" | "completed" | "failed" };
+  last_run?: { accounts: number; added: number; changed: number; changes?: PAMDiscoveryChange[]; delivery_status?: string; failure?: "unreachable" | "rejected" | "expired" | "locked" | "error" | "not_supported" | "too_many" | "source_changed" | "delivery_failed"; finished_at?: string; id: string; provider_id: string; removed: number; requested_by: string; requested_by_person?: string; started_at: string; status: "queued" | "completed" | "failed" };
   provider_id: string;
   provider_type: string;
   saved_at: string;
   saved_by?: string;
+  saved_by_person?: string;
 }
 
 export interface PAMDiscoverySourceDeleted {
@@ -9662,6 +12392,7 @@ export interface PAMDiscoverySourceList {
 }
 
 export interface PAMDiscoverySourceRequest {
+  edit_revision?: string;
   interval_seconds: number;
 }
 
@@ -9675,10 +12406,12 @@ export interface PAMEmergencyCheckout {
 export interface PAMEmergencyGrant {
   expires_at: string;
   notified_approvers?: string[];
+  notified_approvers_people?: string[];
   opened_at: string;
   reason: string;
   responder: string;
-  review: { notes?: string; outcome?: "justified" | "unjustified"; reviewed_at?: string; reviewer?: string; sole_operator?: boolean; status: "pending" | "reviewed" };
+  responder_person?: string;
+  review: { notes?: string; outcome?: "justified" | "unjustified"; reviewed_at?: string; reviewer?: string; reviewer_person?: string; sole_operator?: boolean; status: "pending" | "reviewed" | "not_opened" };
   role: string;
   session_id: string;
   target_id: string;
@@ -9690,6 +12423,7 @@ export interface PAMEmergencyGrantList {
 }
 
 export interface PAMEmergencyResponders {
+  edit_revision?: string;
   single_operator?: boolean;
   subjects: string[];
 }
@@ -9714,10 +12448,12 @@ export interface PAMEmergencySessionRequest {
 
 export interface PAMFolder {
   description?: string;
+  edit_revision?: string;
   name: string;
   revision: number;
   saved_at: string;
   saved_by?: string;
+  saved_by_person?: string;
   targets: number;
   template_id: string;
 }
@@ -9733,6 +12469,7 @@ export interface PAMFolderList {
 
 export interface PAMFolderRequest {
   description?: string;
+  edit_revision?: string;
   revision?: number;
   template_id: string;
 }
@@ -9758,11 +12495,13 @@ export interface PAMGatewayMember {
 }
 
 export interface PAMGatewayPool {
+  edit_revision?: string;
   members: PAMGatewayMember[];
   name: string;
   revision: number;
   saved_at: string;
   saved_by?: string;
+  saved_by_person?: string;
 }
 
 export interface PAMGatewayPoolDeleted {
@@ -9775,6 +12514,7 @@ export interface PAMGatewayPoolList {
 }
 
 export interface PAMGatewayPoolRequest {
+  edit_revision?: string;
   members: { address: string; agent_id: string; draining?: boolean }[];
   revision?: number;
 }
@@ -9785,6 +12525,7 @@ export interface PAMImportedAccount {
   id: string;
   imported_at: string;
   imported_by: string;
+  imported_by_person?: string;
   key: string;
   kind: string;
   name: string;
@@ -9797,6 +12538,29 @@ export interface PAMImportedAccount {
 
 export interface PAMImportedAccountList {
   items: PAMImportedAccount[];
+}
+
+export interface PAMOwnRequest {
+  approval_count: number;
+  approval_request_id: string;
+  created_at: string;
+  expires_at: string;
+  intent_digest: string;
+  personal: boolean;
+  reason?: string;
+  request_id: string;
+  required_approvals: number;
+  role: string;
+  ssh_principal?: string;
+  status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed" | "withdrawn";
+  target_id: string;
+  target_type: string;
+  ttl_seconds?: number;
+}
+
+export interface PAMOwnRequestList {
+  items: PAMOwnRequest[];
+  next_cursor?: string;
 }
 
 export interface PAMPostgresCredential {
@@ -9873,6 +12637,7 @@ export interface PAMRecordingSearchHit {
   session_started_at: string;
   source: "command" | "sql" | "result" | "output" | "index" | "request";
   subject: string;
+  subject_person?: string;
   target_id: string;
   target_type: string;
   text: string;
@@ -9898,13 +12663,14 @@ export interface PAMRequestProgress {
   intent_digest: string;
   request_id: string;
   required_approvals: number;
-  status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
+  status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed" | "withdrawn";
 }
 
 export interface PAMSSHCredential {
   certificate: string;
   key_id: string;
   principal: string;
+  principal_person?: string;
   serial: number;
   valid_before: string;
 }
@@ -9914,6 +12680,7 @@ export interface PAMServiceDependentHost {
   binding_digest: string;
   latest_scan?: PAMServiceDependentScanHead;
   saved_by: string;
+  saved_by_person?: string;
   updated_at: string;
 }
 
@@ -9951,6 +12718,7 @@ export interface PAMServiceDependentRecoveryReview {
 
 export interface PAMServiceDependentReview {
   actor: string;
+  actor_person?: string;
   entry_count: number;
   header: PAMServiceDependentReviewHeader;
   header_digest: string;
@@ -10029,6 +12797,7 @@ export interface PAMServiceDependentReviewSealRequest {
 
 export interface PAMServiceDependentRotation {
   actor: string;
+  actor_person?: string;
   command_id: string;
   created_at: string;
   direction: "forward" | "inverse";
@@ -10114,6 +12883,7 @@ export interface PAMServiceDependentScan {
   pool_count: number;
   queued_at: string;
   queued_by: string;
+  queued_by_person?: string;
   queued_event_id: string;
   receipt_job_id?: number;
   receipt_signature_base64?: string;
@@ -10188,19 +12958,23 @@ export interface PAMSession {
   postgres?: PAMPostgresCredential;
   reason?: string;
   requested_by: string;
+  requested_by_person?: string;
   revocation_failed_at?: string;
   revocation_failure?: string;
   revocation_reason?: string;
   revocation_requested_at?: string;
   revocation_requested_by?: string;
+  revocation_requested_by_person?: string;
   role: string;
   ssh?: PAMSSHCredential;
   started_at: string;
   status: string;
   subject: string;
+  subject_person?: string;
   target_id: string;
   target_type: string;
   uncertain_until?: string;
+  unrecorded_reason?: string;
 }
 
 export interface PAMSessionActivationRequest {
@@ -10274,13 +13048,15 @@ export interface PAMTarget {
   allowed_roles?: string[];
   disabled_at?: string;
   disabled_by?: string;
+  disabled_by_person?: string;
   disabled_reason?: string;
+  edit_revision?: string;
   enabled: boolean;
   folder?: string;
   gateway_address?: string;
   gateway_agent_id?: string;
   hardware_key_holders?: string[];
-  health?: { attempts: number; checked_at: string; failing_since?: string; not_retried: boolean; status: "healthy" | "rejected" | "expired" | "locked" | "unreachable" | "error" | "not_supported" | "lockout_risk" };
+  health?: { attempts: number; cause?: "target_unreachable" | "target_certificate_untrusted" | "target_refused_sign_in"; checked_at: string; failing_since?: string; not_retried: boolean; status: "healthy" | "rejected" | "expired" | "locked" | "unreachable" | "untrusted" | "error" | "not_supported" | "lockout_risk" };
   host?: string;
   host_key_fingerprints?: string[];
   id: string;
@@ -10290,6 +13066,8 @@ export interface PAMTarget {
   provider_id?: string;
   registered_at?: string;
   registered_by?: string;
+  registered_by_person?: string;
+  revision?: number;
   source: "operator" | "tenant";
   target_type: "aws" | "aws-console" | "azure" | "clickhouse" | "gcp" | "kubernetes" | "mongodb" | "mysql" | "postgres" | "rdp" | "redis" | "snowflake" | "ssh" | "windows_local" | "netdevice" | "account" | "breakglass" | "webconsole";
   web?: PAMWebConsoleRoute;
@@ -10325,6 +13103,23 @@ export interface PAMTargetRequest {
   web?: PAMWebConsoleRoute;
 }
 
+export interface PAMTargetUpdateRequest {
+  account_secret?: string;
+  allow_personal_sessions?: boolean;
+  allowed_roles?: string[];
+  edit_revision?: string;
+  folder?: string;
+  gateway_address?: string;
+  gateway_agent_id?: string;
+  host?: string;
+  host_key_fingerprints?: string[];
+  port?: number;
+  principals?: string[];
+  provider_id?: string;
+  revision: number;
+  web?: PAMWebConsoleRoute;
+}
+
 export interface PAMTerminal {
   cols?: number;
   id: string;
@@ -10334,6 +13129,10 @@ export interface PAMTerminal {
 
 export interface PAMTerminalInput {
   data: string;
+}
+
+export interface PAMTerminalList {
+  items: PAMTerminal[];
 }
 
 export interface PAMTerminalOutput {
@@ -10429,6 +13228,7 @@ export interface PAMWindowsLocalAccountScan {
   outbox_id?: number;
   queued_at: string;
   queued_by: string;
+  queued_by_person?: string;
   queued_event_id: string;
   receipt_job_id?: number;
   receipt_signature_base64?: string;
@@ -10455,8 +13255,11 @@ export interface PKISecret {
   certificate: string;
   certificate_id: string;
   common_name: string;
+  issuing_ca?: string;
   private_key?: string;
+  role?: string;
   serial: string;
+  warnings?: string[];
 }
 
 export type PKISecretLeafPEM = string;
@@ -10478,6 +13281,7 @@ export interface PKISecretPrerequisite {
 }
 
 export interface PKISecretPreview {
+  approval_required?: boolean;
   blockers: string[];
   ca_certificate_sha256?: string;
   capability: string;
@@ -10500,17 +13304,22 @@ export interface PKISecretPreview {
   request_fingerprint: string;
   requested_ttl_seconds: number;
   required_permission: string;
+  required_permissions: string[];
+  role?: string;
+  role_version?: number;
   secret_data_handling: string;
   subject_key_algorithm: string;
   subject_key_bits: number;
   vault_path: string;
   verification_steps: string[];
+  warnings?: string[];
 }
 
 export interface PKISecretRequest {
   common_name?: string;
   csr_pem?: string;
   preview_fingerprint?: string;
+  role?: string;
   ttl_seconds?: number;
 }
 
@@ -10521,6 +13330,7 @@ export interface PQCMigrationCampaign {
   closure?: PQCMigrationCampaignClosure;
   created_at: string;
   deadline: string;
+  edit_revision?: string;
   excepted_count: number;
   finding_count: number;
   findings?: PQCMigrationCampaignFinding[];
@@ -10588,6 +13398,7 @@ export interface PQCMigrationCampaignStartRequest {
 
 export interface PQCMigrationCampaignUpdateRequest {
   deadline?: string;
+  edit_revision?: string;
   owner?: string;
   readiness_criteria?: string[];
   readiness_evidence_refs?: string[];
@@ -10613,6 +13424,7 @@ export interface PQCPilot {
   name: string;
   observed_traffic_window_seconds?: number;
   requested_by?: string;
+  requested_by_person?: string;
   require_observed_traffic?: boolean;
   signed_report?: Record<string, unknown>;
   status: "running" | "halted" | "completed";
@@ -10700,24 +13512,40 @@ export interface PQCPilotWaveRequest {
 }
 
 export interface PendingApprovalRequest {
-  action: "issue" | "rotate" | "revoke" | "sign" | "csr" | "attach_certificate" | "detach_certificate" | "apply" | "adopt" | "release" | "execute" | "approve" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "activate" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
+  action: "activate" | "rollback" | "assign" | "erase" | "release" | "redirect" | "enable" | "approve" | "change" | "allow" | "publish" | "advance" | "resume" | "issue" | "rotate" | "revoke" | "sign" | "revoke_certificates" | "revoke_identities" | "hand_over_identities" | "revoke_ca_certificates" | "csr" | "issue_certificate" | "attach_certificate" | "detach_certificate" | "disable_key" | "enable_key" | "create_key" | "exchange_key" | "apply" | "adopt" | "execute" | "register" | "withdraw" | "deny" | "check_in" | "start" | "create" | "recover" | "delete" | "undelete" | "promote" | "managedkey:rotate" | "managedkey:revoke" | "managedkey:zeroize" | "revoke_key" | "tighten_policy" | "replace_key" | "reconcile" | "reveal" | "import" | "reassign" | "rotate_disable";
   approval_count: number;
+  asked?: { argument: string; text: string }[];
   certificate_review?: CertificateSigningReview;
+  covered_by?: { decided_at: string; decided_by: string; decided_by_person?: string; issuance_request_id: string; single_operator?: boolean };
   created_at: string;
+  deciders?: string[];
+  deciders_count?: number;
+  ended_reason?: "withdrawn_by_requester";
   evidence_refs: string[];
   expires_at: string;
   from_state?: string;
   id: string;
   intent_digest: string;
+  not_ready?: string[];
+  own_request?: boolean;
   reason?: string;
   requester: string;
+  requester_person?: string;
   required_approvals: number;
   resource_id: string;
-  resource_kind: "identity" | "ca_authority" | "ephemeral" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account";
+  resource_kind: "policy_version" | "member_role" | "privacy_subject" | "legal_hold" | "audit_feed" | "cmdb_sync_instance" | "ordered_rollout" | "deployment_target" | "software_key_permission" | "policy_release" | "policy_rollout" | "identity" | "identity_profile" | "ca_authority" | "revocation_set" | "ephemeral" | "pki_engine" | "code_signing" | "ssh_trust_rollout" | "ssh_krl_adoption" | "uncertain_delivery" | "mcp_tool" | "broker_agent" | "adcs_request" | "mdm_device" | "mdm_check_in_wave" | "migration_run" | "pqc_migration_run" | "secret" | "secret_promotion" | "secret_scoped_sync" | "managed_key" | "cloud_machine" | "pam" | "pam_service_reconcile" | "pam_command" | "pam_checkout" | "pam_import" | "pam_account" | "profile_edit";
   resource_name: string;
   status: "pending" | "approved" | "denied" | "expired" | "superseded" | "consumed";
   target_version: string;
   to_state?: string;
+}
+
+export interface PersonalKeySetting {
+  assistant_keys?: "off" | "read" | "propose";
+  edit_revision?: string;
+  enabled: boolean;
+  max_lifetime_days?: number;
+  sign_in_days?: number;
 }
 
 export interface PlatformAirGap {
@@ -10769,6 +13597,74 @@ export interface PlatformRunMode {
   tenant_isolation: string;
 }
 
+export interface PolicyAcceptRequest {
+  ca_pem?: string;
+  card: PolicyCenterCard;
+  fingerprint: string;
+  kinds: ("profiles" | "policy" | "issuers" | "deployment_targets" | "notification_channels" | "report_schedules" | "members" | "owners" | "agent_roles" | "secret_projects")[];
+  private_egress_cidrs?: string[];
+  token?: string;
+  url?: string;
+}
+
+export interface PolicyApplyRequest {
+  keep?: PolicyKeep[];
+  plan_digest: string;
+  put_back?: PolicyRef[];
+}
+
+export interface PolicyCenter {
+  accepted_at: string;
+  agreed_by: string;
+  agreed_by_person?: string;
+  approved_by?: string;
+  approved_by_person?: string;
+  created_by?: string;
+  created_by_person?: string;
+  drift: PolicyRef[];
+  drift_checked_at?: string;
+  ended_at?: string;
+  follows: number;
+  follows_name?: string;
+  id: string;
+  items: PolicyItem[];
+  key_fingerprint: string;
+  kinds: ("profiles" | "policy" | "issuers" | "deployment_targets" | "notification_channels" | "report_schedules" | "members" | "owners" | "agent_roles" | "secret_projects")[];
+  last_error?: string;
+  name: string;
+  not_restored: PolicyNotRestored[];
+  offer_action: "none" | "follow" | "take_back" | "hold";
+  offer_kinds: ("profiles" | "policy" | "issuers" | "deployment_targets" | "notification_channels" | "report_schedules" | "members" | "owners" | "agent_roles" | "secret_projects")[];
+  offer_name?: string;
+  offer_release?: number;
+  state: string;
+  url?: string;
+  why?: string;
+}
+
+export interface PolicyCenterCard {
+  center: string;
+  enrollment_id: string;
+  fingerprint: string;
+  format: string;
+  public_jwks: Record<string, unknown>;
+  site_fingerprint: string;
+}
+
+export interface PolicyCenterList {
+  items: PolicyCenter[];
+}
+
+export interface PolicyClose {
+  evidence: string;
+}
+
+export interface PolicyConflict {
+  key: string;
+  kind: string;
+  why: string;
+}
+
 export interface PolicyDryRun {
   allow: boolean;
   audit_event: string;
@@ -10788,9 +13684,11 @@ export interface PolicyDryRun {
 export interface PolicyDryRunInputSummary {
   action?: string;
   actor?: string;
+  actor_person?: string;
   permission?: string;
   profile?: string;
   subject?: string;
+  subject_person?: string;
   tenant_id: string;
 }
 
@@ -10810,14 +13708,234 @@ export interface PolicyDryRunTrace {
   query_id: number;
 }
 
+export interface PolicyEnrollRequest {
+  center: string;
+  installation_id: string;
+  reader?: string;
+}
+
+export interface PolicyExemption {
+  accountable_owner: string;
+  accountable_owner_person?: string;
+  center_id: string;
+  closed_at?: string;
+  closed_by?: string;
+  closed_by_person?: string;
+  closure_evidence?: string;
+  compensating_control: string;
+  ends_at: string;
+  expiry_told?: boolean;
+  granted_at: string;
+  granted_by: string;
+  granted_by_person?: string;
+  id: string;
+  object: PolicyRef;
+  reason: string;
+}
+
+export interface PolicyExemptionList {
+  items: PolicyExemption[];
+}
+
+export interface PolicyExemptionRequest {
+  accountable_owner: string;
+  center_id: string;
+  compensating_control: string;
+  ends_at: string;
+  key: string;
+  kind: string;
+  reason: string;
+}
+
+export interface PolicyItem {
+  error?: string;
+  key: string;
+  kind: string;
+  outcome: string;
+}
+
+export interface PolicyKeep {
+  accountable_owner?: string;
+  compensating_control?: string;
+  ends_at?: string;
+  key: string;
+  kind: string;
+  reason?: string;
+}
+
+export interface PolicyKinds {
+  kinds: ("profiles" | "policy" | "issuers" | "deployment_targets" | "notification_channels" | "report_schedules" | "members" | "owners" | "agent_roles" | "secret_projects")[];
+}
+
+export interface PolicyLeftOut {
+  at: string;
+  decided_by: string;
+  decided_by_person?: string;
+  reason: string;
+  site_id: string;
+}
+
+export interface PolicyNotRestored {
+  key: string;
+  kind: string;
+  object_id?: string;
+  reason: string;
+}
+
+export interface PolicyPreview {
+  action: "none" | "follow" | "take_back" | "hold";
+  conflicts: PolicyConflict[];
+  exempted: PolicyRef[];
+  not_restored: PolicyNotRestored[];
+  plan: ChangePlan;
+  policy_module?: string;
+  release_id: string;
+  release_name: string;
+  release_number: number;
+  try?: PolicyTry;
+  try_note?: string;
+}
+
+export interface PolicyPreviewRequest {
+  keep?: PolicyRef[];
+  put_back?: PolicyRef[];
+}
+
+export interface PolicyReason {
+  reason: string;
+}
+
+export interface PolicyReceived {
+  received: boolean;
+}
+
+export interface PolicyRef {
+  key: string;
+  kind: string;
+}
+
+export interface PolicyRelease {
+  approved_at?: string;
+  approved_by?: string;
+  approved_by_person?: string;
+  change_set: ChangeSet;
+  created_at: string;
+  created_by: string;
+  created_by_person?: string;
+  description?: string;
+  digest: string;
+  id: string;
+  kinds: ("profiles" | "policy" | "issuers" | "deployment_targets" | "notification_channels" | "report_schedules" | "members" | "owners" | "agent_roles" | "secret_projects")[];
+  name: string;
+  number: number;
+  state: "draft" | "published";
+}
+
+export interface PolicyReleaseDraft {
+  change_set: ChangeSet;
+  description?: string;
+  name: string;
+}
+
+export interface PolicyReleaseList {
+  items: PolicyRelease[];
+}
+
+export interface PolicyReportedExemption {
+  accountable_owner: string;
+  accountable_owner_person?: string;
+  closed: boolean;
+  compensating_control: string;
+  ends_at: string;
+  expired: boolean;
+  id: string;
+  object: PolicyRef;
+  reason: string;
+}
+
+export interface PolicyRollout {
+  id: string;
+  left_out?: PolicyLeftOut[];
+  open_stages: number;
+  release_id: string;
+  stages: string[][];
+  started_at: string;
+  started_by: string;
+  started_by_person?: string;
+  state: "running" | "paused" | "halted" | "completed" | "taken_back";
+  taken_back?: string[];
+  why?: string;
+}
+
+export interface PolicyRolloutList {
+  items: PolicyRollout[];
+}
+
+export interface PolicyRolloutRequest {
+  release_id: string;
+  stages: string[][];
+}
+
+export interface PolicySigned {
+  format: string;
+  signed: string;
+}
+
+export interface PolicySite {
+  asked_action: "none" | "follow" | "take_back" | "hold";
+  asked_release?: number;
+  drift: PolicyRef[];
+  enrolled_at: string;
+  exemptions: PolicyReportedExemption[];
+  failed_objects: PolicyItem[];
+  follows: number;
+  heard_at?: string;
+  id: string;
+  kinds: ("profiles" | "policy" | "issuers" | "deployment_targets" | "notification_channels" | "report_schedules" | "members" | "owners" | "agent_roles" | "secret_projects")[];
+  name: string;
+  reader?: string;
+  state: string;
+  why?: string;
+}
+
+export interface PolicySiteList {
+  items: PolicySite[];
+}
+
+export interface PolicyTakeBack {
+  reason: string;
+  sites?: string[];
+}
+
+export interface PolicyTry {
+  changed: { action: string; actor?: string; actor_person?: string; at: string; missing: string[]; names: string[]; reason?: string; subject?: string; subject_person?: string; was_allowed: boolean; would_allow: boolean }[];
+  details_withheld: boolean;
+  evaluated: number;
+  from: string;
+  incomplete: number;
+  module_sha256: string;
+  not_evaluated: number;
+  now_allowed: number;
+  now_refused: number;
+  through: string;
+  truncated: boolean;
+}
+
+export interface PolicyTryRequest {
+  days?: number;
+  module: string;
+}
+
 export interface PolicyVersion {
   activated_at?: string;
   activated_by?: string;
+  activated_by_person?: string;
   active: boolean;
   audit_event?: string;
   change_ref?: string;
   created_at?: string;
   created_by?: string;
+  created_by_person?: string;
   description?: string;
   evidence_refs: string[];
   id: string;
@@ -10968,6 +14086,7 @@ export interface PrivacyRetentionRunList {
 }
 
 export interface PrivacySubjectErasure {
+  also_erased?: string[];
   counts: Record<string, unknown>;
   erased_at: string;
   reason?: string;
@@ -10992,6 +14111,7 @@ export interface PrivacySubjectErasurePreview {
   execute_writes: string[];
   normalized_request: PrivacySubjectErasureRequest;
   operation: string;
+  person: { names: ({ found_in: string[]; kind: "account" | "email" | "display_name" | "identity_provider_subject"; value: string })[]; shared: { held_by: string[]; kind: string; value: string }[] };
   prerequisites: string[];
   preview_external_effects: string[];
   preview_writes: string[];
@@ -11007,6 +14127,7 @@ export interface PrivacySubjectErasurePreview {
 }
 
 export interface PrivacySubjectErasureRequest {
+  names?: string[];
   reason?: string;
   reviewed_fingerprint?: string;
   subject: string;
@@ -11020,9 +14141,12 @@ export interface PrivacySubjectExport {
   counts: Record<string, unknown>;
   generated_at: string;
   identities?: Record<string, unknown>[];
+  mentions?: { rows: number; table: string }[];
   owners?: Record<string, unknown>[];
+  person?: { names: ({ found_in: string[]; kind: "account" | "email" | "display_name" | "identity_provider_subject"; value: string })[]; shared: { held_by: string[]; kind: string; value: string }[] };
   ssh_keys?: Record<string, unknown>[];
   subject: string;
+  subject_person?: string;
   subject_ref: string;
   tenant_id: string;
   tenant_members?: Record<string, unknown>[];
@@ -11045,27 +14169,44 @@ export interface Problem {
 export interface Profile {
   active?: boolean;
   created_by?: string;
+  created_by_person?: string;
+  ended?: boolean;
+  ends_at?: string;
   id: string;
+  identity_count?: number;
+  issuing_ca?: string;
   name: string;
+  open_ways?: string[];
   spec?: CertificateProfileSpec;
+  used_by?: ({ id?: string; kind: "deployment_default" | "scep_challenge_policy" | "acme_external_account_key" | "identity"; name?: string })[];
   version: number;
+  warnings?: string[];
 }
 
 export interface ProfileApprovalResponse {
   approval_id: string;
+  approval_request_id: string;
+  approval_status: string;
+  code: "profile_approval_required";
   resource: string;
   state: string;
 }
 
 export interface ProfileEditApprovalDecision {
   approver: string;
+  approver_person?: string;
   at: string;
-  decision: "approve";
+  decision: "approve" | "deny" | "withdraw";
+  reason?: string;
 }
 
 export interface ProfileEditApprovalDecisionRequest {
   reason?: string;
   single_operator?: boolean;
+}
+
+export interface ProfileEditApprovalDenialRequest {
+  reason: string;
 }
 
 export interface ProfileEditApprovalList {
@@ -11083,13 +14224,14 @@ export interface ProfileEditApprovalRecord {
   profile_id?: string;
   profile_name: string;
   requester: string;
+  requester_person?: string;
   required_approvals: number;
   resource: string;
   restore_reason?: string;
   restored_from_version?: number;
   spec: CertificateProfileSpec;
   spec_sha256: string;
-  state: "awaiting_approval" | "approved" | "issued" | "denied" | "expired";
+  state: "awaiting_approval" | "approved" | "issued" | "denied" | "expired" | "superseded";
 }
 
 export interface ProfileList {
@@ -11098,6 +14240,7 @@ export interface ProfileList {
 }
 
 export interface ProfileRequest {
+  expected_active_version?: number;
   name: string;
   spec: CertificateProfileSpec;
 }
@@ -11139,6 +14282,7 @@ export interface ProviderAccessConsent {
   grant_id: string;
   reason?: string;
   subject: string;
+  subject_person?: string;
 }
 
 export interface ProviderAccessConsentInput {
@@ -11147,20 +14291,23 @@ export interface ProviderAccessConsentInput {
 }
 
 export interface ProviderAccessConsentList {
-  items: { approve: boolean; decided_at: string; grant_id: string; reason?: string; subject: string }[];
+  items: { approve: boolean; decided_at: string; grant_id: string; reason?: string; subject: string; subject_person?: string }[];
 }
 
 export interface ProviderAccessPolicy {
   approvals: number;
   configured: boolean;
+  edit_revision?: string;
   guidance: string;
   require_tenant_consent: boolean;
   set_at?: string;
   set_by?: string;
+  set_by_person?: string;
 }
 
 export interface ProviderAccessPolicyInput {
   approvals?: number;
+  edit_revision?: string;
   require_tenant_consent: boolean;
 }
 
@@ -11171,14 +14318,45 @@ export interface ProviderAccessRequestList {
 export interface ProviderPermissions {
   claimed: boolean;
   configured: boolean;
+  edit_revision?: string;
   guidance: string;
+  host_actions: { action: string; at: string; by: string; by_person?: string; expires_at?: string; reason: string; scopes?: string[]; subject: string; subject_person?: string }[];
+  max_host_token_hours: number;
   operations: Record<string, unknown>;
+  role_choices: { can: string[]; custom: boolean; name: string }[];
   set_at: string;
   set_by: string;
+  set_by_person?: string;
+  work: ProviderWorkSession[];
+  work_roles: string[];
 }
 
 export interface ProviderPermissionsInput {
-  operations: Record<string, unknown>;
+  edit_revision?: string;
+  max_host_token_hours?: number;
+  operations?: Record<string, unknown>;
+  work_roles?: string[];
+}
+
+export interface ProviderWorkChangeList {
+  items: { action: string; at: string; path: string }[];
+  next_cursor?: string;
+}
+
+export interface ProviderWorkSession {
+  ended_at?: string;
+  ended_by?: string;
+  ended_by_person?: string;
+  expires_at: string;
+  id: string;
+  made?: { action: string; at: string; path: string }[];
+  opened_at: string;
+  operator: string;
+  operator_id: string;
+  operator_id_person?: string;
+  operator_person?: string;
+  reason: string;
+  role: string;
 }
 
 export interface RCARequest {
@@ -11220,13 +14398,14 @@ export interface RehearsalRun {
   scenario_revision: number;
   started_at: string;
   started_by?: string;
+  started_by_person?: string;
   status: "running" | "completed";
   tool_version: string;
   verdict?: "matched" | "diverged" | "blocked";
 }
 
 export interface RehearsalRunList {
-  runs: ({ candidate: { kind: "identity" | "issuer" | "profile" | "target" | "binary"; ref: string; revision?: string }; completed_at?: string; connector_versions: Record<string, unknown>; data_set_digest: string; detail?: string; expected: { action: string; expect: string; target?: string }[]; id: string; label?: string; mode: "static_preview" | "mocked_rehearsal" | "sandbox_execution" | "live_observation"; observations: ({ effect: string; receipt?: string; source: "preview" | "mock" | "sandbox_receipt" | "live_receipt"; step: number })[]; scenario_id: string; scenario_revision: number; started_at: string; started_by?: string; status: "running" | "completed"; tool_version: string; verdict?: "matched" | "diverged" | "blocked" })[];
+  runs: ({ candidate: { kind: "identity" | "issuer" | "profile" | "target" | "binary"; ref: string; revision?: string }; completed_at?: string; connector_versions: Record<string, unknown>; data_set_digest: string; detail?: string; expected: { action: string; expect: string; target?: string }[]; id: string; label?: string; mode: "static_preview" | "mocked_rehearsal" | "sandbox_execution" | "live_observation"; observations: ({ effect: string; receipt?: string; source: "preview" | "mock" | "sandbox_receipt" | "live_receipt"; step: number })[]; scenario_id: string; scenario_revision: number; started_at: string; started_by?: string; started_by_person?: string; status: "running" | "completed"; tool_version: string; verdict?: "matched" | "diverged" | "blocked" })[];
 }
 
 export interface RehearsalRunRequest {
@@ -11237,7 +14416,9 @@ export interface RehearsalScenario {
   candidate: { kind: "identity" | "issuer" | "profile" | "target" | "binary"; ref: string; revision?: string };
   created_at: string;
   created_by?: string;
+  created_by_person?: string;
   data_set: { failure?: { code?: string; ref: string; source: string; step?: string }; identity_ids?: string[]; kind: "identities" | "scrubbed_failure"; secret_refs?: string[] };
+  edit_revision?: string;
   id: string;
   kind: "approval_resumption" | "target_outage" | "renewal_failure" | "revoked_credential" | "stale_policy" | "restore" | "retry";
   name: string;
@@ -11247,12 +14428,13 @@ export interface RehearsalScenario {
 }
 
 export interface RehearsalScenarioList {
-  scenarios: ({ candidate: { kind: "identity" | "issuer" | "profile" | "target" | "binary"; ref: string; revision?: string }; created_at: string; created_by?: string; data_set: { failure?: { code?: string; ref: string; source: string; step?: string }; identity_ids?: string[]; kind: "identities" | "scrubbed_failure"; secret_refs?: string[] }; id: string; kind: "approval_resumption" | "target_outage" | "renewal_failure" | "revoked_credential" | "stale_policy" | "restore" | "retry"; name: string; revision: number; steps: { action: string; expect: string; target?: string }[]; updated_at: string })[];
+  scenarios: ({ candidate: { kind: "identity" | "issuer" | "profile" | "target" | "binary"; ref: string; revision?: string }; created_at: string; created_by?: string; created_by_person?: string; data_set: { failure?: { code?: string; ref: string; source: string; step?: string }; identity_ids?: string[]; kind: "identities" | "scrubbed_failure"; secret_refs?: string[] }; edit_revision?: string; id: string; kind: "approval_resumption" | "target_outage" | "renewal_failure" | "revoked_credential" | "stale_policy" | "restore" | "retry"; name: string; revision: number; steps: { action: string; expect: string; target?: string }[]; updated_at: string })[];
 }
 
 export interface RehearsalScenarioRequest {
   candidate: { kind: "identity" | "issuer" | "profile" | "target" | "binary"; ref: string; revision?: string };
   data_set: { failure?: { code?: string; ref: string; source: string; step?: string }; identity_ids?: string[]; kind: "identities" | "scrubbed_failure"; secret_refs?: string[] };
+  edit_revision?: string;
   kind: "approval_resumption" | "target_outage" | "renewal_failure" | "revoked_credential" | "stale_policy" | "restore" | "retry";
   name: string;
   steps?: { action: string; expect: string; target?: string }[];
@@ -11341,6 +14523,7 @@ export interface RemediationPlaybookRun {
   connector_delivery_id?: string;
   created_at: string;
   created_by?: string;
+  created_by_person?: string;
   evidence_refs: string[];
   id: string;
   idempotency_key?: string;
@@ -11389,6 +14572,16 @@ export interface RenewalSLO {
   window_days: number;
 }
 
+export interface RenewalWait {
+  agent_id?: string;
+  agent_name?: string;
+  detail: string;
+  identity_id: string;
+  name: string;
+  reason?: "agent_absent" | "role_missing" | "host_profile" | "claims_paused" | "not_enabled" | "path_not_allowed";
+  since?: string;
+}
+
 export interface ReportSigningKey {
   public_key_der: string;
   public_key_pem: string;
@@ -11419,6 +14612,7 @@ export interface ResponseIntegrationDispatch {
 }
 
 export interface ResponseIntegrationDispatchRequest {
+  certificate_id?: string;
   correlation_id?: string;
   destinations: ResponseIntegrationDestinationRequest[];
   evidence_refs?: string[];
@@ -11436,6 +14630,17 @@ export interface ResponseIntegrationQueuedDestination {
   outbox_id: number;
   provider: string;
   status: string;
+  ticket_id?: string;
+}
+
+export interface RestoreNotice {
+  acknowledged_at?: string;
+  acknowledged_by?: string;
+  acknowledged_by_person?: string;
+  cut_at?: string;
+  guidance?: string;
+  pending: boolean;
+  restored_at?: string;
 }
 
 export interface RetirementChecklist {
@@ -11449,6 +14654,7 @@ export interface RetirementChecklist {
   final_epoch?: number;
   guidance: string;
   key_id: string;
+  last_revocation_list?: RetirementLastList;
   outstanding: RetirementDependent[];
   recovery_action: "none" | "retry_delivery" | "fresh_command";
   refusal_record?: string;
@@ -11460,6 +14666,12 @@ export interface RetirementDependent {
   detail?: string;
   kind: string;
   ref: string;
+}
+
+export interface RetirementLastList {
+  certificates_end: string;
+  covered: boolean;
+  list_until?: string;
 }
 
 export interface RevocationCachePosture {
@@ -11544,6 +14756,10 @@ export interface RevocationHealthSummary {
   unreachable: number;
 }
 
+export interface RevocationNotices {
+  notices: string[];
+}
+
 export interface RevocationProbeNow {
   bucket: string;
   guidance: string;
@@ -11585,7 +14801,7 @@ export interface RogueCertificateFinding {
   certificate_id?: string;
   discovered_at?: string;
   discovery_id?: string;
-  distrust?: { entry: string; how: "itself" | "chain" | "issuer_key_id" | "issuer_name"; reason?: string; subject?: string };
+  distrust?: { entry: string; how: "itself" | "chain" | "issuer_key_id" | "issuer_name"; reason?: string; subject?: string; subject_person?: string };
   dns_names?: string[];
   evidence_refs: string[];
   finding_types: string[];
@@ -11686,6 +14902,8 @@ export interface RogueIssuerRevocation {
 export interface Role {
   custom?: boolean;
   description?: string;
+  edit_revision?: string;
+  holders?: number;
   name: string;
   permissions: string[];
 }
@@ -11707,7 +14925,7 @@ export interface RotationRun {
   predecessor_fingerprint?: string;
   reason?: string;
   rollback_ref?: string;
-  status: "running" | "succeeded" | "failed" | "cancelled";
+  status: "running" | "succeeded" | "failed" | "waiting" | "cancelled";
   successor_fingerprint?: string;
   tenant_id: string;
   trigger: string;
@@ -11715,8 +14933,22 @@ export interface RotationRun {
 }
 
 export interface RotationRunList {
+  failed?: number;
   items: RotationRun[];
   next_cursor?: string;
+  total?: number;
+}
+
+export interface SCEPIssuer {
+  ca: "managed" | "built_in";
+  detail: string;
+  fallback?: string;
+  served: boolean;
+}
+
+export interface SPIFFEHosts {
+  host_agents_serving: number;
+  host_entries: { agent: string; agent_serving: boolean; last_certificate?: { agent: string; issued_at: string; not_after: string; serial: string }; spiffe_id: string }[];
 }
 
 export interface SPIFFEQualification {
@@ -11725,6 +14957,8 @@ export interface SPIFFEQualification {
   checks: SPIFFEQualificationCheck[];
   client_boundary: string;
   effect_free: boolean;
+  host_agents_serving: number;
+  host_entries: { agent: string; agent_serving: boolean; last_certificate?: { agent: string; issued_at: string; not_after: string; serial: string }; spiffe_id: string }[];
   hybrid_svids: boolean;
   local_socket_deprecated: boolean;
   local_workloads_served: boolean;
@@ -11779,6 +15013,7 @@ export interface SPIFFEUpstreamJWTKeyRevokeRequest {
 
 export interface SSHAttestedUserCert {
   approver: string;
+  approver_person?: string;
   attestation: Attestation;
   certificate: string;
   force_command?: string;
@@ -11792,6 +15027,7 @@ export interface SSHAttestedUserCert {
 
 export interface SSHAttestedUserCertPreview {
   approver: string;
+  approver_person?: string;
   attestation_verification: "execution_only";
   authority_fingerprint: string;
   blockers: string[];
@@ -12005,6 +15241,7 @@ export interface SSHKRLAdoptionRecord {
   release?: string;
   release_sha256: string;
   reset_by?: string;
+  reset_by_person?: string;
   reset_not_after?: string;
   status: "adopted" | "reset";
 }
@@ -12041,11 +15278,20 @@ export interface SSHKRLReset {
   krl: SSHStatus;
   release_sha256: string;
   reset_by: string;
+  reset_by_person?: string;
   reset_not_after: string;
 }
 
 export interface SSHKRLResetRequest {
   reset: string;
+}
+
+export interface SSHRevocationReach {
+  fetch_command?: string;
+  hosts_with_list: number;
+  hosts_without_list: string[];
+  list_version: number;
+  no_agent_keeps_list: boolean;
 }
 
 export interface SSHRevokeCertificateRequest {
@@ -12057,10 +15303,15 @@ export interface SSHRevokeCertificateRequest {
 export interface SSHStatus {
   attestors?: string[];
   authority_key?: string;
+  host_principals?: string[];
+  host_principals_configured?: boolean;
   krl_version: number;
+  revocation_reach?: SSHRevocationReach;
   revoked_count: number;
   served: boolean;
   tenant_id: string;
+  user_principals?: string[];
+  user_principals_configured?: boolean;
 }
 
 export interface SSHTrustFleetApproval {
@@ -12149,6 +15400,7 @@ export interface SSHTrustFleetRollout {
   plan: SSHTrustFleetPlan;
   plan_digest: string;
   requester: string;
+  requester_person?: string;
   state: "pending" | "verified" | "attention_required" | "execution_window_expired";
   tenant_id: string;
   updated_at: string;
@@ -12193,6 +15445,32 @@ export interface SSHTrustRolloutRequest {
   source_id?: string;
   status: "planned" | "validating" | "health_passed" | "rolled_back" | "failed";
   target_hosts: string[];
+}
+
+export interface SSOPerson {
+  access_removed: boolean;
+  display_name: string;
+  email: string;
+  first_signed_in_at: string;
+  has_open_session: boolean;
+  last_signed_in_at: string;
+  method: string;
+  provider_answer?: "yes" | "refused" | "expired" | "silent" | "not_possible";
+  provider_asked_at?: string;
+  provider_detail?: string;
+  roles: string[];
+  roles_from: "group_rule" | "member_record";
+  subject: string;
+}
+
+export interface SSOPersonList {
+  items: SSOPerson[];
+  next_cursor?: string;
+}
+
+export interface SSOPersonSessionsEnded {
+  subject: string;
+  subject_person?: string;
 }
 
 export interface ScaleBackpressureRule {
@@ -12345,6 +15623,7 @@ export interface SecretAccessExplain {
   roles: string[];
   secret: string;
   subject: string;
+  subject_person?: string;
   surfaces: ({ allowed: boolean; denied_by?: "permission" | "environment" | "acl_policy"; layers: ({ allowed: boolean; detail: string; layer: "permission" | "environment" | "acl_policy" })[]; surface: "native" | "vault_kv" | "reference" })[];
 }
 
@@ -12385,6 +15664,7 @@ export interface SecretApproval {
   approval_count: number;
   approvals: number;
   approver: string;
+  approver_person?: string;
   id: string;
   intent_digest: string;
   required_approvals: number;
@@ -12417,6 +15697,13 @@ export interface SecretDeliveryReport {
   state: "injected" | "verified";
 }
 
+export interface SecretHistory {
+  name: string;
+  value?: string;
+  version?: number;
+  versions?: ({ recovered_from_version?: number; version: number; written_at: string; written_by?: string; written_by_person?: string; written_via?: "person" | "rotation" | "recovery" | "import" | "promotion" | "restore" | "undelete" })[];
+}
+
 export interface SecretImportRequest {
   prefix?: string;
   values: Record<string, unknown>;
@@ -12430,6 +15717,8 @@ export interface SecretImportResponse {
 
 export interface SecretMeta {
   created_at?: string;
+  edit_revision?: string;
+  environment?: string;
   name: string;
   owner_id?: string;
   updated_at?: string;
@@ -12444,11 +15733,13 @@ export interface SecretMetaList {
 
 export interface SecretMigration {
   accepted_open: string[];
-  consumers: { name: string; pending: string[]; problem?: string; read: string[]; secrets: string[]; subject: string }[];
+  consumers: { name: string; pending: string[]; problem?: string; read: string[]; secrets: string[]; subject: string; subject_person?: string }[];
   created_at: string;
   created_by?: string;
+  created_by_person?: string;
   cut_over_at?: string;
   cut_over_by?: string;
+  cut_over_by_person?: string;
   digest: string;
   id: string;
   objects: ({ name: string; outcome: "migrated" | "reissued"; prior_version: number; rollback?: "restored" | "deleted" | "kept"; rollback_version?: number; version: number; writer: "source" | "store" })[];
@@ -12490,9 +15781,11 @@ export interface SecretProject {
   can_manage_members?: boolean;
   created_at: string;
   created_by?: string;
+  created_by_person?: string;
   environments?: ({ access: "open" | "member" | "restricted"; name?: string; restricted: boolean; secrets: { key: string; name: string; owner: string; owner_id?: string; version: number }[]; slug: string })[];
   manageable_environments?: string[];
-  members?: ({ environments: string[]; granted_at: string; granted_by?: string; role: "viewer" | "developer" | "admin"; subject: string })[];
+  member_change_needs_reason?: boolean;
+  members?: ({ edit_revision?: string; environments: string[]; granted_at: string; granted_by?: string; granted_by_person?: string; granted_via?: "tenant_admin_exception"; reason?: string; role: "viewer" | "developer" | "admin"; subject: string; subject_person?: string })[];
   name?: string;
   owner: string;
   owner_id?: string;
@@ -12501,6 +15794,7 @@ export interface SecretProject {
 }
 
 export interface SecretProjectCreateRequest {
+  admins?: string[];
   environments: { name?: string; restricted?: boolean; slug: string }[];
   name?: string;
   owner_id?: string;
@@ -12518,8 +15812,23 @@ export interface SecretProjectList {
   next_cursor?: string;
 }
 
+export interface SecretProjectMember {
+  edit_revision?: string;
+  environments: string[];
+  granted_at: string;
+  granted_by?: string;
+  granted_by_person?: string;
+  granted_via?: "tenant_admin_exception";
+  reason?: string;
+  role: "viewer" | "developer" | "admin";
+  subject: string;
+  subject_person?: string;
+}
+
 export interface SecretProjectMemberRequest {
+  edit_revision?: string;
   environments?: string[];
+  reason?: string;
   role: "viewer" | "developer" | "admin";
 }
 
@@ -12561,7 +15870,8 @@ export interface SecretPromotionRequest {
 }
 
 export interface SecretRecoverRequest {
-  at: string;
+  at?: string;
+  version?: number;
 }
 
 export interface SecretRepositoryScanGate {
@@ -12658,6 +15968,7 @@ export interface SecretRestoreRequest {
 }
 
 export interface SecretRotateRequest {
+  edit_revision?: string;
   value: string;
 }
 
@@ -12693,11 +16004,14 @@ export interface SecretRotationDueRun {
 export interface SecretRotationPreview {
   blockers: string[];
   capability: "F37";
+  current_value_form?: string;
   current_version?: number;
   effect_free: boolean;
   execute_external_effects: string[];
   execute_writes: string[];
   key: string;
+  new_value_description?: string;
+  new_value_form?: string;
   next_version?: number;
   old_ref: string;
   preview_external_effects: string[];
@@ -12708,11 +16022,14 @@ export interface SecretRotationPreview {
   remote_key?: string;
   request_fingerprint: string;
   required_permission: string;
+  rotation_phase?: "two_phase" | "single_phase";
   secret_data_handling: string;
   target?: string;
+  value_form_change?: boolean;
 }
 
 export interface SecretRotationRequest {
+  accept_value_form_change?: boolean;
   acknowledge_single_phase?: boolean;
   consumers?: string[];
   key: string;
@@ -12746,6 +16063,7 @@ export interface SecretRotationSchedule {
   tenant_id: string;
   ttl_seconds?: number;
   updated_at: string;
+  value_form_accepted?: boolean;
 }
 
 export interface SecretRotationScheduleDeferred {
@@ -12761,6 +16079,7 @@ export interface SecretRotationScheduleList {
 }
 
 export interface SecretRotationScheduleRequest {
+  accept_value_form_change?: boolean;
   acknowledge_single_phase?: boolean;
   consumers?: string[];
   enabled?: boolean;
@@ -12842,16 +16161,19 @@ export interface SecretScopedSync {
   adopt_existing: boolean;
   created_at: string;
   defined_by?: string;
+  defined_by_person?: string;
   delete_scope: string;
   destination_prefix?: string;
+  edit_revision?: string;
   id: string;
   key_transform: string;
-  keys?: ({ job_id?: string; job_status?: string; key: string; source_name?: string; source_version?: number; state: "synced" | "delete_queued" })[];
+  keys?: ({ job_id?: string; job_status?: string; key: string; newest_version?: number; next_attempt_at?: string; refusal?: string; refusals?: number; source_name?: string; source_version?: number; state: "synced" | "delete_queued" | "not_delivered" })[];
   last_applied_at?: string;
   last_plan_digest?: string;
   last_reconcile_at?: string;
   mode: "manual" | "auto" | "approved";
   name: string;
+  outside_change: "overwrite" | "hold";
   reconcile_interval?: string;
   reconcile_reason?: string;
   reconcile_status?: "applied" | "unchanged" | "blocked" | "failed" | "awaiting_approval";
@@ -12870,13 +16192,14 @@ export interface SecretScopedSyncList {
 }
 
 export interface SecretScopedSyncModeRequest {
+  edit_revision?: string;
   mode: "manual" | "auto" | "approved";
 }
 
 export interface SecretScopedSyncPlan {
   blocked: number;
   changes: number;
-  items: ({ action: "create" | "update" | "unchanged" | "delete" | "orphaned" | "unmanaged" | "deleting" | "blocked"; key: string; reason?: string; source_name?: string; source_version?: number })[];
+  items: ({ action: "create" | "update" | "unchanged" | "delete" | "orphaned" | "unmanaged" | "deleting" | "blocked" | "held"; key: string; reason?: string; source_name?: string; source_version?: number })[];
   name: string;
   plan_digest: string;
   sync_id: string;
@@ -12894,15 +16217,18 @@ export interface SecretScopedSyncRequest {
   adopt_existing?: boolean;
   delete_scope?: "none" | "managed" | "prefix";
   destination_prefix?: string;
+  edit_revision?: string;
   key_transform?: "path" | "env";
   mode?: "manual" | "auto" | "approved";
   name: string;
+  outside_change?: "overwrite" | "hold";
   reconcile_interval?: string;
   source_prefix: string;
   target: string;
 }
 
 export interface SecretStaticRotation {
+  attempts?: number;
   consumer_adoption: "not_requested" | "pending" | "adopted";
   consumer_states?: { adopted: boolean; consumer: string; verified_version: number }[];
   consumers?: string[];
@@ -12912,8 +16238,10 @@ export interface SecretStaticRotation {
   expected_version: number;
   id: string;
   key: string;
+  last_failure_cause?: "target_unreachable" | "target_certificate_untrusted" | "target_refused_sign_in" | "target_refused_change" | "awaiting_approval";
   new_expires_at?: string;
   new_ref: string;
+  next_attempt_at?: string;
   old_ref: string;
   phase: "queued" | "staged" | "cutover" | "verified" | "completed" | "rolled_back" | "rollback_failed" | "failed" | "retire_pending";
   provider: string;
@@ -12922,7 +16250,9 @@ export interface SecretStaticRotation {
   result_version: number;
   retire_after_seconds?: number;
   retire_approved_by?: string;
+  retire_approved_by_person?: string;
   retire_not_before?: string;
+  retirement_issue?: "postgres_session_termination_denied";
   rotation_phase?: "two_phase" | "single_phase";
   schedule_id?: string;
   single_phase_acknowledged?: boolean;
@@ -12973,9 +16303,12 @@ export interface SecretSyncJob {
   job_id: string;
   last_error?: string;
   name: string;
+  next_attempt_at?: string;
   receiver_effect_state?: "none" | "effect_possible" | "effect_settled" | "failure_authorized" | "failure_reconciled";
   receiver_io_starts: number;
   reconcilable: boolean;
+  refusal?: string;
+  refusals?: number;
   remote_key: string;
   requested_at: string;
   secret_version: number;
@@ -12985,6 +16318,7 @@ export interface SecretSyncJob {
 }
 
 export interface SecretSyncPreview {
+  at_target?: "new" | "changed" | "same" | "foreign" | "unknown";
   blockers: string[];
   capability: string;
   cli_argv: string[];
@@ -13004,6 +16338,7 @@ export interface SecretSyncPreview {
   secret_data_handling: string;
   secret_version: number;
   target: string;
+  value_kind?: "text" | "binary";
   verification_steps: string[];
 }
 
@@ -13020,6 +16355,7 @@ export interface SecretSyncReconcileResult {
 
 export interface SecretSyncRequest {
   name: string;
+  overwrite?: boolean;
   preview_fingerprint?: string;
   remote_key?: string;
   target: string;
@@ -13060,6 +16396,7 @@ export interface SecretSyncWorkloadIdentitySource {
   azure_tenant_id: string;
   client_id: string;
   created_at: string;
+  edit_revision?: string;
   enabled: boolean;
   id: string;
   last_exchange_at?: string;
@@ -13071,6 +16408,7 @@ export interface SecretSyncWorkloadIdentitySource {
   status: "ready" | "active" | "disabled" | "offline_disabled" | "exchange_failed";
   status_reason: string;
   subject: string;
+  subject_person?: string;
   target_id: string;
   target_scope: string;
   tenant_id: string;
@@ -13090,6 +16428,7 @@ export interface SecretSyncWorkloadIdentitySourceRequest {
   audience: string;
   azure_tenant_id?: string;
   client_id?: string;
+  edit_revision?: string;
   enabled?: boolean;
   name: string;
   provider?: "aws" | "gcp" | "azure";
@@ -13151,12 +16490,18 @@ export interface SecretWorkloadInjectionMode {
   workload_change: string;
 }
 
+export interface ServiceNowTicketCloseRequest {
+  close_notes: string;
+}
+
 export interface ServiceNowTicketRequest {
   allow_private_endpoint?: boolean;
   category?: string;
+  certificate_id?: string;
   correlation_id?: string;
   description?: string;
   impact?: string;
+  incident_id?: string;
   instance_url: string;
   short_description: string;
   table?: "incident" | "change_request" | "sc_task";
@@ -13173,6 +16518,7 @@ export interface SetupGuideCompletion {
 }
 
 export interface SetupIssuerSelection {
+  edit_revision?: string;
   id: string;
   source: "deferred" | "private" | "external";
 }
@@ -13222,19 +16568,53 @@ export interface ShareValue {
   value: string;
 }
 
+export interface SignInCheckSetting {
+  edit_revision?: string;
+  interval_minutes: number;
+  silence_minutes: number;
+}
+
+export interface SignInCheckTest {
+  answer: string;
+  detail?: string;
+  way: string;
+}
+
+export interface SignInChecks {
+  asked_again: "works" | "not_yet_known" | "not_possible";
+  backchannel_announced: boolean;
+  backchannel_path: string;
+  detail?: string;
+  edit_revision?: string;
+  interval_minutes: number;
+  last_answer?: string;
+  last_asked_at?: string;
+  scim_members: boolean;
+  silence_minutes: number;
+  waiting_sessions: number;
+  way?: "refresh" | "userinfo" | "introspection" | "directory" | "none";
+}
+
 export interface SingleOperator {
   available: boolean;
   configured: boolean;
+  edit_revision?: string;
   enabled: boolean;
   guidance: string;
+  kinds: ({ kind: "certificates" | "code_signing" | "profiles" | "ca_ceremonies" | "secrets" | "managed_keys" | "privileged_access" | "access_changes" | "access_bundles" | "access_reviews" | "ssh_krl" | "uncertain_deliveries" | "assistant_tool_calls" | "policy_rules" | "privacy_erasure" | "evidence_controls"; may_approve_alone: boolean; operations: string[]; others_who_decide: string[]; title: string; you_can_decide: boolean })[];
+  only_operator?: boolean;
   secret_change_approval_required?: boolean;
   set_at: string;
   set_by: string;
+  set_by_person?: string;
+  sole_operator_standing?: boolean;
   zero_trust_approval?: boolean;
 }
 
 export interface SingleOperatorInput {
+  edit_revision?: string;
   enabled: boolean;
+  reason?: string;
 }
 
 export interface SlackApp {
@@ -13242,15 +16622,18 @@ export interface SlackApp {
   approval_channel_name?: string;
   configured: boolean;
   duplicate_post_check?: boolean;
+  edit_revision?: string;
   installed: boolean;
   installed_at?: string;
   installed_by?: string;
+  installed_by_person?: string;
   team_id?: string;
   team_name?: string;
 }
 
 export interface SlackApprovalChannel {
   channel_id: string;
+  edit_revision?: string;
 }
 
 export interface SlackChannelList {
@@ -13268,7 +16651,11 @@ export interface SlackLinkCode {
 }
 
 export interface SlackLinkList {
-  items: { linked_at: string; slack_user_id: string; subject: string }[];
+  items: { linked_at: string; slack_user_id: string; subject: string; subject_person?: string }[];
+}
+
+export interface SoftwareKeyPermissionRequest {
+  reason: string;
 }
 
 export interface SwitchingExport {
@@ -13304,6 +16691,7 @@ export interface SwitchingExportRecord {
   fingerprint_sha256: string;
   renewal_route: string;
   subject: string;
+  subject_person?: string;
 }
 
 export interface SwitchingImport {
@@ -13312,6 +16700,7 @@ export interface SwitchingImport {
   counts: Record<string, unknown>;
   created_at: string;
   created_by: string;
+  created_by_person?: string;
   format: string;
   gap_counts: Record<string, unknown>;
   id: string;
@@ -13321,11 +16710,11 @@ export interface SwitchingImport {
   rows_recorded: number;
   rows_total: number;
   status: "recording" | "completed";
-  watch: { allow_private_endpoint: boolean; counts: Record<string, unknown>; pending: number; private_egress_cidrs: string[]; requested_at?: string; requested_by?: string; round: number };
+  watch: { allow_private_endpoint: boolean; counts: Record<string, unknown>; pending: number; private_egress_cidrs: string[]; requested_at?: string; requested_by?: string; requested_by_person?: string; round: number };
 }
 
 export interface SwitchingImportList {
-  items: ({ account_order?: { fingerprint: string; order_id: string; owner_id: string; run_id: string }; completed_at?: string; counts: Record<string, unknown>; created_at: string; created_by: string; format: string; gap_counts: Record<string, unknown>; id: string; name: string; preview_digest: string; rows_applied: number; rows_recorded: number; rows_total: number; status: "recording" | "completed"; watch: { allow_private_endpoint: boolean; counts: Record<string, unknown>; pending: number; private_egress_cidrs: string[]; requested_at?: string; requested_by?: string; round: number } })[];
+  items: ({ account_order?: { fingerprint: string; order_id: string; owner_id: string; run_id: string }; completed_at?: string; counts: Record<string, unknown>; created_at: string; created_by: string; created_by_person?: string; format: string; gap_counts: Record<string, unknown>; id: string; name: string; preview_digest: string; rows_applied: number; rows_recorded: number; rows_total: number; status: "recording" | "completed"; watch: { allow_private_endpoint: boolean; counts: Record<string, unknown>; pending: number; private_egress_cidrs: string[]; requested_at?: string; requested_by?: string; requested_by_person?: string; round: number } })[];
 }
 
 export interface SwitchingImportPreview {
@@ -13335,10 +16724,10 @@ export interface SwitchingImportPreview {
   folders: { conflicts?: string[]; folder: string; key_algorithm?: string; profile: string; renewal_window_days?: number; rows: number }[];
   format: string;
   gap_counts: Record<string, unknown>;
-  items: ({ application?: string; common_name?: string; cutover_approval_required?: boolean; duplicate_of?: number; endpoints?: string[]; fingerprint_sha256?: string; folder?: string; gaps?: string[]; has_pem: boolean; issuer?: string; key_algorithm?: string; known_certificate_id?: string; not_after?: string; outcome: "mapped" | "mapped_with_gaps" | "duplicate" | "unparseable" | "expired" | "withheld"; owner_email?: string; owner_id?: string; owner_name?: string; reason?: string; renewal_window_days?: number; row: number; sans?: string[]; serial?: string; source_route?: SwitchingSourceRoute; unmapped_columns?: string[]; unmapped_count?: number })[];
+  items: ({ application?: string; common_name?: string; cutover_approval_required?: boolean; duplicate_of?: number; endpoints?: string[]; environment?: string; fingerprint_sha256?: string; folder?: string; gaps?: string[]; has_pem: boolean; issuer?: string; key_algorithm?: string; known_certificate_id?: string; not_after?: string; outcome: "mapped" | "mapped_with_gaps" | "duplicate" | "unparseable" | "expired" | "withheld"; owner_email?: string; owner_id?: string; owner_name?: string; reason?: string; renewal_window_days?: number; row: number; sans?: string[]; serial?: string; source_route?: SwitchingSourceRoute; unmapped_columns?: string[]; unmapped_count?: number })[];
   items_truncated: boolean;
   known: number;
-  owners: { application?: string; create: boolean; email: string; name?: string; owner_id?: string; rows: number }[];
+  owners: { application?: string; create: boolean; email: string; environment?: string; missing?: string[]; name?: string; owner_id?: string; rows: number }[];
   rows: number;
 }
 
@@ -13375,6 +16764,7 @@ export interface SwitchingWave {
   can_resume?: boolean;
   created_at: string;
   created_by: string;
+  created_by_person?: string;
   id: string;
   import_id: string;
   issuer?: EndpointIssuer;
@@ -13385,13 +16775,14 @@ export interface SwitchingWave {
   rollback_reason?: string;
   rolled_back_at?: string;
   rolled_back_by?: string;
+  rolled_back_by_person?: string;
   rows: { identity_id: string; identity_status: string; imported_fingerprint_sha256: string; live: boolean; renewal_paused: boolean; reviewed_profile_name?: string; row_number: number; source_route?: SwitchingSourceRoute; target_id: string; trstctl_fingerprints_sha256: string[]; watch_status?: string }[];
   status: "cut_over" | "rolled_back";
   withdrawn?: number;
 }
 
 export interface SwitchingWaveList {
-  items: ({ can_resume?: boolean; created_at: string; created_by: string; id: string; import_id: string; issuer?: EndpointIssuer; issuer_id?: string; name: string; preparing?: boolean; preview_digest: string; rollback_reason?: string; rolled_back_at?: string; rolled_back_by?: string; rows: { identity_id: string; identity_status: string; imported_fingerprint_sha256: string; live: boolean; renewal_paused: boolean; reviewed_profile_name?: string; row_number: number; source_route?: SwitchingSourceRoute; target_id: string; trstctl_fingerprints_sha256: string[]; watch_status?: string }[]; status: "cut_over" | "rolled_back"; withdrawn?: number })[];
+  items: ({ can_resume?: boolean; created_at: string; created_by: string; created_by_person?: string; id: string; import_id: string; issuer?: EndpointIssuer; issuer_id?: string; name: string; preparing?: boolean; preview_digest: string; rollback_reason?: string; rolled_back_at?: string; rolled_back_by?: string; rolled_back_by_person?: string; rows: { identity_id: string; identity_status: string; imported_fingerprint_sha256: string; live: boolean; renewal_paused: boolean; reviewed_profile_name?: string; row_number: number; source_route?: SwitchingSourceRoute; target_id: string; trstctl_fingerprints_sha256: string[]; watch_status?: string }[]; status: "cut_over" | "rolled_back"; withdrawn?: number })[];
 }
 
 export interface SwitchingWavePreview {
@@ -13421,25 +16812,82 @@ export interface SwitchingWaveRollbackRequest {
   reason: string;
 }
 
+export interface SystemConnection {
+  certificate_expires_at?: string;
+  certificate_source?: "built_in" | "operator_files";
+  issuer?: string;
+  issuer_expires_at?: string;
+  minimum_version?: string;
+  name: "api" | "agents" | "signer";
+  protection: "tls" | "mutual_tls" | "local_socket" | "none" | "off";
+}
+
 export interface SystemDependency {
+  advice?: string;
   error?: string;
+  guide?: string;
+  in_readiness: boolean;
   name: string;
   ready: boolean;
+  since?: string;
+  state?: "ok" | "degraded" | "failed";
+  stops?: string;
+  title?: string;
+}
+
+export interface SystemExtension {
+  digest: string;
+  kind: "connector" | "certificate_authority" | "dns";
+  limits?: string[];
+  name: string;
+  publisher: string;
+  rights: string[];
+  version: string;
 }
 
 export interface SystemReadout {
+  approver_gaps?: string[];
   build_date: string;
   commit: string;
+  connections?: SystemConnection[];
   dependencies: SystemDependency[];
   deployment?: DeploymentTriState;
   deployment_key_loaded?: boolean;
+  extensions?: SystemExtension[];
   fips_module_active: boolean;
   go_version: string;
   idempotency_results: IdempotencyResultProtectionReadout;
+  own_organization_only?: boolean;
+  ready?: boolean;
+  recording_notices?: string[];
+  region?: SystemRegionPeer[];
+  replica?: SystemReplica;
   signer_mode: "child" | "external" | "none";
+  silent_sign_ins?: { sessions: number; since: string };
   started_at: string;
+  unbounded_logins?: { issuer: string; method: string }[];
   uptime_seconds: number;
   version: string;
+}
+
+export interface SystemRegionPeer {
+  behind_records: number;
+  behind_seconds: number;
+  held: { from_record: number; reason: string; since?: string; tenant_id: string }[];
+  id: string;
+  last_import_at?: string;
+  problem?: string;
+  problem_since?: string;
+  reachable: boolean;
+  region?: string;
+}
+
+export interface SystemReplica {
+  leader?: string;
+  leader_election: boolean;
+  leader_since?: string;
+  leads: boolean;
+  name: string;
 }
 
 export interface TOTPSeedReplaceRequest {
@@ -13455,10 +16903,11 @@ export interface TSACertificate {
   reason?: string;
   revoked_at?: string;
   serial: string;
-  state: "active" | "retired" | "revoked";
+  state: "active" | "retired" | "revoked" | "ended";
 }
 
 export interface TSACertificateList {
+  ca_certificate_pem: string;
   crl: string;
   items: TSACertificate[];
   ocsp: string;
@@ -13501,7 +16950,17 @@ export interface TSARotation {
 
 export interface TenantCustomRoleRequest {
   description?: string;
+  edit_revision?: string;
   permissions: string[];
+  reason?: string;
+}
+
+export interface TenantDNSNames {
+  can_request: boolean;
+  fixed_names: string[];
+  limited: boolean;
+  names: string[];
+  requested: { at: string; name: string }[];
 }
 
 export interface TenantKeyDomainMigrateRequest {
@@ -13527,6 +16986,7 @@ export interface TenantKeyDomainStatus {
   failure_code?: string;
   generation?: number;
   last_transition_actor?: string;
+  last_transition_actor_person?: string;
   last_transition_at?: string;
   last_transition_evidence_refs: string[];
   last_transition_type?: string;
@@ -13553,6 +17013,7 @@ export interface TenantKeyDomainStatus {
 }
 
 export interface TenantLocalSigninPolicy {
+  edit_revision?: string;
   enabled: boolean;
   identity_provider_configured: boolean;
   identity_provider_session: boolean;
@@ -13560,25 +17021,52 @@ export interface TenantLocalSigninPolicy {
 }
 
 export interface TenantLocalSigninPolicyInput {
+  edit_revision?: string;
   enabled: boolean;
 }
 
 export interface TenantOrganizationName {
+  edit_revision?: string;
   name: string;
 }
 
 export interface TenantSetupChecklist {
   agent_seen: boolean;
   ca_configured: boolean;
+  edit_revision?: string;
   first_workload_certificate: boolean;
   guide_complete: boolean;
   identity_provider_configured: boolean;
   key_backup_confirmed: boolean;
   organization_name: string;
   organization_named: boolean;
+  recording_notices?: string[];
   second_administrator: boolean;
   setup_issuer_id?: string;
   setup_issuer_source?: "" | "deferred" | "private" | "external";
+}
+
+export interface TenantSignIn {
+  draft?: { client_id?: string; client_secret_ref?: string; groups: { group: string; roles: string[] }[]; groups_claim?: string; issuer?: string; kind: "own" | "group"; scopes?: string[] };
+  draft_version: number;
+  edit_revision?: string;
+  fixed_mappings: { claim?: string; group?: string; roles?: string[]; subject?: string; subject_person?: string; tenant_id: string }[];
+  live?: { client_id?: string; client_secret_ref?: string; groups: { group: string; roles: string[] }[]; groups_claim?: string; issuer?: string; kind: "own" | "group"; scopes?: string[] };
+  recordable: boolean;
+  sign_in_path: string;
+  test_path: string;
+  tested: boolean;
+  used: boolean;
+}
+
+export interface TenantSignInInput {
+  client_id: string;
+  client_secret_ref?: string;
+  edit_revision?: string;
+  groups: { group: string; roles: string[] }[];
+  groups_claim?: string;
+  issuer: string;
+  scopes?: string[];
 }
 
 export interface TenantWriteFence {
@@ -13643,8 +17131,29 @@ export interface ThirdPartySecretScanReceipt {
   status: string;
 }
 
+export interface Ticket {
+  certificate_id?: string;
+  channel?: string;
+  id: string;
+  incident_id?: string;
+  number?: string;
+  opened_at: string;
+  problem?: string;
+  state?: string;
+  status: "opening" | "open" | "closing" | "closed" | "failed";
+  summary?: string;
+  system: "servicenow" | "jira";
+  updated_at: string;
+}
+
+export interface TicketCloseRequest {
+  reason: string;
+  transition?: string;
+}
+
 export interface TicketIntakeInput {
   allow_private_endpoint?: boolean;
+  edit_revision?: string;
   enabled?: boolean;
   instance_url: string;
   interval_seconds: number;
@@ -13666,6 +17175,7 @@ export interface TicketIntakeSchedule {
   allow_private_endpoint?: boolean;
   configured: boolean;
   coverage_complete: boolean;
+  edit_revision?: string;
   eligible_count: number;
   enabled: boolean;
   expected_count?: number;
@@ -13697,6 +17207,10 @@ export interface TicketIntakeSchedule {
 
 export interface TicketIntakeScheduleList {
   items: TicketIntakeSchedule[];
+}
+
+export interface TicketList {
+  items: Ticket[];
 }
 
 export interface TokenIntrospection {
@@ -13749,7 +17263,7 @@ export interface TransitHMACRequest {
 }
 
 export interface TransitKey {
-  kind: string;
+  kind: "aead" | "hmac" | "sign";
   min_available_version?: number;
   name: string;
   version: number;
@@ -13765,7 +17279,7 @@ export interface TransitKeyList {
 }
 
 export interface TransitKeyRequest {
-  kind: string;
+  kind: "aead" | "hmac" | "sign";
   name: string;
 }
 
@@ -13860,6 +17374,7 @@ export interface UncertainDelivery {
   purpose: string;
   ref: number;
   releasable: boolean;
+  release?: { approval_request_id: string; approved: boolean };
   state: string;
   unresolved: number;
   unresolved_agent_attempts: number;
@@ -13867,7 +17382,7 @@ export interface UncertainDelivery {
 }
 
 export interface UncertainDeliveryList {
-  items: { age_seconds: number; attempts: number; blocks_offboarding: boolean; blocks_restore: boolean; destination: string; not_releasable_because?: string; oldest_at: string; purpose: string; ref: number; releasable: boolean; state: string; unresolved: number; unresolved_agent_attempts: number; unresolved_markers: number }[];
+  items: { age_seconds: number; attempts: number; blocks_offboarding: boolean; blocks_restore: boolean; destination: string; not_releasable_because?: string; oldest_at: string; purpose: string; ref: number; releasable: boolean; release?: { approval_request_id: string; approved: boolean }; state: string; unresolved: number; unresolved_agent_attempts: number; unresolved_markers: number }[];
   next_cursor?: string;
 }
 
@@ -13877,6 +17392,7 @@ export interface UncertainDeliveryRelease {
   approval_request_id: string;
   approval_status: string;
   approvers?: string[];
+  approvers_people?: string[];
   destination: string;
   expires_at: string;
   intent_digest: string;
@@ -13884,6 +17400,7 @@ export interface UncertainDeliveryRelease {
   ref: number;
   released_at?: string;
   released_by?: string;
+  released_by_person?: string;
   released_markers: number;
   required_approvals: number;
   sole_operator: boolean;
@@ -13891,15 +17408,16 @@ export interface UncertainDeliveryRelease {
 }
 
 export interface UncertainDeliveryReleaseInput {
-  acknowledge: string;
+  acknowledge?: string;
   approval_request_id?: string;
-  reason: string;
+  reason?: string;
 }
 
 export interface UnownedIdentity {
   detail?: string;
   identity_id: string;
   name: string;
+  owner_id?: string;
   reason: "no_owner" | "owner_missing_application_model" | "ownership_never_attested" | "ownership_attestation_stale";
   status?: string;
 }
@@ -13908,6 +17426,12 @@ export interface UnownedQueue {
   counts: Record<string, unknown>;
   guidance: string;
   items: UnownedIdentity[];
+  next_cursor?: string;
+  records?: { id: string; kind: string; name: string }[];
+  records_complete?: boolean;
+  records_notice?: string;
+  records_total?: number;
+  records_truncated_sources?: string[];
   total: number;
 }
 
@@ -13988,10 +17512,18 @@ export interface UpgradePreflight {
   lock_held: boolean;
   newer_than_binary: number[];
   pending: { destructive: boolean; name: string; transactional: boolean; version: number }[];
+  read_model_complete_through_record?: number;
   ready: boolean;
+  recovery_mode?: "standalone" | "external" | "custom";
   rollback: { detail: string; method: "none" | "rerun" | "redeploy_previous_binary" | "restore_backup" };
   schema_version: number;
   warnings: { code: string; detail: string }[];
+}
+
+export interface UpgradeWindow {
+  days: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
+  minutes: number;
+  start: string;
 }
 
 export interface UrgentRiskProjectionSummary {
@@ -14055,6 +17587,8 @@ export interface ValidityReadinessExport {
 }
 
 export interface ValidityReadinessProfile {
+  default_days?: number;
+  default_validity?: string;
   max_validity: string;
   name: string;
   public_tls: boolean;
@@ -14068,7 +17602,7 @@ export interface ValidityReadinessProfileStep {
   effective: string;
   flagged: boolean;
   max_days: number;
-  reason?: "no_validity_ceiling" | "requested_validity_exceeds_maximum";
+  reason?: "no_validity_ceiling" | "requested_validity_exceeds_maximum" | "default_validity_exceeds_maximum";
 }
 
 export interface ValidityReadinessReport {
@@ -14148,10 +17682,12 @@ export interface WorkloadAttesterTrustSource {
   allowed_owner_ids?: string[];
   allowed_owners: string[];
   allowed_repository_ids?: string[];
+  allowed_service_accounts?: string[];
   audience?: string;
   authority_pending?: boolean;
   configured_enabled: boolean;
   created_at: string;
+  edit_revision?: string;
   enabled: boolean;
   expected_nonce_base64?: string;
   id: string;
@@ -14182,7 +17718,9 @@ export interface WorkloadAttesterTrustSourceRequest {
   allowed_owner_ids?: string[];
   allowed_owners?: string[];
   allowed_repository_ids?: string[];
+  allowed_service_accounts?: string[];
   audience?: string;
+  edit_revision?: string;
   enabled?: boolean;
   expected_nonce_base64?: string;
   issuer?: string;
@@ -14215,6 +17753,55 @@ export interface WorkloadAttesterTrustSourceRotated {
   trust_source: WorkloadAttesterTrustSource;
 }
 
+export interface WorkloadAttesterTrustSourceTestRequest {
+  payload_base64: string;
+}
+
+export interface WorkloadAttesterTrustSourceTestResult {
+  accepted: boolean;
+  reason: string;
+  selectors: string[];
+  subject: string;
+  subject_person?: string;
+}
+
+export interface WorkloadCertificate {
+  not_after: string;
+  revoked: boolean;
+  serial: string;
+}
+
+export interface WorkloadIdentity {
+  certificates: WorkloadCertificate[];
+  entry_present: boolean;
+  held: boolean;
+  held_at?: string;
+  held_by?: string;
+  host: string;
+  host_took_change_at?: string;
+  host_up_to_date: boolean;
+  last_issued_at?: string;
+  lifetime_seconds?: number;
+  reason?: string;
+  selectors?: string[];
+  spiffe_id: string;
+}
+
+export interface WorkloadIdentityList {
+  items: WorkloadIdentity[];
+}
+
+export interface WorkloadIdentityReleaseRequest {
+  reason: string;
+  spiffe_id: string;
+}
+
+export interface WorkloadIdentityRevokeRequest {
+  reason?: string;
+  serial?: string;
+  spiffe_id: string;
+}
+
 export interface WorkloadJWTKey {
   activates_at?: string;
   generation: number;
@@ -14231,4 +17818,13 @@ export interface WorkloadJWTKeyRotateRequest {
 
 export interface WorkloadJWTKeys {
   keys: WorkloadJWTKey[];
+}
+
+export interface WorkloadRevocationPlan {
+  certificates: WorkloadCertificate[];
+  consequences: string[];
+  held: boolean;
+  hosts: string[];
+  last_expiry: string;
+  spiffe_id: string;
 }

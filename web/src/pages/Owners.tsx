@@ -1,5 +1,11 @@
 import { type ReactNode, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
+import { useOwnershipPage } from "@/components/ownership/useOwnershipPage";
+import { ExpiryCoverage } from "@/components/ownership/ExpiryCoverage";
+import { OwnerExpiryCheck } from "@/components/ownership/OwnerExpiryCheck";
+import { newIdempotencyKey } from "@/lib/apiTransport";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { z } from "zod";
 import { api, type Owner, type OwnershipAttribution, type OwnershipAttributionItem, type OwnershipException } from "@/lib/api";
 import { OwnershipConflictsPanel } from "@/components/OwnershipConflictsPanel";
@@ -11,15 +17,17 @@ import { PageHeader } from "@/components/PageHeader";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
+import { OwnerEditor } from "@/components/ownership/OwnerEditor";
+import { acceptanceKey } from "@/components/ownership/OwnerResponsibility";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ToastProvider";
 import { OrphanGovernance } from "@/components/nhi";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
+import { who } from "@/lib/people";
 
-const ownerKinds: Owner["kind"][] = ["user", "team", "workload", "service", "vendor"];
 type OwnerDisclosure = "directory" | "gaps" | "evidence";
 
 function emptyOwnershipAttribution(): OwnershipAttribution {
@@ -38,9 +46,9 @@ function readOwnershipAttribution(): Promise<OwnershipAttribution> {
 // an owner nobody has re-confirmed are three different pieces of work, and the
 // middle one is the one people miss — it looks owned until somebody needs a
 // blast radius.
-function UnownedQueuePanel() {
+function UnownedQueuePanel({ canWrite, directory, onReview }: { canWrite: boolean; directory: ReadonlyMap<string, Owner>; onReview: (id: string) => void }) {
   const { t, formatDate } = useTranslation();
-  const queue = useApiQuery(["unowned-identities"], api.unownedIdentities);
+  const queue = useOwnershipPage("unowned-identities", api.unownedIdentities);
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [exceptionTarget, setExceptionTarget] = useState<{ identity_id: string; name: string; allowGrant: boolean } | null>(null);
@@ -63,6 +71,20 @@ function UnownedQueuePanel() {
   // like, and reading .slice on it takes down the whole Owners page rather than
   // hiding one panel.
   const items = data?.items ?? [];
+  if (queue.error)
+    return (
+      <div role="alert" className="space-y-2">
+        <p>{t("owners.readiness.pageUnavailable")}</p>
+        <Button type="button" variant="outline" onClick={queue.refetch}>
+          {t("owners.readiness.retryPage")}
+        </Button>
+        {queue.previous && (
+          <Button type="button" variant="outline" onClick={queue.previous}>
+            {t("owners.cockpit.queue.previous")}
+          </Button>
+        )}
+      </div>
+    );
   if (!data) return null;
   const activeExceptions = exceptionHistory.data?.filter((entry) => entry.active) ?? [];
   function inspectExceptionHistory() {
@@ -170,27 +192,57 @@ function UnownedQueuePanel() {
             {t("owners.readiness.lookupHistory")}
           </Button>
         </form>
-        {items.length === 0 && <p className="text-sm text-muted-foreground">{t("owners.readiness.noGaps")}</p>}
+        {items.length === 0 && <p className="text-sm text-muted-foreground">{t(queue.previous ? "owners.readiness.emptyPage" : "owners.readiness.noGaps")}</p>}
         <ul className="space-y-2 text-sm">
-          {items.slice(0, 25).map((item) => (
-            <li key={item.identity_id} className="border-b border-border pb-2 last:border-0">
-              <span className="font-mono text-xs">{item.name}</span>
-              <span className="mt-1 block text-caption text-muted-foreground">{item.detail}</span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="mt-2"
-                onClick={() => {
-                  setExceptionTarget({ identity_id: item.identity_id, name: item.name, allowGrant: true });
-                  setExceptionError(null);
-                }}
-              >
-                {t("owners.readiness.grantTemporary")}
-              </Button>
-            </li>
-          ))}
+          {items.map((item) => {
+            const owner = item.reason !== "no_owner" && item.owner_id ? directory.get(item.owner_id) : undefined;
+            return (
+              <li key={item.identity_id} className="border-b border-border pb-2 last:border-0">
+                <span className="break-all font-mono text-xs">{item.name}</span>
+                <span className="mt-1 block text-caption text-muted-foreground">{item.detail}</span>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {owner && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-auto max-w-full whitespace-normal break-all"
+                      aria-label={t("owners.readiness.reviewFor", { owner: owner.name, identity: item.name })}
+                      onClick={() => onReview(owner.id)}
+                    >
+                      {t("owners.readiness.reviewOwner", { owner: owner.name })}
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    aria-label={canWrite ? undefined : t("owners.viewerHistory", { name: item.name })}
+                    onClick={() => {
+                      setExceptionTarget({ identity_id: item.identity_id, name: item.name, allowGrant: canWrite });
+                      setExceptionError(null);
+                    }}
+                  >
+                    {t(canWrite ? "owners.readiness.grantTemporary" : "owners.readiness.lookupHistory")}
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
         </ul>
+        {(queue.previous || queue.next) && (
+          <div className="flex flex-wrap gap-2 items-center">
+            <span role="status" className="text-caption text-muted-foreground">
+              {t("owners.readiness.pageScope", { number: String(queue.number) })}
+            </span>
+            <Button type="button" size="sm" variant="outline" disabled={queue.fetching || !queue.previous} onClick={queue.previous}>
+              {t("owners.cockpit.queue.previous")}
+            </Button>
+            <Button type="button" size="sm" variant="outline" disabled={queue.fetching || !queue.next} onClick={queue.next}>
+              {t("owners.cockpit.queue.next")}
+            </Button>
+          </div>
+        )}
         {items.length > 0 && <p className="text-caption text-muted-foreground">{data.guidance}</p>}
       </section>
       <Dialog
@@ -222,21 +274,21 @@ function UnownedQueuePanel() {
                 <p>{entry.reason}</p>
                 <p className="text-caption text-muted-foreground">
                   {t("owners.readiness.exceptionEvidence", {
-                    actor: entry.granted_by,
+                    actor: who(entry.granted_by, entry.granted_by_person),
                     date: formatDate(entry.expires_at),
                   })}
                 </p>
                 {entry.revoked_at && (
                   <p className="text-caption text-muted-foreground">
                     {t("owners.readiness.revocationEvidence", {
-                      actor: entry.revoked_by ?? t("owners.readiness.unknownActor"),
+                      actor: who(entry.revoked_by, entry.revoked_by_person) ?? t("owners.readiness.unknownActor"),
                       date: formatDate(entry.revoked_at),
                       reason: entry.revocation_reason ?? "",
                     })}
                   </p>
                 )}
                 <p className="font-mono text-xs">{entry.id}</p>
-                {entry.active && revokeTargetID !== entry.id && (
+                {canWrite && entry.active && revokeTargetID !== entry.id && (
                   <Button
                     type="button"
                     variant="outline"
@@ -250,7 +302,7 @@ function UnownedQueuePanel() {
                     {t("owners.readiness.revokeException")}
                   </Button>
                 )}
-                {entry.active && revokeTargetID === entry.id && (
+                {canWrite && entry.active && revokeTargetID === entry.id && (
                   <form
                     className="grid gap-2"
                     onSubmit={(event) => {
@@ -282,7 +334,7 @@ function UnownedQueuePanel() {
             {exceptionHistory.data?.length === 0 && !exceptionTarget.allowGrant && (
               <p className="text-sm text-muted-foreground">{t("owners.readiness.noHistory")}</p>
             )}
-            {exceptionTarget.allowGrant && exceptionHistory.data && activeExceptions.length === 0 && (
+            {canWrite && exceptionTarget.allowGrant && exceptionHistory.data && activeExceptions.length === 0 && (
               <form
                 className="grid gap-4"
                 onSubmit={(event) => {
@@ -334,40 +386,56 @@ function UnownedQueuePanel() {
 }
 
 export function Owners() {
+  const { user } = useAuth();
+  const canWrite = hasPermission(user, "owners:write");
+  const [params] = useSearchParams();
+  // Drop pending forms and selections when the operator, access or linked owner changes.
+  return <OwnerWorkspace key={JSON.stringify([user?.tenant_id, user?.subject, canWrite, params.get("owner")])} canWrite={canWrite} />;
+}
+
+function OwnerWorkspace({ canWrite }: { canWrite: boolean }) {
+  const { user } = useAuth();
   const { t, formatDate } = useTranslation();
   const [searchParams] = useSearchParams();
-  const [query, setQuery] = useState(() => searchParams.get("owner") ?? searchParams.get("q") ?? "");
+  const navigate = useNavigate();
+  const ownerID = searchParams.get("owner");
+  // A page that needs an owner sends the person here with the page to come back to.
+  const returnTo = searchParams.get("return");
+  const [query, setQuery] = useState(() => ownerID ?? searchParams.get("q") ?? "");
   const [kind, setKind] = useState(() => searchParams.get("kind") ?? "all");
+  const [notAccepted, setNotAccepted] = useState(() => searchParams.get("acceptance") === "not_accepted");
   // S-C5a pilot: the query layer replaces useResource — the cache is the one
   // source of row truth, mutations write through setQueryData for instant UI
   // and invalidate for server truth (the refetch useResource never had).
   const queryClient = useQueryClient();
   const { data, loading, error } = useApiQuery(["owners"], api.owners);
   const attribution = useApiQuery(["ownership-attribution"], readOwnershipAttribution);
-  const readiness = useApiQuery(["unowned-identities"], api.unownedIdentities);
+  const readiness = useApiQuery(["unowned-identities"], () => api.unownedIdentities());
   const { toast } = useToast();
   const rows = data;
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editTarget, setEditTarget] = useState<Owner | null>(null);
-  const [editName, setEditName] = useState("");
-  const [editKind, setEditKind] = useState<Owner["kind"]>("user");
-  const [editEmail, setEditEmail] = useState("");
-  const [editApplicationID, setEditApplicationID] = useState("");
-  const [editService, setEditService] = useState("");
-  const [editBusinessUnit, setEditBusinessUnit] = useState("");
-  const [editEnvironment, setEditEnvironment] = useState("");
-  const [editEscalationChain, setEditEscalationChain] = useState("");
+  const addKind = searchParams.get("add");
+  const [editor, setEditor] = useState<{ owner?: Owner; kind: Owner["kind"] } | null>(
+    canWrite && (addKind === "user" || addKind === "team") ? { kind: addKind } : null,
+  );
   const [attestingID, setAttestingID] = useState<string | null>(null);
-  const [editBusy, setEditBusy] = useState(false);
-  const [editError, setEditError] = useState<string | null>(null);
-  const [editAttestOnCreate, setEditAttestOnCreate] = useState(true);
   const [deleteTarget, setDeleteTarget] = useState<Owner | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [open, setOpen] = useState<Record<OwnerDisclosure, boolean>>({ directory: false, gaps: false, evidence: false });
+  const [open, setOpen] = useState<Record<OwnerDisclosure, boolean>>({
+    directory: !!ownerID,
+    gaps: false,
+    evidence: searchParams.get("status") === "orphaned",
+  });
   const owners = useMemo(() => rows ?? [], [rows]);
-  const attributionRows = useMemo(() => attribution.data?.items ?? [], [attribution.data]);
+  const tenantID = user?.tenant_id;
+  const directory = useMemo(
+    () => new Map(owners.filter((owner) => tenantID && owner.tenant_id === tenantID).map((owner) => [owner.id, owner] as const)),
+    [owners, tenantID],
+  );
+  // A link from a count of records without an owner opens exactly those records.
+  const orphanedOnly = searchParams.get("status") === "orphaned";
+  const attributionRows = useMemo(() => (attribution.data?.items ?? []).filter((item) => !orphanedOnly || !item.owner), [attribution.data, orphanedOnly]);
   const attributionColumns = useMemo<DataGridColumn<OwnershipAttributionItem>[]>(
     () => [
       { id: "display_name", header: t("owners.attribution.nhi"), cell: (item) => item.display_name },
@@ -379,34 +447,32 @@ export function Owners() {
     [t],
   );
   const kinds = useMemo(() => Array.from(new Set(owners.map((owner) => owner.kind).filter(Boolean))).sort(), [owners]);
-  const filteredOwners = useMemo(() => filterOwners(owners, query, kind), [kind, owners, query]);
-
+  const selectedOwner = ownerID ? directory.get(ownerID) : undefined;
+  // A stale link must never become a name or email search. Only an explicit
+  // change to the search box should broaden the result beyond this owner.
+  const linked = !!ownerID && query === ownerID;
+  const filteredOwners = useMemo(() => {
+    if (!linked) return filterOwners(owners, query, kind).filter((owner) => !notAccepted || (owner.acceptance && owner.acceptance !== "accepted"));
+    return selectedOwner && (kind === "all" || selectedOwner.kind === kind) ? [selectedOwner] : [];
+  }, [kind, notAccepted, owners, query, linked, selectedOwner]);
   function openEdit(owner: Owner) {
-    setEditTarget(owner);
-    setEditName(owner.name);
-    setEditKind(owner.kind);
-    setEditEmail(owner.email ?? "");
-    setEditApplicationID(owner.application_id ?? "");
-    setEditService(owner.service ?? "");
-    setEditBusinessUnit(owner.business_unit ?? "");
-    setEditEnvironment(owner.environment ?? "");
-    setEditEscalationChain((owner.escalation_chain ?? []).join("\n"));
-    setEditError(null);
-    setEditorOpen(true);
+    setEditor({ owner, kind: owner.kind });
   }
 
-  function openCreate() {
-    setEditTarget(null);
-    setEditName("");
-    setEditKind("team");
-    setEditEmail("");
-    setEditApplicationID("");
-    setEditService("");
-    setEditBusinessUnit("");
-    setEditEnvironment("");
-    setEditEscalationChain("");
-    setEditError(null);
-    setEditorOpen(true);
+  function openCreate(kind: Owner["kind"] = "team") {
+    setEditor({ kind });
+  }
+
+  function focusOwnerDirectory(id: string) {
+    setEditor(null);
+    if (returnTo?.startsWith("/") && !returnTo.startsWith("//")) {
+      navigate(returnTo);
+      return;
+    }
+    setQuery(id);
+    setKind("all");
+    setOpen((current) => ({ ...current, directory: true }));
+    window.requestAnimationFrame(() => document.getElementById("owner-search")?.focus());
   }
 
   function openDelete(owner: Owner) {
@@ -415,54 +481,13 @@ export function Owners() {
     setDeleteError(null);
   }
 
-  async function submitEdit() {
-    const name = editName.trim();
-    if (!name) {
-      setEditError("Name is required.");
-      return;
-    }
-    setEditBusy(true);
-    setEditError(null);
-    try {
-      const input = {
-        name,
-        kind: editKind,
-        email: editEmail.trim() || undefined,
-        application_id: editApplicationID.trim() || undefined,
-        service: editService.trim() || undefined,
-        business_unit: editBusinessUnit.trim() || undefined,
-        environment: editEnvironment.trim() || undefined,
-        escalation_chain: editEscalationChain
-          .split("\n")
-          .map((entry) => entry.trim())
-          .filter(Boolean),
-      };
-      let updated = editTarget ? await api.updateOwner(editTarget.id, input) : await api.createOwner(input);
-      if (!editTarget && editAttestOnCreate) {
-        // The person filling this form is the human decision the lifecycle
-        // requires: an owner without a current attestation cannot receive a
-        // deployed credential, and the endpoint preview now says so.
-        updated = await api.attestOwner(updated.id);
-      }
-      queryClient.setQueryData<Owner[]>(["owners"], (current) => {
-        if (!current) return current;
-        return editTarget ? current.map((owner) => (owner.id === updated.id ? updated : owner)) : [...current, updated];
-      });
-      void queryClient.invalidateQueries({ queryKey: ["owners"] });
-      setEditTarget(null);
-      setEditorOpen(false);
-      toast({ kind: "success", title: editTarget ? t("parity.ownerUpdated_07b92f") : t("owners.readiness.created"), description: updated.name });
-    } catch (err) {
-      setEditError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setEditBusy(false);
-    }
-  }
-
   async function attestOwner(owner: Owner) {
     setAttestingID(owner.id);
     try {
-      const updated = await api.attestOwner(owner.id);
+      if (!user) return;
+      const updated = await api.attestOwner(owner.id, newIdempotencyKey(), { tenant_id: user.tenant_id, subject: user.subject });
+      if (updated.id !== owner.id || updated.tenant_id !== user.tenant_id || !updated.ownership_attested || !updated.ownership_current)
+        throw new Error(t("owners.readiness.attestFailed"));
       queryClient.setQueryData<Owner[]>(["owners"], (current) => current?.map((item) => (item.id === updated.id ? updated : item)));
       void queryClient.invalidateQueries({ queryKey: ["unowned-identities"] });
       toast({ kind: "success", title: t("owners.readiness.attested"), description: updated.name });
@@ -511,6 +536,15 @@ export function Owners() {
                 ? t("owners.readiness.due")
                 : t("owners.readiness.needsAttestation")
               : t("owners.readiness.incomplete")}
+        </span>
+      ),
+    },
+    {
+      id: "acceptance",
+      header: t("owners.role.heading"),
+      cell: (owner) => (
+        <span className={owner.acceptance === "accepted" ? "text-status-success" : owner.acceptance ? "text-risk-critical" : "text-muted-foreground"}>
+          {owner.acceptance ? t(acceptanceKey(owner.acceptance)) : t("owners.role.acceptance.nobody")}
         </span>
       ),
     },
@@ -565,6 +599,26 @@ export function Owners() {
     },
   ];
 
+  const coverage =
+    loading || attribution.loading ? (
+      <LoadingState>{t("owners.design.checkingCoverage")}</LoadingState>
+    ) : error || attribution.error ? (
+      <ErrorState title={t("owners.design.coverageError")}>{error || attribution.error}</ErrorState>
+    ) : (
+      <OwnershipCockpit
+        key={searchParams.get("certificate") ?? ""}
+        requestedCertificate={searchParams.get("certificate") ?? undefined}
+        owners={owners}
+        attribution={attribution.data ?? emptyOwnershipAttribution()}
+        readiness={readiness.data ?? undefined}
+        canWrite={canWrite}
+        onCreateOwner={openCreate}
+        onEditOwner={openEdit}
+        onAttestOwner={(owner) => void attestOwner(owner)}
+        attestingID={attestingID}
+      />
+    );
+
   return (
     <section aria-labelledby="owners-heading" className="space-y-4">
       <PageHeader
@@ -573,25 +627,38 @@ export function Owners() {
         description={t("owners.design.answer")}
         technicalDetails={t("owners.design.technicalDetails")}
         actions={
-          <Button type="button" onClick={openCreate}>
-            {t("owners.readiness.add")}
-          </Button>
+          canWrite && (
+            <Button type="button" onClick={() => openCreate()}>
+              {t("owners.readiness.add")}
+            </Button>
+          )
         }
       />
 
-      {loading || attribution.loading ? (
-        <LoadingState>{t("owners.design.checkingCoverage")}</LoadingState>
-      ) : error || attribution.error ? (
-        <ErrorState title={t("owners.design.coverageError")}>{error || attribution.error}</ErrorState>
-      ) : (
-        <OwnershipCockpit
-          owners={owners}
-          attribution={attribution.data ?? emptyOwnershipAttribution()}
-          readiness={readiness.data ?? undefined}
-          onCreateOwner={openCreate}
-          onEditOwner={openEdit}
-          onAttestOwner={(owner) => void attestOwner(owner)}
-          attestingID={attestingID}
+      {!canWrite && <p className="text-sm text-muted-foreground">{t("owners.viewerHelp")}</p>}
+      {selectedOwner && !loading && !error && (
+        <section aria-label={t("owners.expiry.focus", { name: selectedOwner.name })} className="grid gap-3 rounded-panel border border-border p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-semibold">{t("owners.expiry.focus", { name: selectedOwner.name })}</h2>
+              <p className="break-all text-sm">{selectedOwner.email || t("owners.expiry.missing")}</p>
+            </div>
+            {canWrite && (
+              <Button type="button" variant="outline" size="sm" onClick={() => openEdit(selectedOwner)}>
+                {t("owners.expiry.edit")}
+              </Button>
+            )}
+          </div>
+          <OwnerExpiryCheck owner={selectedOwner} />
+        </section>
+      )}
+      {!ownerID && coverage}
+      {user && hasPermission(user, "owners:read") && hasPermission(user, "notifications:read") && !loading && !error && (
+        <ExpiryCoverage
+          key={JSON.stringify([user.tenant_id, user.subject, canWrite, hasPermission(user, "notifications:write")])}
+          user={user}
+          directory={directory}
+          canEdit={canWrite}
         />
       )}
 
@@ -601,7 +668,7 @@ export function Owners() {
         onToggle={(value) => setOpen((current) => ({ ...current, directory: value }))}
       >
         <div className="grid gap-4">
-          <p className="max-w-3xl text-sm text-muted-foreground">{t("owners.design.directoryHelp")}</p>
+          <p className="max-w-3xl text-sm text-muted-foreground">{t(canWrite ? "owners.design.directoryHelp" : "owners.viewerDirectory")}</p>
           {loading && <LoadingState>{translateNow("source.loading.owners.8fcc1cacd9")}</LoadingState>}
           {error && <ErrorState title={translateNow("source.could.not.load.owners.f32406fb21")}>{error}</ErrorState>}
           {rows && (
@@ -634,6 +701,10 @@ export function Owners() {
                     ))}
                   </select>
                 </label>
+                <label className="flex items-center gap-2 pb-2 text-body font-medium" htmlFor="owner-not-accepted">
+                  <Checkbox id="owner-not-accepted" checked={notAccepted} onChange={(event) => setNotAccepted(event.target.checked)} />
+                  {t("owners.role.filter.notAccepted")}
+                </label>
                 <p className="pb-2 text-caption text-muted-foreground">
                   {translateNow("source.showing.d604310a78")} {filteredOwners.length} {translateNow("source.of.28391d3bc6")} {rows.length}
                 </p>
@@ -642,22 +713,36 @@ export function Owners() {
               <DataGrid
                 ariaLabel="Credential owners"
                 rows={filteredOwners}
-                columns={columns}
+                columns={canWrite ? columns : columns.filter((column) => column.id !== "actions")}
                 getRowId={(owner) => owner.id}
                 state={filteredOwners.length === 0 ? "empty" : "ready"}
-                stateTitle={rows.length === 0 ? t("owners.design.noOwners") : t("owners.design.noOwnerMatches")}
-                stateMessage={rows.length === 0 ? t("owners.design.noOwnersHelp") : t("owners.design.noOwnerMatchesHelp")}
+                stateTitle={
+                  linked && !selectedOwner
+                    ? t("owners.design.unavailableOwner")
+                    : rows.length === 0
+                      ? t("owners.design.noOwners")
+                      : t("owners.design.noOwnerMatches")
+                }
+                stateMessage={
+                  linked && !selectedOwner
+                    ? t("owners.design.unavailableOwnerHelp")
+                    : rows.length === 0
+                      ? t(canWrite ? "owners.design.noOwnersHelp" : "owners.viewerEmpty")
+                      : t("owners.design.noOwnerMatchesHelp")
+                }
               />
             </>
           )}
         </div>
       </OwnerDetails>
 
+      {ownerID && coverage}
+
       <OwnerDetails title={t("owners.design.disclosure.gaps")} open={open.gaps} onToggle={(value) => setOpen((current) => ({ ...current, gaps: value }))}>
         <div className="grid gap-4">
-          <p className="max-w-3xl text-sm text-muted-foreground">{t("owners.design.gapsHelp")}</p>
+          <p className="max-w-3xl text-sm text-muted-foreground">{t(canWrite ? "owners.design.gapsHelp" : "owners.viewerGaps")}</p>
           <OrphanGovernance owners={owners} />
-          <UnownedQueuePanel />
+          <UnownedQueuePanel canWrite={canWrite} directory={directory} onReview={focusOwnerDirectory} />
         </div>
       </OwnerDetails>
 
@@ -670,7 +755,7 @@ export function Owners() {
           <p className="max-w-3xl text-sm text-muted-foreground">{t("owners.design.evidenceRule")}</p>
           <CMDBSyncPanel />
           <OwnershipCSVImport />
-          <OwnershipConflictsPanel />
+          <OwnershipConflictsPanel canWrite={canWrite} />
           {attribution.loading && <LoadingState>{t("owners.attribution.loading")}</LoadingState>}
           {attribution.error && <ErrorState title={t("owners.attribution.error")}>{attribution.error}</ErrorState>}
           {attribution.data && (
@@ -678,6 +763,11 @@ export function Owners() {
               <h2 id="owner-attribution-heading" className="text-title font-semibold">
                 {t("owners.attribution.heading")}
               </h2>
+              {orphanedOnly && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {t("owners.attribution.orphanedOnly", { count: attributionRows.length })}
+                </p>
+              )}
               <DataGrid
                 ariaLabel={t("owners.attribution.ariaLabel")}
                 rows={attributionRows}
@@ -692,139 +782,12 @@ export function Owners() {
         </div>
       </OwnerDetails>
 
-      <Dialog
-        open={editorOpen}
-        onClose={() => {
-          if (!editBusy) setEditorOpen(false);
-        }}
-        titleId="owner-edit-title"
-        // Preserve the centering transform so the bounded panel can scroll its
-        // full form and footer inside the viewport.
-        panelAnimation="none"
-        panelClassName="fixed left-1/2 top-1/2 grid max-h-[calc(100dvh-2rem)] w-[min(92vw,30rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-panel border border-border bg-card p-5 shadow-elevation3"
-      >
-        {editorOpen && (
-          <form
-            className="grid gap-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submitEdit();
-            }}
-          >
-            <h2 id="owner-edit-title" className="text-title font-semibold">
-              {editTarget ? t("owners.readiness.editTitle", { name: editTarget.name }) : t("owners.readiness.add")}
-            </h2>
-            {!editTarget && <p className="text-sm text-muted-foreground">{t("owners.design.assignHelp")}</p>}
-            <label className="grid gap-1 text-body font-medium" htmlFor="owner-edit-name">
-              {translateNow("source.name.dcd1d5223f")}
-              <input
-                id="owner-edit-name"
-                className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body font-normal"
-                value={editName}
-                onChange={(event) => setEditName(event.target.value)}
-                required
-              />
-            </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="owner-edit-kind">
-              {translateNow("source.owner.kind.eb9923cec7")}
-              <Select id="owner-edit-kind" className="font-normal" value={editKind} onChange={(event) => setEditKind(event.target.value as Owner["kind"])}>
-                {ownerKinds.map((ownerKind) => (
-                  <option key={ownerKind} value={ownerKind}>
-                    {ownerKind}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="owner-edit-email">
-              {t("parity.emailOptional_5c10b5")}
-              <input
-                id="owner-edit-email"
-                type="email"
-                className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body font-normal"
-                value={editEmail}
-                onChange={(event) => setEditEmail(event.target.value)}
-              />
-            </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="owner-edit-application">
-              {t("owners.readiness.applicationID")}
-              <input
-                id="owner-edit-application"
-                className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body font-normal"
-                value={editApplicationID}
-                onChange={(event) => setEditApplicationID(event.target.value)}
-                placeholder={t("owners.readiness.applicationPlaceholder")}
-              />
-            </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="owner-edit-service">
-              {t("owners.readiness.service")}
-              <input
-                id="owner-edit-service"
-                className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body font-normal"
-                value={editService}
-                onChange={(event) => setEditService(event.target.value)}
-              />
-            </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="owner-edit-business-unit">
-              {t("owners.readiness.businessUnit")}
-              <input
-                id="owner-edit-business-unit"
-                className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body font-normal"
-                value={editBusinessUnit}
-                onChange={(event) => setEditBusinessUnit(event.target.value)}
-              />
-            </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="owner-edit-environment">
-              {t("owners.readiness.environment")}
-              <input
-                id="owner-edit-environment"
-                className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body font-normal"
-                value={editEnvironment}
-                onChange={(event) => setEditEnvironment(event.target.value)}
-                placeholder={t("owners.readiness.environmentPlaceholder")}
-              />
-            </label>
-            <label className="grid gap-1 text-body font-medium" htmlFor="owner-edit-escalation">
-              {t("owners.readiness.escalation")}
-              <Textarea
-                id="owner-edit-escalation"
-                className="min-h-24 font-mono font-normal"
-                value={editEscalationChain}
-                onChange={(event) => setEditEscalationChain(event.target.value)}
-              />
-            </label>
-            {!editTarget && (
-              <div className="rounded-control border border-border bg-muted/30 p-3 text-sm">
-                <label className="flex items-start gap-3 font-medium" htmlFor="owner-edit-attest">
-                  <input
-                    id="owner-edit-attest"
-                    className="mt-1 size-4"
-                    type="checkbox"
-                    checked={editAttestOnCreate}
-                    aria-describedby="owner-edit-attest-help"
-                    onChange={(event) => setEditAttestOnCreate(event.target.checked)}
-                  />
-                  <span>{t("owners.readiness.attestOnCreate")}</span>
-                </label>
-                <p id="owner-edit-attest-help" className="mt-1 pl-7 text-muted-foreground">
-                  {t("owners.readiness.attestOnCreateHelp")}
-                </p>
-              </div>
-            )}
-            {editError && <p className="text-sm font-medium text-risk-critical">{editError}</p>}
-            <div className="flex flex-wrap justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={() => setEditorOpen(false)} disabled={editBusy}>
-                {translateNow("source.cancel.19766ed6cc")}
-              </Button>
-              <Button type="submit" disabled={editBusy}>
-                {editTarget ? t("parity.saveOwner_b67638") : t("owners.readiness.create")}
-              </Button>
-            </div>
-          </form>
-        )}
-      </Dialog>
+      {canWrite && editor && (
+        <OwnerEditor key={`${editor.owner?.id ?? "new"}:${editor.kind}`} {...editor} close={() => setEditor(null)} review={focusOwnerDirectory} />
+      )}
 
       <Dialog
-        open={deleteTarget !== null}
+        open={canWrite && deleteTarget !== null}
         onClose={() => {
           if (!deleteBusy) setDeleteTarget(null);
         }}
@@ -895,6 +858,10 @@ function OwnerDetails({ title, open, onToggle, children }: { title: string; open
 
 function filterOwners(owners: Owner[], query: string, kind: string): Owner[] {
   const needle = query.trim().toLowerCase();
+  // A direct review must not include another record that happens to quote
+  // this ID in a name or email address.
+  const exact = needle && owners.find((owner) => owner.id.toLowerCase() === needle && (kind === "all" || owner.kind === kind));
+  if (exact) return [exact];
   return owners.filter((owner) => {
     const matchesKind = kind === "all" || owner.kind === kind;
     if (!matchesKind) return false;

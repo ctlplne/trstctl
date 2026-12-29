@@ -1,0 +1,72 @@
+{{- if and .Values.networkPolicy.enabled (or .Values.backup.enabled .Values.restore.enabled) }}
+# The pods of the backup and restore jobs mount the signer's key store, the deployment KEK and
+# the backup key, so they are default-deny like the control plane: nothing may reach them, and
+# they reach only what a job needs. The signer sidecar of a job shares its pod and needs no rule.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "trstctl.fullname" . }}-maintenance
+  labels:
+    {{- include "trstctl.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "trstctl.baseSelectorLabels" . | nindent 6 }}
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [backup, restore]
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    # DNS resolution.
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # PostgreSQL and NATS, on the same ports and at the same addresses as for the control plane.
+    - ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.postgres.port }}
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.nats.port }}
+      {{- with .Values.networkPolicy.egress.allowedCIDRs }}
+      to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+    {{- with .Values.networkPolicy.egress.extra }}
+    # networkPolicy.egress.extra
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- if or .Values.backup.upload .Values.restore.download }}
+    # The object store that extraEnv names. Set networkPolicy.objectStore.port or
+    # networkPolicy.objectStore.allowedCIDRs when it is not on HTTPS port 443 of a public address.
+    - ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.objectStore.port }}
+      {{- with .Values.networkPolicy.objectStore.allowedCIDRs }}
+      to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+    {{- if eq .Values.signer.mode "isolated" }}
+    # A restore reaches the running signer over its mTLS channel.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "trstctl.signerSelectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9443
+    {{- end }}
+{{- end }}

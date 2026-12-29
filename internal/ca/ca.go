@@ -23,9 +23,11 @@ import (
 // read the names from the CSR and may ignore it.
 type IssueRequest struct {
 	TenantID string
-	CSR      []byte // PKCS#10 DER
-	DNSNames []string
-	TTL      time.Duration
+	// Requester names the protocol account that asks, for the rules that except one.
+	Requester string
+	CSR       []byte // PKCS#10 DER
+	DNSNames  []string
+	TTL       time.Duration
 
 	// ProviderIdempotencyKey is the deterministic, provider-safe token derived
 	// from the platform Idempotency-Key. External CA implementations that support
@@ -56,6 +58,22 @@ type IssueRequest struct {
 	// (A121). The service itself never generates a subject key; empty leaves
 	// custody unrecorded.
 	KeyOrigin string
+
+	// OwnerID is the team that answers for the issued certificate, when the caller names one or
+	// the certificate it replaces had one. With none, the profile's default_owner_id applies.
+	OwnerID string
+
+	// IdentityID is the identity the certificate is for, when there is one, so
+	// that the CA's answer can be shown on it.
+	IdentityID string
+
+	// NeededBy is when the certificate that this one replaces ends. It places
+	// the order ahead of less urgent ones; zero is an ordinary order.
+	NeededBy time.Time
+
+	// RenewsLeafDER is the leaf that the same ACME account received for the same names before.
+	// It is the proof that this request renews that certificate. Only the ACME server sets it.
+	RenewsLeafDER []byte
 
 	// DeviceAttestation is a verified TPM attestation that the CSR's key was
 	// generated in, and cannot leave, the requesting device (ACME

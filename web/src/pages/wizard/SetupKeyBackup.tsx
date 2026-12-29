@@ -8,17 +8,30 @@ import { useTranslation } from "@/i18n/I18nProvider";
 
 const kit = "./trstctl-deployment-key.jwe";
 const containerKit = "/data/trstctl-deployment-key.jwe";
-const compose = "docker compose -f deploy/docker/docker-compose.yml";
-const composeExec = compose + " exec trstctl /usr/local/bin/trstctl";
+// The data volume of a pod is writable by its group, which the check of the key folder refuses.
+// The memory volume of the pod is not, and the command makes the folder in it.
+const podKit = "/run/trstctl/backup/trstctl-deployment-key.jwe";
+const installerCompose = "docker compose";
+const checkoutCompose = "docker compose -f deploy/docker/docker-compose.yml";
+const passphraseFile = "< passphrase.txt";
 
 // Shell syntax stays identical in every locale.
 const createKit = `trstctl admin key-backup create --kit ${kit}`;
 const verifyKit = `trstctl admin key-backup verify --kit ${kit}`;
-const composeSteps = [
-  `${composeExec} admin key-backup create --kit ${containerKit}`,
-  `${composeExec} admin key-backup verify --kit ${containerKit}`,
-  `${compose} cp trstctl:${containerKit} ${kit}`,
-].join("\n");
+// The container has no terminal for the passphrase, so the file goes in on standard input.
+function composeSteps(compose: string) {
+  const exec = `${compose} exec -T trstctl /usr/local/bin/trstctl admin key-backup`;
+  return [
+    `${exec} create --kit ${containerKit} --passphrase-file - ${passphraseFile}`,
+    `${exec} verify --kit ${containerKit} --passphrase-file - ${passphraseFile}`,
+    `${compose} cp trstctl:${containerKit} ${kit}`,
+  ].join("\n");
+}
+
+const helm = "kubectl -n trstctl exec -it deploy/trstctl -c trstctl -- /usr/local/bin/trstctl";
+// Without a terminal, because a terminal changes the bytes that it carries.
+const helmCopy = `kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl admin key-backup print --kit ${podKit} > ${kit}`;
+const helmSteps = [`${helm} admin key-backup create --kit ${podKit}`, `${helm} admin key-backup verify --kit ${podKit}`, helmCopy].join("\n");
 
 export function SetupKeyBackup({
   keyLoaded,
@@ -70,8 +83,20 @@ export function SetupKeyBackup({
           <details>
             <summary>{t("wizard.backup.compose")}</summary>
             <p>{t("wizard.backup.composeHelp")}</p>
+            <p>{t("wizard.backup.composeInstaller")}</p>
             <pre className="overflow-x-auto rounded-control bg-muted p-3">
-              <code>{composeSteps}</code>
+              <code>{composeSteps(installerCompose)}</code>
+            </pre>
+            <p>{t("wizard.backup.composeCheckout")}</p>
+            <pre className="overflow-x-auto rounded-control bg-muted p-3">
+              <code>{composeSteps(checkoutCompose)}</code>
+            </pre>
+          </details>
+          <details>
+            <summary>{t("wizard.backup.helm")}</summary>
+            <p>{t("wizard.backup.helmHelp")}</p>
+            <pre className="overflow-x-auto rounded-control bg-muted p-3">
+              <code>{helmSteps}</code>
             </pre>
           </details>
           <p className="text-sm text-muted-foreground">{t("wizard.backup.storage")}</p>

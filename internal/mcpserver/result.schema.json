@@ -13,6 +13,7 @@
     "generated_at": {"type": "string", "format": "date-time", "description": "When the control plane assembled this result."},
     "sufficient": {"type": "boolean", "description": "False when the evidence does not support an answer, or the findings were truncated."},
     "truncated": {"type": "boolean", "description": "True when more findings matched than one result carries; narrow the subject."},
+    "next_cursor": {"type": "string", "minLength": 1, "description": "Inventory tools only: pass this opaque cursor with the same filters to read the next page."},
     "outcome": {"type": "string", "enum": ["queued", "proposed"], "description": "Write tools only: queued (the lifecycle transition is recorded and its CA call queued) or proposed (dual control applies; nothing ran)."},
     "identity_id": {"type": "string"},
     "approval_request_id": {"type": "string"},

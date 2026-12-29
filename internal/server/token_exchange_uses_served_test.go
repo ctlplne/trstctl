@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -116,7 +117,7 @@ func TestServedTokenExchangeHonorsTheMethodsExchangeUsesM4L4(t *testing.T) {
 	if status, out := exchange(ci); status != http.StatusOK {
 		t.Fatalf("a CI token's first exchange: HTTP %d %v", status, out)
 	}
-	if status, out := exchange(ci); status != http.StatusBadRequest || out["error_description"] != "the subject token was already used" {
+	if status, out := exchange(ci); status != http.StatusBadRequest || !strings.HasPrefix(fmt.Sprint(out["error_description"]), "the subject token was already used") {
 		t.Fatalf("a CI token's second exchange: HTTP %d %v; want it refused as used", status, out)
 	}
 	ciNamedAccount := mint(map[string]any{"iss": ciIssuer, "sub": "system:serviceaccount:m4l4:api"})
@@ -145,7 +146,7 @@ func TestServedTokenExchangeHonorsTheMethodsExchangeUsesM4L4(t *testing.T) {
 	if err := json.Unmarshal(claimsJSON, &exchangedClaims); err != nil {
 		t.Fatal(err)
 	}
-	if want := "spiffe://served.test/machine/oidc/ci:system:serviceaccount:m4l4:api"; exchangedClaims.Subject != want {
+	if want := "spiffe://served.test/machine/oidc/esc.ci_3asystem_3aserviceaccount_3am4l4_3aapi"; exchangedClaims.Subject != want {
 		t.Fatalf("OIDC SPIFFE identity = %q, want %q", exchangedClaims.Subject, want)
 	}
 

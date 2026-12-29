@@ -12,6 +12,7 @@ import { Select } from "@/components/ui/select";
 import { PAMServiceDependentsDialog } from "./PAMServiceDependentsDialog";
 import { Dialog } from "@/components/Dialog";
 import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
+import { who } from "@/lib/people";
 
 // A260: privileged account discovery. A source is one of the tenant's
 // dynamic-secret providers; a scan reads its target read-only and stages the
@@ -26,7 +27,7 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export function PAMDiscoveryPanel({ canManage }: { canManage: boolean }) {
+export function PAMDiscoveryPanel({ canManage, providerAccess }: { canManage: boolean; providerAccess: "available" | "denied" | "unavailable" | "unknown" }) {
   const { t } = useTranslation();
   const [search, setSearch] = useSearchParams();
   const queryClient = useQueryClient();
@@ -38,7 +39,10 @@ export function PAMDiscoveryPanel({ canManage }: { canManage: boolean }) {
     enabled: !!imported.data?.items.some((a) => a.kind === "directory_service_account" || a.kind === "directory_user"),
     retry: false,
   });
-  const providers = useApiQuery(["dynamic-secret-providers"], api.dynamicSecretProviders, { enabled: canManage, retry: false });
+  const providers = useApiQuery(["dynamic-secret-providers"], api.dynamicSecretProviders, {
+    enabled: canManage && providerAccess === "available",
+    retry: false,
+  });
   const completedScans = (sources.data?.items ?? [])
     .filter((s) => s.last_run?.status === "completed")
     .map((s) => s.last_run!.id)
@@ -139,7 +143,9 @@ export function PAMDiscoveryPanel({ canManage }: { canManage: boolean }) {
       return t("admin.access.discovery.dismissed", { name: updated.name });
     });
 
-  const discoverable = (providers.data?.configured_providers ?? []).filter((p) => DISCOVERABLE.has(p.type));
+  const discoverable =
+    providerAccess === "available" && !providers.error ? (providers.data?.configured_providers ?? []).filter((p) => DISCOVERABLE.has(p.type)) : [];
+  const canSaveSource = discoverable.some((p) => p.id === sourceForm.provider);
   const stagedItems = (staged.data?.items ?? []).filter((account) => !account.provider_id.startsWith("windows-host:"));
   const providerSources = (sources.data?.items ?? []).filter((source) => source.provider_type !== "windows_local");
   const importedNativeByID = new Map((importedNative.data?.items ?? []).map((a) => [a.id, a]));
@@ -217,12 +223,28 @@ export function PAMDiscoveryPanel({ canManage }: { canManage: boolean }) {
           </table>
         </div>
       ) : null}
-      {canManage ? (
+      {canManage && providerAccess !== "available" ? (
+        <p className="text-sm text-muted-foreground">
+          {t(
+            providerAccess === "denied"
+              ? "admin.access.catalogDenied"
+              : providerAccess === "unavailable"
+                ? "admin.access.catalogDisabled"
+                : "admin.access.catalogUnknown",
+          )}
+        </p>
+      ) : canManage && providers.error ? (
+        <p role="alert" className="text-sm">
+          {t("admin.access.catalogFailed")}
+        </p>
+      ) : canManage && !providers.loading && !discoverable.length ? (
+        <p className="text-sm text-muted-foreground">{t("admin.access.catalogEmpty")}</p>
+      ) : canManage && discoverable.length > 0 ? (
         <form
           className="flex flex-wrap items-end gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (sourceForm.provider) void saveSource();
+            if (canSaveSource && !busy) void saveSource();
           }}
         >
           <label htmlFor={ids.provider} className="grid gap-1 text-sm">
@@ -250,7 +272,7 @@ export function PAMDiscoveryPanel({ canManage }: { canManage: boolean }) {
               ))}
             </Select>
           </label>
-          <Button type="submit" size="sm" disabled={busy || !sourceForm.provider}>
+          <Button type="submit" size="sm" disabled={busy || !canSaveSource}>
             {t("admin.access.discovery.saveSource")}
           </Button>
         </form>
@@ -405,7 +427,7 @@ export function PAMDiscoveryPanel({ canManage }: { canManage: boolean }) {
                     {account.name} <span className="text-muted-foreground">({account.provider_id})</span>
                   </td>
                   <td className="font-mono text-xs">{account.privileges.join(" ")}</td>
-                  <td>{account.imported_by}</td>
+                  <td>{who(account.imported_by, account.imported_by_person)}</td>
                   <td>
                     {typeof importedNativeByID.get(account.id)?.details?.native_sid === "string" ? (
                       <Button

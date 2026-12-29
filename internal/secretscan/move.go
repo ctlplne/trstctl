@@ -146,7 +146,7 @@ func (r *GitleaksRunner) unredactedReport(ctx context.Context, bin, target, comm
 		return nil, fmt.Errorf("secretscan: verify Gitleaks %s before reading secret values: %w", GitleaksPinnedVersion, err)
 	}
 	if reported.truncated || strings.TrimPrefix(strings.TrimSpace(reported.buf.String()), "v") != strings.TrimPrefix(GitleaksPinnedVersion, "v") {
-		return nil, fmt.Errorf("secretscan: reading secret values requires Gitleaks %s. Set TRSTCTL_GITLEAKS_BIN to the release installed by tools/gitleaks/install.sh", GitleaksPinnedVersion)
+		return nil, fmt.Errorf("secretscan: reading secret values requires Gitleaks %s. Download that release from the Gitleaks project, check it against its published checksum and set TRSTCTL_GITLEAKS_BIN to the file (tools/gitleaks/install.sh in the source repository does the same)", GitleaksPinnedVersion)
 	}
 	maxMB := r.MaxTargetMegabytes
 	if maxMB <= 0 {

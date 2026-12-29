@@ -1,3 +1,4 @@
+import { receivedText } from "@/lib/receivedText";
 import { useState } from "react";
 import { CycloneDXVersionField, type CycloneDXVersion } from "@/components/CycloneDXVersionField";
 import { matchesCycloneDXVersion } from "@/lib/cyclonedxVersion";
@@ -86,8 +87,8 @@ function LeafDetail({ leaf, previous }: { leaf?: Leaf; previous?: boolean }) {
   );
 }
 
-function downloadRecord(name: string, data: unknown) {
-  const href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+function downloadRecord(name: string, text: string) {
+  const href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
   try {
     const a = document.createElement("a");
     a.href = href;
@@ -179,10 +180,10 @@ export function ApplicationBill({ view }: { view: IdentityApplicationView }) {
           )}
           <p>{t("identities.bill.offline")}</p>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" variant="outline" onClick={() => downloadRecord(filename + ".cdx.json", snapshot.doc.bom)}>
+            <Button type="button" size="sm" variant="outline" onClick={() => downloadRecord(filename + ".cdx.json", receivedText(snapshot.doc, "bom"))}>
               {t("posture.cbom.cyclonedx.downloadBom")}
             </Button>
-            <Button type="button" size="sm" variant="outline" onClick={() => downloadRecord(filename + ".signed.json", snapshot.doc)}>
+            <Button type="button" size="sm" variant="outline" onClick={() => downloadRecord(filename + ".signed.json", receivedText(snapshot.doc))}>
               {t("posture.cbom.cyclonedx.downloadSigned")}
             </Button>
           </div>

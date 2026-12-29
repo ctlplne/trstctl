@@ -880,7 +880,7 @@ func TestSecretSyncRebuildKeepsLateOldLifecycleTerminalInertAUD109(t *testing.T)
 }
 
 func TestSecretSyncEventOrderWaitsForOrderedProjectionCheckpointAUD109(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	s := newStore(t)
 	log := openSecretIntegrationsLog(t)

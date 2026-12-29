@@ -23,6 +23,14 @@ type DeployPayload struct {
 	CertPEM        []byte          `json:"cert_pem"`
 	KeyPEM         []byte          `json:"key_pem"`
 	Fingerprint    string          `json:"fingerprint"`
+	// Redelivery is Deployment.Redelivery: set by the worker for this attempt,
+	// never stored in the queued message.
+	Redelivery bool `json:"-"`
+	// SoftwareKeyAllowed is Deployment.SoftwareKeyAllowed: read by the worker
+	// for this attempt.
+	SoftwareKeyAllowed bool `json:"-"`
+	// SoftwareKeyObject is the object that a permission in effect is for.
+	SoftwareKeyObject string `json:"-"`
 	// MigrationRunID, MigrationWaveID and RequiredAgentID correlate an
 	// appliance member's successor deploy with the CA migration that licensed
 	// it (A33). They are public routing facts, carried outside the seal too,
@@ -514,7 +522,7 @@ func (r *Registry) Deploy(ctx context.Context, p DeployPayload) error {
 	if factory != nil {
 		c, ops, cleanup, err = factory(ctx, p)
 		if err != nil {
-			return fmt.Errorf("connector: build target %q: %w", p.Connector, err)
+			return notBuilt(fmt.Errorf("connector: build target %q: %w", p.Connector, err))
 		}
 		if cleanup != nil {
 			defer cleanup()
@@ -528,10 +536,14 @@ func (r *Registry) Deploy(ctx context.Context, p DeployPayload) error {
 	if ops == nil {
 		return fmt.Errorf("connector: no ops configured for %q", p.Connector)
 	}
-	_, err = Run(ctx, c, ops, Deployment{
-		Target: p.Target, CertPEM: p.CertPEM, KeyPEM: p.KeyPEM, Fingerprint: p.Fingerprint,
+	return traceExchange(ctx, ops, func(ctx context.Context, ops Ops) error {
+		_, err := Run(ctx, c, ops, Deployment{
+			Target: p.Target, CertPEM: p.CertPEM, KeyPEM: p.KeyPEM, Fingerprint: p.Fingerprint, Redelivery: p.Redelivery,
+			SoftwareKeyAllowed: p.SoftwareKeyAllowed,
+		})
+		NoteOtherObject(err, p.SoftwareKeyObject, p.Target)
+		return err
 	})
-	return err
 }
 
 // Preview constructs the same immutable, tenant-scoped target connector a
@@ -578,7 +590,12 @@ func (r *Registry) Preview(ctx context.Context, p DeployPayload) (Preview, error
 	if ops == nil {
 		return Preview{}, fmt.Errorf("connector: no ops configured for %q", p.Connector)
 	}
-	return RunPreview(ctx, c, ops, p.Target)
+	var preview Preview
+	err = traceExchange(ctx, ops, func(ctx context.Context, ops Ops) (err error) {
+		preview, err = RunPreview(ctx, c, ops, p.Target)
+		return err
+	})
+	return preview, err
 }
 
 // Rollback constructs the same tenant-scoped target connector a deployment
@@ -597,10 +614,16 @@ func (r *Registry) Rollback(ctx context.Context, p DeployPayload, rb Rollback) (
 	}
 	c, ops, cleanup, err := r.resolveForTarget(ctx, p, "rollback")
 	if err != nil {
-		return RollbackResult{}, err
+		return RollbackResult{}, notBuilt(err)
 	}
 	defer cleanup()
-	_, result, err := RunRollbackWithResult(ctx, c, ops, rb)
+	var result RollbackResult
+	err = traceExchange(ctx, ops, func(ctx context.Context, ops Ops) error {
+		var err error
+		_, result, err = RunRollbackWithResult(ctx, c, ops, rb)
+		NoteOtherObject(err, p.SoftwareKeyObject, rb.Target)
+		return err
+	})
 	return result, err
 }
 
@@ -623,7 +646,12 @@ func (r *Registry) Readback(ctx context.Context, p DeployPayload) (Installed, er
 		return Installed{}, err
 	}
 	defer cleanup()
-	return RunReadback(ctx, c, ops, p.Target)
+	var installed Installed
+	err = traceExchange(ctx, ops, func(ctx context.Context, ops Ops) (err error) {
+		installed, err = RunReadback(ctx, c, ops, p.Target)
+		return err
+	})
+	return installed, err
 }
 
 // resolveForTarget builds the connector and ops a target's payload selects:

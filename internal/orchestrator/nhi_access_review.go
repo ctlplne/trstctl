@@ -12,12 +12,23 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
 )
 
 const MaxNHIReviewCampaignItems = 100
+
+// A certification of privileged accounts must name every account, and after
+// them the people who could open them. It may therefore hold more items than a
+// hand-made review: up to MaxPAMCertificationAccounts accounts and approver
+// lists, and always MinPAMCertificationPeople items for people. The bound keeps
+// the campaign event and its signed result within one message.
+const (
+	MaxPAMCertificationAccounts = 400
+	MinPAMCertificationPeople   = 20
+)
 
 // NHIReviewCampaignStartRequest is metadata-only. It names NHIs, resources,
 // entitlements, and evidence references; it never carries credential values.
@@ -28,6 +39,12 @@ type NHIReviewCampaignStartRequest struct {
 	ReviewerSubject string                 `json:"reviewer_subject,omitempty"`
 	DueAt           *time.Time             `json:"due_at,omitempty"`
 	Items           []NHIReviewItemRequest `json:"items"`
+	// SingleOperator lets the tenant's only operator be the reviewer of their
+	// own campaign, while single-operator mode holds.
+	SingleOperator bool `json:"single_operator,omitempty"`
+	// ItemLimit raises MaxNHIReviewCampaignItems for a review that trstctl
+	// builds itself. A request body cannot set it.
+	ItemLimit int `json:"-"`
 }
 
 // NHIReviewItemRequest is one campaign item to certify.
@@ -59,6 +76,15 @@ func (o *Orchestrator) StartNHIReviewCampaign(ctx context.Context, tenantID stri
 	if err != nil {
 		return store.NHIReviewCampaign{}, err
 	}
+	if payload.SoleOperator {
+		standing, err := o.store.SingleOperatorStanding(ctx, tenantID, payload.RequestedBy, authz.ApprovalAccessReviews)
+		if err != nil {
+			return store.NHIReviewCampaign{}, err
+		}
+		if !standing {
+			return store.NHIReviewCampaign{}, store.ErrApprovalSoleOperatorUnavailable
+		}
+	}
 	evData, err := json.Marshal(payload)
 	if err != nil {
 		return store.NHIReviewCampaign{}, err
@@ -78,6 +104,9 @@ func (o *Orchestrator) StartNHIReviewCampaign(ctx context.Context, tenantID stri
 }
 
 func (o *Orchestrator) DecideNHIReviewItem(ctx context.Context, tenantID, campaignID, itemID string, in NHIReviewDecisionRequest) (store.NHIReviewCampaign, error) {
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return store.NHIReviewCampaign{}, err
+	}
 	campaign, err := o.store.GetNHIReviewCampaign(ctx, tenantID, strings.TrimSpace(campaignID))
 	if err != nil {
 		return store.NHIReviewCampaign{}, err
@@ -93,6 +122,7 @@ func (o *Orchestrator) DecideNHIReviewItem(ctx context.Context, tenantID, campai
 	if err != nil {
 		return store.NHIReviewCampaign{}, err
 	}
+	payload.SoleOperator = campaign.RequestedBy == payload.ReviewerSubject
 	evData, err := json.Marshal(payload)
 	if err != nil {
 		return store.NHIReviewCampaign{}, err
@@ -135,6 +165,9 @@ func normalizeNHIReviewCampaign(ctx context.Context, in NHIReviewCampaignStartRe
 	}
 	requestedBy := trimBounded(actor.Subject, 180)
 	reviewer := trimBounded(in.ReviewerSubject, 180)
+	if in.SingleOperator && reviewer == "" {
+		reviewer = requestedBy
+	}
 	if reviewer == store.NHIReviewAnyDistinctReviewer {
 		return projections.NHIAccessReviewCampaignStarted{}, fmt.Errorf("reviewer_subject uses a reserved assignment")
 	}
@@ -144,14 +177,17 @@ func normalizeNHIReviewCampaign(ctx context.Context, in NHIReviewCampaignStartRe
 	if requestedBy == store.NHIReviewAnyDistinctReviewer {
 		return projections.NHIAccessReviewCampaignStarted{}, fmt.Errorf("authenticated requester uses a reserved subject")
 	}
-	if reviewer == requestedBy {
-		return projections.NHIAccessReviewCampaignStarted{}, fmt.Errorf("reviewer_subject must differ from the requester")
+	if in.SingleOperator && reviewer != requestedBy {
+		return projections.NHIAccessReviewCampaignStarted{}, fmt.Errorf("single_operator is for naming yourself as the reviewer; start the review without it")
+	}
+	if reviewer == requestedBy && !in.SingleOperator {
+		return projections.NHIAccessReviewCampaignStarted{}, fmt.Errorf("reviewer_subject must differ from the requester; a tenant with one operator may set single_operator while single-operator mode is on")
 	}
 	if len(in.Items) == 0 {
 		return projections.NHIAccessReviewCampaignStarted{}, fmt.Errorf("at least one NHI access review item is required")
 	}
-	if len(in.Items) > MaxNHIReviewCampaignItems {
-		return projections.NHIAccessReviewCampaignStarted{}, fmt.Errorf("at most %d NHI access review items are allowed", MaxNHIReviewCampaignItems)
+	if limit := max(in.ItemLimit, MaxNHIReviewCampaignItems); len(in.Items) > limit {
+		return projections.NHIAccessReviewCampaignStarted{}, fmt.Errorf("at most %d NHI access review items are allowed", limit)
 	}
 	items := make([]projections.NHIAccessReviewItem, 0, len(in.Items))
 	seen := map[string]bool{}
@@ -168,7 +204,7 @@ func normalizeNHIReviewCampaign(ctx context.Context, in NHIReviewCampaignStartRe
 	}
 	return projections.NHIAccessReviewCampaignStarted{
 		ID: id, Name: name, Scope: scope, ReviewerSubject: reviewer,
-		RequestedBy: requestedBy, DueAt: in.DueAt, Items: items,
+		RequestedBy: requestedBy, DueAt: in.DueAt, Items: items, SoleOperator: in.SingleOperator,
 	}, nil
 }
 

@@ -147,8 +147,16 @@ func (b *backend) Issue(ctx context.Context, req ca.IssueRequest) ([]byte, error
 	}
 	if b.dcv != nil {
 		if err := b.validateDomains(ctx, req.TenantID, req.DNSNames); err != nil {
+			if ca.Interrupted(err) {
+				// The CSR is submitted only after the names are validated, so
+				// an interrupted order can safely go on later.
+				err = fmt.Errorf("%w: %w", ca.ErrIssuanceNotSubmitted, err)
+			}
 			return nil, err
 		}
+	}
+	if err := ca.BeginSigning(ctx); err != nil {
+		return nil, fmt.Errorf("%w: %w", ca.ErrIssuanceNotSubmitted, err)
 	}
 	sslID, err := b.enroll(ctx, req)
 	if err != nil {
@@ -164,8 +172,20 @@ func (b *backend) validateEndpoint() error {
 	return ca.ValidateExternalCAEndpoint("sectigo", b.cfg.BaseURL, ca.HTTPClientConfig{AllowPrivateCIDRs: b.privateCIDRs})
 }
 
+// ValidateValidity checks that Sectigo Certificate Manager can express a
+// requested lifetime: its terms are whole days.
+func ValidateValidity(ttl time.Duration) error {
+	if ttl > 0 && ttl < 24*time.Hour {
+		return fmt.Errorf("sectigo: the terms are whole days and cannot express a %s certificate; select a compatible profile or issuing authority", ttl)
+	}
+	return nil
+}
+
 // enroll submits the CSR and returns the SCM certificate id (sslId).
 func (b *backend) enroll(ctx context.Context, req ca.IssueRequest) (int, error) {
+	if err := ValidateValidity(req.TTL); err != nil {
+		return 0, fmt.Errorf("%w: %w", ca.ErrIssuanceNotSubmitted, err)
+	}
 	term := int(req.TTL / (24 * time.Hour))
 	if term < 1 {
 		term = defaultTermDays
@@ -277,7 +297,7 @@ func (b *backend) postJSON(ctx context.Context, url string, body, out any) error
 	}
 	defer secret.Wipe(data)
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("sectigo: api error %d", resp.StatusCode)
+		return ca.WithStatus(resp.StatusCode, fmt.Errorf("sectigo: api error %d", resp.StatusCode))
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {

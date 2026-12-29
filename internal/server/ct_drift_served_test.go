@@ -19,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/ctlog/ctlogtest"
+	"trstctl.com/trstctl/internal/discovery/ctmonitor"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/notify/webhook"
@@ -46,12 +47,27 @@ func TestServedCTMonitoringAndDriftWorkers(t *testing.T) {
 	logSrv := ctlogtest.NewServer(ctlogtest.PrecertEntry(shadowDER, shadowTBS))
 	t.Cleanup(logSrv.Close)
 
+	owner, err := h.srv.orch.CreateOwner(t.Context(), h.tenant, "team", "Shadow site team", "shadow-owners@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.srv.orch.EnsureIdentity(t.Context(), h.tenant, "5ad00000-0000-4000-8000-000000000001", store.Identity{
+		Kind: store.KindX509Certificate, Name: "shadow.example.com", OwnerID: owner.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	ctRunID := createAndRunDiscoverySource(t, h, tok, "ct-log-fixture", "ct_log", map[string]any{
 		"logs":                   []string{logSrv.URL()},
 		"watched_domains":        []string{"example.com"},
 		"allow_private_endpoint": true,
 		"private_egress_cidrs":   []string{serviceNowSinkCIDR(t, logSrv.URL())},
 	})
+	// A source saved with the other discovery sources is polled without a second step too.
+	if schedule, err := h.store.GetDiscoveryScheduleByName(t.Context(), h.tenant, "ct-log-fixture polling"); err != nil ||
+		schedule.IntervalSeconds != 300 || !schedule.Enabled {
+		t.Fatalf("CT source has no schedule of its own: %+v %v", schedule, err)
+	}
 	ctFindings := discoveryFindingsForRun(t, h, tok, ctRunID)
 	if len(ctFindings.Items) != 1 {
 		t.Fatalf("CT findings count = %d (%s), want 1", len(ctFindings.Items), ctFindings.Raw)
@@ -63,6 +79,21 @@ func TestServedCTMonitoringAndDriftWorkers(t *testing.T) {
 	if sink.Accepted() != 1 || alert.Kind != notify.KindUnexpectedIssuance || alert.Subject != "CN=shadow" || alert.Severity != notify.AlertSeverityCritical {
 		t.Fatalf("CT alert not dispatched through notification webhook: accepted=%d alert=%+v", sink.Accepted(), alert)
 	}
+
+	// The alert goes to the owner of the name and says what to do; the finding
+	// names the certificate.
+	if alert.OwnerName != "Shadow site team" || alert.Serial == "" || !strings.Contains(alert.Detail, ctmonitor.UnexpectedNextStep) {
+		t.Fatalf("CT alert lacks the owner, serial or next step: %+v", alert)
+	}
+	var found struct {
+		Serial, Issuer, Subject string
+		NextStep                string `json:"next_step"`
+	}
+	if err := json.Unmarshal(ctFindings.Items[0].Metadata, &found); err != nil || found.Serial == "" || found.Issuer == "" ||
+		found.Subject == "" || found.NextStep != ctmonitor.UnexpectedNextStep {
+		t.Fatalf("CT finding metadata = %s err=%v", ctFindings.Items[0].Metadata, err)
+	}
+	assertPrivateCTLogServed(t, h, tok)
 
 	dir := tenantDriftRoot
 	path := filepath.Join(dir, "leaf.pem")
@@ -105,6 +136,32 @@ func TestServedCTMonitoringAndDriftWorkers(t *testing.T) {
 		if !h.hasEvent(t, eventType) {
 			t.Fatalf("missing %s event", eventType)
 		}
+	}
+}
+
+// A log of one's own has a certificate from a private CA. Without that CA the
+// run says that the certificate is not trusted; with it the log is read.
+func assertPrivateCTLogServed(t *testing.T, h *servedHarness, tok string) {
+	t.Helper()
+	der, tbs, err := ctlogtest.IssueCert("private-log-hit", "shadow.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	logSrv := ctlogtest.NewTLSServer(ctlogtest.PrecertEntry(der, tbs))
+	t.Cleanup(logSrv.Close)
+	config := map[string]any{
+		"logs": []string{logSrv.URL()}, "watched_domains": []string{"example.com"},
+		"allow_private_endpoint": true, "private_egress_cidrs": []string{serviceNowSinkCIDR(t, logSrv.URL())},
+	}
+	_, body := runNewDiscoverySource(t, h, tok, "ct-private-untrusted", "ct_log", config)
+	if !strings.Contains(string(body), "not trusted (TLS failed)") || strings.Contains(string(body), "REDACTED") {
+		t.Fatalf("run against an untrusted log = %s", body)
+	}
+	config["ca_bundle_pem"] = string(logSrv.CACertificatePEM())
+	trusted := createAndRunDiscoverySource(t, h, tok, "ct-private-trusted", "ct_log", config)
+	if got := discoveryFindingsForRun(t, h, tok, trusted); len(got.Items) != 1 {
+		status, body := secretsReq(t, h, http.MethodGet, "/api/v1/discovery/runs/"+trusted, tok, nil)
+		t.Fatalf("trusted private log findings = %s; run = %d %s", got.Raw, status, body)
 	}
 }
 
@@ -332,6 +389,7 @@ func TestServedCTMonitoringDashboardConfiguresWatchlistAndFindings(t *testing.T)
 	}
 	var configured struct {
 		Capability string `json:"capability"`
+		Poll       int    `json:"poll_interval_seconds"`
 		Source     struct {
 			ID     string `json:"id"`
 			Kind   string `json:"kind"`
@@ -352,6 +410,11 @@ func TestServedCTMonitoringDashboardConfiguresWatchlistAndFindings(t *testing.T)
 	}
 	if configured.Capability != "F17" || configured.Source.ID == "" || configured.Source.Kind != "ct_log" || configured.Source.Name != "public-ct-watch" || configured.Run.Status != "queued" {
 		t.Fatalf("bad configured CT monitoring response: %+v", configured)
+	}
+	// Saving the watchlist is enough to have the logs read again later.
+	if schedule, err := h.store.GetDiscoveryScheduleByName(t.Context(), h.tenant, "public-ct-watch polling"); configured.Poll != 300 || err != nil ||
+		schedule.SourceID != configured.Source.ID || schedule.IntervalSeconds != 300 || !schedule.Enabled {
+		t.Fatalf("CT source has no schedule of its own: poll=%d schedule=%+v err=%v", configured.Poll, schedule, err)
 	}
 	if len(configured.Source.Config.Logs) != 1 || configured.Source.Config.Logs[0] != logSrv.URL() || len(configured.Source.Config.WatchedDomains) != 1 || configured.Source.Config.WatchedDomains[0] != "example.com" || configured.Source.Config.MaxBatch != 25 {
 		t.Fatalf("CT source config not round-tripped: %+v", configured.Source.Config)
@@ -473,8 +536,8 @@ func TestAUD70ServedCTWatchlistReplacementRetiresDeadLogAndRecovers(t *testing.T
 		t.Fatalf("drain dead CT run: %v", err)
 	}
 	failedRun := readRun(failedRunID)
-	if failedRun.Status != "failed" || failedRun.Targets != 1 || failedRun.Failed != 1 || failedRun.Error == "" || strings.Contains(failedRun.Error, "404") || strings.Contains(failedRun.Error, dead.URL) {
-		t.Fatalf("dead CT run = %+v, want one explicit failed log", failedRun)
+	if failedRun.Status != "failed" || failedRun.Targets != 1 || failedRun.Failed != 1 || !strings.Contains(failedRun.Error, "HTTP 404") || strings.Contains(failedRun.Error, dead.URL) {
+		t.Fatalf("dead CT run = %+v, want one failed log with its answer and without its address", failedRun)
 	}
 
 	workingRunID := put("aud70-working-watch", working.URL())
@@ -504,7 +567,7 @@ func TestAUD70ServedCTWatchlistReplacementRetiresDeadLogAndRecovers(t *testing.T
 	}); err != nil {
 		t.Fatalf("replay CT completion evidence: %v", err)
 	}
-	if result := completionByRun[failedRunID].TargetResults; len(result) != 1 || result[0].Target != dead.URL || result[0].Status != "failed" || result[0].Error == "" || strings.Contains(result[0].Error, "404") {
+	if result := completionByRun[failedRunID].TargetResults; len(result) != 1 || result[0].Target != dead.URL || result[0].Status != "failed" || !strings.Contains(result[0].Error, "HTTP 404") {
 		t.Fatalf("dead completion target evidence = %+v", result)
 	}
 	if result := completionByRun[workingRunID].TargetResults; len(result) != 1 || result[0].Target != working.URL() || result[0].Status != "succeeded" || result[0].Cursor != 1 || result[0].Error != "" {
@@ -544,7 +607,7 @@ func TestAUD70ServedCTWatchlistReplacementRetiresDeadLogAndRecovers(t *testing.T
 	if len(monitoring.Logs) != 1 || monitoring.Logs[0].URL != working.URL() || monitoring.Logs[0].NextIndex != 1 || monitoring.Logs[0].Status != "succeeded" || monitoring.Logs[0].LastError != "" {
 		t.Fatalf("active CT logs = %+v, want only successful replacement", monitoring.Logs)
 	}
-	if len(monitoring.RetiredLogs) != 1 || monitoring.RetiredLogs[0].URL != dead.URL || monitoring.RetiredLogs[0].Status != "failed" || monitoring.RetiredLogs[0].LastError == "" || strings.Contains(monitoring.RetiredLogs[0].LastError, "404") || monitoring.RetiredLogs[0].RetiredAt == nil {
+	if len(monitoring.RetiredLogs) != 1 || monitoring.RetiredLogs[0].URL != dead.URL || monitoring.RetiredLogs[0].Status != "failed" || !strings.Contains(monitoring.RetiredLogs[0].LastError, "HTTP 404") || monitoring.RetiredLogs[0].RetiredAt == nil {
 		t.Fatalf("retired CT audit = %+v, want failed dead log with retirement evidence", monitoring.RetiredLogs)
 	}
 	if monitoring.Summary.LogCount != 1 || monitoring.Summary.RetiredLogCount != 1 || monitoring.Summary.FailedLogCount != 0 {
@@ -806,6 +869,26 @@ func TestServedRogueCertificateDetectionCAPREV05EndToEnd(t *testing.T) {
 
 func createAndRunDiscoverySource(t *testing.T, h *servedHarness, tok, name, kind string, cfg map[string]any) string {
 	t.Helper()
+	id, body := runNewDiscoverySource(t, h, tok, name, kind, cfg)
+	var completed struct {
+		Status     string `json:"status"`
+		Targets    int    `json:"targets"`
+		Discovered int    `json:"discovered"`
+		Failed     int    `json:"failed"`
+	}
+	if err := json.Unmarshal(body, &completed); err != nil {
+		t.Fatalf("decode completed run: %v (%s)", err, body)
+	}
+	if completed.Status != "succeeded" || completed.Targets != 1 || completed.Discovered != 1 || completed.Failed != 0 {
+		t.Fatalf("%s discovery run = %+v, want one successful finding", kind, completed)
+	}
+	return id
+}
+
+// runNewDiscoverySource saves a source, runs it once and returns the run's ID
+// and its record.
+func runNewDiscoverySource(t *testing.T, h *servedHarness, tok, name, kind string, cfg map[string]any) (string, []byte) {
+	t.Helper()
 	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/discovery/sources", tok, map[string]any{
 		"name":   name,
 		"kind":   kind,
@@ -843,19 +926,7 @@ func createAndRunDiscoverySource(t *testing.T, h *servedHarness, tok, name, kind
 	if status != http.StatusOK {
 		t.Fatalf("get %s discovery run: status %d body %s", kind, status, body)
 	}
-	var completed struct {
-		Status     string `json:"status"`
-		Targets    int    `json:"targets"`
-		Discovered int    `json:"discovered"`
-		Failed     int    `json:"failed"`
-	}
-	if err := json.Unmarshal(body, &completed); err != nil {
-		t.Fatalf("decode completed run: %v (%s)", err, body)
-	}
-	if completed.Status != "succeeded" || completed.Targets != 1 || completed.Discovered != 1 || completed.Failed != 0 {
-		t.Fatalf("%s discovery run = %+v, want one successful finding", kind, completed)
-	}
-	return queued.ID
+	return queued.ID, body
 }
 
 // TestServedCTMonitoringWatchesIPAddressesN10L2 is N10-L2: a CIDR range on

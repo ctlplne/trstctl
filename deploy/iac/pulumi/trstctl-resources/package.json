@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test requests.test.mjs"
   },
   "dependencies": {
     "@pulumi/pulumi": "^3.120.0"

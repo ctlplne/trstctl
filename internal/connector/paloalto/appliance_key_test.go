@@ -52,6 +52,7 @@ func signPANCSR(t *testing.T, csrPEM []byte) []byte {
 // predecessor object that is gone or holds another certificate is refused.
 func TestPANOSGeneratesTheKeyOnTheFirewallAndRollsBackToItsOwnObject(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 	c := paloalto.New(srv.URL(), testAPIKey, paloalto.WithSSLTLSProfile(panProfile, "trstctl"))
 	t.Cleanup(c.Close)
@@ -135,6 +136,7 @@ func TestPANOSGeneratesTheKeyOnTheFirewallAndRollsBackToItsOwnObject(t *testing.
 // before any call; names reach the firewall XML-escaped.
 func TestPANOSApplianceKeyRefusals(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 	c := paloalto.New(srv.URL(), testAPIKey, paloalto.WithSSLTLSProfile(panProfile, "trstctl"))
 	t.Cleanup(c.Close)

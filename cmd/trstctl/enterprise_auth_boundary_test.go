@@ -16,7 +16,7 @@ import (
 // Run in both normal and core-only builds: an enabled tenant authentication
 // method must never silently fall back to an unlicensed implementation.
 func TestTenantEnterpriseAuthRefusesUnlicensedStartup(t *testing.T) {
-	const want = "SAML, LDAP and SCIM login require an Enterprise licence."
+	const want = "SAML, LDAP and SCIM login require an Enterprise license."
 	for _, method := range []string{"saml", "ldap", "scim", "all"} {
 		for _, absent := range []bool{false, true} {
 			name := method + "/community"

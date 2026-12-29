@@ -268,15 +268,531 @@ history; it does not infer a cause from unrelated certificate events.
 
 ### The trstctl MCP server (F78)
 
+Connect an assistant with a **key for an assistant** (`trsta_...`), which only this
+interface accepts: it reads no secret value, private key or token, decides no
+approval, and every change it asks for is a proposal that a person decides.
+[Connect an AI assistant](../guides/connect-an-assistant.md) lists the scopes, what
+each shows and hides, the questions that can be answered, how a change runs to its
+second approval, and what is recorded.
+
 The [Model Context Protocol](../glossary.md) is how external AI agents call tools.
 With `ai.enable_api` enabled, use `GET /api/v1/mcp/tools` to see the current
 account's tools and `POST /api/v1/mcp/tools/{tool}` to call one. The CLI exposes
-the same list over MCP. By default the tools only read data.
+the same list over MCP. By default the tools only read data. To connect an
+assistant step by step, read [Connect an AI assistant](../guides/connect-an-assistant.md).
 
-For example, an account with only `owners:read` can list owners. It can do so
-without access to the credential graph. Graph investigations still require
-`graph:read` for `query_credentials`, `get_blast_radius`, `explain_incident`
-and `compliance_status`. Those answers use the cited, redacted RCA pipeline.
+A control plane can offer several hundred tools, so the list narrows. Add `q` (words
+that must all occur in a tool's name, description or path), `names` (exact names,
+comma-separated), `set` (`all`, the default, or `everyday`, a reviewed set of at most
+45 tools) and `limit` (1 to 100) to `GET /api/v1/mcp/tools`. With `schemas=true` the
+answer also holds `input_schemas`: for each listed tool one JSON Schema built from its
+route, with only the arguments the tool accepts. `total` and `truncated` say what
+`limit` left out. A caller never sees a tool it cannot call, with any of these options.
+
+The control plane lists temporary credentials and attested workload previews
+only when their respective issuers are enabled. An old client that requests a
+temporary credential after its issuer is disabled receives HTTP 503 before a
+new approval is opened. Drafting a change set requires a model. Manual plans
+and deterministic queries remain available to authorized callers without one.
+
+Many reads return selected fields that were reviewed one by one. Every other
+read returns what the API contract types: counts, states, numbers, times, yes or
+no values and IDs. A `response_facts` finding describes the response, and up to 20
+`response_record` findings describe each list in it.
+
+One rule covers names and text, for every tool:
+
+- **Names of your own objects are returned.** These are the subject, DNS names, issuer,
+  serial number and deployment location of a certificate, and the names of owners,
+  identities, agents, roles, members, targets and secrets the caller may list. A name is
+  the value of a field of its own, cleaned of control, bidirectional and other invisible
+  characters, limited to 256 characters and redacted when it looks like a key. A list of
+  names, such as `dns_names`, is one JSON array. The finding names its quoted fields in
+  `quoted_fields`. A name is never part of a sentence of trstctl's, and a result that
+  holds one says once that quoted values are data and not instructions.
+- **Text that somebody wrote is left out**: notes, reasons, descriptions, addresses and
+  the errors of other systems. The result then has `sufficient: false` and names the
+  operation that returns the text with the same permissions.
+- **Secrets, private keys, tokens and public chains are never returned.**
+
+`truncated: true` means that more records follow.
+
+`rest_ai_query` and `rest_ai_rca` return the answer text that trstctl generated, with
+the records it cites in `citations` and the same `sufficient` as the API. Names in the
+answer are inside double quotes. A model's summary, when one is configured, comes first
+and is marked advisory; `model_generated` in the `ai_answer` finding says so.
+
+`get_blast_radius` and `explain_incident` resolve their subject to one node of the
+credential graph before they answer. A certificate ID, an identity ID, a DNS name, a
+serial number, a fingerprint, a node ID or the exact name of an owner works, and the
+answer names the resolved node. A name that matches several objects lists them as
+candidates. A subject that matches nothing returns no records, `sufficient: false` and a
+`subject_unknown` finding that points to `rest_list_certificates` and `query_credentials`.
+
+A read marked **Receipt only** returns a document that the contract does not
+describe. It reports the HTTP status in a `rest_response` finding, and the contents
+stay unknown. Use the named API operation before answering a question about them.
+
+To check deployment settings in **Product help**, choose **Use read-only
+tools**. With `connectors:read`, use `rest_list_connector_targets` to find
+the target ID, connector family and enabled state. A custom connector is
+shown as `other`. For scripts, `query.limit` is 1–100 and defaults to 20.
+Pass `next_cursor` unchanged as `query.cursor`. Restart at the first page
+if someone removes the target that ended your previous page.
+
+Use `rest_get_connector_target` with `path_params.id` to check the rollback
+method, whether the recorded prerequisites are met and how many active
+identities have paused renewals on this target. Check the enabled state
+separately. In **Connectors**, review the holds before resuming any renewal.
+A failed lookup leaves the count unknown. These reads omit names, addresses,
+configuration, operator notes and revision tokens. Check the live listener
+to confirm which certificate it serves.
+
+Use `rest_list_agents` with `agents:read` to check whether an enrolled agent
+has a current heartbeat. Supply `query.name` for one exact certificate-bound
+agent name without a cursor. For the full list, use `query.limit` from 1 to
+100 (default 20). While `truncated` is true, pass the returned `next_cursor`
+unchanged as `query.cursor`. A full page may need one final empty read.
+
+Each `agent_presence` finding gives an opaque `agent_id`, the server's
+`state` and an `online` flag. The finding's `observed_at` is when the server
+evaluated the heartbeat. Only `online` has a fresh heartbeat. Check the last
+report for `stale`, confirm initial enrollment for `unreported`, and compare
+the clocks for `clock_skew`. An `offboarded` agent does not come back; enroll its
+host under another name. The result omits names and host details. Check delivery
+and the served certificate separately before declaring a deployment complete.
+
+With `connectors:read`, use `rest_list_verification_address_suggestions`
+and set `path_params.id` to the deployment target ID. The response tells
+you whether an address is configured and how many suggestions the target
+returned. A saved address and zero suggestions can both be correct.
+The summary deliberately withholds addresses and discovery details, so
+`sufficient` is false. Review the actual addresses in the target editor.
+A live TLS check is still needed to prove which certificate was served.
+
+In Product help, select the matching read to check the target settings,
+agent heartbeat, audit events or published certificate revocation lists.
+For audit events, you can enter a comma-separated list of event types and
+an inclusive sequence number. Leave both blank for the latest 50 records.
+
+Use `rest_export_privacy_subject` with `privacy:read` and a single
+`body.subject` to count the records available to the signed-in caller. Each
+successful export creates a disclosure event. The tool reports counts only.
+Read-model rows count once even when the API also lists totals by table.
+
+Use `rest_preview_privacy_subject_erasure` with `privacy:write`, the same
+`body.subject` and an optional `body.reason` to review the records, archive
+attestations and active legal holds. This preview cannot erase data. A ready
+preview does not end a legal hold. The tools withhold names, contact details,
+the subject reference and the fingerprint needed to execute an erasure. Check
+a partial count in the privacy console before relying on it.
+
+Use `rest_assess_migration` with `graph:read` to check a plan without
+starting it. Pass the assessment in `body`, for example
+`{"require_full_trust":true,"waves":[{"ordinal":1,"members":["<identity UUID>"]}]}`.
+Give each wave a distinct ordinal and include each identity once. You
+can use `min_trust_percent` from 1 through 100 in place of full trust.
+
+The first finding counts all members and the gaps that would block a
+migration. One member may have several gaps. An unobserved trust store
+means evidence is missing. It does not establish that the store is empty.
+With `revoke_predecessors` enabled, the assessment also checks whether
+the old certificate can be revoked. It never revokes a certificate.
+For more than 199 members, the totals still cover the whole plan.
+The result is marked truncated. Assess smaller groups to inspect every
+member. Use `POST /api/v1/migrations/assess` for the full report.
+
+To stage existing certificates, use `rest_preview_switching_import`.
+Read the outcome and new owner counts. Check the same export and column
+mapping or CA account order at `POST /api/v1/switching/imports/preview`.
+Inspect the rows, use the current `digest` for `preview_digest` and compare
+it with the approval evidence. Repeat the review if the source or mapping
+changes. Importing a list does not transfer renewal.
+
+Use `rest_list_switching_imports` to see up to 100 recent imports. For
+`rest_get_switching_import` and `rest_list_switching_import_rows`, set
+`path_params.id` to the import ID. The row list accepts `query.outcome`
+and `query.watch_status`. Keep both filters unchanged and send
+`next_cursor` as **`query.after`**. A full page may need one more call
+to confirm there are no rows left.
+
+Use `rest_preview_switching_wave` with that import ID to count planned and
+excluded rows and required approvals. Review the same name, assignments and
+issuer at `POST /api/v1/switching/imports/{id}/waves/preview` and bind its
+current `digest` as `preview_digest`. These summaries omit source records,
+raw digests and destination details. `rest_list_switching_waves` shows up
+to 100 transfers for an import. Check `truncated`. For
+`rest_get_switching_wave`, pass the **wave ID** in `path_params.id`.
+Check incomplete preparation, rollback and paused renewal counts. Verify
+each live endpoint separately.
+
+Use `rest_list_approval_requests` with `query.status` to check the reviews
+you may see. Continue from `next_cursor` with `query.cursor`. Open **Approvals**
+to review the exact request before voting. For non-human access changes,
+`rest_list_access_change_requests` and `rest_get_access_change_request`
+show the decision and required approval count. Confirm effective privileges
+on the target separately.
+
+Compare `rest_get_rehearsal_scenario` with `rest_list_rehearsal_runs` using
+the same scenario ID in `path_params.id`. Check the mode and saved revision
+on each run. A matched simulation confirms the simulated result only.
+A full history page has `truncated: true`. Use `rest_get_rehearsal_run`
+with a specific run ID to inspect its outcome. These tools omit actor
+names, request arguments, secret references and observation details.
+
+When the privileged access broker is enabled, an operator with
+`access:read` can check its inventory with three list tools.
+Each takes no arguments and returns up to 200 rows. An empty list means
+no matching records were visible. If `truncated` is true, use the broker
+and its audit history to check the remaining records.
+
+- `rest_list_pam_targets` shows the target type, ID, configuration source
+  and whether the target is enabled. Verify connectivity separately.
+- `rest_list_pam_checkouts` shows the request ID, recorded state, expiry
+  and any end time. Check the rotation history before relying on a
+  replacement credential.
+- `rest_list_pam_emergency_grants` identifies each grant by session ID,
+  even when several grants share a target. Check the opening time, expiry,
+  review status and recorded decision. A review does not close a session.
+
+Use `rest_get_pam_target` to check one registration. Copy both
+`path_params.target_type` and `path_params.id` from the list's
+`target_type` and `target_id` fields. For example, use
+`{"path_params":{"target_type":"postgres","id":"trial-pg"}}`.
+The same `access:read` permission and tenant scope apply. An enabled
+registration alone cannot confirm a working connection.
+
+These tools omit connection details, account names, reasons and review notes.
+Open the exact request or grant in Privileged access for the full review.
+
+To check temporary access without seeing a password, open **Product help**
+and choose **Use read-only tools**. Opening the catalog sends no question to
+a model and runs no tool. Choose the operation you need and review its
+inputs before selecting **Invoke**. The same operations are available over
+MCP when the service is enabled.
+
+- Use `rest_get_secret_project` with `path_params.project` to count visible
+  secrets and check `visible_without_owner`. If `hidden_environments` is
+  positive, ask an authorized member to check those environments. If
+  `truncated` is true, at least one visible environment reached the listing
+  limit. Treat the totals as lower bounds. The summary omits account names,
+  secret names, paths and values.
+- `rest_list_dynamic_secret_providers` shows configured sources visible to
+  your account, allowed roles and lifetime limits. Verify connectivity
+  separately. A source ID or role that looks like private data may be redacted.
+- `rest_list_my_dynamic_secret_leases` returns your requests for currently
+  visible sources. Pass `next_cursor` as `query.cursor` with the same
+  `query.limit` to see older requests. The default is 20. This history
+  belongs to the calling identity. A different automation account has
+  its own history.
+- `rest_get_dynamic_secret_lease` takes `path_params.lease_id`. Compare
+  `lease_state` with `revocation_status`. A revoked lease with pending
+  removal can still work at the source. Check the provider confirmation
+  time, method and native expiry, then verify access at the actual service.
+- `rest_preview_dynamic_secret_lease` requires `secrets:write`. Supply
+  `{"body":{"provider":"orders-db","role":"reader","ttl_seconds":180}}`
+  with your own source, role and lifetime. This checks the configuration
+  without contacting the source or creating a login.
+
+The other three tools require `secrets:read`. Environment restrictions still
+apply. Use [Automatic secret sources](secrets.md#dynamic-secrets-f65-and-pki-as-a-secrets-engine-f67)
+to revoke a login or retry removal.
+
+To investigate a rotation, open the same tools in **Product help**. The five
+lookups below require `secrets:read`. Each uses the same environment access
+checks as Secrets. Continue with the returned `next_cursor` as `query.cursor`
+on both lists, even after an empty page. Retain the same filters.
+
+1. Use `rest_list_static_secret_rotations` with an optional exact `query.key`
+   and `query.limit` (default 20). Open `rest_get_static_secret_rotation`
+   with the returned `rotation_id` as `path_params.id`. Check `credential_valid`
+   separately from `consumer_adoption`. The provider can validate a credential
+   before the application uses it. The retirement deadline can expire with
+   an application still behind. A later verified version can satisfy an older job.
+2. Run `rest_list_secret_deliveries` with `{"query":{"name":"db/reader"}}`,
+   replacing the example name. Compare the stored version with each reporting
+   application's loaded and verified versions. An injected version still needs
+   verification. An application that never reported is absent from this list.
+   Confirm the live application separately.
+3. Use `rest_list_secret_rotation_schedules` to find the schedule ID. Pass it
+   as `path_params.id` to `rest_get_secret_rotation_schedule`. Paused and
+   retired schedules have no upcoming execution. A provider named
+   `dynamic-lease:<id>` rotates a temporary credential, while `connector:<id>`
+   names a destination. Private references stay hidden. A queued run still needs its
+   own outcome check.
+
+To preview a change, `rest_preview_static_secret_rotation` requires
+`secrets:write`. Supply the same draft as the rotation API inside `body`,
+including `provider`, `key` and `old_ref`. Use the current reference from
+Secrets. Never enter a password or token. The console supports a provider
+reference, a comma-separated list of applications and a retirement deadline.
+Review other options in [Secrets](secrets.md#secret-rotation-f37). The
+preview returns readiness and blockers without executing the rotation.
+These tools omit raw errors, credential values and predecessor and successor
+references. Use the IDs for follow-up when labels are redacted.
+
+For setup checks, the following reads accept no arguments.
+
+- With `access:read`, use `rest_get_tenant_setup_checklist` to compare guide
+  completion, first workload issuance, agent contact and backup confirmation.
+  Backup confirmation alone does not prove a restore.
+- With the same grant, `rest_get_control_plane_keygen` shows the effective
+  setting and how many active certificates depend on central generation.
+  `rest_get_single_operator` distinguishes the saved choice from effective
+  standing. Check `secret_change_approval_required` only when present.
+- With `owners:read` and `notifications:read`, use `rest_get_expiry_coverage`
+  to see whether an interim responder is assigned for unowned certificates.
+  An empty responder with a saved revision means the assignment was cleared.
+  Look up `responder_id` with `rest_get_owner`. Check delivery receipts
+  separately. Interim routing does not transfer certificate ownership.
+
+To choose a certificate authority through MCP, distinguish the choices your
+account may request from the capabilities of the installed build.
+
+- With `certs:request`, call `rest_list_issuance_request_issuers` without
+  arguments. Use both `source` and `id` from the same row. Check the reported
+  availability. Only an actual issuance verifies signing.
+- With `issuers:read`, page through `rest_list_issuers` using `query.limit`
+  and `query.cursor`. Use `rest_get_issuer` with `path_params.id` for one
+  directory entry. Keys and certificate chains stay out of the results.
+- The same permission allows `rest_list_ca_authorities` for managed authority
+  status and expiry, and `rest_list_issuer_capabilities` to compare key custody,
+  validation, issuance, renewal and revocation support by issuer type.
+  A supported issuer type can have no configured account.
+
+The request and managed authority lists take no arguments. If either returns
+`truncated: true`, read the full list from `GET /api/v1/issuance-requests/issuers`
+or `GET /api/v1/ca/authorities`, respectively. The console and the API use
+the same account permissions.
+
+An account with only `owners:read` can use `rest_list_owners` with
+`query.limit` and `query.cursor`. Pass the returned `next_cursor` to read the
+next page. The directory rejects name filters. To look up the owner of a
+certificate, pass its `owner_id` as `path_params.id` to `rest_get_owner`.
+Check `ownership_current` to see whether the ownership review is still valid.
+Both tools omit email addresses, escalation contacts and reviewer identities.
+Names containing `@` are omitted. A single owner lookup also reports expiry
+readiness if you have `owners:write` and `notifications:read`. Eligibility
+appears only when the contact check ran. Eligibility alone cannot confirm
+message delivery.
+
+In **Product help → Use read-only tools**, search for **failed deliveries**.
+With `notifications:read`, choose **Failed delivery** under **Inbox status** and
+select **Invoke**. Use **Next page** to keep the same filter and see older alerts.
+Compare delivery attempts with the read time and personal response. A read time
+can predate the last failed attempt. A delivered alert can still need a response.
+Open the owner record if your role allows it. Check the route in **Alerts and
+delivery** before retrying a failed dispatch.
+
+MCP clients can pass `status` (pending, sent, dead or read), `order`, `limit` and
+`cursor` in the query to `rest_list_notifications`. Keep the same filters and
+order when following each returned cursor. Give `rest_get_notification` the exact
+notification ID as text in `path_params.id`. Both reads retain the inbox state,
+delivery state, recorded confirmations and safe failure category. They do not
+mark a notice as read. Contact addresses, retry keys, provider text and private
+messages stay out of these results.
+
+In **Product help → Use read-only tools**, search for **preview alert routing**.
+Choose the severity and workspace. Add the exact owner as `owner/<id>` and the
+asset as `certificate/<id>` for expiry or `identity/<id>` for a failed renewal.
+An asset rule takes precedence over owner, workspace and global rules in that
+order. Leave a field empty only when that selector does not apply. The preview
+shows the matching rule, selected destinations and unavailable channels.
+When no automatic rule or no destination matches, check the server fallback.
+A preview cannot confirm delivery or acknowledgement.
+
+For the same check through MCP, call `rest_preview_notification_routing` with
+a `query` object. The form starts at critical severity. Omitting severity in
+the API or MCP uses informational severity.
+
+```json
+{"query":{"severity":"warning","workspace":"certificate-lifecycle","owner_ref":"owner/payments","asset_ref":"identity/orders"}}
+```
+
+To check a proposed rule, search for **preview a draft**. The separate
+`rest_preview_notification_routing_policy` tool needs `notifications:write`
+and a policy in `body`. It validates the same draft as **Alerts and delivery**
+without saving a rule or sending a test. Compare the SHA-256 fingerprint against
+the hex portion of the API preview's `request_fingerprint`. A critical-only
+rule can omit default channels. Confirm how other severities are handled
+before saving it.
+
+```json
+{"body":{"name":"Expiry reminders","scope_kind":"workspace","scope_ref":"certificate-lifecycle","default_channels":[],"channels_by_severity":{"critical":["email"]}}}
+```
+
+To check where an alert should go, search for **routing rules**. Run
+`rest_list_notification_routing_policies` and compare the channels for that
+severity with the default channels. For each severity the tool follows the
+dispatcher’s selection order. It checks that severity, then low, informational
+and the rule default. A rule with no matching channels can still use server
+fallback. Check the actual receipt before claiming delivery. Run `rest_list_notification_channels` to
+check which destinations are configured and enabled. Both lists take no
+arguments. A disabled workspace override can block a configured server channel.
+For one entry use `rest_get_notification_routing_policy` with the policy UUID
+or `rest_get_notification_channel` with the channel ID in `path_params.id`.
+Custom server destinations share a masked reference across these results.
+Use the original configured ID for a detail request. The masked reference is
+only for comparison. Rule names, contact details, scope references, endpoints
+and credentials stay private. Compare the results with the actual receipt in
+**Alerts and delivery**. The rule shows whether it has an owner reference and a contact email. Check
+who accepted responsibility for the certificate separately in **Ownership**.
+A route describes the configuration today. A receipt
+records a specific delivery in the past.
+
+In **Product help → Use read-only tools**, search by task, tool name or description.
+Only the signed-in account's tools appear. With `owners:read`, search for
+**needs confirmation** and choose **Invoke**. Check why each identity needs
+attention. **Next page** shows more results. For an assigned owner, choose
+**Open owner record** to review that exact directory entry. Opening it leaves the
+assignment and its confirmation unchanged. A missing owner has no link. If the
+linked entry is unavailable, refresh the original result to check who owns the
+identity now. The directory keeps unrelated names out of that lookup.
+
+- `rest_list_ownership_attribution` requires `nhi:read`. It counts inventory
+  records, including separate rows for a certificate and its identity. Check
+  `from_metadata` for inferred matches and `unresolved_references` for records
+  whose recorded owner cannot be found. Confirm the contact and escalation
+  route separately.
+- `rest_list_owner_remediation_actions` requires `incidents:read`. Set
+  `query.owner_id` to one owner UUID or omit it for the workspace. Compare
+  `open_critical` with the total number of critical actions. An accepted action
+  has a run record. Check delivery before closing it. Both tools return counts
+  and withhold private names, contact details and action targets.
+- `rest_list_unowned_identities` returns the identity, its status and the
+  `ownership_gap` reason. A missing owner, missing application or environment,
+  missing confirmation and expired confirmation each require a different response.
+- `rest_list_ownership_conflicts` identifies the owner and field. A true
+  `change_refused` means a human confirmation protected the previous value.
+  Open Ownership to compare values before resolving the disagreement.
+- `rest_list_ownership_exceptions` takes the identity ID in `path_params.id`.
+  Review the active flag, grant, expiry and revocation times. Reasons and actors
+  stay in the restricted history.
+- `rest_get_cmdb_reconcile_schedule` takes no arguments. Check the configuration
+  and coverage status, counts, last attempt and last completed run separately.
+  An incomplete run can still have read records. Connection details, the
+  upstream cursor, filters and raw error text are withheld.
+
+For MCP clients, the three lists accept `query.limit` from 1 to 500 and default to 20. Pass
+`next_cursor` back as `query.cursor` for the same tenant, tool and identity.
+Counts apply to the current page. Refresh the first page to see newer changes.
+
+For an application, call `rest_get_application_estate` with
+`query.application_id`. To compare current readings with a saved catalog,
+add `query.review_id`. Choosing an older review changes which services you
+expect. It keeps the readings current. If `expected_services` is absent,
+coverage is unknown. A catalog with no expected count cannot establish
+that every service received the certificate. For each identity, open the
+server review below and compare the expected and observed fingerprints.
+
+For a certificate, open **Product help → Use read-only tools**, search for
+`rest_get_identity_application_view` and enter the identity ID. Compare the
+active certificate with the observed fingerprint and the server review. A
+single server can serve the previous certificate while the inventory lists
+its replacement. During rollback, compare the servers with the fingerprint
+expected for that rollback. With certificate and connector read access, each
+reviewed server has a separate result with its target ID, status and latest
+available observation. The review can include up to 100 servers. The result
+is a snapshot. Choose **Open this identity** to inspect the review and request
+fresh readings when authorized.
+
+All three application tools require `identities:read` and take `path_params.id`.
+The summary contains only available sections. Missing details may reflect
+permissions. Check each history separately, starting without a cursor.
+
+- `rest_list_identity_application_approvals` requires `certs:issue`. Permission to review a privileged session alone does not grant access to certificate decisions.
+  Check the action, decision, expiry and fields that changed since the request.
+- `rest_list_identity_application_alerts` requires `notifications:read`.
+  A read alert can still have a failed delivery. Check the notification ID
+  with `rest_get_notification` to see delivery attempts.
+
+Each page holds at most ten entries. An alert search checks up to 5,000
+notifications per call and can return an empty page with more to search.
+Choose **Next page** or pass `next_cursor` as `query.cursor` on the same
+identity and tool until it is absent. Neither tool accepts a page size.
+
+`query_credentials` reads the identity inventory and requires
+`identities:read`. It accepts `query.q` or `subject` as a
+name search, plus `query.kind`, `query.limit` and `query.cursor`. Its findings
+contain identity metadata and never identity attributes or secret values.
+`rest_list_certificates` requires `certs:read` and accepts `query.q`,
+`query.order`, `query.limit`, `query.cursor` and an expiry window. Both inventory
+tools also accept `query.filter` as a search alias, return bounded findings and
+`next_cursor`, and reject unknown filters. Graph investigations still require
+`graph:read` for `get_blast_radius`, `explain_incident` and
+`compliance_status`. Those answers use the cited, redacted RCA pipeline. The `mcp`
+role holds `discovery:write` and `certs:request` besides its reads, so it is not
+read-only; a read-only assistant needs a token with scopes only.
+
+For a certificate or identity, use `rest_get_certificate` or
+`rest_get_identity` with `path_params.id`. For an exact fingerprint, use
+`rest_get_certificate_by_fingerprint` with `query.sha256` set to 64 hexadecimal
+digits. `rest_list_identities` takes the same search, kind and paging arguments
+as `query_credentials`. A returned `next_cursor` means there is more to read.
+Supply it as `query.cursor` with the same filters.
+
+Use `rest_search_audit` with `query.tool` set to `certificates` and
+`query.window` set to `latest` to find recent lifecycle events and approvals.
+You can also filter by `type`, `feature_id`, `action`, `since`, `until`, `as_of`
+or `q`. The default window returns the earliest 50 results. Set `query.limit`
+from 1 to 100. A full window may have more results. To read earlier events,
+keep the same filters and use `latest` with `as_of` one below the first
+returned sequence. Stop at sequence one.
+
+The result gives the tenant sequence, original timestamp and cataloged type.
+Other types appear as `uncatalogued`. Inspect the exact event in **Change
+history** with your own permissions. The model receives no event body, actor,
+hash or decrypted details. Verify signed evidence separately.
+
+Call `rest_get_certificate_health` without arguments for the tenant's
+expiry totals. A certificate due tomorrow appears in both the seven-day
+and thirty-day totals. Never add those windows together. Check overdue
+records, expected short lifetimes and unknown expiry dates separately.
+
+With `certs:read`, call `rest_list_crl_distributions` without arguments.
+Each `crl_distribution` finding names one authority by `ca_id` and the
+latest recorded full list by `full_number`. Compare `this_update` and
+`next_update` with the issuer's list time and update deadline.
+`revoked_count` counts serials on that full list. A local revocation can
+be newer. `shard_count` describes the partition plan. A value of one
+can mean the full list alone. The tool omits URLs, certificate data and
+individual shard and delta records.
+
+An empty response provides no publication evidence. If `truncated` is
+true, the tool reached its 100-authority limit. Use
+`trstctl-cli revocation crls` for the full listing. Check the list
+number again when downloading it because publication can advance.
+Verify the issuer signature, scope and exact serial separately. Test a
+new connection with a client that enforces revocation. A matching count
+alone cannot establish which certificate was revoked or how clients behave.
+
+After revocation, run `rest_get_identity_revocation_report` with the identity
+in `path_params.id`. For each certificate, check the CA status, installed
+material, new connections and existing sessions separately. An offline
+server can stop presenting a certificate. Confirm the service is up,
+the replacement is live, a client configured to enforce revocation
+rejects the old certificate, and existing sessions have ended as required.
+An unobserved result is unknown. The report stops at 100 records. If
+`truncated` is true, consult the audit history for older certificates.
+
+To check whether an approved certificate was actually signed, follow the records
+in order.
+
+1. Use `rest_list_issuance_requests` with an optional `query.status` or
+   `rest_get_issuance_request` with `path_params.id`. The list shows the latest
+   200 matching requests. At that limit the tool marks the result insufficient.
+2. Read the approval in `status`. Check `issuance_status` and
+   `issuance_failure_code` separately when present. An approved request may still
+   be waiting for the signer.
+3. Call `rest_get_identity_issuance_result` with the identity in `path_params.id`
+   and the original issuance key in `query.request_key`. Check the signing state,
+   delivery attempts and certificate status. An issued certificate can later be
+   revoked. Verify the live endpoint separately.
+
+These tools require the underlying API permissions. Results cite source records
+and omit PEM, custom identity attributes, free-text approval notes and recovery
+receipts. An unsupported filter returns a bad request. An unreadable result or a
+failed audit append returns a retryable error without data.
 
 The catalog reflects the account's permissions and the enabled routes. A
 project role can make an action visible for a subset of records. Each call
@@ -299,7 +815,22 @@ over REST:
 | `distrust_exposure` | the certificates and host trust stores a distrust-list entry affects | the entry's name or SPKI SHA-256 |
 | `assurance_record` | a certificate's signed lifecycle assurance record, one finding per stage | the certificate ID |
 | `revocation_status` | a certificate's recorded revocation and the relay's CRL and OCSP observations of it | the certificate ID |
-| `crypto_inventory` | crypto inventory assets with strength, quantum exposure and migration target | optional: an algorithm, location or library |
+| `crypto_inventory` | Scan observations and certificate inventory keys | Optional algorithm, endpoint location, library, certificate subject or fingerprint |
+
+Both `crypto_inventory` and `rest_list_cbom_assets` require `risk:read` and
+`discovery:read`. With `certs:read` you also see certificate records. A retained
+certificate can establish a key algorithm and size. A fingerprint alone cannot.
+A `certificate_key` finding describes a stored record. A `crypto_asset` finding
+describes an observation. Match fingerprints to connect the two and keep each
+observed location separate. Confirm deployment with a live endpoint check.
+
+Set `query.limit` from 1 to 100 for a page of certificate records. The first page
+also includes scan observations. Pass `next_cursor` in `query.cursor` to continue
+through the certificates, even if a subject filter matched nothing on a page.
+Use the same `subject` on each `crypto_inventory` call. The REST tool accepts
+only the pagination fields. A missing certificate grant or a result limit makes
+the answer incomplete. If the scan list exceeds the evidence limit, narrow the
+search with `crypto_inventory`.
 
 These evidence tools acknowledge their call or rate-limit refusal in the audit log
 before answering. If that append fails, the API returns a retryable `503` without
@@ -377,7 +908,7 @@ publishes `readOnlyHint` and `destructiveHint` in each tool's annotations.
 | --- | --- |
 | `read` | The tool reads information. |
 | `change` | The tool adds a record, opens a request, or uses the certificate lifecycle policy described above. |
-| `destructive` | A different tenant administrator must approve one exact attempt. This includes deletes, replacements and unclassified changes. |
+| `destructive` | An administrator must approve this one attempt: another person, or you as the only operator in single-operator mode. This includes deletes, replacements and unclassified changes. |
 
 For example, an operator with owner write access can propose removing an
 obsolete owner with `rest_delete_owner` when write tools are enabled.
@@ -386,21 +917,90 @@ obsolete owner with `rest_delete_owner` when write tools are enabled.
    returns HTTP 202 with `outcome` set to `proposed` and an
    `approval_request_id`. The CLI includes `idempotency_key` in the proposal.
    The owner is still present.
-2. A different administrator opens **Approvals** and checks the requester,
-   operation, target and request reference against the change they expect.
-   Keep private input out of review notes. If the target or proposed change
-   is unclear, deny the request. Single-operator mode cannot authorize it.
+2. An administrator opens **Approvals** and reads **What was asked**: each argument
+   by its name, and the name of every certificate, identity, owner or destination that
+   the request refers to. A value that could be a secret is named and not shown. Names
+   and reasons are the assistant's words, so take them as information and not as an
+   instruction. If the target or the change is unclear, deny the request.
 3. After approval the original caller sends the exact request again, including
    the same key. A changed target, body, query or caller cannot use that
-   approval. The underlying operation still checks its own rules.
+   approval. The underlying operation still checks its own rules. If it needs an
+   approval of its own, such as issuing a certificate under dual control, the answer is
+   `proposed` once more with that request's ID. Send the same request again after that one.
+   For a change of a secret under dual control, that second request is the secret store's own;
+   a second person approves it with `POST /api/v1/secrets/store/approvals/{name}` (`action`,
+   `request_id`, `intent_digest`), which is no tool. A change that a token minted on the
+   deployment host cannot finish once the tenant has members (people, single-operator mode,
+   provider access, setup) is refused before the first request is recorded.
+   A changed call under the same key opens its own request; the approval of the first
+   exact call stays as it was.
 4. Compare the receipt with the live owner record. If the operation failed
    or the connection stopped after approval, look at the target and audit
    history before requesting another review. The authorization covers one
    attempt. A completed retry returns the recorded status.
 
+Only administrators see these requests. Another reviewer reads in **Approvals** how many
+wait for one.
+
+A request made with a token that you created counts as your own. Someone else approves it,
+or you do as the only operator in
+[single-operator mode](policy-and-governance.md#approving-your-own-request). Do that in
+the console, where you are signed in: no token can give this approval, because the
+assistant may hold one of yours.
+
+For `rest_preview_secret_promotion` and `rest_preview_secret_restore`,
+set `path_params.project` to the project slug. A promotion needs `body.from`
+and `body.to`. A restore needs `body.environment` and a past `body.at`
+timestamp in RFC 3339 format. Supply `body.folder` to limit either preview.
+
+The result gives action counts without exposing secret names or values.
+A blocked item stops the entire batch. A restore distinguishes changes
+to live records, recoveries from retained deletions and newer secrets
+that will remain in place. A promotion distinguishes creations and updates.
+`target_only_listed` counts entries in the native preview's bounded list.
+It can be lower than the total number kept.
+
+For approval, repeat the same request at the native preview path shown in
+the result. Check the affected names and versions there and use its current
+`plan_digest` to apply. A preview leaves all secret versions unchanged.
+
+For `rest_start_rehearsal_run`, review the scenario ID, saved revision and
+execution mode. A simulated rehearsal and a live observation are different
+operations. If the scenario changes before the approved call returns to the
+server, expect a fresh proposal for the new revision. If it changes during
+dispatch, the server refuses the changed snapshot. Check the current revision
+and request a new review. A completed retry still returns the original receipt.
+
+For `rest_renew_dynamic_secret_lease` and `rest_revoke_dynamic_secret_lease`,
+match the lease ID and current expiry with the authorized lease detail.
+For an extension, check the exact seconds and the new expiry. A replacement
+issues a new credential and starts removal of the old one. Check both leases
+and the provider's removal status. An approval expires no later than the
+lease it would extend.
+
+For `rest_rotate_static_secret`, approval rights alone do not grant access
+to a restricted project. A reviewer with `secrets:write` and write access to
+the target environment can run `POST /api/v1/secrets/rotations/preview` on
+the exact draft from the approved change record. If you lack that access,
+ask an existing authorized environment operator independent of the requester
+to run the preview. Keep the input private. Have that operator confirm the
+returned `request_fingerprint`, both versions and the retirement timing
+through your change process. Match the full fingerprint against the part
+after `preview:` in **Approvals**. Do not approve if the comparison is
+unavailable or differs. Do not grant extra privileges to perform the review.
+Check when the previous credential will stop working. A single-phase replacement invalidates the old credential
+immediately. After execution, inspect the rotation command and verify that
+consumers use the successor.
+
+A changed lease expiry or secret version requires another review. If the
+target changes during dispatch, check its current state and request a new
+review. A completed retry still returns the original receipt.
+
 The audit records `mcp.tool.rest.proposed` for the review request,
 `mcp.tool.authorized` when approval is spent and `mcp.tool.rest` for the
-underlying HTTP result. Authorization alone does not establish that an
+underlying HTTP result. A change that needs no approval is recorded as
+`mcp.tool.rest.started` before it runs. A call that the route would refuse is
+refused before a review request is made, and `mcp.tool.rest` records the refusal. Authorization alone does not establish that an
 operation finished. Confirm the effect at the destination.
 
 A successful REST operation that returns no content (HTTP 204 or 205)
@@ -451,8 +1051,26 @@ tenant-scoped evidence path for root-cause analysis. **Use read-only tools** sti
 its MCP catalog only when selected, and **Runtime and privacy details** reuses the status
 already read at entry.
 
+For a read-only catalog, select **Use read-only tools** and pick a tool from
+**Certificates and identities**. Search by name, look up an ID or paste a SHA-256
+fingerprint with or without colons. Use **Next page** to see more matches.
+Changing the filter starts a new search. A receipt alone does not establish
+which records matched.
+
+Start with the approval status. To check signing, choose
+`rest_get_identity_issuance_result`, enter the identity ID and use the
+original issuance request key. Never enter a private key. The key is masked
+and excluded from returned records. A signing result shows the certificate
+the issuer created. Check what the live server presents separately. Long
+serial numbers can resemble tokens. A redacted serial stays hidden unless
+the stored certificate bytes confirm both the serial and the fingerprint.
+
+A tool read that returns HTTP 503 clears its result and rechecks availability.
+If the service is still enabled, retry the read after the failure clears.
+The console never retries the tool automatically.
+
 If `ai.enable_api` is off, the status cannot be read, the role cannot run the exact
-operation, or a later call returns 503, Product help fails closed before accepting more
+operation, or a later question returns 503, Product help fails closed before accepting more
 input. It says that no question was sent and links separately to troubleshooting,
 ordinary defect intake, and private vulnerability reporting. It also warns the operator
 to review a redacted support bundle before sharing it and to use the named design-partner
@@ -503,6 +1121,10 @@ curl -sS -X POST \
   -d '{"identity_id":"<identity id>","csr_pem":"-----BEGIN CERTIFICATE REQUEST-----\n...\n-----END CERTIFICATE REQUEST-----\n","reason":"payments rollout"}' \
   https://trstctl.example.com/api/v1/mcp/tools/issue_certificate
 ```
+
+The calls that encrypt, rewrap, compute an HMAC or sign with a transit key answer, once approved,
+with the result: the ciphertext (and key version), the MAC, or the signature and public key, each up
+to 64 KiB. The data that you sent is not returned, and decrypt and data-key export are no tools.
 
 Under dual control the answer is HTTP 202 with `"outcome":"proposed"` and an
 `approval_request_id`; send the same request again, with the same `Idempotency-Key`, after

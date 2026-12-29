@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,13 +25,33 @@ type KubernetesCertificateProvenance struct {
 	ControllerID    string    `json:"controller_id"`
 	ReportID        string    `json:"report_id"`
 	ObservedAt      time.Time `json:"observed_at"`
-	EventSequence   uint64    `json:"-"`
+	// Source says which kind of object asked for the certificate: a cert-manager
+	// CertificateRequest, or trstctl's own Certificate.
+	Source        string `json:"source"`
+	EventSequence uint64 `json:"-"`
+}
+
+// Provenance sources.
+const (
+	KubernetesProvenanceCertManager = "cert-manager"
+	KubernetesProvenanceNative      = "native"
+)
+
+// kubernetesProvenanceSource tells the two kinds of object apart. The controller reports
+// trstctl's own Certificate as its own request, so one UID names both; a cert-manager
+// request always has a parent Certificate with another UID.
+func kubernetesProvenanceSource(requestUID, certificateUID string) string {
+	if requestUID == certificateUID {
+		return KubernetesProvenanceNative
+	}
+	return KubernetesProvenanceCertManager
 }
 
 // ApplyKubernetesCertificateProvenanceTx only runs while projecting the
 // authenticated immutable controller event, never from an API read/write path.
 func (s *Store) ApplyKubernetesCertificateProvenanceTx(ctx context.Context, tx pgx.Tx, p KubernetesCertificateProvenance) error {
-	_, err := tx.Exec(ctx, `INSERT INTO kubernetes_certificate_provenance
+	var inserted bool
+	err := tx.QueryRow(ctx, `INSERT INTO kubernetes_certificate_provenance
 	    (tenant_id, cluster_id, namespace, request_name, request_uid,
 	     certificate_name, certificate_uid, fingerprint, controller_id, report_id,
 	     observed_at, event_sequence)
@@ -40,10 +61,19 @@ func (s *Store) ApplyKubernetesCertificateProvenanceTx(ctx context.Context, tx p
 	        certificate_name = EXCLUDED.certificate_name, certificate_uid = EXCLUDED.certificate_uid,
 	        controller_id = EXCLUDED.controller_id, report_id = EXCLUDED.report_id,
 	        observed_at = EXCLUDED.observed_at, event_sequence = EXCLUDED.event_sequence
-	  WHERE EXCLUDED.event_sequence >= kubernetes_certificate_provenance.event_sequence`,
+	  WHERE EXCLUDED.event_sequence >= kubernetes_certificate_provenance.event_sequence
+	  RETURNING xmax = 0`,
 		p.TenantID, p.ClusterID, p.Namespace, p.RequestName, p.RequestUID,
 		p.CertificateName, p.CertificateUID, p.Fingerprint, p.ControllerID, p.ReportID,
-		p.ObservedAt, p.EventSequence)
+		p.ObservedAt, p.EventSequence).Scan(&inserted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil || !inserted {
+		return err
+	}
+	// A report that repeats a certificate already known changes nothing about which are replaced.
+	_, err = tx.Exec(ctx, supersedeInClusterSQL, p.TenantID, p.Fingerprint)
 	return err
 }
 
@@ -54,27 +84,27 @@ func (s *Store) ListKubernetesCertificateProvenance(ctx context.Context, tenantI
 	if len(fingerprints) == 0 {
 		return out, nil
 	}
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT tenant_id::text, cluster_id, namespace, request_name, request_uid,
+	return out, s.tenantReads(ctx, tenantID, kubernetesProvenanceRead(tenantID, fingerprints, out))
+}
+
+func kubernetesProvenanceRead(tenantID string, fingerprints []string, out map[string][]KubernetesCertificateProvenance) readStep {
+	return readStep{TenantRead{sql: `SELECT tenant_id::text, cluster_id, namespace, request_name, request_uid,
 	              certificate_name, certificate_uid, fingerprint, controller_id::text,
 	              report_id::text, observed_at, event_sequence
 	           FROM kubernetes_certificate_provenance
 	          WHERE tenant_id = $1::uuid AND fingerprint = ANY($2::text[])
-	          ORDER BY observed_at DESC, cluster_id, request_uid`, tenantID, fingerprints)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var row KubernetesCertificateProvenance
-			if err := rows.Scan(&row.TenantID, &row.ClusterID, &row.Namespace, &row.RequestName,
-				&row.RequestUID, &row.CertificateName, &row.CertificateUID, &row.Fingerprint,
-				&row.ControllerID, &row.ReportID, &row.ObservedAt, &row.EventSequence); err != nil {
-				return err
+	          ORDER BY observed_at DESC, cluster_id, request_uid`, args: []any{tenantID, fingerprints}},
+		func(rows pgx.Rows) error {
+			for rows.Next() {
+				var row KubernetesCertificateProvenance
+				if err := rows.Scan(&row.TenantID, &row.ClusterID, &row.Namespace, &row.RequestName,
+					&row.RequestUID, &row.CertificateName, &row.CertificateUID, &row.Fingerprint,
+					&row.ControllerID, &row.ReportID, &row.ObservedAt, &row.EventSequence); err != nil {
+					return err
+				}
+				row.Source = kubernetesProvenanceSource(row.RequestUID, row.CertificateUID)
+				out[row.Fingerprint] = append(out[row.Fingerprint], row)
 			}
-			out[row.Fingerprint] = append(out[row.Fingerprint], row)
-		}
-		return rows.Err()
-	})
-	return out, err
+			return rows.Err()
+		}}
 }

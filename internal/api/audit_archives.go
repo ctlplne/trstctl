@@ -166,7 +166,7 @@ func (a *API) downloadAuditArchive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("format") == "jws" {
-		// The exact signed segment, ready for `trstctl audit verify --format retention-jws`.
+		// The exact signed segment, ready for `trstctl-cli audit verify --format retention-jws`.
 		w.Header().Set("Content-Type", "application/jose")
 		w.Header().Set("X-Trstctl-Segment-SHA256", download.SHA256)
 		w.WriteHeader(http.StatusOK)

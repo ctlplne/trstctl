@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"unicode"
@@ -62,7 +63,29 @@ func authorizeAuditFeedRequest(req *http.Request, provider, scheme, batchID stri
 	return nil
 }
 
+// feedFailure carries the fixed reason of a failed delivery to the queue, which would
+// otherwise record only that a delivery failed.
+type feedFailure struct{ cause error }
+
+func (f feedFailure) Error() string             { return f.cause.Error() }
+func (f feedFailure) Unwrap() error             { return f.cause }
+func (f feedFailure) SafeDeliveryClass() string { return auditsink.FailureReason(f.cause) }
+
 func (d *issuanceDispatcher) handleAuditFeedBatch(ctx context.Context, message orchestrator.Message) error {
+	err := d.deliverAuditFeedBatch(ctx, message)
+	if err == nil {
+		return nil
+	}
+	if d.logger != nil {
+		// The reason only: the error can name the address and the credential reference.
+		d.logger.Warn("audit feed delivery failed", slog.String("tenant_id", message.TenantID),
+			slog.String("reason", auditsink.FailureReason(err)), slog.String("destination", message.Destination),
+			slog.String("delivery", message.IdempotencyKey))
+	}
+	return feedFailure{cause: err}
+}
+
+func (d *issuanceDispatcher) deliverAuditFeedBatch(ctx context.Context, message orchestrator.Message) error {
 	if d.orch == nil {
 		return fmt.Errorf("server: audit feed orchestrator is unavailable")
 	}
@@ -81,6 +104,12 @@ func (d *issuanceDispatcher) handleAuditFeedBatch(ctx context.Context, message o
 	if d.audit == nil {
 		return fmt.Errorf("server: collector source reader is unavailable")
 	}
+	// A batch that was queued before its feed's settings changed is not sent.
+	if superseded, err := d.auditFeedSuperseded(ctx, message.TenantID, batch); err != nil {
+		return err
+	} else if superseded {
+		return d.orch.RecordAuditFeedFailed(ctx, message.TenantID, batch, message.IdempotencyKey, auditsink.FailureSuperseded)
+	}
 	// CR-008: the feed's credential references resolve only for this tenant's
 	// audit feeds, toward the origins the operator bound them to.
 	ctx = d.outboundCredentialScope(ctx, message.TenantID, outboundcred.IntegrationAuditFeed)
@@ -92,9 +121,13 @@ func (d *issuanceDispatcher) handleAuditFeedBatch(ctx context.Context, message o
 	if err != nil {
 		return fmt.Errorf("server: collector source unavailable: %w", err)
 	}
+	sent, err := d.auditFeedAsSent(ctx, message.TenantID, batch)
+	if err != nil {
+		return err
+	}
 	if batch.Provider == auditsink.ProviderSyslog {
 		var framed bytes.Buffer
-		if err := auditsink.WriteCollectorBatchWithReadable(&framed, batch, readable); err != nil {
+		if err := auditsink.WriteCollectorBatchWithReadable(&framed, sent, readable); err != nil {
 			return fmt.Errorf("server: encode audit feed batch: %w", err)
 		}
 		defer secret.Wipe(framed.Bytes())
@@ -117,7 +150,7 @@ func (d *issuanceDispatcher) handleAuditFeedBatch(ctx context.Context, message o
 	}
 	defer secret.Wipe(tokenBytes)
 	var body bytes.Buffer
-	if err := auditsink.WriteCollectorBatchWithReadable(&body, batch, readable); err != nil {
+	if err := auditsink.WriteCollectorBatchWithReadable(&body, sent, readable); err != nil {
 		return fmt.Errorf("server: encode audit feed batch: %w", err)
 	}
 	payload := body.Bytes()
@@ -135,7 +168,7 @@ func (d *issuanceDispatcher) handleAuditFeedBatch(ctx context.Context, message o
 	if err := authorizeAuditFeedRequest(req, batch.Provider, batch.AuthScheme, batch.BatchID, tokenBytes); err != nil {
 		return err
 	}
-	response, err := client.Do(req)
+	response, err := client.Do(req) // #nosec G704 -- the tenant's saved audit feed, through the egress-guarded client (CWE-918)
 	if err != nil {
 		return fmt.Errorf("server: audit feed collector request failed: %w", err)
 	}
@@ -172,6 +205,54 @@ func (d *issuanceDispatcher) handleAuditFeedBatch(ctx context.Context, message o
 	return nil
 }
 
+// auditFeedAsSent is the queued batch as the receiver gets it: the same records, each with the
+// hash it has in the whole log, chained to the batch delivered before. The queued command
+// keeps its own commitment, which also a replica of an earlier release can check.
+func (d *issuanceDispatcher) auditFeedAsSent(ctx context.Context, tenantID string, batch auditsink.FeedBatch) (auditsink.FeedBatch, error) {
+	after := batch.StartSequence - 1
+	if d.store != nil {
+		feed, found, err := d.store.GetAuditFeed(ctx, tenantID, batch.DestinationID)
+		if err != nil {
+			return batch, err
+		}
+		if found && feed.LastDeliveredSequence < batch.StartSequence {
+			after = feed.LastDeliveredSequence
+		}
+	}
+	all, head, err := d.audit.CollectorChain(ctx, tenantID, after, batch.EndSequence)
+	if err != nil {
+		return batch, fmt.Errorf("server: collector source unavailable: %w", err)
+	}
+	sent := batch
+	sent.After, sent.PrevHash, sent.Records = after, head, nil
+	queued := batch.Records
+	for _, record := range all {
+		if len(queued) > 0 && queued[0].Sequence == record.Sequence && queued[0].ID == record.ID {
+			sent.Records = append(sent.Records, queued[0])
+			sent.Records[len(sent.Records)-1].Hash = record.Hash
+			queued = queued[1:]
+		} else {
+			sent.Omitted = auditsink.AppendSequence(sent.Omitted, record.Sequence)
+		}
+		sent.ChainHead = record.Hash
+	}
+	if len(queued) > 0 {
+		return batch, fmt.Errorf("server: collector source unavailable: a queued record is not in the log")
+	}
+	return sent, nil
+}
+
+func (d *issuanceDispatcher) auditFeedSuperseded(ctx context.Context, tenantID string, batch auditsink.FeedBatch) (bool, error) {
+	if d.store == nil {
+		return false, nil
+	}
+	feed, found, err := d.store.GetAuditFeed(ctx, tenantID, batch.DestinationID)
+	if err != nil || !found {
+		return false, err
+	}
+	return feed.LastBatchID != batch.BatchID || feed.LastErrorCode == auditsink.FailureSuperseded, nil
+}
+
 func (d *issuanceDispatcher) failAuditFeedBatchTerminal(ctx context.Context, message orchestrator.Message, cause error) error {
 	if d.orch == nil {
 		return fmt.Errorf("server: audit feed orchestrator is unavailable")
@@ -181,31 +262,8 @@ func (d *issuanceDispatcher) failAuditFeedBatchTerminal(ctx context.Context, mes
 		return fmt.Errorf("server: decode terminal audit feed batch: %w", err)
 	}
 	return d.orch.RecordAuditFeedFailed(
-		ctx, message.TenantID, batch, message.IdempotencyKey, auditFeedFailureCode(cause),
+		ctx, message.TenantID, batch, message.IdempotencyKey, auditsink.FailureReason(cause),
 	)
-}
-
-func auditFeedFailureCode(err error) string {
-	if err == nil {
-		return "retry_exhausted"
-	}
-	text := strings.ToLower(err.Error())
-	switch {
-	case strings.Contains(text, "collector source") || strings.Contains(text, "collector commitment"):
-		return "collector_source_unavailable"
-	case strings.Contains(text, "credential reference"):
-		return "credential_unavailable"
-	case strings.Contains(text, "endpoint rejected"):
-		return "endpoint_refused"
-	case strings.Contains(text, "bulk items"):
-		return "collector_rejected_records"
-	case strings.Contains(text, "http status"):
-		return "collector_http_error"
-	case strings.Contains(text, "deadline") || strings.Contains(text, "timeout"):
-		return "collector_timeout"
-	default:
-		return "collector_transport_error"
-	}
 }
 
 func boundedCollectorRequestID(values ...string) string {

@@ -51,5 +51,9 @@ func (o *Orchestrator) RecordSwitchingWaveCompleted(ctx context.Context, tenantI
 
 // RecordSwitchingWaveRolledBack records that a wave's rows are watch-only again.
 func (o *Orchestrator) RecordSwitchingWaveRolledBack(ctx context.Context, tenantID string, rolled projections.SwitchingWaveRolledBack) error {
-	return o.emitSwitching(ctx, tenantID, switchingEventID(rolled.WaveID, "rolled_back"), projections.EventSwitchingWaveRolledBack, rolled)
+	if rolled.Withdrawn != nil && *rolled.Withdrawn < 0 {
+		return fmt.Errorf("orchestrator: negative rollback withdrawal count")
+	}
+	return o.emitSwitching(ctx, tenantID, switchingEventID(rolled.WaveID, "rolled_back"),
+		projections.EventSwitchingWaveRolledBack, rolled)
 }

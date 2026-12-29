@@ -37,8 +37,7 @@ const tenantMemberOffboardCommandColumns = `tenant_id::text, subject_ref, event_
     event_time, event_schema_version, event_actor, event_payload, payload_sha256,
     last_event_sequence, status, recovery_blocked_reason`
 
-func scanTenantMemberOffboardCommand(row pgx.Row) (TenantMemberOffboardCommand, error) {
-	var c TenantMemberOffboardCommand
+func scanTenantMemberOffboardCommand(row pgx.Row) (c TenantMemberOffboardCommand, failed error) {
 	var actor, payload []byte
 	var digest *string
 	var sequence int64
@@ -46,6 +45,7 @@ func scanTenantMemberOffboardCommand(row pgx.Row) (TenantMemberOffboardCommand, 
 		&c.Event.SchemaVersion, &actor, &payload, &digest, &sequence, &c.Status, &c.RecoveryBlockedReason); err != nil {
 		return c, err
 	}
+	defer func() { failed = Contradiction(failed) }()
 	c.Event.TenantID = c.TenantID
 	c.Event.Type = "tenant.member.offboarded"
 	c.Event.Data = payload
@@ -324,7 +324,7 @@ func (s *Store) CompleteTenantMemberOffboardCommandTx(ctx context.Context, tx pg
 	if !c.Event.Time.Equal(event.Time) || !bytes.Equal(c.Event.Data, event.Data) ||
 		!reflect.DeepEqual(c.Event.Actor, event.Actor) || c.Event.Type != event.Type ||
 		c.Event.SchemaVersion != event.SchemaVersion || event.Sequence == 0 || event.Sequence > 1<<63-1 {
-		return errors.New("store: member offboard event differs from durable command")
+		return Contradiction(errors.New("store: member offboard event differs from durable command"))
 	}
 	_, err = tx.Exec(ctx, `UPDATE tenant_member_offboard_commands
 	 SET status = 'completed', event_actor = NULL, event_payload = NULL,
@@ -356,7 +356,7 @@ func (s *Store) BlockOversizedTenantMemberOffboardCommandTx(ctx context.Context,
 	return nil
 }
 
-func (s *Store) ListPendingTenantMemberOffboardCommands(ctx context.Context, tenantID string, limit int) ([]TenantMemberOffboardCommand, error) {
+func (s *Store) ListPendingTenantMemberOffboardCommands(ctx context.Context, tenantID string, limit int, except ...string) ([]TenantMemberOffboardCommand, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
@@ -364,19 +364,15 @@ func (s *Store) ListPendingTenantMemberOffboardCommands(ctx context.Context, ten
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+tenantMemberOffboardCommandColumns+` FROM tenant_member_offboard_commands
 		 WHERE tenant_id = $1 AND status = 'pending' AND recovery_blocked_reason = ''
-		 ORDER BY updated_at, subject_ref LIMIT $2`, tenantID, limit)
+		 AND event_id::text <> ALL($3::text[])
+			 ORDER BY updated_at, subject_ref LIMIT $2`, tenantID, limit, exceptCommands(except))
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
-			c, err := scanTenantMemberOffboardCommand(rows)
-			if err != nil {
-				return err
-			}
-			out = append(out, c)
-		}
-		return rows.Err()
+		out, err = scanCommands(rows, scanTenantMemberOffboardCommand,
+			func(c TenantMemberOffboardCommand) (string, string) { return c.TenantID, c.Event.ID })
+		return err
 	})
 	return out, err
 }

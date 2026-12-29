@@ -21,21 +21,24 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 	case "retryFirstIssuance":
 		return runtimeDependency(a.firstIssuanceRetry != nil,
 			"The first-certificate recovery service is not configured in this deployment.")
-	case "executeIncident", "listIncidentExecutions", "getIncidentExecution",
+	case "executeIncident":
+		return false, retiredIncidentReason
+	case "listIncidentExecutions", "getIncidentExecution",
 		"startFleetReissuance", "listFleetReissuanceRuns", "getFleetReissuanceRun",
 		"pauseFleetReissuance", "resumeFleetReissuance", "rollbackFleetReissuance", "exportFleetReissuanceEvidence",
+		"takeBackFleetReissuance", "revokeReplacedFleetReissuance", "removeFleetReissuanceAnchors",
 		"listRemediationPlaybooks", "runRemediationPlaybook", "listRemediationPlaybookRuns", "getRemediationPlaybookRun",
 		"listOwnerRemediationActions", "acceptOwnerRemediationAction", "dispatchResponseIntegrations":
 		return runtimeDependency(a.remediation,
 			"Automated response is turned off in this deployment. Configure the remediation service before running or reading response jobs.")
 
 	case "getProtocolProfile", "activateProtocolProfile":
-		return runtimeDependency(a.protocolProfile != nil,
-			"The certificate protocol setup service is not configured in this deployment.")
+		return runtimeDependency(a.protocolProfile != nil && a.protocolProfile.AvailableForTenant(tenantID),
+			"The evaluation profile is unavailable for this workspace. Check the server's protocol settings.")
 
 	case "createCACeremony", "getCACeremony", "approveCACeremony",
 		"listCAAuthorities", "createRootCA", "importOfflineRootCA", "importExistingCA", "createIntermediateCA",
-		"createOfflineIntermediateCSR", "importOfflineIntermediateCA", "issueIntermediateCAFromCSR", "issueHierarchyLeaf", "evaluateHierarchyLeaf",
+		"createOfflineIntermediateCSR", "importOfflineIntermediateCA", "issueIntermediateCAFromCSR", "listCASignedIntermediates", "issueHierarchyLeaf", "evaluateHierarchyLeaf",
 		"rotateCAAuthority", "rekeyCAAuthority", "crossSignCAAuthority", "getCACrossSignReceipt", "importOfflineRootCrossSign", "rekeyOfflineRoot", "getOfflineRootRekeyReceipt":
 		return runtimeDependency(a.caHierarchy != nil,
 			"The native CA hierarchy service is not configured in this deployment.")
@@ -50,7 +53,11 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		return runtimeDependency(a.externalCAs != nil,
 			"No external CA service is configured in this deployment.")
 	case "previewAttestedSVID", "issueAttestedSVID":
-		return runtimeDependency(a.attestedIssuer != nil,
+		configured := a.attestedIssuer != nil
+		if service, ok := a.attestedIssuer.(interface{ AttestedIssuanceAvailable() bool }); ok {
+			configured = service.AttestedIssuanceAvailable()
+		}
+		return runtimeDependency(configured,
 			"Attested workload issuance is not configured in this deployment.")
 	case "previewSSHTrustFleet", "requestSSHTrustFleetApproval", "startSSHTrustFleet", "listSSHTrustFleetRollouts", "getSSHTrustFleetRollout":
 		return runtimeDependency(a.sshTrustFleet != nil, "SSH fleet execution requires the enrolled agent channel in this deployment.")
@@ -82,11 +89,115 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		return runtimeDependency(configured,
 			"The short-lived agent identity broker is not configured in this deployment.")
 	case "previewEphemeralCredential", "issueEphemeralCredential", "approveEphemeralCredential":
-		return runtimeDependency(a.ephemeral != nil,
+		return runtimeDependency(a.ephemeralIssuanceAvailable(),
 			"Attestation-gated temporary credential issuance is not configured in this deployment.")
-	case "requestPAMSession", "getPAMRequestProgress", "openPAMSession", "listPAMSessions", "getPAMSession":
-		return runtimeDependency(a.pam != nil,
-			"The just-in-time privileged access broker is not configured in this deployment.")
+	case "requestPAMSession", "getPAMRequestProgress", "listPAMOwnRequests", "withdrawPAMRequest", "openPAMSession", "listPAMSessions", "getPAMSession", "revokePAMSession",
+		"registerPAMTarget", "updatePAMTarget", "getPAMTarget", "listPAMTargets", "disablePAMTarget":
+		return a.pamRouteAvailability(a.pam != nil)
+	case "checkPAMTargetHealth":
+		_, ok := a.pam.(PAMAccountHealthChecker)
+		return a.pamRouteAvailability(ok)
+	case "listPAMDiscoverySources", "savePAMDiscoverySource", "deletePAMDiscoverySource", "runPAMDiscovery",
+		"listPAMDiscoveryRuns", "getPAMDiscoveryRun", "listPAMDiscoveredAccounts", "dismissPAMDiscoveredAccount",
+		"requestPAMDiscoveryImport", "applyPAMDiscoveryImport", "listPAMImportedAccounts":
+		_, ok := a.pam.(PAMDiscoveryService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMAccountFlags", "scanPAMAccountFlags", "requestPAMAccountAction", "applyPAMAccountAction":
+		_, ok := a.pam.(PAMAccountFlagService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMCheckouts", "getPAMCheckout", "requestPAMCheckout", "revealPAMCheckout", "checkInPAMCheckout":
+		_, ok := a.pam.(PAMCheckoutService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMEmergencyGrants", "listPAMEmergencyResponders", "setPAMEmergencyResponders", "openPAMEmergencySession", "reviewPAMEmergencyGrant":
+		_, ok := a.pam.(PAMEmergencyService)
+		return a.pamRouteAvailability(ok)
+	case "openPAMEmergencyCheckout":
+		_, ok := a.pam.(PAMEmergencyCheckoutService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMTemplates", "getPAMTemplate", "createPAMTemplate", "updatePAMTemplate", "deletePAMTemplate":
+		_, ok := a.pam.(PAMTemplateService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMFolders", "savePAMFolder", "deletePAMFolder", "setPAMTargetFolder":
+		_, ok := a.pam.(PAMFolderService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMGatewayPools", "savePAMGatewayPool", "deletePAMGatewayPool":
+		_, ok := a.pam.(PAMGatewayPoolService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMSignIns":
+		_, ok := a.pam.(PAMSignInService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMAutoApprovalRules", "savePAMAutoApprovalRule", "deletePAMAutoApprovalRule":
+		_, ok := a.pam.(PAMAutoApprovalRuleService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMWindowsLocalAccountHosts", "listPAMWindowsLocalAccountScans", "getPAMWindowsLocalAccountScan", "runPAMWindowsLocalAccountInventory":
+		_, ok := a.pam.(PAMWindowsLocalAccountService)
+		return a.pamRouteAvailability(ok)
+	case "openPAMServiceDependentReview", "previewPAMServiceDependentRotation":
+		if a.secrets == nil {
+			return false, "Service account rotation requires the native secret store."
+		}
+		_, ok := a.pam.(PAMServiceDependentDiscoveryService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMServiceDependentHosts", "getPAMServiceDependentScan", "runPAMServiceDependentInventory", "savePAMServiceDependentHost":
+		_, ok := a.pam.(PAMServiceDependentDiscoveryService)
+		return a.pamRouteAvailability(ok)
+	case "openPAMTerminal", "closePAMTerminal", "readPAMTerminalOutput", "resizePAMTerminal", "writePAMTerminalInput", "runPAMQuery", "listPAMSessionPods", "listPAMTerminals":
+		_, ok := a.pam.(PAMBrowserBridge)
+		return a.pamRouteAvailability(ok)
+	case "terminatePAMSession", "getPAMSessionRecording", "readPAMSessionRecordingFrames", "readPAMSessionRecordingIndex",
+		"verifyPAMSessionRecording", "exportPAMSessionRecording", "placePAMSessionRecordingLegalHold", "releasePAMSessionRecordingLegalHold":
+		_, ok := a.pam.(PAMRecordingService)
+		return a.pamRouteAvailability(ok)
+	case "listEstateShares", "createEstateShare", "endEstateShare", "exportEstateShare", "listEstateInstallations", "registerEstateInstallation",
+		"removeEstateInstallation", "importEstateBundle", "collectEstateInstallation", "getEstatePicture", "listEstateItems", "listEstateConflicts",
+		"decideEstateConflict", "getEstateProgress", "exportEstate", "getEstateEvidence", "setEstateViewer", "listEstateViewers",
+		"listEstateShareFetches", "confirmEstateShare", "previewEstateCard":
+		return runtimeDependency(a.estate != nil, EstateUnlicensed)
+	case "listCMDBSyncInstances", "createCMDBSyncInstance", "getCMDBSyncInstance", "updateCMDBSyncInstance", "removeCMDBSyncInstance",
+		"setCMDBSyncCredential", "previewCMDBSyncInstance", "enableCMDBSyncInstance", "disableCMDBSyncInstance", "syncCMDBSyncInstance",
+		"listCMDBSyncItems", "decideCMDBSyncItem":
+		return runtimeDependency(a.cmdbSync != nil, CMDBSyncUnlicensed)
+	case "listPAMCases", "openPAMCase", "getPAMCase", "setPAMCasePerson", "linkPAMCaseSession", "unlinkPAMCaseSession", "addPAMCaseEvidence",
+		"getPAMCaseTimeline", "addPAMCaseLine", "listPAMCaseNotes", "addPAMCaseNote", "holdPAMCaseRecordings", "releasePAMCaseHolds",
+		"submitPAMCase", "reviewPAMCase", "reopenPAMCase", "exportPAMCase":
+		return runtimeDependency(a.pamCases != nil, PAMCasesUnlicensed)
+	case "listAccessCampaigns", "createAccessCampaign", "stopAccessCampaign", "startAccessCampaignRound", "getAccessCampaignRound",
+		"closeAccessCampaignRound", "reassignAccessCampaignItems", "retryAccessCampaignWithdrawal", "getAccessCampaignResult",
+		"listAccessCampaignQueue", "decideAccessCampaignItems", "listAccessDelegations", "createAccessDelegation", "endAccessDelegation",
+		"listAccessExceptions", "answerAccessException":
+		return runtimeDependency(a.accessCampaigns != nil, AccessCampaignsUnlicensed)
+	case "listPolicyReleases", "createPolicyRelease", "getPolicyRelease", "publishPolicyRelease", "listPolicySites", "enrollPolicySite",
+		"getPolicySiteCard", "removePolicySite", "getPolicyOffer", "submitPolicyReport", "listPolicyRollouts", "startPolicyRollout",
+		"advancePolicyRollout", "pausePolicyRollout", "resumePolicyRollout", "leaveOutPolicySite", "takeBackPolicyRollout",
+		"listPolicyCenters", "acceptPolicyCenter", "setPolicyCenterKinds", "endPolicyCenter", "importPolicyOffer", "checkPolicyCenter",
+		"exportPolicyReport", "previewPolicyRelease", "applyPolicyRelease", "refusePolicyRelease", "listPolicyExemptions",
+		"createPolicyExemption", "closePolicyExemption":
+		return runtimeDependency(a.policyFleet != nil, PolicyFleetUnlicensed)
+	case "listApplianceHSMSupport", "listApplianceHSMKeys", "markApplianceHSMKeyRemoved":
+		return runtimeDependency(a.applianceHSM != nil, ApplianceHSMUnlicensed)
+	case "listADCSForests", "addADCSForest", "getADCSForest", "removeADCSForest", "readADCSForest", "listADCSForestCertificates", "getADCSForestDependencies", "listADCSPrograms",
+		"saveADCSProgram", "getADCSProgram", "removeADCSProgram", "previewADCSProgram", "decideADCSGroup", "startADCSWave", "continueADCSGroup",
+		"rollbackADCSGroup", "getADCSRetirement", "acceptADCSException", "retireADCSAuthority", "getADCSProgramEvidence":
+		return runtimeDependency(a.adcsForests != nil, ADCSForestsUnlicensed)
+	case "searchPAMRecordings":
+		if a.pamRecordingSearch == nil {
+			return false, PAMRecordingSearchUnlicensed
+		}
+		_, ok := a.pam.(PAMRecordingService)
+		return a.pamRouteAvailability(ok)
+	case "listPAMCommandActions":
+		_, ok := a.pam.(PAMCommandActionService)
+		return a.pamRouteAvailability(ok)
+	case "listAuditArchives", "downloadAuditArchive":
+		return runtimeDependency(a.auditArchives != nil, "Audit archive download is not configured in this deployment.")
+	case "listSlackChannels", "listSlackLinks", "createSlackLinkCode", "removeSlackLink", "setSlackApprovalChannel", "startSlackInstall", "uninstallSlackApp":
+		return runtimeDependency(a.slackApp != nil, "The Slack app is not configured in this deployment.")
+	case "listTSACertificates", "rotateTSACertificate", "revokeTSACertificate":
+		configured := a.tsaCertificates != nil
+		if source, ok := a.tsaCertificates.(interface{ TSACertificatesAvailable(string) bool }); ok {
+			configured = source.TSACertificatesAvailable(tenantID)
+		}
+		return runtimeDependency(configured, "Timestamp authority certificate management is not available for this tenant.")
 	case "listApprovalRequests":
 		_, listReady := a.approvals.(ApprovalRequestLister)
 		return runtimeDependency(a.approvals != nil && listReady,
@@ -95,6 +206,8 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		return runtimeDependency(a.approvals != nil,
 			"The dual-control approval service is not configured in this deployment.")
 
+	case "listManagedKeys", "getManagedKey", "getManagedKeyOperation":
+		return runtimeDependency(a.managedKeys != nil && a.store != nil, "Managed HSM or cloud KMS key lifecycle storage is not configured in this deployment.")
 	case "generateManagedKey", "approveManagedKeyAction", "rotateManagedKey", "revokeManagedKey", "zeroizeManagedKey":
 		return runtimeDependency(a.managedKeys != nil,
 			"Managed HSM or cloud KMS key lifecycle is not configured in this deployment.")
@@ -115,10 +228,18 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		return runtimeDependency(a.ctSubmission != nil,
 			"Certificate Transparency submission is not configured in this deployment.")
 
+	case "previewSecretScan", "scanSecrets":
+		return runtimeDependency(a.secrets != nil && a.secrets.be.SecretScanner != nil,
+			"Secret scanning requires the native secret store and a configured scanner.")
 	case "previewSecretCreate", "previewSecretAccess", "createSecret", "importSecrets", "listSecrets", "getSecret", "getSecretVersion", "recoverSecretAt", "rotateSecret", "deleteSecret",
 		"listDeletedSecrets", "restoreDeletedSecret", "purgeDeletedSecret",
-		"rotateStaticSecret", "createSecretRotationSchedule", "listSecretRotationSchedules", "runDueSecretRotationSchedules",
-		"previewSecretSync", "syncSecret", "receiveSecretRepositoryWebhook", "ingestThirdPartySecretScan", "scanSecrets", "approveSecretChange",
+		"previewStaticSecretRotation", "rotateStaticSecret", "listStaticSecretRotations", "getStaticSecretRotation", "retryStaticSecretRotationRetirement",
+		"previewAWSHoneyToken", "createAWSHoneyToken", "listAWSHoneyTokens", "getAWSHoneyToken", "rearmAWSHoneyToken", "retireAWSHoneyToken",
+		"createSecretRotationSchedule", "listSecretRotationSchedules", "getSecretRotationSchedule", "runDueSecretRotationSchedules",
+		"pauseSecretRotationSchedule", "resumeSecretRotationSchedule", "retireSecretRotationSchedule",
+		"registerDecoySecret", "createDatabaseDecoy", "retireDatabaseDecoy",
+		"previewPKISecret", "getSecretSyncJob", "reconcileSecretSync",
+		"previewSecretSync", "syncSecret", "receiveSecretRepositoryWebhook", "ingestThirdPartySecretScan", "approveSecretChange",
 		"listDynamicSecretProviders", "previewDynamicSecretLease", "issueDynamicSecretLease", "listMyDynamicSecretLeases", "getDynamicSecretLease", "renewDynamicSecretLease", "revokeDynamicSecretLease",
 		"previewShare", "createShare", "redeemShare", "issuePKISecret", "previewMachineLogin", "machineLogin", "replaceTOTPProviderSeed", "listMachineAuthMethods", "listMachineSessions",
 		"revokeMachineSession", "revokeOwnMachineSession", "disableMachineAuthMethod", "enableMachineAuthMethod",
@@ -132,12 +253,30 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 		return runtimeDependency(a.secrets != nil,
 			"The native secret store is turned off in this deployment. Enable it before storing, revealing, rotating, sharing, or leasing application secrets.")
 
+	case "draftChangeSet":
+		_, err := a.draftModel()
+		return runtimeDependency(err == nil, "Drafting a change set requires a configured model. You can still plan a change set manually.")
 	case "aiQuery", "aiRCA", "listMCPTools", "callMCPTool":
 		return runtimeDependency(a.ai != nil,
 			"The optional AI query service is turned off. Runtime status remains available without enabling model access.")
 	case "previewCBOMScan", "startCBOMScan", "listCBOMAssets":
 		return runtimeDependency(a.cbom != nil,
 			"The cryptographic inventory scanner is not configured in this deployment.")
+	case "previewEndpointContainment", "containEndpoint", "previewKeyCompromise", "executeKeyCompromise":
+		if err := a.validateContainmentExecutionReady(); err != nil {
+			return false, err.Error()
+		}
+		return true, ""
+	case "previewEndpointPurge", "purgeEndpoint":
+		if err := a.validatePurgeExecutionReady(); err != nil {
+			return false, err.Error()
+		}
+		return true, ""
+	case "readKeyCompromise", "retryKeyCompromiseEffect":
+		// A missing agent must not hide history or prevent a CA-only retry.
+		return runtimeDependency(a.orch != nil, "Key compromise status is unavailable.")
+	case "getReportSigningKey":
+		return runtimeDependency(len(a.reportSigningPublicKeyDER()) != 0, "No governance verification key is attached for signed compliance reports.")
 	case "getComplianceEvidencePack":
 		return runtimeDependency(a.complianceEvidence != nil,
 			"Signed compliance evidence export is not configured in this deployment.")
@@ -146,9 +285,25 @@ func (a *API) runtimeRouteAvailability(r route, tenantID string) (bool, string) 
 	}
 }
 
+func (a *API) ephemeralIssuanceAvailable() bool {
+	if service, ok := a.ephemeral.(interface{ EphemeralIssuanceAvailable() bool }); ok {
+		return service.EphemeralIssuanceAvailable()
+	}
+	return a.ephemeral != nil
+}
+
 func runtimeDependency(ready bool, unavailableDetail string) (bool, string) {
 	if ready {
 		return true, ""
 	}
 	return false, unavailableDetail
+}
+
+// A server wrapper can implement a broker interface before PAM is enabled.
+// Keep the operation-specific interface check as well for partial providers.
+func (a *API) pamRouteAvailability(supported bool) (bool, string) {
+	if source, ok := a.pam.(interface{ PAMAvailable() bool }); ok {
+		supported = supported && source.PAMAvailable()
+	}
+	return runtimeDependency(supported, "The privileged access broker or the requested broker feature is not configured in this deployment.")
 }

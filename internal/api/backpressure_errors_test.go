@@ -4,6 +4,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -75,8 +77,15 @@ func TestBusyDatastoreUnderAHandlerStatusAnswersRetryable(t *testing.T) {
 func TestHandlersKeepTheCauseOfTheErrorsTheyClassify(t *testing.T) {
 	flatten := regexp.MustCompile(`errStatus\(http\.Status\w+, \w+\.Error\(\)\)|problem\.New\(http\.Status\w+, \w+\.Error\(\)\)`)
 	// responses.go's classifier lines sit after its busy check; the eighth is
-	// LS-1's name_held refusal, a typed store error that is never busy.
-	allowed := map[string]int{"responses.go": 7, "identity_transition_execution.go": 1}
+	// LS-1's name_held refusal, a typed store error that is never busy, and
+	// another is the issuance request's state conflict (issuancerequest.
+	// ErrStateConflict), a lifecycle refusal that is never busy either. The
+	// next three are about the names a tenant may have from the built-in CA (the refusal
+	// of one nobody assigned, and of a second tenant while none are, both decided
+	// from the configuration) and about a command whose approval was granted
+	// under another key, a typed refusal that is never busy. The refusal of an
+	// organization that is stopped answers 503 with its own code.
+	allowed := map[string]int{"responses.go": 12, "identity_transition_execution.go": 1}
 	entries, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
@@ -104,5 +113,22 @@ func TestHandlersKeepTheCauseOfTheErrorsTheyClassify(t *testing.T) {
 	(&API{}).writeError(response, errStatusFrom(http.StatusInternalServerError, busy))
 	if response.Code != http.StatusServiceUnavailable {
 		t.Fatalf("errStatusFrom around a busy store: status=%d, want 503", response.Code)
+	}
+}
+
+func TestDestinationApprovalDoesNotMaskStoreBackpressure(t *testing.T) {
+	refused := &orchestrator.PlaceUndecidedError{Destination: "internal-only-site"}
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{{refused, http.StatusConflict}, {errors.Join(refused, store.ErrDatastoreBusy), http.StatusServiceUnavailable}} {
+		w := httptest.NewRecorder()
+		(&API{}).writeError(w, tc.err)
+		if w.Code != tc.want || strings.Contains(w.Body.String(), refused.Destination) {
+			t.Fatalf("approval response %d: %s", w.Code, w.Body)
+		}
+		if tc.want == http.StatusConflict && !strings.Contains(w.Body.String(), "place_needs_approval") {
+			t.Fatal("approval response lacks a machine-readable code")
+		}
 	}
 }

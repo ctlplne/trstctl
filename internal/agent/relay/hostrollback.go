@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"trstctl.com/trstctl/internal/connector"
 	trstcrypto "trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/crypto/secretfile"
@@ -50,12 +51,41 @@ type HostRollbackStore struct {
 	root     string
 	tenantID string
 	locks    sync.Map // map[tenant\x00connector\x00targetID]*sync.Mutex
+	files    *ManagedFiles
+	folders  *connector.FolderMemory
 }
+
+// destination is the host profile for one destination's work: with what the
+// host remembers about its folders, and whether it delivered there before.
+func (s *HostRollbackStore) destination(profile connector.LocalOpsConfig, connectorName, targetID string) connector.LocalOpsConfig {
+	if s == nil {
+		return profile
+	}
+	profile.Folders, profile.Notes = s.folders, &connector.LinkNotes{}
+	connectorName, targetID, _, err := normalizeHostRollbackIdentity(connectorName, targetID, "unused")
+	if err != nil {
+		return profile
+	}
+	lock := s.targetLock(connectorName, targetID)
+	lock.Lock()
+	defer lock.Unlock()
+	// A ledger holds a state only once something was installed.
+	if state, err := s.load(connectorName, targetID); err == nil {
+		wipeHostRollbackState(state)
+		profile.Delivered = true
+	}
+	return profile
+}
+
+// Files is the watch over the files this agent installed.
+func (s *HostRollbackStore) Files() *ManagedFiles { return s.files }
 
 type hostRollbackSnapshot struct {
 	Fingerprint string `json:"fingerprint"`
 	CertPEM     []byte `json:"cert_pem"`
 	KeyPEM      []byte `json:"key_pem"`
+	// Present only for the first installation that retained an on-disk predecessor.
+	AdoptionJob string `json:"adoption_job,omitempty"`
 }
 
 type hostRollbackState struct {
@@ -636,7 +666,13 @@ func NewHostRollbackStore(root, tenantID string) (*HostRollbackStore, error) {
 	if len(raw) != 32 {
 		return nil, errors.New("relay: host rollback sealing key has the wrong length")
 	}
-	return &HostRollbackStore{root: clean, tenantID: tenantID}, nil
+	folders, err := connector.OpenFolderMemory(filepath.Join(clean, "linked-folders.json"))
+	if err != nil {
+		return nil, fmt.Errorf("relay: read where the delivered folders led: %w", err)
+	}
+	store := &HostRollbackStore{root: clean, tenantID: tenantID, folders: folders}
+	store.files = newManagedFiles(store)
+	return store, nil
 }
 
 // RecordDeploy advances the bounded ledger after a host connector mutated the
@@ -644,6 +680,16 @@ func NewHostRollbackStore(root, tenantID string) (*HostRollbackStore, error) {
 // slot without shifting generations; a new fingerprint moves active to the
 // sole predecessor slot.
 func (s *HostRollbackStore) RecordDeploy(connectorName, targetID, fingerprint string, certPEM, keyPEM []byte) error {
+	return s.recordHostDeploy(connectorName, targetID, fingerprint, certPEM, keyPEM, nil, Job{})
+}
+
+// recordHostDeploy commits both generations under one lock and one save.
+// A concurrent job that created the ledger first wins. No stale receipt
+// may name a predecessor observed before the lock was acquired.
+func (s *HostRollbackStore) recordHostDeploy(connectorName, targetID, fingerprint string, certPEM, keyPEM []byte, installed *adoptablePredecessor, job Job) error {
+	if installed != nil {
+		installed.retained = false
+	}
 	connectorName, targetID, fingerprint, err := normalizeHostRollbackIdentity(connectorName, targetID, fingerprint)
 	if err != nil {
 		return err
@@ -659,6 +705,7 @@ func (s *HostRollbackStore) RecordDeploy(connectorName, targetID, fingerprint st
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	adopt := state == nil && installed != nil && installed.ok && installed.fingerprint != fingerprint
 	if state == nil {
 		state = &hostRollbackState{
 			Version: hostRollbackStateVersion, TenantID: s.tenantID,
@@ -672,6 +719,13 @@ func (s *HostRollbackStore) RecordDeploy(connectorName, targetID, fingerprint st
 		KeyPEM:      append([]byte(nil), keyPEM...),
 	}
 	if state.Active != nil && state.Active.Fingerprint == fingerprint {
+		if installed != nil && state.Previous != nil && state.Active.AdoptionJob != "" && state.Active.AdoptionJob == adoptionJobRef(job, state.Previous.Fingerprint) {
+			if err := installed.recoverReceipt(state.Previous); err != nil {
+				return err
+			}
+			next.AdoptionJob = state.Active.AdoptionJob
+			adopt = true
+		}
 		wipeHostRollbackSnapshot(state.Active)
 		state.Active = next
 	} else {
@@ -679,7 +733,30 @@ func (s *HostRollbackStore) RecordDeploy(connectorName, targetID, fingerprint st
 		state.Previous = state.Active
 		state.Active = next
 	}
-	return s.save(state)
+	if adopt && state.Previous == nil {
+		state.Previous = installed.snapshot()
+		next.AdoptionJob = adoptionJobRef(job, installed.fingerprint)
+	}
+	if err := s.save(state); err != nil {
+		return err
+	}
+	if adopt {
+		installed.retained = true
+	}
+	return nil
+}
+
+// The attempt and lease change on redelivery. Bind the original job to its
+// immutable request. The encrypted ledger already binds tenant and target.
+func adoptionJobRef(job Job, prior string) string {
+	if job.JobID <= 0 || job.Kind == "" || len(job.Payload) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d:%s:%s:%s", job.JobID, job.Kind, prior, trstcrypto.SHA256Hex(job.Payload))
+}
+
+func (a *adoptablePredecessor) snapshot() *hostRollbackSnapshot {
+	return &hostRollbackSnapshot{Fingerprint: a.fingerprint, CertPEM: bytes.Clone(a.certPEM), KeyPEM: bytes.Clone(a.keyPEM)}
 }
 
 // Restore borrows the requested predecessor, under the per-target lock, for a
@@ -764,11 +841,12 @@ func (s *HostRollbackStore) AdoptPredecessor(connectorName, targetID, fingerprin
 	if state.Previous != nil || (state.Active != nil && state.Active.Fingerprint == fingerprint) {
 		return nil
 	}
-	state.Previous = &hostRollbackSnapshot{
-		Fingerprint: fingerprint,
-		CertPEM:     append([]byte(nil), certPEM...),
-		KeyPEM:      append([]byte(nil), keyPEM...),
+	installed, err := installedPredecessor(connector.LocalOpsConfig{}, connectorName, fingerprint, certPEM, keyPEM)
+	if err != nil {
+		return err
 	}
+	defer installed.wipe()
+	state.Previous = installed.snapshot()
 	return s.save(state)
 }
 

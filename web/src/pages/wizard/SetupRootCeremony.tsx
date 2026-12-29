@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { isSignedInPerson, SingleOperatorApproveAction, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
+import { isSignedInPerson, OnlyOperatorOffer, SingleOperatorApproveAction, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type CAAuthority, type CACeremonyPlanPreview, type CAKeyCeremony } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
-import { rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
+import { ceremonyStatusText, rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
+import { AuthorityFields, useAuthorityDraft } from "@/pages/cahierarchy/AuthorityFields";
 import { CACeremonyReviewDialog } from "@/pages/cahierarchy/CAHierarchyCeremonyParts";
 
 type TrackedCeremony = { id: string; purpose: string; authority_id?: string };
@@ -34,12 +35,15 @@ export function SetupRootCeremony({
   const [closedPredecessor, setClosedPredecessor] = useState("");
   const [creating, setCreating] = useState(false);
   const [recordedRoot, setRecordedRoot] = useState("");
+  const draft = useAuthorityDraft(rootCeremonySpec);
+  const chosen = draft.spec();
+  const request = { ...rootCeremonyRequest, spec: typeof chosen === "string" ? rootCeremonySpec : chosen };
   async function readPlan() {
-    const plan = await api.previewCACeremony({ ...rootCeremonyRequest, find_existing_root: true });
+    const plan = await api.previewCACeremony({ ...request, find_existing_root: true });
     if (
       !plan.ready ||
       plan.operation !== "create_root" ||
-      plan.approval_threshold !== rootCeremonyRequest.threshold ||
+      !(Number.isInteger(plan.approval_threshold) && plan.approval_threshold >= 1) ||
       !/^[a-f0-9]{64}$/.test(plan.request_fingerprint) ||
       !/^[a-f0-9]{64}$/.test(plan.root_review_key ?? "") ||
       plan.preview_writes?.length !== 0 ||
@@ -67,12 +71,13 @@ export function SetupRootCeremony({
   const candidate = opened ?? discovery.data?.existing_root_ceremony;
   const tracked = candidate?.id !== closedPredecessor ? candidate : null;
 
-  function checkCeremony(row: CAKeyCeremony, expected?: TrackedCeremony) {
+  function checkCeremony(row: CAKeyCeremony, expected?: TrackedCeremony, reviewedThreshold?: number) {
     if (
       !row.id ||
       row.tenant_id !== user.tenant_id ||
       !isSignedInPerson(row.opener, user) ||
-      row.threshold !== rootCeremonyRequest.threshold ||
+      !(Number.isInteger(row.threshold) && row.threshold >= 1) ||
+      (reviewedThreshold !== undefined && row.threshold !== reviewedThreshold) ||
       !/^root:[0-9a-f]{64}$/.test(row.purpose) ||
       (expected && (row.id !== expected.id || row.purpose !== expected.purpose))
     ) {
@@ -97,7 +102,9 @@ export function SetupRootCeremony({
     ceremony.refetch();
   }
   const isOpener = isSignedInPerson(row?.opener, user);
-  const sole = useSingleOperatorMode(isOpener && row?.status === "pending");
+  const sole = useSingleOperatorMode(isOpener && row?.status === "pending", { kind: "ca_ceremonies" });
+  // Approving with other people is not on offer to somebody who works alone.
+  const alone = useSingleOperatorMode(true, { kind: "ca_ceremonies" });
   async function action(operation: () => Promise<void>) {
     if (running.current) return;
     running.current = true;
@@ -115,6 +122,7 @@ export function SetupRootCeremony({
     }
   }
   async function review() {
+    if (typeof chosen === "string") throw new Error(chosen);
     const plan = await readPlan();
     if (plan.existing_root_ceremony && plan.existing_root_ceremony.id !== closedPredecessor) {
       setOpened(plan.existing_root_ceremony);
@@ -124,7 +132,11 @@ export function SetupRootCeremony({
   }
   async function open() {
     if (!preview?.root_review_key || tracked) return;
-    const opened = checkCeremony(await api.createCACeremony(rootCeremonyRequest, "setup-root-open-" + preview.root_review_key));
+    const opened = checkCeremony(
+      await api.createCACeremony({ ...request, threshold: preview.approval_threshold }, "setup-root-open-" + preview.root_review_key),
+      undefined,
+      preview.approval_threshold,
+    );
     setOpened({ id: opened.id, purpose: opened.purpose });
     setPreview(null);
   }
@@ -149,7 +161,9 @@ export function SetupRootCeremony({
       throw new Error(t("wizard.authority.approvalsRequired"));
     }
     setCreating(true);
-    const root = await api.createRootCA({ ceremony_id: tracked.id, spec: rootCeremonySpec }, "setup-root-create-" + tracked.id);
+    // What was approved is what is created, also after a reload of this page.
+    const spec = fresh.review?.approved_request?.spec ?? request.spec;
+    const root = await api.createRootCA({ ceremony_id: tracked.id, spec }, "setup-root-create-" + tracked.id);
     if (!activeRoot(root, user.tenant_id)) throw new Error(t("wizard.authority.rootUnverified"));
     setCreating(false);
     setRecordedRoot(root.id);
@@ -167,21 +181,25 @@ export function SetupRootCeremony({
           </Button>
         </>
       ) : !tracked ? (
-        <Button type="button" variant="outline" disabled={busy || !discovery.data} onClick={() => void action(review)}>
-          {t("wizard.authority.review")}
-        </Button>
+        <>
+          <AuthorityFields draft={draft} brief />
+          <Button type="button" variant="outline" disabled={busy || !discovery.data} onClick={() => void action(review)}>
+            {t("wizard.authority.review")}
+          </Button>
+        </>
       ) : (
         <>
           <p>
             {t("wizard.authority.ceremony")} <code>{tracked.id}</code>
           </p>
-          {row && <p>{t("wizard.authority.quorum", { status: row.status, count: String(row.approvals), threshold: String(row.threshold) })}</p>}
+          {row && <p>{t("wizard.authority.quorum", { status: ceremonyStatusText(row), count: String(row.approvals), threshold: String(row.threshold) })}</p>}
           {ceremony.error && <p role="alert">{ceremony.error}</p>}
           {row?.status === "completed" && !resultID && !creating && <p role="alert">{t("wizard.authority.unreadable")}</p>}
           <Button type="button" variant="outline" disabled={busy || ceremony.fetching} onClick={refresh}>
             {t("wizard.authority.refresh")}
           </Button>
           {sole && !quorum && <SingleOperatorApproveAction busy={busy} onConfirm={() => action(approve)} />}
+          <OnlyOperatorOffer wanted={isOpener && row?.status === "pending" && !quorum} pick={{ kind: "ca_ceremonies" }} />
           <Button type="button" disabled={busy || !row || (!quorum && !creating && !resultID)} onClick={() => void action(create)}>
             {t(recordedRoot ? "wizard.authority.selectCreated" : creating || resultID ? "wizard.authority.recover" : "wizard.authority.create")}
           </Button>
@@ -204,9 +222,11 @@ export function SetupRootCeremony({
           )}
         </>
       )}
-      <Link className="text-link underline" to="/ca-hierarchy?tab=custody">
-        {t("wizard.authority.custody")}
-      </Link>
+      {!alone && (
+        <Link className="text-link underline" to="/ca-hierarchy?tab=lifecycle">
+          {t("wizard.authority.custody")}
+        </Link>
+      )}
       {error && !preview && <p role="alert">{error}</p>}
       {preview && (
         <CACeremonyReviewDialog

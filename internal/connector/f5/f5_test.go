@@ -27,7 +27,7 @@ const (
 // Deploy uploads the certificate and key, installs them as crypto objects, and
 // binds them to the named Client SSL profile.
 func TestDeployInstallsAndBindsCertificate(t *testing.T) {
-	srv := f5test.New(user, pass)
+	srv := f5test.New(user, pass, profile)
 	defer srv.Close()
 
 	c := f5.New(srv.URL(), profile, f5.WithBasicAuthBytes(user, []byte(pass)))
@@ -67,7 +67,7 @@ func TestDeployInstallsAndBindsCertificate(t *testing.T) {
 
 // WithName overrides the crypto object base name independently of the profile.
 func TestDeployHonorsCustomName(t *testing.T) {
-	srv := f5test.New(user, pass)
+	srv := f5test.New(user, pass, profile)
 	defer srv.Close()
 
 	c := f5.New(srv.URL(), profile, f5.WithBasicAuthBytes(user, []byte(pass)), f5.WithName("renewed-2026"))
@@ -88,7 +88,7 @@ func TestDeployHonorsCustomName(t *testing.T) {
 // Without valid credentials the appliance rejects the call and the deploy fails
 // rather than silently succeeding.
 func TestDeployFailsWithoutAuth(t *testing.T) {
-	srv := f5test.New(user, pass)
+	srv := f5test.New(user, pass, profile)
 	defer srv.Close()
 
 	c := f5.New(srv.URL(), profile, f5.WithBasicAuthBytes("admin", []byte("wrong")))
@@ -103,7 +103,7 @@ func TestDeployFailsWithoutAuth(t *testing.T) {
 
 // Redeploying the same credential converges to the same appliance state.
 func TestDeployIsIdempotent(t *testing.T) {
-	srv := f5test.New(user, pass)
+	srv := f5test.New(user, pass, profile)
 	defer srv.Close()
 
 	c := f5.New(srv.URL(), profile, f5.WithBasicAuthBytes(user, []byte(pass)))
@@ -127,7 +127,7 @@ func TestDeployIsIdempotent(t *testing.T) {
 // Least privilege: the connector grants only net.dial to the BIG-IP host. It
 // cannot write files or execute commands, and cannot reach any other host.
 func TestCapabilitiesAreLeastPrivilege(t *testing.T) {
-	srv := f5test.New(user, pass)
+	srv := f5test.New(user, pass, profile)
 	defer srv.Close()
 	c := f5.New(srv.URL(), profile, f5.WithBasicAuthBytes(user, []byte(pass)))
 

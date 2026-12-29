@@ -12,7 +12,7 @@ import (
 	"trstctl.com/trstctl/internal/signing"
 )
 
-// issuancekeyop.go is the AGID-INT-WIRE in-signer after-approval KEY OP: the edition
+// issuancekeyop.go is the AGID-INT-WIRE in-signer after-approval KEY OP: the AGID
 // implementation of the core signing.IssuanceKeyOp seam. It is the second half of the
 // gated-issuance mint over the transport (the first half is the gate's verify-before-keygen,
 // verifier.go). The core signer's GatedIssue handler consults the gate BEFORE any key op
@@ -72,7 +72,7 @@ type IssuanceKeyOpConfig struct {
 	Clock func() time.Time
 }
 
-// IssuanceKeyOp is the edition after-approval issuance key op. It satisfies
+// IssuanceKeyOp is the AGID after-approval issuance key op. It satisfies
 // signing.IssuanceKeyOp and opts into signer custody (UseSignerCustody). Construct it with
 // NewIssuanceKeyOp and attach it via signing.WithIssuanceKeyOp in cmd/trstctl-signer.
 type IssuanceKeyOp struct {

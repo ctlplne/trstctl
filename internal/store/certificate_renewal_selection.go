@@ -17,24 +17,51 @@ import (
 // CertificateRenewalSelection identifies the one predecessor, authority and
 // destination an inventory operator has reviewed. It carries public identifiers.
 type CertificateRenewalSelection struct {
-	CertificateID  string `json:"certificate_id"`
-	Fingerprint    string `json:"fingerprint"`
-	OwnerID        string `json:"owner_id"`
-	TargetID       string `json:"target_id,omitempty"`
-	TargetRevision string `json:"target_revision,omitempty"`
-	IssuerSource   string `json:"issuer_source"`
-	IssuerID       string `json:"issuer_id"`
-	IdentityDigest string `json:"identity_digest"`
+	CertificateID string `json:"certificate_id"`
+	Fingerprint   string `json:"fingerprint"`
+	OwnerID       string `json:"owner_id"`
+	// CertificateOwnerID binds a separate responder without changing the
+	// identity owner used for authorization or old same-owner approvals.
+	CertificateOwnerID string `json:"certificate_owner_id,omitempty"`
+	TargetID           string `json:"target_id,omitempty"`
+	TargetRevision     string `json:"target_revision,omitempty"`
+	IssuerSource       string `json:"issuer_source"`
+	IssuerID           string `json:"issuer_id"`
+	IdentityDigest     string `json:"identity_digest"`
 }
 
 // ReviewCertificateRenewal follows retained issuance and delivery evidence.
 // Two certificates with the same names can belong to different identities.
 func (s *Store) ReviewCertificateRenewal(ctx context.Context, tenantID string, ident Identity, certificateID string) (CertificateRenewalSelection, error) {
-	var selected CertificateRenewalSelection
+	route, _, err := s.ReviewRenewalPredecessor(ctx, tenantID, ident, certificateID)
+	return route, err
+}
+
+// ReviewRenewalPredecessor returns the exact certificate checked for this
+// identity. Re-selecting by owner and hostname can miss an assigned leaf or
+// match a different listener with the same name.
+func (s *Store) ReviewRenewalPredecessor(ctx context.Context, tenantID string, ident Identity, certificateID string) (CertificateRenewalSelection, Certificate, error) {
 	cert, err := s.GetCertificate(ctx, tenantID, certificateID)
 	if err != nil {
-		return selected, err
+		return CertificateRenewalSelection{}, Certificate{}, err
 	}
+	route, err := s.reviewRenewalRoute(ctx, tenantID, ident, cert)
+	if err != nil {
+		return CertificateRenewalSelection{}, Certificate{}, err
+	}
+	return route, cert, nil
+}
+
+func separateCertificateOwner(identityOwner string, owner *string) string {
+	if owner != nil && *owner != identityOwner {
+		return *owner
+	}
+	return ""
+}
+
+func (s *Store) reviewRenewalRoute(ctx context.Context, tenantID string, ident Identity, cert Certificate) (CertificateRenewalSelection, error) {
+	var selected CertificateRenewalSelection
+	certificateID := cert.ID
 	bindings, err := s.CertificateIdentityBindings(ctx, tenantID, []string{certificateID})
 	if err != nil {
 		return selected, err
@@ -79,6 +106,7 @@ func (s *Store) ReviewCertificateRenewal(ctx context.Context, tenantID string, i
 		return selected, err
 	}
 	selected = CertificateRenewalSelection{CertificateID: cert.ID, Fingerprint: cert.Fingerprint, OwnerID: ident.OwnerID, TargetID: attrs.TargetID, IssuerSource: attrs.Source, IssuerID: attrs.Issuer, IdentityDigest: digest}
+	selected.CertificateOwnerID = separateCertificateOwner(ident.OwnerID, cert.OwnerID)
 	if attrs.TargetID != "" {
 		target, err := s.GetDeploymentTarget(ctx, tenantID, attrs.TargetID)
 		if err != nil {
@@ -122,14 +150,15 @@ func (s *Store) ValidateSelectedRenewalTx(ctx context.Context, tx pgx.Tx, tenant
 		return ErrApprovalDrifted
 	}
 	var fingerprint, status string
-	err := tx.QueryRow(ctx, "SELECT fingerprint,status FROM certificates WHERE tenant_id=$1 AND id=$2 FOR SHARE", tenantID, review.CertificateID).Scan(&fingerprint, &status)
+	var owner *string
+	err := tx.QueryRow(ctx, "SELECT fingerprint,status,owner_id::text FROM certificates WHERE tenant_id=$1 AND id=$2 FOR SHARE", tenantID, review.CertificateID).Scan(&fingerprint, &status, &owner)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrApprovalDrifted
 	}
 	if err != nil {
 		return err
 	}
-	if fingerprint != review.Fingerprint || status != "active" {
+	if fingerprint != review.Fingerprint || status != "active" || separateCertificateOwner(identity.OwnerID, owner) != review.CertificateOwnerID {
 		return ErrApprovalDrifted
 	}
 	binding := review.Profile

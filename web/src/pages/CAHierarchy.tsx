@@ -1,8 +1,19 @@
-import { rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
+import { ExternalCASetupLink } from "@/components/ExternalCAStatus";
+import { hasPaidPanel, PaidPanel } from "@/edition/PaidPanel";
+import { CEREMONY_SERVER_FLOOR, ceremonyStatusText, rootCeremonyRequest } from "@/lib/rootCeremony";
+import { hasPermission } from "@/lib/access";
+import { useApiQuery } from "@/lib/query";
+import { CATrustingHosts } from "@/pages/cahierarchy/CATrustingHosts";
+import { AuthorityFields, useAuthorityDraft } from "@/pages/cahierarchy/AuthorityFields";
+import { CeremonyExecute } from "@/pages/cahierarchy/CeremonyExecute";
+import { useCan } from "@/components/rbac";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { useAuth } from "@/auth/AuthProvider";
 import { isSignedInPerson, useSingleOperatorMode } from "@/components/SingleOperatorApproval";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { moveCertificatesPath } from "@/lib/issuerMovesApi";
 import {
   Building2,
   CheckCircle2,
@@ -24,6 +35,7 @@ import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { Dialog } from "@/components/Dialog";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
+import { RevocationGapNotice } from "@/components/RevocationGapNotice";
 import { PageTabs, tabPanelProps } from "@/components/PageTabs";
 import { CAOverview } from "@/components/ca";
 import { EdgeDelegationsPanel } from "@/components/EdgeDelegationsPanel";
@@ -33,23 +45,24 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { useToast } from "@/components/ToastProvider";
 import { Button } from "@/components/ui/button";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
+import { isOfflineRoot } from "@/lib/caAuthority";
+import { CeremonyApprovalStep } from "./cahierarchy/CeremonyApprovalStep";
+import { ConnectedCAs } from "./cahierarchy/CACheckParts";
 import { IssuerSetupDialog } from "./cahierarchy/CAIssuerSetupParts";
-import { CAHorizonBadge, CAHorizonRenewBy, CALineageTree, isOfflineRoot } from "./cahierarchy/CAHierarchyPageParts";
+import { CAHorizonBadge, CAHorizonRenewBy, CALineageTree } from "./cahierarchy/CAHierarchyPageParts";
 import { CARolloverDraft } from "./cahierarchy/CARolloverDraft";
 import { ExternalCAHeldIssuesPanel } from "./cahierarchy/CAHierarchyHeldIssuesPart";
+import { SignedIntermediatesDialog } from "./cahierarchy/CAHierarchySignedIntermediatesPart";
 import { StandingApprovalsDialog } from "./cahierarchy/CAHierarchyStandingApprovalsPart";
 import {
   CACeremonyReviewDialog,
   CancelCeremonyDialog,
   CARotationReviewDialog,
   CeremonyDetailDialog,
-  CeremonyLookupForm,
-  CeremonyPanel,
-  ManagedIntermediateCeremonyForm,
+  CeremonySection,
   managedIntermediateDefaultSpec,
 } from "./cahierarchy/CAHierarchyCeremonyParts";
-import { ManagedKeyCustodyWorkspace } from "./cahierarchy/CAHierarchyCustodyParts";
-import { KeyValue, LabeledInput, LabeledSelect, MANAGED_CA_KEY_ALGORITHMS, OfflineSpecFields, type OfflineCAForm } from "./cahierarchy/CAHierarchyFormParts";
+import { KeyValue, LabeledInput, LabeledSelect, OfflineSpecFields, type OfflineCAForm } from "./cahierarchy/CAHierarchyFormParts";
 import { ExistingCAImportWorkflow, type ExistingCAForm, type ExistingCAImportMode } from "./cahierarchy/CAHierarchyExistingImportParts";
 import { CARekeyPanel } from "./cahierarchy/CAHierarchyRekeyParts";
 import { RetirementWorkspace } from "./cahierarchy/CAHierarchyRetirementParts";
@@ -68,6 +81,8 @@ import {
   type CAIntermediateCSR,
   type CAIssuedIntermediate,
   type CAIssuedLeaf,
+  type CAIssueLeafRequest,
+  type CALeafEvaluation,
   type CAKeyCeremony,
   type ExternalCA,
   type ExternalCAIssuedCertificate,
@@ -75,12 +90,16 @@ import {
   type Issuer,
   type IssuerCapabilityMatrix,
   type Profile,
+  newIdempotencyKey,
 } from "@/lib/api";
 import type { CAExistingImportCSR } from "@/lib/api-types.gen";
 import { getExistingImportCSR, prepareExistingImportCSR as prepareExistingImportCSRRequest } from "@/lib/caHierarchyImportClient";
 import { issuerTypes, type IssuerTypeConfig } from "@/lib/issuerCatalog";
+import { certificateSerial } from "@/lib/certificatePresentation";
 import { apiProblemMessage } from "@/lib/apiProblem";
+import { isAccessDenied } from "@/lib/apiTransport";
 import { useCapabilityExecution } from "@/lib/capabilities";
+import { useRetryKey } from "@/lib/useRetryKey";
 
 type Notice = { kind: "permission" | "error"; message: string };
 type ProbeState = { issuerID: string; issuerName: string; status: "pending" | "passed" | "failed"; message: string };
@@ -105,7 +124,9 @@ type RotationReviewState = {
   request: CAAuthorityRotationRequest;
 };
 
-const caWorkspaceTabIDs: readonly CAWorkspaceTab[] = ["overview", "authorities", "lifecycle", "imports", "custody"];
+// Key custody is a paid place; a console without it has no such tab.
+const hasCustodyTab = hasPaidPanel("caHierarchy.managedKeys");
+const caWorkspaceTabIDs: readonly CAWorkspaceTab[] = ["overview", "authorities", "lifecycle", "imports", ...(hasCustodyTab ? (["custody"] as const) : [])];
 const CAOfflineCrossSignPanel = lazy(() =>
   import("./cahierarchy/CAHierarchyOfflineCrossSignParts").then((parts) => ({ default: parts.CAOfflineCrossSignPanel })),
 );
@@ -118,7 +139,7 @@ function caWorkspaceTabFromSearchParam(value: string | null): CAWorkspaceTab {
 const offlineRootDefaults: OfflineCAForm = {
   certificatePEM: "",
   commonName: "Offline Root CA",
-  dnsDomains: "example.internal",
+  dnsDomains: "",
   maxPathLen: "1",
   ttlDays: "3650",
   signatureAlgorithm: "ECDSA-P256",
@@ -127,7 +148,7 @@ const offlineIntermediateDefaults: OfflineIntermediateForm = {
   parentID: "",
   certificatePEM: "",
   commonName: "Offline Issuing Intermediate",
-  dnsDomains: "example.internal",
+  dnsDomains: "",
   maxPathLen: "0",
   ttlDays: "825",
   signatureAlgorithm: "ECDSA-P256",
@@ -136,7 +157,7 @@ const existingCADefaults: ExistingCAForm = {
   certificatePEM: "",
   issuerCertificatePEM: "",
   commonName: "Imported Existing CA",
-  dnsDomains: "example.internal",
+  dnsDomains: "",
   maxPathLen: "0",
   parentID: "",
   signerHandle: "",
@@ -145,8 +166,8 @@ const existingCADefaults: ExistingCAForm = {
 };
 const externalCAIssueDefaults: ExternalCAIssueForm = {
   caID: "",
-  commonName: "service.example.com",
-  dnsNames: "service.example.com",
+  commonName: "",
+  dnsNames: "",
   profileName: "",
   ttlDays: "30",
   csrPEM: "",
@@ -159,8 +180,8 @@ export function CAHierarchy() {
   const tab = caWorkspaceTabFromSearchParam(searchParams.get("tab"));
   const externalCAList = useCapabilityExecution("F4", "listExternalCAs");
   const externalCAIssue = useCapabilityExecution("F4", "issueExternalCA");
+  const issueRetry = useRetryKey();
   const [issuers, setIssuers] = useState<Issuer[]>([]);
-  const [rootKeyAlgorithm, setRootKeyAlgorithm] = useState<string>(MANAGED_CA_KEY_ALGORITHMS[0]);
   // R2: the served capability matrix. Null means it could not be read, and the
   // table says "unknown" rather than implying revocation is unavailable — an
   // absent answer and a negative answer are different facts.
@@ -172,16 +193,21 @@ export function CAHierarchy() {
   // "matrix unavailable", which told the operator the census was broken when it
   // was the lookup that was.
   const [externalCARegistry, setExternalCARegistry] = useState<ExternalCA[]>([]);
-  const [externalCAError, setExternalCAError] = useState<string | null>(null);
+  const [externalCAError, setExternalCAError] = useState<{ detail: string; denied: boolean } | null>(null);
   const [caDiscovery, setCADiscovery] = useState<CADiscovery | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [ceremony, setCeremony] = useState<CAKeyCeremony | null>(null);
-  const [ceremonyLookupID, setCeremonyLookupID] = useState("");
   const [ceremonyBusy, setCeremonyBusy] = useState(false);
   const [ceremonyError, setCeremonyError] = useState<string | null>(null);
-  const singleOperatorOn = useSingleOperatorMode(isSignedInPerson(ceremony?.opener, user));
+  const canWriteCeremonies = hasPermission(user, "issuers:write");
+  const canWriteAuthorities = useCan("issuers:write");
+  const ownsCeremony = isSignedInPerson(ceremony?.opener, user);
+  const singleOperatorOn = useSingleOperatorMode(canWriteCeremonies && ownsCeremony, { kind: "ca_ceremonies" });
+  // A new ceremony asks one approval of the tenant's only operator in
+  // single-operator mode, and two otherwise; the server enforces its floor.
+  const ceremonyApprovals = CEREMONY_SERVER_FLOOR;
   const [issuerDialogType, setIssuerDialogType] = useState<IssuerTypeConfig | null>(null);
   const [probe, setProbe] = useState<ProbeState | null>(null);
   const [offlineRootForm, setOfflineRootForm] = useState<OfflineCAForm>(offlineRootDefaults);
@@ -225,9 +251,19 @@ export function CAHierarchy() {
   const [authoritiesError, setAuthoritiesError] = useState<string | null>(null);
   const [authorityDetail, setAuthorityDetail] = useState<CAAuthority | null>(null);
   const [createAuthorityKind, setCreateAuthorityKind] = useState<"root" | "intermediate" | null>(null);
+  const [startedRootCeremonyID, setStartedRootCeremonyID] = useState("");
+  const [startedIntermediateCeremony, setStartedIntermediateCeremony] = useState<{ id: string; parentID: string } | null>(null);
+  // A ceremony that has its approvals and waits for its authority, also after the page was opened again.
+  const pendingCeremonies = useApiQuery(["ca-ceremonies-pending", "for-root"], () => api.caCeremonies("pending"), {
+    enabled: createAuthorityKind !== null && canWriteCeremonies,
+    retry: false,
+  });
+  const approvedCeremonies = (pendingCeremonies.data ?? []).filter((item) => item.approvals >= item.threshold);
+  const approvedRootCeremony = approvedCeremonies.find((item) => item.purpose.startsWith("root:"));
   const [leafTarget, setLeafTarget] = useState<CAAuthority | null>(null);
   const [signTarget, setSignTarget] = useState<CAAuthority | null>(null);
   const [standingTarget, setStandingTarget] = useState<CAAuthority | null>(null);
+  const [signedTarget, setSignedTarget] = useState<CAAuthority | null>(null);
   const [ceremonyDetail, setCeremonyDetail] = useState<CAKeyCeremony | null>(null);
   const [cancelTarget, setCancelTarget] = useState<CAKeyCeremony | null>(null);
   const [cancelBusy, setCancelBusy] = useState(false);
@@ -267,7 +303,10 @@ export function CAHierarchy() {
       setExternalCAError(null);
     } else {
       setExternalCARegistry([]);
-      setExternalCAError(apiProblemMessage(externalCAResult.reason, "Could not load the external CA registry"));
+      setExternalCAError({
+        detail: apiProblemMessage(externalCAResult.reason, "Could not load the external CA registry"),
+        denied: externalCAList.state === "denied" || isAccessDenied(externalCAResult.reason),
+      });
     }
     if (issuerResult.status === "fulfilled") {
       setIssuers(issuerResult.value);
@@ -322,6 +361,12 @@ export function CAHierarchy() {
     }
   }
 
+  // An import spends its ceremony and adds an authority, so both summaries are read again.
+  async function authorityImported(ceremonyID: string) {
+    setCeremony((current) => (current?.id === ceremonyID.trim() ? null : current));
+    await refreshAuthorities();
+  }
+
   function handleAuthorityCreated(authority: CAAuthority) {
     setCreateAuthorityKind(null);
     setAuthorities((current) => [authority, ...current.filter((item) => item.id !== authority.id)]);
@@ -329,7 +374,7 @@ export function CAHierarchy() {
     toast({
       kind: "success",
       title: authority.kind === "root" ? "Root CA created" : "Intermediate CA created",
-      description: `${authority.common_name} (serial ${shortSerial(authority.serial)})`,
+      description: `${authority.common_name} (serial ${shortSerial(certificateSerial(authority.serial))}). ${t("caHierarchy.created.next")}`,
     });
     void refreshAuthorities();
   }
@@ -371,8 +416,36 @@ export function CAHierarchy() {
     }
   }
 
+  async function startRootCeremony(spec: NonNullable<CACeremonyStartRequest["spec"]>) {
+    setCreateAuthorityKind(null);
+    await openCeremonyReview(
+      { operation: "create_root", threshold: ceremonyApprovals, spec },
+      (next) => {
+        setCeremony(next);
+        setStartedRootCeremonyID(next.id);
+        toast({ kind: "success", title: t("caHierarchy.createDialog.started"), description: next.id });
+      },
+      (message) => setCeremonyError(message || null),
+      setCeremonyBusy,
+    );
+  }
+
+  async function startIntermediateCeremony(spec: NonNullable<CACeremonyStartRequest["spec"]>, parentID: string) {
+    setCreateAuthorityKind(null);
+    await openCeremonyReview(
+      { operation: "create_intermediate", threshold: ceremonyApprovals, parent_id: parentID, spec },
+      (next) => {
+        setCeremony(next);
+        setStartedIntermediateCeremony({ id: next.id, parentID });
+        toast({ kind: "success", title: t("caHierarchy.createDialog.startedIntermediate"), description: next.id });
+      },
+      (message) => setCeremonyError(message || null),
+      setCeremonyBusy,
+    );
+  }
+
   async function confirmCeremonyReview() {
-    if (!ceremonyReview) return;
+    if (!ceremonyReview || !canWriteCeremonies) return;
     setCeremonyReviewBusy(true);
     setCeremonyReviewError(null);
     try {
@@ -388,28 +461,34 @@ export function CAHierarchy() {
     }
   }
 
-  async function startRootCeremony() {
-    const request: CACeremonyStartRequest = {
-      ...rootCeremonyRequest,
-      spec: { ...rootCeremonySpec, signature_algorithm: rootKeyAlgorithm },
-    };
-    await openCeremonyReview(request, setCeremony, (message) => setCeremonyError(message || null), setCeremonyBusy);
-  }
-
   async function approveCeremony(id: string, singleOperator = false) {
+    if (
+      !canWriteCeremonies ||
+      ceremonyBusy ||
+      !ceremony ||
+      ceremony.id !== id ||
+      ceremony.status !== "pending" ||
+      ceremony.approvals >= ceremony.threshold ||
+      (singleOperator ? !singleOperatorOn || !ownsCeremony : ownsCeremony)
+    )
+      return;
     setCeremonyBusy(true);
     setCeremonyError(null);
     try {
       setCeremony(await (singleOperator ? api.approveCACeremony(id, { singleOperator: true }) : api.approveCACeremony(id)));
     } catch (err) {
-      setCeremonyError(errorText(err, "Could not approve ceremony"));
+      // Older servers can return internal error chains on a stale vote.
+      // A rejected or uncertain vote always needs a fresh status read.
+      setCeremonyError(
+        err instanceof ApiError && err.status === 403 && !singleOperator ? t("caHierarchy.ceremony.viewOnly") : t("caHierarchy.ceremony.approvalFailed"),
+      );
     } finally {
       setCeremonyBusy(false);
     }
   }
 
   async function cancelCeremony(reason: string) {
-    if (!cancelTarget) return;
+    if (!cancelTarget || !canWriteCeremonies) return;
     setCancelBusy(true);
     setCancelError(null);
     try {
@@ -442,11 +521,18 @@ export function CAHierarchy() {
     try {
       const externalCAs = await api.externalCAs();
       const upstream = findExternalCAForIssuer(issuer, externalCAs);
-      if (upstream && externalCAAvailable(upstream)) {
+      const result = upstream ? await api.checkExternalCA(upstream.id, newIdempotencyKey()) : undefined;
+      if (result?.ok) {
         setProbe({ issuerID: issuer.id, issuerName: issuer.name, status: "passed", message: translateNow("source.connection.passed.49369abdb8") });
         return;
       }
-      setProbe({ issuerID: issuer.id, issuerName: issuer.name, status: "failed", message: translateNow("source.connection.failed.1c43266b45") });
+      const failed = result?.steps.find((step) => !step.ok)?.detail;
+      setProbe({
+        issuerID: issuer.id,
+        issuerName: issuer.name,
+        status: "failed",
+        message: failed ?? translateNow("source.connection.failed.1c43266b45"),
+      });
     } catch (err) {
       setProbe({ issuerID: issuer.id, issuerName: issuer.name, status: "failed", message: errorText(err, "connection failed") });
     }
@@ -455,7 +541,7 @@ export function CAHierarchy() {
   async function startOfflineRootCeremony() {
     const request: CACeremonyStartRequest = {
       operation: "import_offline_root",
-      threshold: 2,
+      threshold: ceremonyApprovals,
       certificate_pem: offlineRootForm.certificatePEM.trim(),
       spec: offlineFormSpec(offlineRootForm),
     };
@@ -483,6 +569,7 @@ export function CAHierarchy() {
       });
       setOfflineRoot(next);
       setOfflineIntermediateForm((current) => ({ ...current, parentID: next.id }));
+      await authorityImported(offlineRootCeremonyID);
     } catch (err) {
       setOfflineError(errorText(err, "Could not import offline root"));
     } finally {
@@ -493,7 +580,7 @@ export function CAHierarchy() {
   async function startOfflineIntermediateCeremony() {
     const request: CACeremonyStartRequest = {
       operation: "create_offline_intermediate",
-      threshold: 2,
+      threshold: ceremonyApprovals,
       parent_id: offlineIntermediateForm.parentID.trim(),
       spec: offlineFormSpec(offlineIntermediateForm),
     };
@@ -536,6 +623,7 @@ export function CAHierarchy() {
           spec: offlineFormSpec(offlineIntermediateForm),
         }),
       );
+      await authorityImported(offlineIntermediateCeremonyID);
     } catch (err) {
       setOfflineError(errorText(err, "Could not import offline-signed intermediate"));
     } finally {
@@ -548,7 +636,7 @@ export function CAHierarchy() {
     const keyImport = existingCAMode === "keyimport";
     const request: CACeremonyStartRequest = {
       operation: prepared ? "prepare_existing_ca" : keyImport ? "import_ca_key" : "import_existing_ca",
-      threshold: 2,
+      threshold: ceremonyApprovals,
       certificate_pem: (prepared ? existingCAForm.issuerCertificatePEM : existingCAForm.certificatePEM).trim(),
       ...(!prepared && !keyImport ? { signer_handle: existingCAForm.signerHandle.trim() } : {}),
       ...(existingCAForm.parentID.trim() ? { parent_id: existingCAForm.parentID.trim() } : {}),
@@ -609,6 +697,7 @@ export function CAHierarchy() {
           spec: offlineFormSpec(existingCAForm),
         }),
       );
+      await authorityImported(existingCACeremonyID);
     } catch (err) {
       setExistingCAError(errorText(err, "Could not import existing CA"));
     } finally {
@@ -674,7 +763,7 @@ export function CAHierarchy() {
     const request: CACeremonyStartRequest = {
       operation: "rekey_ca",
       authority_id: authorityID,
-      threshold: 2,
+      threshold: ceremonyApprovals,
       reason,
       spec: {
         common_name: selected.common_name,
@@ -738,7 +827,11 @@ export function CAHierarchy() {
     setExternalIssueBusy(true);
     setExternalIssueResult({ state: "outbox-pending", caID, path });
     try {
-      const certificate = await api.issueExternalCA(caID, externalCAIssueRequest(externalIssueForm));
+      // Pressing again with the same form is the same order: an answer that was
+      // still waited for then returns the certificate.
+      const request = externalCAIssueRequest(externalIssueForm);
+      const certificate = await api.issueExternalCA(caID, request, issueRetry.keyFor([caID, request]));
+      issueRetry.finish();
       setExternalIssueResult({ state: "external-ca-issued", caID, path, certificate });
     } catch (err) {
       setExternalIssueResult(null);
@@ -766,7 +859,8 @@ export function CAHierarchy() {
 
   const hasOverviewInventory = authorities.length > 0 || sortedIssuers.length > 0 || (caDiscovery?.items?.length ?? 0) > 0;
   const showOverviewInventory = hasOverviewInventory || loading || Boolean(authoritiesError);
-  const externalRegistryExpectedAbsent = Boolean(externalCAError && /not enabled|not configured|disabled/i.test(externalCAError));
+  const externalRegistryExpectedAbsent =
+    externalCAList.unavailable?.code === "dependency_not_configured" || externalCAError?.detail === "external CA registry is not enabled";
 
   return (
     <section aria-labelledby="ca-heading" className="grid gap-6">
@@ -776,12 +870,15 @@ export function CAHierarchy() {
         description="See who signs each certificate and whether every link in the trust chain is healthy. Sensitive key actions require multiple people, so one admin cannot change trust alone."
         technicalDetails="Exact evidence includes root and intermediate lineage, fingerprints and serial numbers, signer custody, ceremony quorum, authority state, retirement and rollover, trust distribution, and immutable audit events."
         actions={
-          <Button type="button" onClick={() => selectTab("authorities")}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {t("caHierarchy.action.addAuthority")}
-          </Button>
+          canWriteAuthorities ? (
+            <Button type="button" onClick={() => selectTab("authorities")}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {t("caHierarchy.action.addAuthority")}
+            </Button>
+          ) : undefined
         }
       />
+      <RevocationGapNotice />
 
       <PageTabs
         tabs={[
@@ -789,13 +886,19 @@ export function CAHierarchy() {
           { id: "authorities", label: t("caHierarchy.workspace.tabs.authorities") },
           { id: "lifecycle", label: t("caHierarchy.workspace.tabs.lifecycle") },
           { id: "imports", label: t("caHierarchy.workspace.tabs.imports") },
-          { id: "custody", label: t("caHierarchy.workspace.tabs.custody") },
+          ...(hasCustodyTab ? [{ id: "custody" as const, label: t("caHierarchy.workspace.tabs.custody") }] : []),
         ]}
         active={tab}
         onChange={selectTab}
         ariaLabel={t("caHierarchy.workspace.label")}
         idPrefix="ca"
       />
+
+      {authorities.some((authority) => authority.status === "active" && authority.leaf_revocation_links === false) && (
+        <p role="status" className="rounded-control border border-status-warning p-3 text-sm text-status-warning">
+          {t("caHierarchy.revocationLinksMissing")}
+        </p>
+      )}
 
       <div {...tabPanelProps("ca", "overview")} className={tab === "overview" ? "grid gap-6" : "hidden"}>
         <CAWorkspaceOverview
@@ -807,12 +910,22 @@ export function CAHierarchy() {
           onRefresh={() => void load()}
         />
         {externalCAError &&
-          (externalRegistryExpectedAbsent ? (
-            <p className="text-sm text-muted-foreground">
-              {t("caHierarchy.workspace.externalExpected")} <span className="font-mono text-xs">{externalCAError}</span>
-            </p>
+          (externalCAError.denied || externalRegistryExpectedAbsent ? (
+            <div className="grid gap-1 text-sm text-muted-foreground">
+              {externalCAError.denied ? (
+                <p>{t("externalChoices.denied")}</p>
+              ) : (
+                <p>
+                  {t("caHierarchy.workspace.externalExpected")} <ExternalCASetupLink />
+                </p>
+              )}
+              <details>
+                <summary className="cursor-pointer">{t("pageHeader.prove")}</summary>
+                <p className="break-words font-mono text-xs">{externalCAError.detail}</p>
+              </details>
+            </div>
           ) : (
-            <UnavailableState title={t("caHierarchy.externalRegistryUnavailableTitle")}>{externalCAError}</UnavailableState>
+            <UnavailableState title={t("caHierarchy.externalRegistryUnavailableTitle")}>{externalCAError.detail}</UnavailableState>
           ))}
 
         {!showOverviewInventory ? (
@@ -837,16 +950,19 @@ export function CAHierarchy() {
       </div>
 
       <div {...tabPanelProps("ca", "authorities")} className={tab === "authorities" ? "grid gap-6" : "hidden"}>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" onClick={() => setCreateAuthorityKind("root")}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {t("parity.createRootCa_94fb33")}
-          </Button>
-          <Button type="button" variant="outline" onClick={() => setCreateAuthorityKind("intermediate")}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {t("parity.createIntermediateCa_829ab7")}
-          </Button>
-        </div>
+        {canWriteAuthorities ? (
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={() => setCreateAuthorityKind("root")}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {t("parity.createRootCa_94fb33")}
+            </Button>
+            <Button type="button" variant="outline" onClick={() => setCreateAuthorityKind("intermediate")}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {t("parity.createIntermediateCa_829ab7")}
+            </Button>
+          </div>
+        ) : null}
+        <ConnectedCAs cas={externalCARegistry} canCheck={canWriteAuthorities} onChecked={() => void load()} />
         <IssuerCatalog onConfigure={(type) => setIssuerDialogType(type)} />
       </div>
 
@@ -877,7 +993,7 @@ export function CAHierarchy() {
             lifecycle tab beside rotation. Only signer-backed authorities which
             are already superseded or revoked can be selected; the backend
             independently enforces the same terminal precondition. */}
-        <RetirementWorkspace candidates={retirementCandidates} />
+        <RetirementWorkspace candidates={retirementCandidates} openCeremonyReview={openCeremonyReview} />
         <CARotationPanel
           busy={rotationBusy}
           error={rotationError}
@@ -946,7 +1062,7 @@ export function CAHierarchy() {
         {!loading && !notice && sortedIssuers.length === 0 && (
           <EmptyState
             icon={<Server className="h-5 w-5" aria-hidden="true" />}
-            title={translateNow("source.no.issuers.yet.fc838bfd4a")}
+            title={authorities.length > 0 ? t("caHierarchy.issuers.noneConnected") : translateNow("source.no.issuers.yet.fc838bfd4a")}
             primaryAction={{
               label: translateNow("source.connect.first.issuer.ba893ce98c"),
               onClick: () => {
@@ -957,7 +1073,7 @@ export function CAHierarchy() {
             }}
             secondaryAction={{ label: translateNow("source.create.a.profile.6d7beeefb5"), to: "/profiles", icon: <ShieldCheck className="h-4 w-4" /> }}
           >
-            {translateNow("source.add.a.local.authority.or.upstream.ca.befor.ef39bb7995")}
+            {authorities.length > 0 ? t("caHierarchy.issuers.noneConnectedHelp") : translateNow("source.add.a.local.authority.or.upstream.ca.befor.ef39bb7995")}
           </EmptyState>
         )}
         {!loading && !notice && sortedIssuers.length > 0 && (
@@ -971,68 +1087,30 @@ export function CAHierarchy() {
         )}
       </section>
 
-      <section aria-labelledby="ceremony-heading" className={tab === "lifecycle" ? "grid gap-3 border-y border-border py-4" : "hidden"}>
-        <div className="flex items-start gap-3">
-          <FileKey2 className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <div>
-            <h2 id="ceremony-heading" className="text-title font-semibold">
-              {translateNow("source.ca.key.ceremony.244faa4ab3")}
-            </h2>
-            <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t("caHierarchy.managedIntermediate.sectionHelp")}</p>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <LabeledSelect
-            id="root-ceremony-key-algorithm"
-            label={t("caHierarchy.rootCeremony.keyAlgorithm")}
-            value={rootKeyAlgorithm}
-            onChange={setRootKeyAlgorithm}
-          >
-            {MANAGED_CA_KEY_ALGORITHMS.map((algorithm) => (
-              <option key={algorithm} value={algorithm}>
-                {algorithm}
-              </option>
-            ))}
-          </LabeledSelect>
-          <Button type="button" onClick={() => void startRootCeremony()} disabled={ceremonyBusy}>
-            {translateNow("source.start.root.ceremony.01836ae713")}
-          </Button>
-        </div>
-        <p className="max-w-3xl text-sm text-muted-foreground">
-          {t("caHierarchy.rootCeremony.defaultRequest", { algorithm: rootKeyAlgorithm })} {t("caHierarchy.rootCeremony.keyAlgorithmHelp")}
-        </p>
-        {activeAuthorityParents.length > 0 ? (
-          <ManagedIntermediateCeremonyForm
-            key={activeAuthorityParents.map((authority) => authority.id).join(",")}
-            busy={ceremonyBusy}
-            parents={activeAuthorityParents}
-            onReview={(request) => void openCeremonyReview(request, setCeremony, (message) => setCeremonyError(message || null), setCeremonyBusy)}
-          />
-        ) : null}
-        <CeremonyLookupForm
-          busy={ceremonyBusy}
-          id={ceremonyLookupID}
-          onChange={setCeremonyLookupID}
-          onLoad={() => void readCeremony(ceremonyLookupID.trim())}
-        />
-        {ceremonyError && <ErrorState title={translateNow("source.ceremony.action.failed.974d5f2180")}>{ceremonyError}</ErrorState>}
-        {ceremony ? (
-          <CeremonyPanel
-            ceremony={ceremony}
-            busy={ceremonyBusy}
-            onApprove={(id) => void approveCeremony(id)}
-            onApproveAsOnlyOperator={singleOperatorOn && isSignedInPerson(ceremony.opener, user) ? (id) => void approveCeremony(id, true) : undefined}
-            onCancel={setCancelTarget}
-            onView={(id) => void readCeremony(id, true)}
-          />
-        ) : (
-          <EmptyState title={translateNow("source.no.ceremony.loaded.3e9d28986c")}>{t("caHierarchy.ceremonyLookup.empty")}</EmptyState>
-        )}
-      </section>
+      <CeremonySection
+        active={tab === "lifecycle"}
+        parents={activeAuthorityParents}
+        ceremony={ceremony}
+        busy={ceremonyBusy}
+        error={ceremonyError}
+        canWrite={canWriteCeremonies}
+        owned={ownsCeremony}
+        onReview={(request) => void openCeremonyReview(request, setCeremony, (message) => setCeremonyError(message || null), setCeremonyBusy)}
+        onLookup={(id) => void readCeremony(id)}
+        onApprove={(id) => void approveCeremony(id)}
+        onApproveAsOnlyOperator={singleOperatorOn ? (id) => void approveCeremony(id, true) : undefined}
+        onCancel={setCancelTarget}
+        onView={(id) => void readCeremony(id, true)}
+        onExecuted={() => {
+          void refreshAuthorities();
+          if (ceremony) void readCeremony(ceremony.id);
+        }}
+      />
 
       <div {...tabPanelProps("ca", "imports")} className={tab === "imports" ? undefined : "hidden"}>
         <CAOfflineRootRekeyPanel authorities={authorities} onActivated={() => void refreshAuthorities()} />
         <OfflineRootWorkflow
+          ceremony={ceremony}
           busy={offlineBusy}
           error={offlineError}
           intermediate={offlineIntermediate}
@@ -1058,6 +1136,7 @@ export function CAHierarchy() {
 
       <div className={tab === "imports" ? undefined : "hidden"}>
         <ExistingCAImportWorkflow
+          ceremony={ceremony}
           authorities={authorities}
           busy={existingCABusy}
           ceremonyID={existingCACeremonyID}
@@ -1084,9 +1163,11 @@ export function CAHierarchy() {
         />
       </div>
 
-      <div {...tabPanelProps("ca", "custody")} className={tab === "custody" ? undefined : "hidden"}>
-        <ManagedKeyCustodyWorkspace />
-      </div>
+      {hasCustodyTab && (
+        <div {...tabPanelProps("ca", "custody")} className={tab === "custody" ? undefined : "hidden"}>
+          <PaidPanel place="caHierarchy.managedKeys" props={{}} />
+        </div>
+      )}
 
       {issuerDialogType && (
         <IssuerSetupDialog
@@ -1102,6 +1183,15 @@ export function CAHierarchy() {
       {createAuthorityKind && (
         <CreateAuthorityDialog
           kind={createAuthorityKind}
+          initialCeremonyID={createAuthorityKind === "root" ? startedRootCeremonyID || (approvedRootCeremony?.id ?? "") : ""}
+          intermediateCeremonies={[
+            ...(startedIntermediateCeremony ? [startedIntermediateCeremony] : []),
+            ...approvedCeremonies.flatMap((item) => {
+              const parentID = /^intermediate:([^:]+):/.exec(item.purpose)?.[1];
+              return parentID ? [{ id: item.id, parentID }] : [];
+            }),
+          ]}
+          onStartCeremony={(spec, parentID) => void (createAuthorityKind === "root" ? startRootCeremony(spec) : startIntermediateCeremony(spec, parentID))}
           parents={activeAuthorityParents}
           parentsLoading={loading}
           onClose={() => setCreateAuthorityKind(null)}
@@ -1109,7 +1199,7 @@ export function CAHierarchy() {
         />
       )}
       {leafTarget && <IssueLeafDialog authority={leafTarget} onClose={() => setLeafTarget(null)} />}
-      {cancelTarget && (
+      {canWriteCeremonies && cancelTarget && (
         <CancelCeremonyDialog
           ceremony={cancelTarget}
           busy={cancelBusy}
@@ -1122,6 +1212,7 @@ export function CAHierarchy() {
       )}
       {signTarget && <SignIntermediateCSRDialog authority={signTarget} onClose={() => setSignTarget(null)} />}
       {standingTarget && <StandingApprovalsDialog authority={standingTarget} onClose={() => setStandingTarget(null)} />}
+      {signedTarget && <SignedIntermediatesDialog authority={signedTarget} onClose={() => setSignedTarget(null)} />}
       {authorityDetail && (
         <AuthorityDetailDialog
           authority={authorityDetail}
@@ -1143,9 +1234,13 @@ export function CAHierarchy() {
             setAuthorityDetail(null);
             setStandingTarget(authorityDetail);
           }}
+          onSignedIntermediates={() => {
+            setAuthorityDetail(null);
+            setSignedTarget(authorityDetail);
+          }}
         />
       )}
-      {ceremonyReview && (
+      {canWriteCeremonies && ceremonyReview && (
         <CACeremonyReviewDialog
           busy={ceremonyReviewBusy}
           error={ceremonyReviewError}
@@ -1204,10 +1299,23 @@ function CAWorkspaceOverview({
     intermediates,
     discovered: discovery?.summary.authority_count ?? authorities.length,
   });
-  const custody = t("caHierarchy.workspace.custodyEmpty");
+  const signerKeys = authorities.filter((authority) => authority.signer_handle).length;
+  const custody = signerKeys ? t("caHierarchy.workspace.custodySigner", { count: signerKeys }) : t("caHierarchy.workspace.custodyEmpty");
+  // A ceremony ends when its authority is created, so the list is read again when the authorities change.
+  const waiting = useApiQuery(["ca-ceremonies-pending", ceremony?.id, ceremony?.status, authorities.length], () => api.caCeremonies("pending"), {
+    retry: false,
+  });
+  // A ceremony that has all its approvals waits for somebody to create the authority, not for an approval.
+  const waitingCount = (waiting.data ?? []).filter((item) => item.approvals < item.threshold).length;
   const pending = ceremony
-    ? t("caHierarchy.workspace.pendingCeremony", { status: ceremony.status, approvals: ceremony.approvals, threshold: ceremony.threshold })
-    : t("caHierarchy.workspace.pendingEmpty");
+    ? t("caHierarchy.workspace.pendingCeremony", { status: ceremonyStatusText(ceremony), approvals: ceremony.approvals, threshold: ceremony.threshold })
+    : waitingCount > 0
+      ? t("approvals.design.ceremonies", { count: waitingCount })
+      : waiting.data
+        ? t("caHierarchy.workspace.pendingEmpty")
+        : t(waiting.error ? "caHierarchy.workspace.pendingUnknown" : "caHierarchy.workspace.healthLoading");
+  // Approved and not yet carried out: each has its button here, also after a reload.
+  const approved = (waiting.data ?? []).filter((item) => item.approvals >= item.threshold && item.review?.approved_request);
 
   return (
     <section aria-label={t("caHierarchy.workspace.overviewLabel")} className="grid gap-4 border-y border-border py-4">
@@ -1232,9 +1340,19 @@ function CAWorkspaceOverview({
         </div>
         <div>
           <dt className="font-medium text-foreground">{t("caHierarchy.workspace.pendingActions")}</dt>
-          <dd className="mt-1 text-muted-foreground">{pending}</dd>
+          <dd className="mt-1 text-muted-foreground">
+            {pending}{" "}
+            {!ceremony && waitingCount > 0 ? (
+              <Link className="text-brand-accent underline" to="/ca-hierarchy?tab=lifecycle">
+                {t("approvals.design.openCeremonies")}
+              </Link>
+            ) : null}
+          </dd>
         </div>
       </dl>
+      {approved.map((item) => (
+        <CeremonyExecute key={item.id} ceremony={item} onDone={onRefresh} />
+      ))}
     </section>
   );
 }
@@ -1561,6 +1679,7 @@ function offlinePossessionCommands(ceremonyID: string): string | null {
 }
 
 function OfflineRootWorkflow({
+  ceremony,
   busy,
   error,
   intermediate,
@@ -1582,6 +1701,7 @@ function OfflineRootWorkflow({
   rootForm,
   rootPossessionSignature,
 }: {
+  ceremony: CAKeyCeremony | null;
   busy: boolean;
   error: string | null;
   intermediate: CAAuthority | null;
@@ -1670,6 +1790,7 @@ function OfflineRootWorkflow({
               onChange={onRootCeremonyIDChange}
               placeholder={t("caHierarchy.offline.placeholderCeremonyID")}
             />
+            <CeremonyApprovalStep ceremony={ceremony} ceremonyID={rootCeremonyID} />
             <div className="grid gap-2">
               <label className="text-sm font-medium" htmlFor="offline-root-possession">
                 {t("caHierarchy.offline.possessionSignature")}
@@ -1756,6 +1877,7 @@ function OfflineRootWorkflow({
               onChange={onIntermediateCeremonyIDChange}
               placeholder={t("caHierarchy.offline.placeholderCeremonyID")}
             />
+            <CeremonyApprovalStep ceremony={ceremony} ceremonyID={intermediateCeremonyID} />
             {offlineCSR && (
               <div className="grid gap-2">
                 <label className="text-sm font-medium" htmlFor="offline-intermediate-csr">
@@ -1821,6 +1943,15 @@ function ServedAuthoritiesPanel({
       // against a leaf yardstick and is already late against its own.
       { id: "horizon", header: translateNow("source.expiry.horizon.191bec0761"), cell: (authority) => <CAHorizonBadge authority={authority} /> },
       { id: "renew_by", header: translateNow("source.renew.or.re.key.by.00be37d4f2"), cell: (authority) => <CAHorizonRenewBy authority={authority} /> },
+      {
+        id: "move",
+        header: translateNow("move.column"),
+        cell: (authority) => (
+          <Link className="text-link underline" to={moveCertificatesPath({ authority_id: authority.id })} onClick={(event) => event.stopPropagation()}>
+            {translateNow("move.fromAuthority", { name: authority.common_name })}
+          </Link>
+        ),
+      },
     ],
     [],
   );
@@ -1864,30 +1995,57 @@ function ServedAuthoritiesPanel({
 
 function CreateAuthorityDialog({
   kind,
+  initialCeremonyID,
   onClose,
   onCreated,
+  intermediateCeremonies,
+  onStartCeremony,
   parents,
   parentsLoading,
 }: {
   kind: "root" | "intermediate";
+  /** The ceremony the person started from this dialog, so that its ID is already filled in. */
+  initialCeremonyID: string;
+  /** Ceremonies for an intermediate, by the parent that they were made for. */
+  intermediateCeremonies: { id: string; parentID: string }[];
   parents: CAAuthority[];
   parentsLoading: boolean;
   onClose: () => void;
   onCreated: (authority: CAAuthority) => void;
+  /** Starts a ceremony for this spec (and parent, for an intermediate); the page shows it for approval. */
+  onStartCeremony: (spec: NonNullable<CACeremonyStartRequest["spec"]>, parentID: string) => void;
 }) {
   const { t } = useTranslation();
   const isRoot = kind === "root";
-  const [ceremonyID, setCeremonyID] = useState("");
+  const [ceremonyID, setCeremonyID] = useState(initialCeremonyID);
+  // The ceremony may become known after the dialog opened, and what the person typed stays.
+  useEffect(() => setCeremonyID((typed) => typed || initialCeremonyID), [initialCeremonyID]);
   const [parentID, setParentID] = useState("");
-  const [specJSON, setSpecJSON] = useState(() => JSON.stringify(isRoot ? rootCeremonyRequest.spec : managedIntermediateDefaultSpec, null, 2));
+  // The ceremony of the chosen parent fills in unless the person typed one.
+  const ceremonyOfParent = isRoot ? undefined : intermediateCeremonies.find((item) => item.parentID === parentID)?.id;
+  useEffect(() => setCeremonyID((typed) => typed || (ceremonyOfParent ?? "")), [ceremonyOfParent]);
+  const draft = useAuthorityDraft((isRoot ? rootCeremonyRequest.spec : managedIntermediateDefaultSpec)!);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ceremonyInputRef = useRef<HTMLInputElement>(null);
   const titleId = "create-authority-heading";
 
+  function startCeremony() {
+    const spec = draft.spec();
+    if (typeof spec === "string") {
+      setError(spec);
+      return;
+    }
+    if (!isRoot && parentID === "") {
+      setError(t("caHierarchy.createDialog.chooseParentFirst"));
+      return;
+    }
+    onStartCeremony(spec, parentID);
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const spec = parseSpecJSON(specJSON);
+    const spec = draft.spec();
     if (typeof spec === "string") {
       setError(spec);
       return;
@@ -1949,6 +2107,12 @@ function CreateAuthorityDialog({
             className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
           />
           <span className="text-caption font-normal text-muted-foreground">{t("parity.quorumApprovedCeremonyId_df8e12")}</span>
+          <span className="text-caption font-normal text-muted-foreground">
+            {t(isRoot ? "caHierarchy.createDialog.noCeremony" : "caHierarchy.createDialog.noCeremonyIntermediate")}{" "}
+            <button type="button" className="text-brand-accent underline" onClick={startCeremony}>
+              {t("caHierarchy.createDialog.startCeremony")}
+            </button>
+          </span>
         </label>
         {!isRoot && (
           <>
@@ -1975,17 +2139,7 @@ function CreateAuthorityDialog({
             ) : null}
           </>
         )}
-        <label className="grid gap-1 text-body font-medium">
-          {t("parity.specJson_e57c5c")}
-          <textarea
-            required
-            rows={7}
-            value={specJSON}
-            onChange={(event) => setSpecJSON(event.target.value)}
-            className="min-h-24 rounded-control border border-border bg-background px-3 py-2 font-mono text-xs"
-          />
-          <span className="text-caption font-normal text-muted-foreground">{t("parity.commonNameMaxPathLenSignature_0d8b25")}</span>
-        </label>
+        <AuthorityFields draft={draft} />
         <footer className="flex justify-end gap-2 border-t border-border pt-4">
           <Button type="button" variant="outline" onClick={onClose}>
             {translateNow("source.cancel.19766ed6cc")}
@@ -2006,30 +2160,60 @@ function IssueLeafDialog({ authority, onClose }: { authority: CAAuthority; onClo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CAIssuedLeaf | null>(null);
+  const [profileName, setProfileName] = useState("");
+  const [verdict, setVerdict] = useState<{ evaluation: CALeafEvaluation; input: string; profile: string; at: number } | null>(null);
+  const canIssue = useCan("certs:issue");
+  const profiles = useApiQuery(["profiles"], () => api.profiles(), { retry: false });
   const csrRef = useRef<HTMLTextAreaElement>(null);
   const titleId = "issue-leaf-heading";
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function request(): CAIssueLeafRequest | null {
     const csr = csrPEM.trim();
     if (!csr.includes("BEGIN CERTIFICATE REQUEST")) {
       setError("CSR PEM must contain a BEGIN CERTIFICATE REQUEST block.");
-      return;
+      return null;
     }
     const ttl = Number(ttlSeconds.trim());
     if (!Number.isSafeInteger(ttl) || ttl <= 0 || ttl > 9_223_372_036) {
       setError(t("caHierarchy.issueLeaf.invalidTTL"));
+      return null;
+    }
+    return { csr_pem: csr, ttl_seconds: ttl, ...(profileName ? { profile_name: profileName } : {}) };
+  }
+
+  async function readCSRFile(file?: File) {
+    if (!file) return;
+    if (file.size > 64 * 1024) {
+      setError(t("caHierarchy.issueLeaf.fileTooLarge"));
       return;
     }
+    setError(null);
+    setCSRPEM(await file.text());
+  }
+
+  async function check() {
+    const input = request();
+    if (!input) return;
     setBusy(true);
     setError(null);
     try {
-      setResult(
-        await api.issueLeafFromCA(authority.id, {
-          csr_pem: csr,
-          ttl_seconds: ttl,
-        }),
-      );
+      setVerdict({ evaluation: await api.evaluateLeafFromCA(authority.id, input), input: JSON.stringify(input), profile: profileName, at: Date.now() });
+    } catch (err) {
+      setVerdict(null);
+      setError(errorText(err, t("caHierarchy.issueLeaf.checkFailed")));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const input = request();
+    if (!input) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(await api.issueLeafFromCA(authority.id, input));
     } catch (err) {
       setError(errorText(err, "Could not issue leaf certificate"));
     } finally {
@@ -2070,6 +2254,7 @@ function IssueLeafDialog({ authority, onClose }: { authority: CAAuthority; onClo
       ) : (
         <form className="grid gap-4 p-5" onSubmit={(event) => void submit(event)}>
           {error && <ErrorState title={t("parity.leafIssuanceFailed_235d03")}>{error}</ErrorState>}
+          {!canIssue && <p className="rounded-control border border-border bg-muted/40 p-3 text-sm">{t("caHierarchy.issueLeaf.needsPermission")}</p>}
           <label className="grid gap-1 text-body font-medium">
             {t("parity.csrPem_c5931f")}
             <textarea
@@ -2083,6 +2268,23 @@ function IssueLeafDialog({ authority, onClose }: { authority: CAAuthority; onClo
             />
           </label>
           <label className="grid gap-1 text-body font-medium">
+            {t("caHierarchy.issueLeaf.file")}
+            <Input type="file" accept=".csr,.pem,.req,.txt" className="font-normal" onChange={(event) => void readCSRFile(event.target.files?.[0])} />
+          </label>
+          {(profiles.data?.length ?? 0) > 0 && (
+            <label className="grid gap-1 text-body font-medium">
+              {t("caHierarchy.issueLeaf.profile")}
+              <Select value={profileName} onChange={(event) => setProfileName(event.target.value)} className="font-normal">
+                <option value="">{t("caHierarchy.issueLeaf.noProfile")}</option>
+                {(profiles.data ?? []).map((profile) => (
+                  <option key={profile.id} value={profile.name}>
+                    {profile.name}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          )}
+          <label className="grid gap-1 text-body font-medium">
             {t("caHierarchy.issueLeaf.ttlSeconds")}
             <input
               type="number"
@@ -2095,11 +2297,24 @@ function IssueLeafDialog({ authority, onClose }: { authority: CAAuthority; onClo
               className="min-h-9 rounded-control border border-border bg-background px-3 py-2 text-body"
             />
           </label>
-          <footer className="flex justify-end gap-2 border-t border-border pt-4">
-            <Button type="button" variant="outline" onClick={onClose}>
+          {verdict && (
+            <LeafVerdict
+              authority={authority}
+              verdict={verdict}
+              current={
+                verdict.input ===
+                JSON.stringify({ csr_pem: csrPEM.trim(), ttl_seconds: Number(ttlSeconds.trim()), ...(profileName ? { profile_name: profileName } : {}) })
+              }
+            />
+          )}
+          <footer className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+            <Button type="button" variant="ghost" onClick={onClose}>
               {translateNow("source.cancel.19766ed6cc")}
             </Button>
-            <Button type="submit" disabled={busy || csrPEM.trim() === ""}>
+            <Button type="button" variant="outline" disabled={busy || !canIssue || csrPEM.trim() === ""} onClick={() => void check()}>
+              {t("caHierarchy.issueLeaf.check")}
+            </Button>
+            <Button type="submit" disabled={busy || !canIssue || csrPEM.trim() === ""}>
               {t("parity.issueLeafCertificate_bddf5d")}
             </Button>
           </footer>
@@ -2109,8 +2324,52 @@ function IssueLeafDialog({ authority, onClose }: { authority: CAAuthority; onClo
   );
 }
 
+function LeafVerdict({
+  authority,
+  verdict,
+  current,
+}: {
+  authority: CAAuthority;
+  verdict: { evaluation: CALeafEvaluation; profile: string; at: number };
+  current: boolean;
+}) {
+  const { t, formatDateTime } = useTranslation();
+  const { evaluation } = verdict;
+  const seconds = evaluation.effective_ttl_seconds ?? 0;
+  return (
+    <div role="status" className="grid gap-1 rounded-control border border-border p-3 text-sm" data-testid="leaf-verdict">
+      {evaluation.allowed ? (
+        <>
+          <p className="font-medium">{t("caHierarchy.issueLeaf.wouldIssue", { ca: authority.common_name })}</p>
+          <dl className="grid gap-1 text-muted-foreground sm:grid-cols-2">
+            <div>
+              <dt className="text-caption">{t("caHierarchy.issueLeaf.wouldLifetime")}</dt>
+              <dd className="text-foreground">{t("caHierarchy.issueLeaf.wouldLifetimeValue", { days: Math.round((seconds / 86400) * 10) / 10 })}</dd>
+            </div>
+            <div>
+              <dt className="text-caption">{t("caHierarchy.issueLeaf.wouldEnd")}</dt>
+              <dd className="text-foreground">{formatDateTime(new Date(verdict.at + seconds * 1000).toISOString())}</dd>
+            </div>
+            <div>
+              <dt className="text-caption">{t("caHierarchy.issueLeaf.profile")}</dt>
+              <dd className="text-foreground">{verdict.profile || t("caHierarchy.issueLeaf.noProfile")}</dd>
+            </div>
+          </dl>
+        </>
+      ) : (
+        <>
+          <p className="font-medium text-risk-critical">{t("caHierarchy.issueLeaf.wouldRefuse", { ca: authority.common_name })}</p>
+          <p>{evaluation.reason || t("caHierarchy.issueLeaf.noReason")}</p>
+        </>
+      )}
+      <p className="text-caption text-muted-foreground">{current ? t("caHierarchy.issueLeaf.nothingIssued") : t("caHierarchy.issueLeaf.outdated")}</p>
+    </div>
+  );
+}
+
 function SignIntermediateCSRDialog({ authority, onClose }: { authority: CAAuthority; onClose: () => void }) {
   const { t } = useTranslation();
+  const ceremonyApprovals = CEREMONY_SERVER_FLOOR;
   const [ceremonyID, setCeremonyID] = useState("");
   const [csrPEM, setCSRPEM] = useState("");
   const [specJSON, setSpecJSON] = useState(() =>
@@ -2138,7 +2397,7 @@ function SignIntermediateCSRDialog({ authority, onClose }: { authority: CAAuthor
       setError(spec);
       return;
     }
-    const request: CACeremonyStartRequest = { operation: "issue_intermediate_csr", parent_id: authority.id, csr_pem: csr, spec, threshold: 2 };
+    const request: CACeremonyStartRequest = { operation: "issue_intermediate_csr", parent_id: authority.id, csr_pem: csr, spec, threshold: ceremonyApprovals };
     setBusy(true);
     setError(null);
     try {
@@ -2333,6 +2592,7 @@ function AuthorityDetailDialog({
   onIssueLeaf,
   onSignCSR,
   onStandingApprovals,
+  onSignedIntermediates,
 }: {
   authority: CAAuthority;
   onClose: () => void;
@@ -2340,6 +2600,7 @@ function AuthorityDetailDialog({
   onIssueLeaf: () => void;
   onSignCSR: () => void;
   onStandingApprovals: () => void;
+  onSignedIntermediates: () => void;
 }) {
   const { t } = useTranslation();
   const titleId = "authority-detail-heading";
@@ -2368,7 +2629,7 @@ function AuthorityDetailDialog({
         <dl className="grid gap-3 sm:grid-cols-2">
           <KeyValue label="Kind" value={authority.kind} />
           <KeyValue label="Status" value={authority.status} />
-          <KeyValue label="Serial" value={authority.serial} mono />
+          <KeyValue label="Serial" value={certificateSerial(authority.serial)} mono />
           <KeyValue label="Not after" value={authority.not_after || "-"} />
           <KeyValue label={translateNow("source.expiry.horizon.191bec0761")} value={<CAHorizonBadge authority={authority} />} />
           <KeyValue label={translateNow("source.renew.or.re.key.by.00be37d4f2")} value={<CAHorizonRenewBy authority={authority} />} />
@@ -2377,8 +2638,14 @@ function AuthorityDetailDialog({
         </dl>
         <CertificatePEMBlock label="Certificate PEM" pem={authority.certificate_pem} />
         <CARolloverDraft authority={authority} />
+        <CATrustingHosts authorityID={authority.id} />
         {offlineRoot && <p className="rounded-control border border-border bg-muted/40 p-3 text-sm">{t("caHierarchy.offline.rootReadOnly")}</p>}
         <footer className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+          {!offlineRoot && (
+            <Link className="mr-auto self-center text-link underline" to={`/ca-compromise?ca=${encodeURIComponent(authority.id)}`}>
+              {t("compromise.open")}
+            </Link>
+          )}
           {offlineRoot ? (
             <Button type="button" onClick={onOpenImports}>
               {t("caHierarchy.offline.createIntermediate")}
@@ -2387,6 +2654,9 @@ function AuthorityDetailDialog({
             <>
               <Button type="button" variant="outline" onClick={onSignCSR}>
                 {t("parity.signIntermediateCsr_cf1361")}
+              </Button>
+              <Button type="button" variant="outline" onClick={onSignedIntermediates}>
+                {t("caHierarchy.signed.openButton")}
               </Button>
               <Button type="button" variant="outline" onClick={onStandingApprovals}>
                 {t("caHierarchy.standingApprovals.openButton")}
@@ -2409,7 +2679,7 @@ function IssuedCertificateResult({ certificatePEM, notAfter, serial }: { certifi
   return (
     <div role="status" className="grid gap-3 rounded-control border border-border p-3 text-sm">
       <dl className="grid gap-3 sm:grid-cols-2">
-        <KeyValue label="Serial" value={serial} mono />
+        <KeyValue label="Serial" value={certificateSerial(serial)} mono />
         <KeyValue label="Not after" value={notAfter} />
       </dl>
       <CertificatePEMBlock label="Certificate PEM" pem={certificatePEM} />
@@ -2819,11 +3089,6 @@ function findExternalCAForIssuer(issuer: Issuer, externalCAs: ExternalCA[]): Ext
   if (exact) return exact;
   const named = externalCAs.filter((externalCA) => externalCA.name.trim().toLowerCase() === issuerName);
   return named.length === 1 ? named[0] : undefined;
-}
-
-function externalCAAvailable(externalCA: ExternalCA): boolean {
-  const status = externalCA.status.trim().toLowerCase();
-  return status !== "" && !["disabled", "down", "error", "failed", "unavailable"].some((bad) => status.includes(bad));
 }
 
 function renderNotice(notice: Notice | null) {

@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"strings"
 	"time"
@@ -20,11 +21,13 @@ import (
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/decommission/reprotect"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/usage"
 )
@@ -175,12 +178,9 @@ func (d *issuanceDispatcher) recoverAgentJobCertificateUnderFence(
 	if err := d.bindAgentCSRMigrationSuccessor(ctx, tenantID, job.IdempotencyKey, intent, fingerprint); err != nil {
 		return nil, err
 	}
-	if len(chainPEM) == 0 {
-		chainPEM = d.chainPEM
-	}
 	return &transport.SignJobCSRResponse{
 		CertificatePEM: certPEM,
-		ChainPEM:       append([]byte(nil), chainPEM...),
+		ChainPEM:       d.hostChain(certPEM, chainPEM),
 		Fingerprint:    fingerprint,
 	}, nil
 }
@@ -276,33 +276,29 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 		return nil, err
 	}
 
-	if err := d.checkAgentCSRRequestBinding(ctx, tenantID, jobID, idemKey, intent); err != nil {
+	if err := d.checkAgentCSRRequestBinding(ctx, tenantID, jobID, attempt, idemKey, intent); err != nil {
 		return nil, err
 	}
-	out, err := d.idem.Do(ctx, tenantID, idemKey, func(ctx context.Context) ([]byte, error) {
+	claimCtx := orchestrator.WithExclusiveClaim(ctx, idemKey) // the identity's fence is held
+	out, err := d.idem.Do(claimCtx, tenantID, idemKey, func(ctx context.Context) ([]byte, error) {
 		if err := d.authorizeAgentCSRMigrationBinding(ctx, tenantID, job.RequiredAgentID, intent); err != nil {
+			return nil, err
+		}
+		// Asked inside the claim: a retry gets the certificate that was signed already.
+		if err := d.protectHostRequestNames(ctx, tenantID, ident, intent, csrDER); err != nil {
+			return nil, err
+		}
+		responder, err := d.hostRenewalResponder(ctx, tenantID, ident, intent)
+		if err != nil {
 			return nil, err
 		}
 		// One durable job owns one CSR and key across claims. Transport retries
 		// must preserve its serial/time/signature even if recording the result
 		// fails. A different CSR is refused by the job-wide first-writer check.
-		ctx = withLeafCommand(ctx, d.idem, tenantID, idemKey)
+		ctx = d.withLeafCommand(ctx, tenantID, idemKey, idemKey)
 		csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
-		selection := endpointAuthoritySelection{
-			Source: strings.TrimSpace(intent.IssuingAuthoritySource),
-			ID:     strings.TrimSpace(intent.IssuingAuthorityID),
-		}
-		if selection.Source == "" {
-			// Migration jobs predate the source field and always pin a private
-			// signer-backed hierarchy authority. An empty ID is the legacy
-			// platform issuer; neither case guesses an external CA.
-			selection = endpointAuthoritySelection{Source: "platform", ID: "trstctl-issuing-ca"}
-			if strings.TrimSpace(intent.IssuingAuthorityID) != "" {
-				selection = endpointAuthoritySelection{Source: "private", ID: strings.TrimSpace(intent.IssuingAuthorityID)}
-			}
-		}
+		selection := agentCSRAuthoritySelection(intent)
 		var material issuedLeafMaterial
-		var err error
 		origin := agentCSRKeyOrigin(intent)
 		if origin == custody.OriginDevice {
 			// The host agent requested this mint; the device origin its TPM's
@@ -324,7 +320,10 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 		// No KeyPEM to wipe: the CSR path never produces one. That absence IS
 		// the epic — every other issuance path here has a `defer
 		// secret.Wipe(material.KeyPEM)` because it has key bytes to be rid of.
-		recorded, err := d.recordAgentCSRMaterial(ctx, tenantID, agentName, idemKey, intent, material)
+		if responder != nil {
+			material.Certificate.OwnerID = responder
+		}
+		recorded, err := d.recordAgentCSRMaterial(ctx, tenantID, agentName, idemKey, jobID, intent, material)
 		if err != nil || keyEvidence == nil {
 			return recorded, err
 		}
@@ -342,17 +341,92 @@ func (d *issuanceDispatcher) signAgentSubjectCSRUnderFence(
 	if !ok {
 		return nil, status.Error(codes.Internal, "issued certificate could not be read back")
 	}
+	// The agent gets the certificate once its status addresses answer: a client that
+	// checks the first certificate of a tenant must not meet a responder that is still
+	// being provisioned. A failure is no reason to keep the certificate from a site that
+	// may need it now; the publication that the issuance queued tries again.
+	if err := d.ensureAuthorityRevocation(ctx, tenantID, agentCSRAuthoritySelection(intent)); err != nil && d.logger != nil {
+		d.logger.Warn("the revocation status of a certificate is not published yet; its queued publication tries again",
+			slog.String("tenant_id", tenantID), slog.String("certificate_sha256", fingerprint), slog.String("error", err.Error()))
+	}
 	if err := d.bindAgentCSRMigrationSuccessor(ctx, tenantID, job.IdempotencyKey, intent, fingerprint); err != nil {
 		return nil, err
 	}
-	if len(chainPEM) == 0 {
-		chainPEM = d.chainPEM
-	}
 	return &transport.SignJobCSRResponse{
 		CertificatePEM: certPEM,
-		ChainPEM:       append([]byte(nil), chainPEM...),
+		ChainPEM:       d.hostChain(certPEM, chainPEM),
 		Fingerprint:    fingerprint,
 	}, nil
+}
+
+// hostChain is what goes to a host behind its certificate: the issuers that the CA
+// returned. A CA that returned none, and a result that an earlier release recorded without
+// them, gets the built-in CA's chain only where that CA signed the certificate. Any other
+// issuer behind a certificate breaks its clients.
+func (d *issuanceDispatcher) hostChain(certPEM, chainPEM []byte) []byte {
+	if len(chainPEM) == 0 {
+		leaf, leafErr := certinfo.LeafDER(certPEM)
+		issuer, issuerErr := certinfo.LeafDER(d.chainPEM)
+		if leafErr != nil || issuerErr != nil || crypto.VerifyCertificateChainLinks([][]byte{leaf, issuer}, time.Now()) != nil {
+			return nil
+		}
+		chainPEM = d.chainPEM
+	}
+	return append([]byte(nil), chainPEM...)
+}
+
+// agentCSRAuthoritySelection names the authority that signs a host job's CSR.
+func agentCSRAuthoritySelection(intent RelayDeployIntent) endpointAuthoritySelection {
+	selection := endpointAuthoritySelection{
+		Source: strings.TrimSpace(intent.IssuingAuthoritySource),
+		ID:     strings.TrimSpace(intent.IssuingAuthorityID),
+	}
+	if selection.Source == "" {
+		// Migration jobs predate the source field and always pin a private
+		// signer-backed hierarchy authority. An empty ID is the legacy
+		// platform issuer; neither case guesses an external CA.
+		selection = endpointAuthoritySelection{Source: "platform", ID: "trstctl-issuing-ca"}
+		if strings.TrimSpace(intent.IssuingAuthorityID) != "" {
+			selection = endpointAuthoritySelection{Source: "private", ID: strings.TrimSpace(intent.IssuingAuthorityID)}
+		}
+	}
+	return selection
+}
+
+var errHostRenewalOwnerChanged = errors.New("renewal ownership changed after review, review the certificate again")
+
+// Only the control plane needs the owner references. The durable job carries
+// a digest of the two IDs so the agent never needs to handle those references.
+func renewalOwnerDigest(application, responder string) string {
+	if responder == "" {
+		responder = application
+	}
+	return crypto.SHA256Hex([]byte("host-renewal-owners/v1\x00" + application + "\x00" + responder))
+}
+
+// Recheck inside the idempotency callback. A repeated CSR for a completed
+// job still returns the recorded certificate after a later reassignment.
+func (d *issuanceDispatcher) hostRenewalResponder(ctx context.Context, tenantID string, ident store.Identity, intent RelayDeployIntent) (*string, error) {
+	if intent.RotationRunID == "" || intent.PredecessorCertificateID == "" || intent.ReprotectJobID != "" || intent.MigrationRunID != "" {
+		if intent.ReviewedRenewalOwners != "" {
+			return nil, errHostRenewalOwnerChanged
+		}
+		return nil, nil
+	}
+	old, err := d.store.GetCertificate(ctx, tenantID, intent.PredecessorCertificateID)
+	if err != nil {
+		return nil, fmt.Errorf("read host renewal predecessor: %w", err)
+	}
+	if intent.ReviewedRenewalOwners != "" {
+		var responder string
+		if old.OwnerID != nil {
+			responder = *old.OwnerID
+		}
+		if renewalOwnerDigest(ident.OwnerID, responder) != intent.ReviewedRenewalOwners {
+			return nil, errHostRenewalOwnerChanged
+		}
+	}
+	return old.OwnerID, nil
 }
 
 // agentCSRKeyOrigin is where the key behind an agent's CSR was generated: on
@@ -370,7 +444,7 @@ func agentCSRKeyOrigin(intent RelayDeployIntent) custody.KeyOrigin {
 	return custody.OriginHostAgent
 }
 
-func (d *issuanceDispatcher) recordAgentCSRMaterial(ctx context.Context, tenantID, agentName, idemKey string,
+func (d *issuanceDispatcher) recordAgentCSRMaterial(ctx context.Context, tenantID, agentName, idemKey string, jobID int64,
 	intent RelayDeployIntent, material issuedLeafMaterial) ([]byte, error) {
 	cert := material.publicRecord()
 	cert.IssuanceIdempotencyKey = idemKey
@@ -391,6 +465,14 @@ func (d *issuanceDispatcher) recordAgentCSRMaterial(ctx context.Context, tenantI
 		usage.Record(tenantID, usage.MeterCertificatesIssued, 1)
 		return marshalAgentCSRResult(recorded.Fingerprint, material)
 	}
+	// Certificates that earlier jobs of this site signed and that no host ever
+	// installed end with this one; they would stay active beside the one in service.
+	retires, err := d.store.UnusedSignedCertificateIDs(ctx, tenantID, strings.TrimSpace(intent.IdentityID), jobID,
+		[]string{strings.TrimSpace(intent.PredecessorCertificateID)})
+	if err != nil {
+		return nil, err
+	}
+	cert.RetiresIDs = retires
 	if predecessor := strings.TrimSpace(intent.PredecessorCertificateID); predecessor != "" {
 		// RecordSuccessorCertificate, not RecordCertificate. The difference
 		// is ReplacesID, and without it the projector never runs the
@@ -422,7 +504,7 @@ func (d *issuanceDispatcher) agentCSRIdentityUnderFence(ctx context.Context, ten
 	if err != nil {
 		return store.Identity{}, status.Errorf(codes.Internal, "load identity %s: %v", identityID, err)
 	}
-	if ident.Status == string(orchestrator.StateRevoked) || ident.Status == string(orchestrator.StateRetired) {
+	if ident.Status == string(orchestrator.StateRevoked) || ident.Status == string(orchestrator.StateRetired) || ident.Status == string(orchestrator.StateHandedOver) {
 		return store.Identity{}, status.Error(codes.PermissionDenied, "the identity is revoked or retired; this host job no longer authorizes signing")
 	}
 	return ident, nil
@@ -452,7 +534,8 @@ func (d *issuanceDispatcher) authorizeAgentCSRMigrationBinding(
 			return status.Error(codes.PermissionDenied, "migration wave has not passed signed trust distribution")
 		}
 		member, found := migration.Member(record.Run, intent.MigrationWaveID, intent.IdentityID)
-		if !found || member.TrustVerdict != migration.VerdictVerified {
+		// A host that trusts the new root already has no trust verdict to wait for.
+		if !found || (member.TrustVerdict != migration.VerdictVerified && member.Binding.TrustAlreadyHeld == "") {
 			return status.Error(codes.PermissionDenied, "migration member has no signed trust verdict")
 		}
 		claim := migrationReceiptClaim{
@@ -470,8 +553,14 @@ func (d *issuanceDispatcher) authorizeAgentCSRMigrationBinding(
 // Keep retryable pending work distinct from a permanent validity refusal at
 // the RPC boundary. Never infer a validity diagnosis from free-form error text.
 func agentCSRSigningError(err error) error {
+	if errors.Is(err, errHostRenewalOwnerChanged) {
+		return status.Error(codes.FailedPrecondition, errHostRenewalOwnerChanged.Error())
+	}
 	if errors.Is(err, ca.ErrExternalIssuePending) || errors.Is(err, orchestrator.ErrInProgress) {
 		return transport.CSRPendingError()
+	}
+	if errors.Is(err, profile.ErrApprovalRequired) {
+		return status.Error(codes.PermissionDenied, err.Error())
 	}
 	if crypto.IsLeafValidityViolation(err) {
 		return transport.CSRValidityRefusalError()
@@ -483,8 +572,12 @@ func agentCSRSigningError(err error) error {
 // the selected external authority's durable result, and refuses another key on
 // the same durable job, including a pre-slot-0 historical claim. The caller
 // holds the identity issuance fence.
+//
+// A later claim may bring a new key when the earlier one got no further than its start.
+// So it is refused as well when the signing of another request has begun without a recorded
+// end: a certificate may exist for it, or an external authority may still answer.
 func (d *issuanceDispatcher) checkAgentCSRRequestBinding(
-	ctx context.Context, tenantID string, jobID int64,
+	ctx context.Context, tenantID string, jobID int64, attempt int,
 	idemKey string, intent RelayDeployIntent,
 ) error {
 	externalCAID := ""
@@ -495,9 +588,14 @@ func (d *issuanceDispatcher) checkAgentCSRRequestBinding(
 	if err != nil {
 		return status.Errorf(codes.Internal, "check prior signature: %v", err)
 	}
+	if !other && attempt > 1 {
+		other, err = d.store.AgentJobBeganOtherCSR(ctx, tenantID, jobID, idemKey)
+		if err != nil {
+			return status.Errorf(codes.Internal, "check a signature that was begun: %v", err)
+		}
+	}
 	if other {
-		return status.Error(codes.PermissionDenied,
-			"this durable host job has already had a different CSR signed; recover its retained key and result or start a new reviewed job")
+		return transport.JobSignedOtherRequestError()
 	}
 	return nil
 }
@@ -514,7 +612,7 @@ func (d *issuanceDispatcher) identityStillPermitsIssuance(ctx context.Context, t
 	if err != nil {
 		return err
 	}
-	if ident.Status == string(orchestrator.StateRevoked) || ident.Status == string(orchestrator.StateRetired) {
+	if ident.Status == string(orchestrator.StateRevoked) || ident.Status == string(orchestrator.StateRetired) || ident.Status == string(orchestrator.StateHandedOver) {
 		return errors.New("the identity is revoked or retired; this command no longer authorizes issuance")
 	}
 	return nil

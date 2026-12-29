@@ -1,5 +1,7 @@
 import { OwnershipAssignmentDialog } from "./OwnershipAssignmentDialog";
-import { useMemo, useState } from "react";
+import { OwnerExpiryCheck } from "./OwnerExpiryCheck";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { type Owner, type OwnershipAttribution, type OwnershipAttributionItem, type UnownedQueue } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -9,15 +11,18 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 
 interface OwnershipCockpitProps {
+  canWrite: boolean;
+  requestedCertificate?: string;
   owners: Owner[];
   attribution: OwnershipAttribution;
   readiness?: UnownedQueue;
-  onCreateOwner: () => void;
+  onCreateOwner: (kind?: Owner["kind"]) => void;
   onEditOwner: (owner: Owner) => void;
   onAttestOwner: (owner: Owner) => void;
   attestingID: string | null;
 }
 
+type QueueScope = "gaps" | "all" | "certificate-people";
 const queuePageSize = 25;
 
 function routeFor(owner: Owner): string[] {
@@ -47,13 +52,46 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
   const { t, formatDate } = useTranslation();
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [assignmentOpen, setAssignmentOpen] = useState(false);
-  const [queueScope, setQueueScope] = useState<"gaps" | "all">("gaps");
+  const requested = props.requestedCertificate === undefined ? "" : `certificate/${props.requestedCertificate}`;
+  const [queueScope, setQueueScope] = useState<QueueScope>(requested ? "all" : "gaps");
   const [queueOwner, setQueueOwner] = useState("all");
-  const [queueSearch, setQueueSearch] = useState("");
+  const [queueSearch, setQueueSearch] = useState(requested);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const targeted = !!requested && queueSearch === requested && queueScope === "all";
+  useEffect(() => {
+    if (requested) searchInput.current?.focus();
+  }, [requested]);
   const [queuePage, setQueuePage] = useState(0);
 
   const items = useMemo(() => props.attribution.items ?? [], [props.attribution.items]);
   const gaps = useMemo(() => items.filter((item) => item.attribution_status === "orphaned"), [items]);
+  // A team assignment still has value. It cannot prove which human will
+  // respond. Keep source records distinct, even for identical DNS names.
+  const missingPeople = useMemo(
+    () => items.filter((item) => item.kind === "certificate" && (item.attribution_status === "orphaned" || item.owner?.kind !== "user")),
+    [items],
+  );
+  // A person looks for certificates, and one certificate found in several places is one
+  // certificate. Records that share a fingerprint are counted once, with their places.
+  const gapAnswer = useMemo(() => {
+    // A certificate that only a scan has found is not in the inventory, which counts the
+    // certificates that lack an owner. It is one of the other credentials here.
+    const certificates = new Set(gaps.filter((item) => item.fingerprint && item.source !== "discovery_finding").map((item) => item.fingerprint));
+    const places = gaps.filter((item) => item.fingerprint && certificates.has(item.fingerprint)).length;
+    const others = gaps.length - places;
+    if (certificates.size === 0) return gaps.length === 1 ? t("owners.cockpit.answer.one") : t("owners.cockpit.answer.gaps", { count: String(gaps.length) });
+    // Each certificate in one place needs no word about places.
+    if (places === certificates.size && certificates.size > 1)
+      return t(others > 0 ? "owners.cockpit.answer.certsOnceAndOthers" : "owners.cockpit.answer.certsOnce", { certs: String(certificates.size) });
+    if (places === 1 && others > 0) return t("owners.cockpit.answer.certSingleAndOthers");
+    if (others > 0)
+      return certificates.size === 1
+        ? t("owners.cockpit.answer.certOneAndOthers", { places: String(places) })
+        : t("owners.cockpit.answer.certsAndOthers", { certs: String(certificates.size), places: String(places) });
+    if (certificates.size === 1) return places === 1 ? t("owners.cockpit.answer.certSingle") : t("owners.cockpit.answer.certOne", { places: String(places) });
+    return t("owners.cockpit.answer.certs", { certs: String(certificates.size), places: String(places) });
+  }, [gaps, t]);
+  const peopleOnly = queueScope === "certificate-people" || targeted;
   const assetsByOwner = useMemo(() => {
     const counts = new Map<string, number>();
     for (const item of items) {
@@ -64,24 +102,26 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
   const activeOwners = useMemo(() => props.owners.filter((owner) => (assetsByOwner.get(owner.id) ?? 0) > 0), [assetsByOwner, props.owners]);
   const hierarchy = useMemo(() => {
     const groups = new Map<string, Owner[]>();
-    for (const owner of activeOwners) {
+    // A new owner has no asset yet and still belongs here.
+    for (const owner of props.owners) {
       const key = hierarchyKey(owner);
       groups.set(key, [...(groups.get(key) ?? []), owner]);
     }
     return Array.from(groups.entries()).sort(([left], [right]) => left.localeCompare(right));
-  }, [activeOwners]);
+  }, [props.owners]);
   const reviewGaps = activeOwners.filter((owner) => !owner.ownership_current).length;
   const routeGaps = activeOwners.filter((owner) => routeFor(owner).length === 0).length;
   const readinessByIdentityID = useMemo(() => new Map((props.readiness?.items ?? []).map((item) => [item.identity_id, item])), [props.readiness?.items]);
   const queueItems = useMemo(() => {
-    const scoped = queueScope === "gaps" ? gaps : items;
+    const scoped = queueScope === "gaps" ? gaps : queueScope === "certificate-people" ? missingPeople : items;
     const byOwner =
       queueOwner === "all" ? scoped : queueOwner === "unowned" ? scoped.filter((item) => !item.owner) : scoped.filter((item) => item.owner?.id === queueOwner);
+    if (targeted) return byOwner.filter((item) => item.kind === "certificate" && item.id === requested);
     const query = queueSearch.trim().toLocaleLowerCase();
     return query
       ? byOwner.filter((item) => [item.display_name, item.id, item.kind, item.owner?.name ?? ""].some((value) => value.toLocaleLowerCase().includes(query)))
       : byOwner;
-  }, [gaps, items, queueOwner, queueScope, queueSearch]);
+  }, [gaps, items, missingPeople, targeted, requested, queueOwner, queueScope, queueSearch]);
   const lastQueuePage = Math.max(0, Math.ceil(queueItems.length / queuePageSize) - 1);
   const visibleQueuePage = Math.min(queuePage, lastQueuePage);
   const queueStart = visibleQueuePage * queuePageSize;
@@ -103,12 +143,39 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
             {items.length === 0
               ? t("owners.design.statusEmpty")
               : gaps.length === 0
-                ? t("owners.cockpit.answer.complete")
-                : gaps.length === 1
-                  ? t("owners.cockpit.answer.one")
-                  : t("owners.cockpit.answer.gaps", { count: String(gaps.length) })}
+                ? missingPeople.length
+                  ? t("owners.cockpit.answer.needPerson")
+                  : t("owners.cockpit.answer.complete")
+                : gapAnswer}
           </h2>
           <p className="max-w-3xl text-sm text-muted-foreground">{t("owners.cockpit.answer.body")}</p>
+          {props.attribution.complete === false ? (
+            <p role="status" className="max-w-3xl text-sm text-risk-critical">
+              {t("owners.cockpit.incomplete", { sources: (props.attribution.truncated_sources ?? []).join(", ").replaceAll("_", " ") })}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-3">
+            {missingPeople.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setQueueScope("certificate-people");
+                  setQueueOwner("all");
+                  setQueueSearch("");
+                  setQueuePage(0);
+                  setSelected(new Set());
+                  document.getElementById("ownership-queue-scope")?.focus();
+                }}
+              >
+                {t("owners.cockpit.reviewPeople")}
+              </Button>
+            )}
+            <Link to="/notifications" className="text-sm underline">
+              {t("owners.cockpit.checkDelivery")}
+            </Link>
+          </div>
         </div>
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
           {[
@@ -178,20 +245,32 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
                             </dd>
                           </div>
                         </dl>
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          <Button type="button" size="sm" variant="outline" onClick={() => props.onEditOwner(owner)}>
-                            {t("parity.edit_530164")}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={!owner.ownership_complete || props.attestingID === owner.id}
-                            onClick={() => props.onAttestOwner(owner)}
-                          >
-                            {owner.ownership_attested ? t("owners.readiness.reattest") : t("owners.readiness.attest")}
-                          </Button>
-                        </div>
+                        {props.canWrite && (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <Button type="button" size="sm" variant="outline" onClick={() => props.onEditOwner(owner)}>
+                              {t("parity.edit_530164")}
+                            </Button>
+                            {count > 0 && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openAssignment(items.filter((item) => item.owner?.id === owner.id).slice(0, 100))}
+                              >
+                                {t("owners.role.reassignAll")}
+                              </Button>
+                            )}
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={!owner.ownership_complete || props.attestingID === owner.id}
+                              onClick={() => props.onAttestOwner(owner)}
+                            >
+                              {owner.ownership_attested ? t("owners.readiness.reattest") : t("owners.readiness.attest")}
+                            </Button>
+                          </div>
+                        )}
                       </article>
                     );
                   })}
@@ -208,12 +287,15 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
             <h3 id="ownership-action-heading" className="text-title font-semibold">
               {t("owners.cockpit.queue.title")}
             </h3>
-            <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t("owners.cockpit.queue.body")}</p>
+            <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
+              {!props.canWrite ? t("owners.viewerQueue") : peopleOnly ? t("owners.cockpit.queue.peopleHelp") : t("owners.cockpit.queue.body")}
+            </p>
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="grid gap-1 text-caption font-medium sm:col-span-2" htmlFor="ownership-queue-search">
               {t("owners.cockpit.queue.search")}
               <Input
+                ref={searchInput}
                 id="ownership-queue-search"
                 type="search"
                 value={queueSearch}
@@ -231,12 +313,13 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
                 className="min-w-40 font-normal"
                 value={queueScope}
                 onChange={(event) => {
-                  setQueueScope(event.target.value as "gaps" | "all");
+                  setQueueScope(event.target.value as QueueScope);
                   setQueuePage(0);
                   setSelected(new Set());
                 }}
               >
                 <option value="gaps">{t("owners.cockpit.queue.scope.gaps")}</option>
+                <option value="certificate-people">{t("owners.cockpit.queue.scope.people")}</option>
                 <option value="all">{t("owners.cockpit.queue.scope.all")}</option>
               </Select>
             </label>
@@ -261,20 +344,26 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
                 ))}
               </Select>
             </label>
-            <Button className="sm:col-span-2" type="button" disabled={selectedItems.length === 0} onClick={() => openAssignment(selectedItems)}>
-              {selectedIncludesReassignment
-                ? selectedItems.length === 1
-                  ? t("owners.cockpit.assignment.reassignSelected.one")
-                  : t("owners.cockpit.assignment.reassignSelected", { count: String(selectedItems.length) })
-                : selectedItems.length === 1
-                  ? t("owners.cockpit.assignment.selected.one")
-                  : t("owners.cockpit.assignment.selected", { count: String(selectedItems.length) })}
-            </Button>
+            {props.canWrite && (
+              <Button className="sm:col-span-2" type="button" disabled={selectedItems.length === 0} onClick={() => openAssignment(selectedItems)}>
+                {selectedIncludesReassignment
+                  ? selectedItems.length === 1
+                    ? t("owners.cockpit.assignment.reassignSelected.one")
+                    : t("owners.cockpit.assignment.reassignSelected", { count: String(selectedItems.length) })
+                  : selectedItems.length === 1
+                    ? t("owners.cockpit.assignment.selected.one")
+                    : t("owners.cockpit.assignment.selected", { count: String(selectedItems.length) })}
+              </Button>
+            )}
           </div>
         </div>
         {queueItems.length === 0 ? (
           <p className="px-4 pb-4 text-sm text-muted-foreground">
-            {queueScope === "gaps" && queueOwner === "all" && !queueSearch.trim() ? t("owners.cockpit.queue.empty") : t("owners.cockpit.queue.noMatches")}
+            {targeted && queueOwner === "all"
+              ? t("owners.cockpit.queue.notFound")
+              : queueScope === "gaps" && queueOwner === "all" && !queueSearch.trim()
+                ? t("owners.cockpit.queue.empty")
+                : t("owners.cockpit.queue.noMatches")}
           </p>
         ) : (
           <>
@@ -282,46 +371,71 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
               <table className="w-full min-w-200 text-left text-sm" aria-label={t("owners.cockpit.queue.ariaLabel")}>
                 <thead className="border-y border-border bg-muted/50 text-caption text-muted-foreground">
                   <tr>
-                    <th className="px-4 py-2 font-medium">{t("owners.cockpit.queue.select")}</th>
+                    {props.canWrite && <th className="px-4 py-2 font-medium">{t("owners.cockpit.queue.select")}</th>}
                     <th className="px-3 py-2 font-medium">{t("owners.attribution.nhi")}</th>
                     <th className="px-3 py-2 font-medium">{t("owners.attribution.kind")}</th>
                     <th className="px-3 py-2 font-medium">{t("owners.cockpit.queue.reason")}</th>
-                    <th className="px-4 py-2 font-medium">{t("owners.cockpit.queue.action")}</th>
+                    {props.canWrite && <th className="px-4 py-2 font-medium">{t("owners.cockpit.queue.action")}</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {visibleQueueItems.map((item) => {
                     const identityID = item.id.startsWith("identity/") ? item.id.slice("identity/".length) : "";
                     const readiness = readinessByIdentityID.get(identityID);
-                    const reason = item.owner ? t("owners.cockpit.reason.currentOwner", { owner: item.owner.name }) : t(readinessLabelKey(readiness?.reason));
+                    // Show the assignment separately from any warning. Check a single
+                    // focused certificate rather than reading the directory for every row.
+                    const focusedOwner =
+                      targeted && item.owner ? props.owners.find((owner) => owner.id === item.owner?.id && owner.tenant_id === item.tenant_id) : undefined;
+                    const gap = !item.owner || item.attribution_status === "orphaned" || readiness?.reason;
                     return (
                       <tr key={item.id}>
-                        <td className="px-4 py-3">
-                          <input
-                            type="checkbox"
-                            className="size-4 accent-brand-accent"
-                            aria-label={t("owners.cockpit.queue.selectAsset", { name: item.display_name })}
-                            checked={selected.has(item.id)}
-                            onChange={(event) => {
-                              setSelected((current) => {
-                                const next = new Set(current);
-                                if (event.target.checked) next.add(item.id);
-                                else next.delete(item.id);
-                                return next;
-                              });
-                            }}
-                          />
-                        </td>
+                        {props.canWrite && (
+                          <td className="px-4 py-3">
+                            <input
+                              type="checkbox"
+                              className="size-4 accent-brand-accent"
+                              aria-label={t("owners.cockpit.queue.selectAsset", {
+                                name: item.id.startsWith("certificate/") ? item.display_name + " " + item.id : item.display_name,
+                              })}
+                              checked={selected.has(item.id)}
+                              onChange={(event) => {
+                                setSelected((current) => {
+                                  const next = new Set(current);
+                                  if (event.target.checked) next.add(item.id);
+                                  else next.delete(item.id);
+                                  return next;
+                                });
+                              }}
+                            />
+                          </td>
+                        )}
                         <th scope="row" className="px-3 py-3 font-medium">
                           {item.display_name}
+                          {(peopleOnly || item.id.startsWith("certificate/")) && (
+                            <span className="block text-caption font-normal text-muted-foreground wrap-break-word">{item.id}</span>
+                          )}
                         </th>
                         <td className="px-3 py-3">{item.kind}</td>
-                        <td className="px-3 py-3 text-risk-critical">{reason}</td>
-                        <td className="px-4 py-3">
-                          <Button type="button" size="sm" variant="outline" onClick={() => openAssignment([item])}>
-                            {item.owner ? t("owners.cockpit.assignment.reassign") : t("owners.design.assign")}
-                          </Button>
+                        <td className="px-3 py-3">
+                          {item.owner && <span>{t("owners.cockpit.reason.currentOwner", { owner: item.owner.name })}</span>}
+                          {targeted && item.owner && (
+                            <span className="block text-caption text-muted-foreground wrap-break-word">
+                              {t("source.owner.id.1611f5e055")} <code>{item.owner.id}</code>
+                            </span>
+                          )}
+                          {gap && <span className="block text-risk-critical">{t(readinessLabelKey(readiness?.reason))}</span>}
+                          {!gap && !focusedOwner && item.kind === "certificate" && item.owner?.kind !== "user" && (
+                            <span className="block text-risk-critical">{t("owners.cockpit.reason.noPerson")}</span>
+                          )}
+                          {focusedOwner && <OwnerExpiryCheck owner={focusedOwner} showLink />}
                         </td>
+                        {props.canWrite && (
+                          <td className="px-4 py-3">
+                            <Button type="button" size="sm" variant="outline" onClick={() => openAssignment([item])}>
+                              {item.owner ? t("owners.cockpit.assignment.reassign") : t("owners.design.assign")}
+                            </Button>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -357,12 +471,18 @@ export function OwnershipCockpit(props: OwnershipCockpitProps) {
         )}
       </section>
 
-      {assignmentOpen && (
+      {props.canWrite && assignmentOpen && (
         <OwnershipAssignmentDialog
           inventoryIDs={selectedItems.map((item) => item.id)}
-          owners={props.owners}
-          defaultOwnerID={props.owners.find((owner) => owner.kind === "team" || owner.kind === "service")?.id ?? props.owners[0]?.id}
-          onCreateOwner={props.onCreateOwner}
+          currentOwners={Array.from(new Set(selectedItems.map((item) => item.owner?.name).filter((name): name is string => !!name)))}
+          includesCertificate={selectedItems.some((item) => item.kind === "certificate")}
+          owners={peopleOnly ? props.owners.filter((owner) => owner.kind === "user") : props.owners}
+          peopleOnly={peopleOnly}
+          defaultOwnerID={peopleOnly ? undefined : (props.owners.find((owner) => owner.kind === "team" || owner.kind === "service")?.id ?? props.owners[0]?.id)}
+          onCreateOwner={() => {
+            setAssignmentOpen(false);
+            props.onCreateOwner(peopleOnly ? "user" : "team");
+          }}
           onClose={() => setAssignmentOpen(false)}
           onAssigned={() => {
             setSelected(new Set());

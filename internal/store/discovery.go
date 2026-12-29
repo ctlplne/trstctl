@@ -664,87 +664,15 @@ func (s *Store) ApplyDiscoveryFindingRecordedTx(ctx context.Context, tx pgx.Tx, 
 	return err
 }
 
-// ApplyDiscoveryFindingRecordedWithAlertTx projects one finding and its
-// canonical urgent-risk notification intent atomically (AN-2/AN-6). The caller
-// supplies a closed, credential-free alert payload derived from the same score
-// contract used by the headline summary. Empty alert fields mean this finding
-// is below the urgent bands.
-func (s *Store) ApplyDiscoveryFindingRecordedWithAlertTx(
-	ctx context.Context,
-	tx pgx.Tx,
-	f DiscoveryFinding,
-	alertDestination string,
-	alertPayload []byte,
-	alertKey string,
-) error {
-	if (alertDestination == "") != (len(alertPayload) == 0) ||
-		(alertDestination == "") != (alertKey == "") {
-		return errors.New("store: discovery risk alert intent is incomplete")
-	}
+// ApplyDiscoveryFindingProjectedTx projects one finding and what follows from it in the read
+// model. The message about urgent findings is not queued here: it goes out once when the run
+// ends (see EnqueueDiscoveryDigestTx), never once for each finding.
+func (s *Store) ApplyDiscoveryFindingProjectedTx(ctx context.Context, tx pgx.Tx, f DiscoveryFinding) error {
 	if err := s.ApplyDiscoveryFindingRecordedTx(ctx, tx, f); err != nil {
 		return err
 	}
 	if f.Kind == "x509_certificate" && (f.Provenance == "cloud:digicert-certcentral:"+f.Ref || f.Provenance == "cloud:sectigo-scm:"+f.Ref) {
-		if err := recordCAAccountOrderTx(ctx, tx, f); err != nil {
-			return err
-		}
-	}
-	if alertDestination == "" {
-		return nil
-	}
-	// A legacy same-run duplicate can have a higher claimed risk score than
-	// the first observation. Its projection is deliberately ignored above; do
-	// not enqueue an urgent alert for a score the read model never accepted.
-	var sameRisk, sameMetadata bool
-	if err := tx.QueryRow(ctx,
-		`SELECT risk_score = $3, metadata = $4::jsonb
-		   FROM discovery_findings WHERE tenant_id = $1::uuid AND id = $2::uuid`,
-		f.TenantID, f.ID, f.RiskScore, normalizeJSON(f.Metadata)).Scan(&sameRisk, &sameMetadata); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil // An ignored legacy alias is not the canonical finding.
-		}
-		return err
-	}
-	if !sameRisk || !sameMetadata {
-		return nil
-	}
-	// A237L4-L2: a rebuild re-projecting an event this deployment projected
-	// before queues no second effect.
-	if effectsAlreadyQueued(ctx) {
-		return nil
-	}
-
-	// The finding's natural-key insert serializes exact observation races. This
-	// second tenant+receiver lock also protects callers whose event IDs differ
-	// but intentionally bind to the same semantic alert key.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		"discovery-risk-alert\x1f"+f.TenantID+"\x1f"+alertKey); err != nil {
-		return fmt.Errorf("store: lock discovery risk alert: %w", err)
-	}
-	var existingDestination string
-	err := tx.QueryRow(ctx,
-		`SELECT destination FROM outbox
-		  WHERE tenant_id = $1 AND idempotency_key = $2 ORDER BY id LIMIT 1`,
-		f.TenantID, alertKey).Scan(&existingDestination)
-	if err == nil {
-		// One urgent alert per finding: its key is the finding's. A later
-		// observation of the same finding at another score or under another
-		// name keeps the alert already raised rather than failing the whole
-		// report (P14-L2-O1); another destination under the key is still a
-		// conflict.
-		if existingDestination != alertDestination {
-			return fmt.Errorf("%w: discovery risk alert key is already bound", ErrIdempotencyConflict)
-		}
-		return nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO outbox (tenant_id, destination, effect_lane, payload, idempotency_key)
-		 VALUES ($1, $2, $2, $3, $4)`,
-		f.TenantID, alertDestination, alertPayload, alertKey); err != nil {
-		return fmt.Errorf("store: enqueue discovery risk alert: %w", err)
+		return recordCAAccountOrderTx(ctx, tx, f)
 	}
 	return nil
 }
@@ -838,7 +766,7 @@ func (s *Store) GetDiscoverySource(ctx context.Context, tenantID, id string) (Di
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return scanDiscoverySource(tx.QueryRow(ctx,
 			`SELECT id::text, tenant_id::text, kind, name, config, preparation_authorized, created_at, updated_at
-			   FROM discovery_sources WHERE tenant_id = $1 AND id = $2`, tenantID, id), &out)
+			   FROM discovery_sources WHERE deleted_at IS NULL AND tenant_id = $1 AND id = $2`, tenantID, id), &out)
 	})
 	return out, err
 }
@@ -864,7 +792,7 @@ func (s *Store) GetDiscoverySourceByName(ctx context.Context, tenantID, name str
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return scanDiscoverySource(tx.QueryRow(ctx,
 			`SELECT id::text, tenant_id::text, kind, name, config, preparation_authorized, created_at, updated_at
-			   FROM discovery_sources WHERE tenant_id = $1 AND name = $2`, tenantID, name), &out)
+			   FROM discovery_sources WHERE deleted_at IS NULL AND tenant_id = $1 AND name = $2`, tenantID, name), &out)
 	})
 	return out, err
 }
@@ -874,7 +802,7 @@ func (s *Store) GetDiscoverySourceByName(ctx context.Context, tenantID, name str
 func (s *Store) CountDiscoverySources(ctx context.Context, tenantID string) (int, error) {
 	var count int
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*)::integer FROM discovery_sources WHERE tenant_id = $1`, tenantID).Scan(&count)
+		return tx.QueryRow(ctx, `SELECT count(*)::integer FROM discovery_sources WHERE deleted_at IS NULL AND tenant_id = $1`, tenantID).Scan(&count)
 	})
 	return count, err
 }
@@ -886,7 +814,7 @@ func (s *Store) ListDiscoverySourcesPage(ctx context.Context, tenantID, afterID 
 		rows, err := tx.Query(ctx,
 			`SELECT id::text, tenant_id::text, kind, name, config, preparation_authorized, created_at, updated_at
 			   FROM discovery_sources
-			  WHERE tenant_id = $1 AND id > $2
+			  WHERE tenant_id = $1 AND id > $2 AND deleted_at IS NULL
 			  ORDER BY discovery_sources.id LIMIT $3`, tenantID, afterID, limit)
 		if err != nil {
 			return err
@@ -1358,4 +1286,30 @@ func scanDiscoveryFinding(row rowScanner, f *DiscoveryFinding) error {
 	}
 	f.Metadata = json.RawMessage(meta)
 	return nil
+}
+
+// ApplyDiscoverySourceDeletedTx takes a source out of use. Its row stays, under a name that
+// frees the old one, so that kept findings still say where they came from.
+func (s *Store) ApplyDiscoverySourceDeletedTx(ctx context.Context, tx pgx.Tx, tenantID, id string, keepFindings bool, at time.Time) error {
+	if _, err := tx.Exec(ctx, `UPDATE discovery_sources
+		    SET deleted_at = $3, updated_at = $3, name = name || ' [deleted ' || left(id::text, 8) || ']'
+		  WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL`, tenantID, id, at.UTC()); err != nil {
+		return err
+	}
+	for _, statement := range []string{
+		`DELETE FROM discovery_schedules WHERE tenant_id = $1 AND source_id = $2`,
+		`DELETE FROM discovery_coverage WHERE tenant_id = $1 AND source_id = $2`,
+	} {
+		if _, err := tx.Exec(ctx, statement, tenantID, id); err != nil {
+			return err
+		}
+	}
+	if !keepFindings {
+		_, err := tx.Exec(ctx, `DELETE FROM discovery_findings WHERE tenant_id = $1 AND source_id = $2`, tenantID, id)
+		return err
+	}
+	_, err := tx.Exec(ctx, `UPDATE discovery_findings
+		    SET metadata = metadata || jsonb_build_object('source_deleted_at', $3::text)
+		  WHERE tenant_id = $1 AND source_id = $2`, tenantID, id, at.UTC().Format(time.RFC3339))
+	return err
 }

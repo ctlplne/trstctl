@@ -5,6 +5,8 @@ package orchestrator
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/notify"
@@ -28,6 +30,9 @@ const (
 	StateRenewalFailed State = "renewal_failed"
 	StateRevoked       State = "revoked"
 	StateRetired       State = "retired"
+	// StateHandedOver: trstctl no longer renews or watches the site; the
+	// certificate stays valid and in place for whoever took it.
+	StateHandedOver State = "handed_over"
 )
 
 // edge is an allowed (from -> to) transition.
@@ -37,18 +42,24 @@ type edge struct{ from, to State }
 // is the single source of truth for the lifecycle state machine: a pair absent
 // from this map is an invalid transition.
 //
-//	requested      -> issued
-//	issued         -> deployed | revoked
+//	requested      -> issued | retired (a claim never used)
+//	issued         -> deployed | renewing (installation not confirmed) | revoked
 //	deployed       -> issued (verified rollback only) | renewing | revoked
 //	renewing       -> deployed | renewal_failed | revoked
 //	renewal_failed -> renewing | deployed | revoked
 //	revoked        -> retired        (retired is terminal)
+//	issued, deployed, renewing, renewal_failed -> handed_over (hand-over command only)
+//	handed_over    -> issued | deployed | renewal_failed (take-back command only)
 var transitionEvents = map[edge]string{
-	{StateRequested, StateIssued}:  "identity.issued",
+	{StateRequested, StateIssued}: "identity.issued",
+	// A requested identity never had a certificate: closing it revokes nothing.
+	{StateRequested, StateRetired}: "identity.retired",
 	{StateIssued, StateDeployed}:   "identity.deployed",
 	{StateIssued, StateRevoked}:    "identity.revoked",
 	{StateDeployed, StateIssued}:   "identity.undeployed",
 	{StateDeployed, StateRenewing}: "identity.renewing",
+	// Only for a site whose installation no check has confirmed; see transition.
+	{StateIssued, StateRenewing}:   "identity.renewing",
 	{StateDeployed, StateRevoked}:  "identity.revoked",
 	{StateRenewing, StateDeployed}: "identity.renewed",
 	{StateRenewing, StateRevoked}:  "identity.revoked",
@@ -62,6 +73,16 @@ var transitionEvents = map[edge]string{
 	{StateRenewalFailed, StateDeployed}: "identity.renewal_recovered",
 	{StateRenewalFailed, StateRevoked}:  "identity.revoked",
 	{StateRevoked, StateRetired}:        "identity.retired",
+	// Somebody else looks after the site from now on; its certificate stays valid.
+	// Only the hand-over command takes these edges, which record to whom.
+	{StateIssued, StateHandedOver}:        "identity.handed_over",
+	{StateDeployed, StateHandedOver}:      "identity.handed_over",
+	{StateRenewing, StateHandedOver}:      "identity.handed_over",
+	{StateRenewalFailed, StateHandedOver}: "identity.handed_over",
+	// The way back while the certificate is valid. Only the take-back command takes these.
+	{StateHandedOver, StateIssued}:        "identity.taken_back",
+	{StateHandedOver, StateDeployed}:      "identity.taken_back",
+	{StateHandedOver, StateRenewalFailed}: "identity.taken_back",
 }
 
 // sideEffects maps transitions that require an external call to the outbox
@@ -72,6 +93,7 @@ var sideEffects = map[edge]string{
 	{StateIssued, StateDeployed}:        "connector.deploy",
 	{StateDeployed, StateIssued}:        "connector.rollback",
 	{StateDeployed, StateRenewing}:      "ca.renew",
+	{StateIssued, StateRenewing}:        "ca.renew",
 	{StateRenewing, StateDeployed}:      "connector.deploy",
 	{StateIssued, StateRevoked}:         "revocation.publish",
 	{StateDeployed, StateRevoked}:       "revocation.publish",
@@ -83,10 +105,17 @@ var sideEffects = map[edge]string{
 	{StateRenewalFailed, StateRevoked}:  "revocation.publish",
 }
 
+// restrictedEdge holds for the edges that no generic lifecycle request may take: a verified
+// host rollback or purge, the renewal of an installation that nobody confirmed, and the
+// hand-over of a site and its way back.
+func restrictedEdge(from, to State) bool {
+	return from == StateDeployed && to == StateIssued || from == StateIssued && to == StateRenewing || to == StateHandedOver || from == StateHandedOver
+}
+
 // CanTransition reports whether from -> to is a valid lifecycle transition.
 func CanTransition(from, to State) bool {
-	if from == StateDeployed && to == StateIssued {
-		return false // only the verified host rollback receiver may use this edge
+	if restrictedEdge(from, to) {
+		return false
 	}
 	_, ok := transitionEvents[edge{from, to}]
 	return ok
@@ -95,7 +124,7 @@ func CanTransition(from, to State) bool {
 // EventTypeFor returns the event type emitted by a valid transition, and whether
 // the transition is valid.
 func EventTypeFor(from, to State) (string, bool) {
-	if from == StateDeployed && to == StateIssued {
+	if restrictedEdge(from, to) {
 		return "", false
 	}
 	t, ok := transitionEvents[edge{from, to}]
@@ -124,7 +153,7 @@ func sideEffectFor(from, to State) (string, bool) {
 // enqueue. It is intentionally read-only: operator previews use the same
 // registry as execution instead of maintaining a second, drift-prone table.
 func SideEffectFor(from, to State) (string, bool) {
-	if from == StateDeployed && to == StateIssued {
+	if restrictedEdge(from, to) {
 		return "", false
 	}
 	return sideEffectFor(from, to)
@@ -142,17 +171,54 @@ var ErrStaleLifecyclePreview = errors.New("orchestrator: stale lifecycle preview
 // an earlier attempt that can still run, including a retry after an agent error.
 var ErrRenewalWorkPending = errors.New("identity already has a renewal queued or running; follow its existing job and retry evidence before starting another renewal")
 
+// RenewalWorkPending is ErrRenewalWorkPending with how the renewal that has not ended stands.
+func RenewalWorkPending(work store.RenewalWork) error {
+	return fmt.Errorf("%w. %s", ErrRenewalWorkPending, work)
+}
+
+// RequesterKeyNewRequest is what to do with an identity whose requester holds the
+// private key. trstctl never has that key, so it cannot renew the identity in
+// place; a new request for the same name replaces it.
+const RequesterKeyNewRequest = "Request a new certificate for the same name with a new certificate request: " +
+	"trstctl-cli issuance-requests open -f request.json (the same names, and a CSR made where the key lives). " +
+	"When the new certificate is in service, revoke or retire this identity."
+
+// RequesterKeyRenewal is the one answer to every attempt to renew, or to
+// deploy for renewal, an identity whose requester holds the private key.
+const RequesterKeyRenewal = "trstctl cannot renew this identity in place: the requester holds its private key, so the key is not here. " +
+	RequesterKeyNewRequest
+
 // TransitionError is the structured error returned when a transition is not
 // permitted by the state machine.
 type TransitionError struct {
 	IdentityID string
 	From       State
 	To         State
+	// RequesterKey is set when the identity's requester holds the private key,
+	// which is why trstctl cannot renew it.
+	RequesterKey bool
 }
 
 // Error implements error.
 func (e *TransitionError) Error() string {
-	return fmt.Sprintf("orchestrator: invalid transition for identity %s: %s -> %s", e.IdentityID, e.From, e.To)
+	if e.RequesterKey && e.To == StateRenewing {
+		return fmt.Sprintf("orchestrator: invalid transition for identity %s: %s -> %s; %s", e.IdentityID, e.From, e.To, RequesterKeyRenewal)
+	}
+	next := make([]string, 0, 4)
+	for step := range transitionEvents {
+		if step.from == e.From && CanTransition(step.from, step.to) {
+			next = append(next, string(step.to))
+		}
+	}
+	slices.Sort(next)
+	from := "nothing follows " + string(e.From)
+	if len(next) > 0 {
+		from = string(e.From) + " can go to " + strings.Join(next, " or ")
+	}
+	if e.To == StateRenewing && e.From == StateIssued {
+		from += "; a renewal replaces a certificate at its destination, so deploy this one first or request a new one"
+	}
+	return fmt.Sprintf("orchestrator: invalid transition for identity %s: %s -> %s; %s", e.IdentityID, e.From, e.To, from)
 }
 
 // Is reports whether the target is the ErrInvalidTransition sentinel.
@@ -193,6 +259,9 @@ type transitionPayload struct {
 	// event append followed by a PostgreSQL rollback.
 	CompromiseContainment *endpointContainmentRequestedV2 `json:"compromise_containment,omitempty"`
 	Approval              *store.OperationApprovalUse     `json:"approval,omitempty"`
+	// ApprovalCoveredBy names the certificate request decision that stood for
+	// the approval above, when nobody decided the signing request itself.
+	ApprovalCoveredBy *store.ApprovalCover `json:"approval_covered_by,omitempty"`
 	// Issuance is the exact profile revision and TTL used by an issuance that
 	// does not require dual control. Approval-gated issuance carries the same
 	// binding inside Approval instead, so each command has one canonical copy.
@@ -221,4 +290,6 @@ type transitionSideEffect struct {
 	// for audit/replay validation, while reconciliation treats it as a receipt
 	// and never recreates an outbox command.
 	Completed bool `json:"completed,omitempty"`
+	// ConfirmedBy names the check that completed the effect when no connector did.
+	ConfirmedBy string `json:"confirmed_by,omitempty"`
 }

@@ -127,6 +127,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** What a person reads when a request gets no answer. The wizard keeps such an attempt as uncertain. */
+const unanswered = /server cannot be reached/;
+
 describe("first-certificate client custody and exact attempt", () => {
   it("retains one recovery key and reason through a lost reply without repeating issuance", async () => {
     await submitWizardCertificateAttempt(saved, new AbortController().signal, keep);
@@ -159,7 +162,7 @@ describe("first-certificate client custody and exact attempt", () => {
       }),
     );
     calls.length = 0;
-    await expect(retryWizardFirstIssuance(saved, failed, "  database restored  ", new AbortController().signal, keep)).rejects.toThrow("lost retry response");
+    await expect(retryWizardFirstIssuance(saved, failed, "  database restored  ", new AbortController().signal, keep)).rejects.toThrow(unanswered);
     expect(saved.retryRequest?.reason).toBe("database restored");
     await expect(retryWizardFirstIssuance(saved, failed, "different reason", new AbortController().signal, keep)).rejects.toThrow("retry_body_changed");
     expect(retries).toHaveLength(1);
@@ -239,7 +242,7 @@ describe("first-certificate client custody and exact attempt", () => {
     "retries a lost %s response with exactly its original body and key",
     async (path) => {
       failPath = path;
-      await expect(submitWizardCertificateAttempt(saved, new AbortController().signal, keep)).rejects.toThrow("lost response");
+      await expect(submitWizardCertificateAttempt(saved, new AbortController().signal, keep)).rejects.toThrow(unanswered);
       const first = calls.find((call) => call.path === path)!;
       expect(first.key).toBeTruthy();
       await submitWizardCertificateAttempt(saved, new AbortController().signal, keep);
@@ -458,7 +461,7 @@ describe("exact CSR rejection and intentional correction", () => {
   }
   it("recovers a lost exact refusal before correcting only the CSR and issuance key", async () => {
     const posts = installRejection(undefined, 400, true);
-    await expect(submitWizardCertificateAttempt(saved, new AbortController().signal, keep)).rejects.toThrow("lost rejection response");
+    await expect(submitWizardCertificateAttempt(saved, new AbortController().signal, keep)).rejects.toThrow(unanswered);
     expect(() => correctWizardCertificateCSR(saved, correctedCSR)).toThrow("correction_not_authorized");
     await expect(submitWizardCertificateAttempt(saved, new AbortController().signal, keep)).rejects.toBeInstanceOf(ApiError);
     expect(posts[1]).toEqual(posts[0]);

@@ -49,86 +49,98 @@ func (p *Projector) validateSecretSyncRetainedHistory(
 		if err != nil {
 			return fmt.Errorf("projections: classify retained secret-sync lifecycle: %w", err)
 		}
-		byOutcome := authority.terminalByJob
-		activeTerminal := authority.activeTerminal
+		return p.checkSecretSyncTerminalRows(readCtx, authority, quarantine, requireActiveSQL, allowUnprojectedTail)
+	})
+}
 
-		rows, err := p.store.ListSecretSyncTerminalHistoryRows(readCtx)
+// checkSecretSyncTerminalRows is the comparison of validateSecretSyncRetainedHistory
+// against a history that is already classified.
+func (p *Projector) checkSecretSyncTerminalRows(
+	readCtx context.Context,
+	authority *secretSyncLifecycleAuthority,
+	quarantine *tenantPoisonQuarantine,
+	requireActiveSQL bool,
+	allowUnprojectedTail bool,
+) error {
+	byOutcome := authority.terminalByJob
+	activeTerminal := authority.activeTerminal
+
+	rows, err := p.store.ListSecretSyncTerminalHistoryRows(readCtx)
+	if err != nil {
+		return err
+	}
+	var checkpoint uint64
+	if allowUnprojectedTail {
+		checkpoint, err = p.store.ProjectionCheckpoint(readCtx)
 		if err != nil {
+			return fmt.Errorf("projections: read checkpoint for secret-sync history validation: %w", err)
+		}
+	}
+	sqlTerminal := make(map[string]struct{}, len(rows))
+	for _, item := range rows {
+		if quarantine.known[item.Job.TenantID] {
+			continue
+		}
+		key := item.Job.TenantID + "\x1f" + item.Job.ID
+		if _, active := activeTerminal[key]; !active {
+			erasedSequence, erased := authority.erasedAt[key]
+			if requireActiveSQL && (!allowUnprojectedTail || !erased || erasedSequence <= checkpoint) {
+				return fmt.Errorf("%w: terminal secret-sync job %s belongs to an erased or unknown tenant lifecycle", store.ErrIdempotencyConflict, item.Job.ID)
+			}
+		}
+		canonical, ok := byOutcome[key]
+		if !ok {
+			return fmt.Errorf("projections: terminal secret-sync job %s has no canonical retained event", item.Job.ID)
+		}
+		event := canonical.row
+		if event.Status != item.Job.Status || event.Attempts != item.Job.Attempts ||
+			event.RemoteVersion != item.Job.RemoteVersion || event.LastError != item.Job.LastError ||
+			!samePostgresTime(event.OccurredAt, item.Job.UpdatedAt) ||
+			(item.Job.Status == store.SecretSyncJobDelivered &&
+				(item.Job.DeliveredAt == nil || !samePostgresTime(event.OccurredAt, *item.Job.DeliveredAt))) ||
+			(item.Job.Status == store.SecretSyncJobFailed && item.Job.DeliveredAt != nil) {
+			return fmt.Errorf("%w: retained secret-sync event evidence differs from terminal job %s", store.ErrIdempotencyConflict, item.Job.ID)
+		}
+		if event.TenantEpoch != "" && event.TenantEpoch != item.Job.TenantEpoch {
+			return fmt.Errorf("%w: retained secret-sync event epoch differs from terminal job %s", store.ErrIdempotencyConflict, item.Job.ID)
+		}
+		event.TenantEpoch = item.Job.TenantEpoch
+		if err := validateSecretSyncTerminalOutbox(item, schemaVersionOf(canonical.event)); err != nil {
 			return err
 		}
-		var checkpoint uint64
-		if allowUnprojectedTail {
-			checkpoint, err = p.store.ProjectionCheckpoint(readCtx)
-			if err != nil {
-				return fmt.Errorf("projections: read checkpoint for secret-sync history validation: %w", err)
+		sqlTerminal[key] = struct{}{}
+		digest := canonical.row.PayloadDigest
+		if item.Job.TerminalEventFromEvent != nil && *item.Job.TerminalEventFromEvent {
+			if item.Job.TerminalEventSequence == nil || item.Job.TerminalEventID != canonical.event.ID ||
+				item.Job.TerminalEventType != canonical.event.Type ||
+				*item.Job.TerminalEventSequence != event.EventSequence ||
+				item.Job.TerminalEventDigest != digest {
+				return fmt.Errorf("%w: terminal secret-sync job %s receipt differs from retained event", store.ErrIdempotencyConflict, item.Job.ID)
 			}
+			continue
 		}
-		sqlTerminal := make(map[string]struct{}, len(rows))
-		for _, item := range rows {
-			if quarantine.known[item.Job.TenantID] {
+		if item.Job.TerminalEventFromEvent == nil {
+			return fmt.Errorf("%w: terminal secret-sync job %s has no receipt provenance", store.ErrIdempotencyConflict, item.Job.ID)
+		}
+		if err := p.store.ReconcileSecretSyncLegacyTerminalReceipt(readCtx, event); err != nil {
+			return fmt.Errorf("projections: reconcile migration-derived terminal receipt for %s: %w", item.Job.ID, err)
+		}
+	}
+	if requireActiveSQL {
+		for key, terminal := range activeTerminal {
+			if quarantine.known[terminal.event.TenantID] {
 				continue
 			}
-			key := item.Job.TenantID + "\x1f" + item.Job.ID
-			if _, active := activeTerminal[key]; !active {
-				erasedSequence, erased := authority.erasedAt[key]
-				if requireActiveSQL && (!allowUnprojectedTail || !erased || erasedSequence <= checkpoint) {
-					return fmt.Errorf("%w: terminal secret-sync job %s belongs to an erased or unknown tenant lifecycle", store.ErrIdempotencyConflict, item.Job.ID)
-				}
-			}
-			canonical, ok := byOutcome[key]
-			if !ok {
-				return fmt.Errorf("projections: terminal secret-sync job %s has no canonical retained event", item.Job.ID)
-			}
-			event := canonical.row
-			if event.Status != item.Job.Status || event.Attempts != item.Job.Attempts ||
-				event.RemoteVersion != item.Job.RemoteVersion || event.LastError != item.Job.LastError ||
-				!samePostgresTime(event.OccurredAt, item.Job.UpdatedAt) ||
-				(item.Job.Status == store.SecretSyncJobDelivered &&
-					(item.Job.DeliveredAt == nil || !samePostgresTime(event.OccurredAt, *item.Job.DeliveredAt))) ||
-				(item.Job.Status == store.SecretSyncJobFailed && item.Job.DeliveredAt != nil) {
-				return fmt.Errorf("%w: retained secret-sync event evidence differs from terminal job %s", store.ErrIdempotencyConflict, item.Job.ID)
-			}
-			if event.TenantEpoch != "" && event.TenantEpoch != item.Job.TenantEpoch {
-				return fmt.Errorf("%w: retained secret-sync event epoch differs from terminal job %s", store.ErrIdempotencyConflict, item.Job.ID)
-			}
-			event.TenantEpoch = item.Job.TenantEpoch
-			if err := validateSecretSyncTerminalOutbox(item, schemaVersionOf(canonical.event)); err != nil {
-				return err
-			}
-			sqlTerminal[key] = struct{}{}
-			digest := canonical.row.PayloadDigest
-			if item.Job.TerminalEventFromEvent != nil && *item.Job.TerminalEventFromEvent {
-				if item.Job.TerminalEventSequence == nil || item.Job.TerminalEventID != canonical.event.ID ||
-					item.Job.TerminalEventType != canonical.event.Type ||
-					*item.Job.TerminalEventSequence != event.EventSequence ||
-					item.Job.TerminalEventDigest != digest {
-					return fmt.Errorf("%w: terminal secret-sync job %s receipt differs from retained event", store.ErrIdempotencyConflict, item.Job.ID)
-				}
+			if _, ok := sqlTerminal[key]; ok {
 				continue
 			}
-			if item.Job.TerminalEventFromEvent == nil {
-				return fmt.Errorf("%w: terminal secret-sync job %s has no receipt provenance", store.ErrIdempotencyConflict, item.Job.ID)
+			if allowUnprojectedTail && terminal.event.Sequence > checkpoint {
+				continue
 			}
-			if err := p.store.ReconcileSecretSyncLegacyTerminalReceipt(readCtx, event); err != nil {
-				return fmt.Errorf("projections: reconcile migration-derived terminal receipt for %s: %w", item.Job.ID, err)
-			}
+			return fmt.Errorf("%w: active retained secret-sync terminal event %s is missing exact SQL evidence", store.ErrIdempotencyConflict, terminal.event.ID)
 		}
-		if requireActiveSQL {
-			for key, terminal := range activeTerminal {
-				if quarantine.known[terminal.event.TenantID] {
-					continue
-				}
-				if _, ok := sqlTerminal[key]; ok {
-					continue
-				}
-				if allowUnprojectedTail && terminal.event.Sequence > checkpoint {
-					continue
-				}
-				return fmt.Errorf("%w: active retained secret-sync terminal event %s is missing exact SQL evidence", store.ErrIdempotencyConflict, terminal.event.ID)
-			}
-		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func validateSecretSyncTerminalOutbox(item store.SecretSyncTerminalHistoryRow, eventSchemaVersion int) error {
@@ -322,15 +334,16 @@ func validateDynamicSecretEventIdentity(e events.Event, tenantEpoch, purpose, co
 // provider call. SealedPreparation remains for replay compatibility; new request
 // paths leave it empty and the outbox worker emits DynamicSecretLeasePrepared.
 type DynamicSecretLeasePending struct {
-	TenantEpoch       string    `json:"tenant_epoch,omitempty"`
-	ID                string    `json:"id"`
-	IdempotencyKey    string    `json:"idempotency_key"`
-	RequestBinding    string    `json:"request_binding,omitempty"`
-	Provider          string    `json:"provider"`
-	Role              string    `json:"role"`
-	ExpiresAt         time.Time `json:"expires_at"`
-	HardExpiresAt     time.Time `json:"hard_expires_at"`
-	SealedPreparation []byte    `json:"sealed_preparation,omitempty"`
+	AWSHoney          *AWSHoneyPlan `json:"aws_honey,omitempty"`
+	TenantEpoch       string        `json:"tenant_epoch,omitempty"`
+	ID                string        `json:"id"`
+	IdempotencyKey    string        `json:"idempotency_key"`
+	RequestBinding    string        `json:"request_binding,omitempty"`
+	Provider          string        `json:"provider"`
+	Role              string        `json:"role"`
+	ExpiresAt         time.Time     `json:"expires_at"`
+	HardExpiresAt     time.Time     `json:"hard_expires_at"`
+	SealedPreparation []byte        `json:"sealed_preparation,omitempty"`
 }
 
 // DynamicSecretIssueCommand is the non-secret provider command projected into
@@ -509,6 +522,9 @@ type SecretSyncQueued struct {
 	IdempotencyKey string `json:"idempotency_key"`
 	RequestBinding string `json:"request_binding,omitempty"`
 	Sealed         []byte `json:"sealed"`
+	// ReadFirst says that the delivery stops instead of replacing a value at the
+	// target that trstctl did not deliver.
+	ReadFirst bool `json:"read_first,omitempty"`
 }
 
 type SecretSyncDelivered struct {
@@ -659,6 +675,9 @@ func (p *Projector) applySecretIntegrationTx(ctx context.Context, tx pgx.Tx, e e
 		}
 		if payload.ID == "" || payload.IdempotencyKey == "" || payload.Provider == "" || payload.Role == "" || payload.ExpiresAt.IsZero() || payload.HardExpiresAt.IsZero() {
 			return true, fmt.Errorf("projections: %s payload is incomplete", e.Type)
+		}
+		if err := payload.ValidateAWSHoneyPlan(schemaVersionOf(e)); err != nil {
+			return true, err
 		}
 		if err := validateDynamicSecretEventIdentity(e, payload.TenantEpoch, "issue-requested", payload.ID); err != nil {
 			return true, err

@@ -43,7 +43,7 @@ type KeyUseRequest struct {
 	ReprotectJobID string
 }
 
-// FailClosedKeyGuard is the EE signer adapter's in-memory policy core for the
+// FailClosedKeyGuard is the signer adapter's in-memory policy core for the
 // fail-closed state. Production callers persist the state through RevokeFirst and
 // hydrate this guard inside the isolated signer process.
 type FailClosedKeyGuard struct {

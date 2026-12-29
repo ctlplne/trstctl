@@ -77,7 +77,7 @@ func TestPlannedSwitchRevokesAfterLiveAndPausesOnAFailedCanaryP3(t *testing.T) {
 	if run.Status != migration.RunComplete {
 		t.Fatalf("status %s", run.Status)
 	}
-	if _, _, err := migration.StartRollback(run); err == nil {
+	if _, _, err := migration.StartRollback(run, time.Time{}); err == nil {
 		t.Fatal("a finished switch rolled back past its revocations")
 	}
 	if _, _, err := migration.Observe(run, migration.Observation{WaveID: "fleet", IdentityID: "leaf-b", Stage: migration.StageSuccessor, Verdict: migration.VerdictFailed}); err == nil {
@@ -112,7 +112,7 @@ func TestPlannedSwitchRollsBackOnlyTheUnrevokedCohortP3(t *testing.T) {
 	if run.Status != migration.RunPaused {
 		t.Fatalf("status %s", run.Status)
 	}
-	run, actions, err := migration.StartRollback(run)
+	run, actions, err := migration.StartRollback(run, time.Time{})
 	if err != nil || run.RollbackWaveID != "fleet" || len(actions) != 1 || actions[0].IdentityID != "leaf-b" {
 		t.Fatalf("rollback: wave %q actions %+v err %v", run.RollbackWaveID, actions, err)
 	}

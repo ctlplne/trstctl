@@ -303,6 +303,7 @@ func interruptDependentRecoveryProjection(t *testing.T, h *roleHarness, root, to
 		}
 	}
 	cancelRequest()
+	h.srv.api.Stop() // a change outlives its client, so the server's own stop is what cuts it off here
 	select {
 	case code := <-returned:
 		if code == http.StatusAccepted {

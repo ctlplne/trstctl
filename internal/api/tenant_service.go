@@ -76,7 +76,10 @@ func (a *API) allowTenantService(w http.ResponseWriter, r *http.Request, tenantI
 	if err == nil {
 		return true
 	}
-	if errors.Is(err, tenancy.ErrServiceUnavailable) {
+	var stopped *tenancy.Stopped
+	if errors.As(err, &stopped) {
+		a.writeError(w, stopped)
+	} else if errors.Is(err, tenancy.ErrServiceUnavailable) {
 		a.writeProblem(w, problem.New(http.StatusForbidden, "tenant service is suspended or offboarded"))
 	} else {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "tenant service authority is unavailable; retry later"))

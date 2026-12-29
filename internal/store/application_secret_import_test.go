@@ -103,6 +103,11 @@ func TestApplicationSecretImportFencesAndProjectionRollback(t *testing.T) {
 	if err != nil || len(receipt.Items) != 2 {
 		t.Fatalf("committed receipt items=%d err=%v", len(receipt.Items), err)
 	}
+	// A request that looked for the receipt before an earlier try was finished
+	// must not be answered as if somebody else had taken its names.
+	if _, err := s.ClaimApplicationSecretImportBatch(ctx, batch); !errors.Is(err, store.ErrApplicationSecretMutationSettled) {
+		t.Fatalf("claim of a finished batch = %v, want the settled answer", err)
+	}
 	if _, err := s.GetApplicationSecretImportReceipt(ctx, tenantB, batch.EventID); !store.IsNotFound(err) {
 		t.Fatalf("other tenant read the batch receipt: %v", err)
 	}

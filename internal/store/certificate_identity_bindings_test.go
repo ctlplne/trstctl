@@ -97,6 +97,9 @@ func TestCertificateIdentityBindingsRequireExactTenantEvidence(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("bindings=%v, want %v", got, want)
 	}
+	if facts := wantPageFacts(t, s, tenantA, time.Now()); !reflect.DeepEqual(facts.Identities, want) {
+		t.Fatalf("bindings on the page=%v, want %v", facts.Identities, want)
+	}
 	assertCertificateImpactBindings(t, s, tenantA, want, []string{unbound.ID})
 	assertCertificateImpactBindings(t, s, tenantB, nil, ids)
 	other, err := s.CertificateIdentityBindings(ctx, tenantB, ids)

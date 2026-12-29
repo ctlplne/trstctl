@@ -20,6 +20,7 @@ import (
 	"trstctl.com/trstctl/internal/auditsink"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 // Provider-native repository webhooks (P6, OD-3). Each provider proves a
@@ -440,6 +441,12 @@ func (a *API) receiveSecretScanHook(w http.ResponseWriter, r *http.Request) {
 		// C0353: a body-only proof does not cover the delivery ID, so the same
 		// signed body replayed under a fresh ID must still be the same command.
 		idempotencyKey = secretScanHookBodyKey(provider, hookID, body)
+	}
+	// The sender's own names may differ in letter case alone; the same name twice would be
+	// read as its second copy here and perhaps as its first by the sender.
+	if err := inputtext.OneKey(body); err != nil {
+		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
+		return
 	}
 	push, status, reply, err := secretScanHookEvent(provider, r.Header, body)
 	if err != nil {

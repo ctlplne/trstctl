@@ -59,11 +59,11 @@ func parkBorrowUntilDestroyed(t *testing.T, destroy func()) <-chan struct{} {
 }
 
 // TestPQCSignInFlightSurvivesConcurrentDestroy is the AN-4/AN-8 lifetime tripwire for the
-// ENTERPRISE signer's most dangerous interleaving: a DestroyKey landing while a Sign is
+// signer's most dangerous interleaving: a DestroyKey landing while a Sign is
 // already inside the private-key operation.
 //
-// cmd/trstctl-signer/ee_attach.go wires signing.WithKeyFactory(NewSignerKeyFactory()) into
-// the production signer, so every ML-DSA and hybrid key the Enterprise binary custodies is
+// cmd/trstctl-signer/attach_families.go wires signing.WithKeyFactory(NewSignerKeyFactory()) into
+// the production signer, so every ML-DSA and hybrid key the signer binary custodies is
 // one of these. The signer serves Sign and DestroyKey concurrently and holds no per-key
 // lock across the private-key operation, so this ordering is reachable from two ordinary
 // RPCs. Before the fix this method took a raw slice out of the locked secret.Buffer with
@@ -106,7 +106,7 @@ func TestPQCSignInFlightSurvivesConcurrentDestroy(t *testing.T) {
 }
 
 // TestPQCKEMDecapsulateInFlightSurvivesConcurrentDestroy pins the same lifetime contract
-// for ML-KEM custody: PCAS KEM custody lives inside the signer too (ee_attach.go's
+// for ML-KEM custody: PCAS KEM custody lives inside the signer too (attach_families.go's
 // signing.WithKEMCustody), so a decapsulation can race the destruction of its own key.
 func TestPQCKEMDecapsulateInFlightSurvivesConcurrentDestroy(t *testing.T) {
 	kemKey, err := GenerateKEMKey(MLKEM768)

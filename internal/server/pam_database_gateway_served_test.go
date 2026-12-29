@@ -53,7 +53,7 @@ func TestServedDatabaseGatewayRecoversStartAndRedemptionAfterProjectionFailure(t
 		withProtectedSecretsEnabled(t, nil), func(d *Deps) {
 			resultProtector = d.IdempotencyResultProtector
 			wirePAMPostgresProvider(d, adminFile, time.Minute)
-			d.PAM = PAMConfig{Enabled: true, DefaultTTL: time.Minute, MaxTTL: time.Minute,
+			d.PAM = PAMConfig{GatewayRecordingOptional: true, Enabled: true, DefaultTTL: time.Minute, MaxTTL: time.Minute,
 				Attestors: []attest.Attestor{servedPAMAttestor{}}, PostgresTargets: []PAMPostgresTarget{{TenantID: servedTestTenant,
 					ID: "recover-postgres", ProviderID: "pam-pg-provider", AllowedRoles: []string{"readonly"},
 					GatewayAgentID: gatewayID, GatewayAddress: gatewayAddress}}}
@@ -458,7 +458,7 @@ func TestServedVaultedGatewayRechecksTheCurrentCredentialAgainstTheJob(t *testin
 		configured := newConfiguredDynamicProvider(provider, map[string]bool{account: true}, time.Minute,
 			integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}, nil)
 		d.TenantDynamicSecretProviders = DynamicSecretProviderRegistry{servedTestTenant: {configured}}
-		d.PAM = PAMConfig{Enabled: true, DefaultTTL: time.Minute, MaxTTL: time.Minute,
+		d.PAM = PAMConfig{GatewayRecordingOptional: true, Enabled: true, DefaultTTL: time.Minute, MaxTTL: time.Minute,
 			Attestors: []attest.Attestor{servedPAMAttestor{}}, DatabaseTargets: []PAMDatabaseTarget{{TargetType: pamTargetPostgres,
 				ID: targetID, TenantID: servedTestTenant, ProviderID: provider.ID, AllowedRoles: []string{account},
 				AccountSecret: account, GatewayAgentID: gatewayID, GatewayAddress: gatewayAddress}}}

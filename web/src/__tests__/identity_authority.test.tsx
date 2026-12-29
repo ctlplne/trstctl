@@ -88,7 +88,7 @@ describe("machine identity issuance authority", () => {
   });
   it("offers request-only users the supported request path instead of direct issuance", async () => {
     render(page(view(false, true)));
-    await screen.findByText("No identities yet", { exact: true });
+    await screen.findByText("No managed identities yet", { exact: true });
     expect(screen.queryByRole("button", { name: "Add identity" })).not.toBeInTheDocument();
     const links = screen.getAllByRole("link", { name: "Request a certificate" });
     expect(links.length).toBeGreaterThan(0);
@@ -99,14 +99,14 @@ describe("machine identity issuance authority", () => {
   it("requires certificate issuance authority even when identity writes are allowed", async () => {
     fixture.permissions = ["identities:write", "certs:request"];
     render(page(view(true, true)));
-    await screen.findByText("No identities yet", { exact: true });
+    await screen.findByText("No managed identities yet", { exact: true });
     expect(screen.queryByRole("button", { name: "Add identity" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: "Request a certificate" }).length).toBeGreaterThan(0);
   });
   it("does not offer either mutation when runtime authority is unknown", async () => {
     fixture.permissions = ["*"];
     render(page(view(false, false, true)));
-    await screen.findByText("No identities yet", { exact: true });
+    await screen.findByText("No managed identities yet", { exact: true });
     expect(screen.queryByRole("button", { name: "Add identity" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Set up your first certificate" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Request a certificate" })).not.toBeInTheDocument();

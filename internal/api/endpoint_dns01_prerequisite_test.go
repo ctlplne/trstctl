@@ -107,21 +107,28 @@ func TestOwnerReadyForLifecycleMirrorsDeploymentReadiness(t *testing.T) {
 	base := store.Owner{Name: "Partner Lab Web Team", ApplicationID: "APP-PARTNER-LAB-WEB", Environment: "evaluation"}
 	fresh := now.Add(-time.Hour)
 	cases := []struct {
-		name  string
-		owner store.Owner
-		ready bool
-		why   string
+		name   string
+		owner  store.Owner
+		ready  bool
+		why    string
+		action string
 	}{
-		{"complete and freshly attested", attested(base, fresh), true, ""},
-		{"complete but never attested (Add owner form)", base, false, "no human has attested"},
-		{"incomplete record", store.Owner{Name: "x"}, false, "no application ID or environment"},
-		{"stale attestation", attested(base, now.Add(-cadence-time.Hour)), false, "stale"},
+		{"complete and freshly attested", attested(base, fresh), true, "", ""},
+		{"complete but never attested (Add owner form)", base, false, "no human has attested", "Attest"},
+		{"incomplete record", store.Owner{Name: "x"}, false, "no application ID or environment", "Attest"},
+		{"stale attestation", attested(base, now.Add(-cadence-time.Hour)), false, "stale", "Re-attest"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ready, why := ownerReadyForLifecycle(tc.owner, now, cadence)
 			if ready != tc.ready {
 				t.Fatalf("ready = %v, want %v (why %q)", ready, tc.ready, why)
+			}
+			if !ready {
+				message := endpointOwnerReadinessMessage(tc.owner, why)
+				if !strings.Contains(message, "Ownership → "+tc.action+",") || !strings.Contains(message, why) || !strings.Contains(message, "nothing was queued") {
+					t.Errorf("preview must direct the operator to %s and explain the refusal, got %q", tc.action, message)
+				}
 			}
 			if tc.why != "" && !strings.Contains(why, tc.why) {
 				t.Fatalf("why = %q, want it to mention %q", why, tc.why)

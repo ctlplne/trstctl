@@ -61,3 +61,21 @@ func TestKeyCompromiseStatusRequiresBothReadAuthorities(t *testing.T) {
 		})
 	}
 }
+
+// A command that carries the fingerprint of the target instead of the plan's own is told which one to send.
+func TestKeyCompromiseFingerprintHintFindsTheTargetFingerprint(t *testing.T) {
+	plan := keyCompromisePlan{PreviewFingerprint: "plan"}
+	plan.Target.PreviewFingerprint = "target"
+	if !sentTargetFingerprint(keyCompromiseExecutionRequest{PreviewFingerprint: "target"}, plan) {
+		t.Fatal("the target's fingerprint was not recognized")
+	}
+	for _, sent := range []string{"plan", "other", ""} {
+		if sentTargetFingerprint(keyCompromiseExecutionRequest{PreviewFingerprint: sent}, plan) {
+			t.Fatalf("%q was taken for the target's fingerprint", sent)
+		}
+	}
+	plan.Target.PreviewFingerprint = "plan"
+	if sentTargetFingerprint(keyCompromiseExecutionRequest{PreviewFingerprint: "plan"}, plan) {
+		t.Fatal("equal fingerprints were taken for a mistake")
+	}
+}

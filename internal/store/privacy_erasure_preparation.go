@@ -495,7 +495,7 @@ func (s *Store) PreparePrivacySubjectErasureWithSchedulerResolver(
 		); err != nil {
 			return fmt.Errorf("store: validate scheduler privacy evidence: %w", err)
 		}
-		if err := ValidatePrivacyErasureCountsV3(selected.Counts); err != nil {
+		if err := validatePreparedPrivacyCounts(selected.Counts); err != nil {
 			return fmt.Errorf("store: validate bounded privacy preparation counts: %w", err)
 		}
 
@@ -752,6 +752,10 @@ func (s *Store) WithPrivacyHistoryProjection(ctx context.Context, tenantID strin
 // owner transaction takes the backup fence or any receiver row lock. The caller
 // must keep fn bounded to PostgreSQL work; external I/O belongs after this helper
 // returns so one connector cannot retain a deployment-wide history grant.
+//
+// A repeatable-read transaction does not go on after it waited for a row that another one
+// changed: PostgreSQL rolls it back. Nothing of it happened, so it starts again a few times
+// from the state that the other one left. fn sets everything that it hands to its caller.
 func (s *Store) WithPrivacyTenantProjectionRepeatableRead(
 	ctx context.Context,
 	tenantID, label string,
@@ -761,9 +765,23 @@ func (s *Store) WithPrivacyTenantProjectionRepeatableRead(
 		return errors.New("store: privacy tenant projection callback is nil")
 	}
 	return s.WithPrivacyRecoveryBarrier(ctx, tenantID, label, func(barrierCtx context.Context) error {
-		return s.WithTenantProjectionRepeatableRead(barrierCtx, tenantID, fn)
+		for attempt := 1; ; attempt++ {
+			err := s.WithTenantProjectionRepeatableRead(barrierCtx, tenantID, fn)
+			if attempt == shortTransactionAttempts || !IsTransactionRollback(err) {
+				return err
+			}
+			select {
+			case <-barrierCtx.Done():
+				return err
+			case <-time.After(time.Duration(attempt) * 10 * time.Millisecond):
+			}
+		}
 	})
 }
+
+// shortTransactionAttempts is how often such a transaction runs before its caller is told that
+// other writers keep changing the same rows.
+const shortTransactionAttempts = 5
 
 // AssertNoPrivacySubjectErasurePreparations is a system-scope guard for atomic
 // read-model replacement. Replaying a raw pre-cutover generation while SQL is

@@ -40,6 +40,25 @@ type FeedBatch struct {
 	PrevHash             string              `json:"prev_hash,omitempty"`
 	ChainHead            string              `json:"chain_head"`
 	Records              []auditchain.Record `json:"records"`
+	// After and Omitted are filled in at delivery, never stored: the position the delivery
+	// continues from, and the feed's own records that it leaves out after it.
+	After   uint64          `json:"-"`
+	Omitted []SequenceRange `json:"-"`
+}
+
+// SequenceRange is a run of consecutive record numbers of one organization's log.
+type SequenceRange struct {
+	From uint64 `json:"from"`
+	To   uint64 `json:"to"`
+}
+
+// AppendSequence adds the next number to ranges given in order.
+func AppendSequence(ranges []SequenceRange, sequence uint64) []SequenceRange {
+	if n := len(ranges); n > 0 && ranges[n-1].To+1 == sequence {
+		ranges[n-1].To = sequence
+		return ranges
+	}
+	return append(ranges, SequenceRange{From: sequence, To: sequence})
 }
 
 // NormalizeProvider keeps the API, event schema, dispatcher, and console on one
@@ -104,6 +123,12 @@ type collectorProof struct {
 	PrevHash  string `json:"prev_hash"`
 	ChainHead string `json:"chain_head"`
 	Count     int    `json:"count"`
+	// The batch covers the log after AfterSequence up to EndSequence. PrevHash is the hash of
+	// the record at AfterSequence, so it is the chain head of the batch before. Omitted are
+	// the feed's own records in that stretch, which are not sent.
+	AfterSequence uint64          `json:"after_sequence"`
+	EndSequence   uint64          `json:"end_sequence"`
+	Omitted       []SequenceRange `json:"omitted,omitempty"`
 }
 
 func collectorRecordFromAudit(record auditchain.Record) collectorRecord {
@@ -134,6 +159,7 @@ func writeCollectorBatch(w io.Writer, batch FeedBatch, views map[collectorRecord
 	proof, err := json.Marshal(collectorProof{
 		Kind: "chain_trailer", BatchID: batch.BatchID, PrevHash: batch.PrevHash,
 		ChainHead: batch.ChainHead, Count: len(batch.Records),
+		AfterSequence: batch.After, EndSequence: batch.EndSequence, Omitted: batch.Omitted,
 	})
 	if err != nil {
 		return err

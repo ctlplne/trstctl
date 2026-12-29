@@ -79,6 +79,9 @@ type Invocation struct {
 	Inputs   map[string][]byte
 	HTTP     HTTPDoer
 	ReadOnly bool
+	// Refused, when set, hears every host call that was refused or that the
+	// other side refused. It may be called from the call's goroutine only.
+	Refused func(Refusal)
 	// noEffects is the load probe's grant: the guest's start code may run to
 	// prove the module instantiates, but it can neither write a file nor dial
 	// a host, whatever its grant allows. Set only inside this package.
@@ -110,20 +113,26 @@ func (h *Host) InvokeWith(ctx context.Context, p *Plugin, fn string, inv Invocat
 // errReadOnly marks an operation the read-only test grant refuses.
 var errReadOnly = fmt.Errorf("%w: the test entrypoint runs read-only", errDenied)
 
+var (
+	errNeedsCleartextGrant = fmt.Errorf("pluginhost: plain http needs a net.http grant that names this host and port: %w", errDenied)
+	errBadRequest          = errors.New("pluginhost: http request URL must be an http(s) URL with a host and no credentials")
+	errResponseTooLarge    = errors.New("pluginhost: the response does not fit the guest's buffer")
+)
+
 // hostInputRead implements input_read(name_ptr, name_len, out_ptr, out_cap,
 // out_len_ptr): the named input's bytes, as cap_read returns a file's.
 func (s *sandbox) hostInputRead(ctx context.Context, m api.Module, namePtr, nameLen, outPtr, outCap, outLenPtr uint32) uint32 {
 	name, ok := guestBytes(m, namePtr, nameLen, maxInputNameBytes)
 	if !ok || outCap > maxReadBytes {
-		return s.refuse(errBadGuestPointer)
+		return s.refuseAt(ctx, "read an input", "", errBadGuestPointer)
 	}
 	inv := invocationFrom(ctx)
 	if inv == nil {
-		return s.refuse(errors.New("pluginhost: this call has no inputs"))
+		return s.refuseAt(ctx, "read an input", string(name), errors.New("pluginhost: this call has no inputs"))
 	}
 	value, found := inv.Inputs[string(name)]
 	if !found || len(value) > int(outCap) {
-		return s.refuse(fmt.Errorf("pluginhost: input %q is absent or larger than the buffer", name))
+		return s.refuseAt(ctx, "read an input", string(name), inputMissing{})
 	}
 	return s.writeOut(m, value, outPtr, outLenPtr)
 }
@@ -134,11 +143,11 @@ func (s *sandbox) hostInputRead(ctx context.Context, m api.Module, namePtr, name
 func (s *sandbox) hostHTTP(ctx context.Context, m api.Module, reqPtr, reqLen, outPtr, outCap, outLenPtr uint32) uint32 {
 	raw, ok := guestBytes(m, reqPtr, reqLen, maxHTTPRequestBytes)
 	if !ok || outCap > maxHTTPResponseBytes {
-		return s.refuse(errBadGuestPointer)
+		return s.refuseAt(ctx, "http request", "", errBadGuestPointer)
 	}
 	var req HTTPRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
-		return s.refuse(fmt.Errorf("pluginhost: http request: %w", err))
+		return s.refuseAt(ctx, "http request", "", fmt.Errorf("pluginhost: http request: %w", errBadRequest))
 	}
 	req.Method = strings.ToUpper(strings.TrimSpace(req.Method))
 	if req.Method == "" {
@@ -146,7 +155,7 @@ func (s *sandbox) hostHTTP(ctx context.Context, m api.Module, reqPtr, reqLen, ou
 	}
 	u, err := url.Parse(req.URL)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
-		return s.refuse(fmt.Errorf("pluginhost: http request URL must be an http(s) URL with a host and no credentials"))
+		return s.refuseAt(ctx, "http "+knownMethod(req.Method), "", errBadRequest)
 	}
 	authority := u.Host
 	if u.Port() == "" {
@@ -156,34 +165,53 @@ func (s *sandbox) hostHTTP(ctx context.Context, m api.Module, reqPtr, reqLen, ou
 		}
 		authority = net.JoinHostPort(u.Hostname(), port)
 	}
+	op := "http " + knownMethod(req.Method)
 	if !s.grant.Allows(CapHTTP, authority) {
-		return s.refuse(errDenied)
+		return s.refuseAt(ctx, op, authority, errDenied)
 	}
 	if u.Scheme == "http" && !s.grant.AllowsCleartextHTTP(authority) {
-		return s.refuse(fmt.Errorf("pluginhost: plain http needs a net.http grant that names this host and port: %w", errDenied))
+		return s.refuseAt(ctx, op, authority, errNeedsCleartextGrant)
 	}
 	// The credential is part of the grant too (A242): a module that declared
 	// bearer auth cannot have the host add the target's password instead.
 	if req.Auth != "" && !s.grant.AllowsCredential(req.Auth, req.AuthHeader) {
-		return s.refuse(errDenied)
+		return s.refuseAt(ctx, op+" with "+printableAddress(req.Auth)+" auth", authority, errDenied)
 	}
 	inv := invocationFrom(ctx)
 	if inv == nil || inv.HTTP == nil {
-		return s.refuse(errors.New("pluginhost: this call cannot make HTTP requests"))
+		return s.refuseAt(ctx, op, authority, errors.New("pluginhost: this call cannot make HTTP requests"))
 	}
 	if inv.ReadOnly && req.Method != "GET" && req.Method != "HEAD" {
-		return s.refuse(errReadOnly)
+		return s.refuseAt(ctx, op, authority, errReadOnly)
 	}
 	resp, err := inv.HTTP(ctx, req)
 	if err != nil {
-		return s.refuse(err)
+		return s.refuseAt(ctx, op, authority, err)
 	}
+	answered(inv, op, authority, resp.Status)
 	out, err := fitHTTPResponse(resp, int(outCap))
 	if err != nil {
-		return s.refuse(err)
+		return s.refuseAt(ctx, op, authority, err)
 	}
 	atomic.AddInt64(&s.stats.requests, 1)
 	return s.writeOut(m, out, outPtr, outLenPtr)
+}
+
+type inputMissing struct{}
+
+func (inputMissing) Error() string { return "pluginhost: input is absent or larger than the buffer" }
+
+func (inputMissing) RefusalReason() string {
+	return "this call has no such input, or it is larger than the module's buffer"
+}
+
+// knownMethod names a request's method, or "request" for one the module made up.
+func knownMethod(method string) string {
+	switch method {
+	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
+		return method
+	}
+	return "request"
 }
 
 // fitHTTPResponse encodes resp within limit bytes, cutting the body (and
@@ -212,7 +240,7 @@ func fitHTTPResponse(resp HTTPResponse, limit int) ([]byte, error) {
 			return out, nil
 		}
 	}
-	return nil, errors.New("pluginhost: the response does not fit the guest's buffer")
+	return nil, errResponseTooLarge
 }
 
 // writeOut copies data into guest memory at outPtr with its length at

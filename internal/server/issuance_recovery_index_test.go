@@ -41,11 +41,11 @@ func TestRetainedCertificateRecoverySelectsExactKeyAfterColdRestart(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = log.Close() })
-	got, err := retainedCertificatesByIssuanceKey(t.Context(), log, tenant, "issue:wanted")
+	got, err := retainedCertificatesByIssuanceKey(t.Context(), log, tenant, "issue:wanted", 1)
 	if err != nil || len(got) != 1 || got[0].ID != "wanted-certificate" {
 		t.Fatalf("cold recovery events = %+v, err=%v; want exact tenant/key certificate", got, err)
 	}
-	missing, err := retainedCertificatesByIssuanceKey(t.Context(), log, tenant, "issue:missing")
+	missing, err := retainedCertificatesByIssuanceKey(t.Context(), log, tenant, "issue:missing", 1)
 	if err != nil || len(missing) != 0 {
 		t.Fatalf("missing issuance key returned %d retained events: %v", len(missing), err)
 	}

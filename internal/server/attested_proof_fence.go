@@ -103,6 +103,9 @@ func (s *attestedIssuerService) issueFencedAttestation(ctx context.Context, tena
 	if err != nil {
 		return api.AttestedSVID{}, fmt.Errorf("%w: %v", api.ErrAttestedIssuanceInvalid, err)
 	}
+	if err := refuseProtectedWorkloadName(ctx, s.store, tenantID, spiffeID); err != nil {
+		return api.AttestedSVID{}, fmt.Errorf("%w: %w", api.ErrAttestedIssuanceRejected, err)
+	}
 	if err := crypto.RefuseWeakSubjectKey(publicKey); err != nil {
 		return api.AttestedSVID{}, fmt.Errorf("%w: invalid workload public key", api.ErrAttestedIssuanceInvalid)
 	}
@@ -152,6 +155,9 @@ func (s *attestedIssuerService) issueFencedAttestation(ctx context.Context, tena
 		}
 		return json.Marshal(attestedProofPreparation{Leaf: leaf, VerifiedAt: att.VerifiedAt})
 	})
+	if errors.Is(err, orchestrator.ErrIdempotencyConflict) {
+		return api.AttestedSVID{}, refuseUsedProof(ctx, verifier, att.Method)
+	}
 	if err != nil {
 		return api.AttestedSVID{}, err
 	}
@@ -159,7 +165,8 @@ func (s *attestedIssuerService) issueFencedAttestation(ctx context.Context, tena
 	if err := json.Unmarshal(preparedJSON, &prepared); err != nil || prepared.VerifiedAt.IsZero() {
 		return api.AttestedSVID{}, errors.New("server: invalid retained attested proof preparation")
 	}
-	certDER, err := crypto.SignSVIDWithPreparation(s.caCertDER, newLeafOperationSigner(ctx, journal, tenantID, key), publicKey, spiffeID, ttl, prepared.Leaf)
+	certDER, err := crypto.SignSVIDWithPreparation(s.caCertDER, newLeafOperationSigner(ctx, journal, tenantID, key), publicKey, spiffeID, ttl, prepared.Leaf,
+		tenantBoundPlatformRevocationProfile(s.leafProfile, tenantID).Pointers())
 	if err != nil {
 		return api.AttestedSVID{}, fmt.Errorf("server: sign attested SVID: %w", err)
 	}
@@ -211,7 +218,7 @@ func (s *attestedIssuerService) recoverAttestedProof(ctx context.Context, tenant
 		return api.AttestedSVID{}, errors.New("server: attested proof inventory differs from retained issuance")
 	}
 	if retained.IssuanceRequestBinding != binding {
-		return api.AttestedSVID{}, fmt.Errorf("%w: attested proof already belongs to a different public key or command", orchestrator.ErrIdempotencyConflict)
+		return api.AttestedSVID{}, refuseUsedProof(ctx, verifier, att.Method)
 	}
 	var evidence attestedProofEvidence
 	if err := json.Unmarshal(retained.IssuanceResponse, &evidence); err != nil || evidence.VerifiedAt.IsZero() {

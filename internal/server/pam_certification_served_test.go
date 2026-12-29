@@ -118,6 +118,10 @@ func TestServedCertificationCampaignCertifiesAccountsAndApproversWithASignedResu
 	if it := generated.Campaign.Items[responders]; !strings.Contains(it.Entitlement, "oncall@example.test") {
 		t.Fatalf("the responders item: %+v", it)
 	}
+	if person, ok := items["pam-person:oncall@example.test"]; !ok || generated.Campaign.Items[person].NHIKind != "person_access" ||
+		!strings.Contains(generated.Campaign.Items[person].Entitlement, "emergency access to all 3 without review") {
+		t.Fatalf("the responder's reach item: %+v", generated.Campaign.Items)
+	}
 	result := func() (int, api.CertificationResult) {
 		status, body := secretsReq(t, h.servedHarness, http.MethodGet, "/api/v1/access/reviews/"+generated.Campaign.ID+"/result", admin, nil)
 		var out api.CertificationResult

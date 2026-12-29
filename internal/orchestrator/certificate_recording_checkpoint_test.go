@@ -66,6 +66,7 @@ func TestCertificateRecordingReadsHistoryOnlyPastTheTenantCheckpoint(t *testing.
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	o := orchestrator.NewOrchestrator(log, s, nil)
+	orchestrator.ReverifyCertificateHistoryAlwaysForTest(o)
 	pageLimit := uint64(orchestrator.CertificateHistoryReverifyPageForTest)
 	if pageLimit == 0 || pageLimit > uint64(store.CertificateMetadataReceiptBatchLimit) {
 		t.Fatalf("re-verification page %d must fit one receipt read of %d", pageLimit, store.CertificateMetadataReceiptBatchLimit)
@@ -251,5 +252,24 @@ func TestCertificateRecordingReadsHistoryOnlyPastTheTenantCheckpoint(t *testing.
 	}
 	if state := recoveryState(t, s); state.Through != before {
 		t.Fatalf("recovery state after the rebuild = %+v, want the checkpoint at %d", state, before)
+	}
+}
+
+// Recordings that follow each other faster than once a second share one page of the rotating
+// check, and another tenant's recordings have their own.
+func TestARolloutSharesTheRotatingCheckOfItsHistory(t *testing.T) {
+	o := orchestrator.NewOrchestrator(nil, nil, nil)
+	start := time.Now()
+	for _, c := range []struct {
+		tenant string
+		after  time.Duration
+		due    bool
+	}{
+		{tenantA, 0, true}, {tenantA, 10 * time.Millisecond, false}, {tenantB, 10 * time.Millisecond, true},
+		{tenantA, 999 * time.Millisecond, false}, {tenantA, time.Second, true}, {tenantA, 1500 * time.Millisecond, false}, {tenantA, 2 * time.Second, true},
+	} {
+		if due := orchestrator.CertificateHistoryReverifyDueForTest(o, c.tenant, start.Add(c.after)); due != c.due {
+			t.Errorf("tenant %s after %s: due = %v, want %v", c.tenant[:8], c.after, due, c.due)
+		}
 	}
 }

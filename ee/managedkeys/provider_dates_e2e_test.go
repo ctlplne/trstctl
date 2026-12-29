@@ -272,7 +272,7 @@ func openDatesStore(t *testing.T) *store.Store {
 	if port <= 0 || port > math.MaxUint16 {
 		t.Fatal("no free port")
 	}
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).Port(uint32(port)). // #nosec G115 -- port is checked to be 1..65535 above (CWE-190)
 		RuntimePath(dir + "/rt").DataPath(dir + "/data").BinariesPath(dir + "/bin").
 		Logger(io.Discard).StartTimeout(60 * time.Second))

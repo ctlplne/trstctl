@@ -16,20 +16,29 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
+	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
+	osuser "os/user"
+	"slices"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
 
 	agentorch "trstctl.com/trstctl/internal/agentid/orchestrator"
+	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/auth"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/backup"
 	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/cli/doctor"
@@ -44,6 +53,7 @@ import (
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/privacyref"
 	"trstctl.com/trstctl/internal/server"
+	"trstctl.com/trstctl/internal/tenantnames"
 )
 
 func main() {
@@ -51,6 +61,8 @@ func main() {
 	netsec.HardenProcessDefaults()
 	// Subject references need each tenant's key from the database (N0220).
 	privacyref.Strict()
+	// A command prints what its operator asked for. The server sets up its own log.
+	slog.SetLogLoggerLevel(slog.LevelWarn)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -64,9 +76,18 @@ func main() {
 			os.Exit(evaluated.Code) // evaluate's 0/1/2 contract; the report already printed
 		}
 		fmt.Fprintf(os.Stderr, "trstctl: %v\n", err)
+		if errors.Is(err, errSettings) {
+			os.Exit(exitSettings)
+		}
 		os.Exit(1)
 	}
 }
+
+// exitSettings is sysexits' EX_CONFIG. The service unit does not start the program
+// again after it: the same settings would be refused again.
+const exitSettings = 78
+
+var errSettings = errors.New("configuration")
 
 // run is the testable program entry point. It parses args, resolves the
 // effective configuration from getenv (injected for testability), and then
@@ -76,6 +97,12 @@ func main() {
 // error before the control plane boots, so a bad deployment fails fast rather
 // than starting half-configured.
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "prepare-source" {
+		return prepareSource(args[1:], getenv, os.Stdin, stdout)
+	}
+	if len(args) > 0 && args[0] == "standalone" {
+		return runStandalone(ctx, args[1:], stdout, stderr)
+	}
 	// Admin subcommands are positional verbs (e.g. `trstctl token create`), handled
 	// before the top-level flag parsing so they can carry their own flag set. The
 	// token bootstrap (WIRE-002) is the first-run on-ramp: it mints the first
@@ -93,14 +120,23 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if len(args) > 0 && args[0] == "server-certificate" {
 		return runServerCertificate(args[1:], getenv, stdout)
 	}
+	if len(args) > 0 && args[0] == "agent-trust-bundle" {
+		return runAgentTrustBundle(args[1:], getenv, stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "setup-link" {
 		return runSetupLink(ctx, args[1:], getenv, stdout)
+	}
+	if len(args) > 0 && args[0] == "vault-recovery" {
+		return runVaultRecovery(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "journal-key" {
 		return runJournalKey(args[1:], getenv, stderr)
 	}
 	if len(args) > 0 && args[0] == "nats-key" {
 		return runNATSKey(args[1:], stderr)
+	}
+	if len(args) > 0 && args[0] == "stack" {
+		return runStack(ctx, args[1:], getenv, os.Stdin, stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "connector" {
 		return runConnector(ctx, args[1:], getenv, stdout, stderr)
@@ -138,8 +174,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 
 	cfg, err := config.Load(getenv)
 	if err != nil {
-		return fmt.Errorf("configuration: %w", err)
+		nameMisspelledSettings(stderr, os.Environ(), config.UnknownFileSettings(getenv))
+		return fmt.Errorf("%w: %w", errSettings, err)
 	}
+	// TRSTCTL_FIPS asserts the same requirement as --fips, for --check-config
+	// as for serving.
+	flags.fipsRequired = flags.fipsRequired || isTruthy(getenv("TRSTCTL_FIPS"))
 	if handled, err := runOneShotCommand(ctx, cfg, flags, stdout); handled || err != nil {
 		return err
 	}
@@ -149,9 +189,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 // runLicense serves `trstctl license install-id`: it prints this
 // installation's ID, the value a license must name (C0432). The ID is minted
 // at the first start, or by this command when the database has none yet, and
-// never changes afterwards. With the bundled database, run it while the
-// control plane is stopped; a running control plane shows the same ID in its
-// startup log and on the Editions page.
+// never changes afterwards. With the bundled database it asks the one that the
+// control plane runs, or starts it for a moment when none runs. The startup log
+// and the Editions page show the same ID.
 func runLicense(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {
 	if len(args) != 1 || args[0] != "install-id" {
 		return errors.New("usage: trstctl license install-id")
@@ -192,6 +232,8 @@ func runJournalKey(args []string, getenv func(string) string, stderr io.Writer) 
 type rootFlags struct {
 	showVersion          bool
 	checkConfig          bool
+	checkSettings        bool
+	expectExternalCA     []string
 	healthCheck          bool
 	exportAGIDVerdictKey bool
 	readyCheck           bool
@@ -199,6 +241,8 @@ type rootFlags struct {
 	restorePath          string
 	fullBackupDir        string
 	fullRestoreDir       string
+	fullRestoreCarry     *bool
+	fullRestoreFilesOnly bool
 	fullBackupUpload     string
 	fullBackupDownload   string
 	fullBackupFetchDir   string
@@ -224,14 +268,24 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 			"Enables the agent channel and a conservative claimable-job set, and reports every "+
 			"setting it changes. Refuses to start rather than serving a control plane with no agent.")
 	fs.BoolVar(&flags.showVersion, "version", false, "print version information and exit")
-	fs.BoolVar(&flags.checkConfig, "check-config", false, "resolve and print the effective configuration, then exit")
+	fs.BoolVar(&flags.checkSettings, "check-settings", false, "load the settings and check their values, then exit. It reads no file but the settings file, so a Helm upgrade can run it before the pod is replaced")
+	fs.BoolVar(&flags.checkConfig, "check-config", false, "resolve and print the effective configuration, then exit. See trstctl prepare-source --help to add a secret source offline")
+	fs.Func("expect-external-ca", "with --check-config, require this exact external CA registry ID in the loaded configuration; give it once for each CA", func(id string) error {
+		if id == "" || strings.TrimSpace(id) != id {
+			return errors.New("provide one nonempty external CA registry ID without surrounding spaces")
+		}
+		flags.expectExternalCA = append(flags.expectExternalCA, id)
+		return nil
+	})
 	fs.BoolVar(&flags.healthCheck, "health-check", false, "probe the local control plane's /healthz and exit 0/1 (container health check)")
 	fs.BoolVar(&flags.readyCheck, "ready-check", false, "probe the local control plane's /readyz and exit 0/1 (Kubernetes readiness check)")
 	fs.StringVar(&flags.backupPath, "backup", "", "back up the event log using external NATS + PostgreSQL history coordination to FILE, then exit")
 	fs.StringVar(&flags.restorePath, "restore", "", "event-only restore is refused because independent PostgreSQL records are required. Use --full-restore-dir with a complete backup")
-	fs.StringVar(&flags.fullBackupDir, "full-backup-dir", "", "write a full DR artifact directory from external PostgreSQL and external NATS (event log, independent PostgreSQL state, key/cert manifest), then exit")
-	fs.StringVar(&flags.fullRestoreDir, "full-restore-dir", "", "restore a full DR artifact directory to external PostgreSQL and external NATS, rebuild projections, import independent PostgreSQL state, then exit")
-	fs.StringVar(&flags.fullBackupUpload, "full-backup-upload", "", "upload the finished full backup set in DIR to the configured object store as backups/<directory name>/ (manifest last; an interrupted upload resumes), then exit")
+	fs.StringVar(&flags.fullBackupDir, "full-backup-dir", "", "write a full DR artifact directory from external PostgreSQL and external NATS (event log, independent PostgreSQL state, key/cert manifest), then exit. With an external signer, set TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR to the directory that the signer runs with as --keystore (this process needs read access to it); the replicas' own key directory (TRSTCTL_SIGNER_KEY_STORE_DIR) is captured too. A directory that ends with a slash gets a new set inside it, named after the time")
+	fs.BoolVar(&flags.fullRestoreFilesOnly, "full-restore-files-only", false, "with --full-restore-dir and an external signer: put the files on this host, and exit 0 when the signer is not running yet, so that a job can start the signer on the restored key store before it runs the restore again")
+	carry := fs.Bool("full-restore-carry-uncertain", true, "with --full-restore-dir: bring back a backup that holds deliveries with unknown outcomes; they stay held for a tenant administrator to release. =false refuses such a backup before anything is written")
+	fs.StringVar(&flags.fullRestoreDir, "full-restore-dir", "", "restore a full DR artifact directory to external PostgreSQL and external NATS, rebuild projections, import independent PostgreSQL state, then exit. With an external signer the restore writes the signer's key store (TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR) first, stops if the signer is not running and says what to do, and finishes when you run it again with the signer started. A directory that ends with a slash means the newest complete set inside it")
+	fs.StringVar(&flags.fullBackupUpload, "full-backup-upload", "", "upload the finished full backup set in DIR to the configured object store as backups/<directory name>/ (manifest last; an interrupted upload resumes), then exit. A directory that ends with a slash means the newest complete set inside it")
 	fs.StringVar(&flags.fullBackupDownload, "full-backup-download", "", "download the full backup set NAME from the configured object store into --full-backup-download-dir and re-hash every artifact against its manifest, then exit")
 	fs.StringVar(&flags.fullBackupFetchDir, "full-backup-download-dir", "", "new or empty directory --full-backup-download fills; restore it afterwards with --full-restore-dir")
 	fs.StringVar(&flags.backupKeyFile, "backup-encryption-key-file", "", "raw key file used to encrypt/decrypt sensitive full-backup artifacts")
@@ -258,10 +312,51 @@ func parseRootFlags(args []string, stderr io.Writer) (rootFlags, bool, error) {
 		}
 		return flags, false, err
 	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "full-restore-carry-uncertain" {
+			flags.fullRestoreCarry = carry
+		}
+	})
+	if len(flags.expectExternalCA) > 0 && (!flags.checkConfig || flags.showVersion) {
+		return flags, false, errors.New("--expect-external-ca requires --check-config and cannot be used with --version")
+	}
 	if fs.NArg() != 0 {
-		return flags, false, errors.New("unexpected command or argument; use --help for usage")
+		return flags, false, errors.New("unexpected command or argument; use --help for usage. The commands that work with a running control plane, such as 'owners list', belong to trstctl-cli")
 	}
 	return flags, false, nil
+}
+
+// writeChangedSettings prints the value in effect of every setting that was changed
+// from its default.
+func writeChangedSettings(w io.Writer, cfg *config.Config) {
+	changed := config.ChangedSettings(cfg)
+	if len(changed) == 0 {
+		return
+	}
+	_, _ = io.WriteString(w, "changed from the defaults:\n")
+	for _, setting := range changed {
+		_, _ = fmt.Fprintf(w, "  %s: %s\n", setting.Name, setting.Value)
+	}
+}
+
+// nameMisspelledSettings says which variables were meant to be settings, and which names in the
+// settings file no setting has. They have no effect.
+func nameMisspelledSettings(w io.Writer, environ []string, inFile []config.UnknownSetting) {
+	misspelled := config.MisspelledEnv(environ)
+	for _, name := range slices.Sorted(maps.Keys(misspelled)) {
+		if misspelled[name] == "" {
+			_, _ = fmt.Fprintf(w, "warning: %s is not read by any trstctl program and has no effect.\n", name)
+			continue
+		}
+		_, _ = fmt.Fprintf(w, "warning: %s is not read by any trstctl program and has no effect. Did you mean %s?\n", name, misspelled[name])
+	}
+	for _, unknown := range inFile {
+		_, _ = fmt.Fprintf(w, "warning: the settings file has %q, which is not a setting of this release and has no effect.", unknown.Name)
+		if unknown.Meant != "" {
+			_, _ = fmt.Fprintf(w, " Did you mean %s?", unknown.Meant)
+		}
+		_, _ = fmt.Fprintln(w)
+	}
 }
 
 func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags, stdout io.Writer) (bool, error) {
@@ -271,15 +366,62 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 	if flags.allowPlainFullBackup {
 		cfg.Backup.AllowUnencrypted = true
 	}
+	// The settings of paid services are checked by the code that reads them.
+	if err := eeCheckSettings(cfg); err != nil {
+		return true, err
+	}
+	if flags.checkSettings {
+		// Loading the settings has validated every value.
+		_, _ = io.WriteString(stdout, "The settings are valid.\n")
+		return true, nil
+	}
 	if flags.checkConfig {
+		// --check-config passed a FIPS requirement the start then
+		// refused. It checks the module the same way the start does.
+		if (flags.fipsRequired || (cfg.CA.GovernanceModeValue() == config.GovernanceRegulated && cfg.CA.RequireFIPS)) && !crypto.FIPSEnabled() {
+			return true, fmt.Errorf("check-config: %w", crypto.ErrFIPSRequiredButInactive)
+		}
+		if err := checkExternalCASetup(cfg.ExternalCAs, flags.expectExternalCA); err != nil {
+			return true, err
+		}
+		if err := server.CheckMetricsTokenFile(cfg.Server); err != nil {
+			return true, err
+		}
+		if err := server.CheckCMPClientFiles(cfg.Protocols); err != nil {
+			return true, err
+		}
+		if err := server.CheckSPIFFESocket(cfg.Protocols); err != nil {
+			return true, err
+		}
+		if err := server.CheckAuthorizationSecretOutOfReach(cfg); err != nil {
+			return true, err
+		}
+		if sources := cfg.SecretIntegrations.DynamicProviders; len(sources) > 0 {
+			if err := checkSourceSetup(sources); err != nil {
+				return true, err
+			}
+			_, _ = io.WriteString(stdout, "Dynamic sources passed offline configuration and file metadata checks. No provider contact or credential validation was performed. Test access after restart.\n")
+		}
+		_, _ = fmt.Fprintf(stdout, "external_cas: %d (offline configuration and file checks only. No provider contact or authorization test.)\n", len(cfg.ExternalCAs))
 		_, _ = io.WriteString(stdout, configSummary(cfg))
+		writeChangedSettings(stdout, cfg)
+		nameMisspelledSettings(stdout, os.Environ(), cfg.UnknownSettings)
+		notices := append(cfg.RevocationNotices(), cfg.AlertNotices()...)
+		notices = append(notices, cfg.RecordingNotices()...)
+		notices = append(notices, databaseHostNotices(context.Background(), cfg.SecretIntegrations.DynamicProviders, net.DefaultResolver.LookupHost)...)
+		if found := cfg.EvaluationSettings(); len(found) > 0 {
+			_, _ = fmt.Fprintf(stdout, "Not yet a production installation (%s):\n  - %s\n", config.ProductionGuide, strings.Join(found, "\n  - "))
+		}
+		for _, notice := range notices {
+			_, _ = fmt.Fprintf(stdout, "notice: %s\n", notice)
+		}
 		return true, nil
 	}
 	if flags.healthCheck {
 		return true, healthProbe(cfg)
 	}
 	if flags.readyCheck {
-		return true, readyProbe(cfg)
+		return true, readyProbe(cfg, stdout)
 	}
 	if done, err := runObjectStoreBackupCommand(ctx, cfg, flags, stdout); done {
 		return true, err
@@ -304,13 +446,14 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		}
 		var manifest backup.FullManifest
 		var err error
-		withPrivateUmask(func() { manifest, err = server.RunFullBackup(ctx, cfg, flags.fullBackupDir) })
-		tightenBackupMode(flags.fullBackupDir, 0o700)
-		tightenBackupMode(filepath.Join(flags.fullBackupDir, "events.jsonl"), 0o600)
+		dir := newBackupSetDir(flags.fullBackupDir, time.Now())
+		withPrivateUmask(func() { manifest, err = server.RunFullBackup(ctx, cfg, dir) })
+		tightenBackupMode(dir, 0o700)
 		if err != nil {
 			return true, fmt.Errorf("full backup: %w", err)
 		}
-		_, _ = fmt.Fprintf(stdout, "wrote full backup with %d artifacts to %s\n", len(manifest.Artifacts), flags.fullBackupDir)
+		_, _ = fmt.Fprintf(stdout, "wrote full backup with %d artifacts to %s\n", listedArtifacts(manifest), dir)
+		printOlderForm(stdout, manifest)
 		return true, nil
 	}
 	if flags.restorePath != "" {
@@ -328,11 +471,28 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		if err := checkMaintenanceMode(cfg, "--full-restore-dir"); err != nil {
 			return true, err
 		}
-		summary, err := server.RunFullRestoreWithMigrations(ctx, cfg, flags.fullRestoreDir, extraMigrationSources(), attachEEProjectionOptions)
+		// Only a flag that was typed overrides the configured answer.
+		if flags.fullRestoreCarry != nil {
+			cfg.Backup.RestoreCarryUncertain = *flags.fullRestoreCarry
+		}
+		dir, err := newestBackupSetDir(flags.fullRestoreDir)
 		if err != nil {
 			return true, fmt.Errorf("full restore: %w", err)
 		}
-		_, _ = fmt.Fprintf(stdout, "restored full backup from %s (%d independent PostgreSQL rows)\n", flags.fullRestoreDir, summary.Records)
+		receipt, err := server.RunFullRestoreReceipt(ctx, cfg, dir, extraMigrationSources(), attachEEProjectionOptions)
+		var waiting *server.RestoreNeedsSignerError
+		if errors.As(err, &waiting) && flags.fullRestoreFilesOnly {
+			_, _ = fmt.Fprintf(stdout, "put the files of %s on this host: %s. The restore itself is the next step, with the signer running.\n", dir, strings.Join(waiting.Written, "; "))
+			return true, nil
+		}
+		if err != nil {
+			return true, fmt.Errorf("full restore: %w", err)
+		}
+		_, _ = fmt.Fprintf(stdout, "restored full backup from %s (%d independent PostgreSQL rows)\n", dir, receipt.Postgres.Records)
+		for _, note := range receipt.Notes {
+			_, _ = fmt.Fprintf(stdout, "Note: %s.\n", note)
+		}
+		_, _ = fmt.Fprint(stdout, fullRestoreNextSteps(receipt.CutAt))
 		return true, nil
 	}
 	if flags.resolveQuarantine != "" {
@@ -362,24 +522,7 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		if flags.upgradePreflightFmt != "text" && flags.upgradePreflightFmt != "json" {
 			return true, fmt.Errorf("upgrade-preflight: --upgrade-preflight-format is text or json, not %q", flags.upgradePreflightFmt)
 		}
-		if err := checkMaintenanceMode(cfg, "--upgrade-preflight"); err != nil {
-			return true, err
-		}
-		verdict, err := server.RunUpgradePreflight(ctx, cfg, extraMigrationSources(), time.Now())
-		if err != nil {
-			return true, fmt.Errorf("upgrade-preflight: %w", err)
-		}
-		if flags.upgradePreflightFmt == "json" {
-			if err := verdict.WriteJSON(stdout); err != nil {
-				return true, fmt.Errorf("upgrade-preflight: %w", err)
-			}
-		} else {
-			verdict.WriteText(stdout)
-		}
-		if !verdict.Ready {
-			return true, fmt.Errorf("upgrade-preflight: not ready: %d blocker(s)", len(verdict.Blockers))
-		}
-		return true, nil
+		return true, printUpgradePreflight(ctx, cfg, flags.upgradePreflightFmt, stdout)
 	}
 	if flags.migrateStatus {
 		pending, err := server.MigrateStatusWithExtraMigrations(ctx, cfg, extraMigrationSources())
@@ -412,8 +555,10 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		if err != nil {
 			return true, fmt.Errorf("export-agid-verdict-key: %w", err)
 		}
-		_, _ = fmt.Fprintf(stdout, "AGID verdict key %s public key exported to %s (SHA-256 %s)\n",
-			key.ID, agentorch.ReachabilityPublicKeyPath(cfg.Signer.KeyStoreDir), crypto.SHA256Hex(public.DER))
+		// The signer's operator needs the key itself, often from a container whose
+		// files cannot be read from outside.
+		_, _ = fmt.Fprintf(stdout, "AGID verdict key %s public key exported to %s (SHA-256 %s)\n%s",
+			key.ID, agentorch.ReachabilityPublicKeyPath(cfg.Signer.KeyStoreDir), crypto.SHA256Hex(public.DER), crypto.MarshalPublicKeyPEM(public.DER))
 		return true, nil
 	}
 	if flags.migrate {
@@ -425,6 +570,29 @@ func runOneShotCommand(ctx context.Context, cfg *config.Config, flags rootFlags,
 		return true, nil
 	}
 	return false, nil
+}
+
+// printUpgradePreflight checks the upgrade of an external database to this program and prints
+// the verdict. It fails when the upgrade is blocked.
+func printUpgradePreflight(ctx context.Context, cfg *config.Config, format string, stdout io.Writer) error {
+	if err := checkMaintenanceMode(cfg, "--upgrade-preflight"); err != nil {
+		return err
+	}
+	verdict, err := server.RunUpgradePreflight(ctx, cfg, extraMigrationSources(), time.Now(), attachEEProjectionOptions)
+	if err != nil {
+		return fmt.Errorf("upgrade-preflight: %w", err)
+	}
+	if format == "json" {
+		if err := verdict.WriteJSON(stdout); err != nil {
+			return fmt.Errorf("upgrade-preflight: %w", err)
+		}
+	} else {
+		verdict.WriteText(stdout)
+	}
+	if !verdict.Ready {
+		return fmt.Errorf("upgrade-preflight: not ready: %d blocker(s)", len(verdict.Blockers))
+	}
+	return nil
 }
 
 func serveControlPlane(ctx context.Context, cfg *config.Config, getenv func(string) string, flags rootFlags, stderr io.Writer) error {
@@ -464,6 +632,9 @@ func serveControlPlane(ctx context.Context, cfg *config.Config, getenv func(stri
 		}
 	}
 
+	if err := server.CheckSPIFFESocket(cfg.Protocols); err != nil {
+		return err
+	}
 	_, _ = fmt.Fprintf(stderr, "starting %s\n", buildinfo.String("trstctl"))
 	_, _ = io.WriteString(stderr, configSummary(cfg))
 	_, _ = fmt.Fprintf(stderr, "crypto.fips: %s\n", fipsStatus.Summary())
@@ -484,17 +655,24 @@ func serveControlPlane(ctx context.Context, cfg *config.Config, getenv func(stri
 // against. It never requires an existing HTTP credential.
 func runToken(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || args[0] != "create" {
-		return errors.New("usage: trstctl token create (--claimed | --tenant <uuid>) [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>]")
+		return errors.New("usage: trstctl token create (--claimed | --tenant <uuid>) [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>] [--ca <authority id> --profile <rule name>] [--assistant [--owner <owner id>]] [--allow-unassigned-names]")
 	}
 
 	fs := flag.NewFlagSet("trstctl token create", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	claimed := fs.Bool("claimed", false, "use the workspace claimed by the first local administrator on this running embedded server")
+	claimed := fs.Bool("claimed", false, "use this installation's own workspace: the one its first administrator claimed or, before that, the one its first start registered. Through the running embedded server, or from the deployment's external PostgreSQL (Compose)")
 	tenant := fs.String("tenant", "", "explicit workspace UUID instead of --claimed. An unknown UUID creates a new workspace")
 	tenantName := fs.String("tenant-name", "default", "human label recorded for a freshly registered tenant")
+	reason := fs.String("reason", "", "why; required in a provider's customer that its own people hold, who read it")
+	allowUnassigned := fs.Bool("allow-unassigned-names", false, "register a second tenant although no DNS names are assigned under ca.tenant_dns_namespaces and the first tenant's certificates from the built-in issuing CA then no longer renew")
 	subject := fs.String("subject", "bootstrap-admin", "the token's principal subject (who it acts as)")
-	scopesCSV := fs.String("scopes", "", "comma-separated permission scopes; default is bounded bootstrap administration with capability discovery, EXCLUDING certs:issue and separately delegated high-risk scopes")
+	scopesCSV := fs.String("scopes", "", "comma-separated permission scopes (see --list-scopes); default is bounded bootstrap administration with capability discovery, EXCLUDING certs:issue and separately delegated high-risk scopes, which you can name here explicitly")
+	listScopes := fs.Bool("list-scopes", false, "print every valid scope with what it allows and exit")
 	expiresIn := fs.Duration("expires-in", 0, "token lifetime, such as 24h; default and maximum is auth.api_tokens.max_lifetime (90 days unless set)")
+	authority := fs.String("ca", "", "limit the token to issue from this certificate authority (its ID); needs --profile. The scope is then exactly certs:issue")
+	rule := fs.String("profile", "", "limit the token to issue under this certificate rule (its name); needs --ca")
+	assistant := fs.Bool("assistant", false, "make a key for an AI assistant: only the assistant interface accepts it, and it reads no secret, decides no approval and changes nothing by itself. --subject names the assistant; default scopes only read")
+	ownerID := fs.String("owner", "", "with --assistant: the ID of the owner (a team or person) that answers for the key")
 	if err := fs.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -503,6 +681,12 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	}
 	if fs.NArg() != 0 {
 		return errors.New("token create: unexpected positional argument")
+	}
+	if *listScopes {
+		for _, scope := range authz.KnownPermissions() {
+			_, _ = fmt.Fprintf(stdout, "%-28s %s\n", scope, authz.Describe(authz.Permission(scope)))
+		}
+		return nil
 	}
 	if *claimed {
 		conflict := false
@@ -527,46 +711,90 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	if s := strings.TrimSpace(*scopesCSV); s != "" {
 		for _, p := range strings.Split(s, ",") {
 			if p = strings.TrimSpace(p); p != "" {
+				if !authz.KnownPermission(p) {
+					return fmt.Errorf("token create: unknown scope %q; list the valid scopes with trstctl token create --list-scopes", p)
+				}
 				scopes = append(scopes, p)
 			}
 		}
 	}
 
+	if *assistant {
+		named := false
+		fs.Visit(func(f *flag.Flag) { named = named || f.Name == "subject" })
+		if !named {
+			return errors.New("token create: --assistant needs --subject, a short name for the assistant such as chat")
+		}
+		*subject = auth.AssistantSubject(*subject)
+	}
+
 	writeToken := func(meta hostadmin.Metadata, raw []byte) error {
-		// The raw token is printed ONCE, to stdout only, so it can be captured by a
-		// pipe; it is never logged or stored (only its hash is persisted). Operator
-		// guidance goes to stderr so `... | read TOKEN` gets the bare secret.
 		target := *tenant
 		if *claimed {
 			target = meta.TenantID
 		}
-		_, _ = fmt.Fprintf(stderr, "Created a tenant-scoped API token for tenant %s (subject %q).\n", target, *subject)
-		_, _ = fmt.Fprintln(stderr, "Store it now — it is shown only once and cannot be recovered. Use it as: Authorization: Bearer <token>")
-		if _, err := stdout.Write(raw); err != nil {
-			return fmt.Errorf("token create: write token: %w", err)
+		if *authority != "" || *rule != "" {
+			_, _ = fmt.Fprintf(stderr, "The token issues only from the authority %s under the rule %q, and does nothing else.\n", strings.TrimSpace(*authority), strings.TrimSpace(*rule))
 		}
-		if _, err := stdout.Write([]byte("\n")); err != nil {
-			return fmt.Errorf("token create: write token newline: %w", err)
+		if *assistant {
+			_, _ = fmt.Fprintln(stderr, "This key is for an AI assistant: put it in the assistant's settings. Only the assistant interface accepts it.")
 		}
-		return nil
+		return printCreatedToken(stdout, stderr, target, *subject, *claimed, raw)
 	}
+	hostUser, hostName := hostCommandIdentity()
 	options := server.TokenCreateOptions{
+		HostUser: hostUser, HostName: hostName,
 		TenantID:   *tenant,
 		TenantName: *tenantName,
 		Subject:    *subject,
 		Scopes:     scopes,
 		ExpiresIn:  *expiresIn,
+
+		AuthorityID: strings.TrimSpace(*authority), ProfileName: strings.TrimSpace(*rule),
+
+		AllowUnassignedNames: *allowUnassigned,
+		Reason:               strings.TrimSpace(*reason),
+		Assistant:            *assistant,
+		OwnerID:              strings.TrimSpace(*ownerID),
 	}
-	req := hostadmin.Request{Operation: hostadmin.TokenCreate, TenantID: options.TenantID, TenantName: options.TenantName, Subject: options.Subject, Scopes: options.Scopes, ExpiresIn: options.ExpiresIn, IdempotencyKey: getenv("TRSTCTL_HOST_COMMAND_ID")}
+	req := hostadmin.Request{Operation: hostadmin.TokenCreate, TenantID: options.TenantID, TenantName: options.TenantName, Subject: options.Subject, Scopes: options.Scopes, ExpiresIn: options.ExpiresIn, AuthorityID: options.AuthorityID, ProfileName: options.ProfileName, OwnerID: options.OwnerID, AllowUnassignedNames: options.AllowUnassignedNames, Reason: options.Reason, HostUser: hostUser, HostName: hostName, IdempotencyKey: getenv("TRSTCTL_HOST_COMMAND_ID")}
 	if *claimed {
 		req.Operation = hostadmin.ClaimedTokenCreate
 		req.TenantName = ""
+	}
+	if options.Assistant {
+		req.Operation = hostadmin.AssistantKeyCreate
+		if *claimed {
+			req.Operation = hostadmin.ClaimedAssistantKeyCreate
+		}
 	}
 	if live, err := server.CallHostAdmin(ctx, cfg, req, writeToken); live || err != nil {
 		return err
 	}
 	if *claimed {
-		return errors.New("token create: --claimed requires the running embedded service. Use its working directory, configuration and operating-system account")
+		if !server.TokenCreateUsesExternalStore(cfg) {
+			return errors.New("token create: --claimed requires the running embedded service. Use its working directory, configuration and operating-system account")
+		}
+		// External PostgreSQL, as in Compose: read the claimed workspace from
+		// the deployment's own store. Nothing new is registered.
+		options.TenantID, options.TenantName = "", ""
+		tenantID, raw, err := server.RunClaimedTokenCreate(ctx, cfg, options)
+		if err != nil {
+			return fmt.Errorf("token create: %w", err)
+		}
+		defer secret.Wipe(raw)
+		return writeToken(hostadmin.Metadata{TenantID: tenantID}, raw)
+	}
+	// The host socket of a running embedded service was not found for this
+	// configuration. Opening the bundled datastore now would start a separate,
+	// new installation if the service runs from another working directory or
+	// configuration, and its token would not work against the running service.
+	if !server.TokenCreateUsesExternalStore(cfg) {
+		if addr, answering := serviceAnswering(cfg); answering {
+			return fmt.Errorf("token create: a service is answering on %s, but this configuration's data directory (%s) has no running trstctl host socket. "+
+				"Run the command with the running service's working directory, configuration and operating-system account, so the token is created in that installation, "+
+				"or stop the service first", addr, localStateDir(cfg))
+		}
 	}
 	raw, err := server.RunTokenCreate(ctx, cfg, options)
 	if err != nil {
@@ -575,6 +803,59 @@ func runToken(ctx context.Context, args []string, getenv func(string) string, st
 	defer secret.Wipe(raw)
 
 	return writeToken(hostadmin.Metadata{}, raw)
+}
+
+// localStateDir is where a running service's host socket would be.
+func localStateDir(cfg *config.Config) string {
+	if cfg.NATS.Mode == config.NATSExternal {
+		return cfg.Postgres.DataDir
+	}
+	return cfg.NATS.StoreDir
+}
+
+// hostCommandIdentity names who runs the command on this host: the operating-system user, or the
+// person behind sudo when there is one, and the host name. A token records both.
+func hostCommandIdentity() (user, host string) {
+	if name := strings.TrimSpace(os.Getenv("SUDO_USER")); name != "" {
+		user = name
+	} else if current, err := osuser.Current(); err == nil {
+		user = current.Username
+	}
+	host, _ = os.Hostname()
+	return strings.TrimSpace(user), strings.TrimSpace(host)
+}
+
+// printCreatedToken prints the raw token ONCE, to stdout only, so it can be
+// captured by a pipe; it is never logged or stored (only its hash is persisted).
+// Operator guidance goes to stderr so `... | read TOKEN` gets the bare secret.
+func printCreatedToken(stdout, stderr io.Writer, tenantID, subject string, claimed bool, raw []byte) error {
+	_, _ = fmt.Fprintf(stderr, "Created a tenant-scoped API token for tenant %s (subject %q).\n", tenantID, subject)
+	_, _ = fmt.Fprintln(stderr, "Store it now — it is shown only once and cannot be recovered. Use it as: Authorization: Bearer <token>")
+	if !claimed {
+		_, _ = fmt.Fprintln(stderr, api.OtherOrganizationSignInAdvice)
+	}
+	if _, err := stdout.Write(raw); err != nil {
+		return fmt.Errorf("token create: write token: %w", err)
+	}
+	if _, err := stdout.Write([]byte("\n")); err != nil {
+		return fmt.Errorf("token create: write token newline: %w", err)
+	}
+	return nil
+}
+
+// serviceAnswering reports whether something accepts connections on the
+// configured server address, on this host.
+func serviceAnswering(cfg *config.Config) (string, bool) {
+	addr := cfg.Server.Addr
+	if strings.HasPrefix(addr, ":") {
+		addr = "127.0.0.1" + addr
+	}
+	conn, err := net.DialTimeout("tcp", addr, 500*time.Millisecond)
+	if err != nil {
+		return addr, false
+	}
+	_ = conn.Close()
+	return addr, true
 }
 
 const (
@@ -592,21 +873,50 @@ func healthProbe(cfg *config.Config) error {
 // readyProbe makes a GET to the local control plane's /readyz and returns nil only
 // on a 2xx. It is what Kubernetes readiness execs so dependency outages remove the
 // pod from rotation without killing the process.
-func readyProbe(cfg *config.Config) error {
-	return controlPlaneProbe(cfg, readyProbePath, "readiness check")
+func readyProbe(cfg *config.Config, stdout io.Writer) error {
+	var answer readyAnswer
+	if err := controlPlaneProbe(cfg, readyProbePath, "readiness check", &answer); err != nil {
+		return err
+	}
+	return answer.report(stdout)
+}
+
+// readyAnswer is what /readyz says about stopped organizations.
+type readyAnswer struct {
+	Stopped    int  `json:"stopped_organizations"`
+	Newer      int  `json:"stopped_by_newer_version"`
+	NoneServed bool `json:"no_organization_served"`
+}
+
+// report prints why organizations are stopped, and fails when none can be served.
+func (a readyAnswer) report(stdout io.Writer) error {
+	if a.Stopped == 0 {
+		return nil
+	}
+	reason := fmt.Sprintf("%d organization(s) stopped: a record of their history cannot be applied", a.Stopped)
+	if a.Newer > 0 {
+		reason += fmt.Sprintf("; %d stopped at a record of a newer version of trstctl, so start the newer version again", a.Newer)
+	} else {
+		reason += "; follow docs/runbooks/poisoned-event-quarantine.md"
+	}
+	if a.NoneServed {
+		return fmt.Errorf("readiness check: no organization can be served. %s", reason)
+	}
+	_, err := fmt.Fprintln(stdout, reason)
+	return err
 }
 
 // controlPlaneProbe matches the server's transport: HTTPS for the TLS modes, over
 // a loopback probe client pinned to the certificate the listener serves (internal
 // mode's published trust file, or file mode's certificate file), and plaintext
 // only when TLS is explicitly disabled.
-func controlPlaneProbe(cfg *config.Config, path, label string) error {
+func controlPlaneProbe(cfg *config.Config, path, label string, answer ...any) error {
 	host := cfg.Server.Addr
 	if strings.HasPrefix(host, ":") {
 		host = "127.0.0.1" + host
 	}
 	if cfg.Server.TLS.Mode == config.TLSDisabled {
-		return probeURL(netsec.InsecureLoopbackClient(3*time.Second), "http://"+host+path, label)
+		return probeURL(netsec.InsecureLoopbackClient(3*time.Second), "http://"+host+path, label, answer...)
 	}
 	servedFile := cfg.Server.TLS.CertFile
 	if cfg.Server.TLS.Mode == config.TLSInternal {
@@ -620,10 +930,11 @@ func controlPlaneProbe(cfg *config.Config, path, label string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", label, err)
 	}
-	return probeURL(client, "https://"+host+path, label)
+	return probeURL(client, "https://"+host+path, label, answer...)
 }
 
-func probeURL(client *http.Client, url, label string) error {
+// probeURL fails on a status outside 2xx, and reads a successful answer into answer.
+func probeURL(client *http.Client, url, label string, answer ...any) error {
 	resp, err := client.Get(url)
 	if err != nil {
 		return fmt.Errorf("%s: %w", label, err)
@@ -632,7 +943,33 @@ func probeURL(client *http.Client, url, label string) error {
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("%s: status %d", label, resp.StatusCode)
 	}
+	for _, into := range answer {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(into); err != nil {
+			return fmt.Errorf("%s: read the answer: %w", label, err)
+		}
+	}
 	return nil
+}
+
+// tenantDNSNamespacesSummary lists the DNS names the built-in CA signs for each
+// organization. Whether each listed organization is registered needs the
+// database, so this check cannot say; the list gives each one to compare with
+// the organizations that were registered.
+func tenantDNSNamespacesSummary(grants tenantnames.Grants) string {
+	if len(grants) == 0 {
+		return "ca.tenant_dns_namespaces: none assigned. The built-in CA signs any name for a single organization; with a second one it signs only assigned names\n"
+	}
+	ids := make([]string, 0, len(grants))
+	for id := range grants {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var b strings.Builder
+	b.WriteString("ca.tenant_dns_namespaces: names the built-in CA signs for each organization (registration of the organizations is not checked here)\n")
+	for _, id := range ids {
+		fmt.Fprintf(&b, "  %s: %s\n", id, strings.Join(grants[id], ", "))
+	}
+	return b.String()
 }
 
 // configSummary renders the effective configuration for an operator, with any
@@ -643,7 +980,11 @@ func probeURL(client *http.Client, url, label string) error {
 func runObjectStoreBackupCommand(ctx context.Context, cfg *config.Config, flags rootFlags, stdout io.Writer) (bool, error) {
 	switch {
 	case flags.fullBackupUpload != "":
-		set, err := server.UploadFullBackupSet(ctx, cfg, flags.fullBackupUpload)
+		dir, err := newestBackupSetDir(flags.fullBackupUpload)
+		if err != nil {
+			return true, fmt.Errorf("full backup upload: %w", err)
+		}
+		set, err := server.UploadFullBackupSet(ctx, cfg, dir)
 		if err != nil {
 			return true, fmt.Errorf("full backup upload: %w", err)
 		}
@@ -688,6 +1029,7 @@ func configSummary(cfg *config.Config) string {
 	if cfg.CA.PublicCertFile != "" {
 		fmt.Fprintf(&b, "ca.public_cert_file: %s\n", cfg.CA.PublicCertFile)
 	}
+	b.WriteString(tenantDNSNamespacesSummary(cfg.CA.TenantDNSNamespaces))
 	fmt.Fprintf(&b, "postgres.mode: %s\n", cfg.Postgres.Mode)
 	if cfg.Postgres.Mode == config.PostgresExternal {
 		fmt.Fprintf(&b, "postgres.dsn: %s\n", redact(cfg.Postgres.DSN))
@@ -696,7 +1038,10 @@ func configSummary(cfg *config.Config) string {
 	}
 	fmt.Fprintf(&b, "nats.mode: %s\n", cfg.NATS.Mode)
 	if cfg.Postgres.Mode == config.PostgresBundled {
-		b.WriteString("The bundled PostgreSQL evaluation cannot run --upgrade-preflight, --backup, --full-backup-dir or the restore commands. Plan external PostgreSQL and external NATS for recoverable deployments.\n")
+		b.WriteString("The bundled PostgreSQL evaluation cannot run --upgrade-preflight, --backup, --full-backup-dir or --full-restore-dir. Production recovery requires external PostgreSQL and external NATS.\n")
+		if cfg.NATS.Mode == config.NATSEmbedded {
+			b.WriteString("For a stopped installation with local evaluation storage, run trstctl standalone --help for encrypted backup, upgrade checks and restore.\n")
+		}
 	} else if cfg.NATS.Mode == config.NATSEmbedded {
 		b.WriteString("Backup and restore commands require external NATS in addition to external PostgreSQL.\n")
 	}
@@ -728,12 +1073,26 @@ func configSummary(cfg *config.Config) string {
 		fmt.Fprintf(&b, "secrets.auth_token_tenant_id: %s\n", cfg.Secrets.AuthTokenTenantID)
 		fmt.Fprintf(&b, "secrets.auth_token_scopes: %s\n", strings.Join(cfg.Secrets.AuthTokenScopes, ","))
 	}
+	b.WriteString(policySecretsAndMachineAuthSummary(cfg))
 	fmt.Fprintf(&b, "signer.mode: %s\n", cfg.Signer.Mode)
 	fmt.Fprintf(&b, "signer.allow_insecure_dev_nonlinux: %t\n", cfg.Signer.AllowInsecureDevNonLinux)
 	if cfg.Signer.Mode == config.SignerExternal {
 		fmt.Fprintf(&b, "signer.socket: %s\n", cfg.Signer.Socket)
 	}
-	fmt.Fprintf(&b, "ca.cert_file: %s\n", cfg.CA.CertFile)
+	switch {
+	case cfg.CA.PublicationBaseURL != "":
+		fmt.Fprintf(&b, "ca.publication: %s (issuer, CRL and OCSP configured, reachability unchecked)\n", cfg.CA.PublicationBaseURL)
+	case len(cfg.CA.IssuerURLs)+len(cfg.CA.CRLDistributionPoints)+len(cfg.CA.OCSPServers) != 0:
+		fmt.Fprintf(&b, "ca.publication: custom addresses issuer=%d crl=%d ocsp=%d (reachability unchecked)\n", len(cfg.CA.IssuerURLs), len(cfg.CA.CRLDistributionPoints), len(cfg.CA.OCSPServers))
+	default:
+		b.WriteString("ca.publication: offline (no issuer, CRL or OCSP links on built-in CA leaves). Set TRSTCTL_CA_PUBLICATION_BASE_URL to an origin clients can reach.\n")
+	}
+	if addr := cfg.CA.PublicationHTTPAddr; addr != "" {
+		fmt.Fprintf(&b, "ca.publication_http_addr: %s (plain HTTP, CRL, OCSP and CA certificates only)\n", addr)
+		if cfg.CA.PublicationBaseURL == "" && cfg.CA.HierarchyRevocationBaseURL == "" {
+			b.WriteString("  no certificate will point at it: set TRSTCTL_CA_PUBLICATION_BASE_URL and TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL to its http:// address\n")
+		}
+	}
 	// Served issuance protocols (EXC-WIRE-02): show which RFC protocols the binary
 	// will mount. They activate only when an issuing CA is provisioned (a signer is
 	// configured), and config validation requires a tenant before startup (AN-1).
@@ -747,12 +1106,18 @@ func configSummary(cfg *config.Config) string {
 	fmt.Fprintf(&b, "protocols.scep.enabled: %t\n", protocols.SCEP.Enabled)
 	fmt.Fprintf(&b, "protocols.cmp.enabled: %t\n", protocols.CMP.Enabled)
 	if protocols.CMP.Enabled {
+		if strings.TrimSpace(protocols.CMPClientTrustAnchorFile) == "" {
+			b.WriteString("protocols.cmp.client_trust_anchors: unset (enrollment refused)\n")
+		} else {
+			b.WriteString("protocols.cmp.client_trust_anchors: configured\n")
+		}
 		fmt.Fprintf(&b, "protocols.cmp.allow_ra_enrollment: %t\n", protocols.CMPAllowRAEnrollment)
 	}
 	fmt.Fprintf(&b, "protocols.tsa.enabled: %t\n", protocols.TSA.Enabled)
 	fmt.Fprintf(&b, "protocols.spiffe.enabled: %t\n", protocols.SPIFFE.Enabled)
 	if protocols.SPIFFE.Enabled {
 		fmt.Fprintf(&b, "protocols.spiffe.trust_domain: %s\n", protocols.SPIFFE.TrustDomain)
+		fmt.Fprintf(&b, "protocols.spiffe.socket_path: %s\n", server.SPIFFESocketPath(protocols.SPIFFE))
 	}
 	fmt.Fprintf(&b, "protocols.ssh.enabled: %t\n", protocols.SSH.Enabled)
 	// Served agent steady-state channel (WIRE-004 / OPS-005): these are
@@ -781,10 +1146,16 @@ func configSummary(cfg *config.Config) string {
 		}
 		fmt.Fprintf(&b, "auth.oidc.tenant_mapping: %s\n", mode)
 	}
-	// Served AI / RCA / NL-query / MCP surface (SURFACE-003): show whether the binary
-	// mounts /api/v1/ai/* + /api/v1/mcp/* (read-only, tenant-scoped). The AI model is
-	// air-gapped/opt-in by default, so this reports the surface, not any model endpoint.
+	// Show host settings only. A configured service may still lack a target,
+	// an eligible recipient, or a caller with the required permissions.
 	fmt.Fprintf(&b, "ai.enable_api: %t\n", cfg.AI.EnableAPI)
+	fmt.Fprintf(&b, "ai.mcp_write_tools: %t\n", cfg.AI.MCPWriteTools)
+	fmt.Fprintf(&b, "pam.enabled: %t\n", cfg.PAM.Enabled)
+	fmt.Fprintf(&b, "pam.allow_empty_targets: %t\n", cfg.PAM.AllowEmptyTargets)
+	fmt.Fprintf(&b, "pam.required_approvals: %d\n", cfg.PAM.RequiredApprovals)
+	fmt.Fprintf(&b, "notifications.email.enabled: %t\n", cfg.Notifications.Email.Enabled)
+	fmt.Fprintf(&b, "notifications.email.named_recipients: %t\n", cfg.Notifications.Email.NamedRecipients)
+	fmt.Fprintf(&b, "notifications.email.certificate_owner_notices: %t\n", cfg.Notifications.Email.CertificateOwnerNotices)
 	fmt.Fprintf(&b, "telemetry.enabled: %t\n", cfg.Telemetry.Enabled)
 	if cfg.Telemetry.Enabled {
 		fmt.Fprintf(&b, "telemetry.endpoint: %s\n", cfg.Telemetry.Endpoint)
@@ -1009,8 +1380,8 @@ func redactKeywordValueDSN(conn string) (string, bool) {
 // older, looser file or directory is tightened too (C0466). Best effort: a missing path
 // is skipped and the backup itself already reported any real failure.
 func tightenBackupMode(path string, mode os.FileMode) {
-	if info, err := os.Stat(path); err == nil && info.Mode().Perm()&^mode != 0 {
-		_ = os.Chmod(path, info.Mode().Perm()&mode)
+	if info, err := os.Stat(path); err == nil && info.Mode().Perm()&^mode != 0 { // #nosec G703 -- the operator's own backup path from the command line (CWE-22)
+		_ = os.Chmod(path, info.Mode().Perm()&mode) // #nosec G703 -- only takes rights away from the operator's own backup path (CWE-22)
 	}
 }
 
@@ -1034,4 +1405,15 @@ func waitForFile(ctx context.Context, path string, wait time.Duration) error {
 		case <-tick.C:
 		}
 	}
+}
+
+// fullRestoreNextSteps is what a finished restore says last: to which moment
+// the deployment went back, what that undid, and what to do next.
+func fullRestoreNextSteps(cutAt time.Time) string {
+	return fmt.Sprintf("Restored to %s. Whatever was revoked, removed or changed after that time is undone: a revoked certificate is active again, and a person or token that you removed can sign in again.\n"+
+		"Next:\n"+
+		"  1. Start one replica and wait until it is ready, then start the others.\n"+
+		"  2. Check, in this order: revocations (trstctl-cli revocation compare --crl <the last CRL you still hold>), people and tokens, certificates issued after that time, settings.\n"+
+		"     The checklist is in docs/disaster-recovery.md, section \"After a restore\".\n",
+		cutAt.UTC().Format(time.RFC3339))
 }

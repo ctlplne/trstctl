@@ -1,0 +1,14 @@
+# Add ahead of any rule that drops these requests.
+- level: Metadata
+  users: ["system:serviceaccount:ci:ci-deployer"]
+- level: Metadata
+  resources:
+  - group: ""
+    resources: ["secrets"]
+  namespaces: ["ci"]
+- level: Metadata
+  verbs: ["list", "watch"]
+  resources:
+  - group: ""
+    resources: ["secrets"]
+  namespaces: [""]

@@ -1,3 +1,4 @@
+import { asServed } from "@/test/asServed";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -61,7 +62,7 @@ describe("AUD-51 self-contained audit downloads", () => {
   beforeEach(() => {
     apiMock.me.mockReset().mockResolvedValue({ subject: "auditor", tenant_id: "t1", email: "auditor@example.test" });
     apiMock.auditWindow.mockReset().mockResolvedValue({ events: [] });
-    apiMock.exportAudit.mockReset().mockResolvedValue(envelope);
+    apiMock.exportAudit.mockReset().mockResolvedValue(asServed(envelope));
   });
 
   it("shows the external timestamp and saves the complete canonical envelope", async () => {
@@ -83,5 +84,52 @@ describe("AUD-51 self-contained audit downloads", () => {
     const saved = JSON.parse(decodeURIComponent(href.slice(href.indexOf(",") + 1)));
     expect(saved).toEqual(envelope);
     expect(saved.anchor.token.der).toBe("cmZjMzE2MS10b2tlbg==");
+    expect(screen.getByText(/trstctl-cli audit verify --artifact/)).toHaveTextContent("--tsa-root tsa-root.pem --require-anchor");
+  });
+
+  it("puts the download ahead of a long compact signature, with no fictitious timestamp or actor", async () => {
+    const user = userEvent.setup();
+    const unanchored = {
+      ...envelope,
+      bundle: "header." + "A".repeat(56000) + ".signature",
+      anchor: { kind: "", chain_head: envelope.chain_head, anchored_at: "0001-01-01T00:00:00Z", detail: "No authority configured — local signing only." },
+    };
+    apiMock.exportAudit.mockResolvedValue(asServed(unanchored));
+    apiMock.auditWindow.mockResolvedValue({ events: [{ sequence: 74, type: "ca.crl.published", tenant_id: "t1", time: "2026-12-17T00:00:00Z" }] });
+    renderAudit();
+    await user.click(await screen.findByText("Signatures and evidence export"));
+    await user.click(await screen.findByRole("button", { name: "Export evidence" }));
+    const link = await screen.findByRole("link", { name: "Download signed bundle" });
+    expect(link).toHaveFocus();
+    const disclosure = screen.getByText("Inspect signed text").closest("details")!;
+    expect(disclosure).not.toHaveAttribute("open");
+    expect(disclosure).toHaveTextContent(unanchored.bundle);
+    expect(link.compareDocumentPosition(disclosure) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(/0001-01-01/)).not.toBeInTheDocument();
+    expect(screen.getByText("No external timestamp")).toBeInTheDocument();
+    expect(screen.getByText("No actor recorded")).toBeInTheDocument();
+    expect(screen.getByText(unanchored.anchor.detail)).toBeInTheDocument();
+    expect(screen.getByText(/trstctl-cli audit verify --artifact/)).not.toHaveTextContent("--tsa-root");
+    const href = link.getAttribute("href")!;
+    const contents = decodeURIComponent(href.slice(href.indexOf(",") + 1));
+    expect(JSON.parse(contents)).toEqual(unanchored);
+    expect(screen.getByText(String(new TextEncoder().encode(contents).length))).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Export format"), "ndjson");
+    expect(screen.queryByRole("link", { name: "Download signed bundle" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["a different chain", { ...envelope.anchor, chain_head: "different-head" }],
+    ["a conflicting submillisecond time", { ...envelope.anchor, anchored_at: "2026-08-12T11:30:00.000001Z" }],
+  ])("does not present a timestamp for %s as proof for this bundle", async (_, anchor) => {
+    const user = userEvent.setup();
+    apiMock.exportAudit.mockResolvedValue(asServed({ ...envelope, anchor }));
+    renderAudit();
+    await user.click(await screen.findByText("Signatures and evidence export"));
+    await user.click(await screen.findByRole("button", { name: "Export evidence" }));
+    await screen.findByRole("link", { name: "Download signed bundle" });
+    expect(screen.queryByText(envelope.anchor.anchored_at)).not.toBeInTheDocument();
+    expect(screen.getByText("Check timestamp evidence")).toBeInTheDocument();
+    expect(screen.getByText(/trstctl-cli audit verify --artifact/)).toHaveTextContent("--require-anchor");
   });
 });

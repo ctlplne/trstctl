@@ -68,12 +68,19 @@ func startInventorySteps(ctx context.Context, steps []inventoryStep) <-chan stru
 			if ctx.Err() != nil {
 				return
 			}
-			scanCtx, stop := inventoryScanContext(ctx)
-			err := step.run(scanCtx)
-			stop()
+			err := runInventoryReport(ctx, step.run)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "trstctl-agent: %s report failed: %v\n", step.name, err)
 			}
 		}
 	})
+}
+
+// runInventoryReport runs one inventory scan and report under its own scan deadline. A
+// report that the control plane did not take is sent again by the inventoryResender, without
+// another scan.
+func runInventoryReport(ctx context.Context, run func(context.Context) error) error {
+	scanCtx, stop := inventoryScanContext(ctx)
+	defer stop()
+	return run(scanCtx)
 }

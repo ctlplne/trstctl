@@ -8,17 +8,21 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"trstctl.com/trstctl/internal/api/problem"
+	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/inputtext"
+	"trstctl.com/trstctl/internal/issuancerequest"
 	"trstctl.com/trstctl/internal/mcpserver"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/rca"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenancy"
 	"trstctl.com/trstctl/internal/tenantseal"
 	"trstctl.com/trstctl/internal/usage"
 )
@@ -27,9 +31,19 @@ import (
 func (a *API) writeError(w http.ResponseWriter, err error) {
 	var ae *apiError
 	var profileNotActive *orchestrator.ProfileNotActiveError
+	var alreadyGranted *orchestrator.ApprovalAlreadyGrantedError
 	var nameHeld *store.TenantNameHeldError
 	var scopeHeld *store.RoutingScopeHeldError
+	var stopped *tenancy.Stopped
+	var undecidedPlace *orchestrator.PlaceUndecidedError
 	switch {
+	case errors.Is(err, orchestrator.ErrDecisionRequired):
+		a.writeProblem(w, problem.New(http.StatusForbidden, orchestrator.ErrDecisionRequired.Error()).WithExtension("code", "approval_required"))
+	case errors.Is(err, orchestrator.ErrOrderedRolloutOnly):
+		a.writeProblem(w, problem.New(http.StatusConflict, orchestrator.ErrOrderedRolloutOnly.Error()).WithExtension("code", "ordered_rollout"))
+	case errors.As(err, &stopped):
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, stopped.Error()).
+			WithExtension("code", tenancy.StoppedProblemCode))
 	case errors.Is(err, context.Canceled):
 		// The caller went away while a bounded datastore read was running (for
 		// example, a browser navigated to another workspace). That is not a
@@ -54,6 +68,25 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 		// status: wrapping it as 400 told the caller to change a request that
 		// was fine (the restore rehearsal's owner create, CI 41548425634).
 		writeDatastoreBusy(a, w)
+	case store.IsUnavailable(err):
+		writeDatastoreUnavailable(a, w)
+	case errors.As(err, &undecidedPlace):
+		// The caller may be unable to read the identities bound to this destination.
+		a.writeProblem(w, problem.New(http.StatusConflict, "A second person must approve this destination change. Request approval on the Connectors page before retrying.").WithExtension("code", "place_needs_approval"))
+	case errors.Is(err, crypto.ErrSignerUnavailable):
+		// No signature came back; the request is retryable once trstctl-signer
+		// answers again. The control plane restarts a child signer itself.
+		w.Header().Set("Retry-After", "5")
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
+			"the signer is unreachable; check that trstctl-signer is running, then retry the request").
+			WithExtension("code", "signer_unavailable"))
+	case errors.Is(err, store.ErrRestoreInProgress):
+		// No event is taken while a restore writes the history. The request gave
+		// up at once instead of waiting for the end of the restore.
+		w.Header().Set("Retry-After", "5")
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
+			"a full restore is in progress on this deployment; nothing was changed, repeat the request after it has ended").
+			WithExtension("code", "restore_in_progress"))
 	case errors.Is(err, store.ErrPrivacyHistoryOperationActive):
 		// A history rewrite (a subject erasure, in any tenant) holds the
 		// event log. The request gave up its worker instead of waiting it out.
@@ -79,6 +112,14 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
 			"the event history index is catching up; retry the request (a change with the same Idempotency-Key)").
 			WithExtension("code", "history_index_catching_up"))
+	case errors.Is(err, audit.ErrHistoryTooLong):
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, strings.TrimPrefix(err.Error(), "audit: ")).
+			WithExtension("code", "change_history_too_long"))
+	case errors.As(err, &alreadyGranted):
+		a.writeProblem(w, problem.New(http.StatusConflict, alreadyGranted.Error()).
+			WithExtension("code", orchestrator.ApprovalAlreadyGrantedCode).
+			WithExtension("approval_request_id", alreadyGranted.RequestID).
+			WithExtension("approval_status", string(ApprovalDispositionApproved)))
 	case errors.As(err, &ae):
 		p := problem.New(ae.status, ae.detail)
 		if secs, ok := ae.ext["retry_after_seconds"].(int); ok && secs > 0 {
@@ -118,6 +159,13 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrResourceAdmissionBusy):
 		w.Header().Set("Retry-After", "1")
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "resource creation is in progress; retry the same request"))
+	case errors.Is(err, events.ErrStorageFull):
+		// Retrying cannot help, so there is no Retry-After. The operator's log keeps the
+		// NATS server's own words.
+		a.logInternalError(w, err)
+		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
+			"the event log's storage is full, so nothing can be changed; an operator must give it more room").
+			WithExtension("code", "event_log_full"))
 	case errors.Is(err, events.ErrAppendPositionChanged):
 		// The event log kept advancing past the change's fence through every
 		// bounded retry. Nothing was recorded; the caller retries.
@@ -169,6 +217,14 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 		// message names the profile, its version and the refusal.
 		a.writeProblem(w, problem.New(http.StatusConflict, err.Error()).
 			WithExtension("code", "profile_refused"))
+	case errors.Is(err, ErrUnassignedTenantNames):
+		a.writeProblem(w, problem.New(http.StatusConflict, err.Error()).
+			WithExtension("code", "tenant_names_unassigned"))
+	case errors.Is(err, orchestrator.ErrBuiltInCANamesRefused):
+		// Only the deployment operator can assign names, so the message names
+		// the setting and the other ways to a certificate.
+		a.writeProblem(w, problem.New(http.StatusConflict, err.Error()).
+			WithExtension("code", "builtin_ca_names_refused"))
 	case errors.Is(err, orchestrator.ErrKeyCompromiseEffectNotRetryable):
 		a.writeProblem(w, problem.New(http.StatusConflict, err.Error()))
 	case errors.Is(err, orchestrator.ErrDiscoverySourceIdentityConflict):
@@ -177,6 +233,9 @@ func (a *API) writeError(w http.ResponseWriter, err error) {
 		a.writeProblem(w, problem.New(http.StatusConflict, "discovery schedule name or ID is already bound"))
 	case errors.Is(err, orchestrator.ErrDiscoveryScheduleInactive):
 		a.writeProblem(w, problem.New(http.StatusConflict, "discovery schedule is paused or retired"))
+	case errors.Is(err, issuancerequest.ErrStateConflict):
+		// A second approval of an approved request was a 500.
+		a.writeProblem(w, problem.New(http.StatusConflict, err.Error()).WithExtension("code", "issuance_request_state"))
 	case errors.Is(err, orchestrator.ErrInvalidTransition):
 		p := problem.New(http.StatusConflict, err.Error())
 		var te *orchestrator.TransitionError
@@ -237,7 +296,15 @@ func (a *API) writeJSON(w http.ResponseWriter, status int, v any) {
 	_, _ = w.Write(b)
 }
 
-func (a *API) notFound(w http.ResponseWriter, _ *http.Request) {
+func (a *API) notFound(w http.ResponseWriter, r *http.Request) {
+	if feature, absent := a.absentPaidFeature(r.URL.Path); absent {
+		a.writeProblem(w, paidFeatureRefusal(feature))
+		return
+	}
+	a.noSuchResource(w)
+}
+
+func (a *API) noSuchResource(w http.ResponseWriter) {
 	a.writeProblem(w, problem.New(http.StatusNotFound, "no such resource"))
 }
 
@@ -245,18 +312,21 @@ func (a *API) notFound(w http.ResponseWriter, _ *http.Request) {
 // or license tier. The route is hidden on purpose, so a deployment without the
 // service does not expose a dormant mutating route: the status stays 404, and a
 // caller who is signed in and holds the route's permission is told which service
-// is missing. Anyone else gets the same bare "no such resource" as any unknown
-// path, so the route's existence is not disclosed.
+// or license is missing. Anyone else gets the same bare "no such resource" as
+// any unknown path, so the route's existence is not disclosed.
 func (a *API) routeNotAttached(r route) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		principal, err := a.principal(req)
 		if err != nil || r.perm == "" || !principal.Can(r.perm, authz.Scope{TenantID: principal.TenantID}) {
-			a.notFound(w, req)
+			a.noSuchResource(w)
 			return
 		}
 		detail := "this operation's service is not attached in this deployment"
 		if ok, why := a.runtimeRouteAvailability(r, principal.TenantID); !ok && why != "" {
 			detail = why
+		}
+		if feature, absent := a.absentPaidFeature(req.URL.Path); absent {
+			detail += " " + needsLicense(feature)
 		}
 		a.writeProblem(w, problem.New(http.StatusNotFound, detail).WithExtension("code", "service_not_attached"))
 	}
@@ -265,6 +335,14 @@ func (a *API) routeNotAttached(r route) http.HandlerFunc {
 // writeDatastoreBusy answers a bounded-latency datastore failure (pool
 // saturation or a server-side statement deadline) with a structured 503, so
 // the caller retries rather than hanging or reading a 500 (OPS-TIMEOUTS-001).
+// writeDatastoreUnavailable answers while the datastore cannot be reached or
+// is restarting: retryable, and never the caller's fault.
+func writeDatastoreUnavailable(a *API, w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "5")
+	a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "the datastore is unavailable or restarting; retry the request").
+		WithExtension("code", "datastore_unavailable"))
+}
+
 func writeDatastoreBusy(a *API, w http.ResponseWriter) {
 	w.Header().Set("Retry-After", "1")
 	a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "datastore is busy; the request was bounded by its acquire/statement deadline — retry"))

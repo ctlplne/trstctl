@@ -5,8 +5,9 @@ import { Dialog } from "@/components/Dialog";
 import { Button } from "@/components/ui/button";
 import { hasAnyPermission } from "@/lib/access";
 import { api, type Me } from "@/lib/api";
-import { appRoutePaths, contextualRouteItems, navGroups, navSpaces, permissionAnyForPath, primaryNavItems, spaceForRoute } from "@/lib/navigation";
-import { useGlobalSearch, type GlobalSearchResult } from "@/lib/search";
+import { consoleRoutePaths, contextualRouteItems, navGroups, navSpaces, permissionAnyForPath, primaryNavItems, spaceForRoute } from "@/lib/navigation";
+import { useGlobalSearch, type GlobalSearchResult, type SearchSource } from "@/lib/search";
+import { answers, pageWords, searchPlaces } from "@/lib/searchWords";
 import { Eyebrow } from "@/components/typography";
 import { cn } from "@/lib/utils";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
@@ -22,13 +23,17 @@ interface RouteCommand {
    * the plain "Routes" heading. */
   spaceLabel: string;
   spaceOrder: number;
+  words: string;
 }
 
 interface ActionCommand {
   id: string;
   label: string;
   description: string;
-  permissionAny?: string[];
+  permissionAny?: readonly string[];
+  searchOnly?: boolean;
+  /** Everyday words that also find it. */
+  words?: string;
   run: () => void | Promise<void>;
 }
 
@@ -46,6 +51,13 @@ function titleFromPath(path: string): string {
     .split("-")
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
+}
+
+/** The title of the page that a tab or list belongs to. */
+function pageTitle(to: string): MessageKey {
+  const path = basePath(to);
+  const item = [...primaryNavItems, ...navGroups.flatMap((group) => group.items), ...contextualRouteItems].find((entry) => basePath(entry.to) === path);
+  return item?.labelKey ?? "nav.item.dashboard";
 }
 
 function basePath(to: string): string {
@@ -79,7 +91,7 @@ function routeCommands(t: (key: MessageKey, values?: Record<string, string | num
   const homeMeta = { label: t("nav.space.home"), order: 0 };
   const fallbackMeta = { label: t("command.routes"), order: navSpaces.length + 1 };
 
-  return appRoutePaths
+  return consoleRoutePaths
     .filter((path) => hasAnyPermission(user, permissionAnyForPath(path)))
     .map((path) => {
       const nav = labels.get(path);
@@ -93,6 +105,7 @@ function routeCommands(t: (key: MessageKey, values?: Record<string, string | num
         to: path,
         spaceLabel: meta.label,
         spaceOrder: meta.order,
+        words: pageWords[path] ? t(pageWords[path]) : "",
       };
     });
 }
@@ -100,7 +113,7 @@ function routeCommands(t: (key: MessageKey, values?: Record<string, string | num
 function matchesRoute(command: RouteCommand, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return [command.label, command.description, command.to].some((value) => value.toLowerCase().includes(needle));
+  return command.to.toLowerCase().includes(needle) || answers(needle, [command.label, command.description, command.words]);
 }
 
 function routeScore(command: RouteCommand, query: string): number {
@@ -118,8 +131,17 @@ function routeScore(command: RouteCommand, query: string): number {
 
 function matchesAction(command: ActionCommand, query: string): boolean {
   const needle = query.trim().toLowerCase();
-  if (!needle) return true;
-  return [command.label, command.description].some((value) => value.toLowerCase().includes(needle));
+  if (!needle) return !command.searchOnly;
+  // Match check-out, checkout and check out on task links. Keep literal
+  // matching for actions that execute a change, including discovery.
+  const compact = (value: string) => value.replace(/[\s\u2010-\u2015-]+/gu, "");
+  const term = compact(needle);
+  return (
+    [command.label, command.description].some(
+      (value) => value.toLowerCase().includes(needle) || (command.searchOnly && term.length > 0 && compact(value.toLowerCase()).includes(term)),
+    ) ||
+    (!!command.words && answers(needle, [command.label, command.words]))
+  );
 }
 
 function useDebouncedValue<T>(value: T, ms: number): T {
@@ -139,14 +161,14 @@ export function CommandPalette({ open, onClose, returnFocusRef, user }: CommandP
   const [query, setQuery] = useState("");
   const debouncedQuery = useDebouncedValue(query, 250);
   const debouncedTrimmed = debouncedQuery.trim();
-  const search = useGlobalSearch(debouncedQuery, { enabled: open && debouncedTrimmed.length > 0 });
+  const search = useGlobalSearch(debouncedQuery, { user, enabled: open && debouncedTrimmed.length > 0 });
   const commands = useMemo(() => routeCommands(t, user), [t, user]);
   const actions = useMemo<ActionCommand[]>(
     () => [
       {
         id: "action:issue-credential",
         label: translateNow("source.issue.credential.ab0616c48f"),
-        description: translateNow("source.open.the.self.service.request.workflow.a5dd4f8af7"),
+        description: t("command.action.issueCertificate"),
         permissionAny: ["certs:request"],
         run: () => {
           navigate("/request");
@@ -221,8 +243,46 @@ export function CommandPalette({ open, onClose, returnFocusRef, user }: CommandP
           onClose();
         },
       },
+      ...[
+        { to: "/certificates?import=new", label: t("command.action.importTitle"), description: t("command.action.importBody") },
+        { to: "/posture?task=cbom", label: t("command.action.cbomTitle"), description: t("command.action.cbomBody") },
+        { to: "/admin/privileged-access?task=pam", label: t("command.action.pamTitle"), description: t("command.action.pamBody") },
+        { to: "/admin/privileged-access?task=checkout", label: t("command.action.checkoutTitle"), description: t("command.action.checkoutBody") },
+        { to: "/admin/privileged-access?task=break-glass", label: t("command.action.breakGlassTitle"), description: t("command.action.breakGlassBody") },
+      ].map(({ to, label, description }) => ({
+        id: `navigate:${to}`,
+        label,
+        description,
+        searchOnly: true,
+        permissionAny: permissionAnyForPath(to),
+        run: () => {
+          navigate(to);
+          onClose();
+        },
+      })),
     ],
     [navigate, onClose, t],
+  );
+  // Tabs and lists of pages, shown only when a search matches them.
+  const places = useMemo<ActionCommand[]>(
+    () =>
+      searchPlaces.map((place) => ({
+        id: `place:${place.to}`,
+        label: t(place.labelKey),
+        description: t("command.routeDescription", { group: t(pageTitle(place.to)) }),
+        words: t(place.wordsKey),
+        searchOnly: true,
+        permissionAny: permissionAnyForPath(place.to),
+        run: () => {
+          navigate(place.to);
+          onClose();
+        },
+      })),
+    [navigate, onClose, t],
+  );
+  const filteredPlaces = useMemo(
+    () => places.filter((place) => hasAnyPermission(user, place.permissionAny) && matchesAction(place, query)),
+    [places, query, user],
   );
   const filteredRoutes = useMemo(
     () =>
@@ -253,8 +313,9 @@ export function CommandPalette({ open, onClose, returnFocusRef, user }: CommandP
   // types, or immediately for a read-only user who has no permitted actions.
   // This keeps 42 destinations searchable without making the first view feel
   // like a sitemap.
-  const showRoutes = query.trim().length > 0 || filteredActions.length === 0;
-  const choices: Array<ActionCommand | RouteCommand | GlobalSearchResult> = [...filteredActions, ...filteredRoutes, ...search.results];
+  const [allPages, setAllPages] = useState(false);
+  const showRoutes = query.trim().length > 0 || allPages || filteredActions.length === 0;
+  const choices: Array<ActionCommand | RouteCommand | GlobalSearchResult> = [...filteredActions, ...filteredPlaces, ...filteredRoutes, ...search.results];
   const titleId = "command-palette-title";
   const descriptionId = "command-palette-description";
 
@@ -262,6 +323,7 @@ export function CommandPalette({ open, onClose, returnFocusRef, user }: CommandP
     if (!open) return;
     return () => {
       setQuery("");
+      setAllPages(false);
     };
   }, [open]);
 
@@ -328,6 +390,13 @@ export function CommandPalette({ open, onClose, returnFocusRef, user }: CommandP
             ))}
           </PaletteSection>
         )}
+        {filteredPlaces.length > 0 && (
+          <PaletteSection title={t("command.places")}>
+            {filteredPlaces.map((command) => (
+              <PaletteButton key={command.id} label={command.label} description={command.description} onClick={() => void activate(command)} />
+            ))}
+          </PaletteSection>
+        )}
         {showRoutes &&
           routeSections.map((section) => (
             <PaletteSection key={section.label} title={section.label}>
@@ -340,7 +409,11 @@ export function CommandPalette({ open, onClose, returnFocusRef, user }: CommandP
             commands so a result cannot move between pointer down and up. */}
         <div role="status">
           {search.loading && <p className="px-3 py-2 text-sm text-muted-foreground">{t("command.searchingInventory")}</p>}
-          {search.unavailableSources.length > 0 && <p className="px-3 py-2 text-xs text-muted-foreground">{t("command.sourcesUnavailable")}</p>}
+          {search.unavailableSources.length > 0 && (
+            <p className="px-3 py-2 text-xs text-muted-foreground">
+              {t("command.sourcesUnavailable", { sources: search.unavailableSources.map((source) => t(sourceLabels[source])).join(", ") })}
+            </p>
+          )}
         </div>
         {search.results.length > 0 && (
           <PaletteSection title={t("command.inventory")}>
@@ -352,9 +425,49 @@ export function CommandPalette({ open, onClose, returnFocusRef, user }: CommandP
                 onClick={() => activate(result)}
               />
             ))}
+            {search.more.map((more) => (
+              <PaletteButton
+                key={`more:${more.source}`}
+                label={t("command.moreResults", { source: t(sourceLabels[more.source]) })}
+                description={t("command.moreResultsDescription")}
+                onClick={() => {
+                  navigate(more.to);
+                  onClose();
+                }}
+              />
+            ))}
           </PaletteSection>
         )}
-        {!search.loading && choices.length === 0 && <p className="px-3 py-6 text-center text-sm text-muted-foreground">{t("command.noResults")}</p>}
+        {!search.loading && choices.length === 0 && (
+          <div className="grid justify-items-center gap-3 px-3 py-6">
+            <p className="text-center text-sm text-muted-foreground">{t("command.noResults")}</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setQuery("");
+                  setAllPages(true);
+                  inputRef.current?.focus();
+                }}
+              >
+                {t("command.noResults.allPages")}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  navigate("/journeys");
+                  onClose();
+                }}
+              >
+                {t("command.noResults.guided")}
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
     </Dialog>
   );
@@ -391,6 +504,15 @@ function PaletteButton({ description, label, onClick }: { description: string; l
   );
 }
 
+const sourceLabels: Record<SearchSource, MessageKey> = {
+  sshKeys: "command.source.sshKeys",
+  agents: "command.source.agents",
+  certificates: "command.source.certificates",
+  identities: "command.source.identities",
+  issuers: "command.source.issuers",
+  secrets: "command.source.secrets",
+};
+
 function kindLabel(kind: GlobalSearchResult["kind"], t: (key: MessageKey) => string): string {
   switch (kind) {
     case "certificate":
@@ -403,5 +525,7 @@ function kindLabel(kind: GlobalSearchResult["kind"], t: (key: MessageKey) => str
       return t("search.kind.secret");
     case "agent":
       return "Agent";
+    case "sshKey":
+      return t("discovery.kind.sshKey");
   }
 }

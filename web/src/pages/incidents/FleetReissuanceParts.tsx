@@ -1,3 +1,6 @@
+import { Link } from "react-router-dom";
+import { useIdentityNames } from "@/components/identityNames";
+import { isOfflineRoot } from "@/lib/caAuthority";
 import { useEffect, useMemo, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Download, Pause, Play, Plus, RotateCcw, Trash2 } from "lucide-react";
@@ -136,10 +139,11 @@ function FleetReissuanceConfigurationBody({ initialReason, running, onStart }: F
   }, [initialReason, setValue]);
 
   const issuers = (issuersQuery.data ?? []).filter((issuer) => issuer.kind === "x509_ca");
-  const authorities = (authoritiesQuery.data?.items ?? []).filter((authority) => authority.status === "active");
+  const authorities = (authoritiesQuery.data?.items ?? []).filter((authority) => authority.status === "active" && !isOfflineRoot(authority));
   const identities = (identitiesQuery.data ?? []).filter(
     (identity) => identity.kind === "x509_certificate" && identity.issuer_id === issuerID && ["issued", "deployed", "renewing"].includes(identity.status),
   );
+  const nameOf = useIdentityNames(identities);
   const agents = (agentsQuery.data ?? []).filter((agent) => agent.status !== "offboarded");
   const loading = issuersQuery.loading || authoritiesQuery.loading || identitiesQuery.loading || agentsQuery.loading;
   const rosterError = issuersQuery.error || authoritiesQuery.error || identitiesQuery.error || agentsQuery.error;
@@ -207,7 +211,16 @@ function FleetReissuanceConfigurationBody({ initialReason, running, onStart }: F
     <div className="grid gap-4">
       {loading ? <LoadingState>{t("incidents.fleet.loadingSetup")}</LoadingState> : null}
       {rosterError ? <ErrorState title={t("incidents.fleet.setupUnavailable")}>{rosterError}</ErrorState> : null}
-      {!loading && !rosterError && setupBlocked ? (
+      {!loading && !rosterError && setupBlocked && issuers.length === 0 && authorities.length > 0 ? (
+        <UnavailableState title={t("incidents.fleet.ownCATitle")}>
+          <p>
+            {t("incidents.fleet.ownCA")}{" "}
+            <Link className="text-link underline" to="/ca-hierarchy">
+              {t("compromise.openCAs")}
+            </Link>
+          </p>
+        </UnavailableState>
+      ) : !loading && !rosterError && setupBlocked ? (
         <UnavailableState title={t("incidents.fleet.setupIncomplete")}>
           <ul className="list-disc ps-5">
             {issuers.length === 0 ? <li>{t("incidents.fleet.addIssuer")}</li> : null}
@@ -315,7 +328,7 @@ function FleetReissuanceConfigurationBody({ initialReason, running, onStart }: F
                               <option value="">{t("incidents.fleet.chooseIdentity")}</option>
                               {identities.map((identity) => (
                                 <option key={identity.id} value={identity.id}>
-                                  {identity.name} — {shortId(identity.id)}
+                                  {nameOf(identity.id, identity.name)} — {shortId(identity.id)}
                                 </option>
                               ))}
                             </Select>

@@ -23,7 +23,7 @@ var (
 )
 
 func TestDeployBindsClientSSLTemplate(t *testing.T) {
-	srv := a10test.New("admin", "s3cret")
+	srv := a10test.New("admin", "s3cret", "payments-client-ssl")
 	defer srv.Close()
 
 	c := a10.New(srv.URL(), "admin", []byte("s3cret"))
@@ -41,7 +41,7 @@ func TestDeployBindsClientSSLTemplate(t *testing.T) {
 }
 
 func TestDeployFailsWithoutAuth(t *testing.T) {
-	srv := a10test.New("admin", "s3cret")
+	srv := a10test.New("admin", "s3cret", "payments-client-ssl")
 	defer srv.Close()
 
 	c := a10.New(srv.URL(), "admin", []byte("wrong"))
@@ -66,6 +66,11 @@ func TestDeployRedactsSecretsEchoedByAppliance(t *testing.T) {
 		switch r.URL.Path {
 		case "/axapi/v3/auth":
 			_, _ = io.WriteString(w, `{"authresponse":{"signature":"`+token+`"}}`)
+		case "/axapi/v3/file/ssl-cert/oper":
+			_, _ = io.WriteString(w, `{"ssl-cert":{"oper":{"file-list":[]}}}`)
+		case "/axapi/v3/logoff":
+		case "/axapi/v3/slb/template/client-ssl/payments-client-ssl":
+			_, _ = io.WriteString(w, `{"client-ssl":{"name":"payments-client-ssl"}}`)
 		case "/axapi/v3/file/ssl-cert":
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write(bytes.Join([][]byte{[]byte(password), []byte(token), a10Cert, a10Key}, []byte("|")))
@@ -89,7 +94,7 @@ func TestDeployRedactsSecretsEchoedByAppliance(t *testing.T) {
 }
 
 func TestCapabilitiesAreLeastPrivilege(t *testing.T) {
-	srv := a10test.New("admin", "s3cret")
+	srv := a10test.New("admin", "s3cret", "payments-client-ssl")
 	defer srv.Close()
 	c := a10.New(srv.URL(), "admin", []byte("s3cret"))
 	t.Cleanup(c.Close)
@@ -108,7 +113,7 @@ func TestCapabilitiesAreLeastPrivilege(t *testing.T) {
 }
 
 func TestA10PassesConformance(t *testing.T) {
-	srv := a10test.New("admin", "s3cret")
+	srv := a10test.New("admin", "s3cret", "conformance-client-ssl")
 	defer srv.Close()
 
 	c := a10.New(srv.URL(), "admin", []byte("s3cret"))
@@ -121,5 +126,27 @@ func TestA10PassesConformance(t *testing.T) {
 	}
 	if _, ok := srv.Binding("conformance-client-ssl"); !ok {
 		t.Fatal("conformance deploy did not bind the client-ssl template")
+	}
+}
+
+// A restart loses what was not written to memory: a destination that owns the
+// appliance for the change has it written.
+func TestA10WritesMemoryOnlyWhenTheDestinationSaysSo(t *testing.T) {
+	for _, save := range []bool{false, true} {
+		srv := a10test.New("admin", "s3cret", "shop")
+		defer srv.Close()
+		var options []a10.Option
+		if save {
+			options = append(options, a10.WithExclusiveDeviceSave())
+		}
+		c := a10.New(srv.URL(), "admin", []byte("s3cret"), options...)
+		dep := connector.NewDeployment("shop", a10Cert, a10Key)
+		if _, err := connector.Run(context.Background(), c, connector.NewHTTPOps(srv.Client()), dep); err != nil {
+			t.Fatal(err)
+		}
+		srv.Restart()
+		if got := len(srv.Certificates("shop")) == 1; got != save {
+			t.Fatalf("after a restart the certificate is there = %v, with saving = %v", got, save)
+		}
 	}
 }

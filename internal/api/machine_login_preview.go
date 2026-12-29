@@ -318,7 +318,7 @@ func (a *API) previewMachineLogin(w http.ResponseWriter, r *http.Request) {
 			"Use the one-time bearer against an endpoint allowed by its exact scopes; an ungranted endpoint must remain forbidden.",
 			"Confirm the session appears in the tenant-scoped Issued sessions ledger, revoke it, then confirm the bearer is rejected.",
 		},
-		CLIArgv:      []string{"trstctl", "secrets", "login", "-f", "machine-login.json"},
+		CLIArgv:      []string{"trstctl-cli", "secrets", "login", "-f", "machine-login.json"},
 		DataHandling: "Preview never receives a credential. Execution consumes the presented credential once and never echoes or logs it. The new session bearer is returned once, retained only in the protected idempotency result, stored as a one-way hash, and cleared from the console when dismissed.",
 	})
 }

@@ -20,6 +20,7 @@ import (
 // them (0219's was rewritten by the 2026-09-20 relicensing; its DDL was not).
 type onlineCompatibilityPlan struct {
 	name, digest, table, expandSQL, index, createSQL, predicate, validateSQL, attachSQL string
+	constraintName, constraintExpression                                                string
 	columns                                                                             []onlineCompatibilityColumn
 	indexColumns                                                                        []string
 	unique                                                                              bool
@@ -46,6 +47,7 @@ func historicalOnlinePlan(name string, body []byte) (*onlineCompatibilityPlan, e
 			createSQL: `CREATE INDEX CONCURRENTLY connector_rollback_receipts_unordered
 			 ON public.connector_delivery_receipts (tenant_id,id)
 			 WHERE destination='connector.rollback' AND coalesce(latest_event_sequence,0)=0`,
+			constraintName: "connector_delivery_receipts_latest_event_sequence_check", constraintExpression: "latest_event_sequence >= 0",
 			validateSQL: `ALTER TABLE public.connector_delivery_receipts VALIDATE CONSTRAINT connector_delivery_receipts_latest_event_sequence_check`,
 		}
 	case "0219_notification_delivery_routing.sql":
@@ -116,6 +118,26 @@ func historicalOnlinePlan(name string, body []byte) (*onlineCompatibilityPlan, e
 			predicate:    "ticket_source <> ''::text",
 			createSQL: `CREATE INDEX CONCURRENTLY issuance_requests_ticket_source_idx
 			 ON public.issuance_requests(tenant_id,ticket_source,ticket_ref) WHERE ticket_source <> ''`,
+		}
+	case "0635_expiry_recovery.sql":
+		p = onlineCompatibilityPlan{
+			name: name, digest: "sha256:c202356a8b1deb14586cb498ca748ee010e5e01bfbc53b67749fc4689e2c1b0c",
+			table: "public.notification_responses", index: "notification_recovery_watch",
+			columns: []onlineCompatibilityColumn{{name: "recovery", dataType: "jsonb"}, {name: "recovery_sequence", dataType: "bigint"}},
+			expandSQL: `ALTER TABLE public.notification_responses
+			 ADD COLUMN recovery jsonb, ADD COLUMN recovery_sequence bigint,
+			 ADD CONSTRAINT notification_recovery_version CHECK (
+			   (recovery IS NULL AND recovery_sequence IS NULL)
+			   OR (recovery IS NOT NULL AND recovery_sequence IS NOT NULL AND recovery_sequence>0
+			       AND recovery ? 'state' AND recovery->>'state' IN ('resolved','reopened'))) NOT VALID;`,
+			indexColumns: []string{"tenant_id", "notice_key"},
+			predicate:    "state = 'accepted'::text AND (recovery ->> 'state'::text) = 'resolved'::text",
+			createSQL: `CREATE INDEX CONCURRENTLY notification_recovery_watch
+			 ON public.notification_responses(tenant_id,notice_key)
+			 WHERE state='accepted' AND recovery->>'state'='resolved'`,
+			constraintName:       "notification_recovery_version",
+			constraintExpression: "recovery IS NULL AND recovery_sequence IS NULL OR recovery IS NOT NULL AND recovery_sequence IS NOT NULL AND recovery_sequence > 0 AND recovery ? 'state'::text AND ((recovery ->> 'state'::text) = ANY (ARRAY['resolved'::text, 'reopened'::text]))",
+			validateSQL:          `ALTER TABLE public.notification_responses VALIDATE CONSTRAINT notification_recovery_version`,
 		}
 	case "0530_notification_routing_tenant_identity.sql":
 		p = onlineCompatibilityPlan{
@@ -205,12 +227,12 @@ func (p *onlineCompatibilityPlan) checkConstraint(ctx context.Context, q onlineC
 	err := q.QueryRow(ctx,
 		//trstctl:system-query — cross-tenant system migration recovery checks the exact catalog constraint and its validation bit; no tenant_id or row values leave PostgreSQL (AN-1 exemption).
 		`SELECT contype::text,convalidated,connoinherit,pg_get_expr(conbin,conrelid,true)
-		 FROM pg_constraint WHERE conrelid=$1::regclass AND conname='connector_delivery_receipts_latest_event_sequence_check'`, p.table).
+		 FROM pg_constraint WHERE conrelid=$1::regclass AND conname=$2`, p.table, p.constraintName).
 		Scan(&kind, &valid, &noInherit, &expression)
 	if err != nil {
 		return false, fmt.Errorf("store: online migration %s cannot verify its constraint: %w", p.name, err)
 	}
-	if kind != "c" || noInherit || expression != "latest_event_sequence >= 0" {
+	if kind != "c" || noInherit || expression != p.constraintExpression {
 		return false, fmt.Errorf("store: online migration %s refuses a mismatched constraint", p.name)
 	}
 	return valid, nil

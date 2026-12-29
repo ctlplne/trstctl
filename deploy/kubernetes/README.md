@@ -62,70 +62,269 @@ in-cluster CA — no `client-go` dependency.
 
 ## Deploy
 
-First make the control plane publish the agent steady-state channel. The packaged
-DaemonSet runs in `trstctl-agents` and connects to the `trstctl` Service in the
-control-plane namespace on `:9443`. The chart must mint the channel certificate
-with `trstctl.trstctl.svc` as a DNS SAN:
+These steps connect the nodes and the issuer controller of one cluster to the control
+plane that runs in it. They assume that its Helm release is called `trstctl` and is in
+the namespace `trstctl`. With other names, change them in the commands and set the four
+`trstctl.trstctl.svc` values in `daemonset.yaml` and `issuer-controller.yaml` to your
+Service. Run everything in the folder that holds `deploy` and `scripts` (a source checkout, or `release/` of
+the release archive), in one shell.
+
+<!-- agent-steps:start -->
+### 1. Open the control plane to agents
+
+The evaluation overlay has done this already: it turns the agent channel on, and the chart
+publishes it on the release's own Service, `<release>.<namespace>.svc:9443`, which is
+`trstctl.trstctl.svc:9443` here. Run the command for any other installation, or to publish
+another address. The chart then publishes the agent channel on the Service and admits the
+namespace `trstctl-agents` through its NetworkPolicy (`agentChannel.inClusterNamespace`):
 
 ```sh
-helm upgrade --install trstctl deploy/helm/trstctl \
-  --namespace trstctl --create-namespace \
+helm upgrade trstctl deploy/helm/trstctl --namespace trstctl --reuse-values \
   --set agentChannel.enabled=true \
   --set agentChannel.publicAddress=trstctl.trstctl.svc:9443 \
   --set agentChannel.serverName=trstctl.trstctl.svc
+kubectl -n trstctl rollout status deploy/trstctl --timeout=10m
 ```
 
-Then choose the immutable release image, mint one bootstrap token per
-Kubernetes node, store those tokens as node-named keys in the Secret the DaemonSet
-mounts, create the CA bundle ConfigMap, render the DaemonSet with that release
-digest, and apply the agent manifests:
+Agents take no work until you allow it. For agents that install and renew certificates on
+machines, name the kinds of work in your values file and upgrade with it:
+
+```yaml
+extraEnv:
+  - name: TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS
+    value: connector.deploy,connector.test,connector.rollback,endpoint.renew,endpoint.verify
+```
+
+### 2. Connect the command line
+
+Reach the control plane under a name that its certificate covers: your own, or
+`localhost` through a port-forward while it uses the built-in one. The token below ends
+after a day.
 
 ```sh
-export TRSTCTL_SERVER=https://cp.example.com
-export TRSTCTL_TOKEN=trst_...
-export TRSTCTL_ISSUER_TOKEN=trst_... # dedicated token: certs issue on the one CA authority below; never $TRSTCTL_TOKEN
-export TRSTCTL_AGENT_IMAGE='ghcr.io/ctlplne/trstctl@sha256:<release-image-digest>'
-
+in_trstctl() { kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl "$@"; }
+kubectl -n trstctl port-forward svc/trstctl 8443:8443 > /dev/null &
 umask 077
-bootstrap_token_dir="$(mktemp -d)"
-rendered_agent_daemonset="$(mktemp)"
-rendered_issuer_controller="$(mktemp)"
-trap 'rm -rf "$bootstrap_token_dir" "$rendered_agent_daemonset" "$rendered_issuer_controller"' EXIT
-
-kubectl apply -f deploy/kubernetes/namespace.yaml
-kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' |
-  while IFS= read -r node; do
-    [ -n "$node" ] || continue
-    jq -nc --arg allowed_identity "$node" '{allowed_identity:$allowed_identity}' |
-      trstctl-cli agents enroll-token -f - | jq -r .token > "$bootstrap_token_dir/$node"
-  done
-kubectl -n trstctl-agents create secret generic trstctl-agent-bootstrap \
-  --from-file="$bootstrap_token_dir" \
-  --dry-run=client -o yaml | kubectl apply -f -
-jq -nc --arg allowed_identity trstctl-issuer-controller '{allowed_identity:$allowed_identity}' |
-  trstctl-cli agents enroll-token -f - | jq -r .token > "$bootstrap_token_dir/controller-token"
-kubectl -n trstctl-agents create secret generic trstctl-issuer-controller-bootstrap \
-  --from-file=token="$bootstrap_token_dir/controller-token" \
-  --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n trstctl-agents create secret generic trstctl-cert-manager-issuer \
-  --from-literal=signer-url="https://trstctl.trstctl.svc:8443/api/v1/ca/authorities/<ca-authority-id>/issue" \
-  --from-literal=token="$TRSTCTL_ISSUER_TOKEN" \
-  --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n trstctl-agents create configmap trstctl-ca-bundle \
-  --from-file=ca-bundle.pem=/path/to/agent-channel-ca.pem \
-  --dry-run=client -o yaml | kubectl apply -f -
-kubectl apply -f deploy/kubernetes/certmanager-issuer-crds.yaml
-kubectl apply -f deploy/kubernetes/rbac.yaml
-scripts/release/render-kubernetes-agent-daemonset.sh "$TRSTCTL_AGENT_IMAGE" > "$rendered_agent_daemonset"
-TRSTCTL_AGENT_DAEMONSET_TEMPLATE=deploy/kubernetes/issuer-controller.yaml \
-  scripts/release/render-kubernetes-agent-daemonset.sh "$TRSTCTL_AGENT_IMAGE" > "$rendered_issuer_controller"
-kubectl apply -f "$rendered_agent_daemonset"
-kubectl apply -f "$rendered_issuer_controller"
+in_trstctl server-certificate > trstctl-https.crt
+export TRSTCTL_SERVER=https://localhost:8443
+export TRSTCTL_CA_FILE="$PWD/trstctl-https.crt"
+export TRSTCTL_TOKEN="$(in_trstctl token create --claimed --subject cluster-setup \
+  --scopes agents:read,agents:write,certs:read,issuers:read,profiles:write --expires-in 24h)"
+trstctl-cli ca authorities list | jq -r '.items[] | "\(.id)  \(.status)  \(.common_name)"'
 ```
 
+The controller issues from one certificate authority. Choose an active one from the
+list. When it is empty, create one first: **Certificate authorities → Lifecycle** in the
+console, or [the ceremony on the command line](../../docs/features/issuance-and-cas.md).
+
+```sh
+authority='<ca-authority-id>'
+```
+
+Whoever can create a `Certificate`, or change the `ClusterIssuer`, in the cluster can ask the
+controller for any name that the authority permits. A certificate rule closes that: the control
+plane checks every request of the controller against it, and nobody in the cluster can change
+the rule. Make one first. This example allows the names below `apps.svc` and
+`apps.svc.cluster.local`, server and client use, and 90 days at most; use your own domains:
+
+```sh
+trstctl-cli profiles create -f - <<'RULE'
+{"name": "cluster-leaf", "spec": {
+  "allowed_dns_suffixes": ["apps.svc", "apps.svc.cluster.local"],
+  "allowed_ekus": ["serverAuth", "clientAuth"],
+  "max_validity": "2160h"}}
+RULE
+```
+
+### 3. Prepare what the pods mount
+
+Every node gets a token of its own, and so does the controller. The controller's API
+token is limited to the authority and the rule from step 2: it issues certificates there and
+nothing else, and a request under another rule or from another authority gets a 403 that
+names the rule. Even someone who changes the issuer in the cluster cannot get around it. The trust bundle holds the CA of the agent
+channel and, with the built-in HTTPS certificate, that certificate; with your own one,
+append the CA that issued it. The step stops at the first command that fails, with the
+reason the control plane gave, and creates no Secret before every token is in hand. It deletes
+its files when it ends.
+
+```sh
+(
+  set -eu -o pipefail
+  work="$(mktemp -d)"
+  trap 'rm -r "$work"' EXIT
+  bootstrap_token_dir="$work/nodes"
+  mkdir "$bootstrap_token_dir"
+  # Prints a one-time token for the identity $1, or fails.
+  enroll_token() {
+    jq -nc --arg allowed_identity "$1" '{allowed_identity:$allowed_identity}' |
+      trstctl-cli agents enroll-token -f - | jq -er .token
+  }
+  issuer_token="$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue \
+    --ca "$authority" --profile cluster-leaf)"
+  in_trstctl agent-trust-bundle > "$work/agent-trust.pem"
+  for node in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+    enroll_token "$node" > "$bootstrap_token_dir/$node"
+  done
+  enroll_token trstctl-issuer-controller > "$work/controller-token"
+  [ -n "$issuer_token" ] && [ -s "$work/agent-trust.pem" ] && [ -s "$work/controller-token" ]
+
+  kubectl apply -f deploy/kubernetes/namespace.yaml
+  kubectl -n trstctl-agents create secret generic trstctl-agent-bootstrap \
+    --from-file="$bootstrap_token_dir" \
+    --dry-run=client -o yaml | kubectl apply -f -
+  kubectl -n trstctl-agents create secret generic trstctl-issuer-controller-bootstrap \
+    --from-file=token="$work/controller-token" \
+    --dry-run=client -o yaml | kubectl apply -f -
+  kubectl -n trstctl-agents create secret generic trstctl-cert-manager-issuer \
+    --from-literal=signer-url="https://trstctl.trstctl.svc:8443/api/v1/ca/authorities/$authority/issue" \
+    --from-literal=token="$issuer_token" \
+    --dry-run=client -o yaml | kubectl apply -f -
+  kubectl -n trstctl-agents create configmap trstctl-ca-bundle \
+    --from-file=ca-bundle.pem="$work/agent-trust.pem" \
+    --dry-run=client -o yaml | kubectl apply -f -
+)
+```
+
+### 4. Render and apply the manifests
+
+Name the release image by its digest, the one that the control plane runs. For an image
+that you built and loaded into a test cluster, call the script with `--local <name>:<tag>`
+instead of the reference.
+
+```sh
+export TRSTCTL_AGENT_IMAGE='ghcr.io/ctlplne/trstctl@sha256:<release-image-digest>'
+(
+  set -eu -o pipefail
+  work="$(mktemp -d)"
+  trap 'rm -r "$work"' EXIT
+  kubectl apply -f deploy/kubernetes/certmanager-issuer-crds.yaml
+  kubectl apply -f deploy/kubernetes/rbac.yaml
+  scripts/release/render-kubernetes-agent-daemonset.sh "$TRSTCTL_AGENT_IMAGE" > "$work/agent-daemonset.yaml"
+  TRSTCTL_AGENT_DAEMONSET_TEMPLATE=deploy/kubernetes/issuer-controller.yaml \
+    scripts/release/render-kubernetes-agent-daemonset.sh "$TRSTCTL_AGENT_IMAGE" > "$work/issuer-controller.yaml"
+  kubectl apply -f "$work/agent-daemonset.yaml"
+  kubectl apply -f "$work/issuer-controller.yaml"
+)
+kubectl -n trstctl-agents rollout status daemonset/trstctl-agent --timeout=10m
+kubectl -n trstctl-agents rollout status deploy/trstctl-issuer-controller --timeout=10m
+```
+
+The nodes and `trstctl-issuer-controller` read `online` about a minute after the rollouts
+finish, not at once. Check them, and wait for every line to read `online`:
+
+```sh
+trstctl-cli agents list --all | jq -r '.agents[] | "\(.name)  \(.presence.state)"'
+```
+
+### 5. Issue a certificate
+
+The controller writes Secrets only where you allow it. This lets it write them in `apps`,
+names the authority as a `ClusterIssuer`, and asks for a certificate:
+
+```sh
+kubectl create namespace apps
+kubectl -n apps create role trstctl-certificates --verb=get,create,update,patch --resource=secrets
+kubectl -n apps create rolebinding trstctl-certificates --role=trstctl-certificates \
+  --serviceaccount=trstctl-agents:trstctl-issuer-controller
+kubectl apply -f - <<EOF
+apiVersion: trstctl.com/v1alpha1
+kind: ClusterIssuer
+metadata:
+  name: trstctl
+spec:
+  signerURL: https://trstctl.trstctl.svc:8443/api/v1/ca/authorities/$authority/issue
+  caAuthorityID: $authority
+  profileName: cluster-leaf
+  ttlSeconds: 86400
+---
+apiVersion: trstctl.com/v1alpha1
+kind: Certificate
+metadata:
+  name: web
+  namespace: apps
+spec:
+  secretName: web-tls
+  dnsNames: [web.apps.svc]
+  issuerRef: {name: trstctl, kind: ClusterIssuer, group: trstctl.com}
+EOF
+kubectl -n apps wait certificates.trstctl.com/web --for=condition=Ready --timeout=2m
+kubectl -n apps get secret web-tls -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl x509 -noout -subject -issuer -dates
+```
+
+**Workloads & Machines → Kubernetes controller evidence** and `trstctl-cli kubernetes certificates`
+show the same object. The controller renews it when two thirds of its life are over. If it
+does not become ready, `kubectl -n apps describe certificates.trstctl.com web` says why.
+<!-- agent-steps:end -->
+
+### Notes
+
 `TRSTCTL_ISSUER_TOKEN` is mounted into the controller pod, so mint it with only the
-`certs:issue` permission scoped to the named CA authority. Never reuse the operator
-token (`TRSTCTL_TOKEN`), which can also mint agent enrollment tokens.
+`certs:issue` permission. Never reuse the operator token (`TRSTCTL_TOKEN`), which can
+also mint agent enrollment tokens. It ends after 90 days unless
+`auth.api_tokens.max_lifetime` says otherwise; the controller's log says so for two weeks
+before. Replace the Secret then, without a restart.
+
+### Replace the issuer token
+
+The controller uses this token only to ask the control plane to sign. Its own identity
+carries the agent channel, so a refused token leaves the controller `online`. When the
+control plane refuses the token (status 401 or 403: wrong, expired or revoked), the
+`ClusterIssuer` or `Issuer` is `Ready=False` with reason `TokenRefused`, and every waiting
+`CertificateRequest` and `Certificate` says the same in its message. Nothing is failed:
+
+```sh
+kubectl get clusterissuers.trstctl.com,issuers.trstctl.com -A
+kubectl -n apps describe certificates.trstctl.com web
+```
+
+Make a new token with the same scope, put it in the Secret and revoke the old one. The
+kubelet takes one to two minutes to deliver the new value to the pod; the controller
+finds it within half a minute after that, signs what waits, and the issuer is Ready again
+without a restart:
+
+```sh
+in_trstctl() { kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl "$@"; }
+new_token="$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue \
+  --ca "$authority" --profile cluster-leaf)"
+kubectl -n trstctl-agents patch secret trstctl-cert-manager-issuer --type=merge \
+  -p "{\"stringData\":{\"token\":\"$new_token\"}}"
+```
+
+The controller names this Secret from `--bridge-signer-token-secret` in
+`issuer-controller.yaml`; change both when you rename it.
+
+### Control-plane nodes
+
+The DaemonSet tolerates the `node-role.kubernetes.io/control-plane:NoSchedule` taint, so
+control-plane nodes run an agent too, and every node reads `online` in step 4. The
+certificates of the cluster itself live on those nodes. To
+leave the control-plane nodes out, delete the `tolerations` list from `daemonset.yaml`
+before you render it, or from a running DaemonSet:
+
+```sh
+kubectl -n trstctl-agents patch daemonset trstctl-agent --type=json \
+  -p '[{"op":"remove","path":"/spec/template/spec/tolerations"}]'
+```
+
+Remove the control-plane nodes' keys from `Secret/trstctl-agent-bootstrap` as well, or
+leave them: an unused token does no harm, but it stays valid until it is used or expires.
+
+### Trust namespaces
+
+The controller distributes `TrustBundle`s only into the namespaces in its
+`--k8s-trust-namespaces` argument, which is empty as shipped. To change it, edit the line
+`- "--k8s-trust-namespaces="` in `issuer-controller.yaml` (for example
+`- "--k8s-trust-namespaces=apps,payments"`), render the file again and apply it as in step 4;
+the Deployment starts a new pod with the list. A running installation can use
+`kubectl -n trstctl-agents edit deploy/trstctl-issuer-controller` for the same line. Each
+listed namespace also needs the Role and RoleBinding from `rbac-trust-configmaps.yaml`.
+A later render from the unchanged file puts the empty list back.
+
+### Secrets reach pods late
+
+The kubelet brings a replaced Secret into a running pod one to two minutes after the
+controller wrote it. That is why an issuer needs `ttlSeconds` of 600 or more: it is
+`Ready=False` with reason `TTLTooShort` with less, and nothing is issued through it.
 
 Keep the Helm release and its KEK, database, signer-authorization, and serving-key
 Secrets in `trstctl`. The node service account has no Kubernetes API grants or
@@ -134,9 +333,8 @@ in `trstctl-agents`. Moving an existing installation requires
 new agent-namespace bootstrap/issuer Secrets, the CA bundle ConfigMap, and an
 agent-channel certificate with the cross-namespace DNS SAN. The old and new
 DaemonSets share each node's identity directory, so stop the old one before
-starting the new one. For an existing installation, run the install block above
-through the RBAC apply while retaining its rendered manifest, but defer its
-final DaemonSet apply. Then retire only the old agent objects:
+starting the new one. For an existing installation, go through the steps above up to the
+two rendered files and do not apply them yet. Then retire only the old agent objects:
 
 ```sh
 kubectl -n trstctl delete daemonset trstctl-agent
@@ -192,7 +390,7 @@ Create `Secret/trstctl-cert-manager-issuer` with:
   and cannot sign;
 - `token`: an API token with permission to issue through that endpoint.
 
-Use a dedicated token scoped to the configured CA issue operation. It is mounted
+Use a dedicated token with only that permission. It is mounted
 only in the issuer controller at `/var/run/trstctl/cert-manager/token`; it is not
 put on the command line or in an environment variable. The agent sends a stable
 `Idempotency-Key` per CA endpoint, CSR, and lifetime, so retries do not mint duplicate

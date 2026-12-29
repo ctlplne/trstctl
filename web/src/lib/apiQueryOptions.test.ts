@@ -46,6 +46,13 @@ describe("optional query arguments", () => {
     expect(Object.fromEntries(last().searchParams)).toEqual({ class: "tls", source_kind: "network" });
   });
 
+  it("requests the exact finding ID for a discovery alert", async () => {
+    const last = stubOK();
+    const id = "ae343794-bbf2-566a-a7bb-053cccf85c98";
+    await api.discoveryFindings({ id, limit: 50 });
+    expect(Object.fromEntries(last().searchParams)).toEqual({ id, limit: "50" });
+  });
+
   it("sends the finding order together with the scoped cursor", async () => {
     const last = stubOK();
     await api.discoveryFindings({ order: "risk_desc", cursor: "opaque", runId: "r", fingerprint: "f" });

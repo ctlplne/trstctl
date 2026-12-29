@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/codesigningref"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/privacy"
 )
 
@@ -171,9 +174,7 @@ func IsPrivacyReference(ref string) bool {
 	return err == nil && len(decoded) == 32 && strings.ToLower(ref) == ref
 }
 
-// ValidatePrivacyErasureCountsV3 rejects arbitrary map keys that could smuggle
-// subject text into the v3 event. Values are aggregate row counts only.
-func ValidatePrivacyErasureCountsV3(counts map[string]int) error {
+func privacyErasureCountNames() map[string]struct{} {
 	allowed := map[string]struct{}{
 		"owners": {}, "identities": {}, "certificates": {}, "ssh_keys": {},
 		"attestations": {}, "approval_requests": {}, "approvals": {},
@@ -190,12 +191,34 @@ func ValidatePrivacyErasureCountsV3(counts map[string]int) error {
 	for table := range privacyReadModelSelectorTables {
 		allowed[table] = struct{}{}
 	}
+	return allowed
+}
+
+// ValidatePrivacyErasureCountsV3 rejects arbitrary map keys that could smuggle
+// subject text into the v3 event. Values are aggregate row counts only.
+func ValidatePrivacyErasureCountsV3(counts map[string]int) error {
+	allowed := privacyErasureCountNames()
 	for key, count := range counts {
 		if _, ok := allowed[key]; !ok || count < 0 {
 			return fmt.Errorf("store: privacy v3 count %q is unsupported or negative", key)
 		}
 	}
 	return nil
+}
+
+// validatePreparedPrivacyCounts also takes the count of person columns, which the
+// completion event records beside the others.
+func validatePreparedPrivacyCounts(counts map[string]int) error {
+	others := maps.Clone(counts)
+	if rows, ok := others["person_columns"]; ok && rows >= 0 {
+		delete(others, "person_columns")
+	}
+	return ValidatePrivacyErasureCountsV3(others)
+}
+
+// PrivacyErasureCountNames lists the counts that an erasure event may hold.
+func PrivacyErasureCountNames() []string {
+	return slices.Sorted(maps.Keys(privacyErasureCountNames()))
 }
 
 // PrivacySubjectErasure is the projected evidence for one subject erasure.
@@ -350,7 +373,9 @@ type PrivacySubjectExport struct {
 	Tokens       []PrivacyTokenRecord       `json:"api_tokens"`
 	Approvals    []PrivacyApprovalRecord    `json:"approvals"`
 	ReadModels   []PrivacyReadModelRecord   `json:"read_models"`
-	Counts       map[string]int             `json:"counts"`
+	// Mentions names each other table with the number of its rows that name the person.
+	Mentions []PrivacyMention `json:"mentions"`
+	Counts   map[string]int   `json:"counts"`
 	// Truncated names each category that held more than PrivacyExportRowCap
 	// rows; only the first rows of it are returned (C0060).
 	Truncated   []string  `json:"truncated,omitempty"`
@@ -549,7 +574,8 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 			   FROM api_tokens
 			  WHERE tenant_id = $1
 			    AND ((subject_ref = $2 AND subject NOT LIKE 'erased:%')
-			      OR (minted_by_ref = $2 AND minted_by NOT LIKE 'erased:%'))
+			      OR (minted_by_ref = $2 AND minted_by NOT LIKE 'erased:%')
+			      OR (made_on_host_by_ref = $2 AND made_on_host_by NOT LIKE 'erased:%'))
 			  ORDER BY id LIMIT `+privacyExportQueryLimit, tenantID, out.SubjectRef)
 		if err != nil {
 			return err
@@ -613,10 +639,14 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 		for _, match := range runs {
 			out.ReadModels = append(out.ReadModels, match.record)
 		}
-		return nil
+		out.Mentions, err = countPersonColumns(ctx, tx, tenantID, subject, out.SubjectRef)
+		return err
 	})
 	if err != nil {
 		return PrivacySubjectExport{}, err
+	}
+	if out.Mentions == nil {
+		out.Mentions = []PrivacyMention{}
 	}
 	out.Owners = capPrivacyExportRows(out.Owners, "owners", &out.Truncated)
 	out.Identities = capPrivacyExportRows(out.Identities, "identities", &out.Truncated)
@@ -651,6 +681,7 @@ func (s *Store) SelectPrivacySubjectExport(ctx context.Context, tenantID, subjec
 		"api_tokens":     len(out.Tokens),
 		"approvals":      len(out.Approvals),
 		"read_models":    len(out.ReadModels),
+		"person_columns": totalMentions(out.Mentions),
 	}
 	for _, r := range out.ReadModels {
 		out.Counts[r.Table]++
@@ -872,7 +903,8 @@ func (s *Store) selectPrivacySubjectErasureTx(
 		`SELECT count(*) FROM api_tokens
 		  WHERE tenant_id = $1
 		    AND ((subject_ref = $2 AND subject NOT LIKE 'erased:%')
-		      OR (minted_by_ref = $2 AND minted_by NOT LIKE 'erased:%'))`,
+		      OR (minted_by_ref = $2 AND minted_by NOT LIKE 'erased:%')
+		      OR (made_on_host_by_ref = $2 AND made_on_host_by NOT LIKE 'erased:%'))`,
 		tenantID, out.SubjectRef)
 	if err != nil {
 		return err
@@ -888,6 +920,11 @@ func (s *Store) selectPrivacySubjectErasureTx(
 		return err
 	}
 	out.Counts["application_secret_mutation_fences"] = fenceCount
+	mentions, err := countPersonColumns(ctx, tx, tenantID, subject, out.SubjectRef)
+	if err != nil {
+		return err
+	}
+	out.Counts["person_columns"] = totalMentions(mentions)
 	for k, v := range countsForPrivacySelectors(out.Selectors) {
 		if _, ok := out.Counts[k]; !ok {
 			out.Counts[k] = v
@@ -1149,6 +1186,14 @@ func (s *Store) ApplyPrivacySubjectErasedTx(ctx context.Context, tx pgx.Tx, e Pr
 	); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sign_in_answers WHERE tenant_id = $1 AND subject_ref = $2`,
+		e.TenantID, e.SubjectRef); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sso_people WHERE tenant_id = $1 AND subject_ref = $2`,
+		e.TenantID, e.SubjectRef); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE tenant_members
 		    SET subject = $3,
@@ -1192,10 +1237,11 @@ func (s *Store) ApplyPrivacySubjectErasedTx(ctx context.Context, tx pgx.Tx, e Pr
 		`UPDATE api_tokens
 		    SET subject = CASE WHEN subject_ref = $2 THEN $3 ELSE subject END,
 		        minted_by = CASE WHEN minted_by_ref = $2 THEN $3 ELSE minted_by END,
+		        made_on_host_by = CASE WHEN made_on_host_by_ref = $2 THEN $3 ELSE made_on_host_by END,
 		        revoked_at = COALESCE(revoked_at, $4),
 		        revoked_by = CASE WHEN revoked_by = '' THEN 'privacy-erasure' ELSE revoked_by END,
 		        revocation_reason = CASE WHEN revocation_reason = '' THEN $5 ELSE revocation_reason END
-		  WHERE tenant_id = $1 AND (subject_ref = $2 OR minted_by_ref = $2)`,
+		  WHERE tenant_id = $1 AND (subject_ref = $2 OR minted_by_ref = $2 OR made_on_host_by_ref = $2)`,
 		e.TenantID, e.SubjectRef, placeholder, e.ErasedAt, e.Reason); err != nil {
 		return err
 	}
@@ -1229,7 +1275,7 @@ func (s *Store) ApplyPrivacySubjectErasedTx(ctx context.Context, tx pgx.Tx, e Pr
 		`UPDATE certificates
 			    SET subject = 'erased:' || left(fingerprint, 12),
 			        sans = '{}'::text[],
-			        deployment_location = '',
+			        deployment_location = '', replaced_at_address = '',
 			        source = '', broker_issuance = NULL
 			  WHERE tenant_id = $1 AND fingerprint = ANY($2::text[])`,
 		e.TenantID, certificateFingerprints); err != nil {
@@ -1309,7 +1355,7 @@ func (s *Store) ApplyPrivacySubjectErasedTx(ctx context.Context, tx pgx.Tx, e Pr
 	if err := erasePrivacyReadModelRows(ctx, tx, e.TenantID, e.SubjectRef, placeholder, e.Selectors.ReadModels); err != nil {
 		return err
 	}
-	return nil
+	return erasePersonColumns(ctx, tx, e.TenantID, e.SubjectRef, placeholder)
 }
 
 // ApplyPrivacySubjectErasureOperationTx projects a v2 erasure as both the
@@ -1501,7 +1547,7 @@ func (s *Store) ApplyPrivacyRetentionEnforcedTx(ctx context.Context, tx pgx.Tx, 
 		  WHERE tenant_id = $1
 		    AND (name NOT LIKE 'retained:%' OR attributes <> '{}'::jsonb)
 		    AND (
-		          (status IN ('revoked', 'retired') AND created_at < $2)
+		          (status IN ('revoked', 'retired', 'handed_over') AND created_at < $2)
 		       OR (not_after IS NOT NULL AND not_after < $2)
 		    )`,
 		r.TenantID, r.Cutoffs.IdentityTerminalBefore); err != nil {
@@ -1511,15 +1557,16 @@ func (s *Store) ApplyPrivacyRetentionEnforcedTx(ctx context.Context, tx pgx.Tx, 
 		`UPDATE certificates
 		    SET subject = 'retained:' || left(fingerprint, 12),
 		        sans = '{}'::text[],
-		        deployment_location = '',
+		        deployment_location = '', replaced_at_address = '',
 		        source = '', broker_issuance = NULL
 		  WHERE tenant_id = $1
-		    AND (subject NOT LIKE 'retained:%' OR cardinality(sans) > 0 OR deployment_location <> '' OR source <> '' OR broker_issuance IS NOT NULL)
+		    AND (subject NOT LIKE 'retained:%' OR cardinality(sans) > 0 OR deployment_location <> '' OR replaced_at_address <> '' OR source <> '' OR broker_issuance IS NOT NULL)
 		    AND (
 		          (status IN ('revoked', 'superseded')
 		           AND COALESCE(revoked_at, renewed_at, not_after, created_at) < $2)
 		       OR (not_after IS NOT NULL AND not_after < $2)
-		    )`,
+		    )
+		    AND `+certificateNotFoundSinceSQL,
 		r.TenantID, r.Cutoffs.CertificateTerminalBefore); err != nil {
 		return err
 	}
@@ -1570,7 +1617,8 @@ func (s *Store) ApplyPrivacyRetentionEnforcedTx(ctx context.Context, tx pgx.Tx, 
 		          ELSE 'retained:' || left(md5($1::text || ':' || requester), 12)
 		        END,
 		        reason = '',
-		        evidence_refs = '[]'::jsonb
+		        evidence_refs = '[]'::jsonb,
+		        facts = '[]'::jsonb
 		  WHERE r.tenant_id = $1
 		    AND (
 		          (status IN ('denied', 'expired', 'superseded', 'consumed') AND updated_at < $2)
@@ -1580,6 +1628,7 @@ func (s *Store) ApplyPrivacyRetentionEnforcedTx(ctx context.Context, tx pgx.Tx, 
 		          (requester NOT LIKE 'retained:%' AND requester NOT LIKE 'erased:%')
 		       OR reason <> ''
 		       OR evidence_refs <> '[]'::jsonb
+		       OR facts <> '[]'::jsonb
 		    )
 		    AND NOT EXISTS (
 		          SELECT 1 FROM approved_target_event_fences f
@@ -1617,10 +1666,12 @@ func (s *Store) ApplyPrivacyRetentionEnforcedTx(ctx context.Context, tx pgx.Tx, 
 	if _, err := tx.Exec(ctx,
 		`UPDATE api_tokens
 		    SET subject = CASE WHEN subject_ref <> '' THEN 'erased:' || left(subject_ref, 12) ELSE subject END,
-		        minted_by = CASE WHEN minted_by_ref <> '' THEN 'erased:' || left(minted_by_ref, 12) ELSE minted_by END
+		        minted_by = CASE WHEN minted_by_ref <> '' THEN 'erased:' || left(minted_by_ref, 12) ELSE minted_by END,
+		        made_on_host_by = CASE WHEN made_on_host_by_ref <> '' THEN 'erased:' || left(made_on_host_by_ref, 12) ELSE made_on_host_by END
 		  WHERE tenant_id = $1
 		    AND ((subject_ref <> '' AND subject NOT LIKE 'erased:%')
-		      OR (minted_by_ref <> '' AND minted_by NOT LIKE 'erased:%'))
+		      OR (minted_by_ref <> '' AND minted_by NOT LIKE 'erased:%')
+		      OR (made_on_host_by_ref <> '' AND made_on_host_by NOT LIKE 'erased:%'))
 		    AND (
 		          (revoked_at IS NOT NULL AND revoked_at < $2)
 		       OR (expires_at IS NOT NULL AND expires_at < $2)
@@ -2267,13 +2318,23 @@ func discoveryPrivacyJSONHasRetainablePII(column string) string {
 func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadModelQuery {
 	return []privacyReadModelQuery{
 		{
+			table: "tenant_provider_permissions",
+			sql: `SELECT entry->>'id', ''::text, entry::text, (entry->>'opened_at')::timestamptz
+			        FROM tenant_provider_permissions, jsonb_array_elements(work) AS entry
+			       WHERE tenant_id = $1
+			         AND (entry->>'operator' = $2 OR entry->>'operator_id' = $2 OR entry->>'ended_by' IN ($2, $2 || ' (provider)')
+			           OR privacy_subject_text_match(entry->>'reason', $2))
+			       ORDER BY 1`,
+			args: []any{tenantID, subject},
+		},
+		{
 			table: "operation_approval_requests",
 			sql: `SELECT id::text, ''::text,
-			             jsonb_build_object('intent_digest', intent_digest, 'resource_kind', resource_kind, 'resource_id', resource_id, 'resource_name', resource_name, 'action', action, 'requester', requester, 'from_state', from_state, 'to_state', to_state, 'target_version', target_version, 'reason', reason, 'evidence_refs', evidence_refs, 'required_approvals', required_approvals, 'status', status, 'created_at', created_at, 'expires_at', expires_at, 'updated_at', updated_at, 'consumed_at', consumed_at, 'consumed_event_id', consumed_event_id)::text,
+			             jsonb_build_object('intent_digest', intent_digest, 'resource_kind', resource_kind, 'resource_id', resource_id, 'resource_name', resource_name, 'action', action, 'requester', requester, 'from_state', from_state, 'to_state', to_state, 'target_version', target_version, 'reason', reason, 'evidence_refs', evidence_refs, 'facts', facts, 'required_approvals', required_approvals, 'status', status, 'created_at', created_at, 'expires_at', expires_at, 'updated_at', updated_at, 'consumed_at', consumed_at, 'consumed_event_id', consumed_event_id)::text,
 			             created_at
 			        FROM operation_approval_requests
 			       WHERE tenant_id = $1
-			         AND (requester = $2 OR privacy_subject_text_match(reason, $2) OR privacy_subject_json_match(evidence_refs, $2))
+			         AND (requester = $2 OR privacy_subject_text_match(reason, $2) OR privacy_subject_json_match(evidence_refs, $2) OR privacy_subject_json_match(facts, $2))
 			       ORDER BY id`,
 			args: []any{tenantID, subject},
 		},
@@ -2441,7 +2502,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 			             created_at
 			        FROM nhi_access_review_items
 			       WHERE tenant_id = $1
-			         AND (decision_by = $2 OR privacy_subject_text_match(decision_reason, $2) OR $2 = ANY(decision_evidence_refs))
+			         AND (decision_by = $2 OR privacy_subject_text_match(decision_reason, $2) OR $2 = ANY(decision_evidence_refs) OR ` + nhiReviewItemNamesSubjectSQL + `)
 			       ORDER BY campaign_id, item_id`,
 			args: []any{tenantID, subject},
 		},
@@ -2531,7 +2592,7 @@ func basePrivacyReadModelExportQueries(tenantID, subject string) []privacyReadMo
 
 func basePrivacyReadModelSelectorQueries(tenantID, subject string) []privacyReadModelQuery {
 	return []privacyReadModelQuery{
-		{table: "operation_approval_requests", sql: `SELECT id::text, ''::text, 0 FROM operation_approval_requests WHERE tenant_id = $1 AND (requester = $2 OR privacy_subject_text_match(resource_id, $2) OR privacy_subject_text_match(resource_name, $2) OR privacy_subject_text_match(reason, $2) OR privacy_subject_json_match(evidence_refs, $2)) ORDER BY id`, args: []any{tenantID, subject}},
+		{table: "operation_approval_requests", sql: `SELECT id::text, ''::text, 0 FROM operation_approval_requests WHERE tenant_id = $1 AND (requester = $2 OR privacy_subject_text_match(resource_id, $2) OR privacy_subject_text_match(resource_name, $2) OR privacy_subject_text_match(reason, $2) OR privacy_subject_json_match(evidence_refs, $2) OR privacy_subject_json_match(facts, $2)) ORDER BY id`, args: []any{tenantID, subject}},
 		{
 			table: "operation_approval_decisions",
 			sql: `SELECT d.event_id::text, d.request_id::text, 0
@@ -2564,7 +2625,7 @@ func basePrivacyReadModelSelectorQueries(tenantID, subject string) []privacyRead
 		{table: "notification_threshold_deliveries", sql: `SELECT ''::text, ''::text, threshold_days FROM notification_threshold_deliveries WHERE tenant_id = $1 AND (subject = $2 OR channel = $2) GROUP BY threshold_days ORDER BY threshold_days`, args: []any{tenantID, subject}},
 		{table: "incident_executions", sql: `SELECT id::text, ''::text, 0 FROM incident_executions WHERE tenant_id = $1 AND (created_by = $2 OR privacy_subject_text_match(reason, $2) OR privacy_subject_text_match(evidence_bundle, $2) OR $2 = ANY(failed_targets) OR $2 = ANY(rollback_refs)) ORDER BY id`, args: []any{tenantID, subject}},
 		{table: "nhi_access_review_campaigns", sql: `SELECT id::text, ''::text, 0 FROM nhi_access_review_campaigns WHERE tenant_id = $1 AND (reviewer_subject = $2 OR requested_by = $2) ORDER BY id`, args: []any{tenantID, subject}},
-		{table: "nhi_access_review_items", sql: `SELECT item_id::text, campaign_id::text, 0 FROM nhi_access_review_items WHERE tenant_id = $1 AND (decision_by = $2 OR privacy_subject_text_match(decision_reason, $2) OR $2 = ANY(decision_evidence_refs)) ORDER BY campaign_id, item_id`, args: []any{tenantID, subject}},
+		{table: "nhi_access_review_items", sql: `SELECT item_id::text, campaign_id::text, 0 FROM nhi_access_review_items WHERE tenant_id = $1 AND (decision_by = $2 OR privacy_subject_text_match(decision_reason, $2) OR $2 = ANY(decision_evidence_refs) OR ` + nhiReviewItemNamesSubjectSQL + `) ORDER BY campaign_id, item_id`, args: []any{tenantID, subject}},
 		{table: "access_change_requests", sql: `SELECT id::text, ''::text, 0 FROM access_change_requests WHERE tenant_id = $1 AND (requester_subject = $2 OR privacy_subject_text_match(reason, $2) OR $2 = ANY(evidence_refs)) ORDER BY id`, args: []any{tenantID, subject}},
 		{table: "access_change_request_decisions", sql: `SELECT request_id::text, ''::text, 0 FROM access_change_request_decisions WHERE tenant_id = $1 AND (approver_subject = $2 OR privacy_subject_text_match(reason, $2) OR $2 = ANY(decision_evidence_refs)) GROUP BY request_id ORDER BY request_id`, args: []any{tenantID, subject}},
 		{table: "notification_routing_policies", sql: `SELECT id::text, ''::text, 0 FROM notification_routing_policies WHERE tenant_id = $1 AND (scope_ref = $2 OR scope_ref = 'owner/' || $2 OR owner_ref = $2 OR owner_email = $2) ORDER BY id`, args: []any{tenantID, subject}},
@@ -3503,31 +3564,41 @@ func eraseAccessReviewCampaignPrivacyRows(ctx context.Context, tx pgx.Tx, tenant
 	return nil
 }
 
+// nhiReviewItemNamesSubjectSQL holds for a review item whose content names subject $2: an item can
+// be about a person, name approvers, or hold them in its evidence.
+const nhiReviewItemNamesSubjectSQL = `privacy_subject_text_match(concat_ws(' ', nhi_id, display_name, owner_ref, resource, entitlement, array_to_string(evidence_refs, ' ')), $2)`
+
 func eraseAccessReviewItemPrivacyRows(ctx context.Context, tx pgx.Tx, tenantID, subjectRef, placeholder string, selectors []PrivacyReadModelSelector) error {
 	items := readModelChildSelectors(selectors, "nhi_access_review_items")
 	for _, sel := range items {
-		var decisionBy string
-		var evidenceRefs []string
+		var decisionBy, nhiID, displayName, ownerRef, resource, entitlement string
+		var evidenceRefs, shownRefs []string
 		err := tx.QueryRow(ctx,
-			`SELECT decision_by, decision_evidence_refs
+			`SELECT decision_by, decision_evidence_refs, nhi_id, display_name, owner_ref, resource, entitlement, evidence_refs
 			   FROM nhi_access_review_items
 			  WHERE tenant_id = $1 AND campaign_id::text = $2 AND item_id::text = $3`,
-			tenantID, sel.ParentID, sel.ID).Scan(&decisionBy, &evidenceRefs)
+			tenantID, sel.ParentID, sel.ID).Scan(&decisionBy, &evidenceRefs, &nhiID, &displayName, &ownerRef, &resource, &entitlement, &shownRefs)
 		if err != nil {
 			if err == pgx.ErrNoRows {
 				continue
 			}
 			return err
 		}
+		token := func(value string) string { return redactSubjectTokens(tenantID, subjectRef, placeholder, value) }
+		for i, ref := range shownRefs {
+			shownRefs[i] = token(ref)
+		}
 		if _, err := tx.Exec(ctx,
 			`UPDATE nhi_access_review_items
 			    SET decision_by = $4,
 			        decision_reason = '',
-			        decision_evidence_refs = $5
+			        decision_evidence_refs = $5,
+			        nhi_id = $6, display_name = $7, owner_ref = $8, resource = $9, entitlement = $10, evidence_refs = $11
 			  WHERE tenant_id = $1 AND campaign_id::text = $2 AND item_id::text = $3`,
 			tenantID, sel.ParentID, sel.ID,
 			redactSubjectValue(tenantID, subjectRef, placeholder, decisionBy),
-			redactSubjectValues(tenantID, subjectRef, placeholder, evidenceRefs)); err != nil {
+			redactSubjectValues(tenantID, subjectRef, placeholder, evidenceRefs),
+			token(nhiID), token(displayName), token(ownerRef), token(resource), token(entitlement), shownRefs); err != nil {
 			return err
 		}
 	}
@@ -3913,6 +3984,43 @@ func redactSubjectValue(tenantID, subjectRef, placeholder, value string) string 
 	return value
 }
 
+// redactSubjectTokens replaces the erased subject where it is a complete token of a structured
+// text such as delegate:<subject>, the way the event history does (events.PrivacyFieldSubjectToken).
+// The event of an erasure carries only the reference of the subject, so each stretch between two
+// token boundaries, no longer than a name can be, is compared by its reference.
+func redactSubjectTokens(tenantID, subjectRef, placeholder, value string) string {
+	starts, ends := events.PrivacyTokenBoundaries(value)
+	// match gives where the longest stretch from start that is the subject ends, or start.
+	match := func(start int) int {
+		last, _ := slices.BinarySearch(ends, start+longestSubjectBytes+1)
+		for i := last - 1; i >= 0 && ends[i] > start; i-- {
+			if subjectValueMatches(tenantID, subjectRef, value[start:ends[i]]) {
+				return ends[i]
+			}
+		}
+		return start
+	}
+	var out strings.Builder
+	done := 0
+	for _, start := range starts {
+		// The subject can follow itself where a boundary before it is none otherwise.
+		for start >= done {
+			end := match(start)
+			if end == start {
+				break
+			}
+			out.WriteString(value[done:start])
+			out.WriteString(placeholder)
+			done, start = end, end
+		}
+	}
+	if done == 0 {
+		return value
+	}
+	out.WriteString(value[done:])
+	return out.String()
+}
+
 func redactSubjectValues(tenantID, subjectRef, placeholder string, values []string) []string {
 	if len(values) == 0 {
 		return values
@@ -3952,7 +4060,7 @@ func countPrivacyRetentionRows(ctx context.Context, tx pgx.Tx, tenantID string, 
 			       WHERE tenant_id = $1
 			         AND (name NOT LIKE 'retained:%' OR attributes <> '{}'::jsonb)
 			         AND (
-			               (status IN ('revoked', 'retired') AND created_at < $2)
+			               (status IN ('revoked', 'retired', 'handed_over') AND created_at < $2)
 			            OR (not_after IS NOT NULL AND not_after < $2)
 			         )`,
 			args: []any{tenantID, c.IdentityTerminalBefore},
@@ -3960,12 +4068,13 @@ func countPrivacyRetentionRows(ctx context.Context, tx pgx.Tx, tenantID string, 
 		"certificates": {
 			sql: `SELECT count(*) FROM certificates
 			       WHERE tenant_id = $1
-			         AND (subject NOT LIKE 'retained:%' OR cardinality(sans) > 0 OR deployment_location <> '' OR source <> '' OR broker_issuance IS NOT NULL)
+			         AND (subject NOT LIKE 'retained:%' OR cardinality(sans) > 0 OR deployment_location <> '' OR replaced_at_address <> '' OR source <> '' OR broker_issuance IS NOT NULL)
 			         AND (
 			               (status IN ('revoked', 'superseded')
 			                AND COALESCE(revoked_at, renewed_at, not_after, created_at) < $2)
 			            OR (not_after IS NOT NULL AND not_after < $2)
-			         )`,
+			         )
+			         AND ` + certificateNotFoundSinceSQL,
 			args: []any{tenantID, c.CertificateTerminalBefore},
 		},
 		"ssh_keys": {
@@ -4039,7 +4148,8 @@ func countPrivacyRetentionRows(ctx context.Context, tx pgx.Tx, tenantID string, 
 			sql: `SELECT count(*) FROM api_tokens
 			       WHERE tenant_id = $1
 			         AND ((subject_ref <> '' AND subject NOT LIKE 'erased:%')
-			           OR (minted_by_ref <> '' AND minted_by NOT LIKE 'erased:%'))
+			           OR (minted_by_ref <> '' AND minted_by NOT LIKE 'erased:%')
+			           OR (made_on_host_by_ref <> '' AND made_on_host_by NOT LIKE 'erased:%'))
 			         AND (
 			               (revoked_at IS NOT NULL AND revoked_at < $2)
 			            OR (expires_at IS NOT NULL AND expires_at < $2)
@@ -4289,3 +4399,12 @@ func countsForPrivacySelectors(sel PrivacyErasureSelectors) map[string]int {
 	}
 	return out
 }
+
+// certificateNotFoundSinceSQL holds for a certificate row that is not in use as far as scans know:
+// none has listed it since the retention cutoff ($2). An active certificate that a scan listed after
+// that is still in use, even if its validity ended long ago, and keeps its subject, names and place.
+const certificateNotFoundSinceSQL = `NOT (status = 'active' AND EXISTS (
+	SELECT 1 FROM discovery_findings f
+	 WHERE f.tenant_id = certificates.tenant_id AND f.kind = 'x509_certificate'
+	   AND f.fingerprint IN (certificates.fingerprint, upper(certificates.fingerprint))
+	   AND f.last_seen_at >= $2))`

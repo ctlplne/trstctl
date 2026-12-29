@@ -827,3 +827,40 @@ func ensureSecretIntegrationOutboxEncodingTx(
 	}
 	return id, nil
 }
+
+// DynamicSecretCleanupDestination removes what a failed lease may have left
+// at its target.
+const DynamicSecretCleanupDestination = "dynsecret.cleanup"
+
+// DynamicSecretCleanupCommand names one failed lease whose target may still
+// hold the login its creation began.
+type DynamicSecretCleanupCommand struct {
+	TenantEpoch   string    `json:"tenant_epoch"`
+	LeaseID       string    `json:"lease_id"`
+	Provider      string    `json:"provider"`
+	HardExpiresAt time.Time `json:"hard_expires_at"`
+}
+
+// DynamicSecretCleanupOutboxIdempotencyKey is the one cleanup a lease has.
+func DynamicSecretCleanupOutboxIdempotencyKey(tenantEpoch, leaseID string) string {
+	return "dynsecret.cleanup:" + tenantEpoch + ":" + leaseID
+}
+
+// EnqueueDynamicSecretCleanup queues the removal once. Its lane is its own, so
+// a target that stays down delays no lease of the same provider.
+func (s *Store) EnqueueDynamicSecretCleanup(ctx context.Context, tenantID string, command DynamicSecretCleanupCommand) error {
+	if tenantID == "" || command.TenantEpoch == "" || command.LeaseID == "" || command.Provider == "" {
+		return errors.New("store: dynamic-secret cleanup command is incomplete")
+	}
+	command.HardExpiresAt = command.HardExpiresAt.UTC().Truncate(time.Microsecond)
+	payload, err := json.Marshal(command)
+	if err != nil {
+		return err
+	}
+	return s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := ensureSecretIntegrationOutboxEncodingTx(ctx, tx, tenantID, DynamicSecretCleanupDestination,
+			"dynsecret.cleanup:"+command.Provider, DynamicSecretCleanupOutboxIdempotencyKey(command.TenantEpoch, command.LeaseID),
+			payload, nil, nil)
+		return err
+	})
+}

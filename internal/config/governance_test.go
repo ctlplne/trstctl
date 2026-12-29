@@ -246,3 +246,37 @@ func TestRegulatedGovernanceEnvironmentVariablesNamedByStartupErrorsBind(t *test
 		t.Fatalf("unset variables changed the defaults: %+v", bare.CA)
 	}
 }
+
+// The approval quorum is set from the environment like the switch that turns
+// dual control on, so a two-person evaluation needs no JSON file.
+func TestCAPolicyRequiredApprovalsBindsFromTheEnvironment(t *testing.T) {
+	env := map[string]string{
+		"TRSTCTL_CA_POLICY_ENABLED":            "true",
+		"TRSTCTL_CA_POLICY_REQUIRE_APPROVAL":   "true",
+		"TRSTCTL_CA_POLICY_REQUIRED_APPROVALS": "1",
+	}
+	cfg := Default()
+	cfg.applyEnv(func(k string) string { return env[k] })
+	if !cfg.CA.Policy.RequireApproval || cfg.CA.Policy.RequiredApprovals != 1 {
+		t.Fatalf("required approvals = %d (require_approval %v), want 1", cfg.CA.Policy.RequiredApprovals, cfg.CA.Policy.RequireApproval)
+	}
+}
+
+// Dual control defaults to the two-person way: one approver besides the
+// requester. Regulated governance needs two, and a configured count wins.
+func TestEffectiveRequiredApprovalsIsTwoPersonUnlessRegulated(t *testing.T) {
+	standard := Default().CA
+	if got := standard.EffectiveRequiredApprovals(); got != 1 {
+		t.Fatalf("standard default = %d, want 1", got)
+	}
+	regulated := Default().CA
+	regulated.GovernanceMode = GovernanceRegulated
+	if got := regulated.EffectiveRequiredApprovals(); got != 2 {
+		t.Fatalf("regulated default = %d, want 2", got)
+	}
+	configured := Default().CA
+	configured.Policy.RequiredApprovals = 3
+	if got := configured.EffectiveRequiredApprovals(); got != 3 {
+		t.Fatalf("configured = %d, want 3", got)
+	}
+}

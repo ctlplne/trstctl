@@ -1,7 +1,7 @@
 # Runbook: quarantined outbox reconciliation conflicts
 
-Use this runbook when the Incidents console shows **Quarantined receiver
-commands**, or when
+Use this runbook when **Operations → Security incidents** shows quarantined
+receiver commands under **Recovery**, or when
 `GET /api/v1/incidents/outbox-reconciliation-conflicts` returns an item.
 
 This is not a delivery retry or a dead letter. It means startup replay found an
@@ -30,7 +30,7 @@ to a different coat.
 
 ## Triage
 
-1. Open **Incidents → Overview → Quarantined receiver commands**, or call the
+1. Open **Operations → Security incidents → Recovery**, or call the
    authenticated endpoint with an `incidents:read` token. The authenticated
    token's tenant is authoritative; `X-Tenant-ID` cannot select another tenant.
 2. Record `source_event_id`, `source_event_sequence`, `source_event_type`,

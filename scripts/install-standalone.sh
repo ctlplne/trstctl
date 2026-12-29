@@ -27,8 +27,15 @@ Usage: install-standalone.sh [--start | --compose] [vX.Y.Z]
 
 With no mode, verify and install the standalone programs without starting them.
   --start     Install and start a local evaluation in this terminal.
+              Use the installed bin/trstctl-eval to restart without downloading the installer.
   --compose   Verify the Compose file and start the stack using Docker.
+  --agent-port=PORT  With --compose, move the local agent listener off 19443.
+                     Use a free port from 1024 to 65535 except 8443, 19443 and 19444.
   -h, --help  Show this help without downloading anything.
+
+Set TRSTCTL_INSTALL_DIR to an absolute directory of yours to install elsewhere than
+$HOME/.local/share/trstctl. The Compose files go into its compose subdirectory. Their
+private .env holds the Docker project name, trstctl-eval- and a random ending.
 
 Omit the tag for the latest published release, or put it before or after the mode.
   bash install-standalone.sh
@@ -42,7 +49,12 @@ valid_tag() {
   [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]+)?$ ]]
 }
 
+valid_agent_port() {
+  [[ "$1" =~ ^[1-9][0-9]{3,4}$ ]] && (( $1 >= 1024 && $1 <= 65535 && $1 != 8443 && $1 != 19443 && $1 != 19444 ))
+}
+
 mode=standalone
+agent_port=""
 start=false
 tag=""
 for arg in "$@"; do
@@ -51,6 +63,11 @@ for arg in "$@"; do
       [[ $# == 1 ]] || fail "Use --help on its own."
       usage
       exit 0
+      ;;
+    --agent-port=*)
+      [[ -z "$agent_port" ]] || fail "Choose the agent port once."
+      agent_port="${arg#--agent-port=}"
+      valid_agent_port "$agent_port" || fail "Use --agent-port with a free port from 1024 to 65535 except 8443, 19443 and 19444."
       ;;
     --start|--compose)
       [[ "$mode" == standalone && "$start" == false ]] || fail "Choose --start or --compose once. See --help."
@@ -66,6 +83,7 @@ for arg in "$@"; do
       ;;
   esac
 done
+[[ -z "$agent_port" || "$mode" == compose ]] || fail "Use --agent-port only with --compose."
 
 compose_supported() {
   local help
@@ -95,13 +113,15 @@ case "$(uname -s)/$(uname -m)" in
   Darwin/arm64)                platform=darwin_arm64 ;;
   *) fail "Standalone bundles support Linux and macOS on Intel/AMD64 or ARM64." ;;
 esac
-if [[ "$start" == true && "$platform" == darwin_* && "${TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX:-}" != true ]]; then
+confirm_local_signer() {
+  [[ "$platform" == darwin_* && "${TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX:-}" != true ]] || return 0
   printf '%s\n' 'For local macOS evaluation the signer runs without Linux process hardening, peer UID checks or locked key memory.' >&2
   [[ -t 0 && -t 1 ]] || fail "Use --compose for the Linux stack, or explicitly set TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true for this local evaluation."
   printf 'Start this local evaluation? Type yes to continue: ' >&2
   read -r consent && [[ "$consent" == yes ]] || fail "Start cancelled."
   export TRSTCTL_SIGNER_ALLOW_INSECURE_DEV_NONLINUX=true
-fi
+}
+if [[ "$start" == true ]]; then confirm_local_signer; fi
 if command -v sha256sum >/dev/null; then
   digest=(sha256sum)
 else
@@ -145,6 +165,7 @@ if [[ "$mode" == standalone ]]; then
   if [[ -L "$root/bin" ]]; then
     previous="$(readlink "$root/bin")"
     [[ "$previous" =~ ^versions/v[A-Za-z0-9.+-]+$ ]] || fail "$root/bin points outside the installed releases."
+    check_directory "$root/$previous"
   elif [[ -e "$root/bin" ]]; then
     fail "$root/bin already exists. Choose an unused TRSTCTL_INSTALL_DIR."
   fi
@@ -206,7 +227,7 @@ if [[ "$mode" == compose ]]; then
   # A retry after an interrupted pull must use the original database password.
   if ! ln trstctl-compose.yaml "$stack/compose.yaml" 2>/dev/null; then
     [[ -f "$stack/compose.yaml" && ! -L "$stack/compose.yaml" ]] && cmp -s trstctl-compose.yaml "$stack/compose.yaml" ||
-      fail "A different Compose configuration exists at $stack. Keep it for the existing deployment; choose a fresh TRSTCTL_INSTALL_DIR for a new evaluation."
+      fail "Another release's compose.yaml exists in $stack. To upgrade that evaluation, back it up, rename its compose.yaml and run this again: https://github.com/ctlplne/trstctl/blob/main/docs/runbooks/compose-upgrade.md. For a separate evaluation, choose a fresh TRSTCTL_INSTALL_DIR."
   fi
   created_settings=false
   if [[ ! -e "$stack/.env" ]]; then
@@ -229,8 +250,43 @@ if [[ "$mode" == compose ]]; then
     *)        mode_bits="$(stat -c '%a' "$stack/.env")" ;;
   esac
   (( (8#$mode_bits & 077) == 0 )) || fail "Restrict $stack/.env to its owner with chmod 600 before retrying."
-  [[ "$(wc -l < "$stack/.env")" -eq 2 ]] && grep -Eq '^COMPOSE_PROJECT_NAME=trstctl-eval-[a-f0-9]{16}$' "$stack/.env" &&
-    grep -Eq '^TRSTCTL_EVAL_DB_PASSWORD=[a-f0-9]{64}$' "$stack/.env" || fail "The existing private Compose settings differ from this installation."
+  # The two settings the installer made, and nothing else but the host ports and the backup folder that the operator may add.
+  grep -Eq '^COMPOSE_PROJECT_NAME=trstctl-eval-[a-f0-9]{16}$' "$stack/.env" &&
+    grep -Eq '^TRSTCTL_EVAL_DB_PASSWORD=[a-f0-9]{64}$' "$stack/.env" &&
+    ! grep -Evq '^(COMPOSE_PROJECT_NAME=trstctl-eval-[a-f0-9]{16}|TRSTCTL_EVAL_DB_PASSWORD=[a-f0-9]{64}|TRSTCTL_(CONSOLE|AGENT|RENEWAL)_PORT=[1-9][0-9]{3,4}|TRSTCTL_BACKUP_DIR=[^[:space:]]+)$' "$stack/.env" ||
+    fail "The existing private Compose settings differ from this installation."
+  # Leave the signed file intact. Compose also reads this companion on a
+  # manual restart. Only accept the exact loopback mapping we generate.
+  compose_files=(-f compose.yaml)
+  override="$stack/compose.override.yaml"
+  if [[ -e "$override" || -L "$override" ]]; then
+    [[ -f "$override" && -O "$override" && ! -L "$override" ]] || fail "Expected an installer-owned regular Compose override."
+    IFS= read -r label < "$override" || fail "Could not read the saved agent port."
+    saved_port="${label##* }"
+    valid_agent_port "$saved_port" || fail "Unrecognized Compose override at $override. Keep the existing stack intact."
+    [[ -z "$agent_port" || "$agent_port" == "$saved_port" ]] || fail "This stack already uses agent port $saved_port. Use the saved port or a separate TRSTCTL_INSTALL_DIR."
+    agent_port="$saved_port"
+  fi
+  if [[ -n "$agent_port" ]]; then
+    cat > agent-port.yaml <<PORT
+# trstctl evaluation agent port $agent_port
+services:
+  trstctl:
+    environment:
+      TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS: "localhost:$agent_port"
+    ports: !override
+      - "127.0.0.1:8443:8443"
+      - "127.0.0.1:$agent_port:9443"
+      - "127.0.0.1:19444:9444"
+PORT
+    if [[ ! -e "$override" ]]; then
+      ln agent-port.yaml "$override" || fail "Could not save the local agent port."
+    fi
+    [[ -f "$override" && ! -L "$override" ]] && cmp -s agent-port.yaml "$override" ||
+      fail "The Compose override differs from the expected loopback port mapping. Check $override."
+    compose_files+=(-f compose.override.yaml)
+    printf 'Evaluation agents connect to localhost:%s. The signed Compose file is unchanged.\n' "$agent_port"
+  fi
   (
     cd "$stack"
     unset COMPOSE_PROJECT_NAME TRSTCTL_EVAL_DB_PASSWORD
@@ -239,9 +295,12 @@ if [[ "$mode" == compose ]]; then
     # Only retry a registry read that ended early. Authentication, TLS,
     # digest and service health failures must remain visible immediately.
     for delay in 2 5 0; do
-      if "${compose[@]}" --env-file .env -f compose.yaml up --no-build --detach --wait --wait-timeout 300 \
+      if "${compose[@]}" --env-file .env "${compose_files[@]}" up --no-build --detach --wait --wait-timeout 300 \
         2>&1 | tee "$work/compose.log" >&2; then
         break
+      fi
+      if [[ -z "$agent_port" ]] && grep -Eq '127[.]0[.]0[.]1:19443([^0-9].*)?(address already in use|port is already allocated)' "$work/compose.log"; then
+        fail "Agent port 19443 is busy. Keep the other service running. Retry the same command with --agent-port=39443 after --compose if 39443 is free. This requires Docker Compose with !override support."
       fi
       if [[ "$delay" == 0 ]] || ! tail -n 1 "$work/compose.log" |
         grep -Eq '(Get|Head) "https://ghcr[.]io/(token[?]|v2/)[^"]*": (unexpected )?EOF$'; then
@@ -271,16 +330,107 @@ cmp -s computed-sums "${prefix}_SHA256SUMS" || fail "The archive or software inv
 programs=(trstctl trstctl-signer trstctl-agent trstctl-cli)
 target_pair="${platform%_*}/${platform#*_}"
 printf '%s\n' "${programs[@]}" > expected-files
+# Releases that carry the connector module example list it after the programs.
+printf 'connector-example/%s\n' example-appliance.manifest.json example-appliance.wasm main.go \
+  manifest.schema.json stand-in.py > example-files
+cat expected-files example-files > expected-files-with-example
 tar -tzf "$prefix.tar.gz" > archive-files
-cmp -s expected-files archive-files || fail "Unexpected standalone archive contents."
-tar -tvzf "$prefix.tar.gz" | awk 'substr($0,1,1)!="-" {exit 1}' || fail "The archive must contain four regular files."
+# Releases that carry license files list them last, under licenses/.
+if grep -q '^licenses/' archive-files; then
+  for name in LICENSE NOTICE SOURCE.txt THIRD_PARTY_NOTICES.txt; do
+    grep -qx "licenses/$name" archive-files || fail "The archive is missing licenses/$name."
+  done
+  unknown="$(grep '^licenses/' archive-files | grep -Evx 'licenses/(LICENSE|LICENSE\.ee|NOTICE|SOURCE\.txt|THIRD_PARTY_NOTICES\.txt)' || true)"
+  [[ -z "$unknown" && -z "$(sort archive-files | uniq -d)" ]] || fail "Unexpected standalone archive contents."
+  grep -v '^licenses/' archive-files > unlicensed-files
+  cat unlicensed-files > archive-files
+fi
+cmp -s expected-files archive-files || cmp -s expected-files-with-example archive-files ||
+  fail "Unexpected standalone archive contents."
+tar -tvzf "$prefix.tar.gz" | awk 'substr($0,1,1)!="-" {exit 1}' || fail "The archive must contain regular files only."
 release_dir="$(mktemp -d "$root/versions/$tag.XXXXXXXX")"
 tar -xzf "$prefix.tar.gz" -C "$release_dir"
-same=true
 for p in "${programs[@]}"; do
   version="$("$release_dir/$p" --version)"
   [[ "$version" == "$p $tag (commit "*", $target_pair, "*")" ]] || fail "$p reported an unexpected release or platform."
-  if ! cmp -s "$root/bin/$p" "$release_dir/$p"; then same=false; fi
+done
+
+# The local launcher travels with this exact release. Its contents come
+# only from the installer, never the operator's environment or a saved URL.
+{
+  printf '%s\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'umask 077' 'unset CDPATH'
+  printf 'platform=%s\n' "$platform"
+  declare -f fail check_directory confirm_local_signer
+  cat <<'RESUME'
+usage="Usage: trstctl-eval [setup-link|check-config]. Run trstctl-eval --help for available commands."
+case "$#:${1:-}" in
+  0:|1:setup-link|1:check-config|3:backup|3:verify|3:preflight|3:restore) ;;
+  1:--help) ;;
+  *) fail "$usage" ;;
+esac
+active="$(cd -P -- "$(dirname -- "$0")" && pwd -P)"
+root="$(cd -P -- "$active/../.." && pwd -P)"
+check_directory "$root"
+check_directory "$root/versions"
+check_directory "$active"
+[[ "$active" == "$root/versions/"* && -L "$root/bin" && "$root/bin" -ef "$active" ]] ||
+  fail "Run the active installation's bin/trstctl-eval."
+evaluation="$root/evaluation"
+# The installer and the downloaded release may be different versions. Check
+# the active program offline before sending it any archive or key paths.
+if [[ $# == 3 || "${1:-}" == --help ]]; then
+  if ! recovery_help="$("$active/trstctl" standalone --help 2>/dev/null)" ||
+    [[ "$recovery_help" != "Usage: trstctl standalone <backup|verify|preflight|restore>"* ]]; then
+    advice="This installation cannot confirm offline recovery support. Keep the stopped installation intact and use a newer verified trstctl binary. See the offline evaluation backup guide."
+    if [[ "$1" == --help ]]; then
+      printf '%s\n' "Usage: trstctl-eval [setup-link|check-config]" "$advice"
+      exit 0
+    fi
+    fail "$advice"
+  fi
+  if [[ "$1" == --help ]]; then
+    printf '%s\n' "Usage: trstctl-eval [setup-link|check-config] or trstctl-eval {backup|verify|preflight|restore} ARCHIVE KEY_FILE"
+    exit 0
+  fi
+fi
+# Resolve relative archive and key paths against the caller's directory.
+# Restore requires a new home. Never create the evaluation ahead of it.
+if [[ $# == 3 ]]; then
+  [[ -n "$2" && -n "$3" ]] || fail "$usage"
+  case "$1" in
+    backup) check_directory "$evaluation" ;;
+    restore) [[ ! -e "$evaluation" && ! -L "$evaluation" ]] || fail "Restore requires a new installation directory. Preserve the existing evaluation." ;;
+    verify|preflight) exec "$active/trstctl" standalone "$1" "--archive=$2" "--key-file=$3" ;;
+  esac
+  exec "$active/trstctl" standalone "$1" "--home=$evaluation" "--archive=$2" "--key-file=$3"
+fi
+if [[ $# == 0 ]]; then
+  confirm_local_signer
+  [[ ! -L "$evaluation" ]] || fail "Choose a local evaluation directory."
+  mkdir -p "$evaluation"
+fi
+check_directory "$evaluation"
+cd "$evaluation"
+export TRSTCTL_SERVER_ADDR="${TRSTCTL_SERVER_ADDR:-127.0.0.1:8443}"
+export TRSTCTL_AGENT_CHANNEL_ADDR="${TRSTCTL_AGENT_CHANNEL_ADDR:-127.0.0.1:9443}"
+if [[ "${1:-}" == setup-link ]]; then exec "$active/trstctl" setup-link; fi
+# The database runtime still authenticates the archive on every start
+# and extracts fresh executables. Only the pinned download persists.
+export TRSTCTL_BUNDLED_PG_CACHE_ROOT="${TRSTCTL_BUNDLED_PG_CACHE_ROOT:-$evaluation}"
+if [[ "${1:-}" == check-config ]]; then
+  exec "$active/trstctl" --check-config
+fi
+printf 'Starting trstctl in %s. Keep this terminal open. Press Ctrl-C to stop.\n' "$evaluation"
+printf 'For unfinished setup, run in another private terminal once ready:\n  %q setup-link\n' "$root/bin/trstctl-eval"
+printf 'To restart this installation later with the same environment:\n  %q\n' "$root/bin/trstctl-eval"
+exec "$active/trstctl"
+RESUME
+} > "$release_dir/trstctl-eval"
+chmod 700 "$release_dir/trstctl-eval"
+same=true
+for p in "${programs[@]}" trstctl-eval; do
+  [[ -f "$root/bin/$p" && ! -L "$root/bin/$p" && -x "$root/bin/$p" && -O "$root/bin/$p" ]] &&
+    cmp -s "$root/bin/$p" "$release_dir/$p" || same=false
 done
 if [[ "$same" == true ]]; then
   active="$root/$previous"
@@ -296,15 +446,9 @@ else
 fi
 printf 'Installed %s. Your four executables are in %s/bin\n' "$tag" "$root"
 if [[ "$start" == true ]]; then
-  evaluation="$root/evaluation"
-  mkdir -p "$evaluation"
-  check_directory "$evaluation"
-  cd "$evaluation"
+  cd "$root"
   cleanup
   trap - EXIT HUP INT TERM
-  printf 'Starting trstctl in %s. Keep this terminal open. Press Ctrl-C to stop.\n' "$evaluation"
-  export TRSTCTL_SERVER_ADDR="${TRSTCTL_SERVER_ADDR:-127.0.0.1:8443}"
-  export TRSTCTL_AGENT_CHANNEL_ADDR="${TRSTCTL_AGENT_CHANNEL_ADDR:-127.0.0.1:9443}"
-  exec "$active/trstctl"
+  exec "$active/trstctl-eval"
 fi
 printf 'First start: %s/blob/%s/docs/getting-started.md#bare-binary-first-boot\n' "$project" "$tag"

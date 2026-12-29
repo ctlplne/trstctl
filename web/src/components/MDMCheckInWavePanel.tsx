@@ -9,6 +9,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { api, ApiError, type MDMCheckInWave, type MDMCheckInWaveApproval } from "@/lib/api";
 import type { MDMDevice } from "@/lib/api-types.gen";
 import { apiProblemMessage } from "@/lib/apiProblem";
+import { who } from "@/lib/people";
 
 const MAX_WAVE_DEVICES = 200;
 
@@ -199,7 +200,7 @@ export function MDMCheckInWavePanel() {
             {waves.map((wave) => (
               <tr key={wave.id}>
                 <td>{formatDateTime(wave.queued_at)}</td>
-                <td>{wave.requested_by}</td>
+                <td>{who(wave.requested_by, wave.requested_by_person)}</td>
                 <td>{wave.device_count}</td>
                 <td>{wave.checked_in}</td>
                 <td>{wave.failed}</td>

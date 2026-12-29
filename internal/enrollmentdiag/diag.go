@@ -94,15 +94,32 @@ type Cause string
 const (
 	CauseChallengeNotVisible  Cause = "challenge_not_visible"
 	CauseChallengeWrongValue  Cause = "challenge_wrong_value"
+	CauseChallengeRejected    Cause = "challenge_rejected"
+	CauseRequestMalformed     Cause = "request_malformed"
+	CauseTrustAnchorsMissing  Cause = "trust_anchors_missing"
+	CauseTimedOut             Cause = "enrollment_timed_out"
+	CauseKeyRefused           Cause = "subject_key_refused"
 	CauseTemplateACLDenied    Cause = "template_acl_denied"
 	CauseEABUnauthorized      Cause = "eab_unauthorized"
 	CauseClientCertRejected   Cause = "client_cert_rejected"
+	CauseESTKeyRequired       Cause = "est_key_required"
+	CauseESTKeyRejected       Cause = "est_key_rejected"
+	CauseESTScopeDenied       Cause = "est_scope_denied"
+	CauseCMPRenewalPath       Cause = "cmp_renewal_path_denied"
+	CauseCMPApprovalRequired  Cause = "cmp_approval_required"
+	CauseCMPNoProtection      Cause = "cmp_protection_certificate_missing"
+	CauseCMPIntermediate      Cause = "cmp_intermediate_missing"
+	CauseApprovalRequired     Cause = "approval_required"
+	CauseProfileBinding       Cause = "profile_binding_required"
+	CauseProfileRefused       Cause = "profile_refused"
+	CauseESTReenrollOnly      Cause = "est_reenroll_only"
 	CauseResponderUnreachable Cause = "responder_unreachable"
 	CauseChainIncomplete      Cause = "chain_incomplete"
 	CauseNameNotPermitted     Cause = "name_not_permitted"
 	CauseValidityNotPermitted Cause = "validity_not_permitted"
 	CauseRateLimited          Cause = "rate_limited"
 	CauseCapacityFull         Cause = "capacity_full"
+	CauseSignerUnavailable    Cause = "signer_unavailable"
 	// CauseUnknown is a first-class value, not a fallback nobody meant. A
 	// diagnostic that guesses costs an operator an hour in the wrong place
 	// before they think to doubt it, so "we could not place this" is a better
@@ -150,6 +167,26 @@ var catalog = map[Cause]struct{ summary, remediation string }{
 		"A stale record from a previous attempt is usually still present. Remove the old value " +
 			"rather than adding the new one alongside it.",
 	},
+	CauseChallengeRejected: {
+		"The SCEP challenge password was refused.",
+		"Fetch a fresh challenge for this device from the MDM or the policy's challenge page and enroll again. A challenge works once and expires.",
+	},
+	CauseRequestMalformed: {
+		"The request is not a message this enrollment protocol accepts.",
+		"Check that the client speaks this protocol with a request type this server answers, and that the body arrives whole and unmodified. The Protocols page names what each protocol serves.",
+	},
+	CauseTrustAnchorsMissing: {
+		"The server has no certificates that a client's protection certificate must chain to, so it refuses every request.",
+		"Set protocols.cmp_client_trust_anchor_file to a PEM bundle of the CA certificates your devices' protection certificates chain to, then restart the control plane.",
+	},
+	CauseTimedOut: {
+		"Enrollment did not finish before its deadline, so nothing was decided about this request.",
+		"The client may send the same request again. If this repeats, check System health for a slow signer or database.",
+	},
+	CauseKeyRefused: {
+		"The key in the request was refused.",
+		"Generate a new key for the device and enroll again. The audit log names the failed check.",
+	},
 	CauseTemplateACLDenied: {
 		"The authority refused the request under its certificate template's access control.",
 		"The enrolling account needs Enroll permission on that template. This is set on the " +
@@ -166,6 +203,50 @@ var catalog = map[Cause]struct{ summary, remediation string }{
 		"Check that it chains to a root the authority trusts and has not expired. An enrollment " +
 			"certificate that worked last month is a common expiry surprise.",
 	},
+	CauseESTKeyRequired: {
+		"The device sent an enrollment request without an access key.",
+		"Use a Bearer access key with certs:issue permission for this organization. Keep it out of command arguments and logs.",
+	},
+	CauseESTKeyRejected: {
+		"EST could not authenticate the supplied credential.",
+		"Check that the Bearer access key is current and belongs to the organization configured for EST.",
+	},
+	CauseESTScopeDenied: {
+		"The access key lacks permission to issue certificates.",
+		"Use an authorized access key scoped to certs:issue for this organization. Read access alone cannot enroll a device.",
+	},
+	CauseCMPRenewalPath: {
+		"The certificate's original enrollment method is missing or is not allowed to renew through CMP.",
+		"Check the issuance record and protocols.cmp_renewal_enrollment_protocols. Use the approved renewal method for this device. Do not widen the list to clear the error.",
+	},
+	CauseCMPNoProtection: {
+		"The request carried no protection certificate, so the server could not tell who sent it.",
+		"Sign the request with the device certificate and send that certificate with it. With openssl cmp, pass -cert and -key, and add -extracerts with the certificates of the CAs that issued it.",
+	},
+	CauseCMPIntermediate: {
+		"The request's protection certificate arrived without the CA certificate that issued it, and the server does not trust that CA directly.",
+		"Send the issuing CA certificates with the request. With openssl cmp, add -extracerts with a file of the intermediate CA certificates. Or add the issuing CA to protocols.cmp_client_trust_anchor_file and restart the control plane.",
+	},
+	CauseApprovalRequired: {
+		"This certificate request requires human approval.",
+		"Submit the request through the certificate approval workflow. Keep the profile's approval requirement enabled.",
+	},
+	CauseCMPApprovalRequired: {
+		"This profile requires a human approval that a CMP request cannot provide.",
+		"Use the approved certificate request workflow for this profile. Keep the approval requirement enabled.",
+	},
+	CauseProfileBinding: {
+		"Enrollment needs an explicit certificate profile.",
+		"Select the intended active profile with ca.default_profile and restart the control plane. Check the issuer, approvals and other protocols sharing that default before retrying.",
+	},
+	CauseProfileRefused: {
+		"The active certificate profile does not permit this request.",
+		"Compare the enrollment protocol, key type, key size, lifetime and requested uses with the active profile before retrying.",
+	},
+	CauseESTReenrollOnly: {
+		"This EST listener accepts only renewals with an existing client certificate.",
+		"Use the main EST listener for initial enrollment. Send a renewal to simplereenroll with the active device certificate.",
+	},
 	CauseResponderUnreachable: {
 		"The revocation responder could not be reached from this vantage.",
 		"Reachability is per-vantage: a responder visible to the control plane may be blocked from " +
@@ -180,7 +261,8 @@ var catalog = map[Cause]struct{ summary, remediation string }{
 	CauseNameNotPermitted: {
 		"The requested name is outside what this authority or profile permits.",
 		"Check the profile's permitted DNS suffixes and the issuing CA's name constraints. A name " +
-			"that used to work may have been narrowed by a constraint added upstream.",
+			"that used to work may have been narrowed by a constraint added upstream. When several tenants " +
+			"share the built-in CA, it signs only names the deployment operator assigned to the tenant.",
 	},
 	CauseRateLimited: {
 		"The authority rate-limited this request.",
@@ -198,11 +280,38 @@ var catalog = map[Cause]struct{ summary, remediation string }{
 		"Wait for the current enrollment work to drain, then retry the same transaction. If this " +
 			"repeats, inspect protocol queue depth and worker capacity before increasing either limit.",
 	},
+	CauseSignerUnavailable: {
+		"The signer did not answer, so nothing was decided about this request and no certificate was issued.",
+		"Check that trstctl-signer runs and that it can open its key store or reach its KMS key; System health " +
+			"shows it, and its log names the reason. The client may send the same request again.",
+	},
 	CauseUnknown: {
 		"This failure could not be placed at a specific step.",
 		// Deliberately empty. See CauseUnknown.
 		"",
 	},
+}
+
+// ChallengeRefused diagnoses a SCEP challenge that was refused. kind is
+// "reused", "expired", "unavailable" or anything else for a challenge this
+// tenant did not issue.
+func ChallengeRefused(kind string) Diagnosis {
+	d := Diagnose(ProtocolSCEP, StepAuthorize, CauseChallengeRejected)
+	switch kind {
+	case "reused":
+		d.Summary = "The SCEP challenge was already used."
+		d.Remediation = "A challenge works for one enrollment. Fetch a new one from the MDM or the policy's challenge page for this device. If the device never enrolled before, check who else received its challenge."
+	case "expired":
+		d.Summary = "The SCEP challenge has expired."
+		d.Remediation = "Fetch a new challenge and enroll again; a challenge lasts one hour. If challenges expire at once, check the device clock."
+	case "unavailable":
+		d.Summary = "The SCEP challenge could not be checked, so nothing was decided."
+		d.Remediation = "The store that makes a challenge single-use did not answer. Check System health, then enroll again with the same challenge."
+	default:
+		d.Summary = "The SCEP challenge is not one this tenant issued, or it failed its checks."
+		d.Remediation = "Check that the device points at this tenant's SCEP address and that the challenge comes from this tenant's MDM policy: its challenge page, or the connector whose trust anchor is configured here."
+	}
+	return d
 }
 
 // Diagnose builds a diagnosis for a known protocol, step and cause.
@@ -288,6 +397,13 @@ func bounded(value string, limit int) string {
 // it is a method rather than a check callers each write differently.
 func (d Diagnosis) Actionable() bool {
 	return d.Cause != CauseUnknown && strings.TrimSpace(d.Remediation) != ""
+}
+
+// KnownCause keeps event validation and support exports on the same closed
+// vocabulary as the operator guidance. Never accept a free-form cause.
+func KnownCause(value string) bool {
+	_, known := catalog[Cause(value)]
+	return known
 }
 
 // Causes lists the closed set, for the console's filter and for the guard test

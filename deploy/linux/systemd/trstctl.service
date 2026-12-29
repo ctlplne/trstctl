@@ -12,6 +12,12 @@ Wants=network-online.target
 Type=simple
 User=trstctl
 Group=trstctl
+# The bundled PostgreSQL's archive is downloaded once and kept here, outside the
+# private temporary folder that is gone at every stop. The configuration file below
+# may name another folder.
+CacheDirectory=trstctl
+CacheDirectoryMode=0700
+Environment=TRSTCTL_BUNDLED_PG_CACHE_ROOT=/var/cache/trstctl
 # /etc/trstctl/trstctl.env is a configuration file that upgrades never
 # overwrite. Every setting is a TRSTCTL_* environment variable.
 EnvironmentFile=-/etc/trstctl/trstctl.env
@@ -20,6 +26,14 @@ WorkingDirectory=/var/lib/trstctl
 ExecStart=/usr/bin/trstctl
 Restart=on-failure
 RestartSec=5s
+# 78 means a setting that cannot be read: starting again would be refused again.
+# Every other failure can pass by itself and is tried again.
+RestartPreventExitStatus=78
+# A stop goes to the control plane alone: it delivers what is queued, then ends the
+# signer and the bundled PostgreSQL itself. Signalling the whole group at once would
+# take the database away in the middle of that. What is left after the control plane
+# has ended is killed.
+KillMode=mixed
 TimeoutStopSec=120s
 UMask=0077
 

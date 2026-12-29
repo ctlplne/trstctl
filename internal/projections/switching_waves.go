@@ -55,6 +55,9 @@ type SwitchingWaveRolledBack struct {
 	WaveID       string `json:"wave_id"`
 	Reason       string `json:"reason"`
 	RolledBackBy string `json:"rolled_back_by"`
+	// Withdrawn counts the renewal jobs that the rollback took back. It is absent from a
+	// record that did not measure it, which is not the same as none.
+	Withdrawn *int `json:"withdrawn,omitempty"`
 }
 
 func init() {
@@ -101,7 +104,10 @@ func (p *Projector) applySwitchingWaveTx(ctx context.Context, tx pgx.Tx, e event
 		if err := json.Unmarshal(e.Data, &d); err != nil {
 			return true, fmt.Errorf("projections: decode %s: %w", e.Type, err)
 		}
-		return true, p.store.ApplySwitchingWaveRolledBackTx(ctx, tx, e.TenantID, d.WaveID, d.RolledBackBy, d.Reason, e.Time, e.Sequence)
+		if d.Withdrawn != nil && *d.Withdrawn < 0 {
+			return true, fmt.Errorf("projections: %s cannot count a negative number of withdrawals", e.Type)
+		}
+		return true, p.store.ApplySwitchingWaveRolledBackTx(ctx, tx, e.TenantID, d.WaveID, d.RolledBackBy, d.Reason, d.Withdrawn, e.Time, e.Sequence)
 	}
 	return false, nil
 }
@@ -139,7 +145,8 @@ func addSwitchingWavePrivacyPolicies(policies map[privacyEventPolicyKey]events.P
 		privacyRule("/reviewed_assignments/*/profile_name", text))...)
 	policies[privacyEventPolicyKey{EventSwitchingWaveCompleted, 1}] = privacyRules(privacyRule("/wave_id", opaque))
 	policies[privacyEventPolicyKey{EventSwitchingWaveRolledBack, 1}] = privacyRules(
-		privacyRule("/wave_id", opaque), privacyRule("/reason", text), privacyRule("/rolled_back_by", exact))
+		privacyRule("/wave_id", opaque), privacyRule("/reason", text), privacyRule("/rolled_back_by", exact),
+		privacyRule("/withdrawn", opaque))
 }
 
 func addSwitchingWavePrivacyShapes(shapes map[privacyEventPolicyKey]events.PrivacyPayloadShape) {

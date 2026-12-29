@@ -26,7 +26,7 @@ type RouteReceipt = {
     method: string;
     path: string;
     status: number;
-    problem?: { type?: string; title?: string; status?: number; detail?: string };
+    problem?: { type?: string; title?: string; status?: number; detail?: string; code?: string };
   }>;
 };
 
@@ -66,6 +66,7 @@ async function sanitizedResponse(response: Response): Promise<RouteReceipt["http
         title: typeof body.title === "string" ? body.title : undefined,
         status: typeof body.status === "number" ? body.status : undefined,
         detail: typeof body.detail === "string" ? body.detail : undefined,
+        code: typeof body.code === "string" ? body.code : undefined,
       };
     }
   }
@@ -236,12 +237,17 @@ for (const viewport of viewports) {
         contentType: "application/json",
       });
 
+      // The page of privileged access says in its own words that the feature is off and how to
+      // turn it on, instead of the server's sentence.
+      const ownWords = new Map([["pam_broker_disabled", "no privileged-access broker enabled"]]);
       const explainedUnavailable = (failure: RouteReceipt["httpFailures"][number]) =>
         failure.status === 503 &&
         failure.problem?.title === "Service Unavailable" &&
         failure.problem.status === 503 &&
         Boolean(failure.problem.detail) &&
-        [...receipt.alerts, ...receipt.capabilityDisclosures].some((disclosure) => disclosure.includes(failure.problem?.detail ?? ""));
+        [...receipt.alerts, ...receipt.capabilityDisclosures].some((disclosure) =>
+          disclosure.includes(ownWords.get(failure.problem?.code ?? "") ?? failure.problem?.detail ?? ""),
+        );
       const serverErrors = receipt.httpFailures.filter((failure) => failure.status >= 500 && !explainedUnavailable(failure));
       const documentOverflow = receipt.documentWidth.scroll > receipt.documentWidth.client ? receipt.documentWidth : null;
 

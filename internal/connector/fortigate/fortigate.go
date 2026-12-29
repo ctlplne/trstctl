@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package fortigate is the Fortinet FortiGate / FortiWeb deployment connector
-// (S10.9), built from the connector SDK (S5.5). A FortiGate (and the FortiWeb
-// web-application firewall, which shares the same FortiOS REST surface for
-// local certificates) is driven over the FortiOS REST API, so — like the F5
+// Package fortigate is the Fortinet FortiGate deployment connector (S10.9),
+// built from the connector SDK (S5.5). A FortiGate is driven over the FortiOS
+// REST API, so — like the F5
 // BIG-IP, Citrix ADC, and AWS ACM connectors — it routes every privileged
 // operation through the capability-gated Sandbox (sb.Request) and is
 // conformance-tested and outbox-delivered.
 //
-// Renewal is a single in-place upsert: PUT the renewed certificate and key to
-// the named vpn.certificate/local object on the appliance, which replaces the
-// material and reloads it so it goes live. Authentication is the FortiOS REST
+// A certificate that the appliance does not hold yet is created with the
+// monitor call vpn-certificate/local/import, the call FortiOS documents for it.
+// A target without bind_to whose object already exists is changed in place with
+// a CMDB PUT. Authentication is the FortiOS REST
 // API token, presented as an HTTP bearer credential — it crosses the wire on
 // every call and is never logged, never placed in an error, and is carried in a
 // field, not in the deployment payload. So this connector imports no crypto/*
@@ -23,6 +23,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -53,7 +54,11 @@ const (
 	BindSSLVPN BindTo = "ssl-vpn"
 )
 
+// maxNameLen is the longest local certificate name FortiOS takes.
+const maxNameLen = 35
+
 const (
+	importPath        = "/api/v2/monitor/vpn-certificate/local/import"
 	adminSettingPath  = "/api/v2/cmdb/system/global"
 	sslVPNSettingPath = "/api/v2/cmdb/vpn.ssl/settings"
 	localCertPath     = "/api/v2/cmdb/vpn.certificate/local/"
@@ -147,44 +152,78 @@ func (c *Connector) Capabilities() pluginhost.Grant {
 		WithPathPrefix(pluginhost.CapNetDial, c.host)
 }
 
-// Deploy upserts the renewed certificate and key into the FortiOS
-// vpn.certificate/local object named by dep.Target (default "trstctl"). PUT is
-// an upsert, so a redeploy of the same credential is idempotent: it overwrites
-// the object in place with identical material.
+// Deploy puts the renewed certificate and key into the FortiOS local
+// certificate named for dep.Target (default "trstctl"). A replayed deploy finds
+// the object and converges: with bind_to the name carries the fingerprint, so
+// the object is already this certificate; without it the object is rewritten.
 func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connector.Deployment) error {
 	name := certName(dep.Target)
 	if c.bindTo != "" {
-		// Fingerprint-named so the predecessor survives (A44). FortiOS caps a
-		// local certificate name at 35 characters; the target base must leave
-		// room for the 13-character fingerprint suffix.
+		// Fingerprint-named so the predecessor survives (A44).
 		name = connector.DeployedObjectName(name, dep.Fingerprint)
-		if len(name) > 35 {
-			return fmt.Errorf("fortigate: object name %q exceeds the 35-character FortiOS limit; shorten the target name", name)
+	}
+	if len(name) > maxNameLen {
+		return fmt.Errorf("fortigate: object name %q exceeds the %d-character FortiOS limit; shorten the target name", name, maxNameLen)
+	}
+	if err := c.refuseKeyChange(ctx, sb, dep.Target, dep.SoftwareKeyAllowed); err != nil {
+		return err
+	}
+	switch err := c.mustExist(ctx, sb, localCertPath+url.PathEscape(name)); {
+	case errors.Is(err, connector.ErrNoPredecessorInstalled):
+		if err := c.importLocal(ctx, sb, name, dep); err != nil {
+			return fmt.Errorf("fortigate: import certificate %q: %w", name, err)
 		}
-	}
-
-	body, err := json.Marshal(localCert{
-		Name:        name,
-		Certificate: secretjson.StringBytes(dep.CertPEM),
-		PrivateKey:  secretjson.StringBytes(dep.KeyPEM),
-	})
-	if err != nil {
-		return fmt.Errorf("fortigate: encode request: %w", err)
-	}
-	// The marshaled body carries the private-key PEM on the wire; it is the
-	// transient edge copy (the long-lived key stays []byte in dep.KeyPEM). Wipe it
-	// after the request so the key does not linger in this buffer (AN-8).
-	defer secret.Wipe(body)
-	if err := c.call(ctx, sb, http.MethodPut, localCertPath+url.PathEscape(name), body); err != nil {
-		return fmt.Errorf("fortigate: deploy certificate %q: %w", name, err)
+	case err != nil:
+		return fmt.Errorf("fortigate: look up certificate %q: %w", name, err)
+	case c.bindTo == "":
+		if err := c.replace(ctx, sb, name, dep); err != nil {
+			return fmt.Errorf("fortigate: deploy certificate %q: %w", name, err)
+		}
 	}
 	if c.bindTo == "" {
 		return nil
+	}
+	// Asked again directly before the setting moves.
+	if err := c.refuseKeyChange(ctx, sb, dep.Target, dep.SoftwareKeyAllowed); err != nil {
+		return err
 	}
 	if err := c.bind(ctx, sb, name); err != nil {
 		return fmt.Errorf("fortigate: bind %s to %q: %w", c.bindTo.settingField(), name, err)
 	}
 	return nil
+}
+
+// importLocal creates a local certificate from a certificate and key file. The
+// administration certificate is a global object; everything else is created in
+// the VDOM of the API user.
+func (c *Connector) importLocal(ctx context.Context, sb connector.Sandbox, name string, dep connector.Deployment) error {
+	scope := "vdom"
+	if c.bindTo == BindAdmin {
+		scope = "global"
+	}
+	return c.send(ctx, sb, http.MethodPost, importPath, localImport{
+		Type: "regular", CertName: name, Scope: scope,
+		File: secretjson.Base64Bytes(dep.CertPEM), KeyFile: secretjson.Base64Bytes(dep.KeyPEM),
+	})
+}
+
+func (c *Connector) replace(ctx context.Context, sb connector.Sandbox, name string, dep connector.Deployment) error {
+	return c.send(ctx, sb, http.MethodPut, localCertPath+url.PathEscape(name), localCert{
+		Name:        name,
+		Certificate: secretjson.StringBytes(dep.CertPEM),
+		PrivateKey:  secretjson.StringBytes(dep.KeyPEM),
+	})
+}
+
+// send marshals a body that may carry the private key, sends it, and wipes the
+// transient copy (AN-8).
+func (c *Connector) send(ctx context.Context, sb connector.Sandbox, method, path string, payload any) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("encode request: %w", err)
+	}
+	defer secret.Wipe(body)
+	return c.call(ctx, sb, method, path, body)
 }
 
 // Rollback re-points the configured setting at the predecessor's
@@ -195,6 +234,9 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 	}
 	if strings.TrimSpace(rb.PredecessorFingerprint) == "" {
 		return connector.ErrNoPredecessorInstalled
+	}
+	if err := c.refuseKeyChange(ctx, sb, rb.Target, rb.SoftwareKeyAllowed); err != nil {
+		return err
 	}
 	name := connector.RollbackObjectName(certName(rb.Target), rb.PredecessorFingerprint)
 	if err := c.mustExist(ctx, sb, localCertPath+url.PathEscape(name)); err != nil {
@@ -235,17 +277,20 @@ func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, _ string
 	}
 	name, _ := body.Results[c.bindTo.settingField()].(string)
 	if strings.TrimSpace(name) == "" {
-		return connector.Installed{ObjectName: c.bindTo.settingField()}, nil
+		return connector.Installed{ObjectName: c.bindTo.settingField(), Key: &connector.KeyReading{Storage: connector.KeyNone,
+			Device: connector.PlainKeyName(c.host), Binding: "the setting " + c.bindTo.settingField()}}, nil
 	}
-	return connector.Installed{Fingerprint: connector.FingerprintFromObjectName(name), ObjectName: name, Bound: true}, nil
+	// A read of the HSM table that fails must not hide what is served.
+	key, err := c.certificateStorage(ctx, sb, connector.KeyReading{Device: connector.PlainKeyName(c.host),
+		Binding: "the setting " + c.bindTo.settingField()}, name)
+	if err != nil {
+		key.Storage, key.Why = connector.KeyUnknown, connector.KeyReadFailed
+	}
+	return connector.Installed{Fingerprint: connector.FingerprintFromObjectName(name), ObjectName: name, Bound: true, Key: &key}, nil
 }
 
 func (c *Connector) bind(ctx context.Context, sb connector.Sandbox, name string) error {
-	body, err := json.Marshal(map[string]string{c.bindTo.settingField(): name})
-	if err != nil {
-		return err
-	}
-	return c.call(ctx, sb, http.MethodPut, c.bindTo.settingPath(), body)
+	return c.send(ctx, sb, http.MethodPut, c.bindTo.settingPath(), map[string]string{c.bindTo.settingField(): name})
 }
 
 func (c *Connector) mustExist(ctx context.Context, sb connector.Sandbox, path string) error {
@@ -287,7 +332,18 @@ func (c *Connector) call(ctx context.Context, sb connector.Sandbox, method, path
 		_ = secret.DrainBounded(resp.Body, 4<<10)
 		return fmt.Errorf("status %d (response body redacted)", resp.StatusCode)
 	}
-	_ = secret.DrainBounded(resp.Body, 1<<20)
+	// FortiOS states the outcome in the answer as well as in the HTTP status.
+	data, err := secret.ReadBounded(resp.Body, 1<<20)
+	if err != nil {
+		return errors.New("read response failed (details redacted)")
+	}
+	defer secret.Wipe(data)
+	var answer struct {
+		Status string `json:"status"`
+	}
+	if json.Unmarshal(data, &answer) != nil || answer.Status != "success" {
+		return errors.New("the appliance did not report success (response body redacted)")
+	}
 	return nil
 }
 
@@ -298,6 +354,16 @@ func certName(target string) string {
 		return defaultName
 	}
 	return target
+}
+
+// localImport is the body of the documented local certificate import: a
+// "regular" import takes the certificate and the key files, base64-encoded.
+type localImport struct {
+	Type     string                 `json:"type"`
+	CertName string                 `json:"certname"`
+	File     secretjson.Base64Bytes `json:"file_content"`
+	KeyFile  secretjson.Base64Bytes `json:"key_file_content"`
+	Scope    string                 `json:"scope"`
 }
 
 // localCert is the FortiOS vpn.certificate/local object body. certificate and

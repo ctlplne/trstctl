@@ -5,8 +5,11 @@ package sshgateway
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"encoding/binary"
 	"errors"
 	"net"
@@ -308,5 +311,94 @@ func TestSessionKeyAdoptsOnlyItsOwnUserCertificateA254(t *testing.T) {
 	defer host.Destroy()
 	if err := Serve(context.Background(), nil, host, key, Upstream{}, nil); err == nil {
 		t.Fatal("an uncertified session key served")
+	}
+}
+
+// A target offers several host key types and shows the first its client lists.
+// Pinning only the RSA key must still reach it, and a target whose keys are
+// all unpinned is refused with the reason, to the client and in the record.
+func TestGatewayReachesThePinnedKeyAmongSeveralHostKeyTypes(t *testing.T) {
+	_, caKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := ssh.NewSignerFromKey(caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offered []ssh.Signer
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, edKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []any{edKey, ecKey, rsaKey} {
+		signer, err := ssh.NewSignerFromKey(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		offered = append(offered, signer)
+	}
+	checker := &ssh.CertChecker{IsUserAuthority: func(auth ssh.PublicKey) bool {
+		return bytes.Equal(auth.Marshal(), ca.PublicKey().Marshal())
+	}}
+	config := &ssh.ServerConfig{PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+		return checker.Authenticate(meta, key)
+	}}
+	for _, signer := range offered {
+		config.AddHostKey(signer)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				sconn, channels, requests, err := ssh.NewServerConn(conn, config)
+				if err != nil {
+					_ = conn.Close()
+					return
+				}
+				defer func() { _ = sconn.Close() }()
+				go ssh.DiscardRequests(requests)
+				for nc := range channels {
+					_ = nc.Reject(ssh.Prohibited, "no sessions")
+				}
+			}()
+		}
+	}()
+	key, err := NewSessionKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Destroy()
+	if _, err := key.Certify(certify(t, key, ca, "alice", ssh.UserCert)); err != nil {
+		t.Fatal(err)
+	}
+	auth := []ssh.AuthMethod{ssh.PublicKeys(key.certified())}
+	rsaPin := ssh.FingerprintSHA256(offered[2].PublicKey())
+	client, err := dialUpstream(context.Background(), Upstream{Address: ln.Addr().String(), User: "alice", HostKeyFingerprints: []string{rsaPin}}, auth)
+	if err != nil {
+		t.Fatalf("target with a pinned RSA key among three types: %v", err)
+	}
+	_ = client.Close()
+
+	_, err = dialUpstream(context.Background(), Upstream{Address: ln.Addr().String(), User: "alice", HostKeyFingerprints: []string{"SHA256:" + strings.Repeat("A", 43)}}, auth)
+	var refused *UpstreamError
+	if !errors.As(err, &refused) || !strings.Contains(refused.Reason, "not pinned") || !strings.Contains(refused.Reason, rsaPin) {
+		t.Fatalf("unpinned target = %v, want a refusal naming the keys it offers", err)
 	}
 }

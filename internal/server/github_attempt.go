@@ -98,6 +98,9 @@ func (s *attestedIssuerService) issueGitHubAttempt(ctx context.Context, tenantID
 	if err != nil {
 		return api.AttestedSVID{}, fmt.Errorf("%w: %v", api.ErrAttestedIssuanceInvalid, err)
 	}
+	if err := refuseProtectedWorkloadName(ctx, s.store, tenantID, spiffeID); err != nil {
+		return api.AttestedSVID{}, fmt.Errorf("%w: %w", api.ErrAttestedIssuanceRejected, err)
+	}
 	if err := crypto.RefuseWeakSubjectKey(publicKey); err != nil {
 		return api.AttestedSVID{}, fmt.Errorf("%w: invalid workload public key", api.ErrAttestedIssuanceInvalid)
 	}
@@ -144,7 +147,8 @@ func (s *attestedIssuerService) issueGitHubAttempt(ctx context.Context, tenantID
 	if err := json.Unmarshal(preparedJSON, &prepared); err != nil || prepared.VerifiedAt.IsZero() {
 		return api.AttestedSVID{}, errors.New("server: invalid retained GitHub attempt preparation")
 	}
-	certDER, err := crypto.SignSVIDWithPreparation(s.caCertDER, newLeafOperationSigner(ctx, journal, tenantID, key), publicKey, spiffeID, ttl, prepared.Leaf)
+	certDER, err := crypto.SignSVIDWithPreparation(s.caCertDER, newLeafOperationSigner(ctx, journal, tenantID, key), publicKey, spiffeID, ttl, prepared.Leaf,
+		tenantBoundPlatformRevocationProfile(s.leafProfile, tenantID).Pointers())
 	if err != nil {
 		return api.AttestedSVID{}, fmt.Errorf("server: sign GitHub attempt SVID: %w", err)
 	}

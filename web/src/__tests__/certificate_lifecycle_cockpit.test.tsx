@@ -1,17 +1,21 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { asServed } from "@/test/asServed";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as auth from "@/auth/AuthProvider";
-import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { axe } from "vitest-axe";
 import { ToastProvider } from "@/components/ToastProvider";
 import { Certificates } from "@/pages/Certificates";
 import { IntlProvider } from "@/i18n/I18nProvider";
 import { ApiError } from "@/lib/api";
+import { repeatedRegionNames } from "./support/regions";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     certificatePage: vi.fn(),
     getCertificate: vi.fn(),
+    getCertificateByFingerprint: vi.fn(),
     recoverCertificateDER: vi.fn(),
     certificateKeyAttestation: vi.fn(),
     certificateHealth: vi.fn(),
@@ -22,6 +26,8 @@ const { apiMock } = vi.hoisted(() => ({
     rotationRuns: vi.fn(),
     connectorDeliveries: vi.fn(),
     owners: vi.fn(),
+    owner: vi.fn(),
+    ingestCertificate: vi.fn(),
     identities: vi.fn(),
     notifications: vi.fn(),
     notificationChannels: vi.fn(),
@@ -34,10 +40,40 @@ vi.mock("@/lib/bootstrapApi", async (orig) => {
   return { ...actual, bootstrapApi: apiMock };
 });
 
+// The tickets of a certificate have their own request and their own test.
+vi.mock("@/lib/heldActionsApi", async (original) => ({
+  ...(await original<typeof import("@/lib/heldActionsApi")>()),
+  listTickets: vi.fn().mockResolvedValue({ items: [] }),
+}));
+
 vi.mock("@/lib/api", async (orig) => {
   const actual = await orig<typeof import("@/lib/api")>();
   return { ...actual, api: apiMock };
 });
+
+function signInWithDirectory(options: { retryRenewal?: boolean; requestCertificate?: boolean } = {}) {
+  const state = renderHook(auth.useAuth).result.current;
+  const permissions = [
+    "certs:read",
+    "certs:write",
+    "owners:read",
+    "owners:write",
+    "identities:read",
+    "notifications:read",
+    "connectors:read",
+    "lifecycle:read",
+    "graph:read",
+    "incidents:read",
+    "certs:issue",
+  ];
+  if (options.requestCertificate) permissions.push("certs:request");
+  if (options.retryRenewal) permissions.push("identities:write");
+  const session = vi.spyOn(auth, "useAuth").mockReturnValue({
+    ...state,
+    user: { tenant_id: "tenant-1", subject: "inventory-operator", permissions },
+  });
+  onTestFinished(() => session.mockRestore());
+}
 
 function renderPage(timeZone = "UTC") {
   return render(
@@ -91,7 +127,29 @@ async function openCertificateEvidence() {
   return screen.findByRole("dialog", { name: "Certificate details" });
 }
 
+/** The reads of the inventory table; the action queue has its own. */
+const inventoryReads = () => apiMock.certificatePage.mock.calls.filter(([options]) => !(options as { needsAction?: boolean } | undefined)?.needsAction);
+
 describe("Certificate Lifecycle cockpit", () => {
+  it("shows the full SHA-256 fingerprint and serial in Review without hover or clipboard access", async () => {
+    const fingerprint = "0123456789abcdef".repeat(4);
+    const serial = "0000aabbccddeeff0123456789abcdef";
+    prepareCertificateEvidence({ fingerprint });
+    apiMock.getCertificate.mockResolvedValue({
+      id: "history-leaf",
+      tenant_id: "tenant-1",
+      subject: "CN=history.example.test",
+      status: "superseded",
+      serial,
+      fingerprint,
+    });
+    const drawer = within(await openCertificateEvidence());
+    expect(await drawer.findByRole("button", { name: "Copy fingerprint" })).toBeEnabled();
+    expect(drawer.getByText(fingerprint)).toBeVisible();
+    expect(drawer.getByText(serial)).toBeVisible();
+    expect(drawer.getByRole("button", { name: "Copy serial number" })).toBeEnabled();
+  });
+
   it("downloads the selected historical chain and refuses a different serial on a later read", async () => {
     prepareCertificateEvidence();
     const detail = {
@@ -371,6 +429,37 @@ describe("Certificate Lifecycle cockpit", () => {
       const drawer = within(await screen.findByRole("dialog", { name: "Certificate details" }));
       expect(await drawer.findByRole("link", { name: "Backend verification" })).toHaveAttribute("href", "/identities?identity=jobs#backend-verification");
       expect(drawer.getByRole("button", { name: /Renew jobs.example.test/ })).toBeInTheDocument();
+      expect(drawer.getByRole("button", { name: /Renew jobs.example.test/ })).toBeDisabled();
+      expect(drawer.getByRole("button", { name: /Renew jobs.example.test/ })).toHaveAccessibleDescription(/identities:write/);
+    } finally {
+      session.mockRestore();
+    }
+  });
+
+  it("names the owner in the Team column and never prints the owner's ID", async () => {
+    const ownerID = "6f1c2b7e-3a44-4c0e-9d51-0a1b2c3d4e5f";
+    const certificate = {
+      id: "named-owner",
+      tenant_id: "tenant-1",
+      subject: "CN=jobs.example.test",
+      owner_id: ownerID,
+      fingerprint: "jobs-leaf",
+      status: "active",
+      not_after: "2027-08-30T12:00:00Z",
+      identity_ids: ["jobs"],
+    };
+    apiMock.certificatePage.mockResolvedValue({ items: [certificate] });
+    apiMock.owners.mockResolvedValue([]);
+    const state = renderHook(auth.useAuth).result.current;
+    const session = vi
+      .spyOn(auth, "useAuth")
+      .mockReturnValue({ ...state, user: { tenant_id: "tenant-1", subject: "operator", permissions: ["certs:read", "owners:read"] } });
+    try {
+      renderPage();
+      await screen.findAllByText("jobs.example.test");
+      await waitFor(() => expect(apiMock.owners).toHaveBeenCalled());
+      expect(screen.queryByText(ownerID)).not.toBeInTheDocument();
+      expect(await screen.findByText("Owner record unavailable")).toBeInTheDocument();
     } finally {
       session.mockRestore();
     }
@@ -390,6 +479,7 @@ describe("Certificate Lifecycle cockpit", () => {
     apiMock.certificatePage.mockResolvedValue({ items: [fresh] });
     renderPage();
     const queue = await screen.findByRole("table", { name: "Certificate action queue" });
+    expect(repeatedRegionNames(document.body)).toEqual([]);
     expect(await within(queue).findByText(/short.example/)).toBeVisible();
     expect(within(queue).getByText(/Expires within 30 days/)).toBeVisible();
     expect(screen.getByText(/^1 certificate needs action[.]/)).toBeVisible();
@@ -429,6 +519,82 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(await within(center).findByRole("combobox", { name: "Managed certificate" })).toHaveValue("certificate:fresh-leaf");
     expect(screen.getByRole("tab", { name: "Revocation & CT" })).toHaveAttribute("aria-selected", "true");
   });
+  it("distinguishes a zero-count signed list from local revocations until Refresh reads a later list", async () => {
+    const first = {
+      tenant_id: "tenant-1",
+      ca_id: "issuer-1",
+      full_number: 1,
+      full_url: "/crl/tenant-1",
+      revoked_count: 0,
+      shard_count: 1,
+      shards: [],
+      this_update: "2026-08-24T11:59:07Z",
+      next_update: "2026-08-25T11:59:07Z",
+    };
+    apiMock.crlDistributions.mockResolvedValue({ items: [first] });
+    renderPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Revocation & CT" }));
+    const panel = await screen.findByRole("region", { name: "CRL distribution" });
+    expect(await within(panel).findByRole("link", { name: "#1" })).toHaveAttribute("href", first.full_url);
+    expect(panel).toHaveTextContent("Counts come from each CA’s last published full CRL. A newer local revocation may still be missing.");
+    expect(panel).toHaveTextContent("Use Refresh to check for a later list.");
+    expect(panel).toHaveTextContent("Revoked serials on this list");
+    expect(within(panel).getByText("0", { selector: "dd" })).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Signed list time (thisUpdate)");
+    expect(panel).toHaveTextContent("Next update due (nextUpdate)");
+    const [issued, due] = within(panel).getAllByRole("time");
+    expect(issued).toHaveAttribute("datetime", first.this_update);
+    expect(issued).toHaveTextContent(/11:59:07.*UTC/);
+    expect(due).toHaveAttribute("datetime", first.next_update);
+    const refresh = screen.getByRole("button", { name: "Refresh" });
+    expect(refresh).toHaveAccessibleDescription("Refresh reads published lists and relay reports. It does not publish a list or test a client.");
+    const second = { ...first, full_number: 2, revoked_count: 1, this_update: "2026-08-24T11:59:55Z" };
+    apiMock.crlDistributions.mockResolvedValue({ items: [second] });
+    fireEvent.click(refresh);
+    expect(await screen.findByRole("link", { name: "#2" })).toHaveAttribute("href", first.full_url);
+    const updated = within(screen.getByRole("region", { name: "CRL distribution" }));
+    expect(updated.queryByRole("link", { name: "#1" })).not.toBeInTheDocument();
+    expect(updated.getByText("1", { selector: "dd" })).toBeInTheDocument();
+    expect(updated.getAllByRole("time")[0]).toHaveAttribute("datetime", second.this_update);
+    expect(updated.getAllByRole("time")[0]).toHaveTextContent(/11:59:55.*UTC/);
+  });
+
+  it("keeps issuer counts separate and never invents an update time from a missing or malformed clock", async () => {
+    const first = {
+      tenant_id: "tenant-1",
+      ca_id: "issuer-1",
+      full_number: 1,
+      full_url: "/crl/tenant-1",
+      revoked_count: 0,
+      shard_count: 1,
+      shards: [],
+      this_update: "0001-01-01T00:00:00Z",
+      next_update: "unknown-issuer-time",
+    };
+    const other = {
+      ...first,
+      ca_id: "issuer-2",
+      full_url: "/crl/tenant-1/authorities/issuer-2",
+      revoked_count: 3,
+      this_update: "2026-08-24T11:59:07Z",
+      next_update: "2026-08-25T11:59:07Z",
+    };
+    apiMock.crlDistributions.mockResolvedValue({ items: [first, other] });
+    renderPage("America/New_York");
+    fireEvent.click(await screen.findByRole("tab", { name: "Revocation & CT" }));
+    const panel = await screen.findByRole("region", { name: "CRL distribution" });
+    const [one, two] = await within(panel).findAllByRole("listitem");
+    expect(one).toHaveTextContent("issuer-1");
+    expect(within(one).getByText("0", { selector: "dd" })).toBeInTheDocument();
+    expect(within(one).getAllByText("Time unavailable")).toHaveLength(2);
+    expect(within(one).queryByRole("time")).not.toBeInTheDocument();
+    expect(one).not.toHaveTextContent(first.next_update);
+    expect(two).toHaveTextContent("issuer-2");
+    expect(within(two).getByText("3", { selector: "dd" })).toBeInTheDocument();
+    expect(within(two).getAllByRole("time")[0]).toHaveTextContent(/7:59:07.*(EDT|GMT-4)/);
+    expect(within(two).getAllByRole("time")[0]).toHaveAttribute("datetime", other.this_update);
+  });
+
   it("observes publication that completes after the initial revocation read", async () => {
     const distribution = {
       tenant_id: "tenant-1",
@@ -489,6 +655,7 @@ describe("Certificate Lifecycle cockpit", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    signInWithDirectory();
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date("2026-08-24T12:00:00Z"));
     localStorage.clear();
@@ -727,6 +894,233 @@ describe("Certificate Lifecycle cockpit", () => {
     vi.useRealTimers();
   });
 
+  async function beginOwnerSearch() {
+    const owners = Array.from({ length: 7 }, (_, index) => ({
+      tenant_id: "tenant-1",
+      name: index === 0 ? "Alex Doe" : "Morgan Lee",
+      kind: "user",
+      id: "00000000-0000-4000-8000-00000000000" + index,
+      environment: "region-" + index,
+      service: "Billing",
+      escalation_chain: [],
+    }));
+    apiMock.owners.mockResolvedValue([{ ...owners[0], tenant_id: "other-tenant", id: "foreign", name: "Morgan Lee" }, ...owners]);
+    apiMock.owner.mockImplementation(async (id: string) => owners.find((owner) => owner.id === id));
+    renderPage();
+    await screen.findByRole("table", { name: "Certificate action queue" });
+    fireEvent.click(screen.getByRole("button", { name: "Add certificate" }));
+    const form = within(screen.getByRole("form", { name: "Add certificate" }));
+    fireEvent.change(form.getByLabelText("Certificate PEM"), { target: { value: "fixture" } });
+    fireEvent.click(form.getByRole("button", { name: "Next: assign ownership" }));
+    const search = form.getByRole("searchbox", { name: "Find owner by name" });
+    const idField = form.getByRole("combobox", { name: "Owner ID" });
+    const review = form.getByRole("button", { name: "Next: review" });
+    return { form, owners, search, idField, review };
+  }
+
+  it.each([
+    ["2099-01-02T12:00:00Z", true],
+    ["2020-01-02T12:00:00Z", false],
+  ])("says that a retired certificate which ends on %s is still valid: %s", async (notAfter, stillValid) => {
+    prepareCertificateEvidence();
+    const certificate = {
+      id: "history-leaf",
+      subject: "CN=history.example.test",
+      fingerprint: "history-fingerprint",
+      status: "superseded",
+      not_after: notAfter,
+    };
+    apiMock.certificatePage.mockResolvedValue({ items: [certificate] });
+    apiMock.getCertificate.mockResolvedValue(certificate);
+    const drawer = await openCertificateEvidence();
+    await within(drawer).findByText("Deployment location");
+    expect(Boolean(within(drawer).queryByText(/not revoked: it stays valid at its CA until 2099-01-02/))).toBe(stillValid);
+  });
+
+  it("keeps a typed name out of the import until the operator chooses its exact owner", async () => {
+    const { form, owners, search, idField, review } = await beginOwnerSearch();
+    const selected = owners[0];
+    apiMock.ingestCertificate.mockResolvedValue({ id: "leaf", subject: "CN=lab", owner_id: selected.id });
+    fireEvent.change(search, { target: { value: "alex doe" } });
+    expect(review).toBeDisabled();
+    expect(idField).toHaveValue("");
+    fireEvent.submit(screen.getByRole("form", { name: "Add certificate" }));
+    expect(apiMock.ingestCertificate).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(form.getByRole("button", { name: /Choose Alex Doe/ }));
+    });
+    expect(search).toHaveValue("");
+    expect(idField).toHaveValue(selected.id);
+    expect(form.getByText("Alex Doe")).toBeVisible();
+    expect(form.getByText(selected.id)).toBeVisible();
+    expect(form.getByRole("link", { name: /Review alert contacts/ })).toHaveAttribute("href", "/owners?owner=" + selected.id);
+    await act(async () => {
+      fireEvent.click(review);
+    });
+    expect(form.getByText("Alex Doe")).toBeVisible();
+    expect(form.getByText(selected.id)).toBeVisible();
+    await act(async () => {
+      fireEvent.click(form.getByRole("button", { name: "Ingest certificate" }));
+    });
+    expect(apiMock.ingestCertificate).toHaveBeenCalledTimes(1);
+    expect(apiMock.ingestCertificate).toHaveBeenCalledWith(expect.objectContaining({ owner_id: selected.id, pem: "fixture" }));
+  });
+
+  it("paginates duplicate names and keeps the exact keyboard choice until an edit clears it", async () => {
+    const { form, owners, search, idField, review } = await beginOwnerSearch();
+    const user = userEvent.setup({ advanceTimers: (ms) => void vi.advanceTimersByTime(ms) });
+    fireEvent.change(search, { target: { value: "Morgan Lee" } });
+    expect(form.getAllByRole("button", { name: /Choose Morgan Lee/ })).toHaveLength(5);
+    expect(form.queryByText("foreign")).not.toBeInTheDocument();
+    expect(review).toBeDisabled();
+    expect(apiMock.owner).not.toHaveBeenCalled();
+    fireEvent.click(form.getByRole("button", { name: "Next owners" }));
+    const last = form.getByRole("button", { name: /Choose Morgan Lee/ });
+    expect(last).toHaveTextContent(owners[6].id);
+    expect(last).toHaveTextContent("region-6");
+    fireEvent.click(form.getByRole("button", { name: "Previous owners" }));
+    search.focus();
+    await user.tab();
+    await user.tab();
+    const second = form.getAllByRole("button", { name: /Choose Morgan Lee/ })[1];
+    expect(second).toHaveFocus();
+    expect(second).toHaveTextContent(owners[2].id);
+    await user.keyboard("{Enter}");
+    expect(idField).toHaveValue(owners[2].id);
+    expect(form.getByText(owners[2].id)).toBeVisible();
+    expect(form.getByRole("link", { name: /Review alert contacts/ })).toHaveAttribute("href", "/owners?owner=" + owners[2].id);
+    expect(review).toBeEnabled();
+    fireEvent.change(search, { target: { value: "No such owner" } });
+    expect(form.getByText(/No matching owner/)).toBeVisible();
+    expect(form.queryByRole("link", { name: /Review alert contacts/ })).not.toBeInTheDocument();
+    expect(idField).toHaveValue("");
+    expect(review).toBeDisabled();
+    fireEvent.change(search, { target: { value: "" } });
+    expect(review).toBeEnabled();
+    expect(idField).toHaveValue("");
+    fireEvent.change(idField, { target: { value: "Morgan Lee" } });
+    expect(review).toBeDisabled();
+    expect(apiMock.ingestCertificate).not.toHaveBeenCalled();
+  });
+
+  it("checks expiry response access during certificate import without sending the certificate", async () => {
+    const state = renderHook(auth.useAuth).result.current;
+    const session = vi.spyOn(auth, "useAuth").mockReturnValue({
+      ...state,
+      user: {
+        tenant_id: "tenant-1",
+        subject: "editor",
+        permissions: ["certs:read", "certs:write", "owners:read", "owners:write", "notifications:read", "access:read"],
+      },
+    });
+    const person = { id: "duty-17", name: "Morgan", tenant_id: "tenant-1", kind: "user", email: "test@example.test", escalation_chain: ["backup"] };
+    apiMock.owners.mockResolvedValue([person, { ...person, id: "other-33" }]);
+    apiMock.owner.mockResolvedValue({
+      ...person,
+      expiry_readiness: { status: "checked", primary_eligible: true, backup_eligible: true },
+      expiry_response_access: { primary: "missing", next_backup: "granted" },
+    });
+    try {
+      renderPage();
+      await screen.findByRole("table", { name: "Certificate action queue" });
+      fireEvent.click(screen.getByRole("button", { name: "Add certificate" }));
+      const form = within(screen.getByRole("form", { name: "Add certificate" }));
+      fireEvent.change(form.getByLabelText("Certificate PEM"), { target: { value: "fixture" } });
+      fireEvent.click(form.getByRole("button", { name: "Next: assign ownership" }));
+      const input = form.getByRole("combobox", { name: "Owner ID" });
+      expect(form.getByText(/No owner selected\. A team alert alone/)).toBeVisible();
+      fireEvent.change(input, { target: { value: "unknown" } });
+      expect(form.getByText(/does not match a loaded contact/)).toBeVisible();
+      expect(apiMock.owner).not.toHaveBeenCalled();
+      await act(async () => {
+        fireEvent.change(input, { target: { value: "duty-17" } });
+      });
+      expect(form.getByText("Primary lacks alert response permissions.")).toBeVisible();
+      expect(form.getByText("Next backup has alert response permissions.")).toBeVisible();
+      expect(form.getByRole("link", { name: "Review alert contacts (opens in new tab)" })).toHaveAttribute("href", "/owners?owner=duty-17");
+      await act(async () => {
+        fireEvent.click(form.getByRole("button", { name: "Next: review" }));
+      });
+      expect(form.getByText("Primary lacks alert response permissions.")).toBeVisible();
+      expect(form.getByText("duty-17")).toBeVisible();
+      expect(apiMock.owner.mock.calls.every((args) => args[0] === "duty-17")).toBe(true);
+      expect(apiMock.ingestCertificate).not.toHaveBeenCalled();
+    } finally {
+      session.mockRestore();
+    }
+  });
+
+  it.each([true, false])("checks the owner actually saved with directory access %s", async (canRead) => {
+    const state = renderHook(auth.useAuth).result.current;
+    const permissions = ["certs:read", "certs:write"];
+    if (canRead) permissions.push("owners:read", "owners:write", "notifications:read", "access:read");
+    const session = vi.spyOn(auth, "useAuth").mockReturnValue({
+      ...state,
+      user: { tenant_id: "tenant-1", subject: "importer", permissions },
+    });
+    const saved = { id: "original-owner", tenant_id: "tenant-1", kind: "user", name: "Saved contact", email: "saved@example.test" };
+    apiMock.owners.mockResolvedValue([saved, { ...saved, id: "requested-owner", name: "Requested contact" }]);
+    apiMock.owner.mockImplementation(async (id: string) => ({
+      ...saved,
+      id,
+      expiry_readiness: { status: "checked", primary_eligible: true, backup_eligible: false },
+      expiry_response_access: { primary: id === saved.id ? "granted" : "missing" },
+    }));
+    apiMock.ingestCertificate.mockResolvedValue({
+      id: "retained-leaf",
+      tenant_id: "tenant-1",
+      subject: "CN=retained.test",
+      fingerprint: "fp-retained",
+      owner_id: saved.id,
+    });
+    try {
+      renderPage();
+      await screen.findByRole("table", { name: "Certificate action queue" });
+      fireEvent.click(screen.getByRole("button", { name: "Add certificate" }));
+      const form = within(screen.getByRole("form", { name: "Add certificate" }));
+      fireEvent.change(form.getByLabelText("Certificate PEM"), { target: { value: "fixture" } });
+      fireEvent.click(form.getByRole("button", { name: "Next: assign ownership" }));
+      await act(async () => {
+        fireEvent.change(form.getByRole("combobox", { name: "Owner ID" }), { target: { value: "requested-owner" } });
+      });
+      await act(async () => {
+        fireEvent.click(form.getByRole("button", { name: "Next: review" }));
+      });
+      await act(async () => {
+        fireEvent.click(form.getByRole("button", { name: "Ingest certificate" }));
+      });
+      const receipt = screen.getByText(/Ingested CN=retained.test/).closest("section")!;
+      expect(receipt).toHaveTextContent("original-owner");
+      expect(receipt).toHaveTextContent(/different owner/i);
+      expect(receipt).not.toHaveTextContent("Requested contact");
+      expect(receipt).not.toHaveTextContent("Primary lacks alert response permissions.");
+      if (canRead) {
+        expect(receipt).toHaveTextContent("Saved contact");
+        expect(receipt).toHaveTextContent("Primary has alert response permissions.");
+        expect(within(receipt).getByRole("link", { name: "Review certificate ownership" })).toHaveAttribute("href", "/owners?certificate=retained-leaf");
+        expect(within(receipt).getByRole("link", { name: /Review alert contacts/ })).toHaveAttribute("href", "/owners?owner=original-owner");
+      } else {
+        expect(apiMock.owners).not.toHaveBeenCalled();
+        expect(apiMock.owner).not.toHaveBeenCalled();
+        expect(receipt).not.toHaveTextContent("Saved contact");
+        expect(within(receipt).queryByRole("link")).not.toBeInTheDocument();
+      }
+    } finally {
+      session.mockRestore();
+    }
+  });
+
+  it("links an owner missing a contact to their record without hiding a failed renewal", async () => {
+    signInWithDirectory({ retryRenewal: true });
+    const [owner] = await apiMock.owners();
+    apiMock.owners.mockResolvedValue([{ ...owner, kind: "user", name: "Casey Example", email: "", escalation_chain: [] }]);
+    renderPage();
+    const queue = await screen.findByRole("table", { name: "Certificate action queue" });
+    const row = within(queue).getByRole("row", { name: /api\.prod\.example/i });
+    expect(within(row).getByText(/Casey Example; no alert contact/)).toBeInTheDocument();
+    expect(within(row).getByRole("link", { name: "Check alert contacts" })).toHaveAttribute("href", "/owners?owner=team-platform");
+    expect(within(row).getByRole("link", { name: "Retry renewal" })).toHaveAttribute("href", "/identities?identity=identity-api");
+  });
   it("keeps intentionally expiring JIT credentials in inventory without renewal or owner-gap alarms", async () => {
     const jit = {
       id: "jit-cert",
@@ -747,11 +1141,37 @@ describe("Certificate Lifecycle cockpit", () => {
     });
     renderPage();
     const cockpit = await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" });
-    expect(within(cockpit).getByText(/No loaded certificate needs action/)).toBeInTheDocument();
+    expect(await within(cockpit).findByText(/^No certificate needs action/)).toBeInTheDocument();
     expect(within(cockpit).getByText("0", { selector: "[data-metric='owner-gaps']" })).toBeInTheDocument();
     expect(within(cockpit).queryByText("Manual renewal")).not.toBeInTheDocument();
     const inventory = await screen.findByRole("table", { name: "Inventoried certificates" });
     expect(within(inventory).getByText(/ephemeral\/ns\/qa\/sa\/requester/)).toBeInTheDocument();
+    expect(within(inventory).getByText("JIT · expires as designed")).toBeInTheDocument();
+  });
+
+  it("says that a workload proves itself again for the certificate that it got by attestation", async () => {
+    const attested = {
+      id: "attested-cert",
+      tenant_id: "tenant-1",
+      subject: "CN=build-job",
+      fingerprint: "attested-fingerprint",
+      status: "active",
+      source: "attested:github_oidc",
+      enrollment_protocol: "attested",
+      expected_ephemeral_expiry: true,
+      not_after: "2026-08-24T12:10:00Z",
+    };
+    apiMock.certificatePage.mockResolvedValue({
+      items: [attested, { ...attested, id: "brokered-cert", subject: "CN=ops-agent", enrollment_protocol: "broker" }],
+    });
+    apiMock.getCertificate.mockResolvedValue(attested);
+    renderPage();
+    const inventory = await screen.findByRole("table", { name: "Inventoried certificates" });
+    expect(within(inventory).getAllByText("Short-lived · ends as designed")).toHaveLength(2);
+    expect(within(inventory).queryByText(/JIT/)).not.toBeInTheDocument();
+    await userEvent.setup().click(within(inventory).getAllByRole("button", { name: "View" })[0]!);
+    expect(await screen.findByRole("link", { name: "See how workloads get the next one →" })).toHaveAttribute("href", "/workloads");
+    expect(screen.getAllByText("Its workload proves itself for each one; no standing owner record").length).toBeGreaterThan(0);
   });
 
   it("uses exact enrolled-controller provenance for cert-manager renewal without claiming deployment", async () => {
@@ -776,6 +1196,7 @@ describe("Certificate Lifecycle cockpit", () => {
           controller_id: "agent-1",
           report_id: "report-1",
           observed_at: "2026-08-24T11:00:00Z",
+          source: "cert-manager",
         },
       ],
     };
@@ -794,7 +1215,48 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(within(detail).getByText("No trstctl-managed rotation run is recorded for this leaf. The cert-manager request is shown below.")).toBeInTheDocument();
     expect(within(detail).queryByText("No renewal history for this certificate yet.")).not.toBeInTheDocument();
     expect(within(detail).getByText(/Check the Kubernetes Secret and workload endpoint separately/)).toBeInTheDocument();
-    expect(within(detail).queryByText(/Not identity-managed/)).not.toBeInTheDocument();
+    expect(within(detail).queryByText(/Found, not managed/)).not.toBeInTheDocument();
+  });
+
+  it("names trstctl's own Certificate objects as such, not as cert-manager", async () => {
+    const certificate = {
+      id: "native-leaf",
+      tenant_id: "tenant-1",
+      subject: "CN=web.example.test",
+      issuer: "CN=Managed CA",
+      status: "active",
+      fingerprint: "e".repeat(64),
+      not_after: "2026-08-25T12:00:00Z",
+      owner_id: "team-platform",
+      kubernetes_provenance: [
+        {
+          cluster_id: "sha256:" + "a".repeat(64),
+          namespace: "apps",
+          request_name: "web",
+          request_uid: "native-uid",
+          certificate_name: "web",
+          certificate_uid: "native-uid",
+          fingerprint: "e".repeat(64),
+          controller_id: "agent-1",
+          report_id: "report-1",
+          observed_at: "2026-08-24T11:00:00Z",
+          source: "native",
+        },
+      ],
+    };
+    apiMock.certificatePage.mockResolvedValue({ items: [certificate] });
+    apiMock.getCertificate.mockResolvedValue(certificate);
+    renderPage();
+    const queue = await screen.findByRole("table", { name: "Certificate action queue" });
+    const row = within(queue).getByRole("row", { name: /web.example.test/ });
+    expect(within(row).getByText("Kubernetes Certificate renewal observed")).toBeInTheDocument();
+    expect(within(row).queryByText("cert-manager renewal observed")).not.toBeInTheDocument();
+    expect(within(row).getByRole("link", { name: "Review Kubernetes Certificate →" })).toHaveAttribute("href", "/workloads?kubernetes_request=native-uid");
+    fireEvent.click(within(screen.getByRole("table", { name: "Inventoried certificates" })).getByRole("button", { name: "Review" }));
+    const detail = await screen.findByRole("dialog", { name: "Certificate details" });
+    expect(within(detail).getByText("Kubernetes Certificate renewal observed")).toBeInTheDocument();
+    expect(within(detail).queryByText(/CertificateRequest:/)).not.toBeInTheDocument();
+    expect(within(detail).queryByText(/cert-manager/)).not.toBeInTheDocument();
   });
 
   it("keeps inventory and certificate details on the selected local calendar day", async () => {
@@ -812,19 +1274,133 @@ describe("Certificate Lifecycle cockpit", () => {
     renderPage("America/New_York");
     const inventory = await screen.findByRole("table", { name: "Inventoried certificates" });
     const row = within(inventory).getByRole("row", { name: /midnight.example.test/ });
-    expect(within(row).getByText("Aug 30, 2026")).toBeInTheDocument();
-    expect(within(row).queryByText("Aug 31, 2026")).not.toBeInTheDocument();
+    // A certificate that lives an hour shows the time of its end, in the page's zone.
+    expect(within(row).getByText(/^Aug 30, 2026, 8:24 PM \S+$/)).toBeInTheDocument();
+    expect(within(row).queryByText(/Aug 31, 2026/)).not.toBeInTheDocument();
     fireEvent.click(within(row).getByRole("button", { name: "Review" }));
     const detail = await screen.findByRole("dialog", { name: "Certificate details" });
-    expect(within(detail).getByText("Aug 30, 2026, 8:24 PM")).toBeInTheDocument();
+    expect(within(detail).getByText(/^Aug 30, 2026, 8:24 PM \S+$/)).toBeInTheDocument();
     expect(detail.querySelector('time[datetime="2026-08-31T00:24:48Z"]')).not.toBeNull();
   });
 
+  it("keeps the exact ID and correct contact for each assigned certificate sharing a hostname", async () => {
+    const [owner] = await apiMock.owners();
+    const ids = ["sensor-1", "sensor-10", "sensor+11"];
+    const owners = ids.map((id) => ({ ...owner, id: "contact+" + id, name: "Casey Example", kind: "user" as const, email: "", escalation_chain: [] }));
+    apiMock.owners.mockResolvedValue(owners);
+    apiMock.certificatePage.mockResolvedValue({
+      items: ids.map((id, index) => ({
+        id,
+        owner_id: "contact+" + id,
+        tenant_id: "tenant-1",
+        subject: "CN=sensor.devices.example.test",
+        source: "protocol:cmp",
+        issuer: "CN=Device CA",
+        fingerprint: "fingerprint-" + index,
+        status: "active",
+        not_after: "2026-09-04T12:00:00Z",
+      })),
+    });
+    renderPage();
+    const queue = within(await screen.findByRole("table", { name: "Certificate action queue" }));
+    const rows = await queue.findAllByRole("row", { name: /sensor\.devices\.example\.test/ });
+    expect(rows).toHaveLength(3);
+    for (const id of ids) {
+      const label = queue.getByText("certificate/" + id);
+      const row = label.closest("tr")!;
+      const link = within(row).getByRole("link", { name: "Check alert contacts" });
+      expect(link).toHaveAttribute("href", "/owners?owner=" + encodeURIComponent("contact+" + id));
+    }
+  });
+
+  it("distinguishes three same-name certificates and opens ownership for exactly one inventory record", async () => {
+    const ids = ["sensor-1", "sensor-10", "sensor+11"];
+    apiMock.certificatePage.mockResolvedValue({
+      items: ids.map((id, index) => ({
+        id,
+        tenant_id: "tenant-1",
+        subject: "CN=sensor.devices.example.test",
+        source: "protocol:cmp",
+        issuer: "CN=Device CA",
+        fingerprint: "fingerprint-" + index,
+        status: "active",
+        not_after: "2026-09-04T12:00:00Z",
+      })),
+    });
+    renderPage();
+    const queue = within(await screen.findByRole("table", { name: "Certificate action queue" }));
+    const rows = await queue.findAllByRole("row", { name: /sensor\.devices\.example\.test/ });
+    expect(rows).toHaveLength(3);
+    for (const id of ids) {
+      const label = queue.getByText("certificate/" + id);
+      const row = label.closest("tr")!;
+      const link = within(row).getByRole("link", { name: "Assign owner" });
+      expect(link).toHaveAttribute("href", "/owners?status=orphaned&certificate=" + encodeURIComponent(id));
+    }
+  });
+
+  it("gives the reason for a device certificate that the server lists as needing action", async () => {
+    apiMock.certificatePage.mockResolvedValue({
+      items: [
+        {
+          id: "late-device",
+          tenant_id: "tenant-1",
+          subject: "CN=late.devices.example.test",
+          source: "protocol:est",
+          enrollment_protocol: "est",
+          client_renewal: "EST",
+          needs_action: true,
+          issuer: "CN=Device CA",
+          fingerprint: "fingerprint-late",
+          status: "active",
+          not_after: "2026-09-04T12:00:00Z",
+        },
+      ],
+    });
+    renderPage();
+    const queue = within(await screen.findByRole("table", { name: "Certificate action queue" }));
+    const row = (await queue.findByText("certificate/late-device")).closest("tr")!;
+    expect(within(row).getByText(/^Its device has not renewed it/)).toBeInTheDocument();
+  });
+
+  it("says that the client renews a device certificate that is not late, and does not call it a problem", async () => {
+    apiMock.certificatePage.mockResolvedValue({
+      items: [
+        {
+          id: "fresh-device",
+          tenant_id: "tenant-1",
+          subject: "CN=fresh.devices.example.test",
+          source: "protocol:est",
+          enrollment_protocol: "est",
+          client_renewal: "EST",
+          needs_action: false,
+          issued_by_trstctl: true,
+          issuer: "CN=Device CA",
+          fingerprint: "fingerprint-fresh",
+          status: "active",
+          not_before: "2026-08-31T10:00:00Z",
+          not_after: "2026-09-03T10:00:00Z",
+        },
+      ],
+    });
+    renderPage();
+    const inventory = await screen.findByRole("table", { name: "Inventoried certificates" });
+    const row = within(inventory).getByRole("row", { name: /fresh.devices.example.test/ });
+    expect(within(row).getAllByText("Its client renews it (EST)").length).toBeGreaterThan(0);
+    expect(within(row).queryByText(/Replace certificate/)).not.toBeInTheDocument();
+    expect(within(row).queryByText(/critical/i)).not.toBeInTheDocument();
+  });
+
   it("puts the whole urgent answer, evidence, and next actions in the default first view", async () => {
+    signInWithDirectory({ retryRenewal: true });
     const view = renderPage();
 
     const cockpit = await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" });
     expect(within(cockpit).getByText("1", { selector: "[data-metric='expired']" })).toBeInTheDocument();
+    const expired = within(cockpit).getByText("1", { selector: "[data-metric='expired']" });
+    expect(expired.closest("a")).toHaveAttribute("href", "/certificates?expiry=expired");
+    const active = within(cockpit).getByRole("link", { name: /Active records, including expired/ });
+    expect(within(active).getByText("3", { selector: "[data-metric='active']" })).toBeVisible();
     expect(within(cockpit).getByText("2", { selector: "[data-metric='expiring-7d']" })).toBeInTheDocument();
     expect(within(cockpit).getByText("3", { selector: "[data-metric='expiring-30d']" })).toBeInTheDocument();
     expect(within(cockpit).getByText("1", { selector: "[data-metric='owner-gaps']" })).toBeInTheDocument();
@@ -855,7 +1431,8 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(within(expiredRow).getByText("Expired 1 day ago")).toBeInTheDocument();
     expect(within(expiredRow).getByText("Manual renewal")).toBeInTheDocument();
     expect(within(expiredRow).getByText("No accountable owner")).toBeInTheDocument();
-    expect(within(expiredRow).getByRole("link", { name: "Assign owner" })).toHaveAttribute("href", "/owners?status=orphaned");
+    expect(within(expiredRow).getByRole("link", { name: "Assign owner" })).toHaveAttribute("href", "/owners?status=orphaned&certificate=cert-expired");
+    expect(within(cockpit).getByText("1", { selector: "[data-metric='owner-gaps']" }).closest("a")).toHaveAttribute("href", "/owners?status=orphaned");
 
     const failedRow = within(queue).getByRole("row", { name: /api\.prod\.example/i });
     expect(within(failedRow).getByText("production")).toBeInTheDocument();
@@ -868,7 +1445,7 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(within(alertSafety).getByText(/route is configured/i)).toBeInTheDocument();
     expect(within(alertSafety).getByText(/1 urgent alert is dead/i)).toBeInTheDocument();
     expect(within(alertSafety).getByText(/does not prove a human received it/i)).toBeInTheDocument();
-    expect(within(alertSafety).getByRole("link", { name: "Repair alert delivery" })).toHaveAttribute("href", "/notifications?status=dead");
+    expect(within(alertSafety).getByRole("link", { name: "Repair alert delivery" })).toHaveAttribute("href", "/notifications?view=failures");
 
     const inventory = screen.getByRole("table", { name: "Inventoried certificates" });
     const inventoryRow = within(inventory).getByRole("row", { name: /api\.prod\.example/i });
@@ -876,11 +1453,32 @@ describe("Certificate Lifecycle cockpit", () => {
     const detail = await screen.findByRole("dialog", { name: /certificate details/i });
     expect(within(detail).getByText("Effective ownership")).toBeInTheDocument();
     expect(within(detail).getByRole("link", { name: "Platform Trust" })).toHaveAttribute("href", "/owners?owner=team-platform");
-    expect(within(detail).getByText(/Current ownership · Alert contact reachable/)).toBeInTheDocument();
+    expect(within(detail).getByText("Current ownership · Alert contact saved")).toBeInTheDocument();
+    expect(within(detail).queryByText(/Alert contact reachable/i)).not.toBeInTheDocument();
 
     expect(await axe(view.container)).toHaveNoViolations();
   });
 
+  it("keeps an agent-reported mismatch out of successful deployments before the probe receipt arrives", async () => {
+    const prior = await apiMock.connectorDeliveries();
+    apiMock.connectorDeliveries.mockResolvedValue({
+      items: [
+        { ...prior.items[0], destination: "connector.deploy", status: "delivered", reason: "agent_delivered_verification_failed" },
+        ...prior.items.slice(1),
+      ],
+    });
+    renderPage();
+    const cockpit = await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" });
+    expect(within(cockpit).getByText(/1 deployment failed verification/i)).toBeInTheDocument();
+    const queue = within(cockpit).getByRole("table", { name: "Certificate action queue" });
+    const row = within(queue).getByRole("row", { name: /api\.prod\.example/i });
+    expect(within(row).getByText(/deployment verification failed/i)).toBeInTheDocument();
+    const counts = within(within(cockpit).getByRole("table", { name: "Renewal and deployment outcome data" }))
+      .getAllByRole("row")
+      .slice(1)
+      .reduce((n, row) => n + Number(within(row).getAllByRole("cell")[1]?.textContent ?? 0), 0);
+    expect(counts).toBe(2);
+  });
   it("clears the current deployment alert after a verified recovery while retaining failed history", async () => {
     const prior = await apiMock.connectorDeliveries();
     apiMock.connectorDeliveries.mockResolvedValue({
@@ -1244,7 +1842,7 @@ describe("Certificate Lifecycle cockpit", () => {
     const evidence = { certificate_id: "device-bound-cert", format: "tpm-webauthn", credential: "e30=", binding: "e30=" };
     apiMock.certificatePage.mockResolvedValue({ items: [certificate] });
     apiMock.getCertificate.mockResolvedValue(certificate);
-    apiMock.certificateKeyAttestation.mockResolvedValue(evidence);
+    apiMock.certificateKeyAttestation.mockResolvedValue(asServed(evidence));
     const createObjectURL = vi.fn(() => "blob:key-attestation");
     const revokeObjectURL = vi.fn();
     Object.assign(URL, { createObjectURL, revokeObjectURL });
@@ -1261,6 +1859,169 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:key-attestation");
     click.mockRestore();
+  });
+
+  it("keeps an assigned active certificate actionable at expiry with no other incident", async () => {
+    signInWithDirectory({ requestCertificate: true });
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    vi.setSystemTime(new Date("2026-08-24T12:00:00Z"));
+    const [owner] = await apiMock.owners();
+    apiMock.owners.mockResolvedValue([{ ...owner, kind: "user", name: "Casey Example" }]);
+    apiMock.certificatePage.mockResolvedValue({
+      items: [
+        {
+          id: "short-assigned",
+          tenant_id: "tenant-1",
+          owner_id: owner.id,
+          subject: "CN=assigned.example.test",
+          status: "active",
+          lifecycle_status: "active",
+          expected_ephemeral_expiry: false,
+          fingerprint: "short-assigned-fp",
+          not_after: "2026-08-24T12:00:00.500Z",
+        },
+      ],
+    });
+    await act(async () => {
+      renderPage();
+    });
+    const queue = within(screen.getByRole("table", { name: "Certificate action queue" }));
+    expect(queue.getByText("Expires in under 1 min")).toBeVisible();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1100);
+    });
+    const row = within(queue.getByRole("row", { name: /assigned\.example\.test/ }));
+    expect(row.getByText("Already expired")).toBeVisible();
+    expect(row.getByText("Certificate is expired")).toBeVisible();
+    expect(row.getByText("Casey Example")).toBeVisible();
+    expect(row.getByText("certificate/short-assigned")).toBeVisible();
+    expect(row.getByRole("link", { name: /Replace certificate/ })).toHaveAttribute("href", expect.stringMatching(/^\/request\?replaces=/));
+    expect(queue.queryByText("Expires within 7 days")).toBeNull();
+  });
+
+  it("separates assigned overdue leaves from intentionally ephemeral or retired certificates", async () => {
+    const [owner] = await apiMock.owners();
+    const leaf = {
+      tenant_id: "tenant-1",
+      owner_id: owner.id,
+      subject: "CN=shared.example.test",
+      issuer: "CN=Operations",
+      source: "secrets-api",
+      status: "expired",
+      lifecycle_status: "active",
+      expected_ephemeral_expiry: false,
+      not_after: "2026-08-24T11:58:10Z",
+    };
+    const items = [
+      { id: "outstanding" },
+      { id: "cached", status: "active" },
+      { id: "ephemeral", expected_ephemeral_expiry: true },
+      { id: "retired", status: "superseded" },
+      { id: "revoked", status: "revoked" },
+      { id: "lifecycle-retired", lifecycle_status: "superseded" },
+      { id: "lifecycle-revoked", lifecycle_status: "revoked" },
+      { id: "future", status: "active", not_after: "2027-08-24T11:00:00Z" },
+    ].map((item) => ({ ...leaf, ...item, fingerprint: "fp-" + item.id }));
+    // The server lists what needs a person; the inventory has all of them.
+    apiMock.certificatePage.mockImplementation(async (options?: { needsAction?: boolean }) => ({ items: options?.needsAction ? items.slice(0, 2) : items }));
+    renderPage();
+    const queue = within(await screen.findByRole("table", { name: "Certificate action queue" }));
+    expect(queue.getByText("certificate/outstanding")).toBeInTheDocument();
+    expect(queue.getByText("certificate/cached")).toBeInTheDocument();
+    expect(queue.queryByRole("link", { name: /Replace certificate/ })).toBeNull();
+    const limitedRow = within(queue.getByText("certificate/outstanding").closest("tr")!);
+    expect(limitedRow.getByRole("link", { name: /Review certificate/ })).toHaveAttribute("href", "/certificates?fingerprint=fp-outstanding");
+    expect(queue.getAllByText("Certificate is expired")).toHaveLength(2);
+    expect(queue.getAllByRole("row")).toHaveLength(3);
+    for (const item of items.slice(2)) expect(queue.queryByText("certificate/" + item.id)).toBeNull();
+  });
+
+  it("lets the operator reach every overdue certificate in the loaded page while preserving estate totals", async () => {
+    const [owner] = await apiMock.owners();
+    const items = Array.from({ length: 12 }, (_, i) => ({
+      id: "batch-" + i,
+      tenant_id: "tenant-1",
+      owner_id: owner.id,
+      subject: "CN=shared.example.test",
+      status: "expired",
+      lifecycle_status: "active",
+      fingerprint: "fp-" + i,
+      not_after: "2026-08-24T11:58:10Z",
+    }));
+    const initial = await apiMock.certificateHealth();
+    apiMock.certificateHealth.mockResolvedValue({ ...initial, summary: { ...initial.summary, total: 73, expired: 36 } });
+    apiMock.certificatePage.mockResolvedValue({ items, next_cursor: "more-on-another-page" });
+    renderPage();
+    const queue = within(await screen.findByRole("table", { name: "Certificate action queue" }));
+    const expand = screen.getByRole("button", { name: "Show all 12 loaded actions" });
+    expect(expand).toHaveAttribute("aria-expanded", "false");
+    expect(queue.getAllByText("Certificate is expired")).toHaveLength(10);
+    fireEvent.click(expand);
+    expect(expand).toHaveAttribute("aria-expanded", "true");
+    expect(queue.getAllByText("Certificate is expired")).toHaveLength(12);
+    for (const item of items) expect(queue.getByText("certificate/" + item.id)).toBeVisible();
+    expect(screen.getByText("36", { selector: "[data-metric='expired']" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Show the first 10 actions" }));
+    expect(queue.getAllByText("Certificate is expired")).toHaveLength(10);
+    expect(inventoryReads()).toHaveLength(1);
+  });
+
+  it("reads the queue and the counts from the whole inventory, not from the rows on the page", async () => {
+    const [owner] = await apiMock.owners();
+    const row = (id: string, extra = {}) => ({
+      id,
+      tenant_id: "tenant-1",
+      owner_id: owner.id,
+      subject: `CN=${id}.example.test`,
+      status: "active",
+      fingerprint: "fp-" + id,
+      // An hour of life: due soon, and renewed without anybody.
+      not_after: "2026-08-24T13:00:00Z",
+      ...extra,
+    });
+    const page = Array.from({ length: 20 }, (_, i) => row("site-" + i));
+    const initial = await apiMock.certificateHealth();
+    const health = (needs_action: number) => ({
+      ...initial,
+      without_owner: 7,
+      expiring_by_15_days: [40, 0, 3, 0, 0, 0],
+      renewal: { automatic: 1240, manual: 3, manual_expiring_47d: 0, needs_action },
+    });
+    apiMock.certificateHealth.mockResolvedValue(health(0));
+    apiMock.certificatePage.mockImplementation(async (options?: { needsAction?: boolean }) =>
+      options?.needsAction ? { items: [] } : { items: page, next_cursor: "more" },
+    );
+    const quiet = renderPage();
+    const cockpit = within(await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" }));
+    expect(await cockpit.findByText("No certificate needs action. trstctl renews 1,240.")).toBeInTheDocument();
+    expect(cockpit.getByText("7", { selector: "[data-metric='owner-gaps']" })).toBeInTheDocument();
+    const windows = within(cockpit.getByRole("table", { name: "Certificate work arrival data" })).getAllByRole("cell");
+    expect(windows.map((cell) => cell.textContent)).toEqual(["40", "0", "3", "0", "0", "0"]);
+    quiet.unmount();
+
+    apiMock.certificateHealth.mockResolvedValue({
+      ...health(0),
+      renewal: { automatic: 0, client_renewed: 9, manual: 0, manual_expiring_47d: 0, needs_action: 0 },
+    });
+    const devicesView = renderPage();
+    const devices = within(await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" }));
+    expect(
+      await devices.findByText(
+        "No certificate needs action. 9 are renewed by whatever asked for them: a device or client that enrolled over ACME, EST, SCEP or CMP, or a Kubernetes cluster, including cert-manager and the trstctl controller. trstctl does not renew these itself. It tells you when one is late.",
+      ),
+    ).toBeInTheDocument();
+    devicesView.unmount();
+
+    apiMock.certificateHealth.mockResolvedValue(health(130));
+    const beyond = row("beyond-the-page", { status: "expired", lifecycle_status: "active", not_after: "2026-08-20T12:00:00Z" });
+    apiMock.certificatePage.mockImplementation(async (options?: { needsAction?: boolean }) =>
+      options?.needsAction ? { items: [beyond], next_cursor: "more" } : { items: page, next_cursor: "more" },
+    );
+    renderPage();
+    expect(await screen.findByText(/^130 certificates need action/)).toBeInTheDocument();
+    const queue = within(screen.getByRole("table", { name: "Certificate action queue" }));
+    expect(queue.getAllByRole("row")).toHaveLength(2);
+    expect(queue.getByText("beyond-the-page.example.test")).toBeInTheDocument();
   });
 
   it("updates a short-lived deadline when expiry passes while the page stays open", async () => {
@@ -1328,7 +2089,7 @@ describe("Certificate Lifecycle cockpit", () => {
       await vi.advanceTimersByTimeAsync(31_000);
     });
     expect(apiMock.certificateHealth).toHaveBeenCalledTimes(3);
-    expect(apiMock.certificatePage).toHaveBeenCalledTimes(1);
+    expect(inventoryReads()).toHaveLength(1);
   });
 
   it("makes failed expiry refresh unavailable instead of presenting a stale safe zero", async () => {
@@ -1393,6 +2154,71 @@ describe("Certificate Lifecycle cockpit", () => {
     expect(within(cockpit).getByText(/12 certificates need action/i)).toBeInTheDocument();
     expect(within(cockpit).getByText("12", { selector: "[data-metric='owner-gaps']" })).toBeInTheDocument();
     expect(within(within(cockpit).getByRole("table", { name: "Certificate action queue" })).getAllByRole("row")).toHaveLength(11);
+  });
+
+  it("keeps a certificate-only operator on allowed evidence without reporting false zeroes", async () => {
+    const state = renderHook(auth.useAuth).result.current;
+    const session = vi.spyOn(auth, "useAuth").mockReturnValue({
+      ...state,
+      user: { tenant_id: "tenant-1", subject: "cert-reader", permissions: ["certs:read", "certs:write"] },
+    });
+    try {
+      renderPage();
+      const area = within(await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" }));
+      await area.findByRole("table", { name: "Certificate action queue" });
+      for (const call of [
+        apiMock.owners,
+        apiMock.identities,
+        apiMock.rotationRuns,
+        apiMock.connectorDeliveries,
+        apiMock.notifications,
+        apiMock.notificationChannels,
+        apiMock.notificationRoutingPolicies,
+      ]) {
+        expect(call).not.toHaveBeenCalled();
+      }
+      expect(area.getByText(/Renewal failures were not checked/)).toBeVisible();
+      expect(area.getByText(/Deployment failures were not checked/)).toBeVisible();
+      expect(area.queryByText(/0 renewals failed|0 deployments|0 urgent alerts/i)).not.toBeInTheDocument();
+      for (const link of area.getAllByRole("link")) expect(link.getAttribute("href")).toMatch(/^\/certificates(\?|$)/);
+      const row = area.getByRole("row", { name: /checkout\.prod\.example/i });
+      expect(within(row).getByRole("link", { name: "Review certificate" })).toHaveAttribute("href", "/certificates?fingerprint=fp-expired");
+      apiMock.getCertificateByFingerprint.mockResolvedValue({
+        id: "cert-expired",
+        tenant_id: "tenant-1",
+        subject: "CN=checkout.prod.example",
+        fingerprint: "fp-expired",
+        status: "active",
+      });
+      fireEvent.click(within(row).getByRole("link", { name: "Review certificate" }));
+      const drawer = await screen.findByRole("dialog", { name: /Certificate details/i });
+      await within(drawer).findByRole("link", { name: "Review revocation" });
+      expect(apiMock.getCertificateByFingerprint).toHaveBeenCalledWith("fp-expired");
+      for (const link of within(drawer).getAllByRole("link")) expect(link.getAttribute("href")).toMatch(/^\/certificates([?/]|$)/);
+    } finally {
+      session.mockRestore();
+    }
+  });
+
+  it("preserves verified renewal failures if delivery evidence is unavailable", async () => {
+    apiMock.connectorDeliveries.mockRejectedValue(new Error("unavailable"));
+    renderPage();
+    const area = within(await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" }));
+    await area.findByText("1 renewal failed");
+    expect(apiMock.connectorDeliveries).toHaveBeenCalled();
+    expect(area.getByText(/Deployment failures were not checked/)).toBeVisible();
+    expect(area.queryByText(/0 deployments/)).not.toBeInTheDocument();
+    expect(area.getByText(/The outcome chart needs/)).toBeVisible();
+  });
+
+  it("shows measured zeroes when every contributing read returned an empty list", async () => {
+    apiMock.connectorDeliveries.mockResolvedValue({ items: [] });
+    apiMock.rotationRuns.mockResolvedValue({ items: [] });
+    renderPage();
+    const area = within(await screen.findByRole("region", { name: "Certificate Lifecycle cockpit" }));
+    await area.findByText("0 renewals failed");
+    expect(area.getByText(/^0 deployments/)).toBeVisible();
+    expect(area.queryByText(/The outcome chart needs/)).not.toBeInTheDocument();
   });
 
   it("labels owner coverage as not checked when its tenant evidence API is unavailable", async () => {

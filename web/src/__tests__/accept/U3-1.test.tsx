@@ -1,13 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { NhiInventory } from "@/components/nhi";
-import type { Identity, CredentialRisk, NHIInventory as NHIInventoryResponse } from "@/lib/api";
+import type { NHIInventory as NHIInventoryResponse } from "@/lib/api";
 
-const identities = [
-  { id: "i1", name: "payments-worker", kind: "workload_identity", owner_id: "team-pay", status: "issued" },
-  { id: "i2", name: "ci-runner", kind: "agent", status: "issued" },
-] as unknown as Identity[];
-const risks = [{ credential_id: "i1", score: 82 }] as unknown as CredentialRisk[];
 const servedInventory = {
   generated_at: "2026-06-28T12:00:00Z",
   coverage: [
@@ -150,7 +145,12 @@ const servedInventory = {
 
 describe("U3-1 unified NHI inventory", () => {
   it("summarizes machine identities by type with a risk lens", () => {
-    render(<NhiInventory identities={identities} inventory={servedInventory} risks={risks} />);
+    render(
+      <NhiInventory inventory={{ ...servedInventory, items: [], record_summary: { ...servedInventory.record_summary, total_records: 22002 } }} highRisk={42} />,
+    );
+    // The counts come from the summary. Home asks for it without any rows.
+    expect(screen.getByText("22002")).toBeInTheDocument();
+    expect(screen.getByText("42")).toBeInTheDocument();
     expect(screen.getByText("Total identities")).toBeInTheDocument();
     expect(screen.getByText("Certificate")).toBeInTheDocument();
     expect(screen.getByText("Service account")).toBeInTheDocument();

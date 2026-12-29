@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -435,6 +436,32 @@ func TestDemoComposeIsSeparatePrepopulatedStack(t *testing.T) {
 	}
 	if !contains(seed.Volumes, "publictrust:/public-trust:ro") {
 		t.Fatalf("demo seed lacks the public-only trust volume: %v", seed.Volumes)
+	}
+}
+
+func TestSeedProgramIsReadableInAPrivateCheckout(t *testing.T) {
+	// A checkout created with umask 077 makes the build input 0600.
+	// The demo runs as UID 65532, so a root-owned COPY needs an explicit mode.
+	seed := parseCompose(t).Services["demo-seed"]
+	if seed.User != "65532:65532" {
+		t.Fatalf("demo seed must run as the nonroot service user, got %q", seed.User)
+	}
+	const copyProgram = "COPY --chmod=0444 deploy/demo/seed.mjs /demo/seed.mjs"
+	// A COPY with --chmod can give a new parent directory the file mode.
+	// The build must check the final path as the user who will actually read it.
+	dockerfile := read(t, "Dockerfile.seed")
+	steps := []string{
+		"install -d -m 0755 /demo",
+		copyProgram,
+		"USER 65532:65532",
+		"RUN --network=none test -r /demo/seed.mjs && test ! -w /demo/seed.mjs",
+	}
+	for _, step := range steps {
+		_, rest, found := strings.Cut(dockerfile, step)
+		if !found {
+			t.Fatalf("demo seed build missing or out of order: %s", step)
+		}
+		dockerfile = rest
 	}
 }
 
@@ -1234,35 +1261,16 @@ if (!got.includes("POST /api/v1/test returned 400")) throw new Error("diagnostic
 	}
 }
 
-func TestDemoSeedExercisesManagedKeyDualControl(t *testing.T) {
+// The seed job's token is no person, so it opens a key request and decides nothing.
+func TestDemoSeedLeavesAManagedKeyRequestForAPerson(t *testing.T) {
 	body := read(t, "seed.mjs")
-	for _, want := range []string{
-		`"/api/v1/managed-keys/approvals"`,
-		`"/api/v1/approval-requests?status=pending&limit=100"`,
-		`"demo-key-custodian-one"`,
-		`"demo-key-custodian-two"`,
-		`rotateKey, [403]`,
-		`request.resource_kind === "managed_key"`,
-		`request.resource_id === managedKey.key_id`,
-		`request.action === "managedkey:rotate"`,
-		`request.requester === "demo-seeder"`,
-		`request_id: approvalRequest.id`,
-		`intent_digest: approvalRequest.intent_digest`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("demo managed-key seed missing dual-control proof %q", want)
-		}
+	if want := `api("POST", "/api/v1/managed-keys/rotate", rotateBody, rotateKey, [403])`; !strings.Contains(body, want) {
+		t.Fatalf("demo seed does not open the managed-key request: missing %q", want)
 	}
-	if err := requireSourceOrder(body, []string{
-		`const rotateAttempt = await api("POST", "/api/v1/managed-keys/rotate"`,
-		`if (rotateAttempt?.status === 403)`,
-		`"/api/v1/approval-requests?status=pending&limit=100"`,
-		`matchingRequests.length !== 1`,
-		`request_id: approvalRequest.id`,
-		`for (const [index, subject] of ["demo-key-custodian-one", "demo-key-custodian-two"].entries())`,
-		`await api("POST", "/api/v1/managed-keys/rotate", rotateBody, rotateKey)`,
-	}); err != nil {
-		t.Fatalf("demo managed-key exact approval flow: %v", err)
+	for _, forbidden := range []string{"/api/v1/managed-keys/approvals", "demo-key-custodian"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("demo seed still approves with a token of its own: %q", forbidden)
+		}
 	}
 }
 
@@ -1870,7 +1878,14 @@ func TestPartnerLabLicensedProfileDeliversAnOperatorLicenseTheCustomerWay(t *tes
 		}
 	}
 	dockerfile := read(t, "..", "docker", "Dockerfile")
-	for _, want := range []string{"ARG LICENSE_KEYS_B64=\"\"", "builtinPubKeysB64=${LICENSE_KEYS_B64}\" -o /out/trstctl ", "builtinPubKeysB64=${LICENSE_KEYS_B64}\" -o /out/trstctl-signer"} {
+	for _, program := range []string{"trstctl", "trstctl-signer"} {
+		// Other values may follow the license keys in the same -ldflags.
+		baked := regexp.MustCompile(`(?m)^RUN go build .*builtinPubKeysB64=\$\{LICENSE_KEYS_B64\}[ "].* -o /out/` + program + ` `)
+		if !baked.MatchString(dockerfile) {
+			t.Fatalf("Dockerfile must bake LICENSE_KEYS_B64 into the release %s", program)
+		}
+	}
+	for _, want := range []string{"ARG LICENSE_KEYS_B64=\"\""} {
 		if !strings.Contains(dockerfile, want) {
 			t.Fatalf("Dockerfile must bake LICENSE_KEYS_B64 into the release control plane and signer (%q missing)", want)
 		}
@@ -2044,5 +2059,59 @@ func assertDemoEnvCredentialBindings(t *testing.T, cp composeService) {
 		if binding.TenantID != "11111111-1111-4111-8111-111111111111" || len(binding.Integrations) != 1 || binding.Integrations[0] != want[binding.Ref] {
 			t.Fatalf("demo binding %+v is not bound to the demo tenant and its one source kind", binding)
 		}
+	}
+}
+
+func TestPartnerLabNonrootConfigAccess(t *testing.T) {
+	dockerfile := read(t, "lab", "frontdoors", "Dockerfile")
+	for _, config := range []string{
+		"httpd-lab.conf /usr/local/apache2/conf/extra/httpd-lab.conf",
+		"nginx.conf /etc/nginx/nginx.conf",
+	} {
+		if !strings.Contains(dockerfile, "COPY --chmod=0444 deploy/demo/lab/frontdoors/"+config+"\n") {
+			t.Errorf("a private checkout must still install read-only server configuration: %s", config)
+		}
+	}
+	_, afterUser, ok := strings.Cut(dockerfile, "USER 65532:65532\n")
+	if !ok || !strings.Contains(afterUser, "test -r \"$config\" && test ! -w \"$config\"") {
+		t.Error("the image must check that the runtime user can read but cannot change both server configurations")
+	}
+}
+
+// The live lab depends on these exact bind mounts. Exercise its offline
+// decisions here as well so a green package job has checked actual behavior.
+func TestPartnerLabListenerDiscovery(t *testing.T) {
+	runner := read(t, "lab", "journey-runner.mjs")
+	if strings.Contains(runner, "raw_tls_discovery: false") || !strings.Contains(runner, "await verifyDiscoveredListeners(") {
+		t.Error("the lab must compare findings to all six live certificates, including PostgreSQL")
+	}
+	cf := parseComposeAt(t, "lab", "docker-compose.yml")
+	for _, name := range []string{"apache", "nginx", "haproxy", "caddy", "traefik", "postgresql"} {
+		if !slices.Contains(cf.Services["trstctl"].ExtraHosts, name+".partner-lab.example.com:127.0.0.1") {
+			t.Errorf("the relay must route the %s server name to the lab listener", name)
+		}
+	}
+	if !slices.Contains(cf.Services["lab-runner"].Volumes, "./lab/listener-discovery.mjs:/lab/listener-discovery.mjs:ro") {
+		t.Error("the lab runner needs its discovery verifier")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "--test", "lab/listener-discovery.test.mjs")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("partner lab listener discovery: %v\n%s", err, out)
+	}
+}
+
+func TestPartnerLabAlertDelivery(t *testing.T) {
+	runner := read(t, "lab", "journey-runner.mjs")
+	if !strings.Contains(runner, "matchingAlertReceipt(records, beforeAlertReceipts, subject)") ||
+		!strings.Contains(runner, "TLS expiry ${runNonce}") {
+		t.Fatal("the channel test must identify its own authenticated message among other deliveries")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "--test", "lab/delivery-selection.test.mjs")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("partner lab alert receipts: %v\n%s", err, out)
 	}
 }

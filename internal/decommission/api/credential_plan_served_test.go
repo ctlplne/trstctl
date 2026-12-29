@@ -5,6 +5,7 @@ package api_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -43,8 +44,29 @@ func TestReprotectionOperatorRegistersOnlyCurrentCertificateHostAndSuccessor(t *
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := fixtureOrch.CreateProfile(ctx, tenantA, "qa-reprotect-selected", spec); err != nil {
+		const name = "qa-reprotect-selected"
+		before, err := st.GetActiveProfile(ctx, tenantA, name)
+		if err != nil {
 			t.Fatal(err)
+		}
+		requester := events.ContextWithActor(ctx, events.Actor{Subject: "plan-requester"})
+		_, err = fixtureOrch.CreateProfile(requester, tenantA, name, spec)
+		var parked *orchestrator.ProfileEditPendingError
+		if !errors.As(err, &parked) || parked.Request.Requester != "plan-requester" {
+			t.Fatalf("profile change was not parked for review: %v", err)
+		}
+		if _, err := fixtureOrch.ApproveProfileEdit(requester, tenantA, parked.Request.ID, "plan-requester"); !errors.Is(err, orchestrator.ErrProfileEditSelfApproval) {
+			t.Fatalf("expected independent review, got %v", err)
+		}
+		if current, err := st.GetActiveProfile(ctx, tenantA, name); err != nil || current.Version != before.Version {
+			t.Fatalf("unreviewed policy changed: %v", err)
+		}
+		reviewer := events.ContextWithActor(ctx, events.Actor{Subject: "plan-reviewer"})
+		if _, err := fixtureOrch.ApproveProfileEdit(reviewer, tenantA, parked.Request.ID, "plan-reviewer"); err != nil {
+			t.Fatal(err)
+		}
+		if current, err := st.GetActiveProfile(ctx, tenantA, name); err != nil || current.Version != before.Version+1 {
+			t.Fatalf("approved policy did not advance once: %v", err)
 		}
 	}
 	for _, policy := range []profile.CertificateProfile{

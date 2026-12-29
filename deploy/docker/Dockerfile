@@ -58,6 +58,9 @@ COPY . .
 RUN npm --prefix web run build
 
 # ---- build stage ----------------------------------------------------------
+# The package database of the runtime base, which has no shell to read it in.
+FROM ${BASE_IMAGE} AS base-packages
+
 FROM --platform=$BUILDPLATFORM ${BUILD_IMAGE} AS build
 WORKDIR /src
 
@@ -103,17 +106,32 @@ ARG LDFLAGS="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=$
 # (the default for local builds) bakes no key, so no license file can verify and
 # the deployment stays Community. Public keys only: never pass signing material.
 ARG LICENSE_KEYS_B64=""
-RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64}" -o /out/trstctl          ./cmd/trstctl
+# The public key of the official agent release publisher, base64 PEM, linked into
+# the control plane, which checks the builds of a rollout, and into the agent. An
+# empty value trusts no publisher until the owner names one.
+ARG AGENT_RELEASE_PUBLIC_KEY_B64=""
+RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64}" -o /out/trstctl          ./cmd/trstctl
 RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64}" -o /out/trstctl-signer   ./cmd/trstctl-signer
-RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-agent    ./cmd/trstctl-agent
+RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64}" -o /out/trstctl-agent    ./cmd/trstctl-agent
 RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-operator ./cmd/trstctl-operator
+RUN go build -trimpath -buildvcs=false -ldflags "${LDFLAGS}" -o /out/trstctl-authority ./cmd/trstctl-authority
+# License texts, third-party notices and the source address of what the image
+# holds, read from the programs' own build records and from the console's build.
+RUN GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" GOFIPS140=off go run ./tools/notices \
+      -version "${VERSION}" -commit "${COMMIT}" -console -binary /out/trstctl -binary /out/trstctl-signer -binary /out/trstctl-agent -binary /out/trstctl-operator -binary /out/trstctl-authority -out /out/licenses
+# The packages of the base system, and where the source of the GPL ones is.
+COPY --from=base-packages /var/lib/dpkg/status.d /tmp/base/var/lib/dpkg/status.d
+RUN sh deploy/docker/os-packages.sh "${VERSION}" /tmp/base /out/licenses/OS_PACKAGES.txt
+
 RUN if [ "${GOFIPS140}" != "off" ]; then \
       if [ "${TARGETOS}/${TARGETARCH}" = "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" ]; then \
-        /out/trstctl --check-config 2>/dev/null | grep -qx 'crypto.fips.module_active: true' \
+        config="$(/out/trstctl --check-config 2>/dev/null)" && \
+          printf '%s\n' "$config" | grep -Fx 'crypto.fips.module_active: true' >/dev/null \
           || { echo 'FIPS image control plane did not activate the Go module' >&2; exit 1; }; \
       fi; \
-      for binary in trstctl trstctl-signer trstctl-agent trstctl-operator; do \
-        go version -m "/out/${binary}" | grep -Fq "GOFIPS140=${GOFIPS140}" \
+      for binary in trstctl trstctl-signer trstctl-agent trstctl-operator trstctl-authority; do \
+        modules="$(go version -m "/out/${binary}")" && \
+          printf '%s\n' "$modules" | grep -F "GOFIPS140=${GOFIPS140}" >/dev/null \
           || { echo "FIPS image ${binary} lacks the selected Go module" >&2; exit 1; }; \
       done; \
     fi
@@ -128,26 +146,30 @@ RUN if [ "${GOFIPS140}" != "off" ]; then \
 # 0700 keeps the secret-bearing dirs owner-only; signer and control plane share the
 # same uid, so both can read the deployment KEK and reach the UDS. /data/signer-kek
 # holds the signer's own KEK and is a volume only the signer mounts (C0032).
+# /run/trstctl-signer-keys is where the one-shot backup and restore services mount the signer's key
+# store volume, because their /data is the control plane's volume.
 RUN install -d -m 0700 -o 65532 -g 65532 \
       /mnt-skel/data /mnt-skel/data/secrets /mnt-skel/data/natsauth /mnt-skel/data/natsconf /mnt-skel/data/signer /mnt-skel/data/signer-kek /mnt-skel/data/ca /mnt-skel/data/tls \
-      /mnt-skel/run/trstctl /mnt-skel/run/trstctl-spiffe
+      /mnt-skel/run/trstctl /mnt-skel/run/trstctl-spiffe \
+      /mnt-skel/run/trstctl-signer-keys
 RUN install -d -m 0750 -o 65532 -g 65532 /mnt-skel/public-trust
 
 # The local click-through demo exercises the real offline-license seam. Its
 # image-only target creates a throw-away signing key, bakes only that key's
 # public half into the demo control/signer binaries, signs one Provider license,
 # and deletes the signing material before the layer is committed. A license
-# names installation IDs, so the stage also mints one random ID per image
-# build, bakes it into the demo binaries and signs it as a non-production
+# names installation IDs. Mint a random ID on first use or reuse the ID
+# read from a retained demo. Bind that ID in the binaries and non-production
 # slot. The ordinary runtime/release target below never inherits this stage,
 # key, license, or baked ID: a release installation mints its own ID in its
 # database at the first start.
 FROM build AS demo-build
+ARG DEMO_INSTALL_ID
 ARG DEMO_LICENSE_EXPIRES_AT=2036-01-01T00:00:00Z
 RUN set -eu; \
     GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go build -trimpath -buildvcs=false -o /tmp/trstctl-license ./cmd/trstctl-license; \
     /tmp/trstctl-license gen-key --private-key /tmp/demo-license-private.pem --public-key /tmp/demo-license-public.pem; \
-    demo_install_id="tci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"; \
+    demo_install_id="${DEMO_INSTALL_ID:-tci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')}"; \
     demo_production_install_id="tci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"; \
     /tmp/trstctl-license sign \
       --private-key /tmp/demo-license-private.pem \
@@ -161,7 +183,7 @@ RUN set -eu; \
       --issued-at 2026-01-01T00:00:00Z \
       --expires-at "${DEMO_LICENSE_EXPIRES_AT}"; \
     license_keys_b64="$(base64 -w 0 /tmp/demo-license-public.pem)"; \
-    demo_ldflags="${LDFLAGS} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64:+${LICENSE_KEYS_B64},}${license_keys_b64} -X trstctl.com/trstctl/internal/license.builtinInstallID=${demo_install_id}"; \
+    demo_ldflags="${LDFLAGS} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64:+${LICENSE_KEYS_B64},}${license_keys_b64} -X trstctl.com/trstctl/internal/license.builtinInstallID=${demo_install_id} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64}"; \
     go build -trimpath -buildvcs=false -ldflags "${demo_ldflags}" -o /out/trstctl ./cmd/trstctl; \
     go build -trimpath -buildvcs=false -ldflags "${demo_ldflags}" -o /out/trstctl-signer ./cmd/trstctl-signer; \
     rm -f /tmp/trstctl-license /tmp/demo-license-private.pem /tmp/demo-license-public.pem
@@ -190,6 +212,7 @@ RUN mkdir -p /out/trust \
  && /tmp/trust/trustbundle filter -in /tmp/trust/ca-certificates-bundle.apk -out /out/trust/ca-certificates.crt -report /out/trust/report.json -expect 112
 
 FROM ${BASE_IMAGE} AS runtime
+LABEL org.opencontainers.image.source="https://github.com/ctlplne/trstctl"
 
 # Distroless defaults to /home/nonroot. The application deliberately uses
 # relative data/* defaults for a local binary, while containers mount persistent
@@ -206,6 +229,11 @@ COPY --from=build /out/trstctl-agent    /usr/local/bin/trstctl-agent
 # overriding the entrypoint to /usr/local/bin/trstctl-operator
 # (deploy/operator/operator.yaml). One image still serves every topology (OPS-002).
 COPY --from=build /out/trstctl-operator /usr/local/bin/trstctl-operator
+# The approval authority runs apart from the control plane and the signer, by
+# overriding the entrypoint to /usr/local/bin/trstctl-authority.
+COPY --from=build /out/trstctl-authority /usr/local/bin/trstctl-authority
+
+COPY --from=build /out/licenses /usr/share/licenses/trstctl
 
 # The image's only trust file (distroless has no shell and no other store): Mozilla's current websites roots and nothing on the
 # distrust list, built by the trust stage above.

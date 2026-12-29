@@ -139,6 +139,14 @@ func (s *Store) ListIssuersPage(ctx context.Context, tenantID, afterID string, l
 	return out, err
 }
 
+const issuerByIDSQL = `SELECT id::text, tenant_id::text, kind, name, chain, public_key, internal, created_at
+			   FROM issuers WHERE tenant_id = $1 AND id = $2`
+
+// IssuerRead is the question that GetIssuer asks (WithUpcomingReads).
+func IssuerRead(tenantID, id string) TenantRead {
+	return TenantRead{sql: issuerByIDSQL, args: []any{tenantID, id}}
+}
+
 // GetIssuer loads an issuer in its tenant context.
 func (s *Store) GetIssuer(ctx context.Context, tenantID, id string) (Issuer, error) {
 	var (
@@ -146,8 +154,7 @@ func (s *Store) GetIssuer(ctx context.Context, tenantID, id string) (Issuer, err
 		kind string
 	)
 	err := s.tenantQueryRow(ctx, tenantID,
-		`SELECT id::text, tenant_id::text, kind, name, chain, public_key, internal, created_at
-			   FROM issuers WHERE tenant_id = $1 AND id = $2`, []any{tenantID, id},
+		issuerByIDSQL, []any{tenantID, id},
 		func(row pgx.Row) error {
 			return row.Scan(&i.ID, &i.TenantID, &kind, &i.Name, &i.Chain, &i.PublicKey, &i.Internal, &i.CreatedAt)
 		})

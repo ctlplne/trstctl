@@ -14,8 +14,10 @@ import (
 
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/auditchain"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/eventspec"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/tsa"
 )
 
@@ -84,6 +86,43 @@ type VerificationResult struct {
 	// TSARevocationChecked is true when every one of those certificates'
 	// status was established from evidence issued after its newest timestamp.
 	TSARevocationChecked bool `json:"tsa_revocation_checked"`
+	// About is the selection the signed bundle states, when the export was
+	// asked for the records about one thing. Its identifiers are signed with
+	// the records.
+	About *audit.About `json:"about,omitempty"`
+	// Part describes where a signed bundle sits in a split export: the sequence it
+	// starts after, the first and last record it holds, the limit it was cut at and a
+	// digest of everything else it selected. Only a signed JWS bundle has it.
+	Part *PartPosition `json:"part,omitempty"`
+}
+
+// PartPosition is what the signed query and records of one bundle say about its place
+// in a split export.
+type PartPosition struct {
+	AfterSequence uint64 `json:"after_sequence"`
+	FirstSequence uint64 `json:"first_sequence,omitempty"`
+	LastSequence  uint64 `json:"last_sequence,omitempty"`
+	Limit         int    `json:"limit,omitempty"`
+	// GeneratedAt is when the signed bundle was made.
+	GeneratedAt time.Time `json:"generated_at"`
+	// Selection is a digest of the signed query without its position, so parts of
+	// one export share it.
+	Selection string `json:"selection"`
+}
+
+// partPosition reads a bundle's place in a split export. Records come in tenant order.
+func partPosition(bundle audit.Bundle) (*PartPosition, error) {
+	selection := bundle.Query
+	selection.AfterSequence, selection.Limit, selection.ChainFrom = 0, 0, ""
+	raw, err := json.Marshal(selection)
+	if err != nil {
+		return nil, err
+	}
+	pos := &PartPosition{AfterSequence: bundle.Query.AfterSequence, Limit: bundle.Query.Limit, GeneratedAt: bundle.GeneratedAt.UTC(), Selection: crypto.SHA256Hex(raw)}
+	if n := len(bundle.Records); n > 0 {
+		pos.FirstSequence, pos.LastSequence = bundle.Records[0].Sequence, bundle.Records[n-1].Sequence
+	}
+	return pos, nil
 }
 
 // VerifyArtifact verifies any saved format served by /api/v1/audit/export.
@@ -237,6 +276,10 @@ func verifyJWSEvidence(raw []byte, opts VerificationOptions) (VerificationResult
 		AnchoredAt: envelope.Anchor.AnchoredAt.UTC(), NewestRecordAt: newestRecordTime(bundle.Records),
 		AuditSignatureVerified: true, AnchorVerified: !plain,
 		TimestampArtifactVerified: !plain && envelope.Anchor.Token != nil && len(envelope.Anchor.Token.DER) > 0,
+		About:                     bundle.Query.About,
+	}
+	if result.Part, err = partPosition(bundle); err != nil {
+		return VerificationResult{}, audit.Bundle{}, EvidenceEnvelope{}, err
 	}
 	if plain {
 		// Detail in the artifact is unauthenticated explanatory metadata. The
@@ -258,7 +301,7 @@ func detectArtifactFormat(raw []byte) (Format, error) {
 	if err := dec.Decode(&first); err != nil {
 		return "", fmt.Errorf("auditanchor: artifact is neither the pinned CSV nor a JSON export: %w", err)
 	}
-	if err := rejectDuplicateJSONKeys(first); err != nil {
+	if err := inputtext.SavedFile(first); err != nil {
 		return "", fmt.Errorf("auditanchor: inspect first JSON value: %w", err)
 	}
 	var fields map[string]json.RawMessage
@@ -293,7 +336,7 @@ func decodeRecordStream(raw []byte, format Format) ([]auditchain.Record, trailer
 		if err != nil {
 			return nil, trailer{}, fmt.Errorf("auditanchor: decode JSON stream value %d: %w", len(records)+1, err)
 		}
-		if err := rejectDuplicateJSONKeys(value); err != nil {
+		if err := inputtext.SavedFile(value, "data"); err != nil {
 			return nil, trailer{}, fmt.Errorf("auditanchor: JSON stream value %d: %w", len(records)+1, err)
 		}
 		var marker struct {

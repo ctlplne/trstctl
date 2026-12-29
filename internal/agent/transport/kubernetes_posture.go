@@ -29,6 +29,9 @@ type KubernetesPostureSection struct {
 	Complete    bool                        `json:"complete"`
 	FailureCode string                      `json:"failure_code,omitempty"`
 	Resources   []KubernetesPostureResource `json:"resources"`
+	// Total is how many objects the section holds when FailureCode is too_many and
+	// Resources lists only part of them. An older control plane ignores it.
+	Total int `json:"total,omitempty"`
 }
 
 // KubernetesPostureRequest is one idempotent post-reconcile report. Tenant and
@@ -39,6 +42,7 @@ type KubernetesPostureRequest struct {
 	ReconcileIntervalSeconds int                       `json:"reconcile_interval_seconds"`
 	CertificateSigning       KubernetesPostureSection  `json:"certificate_signing_requests"`
 	CertificateRequests      *KubernetesPostureSection `json:"cert_manager_certificate_requests,omitempty"`
+	NativeCertificates       *KubernetesPostureSection `json:"native_certificates,omitempty"`
 	TrustBundles             KubernetesPostureSection  `json:"trust_bundles"`
 }
 

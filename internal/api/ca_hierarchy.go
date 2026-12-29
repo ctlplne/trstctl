@@ -7,7 +7,11 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	"math"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,7 +20,9 @@ import (
 	"trstctl.com/trstctl/internal/caevent"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/oneline"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/policy"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -35,6 +41,7 @@ type CAHierarchyService interface {
 	PreviewCeremony(ctx context.Context, tenantID string, req CACeremonyStartRequest) (CACeremonyPlanPreview, error)
 	StartCeremony(ctx context.Context, tenantID string, req CACeremonyStartRequest) (CAKeyCeremony, error)
 	GetCeremony(ctx context.Context, tenantID, id string) (CAKeyCeremony, error)
+	ListCeremonies(ctx context.Context, tenantID, status string) ([]CAKeyCeremony, error)
 	ApproveCeremony(ctx context.Context, tenantID, id string, soleOperator bool) (CAKeyCeremony, error)
 	CancelCeremony(ctx context.Context, tenantID, id, reason string) (CAKeyCeremony, error)
 	ListAuthorities(ctx context.Context, tenantID string) ([]CAAuthority, error)
@@ -72,6 +79,7 @@ func WithCAHierarchy(svc CAHierarchyService) Option {
 
 type CASpec struct {
 	CommonName          string   `json:"common_name"`
+	Organization        string   `json:"organization,omitempty"`
 	PermittedDNSDomains []string `json:"permitted_dns_domains"`
 	MaxPathLen          int      `json:"max_path_len"`
 	ExtendedKeyUsages   []string `json:"extended_key_usages"`
@@ -360,9 +368,10 @@ type CAIssueIntermediateRequest struct {
 }
 
 type caIssueLeafJSON struct {
-	CSRPem     string   `json:"csr_pem"`
-	TTLSeconds int64    `json:"ttl_seconds"`
-	Usages     []string `json:"usages,omitempty"`
+	CSRPem      string   `json:"csr_pem"`
+	TTLSeconds  int64    `json:"ttl_seconds"`
+	Usages      []string `json:"usages,omitempty"`
+	ProfileName string   `json:"profile_name,omitempty"`
 }
 
 type caIssueIntermediateJSON struct {
@@ -379,18 +388,59 @@ type CAIntermediateCSR struct {
 }
 
 type CAKeyCeremony struct {
-	ID            string                   `json:"id"`
-	TenantID      string                   `json:"tenant_id"`
-	Purpose       string                   `json:"purpose"`
-	Threshold     int                      `json:"threshold"`
-	Status        string                   `json:"status"`
-	Approvals     int                      `json:"approvals"`
+	ID        string `json:"id"`
+	TenantID  string `json:"tenant_id"`
+	Purpose   string `json:"purpose"`
+	Threshold int    `json:"threshold"`
+	Status    string `json:"status"`
+	Approvals int    `json:"approvals"`
+	// QuorumMet says the ceremony has every approval it needs. While it is
+	// pending it waits only for someone to create the authority it authorizes;
+	// once completed, it records that the quorum was met. A cancelled ceremony
+	// is never met.
+	QuorumMet     bool                     `json:"quorum_met"`
 	Opener        string                   `json:"opener,omitempty"`
 	CreatedAt     time.Time                `json:"created_at"`
 	ClosedAt      *time.Time               `json:"closed_at,omitempty"`
 	ClosedBy      string                   `json:"closed_by,omitempty"`
 	CloseReason   string                   `json:"close_reason,omitempty"`
 	ReleaseReview *CAReleaseCeremonyReview `json:"release_review,omitempty"`
+	// Review is what a custodian decides on, in plain fields.
+	Review *CACeremonyReview `json:"review,omitempty"`
+	// Notice says, while the ceremony waits, that it needs more people than the workspace knows
+	// who can approve it.
+	Notice string `json:"notice,omitempty"`
+}
+
+// CACeremonyReview is what a key ceremony's approval covers, read from the settings and the
+// certificates that it binds. Only Reason is in the words of the person who opened it. An empty
+// list is no limit, and so is a MaxPathLen of -1.
+type CACeremonyReview struct {
+	Operation           string   `json:"operation"`
+	CommonName          string   `json:"common_name,omitempty"`
+	Organization        string   `json:"organization,omitempty"`
+	Authority           string   `json:"authority,omitempty"`
+	Parent              string   `json:"parent,omitempty"`
+	KeyAlgorithm        string   `json:"key_algorithm,omitempty"`
+	TTLSeconds          int64    `json:"ttl_seconds,omitempty"`
+	PermittedDNSDomains []string `json:"permitted_dns_domains"`
+	MaxPathLen          *int     `json:"max_path_len,omitempty"`
+	ExtendedKeyUsages   []string `json:"extended_key_usages"`
+	OtherPermittedNames []string `json:"other_permitted_names"`
+	ExcludedNames       []string `json:"excluded_names"`
+	CertificateSHA256   string   `json:"certificate_sha256,omitempty"`
+	PublicKeySHA256     string   `json:"public_key_sha256,omitempty"`
+	NotAfter            string   `json:"not_after,omitempty"`
+	// OutsideKey says that the certificate to be signed holds a key none of the
+	// organization's authorities signs with.
+	OutsideKey bool `json:"outside_key,omitempty"`
+	// ApprovedRequest is what the ceremony was started with, so that whoever carries it out
+	// types nothing again. It is absent for older ceremonies and for very long requests.
+	ApprovedRequest *CACeremonyStartRequest `json:"approved_request,omitempty"`
+	Principal       string                  `json:"principal,omitempty"`
+	TrustDomain     string                  `json:"trust_domain,omitempty"`
+	ValidForSeconds int64                   `json:"valid_for_seconds,omitempty"`
+	Reason          string                  `json:"reason,omitempty"`
 }
 
 type caCeremonyCancelJSON struct {
@@ -426,6 +476,10 @@ type CAAuthority struct {
 	// administratively revoked (status "revoked").
 	RevokedAt        *time.Time `json:"revoked_at,omitempty"`
 	RevocationReason string     `json:"revocation_reason,omitempty"`
+	// LeafRevocationLinks, in listings, says whether certificates this
+	// authority issues carry CRL and OCSP links; false means
+	// ca.hierarchy_revocation_base_url is not set.
+	LeafRevocationLinks *bool `json:"leaf_revocation_links,omitempty"`
 }
 
 // How possession of a CA key was established when an authority was created
@@ -500,6 +554,8 @@ type CAIssuedIntermediate struct {
 	CertificatePEM string    `json:"certificate_pem"`
 	Serial         string    `json:"serial"`
 	NotAfter       time.Time `json:"not_after"`
+	// CertificateID is the certificate's record in the inventory, where it can be found and revoked.
+	CertificateID string `json:"certificate_id"`
 }
 
 func (a *API) previewCACeremony(w http.ResponseWriter, r *http.Request) {
@@ -592,6 +648,29 @@ func (a *API) createCACeremony(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (a *API) listCACeremonies(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	if a.caHierarchy == nil {
+		a.writeError(w, ErrCAHierarchyUnavailable)
+		return
+	}
+	status := r.URL.Query().Get("status")
+	if status != "" && status != "pending" && status != "completed" && status != "cancelled" {
+		a.writeError(w, errStatus(http.StatusBadRequest, "status must be pending, completed or cancelled"))
+		return
+	}
+	items, err := a.caHierarchy.ListCeremonies(r.Context(), tenantID, status)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeJSON(w, http.StatusOK, listResponse{Items: items})
+}
+
 func (a *API) getCACeremony(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := a.tenant(r)
 	if !ok {
@@ -636,13 +715,11 @@ func (a *API) approveCACeremony(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			switch {
 			case errors.Is(err, store.ErrCeremonySoleOperatorUnavailable):
-				return 0, nil, errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
+				return 0, nil, a.soleOperatorUnavailable(ctx, tenantID, authz.ApprovalCACeremonies)
 			case errors.Is(err, store.ErrCeremonySoleOperatorNotOpener):
 				return 0, nil, errStatus(http.StatusForbidden, "single_operator is for the ceremony opener approving their own ceremony; approve without it")
-			case strings.Contains(err.Error(), store.ErrSelfApproval.Error()):
-				if hint := a.singleOperatorHint(ctx, tenantID); hint != "" {
-					return 0, nil, errStatus(http.StatusConflict, "the ceremony opener may not approve their own ceremony (separation of duties)"+hint)
-				}
+			case errors.Is(err, store.ErrSelfApproval):
+				return 0, nil, selfApprovalStatus(http.StatusConflict, "You opened this ceremony, so another custodian must approve it. They find it in the console under Certificate authorities, Lifecycle, or with trstctl-cli ca ceremonies list --status pending, and sign in with their own identity."+a.ceremonySoleOperatorHint(ctx, tenantID))
 			}
 			return 0, nil, err
 		}
@@ -910,8 +987,24 @@ func (a *API) evaluateHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "csr_pem must contain one CERTIFICATE REQUEST PEM block"))
 		return
 	}
+	if err := a.refuseOutsideTokenLimit(r.Context(), tenantID, r.PathValue("id"), req.ProfileName); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	// The rule is the one the request names, else the token's, else the default rule of the
+	// installation: the same rule that issuing applies.
+	profileName := a.effectiveLeafProfile(r.Context(), req.ProfileName)
+	ttlSeconds, err := a.leafLifetimeSeconds(r.Context(), tenantID, profileName, req.TTLSeconds)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if ttlSeconds, err = a.leafFallbackLifetimeSeconds(r, tenantID, profileName, ttlSeconds); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	evaluation, err := a.caHierarchy.EvaluateLeaf(r.Context(), tenantID, r.PathValue("id"), CAIssueLeafRequest{
-		CSRDER: block.Bytes, TTLSeconds: req.TTLSeconds, Usages: req.Usages,
+		CSRDER: block.Bytes, TTLSeconds: ttlSeconds, Usages: req.Usages, ProfileName: profileName,
 	})
 	if err != nil {
 		a.writeError(w, err)
@@ -932,98 +1025,148 @@ func (a *API) issueHierarchyLeaf(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
-		block, _ := pem.Decode([]byte(req.CSRPem))
-		if block == nil || block.Type != "CERTIFICATE REQUEST" {
-			return 0, nil, errStatus(http.StatusBadRequest, "csr_pem must contain one CERTIFICATE REQUEST PEM block")
-		}
-		principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
-		if !ok || principal.Subject == "" {
-			return 0, nil, errStatus(http.StatusUnauthorized, "an authenticated issuer is required")
-		}
-		csr, err := crypto.InspectOpaqueCSR(block.Bytes)
-		if err != nil {
-			return 0, nil, errStatus(http.StatusBadRequest, "csr_pem must contain a valid certificate request")
-		}
-		gate := a.gate
-		profileRequirement := orchestrator.ProfileApprovalRequirement{ProfileName: gate.Profile}
-		if a.orch != nil && gate.Profile != "" {
-			profileRequirement, err = a.orch.ProfileApprovalRequirementByName(ctx, tenantID, gate.Profile)
-			if err != nil {
-				return 0, nil, err
-			}
-			gate = gateWithProfileApproval(gate, profileRequirement)
-		}
-		if gate.Policy != nil && strings.TrimSpace(gate.Profile) == "" {
-			return 0, nil, errStatus(http.StatusBadRequest, "managed CA issuance requires an active certificate profile")
-		}
-		csrDigest := crypto.SHA256Hex(block.Bytes)
-		evaluation, err := a.caHierarchy.EvaluateLeaf(ctx, tenantID, id, CAIssueLeafRequest{
-			CSRDER: block.Bytes, TTLSeconds: req.TTLSeconds, Usages: req.Usages,
-		})
-		if err != nil {
-			return 0, nil, err
-		}
-		if !evaluation.Allowed {
-			if evaluation.StateConflict {
-				return 0, nil, errStatus(http.StatusConflict, evaluation.Reason)
-			}
-			return 0, nil, errStatus(http.StatusBadRequest, evaluation.Reason)
-		}
-		intent := &ApprovalIntent{
-			ResourceKind: "ca_authority", ResourceID: evaluation.CAID,
-			ResourceName: evaluation.CAID, FromState: "active", ToState: "issued", TargetVersion: 1,
-			Reason: "managed CA leaf issuance",
-			EvidenceRefs: caevent.ManagedLeafApprovalEvidence(csrDigest, req.TTLSeconds,
-				gate.Profile, profileRequirement.ProfileID, profileRequirement.ProfileVersion,
-				profileRequirement.ProfileSpecDigest, id, evaluation.CAID),
-		}
-		authority, err := gate.checkWithApprovalScopeAttrs(ctx, principal, tenantID, evaluation.CAID, orchestrator.StateIssued,
-			map[string]string{"issuer": evaluation.CAID, "profile": gate.Profile, "csr_sha256": csrDigest}, intent,
-			authz.Scope{TenantID: tenantID, Issuer: evaluation.CAID, Profile: gate.Profile},
-			map[string]any{"issuer_id": evaluation.CAID, "csr_sha256": csrDigest, "ttl_seconds": req.TTLSeconds,
-				"dns_names": csr.Info.DNSNames, "ip_addresses": csr.Info.IPAddresses,
-				"email_addresses": csr.Info.EmailAddresses, "uris": csr.Info.URIs,
-				"requested_ekus": csr.Info.RequestedEKUs})
-		if err != nil {
-			var denial *gateError
-			if errors.As(err, &denial) {
-				problem := errStatus(denial.status, denial.detail)
-				if denial.approval != nil && denial.approval.RequestID != "" {
-					problem.ext = map[string]any{"code": "ca_leaf_approval_required",
-						"approval_request_id": denial.approval.RequestID,
-						"approval_status":     denial.approval.Disposition}
-				}
-				return 0, nil, problem
-			}
-			return 0, nil, err
-		}
-		issueRequest := CAIssueLeafRequest{
-			CSRDER:     block.Bytes,
-			TTLSeconds: req.TTLSeconds,
-			Usages:     req.Usages,
-		}
-		if authority != nil {
-			issueRequest.ApprovedCAID = evaluation.CAID
-			issueRequest.ProfileName = gate.Profile
-			issueRequest.ProfileID = profileRequirement.ProfileID
-			issueRequest.ProfileVersion = profileRequirement.ProfileVersion
-			issueRequest.ProfileSpecDigest = profileRequirement.ProfileSpecDigest
-			issueRequest.Approval = &store.OperationApprovalUse{
-				RequestID: authority.RequestID, IntentDigest: authority.IntentDigest,
-				Requester: authority.Requester, ResourceKind: authority.ResourceKind,
-				ResourceID: authority.ResourceID, Action: authority.Action,
-				FromState: authority.FromState, ToState: authority.ToState,
-				TargetVersion: authority.TargetVersion, RequiredApprovals: authority.RequiredApprovals,
-				Reason: authority.Reason, EvidenceRefs: append([]string(nil), authority.EvidenceRefs...),
-				Issuance: authority.Issuance,
-			}
-		}
-		issued, err := a.caHierarchy.IssueLeaf(ctx, tenantID, id, issueRequest)
+		issued, err := a.issueManagedLeaf(ctx, tenantID, id, req, r.URL.Query())
 		if err != nil {
 			return 0, nil, err
 		}
 		return http.StatusCreated, issued, nil
 	})
+}
+
+// issueManagedLeaf issues one leaf from a managed CA under the issuance gate: the tenant policy,
+// the profile's approval rules and the leaf evaluation all apply, whoever asks. query says whether
+// the caller named the lifetime or only sent its own fallback (see fallbackLifetimeSeconds).
+func (a *API) issueManagedLeaf(ctx context.Context, tenantID, id string, req caIssueLeafJSON, query url.Values) (CAIssuedLeaf, error) {
+	block, _ := pem.Decode([]byte(req.CSRPem))
+	if block == nil || block.Type != "CERTIFICATE REQUEST" {
+		return CAIssuedLeaf{}, errStatus(http.StatusBadRequest, "csr_pem must contain one CERTIFICATE REQUEST PEM block")
+	}
+	principal, ok := ctx.Value(principalCtxKey).(authz.Principal)
+	if !ok || principal.Subject == "" {
+		return CAIssuedLeaf{}, errStatus(http.StatusUnauthorized, "an authenticated issuer is required")
+	}
+	csr, err := crypto.InspectOpaqueCSR(block.Bytes)
+	if err != nil {
+		return CAIssuedLeaf{}, errStatus(http.StatusBadRequest, "csr_pem must contain a valid certificate request")
+	}
+	csr.Info = csrFacts(block.Bytes, csr.Info)
+	if err := a.refuseOutsideTokenLimit(ctx, tenantID, id, req.ProfileName); err != nil {
+		return CAIssuedLeaf{}, err
+	}
+	// The rule is the one the request names, else the token's, else the default rule of the
+	// installation. Every check below, the signing included, applies that rule.
+	profileName, err := a.ruleForUnnamedRequest(ctx, tenantID, a.effectiveLeafProfile(ctx, req.ProfileName))
+	if err != nil {
+		return CAIssuedLeaf{}, err
+	}
+	gate := a.gate
+	if name := profileName; name != "" && name != gate.Profile {
+		// Another profile sets the certificate's rules. It does not take away an approval that the
+		// deployment's default profile asks for on this route.
+		if a.orch != nil && gate.Profile != "" {
+			standing, err := a.orch.ProfileApprovalRequirementByName(ctx, tenantID, gate.Profile)
+			var inactive *orchestrator.ProfileNotActiveError
+			if err != nil && !errors.As(err, &inactive) {
+				return CAIssuedLeaf{}, err
+			}
+			gate.RequireApproval = gate.RequireApproval || standing.RequiresApproval
+		}
+		gate.Profile = name
+	}
+	profileRequirement := orchestrator.ProfileApprovalRequirement{ProfileName: gate.Profile}
+	if a.orch != nil && gate.Profile != "" {
+		profileRequirement, err = a.orch.ProfileApprovalRequirementByName(ctx, tenantID, gate.Profile)
+		if err != nil {
+			return CAIssuedLeaf{}, err
+		}
+	}
+	if err := a.protectNames(ctx, tenantID, &profileRequirement, askedInfoNames(csr.Info), false); err != nil {
+		return CAIssuedLeaf{}, err
+	}
+	gate = gateWithProfileApproval(gate, profileRequirement)
+	if gate.Policy != nil && strings.TrimSpace(gate.Profile) == "" {
+		return CAIssuedLeaf{}, errStatus(http.StatusBadRequest, "managed CA issuance requires an active certificate profile")
+	}
+	if req.TTLSeconds == 0 && profileRequirement.ProfileID != "" {
+		req.TTLSeconds = profileRequirement.EffectiveTTLSeconds
+	}
+	if req.TTLSeconds, err = fallbackLifetimeSeconds(query, profileRequirement, req.TTLSeconds); err != nil {
+		return CAIssuedLeaf{}, err
+	}
+	csrDigest := crypto.SHA256Hex(block.Bytes)
+	evaluation, err := a.caHierarchy.EvaluateLeaf(ctx, tenantID, id, CAIssueLeafRequest{
+		CSRDER: block.Bytes, TTLSeconds: req.TTLSeconds, Usages: req.Usages, ProfileName: profileName,
+	})
+	if err != nil {
+		return CAIssuedLeaf{}, err
+	}
+	if !evaluation.Allowed {
+		if evaluation.StateConflict {
+			return CAIssuedLeaf{}, errStatus(http.StatusConflict, evaluation.Reason)
+		}
+		return CAIssuedLeaf{}, errStatus(http.StatusBadRequest, evaluation.Reason)
+	}
+	intent := &ApprovalIntent{
+		ResourceKind: "ca_authority", ResourceID: evaluation.CAID,
+		// The evidence of this request is fixed by what an older replica checks, so the names
+		// that the request stands for are said here, whole.
+		ResourceName: managedLeafReview(evaluation.CAID, csr.Info, req.TTLSeconds, gate.Profile), FromState: "active", ToState: "issued", TargetVersion: 1,
+		Reason: "managed CA leaf issuance",
+		EvidenceRefs: caevent.ManagedLeafApprovalEvidence(csrDigest, req.TTLSeconds,
+			gate.Profile, profileRequirement.ProfileID, profileRequirement.ProfileVersion,
+			profileRequirement.ProfileSpecDigest, id, evaluation.CAID),
+	}
+	intent.Facts = append(intent.Facts, a.leafAsked(ctx, tenantID, evaluation.CAID, req.TTLSeconds, gate.Profile, csr.Info)...)
+	asked := policy.RequestFrom(ctx)
+	asked.SetCSR(csr.Info)
+	asked.LifetimeHours = int((req.TTLSeconds + 3599) / 3600)
+	asked.Issuer = &policy.IssuerFacts{Source: "private", ID: evaluation.CAID}
+	authority, err := gate.checkWithApprovalScopeAttrs(policy.WithRequest(ctx, asked), principal, tenantID, evaluation.CAID, orchestrator.StateIssued,
+		map[string]string{"issuer": evaluation.CAID, "profile": gate.Profile, "csr_sha256": csrDigest}, intent,
+		a.leafGateScope(ctx, tenantID, id, evaluation.CAID, gate.Profile),
+		map[string]any{"issuer_id": evaluation.CAID, "csr_sha256": csrDigest, "ttl_seconds": req.TTLSeconds,
+			"dns_names": csr.Info.DNSNames, "ip_addresses": csr.Info.IPAddresses,
+			"email_addresses": csr.Info.EmailAddresses, "uris": csr.Info.URIs,
+			"requested_ekus": csr.Info.RequestedEKUs})
+	if err != nil {
+		var denial *gateError
+		if errors.As(err, &denial) {
+			if denial.approval != nil && profileRequirement.ProtectedBy != "" {
+				denial.detail += ". " + profileRequirement.ProtectedBy
+			}
+			problem := errStatus(denial.status, denial.detail)
+			problem.ext = approvalRefusalExtension("ca_leaf_approval_required", denial.approval, nil)
+			return CAIssuedLeaf{}, problem
+		}
+		return CAIssuedLeaf{}, err
+	}
+	issueRequest := CAIssueLeafRequest{
+		CSRDER:      block.Bytes,
+		TTLSeconds:  req.TTLSeconds,
+		Usages:      req.Usages,
+		ProfileName: profileName,
+	}
+	if authority != nil {
+		issueRequest.ApprovedCAID = evaluation.CAID
+		issueRequest.ProfileName = gate.Profile
+		issueRequest.ProfileID = profileRequirement.ProfileID
+		issueRequest.ProfileVersion = profileRequirement.ProfileVersion
+		issueRequest.ProfileSpecDigest = profileRequirement.ProfileSpecDigest
+		issueRequest.Approval = &store.OperationApprovalUse{
+			RequestID: authority.RequestID, IntentDigest: authority.IntentDigest,
+			Requester: authority.Requester, ResourceKind: authority.ResourceKind,
+			ResourceID: authority.ResourceID, Action: authority.Action,
+			FromState: authority.FromState, ToState: authority.ToState,
+			TargetVersion: authority.TargetVersion, RequiredApprovals: authority.RequiredApprovals,
+			Reason: authority.Reason, EvidenceRefs: append([]string(nil), authority.EvidenceRefs...),
+			Issuance: authority.Issuance,
+		}
+	}
+	issued, err := a.caHierarchy.IssueLeaf(ctx, tenantID, id, issueRequest)
+	if err != nil {
+		return CAIssuedLeaf{}, err
+	}
+	return issued, nil
 }
 
 //trstctl:mutation
@@ -1260,7 +1403,11 @@ func authorizeCARotationSuccessor(ctx context.Context, tenantID, successorID str
 }
 
 func (a *API) writeCAHierarchyError(w http.ResponseWriter, err error) bool {
+	var short *store.KeyCeremonyQuorumError
 	switch {
+	case errors.As(err, &short):
+		// The count and the place are the whole answer; the wrapping chain only hides them.
+		a.writeError(w, errStatusFrom(http.StatusConflict, short))
 	case errors.Is(err, events.ErrEventIDIndexBehind):
 		w.Header().Set("Retry-After", "1")
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable,
@@ -1286,4 +1433,74 @@ func (a *API) writeCAHierarchyError(w http.ResponseWriter, err error) bool {
 		return false
 	}
 	return true
+}
+
+// A caller that names no lifetime still sends one, its own fallback, with ttl_is_default set.
+// The profile's default_validity then replaces the fallback, never above ttl_max_seconds when
+// that is set. A server of an older release ignores both and signs for the fallback, so the
+// caller works against either.
+func fallbackLifetimeSeconds(query url.Values, requirement orchestrator.ProfileApprovalRequirement, seconds int64) (int64, error) {
+	if query.Get("ttl_is_default") != "true" || !requirement.DefaultValiditySet {
+		return seconds, nil
+	}
+	chosen := requirement.EffectiveTTLSeconds
+	if raw := query.Get("ttl_max_seconds"); raw != "" {
+		ceiling, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || ceiling < 1 {
+			return 0, errStatus(http.StatusBadRequest, "ttl_max_seconds must be a positive whole number of seconds")
+		}
+		chosen = min(chosen, ceiling)
+	}
+	return chosen, nil
+}
+
+// leafFallbackLifetimeSeconds applies fallbackLifetimeSeconds to the profile the request
+// selects, or the served default profile as issuance does.
+func (a *API) leafFallbackLifetimeSeconds(r *http.Request, tenantID, profileName string, seconds int64) (int64, error) {
+	name := firstNonEmpty(profileName, a.gate.Profile)
+	if r.URL.Query().Get("ttl_is_default") != "true" || name == "" || a.orch == nil {
+		return seconds, nil
+	}
+	requirement, err := a.orch.ProfileApprovalRequirementByName(r.Context(), tenantID, name)
+	if err != nil {
+		return 0, err
+	}
+	return fallbackLifetimeSeconds(r.URL.Query(), requirement, seconds)
+}
+
+// leafLifetimeSeconds is the lifetime a managed-CA leaf request asks for: the one it
+// names, or, when it names none and selects a certificate profile, the lifetime that
+// profile gives (its default_validity, cut to its max_validity).
+func (a *API) leafLifetimeSeconds(ctx context.Context, tenantID, profileName string, seconds int64) (int64, error) {
+	profileName = strings.TrimSpace(profileName)
+	if seconds != 0 || profileName == "" || a.orch == nil {
+		return seconds, nil
+	}
+	requirement, err := a.orch.ProfileApprovalRequirementByName(ctx, tenantID, profileName)
+	if err != nil {
+		return 0, err
+	}
+	return requirement.EffectiveTTLSeconds, nil
+}
+
+// managedLeafReview says what a certificate from a managed CA would certify, so that the
+// second person does not approve the digest of a request.
+func managedLeafReview(caID string, info crypto.CSRInfo, ttlSeconds int64, profileName string) string {
+	var facts []string
+	for _, fact := range []struct {
+		name   string
+		values []string
+	}{
+		{"common name", []string{info.CommonName}},
+		{"DNS names", info.DNSNames},
+		{"IP addresses", info.IPAddresses},
+		{"email addresses", info.EmailAddresses},
+		{"URIs", info.URIs},
+		{"extended key usages", info.RequestedEKUs},
+	} {
+		if value := oneline.Text(strings.Join(fact.values, " "), math.MaxInt32); value != "" {
+			facts = append(facts, fact.name+" "+value)
+		}
+	}
+	return fmt.Sprintf("Certificate from %s for %d seconds, profile %s: %s", caID, ttlSeconds, profileName, strings.Join(facts, "; "))
 }

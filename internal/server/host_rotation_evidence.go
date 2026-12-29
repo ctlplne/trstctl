@@ -23,6 +23,10 @@ const hostRotationLookupPage = 128
 type hostRotationEvidence struct {
 	Delivery, Custody events.Event
 	Terminal          *events.Event
+	// NoDelivery means a failed job's complete history scan holds no custody
+	// receipt: the host never attested installing a certificate. Delivery, when
+	// set, is the job's failure record.
+	NoDelivery bool
 }
 
 // Read a bounded page using exact sequence reads. The next position and sparse
@@ -133,6 +137,22 @@ func (a *agentService) hostRotationEvidence(ctx context.Context, tenantID string
 			return events.Event{}, errors.New("host rotation receipt index differs from retained history")
 		}
 		return event, nil
+	}
+	if job.Status == "failed" && lookup.Custody == 0 {
+		out.NoDelivery = true
+		if lookup.Delivery > 0 {
+			if out.Delivery, err = load(lookup.Delivery); err != nil {
+				return out, err
+			}
+		}
+		if lookup.Result > 0 {
+			terminal, err := load(lookup.Result)
+			if err != nil {
+				return out, err
+			}
+			out.Terminal = &terminal
+		}
+		return out, nil
 	}
 	if out.Delivery, err = load(lookup.Delivery); err != nil {
 		return out, err

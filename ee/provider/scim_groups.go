@@ -73,7 +73,10 @@ func (h *providerSCIMHandler) patchOrPutGroup(w http.ResponseWriter, r *http.Req
 		writeProviderSCIMError(w, http.StatusInternalServerError, "", "get group failed")
 		return
 	}
-	resolver := providerGroupResolver{ctx: r.Context(), access: h.access, seen: map[string]OperatorIdentity{}}
+	resolver := providerGroupResolver{ctx: r.Context(), access: h.access, seen: map[string]OperatorIdentity{}, unknown: new(int)}
+	if !h.lapsed() {
+		resolver.unknown = nil
+	}
 	var desired map[string]OperatorIdentity
 	if r.Method == http.MethodPut {
 		desired, err = resolver.replaceWith(replace)
@@ -87,6 +90,18 @@ func (h *providerSCIMHandler) patchOrPutGroup(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		writeProviderSCIMError(w, http.StatusInternalServerError, "", "resolve group members failed")
 		return
+	}
+	// After the license ran out the push still removes; what it would add is left out and
+	// the answer says so.
+	refused := false
+	if h.lapsed() {
+		refused = *resolver.unknown > 0
+		for id := range desired {
+			if _, member := current[id]; !member {
+				delete(desired, id)
+				refused = true
+			}
+		}
 	}
 	// C0230: a group add never reactivates an offboarded operator. Reactivation is an
 	// explicit user-resource change (active=true); a deprovisioned member refuses the
@@ -124,6 +139,10 @@ func (h *providerSCIMHandler) patchOrPutGroup(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
+	if refused {
+		h.writeMutationError(w, providerSCIMLapsed())
+		return
+	}
 	answer, err := h.scimGroup(r.Context(), role, providerSCIMBase(r))
 	if err != nil {
 		writeProviderSCIMError(w, http.StatusInternalServerError, "", "get group failed")
@@ -154,6 +173,9 @@ type providerGroupResolver struct {
 	ctx    context.Context
 	access OperatorAccessStore
 	seen   map[string]OperatorIdentity
+	// unknown counts members to add that resolve to nobody, instead of refusing the
+	// change; nil refuses it.
+	unknown *int
 }
 
 func (g providerGroupResolver) resolve(ref string) (OperatorIdentity, bool, error) {
@@ -181,7 +203,11 @@ func (g providerGroupResolver) named(refs []string, into map[string]OperatorIden
 			return err
 		}
 		if !found {
-			return errProviderGroupMember
+			if g.unknown == nil {
+				return errProviderGroupMember
+			}
+			*g.unknown++
+			continue
 		}
 		into[identity.ID] = identity
 	}

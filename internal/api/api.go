@@ -10,10 +10,13 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	fleet "trstctl.com/trstctl/internal/agentupgrade"
+	"trstctl.com/trstctl/internal/projections"
 
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/assurance"
@@ -30,6 +33,7 @@ import (
 	"trstctl.com/trstctl/internal/graph"
 	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/license"
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/outboundcred"
 	"trstctl.com/trstctl/internal/privacy"
@@ -37,7 +41,9 @@ import (
 	"trstctl.com/trstctl/internal/reportarchive"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenancy"
+	"trstctl.com/trstctl/internal/tenantnames"
 	"trstctl.com/trstctl/internal/tenantseal"
+	"trstctl.com/trstctl/internal/tenantsignin"
 )
 
 const (
@@ -49,21 +55,23 @@ const (
 // (AN-5), and the lifecycle orchestrator, resolves the tenant and principal per
 // request, and enforces RBAC (F8) on every guarded route.
 type API struct {
+	stopping      chan struct{} // closed by Stop
+	stopOnce      sync.Once
 	graphListings graph.ListingCache
+	// nhiTotals keeps the totals of large inventories for the Home page.
+	nhiTotals nhiSummaries
 	// verifiedScans keeps recent proofs of native scan rows against the event
 	// log for sealed rotations (see service_account_scan_source_cache.go).
-	verifiedScans verifiedScanSources
-	// kerberosHandler is the SPNEGO login handler, built once from the
-	// configured hook (A79).
-	kerberosOnce    sync.Once
-	kerberosHandler http.Handler
-	// ntlmHandler is the NTLM login handler, built once from the configured
-	// hook (A80).
-	ntlmOnce            sync.Once
-	ntlmHandler         http.Handler
+	verifiedScans       verifiedScanSources
 	guardedPatterns     map[string]bool
 	subjectCSRInspector func([]byte) (crypto.CSRInfo, error)
 	tenantServiceCheck  tenancy.ServiceCheck
+	providerWorkGate    ProviderWorkGate
+	platformNames       tenantnames.Book
+	recordedNames       tenantnames.Source
+	signInSource        tenantsignin.Source
+	ruleRoles           map[string]map[string]bool
+	signInBuild         OrganizationSignInBuilder
 	store               *store.Store
 	// driftRoots are operator-approved local trees for served drift discovery.
 	driftRoots []string
@@ -118,16 +126,33 @@ type API struct {
 	retirementChecklist    RetirementChecklistSource
 	auth                   *AuthConfig
 	providerPlaneAvailable bool
+	platformCA             func() []byte
 	setupStatus            func(context.Context) (string, error)
 	localSignIn            *localSignIn
+	signInChecks           *SignInCheckConfig
 
+	defaultProfileName              string
+	revocationNotices               []string
+	recordingNotices                []string
+	workloadIdentities              WorkloadIdentityService
 	managedOfferingProviderTenantID string
+	admitTenant                     func(ctx context.Context, allowUnassignedNames bool) error
+	provisionTenant                 ManagedTenantProvisioner
 	// deploymentTenantCount overrides the store's bounded tenant count in tests.
 	deploymentTenantCount func(context.Context) (int, error)
 
 	oidcPreLogin *oidcPreLoginStore
-	samlReplay   *samlReplayCache
-	scim         *SCIMConfig
+
+	pamRecordingSearch PAMRecordingSearchService
+	estate             EstateService
+	cmdbSync           CMDBSyncService
+	pamCases           PAMCaseService
+	accessCampaigns    AccessCampaignService
+	policyFleet        PolicyFleetService
+	adcsForests        ADCSForestsService
+	applianceHSM       ApplianceHSMService
+	supportCatalog     EnterpriseSupportCatalogSource
+	scim               *SCIMConfig
 
 	agentTokens              BootstrapTokenIssuer
 	agentConnection          agentEnrollmentConnection
@@ -136,13 +161,12 @@ type API struct {
 	agentClockSkewWarning    time.Duration
 	agentClaimQuota          int
 	agentUpgradePublisherKey []byte
+	agentReleases            fleet.Releases
 	agentEnroller            BootstrapEnroller
 	agentEnrollmentObserver  func(result string)
 	rateLimiter              RateLimiter
 	specialAbuse             *specialRouteAbuseLimiter
-	ldapAccounts             *ldapAccountThrottle
 	roleGrantPendingHook     func(ctx context.Context, tenantID, commonName string) (bool, error) // test seam for agentRoleChangePending
-	samlLogoutSlots          chan struct{}
 	historyReadSlots         *historyReadSlots
 	migrationAssessMu        sync.Mutex
 	migrationAssessActive    map[string]int
@@ -167,6 +191,8 @@ type API struct {
 	auditArchives           AuditArchiveService
 	externalCAs             ExternalCAService
 	certRevocationAuthority CertificateRevocationAuthorityResolver
+	platformLinkWarning     string
+	hierarchyLinksMissing   bool
 	attestedIssuer          AttestedIssuerService
 	attestationPrincipals   AttestationPrincipalResolver
 	cmdbRunNow              CMDBRunNow
@@ -176,20 +202,25 @@ type API struct {
 	mdmCheckIns             MDMCheckInService
 	factoryBatches          FactoryBatchService
 	keyVaultDisable         KeyVaultDisableService
+	sshUserRules            []sshUserRule
 	pkiSecretLeafRecovery   PKISecretLeafRecoveryService
 	oidcIssuer              OIDCIssuerSource
 	tokenIntrospector       TokenIntrospector
 	workloadJWTKeys         WorkloadJWTKeySource
 	slackApp                SlackAppService
 	managedCALeafRecovery   ManagedCALeafRecoveryService
+	certificateTakeBack     CertificateTakeBackService
 	broker                  BrokerService
+	trustSourceTester       TrustSourceTester
 	ephemeral               EphemeralIssuerService
 	// commandMAC produces server-keyed, domain-separated review evidence for
 	// core workflows that do not depend on the optional native secret store.
 	// The key stays behind the crypto boundary; callers receive only its digest.
 	commandMAC                 func(domain, material []byte) ([]byte, error)
+	projector                  *projections.Projector
 	cloudChanges               CloudMachineChangeService
 	pam                        PAMService
+	reviewResults              AccessReviewResultService
 	managedKeys                ManagedKeyService // served BYOK/HSM key lifecycle (CRYPTO-005); nil = not enabled
 	managedKeyCustody          ManagedKeyCustodyConfiguration
 	transit                    TransitService // served transit/EaaS key operations (KMS-01); nil = not enabled
@@ -198,6 +229,7 @@ type API struct {
 	vaultCompat                *vaultCompatState
 	protocolProfile            ProtocolProfileControl
 	cmpQualificationPosture    CMPQualificationPosture
+	scepIssuerPosture          SCEPIssuerPostureFunc
 	tsaQualificationPosture    TSAQualificationPosture
 	spiffeQualificationPosture SPIFFEQualificationPosture
 	codeSigning                CodeSigningService
@@ -207,7 +239,10 @@ type API struct {
 	// readiness-triggered retries, and the periodic worker. The health map contains
 	// only bounded recovery-reason codes and counts: no secret names, values,
 	// requesters, or idempotency material.
-	applicationSecretReconcileRun      sync.Mutex
+	applicationSecretReconcileRun sync.Mutex
+	// applicationSecretConflictsSaid holds the events of claims that were reported as impossible to
+	// complete, so that the log says each once. applicationSecretReconcileRun guards it.
+	applicationSecretConflictsSaid     map[string]bool
 	applicationSecretReconcileHealthMu sync.RWMutex
 	applicationSecretReconcileBlocked  map[tenantseal.Status]int
 	applicationSecretReconcileFailed   bool
@@ -223,12 +258,17 @@ type API struct {
 	license                            *license.Manager
 	fipsRequired                       bool
 	regulatedGovernance                bool
+	approvalsRequired                  int
 	remediation                        bool
+	orderedRolloutAgents               OrderedRolloutAgents
 	notificationChannels               []string
+	notificationTestBindings           notify.ChannelTestBindings
 	notificationEgress                 func(string, string) error
 	applicationTickets                 ApplicationTickets
 	cmdbExports                        CMDBCertificateExports
 	notificationOutbox                 *orchestrator.Outbox
+	expiryOwners                       func() *notify.ExpiryOwners
+	contactResolver                    func() *notify.ExpiryOwners
 	outboxCircuits                     func() []orchestrator.CircuitSnapshot
 	bulkheadStats                      func() []bulkhead.Stats
 	upgradePreflight                   func(context.Context) (any, error)
@@ -246,6 +286,7 @@ type API struct {
 	sshFleet                SSHFleetProvider
 	sshHostTrust            SSHHostTrustProvider
 	codeSigningIdentities   CodeSigningIdentityProvider
+	codeSigningCounts       CodeSigningCountsProvider
 	codeSigningRekorBundles CodeSigningRekorBundleProvider
 	serviceNowBindings      []ServiceNowBinding
 	outboundCredentials     *outboundcred.Bindings
@@ -253,7 +294,9 @@ type API struct {
 	acmeDNS01Qualification  ACMEDNS01QualificationService
 	acmeCAAResolver         acmesrv.CAAResolver
 	acmeTXTResolver         acmesrv.Resolver
+	acmeCNAMEResolver       acmesrv.CNAMEResolver
 	acmeARIPosture          ACMEARIPostureProvider
+	acmeARIRefresh          ACMEARIRefresher
 	acmeEAB                 ACMEEABProvider
 	acmeOperatorPlan        ACMEOperatorPlanProvider
 	lifecycleAutomationPlan LifecycleAutomationPlanProvider
@@ -279,6 +322,7 @@ type API struct {
 	privacyRetentionSource  privacy.RetentionPolicySource
 	kubernetesCSRPosture    KubernetesPostureReader
 	kubernetesCMPosture     KubernetesPostureReader
+	kubernetesNativePosture KubernetesPostureReader
 	kubernetesTrustPosture  KubernetesPostureReader
 	kubernetesTrustRollouts KubernetesTrustRolloutStore
 	auditAnchoringRuntime   func() AuditAnchoringRuntime
@@ -289,8 +333,11 @@ type API struct {
 	// duration — never tenant or credential data. nil disables per-feature telemetry.
 	featureObserver             func(feature, action, outcome string, seconds float64)
 	ownershipAttestationCadence time.Duration
-	mux                         *http.ServeMux
-	spec                        *Document
+	ownershipLapseStopsRenewal  bool
+	// consoleOrigin is server.public_origin; empty when the installation does not know its address.
+	consoleOrigin string
+	mux           *http.ServeMux
+	spec          *Document
 	// nhiReviewReconcileBudget bounds one tenant's access review reconcile
 	// pass, and nhiReviewResume keeps where a pass that ran out stopped
 	// (Q1-L4).
@@ -302,12 +349,14 @@ type API struct {
 type Option func(*config)
 
 type config struct {
-	driftRoots []string
+	sshUserRules []sshUserRule
+	driftRoots   []string
 	// apiTokenMaxLifetime bounds served API tokens (F267); nil means the
 	// product default, 0 means unlimited.
 	apiTokenMaxLifetime *time.Duration
 	subjectCSRInspector func([]byte) (crypto.CSRInfo, error)
 	tenantServiceCheck  tenancy.ServiceCheck
+	providerWorkGate    ProviderWorkGate
 	// backupDir is the full-backup directory this API reports DR posture on
 	// (J2). Empty means none is configured.
 	backupDir      string
@@ -341,10 +390,18 @@ type config struct {
 	retirementChecklist    RetirementChecklistSource
 	auth                   *AuthConfig
 	providerPlaneAvailable bool
+	platformCA             func() []byte
 	setupStatus            func(context.Context) (string, error)
 	localSignIn            *LocalSignInConfig
+	signInChecks           *SignInCheckConfig
 
+	defaultProfileName              string
+	revocationNotices               []string
+	recordingNotices                []string
+	workloadIdentities              WorkloadIdentityService
 	managedOfferingProviderTenantID string
+	admitTenant                     func(ctx context.Context, allowUnassignedNames bool) error
+	provisionTenant                 ManagedTenantProvisioner
 
 	scim                       *SCIMConfig
 	agentTokens                BootstrapTokenIssuer
@@ -354,6 +411,7 @@ type config struct {
 	agentClockSkewWarning      time.Duration
 	agentClaimQuota            int
 	agentUpgradePublisherKey   []byte
+	agentReleases              fleet.Releases
 	agentEnroller              BootstrapEnroller
 	agentEnrollmentObserver    func(result string)
 	rateLimiter                RateLimiter
@@ -374,6 +432,8 @@ type config struct {
 	auditArchives              AuditArchiveService
 	externalCAs                ExternalCAService
 	certRevocationAuthority    CertificateRevocationAuthorityResolver
+	platformLinkWarning        string
+	hierarchyLinksMissing      bool
 	attestedIssuer             AttestedIssuerService
 	attestationPrincipals      AttestationPrincipalResolver
 	cmdbRunNow                 CMDBRunNow
@@ -390,11 +450,15 @@ type config struct {
 	workloadJWTKeys            WorkloadJWTKeySource
 	slackApp                   SlackAppService
 	managedCALeafRecovery      ManagedCALeafRecoveryService
+	certificateTakeBack        CertificateTakeBackService
 	broker                     BrokerService
+	trustSourceTester          TrustSourceTester
 	ephemeral                  EphemeralIssuerService
 	commandMAC                 func(domain, material []byte) ([]byte, error)
+	projector                  *projections.Projector
 	cloudChanges               CloudMachineChangeService
 	pam                        PAMService
+	reviewResults              AccessReviewResultService
 	managedKeys                ManagedKeyService
 	managedKeyCustody          ManagedKeyCustodyConfiguration
 	transit                    TransitService
@@ -402,6 +466,7 @@ type config struct {
 	kmipClientRegistrations    func() bool
 	protocolProfile            ProtocolProfileControl
 	cmpQualificationPosture    CMPQualificationPosture
+	scepIssuerPosture          SCEPIssuerPostureFunc
 	tsaQualificationPosture    TSAQualificationPosture
 	spiffeQualificationPosture SPIFFEQualificationPosture
 	codeSigning                CodeSigningService
@@ -419,12 +484,17 @@ type config struct {
 	license                    *license.Manager
 	fipsRequired               bool
 	regulatedGovernance        bool
+	approvalsRequired          int
 	remediation                bool
+	orderedRolloutAgents       OrderedRolloutAgents
 	notificationChannels       []string
+	notificationTestBindings   notify.ChannelTestBindings
 	notificationEgress         func(string, string) error
 	applicationTickets         ApplicationTickets
 	cmdbExports                CMDBCertificateExports
 	notificationOutbox         *orchestrator.Outbox
+	expiryOwners               func() *notify.ExpiryOwners
+	contactResolver            func() *notify.ExpiryOwners
 	outboxCircuits             func() []orchestrator.CircuitSnapshot
 	bulkheadStats              func() []bulkhead.Stats
 	upgradePreflight           func(context.Context) (any, error)
@@ -440,6 +510,7 @@ type config struct {
 	sshFleet                   SSHFleetProvider
 	sshHostTrust               SSHHostTrustProvider
 	codeSigningIdentities      CodeSigningIdentityProvider
+	codeSigningCounts          CodeSigningCountsProvider
 	codeSigningRekorBundles    CodeSigningRekorBundleProvider
 	serviceNowBindings         []ServiceNowBinding
 	outboundCredentials        *outboundcred.Bindings
@@ -447,7 +518,9 @@ type config struct {
 	acmeDNS01Qualification     ACMEDNS01QualificationService
 	acmeCAAResolver            acmesrv.CAAResolver
 	acmeTXTResolver            acmesrv.Resolver
+	acmeCNAMEResolver          acmesrv.CNAMEResolver
 	acmeARIPosture             ACMEARIPostureProvider
+	acmeARIRefresh             ACMEARIRefresher
 	acmeEAB                    ACMEEABProvider
 	acmeOperatorPlan           ACMEOperatorPlanProvider
 	lifecycleAutomationPlan    LifecycleAutomationPlanProvider
@@ -473,13 +546,31 @@ type config struct {
 	privacyRetentionSource      privacy.RetentionPolicySource
 	kubernetesCSRPosture        KubernetesPostureReader
 	kubernetesCMPosture         KubernetesPostureReader
+	kubernetesNativePosture     KubernetesPostureReader
 	kubernetesTrustPosture      KubernetesPostureReader
 	kubernetesTrustRollouts     KubernetesTrustRolloutStore
 	auditAnchoringRuntime       func() AuditAnchoringRuntime
 	auditAnchorReader           AuditAnchorReader
+	pamRecordingSearch          PAMRecordingSearchService
+	estate                      EstateService
+	cmdbSync                    CMDBSyncService
+	pamCases                    PAMCaseService
+	accessCampaigns             AccessCampaignService
+	policyFleet                 PolicyFleetService
+	adcsForests                 ADCSForestsService
+	applianceHSM                ApplianceHSMService
+	supportCatalog              EnterpriseSupportCatalogSource
 	tsaCertificates             TSACertificateManager
 	featureObserver             func(feature, action, outcome string, seconds float64)
 	ownershipAttestationCadence time.Duration
+	ownershipLapseStopsRenewal  bool
+	consoleOrigin               string
+	// platformNames and recordedNames describe the names of the built-in issuing CA (see dns_names.go).
+	platformNames tenantnames.Book
+	recordedNames tenantnames.Source
+	signInSource  tenantsignin.Source
+	ruleRoles     map[string]map[string]bool
+	signInBuild   OrganizationSignInBuilder
 }
 
 // WithAuth wires browser login methods and the session bridge used by the web
@@ -497,6 +588,12 @@ func WithAuth(cfg AuthConfig) Option {
 // dark namespace and turning a known edition state into avoidable 404 traffic.
 func WithProviderPlaneAvailable(available bool) Option {
 	return func(c *config) { c.providerPlaneAvailable = available }
+}
+
+// WithPlatformCACertificate gives the certificate of the built-in issuing CA, one of the
+// authorities a certificate is checked against before a host may replace it.
+func WithPlatformCACertificate(certDER func() []byte) Option {
+	return func(c *config) { c.platformCA = certDER }
 }
 
 // WithManagedOfferingProviderTenantID binds core managed-tenant registration
@@ -668,8 +765,15 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	}
 	specialAbuseLimits := cfg.specialAbuseLimits.withDefaults()
 	a := &API{
+		stopping:                  make(chan struct{}),
 		subjectCSRInspector:       cfg.subjectCSRInspector,
 		tenantServiceCheck:        cfg.tenantServiceCheck,
+		providerWorkGate:          cfg.providerWorkGate,
+		platformNames:             cfg.platformNames,
+		recordedNames:             cfg.recordedNames,
+		signInSource:              cfg.signInSource,
+		ruleRoles:                 cfg.ruleRoles,
+		signInBuild:               cfg.signInBuild,
 		store:                     st,
 		driftRoots:                append([]string(nil), cfg.driftRoots...),
 		log:                       cfg.eventLog,
@@ -693,6 +797,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		providerPlaneAvailable:    cfg.providerPlaneAvailable,
 		setupStatus:               cfg.setupStatus,
 		localSignIn:               newLocalSignIn(cfg.localSignIn),
+		signInChecks:              cfg.signInChecks,
 		scim:                      cfg.scim,
 
 		agentTokens:                 cfg.agentTokens,
@@ -702,12 +807,11 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		agentClockSkewWarning:       cfg.agentClockSkewWarning,
 		agentClaimQuota:             cfg.agentClaimQuota,
 		agentUpgradePublisherKey:    cfg.agentUpgradePublisherKey,
+		agentReleases:               cfg.agentReleases,
 		agentEnroller:               cfg.agentEnroller,
 		agentEnrollmentObserver:     cfg.agentEnrollmentObserver,
 		rateLimiter:                 cfg.rateLimiter,
 		specialAbuse:                newSpecialRouteAbuseLimiter(specialAbuseLimits),
-		ldapAccounts:                newLDAPAccountThrottle(),
-		samlLogoutSlots:             make(chan struct{}, 8),
 		historyReadSlots:            newHistoryReadSlots(2),
 		denialAudit:                 newAuthzDenialAudit(specialAbuseLimits, orch),
 		gate:                        cfg.gate,
@@ -726,6 +830,8 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		auditArchives:               cfg.auditArchives,
 		externalCAs:                 cfg.externalCAs,
 		certRevocationAuthority:     cfg.certRevocationAuthority,
+		platformLinkWarning:         cfg.platformLinkWarning,
+		hierarchyLinksMissing:       cfg.hierarchyLinksMissing,
 		attestedIssuer:              cfg.attestedIssuer,
 		attestationPrincipals:       cfg.attestationPrincipals,
 		cmdbRunNow:                  cfg.cmdbRunNow,
@@ -740,13 +846,18 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		oidcIssuer:                  cfg.oidcIssuer,
 		tokenIntrospector:           cfg.tokenIntrospector,
 		workloadJWTKeys:             cfg.workloadJWTKeys,
+		sshUserRules:                cfg.sshUserRules,
 		pkiSecretLeafRecovery:       cfg.pkiSecretLeafRecovery,
 		managedCALeafRecovery:       cfg.managedCALeafRecovery,
+		certificateTakeBack:         cfg.certificateTakeBack,
 		broker:                      cfg.broker,
+		trustSourceTester:           cfg.trustSourceTester,
 		ephemeral:                   cfg.ephemeral,
 		commandMAC:                  cfg.commandMAC,
+		projector:                   cfg.projector,
 		cloudChanges:                cfg.cloudChanges,
 		pam:                         cfg.pam,
+		reviewResults:               cfg.reviewResults,
 		managedKeys:                 cfg.managedKeys,
 		managedKeyCustody:           cfg.managedKeyCustody,
 		transit:                     cfg.transit,
@@ -755,6 +866,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		vaultCompat:                 newVaultCompatState(cfg.eventLog, st),
 		protocolProfile:             cfg.protocolProfile,
 		cmpQualificationPosture:     cfg.cmpQualificationPosture,
+		scepIssuerPosture:           cfg.scepIssuerPosture,
 		tsaQualificationPosture:     cfg.tsaQualificationPosture,
 		spiffeQualificationPosture:  cfg.spiffeQualificationPosture,
 		codeSigning:                 cfg.codeSigning,
@@ -772,12 +884,17 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		license:                     cfg.license,
 		fipsRequired:                cfg.fipsRequired,
 		regulatedGovernance:         cfg.regulatedGovernance,
+		approvalsRequired:           cfg.approvalsRequired,
 		remediation:                 cfg.remediation,
+		orderedRolloutAgents:        cfg.orderedRolloutAgents,
 		notificationChannels:        append([]string(nil), cfg.notificationChannels...),
+		notificationTestBindings:    cfg.notificationTestBindings,
 		notificationEgress:          cfg.notificationEgress,
 		applicationTickets:          cfg.applicationTickets,
 		cmdbExports:                 cfg.cmdbExports,
 		notificationOutbox:          cfg.notificationOutbox,
+		expiryOwners:                cfg.expiryOwners,
+		contactResolver:             cfg.contactResolver,
 		outboxCircuits:              cfg.outboxCircuits,
 		bulkheadStats:               cfg.bulkheadStats,
 		upgradePreflight:            cfg.upgradePreflight,
@@ -793,6 +910,7 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		sshFleet:                    cfg.sshFleet,
 		sshHostTrust:                cfg.sshHostTrust,
 		codeSigningIdentities:       cfg.codeSigningIdentities,
+		codeSigningCounts:           cfg.codeSigningCounts,
 		codeSigningRekorBundles:     cfg.codeSigningRekorBundles,
 		serviceNowBindings:          append([]ServiceNowBinding(nil), cfg.serviceNowBindings...),
 		outboundCredentials:         cfg.outboundCredentials,
@@ -800,7 +918,9 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		acmeDNS01Qualification:      cfg.acmeDNS01Qualification,
 		acmeCAAResolver:             cfg.acmeCAAResolver,
 		acmeTXTResolver:             cfg.acmeTXTResolver,
+		acmeCNAMEResolver:           cfg.acmeCNAMEResolver,
 		acmeARIPosture:              cfg.acmeARIPosture,
+		acmeARIRefresh:              cfg.acmeARIRefresh,
 		acmeEAB:                     cfg.acmeEAB,
 		acmeOperatorPlan:            cfg.acmeOperatorPlan,
 		lifecycleAutomationPlan:     cfg.lifecycleAutomationPlan,
@@ -823,24 +943,42 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		acmeDeactivateAccount:       cfg.acmeDeactivateAccount,
 		featureObserver:             cfg.featureObserver,
 		ownershipAttestationCadence: cfg.ownershipAttestationCadence,
+		consoleOrigin:               cfg.consoleOrigin,
+		ownershipLapseStopsRenewal:  cfg.ownershipLapseStopsRenewal,
 		privacyRetentionPolicy:      policy.WithDefaults(),
 		privacyRetentionSource:      cfg.privacyRetentionSource,
 		kubernetesCSRPosture:        cfg.kubernetesCSRPosture,
 		kubernetesCMPosture:         cfg.kubernetesCMPosture,
+		kubernetesNativePosture:     cfg.kubernetesNativePosture,
 		kubernetesTrustPosture:      cfg.kubernetesTrustPosture,
 		kubernetesTrustRollouts:     cfg.kubernetesTrustRollouts,
 		auditAnchoringRuntime:       cfg.auditAnchoringRuntime,
 		auditAnchorReader:           cfg.auditAnchorReader,
+		pamRecordingSearch:          cfg.pamRecordingSearch,
+		estate:                      cfg.estate,
+		cmdbSync:                    cfg.cmdbSync,
+		pamCases:                    cfg.pamCases,
+		accessCampaigns:             cfg.accessCampaigns,
+		policyFleet:                 cfg.policyFleet,
+		adcsForests:                 cfg.adcsForests,
+		applianceHSM:                cfg.applianceHSM,
+		supportCatalog:              cfg.supportCatalog,
 		tsaCertificates:             cfg.tsaCertificates,
 	}
 	a.tenantPrivateEgressCeiling = append([]string(nil), cfg.tenantPrivateEgressCeiling...)
 	a.ctLogLoopbackHTTPForTests = cfg.ctLogLoopbackHTTPForTests
 	a.allowTestLoopbackTenantEgress = cfg.allowTestLoopbackTenantEgress
 	a.managedOfferingProviderTenantID = cfg.managedOfferingProviderTenantID
+	a.platformCA = cfg.platformCA
+	a.defaultProfileName = cfg.defaultProfileName
+	a.revocationNotices = cfg.revocationNotices
+	a.recordingNotices = cfg.recordingNotices
+	a.workloadIdentities = cfg.workloadIdentities
+	a.admitTenant = cfg.admitTenant
+	a.provisionTenant = cfg.provisionTenant
 	a.bindLifecyclePolicy()
 	if a.auth != nil {
-		a.oidcPreLogin = newOIDCPreLoginStore(a.auth.PreLoginTTL, specialAbuseLimits.preLoginLimits())
-		a.samlReplay = newSAMLReplayCache()
+		a.oidcPreLogin = newOIDCPreLoginStore(a.store, a.auth.PreLoginTTL, specialAbuseLimits.preLoginLimits())
 	}
 	// The default is the authenticated, fail-closed resolver (bearer token or OIDC
 	// session, else unauthenticated). A custom resolver is honored when given; the
@@ -866,6 +1004,11 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	}
 	mux := http.NewServeMux()
 	a.guardedPatterns = make(map[string]bool)
+	a.spec = buildSpec(a.routes(), a.licensedSchemas)
+	reads := map[string]route{}
+	for _, r := range a.routes() {
+		reads[r.opID] = r
+	}
 	for _, r := range a.routes() {
 		if !a.routeEnabled(r) {
 			// Deliberately hidden until its service is attached: a caller
@@ -878,10 +1021,40 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 			a.guardedPatterns[r.method+" "+r.path] = true
 		}
 		handler := r.handler
-		if r.mutation || r.method == http.MethodDelete {
-			handler = a.guardMCPReview(r.opID, handler)
+		if r.method == http.MethodPut && r.resSchema != "" {
+			handler = a.acceptAnswerFields([]string{r.resSchema}, handler)
 		}
-		if a.tenantCrypto != nil && r.perm != "" && !tenantCryptoExemptOperation(r.opID) {
+		if answers := stepAfterAnswer[r.opID]; len(answers) > 0 {
+			handler = a.acceptAnswerFields(answers, handler)
+		}
+		if request := a.spec.Components.Schemas[r.reqSchema]; request != nil && request.Properties[editRevisionField] != nil {
+			handler = dropFields(func(name string) bool { return name == editRevisionField }, handler)
+		}
+		if len(r.ignoredFields) > 0 {
+			handler = dropFields(func(name string) bool { return slices.Contains(r.ignoredFields, name) }, handler)
+		}
+		if _, ok := editables[r.opID]; ok {
+			handler = a.compareRevision(r, reads, handler)
+		}
+		if r.mutation || r.method == http.MethodDelete {
+			handler = a.guardMCPReview(r, handler)
+		}
+		// Issuance can also be a mandatory secondary grant. Its tenant scope
+		// and policy must pass before an MCP approval or an idempotent replay.
+		// Conditional grants remain with the handler that knows the target.
+		if slices.ContainsFunc(r.alsoRequires, func(p conditionalPermission) bool {
+			return p.tenantRequired && p.Permission == authz.CertsIssue
+		}) {
+			handler = a.guardTenantIssuance(handler)
+		}
+		if answersCarryRevisions(r.resSchema, a.spec.Components.Schemas) {
+			handler = a.addRevisions(r.resSchema, handler)
+		}
+		if answersNamePeople(r.resSchema, a.spec.Components.Schemas) {
+			handler = a.namePeople(r.resSchema, handler)
+		}
+		holdsKeyDomain := a.tenantCrypto != nil && r.perm != "" && !tenantCryptoExemptOperation(r.opID)
+		if holdsKeyDomain {
 			handler = a.guardTenantCrypto(handler)
 		}
 		if !r.handlerOwnsPathIDs {
@@ -890,10 +1063,21 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 		if r.approval {
 			handler = a.refuseDelegatedApproval(r.perm, handler)
 		}
+		if r.approval || r.sensitiveResponse {
+			handler = a.refuseAssistant(r.perm, handler)
+		}
 		if r.mutation {
 			handler = a.refuseDelegatedMutation(r.perm, handler)
 		}
+		if r.mutation {
+			handler = a.requirePersonRoute(r, handler)
+			handler = a.refuseHostTokenRoute(r.opID, r.approval, handler)
+			handler = a.providerWorkRoute(r, handler)
+		}
 		guarded := a.guard(r.perm, r.scope, handler)
+		if holdsKeyDomain {
+			guarded = keyDomainAhead(guarded)
+		}
 		if r.sensitiveResponse {
 			guarded = noStoreResponse(guarded)
 		}
@@ -935,37 +1119,14 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 	// registered outside the route registry so they stay out of the CLI/OpenAPI
 	// surface.
 	if a.auth != nil {
-		if a.auth.OIDCEnabled || a.auth.Exchange != nil || a.auth.VerifyIDToken != nil {
+		if a.auth.OIDCEnabled || a.auth.Exchange != nil || a.auth.VerifyIDToken != nil || a.signInSource != nil {
 			mux.HandleFunc("GET /auth/login", a.authLogin)
 			mux.HandleFunc("GET /auth/callback", a.authCallback)
 		}
 		if a.auth.VerifyOIDCLogoutToken != nil {
 			mux.HandleFunc("POST /auth/oidc/back-channel-logout", a.authOIDCBackChannelLogout)
 		}
-		if a.auth.SAMLEnabled || a.auth.VerifySAMLResponse != nil {
-			mux.HandleFunc("GET /auth/saml/login", a.authSAMLLogin)
-			mux.HandleFunc("POST /auth/saml/acs", a.authSAMLACS)
-			// The artifact binding delivers an opaque SAMLart by redirect (A76);
-			// the handler resolves it and refuses artifacts when the binding is off.
-			mux.HandleFunc("GET /auth/saml/acs", a.authSAMLACS)
-			mux.HandleFunc("GET /auth/saml/metadata", a.authSAMLMetadata)
-			if a.auth.SAMLSingleLogout {
-				mux.HandleFunc("GET /auth/saml/slo", a.authSAMLSLO)
-				mux.HandleFunc("POST /auth/saml/slo", a.authSAMLSLO)
-			}
-		}
-		if a.auth.LDAPEnabled || a.auth.VerifyLDAPLogin != nil {
-			mux.HandleFunc("POST /auth/ldap/login", a.authLDAPLogin)
-		}
-		if a.auth.ChangeLDAPPassword != nil {
-			mux.HandleFunc("POST /auth/ldap/password", a.authLDAPPasswordChange)
-		}
-		if a.auth.KerberosEnabled || a.auth.KerberosLogin != nil {
-			mux.HandleFunc("GET /auth/kerberos/login", a.authKerberosLogin)
-		}
-		if a.auth.NTLMEnabled || a.auth.NTLMLogin != nil {
-			mux.HandleFunc("GET /auth/ntlm/login", a.authNTLMLogin)
-		}
+		a.mountSignInWays(mux)
 		mux.HandleFunc("GET /auth/me", a.authMe)
 		mux.HandleFunc("POST /auth/logout", a.authLogout)
 	}
@@ -984,7 +1145,16 @@ func New(st *store.Store, idem *orchestrator.Idempotency, orch *orchestrator.Orc
 
 	mux.HandleFunc("/", a.notFound)
 	a.mux = mux
-	a.spec = buildSpec(a.routes(), a.licensedSchemas)
+	if a.orch != nil {
+		a.orch.GovernAuthority(orchestrator.AuthorityRules{TwoPeople: a.governsChanges(), Roles: a.roles, ByRule: a.roleGivenByRule})
+	}
+	// A licensed worker acts through this API's rules (see access_campaigns.go).
+	if svc, ok := a.accessCampaigns.(interface{ Attach(*API) }); ok {
+		svc.Attach(a)
+	}
+	if a.policyFleet != nil {
+		a.policyFleet.Attach(a)
+	}
 	return a
 }
 
@@ -999,6 +1169,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// redirect to its cleaned form, which a client that follows redirects
 		// replays with its credential against a different route or secret.
 		a.writeError(w, errStatus(http.StatusBadRequest, "URL path must not contain '.' or '..' segments"))
+		return
+	}
+	if r = a.admitAssistantKey(w, r); r == nil {
 		return
 	}
 	if a.refusePublicHoneyTokenBearer(w, r) {
@@ -1035,6 +1208,23 @@ func (a *API) routeEnabled(r route) bool {
 	}
 }
 
+func (a *API) guardTenantIssuance(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		principal, ok := r.Context().Value(principalCtxKey).(authz.Principal)
+		scope := authz.Scope{TenantID: principal.TenantID}
+		if !ok || !principal.Can(authz.CertsIssue, scope) {
+			w.Header().Set("X-Trstctl-Audit-Status", a.denialAudit.record(r, principal, authz.CertsIssue))
+			a.writeProblem(w, deniedRoutePermission(authz.CertsIssue))
+			return
+		}
+		if err := a.checkABAC(r.Context(), r, principal, authz.CertsIssue, scope); err != nil {
+			a.writeError(w, err)
+			return
+		}
+		next(w, r)
+	}
+}
+
 // Route is a served (method, path) pair, exposed so documentation tooling and
 // tests can confirm the spec covers every route and that each route has an
 // authorization contract.
@@ -1052,6 +1242,9 @@ type Route struct {
 	// CLI command: it needs the signed-in browser session cookie, which a bearer
 	// token never carries. Empty means the route is an ordinary API operation.
 	ConsoleOnly string
+	// Decision says the operation records a decision, which only a person's own
+	// credential may do.
+	Decision bool
 }
 
 // Routes returns the served routes. Paths are reported in their OpenAPI-template
@@ -1074,6 +1267,7 @@ func (a *API) Routes() []Route {
 			SensitiveResponse: r.sensitiveResponse,
 			MCPExclusion:      mcpExclusion(r),
 			ConsoleOnly:       r.consoleOnly,
+			Decision:          decides(r),
 		})
 	}
 	return out
@@ -1090,6 +1284,23 @@ func openapiPath(p string) string { return strings.ReplaceAll(p, "...}", "}") }
 type conditionalPermission struct {
 	Permission authz.Permission
 	When       string
+	// tenantRequired lets catalogs check mandatory tenant-wide grants
+	// without interpreting the human-readable conditions in When.
+	tenantRequired bool
+}
+
+func requiredTenantPermissions(permissions ...authz.Permission) []conditionalPermission {
+	result := make([]conditionalPermission, 0, len(permissions))
+	for _, perm := range permissions {
+		result = append(result, conditionalPermission{Permission: perm, When: "always", tenantRequired: true})
+	}
+	return result
+}
+
+// additionalTenantPermissions derives the catalog contract from the same
+// tenant-wide checks the handler uses. The primary grant is already listed.
+func additionalTenantPermissions(primary authz.Permission, required []authz.Permission) []conditionalPermission {
+	return slices.DeleteFunc(requiredTenantPermissions(required...), func(p conditionalPermission) bool { return p.Permission == primary })
 }
 
 type param struct {
@@ -1137,6 +1348,7 @@ type route struct {
 	reqSchema          string
 	reqContentType     string // empty defaults to application/json
 	reqOptional        bool
+	ignoredFields      []string // fields that released clients send and the operation does not use
 	resSchema          string
 	successCode        string
 	responseOverrides  map[string]Response
@@ -1284,20 +1496,35 @@ func (a *API) routes() []route {
 		{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},
 		{name: "cursor", typ: "string", desc: "opaque pagination cursor from a prior page"},
 	}
+	nameSearch := param{name: "q", typ: "string", desc: "Case-insensitive literal part of the name, at most 256 characters. Applied before pagination; keep it with a cursor."}
+	// Lists that the console, a picker or a script reads to the end.
+	wholePage := []param{
+		{name: "limit", typ: "integer", desc: "maximum items per page (1-1000, default 20)"},
+		{name: "cursor", typ: "string", desc: "opaque pagination cursor from a prior page"},
+	}
+	// Reports that are not paged. Their counts always cover every row.
+	topRowsQuery := param{name: "limit", typ: "integer", desc: "return at most this many rows, 0 for the counts alone; every count still covers all rows. All rows when omitted"}
 	identityQuery := append([]param{
 		{name: "q", typ: "string", desc: "Case-insensitive literal substring of identity name, kind, status, owner name or environment; also matches an exact identity UUID. At most 256 characters, valid UTF-8 without NUL. Applied within the authenticated tenant before pagination; retain the same search and kind on subsequent pages."},
 		{name: "kind", typ: "string", desc: "Optional exact identity kind: x509_certificate, ssh_certificate, ssh_key, secret, api_key or workload_identity."},
+		{name: "attention", typ: "string", desc: "Optional line of Home: ended, failed, held, unconfirmed, revoked or lapsed. Only the sites that line counts. It cannot be combined with q, kind or agent."},
+		{name: "agent", typ: "string", desc: "Optional name or ID of a host agent: only the identities whose destination that agent serves. It needs agents:read as well, and it cannot be combined with q or kind."},
 		{name: "include_summary", typ: "boolean", desc: "When true, include complete authenticated-tenant lifecycle status counts and total, independent of q, kind, cursor and page limit. Omitted by default."},
-	}, page...)
+	}, wholePage...)
 	notificationQuery := []param{
 		{name: "order", typ: "string", desc: "asc (default) or desc by notification ID; retain the same order with each cursor"},
 		{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},
 		{name: "cursor", typ: "string", desc: "opaque notification id cursor from a prior page"},
-		{name: "status", typ: "string", desc: "filter by pending, sent, dead, or read"},
+		{name: "status", typ: "string", desc: "filter by pending, sent, dead, read, or canceled"},
+		{name: "expiry_case", typ: "string", desc: "a certificate id: only that certificate's expiry case, every team, personal, backup, transfer and recovery notice in it"},
+		{name: "include_next_reply", typ: "boolean", desc: "Include the signed-in responder's earliest delivered, unanswered expiry request with time remaining. Independent of page, order and status. Requires notification write access. Omitted by default."},
 	}
 	certQuery := []param{
+		{name: "needs_action", typ: "boolean", desc: "When true, only certificates that a person has to look at: expired, with a failed renewal, or ending within 30 days with nothing that renews them. Ordered by expiry unless order says otherwise."},
+		{name: "held_by", typ: "string", desc: "The UUID of a deployment destination: only certificates that the destination holds now. Needs connectors:read. Keep it unchanged with a cursor."},
+		{name: "status", typ: "string", desc: "Optional active, superseded, revoked, not_found (no scan finds it any more) or trust_anchor (a root that a host trusts): only certificates in that state. Keep it unchanged with a cursor."},
 		{name: "order", typ: "string", desc: "Optional subject_asc, subject_desc, expires_asc or expires_desc. Order the matching inventory before paging. Unknown deadlines sort last. Keep order, search and expiry bounds unchanged with a cursor."},
-		{name: "q", typ: "string", desc: "Case-insensitive literal substring of subject, SAN, issuer, serial, fingerprint, status or deployment location; also matches an exact certificate UUID. At most 256 characters, valid UTF-8 without NUL. Applied within the authenticated tenant before pagination; keep the same search and expiry filter on subsequent pages."},
+		{name: "q", typ: "string", desc: "Case-insensitive literal substring of subject, SAN, issuer, serial, fingerprint, status or deployment location, or of the name of a deployment target or connector that the certificate was delivered to, or the name, address or agent of a listener where a check saw it; also matches an exact certificate UUID. At most 256 characters, valid UTF-8 without NUL. Applied within the authenticated tenant before pagination; keep the same search and expiry filter on subsequent pages."},
 		{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},
 		{name: "cursor", typ: "string", desc: "opaque pagination cursor from a prior page"},
 		{name: "expiring_before", typ: "string", desc: "RFC3339; return only certificates expiring before this time"},
@@ -1314,11 +1541,15 @@ func (a *API) routes() []route {
 		{name: "id", typ: "string", format: "uuid", desc: "return only this finding"},
 		{name: "run_id", typ: "string", format: "uuid", desc: "return only findings from this discovery run"},
 		{name: "source_kind", typ: "string", desc: "return only findings recorded under sources of this kind (for example ct_log or drift)"},
+		{name: "exclude_kind", typ: "string", desc: "leave out findings of this kind, for example trust-store for the roots that hosts trust"},
+		{name: "state", typ: "string", desc: "open keeps the findings that still need a decision, closed the triaged ones and those that a later complete scan no longer lists"},
 		{name: "kind", typ: "string", desc: "return only findings of this kind"},
 		{name: "triage_status", typ: "string", desc: "return only findings in this triage status: unmanaged (including never triaged), investigating, managed or dismissed"},
 		{name: "distrust_entry", typ: "string", desc: "return only findings whose reader matched this distrust-list entry"},
 		{name: "key_strength", typ: "string", desc: "weak: return only findings whose reader rated the key weak"},
 		{name: "fingerprint", typ: "string", desc: "return only findings that name this certificate or key fingerprint, whatever their kind, and leaked secrets that hold the stored credential with this fingerprint (metadata.credential_fingerprint); colon-separated hex is accepted"},
+		{name: "q", typ: "string", desc: "Case-insensitive literal part of the finding's reference or of the comment on an SSH key, at most 256 characters; keep it with a cursor."},
+		{name: "totals", typ: "string", desc: "true: a first page (no cursor) also returns totals, the counts of every finding the other filters match. Later pages omit them."},
 	}
 	discoveryDashboardQuery := []param{
 		{name: "limit", typ: "integer", desc: "maximum findings per page (1-100, default 50); the summary counts every finding"},
@@ -1330,9 +1561,14 @@ func (a *API) routes() []route {
 		{name: "cursor", typ: "string", desc: "opaque pagination cursor from a prior page"},
 		{name: "identity_id", typ: "string", format: "uuid", desc: "return only records for this identity"},
 	}
+	attentionParam := param{
+		name: "attention", typ: "string",
+		desc: "true: list only what is current and needs somebody or is under way: the newest record of each identity (rotation runs) or of each identity, connector, target and destination (deliveries), when it failed or is still queued or running. A failure that a later record repaired is not listed. The first page (no cursor) also returns total and failed. Takes no identity_id or idempotency_key.",
+	}
 	connectorReceiptPage := append(append([]param{}, identityScopedPage...), param{
 		name: "idempotency_key", typ: "string", desc: "return only receipts with this exact key (maximum 2048 bytes); combine with identity_id to require both filters",
-	})
+	}, attentionParam)
+	rotationRunPage := append(append([]param{}, identityScopedPage...), attentionParam)
 	incidentScopedPage := []param{
 		{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},
 		{name: "cursor", typ: "string", desc: "opaque pagination cursor from a prior page"},
@@ -1353,6 +1589,10 @@ func (a *API) routes() []route {
 		{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},
 		{name: "cursor", typ: "string", desc: "opaque subject cursor from a prior page"},
 		{name: "include_offboarded", typ: "boolean", desc: "include offboarded member tombstones"},
+	}
+	ssoPeopleQuery := []param{
+		{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},
+		{name: "cursor", typ: "string", desc: "opaque cursor from a prior page"},
 	}
 	apiTokenQuery := []param{
 		{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},
@@ -1377,18 +1617,18 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/capabilities", opID: "listCapabilities", summary: "List the current caller's sanitized product capability, runtime, and RBAC posture", handler: a.listCapabilities, resSchema: "CapabilityView", successCode: "200", perm: authz.CapabilitiesRead},
 
 		{method: "POST", path: "/api/v1/owners", opID: "createOwner", summary: "Create an owner", handler: a.createOwner, reqSchema: "OwnerRequest", resSchema: "Owner", successCode: "201", mutation: true, perm: authz.OwnersWrite},
-		{method: "GET", path: "/api/v1/owners", opID: "listOwners", summary: "List owners", handler: a.listOwners, query: page, resSchema: "OwnerList", successCode: "200", perm: authz.OwnersRead},
+		{method: "GET", path: "/api/v1/owners", opID: "listOwners", summary: "List owners; acceptance=not_accepted keeps those whose responsible person has not accepted", handler: a.listOwners, query: append([]param{{name: "acceptance", typ: "string", desc: "not_accepted: only the owner records whose responsible person has not accepted (not asked yet, not answered, declined or left)"}}, wholePage...), resSchema: "OwnerList", successCode: "200", perm: authz.OwnersRead},
 		{method: "GET", path: "/api/v1/owners/{id}", opID: "getOwner", summary: "Get an owner", handler: a.getOwner, pathParams: idPath, resSchema: "Owner", successCode: "200", perm: authz.OwnersRead},
 		{method: "PUT", path: "/api/v1/owners/{id}", opID: "updateOwner", summary: "Replace an owner", handler: a.updateOwner, pathParams: idPath, reqSchema: "OwnerRequest", resSchema: "Owner", successCode: "200", mutation: true, perm: authz.OwnersWrite},
 		{method: "DELETE", path: "/api/v1/owners/{id}", opID: "deleteOwner", summary: "Delete an owner", handler: a.deleteOwner, pathParams: idPath, successCode: "204", mutation: true, perm: authz.OwnersWrite},
 		{method: "POST", path: "/api/v1/owners/{id}/attest", opID: "attestOwner", summary: "Attest the current owner application and environment", handler: a.attestOwner, pathParams: idPath, resSchema: "Owner", successCode: "200", mutation: true, perm: authz.OwnersWrite},
 		{method: "POST", path: "/api/v1/ownership/assignments", opID: "assignOwnership", summary: "Assign one accountable owner to 1-100 canonical NHI inventory records with an attributed reason", handler: a.assignOwnership, reqSchema: "OwnershipAssignmentRequest", resSchema: "OwnershipAssignmentResult", successCode: "200", mutation: true, perm: authz.OwnersWrite},
-		{method: "GET", path: "/api/v1/identities/{id}/ownership-exceptions", opID: "listOwnershipExceptions", summary: "List attributed ownership-readiness exceptions", handler: a.listOwnershipExceptions, pathParams: idPath, resSchema: "OwnershipExceptionList", successCode: "200", perm: authz.OwnersRead},
+		{method: "GET", path: "/api/v1/identities/{id}/ownership-exceptions", opID: "listOwnershipExceptions", summary: "List attributed ownership-readiness exceptions", handler: a.listOwnershipExceptions, query: ownershipPageParams("Rows per page, 1-500. Without either parameter the entire history is returned. With only a cursor the default is 100."), pathParams: idPath, resSchema: "OwnershipExceptionList", successCode: "200", perm: authz.OwnersRead},
 		{method: "POST", path: "/api/v1/identities/{id}/ownership-exceptions", opID: "grantOwnershipException", summary: "Grant a temporary ownership-readiness exception", handler: a.grantOwnershipException, pathParams: idPath, reqSchema: "OwnershipExceptionRequest", resSchema: "OwnershipException", successCode: "201", mutation: true, perm: authz.OwnersWrite},
 		{method: "POST", path: "/api/v1/identities/{id}/ownership-exceptions/{exception_id}/revoke", opID: "revokeOwnershipException", summary: "Revoke an ownership-readiness exception", handler: a.revokeOwnershipException, pathParams: ownershipExceptionPath, reqSchema: "OwnershipExceptionRevokeRequest", resSchema: "OwnershipException", successCode: "200", mutation: true, perm: authz.OwnersWrite},
 
 		{method: "POST", path: "/api/v1/issuers", opID: "createIssuer", summary: "Create an issuer", handler: a.createIssuer, reqSchema: "IssuerRequest", resSchema: "Issuer", successCode: "201", mutation: true, perm: authz.IssuersWrite},
-		{method: "GET", path: "/api/v1/issuers", opID: "listIssuers", summary: "List issuers", handler: a.listIssuers, query: page, resSchema: "IssuerList", successCode: "200", perm: authz.IssuersRead},
+		{method: "GET", path: "/api/v1/issuers", opID: "listIssuers", summary: "List issuers", handler: a.listIssuers, query: wholePage, resSchema: "IssuerList", successCode: "200", perm: authz.IssuersRead},
 		{method: "GET", path: "/api/v1/issuers/capabilities", opID: "listIssuerCapabilities", summary: "List per-issuer capabilities: discover, issue, renew, revoke, key handling, validation model", handler: a.listIssuerCapabilities, resSchema: "IssuerCapabilityMatrix", successCode: "200", perm: authz.IssuersRead},
 		{method: "GET", path: "/api/v1/endpoints/verifications", opID: "listEndpointVerifications", summary: "List observed endpoint identity: what each listener is actually serving, per vantage", handler: a.listEndpointVerifications, resSchema: "EndpointVerificationList", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/endpoints/verifications/{id}", opID: "getEndpointVerification", summary: "Get one signed relay endpoint verification", handler: a.getEndpointVerification, pathParams: idPath, resSchema: "EndpointVerification", successCode: "200", perm: authz.CertsRead},
@@ -1397,10 +1637,12 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/setup/protocols", opID: "getProtocolProfile", summary: "Get the tenant-bound eval protocol profile status", handler: a.getProtocolProfile, resSchema: "ProtocolProfileStatus", successCode: "200", perm: authz.IssuersRead},
 		{method: "POST", path: "/api/v1/setup/protocols/activate", opID: "activateProtocolProfile", summary: "Activate the tenant-bound eval protocol profile", handler: a.activateProtocolProfile, resSchema: "ProtocolProfileStatus", successCode: "200", mutation: true, perm: authz.IssuersWrite},
 		{method: "POST", path: "/api/v1/protocols/cmp/qualification", opID: "qualifyCMP", summary: "Check the tenant-bound CMP endpoint without sending a PKIMessage, calling the signer, or writing state", handler: a.qualifyCMP, resSchema: "CMPQualification", successCode: "200", perm: authz.CertsRead},
+		{method: "GET", path: "/api/v1/protocols/scep/issuer", opID: "getSCEPIssuer", summary: "Say which CA answers SCEP clients: the built-in issuing CA, or the managed CA that signs the devices", handler: a.getSCEPIssuer, resSchema: "SCEPIssuer", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/protocols/tsa/certificates", opID: "listTSACertificates", summary: "List the timestamp authority's certificates and where relying parties check their status", handler: a.listTSACertificates, resSchema: "TSACertificateList", successCode: "200", perm: authz.CertsRead},
 		{method: "POST", path: "/api/v1/protocols/tsa/certificates/rotate", opID: "rotateTSACertificate", summary: "Move the timestamp authority onto a fresh signer-held key and certificate, optionally revoking the outgoing one", handler: a.rotateTSACertificate, reqSchema: "TSARotateRequest", resSchema: "TSARotation", successCode: "200", mutation: true, perm: authz.IssuersWrite},
 		{method: "POST", path: "/api/v1/protocols/tsa/certificates/{serial}/revoke", opID: "revokeTSACertificate", summary: "Revoke a timestamp authority certificate the authority no longer signs under", handler: a.revokeTSACertificate, pathParams: tsaSerialPath, reqSchema: "TSARevokeRequest", resSchema: "TSACertificate", successCode: "200", mutation: true, perm: authz.IssuersWrite},
 		{method: "POST", path: "/api/v1/protocols/tsa/qualification", opID: "qualifyTSA", summary: "Check tenant-bound TSA readiness without sending a TimeStampReq, calling the signer, or writing state", handler: a.qualifyTSA, resSchema: "TSAQualification", successCode: "200", perm: authz.CertsRead},
+		{method: "GET", path: "/api/v1/protocols/spiffe/hosts", opID: "listSPIFFEHosts", summary: "List the host agents that serve SPIFFE workloads and what each registration entry last received", handler: a.listSPIFFEHosts, resSchema: "SPIFFEHosts", successCode: "200", perm: authz.CertsRead},
 		{method: "POST", path: "/api/v1/protocols/spiffe/qualification", opID: "qualifySPIFFE", summary: "Check the tenant-bound SPIFFE Workload API without dialing the socket, requesting an SVID, calling the signer, or writing state", handler: a.qualifySPIFFE, resSchema: "SPIFFEQualification", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/issuers/{id}", opID: "getIssuer", summary: "Get an issuer", handler: a.getIssuer, pathParams: idPath, resSchema: "Issuer", successCode: "200", perm: authz.IssuersRead, scope: scopeIssuerPath("id")},
 		// B6: the constrained edge sub-CA — per-segment opt-in, attestation-gated
@@ -1425,9 +1667,11 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/external-cas", opID: "listExternalCAs", summary: "List configured upstream CA integrations", handler: a.listExternalCAs, resSchema: "ExternalCAList", successCode: "200", perm: authz.IssuersRead},
 		{method: "GET", path: "/api/v1/external-cas/{id}/held-issues", opID: "listExternalCAHeldIssues", summary: "List issuances an upstream CA holds for a manager's approval", handler: a.listExternalCAHeldIssues, pathParams: externalCAPath, resSchema: "ExternalCAHeldIssueList", successCode: "200", perm: authz.CertsRead, scope: scopeIssuerPath("id")},
 		{method: "POST", path: "/api/v1/external-cas/{id}/held-issues/{request_id}/resume", opID: "resumeExternalCAHeldIssue", summary: "Read a held request back from the upstream CA and finish its issuance once approved", handler: a.resumeExternalCAHeldIssue, pathParams: append(append([]param{}, externalCAPath...), pathInteger("request_id", "the CA's request id")), resSchema: "ExternalCAHeldIssueResume", successCode: "200", mutation: true, perm: authz.CertsIssue, scope: scopeIssuerPath("id")},
-		{method: "POST", path: "/api/v1/external-cas/{id}/issue", opID: "issueExternalCA", summary: "Issue a certificate through a configured upstream CA", handler: a.issueExternalCA, pathParams: externalCAPath, reqSchema: "ExternalCAIssueRequest", resSchema: "ExternalCAIssuedCertificate", successCode: "201", mutation: true, perm: authz.CertsIssue, scope: combineRouteScopes(scopeIssuerPath("id"), scopeProfileJSON("profile_name"))},
+		{method: "POST", path: "/api/v1/external-cas/{id}/check", opID: "checkExternalCA", summary: "Check a configured upstream CA's address, TLS trust and credentials without issuing, and record the outcome", handler: a.checkExternalCA, pathParams: externalCAPath, resSchema: "ExternalCACheck", successCode: "200", mutation: true, perm: authz.IssuersWrite, scope: scopeIssuerPath("id")},
+		{method: "POST", path: "/api/v1/external-cas/{id}/issue", opID: "issueExternalCA", summary: "Issue a certificate through a configured upstream CA", handler: a.issueExternalCA, pathParams: externalCAPath, reqSchema: "ExternalCAIssueRequest", resSchema: "ExternalCAIssuedCertificate", successCode: "201", mutation: true, perm: authz.CertsIssue, scope: withoutLimitedTokens(combineRouteScopes(scopeIssuerPath("id"), scopeProfileJSON("profile_name")))},
 		{method: "GET", path: "/api/v1/kubernetes/certificate-signing-requests", opID: "getKubernetesCSRSupport", summary: "Get native Kubernetes CertificateSigningRequest support", handler: a.getKubernetesCSRSupport, resSchema: "KubernetesCSRSupport", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/kubernetes/cert-manager-certificate-requests", opID: "getKubernetesCertManagerRequests", summary: "Get authenticated cert-manager CertificateRequest observations", handler: a.getKubernetesCertManagerRequests, resSchema: "KubernetesCertManagerRequests", successCode: "200", perm: authz.CertsRead},
+		{method: "GET", path: "/api/v1/kubernetes/certificates", opID: "getKubernetesCertificates", summary: "Get trstctl's own Certificate objects as the controllers in the clusters report them", handler: a.getKubernetesCertificates, resSchema: "KubernetesCertificates", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/kubernetes/trust-bundles", opID: "getKubernetesTrustBundleDistribution", summary: "Get Kubernetes trust-bundle distribution support", handler: a.getKubernetesTrustBundleDistribution, resSchema: "KubernetesTrustBundleDistribution", successCode: "200", perm: authz.CertsRead},
 		{method: "POST", path: "/api/v1/kubernetes/trust-rollouts", opID: "startKubernetesTrustRollout", summary: "Roll a TrustBundle out to reported clusters, canary first", handler: a.startKubernetesTrustRollout, reqSchema: "KubernetesTrustRolloutRequest", resSchema: "KubernetesTrustRollout", successCode: "201", mutation: true, perm: authz.CertsWrite},
 		{method: "GET", path: "/api/v1/kubernetes/trust-rollouts", opID: "listKubernetesTrustRollouts", summary: "List multi-cluster TrustBundle rollouts", handler: a.listKubernetesTrustRollouts, resSchema: "KubernetesTrustRolloutList", successCode: "200", perm: authz.CertsRead},
@@ -1438,16 +1682,17 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/workloads/attester-trust-sources", opID: "listWorkloadAttesterTrustSources", summary: "List tenant workload attester trust sources", handler: a.listWorkloadAttesterTrustSources, resSchema: "WorkloadAttesterTrustSourceList", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/workloads/attester-trust-sources/{id}", opID: "getWorkloadAttesterTrustSource", summary: "Get a tenant workload attester trust source", handler: a.getWorkloadAttesterTrustSource, pathParams: idPath, resSchema: "WorkloadAttesterTrustSource", successCode: "200", perm: authz.CertsRead},
 		{method: "PUT", path: "/api/v1/workloads/attester-trust-sources/{id}", opID: "updateWorkloadAttesterTrustSource", summary: "Replace a tenant workload attester trust source", handler: a.updateWorkloadAttesterTrustSource, pathParams: idPath, reqSchema: "WorkloadAttesterTrustSourceRequest", resSchema: "WorkloadAttesterTrustSource", successCode: "200", mutation: true, perm: authz.IssuersWrite},
+		{method: "POST", path: "/api/v1/workloads/attester-trust-sources/{id}/test", opID: "testWorkloadAttesterTrustSource", summary: "Read one proof against a trust source without issuing or recording anything", handler: a.testWorkloadAttesterTrustSource, pathParams: []param{pathUUID("id")}, reqSchema: "WorkloadAttesterTrustSourceTestRequest", resSchema: "WorkloadAttesterTrustSourceTestResult", successCode: "200", perm: authz.IssuersWrite},
 		{method: "POST", path: "/api/v1/workloads/attester-trust-sources/{id}/rotate", opID: "rotateWorkloadAttesterTrustSource", summary: "Rotate public trust material for a workload attester trust source", handler: a.rotateWorkloadAttesterTrustSource, pathParams: idPath, reqSchema: "WorkloadAttesterTrustSourceRotateRequest", resSchema: "WorkloadAttesterTrustSourceRotated", successCode: "200", mutation: true, perm: authz.IssuersWrite},
 		{method: "POST", path: "/api/v1/workloads/attester-trust-sources/{id}/revoke", opID: "revokeWorkloadAttesterTrustSource", summary: "Revoke a workload attester trust source", handler: a.revokeWorkloadAttesterTrustSource, pathParams: idPath, reqSchema: "WorkloadAttesterTrustSourceRevokeRequest", resSchema: "WorkloadAttesterTrustSourceRevoked", successCode: "200", mutation: true, perm: authz.IssuersWrite},
 		{method: "DELETE", path: "/api/v1/workloads/attester-trust-sources/{id}", opID: "deleteWorkloadAttesterTrustSource", summary: "Delete a workload attester trust source", handler: a.deleteWorkloadAttesterTrustSource, pathParams: idPath, successCode: "204", mutation: true, perm: authz.IssuersWrite},
-		{method: "POST", path: "/api/v1/workloads/attested-issuance/preview", opID: "previewAttestedSVID", summary: "Preview an exact attested workload certificate request without side effects", handler: a.previewAttestedSVID, reqSchema: "AttestedSVIDRequest", resSchema: "AttestedSVIDPreview", successCode: "200", perm: authz.CertsIssue},
+		{method: "POST", path: "/api/v1/workloads/attested-issuance/preview", opID: "previewAttestedSVID", summary: "Preview an exact attested workload certificate request without side effects", handler: a.previewAttestedSVID, reqSchema: "AttestedSVIDRequest", resSchema: "AttestedSVIDPreview", successCode: "200", perm: authz.CertsAttest},
 		// C0385: the same challenge, reachable with the permission each attested
 		// route already needs, so a caller needs nothing extra to quote for it.
-		{method: "POST", path: "/api/v1/workloads/attestation-challenges", opID: "issueAttestationChallenge", summary: "Get a short-lived challenge for a TPM quote, for attested SVID, brokered agent identity and SSH user certificate requests, without writing state", handler: a.issueAttestationChallenge, reqSchema: "AttestationChallengeRequest", resSchema: "AttestationChallenge", successCode: "200", perm: authz.CertsIssue},
+		{method: "POST", path: "/api/v1/workloads/attestation-challenges", opID: "issueAttestationChallenge", summary: "Get a short-lived challenge for a TPM quote, for attested SVID, brokered agent identity and SSH user certificate requests, without writing state", handler: a.issueAttestationChallenge, reqSchema: "AttestationChallengeRequest", resSchema: "AttestationChallenge", successCode: "200", perm: authz.CertsAttest},
 		{method: "POST", path: "/api/v1/ephemeral/attestation-challenges", opID: "issueEphemeralAttestationChallenge", summary: "Get a short-lived challenge for a TPM quote, for ephemeral credential requests, without writing state", handler: a.issueAttestationChallenge, reqSchema: "AttestationChallengeRequest", resSchema: "AttestationChallenge", successCode: "200", perm: authz.CertsRequest},
 		{method: "POST", path: "/api/v1/access/attestation-challenges", opID: "issueAccessAttestationChallenge", summary: "Get a short-lived challenge for a TPM quote, for privileged session requests, without writing state", handler: a.issueAttestationChallenge, reqSchema: "AttestationChallengeRequest", resSchema: "AttestationChallenge", successCode: "200", perm: authz.AccessSessionsOpen},
-		{method: "POST", path: "/api/v1/workloads/attested-issuance", opID: "issueAttestedSVID", summary: "Issue an X.509-SVID after workload attestation", handler: a.issueAttestedSVID, reqSchema: "AttestedSVIDRequest", resSchema: "AttestedSVID", successCode: "201", mutation: true, perm: authz.CertsIssue},
+		{method: "POST", path: "/api/v1/workloads/attested-issuance", opID: "issueAttestedSVID", summary: "Issue an X.509-SVID after workload attestation", handler: a.issueAttestedSVID, reqSchema: "AttestedSVIDRequest", resSchema: "AttestedSVID", successCode: "201", mutation: true, perm: authz.CertsAttest},
 		// B-2: discovered key locations and standing access grants that
 		// certificate rotation alone cannot remove.
 		{method: "GET", path: "/api/v1/ssh/fleet", opID: "getSSHFleet", summary: "List discovered SSH key locations and standing access grants", handler: a.getSSHFleet, resSchema: "SSHFleetInventory", successCode: "200", perm: authz.CertsRead},
@@ -1460,8 +1705,8 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/ssh/trust-rollouts", opID: "recordSSHTrustRollout", summary: "Record SSH trust rollout status from the agent-safe workflow", handler: a.recordSSHTrustRollout, reqSchema: "SSHTrustRolloutRequest", resSchema: "SSHTrustRollout", successCode: "201", mutation: true, perm: authz.AgentsWrite},
 		{method: "POST", path: "/api/v1/ssh/certificates/preview", opID: "previewSSHCertificate", summary: "Review an exact SSH host or user certificate request without writes, network calls, or signer calls", handler: a.previewSSHCertificate, reqSchema: "SSHCertificateRequest", resSchema: "SSHCertificatePreview", successCode: "200", perm: authz.CertsIssue},
 		{method: "POST", path: "/api/v1/ssh/certificates", opID: "issueSSHCertificate", summary: "Issue a reviewed SSH host or user certificate through the isolated signer", handler: a.issueSSHCertificate, reqSchema: "SSHCertificateRequest", resSchema: "SSHCertificate", successCode: "201", mutation: true, perm: authz.CertsIssue},
-		{method: "POST", path: "/api/v1/ssh/attested-user-certs/preview", opID: "previewAttestedSSHUserCert", summary: "Review an exact attestation-gated SSH user certificate request without side effects", handler: a.previewAttestedSSHUserCert, reqSchema: "SSHAttestedUserCertRequest", resSchema: "SSHAttestedUserCertPreview", successCode: "200", perm: authz.CertsIssue},
-		{method: "POST", path: "/api/v1/ssh/attested-user-certs", opID: "issueAttestedSSHUserCert", summary: "Issue an attestation-gated SSH user certificate", handler: a.issueAttestedSSHUserCert, reqSchema: "SSHAttestedUserCertRequest", resSchema: "SSHAttestedUserCert", successCode: "201", mutation: true, perm: authz.CertsIssue},
+		{method: "POST", path: "/api/v1/ssh/attested-user-certs/preview", opID: "previewAttestedSSHUserCert", summary: "Review an exact attestation-gated SSH user certificate request without side effects", handler: a.previewAttestedSSHUserCert, reqSchema: "SSHAttestedUserCertRequest", resSchema: "SSHAttestedUserCertPreview", successCode: "200", perm: authz.CertsAttest},
+		{method: "POST", path: "/api/v1/ssh/attested-user-certs", opID: "issueAttestedSSHUserCert", summary: "Issue an attestation-gated SSH user certificate", handler: a.issueAttestedSSHUserCert, reqSchema: "SSHAttestedUserCertRequest", resSchema: "SSHAttestedUserCert", successCode: "201", mutation: true, perm: authz.CertsAttest},
 		{method: "POST", path: "/api/v1/ssh/certificates/revoke", opID: "revokeSSHCertificate", summary: "Revoke an SSH certificate and publish KRL status", handler: a.revokeSSHCertificate, reqSchema: "SSHRevokeCertificateRequest", resSchema: "SSHStatus", successCode: "200", mutation: true, perm: authz.CertsWrite},
 		{method: "GET", path: "/api/v1/ssh/krl/receipts", opID: "getSSHKRLFleet", summary: "Compare the served KRL with the signed KRL receipt each enrolled host agent reports", handler: a.getSSHKRLFleet, resSchema: "SSHKRLFleet", successCode: "200", perm: authz.CertsRead},
 		{method: "POST", path: "/api/v1/ssh/krl/adoptions", opID: "adoptSSHKRL", summary: "Carry a predecessor control plane's binary KRL into this one so hosts can move to its list", handler: a.adoptSSHKRL, query: []param{
@@ -1492,25 +1737,36 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/ephemeral/{id}/approvals", opID: "approveEphemeralCredential", summary: "Approve a pending ephemeral JIT credential request", handler: a.approveEphemeralCredential, pathParams: ephemeralRequestPath, handlerOwnsPathIDs: true, reqSchema: "EphemeralApprovalRequest", resSchema: "EphemeralApproval", successCode: "200", mutation: true, approval: true, perm: authz.CertsIssue},
 
 		{method: "GET", path: "/api/v1/approval-requests", opID: "listApprovalRequests", summary: "List immutable operation approval requests in authorized review domains", handler: a.listApprovalRequests, query: []param{
-			{name: "status", typ: "string", desc: "request status filter: pending, approved, denied, expired, superseded, or consumed"},
+			{name: "status", typ: "string", desc: "request status filter: pending, approved, denied, expired, superseded (replaced, changed or withdrawn), or consumed"},
 			{name: "limit", typ: "integer", desc: "maximum items per page (1-100, default 20)"},
 			{name: "cursor", typ: "string", desc: "opaque newest-first pagination cursor from a prior page"},
 		}, resSchema: "ApprovalRequestList", successCode: "200", perm: authz.ApprovalsReview},
 		{method: "POST", path: "/api/v1/approval-requests/{id}/approvals", opID: "approveApprovalRequest", summary: "Approve one exact immutable operation request", handler: a.approveApprovalRequest, pathParams: idPath, handlerOwnsPathIDs: true, reqSchema: "ApprovalDecisionInput", resSchema: "ApprovalDecision", successCode: "200", mutation: true, approval: true, perm: authz.ApprovalsReview},
 		{method: "POST", path: "/api/v1/approval-requests/{id}/denials", opID: "denyApprovalRequest", summary: "Deny one exact immutable operation request without mutating its target", handler: a.denyApprovalRequest, pathParams: idPath, handlerOwnsPathIDs: true, reqSchema: "ApprovalDenialInput", resSchema: "ApprovalDecision", successCode: "200", mutation: true, approval: true, perm: authz.ApprovalsReview},
+		// Any member may call it; the handler lets only the requester (or a token of the requester) end the request.
+		{method: "POST", path: "/api/v1/approval-requests/{id}/withdrawals", opID: "withdrawApprovalRequest", summary: "Withdraw your own approval request that is pending or approved and not used", handler: a.withdrawApprovalRequest, pathParams: idPath, handlerOwnsPathIDs: true, resSchema: "PendingApprovalRequest", successCode: "200", mutation: true, perm: authz.SecretsSessionSelf},
 		{method: "POST", path: "/api/v1/identities", opID: "createIdentity", summary: "Create an identity", handler: a.createIdentity, reqSchema: "IdentityRequest", resSchema: "Identity", successCode: "201", mutation: true, perm: authz.IdentitiesWrite},
 		{method: "GET", path: "/api/v1/identities", opID: "listIdentities", summary: "List identities", handler: a.listIdentities, query: identityQuery, resSchema: "IdentityList", successCode: "200", perm: authz.IdentitiesRead},
+		{method: "POST", path: "/api/v1/identities/close", opID: "closeIdentities", summary: "Take sites out of service: stop renewal, revoke with cessationOfOperation, retire and remove the destination; with preview true, only say what would happen", handler: a.closeIdentities, reqSchema: "IdentityCloseRequest", resSchema: "IdentityCloseResult", successCode: "200", mutation: true, perm: authz.IdentitiesWrite,
+			alsoRequires: []conditionalPermission{{Permission: authz.CertsRevoke, When: "a named site is still to be revoked; without it nothing happens (certs:issue includes it)"},
+				{Permission: authz.ConnectorsWrite, When: "a destination that nothing else uses is to be removed; without it the destination stays, and the answer says so"}}},
+		{method: "POST", path: "/api/v1/identities/hand-over", opID: "handOverIdentities", summary: "Hand sites over to somebody else: stop renewing and watching them, keep the certificate valid and in place; with preview true, only say what would happen", handler: a.handOverIdentities, reqSchema: "IdentityHandOverRequest", resSchema: "IdentityHandOverResult", successCode: "200", mutation: true, perm: authz.IdentitiesWrite,
+			alsoRequires: []conditionalPermission{{Permission: authz.CertsRevoke, When: "a named site is still to be handed over; without it nothing happens (certs:issue includes it)"}}},
+		{method: "POST", path: "/api/v1/identities/take-back", opID: "takeBackIdentities", summary: "Take handed-over sites back while their certificates are valid: renewal and watching go on; with preview true, only say what would happen", handler: a.takeBackIdentities, reqSchema: "IdentityTakeBackRequest", resSchema: "IdentityTakeBackResult", successCode: "200", mutation: true, perm: authz.IdentitiesWrite,
+			alsoRequires: []conditionalPermission{{Permission: authz.CertsIssue, When: "a named site is taken back; without it nothing happens"}}},
+		{method: "GET", path: "/api/v1/identities/handed-over", opID: "listHandedOverIdentities", summary: "List handed-over sites with their files, CA, owner, certificate end, and when and to whom each went", handler: a.listHandedOver, resSchema: "HandedOverList", successCode: "200", perm: authz.IdentitiesRead},
 		{method: "POST", path: "/api/v1/identities/bulk-revoke", opID: "bulkRevokeIdentities", summary: "Bulk revoke identities by id or criteria", handler: a.bulkRevoke, reqSchema: "BulkRevokeRequest", resSchema: "BulkRevokeResult", successCode: "200", mutation: true, perm: authz.IdentitiesWrite},
 		{method: "GET", path: "/api/v1/identities/{id}", opID: "getIdentity", summary: "Get an identity", handler: a.getIdentity, pathParams: idPath, resSchema: "Identity", successCode: "200", perm: authz.IdentitiesRead},
 		{method: "POST", path: "/api/v1/identities/{id}/transitions/preview", opID: "previewIdentityTransition", summary: "Explain and validate an exact lifecycle transition without writing state or contacting an external system", handler: a.previewIdentityTransition, pathParams: idPath, reqSchema: "TransitionRequest", resSchema: "IdentityTransitionPreview", successCode: "200", perm: authz.IdentitiesWrite},
 		{method: "POST", path: "/api/v1/identities/{id}/transitions", opID: "transitionIdentity", summary: "Apply a lifecycle transition", handler: a.transitionIdentity, pathParams: idPath, reqSchema: "TransitionRequest", resSchema: "Identity", successCode: "200", mutation: true, perm: authz.IdentitiesWrite},
+		{method: "POST", path: "/api/v1/identities/{id}/profile", opID: "changeIdentityProfile", summary: "Change the certificate profile an identity's issuance and renewals follow; with preview true, only say what would change", handler: a.changeIdentityProfile, pathParams: idPath, reqSchema: "IdentityProfileRequest", resSchema: "IdentityProfileResult", successCode: "200", mutation: true, perm: authz.IdentitiesWrite},
 		{method: "POST", path: "/api/v1/identities/{id}/renewal/resume", opID: "resumeIdentityRenewal", summary: "Lift an operator rollback's renewal pause on one target; the resume is recorded in the audit log", handler: a.resumeIdentityRenewal, pathParams: idPath, reqSchema: "IdentityRenewalResumeRequest", resSchema: "Identity", successCode: "200", mutation: true, perm: authz.IdentitiesWrite},
-		{method: "POST", path: "/api/v1/identities/{id}/compromise/preview", opID: "previewKeyCompromise", summary: "Review exact CA revocation and host containment for one compromised X.509 identity", handler: a.previewKeyCompromise, pathParams: idPath, reqSchema: "KeyCompromisePlanRequest", resSchema: "KeyCompromisePlan", successCode: "200", perm: authz.IdentitiesWrite},
-		{method: "POST", path: "/api/v1/identities/{id}/compromise", opID: "executeKeyCompromise", summary: "Queue CA revocation and exact host containment in one reviewed command", handler: a.executeKeyCompromise, pathParams: idPath, reqSchema: "KeyCompromiseExecutionRequest", resSchema: "KeyCompromiseResult", successCode: "202", mutation: true, perm: authz.IdentitiesWrite},
-		{method: "GET", path: "/api/v1/identities/{id}/compromise", opID: "readKeyCompromise", summary: "Read separate CA and host effects for one retained key-compromise command", handler: a.readKeyCompromise, pathParams: idPath, resSchema: "KeyCompromiseResult", successCode: "200", perm: authz.IdentitiesRead},
-		{method: "POST", path: "/api/v1/identities/{id}/compromise/retry", opID: "retryKeyCompromiseEffect", summary: "Re-queue the failed host containment or dead-lettered CA publication of one retained key-compromise command", handler: a.retryKeyCompromise, pathParams: idPath, reqSchema: "KeyCompromiseRetryRequest", resSchema: "KeyCompromiseResult", successCode: "202", mutation: true, perm: authz.IdentitiesWrite},
+		{method: "POST", path: "/api/v1/identities/{id}/compromise/preview", opID: "previewKeyCompromise", summary: "Review exact CA revocation and host containment for one compromised X.509 identity", handler: a.previewKeyCompromise, pathParams: idPath, reqSchema: "KeyCompromisePlanRequest", resSchema: "KeyCompromisePlan", successCode: "200", perm: authz.IdentitiesWrite, alsoRequires: requiredTenantPermissions(authz.ConnectorsWrite)},
+		{method: "POST", path: "/api/v1/identities/{id}/compromise", opID: "executeKeyCompromise", summary: "Queue CA revocation and exact host containment in one reviewed command", handler: a.executeKeyCompromise, pathParams: idPath, reqSchema: "KeyCompromiseExecutionRequest", resSchema: "KeyCompromiseResult", successCode: "202", mutation: true, perm: authz.IdentitiesWrite, alsoRequires: requiredTenantPermissions(authz.ConnectorsWrite)},
+		{method: "GET", path: "/api/v1/identities/{id}/compromise", opID: "readKeyCompromise", summary: "Read separate CA and host effects for one retained key-compromise command", handler: a.readKeyCompromise, pathParams: idPath, query: []param{{name: "request_key", typ: "string", desc: "Exact original key-compromise command Idempotency-Key", required: true}}, resSchema: "KeyCompromiseResult", successCode: "200", perm: authz.IdentitiesRead, alsoRequires: requiredTenantPermissions(authz.ConnectorsRead)},
+		{method: "POST", path: "/api/v1/identities/{id}/compromise/retry", opID: "retryKeyCompromiseEffect", summary: "Re-queue the failed host containment or dead-lettered CA publication of one retained key-compromise command", handler: a.retryKeyCompromise, pathParams: idPath, reqSchema: "KeyCompromiseRetryRequest", resSchema: "KeyCompromiseResult", successCode: "202", mutation: true, perm: authz.IdentitiesWrite, alsoRequires: requiredTenantPermissions(authz.ConnectorsWrite)},
 		{method: "POST", path: "/api/v1/identities/{id}/approvals", opID: "approveIdentityAction", summary: "Approve a pending privileged action (dual control)", handler: a.approveIdentityAction, pathParams: idPath, reqSchema: "ApprovalRequest", resSchema: "Approval", successCode: "200", mutation: true, approval: true, perm: authz.CertsIssue},
-		{method: "GET", path: "/api/v1/nhi/inventory", opID: "listNHIInventory", summary: "List the unified non-human identity inventory across first-party and discovered credentials", handler: a.listNHIInventory, resSchema: "NHIInventory", successCode: "200", perm: authz.NHIRead},
+		{method: "GET", path: "/api/v1/nhi/inventory", opID: "listNHIInventory", summary: "List the unified non-human identity inventory across first-party and discovered credentials", handler: a.listNHIInventory, query: []param{topRowsQuery}, resSchema: "NHIInventory", successCode: "200", perm: authz.NHIRead},
 		{method: "GET", path: "/api/v1/nhi/posture/shadow", opID: "listNHIShadowPosture", summary: "List shadow, unmanaged, and unregistered NHI posture findings", handler: a.listNHIShadowPosture, resSchema: "NHIShadowPosture", successCode: "200", perm: authz.NHIRead},
 		{method: "GET", path: "/api/v1/nhi/policy/compliance", opID: "listNHIPolicyCompliance", summary: "List NHI policy compliance violations for rotation, scope, geography, expiry, and business purpose", handler: a.listNHIPolicyCompliance, resSchema: "NHIPolicyCompliance", successCode: "200", perm: authz.NHIRead},
 		{method: "GET", path: "/api/v1/nhi/posture/overprivilege", opID: "listNHIOverPrivilegePosture", summary: "List over-privileged NHIs with usage-driven least-privilege recommendations", handler: a.listNHIOverPrivilegePosture, resSchema: "NHIOverPrivilegePosture", successCode: "200", perm: authz.NHIRead},
@@ -1522,19 +1778,25 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/nhi/posture/exposure", opID: "listNHIExposurePosture", summary: "List internet-exposed and insecure-deployment NHI posture findings", handler: a.listNHIExposurePosture, resSchema: "NHIExposurePosture", successCode: "200", perm: authz.NHIRead},
 		{method: "GET", path: "/api/v1/nhi/posture/automation", opID: "listNHIPostureAutomation", summary: "Show the automatic actions the tenant's nhi_posture rules ask for and the last automatic run of each", handler: a.listNHIPostureAutomation, resSchema: "NHIPostureAutomation", successCode: "200", perm: authz.NHIRead},
 		{method: "POST", path: "/api/v1/nhi/decommission", opID: "decommissionNHI", summary: "Decommission NHIs from departure, vendor-term, or inactivity signals", handler: a.decommissionNHI, reqSchema: "NHIDecommissionRequest", resSchema: "NHIDecommissionResponse", successCode: "200", mutation: true, perm: authz.IdentitiesWrite},
-		{method: "GET", path: "/api/v1/ownership/attribution", opID: "listOwnershipAttribution", summary: "List NHI ownership attribution across human, team, vendor, and orphaned records", handler: a.listOwnershipAttribution, resSchema: "OwnershipAttribution", successCode: "200", perm: authz.NHIRead},
+		{method: "GET", path: "/api/v1/ownership/attribution", opID: "listOwnershipAttribution", summary: "List NHI ownership attribution across human, team, vendor, and orphaned records", handler: a.listOwnershipAttribution, query: []param{topRowsQuery, {name: "match", typ: "string", desc: "return only the records whose id, reference or name is this, in upper or lower case; repeat the parameter for up to 100 of them"}}, resSchema: "OwnershipAttribution", successCode: "200", perm: authz.NHIRead},
 		{method: "POST", path: "/api/v1/policy/versions", opID: "createPolicyVersion", summary: "Author a lifecycle policy module version", handler: a.createPolicyVersion, reqSchema: "PolicyVersionRequest", resSchema: "PolicyVersion", successCode: "201", mutation: true, perm: authz.PolicyWrite},
 		{method: "GET", path: "/api/v1/policy/versions", opID: "listPolicyVersions", summary: "List authored and active lifecycle policy versions", handler: a.listPolicyVersions, resSchema: "PolicyVersionList", successCode: "200", perm: authz.PolicyRead},
+		{method: "GET", path: "/api/v1/policy/versions/{id}", opID: "getPolicyVersion", summary: "Read one lifecycle policy version with the text of its rule, who wrote it and its state", handler: a.getPolicyVersion, pathParams: policyVersionPath, resSchema: "PolicyVersion", successCode: "200", perm: authz.PolicyRead},
 		{method: "POST", path: "/api/v1/policy/versions/{id}/activate", opID: "activatePolicyVersion", summary: "Activate a lifecycle policy version for the served mutation gate", handler: a.activatePolicyVersion, pathParams: policyVersionPath, reqSchema: "PolicyVersionActionRequest", resSchema: "PolicyVersion", successCode: "200", mutation: true, perm: authz.PolicyWrite},
 		{method: "POST", path: "/api/v1/policy/versions/{id}/rollback", opID: "rollbackPolicyVersion", summary: "Rollback the active lifecycle policy version to its prior module", handler: a.rollbackPolicyVersion, pathParams: policyVersionPath, reqSchema: "PolicyVersionActionRequest", resSchema: "PolicyVersion", successCode: "200", mutation: true, perm: authz.PolicyWrite},
+		{method: "POST", path: "/api/v1/policy/try-past", opID: "tryPolicyOnPastRequests", summary: "Say which past certificate requests a candidate rule would have decided otherwise, without storing anything. Names, people and reasons are shown only to a caller with audit:read", handler: a.tryPolicyOnPastRequests, reqSchema: "PolicyTryRequest", resSchema: "PolicyTry", successCode: "200", perm: authz.PolicyWrite},
 		{method: "POST", path: "/api/v1/policy/dry-run", opID: "dryRunPolicy", summary: "Validate and dry-run a candidate policy module with a bounded decision trace", handler: a.dryRunPolicy, reqSchema: "PolicyDryRunRequest", resSchema: "PolicyDryRun", successCode: "200", mutation: true, perm: authz.PolicyWrite},
 
 		{method: "POST", path: "/api/v1/certificates", opID: "ingestCertificate", summary: "Ingest a certificate into the inventory", handler: a.ingestCertificate, reqSchema: "CertificateIngest", resSchema: "Certificate", successCode: "201", mutation: true, perm: authz.CertsWrite},
 		{method: "POST", path: "/api/v1/certificates/pki-secret-recoveries", opID: "recoverPKISecretLeaf", summary: "Give a historical PKI-secret leaf its inventory row from its public certificate", handler: a.recoverPKISecretLeaf, reqSchema: "PKISecretLeafPEM", reqContentType: "application/x-pem-file", resSchema: "PKISecretLeafRecovery", successCode: "200", mutation: true, perm: authz.CertsWrite},
 		{method: "POST", path: "/api/v1/certificates/managed-ca-recoveries", opID: "recoverManagedCALeaf", summary: "Give a serial-only managed CA leaf its inventory row from its public certificate", handler: a.recoverManagedCALeaf, reqSchema: "PKISecretLeafPEM", reqContentType: "application/x-pem-file", resSchema: "PKISecretLeafRecovery", successCode: "200", mutation: true, perm: authz.CertsWrite},
+		{method: "POST", path: "/api/v1/certificates/take-back", opID: "takeBackCertificates", summary: "Record again certificates that this installation signed and no longer knows, so that they can be checked and revoked", handler: a.takeBackCertificates, reqSchema: "CertificateTakeBackRequest", resSchema: "CertificateTakeBackResult", successCode: "200", mutation: true, perm: authz.CertsWrite},
 		{method: "POST", path: "/api/v1/certificates/bulk-revoke", opID: "bulkRevokeCertificates", summary: "Revoke exact certificates or explicitly selected lifecycle identities", handler: a.bulkRevoke, reqSchema: "BulkRevokeRequest", resSchema: "BulkRevokeResult", successCode: "200", mutation: true, perm: authz.IdentitiesWrite,
 			alsoRequires: []conditionalPermission{{Permission: authz.CertsRevoke, When: "the request selects exact certificates (certificate_ids); without it the revocation is refused with 403 (certs:issue includes it)"}}},
 		{method: "GET", path: "/api/v1/certificates", opID: "listCertificates", summary: "Query the certificate inventory", handler: a.listCertificates, query: certQuery, resSchema: "CertificateList", successCode: "200", perm: authz.CertsRead},
+		{method: "GET", path: "/api/v1/certificates/revocation-notices", opID: "listRevocationNotices", summary: "Say which certificates this deployment issues without a revocation address, and which setting gives them one", handler: a.listRevocationNotices, resSchema: "RevocationNotices", successCode: "200", perm: authz.CertsRead},
+		{method: "GET", path: "/api/v1/certificates/report", opID: "getCertificateReport", summary: "List the certificates in use for an auditor, one row each, with owner, end, last renewal and places; format=csv writes a file", handler: a.getCertificateReport, query: []param{{name: "format", typ: "string", desc: "json (default) or csv"}}, resSchema: "CertificateReport", successCode: "200", perm: authz.CertsRead,
+			alsoRequires: []conditionalPermission{{Permission: authz.OwnersRead, When: "always: the list names the owner of each certificate"}}},
 		{method: "GET", path: "/api/v1/certificates/health", opID: "getCertificateHealth", summary: "Get estate-wide certificate expiry and source health", handler: a.getCertificateHealth, resSchema: "CertificateHealthDashboard", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/certificates/validity-readiness", opID: "getValidityReadiness", summary: "Report whether each certificate keeps renewing, and which public TLS profiles request too long a validity, under the CA/Browser Forum's dated maximum validity", handler: a.getValidityReadiness, resSchema: "ValidityReadinessReport", successCode: "200", perm: authz.CertsRead},
 		{method: "GET", path: "/api/v1/certificates/validity-readiness/export", opID: "exportValidityReadiness", summary: "Export the validity-readiness report as CSV naming its Baseline Requirements version", handler: a.exportValidityReadiness, resSchema: "ValidityReadinessExport", successCode: "200", perm: authz.CertsRead},
@@ -1552,11 +1814,14 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/certificates/{id}/key-attestation", opID: "getCertificateKeyAttestation", summary: "Get a certificate's device-bound custody evidence for offline re-verification", handler: a.getCertificateKeyAttestation, pathParams: idPath, resSchema: "CertificateKeyAttestation", successCode: "200", perm: authz.CertsRead},
 
 		{method: "POST", path: "/api/v1/discovery/sources", opID: "createDiscoverySource", summary: "Create a discovery source", handler: a.createDiscoverySource, reqSchema: "DiscoverySourceRequest", resSchema: "DiscoverySource", successCode: "201", mutation: true, perm: authz.DiscoveryWrite},
+		{method: "PUT", path: "/api/v1/discovery/sources/{id}", opID: "updateDiscoverySource", summary: "Change a saved discovery source's name or configuration", handler: a.updateDiscoverySource, pathParams: idPath, reqSchema: "DiscoverySourceRequest", resSchema: "DiscoverySource", successCode: "200", mutation: true, perm: authz.DiscoveryWrite},
 		{method: "GET", path: "/api/v1/discovery/capabilities", opID: "listDiscoveryCapabilities", summary: "List typed discovery source capabilities and configuration fields", handler: a.listDiscoveryCapabilities, resSchema: "DiscoveryCapabilityCatalog", successCode: "200", perm: authz.DiscoveryRead},
 		{method: "POST", path: "/api/v1/discovery/plans/preview", opID: "previewDiscoveryPlan", summary: "Validate and normalize a state-free discovery plan", handler: a.previewDiscoveryPlan, reqSchema: "DiscoverySourceRequest", resSchema: "DiscoveryPlanPreview", successCode: "200", perm: authz.DiscoveryWrite},
+		{method: "GET", path: "/api/v1/discovery/segments", opID: "listDiscoverySegments", summary: "List the declared discovery segments, the least recently swept first", handler: a.listDiscoverySegments, resSchema: "DiscoverySegmentList", successCode: "200", perm: authz.DiscoveryRead},
 		{method: "POST", path: "/api/v1/discovery/segments", opID: "createDiscoverySegment", summary: "Declare or update a discovery segment", handler: a.createDiscoverySegment, reqSchema: "DiscoverySegmentRequest", resSchema: "DiscoverySegment", successCode: "201", mutation: true, perm: authz.DiscoveryWrite},
 		{method: "GET", path: "/api/v1/discovery/sources", opID: "listDiscoverySources", summary: "List discovery sources", handler: a.listDiscoverySources, query: page, resSchema: "DiscoverySourceList", successCode: "200", perm: authz.DiscoveryRead},
-		{method: "GET", path: "/api/v1/discovery/sources/{id}/preflight", opID: "preflightDiscoverySource", summary: "Check whether a saved discovery source can run now", handler: a.preflightDiscoverySource, resSchema: "DiscoveryPlanPreview", successCode: "200", perm: authz.DiscoveryRead},
+		{method: "DELETE", path: "/api/v1/discovery/sources/{id}", opID: "deleteDiscoverySource", summary: "Delete a discovery source and its schedules; what it found stays with a note or is deleted with it", handler: a.deleteDiscoverySource, pathParams: idPath, query: []param{{name: "findings", typ: "string", desc: "keep or delete: what happens to what the source found"}}, successCode: "204", mutation: true, perm: authz.DiscoveryWrite},
+		{method: "GET", path: "/api/v1/discovery/sources/{id}/preflight", opID: "preflightDiscoverySource", summary: "Check whether a saved discovery source can run now", handler: a.preflightDiscoverySource, pathParams: idPath, resSchema: "DiscoveryPlanPreview", successCode: "200", perm: authz.DiscoveryRead},
 		{method: "POST", path: "/api/v1/discovery/schedules", opID: "createDiscoverySchedule", summary: "Create a discovery schedule", handler: a.createDiscoverySchedule, reqSchema: "DiscoveryScheduleRequest", resSchema: "DiscoverySchedule", successCode: "201", mutation: true, perm: authz.DiscoveryWrite},
 		{method: "GET", path: "/api/v1/discovery/schedules", opID: "listDiscoverySchedules", summary: "List discovery schedules", handler: a.listDiscoverySchedules, query: page, resSchema: "DiscoveryScheduleList", successCode: "200", perm: authz.DiscoveryRead},
 		{method: "GET", path: "/api/v1/discovery/schedules/{id}", opID: "getDiscoverySchedule", summary: "Get a discovery schedule", handler: a.getDiscoverySchedule, pathParams: idPath, resSchema: "DiscoverySchedule", successCode: "200", perm: authz.DiscoveryRead},
@@ -1579,7 +1844,7 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/discovery/findings/{id}/claim", opID: "claimDiscoveryFinding", summary: "Claim a discovery finding as managed", handler: a.claimDiscoveryFinding, pathParams: idPath, reqSchema: "DiscoveryFindingTriageRequest", resSchema: "DiscoveryFinding", successCode: "200", mutation: true, perm: authz.DiscoveryWrite, alsoRequires: []conditionalPermission{{Permission: authz.IdentitiesRead, When: "claiming against a reviewed observation run (expected_run_id)"}}},
 		{method: "POST", path: "/api/v1/discovery/findings/{id}/dismiss", opID: "dismissDiscoveryFinding", summary: "Dismiss a discovery finding", handler: a.dismissDiscoveryFinding, pathParams: idPath, reqSchema: "DiscoveryFindingTriageRequest", resSchema: "DiscoveryFinding", successCode: "200", mutation: true, perm: authz.DiscoveryWrite},
 		{method: "POST", path: "/api/v1/discovery/findings/{id}/secret-move", opID: "moveDiscoveryFindingSecret", summary: "Link a leaked-secret finding to the native secret version its value moved into", handler: a.moveDiscoveryFindingSecret, pathParams: idPath, reqSchema: "DiscoveryFindingSecretMoveRequest", resSchema: "DiscoveryFinding", successCode: "200", mutation: true, perm: authz.DiscoveryWrite,
-			alsoRequires: []conditionalPermission{{Permission: authz.SecretsRead, When: "always; without it the move is refused with 403 before the secret is looked up"}}},
+			alsoRequires: []conditionalPermission{{Permission: authz.SecretsRead, When: "always; without it the move is refused with 403 before the secret is looked up", tenantRequired: true}}},
 		{method: "POST", path: "/api/v1/discovery/findings/{id}/resolution", opID: "resolveDiscoveryFinding", summary: "Investigate, record remediated, accept the risk until a time, or reopen a discovery finding", handler: a.resolveDiscoveryFinding, pathParams: idPath, reqSchema: "DiscoveryFindingResolutionRequest", resSchema: "DiscoveryFinding", successCode: "200", mutation: true, perm: authz.DiscoveryWrite},
 
 		{method: "GET", path: "/api/v1/connectors/catalog", opID: "listConnectorCatalog", summary: "List served connector kinds, rollback posture, and signed relay plugin runtimes", handler: a.listConnectorCatalog, query: page, resSchema: "ConnectorCatalog", successCode: "200", perm: authz.ConnectorsRead},
@@ -1592,6 +1857,10 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/connectors/targets/{id}/deploy", opID: "deployConnectorTarget", summary: "Start a credential-bearing deployment through a connector target", handler: a.deployConnectorTarget, pathParams: idPath, reqSchema: "ConnectorTargetActionRequest", resSchema: "Identity", successCode: "200", mutation: true, perm: authz.ConnectorsWrite},
 		{method: "POST", path: "/api/v1/connectors/targets/{id}/rollback", opID: "rollbackConnectorTarget", summary: "Queue restoration of a deployment target's proven predecessor", handler: a.rollbackConnectorTarget, pathParams: idPath, reqSchema: "ConnectorTargetActionRequest", resSchema: "ConnectorDelivery", successCode: "200", mutation: true, perm: authz.ConnectorsWrite},
 		{method: "POST", path: "/api/v1/connectors/targets/{id}/cancel", opID: "cancelConnectorTargetWork", summary: "Withdraw queued and recall leased connector work on a deployment target", handler: a.cancelConnectorTargetWork, pathParams: idPath, reqSchema: "ConnectorTargetActionRequest", resSchema: "ConnectorWorkCancellation", successCode: "200", mutation: true, perm: authz.ConnectorsWrite},
+		{method: "GET", path: "/api/v1/identities/{id}/installation-check/preview", opID: "previewInstallationCheck", summary: "Review a read-only check that the destination's host serves this certificate with its own key, and the renewal key choice", handler: a.previewInstallationCheck, pathParams: idPath, query: []param{{name: "target_id", typ: "string", format: "uuid", desc: "the destination where the certificate is installed", required: true}, {name: "renewal_key", typ: "string", desc: "unchanged (default) or host_generated"}}, resSchema: "InstallationCheckPreview", successCode: "200", perm: authz.ConnectorsRead, alsoRequires: requiredTenantPermissions(authz.IdentitiesRead)},
+		{method: "POST", path: "/api/v1/identities/{id}/installation-check", opID: "requestInstallationCheck", summary: "Ask the destination's enrolled host to verify the installed certificate, key and served chain; a host-generated renewal key choice starts managed renewal when verified", handler: a.requestInstallationCheck, pathParams: idPath, reqSchema: "InstallationCheckRequest", resSchema: "InstallationCheck", successCode: "202", mutation: true, perm: authz.ConnectorsWrite,
+			alsoRequires: append(requiredTenantPermissions(authz.IdentitiesWrite), conditionalPermission{Permission: authz.CertsIssue, When: "renewal_key is host_generated; without it the request is refused with 403"})},
+		{method: "GET", path: "/api/v1/identities/{id}/installation-check", opID: "getInstallationCheck", summary: "Read the latest installation check of this certificate and the host's signed answer", handler: a.getInstallationCheck, pathParams: idPath, resSchema: "InstallationCheck", successCode: "200", perm: authz.ConnectorsRead, alsoRequires: requiredTenantPermissions(authz.IdentitiesRead)},
 		{method: "POST", path: "/api/v1/identities/{id}/connector-target", opID: "bindIdentityConnectorTarget", summary: "Bind an identity to a deployment connector target", handler: a.bindIdentityConnectorTarget, pathParams: idPath, reqSchema: "IdentityConnectorTargetRequest", resSchema: "Identity", successCode: "200", mutation: true, perm: authz.ConnectorsWrite},
 		{method: "GET", path: "/api/v1/connectors/outbox-circuits", opID: "listOutboxCircuits", summary: "List outbox destination circuit breaker state", handler: a.listOutboxCircuits, resSchema: "OutboxCircuitList", successCode: "200", perm: authz.ConnectorsRead},
 		// B-1: AN-7 backpressure readable from the served API, not only from
@@ -1604,25 +1873,31 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/enrollment/diagnostics/{id}/prove-fixed", opID: "proveEnrollmentDiagnosticFixed", summary: "Queue a signed network verification for the exact endpoint named by an enrollment diagnostic", handler: a.proveEnrollmentDiagnosticFixed, pathParams: enrollmentDiagnosticPath, resSchema: "EnrollmentDiagnosticVerification", successCode: "202", mutation: true, perm: authz.CertsIssue},
 		{method: "GET", path: "/api/v1/operations/bulkheads", opID: "listBulkheadStats", summary: "List bounded worker-pool saturation and rejection counters", handler: a.listBulkheadStats, resSchema: "BulkheadStats", successCode: "200", perm: authz.AccessRead},
 		{method: "GET", path: "/api/v1/connectors/deliveries", opID: "listConnectorDeliveries", summary: "List connector delivery receipts", handler: a.listConnectorDeliveries, query: connectorReceiptPage, resSchema: "ConnectorDeliveryList", successCode: "200", perm: authz.ConnectorsRead},
+		{method: "POST", path: "/api/v1/connectors/deliveries/{id}/retry", opID: "retryHostDelivery", summary: "Retry an unverified deployment with the original host key and certificate", handler: a.retryHostDelivery, pathParams: idPath, reqSchema: "HostDeliveryRetry", resSchema: "HostDeliveryRetryAccepted", successCode: "202", mutation: true, perm: authz.ConnectorsWrite},
 		{method: "GET", path: "/api/v1/connectors/deliveries/{id}", opID: "getConnectorDelivery", summary: "Get a connector delivery receipt", handler: a.getConnectorDelivery, pathParams: idPath, resSchema: "ConnectorDelivery", successCode: "200", perm: authz.ConnectorsRead},
-		{method: "POST", path: "/api/v1/lifecycle/endpoint-bindings/preview", opID: "previewEndpointBinding", summary: "Review the exact issuer, custody, destination, and effects without changing state", handler: a.previewEndpointBinding, reqSchema: "EndpointBindingPlanRequest", resSchema: "EndpointBindingPreview", successCode: "200", perm: authz.ConnectorsWrite},
-		{method: "POST", path: "/api/v1/lifecycle/endpoint-bindings", opID: "createEndpointBinding", summary: "Create a preview-bound automated enrollment-to-endpoint binding", handler: a.createEndpointBinding, reqSchema: "EndpointBindingRequest", resSchema: "EndpointBinding", successCode: "201", mutation: true, perm: authz.ConnectorsWrite},
+		{method: "POST", path: "/api/v1/lifecycle/endpoint-bindings/preview", opID: "previewEndpointBinding", summary: "Review the exact issuer, custody, destination, and effects without changing state", handler: a.previewEndpointBinding, reqSchema: "EndpointBindingPlanRequest", resSchema: "EndpointBindingPreview", successCode: "200", perm: authz.ConnectorsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
+		{method: "POST", path: "/api/v1/lifecycle/endpoint-bindings/batch-preview", opID: "previewEndpointBindingBatch", summary: "Review up to 100 endpoint bindings at once: for each site its agent, paths, current and new key, or why it cannot be moved", handler: a.previewEndpointBindingBatch, reqSchema: "EndpointBindingBatchRequest", resSchema: "EndpointBindingBatchPreview", successCode: "200", perm: authz.ConnectorsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
+		{method: "POST", path: "/api/v1/lifecycle/endpoint-bindings", opID: "createEndpointBinding", summary: "Create a preview-bound automated enrollment-to-endpoint binding", handler: a.createEndpointBinding, reqSchema: "EndpointBindingRequest", resSchema: "EndpointBinding", successCode: "201", mutation: true, perm: authz.ConnectorsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "GET", path: "/api/v1/lifecycle/automation-plan", opID: "getLifecycleAutomationPlan", summary: "Preview scheduler timing, due work, safe controls, and recovery evidence without effects", handler: a.getLifecycleAutomationPlan, resSchema: "LifecycleAutomationPlan", successCode: "200", perm: authz.LifecycleRead},
-		{method: "GET", path: "/api/v1/lifecycle/rotation-runs", opID: "listRotationRuns", summary: "List lifecycle rotation runs", handler: a.listRotationRuns, query: identityScopedPage, resSchema: "RotationRunList", successCode: "200", perm: authz.LifecycleRead},
+		{method: "GET", path: "/api/v1/lifecycle/rotation-runs", opID: "listRotationRuns", summary: "List lifecycle rotation runs", handler: a.listRotationRuns, query: rotationRunPage, resSchema: "RotationRunList", successCode: "200", perm: authz.LifecycleRead},
 		{method: "GET", path: "/api/v1/lifecycle/rotation-runs/{id}", opID: "getRotationRun", summary: "Get a lifecycle rotation run", handler: a.getRotationRun, pathParams: idPath, resSchema: "RotationRun", successCode: "200", perm: authz.LifecycleRead},
 
 		{method: "POST", path: "/api/v1/incidents/executions", opID: "executeIncident", summary: "Refuse retired single-identity incident execution with H2 guidance", handler: a.executeIncident, reqSchema: "IncidentExecutionRequest", resSchema: "IncidentExecution", successCode: "201", mutation: true, perm: authz.IncidentsWrite},
-		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs/preview", opID: "previewFleetReissuance", summary: "Review exact-H1 trust and signed-gate H2 cohort prerequisites without effects", handler: a.previewFleetReissuance, reqSchema: "FleetReissuanceRequest", resSchema: "FleetReissuancePreview", successCode: "200", readOnly: true, perm: authz.IncidentsWrite},
-		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs", opID: "startFleetReissuance", summary: "Run exact-H1, signed-gate compromised-issuer H2 cohorts", handler: a.startFleetReissuance, reqSchema: "FleetReissuanceRequest", resSchema: "FleetReissuanceRun", successCode: "201", mutation: true, perm: authz.IncidentsWrite},
+		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs/preview", opID: "previewFleetReissuance", summary: "Review exact-H1 trust and signed-gate H2 cohort prerequisites without effects", handler: a.previewFleetReissuance, reqSchema: "FleetReissuanceRequest", resSchema: "FleetReissuancePreview", successCode: "200", readOnly: true, perm: authz.IncidentsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
+		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs", opID: "startFleetReissuance", summary: "Run exact-H1, signed-gate compromised-issuer H2 cohorts", handler: a.startFleetReissuance, reqSchema: "FleetReissuanceRequest", resSchema: "FleetReissuanceRun", successCode: "201", mutation: true, perm: authz.IncidentsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
+		{method: "POST", path: "/api/v1/itsm/servicenow/tickets/{id}/close", opID: "closeServiceNowTicket", summary: "Resolve a ServiceNow ticket that trstctl opened, through the outbox", handler: a.closeServiceNowTicket, pathParams: []param{pathString("id", "ticket id")}, reqSchema: "ServiceNowTicketCloseRequest", resSchema: "ITSMTicket", successCode: "202", mutation: true, perm: authz.IncidentsWrite},
 		{method: "POST", path: "/api/v1/itsm/servicenow/tickets", opID: "createServiceNowTicket", summary: "Queue a ServiceNow ITSM ticket through the outbox", handler: a.createServiceNowTicket, reqSchema: "ServiceNowTicketRequest", resSchema: "ITSMTicket", successCode: "202", mutation: true, perm: authz.IncidentsWrite},
 		{method: "POST", path: "/api/v1/incidents/response-integrations/dispatch", opID: "dispatchResponseIntegrations", summary: "Dispatch an incident response packet to SIEM, SOAR, chat, and ITSM integrations", handler: a.dispatchResponseIntegrations, reqSchema: "ResponseIntegrationDispatchRequest", resSchema: "ResponseIntegrationDispatch", successCode: "202", mutation: true, perm: authz.IncidentsWrite},
 		{method: "GET", path: "/api/v1/incidents/executions", opID: "listIncidentExecutions", summary: "List incident execution evidence packs", handler: a.listIncidentExecutions, query: incidentScopedPage, resSchema: "IncidentExecutionList", successCode: "200", perm: authz.IncidentsRead},
 		{method: "GET", path: "/api/v1/incidents/executions/{id}", opID: "getIncidentExecution", summary: "Get an incident execution evidence pack", handler: a.getIncidentExecution, pathParams: idPath, resSchema: "IncidentExecution", successCode: "200", perm: authz.IncidentsRead},
 		{method: "GET", path: "/api/v1/incidents/fleet-reissuance-runs", opID: "listFleetReissuanceRuns", summary: "List compromised-issuer fleet reissuance runs", handler: a.listFleetReissuanceRuns, query: issuerScopedPage, resSchema: "FleetReissuanceRunList", successCode: "200", perm: authz.IncidentsRead},
-		{method: "GET", path: "/api/v1/incidents/fleet-reissuance-runs/{id}", opID: "getFleetReissuanceRun", summary: "Get a fleet reissuance run evidence pack", handler: a.getFleetReissuanceRun, pathParams: idPath, resSchema: "FleetReissuanceRun", successCode: "200", perm: authz.IncidentsRead},
+		{method: "GET", path: "/api/v1/incidents/fleet-reissuance-runs/{id}", opID: "getFleetReissuanceRun", summary: "Get a fleet reissuance run evidence pack", handler: a.getFleetReissuanceRun, pathParams: idPath, query: []param{{name: "estate", typ: "boolean", desc: "false leaves out what the compromised CA signed and trusts, which costs more to read"}}, resSchema: "FleetReissuanceRun", successCode: "200", perm: authz.IncidentsRead},
 		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs/{id}/pause", opID: "pauseFleetReissuance", summary: "Pause H2 incident advancement without recalling leased work", handler: a.pauseFleetReissuance, pathParams: idPath, reqSchema: "FleetReissuanceActionRequest", resSchema: "FleetReissuanceRun", successCode: "200", mutation: true, perm: authz.IncidentsWrite},
-		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs/{id}/resume", opID: "resumeFleetReissuance", summary: "Resume the retained signed H2 incident gate", handler: a.resumeFleetReissuance, pathParams: idPath, reqSchema: "FleetReissuanceActionRequest", resSchema: "FleetReissuanceRun", successCode: "200", mutation: true, perm: authz.IncidentsWrite},
+		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs/{id}/resume", opID: "resumeFleetReissuance", summary: "Resume the retained signed H2 incident gate", handler: a.resumeFleetReissuance, pathParams: idPath, reqSchema: "FleetReissuanceActionRequest", resSchema: "FleetReissuanceRun", successCode: "200", mutation: true, perm: authz.IncidentsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs/{id}/rollback", opID: "rollbackFleetReissuance", summary: "Roll back the current unrevoked incident cohort", handler: a.rollbackFleetReissuance, pathParams: idPath, reqSchema: "FleetReissuanceActionRequest", resSchema: "FleetReissuanceRun", successCode: "200", mutation: true, perm: authz.IncidentsWrite},
+		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs/{id}/take-back", opID: "takeBackFleetReissuance", summary: "Put chosen services of a run back on their previous certificate", handler: a.takeBackFleetReissuance, pathParams: idPath, reqSchema: "FleetReissuanceTakeBackRequest", resSchema: "FleetReissuanceRun", successCode: "200", mutation: true, perm: authz.IncidentsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
+		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs/{id}/revoke-replaced", opID: "revokeReplacedFleetReissuance", summary: "Revoke the certificates that a run replaced, after which nothing goes back", handler: a.revokeReplacedFleetReissuance, pathParams: idPath, reqSchema: "FleetReissuanceActionRequest", resSchema: "FleetReissuanceRun", successCode: "200", mutation: true, perm: authz.IncidentsWrite, alsoRequires: requiredTenantPermissions(authz.CertsRevoke)},
+		{method: "POST", path: "/api/v1/incidents/fleet-reissuance-runs/{id}/remove-anchors", opID: "removeFleetReissuanceAnchors", summary: "Remove the trust files of the compromised CA that trstctl wrote and that no host needs", handler: a.removeFleetReissuanceAnchors, pathParams: idPath, reqSchema: "FleetReissuanceActionRequest", resSchema: "FleetReissuanceRun", successCode: "200", mutation: true, perm: authz.IncidentsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "GET", path: "/api/v1/incidents/fleet-reissuance-runs/{id}/evidence", opID: "exportFleetReissuanceEvidence", summary: "Export fleet reissuance evidence", handler: a.exportFleetReissuanceEvidence, pathParams: idPath, resSchema: "FleetReissuanceEvidence", successCode: "200", perm: authz.IncidentsRead},
 		{method: "GET", path: "/api/v1/remediation/playbooks", opID: "listRemediationPlaybooks", summary: "List automated remediation playbooks", handler: a.listRemediationPlaybooks, resSchema: "RemediationPlaybookCatalog", successCode: "200", perm: authz.IncidentsRead},
 		{method: "POST", path: "/api/v1/remediation/playbooks/{id}/runs", opID: "runRemediationPlaybook", summary: "Run an automated remediation playbook", handler: a.runRemediationPlaybook, pathParams: playbookIDPath, reqSchema: "RemediationPlaybookRunRequest", resSchema: "RemediationPlaybookRun", successCode: "201", mutation: true, perm: authz.IncidentsWrite},
@@ -1643,18 +1918,32 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/provider-access/consents/{id}", opID: "listProviderAccessConsents", summary: "List this tenant's decisions on one Provider emergency grant", handler: a.listProviderAccessConsents, pathParams: []param{pathString("id", "Provider grant id")}, resSchema: "ProviderAccessConsentList", successCode: "200", perm: authz.AccessRead},
 		{method: "POST", path: "/api/v1/provider-access/consents/{id}", opID: "consentProviderAccess", summary: "Record this subject's approval or denial of one Provider emergency grant", handler: a.consentProviderAccess, pathParams: []param{pathString("id", "Provider grant id")}, reqSchema: "ProviderAccessConsentInput", resSchema: "ProviderAccessConsent", successCode: "201", mutation: true, approval: true, perm: authz.AccessWrite},
 		{method: "PUT", path: "/api/v1/access/members/{subject}", opID: "upsertMember", summary: "Onboard or update a tenant member", handler: a.upsertMember, pathParams: memberSubjectPath, reqSchema: "MemberRequest", resSchema: "Member", successCode: "200", mutation: true, perm: authz.AccessWrite},
-		{method: "POST", path: "/api/v1/access/members/{subject}/offboard", opID: "offboardMember", summary: "Offboard a tenant member and revoke their API tokens", handler: a.offboardMember, pathParams: memberSubjectPath, reqSchema: "OffboardMemberRequest", resSchema: "OffboardMemberResponse", successCode: "200", mutation: true, perm: authz.AccessWrite},
+		{method: "PUT", path: "/api/v1/access/profile", opID: "updateOwnProfile", summary: "Set your own display name and mail address without changing your roles", handler: a.updateOwnProfile, reqSchema: "MemberProfileRequest", resSchema: "Member", successCode: "200", mutation: true, perm: authz.CapabilitiesRead},
+		{method: "GET", path: "/api/v1/access/sso-people", opID: "listSSOPeople", summary: "List people who signed in through an identity provider, most recent first", handler: a.listSSOPeople, query: ssoPeopleQuery, resSchema: "SSOPersonList", successCode: "200", perm: authz.AccessRead},
+		{method: "POST", path: "/api/v1/access/sso-people/{subject}/end-sessions", opID: "endSSOPersonSessions", summary: "End every open browser session of a person who signed in through an identity provider", handler: a.endSSOPersonSessions, pathParams: memberSubjectPath, resSchema: "SSOPersonSessionsEnded", successCode: "200", mutation: true, perm: authz.AccessWrite},
+		{method: "POST", path: "/api/v1/access/members/{subject}/offboard", opID: "offboardMember", summary: "Offboard a tenant member and revoke their API tokens", handler: a.offboardMember, pathParams: memberSubjectPath, reqSchema: "OffboardMemberRequest", reqOptional: true, resSchema: "OffboardMemberResponse", successCode: "200", mutation: true, perm: authz.AccessWrite},
 		{method: "GET", path: "/api/v1/access/api-tokens", opID: "listAPITokens", summary: "List API token metadata", handler: a.listAPITokens, query: apiTokenQuery, resSchema: "APITokenList", successCode: "200", perm: authz.AccessRead},
 		{method: "POST", path: "/api/v1/access/api-tokens", opID: "createAPIToken", summary: "Mint an attenuated tenant-scoped API token for your authenticated subject", handler: a.createAPIToken, reqSchema: "APITokenCreateRequest", resSchema: "APITokenCreateResponse", successCode: "201", mutation: true, sensitiveResponse: true, perm: authz.AccessWrite},
+		{method: "GET", path: "/api/v1/access/own-api-keys", opID: "listOwnAPIKeys", summary: "List the access keys that you made for yourself or that act as you", handler: a.listOwnAPIKeys, query: apiTokenQuery, resSchema: "APITokenList", successCode: "200", perm: authz.OwnKeys},
+		{method: "POST", path: "/api/v1/access/own-api-keys", opID: "createOwnAPIKey", summary: "Make an access key for yourself, with no more than your own rights", handler: a.createOwnAPIKey, reqSchema: "OwnAPIKeyRequest", resSchema: "APITokenCreateResponse", successCode: "201", mutation: true, sensitiveResponse: true, perm: authz.OwnKeys},
+		{method: "DELETE", path: "/api/v1/access/own-api-keys/{id}", opID: "revokeOwnAPIKey", summary: "Revoke one of your own access keys", handler: a.revokeOwnAPIKey, pathParams: idPath, successCode: "204", mutation: true, perm: authz.OwnKeys},
+		{method: "GET", path: "/api/v1/access/sign-in-checks", opID: "getSignInChecks", summary: "Read how the source of a sign-in is asked again, what happens when somebody leaves and after how long", handler: a.getSignInChecks, resSchema: "SignInChecks", successCode: "200", perm: authz.AccessRead},
+		{method: "PUT", path: "/api/v1/access/sign-in-checks", opID: "setSignInChecks", summary: "Set how often the source of a sign-in is asked again, and how long a session goes on without an answer", handler: a.setSignInChecks, reqSchema: "SignInCheckSetting", resSchema: "SignInChecks", successCode: "200", mutation: true, perm: authz.AccessWrite},
+		{method: "POST", path: "/api/v1/access/sign-in-checks/test", opID: "testSignInCheck", summary: "Ask the source of your own session once now and show what it said", handler: a.testSignInCheck, resSchema: "SignInCheckTest", successCode: "200", mutation: true, perm: authz.AccessWrite},
+		{method: "GET", path: "/api/v1/access/personal-keys", opID: "getPersonalAccessKeys", summary: "Read whether people make their own access keys, and for how long", handler: a.getPersonalKeySetting, resSchema: "PersonalKeySetting", successCode: "200", perm: authz.AccessRead},
+		{method: "PUT", path: "/api/v1/access/personal-keys", opID: "setPersonalAccessKeys", summary: "Switch personal access keys on or off and limit how long they last", handler: a.setPersonalKeySetting, reqSchema: "PersonalKeySetting", resSchema: "PersonalKeySetting", successCode: "200", mutation: true, perm: authz.AccessWrite},
 		{method: "DELETE", path: "/api/v1/access/api-tokens/{id}", opID: "revokeAPIToken", summary: "Revoke an API token", handler: a.revokeAPIToken, pathParams: idPath, successCode: "204", mutation: true, perm: authz.AccessWrite},
 		{method: "GET", path: "/api/v1/access/sessions", opID: "listPAMSessions", summary: "List just-in-time privileged access sessions", handler: a.listPAMSessions, query: page, resSchema: "PAMSessionList", successCode: "200", sensitiveResponse: true, perm: authz.AccessRead},
 		{method: "GET", path: "/api/v1/access/targets", opID: "listPAMTargets", summary: "List tenant and operator privileged access targets", handler: a.listPAMTargets, resSchema: "PAMTargetList", successCode: "200", perm: authz.AccessRead},
-		{method: "POST", path: "/api/v1/access/targets", opID: "registerPAMTarget", summary: "Register an immutable tenant privileged access target", handler: a.registerPAMTarget, reqSchema: "PAMTargetRequest", resSchema: "PAMTarget", successCode: "201", mutation: true, perm: authz.AccessTargetsWrite},
+		{method: "POST", path: "/api/v1/access/targets", opID: "registerPAMTarget", summary: "Register a tenant privileged access target", handler: a.registerPAMTarget, reqSchema: "PAMTargetRequest", resSchema: "PAMTarget", successCode: "201", mutation: true, perm: authz.AccessTargetsWrite},
 		{method: "GET", path: "/api/v1/access/targets/{target_type}/{id}", opID: "getPAMTarget", summary: "Get one privileged access target", handler: a.getPAMTarget, pathParams: []param{pathString("target_type", "postgres or ssh"), pathString("id", "target id")}, resSchema: "PAMTarget", successCode: "200", perm: authz.AccessRead},
+		{method: "PUT", path: "/api/v1/access/targets/{target_type}/{id}", opID: "updatePAMTarget", summary: "Change a registered target at the revision you read; its ID and type stay, and requests reviewed before the change must be made again", handler: a.updatePAMTarget, pathParams: []param{pathString("target_type", "the target type"), pathString("id", "target id")}, reqSchema: "PAMTargetUpdateRequest", resSchema: "PAMTarget", successCode: "200", mutation: true, perm: authz.AccessTargetsWrite},
 		{method: "POST", path: "/api/v1/access/targets/{target_type}/{id}/health-check", opID: "checkPAMTargetHealth", summary: "Sign in once now with the credential a provider-backed target's provider holds, changing nothing, and record the result (A258)", handler: a.checkPAMTargetHealth, pathParams: []param{pathString("target_type", "a provider-backed target type"), pathString("id", "target id")}, resSchema: "PAMTarget", successCode: "200", mutation: true, perm: authz.AccessTargetsWrite},
 		{method: "POST", path: "/api/v1/access/targets/{target_type}/{id}/disable", opID: "disablePAMTarget", summary: "Disable a tenant privileged access target for new sessions", handler: a.disablePAMTarget, pathParams: []param{pathString("target_type", "postgres or ssh"), pathString("id", "target id")}, reqSchema: "PAMTargetDisableRequest", resSchema: "PAMTarget", successCode: "200", mutation: true, perm: authz.AccessTargetsWrite},
 		{method: "POST", path: "/api/v1/access/session-requests", opID: "requestPAMSession", summary: "Request a reviewed privileged access session", handler: a.requestPAMSession, reqSchema: "PAMSessionRequest", resSchema: "PAMApprovalRequest", successCode: "202", mutation: true, perm: authz.AccessSessionsOpen},
 		{method: "GET", path: "/api/v1/access/session-requests/{id}", opID: "getPAMRequestProgress", summary: "Read the current approval progress of one's own privileged access request", handler: a.getPAMRequestProgress, pathParams: idPath, resSchema: "PAMRequestProgress", successCode: "200", perm: authz.AccessSessionsOpen},
+		{method: "GET", path: "/api/v1/access/session-requests", opID: "listPAMOwnRequests", summary: "List the privileged access requests you made, newest first, with their target, role, reason and deadline", handler: a.listPAMOwnRequests, query: page, resSchema: "PAMOwnRequestList", successCode: "200", perm: authz.AccessSessionsOpen},
+		{method: "POST", path: "/api/v1/access/session-requests/{id}/withdrawals", opID: "withdrawPAMRequest", summary: "Withdraw your own privileged access request that nobody has used yet", handler: a.withdrawPAMRequest, pathParams: idPath, resSchema: "PAMRequestProgress", successCode: "200", mutation: true, perm: authz.AccessSessionsOpen},
 		{method: "POST", path: "/api/v1/access/sessions", opID: "openPAMSession", summary: "Activate an approved just-in-time privileged access session", handler: a.openPAMSession, reqSchema: "PAMSessionActivationRequest", resSchema: "PAMSession", successCode: "201", mutation: true, sensitiveResponse: true, perm: authz.AccessSessionsOpen},
 		{method: "GET", path: "/api/v1/access/sessions/{id}", opID: "getPAMSession", summary: "Get a privileged access session", handler: a.getPAMSession, pathParams: idPath, resSchema: "PAMSession", successCode: "200", sensitiveResponse: true, perm: authz.AccessRead},
 		{method: "GET", path: "/api/v1/access/sessions/{id}/recording", opID: "getPAMSessionRecording", summary: "Get a gateway session's recording index", handler: a.getPAMRecording, pathParams: idPath, resSchema: "PAMRecording", successCode: "200", perm: authz.AccessRead},
@@ -1662,7 +1951,7 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/access/sessions/{id}/recording/index", opID: "readPAMSessionRecordingIndex", summary: "Search a gateway session recording's index: who signed in where, refused redirections, window titles and the end", handler: a.readPAMRecordingIndex, pathParams: idPath, query: []param{{name: "q", typ: "string", desc: "entries whose kind or text contains this, case-insensitively"}, {name: "limit", typ: "integer", desc: "entries to return, at most 1000"}}, resSchema: "PAMRecordingIndex", successCode: "200", sensitiveResponse: true, perm: authz.RecordingsRead},
 		{method: "GET", path: "/api/v1/access/sessions/{id}/recording/export", opID: "exportPAMSessionRecording", summary: "Export a sealed gateway session recording with its signed manifest", handler: a.exportPAMRecording, pathParams: idPath, resSchema: "PAMRecordingExport", successCode: "200", sensitiveResponse: true, perm: authz.RecordingsExport},
 		{method: "POST", path: "/api/v1/access/sessions/{id}/recording/legal-hold", opID: "placePAMSessionRecordingLegalHold", summary: "Keep a gateway session recording past retention", handler: a.placePAMRecordingLegalHold, pathParams: idPath, reqSchema: "PAMRecordingLegalHoldRequest", resSchema: "PAMRecording", successCode: "200", mutation: true, perm: authz.RecordingsExport},
-		{method: "DELETE", path: "/api/v1/access/sessions/{id}/recording/legal-hold", opID: "releasePAMSessionRecordingLegalHold", summary: "Release a gateway session recording's legal hold", handler: a.releasePAMRecordingLegalHold, pathParams: idPath, resSchema: "PAMRecording", successCode: "200", mutation: true, perm: authz.RecordingsExport},
+		{method: "DELETE", path: "/api/v1/access/sessions/{id}/recording/legal-hold", opID: "releasePAMSessionRecordingLegalHold", summary: "Release a gateway session recording's legal hold", handler: a.releasePAMRecordingLegalHold, pathParams: idPath, query: []param{{name: "reason", typ: "string", desc: "why the hold ends; needed where a second person decides"}}, resSchema: "PAMRecording", successCode: "200", mutation: true, perm: authz.RecordingsExport},
 		{method: "POST", path: "/api/v1/access/sessions/{id}/terminate", opID: "terminatePAMSession", summary: "End another principal's live gateway session", handler: a.terminatePAMSession, pathParams: idPath, reqSchema: "PAMSessionRevocationRequest", resSchema: "PAMSession", successCode: "202", mutation: true, sensitiveResponse: true, perm: authz.AccessTerminate},
 		{method: "GET", path: "/api/v1/access/sessions/{id}/recording/verify", opID: "verifyPAMSessionRecording", summary: "Verify a sealed gateway session recording against its signed manifest", handler: a.verifyPAMRecording, pathParams: idPath, resSchema: "PAMRecordingVerification", successCode: "200", perm: authz.AccessRead},
 		{method: "POST", path: "/api/v1/access/sessions/{id}/revoke", opID: "revokePAMSession", summary: "Request early revocation of a privileged access session (your own with access:sessions.open; anyone's with access:write)", handler: a.revokePAMSession, pathParams: idPath, reqSchema: "PAMSessionRevocationRequest", resSchema: "PAMSession", successCode: "202", mutation: true, sensitiveResponse: true, perm: authz.AccessSessionsOpen},
@@ -1727,19 +2016,26 @@ func (a *API) routes() []route {
 			{name: "cohort_size", typ: "integer", desc: "Members in each later cohort (1-500, default 25)."},
 		}, resSchema: "MigrationCohortPlan", successCode: "200", perm: authz.GraphRead},
 		{method: "POST", path: "/api/v1/migrations/assess", opID: "assessMigration", summary: "Assess a migration plan read-only: what it would touch and what is unknown", handler: a.assessMigration, reqSchema: "MigrationAssessRequest", resSchema: "MigrationAssessment", successCode: "200", perm: authz.GraphRead},
-		{method: "POST", path: "/api/v1/migrations/runs", opID: "startMigrationRun", summary: "Start an exact-agent trust-before-leaf migration run", handler: a.startMigrationRun, reqSchema: "MigrationRunStartRequest", resSchema: "MigrationRun", successCode: "201", mutation: true, perm: authz.KeysWrite},
+		{method: "POST", path: "/api/v1/migrations/runs", opID: "startMigrationRun", summary: "Start an exact-agent trust-before-leaf migration run", handler: a.startMigrationRun, reqSchema: "MigrationRunStartRequest", resSchema: "MigrationRun", successCode: "201", mutation: true, perm: authz.KeysWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "GET", path: "/api/v1/migrations/runs", opID: "listMigrationRuns", summary: "List executable CA migration runs", handler: a.listMigrationRuns, resSchema: "MigrationRunList", successCode: "200", perm: authz.KeysRead},
 		{method: "GET", path: "/api/v1/migrations/runs/{id}", opID: "getMigrationRun", summary: "Get one executable CA migration run", handler: a.getMigrationRun, pathParams: idPath, resSchema: "MigrationRun", successCode: "200", perm: authz.KeysRead},
 		{method: "POST", path: "/api/v1/migrations/runs/{id}/pause", opID: "pauseMigrationRun", summary: "Pause migration advancement after any already-leased effect", handler: a.pauseMigrationRun, pathParams: idPath, reqSchema: "MigrationRunActionRequest", reqOptional: true, resSchema: "MigrationRun", successCode: "200", mutation: true, perm: authz.KeysWrite},
-		{method: "POST", path: "/api/v1/migrations/runs/{id}/resume", opID: "resumeMigrationRun", summary: "Resume the current migration gate without skipping it", handler: a.resumeMigrationRun, pathParams: idPath, reqSchema: "MigrationRunActionRequest", reqOptional: true, resSchema: "MigrationRun", successCode: "200", mutation: true, perm: authz.KeysWrite},
+		{method: "POST", path: "/api/v1/migrations/runs/{id}/resume", opID: "resumeMigrationRun", summary: "Resume the current migration gate without skipping it", handler: a.resumeMigrationRun, pathParams: idPath, reqSchema: "MigrationRunActionRequest", reqOptional: true, resSchema: "MigrationRun", successCode: "200", mutation: true, perm: authz.KeysWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
+		{method: "POST", path: "/api/v1/migrations/runs/{id}/end", opID: "endMigrationRun", summary: "End a halted migration run with a reason; what it changed on the hosts stays", handler: a.endMigrationRun, pathParams: idPath, reqSchema: "MigrationRunActionRequest", resSchema: "MigrationRun", successCode: "200", mutation: true, perm: authz.KeysWrite},
 		{method: "POST", path: "/api/v1/migrations/runs/{id}/rollback", opID: "rollbackMigrationRun", summary: "Roll back changed waves newest-first and remove successor trust last", handler: a.rollbackMigrationRun, pathParams: idPath, reqSchema: "MigrationRunActionRequest", reqOptional: true, resSchema: "MigrationRun", successCode: "200", mutation: true, perm: authz.KeysWrite},
 		{method: "GET", path: "/api/v1/graph/trust-stores/{id}", opID: "graphTrustStores", summary: "List the discovered trust stores that carry a CA's anchor, and the hosts they sit on", handler: a.graphTrustStores, pathParams: graphNodePath, resSchema: "GraphTrustStores", successCode: "200", perm: authz.GraphRead},
 
-		{method: "GET", path: "/api/v1/risk/credentials", opID: "listRiskScores", summary: "Rank credentials by composite risk score", handler: a.listRiskScores, resSchema: "CredentialRiskList", successCode: "200", perm: authz.RiskRead},
-		{method: "GET", path: "/api/v1/risk/contextual-priorities", opID: "listContextualRiskPriorities", summary: "Prioritize credential risk with blast-radius context", handler: a.listContextualRiskPriorities, resSchema: "ContextualRiskPriorities", successCode: "200", perm: authz.RiskRead},
+		{method: "GET", path: "/api/v1/risk/credentials", opID: "listRiskScores", summary: "Rank the certificates in use by composite risk score", handler: a.listRiskScores, query: []param{
+			{name: "sort", typ: "string", desc: "score (default) or expiry"},
+			{name: "min_score", typ: "number", desc: "only credentials with at least this score"},
+			{name: "privilege", typ: "string", desc: "only credentials of at least this privilege: low, standard, high or critical"},
+			{name: "owner", typ: "string", desc: "active, or inactive for credentials without an active owner"},
+			topRowsQuery,
+		}, resSchema: "CredentialRiskList", successCode: "200", perm: authz.RiskRead, alsoRequires: requiredTenantPermissions(authz.CertsRead, authz.IdentitiesRead, authz.DiscoveryRead)},
+		{method: "GET", path: "/api/v1/risk/contextual-priorities", opID: "listContextualRiskPriorities", summary: "Prioritize credential risk with blast-radius context", handler: a.listContextualRiskPriorities, query: []param{topRowsQuery}, resSchema: "ContextualRiskPriorities", successCode: "200", perm: authz.RiskRead, alsoRequires: requiredTenantPermissions(authz.CertsRead, authz.IdentitiesRead, authz.DiscoveryRead, authz.AccessRead)},
 		{method: "POST", path: "/api/v1/cbom/scans/preview", opID: "previewCBOMScan", summary: "Normalize and explain an exact CBOM scan without connecting, reading files, or writing state", handler: a.previewCBOMScan, reqSchema: "CBOMScanRequest", resSchema: "CBOMScanPreview", successCode: "200", perm: authz.DiscoveryWrite},
 		{method: "POST", path: "/api/v1/cbom/scans", opID: "startCBOMScan", summary: "Run the same bounded CBOM plan over TLS endpoints and host crypto config", handler: a.startCBOMScan, reqSchema: "CBOMScanRequest", resSchema: "CBOMScan", successCode: "201", mutation: true, perm: authz.DiscoveryWrite},
-		{method: "GET", path: "/api/v1/cbom/assets", opID: "listCBOMAssets", query: []param{{name: "limit", typ: "integer", desc: "Maximum inventory certificate keys per page (1–100). Scan observations are independent of this page."}, {name: "cursor", typ: "string", desc: "The next_cursor from a previous certificate_keys page."}}, summary: "List CBOM scan observations and public keys retained in the certificate inventory", handler: a.listCBOMAssets, resSchema: "CBOMInventory", successCode: "200", perm: authz.RiskRead},
+		{method: "GET", path: "/api/v1/cbom/assets", opID: "listCBOMAssets", query: []param{{name: "limit", typ: "integer", desc: "Maximum inventory certificate keys per page (1–100). Scan observations are independent of this page."}, {name: "cursor", typ: "string", desc: "The next_cursor from a previous certificate_keys page."}}, summary: "List CBOM scan observations and public keys retained in the certificate inventory", handler: a.listCBOMAssets, resSchema: "CBOMInventory", successCode: "200", perm: authz.RiskRead, alsoRequires: requiredTenantPermissions(authz.DiscoveryRead)},
 		{method: "POST", path: "/api/v1/pqc/campaigns", opID: "startPQCMigrationCampaign", summary: "Start a core PQC migration tracking campaign", handler: a.startPQCMigrationCampaign, reqSchema: "PQCMigrationCampaignStartRequest", resSchema: "PQCMigrationCampaign", successCode: "201", mutation: true, perm: authz.DiscoveryWrite},
 		{method: "GET", path: "/api/v1/pqc/campaigns", opID: "listPQCMigrationCampaigns", summary: "List core PQC migration tracking campaigns", handler: a.listPQCMigrationCampaigns, query: page, resSchema: "PQCMigrationCampaignList", successCode: "200", perm: authz.RiskRead},
 		{method: "GET", path: "/api/v1/pqc/campaigns/{id}", opID: "getPQCMigrationCampaign", summary: "Get a core PQC migration tracking campaign", handler: a.getPQCMigrationCampaign, pathParams: idPath, resSchema: "PQCMigrationCampaign", successCode: "200", perm: authz.RiskRead},
@@ -1764,14 +2060,21 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/ai/status", opID: "aiStatus", summary: "Report the served AI runtime/model posture without leaking model endpoint secrets", handler: a.aiStatus, resSchema: "AIStatus", successCode: "200", perm: authz.GraphRead},
 		{method: "POST", path: "/api/v1/ai/query", opID: "aiQuery", summary: "Answer a typed semantic/NL query over the tenant's data (read-only, grounded)", handler: a.aiQuery, reqSchema: "AIQueryRequest", resSchema: "AIAnswer", successCode: "200", perm: authz.GraphRead},
 		{method: "POST", path: "/api/v1/ai/rca", opID: "aiRCA", summary: "Answer a grounded root-cause / NL question from cited tenant records (read-only)", handler: a.aiRCA, reqSchema: "RCARequest", resSchema: "AIAnswer", successCode: "200", perm: authz.GraphRead},
-		{method: "GET", path: "/api/v1/mcp/tools", opID: "listMCPTools", summary: "List the tenant-scoped MCP tools available to this caller", handler: a.mcpTools, resSchema: "MCPToolList", successCode: "200", perm: authz.MCPTools},
+		{method: "GET", path: "/api/v1/mcp/tools", opID: "listMCPTools", summary: "List the tenant-scoped MCP tools available to this caller", handler: a.mcpTools, query: []param{
+			{name: "q", typ: "string", desc: "words that must all occur in a tool's name, description or path, in any case; at most 200 characters"},
+			{name: "names", typ: "string", desc: "comma-separated exact tool names"},
+			{name: "set", typ: "string", desc: "all (the default) or everyday, the reviewed set of tools for daily certificate questions"},
+			{name: "limit", typ: "integer", desc: "most tools to list (1-100); total and truncated say what was left out"},
+			{name: "schemas", typ: "boolean", desc: "true adds input_schemas: one JSON Schema per listed tool, for the arguments of POST /api/v1/mcp/tools/{tool}"},
+		}, resSchema: "MCPToolList", successCode: "200", perm: authz.MCPTools},
 		{method: "POST", path: "/api/v1/mcp/tools/{tool}", opID: "callMCPTool", summary: "Invoke one MCP tool (read by default; guarded writes when enabled)", handler: a.mcpCall, pathParams: mcpToolPath, reqSchema: "MCPToolCall", resSchema: "MCPToolResult", successCode: "200", perm: authz.MCPTools},
 
-		{method: "GET", path: "/api/v1/agents", opID: "listAgents", summary: "List in-network agents", handler: a.listAgents, query: append([]param{{name: "name", typ: "string", desc: "Exact certificate-bound agent identity. Returns at most one agent and cannot be combined with a cursor."}}, page...), resSchema: "AgentList", successCode: "200", perm: authz.AgentsRead},
+		{method: "GET", path: "/api/v1/agents", opID: "listAgents", summary: "List in-network agents", handler: a.listAgents, query: append([]param{{name: "name", typ: "string", desc: "Exact certificate-bound agent identity. Returns at most one agent and cannot be combined with a search or a cursor."}, nameSearch}, wholePage...), resSchema: "AgentList", successCode: "200", perm: authz.AgentsRead},
 		{method: "POST", path: "/api/v1/agents/enrollment-tokens/preview", opID: "previewEnrollmentToken", summary: "Preview the exact agent identity, certificate roles, connection, permissions, and no-token boundary", handler: a.previewEnrollmentToken, reqSchema: "EnrollmentTokenRequest", reqOptional: true, resSchema: "EnrollmentPlanPreview", successCode: "200", perm: authz.AgentsWrite},
 		{method: "POST", path: "/api/v1/agents/enrollment-tokens", opID: "createEnrollmentToken", summary: "Mint a one-time agent bootstrap token", handler: a.createEnrollmentToken, reqSchema: "EnrollmentTokenRequest", reqOptional: true, resSchema: "EnrollmentToken", successCode: "201", mutation: true, sensitiveResponse: true, perm: authz.AgentsWrite},
 		{method: "POST", path: "/api/v1/agents/{id}/cert-revocations", opID: "revokeAgentCertificate", summary: "Revoke an agent mTLS certificate", handler: a.revokeAgentCertificate, pathParams: idPath, reqSchema: "AgentCertRevocationRequest", resSchema: "AgentCertRevocation", successCode: "201", mutation: true, perm: authz.AgentsWrite},
 		{method: "POST", path: "/api/v1/agents/{id}/offboard", opID: "offboardAgent", summary: "Offboard an agent, leave a tombstone, and reject future mTLS RPCs", handler: a.offboardAgent, pathParams: idPath, reqSchema: "AgentOffboardRequest", resSchema: "AgentOffboardResponse", successCode: "200", mutation: true, perm: authz.AgentsWrite},
+		{method: "POST", path: "/api/v1/agents/{id}/jobs/{job_id}/end", opID: "endAgentJob", summary: "End a job that an agent holds and will not report, for example after the agent left", handler: a.endAgentJob, pathParams: []param{pathUUID("id"), {name: "job_id", typ: "integer", desc: "the job number shown in the history and in the error that names the job"}}, reqSchema: "AgentJobEndRequest", resSchema: "AgentJobEndResponse", successCode: "200", mutation: true, perm: authz.AgentsWrite},
 		{method: "POST", path: "/api/v1/agents/{id}/roles", opID: "grantAgentRoles", summary: "Set the roles an agent's next certificate carries; its next renewal signs them", handler: a.grantAgentRoles, pathParams: idPath, reqSchema: "AgentRoleGrantRequest", resSchema: "Agent", successCode: "200", mutation: true, perm: authz.AgentsGrantRelay},
 
 		// Served secrets/identity surface (GAP-006): the secret store (CRUD + rotation,
@@ -1790,16 +2093,17 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/secrets/projects/{project}/rename", opID: "renameSecretProject", summary: "Rename a secrets project: its display name changes, its slug (which every secret name in it begins with) stays", handler: a.renameSecretProject, pathParams: []param{pathString("project", "secrets project slug")}, reqSchema: "SecretProjectRenameRequest", resSchema: "SecretProject", successCode: "200", mutation: true, perm: authz.AccessWrite},
 		{method: "POST", path: "/api/v1/secrets/projects/{project}/environments/{environment}/rename", opID: "renameSecretProjectEnvironment", summary: "Rename an environment of a secrets project: its display name changes, its slug stays", handler: a.renameSecretProjectEnvironment, pathParams: []param{pathString("project", "secrets project slug"), pathString("environment", "environment slug")}, reqSchema: "SecretProjectRenameRequest", resSchema: "SecretProject", successCode: "200", mutation: true, perm: authz.AccessWrite},
 		{method: "POST", path: "/api/v1/secrets/projects/{project}/environments", opID: "addSecretProjectEnvironment", summary: "Add an environment to a secrets project", handler: a.addSecretProjectEnvironment, pathParams: []param{pathString("project", "secrets project slug")}, reqSchema: "SecretProjectEnvironmentRequest", resSchema: "SecretProject", successCode: "200", mutation: true, perm: authz.AccessWrite},
-		{method: "PUT", path: "/api/v1/secrets/projects/{project}/members/{subject}", opID: "putSecretProjectMember", summary: "Grant a subject a role in a secrets project, optionally for listed environments only (access:write, or secrets:write as the project's admin within its own grant)", handler: a.putSecretProjectMember, pathParams: []param{pathString("project", "secrets project slug"), pathString("subject", "member subject")}, reqSchema: "SecretProjectMemberRequest", resSchema: "SecretProject", successCode: "200", mutation: true, perm: authz.SecretsMembersManage},
+		{method: "PUT", path: "/api/v1/secrets/projects/{project}/members/{subject}", opID: "putSecretProjectMember", summary: "Grant a subject a role in a secrets project, optionally for listed environments only. The project's administrators decide, within their own grant (secrets:write as the project's admin); a tenant administrator acts only for a project that has no administrator, with a reason", handler: a.putSecretProjectMember, pathParams: []param{pathString("project", "secrets project slug"), pathString("subject", "member subject")}, reqSchema: "SecretProjectMemberRequest", resSchema: "SecretProject", successCode: "200", mutation: true, perm: authz.SecretsMembersManage},
 		{method: "GET", path: "/api/v1/secrets/projects/{project}/members/{subject}/access", opID: "explainSecretProjectMemberAccess", summary: "Explain a subject's effective access to one project secret on each surface (native, Vault-compatible KV, secret:// reference), naming the layer that denies: its permission, its restricted-environment membership or the Vault ACL policies for its roles (A235-L4)", handler: a.explainSecretProjectMemberAccess, pathParams: []param{pathString("project", "secrets project slug"), pathString("subject", "subject whose access is explained")}, query: []param{{name: "secret", typ: "string", desc: "the secret's full name, <project>/<environment>/<key>", required: true}, {name: "action", typ: "string", desc: "read (default) or write"}}, resSchema: "SecretAccessExplain", successCode: "200", perm: authz.AccessRead},
-		{method: "DELETE", path: "/api/v1/secrets/projects/{project}/members/{subject}", opID: "deleteSecretProjectMember", summary: "Revoke a subject's access to a secrets project (access:write, or secrets:write as the project's admin within its own grant)", handler: a.deleteSecretProjectMember, pathParams: []param{pathString("project", "secrets project slug"), pathString("subject", "member subject")}, resSchema: "SecretProject", successCode: "200", mutation: true, perm: authz.SecretsMembersManage},
-		{method: "GET", path: "/api/v1/secrets/store", opID: "listSecrets", summary: "List application secret names (no values)", handler: a.listSecrets, query: page, resSchema: "SecretMetaList", successCode: "200", perm: authz.SecretsRead},
+		{method: "DELETE", path: "/api/v1/secrets/projects/{project}/members/{subject}", opID: "deleteSecretProjectMember", summary: "Revoke a subject's access to a secrets project. The project's administrators decide, within their own grant; a tenant administrator acts only for a project that has no administrator, with a reason", handler: a.deleteSecretProjectMember, pathParams: []param{pathString("project", "secrets project slug"), pathString("subject", "member subject")}, query: []param{{name: "reason", typ: "string", desc: "why a tenant administrator acts for a project that has no administrator (1-500 characters)"}}, resSchema: "SecretProject", successCode: "200", mutation: true, perm: authz.SecretsMembersManage},
+		{method: "GET", path: "/api/v1/secrets/store", opID: "listSecrets", summary: "List application secret names (no values)", handler: a.listSecrets, query: append([]param{nameSearch}, page...), resSchema: "SecretMetaList", successCode: "200", perm: authz.SecretsRead},
 		{method: "POST", path: "/api/v1/secrets/store/import", opID: "importSecrets", summary: "Atomically import up to 100 application secrets from one event", handler: a.importSecrets, reqSchema: "SecretImportRequest", resSchema: "SecretImportResponse", successCode: "201", mutation: true, perm: authz.SecretsWrite},
-		{method: "GET", path: "/api/v1/secrets/store/history/{name...}", opID: "getSecretVersion", summary: "Read one historical application-secret version", handler: a.getSecretVersion, pathParams: secretNamePath, query: []param{{name: "version", typ: "integer", desc: "historical version number to read"}}, resSchema: "SecretValue", successCode: "200", sensitiveResponse: true, perm: authz.SecretsRead},
+		{method: "GET", path: "/api/v1/secrets/store/history/{name...}", opID: "getSecretVersion", summary: "List a secret's versions with when each was written, by whom and by what; with a version, read that historical version", handler: a.getSecretVersion, pathParams: secretNamePath, query: []param{{name: "version", typ: "integer", desc: "historical version number to read; leave it out to list the versions without values"}}, resSchema: "SecretHistory", successCode: "200", sensitiveResponse: true, perm: authz.SecretsRead},
 		{method: "POST", path: "/api/v1/secrets/store/recover/{name...}", opID: "recoverSecretAt", summary: "Recover an application secret to a point in time", handler: a.recoverSecretAt, pathParams: secretNamePath, reqSchema: "SecretRecoverRequest", resSchema: "SecretMeta", successCode: "200", mutation: true, perm: authz.SecretsWrite},
 		{method: "POST", path: "/api/v1/secrets/rotations/preview", opID: "previewStaticSecretRotation", summary: "Preview the exact effect-free F37 connector secret-rotation plan", handler: a.previewStaticSecretRotation, reqSchema: "SecretRotationRequest", resSchema: "SecretRotationPreview", successCode: "200", perm: authz.SecretsWrite},
 		{method: "GET", path: "/api/v1/secrets/rotations", opID: "listStaticSecretRotations", summary: "List durable static-provider and dynamic-lease rotation commands", handler: a.listStaticSecretRotations, query: page, resSchema: "SecretStaticRotationList", successCode: "200", perm: authz.SecretsRead},
 		{method: "GET", path: "/api/v1/secrets/rotations/{id}", opID: "getStaticSecretRotation", summary: "Read one durable static-provider or dynamic-lease rotation command", handler: a.getStaticSecretRotation, pathParams: []param{{name: "id", typ: "string", format: "uuid"}}, resSchema: "SecretStaticRotation", successCode: "200", perm: authz.SecretsRead},
+		{method: "POST", path: "/api/v1/secrets/rotations/{id}/retire", opID: "retryStaticSecretRotationRetirement", summary: "Try the predecessor retirement of a rotation again", handler: a.retryStaticSecretRotationRetirement, pathParams: []param{{name: "id", typ: "string", format: "uuid"}}, resSchema: "SecretStaticRotation", successCode: "200", mutation: true, perm: authz.SecretsWrite},
 		{method: "POST", path: "/api/v1/secrets/rotations", opID: "rotateStaticSecret", summary: "Queue a connector, static-provider or dynamic-lease secret rotation", handler: a.rotateStaticSecret, reqSchema: "SecretRotationRequest", resSchema: "SecretRotation", successCode: "200", responseOverrides: map[string]Response{"503": secretRotationUnavailableResponse()}, mutation: true, perm: authz.SecretsWrite},
 		{method: "POST", path: "/api/v1/secrets/rotation-schedules", opID: "createSecretRotationSchedule", summary: "Create a scheduled connector, static-provider or dynamic-lease secret rotation", handler: a.createSecretRotationSchedule, reqSchema: "SecretRotationScheduleRequest", resSchema: "SecretRotationSchedule", successCode: "201", mutation: true, perm: authz.SecretsWrite},
 		{method: "GET", path: "/api/v1/secrets/rotation-schedules", opID: "listSecretRotationSchedules", summary: "List scheduled secret rotations", handler: a.listSecretRotationSchedules, query: page, resSchema: "SecretRotationScheduleList", successCode: "200", perm: authz.SecretsRead},
@@ -1813,7 +2117,7 @@ func (a *API) routes() []route {
 		{method: "GET", path: "/api/v1/secrets/workload-injection", opID: "getSecretWorkloadInjection", summary: "Report no-code workload secret-injection coverage", handler: a.secretWorkloadInjection, resSchema: "SecretWorkloadInjection", successCode: "200", perm: authz.SecretsRead},
 		{method: "GET", path: "/api/v1/secrets/unvaulted", opID: "getUnvaultedSecretPosture", summary: "Report unvaulted-secret detection and multi-vault visibility", handler: a.unvaultedSecrets, resSchema: "UnvaultedSecretPosture", successCode: "200", perm: authz.SecretsRead},
 		{method: "GET", path: "/api/v1/secrets/syncs/targets", opID: "listSecretSyncTargets", summary: "List built-in and configured secret-sync targets", handler: a.secretSyncTargets, resSchema: "SecretSyncTargetCatalog", successCode: "200", perm: authz.SecretsRead},
-		{method: "POST", path: "/api/v1/secrets/syncs/preview", opID: "previewSecretSync", summary: "Review an exact secret-sync plan without opening the value, writing, enqueueing, or contacting the target", handler: a.previewSecretSync, reqSchema: "SecretSyncRequest", resSchema: "SecretSyncPreview", successCode: "200", perm: authz.SecretsWrite},
+		{method: "POST", path: "/api/v1/secrets/syncs/preview", opID: "previewSecretSync", summary: "Review an exact secret-sync plan without writing or enqueueing. It reads the key at a readable target and compares the value only with what trstctl delivered there from a secret that the caller may read", handler: a.previewSecretSync, reqSchema: "SecretSyncRequest", resSchema: "SecretSyncPreview", successCode: "200", perm: authz.SecretsWrite},
 		{method: "POST", path: "/api/v1/secrets/syncs/workload-identity-sources", opID: "createSecretSyncWorkloadIdentitySource", summary: "Create a cloud workload-identity source for bounded secret-sync delivery", handler: a.createSecretSyncWorkloadIdentitySource, reqSchema: "SecretSyncWorkloadIdentitySourceRequest", resSchema: "SecretSyncWorkloadIdentitySource", successCode: "201", mutation: true, perm: authz.SecretsWrite},
 		{method: "GET", path: "/api/v1/secrets/syncs/workload-identity-sources", opID: "listSecretSyncWorkloadIdentitySources", summary: "List tenant secret-sync workload-identity sources and honest runtime status", handler: a.listSecretSyncWorkloadIdentitySources, resSchema: "SecretSyncWorkloadIdentitySourceList", successCode: "200", perm: authz.SecretsRead},
 		{method: "GET", path: "/api/v1/secrets/syncs/workload-identity-sources/{id}", opID: "getSecretSyncWorkloadIdentitySource", summary: "Get a tenant secret-sync workload-identity source", handler: a.getSecretSyncWorkloadIdentitySource, pathParams: idPath, resSchema: "SecretSyncWorkloadIdentitySource", successCode: "200", perm: authz.SecretsRead},
@@ -1857,8 +2161,8 @@ func (a *API) routes() []route {
 		{method: "POST", path: "/api/v1/secrets/shares", opID: "createShare", summary: "Create a reviewed one-time secret share (returns a bearer token once)", handler: a.createShare, reqSchema: "ShareRequest", resSchema: "ShareToken", successCode: "201", mutation: true, sensitiveResponse: true, perm: authz.SecretsWrite},
 		{method: "POST", path: "/api/v1/secrets/shares/redeem", opID: "redeemShare", summary: "Redeem a one-time secret share exactly once", handler: a.redeemShare, reqSchema: "ShareRedeemRequest", resSchema: "ShareValue", successCode: "200", mutation: true, sensitiveResponse: true, perm: authz.SecretsRead},
 
-		{method: "POST", path: "/api/v1/secrets/pki/preview", opID: "previewPKISecret", summary: "Preview exact PKI issuance prerequisites, custody, effects, recovery, and verification without signing", handler: a.previewPKISecret, reqSchema: "PKISecretRequest", resSchema: "PKISecretPreview", successCode: "200", perm: authz.SecretsWrite},
-		{method: "POST", path: "/api/v1/secrets/pki", opID: "issuePKISecret", summary: "Sign a requester CSR or issue a deprecated server-generated PKI keypair", handler: a.issuePKISecret, reqSchema: "PKISecretRequest", resSchema: "PKISecret", successCode: "201", mutation: true, sensitiveResponse: true, perm: authz.SecretsWrite},
+		{method: "POST", path: "/api/v1/secrets/pki/preview", opID: "previewPKISecret", summary: "Preview exact PKI issuance prerequisites, custody, effects, recovery, and verification without signing", handler: a.previewPKISecret, reqSchema: "PKISecretRequest", resSchema: "PKISecretPreview", successCode: "200", perm: authz.SecretsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
+		{method: "POST", path: "/api/v1/secrets/pki", opID: "issuePKISecret", summary: "Sign a requester CSR or issue a deprecated server-generated PKI keypair", handler: a.issuePKISecret, reqSchema: "PKISecretRequest", resSchema: "PKISecret", successCode: "201", mutation: true, sensitiveResponse: true, perm: authz.SecretsWrite, alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "POST", path: "/api/v1/secrets/login/preview", opID: "previewMachineLogin", summary: "Preview one exact machine-login method, lifetime, effects, recovery, and verification without receiving a credential", handler: a.previewMachineLogin, reqSchema: "MachineLoginPreviewRequest", resSchema: "MachineLoginPreview", successCode: "200", perm: authz.SecretsRead},
 		{method: "POST", path: "/api/v1/secrets/login", opID: "machineLogin", summary: "Exchange a machine credential for a scoped workload session", handler: a.machineLogin, reqSchema: "MachineLoginRequest", resSchema: "MachineLoginResponse", successCode: "200", mutation: true, sensitiveResponse: true},
 		// C-S2 (DA-02): read-only projection of the configured machine-auth
@@ -1928,15 +2232,24 @@ func (a *API) routes() []route {
 	// the split the budget asks for rather than a waiver.
 	routes = append(routes, a.extractedRouteGroups()...)    // see routes_ownership.go
 	routes = append(routes, a.caHierarchyRoutes(idPath)...) // see routes_ca_hierarchy.go
-	routes = append(routes, a.kmipClientRoutes(idPath)...)  // see kmip_clients.go
-	routes = append(routes, a.oidcIssuerRoutes()...)        // see oidc_issuer.go
-	routes = append(routes, a.workloadJWTKeyRoutes()...)    // see workload_jwt_keys.go
-	routes = append(routes, a.slackAppRoutes()...)          // see slack_app.go
+	routes = append(routes, a.caSignedIntermediateRoutes()...)
+	routes = append(routes, a.kmipClientRoutes(idPath)...) // see kmip_clients.go
+	routes = append(routes, a.oidcIssuerRoutes()...)       // see oidc_issuer.go
+	routes = append(routes, a.workloadJWTKeyRoutes()...)   // see workload_jwt_keys.go
+	routes = append(routes, a.slackAppRoutes()...)         // see slack_app.go
 	routes = append(routes, a.codeSigningRoutes()...)
 	routes = append(routes, a.accessBundleRoutes()...)        // see access_bundles.go
+	routes = append(routes, a.orderedRolloutRoutes()...)      // see ordered_rollouts.go
 	routes = append(routes, a.pamTemplateRoutes()...)         // see pam_templates.go
 	routes = append(routes, a.pamSignInRoutes()...)           // see pam_signins.go
 	routes = append(routes, a.pamRecordingSearchRoutes()...)  // see pam_recording_search.go
+	routes = append(routes, a.estateRoutes()...)              // see estate.go
+	routes = append(routes, a.cmdbSyncRoutes()...)            // see cmdbsync.go
+	routes = append(routes, a.pamCaseRoutes()...)             // see pamcases.go
+	routes = append(routes, a.accessCampaignRoutes()...)      // see access_campaigns.go
+	routes = append(routes, a.policyFleetRoutes()...)         // see policyfleet.go
+	routes = append(routes, a.adcsForestsRoutes()...)         // see adcsforests.go
+	routes = append(routes, a.applianceHSMRoutes()...)        // see appliancehsm.go
 	routes = append(routes, a.pamAccountFlagRoutes()...)      // see pam_account_flags.go
 	routes = append(routes, a.nhiReviewResultRoutes()...)     // see nhi_access_review_generate.go
 	routes = append(routes, a.pamDiscoveryRoutes()...)        // see pam_discovery.go
@@ -1944,16 +2257,21 @@ func (a *API) routes() []route {
 	routes = append(routes, a.pamAutoApprovalRuleRoutes()...) // see pam_auto_approval_rules.go
 	routes = append(routes, a.pamCommandRuleRoutes()...)
 	routes = append(routes, a.cloudMachineChangeRoutes()...)
-	routes = append(routes, a.pamFolderRoutes()...)       // see pam_folders.go
-	routes = append(routes, a.pamGatewayPoolRoutes()...)  // see pam_gateway_pools.go
-	routes = append(routes, a.pamBrowserRoutes()...)      // see pam_browser.go
-	routes = append(routes, a.switchingImportRoutes()...) // see switching_imports.go
-	routes = append(routes, a.switchingWaveRoutes()...)   // see switching_waves.go
-	routes = append(routes, a.adcsDecisionRoutes()...)    // see adcs_decisions.go
-	routes = append(routes, a.mdmCheckInRoutes()...)      // see mdm_check_ins.go
-	routes = append(routes, a.mdmCheckInWaveRoutes()...)  // see mdm_check_in_waves.go
-	routes = append(routes, a.factoryBatchRoutes()...)    // see factory_batches.go
-	routes = append(routes, a.incidentCloseRoutes()...)   // see incident_close.go
+	routes = append(routes, a.pamFolderRoutes()...)        // see pam_folders.go
+	routes = append(routes, a.pamGatewayPoolRoutes()...)   // see pam_gateway_pools.go
+	routes = append(routes, a.pamBrowserRoutes()...)       // see pam_browser.go
+	routes = append(routes, a.switchingImportRoutes()...)  // see switching_imports.go
+	routes = append(routes, a.keyStorageRoutes(idPath)...) // see key_storage.go
+	routes = append(routes, a.switchingWaveRoutes()...)    // see switching_waves.go
+	routes = append(routes, a.issuerMoveRoutes()...)       // see issuer_moves.go
+	routes = append(routes, a.hostFileRoutes()...)         // see host_files.go
+	routes = append(routes, a.adcsDecisionRoutes()...)     // see adcs_decisions.go
+	routes = append(routes, a.mdmCheckInRoutes()...)       // see mdm_check_ins.go
+	routes = append(routes, a.mdmCheckInWaveRoutes()...)   // see mdm_check_in_waves.go
+	routes = append(routes, a.factoryBatchRoutes()...)     // see factory_batches.go
+	routes = append(routes, a.incidentCloseRoutes()...)    // see incident_close.go
+	routes = append(routes, a.compromiseIncidentRoutes()...)
+	routes = append(routes, a.ticketRoutes()...)          // see itsm.go
 	routes = append(routes, a.keyVaultDisableRoutes()...) // see key_vault_disable.go
 	routes = append(routes, a.platformRoutes()...)
 	routes = append(routes, a.extensionRouteRegistry(a.coreRoutes, false)...)
@@ -2029,8 +2347,9 @@ type ctxKey int
 
 const (
 	principalCtxKey ctxKey = iota
+	// requestSourceKey holds "console" or "api", the way the request came in.
+	requestSourceKey
 	tenantCipherCtxKey
-	tenantCipherLeaseCtxKey
 )
 
 // tenant returns the tenant the request operates in. For a guarded route the
@@ -2090,6 +2409,9 @@ func (a *API) RequestPrincipal(r *http.Request) (authz.Principal, error) {
 func (a *API) resolvePrincipal(r *http.Request) (authz.Principal, error) {
 	if tok := bearerTokenBytes(r); len(tok) > 0 {
 		defer secret.Wipe(tok)
+		if auth.IsAssistantKey(tok) {
+			return a.assistantPrincipal(r, tok)
+		}
 		if bytes.HasPrefix(tok, []byte(auth.TokenPrefix)) {
 			if a.store == nil {
 				return authz.Principal{}, errors.New("api: no token store configured")
@@ -2100,6 +2422,10 @@ func (a *API) resolvePrincipal(r *http.Request) (authz.Principal, error) {
 			}
 			rec, err := a.store.LookupAPITokenByHash(r.Context(), hash)
 			if err != nil {
+				// A datastore that cannot answer is not an unknown token.
+				if store.IsUnavailable(err) || store.IsBusy(err) {
+					return authz.Principal{}, err
+				}
 				if store.IsNotFound(err) {
 					// Unknown ordinary tokens get a second lookup only after the
 					// authority-bearing table missed. A decoy never gets a principal.
@@ -2128,6 +2454,7 @@ func (a *API) resolvePrincipal(r *http.Request) (authz.Principal, error) {
 			}
 			if rec.ExpiresAt != nil {
 				principal.TokenExpiresAt = *rec.ExpiresAt
+				principal.TokenEndsSoon = rec.EndsSoon(time.Now())
 			}
 			principal.TokenID = rec.ID
 			principal.HostOrigin = rec.EffectiveOrigin() == store.APITokenOriginHostCLI
@@ -2141,7 +2468,11 @@ func (a *API) resolvePrincipal(r *http.Request) (authz.Principal, error) {
 		}
 	}
 	if a.auth != nil {
-		if sess, ok := a.sessionFrom(r); ok {
+		sess, ok, err := a.sessionLookup(r)
+		if err != nil {
+			return authz.Principal{}, err
+		}
+		if ok {
 			return a.sessionPrincipal(r.Context(), sess)
 		}
 	}
@@ -2167,7 +2498,11 @@ func (a *API) sessionPrincipal(ctx context.Context, sess auth.Session) (authz.Pr
 			grants = append(grants, authz.Grant{Role: role, Scope: authz.Scope{TenantID: sess.TenantID}})
 		}
 	}
-	principal := authz.Principal{TenantID: sess.TenantID, Subject: sess.Subject, Grants: grants}
+	principal := authz.Principal{TenantID: sess.TenantID, Subject: sess.Subject, Grants: grants,
+		ProviderWork: sess.Source == providerWorkSource}
+	if principal.ProviderWork {
+		principal.ProviderWorkID, principal.ProviderWorkEnds = sess.ProviderWorkID, time.Unix(sess.ExpiresAt, 0).UTC()
+	}
 	if sess.AuthTime > 0 {
 		principal.AuthTime = time.Unix(sess.AuthTime, 0).UTC()
 	}
@@ -2175,7 +2510,8 @@ func (a *API) sessionPrincipal(ctx context.Context, sess auth.Session) (authz.Pr
 }
 
 func (a *API) sessionRoleNames(ctx context.Context, sess auth.Session) ([]string, error) {
-	if a.store == nil || sess.TenantID == "" || sess.Subject == "" {
+	// A provider's person is no member: the work session alone says which role they have.
+	if a.store == nil || sess.TenantID == "" || sess.Subject == "" || sess.Source == providerWorkSource {
 		return append([]string(nil), sess.Roles...), nil
 	}
 	roles, status, bound, found, pending, err := a.store.MemberSessionAuthorityWithSource(ctx, sess.TenantID, sess.Subject)
@@ -2252,9 +2588,33 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 				a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "credential detector unavailable"))
 				return
 			}
+			// The credential could not be checked because the datastore is
+			// down or saturated: retryable, not a refused credential.
+			if errors.Is(err, errProviderSilent) {
+				a.signInEnded(w, r, err)
+				return
+			}
+			if store.IsUnavailable(err) {
+				writeDatastoreUnavailable(a, w)
+				return
+			}
+			if store.IsBusy(err) {
+				writeDatastoreBusy(a, w)
+				return
+			}
+			if errors.Is(err, errAssistantKeyElsewhere) {
+				a.writeProblem(w, problem.New(http.StatusForbidden, assistantKeyElsewhere))
+				return
+			}
 			a.writeProblem(w, problemUnauthorized())
 			return
 		}
+		if principal.TokenEndsSoon {
+			// Whatever uses the token stops when it ends, and nobody may be looking
+			// at it. trstctl-cli and the Kubernetes controller repeat this.
+			w.Header().Set("Trstctl-Token-Expires", principal.TokenExpiresAt.UTC().Format(time.RFC3339))
+		}
+		a.noteRevocationGap(w, r)
 		if !tenantHeaderMatchesPrincipal(r, principal) {
 			a.writeProblem(w, problem.New(http.StatusForbidden, "authenticated tenant does not match X-Tenant-ID"))
 			return
@@ -2270,6 +2630,14 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 		if !a.enforceCSRF(w, r) {
 			return
 		}
+		// A route scope may need to know whose token is asking (a limited token).
+		r = r.WithContext(a.barProviderWrites(context.WithValue(r.Context(), principalCtxKey, principal), principal))
+		if principal.TokenLimit.IsSet() && perm != authz.CertsIssue {
+			// A limited token holds nothing else, so the request is not read for it.
+			w.Header().Set("X-Trstctl-Audit-Status", a.denialAudit.record(r, principal, perm))
+			a.writeProblem(w, limitedDenial(principal))
+			return
+		}
 		target, err := a.requestTargetScope(principal, r, scope)
 		if err != nil {
 			a.writeError(w, err)
@@ -2277,6 +2645,14 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 		}
 		if !principal.Can(perm, target) {
 			w.Header().Set("X-Trstctl-Audit-Status", a.denialAudit.record(r, principal, perm))
+			if principal.TokenLimit.IsSet() {
+				a.writeProblem(w, limitedDenial(principal))
+				return
+			}
+			if principal.ProviderWork && slices.Contains(providerWorkRefusedPermissions, perm) {
+				a.writeError(w, errStatus(http.StatusForbidden, providerWorkRefusal))
+				return
+			}
 			a.writeProblem(w, deniedRoutePermission(perm))
 			return
 		}
@@ -2321,7 +2697,14 @@ func (a *API) guard(perm authz.Permission, scope routeScope, h http.HandlerFunc)
 			return
 		}
 		defer release()
-		ctx := context.WithValue(historyCtx, principalCtxKey, principal)
+		ctx := a.barProviderWrites(context.WithValue(historyCtx, principalCtxKey, principal), principal)
+		ctx = barAssistantWrites(ctx, principal)
+		// A signed-in browser sends a session cookie; everything else presents a token.
+		source := "console"
+		if r.Header.Get("Authorization") != "" {
+			source = "api"
+		}
+		ctx = context.WithValue(ctx, requestSourceKey, source)
 		ctx = events.ContextWithActor(ctx, events.Actor{Subject: principal.Subject, Roles: principalRoles(principal)})
 		h(w, r.WithContext(ctx))
 	}
@@ -2335,4 +2718,17 @@ func noStoreResponse(next http.HandlerFunc) http.HandlerFunc {
 		w.Header().Set("Cache-Control", "no-store")
 		next(w, r)
 	}
+}
+
+// eventProjector is the projector for an event that a handler has just
+// appended. It is the deployment's, which carries the protected receipt key;
+// a bare projector is only the fallback of an API assembled without one.
+func (a *API) eventProjector() *projections.Projector {
+	if a.projector != nil {
+		return a.projector
+	}
+	if a.secrets != nil && a.secrets.be.Projector != nil {
+		return a.secrets.be.Projector
+	}
+	return projections.New(a.store)
 }

@@ -24,6 +24,44 @@ func (s *Store) AllCertificatesPresent(ctx context.Context, tenantID string, ids
 	return present, err
 }
 
+// ClaimedIdentity is the identity that manages a certificate because an operator
+// claimed the certificate's discovery finding into it.
+type ClaimedIdentity struct {
+	CertificateID string
+	IdentityID    string
+	OwnerID       string
+}
+
+// ClaimedIdentitiesOfCertificates names, for each of the certificates that an
+// operator claimed, the identity that holds the claim. A retired identity manages
+// nothing and is left out.
+func (s *Store) ClaimedIdentitiesOfCertificates(ctx context.Context, tenantID string, certificateIDs []string) ([]ClaimedIdentity, error) {
+	out := []ClaimedIdentity{}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT DISTINCT ON (c.id) c.id::text, i.id::text, coalesce(i.owner_id::text, '')
+			  FROM certificates c
+			  JOIN discovery_findings f ON f.tenant_id = c.tenant_id AND f.fingerprint = c.fingerprint
+			                           AND f.managed_identity_id IS NOT NULL
+			  JOIN identities i ON i.tenant_id = f.tenant_id AND i.id = f.managed_identity_id
+			 WHERE c.tenant_id = $1 AND c.id = ANY($2::uuid[]) AND i.status NOT IN ('retired','handed_over')
+			 ORDER BY c.id, f.discovered_at DESC`, tenantID, certificateIDs)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var item ClaimedIdentity
+			if err := rows.Scan(&item.CertificateID, &item.IdentityID, &item.OwnerID); err != nil {
+				return err
+			}
+			out = append(out, item)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 // OwnershipAssignment is the current projection of the most specific owner
 // decision for one canonical NHI inventory record. The event log retains the
 // attributed reason and every prior decision; this row answers only who owns
@@ -76,12 +114,25 @@ func (s *Store) ListOwnershipAssignments(ctx context.Context, tenantID string) (
 // browser cannot disagree about the effective owner.
 func (s *Store) ApplyOwnershipAssignmentTx(ctx context.Context, tx pgx.Tx, item OwnershipAssignment) error {
 	sequence := int64(item.LastEventSeq) // #nosec G115 -- event sequences fit PostgreSQL bigint
+	// The first explicit override may simply confirm an owner recorded on
+	// import or issuance. Version zero is the original native assignment.
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO ownership_assignments
-		       (tenant_id, inventory_id, source, owner_id, assigned_at, source_event_id, last_event_seq)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		       (tenant_id, inventory_id, source, owner_id, assigned_at, source_event_id, last_event_seq, owner_since_seq)
+		VALUES ($1, $2, $3, $4, $5, $6, $7::bigint,
+		        CASE $3
+		          WHEN 'certificate' THEN CASE WHEN EXISTS (
+		            SELECT 1 FROM certificates c WHERE c.tenant_id=$1 AND c.id=split_part($2,'/',2)::uuid AND c.owner_id=$4
+		          ) THEN 0::bigint ELSE $7::bigint END
+		          WHEN 'identity' THEN CASE WHEN EXISTS (
+		            SELECT 1 FROM identities i WHERE i.tenant_id=$1 AND i.id=split_part($2,'/',2)::uuid AND i.owner_id=$4
+		          ) THEN 0::bigint ELSE $7::bigint END
+		          ELSE $7::bigint END)
 		ON CONFLICT (tenant_id, inventory_id) DO UPDATE
 		   SET source = EXCLUDED.source,
+		       owner_since_seq = CASE WHEN ownership_assignments.owner_id = EXCLUDED.owner_id
+		                              THEN coalesce(ownership_assignments.owner_since_seq, ownership_assignments.last_event_seq)
+		                              ELSE EXCLUDED.last_event_seq END,
 		       owner_id = EXCLUDED.owner_id,
 		       assigned_at = EXCLUDED.assigned_at,
 		       source_event_id = EXCLUDED.source_event_id,
@@ -127,7 +178,7 @@ func (s *Store) ApplyOwnershipAssignmentTx(ctx context.Context, tx pgx.Tx, item 
 		if ref == "" {
 			return fmt.Errorf("store: ownership assignment has an empty certificate reference")
 		}
-		native, err := tx.Exec(ctx, `UPDATE certificates SET owner_id = $3 WHERE tenant_id = $1 AND id = $2`, item.TenantID, ref, item.OwnerID)
+		native, err := tx.Exec(ctx, `UPDATE certificates SET owner_id = $3, proposed_owner_id = NULL WHERE tenant_id = $1 AND id = $2`, item.TenantID, ref, item.OwnerID)
 		if err != nil {
 			return err
 		}

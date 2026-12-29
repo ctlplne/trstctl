@@ -33,6 +33,11 @@ data:
       token    = var.trstctl_token
     }
 
+    resource "trstctl_owner" "deploy_hook" {
+      kind = "team"
+      name = "deploy-hook"
+    }
+
     resource "trstctl_profile" "web_server" {
       name = "web-server"
       spec_json = jsonencode({
@@ -41,12 +46,7 @@ data:
       })
     }
 
-    resource "trstctl_pki_certificate" "deploy_hook" {
-      common_name = "deploy-hook.service"
-      ttl_seconds = 900
-    }
-
     resource "trstctl_secret" "database_password" {
-      name      = "apps/deploy-hook/database-password"
-      plaintext = "replace-me-from-ci-secret"
+      name  = "apps/deploy-hook/database-password"
+      value = "replace-me-from-ci-secret"
     }

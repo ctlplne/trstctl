@@ -182,7 +182,7 @@ func TestHostExecutorBindsHAProxyMaterialToCertificateAndKey(t *testing.T) {
 		key                     []byte
 	}{
 		{"wrong fingerprint", strings.Repeat("0", 64), "fingerprint", key},
-		{"wrong key", info.SHA256Fingerprint, "does not match", otherKey},
+		{"wrong key", info.SHA256Fingerprint, "does not belong to the certificate", otherKey},
 		{"trailing key data", info.SHA256Fingerprint, "private key", append(append([]byte(nil), key...), []byte("extra data\n")...)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

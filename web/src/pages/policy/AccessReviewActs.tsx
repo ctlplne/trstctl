@@ -1,3 +1,4 @@
+import { receivedText } from "@/lib/receivedText";
 import { type FormEvent, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -12,7 +13,7 @@ import { apiProblemMessage } from "@/lib/apiProblem";
 // instead of a hand-typed list, a revoke decision revokes the credential once
 // and its item closes only on evidence, and a keep decision renews the owner's
 // attestation with a next review date.
-type Source = "graph_reachers" | "stale_owner_attestation" | "pam_accounts";
+type Source = "people_and_keys" | "graph_reachers" | "stale_owner_attestation" | "pam_accounts";
 
 export function AccessReviewGenerate({ onGenerated }: { onGenerated: (campaignId: string) => void }) {
   const { t } = useTranslation();
@@ -81,6 +82,7 @@ export function AccessReviewGenerate({ onGenerated }: { onGenerated: (campaignId
       <Field label={t("policy.nhiReview.generate.source")} className="lg:col-span-2">
         {(control) => (
           <Select {...control} value={form.source} onChange={(event) => change({ source: event.target.value as Source })}>
+            <option value="people_and_keys">{t("policy.nhiReview.generate.sourcePeople")}</option>
             <option value="graph_reachers">{t("policy.nhiReview.generate.sourceGraph")}</option>
             <option value="stale_owner_attestation">{t("policy.nhiReview.generate.sourceStale")}</option>
             <option value="pam_accounts">{t("policy.nhiReview.generate.sourcePAM")}</option>
@@ -101,6 +103,8 @@ export function AccessReviewGenerate({ onGenerated }: { onGenerated: (campaignId
             />
           )}
         </Field>
+      ) : form.source === "people_and_keys" ? (
+        <p className="text-muted-foreground lg:col-span-4">{t("policy.nhiReview.generate.peopleHelp")}</p>
       ) : form.source === "pam_accounts" ? (
         <p className="text-muted-foreground lg:col-span-4">{t("policy.nhiReview.generate.pamHelp")}</p>
       ) : (
@@ -125,6 +129,45 @@ export function AccessReviewGenerate({ onGenerated }: { onGenerated: (campaignId
   );
 }
 
+// The references of a person's reach, written by the certification campaign:
+// type, target, role, state, approvers, approval ID and day, joined by "|".
+const REACH_PREFIX = "pam-reach:";
+const REACH_PERIOD_PREFIX = "pam-reach-period:";
+const REACH_EMERGENCY_PREFIX = "pam-reach-emergency:";
+const REACH_MORE_PREFIX = "pam-reach-more:";
+// A person for whom the review had no item of their own: name, how many, and "emergency".
+const REACH_PERSON_PREFIX = "pam-reach-person:";
+
+interface ReachLine {
+  kind: string;
+  target: string;
+  role: string;
+  state: string;
+  approvers: string;
+  approval: string;
+  date: string;
+}
+
+function parseReach(raw: string): ReachLine {
+  const [kind = "", target = "", role = "", state = "", approvers = "", approval = "", date = ""] = raw.split("|");
+  return { kind, target, role, state, approvers: approvers.split(",").filter(Boolean).join(", "), approval, date };
+}
+
+function reachMessage(line: ReachLine) {
+  if (!line.approvers) return "policy.nhiReview.reach.lineWithoutApproval";
+  return line.role ? "policy.nhiReview.reach.line" : "policy.nhiReview.reach.lineWithoutRole";
+}
+
+function periodNote(raw: string, several: boolean, t: ReturnType<typeof useTranslation>["t"]): string {
+  const [from = "", to = ""] = raw.split("/");
+  return t(several ? "policy.nhiReview.reach.peoplePeriod" : "policy.nhiReview.reach.period", { from, to });
+}
+
+function personNote(raw: string, t: ReturnType<typeof useTranslation>["t"]): string {
+  const [name = "", count = "0", emergency = ""] = raw.split("|");
+  return t(emergency ? "policy.nhiReview.reach.personEmergency" : "policy.nhiReview.reach.person", { name, count: Number(count) });
+}
+
 // AccessReviewOutcome says what a decision did: for a revoke, whether trstctl
 // requested the credential's revoke, left it to its own revocation, failed, or
 // closed the item on evidence; for a keep, the next review date.
@@ -135,6 +178,9 @@ export function AccessReviewGenerate({ onGenerated }: { onGenerated: (campaignId
 export function AccessReviewItemEvidence({ refs }: { refs: string[] }) {
   const { t, formatDateTime } = useTranslation();
   const plain: string[] = [];
+  const reach: ReachLine[] = [];
+  let reachPeriod = "";
+  const reachTail: string[] = [];
   const rights = { login: "", grants: "", read: "", unknown: "", notRead: false };
   for (const ref of refs) {
     if (ref.startsWith("graph:rights-login:")) rights.login = ref.slice("graph:rights-login:".length);
@@ -142,6 +188,16 @@ export function AccessReviewItemEvidence({ refs }: { refs: string[] }) {
     else if (ref.startsWith("graph:rights-unknown:")) rights.unknown = ref.slice("graph:rights-unknown:".length);
     else if (ref === "graph:rights-not-read") rights.notRead = true;
     else if (ref.startsWith("graph:rights:")) rights.grants = ref.slice("graph:rights:".length);
+    else if (ref.startsWith(REACH_PREFIX)) reach.push(parseReach(ref.slice(REACH_PREFIX.length)));
+    else if (ref.startsWith(REACH_PERSON_PREFIX)) reachTail.push(personNote(ref.slice(REACH_PERSON_PREFIX.length), t));
+    else if (ref.startsWith(REACH_PERIOD_PREFIX))
+      reachPeriod = periodNote(
+        ref.slice(REACH_PERIOD_PREFIX.length),
+        refs.some((other) => other.startsWith(REACH_PERSON_PREFIX)),
+        t,
+      );
+    else if (ref.startsWith(REACH_EMERGENCY_PREFIX)) reachTail.push(t("policy.nhiReview.reach.emergency", { count: ref.slice(REACH_EMERGENCY_PREFIX.length) }));
+    else if (ref.startsWith(REACH_MORE_PREFIX)) reachTail.push(t("policy.nhiReview.reach.more", { count: ref.slice(REACH_MORE_PREFIX.length) }));
     else plain.push(ref);
   }
   let line: string | null = null;
@@ -159,6 +215,25 @@ export function AccessReviewItemEvidence({ refs }: { refs: string[] }) {
   return (
     <>
       {plain.length > 0 ? <p>{plain.join(", ")}</p> : null}
+      {reach.length > 0 || reachPeriod || reachTail.length > 0 ? (
+        <div className="grid gap-1 text-xs">
+          {reachPeriod ? <p className="font-medium">{reachPeriod}</p> : null}
+          {reach.length > 0 ? (
+            <ul className="grid gap-1">
+              {reach.map((line) => (
+                <li key={`${line.approval}-${line.target}-${line.role}`} className="break-words">
+                  {t(reachMessage(line), { ...line })}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {reachTail.map((line) => (
+            <p key={line} className="font-medium">
+              {line}
+            </p>
+          ))}
+        </div>
+      ) : null}
       {line ? <p className="mt-1 text-xs">{line}</p> : null}
     </>
   );
@@ -268,7 +343,7 @@ export function AccessReviewSignedResult({ campaignId, completed }: { campaignId
     setMessage(null);
     try {
       const signed = await api.nhiReviewResult(campaignId);
-      const blob = new Blob([JSON.stringify(signed, null, 2)], { type: "application/json" });
+      const blob = new Blob([receivedText(signed)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;

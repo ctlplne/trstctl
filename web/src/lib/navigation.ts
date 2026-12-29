@@ -1,3 +1,6 @@
+import { paidConsole } from "@paid-console";
+import { withPaidNavigation } from "@/edition/navigation";
+import { reviewPermissions } from "@/lib/approvalQueue";
 import type { MessageKey } from "@/i18n/messages";
 import type { CanonicalCapabilityID, CanonicalTool } from "@/lib/feature-contracts.gen";
 
@@ -36,6 +39,8 @@ export interface NavItem {
   labelKey: MessageKey;
   icon: NavIcon;
   end?: boolean;
+  /** The row this one belongs to. The menu shows it below that row, and only while that page or this one is open. */
+  under?: string;
   mode: "real" | "disclosure";
   featureIds: CanonicalCapabilityID[];
 }
@@ -109,7 +114,7 @@ export interface NavModule {
  *     tabs stay.
  * Splitting a lens into a route (or vice versa) is an IA change: update this
  * comment, the guards, and the docs in the same PR. */
-export const navSpaces: NavSpace[] = [
+const coreSpaces: NavSpace[] = [
   {
     id: "discovery",
     labelKey: "nav.space.discovery",
@@ -136,6 +141,14 @@ export const navSpaces: NavSpace[] = [
         labelKey: "nav.group.issueAutomate",
         items: [
           { to: "/request", labelKey: "nav.item.requestCredential", icon: "key", mode: "real", featureIds: ["F4", "F33"] },
+          {
+            to: "/ordered-rollouts",
+            labelKey: "nav.item.orderedRollouts",
+            searchDescriptionKey: "command.route.orderedRollouts",
+            icon: "connector",
+            mode: "real",
+            featureIds: ["F7", "F27"],
+          },
           { to: "/profiles", labelKey: "nav.item.profiles", icon: "profile", mode: "real", featureIds: ["F53"] },
           { to: "/ca-hierarchy", labelKey: "nav.item.caHierarchy", icon: "certificate", mode: "real", featureIds: ["F26", "F48"] },
           {
@@ -161,6 +174,7 @@ export const navSpaces: NavSpace[] = [
         items: [
           { to: "/workloads", labelKey: "nav.item.workloads", icon: "spiffe", mode: "real", featureIds: ["F25", "F30", "F61"] },
           { to: "/identities", labelKey: "nav.item.identities", icon: "identity", mode: "real", featureIds: ["F4", "F6", "F59"] },
+          { to: "/identities/all", labelKey: "allIdentities.title", icon: "identity", mode: "real", featureIds: ["F59"] },
         ],
       },
       {
@@ -276,6 +290,7 @@ export const navSpaces: NavSpace[] = [
         labelKey: "nav.group.adminConsole",
         items: [
           { to: "/admin/access", labelKey: "platform.tabs.access", icon: "platform", mode: "real", featureIds: ["F8", "F13"] },
+          { to: "/admin/privileged-access", labelKey: "nav.item.privilegedAccess", icon: "platform", mode: "real", featureIds: ["F8"] },
           { to: "/admin/agent-access", labelKey: "nav.item.agentAccess", icon: "platform", mode: "real", featureIds: ["F8"] },
           {
             to: "/admin/system",
@@ -294,6 +309,8 @@ export const navSpaces: NavSpace[] = [
     ],
   },
 ];
+
+export const navSpaces: NavSpace[] = withPaidNavigation(coreSpaces, paidConsole.navigation);
 
 /** navModules: derived module view of the spaces (routes + feature union), kept
  * so the S-B1 helpers (moduleForRoute, surfaceModule, audit lenses) and their
@@ -395,6 +412,7 @@ export const appRoutePaths = [
   "/trust-operations",
   "/certificates",
   "/identities",
+  "/identities/all",
   "/owners",
   "/agents",
   "/discovery",
@@ -414,6 +432,7 @@ export const appRoutePaths = [
   "/secrets/scanning",
   "/secrets/sync",
   "/connectors",
+  "/ordered-rollouts",
   "/policy",
   "/changes",
   "/risk",
@@ -431,6 +450,7 @@ export const appRoutePaths = [
   "/assistant",
   "/wizard",
   "/admin/access",
+  "/admin/privileged-access",
   "/admin/agent-access",
   "/admin/system",
   "/admin/editions",
@@ -441,20 +461,31 @@ export const appRoutePaths = [
   "/journeys",
 ] as const;
 
+/** The Core's addresses and those of the pages that the paid console adds in the console frame. */
+export const consoleRoutePaths: readonly string[] = [
+  ...appRoutePaths,
+  ...paidConsole.routes.filter((route) => route.plane === "shell").map((route) => route.path),
+];
+
 const routePermissionAny: Record<string, string[]> = {
   "/": ["certs:read", "identities:read", "risk:read"],
   "/trust-operations": ["risk:read", "incidents:read", "owners:read", "notifications:read", "audit:read", "access:read"],
   "/agents": ["agents:read"],
-  "/approvals": ["certs:issue", "secrets:write", "keys:approve", "access:approve", "profiles:read"],
-  "/assistant": ["graph:read"],
+  "/approvals": [...reviewPermissions, "profiles:read"],
+  "/assistant": ["mcp:tools"],
   "/audit": ["audit:read"],
   "/ca-hierarchy": ["issuers:read"],
   "/certificates": ["certs:read"],
   "/codesign": ["keys:write"],
   "/connectors": ["connectors:read"],
+  "/ordered-rollouts": ["connectors:read"],
   "/discovery": ["discovery:read"],
+  "/central-policy": ["policy_fleet:read", "policy_fleet:manage", "changes:write"],
+  "/cmdb-sync": ["connectors:read"],
+  "/estate": ["estate:read"],
   "/graph": ["graph:read"],
   "/identities": ["identities:read"],
+  "/identities/all": ["nhi:read"],
   "/incidents": ["incidents:read"],
   "/integrate": ["issuers:read"],
   "/integrate/api": ["access:read"],
@@ -462,6 +493,8 @@ const routePermissionAny: Record<string, string[]> = {
   "/operations": ["lifecycle:read"],
   "/owners": ["owners:read"],
   "/admin/access": ["access:read"],
+  "/admin/privileged-access": ["access:read"],
+  "/admin/privileged-access/cases": ["recordings:read"],
   "/admin/agent-access": ["access:read"],
   "/admin/system": ["access:read"],
   "/admin/editions": ["access:read"],
@@ -479,7 +512,7 @@ const routePermissionAny: Record<string, string[]> = {
   "/secrets/developer": ["secrets:read"],
   "/secrets/sharing": ["secrets:read"],
   "/secrets/projects": ["secrets:read"],
-  "/secrets/engines": ["secrets:read"],
+  "/secrets/engines": ["secrets:read", "decoys:read"],
   "/secrets/scanning": ["secrets:read"],
   "/secrets/sync": ["secrets:read"],
   "/ssh": ["certs:read"],

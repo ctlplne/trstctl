@@ -73,14 +73,14 @@ func (a *API) authLocalReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req localResetRequest
-	if err := decodeLDAPAuthBody(w, r, &req); err != nil {
-		req.Code.wipe()
-		req.Passphrase.wipe()
+	if err := DecodeSignInBody(w, r, &req); err != nil {
+		req.Code.Wipe()
+		req.Passphrase.Wipe()
 		a.writeError(w, errStatus(http.StatusBadRequest, "invalid reset request"))
 		return
 	}
-	defer req.Code.wipe()
-	defer req.Passphrase.wipe()
+	defer req.Code.Wipe()
+	defer req.Passphrase.Wipe()
 	idemKey := r.Header.Get("Idempotency-Key")
 	if !idempotencyKeyOK(idemKey) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "Idempotency-Key header is required"))

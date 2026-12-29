@@ -301,6 +301,7 @@ const (
 	ArtifactEventKeyDestruction  = "trstctl.audit-evidence/event-key-destruction/v1"
 	ArtifactBillingInvoice       = "trstctl.audit-evidence/billing-invoice/v1"
 	ArtifactDoctorReceipt        = "trstctl.audit-evidence/doctor-receipt/v1"
+	ArtifactTenantErasureReceipt = "trstctl.audit-evidence/tenant-erasure-receipt/v1"
 	ArtifactPQCCampaignClosure   = "trstctl.audit-evidence/pqc-campaign-closure/v1"
 	ArtifactCryptoReadiness      = "trstctl.audit-evidence/crypto-readiness-export/v1"
 	ArtifactRestoreDrill         = "trstctl.audit-evidence/restore-drill/v1"
@@ -310,6 +311,8 @@ const (
 	ArtifactPAMCertificationResult = "access-certification-result"
 	// ArtifactAuditAnchorLog signs a tenant's audit anchor log tree head.
 	ArtifactAuditAnchorLog = "trstctl.audit-evidence/audit-anchor-log/v1"
+	// ArtifactOrderedRolloutRecord signs the record of one run of an ordered rollout.
+	ArtifactOrderedRolloutRecord = "trstctl.audit-evidence/ordered-rollout-record/v1"
 	// ArtifactAssuranceRecord signs one credential's lifecycle assurance
 	// record.
 	ArtifactAssuranceRecord = "trstctl.audit-evidence/credential-assurance-record/v1"
@@ -318,6 +321,22 @@ const (
 	ArtifactEvaluationPack = "trstctl.audit-evidence/evaluation-pack/v1"
 	// ArtifactCBOMCycloneDX signs a CycloneDX 1.6 CBOM export's exact bytes.
 	ArtifactCBOMCycloneDX = "trstctl.audit-evidence/cbom-cyclonedx-export/v1"
+	// ArtifactEstateShare signs what one installation sends to a center, and
+	// ArtifactEstateEvidence the evidence package the center makes of them.
+	ArtifactEstateShare    = "trstctl.audit-evidence/estate-share/v1"
+	ArtifactEstateEvidence = "trstctl.audit-evidence/estate-evidence/v1"
+	// ArtifactPAMCaseExport is a privileged access case as handed to an auditor.
+	ArtifactPAMCaseExport = "trstctl.audit-evidence/pam-case-export/v1"
+	// ArtifactAccessCampaignResult signs what one round of a recurring access
+	// review came to.
+	ArtifactAccessCampaignResult = "trstctl.audit-evidence/access-campaign-result/v1"
+	// ArtifactPolicyOffer signs what a center asks of one installation, and
+	// ArtifactPolicyReport what the installation says of itself.
+	ArtifactPolicyOffer  = "trstctl.audit-evidence/policy-offer/v1"
+	ArtifactPolicyReport = "trstctl.audit-evidence/policy-report/v1"
+	// ArtifactADCSForestsEvidence signs the evidence of a migration across
+	// Active Directory forests.
+	ArtifactADCSForestsEvidence = "trstctl.audit-evidence/adcs-forests-evidence/v1"
 )
 
 // GenerateRSASigningKey generates a 2048-bit RSA signing key tagged with kid.
@@ -441,7 +460,7 @@ func (k *SigningKey) signDigestJWS(kind string, payload []byte) (string, error) 
 	}
 	signingInput := encodeSegment(hdr) + "." + encodeSegment(payload)
 	sum := sha256.Sum256([]byte(signingInput))
-	sig, err := k.signer.SignDigest(sum[:], boundarycrypto.SignOptions{
+	sig, err := boundarycrypto.SignDigestOfMessage(k.signer, []byte(signingInput), sum[:], boundarycrypto.SignOptions{
 		Hash:       boundarycrypto.SHA256,
 		RSAPadding: boundarycrypto.RSAPKCS1v15,
 	})

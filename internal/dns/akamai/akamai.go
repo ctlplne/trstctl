@@ -38,6 +38,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,6 +46,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/dns/egress"
+	"trstctl.com/trstctl/internal/dns/recordset"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/pluginhost"
 	"trstctl.com/trstctl/internal/protocols/acme"
@@ -178,16 +180,77 @@ func (p *Provider) recordPath(name string) string {
 	return "/config-dns/v2/zones/" + p.zone + "/names/" + domain + "/types/TXT"
 }
 
-// PresentTXT publishes (or refreshes) the TXT record name=value via a PUT, which
-// Akamai treats as create-or-replace for the record set, so presenting the same
-// record twice is a no-op (AN-5).
+// PresentTXT adds value to the TXT record set of name and keeps the values that
+// are there already: a PUT replaces the whole set. Presenting a value twice
+// changes nothing (AN-5).
 func (p *Provider) PresentTXT(ctx context.Context, name, value string) error {
-	body, err := json.Marshal(recordBody{
-		Name:  strings.TrimSuffix(name, "."),
-		Type:  "TXT",
-		TTL:   txtTTL,
-		RData: []string{quote(value)},
-	})
+	var blind bool // the credential may not read, so there is nothing to check afterwards
+	return recordset.Settle(func() error { return p.add(ctx, name, value, &blind) }, p.holds(ctx, name, value, true, &blind))
+}
+
+// holds says whether value is in the set, or is not, as present asks.
+func (p *Provider) holds(ctx context.Context, name, value string, present bool, blind *bool) func() (bool, error) {
+	return func() (bool, error) {
+		if *blind {
+			return true, nil
+		}
+		set, _, err := p.read(ctx, name)
+		if mayNotRead(err) {
+			return true, nil
+		}
+		return slices.Contains(set.RData, quote(value)) == present, err
+	}
+}
+
+func (p *Provider) add(ctx context.Context, name, value string, blind *bool) error {
+	set, found, err := p.read(ctx, name)
+	*blind = mayNotRead(err)
+	if err != nil && !mayNotRead(err) {
+		return err
+	}
+	if slices.Contains(set.RData, quote(value)) {
+		return nil
+	}
+	if !found {
+		set = recordBody{Name: strings.TrimSuffix(name, "."), Type: "TXT", TTL: txtTTL}
+	}
+	set.RData = append(set.RData, quote(value))
+	return p.write(ctx, "present", name, set)
+}
+
+// CleanupTXT removes value from the TXT record set of name and deletes the set
+// only when nothing else is in it. A value that is already gone is a no-op, so a
+// retried cleanup never errors (AN-5).
+func (p *Provider) CleanupTXT(ctx context.Context, name, value string) error {
+	var blind bool // the credential may not read, so there is nothing to check afterwards
+	return recordset.Settle(func() error { return p.remove(ctx, name, value, &blind) }, p.holds(ctx, name, value, false, &blind))
+}
+
+func (p *Provider) remove(ctx context.Context, name, value string, blind *bool) error {
+	set, found, err := p.read(ctx, name)
+	*blind = mayNotRead(err)
+	if mayNotRead(err) {
+		set.RData, found, err = []string{quote(value)}, true, nil
+	}
+	if err != nil || !found || !slices.Contains(set.RData, quote(value)) {
+		return err
+	}
+	set.RData = slices.DeleteFunc(set.RData, func(v string) bool { return v == quote(value) })
+	if len(set.RData) != 0 {
+		return p.write(ctx, "cleanup", name, set)
+	}
+	req, err := p.newRequest(ctx, http.MethodDelete, name, nil)
+	if err != nil {
+		return err
+	}
+	if err := p.do(req, nil, nil, "cleanup", name); err != nil && !isStatus(err, http.StatusNotFound) {
+		return err
+	}
+	return nil
+}
+
+func (p *Provider) write(ctx context.Context, action, name string, set recordBody) error {
+	body, err := json.Marshal(set)
 	if err != nil {
 		return fmt.Errorf("akamai: encode record: %w", err)
 	}
@@ -196,26 +259,34 @@ func (p *Provider) PresentTXT(ctx context.Context, name, value string) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	return p.do(req, body, "present", name)
+	return p.do(req, body, nil, action, name)
 }
 
-// CleanupTXT removes the TXT record set for name via a DELETE. A 404 (the record set
-// is already gone) is treated as a no-op, so a retried cleanup never errors and never
-// leaves the zone in an inconsistent state (AN-5). value is unused: Akamai addresses
-// the record set by (zone, name, type).
-func (p *Provider) CleanupTXT(ctx context.Context, name, _ string) error {
-	req, err := p.newRequest(ctx, http.MethodDelete, name, nil)
+// mayNotRead reports that the credential may write the zone and not read it. Such a
+// credential sets and removes its own value alone, as it always did.
+func mayNotRead(err error) bool {
+	return isStatus(err, http.StatusForbidden)
+}
+
+// read returns the TXT record set of name; a 404 means there is none.
+func (p *Provider) read(ctx context.Context, name string) (recordBody, bool, error) {
+	var set recordBody
+	req, err := p.newRequest(ctx, http.MethodGet, name, nil)
 	if err != nil {
-		return err
+		return set, false, err
 	}
-	if err := p.do(req, nil, "cleanup", name); err != nil {
-		var ae *apiError
-		if errors.As(err, &ae) && ae.status == http.StatusNotFound {
-			return nil
+	if err := p.do(req, nil, &set, "read", name); err != nil {
+		if isStatus(err, http.StatusNotFound) {
+			return recordBody{}, false, nil
 		}
-		return err
+		return set, false, err
 	}
-	return nil
+	return set, true, nil
+}
+
+func isStatus(err error, status int) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.status == status
 }
 
 // newRequest builds an unsigned request to the TXT record-set path for name. The
@@ -369,12 +440,12 @@ func edgeGridSign(clientSecret []byte, timestamp string, dataToSign []byte) stri
 // *StatusError is translated to a status-only *apiError so CleanupTXT's 404-is-a-no-op
 // predicate works without retaining attacker-controlled response bytes (AN-8).
 // Akamai returns no body the provider reads, so out is nil.
-func (p *Provider) do(req *http.Request, body []byte, action, name string) error {
+func (p *Provider) do(req *http.Request, body []byte, out any, action, name string) error {
 	signer := func(r *http.Request, _ []byte) error {
 		p.signEdgeGrid(r, body, p.now().UTC(), p.nonce())
 		return nil
 	}
-	if err := cloudhttp.JSON(p.doer, req, nil, cloudhttp.WithSigner(signer)); err != nil {
+	if err := cloudhttp.JSON(p.doer, req, out, cloudhttp.WithSigner(signer)); err != nil {
 		var se *cloudhttp.StatusError
 		if errors.As(err, &se) {
 			return &apiError{status: se.StatusCode}

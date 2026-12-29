@@ -43,8 +43,8 @@ func (a *API) cloudMachineChangeRoutes() []route {
 	return []route{
 		{method: "POST", path: "/api/v1/cloud-entitlements/changes", opID: "proposeCloudMachineChange", summary: "Propose one exact reviewed cloud machine change", handler: a.proposeCloudMachineChange, reqSchema: "CloudMachineChangeRequest", resSchema: "CloudMachineChange", successCode: "201", mutation: true, perm: authz.AccessWrite},
 		{method: "GET", path: "/api/v1/cloud-entitlements/changes", opID: "listCloudMachineChanges", summary: "List captured cloud machine change intents and native results", handler: a.listCloudMachineChanges, resSchema: "CloudMachineChangeList", query: []param{{name: "limit", typ: "integer"}, {name: "cursor"}, {name: "finding_id"}}, successCode: "200", perm: authz.AccessRead},
-		{method: "GET", path: "/api/v1/cloud-entitlements/changes/{id}", opID: "getCloudMachineChange", summary: "Read one cloud machine change and its native postcondition", handler: a.getCloudMachineChange, resSchema: "CloudMachineChange", successCode: "200", perm: authz.AccessRead},
-		{method: "POST", path: "/api/v1/cloud-entitlements/changes/{id}/execute", opID: "executeCloudMachineChange", summary: "Consume exact human approval and queue the captured cloud intent", handler: a.executeCloudMachineChange, resSchema: "CloudMachineChange", successCode: "202", mutation: true, perm: authz.AccessWrite},
+		{method: "GET", path: "/api/v1/cloud-entitlements/changes/{id}", opID: "getCloudMachineChange", summary: "Read one cloud machine change and its native postcondition", handler: a.getCloudMachineChange, pathParams: []param{pathUUID("id")}, resSchema: "CloudMachineChange", successCode: "200", perm: authz.AccessRead},
+		{method: "POST", path: "/api/v1/cloud-entitlements/changes/{id}/execute", opID: "executeCloudMachineChange", summary: "Consume exact human approval and queue the captured cloud intent", handler: a.executeCloudMachineChange, pathParams: []param{pathUUID("id")}, resSchema: "CloudMachineChange", successCode: "202", mutation: true, perm: authz.AccessWrite},
 	}
 }
 
@@ -136,16 +136,34 @@ func (a *API) proposeCloudMachineChange(w http.ResponseWriter, r *http.Request) 
 				}
 			}
 		}
+		// The two-person way by default: the requester plus one approver.
+		// Regulated governance keeps two approvers.
 		if req.RequiredApprovals == 0 {
-			req.RequiredApprovals = 2
+			req.RequiredApprovals = 1
+			if a.regulatedGovernance {
+				req.RequiredApprovals = 2
+			}
 		}
 		if req.RequiredApprovals < 1 || req.RequiredApprovals > 5 {
 			return 0, nil, errStatus(http.StatusBadRequest, "required_approvals must be between 1 and 5")
 		}
+		if a.regulatedGovernance && req.RequiredApprovals < 2 {
+			return 0, nil, errStatus(http.StatusBadRequest, "required_approvals must be at least 2 under regulated governance")
+		}
+		if a.store != nil {
+			others, err := a.store.ApproversBesides(ctx, tenantID, principal.Subject, authz.ApprovalPrivilegedAccess)
+			if err != nil {
+				return 0, nil, err
+			}
+			// With nobody else at all, the request waits for a colleague or single-operator mode.
+			if len(others) > 0 && len(others) < req.RequiredApprovals {
+				return 0, nil, errStatus(http.StatusBadRequest, UnreachableApprovalsText("required_approvals", req.RequiredApprovals, others, "a role that may decide privileged access"))
+			}
+		}
 		id := googleuuid.NewSHA1(googleuuid.NameSpaceOID, []byte("cloud-change-request\x00"+tenantID+"\x00"+key)).String()
 		result, err := a.cloudChanges.ProposeCloudMachineChange(ctx, tenantID, id, principal.Subject, req)
 		if err != nil {
-			return 0, nil, cloudChangeError(err)
+			return 0, nil, classifyCloudChangeError(err, true)
 		}
 		return http.StatusCreated, result, nil
 	})
@@ -230,20 +248,29 @@ func (a *API) executeCloudMachineChange(w http.ResponseWriter, r *http.Request) 
 		}
 		result, err := a.cloudChanges.ExecuteCloudMachineChange(ctx, tenantID, r.PathValue("id"), principal.Subject)
 		if err != nil {
-			return 0, nil, cloudChangeError(err)
+			return 0, nil, classifyCloudChangeError(err, false)
 		}
 		return http.StatusAccepted, result, nil
 	})
 }
-func cloudChangeError(err error) error {
+
+// A proposal can contain invalid input. Execution acts on an already reviewed
+// intent. Let the standard error handler redact internal failures and preserve
+// retry guidance for a busy database.
+func classifyCloudChangeError(err error, proposal bool) error {
+	var sqlErr interface{ SQLState() string }
 	switch {
+	case errors.As(err, &sqlErr):
+		return err
 	case errors.Is(err, store.ErrApprovalNotReady), errors.Is(err, store.ErrApprovalExpired), errors.Is(err, store.ErrApprovalSuperseded), errors.Is(err, store.ErrApprovalConsumed):
 		return errStatusFrom(http.StatusPreconditionRequired, err)
 	case errors.Is(err, store.ErrAccessChangeActorUnauthorized):
 		return errStatusFrom(http.StatusForbidden, err)
+	case errors.Is(err, store.ErrSecretDeliveryClaim):
+		return errStatus(http.StatusConflict, "This consumer label belongs to a different reporter. Review the secret deliveries and propose a matching consumer and identity.")
 	case errors.Is(err, store.ErrIdempotencyConflict):
 		return errStatusFrom(http.StatusConflict, err)
-	case store.IsNotFound(err):
+	case store.IsNotFound(err), !proposal:
 		return err
 	default:
 		return errStatusFrom(http.StatusUnprocessableEntity, err)

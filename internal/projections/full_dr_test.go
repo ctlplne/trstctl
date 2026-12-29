@@ -406,6 +406,34 @@ func TestFullBackupRestoreIncludesPostgresState(t *testing.T) {
 // snapshot still has no receiver row. A preliminary rebuild heals that row, but
 // restoring the older PostgreSQL artifact replaces it again. Full restore must
 // therefore finish with another rebuild after the PostgreSQL import.
+// A full restore puts the independent rows back while the read model holds only its tenants
+// and their secret-sync commands (RebuildFullRestorePartial). A restored row that has to find
+// its parent in any other table would refuse the whole backup as soon as somebody uses the
+// column.
+func TestRestoredRowsReferOnlyToWhatThePartialRebuildFills(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration: embedded PostgreSQL")
+	}
+	// Nothing writes the identity of an attestation, so its reference is always empty.
+	filled := []string{"tenants", "secret_sync_jobs", "identities"}
+	rows, err := newStore(t).SystemPool().Query(t.Context(), `
+		SELECT child.relname || ' -> ' || parent.relname || ' (' || r.conname || ')'
+		  FROM pg_constraint r JOIN pg_class child ON child.oid = r.conrelid JOIN pg_class parent ON parent.oid = r.confrelid
+		 WHERE r.contype = 'f' AND child.relnamespace = current_schema()::regnamespace AND child.relname = ANY($1)
+		   AND NOT parent.relname = ANY($1) AND NOT parent.relname = ANY($2)
+		 ORDER BY 1`, backup.RecoveredFromPostgresBackup, filled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refused) > 0 {
+		t.Fatalf("a full restore refuses rows that use these references:\n%s", strings.Join(refused, "\n"))
+	}
+}
+
 func TestFullRestoreFinalRebuildHealsPrivacyOperationMissingFromPostgresCut(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration: embedded PostgreSQL + NATS")
@@ -900,6 +928,7 @@ func seedRecoveredFromPostgresTables(
 			// row: without it, every data key a rotation moved would be
 			// undecryptable after the restore.
 			{`INSERT INTO installation_identity (singleton, install_id, created_at, clock_floor) VALUES (true, 'tci-0123456789abcdef0123456789abcdef', $1, $1) ON CONFLICT (singleton) DO NOTHING`, []any{now}},
+			{`INSERT INTO own_ca_certificates (signer_handle, fingerprint, certificate, not_after) VALUES ('issuing-ca', $1, $2, $3)`, []any{strings.Repeat("ab", 32), []byte("full-dr-earlier-issuing-ca"), now.Add(365 * 24 * time.Hour)}},
 			{`INSERT INTO deployment_kek_domain (singleton, domain_id, generation, wrapper_kind, wrapper_id, wrapped_kek, operator_tenant_id, last_transition_sequence, created_at, updated_at) VALUES (true, $1, 1, 'local_file', 'full-dr-wrapper', $2, $3, 1, $4, $4)`, []any{"00000000-0000-4000-8000-00000000a198", []byte("full-dr-wrapped-deployment-kek"), tenantA, now}},
 			// C3: declared segments. Operator declarations that no replay
 			// rebuilds — a restore that lost them would silently discard real
@@ -1375,6 +1404,9 @@ func seedRecoveredFromPostgresTables(
 	// separately proves why a poisoned event creates the marker.
 	if err := st.RecordProjectionTenantQuarantine(ctx, tenantA, registrationSequence, "nul_text"); err != nil {
 		t.Fatalf("seed durable projection quarantine: %v", err)
+	}
+	if err := st.HoldTenantErasure(ctx, tenantA, registrationID, registrationSequence, "core records"); err != nil {
+		t.Fatalf("seed a waiting erasure: %v", err)
 	}
 	if _, err := st.SystemPool().Exec(ctx, `INSERT INTO federation_peer_checkpoints (peer_id, source_seq, updated_at) VALUES ($1, $2, $3)`, "full-dr-peer", int64(42), now); err != nil {
 		t.Fatalf("seed federation_peer_checkpoints: %v", err)

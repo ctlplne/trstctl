@@ -4,7 +4,6 @@ package api
 
 import (
 	"net/http"
-	"strconv"
 	"time"
 
 	"trstctl.com/trstctl/internal/store"
@@ -23,6 +22,7 @@ import (
 
 // UnownedIdentity is one row of the queue.
 type UnownedIdentity struct {
+	OwnerID    string `json:"owner_id,omitempty"`
 	IdentityID string `json:"identity_id"`
 	Name       string `json:"name"`
 	Status     string `json:"status"`
@@ -35,49 +35,48 @@ type UnownedIdentity struct {
 
 // UnownedQueue is the served queue.
 type UnownedQueue struct {
-	Items []UnownedIdentity `json:"items"`
+	NextCursor string            `json:"next_cursor,omitempty"`
+	Items      []UnownedIdentity `json:"items"`
 	// Counts are per reason, not a total. A total would let a console render
 	// one number and lose the only information that makes the queue actionable.
 	Counts   map[string]int `json:"counts"`
 	Total    int            `json:"total"`
 	Guidance string         `json:"guidance"`
+	// Records are the first records that no owner answers for, with the IDs an assignment
+	// takes, and RecordsTotal their number: the same definition the ownership page counts.
+	Records      []UnownedRecord `json:"records"`
+	RecordsTotal int             `json:"records_total"`
+	// RecordsComplete is false when a source has more records than the inventory reads;
+	// RecordsTruncatedSources names those sources and RecordsNotice says it in words.
+	// Records lists the first rows only: it holds at most maxUnownedRecords of RecordsTotal.
+	RecordsComplete         bool     `json:"records_complete"`
+	RecordsTruncatedSources []string `json:"records_truncated_sources"`
+	RecordsNotice           string   `json:"records_notice,omitempty"`
 }
 
-const unownedGuidance = "Every row is a managed identity whose ownership cannot answer an incident " +
-	"question. The three reasons need different work and are kept apart deliberately: no_owner is a " +
-	"missing record, owner_missing_application_model means somebody is named but no system is, and " +
-	"ownership_never_attested means nobody has confirmed the named owner is still right. An empty " +
-	"queue means every managed identity has an attested owner carrying an application and an " +
-	"environment — it does not mean unmanaged credentials elsewhere in the estate have owners."
-
-// unownedLimit reads the page size, bounded.
-//
-// Bounded here as well as in the store because an unbounded queue during an
-// incident is a browser tab that stops responding at the moment it is needed.
-func unownedLimit(r *http.Request) int {
-	if s := r.URL.Query().Get("limit"); s != "" {
-		if n, err := strconv.Atoi(s); err == nil && n > 0 {
-			return n
-		}
-	}
-	return 200
+// UnownedRecord is a certificate, finding or other inventory record without an effective owner.
+type UnownedRecord struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	Name string `json:"name"`
 }
+
+const maxUnownedRecords = 200
+
+const unownedGuidance = "Counts cover this page of managed identities. Review each gap and continue through the remaining pages. " +
+	"A temporary exception leaves the ownership gap open."
 
 // unownedReasonDetail turns a closed-set reason into the action that clears it.
 func unownedReasonDetail(reason string) string {
 	switch reason {
 	case store.UnownedNoOwner:
-		return "no owner record is attached; assign one, or log an exception if this identity is " +
-			"deliberately unowned"
+		return "No owner is assigned. Assign an owner and confirm who will respond."
 	case store.UnownedIncompleteOwner:
-		return "the owner names a person but no application or environment, so this identity " +
-			"cannot be placed in a blast radius during an incident"
+		return "The owner record is incomplete. Check the application and environment, add any missing details and confirm the assignment."
 	case store.UnownedUnattested:
-		return "nobody has confirmed this ownership is still correct; an owner recorded once and " +
-			"never re-checked is the one most likely to have moved on"
+		return "Nobody has confirmed this assignment. Check who is responsible for the application and confirm the owner."
 	case store.UnownedStale:
-		return "the last ownership confirmation is older than the configured cadence; re-attest " +
-			"the application and environment before another steady-state deployment"
+		return "The last confirmation has expired. Check the owner, application and environment again before the next deployment."
 	default:
 		return ""
 	}
@@ -94,16 +93,19 @@ func (a *API) listUnownedIdentities(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusServiceUnavailable, "ownership data is not configured"))
 		return
 	}
-	rows, err := a.store.ListUnownedIdentitiesAt(
-		r.Context(), tenantID, time.Now().UTC(), a.ownerAttestationCadence(), unownedLimit(r),
-	)
+	page, err := ownershipPage(r, tenantID, 200)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	rows, err := a.store.ListUnownedPage(r.Context(), tenantID, time.Now().UTC(), a.ownerAttestationCadence(), page)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
 	out := UnownedQueue{
 		Items: make([]UnownedIdentity, 0, len(rows)),
-		// Pre-seeded with every reason at zero, so a console renders three rows
+		// Pre-seeded with every reason at zero, so a console renders four rows
 		// rather than hiding a category that happens to be empty today. A
 		// missing key and a zero read very differently at a glance.
 		Counts: map[string]int{
@@ -114,13 +116,43 @@ func (a *API) listUnownedIdentities(w http.ResponseWriter, r *http.Request) {
 		},
 		Guidance: unownedGuidance,
 	}
+	if len(rows) == page.Limit {
+		rows = rows[:len(rows)-1]
+		last := rows[len(rows)-1]
+		out.NextCursor, err = ownershipCursor(r, tenantID, last.IdentityID, last.CreatedAt)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+	}
 	for _, row := range rows {
 		out.Items = append(out.Items, UnownedIdentity{
-			IdentityID: row.IdentityID, Name: row.Name, Status: row.Status,
+			IdentityID: row.IdentityID, OwnerID: row.OwnerID, Name: row.Name, Status: row.Status,
 			Reason: row.Reason, Detail: unownedReasonDetail(row.Reason),
 		})
 		out.Counts[row.Reason]++
 	}
 	out.Total = len(out.Items)
+	out.Records = []UnownedRecord{}
+	out.RecordsComplete = true
+	out.RecordsTruncatedSources = []string{}
+	if r.URL.Query().Get("cursor") == "" {
+		attribution, err := a.ownershipAttribution(r.Context(), tenantID)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		out.RecordsTotal = attribution.Summary["orphaned"]
+		out.RecordsComplete = attribution.Complete
+		out.RecordsTruncatedSources = attribution.TruncatedSources
+		if !attribution.Complete {
+			out.RecordsNotice = incompleteInventoryNotice(attribution.TruncatedSources)
+		}
+		for _, item := range attribution.Items {
+			if item.AttributionStatus == "orphaned" && len(out.Records) < maxUnownedRecords {
+				out.Records = append(out.Records, UnownedRecord{ID: item.ID, Kind: item.Kind, Name: item.DisplayName})
+			}
+		}
+	}
 	a.writeJSON(w, http.StatusOK, out)
 }

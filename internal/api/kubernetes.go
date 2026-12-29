@@ -31,6 +31,12 @@ func WithKubernetesCertManagerPosture(reader KubernetesPostureReader) Option {
 	return func(c *config) { c.kubernetesCMPosture = reader }
 }
 
+// WithKubernetesNativeCertificatePosture attaches the event-projected observations of
+// trstctl's own Certificate objects from enrolled agents.
+func WithKubernetesNativeCertificatePosture(reader KubernetesPostureReader) Option {
+	return func(c *config) { c.kubernetesNativePosture = reader }
+}
+
 // WithKubernetesTrustBundlePosture wires real TrustBundle controller projections
 // into the served CAP-K8S-07 route.
 func WithKubernetesTrustBundlePosture(reader KubernetesPostureReader) Option {
@@ -63,6 +69,7 @@ type KubernetesPostureController struct {
 	ReportID          string `json:"report_id"`
 	ReconcileComplete bool   `json:"reconcile_complete"`
 	FailureCode       string `json:"failure_code,omitempty"`
+	Total             int    `json:"total,omitempty"`
 	LastSync          string `json:"last_sync"`
 	Stale             bool   `json:"stale"`
 	Observed          int    `json:"observed"`
@@ -86,6 +93,7 @@ type KubernetesPostureObject struct {
 }
 
 type KubernetesCertManagerRequests struct {
+	Reason      string                        `json:"reason,omitempty"`
 	Capability  string                        `json:"capability"`
 	Served      bool                          `json:"served"`
 	GeneratedAt string                        `json:"generated_at"`
@@ -96,6 +104,7 @@ type KubernetesCertManagerRequests struct {
 }
 
 type KubernetesCSRSupport struct {
+	Reason                 string                        `json:"reason,omitempty"`
 	Capability             string                        `json:"capability"`
 	Served                 bool                          `json:"served"`
 	GeneratedAt            string                        `json:"generated_at"`
@@ -117,6 +126,7 @@ type KubernetesCSRSupport struct {
 }
 
 type KubernetesTrustBundleDistribution struct {
+	Reason                 string                        `json:"reason,omitempty"`
 	Capability             string                        `json:"capability"`
 	Served                 bool                          `json:"served"`
 	GeneratedAt            string                        `json:"generated_at"`
@@ -136,6 +146,10 @@ type KubernetesTrustBundleDistribution struct {
 	Residuals              []string                      `json:"residuals"`
 	RecommendedNextActions []string                      `json:"recommended_next_actions"`
 }
+
+// KubernetesNoCluster says that the posture is empty because no cluster has reported: a
+// normal state of a product without Kubernetes, not a failed read.
+const KubernetesNoCluster = "no_cluster"
 
 // The narrative arrays below were hardcoded to empty literals with no code path
 // that could ever populate them (AUD-8): the console rendered "zero distribution
@@ -211,6 +225,12 @@ func kubernetesRecommendedActions(state kubernetesPostureState) []string {
 	if state.summary.Controllers > state.summary.Complete {
 		actions = append(actions, "at least one controller has not completed a full reconcile; consult its failure_code and the agent logs")
 	}
+	for _, controller := range state.controllers {
+		if controller.FailureCode == "too_many" {
+			actions = append(actions, "a cluster holds more objects than one report lists; the controller lists them in turns, so each one appears after a few reports")
+			break
+		}
+	}
 	if state.summary.Pending > 0 {
 		actions = append(actions, "pending objects are awaiting issuance or distribution; re-check after the next reconcile")
 	}
@@ -234,7 +254,7 @@ func (a *API) getKubernetesCSRSupport(w http.ResponseWriter, r *http.Request) {
 	generatedAt := time.Now().UTC()
 	state := buildKubernetesPosture(rows, generatedAt)
 	a.writeJSON(w, http.StatusOK, KubernetesCSRSupport{
-		Capability: "CAP-K8S-04", Served: state.served,
+		Capability: "CAP-K8S-04", Served: state.served, Reason: state.reason,
 		GeneratedAt: generatedAt.Format(time.RFC3339), LastSync: state.lastSync,
 		APIGroup: "certificates.k8s.io", APIVersion: "certificates.k8s.io/v1", Resource: "certificatesigningrequests",
 		Summary: state.summary, Controllers: state.controllers, Objects: state.objects,
@@ -254,15 +274,23 @@ func (a *API) getKubernetesCSRSupport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) getKubernetesCertManagerRequests(w http.ResponseWriter, r *http.Request) {
-	rows, ok := a.kubernetesPostureRows(w, r, a.kubernetesCMPosture, store.KubernetesPostureCertManagerRequests)
+	a.writeKubernetesObjects(w, r, a.kubernetesCMPosture, store.KubernetesPostureCertManagerRequests)
+}
+
+func (a *API) getKubernetesCertificates(w http.ResponseWriter, r *http.Request) {
+	a.writeKubernetesObjects(w, r, a.kubernetesNativePosture, store.KubernetesPostureNativeCertificates)
+}
+
+func (a *API) writeKubernetesObjects(w http.ResponseWriter, r *http.Request, reader KubernetesPostureReader, capability string) {
+	rows, ok := a.kubernetesPostureRows(w, r, reader, capability)
 	if !ok {
 		return
 	}
 	generatedAt := time.Now().UTC()
 	state := buildKubernetesPosture(rows, generatedAt)
 	a.writeJSON(w, http.StatusOK, KubernetesCertManagerRequests{
-		Capability: store.KubernetesPostureCertManagerRequests,
-		Served:     state.served, GeneratedAt: generatedAt.Format(time.RFC3339), LastSync: state.lastSync,
+		Capability: capability, Reason: state.reason,
+		Served: state.served, GeneratedAt: generatedAt.Format(time.RFC3339), LastSync: state.lastSync,
 		Summary: state.summary, Controllers: state.controllers, Objects: state.objects,
 	})
 }
@@ -275,7 +303,7 @@ func (a *API) getKubernetesTrustBundleDistribution(w http.ResponseWriter, r *htt
 	generatedAt := time.Now().UTC()
 	state := buildKubernetesPosture(rows, generatedAt)
 	a.writeJSON(w, http.StatusOK, KubernetesTrustBundleDistribution{
-		Capability: "CAP-K8S-07", Served: state.served,
+		Capability: "CAP-K8S-07", Served: state.served, Reason: state.reason,
 		GeneratedAt: generatedAt.Format(time.RFC3339), LastSync: state.lastSync,
 		APIGroup: "trstctl.com", APIVersion: "trstctl.com/v1alpha1", Resource: "trustbundles",
 		Summary: state.summary, Controllers: state.controllers, Objects: state.objects,
@@ -310,14 +338,11 @@ func (a *API) kubernetesPostureRows(w http.ResponseWriter, r *http.Request, read
 		a.writeError(w, err)
 		return nil, false
 	}
-	if len(rows) == 0 {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "no authenticated Kubernetes controller report has been received for this tenant"))
-		return nil, false
-	}
 	return rows, true
 }
 
 type kubernetesPostureState struct {
+	reason      string
 	served      bool
 	lastSync    string
 	summary     KubernetesPostureSummary
@@ -330,11 +355,14 @@ func buildKubernetesPosture(rows []store.KubernetesControllerPosture, now time.T
 		controllers: make([]KubernetesPostureController, 0, len(rows)),
 		objects:     make([]KubernetesPostureObject, 0),
 	}
+	if len(rows) == 0 {
+		state.reason = KubernetesNoCluster
+	}
 	var latest time.Time
 	for _, row := range rows {
 		controller := KubernetesPostureController{
 			ControllerID: row.ControllerID, ClusterID: row.ClusterID, ReportID: row.ReportID,
-			ReconcileComplete: row.ReconcileComplete, FailureCode: row.FailureCode,
+			ReconcileComplete: row.ReconcileComplete, FailureCode: row.FailureCode, Total: row.Total,
 			LastSync: row.ReportedAt.UTC().Format(time.RFC3339), Observed: len(row.Resources),
 		}
 		staleAfter := 2 * time.Duration(row.ReconcileIntervalSeconds) * time.Second

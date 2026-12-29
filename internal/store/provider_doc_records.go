@@ -143,8 +143,8 @@ type DocCertificate struct {
 	Location string
 }
 
-// DocRecordCertificates reads a customer's active certificates (ephemeral
-// issuances left out), soonest expiry first, at most limit, and how many
+// DocRecordCertificates reads a customer's active certificates (those that are
+// meant to end left out), soonest expiry first, at most limit, and how many
 // there are in all.
 func (s *Store) DocRecordCertificates(ctx context.Context, tenantID string, limit int) ([]DocCertificate, int, error) {
 	if limit <= 0 || limit > 1000 {
@@ -154,11 +154,11 @@ func (s *Store) DocRecordCertificates(ctx context.Context, tenantID string, limi
 	total := 0
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM certificates WHERE tenant_id = $1 AND status = 'active'
-			AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'`, tenantID).Scan(&total); err != nil {
+			AND `+lastingSQL("certificates"), tenantID).Scan(&total); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT subject, sans, issuer, serial, not_after, deployment_location FROM certificates
-			WHERE tenant_id = $1 AND status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+			WHERE tenant_id = $1 AND status = 'active' AND `+lastingSQL("certificates")+`
 			ORDER BY not_after ASC NULLS LAST, id LIMIT $2`, tenantID, limit)
 		if err != nil {
 			return err

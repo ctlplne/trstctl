@@ -207,7 +207,7 @@ func TestServedLeakedSecretMovesIntoTheStoreAndClosesOnEvidenceP6(t *testing.T) 
 	if code := cli.Run(t.Context(), []string{"--server", h.ts.URL, "--token", operator, "--tenant", h.tenant,
 		"secrets", "scans", "move", leakID, "--repo", origin, "--name", "payments/slack-bot-token", "--gitleaks-bin", bin},
 		cli.Env{HTTPClient: h.ts.Client()}, nil, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "${secret.payments/slack-bot-token}") {
-		t.Fatalf("trstctl secrets scans move = %d: %s %s", code, stdout.String(), stderr.String())
+		t.Fatalf("trstctl-cli secrets scans move = %d: %s %s", code, stdout.String(), stderr.String())
 	}
 	assertNoPlantedSecret(t, "CLI stdout", stdout.Bytes())
 	assertNoPlantedSecret(t, "CLI stderr", stderr.Bytes())

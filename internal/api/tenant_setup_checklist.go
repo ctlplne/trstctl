@@ -27,6 +27,8 @@ func (a *API) tenantSetupRoutes() []route {
 type tenantSetupChecklistResponse struct {
 	store.TenantSetupChecklist
 	IdentityProviderConfigured bool `json:"identity_provider_configured"`
+	// RecordingNotices says which privileged sessions cannot be recorded.
+	RecordingNotices []string `json:"recording_notices,omitempty"`
 }
 
 func (a *API) readTenantSetupChecklist(ctx context.Context, tenantID string) (tenantSetupChecklistResponse, error) {
@@ -41,6 +43,7 @@ func (a *API) readTenantSetupChecklist(ctx context.Context, tenantID string) (te
 	methods := a.externalBrowserAuthMethods()
 	return tenantSetupChecklistResponse{
 		TenantSetupChecklist:       facts,
+		RecordingNotices:           a.recordingNotices,
 		IdentityProviderConfigured: methods.OIDC || methods.SAML || methods.LDAP || methods.Kerberos || methods.NTLM,
 	}, err
 }

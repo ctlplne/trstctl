@@ -1045,6 +1045,32 @@ func TestProviderActivityIsEventBackedAndDelegationScoped(t *testing.T) {
 			t.Fatalf("activity leaked undelegated tenant %s: %#v", denied, response.Items)
 		}
 	}
+
+	// A page of one row says that older activity remains and where to continue; the next page has
+	// the rest, and no row of the undelegated tenant appears on either.
+	page := func(target string) (items []ProviderActivity, next string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("Authorization", "Bearer requester")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		var body struct {
+			Items      []ProviderActivity `json:"items"`
+			NextCursor string             `json:"next_cursor"`
+		}
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
+			t.Fatalf("activity page %s = %d/%s", target, rec.Code, rec.Body.String())
+		}
+		return body.Items, body.NextCursor
+	}
+	first, cursor := page("/provider/v1/activity?limit=1")
+	if len(first) != 1 || cursor == "" {
+		t.Fatalf("first page = %d rows with cursor %q, want one row and a cursor", len(first), cursor)
+	}
+	second, end := page("/provider/v1/activity?limit=1&cursor=" + cursor)
+	if len(second) != 1 || end != "" || second[0].EventID == first[0].EventID {
+		t.Fatalf("second page = %#v with cursor %q, want the other row and no cursor", second, end)
+	}
 }
 
 // Full read-model rebuild is one transaction. An EE projection may not reset

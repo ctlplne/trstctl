@@ -15,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/custody"
 )
 
@@ -310,13 +311,15 @@ func TestARelayVantageConnectorCannotTakeRenewalWork(t *testing.T) {
 	}
 }
 
+// The agent cannot check a composite certificate that a service serves. Without a program that can,
+// nothing on the host changes.
 func TestPQCHostRefusesMissingNativeProbeBeforeChangingFiles(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	ch := &renewChannel{}
 	ch.jobs = []relay.Job{renewJob(t, relay.DeployIntent{
 		Connector: "apache", Target: "lab", TargetID: "target-a",
-		SubjectCommonName: "apache.example.test", SubjectKeyAlgorithm: "ML-DSA-65",
+		SubjectCommonName: "apache.example.test", SubjectKeyAlgorithm: string(crypto.CompositeMLDSA65ECDSAP256),
 		PQCRunID: "run-a", PQCAssetID: "asset-a", PQCPredecessorFingerprint: "predecessor",
 		TargetConfig: renewTargetConfig(t, filepath.Join(dir, "apache.crt"), filepath.Join(dir, "apache.key")),
 	})}
@@ -395,24 +398,29 @@ func TestEveryHostRenewalConnectorHasCompleteTruthfulCustodyAUD25(t *testing.T) 
 	}
 }
 
-// Every ML-DSA parameter set needs the native readback before files change (A37).
-func TestPQCHostRefusesMissingNativeProbeForEveryMLDSASet(t *testing.T) {
+// The agent reads a listener with an ML-DSA certificate itself, so no parameter set needs a program
+// of its own on the host, in a migration or wherever a listener is to be verified. A composite
+// certificate still needs the native readback before files change (A37).
+func TestPQCHostNeedsNativeProbeOnlyForComposites(t *testing.T) {
 	t.Parallel()
-	for _, algorithm := range []string{"ML-DSA-44", "ML-DSA-87"} {
+	migration := relay.DeployIntent{PQCRunID: "run-a", PQCAssetID: "asset-a", PQCPredecessorFingerprint: "predecessor"}
+	binding := relay.DeployIntent{VerifyAddress: "127.0.0.1:9", VerifyServerName: "apache.example.test"}
+	for algorithm, intent := range map[string]relay.DeployIntent{
+		"ML-DSA-44": migration, "ML-DSA-87": migration, "ML-DSA-65": binding, string(crypto.CompositeMLDSA65ECDSAP256): binding,
+	} {
 		dir := t.TempDir()
 		ch := &renewChannel{}
-		ch.jobs = []relay.Job{renewJob(t, relay.DeployIntent{
-			Connector: "apache", Target: "lab", TargetID: "target-a",
-			SubjectCommonName: "apache.example.test", SubjectKeyAlgorithm: algorithm,
-			PQCRunID: "run-a", PQCAssetID: "asset-a", PQCPredecessorFingerprint: "predecessor",
-			TargetConfig: renewTargetConfig(t, filepath.Join(dir, "apache.crt"), filepath.Join(dir, "apache.key")),
-		})}
+		intent.Connector, intent.Target, intent.TargetID = "apache", "lab", "target-a"
+		intent.SubjectCommonName, intent.SubjectKeyAlgorithm = "apache.example.test", algorithm
+		intent.TargetConfig = renewTargetConfig(t, filepath.Join(dir, "apache.crt"), filepath.Join(dir, "apache.key"))
+		ch.jobs = []relay.Job{renewJob(t, intent)}
 		if _, err := relay.RunOnceWithHost(context.Background(), ch, http.DefaultClient,
 			connector.LocalOpsConfig{AllowedRoots: []string{dir}}, 4, 60); err != nil {
 			t.Fatal(err)
 		}
-		if ch.signCalls != 0 || len(ch.reports) != 1 || !strings.Contains(ch.reports[0].detail, "tls_probe_openssl") {
-			t.Fatalf("%s: signed=%d reports=%+v; want the native-probe refusal before any key", algorithm, ch.signCalls, ch.reports)
+		refused := len(ch.reports) == 1 && strings.Contains(ch.reports[0].detail, "tls_probe_openssl")
+		if want := crypto.IsComposite(crypto.Algorithm(algorithm)); refused != want || want && ch.signCalls != 0 {
+			t.Fatalf("%s: refused for want of a native probe: %v, want %v; signed=%d reports=%+v", algorithm, refused, want, ch.signCalls, ch.reports)
 		}
 	}
 }

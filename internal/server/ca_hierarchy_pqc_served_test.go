@@ -282,7 +282,7 @@ func TestServedPostQuantumHierarchyBesideClassical(t *testing.T) {
 	crlURL := h.ts.URL + "/crl/" + h.tenant + "/authorities/" + pqInter.ID
 	ocspURL := h.ts.URL + "/ocsp/" + h.tenant + "/authorities/" + pqInter.ID
 	crlDER := fetchServedBytes(t, crlURL, "", nil)
-	if info, err := crypto.ParseCRL(crlDER, pqInterDER); err != nil || protoContains(info.RevokedSerials, ecdsaSerial) ||
+	if info, err := crypto.ParseCRL(crlDER, pqInterDER); err != nil || serialListed(info.RevokedSerials, ecdsaSerial) ||
 		!slices.Equal(info.IssuingDistributionPointURLs, []string{"https://status.example.test/crl/" + h.tenant + "/authorities/" + pqInter.ID}) {
 		t.Fatalf("initial served CRL = %+v err=%v", info, err)
 	}
@@ -320,7 +320,7 @@ func TestServedPostQuantumHierarchyBesideClassical(t *testing.T) {
 		t.Fatalf("publish the revocation: %v", err)
 	}
 	revokedCRL := fetchServedBytes(t, crlURL, "", nil)
-	if info, err := crypto.ParseCRL(revokedCRL, pqInterDER); err != nil || !protoContains(info.RevokedSerials, ecdsaSerial) {
+	if info, err := crypto.ParseCRL(revokedCRL, pqInterDER); err != nil || !serialListed(info.RevokedSerials, ecdsaSerial) {
 		t.Fatalf("served CRL after revocation = %+v err=%v", info, err)
 	}
 	revokedCRLPath := writeFile("pq-revoked.crl", revokedCRL)

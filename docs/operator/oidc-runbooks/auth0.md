@@ -35,35 +35,38 @@ https://example-tenant.us.auth0.com/
 
 ## trstctl Settings
 
-Store the Auth0 client secret in the encrypted tenant-scoped credential store under
-`(tenant-prod, auth.oidc, auth0-prod, client_secret)`. Then configure:
+[Store the Auth0 client secret](index.md#store-the-client-secret) as `sso/auth0`
+in the encrypted, tenant-scoped credential store (the workspace's secret store).
+Then configure:
 
 ```sh
 export TRSTCTL_AUTH_OIDC_ENABLED=true
 export TRSTCTL_AUTH_OIDC_ISSUER=https://example-tenant.us.auth0.com/
-export TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED=true
 export TRSTCTL_AUTH_OIDC_CLIENT_ID=auth0-client-id
-export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=tenant-prod
-export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=auth0-prod
-export TRSTCTL_AUTH_OIDC_AUTH_ENDPOINT=https://example-tenant.us.auth0.com/authorize
-export TRSTCTL_AUTH_OIDC_TOKEN_ENDPOINT=https://example-tenant.us.auth0.com/oauth/token
+export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=11111111-1111-1111-1111-111111111111 # your workspace ID
+export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=secret://sso/auth0
 export TRSTCTL_AUTH_OIDC_REDIRECT_URI=https://trstctl.example.com/auth/callback
-export TRSTCTL_AUTH_OIDC_JWKS_FILE=/etc/trstctl/oidc/auth0-jwks.json
-export TRSTCTL_AUTH_OIDC_SESSION_SECRET_FILE=/var/lib/trstctl/oidc-session.key
-export TRSTCTL_AUTH_OIDC_TENANT_CLAIM=tenant
-export TRSTCTL_AUTH_OIDC_GROUPS_CLAIM=https://trstctl.example.com/auth/groups
+# Everyone who may use this application signs in to one workspace, and may read it
+# until an administrator gives them a role.
+export TRSTCTL_AUTH_OIDC_DEFAULT_TENANT=11111111-1111-1111-1111-111111111111 # your workspace ID
+export TRSTCTL_AUTH_OIDC_ALLOW_DEFAULT_TENANT=true
+export TRSTCTL_AUTH_OIDC_DEFAULT_ROLES=viewer
 ```
 
-The namespaced group claim is configured through
-`TRSTCTL_AUTH_OIDC_GROUPS_CLAIM`. Leave `TRSTCTL_AUTH_OIDC_TENANT_CLAIM` unset unless
-you also emit a real tenant claim from an Action.
+trstctl reads the endpoints and signing keys from the issuer's discovery document at
+the first sign-in, and follows the keys when they are replaced. A provider behind a
+private CA also needs [its CA certificate](index.md#the-providers-certificate-and-an-installation-without-access-to-it).
+
+To give people a workspace and roles by their groups instead, set
+`TRSTCTL_AUTH_OIDC_GROUPS_CLAIM=https://trstctl.example.com/auth/groups` and
+[map the groups](index.md#map-users-to-a-workspace). The mapping exists only in the
+settings file; the variable alone gives nobody a role.
 
 ## Verification
 
 Start `/auth/login` and inspect the Auth0 authorize URL. It must carry PKCE S256,
 state, nonce, and `redirect_uri=https://trstctl.example.com/auth/callback`. After the
-callback, trstctl verifies the ID token, checks the authorization response `iss`, and
-reads the namespaced groups claim as one literal claim key.
+callback, trstctl verifies the ID token and signs you in to the workspace.
 
 If back-channel logout is enabled, Auth0 sends logout tokens to
 `/auth/oidc/back-channel-logout`; trstctl verifies those tokens before session
@@ -80,3 +83,7 @@ revocation. If your Auth0 tenant does not support back-channel logout, rely on
   `TRSTCTL_AUTH_OIDC_ISSUER`; Auth0 emits it in the `iss` claim.
 
 See the shared [OIDC runbook index](index.md) for the common hardening model.
+
+## When a person leaves
+
+Auth0 gives a refresh token only when the application allows offline access and `offline_access` is in `auth.oidc.scopes`. Without it, trstctl can ask only while the access token lives. See [When a person leaves](../../features/platform-and-api.md#when-a-person-leaves).

@@ -12,7 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"trstctl.com/trstctl/internal/agent/relay"
+	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
@@ -122,25 +126,60 @@ func TestHostRenewPendingFirstWriterAndExactClear(t *testing.T) {
 	}
 }
 
-func TestReclaimedHostJobWithoutPendingKeyFailsBeforeSigning(t *testing.T) {
-	root := t.TempDir()
-	state, err := relay.NewHostRollbackStore(filepath.Join(root, "state"), "tenant-a")
-	if err != nil {
-		t.Fatal(err)
+// An earlier claim of a job may have ended before it had a key: the control plane did not
+// answer in time, or the agent was stopped. The next claim makes one and asks for the
+// certificate; that the job was never signed for is recorded at the control plane.
+func TestAReclaimedHostJobWithoutAKeyMakesOne(t *testing.T) {
+	run := func(t *testing.T, signErr error) (*renewChannel, *relay.HostRollbackStore) {
+		t.Helper()
+		root := t.TempDir()
+		state, err := relay.NewHostRollbackStore(filepath.Join(root, "state"), "tenant-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch := &renewChannel{signErr: signErr, certPEM: []byte("ISSUED-LEAF\n")}
+		job := renewJob(t, relay.DeployIntent{
+			Connector: "caddy", Target: "host-a", TargetID: "target-a",
+			IdentityID: "identity-a", SubjectCommonName: "host.example.test", SubjectDNSNames: []string{"host.example.test"},
+			TargetConfig: renewTargetConfig(t, filepath.Join(root, "cert.pem"), filepath.Join(root, "key.pem")),
+		})
+		job.Attempt = 2
+		ch.jobs = []relay.Job{job}
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile := connector.LocalOpsConfig{AllowedRoots: []string{root}, Actions: []connector.LocalAction{
+			{LogicalName: "caddy", LogicalArgs: []string{"reload", "--force"}, Command: exe, Args: []string{"-test.run=^$"}},
+		}}
+		if _, err := relay.RunOnceWithSelfUpgradeAndHostRollback(t.Context(), ch, http.DefaultClient, profile, nil, nil, state, 1, 60); err != nil {
+			t.Fatal(err)
+		}
+		if ch.signCalls != 1 || len(ch.reports) != 1 {
+			t.Fatalf("signing calls = %d, reports = %+v; want one of each", ch.signCalls, ch.reports)
+		}
+		return ch, state
 	}
-	ch := &renewChannel{signErr: errors.New("signing must not be reached")}
-	job := renewJob(t, relay.DeployIntent{
-		Connector: "nginx", Target: "host-a", TargetID: "target-a",
-		IdentityID: "identity-a", SubjectCommonName: "host.example.test",
-		TargetConfig: renewTargetConfig(t, filepath.Join(root, "cert.pem"), filepath.Join(root, "key.pem")),
+	t.Run("never signed", func(t *testing.T) {
+		ch, _ := run(t, nil)
+		if ch.reports[0].outcome == relay.OutcomeFailed {
+			t.Fatalf("the job failed although nothing had been signed for it: %s", ch.reports[0].detail)
+		}
 	})
-	job.Attempt = 2
-	ch.jobs = []relay.Job{job}
-	if _, err := relay.RunOnceWithSelfUpgradeAndHostRollback(t.Context(), ch, http.DefaultClient,
-		connector.LocalOpsConfig{AllowedRoots: []string{root}}, nil, nil, state, 1, 60); err != nil {
-		t.Fatal(err)
-	}
-	if ch.signCalls != 0 || len(ch.reports) != 1 || ch.reports[0].outcome != relay.OutcomeFailed {
-		t.Fatalf("missing pending key generated or signed: calls=%d reports=%+v", ch.signCalls, ch.reports)
+	// One job never gets two certificates: the control plane refuses, the job ends with its
+	// real reason, and the key nobody can use does not stand in the way of the next job.
+	for name, refusal := range map[string]error{
+		"signed for a lost key":       transport.JobSignedOtherRequestError(),
+		"signed, older control plane": status.Error(codes.PermissionDenied, "this durable host job has already had a different CSR signed"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ch, state := run(t, refusal)
+			if ch.reports[0].outcome != relay.OutcomeFailed || ch.reports[0].detail != transport.HostRenewNoRetainedKeyDetail {
+				t.Fatalf("report = %+v, want the lost key", ch.reports[0])
+			}
+			if err := state.RecordHostRenewKey("caddy", "target-a", 78, strings.Repeat("a", 64), []byte("next CSR"), []byte("next key")); err != nil {
+				t.Fatalf("the next job finds the target's slot taken: %v", err)
+			}
+		})
 	}
 }

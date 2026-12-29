@@ -1,7 +1,13 @@
+import { durationSeconds } from "@/lib/duration";
+import { useIdentityNames } from "@/components/identityNames";
+import { RuleChanges } from "@/components/RuleChanges";
+import { OpenWays } from "@/pages/profiles/OpenWays";
+import { diffProfileSpecs, isPlainObject } from "@/lib/profileDiff";
 import { useAuth } from "@/auth/AuthProvider";
 import { Select } from "@/components/ui/select";
 import { hasPermission } from "@/lib/access";
 import { useApiQuery } from "@/lib/query";
+import { singleOperatorQueryKey } from "@/components/SingleOperatorApproval";
 import { type FormEvent, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Eye, GitCompare, Plus, RotateCcw, X } from "lucide-react";
@@ -21,6 +27,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
+import { who } from "@/lib/people";
 
 type ProfileSpec = Record<string, unknown>;
 type BuilderMode = "guided" | "json";
@@ -31,10 +38,13 @@ interface BuilderFields {
   minEcdsaBits: number;
   allowedEkus: string[];
   maxValidity: string;
+  defaultValidity: string;
+  endsOn: string;
   requiresApproval: boolean;
   publicTLS: boolean;
   upstreamExternalCA: string;
   managedCAID: string;
+  defaultOwnerID: string;
   allowedProtocols: string[];
   trustEABAccounts: boolean;
   allowWildcards: boolean;
@@ -49,7 +59,7 @@ interface BuilderFields {
 }
 
 const keyAlgorithms = ["ECDSA", "RSA", "Ed25519", "Hybrid-ML-DSA-44-ECDSA-P256", "ML-DSA-65", "SLH-DSA-SHA2-128s"] as const;
-const extendedKeyUsages = ["serverAuth", "clientAuth"] as const;
+const extendedKeyUsages = ["serverAuth", "clientAuth", "codeSigning"] as const;
 const enrollmentProtocols = ["api", "acme", "est", "scep", "cmp"] as const;
 
 const defaultBuilder: BuilderFields = {
@@ -58,34 +68,107 @@ const defaultBuilder: BuilderFields = {
   minEcdsaBits: 256,
   allowedEkus: ["serverAuth"],
   maxValidity: "2160h",
+  defaultValidity: "",
+  endsOn: "",
   requiresApproval: false,
   publicTLS: false,
   upstreamExternalCA: "",
   managedCAID: "",
+  defaultOwnerID: "",
   allowedProtocols: ["api", "acme"],
   trustEABAccounts: false,
   allowWildcards: false,
-  allowedDnsSuffixes: "example.com",
+  allowedDnsSuffixes: "",
   deviceAttestationEnabled: false,
   deviceAttestationRootsPEM: "",
-  deviceAttestationIdentifiers: "host-01.example.com",
+  deviceAttestationIdentifiers: "",
   deviceAttestationAlgorithms: "-7",
   deviceAttestationMaxAge: "5m",
   hostKeyAttestationRequired: false,
   hostKeyAttestationRootsPEM: "",
 };
 
+function textList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v !== "") : [];
+}
+
+function lifetimeText(value: unknown, none: string): string {
+  return typeof value === "string" && value && value !== "0s" ? value : none;
+}
+
+const platformDefaultLifetimeSeconds = 30 * 24 * 3600;
+
+// The lifetime a request without one gets under a rule: its default, else its maximum when that
+// is shorter than the installation's 30 days, else the 30 days.
+function defaultLifetimeText(spec: { default_validity?: unknown; max_validity?: unknown } | undefined): string {
+  const named = lifetimeText(spec?.default_validity, "");
+  if (named) return named;
+  const maximum = lifetimeText(spec?.max_validity, "");
+  const seconds = maximum ? durationSeconds(maximum) : null;
+  if (maximum && seconds !== null && seconds > 0 && seconds < platformDefaultLifetimeSeconds) {
+    return translateNow("profiles.defaultLifetime.maximum", { value: maximum });
+  }
+  return translateNow("profiles.defaultLifetime.platform");
+}
+
+function UsedByCell({ profile }: { profile: Profile }) {
+  const uses = profile.used_by ?? [];
+  const identities = uses.filter((use) => use.kind === "identity").map((use) => ({ id: use.id ?? "", name: use.name ?? "" }));
+  const nameOf = useIdentityNames(identities);
+  if (uses.length === 0) return <>{translateNow("profiles.usedBy.none")}</>;
+  const places = uses
+    .filter((use) => use.kind !== "identity")
+    .map((use) => {
+      if (use.kind === "deployment_default") return translateNow("profiles.usedBy.deploymentDefault");
+      if (use.kind === "scep_challenge_policy") return translateNow("profiles.usedBy.scepPolicy", { name: use.name ?? "" });
+      return translateNow("profiles.usedBy.acmeKey", { name: use.name ?? "" });
+    })
+    .join("; ");
+  const count = profile.identity_count ?? identities.length;
+  return (
+    <div className="space-y-1">
+      {places && <p>{places}</p>}
+      {identities.length > 0 && (
+        <>
+          <p>{translateNow("profiles.usedBy.identities", { count })}</p>
+          <ul>
+            {identities.map((identity) => (
+              <li key={identity.id}>
+                <Link className="text-brand-accent underline" to={`/identities?identity=${encodeURIComponent(identity.id)}`}>
+                  {nameOf(identity.id, identity.name)}
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {count > identities.length && <p>{translateNow("profiles.usedBy.more", { count: count - identities.length })}</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
 function approvalSetting(profile: Profile) {
   if (!profile.spec) return translateNow("profiles.approval.unavailable");
+  if (profile.spec.requires_approval && profile.spec.approval_covers === "names") return translateNow("profiles.approval.coversNames");
   return translateNow(profile.spec.requires_approval ? "profiles.approval.required" : "profiles.approval.standard");
 }
 
 export function Profiles() {
-  const { t } = useTranslation();
+  const { t, formatDate } = useTranslation();
   const [items, setItems] = useState<Profile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<{ name: string; id: string } | null>(null);
-  const [showForm, setShowForm] = useState(false);
+  const { user } = useAuth();
+  const canWrite = hasPermission(user, "profiles:write");
+  const [draft, setDraft] = useState<Profile | "new" | null>(null);
+  const showForm = canWrite && draft !== null;
+  const { teams, allowed: canReadOwners } = useOwnerTeams();
+  const singleOperator = useApiQuery(singleOperatorQueryKey, () => api.singleOperator(), { retry: false });
+  const reviewKey = !singleOperator.data
+    ? "profiles.description.review"
+    : singleOperator.data.enabled
+      ? "profiles.description.singleOperator"
+      : "profiles.description.secondOperator";
   const [selected, setSelected] = useState<Profile | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -148,13 +231,54 @@ export function Profiles() {
               onClick={() => void loadVersion(p)}
             >
               <Eye className="h-3.5 w-3.5" aria-hidden="true" />v{p.version}
-              {p.active ? translateNow("source.active.9687961165") : ""}
+              {p.active ? " " + translateNow("source.active.9687961165") : ""}
             </Button>
           ))}
         </div>
       ),
     },
     { id: "active", header: "Active version", cell: (group) => `v${group.active.version}` },
+    {
+      id: "default-lifetime",
+      header: t("profiles.defaultLifetime.label"),
+      cell: (group) => defaultLifetimeText(group.active.spec),
+    },
+    {
+      id: "max-lifetime",
+      header: t("profiles.edit.lifetime"),
+      cell: (group) => lifetimeText(group.active.spec?.max_validity, translateNow("profiles.maxLifetime.none")),
+    },
+    {
+      id: "protocols",
+      header: t("profiles.protocols.column"),
+      cell: (group) => {
+        const protocols = textList(group.active.spec?.allowed_protocols);
+        return protocols.length ? protocols.join(", ") : t("profiles.protocols.any");
+      },
+    },
+    {
+      id: "issuing-ca",
+      header: t("profiles.issuingCA.column"),
+      cell: (group) => group.active.issuing_ca || t("profiles.issuingCA.default"),
+    },
+    {
+      id: "names",
+      header: t("profiles.names.column"),
+      cell: (group) => {
+        const suffixes = textList(group.active.spec?.allowed_dns_suffixes);
+        return suffixes.length ? suffixes.join(", ") : t("profiles.names.any");
+      },
+    },
+    {
+      id: "ends",
+      header: t("profiles.ends.column"),
+      cell: (group) => {
+        const end = group.active.ends_at;
+        if (!end) return t("profiles.ends.none");
+        return t(group.active.ended ? "profiles.ends.ended" : "profiles.ends.on", { date: formatDate(end) });
+      },
+    },
+    { id: "used-by", header: t("profiles.usedBy.column"), cell: (group) => <UsedByCell profile={group.active} /> },
     { id: "approval", header: t("profiles.approval.column"), cell: (group) => approvalSetting(group.active) },
     {
       id: "device-attestation",
@@ -172,7 +296,16 @@ export function Profiles() {
           ? translateNow("profiles.hostKeyAttestation.status.required")
           : translateNow("profiles.hostKeyAttestation.status.none"),
     },
-    { id: "createdby", header: "Created by", cell: (group) => group.active.created_by ?? "-" },
+    {
+      id: "default-owner",
+      header: t("profiles.defaultOwner.column"),
+      cell: (group) => {
+        const ownerID = group.active.spec?.default_owner_id;
+        if (typeof ownerID !== "string" || !ownerID) return "-";
+        return teams.find((team) => team.id === ownerID)?.name ?? (canReadOwners ? t("profiles.defaultOwner.unavailable") : ownerID);
+      },
+    },
+    { id: "createdby", header: "Created by", cell: (group) => who(group.active.created_by, group.active.created_by_person) ?? "-" },
   ];
 
   return (
@@ -180,13 +313,25 @@ export function Profiles() {
       <PageHeader
         titleId="profiles-heading"
         title={t("nav.item.profiles")}
-        description="Control what machines may request: key strength, allowed names and uses, certificate lifetime, and renewal method. Every change creates a new version, so an old decision stays explainable."
+        description={t(reviewKey)}
         technicalDetails="Exact evidence includes the versioned JSON spec, allowed algorithms and minimum strengths, extended key usages, maximum validity, enrollment protocols, DNS suffix constraints, device attestation, policy binding, author, and event history."
         actions={
-          <Button type="button" onClick={() => setShowForm((s) => !s)}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {showForm ? t("profiles.action.closeForm") : t("profiles.action.createRule")}
-          </Button>
+          <div className="grid justify-items-start gap-1">
+            <Button
+              type="button"
+              disabled={!canWrite}
+              aria-describedby={!canWrite ? "profile-write-hint" : undefined}
+              onClick={() => setDraft(showForm ? null : "new")}
+            >
+              {showForm ? <X className="h-4 w-4" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
+              {showForm ? t("profiles.action.closeForm") : t("profiles.action.createRule")}
+            </Button>
+            {!canWrite && (
+              <span className="max-w-64 text-caption text-muted-foreground" id="profile-write-hint">
+                {t("profiles.edit.permission")}
+              </span>
+            )}
+          </div>
         }
       />
 
@@ -200,9 +345,10 @@ export function Profiles() {
       )}
       {showForm && (
         <ProfileForm
+          base={draft === "new" ? null : draft}
           onDone={(name, id) => {
             setPending(id ? { name, id } : null);
-            setShowForm(false);
+            setDraft(null);
             void load();
           }}
         />
@@ -222,11 +368,24 @@ export function Profiles() {
         <DataGrid ariaLabel="Certificate rule versions" rows={profileGroups} columns={profileColumns} getRowId={(group) => group.name} state="ready" />
       )}
 
+      {profileGroups.map((group) => (
+        <OpenWays
+          key={group.name}
+          rule={group.active}
+          canWrite={canWrite}
+          onSaved={(id) => {
+            setPending(id ? { name: group.name, id } : null);
+            void load();
+          }}
+        />
+      ))}
+
       {detailLoading && <LoadingState>{translateNow("source.loading.profile.version.dc6b63b7c9")}</LoadingState>}
       {detailError && <ErrorState title={translateNow("source.profile.version.unavailable.ec6a0646c4")}>{detailError}</ErrorState>}
       {selected && (
         <ProfileVersionDetail
           profile={selected}
+          onEdit={canWrite && !showForm ? setDraft : undefined}
           listedProfiles={items ?? []}
           onRecovered={(restored) => {
             setSelected(restored);
@@ -238,11 +397,27 @@ export function Profiles() {
   );
 }
 
-function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) => void }) {
-  const [name, setName] = useState("");
-  const [mode, setMode] = useState<BuilderMode>("guided");
+function ProfileForm({ base, onDone }: { base: Profile | null; onDone: (name: string, approvalID?: string) => void }) {
+  const [name, setName] = useState(base?.name ?? "");
+  const [mode, setMode] = useState<BuilderMode>(base ? "json" : "guided");
   const [fields, setFields] = useState<BuilderFields>(defaultBuilder);
-  const [specText, setSpecText] = useState(formatSpec(buildProfileSpec(defaultBuilder)));
+  // Start from the full stored rule. Guided defaults could silently replace
+  // issuer, attestation or protocol restrictions they cannot represent.
+  const [specText, setSpecText] = useState(() => formatSpec(base?.spec ?? buildProfileSpec(defaultBuilder)));
+  const lifetimeRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (base) lifetimeRef.current?.focus();
+  }, [base]);
+  let edited: ProfileSpec | null = null;
+  if (base) {
+    try {
+      edited = parseSpecText(specText);
+    } catch {
+      /* Keep invalid text visible while the author types. */
+    }
+  }
+  const changes = base && edited ? diffProfileSpecs(base.spec, edited) : [];
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const builderSpec = buildProfileSpec(fields);
@@ -254,18 +429,27 @@ function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) =
     } else {
       // Never silently drop a policy field entered in the JSON editor.
       try {
-        const { requires_approval: required, allow_wildcards: wildcards, ...rest } = parseSpecText(specText);
-        const previous = buildProfileSpec({ ...fields, requiresApproval: false, allowWildcards: false });
+        const { requires_approval: required, allow_wildcards: wildcards, default_owner_id: ownerID, ends_at: endsAt, ...rest } = parseSpecText(specText);
+        const previous = buildProfileSpec({ ...fields, requiresApproval: false, allowWildcards: false, defaultOwnerID: "", endsOn: "" });
+        const endsOn = typeof endsAt === "string" ? endsAt.slice(0, 10) : "";
         if (
+          (endsAt !== undefined && endsAt !== endOfRule(endsOn)) ||
           (required !== undefined && typeof required !== "boolean") ||
           (wildcards !== undefined && typeof wildcards !== "boolean") ||
+          (ownerID !== undefined && typeof ownerID !== "string") ||
           (wildcards === true && !fields.allowedProtocols.includes("acme")) ||
           formatSpec(rest) !== formatSpec(previous)
         ) {
           setError(translateNow("profiles.approval.preserve"));
           return;
         }
-        setFields({ ...fields, requiresApproval: required === true, allowWildcards: wildcards === true });
+        setFields({
+          ...fields,
+          requiresApproval: required === true,
+          endsOn,
+          allowWildcards: wildcards === true,
+          defaultOwnerID: typeof ownerID === "string" ? ownerID : "",
+        });
       } catch {
         setError(translateNow("profiles.approval.preserve"));
         return;
@@ -278,7 +462,7 @@ function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) =
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    const profileName = name.trim();
+    const profileName = base?.name ?? name.trim();
     if (!profileName) {
       setError("Rule name is required.");
       return;
@@ -298,10 +482,10 @@ function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) =
 
     setBusy(true);
     try {
-      const result = await api.createProfile({ name: profileName, spec });
+      const result = await api.createProfile({ name: profileName, spec, ...(base ? { expected_active_version: base.version } : {}) });
       onDone(profileName, "approval_id" in result ? result.approval_id : undefined);
     } catch (err) {
-      setError(apiProblemMessage(err, "Could not create rule"));
+      setError(apiProblemMessage(err, base ? translateNow("profiles.edit.failed") : "Could not create rule"));
     } finally {
       setBusy(false);
     }
@@ -317,6 +501,7 @@ function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) =
             </label>
             <input
               id="profile-name"
+              readOnly={Boolean(base)}
               value={name}
               onChange={(e) => setName(e.target.value)}
               className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
@@ -325,14 +510,63 @@ function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) =
             />
           </div>
 
-          <div className="flex flex-wrap gap-2" role="group" aria-label={translateNow("source.profile.authoring.mode.4bba88d160")}>
-            <Button type="button" variant={mode === "guided" ? "default" : "outline"} size="sm" onClick={() => switchMode("guided")}>
-              {translateNow("source.guided.builder.16111a6ae3")}
-            </Button>
-            <Button type="button" variant={mode === "json" ? "default" : "outline"} size="sm" onClick={() => switchMode("json")}>
-              {translateNow("source.json.editor.b58c887f78")}
-            </Button>
-          </div>
+          {base ? (
+            <div className="space-y-2">
+              <p className="text-sm">{translateNow("profiles.edit.basis", { version: base.version })}</p>
+              <label className="block text-sm font-medium" htmlFor="edit-rule-lifetime">
+                {translateNow("profiles.edit.lifetime")}
+              </label>
+              <Input
+                id="edit-rule-lifetime"
+                ref={lifetimeRef}
+                aria-describedby="edit-rule-lifetime-hint"
+                value={typeof edited?.max_validity === "string" ? edited.max_validity : ""}
+                disabled={!edited}
+                onChange={(e) => {
+                  if (edited) setSpecText(formatSpec({ ...edited, max_validity: e.target.value }));
+                }}
+              />
+              <p id="edit-rule-lifetime-hint" className="text-sm text-muted-foreground">
+                {translateNow("profiles.edit.hint")}
+              </p>
+              <label className="block text-sm font-medium" htmlFor="edit-rule-default-lifetime">
+                {translateNow("profiles.edit.defaultLifetime")}
+              </label>
+              <Input
+                id="edit-rule-default-lifetime"
+                aria-describedby="edit-rule-default-lifetime-hint"
+                value={typeof edited?.default_validity === "string" ? edited.default_validity : ""}
+                disabled={!edited}
+                onChange={(e) => {
+                  if (!edited) return;
+                  const next: Record<string, unknown> = { ...edited, default_validity: e.target.value };
+                  if (!e.target.value.trim()) delete next.default_validity;
+                  setSpecText(formatSpec(next));
+                }}
+              />
+              <p id="edit-rule-default-lifetime-hint" className="text-sm text-muted-foreground">
+                {translateNow("profiles.defaultLifetime.hint")}
+              </p>
+              <RuleEndField
+                day={typeof edited?.ends_at === "string" ? edited.ends_at.slice(0, 10) : ""}
+                onChange={(day) => {
+                  if (!edited) return;
+                  const next: Record<string, unknown> = { ...edited, ends_at: endOfRule(day) };
+                  if (!day) delete next.ends_at;
+                  setSpecText(formatSpec(next));
+                }}
+              />
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-2" role="group" aria-label={translateNow("source.profile.authoring.mode.4bba88d160")}>
+              <Button type="button" variant={mode === "guided" ? "default" : "outline"} size="sm" onClick={() => switchMode("guided")}>
+                {translateNow("source.guided.builder.16111a6ae3")}
+              </Button>
+              <Button type="button" variant={mode === "json" ? "default" : "outline"} size="sm" onClick={() => switchMode("json")}>
+                {translateNow("source.json.editor.b58c887f78")}
+              </Button>
+            </div>
+          )}
 
           {mode === "guided" ? (
             <GuidedFields fields={fields} onChange={setFields} />
@@ -357,6 +591,17 @@ function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) =
             {translateNow("source.spec.preview.73cee36c4b")}
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">{translateNow("source.this.json.is.sent.to.the.profile.workflow.37a80f1c5b")}</p>
+          {base && (
+            <div className="my-3 text-sm">
+              {!edited ? (
+                <p role="alert">{translateNow("profiles.edit.invalid")}</p>
+              ) : changes.length === 0 ? (
+                <p>{translateNow("profiles.edit.unchanged")}</p>
+              ) : (
+                <RuleChanges rows={changes} />
+              )}
+            </div>
+          )}
           <pre data-testid="profile-spec-preview" className="mt-3 max-h-96 overflow-auto rounded-md bg-muted p-3 text-xs">
             {mode === "guided" ? formatSpec(builderSpec) : specText}
           </pre>
@@ -364,10 +609,58 @@ function ProfileForm({ onDone }: { onDone: (name: string, approvalID?: string) =
       </div>
 
       {error && <ErrorState title={translateNow("source.profile.rejected.e9c8593d8e")}>{error}</ErrorState>}
-      <Button type="submit" disabled={busy}>
-        {translateNow("source.create.profile.61d30d997d")}
+      <Button type="submit" disabled={busy || Boolean(base && !changes.length)}>
+        {base ? translateNow("profiles.edit.submit") : translateNow("source.create.profile.61d30d997d")}
       </Button>
     </form>
+  );
+}
+
+// The teams of this tenant that a rule may name as owner of what it issues.
+function useOwnerTeams() {
+  const { user } = useAuth();
+  const allowed = hasPermission(user, "owners:read");
+  const tenant = user?.tenant_id ?? "";
+  const owners = useApiQuery(["profile-owner-teams", tenant, user?.subject], ({ signal }) => api.owners({ signal }), {
+    enabled: allowed && Boolean(tenant),
+    retry: false,
+  });
+  return { allowed, loading: owners.loading, failed: Boolean(owners.error), teams: (owners.data ?? []).filter((owner) => owner.kind === "team") };
+}
+
+function DefaultOwnerField({ fields, onChange }: { fields: BuilderFields; onChange: (fields: BuilderFields) => void }) {
+  const { allowed, loading, failed, teams } = useOwnerTeams();
+  let help = translateNow("profiles.defaultOwner.hint");
+  if (!allowed) help = translateNow("profiles.defaultOwner.permission");
+  else if (failed) help = translateNow("profiles.defaultOwner.error");
+  else if (!loading && !teams.length && !fields.defaultOwnerID) help = translateNow("profiles.defaultOwner.empty");
+  return (
+    <div className="space-y-1 text-sm">
+      <label className="space-y-1 font-medium">
+        <span>{translateNow("profiles.defaultOwner.label")}</span>
+        <Select
+          value={fields.defaultOwnerID}
+          disabled={!allowed || (!teams.length && !fields.defaultOwnerID)}
+          aria-describedby="default-owner-help"
+          onChange={(event) => onChange({ ...fields, defaultOwnerID: event.target.value })}
+        >
+          <option value="">{translateNow("profiles.defaultOwner.none")}</option>
+          {fields.defaultOwnerID && !teams.some((team) => team.id === fields.defaultOwnerID) && (
+            <option disabled value={fields.defaultOwnerID}>
+              {translateNow("profiles.defaultOwner.unavailable")}
+            </option>
+          )}
+          {teams.map((team) => (
+            <option value={team.id} key={team.id}>
+              {team.name}
+            </option>
+          ))}
+        </Select>
+      </label>
+      <p id="default-owner-help" className="text-xs text-muted-foreground">
+        {help}
+      </p>
+    </div>
   );
 }
 
@@ -479,6 +772,20 @@ function GuidedFields({ fields, onChange }: { fields: BuilderFields; onChange: (
           className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
         />
       </label>
+      <label className="space-y-1 text-sm font-medium">
+        <span>{translateNow("profiles.defaultLifetime.label")}</span>
+        <input
+          value={fields.defaultValidity}
+          aria-describedby="rule-default-lifetime-hint"
+          onChange={(e) => onChange({ ...fields, defaultValidity: e.target.value })}
+          placeholder={translateNow("profiles.defaultLifetime.example")}
+          className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+        />
+        <span id="rule-default-lifetime-hint" className="block text-xs font-normal text-muted-foreground">
+          {translateNow("profiles.defaultLifetime.hint")}
+        </span>
+      </label>
+      <RuleEndField day={fields.endsOn} onChange={(endsOn) => onChange({ ...fields, endsOn })} />
       <div className="space-y-1 text-sm md:col-span-2">
         <label className="inline-flex items-center gap-2 font-medium">
           <Checkbox
@@ -504,6 +811,7 @@ function GuidedFields({ fields, onChange }: { fields: BuilderFields; onChange: (
         <p className="text-xs text-muted-foreground">{translateNow("profiles.publicTLS.hint")}</p>
       </div>
       <PrivateIssuerField fields={fields} onChange={onChange} />
+      <DefaultOwnerField fields={fields} onChange={onChange} />
       <div className="space-y-1 text-sm">
         <label className="space-y-1 font-medium">
           <span>{translateNow("profiles.upstreamExternalCA.label")}</span>
@@ -588,6 +896,7 @@ function GuidedFields({ fields, onChange }: { fields: BuilderFields; onChange: (
                 <Input
                   {...control}
                   value={fields.deviceAttestationIdentifiers}
+                  placeholder={translateNow("profiles.attestation.identifiersPlaceholder")}
                   onChange={(e) => onChange({ ...fields, deviceAttestationIdentifiers: e.target.value })}
                 />
               )}
@@ -666,12 +975,16 @@ function CheckboxSet({
 function ProfileVersionDetail({
   profile,
   listedProfiles,
+  onEdit,
   onRecovered,
 }: {
   profile: Profile;
   listedProfiles: Profile[];
+  onEdit?: (profile: Profile) => void;
   onRecovered: (profile: Profile) => void;
 }) {
+  const { user } = useAuth();
+  const canRecover = hasPermission(user, "profiles:write");
   const [compareVersion, setCompareVersion] = useState(defaultCompareVersion(profile, listedProfiles));
   const [compare, setCompare] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(false);
@@ -719,7 +1032,7 @@ function ProfileVersionDetail({
   }
 
   async function reviewRestore() {
-    if (!recoverySource || !activeProfile) return;
+    if (!canRecover || !recoverySource || !activeProfile) return;
     const reason = restoreReason.trim();
     if (!reason) {
       setRestoreError(translateNow("profiles.restore.reasonRequired"));
@@ -745,7 +1058,7 @@ function ProfileVersionDetail({
   }
 
   async function confirmRestore() {
-    if (!restorePreview) return;
+    if (!canRecover || !restorePreview) return;
     setRestoreBusy(true);
     setRestoreError(null);
     try {
@@ -773,11 +1086,24 @@ function ProfileVersionDetail({
         <h2 id="profile-detail-heading" className="text-title font-semibold">
           {profile.name} {translateNow("source.version.5ca4f3850c")} {profile.version}
         </h2>
+        {onEdit && profile.active && profile.spec && activeProfile?.version === profile.version && (
+          <Button type="button" className="mt-3" onClick={() => onEdit(profile)}>
+            {translateNow("profiles.edit.open")}
+          </Button>
+        )}
         <dl className="mt-2 grid grid-cols-1 gap-x-3 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
           <dt>{translateNow("profiles.approval.column")}</dt>
           <dd className="font-medium">{approvalSetting(profile)}</dd>
           {profile.spec && (
             <>
+              <dt>{translateNow("profiles.defaultLifetime.label")}</dt>
+              <dd className="font-medium">{defaultLifetimeText(profile.spec)}</dd>
+              <dt>{translateNow("profiles.edit.lifetime")}</dt>
+              <dd className="font-medium">
+                {typeof profile.spec.max_validity === "string" && profile.spec.max_validity && profile.spec.max_validity !== "0s"
+                  ? profile.spec.max_validity
+                  : translateNow("profiles.maxLifetime.none")}
+              </dd>
               <dt>{translateNow("profiles.wildcards.label")}</dt>
               <dd className="font-medium">{translateNow(profile.spec.allow_wildcards === true ? "profiles.wildcards.allowed" : "profiles.wildcards.off")}</dd>
             </>
@@ -850,7 +1176,7 @@ function ProfileVersionDetail({
                   </table>
                 </div>
               )}
-              {recoverySource && activeProfile ? (
+              {canRecover && recoverySource && activeProfile ? (
                 <section className="mt-4 grid gap-3 border-t border-border pt-4" aria-labelledby="profile-recovery-heading">
                   <div>
                     <h4 id="profile-recovery-heading" className="text-sm font-semibold">
@@ -895,7 +1221,7 @@ function ProfileVersionDetail({
         </p>
       ) : null}
       {restoreError && !restorePreview ? <ErrorState title={translateNow("profiles.restore.unavailable")}>{restoreError}</ErrorState> : null}
-      {restorePreview ? (
+      {canRecover && restorePreview ? (
         <ProfileRestoreDialog
           preview={restorePreview}
           busy={restoreBusy}
@@ -1028,6 +1354,19 @@ function ProfileRestoreList({ title, items }: { title: string; items: string[] }
   );
 }
 
+/** A rule that ends on a day stops at the start of that day, in UTC. */
+function endOfRule(day: string): string {
+  return `${day}T00:00:00Z`;
+}
+
+function RuleEndField({ day, onChange }: { day: string; onChange: (day: string) => void }) {
+  return (
+    <Field label={translateNow("profiles.ends.field")} description={translateNow(day ? "profiles.ends.after" : "profiles.ends.never")}>
+      {(control) => <Input {...control} type="date" value={day} onChange={(e) => onChange(e.target.value)} />}
+    </Field>
+  );
+}
+
 function buildProfileSpec(fields: BuilderFields): ProfileSpec {
   const spec: ProfileSpec = {};
   if (fields.allowedKeyAlgorithms.length > 0) spec.allowed_key_algorithms = fields.allowedKeyAlgorithms;
@@ -1035,9 +1374,12 @@ function buildProfileSpec(fields: BuilderFields): ProfileSpec {
   if (fields.allowedKeyAlgorithms.includes("ECDSA") && fields.minEcdsaBits > 0) spec.min_ecdsa_bits = fields.minEcdsaBits;
   if (fields.allowedEkus.length > 0) spec.allowed_ekus = fields.allowedEkus;
   if (fields.maxValidity.trim()) spec.max_validity = fields.maxValidity.trim();
+  if (fields.defaultValidity.trim()) spec.default_validity = fields.defaultValidity.trim();
+  if (fields.endsOn) spec.ends_at = endOfRule(fields.endsOn);
   if (fields.requiresApproval) spec.requires_approval = true;
   if (fields.publicTLS) spec.public_tls = true;
   if (fields.managedCAID) spec.managed_ca_id = fields.managedCAID;
+  if (fields.defaultOwnerID) spec.default_owner_id = fields.defaultOwnerID;
   if (fields.upstreamExternalCA.trim()) spec.upstream_external_ca = fields.upstreamExternalCA.trim();
   if (fields.allowedProtocols.length > 0) spec.allowed_protocols = fields.allowedProtocols;
   if (fields.allowedProtocols.includes("acme") && fields.allowWildcards) spec.allow_wildcards = true;
@@ -1075,8 +1417,11 @@ function validateBuilder(fields: BuilderFields): string | null {
   if (fields.allowedKeyAlgorithms.includes("ECDSA") && fields.minEcdsaBits < 224) {
     return "ECDSA profiles should require at least 224 bits.";
   }
-  if (!/^\d+(ns|us|ms|s|m|h)$/.test(fields.maxValidity.trim())) {
-    return "Maximum validity must be a Go-style duration such as 2160h.";
+  if (durationSeconds(fields.maxValidity) === null) {
+    return translateNow("profiles.lifetime.invalid");
+  }
+  if (fields.defaultValidity.trim() && !validDefaultLifetime(fields.defaultValidity, fields.maxValidity)) {
+    return translateNow("profiles.defaultLifetime.invalid");
   }
   if (fields.publicTLS && fields.allowedEkus.length > 0 && !fields.allowedEkus.includes("serverAuth")) {
     return "A public TLS profile must allow serverAuth.";
@@ -1092,8 +1437,8 @@ function validateBuilder(fields: BuilderFields): string | null {
     if (algorithms.length === 0 || algorithms.some((algorithm) => !Number.isInteger(algorithm))) {
       return "TPM device attestation requires numeric COSE algorithms such as -7.";
     }
-    if (!/^\d+(ns|us|ms|s|m|h)$/.test(fields.deviceAttestationMaxAge.trim())) {
-      return "TPM device attestation freshness must be a Go-style duration such as 5m.";
+    if (durationSeconds(fields.deviceAttestationMaxAge) === null) {
+      return translateNow("profiles.deviceAttestation.maxAgeInvalid");
     }
   }
   if (fields.hostKeyAttestationRequired && splitPEMCertificates(fields.hostKeyAttestationRootsPEM).length === 0) {
@@ -1138,6 +1483,14 @@ function toggleValue(values: string[], value: string): string[] {
   return values.includes(value) ? values.filter((v) => v !== value) : [...values, value];
 }
 
+// The default lifetime is a duration, positive, and not longer than the maximum.
+function validDefaultLifetime(defaultText: string, maxText: string): boolean {
+  const lifetime = durationSeconds(defaultText);
+  if (lifetime === null || lifetime <= 0) return false;
+  const maximum = durationSeconds(maxText);
+  return maximum === null || maximum <= 0 || lifetime <= maximum;
+}
+
 function formatSpec(spec: unknown): string {
   return JSON.stringify(spec ?? {}, null, 2);
 }
@@ -1148,55 +1501,4 @@ function defaultCompareVersion(profile: Profile, listedProfiles: Profile[]): str
   if (active) return String(active.version);
   const closest = sameName.slice().sort((a, b) => Math.abs(a.version - profile.version) - Math.abs(b.version - profile.version))[0];
   return closest ? String(closest.version) : String(Math.max(1, profile.version - 1 || profile.version + 1));
-}
-
-interface DiffRow {
-  kind: "Added" | "Removed" | "Changed";
-  path: string;
-  before: string;
-  after: string;
-}
-
-function diffProfileSpecs(before: unknown, after: unknown): DiffRow[] {
-  const left = flattenSpec(before);
-  const right = flattenSpec(after);
-  const paths = Array.from(new Set([...left.keys(), ...right.keys()])).sort();
-  const rows: DiffRow[] = [];
-  for (const pathName of paths) {
-    const beforeValue = left.get(pathName);
-    const afterValue = right.get(pathName);
-    if (beforeValue === afterValue) continue;
-    if (beforeValue == null) {
-      rows.push({ kind: "Added", path: pathName, before: "-", after: afterValue ?? "-" });
-      continue;
-    }
-    if (afterValue == null) {
-      rows.push({ kind: "Removed", path: pathName, before: beforeValue, after: "-" });
-      continue;
-    }
-    rows.push({ kind: "Changed", path: pathName, before: beforeValue, after: afterValue });
-  }
-  return rows;
-}
-
-function flattenSpec(value: unknown, prefix = "", out = new Map<string, string>()): Map<string, string> {
-  if (isPlainObject(value)) {
-    const entries = Object.entries(value);
-    if (entries.length === 0 && prefix) out.set(prefix, "{}");
-    for (const [key, child] of entries) {
-      flattenSpec(child, prefix ? `${prefix}.${key}` : key, out);
-    }
-    return out;
-  }
-  out.set(prefix || "(root)", formatFlatValue(value));
-  return out;
-}
-
-function formatFlatValue(value: unknown): string {
-  if (typeof value === "string") return value;
-  return JSON.stringify(value);
-}
-
-function isPlainObject(value: unknown): value is ProfileSpec {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

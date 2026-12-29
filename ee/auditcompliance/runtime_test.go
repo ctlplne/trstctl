@@ -112,7 +112,7 @@ func TestLicensedAssemblyRetentionSurvivesCoreDowngrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer secret.Wipe(raw)
-	if _, err := st.CreateAPIToken(ctx, store.APITokenRecord{TenantID: tenantA, TokenHash: hash, Subject: "auditor", Scopes: []string{"audit:read"}}); err != nil {
+	if _, err := st.CreateAPIToken(ctx, store.APITokenRecord{TenantID: tenantA, TokenHash: hash, Subject: "auditor", MintedBy: "auditor", Scopes: []string{"audit:read"}}); err != nil {
 		t.Fatal(err)
 	}
 	key, err := jose.GenerateRSASigningKey("downgrade-audit")
@@ -175,7 +175,7 @@ func TestLicensedAssemblyRetentionSurvivesCoreDowngrade(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
 		t.Fatal(err)
 	}
-	if envelope.Anchor.Kind != auditanchor.KindNone || envelope.Anchor.Detail != "anchoring requires an Enterprise licence" {
+	if envelope.Anchor.Kind != auditanchor.KindNone || envelope.Anchor.Detail != "anchoring requires an Enterprise license" {
 		t.Fatalf("downgrade anchor=%+v", envelope.Anchor)
 	}
 	remaining, err := audit.VerifyBundle(envelope.Bundle, key.JWKS())

@@ -13,9 +13,21 @@ package migration
 // predecessor: every incident run, and a planned switch.
 func revokesPredecessors(run Run) bool { return run.Incident != nil || run.RevokePredecessors }
 
+// revokesPerWave reports whether a cohort's predecessors are revoked as soon as it
+// serves its successors, before the next cohort starts.
+func revokesPerWave(run Run) bool {
+	return revokesPredecessors(run) && (run.Incident == nil || !run.Incident.RevocationOnCommand)
+}
+
 // pausesOnFailure reports whether a failed verification pauses the run instead
-// of rolling its cohort back: a planned switch.
-func pausesOnFailure(run Run) bool { return run.Incident == nil && run.RevokePredecessors }
+// of rolling its cohort back: a planned switch, and a compromise response that a
+// person leads group by group.
+func pausesOnFailure(run Run) bool {
+	if run.Incident != nil {
+		return run.Incident.RevocationOnCommand
+	}
+	return run.RevokePredecessors
+}
 
 // retryFailedMembers clears the failed verdicts of the open cohort's current
 // gate and returns the work that retries exactly those members. Each retried

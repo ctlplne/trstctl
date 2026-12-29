@@ -32,42 +32,65 @@ import (
 
 // Inventory states (A244).
 const (
-	inventoryRequested = "requested"
-	inventoryIssued    = "issued"
-	inventoryDelivered = "delivered"
-	inventoryServed    = "served"
-	inventoryRevoked   = "revoked"
-	inventoryRetired   = "retired"
+	inventoryRequested      = "requested"
+	inventoryIssued         = "issued"
+	inventoryDelivering     = store.DeliveryPending
+	inventoryDeliveryFailed = store.DeliveryFailed
+	inventoryDelivered      = "delivered"
+	inventoryVerifyFailed   = "verify_failed"
+	inventoryServed         = "served"
+	inventoryRevoked        = "revoked"
+	inventoryRetired        = "retired"
 )
 
 func inventoryStates() []string {
-	return []string{inventoryRequested, store.IdentityIssuing, store.IdentityIssuanceFailed, store.IdentityIssuanceUnconfirmed, inventoryIssued, inventoryDelivered, inventoryServed, inventoryRevoked, inventoryRetired}
+	return []string{inventoryRequested, store.IdentityIssuing, store.IdentityIssuanceFailed, store.IdentityIssuanceUnconfirmed, inventoryIssued, inventoryDelivering, inventoryDeliveryFailed, inventoryDelivered, inventoryVerifyFailed, inventoryServed, inventoryRevoked, inventoryRetired, "handed_over"}
 }
 
 // inventoryState is what the inventory says an identity's certificate is:
 // requested; issued (its active certificate has not been delivered);
-// delivered (a target took the active certificate); served (it was seen
-// served — read back by the delivering connector, or observed by an endpoint
-// verification); revoked; retired.
-func inventoryState(status string, e store.InventoryEvidence, found bool) string {
+// delivering (a delivery waits for its receipt); delivery_failed (the last attempt to deliver it failed); delivered (a target
+// took the active certificate); served (it was seen served — read back by the
+// delivering connector, or observed by an endpoint verification); revoked;
+// retired.
+func inventoryState(status string, e store.InventoryEvidence, found bool, openDelivery string) string {
 	switch status {
 	case store.IdentityIssuing, store.IdentityIssuanceFailed, store.IdentityIssuanceUnconfirmed:
 		return status
-	case "requested":
-		return inventoryRequested
 	case "revoked":
 		return inventoryRevoked
 	case "retired":
 		return inventoryRetired
+	case "handed_over":
+		return status
 	}
 	switch {
+	case found && e.VerificationFailed():
+		return inventoryVerifyFailed
+	case status == "requested":
+		return inventoryRequested
 	case !found || !e.Active:
+		if openDelivery != "" {
+			return openDelivery
+		}
 		return inventoryIssued
 	case e.ConnectorVerified() || e.ObservedVantage != "":
 		return inventoryServed
 	default:
 		return inventoryDelivered
 	}
+}
+
+// undelivered is the ids whose active certificate no completed delivery covers,
+// the only ones a failed attempt says anything new about.
+func undelivered(ids []string, evidence map[string]store.InventoryEvidence) []string {
+	var out []string
+	for _, id := range ids {
+		if e, found := evidence[id]; !found || !e.Active {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 type applicationOwner struct {
@@ -159,6 +182,35 @@ type applicationCertificate struct {
 	Serial      string     `json:"serial"`
 	Status      string     `json:"status"`
 	NotAfter    *time.Time `json:"not_after,omitempty"`
+	// Placement says whether this certificate is the one the server presents or
+	// waits to replace the one it presents; WaitingReason says why it waits.
+	Placement     string `json:"placement,omitempty"`
+	WaitingReason string `json:"waiting_reason,omitempty"`
+}
+
+// The placements of an identity's newest certificate.
+const (
+	placementOnServer = "on_server"
+	placementWaiting  = "waiting"
+)
+
+// placeCertificate says which certificate the server presents. A newer
+// certificate that was issued but not installed is active in the inventory and
+// waits, and the answer must not let a reader take it for the one in use.
+func (v *identityApplicationView) placeCertificate(deliveryFailed bool) {
+	if v.Certificate == nil || v.Served == nil {
+		return
+	}
+	if v.Served.MatchesCurrent {
+		v.Certificate.Placement = placementOnServer
+		return
+	}
+	v.Certificate.Placement = placementWaiting
+	v.Certificate.WaitingReason = "The server still presents the certificate with fingerprint " + v.Served.Fingerprint + ". This one is issued but not installed yet."
+	if deliveryFailed {
+		v.Certificate.WaitingReason = "The server still presents the certificate with fingerprint " + v.Served.Fingerprint +
+			". The last attempt to install this one failed; the delivery receipt says why, and the install retries on its own."
+	}
 }
 
 type applicationDestination struct {
@@ -235,6 +287,7 @@ type applicationDefaults struct {
 }
 
 type identityApplicationView struct {
+	HostPool            *applicationHostPool          `json:"host_pool,omitempty"`
 	CanReviewBackends   bool                          `json:"can_review_backends,omitempty"`
 	CanExportCBOM       bool                          `json:"can_export_cbom,omitempty"`
 	BackendVerification *cbom.ApplicationVerification `json:"backend_verification,omitempty"`
@@ -278,7 +331,12 @@ func (a *API) getIdentityApplicationView(w http.ResponseWriter, r *http.Request)
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	view, err := a.identityApplicationView(r.Context(), tenantID, r.PathValue("id"))
+	view, err := a.identityApplicationView(r, tenantID, r.PathValue("id"))
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	view.HostPool, err = a.applicationHostPool(r, tenantID, view.Identity)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -296,19 +354,34 @@ func applicationSectionAllowed(ctx context.Context, tenantID string, perm authz.
 	return ok && p.Can(perm, authz.Scope{TenantID: tenantID})
 }
 
+// An application repeats records from separate domains. A reviewer of
+// privileged sessions, secrets or keys cannot read certificate decisions
+// on the strength of the general approval queue permission.
+func (a *API) applicationHistoryAccess(r *http.Request, tenantID string, perm authz.Permission) error {
+	p, ok := a.principalFor(r)
+	scope := authz.Scope{TenantID: tenantID}
+	if !ok || !p.Can(perm, scope) {
+		return errStatus(http.StatusForbidden, "reading this application history requires "+string(perm))
+	}
+	return a.checkABAC(r.Context(), r, p, perm, scope)
+}
+
 // identityApplicationView is the whole view: its core, then the newest
 // approvals and alerts, the renewal, the actions and the review plan.
-func (a *API) identityApplicationView(ctx context.Context, tenantID, id string) (identityApplicationView, error) {
+func (a *API) identityApplicationView(r *http.Request, tenantID, id string) (identityApplicationView, error) {
+	ctx := r.Context()
 	view, identity, err := a.identityApplicationCore(ctx, tenantID, id)
 	if err != nil {
 		return identityApplicationView{}, err
 	}
-	approvals, next, err := a.applicationApprovals(ctx, tenantID, view, identity, nil)
-	if err != nil {
-		return identityApplicationView{}, err
+	view.Approvals = []applicationApproval{}
+	if a.applicationHistoryAccess(r, tenantID, authz.CertsIssue) == nil {
+		view.Approvals, view.ApprovalsNextCursor, err = a.applicationApprovals(ctx, tenantID, view, identity, nil)
+		if err != nil {
+			return identityApplicationView{}, err
+		}
 	}
-	view.Approvals, view.ApprovalsNextCursor = approvals, next
-	return a.identityApplicationRest(ctx, tenantID, view, identity)
+	return a.identityApplicationRest(r, tenantID, view, identity)
 }
 
 // identityApplicationCore is what the view and its approvals page share:
@@ -346,6 +419,8 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 		}
 	}
 	profileName := attrs.Profile
+	// A rule that protects one of the names asks for a second person, whichever rule is chosen.
+	protected := false
 	if a.orch != nil {
 		// The profile the next issuance applies, resolved as issuance resolves
 		// it: the identity's own, the one retained from its first issuance,
@@ -353,12 +428,12 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 		// it is what "changed" compares with; reading the identity's attribute
 		// alone said every approval under the served default had a changed
 		// profile (found with A245-L5).
-		requirement, err := a.issuanceProfileRequirement(ctx, tenantID, id, a.gate.Profile)
+		requirement, err := a.issuanceProfileRequirement(ctx, tenantID, id, a.gate.Profile, "", "")
 		var notActive *orchestrator.ProfileNotActiveError
 		switch {
 		case err == nil:
-			profileName = requirement.ProfileName
-		case errors.As(err, &notActive):
+			profileName, protected = requirement.ProfileName, requirement.ProtectedBy != ""
+		case errors.As(err, &notActive), errors.Is(err, errRuleNotChosen):
 			profileName = ""
 		default:
 			return identityApplicationView{}, store.Identity{}, err
@@ -372,7 +447,7 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 			}
 			_ = json.Unmarshal(rec.Spec, &spec)
 			view.Profile = &applicationProfile{Name: profileName, Version: rec.Version,
-				SpecDigest: store.ProfileSpecDigest(rec.Spec), RequiresApproval: spec.RequiresApproval,
+				SpecDigest: store.ProfileSpecDigest(rec.Spec), RequiresApproval: spec.RequiresApproval || protected,
 				EnrollmentMethods: append([]string{}, spec.AllowedProtocols...)}
 		} else if !store.IsNotFound(err) {
 			return identityApplicationView{}, store.Identity{}, err
@@ -383,7 +458,7 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 		return identityApplicationView{}, store.Identity{}, err
 	}
 	if hasActive {
-		view.Certificate = &applicationCertificate{ID: c.ID, Fingerprint: c.Fingerprint, Serial: c.Serial, Status: c.Status, NotAfter: c.NotAfter}
+		view.Certificate = &applicationCertificate{ID: c.ID, Fingerprint: c.Fingerprint, Serial: store.DisplaySerial(c.Serial), Status: c.Status, NotAfter: c.NotAfter}
 		view.Issuer.CertificateIssuer = c.Issuer
 		view.Enrollment = &applicationEnrollment{CurrentMethod: c.EnrollmentProtocol}
 	}
@@ -421,15 +496,44 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 	if err != nil {
 		return identityApplicationView{}, store.Identity{}, err
 	}
-	view.InventoryState = inventoryState(view.Identity.Status, e, found)
+	// A requester-installed certificate has no connector receipt. Its
+	// answered installation check is display evidence for the inventory
+	// state only; backend verification above keeps using receipts.
+	shown, shownFound := e, found
+	if !found {
+		installed, err := a.store.InstallationInventoryEvidence(ctx, tenantID, []string{id})
+		if err != nil {
+			return identityApplicationView{}, store.Identity{}, err
+		}
+		shown, shownFound = installed[id]
+	}
+	open, err := a.store.IdentityOpenDeliveries(ctx, tenantID, undelivered([]string{id}, evidence))
+	if err != nil {
+		return identityApplicationView{}, store.Identity{}, err
+	}
+	refused, err := a.installRefusals(ctx, tenantID, []string{id})
+	if err != nil {
+		return identityApplicationView{}, store.Identity{}, err
+	}
+	view.Identity.InstallRefusal = refused[id]
+	if refused[id] != nil {
+		open[id] = store.DeliveryFailed
+	}
+	view.InventoryState = inventoryState(view.Identity.Status, shown, shownFound, open[id])
 	view.Identity.InventoryState = view.InventoryState
+	if !found && shownFound && !shown.VerificationFailed() && shown.ObservedVantage != "" {
+		current := view.Certificate != nil && strings.EqualFold(view.Certificate.Fingerprint, shown.Fingerprint)
+		view.Served = &applicationServed{Fingerprint: shown.Fingerprint, Vantage: shown.ObservedVantage, At: shown.ObservedAt, MatchesCurrent: current}
+	}
 	if found {
 		if view.Destination != nil {
 			at := e.DeliveredAt
-			view.Destination.LastDeliveryStatus, view.Destination.LastDeliveryFingerprint, view.Destination.LastDeliveryAt = e.ReceiptStatus, e.Fingerprint, &at
+			view.Destination.LastDeliveryStatus, view.Destination.LastDeliveryFingerprint, view.Destination.LastDeliveryAt = e.DeliveryStatus(), e.Fingerprint, &at
 		}
 		current := view.Certificate != nil && view.Certificate.Fingerprint == e.Fingerprint
 		switch {
+		case e.VerificationFailed():
+			// Earlier successes remain in receipt history only.
 		case e.ObservedVantage != "":
 			view.Served = &applicationServed{Fingerprint: e.Fingerprint, Vantage: e.ObservedVantage, At: e.ObservedAt, MatchesCurrent: current}
 		case e.ConnectorVerified():
@@ -437,6 +541,7 @@ func (a *API) identityApplicationCore(ctx context.Context, tenantID, id string) 
 			view.Served = &applicationServed{Fingerprint: e.Fingerprint, Vantage: "connector", At: &at, MatchesCurrent: current}
 		}
 	}
+	view.placeCertificate(open[id] == store.DeliveryFailed)
 	return view, identity, nil
 }
 
@@ -457,8 +562,8 @@ const (
 // requests after cursor, each naming what changed since it was asked, and
 // the cursor that continues it (empty when none are older).
 func (a *API) applicationApprovals(ctx context.Context, tenantID string, view identityApplicationView, identity store.Identity, after *store.IdentityApprovalCursor) ([]applicationApproval, string, error) {
-	if !applicationSectionAllowed(ctx, tenantID, authz.ApprovalsReview) {
-		return []applicationApproval{}, "", nil // C0328: the approval queue's own permission
+	if !applicationSectionAllowed(ctx, tenantID, authz.CertsIssue) {
+		return []applicationApproval{}, "", nil // C0328: certificate approval records
 	}
 	requests, err := a.store.IdentityApprovalsPage(ctx, tenantID, identity.ID, after, applicationListPage+1)
 	if err != nil {
@@ -535,24 +640,31 @@ func (a *API) identityAlertsPage(ctx context.Context, tenantID, id string, befor
 
 // identityApplicationRest completes the view: the renewal, the newest
 // alerts, the actions and the review plan with its preview.
-func (a *API) identityApplicationRest(ctx context.Context, tenantID string, view identityApplicationView, identity store.Identity) (identityApplicationView, error) {
+func (a *API) identityApplicationRest(r *http.Request, tenantID string, view identityApplicationView, identity store.Identity) (identityApplicationView, error) {
+	ctx := r.Context()
 	id := identity.ID
 	if a.lifecycleAutomationPlan != nil && applicationSectionAllowed(ctx, tenantID, authz.LifecycleRead) {
-		plan, err := a.lifecycleAutomationPlan.LifecycleAutomationPlan(ctx, tenantID, time.Now().UTC())
+		item, err := a.lifecycleAutomationPlan.LifecycleAutomationItem(ctx, tenantID, id, time.Now().UTC())
 		if err != nil {
 			return identityApplicationView{}, err
 		}
-		for _, item := range plan.Items {
-			if item.IdentityID != id {
-				continue
-			}
+		if item != nil {
 			view.Renewal = applicationRenewal{Due: item.Due, NotAfter: item.NotAfter, Source: item.RenewalSource,
 				LatestRunStatus: item.LatestRunStatus, Blockers: append([]string{}, item.Blockers...)}
-			break
 		}
 	}
-	view.Renewal.NextAction = nextAutomatedAction(view.Identity.Status, view.Renewal)
-	if applicationSectionAllowed(ctx, tenantID, authz.NotificationsRead) {
+	waits, err := a.renewalWaits(ctx, tenantID, []string{id}, time.Now().UTC())
+	if err != nil {
+		return identityApplicationView{}, err
+	}
+	view.Renewal.NextAction = applicationNextAction(view.Identity.Status, view.Renewal, view.Identity.InstallRefusal)
+	for _, wait := range waits {
+		view.Renewal.Blockers, view.Renewal.NextAction = append(view.Renewal.Blockers, wait.Detail), "blocked"
+	}
+	if view.Identity.InstallRefusal != nil {
+		sayInstallRefused(&view.Renewal, view.Identity.InstallRefusal)
+	}
+	if a.applicationHistoryAccess(r, tenantID, authz.NotificationsRead) == nil {
 		alerts, next, err := a.identityAlertsPage(ctx, tenantID, id, 0)
 		if err != nil {
 			return identityApplicationView{}, err
@@ -560,6 +672,9 @@ func (a *API) identityApplicationRest(ctx context.Context, tenantID string, view
 		view.Alerts, view.AlertsNextCursor = alerts, next
 	}
 	view.Actions = applicationActions(identity)
+	if view.Renewal.Source == "delivery_waiting" {
+		sayDeliveryWaits(view.Actions)
+	}
 	view.ReviewPlan = applicationReviewPlan(identity.Status, view)
 	if err := a.previewApplicationPlan(ctx, tenantID, identity.ID, identity.Status, view, view.ReviewPlan); err != nil {
 		return identityApplicationView{}, err
@@ -710,6 +825,7 @@ func applicationPreviewRefusal(err error) (string, bool) {
 		return "A record this transition reads (the identity or its owner) is not found; execution refuses it the same way.", true
 	case errors.Is(err, orchestrator.ErrRenewalWorkPending), errors.Is(err, orchestrator.ErrInvalidTransition),
 		errors.Is(err, orchestrator.ErrControlPlaneKeygenOff), errors.Is(err, orchestrator.ErrIssuanceProfileRefused),
+		errors.Is(err, orchestrator.ErrBuiltInCANamesRefused),
 		errors.Is(err, usage.ErrQuotaExhausted):
 		return err.Error(), true
 	case crypto.RefusedSubjectKey(err):
@@ -735,7 +851,7 @@ func applicationVerifyReadback(view identityApplicationView) []string {
 // retired certificate has no next issuance.
 func applicationReviewPlan(status string, view identityApplicationView) []applicationPlanStep {
 	plan := []applicationPlanStep{}
-	if status == "revoked" || status == "retired" {
+	if status == "revoked" || status == "retired" || status == "handed_over" {
 		return plan
 	}
 	if view.Profile != nil && view.Profile.RequiresApproval {
@@ -784,6 +900,24 @@ func approvalChanges(request store.OperationApprovalRequest, view identityApplic
 	return changed
 }
 
+// applicationNextActions are all the words that can stand for what happens next. The
+// assistant repeats no others.
+var applicationNextActions = []string{"none", "none scheduled", "blocked", "issue on request", "renew now",
+	"renew before expiry", "renewal retry", "delivery retry"}
+
+// applicationNextAction is what trstctl does next for the certificate: an installation
+// that a host refused is tried again by itself, whatever else would be due, until its job
+// has ended and waits for a person.
+func applicationNextAction(status string, renewal applicationRenewal, refused *identityInstallRefusal) string {
+	switch {
+	case refused == nil:
+		return nextAutomatedAction(status, renewal)
+	case refused.Ended:
+		return "blocked"
+	}
+	return "delivery retry"
+}
+
 // nextAutomatedAction says what the scheduler does next for the identity.
 func nextAutomatedAction(status string, renewal applicationRenewal) string {
 	switch {
@@ -793,10 +927,12 @@ func nextAutomatedAction(status string, renewal applicationRenewal) string {
 		return "none scheduled"
 	case status == store.IdentityIssuanceFailed || status == store.IdentityIssuanceUnconfirmed:
 		return "blocked"
-	case status == "revoked" || status == "retired":
+	case status == "revoked" || status == "retired" || status == "handed_over":
 		return "none"
-	case status == "renewal_failed":
+	case status == "renewal_failed" && renewal.Source != "unconfirmed_installation" && renewal.Source != "delivery_waiting":
 		return "renewal retry"
+	case renewal.Source == "delivery_waiting":
+		return "delivery retry"
 	case len(renewal.Blockers) > 0:
 		return "blocked"
 	case renewal.Due:
@@ -805,6 +941,15 @@ func nextAutomatedAction(status string, renewal applicationRenewal) string {
 		return "renew before expiry"
 	default:
 		return "none scheduled"
+	}
+}
+
+// sayDeliveryWaits replaces "nothing to recover" while a delivery is still owed.
+func sayDeliveryWaits(actions []applicationAction) {
+	for i := range actions {
+		if actions[i].Action == "recover" && !actions[i].Available {
+			actions[i].Reason = "the new certificate waits to be delivered; it is tried again by itself, and Retry delivery on its receipt tries now"
+		}
 	}
 }
 
@@ -864,8 +1009,8 @@ func (a *API) listIdentityApplicationApprovals(w http.ResponseWriter, r *http.Re
 		a.writeError(w, err)
 		return
 	}
-	if !applicationSectionAllowed(r.Context(), tenantID, authz.ApprovalsReview) {
-		a.writeError(w, errStatus(http.StatusForbidden, "reading an identity's approval requests needs approvals:review"))
+	if err := a.applicationHistoryAccess(r, tenantID, authz.CertsIssue); err != nil {
+		a.writeError(w, err)
 		return
 	}
 	items, next, err := a.applicationApprovals(r.Context(), tenantID, view, identity, after)
@@ -896,8 +1041,8 @@ func (a *API) listIdentityApplicationAlerts(w http.ResponseWriter, r *http.Reque
 		a.writeError(w, err)
 		return
 	}
-	if !applicationSectionAllowed(r.Context(), tenantID, authz.NotificationsRead) {
-		a.writeError(w, errStatus(http.StatusForbidden, "reading an identity's alerts needs notifications:read"))
+	if err := a.applicationHistoryAccess(r, tenantID, authz.NotificationsRead); err != nil {
+		a.writeError(w, err)
 		return
 	}
 	items, next, err := a.identityAlertsPage(r.Context(), tenantID, id, before)
@@ -926,12 +1071,14 @@ func identityApplicationRoutes(a *API) []route {
 			summary: "List one certificate's approval requests past the application view's newest ten, newest first, each naming what changed since it was asked",
 			handler: a.listIdentityApplicationApprovals, pathParams: []param{pathString("id", "identity ID")},
 			query:     []param{{name: "cursor", typ: "string", desc: "approvals_next_cursor from the view, or next_cursor from a page"}},
-			resSchema: "IdentityApplicationApprovalPage", successCode: "200", perm: authz.IdentitiesRead},
+			resSchema: "IdentityApplicationApprovalPage", successCode: "200", perm: authz.IdentitiesRead,
+			alsoRequires: requiredTenantPermissions(authz.CertsIssue)},
 		{method: "GET", path: "/api/v1/identities/{id}/application/alerts", opID: "listIdentityApplicationAlerts",
 			summary: "List one certificate's alerts past where the application view stopped, newest first, reading a bounded share of the tenant's notifications per call",
 			handler: a.listIdentityApplicationAlerts, pathParams: []param{pathString("id", "identity ID")},
 			query:     []param{{name: "cursor", typ: "string", desc: "alerts_next_cursor from the view, or next_cursor from a page"}},
-			resSchema: "IdentityApplicationAlertPage", successCode: "200", perm: authz.IdentitiesRead},
+			resSchema: "IdentityApplicationAlertPage", successCode: "200", perm: authz.IdentitiesRead,
+			alsoRequires: requiredTenantPermissions(authz.NotificationsRead)},
 	}
 }
 
@@ -952,6 +1099,7 @@ func identityApplicationSchemas() map[string]*Schema {
 		"ApplicationBackendReviewRequest": object(map[string]*Schema{"backends": backends, "previous_review_id": str()}, "backends"),
 		"ApplicationBackendReview":        object(map[string]*Schema{"review_id": str(), "reviewed_at": timestamp(), "backends": backends}, "review_id", "reviewed_at", "backends"),
 		"IdentityApplicationView": object(map[string]*Schema{
+			"host_pool":            applicationHostPoolSchema(),
 			"backend_verification": applicationVerificationSchema(),
 			"can_review_backends":  {Type: "boolean"},
 			"can_export_cbom":      {Type: "boolean"},
@@ -970,6 +1118,8 @@ func identityApplicationSchemas() map[string]*Schema {
 			}, "name", "version", "spec_digest", "requires_approval", "enrollment_methods"),
 			"certificate": object(map[string]*Schema{
 				"id": uuid(), "fingerprint": str(), "serial": str(), "status": str(), "not_after": timestamp(),
+				"placement":      {Type: "string", Enum: []string{placementOnServer, placementWaiting}, Description: "on_server: the server presents this certificate. waiting: it is issued but the server still presents an older one; see waiting_reason and served."},
+				"waiting_reason": str(),
 			}, "id", "fingerprint", "serial", "status"),
 			"enrollment": {Type: "object", Description: "How the identity's certificates were enrolled (A244-L4): the path that issued its first certificate and the one that issued the active certificate (api, agent, acme, est, scep, cmp, broker, attested, ephemeral); empty is unrecorded.",
 				Properties: map[string]*Schema{"first_method": str(), "first_certificate_id": uuid(), "current_method": str()}},

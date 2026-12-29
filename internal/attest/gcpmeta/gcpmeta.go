@@ -93,6 +93,7 @@ func (a *Attestor) Attest(_ context.Context, payload []byte) (attest.Attestation
 			"zone":          ce.Zone,
 			"instance_id":   ce.InstanceID,
 			"instance_name": ce.InstanceName,
+			"iss":           c.Iss,
 		},
 	}, nil
 }

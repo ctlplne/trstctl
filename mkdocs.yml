@@ -64,7 +64,11 @@ nav:
       - Current limitations: limitations.md
       - Editions: editions.md
       - License FAQ: license-faq.md
+      - Install, renew and move a license: license-lifecycle.md
+      - Supported releases: supported-releases.md
       - Edition and qualification ledger: editions-ledger.md
+      - What a license covers: paid-features.md
+      - Build the Core from source: build-from-source.md
   - See the outcomes:
       - Certificate automation and assurance: outcomes/certificate-automation-and-assurance.md
       - Agent and workload identity assurance: outcomes/agent-and-workload-identity-assurance.md
@@ -76,6 +80,9 @@ nav:
       - Enroll devices and IoT fleets: journeys/enroll-devices.md
       - Keep your existing CA: journeys/preserve-existing-ca.md
       - 'Start here: web servers (Apache, NGINX, IIS)': start-here/web-servers.md
+      - 'Close a site': start-here/close-a-site.md
+      - 'Start here: certificates you already have': start-here/existing-estate.md
+      - 'Start here: an enterprise-wide evaluation': start-here/enterprise-evaluation.md
       - 'Start here: managed service providers': start-here/managed-service-providers.md
       - Replace your existing CA (optional): journeys/migrate-from-existing-ca.md
       - Onboard a team as a tenant: journeys/onboard-a-team.md
@@ -91,6 +98,8 @@ nav:
           - Configuration: configuration.md
           - Observability: observability.md
           - Operations and resilience: operations.md
+          - A production installation: production.md
+          - The approval authority: approval-authority.md
           - Prove isolation (trstctl doctor): operations/doctor.md
           - Evaluate on your endpoint (trstctl evaluate): operations/evaluate.md
           - SDK packages from a local registry: operations/sdk-packages.md
@@ -98,6 +107,7 @@ nav:
           - Uninstall: uninstall.md
       - On-call responder:
           - Incident response: runbooks/incident-response.md
+          - A leaked identity: runbooks/leaked-identity.md
           - Disconnected break-glass: runbooks/disconnected-breakglass.md
           - Outbox dead letters: runbooks/outbox-dead-letters.md
           - Uncertain deliveries: runbooks/uncertain-deliveries.md
@@ -111,7 +121,14 @@ nav:
           - Backup and disaster recovery: disaster-recovery.md
           - Disaster recovery drill: runbooks/disaster-recovery-drill.md
           - Migrations and upgrades: migrations.md
+          - Release notes 0.7.6: release-notes/0.7.6.md
           - Upgrade rollback: runbooks/upgrade-rollback.md
+          - Upgrade the Linux packages: runbooks/upgrade-packages.md
+          - Compose backup and restore: runbooks/compose-backup-restore.md
+          - Compose upgrade: runbooks/compose-upgrade.md
+          - One-program upgrade: runbooks/upgrade-standalone.md
+          - Host upgrade: runbooks/upgrade-hosts.md
+          - Failover rehearsal: runbooks/failover-rehearsal.md
           - Fleet rollout: runbooks/fleet-rollout.md
           - Fleet rollback: runbooks/fleet-rollback.md
           - Stuck host renewal: runbooks/stuck-host-renewal.md
@@ -132,6 +149,7 @@ nav:
       - Platform and API: features/platform-and-api.md
       - Client SDKs: features/client-sdks.md
       - Go SDK with a private CA: guides/go-sdk-private-ca.md
+      - Sign a release: guides/sign-a-release.md
       - Terraform provider: terraform-provider.md
       - Authoring guides:
           - Connectors: guides/connector-authoring.md
@@ -139,12 +157,17 @@ nav:
           - Splunk app: guides/splunk-app.md
           - SIEM content packs: guides/siem-content.md
           - Certificate profiles: guides/profile-authoring.md
+          - Hand a site over: guides/hand-a-site-over.md
+          - Renew a site that a Palo Alto firewall inspects: guides/palo-alto-inbound-inspection.md
+          - Field test for Palo Alto inspection: guides/palo-alto-inbound-inspection-field-test.md
+          - A CA contract ends: guides/end-of-a-ca-contract.md
           - EST enrollment: guides/est-enrollment.md
           - SCEP enrollment: guides/scep-enrollment.md
           - Kubernetes agent (kind E2E): guides/kubernetes-agent.md
           - External observers: guides/external-observers.md
           - Nested AD CS enrollment links: guides/adcs-nested-enrollment.md
           - AD CS endpoint probing: guides/adcs-endpoint-probing.md
+          - Connect an AI assistant: guides/connect-an-assistant.md
           - MCP authorization with an agent identity: guides/mcp-authorization.md
   - Security and assurance:
       - Auditor:
@@ -165,6 +188,7 @@ nav:
           - Accepted advisory debt: security-exceptions.md
           - Dependency freshness: security/dependency-freshness.md
           - Supply chain: supply-chain.md
+          - Cut a release: releasing.md
           - Branch protection and required checks: branch-protection.md
           - Signing service design: design/signing-service.md
           - PCAS conformance: pcas-succession.md
@@ -179,6 +203,13 @@ nav:
       - Discovery and inventory: features/discovery-and-inventory.md
       - Cloud machine entitlement changes: design/cloud-machine-entitlements.md
       - Observability and risk: features/observability-and-risk.md
+      - Several installations: features/several-installations.md
+      - Central policy: features/central-policy.md
+      - Forest migration: features/adcs-forest-migration.md
+      - Keys in a BIG-IP's HSM: features/bigip-hsm-keys.md
+      - ServiceNow sync: features/servicenow-sync.md
+      - Privileged access cases: features/privileged-access-cases.md
+      - Recurring access reviews: features/recurring-access-reviews.md
       - Issuance and certificate authorities: features/issuance-and-cas.md
       - ACME and DNS validation: features/acme-and-dns.md
       - Enrollment protocols: features/enrollment-protocols.md
@@ -187,6 +218,7 @@ nav:
       - SSH: features/ssh.md
       - Lifecycle and PQC: features/lifecycle-and-pqc.md
       - Deployment connectors: features/deployment-connectors.md
+      - Ordered rollouts: features/ordered-rollouts.md
       - Connector support matrix: features/connector-support-matrix.md
       - Issuer capability matrix: features/issuer-capability-matrix.md
       - Code signing and timestamping: features/code-signing-and-timestamping.md

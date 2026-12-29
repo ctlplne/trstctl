@@ -1,3 +1,4 @@
+import { onlyTrstctlCertificates } from "@/lib/kubernetesProvenance";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { Certificate } from "@/lib/api";
@@ -22,8 +23,12 @@ export function CertificateActivityEvidence({ certificate }: { certificate: Cert
       !fingerprint
         ? "certificates.evidence.missingFingerprint"
         : certificate.kubernetes_provenance?.length
-          ? "certificates.evidence.kubernetesObserved"
-          : "certificates.evidence.missingIdentity",
+          ? onlyTrstctlCertificates(certificate.kubernetes_provenance)
+            ? "certificates.evidence.kubernetesNativeObserved"
+            : "certificates.evidence.kubernetesObserved"
+          : certificate.client_renewal
+            ? "certificates.evidence.clientRenewed"
+            : "certificates.evidence.missingIdentity",
     );
     return <CredentialActivityTimeline credentialLabel={label} deliveryNotice={notice} rotationNotice={notice} rollbackNotice={notice} />;
   }

@@ -16,7 +16,7 @@ import (
 
 // B-7: the broker's single-hop path could not carry an AGID-05 task envelope,
 // so a broker-issued agent credential could not be scoped to one authorized
-// task — only the chain-bound delegation path could. This is the licensed gate
+// task — only the chain-bound delegation path could. This is the gate
 // the core broker consults through its feature-neutral seam.
 //
 // It reuses the same in-signer verification the delegation gate runs
@@ -34,7 +34,7 @@ var ErrNoBrokerTaskEnvelopeTrust = errors.New("delegation: broker task-envelope 
 
 // NewBrokerTaskEnvelopeGate builds the gate over a requester trust lookup. The
 // returned function matches the core's BrokerTaskEnvelopeGate seam shape
-// without the core importing ee/.
+// without the core broker importing this package.
 func NewBrokerTaskEnvelopeGate(trust taskenv.TrustLookup) func(ctx context.Context, tenantID string, envelope []byte, now time.Time) ([]byte, error) {
 	return NewTenantBrokerTaskEnvelopeGate(func(string) taskenv.TrustLookup { return trust })
 }

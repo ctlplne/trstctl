@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,9 +31,11 @@ func TestAttachEEHASupportRequiresEnterpriseLicense(t *testing.T) {
 		Region:    "us-west-2",
 	}}
 
+	// Without the license the start is refused: a region that looks healthy and imports
+	// nothing would be found out on the day it is needed.
 	deps := &server.Deps{}
-	if err := attachEE(context.Background(), cfg, nil, license.Community(), deps); err != nil {
-		t.Fatalf("community attachEE: %v", err)
+	if err := attachEE(context.Background(), cfg, nil, license.Community(), deps); err == nil || !strings.Contains(err.Error(), "ha_support") {
+		t.Fatalf("community attachEE with federation on: %v, want a refusal that names the feature", err)
 	}
 	if deps.FederationFactory != nil {
 		t.Fatal("community attach must not mount the federation worker factory")
@@ -114,8 +118,8 @@ func TestAttachEEGovernanceRequiresEnterpriseLicense(t *testing.T) {
 }
 
 // M2-L1: an Enterprise license mounts GET /api/v1/misuse/findings; the
-// route reaches its authenticated handler (401 here, with no principal) rather
-// than 404. Community mounts no such route.
+// route reaches its authenticated handler (401 here, with no principal).
+// Community mounts no such route and answers that it needs a license.
 func TestAttachEEGovernanceMountsTheMisuseFindingsRouteM2L1(t *testing.T) {
 	status := func(lic *license.Manager) int {
 		t.Helper()
@@ -137,8 +141,8 @@ func TestAttachEEGovernanceMountsTheMisuseFindingsRouteM2L1(t *testing.T) {
 	if got := status(enterpriseLicense(t)); got != http.StatusUnauthorized {
 		t.Fatalf("enterprise GET /api/v1/misuse/findings = %d, want 401 from the mounted, authenticated route", got)
 	}
-	if got := status(license.Community()); got != http.StatusNotFound {
-		t.Fatalf("community GET /api/v1/misuse/findings = %d, want 404", got)
+	if got := status(license.Community()); got != http.StatusForbidden {
+		t.Fatalf("community GET /api/v1/misuse/findings = %d, want the 403 license refusal", got)
 	}
 }
 
@@ -158,6 +162,46 @@ func TestAttachEETenantAuthRequiresEnterpriseOrInheritedProvider(t *testing.T) {
 				t.Fatal("licensed tenant SAML/LDAP/SCIM implementation was not attached")
 			}
 		})
+	}
+}
+
+// Without a license the paid code gives the server nothing: no worker, outbox handler, read
+// model, route, sign-in or gate, whatever the settings file asks for. What is not attached
+// cannot run in the background either.
+func TestWithoutALicenseThePaidCodeAttachesNothing(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.ManagedKeys.Enabled = true
+	cfg.Provider.BillingSync.Targets = []config.ProviderBillingTarget{
+		{ID: "cw", Type: "connectwise", ConnectWise: &config.ConnectWiseBillingTarget{Tickets: &config.ConnectWiseTickets{Board: "Managed PKI", ClosedStatus: ">Closed"}}},
+		{ID: "ninja", Type: "ninjaone", NinjaOne: &config.NinjaOneTarget{}},
+		{ID: "itglue", Type: "itglue", ITGlue: &config.ITGlueTarget{}},
+	}
+	attached := func(lic *license.Manager) []string {
+		t.Helper()
+		deps := &server.Deps{}
+		if err := attachEE(t.Context(), cfg, nil, lic, deps); err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for value, i := reflect.ValueOf(*deps), 0; i < value.NumField(); i++ {
+			if !value.Field(i).IsZero() {
+				names = append(names, value.Type().Field(i).Name)
+			}
+		}
+		return names
+	}
+	for name, lic := range map[string]*license.Manager{"no license": license.Community(), "no license manager": nil} {
+		if got := attached(lic); len(got) != 0 {
+			t.Errorf("%s: the paid code attached %v", name, got)
+		}
+	}
+	// The same settings with a license fill the places looked at.
+	got := attached(commercialLicense(t, license.TierProvider))
+	for _, want := range []string{"LicensedBackgroundWorkers", "LicensedOutboxFactory", "LicensedProjectionOptions", "LicensedAPIOptionsFactory",
+		"ProviderHandler", "TenantAuthFactory", "AlertObservers", "ManagedKeyFactory"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("a provider license did not fill %s: %v", want, got)
+		}
 	}
 }
 
@@ -345,9 +389,6 @@ func TestC0431ExpiredLicenseRefusesCommercialMutations(t *testing.T) {
 	attachGates := func(lic *license.Manager) *server.Deps {
 		deps := &server.Deps{}
 		attachEEProviderBYOK(nil, nil, lic, deps)
-		if lic.Has(license.FeatureEnterpriseSSO) {
-			deps.CommercialWriteGates = append(deps.CommercialWriteGates, enterpriseSSOWriteGates(lic)...)
-		}
 		if lic.Has(license.FeatureAuditCompliance) {
 			deps.CommercialWriteGates = append(deps.CommercialWriteGates, auditComplianceWriteGates(lic)...)
 		}
@@ -360,8 +401,6 @@ func TestC0431ExpiredLicenseRefusesCommercialMutations(t *testing.T) {
 	for _, c := range [][2]string{
 		{http.MethodPost, "/api/v1/managed-keys"},
 		{http.MethodPost, "/api/v1/managed-keys/rotate"},
-		{http.MethodPost, "/scim/v2/Users"},
-		{http.MethodPatch, "/scim/v2/Users/abc"},
 		{http.MethodPost, "//api/v1/managed-keys/../managed-keys"},
 		{http.MethodPost, "/api/v1/compliance/report-schedules"},
 		{http.MethodPost, "/api/v1/compliance/report-schedules/sch-1/resume"},
@@ -384,6 +423,9 @@ func TestC0431ExpiredLicenseRefusesCommercialMutations(t *testing.T) {
 		{http.MethodDelete, "/api/v1/kmip/clients/x"},
 		{http.MethodPost, "/api/v1/kmip/clients"}, // KMIP is free core, never license-gated
 		{http.MethodPost, "/auth/saml/acs"},
+		// The SCIM handler decides by what a request does, so no gate stands before it.
+		{http.MethodDelete, "/scim/v2/Users/abc"},
+		{http.MethodPatch, "/scim/v2/Users/abc"},
 		{http.MethodPost, "/api/v1/certificates"},
 	} {
 		if refuses(expired, c[0], c[1]) {
@@ -409,7 +451,7 @@ func TestC0431ExpiredLicenseRefusesCommercialMutations(t *testing.T) {
 		t.Fatal(err)
 	}
 	deps := attachGates(active)
-	if len(deps.CommercialWriteGates) == 0 || refuses(deps, http.MethodPost, "/api/v1/managed-keys") || refuses(deps, http.MethodPost, "/scim/v2/Users") {
+	if len(deps.CommercialWriteGates) == 0 || refuses(deps, http.MethodPost, "/api/v1/managed-keys") {
 		t.Fatal("an active license must stay writable")
 	}
 }
@@ -433,5 +475,62 @@ func TestC0431EEBYOKAttachWiresReadOnlyCheckIntoKMIPAndOutbox(t *testing.T) {
 	}
 	if featureWritable(lic, license.FeatureBYOK)() {
 		t.Fatal("an expired license must report BYOK as read-only")
+	}
+}
+
+// One CBOM across installations attaches only with its license, and stays
+// attached after the license expires so that what exists is read and ended.
+func TestAttachEEEstateNeedsItsLicense(t *testing.T) {
+	workers := func(lic *license.Manager) int {
+		deps := &server.Deps{}
+		attachEEEstate(nil, lic, deps)
+		if (deps.LicensedAPIOptionsFactory != nil) != (len(deps.LicensedBackgroundWorkers) == 1) {
+			t.Fatal("the service and its collector attach together")
+		}
+		return len(deps.LicensedBackgroundWorkers)
+	}
+	if got := workers(license.Community()); got != 0 {
+		t.Fatalf("community: %d estate workers", got)
+	}
+	if got := workers(enterpriseLicense(t)); got != 1 {
+		t.Fatalf("enterprise: %d estate workers", got)
+	}
+}
+
+// Cases for privileged access attach their routes and their projection only
+// with a license that names them.
+func TestAttachEEPAMCasesRequiresEnterpriseLicense(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lic      *license.Manager
+		attached bool
+	}{
+		"community":  {license.Community(), false},
+		"enterprise": {enterpriseLicense(t), true},
+		"provider":   {commercialLicense(t, license.TierProvider), true},
+	} {
+		deps := &server.Deps{}
+		attachEEPAMCases(nil, tc.lic, deps)
+		if got := deps.LicensedAPIOptionsFactory != nil && len(deps.LicensedProjectionOptions) == 1; got != tc.attached {
+			t.Errorf("%s: attached %v, want %v", name, got, tc.attached)
+		}
+	}
+}
+
+// Recurring access reviews attach only with their license, and stay attached
+// after the license expires so that open rounds are finished and exported.
+func TestAttachEEAccessReviewsNeedsItsLicense(t *testing.T) {
+	workers := func(lic *license.Manager) int {
+		deps := &server.Deps{}
+		attachEEAccessReviews(nil, lic, deps)
+		if (deps.LicensedAPIOptionsFactory != nil) != (len(deps.LicensedBackgroundWorkers) == 1) {
+			t.Fatal("the service and its worker attach together")
+		}
+		return len(deps.LicensedBackgroundWorkers)
+	}
+	if got := workers(license.Community()); got != 0 {
+		t.Fatalf("community: %d access review workers", got)
+	}
+	if got := workers(enterpriseLicense(t)); got != 1 {
+		t.Fatalf("enterprise: %d access review workers", got)
 	}
 }

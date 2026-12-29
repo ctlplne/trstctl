@@ -122,3 +122,41 @@ func TestContainmentFailureReceiptAndAlertShareTransactionAndReconcile(t *testin
 		t.Fatalf("reconciliation created duplicate alert: healed=%d err=%v", healed, err)
 	}
 }
+
+// Two tries of one containment share a receipt. When the second ends differently, both results are
+// recorded, each with its own alert, and a restart finds nothing to repair: a report that is
+// refused is repeated by the host for ever.
+func TestASecondContainmentFailureIsRecordedWithItsOwnAlert(t *testing.T) {
+	ctx := t.Context()
+	st, log := newStore(t), openLog(t)
+	orch := orchestrator.NewOrchestrator(log, st, orchestrator.NewOutbox(st))
+	job := int64(91)
+	identityID := "33333333-3333-4333-8333-333333333333"
+	receipt := store.ConnectorDeliveryReceipt{
+		ID: uuid.NewString(), OutboxID: &job, IdentityID: &identityID,
+		Destination: orchestrator.DestinationEndpointContainment, Connector: "nginx", Target: "web-1",
+		Fingerprint: "public-leaf-fingerprint", Status: servedstatus.ConnectorContainmentFailed, Attempts: 1,
+		Reason: "containment_failed", Detail: `{"signed_report":"one"}`, IdempotencyKey: "contain:web-1",
+	}
+	if _, err := orch.RecordEndpointContainmentFailure(ctx, tenantA, uuid.NewString(), receipt); err != nil {
+		t.Fatal(err)
+	}
+	receipt.Attempts, receipt.Status, receipt.Detail = 2, servedstatus.ConnectorContainmentDifferentLeaf, `{"signed_report":"two"}`
+	eventID := uuid.NewString()
+	for range 2 { // the host repeats a report whose answer was lost
+		if _, err := orch.RecordEndpointContainmentFailure(ctx, tenantA, eventID, receipt); err != nil {
+			t.Fatalf("the second result was refused: %v", err)
+		}
+	}
+	if read, err := st.GetConnectorDeliveryReceipt(ctx, tenantA, receipt.ID); err != nil || read.Status != servedstatus.ConnectorContainmentDifferentLeaf {
+		t.Fatalf("receipt = %+v, %v; want the second result", read, err)
+	}
+	var alerts int
+	if err := st.SystemPool().QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id=$1 AND destination=$2 AND idempotency_key LIKE $3`,
+		tenantA, notify.DestinationContainment, "containment-failed:"+receipt.ID+"%").Scan(&alerts); err != nil || alerts != 2 {
+		t.Fatalf("alerts = %d, %v; want one for each result", alerts, err)
+	}
+	if healed, err := orch.ReconcileOutbox(ctx, log); err != nil || healed != 0 {
+		t.Fatalf("a restart repaired %d alerts, %v; want nothing to repair", healed, err)
+	}
+}

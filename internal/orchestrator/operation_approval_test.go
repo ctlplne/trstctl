@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
+
 	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/jackc/pgx/v5"
@@ -1351,7 +1353,7 @@ func TestApprovedCertificateRevalidatesSupersessionAfterOutsideRecoveryLookup(t 
 	}
 	defer leafKey.Destroy()
 	const spiffeID = "spiffe://served.test/outside-lookup-race"
-	certificateDER, err := crypto.SignSVID(caDER, caKey, leafKey.Public().DER, spiffeID, 10*time.Second)
+	certificateDER, err := crypto.SignSVID(caDER, caKey, leafKey.Public().DER, spiffeID, 10*time.Second, crypto.RevocationPointers{})
 	if err != nil {
 		t.Fatalf("sign race test certificate: %v", err)
 	}
@@ -1576,9 +1578,9 @@ func TestCodeSigningColdRebuildKeepsConflictingApprovalUnconsumed(t *testing.T) 
 // issuance must still reject the same legacy URI. No signer or parser is relaxed.
 func signApprovedCertificateFixture(caDER []byte, caKey, leafKey crypto.DigestSigner, spiffeID string, ttl time.Duration, legacy bool) ([]byte, error) {
 	if !legacy {
-		return crypto.SignSVID(caDER, caKey, leafKey.Public().DER, spiffeID, ttl)
+		return crypto.SignSVID(caDER, caKey, leafKey.Public().DER, spiffeID, ttl, crypto.RevocationPointers{})
 	}
-	if _, err := crypto.SignSVID(caDER, caKey, leafKey.Public().DER, spiffeID, ttl); err == nil {
+	if _, err := crypto.SignSVID(caDER, caKey, leafKey.Public().DER, spiffeID, ttl, crypto.RevocationPointers{}); err == nil {
 		return nil, errors.New("strict automatic issuance accepted a legacy URI")
 	}
 	csr, err := crypto.CreateCertificateRequest(crypto.CertificateRequestTemplate{URIs: []string{spiffeID}}, leafKey)
@@ -1586,4 +1588,111 @@ func signApprovedCertificateFixture(caDER []byte, caKey, leafKey crypto.DigestSi
 		return nil, err
 	}
 	return crypto.SignLeafFromCSRWithProfile(caDER, caKey, csr, ttl, crypto.LeafProfile{})
+}
+
+func TestOperationApprovalApprovedRequestIsNotReplacedByAnotherKey(t *testing.T) {
+	s := newStore(t)
+	resetOrchestratorOperationApprovals(t, s)
+	ctx := context.Background()
+	if err := s.UpsertTenant(ctx, store.Tenant{TenantID: tenantA, Name: "granted"}); err != nil {
+		t.Fatal(err)
+	}
+	orch := orchestrator.NewOrchestrator(openLog(t), s, nil)
+	const identityID = "77200000-0000-4000-8000-000000000002"
+	seedLifecycleIdentity(t, s, tenantA, identityID, orchestrator.StateRequested)
+	intent := orchestrator.OperationApprovalIntent{
+		ResourceKind: "identity", ResourceID: identityID, ResourceName: "checkout",
+		Action: "issue", Requester: "alice", FromState: string(orchestrator.StateRequested),
+		ToState: string(orchestrator.StateIssued), TargetVersion: 0, RequiredApprovals: 1, TTL: time.Hour,
+		EvidenceRefs: []string{"idempotency-key-sha256:first"},
+	}
+	first, err := orch.EnsureOperationApprovalRequest(ctx, tenantA, intent)
+	if err != nil {
+		t.Fatalf("ensure first request: %v", err)
+	}
+	if _, err := orch.RecordOperationApprovalDecision(ctx, tenantA, orchestrator.OperationApprovalDecision{
+		RequestID: first.ID, IntentDigest: first.IntentDigest,
+		Approver: "bob", Decision: store.ApprovalDecisionApprove,
+	}); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+
+	again, err := orch.EnsureOperationApprovalRequest(ctx, tenantA, intent)
+	if err != nil || again.ID != first.ID {
+		t.Fatalf("same key = (%+v, %v), want the approved request", again, err)
+	}
+
+	other := intent
+	other.EvidenceRefs = []string{"idempotency-key-sha256:second"}
+	var granted *orchestrator.ApprovalAlreadyGrantedError
+	if _, err := orch.EnsureOperationApprovalRequest(ctx, tenantA, other); !errors.As(err, &granted) || granted.RequestID != first.ID {
+		t.Fatalf("other key = %v, want ApprovalAlreadyGrantedError for %s", err, first.ID)
+	}
+	kept, err := s.GetOperationApproval(ctx, tenantA, first.ID)
+	if err != nil || kept.Status != store.ApprovalStatusApproved {
+		t.Fatalf("approved request after refusal = (%+v, %v), want approved", kept, err)
+	}
+
+	// Another profile version is another command: the granted approval cannot authorize it.
+	// It has a request of its own, and the granted one stays with those who gave it.
+	other.EvidenceRefs = append(other.EvidenceRefs, "profile-version:2")
+	beside, err := orch.EnsureOperationApprovalRequest(ctx, tenantA, other)
+	if err != nil || beside.ID == first.ID || beside.Status != store.ApprovalStatusPending {
+		t.Fatalf("a request with other evidence = (%+v, %v), want a pending request of its own", beside, err)
+	}
+	if kept, err := s.GetOperationApproval(ctx, tenantA, first.ID); err != nil || kept.Status != store.ApprovalStatusApproved {
+		t.Fatalf("approved request after another command = (%+v, %v), want approved", kept, err)
+	}
+}
+
+// Two first calls at the same moment make one request: both get the same one, and the log holds one request event.
+func TestEnsureOperationApprovalRequestTwoFirstCallsMakeOneRequest(t *testing.T) {
+	s := newStore(t)
+	resetOrchestratorOperationApprovals(t, s)
+	ctx := context.Background()
+	if err := s.UpsertTenant(ctx, store.Tenant{TenantID: tenantA, Name: "first-calls"}); err != nil {
+		t.Fatal(err)
+	}
+	log := openLog(t)
+	orch := orchestrator.NewOrchestrator(log, s, nil)
+	intent := orchestrator.OperationApprovalIntent{
+		ResourceKind: "code_signing", ResourceID: "codesign:first-calls", ResourceName: "release-key", Action: "sign",
+		Requester: "release-bot", RequiredApprovals: 1, TTL: time.Hour,
+		EvidenceRefs: []string{"artifact-sha256:" + strings.Repeat("ab", 32)},
+	}
+	const callers = 8
+	start := make(chan struct{})
+	type result struct {
+		request store.OperationApprovalRequest
+		err     error
+	}
+	results := make(chan result, callers)
+	for range callers {
+		go func() {
+			<-start
+			request, err := orch.EnsureOperationApprovalRequest(ctx, tenantA, intent)
+			results <- result{request, err}
+		}()
+	}
+	close(start)
+	var first store.OperationApprovalRequest
+	for range callers {
+		r := <-results
+		if r.err != nil {
+			t.Fatalf("a first call failed: %v", r.err)
+		}
+		if first.ID == "" {
+			first = r.request
+		}
+		if r.request.ID != first.ID || r.request.IntentDigest != first.IntentDigest {
+			t.Fatalf("two first calls got different requests: %s and %s", first.ID, r.request.ID)
+		}
+	}
+	pending, err := s.ListOperationApprovals(ctx, tenantA, store.ApprovalStatusPending, 10)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending requests = %d, %v; want one", len(pending), err)
+	}
+	if _, found, err := log.EventByID(ctx, first.ID); err != nil || !found {
+		t.Fatalf("the request's event is not in the log: found=%v err=%v", found, err)
+	}
 }

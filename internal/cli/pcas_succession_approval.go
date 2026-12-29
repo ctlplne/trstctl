@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/signing"
 	"trstctl.com/trstctl/internal/succession"
 	"trstctl.com/trstctl/internal/succession/minter"
@@ -46,7 +47,7 @@ type pcasKEMRewrapIntent struct {
 
 func pcasSuccessionApprovalUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli pcas succession approval prepare -f intent.json --out payload.json")
-	_, _ = fmt.Fprintln(w, "       trstctl pcas succession approval assemble -f intent.json --payload payload.json --signature signature.bin --public-key authority.pem --out request.json")
+	_, _ = fmt.Fprintln(w, "       trstctl-cli pcas succession approval assemble -f intent.json --payload payload.json --signature signature.bin --public-key authority.pem --out request.json")
 	_, _ = fmt.Fprintln(w, "Prepare the exact request-bound payload for an independent Ed25519 approval authority; assemble verifies its detached signature and writes the body for 'pcas succession request -f'. The authority private key never enters trstctl.")
 }
 
@@ -141,6 +142,9 @@ func readPCASApprovalIntent(path, tenant string) (pcasApprovalIntent, signing.Mi
 	raw, err := readPCASApprovalFile(path, 64<<10)
 	if err != nil {
 		return pcasApprovalIntent{}, signing.MintRequest{}, err
+	}
+	if err := inputtext.OneSpelling(raw); errors.Is(err, inputtext.ErrSecondSpelling) {
+		return pcasApprovalIntent{}, signing.MintRequest{}, fmt.Errorf("decode intent: %w", err)
 	}
 	var intent pcasApprovalIntent
 	decoder := json.NewDecoder(bytes.NewReader(raw))

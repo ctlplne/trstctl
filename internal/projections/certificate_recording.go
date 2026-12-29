@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/caevent"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -109,8 +110,28 @@ func CertificateRecordingMaterial(e events.Event) (store.Certificate, bool, erro
 		}
 		return store.Certificate{Fingerprint: p.Fingerprint, Source: "issued",
 			CertificateDER: p.CertificateDER, CertificatePEM: p.CertificatePEM}, true, nil
+	case EventCAIntermediateCSRIssued:
+		if !caevent.SignedIntermediateKeepsCertificate(e.Data) {
+			return store.Certificate{}, false, nil
+		}
+		var p CAIntermediateSigned
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return store.Certificate{}, true, err
+		}
+		return store.Certificate{Fingerprint: p.Fingerprint, Source: store.CertificateSourceCASigned,
+			CertificateDER: p.CertificateDER,
+			CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: p.CertificateDER}),
+			KeyOrigin:      string(custody.OriginRequester)}, true, nil
 	case EventCACertificateInventoryRecovered:
 		var p CACertificateInventoryRecovered
+		if err := json.Unmarshal(e.Data, &p); err != nil {
+			return store.Certificate{}, true, err
+		}
+		return store.Certificate{Fingerprint: p.Fingerprint, Source: "issued",
+			CertificateDER: p.CertificateDER,
+			CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: p.CertificateDER})}, true, nil
+	case EventCACertificateTakenBack:
+		var p CACertificateTakenBack
 		if err := json.Unmarshal(e.Data, &p); err != nil {
 			return store.Certificate{}, true, err
 		}
@@ -171,39 +192,14 @@ func (p *Projector) ApplyTx(ctx context.Context, tx pgx.Tx, e events.Event) erro
 			return err
 		}
 	}
-	if err := p.store.RequireRestoreProjectionTx(ctx, tx, admissionTenant); err != nil {
-		return err
-	}
-	activityTenant := e.TenantID
-	if _, err := uuid.Parse(activityTenant); err != nil {
-		activityTenant = store.RestoreControlTenantID
-	}
-	needsCanonical, err := p.store.LockAndCheckCommandProjectionTx(ctx, tx, e.TenantID, e.ID)
-	if err != nil {
-		return err
-	}
-	if activityTenant != admissionTenant {
-		// A historical textual Provider audit scope uses the restore-control
-		// partition for its activity token, but its checkpoint writes use the
-		// mapped audit RLS partition. Restore the latter before applying.
-		if err := p.store.SetTenantGUCTx(ctx, tx, admissionTenant); err != nil {
+	stagedDigest := p.store.StagedProjectionInTx(ctx, tx, e.TenantID, e.ID, e.Sequence)
+	if stagedDigest == nil {
+		var err error
+		if stagedDigest, err = p.admitProjectionTx(ctx, tx, e, admissionTenant); err != nil {
 			return err
 		}
 	}
-	if needsCanonical && ctx.Value(preappendPreviewContextKey{}) != true {
-		if err := p.requireCurrentCanonicalEvent(ctx, e); err != nil {
-			return err
-		}
-	}
-	if err := p.requireCurrentCanonicalEventTx(ctx, tx, e); err != nil {
-		return err
-	}
-	stagedDigest, staged, err := p.store.StagedProjectionEventReceiptTx(ctx, tx,
-		e.TenantID, e.ID, e.Sequence)
-	if err != nil {
-		return err
-	}
-	if staged {
+	if stagedDigest != nil {
 		currentDigest, err := p.stagedProjectionEventDigest(e)
 		if err != nil {
 			return err
@@ -262,6 +258,54 @@ func (p *Projector) ApplyTx(ctx context.Context, tx pgx.Tx, e events.Event) erro
 	return p.settleAppliedCommandProjection(ctx, tx, projectionTenant, e.ID)
 }
 
+// admitProjectionTx decides whether this transaction may project e: no restore is
+// running, no other command holds an unsettled projection of it, and e is the
+// canonical event where that is in question. It returns the digest of a
+// projection already staged for this exact event, or nil.
+func (p *Projector) admitProjectionTx(ctx context.Context, tx pgx.Tx, e events.Event, admissionTenant string) ([]byte, error) {
+	preview := ctx.Value(preappendPreviewContextKey{}) == true
+	if admissionTenant == e.TenantID {
+		admission, batched, err := p.store.AdmitProjectionTx(ctx, tx, e.TenantID, e.ID, e.Sequence)
+		if err != nil {
+			return nil, err
+		}
+		if batched && (!admission.CommandPending || preview) {
+			return admission.StagedDigest, p.requireCanonicalUnderGateTx(ctx, tx, e, admission.Gate, admission.GateFound)
+		}
+	}
+	// The event log is read between the first two checks and the last two, so
+	// here they run one by one, after any the combined form already made.
+	if err := p.store.RequireRestoreProjectionTx(ctx, tx, admissionTenant); err != nil {
+		return nil, err
+	}
+	activityTenant := e.TenantID
+	if _, err := uuid.Parse(activityTenant); err != nil {
+		activityTenant = store.RestoreControlTenantID
+	}
+	needsCanonical, err := p.store.LockAndCheckCommandProjectionTx(ctx, tx, e.TenantID, e.ID)
+	if err != nil {
+		return nil, err
+	}
+	if activityTenant != admissionTenant {
+		// A historical textual Provider audit scope uses the restore-control
+		// partition for its activity token, but its checkpoint writes use the
+		// mapped audit RLS partition. Restore the latter before applying.
+		if err := p.store.SetTenantGUCTx(ctx, tx, admissionTenant); err != nil {
+			return nil, err
+		}
+	}
+	if needsCanonical && !preview {
+		if err := p.requireCurrentCanonicalEvent(ctx, e); err != nil {
+			return nil, err
+		}
+	}
+	if err := p.requireCurrentCanonicalEventTx(ctx, tx, e); err != nil {
+		return nil, err
+	}
+	digest, _, err := p.store.StagedProjectionEventReceiptTx(ctx, tx, e.TenantID, e.ID, e.Sequence)
+	return digest, err
+}
+
 func (p *Projector) settleAppliedCommandProjection(ctx context.Context, tx pgx.Tx, tenantID, eventID string) error {
 	// Staging runs before the broker acknowledgement. A refused extension
 	// or a changed stream position settles the token on the restore session.
@@ -283,43 +327,29 @@ func (p *Projector) applyCertificateOrderedEventTx(ctx context.Context, tx pgx.T
 	if !recording {
 		return p.applyCoreEventTx(ctx, tx, e)
 	}
-	if err := p.store.LockCertificateRecordingTx(ctx, tx, e.TenantID, material.Fingerprint); err != nil {
+	if err := p.store.CheckCertificateRecordingTx(ctx, tx, e.TenantID, material.Fingerprint, material.ReplacesID, e.ID, e.Sequence); err != nil {
 		return err
 	}
-	head, err := p.store.CertificateRecordingHeadTx(ctx, tx, e.TenantID, material.Fingerprint)
-	if err != nil {
-		return err
-	}
-	if e.Sequence > 0 && head.Exists && head.Sequence == 0 {
-		return store.ErrCertificateRecordingRebuildRequired
-	}
-	if e.Sequence > 0 && head.Sequence >= e.Sequence {
-		if head.Sequence == e.Sequence && head.EventID != e.ID {
-			return fmt.Errorf("%w: certificate recording sequence has different event identity", store.ErrIdempotencyConflict)
+	// certificate.recorded carries the whole certificate, which the store checks
+	// against the retained binding itself before it writes (ApplyCertificateRecordedTx).
+	if e.Type != EventCertificateRecorded {
+		if err := p.store.ValidateCertificateIssuanceBindingTx(ctx, tx, e.TenantID, material); err != nil {
+			return err
 		}
-		// Exact receipts already returned at the outer event boundary. Reaching
-		// this legacy cursor without a receipt cannot prove which full envelope
-		// executed. Rebuild it, rather than manufacture a digest from this call.
-		return store.ErrCertificateRecordingRebuildRequired
-	}
-	// A genuine completed retry was inert at the outer receipt boundary; an
-	// unapplied old recording is unsafe over later metadata.
-	if err := p.store.GuardCertificateRecordingMetadataTx(ctx, tx, e.TenantID, material.Fingerprint, material.ReplacesID, e.Sequence); err != nil {
-		return err
-	}
-	if err := p.store.ValidateCertificateIssuanceBindingTx(ctx, tx, e.TenantID, material); err != nil {
-		return err
 	}
 	if err := p.applyCoreEventTx(ctx, tx, e); err != nil {
 		return err
 	}
-	issued := material.Source == "issued" && len(material.CertificateDER) > 0 && len(material.CertificatePEM) > 0 &&
-		((e.Type == EventCertificateRecorded && (strings.HasPrefix(material.IssuanceIdempotencyKey, "issue:transition:") ||
-			agentSigningReceipt(e, material))) ||
-			(e.Type == EventCAIssuedCertificate && schemaVersionOf(e) == CASecretInventorySchemaVersion) ||
-			e.Type == EventCACertificateInventoryRecovered ||
-			(e.Type == EventCAEndEntityIssued && (schemaVersionOf(e) == CAIssuedCertificateEvidenceSchemaVersion ||
-				caevent.ManagedLeafInventoryVersion(schemaVersionOf(e)))))
+	issued := len(material.CertificateDER) > 0 && len(material.CertificatePEM) > 0 &&
+		((material.Source == "issued" &&
+			((e.Type == EventCertificateRecorded && (strings.HasPrefix(material.IssuanceIdempotencyKey, "issue:transition:") ||
+				agentSigningReceipt(e, material))) ||
+				(e.Type == EventCAIssuedCertificate && schemaVersionOf(e) == CASecretInventorySchemaVersion) ||
+				e.Type == EventCACertificateInventoryRecovered || e.Type == EventCACertificateTakenBack ||
+				(e.Type == EventCAEndEntityIssued && (schemaVersionOf(e) == CAIssuedCertificateEvidenceSchemaVersion ||
+					caevent.ManagedLeafInventoryVersion(schemaVersionOf(e)))))) ||
+			(material.Source == store.CertificateSourceCASigned && e.Type == EventCAIntermediateCSRIssued &&
+				caevent.SignedIntermediateKeepsCertificate(e.Data)))
 	return p.store.ApplyCertificateRecordingHeadTx(ctx, tx, e.TenantID, material.Fingerprint, e.ID, e.Sequence, issued)
 }
 
@@ -348,14 +378,20 @@ func LifecycleCertificateEventID(tenantID, fingerprint, key string) string {
 // this fence at command entry. Unrelated events keep their own domain ordering.
 var certificateMetadataEventTypes = [...]string{
 	EventCertificateRecorded, EventCAEndEntityIssued, EventCAIssuedCertificate, EventCACertificateInventoryRecovered,
-	EventEdgeIssuanceReconciled,
+	EventCACertificateTakenBack,
+	EventCAIntermediateCSRIssued, EventEdgeIssuanceReconciled,
 	EventCertificateCustodyAttested, EventCertificateCustodyDeviceAttested, EventCertificateRevoked, EventCertificateSuperseded,
 	EventCertificateReprotectionCutover,
 	EventCertificateRevocationBatchApplied, EventMigrationRunRecorded,
+	EventMigrationLedRunStarted, EventMigrationLedRunAdvanced,
 	EventOwnerDeleted, EventPrivacySubjectErased, EventPrivacyRetentionEnforced,
 	EventEndpointVerified, EventOwnershipAssigned,
 	// A215: recovered certificate bytes fill a row's empty DER.
 	EventCertificateDERRecovered,
+	// What a finished scan showed about certificates that the inventory holds.
+	EventCertificatePresenceChanged,
+	// A rollback or a repeated installation put a certificate back into service.
+	EventCertificateInServiceAgain,
 }
 
 // CertificateMetadataEventTypes is the source subject set the command recovery
@@ -377,6 +413,8 @@ func CertificateMetadataEvent(e events.Event) (bool, error) {
 		return caevent.ManagedLeafInventoryVersion(schemaVersionOf(e)), nil
 	case EventCAIssuedCertificate:
 		return schemaVersionOf(e) == CASecretInventorySchemaVersion, nil
+	case EventCAIntermediateCSRIssued:
+		return caevent.SignedIntermediateKeepsCertificate(e.Data), nil
 	case EventOwnershipAssigned:
 		var assignment OwnershipAssigned
 		if err := decode(e, &assignment); err != nil {

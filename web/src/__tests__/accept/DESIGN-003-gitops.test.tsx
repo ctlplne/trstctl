@@ -91,7 +91,7 @@ describe("DESIGN-003 GitOps workflow", () => {
     await user.click(screen.getByText("GitOps declarations and drift", { exact: true }));
     expect(await screen.findByRole("heading", { name: "GitOps workflow" })).toBeInTheDocument();
     await waitFor(() => expect(apiMock.profiles).toHaveBeenCalledTimes(1));
-    expect(apiMock.discoverySources).toHaveBeenCalledWith({ limit: 50 });
+    expect(apiMock.discoverySources).toHaveBeenCalledWith({ limit: 100 });
     expect(apiMock.notificationRoutingPolicies).toHaveBeenCalledTimes(1);
 
     const manifest = screen.getByLabelText("Declarative manifest") as HTMLTextAreaElement;

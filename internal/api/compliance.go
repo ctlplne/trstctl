@@ -264,14 +264,15 @@ type complianceInventoryReport struct {
 }
 
 type complianceInventorySummary struct {
-	Certificates           int `json:"certificates"`
-	CryptoAssets           int `json:"crypto_assets"`
-	DiscoverySchedules     int `json:"discovery_schedules"`
-	ReportSchedules        int `json:"report_schedules"`
-	EnabledReportSchedules int `json:"enabled_report_schedules"`
-	FrameworksSupported    int `json:"frameworks_supported"`
-	ReportTypesSupported   int `json:"report_types_supported"`
-	InventoryRows          int `json:"inventory_rows"`
+	Certificates                 int `json:"certificates"`
+	CryptoAssets                 int `json:"crypto_assets"`
+	CryptoAssetsUnknownAlgorithm int `json:"crypto_assets_unknown_algorithm"`
+	DiscoverySchedules           int `json:"discovery_schedules"`
+	ReportSchedules              int `json:"report_schedules"`
+	EnabledReportSchedules       int `json:"enabled_report_schedules"`
+	FrameworksSupported          int `json:"frameworks_supported"`
+	ReportTypesSupported         int `json:"report_types_supported"`
+	InventoryRows                int `json:"inventory_rows"`
 }
 
 // WithComplianceEvidence wires the served compliance evidence-pack backend.
@@ -292,11 +293,15 @@ func WithComplianceReportObjectStore(store objectstore.Store) Option {
 	return func(c *config) { c.complianceReportArchive.Objects = store }
 }
 
+// scheduledReportsNeedLicense is the one sentence for a build or license that
+// makes no signed reports.
+const scheduledReportsNeedLicense = "Scheduled compliance reports need an Enterprise license."
+
 func (a *API) complianceReportBlockers() []string {
 	blockers := []string{}
 	signer, ok := a.complianceEvidence.(ComplianceScheduledSigner)
 	if !ok || len(signer.ScheduledVerificationKeyDER()) == 0 {
-		blockers = append(blockers, "The licensed, isolated governance report signer is not attached.")
+		blockers = append(blockers, scheduledReportsNeedLicense)
 	}
 	if err := a.complianceReportArchive.Ready(); err != nil {
 		blockers = append(blockers, "Configure audit.archive_dir as a mounted private 0700 directory writable by the control plane, or audit.archive_object_store with an object store.")
@@ -554,7 +559,39 @@ func (a *API) pauseComplianceReportSchedule(w http.ResponseWriter, r *http.Reque
 	a.setComplianceReportScheduleEnabled(w, r, idempotencyKey, false)
 }
 
+// runComplianceReportScheduleNow makes an enabled schedule due now, so its
+// next signed run is made on the report worker's next pass instead of after a
+// full interval (an evaluator or an auditor needs a run today).
+//
 //trstctl:mutation
+func (a *API) runComplianceReportScheduleNow(w http.ResponseWriter, r *http.Request) {
+	idempotencyKey := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
+		id := strings.TrimSpace(r.PathValue("id"))
+		if parsed, err := googleuuid.Parse(id); err != nil || parsed == googleuuid.Nil {
+			return 0, nil, errStatus(http.StatusBadRequest, "report schedule id must be a non-zero UUID")
+		}
+		current, err := a.store.GetComplianceReportSchedule(ctx, tenantID, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil, errStatus(http.StatusNotFound, "compliance report schedule not found")
+		}
+		if err != nil {
+			return 0, nil, err
+		}
+		if !current.Enabled {
+			return 0, nil, errStatus(http.StatusConflict, "the schedule is paused; resume it before asking for a run")
+		}
+		if blockers := a.complianceReportBlockers(); len(blockers) != 0 {
+			return 0, nil, errStatus(http.StatusServiceUnavailable, strings.Join(blockers, " "))
+		}
+		updated, err := a.orch.RunComplianceReportScheduleNow(ctx, tenantID, current)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, toComplianceReportScheduleResponse(updated), nil
+	})
+}
+
 func (a *API) resumeComplianceReportSchedule(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	a.setComplianceReportScheduleEnabled(w, r, idempotencyKey, true)
@@ -645,14 +682,15 @@ func (a *API) getComplianceInventoryReport(w http.ResponseWriter, r *http.Reques
 		Capability:  "CAP-OBS-02",
 		GeneratedAt: time.Now().UTC(),
 		Summary: complianceInventorySummary{
-			Certificates:           counts.Certificates,
-			CryptoAssets:           counts.CryptoAssets,
-			DiscoverySchedules:     counts.DiscoverySchedules,
-			ReportSchedules:        counts.ReportSchedules,
-			EnabledReportSchedules: counts.EnabledReportSchedules,
-			FrameworksSupported:    len(frameworks),
-			ReportTypesSupported:   len(complianceReportTypes),
-			InventoryRows:          counts.InventoryRows,
+			Certificates:                 counts.Certificates,
+			CryptoAssets:                 counts.CryptoAssets,
+			CryptoAssetsUnknownAlgorithm: counts.CryptoAssetsUnknownAlgorithm,
+			DiscoverySchedules:           counts.DiscoverySchedules,
+			ReportSchedules:              counts.ReportSchedules,
+			EnabledReportSchedules:       counts.EnabledReportSchedules,
+			FrameworksSupported:          len(frameworks),
+			ReportTypesSupported:         len(complianceReportTypes),
+			InventoryRows:                counts.InventoryRows,
 		},
 		Frameworks:  frameworks,
 		ReportTypes: append([]string(nil), complianceReportTypes...),

@@ -59,7 +59,7 @@ func (a *API) listCRLDistributions(w http.ResponseWriter, r *http.Request) {
 }
 
 func crlDistributionsFromArtifacts(tenantID string, artifacts []store.CRL, managed map[string]bool) []crlDistributionResponse {
-	var out []crlDistributionResponse
+	out := []crlDistributionResponse{}
 	byCA := map[string]*crlDistributionResponse{}
 	for _, artifact := range artifacts {
 		item := byCA[artifact.CAID]

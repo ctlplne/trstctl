@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 	"trstctl.com/trstctl/ee/billing"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/crypto/jose"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -125,7 +127,9 @@ type Config struct {
 	// so the console verifies the detached JWS rather than trusting a green
 	// `signable` field from the same response.
 	EvidenceVerificationJWKS []byte
-	Telemetry                TelemetryReader
+	// ReceiptKey is the audit-evidence key that signs erasure receipts.
+	ReceiptKey *jose.SigningKey
+	Telemetry  TelemetryReader
 	// Drills runs the on-demand isolation drill (L3). NIL MEANS THE DRILL
 	// ENDPOINT REFUSES: a provider must not be told isolation "passed" by a
 	// plane that has nothing wired to actually test it.
@@ -156,9 +160,19 @@ type Config struct {
 	DocRecords DocRecordReader
 	// Reports reads customers' signed assurance reports from core (A187). Nil
 	// leaves the report routes refusing.
-	Reports          api.TenantReportReader
+	Reports api.TenantReportReader
+	// Notices tells a customer's administrators, by the workspace's channels.
+	Notices ProviderNotices
+	// Work opens and enters work sessions in customers' workspaces.
+	Work             api.ProviderWorkService
 	Clock            func() time.Time
 	MaxBreakGlassTTL time.Duration
+	// Names are the DNS names recorded for customers. Nil means those routes are not served.
+	Names *DNSNames
+	// SignIns records customers' sign-ins, and Invitations makes the link for a customer's
+	// first administrator.
+	SignIns     *SignIns
+	Invitations api.ProviderInvitationService
 }
 
 // OperatorAuthenticator verifies a provider-operator credential from a request.
@@ -182,6 +196,9 @@ type BreakGlassRequest struct {
 	Reason   string        `json:"reason"`
 	TTL      time.Duration `json:"ttl"`
 }
+
+// customerSlug is what a customer's short name may look like.
+var customerSlug = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 
 // AuditEvent is the provider audit stream envelope.
 type AuditEvent struct {
@@ -235,11 +252,17 @@ type IsolationDrillReport struct {
 // Service enforces provider privilege-domain, license, tenant-band, and
 // break-glass rules over the storage boundary.
 type Service struct {
+	work                api.ProviderWorkService
+	names               *DNSNames
+	signIns             *SignIns
+	invitations         api.ProviderInvitationService
+	notices             ProviderNotices
 	license             *license.Manager
 	store               Store
 	audit               AuditSink
 	mutations           MutationSink
 	offboarding         *TenantOffboarder
+	receiptKey          *jose.SigningKey
 	activity            ActivitySource
 	authenticator       OperatorAuthenticator
 	delegations         DelegationSource
@@ -299,8 +322,10 @@ func NewService(cfg Config) *Service {
 	// delegations is deliberately NOT defaulted. A default here would be a
 	// default answer to "which customers may this operator touch", and the only
 	// safe default answer is none.
-	return &Service{license: lic, store: store, audit: audit, authenticator: cfg.Authenticator,
-		mutations: cfg.Mutations, activity: cfg.Activity, offboarding: cfg.Offboarding,
+	return &Service{
+		work: cfg.Work, names: cfg.Names, signIns: cfg.SignIns, invitations: cfg.Invitations,
+		notices: cfg.Notices, license: lic, store: store, audit: audit, authenticator: cfg.Authenticator,
+		mutations: cfg.Mutations, activity: cfg.Activity, offboarding: cfg.Offboarding, receiptKey: cfg.ReceiptKey,
 		delegations: cfg.Delegations, access: cfg.Access, telemetry: telemetry, quotas: cfg.Quotas, brands: cfg.Brands, reservedHosts: reservedBrandHostSet(cfg.ReservedBrandHosts),
 		drills: cfg.Drills, tenantConsent: cfg.TenantConsent, tenantPermissions: cfg.TenantPermissions, auditStreams: cfg.AuditStreams, templates: cfg.Templates, reports: cfg.Reports, clock: clock, maxBreakGlassTTL: maxTTL,
 		billingTargets: append([]BillingTarget(nil), cfg.BillingTargets...), billingCompanies: cfg.BillingCompanies,
@@ -310,22 +335,25 @@ func NewService(cfg Config) *Service {
 // ListActivity returns newest-first immutable Provider authority evidence,
 // limited to the customers currently delegated to actor. Deployment-wide
 // isolation-drill evidence is visible only to a Provider administrator.
-func (s *Service) ListActivity(ctx context.Context, actor Operator, limit int) ([]ProviderActivity, error) {
+// ListActivity returns the newest activity the operator may see, at most limit rows. With
+// before set it returns the rows older than that sequence number, and more says whether older
+// rows that the operator may see remain.
+func (s *Service) ListActivity(ctx context.Context, actor Operator, limit int, before uint64) (items []ProviderActivity, more bool, err error) {
 	if s.license.Mode(license.FeatureProviderPlane) == license.ModeOff {
-		return nil, ErrUnlicensed
+		return nil, false, ErrUnlicensed
 	}
 	if err := s.requireOperator(actor); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if s.activity == nil {
-		return nil, errors.New("provider: immutable activity source is not configured")
+		return nil, false, errors.New("provider: immutable activity source is not configured")
 	}
 	if s.delegations == nil {
-		return nil, fmt.Errorf("%w: no delegation source is configured", ErrForbidden)
+		return nil, false, fmt.Errorf("%w: no delegation source is configured", ErrForbidden)
 	}
 	set, err := s.delegations.Delegations(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: delegations could not be read", ErrForbidden)
+		return nil, false, fmt.Errorf("%w: delegations could not be read", ErrForbidden)
 	}
 	visible := map[string]bool{}
 	for _, customer := range set.CustomersFor(actor.ID) {
@@ -333,7 +361,7 @@ func (s *Service) ListActivity(ctx context.Context, actor Operator, limit int) (
 	}
 	all, err := s.activity.ProviderActivity(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if limit <= 0 {
 		limit = defaultProviderActivityLimit
@@ -342,8 +370,11 @@ func (s *Service) ListActivity(ctx context.Context, actor Operator, limit int) (
 		limit = maxProviderActivityLimit
 	}
 	out := make([]ProviderActivity, 0, maxProviderActivityLimit)
-	for index := len(all) - 1; index >= 0 && len(out) < limit; index-- {
+	for index := len(all) - 1; index >= 0; index-- {
 		item := all[index]
+		if before != 0 && item.Sequence >= before {
+			continue
+		}
 		// A deletion revokes customer grants. Its original operator must still
 		// be able to recover that exact command's result, just as with the
 		// bound HTTP receipt. This exposes no customer snapshot or other actor's
@@ -353,10 +384,13 @@ func (s *Service) ListActivity(ctx context.Context, actor Operator, limit int) (
 			item.OffboardState == "pending" && s.requirePermission(ctx, actor, PermTenantsLifecycle) == nil
 		if ownErasure || visible[item.TenantID] ||
 			((item.TenantID == providerAuditTenant || item.TenantID == legacyProviderAuditTenant) && actor.Role == OperatorAdmin) {
+			if len(out) == limit {
+				return out, true, nil
+			}
 			out = append(out, item)
 		}
 	}
-	return out, nil
+	return out, false, nil
 }
 
 func (s *Service) Provision(ctx context.Context, actor Operator, req ProvisionRequest) (Tenant, error) {
@@ -379,6 +413,11 @@ func (s *Service) Provision(ctx context.Context, actor Operator, req ProvisionRe
 	// and the per-customer certificate count all live under this same uuid. It
 	// must be deterministic, not random, precisely because we authorize against
 	// it here BEFORE the row exists: a random id could not be pre-delegated.
+	// Said before the grant is looked up: a name that cannot exist would otherwise read as a
+	// missing grant.
+	if !customerSlug.MatchString(slug) {
+		return Tenant{}, operatorInput(fmt.Errorf("provider: %q cannot be a short name; use 1 to 63 letters, digits, hyphens, dots or underscores, starting with a letter or digit, such as acme-robotics", slug))
+	}
 	id := CustomerID(slug)
 	if err := s.authorize(ctx, actor, id, OpProvision, ClassNone); err != nil {
 		return Tenant{}, err
@@ -695,6 +734,9 @@ func (s *Service) RequestBreakGlass(ctx context.Context, actor Operator, req Bre
 			return BreakGlassGrant{}, errors.New("provider: canonical break-glass request has no grant")
 		}
 		grant = *canonical.Grant
+		if err := s.noticeWaitingRequest(ctx, grant); err != nil {
+			return BreakGlassGrant{}, err
+		}
 	} else {
 		legacy, ok := s.store.(legacyMutableStore)
 		if !ok {
@@ -1205,6 +1247,10 @@ func (s *Service) authorizeClass(ctx context.Context, actor Operator, customerID
 }
 
 func (s *Service) authorizeDelegation(ctx context.Context, actor Operator, customerID string, op Operation) error {
+	// A grant says which customer; it never stands in for the strength of the sign-in.
+	if err := s.requireOperator(actor); err != nil {
+		return err
+	}
 	if s.delegations == nil {
 		return fmt.Errorf("%w: no delegation source is configured, so no operator may act on any "+
 			"customer. Reading an absent delegation source as \"everything is permitted\" is how one "+

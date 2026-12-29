@@ -16,6 +16,7 @@ import (
 	"trstctl.com/trstctl/internal/discovery/netscan"
 	"trstctl.com/trstctl/internal/discovery/segmentscan"
 	"trstctl.com/trstctl/internal/discovery/sourcecatalog"
+	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/outboundcred"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -65,7 +66,10 @@ type DiscoveryDiagnosticAuthority struct {
 	ProviderFailures                 []netscan.ProviderFailure
 	WeakKeysOmitted                  int
 	RefusedOrigins                   map[string]string
-	refusedOrigin                    string
+	// ProviderReasons holds, by target, what the provider itself said: the missing right and
+	// the resource, taken from the named fields of its answer.
+	ProviderReasons map[string]string
+	refusedOrigin   string
 }
 
 // SanitizeDiscoveryRunError classifies a single diagnostic, including rows
@@ -93,6 +97,7 @@ func (authority DiscoveryDiagnosticAuthority) classifyMessage(detail string) str
 	switch detail {
 	case "", "directory_unreachable", "directory_tls_failed", "directory_authentication_failed",
 		"directory_read_failed", "inventory_empty",
+		inspectiondiscovery.CutMessage,
 		"api_key discovery requires either an observations config or inline findings",
 		"cloud_certificate discovery requires at least one provider", "cloud_secret discovery requires at least one provider",
 		"secret_store discovery requires at least one provider",
@@ -129,6 +134,21 @@ func (authority DiscoveryDiagnosticAuthority) classifyMessage(detail string) str
 		"1password-connect token_ref is required", "1password-connect: token_ref is required",
 		"1password-connect: endpoint (the Connect server URL) is required",
 		"cloud provider endpoint is required", "ct_log discovery requires the served outbox",
+		"ct_log discovery requires at least one log URL", "ct_log discovery requires at least one watched domain",
+		"CT log URL must use https", "CT log URL must be an absolute http(s) base URL without credentials, query, or fragment",
+		"private endpoint egress requires private_egress_cidrs",
+		"ca_bundle_pem must hold CA certificates in PEM and nothing else, at most 64 KiB",
+		"drift plan is outside operator-approved roots", "drift read refused or failed inside operator-approved roots",
+		"repository hook clone authorization no longer matches operator configuration",
+		"repository credential source predates read authorization; resubmit the scan",
+		"repository credential_ref must be a canonical secret:// reference", "repository credential_ref needs an https clone_url",
+		"repository hook private egress no longer matches operator configuration",
+		"repository private egress source predates permission admission; resubmit the scan",
+		"repository clone target is outside allowed HTTPS egress", "repository private egress source is inconsistent",
+		"tenant repository scan root is unavailable", "tenant artifact scan root is unavailable",
+		"root-confined secret scan file access is unavailable",
+		"artifact path is outside configured scan roots or is not a regular file",
+		"the artifact changed after its signature was verified; the scan was refused",
 		"secret repository scanner is not configured", "repository credential references are not configured",
 		"the repository's credential_ref could not be opened", "the private repository could not be cloned with its credential_ref",
 		"repository checkout path is outside the configured scan roots or is not scannable",
@@ -140,10 +160,19 @@ func (authority DiscoveryDiagnosticAuthority) classifyMessage(detail string) str
 		"Some SSH targets were not observed; inspect per-target outcomes, fix account/helper/pin/egress prerequisites, and rerun.",
 		"attempt_failed_before_public_readback", "connection_or_auth_failed", "invalid_snapshot", "report_too_large", "cancelled",
 		"secret scan completed with no findings", "some secret-scan findings were rejected",
-		filesystemIncomplete, "some agent inventory findings were rejected", "agent inventory report contained no valid findings",
+		filesystemIncomplete, privateKeyIncomplete, "some agent inventory findings were rejected",
+		// Runs recorded before the sentence named where the log is.
+		"Certificate scan incomplete. Check the agent log for malformed certificates, unreadable files or scan limits, then rescan. Missing files remain unconfirmed.",
+		"Private-key scan incomplete. Check the agent log for unreadable or unparsable files, then rescan. Missing files remain unconfirmed.", "agent inventory report contained no valid findings",
 		"third-party secret scan completed with no findings", "some third-party secret findings were rejected",
 		"cloud certificate providers returned no certificates", "cloud secret-manager providers returned no certificate secrets":
 		return detail
+	}
+	if reason := discoveryCTDiagnostic(detail); reason != "" {
+		return reason
+	}
+	if reason := discoverySettingsDiagnostic(detail); reason != "" {
+		return reason
 	}
 	if (detail == k8stls.FirstIssuanceGuidance || detail == k8stls.PreparationGrantGuidance) && authority.KubernetesNamespaces != nil {
 		return detail
@@ -194,7 +223,8 @@ func (authority DiscoveryDiagnosticAuthority) classifyDetail(detail string) stri
 		return detail
 	}
 	switch {
-	case detail == "owner_id names no owner in this tenant", detail == k8stls.IdentityOwnerMismatch, detail == k8stls.ListenerVerificationFailure:
+	case detail == "owner_id names no owner in this tenant", detail == k8stls.IdentityOwnerMismatch, detail == k8stls.ListenerVerificationFailure,
+		detail == k8stls.PlaceNeedsSecondPerson:
 		return detail
 	case strings.HasPrefix(detail, discoveryRelayCountMismatch):
 		return discoveryRelayCountMismatch + "; no findings imported; rerun discovery"
@@ -287,8 +317,9 @@ func discoveryKubernetesDeliveryStage(detail string) string {
 	if strings.HasPrefix(detail, "attempt failed on enrolled agent ") {
 		_, detail, _ = strings.Cut(detail, "; delivery is not confirmed: ")
 	}
+	detail, _ = transport.SplitHostDetail(detail)
 	switch detail {
-	case transport.RenewInstallFailed, transport.RenewInstallRefusedWrite, transport.RenewInstallFailedConfigTest, transport.RenewInstallFailedReload,
+	case transport.RenewInstallSignInRefused, transport.RenewInstallFailed, transport.RenewInstallRefusedMaterial, transport.RenewInstallRefusedWrite, transport.RenewInstallFailedConfigTest, transport.RenewInstallFailedReload,
 		k8stls.SigningValidityRefused, k8stls.SigningResultUnavailable, transport.RenewRefusedNoPQCProbe:
 		return detail
 	default:
@@ -474,7 +505,9 @@ func (authority DiscoveryDiagnosticAuthority) providerFailureSummary(prefix stri
 		}
 		var statusError interface{ HTTPStatusCode() int }
 		var reason string
-		if errors.As(failure.Err, &statusError) {
+		if said := ProviderReason(failure.Err); said != "" {
+			reason = shortReason(said)
+		} else if errors.As(failure.Err, &statusError) {
 			reason = discoveryHTTPFailure(statusError.HTTPStatusCode())
 		} else {
 			reason = providerAuthority.classify(failure.Err.Error())
@@ -545,7 +578,8 @@ func (authority DiscoveryDiagnosticAuthority) failedTargets(prefix string, targe
 		}
 		targetAuthority := authority
 		targetAuthority.refusedOrigin = authority.RefusedOrigins[target.Target]
-		if reason := targetAuthority.classify(target.Error); reason != "" {
+		reason := withProviderReason(targetAuthority.classify(target.Error), authority.ProviderReasons[target.Target])
+		if reason != "" {
 			label += " (" + reason + ")"
 		}
 		// Reserve space for the prefix, separators and omitted-target count.
@@ -561,6 +595,15 @@ func (authority DiscoveryDiagnosticAuthority) failedTargets(prefix string, targe
 		summary += fmt.Sprintf("; and %d more", total-len(parts))
 	}
 	return summary
+}
+
+// withProviderReason prefers the provider's own words to the plain class of a failure, and
+// keeps a class that says what to do.
+func withProviderReason(class, said string) string {
+	if said == "" || class == DiscoveryGitLabInstanceAdmin {
+		return class
+	}
+	return shortReason(said)
 }
 
 func publicDiscoveryTarget(target store.DiscoveryTargetResult) string {
@@ -592,4 +635,24 @@ func publicDiscoveryTarget(target store.DiscoveryTargetResult) string {
 		}
 	}
 	return ""
+}
+
+// maxProviderReason keeps three reasons inside one run's summary.
+const maxProviderReason = 260
+
+// ProviderReason is what the provider said about a failed read, or "". The error that carries
+// it built it from named fields of the answer, without anything that was sent.
+func ProviderReason(err error) string {
+	var said interface{ ProviderReason() string }
+	if errors.As(err, &said) {
+		return said.ProviderReason()
+	}
+	return ""
+}
+
+func shortReason(said string) string {
+	if len(said) <= maxProviderReason {
+		return said
+	}
+	return strings.ToValidUTF8(said[:maxProviderReason], "") + "…"
 }

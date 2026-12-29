@@ -4,6 +4,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -124,17 +125,30 @@ func (h *HTTPEnroller) post(ctx context.Context, path string, body any) ([]byte,
 	if err != nil {
 		return nil, err
 	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("agent: enrollment failed (status %d): %s", resp.StatusCode, refusalReason(resp.StatusCode, data))
+	}
 	var out struct {
 		Certificate string `json:"certificate"`
-		Error       string `json:"error"`
 	}
 	if err := json.Unmarshal(data, &out); err != nil {
 		return nil, fmt.Errorf("agent: decode enrollment response (status %d): %w", resp.StatusCode, err)
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("agent: enrollment failed (status %d): %s", resp.StatusCode, out.Error)
-	}
 	return []byte(out.Certificate), nil
+}
+
+// refusalReason is why the control plane refused, from its problem document or from the
+// plain error of the enrollment handler. Anything else that answers, such as a proxy, is
+// named by its status alone.
+func refusalReason(status int, body []byte) string {
+	var problem struct {
+		Detail string `json:"detail"`
+		Error  string `json:"error"`
+	}
+	if err := json.Unmarshal(body, &problem); err != nil {
+		return http.StatusText(status)
+	}
+	return cmp.Or(problem.Detail, problem.Error, http.StatusText(status))
 }
 
 func (h *HTTPEnroller) endpoint(path string) (string, error) {

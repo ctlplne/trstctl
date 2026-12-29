@@ -15,6 +15,7 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/mdm"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -109,7 +110,8 @@ func (s *Server) RequestMDMCheckInApproval(ctx context.Context, tenantID, reques
 	request, err := s.orch.EnsureOperationApprovalRequest(ctx, tenantID, orchestrator.OperationApprovalIntent{
 		ResourceKind: "mdm_device", ResourceID: mdmDeviceResourceID(provider, deviceID), ResourceName: name,
 		Action: "check_in", Requester: requester, FromState: "managed", ToState: "check_in_requested", TargetVersion: 1,
-		Reason: input.Reason, EvidenceRefs: []string{"mdm-device:" + provider + ":" + deviceID, mdmScheduleEvidenceRef(sched)}, RequiredApprovals: required,
+		Reason: input.Reason, Facts: askedMDMCheckIn(provider, name, sched.BaseURL),
+		EvidenceRefs: []string{"mdm-device:" + provider + ":" + deviceID, mdmScheduleEvidenceRef(sched)}, RequiredApprovals: required,
 		TTL: mdmCheckInApprovalTTL,
 	})
 	if err != nil {
@@ -199,4 +201,12 @@ func (a *agentService) recordMDMCheckInResult(ctx context.Context, tenantID, age
 		return errors.New("MDM check-in result receiver is not configured")
 	}
 	return a.orch.RecordMDMCheckedIn(ctx, tenantID, projections.MDMCheckedIn{ID: intent.ID, ProviderStatus: report.ProviderStatus})
+}
+
+// askedMDMCheckIn is what a second person reads about one device check-in.
+func askedMDMCheckIn(provider, device, address string) []string {
+	var asked approvalresource.Asked
+	asked.Add("device", device)
+	asked.Add("asked through", provider+" at "+address)
+	return asked
 }

@@ -45,6 +45,7 @@ type Result struct {
 	StackProfile           string           `json:"stack_profile,omitempty"`
 	Transport              string           `json:"transport,omitempty"`
 	ResourceMetrics        *ResourceMetrics `json:"resource_metrics,omitempty"`
+	Window                 *WindowContext   `json:"window,omitempty"`
 	Met                    bool             `json:"met"`
 	Failures               []string         `json:"failures,omitempty"`
 }
@@ -221,6 +222,7 @@ func measure(slo HotPathSLO, op operation, samples int, observation Observation)
 		failures = append(failures, "warm-up: "+err.Error())
 	}
 	durations := make([]float64, 0, samples)
+	requests := make([]SlowRequest, 0, samples)
 	startAll := time.Now()
 	for i := 0; i < samples; i++ {
 		start := time.Now()
@@ -228,6 +230,7 @@ func measure(slo HotPathSLO, op operation, samples int, observation Observation)
 			failures = append(failures, err.Error())
 		}
 		durations = append(durations, float64(time.Since(start).Nanoseconds())/1_000_000)
+		requests = append(requests, SlowRequest{AfterMS: ms(start.Sub(startAll)), TookMS: durations[i]})
 	}
 	elapsed := time.Since(startAll).Seconds()
 	sort.Float64s(durations)
@@ -244,6 +247,7 @@ func measure(slo HotPathSLO, op operation, samples int, observation Observation)
 		ErrorBudgetPercent:  observation.ErrorBudgetPercent,
 		QueueSaturation:     observation.QueueSaturation,
 		ProjectionLagEvents: observation.ProjectionLagEvents,
+		Window:              &WindowContext{Slowest: slowestRequests(requests)},
 		Failures:            failures,
 	}
 	result.Errors = len(failures)

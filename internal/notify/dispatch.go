@@ -11,9 +11,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/branding"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/egress"
 	"trstctl.com/trstctl/internal/netsec"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // S10.2 — the notification template. notify already defines the Alert vocabulary and
@@ -22,6 +26,20 @@ import (
 // notification.* outbox entry to the registered channels (AN-6), and a conformance
 // harness each channel self-validates against — the notification analog of the
 // connector SDK (S5.5).
+
+// RedactedPolicyRefusal returns only the safe reason for an HTTP policy
+// rejection. Run this before dropping URL-bearing errors in each channel.
+// A timeout, connection error or receiver response is a different outcome.
+func RedactedPolicyRefusal(err error) error {
+	switch {
+	case errors.Is(err, netsec.ErrSSRFBlocked):
+		return netsec.ErrSSRFBlocked
+	case errors.Is(err, egress.ErrBlocked), errors.Is(err, netsec.ErrHTTPPolicyBlocked):
+		return netsec.ErrHTTPPolicyBlocked
+	default:
+		return nil
+	}
+}
 
 // Notifier delivers an Alert to one channel (Slack, Teams, PagerDuty, OpsGenie, a
 // generic webhook, email, ...).
@@ -39,6 +57,27 @@ type Notifier interface {
 // Recipient is delivered only by such channels.
 type RecipientChannel interface {
 	AddressesRecipients() bool
+}
+
+// CaseChannel is a channel that follows cases, such as a ticket system: it takes
+// only the alerts that are about one.
+type CaseChannel interface {
+	Carries(Alert) bool
+}
+
+// carrying drops the channels that do not take this alert.
+func carrying(channels []Notifier, alert Alert) []Notifier {
+	out := make([]Notifier, 0, len(channels))
+	for _, ch := range channels {
+		if cc, ok := ch.(CaseChannel); ok && !cc.Carries(alert) {
+			if ephemeral, ok := ch.(interface{ Release() }); ok {
+				ephemeral.Release()
+			}
+			continue
+		}
+		out = append(out, ch)
+	}
+	return out
 }
 
 // AddressesRecipients reports whether any of channels delivers an alert to
@@ -61,14 +100,71 @@ type DeliveryNotifier interface {
 	NotifyDelivery(context.Context, Alert, NotificationDeliveryReceipt) error
 }
 
+// A test bound to a different destination can never be repaired by
+// redelivery. Report it separately from temporary receiver outages.
+type testDestinationChanged struct{}
+
+func (testDestinationChanged) Error() string {
+	return "notify: channel test destination changed or cannot be verified; review the channel and queue a new test"
+}
+
+func (testDestinationChanged) SafeDeliveryClass() string {
+	return "notification_test_destination_changed"
+}
+
 // noReceiverError carries a fixed public class; receiver URLs, credentials and
 // raw transport errors must never enter the outbox's operator-visible error.
-type noReceiverError struct{}
+type noReceiverError struct{ missing string }
 
-func (noReceiverError) Error() string {
+func (e noReceiverError) Error() string {
+	if e.missing != "" {
+		return e.missing
+	}
 	return "notify: no configured notification receiver; configure a channel and retry delivery"
 }
 func (noReceiverError) SafeDeliveryClass() string { return "notification_receiver_not_configured" }
+
+// NoAdditionalReceivers distinguishes a standalone approval from an
+// incomplete route. A separate Slack app posting cannot satisfy an explicitly
+// configured second channel.
+func NoAdditionalReceivers(err error) bool {
+	var problem noReceiverError
+	return errors.As(err, &problem) && problem.missing == ""
+}
+
+// A receiver refused by outbound policy is actionable, but the address and
+// original transport error must stay out of delivery records.
+type destinationBlockedError struct {
+	beforeSend bool
+	// hint names the setting that would allow the destination, for the channels that have one.
+	hint string
+}
+
+// AllDestinationsBlockedBeforeSend is true only when no receiver request
+// could have been written on this dispatch. A successful sibling delivery,
+// an uncertain write, or a receipt failure must never supply that proof.
+func AllDestinationsBlockedBeforeSend(err error) bool {
+	var blocked destinationBlockedError
+	return errors.As(err, &blocked) && blocked.beforeSend
+}
+
+func (e destinationBlockedError) Error() string {
+	return "notify: outbound policy blocked a notification destination" + e.hint
+}
+
+// blockedDestinationHint says which setting lets a blocked channel reach its receiver: the
+// private address range always, and plain HTTP when the receiver does not use TLS.
+func blockedDestinationHint(channel string) string {
+	switch name := strings.ToLower(channel); name {
+	case "slack", "teams", "sms", "siem", "pagerduty", "opsgenie":
+		prefix := "TRSTCTL_NOTIFICATIONS_" + strings.ToUpper(name)
+		return ". To allow it, list the receiver's address range in " + prefix + "_ALLOW_PRIVATE_CIDRS (and set " +
+			prefix + "_ALLOW_INSECURE_HTTP for a receiver without TLS), then restart the control plane"
+	default:
+		return ""
+	}
+}
+func (destinationBlockedError) SafeDeliveryClass() string { return "notification_destination_blocked" }
 
 // settledError marks a delivery failure after which nothing can still be
 // running on a receiver: either nothing was sent, or the receiver replied (even
@@ -153,8 +249,20 @@ type EffectivePolicyResolver interface {
 // Implementations return configured Notifier instances without exposing channel
 // credential values to the API response or outbox payload.
 type ChannelResolver interface {
-	ResolveNotificationChannels(ctx context.Context, tenantID string, names []string) ([]Notifier, error)
+	ResolveNotificationChannels(ctx context.Context, tenantID string, names []string) (ChannelSelection, error)
 }
+
+// ChannelSelection describes one snapshot. A workspace override hides the
+// server destination of the same family even when deliberately disabled.
+// Reading the overrides separately from the notifiers could race an update.
+type ChannelSelection struct {
+	Channels  []Notifier
+	Overrides map[string]string // canonical family to opaque workspace revision
+}
+
+// ServerChannelBinding identifies a deployment-managed test. It must never
+// become a workspace test (or vice versa) between admission and delivery.
+const ServerChannelBinding = "process"
 
 // ThresholdNotificationDelivery is one successfully delivered expiry alert on
 // one channel. It is keyed by tenant, subject, threshold, and channel.
@@ -218,12 +326,19 @@ type DeliveryReceiptLedger interface {
 // failing channel does not suppress the others; a returned error tells the outbox to
 // retry (at-least-once).
 type Dispatcher struct {
+	linkBase      string
+	names         NameLookup
+	sight         ReaderSight
+	expiryOwners  *ExpiryOwners
 	channels      []Notifier
 	resolver      PolicyResolver
+	directory     *store.Store
 	channelSource ChannelResolver
+	testBindings  ChannelTestBindings
 	defaultPolicy RoutingPolicy
 	dedup         ThresholdDedupLedger
 	deliveries    DeliveryReceiptLedger
+	outages       channelOutages
 }
 
 // NewDispatcher builds a Dispatcher over the given channels.
@@ -234,11 +349,16 @@ func NewDispatcher(channels ...Notifier) *Dispatcher {
 // Register adds a channel.
 func (d *Dispatcher) Register(n Notifier) { d.channels = append(d.channels, n) }
 
+// SetPublicOrigin gives the messages the address of the console, so that their links lead there.
+func (d *Dispatcher) SetPublicOrigin(origin string) { d.linkBase = strings.TrimRight(origin, "/") }
+
 // SetPolicyResolver installs the tenant-scoped routing-policy resolver.
 func (d *Dispatcher) SetPolicyResolver(r PolicyResolver) { d.resolver = r }
 
 // SetChannelResolver installs the tenant-scoped channel resolver.
 func (d *Dispatcher) SetChannelResolver(r ChannelResolver) { d.channelSource = r }
+
+func (d *Dispatcher) SetChannelTestBindings(b ChannelTestBindings) { d.testBindings = b }
 
 // SetDefaultRoutingPolicy installs the policy used when an alert does not name a
 // stored routing policy. This preserves old all-channel fan-out when unset.
@@ -299,6 +419,19 @@ func (d *Dispatcher) DispatchMessage(ctx context.Context, message DeliveryMessag
 	if alert.TenantID != message.TenantID {
 		return Settled(fmt.Errorf("notify: alert tenant does not match outbox tenant"))
 	}
+	if message.Destination == DestinationExpiryOwner {
+		var err error
+		if version, followup := strings.CutPrefix(message.IdempotencyKey, ExpiryReopeningPrefix); followup {
+			err = d.expiryOwners.resolveReopening(ctx, &alert, version, time.Now().UTC())
+		} else {
+			err = d.expiryOwners.resolve(ctx, &alert, message, time.Now().UTC())
+		}
+		if err != nil {
+			return Settled(err)
+		}
+	} else if alert.Kind == KindCertificateExpiry && alert.Recipient != nil {
+		return Settled(expiryContactChanged{})
+	}
 	return d.dispatchAlert(ctx, message, alert)
 }
 
@@ -306,10 +439,26 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 	// MSP-1: a white-labeled tenant's notifications say "Powered by trstctl".
 	// The line comes from the tenant's brand, never from the payload.
 	alert.PoweredBy = branding.PoweredByLine(ctx, alert.TenantID)
+	alert.LinkBase = d.linkBase
 	// The failed host job is shown as the tenant's own number, whichever shape
 	// the retained alert was written in (C0543).
-	alert = alert.ForTenant(alert.TenantID)
+	alert = alert.ForTenant(alert.TenantID).WithoutUnassignedContacts()
+	alert.OwnerName = d.ownerNameFor(ctx, alert)
+	var err error
+	if alert.OwnerAddresses, err = d.ownerAddresses(ctx, alert); err != nil {
+		return err
+	}
 	channels, route, err := d.effectiveChannels(ctx, alert)
+	// Every channel names the certificate the same way. The addition is made for this
+	// delivery only: the queued notice stays as it was written.
+	sight := d.sightOf(ctx, alert)
+	alert = WithCertificate(ctx, d.directory, alert, sight)
+	if !sight.Owners {
+		alert.OwnerName = ""
+	}
+	// The binding authorizes delivery only. Generic webhooks serialize
+	// the alert and must never receive an internal routing identifier.
+	alert.TestChannelBinding = ""
 	// Tenant-authored channels carry credential material for this delivery
 	// only (A98); release them after any resolution or delivery outcome.
 	defer func() {
@@ -323,15 +472,12 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 		// Channel resolution happens before any send.
 		return Settled(err)
 	}
+	channels = carrying(channels, alert)
 	if len(channels) == 0 {
 		return noReceiverError{}
 	}
 	failed := make([]string, 0)
 	var receiptBindingConflict bool
-	type deliveryAttempt struct {
-		notifier Notifier
-		receipt  NotificationDeliveryReceipt
-	}
 	ready := make([]deliveryAttempt, 0, len(channels))
 	seenChannels := make(map[string]bool, len(channels))
 	for _, ch := range channels {
@@ -387,10 +533,13 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 		maxParallelChannels = 16
 		perChannelTimeout   = 5 * time.Second
 	)
+	words := d.wordings(ctx, alert)
 	type channelResult struct {
-		index   int
-		err     error
-		settled bool
+		index      int
+		err        error
+		settled    bool
+		beforeSend bool
+		trace      *netsec.SendTrace
 	}
 	results := make(chan channelResult, len(ready))
 	jobs := make(chan int)
@@ -408,15 +557,17 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 				channelCtx, sent := netsec.TraceSend(channelCtx)
 				attempt := ready[index]
 				var err error
+				worded := words.forChannel(attempt.notifier.Name())
 				if channel, ok := attempt.notifier.(DeliveryNotifier); ok {
-					err = channel.NotifyDelivery(channelCtx, alert, attempt.receipt)
+					err = channel.NotifyDelivery(channelCtx, worded, attempt.receipt)
 				} else {
-					err = attempt.notifier.Notify(channelCtx, alert)
+					err = attempt.notifier.Notify(channelCtx, worded)
 				}
 				cancel()
 				// An error status, a refusal before the request was written, or a
 				// connect-phase failure leaves nothing pending on the receiver.
-				results <- channelResult{index: index, err: err, settled: IsSettled(err) || sent.BeforeSend(err)}
+				before := sent.BeforeSend(err)
+				results <- channelResult{index: index, err: err, settled: IsSettled(err) || before, beforeSend: before, trace: sent}
 			}
 		}()
 	}
@@ -430,20 +581,42 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 	close(results)
 
 	byIndex := make([]error, len(ready))
+	traces := make([]*netsec.SendTrace, len(ready))
 	unsettled := false
+	allBeforeSend := len(ready) > 0
 	for result := range results {
+		allBeforeSend = allBeforeSend && result.beforeSend
 		byIndex[result.index] = result.err
+		traces[result.index] = result.trace
 		if result.err != nil && !result.settled {
 			unsettled = true
 		}
 	}
+	blocked := 0
+	blockedHint := ""
+	var firstFacts FailureFacts
+	var allFacts []FailureFacts
 	now := time.Now()
 	for index, attempt := range ready {
 		ch := attempt.notifier
 		if err := byIndex[index]; err != nil {
+			if RedactedPolicyRefusal(err) != nil {
+				blocked++
+				if blockedHint == "" {
+					blockedHint = blockedDestinationHint(ch.Name())
+				}
+				failed = append(failed, ch.Name()+": destination blocked by outbound policy")
+				continue
+			}
 			failed = append(failed, ch.Name()+": "+err.Error())
+			facts := classifyChannelFailure(ch.Name(), err, traces[index])
+			allFacts = append(allFacts, facts)
+			if firstFacts.Channel == "" || (firstFacts.Class == "" && facts.Class != "") {
+				firstFacts = facts
+			}
 			continue
 		}
+		d.outages.ended(message.TenantID, normalizeChannelName(ch.Name()))
 		attempt.receipt.DeliveredAt = now
 		if err := d.recordDelivery(ctx, attempt.receipt); err != nil {
 			failed = append(failed, ch.Name()+": delivery receipt: "+err.Error())
@@ -459,8 +632,15 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 		var out error
 		if receiptBindingConflict {
 			out = notificationReceiptBindingError{}
+		} else if blocked == len(failed) {
+			// A simultaneous receipt, timeout or transport failure still needs
+			// investigation. Do not label a mixed failure as a policy rejection.
+			out = destinationBlockedError{beforeSend: allBeforeSend, hint: blockedHint}
 		} else {
-			out = fmt.Errorf("notify: %d channel(s) failed: %s", len(failed), strings.Join(failed, "; "))
+			out = newChannelFailure(fmt.Sprintf("notify: %d channel(s) failed: %s", len(failed), strings.Join(failed, "; ")), firstFacts, allFacts)
+			for _, facts := range allFacts {
+				d.reportFailingChannel(ctx, message, alert, deliveredNotifiers(ready, byIndex), facts)
+			}
 		}
 		if !unsettled {
 			return Settled(out)
@@ -468,6 +648,22 @@ func (d *Dispatcher) dispatchAlert(ctx context.Context, message DeliveryMessage,
 		return out
 	}
 	return nil
+}
+
+type deliveryAttempt struct {
+	notifier Notifier
+	receipt  NotificationDeliveryReceipt
+}
+
+// deliveredNotifiers are the channels of this fan-out that accepted the alert.
+func deliveredNotifiers(ready []deliveryAttempt, byIndex []error) []Notifier {
+	var out []Notifier
+	for index, attempt := range ready {
+		if byIndex[index] == nil {
+			out = append(out, attempt.notifier)
+		}
+	}
+	return out
 }
 
 func notificationDeliveryReceipt(message DeliveryMessage, channel string) NotificationDeliveryReceipt {
@@ -531,6 +727,18 @@ func (a Alert) thresholdDedupSubject() (string, bool) {
 	if subject == "" {
 		return "", false
 	}
+	// The group and personal sends have independent receipts, including
+	// when both travel over the same email channel at the same threshold.
+	if a.Recipient != nil {
+		subject += "/recipient/" + a.Recipient.Subject
+		// The same person can be assigned again after a transfer. They
+		// need a new link, while retries of this request still collapse.
+		if a.Response != nil {
+			if ref := a.Response.AssignmentRef(a.TenantID); ref != "" {
+				subject += "/assignment/" + ref
+			}
+		}
+	}
 	return subject, true
 }
 
@@ -551,14 +759,14 @@ func policyRoutingEvidence(source string, p RoutingPolicy) routingEvidence {
 
 func (d *Dispatcher) effectiveChannels(ctx context.Context, alert Alert) ([]Notifier, routingEvidence, error) {
 	route := routingEvidence{source: "all_channels"}
-	if len(d.channels) == 0 && d.channelSource == nil {
-		return nil, route, nil
-	}
 	// A notice addressed to one person (A258-L2) goes only to the channels
 	// that address people; routing policy does not widen it to the rest.
 	if alert.Recipient != nil {
 		var channels []Notifier
 		for _, ch := range d.channels {
+			if alert.Kind == KindCertificateExpiry && ch.Name() != "email" {
+				continue
+			}
 			if rc, ok := ch.(RecipientChannel); ok && rc.AddressesRecipients() {
 				channels = append(channels, ch)
 			}
@@ -569,16 +777,24 @@ func (d *Dispatcher) effectiveChannels(ctx context.Context, alert Alert) ([]Noti
 	// one channel; routing policy does not widen or redirect them.
 	if (alert.Kind == KindNotificationChannelTest || alert.Kind == KindComplianceReportReady) && strings.TrimSpace(alert.TargetChannel) != "" {
 		requested := []string{alert.TargetChannel}
-		channels := d.channelsByNameStrict(requested)
-		if len(channels) == 0 && d.channelSource != nil {
-			dynamic, err := d.channelSource.ResolveNotificationChannels(ctx, alert.TenantID, requested)
-			channels = append(channels, dynamic...)
-			if err != nil {
-				return channels, route, fmt.Errorf("notify: resolve channel %q: %w", alert.TargetChannel, err)
+		channels, overrides, err := d.resolveChannels(ctx, alert.TenantID, requested)
+		if err != nil {
+			return channels, route, err
+		}
+		if alert.Kind == KindNotificationChannelTest {
+			want := d.testBindings.For(alert.TargetChannel)
+			if revision, exists := overrides[normalizeChannelName(alert.TargetChannel)]; exists {
+				want = revision
+			}
+			// A legacy deployment-only dispatcher can accept direct calls
+			// with no workspace resolver and no durable command. On the
+			// served path an unbound test must be reviewed and reissued.
+			if (d.channelSource != nil || alert.TestChannelBinding != "" || alert.OperationID != "") && alert.TestChannelBinding != want {
+				return channels, route, testDestinationChanged{}
 			}
 		}
 		if len(missingChannelNames(requested, channels)) != 0 {
-			return channels, route, fmt.Errorf("notify: channel %q is not configured", alert.TargetChannel)
+			return channels, route, noReceiverError{missing: fmt.Sprintf("notify: channel %q is not configured", alert.TargetChannel)}
 		}
 		if alert.Kind == KindComplianceReportReady {
 			return channels, routingEvidence{source: "report_schedule"}, nil
@@ -618,34 +834,59 @@ func (d *Dispatcher) effectiveChannels(ctx context.Context, alert Alert) ([]Noti
 			route = policyRoutingEvidence("default_policy", d.defaultPolicy)
 		}
 	}
-	channels := d.channelsByName(names)
-	if d.channelSource != nil {
-		dynamic, err := d.channelSource.ResolveNotificationChannels(ctx, alert.TenantID, names)
-		channels = append(channels, dynamic...)
-		if err != nil {
-			return channels, route, fmt.Errorf("notify: resolve tenant channels: %w", err)
+	if alert.Kind == KindUnexpectedIssuance && len(names) > 0 {
+		var err error
+		if names, err = d.ownerChannelsOnTop(ctx, alert, names); err != nil {
+			return nil, route, err
 		}
 	}
+	channels, _, err := d.resolveChannels(ctx, alert.TenantID, names)
+	if err != nil {
+		return channels, route, err
+	}
 	if missing := missingChannelNames(names, channels); len(missing) > 0 {
-		return channels, route, fmt.Errorf("notify: requested channel(s) are not configured: %s", strings.Join(missing, ", "))
+		return channels, route, noReceiverError{missing: "notify: requested channel(s) are not configured: " + strings.Join(missing, ", ")}
 	}
 	return channels, route, nil
+}
+
+// ownerChannelsOnTop adds to names the channels of each owner's own rule.
+func (d *Dispatcher) ownerChannelsOnTop(ctx context.Context, alert Alert, names []string) ([]string, error) {
+	resolver, ok := d.resolver.(EffectivePolicyResolver)
+	if !ok {
+		return names, nil
+	}
+	for _, id := range append([]string{alert.OwnerID}, alert.MoreOwnerIDs...) {
+		if strings.TrimSpace(id) == "" {
+			continue
+		}
+		policy, found, err := resolver.ResolveEffectiveNotificationPolicy(ctx, alert.TenantID, RoutingSelector{OwnerRef: "owner/" + id})
+		if err != nil {
+			return nil, fmt.Errorf("notify: resolve the routing policy of an owner: %w", err)
+		}
+		if found && policy.ScopeKind == "owner" {
+			names = cleanChannelNames(append(names, policy.EffectiveAlertChannels(alert.Severity)...))
+		}
+	}
+	return names, nil
 }
 
 func routingSelectorForAlert(alert Alert) RoutingSelector {
 	selector := RoutingSelector{}
 	switch alert.Kind {
-	case KindCertificateExpiry, KindRenewalFailed:
+	case KindCertificateExpiry, KindRenewalFailed, KindRenewalRecovered, KindRevokedInService, KindAgentOffline, KindCertificateEnded, KindDeliveryFailed, KindCAReplacement:
 		selector.Workspace = "certificate-lifecycle"
 	default:
 		selector.Workspace = "trust-operations"
 	}
-	if id := strings.TrimSpace(alert.OwnerID); id != "" {
+	// The alarm about a certificate that nobody ordered keeps the route of those who
+	// watch; the owners' rules add to it (ownerChannelsOnTop).
+	if id := strings.TrimSpace(alert.OwnerID); id != "" && alert.Kind != KindUnexpectedIssuance {
 		selector.OwnerRef = "owner/" + id
 	}
 	// A renewal failure belongs to the lifecycle identity. Its certificate
 	// fields are historical evidence and must not displace an identity route.
-	if alert.Kind == KindRenewalFailed && strings.TrimSpace(alert.IdentityID) != "" {
+	if (alert.Kind == KindRenewalFailed || alert.Kind == KindRenewalRecovered) && strings.TrimSpace(alert.IdentityID) != "" {
 		selector.AssetRef = "identity/" + strings.TrimSpace(alert.IdentityID)
 		return selector
 	}
@@ -676,18 +917,24 @@ func missingChannelNames(requested []string, channels []Notifier) []string {
 	return missing
 }
 
-func (d *Dispatcher) channelsByNameStrict(names []string) []Notifier {
-	wanted := make(map[string]bool, len(names))
-	for _, name := range names {
-		wanted[normalizeChannelName(name)] = true
+// resolveChannels applies the same precedence as the workspace catalog.
+// Return every built notifier even on error so dispatchAlert can release it.
+func (d *Dispatcher) resolveChannels(ctx context.Context, tenantID string, names []string) ([]Notifier, map[string]string, error) {
+	server := d.channelsByName(names)
+	if d.channelSource == nil {
+		return server, nil, nil
 	}
-	var out []Notifier
-	for _, ch := range d.channels {
-		if wanted[normalizeChannelName(ch.Name())] {
+	selected, err := d.channelSource.ResolveNotificationChannels(ctx, tenantID, names)
+	if err != nil {
+		return selected.Channels, nil, fmt.Errorf("notify: resolve tenant channels: %w", err)
+	}
+	out := selected.Channels
+	for _, ch := range server {
+		if _, hidden := selected.Overrides[normalizeChannelName(ch.Name())]; !hidden {
 			out = append(out, ch)
 		}
 	}
-	return out
+	return out, selected.Overrides, nil
 }
 
 func (d *Dispatcher) channelsByName(names []string) []Notifier {
@@ -785,31 +1032,113 @@ func (a Alert) ContainmentReferences() *ContainmentReferences {
 	}
 }
 
+// TimeText is a time as a notice gives it. Its reader may be in another zone, so it names
+// the zone that it uses.
+func TimeText(t time.Time) string { return t.UTC().Format("2006-01-02 15:04:05 UTC") }
+
 // FormatMessage renders an alert as a short human-readable line for chat/email
 // channels. It is deliberately plain text so every channel can reuse it.
 func FormatMessage(a Alert) string {
+	if a.Kind == KindApprovalRequest && strings.Contains(a.Detail, "\n") {
+		// The detail says who asks for what, one fact to a line. The subject is
+		// only the internal resource identifier the approval is bound to.
+		return "Approval requested: " + a.Detail + linkAfter(a, "\n")
+	}
+	if (a.Kind == KindOwnershipRoleRequest || a.Kind == KindKeyCompromised || a.Kind == KindCompromiseDeclared || a.Kind == KindEmergencyCertificate ||
+		a.Kind == KindProviderAccess || a.Kind == KindSitesHandedOver || a.Kind == KindSigningKeyStopped || a.Kind == KindAccessReviewWaiting || a.Kind == KindCaseHoldEnded) && a.Detail != "" {
+		// Whole sentences: who asks for what, and what to do.
+		return a.Detail + linkAfter(a, " — ")
+	}
+	if a.Kind == KindUrgentRisk && strings.Contains(a.Detail, "\n") {
+		// A message that ends a scan lists its findings one to a line under its summary.
+		line := "Urgent risks: " + a.Subject
+		if owner := ownerLabel(a); owner != "" {
+			line += " — owner " + owner
+		}
+		return line + "\n" + a.Detail + linkAfter(a, "\n")
+	}
 	var b strings.Builder
 	switch a.Kind {
+	case KindRenewalFailed, KindRenewalRecovered:
+		if a.Headline != "" {
+			b.WriteString(a.Headline)
+			break
+		}
+		if a.Kind == KindRenewalFailed {
+			b.WriteString("Certificate renewal attempt failed")
+		} else {
+			b.WriteString("Certificate renewal recovered")
+		}
 	case KindCertificateExpiry:
 		b.WriteString("Certificate expiring")
-	case KindRenewalFailed:
-		b.WriteString("Certificate renewal attempt failed")
+	case KindRevokedInService:
+		if a.NotAfter.IsZero() {
+			b.WriteString("A revoked certificate is still in service")
+		} else {
+			b.WriteString("A revoked certificate expired while still in service")
+		}
 	case KindUnexpectedIssuance:
 		b.WriteString("Unexpected certificate issuance")
 	case KindCredentialDrift:
 		b.WriteString("Credential drift")
+	case KindHostFileChanged:
+		b.WriteString("An installed certificate or key file changed on a host")
 	case KindHoneyTokenTriggered:
 		b.WriteString("Decoy credential was used")
 	case KindHoneyTokenWatchGap:
 		b.WriteString("A decoy credential is not being watched")
 	case KindScopedSyncDeliveryFailed:
 		b.WriteString("A scoped secret sync could not deliver a key")
+	case KindSecretChangedOutside:
+		b.WriteString("A secret was changed outside trstctl")
+	case KindPolicyDrift:
+		b.WriteString("Local settings differ from a central release")
+	case KindCMDBConflict:
+		b.WriteString("A ServiceNow record needs a decision")
+	case KindTargetRefuses:
+		b.WriteString("A target keeps refusing trstctl")
 	case KindEndpointContainmentFailed:
 		b.WriteString("Emergency endpoint containment failed")
+	case KindAgentResultNotRecorded:
+		b.WriteString("The result of an agent job could not be recorded")
+	case KindHeldKeyNotProven:
+		b.WriteString("A host did not prove that it holds a key it reported")
+	case KindAgentKeyReused:
+		b.WriteString("The key of an agent is in two places")
+	case KindAgentOffline:
+		b.WriteString("An agent that renews certificates is offline")
+	case KindValidationRecordLeft:
+		b.WriteString("A validation record is still in DNS")
+	case KindRevocationRefused:
+		b.WriteString("A CA refused to revoke a certificate")
+	case KindCAReplacement:
+		b.WriteString("The CA asks to replace a certificate")
+	case KindDeliveryFailed:
+		b.WriteString("Certificate delivery failed")
+	case KindCertificateEnded:
+		b.WriteString("Certificates ended while nobody was warned")
 	case KindApprovalRequest:
 		b.WriteString("Approval requested")
+	case KindOwnershipRoleRequest:
+		b.WriteString("Responsibility")
+	case KindAccessReviewWaiting:
+		b.WriteString("Access review")
+	case KindCaseHoldEnded:
+		b.WriteString("A legal hold was ended")
+	case KindEmergencyCertificate:
+		b.WriteString("Emergency certificate issued")
+	case KindCompromiseDeclared:
+		b.WriteString("Revoked for compromise")
+	case KindKeyCompromised:
+		b.WriteString("A certificate's private key was compromised")
+	case KindSitesHandedOver:
+		b.WriteString("Sites were handed over")
+	case KindOwnershipReattestation:
+		b.WriteString("An owner record needs a confirmation")
 	case KindEmergencyAccess:
 		b.WriteString("Emergency access opened without approval")
+	case KindSigningKeyStopped:
+		b.WriteString("A signing key was switched off")
 	case KindEmergencyRespondersChanged:
 		b.WriteString("Emergency responders changed")
 	case KindSessionRiskAlert:
@@ -842,6 +1171,9 @@ func FormatMessage(a Alert) string {
 	if a.Subject != "" {
 		b.WriteString(": " + a.Subject)
 	}
+	if a.Place != "" {
+		b.WriteString(" at " + flattenText(a.Place))
+	}
 	if a.Serial != "" {
 		b.WriteString(" [serial " + a.Serial + "]")
 	}
@@ -855,14 +1187,24 @@ func FormatMessage(a Alert) string {
 		b.WriteString(" [" + a.Mismatch + "]")
 	}
 	if !a.NotAfter.IsZero() {
-		b.WriteString(" — not after " + a.NotAfter.UTC().Format("2006-01-02"))
+		// A date alone can be a day off for the responder, and says nothing about a
+		// certificate that lives for hours. A CA's end is planned years ahead.
+		end := TimeText(a.NotAfter)
+		if a.Kind == KindCAHorizon || a.Kind == KindCAValidityCompression {
+			end = a.NotAfter.UTC().Format("2006-01-02 UTC")
+		}
+		b.WriteString(" — not after " + end)
 	}
 	if owner := ownerLabel(a); owner != "" {
 		b.WriteString(" — owner " + owner)
 	}
 	if refs := a.ContainmentReferences(); refs != nil {
 		if refs.IdentityID != "" {
-			b.WriteString(" [identity " + refs.IdentityID + "]")
+			name := refs.IdentityID
+			if a.IdentityName != "" {
+				name = flattenText(a.IdentityName)
+			}
+			b.WriteString(" [identity " + name + "]")
 		}
 		if refs.CertificateFingerprint != "" {
 			b.WriteString(" [certificate SHA-256 " + refs.CertificateFingerprint + "]")
@@ -874,10 +1216,40 @@ func FormatMessage(a Alert) string {
 	if a.Detail != "" {
 		b.WriteString(" — " + a.Detail)
 	}
-	if a.RecordingPath != "" {
+	// A link to the recording's page stands for its path.
+	if a.RecordingPath != "" && !strings.Contains(a.Link, a.RecordingPath) {
 		b.WriteString(" — recording: " + a.RecordingPath)
 	}
-	return b.String()
+	if a.Kind == KindCertificateExpiry {
+		if link := CertificateLink(a); link != "" {
+			b.WriteString(" — " + link)
+		}
+	}
+	return b.String() + linkAfter(a, " — ")
+}
+
+// linkAfter is the way to the page, set off from what stands before it.
+func linkAfter(a Alert, separator string) string {
+	if a.Link == "" {
+		return ""
+	}
+	return separator + a.Link
+}
+
+// CertificateLink says where a person finds the certificate of an alert in the console: the
+// whole address when the installation knows its public address, otherwise the page and what
+// to look for in words, because a path alone leads nowhere from a mail or a chat.
+func CertificateLink(a Alert) string {
+	if a.CertificateID == "" {
+		return ""
+	}
+	if a.LinkBase != "" {
+		return "open " + a.LinkBase + "/certificates/" + a.CertificateID
+	}
+	if a.Serial != "" {
+		return "in the console, open Certificates and search for serial number " + a.Serial
+	}
+	return "in the console, open Certificates and search for its name"
 }
 
 func ownerLabel(a Alert) string {
@@ -890,7 +1262,32 @@ func ownerLabel(a Alert) string {
 	if a.OwnerName != "" {
 		return a.OwnerName
 	}
+	if a.Response != nil {
+		// A personal request is queued without names (see ExpiryRequest). Its text
+		// already says what the reader owns, and a bare ID tells them nothing.
+		return ""
+	}
+	if _, err := uuid.Parse(a.OwnerID); err == nil {
+		return ""
+	}
 	return a.OwnerID
+}
+
+// ownerNameFor is the name to give the reader where a queued alert holds only the owner record's
+// ID, as the last warning of an unanswered request does.
+func (d *Dispatcher) ownerNameFor(ctx context.Context, a Alert) string {
+	if a.OwnerName != "" || a.OwnerEmail != "" || a.OwnerID == "" || a.Response != nil || d.expiryOwners == nil || d.expiryOwners.store == nil {
+		return a.OwnerName
+	}
+	owner, err := d.expiryOwners.store.GetOwner(ctx, a.TenantID, a.OwnerID)
+	if store.IsNotFound(err) {
+		return "a deleted owner record"
+	}
+	if err != nil {
+		// The alert matters more than the name of its owner.
+		return ""
+	}
+	return owner.Name
 }
 
 // Conform exercises a Notifier: it must report a name and deliver a well-formed alert

@@ -113,9 +113,9 @@ func pamSessionAccountRotationBlockedAlert(r store.PAMSessionAccountRotation, ca
 	payload, err := json.Marshal(notify.Alert{
 		Kind: notify.KindSessionAccountRotationBlocked, TenantID: r.TenantID, OperationID: key,
 		Subject: r.TargetType + "/" + r.TargetID, Severity: notify.AlertSeverityCritical,
-		Detail: fmt.Sprintf("Web console session %s to %s/%s ended, and the rotation of the account its gateway signed in as "+
+		Detail: fmt.Sprintf("A web console session to %s/%s ended (session %s), and the rotation of the account its gateway signed in as "+
 			"could not be queued through provider %s (%s), so that password still signs in. Restore the provider, or rotate "+
-			"the account; the rotation is queued after its retry delay once it can be.", r.ID, r.TargetType, r.TargetID, r.Provider, why),
+			"the account; the rotation is queued after its retry delay once it can be.", r.TargetType, r.TargetID, r.ID, r.Provider, why),
 	})
 	if err != nil {
 		return orchestrator.Entry{}, err

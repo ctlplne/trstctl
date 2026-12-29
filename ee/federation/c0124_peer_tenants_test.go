@@ -34,7 +34,7 @@ func TestC0124PeerEventOutsideItsTenantListIsNotImported(t *testing.T) {
 	}
 	register(federationTenantB, "Outside The Peer's List")
 	register(federationTenantA, "Inside The Peer's List")
-	worker, err := New(ctx, targetLog, projections.New(targetStore, projections.WithCanonicalEventSource(targetLog)), targetStore, Config{
+	worker, err := New(ctx, targetLog, projections.New(targetStore, projections.WithCanonicalEventSource(targetLog)), NewCheckpoints(targetStore), Config{
 		Enabled: true, ClusterID: "c0124-target", RPO: time.Hour,
 		Peers: []Peer{{ID: "c0124-peer", SourceLog: source, Tenants: []string{federationTenantA}}},
 	})
@@ -53,7 +53,7 @@ func TestC0124PeerEventOutsideItsTenantListIsNotImported(t *testing.T) {
 	if got := worker.RefusedEvents(); got != 1 {
 		t.Fatalf("refused events = %d, want 1", got)
 	}
-	if at, err := targetStore.FederationCheckpoint(ctx, "c0124-peer"); err != nil || at != 2 {
+	if at, err := NewCheckpoints(targetStore).FederationCheckpoint(ctx, "c0124-peer"); err != nil || at != 2 {
 		t.Fatalf("checkpoint = %d %v, want 2 (past the refused event and the imported one)", at, err)
 	}
 	if stalls := worker.Stalls(); len(stalls) != 0 {

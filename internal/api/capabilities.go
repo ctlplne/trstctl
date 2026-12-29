@@ -244,6 +244,11 @@ func capabilityOperationAccess(principal authz.Principal, rt route) string {
 		return "allowed"
 	}
 	tenantWide := authz.Scope{TenantID: principal.TenantID}
+	for _, extra := range rt.alsoRequires {
+		if extra.tenantRequired && !principal.Can(extra.Permission, tenantWide) {
+			return "denied"
+		}
+	}
 	if principal.Can(rt.perm, tenantWide) {
 		return "allowed"
 	}

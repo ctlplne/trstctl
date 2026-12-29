@@ -54,6 +54,9 @@ func TestUpgradePreflightVerdicts(t *testing.T) {
 		{"outside a transaction", at(online), fresh, true, "redeploy_previous_binary", nil, []string{"outside_transaction"}},
 		{"destructive with a backup", at(additive, dropping), fresh, true, "restore_backup", nil, nil},
 		{"destructive without a backup", at(dropping), UpgradeBackup{Configured: true, Verified: true, TakenAt: now.Add(-48 * time.Hour).Format(time.RFC3339)}, false, "restore_backup", []string{"backup_required"}, nil},
+		{"a named folder without a backup", at(additive), upgradeBackupState("backups", now, func() (backup.VerifyReport, error) { return backup.VerifyReport{}, os.ErrNotExist }), false, "redeploy_previous_binary", []string{"backup_unusable"}, []string{"no_fresh_backup"}},
+		{"a backup that does not verify", at(), upgradeBackupState("backups", now, func() (backup.VerifyReport, error) { return backup.VerifyReport{CreatedAt: now}, nil }), false, "none", []string{"backup_unusable"}, nil},
+		{"a backup still being checked", at(), upgradeBackupState("backups", now, func() (backup.VerifyReport, error) { return backup.VerifyReport{}, backup.ErrVerificationPending }), true, "none", nil, nil},
 		{"edited migration", store.UpgradePlan{SchemaVersion: 375, BinaryVersion: 375, ChecksumMismatches: []string{"0370_x.sql"}}, fresh, false, "none", []string{"checksum_mismatch"}, nil},
 		{"another run migrating", store.UpgradePlan{SchemaVersion: 375, BinaryVersion: 376, Pending: []store.UpgradeMigration{additive}, LockHeld: true}, fresh, false, "redeploy_previous_binary", []string{"migration_running"}, nil},
 		{"an older binary", store.UpgradePlan{SchemaVersion: 376, BinaryVersion: 375, NewerThanBinary: []int64{376}}, fresh, true, "none", nil, []string{"schema_newer_than_binary"}},
@@ -213,9 +216,22 @@ func TestUpgradePreflightAgainstADatabaseChangesNothing(t *testing.T) {
 	if err := secretfile.Create(cfg.Secrets.KEKFile, bytes.Repeat([]byte{0x43}, 32)); err != nil {
 		t.Fatal(err)
 	}
-	cfg.Backup.Directory = writeAuthenticatedBackup(t, cfg, time.Now().Add(-time.Hour))
-	if verdict, err = RunUpgradePreflight(ctx, cfg, destructive, time.Now()); err != nil || !verdict.Ready || verdict.Rollback.Method != "restore_backup" {
-		t.Fatalf("a destructive upgrade with a fresh backup: %+v (%v)", verdict, err)
+	fresh := writeAuthenticatedBackup(t, cfg, time.Now().Add(-time.Hour))
+	cfg.Backup.Directory = fresh
+	// This set authenticates and holds no event log or database, so a restore of
+	// it fails: it is no way back, whatever its signature says.
+	if verdict, err = RunUpgradePreflight(ctx, cfg, destructive, time.Now()); err != nil || verdict.Ready || verdict.Backup.Verified ||
+		verdict.Rollback.Method != "restore_backup" || !strings.Contains(verdict.Backup.Detail, "a restore of it fails") {
+		t.Fatalf("a destructive upgrade with a backup that cannot be restored: %+v (%v)", verdict, err)
+	}
+	// The two usual mistakes name their remedy.
+	cfg.Backup.Directory = filepath.Dir(fresh)
+	if verdict, err = RunUpgradePreflight(ctx, cfg, destructive, time.Now()); err != nil || verdict.Ready || !strings.Contains(verdict.Backup.Detail, "the newest being "+fresh) {
+		t.Fatalf("the backups' parent directory: %+v (%v)", verdict.Backup, err)
+	}
+	cfg.Backup.Directory, cfg.Secrets.KEKFile = fresh, filepath.Join(t.TempDir(), "absent")
+	if verdict, err = RunUpgradePreflight(ctx, cfg, destructive, time.Now()); err != nil || verdict.Ready || !strings.Contains(verdict.Backup.Detail, "TRSTCTL_SECRETS_KEK_FILE") {
+		t.Fatalf("no deployment key: %+v (%v)", verdict.Backup, err)
 	}
 	if err := st.SystemPool().QueryRow(ctx, "SELECT to_regclass('preflight_probe') IS NOT NULL").Scan(&ledger); err != nil || ledger {
 		t.Fatalf("the preflight applied a migration: %v %v", ledger, err)

@@ -130,6 +130,11 @@ func (o *Orchestrator) QueueAuditFeedBatch(
 		recordIDs[i] = record.ID
 	}
 	name := tenantID + ":" + feed.ID + ":" + strconv.FormatUint(start, 10) + ":" + strconv.FormatUint(end, 10)
+	// A range that was tried before is a new delivery: under the first name it would be taken
+	// for the one that already ended, and the feed would never send again.
+	if feed.LastBatchID != "" && feed.LastStatus == "failed" {
+		name += ":after:" + feed.LastBatchID
+	}
 	batchID := uuid.NewSHA1(uuid.NameSpaceOID, []byte(name)).String()
 	outboxKey := "audit-feed:" + batchID
 	queued := projections.AuditFeedBatchQueued{

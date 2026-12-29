@@ -198,7 +198,7 @@ func inspectManagedKeyRuntimeClosure(repo string, substrate Substrate) error {
 		`"--mount", "type=bind,src="+groupMountSource+",dst=/etc/group,readonly"`,
 		`os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)`,
 		`"--scopes", "keys:read,keys:write,keys:approve"`,
-		`"--scopes", "keys:approve"`,
+		`seedServedAPIToken(r.t, ctx, database, tenant, subject, []string{"keys:approve"})`,
 		`r.approvalSubjects = []string{"dod-hsm-custodian-one", "dod-hsm-custodian-two"}`,
 		`denied.StatusCode != http.StatusForbidden`,
 		`self.StatusCode != http.StatusForbidden`,
@@ -402,8 +402,10 @@ func inspectManagedKeyDualControl(syntax *managedKeyRuntimeSyntax) error {
 			managedKeyPathArg("action"), managedKeyAnyArg())
 	})
 	self := managedKeyFindStatement(helper.Body, func(statement ast.Stmt) bool {
-		return managedKeyAssignedCall(statement, []string{"self"}, "dodManagedKeyRequest",
-			managedKeyPathArg("r"), managedKeyPathArg("http.MethodPost"),
+		// The person who asked, with a key of their own: a key of the host is refused for what
+		// it is, which would prove nothing about approving one's own request.
+		return managedKeyAssignedCall(statement, []string{"self"}, "dodManagedKeyRequestWithToken",
+			managedKeyPathArg("r"), managedKeyPathArg("r.ownToken"), managedKeyPathArg("http.MethodPost"),
 			managedKeyStringArg("/api/v1/managed-keys/approvals"), managedKeyAnyArg(), managedKeyPathArg("approval"))
 	})
 	approvalLoop := managedKeyFindStatement(helper.Body, func(statement ast.Stmt) bool {

@@ -44,6 +44,9 @@ type endpointContainmentPreview struct {
 	ExecutionEffects    []string `json:"execution_effects"`
 	VerificationSteps   []string `json:"verification_steps"`
 	Warnings            []string `json:"warnings"`
+	// HostReadiness is what the host last said about stopping this listener. A
+	// purge preview has none.
+	HostReadiness *endpointHostReadiness `json:"host_readiness,omitempty"`
 }
 
 func (a *API) endpointContainmentPlan(ctx context.Context, tenantID, targetID string) (endpointContainmentPreview, error) {
@@ -94,8 +97,13 @@ func (a *API) endpointContainmentPlan(ctx context.Context, tenantID, targetID st
 	if err != nil {
 		return endpointContainmentPreview{}, err
 	}
+	host, err := a.endpointHostReadiness(ctx, tenantID, target.ID, target.RevisionID, evidence.AgentID)
+	if err != nil {
+		return endpointContainmentPreview{}, err
+	}
 	plan := endpointContainmentPreview{
-		Capability: "host_endpoint_containment", Ready: true, EffectFree: true,
+		HostReadiness: host,
+		Capability:    "host_endpoint_containment", Ready: true, EffectFree: true,
 		TargetID: target.ID, TargetName: target.Name, TargetRevision: target.RevisionID,
 		Connector: target.Type, TargetEnabled: target.Enabled,
 		IdentityID: identity.ID, IdentityName: identity.Name, IdentityStatus: identity.Status,
@@ -112,7 +120,7 @@ func (a *API) endpointContainmentPlan(ctx context.Context, tenantID, targetID st
 		},
 		Warnings: []string{
 			"The last completed delivery identifies a candidate leaf, not the current listener state. The host agent performs a fresh exact-fingerprint probe immediately before any stop.",
-			"This preview cannot inspect the host operator's private profile. The job fails if that profile lacks this target's exact listener and stop action.",
+			"Only the host reads its operator's private profile. The job fails if that profile lacks this target's exact listener and stop action. " + host.Detail,
 			"A different leaf observed before execution causes a no-stop result; it is not proof that the replacement is authorized or trusted.",
 		},
 	}

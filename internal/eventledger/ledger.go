@@ -51,6 +51,7 @@ const (
 	EventCAAuthorityRotated                       = "ca.authority.rotated"
 	EventCAAuthorityRekeyed                       = "ca.authority.rekeyed"
 	EventCAAuthorityRevoked                       = "ca.authority.revoked"
+	EventCAAuthorityLastCRLPublished              = "ca.authority.last_crl_published"
 	EventCACrossSigned                            = "ca.cross_signed"
 	EventCAIntermediateCreated                    = "ca.intermediate.created"
 	EventCAIntermediateCSRIssued                  = "ca.intermediate_csr.issued"
@@ -81,11 +82,14 @@ const (
 	EventDiscoveryScheduleResumed                 = "discovery.schedule.resumed"
 	EventDiscoveryScheduleRetired                 = "discovery.schedule.retired"
 	EventSSHTrustCollectionQueued                 = "ssh.trust_collection.queued"
+	EventInspectionDiscoveryQueued                = "discovery.inspection.queued"
 	EventDiscoveryRunQueued                       = "discovery.run.queued"
 	EventRevocationProbeQueued                    = "revocation.probe.queued"
 	EventRevocationProbeRequested                 = "revocation.probe.requested"
 	EventRevocationHealthObserved                 = "revocation.health.observed"
 	EventMigrationRunRecorded                     = "migration.run.recorded"
+	EventMigrationLedRunStarted                   = "migration.led_run.started"
+	EventMigrationLedRunAdvanced                  = "migration.led_run.advanced"
 	EventDiscoveryFindingTriageChanged            = "discovery.finding.triage_changed"
 	EventACMEDNS01ProviderConfigUpserted          = "acme.dns01.provider_config.upserted"
 	EventACMEDNS01ProviderConfigDeleted           = "acme.dns01.provider_config.deleted"
@@ -145,6 +149,9 @@ const (
 	EventIdentityRenewalRecovered        = "identity.renewal_recovered"
 	EventIdentityRevoked                 = "identity.revoked"
 	EventIdentityRetired                 = "identity.retired"
+	EventIdentityHandedOver              = "identity.handed_over"
+	EventIdentityTakenBack               = "identity.taken_back"
+	EventIdentityHandOverBatchAuthorized = "identity.hand_over.batch.authorized"
 	EventIssuerCreated                   = "issuer.created"
 	EventDeploymentTargetUpserted        = "deployment_target.upserted"
 	EventDeploymentTargetDeleted         = "deployment_target.deleted"
@@ -167,6 +174,8 @@ const (
 	EventOwnerReattestationRequested     = "owner.reattestation.requested"
 	EventOwnershipExceptionGranted       = "ownership.exception.granted"
 	EventOwnershipExceptionRevoked       = "ownership.exception.revoked"
+	EventOwnershipRoleAsked              = "ownership.role_asked"
+	EventOwnershipRoleAnswered           = "ownership.role_answered"
 	EventTenantMemberUpserted            = "tenant.member.upserted"
 	EventTenantMemberOffboarded          = "tenant.member.offboarded"
 	EventAPITokenCreated                 = "api_token.created"
@@ -183,8 +192,11 @@ const (
 	EventPAMCommandReviewRequested       = "pam.command.review_requested"
 	EventPAMCommandReviewDecided         = "pam.command.review_decided"
 	EventPAMSessionActivationRequested   = "pam.session.activation_requested"
+	EventPAMSessionActivationRepeated    = "pam.session.activation_repeated"
 	EventPAMSSHSigningRecoveryRequested  = "pam.session.ssh_signing_recovery_requested"
 	EventPAMSSHSigningRecovered          = "pam.session.ssh_signing_recovered"
+	EventPAMSessionActivationReleased    = "pam.session.activation_released"
+	EventPAMSessionTargetCleanup         = "pam.session.target_cleanup"
 	EventPAMSessionExpired               = "pam.session.expired"
 	EventPAMSessionRevocationRequested   = "pam.session.revocation_requested"
 	EventPAMSessionRevocationFailed      = "pam.session.revocation_failed"
@@ -241,9 +253,15 @@ const (
 	EventTenantKeyDomainRotationCompleted   = "tenant.key_domain.rotation_completed"
 	EventTenantKeyDomainRotationFailed      = "tenant.key_domain.rotation_failed"
 	EventMCPToolAuthorized                  = "mcp.tool.authorized"
+	EventPKIEngineRequestAuthorized         = "pki.engine.request_authorized"
+	EventPersonalKeysSet                    = "tenant.personal_keys.set"
+	EventSignInChecksSet                    = "tenant.sign_in_checks.set"
+	EventGovernanceChangeAuthorized         = "governance.change.authorized"
 	EventApprovalRequested                  = "approval.requested"
 	EventApprovalDecisionRecorded           = "approval.decision.recorded"
 	EventApprovalStatusChanged              = "approval.request.status_changed"
+	EventApprovalCSRAttached                = "approval.csr.attached"
+	EventApprovalSelfRefused                = "approval.self_approval.refused"
 )
 
 // FeatureEvent is one row of the event-name ledger: the immutable AN-2 event types
@@ -280,7 +298,7 @@ var ledger = []FeatureEvent{
 	{"F2", "Network discovery", "pause_schedule", "pauseDiscoverySchedule", []string{EventDiscoverySchedulePaused}},
 	{"F2", "Network discovery", "resume_schedule", "resumeDiscoverySchedule", []string{EventDiscoveryScheduleResumed}},
 	{"F2", "Network discovery", "retire_schedule", "retireDiscoverySchedule", []string{EventDiscoveryScheduleRetired}},
-	{"F2", "Network discovery", "start_run", "startDiscoveryRun", []string{EventDiscoveryRunQueued, EventSSHTrustCollectionQueued}},
+	{"F2", "Network discovery", "start_run", "startDiscoveryRun", []string{EventDiscoveryRunQueued, EventSSHTrustCollectionQueued, EventInspectionDiscoveryQueued}},
 	{"R1", "Revocation monitoring", "queue_probe", "listRevocationHealth", []string{EventRevocationProbeQueued}},
 	{"R1", "Revocation monitoring", "observe_health", "listRevocationHealth", []string{EventRevocationHealthObserved}},
 	{"R1", "Revocation monitoring", "request_probe", "probeRevocationHealth", []string{EventRevocationProbeRequested, EventRevocationProbeQueued}},
@@ -345,6 +363,8 @@ var ledger = []FeatureEvent{
 	}},
 	{"F6", "Lifecycle automation", "revoke", "transitionIdentity", []string{EventIdentityRevoked}},
 	{"F6", "Lifecycle automation", "retire", "transitionIdentity", []string{EventIdentityRetired}},
+	{"F6", "Lifecycle automation", "hand_over", "handOverIdentities", []string{EventIdentityHandOverBatchAuthorized, EventIdentityHandedOver}},
+	{"F6", "Lifecycle automation", "take_back", "takeBackIdentities", []string{EventIdentityTakenBack}},
 	{"F6", "Lifecycle automation", "rotation_recorded", "executeIncident", []string{EventLifecycleRotationRecorded}},
 
 	// F48 — Private/enterprise CA hierarchy (issuer registration + served hierarchy).
@@ -366,6 +386,7 @@ var ledger = []FeatureEvent{
 	{"F48", "Private/enterprise CA hierarchy management", "rotate_authority", "rotateCAAuthority", []string{EventCAAuthorityRotated}},
 	{"F48", "Private/enterprise CA hierarchy management", "rekey_authority", "rekeyCAAuthority", []string{EventCAAuthorityRekeyed}},
 	{"F48", "Private/enterprise CA hierarchy management", "revoke_authority", "revokeCAAuthority", []string{EventCAAuthorityRevoked}},
+	{"F48", "Private/enterprise CA hierarchy management", "publish_last_crl", "publishCALastCRL", []string{EventCAAuthorityLastCRLPublished}},
 	{"F48", "Private/enterprise CA hierarchy management", "cross_sign_authority", "crossSignCAAuthority", []string{EventCACrossSigned}},
 	{"F48", "Private/enterprise CA hierarchy management", "import_offline_cross_sign", "importOfflineRootCrossSign", []string{EventCACrossSigned}},
 	{"F48", "Private/enterprise CA hierarchy management", "rekey_offline_root", "rekeyOfflineRoot", []string{EventCAAuthorityRekeyed}},
@@ -393,10 +414,13 @@ var ledger = []FeatureEvent{
 	{"F9", "Audit log surfaces", "check_feed_schedule", "auditFeedScheduler", []string{EventAuditFeedScheduleChecked}},
 	{"F9", "Audit log surfaces", "queue_feed_batch", "auditFeedScheduler", []string{EventAuditFeedBatchQueued}},
 	{"F9", "Audit log surfaces", "deliver_feed_batch", "auditFeedOutboxWorker", []string{EventAuditFeedBatchDelivered, EventAuditFeedBatchFailed}},
-	{"F32", "CA compromise fleet reissuance", "start_fleet_reissuance", "startFleetReissuance", []string{EventIncidentFleetReissuanceRecorded}},
+	{"F32", "CA compromise fleet reissuance", "start_fleet_reissuance", "startFleetReissuance", []string{EventIncidentFleetReissuanceRecorded, EventMigrationLedRunStarted}},
+	{"F32", "CA compromise fleet reissuance", "remove_old_anchors", "removeFleetReissuanceAnchors", []string{EventIncidentFleetReissuanceRecorded, EventMigrationLedRunAdvanced}},
 	{"F32", "CA compromise fleet reissuance", "pause_fleet_reissuance", "pauseFleetReissuance", []string{EventIncidentFleetReissuanceRecorded}},
 	{"F32", "CA compromise fleet reissuance", "resume_fleet_reissuance", "resumeFleetReissuance", []string{EventIncidentFleetReissuanceRecorded}},
 	{"F32", "CA compromise fleet reissuance", "rollback_fleet_reissuance", "rollbackFleetReissuance", []string{EventIncidentFleetReissuanceRecorded}},
+	{"F32", "CA compromise fleet reissuance", "take_back_fleet_reissuance", "takeBackFleetReissuance", []string{EventIncidentFleetReissuanceRecorded, EventMigrationLedRunAdvanced}},
+	{"F32", "CA compromise fleet reissuance", "revoke_replaced_fleet_reissuance", "revokeReplacedFleetReissuance", []string{EventIncidentFleetReissuanceRecorded, EventMigrationLedRunAdvanced}},
 
 	// F8 — RBAC: owners, tenant members, API tokens.
 	{"F8", "RBAC", "create_owner", "createOwner", []string{EventOwnerCreated}},
@@ -405,6 +429,8 @@ var ledger = []FeatureEvent{
 	{"F8", "Ownership accountability", "attest_owner", "attestOwner", []string{EventOwnershipAttested}},
 	{"F8", "Ownership accountability", "grant_exception", "grantOwnershipException", []string{EventOwnershipExceptionGranted}},
 	{"F8", "Ownership accountability", "revoke_exception", "revokeOwnershipException", []string{EventOwnershipExceptionRevoked}},
+	{"F8", "Ownership accountability", "ask_role", "askOwnerRole", []string{EventOwnershipRoleAsked}},
+	{"F8", "Ownership accountability", "answer_role", "answerOwnerRole", []string{EventOwnershipRoleAnswered}},
 	{"F8", "Ownership accountability", "request_reattestation", "ownershipReattestationScheduler", []string{EventOwnerReattestationRequested}},
 	{"F8", "RBAC", "upsert_member", "upsertMember", []string{EventTenantMemberUpserted}},
 	{"F8", "RBAC", "offboard_member", "offboardMember", []string{EventTenantMemberOffboarded}},
@@ -466,7 +492,7 @@ var ledger = []FeatureEvent{
 	// Gateway checks continue the exact outbox-backed admitted session job.
 	{"F33", "Just-in-time issuance with approval flows", "evaluate_pam_command", "openPAMSession", []string{EventPAMCommandBlocked, EventPAMCommandReviewRequested, EventPAMCommandApprovalRequested, EventPAMCommandReviewDecided}},
 	{"F33", "Just-in-time issuance with approval flows", "open_pam_session", "openPAMSession", []string{EventPAMSessionStarted}},
-	{"F33", "Just-in-time issuance with approval flows", "activate_pam_session", "openPAMSession", []string{EventPAMSessionActivationRequested}},
+	{"F33", "Just-in-time issuance with approval flows", "activate_pam_session", "openPAMSession", []string{EventPAMSessionActivationRequested, EventPAMSessionActivationRepeated, EventPAMSessionActivationReleased, EventPAMSessionTargetCleanup}},
 	{"F33", "Just-in-time issuance with approval flows", "recover_pam_ssh_signing", "openPAMSession", []string{EventPAMSSHSigningRecoveryRequested, EventPAMSSHSigningRecovered}},
 	{"F33", "Just-in-time issuance with approval flows", "expire_pam_session", "openPAMSession", []string{EventPAMSessionExpired}},
 	{"F33", "Just-in-time issuance with approval flows", "revoke_pam_session", "revokePAMSession", []string{EventPAMSessionRevocationRequested, EventPAMSessionRevocationFailed, EventPAMSessionRevoked}},
@@ -477,10 +503,12 @@ var ledger = []FeatureEvent{
 	{"F33", "Just-in-time issuance with approval flows", "request_operation_approval", "transitionIdentity", []string{
 		EventApprovalRequested,
 		EventApprovalStatusChanged,
+		EventApprovalCSRAttached,
 	}},
 	{"F33", "Just-in-time issuance with approval flows", "decide_operation_approval", "approveApprovalRequest", []string{
 		EventApprovalDecisionRecorded,
 		EventApprovalStatusChanged,
+		EventApprovalSelfRefused,
 	}},
 
 	// F28 — policy/governance access-change approval workflow with PR evidence.
@@ -493,6 +521,17 @@ var ledger = []FeatureEvent{
 	// F78 — spending permission to attempt one exact tool call is distinct
 	// from the target operation's own record of completion.
 	{"F78", "MCP server", "authorize_tool", "callMCPTool", []string{EventMCPToolAuthorized}},
+
+	// F8 — an organization's rule for the access keys its people make.
+	{"F8", "RBAC", "set_personal_keys", "setPersonalAccessKeys", []string{EventPersonalKeysSet}},
+	// F8 — how often the source of a sign-in is asked again.
+	{"F8", "RBAC", "set_sign_in_checks", "setSignInChecks", []string{EventSignInChecksSet}},
+
+	// F67 — a second person's approval of one certificate from the secret store.
+	{"F67", "Dynamic PKI secrets", "authorize_request", "issuePKISecret", []string{EventPKIEngineRequestAuthorized}},
+
+	// F28 — a change of how the tenant is governed records why and what changes.
+	{"F28", "Policy engine", "decide_governance_change", "activatePolicyVersion", []string{EventGovernanceChangeAuthorized}},
 
 	// F79 — Privacy operations (subject erasure, retention enforcement).
 	{"F79", "Privacy subject erasure", "erase_subject", "erasePrivacySubject", []string{

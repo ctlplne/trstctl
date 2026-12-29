@@ -75,27 +75,47 @@ diagnostic, and timestamp references.
 
 Commands use these global flags and `TRSTCTL_*` environment fallbacks. `run`,
 `access run`, `access agent`, `access sessions watch`, and `mcp serve` require the
-environment form of `TRSTCTL_TOKEN` (or `--token-file`):
+environment form of `TRSTCTL_TOKEN` (or `--token-file`, or `TRSTCTL_TOKEN_FILE`):
 
 | Flag                | Env                       | Meaning                                                   |
 | ------------------- | ------------------------- | --------------------------------------------------------- |
 | `--server`          | `TRSTCTL_SERVER`          | Base URL of the control plane.                            |
 | `--token`           | `TRSTCTL_TOKEN`           | API token, sent as `Authorization: Bearer`.               |
-| `--token-file`      |                           | File holding the API token. Prefer it to `--token`.       |
+| `--token-file`      | `TRSTCTL_TOKEN_FILE`      | File holding the API token. Prefer it to `--token`. `TRSTCTL_TOKEN` comes before the file that the variable names. |
 | `--tenant`          | `TRSTCTL_TENANT`          | Tenant id (`X-Tenant-ID`) for header/dev auth.            |
 | `--ca-file`         | `TRSTCTL_CA_FILE`         | PEM CA bundle used to verify the control plane.           |
 | `--idempotency-key` | `TRSTCTL_IDEMPOTENCY_KEY` | Stable key for safe retries; generated per call if unset. |
+| `--timeout`         | `TRSTCTL_TIMEOUT`         | How long to wait for an answer, such as `5m`; 2 minutes if unset. |
+| `--no-key-memory`   | `TRSTCTL_NO_KEY_MEMORY=1` | Do not remember the key of a command that waits for an approval. |
 
 `--token` puts the token in process arguments, where other local users can read it,
 so the CLI prints a warning when it is used. A trstctl API token carries its own tenant and scopes, so with a token you
 usually need nothing else. Mutations always send an `Idempotency-Key` so a
 retried command can never execute twice.
 
-Ordinary API calls have a 30-second client deadline. Direct subject erasure and
-retention enforcement automatically use a 10-minute deadline because they may
-perform a synchronous, crash-recoverable event-history rewrite on a large
-tenant. If either command is interrupted, retry it with the same explicit
-`--idempotency-key`; do not assume a client timeout means the server rolled back.
+**Edits and other people.** Each record that can be edited has an `edit_revision` in the answer of
+its `get` or `list` command. Keep it in the file that you pass to the `update` command: the change is
+then refused with 409, naming who changed the record and when, if somebody else saved it after you
+read it. A file without it is applied as it stands.
+
+The CLI waits two minutes for an answer, and longer for commands that need it: direct
+subject erasure and retention enforcement wait 10 minutes, because they may rewrite the
+event history of a large tenant. `--timeout` changes that for one command. `TRSTCTL_TIMEOUT`
+changes it for all of them and never cuts a command short that needs longer.
+
+A change does not stop when the CLI stops waiting, or when a browser is closed: the server
+goes on for up to a minute and records the result. The CLI then prints the key it used.
+Repeat the same command with that `--idempotency-key` to get the result without doing the
+change twice.
+
+An approval belongs to the key of the command it was asked for. When a command is refused because it waits for an
+approval, the CLI keeps that key in `approval-keys.json` in your configuration folder (`trstctl` in
+`$XDG_CONFIG_HOME` or the platform's user configuration folder; the file is private to you). The same command run
+again, with the same server, tenant and body, uses the key and says so on stderr, so the approval still counts. The
+entry goes when the command succeeds, is denied, or is a day old. The file holds a digest, the key and the time, never
+a body, token or secret. `--idempotency-key` always wins. If the folder cannot be written, the CLI warns and goes on.
+If you run the same command with a new key while an approved request waits, the server refuses with
+`approval_already_granted` and names the request.
 
 For an evaluation server using its self-signed internal certificate, point
 `--ca-file` at the public certificate you inspected and chose to trust. Internal
@@ -106,6 +126,33 @@ endpoint. A missing data volume is a new identity and must be inspected again.
 Production deployments should use the operator-managed CA bundle for
 `server.tls.mode=file`. The CLI deliberately has no switch that disables
 certificate verification.
+
+**A server certificate for a name that is not in the address.** The CLI checks the name in
+`--server` against the certificate and has no option to check another name. If the certificate
+names `cp.lab.test` and you reach the server at `127.0.0.1` or `localhost`, make the name
+resolve to that address instead: add `127.0.0.1 cp.lab.test` to `/etc/hosts` (or the DNS
+server of the lab) and use `--server https://cp.lab.test:8443`. A certificate from a CA with
+name constraints cannot also cover `localhost`, so do not ask for both on one certificate.
+`curl` can do the same without a hosts entry: `--resolve cp.lab.test:8443:127.0.0.1`.
+
+## Request bodies
+
+Commands that take a body read JSON or YAML with `-f <file>`, or `-f -` for
+standard input. Each such command's `--help` lists the body's fields with their
+types, which are required, their allowed values and a short description, and
+prints a minimal body with every required field. For example,
+`trstctl-cli lifecycle endpoint-bindings create --help` shows `owner_id`,
+`identity_name`, `issuer.source` and `issuer.id`, and `preview_fingerprint`.
+The list comes from the API description the server serves, so it matches the
+server you are using.
+
+## What needs you first
+
+`trstctl-cli home attention` prints the counts behind the lines at the top of
+**Home**: ended certificates that are still in service and when the first of them ends,
+renewals that failed or are held, revoked certificates that are still served, and owner
+records whose confirmation has ended. A part that your access does not cover is left
+out, so a missing part never means zero.
 
 ## First-run checklist
 
@@ -131,10 +178,73 @@ Responses are pretty-printed JSON on stdout. Exit code is **0** on success, **1*
 on a request/response error (the status is written to stderr), and **2** on a
 usage error — scriptable end to end.
 
+A command that needs a second person's approval exits with **1** while the approval waits.
+The error on stderr has the code of the command, for example `identity_approval_required`,
+and the ID of the approval request. After a reviewer denies the request, the same command
+exits with **1** and the code `approval_denied`, with the request ID, who denied it and the
+reason they gave. A script that sees `approval_denied` stops. It does not send the
+command again until somebody has asked for a new approval.
+
+A list prints one page. When more rows follow, a note on stderr says so. `--all` reads
+every page and prints the rows together, which is what a script that counts or compares
+needs:
+
+```bash
+trstctl-cli agents list --all | jq '.agents | length'
+trstctl-cli certificates list --all --needs-action true | jq -r '.items[].subject'
+```
+
+`--limit` and `--cursor` page by hand. Each list's `--help` names its filters, such as
+`--q` for a part of a name.
+
 ## Verify audit exports offline
 
+The console saves signed files as the server sent them, so they verify as they are.
+`trstctl-cli access reviews verify-result --result <file> --audit-jwks audit.jwks.json`
+checks a saved access review result.
+
+### Save evidence from the console
+
+1. Open **Change history**. Under **Search activity**, apply the filters you
+   want. The list shows up to 100 events; an export holds every event that
+   matches the applied filters. For a reproducible cutoff, set the last
+   sequence before exporting.
+2. Open **Signatures and evidence export**, keep the signed JWS format, and
+   choose **Export evidence**. Select **Download signed bundle** to save
+   `audit-evidence.jws.json`. **Inspect signed text** shows the compact
+   signature for inspection. Keep the complete JSON file for verification.
+   One signature covers about half a megabyte of events. A larger selection
+   gives numbered files, `audit-evidence.part-001.json` and so on: choose
+   **Download all files**, keep them together, and check them with the
+   command shown there.
+3. In **Policy** under **Framework evidence and reports**, **Export audit
+   evidence** and **Download audit evidence** save up to 500 events,
+   earliest first. This tenant audit export is separate from the selected
+   framework pack. Use **Change history** to select a different range.
+4. Use **How to verify offline** to get the commands for this file.
+   Pin the audit public key independently before disconnecting. For a plain
+   signed export, use the following command in the directory with those files.
+
+```bash
+trstctl-cli audit verify --artifact audit-evidence.jws.json --audit-jwks audit.jwks.json
+```
+
+Check the tenant, record count and signed chain head against the intended
+selection. **No external timestamp** means that the file can prove integrity
+but lacks independent evidence of time. A timestamped file also needs the
+trusted TSA root described below. **No actor recorded** means the event
+does not identify an actor. Check related events before assigning responsibility.
+An unavailable archive listing is separate from a live evidence export.
+
+### Select an audit window
+
 Search and export accept the same optional filters: `--tool`, `--feature_id`,
-`--action`, `--type`, `--since`, `--until`, `--as_of`, `--q`, `--window`, and `--limit`.
+`--action`, `--type`, `--since`, `--until`, `--as_of`, `--q`, `--about`, `--window`, and `--limit`.
+`--q` keeps the events whose own text contains the string. `--about NAME-OR-ID` selects
+everything about one thing, a name, identity ID, certificate ID, serial or fingerprint,
+including events that name it only by ID (a revocation names the certificate ID, the start
+of a renewal the identity ID); a signed export states what it resolved to
+([an export for one site](compliance.md#an-export-for-one-site)).
 The server intersects filters, then selects the `earliest` (default) or `latest`
 matching events before applying the limit. `--tool` accepts `discover`,
 `certificates`, `workloads_machines`, `secrets`, `software_trust`, `operations`,
@@ -154,8 +264,12 @@ enable the event-key protection that is still under development.
 a sealed retention boundary. Its `record_count` and `chain_head` come from the
 same pinned history view as the returned events. An empty `events` array can
 therefore coexist with older signed archive records. The API intentionally
-does not return archive files or their host paths: request the JWS files from
-the archive custodian and verify each with pinned audit JWKS and
+keeps archive files and host paths out of event searches. With
+`audit:archive.read` and a configured archive, open **Archived segments** or
+use `trstctl-cli audit archives list` and
+`trstctl-cli audit archives get <id> --format jws` to retrieve a tenant
+segment. For a legacy or deployment-wide archive, contact the archive
+custodian. Verify each file with the pinned audit keys and
 `trstctl-cli audit verify --format retention-jws`. A missing
 `archived_prefix` means no sealed boundary was observed in this read, not that
 the tenant never had activity.
@@ -182,11 +296,29 @@ It also verifies signed retention archive files with explicit `--format
 retention-jws`; these files are a different signer domain from interactive
 exports, so automatic format detection never treats one as the other.
 
-A JWS export accepts at most 512 KiB of serialized audit payload. Larger queries
-return HTTP 413 with code `audit_export_too_large`. Choose `--format ndjson` to
-export the same range with its chain and timestamp trailer, or reduce the time
-range or record limit. The product never silently truncates the requested JWS
-range or changes its format. Pin TSA trust for an independently verifiable
+A JWS export carries one signature, and one signature covers at most 512 KiB of
+serialized audit payload. When a range is larger, `audit export` writes it as
+numbered signed parts by itself: `audit-export.part-001.json`, `.part-002.json` and so
+on (name them with `--out NAME`, which writes `NAME.part-001.json`). Each part starts
+after the last record of the one before and continues its chain head. Verify them
+together, in any order:
+
+```bash
+trstctl-cli audit verify --audit-jwks audit.jwks.json \
+  --artifact audit-export.part-001.json --artifact audit-export.part-002.json
+```
+
+The receipt says `"complete": true` and `"joined": true` when no part is missing and
+every part continues the one before. The receipt also lists when each part was generated
+(`generated_at`). A missing first, middle or last part, parts of different selections and a
+part that does not continue its predecessor's chain head each fail with a message that names
+the files. The first part must start after sequence 0, the beginning of the log. An export
+that begins later than the log (an export of the records after some sequence) names its start with
+`--starts-after SEQUENCE`; the receipt shows it as `starts_after_sequence`. A direct request to the API for a range that is
+too large returns HTTP 413 with code `audit_export_too_large`; the message names this
+command. You can also choose `--format ndjson` to export the same range as one record
+stream with its chain and timestamp trailer. The product never silently truncates the
+requested JWS range or changes its format. Pin TSA trust for an independently verifiable
 record stream, as described below.
 
 Bootstrap trust **before disconnecting** from the deployment. A plain signed JWS
@@ -323,7 +455,7 @@ verified, how many cover only records before the window, and how many a later
 subject erasure superseded. `--anchor-cadence` also requires every record to be
 covered by an anchor within that cadence (plus `--anchor-skew`, five minutes by
 default); the newest records are covered by the export's own anchor. A run with
-a content filter (`--type`, `--q`, a tool or feature) is a chain of its own and
+a content filter (`--type`, `--q`, `--about`, a tool or feature) is a chain of its own and
 cannot carry the series; a run selected only by time or sequence keeps the hashes
 its records have in the tenant's full chain, and its `prev_hash` is that chain's
 head just before its first record.
@@ -372,27 +504,27 @@ exhaustive subcommand list:
 
 | Group                             | Purpose (representative verbs)                                                                                                                                                                                                                                                                                      |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `access`                          | Tenant membership, custom roles, API tokens, JIT privileged-access sessions, and NHI access-change requests/reviews (`roles` · `roles define` · `roles delete` · `oidc-mapping` · `members` · `tokens` · `sessions` · `requests` · `reviews`)                                                                                                                       |
+| `access`                          | Tenant membership, custom roles, API tokens, JIT privileged-access sessions, and NHI access-change requests/reviews (`roles` · `roles define` · `roles delete` · `oidc-mapping` · `members` · `profile` · `tokens` · `sessions` · `requests` · `reviews`)                                                                                                                       |
 | `acme`                            | ACME ARI publication/scheduler posture plus DNS-01 provider coverage, secret-referenced provider configs, and propagation/CAA/wildcard preflight (`ari posture` · `dns-01 providers` · `dns-01 provider-configs` · `dns-01 preflight`)                                                                              |
 | `agents`                          | In-network agent inventory, enrollment tokens, cert revocation, offboarding (`list` · `enroll-token` · `revoke-cert` · `offboard`)                                                                                                                                                                                  |
 | `agent-delegation`                | Core chain-bound agent credentials: register/list root anchors, issue, follow the issuance receipt to its credential ID, read credential/chain, revoke with `--force`, and inspect exact directive jobs/evidence. See [agent delegation](features/agent-delegation.md).                                                                                             |
 | `ai`                              | AI assistant status, question answering, root-cause analysis (`status` · `query` · `rca`)                                                                                                                                                                                                                           |
-| `approval-requests`               | Review immutable certificate, secret, and managed-key operation requests within the caller's real permission domains (`list` · `approve` · `deny`)                                                                                                                                                                  |
+| `approval-requests`               | Review immutable certificate, secret, and managed-key operation requests within the caller's real permission domains (`list` · `approve` · `deny` · `withdraw`)                                                                                                                                                                |
 | `archives`                        | Archive objects' S3 legal holds, set in the bucket and read back (`legal-holds place` · `legal-holds release` · `legal-holds list`) |
 | `audit`                           | Query/export the signed audit log, pin public verification keys, verify every saved format offline, and configure native collector feeds (`events` · `export` · `verification-keys` · `anchors` · `verify` · `feeds set` · `feeds list`)                                                                                        |
 | `breakglass`                      | Effect-free emergency-request preview, ceremony-gated online issuance, rotation, cross-signing, and offline-bundle reconciliation (`issue-preview` · `issue-ceremony` · `issue` · `rotation-ceremony` · `rotate` · `cross-sign-ceremony` · `cross-sign` · `reconcile`)                                                                        |
 | `broker agent-identities`         | Issue a policy-gated AI/MCP agent identity and revoke one in one call (`issue` · `revoke`) |
-| `ca ceremonies`                   | Effect-free review, start, inspect, approve, and reasoned cancellation of m-of-n CA key ceremonies (`preview` · `start` · `get` · `approve` · `cancel`)                                                                                                                                                                                                  |
+| `ca ceremonies`                   | Effect-free review, start, inspect, approve, and reasoned cancellation of m-of-n CA key ceremonies (`preview` · `start` · `list` · `get` · `approve` · `cancel`)                                                                                                                                                                                                  |
 | `ca authorities`                  | Private CA authority lifecycle — create/import roots and intermediates, preview/activate rotation, rekey, cross-sign, issue leaf certs (`list` · `create-root` · `import-offline-root` · `import-existing` · `create-intermediate` · `rotate-preview` · `rotate` · `rekey` · `cross-sign` · `issue` · `standing-approvals`)                |
 | `ca keys`                         | Read retirement dependencies, record a successor and host route for a certificate (`reprotect plan`), queue re-protection jobs (`reprotect`), and request irreversible signer-gated retirement (`retirement` · `retire`). A plan or enqueue receipt is not evidence that a credential was reissued or deployed. |
 | `ca discovery`                    | List public and private CA discovery inventory (`list`)                                                                                                                                                                                                                                                             |
 | `cbom`                            | Cryptographic bill of materials: effect-free plan review, bounded scan, inventory (`preview` · `scan` · `assets`)                                                                                                                                                                                                   |
 | `pqc pilots`                      | Staged post-quantum handshake pilots with a canary halt and a signer-signed readiness report (`create` · `list` · `get`)
 | `pqc campaigns`                   | Core PQC migration ownership and evidence workflow (`create` · `list` · `get` · `update` · `readiness` · `disposition` · `close` · `evidence`)                                                                                                                                                                      |
-| `certificates`                    | Certificate inventory: ingest, list, get, health, bulk-revoke, recovery of a historical PKI-secret or managed CA leaf, recovery of a row's certificate bytes, device-bound key evidence and its offline check (`ingest` · `list` · `get` · `health` · `bulk-revoke` · `inventory-pki-secret` · `inventory-managed-ca` · `recover-der` · `key-attestation` · `verify-key-attestation` · `new-request`)                                                                                                |
-| `code-signing`                    | Review and sign artifact digests with a managed key or a keyless Sigstore/Fulcio identity; read a key's certificate chain and get a CSR it signs (`identities` · `preview` · `sign` · `keyless-preview` · `keyless` · `keys certificate` · `keys csr`)                                                                                                                                                                               |
+| `certificates`                    | Certificate inventory: ingest, list, get, health, bulk-revoke, taking back certificates that a restore lost, recovery of a historical PKI-secret or managed CA leaf, recovery of a row's certificate bytes, device-bound key evidence and its offline check (`ingest` · `list` · `get` · `health` · `bulk-revoke` · `inventory-pki-secret` · `inventory-managed-ca` · `take-back` · `recover-der` · `key-attestation` · `verify-key-attestation` · `new-request`)                                                                                                |
+| `code-signing`                    | Review and sign artifact digests with a managed key or a keyless Sigstore/Fulcio identity; read a key's certificate chain and get a CSR it signs (`identities` · `preview` · `sign` · `keyless-preview` · `keyless` · `keys certificate` · `keys csr` · `keys list` · `keys create` · `keys exchange` · `keys disable` · `keys enable` · `keys issue-certificate`)                                                                                                                                                                               |
 | `compliance`                      | Compliance/inventory reporting, signed schedule runs, exact artifact download, recovery, and signed evidence-pack export (`inventory-report` · `nhi-report` · `report-schedules preview/create/list/pause/resume/runs` · `report-runs get/download/requeue/verify/legal-hold/release-hold` · `report-signing-key` · `evidence-pack`)                                                                                                                                                                           |
-| `connector target`                | Deployment connector targets: create, bind, test, deploy, roll back, exact host containment and its recovery check, material removal, verification address suggestions, and combined CA/host key-compromise response (`create` · `list` · `get` · `update` · `delete` · `bind` · `test` · `deploy` · `rollback` · `contain-preview` · `contain` · `recovery-check` · `recovery-status` · `purge-preview` · `purge` · `verification-suggestions` · `confirm-verification-address`) |
+| `connector target`                | Deployment connector targets: create, bind, test, deploy, roll back, exact host containment and its recovery check, material removal, verification address suggestions, installation checks of certificates you installed yourself, and combined CA/host key-compromise response (`create` · `list` · `get` · `update` · `delete` · `bind` · `test` · `deploy` · `rollback` · `contain-preview` · `contain` · `recovery-check` · `recovery-status` · `purge-preview` · `purge` · `verification-suggestions` · `confirm-verification-address` · `installation-preview` · `installation-check` · `installation-status`) |
 | `connectors`                      | Connector catalog, outbox circuit-breaker state, delivery receipts (`catalog` · `outbox-circuits` · `deliveries`)                                                                                                                                                                                                   |
 | `discovery`                       | Discovery segments, sources, schedules, runs, findings, coverage and the addresses seen outside every declared segment, CT monitoring, drift remediation, continuous monitoring (`segments create` · `sources` · `schedules` · `runs` · `findings` · `coverage` · `coverage candidates` · `ct-monitoring` · `drift-remediation` · `monitoring`) |
 | `editions`                        | Show edition, license, and FIPS posture (`status`)                                                                                                                                                                                                                                                                  |
@@ -407,8 +539,8 @@ exhaustive subcommand list:
 | `incidents response-integrations` | Dispatch an incident packet to SIEM/SOAR/chat/ITSM integrations (`dispatch`)                                                                                                                                                                                                                                        |
 | `incidents fleet-reissuance`      | Exact-H1, signed-gate H2 compromised-issuer cohorts: effect-free prerequisite preview, start, list, get, pause, resume, current-cohort rollback, evidence (`preview` · `start` · `list` · `get` · `pause` · `resume` · `rollback` · `evidence`)                                                                                                                   |
 | `issuers`                         | Create, list, get certificate issuers (`create` · `list` · `get`)                                                                                                                                                                                                                                                   |
-| `itsm servicenow tickets`         | Queue a ServiceNow ITSM ticket through the outbox (`create`)                                                                                                                                                                                                                                                        |
-| `kubernetes`                      | Native Kubernetes CertificateSigningRequest and trust-bundle distribution support (`csr` · `trust-bundles`)                                                                                                                                                                                                         |
+| `itsm servicenow tickets`         | Queue a ServiceNow ITSM ticket through the outbox (`create`), or resolve one that trstctl opened (`close <id>`)                                                                                                                                                                                                                                                        |
+| `kubernetes`                      | What the agents in your clusters report: trstctl's own Certificates, CertificateSigningRequests, cert-manager requests and trust bundles (`certificates` · `csr` · `cert-manager-requests` · `trust-bundles`)                                                                                                                                                                                                         |
 | `lifecycle`                       | CA-explicit endpoint lifecycle review/execution and rotation-run history (`endpoint-bindings preview` · `endpoint-bindings create` · `rotation-runs list` · `rotation-runs get`)                                                                                                                                      |
 | `managed-keys`                    | BYOK/HSM-resident key lifecycle and recovery: custody readiness, preview, generate, tenant-scoped paginated inventory, exact provider/handle and pending-operation reads, dual-control approve, rotate, revoke, zeroize (`custody` · `preview` · `generate` · `list` · `get` · `operation` · `approve` · `rotate` · `revoke` · `zeroize`) |
 | `managed-offering`                | Managed-offering/provider-plane posture and hosted-tenant provisioning (`status` · `tenants provision`)                                                                                                                                                                                                             |
@@ -423,9 +555,9 @@ exhaustive subcommand list:
 | `platform`                        | Running build, uptime, signer topology, and spine reachability (`system`)                                                                                                                                                                                                                                           |
 | `platform`                        | Tenant cryptographic custody: status, migration into a tenant key domain, seal, unseal, and key rotation (`tenant-key-domain status/migrate/seal/unseal/rotate`)                                                                                                                                                    |
 | `platform`                        | Deployment KEK custody and rotation by the operator tenant (`deployment-kek status/rotate`)                                                                                                                                                                                                                         |
-| `policy`                          | Author, list, activate, and roll back lifecycle policy versions; dry-run a candidate module (`versions create/list/activate/rollback` · `dry-run`)                                                                                                                                                                  |
+| `policy`                          | Author, list, activate, and roll back lifecycle policy versions; dry-run a candidate module (`versions create/list/activate/rollback` · `dry-run` · `try-past`)                                                                                                                                                                  |
 | `privacy`                         | Subject erasure, retention runs, archive-erasure attestations, export, personal-data catalog (`erasures` · `retention` · `archives` · `export` · `catalog`)                                                                                                                                                         |
-| `profiles`                        | Certificate profile versions and append-only recovery (`create` · `list` · `get-version` · `restore-preview` · `restore`)                                                                                                                                                                                           |
+| `profiles`                        | Certificate profile versions and append-only recovery (`create` · `list` · `get-version` · `restore-preview` · `restore` · `protect-names`)                                                                                                                                                                                           |
 | `remediation`                     | Automated remediation playbooks/runs and incident-operator owner actions (`playbooks` · `playbooks run` · `playbook-runs list/get` · `owner-actions list/accept`)                                                                                                                                             |
 | `reports`                         | Plain-language and prioritized reports: the customer assurance report in the tenant's brand and the cryptographic risk report (`assurance` · `crypto-risk` · `crypto-risk export`) |
 | `revocation`                      | Published CRLs, signed relay endpoint health, rogue-certificate findings, CT-log submission (`crls` · `health` · `rogue-certificates` · `ct-submit`)                                                                                                                                                                |
@@ -593,7 +725,7 @@ reviewed tenant, principal, CA, CSR/name, profile, and TTL. The server returns `
 if that reviewed plan is stale.
 
 ```bash
-trstctl-cli run --secret DB_PASSWORD=db/password -- env
+trstctl-cli run --secret DB_PASSWORD=db/password -- ./payments-api
 trstctl-cli run --resolve --secret DATABASE_URL=app/db/dsn -- ./payments-api
 ```
 
@@ -616,24 +748,21 @@ trstctl-cli run --resolve --secret DATABASE_URL=app/db/dsn -- ./payments-api
   invalidates it when an input or secret version changes, and shows only a
   name/version/fingerprint receipt after its real access test.
 
-Secret-store approvals use the same m-of-n dual-control store as privileged
-issuance. A distinct approver records a pending secret change like this:
+An approval names the exact request that it decides: its ID and the digest of what was
+asked for. `trstctl-cli approval-requests list --status pending` shows both, and
+`approval-requests approve` (below) takes them as arguments. The resource's own approval
+command takes them in a file:
 
 ```bash
 cat > approval.json <<'JSON'
-{"action":"rotate"}
+{"action":"rotate","request_id":"<request-id>","intent_digest":"<sha256>"}
 JSON
 trstctl-cli --idempotency-key approve-db-password secrets approvals approve db/password -f approval.json
+trstctl-cli --idempotency-key approve-web-rotate identities approve rotate 11111111-1111-1111-1111-111111111111 -f approval.json
 ```
 
-Identity approvals can be sent with either an explicit JSON body or the fixed-action
-aliases. The aliases post the same served approval route with the action body filled in:
-
-```bash
-trstctl-cli --idempotency-key approve-web-issue identities approve issue 11111111-1111-1111-1111-111111111111
-trstctl-cli --idempotency-key approve-web-rotate identities approve rotate 11111111-1111-1111-1111-111111111111
-trstctl-cli --idempotency-key approve-web-revoke identities approve revoke 11111111-1111-1111-1111-111111111111
-```
+`identities approve issue`, `approve rotate` and `approve revoke` refuse a file with
+another action, so a script cannot approve something else by mistake.
 
 The cross-resource review queue is permission-filtered: `certs:issue` can review
 certificate operations, `secrets:write` can review secret operations, and
@@ -644,13 +773,63 @@ can continue beyond the first page without skipping requests that share a timest
 ```bash
 trstctl-cli approval-requests list --status pending --limit 100
 trstctl-cli approval-requests list --status pending --limit 100 --cursor '<next_cursor>'
-trstctl-cli --idempotency-key approve-request-42 approval-requests approve <request-id> <sha256>
+trstctl-cli --idempotency-key approve-request-42 approval-requests approve <request-id> <sha256> --reason 'checked with the web team'
 trstctl-cli --idempotency-key deny-request-42 approval-requests deny <request-id> <sha256> 'change window closed'
 ```
 
 Approve and deny bind to the request's exact kind, action, resource, and intent
-digest. A denial is an immutable terminal decision on the request; it never revokes,
+digest. An approval may carry a reason of up to 1000 characters; a denial needs one. A denial is an immutable terminal decision on the request; it never revokes,
 retires, deletes, or otherwise mutates the target resource.
+
+### Revoking several certificates under two-person control
+
+`certificates bulk-revoke` (and `identities bulk-revoke` with explicit `ids`) opens one
+approval request for the named set when two people must decide. The command exits with
+status 1 and says that a second person must approve; the request lists how many
+certificates it revokes, the first ones with serial number and issuing CA, the reason, and
+which endpoints still serve one of them. The CLI keeps the Idempotency-Key of the first
+attempt for 24 hours, so after the approval you run the same command again and it revokes
+once:
+
+```bash
+cat > revoke.json <<'JSON'
+{"certificate_ids":["11111111-1111-1111-1111-111111111111","22222222-2222-2222-2222-222222222222"],"reason":"keyCompromise"}
+JSON
+trstctl-cli --force certificates bulk-revoke -f revoke.json   # 403: waiting for a second person
+trstctl-cli --idempotency-key revoke-leaked-key approval-requests approve <request-id> <sha256>   # their command
+trstctl-cli --force certificates bulk-revoke -f revoke.json   # the same command, now it runs
+```
+
+`revocation compare --apply` sends its revocations in requests of at most 100 certificates
+and says which requests wait; run it again after the approval, and it sends the same
+requests under the same keys. A selection by owner, issuer, kind or status is refused: name
+the certificates.
+
+### Which queue holds which approval
+
+| What waits | See it with | Decide it with |
+| --- | --- | --- |
+| Somebody asked for a certificate | `issuance-requests list` | `issuance-requests approve` or `deny` |
+| Issuing, renewing or revoking a certificate; short-lived credentials; secrets; managed keys; device, Windows CA, SSH trust and cloud changes | `approval-requests list --status pending` | `approval-requests approve` or `deny` |
+| A new or changed certificate rule | `profiles approvals list` | `profiles approvals approve` or `deny` |
+| A CA key ceremony | `ca ceremonies list --status pending` | `ca ceremonies approve` |
+| A change of a machine's access | `access requests list` | `access requests decide` |
+
+In the console all but the last two are under **Requests waiting for approval**.
+
+One reviewer's approval of a certificate request also covers its signature. Where two
+approvals are required, as in regulated governance, it does not: when the requester asks
+for the certificate, the answer is `403` with the code `identity_approval_required` and
+the ID of a second request in `approval-requests`, which two different people approve. The
+requester then sends the same command again.
+
+## Ordered rollouts
+
+`trstctl-cli ordered-rollouts` saves the [order](features/ordered-rollouts.md) in which a renewed
+certificate reaches several destinations: `preview`, `create`, `list`, `show`, `change` and `end`; `run`
+starts a renewal, `runs` and `run-show` follow it; `retry`, `leave-out`, `take-back`, `pause` and `resume`
+act on a run; `run-record` saves its signed record, and `verify-record --record file --audit-jwks keys`
+checks it offline.
 
 ## Access-change approvals
 
@@ -678,7 +857,7 @@ cat > access-request.json <<'JSON'
 JSON
 
 trstctl-cli --idempotency-key access-4821-open access requests create -f access-request.json
-trstctl-cli access requests list --status pending
+trstctl-cli access requests list
 trstctl-cli access requests get 77777777-7777-4777-8777-777777777777
 
 cat > access-decision.json <<'JSON'
@@ -731,8 +910,8 @@ jq --slurpfile review ephemeral-api-key.preview.json \
 trstctl-cli --idempotency-key ci-preview-key ephemeral api-keys issue -f ephemeral-api-key.reviewed.json
 ```
 
-Observe or revoke the key by id with `access api-tokens list` and
-`access api-tokens revoke`. For an `access:read` key, prove the bearer works by using
+Observe or revoke the key by id with `access tokens list` and
+`access tokens revoke`. For an `access:read` key, prove the bearer works by using
 it against a metadata-only access endpoint, then revoke it and prove the same bearer
 receives `401`. Never place the raw bearer in a URL, log, screenshot, or committed
 file.
@@ -742,7 +921,9 @@ file.
 `trstctl-cli access run` gives a command a short-lived credential minted under your
 own live grants of one or more access bundles, and revokes it when the command exits.
 Your own token (it needs only `access:bundle.run`) authenticates the mint and the
-revoke and is never passed to the child; the child gets the run's token as
+revoke and is never passed to the child, nor is the name of a file that holds it
+(`TRSTCTL_TOKEN_FILE`): `access run`, `access agent` and `secrets run` drop every
+`TRSTCTL_*TOKEN*` variable. The child gets the run's token as
 `TRSTCTL_TOKEN`, with `TRSTCTL_SERVER` and `TRSTCTL_CA_FILE` set to what the CLI used.
 The run's token is never printed. The run's authority is derived again from your
 grants at every request, so removing a grant or deleting a bundle stops it at once.
@@ -824,6 +1005,17 @@ trstctl-cli --idempotency-key report-standing-revoke-1 access bundles standing-a
 
 ## Credential health, templates and emergency access
 
+`trstctl-cli access sessions requests` lists the privileged-access requests you made, newest
+first, with each one's target, role, reason, status and the time until which it can be decided;
+`access sessions withdraw <approval-request-id>` takes back one that nobody has used.
+`access profile set -f profile.json` (`{"display_name", "email"}`) sets your own display name and
+mail address; it never changes roles and works for every member.
+
+`trstctl-cli access targets update <type> <id> -f target.json` replaces a registered
+target's settings. The file holds what `register` takes without `id` and `target_type`,
+plus the `revision` that `get` showed; what `get` printed, edited, works too. It is refused while a session or check-out is open
+on the target, and requests reviewed before the change must be made again.
+
 `trstctl-cli access targets health-check <type> <id>` signs in once now with the credential
 a provider-backed target's provider holds, read-only, and prints the target with its health
 (A258); use it after repairing an account the scheduled checks found failing (they never
@@ -852,7 +1044,7 @@ or unused (A276); `access account-flags propose <type> <id> -f` proposes `reassi
 approved (the same body plus `approval_request_id` and `intent_digest`).
 `access recordings search --q TEXT` searches the tenant's session recordings (A275:
 `--since`, `--until`, `--target_type`, `--target_id`, `--sessions` 1-200, `--limit` 1-500;
-`recordings:read`; results are masked and every search is recorded).
+`recordings:read`; results are masked and every search is recorded; needs an Enterprise license).
 `access signins list` lists the sign-ins bypass detection recorded for managed accounts,
 newest first, with what explained each (A274: `--provider_id`, `--unexplained true`,
 `--limit` 1-500).
@@ -863,40 +1055,84 @@ Use the **server** executable on the control-plane host to create a token
 for `trstctl-cli`. The command returns a secret on standard output only once.
 Capture it in a private shell with tracing off.
 
-If you claimed the first local administrator in the browser, use
-`trstctl token create --claimed` from the running embedded server's working
-directory as its operating-system user on Linux or macOS. The command checks
-the registration for the workspace that owns the installation claim. It
-refuses an absent or ambiguous claim, a missing service socket and any
-explicit `--tenant` or `--tenant-name` argument. See the
+`trstctl token create --claimed` makes a token for the installation's own workspace: the
+one that the first administrator claimed in the browser or, before that, the one that the
+first start registered. So a first token needs no browser, and the setup link still
+creates the first administrator later. Run it from the running embedded server's working
+directory as its operating-system user on Linux or macOS. It registers nothing, and
+refuses an installation with several workspaces that nobody claimed, a missing service
+socket and any explicit `--tenant` or `--tenant-name` argument. See the
 [read-only inventory example](getting-started.md#optional-cli-token-for-the-bare-binary).
 
 Use `--tenant` only when you intend to select a particular UUID or register
-a new tenant. A previously unknown UUID creates a new workspace.
+a new tenant. A previously unknown UUID creates a new workspace. With the
+bundled datastore, `--tenant` goes through the running service's host socket;
+when the service is stopped it opens the datastore itself. If a service is
+answering on the configured `server.addr` but this configuration has no host
+socket for it (another working directory, configuration file or user), the
+command refuses instead of starting a separate installation whose token the
+running service would not accept: run it the way the service runs.
 
 ```bash
 trstctl token create --claimed [--subject <name>] [--scopes a,b,c] [--expires-in <duration>]
-trstctl token create --tenant <uuid> [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>]
+trstctl token create --tenant <uuid> [--subject <name>] [--scopes a,b,c] [--tenant-name <label>] [--expires-in <duration>] [--allow-unassigned-names]
+trstctl token create --claimed --assistant --subject <name> [--owner <owner id>] [--scopes a,b,c] [--expires-in <duration>]
 ```
 
+`trstctl token create --list-scopes` prints every scope with what it allows. The console and `POST /api/v1/access/api-tokens` accept the same list; a scope can be granted only by someone who holds it.
+
+With two or more workspaces, the built-in CA signs only the DNS names that are assigned to
+each. While none are assigned, a second workspace is therefore refused if the first one has
+live certificates from that CA, which could then no longer renew, or if nobody has claimed
+the first one, because `--claimed` is then what you want. [Assign the
+names](configuration.md#tenant-names-under-the-platform-ca), or add
+`--allow-unassigned-names` when that is intended.
+
 For the shipped evaluation Compose stack, run that server binary inside the
-control-plane container so it reaches the Compose-only PostgreSQL service:
+control-plane container so it reaches the Compose-only PostgreSQL service.
+`--claimed` names the workspace your first administrator claimed in the
+browser; with external PostgreSQL it reads it from the deployment's own
+database and never registers a new workspace:
 
 ```bash
 docker compose -f deploy/docker/docker-compose.yml exec -T trstctl \
-  /usr/local/bin/trstctl token create --tenant <uuid> --subject <name>
+  /usr/local/bin/trstctl token create --claimed --subject <name>
 ```
+
+Use `--tenant <uuid>` only for a workspace you know by its UUID.
 
 Running an unconfigured host binary can bootstrap a different local datastore;
 it does not recover the Compose deployment.
+
+### Certificates that clients and agents must trust
+
+Two commands print public certificates that this host holds. They work inside the
+container too, which has no shell to read the files with. Neither prints a private key.
+
+```bash
+trstctl server-certificate > trstctl-https.crt
+trstctl agent-trust-bundle > trstctl-agent-trust.pem
+```
+
+`server-certificate` prints the HTTPS certificate, for `--ca-file` and
+`TRSTCTL_CA_FILE` while the control plane uses its built-in one. `agent-trust-bundle`
+prints what an agent needs before it can enroll and stay connected: the CA of the agent
+channel and, with the built-in HTTPS certificate, that one as well. With your own HTTPS
+certificate, append the CA that issued it; the command reminds you on stderr.
+
+Both commands read their settings from this shell's environment and `TRSTCTL_CONFIG_FILE`,
+not from the running server. On the control plane host, give them what the server runs
+with (export its environment file or set `TRSTCTL_CONFIG_FILE`), or `agent-trust-bundle`
+stops with "the agent channel is off".
 
 ### Back up and verify the deployment encryption key
 
 Run `trstctl admin key-backup` as the control-plane service account from the
 service's working directory, with its configuration. The command opens the
 existing 32-byte key at `secrets.kek_file` (`TRSTCTL_SECRETS_KEK_FILE`).
-The default is `data/secrets/kek.bin`. Choose a new kit filename in an
-owner-only directory and enter a separate recovery passphrase at the prompt.
+The default is `data/secrets/kek.bin`. Choose a new kit filename and enter a separate recovery passphrase at the prompt. If the
+folder of the kit does not exist, the command makes it, owner-only. It never changes the mode of
+a folder that exists, and it refuses one that others can write to.
 
 ```sh
 trstctl admin key-backup create --kit ./trstctl-deployment-key.jwe
@@ -909,7 +1145,8 @@ Save that digest. Copy the kit to separate recovery storage, read it back,
 and compare its SHA-256 digest with the one the command printed. Keep the
 passphrase in separate recovery storage. For automation, the command also
 accepts `--passphrase-file` pointing to an owner-only file containing one
-line of 16 to 1,024 bytes. Creating or restoring a kit requires a new output
+line of 16 to 1,024 bytes, or `--passphrase-file -` to read that line from
+standard input. Creating or restoring a kit requires a new output
 filename so a retry preserves the previous file.
 
 For the evaluation Compose installation, run from the checkout and use the
@@ -921,6 +1158,35 @@ uses the default project. Inside the container the key is at
 docker compose -f deploy/docker/docker-compose.yml exec trstctl /usr/local/bin/trstctl admin key-backup create --kit /data/trstctl-deployment-key.jwe
 docker compose -f deploy/docker/docker-compose.yml exec trstctl /usr/local/bin/trstctl admin key-backup verify --kit /data/trstctl-deployment-key.jwe
 docker compose -f deploy/docker/docker-compose.yml cp trstctl:/data/trstctl-deployment-key.jwe ./trstctl-deployment-key.jwe
+```
+
+For a Helm installation, run the same commands in the control-plane pod. Use a path under
+`/run/trstctl`, the memory volume that the pod shares with its signer: the volume at `/data` is
+writable by the pod's group, and the command refuses a folder that others can write to. The
+command makes the folder `/run/trstctl/backup` for you, owner-only. The image has neither
+`tar` nor `cat`, so `kubectl cp` does not work; `print` writes the encrypted kit to standard
+output instead. It needs no passphrase and no configuration, and it refuses a file that is not
+a kit. Run it without `-t`, because a terminal changes the bytes:
+
+```sh
+kubectl -n trstctl exec -it deploy/trstctl -c trstctl -- /usr/local/bin/trstctl admin key-backup create --kit /run/trstctl/backup/trstctl-deployment-key.jwe
+kubectl -n trstctl exec -it deploy/trstctl -c trstctl -- /usr/local/bin/trstctl admin key-backup verify --kit /run/trstctl/backup/trstctl-deployment-key.jwe
+kubectl -n trstctl exec deploy/trstctl -c trstctl -- /usr/local/bin/trstctl admin key-backup print --kit /run/trstctl/backup/trstctl-deployment-key.jwe > ./trstctl-deployment-key.jwe
+```
+
+The kit lives in memory and ends with the pod, so copy it out in the same session. It is
+encrypted under the passphrase. No command deletes it, and `create` never overwrites it, so a
+second backup in the same pod needs another file name. Where the signer runs as a separate
+Deployment, there is no `/run/trstctl` volume in the control-plane pod. Make the kit on the host
+that holds the key, or on a volume that you mount with an owner-only mode.
+
+The first two ask for the passphrase, so they need a terminal. A script passes it on
+standard input. A passphrase file of the host cannot be used inside the container,
+because it belongs to another user there:
+
+```sh
+docker compose -f deploy/docker/docker-compose.yml exec -T trstctl /usr/local/bin/trstctl admin key-backup create --kit /data/trstctl-deployment-key.jwe --passphrase-file - < ./kit-passphrase
+docker compose -f deploy/docker/docker-compose.yml exec -T trstctl /usr/local/bin/trstctl admin key-backup verify --kit /data/trstctl-deployment-key.jwe --passphrase-file - < ./kit-passphrase
 ```
 
 After copying the kit to recovery storage, use `sha256sum` on Linux or
@@ -952,7 +1218,9 @@ trstctl admin local-signin reset <username>
 
 It clears the sign-in counters, records an audit event with actor
 `trstctl:local-recovery`, and prints a single-use reset link once (60 minutes,
-stored as a hash only). Opening the link sets a new passphrase and revokes every
+stored as a hash only). It works only for an active local account; for a user
+who was offboarded, or re-added without local sign-in, it refuses and points to a
+new invitation instead. Opening the link sets a new passphrase and revokes every
 session. With external PostgreSQL the service can keep running; with bundled
 PostgreSQL or the embedded event store, stop the service first.
 
@@ -968,14 +1236,24 @@ PostgreSQL or the embedded event store, stop the service first.
   administration. It deliberately excludes certificate issuance
   (`certs:issue`) and separately delegated high-risk permissions — bootstrapping
   a credential never grants self-issue.
+- `--ca <authority id> --profile <rule name>` limits the token to issue from that one
+  certificate authority under that one rule, and the scope is then exactly `certs:issue`.
+  Both must be active in the tenant. The token can issue and evaluate there and does nothing
+  else: a request that names another rule is refused with a 403 that names the rule of the
+  token, and a request that names none is issued under it. The token list shows both. This is what
+  the Kubernetes steps give the controller, so that nobody in the cluster can get a name
+  that the rule refuses. Through the API, `access tokens create` takes `authority_id` and
+  `profile_name` in its request file.
 - The raw `trst_…` token is printed once to stdout (only its hash is stored); save
   it immediately. Then export it as `TRSTCTL_TOKEN` for `trstctl-cli`.
 - Because this command can recover access without an existing HTTP token, run it
   only with direct PostgreSQL plus signer/audit custody on the control-plane host.
   Possession of the public server binary alone is not enough.
 
-After bootstrap, `access api-tokens create` accepts only the authenticated
-subject and scopes that subject already holds. The token list shows `minted_by`;
+After bootstrap, `access tokens create` accepts only the authenticated
+subject and scopes that subject already holds, so an administrator cannot make a key for
+another person or a machine with it: a person makes their own, a machine signs in with
+its machine login (or an administrator of the host runs `trstctl token create --subject`). The token list shows `minted_by`;
 offboarding that person revokes tokens they minted, including older delegated
 tokens. To provision a service identity, authenticate as that identity through
 its configured machine method, or use the local custody-bound bootstrap command.
@@ -983,6 +1261,33 @@ Tokens minted for another subject before the subject rule was enforced can read
 authorized inventory when their minter metadata is retained, but native write
 routes return 403. Tokens with no recorded minter cannot authenticate. Replace
 them with self-minted credentials before using write automation.
+
+## Renew an identity whose requester holds the key
+
+`identities transition-preview` and `identities transition` renew an identity in place with
+`"to": "renewing"` when trstctl or an agent holds the private key. If the requester holds the
+key (the identity came from a request with `subject_csr_pem`), trstctl cannot renew it in place:
+the key is not on the control plane. Every one of these requests says so: a transition to
+`renewing`, with or without `subject_csr_pem`, a transition to `issued` with
+`selected_certificate_id`, and a deployment of that certificate. Request a new certificate for the
+same name with a new certificate request instead:
+
+```bash
+name=app.example.test
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$name.key" \
+  -subj "/CN=$name" -addext "subjectAltName=DNS:$name" -out "$name.csr"
+jq -n --arg subject "$name" --arg owner '<owner-id>' --rawfile csr "$name.csr" \
+  '{subject: $subject, owner_id: $owner, csr_pem: $csr, justification: "renewal"}' > request.json
+trstctl-cli issuance-requests open -f request.json
+```
+
+A request made on the command line carries its certificate request (`csr_pem`).
+Where control-plane key generation is off, `open` refuses a request without one,
+because nothing could sign it after its approval.
+
+Make the certificate request where the key lives; the key stays there. [Who reviews the request
+and who signs it](features/issuance-and-cas.md#who-can-review-signing-after-intake) depends on your
+approval settings. When the new certificate is in service, revoke or retire the old identity.
 
 ## Owner request files
 
@@ -1102,6 +1407,7 @@ JSON
 # creating a ceremony, key, certificate, event, or external request.
 trstctl-cli ca ceremonies preview -f root-ceremony.json
 trstctl-cli ca ceremonies start -f root-ceremony.json
+# Another custodian finds it with "ca ceremonies list --status pending".
 # Run each approval with a distinct custodian token.
 trstctl-cli ca ceremonies approve <ceremony-id>
 trstctl-cli ca ceremonies approve <ceremony-id>
@@ -1124,6 +1430,9 @@ trstctl-cli ca ceremonies start -f pq-root-ceremony.json
 
 # Import an offline root, generate a signer-held intermediate CSR, sign it offline,
 # then import the signed intermediate.
+# permitted_dns_domains in the spec must equal the name constraints the root certificate
+# itself carries. A root without them, or with other ones, is refused with both lists:
+# change the spec to match the certificate, or import a root made with the constraint.
 cat > offline-root-ceremony.json <<'JSON'
 {"operation":"import_offline_root","threshold":2,"certificate_pem":"-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n","spec":{"common_name":"Example Offline Root CA","ttl_seconds":315360000,"signature_algorithm":"ECDSA-P256","max_path_len":1,"permitted_dns_domains":["example.internal"]}}
 JSON
@@ -1204,7 +1513,7 @@ trstctl-cli ca ceremonies approve <revoke-ceremony-id>
 cat > revoke.json <<'JSON'
 {"ceremony_id":"<revoke-ceremony-id>","reason":"key_compromise"}
 JSON
-trstctl-cli ca authorities revoke <ca-authority-id> -f revoke.json
+trstctl-cli ca authorities revoke <ca-authority-id> -f revoke.json --force
 
 # Re-check a certificate's device-bound custody claim offline: fetch the
 # evidence once, then verify it anywhere against TPM roots you choose.
@@ -1288,6 +1597,9 @@ trstctl-cli ca authorities standing-approvals list <ca-authority-id>
 # Revoking takes effect at once; the server's next CA needs a ceremony again.
 echo '{"reason":"SPIRE server retired"}' > spire-standing-revoke.json
 trstctl-cli --idempotency-key spire-standing-revoke-1 ca authorities standing-approvals revoke <ca-authority-id> <approval-id> -f spire-standing-revoke.json --force
+
+# List the CA certificates this authority signed for keys held outside trstctl, with who allowed each.
+trstctl-cli ca authorities signed <ca-authority-id>
 
 # Review a zero-downtime rotation first. The preview applies the same eligibility
 # rules but changes neither CA; use the exact same body for activation.
@@ -1653,6 +1965,10 @@ trstctl-cli agents enroll-token
 printf '{"allowed_identity":"node-a"}\n' | trstctl-cli agents enroll-token -f -
 trstctl-cli agents list
 printf '{"reason":"host decommissioned"}\n' | trstctl-cli --idempotency-key agent-node-a-offboard-1 agents offboard <agent-id> -f - --force
+# End a job that an agent holds and will not report. The job number is the one in the 409 of a
+# replacement or in the history. The job is not run again, and one that the agent may still run is refused.
+# The agent's page in the console lists the jobs that it holds and ends one the same way.
+trstctl-cli agents end-job <agent-id> <job-number> --reason "host decommissioned"
 # Change an enrolled agent's roles (needs agents:relay.grant). The agent's next
 # renewal signs them; a current agent renews at its next heartbeat.
 printf '{"roles":["host","network"],"reason":"front the plant 7 appliances"}\n' | trstctl-cli --idempotency-key agent-node-a-roles-1 agents roles grant <agent-id> -f -
@@ -1664,7 +1980,7 @@ JSON
 trstctl-cli --idempotency-key agent-7-issue-1 broker agent-identities issue -f broker-agent.json
 # Revoke it in one call; relying parties refuse its next use (OCSP, CRL, agent key set).
 echo '{"reason":"keyCompromise"}' > revoke.json
-trstctl-cli --idempotency-key agent-7-revoke-1 broker agent-identities revoke <certificate-id> -f revoke.json
+trstctl-cli --idempotency-key agent-7-revoke-1 broker agent-identities revoke <certificate-id> -f revoke.json --force
 
 # Open an attestation-gated JIT credential request, approve it, then mint it.
 cat > ephemeral-jit.json <<'JSON'
@@ -1707,11 +2023,14 @@ trstctl-cli managed-keys get aws-kms <key-id> # provider comes from the list res
 # key before using it; inspect custody_status and custody_checked_at afterward.
 printf '{"key_id":"<key-id>"}' | trstctl-cli --idempotency-key kms-key-1-proof managed-keys verify-custody -f - --force
 trstctl-cli managed-keys get aws-kms <key-id>
-printf '{"key_id":"<key-id>","action":"rotate"}' | trstctl-cli --idempotency-key kms-key-1-approve-a managed-keys approve -f -
-printf '{"key_id":"<key-id>","action":"rotate"}' | trstctl-cli --idempotency-key kms-key-1-approve-b managed-keys approve -f -
+# A rotation needs the approval of a custodian other than you. The first attempt opens the
+# request and is refused with its approval_request_id and intent_digest.
 printf '{"key_id":"<key-id>"}' | trstctl-cli --idempotency-key kms-key-1-rotate managed-keys rotate -f - --force
-printf '{"key_id":"<rotated-key-id>","action":"zeroize"}' | trstctl-cli --idempotency-key kms-key-1-zeroize-approve-a managed-keys approve -f -
-printf '{"key_id":"<rotated-key-id>","action":"zeroize"}' | trstctl-cli --idempotency-key kms-key-1-zeroize-approve-b managed-keys approve -f -
+# The custodian approves exactly that request, with a token of their own.
+trstctl-cli --idempotency-key kms-key-1-rotate-approve approval-requests approve <request-id> <sha256>
+# You repeat the command with the same idempotency key.
+printf '{"key_id":"<key-id>"}' | trstctl-cli --idempotency-key kms-key-1-rotate managed-keys rotate -f - --force
+# Revoke and zeroize take the same three steps.
 printf '{"key_id":"<rotated-key-id>"}' | trstctl-cli --idempotency-key kms-key-1-zeroize managed-keys zeroize -f - --force
 
 # Review the exact plan first. Preview has no Idempotency-Key because it makes no
@@ -1842,7 +2161,7 @@ cat > transit-encrypt.json <<'JSON'
 {"key":"payments","plaintext":"Y2FyZC10b2tlbi0xMjM=","aad":"dGVuYW50PXBheW1lbnRz"}
 JSON
 trstctl-cli --idempotency-key transit-payments-encrypt transit encrypt -f transit-encrypt.json
-trstctl-cli --idempotency-key transit-payments-rotate transit keys rotate -f transit-key.json
+printf '{"name":"payments"}' | trstctl-cli --idempotency-key transit-payments-rotate transit keys rotate -f -
 
 cat > transit-rewrap.json <<'JSON'
 {"key":"payments","ciphertext":"trv:1:<ciphertext-from-encrypt>","aad":"dGVuYW50PXBheW1lbnRz"}
@@ -1876,6 +2195,8 @@ trstctl-cli code-signing keys csr release-key -f csr.json
 trstctl-cli code-signing keys certificate release-key
 
 # On an enrolled host, report local public certificate files over the agent channel.
+# trstctl-ca.pem holds the HTTPS certificate and the agent channel CA in one file;
+# `trstctl agent-trust-bundle > trstctl-ca.pem` prints both on the control plane host.
 trstctl-agent --enroll-url https://localhost:8443 \
   --bootstrap-token-file ./trstctl-bootstrap-token \
   --server localhost:19443 \
@@ -1909,6 +2230,8 @@ trstctl-cli discovery findings annotate FINDING_ID
 # Correlate one managed issuer to observed trust stores. Authoritative counts use
 # exact certificate/SPKI identity; name-only candidates are returned separately.
 trstctl-cli graph trust-stores iss:<issuer-id>
+# Or ask by the ID of one of your CA authorities: hosts, files, and anchors since removed.
+trstctl-cli graph trust-stores <ca-authority-id>
 
 # Read the canonical tenant-bound readiness dataset, create an action against
 # its current row/owner digest, then download the independently verifiable
@@ -1937,11 +2260,10 @@ trstctl-cli graph path --from person:alice@example.com --to res:pam:postgres:pg-
 trstctl-cli graph query "MATCH (c:Certificate)-[:SIGNED_BY]->(i:Issuer) RETURN c,i"
 ```
 
-Run the two managed-key `approve` commands with tokens for two different
-authenticated principals holding `keys:approve`. The requester cannot approve their
-own action, even if that principal also holds `keys:approve`. Approval bodies keep
-`key_id` in JSON so opaque cloud-KMS URLs and HSM handles containing `/` are
-preserved exactly; `action` is one of `rotate`, `revoke`, or `zeroize`.
+A custodian who approves a managed-key action holds `keys:approve`. The requester cannot
+approve their own action, even with that permission, unless the deployment runs in
+single-operator mode. `managed-keys approve` records the same approval from a file with
+`key_id`, `action` (`rotate`, `revoke` or `zeroize`), `request_id` and `intent_digest`.
 
 `--inventory-private-key-roots` locates and classifies private-key files on the host
 but reports only metadata: path, key format, algorithm, file-mode status, and a
@@ -1985,7 +2307,10 @@ any other file is refused. The agent's own scans skip its decoys.
 `--access-gateway-listen ADDR` (gateway role) serves brokered access sessions (A254):
 it claims `access.gateway.session` jobs, holds each session's upstream credential in
 locked memory (a PostgreSQL login, or the certificate for an SSH key it generated) and
-admits only connections carrying the session's ticket.
+admits only connections carrying the session's ticket. It needs the gateway role and
+no other role or flag; an address that is not `host:port`, or that cannot be listened
+on, ends the start with the reason, and the log line `access gateway listening on ADDR for
+hosts ...` shows it serves.
 `--access-gateway-hosts` names the hosts clients reach it by (default: the listen
 address's host); the agent CA signs its serving certificate only for hosts of target
 bindings that name this agent.
@@ -2004,6 +2329,15 @@ owner it cannot determine, with a line on stderr. On macOS, a launcher can
 restrict which sockets the CLI can see. If it cannot identify your own SSH client,
 stop the tunnel and run the same connect command directly from a terminal under
 your own account. This keeps the same-user check active.
+For a source checkout on macOS, run `make pam-database-clients` in a terminal
+to test a separate client through the real tunnel. Run `make pam-database-reviews`
+for approval, disconnect and capacity checks. These local labs need Docker Desktop,
+the pinned database images already cached, a working Alpine SSH fixture build,
+Go, Python 3, SSH, SFTP and curl. The MySQL, MongoDB and Redis clients run
+inside disposable containers and reach the host tunnel via `host.docker.internal`.
+A launcher that hides another process's socket can cause the first lab to fail
+even when in-process approval checks succeed.
+
 `--allow-other-local-users` turns the
 check off for a host where another account must use the tunnel; on other operating
 systems the owner cannot be read, so the flag is required there. `access agent` applies
@@ -2034,6 +2368,12 @@ list|get` show them.
 Path parameters are positional; list filters (`--limit`, `--cursor`, `--sort`,
 …) are flags; request bodies come from `-f <file>` or `-f -` (stdin).
 
+## What an assistant can answer (`ai questions`)
+
+`trstctl-cli ai questions` prints the questions an AI assistant can answer, the tool
+for each and the scopes its key needs, without asking a server. See
+[Connect an AI assistant](guides/connect-an-assistant.md).
+
 ## MCP stdio transport (`mcp serve`)
 
 A standard Model Context Protocol client (an IDE, an agent framework) spawns the CLI
@@ -2045,7 +2385,18 @@ and talks JSON-RPC 2.0 over stdin/stdout, one message per line:
 ```
 
 `initialize`, `ping`, `tools/list` and `tools/call` are served; the token travels in
-the environment, never on the command line. Every `tools/call` becomes
+the environment, never on the command line. A step-by-step setup is in
+[Connect an AI assistant](guides/connect-an-assistant.md).
+
+The default list is the everyday set (at most 45 tools) plus two tools of the bridge:
+`search_tools` (`query`, `limit`) finds any tool this token may call, with its exact
+input schema, and `use_tool` (`name`, `arguments`, `idempotency_key`) calls it. Choose
+the list with `trstctl-cli mcp serve --tools everyday` (the default),
+`--tools all` for every tool, or `--tools name1,name2` for exactly those. Every tool
+carries its exact input schema and a compact output schema. Against a control plane
+that does not know these options, the bridge lists all of its tools as before.
+`trstctl-cli mcp tools` takes `--q`, `--names`, `--set`, `--limit` and `--schemas`
+for the same views. Every `tools/call` becomes
 `POST /api/v1/mcp/tools/{tool}` with your token and a fresh `Idempotency-Key`, so the
 server's tenant scope, RBAC, rate limit and audit apply exactly as for REST; a
 refused call comes back as a readable tool error (`isError: true`), not as a

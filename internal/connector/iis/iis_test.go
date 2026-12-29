@@ -5,6 +5,7 @@ package iis_test
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"strings"
 	"testing"
 
@@ -69,6 +70,37 @@ func TestIISImportsAndBinds(t *testing.T) {
 	}
 	if got != thumb {
 		t.Errorf("bound certhash = %q, want the cert thumbprint %q", got, thumb)
+	}
+}
+
+type refusingBinding struct {
+	*iistest.Server
+	attempted []string
+}
+
+func (s *refusingBinding) Exec(name string, args []string) error {
+	if name == "netsh" && len(args) >= 3 && args[2] == "sslcert" {
+		s.attempted = append(s.attempted, args[1])
+		if args[1] != "delete" {
+			return errors.New("change denied")
+		}
+	}
+	return s.Server.Exec(name, args)
+}
+
+func TestRejectedRotationKeepsOldBinding(t *testing.T) {
+	s := &refusingBinding{Server: iistest.New()}
+	if err := s.Server.Exec("netsh", []string{"http", "add", "sslcert", "ipport=" + binding, "certhash=prior"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := deploy(t, s, realCert, realKey); err == nil {
+		t.Fatal("failed binding was acknowledged")
+	}
+	if got, exists := s.Binding(binding); !exists || got != "prior" {
+		t.Fatalf("previous binding lost after %v", s.attempted)
+	}
+	if strings.Contains(strings.Join(s.attempted, ","), "delete") || len(s.attempted) == 0 || s.attempted[0] != "update" {
+		t.Fatalf("unsafe netsh sequence %v", s.attempted)
 	}
 }
 

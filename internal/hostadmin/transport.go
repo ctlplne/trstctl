@@ -24,6 +24,11 @@ const (
 	LocalEnable        = "local-signin.enable"
 	TokenCreate        = "token.create"
 	ClaimedTokenCreate = "token.create-claimed"
+	// The two operations for a key for an assistant are operations of their own, so that a
+	// running service that does not know assistant keys refuses them and never makes an
+	// access key instead.
+	AssistantKeyCreate        = "token.create-assistant"
+	ClaimedAssistantKeyCreate = "token.create-assistant-claimed"
 
 	wireVersion      = 1
 	maxHeader        = 8192
@@ -42,6 +47,20 @@ type Request struct {
 	Subject        string        `json:"subject,omitempty"`
 	Scopes         []string      `json:"scopes,omitempty"`
 	ExpiresIn      time.Duration `json:"expires_in,omitempty"`
+	// AuthorityID and ProfileName limit a new token to one certificate authority and one rule.
+	AuthorityID string `json:"authority_id,omitempty"`
+	ProfileName string `json:"profile_name,omitempty"`
+	// OwnerID names who answers for an assistant key.
+	OwnerID string `json:"owner_id,omitempty"`
+	// AllowUnassignedNames registers a second tenant although the first one's
+	// certificates from the built-in issuing CA then no longer renew.
+	AllowUnassignedNames bool `json:"allow_unassigned_names,omitempty"`
+	// HostUser and HostName are the operating-system user and the host of the command, which a
+	// token made by the command records.
+	HostUser string `json:"host_user,omitempty"`
+	HostName string `json:"host_name,omitempty"`
+	// Reason says why a provider runs the command; a customer of a provider reads it.
+	Reason string `json:"reason,omitempty"`
 }
 
 type Metadata struct {

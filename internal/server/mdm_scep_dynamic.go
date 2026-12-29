@@ -105,7 +105,7 @@ func (s *Server) mdmSCEPChallengePage(tenantID string, keyWrapper sealKeyWrapper
 		// uses (C0155). The per-tenant bucket is charged only after the
 		// credential verifies, below.
 		if s.store != nil {
-			source := crypto.SHA256Hex([]byte("mdm-scep-challenge|" + policyID + "|" + netsec.ClientIP(r)))
+			source := crypto.SHA256Hex([]byte("mdm-scep-challenge|" + policyID + "|" + netsec.ClientLimiterKey(r)))
 			allowed, retryAfter, err := s.store.RateLimitTakeSCEPSource(ctx, tenantID, source, mdmSCEPChallengeSourcePerMinute, time.Minute)
 			if err != nil {
 				http.Error(w, "challenge service unavailable", http.StatusServiceUnavailable)

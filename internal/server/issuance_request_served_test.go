@@ -288,10 +288,7 @@ func TestServedIssuanceRequestPreviewIsEffectFreeAndMatchesAdmission(t *testing.
 	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", admin,
 		"preview-profile", map[string]any{
 			"name": "service-mtls-30d",
-			"spec": map[string]any{
-				"subject":         map[string]any{"common_name": "preview.example.test"},
-				"max_ttl_seconds": 2_592_000,
-			},
+			"spec": map[string]any{"max_validity": "720h"},
 		}); status != http.StatusCreated {
 		t.Fatalf("create preview profile: status %d body %s", status, body)
 	}
@@ -455,6 +452,25 @@ func TestServedIssuanceRequestPinsExternalCAThroughCompletion(t *testing.T) {
 				digicert.WithHTTPClient(&http.Client{Timeout: 5 * time.Second})),
 		}}
 	})
+	ownerID, _, issuer, opened, identityID := submitExternalSigningRequest(t, h)
+	if err := h.srv.Drain(t.Context()); err != nil {
+		t.Fatalf("drain selected CA issuance: %v", err)
+	}
+	certs, err := h.store.ListActiveIssuedCertificatesForIdentity(t.Context(), h.tenant, ownerID, "request-ca.payments.test")
+	if err != nil || len(certs) != 1 || !strings.Contains(strings.ToLower(certs[0].Issuer), "digicert") {
+		t.Fatalf("selected CA did not sign the leaf: certs=%+v err=%v", certs, err)
+	}
+	checkSigningPreview(t, h, issuer, identityID, "issued")
+	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/issuance-requests/"+opened.ID+"/complete",
+		issuer, "issuance-request-complete-"+opened.ID, nil)
+	if status != http.StatusOK || !jsonContains(t, body, `"status":"issued"`) ||
+		!jsonContains(t, body, `"id":"request-external-ca"`) {
+		t.Fatalf("selected CA completion: %d %s", status, body)
+	}
+}
+
+func submitExternalSigningRequest(t *testing.T, h *servedHarness) (string, string, string, servedRequest, string) {
+	t.Helper()
 	admin := seedScopedTokenSubject(t, h.store, h.tenant, "request-ca-admin@example.test",
 		string(authz.OwnersWrite), string(authz.ProfilesWrite))
 	requester := seedScopedTokenSubject(t, h.store, h.tenant, "request-ca-user@example.test",
@@ -468,10 +484,7 @@ func TestServedIssuanceRequestPinsExternalCAThroughCompletion(t *testing.T) {
 	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", admin,
 		"request-ca-profile", map[string]any{
 			"name": "request-ca-profile",
-			"spec": map[string]any{
-				"subject":         map[string]any{"common_name": "request-ca.payments.test"},
-				"max_ttl_seconds": 2_592_000,
-			},
+			"spec": map[string]any{"max_validity": "720h"},
 		})
 	if status != http.StatusCreated {
 		t.Fatalf("create request profile: %d %s", status, body)
@@ -549,19 +562,8 @@ func TestServedIssuanceRequestPinsExternalCAThroughCompletion(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("issue selected CA request: %d %s", status, body)
 	}
-	if err := h.srv.Drain(t.Context()); err != nil {
-		t.Fatalf("drain selected CA issuance: %v", err)
-	}
-	certs, err := h.store.ListActiveIssuedCertificatesForIdentity(t.Context(), h.tenant, ownerID, "request-ca.payments.test")
-	if err != nil || len(certs) != 1 || !strings.Contains(strings.ToLower(certs[0].Issuer), "digicert") {
-		t.Fatalf("selected CA did not sign the leaf: certs=%+v err=%v", certs, err)
-	}
-	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/issuance-requests/"+opened.ID+"/complete",
-		issuer, "issuance-request-complete-"+opened.ID, nil)
-	if status != http.StatusOK || !jsonContains(t, body, `"status":"issued"`) ||
-		!jsonContains(t, body, `"id":"request-external-ca"`) {
-		t.Fatalf("selected CA completion: %d %s", status, body)
-	}
+
+	return ownerID, requester, issuer, opened, prepared.Identity.ID
 }
 
 func TestServedIssuanceRequestPreviewNamesConfigurationBlockersWithoutTenantLeakage(t *testing.T) {
@@ -640,10 +642,7 @@ func TestServedApprovedIssuanceRequestCanBePreparedIssuedAndCompleted(t *testing
 	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", admin,
 		"i3-fulfill-profile", map[string]any{
 			"name": "service-mtls-30d",
-			"spec": map[string]any{
-				"subject":         map[string]any{"common_name": "qa-design-partner-mtls"},
-				"max_ttl_seconds": 2_592_000,
-			},
+			"spec": map[string]any{"max_validity": "720h"},
 		})
 	if status != http.StatusCreated {
 		t.Fatalf("create request profile: status %d body %s", status, body)

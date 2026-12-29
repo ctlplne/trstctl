@@ -22,6 +22,25 @@ continues that order in groups of 50. While more pages remain, the counts
 and the status, owner, team and tag filters cover only the loaded rows.
 If loading a page fails, retry it without losing earlier rows.
 
+For a managed private key, open **Review finding** to see the linked
+identity. The table, detail and owner filter use the current owner of that
+identity. **Owner unavailable** means the directory lookup did not provide a
+name or you lack permission to read it. Check the identity and owner with a
+permitted account and refresh after reassignment. For an unlinked finding,
+a source owner tag is a hint. It cannot prove who is responsible for a key.
+A different key at the same path must be investigated separately.
+Compare **First seen**, **Last seen** and **Sightings** to tell repeated
+observations apart. The latest observation records a scan. Verify the
+certificate on the listener before closing an incident.
+
+For an urgent discovery alert, open **Alerts and delivery**, then **Review
+details** and **Review this discovery finding**. With discovery read access,
+the link selects the exact finding, even when another key occupied the same
+path. The console checks the operation ID and idempotency key. If the
+finding is unavailable, check the tenant and the finding ID before acting.
+A malformed or repeated finding ID cannot open the full inventory.
+Use **Show all findings** to leave the filtered view.
+
 For scripts, use `GET /api/v1/discovery/findings?order=risk_desc&limit=50`.
 The accepted orders are `id` (default), `ref_asc`, `ref_desc`, `risk_asc`
 and `risk_desc`. Keep the same filters and order and pass `next_cursor` as
@@ -32,7 +51,10 @@ Refresh before making decisions on a changing inventory.
 ### When a certificate disappears from an agent directory
 
 The agent scans the directories configured with `--inventory-cert-roots`
-at startup. In **Runs**, check for a partial result. The agent log counts
+at startup, again a few seconds after it finishes host jobs (a renewal may have
+replaced a file), and every `--inventory-rescan-every` (default `6h`; `0` keeps only
+the scans after host jobs). The trust stores named with
+`--inventory-os-trust-roots` and the other trust store flags are read again at the same times. In **Runs**, check for a partial result. The agent log counts
 malformed certificate files, unreadable or oversized entries and scan limits.
 Check the PEM or DER format, file access and sizes, then run the agent again.
 A partial scan still reports the valid certificates it could read.
@@ -47,6 +69,84 @@ upgrading, scan while files are present to establish that coverage.
 
 A missing file does not prove that a running service reloaded its certificate
 or that the issuer revoked it. Check the live endpoint and issuer separately.
+
+### A managed file that changes on the host
+
+A host agent looks every minute at the certificate and key files that it installed
+itself: whether each is still there, whether its content changed (compared by hash
+when its size or time changed), and whether its permissions, owner or group differ
+from what the agent left after its last delivery. A difference goes with the next
+heartbeat: the path, what differs, and nothing of the content. The control plane
+mails the owner and the team's channels, and shows the change on Home, on the
+destination and beside the certificate until the file is right again.
+
+What trstctl itself writes is no difference: a delivery, renewal, or rollback
+records the files again, and a purge or takedown stops watching them. trstctl
+cannot tell another tool of yours from an intruder, so a change by another tool is
+reported once. If that tool manages the file from now on, choose **Something else
+manages it now**, or run `trstctl-cli hosts files release <id>`; the agent stops
+watching it until trstctl installs to it again.
+
+To put the files back, choose the button on the change, or run
+`trstctl-cli hosts files list` and `trstctl-cli hosts files put-back <id>`. Where
+the host still holds the delivered certificate and key in its encrypted store, it
+writes the same files again and reloads the service. Where it does not, the
+identity is renewed with a new key. If other accounts could read a private key,
+treat it as copied: renew it and revoke the old certificate.
+
+A host is heard only about files of destinations that name its agent, with a
+certificate that was delivered there; anything else is logged and not stored.
+Putting back takes the agent and the settings from the destination, and is refused
+if the destination moved to another host since, or if the folder of the files has
+become a link.
+
+An agent may run as root while a service account owns the folder of its
+certificate. So the agent sets owner and permissions, and wipes files, only
+through the open file it looked at:
+
+- On Linux and macOS it opens each folder below an approved root in turn and
+  follows no link. It changes a file only if it has one name. A leftover of an
+  interrupted delivery with a second name loses that name and is not overwritten.
+- On Windows it opens and wipes the same way. It sets no owner or permissions
+  there, because the access list of a file comes from the delivery.
+
+A renewal or delivery still follows a link in a folder of the destination path
+to where it leads, if that is inside an approved root. Give each service a folder
+that only it and the agent can rename.
+
+After you upgrade an agent, a file is watched from the next delivery to it.
+On Windows the agent compares existence and content only.
+
+### Certificates trstctl manages on the host
+
+When the enrolled host agent reports a file at a destination's configured certificate
+path, and the file holds the certificate trstctl delivered, restored or verified there
+with an installation check, the finding is recorded as **managed** by that identity.
+Your own CA certificate in the same file is recorded with it. The triage history names
+the agent and the reason. The same certificate at another path or on another host stays
+unmanaged, so a stray copy remains visible. Earlier operator decisions, such as a
+dismissal or an investigation, are kept.
+
+A network scan does the same for an endpoint, and only for a certificate that trstctl
+issued. It closes a finding as managed in two cases:
+
+- A certificate that trstctl installed is managed, with its identity, when the scan meets it
+  at the address that its destination is checked at (`verify_address`).
+- A certificate that a client enrolled for (ACME, EST, SCEP, CMP or a Kubernetes cluster) and
+  renews itself is managed at the one address where a scan first saw it. A renewal brings a
+  new certificate, which is managed at that same address.
+
+Nothing else is closed by itself. A certificate that trstctl did not issue stays an open
+finding, also when a cluster controller reports its fingerprint: a report vouches only for
+objects of that cluster. The same certificate at any other address stays open, and its
+finding says "The same certificate also answers at ..." and names the other address. That
+includes the address of a load balancer, unless the load balancer is a destination of its own.
+When a client's certificate shows up at a second address, the first address is in doubt too:
+the finding there opens again, and a person decides which address is right. If several servers
+share a client's certificate, claim the finding at each of them once: those addresses stay
+accepted when the client renews. The file of the certificate on its own host, which the host's
+agent reports, is no second address. A claim also opens again at the next scan after the
+certificate is revoked or has ended. A finding that a person closed stays closed.
 
 trstctl discovers credentials five ways, and each suits a different corner of your
 estate: scanning the network from outside, asking a
@@ -89,22 +189,45 @@ requires an [`Idempotency-Key`](../glossary.md) so a retried request can't doubl
 Certificate parsing routes through the single isolated cryptography path, so the
 inventory code itself never touches the low-level X.509 libraries directly.
 
+### Read the status of a certificate
+
+Check **Certificates → Inventory** or run
+`trstctl-cli certificates list --q payments.example.test --output table`.
+Open the exact ID with `trstctl-cli certificates get <id>` to compare the owner,
+fingerprint, dates and status. The JSON response separates two questions.
+
+- `status` shows the state at the time of the read. An active record past
+  its end date reads `expired`. Before its start date it reads
+  `not_yet_valid`. Revoked and superseded records keep their recorded status
+  even when their validity window closes.
+- `lifecycle_status` gives the state recorded by the control plane. It stays
+  `active` until revocation or replacement, so an expired certificate can
+  still appear in the renewal queue for its managing identity.
+
+Clients that previously used `status` to track lifecycle transitions should
+use `lifecycle_status` and accept the two new date states in `status`.
+Check the dates before relying on a metadata-only import. A missing start
+date stays unknown unless the saved public certificate matches both the
+fingerprint and any supplied expiry. An active record alone cannot prove
+that a client trusts the certificate or that a server presents it.
+
 `GET /api/v1/certificates/health` serves a tenant-wide expiry dashboard from that same
 projection: total and lifecycle-status inventory counts, expired and 7/30/90-day
 expiry bands, source breakdown, and the soonest-expiring certificates. Total and
 source counts preserve revoked and superseded history. Expiry action counts, bands,
 and the soonest-expiring list include only active certificates, so a retired
 predecessor does not raise a new expiry warning. The expiry bands sum to the active
-count. A short-lived certificate issued through the approved JIT workflow remains in
-inventory and the separate `expected_ephemeral` band, even after a later discovery
-observation changes its source label. Its planned expiry is excluded from renewal
-alarms, the expiry worklist and alert delivery; request a fresh attested credential
-through **Workloads** instead. The `active` count is the retained lifecycle status,
-so it includes a JIT record until revocation or retirement even after its validity
-window closes. Issued, manually imported, and discovery-fed active certificates all
+count. A certificate that is meant to end remains in inventory and the separate
+`expected_ephemeral` band, even after a later discovery observation changes its source
+label: one issued through the approved JIT workflow, one that a workload got by
+attestation, and the credential of a brokered agent. Its planned expiry is excluded from
+renewal alarms, the expiry worklist and alert delivery; whoever needs the next one
+proves itself again, through **Workloads** for a JIT certificate. The `active` count is
+the retained lifecycle status, so it includes such a record until revocation or
+retirement even after its validity window closes. Issued, manually imported, and discovery-fed active certificates all
 count, including one found on a load balancer after a different CA issued it.
 
-In **Certificates → Inventory → Filters**, choose the next 7, 30, 60 or 90 days.
+In **Certificates → Inventory**, use the filters to choose the next 7, 30, 60 or 90 days.
 Each queue starts now and shows the earliest deadlines first. **Already expired**
 lists active records whose signed deadline has passed. Open a row to review
 its owner, renewal and deployment evidence and available lifecycle action.
@@ -112,11 +235,34 @@ For the same view over the API, send an inclusive `expiring_from` and an
 exclusive `expiring_before` to `GET /api/v1/certificates`. Reuse both timestamps
 with every cursor so the window stays fixed while you page through the estate.
 
+### See which certificates need you
+
+The top of **Certificates** says how many active certificates need a person, out of the
+whole inventory: those that have ended, those whose renewal failed, those that end
+within 30 days (or are in the last third of a shorter life) and that neither trstctl nor a
+client of its own renews, and those whose own client (a device over EST, SCEP or CMP, an ACME client, a cluster) has not asked for a
+new certificate when its end is near. A certificate that trstctl renews on time, or that its
+client replaced, is not among them, however short its life is. The same list is
+`GET /api/v1/certificates?needs_action=true` and
+`trstctl-cli certificates list --needs-action=true --all`. The page also counts the
+certificates that nobody is responsible for.
+
+A certificate's own page names each place where trstctl installed it, whether the service
+was seen presenting it, and whether that place holds another certificate since. This part
+needs `connectors:read`.
+
 ### Find a certificate across the inventory
 
 Open **Certificates** and use **Search certificates** to find a known credential
 without loading unrelated pages first. Search checks the authenticated tenant's
 subject, SANs, issuer, serial, fingerprint, lifecycle status, and deployment location.
+It also finds a certificate by the machine: the name of a deployment target that
+received it, the name of that target's connector, and the name, address or agent of a
+listener where a check saw it. These are the places that the certificate's own page
+lists. The same search runs in `GET /api/v1/certificates?q=` and
+`trstctl-cli certificates list --q`.
+A serial number is found as `openssl` or a browser prints it too, with colons, capital
+letters or leading zeros.
 The list stays paginated; its loaded count is not a total search-result count.
 
 The console waits briefly after typing, cancels obsolete reads, and keeps the search
@@ -134,7 +280,8 @@ For subsequent pages, send `next_cursor` as `cursor` with the same `q` and
 pagination and the expiry filter's result limit; it does not retrieve private keys,
 issuance responses, or custody receipts. Broad substring searches can scan the
 tenant's metadata; this endpoint does not establish a large-estate latency guarantee.
-When `expiring_before` is set, the result contains active certificates only. Omit it
+When `expiring_before` is set, the result contains only records with
+`lifecycle_status` equal to `active`, including expired records. Omit it
 to search historical revoked and superseded rows as well.
 
 ### Find the earliest expiry or a certificate by name
@@ -200,7 +347,29 @@ trstctl-cli switching export --certificate-ids "$FIRST_CERTIFICATE_ID,$SECOND_CE
 
 The download requires `certs:read`. The account needs permission to read identities, owners, profiles, issuers and connectors to include a complete renewal assignment. A complete assignment must refer to the exact currently issued certificate, its active profile, CA and named deployment target. The file includes the public certificate and fingerprint. Private keys and connector credentials stay at the source.
 
-To move the evidence to another installation, open **Certificates → Import** and preview the JSON file. A row marked `inventory_only` can enter inventory and be watched. The previous manager keeps renewing it. For a certificate already in inventory, stage its verified CA account order and review the destination policy and target to take over renewal. Revoked or superseded certificates remain in the review receipt. The destination operator must select and approve the actual local renewal settings before transferring a certificate.
+To move the evidence to another installation, open **Certificates → Import inventory** and preview the JSON file. A row marked `inventory_only` can enter inventory and be watched. The previous manager keeps renewing it. For a certificate already in inventory, stage its verified CA account order and review the destination policy and target to take over renewal. Revoked or superseded certificates remain in the review receipt. The destination operator must select and approve the actual local renewal settings before transferring a certificate.
+
+### A certificate that is no longer found
+
+A certificate that trstctl did not issue and that only discovery knows stops counting when it
+is gone. When a host agent scans the same directories to the end, and none of the places where
+the certificate was found lists it any more, its state is `not_found`: the page says when and
+where it was last seen (`last_seen_at` and `last_seen_place`). It is then out of the counts of
+active, expiring, unowned and renewed certificates, raises no warning, and is not in the
+auditor's list. It stays in the inventory with its history: filter with
+`trstctl-cli certificates list --status not_found`, or search for its serial. A scan that is
+cut off, fails or does not cover a place proves nothing, so the certificate stays active. When a
+scan lists it again, it is active again. The same holds for the old copy of a file that trstctl
+replaced with its own certificate.
+
+Roots that a host's trust stores hold are `trust_anchor`: a root that the host trusts is not a
+certificate in use, so it counts nowhere and raises no alert (`--status trust_anchor` lists them).
+When a network scan meets one at an address, a server uses it: it is active from then on.
+
+A scan of a host's files also recognizes what is trstctl's own. The file that its agent wrote is
+claimed by the identity when the certificate and the path both match what was delivered there; the
+same certificate in another file stays open. The certificates of your own certificate
+authorities are claimed in any chain file or trust store.
 
 ### Recover the certificate behind a scanned row
 
@@ -225,12 +394,15 @@ identify a certificate by the issuer and serial inside its bytes. **Certificate
 bytes → Look up in this tenant's CA records** (`certificates recover-der <id>` with
 `{"method": "ca_ledger"}`) finds a mint of the tenant's CAs that retained the
 certificate by the row's serial; **Read from host:port** (`{"method": "endpoint"}`)
-reads the certificate that address serves from the control plane — for a private
-address the console sends that one address as the allowed CIDR, which needs
-`egress:private`. Either way the bytes are attached only when they hash to the row's
+reads the certificate that address serves from the control plane. Either way the bytes are attached only when they hash to the row's
 fingerprint and the row held none; the answer says `recovered`, `already_held`,
 `not_found`, `mismatch` (the endpoint serves another certificate) or `unreachable`,
 and the detail then shows where the bytes came from.
+
+If the endpoint's name leads to a private address, trstctl does not connect to it. It names the
+address and asks once whether to read from exactly that one; on the command line, run the same
+command again with `--yes`. This needs the permission to connect to private addresses, and the
+address must be within the private ranges that the operator lets tenants allow.
 
 ### Network discovery (F2) — scanning from an enrolled [network relay](../glossary.md#network-relay)
 
@@ -248,6 +420,19 @@ cryptography path, and the scanner applies the shared SSRF guard and a reserved-
 denylist before dialing expanded CIDRs, so a scan cannot be turned into a loopback,
 RFC1918, link-local, or cloud-metadata probe.
 
+A network or SSH run does not start until an agent claims it. Start the agent with the
+`network` role with `--relay-claim`: without the flag the agent answers heartbeats but never
+takes the run, and the run stays `queued`. While it waits, the run (`waiting_for`), the
+source's last-run column and `trstctl-cli discovery runs get` say which agent it waits for,
+what flag to start it with and whether an agent with that role is online. A network scan
+records every certificate it sees with its names, key algorithm and size and signature
+algorithm, and adds it to the cryptographic inventory with the agent as observer, so the
+inventory and the migration plan do not need a second scan. When an endpoint serves another
+certificate than before, the finding of the old one at that address is closed with the
+reason; its history stays. If the old certificate comes back, after a rollback or because
+another machine answers at the same address, its finding is opened again. The SSH scan reports every host key type a server offers (RSA,
+ECDSA and Ed25519), not only the one it prefers.
+
 Operators can safely save a `network`, `ssh`, or `adcs` source before its relay is
 enrolled. Saving records configuration; it does not scan. Plan preview and
 `GET /api/v1/discovery/sources/{id}/preflight` return `ready`, the exact connection
@@ -255,8 +440,9 @@ origin, and `blocked_reasons` from the same server-owned readiness rule. If no
 non-offboarded network-role relay has sent an authenticated heartbeat within two
 configured heartbeat intervals, manual and scheduled run admission both refuse
 the run before a run event or outbox row is created. A stale relay may have an
-expired channel certificate; re-enroll that exact agent and wait for a fresh
-heartbeat. The console explains the fix instead of leaving an impossible run
+expired channel certificate;
+[enroll that agent again](../troubleshooting.md#an-agent-stays-offline-after-its-machine-was-off)
+and wait for a fresh heartbeat. The console explains the fix instead of leaving an impossible run
 silently queued.
 
 Readiness also checks the server's agent dispatch allowlist. A healthy relay is not
@@ -313,6 +499,14 @@ listener observed by a later run keeps its one finding (and its triage decision)
 `first_seen_at`, `last_seen_at`, `seen_count`, and `run_id` moved to the latest run,
 so the console and the open-finding counts describe the estate once.
 
+#### Certificates that nobody ordered
+
+The message at the end of a scan has a part "New and not from trstctl" when the scan saw,
+for the first time, a certificate that trstctl did not issue and the inventory did not hold,
+and the source had an earlier scan. The first scan of a source is the starting point and has
+no such part. To leave it out for a source, set `"new_certificate_alerts": false` in its
+config (console: clear **Tell me about certificates that nobody ordered**).
+
 #### MCP servers on the same targets
 
 A `network` source can also look for MCP servers on its targets: set `"mcp": true`
@@ -355,7 +549,7 @@ The console shows newest runs first; **Load older runs** follows the bounded
 history. API clients can request `GET /api/v1/discovery/runs?order=recent&limit=50`
 and pass each returned `next_cursor` with the same `order` to page by creation
 time and run ID. The CLI exposes the same mode with
-`trstctl discovery runs list --order recent --limit 50` and accepts the returned
+`trstctl-cli discovery runs list --order recent --limit 50` and accepts the returned
 cursor with `--cursor`. Omitting `order` keeps the original ID-order contract.
 
 For a successful read of one DigiCert CertCentral or Sectigo SCM account, choose **Compare
@@ -371,7 +565,7 @@ credential's visibility or the order's status changes. This observation
 leaves renewal ownership, policy, deployment and revocation unchanged.
 Failed reads and dry runs cannot establish a baseline. Saving a new source
 configuration starts a fresh series. The CLI exposes the same records with
-`trstctl discovery runs get RUN_ID --account_changes_after 0`.
+`trstctl-cli discovery runs get RUN_ID --account_changes_after 0`.
 Pass the returned `next_after` to read the next 100 orders.
 
 To move renewal of the current order, choose **Review renewal handoff** and select
@@ -406,7 +600,7 @@ old failed run remains in the audit trail.
 
 ### Continuous monitoring rollup
 
-`GET /api/v1/discovery/monitoring` (CLI: `trstctl discovery monitoring`) is a paged
+`GET /api/v1/discovery/monitoring` (CLI: `trstctl-cli discovery monitoring`) is a paged
 read-side rollup over the tenant's discovery sources, enabled schedules, last runs,
 findings, and certificate inventory — it creates no new state and joins the same
 `discovery.*` and `certificate.recorded` projections other endpoints already read. Each
@@ -462,14 +656,21 @@ four RPCs per second. Heartbeat events are limited to 128 KiB. Each agent certif
 eight-request burst that refills at the configured heartbeat interval (30 seconds
 by default); the stable
 agent identity also has a 128 MiB event-byte bucket that refills over 24 hours.
-The channel returns `ResourceExhausted` with a retry hint when either bucket
-is empty. It rejects an oversized or malformed heartbeat before appending an
-event. Repeated identical role refusals and rejected job receipts produce one
-audit event per minute, while a separate 16-event burst, refilling one event
+The channel returns `ResourceExhausted` with a `retry-after` (seconds) when
+either bucket is empty, and the agent waits at least that long before its next
+heartbeat instead of its own shorter backoff. It rejects an oversized or malformed heartbeat before appending an
+event. A heartbeat that reports what the last recorded one did is not appended either: it
+moves the agent's last-seen time, its clock and its counters, and the agent is recorded
+again when something changes or after a day. `agent.heartbeat` events in the audit log
+are therefore changes and daily proofs, not every beat. An agent that keeps asking for the same work outside its role (a relay
+offered host jobs on every poll, for example) produces one audit event per hour
+for each role set and refused set; repeated identical rejected job receipts
+produce one per minute, while a separate 16-event burst, refilling one event
 every 15 seconds, limits distinct refusals from one certificate. The event log rejects any producer payload over
 1 MiB before publication; exact historical imports retain their original size.
 `POST /api/v1/agents/{id}/cert-revocations` takes the exact client-certificate
-serial, SHA-256 fingerprint, or both. The control plane commits an independent
+serial, SHA-256 fingerprint, or both, or `"all": true` for every working certificate of
+the agent. The control plane commits an independent
 tenant-scoped denial before publishing either removal event, so an already-open
 mTLS connection is refused on its next RPC even if the event projection fails.
 The pending command retains the exact event for restart recovery; the projected
@@ -477,20 +678,21 @@ tombstone and revocation row remain rebuildable from the event log. This agent
 channel checks its own denial on every RPC and renewal; it does not wait for
 CRL or OCSP propagation to terminate agent access.
 
-In **Agents → Fleet status and safe actions → Revoke certificate**, identify the
-exact client certificate with its serial or SHA-256 fingerprint. On the agent host,
-`openssl x509 -in agent.crt -noout -serial -fingerprint -sha256` reads those values
+In **Agents → Fleet status and safe actions → Revoke certificate**, choose **Every
+working certificate** for a host that is lost, rebuilt or compromised: its
+certificate file is gone, and the agent can be enrolled again under its name once none
+works. Or identify one exact client certificate with its serial or SHA-256 fingerprint.
+On the agent host, `openssl x509 -in agent.crt -noout -serial -fingerprint -sha256` reads those values
 without exposing the private key. Hex serials are accepted with the leading zero,
 uppercase letters, or colon separators that certificate tools may display; the
 revocation receipt returns the canonical serial. A malformed or zero serial is
 rejected. The selector must identify a certificate recorded for that agent;
 an unmatched selector returns HTTP 400 without recording a revocation. If an
 older certificate has no recorded binding, offboard the agent identity. The
-console requires at least one selector and
-explains that the next agent request is refused, including a request on a connection
-opened before revocation. If the certificate cannot be inspected, **Offboard agent**
-denies the whole agent identity. Operators can use the same selector with the API or
-CLI; an empty selector does not mean “current certificate.”
+next agent request is refused, including a request on a connection
+opened before revocation. **Offboard agent** retires the whole agent identity and its
+name. Operators can use the same choices with the API or
+CLI; an empty request does not mean “current certificate” and is refused.
 
 Enrollment is deliberately two steps in **Agents → Add agent**:
 
@@ -511,15 +713,15 @@ path segment is refused before a token is created. Selecting **Network relay**,
 observer** also requires `agents:relay.grant`; ordinary `agents:write` authority cannot
 silently turn a host agent into a relay or an observer. If the public
 agent address or TLS name is missing, preview says exactly what must be configured and
-minting stays unavailable. Headless operators use `trstctl agents enroll-token-preview`
-with the same JSON body before `trstctl agents enroll-token`.
+minting stays unavailable. Headless operators use `trstctl-cli agents enroll-token-preview`
+with the same JSON body before `trstctl-cli agents enroll-token`.
 
 **Changing an enrolled agent's roles.** The roles live in signed SANs on the
 agent's certificate, so they change at a renewal, never by editing a row, and no
 re-enrollment is needed. An operator holding `agents:relay.grant` records the
 complete role set with **Agents → Fleet status and safe actions → Change roles**,
 `POST /api/v1/agents/{id}/roles` with `{"roles": ["host", "network"], "reason": "…"}`,
-or `trstctl agents roles grant <agent-id>`. The grant is an `agent.roles.granted`
+or `trstctl-cli agents roles grant <agent-id>`. The grant is an `agent.roles.granted`
 event; `agents:write` alone cannot record one. The agent's next heartbeat asks it
 to renew, the renewal over the agent channel signs exactly the granted roles and
 records which grant it signed (`agent.cert.renewed`, schema 2, carries the new
@@ -585,8 +787,24 @@ token. Offboarding never deletes the old row: the actor, reason, and time remain
 tombstone, so recovery cannot erase the failure that caused it.
 
 For Linux certificate files, the shipped agent can inventory public certificate roots at
-startup with `--inventory-cert-roots`, reporting references, fingerprints, and
+startup and on later rescans with `--inventory-cert-roots`, reporting references, fingerprints, and
 certificate metadata only — never private keys or secret values.
+
+After an agent reports a public certificate, compare its fingerprint in
+**Discover** with the record in **Certificates**. A complete report from
+a file, Kubernetes Secret, token, Windows store or trust store creates an
+inventory observation for a new fingerprint. A rescan reports sightings
+without replacing the saved owner, deployment location, issuance evidence
+or revocation. A trust store report alone does not grant trust to a CA.
+
+Expiry warnings use the inventory expiration date. Configure an interim
+responder and backup in **Owners** for certificates without a permanent
+owner. Then assign the permanent owner and confirm delivery. Older agents
+can omit the start date. A finding without a usable fingerprint or expiry
+cannot start this workflow. After upgrading, run the agent again against
+the original folders to pick up certificates previously visible only in
+**Discover**. Verify the live service separately before treating a
+certificate change as complete.
 
 Inventory scans read only regular files: a symbolic link is followed only to a
 regular file (the hash links in `/etc/ssl/certs` still work), and a FIFO, device or
@@ -679,6 +897,90 @@ A finding's detail in Discover has **Show every finding with this fingerprint**,
 the list says while it is narrowed. The same filter also lists every leaked secret that
 holds the stored credential with that fingerprint (A172-L1, below), and a leak's detail
 has **Show where this credential is stored**.
+
+**Moving every certificate of one authority.** Start from a distrust finding, an authority on
+**Certificate authorities** (**Move certificates of …**), or **Certificates** filtered by issuer
+(**Move these to another authority**). The page lists every site: a destination that trstctl
+manages, or a certificate file that an agent's scan read on a host, with the key file the same
+agent found beside it.
+
+**The host proves the key.** A scanned file is the word of that host's own agent, and a
+certificate is public: any host could report yours. So before the new authority signs anything,
+the host signs a statement with the key file it is about to replace, and the control plane checks
+it against the certificate that was reported. The key stays on the host. The proof names the
+organization, the job, the attempt, the agent and the new certificate request, so it answers
+nothing else. A found site whose agent can do this is selected for you, when trstctl also holds a
+certificate of the issuing authority to check that the old certificate is genuine (one of its own
+authorities, one that you imported, or one that a connected external CA returned as its issuer).
+The review says which. A certificate that a host or a scan reported never counts, also when you
+import it only afterwards on an installation from before this rule: import it again then.
+Otherwise the page says which of the two is missing:
+upgrade that agent, import the authority certificate, or select the site yourself when you know
+that the host serves it. The proof covers connectors that install one certificate file and one
+key file, and RSA, ECDSA, Ed25519, ML-DSA and composite keys in unencrypted files.
+
+A host that cannot prove the key gets no certificate. The site shows as failed with the reason,
+an event `agent.jobs.key_proof_refused` is recorded, and your notification channels get an alert.
+Where the host holds the key and only nobody vouches for the certificate, that is a question for
+you: if your team made it, choose **Try again** and confirm it. In every other case, treat it as
+a security incident until you know why the host reported a certificate that is not its own.
+
+The same applies when you point a destination at a file in which its host's scan reported a
+certificate, whatever names the report gives. A host never chooses which certificate it has to
+prove. You can say it, with `"possession_proof": {"certificate_sha256": "<fingerprint>"}` in the
+destination's settings. Otherwise it is the one that a scan of the network saw at the
+destination's `verify_address`, or that an earlier delivery put into the same file. Without
+either, it is the one in the host's report, and only if an authority that you trust signed it
+(your own, one that you imported, or the one that a connected external CA returned). What the host says about itself later does not
+switch it off.
+
+When no known authority signed the certificate in that file, or the host cannot prove its key,
+the enrollment asks the person who enrolls whether the certificate is theirs, for example a
+placeholder that their team made (see
+[when a scan has seen the placeholder](../start-here/web-servers.md#when-a-scan-has-seen-the-placeholder)).
+Nothing is queued without the answer. The answer is bound to that certificate's SHA-256 and that
+destination and is kept in the history with the person's name. Where the host can prove the key it
+still has to; where it cannot, the answer stands alone. `"old_key_lost": true` in the
+destination's settings remains the way to say that the old key is gone.
+
+A site that was only seen over the network, has no agent or no
+certificate file is listed with the reason and what would change that. Choose the new authority,
+the rule, an owner for sites without one, the key type and, for scanned files, the service. One
+review covers all sites and one confirmation starts them. Each site then goes through its own
+endpoint binding, with that binding's checks and approvals. The move is kept on the server, so a
+reload or a second browser shows the same progress; only the person who reviewed it can continue
+it after an approval. **Roll back** restores the certificate that each installed site had before.
+The old certificates are not revoked: revoke them at their authority once the sites have changed.
+A site that was rolled back can move again. A move takes up to 100 sites. With more, the list of
+sites comes 100 at a time (**Next sites**, or `--cursor` with the answer's `next_cursor`), and a move
+takes the sites of one page. When two scanned hosts share one DNS name, move one first and add the
+other on the Destinations page. Rollback needs a destination
+whose connector can restore a predecessor; where it cannot, the page says why.
+
+On the command line:
+
+```sh
+trstctl-cli lifecycle issuer-moves sites --distrust_entry "<entry name>"
+trstctl-cli lifecycle issuer-moves preview -f move.json    # returns digest
+trstctl-cli lifecycle issuer-moves start -f move.json      # the same body plus preview_digest
+trstctl-cli lifecycle issuer-moves get <move id>
+trstctl-cli lifecycle issuer-moves continue <move id>      # after an approval, or to try again
+trstctl-cli lifecycle issuer-moves rollback <move id> -f reason.json
+trstctl-cli lifecycle issuer-moves leftovers <move id>      # what is left to revoke, with a digest
+trstctl-cli lifecycle issuer-moves revoke-leftovers <move id> -f revoke.json --force   # {"digest": "..."}
+```
+
+`leftovers` lists every certificate that revoking takes: each site's certificate that
+nothing renews, and the earlier certificates of the same identity, marked `superseded` when
+a renewal replaced them, each with its end. The digest covers all of them.
+
+Add `"confirmed": true` to a site whose `proof` is `person`.
+
+```json
+{"distrust_entry": "<entry name>", "to_issuer": {"source": "private", "id": "<authority id>"},
+ "connector": "nginx", "owner_id": "<owner id>",
+ "sites": [{"key": "<key of a scanned site>", "verify_address": "10.0.0.5:443"}]}
+```
 
 **Removing a distrusted root.** When the control plane's distrust list names a
 trust-store anchor itself (for example emSign ECC Root CA - G3, by key), the finding
@@ -1047,6 +1349,11 @@ upgrade at the same path updates the same asset. The CycloneDX export writes eac
 from the agent's finding; the migration workflow does not offer them, since a library is
 upgraded and a key replaced on its host.
 
+A key file that needs its passphrase has an unknown algorithm. The list, the readiness page,
+the risk and assurance reports and the CycloneDX export (property `trstctl:unknown_algorithm`)
+count it on its own: it is neither quantum-vulnerable nor safe. Such a file also ranks below a
+plain key file, because reading it does not yet give the key.
+
 Beside them the agent reads the host's system crypto policy (X2-L6), on Fedora, RHEL and
 their relatives: `/etc/crypto-policies/config` names the policy every TLS library starts
 from (DEFAULT, LEGACY, FUTURE, FIPS, with sub-policies such as `DEFAULT:PQ`), and the
@@ -1100,7 +1407,7 @@ startup, then narrow the glob or replace oversized files and restart the agent.
 The agent reports the result over its existing mTLS inventory RPC. The control plane
 derives the tenant from the verified agent certificate, appends discovery events, and
 projects the metadata into `GET /api/v1/ssh/fleet`. Operators can read the same view
-with `trstctl ssh fleet` or in **Machine & Workload Trust → SSH trust**.
+with `trstctl-cli ssh fleet` or in **Workloads & Machines → SSH access**.
 
 Two flags make the result actionable. **StandingAccess** marks an entry that grants
 persistent login (an `authorized_keys` line). **Orphaned** marks a standing-access grant
@@ -1298,6 +1605,42 @@ handled: the Slack reply is deleted, the Jira comment is rewritten to say the fi
 resolved, the commit status turns to success under the same context, and the image
 referrer is deleted, and a code scanning analysis is uploaded again with no result, which
 closes its alert. The finding shows the settlement under `provider_actions.resolve_annotation`.
+
+### Firewall TLS inspection
+
+A firewall that does SSL Inbound Inspection holds a copy of a server's
+certificate and key. A `tls_inspection` source asks a Palo Alto firewall, through
+a network relay, which decryption rules hold which certificates. It changes
+nothing, and it reads names and public certificates only, never a private key.
+
+| Setting | Meaning |
+|---|---|
+| `endpoint` | the management address of the firewall, `https://` |
+| `api_key_ref` | a `secret://` reference to an API key of a read-only administrator |
+| `relay_agent_id` | the network relay that reaches the management address |
+| `expiry_warning_days` | how long before its end a certificate is reported as ending soon, 30 unless set |
+
+Each result is one certificate of one rule, with the server that it belongs to:
+the address at which a scan or an endpoint check saw that certificate, or else a
+server at an address of the rule whose certificate carries one of its names. A
+result also says what does not fit: a certificate that no server presents, a
+server whose certificate is not in the rule, a certificate that ends soon, and a
+rule that does not log successful handshakes. A certificate's page then lists the
+firewall among the places that hold it, such as `firewall fw-1, rule
+inbound-web`, as the newest successful run found it.
+
+A line names at most ten servers and counts them all. Where more than ten
+servers at a rule's addresses present a certificate that the rule does not
+hold, one result counts them instead of one each. One run reads at most 500
+rules (200 destinations, 64 certificates and 100 names each) and records at
+most 2,000 results; a run that was cut ends `succeeded_with_warnings` and says
+what was left out.
+
+Without a scan or endpoint check of the servers, no server is named: run a
+[network scan](#network-discovery-f2--scanning-from-an-enrolled-network-relay)
+of their addresses first. Panorama is not read yet. No real firewall has
+confirmed this; it is proven against a stand-in (what it assumes stands in the
+source, in `internal/connector/paloalto/paloaltotest/ASSUMPTIONS.md`).
 
 ### Cloud certificate services
 
@@ -1736,7 +2079,12 @@ Resolve action with these choices, limited to the moves its status allows.
 `GET /api/v1/discovery/findings` filters on the server by `run_id`,
 `source_kind` (the kind of the source a finding was recorded under, for
 example `ct_log` or `drift`), `kind`, and `triage_status` (`unmanaged`
-includes findings never triaged), and pages by `cursor`. The CT-log and drift
+includes findings never triaged), and pages by `cursor`. Add `totals=true` to
+a first page (no `cursor`) to also get `totals`: `findings`, `unmanaged`
+(leaving out findings their source no longer reports), `high_risk` (risk score
+70 or more), `kinds` and `drift`, counted over every finding the other filters
+match. The Discover page shows these figures; the CLI takes
+`--totals true`. The CT-log and drift
 dashboards (`GET /api/v1/discovery/ct-monitoring` and
 `GET /api/v1/discovery/drift-remediation`) take `triage_status`, `cursor`, and
 `limit` (1-100, default 50): their `findings` are one page of their own source
@@ -1803,6 +2151,53 @@ key. A changed observation or conflicting identity needs a fresh review. A
 claim links an observation to an identity. Renewing a certificate or deploying
 it to a listener requires its own policy and target.
 
+To take over a claimed certificate, put it under management with an endpoint binding and
+name its certificate profile as `profile_name`. An identity that has never had a certificate
+from trstctl takes that profile for its first certificate and every renewal; the preview says
+so, and the identity's history records it. An identity that already follows a profile keeps
+it, and the binding refuses a different one. Change the profile of such an identity with its
+own reviewed command, then preview the binding again:
+
+```sh
+echo '{"profile_name":"six-minutes","reason":"short lifetimes for this site","preview":true}' \
+  | trstctl-cli identities profile <identity-id> -f -
+```
+
+Send it again without `preview` to apply it. The certificate that is valid now stays; the next
+issuance and every renewal follow the new profile.
+
+When the present profile of the identity, or the deployment, asks for approval, the change
+waits for it. This holds in both directions, because the new profile decides who reviews later
+issuance and revocation. Sending the change answers with `approval_required` and the request
+ID. The request names the identity, the old and the new profile and your reason; somebody
+else with `certs:issue` decides it under **Approvals** (or, in single-operator mode, you, as
+everywhere). Then send the same change again. A new endpoint binding or a replacement cannot
+get around this: it is refused when it would put the site under a profile without review
+while the present profile of the identity asks for one.
+
+A claim you do not use needs no
+certificate: close the identity with `trstctl-cli identities close`, which retires it without
+issuing or revoking anything.
+
+One certificate has one responsible person. When you give a claimed certificate to another
+owner (**Assign owner** in the console, or `trstctl-cli owners assign`), the identity that
+manages it moves along, so the next step does not fail on an owner that differs. Add
+`"preview": true` to see which identities move along. To keep two different owners on purpose,
+add `"certificate_only": true`.
+
+When a scan reads another certificate at an address, the old record says where and when it
+was replaced and links the new one, and the new certificate shows the old owner as a
+proposal. Accept it on the certificate page, or for several certificates at once from the
+certificate list. On the command line, `trstctl-cli certificates get <id>` shows it as
+`proposed_owner_id`, and `trstctl-cli owners assign` gives the certificate to that owner. A
+proposal ends as soon as the certificate has an owner.
+
+A certificate that serves several places counts as replaced only when none of them shows it
+any more: if a scan reaches one of ten servers, the record stays active for the other nine.
+A file on a host that still holds the certificate is such a place too. If a later scan meets
+the old certificate again, for example on a forgotten server behind a load balancer, it is
+active again.
+
 The certificate inventory (F1) is live today. Drive it from the CLI:
 
 ```sh
@@ -1818,6 +2213,20 @@ trstctl-cli certificates health
 # ingest a certificate you already have (idempotent)
 trstctl-cli certificates ingest -f ./server.pem
 ```
+
+In the console, use **Certificates → Add certificate** for a single public PEM.
+Review the owner and location before saving. The receipt shows the subject,
+fingerprint and owner returned by the server. If the saved owner differs from
+your choice or no owner is confirmed, check **Review certificate ownership**
+or ask someone with access to the owner directory. Saving the certificate
+does not confirm that its owner receives expiry alerts. **Add certificate**
+starts a fresh form for the next certificate.
+
+The certificate dashboard counts failures only from records your role can read.
+If identity records are missing, a directly matched failure remains visible as a
+minimum count. A missing data source also hides the combined outcomes chart.
+Check the relevant permissions and service availability before treating missing
+data as a successful deployment.
 
 Those map to the served REST routes `GET /api/v1/certificates`,
 `GET /api/v1/certificates/health`, and `POST /api/v1/certificates` (the latter
@@ -1839,6 +2248,7 @@ cat > segment.json <<'JSON'
 {"name":"edge","ranges":["10.0.0.0/24"],"staleness_hours":24,"excluded":false}
 JSON
 trstctl-cli discovery segments create -f segment.json
+trstctl-cli discovery segments list
 
 cat > source.json <<'JSON'
 {"kind":"network","name":"edge-tls","config":{"segment":"edge","targets":["10.0.0.10:443"],"allow_rfc1918":true}}
@@ -1853,6 +2263,16 @@ JSON
 trstctl-cli discovery runs start -f run.json
 trstctl-cli discovery runs get <run-id>
 ```
+
+To change a saved source, send its whole definition again, with the same kind:
+
+```sh
+trstctl-cli discovery sources update <source-id> -f source.json
+```
+
+Runs and findings stay with the source. A credential reference that you leave out is kept;
+send an empty string to remove it. Creating a source whose name already exists is refused
+unless the definition is the same as the saved one.
 
 Copy the run ID from the start response. Read that exact run until its status is
 `succeeded`. A `queued` or `running` response is still pending work; a `failed` run
@@ -1938,9 +2358,22 @@ When you find a credential you didn't expect, follow it into the
 [credential graph](graph-query-ai.md) to see what it can reach, or into
 [risk scoring](observability-and-risk.md) to see why it matters.
 
+### Delete a discovery source
+
+`trstctl-cli discovery sources delete <id> --findings keep|delete`, or **Delete source** under
+**Discovery**, stops a source and its schedules. `keep` leaves what it found, marked with the time
+the source was deleted; `delete` removes it. The name is free again for a new source.
+
+A thing that two sources find, or that discovery finds and trstctl already holds, is one row under
+**Identities**, which lists where else it was found.
+
+A cloud source is not ready when its endpoint is plain `http://` to anything but a loopback
+laboratory address, or an address the private-address guard blocks. Such a laboratory needs
+`allow_private_endpoint`, `private_egress_cidrs` and the tenant's private egress ceiling.
+
 ## Pitfalls & limits
 
-Certificate Transparency monitoring passes over a log entry it cannot parse instead of stopping that log, matches a watched hostname against a parent wildcard certificate, reads only the requested window of entries from a log, and shows a closed failure reason (unreachable, dns_failed, blocked_by_egress_policy, tls_failed, timeout, http_status_N, malformed_response) rather than transport text. Cloud certificate, secret-store, access-key, KMS and load-balancer readers stop at fixed page, item and tree-depth bounds and at a repeated page token, and network and SSH sweeps judge the address a hostname resolves to by the same reserved-range rules as a literal address.
+Certificate Transparency monitoring raises one alert for a certificate, however many logs hold it and whether it is the precertificate or the certificate; the alert names the logs. It passes over a log entry it cannot parse instead of stopping that log, matches a watched hostname against a parent wildcard certificate, reads only the requested window of entries from a log, and shows a closed failure reason (unreachable, dns_failed, blocked_by_egress_policy, tls_failed, timeout, http_status_N, malformed_response) rather than transport text. Cloud certificate, secret-store, access-key, KMS and load-balancer readers stop at fixed page, item and tree-depth bounds and at a repeated page token, and network and SSH sweeps judge the address a hostname resolves to by the same reserved-range rules as a literal address.
 
 Be precise about what runs in the server today versus what ships as tested library
 code awaiting control-plane wiring (this matters for an honest evaluation — see also
@@ -2002,7 +2435,7 @@ what it is.
   `manual`, plus metadata-only `ssh`, `secret_store`, `api_key`, and `agent`.
 - **Discovery source kinds (agent):** `filesystem`, `pkcs11`, `windows-store`,
   `k8s-secret`, `trust-store`, `private-key`.
-- **Agent inventory flags:** `--inventory-cert-roots`, `--inventory-os-trust-roots`,
+- **Agent inventory flags:** `--inventory-cert-roots`, `--inventory-rescan-every`, `--inventory-os-trust-roots`,
   `--inventory-java-trust-stores`, `--inventory-java-trust-store-password`,
   `--inventory-nss-trust-roots`, `--inventory-browser-trust-roots`,
   `--inventory-private-key-roots`, `--inventory-ssh-host-key-globs`,
@@ -2046,7 +2479,7 @@ previous counts. Run the relay on a domain-joined Windows host with
 another path) and enable `adcs.ca_database` in
 `agent_channel.claimable_job_kinds`. Automation uses `POST
 /api/v1/adcs/ca-database/collect` with `ca_config` and `relay_agent_id`
-(`discovery:write`) or `trstctl adcs ca-database collect -f read.json`, and
+(`discovery:write`) or `trstctl-cli adcs ca-database collect -f read.json`, and
 `GET /api/v1/adcs/ca-database` for the counts and reads.
 
 certutil signs in to the CA as the relay's own domain identity, so a caller
@@ -2073,7 +2506,7 @@ through the normal profile path; a profile that already has the name is refused.
 The domain comes from the publishing CA's observed DNS name unless you name a
 `dns_suffix`. Automation uses `POST /api/v1/posture/adcs/templates/modernize/preview`
 and `POST /api/v1/posture/adcs/templates/modernize` (`profiles:write`), or
-`trstctl posture adcs modernize-preview -f req.json` and `... modernize -f req.json`.
+`trstctl-cli posture adcs modernize-preview -f req.json` and `... modernize -f req.json`.
 
 The baseline is 90 days, ECDSA or RSA keys, and RSA of at least 2048 bits, and it can
 only be tightened (A160-L2): `max_validity_days` (1 to 90), `key_algorithms` (a non-empty
@@ -2133,8 +2566,13 @@ export as data: CSV with a header row, or JSON (an array, or an object with a
 `certificates` array), in the `trstctl.switching-export/v1` field set —
 `certificate_pem` or `fingerprint_sha256`, `common_name`, `sans`, `serial`,
 `issuer`, `not_after`, `folder` (a path such as `Root\Region\Team`),
-`application`, `owner_email`, `owner_name`, `renewal_window_days`,
-`key_algorithm` and `endpoints` (`host:port`, comma-separated). A column map
+`application`, `environment`, `owner_email`, `owner_name`, `renewal_window_days`,
+`key_algorithm` and `endpoints` (`host:port`, comma-separated). The preview names every
+column it does not know, with the closest known column when one is near, for example
+`"envirnoment" (closest known column: environment)`. An owner that the import creates takes the
+`application` and `environment` of the file, and an owner that names both is current as the file
+says. For an owner that names only one, or neither, the preview lists what is missing, and the
+owner stays unconfirmed until someone adds it and confirms it under **Ownership**. A column map
 renames the export's own column names, so nothing about the other product is
 ever needed: `{"Thumbprint": "fingerprint_sha256", "Valid To": "not_after"}`.
 An expiry outside UTC years 0001-9999 is marked `unparseable` in preview and
@@ -2145,6 +2583,18 @@ is not stored as a database timestamp.
 In **Certificates → Import inventory**, open the CSV or JSON report and select **Preview import**.
 The same file works with `trstctl-cli switching import preview --file report.csv`.
 Keep the original file through apply so the reviewed bytes and column mapping match.
+
+**Add a certificate the inventory lacks**
+
+Older versions recorded some certificates from a trstctl CA or the PKI secrets engine by serial
+number only. They are not in the inventory, so renewal and revocation cannot start from it. If you
+still have the public certificate file, open **Certificates → Import inventory**, go to **A certificate
+is missing from the inventory**, say where it was issued, paste the certificate or choose the file, and
+choose **Add to inventory**. trstctl checks that the CA signed it and that it recorded the serial
+number. If both hold, the certificate gets its row, with key custody left unknown. If not, the page
+says why and nothing changes. A certificate that is already in the inventory is reported as such. The
+same works with `trstctl-cli certificates inventory-managed-ca -f leaf.pem` and `inventory-pki-secret`.
+A certificate nobody kept stays serial evidence. You need permission to change certificates.
 
 The v0.7 beta can import public certificate inventory from VMware Avi and Akamai CPS.
 Keep deployment and renewal with the existing operator. Importing the report
@@ -2204,8 +2654,8 @@ name different routes for the same certificate, correct the export and preview i
 again. The handoff receipt keeps the previous names with the reviewed assignments.
 
 **Preview changes nothing.** Every row gets exactly one outcome — `mapped`,
-`mapped_with_gaps` (each gap named: no owner, no application, no folder policy,
-no endpoint, a folder with conflicting renewal settings), `duplicate` (naming
+`mapped_with_gaps` (each gap named: no owner, no application, no folder policy
+when other rows of the file have one, no endpoint, a folder with conflicting renewal settings), `duplicate` (naming
 the first row with the same certificate), `unparseable` (with the reason),
 `expired` (with the date), or `withheld` (with the reason). An expired
 certificate with a usable fingerprint and date enters inventory as history.
@@ -2246,6 +2696,14 @@ a fresh review. To add history from a completed older import, preview the
 file again, check the existing matches and apply with a new request key.
 The original receipt stays unchanged. An apply retried with the same `Idempotency-Key`
 resumes the same import rather than starting another.
+
+When MCP writes are enabled, an independent reviewer must approve the import.
+Check the row outcomes and new owner count in the review. Compare its
+`preview:sha256:…` evidence with the digest from the direct preview of the
+same file and column map or CA account order. The review omits names, owner
+addresses and the original data. A changed preview returns 409 before a
+new approval or execution. Preview again and submit the current digest
+with a fresh request key. Replaying a completed request returns its receipt.
 
 ```bash
 trstctl-cli switching import preview --file export.csv --column-map map.json
@@ -2306,6 +2764,13 @@ withdraws its queued deploys, pauses each identity's renewal on its target and
 returns the rows to watch-only; the receipt lists what trstctl issued. A later
 wave that moves the row again finds the same identity and resumes it.
 
+After rollback, check `GET /api/v1/switching/waves/{id}` or the import’s
+wave history. The optional `withdrawn` count records queued deployments
+withdrawn or recalled during the completed rollback request. Zero means
+that request found no queued work to withdraw. Older rollbacks omit the
+count because the historical event did not record it. Check the live
+endpoint separately to confirm which certificate it serves.
+
 To keep an existing signing authority, include its source and configured ID in
 the wave file, for example `"issuer": {"source": "external", "id": "orders-ca"}`.
 Review the selected authority and each included row before submitting the
@@ -2339,7 +2804,7 @@ The preview names the system that will generate each replacement's private key.
 A destination that relies on the control plane is excluded if tenant policy
 disables key generation there. The existing manager keeps renewing that row.
 Choose a destination that generates its own key, or have a tenant administrator
-review **Control-plane key generation** in **Admin → System → Configuration evidence**.
+review **Control-plane key generation** in **Operations → System health → Configuration evidence**.
 Changing that setting affects the tenant. Preview the handoff again after an
 authorized change.
 
@@ -2425,10 +2890,10 @@ and the graph's coverage statement.
 The same workflow is available through the existing CLI commands:
 
 ```sh
-trstctl discovery sources create -f source.json
-trstctl discovery sources preflight SOURCE_ID
-trstctl discovery runs start -f run.json
-trstctl discovery findings list --run_id RUN_ID
+trstctl-cli discovery sources create -f source.json
+trstctl-cli discovery sources preflight SOURCE_ID
+trstctl-cli discovery runs start -f run.json
+trstctl-cli discovery findings list --run_id RUN_ID
 ```
 
 `source.json` contains `kind`, `name` and `config`; `run.json` contains
@@ -2458,11 +2923,11 @@ For automation, write a public proposal body to a file (never credential values)
 {"finding_id":"<finding UUID>","action":"revoke_key","access_key_id":"<captured key ID>","writer_session_file_ref":"env:TRSTCTL_AWS_WRITER_SESSION_PATH","reason":"Workload replacement verified; retire this exact key","required_approvals":2}
 ```
 
-Use `trstctl access cloud changes propose --file proposal.json`,
-`trstctl access cloud changes list`, and `trstctl access cloud changes get <id>`.
+Use `trstctl-cli access cloud changes propose --file proposal.json`,
+`trstctl-cli access cloud changes list`, and `trstctl-cli access cloud changes get <id>`.
 Approve the returned approval request and exact digest through the existing
 approval commands or console. Then run
-`trstctl access cloud changes execute <id>`. Execution queues an outbox command;
+`trstctl-cli access cloud changes execute <id>`. Execution queues an outbox command;
 read the change again for its final result. A failed request can have an uncertain
 native effect: rescan before proposing recovery. A verified deletion does not
 supply replacement credentials or prove that a workload remains healthy.
@@ -2486,12 +2951,25 @@ permission for private sources.
 {"finding_id":"<user finding UUID>","action":"replace_key","access_key_id":"<captured key ID>","replacement_role_finding_id":"<role finding UUID>","replacement_provider_id":"workload-sts","replacement_role":"orders","ttl_seconds":900,"consumer":"orders-agent","consumer_subject":"<authenticated workload subject>","writer_session_file_ref":"env:TRSTCTL_AWS_WRITER_SESSION_PATH","reason":"Verify the temporary session before retiring this exact key","required_approvals":2}
 ```
 
-Use `trstctl access cloud changes propose --file replacement.json`, inspect the
+Use `trstctl-cli access cloud changes propose --file replacement.json`, inspect the
 returned exact intent, approve its digest through the human approval queue, and
 execute it with the same requester. The intent freezes both native identities,
 role authority, source configurations, provider revision, current secret version,
 consumer and actual authentication subject. Native role or policy drift blocks
 retirement. A provider restart requires a new approval.
+
+Choose a consumer label already used by the intended workload or an unused one.
+The service checks that assignment when you propose the replacement and again
+when you execute it. If another application claimed the label during review,
+execution returns HTTP 409. The current key remains in place and the approval
+remains unused. Check the delivery history, correct the label or reporter in
+a new proposal and submit it for review.
+
+Once execution has queued the replacement, the label for that secret is
+reserved for the approved subject. A report from another identity receives
+HTTP 403 even if it arrives first or the sender can write secrets. The
+other application can still report under its own label. Its report cannot
+confirm adoption for the approved workload.
 
 `preparing_replacement` means the durable child command is issuing, publishing and
 checking the temporary session. `waiting_adoption` names the exact next secret
@@ -2662,5 +3140,7 @@ The NHI inventory shows older attack-path findings with the same class-only reas
 ### Renew certificates from inventory
 
 Select up to 100 certificates and choose **Review renewal and deployment**. Review each certificate's fingerprint, managing identity, issuing authority and deployment target. The control plane checks the current signing profile, the owner's identity and the target revision again when you submit. A certificate discovered on a device needs a reviewed handoff before it can be renewed here.
+
+When a separate responder owns the certificate, the preview includes their ID in `selected_renewal.certificate_owner_id`. The application owner remains in `owner_id`. Reassigning the certificate requires a fresh review. When the control plane issues the selected replacement, it records the same responder on the new certificate. If the review shows no deployment target, arrange installation with the key holder and check the certificate that the live service presents.
 
 The console reports a result for each certificate. If its policy requires approval, open its request and return after the required reviewers approve. Repeating the same command reuses the receipt. If the destination or certificate changes, open a new preview. A queued renewal is visible in the managing identity's activity. Confirm the successor fingerprint in delivery evidence and on the endpoint before retiring the predecessor.

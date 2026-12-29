@@ -6,6 +6,15 @@ services:
       TRSTCTL_FIPS: ${TRSTCTL_LAB_FIPS_REQUIRED:-0}
 
   trstctl:
+    # The listener agent shares this network namespace and /etc/hosts.
+    # Discovery needs the DNS name to ask for the application's certificate.
+    extra_hosts:
+      - "apache.partner-lab.example.com:127.0.0.1"
+      - "nginx.partner-lab.example.com:127.0.0.1"
+      - "haproxy.partner-lab.example.com:127.0.0.1"
+      - "caddy.partner-lab.example.com:127.0.0.1"
+      - "traefik.partner-lab.example.com:127.0.0.1"
+      - "postgresql.partner-lab.example.com:127.0.0.1"
     networks:
       default: {}
       lab-dns: {}
@@ -278,6 +287,7 @@ services:
     volumes:
       - ./lab/dns-provider.mjs:/lab/dns-provider.mjs:ro
       - ./lab/journey-runner.mjs:/lab/journey-runner.mjs:ro
+      - ./lab/listener-discovery.mjs:/lab/listener-discovery.mjs:ro
       - ./lab/retained-binding.mjs:/lab/retained-binding.mjs:ro
       - ./lab/delivery-selection.mjs:/lab/delivery-selection.mjs:ro
       - ./lab/journey-matrix.json:/lab/journey-matrix.json:ro

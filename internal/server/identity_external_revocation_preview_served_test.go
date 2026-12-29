@@ -62,6 +62,9 @@ func TestServedIdentityRevocationPreviewNamesUnsupportedRecordedExternalCA(t *te
 	}
 	var preview struct {
 		Ready                  bool     `json:"ready"`
+		ObservedStatus         string   `json:"observed_status"`
+		Prerequisites          []string `json:"prerequisites"`
+		VerificationSteps      []string `json:"verification_steps"`
 		Warnings               []string `json:"warnings"`
 		PreviewWrites          []string `json:"preview_writes"`
 		PreviewExternalEffects []string `json:"preview_external_effects"`
@@ -93,6 +96,14 @@ func TestServedIdentityRevocationPreviewNamesUnsupportedRecordedExternalCA(t *te
 	if err := h.srv.orch.Transition(ctx, h.tenant, supported.ID, orchestrator.StateIssued, "test supported issuance"); err != nil {
 		t.Fatal(err)
 	}
+	// No keyed signing request exists for this lifecycle edge. Before a
+	// recorded delivery links a leaf, the uncertainty must remain visible.
+	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/identities/"+supported.ID+"/transitions/preview", token,
+		map[string]any{"to": "revoked", "reason": "cessationOfOperation"})
+	if status != http.StatusOK || json.Unmarshal(body, &preview) != nil || preview.ObservedStatus != store.IdentityIssuanceUnconfirmed ||
+		!strings.Contains(strings.Join(preview.Warnings, " "), "no linked certificate") {
+		t.Errorf("untracked signing with no certificate needs an explicit warning: %s", body)
+	}
 	supportedCert := recordRevocationTestLeaf(t, fixture, owner.ID, supported.Name, "selected-vault", "preview-supported-issuer", "")
 	if _, err := h.srv.orch.RecordConnectorDelivery(ctx, h.tenant, store.ConnectorDeliveryReceipt{
 		IdentityID: &supported.ID, Destination: "connector.deploy", Connector: "apache", Target: "supported-preview-canary",
@@ -104,5 +115,10 @@ func TestServedIdentityRevocationPreviewNamesUnsupportedRecordedExternalCA(t *te
 		map[string]any{"to": "revoked", "reason": "cessationOfOperation"})
 	if status != http.StatusOK || json.Unmarshal(body, &preview) != nil || !preview.Ready || len(preview.Warnings) != 0 {
 		t.Fatalf("revocable recorded external CA was not ready: status=%d body=%s", status, body)
+	}
+	if preview.ObservedStatus != store.IdentityIssuanceUnconfirmed ||
+		strings.Contains(strings.Join(preview.Prerequisites, " "), "accepted signing request") ||
+		!strings.Contains(strings.Join(preview.VerificationSteps, " "), "exact certificate") {
+		t.Fatal("a linked delivery must identify the exact revocation target without fabricating an original signing receipt")
 	}
 }

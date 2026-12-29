@@ -16,7 +16,7 @@ import (
 // secret.Buffer.Bytes() hands the caller a slice into the locked region and releases the
 // buffer lock BEFORE the caller dereferences it, so a concurrent Destroy can wipe and (on
 // Linux) munmap that region while the caller is still reading it. Every private key this
-// package holds is custodied by the isolated signer -- cmd/trstctl-signer/ee_attach.go
+// package holds is custodied by the isolated signer -- cmd/trstctl-signer/attach_families.go
 // attaches signing.WithKeyFactory(NewSignerKeyFactory()) -- and the signer serves Sign and
 // DestroyKey concurrently, which is exactly the case Bytes() is documented as unsafe for.
 // The correct read is secret.Buffer.Use, which holds the read side of the buffer lock for

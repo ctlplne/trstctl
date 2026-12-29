@@ -134,7 +134,7 @@ func startVerifiedMisusePostgres(dir string) (string, func() error, error) {
 		return "", nil, err
 	}
 	archive := filepath.Join(os.TempDir(), "trstctl-pg-bin", fmt.Sprintf("embedded-postgres-binaries-%s-%s-%s.txz", identity.OS, identity.Arch, manifest.PostgresVersion))
-	pg, err := embeddedpostgres.NewVerifiedDatabase(embeddedpostgres.DefaultConfig().Version(identity.Version).Port(uint32(port)).DataPath(filepath.Join(dir, "db")).CachePath(cache.Path()).ArchiveSourcePath(archive).StartParameters(map[string]string{"listen_addresses": "127.0.0.1", "unix_socket_directories": ""}).Logger(io.Discard).StartTimeout(90*time.Second), identity)
+	pg, err := embeddedpostgres.NewVerifiedDatabase(embeddedpostgres.DefaultConfig().Ephemeral().Version(identity.Version).Port(uint32(port)).DataPath(filepath.Join(dir, "db")).CachePath(cache.Path()).ArchiveSourcePath(archive).StartParameters(map[string]string{"listen_addresses": "127.0.0.1", "unix_socket_directories": ""}).Logger(io.Discard).StartTimeout(90*time.Second), identity)
 	if err != nil {
 		return "", nil, errors.Join(err, cache.Close())
 	}

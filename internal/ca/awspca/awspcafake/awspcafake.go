@@ -104,6 +104,8 @@ func validityToTTL(v awspca.Validity) time.Duration {
 		return 365 * 24 * time.Hour
 	}
 	switch v.Type {
+	case "ABSOLUTE":
+		return time.Until(time.Unix(v.Value, 0))
 	case "MONTHS":
 		return time.Duration(v.Value) * 30 * 24 * time.Hour
 	case "YEARS":

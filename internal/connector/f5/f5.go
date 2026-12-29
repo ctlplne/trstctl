@@ -13,10 +13,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"trstctl.com/trstctl/internal/connector"
@@ -27,12 +28,14 @@ import (
 
 // Connector deploys certificates to an F5 BIG-IP over iControl REST.
 type Connector struct {
-	baseURL string // the management base, e.g. "https://bigip.example"
-	host    string // host[:port] of baseURL, for the net.dial grant
-	profile string // the Client SSL profile to bind
-	name    string // the crypto object base name (default: the profile)
-	user    string
-	pass    []byte
+	saveDevice bool
+	baseURL    string // the management base, e.g. "https://bigip.example"
+	host       string // host[:port] of baseURL, for the net.dial grant
+	profile    string // the Client SSL profile to bind
+	slot       string // selected existing certKeyChain entry
+	name       string // the crypto object base name (default: the profile)
+	user       string
+	pass       []byte
 }
 
 var _ connector.Connector = (*Connector)(nil)
@@ -83,7 +86,7 @@ func (c *Connector) Capabilities() pluginhost.Grant {
 
 // Deploy uploads the certificate and key, installs them, and binds them to the
 // Client SSL profile.
-func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connector.Deployment) error {
+func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connector.Deployment) (err error) {
 	// The object name carries the certificate's fingerprint (epic D4), so a
 	// second deployment installs a SECOND crypto object rather than overwriting
 	// the first. That is what leaves a predecessor on the appliance for
@@ -95,25 +98,129 @@ func (c *Connector) Deploy(ctx context.Context, sb connector.Sandbox, dep connec
 	base := connector.DeployedObjectName(c.name, dep.Fingerprint)
 	certName := base + ".crt"
 	keyName := base + ".key"
+	leaf, issuers := connector.SplitChain(dep.CertPEM)
+	chainName := ""
+	if issuers != nil {
+		chainName = base + chainSuffix
+	}
+	before, err := c.readProfile(ctx, sb, c.profile)
+	if errors.Is(err, errProfileMissing) && c.slot == "" {
+		err = connector.CheckKeyStorage(connector.KeyReading{Storage: connector.KeyUnknown, Why: connector.KeyReadNotFound,
+			Device: c.host, Binding: "the client SSL profile " + c.profile}, dep.SoftwareKeyAllowed)
+		if err == nil {
+			err = errProfileMissing
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("f5: inspect profile before upload: %w", err)
+	}
+	if err := before.checkSiblingObjects(certName, keyName); err != nil {
+		return err
+	}
+	if err := c.refuseKeyChange(ctx, sb, before, dep.SoftwareKeyAllowed); err != nil {
+		return err
+	}
 
-	if err := c.call(ctx, sb, http.MethodPost, "/mgmt/shared/file-transfer/uploads/"+certName, "application/octet-stream", dep.CertPEM); err != nil {
-		return fmt.Errorf("f5: upload certificate: %w", err)
+	// What is uploaded stays in the BIG-IP's download folder, the key in the
+	// clear, until it is removed. It is removed however the deployment ends.
+	var uploaded []string
+	defer func() { err = errors.Join(err, c.removeUploads(ctx, sb, uploaded)) }()
+	files := []struct {
+		kind, name string
+		data       []byte
+	}{{"cert", certName, leaf}, {"key", keyName, dep.KeyPEM}, {"cert", chainName, issuers}}
+	for _, file := range files {
+		if file.name == "" {
+			continue
+		}
+		uploaded = append(uploaded, file.name)
+		if err := c.upload(ctx, sb, file.name, file.data); err != nil {
+			return fmt.Errorf("f5: upload %q: %w", file.name, err)
+		}
 	}
-	if err := c.call(ctx, sb, http.MethodPost, "/mgmt/shared/file-transfer/uploads/"+keyName, "application/octet-stream", dep.KeyPEM); err != nil {
-		return fmt.Errorf("f5: upload key: %w", err)
+	for _, file := range files {
+		if file.name == "" {
+			continue
+		}
+		if err := c.install(ctx, sb, file.kind, file.name); err != nil {
+			return fmt.Errorf("f5: install %q: %w", file.name, err)
+		}
 	}
-	if err := c.callJSON(ctx, sb, http.MethodPost, "/mgmt/tm/sys/crypto/cert", map[string]string{
-		"command": "install", "name": certName, "from-local-file": "/var/config/rest/downloads/" + certName,
-	}); err != nil {
-		return fmt.Errorf("f5: install certificate: %w", err)
-	}
-	if err := c.callJSON(ctx, sb, http.MethodPost, "/mgmt/tm/sys/crypto/key", map[string]string{
-		"command": "install", "name": keyName, "from-local-file": "/var/config/rest/downloads/" + keyName,
-	}); err != nil {
-		return fmt.Errorf("f5: install key: %w", err)
-	}
-	if err := c.bindProfile(ctx, sb, base, certName, keyName); err != nil {
+	if err := c.bindProfile(ctx, sb, &before, dep.SoftwareKeyAllowed, base, certName, keyName, chainName); err != nil {
 		return fmt.Errorf("f5: bind to profile %q: %w", c.profile, err)
+	}
+	return nil
+}
+
+// chainSuffix ends the name of the object that holds a certificate's issuers.
+const chainSuffix = ".chain.crt"
+
+// install makes a crypto object out of an uploaded file.
+func (c *Connector) install(ctx context.Context, sb connector.Sandbox, kind, name string) error {
+	return c.callJSON(ctx, sb, http.MethodPost, "/mgmt/tm/sys/crypto/"+kind, map[string]string{
+		"command": "install", "name": name, "from-local-file": downloadDir + name,
+	})
+}
+
+// downloadDir is where the upload worker leaves a file.
+const downloadDir = "/var/config/rest/downloads/"
+
+var plainFileName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// removeUploads deletes what was uploaded. Deleting runs a command on the
+// BIG-IP, which not every account may do; such an account overwrites the file,
+// so that no key is left in it either way.
+func (c *Connector) removeUploads(ctx context.Context, sb connector.Sandbox, names []string) error {
+	ctx = context.WithoutCancel(ctx)
+	var left []string
+	for _, name := range names {
+		if plainFileName.MatchString(name) && c.unixRemove(ctx, sb, downloadDir+name) == nil {
+			continue
+		}
+		if c.upload(ctx, sb, name, []byte("\n")) != nil {
+			left = append(left, downloadDir+name)
+		}
+	}
+	if len(left) == 0 {
+		return nil
+	}
+	return fmt.Errorf("f5: uploaded files could not be removed, among them perhaps a private key; "+
+		"run this on the BIG-IP: rm -f %s", strings.Join(left, " "))
+}
+
+// unixRemove runs rm on one file.
+func (c *Connector) unixRemove(ctx context.Context, sb connector.Sandbox, file string) error {
+	return c.unixRun(ctx, sb, "unix-rm", file)
+}
+
+// unixRun runs one of the file commands. The answer is 200 also when the
+// command failed, with what it said in commandResult.
+func (c *Connector) unixRun(ctx context.Context, sb connector.Sandbox, command, args string) error {
+	body, err := json.Marshal(map[string]string{"command": "run", "utilCmdArgs": args})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/mgmt/tm/util/"+command, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", c.basicAuth())
+	resp, err := sb.Request(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	data, err := secret.ReadBounded(resp.Body, 64<<10)
+	if err != nil {
+		return err
+	}
+	defer secret.Wipe(data)
+	var answer struct {
+		Result string `json:"commandResult"`
+	}
+	if resp.StatusCode != http.StatusOK || (len(data) > 0 && json.Unmarshal(data, &answer) != nil) || answer.Result != "" {
+		return fmt.Errorf("f5: %s was refused", command)
 	}
 	return nil
 }
@@ -150,20 +257,17 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 	if err := c.mustExist(ctx, sb, "/mgmt/tm/sys/crypto/key/"+url.PathEscape(keyName)); err != nil {
 		return fmt.Errorf("f5: predecessor key %q: %w", keyName, err)
 	}
-	if err := c.bindProfile(ctx, sb, base, certName, keyName); err != nil {
+	chainName := base + chainSuffix
+	switch err := c.mustExist(ctx, sb, "/mgmt/tm/sys/crypto/cert/"+url.PathEscape(chainName)); {
+	case errors.Is(err, connector.ErrNoPredecessorInstalled):
+		chainName = ""
+	case err != nil:
+		return fmt.Errorf("f5: predecessor chain %q: %w", chainName, err)
+	}
+	if err := c.bindProfile(ctx, sb, nil, rb.SoftwareKeyAllowed, base, certName, keyName, chainName); err != nil {
 		return fmt.Errorf("f5: re-bind profile %q to predecessor: %w", c.profile, err)
 	}
 	return nil
-}
-
-// bindProfile points the Client SSL profile at a named cert/key pair. Deploy
-// and Rollback share it so the two cannot drift into binding differently — a
-// rollback that bound a profile in a subtly different shape than a deploy would
-// be a second code path nobody exercises until an incident.
-func (c *Connector) bindProfile(ctx context.Context, sb connector.Sandbox, chainName, certName, keyName string) error {
-	return c.callJSON(ctx, sb, http.MethodPatch, "/mgmt/tm/ltm/profile/client-ssl/"+c.profile, map[string]any{
-		"certKeyChain": []map[string]string{{"name": chainName, "cert": certName, "key": keyName}},
-	})
 }
 
 // mustExist reports ErrNoPredecessorInstalled when the object is absent, and
@@ -193,6 +297,24 @@ func (c *Connector) mustExist(ctx context.Context, sb connector.Sandbox, path st
 	return nil
 }
 
+// maxUpload is the largest file the upload worker takes in one piece.
+const maxUpload = 1 << 20
+
+// upload sends one file to the BIG-IP's upload directory in a single piece.
+// The worker takes the byte range of the piece as start-end/size.
+func (c *Connector) upload(ctx context.Context, sb connector.Sandbox, name string, data []byte) error {
+	if len(data) == 0 || len(data) > maxUpload {
+		return fmt.Errorf("f5: %q is %d bytes; an upload is 1 to %d bytes", name, len(data), maxUpload)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/mgmt/shared/file-transfer/uploads/"+name, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Content-Range", fmt.Sprintf("0-%d/%d", len(data)-1, len(data)))
+	return c.send(sb, req)
+}
+
 func (c *Connector) callJSON(ctx context.Context, sb connector.Sandbox, method, path string, payload any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -203,11 +325,23 @@ func (c *Connector) callJSON(ctx context.Context, sb connector.Sandbox, method, 
 }
 
 func (c *Connector) call(ctx context.Context, sb connector.Sandbox, method, path, contentType string, body []byte) error {
+	return c.callConditional(ctx, sb, method, path, contentType, body, "")
+}
+
+func (c *Connector) callConditional(ctx context.Context, sb connector.Sandbox, method, path, contentType string, body []byte, etag string) error {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", contentType)
+	if len(etag) >= 2 && etag[0] == '"' && etag[len(etag)-1] == '"' && !strings.Contains(etag[1:len(etag)-1], `"`) {
+		req.Header.Set("If-Match", etag)
+	}
+	return c.send(sb, req)
+}
+
+// send authenticates one request and treats any non-2xx answer as a failure.
+func (c *Connector) send(sb connector.Sandbox, req *http.Request) error {
 	if c.user != "" || len(c.pass) > 0 {
 		req.Header.Set("Authorization", c.basicAuth())
 	}
@@ -253,54 +387,26 @@ func (c *Connector) basicAuth() string {
 // of the API and not a shortcut: a family whose names did not carry it would
 // have to report an empty fingerprint and be classified unknown.
 func (c *Connector) Readback(ctx context.Context, sb connector.Sandbox, target string) (connector.Installed, error) {
-	profile := target
-	if profile == "" {
-		profile = c.profile
+	if target == "" {
+		target = c.profile
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		c.baseURL+"/mgmt/tm/ltm/profile/client-ssl/"+url.PathEscape(profile), nil)
+	p, err := c.readProfile(ctx, sb, target)
+	if err == errProfileMissing && c.slot == "" {
+		return connector.Installed{}, nil
+	}
 	if err != nil {
 		return connector.Installed{}, err
 	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", c.basicAuth())
-
-	resp, err := sb.Request(req)
+	// A key read that fails must not hide what the profile serves.
+	key, err := c.boundKey(ctx, sb, target, p)
 	if err != nil {
-		return connector.Installed{}, fmt.Errorf("f5: read back profile %q: %w", profile, err)
+		key.Storage, key.Why = connector.KeyUnknown, connector.KeyReadFailed
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusNotFound {
-		// The profile itself is absent. Distinct from "present and bound to
-		// something else": one is a configuration that does not exist, the other
-		// is a binding that did not move.
-		return connector.Installed{}, nil
+	if p.index < 0 {
+		return connector.Installed{ObjectName: target, Key: &key}, nil
 	}
-	if resp.StatusCode/100 != 2 {
-		_ = secret.DrainBounded(resp.Body, 4<<10)
-		return connector.Installed{}, fmt.Errorf("f5: read back profile %q: status %d (response body redacted)",
-			profile, resp.StatusCode)
-	}
-	var body struct {
-		CertKeyChain []struct {
-			Cert string `json:"cert"`
-		} `json:"certKeyChain"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
-		return connector.Installed{}, fmt.Errorf("f5: decode profile %q: %w", profile, err)
-	}
-	if len(body.CertKeyChain) == 0 || body.CertKeyChain[0].Cert == "" {
-		// A profile with no chain is a real state on a BIG-IP, and it is not
-		// ours — reporting it as bound-to-nothing rather than as absent keeps
-		// the two apart for the classifier.
-		return connector.Installed{ObjectName: profile}, nil
-	}
-	object := body.CertKeyChain[0].Cert
-	return connector.Installed{
-		Fingerprint: connector.FingerprintFromObjectName(object),
-		ObjectName:  object,
-		Bound:       true,
-	}, nil
+	object := p.Chains[p.index].Cert
+	return connector.Installed{ObjectName: object, Bound: true, Fingerprint: connector.FingerprintFromObjectName(object), Key: &key}, nil
 }
 
 // Takedown removes the fingerprint-named crypto cert and key objects a deploy
@@ -313,12 +419,21 @@ func (c *Connector) Takedown(ctx context.Context, sb connector.Sandbox, td conne
 	base := connector.RollbackObjectName(c.name, td.Fingerprint)
 	certName := base + ".crt"
 	keyName := base + ".key"
-	installed, err := c.Readback(ctx, sb, td.Target)
+	job := strings.TrimSpace(td.KeyObject)
+	if job != "" && !connector.IsApplianceKeyObjectName(job) {
+		return fmt.Errorf("f5: invalid job key object")
+	}
+	p, err := c.readProfile(ctx, sb, c.profile)
 	if err != nil {
 		return fmt.Errorf("f5: read back profile before takedown: %w", err)
 	}
-	if installed.Bound && installed.ObjectName == certName {
-		return connector.ErrTakedownObjectBound
+	for _, b := range p.Chains {
+		if unqualified(b.Cert) == certName || unqualified(b.Chain) == certName || unqualified(b.Chain) == base+chainSuffix || unqualified(b.Key) == keyName || (job != "" && unqualified(b.Key) == job+".key") {
+			return connector.ErrTakedownObjectBound
+		}
+	}
+	if err := c.refuseKeyRemoval(ctx, sb, keyName, job); err != nil {
+		return err
 	}
 	certFound, err := c.deleteObject(ctx, sb, "/mgmt/tm/sys/crypto/cert/"+url.PathEscape(certName))
 	if err != nil {
@@ -328,12 +443,12 @@ func (c *Connector) Takedown(ctx context.Context, sb connector.Sandbox, td conne
 	if err != nil {
 		return fmt.Errorf("f5: remove key object %q: %w", keyName, err)
 	}
+	if _, err := c.deleteObject(ctx, sb, "/mgmt/tm/sys/crypto/cert/"+url.PathEscape(base+chainSuffix)); err != nil {
+		return fmt.Errorf("f5: remove chain object %q: %w", base+chainSuffix, err)
+	}
 	// ISE-O1: a key the BIG-IP generated lives in the job's own key object,
 	// with the CSR it made; both go with the certificate.
-	if object := strings.TrimSpace(td.KeyObject); object != "" {
-		if !connector.IsApplianceKeyObjectName(object) {
-			return fmt.Errorf("f5: %q is not a job's key object", object)
-		}
+	if object := job; object != "" {
 		jobKeyFound, err := c.deleteObject(ctx, sb, "/mgmt/tm/sys/crypto/key/"+url.PathEscape(object+".key"))
 		if err != nil {
 			return fmt.Errorf("f5: remove the appliance key object %q: %w", object+".key", err)
@@ -346,6 +461,30 @@ func (c *Connector) Takedown(ctx context.Context, sb connector.Sandbox, td conne
 	}
 	if !certFound && !keyFound {
 		return connector.ErrTakedownNotInstalled
+	}
+	return c.saveConfiguration(ctx, sb)
+}
+
+// refuseKeyRemoval reads each key object a takedown would delete. Deleting one
+// that is in the FIPS card deletes the key in the card, and one whose place the
+// device does not tell may be there, so only a software key, or none, goes.
+func (c *Connector) refuseKeyRemoval(ctx context.Context, sb connector.Sandbox, keyName, job string) error {
+	names := []string{keyName}
+	if job != "" {
+		names = append(names, job+".key")
+	}
+	for _, name := range names {
+		reading, err := c.boundKey(ctx, sb, c.profile, profileState{Chains: []binding{{Key: name}}})
+		if err != nil {
+			return err
+		}
+		reading.Binding = ""
+		if reading.Why == connector.KeyReadNotFound {
+			continue
+		}
+		if err := connector.CheckKeyStorage(reading, false); err != nil {
+			return fmt.Errorf("f5: the key object was not deleted: %w", err)
+		}
 	}
 	return nil
 }
@@ -389,9 +528,8 @@ func (c *Connector) RollbackLegacy(ctx context.Context, sb connector.Sandbox, rb
 	if err := c.mustExist(ctx, sb, "/mgmt/tm/sys/crypto/key/"+url.PathEscape(keyName)); err != nil {
 		return fmt.Errorf("f5: legacy key %q: %w", keyName, err)
 	}
-	if err := c.bindProfile(ctx, sb, base, certName, keyName); err != nil {
+	if err := c.bindProfile(ctx, sb, nil, rb.SoftwareKeyAllowed, base, certName, keyName, ""); err != nil {
 		return fmt.Errorf("f5: re-bind profile %q to legacy object: %w", c.profile, err)
 	}
-	_ = rb
 	return nil
 }

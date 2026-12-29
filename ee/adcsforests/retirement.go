@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: LicenseRef-trstctl-EE
+
+package adcsforests
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/store"
+)
+
+// Remaining is a certificate that still depends on an old authority.
+type Remaining struct {
+	Serial     string    `json:"serial"`
+	CommonName string    `json:"common_name"`
+	Requester  string    `json:"enrolled_by"`
+	NotAfter   time.Time `json:"not_after"`
+	Places     []string  `json:"places"`
+	// Accepted is the reason somebody gave for leaving it at the old authority.
+	Accepted   string `json:"accepted_reason,omitempty"`
+	AcceptedBy string `json:"accepted_by,omitempty"`
+}
+
+// AuthorityRetirement is one old authority of a program.
+type AuthorityRetirement struct {
+	ForestID  string      `json:"forest_id"`
+	Forest    string      `json:"forest"`
+	Authority string      `json:"ca_config"`
+	Reach     Reach       `json:"reach"`
+	Criteria  []Criterion `json:"criteria"`
+	Ready     bool        `json:"ready"`
+	// Remaining lists what was not moved.
+	Remaining []Remaining `json:"remaining"`
+	RetiredAt *time.Time  `json:"retired_at,omitempty"`
+	RetiredBy string      `json:"retired_by,omitempty"`
+	// IssuedSince counts certificates the authority issued after it was retired.
+	IssuedSince int `json:"issued_since_retirement"`
+}
+
+// Retirement is every old authority of a program.
+type Retirement struct {
+	Authorities []AuthorityRetirement `json:"authorities"`
+}
+
+type exception struct{ reason, by string }
+
+type retired struct {
+	at            time.Time
+	by            string
+	lastRequestID int
+	criteria      []Criterion
+}
+
+func (s *Service) decisions(ctx context.Context, tenantID, programID string) (map[string]exception, map[string]retired, error) {
+	exceptions, retirements := map[string]exception{}, map[string]retired{}
+	err := s.Store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT forest_id::text, ca_config, serial, reason, accepted_by FROM adcs_exceptions
+			WHERE tenant_id = $1 AND program_id = $2`, tenantID, programID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var forest, config, serial string
+			var x exception
+			if err := rows.Scan(&forest, &config, &serial, &x.reason, &x.by); err != nil {
+				return err
+			}
+			exceptions[forest+"\x00"+config+"\x00"+serial] = x
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		done, err := tx.Query(ctx, `SELECT forest_id::text, ca_config, retired_at, retired_by, last_request_id, criteria FROM adcs_retirements
+			WHERE tenant_id = $1 AND program_id = $2`, tenantID, programID)
+		if err != nil {
+			return err
+		}
+		defer done.Close()
+		for done.Next() {
+			var forest, config string
+			var r retired
+			var criteria []byte
+			if err := done.Scan(&forest, &config, &r.at, &r.by, &r.lastRequestID, &criteria); err != nil {
+				return err
+			}
+			if err := json.Unmarshal(criteria, &r.criteria); err != nil {
+				return err
+			}
+			retirements[forest+"\x00"+config] = r
+		}
+		return done.Err()
+	})
+	return exceptions, retirements, err
+}
+
+// authority judges one group's authority against every criterion, from what is
+// known now.
+func (s *Service) authority(ctx context.Context, moves Moves, tenantID string, state groupState, exceptions map[string]exception) (AuthorityRetirement, int, error) {
+	g := state.view.Group
+	out := AuthorityRetirement{ForestID: g.ForestID, Forest: state.view.Forest, Authority: g.CAConfig, Reach: state.view.Reach, Remaining: []Remaining{}}
+	forest, err := s.Forest(ctx, tenantID, g.ForestID)
+	if err != nil {
+		return out, 0, err
+	}
+	name := caName(g.CAConfig)
+	add := func(criterion, met, unmet, step string, ok bool) {
+		c := Criterion{Name: criterion, Met: ok, Detail: met}
+		if !ok {
+			c.Detail, c.Step = unmet, step
+		}
+		out.Criteria = append(out.Criteria, c)
+	}
+
+	add("forest_known", "The forest was read and its relay is connected.", strings.TrimSpace("The forest is unknown. "+state.view.Reach.Why),
+		"Restore the relay or the CA in "+forest.DNSName+", then choose Read now on the forest.", state.view.Reach.Known)
+
+	moved := map[string]bool{}
+	unsettled := 0
+	for _, move := range state.record.Moves {
+		if move.RolledBack {
+			continue
+		}
+		status, started, err := moves.IssuerMoveStatus(ctx, tenantID, move.ID)
+		if err != nil {
+			return out, 0, err
+		}
+		if !started {
+			continue
+		}
+		fingerprints := map[string]string{}
+		for _, site := range move.Sites {
+			fingerprints[site.Key] = strings.ToLower(site.Fingerprint)
+		}
+		for _, site := range status.Sites {
+			if site.State == "served" {
+				moved[fingerprints[site.Key]] = true
+			} else {
+				unsettled++
+			}
+		}
+	}
+	waiting, unplaced, lastID := 0, 0, 0
+	for _, c := range state.certificates {
+		lastID = max(lastID, c.RequestID)
+		if moved[strings.ToLower(c.Fingerprint)] {
+			continue
+		}
+		places := []string{}
+		for _, site := range c.placed() {
+			places = append(places, site.Name+" at "+site.Place)
+		}
+		item := Remaining{Serial: c.Serial, CommonName: c.CommonName, Requester: c.Requester, NotAfter: c.NotAfter, Places: places}
+		if x, ok := exceptions[g.ForestID+"\x00"+g.CAConfig+"\x00"+c.Serial]; ok {
+			item.Accepted, item.AcceptedBy = x.reason, x.by
+		} else if len(places) > 0 {
+			waiting++
+		} else {
+			unplaced++
+		}
+		out.Remaining = append(out.Remaining, item)
+	}
+	add("sites_moved", "Every certificate found at a site serves the new authority's certificate or was accepted as left behind.",
+		plural(waiting, "certificate is", "certificates are")+" still installed from "+name+", and "+plural(unsettled, "site of a move is", "sites of a move are")+" not yet checked.",
+		"Start the group's wave, or fix the failed sites and choose Continue. Accept what will be left behind, with a reason.",
+		waiting == 0 && unsettled == 0)
+	add("unplaced_settled", "No certificate is left whose place nobody knows.",
+		plural(unplaced, "certificate was", "certificates were")+" not found at any site.",
+		"Scan the hosts of "+forest.DNSName+" with an agent so that they are found, revoke them at "+name+", or accept each one with a reason.",
+		unplaced == 0)
+
+	seen, err := s.postureOf(ctx, tenantID, forest.SourceID)
+	if err != nil {
+		return out, 0, err
+	}
+	published, observed := seen.published(g.CAConfig)
+	templates := strings.Join(published, ", ")
+	unmet := name + " still publishes: " + templates + "."
+	step := "On the server of " + name + ", open certsrv.msc, choose Certificate Templates and delete each of: " + templates +
+		". This removes them from the CA only. Then run the forest's AD CS discovery source again."
+	if !observed {
+		unmet = "Discovery has not observed " + name + ", so what it publishes is unknown."
+		step = "Run the forest's AD CS discovery source, then read this page again."
+	}
+	add("no_templates_published", name+" publishes no certificate template.", unmet, step, observed && len(published) == 0)
+
+	pending, err := s.Store.GetADCSPendingRequests(ctx, tenantID, g.CAConfig)
+	if err != nil && !errors.Is(err, store.ErrADCSPendingRequestsNotRead) {
+		return out, 0, err
+	}
+	read := err == nil
+	unmet = plural(len(pending.Requests), "request waits", "requests wait") + " for a decision at " + name + "."
+	step = "Approve or deny each pending request on the Posture page, or in certsrv.msc under Pending Requests, then read the CA database again."
+	if !read {
+		unmet = "The pending requests of " + name + " have not been read."
+		step = "On the Posture page, read the CA database of " + g.CAConfig + " with the forest's relay."
+	}
+	add("no_pending_requests", "No request waits at "+name+".", unmet, step, read && len(pending.Requests) == 0)
+
+	out.Ready = !slices.ContainsFunc(out.Criteria, func(c Criterion) bool { return !c.Met })
+	return out, lastID, nil
+}
+
+func (s *Service) retirement(ctx context.Context, moves Moves, tenantID string, p Program) (Retirement, []int, error) {
+	states, err := s.states(ctx, moves, tenantID, p)
+	if err != nil {
+		return Retirement{}, nil, err
+	}
+	exceptions, retirements, err := s.decisions(ctx, tenantID, p.ID)
+	if err != nil {
+		return Retirement{}, nil, err
+	}
+	out, last := Retirement{Authorities: []AuthorityRetirement{}}, []int{}
+	for _, state := range states {
+		a, lastID, err := s.authority(ctx, moves, tenantID, state, exceptions)
+		if err != nil {
+			return out, nil, err
+		}
+		if r, ok := retirements[a.ForestID+"\x00"+a.Authority]; ok {
+			at := r.at
+			a.RetiredAt, a.RetiredBy, a.Criteria, a.Ready = &at, r.by, r.criteria, false
+			for _, c := range state.certificates {
+				if c.RequestID > r.lastRequestID {
+					a.IssuedSince++
+				}
+			}
+		}
+		out.Authorities = append(out.Authorities, a)
+		last = append(last, lastID)
+	}
+	return out, last, nil
+}
+
+// Retirement says for each old authority of a program what still depends on it.
+func (s *Service) Retirement(ctx context.Context, moves Moves, tenantID, programID string) (Retirement, error) {
+	p, err := s.program(ctx, tenantID, programID)
+	if err != nil {
+		return Retirement{}, err
+	}
+	out, _, err := s.retirement(ctx, moves, tenantID, p)
+	return out, err
+}
+
+// ExceptionRequest accepts a certificate that stays at the old authority.
+type ExceptionRequest struct {
+	ForestID  string `json:"forest_id"`
+	Authority string `json:"ca_config"`
+	Serial    string `json:"serial"`
+	Reason    string `json:"reason"`
+}
+
+// Accept records that a certificate is left at the old authority. Only the
+// approver of the authority's group may, and one who made the program or set how
+// the group is moved only where one person is allowed to do both.
+func (s *Service) Accept(ctx context.Context, moves Moves, tenantID, programID, subject, command string, req ExceptionRequest) error {
+	if err := s.writable(); err != nil {
+		return err
+	}
+	p, err := s.program(ctx, tenantID, programID)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(p.Plan.Groups, func(g Group) bool { return g.ForestID == req.ForestID && g.CAConfig == req.Authority })
+	if i < 0 {
+		return ErrNotFound
+	}
+	g := p.Plan.Groups[i]
+	if subject != g.Approver {
+		return forbid("Only " + g.Approver + ", the named approver of this group, can accept what it leaves behind.")
+	}
+	if wrote(p, g, subject) {
+		var alone bool
+		if err := s.Store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			var err error
+			alone, err = s.Store.SingleOperatorStandingTx(ctx, tx, tenantID, subject, authz.ApprovalCertificates)
+			return err
+		}); err != nil {
+			return err
+		}
+		if !alone {
+			return forbid("You made this plan, so another person accepts what it leaves behind.")
+		}
+	}
+	req.Reason = strings.TrimSpace(req.Reason)
+	if req.Reason == "" || len(req.Reason) > 500 {
+		return invalid("Give a reason of at most 500 characters.")
+	}
+	certs, err := s.ledger(ctx, tenantID, req.ForestID, req.Authority)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(certs, func(c ledgerRow) bool { return c.Serial == req.Serial }) {
+		return refuse("This authority has no unexpired certificate with that serial number.")
+	}
+	return record(ctx, s.Store, s.Log, tenantID, command, EventExceptionAccepted, ExceptionAccepted{ProgramID: programID,
+		ForestID: req.ForestID, CAConfig: req.Authority, Serial: req.Serial, Reason: req.Reason}, nil)
+}
+
+// RetireRequest names an old authority.
+type RetireRequest struct {
+	ForestID  string `json:"forest_id"`
+	Authority string `json:"ca_config"`
+}
+
+// Retire records that an authority met every criterion. It changes nothing in
+// the directory: the last criterion text says what the administrator removes.
+func (s *Service) Retire(ctx context.Context, moves Moves, tenantID, programID string, req RetireRequest) error {
+	if err := s.writable(); err != nil {
+		return err
+	}
+	p, err := s.program(ctx, tenantID, programID)
+	if err != nil {
+		return err
+	}
+	status, last, err := s.retirement(ctx, moves, tenantID, p)
+	if err != nil {
+		return err
+	}
+	for i, a := range status.Authorities {
+		if a.ForestID != req.ForestID || a.Authority != req.Authority {
+			continue
+		}
+		if a.RetiredAt != nil {
+			return nil
+		}
+		if !a.Ready {
+			unmet := []string{}
+			for _, c := range a.Criteria {
+				if !c.Met {
+					unmet = append(unmet, c.Detail)
+				}
+			}
+			return refuse(caName(a.Authority) + " cannot be retired yet. " + strings.Join(unmet, " "))
+		}
+		return record(ctx, s.Store, s.Log, tenantID, programID+":"+a.ForestID+":"+a.Authority, EventAuthorityRetired,
+			AuthorityRetired{ProgramID: programID, ForestID: a.ForestID, CAConfig: a.Authority, LastRequestID: last[i], Criteria: a.Criteria}, nil)
+	}
+	return ErrNotFound
+}

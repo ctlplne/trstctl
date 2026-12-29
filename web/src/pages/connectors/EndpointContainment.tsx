@@ -5,6 +5,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type ConnectorDelivery, type DeploymentTarget } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useApiQuery } from "@/lib/query";
+import { EndpointHostReadinessPanel } from "@/pages/connectors/EndpointHostReadinessPanel";
 import { RecoveryResult } from "@/pages/connectors/RecoveryResult";
 
 export function EndpointContainment({ target, reason }: { target: DeploymentTarget; reason: string }) {
@@ -98,6 +99,14 @@ export function EndpointContainment({ target, reason }: { target: DeploymentTarg
               </div>
             ))}
           </dl>
+          {plan.host_readiness ? (
+            <EndpointHostReadinessPanel
+              readiness={plan.host_readiness}
+              targetId={plan.target_id}
+              identityId={plan.identity_id}
+              onAsked={() => preview.refetch()}
+            />
+          ) : null}
           {plan.warnings.map((warning) => (
             <p key={warning} className="rounded-control border border-status-warning/40 bg-status-warning/10 p-2">
               {warning}

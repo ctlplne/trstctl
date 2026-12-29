@@ -162,8 +162,8 @@ func TestServedPrivilegedAccountImportA260(t *testing.T) {
 	targetsBefore := pamTargetCount(t, h)
 	rolesBefore := roles()
 	body, r := request("db-admins", "bring the orders database's administrators under review", "app_admin", "etl")
-	if r.RequiredApprovals < 2 {
-		t.Fatalf("an import needs %d approvals", r.RequiredApprovals)
+	if r.RequiredApprovals < 1 {
+		t.Fatalf("an import needs %d independent approvals, want at least one besides the requester", r.RequiredApprovals)
 	}
 	if status, raw := apply(body, r); status == http.StatusOK {
 		t.Fatalf("an unreviewed import applied: %s", raw)

@@ -21,6 +21,7 @@ import (
 	"trstctl.com/trstctl/internal/approval"
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/authz"
+	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
@@ -188,13 +189,21 @@ type ProfileApprovalRequirement struct {
 	ProfileSpecDigest   string
 	RequestedTTLSeconds int64
 	EffectiveTTLSeconds int64
-	RequiresApproval    bool
+	// DefaultValiditySet is true when the profile sets default_validity, so EffectiveTTLSeconds
+	// is the lifetime that the profile chose and not the 30 days that stand in for none.
+	DefaultValiditySet bool
+	// LifetimeReason says why EffectiveTTLSeconds is shorter than
+	// RequestedTTLSeconds; it is empty when it is not, and no part of an approval.
+	LifetimeReason   string
+	RequiresApproval bool
+	// ProtectedBy says why a rule that protects names asks for a second person; empty otherwise.
+	ProtectedBy string
 }
 
 // DefaultIdentityIssuanceTTL is the validity the identity lifecycle command asks
 // the signer to use when the API has no caller-selected TTL field. Both the
 // requested and effective values are pinned into any approval authority.
-const DefaultIdentityIssuanceTTL = 30 * 24 * time.Hour
+const DefaultIdentityIssuanceTTL = profile.DefaultLifetime
 
 // IssuanceBinding turns the resolved requirement into the immutable command
 // shape that is covered by approval evidence and carried to the dispatcher.
@@ -378,33 +387,41 @@ func (o *Orchestrator) emitPreparedTx(ctx context.Context, tx pgx.Tx, next event
 		previous = found
 	}
 	if !previous && !events.RequiresExclusiveKeyStateAdmission(next.Type) {
+		// Protect the owner through append and projection. These checks depend
+		// on current assignments, so they never run on replay.
+		switch next.Type {
+		case projections.EventOwnerDeleted:
+			var deletion projections.OwnerDeleted
+			if err := json.Unmarshal(next.Data, &deletion); err != nil {
+				return err
+			}
+			if err := o.store.CheckOwnerDeletionTx(ctx, tx, next.TenantID, deletion.ID); err != nil {
+				return err
+			}
+		case projections.EventSecretProjectCreated:
+			var project projections.SecretProjectCreated
+			if err := json.Unmarshal(next.Data, &project); err != nil {
+				return err
+			}
+			if project.OwnerID != "" {
+				if err := o.store.LockOwnerBindingTx(ctx, tx, next.TenantID, project.OwnerID); err != nil {
+					return err
+				}
+			}
+		}
 		if next.ID == "" {
 			// Drawn here, appended below with this context: the append may trust
 			// that nothing retains the ID yet (events.MintEventID).
 			ctx, next.ID = events.MintEventID(ctx)
 		}
-		candidate := next
-		if candidate.Time.IsZero() {
-			candidate.Time = time.Now().UTC()
-		}
-		if candidate.SchemaVersion == 0 {
-			candidate.SchemaVersion = events.DefaultSchemaVersion
-		}
-		if candidate.Actor == nil {
-			if actor, ok := events.ActorFromContext(ctx); ok {
-				candidate.Actor = &actor
+		// The served log applies the exact event to this transaction before it
+		// publishes it, and refuses one that does not project. Any other log
+		// needs that preview here.
+		staged := o.log.StagesCoreEvents() && (projections.OrdinaryCoreEvent(next) || projections.ProtectedCoreEvent(next))
+		if !staged {
+			if err := o.previewEventTx(ctx, tx, next); err != nil {
+				return err
 			}
-		}
-		latest, err := o.log.LastSequence(ctx)
-		if err != nil {
-			return err
-		}
-		if latest == ^uint64(0) {
-			return errors.New("orchestrator: event sequence exhausted")
-		}
-		candidate.Sequence = latest + 1
-		if err := o.proj.PreviewTx(ctx, tx, candidate); err != nil {
-			return err
 		}
 	}
 	var err error
@@ -413,6 +430,31 @@ func (o *Orchestrator) emitPreparedTx(ctx context.Context, tx pgx.Tx, next event
 		return err
 	}
 	return o.proj.ApplyTx(ctx, tx, *ev)
+}
+
+// previewEventTx proves that next would project at the log's current position, and
+// changes nothing.
+func (o *Orchestrator) previewEventTx(ctx context.Context, tx pgx.Tx, candidate events.Event) error {
+	if candidate.Time.IsZero() {
+		candidate.Time = time.Now().UTC()
+	}
+	if candidate.SchemaVersion == 0 {
+		candidate.SchemaVersion = events.DefaultSchemaVersion
+	}
+	if candidate.Actor == nil {
+		if actor, ok := events.ActorFromContext(ctx); ok {
+			candidate.Actor = &actor
+		}
+	}
+	latest, err := o.log.LastSequence(ctx)
+	if err != nil {
+		return err
+	}
+	if latest == ^uint64(0) {
+		return errors.New("orchestrator: event sequence exhausted")
+	}
+	candidate.Sequence = latest + 1
+	return o.proj.PreviewTx(ctx, tx, candidate)
 }
 
 // RecordAuthzDecision appends an immutable authorization decision event. It does
@@ -444,25 +486,23 @@ func (o *Orchestrator) RecordAuthzDecision(ctx context.Context, tenantID string,
 // certificate_profiles read model. The event is the source of truth (AN-2): a rebuild
 // from the log restores every version and active-state transition.
 func (o *Orchestrator) CreateProfile(ctx context.Context, tenantID, name string, spec json.RawMessage) (store.ProfileRecord, error) {
-	if err := profile.ValidateSpec(spec); err != nil {
-		return store.ProfileRecord{}, err
-	}
-	gated, err := o.profileEditRequiresApproval(ctx, tenantID, name, spec)
+	return o.CreateProfileAtVersion(ctx, tenantID, name, spec, 0)
+}
+
+// CreateProfileAtVersion binds an edit to the active version read by its author.
+// Zero preserves the existing behavior for new rules and callers without a base.
+func (o *Orchestrator) CreateProfileAtVersion(ctx context.Context, tenantID, name string, spec json.RawMessage, expected int) (store.ProfileRecord, error) {
+	rule, spec, err := profile.Decode(spec)
 	if err != nil {
 		return store.ProfileRecord{}, err
 	}
-	if gated {
-		req, err := o.requestProfileEditApproval(ctx, tenantID, name, spec, profileVersionOptions{})
-		if err != nil {
-			return store.ProfileRecord{}, err
-		}
-		return store.ProfileRecord{}, &ProfileEditPendingError{Request: req}
+	if err := rule.ValidateDefinition(); err != nil {
+		return store.ProfileRecord{}, err
 	}
-	return o.createProfileVersion(ctx, tenantID, name, spec)
-}
-
-func (o *Orchestrator) createProfileVersion(ctx context.Context, tenantID, name string, spec json.RawMessage) (store.ProfileRecord, error) {
-	return o.createProfileVersionWithOptions(ctx, tenantID, name, spec, profileVersionOptions{})
+	if spec, err = o.scopeNewApproval(ctx, tenantID, name, rule, spec); err != nil {
+		return store.ProfileRecord{}, err
+	}
+	return o.createProfileVersionWithOptions(ctx, tenantID, name, spec, profileVersionOptions{ExpectedActiveVersion: expected})
 }
 
 func (o *Orchestrator) createProfileVersionWithOptions(ctx context.Context, tenantID, name string, spec json.RawMessage, opts profileVersionOptions) (store.ProfileRecord, error) {
@@ -472,7 +512,39 @@ func (o *Orchestrator) createProfileVersionWithOptions(ctx context.Context, tena
 	}
 	var rec store.ProfileRecord
 	err := o.store.WithProjectionLock(ctx, func(ctx context.Context) error {
-		if opts.ApprovalRequestID != "" {
+		if opts.ApprovalRequestID == "" {
+			// Decide whether this is really a first save under the same lock
+			// that appends its version. Only one caller can see an empty base.
+			gated, base, err := o.profileEditPolicy(ctx, tenantID, name, spec)
+			if err != nil {
+				return err
+			}
+			// The same command run again after the approval: what it asks for is in
+			// force, so it answers with that version and asks nobody again.
+			if gated && base > 0 {
+				applied, found, err := o.appliedProfileEdit(ctx, tenantID, name, actor, spec, opts)
+				if err != nil {
+					return err
+				}
+				if found {
+					rec = applied
+					return nil
+				}
+			}
+			// Compare under the same lock as the review request. Never
+			// relabel a draft with a version the author did not select.
+			if opts.ExpectedActiveVersion != 0 && opts.ExpectedActiveVersion != base {
+				return ErrProfileRestoreStale
+			}
+			if gated {
+				opts.ExpectedActiveVersion = base
+				req, err := o.requestProfileEditApproval(ctx, tenantID, name, spec, opts)
+				if err != nil {
+					return err
+				}
+				return &ProfileEditPendingError{Request: req}
+			}
+		} else {
 			// Two reviewers reaching quorum at once both arrive here; the lock
 			// serializes them and the second finds the request already issued.
 			parked, err := o.store.GetProfileEditApproval(ctx, tenantID, opts.ApprovalRequestID)
@@ -487,24 +559,21 @@ func (o *Orchestrator) createProfileVersionWithOptions(ctx context.Context, tena
 				rec = existing
 				return nil
 			}
+			// A proposal against no active rule is valid only while the name
+			// remains unused. Check again here in case another review won
+			// after this reviewer's decision was recorded.
+			if parked.ActiveVersion != parked.ExpectedActiveVersion {
+				return ErrProfileRestoreStale
+			}
+			if parked.RestoredFromVersion > 0 && parked.ActiveVersion == parked.RestoredFromVersion {
+				return ErrProfileRestoreAlreadyActive
+			}
 			count, err := o.independentProfileEditApprovalCount(ctx, tenantID, parked)
 			if err != nil {
 				return err
 			}
 			if count < parked.RequiredApprovals {
 				return ErrProfileEditApprovalPending
-			}
-		}
-		if opts.ExpectedActiveVersion > 0 {
-			active, err := o.store.GetActiveProfile(ctx, tenantID, name)
-			if err != nil {
-				return err
-			}
-			if active.Version != opts.ExpectedActiveVersion {
-				return ErrProfileRestoreStale
-			}
-			if active.Version == opts.RestoredFromVersion {
-				return ErrProfileRestoreAlreadyActive
 			}
 		}
 		version, err := o.store.NextProfileVersion(ctx, tenantID, name)
@@ -572,7 +641,7 @@ func (o *Orchestrator) PlanProfileRestore(ctx context.Context, tenantID, name st
 	if err != nil {
 		return ProfileRestorePlan{}, err
 	}
-	if err := profile.ValidateSpec(source.Spec); err != nil {
+	if err := profile.ValidateStoredSpec(source.Spec); err != nil {
 		return ProfileRestorePlan{}, fmt.Errorf("orchestrator: historical profile spec is invalid: %w", err)
 	}
 	active, err := o.store.GetActiveProfile(ctx, tenantID, name)
@@ -630,18 +699,13 @@ func (o *Orchestrator) RestoreProfileVersion(ctx context.Context, tenantID, name
 		RestoredFromVersion: plan.SourceVersion, RestoreReason: plan.Reason,
 		ExpectedActiveVersion: plan.ActiveVersion,
 	}
-	gated, err := o.profileEditRequiresApproval(ctx, tenantID, plan.Name, plan.SourceSpec)
+	// A restore always replaces an active rule. Preserve the base version
+	// the operator previewed, even if the rule changed in the meantime.
+	req, err := o.requestProfileEditApproval(ctx, tenantID, plan.Name, plan.SourceSpec, opts)
 	if err != nil {
 		return store.ProfileRecord{}, err
 	}
-	if gated {
-		req, err := o.requestProfileEditApproval(ctx, tenantID, plan.Name, plan.SourceSpec, opts)
-		if err != nil {
-			return store.ProfileRecord{}, err
-		}
-		return store.ProfileRecord{}, &ProfileEditPendingError{Request: req}
-	}
-	return o.createProfileVersionWithOptions(ctx, tenantID, plan.Name, plan.SourceSpec, opts)
+	return store.ProfileRecord{}, &ProfileEditPendingError{Request: req}
 }
 
 // ProfileApprovalRequirement resolves the active certificate profile bound to an
@@ -651,20 +715,21 @@ func (o *Orchestrator) ProfileApprovalRequirement(ctx context.Context, tenantID,
 	if err != nil {
 		return ProfileApprovalRequirement{}, err
 	}
-	profileName, err := profileNameFromIdentityAttributes(identity.Attributes)
+	profileName, err := o.IdentityProfileName(ctx, tenantID, identity)
 	if err != nil {
 		return ProfileApprovalRequirement{}, err
 	}
-	if profileName == "" {
-		profileName, err = o.retainedIdentityProfile(ctx, tenantID, identityID)
-		if err != nil {
-			return ProfileApprovalRequirement{}, err
-		}
-	}
-	if profileName == "" {
-		return defaultProfileApprovalRequirement(""), nil
-	}
 	return o.ProfileApprovalRequirementByName(ctx, tenantID, profileName)
+}
+
+// IdentityProfileName returns the profile a renewal of the identity uses: the one its
+// attributes name, else the one its first issuance recorded. Empty means none.
+func (o *Orchestrator) IdentityProfileName(ctx context.Context, tenantID string, identity store.Identity) (string, error) {
+	name, err := profileNameFromIdentityAttributes(identity.Attributes)
+	if err != nil || name != "" {
+		return name, err
+	}
+	return o.retainedIdentityProfile(ctx, tenantID, identity.ID)
 }
 
 // ProfileApprovalRequirementByName resolves a configured/default profile when
@@ -695,14 +760,31 @@ func (o *Orchestrator) ProfileApprovalRequirementByName(ctx context.Context, ten
 	if err := json.Unmarshal(rec.Spec, &resolved); err != nil {
 		return ProfileApprovalRequirement{}, fmt.Errorf("orchestrator: decode profile issuance policy: %w", err)
 	}
-	if maxValidity := time.Duration(resolved.MaxValidity); maxValidity > 0 && maxValidity < DefaultIdentityIssuanceTTL {
-		effectiveSeconds := int64(maxValidity / time.Second)
-		if effectiveSeconds <= 0 {
-			return ProfileApprovalRequirement{}, fmt.Errorf("orchestrator: profile %q max_validity is below one second", profileName)
-		}
-		requirement.EffectiveTTLSeconds = effectiveSeconds
+	lifetime, err := IdentityIssuanceLifetime(profileName, time.Duration(resolved.DefaultValidity), time.Duration(resolved.MaxValidity))
+	if err != nil {
+		return ProfileApprovalRequirement{}, err
 	}
+	requirement.RequestedTTLSeconds = int64(lifetime.Requested / time.Second)
+	requirement.EffectiveTTLSeconds = int64(lifetime.Effective / time.Second)
+	requirement.LifetimeReason = lifetime.Reason
+	requirement.DefaultValiditySet = resolved.DefaultValidity > 0
 	return requirement, nil
+}
+
+// IdentityIssuanceLifetime is the validity the implicit identity request asks
+// for: the profile's default_validity, or 30 days, cut to the exact rule's
+// maximum. The approval binding records whole seconds, so preview must round
+// down the same way. Explicit protocol TTL requests still undergo validation
+// as supplied by their callers.
+func IdentityIssuanceLifetime(profileName string, defaultValidity, maxValidity time.Duration) (profile.Lifetime, error) {
+	rule := profile.CertificateProfile{Name: profileName, DefaultValidity: profile.Duration(defaultValidity), MaxValidity: profile.Duration(maxValidity)}
+	lifetime := rule.LifetimeFor(0)
+	if lifetime.Effective < time.Second {
+		return profile.Lifetime{}, fmt.Errorf("orchestrator: profile %q max_validity is below one second", profileName)
+	}
+	lifetime.Requested = lifetime.Requested.Truncate(time.Second)
+	lifetime.Effective = lifetime.Effective.Truncate(time.Second)
+	return lifetime, nil
 }
 
 func defaultProfileApprovalRequirement(profileName string) ProfileApprovalRequirement {
@@ -756,26 +838,53 @@ func profileNameFromIdentityAttributes(attrs json.RawMessage) (string, error) {
 // ProfileEditRequiresApproval reports whether saving spec as the profile name
 // would wait for a second operator's approval rather than take effect.
 func (o *Orchestrator) ProfileEditRequiresApproval(ctx context.Context, tenantID, name string, spec json.RawMessage) (bool, error) {
-	return o.profileEditRequiresApproval(ctx, tenantID, name, spec)
+	gated, _, err := o.profileEditPolicy(ctx, tenantID, name, spec)
+	return gated, err
 }
 
-func (o *Orchestrator) profileEditRequiresApproval(ctx context.Context, tenantID, name string, spec json.RawMessage) (bool, error) {
-	proposed, err := profileSpecRequiresApproval(spec)
-	if err != nil {
-		return false, err
-	}
+func (o *Orchestrator) profileEditPolicy(ctx context.Context, tenantID, name string, spec json.RawMessage) (bool, int, error) {
 	active, err := o.store.GetActiveProfile(ctx, tenantID, name)
+	if store.IsNotFound(err) {
+		gated, err := o.newProfileRequiresApproval(ctx, tenantID, spec)
+		return gated, 0, err
+	}
 	if err != nil {
-		if store.IsNotFound(err) {
-			return proposed, nil
+		return false, 0, err
+	}
+	// Every revision of an active rule can change what will be signed. The
+	// requires_approval field controls each certificate request, not whether an
+	// administrator may alter the rule without independent review.
+	return true, active.Version, nil
+}
+
+// newProfileRequiresApproval reports whether a rule under a new name waits for a second
+// person. It does when it asks for one per certificate, and where two people decide (the
+// installation asks for approval, or a rule does) when it grants more than every rule that
+// exists. Otherwise one person could add a rule beside a reviewed one and issue under it
+// alone. The first rule has nothing to be compared with.
+func (o *Orchestrator) newProfileRequiresApproval(ctx context.Context, tenantID string, spec json.RawMessage) (bool, error) {
+	proposed, err := profileSpecRequiresApproval(spec)
+	if err != nil || proposed {
+		return proposed, err
+	}
+	records, err := o.store.ListProfiles(ctx, tenantID)
+	if err != nil || len(records) == 0 {
+		return false, err
+	}
+	var candidate profile.CertificateProfile
+	if err := json.Unmarshal(spec, &candidate); err != nil {
+		return false, fmt.Errorf("orchestrator: decode the new rule: %w", err)
+	}
+	twoPeople, covered, now := o.twoPersonRules, false, time.Now()
+	for _, record := range records {
+		var existing profile.CertificateProfile
+		if err := json.Unmarshal(record.Spec, &existing); err != nil {
+			return false, fmt.Errorf("orchestrator: decode rule %s: %w", record.Name, err)
 		}
-		return false, err
+		twoPeople = twoPeople || existing.RequiresApproval
+		covered = covered || candidate.GrantsWithin(existing, now)
 	}
-	current, err := profileSpecRequiresApproval(active.Spec)
-	if err != nil {
-		return false, err
-	}
-	return current || proposed, nil
+	return twoPeople && !covered, nil
 }
 
 func profileSpecRequiresApproval(spec json.RawMessage) (bool, error) {
@@ -794,6 +903,12 @@ func (o *Orchestrator) requestProfileEditApproval(ctx context.Context, tenantID,
 		return approval.Request{}, fmt.Errorf("orchestrator: profile edit approval requires an authenticated requester")
 	}
 	now := time.Now().UTC()
+	if waiting, err := o.sameWaitingProfileEdit(ctx, tenantID, name, actor.Subject, spec, opts, now); err != nil || waiting != nil {
+		if err != nil {
+			return approval.Request{}, err
+		}
+		return *waiting, nil
+	}
 	req := approval.Request{
 		ID: uuid.NewString(), TenantID: tenantID, Kind: approval.KindProfileEdit,
 		Resource: "profile:" + name, Requester: actor.Subject, RequiredApprovals: 1,
@@ -818,11 +933,78 @@ func (o *Orchestrator) requestProfileEditApproval(ctx context.Context, tenantID,
 	return req, nil
 }
 
+// appliedProfileEdit returns the version in force when it is exactly what this person
+// asked for and another person approved.
+func (o *Orchestrator) appliedProfileEdit(ctx context.Context, tenantID, name, requester string, spec json.RawMessage, opts profileVersionOptions) (store.ProfileRecord, bool, error) {
+	requests, err := o.ListProfileEditApprovals(ctx, tenantID)
+	if err != nil {
+		return store.ProfileRecord{}, false, err
+	}
+	active, err := o.store.GetActiveProfile(ctx, tenantID, name)
+	if err != nil {
+		return store.ProfileRecord{}, false, err
+	}
+	for _, r := range requests {
+		if r.ProfileID != active.ID || r.Requester != requester || r.RestoredFromVersion != opts.RestoredFromVersion || r.RestoreReason != opts.RestoreReason {
+			continue
+		}
+		same, err := sameProfileSpec(spec, r.Spec)
+		if err != nil || same {
+			return active, same, err
+		}
+	}
+	return store.ProfileRecord{}, false, nil
+}
+
+func sameProfileSpec(a, b json.RawMessage) (bool, error) {
+	var left, right any
+	if err := json.Unmarshal(a, &left); err != nil {
+		return false, fmt.Errorf("orchestrator: decode the proposed certificate profile: %w", err)
+	}
+	if err := json.Unmarshal(b, &right); err != nil {
+		return false, fmt.Errorf("orchestrator: decode a certificate profile request: %w", err)
+	}
+	return reflect.DeepEqual(left, right), nil
+}
+
+// sameWaitingProfileEdit returns the request with which this person already asks for exactly
+// this change, so that asking again does not put the same decision before the reviewers twice.
+func (o *Orchestrator) sameWaitingProfileEdit(ctx context.Context, tenantID, name, requester string, spec json.RawMessage, opts profileVersionOptions, now time.Time) (*approval.Request, error) {
+	waiting, err := o.ListProfileEditApprovals(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var asked any
+	if err := json.Unmarshal(spec, &asked); err != nil {
+		return nil, fmt.Errorf("orchestrator: decode the proposed certificate profile: %w", err)
+	}
+	for _, r := range waiting {
+		if r.Name != name || r.Requester != requester || r.RestoredFromVersion != opts.RestoredFromVersion || r.RestoreReason != opts.RestoreReason ||
+			r.ExpectedActiveVersion != opts.ExpectedActiveVersion || ProfileEditApprovalState(r, now) != string(approval.StateAwaitingApproval) {
+			continue
+		}
+		var parked any
+		if err := json.Unmarshal(r.Spec, &parked); err != nil {
+			return nil, fmt.Errorf("orchestrator: decode the waiting certificate profile %s: %w", r.ID, err)
+		}
+		if reflect.DeepEqual(asked, parked) {
+			return &approval.Request{
+				ID: r.ID, TenantID: tenantID, Kind: approval.KindProfileEdit, Resource: "profile:" + name, Requester: requester,
+				RequiredApprovals: r.RequiredApprovals, State: approval.StateAwaitingApproval, Payload: r.Spec, CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt,
+			}, nil
+		}
+	}
+	return nil, nil
+}
+
 // ErrProfileEditApprovalUnknown reports an approval id the tenant does not own.
 var ErrProfileEditApprovalUnknown = errors.New("orchestrator: unknown profile edit approval request")
 
 // ErrProfileEditApprovalExpired reports a parked request past its 24-hour window.
 var ErrProfileEditApprovalExpired = errors.New("orchestrator: profile edit approval request expired")
+
+// ErrProfileEditApprovalDecided reports a refusal of a request that was already applied.
+var ErrProfileEditApprovalDecided = errors.New("orchestrator: the profile edit was already applied")
 
 // ErrProfileEditSelfApproval reports the requester approving their own edit.
 var ErrProfileEditSelfApproval = errors.New("orchestrator: requester cannot approve own profile edit (dual control)")
@@ -834,7 +1016,7 @@ var ErrProfileEditApprovalPending = errors.New("orchestrator: profile edit appro
 func (o *Orchestrator) independentProfileEditApprovalCount(ctx context.Context, tenantID string, parked store.ProfileEditApproval) (int, error) {
 	count := 0
 	for _, decision := range parked.Approvals {
-		if decision.Decision == "approve" && decision.SoleOperator && authz.SameApprovalPrincipal(decision.Approver, parked.Requester) {
+		if decision.Decision == "approve" && decision.SoleOperator {
 			// A recorded single-operator approval stands for the whole count.
 			return parked.RequiredApprovals, nil
 		}
@@ -853,6 +1035,13 @@ func (o *Orchestrator) independentProfileEditApprovalCount(ctx context.Context, 
 }
 
 func (o *Orchestrator) effectiveProfileEditApproval(ctx context.Context, tenantID string, parked store.ProfileEditApproval) (store.ProfileEditApproval, error) {
+	if (parked.State == string(approval.StateAwaitingApproval) || parked.State == string(approval.StateApproved)) &&
+		parked.ActiveVersion != parked.ExpectedActiveVersion {
+		// Keep the original request in history, including a first proposal
+		// that lost to another first activation of the same name.
+		parked.State = "superseded"
+		return parked, nil
+	}
 	if parked.State != "approved" {
 		return parked, nil
 	}
@@ -925,6 +1114,9 @@ func (o *Orchestrator) ApproveProfileEditAs(ctx context.Context, tenantID, reque
 	if approver == "" {
 		return store.ProfileEditApproval{}, fmt.Errorf("orchestrator: profile edit approval requires an authenticated approver")
 	}
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return store.ProfileEditApproval{}, err
+	}
 	parked, err := o.GetProfileEditApproval(ctx, tenantID, requestID)
 	if err != nil {
 		return store.ProfileEditApproval{}, err
@@ -933,14 +1125,20 @@ func (o *Orchestrator) ApproveProfileEditAs(ctx context.Context, tenantID, reque
 	switch ProfileEditApprovalState(parked, now) {
 	case string(approval.StateIssued), string(approval.StateDenied):
 		return parked, nil
+	case "superseded":
+		return parked, ErrProfileRestoreStale
 	case string(approval.StateExpired):
 		return parked, ErrProfileEditApprovalExpired
 	}
+	own, err := o.store.OwnRequest(ctx, tenantID, parked.Requester, approver)
+	if err != nil {
+		return store.ProfileEditApproval{}, err
+	}
 	if soleOperator {
-		if !authz.SameApprovalPrincipal(approver, parked.Requester) {
+		if !own {
 			return parked, store.ErrApprovalSoleOperatorNotRequester
 		}
-		standing, err := o.store.SingleOperatorStanding(ctx, tenantID, approver)
+		standing, err := o.store.SingleOperatorStanding(ctx, tenantID, approver, authz.ApprovalProfiles)
 		if err != nil {
 			return store.ProfileEditApproval{}, err
 		}
@@ -948,11 +1146,7 @@ func (o *Orchestrator) ApproveProfileEditAs(ctx context.Context, tenantID, reque
 			return parked, store.ErrApprovalSoleOperatorUnavailable
 		}
 	}
-	minter, err := o.store.DelegatedTokenMinterMatches(ctx, tenantID, parked.Requester, []string{approver})
-	if err != nil {
-		return store.ProfileEditApproval{}, err
-	}
-	if !soleOperator && (authz.SameApprovalPrincipal(approver, parked.Requester) || minter) {
+	if !soleOperator && own {
 		payload, _ := json.Marshal(map[string]string{"id": parked.ID, "approver": approver, "reason": "self-approval"})
 		if _, err := o.emit(ctx, eventProfileEditApprovalRefused, tenantID, payload); err != nil {
 			return store.ProfileEditApproval{}, err
@@ -1002,6 +1196,44 @@ func (o *Orchestrator) ApproveProfileEditAs(ctx context.Context, tenantID, reque
 		ApprovalRequestID:     parked.ID,
 	}); err != nil {
 		return parked, err
+	}
+	return o.GetProfileEditApproval(ctx, tenantID, requestID)
+}
+
+// DenyProfileEdit ends a parked request without applying it. The requester's own denial
+// takes the request back. Repeating it, or denying an ended request, changes nothing.
+func (o *Orchestrator) DenyProfileEdit(ctx context.Context, tenantID, requestID, subject, reason string) (store.ProfileEditApproval, error) {
+	parked, err := o.GetProfileEditApproval(ctx, tenantID, requestID)
+	if err != nil {
+		return store.ProfileEditApproval{}, err
+	}
+	switch ProfileEditApprovalState(parked, time.Now().UTC()) {
+	case string(approval.StateIssued):
+		return parked, ErrProfileEditApprovalDecided
+	case string(approval.StateDenied):
+		return parked, nil
+	case string(approval.StateExpired):
+		return parked, ErrProfileEditApprovalExpired
+	}
+	withdrawn, err := o.store.OwnRequest(ctx, tenantID, parked.Requester, subject)
+	if err != nil {
+		return store.ProfileEditApproval{}, err
+	}
+	// Taking a proposal back is the proposer's own act; refusing it is a decision.
+	if !withdrawn {
+		if err := authz.MayDecide(ctx, tenantID); err != nil {
+			return store.ProfileEditApproval{}, err
+		}
+	}
+	payload, err := json.Marshal(projections.ProfileEditApprovalDenied{
+		ID: parked.ID, Approver: subject, Requester: parked.Requester, Resource: "profile:" + parked.Name,
+		Reason: reason, Withdrawn: withdrawn,
+	})
+	if err != nil {
+		return store.ProfileEditApproval{}, err
+	}
+	if _, err := o.emit(ctx, projections.EventProfileEditApprovalDenied, tenantID, payload); err != nil {
+		return store.ProfileEditApproval{}, err
 	}
 	return o.GetProfileEditApproval(ctx, tenantID, requestID)
 }
@@ -1060,8 +1292,9 @@ func (o *Orchestrator) UpdateOwner(ctx context.Context, tenantID, id, kind, name
 }
 
 // OwnerHasIdentitiesError refuses an owner deletion while identities still name
-// the owner: removing the owner would leave them without one.
-type OwnerHasIdentitiesError struct{ Identities int }
+// the owner: removing the owner would leave them without one. Open counts those
+// that are neither revoked nor retired; the others keep the owner for their history.
+type OwnerHasIdentitiesError struct{ Identities, Open int }
 
 func (e *OwnerHasIdentitiesError) Error() string {
 	return fmt.Sprintf("orchestrator: owner still owns %d identities", e.Identities)
@@ -1077,7 +1310,11 @@ func (o *Orchestrator) DeleteOwner(ctx context.Context, tenantID, id string) err
 		if n, err := o.store.CountIdentitiesBound(lockCtx, tenantID, store.IdentitiesByOwner, id); err != nil {
 			return err
 		} else if n > 0 {
-			return &OwnerHasIdentitiesError{Identities: n}
+			open, err := o.store.CountIdentitiesBound(lockCtx, tenantID, store.OpenIdentitiesByOwner, id)
+			if err != nil {
+				return err
+			}
+			return &OwnerHasIdentitiesError{Identities: n, Open: open}
 		}
 		payload, err := json.Marshal(projections.OwnerDeleted{ID: id})
 		if err != nil {
@@ -1143,12 +1380,20 @@ func (o *Orchestrator) erasePrivacySubjectBound(
 	identity PrivacySubjectErasureIdentity,
 	admit func(context.Context) error,
 ) (store.PrivacySubjectErasure, error) {
+	// An erasure ends a member's access and takes a name out of the history, so it answers
+	// for both to whoever may decide who is a member.
+	if err := authz.MayWrite(ctx, tenantID, "who is a member"); err != nil {
+		return store.PrivacySubjectErasure{}, err
+	}
 	if err := events.ValidateTenantDataRewriteOptions(o.tenantDataRewrite...); err != nil {
 		return store.PrivacySubjectErasure{}, fmt.Errorf("orchestrator: privacy subject erasure proof preflight: %w", err)
 	}
 	if err := o.log.HistoryRewriteReady(); err != nil {
 		return store.PrivacySubjectErasure{}, fmt.Errorf("orchestrator: privacy subject erasure log preflight: %w", err)
 	}
+	// The command knows the name; the events carry only its reference. The unfinished erasure
+	// that is ended first can be this one, asked for again.
+	ctx = store.WithErasedSubject(ctx, subject)
 	if _, err := o.RecoverPrivacySubjectErasurePreparations(ctx); err != nil {
 		return store.PrivacySubjectErasure{}, fmt.Errorf(
 			"orchestrator: recover unfinished privacy subject erasure before new command: %w", err,
@@ -1312,10 +1557,10 @@ func (o *Orchestrator) completePreparedPrivacySubjectErasure(
 		RequestedByRef:        prepared.RequestedByRef,
 		Reason:                prepared.Reason,
 		Selectors:             prepared.Selectors,
-		Counts:                prepared.Counts,
 		RecoveryFences:        prepared.RecoveryFences,
 		SchedulerDispositions: prepared.SchedulerDispositions,
 	}
+	completion.SetCounts(prepared.Counts)
 	expected := events.Event{
 		ID:            prepared.EventID,
 		Type:          projections.EventPrivacySubjectErased,
@@ -1454,7 +1699,7 @@ func privacyErasureFromEvent(
 		RequestedByRef: payload.RequestedByRef,
 		Reason:         payload.Reason,
 		Selectors:      payload.Selectors,
-		Counts:         payload.Counts,
+		Counts:         payload.AllCounts(),
 		ErasedAt:       ev.Time,
 	}, nil
 }
@@ -1692,6 +1937,8 @@ func (o *Orchestrator) UpsertDeploymentTarget(ctx context.Context, tenantID stri
 	id := strings.TrimSpace(in.ID)
 	if id == "" {
 		id = uuid.NewString()
+	} else if err := o.requireDecidedSettings(ctx, tenantID, store.DeploymentTarget{ID: id, Type: in.Type, Config: in.Config}); err != nil {
+		return store.DeploymentTarget{}, err
 	}
 	enabled := in.Enabled
 	if !in.EnabledSet {
@@ -1744,6 +1991,9 @@ func (o *Orchestrator) BindIdentityDeploymentTarget(ctx context.Context, tenantI
 	if target.ID == "" || target.Type == "" || target.Name == "" {
 		return store.Identity{}, fmt.Errorf("orchestrator: deployment target requires id, connector, and name")
 	}
+	if err := o.requireDecidedBinding(ctx, tenantID, identityID, target); err != nil {
+		return store.Identity{}, err
+	}
 	payload, err := json.Marshal(projections.IdentityConnectorTargetBound{
 		IdentityID: identityID, TargetID: target.ID, Connector: target.Type, Target: target.Name, Route: deploymentRoute(target),
 	})
@@ -1769,24 +2019,10 @@ func (o *Orchestrator) BindIdentityDeploymentTarget(ctx context.Context, tenantI
 func DeploymentRoute(target store.DeploymentTarget) string { return deploymentRoute(target) }
 
 func deploymentRoute(target store.DeploymentTarget) string {
-	if len(target.Config) == 0 {
-		return ""
-	}
-	var cfg map[string]any
-	if err := json.Unmarshal(target.Config, &cfg); err != nil {
-		return ""
-	}
 	// endpoint selects the management API. It is not the remote object that
 	// receives the certificate. Treating it as the deployment route makes HTTP
 	// connectors upload an object literally named after their own URL.
-	for _, key := range []string{"target", "route", "deployment_route", "object", "virtual_service"} {
-		if raw, ok := cfg[key]; ok {
-			if s, ok := raw.(string); ok && strings.TrimSpace(s) != "" {
-				return strings.TrimSpace(s)
-			}
-		}
-	}
-	return ""
+	return connector.RouteFromConfig(target.Config)
 }
 
 // RecordCertificate records a certificate.recorded event (keyed by fingerprint)
@@ -1823,6 +2059,21 @@ func (o *Orchestrator) recordCertificateCommand(ctx context.Context, tenantID st
 	}
 	material := certificateRecordedPayload(id, in, nil, nil)
 	material.ReplacesID = replacesID
+	if earlier, current := store.AgentCSRKeyShape(in.IssuanceIdempotencyKey); eventID != "" && (earlier || current) {
+		// A retry of the same signing for a host records the same event: the certificates
+		// it retires are the ones the first try named, not whatever is unused now. Only
+		// such a signing retires any, so no other issuance pays for the lookup.
+		retained, found, err := o.log.EventByID(ctx, eventID)
+		if err != nil {
+			return store.Certificate{}, err
+		}
+		if found {
+			var prior projections.CertificateRecorded
+			if json.Unmarshal(retained.Data, &prior) == nil {
+				material.RetiresIDs = prior.RetiresIDs
+			}
+		}
+	}
 	payload, err := json.Marshal(material)
 	if err != nil {
 		return store.Certificate{}, err
@@ -2245,10 +2496,11 @@ func (o *Orchestrator) projectApprovedCertificateFenceUnbarriered(
 	err := o.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		// Match the inline/tail projector lock order: certificate first, then
 		// approval. The public caller already owns the privacy-history barrier.
-		if err := o.store.LockCertificateRecordingTx(ctx, tx, tenantID, proposed.Fingerprint); err != nil {
+		start, err := o.store.StartCertificateRecordingTx(ctx, tx, tenantID, proposed.Fingerprint)
+		if err != nil {
 			return err
 		}
-		if err := o.catchUpCertificateRecordingTx(ctx, tx, tenantID, proposed.Fingerprint); err != nil {
+		if _, _, _, err := o.catchUpCertificateRecordingTx(ctx, tx, tenantID, start, "", 0); err != nil {
 			return err
 		}
 		locked, use, privacyRewritten, err := o.store.LockApprovedTargetFenceTx(ctx, tx, tenantID,
@@ -2295,7 +2547,7 @@ func (o *Orchestrator) projectApprovedCertificateFenceUnbarriered(
 		}
 		event := retained
 		if !retainedFound {
-			if err := o.guardCertificateRecordingAppendTx(ctx, tx, tenantID, material); err != nil {
+			if _, err := o.guardCertificateRecordingAppendTx(ctx, tx, tenantID, material); err != nil {
 				return err
 			}
 			event, err = o.log.Append(ctx, candidate)
@@ -2354,19 +2606,23 @@ func certificateRecordedPayload(id string, in store.Certificate, approval *store
 	}
 	return projections.CertificateRecorded{
 		ID: id, CAID: in.CAID, OwnerID: in.OwnerID, Subject: in.Subject, SANs: sans, Issuer: in.Issuer, Serial: in.Serial,
-		Fingerprint: in.Fingerprint, KeyAlgorithm: in.KeyAlgorithm, NotBefore: in.NotBefore, NotAfter: in.NotAfter,
+		Fingerprint: in.Fingerprint, KeyAlgorithm: in.KeyAlgorithm, KeyBits: in.KeyBits, SignatureAlgorithm: in.SignatureAlgorithm,
+		NotBefore: in.NotBefore, NotAfter: in.NotAfter,
 		ValidityAnchor:     in.ValidityAnchor,
 		DeploymentLocation: in.DeploymentLocation, Source: in.Source, ObservationOnly: in.ObservationOnly,
+		Imported:               in.Imported,
 		CertificateDER:         in.CertificateDER,
 		CertificatePEM:         in.CertificatePEM,
 		IssuanceIdempotencyKey: in.IssuanceIdempotencyKey,
 		IssuanceRequestBinding: in.IssuanceRequestBinding,
 		BrokerIssuance:         in.BrokerIssuance,
+		RetiresIDs:             in.RetiresIDs,
 		KeyOrigin:              in.KeyOrigin,
 		KeyStorage:             in.KeyStorage,
 		KeyExportable:          in.KeyExportable,
 		KeyGeneratedBy:         in.KeyGeneratedBy,
 		EnrollmentProtocol:     in.EnrollmentProtocol,
+		IssuanceProfile:        in.IssuanceProfile,
 		Approval:               approval,
 		ApprovalBinding:        approvalBinding,
 	}
@@ -2530,6 +2786,13 @@ func (o *Orchestrator) RevokeAgentCertificate(ctx context.Context, tenantID, age
 		if err := json.Unmarshal(command.Event.Data, &result); err != nil {
 			return projections.AgentCertRevoked{}, err
 		}
+		if _, ended, err := o.store.AgentCertificatesEnded(ctx, tenantID, agentID); err != nil {
+			return projections.AgentCertRevoked{}, err
+		} else if ended {
+			if err := o.endLeftAgentWork(ctx, tenantID, agentID, true); err != nil {
+				return projections.AgentCertRevoked{}, err
+			}
+		}
 	} else {
 		// Completion discards the SQL copy of the reason and actor. Read the
 		// indexed immutable source event for the exact first-writer receipt;
@@ -2597,6 +2860,9 @@ func (o *Orchestrator) OffboardAgent(ctx context.Context, tenantID, agentID, rea
 			return store.Agent{}, err
 		}
 	}
+	if err := o.endLeftAgentWork(ctx, tenantID, agentID, false); err != nil {
+		return store.Agent{}, err
+	}
 	return o.store.GetAgent(ctx, tenantID, agentID)
 }
 
@@ -2651,6 +2917,9 @@ func (o *Orchestrator) BindMemberLoginSource(ctx context.Context, tenantID, subj
 }
 
 func (o *Orchestrator) upsertTenantMember(ctx context.Context, tenantID string, member store.TenantMember, scimOnly bool, admit store.TenantMemberAdmission) (store.TenantMember, error) {
+	if err := authz.MayWrite(ctx, tenantID, "who is a member"); err != nil {
+		return store.TenantMember{}, err
+	}
 	// C0448: no member record, whichever path writes it (manual, SCIM, a
 	// baseline or a change set), may carry the control plane's own namespace.
 	if auth.ReservedSubject(member.Subject) {
@@ -2683,8 +2952,8 @@ func (o *Orchestrator) upsertTenantMember(ctx context.Context, tenantID string, 
 	requireActive, _ := ctx.Value(requireActiveMemberUpsertKey{}).(bool)
 	var command store.TenantMemberUpsertCommand
 	if scimOnly {
-		command, _, err = o.store.ClaimSCIMTenantMemberUpsertCommand(ctx, tenantID, member.Subject, event, requireActive)
-	} else if admit != nil {
+		command, _, err = o.store.ClaimSCIMTenantMemberUpsertCommand(ctx, tenantID, member.Subject, event, requireActive, o.decidedMember(nil, member.Roles, false))
+	} else if admit = o.decidedMember(admit, member.Roles, true); admit != nil {
 		command, _, err = o.store.ClaimAuthorizedTenantMemberUpsertCommand(ctx, tenantID, member.Subject, event, requireActive, admit)
 	} else {
 		command, _, err = o.store.ClaimTenantMemberUpsertCommand(ctx, tenantID, member.Subject, event, requireActive)
@@ -2735,6 +3004,9 @@ func (o *Orchestrator) OffboardSCIMTenantMember(ctx context.Context, tenantID, s
 }
 
 func (o *Orchestrator) offboardTenantMember(ctx context.Context, tenantID, subject, reason string, identity *store.SCIMIdentity, admit store.TenantMemberAdmission) (store.TenantMember, int, error) {
+	if err := authz.MayWrite(ctx, tenantID, "who is a member"); err != nil {
+		return store.TenantMember{}, 0, err
+	}
 	actor := ""
 	if a, ok := events.ActorFromContext(ctx); ok {
 		actor = a.Subject
@@ -2806,20 +3078,59 @@ func WithMintingCredential(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, mintingCredentialKey{}, id)
 }
 
+type hostMinterKey struct{}
+
+// WithHostMinter names the operating-system user and the host of the host command that mints a
+// token. CreateAPIToken records both in the token's event.
+func WithHostMinter(ctx context.Context, user, host string) context.Context {
+	user, host = strings.TrimSpace(user), strings.TrimSpace(host)
+	if user == "" && host == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, hostMinterKey{}, [2]string{user, host})
+}
+
 // CreateAPIToken records a served API-token mint. The event carries only the
 // hash; raw is returned exactly once to the caller and is never persisted in the
 // token table or event log.
 func (o *Orchestrator) CreateAPIToken(ctx context.Context, tenantID, subject string, scopes []string, expiresAt *time.Time) (store.APITokenRecord, []byte, error) {
+	return o.createAPIToken(ctx, tenantID, subject, scopes, expiresAt, apiTokenShape{})
+}
+
+// CreateAssistantKey records a key for an assistant. The subject starts with
+// auth.AssistantSubjectPrefix, the key has an end, and ownerID may name the owner record
+// of the team or person that answers for it.
+func (o *Orchestrator) CreateAssistantKey(ctx context.Context, tenantID, subject string, scopes []string, expiresAt *time.Time, ownerID string) (store.APITokenRecord, []byte, error) {
+	if subject != auth.AssistantSubject(subject) || subject == "" || expiresAt == nil {
+		return store.APITokenRecord{}, nil, errors.New("orchestrator: an assistant key needs a name and an end")
+	}
+	return o.createAPIToken(ctx, tenantID, subject, scopes, expiresAt, apiTokenShape{assistant: true, ownerID: ownerID})
+}
+
+// apiTokenShape is what tells one new token from an ordinary access key.
+type apiTokenShape struct {
+	limit     APITokenLimit
+	assistant bool
+	ownerID   string
+}
+
+func (o *Orchestrator) createAPIToken(ctx context.Context, tenantID, subject string, scopes []string, expiresAt *time.Time, shape apiTokenShape) (store.APITokenRecord, []byte, error) {
+	limit := shape.limit
 	minter := ""
 	if actor, ok := events.ActorFromContext(ctx); ok {
 		minter = strings.TrimSpace(actor.Subject)
 	}
-	raw, hash, err := auth.GenerateAPIToken()
+	generate := auth.GenerateAPIToken
+	if shape.assistant {
+		generate = auth.GenerateAssistantKey
+	}
+	raw, hash, err := generate()
 	if err != nil {
 		return store.APITokenRecord{}, nil, err
 	}
 	id := uuid.NewString()
 	via, _ := ctx.Value(mintingCredentialKey{}).(string)
+	hostMinter, _ := ctx.Value(hostMinterKey{}).([2]string)
 	origin, claimed, err := o.apiTokenOrigin(ctx, tenantID, minter, via)
 	if err != nil {
 		secret.Wipe(raw)
@@ -2827,7 +3138,8 @@ func (o *Orchestrator) CreateAPIToken(ctx context.Context, tenantID, subject str
 	}
 	payload, err := json.Marshal(projections.APITokenCreated{
 		ID: id, TokenHash: hash, Subject: subject, Scopes: scopes, ExpiresAt: expiresAt, MintedVia: via,
-		Origin: origin, TenantClaimed: claimed,
+		Origin: origin, TenantClaimed: claimed, MadeOnHostBy: hostMinter[0], MadeOnHost: hostMinter[1],
+		AuthorityID: limit.AuthorityID, ProfileName: limit.ProfileName, OwnerID: shape.ownerID,
 	})
 	if err != nil {
 		secret.Wipe(raw)
@@ -2840,7 +3152,9 @@ func (o *Orchestrator) CreateAPIToken(ctx context.Context, tenantID, subject str
 	}
 	return store.APITokenRecord{
 		ID: id, TenantID: tenantID, TokenHash: hash, Subject: subject, MintedBy: minter, MintedVia: via, Origin: origin,
-		Scopes: scopes, ExpiresAt: expiresAt, CreatedAt: ev.Time,
+		MadeOnHostBy: hostMinter[0], MadeOnHost: hostMinter[1],
+		LimitAuthorityID: limit.AuthorityID, LimitProfileName: limit.ProfileName,
+		Scopes: scopes, ExpiresAt: expiresAt, CreatedAt: ev.Time, OwnerID: shape.ownerID,
 	}, raw, nil
 }
 
@@ -2926,13 +3240,17 @@ func (o *Orchestrator) ExpireAPITokens(ctx context.Context, now time.Time, limit
 		return 0, err
 	}
 	count := 0
+	// One token that cannot be revoked must not keep the tokens after it, of
+	// this tenant or another, from expiring.
+	var failures []error
 	for _, rec := range expired {
 		if err := o.RevokeAPIToken(ctx, rec.TenantID, rec.ID, "expired"); err != nil {
-			return count, err
+			failures = append(failures, err)
+			continue
 		}
 		count++
 	}
-	return count, nil
+	return count, errors.Join(failures...)
 }
 
 // RecordConnectorDelivery records a connector delivery receipt as event-sourced
@@ -3009,6 +3327,13 @@ func (o *Orchestrator) recordConnectorDelivery(
 	r.TenantID = tenantID
 	r.CreatedAt = ev.Time
 	r.UpdatedAt = ev.Time
+	// A confirmed installation of a certificate that was taken back puts it into service again.
+	// A failure goes back to the reporter, whose repeated report records it.
+	if r.Destination == "connector.deploy" && r.Status == "verified" && r.Fingerprint != "" && r.IdentityID != nil {
+		if err := o.recordRestoredByRedelivery(ctx, tenantID, *r.IdentityID, r.Fingerprint); err != nil {
+			return store.ConnectorDeliveryReceipt{}, err
+		}
+	}
 	return r, nil
 }
 
@@ -3360,6 +3685,7 @@ func (o *Orchestrator) RecordSuccessorCertificate(ctx context.Context, tenantID 
 		KeyExportable:          in.KeyExportable,
 		KeyGeneratedBy:         in.KeyGeneratedBy,
 		EnrollmentProtocol:     in.EnrollmentProtocol,
+		IssuanceProfile:        in.IssuanceProfile,
 	})
 	if err != nil {
 		return store.Certificate{}, err

@@ -12,11 +12,10 @@ import (
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/store"
 )
-
-const migrationProtocolLeafTTL = 30 * 24 * time.Hour
 
 type certificateExecutionBinding struct {
 	Identity     store.Identity
@@ -26,8 +25,10 @@ type certificateExecutionBinding struct {
 	IssuerID     string
 	Issuance     store.OperationApprovalIssuanceBinding
 	// RequiresApproval marks a reissue whose profile demands a distinct
-	// issuance approval; the start then runs under an exact approval (A40).
+	// issuance approval, or whose name a rule protects; the start then runs
+	// under an exact approval (A40). ProtectedBy says which rule and name.
 	RequiresApproval bool
+	ProtectedBy      string
 }
 
 // A CBOM observation alone is not authority to issue a certificate or mutate
@@ -129,19 +130,26 @@ func (s *pqcMigrationService) preflightPQCReissues(ctx context.Context, tenantID
 		if err := validatePQCReissueProfile(selected, reissue.Asset, identity.Name, reissue.Protocol, reissue.TargetAlgorithm); err != nil {
 			return nil, api.ErrStatus(http.StatusConflict, fmt.Sprintf("PQC reissue for asset %s cannot start under profile %s: %v", reissue.Asset.ID, rec.Name, err))
 		}
-		ttl := migrationProtocolLeafTTL
-		if selected.MaxValidity > 0 && ttl > time.Duration(selected.MaxValidity) {
-			ttl = time.Duration(selected.MaxValidity)
+		// A move to another key is a new certificate and no renewal of the same one.
+		requester, err := api.AuthenticatedPrincipalSubject(ctx)
+		if err != nil {
+			return nil, err
 		}
+		verdict, err := orchestrator.JudgeCertificateNames(ctx, s.store, tenantID,
+			profile.NameAsk{Names: profile.AskedFromNames(identity.Name), Rule: rec.Name, By: requester})
+		if err != nil {
+			return nil, err
+		}
+		lifetime := selected.LifetimeFor(0)
 		out[reissue.Asset.ID] = certificateExecutionBinding{
 			Identity: identity, Target: target, AgentID: agentID,
 			IssuerSource: attrs.IssuerSource, IssuerID: attrs.IssuerID,
-			RequiresApproval: selected.RequiresApproval,
+			RequiresApproval: verdict.RequiresApproval(selected.RequiresApproval), ProtectedBy: verdict.Reason(),
 			Issuance: store.OperationApprovalIssuanceBinding{
 				ProfileName: rec.Name, ProfileID: rec.ID, ProfileVersion: rec.Version,
 				ProfileSpecDigest:   store.ProfileSpecDigest(rec.Spec),
-				RequestedTTLSeconds: int64(migrationProtocolLeafTTL / time.Second),
-				EffectiveTTLSeconds: int64(ttl / time.Second),
+				RequestedTTLSeconds: int64(lifetime.Requested / time.Second),
+				EffectiveTTLSeconds: int64(lifetime.Effective / time.Second),
 			},
 		}
 	}
@@ -152,22 +160,18 @@ func validatePQCReissueProfile(selected profile.CertificateProfile, asset Asset,
 	if protocol != ProtocolHostCSR || asset.CertificateFingerprint == "" {
 		return fmt.Errorf("selected certificate requires host-csr and an observed leaf fingerprint")
 	}
-	ttl := migrationProtocolLeafTTL
-	if selected.MaxValidity > 0 && ttl > time.Duration(selected.MaxValidity) {
-		ttl = time.Duration(selected.MaxValidity)
-	}
 	return selected.Validate(profile.Request{
 		KeyAlgorithm: algorithm, RequestedEKUs: selected.AllowedEKUs,
-		TTL: ttl, DNSNames: []string{dnsName}, Protocol: "api",
+		TTL: selected.LifetimeFor(0).Effective, DNSNames: []string{dnsName}, Protocol: "api",
 	})
 }
 
-// requireHostTLSProbeForMLDSA refuses an ML-DSA host migration whose bound
-// host agent reports, in its executor census, that its exec profile pins no
-// tls_probe_openssl (B6-1): the agent would refuse every attempt on arrival,
-// and the run would end "attempts exhausted" after fifteen of them. An agent
-// that has reported no census (an older build) is not refused here; its own
-// refusal still carries the same phrase into the finding.
+// requireHostTLSProbeForMLDSA refuses an ML-DSA host migration whose bound host agent
+// reports, in its executor census, that it cannot check a served ML-DSA certificate (B6-1):
+// an earlier version without tls_probe_openssl in its exec profile. It would refuse every
+// attempt on arrival, and the run would end "attempts exhausted" after fifteen of them. An
+// agent that has reported no census (an older build still) is not refused here; its own
+// refusal carries the cause into the finding.
 func (s *pqcMigrationService) requireHostTLSProbeForMLDSA(ctx context.Context, tenantID, agentID, algorithm, identityName string) error {
 	if !IsMLDSATarget(algorithm) {
 		return nil
@@ -186,6 +190,6 @@ func (s *pqcMigrationService) requireHostTLSProbeForMLDSA(ctx context.Context, t
 		return nil
 	}
 	return api.ErrStatus(http.StatusConflict, fmt.Sprintf(
-		"PQC host migration of %s to %s needs host agent %s to pin tls_probe_openssl in its host execution profile; it reports none. Add the native probe and restart the agent before starting",
+		"PQC host migration of %s to %s: host agent %s reports that it cannot check such a certificate. Install the present version of the agent on that host; an older version needs tls_probe_openssl in its host execution profile. Restart it before starting",
 		identityName, algorithm, agent.Name))
 }

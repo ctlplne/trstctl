@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package verify implements the proprietary XREC offline witness verifier.
+// Package verify implements the XREC offline witness verifier.
 //
 // It consumes already-signed state digests and a signed divergence witness,
 // verifies signatures and Merkle proofs using caller-supplied verification keys,

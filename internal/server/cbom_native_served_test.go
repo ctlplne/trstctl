@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,10 +79,13 @@ func TestServedCBOMNativeScanObservesMLDSALeaves(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// A request cannot override the operator's executable. Unknown JSON fields
-			// follow the API's normal compatibility behavior and must have no effect.
+			// A request cannot choose the operator's executable: the field is refused.
 			request := map[string]any{"tls_endpoints": []string{address}, "tls_probe_openssl": "/tenant-must-not-select-executable",
 				"allow_private_endpoint": true, "private_egress_cidrs": []string{"127.0.0.1/32"}}
+			if status, body := secretsReq(t, h, http.MethodPost, "/api/v1/cbom/scans/preview", token, request); status != http.StatusBadRequest || !strings.Contains(string(body), "tls_probe_openssl") {
+				t.Fatalf("an executable of the caller = %d %s, want it refused", status, body)
+			}
+			delete(request, "tls_probe_openssl")
 			status, body := secretsReq(t, h, http.MethodPost, "/api/v1/cbom/scans/preview", token, request)
 			if status != http.StatusOK {
 				t.Fatalf("preview status=%d body=%s", status, body)

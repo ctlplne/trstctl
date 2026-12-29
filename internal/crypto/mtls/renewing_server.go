@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	boundary "trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/crypto/wallclock"
 )
 
 // RenewingServerCertificate renews a listener's public leaf without changing its
@@ -37,6 +38,7 @@ type RenewingServerCertificate struct {
 	current atomic.Pointer[tls.Certificate]
 	closed  atomic.Bool
 	renewAt time.Time // constructor and the single Run worker only
+	clock   wallclock.Clock
 }
 
 type serverDigestSigner struct {
@@ -158,36 +160,33 @@ func (r *RenewingServerCertificate) NotAfter() time.Time {
 
 // Run owns one renewal loop. A failure keeps the previous leaf until its actual
 // expiry and retries at most once per second, at most 30s apart. Recovery needs
-// no listener restart. Call Close after the listener and this worker stop.
+// no listener restart. The moment of a renewal is one of the wall clock, so a machine
+// that slept through it renews when it wakes. Call Close after the listener and this
+// worker stop.
 func (r *RenewingServerCertificate) Run(ctx context.Context, observe func(time.Time, error)) {
-	next := r.renewAt
+	timer := r.clock.NewTimer(time.Until(r.renewAt))
+	defer timer.Stop()
 	for {
-		timer := time.NewTimer(time.Until(next))
 		select {
 		case <-ctx.Done():
-			timer.Stop()
 			return
 		case <-timer.C:
 		}
 		if ctx.Err() != nil || r.closed.Load() {
 			return
 		}
+		if !timer.Due() {
+			continue
+		}
 		err := r.renew()
 		if observe != nil {
 			observe(r.NotAfter(), err)
 		}
 		if err == nil {
-			next = r.renewAt
+			timer.Reset(time.Until(r.renewAt))
 			continue
 		}
-		retry := time.Until(r.NotAfter()) / 8
-		if retry < time.Second {
-			retry = time.Second
-		}
-		if retry > 30*time.Second {
-			retry = 30 * time.Second
-		}
-		next = time.Now().Add(retry)
+		timer.Reset(min(max(time.Until(r.NotAfter())/8, time.Second), 30*time.Second))
 	}
 }
 
@@ -219,6 +218,45 @@ func (r *RenewingServerCertificate) GatewayTLSConfig() *tls.Config {
 // Credentials is the same renewing identity for the gRPC agent listener.
 func (r *RenewingServerCertificate) Credentials() credentials.TransportCredentials {
 	return credentials.NewTLS(r.TLSConfig())
+}
+
+// RenewalCredentials is Credentials for a listener that lets an agent renew a certificate
+// which ended less than window ago. The handshake then checks everything the standard
+// verifier checks, except that end. The caller must allow such a peer nothing but the
+// renewal: PeerCertInfo.NotAfter tells it apart.
+func (r *RenewingServerCertificate) RenewalCredentials(window time.Duration) credentials.TransportCredentials {
+	if window <= 0 {
+		return r.Credentials()
+	}
+	cfg := r.TLSConfig()
+	// The standard verifier refuses an expired client before anybody can ask what it
+	// wants. VerifyConnection runs on every handshake; without tickets there is no other.
+	cfg.ClientAuth = tls.RequireAnyClientCert
+	cfg.SessionTicketsDisabled = true
+	cfg.VerifyConnection = func(state tls.ConnectionState) error {
+		return verifyRenewingClient(state.PeerCertificates, r.roots, window, time.Now())
+	}
+	return credentials.NewTLS(cfg)
+}
+
+func verifyRenewingClient(chain []*x509.Certificate, roots *x509.CertPool, window time.Duration, now time.Time) error {
+	if len(chain) == 0 {
+		return errors.New("mtls: the client presented no certificate")
+	}
+	leaf, intermediates := *chain[0], x509.NewCertPool()
+	for _, certificate := range chain[1:] {
+		intermediates.AddCert(certificate)
+	}
+	if leaf.NotAfter.Before(now) {
+		if now.Sub(leaf.NotAfter) > window {
+			return fmt.Errorf("mtls: the client certificate ended %s, too long ago to renew it", leaf.NotAfter.UTC().Format(time.RFC3339))
+		}
+		// Only this copy lasts longer. Signatures cover the original bytes.
+		leaf.NotAfter = now.Add(time.Minute)
+	}
+	_, err := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: intermediates, CurrentTime: now,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
+	return err
 }
 
 // Close prevents new handshakes and zeroes the locked transport key. Concurrent

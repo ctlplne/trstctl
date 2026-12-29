@@ -124,6 +124,47 @@ func TestListAgentsPageStableAfterInsertBetweenPages(t *testing.T) {
 	}
 }
 
+func TestSearchAgentsPageFindsNamesBeyondThePage(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	if err := s.UpsertTenant(ctx, store.Tenant{TenantID: tenantA, Name: "Acme"}); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 6, 17, 12, 0, 0, 0, time.UTC)
+	for i, name := range []string{"web-1", "db_1", "db%1", "web-2", "Web-Edge"} {
+		seedAgentAt(t, s, agentID(i+1), name, base.Add(time.Duration(i)*time.Minute))
+	}
+	search := func(text string, after *store.Agent, limit int) string {
+		t.Helper()
+		var at *time.Time
+		id := store.ZeroUUID
+		if after != nil {
+			at, id = &after.CreatedAt, after.ID
+		}
+		agents, err := s.SearchAgentsPage(ctx, tenantA, text, at, id, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, agent := range agents {
+			names = append(names, agent.Name)
+		}
+		return strings.Join(names, ",")
+	}
+	first, err := s.SearchAgentsPage(ctx, tenantA, "web", nil, store.ZeroUUID, 1)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("first match = %v, %v", first, err)
+	}
+	for text, want := range map[string]string{"WEB": "web-1,web-2,Web-Edge", "db_": "db_1", "%": "db%1", "nowhere": "", "": "web-1,db_1,db%1,web-2,Web-Edge"} {
+		if got := search(text, nil, 10); got != want {
+			t.Errorf("search %q = %q, want %q", text, got, want)
+		}
+	}
+	if got := search("web", &first[0], 10); got != "web-2,Web-Edge" {
+		t.Errorf("the page after the first match = %q", got)
+	}
+}
+
 func TestListAgentsPageBoundsLargeTenant(t *testing.T) {
 	s := newStore(t)
 	ctx := context.Background()

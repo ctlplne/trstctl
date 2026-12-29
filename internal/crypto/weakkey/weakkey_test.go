@@ -15,6 +15,7 @@ import (
 	"math/big"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -140,6 +141,82 @@ func TestSmallPrivateScalarsAreFlagged(t *testing.T) {
 			t.Fatalf("a random %s key was flagged: %+v", curve.Params().Name, f)
 		}
 	}
+}
+
+// Every |k| up to the bound is found, on every curve, whichever giant step and
+// side of it k falls on, and nothing past the bound is.
+func TestSmallScalarSearchCoversEveryStepUpToItsBound(t *testing.T) {
+	const m = int64(babySteps)
+	scalars := []int64{1, 2, 3, m - 1, m, m + 1, m + m/2, 2*m - 1, 2 * m, 2*m + 1, 7*m + 12345, 255*m - 1, 255*m + 3,
+		giantSteps*m - 1, giantSteps * m, giantSteps*m + 1, ecSmallScalarBound - 1, ecSmallScalarBound}
+	for range 40 {
+		k, err := rand.Int(rand.Reader, big.NewInt(ecSmallScalarBound))
+		if err != nil {
+			t.Fatal(err)
+		}
+		scalars = append(scalars, k.Int64()+1)
+	}
+	for _, c := range ecCurves {
+		c.table()
+		for _, k := range scalars {
+			x, y, ok := c.scalarBaseMult(big.NewInt(k))
+			if !ok {
+				t.Fatalf("%s: %d·G is not a point", c.name, k)
+			}
+			if got := c.smallScalar(x, y); got != k {
+				t.Fatalf("%s: found %d for the key %d·G", c.name, got, k)
+			}
+			if got := c.smallScalar(x, new(big.Int).Sub(c.params.P, y)); got != -k {
+				t.Fatalf("%s: found %d for the key −%d·G", c.name, got, k)
+			}
+		}
+		for _, k := range []int64{ecSmallScalarBound + 1, ecSmallScalarBound + m, 3 * ecSmallScalarBound} {
+			x, y, ok := c.scalarBaseMult(big.NewInt(k))
+			if !ok {
+				t.Fatalf("%s: %d·G is not a point", c.name, k)
+			}
+			if got := c.smallScalar(x, y); got != 0 {
+				t.Fatalf("%s: found %d for %d·G, past the bound", c.name, got, k)
+			}
+		}
+	}
+}
+
+// The search runs for every key certified, discovered or imported. It once cost
+// 35,000 allocations and several milliseconds a key.
+func TestSmallScalarSearchStaysCheap(t *testing.T) {
+	for _, c := range ecCurves {
+		x, y, ok := c.scalarBaseMult(new(big.Int).Rsh(c.params.N, 1))
+		if !ok {
+			t.Fatal("no point")
+		}
+		if got := c.smallScalar(x, y); got != 0 {
+			t.Fatalf("%s: an ordinary key was found to be %d·G", c.name, got)
+		}
+		// About a dozen with working space from the pool, some 2,500 without; the
+		// race detector empties the pool at random.
+		if allocs := testing.AllocsPerRun(20, func() { c.smallScalar(x, y) }); allocs > 5000 {
+			t.Errorf("%s: one search made %.0f allocations, want at most 5000", c.name, allocs)
+		}
+	}
+}
+
+// Searches share working space through a pool; concurrent ones do not mix.
+func TestSmallScalarSearchIsSafeConcurrently(t *testing.T) {
+	var group sync.WaitGroup
+	for worker := range 8 {
+		c := ecCurves[worker%len(ecCurves)]
+		group.Go(func() {
+			for i := range 20 {
+				k := int64(worker*babySteps + i + 1)
+				x, y, ok := c.scalarBaseMult(big.NewInt(k))
+				if got := c.smallScalar(x, y); !ok || got != k {
+					t.Errorf("%s: found %d for %d·G", c.name, got, k)
+				}
+			}
+		})
+	}
+	group.Wait()
 }
 
 // The real EM OV TLS CA - G3C intermediate (crt.sh id 18286207177, under
@@ -491,8 +568,8 @@ func TestCheckerRemembersVerdictsPerKey(t *testing.T) {
 func TestWarmECTablesBuildsEveryCurveTable(t *testing.T) {
 	WarmECTables()
 	for _, c := range ecCurves {
-		if len(c.baby) == 0 || c.mx == nil || c.my == nil {
-			t.Fatalf("%s: table not built by WarmECTables", c.name)
+		if len(c.baby) == 0 || len(c.giant) != giantSteps {
+			t.Fatalf("%s: tables not built by WarmECTables", c.name)
 		}
 	}
 	WarmECTables() // a second call is free and safe

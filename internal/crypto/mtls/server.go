@@ -17,7 +17,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	boundarycrypto "trstctl.com/trstctl/internal/crypto"
@@ -34,6 +36,8 @@ type ServerCert struct {
 	// (OPS-TLS-RELOAD-001). TrustPEM keeps the boot-time chain: file-mode
 	// operators distribute trust out of band, so rotation does not mutate it.
 	reload *reloadingServerCert
+	// renewal is set for the built-in certificate; see RenewWhileServing.
+	renewal *servedRenewal
 	// TrustPEM is the certificate a client adds to its root pool to verify this
 	// server (for an internal cert, the self-signed certificate itself; for a
 	// file cert, the provided chain).
@@ -43,6 +47,16 @@ type ServerCert struct {
 	// keeps the TLS 1.3 floor. At 1.2 only AEAD suites are offered, so the
 	// "never a non-AEAD cipher" guarantee (WIRE-008) holds.
 	AllowTLS12 bool
+	// RenewedFrom is set when loading a persisted self-signed certificate renewed it:
+	// the previous one ends then. RenewalError says why one near its end was kept.
+	RenewedFrom  time.Time
+	RenewalError error
+	// DeferredNames are default names that the certificate lacks and that it gets at its
+	// ordinary renewal.
+	DeferredNames []string
+	// AddedNames are the required names the previous certificate lacked, when that is
+	// why it was renewed.
+	AddedNames []string
 }
 
 // tls12AEADSuites lists the only suites offered when an operator lowers the
@@ -121,13 +135,47 @@ func SelfSignedServerCert(hosts []string, ttl time.Duration) (*ServerCert, error
 // cert/key pair. Existing malformed or over-permissive state fails closed and is
 // never silently replaced, because a changed trust anchor must be an explicit
 // operator decision.
-func LoadOrCreateSelfSignedServerCert(stateFile string, hosts []string, ttl time.Duration) (*ServerCert, error) {
+//
+// A certificate in the last twelfth of ttl, or past its end, is renewed for the same key
+// and hosts: a server that starts with it would lose every client soon, or not start.
+// ServerCert.RenewedFrom then says when the previous one ends, and clients that hold a
+// copy of that need the new one.
+//
+// A certificate that lacks one of the required names is made again in the same way, and
+// ServerCert.AddedNames says which. The other hosts come from the machine: a container's
+// host name changes with every start, and must not change the certificate.
+func LoadOrCreateSelfSignedServerCert(stateFile string, hosts []string, ttl time.Duration, required ...string) (*ServerCert, error) {
+	hosts = append(slices.Clone(hosts), required...)
 	stateFile = filepath.Clean(stateFile)
 	if stateFile == "." || stateFile == string(filepath.Separator) {
 		return nil, errors.New("mtls: persistent internal TLS state file is required")
 	}
+	// Two listeners of one server share the identity and may start at once.
+	selfSignedServerState.Lock()
+	defer selfSignedServerState.Unlock()
+	// Replicas that share a volume, and the starts of one that overlap, are other processes.
+	unlock, err := lockSelfSignedState(stateFile)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if _, err := os.Stat(stateFile); err == nil {
-		return loadSelfSignedServerState(stateFile)
+		current, err := loadSelfSignedServerState(stateFile)
+		if err != nil {
+			return current, err
+		}
+		added := slices.DeleteFunc(slices.Clone(required), func(name string) bool { return namesHost(current.cert.Leaf, name) })
+		if len(added) == 0 && time.Until(current.cert.Leaf.NotAfter) > ttl/12 {
+			// A name that only the machine's defaults add waits for the ordinary renewal, so
+			// that clients which pin this certificate keep working until then.
+			current.DeferredNames = slices.DeleteFunc(slices.Clone(hosts), func(name string) bool { return namesHost(current.cert.Leaf, name) })
+			return current, nil
+		}
+		renewed, err := renewSelfSignedServerState(stateFile, current, hosts, ttl)
+		if err == nil && renewed.RenewalError == nil {
+			renewed.AddedNames = added
+		}
+		return renewed, err
 	} else if !os.IsNotExist(err) {
 		return nil, fmt.Errorf("mtls: stat persistent internal TLS state: %w", err)
 	}
@@ -143,50 +191,19 @@ func LoadOrCreateSelfSignedServerCert(stateFile string, hosts []string, ttl time
 	if err != nil {
 		return nil, err
 	}
+	if leaf := generated.cert.Leaf; !time.Now().Before(leaf.NotAfter) {
+		return nil, fmt.Errorf("mtls: a new internal TLS certificate is outside its validity window (%s to %s)", leaf.NotBefore.UTC(), leaf.NotAfter.UTC())
+	}
 	key, ok := generated.cert.PrivateKey.(*ecdsa.PrivateKey)
 	if !ok {
 		return nil, errors.New("mtls: generated internal TLS key is not ECDSA")
 	}
 	defer boundarycrypto.WipeECDSAPrivateKey(key)
-	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	tmpName, err := stageSelfSignedServerState(dir, generated.TrustPEM, key)
 	if err != nil {
-		return nil, fmt.Errorf("mtls: marshal persistent internal TLS key: %w", err)
-	}
-	defer wipeBytes(keyDER)
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
-	defer wipeBytes(keyPEM)
-	var combined []byte
-	combined = append(combined, generated.TrustPEM...)
-	combined = append(combined, keyPEM...)
-	defer wipeBytes(combined)
-
-	tmp, err := os.CreateTemp(dir, ".internal-server-*.pem")
-	if err != nil {
-		return nil, fmt.Errorf("mtls: create persistent internal TLS staging file: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer func() { _ = os.Remove(tmpName) }()
-	closeWithError := func(in error) error {
-		if closeErr := tmp.Close(); in == nil {
-			return closeErr
-		}
-		return in
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		return nil, closeWithError(err)
-	}
-	if err := secretfile.SecurePrivateFile(tmpName); err != nil {
-		return nil, closeWithError(err)
-	}
-	if _, err := tmp.Write(combined); err != nil {
-		return nil, closeWithError(err)
-	}
-	if err := tmp.Sync(); err != nil {
-		return nil, closeWithError(err)
-	}
-	if err := tmp.Close(); err != nil {
 		return nil, err
 	}
+	defer func() { _ = os.Remove(tmpName) }()
 	// A hard link publishes the fully-written inode only if stateFile is still
 	// absent. A concurrent first boot loses with EEXIST and loads the winner,
 	// instead of two processes serving different certificates under one path.
@@ -202,6 +219,172 @@ func LoadOrCreateSelfSignedServerCert(stateFile string, hosts []string, ttl time
 	return loadSelfSignedServerState(stateFile)
 }
 
+var selfSignedServerState sync.Mutex
+
+// selfSignedLockWait is how long a process waits for another that is making or renewing the
+// certificate, and how old a lock must be to be taken for one that a crash left behind.
+const selfSignedLockWait = 30 * time.Second
+
+// lockSelfSignedState excludes the other processes that load or renew the certificate in stateFile,
+// so that two of them never make a certificate each and leave the file holding one while the
+// other serves its own.
+func lockSelfSignedState(stateFile string) (func(), error) {
+	dir := filepath.Dir(stateFile)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("mtls: create persistent internal TLS directory: %w", err)
+	}
+	if err := secretfile.SecurePrivateDirectory(dir); err != nil {
+		return nil, fmt.Errorf("mtls: secure persistent internal TLS directory: %w", err)
+	}
+	lock := stateFile + ".lock"
+	for deadline := time.Now().Add(selfSignedLockWait); ; {
+		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- beside the operator-selected internal TLS state file (CWE-22)
+		if err == nil {
+			_ = f.Close()
+			return func() { _ = os.Remove(lock) }, nil
+		}
+		if !os.IsExist(err) {
+			if _, statErr := os.Stat(stateFile); statErr == nil {
+				return func() {}, nil // a folder that nobody can write, with a certificate to load
+			}
+			return nil, fmt.Errorf("mtls: lock persistent internal TLS state: %w", err)
+		}
+		if info, statErr := os.Stat(lock); statErr == nil && time.Since(info.ModTime()) > selfSignedLockWait {
+			_ = os.Remove(lock)
+			continue
+		}
+		if time.Now().After(deadline) {
+			return nil, errors.New("mtls: another process holds the persistent internal TLS state lock")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+// namesHost reports whether the certificate carries the DNS name or IP address itself.
+func namesHost(cert *x509.Certificate, host string) bool {
+	if ip := net.ParseIP(host); ip != nil {
+		return slices.ContainsFunc(cert.IPAddresses, ip.Equal)
+	}
+	return slices.Contains(cert.DNSNames, host)
+}
+
+// stageSelfSignedServerState writes a certificate and its key to a new private file in
+// dir, for its caller to publish under the state file's name.
+func stageSelfSignedServerState(dir string, certPEM []byte, key *ecdsa.PrivateKey) (staged string, err error) {
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return "", fmt.Errorf("mtls: marshal persistent internal TLS key: %w", err)
+	}
+	defer wipeBytes(keyDER)
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+	defer wipeBytes(keyPEM)
+	combined := append(append([]byte(nil), certPEM...), keyPEM...)
+	defer wipeBytes(combined)
+
+	tmp, err := os.CreateTemp(dir, ".internal-server-*.pem")
+	if err != nil {
+		return "", fmt.Errorf("mtls: create persistent internal TLS staging file: %w", err)
+	}
+	defer func() {
+		if closeErr := tmp.Close(); err == nil && closeErr != nil && !errors.Is(closeErr, os.ErrClosed) {
+			err = closeErr
+		}
+		if err != nil {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return "", err
+	}
+	if err := secretfile.SecurePrivateFile(tmp.Name()); err != nil {
+		return "", err
+	}
+	if _, err := tmp.Write(combined); err != nil {
+		return "", err
+	}
+	if err := tmp.Sync(); err != nil {
+		return "", err
+	}
+	return tmp.Name(), tmp.Close()
+}
+
+// renewSelfSignedServerState replaces the certificate in stateFile with one that ends
+// later, for the same key and name. If that fails, a current certificate that is still
+// valid serves on.
+func renewSelfSignedServerState(stateFile string, current *ServerCert, hosts []string, ttl time.Duration) (*ServerCert, error) {
+	old := current.cert.Leaf
+	failed := func(err error) (*ServerCert, error) {
+		if time.Now().Before(old.NotAfter) {
+			current.RenewalError = err
+			return current, nil
+		}
+		return nil, fmt.Errorf("mtls: persistent internal TLS certificate is outside its validity window (%s to %s) and was not renewed: %w", old.NotBefore.UTC(), old.NotAfter.UTC(), err)
+	}
+	key, ok := current.cert.PrivateKey.(*ecdsa.PrivateKey)
+	if !ok {
+		return failed(errors.New("its key is not ECDSA"))
+	}
+	serial, err := randomSerial()
+	if err != nil {
+		return failed(err)
+	}
+	now := time.Now()
+	next := *old
+	next.SerialNumber, next.NotBefore, next.NotAfter = serial, boundarycrypto.IssuanceNotBefore(now), now.Add(ttl)
+	for _, host := range hosts {
+		if namesHost(&next, host) {
+			continue
+		}
+		if ip := net.ParseIP(host); ip != nil {
+			next.IPAddresses = append(slices.Clone(next.IPAddresses), ip)
+		} else {
+			next.DNSNames = append(slices.Clone(next.DNSNames), host)
+		}
+	}
+	if !next.NotAfter.After(old.NotAfter) || !next.NotAfter.After(now) {
+		return failed(errors.New("a new certificate would not last longer"))
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &next, &next, &key.PublicKey, key)
+	if err != nil {
+		return failed(err)
+	}
+	staged, err := stageSelfSignedServerState(filepath.Dir(stateFile), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), key)
+	if err != nil {
+		return failed(err)
+	}
+	defer func() { _ = os.Remove(staged) }()
+	if err := os.Rename(staged, stateFile); err != nil {
+		return failed(err)
+	}
+	if err := syncStateDirectory(filepath.Dir(stateFile)); err != nil {
+		return failed(err)
+	}
+	renewed, err := loadSelfSignedServerState(stateFile)
+	if err != nil {
+		return failed(err)
+	}
+	renewed.RenewedFrom = old.NotAfter
+	return renewed, nil
+}
+
+// earlierServerTrust reports whether a trust file holds an earlier certificate of the
+// same server: another self-signed certificate for the same key.
+func earlierServerTrust(earlier, current []byte) bool {
+	leaf := func(raw []byte) *x509.Certificate {
+		block, rest := pem.Decode(raw)
+		if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) > 0 {
+			return nil
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil || cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature) != nil {
+			return nil
+		}
+		return cert
+	}
+	was, is := leaf(earlier), leaf(current)
+	return was != nil && is != nil && bytes.Equal(was.RawSubjectPublicKeyInfo, is.RawSubjectPublicKeyInfo) && was.NotAfter.Before(is.NotAfter)
+}
+
 // syncStateDirectory makes publication of the new state-file name durable.
 // This local stdlib-only copy is intentional: packages inside internal/crypto
 // cannot import a platform helper from outside the sacred crypto boundary.
@@ -213,7 +396,8 @@ func syncStateDirectory(path string) error {
 // copy without gaining access to the combined internal certificate/private-key
 // state. Publication is atomic and idempotent. An existing different file fails
 // closed because silently changing an explicitly pinned trust anchor would turn
-// a deployment error into a certificate-verification bypass.
+// a deployment error into a certificate-verification bypass. The one exception is an
+// earlier certificate for the same key, which a renewal replaces.
 func PublishServerTrust(trustFile string, trustPEM []byte) error {
 	trustFile = filepath.Clean(trustFile)
 	if trustFile == "." || trustFile == string(filepath.Separator) {
@@ -222,6 +406,7 @@ func PublishServerTrust(trustFile string, trustPEM []byte) error {
 	if err := validateServerTrustPEM(trustPEM); err != nil {
 		return err
 	}
+	replace := false
 	validateExisting := func() error {
 		info, err := os.Lstat(trustFile)
 		if err != nil {
@@ -241,13 +426,15 @@ func PublishServerTrust(trustFile string, trustPEM []byte) error {
 		if err != nil {
 			return fmt.Errorf("mtls: read public internal TLS trust: %w", err)
 		}
-		if !bytes.Equal(raw, trustPEM) {
-			return errors.New("mtls: existing public internal TLS trust contains a different certificate")
+		if replace = earlierServerTrust(raw, trustPEM); replace || bytes.Equal(raw, trustPEM) {
+			return nil
 		}
-		return nil
+		return errors.New("mtls: existing public internal TLS trust contains a different certificate")
 	}
 	if _, err := os.Lstat(trustFile); err == nil {
-		return validateExisting()
+		if err := validateExisting(); err != nil || !replace {
+			return err
+		}
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("mtls: inspect public internal TLS trust: %w", err)
 	}
@@ -283,7 +470,11 @@ func PublishServerTrust(trustFile string, trustPEM []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Link(tmpName, trustFile); err != nil {
+	if replace {
+		if err := os.Rename(tmpName, trustFile); err != nil {
+			return fmt.Errorf("mtls: replace public internal TLS trust: %w", err)
+		}
+	} else if err := os.Link(tmpName, trustFile); err != nil {
 		if os.IsExist(err) {
 			return validateExisting()
 		}
@@ -365,8 +556,8 @@ func loadSelfSignedServerState(stateFile string) (*ServerCert, error) {
 	if !hasServerAuth {
 		return nil, errors.New("mtls: persistent internal TLS certificate is not authorized for server authentication")
 	}
-	now := time.Now()
-	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+	// Past its end it is renewed; before its start the clock is wrong.
+	if time.Now().Before(leaf.NotBefore) {
 		return nil, fmt.Errorf("mtls: persistent internal TLS certificate is outside its validity window (%s to %s)", leaf.NotBefore.UTC(), leaf.NotAfter.UTC())
 	}
 	cert.Leaf = leaf
@@ -480,13 +671,7 @@ func (s *ServerCert) ServeHTTPS(srv *http.Server, ln net.Listener) error {
 		srv.TLSConfig.MinVersion = tls.VersionTLS12
 		srv.TLSConfig.CipherSuites = tls12AEADSuites()
 	}
-	if s.reload != nil {
-		// File mode: serve through the reload hook so a rotated pair is
-		// picked up without a restart (OPS-TLS-RELOAD-001).
-		srv.TLSConfig.GetCertificate = s.reload.GetCertificate
-	} else {
-		srv.TLSConfig.Certificates = []tls.Certificate{s.cert}
-	}
+	s.present(srv.TLSConfig)
 	return srv.ServeTLS(ln, "", "")
 }
 
@@ -550,6 +735,25 @@ func probeServerName(cert *x509.Certificate) string {
 // certificate; the main control-plane listener never requests a client
 // certificate, so browsers are never prompted for one.
 func (s *ServerCert) ServeMutualHTTPS(srv *http.Server, ln net.Listener, clientCAsDER [][]byte) error {
+	return s.ServeMutualHTTPSObserved(srv, ln, clientCAsDER, nil)
+}
+
+// Why a presented client certificate was refused.
+const (
+	// ClientCertUnknownIssuer: no chain to a trusted CA.
+	ClientCertUnknownIssuer = "unknown_issuer"
+	// ClientCertExpired: the certificate or a CA above it is outside its dates.
+	ClientCertExpired = "expired"
+	// ClientCertOther: any other failure, such as a usage the certificate lacks.
+	ClientCertOther = "other"
+)
+
+// ServeMutualHTTPSObserved is ServeMutualHTTPS that also reports a client
+// certificate it refuses: observe gets the client's address without the port
+// and one of the ClientCert reasons. A client that presents no certificate
+// is refused as before and not reported, since it did not try to authenticate.
+// observe runs inside the handshake, so it must not block.
+func (s *ServerCert) ServeMutualHTTPSObserved(srv *http.Server, ln net.Listener, clientCAsDER [][]byte, observe func(source, reason string)) error {
 	if len(clientCAsDER) == 0 {
 		return errors.New("mtls: mutual HTTPS requires client trust anchors")
 	}
@@ -561,22 +765,73 @@ func (s *ServerCert) ServeMutualHTTPS(srv *http.Server, ln net.Listener, clientC
 		}
 		clientCAs.AddCert(ca)
 	}
-	srv.TLSConfig = &tls.Config{
+	base := &tls.Config{
 		MinVersion:       tls.VersionTLS13,
 		CurvePreferences: CurvePreferences(),
 		ClientAuth:       tls.RequireAndVerifyClientCert,
 		ClientCAs:        clientCAs,
 	}
 	if s.AllowTLS12 {
-		srv.TLSConfig.MinVersion = tls.VersionTLS12
-		srv.TLSConfig.CipherSuites = tls12AEADSuites()
+		base.MinVersion = tls.VersionTLS12
+		base.CipherSuites = tls12AEADSuites()
 	}
-	if s.reload != nil {
-		srv.TLSConfig.GetCertificate = s.reload.GetCertificate
-	} else {
-		srv.TLSConfig.Certificates = []tls.Certificate{s.cert}
+	s.present(base)
+	if observe != nil {
+		// The library reports no refusal when it verifies the chain itself, so
+		// the listener asks for any certificate and verifies it the same way.
+		base.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			source, _, _ := net.SplitHostPort(hello.Conn.RemoteAddr().String())
+			conn := base.Clone()
+			conn.GetConfigForClient = nil
+			conn.ClientAuth = tls.RequireAnyClientCert
+			// A resumed session would skip the check below.
+			conn.SessionTicketsDisabled = true
+			conn.NextProtos = []string{"h2", "http/1.1"}
+			conn.VerifyPeerCertificate = func(raw [][]byte, _ [][]*x509.Certificate) error {
+				if err := verifyClientChain(raw, clientCAs); err != nil {
+					observe(source, clientCertRefusalReason(err))
+					return err
+				}
+				return nil
+			}
+			return conn, nil
+		}
 	}
+	srv.TLSConfig = base
 	return srv.ServeTLS(ln, "", "")
+}
+
+// verifyClientChain checks a presented chain as RequireAndVerifyClientCert does.
+func verifyClientChain(raw [][]byte, roots *x509.CertPool) error {
+	certs := make([]*x509.Certificate, 0, len(raw))
+	for _, der := range raw {
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			return err
+		}
+		certs = append(certs, cert)
+	}
+	if len(certs) == 0 {
+		return errors.New("mtls: no client certificate")
+	}
+	inter := x509.NewCertPool()
+	for _, cert := range certs[1:] {
+		inter.AddCert(cert)
+	}
+	_, err := certs[0].Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
+	return err
+}
+
+func clientCertRefusalReason(err error) string {
+	var unknown x509.UnknownAuthorityError
+	var invalid x509.CertificateInvalidError
+	switch {
+	case errors.As(err, &unknown):
+		return ClientCertUnknownIssuer
+	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
+		return ClientCertExpired
+	}
+	return ClientCertOther
 }
 
 // ClientCertSourceFromDER builds a static client-certificate source from a DER

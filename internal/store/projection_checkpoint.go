@@ -120,7 +120,7 @@ func (s *Store) WithProjectionLock(ctx context.Context, fn func(context.Context)
 	if sessionUse != nil {
 		sessionUse.Lock()
 	}
-	_, lockErr := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", ProjectionAdvisoryLockKey)
+	lockErr := lockSessionSayingSo(ctx, conn, ProjectionAdvisoryLockKey, "the read model, which another operation is updating")
 	if sessionUse != nil {
 		sessionUse.Unlock()
 	}
@@ -440,4 +440,41 @@ func (s *Store) SetKeyOriginDerivationCheckedThroughTx(ctx context.Context, tx p
 		SET key_origin_derivation_checked_through=$1,updated_at=now()
 		WHERE id=1 AND applied_seq=$1`, int64(seq)) // #nosec G115 -- log sequence fits PostgreSQL bigint (CWE-190)
 	return err
+}
+
+// ProjectionRecoveryCursorsReached reports whether every recovery pass over
+// retained history has looked at the records through seq. A system read of the
+// single-row table.
+func (s *Store) ProjectionRecoveryCursorsReached(ctx context.Context, seq uint64) (bool, error) {
+	var reached bool
+	err := s.poolFor(ctx).QueryRow(ctx,
+		`SELECT LEAST(legacy_managed_ca_inventory_checked_through, external_issuer_checked_through,
+		        key_origin_derivation_checked_through, COALESCE(breakglass_issue_checked_through, 0),
+		        COALESCE(breakglass_authority_checked_through, 0), COALESCE(ca_reprotection_name_checked_through, 0)) >= $1
+		   FROM projection_checkpoint WHERE id = 1`,
+		int64(seq)).Scan(&reached) // #nosec G115 -- event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190)
+	if err != nil {
+		return false, fmt.Errorf("store: read projection recovery cursors: %w", err)
+	}
+	return reached, nil
+}
+
+// AdvanceProjectionRecoveryCursors moves the recovery passes for what older
+// programs projected from from to through, after this program projected those
+// records itself. A cursor that lags behind from stays where it is.
+func (s *Store) AdvanceProjectionRecoveryCursors(ctx context.Context, from, through uint64) error {
+	_, err := s.poolFor(ctx).Exec(ctx,
+		`UPDATE projection_checkpoint
+		    SET legacy_managed_ca_inventory_checked_through = CASE WHEN legacy_managed_ca_inventory_checked_through >= $1
+		            THEN GREATEST(legacy_managed_ca_inventory_checked_through, $2) ELSE legacy_managed_ca_inventory_checked_through END,
+		        external_issuer_checked_through = CASE WHEN external_issuer_checked_through >= $1
+		            THEN GREATEST(external_issuer_checked_through, $2) ELSE external_issuer_checked_through END,
+		        key_origin_derivation_checked_through = CASE WHEN key_origin_derivation_checked_through >= $1
+		            THEN GREATEST(key_origin_derivation_checked_through, $2) ELSE key_origin_derivation_checked_through END,
+		        updated_at = now()
+		  WHERE id = 1`, int64(from), int64(through)) // #nosec G115 -- event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190)
+	if err != nil {
+		return fmt.Errorf("store: advance projection recovery cursors: %w", err)
+	}
+	return nil
 }

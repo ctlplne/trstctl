@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { AdministratorInvitation } from "@/components/AdministratorInvitation";
 import { Setup, codeFromFragment, resetFromFragment } from "@/pages/Setup";
 
-const { meMock } = vi.hoisted(() => ({ meMock: vi.fn() }));
+const { meMock, rolesMock } = vi.hoisted(() => ({ meMock: vi.fn(), rolesMock: vi.fn() }));
 vi.mock("@/lib/bootstrapApi", async (orig) => ({
   ...(await orig<typeof import("@/lib/bootstrapApi")>()),
   bootstrapApi: { me: meMock },
 }));
+vi.mock("@/lib/api", async (orig) => {
+  const actual = await orig<typeof import("@/lib/api")>();
+  return { ...actual, api: { ...actual.api, accessRoles: rolesMock } };
+});
 
 const fetchMock = vi.fn<typeof fetch>();
 const assign = vi.fn();
@@ -33,6 +37,7 @@ async function fill(user: ReturnType<typeof userEvent.setup>, name = "first.admi
 beforeEach(() => {
   fetchMock.mockReset();
   meMock.mockReset();
+  rolesMock.mockReset().mockResolvedValue({ items: [] });
   assign.mockReset();
   meMock.mockResolvedValue({ subject: "first.admin", tenant_id: "t", roles: ["admin"], permissions: ["*"] });
   vi.stubGlobal("fetch", fetchMock);
@@ -238,7 +243,15 @@ it("offers human roles, retries the same selection and names the granted role wi
   await user.click(screen.getByRole("button", { name: "Invite a local user" }));
   const role = screen.getByRole("combobox", { name: "Initial role" });
   expect(role).toHaveValue("viewer");
-  expect(screen.getAllByRole("option").map((option) => (option as HTMLOptionElement).value)).toEqual(["viewer", "auditor", "ra-officer", "operator", "admin"]);
+  expect(screen.getAllByRole("option").map((option) => (option as HTMLOptionElement).value)).toEqual([
+    "viewer",
+    "auditor",
+    "ra-officer",
+    "secrets-reader",
+    "secrets-developer",
+    "operator",
+    "admin",
+  ]);
   await user.type(screen.getByLabelText("New local user name"), "new.member");
   const create = screen.getByRole("button", { name: "Create invitation link" });
   fetchMock.mockRejectedValueOnce(new Error("lost response")).mockRejectedValueOnce(new Error("lost response"));
@@ -253,14 +266,103 @@ it("offers human roles, retries the same selection and names the granted role wi
   fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ role: "auditor", username: "new.member", invitation_id: "grant", code: CODE })));
   await user.click(create);
   const link = await screen.findByLabelText("Private invitation link");
+  expect(link).toHaveTextContent("Hidden until you choose Show or Copy");
+  expect(link).not.toHaveTextContent(CODE);
+  await user.click(screen.getByRole("button", { name: "Show" }));
   expect(key(2)).not.toBe(key(1));
   expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toEqual({ username: "new.member", role: "auditor" });
   expect(screen.getByText("new.member will join as Auditor.")).toBeVisible();
-  expect((link as HTMLInputElement).value).not.toContain("role=");
+  expect(link.textContent).not.toContain("role=");
   await user.click(screen.getByRole("button", { name: "Close" }));
   expect(screen.queryByLabelText("Private invitation link")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Invite a local user" }));
   expect(screen.getByRole("combobox", { name: "Initial role" })).toHaveValue("viewer");
+});
+
+it("offers the fresh sign-in inside the invitation form and keeps what was typed", async () => {
+  const user = userEvent.setup();
+  render(<AdministratorInvitation />);
+  await user.click(screen.getByRole("button", { name: "Invite a local user" }));
+  await user.type(screen.getByLabelText("New local user name"), "second.admin");
+  fetchMock.mockResolvedValueOnce(new Response("{}", { status: 401 }));
+  await user.click(screen.getByRole("button", { name: "Create invitation link" }));
+  expect(await screen.findByText(/needs a fresh sign-in/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Sign in again" })).toBeVisible();
+  expect(screen.getByLabelText("New local user name")).toHaveValue("second.admin");
+  // The person signs in in the other window; this form then sends the same request by itself.
+  vi.spyOn(window, "open").mockReturnValue({} as Window);
+  await user.click(screen.getByRole("button", { name: "Sign in again" }));
+  expect(screen.getByText(/A sign-in window is open/)).toBeVisible();
+  fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ role: "viewer", username: "second.admin", invitation_id: "grant", code: CODE })));
+  act(() => {
+    window.dispatchEvent(new MessageEvent("message", { data: { type: "trstctl:reauthenticated" }, origin: window.location.origin }));
+  });
+  expect(await screen.findByLabelText("Private invitation link")).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(/needs a fresh sign-in/)).not.toBeInTheDocument();
+});
+
+it("invites someone to one of the workspace's own roles with a contact email", async () => {
+  rolesMock.mockResolvedValue({
+    items: [
+      { name: "viewer", permissions: ["certs:read"] },
+      { name: "expiry-responder", description: "Answers expiry notices", permissions: ["certs:read", "owners:read"], custom: true },
+    ],
+  });
+  const user = userEvent.setup();
+  render(<AdministratorInvitation />);
+  await user.click(screen.getByRole("button", { name: "Invite a local user" }));
+  expect(await screen.findByRole("option", { name: "expiry-responder" })).toBeInTheDocument();
+  expect(screen.getAllByRole("option", { name: "Viewer" })).toHaveLength(1);
+  await user.selectOptions(screen.getByRole("combobox", { name: "Initial role" }), "expiry-responder");
+  expect(screen.getByText("Answers expiry notices. Allows: certs:read, owners:read.")).toBeInTheDocument();
+  await user.type(screen.getByLabelText("New local user name"), "pat.jones");
+  const email = screen.getByLabelText("Contact email");
+  await user.type(email, "pat at example");
+  await user.click(screen.getByRole("button", { name: "Create invitation link" }));
+  expect(await screen.findByText("Enter one email address, or leave it empty.")).toBeInTheDocument();
+  expect(fetchMock).not.toHaveBeenCalled();
+  await user.clear(email);
+  await user.type(email, "pat@example.test");
+  fetchMock.mockResolvedValueOnce(
+    new Response(JSON.stringify({ role: "expiry-responder", username: "pat.jones", email: "pat@example.test", invitation_id: "grant", code: CODE })),
+  );
+  await user.click(screen.getByRole("button", { name: "Create invitation link" }));
+  const hidden = await screen.findByLabelText("Private invitation link");
+  await user.click(screen.getByRole("button", { name: "Show" }));
+  const link = new URL(hidden.textContent ?? "");
+  expect(new URLSearchParams(link.hash.slice(1)).get("email")).toBe("pat@example.test");
+  expect(link.search).toBe("");
+  expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ username: "pat.jones", role: "expiry-responder", email: "pat@example.test" });
+  expect(screen.getByText("pat.jones will join as expiry-responder.")).toBeVisible();
+});
+
+it("shows what an own role allows and where notices go before a passphrase is chosen", async () => {
+  fetchMock
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ role: "expiry-responder", description: "Answers expiry notices", permissions: ["certs:read"], email: "pat@example.test" })),
+    )
+    .mockResolvedValueOnce(new Response(JSON.stringify({ status: "accepted" })));
+  mount("#invite=invite-id&code=" + CODE + "&user=pat.jones&email=pat%40example.test");
+  expect(await screen.findByText("pat.jones will join as expiry-responder.")).toBeVisible();
+  expect(screen.getByText("Answers expiry notices. Allows: certs:read.")).toBeVisible();
+  expect(screen.getByText("Notices for you go to pat@example.test.")).toBeVisible();
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText(/^Passphrase/), "a sufficiently long phrase");
+  await user.type(screen.getByLabelText(/Confirm passphrase/), "a sufficiently long phrase");
+  await user.click(screen.getByRole("button", { name: "Create my local account" }));
+  expect(await screen.findByRole("link", { name: "Go to sign-in" })).toBeVisible();
+  for (const call of fetchMock.mock.calls) expect(JSON.parse(String(call[1]?.body)).email).toBe("pat@example.test");
+});
+
+it("says when the user name belongs to an existing member", async () => {
+  const user = userEvent.setup();
+  render(<AdministratorInvitation />);
+  await user.click(screen.getByRole("button", { name: "Invite a local user" }));
+  await user.type(screen.getByLabelText("New local user name"), "sso.person");
+  fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ detail: "taken" }), { status: 409 }));
+  await user.click(screen.getByRole("button", { name: "Create invitation link" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("That user name belongs to an existing member.");
 });
 
 it("displays the server role and submits only the invited account and passphrase", async () => {

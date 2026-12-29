@@ -13,6 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/itsm"
+	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
 
 const (
@@ -42,6 +45,10 @@ type ServiceNowTicketRequest struct {
 	AllowPrivateEndpoint bool     `json:"allow_private_endpoint,omitempty"`
 	PrivateEgressCIDRs   []string `json:"private_egress_cidrs,omitempty"`
 	RequestedBy          string   `json:"requested_by,omitempty"`
+	// CertificateID and IncidentID say what the ticket is about, so that the console
+	// shows it there.
+	CertificateID string `json:"certificate_id,omitempty"`
+	IncidentID    string `json:"incident_id,omitempty"`
 }
 
 // ITSMTicketQueued is the API-facing receipt for a ticket request whose external
@@ -73,6 +80,17 @@ func NormalizeServiceNowTable(table string) (string, bool) {
 	}
 }
 
+// serviceNowTicketEventID is the event that opened a ticket, derived from the ticket's own id, so
+// that closing it finds the request after the delivered queue row is gone.
+func serviceNowTicketEventID(tenantID, ticketID string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("itsm-ticket-request\x00"+tenantID+"\x00"+ticketID)).String()
+}
+
+func (r ServiceNowTicketRequest) openingStep() projections.ITSMTicketRecorded {
+	return projections.ITSMTicketRecorded{TicketID: r.ID, System: itsm.ServiceNow, Step: store.ITSMStepOpening,
+		CertificateID: r.CertificateID, IncidentID: r.IncidentID, Summary: r.ShortDescription}
+}
+
 // RequestServiceNowTicket records the ticket request as an immutable event and
 // enqueues the ServiceNow call in the same tenant-scoped transaction. A crash
 // after append but before enqueue is healed by ReconcileOutbox, keyed by event ID.
@@ -95,6 +113,8 @@ func (o *Orchestrator) RequestServiceNowTicket(ctx context.Context, tenantID str
 		AllowPrivateEndpoint: in.AllowPrivateEndpoint,
 		PrivateEgressCIDRs:   cleanStringList(in.PrivateEgressCIDRs),
 		RequestedBy:          strings.TrimSpace(in.RequestedBy),
+		CertificateID:        strings.TrimSpace(in.CertificateID),
+		IncidentID:           strings.TrimSpace(in.IncidentID),
 	}
 	if req.ID == "" {
 		req.ID = uuid.NewString()
@@ -115,11 +135,14 @@ func (o *Orchestrator) RequestServiceNowTicket(ctx context.Context, tenantID str
 	var outboxID int64
 	if err := o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		ev, err = o.log.Append(ctx, events.Event{Type: EventITSMTicketRequested, TenantID: tenantID, Data: payload})
+		ev, err = o.log.Append(ctx, events.Event{ID: serviceNowTicketEventID(tenantID, req.ID), Type: EventITSMTicketRequested, TenantID: tenantID, Data: payload})
 		if err != nil {
 			return err
 		}
 		if err := o.proj.ApplyTx(ctx, tx, ev); err != nil {
+			return err
+		}
+		if err := o.recordTicketStepTx(ctx, tx, tenantID, ticketStepEventID(tenantID, req.ID, store.ITSMStepOpening), req.openingStep()); err != nil {
 			return err
 		}
 		if _, err := o.outbox.EnqueueIfAbsent(ctx, tx, Entry{

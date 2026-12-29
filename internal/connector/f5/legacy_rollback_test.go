@@ -15,7 +15,7 @@ import (
 // A45: a predecessor installed under the target-derived name is re-bound only
 // when the caller allows the legacy fallback, and the result says so.
 func TestRollbackFallsBackToTheLegacyObjectOnlyWhenAllowed(t *testing.T) {
-	srv := f5test.New(user, pass)
+	srv := f5test.New(user, pass, profile)
 	defer srv.Close()
 	c := f5.New(srv.URL(), profile, f5.WithBasicAuthBytes(user, []byte(pass)))
 	ops := connector.NewHTTPOps(srv.Client())

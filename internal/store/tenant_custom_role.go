@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -115,4 +116,44 @@ func (s *Store) TenantCustomRoleHolders(ctx context.Context, tenantID, name stri
 			tenantID, name).Scan(&n)
 	})
 	return n, err
+}
+
+// TenantRoleHolderCounts counts, per role name, the members who hold it and are not
+// offboarded.
+func (s *Store) TenantRoleHolderCounts(ctx context.Context, tenantID string) (map[string]int, error) {
+	out := map[string]int{}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT held, count(*) FROM tenant_members, unnest(roles) AS held
+			  WHERE tenant_id = $1 AND status <> 'offboarded' GROUP BY held`, tenantID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name string
+			var count int
+			if err := rows.Scan(&name, &count); err != nil {
+				return err
+			}
+			out[name] = count
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// TenantCustomRoleSequence is the last change of the role, a removal included: 0 for a name
+// that never was a role.
+func (s *Store) TenantCustomRoleSequence(ctx context.Context, tenantID, name string) (uint64, error) {
+	var sequence int64
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT event_sequence FROM tenant_custom_roles
+			WHERE tenant_id = $1 AND name = $2`, tenantID, name).Scan(&sequence)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return uint64(sequence), err // #nosec G115 -- the column is a positive event sequence (CWE-190)
 }

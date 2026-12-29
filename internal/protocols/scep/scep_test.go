@@ -133,6 +133,60 @@ func TestSCEPEnrollRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSCEPRenewalRequiresAdmissionBeforeIssuance(t *testing.T) {
+	ca := newRSACA(t)
+	defer clear(ca.keyPKCS8)
+	_, key, csr := newClient(t)
+	defer clear(key)
+	leaf, err := crypto.SignLeafFromCSR(ca.certDER, ca.signer, csr, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, nextKey, nextCSR := newClient(t)
+	defer clear(nextKey)
+	message, err := crypto.BuildSCEPRenewalRequest(nextCSR, leaf, key, ca.certDER, "renewal-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		admit func(context.Context, string, *crypto.SCEPRequest) (context.Context, error)
+	}{
+		{"missing", nil},
+		{"credential", func(context.Context, string, *crypto.SCEPRequest) (context.Context, error) {
+			return nil, scep.ErrRenewalSignerRejected
+		}},
+		{"empty", func(context.Context, string, *crypto.SCEPRequest) (context.Context, error) { return nil, nil }},
+		{"refused", func(context.Context, string, *crypto.SCEPRequest) (context.Context, error) {
+			return nil, errors.New("sensitive enrollment details")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			issuedProfile := ""
+			var diagnoses []enrollmentdiag.Diagnosis
+			srv := scep.New(scep.Config{
+				Enroller:   profileRecordingEnroller{realEnroller: realEnroller{ca: ca}, profile: &issuedProfile},
+				CAChainDER: [][]byte{ca.certDER}, RACertDER: ca.certDER, RAKeyPKCS8: ca.keyPKCS8, ProfileName: "device",
+				ChallengeValidator: func(context.Context, scep.ChallengeRequest) error { return nil },
+				AdmitRenewal:       tc.admit,
+				FailureDiagnosis:   func(_ context.Context, d enrollmentdiag.Diagnosis) { diagnoses = append(diagnoses, d) },
+			})
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/scep?operation=PKIOperation", bytes.NewReader(message)))
+			if rec.Code != http.StatusForbidden || issuedProfile != "" || bytes.Contains(rec.Body.Bytes(), []byte("sensitive enrollment details")) {
+				t.Fatalf("renewal failed open or disclosed the reason: HTTP %d, issued=%v", rec.Code, issuedProfile != "")
+			}
+			want := enrollmentdiag.CauseUnknown
+			if tc.name == "credential" {
+				want = enrollmentdiag.CauseClientCertRejected
+			}
+			if len(diagnoses) != 1 || diagnoses[0].Step != enrollmentdiag.StepAuthorize || diagnoses[0].Cause != want {
+				t.Fatalf("renewal refusal must be attributed to authorization, got %v", diagnoses)
+			}
+		})
+	}
+}
+
 func TestSCEPVerifiedChallengeSelectsEnrollmentProfile(t *testing.T) {
 	ca := newRSACA(t)
 	var selected string
@@ -228,7 +282,9 @@ func TestSCEPEmitsCorrelatableImmutableAttemptEvidence(t *testing.T) {
 	}
 }
 
-func TestSCEPChallengeRefusalLeavesEventHistoryUnchanged(t *testing.T) {
+// A refused challenge leaves its audit decision, and no device attempt: the
+// sender proved nothing about the device it names.
+func TestSCEPChallengeRefusalRecordsTheDecisionButNoDeviceAttempt(t *testing.T) {
 	log := scepDatabases.TenantLog(t, scepAuditTenant)
 	ca := newRSACA(t)
 	srv := scep.New(scep.Config{
@@ -249,20 +305,34 @@ func TestSCEPChallengeRefusalLeavesEventHistoryUnchanged(t *testing.T) {
 	}
 
 	var attempts int
+	var decisions []string
 	if err := log.Replay(t.Context(), 0, func(ev events.Event) error {
 		if ev.TenantID != scepAuditTenant {
 			return nil
 		}
 		switch ev.Type {
-		case scep.EventRequestObserved, scep.EventIssuanceObserved, "protocol.scep.enroll":
+		case scep.EventRequestObserved, scep.EventIssuanceObserved:
 			attempts++
+		case "protocol.scep.enroll":
+			var audit struct {
+				Decision      string `json:"decision"`
+				Reason        string `json:"reason"`
+				TransactionID string `json:"transaction_id"`
+			}
+			if err := json.Unmarshal(ev.Data, &audit); err != nil {
+				return err
+			}
+			decisions = append(decisions, audit.Decision+"/"+audit.Reason+"/"+audit.TransactionID)
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if attempts != 0 {
-		t.Fatalf("unverified request wrote %d retained events", attempts)
+		t.Fatalf("unverified request wrote %d device attempt events", attempts)
+	}
+	if len(decisions) != 1 || decisions[0] != "deny/challenge unknown/txn-failed-before-issue" {
+		t.Fatalf("audit decisions = %v, want one denial for the unknown challenge", decisions)
 	}
 }
 

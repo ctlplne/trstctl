@@ -41,11 +41,14 @@ const (
 	OpOffboard   Operation = "offboard"
 	OpBreakGlass Operation = "break-glass"
 	OpRead       Operation = "read"
+	// OpWork lets an operator open a work session inside the customer's workspace, with a
+	// role that the customer allowed.
+	OpWork Operation = "work"
 )
 
 // Operations is every delegable operation, so the API enum, the console and the
 // checker read one list rather than three that drift.
-var Operations = []Operation{OpRead, OpProvision, OpSuspend, OpResume, OpOffboard, OpBreakGlass}
+var Operations = []Operation{OpRead, OpProvision, OpSuspend, OpResume, OpOffboard, OpBreakGlass, OpWork}
 
 // Delegation is one operator's grant over one customer.
 //

@@ -38,7 +38,7 @@ func TestCAAccountOrderHistorySurvivesLaterSightings(t *testing.T) {
 				Kind: "x509_certificate", Ref: ref, Provenance: "cloud:digicert-certcentral:" + ref,
 				Fingerprint: fmt.Sprintf("%064x", version), Metadata: []byte(fmt.Sprintf(`{"provider_certificate_id":"%d"}`, version)),
 				DiscoveredAt: run.CreatedAt, ProjectionEventSequence: int64(1 + generation)}
-			if err := s.ApplyDiscoveryFindingRecordedWithAlertTx(ctx, tx, f, "", nil, ""); err != nil {
+			if err := s.ApplyDiscoveryFindingProjectedTx(ctx, tx, f); err != nil {
 				return err
 			}
 		}

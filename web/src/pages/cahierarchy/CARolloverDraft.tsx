@@ -1,12 +1,14 @@
 import type { CAAuthority } from "@/lib/api";
 import { formatDateTime } from "@/i18n/format";
 import { useTranslation } from "@/i18n/I18nProvider";
+import { useLifetimeText } from "@/components/issuance/Lifetime";
 
 // A216: the re-key ceremony the CA calendar drafted when this authority
 // entered the configured rollover band. Custodians approve it and a person
 // executes the re-key with the plan shown; drafting changed nothing.
 export function CARolloverDraft({ authority }: { authority: CAAuthority }) {
   const { t } = useTranslation();
+  const lifetimeText = useLifetimeText();
   const draft = authority.rollover_draft;
   if (!draft) return null;
   return (
@@ -27,7 +29,7 @@ export function CARolloverDraft({ authority }: { authority: CAAuthority }) {
             })}
           </p>
           <p className="break-all text-xs text-muted-foreground">
-            {t("caHierarchy.rollover.plan", { reason: draft.reason ?? "", ttl: String(draft.ttl_seconds ?? 0) })}
+            {t("caHierarchy.rollover.plan", { reason: draft.reason ?? "", ttl: lifetimeText(draft.ttl_seconds) })}
           </p>
         </>
       ) : (

@@ -140,7 +140,7 @@ func startPG() {
 		pgErr = err
 		return
 	}
-	inst := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	inst := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).
 		Port(port).
 		RuntimePath(dir + "/rt").

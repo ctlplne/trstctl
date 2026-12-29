@@ -43,7 +43,7 @@ func TestTenantCommandBindsSharedKeyStateOwnerBeforeCallback(t *testing.T) {
 	_ = listener.Close()
 	dir := t.TempDir()
 	// #nosec G115 -- net.TCPAddr.Port is bounded to the 16-bit TCP port range
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).Port(uint32(port)).
 		RuntimePath(dir + "/rt").DataPath(dir + "/data").BinariesPath(dir + "/bin").
 		Logger(io.Discard).StartTimeout(60 * time.Second))

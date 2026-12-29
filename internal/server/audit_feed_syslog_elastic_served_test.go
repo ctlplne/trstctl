@@ -199,7 +199,7 @@ func assertNoGapP5(t *testing.T, h *servedHarness, name string, got []uint64) {
 		t.Fatalf("%s received no audit record", name)
 	}
 	records, _, err := h.srv.audit.SearchWithSeed(t.Context(), audit.Query{
-		TenantID: h.tenant, ExcludeTypePrefixes: []string{"audit.feed."}, Limit: 500,
+		TenantID: h.tenant, ExcludeTypePrefixes: audit.FeedProgressTypePrefixes(), Limit: 500,
 	})
 	if err != nil {
 		t.Fatal(err)

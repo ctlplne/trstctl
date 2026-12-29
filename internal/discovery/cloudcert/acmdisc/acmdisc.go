@@ -93,12 +93,17 @@ func (e *Enumerator) Enumerate(ctx context.Context) ([]cloudcert.Found, error) {
 	return out, nil
 }
 
+// listedKeyTypes is every key algorithm ACM lists. ListCertificates without
+// this filter answers only the RSA 1024 and 2048 ones, so every ECDSA and
+// larger RSA certificate in the account would be missing from the inventory.
+var listedKeyTypes = []string{"RSA_1024", "RSA_2048", "RSA_3072", "RSA_4096", "EC_prime256v1", "EC_secp384r1", "EC_secp521r1"}
+
 func (e *Enumerator) listARNs(ctx context.Context) ([]string, error) {
 	var arns []string
 	var guard cloudcert.PageGuard
 	next := ""
 	for {
-		payload := map[string]any{"MaxItems": 100}
+		payload := map[string]any{"MaxItems": 100, "Includes": map[string]any{"keyTypes": listedKeyTypes}}
 		if next != "" {
 			payload["NextToken"] = next
 		}

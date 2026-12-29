@@ -1,10 +1,26 @@
 // Shared HTTP and browser authority state for startup and lazy route clients.
+import { readWaiting } from "@/lib/approvalWaiting";
 import { translateNow } from "@/i18n/I18nProvider";
+import type { MessageKey } from "@/i18n/messages";
+import { editConflictReviewer, readConflict, rememberedRecord, rememberRevisions, type EditRecord } from "@/lib/editConflict";
+import { forgetUnsavedInput, savesInput } from "@/lib/leaveGuard";
 
 export class UnauthorizedError extends Error {
-  constructor() {
-    super("unauthorized");
+  /** why is the server's sentence when the identity provider ended the sign-in. */
+  why?: string;
+  constructor(why?: string) {
+    super(translateNow("session.ended.notSent"));
     this.name = "UnauthorizedError";
+    this.why = why;
+  }
+}
+
+function providerEnded(body: string): string | undefined {
+  try {
+    const problem = JSON.parse(body) as { error?: string; detail?: string };
+    return problem.error === "provider_ended_sign_in" ? problem.detail : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -51,6 +67,73 @@ export class ApiError extends Error {
     return this.status === 429;
   }
 }
+
+/** A change that the server refused, with the sentence that says why. */
+export const changeRefusedEventName = "trstctl:change-refused";
+
+const roleNameKeys: Partial<Record<string, MessageKey>> = {
+  viewer: "access.role.viewer",
+  "ra-officer": "access.role.raOfficer",
+  "secrets-reader": "access.role.secretsReader",
+  "secrets-developer": "access.role.secretsDeveloper",
+  auditor: "access.role.auditor",
+  operator: "access.role.operator",
+};
+
+/** The server names the right that a request lacked. A person asks for a role, from an
+ * administrator, so the sentence that the console shows says that. */
+function inRoleWords(body: string): string {
+  try {
+    const problem = JSON.parse(body) as { suggested_role?: unknown; permission_summary?: unknown; detail?: string };
+    if (typeof problem.suggested_role !== "string" || typeof problem.permission_summary !== "string") return body;
+    const role = translateNow(roleNameKeys[problem.suggested_role] ?? "access.role.admin");
+    return JSON.stringify({ ...problem, detail: translateNow("access.denied.askForRole", { action: problem.permission_summary, role }) });
+  } catch {
+    return body;
+  }
+}
+
+/** A step that waits for an approval says so in words: who can decide it and
+ * which request it is. The server's own text stays in the body for code. */
+function inApprovalWords(body: string): string {
+  const waiting = readWaiting(body);
+  if (!waiting) return body;
+  const problem = JSON.parse(body) as { detail?: string };
+  const detail =
+    waiting.deciders.length > 0
+      ? translateNow("approval.waiting.named", { who: waiting.deciders.join(", "), id: waiting.requestId })
+      : translateNow("approval.waiting.unnamed", { id: waiting.requestId });
+  return JSON.stringify({ ...problem, detail, server_detail: problem.detail, approval_request_id: waiting.requestId });
+}
+
+/** The event that says the server no longer knows this browser session. The auth layer listens and
+ * sends the person to the sign-in page. */
+export const sessionEndedEventName = "trstctl:session-ended";
+/** The same person signed in again: reads that failed can be asked again. */
+export const sessionResumedEventName = "trstctl:session-resumed";
+
+/** RequestTimeoutError is a read that the server did not answer in time. A person can ask again;
+ * the query layer does not repeat it on its own, so a page shows the failure after one wait. */
+export class RequestTimeoutError extends ApiError {
+  constructor() {
+    super(0, translateNow("api.requestTimeout"));
+    this.name = "RequestTimeoutError";
+    this.message = this.body;
+  }
+}
+
+/** ServerUnreachableError is a request that never got an answer: the server is down, or the network is. The
+ * browser's own words for it ("Failed to fetch") say nothing a person can use. It stays a TypeError, as
+ * fetch raises it, so that code which treats a lost answer as uncertain keeps doing so. */
+export class ServerUnreachableError extends TypeError {
+  constructor() {
+    super(translateNow("api.unreachable"));
+    this.name = "ServerUnreachableError";
+  }
+}
+
+/** How long a read waits for the server. A change is not bounded here: it may run as long as the work needs. */
+export const readTimeoutMs = 30_000;
 
 /** ReauthenticationRequiredError is the server's step-up challenge (A277,
  * RFC 9470): the action needs a sign-in no older than maxAgeSeconds. The
@@ -168,7 +251,7 @@ async function previewResponse(method: string): Promise<unknown> {
 
 // Exported for the estate-shape workflow module (H1/H2/H4/I1), which must go
 // through this same bounded transport.
-export async function req<T>(path: string, init?: RequestInit): Promise<T> {
+export async function req<T>(path: string, init?: RequestInit, keepReceived = false): Promise<T> {
   if (previewTransportIsolated) {
     // api methods are intercepted before reaching req. Keep this second wall
     // for direct/internal callers and future code that accidentally bypasses
@@ -176,24 +259,63 @@ export async function req<T>(path: string, init?: RequestInit): Promise<T> {
     throw previewRefusal();
   }
   const method = init?.method;
-  const res = await fetch(path, {
-    credentials: "include",
-    ...init,
-    headers: { Accept: "application/json", ...csrfHeaders(method), ...(init?.headers ?? {}) },
-  });
+  // A read that the server never answers would leave its page waiting for ever.
+  const limit = isUnsafeMethod(method) ? undefined : new AbortController();
+  let timedOut = false;
+  const timer = limit
+    ? setTimeout(() => {
+        timedOut = true;
+        limit.abort();
+      }, readTimeoutMs)
+    : undefined;
+  const caller = init?.signal;
+  if (limit && caller instanceof AbortSignal) {
+    if (caller.aborted) limit.abort(caller.reason);
+    else caller.addEventListener("abort", () => limit.abort(caller.reason), { once: true });
+  }
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      credentials: "include",
+      ...init,
+      ...(limit ? { signal: limit.signal } : {}),
+      headers: { Accept: "application/json", ...csrfHeaders(method), ...(init?.headers ?? {}) },
+    });
+  } catch (error) {
+    if (timedOut) throw new RequestTimeoutError();
+    if (error instanceof TypeError) throw new ServerUnreachableError();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
   if (res.status === 401) {
     const challenge = stepUpChallenge(res.headers.get("WWW-Authenticate"));
     if (challenge) throw new ReauthenticationRequiredError(await res.text(), challenge.maxAgeSeconds);
-    throw new UnauthorizedError();
+    // The auth layer asks the person to sign in again over the page, which keeps its input.
+    if (!path.startsWith("/auth/") && typeof window !== "undefined") window.dispatchEvent(new Event(sessionEndedEventName));
+    throw new UnauthorizedError(path === "/auth/me" ? providerEnded(await res.text()) : undefined);
   }
   if (res.status === 429) {
     // Rate limited: surface Retry-After so the UI can show a concrete retry hint
     // (SURFACE-007). The server emits Retry-After on its per-tenant bulkhead/limit.
     throw new ApiError(429, await res.text(), parseRetryAfter(res.headers.get("Retry-After")));
   }
+  if (res.status === 403) {
+    const refusal = new ApiError(403, inApprovalWords(inRoleWords(await res.text())));
+    // A page may draw this itself. A change that is refused is said aloud in any case,
+    // so that no button ever does nothing without a word.
+    if (isUnsafeMethod(method)) window.dispatchEvent(new CustomEvent(changeRefusedEventName, { detail: refusal.message }));
+    throw refusal;
+  }
   if (!res.ok) throw new ApiError(res.status, await res.text());
   if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  if (!keepReceived) {
+    const answer = (await res.json()) as T;
+    rememberRevisions(answer);
+    return answer;
+  }
+  const received = await res.text();
+  return { ...(JSON.parse(received) as object), received } as T;
 }
 
 /** newIdempotencyKey returns a fresh key so a retried mutation cannot execute
@@ -204,8 +326,9 @@ export function newIdempotencyKey(): string {
 }
 
 /** mutate issues a state-changing request with an optional JSON body and an
- * Idempotency-Key. */
-export function mutate<T>(
+ * Idempotency-Key. A body that carries edit_revision sends it as If-Match, so that a save made
+ * from an older copy of the record is not applied over somebody else's change. */
+export async function mutate<T>(
   method: string,
   path: string,
   body?: unknown,
@@ -213,16 +336,31 @@ export function mutate<T>(
   reviewedBy?: { tenant_id: string; subject: string },
   signal?: AbortSignal,
 ): Promise<T> {
-  return req<T>(path, {
-    method,
-    signal,
-    headers: {
-      "Content-Type": "application/json",
-      "Idempotency-Key": idempotencyKey,
-      ...(reviewedBy ? { "X-Tenant-ID": reviewedBy.tenant_id, "X-Trstctl-Expected-Subject": encodeURIComponent(reviewedBy.subject) } : {}),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  const { edit_revision: revision, ...fields } = (body ?? {}) as EditRecord;
+  const sent = typeof revision === "string" ? revision : "";
+  try {
+    const answer = await req<T>(path, {
+      method,
+      signal,
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKey,
+        ...(sent ? { "If-Match": `"${sent}"` } : {}),
+        ...(reviewedBy ? { "X-Tenant-ID": reviewedBy.tenant_id, "X-Trstctl-Expected-Subject": encodeURIComponent(reviewedBy.subject) } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(revision === undefined ? body : fields),
+    });
+    if (savesInput(method, path)) forgetUnsavedInput();
+    return answer;
+  } catch (error) {
+    const conflict = sent && error instanceof ApiError && error.status === 409 ? readConflict(error.body) : null;
+    const review = editConflictReviewer();
+    if (!conflict || !review) throw error;
+    const chosen = await review({ ...conflict, yours: fields, base: rememberedRecord(sent) });
+    if (!chosen) throw error;
+    rememberRevisions(conflict.current);
+    return mutate<T>(method, path, { ...chosen, edit_revision: conflict.current?.edit_revision }, newIdempotencyKey(), reviewedBy, signal);
+  }
 }
 
 /** A public mutation whose tenant hint comes only from the authenticated

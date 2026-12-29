@@ -43,6 +43,9 @@ type caCrossSignedEvent struct {
 }
 
 type caHierarchyService struct {
+	// publishLastList is the server's publication of a CA's last revocation list.
+	publishLastList func(context.Context, string, string, string) (api.CALastCRL, error)
+
 	parseSubjectCSR           LicensedCSRParser
 	inspectHybridSubjectCSR   LicensedCSRInspector
 	preparedSubjectLeafSigner PreparedSubjectLeafSigner
@@ -78,6 +81,24 @@ func (s *Server) buildCAHierarchyService(d Deps) api.CAHierarchyService {
 	}
 }
 
+// ceremonyThreshold resolves a request's approval count. Zero asks for the
+// server's floor: one approver besides the opener (two people), or more under
+// regulated governance or ca.ceremony_min_approvals. The console sends zero, so
+// a two-person team and a single operator in single-operator mode can each
+// complete a ceremony. An explicit count must meet the floor.
+func (h *caHierarchyService) ceremonyThreshold(requested int) (int, error) {
+	if requested == 0 {
+		if h.minApprovals < 1 {
+			return 1, nil
+		}
+		return h.minApprovals, nil
+	}
+	if err := h.ceremonyThresholdFloor(requested); err != nil {
+		return 0, err
+	}
+	return requested, nil
+}
+
 // ceremonyThresholdFloor refuses a threshold below the configured floor, so a
 // requester cannot choose how many other people must agree (F264).
 func (h *caHierarchyService) ceremonyThresholdFloor(threshold int) error {
@@ -91,10 +112,47 @@ func (h *caHierarchyService) ceremonyThresholdFloor(threshold int) error {
 	return nil
 }
 
+// unreachableThreshold says why a ceremony with this threshold could never be approved: somebody
+// else can approve now, and fewer of them than it needs. It is empty when enough can, and when
+// nobody else can: the opener may then invite a colleague or turn single-operator mode on, and
+// the ceremony waits for either.
+func (h *caHierarchyService) unreachableThreshold(ctx context.Context, tenantID, opener string, threshold int) (string, error) {
+	alone, err := h.store.SingleOperatorStanding(ctx, tenantID, opener, authz.ApprovalCACeremonies)
+	if err != nil || alone {
+		return "", err
+	}
+	others, err := h.store.ApproversBesides(ctx, tenantID, opener, authz.ApprovalCACeremonies)
+	if err != nil || len(others) == 0 || len(others) >= threshold {
+		return "", err
+	}
+	return api.UnreachableApprovalsText("threshold", threshold, others, "a role that may manage CAs"), nil
+}
+
+// custodianNotice says that a ceremony needs more people than the tenant knows who can approve
+// it, and is empty when it knows enough. It refuses nothing: a colleague who has never signed in
+// through the identity provider is not known yet and can still approve. A single operator who
+// stands alone approves alone.
+func (h *caHierarchyService) custodianNotice(ctx context.Context, tenantID, opener string, threshold int) (string, error) {
+	others, err := h.store.OthersWhoDecide(ctx, tenantID, opener, authz.ApprovalCACeremonies, threshold)
+	if err != nil || len(others) >= threshold {
+		return "", err
+	}
+	if len(others) == 0 {
+		alone, err := h.store.SingleOperatorStanding(ctx, tenantID, opener, authz.ApprovalCACeremonies)
+		if err != nil || alone {
+			return "", err
+		}
+	}
+	return fmt.Sprintf("This ceremony needs approvals from %d other %s, and this workspace knows %d who can give one. Give a colleague a role that may manage CAs, or have one who holds such a role sign in.",
+		threshold, map[bool]string{true: "person", false: "people"}[threshold == 1], len(others)), nil
+}
+
 func (h *caHierarchyService) PreviewCeremony(ctx context.Context, tenantID string, req api.CACeremonyStartRequest) (api.CACeremonyPlanPreview, error) {
-	if err := h.ceremonyThresholdFloor(req.Threshold); err != nil {
+	threshold, err := h.ceremonyThreshold(req.Threshold)
+	if err != nil {
 		return api.CACeremonyPlanPreview{}, err
 	}
+	req.Threshold = threshold
 	purpose, normalizedSpec, err := h.ceremonyPurposeAndSpec(ctx, tenantID, req)
 	if err != nil {
 		return api.CACeremonyPlanPreview{}, err
@@ -120,6 +178,20 @@ func (h *caHierarchyService) PreviewCeremony(ctx context.Context, tenantID strin
 		SensitiveInputs:        ceremonySensitiveInputs(req),
 		PreviewWrites:          []string{},
 		PreviewExternalEffects: []string{},
+	}
+	if actor, ok := events.ActorFromContext(ctx); ok {
+		notice, err := h.unreachableThreshold(ctx, tenantID, actor.Subject, req.Threshold)
+		if err != nil {
+			return api.CACeremonyPlanPreview{}, err
+		}
+		if notice != "" {
+			preview.Ready = false
+		} else if notice, err = h.custodianNotice(ctx, tenantID, actor.Subject, req.Threshold); err != nil {
+			return api.CACeremonyPlanPreview{}, err
+		}
+		if notice != "" {
+			preview.Risks = append([]string{notice}, preview.Risks...)
+		}
 	}
 	if req.FindExistingRoot {
 		actor, ok := events.ActorFromContext(ctx)
@@ -339,10 +411,12 @@ func (h *caHierarchyService) issueLeafForExactAuthority(
 }
 
 func (h *caHierarchyService) StartCeremony(ctx context.Context, tenantID string, req api.CACeremonyStartRequest) (api.CAKeyCeremony, error) {
-	if err := h.ceremonyThresholdFloor(req.Threshold); err != nil {
+	threshold, err := h.ceremonyThreshold(req.Threshold)
+	if err != nil {
 		return api.CAKeyCeremony{}, err
 	}
-	purpose, _, err := h.ceremonyPurposeAndSpec(ctx, tenantID, req)
+	req.Threshold = threshold
+	purpose, spec, err := h.ceremonyPurposeAndSpec(ctx, tenantID, req)
 	if err != nil {
 		return api.CAKeyCeremony{}, err
 	}
@@ -359,12 +433,26 @@ func (h *caHierarchyService) StartCeremony(ctx context.Context, tenantID string,
 	if a, ok := events.ActorFromContext(ctx); ok {
 		opener = a.Subject
 	}
+	if opener != "" {
+		refusal, err := h.unreachableThreshold(ctx, tenantID, opener, threshold)
+		if err != nil {
+			return api.CAKeyCeremony{}, err
+		}
+		if refusal != "" {
+			return api.CAKeyCeremony{}, fmt.Errorf("%w: %s", api.ErrCAHierarchyInvalid, refusal)
+		}
+	}
 	id := uuid.NewString()
+	reviewed, err := h.ceremonyReviewRecord(ctx, tenantID, req, spec)
+	if err != nil {
+		return api.CAKeyCeremony{}, err
+	}
 	ev, err := h.appendEvent(ctx, tenantID, projections.EventCACeremonyStarted, projections.CACeremonyStarted{
 		CeremonyID: id,
 		Purpose:    purpose,
 		Threshold:  req.Threshold,
 		Opener:     opener,
+		Reviewed:   reviewed,
 	})
 	if err != nil {
 		return api.CAKeyCeremony{}, err
@@ -373,6 +461,25 @@ func (h *caHierarchyService) StartCeremony(ctx context.Context, tenantID string,
 		return api.CAKeyCeremony{}, err
 	}
 	return h.GetCeremony(ctx, tenantID, id)
+}
+
+// ListCeremonies returns the newest ceremonies with that status. A tenant opens a handful a
+// year, so there is no second page.
+func (h *caHierarchyService) ListCeremonies(ctx context.Context, tenantID, status string) ([]api.CAKeyCeremony, error) {
+	const most = 100
+	ids, err := h.store.ListKeyCeremonyIDs(ctx, tenantID, status, most)
+	if err != nil {
+		return nil, err
+	}
+	ceremonies := make([]api.CAKeyCeremony, 0, len(ids))
+	for _, id := range ids {
+		ceremony, err := h.GetCeremony(ctx, tenantID, id)
+		if err != nil {
+			return nil, err
+		}
+		ceremonies = append(ceremonies, ceremony)
+	}
+	return ceremonies, nil
 }
 
 func (h *caHierarchyService) GetCeremony(ctx context.Context, tenantID, id string) (api.CAKeyCeremony, error) {
@@ -389,7 +496,13 @@ func (h *caHierarchyService) GetCeremony(ctx context.Context, tenantID, id strin
 			c.Status = "cancellation_pending"
 		}
 	}
-	return h.enrichManagedLeafReleaseCeremony(ctx, tenantID, ceremonyResponse(c), c.Purpose)
+	out := ceremonyResponse(c)
+	if c.Status == "pending" && !out.QuorumMet {
+		if out.Notice, err = h.custodianNotice(ctx, tenantID, out.Opener, out.Threshold); err != nil {
+			return api.CAKeyCeremony{}, err
+		}
+	}
+	return h.enrichManagedLeafReleaseCeremony(ctx, tenantID, out, c.Purpose)
 }
 
 func (h *caHierarchyService) ApproveCeremony(ctx context.Context, tenantID, id string, soleOperator bool) (api.CAKeyCeremony, error) {
@@ -399,6 +512,9 @@ func (h *caHierarchyService) ApproveCeremony(ctx context.Context, tenantID, id s
 	}
 	if custodian == "" {
 		return api.CAKeyCeremony{}, store.ErrAnonymousApproval
+	}
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return api.CAKeyCeremony{}, err
 	}
 	// WithTenantEvent binds the append to this transaction: the served log stages
 	// the event in the producer's tenant transaction, and a staged apply on a
@@ -424,7 +540,10 @@ func (h *caHierarchyService) ApproveCeremony(ctx context.Context, tenantID, id s
 			if err := h.store.SoleOperatorCeremonyApprovalAllowedTx(ctx, tx, tenantID, opener, custodian); err != nil {
 				return err
 			}
-		} else if opener != "" && authz.SameApprovalPrincipal(opener, custodian) {
+		} else if own, err := h.store.OwnRequestTx(ctx, tx, tenantID, opener, custodian); err != nil {
+			return err
+		} else if own {
+			// The same person under another name, or by a token of theirs, is no second one.
 			return store.ErrSelfApproval
 		}
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ca_ceremony_approvals
@@ -455,8 +574,11 @@ func (h *caHierarchyService) ListAuthorities(ctx context.Context, tenantID strin
 		return nil, err
 	}
 	out := make([]api.CAAuthority, 0, len(rows))
+	links := h.revocationBaseURL != ""
 	for _, row := range rows {
-		out = append(out, authorityResponse(row))
+		authority := authorityResponse(row)
+		authority.LeafRevocationLinks = &links
+		out = append(out, authority)
 	}
 	return out, nil
 }
@@ -470,6 +592,9 @@ func (h *caHierarchyService) CreateRoot(ctx context.Context, tenantID string, re
 	}
 	purpose, err := hierarchyPurpose("create_root", "", req.Spec)
 	if err != nil {
+		return api.CAAuthority{}, err
+	}
+	if err := h.requireSettingsAsReviewed(ctx, tenantID, req.CeremonyID, purpose, req.Spec); err != nil {
 		return api.CAAuthority{}, err
 	}
 	handle := hierarchySignerHandle(req.CeremonyID)
@@ -645,7 +770,7 @@ func (h *caHierarchyService) ImportExisting(ctx context.Context, tenantID string
 	}
 	client := h.signer.Client()
 	if client == nil {
-		return api.CAAuthority{}, api.ErrCAHierarchyUnavailable
+		return api.CAAuthority{}, errSignerAway
 	}
 	signer, err := client.SignerForOwnedDualControlCAHandle(ctx, tenantID, req.SignerHandle, h.signAuthz)
 	if err != nil {
@@ -747,6 +872,9 @@ func (h *caHierarchyService) CreateIntermediate(ctx context.Context, tenantID st
 	if err != nil {
 		return api.CAAuthority{}, err
 	}
+	if err := validateIntermediateIssuerPathLength(parent); err != nil {
+		return api.CAAuthority{}, err
+	}
 	parentSigner, err := h.signerForAuthority(ctx, parent)
 	if err != nil {
 		return api.CAAuthority{}, err
@@ -756,6 +884,9 @@ func (h *caHierarchyService) CreateIntermediate(ctx context.Context, tenantID st
 	}
 	purpose, err := hierarchyPurpose("create_intermediate", req.ParentID, req.Spec)
 	if err != nil {
+		return api.CAAuthority{}, err
+	}
+	if err := h.requireSettingsAsReviewed(ctx, tenantID, req.CeremonyID, purpose, req.Spec); err != nil {
 		return api.CAAuthority{}, err
 	}
 	handle := hierarchySignerHandle(req.CeremonyID)
@@ -900,7 +1031,7 @@ func (h *caHierarchyService) ImportOfflineIntermediate(ctx context.Context, tena
 	handle := hierarchySignerHandle(req.CeremonyID)
 	client := h.signer.Client()
 	if client == nil {
-		return api.CAAuthority{}, api.ErrCAHierarchyUnavailable
+		return api.CAAuthority{}, errSignerAway
 	}
 	childSigner, err := client.SignerForDualControlHandle(ctx, handle, signing.PurposeCASign, h.signAuthz)
 	if err != nil {
@@ -994,7 +1125,13 @@ func (h *caHierarchyService) IssueIntermediateCSR(ctx context.Context, tenantID,
 	}
 	var issued crypto.IssuedHierarchyCA
 	var info certinfo.Info
+	var recorded projections.CAIntermediateSigned
 	err = h.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		// The signing becomes a certificate record. Its order comes before every row lock, as in
+		// the other commands that record one, so that two of them never wait for each other.
+		if err := h.store.LockCertificateMetadataOrderTx(ctx, tx, tenantID); err != nil {
+			return err
+		}
 		// C0373: the issuing authority must still be active when it signs.
 		lockedCA, err := h.store.GetCAAuthorityForUpdateTx(ctx, tx, tenantID, caID)
 		if err != nil {
@@ -1019,17 +1156,46 @@ func (h *caHierarchyService) IssueIntermediateCSR(ctx context.Context, tenantID,
 		if err != nil {
 			return err
 		}
-		return h.emit(ctx, tenantID, projections.EventCAIntermediateCSRIssued, map[string]any{
-			"ca_id": caID, "serial": info.SerialNumber, "subject": info.Subject, "ceremony_id": req.CeremonyID,
-			"csr_sha256": crypto.SHA256Hex(req.CSRDER),
-		})
+		recorded = signedIntermediate(caID, req.CeremonyID, "", req.CSRDER, issued.CertificateDER, info)
+		return h.recordSignedIntermediate(ctx, tx, tenantID, recorded)
 	})
 	if err != nil {
 		return api.CAIssuedIntermediate{}, caHierarchyConflict(err)
 	}
 	out := append([]byte{}, issued.CertificatePEM...)
 	out = append(out, []byte(ca.CertificatePEM)...)
-	return api.CAIssuedIntermediate{CertificatePEM: string(out), Serial: info.SerialNumber, NotAfter: info.NotAfter}, nil
+	return api.CAIssuedIntermediate{CertificatePEM: string(out), Serial: store.DisplaySerial(info.SerialNumber), NotAfter: info.NotAfter, CertificateID: recorded.ID}, nil
+}
+
+// signedIntermediate is the record of a CA certificate that caID signed for a key
+// held outside trstctl.
+func signedIntermediate(caID, ceremonyID, standingApprovalID string, csrDER, certDER []byte, info certinfo.Info) projections.CAIntermediateSigned {
+	return projections.CAIntermediateSigned{
+		ID: uuid.NewString(), CAID: caID, Serial: info.SerialNumber, Subject: info.Subject,
+		CeremonyID: ceremonyID, CSRSHA256: crypto.SHA256Hex(csrDER), Fingerprint: info.SHA256Fingerprint,
+		CertificateDER: certDER, StandingApprovalID: standingApprovalID,
+	}
+}
+
+// recordSignedIntermediate keeps the certificate that was just signed: the event
+// and its projection, which writes the CA's ledger and the inventory, join the
+// transaction that consumed the ceremony. The certificate is returned to the
+// caller only if all of them commit.
+func (h *caHierarchyService) recordSignedIntermediate(ctx context.Context, tx pgx.Tx, tenantID string, signed projections.CAIntermediateSigned) error {
+	payload, err := json.Marshal(signed)
+	if err != nil {
+		return err
+	}
+	if err := h.store.LockCertificateRecordingTx(ctx, tx, tenantID, signed.Fingerprint); err != nil {
+		return err
+	}
+	appended, err := h.log.Append(ctx, events.Event{
+		Type: projections.EventCAIntermediateCSRIssued, TenantID: tenantID, Data: payload,
+	})
+	if err != nil {
+		return err
+	}
+	return projections.New(h.store).ApplyTx(ctx, tx, appended)
 }
 
 func (h *caHierarchyService) IssueLeaf(ctx context.Context, tenantID, caID string, req api.CAIssueLeafRequest) (api.CAIssuedLeaf, error) {
@@ -1083,6 +1249,10 @@ func (h *caHierarchyService) IssueLeaf(ctx context.Context, tenantID, caID strin
 	}
 	profile, err := h.leafProfileForAuthority(tenantID, ca, h.leafProfile)
 	if err != nil {
+		return api.CAIssuedLeaf{}, err
+	}
+	if profile, err = h.requestLeafProfile(ctx, tenantID, caID, ca, req.ProfileName, req.CSRDER,
+		time.Duration(req.TTLSeconds)*time.Second, profile); err != nil {
 		return api.CAIssuedLeaf{}, err
 	}
 	if profile, err = narrowProfileToUsages(profile, req.Usages); err != nil {
@@ -1142,7 +1312,7 @@ func (h *caHierarchyService) IssueLeaf(ctx context.Context, tenantID, caID strin
 	}); err != nil {
 		return api.CAIssuedLeaf{}, caHierarchyConflict(err)
 	}
-	return api.CAIssuedLeaf{CertificatePEM: string(out), Serial: info.SerialNumber, NotAfter: info.NotAfter}, nil
+	return api.CAIssuedLeaf{CertificatePEM: string(out), Serial: store.DisplaySerial(info.SerialNumber), NotAfter: info.NotAfter}, nil
 }
 
 func managedCALeafEvent(caID string, der []byte, info certinfo.Info) projections.CAEndEntityInventoried {
@@ -1582,7 +1752,7 @@ func hierarchyPurpose(operation, parentID string, spec api.CASpec) (string, erro
 		return "", err
 	}
 	hs := libhierarchy.CASpec{
-		CommonName: spec.CommonName, PermittedDNSDomains: spec.PermittedDNSDomains,
+		CommonName: spec.CommonName, Organization: spec.Organization, PermittedDNSDomains: spec.PermittedDNSDomains,
 		MaxPathLen: spec.MaxPathLen, EKUs: spec.ExtendedKeyUsages,
 		TTL: time.Duration(spec.TTLSeconds) * time.Second,
 	}
@@ -1796,11 +1966,17 @@ func validateCASpec(spec api.CASpec) error {
 // validateSignerBackedCASpec binds a CA the served signer mints to the key
 // algorithm that path produces. Imported (offline-held) CAs are not bound by it.
 func validateSignerBackedCASpec(spec api.CASpec) error {
+	// A CA trstctl creates is minted by the signer, which makes fewer key
+	// types than an import accepts; say that before the import list.
+	if _, err := crypto.SignerBackedCAKeyAlgorithm(spec.SignatureAlgorithm); err != nil {
+		return fmt.Errorf("%w: signature_algorithm %q cannot be created here: a CA trstctl creates uses ecdsa-p256 (the default) or ML-DSA (ml-dsa-44, ml-dsa-65, ml-dsa-87); an existing CA you import may use any of %s",
+			api.ErrCAHierarchyInvalid, spec.SignatureAlgorithm, strings.Join(crypto.ImportedCASignatureAlgorithms, ", "))
+	}
 	if err := validateCASpec(spec); err != nil {
 		return err
 	}
-	if _, err := crypto.SignerBackedCAKeyAlgorithm(spec.SignatureAlgorithm); err != nil {
-		return fmt.Errorf("%w: only ecdsa-p256 or an ML-DSA parameter set (ml-dsa-44, ml-dsa-65, ml-dsa-87) CA keys are minted by the served signer path", api.ErrCAHierarchyInvalid)
+	if err := crypto.RefuseUnvalidatedSignerCAKey(spec.SignatureAlgorithm); err != nil {
+		return fmt.Errorf("%w: %w", api.ErrCAHierarchyInvalid, err)
 	}
 	return nil
 }
@@ -1828,7 +2004,7 @@ func (h *caHierarchyService) requirePendingCeremonyQuorum(ctx context.Context, t
 		return store.ErrKeyCeremonyPurposeMismatch
 	}
 	if c.Approvals < c.Threshold {
-		return store.ErrKeyCeremonyQuorumNotMet
+		return &store.KeyCeremonyQuorumError{Approvals: c.Approvals, Threshold: c.Threshold}
 	}
 	return nil
 }
@@ -1839,7 +2015,7 @@ func cryptoProfile(spec api.CASpec) crypto.HierarchyCAProfile {
 		algorithm = "ecdsa-p256"
 	}
 	return crypto.HierarchyCAProfile{
-		CommonName: spec.CommonName, PermittedDNSDomains: spec.PermittedDNSDomains,
+		CommonName: spec.CommonName, Organization: spec.Organization, PermittedDNSDomains: spec.PermittedDNSDomains,
 		MaxPathLen: spec.MaxPathLen, EKUs: spec.ExtendedKeyUsages,
 		TTL: time.Duration(spec.TTLSeconds) * time.Second, SignatureAlgorithm: algorithm,
 	}
@@ -1852,7 +2028,7 @@ func hierarchySignerHandle(ceremonyID string) string {
 func (h *caHierarchyService) createOrBindSigner(ctx context.Context, tenantID, handle string, algorithm crypto.Algorithm) (*signing.RemoteSigner, bool, error) {
 	client := h.signer.Client()
 	if client == nil {
-		return nil, false, api.ErrCAHierarchyUnavailable
+		return nil, false, errSignerAway
 	}
 	if algorithm == "" {
 		algorithm = crypto.ECDSAP256
@@ -1886,7 +2062,7 @@ func (h *caHierarchyService) signerForAuthority(ctx context.Context, ca store.CA
 	h.mu.Unlock()
 	client := h.signer.Client()
 	if client == nil {
-		return nil, api.ErrCAHierarchyUnavailable
+		return nil, errSignerAway
 	}
 	signer, err := client.SignerForDualControlHandle(ctx, ca.SignerHandle, signing.PurposeCASign, h.signAuthz)
 	if err != nil {
@@ -1975,7 +2151,16 @@ func (h *caHierarchyService) leafProfileForAuthority(tenantID string, ca store.C
 		return profile, nil
 	}
 	profile.CRLDistributionPoints, profile.OCSPServers = h.authorityStatusURLs(tenantID, ca.ID)
+	profile.IssuingCertificateURL = []string{strings.TrimRight(h.revocationBaseURL, "/") + authorityCertificatePath(tenantID, ca.ID)}
 	return profile, nil
+}
+
+// authorityCertificatePath is where a private CA's own certificate is served, so that a
+// client which got only the leaf can find its issuer. The path names the authority: a
+// rotation makes a new one, and a renewed certificate for the same key still verifies the
+// leaves that name it.
+func authorityCertificatePath(tenantID, caID string) string {
+	return "/aia/" + tenantID + "/authorities/" + caID + ".cer"
 }
 
 // narrowProfileToUsages limits the issued extended key usages to the ones a
@@ -2038,7 +2223,7 @@ func authorityResponse(c store.CAAuthority) api.CAAuthority {
 	out := api.CAAuthority{
 		ID: c.ID, TenantID: c.TenantID, ParentID: c.ParentID, CommonName: c.CommonName,
 		Kind: c.Kind, Status: c.Status, CertificatePEM: c.CertificatePEM, SignerHandle: c.SignerHandle,
-		Serial: c.Serial, NotAfter: c.NotAfter, MaxPathLen: c.MaxPathLen,
+		Serial: store.DisplaySerial(c.Serial), NotAfter: c.NotAfter, MaxPathLen: c.MaxPathLen,
 		PermittedDNSNames: c.PermittedDNSNames, ExtendedKeyUsages: c.EKUs, ReplacesID: c.ReplacesID, CreatedAt: c.CreatedAt,
 		RevokedAt: c.RevokedAt, RevocationReason: c.RevocationReason,
 	}
@@ -2087,17 +2272,21 @@ func ceremonyResponse(c store.KeyCeremony) api.CAKeyCeremony {
 	return api.CAKeyCeremony{
 		ID: c.ID, TenantID: c.TenantID, Purpose: shownCeremonyPurpose(c.TenantID, c.Purpose), Threshold: c.Threshold,
 		Status: c.Status, Approvals: c.Approvals, Opener: c.Opener, CreatedAt: c.CreatedAt,
-		ClosedAt: c.ClosedAt, ClosedBy: c.ClosedBy, CloseReason: c.CloseReason,
+		QuorumMet: (c.Status == "pending" || c.Status == "completed") && c.Approvals >= c.Threshold,
+		ClosedAt:  c.ClosedAt, ClosedBy: c.ClosedBy, CloseReason: c.CloseReason,
+		Review: ceremonyReview(c.Reviewed),
 	}
 }
 
 func caHierarchyConflict(err error) error {
 	switch {
-	case errors.Is(err, store.ErrKeyCeremonyQuorumNotMet),
-		errors.Is(err, store.ErrIdempotencyConflict),
+	case errors.Is(err, store.ErrSelfApproval), errors.Is(err, store.ErrKeyCeremonyQuorumNotMet):
+		// Keep the typed refusal so the API can explain the next step
+		// without matching or exposing storage error text.
+		return fmt.Errorf("%w: %w", api.ErrCAHierarchyConflict, err)
+	case errors.Is(err, store.ErrIdempotencyConflict),
 		errors.Is(err, store.ErrKeyCeremonyNotPending),
 		errors.Is(err, store.ErrKeyCeremonyPurposeMismatch),
-		errors.Is(err, store.ErrSelfApproval),
 		errors.Is(err, store.ErrAnonymousApproval),
 		errors.Is(err, store.ErrCASignerHandleClaimed),
 		errors.Is(err, store.ErrApprovalDrifted),
@@ -2136,3 +2325,15 @@ func (h *caHierarchyService) appendVersionedEvent(ctx context.Context, tenantID,
 // The pre-flight helper that used to sit here ran a full certinfo.Inspect
 // purely to read NotAfter, parsing the same DER twice per issuance (AUD-201
 // follow-up E2/V34).
+
+// PublishLastCRL signs and publishes the last revocation list of a managed CA.
+func (h *caHierarchyService) PublishLastCRL(ctx context.Context, tenantID, caID, ceremonyID string) (api.CALastCRL, error) {
+	ceremonyID = strings.TrimSpace(ceremonyID)
+	if ceremonyID == "" {
+		return api.CALastCRL{}, fmt.Errorf("%w: ceremony_id is required: an approved publish_last_crl ceremony for this authority", api.ErrCAHierarchyInvalid)
+	}
+	if h.publishLastList == nil {
+		return api.CALastCRL{}, api.ErrCAHierarchyUnavailable
+	}
+	return h.publishLastList(ctx, tenantID, caID, ceremonyID)
+}

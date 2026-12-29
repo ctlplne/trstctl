@@ -46,3 +46,18 @@ func TestN0083NarrowRevokeAndDecoyPermissions(t *testing.T) {
 		}
 	}
 }
+
+// keys:sign signs digests with managed code-signing keys and changes no key.
+// keys:write keeps signing, so tokens made before the split still work.
+func TestKeysSignIsNarrowerThanKeysWrite(t *testing.T) {
+	scope := Scope{TenantID: "t1"}
+	principal := func(perms ...Permission) Principal {
+		return Principal{TenantID: "t1", Grants: []Grant{{Role: Role{Name: "custom", Permissions: perms}, Scope: scope}}}
+	}
+	if sign := principal(KeysSign); !sign.Can(KeysSign, scope) || sign.Can(KeysWrite, scope) {
+		t.Fatal("keys:sign must allow signing and nothing that keys:write allows")
+	}
+	if !principal(KeysWrite).Can(KeysSign, scope) {
+		t.Fatal("keys:write must keep allowing signing")
+	}
+}

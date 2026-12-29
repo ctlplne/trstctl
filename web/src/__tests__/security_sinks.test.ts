@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { sourceFolders } from "@/test/consoleSources";
 
 // PROTECT track (sprint R11): the SURFACE-I01 lock for the SPA's clean XSS posture.
 // The audit verified by grep that web/src contains no XSS sink (no
@@ -10,8 +11,8 @@ import path from "node:path";
 // sink. It changes NO behavior; it fails if a sink or token-in-storage appears.
 // The only non-theme storage exceptions are benign, non-auth UI metadata in their
 // own approved modules: grid view metadata (column ids, sort, non-sensitive filter
-// metadata) and the first-run onboarding-complete latch — never row payloads, auth
-// tokens, tenant ids, or secrets.
+// metadata), the first-run onboarding-complete latch and the dismissed reminder about
+// where warnings go — never row payloads, auth tokens, tenant ids, or secrets.
 
 const SRC = path.resolve(__dirname, "..");
 
@@ -38,7 +39,7 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe("SPA security sinks (SURFACE-I01)", () => {
-  const files = sourceFiles(SRC);
+  const files = sourceFolders().flatMap(sourceFiles);
 
   it("scans a non-trivial number of source files (guard is meaningful)", () => {
     // If this drops to ~0 the glob broke and the checks below would be vacuous.
@@ -78,7 +79,7 @@ describe("SPA security sinks (SURFACE-I01)", () => {
     // source file under src/pages and src/components with the same recursive fs
     // walk used above (test files are already excluded by sourceFiles).
     const ticketId = /BACKEND-[A-Z-]+|FE-PTR-[A-Z-]+/;
-    const surfaceFiles = [...sourceFiles(path.join(SRC, "pages")), ...sourceFiles(path.join(SRC, "components"))];
+    const surfaceFiles = [...sourceFolders("pages"), ...sourceFolders("components")].flatMap(sourceFiles);
     expect(surfaceFiles.length, "expected to scan pages and components source files").toBeGreaterThan(5);
     const offenders: string[] = [];
     for (const f of surfaceFiles) {
@@ -91,25 +92,28 @@ describe("SPA security sinks (SURFACE-I01)", () => {
     expect(offenders, `internal ticket ID(s) found in user-facing UI:\n${offenders.join("\n")}`).toEqual([]);
   });
 
-  it("stores no auth token in localStorage/sessionStorage (only the theme uses storage)", () => {
+  it("stores no auth token in localStorage/sessionStorage (only preferences and open requests use storage)", () => {
     const offenders: string[] = [];
     for (const f of files) {
       const body = readFileSync(f, "utf8");
       const rel = path.relative(SRC, f);
-      // No sessionStorage anywhere.
-      if (/\bsessionStorage\b/.test(body)) {
+      // sessionStorage only for the request keys of commands that have no answer yet: a random
+      // key and the digest of a review, for a quarter of an hour, never the request itself.
+      if (/\bsessionStorage\b/.test(body) && !rel.includes("openCommands")) {
         offenders.push(`${rel}: uses sessionStorage`);
       }
       // localStorage is allowed only for the theme preference, DataGrid view metadata,
-      // the sidebar-group collapse preference, and the benign first-run
-      // onboarding-complete latch — each in its own module.
+      // the sidebar-group collapse preference, the benign first-run onboarding-complete
+      // latch and the dismissed warnings reminder — each in its own module.
       if (
         /\blocalStorage\b/.test(body) &&
         !rel.includes("ThemeProvider") &&
         !rel.includes("gridViews") &&
         !rel.includes("navPreferences") &&
         !rel.includes("journeyProgress") &&
-        !rel.includes("onboardingState")
+        !rel.includes("onboardingState") &&
+        !rel.includes("warningsReminder") &&
+        !rel.includes("pendingEndpointBindings")
       ) {
         offenders.push(`${rel}: uses localStorage outside approved metadata modules (auth state must live in an HttpOnly cookie, not web storage)`);
       }

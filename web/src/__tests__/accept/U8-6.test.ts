@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { appRoutePaths, permissionAnyForPath, contextualRouteItems, navGroups, taskNavItems } from "@/lib/navigation";
+import { consoleRoutePaths, permissionAnyForPath, contextualRouteItems, navGroups, taskNavItems } from "@/lib/navigation";
 
 const basePath = (to: string) => to.split("?")[0] || "/";
 
@@ -12,7 +12,7 @@ describe("U8-6 navigation & IA refresh", () => {
     // Operations; route ownership remains unique.
     expect(navGroups.length).toBe(16);
 
-    const registered = new Set<string>(appRoutePaths);
+    const registered = new Set<string>(consoleRoutePaths);
     const sidebarItems = navGroups.flatMap((group) => group.items);
     const allItems = [...taskNavItems, ...sidebarItems, ...contextualRouteItems];
 
@@ -54,7 +54,11 @@ describe("U8-6 navigation & IA refresh", () => {
     // across profiles, issuers, targets, members and owners. Ceiling: 43.
     // A251 spends one row on agent access: bundles, grants, runs and their
     // activity, a workspace of its own beside Access. Ceiling: 44.
-    expect(sidebarRoutes.length + taskNavItems.length).toBeLessThanOrEqual(44);
+    // One more row lists every identity that is no person. Ceiling: 45.
+    // The Enterprise picture of several installations is one more row of the paid console.
+    // Privileged access has its own row. Inspected sites has one too. Ceiling: 48. A row that belongs to another one shows
+    // only while that page is open, so it takes no room.
+    expect(sidebarItems.filter((item) => !item.under).length + taskNavItems.length).toBeLessThanOrEqual(48);
 
     // S-A1 promoted the formerly-hidden surfaces into the rail; they are no
     // longer contextual-only.

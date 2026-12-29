@@ -16,8 +16,51 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
-	"trstctl.com/trstctl/internal/kms/pkcs11"
 )
+
+// servedSessionLifecycle is the lifecycle of an HSM-shaped session: keys are
+// named by opaque handles and the private half stays in the session. The real
+// PKCS#11 driver over such a session is tested with the drivers under ee/kms.
+type servedSessionLifecycle struct{ session *servedPKCS11Session }
+
+var _ crypto.RemoteKeyLifecycle = servedSessionLifecycle{}
+
+func (l servedSessionLifecycle) GenerateManagedKey(_ context.Context, alg crypto.Algorithm) (crypto.Signer, crypto.KeyRef, error) {
+	handle, publicDER, err := l.session.GenerateKey(alg)
+	if err != nil {
+		return nil, crypto.KeyRef{}, err
+	}
+	return servedPublicSigner{alg: alg, der: publicDER}, crypto.KeyRef{ID: handle, Algorithm: alg}, nil
+}
+
+func (l servedSessionLifecycle) RotateKey(ctx context.Context, ref crypto.KeyRef) (crypto.Signer, crypto.KeyRef, error) {
+	return l.GenerateManagedKey(ctx, ref.Algorithm)
+}
+
+func (l servedSessionLifecycle) RevokeKey(_ context.Context, ref crypto.KeyRef) error {
+	return l.session.RevokeKey(ref.ID)
+}
+
+func (l servedSessionLifecycle) ZeroizeKey(_ context.Context, ref crypto.KeyRef) error {
+	return l.session.ZeroizeKey(ref.ID)
+}
+
+// servedPublicSigner carries a generated key's public half; the served path
+// signs nothing with it.
+type servedPublicSigner struct {
+	alg crypto.Algorithm
+	der []byte
+}
+
+func (s servedPublicSigner) Public() crypto.PublicKey {
+	return crypto.PublicKey{Algorithm: s.alg, DER: s.der}
+}
+
+func (s servedPublicSigner) Algorithm() crypto.Algorithm { return s.alg }
+
+func (s servedPublicSigner) Sign([]byte, crypto.SignOptions) ([]byte, error) {
+	return nil, fmt.Errorf("the served test signs nothing")
+}
 
 type servedPKCS11Session struct {
 	mu   sync.Mutex
@@ -90,6 +133,14 @@ func (s *servedPKCS11Session) ZeroizeKey(handle string) error {
 	key.signer.Destroy()
 	delete(s.keys, handle)
 	return nil
+}
+
+// alias names the key at old as name too.
+func (s *servedPKCS11Session) alias(old, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.keys[name] = s.keys[old]
+	delete(s.keys, old)
 }
 
 func (s *servedPKCS11Session) Close() error {
@@ -173,14 +224,13 @@ func (s *servedPKCS11ManagedKeys) ref(tenantID, keyID string) (crypto.KeyRef, er
 }
 
 // TestServedPKCS11ManagedKeyLifecycleCAPKEY01 proves CAP-KEY-01 through the
-// running control-plane surface: a PKCS#11/HSM backend is wired through the managed
+// running control-plane surface: an HSM-shaped lifecycle is wired through the managed
 // key factory and the served API drives generate, rotate, revoke, and zeroize using
 // only opaque HSM object handles and public metadata.
 func TestServedPKCS11ManagedKeyLifecycleCAPKEY01(t *testing.T) {
 	session := newServedPKCS11Session()
 	t.Cleanup(func() { _ = session.Close() })
-	backend := pkcs11.New(session)
-	var lifecycle crypto.RemoteKeyLifecycle = backend
+	lifecycle := servedSessionLifecycle{session: session}
 
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.ManagedKeyCustody = api.ManagedKeyCustodyConfiguration{Enabled: true, Provider: config.ManagedKeyProviderPKCS11}
@@ -251,8 +301,7 @@ func TestServedPKCS11ManagedKeyLifecycleCAPKEY01(t *testing.T) {
 func TestServedInHSMNonExtractableGenerationCAPKEY04(t *testing.T) {
 	session := newServedPKCS11Session()
 	t.Cleanup(func() { _ = session.Close() })
-	backend := pkcs11.New(session)
-	var lifecycle crypto.RemoteKeyLifecycle = backend
+	lifecycle := servedSessionLifecycle{session: session}
 
 	h := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.ManagedKeyCustody = api.ManagedKeyCustodyConfiguration{Enabled: true, Provider: config.ManagedKeyProviderPKCS11}

@@ -66,9 +66,14 @@ func sharedRingAAD(tenantID string) []byte { return []byte(sharedRingFormat + "|
 // keyMiss is a lookup failure: the ring holds no such key, kind or version. A
 // shared keyring resolves it by reloading the tenant's row, since another
 // replica may have created the key or version.
-type keyMiss struct{ msg string }
+type keyMiss struct {
+	msg   string
+	cause error
+}
 
 func (e keyMiss) Error() string { return e.msg }
+
+func (e keyMiss) Unwrap() error { return e.cause }
 
 func missf(format string, args ...any) error { return keyMiss{msg: fmt.Sprintf(format, args...)} }
 
@@ -453,7 +458,7 @@ func validPersistedKey(p persistedKey) error {
 	case KindSign:
 		slots = p.SignPKCS8
 	default:
-		return fmt.Errorf("unknown kind %q", p.Kind)
+		return fmt.Errorf("unknown kind %q: the kinds are aead, hmac and sign", p.Kind)
 	}
 	if len(slots) != p.Latest+1 {
 		return fmt.Errorf("%d stored versions for latest %d", len(slots)-1, p.Latest)

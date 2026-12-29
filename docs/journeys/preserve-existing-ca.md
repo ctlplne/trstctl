@@ -67,8 +67,20 @@ below. The control-plane operator must:
 4. Configure a notification channel and an owner-scoped route before relying on
    expiry alerts. A row in the notification inbox is not proof that Slack, email, or
    another receiver accepted the message.
-   `notification_receiver_not_configured` means delivery has no receiver. Configure
-   the channel and route; the pending outbox retry keeps the original alert key.
+   `notification_receiver_not_configured` means a required receiver is missing.
+   Check every channel in the route, then preview the route for this owner.
+   `notification_destination_blocked` means outbound policy refused a destination.
+   For Slack, Teams, SMS, SIEM, PagerDuty and Opsgenie, list the receiver's address range in
+   `TRSTCTL_NOTIFICATIONS_<CHANNEL>_ALLOW_PRIVATE_CIDRS` (for example
+   `TRSTCTL_NOTIFICATIONS_SLACK_ALLOW_PRIVATE_CIDRS`), set
+   `TRSTCTL_NOTIFICATIONS_<CHANNEL>_ALLOW_INSECURE_HTTP` for a receiver without TLS, and
+   restart the control plane. Check the deployment's outbound allowlist as well as the receiver address.
+   Use a permitted HTTPS receiver and keep network protections enabled. Send a
+   channel test and verify it at the receiver. The test has its own receipt.
+   Check the original warning separately. Pending alerts retry automatically
+   with the original key. For an exhausted alert, select **Requeue** on that row
+   in **Alerts and delivery**. Review the resulting channel receipts and confirm
+   that a person is handling the incident. A read time alone cannot prove that.
 5. For an authority that validates names through DNS (`upstream_dns01`: an ACME
    authority's DNS-01, or DigiCert's and Sectigo's own DNS TXT validation, each
    with its own `caa_issuer_domain`), make
@@ -433,7 +445,9 @@ renewal failure, this ordinary transition refuses before queuing CA publication.
 Open **Certificates → Revocation & CT → Revocation center**, select the exact
 identity and host, and review the combined CA revocation and host containment
 command. The API/CLI equivalent is `identities compromise-preview` followed by
-`identities compromise` with the exact reviewed fields. If the host is not
+`identities compromise` with the exact reviewed fields; the token needs
+`identities:write` and `connectors:write`, and `endpoint.contain` must already be
+in `agent_channel.claimable_job_kinds`. If the host is not
 managed by trstctl, revoke the exact certificate through its issuing CA and
 stop the workload through an independently verified host procedure. Neither
 path may call a mere `revoked` identity state proof of endpoint containment.

@@ -33,8 +33,10 @@ fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 commit="$(git rev-parse HEAD)"
-date="$(git show -s --format=%cI "$commit")"
+date="$(git log -1 --format=%cI "$commit")"
 ldflags="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=${version_input} -X trstctl.com/trstctl/internal/buildinfo.commit=${commit} -X trstctl.com/trstctl/internal/buildinfo.date=${date}"
+# The official agent release publisher, which official agents trust.
+ldflags="${ldflags} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64:-}"
 
 # The installer's version is dotted numbers; a pre-release or candidate name
 # keeps its leading numeric part (or 0.0.0).
@@ -63,9 +65,15 @@ if [ -n "${PKG_BINARY_SIGN_IDENTITY:-}" ]; then
 	codesign --force --options runtime --timestamp \
 		--sign "$PKG_BINARY_SIGN_IDENTITY" "$payload/usr/local/bin/trstctl-agent"
 fi
+# License texts, third-party notices and the source address of the agent.
+scripts/release/legal-files.sh "$version_input" "$payload/usr/local/share/trstctl-agent/licenses" \
+	"$payload/usr/local/bin/trstctl-agent"
 install -m 0755 deploy/macos/trstctl-agent-launch "$payload/usr/local/libexec/trstctl-agent-launch"
 install -m 0644 deploy/macos/agent.env "$payload/usr/local/share/trstctl-agent/agent.env.example"
 install -m 0644 deploy/macos/io.trstctl.agent.plist "$payload/Library/LaunchDaemons/io.trstctl.agent.plist"
+install -m 0755 deploy/macos/trstctl-agent-upgrade-guard "$payload/usr/local/libexec/trstctl-agent-upgrade-guard"
+install -m 0644 deploy/macos/io.trstctl.agent.upgrade.plist "$payload/Library/LaunchDaemons/io.trstctl.agent.upgrade.plist"
+plutil -lint "$payload/Library/LaunchDaemons/io.trstctl.agent.upgrade.plist" >/dev/null
 plutil -lint "$payload/Library/LaunchDaemons/io.trstctl.agent.plist" >/dev/null
 mkdir -p "${work}/scripts"
 for script in preinstall postinstall; do

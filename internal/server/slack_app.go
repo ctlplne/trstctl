@@ -23,6 +23,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/slackapp"
@@ -473,7 +474,7 @@ func (a *slackAppServer) handleCommand(ctx context.Context, teamID, userID, comm
 		projections.SlackUserLinked{SlackUserID: userID, Subject: subject}); err != nil {
 		return "The link could not be recorded; try again."
 	}
-	return "Your Slack user is linked to " + subject + " in trstctl."
+	return "Your Slack user is linked to " + a.calledBy(ctx, tenantID, subject) + " in trstctl."
 }
 
 type slackInteraction struct {
@@ -518,7 +519,7 @@ func (a *slackAppServer) interactions(w http.ResponseWriter, r *http.Request) {
 	}
 	form, err := url.ParseQuery(string(body))
 	var in slackInteraction
-	if err != nil || json.Unmarshal([]byte(form.Get("payload")), &in) != nil || (in.Type != "view_submission" && (in.Type != "block_actions" || len(in.Actions) != 1)) {
+	if err != nil || inputtext.OneKey([]byte(form.Get("payload"))) != nil || json.Unmarshal([]byte(form.Get("payload")), &in) != nil || (in.Type != "view_submission" && (in.Type != "block_actions" || len(in.Actions) != 1)) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -680,7 +681,7 @@ func (a *slackAppServer) decide(ctx context.Context, d slackDecision, tenantID, 
 		return "trstctl could not record the decision; try again."
 	}
 	if reason == "" {
-		reason = "denied in Slack by " + subject
+		reason = "denied in Slack"
 	}
 	status, answer := a.s.api.DecideApprovalAs(ctx, tenantID, subject, d.Request, d.Digest, approve, reason,
 		"slack-"+use)
@@ -698,9 +699,9 @@ func (a *slackAppServer) decide(ctx context.Context, d slackDecision, tenantID, 
 	if inst, err := a.install(ctx, tenantID); err == nil {
 		if token, err := a.botToken(ctx, inst); err == nil {
 			verb := map[bool]string{true: "approved", false: "denied"}[approve]
-			text := fmt.Sprintf("Approval request %s was %s by %s.", d.Request, verb, subject)
+			text := a.decisionText(ctx, tenantID, d.Request, subject, verb)
 			if !approve {
-				text = fmt.Sprintf("Approval request %s was denied by %s: %s", d.Request, subject, reason)
+				text += " Reason: " + reason
 			}
 			_ = a.client.Update(ctx, token, slackapp.Message{Channel: channel, TS: ts}, text,
 				append([]any{map[string]any{"type": "section", "text": map[string]any{"type": "plain_text", "text": text}}}, slackPoweredBy(ctx, tenantID)...))
@@ -708,6 +709,31 @@ func (a *slackAppServer) decide(ctx context.Context, d slackDecision, tenantID, 
 		}
 	}
 	return ""
+}
+
+// calledBy is the person with this sign-in subject: the subject, then the name when known.
+func (a *slackAppServer) calledBy(ctx context.Context, tenantID, subject string) string {
+	names, err := a.s.store.SubjectNames(ctx, tenantID, []string{subject})
+	if err != nil {
+		return subject
+	}
+	return store.PersonWords(subject, names[subject])
+}
+
+// decisionText says who decided what, for the message that carried the buttons.
+func (a *slackAppServer) decisionText(ctx context.Context, tenantID, requestID, subject, verb string) string {
+	what := "approval request " + requestID
+	if request, err := a.s.store.GetOperationApproval(ctx, tenantID, requestID); err == nil {
+		name := request.ResourceName
+		if name == "" {
+			name = request.ResourceID
+		}
+		if a.s.notifications != nil {
+			name = a.s.notifications.Worded(ctx, "slack", notify.Alert{TenantID: tenantID, Detail: name}).Detail
+		}
+		what = fmt.Sprintf("the request to %s %s (request %s)", request.Action, name, requestID)
+	}
+	return fmt.Sprintf("%s %s %s.", a.calledBy(ctx, tenantID, subject), verb, what)
 }
 
 // slackPoweredBy is the block a white-labeled tenant's approval messages end
@@ -782,6 +808,9 @@ func (a *slackAppServer) postApproval(ctx context.Context, tenantID string, aler
 	}
 	// C0440: the detail names requester-chosen text; show it literally.
 	detail := notify.EscapeSlackMrkdwn(alert.Detail)
+	if alert.Link != "" {
+		detail += "\n" + notify.EscapeSlackMrkdwn(alert.Link)
+	}
 	blocks := []any{
 		map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": "*Approval requested*\n" + detail}},
 		map[string]any{"type": "actions", "elements": []any{

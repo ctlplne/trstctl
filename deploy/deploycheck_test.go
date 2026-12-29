@@ -20,6 +20,8 @@ import (
 	"text/template"
 
 	"gopkg.in/yaml.v3"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // These tests are the behavioral counterpart to the static deploy/ string-match
@@ -122,7 +124,8 @@ func binaryFlags(t *testing.T, root, pkg string) map[string]bool {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=readonly")
+	// The tags of this run stay: a Core build has no signer without them.
+	cmd.Env = append(os.Environ(), "GOFLAGS="+os.Getenv("GOFLAGS")+" -mod=readonly")
 	_ = cmd.Run() // a non-zero exit still leaves usage in out; we assert on content
 	flags := map[string]bool{}
 	for _, m := range flagRe.FindAllStringSubmatch(out.String(), -1) {
@@ -853,13 +856,17 @@ func keys(m map[string]bool) []string {
 // e.g. a TRSTCTL_KMS_* contract no Go code reads) is caught. It also recognizes
 // TRSTCTL_CONFIG_FILE (consulted by Load before applyEnv runs) and direct
 // getenv calls in the control-plane entrypoint (for example its FIPS assertion).
-// wrapAdapterEnvKeys are the TRSTCTL_* keys internal/kms/wrapadapter declares
+// wrapAdapterEnvKeys are the TRSTCTL_* keys ee/kms/wrapadapter declares
 // as string constants it reads (ConfigEnv).
 func wrapAdapterEnvKeys(t *testing.T, root string) map[string]bool {
 	t.Helper()
-	src, err := os.ReadFile(filepath.Join(root, "internal", "kms", "wrapadapter", "adapter.go")) // #nosec G304 -- test reads its own fixture/tempdir path (CWE-22)
+	// The chart names the adapter's one key, and the adapter is under ee/.
+	if !repotree.HasPaidCode(t) {
+		return map[string]bool{"TRSTCTL_KMS_WRAP_CONFIG": true}
+	}
+	src, err := os.ReadFile(filepath.Join(root, "ee", "kms", "wrapadapter", "adapter.go")) // #nosec G304 -- test reads its own fixture/tempdir path (CWE-22)
 	if err != nil {
-		t.Fatalf("read internal/kms/wrapadapter/adapter.go: %v", err)
+		t.Fatalf("read ee/kms/wrapadapter/adapter.go: %v", err)
 	}
 	f, err := parser.ParseFile(token.NewFileSet(), "adapter.go", src, 0)
 	if err != nil {
@@ -879,7 +886,7 @@ func wrapAdapterEnvKeys(t *testing.T, root string) map[string]bool {
 		return true
 	})
 	if len(keys) == 0 {
-		t.Fatal("internal/kms/wrapadapter declares no ConfigEnv key — the extractor is broken")
+		t.Fatal("ee/kms/wrapadapter declares no ConfigEnv key — the extractor is broken")
 	}
 	return keys
 }
@@ -1345,6 +1352,7 @@ func helmStubFuncs() template.FuncMap {
 		"quote":      func(v any) string { return strconv.Quote(toStr(v)) },
 		"join":       func(sep string, v any) string { return joinValues(sep, v) },
 		"sha256sum":  func(...any) string { return "deadbeefdeadbeef" },
+		"list":       func(items ...any) []any { return items },
 		"required":   func(_ string, v any) any { return v },
 		"trunc":      func(_ int, s any) any { return s },
 		"trimSuffix": func(_ string, s any) any { return s },
@@ -1589,6 +1597,7 @@ func haValues() map[string]any {
 			"protocol_http":   map[string]any{"workers": 8, "queue": 64},
 			"public_http":     map[string]any{"workers": 8, "queue": 64},
 			"revocation_http": map[string]any{"workers": 4, "queue": 64},
+			"agent_downloads": map[string]any{"workers": 32, "queue": 1},
 			"agent":           map[string]any{"workers": 16, "queue": 1024},
 		},
 		"postgres": map[string]any{"mode": "external", "dsn": "", "existingSecret": "trstctl-db", "existingSecretKey": "dsn"}, // #nosec G101 -- fabricated fixture credential/identifier; the test needs the shape, no value is real (CWE-798)
@@ -1630,8 +1639,11 @@ func haValues() map[string]any {
 			"allowedIngressNamespaces": []any{},
 			"postgres":                 map[string]any{"port": 5432},
 			"nats":                     map[string]any{"port": 4222},
-			"egress":                   map[string]any{"allowedCIDRs": []any{}},
+			"egress":                   map[string]any{"allowedCIDRs": []any{}, "extra": []any{}},
 		},
+		"publication":   map[string]any{"baseURL": "", "http": map[string]any{"enabled": false, "servicePort": 80, "allowedCIDRs": []any{}}},
+		"extraEnv":      []any{},
+		"settingsFiles": map[string]any{"existingSecret": "", "keys": []any{}},
 		// Served agent steady-state channel (WIRE-004 / OPS-005), OFF by default —
 		// mirrors values.yaml so the default render does not expose :9443.
 		"agentChannel": map[string]any{

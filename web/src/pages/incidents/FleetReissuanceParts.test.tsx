@@ -1,3 +1,4 @@
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -355,5 +356,25 @@ describe("fleet re-issuance configuration", () => {
     expect(screen.queryByText("Add an X.509 issuer.")).not.toBeInTheDocument();
     expect(screen.queryByText("Enroll an agent.")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Build migration waves" })).toBeDisabled();
+  });
+
+  it("does not ask for another issuer when the organization has CAs of its own", async () => {
+    vi.spyOn(api, "issuers").mockResolvedValue([]);
+    vi.spyOn(api, "caAuthorities").mockResolvedValue({ items: [{ id: "own", common_name: "Issuing 1", status: "active" }] } as never);
+    vi.spyOn(api, "identities").mockResolvedValue([]);
+    vi.spyOn(api, "agents").mockResolvedValue([]);
+    render(
+      <MemoryRouter>
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <AppQueryProvider>
+            <CapabilityFixtureProvider view={runtime(fleetCapability(true))}>
+              <FleetReissuanceConfiguration running={false} onStart={vi.fn()} />
+            </CapabilityFixtureProvider>
+          </AppQueryProvider>
+        </IntlProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Replace your own CA from its page")).toBeInTheDocument();
+    expect(screen.queryByText("Add an X.509 issuer.")).not.toBeInTheDocument();
   });
 });

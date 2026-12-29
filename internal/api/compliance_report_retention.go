@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -73,6 +74,19 @@ func (a *API) releaseComplianceReportLegalHold(w http.ResponseWriter, r *http.Re
 		}
 		id, err := reportPathUUID(r)
 		if err != nil {
+			return 0, nil, err
+		}
+		version := ""
+		if a.store != nil {
+			run, err := a.store.GetComplianceReportRun(ctx, tenantID, id)
+			if err != nil {
+				return 0, nil, mapComplianceReportHoldError(err)
+			}
+			if held := run.Retention.LegalHoldAt; held != nil {
+				version = "held:" + held.UTC().Format(time.RFC3339Nano)
+			}
+		}
+		if err := a.decideHoldRelease(ctx, tenantID, r, id, "report run "+id, version); err != nil {
 			return 0, nil, err
 		}
 		run, err := a.orch.ReleaseComplianceReportLegalHold(ctx, tenantID, id)

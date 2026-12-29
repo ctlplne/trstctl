@@ -91,7 +91,7 @@ func TestLifecycleSchedulerHoldsAfterNewerFailedVerification(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	end := now.Add(2 * time.Minute)
-	cert, err := h.store.UpsertCertificate(ctx, store.Certificate{TenantID: h.tenant, OwnerID: &owner.ID,
+	cert, err := h.orch.RecordCertificate(ctx, h.tenant, store.Certificate{TenantID: h.tenant, OwnerID: &owner.ID,
 		SANs: []string{ident.Name}, Serial: "prior", Fingerprint: strings.Repeat("c", 64), Source: "issued",
 		Status: "active", NotBefore: &now, NotAfter: &end})
 	if err != nil {
@@ -114,6 +114,26 @@ func TestLifecycleSchedulerHoldsAfterNewerFailedVerification(t *testing.T) {
 	if queued, err := srv.runLifecycleOnceAt(ctx, now.Add(2*time.Second)); err != nil || queued != 0 {
 		t.Fatalf("failed verification must hold unattended renewal: queued=%d err=%v", queued, err)
 	}
+	responder, err := h.orch.CreateOwner(ctx, h.tenant, string(store.OwnerUser), "On call", "responder@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.orch.AssignOwnership(ctx, h.tenant, responder.ID, []string{"certificate/" + cert.ID}, "Responder owns the failed delivery", "test-operator"); err != nil {
+		t.Fatal(err)
+	}
+	at := now.Add(2500 * time.Millisecond)
+	plan, err := srv.LifecycleAutomationPlan(ctx, h.tenant, at)
+	if err != nil || len(plan.Items) != 1 {
+		t.Fatalf("missing renewal plan after assigning a responder: rows=%d err=%v", len(plan.Items), err)
+	}
+	item := plan.Items[0]
+	if item.IdentityID != ident.ID || item.CertificateID != cert.ID || item.Due || item.RenewalSource != "unverified_delivery" {
+		t.Errorf("the plan lost the verification hold after certificate assignment: source=%q due=%v", item.RenewalSource, item.Due)
+	}
+	if queued, err := srv.runLifecycleOnceAt(ctx, at); err != nil || queued != 0 {
+		t.Fatalf("reassignment released the verification hold: queued=%d err=%v", queued, err)
+	}
+
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
 		at := now.Add(3 * time.Second)
 		return h.store.ApplyConnectorDeliveryRecordedTx(ctx, tx, store.ConnectorDeliveryReceipt{

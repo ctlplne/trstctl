@@ -10,7 +10,14 @@ import { ApiError, api } from "@/lib/api";
 const bom = '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}\n';
 const inventory = {
   items: [],
-  migration_progress: { out_of_policy_assets: 0, percent_migrated: 0, post_quantum_ready_assets: 0, quantum_vulnerable_assets: 0, total_assets: 0 },
+  migration_progress: {
+    out_of_policy_assets: 0,
+    percent_migrated: 0,
+    post_quantum_ready_assets: 0,
+    quantum_vulnerable_assets: 0,
+    total_assets: 0,
+    unknown_algorithm_assets: 0,
+  },
 };
 
 function renderPanel(onImported = vi.fn()) {

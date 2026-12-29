@@ -55,7 +55,7 @@ describe("connector target templates", () => {
     expect(defaultTargetConfigObject("apache")).toMatchObject({
       cert_path: "/etc/apache2/tls/server.crt",
       key_path: "/etc/apache2/tls/server.key",
-      verify_server_name: "service.example.com",
+      verify_server_name: "",
     });
     expect(defaultTargetConfigObject("haproxy")).toMatchObject({ crt_path: "/etc/haproxy/tls/server.pem", config_path: "/etc/haproxy/haproxy.cfg" });
     // The real host preview refuses Traefik without the file-provider document:
@@ -65,14 +65,16 @@ describe("connector target templates", () => {
       key_path: "/etc/traefik/tls/server.key",
       config_path: "/etc/traefik/dynamic.yml",
     });
-    expect(defaultTargetConfigObject("iis")).toMatchObject({ binding: "*:443:service.example.com", import_dir: "C:/trstctl/import" });
-    expect(defaultTargetConfigObject("k8s_secret")).toMatchObject({ namespace: "payments", secret_name: "payments-web-tls" });
+    // A wildcard or named binding, or the "My" spelling, is refused by the agent.
+    expect(defaultTargetConfigObject("iis")).toMatchObject({ binding: "", import_dir: "C:/ProgramData/trstctl/iis-service" });
+    expect(defaultTargetConfigObject("iis")).not.toHaveProperty("store");
+    expect(defaultTargetConfigObject("k8s_secret")).toMatchObject({ namespace: "", secret_name: "" });
     expect(defaultTargetConfigObject("java-keystore")).toMatchObject({
       alias: "server",
       format: "pkcs12",
       reload_action: "java-tls-reload",
-      verify_address: "service.example.com:443",
-      verify_server_name: "service.example.com",
+      verify_address: "",
+      verify_server_name: "",
     });
   });
 
@@ -86,7 +88,7 @@ describe("connector target templates", () => {
   });
 
   it("keeps control-plane-executed families on their documented fields", () => {
-    expect(defaultTargetConfigObject("f5")).toMatchObject({ client_ssl_profile: "clientssl-service", password_ref: "secret://connectors/f5-password" });
+    expect(defaultTargetConfigObject("f5")).toMatchObject({ client_ssl_profile: "", password_ref: "secret://connectors/f5-password" });
     expect(defaultTargetConfigObject("aws-acm")).toMatchObject({ region: "us-east-1", secret_access_key_ref: "secret://connectors/aws-secret-access-key" });
     expect(defaultTargetConfigObject("f5").executor).toBeUndefined();
   });
@@ -94,6 +96,6 @@ describe("connector target templates", () => {
 
 describe("cisco template", () => {
   it("seeds the ISE node and certificate roles that make the destination re-bindable", () => {
-    expect(defaultTargetConfigObject("cisco")).toMatchObject({ node_hostname: "ise-01", certificate_roles: ["eap"] });
+    expect(defaultTargetConfigObject("cisco")).toMatchObject({ node_hostname: "", certificate_roles: ["eap"] });
   });
 });

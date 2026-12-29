@@ -14,6 +14,14 @@ import (
 )
 
 func TestEndpointReplacementKeepsOriginalAndResumesExactlyOneSuccessor(t *testing.T) {
+	// A wildcard site carries its acceptance through the replacement, its
+	// issuance and a replay of the history.
+	for _, name := range []string{"replace.example.test", "*.example.test"} {
+		t.Run(name, func(t *testing.T) { replaceEndpointOnce(t, name) })
+	}
+}
+
+func replaceEndpointOnce(t *testing.T, name string) {
 	ctx := t.Context()
 	st, log := newStore(t), openLog(t)
 	orch := orchestrator.NewOrchestrator(log, st, orchestrator.NewOutbox(st))
@@ -28,11 +36,12 @@ func TestEndpointReplacementKeepsOriginalAndResumesExactlyOneSuccessor(t *testin
 		t.Fatal(err)
 	}
 	original, err := orch.CreateIdentity(ctx, tenantA, store.Identity{Kind: store.KindX509Certificate,
-		Name: "replace.example.test", OwnerID: owner.ID})
+		Name: name, OwnerID: owner.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	issuer := store.IdentityEndpointIssuer{OwnerID: owner.ID, Source: "external", ID: "customer-ca", Name: "Customer CA", PreviewFingerprint: strings.Repeat("a", 64)}
+	issuer := store.IdentityEndpointIssuer{OwnerID: owner.ID, Source: "external", ID: "customer-ca", Name: "Customer CA", PreviewFingerprint: strings.Repeat("a", 64),
+		WildcardAcknowledged: strings.HasPrefix(name, "*.")}
 	if _, err := orch.BindIdentityEndpoint(ctx, tenantA, original.ID, target, issuer); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +93,7 @@ func TestEndpointReplacementKeepsOriginalAndResumesExactlyOneSuccessor(t *testin
 	if replacement.ID == original.ID || replacement.Name != original.Name || replacement.OwnerID != owner.ID || replacement.Status != "requested" {
 		t.Fatalf("replacement did not preserve the DNS name/owner in a separate identity: %+v", replacement)
 	}
-	var attrs map[string]string
+	var attrs map[string]any
 	if err := json.Unmarshal(replacement.Attributes, &attrs); err != nil {
 		t.Fatal(err)
 	}
@@ -93,6 +102,9 @@ func TestEndpointReplacementKeepsOriginalAndResumesExactlyOneSuccessor(t *testin
 		if attrs[key] != want {
 			t.Fatalf("%s=%q, want %q", key, attrs[key], want)
 		}
+	}
+	if issuer.WildcardAcknowledged && (attrs["wildcard_blast_radius_acknowledged"] != true || attrs["validation_method"] != "dns-01") {
+		t.Fatalf("the replacement lost the wildcard acceptance: %v", attrs)
 	}
 	retry, err := orch.EnsureEndpointReplacement(ctx, tenantA, original, version, target, issuer)
 	if err != nil || retry.ID != replacement.ID {

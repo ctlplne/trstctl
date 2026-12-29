@@ -15,6 +15,22 @@ import (
 // path. SPIFFE requires support through 2048 bytes and discourages longer IDs.
 const MaxSPIFFEIDLength = 2048
 
+// RevocationPointers is what a certificate says about where its status is
+// published. A certificate with none cannot be checked by standard software, so
+// every caller says which it uses; the zero value is for a CA whose lists are
+// handed out by other means.
+type RevocationPointers struct {
+	CRLDistributionPoints []string
+	OCSPServers           []string
+	IssuingCertificateURL []string
+}
+
+// Pointers is the status part of a leaf profile.
+func (p LeafProfile) Pointers() RevocationPointers {
+	return RevocationPointers{CRLDistributionPoints: p.CRLDistributionPoints,
+		OCSPServers: p.OCSPServers, IssuingCertificateURL: p.IssuingCertificateURL}
+}
+
 // SignSVID issues an X.509-SVID (SPIFFE) leaf certificate: its only SAN is the
 // SPIFFE ID URI, and it carries the key usage SPIFFE requires (digitalSignature
 // + keyEncipherment on the leaf, with serverAuth and clientAuth so a single SVID
@@ -22,19 +38,19 @@ const MaxSPIFFEIDLength = 2048
 // PKIX-encoded public key; the CA key never leaves the DigestSigner (AN-4). The
 // issued certificate is verified against the CA before return, so a misbehaving
 // signer fails closed instead of emitting an unverifiable SVID.
-func SignSVID(caCertDER []byte, caSigner DigestSigner, leafPubDER []byte, spiffeID string, ttl time.Duration) ([]byte, error) {
+func SignSVID(caCertDER []byte, caSigner DigestSigner, leafPubDER []byte, spiffeID string, ttl time.Duration, status RevocationPointers) ([]byte, error) {
 	prepared, err := NewLeafPreparation()
 	if err != nil {
 		return nil, err
 	}
-	return SignSVIDWithPreparation(caCertDER, caSigner, leafPubDER, spiffeID, ttl, prepared)
+	return SignSVIDWithPreparation(caCertDER, caSigner, leafPubDER, spiffeID, ttl, prepared, status)
 }
 
 // SignSVIDWithPreparation uses a retained serial and validity anchor. Callers
 // must bind the preparation to all public inputs before signing, and use an
 // operation-journaled signer to recover an identical certificate after a crash.
 // Public-key policy, SPIFFE grammar and signature verification stay identical.
-func SignSVIDWithPreparation(caCertDER []byte, caSigner DigestSigner, leafPubDER []byte, spiffeID string, ttl time.Duration, prepared LeafPreparation) ([]byte, error) {
+func SignSVIDWithPreparation(caCertDER []byte, caSigner DigestSigner, leafPubDER []byte, spiffeID string, ttl time.Duration, prepared LeafPreparation, status RevocationPointers) ([]byte, error) {
 	serial, err := prepared.validatedSerial()
 	if err != nil {
 		return nil, err
@@ -72,6 +88,9 @@ func SignSVIDWithPreparation(caCertDER []byte, caSigner DigestSigner, leafPubDER
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 		BasicConstraintsValid: true,
 		SubjectKeyId:          ski,
+		CRLDistributionPoints: status.CRLDistributionPoints,
+		OCSPServer:            status.OCSPServers,
+		IssuingCertificateURL: status.IssuingCertificateURL,
 	}
 	if len(caCert.SubjectKeyId) > 0 {
 		leaf.AuthorityKeyId = caCert.SubjectKeyId

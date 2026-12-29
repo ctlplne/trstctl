@@ -18,6 +18,7 @@ import (
 
 	"trstctl.com/trstctl/internal/cloudhttp"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/dbdsn"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
@@ -30,6 +31,7 @@ const (
 	SignInExpired     = "expired"     // the server says the credential has expired or must be changed
 	SignInLocked      = "locked"      // the server says the account is locked
 	SignInUnreachable = "unreachable" // no sign-in exchange took place: dial, TLS or a timeout
+	SignInUntrusted   = "untrusted"   // the server's certificate is not trusted: its CA is not configured
 	SignInError       = "error"       // anything else
 	// SignInLockoutRisk (A258-L1) is a check that signed in with nothing: the
 	// account's failed sign-ins are one short of the lockout threshold its
@@ -43,6 +45,7 @@ var (
 	ErrSignInExpired     = errors.New("dynsecret: the server says the credential has expired")
 	ErrSignInLocked      = errors.New("dynsecret: the server says the account is locked")
 	ErrSignInUnreachable = errors.New("dynsecret: the server could not be reached")
+	ErrSignInUntrusted   = errors.New("dynsecret: the server's certificate is not trusted")
 	ErrSignInLockoutRisk = errors.New("dynsecret: one more refused sign-in would lock the account")
 )
 
@@ -63,12 +66,28 @@ func SignInStatusOf(err error) string {
 		return SignInExpired
 	case errors.Is(err, ErrSignInLocked):
 		return SignInLocked
+	case errors.Is(err, ErrSignInUntrusted):
+		return SignInUntrusted
 	case errors.Is(err, ErrSignInUnreachable):
 		return SignInUnreachable
 	case errors.Is(err, ErrSignInLockoutRisk):
 		return SignInLockoutRisk
 	}
 	return SignInError
+}
+
+// SignInCause is the closed word that names where a failed check stopped, the
+// one a failed lease or rotation uses; "" for a status that has none.
+func SignInCause(status string) string {
+	switch status {
+	case SignInUnreachable:
+		return "target_unreachable"
+	case SignInUntrusted:
+		return "target_certificate_untrusted"
+	case SignInRejected, SignInExpired, SignInLocked:
+		return "target_refused_sign_in"
+	}
+	return ""
 }
 
 // SignInJudged reports whether the server judged the credential — the kind of
@@ -81,6 +100,9 @@ func SignInJudged(status string) bool {
 // classifyNetwork is ErrSignInUnreachable for an error that happened before
 // any sign-in exchange: a dial, TLS handshake or deadline.
 func classifyNetwork(err error) error {
+	if errors.Is(err, dbdsn.ErrTrust) || crypto.IsCertificateTrustFailure(err) {
+		return ErrSignInUntrusted
+	}
 	var netErr net.Error
 	var opErr *net.OpError
 	if errors.As(err, &opErr) || errors.As(err, &netErr) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) {

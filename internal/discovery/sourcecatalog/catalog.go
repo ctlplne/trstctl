@@ -80,6 +80,17 @@ var items = []Capability{
 		Permission:   "discovery:write", Edition: "core", Execution: "network-role relay",
 		Configuration: networkFields(), Lifecycle: standardLifecycle, ConsoleStages: standardStages, DocumentationRef: "docs/features/discovery-and-inventory.md#network-and-ssh-scopes",
 	},
+	{Kind: "tls_inspection", Label: "Firewall TLS inspection", Tool: "Discover", Route: "/discovery?tab=sources&kind=tls_inspection", SetupSurface: SetupSourceWizard,
+		Purpose:      "Find which SSL Inbound Inspection rules of a Palo Alto firewall hold which certificates, and which server each one belongs to.",
+		DataHandling: "A network relay reads the firewall's active decryption rules and the public certificates they name, with an API key held in the secret store. It changes nothing and never reads a private key.",
+		Permission:   "discovery:write", Edition: "core", Execution: "network-role relay",
+		Configuration: []Field{
+			field("endpoint", "Firewall management address", "url", true, false, false, "HTTPS address of the firewall's XML API."),
+			field("api_key_ref", "API key reference", "credential_ref", true, true, false, "Vault secret:// reference to a read-only API key. The value never enters source configuration."),
+			field("relay_agent_id", "Network relay", "agent_ref", true, false, false, "One enrolled network-role agent that reaches the management address."),
+			field("expiry_warning_days", "Days before the end to warn", "integer", false, false, true, "30 unless set.")},
+		Lifecycle: standardLifecycle, ConsoleStages: standardStages, DocumentationRef: "docs/features/discovery-and-inventory.md#firewall-tls-inspection"},
+
 	{Kind: "ssh_trust", Label: "Agentless SSH trust", Tool: "Discover", Route: "/discovery?tab=sources&kind=ssh_trust", SetupSurface: SetupSourceWizard,
 		Purpose:      "Read effective SSH trust posture through an explicitly selected network relay and a restricted remote account.",
 		DataHandling: "Authenticates only to pinned targets using vaulted PKCS#8 key references. Calls one fixed read-only helper; stores public trust evidence. No host agent is required. Match contexts and per-user keys are not assessed.",
@@ -133,8 +144,11 @@ var items = []Capability{
 		Kind: "ct_log", Label: "Certificate Transparency", Tool: "Discover", Route: "/discovery?tab=findings", SetupSurface: SetupContextual,
 		Purpose:      "Watch public Certificate Transparency logs for certificates covering approved domains.",
 		DataHandling: "Reads public CT entries and stores public certificate metadata and checkpoints.", Permission: "discovery:write", Edition: "core", Execution: "control plane",
-		Configuration: []Field{field("watched_domains", "Watched domains", "domain_list", true, false, false, "Domains trstctl is authorized to monitor in public CT logs.")},
-		Lifecycle:     standardLifecycle, ConsoleStages: standardStages, DocumentationRef: "docs/features/discovery-and-inventory.md#certificate-transparency",
+		Configuration: []Field{field("watched_domains", "Watched domains", "domain_list", true, false, false, "Domains trstctl is authorized to monitor in public CT logs."),
+			field("ca_bundle_pem", "CA certificate of your own log", "string", false, false, true, "PEM certificate of the CA that signed a log of your own, trusted beside the system roots."),
+			field("allow_private_endpoint", "Allow approved private endpoints", "boolean", false, false, true, "Requires private-egress authorization and explicit CIDRs."),
+			field("private_egress_cidrs", "Approved private endpoint CIDRs", "cidr_list", false, false, true, "Private destinations allowed for this source; metadata, loopback, and link-local ranges remain blocked.")},
+		Lifecycle: standardLifecycle, ConsoleStages: standardStages, DocumentationRef: "docs/features/discovery-and-inventory.md#certificate-transparency",
 	},
 	{
 		Kind: "drift", Label: "Credential drift", Tool: "Discover", Route: "/discovery?tab=findings", SetupSurface: SetupContextual,
@@ -195,6 +209,8 @@ func networkFields() []Field {
 // the MCP probe's (P7's network probe), which only a network source has.
 func networkSourceFields() []Field {
 	return append(networkFields(),
+		field("new_certificate_alerts", "Certificates that nobody ordered", "boolean", false, false, true,
+			"On by default. When a later scan finds a certificate that trstctl did not issue and the inventory did not hold, the message at the end of the scan lists it. Set false to leave that list out."),
 		field("mcp", "Look for MCP servers", "boolean", false, false, true,
 			"Also send each target the MCP initialize request, never a credential, and record whether an MCP server answers and the authorization it requires."),
 		field("mcp_schemes", "MCP schemes", "string_list", false, false, true,

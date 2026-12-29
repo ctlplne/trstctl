@@ -159,3 +159,21 @@ func TestARolloutHasMoreThanOneRing(t *testing.T) {
 			"canary", Rings[0])
 	}
 }
+
+// A campaign can be cancelled while nothing is installed, and not after a ring was sent.
+func TestCancelEndsOnlyACampaignThatInstalledNothing(t *testing.T) {
+	for _, state := range []string{StatePending, StatePaused} {
+		d, err := Cancel(state, false)
+		if err != nil || d.NextState != StateCancelled {
+			t.Fatalf("cancel of a %s campaign = %+v, %v; want cancelled", state, d, err)
+		}
+	}
+	if _, err := Cancel(StatePaused, true); err == nil {
+		t.Fatal("a campaign that sent a ring was cancelled")
+	}
+	for _, state := range []string{StateRunning, StateHalted, StateComplete} {
+		if _, err := Cancel(state, false); err == nil {
+			t.Fatalf("a %s campaign was cancelled", state)
+		}
+	}
+}

@@ -157,11 +157,13 @@ func ClientIP(r *http.Request) string {
 // It is ClientIP for IPv4 and the enclosing /64 for IPv6, so one routed IPv6
 // prefix cannot spread across the budget one /128 at a time. Audit records
 // keep the full ClientIP.
-func ClientLimiterKey(r *http.Request) string {
-	raw := ClientIP(r)
-	addr, err := netip.ParseAddr(raw)
+func ClientLimiterKey(r *http.Request) string { return LimiterKey(ClientIP(r)) }
+
+// LimiterKey is ClientLimiterKey for a client address that is already known.
+func LimiterKey(address string) string {
+	addr, err := netip.ParseAddr(address)
 	if err != nil {
-		return raw
+		return address
 	}
 	addr = addr.Unmap()
 	if addr.Is6() && !addr.Is4In6() {

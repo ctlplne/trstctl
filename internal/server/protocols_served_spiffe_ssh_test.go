@@ -367,6 +367,21 @@ type servedGoSpiffeResult struct {
 	Audience          string `json:"audience"`
 }
 
+// buildGoSpiffeClient builds the stock client apart from its run: on a new machine that
+// downloads and compiles for longer than the client may take to answer.
+func buildGoSpiffeClient(t *testing.T, goBin string) string {
+	t.Helper()
+	client := filepath.Join(t.TempDir(), "gospiffe-client")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, goBin, "build", "-o", client, ".") // #nosec G204 -- the test's own client, built by the toolchain that runs the test (CWE-78)
+	cmd.Dir = filepath.Join("testdata", "gospiffe-client")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build the stock go-spiffe client: %v\n%s", err, out)
+	}
+	return client
+}
+
 func runServedGoSpiffeClient(t *testing.T, endpoint string) servedGoSpiffeResult {
 	t.Helper()
 	goBin, err := exec.LookPath("go")
@@ -376,11 +391,10 @@ func runServedGoSpiffeClient(t *testing.T, endpoint string) servedGoSpiffeResult
 		}
 		t.Skip("go not on PATH; cannot build the stock go-spiffe client")
 	}
-	clientDir := filepath.Join("testdata", "gospiffe-client")
+	client := buildGoSpiffeClient(t, goBin)
 	runCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, goBin, "run", ".", endpoint) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
-	cmd.Dir = clientDir
+	cmd := exec.CommandContext(runCtx, client, endpoint) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -406,11 +420,10 @@ func runServedGoSpiffeJWTClient(t *testing.T, endpoint string) servedGoSpiffeRes
 		}
 		t.Skip("go not on PATH; cannot build the stock go-spiffe JWT client")
 	}
-	clientDir := filepath.Join("testdata", "gospiffe-client")
+	client := buildGoSpiffeClient(t, goBin)
 	runCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, goBin, "run", ".", endpoint, "jwt") // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
-	cmd.Dir = clientDir
+	cmd := exec.CommandContext(runCtx, client, endpoint, "jwt") // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

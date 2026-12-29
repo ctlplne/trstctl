@@ -92,7 +92,7 @@ func countTenantResources(ctx context.Context, tx pgx.Tx, tenantID string) (Tena
 	out := TenantCounts{}
 	for resource, query := range map[string]string{
 		usage.MeterAgents: `SELECT count(*) FROM agents
-				  WHERE tenant_id = $1 AND status <> 'offboarded'`,
+				  WHERE tenant_id = $1 AND status NOT IN ('offboarded', 'enrolled')`,
 		usage.MeterCertificatesStored: `SELECT count(*) FROM certificates
 				  WHERE tenant_id = $1 AND status <> 'revoked'`,
 		usage.MeterSecretsStored: `SELECT

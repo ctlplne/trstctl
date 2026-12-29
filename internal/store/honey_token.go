@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/oneline"
 )
 
 // HoneyToken contains only decoy metadata and its one-way lookup hash. The raw
@@ -202,10 +204,16 @@ func (s *Store) ApplyHoneyTokenTriggeredTx(ctx context.Context, tx pgx.Tx, tenan
 	if kind == "aws" && generation > 0 {
 		alertKey = fmt.Sprintf("%s:%d", alertKey, generation)
 	}
+	detail := "Decoy credential used; inspect honeytoken " + id + " at placement " + placement
+	if kind == "aws" {
+		if detail, err = awsDecoyUseDetail(ctx, tx, tenantID, id, detail); err != nil {
+			return err
+		}
+	}
 	alert, err := json.Marshal(map[string]any{
 		"kind": "honeytoken.triggered", "tenant_id": tenantID,
 		"operation_id": alertKey,
-		"subject":      name, "detail": "Decoy credential used; inspect honeytoken " + id + " at placement " + placement,
+		"subject":      name, "detail": detail,
 		"severity": "critical",
 	})
 	if err != nil {
@@ -216,6 +224,28 @@ func (s *Store) ApplyHoneyTokenTriggeredTx(ctx context.Context, tx pgx.Tx, tenan
 		 VALUES ($1, 'notification.honeytoken', $2, $3)
 		 ON CONFLICT DO NOTHING`, tenantID, alert, alertKey)
 	return err
+}
+
+// awsDecoyUseDetail says in the alert itself what happened and what to do: nobody has a reason
+// to use a decoy key, so the person who reads this has to act without looking anything up.
+func awsDecoyUseDetail(ctx context.Context, tx pgx.Tx, tenantID, id, general string) (string, error) {
+	var at time.Time
+	var source, call, region, keyID, account string
+	err := tx.QueryRow(ctx, `SELECT u.event_time, u.source_ip_address, u.event_source || '/' || u.event_name,
+		u.region, coalesce(h.aws_access_key_id, ''), u.account_id
+		FROM aws_honey_uses u JOIN honey_tokens h ON h.tenant_id = u.tenant_id AND h.id = u.honey_id
+		WHERE u.tenant_id = $1 AND u.honey_id = $2
+		ORDER BY u.event_time DESC, u.event_id DESC LIMIT 1`, tenantID, id).Scan(&at, &source, &call, &region, &keyID, &account)
+	if err == pgx.ErrNoRows {
+		return general, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return general + ". At " + at.UTC().Format(time.RFC3339) + " " + oneline.Text(source, 64) + " called " + oneline.Text(call, 128) +
+		" in " + oneline.Text(region, 32) + " with access key " + keyID + " of account " + account +
+		". Treat that place as read by somebody else: find who has the key, change every other secret stored beside it, " +
+		"and check the account's trail for other calls from that address.", nil
 }
 
 func (s *Store) ApplyAWSHoneyTokenRearmedTx(ctx context.Context, tx pgx.Tx, tenantID, id string, expectedGeneration int) error {

@@ -30,6 +30,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // readNonTestGoPackage returns one deterministic corpus for a package's shipped
@@ -1450,7 +1452,7 @@ func TestPKIGovernanceStrengthGuardsStayRequired(t *testing.T) {
 		}
 	}
 
-	auditService := read(t, "../internal/audit/audit.go")
+	auditService := read(t, "../internal/audit/audit.go") + read(t, "../internal/audit/history_query.go")
 	for _, want := range []string{
 		"ErrMissingTenant",
 		"func (s *Service) Search(",
@@ -1469,7 +1471,12 @@ func TestPKIGovernanceStrengthGuardsStayRequired(t *testing.T) {
 			t.Errorf("PKIGOV-104: chain.go no longer contains %q; hash-chain evidence weakened", want)
 		}
 	}
-	retention := read(t, "../ee/auditcompliance/retention.go")
+	// The licensed retention and managed-key code is under ee/.
+	paid := repotree.HasPaidCode(t)
+	var retention string
+	if paid {
+		retention = read(t, "../ee/auditcompliance/retention.go")
+	}
 	for _, want := range []string{
 		"VerifyRetentionBundle(signed",
 		"SaveAuditCheckpoint",
@@ -1477,7 +1484,7 @@ func TestPKIGovernanceStrengthGuardsStayRequired(t *testing.T) {
 		"SourceHistoryRetained",
 		"EventTypeArchived",
 	} {
-		if !strings.Contains(retention, want) {
+		if paid && !strings.Contains(retention, want) {
 			t.Errorf("PKIGOV-104: retention.go no longer contains %q; archive-then-verify checkpoint flow weakened", want)
 		}
 	}
@@ -1491,7 +1498,7 @@ func TestPKIGovernanceStrengthGuardsStayRequired(t *testing.T) {
 		}
 	}
 
-	if !anyTestDeclaresUnder(t, "../ee/auditcompliance", "TestRetentionWorkerArchivesRetiresViewAndRetainsRebuildSource") {
+	if paid && !anyTestDeclaresUnder(t, "../ee/auditcompliance", "TestRetentionWorkerArchivesRetiresViewAndRetainsRebuildSource") {
 		t.Error("PKIGOV-104: licensed retention lost its real archive/verify/checkpoint regression")
 	}
 
@@ -1535,7 +1542,10 @@ func TestPKIGovernanceStrengthGuardsStayRequired(t *testing.T) {
 			t.Errorf("PKIGOV-105: approval_gate.go no longer contains %q; exact event-sourced RA dual-control gate weakened", want)
 		}
 	}
-	managedKeyDurable := read(t, "../ee/managedkeys/durable.go")
+	var managedKeyDurable string
+	if paid {
+		managedKeyDurable = read(t, "../ee/managedkeys/durable.go")
+	}
 	for _, want := range []string{
 		"approvals     api.ExactApprovalChecker",
 		"if d.ApprovalChecker == nil",
@@ -1544,7 +1554,7 @@ func TestPKIGovernanceStrengthGuardsStayRequired(t *testing.T) {
 		"s.store.ManagedKeyApprovalTargetTx(",
 		"projections.New(s.store).ApplyTx(ctx, tx, event)",
 	} {
-		if !strings.Contains(managedKeyDurable, want) {
+		if paid && !strings.Contains(managedKeyDurable, want) {
 			t.Errorf("PKIGOV-105: ee/managedkeys/durable.go no longer contains %q; exact managed-key approval consumption may have drifted", want)
 		}
 	}
@@ -1677,7 +1687,7 @@ func TestTrustRootControlsStayRequired(t *testing.T) {
 		"mtls.PeerCertInfoFromAuthInfo",
 		"TenantID: info.TenantID",
 		"spiffeURI := mtls.AgentSPIFFEID(info.TenantID, info.CommonName)",
-		"a.idem.DoBound(ctx, info.TenantID",
+		"a.idem.DoSuccessor(ctx, info.TenantID",
 		"binding := crypto.SHA256Hex(req.CSRDER)",
 		"EventAgentHeartbeat",
 		"EventAgentCertRenewed",
@@ -1822,7 +1832,8 @@ func TestResilienceStrengthGuardsStayRequired(t *testing.T) {
 		"readAndVerifyPostgresState(r, key, id)",
 		"validatePostgresStateTables",
 		"backup: postgres-state integrity check FAILED",
-		"truncateList, err := joinQuotedTables(postgresStateTables())",
+		"present, err := presentStateTables(ctx, tx)",
+		"truncateList, err := joinQuotedTables(present)",
 		"postgresStateRestoreOrder()",
 		"validatePostgresStateRestoreOrder",
 		"backup: unsafe table name in manifest",
@@ -2806,7 +2817,7 @@ func TestSchemaCompatibilityStrengthGuardsStayRequired(t *testing.T) {
 		{"../internal/backup/backup.go", []string{"trstctl-event-log-backup", "version    = 1", "unsupported backup version"}},
 		{"../internal/backup/full_manifest.go", []string{"trstctl-full-backup", "fullVersion      = 1", "unsupported full backup manifest version"}},
 		{"../internal/backup/postgres_state.go", []string{"trstctl-postgres-state-backup", "postgresStateVersion    = 1", "unsupported postgres-state backup version"}},
-		{"../internal/store/snapshot.go", []string{"SnapshotFormatVersion = 164", "administrator_invitations", "application_catalog_reviews", "cbom_tls_coverage", "WHERE format_version = $1", "SELECT tenant_id, payload FROM read_model_snapshots"}},
+		{"../internal/store/snapshot.go", []string{"SnapshotFormatVersion = 183", "administrator_invitations", "application_catalog_reviews", "cbom_tls_coverage", "notification_responses", "expiry_interim_responders", "WHERE format_version = $1", "SELECT tenant_id, payload FROM read_model_snapshots"}},
 		{"../internal/projections/broker_issuance_recovery_test.go", []string{"TestBrokerFactsSurviveRediscoverySnapshotAndEventOnlyRebuild", "TestBrokerV35SnapshotCannotSkipIssuanceFacts"}},
 	} {
 		body := read(t, file.path)
@@ -2881,7 +2892,7 @@ func TestSSRFStrengthGuardsStayRequired(t *testing.T) {
 	for _, want := range []string{
 		"ErrSSRFBlocked = netsec.ErrSSRFBlocked",
 		"netsec.BlockedIP(ip)",
-		"netsec.SafeClient(timeout)",
+		"netsec.SafeClientWithOptions(timeout, netsec.SafeClientOptions{ExactNames: true})",
 	} {
 		if !strings.Contains(acmeSSRF, want) {
 			t.Errorf("SEC-004: ACME ssrf.go no longer contains %q; shared netsec delegation weakened", want)
@@ -3085,7 +3096,8 @@ func TestSecurityPostureStrengthGuardsStayRequired(t *testing.T) {
 
 	securitySinks := read(t, "../web/src/__tests__/security_sinks.test.ts")
 	for _, want := range []string{
-		"sourceFiles(SRC)",
+		// The scan covers every console source folder, the paid screens included.
+		"sourceFolders().flatMap(sourceFiles)",
 		"files.length",
 		"dangerouslySetInnerHTML",
 		"innerHTMLAssign",
@@ -3623,7 +3635,7 @@ func TestSpineStrengthGuardsStayRequired(t *testing.T) {
 
 	snapshotGo := read(t, "../internal/store/snapshot.go")
 	for _, want := range []string{
-		"const SnapshotFormatVersion = 164", "administrator_invitations", "application_catalog_reviews", "cbom_tls_coverage",
+		"const SnapshotFormatVersion = 183", "administrator_invitations", "application_catalog_reviews", "cbom_tls_coverage", "notification_responses", "expiry_interim_responders",
 		"func (s *Store) WriteTenantSnapshot(",
 		"func (s *Store) LatestSnapshotOffset(",
 		"func (s *Store) RestoreSnapshotsTx(",
@@ -3960,7 +3972,7 @@ func TestSupplyChainStrengthGuardsStayRequired(t *testing.T) {
 		"cosign sign \"${repo}@${digest}\"",
 	)
 	check("Helm chart package helper", read(t, "../scripts/release/helm-chart-assets.sh"),
-		"helm package deploy/helm/trstctl", "--version \"$version\"", "--app-version \"$version\"",
+		"cp -R deploy/helm/trstctl", "helm package \"$work/trstctl\"", "--version \"$version\"", "--app-version \"$version\"",
 		"sha256sum -c", "shasum -a 256 -c")
 
 	makefile := read(t, "../Makefile")
@@ -4307,7 +4319,7 @@ func TestSurfaceStrengthGuardsStayRequired(t *testing.T) {
 	packageJSON := read(t, "../web/package.json")
 	check("web/package.json", packageJSON,
 		`"gen:api": "node scripts/gen-api-types.mjs"`,
-		`"build": "npm run gen:api -- --check && npm run gen:feature-contracts -- --check && npm run gen:i18n-runtime -- --check && tsc -p tsconfig.build.json && vite build"`,
+		`"build": "npm run gen:api -- --check && npm run gen:feature-contracts -- --check && npm run gen:i18n-runtime -- --check && node scripts/typecheck.mjs --build && vite build && node scripts/check-chunk-cycles.mjs"`,
 		`"test:coverage": "vitest run --coverage"`,
 	)
 	genScript := read(t, "../web/scripts/gen-api-types.mjs")
@@ -4502,13 +4514,14 @@ func TestTenantStrengthGuardsStayRequired(t *testing.T) {
 		"func (a *API) tenant(r *http.Request) (string, bool)",
 		"return p.TenantID, p.TenantID != \"\"",
 		"It NEVER trusts client-supplied identity headers",
-		"out := auth.APIToken{TenantID: rec.TenantID, Subject: rec.Subject, Scopes: effective",
+		"return auth.APIToken{TenantID: rec.TenantID, Subject: rec.Subject, Scopes: scopes, Delegated: rec.Delegated,",
+		"AuthorityID: rec.LimitAuthorityID, ProfileName: rec.LimitProfileName}.Principal()",
 		"Scope: authz.Scope{TenantID: sess.TenantID}",
 		"target := authz.Scope{TenantID: principal.TenantID",
 		"a.rateLimiter.Allow(r.Context(), principal.TenantID)",
 		"ctx = events.ContextWithActor(ctx, events.Actor",
 		"a.idem.DoDurableEffectBound(r.Context(), tenantID, idempotencyKey, binding",
-		"a.idem.DoBound(r.Context(), tenantID, idempotencyKey, binding",
+		"a.idem.DoBound(ctx, tenantID, idempotencyKey, binding",
 	)
 	failClosed := read(t, "../internal/api/failclosed_guard_test.go")
 	check("internal/api/failclosed_guard_test.go", failClosed,
@@ -4708,9 +4721,9 @@ func TestTestTrackStrengthGuardsStayRequired(t *testing.T) {
 		"run: make build",
 		"run: ./bin/trstctl --version",
 		"make test-packages TEST_SHARD=${{ matrix.shard }} TEST_SHARDS=10",
-		"make test-server SERVER_SLICE=${{ matrix.slice }} SERVER_SLICES=8",
+		"make test-server SERVER_SLICE=${{ matrix.slice }} SERVER_SLICES=12",
 		"make test-selftests TEST_SHARDS=10",
-		"make coverage-gate TEST_SHARDS=10 SERVER_SLICES=8",
+		"make coverage-gate TEST_SHARDS=10 SERVER_SLICES=12",
 		"make test-live-slo",
 		"run: go mod verify",
 		"TRSTCTL_REQUIRE_BUILT_UI",
@@ -4779,7 +4792,7 @@ func TestClusterFuzzTargetsStayInBuildablePackages(t *testing.T) {
 	fuzzFunction := regexp.MustCompile(`(?m)^func\s+(Fuzz[A-Za-z0-9_]+)\s*\(`)
 	packageDecl := regexp.MustCompile(`(?m)^package\s+([A-Za-z0-9_]+)\s*$`)
 	outputs := make(map[string]string)
-	for _, root := range []string{"../internal", "../ee"} {
+	for _, root := range repotree.Trees(t, "../internal", "../ee") {
 		err := filepath.Walk(filepath.FromSlash(root), func(path string, info os.FileInfo, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
@@ -4941,7 +4954,8 @@ func TestWireStrengthGuardsStayRequired(t *testing.T) {
 		"case config.TLSFile:",
 		"return sc.ServeHTTPS(srv, ln)",
 		"default: // TLSInternal, and the zero value defensively",
-		"mtls.LoadOrCreateSelfSignedServerCert(stateFile, serverHosts(), internalCertTTL)",
+		"publishedInternalServerCert(tlsCfg, warn)",
+		"mtls.LoadOrCreateSelfSignedServerCert(internalTLSStateFile(tlsCfg), serverHosts(), internalCertTTL, tlsCfg.InternalNames...)",
 		"defaultInternalTLSStateFile",
 	)
 	serverTLS := read(t, "../internal/crypto/mtls/server.go")
@@ -5156,10 +5170,11 @@ func TestReleaseGuardrailCommandsStayFirstClass(t *testing.T) {
 
 	webPackage := read(t, "../web/package.json")
 	for _, want := range []string{
-		`"build": "npm run gen:api -- --check && npm run gen:feature-contracts -- --check && npm run gen:i18n-runtime -- --check && tsc -p tsconfig.build.json && vite build"`,
-		`"lint": "eslint . --max-warnings=0"`,
-		`"format:check": "prettier --check ."`,
-		`"typecheck": "tsc -p tsconfig.json --noEmit"`,
+		`"build": "npm run gen:api -- --check && npm run gen:feature-contracts -- --check && npm run gen:i18n-runtime -- --check && node scripts/typecheck.mjs --build && vite build && node scripts/check-chunk-cycles.mjs"`,
+		`"lint": "eslint . --max-warnings=0 && node scripts/lint-paid.mjs"`,
+		`"format:check": "prettier --config .prettierrc.json --check . ../ee/web --no-error-on-unmatched-pattern"`,
+		`"typecheck": "node scripts/typecheck.mjs"`,
+		`"check:core": "node scripts/check-core-console.mjs"`,
 		`"test": "vitest run"`,
 		`"test:coverage": "vitest run --coverage"`,
 	} {

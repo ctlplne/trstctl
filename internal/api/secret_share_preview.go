@@ -142,7 +142,7 @@ func (a *API) previewShare(w http.ResponseWriter, r *http.Request) {
 			"Redeem the bearer token once and confirm the next redeem returns not found.",
 			"Confirm audit evidence contains the share id and token hash, never the value or bearer token.",
 		},
-		CLIArgv:      []string{"trstctl", "secrets", "shares", "create", "-f", "share-request.json"},
+		CLIArgv:      []string{"trstctl-cli", "secrets", "shares", "create", "-f", "share-request.json"},
 		DataHandling: "Preview never receives the value. Execution seals the value and returns the bearer token once; neither may enter logs, events, URLs, or browser storage.",
 	})
 }

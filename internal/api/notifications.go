@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,13 +19,16 @@ import (
 	guuid "github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/credref"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/itsm"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/notify/tenantchannel"
+	"trstctl.com/trstctl/internal/notify/ticket"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -33,38 +37,52 @@ import (
 )
 
 type notificationResponse struct {
-	ID                     string                         `json:"id"`
-	TenantID               string                         `json:"tenant_id"`
-	Destination            string                         `json:"destination"`
-	Kind                   string                         `json:"kind,omitempty"`
-	IdentityID             string                         `json:"identity_id,omitempty"`
-	OperationID            string                         `json:"operation_id,omitempty"`
-	CertificateFingerprint string                         `json:"certificate_fingerprint,omitempty"`
-	DeploymentReceiptID    string                         `json:"deployment_receipt_id,omitempty"`
-	DeploymentRecordedAt   *time.Time                     `json:"deployment_recorded_at,omitempty"`
-	RotationRunID          string                         `json:"rotation_run_id,omitempty"`
-	RenewalJobID           int64                          `json:"renewal_job_id,omitempty"`
-	RenewalAttempt         int                            `json:"renewal_attempt,omitempty"`
-	CertificateID          string                         `json:"certificate_id,omitempty"`
-	Subject                string                         `json:"subject,omitempty"`
-	Serial                 string                         `json:"serial,omitempty"`
-	NotAfter               *time.Time                     `json:"not_after,omitempty"`
-	Detail                 string                         `json:"detail,omitempty"`
-	Severity               string                         `json:"severity,omitempty"`
-	RoutingPolicyID        string                         `json:"routing_policy_id,omitempty"`
-	ThresholdDays          *int                           `json:"threshold_days,omitempty"`
-	OwnerID                string                         `json:"owner_id,omitempty"`
-	OwnerName              string                         `json:"owner_name,omitempty"`
-	OwnerEmail             string                         `json:"owner_email,omitempty"`
-	EscalationRecipients   []notify.AlertRecipient        `json:"escalation_recipients,omitempty"`
-	Status                 string                         `json:"status"`
-	Attempts               int                            `json:"attempts"`
-	LastError              string                         `json:"last_error,omitempty"`
-	IdempotencyKey         string                         `json:"idempotency_key,omitempty"`
-	CreatedAt              time.Time                      `json:"created_at"`
-	DeliveredAt            *time.Time                     `json:"delivered_at,omitempty"`
-	ReadAt                 *time.Time                     `json:"read_at,omitempty"`
-	Deliveries             []notificationDeliveryResponse `json:"deliveries,omitempty"`
+	Approval               *approvalNoticeView     `json:"approval,omitempty"`
+	Response               *expiryResponse         `json:"response,omitempty"`
+	ID                     string                  `json:"id"`
+	TenantID               string                  `json:"tenant_id"`
+	Destination            string                  `json:"destination"`
+	Kind                   string                  `json:"kind,omitempty"`
+	IdentityID             string                  `json:"identity_id,omitempty"`
+	OperationID            string                  `json:"operation_id,omitempty"`
+	CertificateFingerprint string                  `json:"certificate_fingerprint,omitempty"`
+	DeploymentReceiptID    string                  `json:"deployment_receipt_id,omitempty"`
+	DeploymentRecordedAt   *time.Time              `json:"deployment_recorded_at,omitempty"`
+	RotationRunID          string                  `json:"rotation_run_id,omitempty"`
+	RenewalJobID           int64                   `json:"renewal_job_id,omitempty"`
+	RenewalAttempt         int                     `json:"renewal_attempt,omitempty"`
+	CertificateID          string                  `json:"certificate_id,omitempty"`
+	Subject                string                  `json:"subject,omitempty"`
+	Serial                 string                  `json:"serial,omitempty"`
+	NotAfter               *time.Time              `json:"not_after,omitempty"`
+	Detail                 string                  `json:"detail,omitempty"`
+	Severity               string                  `json:"severity,omitempty"`
+	RoutingPolicyID        string                  `json:"routing_policy_id,omitempty"`
+	ThresholdDays          *int                    `json:"threshold_days,omitempty"`
+	OwnerID                string                  `json:"owner_id,omitempty"`
+	OwnerName              string                  `json:"owner_name,omitempty"`
+	OwnerEmail             string                  `json:"owner_email,omitempty"`
+	EscalationRecipients   []notify.AlertRecipient `json:"escalation_recipients,omitempty"`
+	Status                 string                  `json:"status"`
+	Attempts               int                     `json:"attempts"`
+	WaitingForChannel      bool                    `json:"waiting_for_channel,omitempty"`
+	LastError              string                  `json:"last_error,omitempty"`
+	FailureChannel         string                  `json:"failure_channel,omitempty"`
+	FailureTarget          string                  `json:"failure_target,omitempty"`
+	FailureDetail          string                  `json:"failure_detail,omitempty"`
+	HasRetryHistory        bool                    `json:"has_retry_history,omitempty"`
+	IdempotencyKey         string                  `json:"idempotency_key,omitempty"`
+	CreatedAt              time.Time               `json:"created_at"`
+	DeliveredAt            *time.Time              `json:"delivered_at,omitempty"`
+	ReadAt                 *time.Time              `json:"read_at,omitempty"`
+	CertificateRenewed     bool                    `json:"certificate_renewed,omitempty"`
+	// Recovered marks a notice whose trouble ended: a failed renewal whose identity was deployed again, or a
+	// wrong-certificate alert whose endpoint was then found right:
+	// the incident ended, and the notice stays in the history.
+	Recovered bool `json:"recovered,omitempty"`
+	// SiteClosed marks a warning about a site that was taken out of service.
+	SiteClosed bool                           `json:"site_closed,omitempty"`
+	Deliveries []notificationDeliveryResponse `json:"deliveries,omitempty"`
 }
 
 // Delivery receipts report historical successful channel effects. A missing
@@ -81,22 +99,46 @@ type notificationDeliveryResponse struct {
 }
 
 type notificationChannelResponse struct {
-	ID                 string `json:"id"`
-	ChannelType        string `json:"channel_type,omitempty"`
-	Label              string `json:"label"`
-	Category           string `json:"category"`
-	Configured         bool   `json:"configured"`
-	Enabled            bool   `json:"enabled"`
-	Delivery           string `json:"delivery"`
-	Description        string `json:"description"`
-	Source             string `json:"source,omitempty"`
-	EndpointConfigured bool   `json:"endpoint_configured,omitempty"`
-	CredentialRef      string `json:"credential_ref,omitempty"`
-	SecretHandling     string `json:"secret_handling,omitempty"`
+	testBinding              string // internal destination revision for the outbox, never exposed by the catalog
+	ID                       string `json:"id"`
+	ChannelType              string `json:"channel_type,omitempty"`
+	Label                    string `json:"label"`
+	Category                 string `json:"category"`
+	Configured               bool   `json:"configured"`
+	Enabled                  bool   `json:"enabled"`
+	Delivery                 string `json:"delivery"`
+	Description              string `json:"description"`
+	Source                   string `json:"source,omitempty"`
+	EndpointConfigured       bool   `json:"endpoint_configured,omitempty"`
+	ServerFallbackConfigured *bool  `json:"server_fallback_configured,omitempty"`
+	CredentialRef            string `json:"credential_ref,omitempty"`
+	SecretHandling           string `json:"secret_handling,omitempty"`
+	// DeliveryProblem is set while the channel has failed three times in a row or has had a
+	// notice waiting for five minutes. It leaves with the first delivery.
+	DeliveryProblem *notificationChannelProblem `json:"delivery_problem,omitempty"`
+	// UpdatedAt is when a workspace channel was last saved. It tells two edits apart also when
+	// only the endpoint, which no answer shows, differs.
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+}
+
+// notificationChannelProblem says why a channel does not deliver: the failing step as a closed
+// class, the host and port it is set to reach, the receiver's short code, since when, and how many
+// notices wait. It never holds an address with its path, a token or an answer body.
+type notificationChannelProblem struct {
+	Class           string     `json:"class"`
+	Target          string     `json:"target,omitempty"`
+	Detail          string     `json:"detail,omitempty"`
+	Since           time.Time  `json:"since"`
+	Failures        int        `json:"failures"`
+	Waiting         int        `json:"waiting"`
+	LastDeliveredAt *time.Time `json:"last_delivered_at,omitempty"`
 }
 
 type notificationChannelList struct {
 	Items []notificationChannelResponse `json:"items"`
+	// LinksWork says whether the installation knows its public address, so that the links in
+	// mails and chat messages are whole addresses. Without it they name the page in words.
+	LinksWork bool `json:"links_work"`
 }
 
 type notificationChannelRequest struct {
@@ -211,7 +253,7 @@ func (a *API) listNotificationChannels(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, notificationChannelList{Items: items})
+	a.writeJSON(w, http.StatusOK, notificationChannelList{Items: items, LinksWork: a.consoleOrigin != ""})
 }
 
 func (a *API) getNotificationChannel(w http.ResponseWriter, r *http.Request) {
@@ -228,7 +270,7 @@ func (a *API) getNotificationChannel(w http.ResponseWriter, r *http.Request) {
 	if a.store != nil {
 		row, err := a.store.GetNotificationChannel(r.Context(), tenantID, id)
 		if err == nil {
-			a.writeJSON(w, http.StatusOK, toNotificationChannelResponse(row))
+			a.writeJSON(w, http.StatusOK, a.workspaceChannelResponse(row))
 			return
 		}
 		if !store.IsNotFound(err) {
@@ -257,7 +299,7 @@ func (a *API) createNotificationChannel(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusCreated, toNotificationChannelResponse(created), nil
+		return http.StatusCreated, a.workspaceChannelResponse(created), nil
 	})
 }
 
@@ -295,7 +337,7 @@ func (a *API) updateNotificationChannel(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusOK, toNotificationChannelResponse(updated), nil
+		return http.StatusOK, a.workspaceChannelResponse(updated), nil
 	})
 }
 
@@ -412,6 +454,14 @@ func notificationChannelFromRequest(tenantID, pathID string, req notificationCha
 	if credentialRef != "" {
 		if _, err := credref.Parse(credentialRef); err != nil {
 			return store.NotificationChannel{}, errStatus(http.StatusBadRequest, "credential_ref must name a canonical tenant secret")
+		}
+	}
+	if enabled && (channelType == itsm.ServiceNow || channelType == itsm.Jira) {
+		if _, err := ticket.ParseEndpoint(channelType, endpointURL); err != nil {
+			return store.NotificationChannel{}, errStatusFrom(http.StatusBadRequest, err)
+		}
+		if credentialRef == "" {
+			return store.NotificationChannel{}, errStatus(http.StatusBadRequest, "credential_ref is required: name the secret that holds the account's token, or user:password")
 		}
 	}
 	return store.NotificationChannel{
@@ -604,7 +654,8 @@ func (a *API) previewNotificationRouting(w http.ResponseWriter, r *http.Request)
 	if found {
 		view := toNotificationRoutingPolicyResponse(policy)
 		response.Matched = &view
-		response.Effective = notify.RoutingPolicy{ChannelsBySeverity: policy.ChannelsBySeverity, DefaultChannels: policy.DefaultChannels}.EffectiveAlertChannels(severity)
+		route := notify.RoutingPolicy{ChannelsBySeverity: policy.ChannelsBySeverity, DefaultChannels: policy.DefaultChannels}
+		response.Effective = append(response.Effective, route.EffectiveAlertChannels(severity)...)
 		channels, loadErr := a.notificationChannelsForTenant(r.Context(), tenantID)
 		if loadErr != nil {
 			a.writeError(w, loadErr)
@@ -622,7 +673,14 @@ func (a *API) previewNotificationRouting(w http.ResponseWriter, r *http.Request)
 			}
 		}
 		response.DeliveryReady = len(response.Effective) > 0 && len(response.Missing) == 0
-		response.Explanation = fmt.Sprintf("The %s rule %q wins because it is the most specific match. It sends %s alerts to %d channel(s).", policy.ScopeKind, policy.Name, severity, len(response.Effective))
+		switch {
+		case len(response.Effective) == 0:
+			response.Explanation = fmt.Sprintf("The %s rule %q does not select any channels for %s alerts. Check the server fallback and delivery receipts.", policy.ScopeKind, policy.Name, severity)
+		case !response.DeliveryReady:
+			response.Explanation = fmt.Sprintf("The %s rule %q selects a missing or disabled destination for %s alerts. Review the unavailable channels before relying on this rule.", policy.ScopeKind, policy.Name, severity)
+		default:
+			response.Explanation = fmt.Sprintf("The %s rule %q wins because it is the most specific match. All destinations selected for %s alerts are configured. Check the receipts to verify delivery.", policy.ScopeKind, policy.Name, severity)
+		}
 	}
 	a.writeJSON(w, http.StatusOK, response)
 }
@@ -857,7 +915,7 @@ func (a *API) testNotificationChannel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req notificationChannelTestRequest
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeOptionalJSON(r, &req); err != nil {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 		return
 	}
@@ -937,6 +995,7 @@ func (a *API) testNotificationChannel(w http.ResponseWriter, r *http.Request) {
 			Severity:             severity,
 			RoutingPolicyID:      routingPolicyID,
 			TargetChannel:        channel.ID,
+			TestChannelBinding:   channel.testBinding,
 			OwnerEmail:           ownerEmail,
 		}
 		payload, err := json.Marshal(alert)
@@ -1048,25 +1107,63 @@ func (a *API) listNotifications(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusServiceUnavailable, "notification inbox is not configured"))
 		return
 	}
+	include := r.URL.Query()["include_next_reply"]
+	if len(include) > 1 || (len(include) == 1 && include[0] != "true" && include[0] != "false") {
+		a.writeError(w, errStatus(http.StatusBadRequest, "include_next_reply must be true or false and supplied once"))
+		return
+	}
 	limit, after, status, err := notificationPageParams(r, tenantID)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
-	rows, err := a.store.ListNotificationOutboxPageWithOrder(r.Context(), tenantID, after, limit, status, r.URL.Query().Get("order") == "desc")
+	expiryCase := strings.TrimSpace(r.URL.Query().Get("expiry_case"))
+	if expiryCase != "" {
+		parsed, err := guuid.Parse(expiryCase)
+		if err != nil || parsed.String() != strings.ToLower(expiryCase) {
+			a.writeError(w, errStatus(http.StatusBadRequest, "expiry_case must be a certificate id"))
+			return
+		}
+		expiryCase = parsed.String()
+	}
+	rows, err := a.store.ListNotificationOutboxCasePage(r.Context(), tenantID, after, limit, status, r.URL.Query().Get("order") == "desc", expiryCase)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	views, err := a.approvalNoticeViews(r, tenantID, rows)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
 	items := make([]notificationResponse, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, toNotificationResponse(row))
+		if otherPersonsDeliveryFailure(r.Context(), row) {
+			continue
+		}
+		items = append(items, a.sayNoticeCertificate(r.Context(), noticeResponse(r.Context(), row, views[row.ID])))
+	}
+	if err := a.nameNoticeOwners(r.Context(), tenantID, items); err != nil {
+		a.writeError(w, err)
+		return
 	}
 	next := ""
 	if len(rows) == limit {
 		next = encodeNotificationCursor(tenantID, rows[len(rows)-1].ID)
 	}
-	a.writeJSON(w, http.StatusOK, listResponse{Items: items, NextCursor: next})
+	var page struct {
+		listResponse
+		NextReply *notificationResponse `json:"next_reply,omitempty"`
+	}
+	page.listResponse = listResponse{Items: items, NextCursor: next}
+	if len(include) == 1 && include[0] == "true" {
+		page.NextReply, err = a.nextExpiryReply(r.Context(), tenantID)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+	}
+	a.writeJSON(w, http.StatusOK, page)
 }
 
 func (a *API) getNotification(w http.ResponseWriter, r *http.Request) {
@@ -1085,6 +1182,9 @@ func (a *API) getNotification(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	row, err := a.store.GetNotificationOutbox(r.Context(), tenantID, id)
+	if err == nil && otherPersonsDeliveryFailure(r.Context(), row) {
+		err = errStatus(http.StatusNotFound, "notification was not found")
+	}
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -1095,7 +1195,29 @@ func (a *API) getNotification(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	response := toNotificationResponse(row)
+	views, err := a.approvalNoticeViews(r, tenantID, []store.NotificationOutboxRecord{row})
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	response := a.sayNoticeCertificate(r.Context(), noticeResponse(r.Context(), row, views[row.ID]))
+	named := []notificationResponse{response}
+	if err := a.nameNoticeOwners(r.Context(), tenantID, named); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	response = named[0]
+	include := r.URL.Query()["include_renewal_path"]
+	if len(include) > 1 || (len(include) == 1 && include[0] != "true" && include[0] != "false") {
+		a.writeError(w, errStatus(http.StatusBadRequest, "include_renewal_path must be true or false and supplied once"))
+		return
+	}
+	if len(include) == 1 && include[0] == "true" {
+		if err := a.addExpiryRenewalPath(r, tenantID, id, &response); err != nil {
+			a.writeError(w, err)
+			return
+		}
+	}
 	for _, receipt := range receipts {
 		response.Deliveries = append(response.Deliveries, notificationDeliveryResponse{
 			ID: receipt.ID, Channel: receipt.Channel, Attempts: receipt.Attempts, DeliveredAt: receipt.DeliveredAt,
@@ -1143,7 +1265,7 @@ func (a *API) markNotificationRead(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusOK, toNotificationResponse(row), nil
+		return http.StatusOK, responseForCaller(ctx, row), nil
 	})
 }
 
@@ -1157,17 +1279,54 @@ func (a *API) requeueNotification(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
-		if a.store == nil {
+		if a.store == nil || a.orch == nil || a.log == nil {
 			return 0, nil, errStatus(http.StatusServiceUnavailable, "notification inbox is not configured")
 		}
-		row, err := a.store.RequeueNotificationOutbox(ctx, tenantID, id)
+		target, err := a.store.GetNotificationOutbox(ctx, tenantID, id)
 		if err != nil {
+			return 0, nil, err
+		}
+		if target.Destination == notify.DestinationApproval {
+			link, parseErr := notify.ParseApprovalLink(tenantID, target.IdempotencyKey, target.Payload)
+			if parseErr != nil {
+				return 0, nil, errStatus(http.StatusConflict, notify.ErrApprovalInactive.Error())
+			}
+			if link.ID != "" {
+				views, err := a.approvalNoticeViews(r, tenantID, []store.NotificationOutboxRecord{target})
+				if err != nil {
+					return 0, nil, err
+				}
+				if views[id] == nil {
+					return 0, nil, errStatus(http.StatusForbidden, "Review access to this approval request is required to retry delivery.")
+				}
+			}
+		}
+		if err := a.orch.RetryNotification(ctx, tenantID, id, idempotencyKey); err != nil {
+			if events.IsBrokerUnavailable(err) {
+				return 0, nil, &apiError{status: http.StatusServiceUnavailable, detail: "Could not confirm retry history. Refresh the alert and check its delivery receipts before retrying.", cause: err}
+			}
+			if errors.Is(err, notify.ErrApprovalInactive) {
+				return 0, nil, errStatus(http.StatusConflict, notify.ErrApprovalInactive.Error())
+			}
+			if errors.Is(err, store.ErrExpiryReopeningInactive) {
+				return 0, nil, errStatus(http.StatusConflict, store.ErrExpiryReopeningInactive.Error())
+			}
+			if errors.Is(err, store.ErrNotificationSiteClosed) {
+				return 0, nil, errStatus(http.StatusConflict, store.ErrNotificationSiteClosed.Error())
+			}
+			if errors.Is(err, store.ErrNotificationTestChanged) {
+				return 0, nil, errStatus(http.StatusConflict, store.ErrNotificationTestChanged.Error())
+			}
 			if errors.Is(err, store.ErrNotificationAlreadyProcessing) || errors.Is(err, store.ErrNotificationNotDead) {
 				return 0, nil, errStatusFrom(http.StatusConflict, err)
 			}
 			return 0, nil, err
 		}
-		return http.StatusOK, toNotificationResponse(row), nil
+		row, err := a.store.GetNotificationOutbox(ctx, tenantID, id)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, responseForCaller(ctx, row), nil
 	})
 }
 
@@ -1320,6 +1479,45 @@ func (a *API) appendNotificationRoutingPolicyUpsert(ctx context.Context, tenantI
 }
 
 func (a *API) notificationChannelsForTenant(ctx context.Context, tenantID string) ([]notificationChannelResponse, error) {
+	items, err := a.notificationChannelsWithRows(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if a.store == nil {
+		return items, nil
+	}
+	health, err := a.store.NotificationChannelHealth(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return withChannelProblems(items, health, time.Now()), nil
+}
+
+// Notifications wait at most this long for a channel before Home says the channel delivers nothing.
+const (
+	channelProblemFailures = 3
+	channelProblemWait     = 5 * time.Minute
+)
+
+// withChannelProblems marks the channels that have failed three times in a row or that have had a
+// notice waiting for five minutes.
+func withChannelProblems(items []notificationChannelResponse, health []store.NotificationChannelHealth, now time.Time) []notificationChannelResponse {
+	for _, h := range health {
+		if h.Failures < channelProblemFailures && now.Sub(h.Since) < channelProblemWait {
+			continue
+		}
+		for i := range items {
+			if items[i].ID != canonicalNotificationChannelID(h.Channel) {
+				continue
+			}
+			items[i].DeliveryProblem = &notificationChannelProblem{Class: store.NotificationFailureClass(h.Class), Target: h.Target, Detail: h.Detail,
+				Since: h.Since, Failures: h.Failures, Waiting: h.Waiting, LastDeliveredAt: h.LastDeliveredAt}
+		}
+	}
+	return items
+}
+
+func (a *API) notificationChannelsWithRows(ctx context.Context, tenantID string) ([]notificationChannelResponse, error) {
 	items := notificationChannelCatalog(a.notificationChannels)
 	if a.store == nil {
 		return items, nil
@@ -1333,7 +1531,7 @@ func (a *API) notificationChannelsForTenant(ctx context.Context, tenantID string
 		byID[items[i].ID] = i
 	}
 	for _, row := range rows {
-		response := toNotificationChannelResponse(row)
+		response := a.workspaceChannelResponse(row)
 		if idx, ok := byID[response.ID]; ok {
 			items[idx] = response
 			continue
@@ -1372,6 +1570,7 @@ func (a *API) notificationChannelForTestSource(ctx context.Context, tenantID, ra
 			if !ch.Configured {
 				return notificationChannelResponse{}, false, errStatus(http.StatusConflict, "notification channel is disabled")
 			}
+			ch.testBinding = notify.WorkspaceChannelBinding(row)
 			return ch, false, nil
 		}
 		if !store.IsNotFound(err) {
@@ -1385,9 +1584,31 @@ func (a *API) notificationChannelForTestSource(ctx context.Context, tenantID, ra
 		if !channel.Configured {
 			return notificationChannelResponse{}, false, errStatus(http.StatusConflict, "notification channel is supported but not configured")
 		}
+		channel.testBinding = a.notificationTestBindings.For(channel.ID)
 		return channel, true, nil
 	}
 	return notificationChannelResponse{}, false, errStatus(http.StatusBadRequest, "unsupported notification channel")
+}
+
+// WithNotificationTestBindings pins queued tests to the same server
+// configuration that the outbox worker will check before delivery.
+func WithNotificationTestBindings(bindings notify.ChannelTestBindings) Option {
+	return func(c *config) { c.notificationTestBindings = bindings }
+}
+
+// workspaceChannelResponse describes what deletion would uncover. Keep
+// server credentials and addresses private even when disclosing a fallback.
+func (a *API) workspaceChannelResponse(ch store.NotificationChannel) notificationChannelResponse {
+	view := toNotificationChannelResponse(ch)
+	configured := false
+	for _, name := range a.notificationChannels {
+		if canonicalNotificationChannelID(name) == view.ID {
+			configured = true
+			break
+		}
+	}
+	view.ServerFallbackConfigured = &configured
+	return view
 }
 
 func toNotificationChannelResponse(ch store.NotificationChannel) notificationChannelResponse {
@@ -1409,6 +1630,7 @@ func toNotificationChannelResponse(ch store.NotificationChannel) notificationCha
 		EndpointConfigured: strings.TrimSpace(ch.EndpointURL) != "",
 		CredentialRef:      redactCredentialRef(ch.CredentialRef),
 		SecretHandling:     "credential reference redacted; tenant channel endpoint metadata is read only by the delivery worker",
+		UpdatedAt:          &ch.UpdatedAt,
 	}
 }
 
@@ -1470,7 +1692,7 @@ func toNotificationRoutingPolicyResponse(p store.NotificationRoutingPolicy) noti
 		ScopeKind:          firstNonEmpty(p.ScopeKind, "manual"),
 		ScopeRef:           p.ScopeRef,
 		ChannelsBySeverity: copyChannelMatrix(p.ChannelsBySeverity),
-		DefaultChannels:    append([]string(nil), p.DefaultChannels...),
+		DefaultChannels:    append([]string{}, p.DefaultChannels...),
 		OwnerRef:           p.OwnerRef,
 		OwnerEmail:         p.OwnerEmail,
 		DigestInterval:     interval,
@@ -1497,7 +1719,7 @@ func supportedNotificationWorkspace(workspace string) bool {
 func copyChannelMatrix(in map[string][]string) map[string][]string {
 	out := make(map[string][]string, len(in))
 	for k, v := range in {
-		out[k] = append([]string(nil), v...)
+		out[k] = append([]string{}, v...)
 	}
 	return out
 }
@@ -1551,10 +1773,10 @@ func notificationPageParams(r *http.Request, tenantID string) (limit int, after 
 func parseNotificationStatus(raw string) (string, error) {
 	status := strings.ToLower(strings.TrimSpace(raw))
 	switch status {
-	case "", "pending", "sent", "dead", "read":
+	case "", "pending", "sent", "dead", "read", store.NotificationCanceled:
 		return status, nil
 	default:
-		return "", errStatus(http.StatusBadRequest, "status must be pending, sent, dead, or read")
+		return "", errStatus(http.StatusBadRequest, "status must be pending, sent, dead, read, or canceled")
 	}
 }
 
@@ -1593,15 +1815,95 @@ func decodeNotificationCursor(tenantID, cursor string) (int64, error) {
 	return id, nil
 }
 
+// deletedOwnerName stands for the name of an owner record that no longer exists.
+const deletedOwnerName = "A deleted owner record"
+
+// nameNoticeOwners fills in the owner's name where a stored message holds only the record's ID,
+// as a personal request does. Somebody who may read owners sees the name that the record has
+// now; an address is only in that record.
+func (a *API) nameNoticeOwners(ctx context.Context, tenantID string, items []notificationResponse) error {
+	nameless := func(item notificationResponse) bool { return item.OwnerID != "" && item.OwnerName == "" }
+	if !slices.ContainsFunc(items, nameless) || !applicationSectionAllowed(ctx, tenantID, authz.OwnersRead) {
+		return nil
+	}
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		if nameless(item) {
+			ids = append(ids, item.OwnerID)
+		}
+	}
+	names, err := a.store.OwnerNames(ctx, tenantID, ids)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if !nameless(items[i]) {
+			continue
+		}
+		if name, ok := names[items[i].OwnerID]; ok {
+			items[i].OwnerName = name
+		} else {
+			items[i].OwnerName = deletedOwnerName
+		}
+	}
+	return nil
+}
+
+// sayNoticeCertificate names the certificate of a notice as its delivery does, so the
+// console and the command line say what the mail said, as far as the caller may read
+// certificates, destinations and owners. An approval request keeps the view that its
+// reviewer is allowed.
+func (a *API) sayNoticeCertificate(ctx context.Context, n notificationResponse) notificationResponse {
+	if n.Kind == notify.KindApprovalRequest {
+		return n
+	}
+	sight := notify.Sight{
+		Certificates: applicationSectionAllowed(ctx, n.TenantID, authz.CertsRead),
+		Places:       applicationSectionAllowed(ctx, n.TenantID, authz.ConnectorsRead),
+		Owners:       applicationSectionAllowed(ctx, n.TenantID, authz.OwnersRead),
+	}
+	if !sight.Owners {
+		n.OwnerName = ""
+	}
+	n.Detail = notify.WithCertificate(ctx, a.store, notify.Alert{Kind: n.Kind, TenantID: n.TenantID, Detail: n.Detail,
+		CertificateID: n.CertificateID, CertificateFingerprint: n.CertificateFingerprint, IdentityID: n.IdentityID, OwnerName: n.OwnerName}, sight).Detail
+	return n
+}
+
 func toNotificationResponse(row store.NotificationOutboxRecord) notificationResponse {
 	var alert notify.Alert
 	_ = json.Unmarshal(row.Payload, &alert)
+	// The private routing binding can name an interim responder.
+	// Only an actual owner belongs in the public certificate owner fields.
+	if alert.Response != nil && alert.Response.Ownership != nil && alert.Response.Ownership.Interim {
+		alert.OwnerID = ""
+	}
+	// A notice that was delivered went to the people it names, and that stays on
+	// record. Only a notice that can still be sent leaves them out.
+	if row.Status != "delivered" {
+		alert = alert.WithoutUnassignedContacts()
+	}
+	if alert.Kind == notify.KindApprovalRequest {
+		// The original alert contains the requester and target, which may
+		// belong to a restricted secret environment. Resolve them on reads.
+		alert.Subject = ""
+		alert.Detail = ""
+	}
 	var notAfter *time.Time
 	if !alert.NotAfter.IsZero() {
 		t := alert.NotAfter
 		notAfter = &t
 	}
+	// A notice that has no channel to go to has not failed: the dispatcher looks
+	// at it again and finds nothing to send it with. Say that, and do not count
+	// those looks as attempts.
+	waiting := row.Status == "pending" && row.LastError == "notification_receiver_not_configured"
+	attempts := row.Attempts
+	if waiting {
+		attempts = 0
+	}
 	return notificationResponse{
+		Response:               responseForExpiry(row, alert),
 		ID:                     strconv.FormatInt(tenantview.MaskID(row.TenantID, tenantview.OutboxID, row.ID), 10),
 		TenantID:               row.TenantID,
 		Destination:            row.Destination,
@@ -1627,12 +1929,20 @@ func toNotificationResponse(row store.NotificationOutboxRecord) notificationResp
 		OwnerEmail:             alert.OwnerEmail,
 		EscalationRecipients:   append([]notify.AlertRecipient(nil), alert.EscalationRecipients...),
 		Status:                 row.Status,
-		Attempts:               row.Attempts,
+		Attempts:               attempts,
+		WaitingForChannel:      waiting,
 		LastError:              row.LastError,
+		FailureChannel:         row.FailureChannel,
+		FailureTarget:          row.FailureTarget,
+		FailureDetail:          row.FailureDetail,
+		HasRetryHistory:        row.HasRetryHistory,
 		IdempotencyKey:         row.IdempotencyKey,
 		CreatedAt:              row.CreatedAt,
 		DeliveredAt:            row.DeliveredAt,
 		ReadAt:                 row.ReadAt,
+		CertificateRenewed:     row.CertificateRenewed,
+		Recovered:              row.IncidentEnded,
+		SiteClosed:             row.SiteClosed,
 	}
 }
 
@@ -1653,6 +1963,8 @@ func notificationChannelCatalog(configured []string) []notificationChannelRespon
 		{ID: "pagerduty", Label: "PagerDuty", Category: "incident", Description: "PagerDuty Events API alert delivery"},
 		{ID: "opsgenie", Label: "OpsGenie", Category: "incident", Description: "OpsGenie alert delivery"},
 		{ID: "webhook", Label: "Webhook", Category: "webhook", Description: "Generic HMAC-signed webhook alert delivery"},
+		{ID: "servicenow", Label: "ServiceNow tickets", Category: "ticket", Description: "One ServiceNow ticket per case, closed when the case ends"},
+		{ID: "jira", Label: "Jira issues", Category: "ticket", Description: "One Jira issue per case, closed when the case ends"},
 	}
 	seen := make(map[string]bool, len(base))
 	for i := range base {

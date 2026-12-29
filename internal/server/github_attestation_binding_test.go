@@ -35,6 +35,7 @@ func TestGitHubEvidencePreservesLegacyCommandBindings(t *testing.T) {
 	}
 	attempt := attestedIssuerService{caID: "test-ca", caCertDER: []byte("public-ca-fixture")}
 	pam := pamService{
+		targetDeps: pamDeps{SSHWorkflowAvailable: func(workspace string) bool { return workspace == tenant }},
 		defaultTTL: time.Minute, maxTTL: time.Hour,
 		sshTargets: map[pamTargetID]PAMSSHTarget{
 			{tenant, "bastion"}: {TenantID: tenant, ID: "bastion", Host: "bastion.example.test", Port: 22},
@@ -55,7 +56,9 @@ func TestGitHubEvidencePreservesLegacyCommandBindings(t *testing.T) {
 		{"ephemeral retained command", "b5e26811863da67edd29281ec1e848fe58cbc02545cc147a6a405aa67e06ecac", func(proof attest.Attestation) (string, error) {
 			return ephemeralApprovedRequestBinding("workflow-caller", workflow, proof)
 		}},
-		{"ephemeral approval", "a7b8a080e3ed5215f2fcf59313ae2487e07a10d7fd36765634989215adbcc06c", func(proof attest.Attestation) (string, error) {
+		// It names the SPIFFE ID, and a subject with punctuation has been written as esc.… since the
+		// release after 0.7.5. An approval of the earlier spelling does not cover the new identity.
+		{"ephemeral approval", "b738f63c4ebc0c4b099185db6db07b276cb714c54ab1b7d6a9457364b9d745f9", func(proof attest.Attestation) (string, error) {
 			binding, err := issuer.ephemeralApprovalBinding(tenant, workflow, proof)
 			if err != nil {
 				return "", err

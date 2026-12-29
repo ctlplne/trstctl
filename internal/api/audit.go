@@ -3,6 +3,8 @@
 package api
 
 import (
+	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/auditanchor"
 	"trstctl.com/trstctl/internal/auditchain"
+	"trstctl.com/trstctl/internal/store"
 )
 
 func (a *API) auditVerificationKeys(w http.ResponseWriter, r *http.Request) {
@@ -22,6 +25,10 @@ func (a *API) auditVerificationKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw, err := a.audit.PublicVerificationJWKS()
+	if errors.Is(err, audit.ErrMissingSigner) {
+		a.writeError(w, errStatus(http.StatusServiceUnavailable, "audit export signing is not configured, so there is no key to verify with"))
+		return
+	}
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -46,9 +53,12 @@ func auditQueryParams() []param {
 		{name: "until", typ: "string", desc: "RFC3339 inclusive upper time bound"},
 		{name: "as_of", typ: "integer", desc: "point-in-time: only tenant-local audit events with sequence <= this"},
 		{name: "q", typ: "string", desc: "case-insensitive substring match on event type, privacy-filtered actor subject or role, or event data"},
+		{name: "about", typ: "string", desc: "everything about one thing: a name, identity ID, certificate ID, serial or fingerprint. The server resolves it in your tenant to the identities, certificates and deployment targets that belong to it and selects the records that mention any of them or the name. The signed export states the identifiers. Unlike q, it finds records that name the thing only by ID. Up to 100 certificates (the newest) are resolved; the answer says when more exist"},
+		{name: "after", typ: "integer", desc: "only events with a tenant-local sequence greater than this; with limit and chain_from it pages one large JWS export into numbered parts that join"},
+		{name: "chain_from", typ: "string", desc: "for a filtered selection: the chain head of the previous part, so this part continues its chain (64 hex characters)"},
 		{name: "limit", typ: "integer", desc: "maximum records to return (1-10000); without a limit, a result over 10000 records returns 413 rather than a partial export"},
 		{name: "window", typ: "string", desc: "earliest (default) or latest matching records after tenant and query filters, before the result limit"},
-		{name: "format", typ: "string", desc: "export encoding: jws (default, signed bundle; 512 KiB serialized payload maximum), ndjson, csv, splunk-hec, sentinel. Oversized JWS downloads return 413 audit_export_too_large; use a record stream or a smaller query."},
+		{name: "format", typ: "string", desc: "export encoding: jws (default, signed bundle; 512 KiB serialized payload maximum), ndjson, csv, splunk-hec, sentinel. Oversized JWS downloads return 413 audit_export_too_large; trstctl-cli audit export writes such an export as numbered signed parts."},
 		{name: "anchor_log_from", typ: "integer", desc: "export only: the tree size of an anchor log head kept from an earlier export; the export then proves the tenant's anchor log extends it"},
 	}
 }
@@ -106,6 +116,26 @@ func (a *API) auditQueryFromRequest(r *http.Request, tenantID string) (audit.Que
 		}
 		q.Limit = n
 	}
+	if s := r.URL.Query().Get("after"); s != "" {
+		n, err := strconv.ParseUint(s, 10, 64)
+		if err != nil {
+			return audit.Query{}, errStatus(http.StatusBadRequest, "after must be a sequence number")
+		}
+		q.AfterSequence = n
+	}
+	if s := r.URL.Query().Get("chain_from"); s != "" {
+		if _, err := hex.DecodeString(s); err != nil || len(s) != 64 {
+			return audit.Query{}, errStatus(http.StatusBadRequest, "chain_from must be the 64-character chain head of the previous part")
+		}
+		q.ChainFrom = s
+	}
+	if about := strings.TrimSpace(r.URL.Query().Get("about")); about != "" {
+		stmt, err := a.auditAbout(r.Context(), tenantID, about)
+		if err != nil {
+			return audit.Query{}, err
+		}
+		q.About = stmt
+	}
 	switch r.URL.Query().Get("window") {
 	case "", "earliest":
 	case "latest":
@@ -115,6 +145,71 @@ func (a *API) auditQueryFromRequest(r *http.Request, tenantID string) (audit.Que
 	}
 	return q, nil
 }
+
+const maxAuditAboutLength = 256
+
+// auditAbout resolves what an auditor asked about in the caller's tenant and
+// states the selection. It resolves identities, certificates and deployment
+// targets only, and answers with their identifiers, so a name that belongs to
+// none of them learns nothing. Text that resolves to nothing is an empty
+// selection, not an error.
+func (a *API) auditAbout(ctx context.Context, tenantID, about string) (*audit.About, error) {
+	if len(about) > maxAuditAboutLength {
+		return nil, errStatus(http.StatusBadRequest, "about must be at most 256 characters")
+	}
+	if a.store == nil {
+		return nil, errStatus(http.StatusInternalServerError, "the read model is not configured")
+	}
+	found, err := a.store.ResolveAuditAbout(ctx, tenantID, about)
+	if err != nil {
+		return nil, err
+	}
+	if found.Matched == store.AboutMatchedNothing {
+		stmt := audit.NewAbout(about, "none", "", nil, nil)
+		stmt.Note = "Nothing by that name or identifier is known in this tenant, so no records were selected."
+		return stmt, nil
+	}
+	ids := append([]string(nil), found.IdentityIDs...)
+	ids = append(ids, found.TargetIDs...)
+	for _, c := range found.Certificates {
+		ids = append(ids, c.ID, c.Fingerprint)
+		// A short serial is a few characters of text that appear inside many
+		// unrelated records; the certificate's ID and fingerprint select its own.
+		if len(c.Serial) >= minAuditAboutSerialLength {
+			ids = append(ids, c.Serial)
+		}
+	}
+	name := ""
+	if found.Matched == store.AboutMatchedName {
+		name = about
+	}
+	var cut []string
+	for _, kind := range []struct {
+		name string
+		cut  bool
+	}{{"identities", found.IdentitiesCut}, {"certificates", found.CertificatesCut}, {"targets", found.TargetsCut}} {
+		if kind.cut {
+			cut = append(cut, kind.name)
+		}
+	}
+	stmt := audit.NewAbout(about, found.Matched, name, ids, cut)
+	// Who was responsible for a site stands in records that name the owner record, not the
+	// site. A certificate asked for by itself is no site, so no owner record is followed for it.
+	if len(found.IdentityIDs) > 0 && a.audit != nil {
+		former, err := a.audit.OwnersNamed(ctx, tenantID, stmt)
+		if err != nil {
+			return nil, err
+		}
+		stmt.FollowOwners(append(former, found.OwnerIDs...))
+	}
+	if len(cut) > 0 {
+		stmt.Note = "More " + strings.Join(cut, ", ") + " belong to this than a selection resolves; the oldest are left out."
+	}
+	return stmt, nil
+}
+
+// minAuditAboutSerialLength is the shortest serial used as text to match.
+const minAuditAboutSerialLength = 8
 
 func (a *API) searchAudit(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := a.tenant(r)
@@ -142,6 +237,9 @@ func (a *API) searchAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	records, seed, prefix := view.Records, view.PrevHash, view.ArchivedPrefix
 	response := map[string]any{"events": records, "count": len(records)}
+	if q.About != nil {
+		response["about"] = q.About
+	}
 	if len(view.ReadableEvents) > 0 {
 		response["readable_events"] = view.ReadableEvents
 	}
@@ -191,7 +289,7 @@ func (a *API) exportAudit(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, audit.ErrJWSExportTooLarge) {
 			a.writeProblem(w, problem.New(http.StatusRequestEntityTooLarge,
-				"This range is too large for a JWS export. Export as NDJSON (format=ndjson), or narrow the time range or record limit.").
+				"This range is too large for one signed bundle. Run trstctl-cli audit export with the same selection to write it as numbered signed parts, export it as NDJSON (format=ndjson), or narrow the time range.").
 				WithExtension("code", "audit_export_too_large"))
 			return
 		}
@@ -266,7 +364,7 @@ func writeAuditResultTooLarge(a *API, w http.ResponseWriter) {
 
 func (a *API) anchorAuditExport(r *http.Request, head string) (auditanchor.Anchor, error) {
 	if a.auditAnchor == nil {
-		return auditanchor.Anchor{Kind: auditanchor.KindNone, ChainHead: head, Detail: "anchoring requires an Enterprise licence"}, nil
+		return auditanchor.Anchor{Kind: auditanchor.KindNone, ChainHead: head, Detail: "anchoring requires an Enterprise license"}, nil
 	}
 	return a.auditAnchor(r.Context(), head)
 }

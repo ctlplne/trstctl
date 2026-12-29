@@ -1,19 +1,35 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { AppQueryProvider } from "@/lib/query";
+import { RbacProvider } from "@/components/rbac";
+import { AppQueryProvider, invalidateAppQueryKeys } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
 import type { IdentityApplicationView } from "@/lib/api";
 import { endpointBindingDefaultsFromSearch } from "@/lib/endpointBindingDefaults";
 import { ApplicationBackends } from "@/pages/identities/ApplicationBackends";
 import { IdentityApplicationPanel } from "@/pages/identities/IdentityApplicationPanel";
 import { api } from "@/lib/api";
+import { ApiError } from "@/lib/apiTransport";
 
+const { requestRead, auth } = vi.hoisted(() => ({
+  requestRead: vi.fn(),
+  auth: { user: { tenant_id: "t1", subject: "operator", permissions: ["certs:read"] } },
+}));
+vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => auth }));
 const { read, approvalsPage, alertsPage } = vi.hoisted(() => ({ read: vi.fn(), approvalsPage: vi.fn(), alertsPage: vi.fn() }));
 vi.mock("@/lib/api", async (original) => {
   const actual = await original<typeof import("@/lib/api")>();
-  return { ...actual, api: { ...actual.api, identityApplication: read, identityApplicationApprovals: approvalsPage, identityApplicationAlerts: alertsPage } };
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      identityApplication: read,
+      issuanceRequest: requestRead,
+      identityApplicationApprovals: approvalsPage,
+      identityApplicationAlerts: alertsPage,
+    },
+  };
 });
 
 type StepPreview = IdentityApplicationView["review_plan"][number]["preview"];
@@ -85,10 +101,154 @@ function show() {
   );
 }
 
+describe("host-key pool in the application view", () => {
+  function pool(): NonNullable<IdentityApplicationView["host_pool"]> {
+    return {
+      id: "app-1",
+      verified: 3,
+      can_renew: true,
+      members: [1, 2, 3].map((i) => ({
+        identity_id: "app-" + i,
+        target_id: "target-" + i,
+        target_name: "host-" + i,
+        address: "127.0.0.1:804" + i,
+        revision: "r" + i,
+        state: "verified" as const,
+        certificate_id: "c" + i,
+        fingerprint: "fp" + i,
+        receipt_id: "receipt-" + i,
+      })),
+    };
+  }
+  function plan(i: string) {
+    const n = i.slice(-1);
+    return {
+      identity_id: i,
+      identity_name: "orders.example.test",
+      owner_id: "owner-1",
+      from: "deployed",
+      to: "renewing",
+      ready: true,
+      expected_version: 4,
+      request_fingerprint: "plan" + n,
+      selected_renewal: {
+        certificate_id: "c" + n,
+        fingerprint: "fp" + n,
+        target_id: "target-" + n,
+        target_revision: "r" + n,
+        issuer_source: "external",
+        issuer_id: "corp-digicert",
+        owner_id: "owner-1",
+        approval_required: n === "2",
+        profile: { profile_name: "orders-tls", profile_version: 4 },
+      },
+    } as Awaited<ReturnType<typeof api.previewSelectedRenewal>>;
+  }
+  const display = (p = pool()) => {
+    read.mockResolvedValue({ ...fixture(), host_pool: p });
+    show();
+  };
+  const review = () => screen.findByRole("button", { name: "Review all servers" });
+  beforeEach(() => {
+    cleanup();
+    read.mockReset();
+    auth.user.permissions = ["certs:read", "connectors:read", "identities:write"];
+    vi.spyOn(api, "previewSelectedRenewal").mockImplementation(async (id) => plan(id));
+    vi.spyOn(api, "applySelectedRenewal").mockImplementation(async (p) => ({ ...fixture().identity, id: p.identity_id, status: "renewing" }));
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+  it("requires a fresh review, sends each host its own renewal once and waits for new listener evidence", async () => {
+    const user = userEvent.setup();
+    display();
+    await user.click(await review());
+    const button = await screen.findByRole("button", { name: "Renew all servers" });
+    expect(api.previewSelectedRenewal).toHaveBeenCalledTimes(3);
+    expect(api.applySelectedRenewal).not.toHaveBeenCalled();
+    expect(screen.getByText(/approval required/i)).toBeInTheDocument();
+    expect(screen.getAllByText("No separate approver needed")).toHaveLength(2);
+    await user.click(button);
+    await waitFor(() => expect(api.applySelectedRenewal).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(api.applySelectedRenewal).mock.calls.map((c) => c[0].selected_renewal?.certificate_id)).toEqual(["c1", "c2", "c3"]);
+    expect(screen.queryByRole("button", { name: "Renew all servers" })).not.toBeInTheDocument();
+    expect(await screen.findByText("0 of 3 replacements verified")).toBeInTheDocument();
+  });
+  it("continues only the one unconfirmed request with its original preview after a partial reply", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.applySelectedRenewal)
+      .mockResolvedValueOnce({ ...fixture().identity, id: "app-1", status: "renewing" })
+      .mockRejectedValueOnce(new Error("lost response"));
+    display();
+    await user.click(await review());
+    await user.click(await screen.findByRole("button", { name: "Renew all servers" }));
+    expect(await screen.findByText(/Request unconfirmed/)).toBeInTheDocument();
+    const prior = vi.mocked(api.applySelectedRenewal).mock.calls[1][0];
+    await user.click(await screen.findByRole("button", { name: "Continue outstanding requests" }));
+    await waitFor(() => expect(api.applySelectedRenewal).toHaveBeenCalledTimes(4));
+    const attempts = vi.mocked(api.applySelectedRenewal).mock.calls;
+    expect(attempts[3][0]).toEqual(prior);
+    expect(attempts.map((c) => c[0].identity_id)).toEqual(["app-1", "app-2", "app-3", "app-2"]);
+  });
+  it("does not submit a subset if any target changed during review", async () => {
+    const user = userEvent.setup();
+    const different = plan("app-2");
+    if (different.selected_renewal) different.selected_renewal.target_revision = "reconfigured";
+    vi.mocked(api.previewSelectedRenewal).mockResolvedValueOnce(plan("app-1")).mockResolvedValueOnce(different);
+    display();
+    await user.click(await review());
+    expect(await screen.findByText(/Refresh the server group/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Renew all servers" })).not.toBeInTheDocument();
+    expect(api.applySelectedRenewal).not.toHaveBeenCalled();
+  });
+  it("rechecks the complete roster before any submission", async () => {
+    const user = userEvent.setup();
+    display();
+    await user.click(await review());
+    const button = await screen.findByRole("button", { name: "Renew all servers" });
+    const changed = pool();
+    changed.members.pop();
+    read.mockResolvedValue({ ...fixture(), host_pool: changed });
+    await user.click(button);
+    expect(await screen.findByText(/Refresh the server group/i)).toBeInTheDocument();
+    expect(api.applySelectedRenewal).not.toHaveBeenCalled();
+  });
+  it("keeps the failure visible on the first server and only opens the failed receipt", async () => {
+    const user = userEvent.setup();
+    const p = pool();
+    p.members[2].state = "failed";
+    p.members[2].observed_fingerprint = "previous-leaf";
+    p.verified = 2;
+    p.can_renew = false;
+    const detail = vi.spyOn(api, "connectorDelivery").mockRejectedValue(new Error("refused"));
+    display(p);
+    expect(await screen.findByText("2 of 3 servers verified")).toBeInTheDocument();
+    expect(screen.getByText("previous-leaf")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review all servers" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Review delivery for host-3" }));
+    await waitFor(() => expect(detail).toHaveBeenCalledWith("receipt-3"));
+    expect(detail).toHaveBeenCalledTimes(1);
+    expect(api.applySelectedRenewal).not.toHaveBeenCalled();
+  });
+  it("blocks a truncated group instead of claiming partial coverage", async () => {
+    const p = pool();
+    p.truncated = true;
+    p.verified = 0;
+    p.members = [];
+    p.can_renew = false;
+    display(p);
+    expect(await screen.findByText(/too many servers/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review all servers" })).not.toBeInTheDocument();
+  });
+});
+
 describe("certificate application view (A244)", () => {
   beforeEach(() => {
     cleanup();
     read.mockReset();
+    requestRead.mockReset();
+    auth.user.permissions = ["certs:read"];
     approvalsPage.mockReset();
     alertsPage.mockReset();
   });
@@ -110,6 +270,160 @@ describe("certificate application view (A244)", () => {
     expect(screen.getByText(detail, { exact: false })).toBeVisible();
     if (status === "issuance_failed") expect(screen.getByText("issuance_attempts_exhausted")).toBeVisible();
     expect(screen.queryByText("Issued")).toBeNull();
+  });
+
+  it.each(["issuing", "issuance_failed", "issuance_unconfirmed"] as const)("separates request acceptance from a certificate in %s", async (status) => {
+    const view = fixture();
+    view.identity.status = status;
+    view.inventory_state = status;
+    view.certificate = undefined;
+    view.served = undefined;
+    view.review_plan = [{ action: "issue", subject: "external:orders", preview: stepPreview({ state: "accepted", from: "requested", to: "issued" }) }];
+    read.mockResolvedValue(view);
+    show();
+    expect(await screen.findByText(/Request accepted for orders.example.test/)).toBeVisible();
+    expect(screen.queryByText(/the identity is issued/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Confirm revocation of any signed certificate with its issuer/)).toBeVisible();
+    expect(screen.getByText(/Check the original signing result before attempting recovery/)).toBeVisible();
+    expect(screen.queryByText(/nothing to recover/i)).not.toBeInTheDocument();
+  });
+
+  it("keeps the normal action state after the certificate has been verified", async () => {
+    read.mockResolvedValue(fixture());
+    show();
+    expect(await screen.findByText(/nothing to recover: renewal has not failed/)).toBeVisible();
+    expect(screen.getByText("Available now")).toBeVisible();
+    expect(screen.queryByText(/Confirm revocation of any signed certificate/)).not.toBeInTheDocument();
+  });
+
+  it("shows the refused certificate's warning before asking again, and asks once", async () => {
+    auth.user.permissions = ["certs:read", "certs:issue"];
+    const view = fixture();
+    view.identity.status = "issuance_failed";
+    view.inventory_state = "issuance_failed";
+    view.certificate = undefined;
+    view.served = undefined;
+    view.identity.issuance_failure_code = "external_ca_profile_refused";
+    const warning = "The CA sent a certificate valid for 24 hours; the rule allows 30 minutes.";
+    view.review_plan = [{ action: "issue", subject: "external:corp", preview: stepPreview({ state: "previewed", warnings: [warning] }) }];
+    read.mockResolvedValue(view);
+    const retry = vi.spyOn(api, "retryFirstIssuance").mockResolvedValue({} as never);
+    show();
+    expect(await screen.findByText(warning, { exact: false })).toBeVisible();
+    const again = screen.getByRole("button", { name: "Try again" });
+    await userEvent.click(again);
+    expect(await screen.findByText("Asked again. The result shows here.")).toBeVisible();
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(retry.mock.calls[0][0]).toBe("app-1");
+    expect(again).toBeDisabled();
+    retry.mockRestore();
+  });
+
+  describe("linked decision", () => {
+    const id = "885c7e69-597d-4b94-99b6-6b121ecb85c2";
+    const approved = {
+      id,
+      tenant_id: "t1",
+      identity_id: "app-1",
+      requester: "applicant@example.test",
+      decided_by: "reviewer@example.test",
+      decided_at: "2030-01-01T10:00:00Z",
+      status: "approved",
+      justification: "sensitive intake details",
+    };
+    beforeEach(() => {
+      const view = fixture();
+      view.identity.attributes = { issuance_request_id: id, decided_by: "untrusted@example.test" };
+      view.identity.status = "issuance_failed";
+      view.inventory_state = "issuance_failed";
+      view.identity.issuance_failure_code = "external_ca_vault_access_denied";
+      view.certificate = undefined;
+      view.served = undefined;
+      read.mockResolvedValue(view);
+    });
+
+    it("shows the approving person next to a failed signature, independently of operation reviews", async () => {
+      requestRead.mockResolvedValue(approved);
+      show();
+      expect(await screen.findByText(/Approved by reviewer@example.test/)).toBeVisible();
+      expect(requestRead).toHaveBeenCalledWith(id);
+      expect(screen.getByText(id)).toBeVisible();
+      expect(screen.getByText(/applicant@example.test/)).toBeVisible();
+      expect(screen.getByText(/Vault denied access/)).toBeVisible();
+      expect(screen.getByText("No operation approvals are visible here.")).toBeVisible();
+      expect(screen.queryByText(/untrusted@example.test|sensitive intake details|No approvals were asked for/)).not.toBeInTheDocument();
+    });
+
+    it("keeps a sole operator decision distinct on an issued request", async () => {
+      const view = fixture();
+      view.identity.attributes = { issuance_request_id: id };
+      read.mockResolvedValue(view);
+      requestRead.mockResolvedValue({ ...approved, status: "issued", sole_operator: true, decided_by: approved.requester });
+      show();
+      expect(await screen.findByText(/Single-operator approval by applicant@example.test/)).toBeVisible();
+    });
+
+    it.each([{ id: "other" }, { tenant_id: "t2" }, { identity_id: "app-2" }, { decided_at: undefined }, { status: "cancelled" }])(
+      "does not borrow a different or incomplete decision %j",
+      async (patch) => {
+        requestRead.mockResolvedValue({ ...approved, ...patch });
+        show();
+        expect(await screen.findByText("The original approval could not be verified.")).toBeVisible();
+        expect(screen.queryByText(/reviewer@example.test|untrusted@example.test/)).not.toBeInTheDocument();
+      },
+    );
+
+    it("keeps the failure visible without requesting restricted evidence", async () => {
+      auth.user.permissions = ["identities:read", "approvals:review"];
+      show();
+      expect(await screen.findByText(/Certificate read access is required/)).toBeVisible();
+      expect(screen.getByText(/Vault denied access/)).toBeVisible();
+      expect(requestRead).not.toHaveBeenCalled();
+    });
+
+    it("keeps the identity visible if access policy refuses the separate request read", async () => {
+      requestRead.mockRejectedValue(new Error("private policy reason"));
+      show();
+      expect(await screen.findByText("The original approval could not be verified.")).toBeVisible();
+      expect(screen.getByText(/Vault denied access/)).toBeVisible();
+      expect(screen.queryByText(/private policy reason|reviewer@example.test/)).not.toBeInTheDocument();
+    });
+
+    it("does not turn a path fragment into an API request", async () => {
+      const view = fixture();
+      view.identity.attributes = { issuance_request_id: ".." };
+      read.mockResolvedValue(view);
+      show();
+      expect(await screen.findByText("The original approval could not be verified.")).toBeVisible();
+      expect(requestRead).not.toHaveBeenCalled();
+    });
+  });
+
+  it("shows an actionable Vault check without claiming the signing attempt is safe to repeat", async () => {
+    const view = fixture();
+    view.identity.status = "issuance_failed";
+    view.inventory_state = "issuance_failed";
+    view.identity.issuance_failure_code = "external_ca_vault_result_unconfirmed";
+    view.certificate = undefined;
+    view.served = undefined;
+    read.mockResolvedValue(view);
+    show();
+    expect(await screen.findByText(/Vault may already have signed/)).toBeVisible();
+    expect(screen.getByText("external_ca_vault_result_unconfirmed")).toBeVisible();
+  });
+
+  it("explains the failed endpoint check in both inventory and destination", async () => {
+    const view = fixture();
+    view.inventory_state = "verify_failed";
+    view.destination!.last_delivery_status = "verify_failed";
+    view.served = undefined;
+    read.mockResolvedValue(view);
+    show();
+    const section = within(await screen.findByRole("region", { name: "Application view" }));
+    expect(await section.findByText(/Check the certificate the endpoint serves/)).toBeVisible();
+    expect(section.getAllByText("Verification failed")).toHaveLength(2);
+    expect(section.queryByText("Confirmed")).not.toBeInTheDocument();
+    expect(section.queryByText("Installed")).not.toBeInTheDocument();
   });
 
   it("keeps an unverified backend visible even when the inventory says served", async () => {
@@ -385,11 +699,112 @@ describe("certificate application view (A244)", () => {
     }
   });
 
+  it("keeps the wizard leaf issuer separate from an implicit platform plan and reuses only the saved owner", async () => {
+    const view = fixture();
+    view.issuer = { source: "platform", id: "trstctl-issuing-ca", certificate_issuer: "CN=trstctl Issuing CA" };
+    view.defaults = { owner_id: "owner-1" };
+    view.review_plan = [{ action: "issue", subject: "platform:trstctl-issuing-ca", preview: stepPreview({ state: "previewed" }) }];
+    read.mockResolvedValue(view);
+    show();
+    const section = within(await screen.findByRole("region", { name: "Application view" }));
+    expect(await section.findByText("CN=trstctl Issuing CA")).toBeVisible();
+    expect(section.getByText("Issuer named in the active certificate").nextElementSibling).toHaveTextContent("CN=trstctl Issuing CA");
+    expect(section.getByText("CA for future issuance").nextElementSibling).toHaveTextContent("No CA is saved on this identity.");
+    expect(section.getByText("The plan uses platform:trstctl-issuing-ca. Confirm this CA before issuing.")).toBeVisible();
+    expect(section.queryByText(/Issue from platform/)).toBeNull();
+    expect(section.getByRole("link", { name: "Use these defaults for another certificate" })).toHaveAttribute("href", "/connectors?bind_owner=owner-1");
+    expect(section.getByText(/Choose the CA on the form/)).toBeVisible();
+  });
+
+  it("reuses an explicitly selected platform CA without inventing the missing certificate issuer", async () => {
+    const view = fixture();
+    view.issuer = { source: "platform", id: "trstctl-issuing-ca", name: "Built-in", certificate_issuer: " " };
+    view.defaults = { issuer_source: "platform", issuer_id: "trstctl-issuing-ca" };
+    view.review_plan = [{ action: "issue", subject: "platform:trstctl-issuing-ca", preview: stepPreview({ state: "previewed" }) }];
+    read.mockResolvedValue(view);
+    show();
+    expect(await screen.findByText("trstctl platform CA: Built-in")).toBeVisible();
+    expect(screen.getByText("Issue from platform:trstctl-issuing-ca")).toBeVisible();
+    expect(screen.getByText("No issuer is available from an active certificate.")).toBeVisible();
+    const link = screen.getByRole("link", { name: "Use these defaults for another certificate" });
+    expect(link).toHaveAttribute("href", "/connectors?bind_issuer=platform%3Atrstctl-issuing-ca");
+    expect(screen.getByText(/Only choices still available can carry over/)).toBeVisible();
+  });
+
+  it.each(["missing", "superseded"])("never associates a leftover issuer with a %s leaf or offers an empty defaults link", async (status) => {
+    const view = fixture();
+    if (status === "missing") delete view.certificate;
+    else if (view.certificate) view.certificate.status = status;
+    view.defaults = {};
+    read.mockResolvedValue(view);
+    show();
+    expect(await screen.findByText("No issuer is available from an active certificate.")).toBeVisible();
+    expect(screen.queryByText("CN=DigiCert Test Issuing CA")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Use these defaults for another certificate" })).toBeNull();
+  });
+
+  it.each([
+    { issuer_source: "external" },
+    { issuer_id: "corp-digicert" },
+    { issuer_source: "external", issuer_id: "another-ca" },
+    { issuer_source: "private", issuer_id: "corp-digicert" },
+    { issuer_source: "unknown", issuer_id: "corp-digicert" },
+  ])("withholds incomplete or conflicting authority defaults %j while retaining the recorded issuer", async (defaults) => {
+    const view = fixture();
+    view.defaults = { owner_id: "owner-1", ...defaults };
+    read.mockResolvedValue(view);
+    show();
+    expect(await screen.findByText("CA selection is incomplete or unsupported")).toBeVisible();
+    expect(screen.getByText("CN=DigiCert Test Issuing CA")).toBeVisible();
+    expect(screen.queryByText(/Issue from external/)).toBeNull();
+    expect(screen.getByText("Confirm the CA in the next issuance preview.")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Use these defaults for another certificate" })).toBeNull();
+  });
+
+  it("refuses stale defaults after the identity changed CAs", async () => {
+    const view = fixture();
+    view.identity.attributes = { issuing_authority_source: "private", issuing_authority_id: "replacement" };
+    read.mockResolvedValue(view);
+    show();
+    expect(await screen.findByText("CA selection is incomplete or unsupported")).toBeVisible();
+    expect(screen.queryByText(/Corporate DigiCert|corp-digicert/)).toBeNull();
+    expect(screen.getByText("CN=DigiCert Test Issuing CA")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Use these defaults for another certificate" })).toBeNull();
+  });
+
+  it.each(["certs:read", "issuers:read"])("separates access to the leaf issuer and future CA for %s", async (grant) => {
+    const permissions = ["identities:read", "owners:read", "profiles:read", "connectors:read", grant];
+    auth.user.permissions = permissions;
+    read.mockResolvedValue(fixture());
+    render(
+      <MemoryRouter>
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <AppQueryProvider>
+            <RbacProvider permissions={permissions}>
+              <IdentityApplicationPanel identityId="app-1" />
+            </RbacProvider>
+          </AppQueryProvider>
+        </IntlProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Confirmed");
+    if (grant === "certs:read") {
+      expect(screen.getByText("CN=DigiCert Test Issuing CA")).toBeVisible();
+      expect(screen.getByText("Viewing the selected CA requires issuers:read.")).toBeVisible();
+      expect(screen.queryByText(/Corporate DigiCert|corp-digicert/)).toBeNull();
+      expect(document.querySelector('a[href*="bind_issuer"]')).toBeNull();
+    } else {
+      expect(screen.getByText("External CA: Corporate DigiCert")).toBeVisible();
+      expect(screen.getByText("Viewing the certificate issuer requires certs:read.")).toBeVisible();
+      expect(screen.queryByText("CN=DigiCert Test Issuing CA")).toBeNull();
+    }
+  });
+
   it("shows the exact CA, destination, what was seen and from where, the next action and the actions", async () => {
     read.mockResolvedValue(fixture());
     show();
     const section = within(await screen.findByRole("region", { name: "Application view" }));
-    await section.findByText("Seen in use");
+    await section.findByText("Confirmed");
     expect(read).toHaveBeenCalledWith("app-1");
     expect(section.getByText("An endpoint was seen presenting the active certificate.")).toBeInTheDocument();
     expect(section.getByText("External CA: Corporate DigiCert")).toBeInTheDocument();
@@ -429,7 +844,7 @@ describe("certificate application view (A244)", () => {
     read.mockResolvedValue(view);
     show();
     const section = within(await screen.findByRole("region", { name: "Application view" }));
-    await section.findByText("Seen in use");
+    await section.findByText("Confirmed");
     expect(section.getByText(active)).toBeVisible();
     expect(section.getByText(restored)).toBeVisible();
     expect(section.getByRole("button", { name: /copy inventory SHA-256 fingerprint/i })).toBeEnabled();
@@ -469,7 +884,7 @@ describe("certificate application view (A244)", () => {
     read.mockResolvedValue(view);
     show();
     const section = within(await screen.findByRole("region", { name: "Application view" }));
-    await section.findByText("Delivered");
+    await section.findByText("Installed");
     expect(section.getByText("The destination accepted the active certificate. Nothing has seen an endpoint present it yet.")).toBeInTheDocument();
     expect(section.getByText("That sighting is of an earlier certificate, not the active one.")).toBeInTheDocument();
     expect(section.getByText(/Changed since it was asked: destination, issuing CA\./)).toBeInTheDocument();
@@ -514,6 +929,117 @@ describe("certificate application view (A244)", () => {
     expect(section.getByText("What execution checks and how to confirm it")).toBeInTheDocument();
     expect(section.getByText("Certificate profile, quota, approval, CSR, and signer checks run again at execution.")).toBeInTheDocument();
     expect(section.getByText("Read /api/v1/identities/app-1 and confirm status is issued.")).toBeInTheDocument();
+  });
+
+  it("drops previously loaded history and late replies when a refresh withdraws its cursors", async () => {
+    const view = fixture();
+    view.approvals_next_cursor = "ap-a";
+    view.alerts_next_cursor = "al-a";
+    const old = { id: "ap-older", status: "approved", action: "revoke", created_at: "2029-05-01T00:00:00Z", expires_at: "2029-05-03T00:00:00Z", changed: [] };
+    const notice = { id: "88", kind: "renewal_failed", destination: "notification.webhook", status: "sent", created_at: "2029-05-01T00:00:00Z" };
+    let finish!: (value: { items: (typeof old)[] }) => void;
+    const pending = new Promise<{ items: (typeof old)[] }>((resolve) => {
+      finish = resolve;
+    });
+    approvalsPage.mockResolvedValueOnce({ items: [old], next_cursor: "ap-b" }).mockReturnValueOnce(pending);
+    alertsPage.mockResolvedValueOnce({ items: [notice], next_cursor: "al-b" });
+    read.mockResolvedValue(view);
+    const user = userEvent.setup();
+    show();
+    const region = within(await screen.findByRole("region", { name: "Application view" }));
+    await user.click(await region.findByRole("button", { name: "Show older approvals" }));
+    await region.findByText(/^revoke, asked/);
+    await user.click(region.getByRole("button", { name: "Show older alerts" }));
+    await region.findByText(/renewal_failed/);
+    await user.click(region.getByRole("button", { name: "Show older approvals" }));
+    expect(approvalsPage).toHaveBeenLastCalledWith("app-1", "ap-b");
+    const withdrawn = fixture();
+    withdrawn.owner = { id: "owner-2", kind: "workload", name: "New observer" };
+    read.mockResolvedValue(withdrawn);
+    act(() => invalidateAppQueryKeys([["identity-application", "app-1"]]));
+    await region.findByText(/New observer/);
+    await act(async () => {
+      finish({ items: [{ ...old, id: "late", action: "issue" }] });
+      await pending;
+    });
+    expect(region.queryAllByText(/^(revoke|issue), asked/)).toHaveLength(0);
+    expect(region.queryByText(/renewal_failed/)).not.toBeInTheDocument();
+    expect(region.queryByRole("button", { name: /Show older/ })).not.toBeInTheDocument();
+    expect(region.getByText("No operation approvals are visible here.")).toBeInTheDocument();
+  });
+
+  it.each([401, 403])("hides the affected list after a history page returns %s", async (status) => {
+    const view = fixture();
+    view.approvals = [
+      { id: "ap-new", status: "approved", action: "revoke", created_at: "2029-05-01T00:00:00Z", expires_at: "2029-05-03T00:00:00Z", changed: [] },
+    ];
+    view.approvals_next_cursor = "a";
+    view.alerts = [{ id: "77", kind: "renewal_failed", destination: "notification.webhook", status: "sent", created_at: "2029-05-01T00:00:00Z" }];
+    view.alerts_next_cursor = "b";
+    read.mockResolvedValue(view);
+    approvalsPage.mockRejectedValueOnce(new ApiError(status, ""));
+    alertsPage.mockRejectedValueOnce(new ApiError(status, ""));
+    const user = userEvent.setup();
+    show();
+    const region = within(await screen.findByRole("region", { name: "Application view" }));
+    await region.findByText(/^revoke, asked/);
+    await user.click(region.getByRole("button", { name: "Show older approvals" }));
+    await region.findByText(/Access to this history was denied/);
+    expect(region.queryByText(/^revoke, asked/)).not.toBeInTheDocument();
+    expect(region.queryByRole("button", { name: "Show older approvals" })).not.toBeInTheDocument();
+    expect(region.getByText(/renewal_failed/)).toBeVisible();
+    await user.click(region.getByRole("button", { name: "Show older alerts" }));
+    expect(region.queryByText(/renewal_failed/)).not.toBeInTheDocument();
+    expect(region.getAllByText(/Access to this history was denied/)).toHaveLength(2);
+    expect(region.queryByRole("button", { name: "Show older alerts" })).not.toBeInTheDocument();
+  });
+
+  it("lets a reviewer retry a transient history failure without hiding the current page", async () => {
+    const view = fixture();
+    view.approvals = [{ id: "new", status: "pending", action: "issue", created_at: "2029-05-01T00:00:00Z", expires_at: "2029-05-03T00:00:00Z", changed: [] }];
+    view.approvals_next_cursor = "a";
+    read.mockResolvedValue(view);
+    approvalsPage.mockRejectedValueOnce(new ApiError(503, "")).mockResolvedValueOnce({ items: [{ ...view.approvals[0], id: "older", action: "rotate" }] });
+    const user = userEvent.setup();
+    show();
+    const region = within(await screen.findByRole("region", { name: "Application view" }));
+    await user.click(await region.findByRole("button", { name: "Show older approvals" }));
+    await region.findByText("Could not load more. Try again.");
+    expect(region.getByText(/^issue, asked/)).toBeVisible();
+    await user.click(region.getByRole("button", { name: "Show older approvals" }));
+    expect(await region.findByText(/^rotate, asked/)).toBeVisible();
+    expect(region.queryByText("Could not load more. Try again.")).not.toBeInTheDocument();
+  });
+
+  it("hides previously authorized evidence and paging controls when a reviewer lacks the grants", async () => {
+    const view = fixture();
+    view.approvals = [{ id: "p1", status: "pending", action: "issue", created_at: "2029-05-01T00:00:00Z", expires_at: "2029-05-03T00:00:00Z", changed: [] }];
+    view.alerts = [{ id: "1", kind: "renewal_failed", destination: "notification.webhook", status: "sent", created_at: "2029-05-01T00:00:00Z" }];
+    view.approvals_next_cursor = "older";
+    view.alerts_next_cursor = "older";
+    read.mockResolvedValue(view);
+    render(
+      <MemoryRouter>
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <AppQueryProvider>
+            <RbacProvider permissions={["identities:read", "certs:read", "access:approve"]}>
+              <IdentityApplicationPanel identityId="app-1" />
+            </RbacProvider>
+          </AppQueryProvider>
+        </IntlProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Operation approvals");
+    expect(screen.queryByText(/pending issue|renewal_failed|notification.webhook|orders-tls/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Show older (approvals|alerts)/ })).toBeNull();
+    expect(screen.getByText(/certs:issue/)).toBeVisible();
+    expect(screen.getByText(/notifications:read/)).toBeVisible();
+    expect(screen.getByText(/profiles:read/)).toBeVisible();
+    expect(screen.getByText(/connectors:read/)).toBeVisible();
+    expect(screen.getByText(/lifecycle:read/)).toBeVisible();
+    expect(screen.queryByText(/arn:aws|orders-app/)).toBeNull();
+    expect(document.querySelector('a[href*="bind_profile"]')).toBeNull();
+    expect(screen.getByText(/owners:read/)).toBeVisible();
   });
 
   it("shows older approvals and alerts from the view's cursors (A244-L3)", async () => {
@@ -592,6 +1118,89 @@ describe("certificate application view (A244)", () => {
     read.mockResolvedValue(view);
     show();
     expect(await screen.findByText("Couldn't load the application view.")).toBeInTheDocument();
-    expect(screen.queryByText("Seen in use")).not.toBeInTheDocument();
+    expect(screen.queryByText("Confirmed")).not.toBeInTheDocument();
+  });
+});
+
+describe("an identity whose setup stopped before issuing", () => {
+  const attributes = {
+    deployment_target_id: "target-1",
+    profile_name: "orders-tls",
+    issuing_authority_source: "external",
+    issuing_authority_id: "corp-digicert",
+  };
+  const requested = (over: Partial<IdentityApplicationView> = {}): IdentityApplicationView => ({
+    ...fixture(),
+    identity: { ...fixture().identity, status: "requested", attributes } as IdentityApplicationView["identity"],
+    inventory_state: "requested",
+    certificate: undefined,
+    served: undefined,
+    renewal: { due: false, next_action: "issue on request", blockers: [] },
+    ...over,
+  });
+  const stalled = "Nothing is queued and nothing waits for an approval. The setup stopped before issuing, so nothing will happen by itself.";
+  beforeEach(() => {
+    cleanup();
+    read.mockReset();
+    auth.user.permissions = ["certs:read", "certs:issue", "lifecycle:read", "connectors:read"];
+  });
+  afterEach(cleanup);
+
+  it("says that nothing will happen and offers the destination form with the same name and destination", async () => {
+    read.mockResolvedValue(requested());
+    show();
+    expect(await screen.findByText(stalled)).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: "Finish setting up orders.example.test" });
+    const url = new URL(link.getAttribute("href")!, "https://console.test");
+    expect(url.pathname).toBe("/connectors");
+    expect(endpointBindingDefaultsFromSearch(url.searchParams)).toEqual({
+      identity_name: "orders.example.test",
+      owner_id: "owner-1",
+      target_id: "target-1",
+      profile_name: "orders-tls",
+      issuer_key: "external:corp-digicert",
+    });
+  });
+
+  it.each([
+    [
+      "waits for an approval",
+      requested({
+        approvals: [{ id: "a1", action: "issue", status: "pending", changed: [], created_at: "2030-01-01T00:00:00Z", expires_at: "2030-01-02T00:00:00Z" }],
+      }),
+    ],
+    [
+      "has work queued",
+      requested({
+        inventory_state: "issuing",
+        identity: { ...fixture().identity, status: "issuing", attributes } as IdentityApplicationView["identity"],
+        renewal: { due: false, next_action: "none scheduled", blockers: [] },
+      }),
+    ],
+    ["has no destination", requested({ identity: { ...fixture().identity, status: "requested", attributes: {} } as IdentityApplicationView["identity"] })],
+    ["is already deployed", fixture()],
+  ])("says nothing of the kind for an identity that %s", async (_name, view) => {
+    read.mockResolvedValue(view);
+    show();
+    await screen.findByText("Next automated action");
+    expect(screen.queryByText(stalled)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Finish setting up/ })).not.toBeInTheDocument();
+  });
+
+  it("does not guess when the approvals cannot be read", async () => {
+    read.mockResolvedValue(requested());
+    render(
+      <MemoryRouter>
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <AppQueryProvider>
+            <RbacProvider permissions={["certs:read", "lifecycle:read"]}>
+              <IdentityApplicationPanel identityId="app-1" />
+            </RbacProvider>
+          </AppQueryProvider>
+        </IntlProvider>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Issue when requested");
+    expect(screen.queryByText(stalled)).not.toBeInTheDocument();
   });
 });

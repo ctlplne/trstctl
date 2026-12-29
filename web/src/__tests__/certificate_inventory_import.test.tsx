@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { AppQueryProvider } from "@/lib/query";
@@ -8,6 +8,7 @@ import type { Me } from "@/lib/api";
 
 const mocks = vi.hoisted(() => ({
   owners: vi.fn(),
+  recoverCertificateFromPEM: vi.fn(),
   previewSwitchingImport: vi.fn(),
   applySwitchingImport: vi.fn(),
   listSwitchingImports: vi.fn(),
@@ -86,6 +87,25 @@ it("previews the mapped file without writing and reuses the reviewed request aft
   expect(first[0]).toEqual({ ...mocks.previewSwitchingImport.mock.calls[0][0], preview_digest: preview.digest });
   expect(first[1]).toBeTruthy();
   expect(retry.slice(0, 2)).toEqual(first.slice(0, 2));
+});
+it("sends an unanswered import again as it was after a reload", async () => {
+  mocks.applySwitchingImport.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(completed);
+  const review = async () => {
+    chooseFile();
+    fireEvent.click(screen.getByRole("button", { name: "Preview import" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Apply reviewed import" }));
+  };
+  render(view());
+  await review();
+  await screen.findByRole("alert");
+  cleanup();
+  // The first request did arrive, so the second preview reads a changed inventory.
+  mocks.previewSwitchingImport.mockResolvedValue({ ...preview, digest: "after" });
+  render(view());
+  await review();
+  expect(await screen.findByText("Import complete")).toBeVisible();
+  const [first, again] = mocks.applySwitchingImport.mock.calls;
+  expect(again.slice(0, 2)).toEqual(first.slice(0, 2));
 });
 it("requires owner creation permission only when the preview would create an owner", async () => {
   mocks.previewSwitchingImport.mockResolvedValue({ ...preview, owners: [{ email: "buyer@example.test", create: true, rows: 1 }] });
@@ -338,7 +358,10 @@ it("keeps the reviewed owner, issuer, target and approval on the same command af
   fireEvent.click(screen.getByRole("button", { name: "Return renewal to the previous system" }));
   fireEvent.change(screen.getByLabelText("Reason for returning renewal"), { target: { value: "Return to existing issuer" } });
   fireEvent.click(screen.getByRole("button", { name: "Confirm return of renewal" }));
-  expect(await screen.findByText("Renewal returned to the previous system")).toBeVisible();
+  expect(await screen.findByText("trstctl renewal paused for this handoff")).toBeVisible();
+  expect(screen.getByText("Deployment withdrawal count unavailable for this rollback.")).toBeVisible();
+  expect(screen.getByText("Resume renewal in the previous system. Connect to each destination and verify its certificate independently.")).toBeVisible();
+  expect(screen.queryByText("Renewal returned to the previous system")).not.toBeInTheDocument();
   expect(mocks.rollbackSwitchingWave).toHaveBeenCalledWith(
     "wave-id",
     { reason: "Return to existing issuer" },
@@ -460,4 +483,62 @@ it("shows the expired certificate and its source without suggesting renewal tran
   expect(screen.getByText("former-policy")).toBeVisible();
   expect(screen.queryByText(/To take over renewal/)).not.toBeInTheDocument();
   expect(screen.getByText(/Expired certificates are for inventory only/)).toBeVisible();
+});
+
+it.each([
+  { withdrawn: 2, expected: "Queued deployments withdrawn or recalled · 2" },
+  { withdrawn: 0, expected: "Queued deployments withdrawn or recalled · 0" },
+  { withdrawn: undefined, expected: "Deployment withdrawal count unavailable for this rollback." },
+  { withdrawn: null, expected: "Deployment withdrawal count unavailable for this rollback." },
+  { withdrawn: -1, expected: "Deployment withdrawal count unavailable for this rollback." },
+  { withdrawn: 1.5, expected: "Deployment withdrawal count unavailable for this rollback." },
+  { withdrawn: "0", expected: "Deployment withdrawal count unavailable for this rollback." },
+])("separates queued deployment count $withdrawn from endpoint recovery in historical receipts", async ({ withdrawn, expected }) => {
+  setupHandoff();
+  const rolled = { ...wave, status: "rolled_back", withdrawn, rollback_reason: "Revert previous routing" };
+  mocks.listSwitchingWaves.mockResolvedValue({ items: [rolled] });
+  render(view({ ...operator, permissions: ["certs:read"] }, "/certificates?import=" + id));
+  expect(await screen.findByText("trstctl renewal paused for this handoff")).toBeVisible();
+  expect(screen.getByText(expected)).toBeVisible();
+  expect(screen.getByText("Resume renewal in the previous system. Connect to each destination and verify its certificate independently.")).toBeVisible();
+  expect(screen.getByText(rolled.rollback_reason)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Return renewal to the previous system" })).toBeNull();
+  expect(mocks.rollbackSwitchingWave).not.toHaveBeenCalled();
+});
+it("never renders historic rollback facts for a handoff still assigned to trstctl", async () => {
+  setupHandoff();
+  mocks.listSwitchingWaves.mockResolvedValue({ items: [{ ...wave, withdrawn: 0 }] });
+  render(handoffView());
+  expect(await screen.findByText("Renewal assigned")).toBeVisible();
+  expect(screen.queryByText(/withdrawn or recalled|withdrawal count unavailable|Resume renewal in the previous system/)).toBeNull();
+});
+
+it("adds a certificate the inventory lacks from its public file, and refuses a private key", async () => {
+  mocks.recoverCertificateFromPEM.mockResolvedValue({
+    certificate_id: "cert-1",
+    serial: "4a2b",
+    fingerprint: "ff",
+    original_event_id: "evt-1",
+    evidence: "operator_public_leaf",
+    already_recovered: false,
+  });
+  render(view());
+  fireEvent.click(await screen.findByText("A certificate is missing from the inventory"));
+  const pem = "-----BEGIN CERTIFICATE-----\nMIIBtest\n-----END CERTIFICATE-----";
+  fireEvent.change(await screen.findByLabelText("Public certificate"), { target: { value: "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add to inventory" }));
+  expect(await screen.findByText(/Never send a private key/)).toBeVisible();
+  expect(mocks.recoverCertificateFromPEM).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Public certificate"), { target: { value: pem } });
+  fireEvent.change(screen.getByLabelText("Where it was issued"), { target: { value: "pki_secret" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add to inventory" }));
+  expect(await screen.findByTestId("recovery-result")).toHaveTextContent("Added. The certificate with serial 4a2b is now in the inventory.");
+  expect(mocks.recoverCertificateFromPEM).toHaveBeenCalledWith("pki_secret", pem, expect.any(String));
+});
+
+it("says what is missing instead of offering the recovery to a reader", async () => {
+  render(view({ ...operator, permissions: ["certs:read"] }));
+  fireEvent.click(await screen.findByText("A certificate is missing from the inventory"));
+  expect(await screen.findByText(/You need permission to change certificates to add one/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Add to inventory" })).toBeDisabled();
 });

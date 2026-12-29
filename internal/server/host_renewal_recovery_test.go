@@ -59,12 +59,26 @@ func TestPQCHostCSRVerifiedResultClosesBothLifecycleEdges(t *testing.T) {
 			t.Fatalf("completed %s queued %d duplicate effects", destination, queued)
 		}
 	}
+	// The application view and the revocation preview both consult the
+	// original issuance event. A completed host effect carries no reviewed
+	// profile. The configured policy still applies on the next operation.
+	checkProfile := func() {
+		t.Helper()
+		if got, err := orch.ProfileApprovalRequirement(ctx, h.tenant, identity.ID); err != nil || got.ProfileName != "" {
+			t.Fatalf("completed host issuance resolved profile %q, err=%v", got.ProfileName, err)
+		}
+		if required, err := orch.RevocationRequiresApproval(ctx, h.tenant, identity, "retired-host-profile"); err != nil || !required {
+			t.Fatalf("missing configured profile must still require review, required=%v err=%v", required, err)
+		}
+	}
+	checkProfile()
 	if err := projector.Rebuild(ctx, h.log); err != nil {
 		t.Fatalf("cold replay of completed host CSR: %v", err)
 	}
 	if state, err := orch.State(ctx, h.tenant, identity.ID); err != nil || state != orchestrator.StateDeployed {
 		t.Fatalf("cold replay host CSR state=%s, err=%v", state, err)
 	}
+	checkProfile()
 }
 
 // The real NGINX outage recovered on the host but its lifecycle report was
@@ -73,7 +87,7 @@ func TestHostRenewalRecoveryPreservesOwnershipAuthority(t *testing.T) {
 	for _, current := range []bool{true, false} {
 		name := "current owner"
 		if !current {
-			name = "changed owner requires reattestation"
+			name = "changed owner record is renewed and says so"
 		}
 		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
@@ -120,18 +134,10 @@ func TestHostRenewalRecoveryPreservesOwnershipAuthority(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = srv.completeHostRenewal(ctx, h.tenant, payload, transport.JobOutcomeVerified, nil)
-			if !current {
-				if err == nil {
-					t.Fatal("retry bypassed changed ownership authority")
-				}
-				if state, err := orch.State(ctx, h.tenant, identity.ID); err != nil || state != orchestrator.StateRenewalFailed {
-					t.Fatalf("refused recovery state=%s, error=%v", state, err)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("verified retry with current ownership was refused: %v", err)
+			// The host has installed the new certificate by now. A record that nobody confirmed
+			// since its change must not end the service of the certificate; the event says it.
+			if err := srv.completeHostRenewal(ctx, h.tenant, payload, transport.JobOutcomeVerified, nil); err != nil {
+				t.Fatalf("verified retry was refused: %v", err)
 			}
 			if state, err := orch.State(ctx, h.tenant, identity.ID); err != nil || state != orchestrator.StateDeployed {
 				t.Fatalf("verified retry state=%s, error=%v", state, err)
@@ -158,6 +164,9 @@ func TestHostRenewalRecoveryPreservesOwnershipAuthority(t *testing.T) {
 				}
 				if event.SchemaVersion != projections.LifecycleOwnershipReadinessEventSchemaVersion || body.Ownership == nil || body.Ownership.IdentityID != identity.ID || len(body.Effect) != 0 {
 					t.Fatalf("recovery event lost exact authority or invented an effect: %+v", body)
+				}
+				if lapsed := body.Ownership.Mode == store.OwnershipReadinessLapsed; lapsed == current || lapsed != (body.Ownership.LapseReason != "") {
+					t.Fatalf("recovery event misstates the owner's confirmation: %+v", body.Ownership)
 				}
 				return nil
 			}); err != nil {

@@ -209,12 +209,11 @@ func TestLicensedFactoryAttachesAnchoringOnlyWithACadence(t *testing.T) {
 	deps := editionseam.AuditComplianceDeps{
 		Audit: audit.NewService(log, nil), Log: log, Checkpoints: st, Timestamper: authority, Tenants: st,
 	}
-	if auditcompliance.Build(deps).Anchoring != nil {
-		t.Fatal("anchoring attached without a cadence")
+	if got := auditcompliance.Build(deps).Anchoring.Status(); got.State != "off" {
+		t.Fatalf("anchoring attached without a cadence = %+v", got)
 	}
 	deps.AnchorInterval = 15 * time.Minute
-	runtime := auditcompliance.Build(deps)
-	if runtime.Anchoring == nil || runtime.Anchoring.Interval() != 15*time.Minute {
-		t.Fatalf("anchoring = %+v", runtime.Anchoring)
+	if got := auditcompliance.Build(deps).Anchoring.Status(); got.State != "anchoring" || got.Cadence != 15*time.Minute {
+		t.Fatalf("anchoring = %+v", got)
 	}
 }

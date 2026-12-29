@@ -1,3 +1,4 @@
+import { waitingRequestID } from "@/lib/approvalWaiting";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -99,10 +100,10 @@ export function SecretProjectTransfers({ project, onApplied }: { project: Secret
       // A stale or blocked plan: preview again so the operator reviews what
       // would happen now, and keep the reason nothing was applied in view.
       const reason = apiProblemMessage(cause, t("secrets.transfers.applyFailed"));
-      const pending = /approval_required:\S+ request_id=([0-9a-f-]{36})/.exec(reason);
+      const pending = waitingRequestID(cause);
       if (pending) {
         setError(null);
-        setAwaiting(pending[1]);
+        setAwaiting(pending);
         return;
       }
       await preview();

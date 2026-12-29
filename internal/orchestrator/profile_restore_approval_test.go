@@ -69,8 +69,13 @@ func TestProfileRestorePreservesDualControlAndFailsClosedAfterApprovalDrift(t *t
 	newer := mustProfileSpec(t, profile.CertificateProfile{
 		Name: "web", MaxValidity: profile.Duration(12 * time.Hour),
 	})
-	if _, err := orch.CreateProfile(aliceCtx, tenantID, "web", newer); err != nil {
-		t.Fatalf("create concurrent v4: %v", err)
+	_, err = orch.CreateProfile(aliceCtx, tenantID, "web", newer)
+	var concurrent *orchestrator.ProfileEditPendingError
+	if !errors.As(err, &concurrent) {
+		t.Fatalf("concurrent v4 edit = %v, want independent review", err)
+	}
+	if _, err := orch.ApproveProfileEdit(bobCtx, tenantID, concurrent.Request.ID, "bob"); err != nil {
+		t.Fatalf("approve concurrent v4: %v", err)
 	}
 	if _, err := orch.ApproveProfileEdit(bobCtx, tenantID, staleRestore.Request.ID, "bob"); !errors.Is(err, orchestrator.ErrProfileRestoreStale) {
 		t.Fatalf("approve stale recovery err = %v, want ErrProfileRestoreStale", err)

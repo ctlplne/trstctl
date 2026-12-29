@@ -805,3 +805,68 @@ func TestClaimedTokenRequiresTheRunningHostAndNoOtherTenant(t *testing.T) {
 		})
 	}
 }
+
+// A misspelled scope is refused before any credential is issued or any store is
+// opened, and the valid names are one command away.
+func TestTokenCreateRefusesUnknownScopesAndListsTheValidOnes(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var out, notes bytes.Buffer
+	err := runToken(t.Context(), []string{"create", "--tenant", "11111111-1111-4111-8111-111111111111", "--scopes", "certs:read,certs:iss"}, emptyEnv, &out, &notes)
+	if err == nil || !strings.Contains(err.Error(), `unknown scope "certs:iss"`) || !strings.Contains(err.Error(), "--list-scopes") || out.Len() != 0 {
+		t.Fatalf("unknown scope = %v, stdout length %d; want a refusal naming the scope and --list-scopes", err, out.Len())
+	}
+	if _, err := os.Stat("data/postgres"); !os.IsNotExist(err) {
+		t.Fatal("a refused scope must not initialize an installation")
+	}
+	out.Reset()
+	if err := runToken(t.Context(), []string{"create", "--list-scopes"}, emptyEnv, &out, &notes); err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]string{}
+	for line := range strings.Lines(out.String()) {
+		name, meaning, _ := strings.Cut(line, " ")
+		listed[name] = strings.TrimSpace(meaning)
+	}
+	for _, want := range []string{"certs:issue", "connectors:write", "audit:read"} {
+		if listed[want] == "" {
+			t.Errorf("--list-scopes does not say what %q allows", want)
+		}
+	}
+}
+
+func TestCheckConfigNamesAMisspelledSetting(t *testing.T) {
+	t.Setenv("TRSTCTL_NOT_BEFORE_SKEW", "30s")
+	const want = "warning: TRSTCTL_NOT_BEFORE_SKEW is not read by any trstctl program and has no effect. Did you mean TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW?"
+	var stdout, stderr bytes.Buffer
+	if err := run(t.Context(), []string{"--check-config"}, os.Getenv, &stdout, &stderr); err != nil || !strings.Contains(stdout.String(), want) {
+		t.Fatalf("--check-config = %v\n%s\nwant %q", err, stdout.String(), want)
+	}
+	// A name that resembles no setting is named too, without a guess.
+	t.Setenv("TRSTCTL_WIDGET_FROBNICATOR", "1")
+	stdout.Reset()
+	if err := run(t.Context(), []string{"--check-config"}, os.Getenv, &stdout, &stderr); err != nil ||
+		!strings.Contains(stdout.String(), "warning: TRSTCTL_WIDGET_FROBNICATOR is not read by any trstctl program and has no effect.\n") {
+		t.Fatalf("--check-config = %v\n%s", err, stdout.String())
+	}
+	// A configuration that is refused says it too: the misspelled one may be the missing one.
+	t.Setenv("TRSTCTL_LOG_LEVEL", "loud")
+	stderr.Reset()
+	if err := run(t.Context(), []string{"--check-config"}, os.Getenv, &stdout, &stderr); err == nil || !strings.Contains(stderr.String(), want) {
+		t.Fatalf("a refused configuration = %v\n%s\nwant %q", err, stderr.String(), want)
+	}
+}
+
+// The start used to find this only after the database had been created and migrated.
+func TestCheckConfigReadsTheMetricsToken(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "metrics-token")
+	for token, ok := range map[string]bool{"not a token\n": false, strings.Repeat("0a", 32) + "\n": true} {
+		if err := os.WriteFile(path, []byte(token), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		err := run(t.Context(), []string{"--check-config"}, envFunc(map[string]string{"TRSTCTL_METRICS_TOKEN_FILE": path}), &out, &out)
+		if ok != (err == nil) || !ok && !strings.Contains(err.Error(), "TRSTCTL_METRICS_TOKEN_FILE") {
+			t.Fatalf("--check-config with the token %q = %v", token, err)
+		}
+	}
+}

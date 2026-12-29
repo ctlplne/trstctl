@@ -27,6 +27,7 @@ import (
 	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -243,13 +244,6 @@ func validatedEnrollmentDiagnostics(in EnrollmentDiagnosticsAddendum) (Enrollmen
 		return EnrollmentDiagnosticsAddendum{}, errors.New("support bundle enrollment diagnostic aggregates are invalid")
 	}
 	protocols := map[string]bool{"acme": true, "est": true, "scep": true, "cmp": true, "adcs": true}
-	causes := map[string]bool{
-		"challenge_not_visible": true, "challenge_wrong_value": true,
-		"template_acl_denied": true, "eab_unauthorized": true,
-		"client_cert_rejected": true, "responder_unreachable": true,
-		"chain_incomplete": true, "name_not_permitted": true,
-		"rate_limited": true, "capacity_full": true, "unknown": true,
-	}
 	out := EnrollmentDiagnosticsAddendum{
 		SchemaVersion: 1, UnknownCount: in.UnknownCount,
 		Rows: append([]EnrollmentDiagnosticAggregate(nil), in.Rows...),
@@ -258,7 +252,7 @@ func validatedEnrollmentDiagnostics(in EnrollmentDiagnosticsAddendum) (Enrollmen
 	var computedUnknown int64
 	for _, row := range out.Rows {
 		key := row.Protocol + "\x00" + row.Cause + "\x00" + fmt.Sprint(row.Actionable)
-		if !protocols[row.Protocol] || !causes[row.Cause] || row.Count <= 0 || seen[key] ||
+		if !protocols[row.Protocol] || !enrollmentdiag.KnownCause(row.Cause) || row.Count <= 0 || seen[key] ||
 			row.Actionable != (row.Cause != "unknown") {
 			return EnrollmentDiagnosticsAddendum{}, errors.New("support bundle enrollment diagnostic row is invalid")
 		}

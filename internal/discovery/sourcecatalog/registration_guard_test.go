@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // Every production source registration must be reviewed as either tenant-authored
@@ -20,10 +22,11 @@ func TestEveryDiscoverySourceRegistrationHasOwnerClassification(t *testing.T) {
 	root := filepath.Clean(filepath.Join("..", "..", ".."))
 	expected := map[string]string{
 		"internal/api/discovery.go:createDiscoverySource":                             "tenant-authored generic declaration",
+		"internal/api/discovery.go:updateDiscoverySource":                             "tenant-authored change of a generic declaration",
 		"internal/api/ct_monitoring.go:updateCTMonitoring":                            "tenant-authored CT declaration",
 		"internal/api/secrets_scanning.go:ingestThirdPartySecretScan":                 "product-owned third-party secret scan",
 		"internal/api/secrets_scanning.go:queueSecretRepoScan":                        "product-owned repository secret scan (authenticated and provider-signed webhooks)",
-		"internal/orchestrator/discovery.go:RecordAgentInventoryWithCoverage":         "product-owned authenticated agent inventory",
+		"internal/orchestrator/discovery.go:upsertAgentInventorySource":               "product-owned authenticated agent inventory",
 		"internal/orchestrator/discovery.go:RecordSecretScan":                         "product-owned local secret scan",
 		"internal/orchestrator/weak_key_audit.go:EnsureWeakKeyAuditSource":            "product-owned inventory weak-key audit (the six-hourly sweep and an operator's run-now, AUD-O1)",
 		"internal/orchestrator/endpoint_chain_finding.go:RecordEndpointChainMismatch": "product-owned endpoint issuer-chain verification",
@@ -34,7 +37,7 @@ func TestEveryDiscoverySourceRegistrationHasOwnerClassification(t *testing.T) {
 		"internal/orchestrator/cbom_import.go:BeginCBOMImport":                        "product-owned CycloneDX CBOM import",
 	}
 	found := make(map[string]bool)
-	for _, tree := range []string{"internal", "cmd", "ee", "deploy", "plugins", "clients"} {
+	for _, tree := range repotree.Trees(t, "internal", "cmd", "ee", "deploy", "plugins", "clients") {
 		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
@@ -61,7 +64,7 @@ func TestEveryDiscoverySourceRegistrationHasOwnerClassification(t *testing.T) {
 						return true
 					}
 					selector, ok := call.Fun.(*ast.SelectorExpr)
-					if ok && selector.Sel.Name == "UpsertDiscoverySource" {
+					if ok && (selector.Sel.Name == "UpsertDiscoverySource" || selector.Sel.Name == "CreateDiscoverySource") {
 						found[filepath.ToSlash(rel)+":"+fn.Name.Name] = true
 					}
 					return true

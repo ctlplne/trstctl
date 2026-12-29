@@ -41,17 +41,24 @@ func (s *Server) agentKeySet(w http.ResponseWriter, r *http.Request) {
 	tenantID, agentID := r.PathValue("tenant"), r.PathValue("agent")
 	set := crypto.JWKS{Keys: []crypto.JWK{}}
 	if _, err := uuid.Parse(tenantID); err == nil && s.store != nil && validAgentKeySetID(agentID) {
-		keys, err := s.store.ListValidBrokerAgentKeys(r.Context(), tenantID, agentID, time.Now().UTC())
+		keys, err := s.store.ListValidBrokerAgentKeys(r.Context(), tenantID, agentID, brokerOwnerID(tenantID, agentID), time.Now().UTC())
 		if err != nil {
 			http.Error(w, "agent keys are unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		// One certificate per renewal can stand for the same key; a key set names a key once.
+		listed := map[string]bool{}
 		for _, key := range keys {
 			spki, err := crypto.CertificateSubjectPublicKeyInfo(key.CertificateDER)
 			if err != nil {
 				continue
 			}
-			jwk, err := crypto.PublicJWK(crypto.PublicKey{DER: spki}, crypto.SHA256Hex(spki))
+			kid := crypto.SHA256Hex(spki)
+			if listed[kid] {
+				continue
+			}
+			listed[kid] = true
+			jwk, err := crypto.PublicJWK(crypto.PublicKey{DER: spki}, kid)
 			if err != nil {
 				continue
 			}

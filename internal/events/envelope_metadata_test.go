@@ -205,7 +205,7 @@ func TestMetadataTypesKeepSourceOrderRangeAndColdRecovery(t *testing.T) {
 	if err := log.ReplayTenantMetadataTypesThrough(t.Context(), "a", 1, 5, []string{"tenant.registered"}, func(EnvelopeMetadata) error { return want }); !errors.Is(err, want) {
 		t.Fatalf("visitor error=%v", err)
 	}
-	for _, types := range [][]string{{""}, {"tenant.*"}, make([]string, 17)} {
+	for _, types := range [][]string{{""}, {"tenant.*"}, make([]string, 33)} {
 		if err := log.ReplayTenantMetadataTypesThrough(t.Context(), "a", 1, 5, types, func(EnvelopeMetadata) error { return nil }); err == nil {
 			t.Fatal("unbounded/invalid type scope accepted")
 		}
@@ -312,7 +312,7 @@ func TestTenantIndexedTypesOpenOnlyTheTenantsSelectedEvents(t *testing.T) {
 	if got := read(2, 4); !slices.Equal(got, []string{`d:{"n":3}`}) {
 		t.Fatalf("finite indexed typed range=%v", got)
 	}
-	if err := log.ReplayTenantIndexedTypesThrough(t.Context(), "a", 1, 6, make([]string, 17), func(Event) error { return nil }); err == nil {
+	if err := log.ReplayTenantIndexedTypesThrough(t.Context(), "a", 1, 6, make([]string, 33), func(Event) error { return nil }); err == nil {
 		t.Fatal("unbounded type scope accepted")
 	}
 	if err := log.ReplayTenantIndexedTypesThrough(t.Context(), "a", 1, 6, []string{"scep.request"}, nil); err == nil {

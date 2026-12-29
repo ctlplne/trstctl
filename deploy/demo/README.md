@@ -11,6 +11,16 @@ sh scripts/check-compose.sh && \
 docker compose -f deploy/demo/docker-compose.yml up -d --build
 ```
 
+For a rebuild after changing source or updating the checkout, run
+`sh deploy/demo/rebuild.sh` from the repository root. Use the same
+`COMPOSE_PROJECT_NAME` as before. This also recovers a retained demo that
+reports “this installation is not named in the license” after a rebuild.
+The helper starts PostgreSQL, reads the saved ID with `trstctl license install-id`
+and binds the replacement evaluation license to that ID. It stops if the ID
+cannot be read. Keep the volumes. A normal restart of an unchanged image only
+needs `docker compose -f deploy/demo/docker-compose.yml up -d`. The partner lab
+runs this check automatically. A customer license still requires its issuer.
+
 The one-shot `verdict-key-init` service has the control plane publish only its
 AGID verdict public key, and the one-shot `signer-init` service installs that key
 in the signer's separate local trust floor (the signer key store read-write, the control plane's data volume

@@ -6,10 +6,12 @@ import { ErrorState, UnavailableState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { StepShell } from "@/components/wizard/StepShell";
+import { formatDateTime } from "@/i18n/format";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { ApiError, api, type SecretSync, type SecretSyncJob, type SecretSyncPreview, type SecretSyncRequest, type SecretSyncTargetCatalog } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
@@ -20,6 +22,7 @@ type SecretSyncForm = {
   name: string;
   target: string;
   remoteKey: string;
+  overwrite: boolean;
 };
 
 function normalizedRequest(values: SecretSyncForm): SecretSyncRequest {
@@ -28,11 +31,17 @@ function normalizedRequest(values: SecretSyncForm): SecretSyncRequest {
     name: values.name.trim(),
     target: values.target.trim(),
     ...(remoteKey ? { remote_key: remoteKey } : {}),
+    ...(values.overwrite ? { overwrite: true } : {}),
   };
 }
 
 function requestKey(request: SecretSyncRequest): string {
-  return JSON.stringify({ name: request.name, target: request.target, remote_key: request.remote_key ?? request.name });
+  return JSON.stringify({
+    name: request.name,
+    target: request.target,
+    remote_key: request.remote_key ?? request.name,
+    overwrite: request.overwrite ?? false,
+  });
 }
 
 function newSecretSyncIdempotencyKey(): string {
@@ -112,6 +121,13 @@ function DeliveryReview({ job, refresh }: { job: SecretSyncJob; refresh: () => u
   return (
     <>
       <p>{t("secrets.sync.receiptVersion", { version: job.secret_version })}</p>
+      {job.refusal ? (
+        <p role="status" className="text-status-warning">
+          {job.refusal}
+          {job.next_attempt_at ? <span className="block">{t("secrets.sync.nextAttempt", { at: formatDateTime(job.next_attempt_at) })}</span> : null}
+        </p>
+      ) : null}
+      {job.last_error ? <p className="text-status-warning">{job.last_error}</p> : null}
       {job.blocked_by_job_id ? (
         <div>
           <p>{t("secrets.sync.blockedBy", { job: job.blocked_by_job_id })}</p>
@@ -192,7 +208,8 @@ export function SecretSyncWorkflow({
   const [remoteKey, setRemoteKey] = useState("");
   const name = editedName ?? initialName;
   const target = editedTarget ?? catalog?.configured_targets[0] ?? "";
-  const values = { name, target, remoteKey };
+  const [overwrite, setOverwrite] = useState(false);
+  const values = { name, target, remoteKey, overwrite };
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedJobID = searchParams.get("job_id") ?? "";
   const [lookupJobID, setLookupJobID] = useState(linkedJobID);
@@ -306,6 +323,13 @@ export function SecretSyncWorkflow({
     setSearchParams(next);
   }
 
+  const atTargetText = {
+    new: t("secrets.sync.atTarget.new"),
+    changed: currentReview?.request.overwrite ? t("secrets.sync.atTarget.replaced") : t("secrets.sync.atTarget.changed"),
+    same: t("secrets.sync.atTarget.same"),
+    foreign: currentReview?.request.overwrite ? t("secrets.sync.atTarget.foreignReplaced") : t("secrets.sync.atTarget.foreign"),
+    unknown: t("secrets.sync.atTarget.unknown"),
+  };
   const configureReady = Boolean(name.trim() && target.trim());
   const statusLookup = (
     <Card>
@@ -443,6 +467,19 @@ export function SecretSyncWorkflow({
                   />
                 )}
               </Field>
+              <label className="flex items-start gap-2 text-sm md:col-span-3">
+                <Checkbox
+                  checked={overwrite}
+                  onChange={(event) => {
+                    setOverwrite(event.target.checked);
+                    invalidateReview();
+                  }}
+                />
+                <span>
+                  {t("secrets.sync.overwrite")}
+                  <span className="block text-muted-foreground">{t("secrets.sync.overwriteHelp")}</span>
+                </span>
+              </label>
             </div>
           ) : currentReview ? (
             <div className="grid gap-5">
@@ -476,6 +513,12 @@ export function SecretSyncWorkflow({
                   <dd className="font-mono text-xs">{currentReview.plan.required_permission}</dd>
                 </div>
               </dl>
+              {currentReview.plan.value_kind && currentReview.plan.at_target ? (
+                <p className="text-sm">
+                  {currentReview.plan.value_kind === "text" ? t("secrets.sync.writesText") : t("secrets.sync.writesBinary")}{" "}
+                  {atTargetText[currentReview.plan.at_target]}
+                </p>
+              ) : null}
               {currentReview.plan.blockers.length > 0 ? (
                 <ErrorState title={t("secrets.sync.previewBlocked")}>
                   <ul className="list-disc space-y-1 ps-5">

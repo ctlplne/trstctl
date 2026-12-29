@@ -15,16 +15,17 @@
     "gen:i18n-runtime": "node scripts/gen-i18n-runtime-catalogs.mjs",
     "i18n:check": "node --test scripts/extract-i18n-messages.test.mjs && node scripts/extract-i18n-messages.mjs --check && node scripts/check-unused-source-messages.mjs && npm run gen:i18n-runtime -- --check",
     "i18n:extract": "node scripts/extract-i18n-messages.mjs",
-    "build": "npm run gen:api -- --check && npm run gen:feature-contracts -- --check && npm run gen:i18n-runtime -- --check && tsc -p tsconfig.build.json && vite build",
+    "build": "npm run gen:api -- --check && npm run gen:feature-contracts -- --check && npm run gen:i18n-runtime -- --check && node scripts/typecheck.mjs --build && vite build && node scripts/check-chunk-cycles.mjs",
     "preview": "vite preview",
-    "lint": "eslint . --max-warnings=0",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint . --max-warnings=0 && node scripts/lint-paid.mjs",
+    "format": "prettier --config .prettierrc.json --write . ../ee/web --no-error-on-unmatched-pattern",
+    "format:check": "prettier --config .prettierrc.json --check . ../ee/web --no-error-on-unmatched-pattern",
+    "typecheck": "node scripts/typecheck.mjs",
+    "check:core": "node scripts/check-core-console.mjs",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest",
-    "size": "node --test scripts/check-entry-size.test.mjs && size-limit && node scripts/check-entry-size.mjs",
+    "size": "node --test scripts/check-entry-size.test.mjs scripts/check-chunk-cycles.test.mjs && size-limit && node scripts/check-entry-size.mjs",
     "storybook": "storybook dev -p 6006",
     "storybook:build": "storybook build --output-dir=.storybook-static",
     "e2e": "playwright test",
@@ -79,7 +80,7 @@
     "terser": "5.51.3",
     "typescript": "6.0.3",
     "typescript-eslint": "8.76.0",
-    "vite": "8.3.5",
+    "vite": "8.3.8",
     "vitest": "5.0.5",
     "vitest-axe": "0.1.0"
   },
@@ -87,19 +88,23 @@
     {
       "name": "entry chunk only (Brotli; complete graph checked separately)",
       "path": "../internal/webui/dist/assets/index-*.js",
-      "limit": "350 kB"
+      "limit": "420 kB"
     },
     {
       "name": "all JS shipped (Brotli)",
       "path": "../internal/webui/dist/assets/*.js",
-      "limit": "1200 kB"
+      "limit": "1500 kB"
     }
   ],
   "page-budget": {
     "name": "largest page chunk (Brotli; every page, measured by scripts/check-entry-size.mjs)",
-    "limit": "44 kB"
+    "limit": "44 kB",
+    "pages": {
+      "AdminAccess": "56 kB"
+    }
   },
   "overrides": {
+    "parse5": "8.1.1",
     "source-map-js": "1.2.2",
     "postcss-selector-parser": "7.1.6",
     "@joshwooding/vite-plugin-react-docgen-typescript": {

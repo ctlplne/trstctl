@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"trstctl.com/trstctl/internal/cloudentitlements/change"
@@ -86,9 +87,12 @@ type SecretStaticRotationCommand struct {
 	// SinglePhaseAcknowledged records that the request accepted a provider
 	// that invalidates the current credential when it issues the next (A240).
 	SinglePhaseAcknowledged bool
-	CreatedAt               time.Time
-	UpdatedAt               time.Time
-	TerminalAt              *time.Time
+	// RetireAttempt counts how often the retirement was asked for again after it
+	// ended as retire_pending.
+	RetireAttempt int
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	TerminalAt    *time.Time
 }
 
 // Terminal reports whether the worker has nothing left to do for the command.
@@ -104,6 +108,16 @@ func SecretStaticRotationPhaseTerminal(phase string) bool {
 		return true
 	}
 	return false
+}
+
+// OutboxKey is the outbox identity of the command's current work: the rotation
+// itself, or one later try of its retirement.
+func (c SecretStaticRotationCommand) OutboxKey() string {
+	key := SecretStaticRotationOutboxIdempotencyKey(c.TenantEpoch, c.ID)
+	if c.RetireAttempt > 0 {
+		key += ":retire:" + strconv.Itoa(c.RetireAttempt)
+	}
+	return key
 }
 
 // SecretStaticRotationAdvance is one projected phase transition. Sealed values
@@ -125,11 +139,13 @@ type SecretStaticRotationAdvance struct {
 	Error             string
 	NewExpiresAt      *time.Time
 	RetireNotBefore   *time.Time
-	At                time.Time
+	// RetireAttempt is the try of the retirement that the transition belongs to.
+	RetireAttempt int
+	At            time.Time
 }
 
-// SecretStaticRotationOutboxIdempotencyKey is the one outbox identity a command
-// ever has.
+// SecretStaticRotationOutboxIdempotencyKey is the outbox identity of a command's
+// rotation.
 func SecretStaticRotationOutboxIdempotencyKey(tenantEpoch, id string) string {
 	return SecretStaticRotationDestination + ":" + tenantEpoch + ":" + id
 }
@@ -226,7 +242,8 @@ func (s *Store) ApplySecretStaticRotationQueuedTx(ctx context.Context, tx pgx.Tx
 		retained.DependentChangeID != cmd.DependentChangeID || !sameDynamicSecretTime(retained.CreatedAt, cmd.CreatedAt) {
 		return fmt.Errorf("%w: retained static rotation command differs from its queue source", ErrIdempotencyConflict)
 	}
-	if retained.Terminal() {
+	// A later try of the retirement has its own outbox intent.
+	if retained.Terminal() || retained.RetireAttempt > 0 {
 		return nil
 	}
 	dispatch, err := json.Marshal(SecretStaticRotationDispatch{
@@ -269,7 +286,7 @@ func (s *Store) ValidateStaticRotationOutboxClaim(ctx context.Context, cmd Secre
 			AND destination = $3 AND idempotency_key = $4 AND payload = $5
 			AND (effect_lane = $6 OR ($7 AND effect_lane = ''))
 		)`, cmd.TenantID, cmd.OutboxID, SecretStaticRotationDestination,
-			SecretStaticRotationOutboxIdempotencyKey(cmd.TenantEpoch, cmd.ID), payload,
+			cmd.OutboxKey(), payload,
 			"dynsecret.provider:"+cmd.Provider, legacy).Scan(&matches); err != nil {
 			return err
 		}
@@ -363,10 +380,10 @@ func (s *Store) ApplySecretStaticRotationAdvancedTx(ctx context.Context, tx pgx.
 		        new_expires_at = COALESCE($15, new_expires_at),
 		        retire_not_before = COALESCE($16, retire_not_before),
  sealed_preparation = COALESCE($17,sealed_preparation)
-		  WHERE tenant_id = $1 AND id = $2 AND phase = $3`,
+		  WHERE tenant_id = $1 AND id = $2 AND phase = $3 AND retire_attempt = $18`,
 		adv.TenantID, adv.ID, adv.FromPhase, adv.Phase, adv.ProviderType, adv.NewRef,
 		adv.SealedNew, adv.SealedOld, adv.ResultVersion, adv.RestoredVersion, adv.VerifyMode,
-		adv.Error, adv.At.UTC(), terminalAt, utcTimePtr(adv.NewExpiresAt), utcTimePtr(adv.RetireNotBefore), adv.SealedPreparation)
+		adv.Error, adv.At.UTC(), terminalAt, utcTimePtr(adv.NewExpiresAt), utcTimePtr(adv.RetireNotBefore), adv.SealedPreparation, adv.RetireAttempt)
 	if err != nil {
 		return err
 	}
@@ -374,19 +391,59 @@ func (s *Store) ApplySecretStaticRotationAdvancedTx(ctx context.Context, tx pgx.
 		return nil
 	}
 	var current string
+	var attempt int
 	if err := tx.QueryRow(ctx,
-		`SELECT phase FROM secret_static_rotation_commands WHERE tenant_id = $1 AND id = $2`,
-		adv.TenantID, adv.ID).Scan(&current); err != nil {
+		`SELECT phase, retire_attempt FROM secret_static_rotation_commands WHERE tenant_id = $1 AND id = $2`,
+		adv.TenantID, adv.ID).Scan(&current, &attempt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrSecretStaticRotationCommandNotFound
 		}
 		return err
 	}
-	if current == adv.Phase || secretStaticRotationPhaseRank(current) > secretStaticRotationPhaseRank(adv.Phase) {
+	if attempt > adv.RetireAttempt || attempt == adv.RetireAttempt &&
+		(current == adv.Phase || secretStaticRotationPhaseRank(current) > secretStaticRotationPhaseRank(adv.Phase)) {
 		return nil // exact replay, or a later transition already projected
 	}
 	return fmt.Errorf("%w: static rotation command %s is in phase %q, transition expected %q",
 		ErrIdempotencyConflict, adv.ID, current, adv.FromPhase)
+}
+
+// ApplySecretStaticRotationRetirementRetriedTx projects one more try of a
+// retirement that ended as retire_pending: the command is verified again, and
+// the try's outbox intent commits with it.
+func (s *Store) ApplySecretStaticRotationRetirementRetriedTx(ctx context.Context, tx pgx.Tx, adv SecretStaticRotationAdvance) error {
+	if adv.TenantID == "" || adv.ID == "" || adv.TenantEpoch == "" || adv.RetireAttempt <= 0 || adv.At.IsZero() {
+		return errors.New("store: static rotation retirement retry is incomplete")
+	}
+	if err := s.ValidateApplicationSecretTenantEpochTx(ctx, tx, adv.TenantID, adv.TenantEpoch); err != nil {
+		return err
+	}
+	cmd, err := scanSecretStaticRotationCommand(tx.QueryRow(ctx, `SELECT `+secretStaticRotationColumns+
+		` FROM secret_static_rotation_commands WHERE tenant_id = $1 AND id = $2 FOR UPDATE`, adv.TenantID, adv.ID))
+	if err != nil {
+		return err
+	}
+	if cmd.RetireAttempt >= adv.RetireAttempt {
+		return nil // exact replay, or a later try already projected
+	}
+	if cmd.TenantEpoch != adv.TenantEpoch || cmd.Phase != SecretStaticRotationRetirePending || cmd.RetireAttempt != adv.RetireAttempt-1 {
+		return fmt.Errorf("%w: static rotation command %s has no retirement to try again", ErrIdempotencyConflict, adv.ID)
+	}
+	cmd.RetireAttempt = adv.RetireAttempt
+	dispatch, err := json.Marshal(SecretStaticRotationDispatch{ID: cmd.ID, TenantEpoch: cmd.TenantEpoch, DispatchVersion: 2})
+	if err != nil {
+		return err
+	}
+	outboxID, err := ensureSecretIntegrationOutboxEncodingTx(ctx, tx, cmd.TenantID, SecretStaticRotationDestination,
+		"dynsecret.provider:"+cmd.Provider, cmd.OutboxKey(), dispatch, nil, nil)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE secret_static_rotation_commands
+		    SET phase = $3, retire_attempt = $4, outbox_id = $5, error = '', updated_at = $6, terminal_at = NULL
+		  WHERE tenant_id = $1 AND id = $2`,
+		cmd.TenantID, cmd.ID, SecretStaticRotationVerified, cmd.RetireAttempt, outboxID, adv.At.UTC())
+	return err
 }
 
 // WakeSecretStaticRotationRetirement moves the pending outbox rows of the
@@ -435,7 +492,7 @@ const secretStaticRotationColumns = /* #nosec G101 -- SQL column list, no creden
        phase, expected_version, result_version, restored_version, sealed_new, sealed_old, verify_mode, error,
        idempotency_key_digest, request_binding, coalesce(schedule_id::text, ''), coalesce(outbox_id, 0),
        ttl_seconds, new_expires_at, created_at, updated_at, terminal_at,
-       consumers, retire_after_seconds, retire_approved_by, retire_not_before, single_phase_acknowledged,coalesce(cloud_change_id::text, ''),provider_binding,sealed_preparation,coalesce(dependent_change_id::text, '')`
+       consumers, retire_after_seconds, retire_approved_by, retire_not_before, single_phase_acknowledged,coalesce(cloud_change_id::text, ''),provider_binding,sealed_preparation,coalesce(dependent_change_id::text, ''),retire_attempt`
 
 func scanSecretStaticRotationCommand(row pgx.Row) (SecretStaticRotationCommand, error) {
 	var c SecretStaticRotationCommand
@@ -443,7 +500,7 @@ func scanSecretStaticRotationCommand(row pgx.Row) (SecretStaticRotationCommand, 
 		&c.Phase, &c.ExpectedVersion, &c.ResultVersion, &c.RestoredVersion, &c.SealedNew, &c.SealedOld, &c.VerifyMode, &c.Error,
 		&c.IdempotencyKeyDigest, &c.RequestBinding, &c.ScheduleID, &c.OutboxID,
 		&c.TTLSeconds, &c.NewExpiresAt, &c.CreatedAt, &c.UpdatedAt, &c.TerminalAt,
-		&c.Consumers, &c.RetireAfterSeconds, &c.RetireApprovedBy, &c.RetireNotBefore, &c.SinglePhaseAcknowledged, &c.CloudChangeID, &c.ProviderBinding, &c.SealedPreparation, &c.DependentChangeID)
+		&c.Consumers, &c.RetireAfterSeconds, &c.RetireApprovedBy, &c.RetireNotBefore, &c.SinglePhaseAcknowledged, &c.CloudChangeID, &c.ProviderBinding, &c.SealedPreparation, &c.DependentChangeID, &c.RetireAttempt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SecretStaticRotationCommand{}, ErrSecretStaticRotationCommandNotFound
 	}

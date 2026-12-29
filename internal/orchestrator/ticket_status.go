@@ -100,7 +100,7 @@ func (o *Orchestrator) DecideIssuanceRequestFromTicket(ctx context.Context, tena
 		decidedBy += " (approved by " + strings.Join(independent, ", ") + ")"
 	}
 	payload, err := json.Marshal(projections.IssuanceRequestDecided{ID: requestID, Status: to, DecidedBy: decidedBy,
-		Reason: reason, DecidedAt: time.Now().UTC()})
+		Reason: reason, DecidedAt: time.Now().UTC(), Names: o.issuanceRequestNames(current)})
 	if err != nil {
 		return false, err
 	}

@@ -24,6 +24,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/crypto/certtest"
 )
 
 // The relay executor's contract (epic A3). What matters here is not that a
@@ -35,9 +36,17 @@ const (
 	// A password that no redactor and no entropy floor recognizes. It is the
 	// shape that actually leaks in practice.
 	appliancePassword = "hunter2-lab"
-	testKeyPEM        = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq\n-----END PRIVATE KEY-----"
-	testCertPEM       = "-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----"
 )
+
+// A real certificate and its key: what is delivered is checked before it goes
+// to a target.
+var testCertPEM, testKeyPEM = func() (string, string) {
+	_, cert, key, err := certtest.PrivateCAServer("relay.test")
+	if err != nil {
+		panic(err)
+	}
+	return string(cert), string(key)
+}()
 
 // fakeChannel records what the relay asked for and what it reported.
 type fakeChannel struct {
@@ -480,8 +489,18 @@ func TestDryRunNeverMutatesAndNamesTheCause(t *testing.T) {
 		if r.Method != http.MethodGet {
 			writes++
 		}
-		// A management API answering 401 to a bare GET is the normal case, and
-		// must not read as unreachable.
+		// The root still refuses anonymous probes. Only an authenticated,
+		// read-only request to the configured profile can make this plan ready.
+		if r.URL.Path == "/mgmt/tm/sys/file/ssl-key/~Common~original.key" {
+			_, _ = io.WriteString(w, `{"securityType":"normal"}`)
+			return
+		}
+		if r.URL.Path == "/mgmt/tm/ltm/profile/client-ssl/edge" {
+			if name, pwd, ok := r.BasicAuth(); ok && name == "admin" && pwd == appliancePassword {
+				_, _ = io.WriteString(w, `{"certKeyChain":[{"cert":"original.crt","key":"original.key"}]}`)
+				return
+			}
+		}
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer healthy.Close()
@@ -493,10 +512,11 @@ func TestDryRunNeverMutatesAndNamesTheCause(t *testing.T) {
 	}
 	config := func(endpoint string) []byte {
 		raw, err := json.Marshal(map[string]string{ // #nosec G101 -- reference NAME, not a credential (CWE-798)
-			"endpoint":     endpoint,
-			"username":     "admin",
-			"password_ref": "secret://appliance-admin",
-			"object_name":  "edge-cert",
+			"endpoint":           endpoint,
+			"username":           "admin",
+			"password_ref":       "secret://appliance-admin",
+			"object_name":        "edge-cert",
+			"client_ssl_profile": "edge",
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -803,8 +823,17 @@ func TestHostExecutorRefusesWorkItCannotDo(t *testing.T) {
 // standards-compliant client still rejects the listener as an incomplete chain.
 func TestHostExecutorInstallsIssuerChainWithLeaf(t *testing.T) {
 	dir := t.TempDir()
-	leaf, key, fingerprint := hostTestCredential(t)
-	issuer, _, _ := hostTestCredential(t)
+	ca, err := certtest.NewIssuer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain, key, err := ca.Server("web01.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer := ca.IntermediatePEM
+	leaf := chain[:len(chain)-len(issuer)]
+	fingerprint := connector.CertificateFingerprint(leaf)
 	certPath, keyPath := filepath.Join(dir, "server.crt"), filepath.Join(dir, "server.key")
 	targetConfig, err := json.Marshal(map[string]string{"cert_path": certPath, "key_path": keyPath})
 	if err != nil {
@@ -1308,4 +1337,20 @@ func trueAction(logicalName string, passArgs bool) connector.LocalAction {
 		panic(err)
 	}
 	return connector.LocalAction{LogicalName: logicalName, Command: exe, Args: []string{"-test.run=^$", "--"}, PassArgs: passArgs}
+}
+
+// falseAction is trueAction's counterpart: a service command that refuses.
+func falseAction(logicalName string) connector.LocalAction {
+	if runtime.GOOS != "windows" {
+		exe, err := filepath.EvalSymlinks("/usr/bin/false")
+		if err != nil {
+			panic(err)
+		}
+		return connector.LocalAction{LogicalName: logicalName, Command: exe}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		panic(err)
+	}
+	return connector.LocalAction{LogicalName: logicalName, Command: exe, Args: []string{"-test.no-such-flag"}}
 }

@@ -22,6 +22,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/workloadapi"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/grpcdrain"
 	"trstctl.com/trstctl/internal/succession"
 	"trstctl.com/trstctl/internal/succession/agent"
 	"trstctl.com/trstctl/internal/succession/minter"
@@ -178,7 +179,7 @@ func runWorkloadCoSign(ctx context.Context, cfg workloadCoSignConfig) error {
 	fmt.Fprintf(os.Stderr, "trstctl-agent: serving workload co-sign for %s on %s\n", cfg.IdentityID, cfg.Listen)
 	select {
 	case <-ctx.Done():
-		gs.GracefulStop()
+		grpcdrain.Stop(gs, grpcdrain.Grace)
 		return nil
 	case err := <-errc:
 		return err

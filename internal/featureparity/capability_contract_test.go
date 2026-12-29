@@ -4,6 +4,7 @@ package featureparity
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -89,6 +90,30 @@ func TestCanonicalCapabilityEvidencePathsFailClosed(t *testing.T) {
 	catalog.Items[0].Contract.Stages.Discover.Evidence = []string{"web/../../outside-repository"}
 	if err := validateEvidencePaths(root, catalog); err == nil || !strings.Contains(err.Error(), "escapes the repository") {
 		t.Fatalf("escaping evidence path error = %v", err)
+	}
+}
+
+// Whoever builds the Core from a copy without ee/ cannot have the proofs in it. Every other
+// proof still has to be there, and in the whole repository those too.
+func TestEvidenceOfPaidStagesIsNeededWhereThePaidCodeIs(t *testing.T) {
+	stage := StageRecord{Evidence: []string{"ee/managedkeys/managedkeys_test.go"}}
+	item := Item{FeatureID: "F26"}
+	item.Contract.Stages.Execute = stage
+	catalog := Catalog{Items: []Item{item}}
+	root := t.TempDir()
+	if err := validateEvidencePaths(root, catalog); err != nil {
+		t.Errorf("a copy without ee/: %v", err)
+	}
+	catalog.Items[0].Contract.Stages.Execute.Evidence = append(stage.Evidence, "internal/api/missing_test.go")
+	if err := validateEvidencePaths(root, catalog); err == nil {
+		t.Error("a missing proof of the Core was accepted")
+	}
+	if err := os.Mkdir(filepath.Join(root, "ee"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	catalog.Items[0].Contract.Stages.Execute = stage
+	if err := validateEvidencePaths(root, catalog); err == nil {
+		t.Error("a missing proof under ee/ was accepted although ee/ is there")
 	}
 }
 

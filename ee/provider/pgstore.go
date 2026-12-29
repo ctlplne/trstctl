@@ -29,6 +29,8 @@ import (
 // PGStore is the durable provider Store.
 type PGStore struct {
 	store *corestore.Store
+	// agentHeartbeat is the control plane's agent interval (see CustomerCondition).
+	agentHeartbeat time.Duration
 }
 
 // NewPGStore returns a durable provider registry over the core store.
@@ -149,6 +151,15 @@ func (p *PGStore) DirectTenantSnapshot(ctx context.Context, tenantID string) (Te
 		health = "setup_required"
 	case active == 0:
 		health = "no_certificates"
+	}
+	if health == "healthy" || health == "no_certificates" {
+		condition, err := p.CustomerCondition(ctx, tenantID, time.Now().UTC())
+		if err != nil {
+			return TenantSnapshot{}, err
+		}
+		if condition.Severity() > 0 {
+			health = "attention"
+		}
 	}
 	return TenantSnapshot{TenantID: tenantID, Health: health, ActiveCertificates: active, WorkspaceInitialized: &configured}, nil
 }

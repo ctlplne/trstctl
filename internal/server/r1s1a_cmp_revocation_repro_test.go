@@ -98,14 +98,13 @@ func TestR1S1aCMPRevokedProtectionIdentityIsRefused(t *testing.T) {
 		t.Fatalf("D1 OCSP status after revocation = %q, want revoked", st)
 	}
 
-	// 4. A revoked credential must not authenticate a new enrollment.
-	if code, body := renew("r1s1a-txn-3"); code == http.StatusOK {
-		issued, perr := crypto.ParseCMPResponse(body)
+	// 4. A revoked credential must not authenticate a new enrollment. The refusal is a signed
+	// CMP error message in an HTTP 200 answer, so only a certificate in the answer is a failure.
+	_, body := renew("r1s1a-txn-3")
+	if issued, err := crypto.ParseCMPResponse(body); err == nil {
 		serial := ""
-		if perr == nil {
-			if leaf, ierr := certinfo.Inspect(issued); ierr == nil {
-				serial = leaf.SerialNumber
-			}
+		if leaf, ierr := certinfo.Inspect(issued); ierr == nil {
+			serial = leaf.SerialNumber
 		}
 		t.Fatalf("CMP issued a NEW certificate (serial %s) for a fresh key under a request protected by D1 (serial %s), which the platform revoked for keyCompromise and whose OCSP status is revoked", serial, info.SerialNumber)
 	}

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	dnsrfc2136 "trstctl.com/trstctl/internal/dns/rfc2136"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -18,6 +19,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/protocols/acme"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // #nosec G101 -- this is an operator-facing disclosure sentence, not credential material.
@@ -45,6 +47,7 @@ func (s *Server) PreviewACMEDNS01Qualification(ctx context.Context, tenantID, co
 		writeName = cfg.DelegationTarget
 	}
 	referenceFields, refsOK := dns01CredentialReferenceFields(cfg.CredentialRefs)
+	missing := missingDNS01CredentialReferences(cfg.Provider, cfg.Config, referenceFields)
 	automationReady := s.acmeDNS01 != nil && s.acmeDNS01.store != nil && s.acmeDNS01.outbox != nil && s.acmeDNS01.log != nil
 	resolverReady := automationReady && len(s.acmeDNS01.txtResolvers) > 0
 	methodReady := stringIn(acme.ChallengeDNS01, cfg.AllowedMethods)
@@ -56,6 +59,10 @@ func (s *Server) PreviewACMEDNS01Qualification(ctx context.Context, tenantID, co
 		selectionReady = err == nil && selected.ID == cfg.ID
 	}
 
+	keyReady, keyText := true, ""
+	if cfg.Provider == "rfc2136" && automationReady && refsOK {
+		keyReady, keyText = s.acmeDNS01.describeTSIGKey(ctx, tenantID, cfg)
+	}
 	checks := []api.ACMEDNS01QualificationCheck{
 		qualificationCheck("domain", "DNS name", domainOK,
 			"The domain is a normalized ASCII DNS name.",
@@ -80,11 +87,17 @@ func (s *Server) PreviewACMEDNS01Qualification(ctx context.Context, tenantID, co
 			"Restore the DNS-01 automation and outbox worker, then review the test again."),
 		qualificationCheck("propagation-view", "DNS visibility check", resolverReady,
 			"The test will use the same DNS resolver wired into served ACME validation.",
-			"Enable served ACME with a real DNS-01 validator/resolver, then review the test again."),
+			"Restore the DNS-01 automation and its validation resolver, then review the test again."),
+		qualificationCheck("required-references", "Needed credential references", len(missing) == 0,
+			"Every credential reference that this provider needs is named.",
+			"Missing credential references: "+strings.Join(missing, ", ")+". Add each to credential_refs as a secret:// reference."),
+	}
+	if keyText != "" {
+		checks = append(checks, qualificationCheck("tsig-key", "TSIG key", keyReady, keyText, keyText))
 	}
 	blockers := qualificationBlockers(checks)
 	return api.ACMEDNS01QualificationPreview{
-		Ready:                     domainOK && coverageReady && selectionReady && methodReady && wildcardReady && refsOK && automationReady && resolverReady,
+		Ready:                     len(missing) == 0 && keyReady && domainOK && coverageReady && selectionReady && methodReady && wildcardReady && refsOK && automationReady && resolverReady,
 		EffectFree:                true,
 		ConfigID:                  cfg.ID,
 		ConfigName:                cfg.Name,
@@ -160,15 +173,18 @@ func (s *Server) RunACMEDNS01Qualification(ctx context.Context, tenantID, config
 	presentKey := acmeDNS01IdempotencyKey(destinationACMEDNS01Present, cfg.ID, preview.RecordName, value+"#qualification#"+runID)
 	presentRec, presentErr := s.acmeDNS01.enqueueAndWaitRecord(ctx, tenantID, destinationACMEDNS01Present, presentKey, payload)
 
-	propagationStatus := "not_run"
+	propagationStatus, lookedAt := "not_run", ""
 	failureStage := ""
 	errorCategory := ""
 	if presentErr != nil {
 		failureStage = "publish"
 		errorCategory = "publish_delivery_failed"
 	} else {
-		checker := &acme.PropagationChecker{Resolvers: append([]acme.Resolver(nil), s.acmeDNS01.txtResolvers...)}
-		if err := checker.Wait(ctx, preview.RecordName, value); err != nil {
+		// The same look as an order's, within what a person waits for.
+		seen, _, err := s.acmeDNS01.lookForRecord(ctx, publication{tenantID: tenantID, identifier: preview.Domain, cfg: cfg,
+			recordName: preview.RecordName, value: value}, min(dns01PropagationBudget(cfg), dns01DefaultPropagation), nil)
+		lookedAt = seen.Where
+		if err != nil || !seen.Seen {
 			propagationStatus = "failed"
 			failureStage = "propagation"
 			errorCategory = "propagation_not_visible"
@@ -178,7 +194,7 @@ func (s *Server) RunACMEDNS01Qualification(ctx context.Context, tenantID, config
 	}
 
 	cleanupPayload := payload
-	cleanupPayload.PropagationStatus = propagationStatus
+	cleanupPayload.PropagationStatus, cleanupPayload.LookedAt = propagationStatus, lookedAt
 	cleanupPayload.FailureStage = failureStage
 	cleanupPayload.ErrorCategory = errorCategory
 	if failureStage == "" {
@@ -194,15 +210,20 @@ func (s *Server) RunACMEDNS01Qualification(ctx context.Context, tenantID, config
 	completed := time.Now().UTC()
 	attempts := presentRec.Attempts + cleanupRec.Attempts
 	if cleanupErr != nil {
-		return qualificationFailureRun(runID, preview, started, "cleanup", propagationStatus, "failed", "cleanup_delivery_failed", attempts), nil
+		return lookedAtRun(qualificationFailureRun(runID, preview, started, "cleanup", propagationStatus, "failed", "cleanup_delivery_failed", attempts), lookedAt), nil
 	}
 	if presentErr != nil {
 		return qualificationFailureRun(runID, preview, started, "publish", propagationStatus, "delivered", errorCategory, attempts), nil
 	}
 	if propagationStatus != "passed" {
-		return qualificationFailureRun(runID, preview, started, "propagation", propagationStatus, "delivered", errorCategory, attempts), nil
+		return lookedAtRun(qualificationFailureRun(runID, preview, started, "propagation", propagationStatus, "delivered", errorCategory, attempts), lookedAt), nil
 	}
-	return qualificationRun(runID, preview, "passed", "complete", "passed", "delivered", "", attempts, started, completed), nil
+	return lookedAtRun(qualificationRun(runID, preview, "passed", "complete", "passed", "delivered", "", attempts, started, completed), lookedAt), nil
+}
+
+func lookedAtRun(run api.ACMEDNS01QualificationRun, where string) api.ACMEDNS01QualificationRun {
+	run.LookedAt = where
+	return run
 }
 
 type dns01QualificationOutboxRow struct {
@@ -213,6 +234,7 @@ type dns01QualificationOutboxRow struct {
 	CreatedAt   time.Time
 	DeliveredAt *time.Time
 	Payload     acmeDNS01OutboxPayload
+	Answer      string
 }
 
 // ListACMEDNS01QualificationRuns derives durable, sanitized operator history
@@ -336,7 +358,7 @@ func (s *Server) loadDNS01QualificationOutboxRows(ctx context.Context, tenantID,
 	var out []dns01QualificationOutboxRow
 	err := s.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
-			`SELECT id, destination, status, attempts, created_at, delivered_at, payload
+			`SELECT id, destination, status, attempts, created_at, delivered_at, payload, last_error_facts
 			   FROM outbox
 			  WHERE tenant_id = $1
 			    AND destination IN ('acme.dns01.present', 'acme.dns01.cleanup')
@@ -350,13 +372,14 @@ func (s *Server) loadDNS01QualificationOutboxRows(ctx context.Context, tenantID,
 		defer rows.Close()
 		for rows.Next() {
 			var rec dns01QualificationOutboxRow
-			var payload []byte
-			if err := rows.Scan(&rec.ID, &rec.Destination, &rec.Status, &rec.Attempts, &rec.CreatedAt, &rec.DeliveredAt, &payload); err != nil {
+			var payload, facts []byte
+			if err := rows.Scan(&rec.ID, &rec.Destination, &rec.Status, &rec.Attempts, &rec.CreatedAt, &rec.DeliveredAt, &payload, &facts); err != nil {
 				return err
 			}
 			if err := json.Unmarshal(payload, &rec.Payload); err != nil {
 				return fmt.Errorf("server: decode DNS-01 qualification recovery payload: %w", err)
 			}
+			rec.Answer = orchestrator.ReceiverAnswer(facts)
 			out = append(out, rec)
 		}
 		return rows.Err()
@@ -380,6 +403,11 @@ func dns01QualificationRunFromRows(runID string, present *dns01QualificationOutb
 	status, stage := "running", "publish"
 	propagationStatus, cleanupStatus, errorCategory := "pending", "pending", ""
 	attempts := 0
+	// A publish with no removal behind it, long after any test ends, is a run
+	// that was cut off; the record may still be there.
+	if present != nil && len(cleanups) == 0 && time.Since(present.CreatedAt) > dns01KeptFor(present.Payload.Config) {
+		status, stage, cleanupStatus, errorCategory = "recovery_required", "cleanup", "failed", "cleanup_delivery_failed"
+	}
 	if present != nil {
 		started = present.CreatedAt.UTC()
 		attempts += present.Attempts
@@ -391,6 +419,7 @@ func dns01QualificationRunFromRows(runID string, present *dns01QualificationOutb
 		latest := cleanups[0]
 		attempts += latest.Attempts
 		propagationStatus = firstNonEmpty(latest.Payload.PropagationStatus, propagationStatus)
+		source.Payload.LookedAt = latest.Payload.LookedAt
 		if latest.DeliveredAt != nil {
 			completed = latest.DeliveredAt.UTC()
 		} else {
@@ -410,6 +439,11 @@ func dns01QualificationRunFromRows(runID string, present *dns01QualificationOutb
 			status, stage, cleanupStatus, errorCategory = "recovery_required", "cleanup", "failed", "cleanup_delivery_failed"
 		default:
 			status, stage, cleanupStatus = "running", "cleanup", "pending"
+			// An attempt that ended without removing the record is not
+			// progress: say that the record is still there.
+			if latest.Status == "pending" && latest.Attempts > 0 {
+				status, cleanupStatus, errorCategory = "recovery_required", "failed", "cleanup_delivery_failed"
+			}
 		}
 	}
 	duration := int64(0)
@@ -423,11 +457,18 @@ func dns01QualificationRunFromRows(runID string, present *dns01QualificationOutb
 		ID: runID, ConfigID: source.Payload.ConfigID, ConfigName: source.Payload.ConfigName,
 		Provider: source.Payload.Provider, Domain: source.Payload.Domain, RecordName: source.Payload.RecordName,
 		Status: status, Stage: stage, PropagationStatus: propagationStatus, CleanupStatus: cleanupStatus,
-		ErrorCategory: errorCategory, Attempts: attempts, StartedAt: started.Format(time.RFC3339), DurationMS: duration,
-		RecoverySteps: qualificationRecoverySteps(stage, cleanupStatus), SecretDataHandling: acmeDNS01QualificationSecretBoundary,
+		ErrorCategory: errorCategory, LookedAt: source.Payload.LookedAt, Attempts: attempts, StartedAt: started.Format(time.RFC3339), DurationMS: duration,
+		RecoverySteps: qualificationRecoverySteps(stage, cleanupStatus, source.Payload.RecordName), SecretDataHandling: acmeDNS01QualificationSecretBoundary,
 	}
 	if !completed.IsZero() {
 		run.CompletedAt = completed.Format(time.RFC3339)
+	}
+	answer := source.Answer
+	if len(cleanups) > 0 && cleanups[0].Answer != "" {
+		answer = cleanups[0].Answer
+	}
+	if answer != "" && run.Status != "passed" {
+		run.RecoverySteps = append([]string{"Last answer: " + answer}, run.RecoverySteps...)
 	}
 	return run
 }
@@ -442,7 +483,7 @@ func qualificationRun(id string, preview api.ACMEDNS01QualificationPreview, stat
 		Domain: preview.Domain, RecordName: preview.RecordName, Status: status, Stage: stage,
 		PropagationStatus: propagation, CleanupStatus: cleanup, ErrorCategory: category, Attempts: attempts,
 		StartedAt: started.Format(time.RFC3339), CompletedAt: completed.Format(time.RFC3339), DurationMS: duration,
-		RecoverySteps: qualificationRecoverySteps(stage, cleanup), SecretDataHandling: acmeDNS01QualificationSecretBoundary,
+		RecoverySteps: qualificationRecoverySteps(stage, cleanup, preview.RecordName), SecretDataHandling: acmeDNS01QualificationSecretBoundary,
 	}
 }
 
@@ -458,9 +499,10 @@ func qualificationFailureRun(id string, preview api.ACMEDNS01QualificationPrevie
 	return qualificationRun(id, preview, status, stage, propagation, cleanup, category, attempts, started, time.Now().UTC())
 }
 
-func qualificationRecoverySteps(stage, cleanup string) []string {
+func qualificationRecoverySteps(stage, cleanup, recordName string) []string {
 	if cleanup == "failed" {
 		return []string{
+			"The TXT record " + recordName + " may still be in the zone. trstctl keeps trying to remove it.",
 			"Repair the provider credential reference, provider permission, network route, or provider service named by server logs.",
 			"Use Retry cleanup on this qualification row. The server retains the exact probe recovery payload; do not paste a TXT value or token into the browser.",
 			"Confirm the TXT record is absent before starting another qualification or ACME order.",
@@ -516,6 +558,35 @@ func dns01CredentialReferenceFields(raw json.RawMessage) ([]string, bool) {
 	return fields, true
 }
 
+// missingDNS01CredentialReferences names the credential references that a
+// built-in provider needs and the config does not give.
+func missingDNS01CredentialReferences(provider string, config json.RawMessage, given []string) []string {
+	var settings struct {
+		AccessKeyID string `json:"access_key_id"`
+		TSIGKeyName string `json:"tsig_key_name"`
+	}
+	_ = json.Unmarshal(config, &settings)
+	needed := map[string][]string{
+		"route53": {"aws_secret_key_ref"}, "googledns": {"oauth_token_ref"}, "azuredns": {"aad_token_ref"},
+		"cloudflare": {"api_token_ref"}, "ns1": {"api_key_ref"}, "ultradns": {"bearer_token_ref"},
+		"akamai":  {"client_token_ref", "client_secret_ref", "access_token_ref"},
+		"acmedns": {"username_ref", "password_ref"},
+	}[provider]
+	if provider == "route53" && strings.TrimSpace(settings.AccessKeyID) == "" {
+		needed = append(needed, "aws_access_key_ref")
+	}
+	if provider == "rfc2136" && strings.TrimSpace(settings.TSIGKeyName) != "" {
+		needed = []string{"tsig_secret_ref"}
+	}
+	var missing []string
+	for _, field := range needed {
+		if !stringIn(field, given) {
+			missing = append(missing, field)
+		}
+	}
+	return missing
+}
+
 func normalizeDNS01QualificationDomain(raw string) (string, bool) {
 	domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
 	wildcard := strings.HasPrefix(domain, "*.")
@@ -552,3 +623,27 @@ func displayRecordName(name string) string {
 
 var _ orchestrator.Handler = (*servedACMEDNS01Automation)(nil)
 var _ api.ACMEDNS01QualificationService = (*Server)(nil)
+
+// describeTSIGKey reads the RFC 2136 secret and says how it will be used, or why
+// the provider could not sign an update.
+func (a *servedACMEDNS01Automation) describeTSIGKey(ctx context.Context, tenantID string, cfg store.ACMEDNS01ProviderConfig) (bool, string) {
+	var settings struct {
+		TSIGKeyName string `json:"tsig_key_name"`
+	}
+	_ = json.Unmarshal(cfg.Config, &settings)
+	configured, err := a.secretRef(ctx, tenantID, cfg.CredentialRefs, "tsig_secret_ref")
+	if err != nil {
+		return false, "The secret named by tsig_secret_ref cannot be read. Check that the reference names an existing secret."
+	}
+	defer secret.Wipe(configured)
+	named := strings.TrimSpace(settings.TSIGKeyName) != ""
+	switch {
+	case named && len(configured) == 0:
+		return false, "The TSIG key has a name and no secret. Set tsig_secret_ref under credential references."
+	case !named && len(configured) > 0:
+		return false, "The TSIG secret has no key name. Set tsig_key_name in the provider's configuration."
+	case !named:
+		return true, ""
+	}
+	return true, dnsrfc2136.DescribeTSIGKey(configured)
+}

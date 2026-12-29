@@ -24,6 +24,9 @@ env:
   GHCR_IMAGE: ghcr.io/${{ github.repository }}
   DOCKERHUB_IMAGE: docker.io/${{ vars.DOCKERHUB_ORG || 'trstctl' }}/trstctl
   NPM_AUDIT_VERSION: "11.16.0"
+  # The public half of the agent release key, which official agents trust. The
+  # private half is a secret that only the package job reads.
+  AGENT_RELEASE_PUBLIC_KEY_B64: ${{ vars.AGENT_RELEASE_PUBLIC_KEY_B64 }}
   # Decimal-byte cap for the exported runtime filesystem, shared with the
   # standard and FIPS CI gates. Five static binaries and the embedded console
   # serve every topology.
@@ -32,11 +35,57 @@ env:
   MAX_IMAGE_BYTES: "300000000"
 
 jobs:
+  # First and short: what only the owner can set, and what stops a release
+  # anyway, so that nobody learns it after hours of tests. A secret that lives
+  # in an environment is read from that environment, so the two environments
+  # are named by jobs of their own below.
+  settings:
+    name: release / check the owner's settings
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the installer that the guides pin is an earlier commit
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: false
+
+      # Alone in its step: nothing else that this job runs sees the key.
+      - name: Check the owner's settings
+        if: ${{ github.ref_type == 'tag' }}
+        env:
+          TRSTCTL_LICENSE_KEYS_B64: ${{ vars.TRSTCTL_LICENSE_KEYS_B64 }}
+          AGENT_RELEASE_PUBLIC_KEY_B64: ${{ vars.AGENT_RELEASE_PUBLIC_KEY_B64 }}
+          AGENT_RELEASE_PRIVATE_KEY: ${{ secrets.AGENT_RELEASE_PRIVATE_KEY }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TERRAFORM_GPG_PRIVATE_KEY: ${{ secrets.TERRAFORM_GPG_PRIVATE_KEY }}
+          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+          WINDOWS_CODESIGN_URL: ${{ vars.WINDOWS_CODESIGN_URL }}
+        run: python3 -I scripts/release/check-owner-settings.py "$GITHUB_REF_NAME"
+
+      - name: Check the paid code list, the guides' installer and the release evidence
+        if: ${{ !cancelled() && github.ref_type == 'tag' }}
+        run: |
+          set -euo pipefail
+          status=0
+          go run ./tools/paidcode -release || status=1
+          python3 -I scripts/release/check-public-installers.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --check-guides || status=1
+          python3 scripts/usability/verify-release-evidence.py --release-notes-text "trstctl ${GITHUB_REF_NAME}" || status=1
+          exit "$status"
+
   # v0.7 tags exercise the installer and Compose lanes. Full releases run the
   # captured soak, spine burst and served load gates. The exact commit must
   # also have all required main checks, including functional PAM and secrets.
   test:
     name: re-run test suite (gate the release)
+    needs: [settings]
     uses: ./.github/workflows/ci.yml
     with:
       release_gates: true
@@ -58,6 +107,7 @@ jobs:
   # looks for this draft and keeps it private until publish-release succeeds.
   draft-release:
     name: release / create draft GitHub release
+    needs: [settings]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -109,6 +159,7 @@ jobs:
 
   required-checks:
     name: required checks / live CI preflight
+    needs: [settings]
     runs-on: ubuntu-latest
     timeout-minutes: 90 # TEST-003 (waits for full CI/security contexts on the tag SHA)
     permissions:
@@ -132,6 +183,8 @@ jobs:
 
   release-evidence:
     name: release evidence / chaos
+    outputs:
+      hashes: ${{ steps.evidence.outputs.hashes }}
     runs-on: ubuntu-latest
     timeout-minutes: 65 # RUNOPS-007 (chaos under the race detector) + the eMudhra Part 3 trust audit (eight image builds)
     permissions:
@@ -155,6 +208,17 @@ jobs:
 
       - name: Download and verify Go modules
         run: scripts/ci/go-mod-download.sh && go mod verify
+
+      # A release without the vendor's license public key can never switch a
+      # paid feature on, and a release candidate may not hold paid code that
+      # still has to move.
+      - name: Require the license public keys and a finished paid code list
+        if: ${{ github.ref_type == 'tag' }}
+        env:
+          LICENSE_KEYS_B64: ${{ vars.TRSTCTL_LICENSE_KEYS_B64 }}
+        run: |
+          python3 scripts/release/check-license-keys.py --require
+          go run ./tools/paidcode -release
 
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -243,12 +307,19 @@ jobs:
           if-no-files-found: error
 
       - name: Publish chaos evidence to GitHub Release
+        id: evidence
         if: ${{ github.ref_type == 'tag' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
+          files="$RUNNER_TEMP/evidence.subjects"
+          scripts/release/slsa-subjects.sh files "$files" \
+            dist/release-evidence/trstctl-chaos-evidence.txt \
+            dist/release-evidence/npm-audit-dependency-surfaces.json \
+            dist/release-evidence/embedded-postgres-security-linux-amd64.tar.gz
+          echo "hashes=$(scripts/release/slsa-subjects.sh encode "$files")" >> "$GITHUB_OUTPUT"
           gh release upload "$GITHUB_REF_NAME" dist/release-evidence/trstctl-chaos-evidence.txt --clobber
           gh release upload "$GITHUB_REF_NAME" dist/release-evidence/npm-audit-dependency-surfaces.json --clobber
           gh release upload "$GITHUB_REF_NAME" dist/release-evidence/embedded-postgres-security-linux-amd64.tar.gz --clobber
@@ -296,6 +367,7 @@ jobs:
           python3 scripts/release/standalone-bundle.py "$GITHUB_REF_NAME" "$PLATFORM" dist/standalone
           prefix="trstctl_${GITHUB_REF_NAME#v}_${PLATFORM}"
           echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/standalone-inventory"
           tar -xzf "dist/standalone/${prefix}.tar.gz" -C "$RUNNER_TEMP/standalone-inventory"
       - name: Inventory the extracted binaries
@@ -310,9 +382,12 @@ jobs:
         working-directory: dist/standalone
         env:
           PREFIX: ${{ steps.bundle.outputs.prefix }}
+          PLATFORM: ${{ matrix.platform }}
+          BUNDLE_COMMIT: ${{ steps.bundle.outputs.commit }}
         run: |
           set -euo pipefail
-          jq -e '.bomFormat == "CycloneDX" and (.components | length > 0)' "${PREFIX}.cdx.json"
+          python3 "$GITHUB_WORKSPACE/scripts/release/standalone-inventory.py" "$GITHUB_REF_NAME" "$PLATFORM" "$BUNDLE_COMMIT" "$PREFIX"
+          jq -e --arg tag "$GITHUB_REF_NAME" '.bomFormat == "CycloneDX" and (.components | length > 0) and .metadata.component.name == "trstctl" and .metadata.component.version == $tag' "${PREFIX}.cdx.json"
           shasum -a 256 "${PREFIX}.tar.gz" "${PREFIX}.cdx.json" > "${PREFIX}_SHA256SUMS"
       - name: Build and run the pinned SLSA verifier for Intel macOS
         if: matrix.platform == 'darwin_amd64'
@@ -663,6 +738,21 @@ jobs:
       - name: Install the pinned nfpm
         run: TRSTCTL_NFPM_INSTALL_DIR="${RUNNER_TEMP}/nfpm" scripts/release/install-nfpm.sh
 
+      # Fails the release when no official agent release key is set: agents
+      # built without one would trust no publisher.
+      - name: Set the agent release signing key
+        env:
+          AGENT_RELEASE_PRIVATE_KEY: ${{ secrets.AGENT_RELEASE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$AGENT_RELEASE_PRIVATE_KEY" ] || [ -z "$AGENT_RELEASE_PUBLIC_KEY_B64" ]; then
+            echo "::error::set the AGENT_RELEASE_PRIVATE_KEY secret and the AGENT_RELEASE_PUBLIC_KEY_B64 variable (docs/install.md, Official agent builds)"
+            exit 1
+          fi
+          ( umask 077; printf '%s\n' "$AGENT_RELEASE_PRIVATE_KEY" >"${RUNNER_TEMP}/agent-release.key" )
+          echo "AGENT_RELEASE_KEY_FILE=${RUNNER_TEMP}/agent-release.key" >> "$GITHUB_ENV"
+          echo "TRSTCTL_REQUIRE_AGENT_KEY=1" >> "$GITHUB_ENV"
+
       - name: Build the exact-commit Linux packages
         env:
           TRSTCTL_NFPM: ${{ runner.temp }}/nfpm/nfpm
@@ -839,6 +929,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: false
+
+      - name: Download and verify Go modules
+        run: scripts/ci/go-mod-download.sh && go mod verify
+
       - name: Verify and package the composite Action
         run: |
           set -euo pipefail
@@ -945,6 +1044,9 @@ jobs:
           build-args: |
             BUILD_IMAGE=${{ steps.hsm_basedigest.outputs.build_ref }}
             BASE_IMAGE=${{ steps.hsm_basedigest.outputs.runtime_ref }}
+            VERSION=${{ steps.hsm_tags.outputs.version }}
+            COMMIT=${{ github.sha }}
+            LICENSE_KEYS_B64=${{ vars.TRSTCTL_LICENSE_KEYS_B64 }}
 
       - name: Generate HSM signer CycloneDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
@@ -1044,6 +1146,9 @@ jobs:
           build-args: |
             BUILD_IMAGE=${{ steps.agent_basedigest.outputs.build_ref }}
             BASE_IMAGE=${{ steps.agent_basedigest.outputs.runtime_ref }}
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
+            AGENT_RELEASE_PUBLIC_KEY_B64=${{ env.AGENT_RELEASE_PUBLIC_KEY_B64 }}
 
       - name: Generate PKCS#11 agent CycloneDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
@@ -1115,6 +1220,9 @@ jobs:
           context: .
           file: deploy/docker/Dockerfile.${{ matrix.service }}
           platforms: linux/amd64,linux/arm64
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
           outputs: type=image,name=${{ env.GHCR_IMAGE }},push-by-digest=true,name-canonical=true,push=true,rewrite-timestamp=true
           provenance: true
       - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3.9.1
@@ -1162,14 +1270,22 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # full history for `git describe` and commit timestamps
+          fetch-depth: 0 # verify the triggering tag and read commit timestamps
 
       - name: Resolve reproducible build metadata
         id: meta
         run: |
+          set -euo pipefail
+          # Several release tags can name one commit. Stamp the one being published.
+          commit="$(git rev-parse HEAD)"
+          tagged="$(git rev-parse --verify "refs/tags/${GITHUB_REF_NAME}^{commit}")"
+          if [[ "$tagged" != "$commit" ]] || ! git diff --quiet HEAD --; then
+            echo "::error::Control image checkout differs from the requested tag." >&2
+            exit 1
+          fi
           {
-            echo "version=$(git describe --tags --always --dirty)"
-            echo "commit=$(git rev-parse --short=12 HEAD)"
+            echo "version=$GITHUB_REF_NAME"
+            echo "commit=${commit:0:12}"
             echo "date=$(git show -s --format=%cI HEAD)"
           } >> "$GITHUB_OUTPUT"
           # Pin file/layer timestamps to the commit for a reproducible image.
@@ -1258,6 +1374,7 @@ jobs:
             BUILD_IMAGE=${{ steps.basedigest.outputs.build_ref }}
             BASE_IMAGE=${{ steps.basedigest.outputs.runtime_ref }}
             LICENSE_KEYS_B64=${{ vars.TRSTCTL_LICENSE_KEYS_B64 }}
+            AGENT_RELEASE_PUBLIC_KEY_B64=${{ env.AGENT_RELEASE_PUBLIC_KEY_B64 }}
           tags: trstctl:sizecheck
 
       - name: Enforce the image size budget
@@ -1307,6 +1424,7 @@ jobs:
             BUILD_IMAGE=${{ steps.basedigest.outputs.build_ref }}
             BASE_IMAGE=${{ steps.basedigest.outputs.runtime_ref }}
             LICENSE_KEYS_B64=${{ vars.TRSTCTL_LICENSE_KEYS_B64 }}
+            AGENT_RELEASE_PUBLIC_KEY_B64=${{ env.AGENT_RELEASE_PUBLIC_KEY_B64 }}
           # Rewrite layer timestamps to SOURCE_DATE_EPOCH for reproducibility.
           outputs: type=image,rewrite-timestamp=true
           tags: ${{ steps.tags.outputs.tags }}
@@ -1472,7 +1590,13 @@ jobs:
           set -euo pipefail
           export TRSTCTL_RELEASE_DIR="$PWD/compose-download" TRSTCTL_INSTALL_DIR="$RUNNER_TEMP/compose-eval"
           bash scripts/install-standalone.sh --compose "$GITHUB_REF_NAME"
+          commit="$(git rev-parse HEAD)"
           cd "$TRSTCTL_INSTALL_DIR/compose"
+          running="$(docker compose exec -T trstctl /usr/local/bin/trstctl --version)"
+          if [[ "$running" != "trstctl $GITHUB_REF_NAME (commit ${commit:0:12},"* ]]; then
+            echo "::error::The running Compose control plane does not identify this tag and commit." >&2
+            exit 1
+          fi
           docker compose exec -T trstctl /usr/local/bin/trstctl setup-link | grep -E '^https://(127\.0\.0\.1|localhost):8443/setup#code=[^[:space:]]+$' >/dev/null
           docker compose cp trstctl:/public-trust/control-plane.crt public.crt
           curl --fail --silent --cacert public.crt https://localhost:8443/healthz | jq -e '.status == "ok"'
@@ -1484,6 +1608,76 @@ jobs:
             cd "$stack"
             docker compose --env-file .env -f compose.yaml down --volumes
           fi
+
+  # The images hold packages under the GPL and LGPL. Their exact source goes
+  # onto the release page beside them, so that somebody without internet access
+  # gets it from the same place as the images.
+  os-sources:
+    name: image sources / collect + attach
+    if: ${{ github.ref_type == 'tag' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [image, hsm-signer-image, agent-pkcs11-image, compose-data-images]
+    permissions:
+      contents: write # attach the archive to the draft release
+      packages: read
+    outputs:
+      slsa_subjects: ${{ steps.slsa_subjects.outputs.encoded }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Collect the source of the GPL and LGPL packages in the images
+        run: |
+          set -euo pipefail
+          scripts/release/os-sources.py --platform linux/amd64 --platform linux/arm64 \
+            "$GITHUB_REF_NAME" dist/os-sources \
+            "${GHCR_IMAGE}:${GITHUB_REF_NAME}" \
+            "${GHCR_IMAGE}-signer-hsm:${GITHUB_REF_NAME}" \
+            "${GHCR_IMAGE}-agent-pkcs11:${GITHUB_REF_NAME}" \
+            "${GHCR_IMAGE}:eval-postgres-${GITHUB_REF_NAME}" \
+            "${GHCR_IMAGE}:eval-nats-${GITHUB_REF_NAME}"
+
+      - name: Compute SLSA subjects (image sources)
+        id: slsa_subjects
+        run: |
+          set -euo pipefail
+          subject_file="${RUNNER_TEMP}/trstctl-os-sources.subjects"
+          scripts/release/slsa-subjects.sh files "$subject_file" dist/os-sources/*
+          echo "encoded=$(scripts/release/slsa-subjects.sh encode "$subject_file")" >> "$GITHUB_OUTPUT"
+
+      - name: Attach the image sources to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Upload to the draft release the draft-release job created; nothing here creates or publishes it.
+          gh release upload "$GITHUB_REF_NAME" dist/os-sources/* --clobber
+
+  os-sources-provenance:
+    name: slsa / image sources provenance
+    needs: [os-sources]
+    if: ${{ github.ref_type == 'tag' }}
+    permissions:
+      contents: write
+      id-token: write
+      actions: read
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
+    with:
+      compile-generator: true
+      base64-subjects: ${{ needs.os-sources.outputs.slsa_subjects }}
+      provenance-name: trstctl-os-sources.intoto.jsonl
+      upload-assets: true
+      draft-release: "true"
+      upload-tag-name: ${{ github.ref_name }}
 
   # The privileged agent runs as a LocalSystem Windows service / root systemd unit
   # on customer infrastructure and holds an mTLS identity to the control plane, so
@@ -1502,6 +1696,7 @@ jobs:
     outputs:
       slsa_subjects: ${{ steps.slsa_subjects.outputs.encoded }}
       distribution: ${{ steps.downloads.outputs.distribution }}
+      signed: ${{ steps.downloads.outputs.signed }}
     permissions:
       contents: write # create/update the tag's GitHub Release assets
       id-token: write # remote Authenticode signer authenticates this job by OIDC
@@ -1576,7 +1771,7 @@ jobs:
       - name: Verify the checksum manifest
         run: |
           set -euo pipefail
-          for art in dist/trstctl-agent.exe dist/trstctl-agent.msi dist/SHA256SUMS; do
+          for art in dist/trstctl-agent.exe dist/trstctl-agent.msi dist/trstctl-agent-windows-licenses.zip dist/SHA256SUMS; do
             test -s "$art"
           done
           ( cd dist && sha256sum -c SHA256SUMS )
@@ -1599,6 +1794,15 @@ jobs:
             exit 1
           fi
           cmp dist/trstctl-agent.exe "${files[0]}"
+          # The installer and the zip carry the same license files.
+          unzip -q -d "$extracted/zip" dist/trstctl-agent-windows-licenses.zip
+          for legal in "$extracted/zip/licenses/"*; do
+            installed="$(find "$extracted" -type f -path "*/trstctl/licenses/$(basename "$legal")" -print)"
+            if [[ -z "$installed" ]] || ! cmp "$legal" "$installed"; then
+              echo "::error::the MSI does not install the license file $(basename "$legal")"
+              exit 1
+            fi
+          done
 
       - name: Compute SLSA subjects (Windows agent assets)
         id: slsa_subjects
@@ -1608,6 +1812,7 @@ jobs:
           scripts/release/slsa-subjects.sh files "$subject_file" \
             dist/trstctl-agent.exe \
             dist/trstctl-agent.msi \
+            dist/trstctl-agent-windows-licenses.zip \
             dist/SHA256SUMS
           echo "encoded=$(scripts/release/slsa-subjects.sh encode "$subject_file")" >> "$GITHUB_OUTPUT"
 
@@ -1628,6 +1833,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" \
             dist/trstctl-agent.exe \
             dist/trstctl-agent.msi \
+            dist/trstctl-agent-windows-licenses.zip \
             dist/SHA256SUMS \
             --clobber
 
@@ -1639,7 +1845,7 @@ jobs:
         run: |
           set -euo pipefail
           assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
-          for name in trstctl-agent.exe trstctl-agent.msi SHA256SUMS; do
+          for name in trstctl-agent.exe trstctl-agent.msi trstctl-agent-windows-licenses.zip SHA256SUMS; do
             present=false
             if grep -Fxq "$name" <<<"$assets"; then present=true; fi
             if [[ "$present" != "$SIGNED" ]]; then
@@ -1647,6 +1853,7 @@ jobs:
               exit 1
             fi
           done
+          echo "signed=$SIGNED" >> "$GITHUB_OUTPUT"
           if [[ "$SIGNED" == true ]]; then
             echo 'distribution=The Windows agent executable and MSI carry verified Authenticode signatures and are attached.' >> "$GITHUB_OUTPUT"
           else
@@ -1706,8 +1913,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/spire
-          VERSION="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
-          COMMIT="$(git rev-parse --short=12 HEAD)"
+          commit="$(git rev-parse HEAD)"
+          tagged="$(git rev-parse --verify "refs/tags/${GITHUB_REF_NAME}^{commit}")"
+          if [[ "$tagged" != "$commit" ]] || ! git diff --quiet HEAD --; then
+            echo "::error::SPIRE plugin checkout differs from the requested tag." >&2
+            exit 1
+          fi
+          VERSION="$GITHUB_REF_NAME"
+          COMMIT="${commit:0:12}"
           DATE="$(git show -s --format=%cI HEAD)"
           LDFLAGS="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=${VERSION} -X trstctl.com/trstctl/internal/buildinfo.commit=${COMMIT} -X trstctl.com/trstctl/internal/buildinfo.date=${DATE}"
           for arch in amd64 arm64; do
@@ -1719,6 +1932,20 @@ jobs:
           ( cd dist/spire && sha256sum trstctl-spire-upstream-authority-linux-* > trstctl-spire-upstream-authority-SHA256SUMS )
           ( cd dist/spire && sha256sum -c trstctl-spire-upstream-authority-SHA256SUMS )
 
+      # The plugin is downloaded as a plain program, so its license files travel
+      # beside it, written from both builds.
+      - name: Package the license files of the plugin
+        run: |
+          set -euo pipefail
+          scripts/release/legal-files.sh "$GITHUB_REF_NAME" dist/spire-licenses \
+            dist/spire/trstctl-spire-upstream-authority-linux-amd64 \
+            dist/spire/trstctl-spire-upstream-authority-linux-arm64
+          scripts/release/legal-archive.py dist/spire-licenses dist/spire/trstctl-spire-upstream-authority-licenses.tar.gz
+          cd dist/spire
+          sha256sum trstctl-spire-upstream-authority-linux-* trstctl-spire-upstream-authority-licenses.tar.gz \
+            > trstctl-spire-upstream-authority-SHA256SUMS
+          sha256sum -c trstctl-spire-upstream-authority-SHA256SUMS
+
       - name: Compute SLSA subjects (SPIRE plugin assets)
         id: slsa_subjects
         run: |
@@ -1727,6 +1954,7 @@ jobs:
           scripts/release/slsa-subjects.sh files "$subject_file" \
             dist/spire/trstctl-spire-upstream-authority-linux-amd64 \
             dist/spire/trstctl-spire-upstream-authority-linux-arm64 \
+            dist/spire/trstctl-spire-upstream-authority-licenses.tar.gz \
             dist/spire/trstctl-spire-upstream-authority-SHA256SUMS
           echo "encoded=$(scripts/release/slsa-subjects.sh encode "$subject_file")" >> "$GITHUB_OUTPUT"
 
@@ -1743,6 +1971,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" \
             dist/spire/trstctl-spire-upstream-authority-linux-amd64 \
             dist/spire/trstctl-spire-upstream-authority-linux-arm64 \
+            dist/spire/trstctl-spire-upstream-authority-licenses.tar.gz \
             dist/spire/trstctl-spire-upstream-authority-SHA256SUMS \
             --clobber
 
@@ -1752,7 +1981,7 @@ jobs:
         run: |
           set -euo pipefail
           assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
-          for name in trstctl-spire-upstream-authority-linux-amd64 trstctl-spire-upstream-authority-linux-arm64 trstctl-spire-upstream-authority-SHA256SUMS; do
+          for name in trstctl-spire-upstream-authority-linux-amd64 trstctl-spire-upstream-authority-linux-arm64 trstctl-spire-upstream-authority-licenses.tar.gz trstctl-spire-upstream-authority-SHA256SUMS; do
             if ! grep -qx "$name" <<<"$assets"; then
               echo "::error::GitHub Release $GITHUB_REF_NAME is missing SPIRE plugin asset $name"
               exit 1
@@ -1902,6 +2131,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: false
+
+      - name: Download and verify Go modules
+        run: scripts/ci/go-mod-download.sh && go mod verify
+
       # The hash lock is compiled for this Python and platform (C0021).
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
@@ -1923,6 +2161,11 @@ jobs:
             -r scripts/release/python-sdk-release-requirements.txt
           sed -i "s/^version = \"[^\"]*\"/version = \"${VERSION}\"/" clients/sdk/python/pyproject.toml
           grep -q "^version = \"${VERSION}\"" clients/sdk/python/pyproject.toml
+          # The wheel and the source archive carry the license of clients/ and
+          # where their source is; setuptools takes both names up by itself.
+          scripts/release/legal-files.sh "$GITHUB_REF_NAME" dist/python-legal --client --source-only
+          cp dist/python-legal/LICENSE clients/sdk/python/LICENSE
+          cp dist/python-legal/SOURCE.txt clients/sdk/python/NOTICE.source.txt
           python3 -m build --no-isolation --outdir dist/python clients/sdk/python
           python3 -m twine check dist/python/*
 
@@ -2082,6 +2325,15 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.26.12" # = go.mod toolchain line (docs/ci_test_lanes_test.go keeps them equal)
+          cache: false
+
+      - name: Download and verify Go modules
+        run: scripts/ci/go-mod-download.sh && go mod verify
+
       # C0021: helm from its official archive, checked against a committed
       # SHA-256 before it runs.
       - name: Set up Helm
@@ -2170,6 +2422,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30 # Includes signed-out downloads of the complete release after publication.
     needs:
+      - settings
       - draft-release
       - test
       - required-checks
@@ -2207,6 +2460,8 @@ jobs:
       - sdk-packages-provenance
       - helm-chart
       - helm-chart-provenance
+      - os-sources
+      - os-sources-provenance
     permissions:
       contents: write # publish the draft release
     steps:
@@ -2274,6 +2529,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.draft-release.outputs.release_id }}
+          CONTROL_DIGEST: ${{ needs.image.outputs.image_digest }}
+          WINDOWS_SIGNED: ${{ needs.agent-windows.outputs.signed }}
+          EVIDENCE_HASHES: ${{ needs.release-evidence.outputs.hashes }}
+          SLSA_TRSTCTL_STANDALONE: ${{ needs.standalone-upload.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_CLI: ${{ needs.cli-client.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_AGENT_UNIX: ${{ needs.agent-unix.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_OS_PACKAGES: ${{ needs.os-packages.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_AGENT_MACOS: ${{ needs.agent-macos-pkg.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_GITHUB_ACTION: ${{ needs.github-action.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_CONTAINER_AND_MANIFEST: ${{ needs.compose-manifest.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_AGENT_WINDOWS: ${{ needs.agent-windows.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_SPIRE_UPSTREAM_AUTHORITY: ${{ needs.spire-upstream-authority.outputs.slsa_subjects }}
+          SLSA_TERRAFORM_PROVIDER_TRSTCTL: ${{ needs.terraform-provider.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_PYTHON_SDK: ${{ needs.python-sdk.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_SDK_PACKAGES: ${{ needs.sdk-packages.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_HELM_CHART: ${{ needs.helm-chart.outputs.slsa_subjects }}
+          SLSA_TRSTCTL_OS_SOURCES: ${{ needs.os-sources.outputs.slsa_subjects }}
         run: |
           set -euo pipefail
           [ -n "${RELEASE_ID}" ]
@@ -2294,6 +2566,7 @@ jobs:
           gh api --paginate "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?per_page=100" |
             jq -s '[.[][] | {name, size, digest, state}]' > "$manifest"
           jq -e 'length > 0 and all(.[]; .state == "uploaded" and .size > 0 and (.digest | test("^sha256:[a-f0-9]{64}$")))' "$manifest" >/dev/null
+          python3 -I scripts/release/check-draft-subjects.py "$manifest"
           assets="$(jq -r '.[].name' "$manifest")"
           scripts/release/check-standalone-downloads.sh "$GITHUB_REF_NAME" <<<"$assets"
           missing=0
@@ -2315,13 +2588,19 @@ jobs:
             trstctl-sdk-packages.intoto.jsonl \
             "trstctl-${GITHUB_REF_NAME#v}.tgz" \
             "trstctl-${GITHUB_REF_NAME#v}.tgz.sha256" \
-            trstctl-helm-chart.intoto.jsonl; do
+            trstctl-helm-chart.intoto.jsonl \
+            trstctl-os-sources.intoto.jsonl \
+            "trstctl_${GITHUB_REF_NAME#v}_os-source.tar.gz" \
+            "trstctl-agent-releases_${GITHUB_REF_NAME#v}.tar.gz"; do
             if ! grep -Fqx -- "$name" <<<"$assets"; then
               echo "::error::draft release ${GITHUB_REF_NAME} is missing ${name}; not publishing"
               missing=1
             fi
           done
           exit "$missing"
+
+      - name: Verify the public installer pinned by the three guides
+        run: python3 -I scripts/release/check-public-installers.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --check-guides
 
       - name: Save the draft inventory for signed-out checks
         if: ${{ steps.published.outputs.verify_only != 'true' }}

@@ -5,7 +5,10 @@
 // events, but the schema objects themselves have no datastore dependency.
 package scim
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 const ContentType = "application/scim+json"
 
@@ -48,8 +51,32 @@ type User struct {
 	Name        *Name    `json:"name,omitempty"`
 	DisplayName string   `json:"displayName,omitempty"`
 	Emails      []Email  `json:"emails,omitempty"`
-	Active      bool     `json:"active"`
+	Active      Flag     `json:"active"`
 	Meta        *Meta    `json:"meta,omitempty"`
+}
+
+// Flag is a SCIM boolean. Some directories send it as a string ("False"), and a
+// deactivation in that spelling has to be heard as one.
+type Flag bool
+
+// UnmarshalJSON reads true and false, with or without quotes and in any case.
+func (f *Flag) UnmarshalJSON(raw []byte) error {
+	value, err := parseSCIMBool(raw)
+	*f = Flag(value)
+	return err
+}
+
+// FullName is the person's name to show. A directory may send it whole or in parts.
+func (u User) FullName() string {
+	switch {
+	case u.DisplayName != "":
+		return u.DisplayName
+	case u.Name == nil:
+		return ""
+	case u.Name.Formatted != "":
+		return u.Name.Formatted
+	}
+	return strings.TrimSpace(u.Name.GivenName + " " + u.Name.FamilyName)
 }
 
 func (u User) PrimaryEmail() string {

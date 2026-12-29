@@ -14,7 +14,7 @@ import (
 )
 
 // TestINT04_LicensedOutboxFactory_DrivesMint proves the server-registration path
-// (INT-04): the PCAS licensed-outbox handler — built via the factory the control-plane
+// (INT-04): the PCAS outbox handler — built via the factory the control-plane
 // attach seam registers with the signer client as the minter — routes a
 // pcas.succession-request message to a real mint over the signer transport, recorded
 // and high-water advanced, over real Postgres. This is the production caller for the

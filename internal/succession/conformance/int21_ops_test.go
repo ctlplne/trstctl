@@ -22,7 +22,7 @@ const int21TenantB = "33333333-3333-3333-3333-333333333333"
 // PCAS-WIRING-DESIGN INT-21. It does not pretend to be a full benchmark; it proves
 // the operational invariants a release gate can check deterministically:
 // multi-tenant request bursts enqueue bounded durable outbox work, the outbox drains
-// through the licensed production handler, duplicate redelivery is exactly-once, and
+// through the production handler, duplicate redelivery is exactly-once, and
 // the shipped feature metrics receive PCAS mint/publish signals.
 func TestINT21_PCASOpsSLOBackpressureAndCrash(t *testing.T) {
 	st := startINT20Stack(t)

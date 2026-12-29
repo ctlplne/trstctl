@@ -46,6 +46,20 @@ func (c *ownedNotificationChannel) AddressesRecipients() bool {
 	return ok && rc.AddressesRecipients()
 }
 
+// Preserve the dispatcher's stable outbox identity across the ownership
+// wrapper. Legacy channels only implement Notify.
+func (c *ownedNotificationChannel) NotifyDelivery(ctx context.Context, alert notify.Alert, receipt notify.NotificationDeliveryReceipt) error {
+	if sender, ok := c.notifier.(notify.DeliveryNotifier); ok {
+		return sender.NotifyDelivery(ctx, alert, receipt)
+	}
+	return c.notifier.Notify(ctx, alert)
+}
+
+func (c *ownedNotificationChannel) AcceptsNamedAddress(email string) bool {
+	policy, ok := c.notifier.(notify.NamedAddressPolicy)
+	return ok && policy.AcceptsNamedAddress(email)
+}
+
 func (c *ownedNotificationChannel) Close() {
 	if c == nil {
 		return
@@ -59,6 +73,22 @@ func (c *ownedNotificationChannel) Close() {
 
 func newNotificationChannelOwnership() *notificationChannelOwnership {
 	return &notificationChannelOwnership{known: make(map[*ownedNotificationChannel]struct{})}
+}
+
+// Compute the revisions after edition attachment, before either producer
+// or worker can start. Inspect the very instances that will send alerts.
+func (o *notificationChannelOwnership) bindTests(kek sealKeyWrapper) (notify.ChannelTestBindings, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var mac func([]byte, []byte) ([]byte, error)
+	if key, ok := kek.(secretCommandMAC); ok {
+		mac = key.KeyedDigest
+	}
+	channels := make([]notify.Notifier, 0, len(o.channels))
+	for _, ch := range o.channels {
+		channels = append(channels, ch.notifier)
+	}
+	return notify.BindServerChannelTests(channels, mac)
 }
 
 // adopt records every channel currently present in Deps and returns the complete

@@ -313,7 +313,7 @@ func (b *backend) setAuth(r *http.Request) {
 }
 
 func apiError(status int, _ []byte) error {
-	return fmt.Errorf("globalsign: api error %d", status)
+	return ca.WithStatus(status, fmt.Errorf("globalsign: api error %d", status))
 }
 
 func assembleChain(cert, chain string) ([]byte, error) {

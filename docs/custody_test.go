@@ -98,7 +98,7 @@ func TestSPIFFECustodyRowsFollowBothProductionSockets(t *testing.T) {
 	agentSocket := goFunction(t, "../cmd/trstctl-agent/workloadchannel.go", "startWorkloadAPI")
 	requireCall(t, agentSocket, "workloadapi.New",
 		"the host listener must be the agent Workload API implementation")
-	hostFetch := goFunction(t, "../internal/agent/workloadapi/server.go", "FetchX509SVID")
+	hostFetch := goFunction(t, "../internal/agent/workloadapi/server.go", "mint")
 	requireCallBefore(t, hostFetch, "crypto.GenerateLockedKey", "s.up.FetchWorkloadSVID",
 		"the host must generate the SVID key before asking the control plane to sign its public half")
 

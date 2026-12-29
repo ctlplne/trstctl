@@ -49,6 +49,10 @@ func TestSecretInventoryReachesTheLastPage(t *testing.T) {
 		}
 		return page.Next
 	}
+	// A search covers the whole inventory, whatever the case of the text.
+	if read("?limit=5&q=STORE-20", 20, 1) != "" || read("?limit=20&q=store", 0, 20) == "" {
+		t.Fatal("the search did not page through its matches")
+	}
 	next := read("?limit=20", 0, 20)
 	if next == "" {
 		t.Fatal("21 saved secrets, first 20 returned with no continuation")
@@ -69,6 +73,7 @@ func TestSecretInventoryReachesTheLastPage(t *testing.T) {
 	if read("?limit=20&cursor="+url.QueryEscape(next), 20, 1) != "" {
 		t.Fatal("final page offered a continuation")
 	}
+	read("?q=private", 0, 0)
 	for _, bad := range []string{"!invalid", "AA", "AAE", "wA"} {
 		code, body := secretsReq(t, h, http.MethodGet, base+"?cursor="+bad, who, nil)
 		secret.Wipe(body)

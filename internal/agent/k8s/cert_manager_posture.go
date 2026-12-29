@@ -5,9 +5,14 @@ package k8s
 import (
 	"encoding/base64"
 	"encoding/pem"
+	"strconv"
 
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 )
+
+// certificateRequestRevision is the annotation with which cert-manager numbers the requests of
+// one Certificate.
+const certificateRequestRevision = "cert-manager.io/certificate-revision"
 
 // certManagerRequestPosture observes the API server's CertificateRequest
 // status. A name or SAN is never used as an ownership claim: the only parent
@@ -21,6 +26,9 @@ func certManagerRequestPosture(cr map[string]any, backed bool, issuerGroup strin
 	}
 	resource := postureResource(cr)
 	meta, _ := cr["metadata"].(map[string]any)
+	resource.created = stringField(meta, "creationTimestamp")
+	annotations, _ := meta["annotations"].(map[string]any)
+	resource.revision, _ = strconv.ParseInt(stringField(annotations, certificateRequestRevision), 10, 64)
 	if owners, ok := meta["ownerReferences"].([]any); ok {
 		for _, entry := range owners {
 			owner, _ := entry.(map[string]any)

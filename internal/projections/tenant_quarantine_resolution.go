@@ -188,48 +188,31 @@ func (q *tenantPoisonQuarantine) resolutionSkips(e events.Event) bool {
 		!isKeyStateMutationEventType(e.Type)
 }
 
-// durablyQuarantined reads the tenant's marker. A rebuild from the start of
-// history (clearResolved) treats a marker whose failed event is resolved as
-// absent and deletes it in the rebuild transaction, so the marker and the
-// re-derived tenant rows commit together.
+// durablyQuarantined reads the tenant's marker. A rebuild ignores the markers that
+// it found before its transaction: it is about to judge each of them again.
 func (q *tenantPoisonQuarantine) durablyQuarantined(ctx context.Context, tx pgx.Tx, tenantID string) (bool, error) {
-	if !q.clearResolved || len(q.resolved[tenantID]) == 0 {
-		if tx == nil {
-			return q.store.ProjectionTenantQuarantined(ctx, tenantID)
-		}
+	if tx != nil {
 		return q.store.ProjectionTenantQuarantinedTx(ctx, tx, tenantID)
 	}
-	if tx == nil {
-		if q.cleared[tenantID] {
-			return false, nil
-		}
-		seq, _, found, err := q.store.ProjectionTenantQuarantineMarker(ctx, tenantID)
-		if err != nil || !found {
-			return false, err
-		}
-		if !q.resolved[tenantID][seq] {
-			return true, nil
-		}
-		q.markCleared(tenantID)
+	if q.rejudge {
 		return false, nil
 	}
-	seq, _, found, err := q.store.ProjectionTenantQuarantineMarkerTx(ctx, tx, tenantID)
-	if err != nil || !found {
-		return false, err
-	}
-	if !q.resolved[tenantID][seq] {
-		return true, nil
-	}
-	if err := q.store.DeleteProjectionTenantQuarantineTx(ctx, tx, tenantID); err != nil {
-		return false, err
-	}
-	q.markCleared(tenantID)
-	return false, nil
+	return q.store.ProjectionTenantQuarantined(ctx, tenantID)
 }
 
-func (q *tenantPoisonQuarantine) markCleared(tenantID string) {
-	if q.cleared == nil {
-		q.cleared = make(map[string]bool)
+// startRejudging removes every marker on the rebuild's transaction and records the
+// ones that the checks before it found. Replay records every other one again as it
+// reaches a record that still cannot be applied.
+func (q *tenantPoisonQuarantine) startRejudging(ctx context.Context, tx pgx.Tx) error {
+	if err := q.store.DeleteAllProjectionTenantQuarantinesTx(ctx, tx); err != nil {
+		return err
 	}
-	q.cleared[tenantID] = true
+	q.known = make(map[string]bool)
+	for _, marker := range q.found {
+		if err := q.record(ctx, tx, marker.TenantID, marker.FailedSequence, marker.ReasonCode); err != nil {
+			return err
+		}
+		q.known[marker.TenantID] = true
+	}
+	return nil
 }

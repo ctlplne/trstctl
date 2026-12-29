@@ -9,3 +9,4 @@ src/lib/api-types.gen.ts
 src/lib/feature-contracts.gen.ts
 test-results/
 playwright-report/
+.build-report/

@@ -94,7 +94,9 @@ func TestUpstreamARIShortLeafReservesDeliverySweep(t *testing.T) {
 		t.Run(observation.Status, func(t *testing.T) {
 			sweep := end.Add(-62 * time.Second)
 			reason, due := upstreamARIRenewalReason(cert, observation, sweep, sweep.Add(30*24*time.Hour), defaultLifecycleSchedulerInterval)
-			if !due || !strings.HasPrefix(reason, lifecycleFixedRenewalReasonPrefix) {
+			// A ready window is planned before its last sixth, so the delivery reserve no
+			// longer depends on the expiry fallback; a queued one still does.
+			if !due || observation.Status == "queued" && !strings.HasPrefix(reason, lifecycleFixedRenewalReasonPrefix) {
 				t.Fatalf("needed expiry fallback with 62s remaining, next sweep leaves only 2s. due=%v reason=%q", due, reason)
 			}
 		})
@@ -125,5 +127,37 @@ func TestUpstreamARIFallbackTracksSweepCadence(t *testing.T) {
 				t.Fatal("missed the start of the expiry reserve")
 			}
 		})
+	}
+}
+
+// A CA window as long as the certificate itself must not renew a fresh certificate again,
+// nor leave the renewal to its last seconds. A window with an explanation, or one that has
+// ended, is followed at once.
+func TestPlannedARIRenewalStaysBetweenHalfLifeAndTheLastSixth(t *testing.T) {
+	start := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	for _, lifetime := range []time.Duration{16 * time.Minute, 90 * 24 * time.Hour} {
+		end := start.Add(lifetime)
+		observation := store.ACMEUpstreamARI{Status: "ready", AuthorityID: "pebble", WindowStart: &start, WindowEnd: &end}
+		for _, serial := range "0123456789abcdef" {
+			cert := store.Certificate{Fingerprint: strings.Repeat(string(serial), 64), NotBefore: &start, NotAfter: &end}
+			at, because := plannedARIRenewal(cert, observation, start)
+			if at.Before(start.Add(lifetime/2)) || at.After(end.Add(-lifetime/6)) || !strings.Contains(because, "the CA suggests") {
+				t.Fatalf("%s %c: planned %s (%s)", lifetime, serial, at.Sub(start), because)
+			}
+			if again, _ := plannedARIRenewal(cert, observation, start.Add(time.Second)); !again.Equal(at) {
+				t.Fatalf("the choice moved from %s to %s", at, again)
+			}
+		}
+		firstTenth := start.Add(lifetime / 10)
+		must := observation
+		must.WindowEnd, must.ExplanationURL = &firstTenth, "https://ca.example.test/why"
+		cert := store.Certificate{Fingerprint: strings.Repeat("a", 64), NotBefore: &start, NotAfter: &end}
+		if at, _ := plannedARIRenewal(cert, must, start); at.After(firstTenth) {
+			t.Fatalf("a window that the CA explains was delayed to %s", at.Sub(start))
+		}
+		must.ExplanationURL = ""
+		if at, _ := plannedARIRenewal(cert, must, firstTenth); !at.Equal(start) {
+			t.Fatalf("an ended window was delayed to %s", at.Sub(start))
+		}
 	}
 }

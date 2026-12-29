@@ -7,7 +7,7 @@ import (
 	"fmt"
 )
 
-// wire.go defines the edition-private decode of the opaque bodies the core AGID-04a
+// wire.go defines the AGID-private decode of the opaque bodies the core AGID-04a
 // seam forwards (signing.IssuancePreconditions.{Preconditions,SubjectRepr,Attestation}).
 // The core never parses these bytes; the gate does, here, fail-closed. A malformed
 // body is a decode error that the gate turns into a signed refusal with NO key op

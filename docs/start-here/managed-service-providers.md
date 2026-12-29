@@ -1,5 +1,13 @@
 # Start here: managed service providers
 
+<!-- edition-ledger:begin paid-provider_plane -->
+> **Needs a Provider license:** Provider plane (`provider_plane`). Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, the Provider console only reads. Each customer's own sign-in and its control over provider access keep working.
+<!-- edition-ledger:end paid-provider_plane -->
+
+Running trstctl for others as a hosted or managed service needs a Provider license. Everything
+each customer uses to see and to end your access is free.
+
 You operate machine identity for several customers and need one control plane that
 keeps them apart, proves what was done for whom, and lets your operators work across
 customers without a customer ever seeing another's records. This page names what
@@ -10,12 +18,15 @@ exists today, what is edition-gated, and how to evaluate it honestly.
 - **Tenant isolation is the datastore's job, not the operator's discipline.** Every
   table is row-level-secured by tenant; a token is minted for one tenant and carries
   its scopes. A customer-B token asking for a customer-A identity, owner, target or
-  transition gets `404`/`403` with no A data in the body — the cold design-partner run
-  of 2026-09-06 exercised exactly that.
+  transition gets `404`/`403` with no A data in the body.
+- **People of a customer sign in through that customer's identity provider.** Local
+  sign-in belongs to the installation's first organization. For every other customer,
+  map the provider's group or claim to the customer and its administrator role:
+  [A second organization, from its first token to its first administrator in the console](../journeys/onboard-a-team.md#a-second-organization-from-its-first-token-to-its-first-administrator-in-the-console).
 - **Provider operations** (`/api/v1/managed-offering/tenants`, provider usage
-  evidence, per-customer entitlement) are part of the Enterprise Provider plan; see
-  [Plan and license](../editions.md) for what the Free and Enterprise editions include
-  and how a license is applied.
+  evidence, per-customer entitlement) need a Provider license; see
+  [Plan and license](../editions.md) for what each edition includes and
+  [Install, renew and move a license](../license-lifecycle.md) for how to apply one.
 - **Per-customer operating loop**: the same journeys apply inside each customer
   tenant — [Keep your existing CA](../journeys/preserve-existing-ca.md),
   [Onboard a team as a tenant](../journeys/onboard-a-team.md),
@@ -36,7 +47,7 @@ exists today, what is edition-gated, and how to evaluate it honestly.
 ## What is not there yet
 
 A provider-wide console workspace that switches customers without re-authentication,
-delegation with expiry, and cross-customer reporting are Enterprise Provider features;
+delegation with expiry, and cross-customer reporting are Provider features;
 their served state is listed in [Current limitations](../limitations.md). Do not
 present a tenant switcher as a managed-service workflow until that page says it is
 served.

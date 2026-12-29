@@ -2,6 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import { AppQueryProvider } from "@/lib/query";
+import type { TenantSetupChecklist } from "@/lib/api";
+import { SetupIssuerChoice } from "@/pages/wizard/SetupIssuerChoice";
 import { SetupRootCeremony } from "@/pages/wizard/SetupRootCeremony";
 
 const { api } = vi.hoisted(() => ({
@@ -24,7 +26,7 @@ const opened = {
   purpose: "root:" + "a".repeat(64),
   opener: admin.subject,
   approvals: 0,
-  threshold: 2,
+  threshold: 1,
   status: "pending",
 };
 const preview = {
@@ -32,7 +34,7 @@ const preview = {
   operation: "create_root",
   root_review_key: "c".repeat(64),
   request_fingerprint: "b".repeat(64),
-  approval_threshold: 2,
+  approval_threshold: 1,
   normalized_spec: { common_name: "Trust Root CA" },
   preview_writes: [],
   preview_external_effects: [],
@@ -80,11 +82,15 @@ it("shows an effect-free review, requires explicit sole approval, and selects th
   mount();
   expect(api.createCACeremony).not.toHaveBeenCalled();
   await reviewAndOpen();
+  // The console asks for the server's floor and starts exactly the reviewed
+  // count: one approval, which the only operator's marked approval meets.
+  expect(api.previewCACeremony).toHaveBeenCalledWith(expect.objectContaining({ operation: "create_root", threshold: 0 }));
+  expect(api.createCACeremony).toHaveBeenCalledWith(expect.objectContaining({ threshold: 1 }), expect.any(String));
   expect(screen.getByRole("button", { name: "Create approved root CA" })).toBeDisabled();
-  api.approveCACeremony.mockResolvedValue({ ...opened, approvals: 2 });
+  api.approveCACeremony.mockResolvedValue({ ...opened, approvals: 1 });
   fireEvent.click(await screen.findByRole("button", { name: /approve as the only operator/i }));
   expect(api.approveCACeremony).not.toHaveBeenCalled();
-  api.caCeremony.mockResolvedValue({ ...opened, approvals: 2 });
+  api.caCeremony.mockResolvedValue({ ...opened, approvals: 1 });
   const confirmation = screen.getByRole("group");
   fireEvent.click(within(confirmation).getAllByRole("button").at(-1)!);
   await waitFor(() => expect(screen.getByRole("button", { name: "Create approved root CA" })).toBeEnabled());
@@ -150,13 +156,26 @@ it("requires the new root in this tenant's inventory and retries selection witho
   await waitFor(() => expect(selected).toHaveBeenCalledExactlyOnceWith(root.id));
   expect(api.createRootCA).toHaveBeenCalledTimes(1);
 });
+it("does not offer approval with other people to somebody who works alone, and calls a complete ceremony approved", async () => {
+  mount();
+  await reviewAndOpen();
+  await waitFor(() => expect(api.singleOperator).toHaveBeenCalled());
+  await waitFor(() => expect(screen.queryByRole("link", { name: /approve with other people/i })).not.toBeInTheDocument());
+  expect(screen.getByText(/Ceremony pending/)).toBeInTheDocument();
+  api.caCeremony.mockResolvedValue({ ...opened, approvals: 1 });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh ceremony approvals" }));
+  expect(await screen.findByText(/Ceremony approved\. Approval count 1 of 1/)).toBeInTheDocument();
+});
 it("leaves approvals to independent custodians when single-operator mode is unavailable", async () => {
   api.singleOperator.mockResolvedValue({ enabled: true, available: false });
   mount();
   await reviewAndOpen();
+  // The two-person way: the server's floor of one approver besides the opener.
+  expect(api.previewCACeremony).toHaveBeenCalledWith(expect.objectContaining({ threshold: 0 }));
+  expect(api.createCACeremony).toHaveBeenCalledWith(expect.objectContaining({ threshold: 1 }), expect.any(String));
   await waitFor(() => expect(api.singleOperator).toHaveBeenCalled());
   expect(screen.queryByRole("button", { name: /approve as the only operator/i })).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /independent approvals/i })).toHaveAttribute("href", "/ca-hierarchy?tab=custody");
+  expect(screen.getByRole("link", { name: /approve with other people/i })).toHaveAttribute("href", "/ca-hierarchy?tab=lifecycle");
   expect(screen.getByRole("button", { name: "Create approved root CA" })).toBeDisabled();
   expect(api.approveCACeremony).not.toHaveBeenCalled();
 });
@@ -169,4 +188,38 @@ it("requires a matching completed ceremony before selecting a recovered authorit
   expect(screen.getByRole("button", { name: "Create approved root CA" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Recover root creation result" })).not.toBeInTheDocument();
   expect(selected).not.toHaveBeenCalled();
+});
+
+it("starts the count a regulated server asks for and refuses a ceremony with another count", async () => {
+  api.previewCACeremony.mockResolvedValue({ ...preview, approval_threshold: 2 });
+  api.createCACeremony.mockResolvedValue({ ...opened, threshold: 2 });
+  api.caCeremony.mockResolvedValue({ ...opened, threshold: 2 });
+  mount();
+  await reviewAndOpen();
+  expect(api.createCACeremony).toHaveBeenCalledWith(expect.objectContaining({ threshold: 2 }), expect.any(String));
+  expect(screen.getByRole("button", { name: "Create approved root CA" })).toBeDisabled();
+});
+
+it("shows a ceremony that is already open when the guide loads, and only the choice when there is none", async () => {
+  const editing = vi.fn();
+  const mountChoice = () =>
+    render(
+      <MemoryRouter>
+        <AppQueryProvider>
+          <SetupIssuerChoice user={admin} checklist={{} as TenantSetupChecklist} canConfigure onSaved={vi.fn()} onEditing={editing} />
+        </AppQueryProvider>
+      </MemoryRouter>,
+    );
+  const first = mountChoice();
+  await waitFor(() => expect(api.previewCACeremony).toHaveBeenCalledWith(expect.objectContaining({ find_existing_root: true })));
+  expect(screen.getByRole("button", { name: "Create a built-in CA" })).toBeEnabled();
+  expect(screen.queryByText(opened.id)).toBeNull();
+  expect(editing).not.toHaveBeenCalled();
+  first.unmount();
+
+  api.previewCACeremony.mockResolvedValue({ ...preview, existing_root_ceremony: { id: opened.id, purpose: opened.purpose } });
+  mountChoice();
+  await screen.findByText(opened.id);
+  expect(editing).toHaveBeenCalledWith(true);
+  expect(api.createCACeremony).not.toHaveBeenCalled();
 });

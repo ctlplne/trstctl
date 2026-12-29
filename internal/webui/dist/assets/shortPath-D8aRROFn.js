@@ -1,0 +1,1 @@
+function t(t){if(!t.startsWith("/"))return t;const n=t.split("/").filter(Boolean);return n.length<=2?t:`${n[n.length-1]} (…/${n[n.length-2]})`}export{t};

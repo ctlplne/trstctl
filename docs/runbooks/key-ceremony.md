@@ -31,6 +31,10 @@ reached (`ErrQuorumNotMet`), refused if the purpose does not match the requested
 operation (`ErrKeyCeremonyPurposeMismatch`), and refused if the ceremony was
 already used (`ErrKeyCeremonyNotPending`).
 
+The threshold does not count the person who opens the ceremony. When somebody else can approve
+now, a ceremony that asks for more approvals than those people can give is refused, with their
+names. The examples below use `2`, which needs three people in all. **A team of two uses `1`.**
+
 Purpose values are deliberately concrete:
 
 | Purpose format | Authorizes |
@@ -67,12 +71,18 @@ In the hierarchy manager, `StartCeremony` opens an m-of-n ceremony and
 collects approvals the same way**: each custodian calls
 `POST /api/v1/ca/ceremonies/{id}/approvals` with their own token (the opener
 cannot approve their own ceremony); every approval is auditable and emits
-`ca.ceremony.approved`.
+`ca.ceremony.approved`. The ceremony stays `pending` until the operation it
+authorizes has run. `quorum_met: true` in the answer says that no further approval
+is needed, and it stays `true` once the ceremony is `completed`: it records that the
+quorum was met. A cancelled ceremony reads `false`.
 
-In the console, the opener copies the exact ceremony ID into the change request.
+Another custodian does not need the ID to find the ceremony. In the console, it is
+listed under **Certificate authorities → Lifecycle**, **Waiting for approval**; with
+the CLI, `trstctl-cli ca ceremonies list --status pending` lists it. The opener
+still can copy the exact ceremony ID into the change request.
 Each custodian signs in with their own identity, opens **Certificate authorities →
-Lifecycle**, enters that ID under **Find ceremony by ID**, and selects **Load
-ceremony**. They check the purpose, opener, and remaining quorum before selecting
+Lifecycle**, picks the ceremony from that list or enters its ID under **Find ceremony
+by ID**, and selects **Load ceremony**. They check the purpose, opener, and remaining quorum before selecting
 **Approve**. Loading is a tenant-scoped read; knowing an ID never grants approval
 permission. A fresh browser session does not inherit another operator's local
 ceremony panel.
@@ -403,7 +413,30 @@ for ceremonies.
    approvals, and request a new CSR.
 8. **Sign the CSR on the offline root system**: move only the CSR over, sign it
    as a CA certificate under the offline root, and bring back only the signed
-   certificate PEM.
+   certificate PEM. `openssl x509` copies no extensions from a request, so name
+   them in a file. With the request in `intermediate.csr`, the root certificate
+   in `root.pem` and its key in `root-key.pem`:
+
+   ```sh
+   cat > intermediate.ext <<'EXT'
+   [ca]
+   basicConstraints = critical, CA:TRUE, pathlen:0
+   keyUsage = critical, keyCertSign, cRLSign
+   nameConstraints = critical, permitted;DNS:example.internal
+   subjectKeyIdentifier = hash
+   authorityKeyIdentifier = keyid:always
+   EXT
+   openssl x509 -req -in intermediate.csr -CA root.pem -CAkey root-key.pem -CAcreateserial \
+     -sha256 -days 825 -extfile intermediate.ext -extensions ca -out intermediate.pem
+   ```
+
+   Match the file to the reviewed `CASpec` of step 6, or the import is refused:
+   `pathlen` is `max_path_len` and must be lower than the root's;
+   `permitted;DNS:` lists exactly the `permitted_dns_domains`, separated by commas,
+   one `permitted;DNS:` for each (leave the line out when there are none);
+   `-days` must not exceed `ttl_seconds` or the root's own end. If the `CASpec`
+   names `extended_key_usages`, add `extendedKeyUsage = serverAuth` (or the ones
+   it names). The request already carries the common name.
 9. **Import the offline-signed intermediate** with
    `POST /api/v1/ca/authorities/{offline-root-id}/offline-intermediates`; the
    server verifies the certificate chains to the offline root, matches the
@@ -648,7 +681,7 @@ ceremony rules, then activate it behind the predecessor's stable issue URL.
    independently against the issuer before distributing the new chain.
    Older in-process hierarchy events that recorded only the issuer and ceremony
    have no public certificate to recover; their receipt lookup remains 404.
-6. Open **CA hierarchy → Lifecycle → Retirement** or read
+6. Open **Certificates → Certificate authorities → Lifecycle → Key retirement** or read
    `GET /api/v1/ca/keys/{predecessor-id}/retirement` before requesting key
    destruction. The checklist is rebuilt from immutable CA issuance and
    dependency-completion events. It names each leaf, child CA, or cross-sign

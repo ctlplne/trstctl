@@ -5,9 +5,9 @@
 
 image:
   repository: ghcr.io/ctlplne/trstctl
-  # Empty => the chart renders `v<appVersion>` (a tag the release pipeline
-  # actually publishes, e.g. v0.5.0), NOT a bare `<appVersion>` that was never
-  # pushed (OPS-003). Override tag only for controlled non-production installs.
+  # Leave empty to use v<appVersion> from Chart.yaml. The release package
+  # sets appVersion from the triggering tag (OPS-003). Override the tag only
+  # for controlled non-production installs.
   tag: ""
   # Production should pin the release image by digest. When set, this wins over
   # image.tag and renders `repository@sha256:...`.
@@ -163,6 +163,11 @@ bulkheads:
   revocation_http:
     workers: 4
     queue: 64
+  # Agent builds sent out at once during an upgrade rollout. Keep the queue
+  # short: an agent that is told to wait asks again.
+  agent_downloads:
+    workers: 32
+    queue: 1
   agent:
     workers: 16
     queue: 1024
@@ -187,7 +192,8 @@ agentChannel:
   addr: ":9443"
   # The exact externally reachable host:port agents should dial. This is not the
   # listen address: a Service, load balancer, or ingress may publish another port.
-  # Keep empty until that endpoint exists; the console then refuses to guess.
+  # Empty takes this release's own Service, <service>.<namespace>.svc:<servicePort>,
+  # which agents in the same cluster reach. Set it for agents outside the cluster.
   publicAddress: ""
   # The Service port published for the agent channel (maps to the container :9443).
   servicePort: 9443
@@ -196,11 +202,23 @@ agentChannel:
   httpRenewalAddr: ":9444"
   httpRenewalServicePort: 9444
   # The DNS SAN the channel's server certificate carries — the name agents set as their
-  # --server-name. Typically the agent-facing service/ingress DNS. Loopback is always
-  # added so a co-located agent can verify a localhost connection.
+  # --server-name. Empty takes the in-cluster name of this release's Service,
+  # <service>.<namespace>.svc; set the ingress or load-balancer name for agents outside
+  # the cluster. Loopback is always added so a co-located agent can verify a localhost
+  # connection.
   serverName: ""
+  # The namespace of the agents that run in this cluster. The NetworkPolicy admits it to
+  # the API port, where they enroll and request certificates, and to the agent ports. The
+  # manifests in deploy/kubernetes use trstctl-agents. Empty admits no namespace.
+  inClusterNamespace: trstctl-agents
   # The next-beat hint returned to agents (a Go duration). Empty uses the server default.
   heartbeatInterval: ""
+  # A volume with signed agent builds, for upgrade rollouts: any Kubernetes volume
+  # source, such as persistentVolumeClaim: {claimName: trstctl-agent-releases}.
+  # It holds one folder per release, unpacked from
+  # trstctl-agent-releases_<version>.tar.gz, and is mounted read-only. Empty serves
+  # none. See "Upgrade agents from the control plane" in the installation guide.
+  releasesVolume: {}
   # How far an agent's clock may be from the control plane's before it is
   # flagged (Go duration). Empty uses the default, 2m.
   clockSkewWarning: ""
@@ -210,6 +228,54 @@ agentChannel:
   # With no CIDR and no in-cluster peer enabled, the agent-port rule is omitted (default
   # deny) rather than rendered with an empty source list, which would admit every source.
   allowedCIDRs: []
+
+# Where relying parties fetch revocation lists, OCSP answers and CA certificates.
+# baseURL is written into new certificates, so it must be a name clients can
+# reach, and it stays with those certificates for their whole life:
+#   publication:
+#     baseURL: http://pki.example.com
+#     http:
+#       enabled: true
+# Stock revocation clients use plain HTTP. http.enabled opens a second port that
+# serves these signed objects and nothing else; route baseURL's host to the
+# service port named "publication". Leave it off if a proxy you run already
+# forwards /crl/, /ocsp/ and /aia/ to the HTTPS port.
+publication:
+  baseURL: ""
+  http:
+    enabled: false
+    servicePort: 80
+    # Clients outside the cluster, for the NetworkPolicy. In-cluster peers
+    # admitted to the API port are admitted here too.
+    allowedCIDRs: []
+
+# Before `helm upgrade` replaces the working pod, a short Job loads the new settings with the
+# image's own checker. A refused value, such as a publication.baseURL without its scheme, then
+# fails the upgrade and the old pod goes on. Read the reason with:
+#   kubectl -n <namespace> logs job/<release name>-preflight
+# It runs only for an upgrade, never for `helm template | kubectl apply`. Turn it off with
+# preflight.enabled=false, for instance where the cluster admits no Job in this namespace.
+preflight:
+  enabled: true
+  timeoutSeconds: 120
+
+# Every other control-plane setting (docs/configuration.md): single sign-on, ACME
+# and the other enrollment protocols, email alerts, approvals and so on. extraEnv
+# takes ordinary Kubernetes env entries, so a value can also come from a Secret:
+#   extraEnv:
+#     - name: TRSTCTL_AUTH_OIDC_ISSUER
+#       value: https://login.example.com
+#     - name: TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF
+#       value: file:/etc/trstctl/settings/oidc-client-secret
+# Changing it rolls the pods.
+extraEnv: []
+
+# Keys of one Secret, mounted as read-only files in /etc/trstctl/settings for the
+# settings that name a private file. Roll the pods yourself after changing the
+# Secret: Kubernetes does not restart them for it.
+settingsFiles:
+  existingSecret: ""
+  keys: []
 
 # TLS for the served API (R1.3):
 #   internal = self-signed (default; good for in-cluster mTLS behind an ingress)
@@ -230,6 +296,8 @@ postgres:
   # Optional public CA certificate in the same Secret. Set the DSN to
   # sslmode=verify-full&sslrootcert=/etc/trstctl/postgres/ca.crt.
   caKey: ""
+  # Evaluation only: allow a DSN whose connection may be unencrypted.
+  allowPlaintextDev: false
 
 # EXTERNAL NATS JetStream is the tested, production default.
 nats:
@@ -334,29 +402,49 @@ networkPolicy:
     port: 5432
   nats:
     port: 4222
+  # The object store that backup.upload and restore.download talk to, from the pods of the backup
+  # and restore jobs. Empty allowedCIDRs admits the port at any address.
+  objectStore:
+    port: 443
+    allowedCIDRs: []
   # Optional destination CIDRs for PostgreSQL/NATS egress. Empty keeps the generic
   # port-scoped rule for ordinary installs; air-gapped installs should set private
   # service CIDRs so the NetworkPolicy has no public egress target.
   egress:
     allowedCIDRs: []
+    # Anything else the control plane must reach: your identity provider, mail
+    # server, external CA or delivery targets. Ordinary NetworkPolicy egress
+    # rules, for example HTTPS to one address range:
+    #   extra:
+    #     - to: [{ipBlock: {cidr: 203.0.113.0/24}}]
+    #       ports: [{protocol: TCP, port: 443}]
+    extra: []
 
 resources:
   controlPlane:
     requests:
       cpu: 100m
-      memory: 256Mi
+      memory: 384Mi
+    # An empty installation uses about 350Mi. The control plane collects garbage
+    # harder as it nears this limit.
     limits:
       cpu: "1"
-      memory: 512Mi
+      memory: 1Gi
+  # The signer beside the control plane. signer.resources below sizes the
+  # separate signer pod of signer.mode=isolated.
   signer:
     requests:
       cpu: 50m
       memory: 64Mi
     limits:
       cpu: 250m
-      memory: 128Mi
+      memory: 256Mi
 
 podAnnotations: {}
+
+# How long Kubernetes waits for a pod to stop before it kills it. A stop finishes requests and
+# deliveries and then completes the read model, which an older release relies on when you go back.
+terminationGracePeriodSeconds: 45
 nodeSelector: {}
 tolerations: []
 
@@ -486,6 +574,7 @@ signer:
       digest: ""
     volumes: []
     volumeMounts: []
+  # Only for signer.mode=isolated; the sidecar takes resources.signer above.
   resources:
     requests:
       cpu: 100m
@@ -498,6 +587,32 @@ signer:
   # privileged handles. Production control planes must NOT mount this verifier
   # secret. They must call an independent token provider through tokenCommand
   # instead. Evaluation can explicitly opt into the co-resident authorizer path.
+  # The approval authority (trstctl-authority) approves each privileged
+  # signature by its content and your rule file. Production uses it. It holds
+  # the authorization secret above, which the control plane then never mounts.
+  # See docs/approval-authority.md.
+  authority:
+    # true runs the authority in this cluster, as a StatefulSet of its own.
+    enabled: false
+    # One or two host:port of an authority that runs elsewhere, instead.
+    addresses: []
+    replicas: 1
+    # The Secret made from the tls folder of "trstctl-authority init".
+    serverSecret: ""
+    # The Secret made from its control-plane folder.
+    clientSecret: ""
+    # A ConfigMap with the key rules.yaml.
+    rulesConfigMap: ""
+    # Room for the decision log of each instance.
+    storage: 2Gi
+    storageClass: ""
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
   auth:
     existingSecret: ""
     existingSecretKey: sign-auth.bin
@@ -533,7 +648,8 @@ signer:
 #   <wrapCommand> wrap|unwrap <provider> <keyRef>
 # DEK bytes move only on stdin/stdout; provider/keyRef are non-secret identifiers.
 # The adapter is the signer's own `kms-wrap` mode: the signer runs its executable
-# again as a separate child process (the default below; earlier releases shipped a
+# again as a separate child process (the default below, which also works in the HSM
+# signer image, whose binary is trstctl-signer-hsm; earlier releases shipped a
 # separate /usr/local/bin/trstctl-kms-wrap, which still works if you set it and it
 # exists). It reads config.json
 # (one block per provider, credentials as file paths) from adapterConfigSecret,
@@ -565,3 +681,49 @@ license:
   existingSecretKey: license.json
   installID: ""
   environment: ""   # optional: production or non_production; the license slot decides
+
+# Backup (off by default). A CronJob takes a full backup into a claim of its own, while the
+# control plane runs. Its pod is the control plane's pod with a signer beside it on the same
+# key store, so the running control plane never mounts the signer's keys. Take one now with:
+#   kubectl -n <namespace> create job --from=cronjob/<release>-backup <release>-backup-now
+# "Backup and restore on Kubernetes" in docs/disaster-recovery.md has the whole procedure.
+backup:
+  enabled: false
+  schedule: "17 2 * * *"
+  suspend: false
+  # A set is encrypted with a raw 32-byte key that you create and keep outside the cluster.
+  encryptionKey:
+    existingSecret: ""
+    existingSecretKey: backup.key
+  storage:
+    # A claim that you made. Empty: the chart makes <release>-backups and keeps it when the release is removed.
+    existingClaim: ""
+    size: 2Gi
+    storageClass: ""
+    accessMode: ReadWriteOnce
+  # Copy each finished set to the object store that extraEnv configures.
+  upload: false
+  historyLimit: 3
+  timeoutSeconds: 3600
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+
+# Restore (off by default). A Job puts a set back into an empty installation. Install with
+# replicaCount=0 first, so that the claims and Secrets exist and nothing serves.
+restore:
+  enabled: false
+  # The name of a set in the backup claim, such as trstctl-20261224-021705Z. Empty: the newest.
+  set: ""
+  # Download the set from the object store into the claim first (needs restore.set).
+  download: false
+  # Isolated signer only: "files" puts the key store back (scale the signer to 0 first), "finish"
+  # restores the event log and the database (start the signer first).
+  stage: files
+  # A set taken while a delivery's outcome was unknown restores, and the delivery stays
+  # held for a tenant administrator. false refuses such a set before anything is written.
+  carryUncertain: true

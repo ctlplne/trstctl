@@ -29,6 +29,7 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantnames"
 )
 
 // SignJobCSR completes the shipping relay adapter used by the assembled host
@@ -261,6 +262,40 @@ func TestServedMigrationTrustBeforeLeafAndRollbackAUD40(t *testing.T) {
 	if statusCode != http.StatusForbidden {
 		t.Fatalf("start migration without certs:issue = %d %s, want 403", statusCode, body)
 	}
+	// The assessment, given the same issuer and bindings, reports what the start
+	// refuses, and names the jobs and the agent the run depends on.
+	assessor := seedScopedTokenSubject(t, h.store, h.tenant, "aud40-assessor", "graph:read")
+	assess := func(key, agentID string) migration.Assessment {
+		t.Helper()
+		code, raw := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/migrations/assess", assessor, key, map[string]any{
+			"plan_id": "plan-aud40", "require_full_trust": true, "new_authority_id": successorAuthority.ID,
+			"waves":           []any{map[string]any{"id": "canary", "ordinal": 1, "members": []string{identityID}}},
+			"member_bindings": []any{map[string]any{"identity_id": identityID, "agent_id": agentID, "trust_anchor_path": trustPath}},
+		})
+		var out migration.Assessment
+		if code != http.StatusOK || json.Unmarshal(raw, &out) != nil {
+			t.Fatalf("assess = %d %s", code, raw)
+		}
+		return out
+	}
+	if refused := assess("aud40-assess-wrong-host", otherHostID); !hasUnknownAUD40(refused, migration.UnknownStartRefused, "assigned host agent") {
+		t.Fatalf("assessment missed what the start refuses: %+v", refused.Unknowns)
+	}
+	right := assess("aud40-assess", agentRowID(h.tenant, h.agent))
+	if hasUnknownAUD40(right, migration.UnknownStartRefused, "") || hasUnknownAUD40(right, migration.UnknownJobKindNotAllowed, "") ||
+		!hasUnknownAUD40(right, migration.UnknownNoTrustStore, "--inventory-os-trust-roots /etc/ssl/certs") {
+		t.Fatalf("assessment of the startable plan = %+v", right.Unknowns)
+	}
+	needed := map[string]bool{}
+	for _, need := range right.Needs {
+		needed[need.Kind+" "+need.Name] = need.Ready
+	}
+	for _, kind := range []string{agentrelay.KindTrustDistribute, agentrelay.KindEndpointRenew, agentrelay.KindConnectorRollback} {
+		if !needed["job_kind "+kind] {
+			t.Fatalf("assessment does not list %s: %+v", kind, right.Needs)
+		}
+	}
+
 	statusCode, body = secretsReqKey(t, h.servedHarness, http.MethodPost,
 		"/api/v1/migrations/runs", token, "aud40-start", startBody)
 	if statusCode != http.StatusCreated {
@@ -280,6 +315,22 @@ func TestServedMigrationTrustBeforeLeafAndRollbackAUD40(t *testing.T) {
 	}
 	assertMigrationOutboxCountAUD40(t, h, started.ID, "distribute_trust", 1)
 	assertMigrationOutboxCountAUD40(t, h, started.ID, "issue_successor", 0)
+
+	// While the run waits it says for what, since when and what to do.
+	statusCode, body = secretsReq(t, h.servedHarness, http.MethodGet, "/api/v1/migrations/runs/"+started.ID, trustOnlyToken, nil)
+	var waiting struct {
+		Waiting []struct {
+			JobKind string     `json:"job_kind"`
+			Reason  string     `json:"reason"`
+			Since   *time.Time `json:"since"`
+			Detail  string     `json:"detail"`
+		} `json:"waiting"`
+	}
+	if statusCode != http.StatusOK || json.Unmarshal(body, &waiting) != nil || len(waiting.Waiting) != 1 ||
+		waiting.Waiting[0].JobKind != agentrelay.KindTrustDistribute || waiting.Waiting[0].Reason != "waiting_for_agent" ||
+		waiting.Waiting[0].Since == nil || waiting.Waiting[0].Detail == "" {
+		t.Fatalf("running run does not say what it waits for: %d %s", statusCode, body)
+	}
 
 	// Pause/resume is durable and cannot duplicate the already-published trust
 	// effect. A32: the host agent has already leased the trust job when the
@@ -412,6 +463,27 @@ func TestServedMigrationTrustBeforeLeafAndRollbackAUD40(t *testing.T) {
 		t.Fatalf("successor responder authority = %+v found=%v err=%v; want active authority %s", issued, found, err, successorAuthority.ID)
 	}
 
+	// The review of a rollback lists what each service gets back.
+	statusCode, body = secretsReq(t, h.servedHarness, http.MethodGet, "/api/v1/migrations/runs/"+started.ID, trustOnlyToken, nil)
+	var review struct {
+		Preview struct {
+			Services []struct {
+				IdentityName string     `json:"identity_name"`
+				Serial       string     `json:"serial"`
+				Issuer       string     `json:"issuer"`
+				NotAfter     *time.Time `json:"not_after"`
+				GoesBack     bool       `json:"goes_back"`
+			} `json:"services"`
+		} `json:"rollback_preview"`
+	}
+	if statusCode != http.StatusOK || json.Unmarshal(body, &review) != nil || len(review.Preview.Services) != 1 {
+		t.Fatalf("rollback preview = %d %s", statusCode, body)
+	}
+	if row := review.Preview.Services[0]; !row.GoesBack || row.IdentityName != dnsName || row.Serial != predecessor.Serial ||
+		row.Issuer == "" || row.NotAfter == nil {
+		t.Fatalf("rollback preview row = %+v, want the predecessor %s going back", row, predecessor.Serial)
+	}
+
 	statusCode, body = secretsReqKey(t, h.servedHarness, http.MethodPost,
 		"/api/v1/migrations/runs/"+started.ID+"/rollback", token, "aud40-rollback", nil)
 	if statusCode != http.StatusOK || !bytes.Contains(body, []byte(`"status":"rolling_back"`)) {
@@ -439,6 +511,15 @@ func TestServedMigrationTrustBeforeLeafAndRollbackAUD40(t *testing.T) {
 	rolledBackSuccessor, err := h.store.GetCertificateByFingerprint(ctx, h.tenant, active[0].Fingerprint)
 	if err != nil || rolledBackSuccessor.Status != "superseded" {
 		t.Fatalf("rollback successor inventory = %+v err=%v; want superseded", rolledBackSuccessor, err)
+	}
+
+	// The service that went back is renewed by the CA of before when its certificate falls due.
+	predecessor = assertRenewedByTheCAOfBeforeAUD40(t, h, channel, profile, state, predecessor, fixture)
+	for name, into := range map[string]*[]byte{"listener.crt": &oldCert, "listener.key": &oldKey} {
+		secret.Wipe(*into)
+		if *into, err = fixture.ReadFile(name); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	// A signed failed cohort is not left waiting for an operator to notice it.
@@ -511,9 +592,29 @@ func TestServedMigrationTrustBeforeLeafAndRollbackAUD40(t *testing.T) {
 		caOperator: caOperator, caApprover: caApprover, token: token, identityID: identityID,
 		trustPath: trustPath, dnsName: dnsName, fixture: fixture, channel: channel, profile: profile, state: state,
 	})
+	// The listener that serves what is installed verifies again.
+	if _, err := h.srv.orch.UpsertDeploymentTarget(ctx, h.tenant, store.DeploymentTarget{
+		ID: target.ID, Name: target.Name, Type: target.Type, Config: targetConfig, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runIssuingCAMigrationAUD40(t, h, offlineRootMigrationFixture{
+		caOperator: caOperator, caApprover: caApprover, token: token, identityID: identityID,
+		trustPath: filepath.Join(root, "two-issuers-root.pem"), dnsName: dnsName, fixture: fixture,
+		channel: channel, profile: profile, state: state,
+	})
 	runApprovalGatedMigrationAUD40(t, h, token, successorAuthority.ID, identityID, trustPath, offlineRootMigrationFixture{
 		channel: channel, profile: profile, state: state,
 	})
+}
+
+func hasUnknownAUD40(a migration.Assessment, kind, detail string) bool {
+	for _, u := range a.Unknowns {
+		if u.Kind == kind && strings.Contains(u.Detail, detail) {
+			return true
+		}
+	}
+	return false
 }
 
 // A40: members under an approval-required profile no longer refuse the run.
@@ -619,6 +720,108 @@ func runApprovalGatedMigrationAUD40(t *testing.T, h *roleHarness, token, authori
 	runAgentPassAUD40(t, f.channel, f.profile, f.state, transport.JobOutcomeExecuted)
 	assertMigrationStatusAUD40(t, h, run.ID, migration.RunRunning, migration.PhaseVerifyingLive)
 	assertMigrationOutboxCountAUD40(t, h, run.ID, "issue_successor", 1)
+}
+
+// An issuing CA as the target of a run. From a CA below another root, the run
+// distributes that root and nothing else. Between two issuing CAs below one root
+// there is nothing to distribute: the run goes to its canary at once, pauses,
+// resumes and rolls back, and the rollback removes no trust file.
+func runIssuingCAMigrationAUD40(t *testing.T, h *roleHarness, f offlineRootMigrationFixture) {
+	t.Helper()
+	spec := func(name string, pathLen int) map[string]any {
+		return map[string]any{
+			"common_name": name, "max_path_len": pathLen, "ttl_seconds": int64((180 * 24 * time.Hour).Seconds()),
+			"permitted_dns_domains": []string{f.dnsName}, "extended_key_usages": []string{"serverAuth"},
+			"signature_algorithm": "ecdsa-p256",
+		}
+	}
+	rootSpec := spec("AUD40 shared root", 1)
+	ceremony := createCACeremony(t, h.servedHarness, f.caOperator, "create_root", "", rootSpec, 1, "aud40-shared-root-ceremony")
+	approveCACeremony(t, h.servedHarness, f.caApprover, ceremony.ID, 1, "aud40-shared-root-approval")
+	root := createRootCA(t, h.servedHarness, f.caOperator, ceremony.ID, rootSpec, "aud40-shared-root-create")
+	var issuing []servedCAAuthority
+	for i, name := range []string{"AUD40 issuing CA 1", "AUD40 issuing CA 2"} {
+		interSpec := spec(name, 0)
+		key := fmt.Sprintf("aud40-issuing-%d", i)
+		ceremony := createCACeremony(t, h.servedHarness, f.caOperator, "create_intermediate", root.ID, interSpec, 1, key+"-ceremony")
+		approveCACeremony(t, h.servedHarness, f.caApprover, ceremony.ID, 1, key+"-approval")
+		issuing = append(issuing, createIntermediateCA(t, h.servedHarness, f.caOperator, ceremony.ID, root.ID, interSpec, key+"-create"))
+	}
+	start := func(planID, authorityID string) migration.Run {
+		t.Helper()
+		code, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/migrations/runs", f.token, planID, map[string]any{
+			"plan_id": planID, "new_authority_id": authorityID,
+			"waves": []any{map[string]any{"id": "canary", "ordinal": 1, "members": []any{map[string]any{
+				"identity_id": f.identityID, "agent_id": agentRowID(h.tenant, h.agent), "trust_anchor_path": f.trustPath,
+			}}}},
+		})
+		var run migration.Run
+		if code != http.StatusCreated || json.Unmarshal(body, &run) != nil {
+			t.Fatalf("start %s = %d %s", planID, code, body)
+		}
+		return run
+	}
+	rootDER := caCertDER(t, []byte(root.CertificatePEM))
+
+	first := start("plan-aud40-issuing-1", issuing[0].ID)
+	binding := first.Waves[0].Members[0].Binding
+	if !bytes.Equal(caCertDER(t, binding.TrustAnchorPEM), rootDER) || bytes.Count(binding.TrustAnchorPEM, []byte("BEGIN CERTIFICATE")) != 1 {
+		t.Fatalf("anchor of a run to an issuing CA is not exactly its root: %s", binding.TrustAnchorPEM)
+	}
+	runAgentPassAUD40(t, f.channel, f.profile, f.state, transport.JobOutcomeExecuted)
+	runAgentPassAUD40(t, f.channel, f.profile, f.state, transport.JobOutcomeVerified)
+	assertMigrationStatusAUD40(t, h, first.ID, migration.RunComplete, migration.PhaseComplete)
+
+	second := start("plan-aud40-issuing-2", issuing[1].ID)
+	if held := second.Waves[0].Members[0].Binding.TrustAlreadyHeld; !strings.Contains(held, "same root") {
+		t.Fatalf("run between issuing CAs of one root distributes again: %+v", second.Waves[0].Members[0].Binding)
+	}
+	assertMigrationStatusAUD40(t, h, second.ID, migration.RunRunning, migration.PhaseVerifyingLive)
+	assertMigrationOutboxCountAUD40(t, h, second.ID, "distribute_trust", 0)
+	for _, action := range []string{"pause", "resume"} {
+		code, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/migrations/runs/"+second.ID+"/"+action, f.token,
+			"aud40-issuing-"+action, map[string]string{"reason": "operator check"})
+		if code != http.StatusOK {
+			t.Fatalf("%s = %d %s", action, code, body)
+		}
+	}
+	runAgentPassAUD40(t, f.channel, f.profile, f.state, transport.JobOutcomeVerified)
+	assertMigrationStatusAUD40(t, h, second.ID, migration.RunComplete, migration.PhaseComplete)
+	served, err := f.fixture.ReadFile("listener.crt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafDER, err := mtls.FirstCertDER(served)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := crypto.VerifyLeafSignedByCA(leafDER, caCertDER(t, []byte(issuing[1].CertificatePEM))); err != nil {
+		t.Fatalf("leaf was not issued by issuing CA 2: %v", err)
+	}
+	code, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/migrations/runs/"+second.ID+"/rollback", f.token,
+		"aud40-issuing-rollback", nil)
+	if code != http.StatusOK {
+		t.Fatalf("rollback = %d %s", code, body)
+	}
+	t.Log("restoring the certificate of issuing CA 1")
+	runAgentPassAUD40(t, f.channel, f.profile, f.state, transport.JobOutcomeVerified)
+	// The run installed no anchor, so it removes none: the first run's root stays.
+	assertMigrationStatusAUD40(t, h, second.ID, migration.RunRolledBack, migration.PhaseRolledBack)
+	assertMigrationOutboxCountAUD40(t, h, second.ID, "remove_trust", 0)
+	if _, err := os.Stat(f.trustPath); err != nil {
+		t.Fatalf("the root that the first run installed is gone: %v", err)
+	}
+	restored, err := f.fixture.ReadFile("listener.crt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoredDER, err := mtls.FirstCertDER(restored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := crypto.VerifyLeafSignedByCA(restoredDER, caCertDER(t, []byte(issuing[0].CertificatePEM))); err != nil {
+		t.Fatalf("rollback did not restore the leaf of issuing CA 1: %v", err)
+	}
 }
 
 type offlineRootMigrationFixture struct {
@@ -746,6 +949,45 @@ func runOfflineRootMigrationAUD40(t *testing.T, h *roleHarness, f offlineRootMig
 	runAgentPassAUD40(t, f.channel, f.profile, f.state, transport.JobOutcomeVerified)
 	runAgentPassAUD40(t, f.channel, f.profile, f.state, transport.JobOutcomeExecuted)
 	assertMigrationStatusAUD40(t, h, run.ID, migration.RunRolledBack, migration.PhaseRolledBack)
+}
+
+// assertRenewedByTheCAOfBeforeAUD40 lets the restored certificate fall due and checks who
+// renews it.
+func assertRenewedByTheCAOfBeforeAUD40(t *testing.T, h *roleHarness, channel *servedHostRelayChannel, profile connector.LocalOpsConfig,
+	state *agentrelay.HostRollbackStore, restored store.Certificate, fixture *os.Root) store.Certificate {
+	t.Helper()
+	ctx := t.Context()
+	// The served tests share one database, so the built-in CA signs only assigned names.
+	names := h.srv.dnsNames
+	h.srv.lifecycleRenewBefore, h.srv.dnsNames = time.Hour, platformNames(tenantnames.Grants{h.tenant: {"migration-aud40.test"}}, nil)
+	defer func() { h.srv.lifecycleRenewBefore, h.srv.dnsNames = 0, names }()
+	if queued, err := h.srv.runLifecycleOnceAt(ctx, restored.NotAfter.Add(-30*time.Minute)); err != nil || queued != 1 {
+		t.Fatalf("the restored service is not renewed: queued=%d err=%v", queued, err)
+	}
+	for {
+		dispatched, err := h.srv.outbox.DispatchOneScoped(ctx, h.srv.obHandler,
+			orchestrator.DestinationScope{IncludePrefixes: []string{"ca.renew"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !dispatched {
+			break
+		}
+	}
+	runAgentPassAUD40(t, channel, profile, state, transport.JobOutcomeVerified)
+	served, err := fixture.ReadFile("listener.crt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := certinfo.Inspect(served)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renewed, err := h.store.GetCertificateByFingerprint(ctx, h.tenant, info.SHA256Fingerprint)
+	if err != nil || renewed.Fingerprint == restored.Fingerprint || renewed.Issuer != restored.Issuer {
+		t.Fatalf("renewed by %q, want a new certificate of %q: %v", renewed.Issuer, restored.Issuer, err)
+	}
+	return renewed
 }
 
 func runAgentPassAUD40(t *testing.T, channel *servedHostRelayChannel, profile connector.LocalOpsConfig, state *agentrelay.HostRollbackStore, wantOutcome string) {

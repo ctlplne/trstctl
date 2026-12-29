@@ -75,7 +75,7 @@ func (d *issuanceDispatcher) handleMigrationApplianceIssue(ctx context.Context, 
 	if err := d.identityStillPermitsIssuance(ctx, m.TenantID, ident.ID); err != nil {
 		return err
 	}
-	ctx = withLeafCommand(ctx, d.idem, m.TenantID, m.IdempotencyKey)
+	ctx = d.withLeafCommand(ctx, m.TenantID, m.IdempotencyKey, "migration-appliance:"+m.IdempotencyKey)
 	_, err = d.idem.Do(ctx, m.TenantID, "migration-appliance-issue:"+m.IdempotencyKey, func(ctx context.Context) ([]byte, error) {
 		return d.issueApplianceSuccessor(ctx, m, run, intent.WaveID, member, ident)
 	})
@@ -103,7 +103,7 @@ func (d *issuanceDispatcher) issueApplianceSuccessor(
 		return nil, err
 	}
 	issueKey := "migration-appliance:" + m.IdempotencyKey
-	material, err := d.mintServedLeafMaterialFromTemplate(ctx, m.TenantID, ident.OwnerID, tmpl,
+	material, err := d.mintServedLeafMaterialFromTemplate(withProfileDecisionIdentity(ctx, ident.ID), m.TenantID, ident.OwnerID, tmpl,
 		endpointAuthoritySelection{Source: "private", ID: b.IssuingAuthorityID}, issueKey, migrationIssuanceBinding(b.Issuance))
 	if err != nil {
 		return nil, err

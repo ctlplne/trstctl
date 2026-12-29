@@ -1,4 +1,15 @@
 import { translateNow } from "@/i18n/I18nProvider";
+import { daysUntil } from "@/lib/expiry";
+import type { ConnectorDelivery } from "@/lib/api";
+
+// A host can install the files and report a failed TLS readback on the
+// same attempt. Preserve the raw receipt for audit and retry binding.
+// A later, separate probe is not required to surface that failure.
+export function connectorReceiptStatus(receipt: Pick<ConnectorDelivery, "destination" | "status" | "reason">): ConnectorDelivery["status"] {
+  if (receipt.destination === "connector.deploy" && receipt.reason === "agent_delivered_verification_failed") return "verify_failed";
+  return receipt.status;
+}
+
 export type StatusTone = "operate" | "observe" | "disclose" | "success" | "warning" | "critical" | "high" | "medium" | "low" | "neutral" | "info";
 
 export type StatusVocabulary =
@@ -119,9 +130,18 @@ export const lifecycleStatus: Record<string, StatusDescriptor> = {
   },
 };
 
+const failedCheck: StatusDescriptor = {
+  get label() {
+    return translateNow("operations.status.verificationFailed");
+  },
+  tone: "critical",
+  order: 3,
+};
+
 /** What the certificate inventory says a certificate is: issued is not
  * delivered, and delivered is not seen in use at an endpoint. */
 export const inventoryStatus: Record<string, StatusDescriptor> = {
+  verify_failed: failedCheck,
   ...issuanceStatus,
   requested: {
     get label() {
@@ -136,6 +156,20 @@ export const inventoryStatus: Record<string, StatusDescriptor> = {
     },
     tone: "operate",
     order: 2,
+  },
+  delivering: {
+    get label() {
+      return translateNow("identities.inventory.delivering");
+    },
+    tone: "observe",
+    order: 2,
+  },
+  delivery_failed: {
+    get label() {
+      return translateNow("identities.inventory.deliveryFailed");
+    },
+    tone: "critical",
+    order: 0,
   },
   delivered: {
     get label() {
@@ -299,6 +333,12 @@ export const healthStatus: Record<string, StatusDescriptor> = {
 };
 
 export const certificateStatus: Record<string, StatusDescriptor> = {
+  get expired() {
+    return expiryBands.expired!;
+  },
+  get not_yet_valid() {
+    return expiryBands.pending!;
+  },
   active: {
     get label() {
       return translateNow("source.active.9687961165");
@@ -521,6 +561,7 @@ export const discoveryStatus: Record<string, StatusDescriptor> = {
 };
 
 export const deliveryStatus: Record<string, StatusDescriptor> = {
+  verify_failed: failedCheck,
   evidence_unavailable: {
     get label() {
       return translateNow("certificates.revocation.compromiseCAEvidenceBadge");
@@ -798,9 +839,8 @@ export function riskBand(score: number): keyof typeof riskBands {
 }
 
 export function expiryBandForDate(value?: string): keyof typeof expiryBands {
-  if (!value) return "unknown";
-  const days = Math.ceil((new Date(value).getTime() - Date.now()) / (24 * 60 * 60 * 1000));
-  if (Number.isNaN(days)) return "unknown";
+  const days = daysUntil(value, Date.now());
+  if (days === null) return "unknown";
   if (days < 0) return "expired";
   if (days < 7) return "critical";
   if (days <= 30) return "watch";
@@ -820,6 +860,18 @@ export function validityBandForDates(notBefore?: string, notAfter?: string): key
     if (!Number.isNaN(starts) && starts > Date.now()) return "pending";
   }
   return expiryBandForDate(notAfter);
+}
+
+/**
+ * The badge of an active certificate in a list of what needs attention. The server decides what a person has
+ * to act on. A certificate that needs nothing is healthy, but only one that lives for more than 90 days more may
+ * say so: a certificate that ends in 19 minutes needs no action either, and says that instead.
+ */
+export function expiryBadgeFor(needsAction: boolean | undefined, notBefore?: string, notAfter?: string): { value: string; label?: string } {
+  const band = validityBandForDates(notBefore, notAfter);
+  if (needsAction !== false) return { value: band };
+  if (band === "healthy") return { value: "healthy" };
+  return { value: "healthy", label: translateNow("certificates.noActionNeeded") };
 }
 
 export function humanizeStatus(value: string): string {

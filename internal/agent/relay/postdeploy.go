@@ -20,6 +20,37 @@ import (
 
 const postDeployConvergenceWindow = 3 * time.Second
 
+const hostHandshakeInterval = 200 * time.Millisecond
+
+// Use the same minimum for post-reload verification, rollback adoption and
+// confirming a requester-installed pair. A single new worker can hide old ones.
+func requiredHostHandshakes(name string) int {
+	switch name {
+	case "nginx", "apache", "haproxy":
+		return 3
+	default:
+		return 1
+	}
+}
+
+// A keystore with an explicit reload command keeps the normal handoff
+// window. A watched store has no command to signal that a reload started.
+func watchesKeystore(intent DeployIntent) bool {
+	if intent.Connector != "java-keystore" {
+		return false
+	}
+	var target HostTargetConfig
+	return json.Unmarshal(intent.TargetConfig, &target) == nil &&
+		target.KeystorePath != "" && target.ReloadAction == ""
+}
+
+// watchesFiles holds for a files destination that names no reload action: the service sees
+// the new files by itself.
+func watchesFiles(intent DeployIntent) bool {
+	var target HostTargetConfig
+	return intent.Connector == "files" && json.Unmarshal(intent.TargetConfig, &target) == nil && target.ReloadAction == ""
+}
+
 // Verifying a deploy against the listener it just changed (epic D2).
 //
 // This runs in the one window where it can: after the connector wrote its files
@@ -87,10 +118,11 @@ func postDeployVerificationWithNative(ctx context.Context, intent DeployIntent, 
 			"verification address refused by the agent egress policy", ""
 	}
 	handshakeTimeout := time.Second
-	if intent.KeyCustody == HostKeyCustodyTPM || executable != "" {
-		// A TPM can serialize key operations. With a configured native probe,
-		// the Go handshake and the OpenSSL process share one deadline. Give
-		// both attempts the verifier's budget inside the ten-second outer bound.
+	if intent.KeyCustody == HostKeyCustodyTPM || executable != "" || strings.HasPrefix(strings.TrimSpace(intent.SubjectKeyAlgorithm), "ML-DSA") {
+		// A TPM can serialize key operations. A post-quantum certificate takes two
+		// connections, the Go handshake and the reader after it (the agent's own, or a
+		// configured OpenSSL), and they share one deadline. Give all attempts the
+		// verifier's budget inside the ten-second outer bound.
 		handshakeTimeout = verify.DefaultTimeout
 	}
 
@@ -101,7 +133,7 @@ func postDeployVerificationWithNative(ctx context.Context, intent DeployIntent, 
 		Vantage:               transport.VantageLocal,
 		Expect:                expect,
 		Timeout:               handshakeTimeout,
-		PreHandshake:          connectorTLSNegotiation(intent.Connector),
+		PreHandshake:          listenerNegotiation(intent.Connector, intent.VerifyAddress, verifyProtocolOf(intent.TargetConfig)),
 	}
 	// A graceful service reload can accept a connection on the predecessor
 	// worker for a short handoff window after the reload command succeeds. A
@@ -109,23 +141,25 @@ func postDeployVerificationWithNative(ctx context.Context, intent DeployIntent, 
 	// signal. Retry only inside this small, fixed window; a killed or ignored
 	// reload still fails closed with the final signed observation.
 	convergenceWindow := postDeployConvergenceWindow
-	if intent.Connector == "elasticsearch" || intent.Connector == "traefik" {
-		// Elasticsearch polls certificate files. Traefik can throttle file
-		// provider events across successive updates. Allow both watchers
-		// the existing eight-second probe budget, still inside the ten-second
-		// overall bound. Every success requires a matching live handshake.
+	if intent.Connector == "elasticsearch" || intent.Connector == "traefik" || watchesKeystore(intent) || watchesFiles(intent) {
+		// Elasticsearch polls both PEM and single-file keystores. Traefik
+		// can throttle file events. A service that has no reload action watches
+		// the files of its destination. A watcher can take five seconds to see
+		// a change. Use the existing probe budget inside the same ten-second
+		// bound. Only a matching live handshake can establish success.
 		convergenceWindow = verify.DefaultTimeout
 	}
-	deadline := time.Now().Add(convergenceWindow)
 	strictChain := StrictChainVerification(intent.TargetConfig)
 	// During a graceful reload both generations can accept fresh connections.
 	// Require a run of matching handshakes for these worker-based services.
 	// A mismatch resets the run, never the deadline for retrying a mismatch.
-	requiredMatches := 1
-	switch intent.Connector {
-	case "nginx", "apache", "haproxy":
-		requiredMatches = 3
+	requiredMatches := requiredHostHandshakes(intent.Connector)
+	if requiredMatches > 1 {
+		// The old generation may keep accepting connections beyond three
+		// seconds. Allow handoff within the existing probe budget.
+		convergenceWindow = verify.DefaultTimeout
 	}
+	deadline := time.Now().Add(convergenceWindow)
 	matches := 0
 	var res verify.Result
 verifyLoop:
@@ -149,7 +183,7 @@ verifyLoop:
 		case <-probeCtx.Done():
 			err = probeCtx.Err()
 			break verifyLoop
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(hostHandshakeInterval):
 		}
 	}
 	if err != nil {

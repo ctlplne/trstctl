@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // TestControlPlaneHasNoAuditPrivateKeyOperations is the dependency-closure gate
@@ -26,7 +28,7 @@ func TestControlPlaneHasNoAuditPrivateKeyOperations(t *testing.T) {
 		t.Fatalf("open repository root: %v", err)
 	}
 	t.Cleanup(func() { _ = repo.Close() })
-	for _, tree := range []string{"cmd", "internal", "ee"} {
+	for _, tree := range repotree.Trees(t, "cmd", "internal", "ee") {
 		err := fs.WalkDir(repo.FS(), tree, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err

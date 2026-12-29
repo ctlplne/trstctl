@@ -65,7 +65,7 @@ func TestHostKeyAttestationVerifiesOnlyTheJobsDeviceBoundKeyTPMO1(t *testing.T) 
 	}
 
 	// The same evidence is the certificate's custody claim, re-checked offline
-	// the way `trstctl certificates verify-key-attestation` does.
+	// the way `trstctl-cli certificates verify-key-attestation` does.
 	ca, err := trstcrypto.GenerateLockedKey(trstcrypto.ECDSAP256)
 	if err != nil {
 		t.Fatal(err)

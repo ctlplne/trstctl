@@ -15,7 +15,7 @@ func TestMCPImpactFollowsRegisteredOperation(t *testing.T) {
 		{OperationID: "createDiscoverySource", Method: "POST", Path: "/api/v1/discovery/sources", Mutation: true},
 		{OperationID: "newOperation", Method: "POST", Path: "/api/v1/new", Mutation: true},
 	}
-	s := New("tenant", nil, nil, nil, nil, "lab", WithRESTTools(routes, true), WithWriteTools())
+	s := New("tenant", nil, nil, nil, nil, "lab", WithRESTTools(routes, true), WithWriteTools(), WithEvidenceTools(map[string]string{"query_credentials": "identity inventory"}))
 	for name, want := range map[string]Impact{
 		"rest_list_owners": Read, "query_credentials": Read,
 		"rest_create_owner": Change, "issue_certificate": Change, "rotate_certificate": Change,

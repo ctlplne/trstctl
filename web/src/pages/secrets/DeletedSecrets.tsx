@@ -1,3 +1,4 @@
+import { waitingRequestID } from "@/lib/approvalWaiting";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -6,6 +7,9 @@ import { formatDateTime } from "@/i18n/format";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type DeletedSecret } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
+import { useAuth } from "@/auth/AuthProvider";
+import { forgetCommand, recallCommand, rememberCommand, settleRefused } from "@/lib/openCommands";
+import { pendingScope } from "@/lib/pendingEndpointBindings";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 
 // A236-L4: a deleted secret is kept, sealed with its version history, until
@@ -14,6 +18,7 @@ import { newIdempotencyKey } from "@/lib/apiTransport";
 // restore under dual control names its approval request and keeps the same
 // request, so restoring again after the approval applies exactly it.
 export function DeletedSecrets({ refreshKey, onRestored }: { refreshKey: number; onRestored: () => void }) {
+  const scope = pendingScope(useAuth().user);
   const { t } = useTranslation();
   const [items, setItems] = useState<DeletedSecret[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -43,13 +48,16 @@ export function DeletedSecrets({ refreshKey, onRestored }: { refreshKey: number;
   async function restore(name: string) {
     // One request per deleted secret: a retry after an approval or a lost
     // answer replays the same command instead of asking for a second one.
-    const key = restoreKeys.current.get(name) ?? newIdempotencyKey();
+    const command = ["restore-secret", name];
+    const key = restoreKeys.current.get(name) ?? recallCommand(scope, command)?.key ?? newIdempotencyKey();
     restoreKeys.current.set(name, key);
+    rememberCommand(scope, command, { key });
     setBusy(name);
     setMessage(null);
     try {
       const restored = await api.restoreDeletedSecret(name, key);
       restoreKeys.current.delete(name);
+      forgetCommand(scope, command);
       setAwaiting(null);
       setError(null);
       setMessage(t("secrets.deleted.restored", { name: restored.name, version: String(restored.version) }));
@@ -57,11 +65,12 @@ export function DeletedSecrets({ refreshKey, onRestored }: { refreshKey: number;
       await load();
     } catch (cause) {
       const reason = apiProblemMessage(cause, t("secrets.deleted.restoreFailed"));
-      const pending = /approval_required:\S+ request_id=([0-9a-f-]{36})/.exec(reason);
+      const pending = waitingRequestID(cause);
       if (pending) {
         setError(null);
-        setAwaiting({ name, request: pending[1] });
+        setAwaiting({ name, request: pending });
       } else {
+        settleRefused(scope, command, cause);
         restoreKeys.current.delete(name);
         setError(reason);
       }

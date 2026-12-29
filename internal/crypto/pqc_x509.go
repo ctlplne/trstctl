@@ -313,13 +313,17 @@ type ocspBasicResponse struct {
 	Certificates       []asn1.RawValue `asn1:"explicit,tag:0,optional"`
 }
 
-// resignPureOCSPResponse replaces a throwaway classical signature on an OCSP
-// response with the issuing CA's ML-DSA signature over the same response data.
-func resignPureOCSPResponse(signer DigestSigner, der []byte) ([]byte, error) {
-	oid, pure := pureX509Signer(signer)
-	if !pure {
-		return nil, errors.New("crypto: pure OCSP signing needs an ML-DSA signer")
-	}
+// unsignedResponse lets the OCSP library encode a response without signing
+// it: the library hands a signer only the digest, and signOCSPResponseData
+// signs the encoded response data afterwards so the CA's approval authority can
+// read it.
+type unsignedResponse struct{ DigestSigner }
+
+func (unsignedResponse) SignDigest([]byte, SignOptions) ([]byte, error) { return []byte{0}, nil }
+
+// signOCSPResponseData puts the issuing CA's signature over the response data
+// into an encoded OCSP response. An ML-DSA CA signs the data itself (RFC 9881).
+func signOCSPResponseData(signer DigestSigner, der []byte) ([]byte, error) {
 	var outer ocspResponseASN1
 	if rest, err := asn1.Unmarshal(der, &outer); err != nil || len(rest) != 0 {
 		return nil, errors.New("crypto: decode OCSP response")
@@ -328,11 +332,13 @@ func resignPureOCSPResponse(signer DigestSigner, der []byte) ([]byte, error) {
 	if rest, err := asn1.Unmarshal(outer.Response.Response, &basic); err != nil || len(rest) != 0 {
 		return nil, errors.New("crypto: decode basic OCSP response")
 	}
-	signature, err := signer.SignDigest(basic.TBSResponseData.FullBytes, SignOptions{Hash: HashNone})
+	signature, err := signOpaqueTBS(signer, basic.TBSResponseData.FullBytes)
 	if err != nil {
 		return nil, err
 	}
-	basic.SignatureAlgorithm = pureAlgorithmIdentifier(oid)
+	if oid, pure := pureX509Signer(signer); pure {
+		basic.SignatureAlgorithm = pureAlgorithmIdentifier(oid)
+	}
 	basic.Signature = asn1.BitString{Bytes: signature, BitLength: len(signature) * 8}
 	basicDER, err := asn1.Marshal(basic)
 	if err != nil {
@@ -340,4 +346,11 @@ func resignPureOCSPResponse(signer DigestSigner, der []byte) ([]byte, error) {
 	}
 	outer.Response.Response = basicDER
 	return asn1.Marshal(outer)
+}
+
+// CertificateMLDSAPublicKey returns the ML-DSA public key of a certificate, and
+// false when the certificate carries a different kind of key. A malformed
+// SubjectPublicKeyInfo is an error.
+func CertificateMLDSAPublicKey(cert *x509.Certificate) (PublicKey, bool, error) {
+	return purePublicKeyOfCertificate(cert)
 }

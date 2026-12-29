@@ -79,6 +79,12 @@ three signals, tenant-isolated at the database layer:
   immutable lifecycle/rotation evidence. Requester-held issuance retains the original
   authorized CSR through renewal; the requester keeps the private key. The deprecated
   server-generated path records its separate custody and key-generation event.
+  trstctl renews in place only the identities whose key it or an agent holds. For an identity
+  whose requester holds the key, a renewal, a certificate request sent with a renewal, a
+  selected-certificate renewal and a deployment for renewal are all refused with the same
+  answer: the key is not here. Request a new certificate for the same name with a new
+  certificate request (`trstctl-cli issuance-requests open -f request.json`), then revoke or
+  retire the old identity.
 
   An upstream CA can suggest a window that runs right up to expiry. If its chosen
   renewal time is still in the future, trstctl normally starts the fallback in the
@@ -88,6 +94,12 @@ three signals, tenant-isolated at the database layer:
   With an eight-minute certificate and one-minute checks, the fallback opens
   two minutes before expiry. Earlier CA renewal times still apply. Slow delivery
   or a closed maintenance window can still delay completion.
+
+  trstctl's own CAs start every certificate `lifecycle.not_before_skew` (default
+  `5m`) before issuance so clients with a slow clock accept it at once, and a
+  profile's maximum validity includes that backdate. Their renewal window is the
+  last third of the signed lifetime. An eight-minute profile therefore leaves
+  about three minutes after issuance and renews about a minute in.
 
   A fallback longer than the certificate's entire lifetime must not cause renewal on
   every sweep. New endpoint leaves issued by the platform or a selected private CA
@@ -104,9 +116,11 @@ three signals, tenant-isolated at the database layer:
   returned a failed receipt, the plan keeps the identity visible with
   `renewal_source: unverified_delivery`, `due: false`, and a repair instruction.
   The scheduler will not use that issued certificate as a served predecessor.
-  Repair the destination, explicitly retry renewal, and independently verify the
-  served leaf before relying on automatic renewal. A historical `deployed`
-  identity state alone is not delivery evidence.
+  Repair the destination or its verifier. In identity details, check the target
+  and fingerprint. If **Retry delivery** is available, use it to deploy the
+  certificate already issued. Otherwise inspect the failed receipt in connector
+  health before deciding how to recover. A queued retry leaves the warning open.
+  Independently verify the certificate served before relying on automatic renewal.
 - **Revoke with propagation.** `Revoke(certID, reason)` is idempotent, updates the
   inventory, enqueues a `revocation.publish` to the [outbox](../glossary.md) in the same
   transaction so a crash can't drop it, and emits `certificate.revoked`.
@@ -118,9 +132,57 @@ three signals, tenant-isolated at the database layer:
   delay. HTTP 404 can mean an unknown issuer or no current list. After the
   worker publishes the update, verify the list's signature and the exact
   serial. A client must check revocation to reject that certificate.
+- **Where the alerts go.** A warning needs a notification channel. With none, the notice stays
+  pending ("Waiting for a channel" in **Notifications**) and reaches no one; `trstctl
+  --check-config` and the start log say so, and the certificate cockpit links to **Notifications**,
+  where **Add channel** repairs it. **Laboratory recipe.** Run a mail catcher on the same machine
+  (anything that accepts SMTP on `127.0.0.1:1025` and shows the mail in a browser), then set
+  `notifications.email.enabled=true`, `notifications.email.smtp_addr=127.0.0.1:1025`,
+  `notifications.email.from=trstctl@lab.test` and `notifications.email.to=["you@lab.test"]`, restart,
+  and the waiting notices go out by themselves. The mail arrives in the catcher; nothing leaves the machine.
 - **Alert before expiry.** It finds certificates inside the `alert_before` window,
   enriches the alert with the owner and approver recipients, enqueues a notification,
-  stamps `alerted_at` so it doesn't nag, and emits `certificate.expiring`.
+  stamps `alerted_at` so it doesn't nag, and emits `certificate.expiring`. When
+  trstctl renews a certificate by itself (the lifecycle scheduler renews it for a
+  deployed identity and no operator rollback holds that renewal), people are told
+  when the renewal is late, not because the end is near by design. This is the one
+  rule. The
+  renewal starts `renew_before` ahead of the end, or in the last third of the
+  lifetime when `renew_before` covers the whole lifetime, as for a seven-day or an
+  evaluation certificate. It is late when half of that lead is left, so people
+  still have that much time to act: a certificate renewed 30 days ahead warns with
+  15 days left, one renewed in its last third warns in its last sixth. A
+  `alert_before` that is longer does not warn a healthy certificate. Everything that
+  trstctl does not renew by itself warns at `alert_before` as set: a certificate a
+  person renews, one that was imported or found, one whose renewal is switched off,
+  held by a rollback, or refused, and one whose renewal failed.
+  warns at `alert_before` as set. A certificate that its own client renews is
+  different: a device that got it over EST, SCEP or CMP, an ACME client, a
+  Kubernetes `Certificate` or a cert-manager request through the trstctl issuer.
+  Such a client asks for a new certificate before the old one ends, so a warning
+  at `alert_before` would arrive the moment a 72-hour certificate is issued.
+  trstctl instead watches the clients.
+  When a certificate of such a client is recorded, trstctl marks as superseded
+  every active certificate of the same tenant, protocol, subject and names whose
+  half-life had passed when the new one began. A newer certificate of a Kubernetes
+  `Certificate` object replaces the older ones of that object at once. A replaced
+  certificate never counts as expired or as work. A certificate is late when it is in
+  the last quarter of its lifetime (or within `alert_before` of its end, if that is
+  shorter), or has ended, and no newer active certificate exists for its names. A late
+  certificate warns once, says that its client has not asked for a new certificate, and
+  stays in the needs-action list for one more lifetime, 30 days at most. If the device
+  is gone for good, revoke its certificate with the reason **Cessation of operation**;
+  that takes it off the list. A certificate whose Kubernetes object was deleted is not
+  late once the cluster's next complete report no longer names it. When several hosts
+  hold a certificate for one name, a renewal by one of them counts for the name; watch
+  the listeners, or use a name per host.
+  A just-in-time certificate, one that a workload got by attestation, and the
+  credential of a brokered agent are meant to end: whoever needs the next one proves
+  itself again. They never warn, are never work, and the health view counts them apart
+  as `expected_ephemeral`, not as expiring or expired.
+  The warning is about the certificate in service. When a new one was signed and
+  never installed, or an operator rolled it back, the endpoint still serves the
+  old one, and that is the one you hear about.
 - **Alert when a renewal attempt fails.** A transition into `renewal_failed` queues
   one warning for the affected identity and owner. It preserves the standing
   deployment and points the operator to rotation history, retry status, and the
@@ -135,6 +197,19 @@ three signals, tenant-isolated at the database layer:
   /api/v1/identities/{id}` carries the same cause as `renewal_failure` (`cause`,
   `job_id`, `attempt`) while the identity is `renewal_failed`, and the identity view
   shows it above that action.
+  When a certificate authority refuses or does not answer for longer than the renewal
+  has attempts (about ten minutes), the identity moves to `renewal_failed` with the same
+  warning, and the scheduler starts it again later, see
+  [Failed renewals](#failed-renewals).
+- **Replace a revoked certificate that is still in service.** Revoking a certificate tells
+  clients to refuse it and changes nothing on its endpoint. The next lifecycle check
+  therefore starts its replacement, however long it was still valid, and **Lifecycle
+  automation** shows the identity as due with the reason. The answer to the revocation
+  names the identities that still serve the certificate. Two reasons start no
+  replacement: `cessationOfOperation`, because the service has ended, and
+  `certificateHold`, because the same certificate may come back. Take such an endpoint
+  out of service, or authorize a new certificate for it with an endpoint binding that
+  names the identity in `replace_identity_id`.
 - **The CA calendar.** CA authorities run on their own clock. A leaf that expires is a
   page; a root that expires is an outage across every leaf beneath it, and the fix — get
   a new anchor into every relying party — takes quarters, not an afternoon. So the same
@@ -181,6 +256,35 @@ agent errors are excluded from the notification. Only failures recorded through
 this lifecycle transition produce this warning; consult job evidence for failures
 that have not reached a lifecycle outcome.
 
+When the incident ends, the lifecycle sweep sends one **renewal recovered**
+notice: `notification.renewal_recovered`, kind `identity.renewal_recovered`, on
+the same certificate-lifecycle routing. It is sent when an identity is deployed
+again after a renewal failure, either because a retried renewal issued and
+deployed a new certificate or because an operator accepted the certificate it
+serves (`renewal_failed` to `deployed`); the notice says which. A renewal that
+never failed sends nothing. The sweep announces recoveries from the last 24
+hours, once each (keyed by identity and transition time); a control plane that
+was down longer than that does not announce a recovery late, and the identity's
+history still shows it.
+
+A revoked identity is not renewed, so a service that still runs keeps its revoked
+certificate. When a destination still serves one ten minutes after the revocation, the owner
+gets one notice at the next check, within ten to twenty minutes of the revocation:
+`notification.revocation`, kind `certificate.revoked_in_service`. It names
+the identities and where they are served. Several identities of one owner that were revoked
+together share a notice. The revocation report on the identity's page goes on listing the
+destination until it has another certificate or is removed.
+
+Nothing renews the revoked identity, so the certificate then runs out. When it expires
+while a destination still serves it, the owner gets one more notice, with the same kind
+`certificate.revoked_in_service` and the heading "A revoked certificate expired while
+still in service". It names the identities, where they are served and the time the
+certificate ended, in UTC. It is sent at the next check after the end, once for each
+owner and ten minutes, and not again. The identity's page shows the destination's
+warning as expired, and the revocation report carries the certificate's `not_after`.
+A destination that took another certificate, or that was taken down, gets no second
+notice. The time in every notice about expiry is in UTC, and the notice says so.
+
 `POST /api/v1/lifecycle/endpoint-bindings/preview` is the effect-free review path.
 The operator must choose one exact built-in, private, or external CA; the response
 names that CA, key custody, destination revision, planned records, queued effects,
@@ -206,7 +310,7 @@ questions in one place:
 - Which actions are real, and where are the rotation, delivery, and rollback receipts?
 
 The panel reads `GET /api/v1/lifecycle/automation-plan`; headless operators use the same
-contract with `trstctl lifecycle automation-plan`. This is an effect-free preview: it
+contract with `trstctl-cli lifecycle automation-plan`. This is an effect-free preview: it
 writes no row or event and contacts no CA, connector, or notification service. Its
 tenant-scoped inventory includes public metadata only. Certificate bytes, private keys,
 outbox payloads, and idempotency keys are not returned.
@@ -233,11 +337,39 @@ before any revocation or retirement of the original. Identities without
 delivery evidence retain the legacy owner-and-name inventory match; that match
 alone does not prove which certificate a listener serves.
 
+The application owner controls issuance policy. A certificate can have a
+different person responsible for expiry alerts. When renewal replaces that
+certificate, the new certificate keeps its assigned responder. Changing the
+responder does not clear a failed delivery check. Verify the repair on the
+affected service before expecting unattended renewal to resume.
+
+If you selected a specific certificate for renewal and the application owner
+or responder changes while a host job waits for signing, review the certificate
+again. The agent needs a fresh decision before it can sign a new request.
+Retrying a request that already completed returns its existing result.
+
+To renew before the scheduled window, open Machine identities and expand
+**Renew a certificate early** under Lifecycle automation. Choose the deployed
+certificate by name, owner and certificate ID. Use Review early renewal to
+compare its fingerprint, issuer and deployment destination. Until you submit
+the reviewed renewal, nothing changes. If the certificate has already changed,
+refresh the plan and review the new certificate. After submission, follow the
+rotation record and check the certificate on a fresh connection to the service.
+
+The early list includes deployed certificates in the current plan with no
+renewal due and no holds. A rollback pause appears as
+`paused_by_operator_rollback`. Verify the restored service and resume the
+target before scheduling more work. A queued or running renewal must finish
+before you start another. A reviewer needs `identities:write` and read access
+to certificates, identities, issuers, profiles and connectors for this review.
+
 For a due or failed identity, **Review renewal now** or **Review retry** opens the normal
 version-bound lifecycle transition preview before anything is queued. Execution then
 appends the lifecycle event and the `ca.renew` outbox intent through the existing
 idempotent mutation path. Verification comes from the resulting rotation run and
 connector receipt, not from a green button state.
+
+#### Failed renewals
 
 A failed agent attempt can leave the identity in `renewal_failed` while its
 existing renewal job retries. A host job keeps the subject key it generated on the
@@ -256,6 +388,18 @@ and the agent wipes a key one of those jobs left unsigned; a key an open job hol
 one whose certificate was signed, stays. Once that work is terminal, a still-due
 identity can be renewed again. Revocation remains available during recovery.
 
+The scheduler does that by itself: ten minutes after the first failure, and after twice
+as long for each further one, up to six hours. For a short-lived certificate the wait is
+never more than a twentieth of its lifetime. An outage of a day therefore costs a handful
+of attempts and warnings. While an external CA holds the request for a person's approval,
+the scheduler does not send a second one. **Retry renewal** starts one at any time.
+
+A renewal starts from the certificate in service, or else from an active one with the
+identity's owner and name. An identity that has neither has nothing to renew: the preview
+says so, and the transition answers 409 with the code `nothing_to_renew`. Authorize a new
+certificate for it with an endpoint binding that names the identity in
+`replace_identity_id`.
+
 The control limits are intentional and visible:
 
 - **Pause** is a maintenance-window configuration action. The current web request does
@@ -266,6 +410,72 @@ The control limits are intentional and visible:
 - **Rollback** is available through Connectors only when a deployed predecessor and a
   connector-backed rollback procedure exist. The rotation run keeps the public rollback
   reference used to verify that recovery.
+
+### Short lifetimes for an evaluation
+
+To watch unattended renewals in one sitting, use a short profile. Every
+certificate starts five minutes in the past for clients whose clocks run slow, and
+that time counts toward the profile's maximum, so with the default setting keep the
+profile at 30 minutes or more. For a shorter one, such as the six to eight minutes
+used in the evaluation guides, first set `lifecycle.not_before_skew`
+(`TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW`) to its minimum of `30s` and restart. In the Compose
+evaluation, add the line `TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW: 30s` under `environment:` in
+your `host-jobs.yaml` ([the file](../start-here/web-servers.md#with-the-compose-evaluation)),
+and run its `up` command again. A profile that is too short for the setting is refused with
+a message that names the setting.
+
+For a client that renews its own certificate (ACME, EST, SCEP, CMP), trstctl counts the
+half of a life from when it signed the certificate, not from its backdated start. The
+backdate is only the part of the signed validity before that moment. With a profile of
+eight minutes and a `30s` backdate, the certificate is signed 30 seconds after its start and
+its half comes about 3 minutes and 45 seconds later, not 4 minutes after its start. A
+client that renews a few seconds before that moment, as a client with its own timer does
+when it counts from the signed start, asks before the half that trstctl measures. Judge a
+short-lived test by the signing time that the certificate's detail shows.
+
+Create the profile, then name it in the endpoint binding as `profile_name`. It needs `api`
+in `allowed_protocols` and no `managed_ca_id`, because the binding names its CA itself:
+
+```bash
+jq -n '{name: "six-minutes", spec: {max_validity: "6m", allowed_protocols: ["api"]}}' \
+  | trstctl-cli profiles create -f -
+```
+
+The scheduler checks once a minute and renews in the last third of the signed lifetime. A
+certificate that lives for 15 minutes or less is checked at the moment it is due. An
+endpoint binding refuses a profile that is too short to renew without a gap: 90 seconds is
+the least with a `not_before_skew` of 30 seconds, and 8 minutes 15 seconds with the
+default of five minutes. That leaves half a minute for the agent to ask, the CA to sign
+and the service to reload.
+
+For a host with many sites, use this rule: the lifetime in minutes is 30, or twice the number
+of sites on the busiest host, whichever is more. A renewal starts when a third of the lifetime
+is left, so a lifetime of 30 minutes starts it 10 minutes before the end, and the margin that
+remains when the new certificate is installed is the time left minus the time the host needs
+for all its sites. With 15 sites on a host and a lifetime of 30 minutes, the smallest margin
+seen was 8 minutes 40 seconds. Below 30 minutes, or with more sites on a host than half the
+lifetime in minutes, a site can serve an expired certificate for some seconds; the shorter
+values above are for watching one or two sites.
+
+A change to a profile that exists needs an approval, because every later renewal follows
+it: another person's by default, or yours in
+[single-operator mode](policy-and-governance.md#single-operator-mode). Until then, `profiles create` answers
+`"state": "awaiting_approval"` and the current version stays in force. Existing endpoint
+bindings take the new version at their next renewal.
+
+After a restore of a backup, a certificate that is shorter than the outage has ended
+by the time the stack is back. Its host serves the ended certificate until the agent
+reconnects and the renewal that is due completes, which takes less than a minute after the
+agent is back; a client that checks the dates sees an expired certificate for that time.
+Nothing is lost beyond it, and the next renewal is on schedule. Certificates that are longer
+than the outage are not affected.
+
+A failed renewal is retried with backoff, and a fix applied after
+the old certificate expires still leaves a short gap: with a six-minute
+certificate, a configuration error fixed four minutes later can mean about
+half a minute of an expired certificate. Expiry warnings for certificates
+the scheduler renews arrive only once a renewal is overdue (see **Alert
+before expiry** above).
 
 ### Crypto-agility (F16)
 
@@ -519,7 +729,7 @@ pure ML-DSA target: the plan marks that reissue `cutover` and the console says
 it waits for acknowledgments. Starting the run queues nothing for it; the
 finding reads `awaiting_acknowledgment` and the start response counts it in
 `certificate_cutovers_awaiting_acknowledgment`. Record the identity's
-relying-party roster, threshold and window with `trstctl pcas retirement policy
+relying-party roster, threshold and window with `trstctl-cli pcas retirement policy
 set` (see [PCAS operations](../runbooks/pcas-operations.md)); once a quorum of
 signed acknowledgments for the policy's epoch is recorded inside its window, the
 leader queues the held host job unchanged within a minute and records
@@ -609,8 +819,9 @@ under each of the three dated reductions, from the scheduler's own view of it:
   served certificate read back), `delivered`, `failed` (the latest delivery or
   verification failed, which holds renewal) or `none` (no connector delivers a
   renewal);
-- the **renewal lead**: a scheduled renewal requests 30 days (less when the
-  profile's `max_validity` is lower) and starts when one third of the lifetime
+- the **renewal lead**: a scheduled renewal requests the profile's
+  `default_validity`, or 30 days (less when the profile's `max_validity` is
+  lower) and starts when one third of the lifetime
   remains, or `lifecycle.renew_before` before expiry if that comes first and is
   shorter than the lifetime.
 
@@ -628,16 +839,52 @@ policy identifier, else `private_tls`, `not_tls_server`, `ca_certificate` or
 `unknown`. A profile says it issues publicly trusted TLS server certificates
 with `public_tls: true` (see [Authoring certificate profiles](../guides/profile-authoring.md));
 the report flags such a profile under each step whose maximum its
-`max_validity` exceeds, or under every step when it has none. A 397-day public
+`max_validity` exceeds, or under every step when it has none. A `default_validity`
+above a step's maximum is flagged too, with reason `default_validity_exceeds_maximum`,
+because that is the lifetime a client that names none gets. A 397-day public
 profile is flagged for 2026, 2027 and 2029.
 
 `GET /api/v1/certificates/validity-readiness/export` returns the same report as
 CSV, one row per certificate or profile and step; the file name and every row
-name the BR version. `trstctl certificates validity-readiness [export]` reads
+name the BR version. `trstctl-cli certificates validity-readiness [export]` reads
 both. The rogue-certificate posture applies the same dated maximum to a public
 TLS certificate's own lifetime, by its issuance date.
 
 ### Application view for certificates (A244)
+
+**Renew one application across servers with separate keys.** In **Connectors**,
+enroll the first host, then use **Add another server** for each additional
+destination. Choose a separate host agent and listener for each server. Each
+agent keeps its own key. Two certificates with the same DNS name belong to
+the same group only if you explicitly linked their enrollments.
+
+1. Select **Open server group** after enrollment, or open any member's
+   **Application view**. Compare the server names, addresses and last checks.
+   The count includes servers that failed or have no signed check yet.
+   **Refresh server group** reads recorded results. It does not probe a listener.
+2. Select **Review all servers**. Check each certificate, destination, issuer,
+   profile and approval requirement. A group review needs permission to see
+   every member and renew each identity. The group must have 2 to 100 members
+   with compatible settings, the same owner and CA, and verified delivery on
+   each current destination. Investigate any paused server before renewing.
+3. Select **Renew all servers** once and keep the view open until every
+   submission has a result. The console checks the server list again and
+   submits independent requests in order. Each request still needs its own
+   authorization and any required approval. Closing the tab can leave some
+   requests unsent. It does not cancel accepted requests.
+4. If a reply was lost, check the identity first. **Continue outstanding
+   requests** reuses the reviewed request identifiers in the open view.
+   After reopening the view, check the persisted results on each server.
+   A failed listener check leaves the group incomplete. Compare the expected
+   and observed fingerprints. Use **Review delivery** on the affected server
+   and retry only after correcting the cause. Confirm the live certificate
+   on each address with a fresh TLS client.
+
+The API returns `host_pool` in `GET /api/v1/identities/{id}/application` for
+authorized readers of linked hosts. A truncated group cannot be renewed from
+this view. For automation, preview and submit the selected renewal for each
+identity separately, preserving the selected certificate ID, expected version,
+preview fingerprint and idempotency key on retry.
 
 **Check a rollout on several backends.** In the identity's **Application view**,
 choose **Review backends**. Select each enabled destination that serves this
@@ -1555,7 +1802,7 @@ expected certificate and target.
   calculation. It does not change a campaign or ticket, discover undeclared
   systems or establish that clients can use the certificate.
 
-`GET /api/v1/identities/{id}/application` (`trstctl identities application <id>`,
+`GET /api/v1/identities/{id}/application` (`trstctl-cli identities application <id>`,
 and the **Application view** section of an identity's detail in the console) reads
 everything one certificate's application depends on in one answer:
 
@@ -1581,6 +1828,10 @@ everything one certificate's application depends on in one answer:
 - **the next automated action** (renew now, renew before expiry, retry, blocked,
   nothing scheduled) with any failed prerequisite, the latest run, recent alerts,
   and the **recover, revoke and retire** actions with whether each applies now.
+  The view and its history pages require `identities:read`. Each history also
+  requires its own permission, `certs:issue` for certificate decisions and
+  `notifications:read` for alerts. The view omits restricted entries and their
+  cursors. A direct request for a restricted history returns HTTP 403.
   The view lists the newest ten approvals and the newest ten alerts, and
   `approvals_next_cursor` and `alerts_next_cursor` continue them (A244-L3):
   `GET /api/v1/identities/{id}/application/approvals?cursor=` pages the identity's
@@ -1589,7 +1840,9 @@ everything one certificate's application depends on in one answer:
   cursor where the read stopped, so no alert is out of reach however many
   notifications came after it. The console's **Show older approvals** and **Show
   older alerts** continue each list, and say when a stretch of notifications held
-  no alert for the certificate;
+  no alert for the certificate. If a refresh removes the continuation, the console
+  discards older pages and late replies. If access is denied during a read, the
+  console hides that history. A temporary service error leaves a retry available.
 - a **value-free review plan** — approve, issue from the CA, deploy to the
   destination, verify from the vantage that saw it last — naming exactly what each
   step acts on, never a value. Each step carries the effect-free transition
@@ -1605,8 +1858,15 @@ everything one certificate's application depends on in one answer:
 - **reusable defaults**: the owner, profile and CA, which the console carries into
   the destination form for the next certificate.
 
-`GET /api/v1/identities` returns an `inventory_state` on each item. For an X.509
-identity, use that field to decide what to check next.
+The identity list, `GET /api/v1/identities/{id}` and the application view
+report the same `inventory_state` for an X.509 certificate. For an X.509
+identity, use that field to decide what to check next. The lifecycle `state`
+answers a different question: `deployed` means a deployment was accepted and
+its job queued, not that it reached the destination. Until a target's agent
+claims and runs the job, `inventory_state` stays `issued`; `delivery_failed`,
+`delivered` and `served` are the outcomes. A job nothing claims (for example a network target
+whose relay agent or required role is not set) stays queued under
+**Operations → Jobs and queues**, and `trstctl-cli connector target cancel` withdraws it.
 
 | State | What the operator knows |
 | --- | --- |
@@ -1615,9 +1875,19 @@ identity, use that field to decide what to check next.
 | `issuance_failed` | The worker exhausted its attempts. Check `issuance_failure_code`, the original request and the issuer before retrying. |
 | `issuance_unconfirmed` | The retained evidence cannot establish the outcome. Check the original job and issuer before starting another request. |
 | `issued` | The identity has an issued certificate. Check its validity and deployment separately. |
-| `delivered` | A destination accepted the active certificate. Confirm what the listener serves. |
-| `served` | A readback or endpoint check observed the active certificate. The console shows *Seen in use*. |
+| `delivering` | A delivery waits for the receipt of its destination. The console shows *Delivering*. |
+| `delivery_failed` | The last attempt to deliver the active certificate failed. The delivery receipt says why; an attempt that can retry does, and the state clears when one succeeds. |
+| `delivered` | The receipt says a destination took the active certificate. The console shows *Installed*. Confirm what the listener serves. |
+| `verify_failed` | The destination failed verification. Open connector health and check the endpoint and the delivery receipt before renewing. |
+| `served` | A readback or endpoint check observed the active certificate. The console shows *Confirmed*. |
 | `revoked` or `retired` | The identity reached a terminal state. Review the revocation and target receipts. |
+
+The lifecycle status follows the receipt. An identity becomes `deployed` only
+when its destination took the certificate; until then it stays `issued`, and a
+renewal stays `renewing`. A renewal whose delivery failed reads
+`renewal_failed` until an attempt succeeds. A first delivery that failed is
+counted on Home and on the identities page, and its owner is alerted. You cannot
+mark a certificate that has a destination as deployed by hand.
 
 The application, identity details, list, search and tenant counts use the same
 first-issuance checks. An accepted `identity.issued` event starts work. A signing
@@ -1629,6 +1899,14 @@ the delivery separately before resuming work. A renewal starts over at
 For a registered destination, the endpoint check must see the certificate's
 fingerprint on the destination that received the delivery. Two listeners can
 serve the same certificate. Observing one verifies only that listener.
+A host and a network relay can see different certificates. A failing check
+for this delivery stays visible even if the other check succeeds. Check the
+address, server name, fingerprint and time for each. A failed connection
+means the certificate could not be checked. A fingerprint mismatch means
+the listener presented a different certificate. Repeat the affected check
+after correcting the listener. A failed deployment receipt remains in the
+history even after a later successful deployment.
+
 The delivery history keeps its destination when completed jobs are cleaned up
 or inventory is rebuilt. Changing the identity's destination preserves its
 earlier delivery history. The new destination needs its own delivery and check.
@@ -1638,7 +1916,7 @@ observation empty.
 
 ### Operations ledger sources (A245-L1)
 
-The operations ledger (`GET /api/v1/operations/ledger`, `trstctl operations ledger`, the
+The operations ledger (`GET /api/v1/operations/ledger`, `trstctl-cli operations ledger`, the
 Operations page) reads, besides certificate rotations, connector deliveries, secret
 rotations and approvals:
 
@@ -1712,7 +1990,7 @@ counted or its holders could not be read. A containment stop still confirms it a
 What a change would reach is answered before it is made:
 `GET /api/v1/connectors/targets/{id}/impact` and
 `GET /api/v1/profiles/impact/{name}` (`trstctl connector target impact`,
-`trstctl profiles impact`) list the certificates that use the target or profile
+`trstctl-cli profiles impact`) list the certificates that use the target or profile
 and the open approvals the change would supersede. An issuance approval records
 the destination, its configuration revision and the issuer in its evidence, so
 editing the target, rebinding the identity or a different issuer supersedes it
@@ -1835,10 +2113,11 @@ A transition to `renewing` through `POST /api/v1/identities/{id}/transitions` is
 
 - **Lifetime-reduction readiness:** `GET /api/v1/certificates/validity-readiness`,
   `GET /api/v1/certificates/validity-readiness/export` (`certs:read`);
-  `trstctl certificates validity-readiness [export]`; profile field `public_tls`.
+  `trstctl-cli certificates validity-readiness [export]`; profile field `public_tls`.
 - **Config:** `lifecycle.renew_before` (default `720h`), `lifecycle.alert_before`
-  (default `336h`; Go duration strings); `TRSTCTL_LIFECYCLE_RENEW_BEFORE`,
-  `TRSTCTL_LIFECYCLE_ALERT_BEFORE`.
+  (default `336h`), `lifecycle.not_before_skew` (default `5m`; Go duration
+  strings); `TRSTCTL_LIFECYCLE_RENEW_BEFORE`, `TRSTCTL_LIFECYCLE_ALERT_BEFORE`,
+  `TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW`.
 - **Lifecycle ops:** `RenewExpiring`, `Rotate`, `Revoke`, `AlertExpiring`.
 - **Events:** `certificate.renewed`, `certificate.revoked`, `certificate.expiring`;
   `pqc.migration_campaign.started`, `pqc.migration_campaign.updated`,

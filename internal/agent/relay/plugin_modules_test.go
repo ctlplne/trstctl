@@ -253,9 +253,9 @@ func TestModuleFailuresKeepTheIntentAndExactEvidenceA242(t *testing.T) {
 		deploy wasmgen.Export
 		want   string
 	}{
-		{"trap", wasmgen.Export{Raw: wasmgen.Trap}, "deploy failed: trap"},
+		{"trap", wasmgen.Export{Raw: wasmgen.Trap}, "deploy failed: trap: the module stopped on a fault of its own; build it as the authoring guide describes"},
 		{"status", wasmgen.Export{Const: 3}, "deploy returned status 3"},
-		{"out of grant", wasmgen.Export{Args: []int32{0, 0}}, "deploy attempted 1 operation(s) outside its capability grant"},
+		{"out of grant", wasmgen.Export{Args: []int32{0, 0}}, "deploy attempted 1 operation(s) outside its capability grant: dial: the grant of this module does not allow it"},
 	} {
 		module := statusModule(tc.deploy, wasmgen.Export{Const: 0})
 		dir, keyPEM, _ := signedPluginDir(t, "partner", module, pluginhost.CapNetDial)

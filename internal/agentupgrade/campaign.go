@@ -44,6 +44,8 @@ const (
 	StatePaused = "paused"
 	// StateComplete: every ring verified.
 	StateComplete = "complete"
+	// StateCancelled: an operator ended a campaign before it installed anything.
+	StateCancelled = "cancelled"
 )
 
 // RingOutcome is what a ring's post-upgrade verification receipts said.
@@ -178,6 +180,19 @@ func Resume(state string, haltedAt Ring) (Decision, error) {
 				"agents whose failure stopped the rollout on the broken build while the campaign "+
 				"reported success.", haltedAt),
 	}, nil
+}
+
+// Cancel ends a campaign that has installed nothing, so that another can be opened. Once a ring
+// has been sent, agents run the new build, and the campaign ends by finishing or by halting.
+func Cancel(state string, dispatched bool) (Decision, error) {
+	if dispatched {
+		return Decision{}, fmt.Errorf("fleet: a ring was already sent, so agents may run the new build; finish the campaign or let it halt")
+	}
+	switch state {
+	case StatePending, StatePaused:
+		return Decision{NextState: StateCancelled, Reason: "Cancelled before any ring was sent."}, nil
+	}
+	return Decision{}, fmt.Errorf("fleet: only a pending or paused campaign can be cancelled, not one that is %s", state)
 }
 
 // CanDispatch reports whether a campaign in this state may send upgrade jobs.

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -75,9 +76,57 @@ type tenantServiceFence struct {
 	conn      *pgxpool.Conn
 	active    atomic.Bool
 	use       sync.Mutex
+	// live is the tenant's service state as read right after the shared fence was
+	// acquired, or nil (answersLive).
+	live   *tenantServiceState
+	liveAt time.Time
 	// stacked counts session locks other fences hold on this session for the
 	// request (holdOnTenantServiceSession). Guarded by use.
 	stacked int
+	// domain is the tenant's key domain when the fence took its shared lock along
+	// (WithKeyDomainAhead); the lock is then the fence's own until its release.
+	domain *fencedKeyDomain
+}
+
+// fencedKeyDomain is what WithTenantKeyDomainSharedDeployment reads under the tenant's
+// shared key-domain lock. The first call of the operation takes it.
+type fencedKeyDomain struct {
+	taken      atomic.Bool
+	domain     *TenantKeyDomain
+	deployment *DeploymentKEKDomain
+}
+
+type keyDomainAheadKey struct{}
+
+// WithKeyDomainAhead says that the operation about to begin (BeginTenantService) holds its
+// tenant's shared key domain from its first step to its last. The fence then takes that lock
+// and reads the domain in the round trip that it makes anyway, and gives the lock back with
+// its own. An operation that changes the key domain must not say so: it would wait for itself.
+func WithKeyDomainAhead(ctx context.Context) context.Context {
+	return context.WithValue(ctx, keyDomainAheadKey{}, true)
+}
+
+// keyDomainAhead gives the domain that the operation's fence holds, once.
+func (s *Store) keyDomainAhead(ctx context.Context, tenantID string) *fencedKeyDomain {
+	fence, _ := ctx.Value(tenantServiceFenceKey{}).(*tenantServiceFence)
+	if fence == nil || fence.store != s || fence.domain == nil || fence.tenantID != tenantID ||
+		!fence.active.Load() || !fence.domain.taken.CompareAndSwap(false, true) {
+		return nil
+	}
+	return fence.domain
+}
+
+// liveTenantServiceReuse bounds how long one answer serves an operation. Nothing can
+// end a tenant's service while the operation holds the shared side of the fence, but a
+// suspension or erasure that is waiting for it should stop a long one at its next step.
+const liveTenantServiceReuse = time.Second
+
+// answersLive reports that the fence has just seen the tenant's service live. A
+// refusal is never remembered: it is always read again.
+func (f *tenantServiceFence) answersLive(s *Store, tenantID string) bool {
+	return f != nil && f.store == s && f.live != nil && f.active.Load() &&
+		strings.EqualFold(f.tenantID, tenantID) && f.live.refusal() == nil &&
+		time.Since(f.liveAt) < liveTenantServiceReuse
 }
 
 // BeginTenantService keeps an admitted operation on the shared side of the
@@ -136,15 +185,12 @@ func (s *Store) beginTenantServiceFence(ctx context.Context, tenantID string, ex
 	name := "tenant-service\x1f" + tenantID
 	commitName := "tenant-service-commit\x1f" + tenantID
 	var serviceHeld, commitHeld bool
+	var live *tenantServiceState
+	var domain *fencedKeyDomain
 	if exclusive {
 		err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1,0))`, name).Scan(&serviceHeld)
 	} else {
-		// Only try the commit lock after acquiring the service lock. A
-		// materialized row evaluates the session lock exactly once.
-		err = conn.QueryRow(ctx, `WITH first_lock AS MATERIALIZED (
-			SELECT pg_try_advisory_lock_shared(hashtextextended($1,0)) AS held)
-			SELECT held, CASE WHEN held THEN pg_try_advisory_lock_shared(hashtextextended($2,0))
-				ELSE false END FROM first_lock`, name, commitName).Scan(&serviceHeld, &commitHeld)
+		serviceHeld, commitHeld, live, domain, err = s.shareTenantService(ctx, conn, tenantID, name, commitName)
 	}
 	if err != nil || serviceHeld && !exclusive && !commitHeld {
 		// A failed or partially answered acquire can leave a lock behind.
@@ -162,7 +208,7 @@ func (s *Store) beginTenantServiceFence(ctx context.Context, tenantID string, ex
 		conn.Release()
 		return ctx, nil, ErrTenantServiceBusy
 	}
-	fence := &tenantServiceFence{store: s, tenantID: tenantID, exclusive: exclusive, conn: conn}
+	fence := &tenantServiceFence{store: s, tenantID: tenantID, exclusive: exclusive, conn: conn, live: live, liveAt: time.Now(), domain: domain}
 	fence.active.Store(true)
 	var once sync.Once
 	release := func() {
@@ -170,31 +216,180 @@ func (s *Store) beginTenantServiceFence(ctx context.Context, tenantID string, ex
 			fence.active.Store(false)
 			fence.use.Lock()
 			defer fence.use.Unlock()
-			cleanup, stop := context.WithTimeout(context.Background(), time.Second)
-			defer stop()
-			if fence.stacked > 0 {
-				// A lock stacked on this session was not released. Never hand
-				// a session that still holds it back to the pool.
-				_ = conn.Conn().Close(cleanup)
-				conn.Release()
-				return
-			}
-			var released bool
-			var row pgx.Row
-			if exclusive {
-				row = conn.QueryRow(cleanup, `SELECT pg_advisory_unlock(hashtextextended($1,0))`, name)
-			} else {
-				// Release in reverse order, on the same physical session.
-				row = conn.QueryRow(cleanup, `SELECT CASE WHEN pg_advisory_unlock_shared(hashtextextended($1,0))
-					THEN pg_advisory_unlock_shared(hashtextextended($2,0)) ELSE false END`, commitName, name)
-			}
-			if err := row.Scan(&released); err != nil || !released {
-				_ = conn.Conn().Close(cleanup)
-			}
-			conn.Release()
+			fence.giveBack()
 		})
 	}
 	return context.WithValue(ctx, tenantServiceFenceKey{}, fence), release, nil
+}
+
+// giveBack releases the fence's locks and returns its session. The caller holds
+// use. A fence that has yielded holds neither.
+func (f *tenantServiceFence) giveBack() {
+	conn := f.conn
+	if conn == nil {
+		return
+	}
+	f.conn = nil
+	name := "tenant-service\x1f" + f.tenantID
+	commitName := "tenant-service-commit\x1f" + f.tenantID
+	cleanup, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	defer conn.Release()
+	if f.stacked > 0 {
+		// A lock stacked on this session was not released. Never hand
+		// a session that still holds it back to the pool.
+		_ = conn.Conn().Close(cleanup)
+		return
+	}
+	var released bool
+	var row pgx.Row
+	if f.exclusive {
+		row = conn.QueryRow(cleanup, `SELECT pg_advisory_unlock(hashtextextended($1,0))`, name)
+	} else if f.domain != nil {
+		row = conn.QueryRow(cleanup, `SELECT CASE WHEN pg_advisory_unlock_shared(hashtextextended($1,0))
+			THEN CASE WHEN pg_advisory_unlock_shared(hashtextextended($2,0))
+			THEN pg_advisory_unlock_shared(hashtextextended($3,0)) ELSE false END ELSE false END`,
+			tenantKeyDomainLockNamespace+f.tenantID, commitName, name)
+	} else {
+		// Release in reverse order, on the same physical session.
+		row = conn.QueryRow(cleanup, `SELECT CASE WHEN pg_advisory_unlock_shared(hashtextextended($1,0))
+			THEN pg_advisory_unlock_shared(hashtextextended($2,0)) ELSE false END`, commitName, name)
+	}
+	if err := row.Scan(&released); err != nil || !released {
+		_ = conn.Conn().Close(cleanup)
+	}
+}
+
+// YieldTenantService steps out of the shared service fence in ctx for a wait
+// that needs no database: its locks and its session go back. The caller must
+// hold durable evidence that keeps the tenant's lifecycle from changing
+// meanwhile, such as an outbox row's receiver token. outside carries no fence;
+// resume takes the fence again and must succeed before ctx is used. Without a
+// fence in ctx there is nothing to give back.
+func (s *Store) YieldTenantService(ctx context.Context) (outside context.Context, resume func(context.Context) error, err error) {
+	fence, _ := ctx.Value(tenantServiceFenceKey{}).(*tenantServiceFence)
+	if fence == nil {
+		return ctx, func(context.Context) error { return nil }, nil
+	}
+	if fence.store != s || fence.exclusive || fence.domain != nil || !fence.active.Load() {
+		return ctx, nil, errors.New("store: this tenant service fence cannot be given back for a wait")
+	}
+	fence.use.Lock()
+	defer fence.use.Unlock()
+	if fence.stacked > 0 {
+		return ctx, nil, errors.New("store: the tenant service session still holds another lock")
+	}
+	fence.active.Store(false)
+	fence.giveBack()
+	outside = context.WithValue(ctx, tenantServiceFenceKey{}, (*tenantServiceFence)(nil))
+	return outside, fence.resume, nil
+}
+
+// BesideTenantService is the context for the one part of an admitted operation that works for
+// another tenant, such as a provider that registers its customer. Under event protection an
+// operation with a service fence writes the history of its own tenant only. The fence stays
+// held, so the operation's tenant cannot end meanwhile; what the part does for the other
+// tenant is admitted by the rules for that tenant.
+func BesideTenantService(ctx context.Context) context.Context {
+	if fence, _ := ctx.Value(tenantServiceFenceKey{}).(*tenantServiceFence); fence == nil {
+		return ctx
+	}
+	// The other tenant's key domain may change here, so it is not held ahead either.
+	return context.WithValue(context.WithValue(ctx, tenantServiceFenceKey{}, (*tenantServiceFence)(nil)), keyDomainAheadKey{}, nil)
+}
+
+// resumeRetryDelay spaces the attempts to take a fence again while somebody
+// else changes the tenant.
+const resumeRetryDelay = 100 * time.Millisecond
+
+func (f *tenantServiceFence) resume(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	for {
+		// A second fence in a context of its own, whose session then becomes
+		// this one's: ctx's holders keep the fence they already have.
+		taken, _, err := f.store.BeginTenantService(context.WithValue(ctx, tenantServiceFenceKey{}, (*tenantServiceFence)(nil)), f.tenantID)
+		if err == nil {
+			fresh := taken.Value(tenantServiceFenceKey{}).(*tenantServiceFence)
+			f.use.Lock()
+			defer f.use.Unlock()
+			f.conn, f.live, f.liveAt = fresh.conn, fresh.live, fresh.liveAt
+			f.active.Store(true)
+			return nil
+		}
+		if !errors.Is(err, ErrTenantServiceBusy) && !errors.Is(err, ErrDatastoreBusy) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(resumeRetryDelay):
+		}
+	}
+}
+
+// shareTenantService tries the shared side of the service fence on conn and, in the
+// same round trip, reads the tenant's service state behind it: the check every admitted
+// operation starts with. live is nil when that read has to be a transaction of its own.
+//
+// domain is set when the operation asked for its key domain (WithKeyDomainAhead) and the
+// lock could be had at once. It is only tried: somebody who changes the domain holds it for
+// a while, and the operation then waits for it where it needs it.
+func (s *Store) shareTenantService(ctx context.Context, conn *pgxpool.Conn, tenantID, name, commitName string) (
+	service, commit bool, live *tenantServiceState, domain *fencedKeyDomain, err error,
+) {
+	reads, err := s.pipelinesTenant(ctx, tenantID)
+	if err != nil {
+		return false, false, nil, nil, err
+	}
+	ahead := reads && ctx.Value(keyDomainAheadKey{}) != nil
+	batch := &pgx.Batch{}
+	// Only try the commit lock after acquiring the service lock. A
+	// materialized row evaluates the session lock exactly once.
+	batch.Queue(`WITH first_lock AS MATERIALIZED (
+			SELECT pg_try_advisory_lock_shared(hashtextextended($1,0)) AS held)
+			SELECT held, CASE WHEN held THEN pg_try_advisory_lock_shared(hashtextextended($2,0))
+				ELSE false END, CASE WHEN held AND $4 THEN pg_try_advisory_lock_shared(hashtextextended($3,0))
+				ELSE false END FROM first_lock`, name, commitName, tenantKeyDomainLockNamespace+tenantID, ahead)
+	if reads {
+		queueTenantSetup(batch, "begin read only", tenantID)
+		batch.Queue(liveTenantServiceSQL, tenantID)
+		if ahead {
+			queueFencedKeyDomains(batch, tenantID)
+		}
+		batch.Queue("commit")
+	}
+	results := conn.SendBatch(ctx, batch)
+	err = func() error {
+		var domainHeld bool
+		if err := results.QueryRow().Scan(&service, &commit, &domainHeld); err != nil || !reads {
+			return err
+		}
+		for range tenantSetupStatements {
+			if _, err := results.Exec(); err != nil {
+				return err
+			}
+		}
+		live = &tenantServiceState{}
+		if err := live.scan(results.QueryRow()); err != nil {
+			return err
+		}
+		if ahead {
+			tenant, deployment, err := scanFencedKeyDomains(results)
+			if err != nil {
+				return err
+			}
+			if domainHeld {
+				domain = &fencedKeyDomain{domain: tenant, deployment: deployment}
+			}
+		}
+		_, err := results.Exec()
+		return err
+	}()
+	if closeErr := results.Close(); err == nil {
+		err = closeErr
+	}
+	return service, commit, live, domain, err
 }
 
 // borrowTenantServiceSession lets sequential identity/projection operations reuse
@@ -226,7 +421,12 @@ func (s *Store) borrowTenantServiceSession(ctx context.Context) (*pgxpool.Conn, 
 // no usable fence for tenantID, or its session is in use right now; the caller
 // then takes its own fence. The session's other users run between lock and
 // unlock, never during them.
-func (s *Store) holdOnTenantServiceSession(ctx context.Context, tenantID, lockSQL, unlockSQL, key string) (release func(), ok bool, err error) {
+//
+// queue and read, if set, add statements that run on the session behind the lock, in
+// the same round trip: a read that must not start before the lock is held.
+func (s *Store) holdOnTenantServiceSession(ctx context.Context, tenantID, lockSQL, unlockSQL, key string,
+	queue func(*pgx.Batch), read func(pgx.BatchResults) error,
+) (release func(), ok bool, err error) {
 	fence, _ := ctx.Value(tenantServiceFenceKey{}).(*tenantServiceFence)
 	canonical, parseErr := uuid.Parse(tenantID)
 	if fence == nil || parseErr != nil || fence.store != s || fence.tenantID != canonical.String() || !fence.active.Load() {
@@ -239,7 +439,21 @@ func (s *Store) holdOnTenantServiceSession(ctx context.Context, tenantID, lockSQ
 		fence.use.Unlock()
 		return nil, false, nil
 	}
-	if _, err := fence.conn.Exec(ctx, lockSQL, key); err != nil {
+	batch := &pgx.Batch{}
+	batch.Queue(lockSQL, key)
+	if queue != nil {
+		queue(batch)
+	}
+	results := fence.conn.SendBatch(ctx, batch)
+	_, err = results.Exec()
+	if err == nil && read != nil {
+		err = read(results)
+	}
+	if closeErr := results.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		rollbackSession(fence.conn)
 		// A canceled wait may have taken the lock before losing its result.
 		cleanup, stop := context.WithTimeout(context.Background(), time.Second)
 		var released bool

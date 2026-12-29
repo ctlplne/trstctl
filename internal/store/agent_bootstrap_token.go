@@ -24,6 +24,8 @@ type BootstrapTokenRecord struct {
 	ExpiresAt    time.Time
 	UsedAt       *time.Time
 	CreatedAt    time.Time
+	// ProviderWorkID names the provider's work session that made the token, or is empty.
+	ProviderWorkID string
 }
 
 // CreateBootstrapToken inserts a one-time agent bootstrap token bound to its
@@ -32,13 +34,19 @@ type BootstrapTokenRecord struct {
 // runs under the authorizing tenant's RLS context so the token cannot be minted
 // for a tenant the caller is not acting as.
 func (s *Store) CreateBootstrapToken(ctx context.Context, r BootstrapTokenRecord) (BootstrapTokenRecord, error) {
+	if bound := providerWorkBoundFrom(ctx); bound.ID != "" {
+		r.ProviderWorkID = bound.ID
+		if bound.Until.Before(r.ExpiresAt) {
+			r.ExpiresAt = bound.Until
+		}
+	}
 	err := s.WithTenant(ctx, r.TenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
 			`INSERT INTO agent_bootstrap_tokens
-			     (id, tenant_id, token_hash, allowed_identity, granted_roles, expires_at)
-			 VALUES (gen_random_uuid(), $1, $2, $3, $4::text[], $5)
+			     (id, tenant_id, token_hash, allowed_identity, granted_roles, expires_at, provider_work_id)
+			 VALUES (gen_random_uuid(), $1, $2, $3, $4::text[], $5, $6)
 			 RETURNING id::text, created_at`,
-			r.TenantID, r.TokenHash, r.AllowedIdentity, roleArray(r.GrantedRoles), r.ExpiresAt).
+			r.TenantID, r.TokenHash, r.AllowedIdentity, roleArray(r.GrantedRoles), r.ExpiresAt, r.ProviderWorkID).
 			Scan(&r.ID, &r.CreatedAt)
 	})
 	return r, err
@@ -65,10 +73,10 @@ func (s *Store) RedeemBootstrapToken(ctx context.Context, tokenHash string) (Boo
 		    SET used_at = now()
 		  WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()
 		RETURNING id::text, tenant_id::text, token_hash, allowed_identity,
-		          granted_roles, expires_at, used_at, created_at`,
+		          granted_roles, expires_at, used_at, created_at, provider_work_id`,
 		tokenHash).
 		Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.AllowedIdentity,
-			&r.GrantedRoles, &r.ExpiresAt, &r.UsedAt, &r.CreatedAt)
+			&r.GrantedRoles, &r.ExpiresAt, &r.UsedAt, &r.CreatedAt, &r.ProviderWorkID)
 	return r, err
 }
 

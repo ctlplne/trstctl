@@ -115,6 +115,14 @@ fi
 # Start namespace owners before the loopback helpers that join them. Creating
 # both in one parallel `compose up` can race Docker's network-namespace mount on
 # busy workstations. This staged order is safe to rerun and preserves volumes.
+# Each new demo image gets a new signing key. Its evaluation license must
+# still name the installation persisted in this project's PostgreSQL volume.
+# The licensed profile uses only the supplied license and release image.
+TRSTCTL_DEMO_INSTALL_ID=""
+export TRSTCTL_DEMO_INSTALL_ID
+if [ -z "${TRSTCTL_LAB_LICENSE_FILE:-}" ]; then
+  TRSTCTL_DEMO_INSTALL_ID="$(sh "$lab_dir/../resume-id.sh" "$lab_project" "$TRSTCTL_DEMO_CONTROL_IMAGE" $compose)" || exit 1
+fi
 $compose build trstctl demo-seed || exit $?
 # frontdoors-lab copies the edge collector out of the just-built control image.
 # Build it second so a parallel BuildKit solve cannot reuse an older local tag.

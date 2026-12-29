@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-// runAccessWatch is "trstctl access sessions watch <session-id>" (A255): it
+// runAccessWatch is "trstctl-cli access sessions watch <session-id>" (A255): it
 // plays a gateway session's recording from the start and keeps following it
 // while the session runs, printing what the client saw (already masked at the
 // gateway) and each command, statement and SFTP operation. It ends when the
@@ -26,6 +26,10 @@ func runAccessWatch(ctx context.Context, args []string, env Env, stdout, stderr 
 	raw := false
 	if len(args) == 2 && args[1] == "--raw" {
 		raw, args = true, args[:1]
+	}
+	if commandHelpRequested(args) {
+		_, _ = fmt.Fprintln(stdout, "usage: trstctl-cli access sessions watch <session-id> [--raw]")
+		return 0
 	}
 	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
 		_, _ = fmt.Fprintln(stderr, "usage: trstctl-cli access sessions watch <session-id> [--raw]")

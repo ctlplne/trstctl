@@ -18,12 +18,15 @@ import { api, type TransitCiphertext, type TransitHMAC, type TransitKey, type Tr
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { KMIPClients } from "./KMIPClients";
+import { TransitRetirePanel } from "./TransitRetirePanel";
 import { RevealPanel, Snippet, decodeTransitBytes, encodeTransitBytes } from "./SecretsPageParts";
 
 const transitKinds = ["aead", "hmac", "sign"] as const;
 const transitAuditTypes = [
   "transit.key.created",
   "transit.key.rotated",
+  "transit.key.trimmed",
+  "transit.key.deleted",
   "transit.encrypt",
   "transit.decrypt",
   "transit.rewrap",
@@ -57,6 +60,7 @@ export function TransitOperations({ nativeStoreUnavailable }: { nativeStoreUnava
   const { t } = useTranslation();
   const canRead = useCan("keys:read");
   const canWrite = useCan("keys:write");
+  const canApprove = useCan("keys:approve");
   const canReadAudit = useCan("audit:read");
   const queryClient = useQueryClient();
   const keyQuery = useApiQuery(["transit-keys"], loadTransitKeys, { enabled: canRead });
@@ -502,6 +506,22 @@ export function TransitOperations({ nativeStoreUnavailable }: { nativeStoreUnava
           {keyError ? <ErrorState title={t("secrets.transit.lifecycleFailed")}>{keyError}</ErrorState> : null}
         </CardContent>
       </Card>
+
+      {canRead && !keyQuery.error && !keyQuery.loading ? (
+        <TransitRetirePanel
+          keys={keys}
+          canApprove={canApprove}
+          onTrimmed={(trimmed) => {
+            queryClient.setQueryData<TransitKeyList>(["transit-keys"], (current) => ({ items: replaceKey(current?.items ?? [], trimmed) }));
+            void queryClient.invalidateQueries({ queryKey: ["transit-key-versions", trimmed.name] });
+            void queryClient.invalidateQueries({ queryKey: ["transit-audit"] });
+          }}
+          onDeleted={(name) => {
+            queryClient.setQueryData<TransitKeyList>(["transit-keys"], (current) => ({ items: (current?.items ?? []).filter((key) => key.name !== name) }));
+            void queryClient.invalidateQueries({ queryKey: ["transit-audit"] });
+          }}
+        />
+      ) : null}
 
       <form
         aria-label={translateNow("source.transit.encrypt.and.decrypt.f3ae0fd83f")}

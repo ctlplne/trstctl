@@ -45,7 +45,7 @@ func (a *agentService) ReportEdgeJournal(ctx context.Context, req *transport.Edg
 	if a.reconcileEdgeJournal == nil {
 		return nil, status.Error(codes.FailedPrecondition, errEdgeJournalNotServed.Error())
 	}
-	if _, err := a.store.GetAgent(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName)); err != nil {
+	if _, err := a.admittedAgent(ctx, info); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, status.Error(codes.FailedPrecondition, "send an authenticated heartbeat before an edge journal")
 		}
@@ -163,7 +163,7 @@ func (a *agentService) RenewEdgeDelegation(ctx context.Context, req *transport.E
 	if a.renewEdgeDelegation == nil {
 		return nil, status.Error(codes.FailedPrecondition, errEdgeJournalNotServed.Error())
 	}
-	if _, err := a.store.GetAgent(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName)); err != nil {
+	if _, err := a.admittedAgent(ctx, info); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, status.Error(codes.FailedPrecondition, "send an authenticated heartbeat before an edge renewal")
 		}

@@ -72,20 +72,23 @@ func TestC0264PurgeScrubsAnOrphanedKeyFile(t *testing.T) {
 	}
 }
 
-func TestC0264PurgeKeepsAKeyWhoseCertificateExists(t *testing.T) {
+// A certificate file whose key file is gone still holds the compromised leaf: it is removed,
+// and the report never says that there was nothing.
+func TestC0264PurgeRemovesACompromisedCertificateWhoseKeyIsGone(t *testing.T) {
 	f := newPurgeFixture(t, "nginx", nil)
 	cert := filepath.Join(f.root, "tls", "server.crt")
 	key := filepath.Join(f.root, "tls", "server.key")
 	cfg, _ := json.Marshal(map[string]string{"cert_path": cert, "key_path": key})
 	f.intent.TargetConfig = cfg
 	writeFixtureFile(t, cert, f.compromised.LeafPEM)
-	// key file missing: the installed pair is unreadable, which reports
-	// absent, but the certificate is still there and must not be scrubbed.
 	got := executePurge(f.profile, f.intent, f.ledger, nil)
-	if got.State != PurgeAbsent {
+	if got.State != PurgeRemoved {
 		t.Fatalf("report=%+v", got)
 	}
-	if _, err := os.Stat(cert); err != nil {
-		t.Fatalf("certificate with no key file must remain: %v", err)
+	if _, err := os.Stat(cert); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the compromised certificate is still there: %v", err)
+	}
+	if err := ValidatePurgeReport(f.intent, got, got.Digest()); err != nil {
+		t.Fatal(err)
 	}
 }

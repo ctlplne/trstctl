@@ -13,14 +13,15 @@
 // this package holds no issuance key and calls no signer to mint). The in-signer
 // verify-before-keygen enforcement that CONSUMES this comparator lives in AGID-04.
 // All hashing routes through the core internal/crypto AN-3 boundary; no crypto/* is
-// imported here. This package is proprietary Enterprise/Provider material under the
-// ee/ fence; core never imports it.
+// imported here.
 package delegation
 
 import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -328,37 +329,61 @@ func CanonicalDigest(a Authority, reg *ToolRegistry) ([]byte, error) {
 // that widens any dimension (INV-A2's WideningRefused / effective-budget halves are
 // exercised there and in EffectiveBudgets).
 func WithinParent(child, parent Authority, reg *ToolRegistry) bool {
+	return Widening(child, parent, reg) == ""
+}
+
+// Widening names the first right that child holds and parent does not, in words
+// for the person who asked, or "" when child stays within parent.
+func Widening(child, parent Authority, reg *ToolRegistry) string {
 	c := Normalize(child, reg)
 	p := Normalize(parent, reg)
 
-	if !subset(c.Scopes, p.Scopes) {
-		return false
+	for _, set := range []struct {
+		word          string
+		child, parent []string
+	}{
+		{"the scope", c.Scopes, p.Scopes},
+		{"the tool", c.Tools, p.Tools},
+		{"the class", c.Classes, p.Classes},
+		{"the authority class", c.AuthorityClasses, p.AuthorityClasses},
+	} {
+		for _, value := range set.child {
+			if !subset([]string{value}, set.parent) {
+				return fmt.Sprintf("%s %q", set.word, value)
+			}
+		}
 	}
-	if !subset(c.Tools, p.Tools) {
-		return false
+	for _, resource := range c.Resources {
+		if !oneContained(resource, p.Resources) {
+			return fmt.Sprintf("the %s resource %q", resource.Kind, resource.Value)
+		}
 	}
-	if !subset(c.Classes, p.Classes) {
-		return false
+	switch {
+	case !budgetLEQ(c.Spend, p.Spend):
+		return fmt.Sprintf("a spend limit of %d %s", c.Spend.Amount, c.Spend.Currency)
+	case !rateLEQ(c.Rate, p.Rate):
+		return fmt.Sprintf("a rate of %d per %s", c.Rate.Limit, c.Rate.Per)
+	case c.Depth > p.Depth:
+		return fmt.Sprintf("a delegation depth of %d", c.Depth)
+	case !windowNested(c.Validity, p.Validity):
+		return "a validity window that starts earlier or ends later"
 	}
-	if !subset(c.AuthorityClasses, p.AuthorityClasses) {
-		return false
+	return ""
+}
+
+// AudienceKind is the kind of the resource selector that names the services a
+// delegation is for.
+const AudienceKind = "audience"
+
+// DropsAudience reports whether child names no audience although parent does.
+// Leaving out a resource gives less, except for an audience: that one limits
+// where the delegation is honored. It stands beside Widening, whose meaning
+// ComparatorVersion fixes.
+func DropsAudience(child, parent Authority) bool {
+	named := func(a Authority) bool {
+		return slices.ContainsFunc(normResources(a.Resources), func(r ResourceSelector) bool { return r.Kind == AudienceKind })
 	}
-	if !resourcesContained(c.Resources, p.Resources) {
-		return false
-	}
-	if !budgetLEQ(c.Spend, p.Spend) {
-		return false
-	}
-	if !rateLEQ(c.Rate, p.Rate) {
-		return false
-	}
-	if c.Depth > p.Depth {
-		return false
-	}
-	if !windowNested(c.Validity, p.Validity) {
-		return false
-	}
-	return true
+	return named(parent) && !named(child)
 }
 
 // subset reports whether every element of a (sorted, deduped) is in b.
@@ -378,18 +403,9 @@ func subset(a, b []string) bool {
 	return true
 }
 
-// resourcesContained reports whether every child selector is contained by some parent
-// selector. Path selectors use boundary-aware prefix containment; every other kind
-// (and cross-kind) uses exact membership.
-func resourcesContained(child, parent []ResourceSelector) bool {
-	for _, cs := range child {
-		if !oneContained(cs, parent) {
-			return false
-		}
-	}
-	return true
-}
-
+// oneContained reports whether some parent selector contains a child selector.
+// Path selectors use boundary-aware prefix containment; every other kind (and
+// cross-kind) uses exact membership.
 func oneContained(cs ResourceSelector, parent []ResourceSelector) bool {
 	for _, ps := range parent {
 		if ps.Kind != cs.Kind {

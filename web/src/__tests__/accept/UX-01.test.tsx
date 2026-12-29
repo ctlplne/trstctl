@@ -54,7 +54,7 @@ describe("UX-01 coverage route removal", () => {
     const user = userEvent.setup();
     renderAt("/coverage");
 
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByText("There is no page here")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Backend-to-GUI coverage" })).not.toBeInTheDocument();
 
     const nav = screen.getByRole("navigation", { name: "Primary" });

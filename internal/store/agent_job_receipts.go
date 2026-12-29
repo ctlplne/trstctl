@@ -252,3 +252,13 @@ func (s *Store) FailAgentJobTerminally(ctx context.Context, tenantID, agentID st
 	})
 	return failed, err
 }
+
+// AgentJobCommand returns the kind, the payload and the key of one queued job.
+func (s *Store) AgentJobCommand(ctx context.Context, tenantID string, jobID int64) (destination string, payload []byte, key string, err error) {
+	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT destination, payload, idempotency_key FROM outbox WHERE tenant_id = $1 AND id = $2`,
+			tenantID, jobID).Scan(&destination, &payload, &key)
+	})
+	return destination, payload, key, err
+}

@@ -1,5 +1,11 @@
 import { ApiError } from "@/lib/apiTransport";
 
+// A signing command can outlive the local worker. Never infer a signed
+// certificate, or its revocation, from the accepted identity transition.
+export function unresolvedIssuance(status: string): boolean {
+  return status === "issuing" || status === "issuance_failed" || status === "issuance_unconfirmed";
+}
+
 export type IssuanceRequestRecovery = "retry" | "repair" | "replace";
 
 // Act on the served recovery contract, never on a phrase in error prose.

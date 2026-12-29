@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 )
 
 const (
@@ -52,6 +53,10 @@ const DynamicLeaseProviderUnavailableError = "scheduled dynamic-lease rotation i
 // lease (A201-L1).
 const DynamicLeaseOldLeaseError = "old_ref must be none or an active lease of this provider for the role the secret names"
 
+// ValueFormChangeError is the closed-vocabulary detail for a static due edge that would
+// change what the secret holds, while nobody has accepted that for the schedule.
+const ValueFormChangeError = "the rotation would change the form of the secret value, for example from a password to a connection URL; preview it, then save the schedule with accept_value_form_change once every consumer can read the new form"
+
 // Unknown input is classified from status and is never returned.
 func CanonicalError(status, detail string) string {
 	if detail == "" {
@@ -85,41 +90,44 @@ func IsCanonicalError(status, detail string) bool {
 	return CanonicalError(status, detail) == detail
 }
 
-func isGenericTerminalError(detail string) bool {
-	switch detail {
-	case "application-secret approval is no longer usable",
-		"no such secret",
-		"resource not found",
-		"approval requester cannot approve their own request",
-		"approval request expired",
-		"approval request superseded",
-		"approval authority already consumed",
-		"approval target version or state drifted",
-		"approval request has not reached quorum",
-		"connector rotation target is required",
-		"secret sync target is not configured",
-		"connector rotation old_ref must be version:<n>",
-		"connector rotation old_ref does not name the current version",
-		DynamicLeaseOldLeaseError,
-		"scheduled rotation failed":
-		return true
-	default:
-		return false
-	}
+var genericTerminalErrors = []string{
+	"application-secret approval is no longer usable",
+	"no such secret",
+	"resource not found",
+	"approval requester cannot approve their own request",
+	"approval request expired",
+	"approval request superseded",
+	"approval authority already consumed",
+	"approval target version or state drifted",
+	"approval request has not reached quorum",
+	"connector rotation target is required",
+	"secret sync target is not configured",
+	"connector rotation old_ref must be version:<n>",
+	"connector rotation old_ref does not name the current version",
+	DynamicLeaseOldLeaseError,
+	ValueFormChangeError,
+	"scheduled rotation failed",
 }
 
-func isUnsupportedError(detail string) bool {
-	switch detail {
-	case "dynamic-lease rotation is unavailable until its issue, delivery, and predecessor retirement phases share one durable worker command",
-		"scheduled static-provider rotation is unavailable until a durable worker owns stage, cutover, verification, rollback, and retirement",
-		StaticProviderUnavailableError,
-		DynamicLeaseProviderUnavailableError,
-		"scheduled rotation is unavailable":
-		return true
-	default:
-		return false
-	}
+var unsupportedErrors = []string{
+	"dynamic-lease rotation is unavailable until its issue, delivery, and predecessor retirement phases share one durable worker command",
+	"scheduled static-provider rotation is unavailable until a durable worker owns stage, cutover, verification, rollback, and retirement",
+	StaticProviderUnavailableError,
+	DynamicLeaseProviderUnavailableError,
+	"scheduled rotation is unavailable",
 }
+
+// TerminalErrors lists every text with which a run may end. The read model refuses any other
+// (secret_rotation_schedules_last_error_closed_chk), so a text added here needs a migration.
+func TerminalErrors() []string {
+	return append(append([]string{"connector delivery failed", RollbackError}, genericTerminalErrors...), unsupportedErrors...)
+}
+
+func isGenericTerminalError(detail string) bool {
+	return slices.Contains(genericTerminalErrors, detail)
+}
+
+func isUnsupportedError(detail string) bool { return slices.Contains(unsupportedErrors, detail) }
 
 // DeferredError maps a scheduler-owned reason to its fixed operator detail.
 func DeferredError(reason string) string {

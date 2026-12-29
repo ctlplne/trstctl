@@ -42,9 +42,12 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"trstctl.com/trstctl/internal/accessrules"
+	"trstctl.com/trstctl/internal/grpcdrain"
 	"trstctl.com/trstctl/internal/sshtrustrollout"
 	"unicode"
 
@@ -105,7 +108,21 @@ const (
 	agentMaxHeartbeatEventBytes = 128 << 10
 	agentHeartbeatBurst         = 8
 	agentHeartbeatDailyBytes    = 128 << 20
+	// agentHeartbeatBudgetPercent sets one agent's sustained heartbeat budget:
+	// one beat per this percentage of the hinted interval. Agents wait between
+	// transport.HeartbeatJitterFloorPercent and 100 percent of the hint, so the
+	// budget sits below that floor to absorb timer and network delay. A budget
+	// of exactly one beat per hint drained a healthy agent's burst in about half
+	// an hour and then refused its heartbeats every few minutes.
+	agentHeartbeatBudgetPercent = transport.HeartbeatJitterFloorPercent - 5
 )
+
+// agentHeartbeatRefillPerSecond is the sustained heartbeat rate one agent may
+// keep at the given hinted interval. Faster agents are refused once their burst
+// is spent.
+func agentHeartbeatRefillPerSecond(beatInterval time.Duration) float64 {
+	return 100 / (beatInterval.Seconds() * agentHeartbeatBudgetPercent)
+}
 
 // agentTrustStoreFindingKind is the stable on-wire kind for a certificate that
 // was observed as an installed trust anchor. Agents before AUD-43 sent the source
@@ -175,13 +192,14 @@ func (s *Server) provisionAgentCA(ctx context.Context, c *signing.Client, certFi
 	// volume retained agent-ca.key but the old container layer lost its certificate.
 	remote, handleErr := s.signerForPrivilegedHandle(ctx, c, agentCAHandle, signing.PurposeCASign)
 	if handleErr == nil && len(persistedDER) > 0 {
-		if err := crypto.VerifyCertificateSigner(persistedDER, remote.Public()); err != nil {
-			return fmt.Errorf("agent CA certificate %q does not match signer handle %q; refusing trust rotation: %w", certFile, agentCAHandle, err)
-		}
 		if err := validateAgentCACertificateIdentity(persistedDER); err != nil {
 			return fmt.Errorf("agent CA certificate %q has an invalid trust role: %w", certFile, err)
 		}
 		if err := checkStartupKeyBinding(fmt.Sprintf("agent CA (signer handle %q)", agentCAHandle), remote.Public(), remote); err != nil {
+			return err
+		}
+		persistedDER, err := s.ownCACertificate(ctx, "agent CA", agentCAHandle, certFile, remote, persistedDER)
+		if err != nil {
 			return err
 		}
 		s.agentCASigner = remote
@@ -208,7 +226,7 @@ func (s *Server) provisionAgentCA(ctx context.Context, c *signing.Client, certFi
 	if err := checkStartupKeyBinding(fmt.Sprintf("agent CA (signer handle %q)", agentCAHandle), remote.Public(), remote); err != nil {
 		return err
 	}
-	caDER, err := crypto.SelfSignedCACert(remote, mtls.AgentCACommonName, 90*24*time.Hour)
+	caDER, err := s.newOwnCACertificate(ctx, "agent CA", agentCAHandle, mtls.AgentCACommonName, remote)
 	if err != nil {
 		return err
 	}
@@ -306,6 +324,18 @@ func (s *Server) OutOfProcessAgentCA() bool {
 // the signer-held agent CA. All access is tenant-scoped by the agent's verified
 // certificate (AN-1).
 type agentService struct {
+	// applianceHSM plans and records jobs with keys made in an appliance's HSM.
+	applianceHSM ApplianceHSM
+	// roleRefusals records an identical role refusal once per window, so an
+	// agent that asks for the same work outside its role on every poll is
+	// audited once an hour rather than on every poll.
+	roleRefusals refusalWindow
+	// refusals remembers the reports that could not be recorded, and recordGrace how long
+	// one of them is refused before its job ends (resultNotRecorded).
+	refusals refusedReports
+	// scansRecording holds the scan jobs whose reports are being recorded now.
+	scansRecording sync.Map
+	recordGrace    time.Duration
 	// workloadSVIDLimit rate-limits workload SVID fetches per agent (C0276).
 	workloadSVIDLimit workloadSVIDLimiter
 	// gatewayBoundHosts lists the host names of the targets bound to one
@@ -343,6 +373,8 @@ type agentService struct {
 	caSigner         crypto.DigestSigner
 	caCertDER        []byte
 	beatInterval     time.Duration
+	// renewExpiredFor is how long after its end a certificate may still be renewed.
+	renewExpiredFor time.Duration
 	// clockSkewWarning is the clock drift past which a heartbeat's response
 	// tells the agent its clock is off (A194).
 	clockSkewWarning time.Duration
@@ -360,6 +392,9 @@ type agentService struct {
 	// redemption time (epic A3). Nil means the channel serves everything except
 	// RedeemJobCredential, which fails closed as unconfigured.
 	relayCredentials *relayCredentialResolver
+	// platformCADER is the built-in issuing CA, one of the authorities a reported
+	// certificate is checked against before a host may replace it.
+	platformCADER []byte
 	// signSubjectCSR signs a CSR an agent generated for a job it holds (epic
 	// B2). Nil means host-generated renewal is not served and SignJobCSR fails
 	// closed — the same shape as relayCredentials, for the same reason: a
@@ -386,15 +421,27 @@ type agentService struct {
 	// not completed and the identity would stay in renewing forever, so this is
 	// wired unconditionally in the served assembly rather than being optional.
 	completeHostRenewal func(ctx context.Context, tenantID string, payload []byte, outcome string, attempt *store.RenewalAttempt) error
+	// The receivers of ordered rollouts: the certificate signed for a key home,
+	// the answers of the rollout jobs, and a key home job that failed.
+	keyHomeSigned    func(context.Context, string, []byte, []transport.SealedKeyCopy, *transport.SignJobCSRResponse) error
+	rolloutJobReport func(context.Context, string, string, []byte, string, bool) error
+	parkKeyHomeJob   func(context.Context, string, string, []byte)
+	keyHomeFailed    func(context.Context, string, []byte, string) error
+	// handOutSealedCopy adds the copy of a key to a step as it is claimed.
+	handOutSealedCopy func(context.Context, string, []byte) ([]byte, error)
+	// claimedRolloutJob says whether a job of an ordered rollout still goes out.
+	claimedRolloutJob func(context.Context, string, string, []byte) (orderedRolloutJob, error)
 	// issueWorkloadSVID mints SVIDs for a workload a host agent attested (epic
 	// B3). Nil means the control plane serves no workload-identity surface and
 	// FetchWorkloadSVID fails closed, which is the honest answer for a
 	// deployment that has not configured a trust domain.
 	issueWorkloadSVID func(ctx context.Context, tenantID, nodeID string, req *transport.FetchWorkloadSVIDRequest) (*transport.FetchWorkloadSVIDResponse, error)
+	// syncWorkloadEntries tells a host agent which identities it may still serve.
+	syncWorkloadEntries func(ctx context.Context, info mtls.PeerCertInfo, applied string) (*transport.WorkloadEntries, error)
 	// recordDryRun turns a relay's reported plan into a delivery receipt (epic
 	// D5). Nil means dry-run receipts are not recorded and the plan lives only
 	// in the event log.
-	recordDryRun func(ctx context.Context, tenantID, agent, idempotencyKey, plan string)
+	recordDryRun func(ctx context.Context, tenantID, agent, idempotencyKey, plan string) error
 	// recordCMDBSync turns a relay's CMDB observation into ownership
 	// reconciliation (I2). The control plane has no CMDB fetch path.
 	recordCMDBSync func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report string) error
@@ -407,6 +454,8 @@ type agentService struct {
 	// recordADCSDatabase records a relay's CA database counts (A162). The
 	// control plane never reads a CA database itself.
 	recordADCSDatabase func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report string) error
+	// adcsForestPages is nil without the licensed forest migration.
+	adcsForestPages ADCSForestPageRecorder
 	// recordTicketSync turns mapped ServiceNow/Jira fields into issuance requests;
 	// it runs before the job is closed so a projection failure remains retryable.
 	recordTicketSync func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report string) error
@@ -415,8 +464,9 @@ type agentService struct {
 	recordTicketSyncFailure func(ctx context.Context, tenantID, idempotencyKey string, payload []byte, attempt int, failedAt time.Time, detail string) error
 	// recordDiscoveryScan validates and projects a network relay's signed scan
 	// report before the exact job claim is closed (AUD-28/C2).
-	recordSSHCollection func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report, digest string) error
-	recordDiscoveryScan func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report string) error
+	recordInspectionDiscovery func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report, digest string) error
+	recordSSHCollection       func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report, digest string) error
+	recordDiscoveryScan       func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report string) error
 	// recordADCSInventory validates and projects a signed AD CS result before
 	// the exact job claim closes (AUD-35/F1).
 	recordADCSInventory func(ctx context.Context, tenantID, agent, idempotencyKey string, payload []byte, report string) error
@@ -448,7 +498,7 @@ type agentService struct {
 	recordDeployVerification func(ctx context.Context, tenantID, agent string, claim store.AgentJobResultClaim, req *transport.ReportJobResultRequest) error
 	// recordRollback turns a relay's re-bind report into a delivery receipt
 	// (epic D4). Nil means rollback results live only in the event log.
-	recordRollback func(ctx context.Context, tenantID, agent string, jobID int64, attempt int, idempotencyKey, payload, outcome, reason string)
+	recordRollback func(ctx context.Context, tenantID, agent string, jobID int64, attempt int, idempotencyKey, payload, outcome, reason string) error
 	// recordRightSize turns a relay's verified right-size report, or its
 	// closed failure phrase, into the operation's terminal receipt (A64).
 	recordRightSize func(ctx context.Context, tenantID string, jobID int64, attempt int, payload []byte, result *relay.RightSizeReport, failure string) error
@@ -605,7 +655,11 @@ func agentBulkheadError(ctx context.Context, method string, err error) error {
 // interface so the channel test can drive it without the full orchestrator when it
 // wants, while the served path passes the real *orchestrator.Idempotency.
 type idempotentRunner interface {
-	DoBound(ctx context.Context, tenantID, key, binding string, fn func(context.Context) ([]byte, error)) ([]byte, error)
+	DoSuccessor(ctx context.Context, tenantID, slot, binding string, fn func(context.Context) ([]byte, error)) ([]byte, error)
+}
+
+func (a *agentService) lineage() agentLineage {
+	return agentLineage{store: a.store, log: a.log, orch: a.orch, outbox: a.outbox, logger: a.logger}
 }
 
 // peerInfo extracts the agent's verified certificate identity from the gRPC peer in
@@ -673,7 +727,9 @@ func (a *agentService) beginPeerOperation(ctx context.Context, check func(contex
 	}
 	if !allowed {
 		release()
-		return ctx, mtls.PeerCertInfo{}, nil, status.Errorf(codes.ResourceExhausted, "agent channel rate limit reached; retry after %s", retry.Truncate(time.Second)+time.Second)
+		wait := retry.Truncate(time.Second) + time.Second
+		setAgentRetryAfter(ctx, wait)
+		return ctx, mtls.PeerCertInfo{}, nil, status.Errorf(codes.ResourceExhausted, "agent channel rate limit reached; retry after %s", wait)
 	}
 	return work, info, release, nil
 }
@@ -687,6 +743,11 @@ func (a *agentService) peerInfo(ctx context.Context) (mtls.PeerCertInfo, error) 
 		return mtls.PeerCertInfo{}, status.Error(codes.FailedPrecondition, "agent revocation store is not configured")
 	}
 	if err := a.tenantServiceCheck.Check(ctx, info.TenantID); err != nil {
+		var stopped *tenancy.Stopped
+		if errors.As(err, &stopped) {
+			// The agent keeps trying, and its log says what the operator has to do.
+			return mtls.PeerCertInfo{}, status.Error(codes.Unavailable, stopped.Error())
+		}
 		if errors.Is(err, tenancy.ErrServiceUnavailable) {
 			// The agent hears the same refusal for every tenant condition,
 			// whatever an inner error adds to the text.
@@ -714,6 +775,7 @@ func (a *agentService) checkedPeerIdentity(ctx context.Context, info mtls.PeerCe
 		return mtls.PeerCertInfo{}, status.Errorf(codes.Internal, "check agent certificate revocation: %v", err)
 	}
 	if revoked {
+		a.lineage().presentedRevoked(ctx, info)
 		return mtls.PeerCertInfo{}, status.Error(codes.PermissionDenied, "agent certificate has been revoked")
 	}
 	offboarded, err := a.store.AgentOffboarded(ctx, info.TenantID, agentID)
@@ -723,6 +785,9 @@ func (a *agentService) checkedPeerIdentity(ctx context.Context, info mtls.PeerCe
 	if offboarded {
 		return mtls.PeerCertInfo{}, status.Error(codes.PermissionDenied, "agent has been offboarded")
 	}
+	if a.renewExpiredFor > 0 && !time.Now().Before(info.NotAfter) {
+		return info, a.expiredCertificateIsLatest(ctx, info, agentID)
+	}
 	if err := ensureAgentCertificateBinding(ctx, a.store, a.log, info); err != nil {
 		if errors.Is(err, errAgentCertificateNotEnrolled) {
 			return mtls.PeerCertInfo{}, status.Error(codes.PermissionDenied, "agent certificate is not enrolled for this name")
@@ -730,6 +795,33 @@ func (a *agentService) checkedPeerIdentity(ctx context.Context, info mtls.PeerCe
 		return mtls.PeerCertInfo{}, status.Error(codes.Unavailable, "agent certificate binding is unavailable")
 	}
 	return info, nil
+}
+
+// expiredCertificateIsLatest lets an expired certificate be renewed only if the control
+// plane has given its agent no later one. A copy of an agent's old key is worth nothing
+// while the agent itself keeps renewing.
+func (a *agentService) expiredCertificateIsLatest(ctx context.Context, info mtls.PeerCertInfo, agentID string) error {
+	latest, err := a.store.AgentCertificateLatest(ctx, info.TenantID, agentID, info.Serial, info.FingerprintSHA256, time.Now().Add(-a.renewExpiredFor))
+	if err != nil {
+		return status.Error(codes.Unavailable, "agent certificate binding is unavailable")
+	}
+	if !latest {
+		return status.Error(codes.PermissionDenied, "this expired agent certificate is not the latest one of its agent; enroll the agent again")
+	}
+	if a.logger != nil {
+		a.logger.Info("renewing an agent certificate that has expired", slog.String("tenant_id", info.TenantID),
+			slog.String("agent", info.CommonName), slog.Time("expired_at", info.NotAfter))
+	}
+	return nil
+}
+
+// expiredPeerGuard refuses a peer whose certificate has ended everything but its renewal.
+// Only a listener with agent_channel.renew_expired_for admits one.
+func expiredPeerGuard(ctx context.Context, method string) error {
+	if info, err := peerInfo(ctx); err == nil && !time.Now().Before(info.NotAfter) && method != transport.FullMethodRenew {
+		return status.Error(codes.PermissionDenied, "agent certificate has expired; it can only be renewed")
+	}
+	return nil
 }
 
 // Heartbeat records the agent's inventory/status under its certificate-derived tenant
@@ -759,18 +851,18 @@ func (a *agentService) heartbeat(ctx context.Context, req *transport.HeartbeatRe
 		beatInterval = 250 * time.Millisecond // The general channel budget is four RPCs/second.
 	}
 	allowed, retry, err := a.store.RateLimitTake(ctx, info.TenantID,
-		"agent:heartbeat:"+info.FingerprintSHA256, agentHeartbeatBurst, 1/beatInterval.Seconds())
+		"agent:heartbeat:"+info.FingerprintSHA256, agentHeartbeatBurst, agentHeartbeatRefillPerSecond(beatInterval))
 	if err != nil {
 		return nil, status.Error(codes.Unavailable, "agent heartbeat rate limit is unavailable; retry later")
 	}
 	if !allowed {
+		setAgentRetryAfter(ctx, retry)
 		return nil, status.Errorf(codes.ResourceExhausted, "agent heartbeat rate limit reached; retry after %s", retry.Round(time.Second))
 	}
-	agentID := agentRowID(info.TenantID, info.CommonName)
-	if _, err := a.store.GetAgent(ctx, info.TenantID, agentID); err == nil {
+	if known, err := a.admittedAgent(ctx, info); err == nil {
 		// A lowered quota must never strand an already enrolled host. This is a
 		// heartbeat, not a new fleet slot.
-		return a.recordHeartbeat(ctx, req, info)
+		return a.recordHeartbeat(ctx, req, info, known)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, status.Error(codes.Unavailable, "agent registration state is unavailable; retry later")
 	}
@@ -778,8 +870,8 @@ func (a *agentService) heartbeat(ctx context.Context, req *transport.HeartbeatRe
 	err = usage.WithCreationFence(ctx, info.TenantID, usage.MeterAgents, func(fenced context.Context) error {
 		// Another replica may have committed this same stable agent ID while we
 		// waited for admission. Re-read under the cross-replica fence.
-		if _, readErr := a.store.GetAgent(fenced, info.TenantID, agentID); readErr == nil {
-			response, readErr = a.recordHeartbeat(fenced, req, info)
+		if known, readErr := a.admittedAgent(fenced, info); readErr == nil {
+			response, readErr = a.recordHeartbeat(fenced, req, info, known)
 			return readErr
 		} else if !errors.Is(readErr, pgx.ErrNoRows) {
 			return status.Error(codes.Unavailable, "agent registration state is unavailable; retry later")
@@ -791,7 +883,7 @@ func (a *agentService) heartbeat(ctx context.Context, req *transport.HeartbeatRe
 			return status.Error(codes.Unavailable, "agent quota authority is unavailable; retry later")
 		}
 		var recordErr error
-		response, recordErr = a.recordHeartbeat(fenced, req, info)
+		response, recordErr = a.recordHeartbeat(fenced, req, info, store.Agent{})
 		return recordErr
 	})
 	if errors.Is(err, store.ErrResourceAdmissionBusy) {
@@ -800,7 +892,38 @@ func (a *agentService) heartbeat(ctx context.Context, req *transport.HeartbeatRe
 	return response, err
 }
 
-func (a *agentService) recordHeartbeat(ctx context.Context, req *transport.HeartbeatRequest, info mtls.PeerCertInfo) (*transport.HeartbeatResponse, error) {
+// admittedAgent returns the row of an agent that has a slot in the fleet. An agent is listed from
+// its enrollment, and takes its slot, under the tenant's quota, with its first heartbeat: until
+// then this answers pgx.ErrNoRows, and nothing that it sends becomes a record of the tenant.
+func (a *agentService) admittedAgent(ctx context.Context, info mtls.PeerCertInfo) (store.Agent, error) {
+	row, err := a.store.GetAgent(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName))
+	if err == nil && row.Status == store.AgentStatusEnrolled {
+		return store.Agent{}, pgx.ErrNoRows
+	}
+	return row, err
+}
+
+// recordHeartbeat records a heartbeat and what it says about installed files.
+func (a *agentService) recordHeartbeat(ctx context.Context, req *transport.HeartbeatRequest, info mtls.PeerCertInfo, known store.Agent) (*transport.HeartbeatResponse, error) {
+	response, err := a.recordBeat(ctx, req, info, known)
+	if err == nil && req.Executors != nil && req.Executors.Upgrade != nil {
+		if err := a.recordUpgradeReport(ctx, info, req.Executors.Upgrade); err != nil {
+			return nil, err
+		}
+	}
+	if err != nil || req.ManagedFiles == nil {
+		return response, err
+	}
+	if response.ReleaseFiles, err = a.recordManagedFiles(ctx, info, req.ManagedFiles); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// recordBeat validates a heartbeat and records it, or, when it says nothing that
+// the agent's recorded one did not, only moves the agent's row to it. known is that row,
+// empty for an agent whose first heartbeat this is.
+func (a *agentService) recordBeat(ctx context.Context, req *transport.HeartbeatRequest, info mtls.PeerCertInfo, known store.Agent) (*transport.HeartbeatResponse, error) {
 	if req == nil || !validAgentHeartbeatText(req.Version, 128) || !validAgentHeartbeatText(req.Status, 64) {
 		return nil, status.Error(codes.InvalidArgument, "heartbeat version and status must be bounded printable UTF-8")
 	}
@@ -863,11 +986,18 @@ func (a *agentService) recordHeartbeat(ctx context.Context, req *transport.Heart
 		eventSchemaVersion = projections.AgentHeartbeatRevocationCacheSchemaVersion
 	}
 	if req.Executors != nil {
+		a.endSetAsideReport(ctx, info, agentRowID(info.TenantID, info.CommonName), req.Executors.SetAsideReport)
 		// A62: the binary's own executor census. A self-report over the
 		// authenticated channel that authorizes nothing; bounded here and in
 		// the projector so a heartbeat cannot carry arbitrary bulk.
 		census := &projections.AgentExecutorCensus{Version: strings.TrimSpace(req.Executors.Version), Kinds: []projections.AgentExecutorKind{}, HostTLSProbe: req.Executors.HostTLSProbe, HostProfileError: strings.TrimSpace(req.Executors.HostProfileError),
 			PendingReportError: strings.TrimSpace(req.Executors.PendingReportError)}
+		for _, root := range req.Executors.HostRoots {
+			// Bounded like every other self-reported field; a list cut short stays a list of facts.
+			if root = strings.TrimSpace(root); root != "" && len(root) <= projections.AgentHostRootMaxBytes && len(census.HostRoots) < projections.AgentHostRootsMax {
+				census.HostRoots = append(census.HostRoots, root)
+			}
+		}
 		if len(census.PendingReportError) > 512 {
 			// B13-R1: bounded like the relay CA bundle's reload error below.
 			census.PendingReportError = census.PendingReportError[:512]
@@ -961,6 +1091,20 @@ func (a *agentService) recordHeartbeat(ctx context.Context, req *transport.Heart
 	if err := projections.ValidateAgentHeartbeat(eventSchemaVersion, info.TenantID, beatPayload); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "invalid heartbeat report: %v", err)
 	}
+	digest, err := projections.AgentHeartbeatDigest(payload)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "digest agent heartbeat: %v", err)
+	}
+	if now := time.Now().UTC(); a.heartbeatSaysNothingNew(known, digest, beatPayload.AgentTimeUnixMilli, now) {
+		row, err := projections.AgentHeartbeatRow(info.TenantID, beatPayload, now)
+		if err == nil {
+			err = a.store.RefreshAgentHeartbeat(ctx, row)
+		}
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "refresh agent heartbeat: %v", err)
+		}
+		return a.heartbeatResponse(ctx, info, req, now), nil
+	}
 	allowed, retry, err := a.store.RateLimitTakeCost(ctx, info.TenantID,
 		"agent:heartbeat-bytes:"+agentRowID(info.TenantID, info.CommonName),
 		agentHeartbeatDailyBytes, float64(agentHeartbeatDailyBytes)/float64((24*time.Hour).Seconds()), float64(len(payload)))
@@ -980,7 +1124,29 @@ func (a *agentService) recordHeartbeat(ctx context.Context, req *transport.Heart
 	if err := projections.New(a.store).Apply(ctx, ev); err != nil {
 		return nil, status.Errorf(codes.Internal, "project agent heartbeat: %v", err)
 	}
-	return a.heartbeatResponse(ctx, info, req, ev), nil
+	return a.heartbeatResponse(ctx, info, req, ev.Time), nil
+}
+
+// heartbeatSaysNothingNew reports whether the event log already holds what a heartbeat
+// says: the agent's recorded one said the same within the last day, and the agent's clock
+// has not crossed the warning threshold since the one before this.
+func (a *agentService) heartbeatSaysNothingNew(known store.Agent, digest string, agentTimeUnixMilli int64, now time.Time) bool {
+	if known.HeartbeatRecordedAt == nil || known.FirstHeartbeatAt == nil || known.HeartbeatDigest != digest {
+		return false
+	}
+	if age := now.Sub(*known.HeartbeatRecordedAt); age < 0 || age >= projections.ReportRecordedAgainAfter {
+		return false
+	}
+	wasPast := known.ClockSkewMillis != nil && a.clockPastWarning(*known.ClockSkewMillis)
+	isPast := agentTimeUnixMilli > 0 && a.clockPastWarning(agentTimeUnixMilli-now.UnixMilli())
+	return wasPast == isPast
+}
+
+// clockPastWarning reports whether an agent's clock is further from the control plane's
+// than the warning threshold (A194).
+func (a *agentService) clockPastWarning(skewMillis int64) bool {
+	skew := time.Duration(skewMillis) * time.Millisecond
+	return a.clockSkewWarning > 0 && (skew > a.clockSkewWarning || skew < -a.clockSkewWarning)
 }
 
 func validAgentHeartbeatText(value string, maxBytes int) bool {
@@ -995,10 +1161,10 @@ func validAgentHeartbeatText(value string, maxBytes int) bool {
 	return true
 }
 
-// heartbeatResponse answers a recorded heartbeat: the next-beat hint, the
-// control plane's clock and whether the agent's is past the warning threshold
-// (A194), and whether an operator's role grant awaits a renewal (A191).
-func (a *agentService) heartbeatResponse(ctx context.Context, info mtls.PeerCertInfo, req *transport.HeartbeatRequest, ev events.Event) *transport.HeartbeatResponse {
+// heartbeatResponse answers an accepted heartbeat: the next-beat hint, the control
+// plane's clock when it accepted the heartbeat and whether the agent's is past the
+// warning threshold (A194), and whether an operator's role grant awaits a renewal (A191).
+func (a *agentService) heartbeatResponse(ctx context.Context, info mtls.PeerCertInfo, req *transport.HeartbeatRequest, at time.Time) *transport.HeartbeatResponse {
 	beat := a.beatInterval
 	if beat <= 0 {
 		beat = 30 * time.Second
@@ -1006,11 +1172,19 @@ func (a *agentService) heartbeatResponse(ctx context.Context, info mtls.PeerCert
 	resp := &transport.HeartbeatResponse{
 		TenantID:             info.TenantID,
 		NextHeartbeatSeconds: int64(beat / time.Second),
-		ServerTimeUnixMilli:  ev.Time.UnixMilli(),
+		ServerTimeUnixMilli:  at.UnixMilli(),
 	}
-	if req.AgentTimeUnixMilli > 0 && a.clockSkewWarning > 0 {
-		skew := time.Duration(req.AgentTimeUnixMilli-ev.Time.UnixMilli()) * time.Millisecond
-		resp.ClockSkewWarning = skew > a.clockSkewWarning || skew < -a.clockSkewWarning
+	if req.AgentTimeUnixMilli > 0 {
+		resp.ClockSkewWarning = a.clockPastWarning(req.AgentTimeUnixMilli - at.UnixMilli())
+	}
+	if req.WorkloadEntries != nil && a.syncWorkloadEntries != nil {
+		entries, err := a.syncWorkloadEntries(ctx, info, req.WorkloadEntries.Applied)
+		if err != nil {
+			// The agent keeps what it has and asks again at the next beat.
+			slog.WarnContext(ctx, "agent heartbeat: could not sync workload entries",
+				slog.String("tenant_id", info.TenantID), slog.String("agent", info.CommonName), slog.String("error", err.Error()))
+		}
+		resp.Workload = entries
 	}
 	// An operator changed the roles this agent's next certificate carries. Ask
 	// it to renew now rather than at its scheduled rotation; a failed lookup
@@ -1259,11 +1433,10 @@ func (a *agentService) Renew(ctx context.Context, req *transport.RenewRequest) (
 	}
 	// AN-5: the raw slot is the agent + serial it presented, while the immutable
 	// binding is the exact CSR digest. A byte-identical retry returns the original
-	// chain; a different CSR cannot read those cached public certificate bytes and
-	// cannot mint a second successor under the same old certificate.
+	// chain; a different CSR is a second renewal, which the lineage rule decides.
 	key := "agent-renew:" + info.CommonName + ":" + info.Serial
 	binding := crypto.SHA256Hex(req.CSRDER)
-	out, err := a.idem.DoBound(ctx, info.TenantID, key, binding, func(ctx context.Context) ([]byte, error) {
+	sign := func(ctx context.Context) ([]byte, error) {
 		chainPEM, serr := crypto.SignAgentClientCSR(a.caCertDER, a.caSigner, req.CSRDER, spiffeURI, roleURIs, agentClientCertTTL)
 		if serr != nil {
 			return nil, serr
@@ -1304,10 +1477,18 @@ func (a *agentService) Renew(ctx context.Context, req *transport.RenewRequest) (
 			}
 		}
 		return chainPEM, nil
+	}
+	out, err := a.idem.DoSuccessor(ctx, info.TenantID, key, binding, func(ctx context.Context) ([]byte, error) {
+		return a.lineage().renew(ctx, info, sign)
 	})
 	if err != nil {
-		if errors.Is(err, orchestrator.ErrIdempotencyConflict) {
-			return nil, status.Error(codes.AlreadyExists, "renewal slot was already used with a different CSR; reconnect with the current certificate before rotating again")
+		switch {
+		case errors.Is(err, errAgentKeyReused):
+			return nil, status.Error(codes.PermissionDenied, errAgentKeyReused.Error())
+		case errors.Is(err, orchestrator.ErrRenewalLimit):
+			return nil, status.Error(codes.AlreadyExists, err.Error())
+		case errors.Is(err, store.ErrIdentityIssuanceBusy):
+			return nil, status.Error(codes.Unavailable, "another renewal of this agent is in progress; retry later")
 		}
 		return nil, status.Errorf(codes.Internal, "renew agent certificate: %v", err)
 	}
@@ -1331,7 +1512,7 @@ func (a *agentService) ReportInventory(ctx context.Context, req *transport.Inven
 	// The completed discovery event names an enrolled agent row. Requiring the
 	// first heartbeat makes that foreign-key binding explicit and keeps a report
 	// from becoming authoritative before fleet admission and quota checks.
-	if _, err := a.store.GetAgent(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName)); err != nil {
+	if _, err := a.admittedAgent(ctx, info); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, status.Error(codes.FailedPrecondition, "send an authenticated heartbeat before inventory")
 		}
@@ -1344,7 +1525,7 @@ func (a *agentService) ReportInventory(ctx context.Context, req *transport.Inven
 	// inventory, so an empty one says every configured server is gone.
 	// An explicit scope lets an agent report an empty filesystem after
 	// removing its last certificate. Never infer absence from a legacy batch.
-	if len(req.Findings) == 0 && strings.TrimSpace(req.SourceKind) != agentdiscovery.SourceMCPClientConfig && req.FilesystemScope == "" {
+	if k := strings.TrimSpace(req.SourceKind); len(req.Findings) == 0 && k != agentdiscovery.SourceMCPClientConfig && k != agentdiscovery.SourceTrustStore && req.FilesystemScope == "" {
 		return nil, status.Error(codes.InvalidArgument, "inventory report requires at least one finding")
 	}
 	if len(req.Findings) > agentMaxInventoryFindings {
@@ -1354,6 +1535,19 @@ func (a *agentService) ReportInventory(ctx context.Context, req *transport.Inven
 		return nil, status.Error(codes.InvalidArgument, "inventory source kind must be valid UTF-8 without NUL")
 	}
 	sourceKind := strings.TrimSpace(req.SourceKind)
+	// An address is read by a scan of the network, whose results arrive as job results.
+	// A report of what is on a host cannot speak for one.
+	if claimsNetworkRead(sourceKind + ":") {
+		return nil, status.Error(codes.InvalidArgument, "an inventory report cannot use a network source kind: a scan of the network reads addresses")
+	}
+	managedKeys, err := a.managedPrivateKeyFindings(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), req)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "match managed host keys: %v", err)
+	}
+	managedCertificates, err := a.managedCertificateFindings(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), req)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "match managed certificate files: %v", err)
+	}
 	// X1: what an observer saw on the wire is accepted only from an agent whose
 	// certificate carries the observer role, and only as observation kinds.
 	if sourceKind == agentObserverSourceKind && !agentHasRole(info.Roles, mtls.AgentRoleObserver) {
@@ -1389,6 +1583,16 @@ findingLoop:
 				refuse(status.Error(codes.InvalidArgument, "inventory metadata must be valid UTF-8 without NUL"))
 				continue findingLoop
 			}
+		}
+		// A path goes into commands that a person is asked to run; no file that
+		// trstctl has to know about has a line break or an escape in its name.
+		if strings.ContainsFunc(f.Ref, unicode.IsControl) || strings.ContainsFunc(f.Provenance, unicode.IsControl) {
+			refuse(status.Error(codes.InvalidArgument, "inventory finding names must not have control characters"))
+			continue findingLoop
+		}
+		if claimsNetworkRead(f.Provenance) {
+			refuse(status.Errorf(codes.InvalidArgument, "inventory finding %q: a host's report cannot say that it read a network address", f.Ref))
+			continue findingLoop
 		}
 		kind := strings.TrimSpace(f.Kind)
 		if agentObservationKinds[kind] != (sourceKind == agentObserverSourceKind) {
@@ -1441,7 +1645,7 @@ findingLoop:
 			continue findingLoop
 		}
 		findingMetadata := f.Metadata
-		if kind == agentTrustStoreFindingKind || kind == agentServiceDependencyFindingKind || kind == store.SSHTrustFindingKind ||
+		if kind == agentTrustStoreFindingKind || kind == agentServiceDependencyFindingKind || kind == store.SSHTrustFindingKind || kind == "private_key" ||
 			kind == agentdiscovery.FindingKindMCPServer {
 			// The peer certificate, not client-provided metadata or a certificate
 			// path, names the observing machine (A115: the SSH fleet view names a
@@ -1460,6 +1664,19 @@ findingLoop:
 		}
 		if risk > 100 {
 			risk = 100
+		}
+		if managedKeys[f.Ref+"\x00"+f.Fingerprint] != "" && risk == 85 &&
+			findingMetadata["key_strength"] != "weak" && findingMetadata["file_mode_restricted"] == "true" {
+			// The agent's blanket 85 means "key file found", not "foreign
+			// key proven". Keep genuine weaknesses and unsafe file modes at
+			// their reported severity even when this key is managed.
+			risk = 0
+		}
+		if kind == "private_key" && findingMetadata["encrypted"] == "true" {
+			// The control plane decides here too: an older agent rated an encrypted
+			// file like a plain one. The finding says why it rates lower.
+			risk = min(risk, agentdiscovery.PrivateKeyRisk(findingMetadata["key_strength"] == "weak", true))
+			findingMetadata["risk_reason"] = agentdiscovery.LockedKeyRiskReason
 		}
 		if kind == agentTrustStoreFindingKind || kind == "x509_certificate" {
 			// Part 4: the control plane's distrust list decides, not the report.
@@ -1502,7 +1719,18 @@ findingLoop:
 		if errors.Is(err, orchestrator.ErrDiscoveryFindingInvalid) {
 			return nil, status.Error(codes.InvalidArgument, "inventory contains an oversized, invalid, or repeated finding")
 		}
+		if errors.Is(err, store.ErrResourceAdmissionBusy) {
+			// Another report from this tenant is creating the same source; the
+			// same report succeeds once that finishes.
+			return nil, status.Error(codes.Unavailable, "inventory is being recorded; retry the same report")
+		}
 		return nil, status.Errorf(codes.Internal, "record agent inventory: %v", err)
+	}
+	if err := a.claimManagedPrivateKeyFindings(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), run.ID, managedKeys); err != nil {
+		return nil, status.Errorf(codes.Unavailable, "reconcile managed host keys: %v", err)
+	}
+	if err := a.claimManagedCertificateFindings(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName), run.ID, managedCertificates); err != nil {
+		return nil, status.Errorf(codes.Unavailable, "reconcile managed certificate files: %v", err)
 	}
 	// X2-L5R: libraries and keystore keys are CBOM assets too. The report
 	// is recorded either way; a failed CBOM write asks the agent to send it
@@ -1511,6 +1739,13 @@ findingLoop:
 		return nil, status.Errorf(codes.Unavailable, "record agent inventory in the CBOM: %v", err)
 	}
 	return &transport.InventoryResponse{TenantID: info.TenantID, RunID: run.ID, Recorded: recorded, Rejected: rejected}, nil
+}
+
+// claimsNetworkRead reports whether a provenance says that a scan of the network made
+// the finding.
+func claimsNetworkRead(value string) bool {
+	value = strings.ToLower(strings.TrimSpace(value))
+	return strings.HasPrefix(value, "network:") || strings.HasPrefix(value, "network-relay:")
 }
 
 func validateAgentServiceDependencyFinding(sourceKind string, finding transport.InventoryFinding) error {
@@ -1711,12 +1946,27 @@ func (s *Server) serveAgentChannelWithLifetime(ctx context.Context, ln net.Liste
 	}
 	stopRenewal := s.startAgentServerRenewal(ctx, cert, "grpc")
 	defer stopRenewal()
+	s.agentServing.Store(cert)
+	defer s.agentServing.Store(nil)
 	// Keep an explicit inbound frame ceiling as the agent protocol evolves.
-	srv := transport.NewServer(cert.Credentials(), s.agentSvc,
-		grpc.MaxConcurrentStreams(agentMaxConcurrentStreams), grpc.MaxRecvMsgSize(4<<20))
+	options := []grpc.ServerOption{grpc.MaxConcurrentStreams(agentMaxConcurrentStreams), grpc.MaxRecvMsgSize(4 << 20)}
+	if s.agentRenewExpiredFor > 0 {
+		options = append(options, grpc.ChainUnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, next grpc.UnaryHandler) (any, error) {
+			if err := expiredPeerGuard(ctx, info.FullMethod); err != nil {
+				return nil, err
+			}
+			return next(ctx, req)
+		}), grpc.ChainStreamInterceptor(func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, next grpc.StreamHandler) error {
+			if err := expiredPeerGuard(stream.Context(), info.FullMethod); err != nil {
+				return err
+			}
+			return next(srv, stream)
+		}))
+	}
+	srv := transport.NewServer(cert.RenewalCredentials(s.agentRenewExpiredFor), s.agentSvc, options...)
 	go func() {
 		<-ctx.Done()
-		srv.GracefulStop()
+		grpcdrain.Stop(srv, grpcdrain.Grace)
 	}()
 	if serr := srv.Serve(ln); serr != nil && ctx.Err() == nil {
 		s.logger.Warn("agent channel server stopped", "error", serr.Error())
@@ -1742,4 +1992,16 @@ func (s *Server) AgentChannelAddr() string {
 // namespace (the same approach IssuingCAID uses for the CA id).
 func agentRowID(tenantID, name string) string {
 	return sshtrustrollout.EnrolledAgentID(tenantID, name)
+}
+
+// setAgentRetryAfter tells a throttled agent, in whole seconds rounded up, how
+// long to wait before its next call, in the same retry-after metadata the
+// overload refusal uses. The agent waits at least that long instead of its own
+// shorter backoff.
+func setAgentRetryAfter(ctx context.Context, wait time.Duration) {
+	seconds := int((wait + time.Second - 1) / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	_ = grpc.SetHeader(ctx, metadata.Pairs("retry-after", strconv.Itoa(seconds)))
 }

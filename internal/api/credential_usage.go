@@ -50,11 +50,15 @@ func WithCredentialUsageClock(now func() time.Time) Option {
 	return func(c *config) { c.credentialUsageClock = now }
 }
 
-type credentialUseKey struct{ tenant, kind, credential, source, action string }
+// credentialUseKey counts one credential's uses in the hour. A secret read
+// (B4-04) is also counted per secret and outcome, in the same bounded map.
+type credentialUseKey struct{ tenant, kind, credential, source, action, secret, outcome string }
 
 type credentialUseNote struct {
 	tenant string
 	used   projections.CredentialUsed
+	// read, when set, is a per-secret read record instead of a use.
+	read *projections.SecretReadRecorded
 }
 
 type credentialUsageGapNote struct {
@@ -65,6 +69,7 @@ type credentialUsageGapNote struct {
 // credentialUsageSink is where noted uses are recorded (the orchestrator).
 type credentialUsageSink interface {
 	RecordCredentialUse(ctx context.Context, tenantID, eventID string, used projections.CredentialUsed) error
+	RecordSecretRead(ctx context.Context, tenantID, eventID string, read projections.SecretReadRecorded) error
 	RecordCredentialUsageGap(ctx context.Context, tenantID, eventID string, gap projections.CredentialUsageGap) error
 }
 
@@ -111,6 +116,39 @@ func (r *credentialUsageRecorder) noteKind(kind, tenantID, credentialID, princip
 	at := r.now().UTC()
 	window := at.Truncate(time.Hour)
 	key := credentialUseKey{tenant: tenantID, kind: kind, credential: credentialID, source: source, action: action}
+	count, ok := r.admit(key, tenantID, window, at)
+	if !ok {
+		return
+	}
+	r.enqueue(credentialUseNote{tenant: tenantID, used: projections.CredentialUsed{
+		Kind: kind, CredentialID: credentialID, Principal: principal,
+		SourceKind: store.CredentialUsageSourceNetwork, Source: source, Action: action,
+		WindowStart: window, UsedAt: at, Count: count, Replica: r.replica,
+	}}, at)
+}
+
+// noteSecretRead records one read of a stored secret by a credential, with
+// its outcome (B4-04), under the same hourly doubling and the same per-tenant
+// key and queue shares as every other use.
+func (r *credentialUsageRecorder) noteSecretRead(kind, tenantID, credentialID, principal, secretName, outcome string) {
+	at := r.now().UTC()
+	window := at.Truncate(time.Hour)
+	key := credentialUseKey{tenant: tenantID, kind: kind, credential: credentialID, action: projections.EventSecretReadRecorded,
+		secret: secretName, outcome: outcome}
+	count, ok := r.admit(key, tenantID, window, at)
+	if !ok {
+		return
+	}
+	r.enqueue(credentialUseNote{tenant: tenantID, read: &projections.SecretReadRecorded{
+		CredentialKind: kind, CredentialID: credentialID, Principal: principal, Secret: secretName, Outcome: outcome,
+		WindowStart: window, ReadAt: at, Count: count, Replica: r.replica,
+	}}, at)
+}
+
+// admit counts one use of key in the hour and says whether it is recorded:
+// the first, and each time the count doubles. A use that does not fit the
+// bounded map or the tenant's queue share becomes part of a recorded gap.
+func (r *credentialUsageRecorder) admit(key credentialUseKey, tenantID string, window, at time.Time) (int, bool) {
 	r.mu.Lock()
 	if !window.Equal(r.window) {
 		r.window, r.counts, r.tenantKeys = window, map[credentialUseKey]int{}, map[string]int{}
@@ -119,7 +157,7 @@ func (r *credentialUsageRecorder) noteKind(kind, tenantID, credentialID, princip
 	if !seen && (len(r.counts) >= credentialUsageMaxKeys || r.tenantKeys[tenantID] >= credentialUsageTenantMaxKeys) {
 		r.dropLocked(tenantID, at)
 		r.mu.Unlock()
-		return
+		return 0, false
 	}
 	if !seen {
 		r.tenantKeys[tenantID]++
@@ -128,26 +166,25 @@ func (r *credentialUsageRecorder) noteKind(kind, tenantID, credentialID, princip
 	r.counts[key] = count
 	if count > 1 && (count > credentialUsageMaxCount || count&(count-1) != 0) {
 		r.mu.Unlock()
-		return
+		return 0, false
 	}
 	if r.tenantQueued[tenantID] >= credentialUsageTenantMaxQueue {
 		r.dropLocked(tenantID, at)
 		r.mu.Unlock()
-		return
+		return 0, false
 	}
 	r.tenantQueued[tenantID]++
 	r.mu.Unlock()
-	n := credentialUseNote{tenant: tenantID, used: projections.CredentialUsed{
-		Kind: kind, CredentialID: credentialID, Principal: principal,
-		SourceKind: store.CredentialUsageSourceNetwork, Source: source, Action: action,
-		WindowStart: window, UsedAt: at, Count: count, Replica: r.replica,
-	}}
+	return count, true
+}
+
+func (r *credentialUsageRecorder) enqueue(n credentialUseNote, at time.Time) {
 	select {
 	case r.queue <- n:
 	default:
 		r.mu.Lock()
-		r.tenantQueued[tenantID]--
-		r.dropLocked(tenantID, at)
+		r.tenantQueued[n.tenant]--
+		r.dropLocked(n.tenant, at)
 		r.mu.Unlock()
 	}
 }
@@ -185,9 +222,17 @@ func (r *credentialUsageRecorder) drain(ctx context.Context, sink credentialUsag
 				r.tenantQueued[n.tenant]--
 			}
 			r.mu.Unlock()
-			if err := sink.RecordCredentialUse(ctx, n.tenant, credentialUseEventID(n), n.used); err != nil {
+			var err error
+			at := n.used.UsedAt
+			if n.read != nil {
+				at = n.read.ReadAt
+				err = sink.RecordSecretRead(ctx, n.tenant, secretReadEventID(n.tenant, *n.read), *n.read)
+			} else {
+				err = sink.RecordCredentialUse(ctx, n.tenant, credentialUseEventID(n), n.used)
+			}
+			if err != nil {
 				r.mu.Lock()
-				r.dropLocked(n.tenant, n.used.UsedAt)
+				r.dropLocked(n.tenant, at)
 				r.mu.Unlock()
 				note(err)
 			}
@@ -229,6 +274,34 @@ func credentialUseEventID(n credentialUseNote) string {
 	digest := crypto.SHA256Hex([]byte(n.used.CredentialID + "\x00" + n.used.Source + "\x00" + n.used.Action))
 	return googleuuid.NewSHA1(credentialUsageNamespace, []byte(n.tenant+"\x00"+digest+"\x00"+
 		n.used.WindowStart.Format(time.RFC3339)+"\x00"+strconv.Itoa(n.used.Count)+"\x00"+n.used.Replica)).String()
+}
+
+// secretReadEventID names a read record by its reader, secret, outcome,
+// window, count and replica, so one replica's retry records one event.
+func secretReadEventID(tenant string, read projections.SecretReadRecorded) string {
+	digest := crypto.SHA256Hex([]byte(read.CredentialKind + "\x00" + read.CredentialID + "\x00" + read.Secret + "\x00" + read.Outcome))
+	return googleuuid.NewSHA1(credentialUsageNamespace, []byte("secret-read\x00"+tenant+"\x00"+digest+"\x00"+
+		read.WindowStart.Format(time.RFC3339)+"\x00"+strconv.Itoa(read.Count)+"\x00"+read.Replica)).String()
+}
+
+// noteSecretRead records a read of a stored secret with its outcome (B4-04):
+// by an API token, or by a person signed in to the console.
+func (a *API) noteSecretRead(r *http.Request, tenantID, secretName, outcome string) {
+	if a.usage == nil || tenantID == "" || secretName == "" {
+		return
+	}
+	principal, ok := r.Context().Value(principalCtxKey).(authz.Principal)
+	if !ok {
+		return
+	}
+	kind, credential := store.CredentialUsageAPIToken, principal.TokenID
+	if credential == "" {
+		if principal.Subject == "" {
+			return
+		}
+		kind, credential = store.CredentialUsageBrowserSession, privacy.SubjectRef(tenantID, principal.Subject)
+	}
+	a.usage.noteSecretRead(kind, tenantID, credential, principal.Subject, secretName, outcome)
 }
 
 // noteAuthorizedUse notes an API-token request that passed authorization and

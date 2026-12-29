@@ -43,6 +43,12 @@ func (o *Orchestrator) RecordCertificateEvent(ctx context.Context, event events.
 }
 
 func (o *Orchestrator) emitCertificateRecording(ctx context.Context, next events.Event) (events.Event, error) {
+	return o.appendCertificateRecording(ctx, next, false)
+}
+
+// A host observation may introduce a missing fingerprint. Test this under the
+// same lock as issuance, after recovering any append whose SQL commit failed.
+func (o *Orchestrator) appendCertificateRecording(ctx context.Context, next events.Event, onlyIfMissing bool) (events.Event, error) {
 	ctx, releaseTenant, admissionErr := o.beginTenantCommand(ctx, next.TenantID)
 	if admissionErr != nil {
 		return events.Event{}, admissionErr
@@ -59,39 +65,59 @@ func (o *Orchestrator) emitCertificateRecording(ctx context.Context, next events
 	var result events.Event
 	err = o.store.WithPrivacyRecoveryBarrier(ctx, next.TenantID, "certificate recording recovery", func(readCtx context.Context) error {
 		return o.store.WithTenantEvent(readCtx, next.TenantID, func(readCtx context.Context, tx pgx.Tx) error {
-			if err := o.store.LockCertificateRecordingTx(readCtx, tx, next.TenantID, material.Fingerprint); err != nil {
-				return err
-			}
-			retained, found, err := o.catchUpCertificateRecordingAndLookupTx(readCtx, tx, next.TenantID, material.Fingerprint, next.ID)
-			if err != nil {
-				return err
-			}
-			if err := o.store.ValidateCertificateIssuanceBindingTx(readCtx, tx, next.TenantID, material); err != nil {
-				return err
-			}
-			if found {
-				version := next.SchemaVersion
-				if version == 0 {
-					version = events.DefaultSchemaVersion
+			// It reads the log several times before it appends; one history read wall
+			// covers them all.
+			return o.log.WithHistoryRead(readCtx, func(readCtx context.Context) error {
+				start, err := o.store.StartCertificateRecordingTx(readCtx, tx, next.TenantID, material.Fingerprint)
+				if err != nil {
+					return err
 				}
-				if retained.Type != next.Type || !sameCertificateRecordingTenant(retained.TenantID, next.TenantID) ||
-					retained.SchemaVersion != version || !bytes.Equal(retained.Data, next.Data) {
-					return fmt.Errorf("%w: retained certificate command differs", store.ErrIdempotencyConflict)
+				retained, found, recovered, err := o.catchUpCertificateRecordingTx(readCtx, tx, next.TenantID, start, next.ID, 0)
+				if err != nil {
+					return err
 				}
-				result = retained
-				return o.proj.ApplyTx(readCtx, tx, retained)
-			}
-			if err := o.guardCertificateRecordingAppendTx(readCtx, tx, next.TenantID, material); err != nil {
-				return err
-			}
-			if err := o.admitNewCertificateTx(readCtx, tx, next, material); err != nil {
-				return err
-			}
-			result, err = o.log.Append(readCtx, next)
-			if err != nil {
-				return err
-			}
-			return o.proj.ApplyTx(readCtx, tx, result)
+				if onlyIfMissing {
+					head, err := o.store.CertificateRecordingHeadTx(readCtx, tx, next.TenantID, material.Fingerprint)
+					if err != nil {
+						return err
+					}
+					if head.Exists {
+						return nil
+					}
+				}
+				if !start.Head.Exists && !recovered && !found {
+					readCtx = o.store.WithNewCertificateRecording(readCtx, tx, next.TenantID, material.Fingerprint)
+				}
+				if err := o.store.ValidateCertificateIssuanceBindingTx(readCtx, tx, next.TenantID, material); err != nil {
+					return err
+				}
+				if found {
+					version := next.SchemaVersion
+					if version == 0 {
+						version = events.DefaultSchemaVersion
+					}
+					if retained.Type != next.Type || !sameCertificateRecordingTenant(retained.TenantID, next.TenantID) ||
+						retained.SchemaVersion != version || !bytes.Equal(retained.Data, next.Data) {
+						return fmt.Errorf("%w: retained certificate command differs", store.ErrIdempotencyConflict)
+					}
+					result = retained
+					return o.proj.ApplyTx(readCtx, tx, retained)
+				}
+				recorded, err := o.guardCertificateRecordingAppendTx(readCtx, tx, next.TenantID, material)
+				if err != nil {
+					return err
+				}
+				if !recorded {
+					if err := o.admitNewCertificateTx(readCtx, tx, next, material); err != nil {
+						return err
+					}
+				}
+				result, err = o.log.Append(readCtx, next)
+				if err != nil {
+					return err
+				}
+				return o.proj.ApplyTx(readCtx, tx, result)
+			})
 		})
 	})
 	return result, err
@@ -102,29 +128,28 @@ func (o *Orchestrator) emitCertificateRecording(ctx context.Context, next events
 // Recover those recordings before advancing the shared metadata watermark; the
 // next boot must still be able to replay every retained event in source order.
 // The log cut is finite; caller cancellation and deadlines remain active.
-func (o *Orchestrator) catchUpCertificateRecordingTx(ctx context.Context, tx pgx.Tx, tenantID, fingerprint string) error {
-	_, _, err := o.catchUpCertificateRecordingAndLookupTx(ctx, tx, tenantID, fingerprint, "")
-	return err
-}
-
-func (o *Orchestrator) catchUpCertificateRecordingAndLookupTx(ctx context.Context, tx pgx.Tx, tenantID, fingerprint, eventID string) (events.Event, bool, error) {
-	head, err := o.store.CertificateRecordingHeadTx(ctx, tx, tenantID, fingerprint)
-	if err != nil {
-		return events.Event{}, false, err
-	}
+//
+// start is what the caller read under its locks. A span of 0 reads to the log head;
+// otherwise at most that many source positions are verified. The result is the retained
+// event with eventID, if there is one, and whether a recording had to be recovered.
+func (o *Orchestrator) catchUpCertificateRecordingTx(ctx context.Context, tx pgx.Tx, tenantID string,
+	start store.CertificateRecordingStart, eventID string, span uint64,
+) (retained events.Event, found, recovered bool, err error) {
+	fail := func(err error) (events.Event, bool, bool, error) { return events.Event{}, false, false, err }
+	head := start.Head
 	if head.Exists && head.Sequence == 0 {
-		return events.Event{}, false, store.ErrCertificateRecordingRebuildRequired
+		return fail(store.ErrCertificateRecordingRebuildRequired)
 	}
 	through, err := o.log.LastSequence(ctx)
 	if err != nil {
-		return events.Event{}, false, err
+		return fail(err)
 	}
 	if head.Sequence > through {
-		return events.Event{}, false, errors.New("orchestrator: certificate recording cursor is beyond retained log head")
+		return fail(errors.New("orchestrator: certificate recording cursor is beyond retained log head"))
 	}
-	lifetimeFloor, err := o.certificateRecordingLifetimeFloorTx(ctx, tx, tenantID, through)
+	lifetimeFloor, err := o.certificateRecordingLifetimeFloor(ctx, tenantID, start, through)
 	if err != nil {
-		return events.Event{}, false, err
+		return fail(err)
 	}
 	// The scan reads the history past the tenant's recovery checkpoint (A266):
 	// every metadata event at or below it had an exact receipt when an earlier
@@ -134,12 +159,9 @@ func (o *Orchestrator) catchUpCertificateRecordingAndLookupTx(ctx context.Contex
 	// history the scan skips is re-verified a page at a time below. Starting
 	// after the recorded leaf's own head instead meant a new leaf (head 0)
 	// re-read the tenant's whole history, so an import grew quadratically.
-	state, err := o.store.CertificateRecordingRecoveryStateTx(ctx, tx, tenantID)
-	if err != nil {
-		return events.Event{}, false, err
-	}
+	state := start.Recovery
 	if state.Through > through {
-		return events.Event{}, false, errors.New("orchestrator: certificate recording recovery checkpoint is beyond retained log head")
+		return fail(errors.New("orchestrator: certificate recording recovery checkpoint is beyond retained log head"))
 	}
 	verified := state.Through
 	if state.RecheckFrom > 0 && state.RecheckFrom-1 < verified {
@@ -147,7 +169,10 @@ func (o *Orchestrator) catchUpCertificateRecordingAndLookupTx(ctx context.Contex
 	}
 	from := max(lifetimeFloor, verified) + 1
 	if from == 0 {
-		return events.Event{}, false, errors.New("orchestrator: certificate recording cursor overflow")
+		return fail(errors.New("orchestrator: certificate recording cursor overflow"))
+	}
+	if span > 0 && through >= from && through-from >= span {
+		through = from + span - 1
 	}
 	page := make([]events.Event, 0, store.CertificateMetadataReceiptBatchLimit)
 	pageBytes := 0
@@ -171,6 +196,7 @@ func (o *Orchestrator) catchUpCertificateRecordingAndLookupTx(ctx context.Contex
 			if err := o.proj.ApplyTx(ctx, tx, e); err != nil {
 				return err
 			}
+			recovered = true
 		}
 		clear(page)
 		page, pageBytes = page[:0], 0
@@ -207,8 +233,6 @@ func (o *Orchestrator) catchUpCertificateRecordingAndLookupTx(ctx context.Contex
 		}
 		return nil
 	}
-	var retained events.Event
-	var found bool
 	if eventID != "" {
 		// The durable identity projection covers the retained source, including
 		// an older command before the metadata cursor. Never accept a command
@@ -216,36 +240,40 @@ func (o *Orchestrator) catchUpCertificateRecordingAndLookupTx(ctx context.Contex
 		// cut instead of mixing a newer identity with an older metadata view.
 		retained, found, err = o.log.EventByID(ctx, eventID)
 		if err != nil {
-			return events.Event{}, false, err
+			return fail(err)
 		}
 		if found && retained.Sequence > through {
-			return events.Event{}, false, errors.New("orchestrator: certificate recording identity advanced past the frozen source cut; retry")
+			return fail(errors.New("orchestrator: certificate recording identity advanced past the frozen source cut; retry"))
 		}
 	}
-	// The tenant/type source index visits only metadata dependencies. The
-	// source cut and privacy barrier still fence recovery against a rewrite.
-	err = o.log.ReplayTenantTypesThrough(ctx, tenantID, from, through,
+	// The tenant index visits only this tenant's metadata dependencies, so a
+	// tenant that records rarely does not step over what all others appended
+	// since. The source cut and privacy barrier still fence recovery against a
+	// rewrite.
+	err = o.log.ReplayTenantTailThrough(ctx, tenantID, from, through,
 		projections.CertificateMetadataEventTypes(), visit)
 	if err != nil {
-		return events.Event{}, false, err
+		return fail(err)
 	}
 	if err := flush(); err != nil {
-		return events.Event{}, false, err
+		return fail(err)
 	}
 	o.certificateRecoveryVisited.Add(visited)
-	cursor, err := o.reverifyCertificateHistoryPageTx(ctx, tx, tenantID, state.Cursor, lifetimeFloor, from-1)
-	if err != nil {
-		return events.Event{}, false, err
+	cursor := state.Cursor
+	if o.certificateHistoryReverifyDue(tenantID, time.Now()) {
+		if cursor, err = o.reverifyCertificateHistoryPageTx(ctx, tx, tenantID, state.Cursor, lifetimeFloor, from-1); err != nil {
+			return fail(err)
+		}
 	}
 	// Every metadata event through the cut now has an exact receipt in this
 	// transaction: the next scan starts after it.
 	if err := o.store.SaveCertificateRecordingRecoveryStateTx(ctx, tx, tenantID, through, cursor); err != nil {
-		return events.Event{}, false, err
+		return fail(err)
 	}
 	if found && retained.Sequence <= lifetimeFloor {
-		return events.Event{}, false, fmt.Errorf("%w: certificate command belongs to an earlier tenant registration", store.ErrIdempotencyConflict)
+		return fail(fmt.Errorf("%w: certificate command belongs to an earlier tenant registration", store.ErrIdempotencyConflict))
 	}
-	return retained, found, nil
+	return retained, found, recovered, nil
 }
 
 // errHistoryPageFull stops a re-verification page's replay once it is full.
@@ -259,6 +287,24 @@ var errHistoryPageFull = errors.New("orchestrator: certificate history page full
 // recording whatever the page (the 0436 trigger); the page sets how many
 // recordings a pass over the whole history takes, n/16.
 const certificateHistoryReverifyPage = 16
+
+// certificateHistoryReverifyEvery is how often a tenant's recordings on this replica check
+// a page. Recordings that follow each other faster, as in a rollout or an import, share
+// one: the check runs all the time either way, and none of them waits for more than one.
+const certificateHistoryReverifyEvery = time.Second
+
+func (o *Orchestrator) certificateHistoryReverifyDue(tenantID string, now time.Time) bool {
+	o.certificateReverifyMu.Lock()
+	defer o.certificateReverifyMu.Unlock()
+	if last, ok := o.certificateReverifiedAt[tenantID]; ok && now.Sub(last) < o.certificateReverifyEvery {
+		return false
+	}
+	if o.certificateReverifiedAt == nil {
+		o.certificateReverifiedAt = make(map[string]time.Time)
+	}
+	o.certificateReverifiedAt[tenantID] = now
+	return true
+}
 
 // reverifyCertificateHistoryPageTx re-checks one page (certificateHistoryReverifyPage
 // events) of the metadata history
@@ -278,7 +324,7 @@ func (o *Orchestrator) reverifyCertificateHistoryPageTx(ctx context.Context, tx 
 	}
 	page := make([]events.Event, 0, certificateHistoryReverifyPage)
 	pageBytes := 0
-	err := o.log.ReplayTenantTypesThrough(ctx, tenantID, start, end, projections.CertificateMetadataEventTypes(), func(e events.Event) error {
+	err := o.log.ReplayTenantTailThrough(ctx, tenantID, start, end, projections.CertificateMetadataEventTypes(), func(e events.Event) error {
 		if !sameCertificateRecordingTenant(e.TenantID, tenantID) {
 			return nil
 		}
@@ -326,11 +372,10 @@ func (o *Orchestrator) reverifyCertificateHistoryPageTx(ctx context.Context, tx 
 // replace an existing row. Read without a row/lifecycle lock: taking either here
 // would invert offboard's lifecycle -> certificate order. The privacy barrier
 // outside the transaction keeps the retained history generation fixed.
-func (o *Orchestrator) certificateRecordingLifetimeFloorTx(ctx context.Context, tx pgx.Tx, tenantID string, through uint64) (uint64, error) {
-	var registration int64
-	var name string
-	if err := tx.QueryRow(ctx, `SELECT event_seq,name FROM tenants WHERE tenant_id=$1`, tenantID).Scan(&registration, &name); err != nil {
-		return 0, fmt.Errorf("%w: certificate recording requires a live tenant: %v", store.ErrCertificateRecordingRebuildRequired, err)
+func (o *Orchestrator) certificateRecordingLifetimeFloor(ctx context.Context, tenantID string, start store.CertificateRecordingStart, through uint64) (uint64, error) {
+	registration, name := start.Registration, start.TenantName
+	if !start.Registered {
+		return 0, fmt.Errorf("%w: certificate recording requires a live tenant", store.ErrCertificateRecordingRebuildRequired)
 	}
 	if registration < 0 {
 		return 0, fmt.Errorf("%w: tenant registration is outside retained history", store.ErrCertificateRecordingRebuildRequired)
@@ -389,15 +434,17 @@ func sameCertificateRecordingTenant(left, right string) bool {
 // projection. The actual retained head is a bound, never a guessed next sequence.
 // A concurrent later writer can cause a conservative refusal; retry reads a new
 // head. Unknown provenance requires explicit rebuild, with no new event appended.
-func (o *Orchestrator) guardCertificateRecordingAppendTx(ctx context.Context, tx pgx.Tx, tenantID string, material store.Certificate) error {
+//
+// recorded says whether the leaf is already in the inventory.
+func (o *Orchestrator) guardCertificateRecordingAppendTx(ctx context.Context, tx pgx.Tx, tenantID string, material store.Certificate) (recorded bool, err error) {
 	through, err := o.log.LastSequence(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	// A first recording may be the first event after tenant bootstrap. Zero
 	// still goes through the metadata fence: unknown writes and SQL state
 	// ahead of the retained source are rejected before any append.
-	return o.store.GuardCertificateRecordingMetadataTx(ctx, tx, tenantID, material.Fingerprint, material.ReplacesID, through)
+	return o.store.GuardCertificateRecordingTx(ctx, tx, tenantID, material.Fingerprint, material.ReplacesID, through)
 }
 
 // admitNewCertificateTx applies the tenant's cap on current certificates
@@ -408,8 +455,8 @@ func (o *Orchestrator) guardCertificateRecordingAppendTx(ctx context.Context, tx
 // overtaken by another recording before this one commits.
 //
 // Only a certificate that adds to the current stock is checked. A certificate
-// already in the inventory, an expired one and a rotation successor add
-// nothing. A renewal always passes (owner decision 2026-12-05): a certificate
+// already in the inventory (the caller has looked), an expired one and a rotation
+// successor add nothing. A renewal always passes (owner decision 2026-12-05): a certificate
 // for an identity the tenant already holds a current certificate for is
 // admitted even at the cap, because refusing it would turn a storage limit
 // into an outage.
@@ -419,13 +466,6 @@ func (o *Orchestrator) admitNewCertificateTx(ctx context.Context, tx pgx.Tx, nex
 	}
 	now := time.Now().UTC()
 	if material.NotAfter != nil && !material.NotAfter.After(now) {
-		return nil
-	}
-	head, err := o.store.CertificateRecordingHeadTx(ctx, tx, next.TenantID, material.Fingerprint)
-	if err != nil {
-		return err
-	}
-	if head.Exists {
 		return nil
 	}
 	quotaErr := usage.AllowCreate(ctx, next.TenantID, usage.MeterCertificatesCurrent)
@@ -447,4 +487,33 @@ func (o *Orchestrator) admitNewCertificateTx(ctx context.Context, tx pgx.Tx, nex
 		return nil
 	}
 	return quotaErr
+}
+
+// certificateRecoveryPointSpan bounds how much of the log one transaction of
+// AdvanceCertificateRecoveryPoint verifies while it holds the tenant's fence.
+const certificateRecoveryPointSpan = 20_000
+
+// AdvanceCertificateRecoveryPoint moves the tenant's verified point towards the
+// log head by at most one span, as a recording does. A tenant whose certificate
+// events come from paths that do not record (a private CA's leaves) would
+// otherwise leave every lookup reading an ever longer tail.
+func (o *Orchestrator) AdvanceCertificateRecoveryPoint(ctx context.Context, tenantID string) error {
+	ctx, releaseTenant, err := o.beginTenantCommand(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	defer releaseTenant()
+	return o.store.WithPrivacyRecoveryBarrier(ctx, tenantID, "certificate recovery point", func(readCtx context.Context) error {
+		return o.store.WithTenantEvent(readCtx, tenantID, func(readCtx context.Context, tx pgx.Tx) error {
+			return o.log.WithHistoryRead(readCtx, func(readCtx context.Context) error {
+				// No leaf is being recorded; the lock order is that of a recording.
+				start, err := o.store.StartCertificateRecordingTx(readCtx, tx, tenantID, "recovery-point")
+				if err != nil {
+					return err
+				}
+				_, _, _, err = o.catchUpCertificateRecordingTx(readCtx, tx, tenantID, start, "", certificateRecoveryPointSpan)
+				return err
+			})
+		})
+	})
 }

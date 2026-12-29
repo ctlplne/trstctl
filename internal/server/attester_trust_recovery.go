@@ -21,6 +21,7 @@ func reconcilePendingWorkloadAttesterTrustCommands(ctx context.Context, st *stor
 		return 0, fmt.Errorf("server: attester trust recovery needs store and event log")
 	}
 	healed := 0
+	var pass store.RecoveryPass
 	var afterTenant, afterSource string
 	for {
 		keys, err := st.PendingWorkloadAttesterTrustKeysSystem(ctx, afterTenant, afterSource, 100)
@@ -28,11 +29,15 @@ func reconcilePendingWorkloadAttesterTrustCommands(ctx context.Context, st *stor
 			return healed, err
 		}
 		if len(keys) == 0 {
-			return healed, nil
+			return healed, pass.Err()
 		}
 		for _, key := range keys {
+			eventID := key[1] // until the command names its event
 			err := st.WithPrivacyRecoveryBarrier(ctx, key[0], "attester trust command recovery", func(barrierCtx context.Context) error {
 				command, err := st.WorkloadAttesterTrustCommand(barrierCtx, key[0], key[1])
+				if command.Event.ID != "" {
+					eventID = command.Event.ID
+				}
 				if err != nil {
 					return err
 				}
@@ -54,12 +59,15 @@ func reconcilePendingWorkloadAttesterTrustCommands(ctx context.Context, st *stor
 					!retained.Time.Equal(command.Event.Time) ||
 					!bytes.Equal(retained.Data, command.Event.Data) ||
 					!reflect.DeepEqual(retained.Actor, command.Event.Actor) {
-					return fmt.Errorf("server: attester trust source %s differs from first command", key[1])
+					return store.Contradiction(fmt.Errorf("server: attester trust source %s differs from first command", key[1]))
 				}
 				return projections.New(st).Apply(barrierCtx, retained)
 			})
 			if err != nil {
-				return healed, fmt.Errorf("server: recover attester trust source %s: %w", key[1], err)
+				if err := pass.Keep(key[0], eventID, err); err != nil {
+					return healed, fmt.Errorf("server: recover attester trust source %s: %w", key[1], err)
+				}
+				continue
 			}
 			healed++
 		}

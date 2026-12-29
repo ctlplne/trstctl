@@ -90,12 +90,6 @@ func (s *upstreamACMEDNS01Solver) Solve(ctx context.Context, req acmekey.Challen
 	if tenantID == "" || identifier == "" {
 		return nil, errors.New("server: upstream dns-01 solve requires a tenant and an identifier")
 	}
-	// No separate propagation budget here on purpose. The publish goes through
-	// the automation's outbox wait (acmeDNS01OutboxWait), which already bounds
-	// it, and a second timeout layered on top would be a knob nobody sets —
-	// this file previously carried exactly that: a budget field no constructor
-	// ever assigned, so the branch guarding it could not run.
-
 	// The identifier arrives with its "*." intact so the wildcard policy can
 	// see it. A config that has not opted into wildcards must not silently
 	// authorize one — a wildcard certificate covers every name under the label,
@@ -112,13 +106,8 @@ func (s *upstreamACMEDNS01Solver) Solve(ctx context.Context, req acmekey.Challen
 		return nil, err
 	}
 
-	recordName := acme.DNS01RecordName(identifier)
-	value := acme.DNS01RecordValue(req.KeyAuth)
-	retract, err := s.automation.presentRecord(ctx, tenantID, cfg, identifier, recordName, value)
-	if err != nil {
-		return nil, err
-	}
-	return retract, nil
+	return s.automation.presentAndAwait(ctx, publication{tenantID: tenantID, identifier: identifier, cfg: cfg,
+		recordName: acme.DNS01RecordName(identifier), value: acme.DNS01RecordValue(req.KeyAuth)}, identifier)
 }
 
 // publishTXT publishes a vendor's own domain validation record (A165) under
@@ -154,20 +143,8 @@ func (s *upstreamACMEDNS01Solver) publishTXT(ctx context.Context, tenantID, iden
 	if err := s.enforceUpstreamCAA(ctx, identifier); err != nil {
 		return nil, err
 	}
-	retract, err := s.automation.presentRecord(ctx, tenantID, cfg, base, recordName, value)
-	if err != nil {
-		return nil, err
-	}
-	// A165-L4: the vendor checks DNS as soon as it is asked, so wait until
-	// the record is visible through this install's DNS view, within the
-	// provider config's propagation budget, before handing it back.
-	if err := s.awaitDCVPropagation(ctx, cfg, recordName, value); err != nil {
-		if retract != nil {
-			err = errors.Join(err, retract(context.WithoutCancel(ctx)))
-		}
-		return nil, err
-	}
-	return retract, nil
+	return s.automation.presentAndAwait(ctx, publication{tenantID: tenantID, identifier: identifier, cfg: cfg,
+		recordName: recordName, value: value}, base)
 }
 
 // maxVendorDCVValueBytes bounds a vendor-supplied TXT value (one DNS
@@ -207,7 +184,7 @@ func boundVendorDCVRecord(base, recordName, value string) (string, error) {
 }
 
 // dns01DefaultPropagation is the propagation budget of a provider config that
-// names none (A165-L4).
+// names none.
 const dns01DefaultPropagation = 120 * time.Second
 
 // dns01PropagationBudget is a provider config's propagation budget: its
@@ -220,22 +197,6 @@ func dns01PropagationBudget(cfg store.ACMEDNS01ProviderConfig) time.Duration {
 		return time.Duration(settings.PropagationTimeoutSeconds) * time.Second
 	}
 	return dns01DefaultPropagation
-}
-
-// awaitDCVPropagation waits until every configured TXT view shows the
-// record; with no view configured there is nothing to wait on.
-func (s *upstreamACMEDNS01Solver) awaitDCVPropagation(ctx context.Context, cfg store.ACMEDNS01ProviderConfig, recordName, value string) error {
-	if len(s.automation.txtResolvers) == 0 {
-		return nil
-	}
-	budget := dns01PropagationBudget(cfg)
-	checker := &acme.PropagationChecker{Resolvers: append([]acme.Resolver(nil), s.automation.txtResolvers...), Interval: s.automation.dcvPropagationInterval,
-		Timeout: budget}
-	if err := checker.Wait(ctx, recordName, value); err != nil {
-		return fmt.Errorf("server: the validation record %s did not appear in DNS within %s (the provider config's propagation budget): %w",
-			recordName, budget, err)
-	}
-	return nil
 }
 
 // enforceUpstreamCAA checks the domain's CAA authorizes the EXTERNAL issuer.
@@ -258,7 +219,11 @@ func (s *upstreamACMEDNS01Solver) enforceUpstreamCAA(ctx context.Context, identi
 	// wildcard authorized by an issue record alone is not authorized.
 	wildcard := strings.HasPrefix(identifier, "*.")
 	checker := acme.CAAChecker{Resolver: s.caaResolver(), IssuerDomain: issuer}
-	return checker.Check(ctx, strings.TrimPrefix(identifier, "*."), wildcard)
+	if err := checker.Check(ctx, strings.TrimPrefix(identifier, "*."), wildcard); err != nil {
+		// The order shows it: the refusal names a record that a person can change.
+		return ca.Answered(err, err.Error())
+	}
+	return nil
 }
 
 // caaResolver returns the resolver the CAA check runs through, defaulting to a
@@ -289,6 +254,9 @@ func (s *upstreamACMEDNS01Solver) caaResolver() acme.CAAResolver {
 func (s *upstreamACMEDNS01Solver) ObserveAuthorization(ctx context.Context, tenantID string, out acmekey.DVOutcome) {
 	if s == nil || s.log == nil || strings.TrimSpace(tenantID) == "" {
 		return
+	}
+	if !out.Reused && s.automation != nil {
+		s.automation.accepted(ctx, out.Identifier)
 	}
 	payload, err := json.Marshal(map[string]any{
 		"identifier":     out.Identifier,

@@ -100,3 +100,23 @@ func TestCodeSigningEnvOverlaysOnlyUnambiguousScalars(t *testing.T) {
 		t.Fatalf("code-signing env overlay = %+v", cfg)
 	}
 }
+
+// A key algorithm is spelled the way a certificate profile spells it as well.
+func TestCodeSigningKeyAlgorithmIgnoresCase(t *testing.T) {
+	for _, algorithm := range []string{"ECDSA-P256", "ecdsa-p256", "RSA-3072"} {
+		cfg := CodeSigning{Enabled: true, Keys: []CodeSigningKey{{
+			TenantID: "00000000-0000-4000-8000-000000000001", ID: "release", Algorithm: algorithm,
+		}}, Rekor: CodeSigningRekor{LogPublicKeyFile: "rekor.pub"}}
+		if errs := validateCodeSigning(cfg); len(errs) != 0 {
+			t.Errorf("algorithm %q refused: %v", algorithm, errs)
+		}
+	}
+}
+
+// Keys are made later in the console or the API, so an installation starts without one.
+func TestCodeSigningStartsWithoutAKey(t *testing.T) {
+	cfg := CodeSigning{Enabled: true, Rekor: CodeSigningRekor{LogPublicKeyFile: "rekor.pub"}}
+	if errs := validateCodeSigning(cfg); len(errs) != 0 {
+		t.Fatalf("code signing with a transparency log and no key yet: %v", errs)
+	}
+}

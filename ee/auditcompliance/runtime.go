@@ -25,8 +25,13 @@ func Build(d editionseam.AuditComplianceDeps) editionseam.AuditComplianceRuntime
 			runtime.Retention = NewRetentionWorker(d.Audit, d.Log, archiver, d.Checkpoints, d.Retention, d.Signer)
 		}
 	}
+	var anchoring anchorPass
 	if d.Audit != nil && d.Log != nil && d.Timestamper != nil && d.Checkpoints != nil && d.Tenants != nil && d.AnchorInterval > 0 {
-		runtime.Anchoring = NewAnchorWorker(d.Audit, d.Log, d.Timestamper, d.Checkpoints, d.Tenants, d.AnchorInterval)
+		anchoring = NewAnchorWorker(d.Audit, d.Log, d.Timestamper, d.Checkpoints, d.Tenants, d.AnchorInterval)
+	}
+	runtime.Anchoring = newAnchorSupervisor(d.Registry, d.Logger, anchoring, d.AnchorOffReason)
+	runtime.Reports = func(deps editionseam.ScheduledReportDeps) editionseam.ScheduledReports {
+		return NewReportWorker(deps)
 	}
 	return runtime
 }

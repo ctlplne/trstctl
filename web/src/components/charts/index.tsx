@@ -220,7 +220,10 @@ export function StackedTimeBarChart({
   className?: string;
 }) {
   const max = Math.max(1, ...data.map((datum) => datum.segments.reduce((sum, segment) => sum + segment.value, 0)));
-  const width = Math.max(220, data.length * 64);
+  // A label such as a week range is wider than a day number: give each bar the
+  // room its label needs so neighbors do not overlap.
+  const labelRoom = Math.max(64, ...data.map((datum) => datum.label.length * 6.4 + 10));
+  const width = Math.max(220, data.length * labelRoom);
   const padX = 18;
   const top = 20;
   const bottom = 42;

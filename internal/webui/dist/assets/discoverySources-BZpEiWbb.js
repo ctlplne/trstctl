@@ -1,0 +1,1 @@
+async function e(e){const t=[],r=new Set;let s="";do{const n=await e({limit:100,...s?{cursor:s}:{}});if(t.push(...n.items??[]),s=n.next_cursor??"",s&&r.has(s))throw new Error("the server returned the same page twice");r.add(s)}while(s);return t}export{e as t};

@@ -163,3 +163,14 @@ func (p *Plugin) CanRevoke() bool {
 	_, ok := p.backend.(RevokingBackend)
 	return ok
 }
+
+// Check asks the backend to verify its settings, when it can. Nothing is issued.
+func (p *Plugin) Check(ctx context.Context) []ca.CheckStep {
+	if p == nil || p.backend == nil {
+		return nil
+	}
+	if checker, ok := p.backend.(ca.Checker); ok {
+		return checker.Check(ctx)
+	}
+	return nil
+}

@@ -139,6 +139,31 @@ func decodeTenantIndexEntry(raw *jetstream.RawStreamMsg) (tenantIndexEntry, erro
 	return entry, nil
 }
 
+// tenantIndexSeek is the first index position whose source sequence is at or
+// after from, or head+1. The index is written in source order and has no gaps
+// (tenantIndexHead refuses one), so a binary search finds it.
+func (l *Log) tenantIndexSeek(ctx context.Context, index jetstream.Stream, head, from uint64) (uint64, error) {
+	low, high := uint64(1), head+1
+	for from > 1 && low < high {
+		middle := low + (high-low)/2
+		raw, err := index.GetMsg(ctx, middle)
+		if err != nil {
+			return 0, err
+		}
+		l.indexEntriesRead.Add(1)
+		entry, err := decodeTenantIndexEntry(raw)
+		if err != nil {
+			return 0, err
+		}
+		if entry.SourceSequence < from {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	return low, nil
+}
+
 // indexTenantEventsThrough writes one tiny pointer per retained source event.
 // The entire projection stream uses a last-sequence CAS, so multiple replicas
 // cannot publish out of source order. A crash after a pointer is durable needs
@@ -164,7 +189,7 @@ func (l *Log) indexTenantEventsThrough(ctx context.Context, source jetstream.Str
 		from = state.FirstSequence
 	}
 	err = readRetainedThrough(ctx, source, from, through, func(raw *jetstream.RawStreamMsg) error {
-		event, err := l.decodeStored(raw.Data, raw.Sequence)
+		event, err := l.decodeUncounted(raw.Data, raw.Sequence)
 		if err != nil {
 			return err
 		}
@@ -299,62 +324,74 @@ func (l *Log) ReplayTenantThrough(ctx context.Context, tenantID string, from, th
 				return err
 			}
 		}
-		next := uint64(1)
+		var indexHead uint64
+		if _, indexHead, _, err = tenantIndexHead(readCtx, index); err != nil {
+			return err
+		}
+		next, err := l.tenantIndexSeek(readCtx, index, indexHead, from)
+		if err != nil {
+			return err
+		}
 		lastSource := uint64(0)
-		for {
-			rawIndex, err := index.GetMsg(readCtx, next,
-				jetstream.WithGetMsgSubject(tenantIndexEventSubject(epoch, tenantID)))
-			if errors.Is(err, jetstream.ErrMsgNotFound) {
-				break
-			}
+		positioned := l.positioned(func(event Event) error {
+			event, err := l.openProtectedEvent(readCtx, event)
 			if err != nil {
 				return err
 			}
-			entry, err := decodeTenantIndexEntry(rawIndex)
-			if err != nil {
-				return err
-			}
-			if entry.SourceSequence <= lastSource {
-				return errors.New("events: tenant projection source order regressed")
-			}
-			lastSource = entry.SourceSequence
-			if entry.SourceSequence > through {
-				break
-			}
-			if entry.SourceSequence >= from {
-				rawSource, err := source.GetMsg(readCtx, entry.SourceSequence)
+			return fn(event)
+		})
+		if err := positioned.finish(readCtx, func() error {
+			for {
+				rawIndex, err := index.GetMsg(readCtx, next,
+					jetstream.WithGetMsgSubject(tenantIndexEventSubject(epoch, tenantID)))
 				if errors.Is(err, jetstream.ErrMsgNotFound) {
-					// Retention may have removed this formerly indexed source
-					// event. The pinned source is authoritative for visibility.
-				} else if err != nil {
+					return nil
+				}
+				if err != nil {
 					return err
-				} else {
-					if crypto.SHA256Hex(rawSource.Data) != entry.Digest {
-						return errors.New("events: tenant projection differs from retained source")
-					}
-					event, err := l.decodeStored(rawSource.Data, entry.SourceSequence)
-					if err != nil {
+				}
+				l.indexEntriesRead.Add(1)
+				entry, err := decodeTenantIndexEntry(rawIndex)
+				if err != nil {
+					return err
+				}
+				if entry.SourceSequence <= lastSource {
+					return errors.New("events: tenant projection source order regressed")
+				}
+				lastSource = entry.SourceSequence
+				if entry.SourceSequence > through {
+					return nil
+				}
+				if entry.SourceSequence >= from {
+					rawSource, err := source.GetMsg(readCtx, entry.SourceSequence)
+					if errors.Is(err, jetstream.ErrMsgNotFound) {
+						// Retention may have removed this formerly indexed source
+						// event. The pinned source is authoritative for visibility.
+					} else if err != nil {
 						return err
-					}
-					if normalizedTenantScope(event.TenantID) != tenantID {
-						return errors.New("events: tenant projection selected a different tenant")
-					}
-					if err := l.verifyAuthenticatedPosition(readCtx, event); err != nil {
-						return err
-					}
-					event, err = l.openProtectedEvent(readCtx, event)
-					if err != nil {
-						return err
-					}
-					if err := fn(event); err != nil {
-						return err
+					} else {
+						if crypto.SHA256Hex(rawSource.Data) != entry.Digest {
+							return errors.New("events: tenant projection differs from retained source")
+						}
+						event, err := l.decodeStored(rawSource.Data, entry.SourceSequence)
+						if err != nil {
+							return err
+						}
+						if normalizedTenantScope(event.TenantID) != tenantID {
+							return errors.New("events: tenant projection selected a different tenant")
+						}
+						if err := positioned.add(readCtx, event); err != nil {
+							return err
+						}
 					}
 				}
+				if rawIndex.Sequence == ^uint64(0) {
+					return errors.New("events: tenant projection sequence overflow")
+				}
+				next = rawIndex.Sequence + 1
 			}
-			if rawIndex.Sequence == ^uint64(0) {
-				return errors.New("events: tenant projection sequence overflow")
-			}
-			next = rawIndex.Sequence + 1
+		}()); err != nil {
+			return err
 		}
 		current, err := l.schedulerSafetySnapshot(readCtx)
 		if err != nil {
@@ -400,6 +437,57 @@ func (l *Log) warmTenantIndex(ctx context.Context) error {
 			}
 		}
 	})
+}
+
+// tenantIndexerLag is how many events the tenant index may trail the source
+// before the background indexer advances it. Appends no longer extend it, and a
+// reader that needs it through a later cut catches up the rest itself.
+const tenantIndexerLag = uint64(64)
+
+// catchUpTenantIndex advances the tenant index to the head one page at a time.
+// Like catchUpEventIDIndex it holds the history read view and the index lock for
+// one page only.
+func (l *Log) catchUpTenantIndex(ctx context.Context) error {
+	for lag := tenantIndexerLag; ctx.Err() == nil; lag = 1 {
+		done, err := l.indexTenantPage(ctx, lag)
+		if err != nil || done {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+// indexTenantPage indexes at most one page of source events if at least lag of
+// them are unindexed, and otherwise reports that there is nothing to do.
+func (l *Log) indexTenantPage(ctx context.Context, lag uint64) (bool, error) {
+	done := false
+	err := l.withHistoryRead(ctx, func(readCtx context.Context) error {
+		name, source, head, err := l.resolveReplayStream(readCtx)
+		if err != nil {
+			return err
+		}
+		state, err := schedulerSafetyForResolvedStream(name, source)
+		if err != nil {
+			return err
+		}
+		l.tenantIndexMu.Lock()
+		defer l.tenantIndexMu.Unlock()
+		index, _, err := l.tenantIndexFor(readCtx, state)
+		if err != nil {
+			return err
+		}
+		covered, _, _, err := tenantIndexHead(readCtx, index)
+		if err != nil {
+			return err
+		}
+		if head < covered+lag {
+			done = true
+			return nil
+		}
+		_, err = l.indexTenantEventsThrough(readCtx, source, state, min(head, covered+tenantIndexBatch))
+		return err
+	})
+	return done, err
 }
 
 func (l *Log) deleteTenantIndexesExcept(ctx context.Context, sourceName, keepEpoch string) error {

@@ -10,7 +10,7 @@ import (
 	"trstctl.com/trstctl/internal/profile"
 )
 
-func TestClassifyAlgorithmCoversEveryLicensedFamily(t *testing.T) {
+func TestClassifyAlgorithmCoversEveryPostQuantumFamily(t *testing.T) {
 	cases := []struct {
 		alg    crypto.Algorithm
 		family string
@@ -40,18 +40,18 @@ func TestClassifyAlgorithmCoversEveryLicensedFamily(t *testing.T) {
 	}
 	for _, classical := range []crypto.Algorithm{crypto.RSA2048, crypto.ECDSAP256, crypto.Ed25519, "FROBNICATE"} {
 		if _, ok := ClassifyAlgorithm(classical); ok {
-			t.Fatalf("ClassifyAlgorithm(%s) claimed a non-licensed algorithm", classical)
+			t.Fatalf("ClassifyAlgorithm(%s) claimed a classical algorithm", classical)
 		}
 	}
 }
 
-// TestProfileLabelsValidateWithLicensedClassifier proves the A0.3b seam end to
-// end: with the licensed classifier installed (as attachPQC does), a
+// TestProfileLabelsValidateWithPostQuantumClassifier proves the A0.3b seam end to
+// end: with the post-quantum classifier installed (as attachPQC does), a
 // certificate profile naming pure and hybrid post-quantum signature labels
 // passes authoring validation, a pure ML-DSA issuance request matches its
 // exact label at enforcement time, and a KEM label still fails authoring
 // because it cannot sign certificates.
-func TestProfileLabelsValidateWithLicensedClassifier(t *testing.T) {
+func TestProfileLabelsValidateWithPostQuantumClassifier(t *testing.T) {
 	crypto.InstallLicensedAlgorithmClassifier(ClassifyAlgorithm)
 
 	spec := map[string]any{
@@ -68,7 +68,7 @@ func TestProfileLabelsValidateWithLicensedClassifier(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := profile.ValidateSpec(raw); err != nil {
-		t.Fatalf("ValidateSpec with licensed labels: %v", err)
+		t.Fatalf("ValidateSpec with post-quantum labels: %v", err)
 	}
 
 	var p profile.CertificateProfile

@@ -64,6 +64,13 @@ export function ApplianceKeyGenerationField({
               const next: Record<string, unknown> = { ...parsed };
               if (event.target.value === "appliance") next.key_generation = "appliance";
               else delete next.key_generation;
+              // A NetScaler requires these in the request its key comes with.
+              if (connector === "netscaler") {
+                for (const field of ["csr_country", "csr_state", "csr_organization"]) {
+                  if (event.target.value === "appliance") next[field] ??= "";
+                  else if (!next[field]) delete next[field];
+                }
+              }
               onChange(JSON.stringify(next, null, 2));
             }}
           >

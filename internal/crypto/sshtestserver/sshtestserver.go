@@ -8,8 +8,11 @@
 package sshtestserver
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"errors"
 	"net"
 	"sync/atomic"
@@ -19,13 +22,19 @@ import (
 
 // Server is a running test SSH server.
 type Server struct {
-	ln          net.Listener
-	fingerprint string
-	authTried   atomic.Bool
+	ln           net.Listener
+	fingerprint  string
+	fingerprints []string
+	authTried    atomic.Bool
 }
 
 // Start brings up an SSH server on a loopback port. Close it when done.
-func Start() (*Server, error) {
+func Start() (*Server, error) { return start(false) }
+
+// StartWithAllKeyTypes starts a server that holds an Ed25519, an ECDSA P-256 and an RSA host key.
+func StartWithAllKeyTypes() (*Server, error) { return start(true) }
+
+func start(allTypes bool) (*Server, error) {
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, err
@@ -34,11 +43,32 @@ func Start() (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	signers := []ssh.Signer{signer}
+	if allTypes {
+		ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range []any{ecKey, rsaKey} {
+			extra, err := ssh.NewSignerFromKey(key)
+			if err != nil {
+				return nil, err
+			}
+			signers = append(signers, extra)
+		}
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
 	s := &Server{ln: ln, fingerprint: ssh.FingerprintSHA256(signer.PublicKey())}
+	for _, sg := range signers {
+		s.fingerprints = append(s.fingerprints, ssh.FingerprintSHA256(sg.PublicKey()))
+	}
 
 	cfg := &ssh.ServerConfig{
 		PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) {
@@ -46,7 +76,9 @@ func Start() (*Server, error) {
 			return nil, errors.New("denied")
 		},
 	}
-	cfg.AddHostKey(signer)
+	for _, sg := range signers {
+		cfg.AddHostKey(sg)
+	}
 	go s.accept(cfg)
 	return s, nil
 }
@@ -77,6 +109,9 @@ func (s *Server) Addr() string { return s.ln.Addr().String() }
 
 // FingerprintSHA256 is the host key's OpenSSH fingerprint.
 func (s *Server) FingerprintSHA256() string { return s.fingerprint }
+
+// Fingerprints are the fingerprints of every host key the server holds.
+func (s *Server) Fingerprints() []string { return s.fingerprints }
 
 // AuthAttempted reports whether any client tried to authenticate — false after a
 // non-invasive probe.

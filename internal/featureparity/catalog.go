@@ -5,7 +5,9 @@ package featureparity
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,10 +129,13 @@ func parseCatalog(b []byte) (Catalog, error) {
 }
 
 func validateEvidencePaths(root string, catalog Catalog) error {
+	// A copy of the source without the commercial code cannot hold the proof of a paid stage.
+	_, err := os.Stat(filepath.Join(root, "ee"))
+	withoutPaidCode := errors.Is(err, fs.ErrNotExist)
 	for _, item := range catalog.Items {
 		for stageName, stage := range item.Contract.Stages.Cells() {
 			for _, evidence := range stage.Evidence {
-				if !isRepositoryEvidencePath(evidence) {
+				if !isRepositoryEvidencePath(evidence) || withoutPaidCode && strings.HasPrefix(evidence, "ee/") {
 					continue
 				}
 				clean := filepath.Clean(evidence)

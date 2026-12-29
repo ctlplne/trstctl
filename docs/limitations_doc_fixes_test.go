@@ -148,7 +148,9 @@ func TestLimitationsDNS01PreflightReadsLiveDNS(t *testing.T) {
 	requireDocAnchor(t, "internal/api/acme_dns01.go", read(t, "../internal/api/acme_dns01.go"),
 		`out.Source = "caller_supplied"`, `out.Source = "live_dns"`, "a.acmeTXTResolver.LookupTXT(")
 	requireDocAnchor(t, "internal/server/server.go", read(t, "../internal/server/server.go"),
-		"api.WithACMEDNS01TXTResolver(net.DefaultResolver)")
+		"api.WithACMEDNS01TXTResolver(validationDNSFor(d.Protocols.ACMEValidation).net)")
+	requireDocAnchor(t, "internal/server/validation_dns.go", read(t, "../internal/server/validation_dns.go"),
+		"net netsec.ExactResolver", "return validationDNS{caa: acme.DefaultCAAResolver()}", "acme.NewValidationResolver(address)")
 	limitations := flatDoc(t, "limitations.md")
 	if stale := "evaluates TXT values the caller supplies rather than querying DNS itself"; strings.Contains(limitations, stale) {
 		t.Errorf("limitations.md still says the preflight %q, but it reads live DNS unless the caller supplies values", stale)
@@ -156,6 +158,7 @@ func TestLimitationsDNS01PreflightReadsLiveDNS(t *testing.T) {
 	for _, want := range []string{
 		"propagation (read from live DNS unless the caller supplies its own observation",
 		"reads the challenge TXT record from live DNS through the control plane's resolver",
+		"or through the one set in `protocols.acme_validation.resolver`",
 		"neither gates a challenge before the authority validates",
 	} {
 		if !strings.Contains(limitations, want) {
@@ -194,25 +197,29 @@ func TestLimitationsClickHouseRulesAreBuiltWithoutCategories(t *testing.T) {
 }
 
 // DOC-O2: a target whose host renewals are refused as another job's, because
-// a signed record from a rolled-back successor holds its slot, is freed by the
-// stuck host renewal runbook. The guard anchors the runbook's record name,
+// the control plane cannot name the job whose record holds its slot, is freed by
+// the stuck host renewal runbook. An ended job's record is released by the agent,
+// signed or not, so the runbook must not send an operator to delete one. The guard anchors the runbook's record name,
 // directory and symptom on the agent's code, and on the relay test that
 // proves the removal frees the slot.
 func TestStuckHostRenewalRunbookMatchesTheAgent(t *testing.T) {
 	requireDocAnchor(t, "internal/agent/relay/host_renew_pending.go", read(t, "../internal/agent/relay/host_renew_pending.go"),
 		`trstcrypto.SHA256Hex([]byte(s.tenantID + "\x00" + connectorName + "\x00" + targetID))`,
 		`filepath.Join(s.root, name+".renew")`,
-		`p.Fingerprint != "" || len(p.CertPEM) != 0`,
+		`if !slices.Contains(endedJobIDs, p.JobID) || p.JobID == currentJobID {`,
+	)
+	requireDocAnchor(t, "internal/agent/transport/csr_validity.go", read(t, "../internal/agent/transport/csr_validity.go"),
+		`HostRenewSlotBusyDetail = "the encrypted pending host key belongs to another job or cannot be read"`,
 	)
 	requireDocAnchor(t, "internal/agent/relay/hostrenew.go", read(t, "../internal/agent/relay/hostrenew.go"),
-		"the encrypted pending host key belongs to another job or cannot be read",
+		"report(ctx, ch, job, OutcomeFailed, transport.HostRenewSlotBusyDetail)",
 	)
 	requireDocAnchor(t, "cmd/trstctl-agent/main.go", read(t, "../cmd/trstctl-agent/main.go"),
 		`filepath.Join(filepath.Dir(o.keyPath), "host-rollbacks")`,
 		`"trstctl-agent: encrypted host rollback state enabled at %s\n"`,
 	)
 	requireDocAnchor(t, "internal/agent/relay/host_renew_manual_release_test.go", read(t, "../internal/agent/relay/host_renew_manual_release_test.go"),
-		"func TestTheRunbooksManualReleaseFreesASignedPendingHostKeyDOCO2(",
+		"func TestTheRunbooksManualReleaseFreesAnUnknownJobsPendingHostKeyDOCO2(",
 	)
 	runbook := flatDoc(t, "runbooks/stuck-host-renewal.md")
 	for _, want := range []string{

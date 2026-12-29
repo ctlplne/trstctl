@@ -121,6 +121,34 @@ describe("A251 agent access in the console", () => {
     });
   });
 
+  it("shows the empty state without crowding the create form with unused bundle headings", async () => {
+    apiMock.accessBundles.mockResolvedValue({ items: [] });
+    renderPage();
+    expect(await screen.findByText("No bundles yet. Create one below.")).toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Permissions" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Bundle name")).toBeEnabled();
+  });
+
+  it("keeps each wide table named, focusable and accessible when opening a long bundle by keyboard", async () => {
+    const name = "certificatereviewforregionaloperations";
+    apiMock.accessBundles.mockResolvedValue({ items: [{ ...full, name }] });
+    apiMock.accessBundle.mockResolvedValue({ ...full, name, grants: [], runs: [] });
+    const user = userEvent.setup();
+    renderPage();
+    const open = await screen.findByRole("button", { name });
+    open.focus();
+    await user.keyboard("{Enter}");
+    for (const label of ["Bundles", "Grants of " + name, "Runs", "Activity"]) {
+      const group = await screen.findByRole("group", { name: label });
+      expect(group).toHaveAttribute("tabindex", "0");
+      expect(group).toHaveClass("overflow-x-auto");
+      const table = within(group).getByRole("table", { name: label });
+      expect(table).toHaveClass("ui-table");
+      group.focus();
+      expect(group).toHaveFocus();
+    }
+  });
+
   it("creates a bundle from the form and opens it", async () => {
     apiMock.createAccessBundle.mockResolvedValue({ ...full, id: "b-new", name: "mcp-readers" });
     const user = userEvent.setup();
@@ -256,6 +284,9 @@ describe("A251 agent access in the console", () => {
         expires_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
       }),
     );
+    const approvals = await section.findByRole("group", { name: "Standing approvals" });
+    expect(approvals).toHaveAttribute("tabindex", "0");
+    expect(approvals).toHaveClass("overflow-x-auto");
     const table = within(await section.findByRole("table", { name: "Standing approvals" }));
     expect(table.getByText("postgres/orders-db as readwrite")).toBeInTheDocument();
     expect(table.getByText(/^2 \(last /)).toBeInTheDocument();

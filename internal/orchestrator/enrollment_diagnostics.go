@@ -46,17 +46,29 @@ func (o *Orchestrator) RecordEnrollmentDiagnosis(ctx context.Context, tenantID s
 			return err
 		}
 	}
-	diagnosticID := "diagnostic:" + crypto.SHA256Hex([]byte(strings.Join([]string{
+	// The endpoint is the host name that the sender put in its request, so it names no row:
+	// whoever can reach the listener could otherwise make a row for each name it invents.
+	identity := []string{
 		tenantID, string(diagnostic.Protocol), diagnostic.OperationRef,
-		diagnostic.IdentityRef, diagnostic.EndpointRef,
-	}, "\x00")))
-	payload, err := json.Marshal(projections.EnrollmentDiagnosticObserved{
+		diagnostic.IdentityRef,
+	}
+	// EST rejects invalid access before reading the CSR. At that point all
+	// clients have the same anonymous operation reference. Avoid folding a
+	// missing key, a rejected key and insufficient scope into the last reason.
+	// Repeats of one reason still share a row. Never hash the credential.
+	if diagnostic.Protocol == enrollmentdiag.ProtocolEST && diagnostic.IdentityRef == "principal:unauthorized" {
+		identity = append(identity, string(diagnostic.Cause))
+	}
+	diagnosticID := "diagnostic:" + crypto.SHA256Hex([]byte(strings.Join(identity, "\x00")))
+	observed := projections.EnrollmentDiagnosticObserved{
 		DiagnosticID: diagnosticID, Protocol: string(diagnostic.Protocol), Step: string(diagnostic.Step), Cause: string(diagnostic.Cause),
 		Summary: diagnostic.Summary, Remediation: diagnostic.Remediation,
 		OperationRef: diagnostic.OperationRef, IdentityRef: diagnostic.IdentityRef, EndpointRef: diagnostic.EndpointRef,
 		VerificationKind: string(diagnostic.VerificationKind), VerificationAddress: diagnostic.VerificationAddress,
 		VerificationServerName: diagnostic.VerificationServerName,
-	})
+	}
+	observed.RecordCause()
+	payload, err := json.Marshal(observed)
 	if err != nil {
 		return err
 	}

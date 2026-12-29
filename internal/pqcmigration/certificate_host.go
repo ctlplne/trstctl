@@ -250,8 +250,8 @@ func sameCertificateFingerprint(a, b string) bool {
 // the finding, since an agent's free text is never recorded (A3).
 func closedHostRenewalRefusal(detail string) string {
 	switch trimmed := strings.TrimSpace(detail); trimmed {
-	case transport.RenewRefusedNoPQCProbe, transport.RenewInstallFailed, transport.RenewInstallRefusedWrite,
-		transport.RenewInstallFailedConfigTest, transport.RenewInstallFailedReload:
+	case transport.RenewRefusedNoPQCProbe, transport.RenewInstallFailed, transport.RenewInstallRefusedMaterial, transport.RenewInstallRefusedWrite,
+		transport.RenewInstallFailedConfigTest, transport.RenewInstallFailedReload, transport.RenewInstallSignInRefused:
 		return trimmed
 	}
 	return ""

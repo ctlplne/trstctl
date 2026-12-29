@@ -16,15 +16,18 @@ import (
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/store"
+	"trstctl.com/trstctl/internal/tenantnames"
 )
 
 func TestServedPolicyTenantIsolationAndReplicaRecovery(t *testing.T) {
+	const other = "22222222-2222-2222-2222-222222222222"
+	names := tenantnames.Grants{servedTestTenant: {"a.example.test"}, other: {"b.example.test"}}
 	h := newServedHarnessWithEventOptions(t, config.Protocols{}, []events.OpenOption{events.WithRequiredPrivacyEventPolicies()}, func(d *Deps) {
 		d.EnablePolicyGate = true
 		d.DefaultProfile = "tls-server"
+		d.TenantDNSNamespaces = names
 	})
 	ctx := context.Background()
-	const other = "22222222-2222-2222-2222-222222222222"
 	owners := map[string]string{}
 	tokens := map[string]string{}
 	for _, tenant := range []string{h.tenant, other} {
@@ -57,7 +60,9 @@ func TestServedPolicyTenantIsolationAndReplicaRecovery(t *testing.T) {
 		}
 	}
 	check := func(target *servedHarness, tenant, name, denied string) {
-		id := createPolicyActivationIdentity(t, target, tokens[tenant], owners[tenant], name)
+		// Each tenant names its services in the domain that it was given.
+		domain := map[string]string{h.tenant: ".a", other: ".b"}[tenant]
+		id := createPolicyActivationIdentity(t, target, tokens[tenant], owners[tenant], name+domain)
 		status, raw := transitionPolicyActivationIdentity(t, target, tokens[tenant], id, name+"-issue")
 		if denied == "" {
 			if status != http.StatusOK {
@@ -77,7 +82,7 @@ func TestServedPolicyTenantIsolationAndReplicaRecovery(t *testing.T) {
 
 	// A fresh server assembly shares only the durable PostgreSQL/NATS state;
 	// no policy pointers or process-local caches are carried over.
-	replica, err := Build(ctx, Deps{Store: h.store, Log: h.log, Signer: h.signer, SignAuthorizer: h.authz, CACertFile: h.caFile, KEK: h.kek, EnablePolicyGate: true, DefaultProfile: "tls-server"})
+	replica, err := Build(ctx, Deps{Store: h.store, Log: h.log, Signer: h.signer, SignAuthorizer: h.authz, CACertFile: h.caFile, KEK: h.kek, EnablePolicyGate: true, DefaultProfile: "tls-server", TenantDNSNamespaces: names})
 	if err != nil {
 		t.Fatal(err)
 	}

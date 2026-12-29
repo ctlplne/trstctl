@@ -57,7 +57,11 @@ func applianceReadback(
 		defer closer.Close()
 	}
 
-	installed, err := connector.RunReadback(ctx, built, connector.NewHTTPOps(client), intent.Target)
+	name := intent.Target
+	if intent.Connector == "f5" && target.ClientSSLProfile != "" {
+		name = target.ClientSSLProfile
+	}
+	installed, err := connector.RunReadback(ctx, built, connector.NewHTTPOps(client), name)
 	if err != nil {
 		// The device did not answer. Distinct from answering with something
 		// unexpected, and reported as such — an unreachable management API after

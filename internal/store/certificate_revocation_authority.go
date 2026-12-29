@@ -63,8 +63,7 @@ type CertificateRevocationAuthorityCommand struct {
 const certificateRevocationAuthorityColumns = `tenant_id::text,event_id,event_type,
 	event_time,event_schema_version,event_payload,payload_sha256,request_binding,status,projected_sequence`
 
-func scanCertificateRevocationAuthorityCommand(row pgx.Row) (CertificateRevocationAuthorityCommand, error) {
-	var command CertificateRevocationAuthorityCommand
+func scanCertificateRevocationAuthorityCommand(row pgx.Row) (command CertificateRevocationAuthorityCommand, failed error) {
 	var digest *string
 	var sequence *int64
 	if err := row.Scan(&command.Event.TenantID, &command.Event.ID, &command.Event.Type,
@@ -72,6 +71,7 @@ func scanCertificateRevocationAuthorityCommand(row pgx.Row) (CertificateRevocati
 		&digest, &command.RequestBinding, &command.Status, &sequence); err != nil {
 		return command, err
 	}
+	defer func() { failed = Contradiction(failed) }()
 	switch command.Status {
 	case "pending":
 		if digest == nil || len(command.Event.Data) == 0 || sequence != nil ||
@@ -225,23 +225,7 @@ func (s *Store) PendingCertificateRevocationFingerprints(ctx context.Context, te
 	if len(fingerprints) == 0 {
 		return result, nil
 	}
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT fingerprint FROM certificate_revocation_authority_fences
-			WHERE tenant_id=$1 AND status='pending' AND fingerprint=ANY($2::text[])`, tenantID, fingerprints)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var fingerprint string
-			if err := rows.Scan(&fingerprint); err != nil {
-				return err
-			}
-			result[fingerprint] = true
-		}
-		return rows.Err()
-	})
-	return result, err
+	return result, s.tenantReads(ctx, tenantID, pendingRevocationsRead(tenantID, fingerprints, result))
 }
 
 // CompleteCertificateRevocationAuthorityTx releases the pending status only

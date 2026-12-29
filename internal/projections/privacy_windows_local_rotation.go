@@ -22,4 +22,5 @@ type privacySecretStaticRotationAdvancedV1 struct {
 	// RetireNotBefore is the approved retirement deadline, fixed when the
 	// successor verifies (A240).
 	RetireNotBefore *time.Time `json:"retire_not_before,omitempty"`
+	RetireAttempt   int        `json:"retire_attempt,omitempty"`
 }

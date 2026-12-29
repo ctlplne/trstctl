@@ -504,7 +504,10 @@ describe("posture collector disclosures", () => {
     const upgradeStatus = screen.getByRole("region", { name: "Upgrade status" });
     expect(within(upgradeStatus).getByText("Checked", { exact: true })).toBeInTheDocument();
     expect(within(upgradeStatus).getByText("2", { exact: true })).toBeInTheDocument();
-    expect(within(upgradeStatus).getByText("1 credential needs attention.", { exact: true })).toBeInTheDocument();
+    expect(within(upgradeStatus).getByRole("link", { name: "1 cryptography asset is out of policy or quantum vulnerable." })).toHaveAttribute(
+      "href",
+      "#crypto-upgrade-assets",
+    );
     expect(screen.getByRole("list", { name: "Upgrade status" })).toHaveTextContent("legacy mesh edge");
 
     const inventory = screen.getByText("Algorithm inventory and scan evidence", { exact: true }).closest("details");
@@ -897,6 +900,41 @@ describe("posture collector disclosures", () => {
     expect(within(library).getByText(/cannot negotiate X25519MLKEM768/)).toBeInTheDocument();
     const key = screen.getByRole("row", { name: /web-01:\/opt\/app\/keystore\.p12#tomcat keystore-key/i });
     expect(within(key).getByText("RSA-2048")).toBeInTheDocument();
+  });
+
+  it("counts the assets that need an upgrade from the server, once each, not from the listed assets", async () => {
+    apiMock.listCBOMAssets.mockReset().mockResolvedValue({
+      migration_progress: {
+        total_assets: 900,
+        out_of_policy_assets: 30,
+        quantum_vulnerable_assets: 25,
+        needs_attention_assets: 40,
+        post_quantum_ready_assets: 100,
+        percent_migrated: 11,
+      },
+      items: [
+        {
+          id: "asset-1",
+          kind: "tls_endpoint",
+          location: "legacy edge",
+          algorithm: "RSA",
+          key_bits: 1024,
+          protocol: "TLS 1.0",
+          cipher: "RC4",
+          migration_generation: "wave-0",
+          migration_standard: "FIPS 203",
+          migration_target: "ML-KEM hybrid",
+          out_of_policy: true,
+          quantum_vulnerable: true,
+          reasons: ["RSA-1024 below policy floor"],
+          strength: "weak",
+        },
+      ],
+    });
+    await renderPosture();
+
+    expect(await screen.findByText("40 cryptography assets are out of policy or quantum vulnerable.")).toBeInTheDocument();
+    expect(screen.queryByText("55 cryptography assets are out of policy or quantum vulnerable.")).not.toBeInTheDocument();
   });
 
   it("reads the saved CBOM inventory back and shows an explicit verification receipt", async () => {

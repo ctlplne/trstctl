@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 	"time"
@@ -14,7 +15,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"trstctl.com/trstctl/internal/agent/enroll"
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/ca"
@@ -29,6 +29,7 @@ import (
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/egress"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/itsm"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/outboundcred"
@@ -36,6 +37,7 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/secretscan"
 	"trstctl.com/trstctl/internal/secretscan/validity"
+	"trstctl.com/trstctl/internal/signing"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenantseal"
 	"trstctl.com/trstctl/internal/tenantview"
@@ -118,12 +120,6 @@ func connectorPluginDeployerFromManager(pm *PluginManager) connectorPluginDeploy
 // legacy control-plane generation remains the existing classical path.
 type issuanceDispatcher struct {
 	driftRoots []string
-	// agentEnroll mints the one-time enrollment token an install through a
-	// customer's RMM carries, for that customer's tenant; agentServer and
-	// agentServerName are where the installed agent enrolls (MSP-9).
-	agentEnroll     *enroll.Authority
-	agentServer     string
-	agentServerName string
 	// pamSignIns reads a provider's managed accounts' sign-ins and explains
 	// each (A274); nil when privileged access is not served.
 	pamSignIns              func(ctx context.Context, tenantID, providerID, sourceID, runID string, since, now time.Time, record bool) (pamSignInCollection, error)
@@ -137,7 +133,7 @@ type issuanceDispatcher struct {
 	// observerEvents posts rotation and rollback events to external observers
 	// (A180).
 	observerEvents *observerEventDelivery
-	reportExpiry   *complianceReportExpiry // removes reports under the report retention (A206)
+	reportExpiry   *reportExpiryDelivery // removes reports under the report retention (A206)
 	// cloudStorePropagationWindow bounds a cloud-store member's wait for its
 	// load balancer to serve the store's certificate (A166-L3).
 	cloudStorePropagationWindow time.Duration
@@ -191,6 +187,8 @@ type issuanceDispatcher struct {
 	ensureCRL           func(context.Context, string) error
 	publishCRL          func(context.Context, string) error
 	publishAuthorityCRL func(context.Context, string, string) error
+	// logger may be nil in an embedder or a test.
+	logger *slog.Logger
 	// plugins is the served WASM-plugin surface (ARCH-007). When non-nil, a
 	// connector.deploy whose connector names a loaded, provenance-verified plugin
 	// (SUPPLY-004) is pushed through the capability sandbox. Missing or declining
@@ -285,8 +283,8 @@ type issuanceDispatcher struct {
 	// incident-close workers re-match each queued row against them before they
 	// resolve its token (CR-008).
 	serviceNowBindings []api.ServiceNowBinding
-	// billingSync is the Provider's configured billing targets (MSP-2).
-	billingSync config.ProviderBillingSync
+	// ticketChannels resolves the tenant's ticket channels, to close their tickets.
+	ticketChannels notify.ChannelResolver
 	// alertObservers see each alert before its channels (MSP-3).
 	alertObservers []AlertObserver
 
@@ -334,6 +332,14 @@ func (d *issuanceDispatcher) Deliver(ctx context.Context, m orchestrator.Message
 	if d.tenantCrypto == nil || m.Destination == store.TenantKeyDomainSealDestination {
 		return d.deliver(ctx, m)
 	}
+	if d.outbox != nil && d.outbox.Waits(m.Destination) && m.VaultRecoverySHA256 == "" {
+		// An order may wait for hours for DNS, so the tenant's key domain is
+		// not held around it: each use takes it, and a seal need not wait.
+		if err := tenantCryptoAvailable(ctx, d.tenantCrypto, d.connectorPayloadKey, m.TenantID); err != nil {
+			return err
+		}
+		return d.deliver(ctx, m)
+	}
 	err := withTenantCipher(ctx, d.tenantCrypto, d.connectorPayloadKey, m.TenantID, func(scoped context.Context, _ tenantseal.Cipher) error {
 		return d.deliver(scoped, m)
 	})
@@ -356,7 +362,7 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 	case "ca.renew":
 		return d.handleRenew(ctx, m)
 	case "revocation.publish":
-		return d.handleRevoke(ctx, m) // an identity's revocation publish
+		return d.publishRevocation(ctx, m) // an identity's revocation publish
 	case store.CertificateCRLPublicationDestination:
 		return d.handleCertificateCRLPublication(ctx, m) // a certificate's CRL publication
 	case orchestrator.DestinationRevocationProbeRequest:
@@ -425,6 +431,11 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 			return orchestrator.DefiniteNoEffect(fmt.Errorf("server: external CA outbox destination is not configured"))
 		}
 		return d.externalCAs.DeliverExternalCAIssue(ctx, m)
+	case orchestrator.DestinationExternalCARevokeRefused:
+		if d.externalCAs == nil {
+			return orchestrator.DefiniteNoEffect(fmt.Errorf("server: external CA outbox destination is not configured"))
+		}
+		return d.externalCAs.DeliverExternalCARevokeRefused(ctx, m)
 	case orchestrator.DestinationExternalCAResumeHeld:
 		if d.externalCAs == nil {
 			return orchestrator.DefiniteNoEffect(fmt.Errorf("server: external CA outbox destination is not configured"))
@@ -438,17 +449,7 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 		return d.applicationTickets.Deliver(ctx, m)
 	case orchestrator.DestinationITSMServiceNow:
 		return d.handleServiceNowTicket(ctx, m)
-	case orchestrator.DestinationBillingSync:
-		return d.handleBillingSync(ctx, m)
-	case orchestrator.DestinationPSATicket:
-		return d.handlePSATicket(ctx, m)
-	case orchestrator.DestinationRMMInventory:
-		return d.handleRMMInventory(ctx, m)
-	case orchestrator.DestinationRMMAction:
-		return d.handleRMMAction(ctx, m)
-	case orchestrator.DestinationDocRecord:
-		return d.handleDocRecord(ctx, m)
-	case orchestrator.DestinationITSMServiceNowClose:
+	case orchestrator.DestinationITSMServiceNowClose, orchestrator.DestinationITSMJiraClose, orchestrator.DestinationITSMTicketRead:
 		return d.handleServiceNowClose(ctx, m)
 	case orchestrator.DestinationResponseSplunk:
 		return d.handleSplunkResponseIntegration(ctx, m)
@@ -492,14 +493,45 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 				return err
 			}
 		}
+		if orchestrator.IsProviderDelivery(m.Destination) {
+			// No handler is attached: this program was built without the Provider
+			// services or has no Provider license. The accepted work waits.
+			noteProviderWait(m)
+			return orchestrator.WaitForProviderLicense()
+		}
 		if strings.HasPrefix(m.Destination, "notification.") {
-			if err := d.observeAlert(ctx, m); err != nil {
-				return err
+			if d.store != nil {
+				closed, err := d.store.NotificationSiteClosed(ctx, m.TenantID, m.Destination, m.Payload)
+				if err != nil {
+					return orchestrator.DefiniteNoEffect(err)
+				}
+				if closed {
+					return orchestrator.DefiniteNoEffect(siteClosedNotice{})
+				}
+			}
+			if m.Destination == notify.DestinationExpiry && strings.HasPrefix(m.IdempotencyKey, notify.ExpiryTeamReopeningPrefix) {
+				if err := notify.CheckTeamReopening(ctx, d.store, m.TenantID, m.IdempotencyKey, m.Payload); err != nil {
+					return orchestrator.DefiniteNoEffect(err)
+				}
+			}
+			if m.Destination == notify.DestinationApproval {
+				if err := notify.CheckApprovalRequest(ctx, d.store, nil, m.TenantID, m.IdempotencyKey, m.Payload); err != nil {
+					return orchestrator.DefiniteNoEffect(err)
+				}
+			}
+			// Only the team route fans out to general observers.
+			if m.Destination != notify.DestinationExpiryOwner {
+				if err := d.observeAlert(ctx, m); err != nil {
+					return err
+				}
 			}
 			slackPosted := false
 			if m.Destination == notify.DestinationApproval && d.slackApprovals != nil {
 				var alert notify.Alert
 				if json.Unmarshal(m.Payload, &alert) == nil {
+					if d.notifications != nil {
+						alert = d.notifications.Worded(ctx, "slack", alert)
+					}
 					posted, err := d.slackApprovals(ctx, m.TenantID, alert)
 					if err != nil {
 						return err
@@ -519,16 +551,27 @@ func (d *issuanceDispatcher) deliver(ctx context.Context, m orchestrator.Message
 				OutboxID: m.ID, Attempts: m.Attempts,
 			})
 			var classed interface{ SafeDeliveryClass() string }
-			if slackPosted && errors.As(err, &classed) && classed.SafeDeliveryClass() == "notification_receiver_not_configured" {
-				// The Slack app delivered it; no other channel was configured.
+			if slackPosted && notify.NoAdditionalReceivers(err) {
+				// Standalone Slack approval, with no additional channel required.
 				return nil
 			}
-			if errors.As(err, &classed) && classed.SafeDeliveryClass() == "notification_receiver_not_configured" {
+			if !slackPosted && notify.AllDestinationsBlockedBeforeSend(err) {
+				// Local policy says nothing about the receiver's health.
+				return orchestrator.DefiniteNoEffect(err)
+			}
+			if !slackPosted && errors.As(err, &classed) && (classed.SafeDeliveryClass() == "notification_expiry_contact_changed" ||
+				classed.SafeDeliveryClass() == store.ExpiryReopeningInactive ||
+				classed.SafeDeliveryClass() == "notification_test_destination_changed") {
+				// No receiver was contacted. Never rebind a queued notice or channel test.
+				return orchestrator.DefiniteNoEffect(err)
+			}
+			if !slackPosted && errors.As(err, &classed) && classed.SafeDeliveryClass() == "notification_receiver_not_configured" {
 				// Nothing was sent and no receiver was contacted, so this says nothing
 				// about any receiver's health: it must not count toward opening the
-				// tenant's notification circuit. The notice stays undelivered and
-				// retries until a channel is configured, which clears it.
-				return orchestrator.DefiniteNoEffect(err)
+				// tenant's notification circuit. The notice waits without using up
+				// attempts, goes out when a channel is added, and ends after
+				// orchestrator.NoReceiverLifetime.
+				return orchestrator.WaitForReceiver(orchestrator.DefiniteNoEffect(err))
 			}
 			if notify.IsSettled(err) {
 				// Every failing channel either never sent, or its receiver
@@ -603,11 +646,34 @@ func (d *issuanceDispatcher) DeliverTerminalFailure(ctx context.Context, m orche
 	if m.Destination == orchestrator.DestinationConnectorRightSize {
 		return d.failConnectorRightSizeTerminal(ctx, m)
 	}
-	if m.Destination == orchestrator.DestinationBillingSync {
-		return d.failBillingSyncTerminal(ctx, m, cause)
-	}
-	if m.Destination == orchestrator.DestinationPSATicket {
-		return d.failPSATicketTerminal(ctx, m, cause)
+	switch m.Destination {
+	case orchestrator.DestinationExternalCARevokeRefused:
+		if d.externalCAs == nil {
+			return nil
+		}
+		return d.externalCAs.noteRevocationGivenUp(ctx, m, cause)
+	case orchestrator.DestinationITSMServiceNow:
+		var p orchestrator.ServiceNowTicketRequest
+		if json.Unmarshal(m.Payload, &p) != nil {
+			return nil
+		}
+		return d.failTicketTerminal(ctx, m, p.ID, itsm.ServiceNow, cause)
+	case orchestrator.DestinationResponseJira:
+		var p orchestrator.ResponseIntegrationPayload
+		if json.Unmarshal(m.Payload, &p) != nil {
+			return nil
+		}
+		return d.failTicketTerminal(ctx, m, p.TicketID, itsm.Jira, cause)
+	case orchestrator.DestinationITSMServiceNowClose, orchestrator.DestinationITSMJiraClose:
+		var p orchestrator.ServiceNowCloseRequest
+		if json.Unmarshal(m.Payload, &p) != nil {
+			return nil
+		}
+		system := itsm.ServiceNow
+		if m.Destination == orchestrator.DestinationITSMJiraClose {
+			system = itsm.Jira
+		}
+		return d.failTicketTerminal(ctx, m, p.TicketID, system, cause)
 	}
 	// A cloud-store member's spent row is its failed receipt (A166-L4).
 	if handled, err := d.failCloudStoreMigrationTerminal(ctx, m); handled || err != nil {
@@ -717,8 +783,14 @@ func (m *issuedLeafMaterial) destroyKey() {
 	m.KeyPEM = nil
 }
 
+// Only the recording call runs as the worker. The preceding lifecycle
+// transition retains its own initiating actor, including on redelivery.
+func issuanceRecordingContext(ctx context.Context) context.Context {
+	return events.ContextWithActor(ctx, events.Actor{Subject: "trstctl:issuance-worker", Roles: []string{"worker"}})
+}
+
 func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Message) error {
-	ctx = withLeafCommand(ctx, d.idem, m.TenantID, m.IdempotencyKey)
+	ctx = d.withLeafCommand(ctx, m.TenantID, m.IdempotencyKey, "issue:"+m.IdempotencyKey)
 	var p transitionTrigger
 	if err := json.Unmarshal(m.Payload, &p); err != nil {
 		return fmt.Errorf("server: decode ca.issue payload: %w", err)
@@ -734,13 +806,18 @@ func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Mes
 			return d.handleIssue(fenced, m)
 		})
 	}
+	// The fence keeps the identity's authority as it is while the checks below read it.
+	ctx = d.store.WithUpcomingReads(ctx, m.TenantID,
+		store.IdentityTerminalStateRead(m.TenantID, p.IdentityID).Times(2), store.IdentityRead(m.TenantID, p.IdentityID).Times(2),
+		store.LiveSwitchingIssuanceSubjectRead(m.TenantID, p.IdentityID), store.ControlPlaneKeygenRead(m.TenantID),
+		store.IdentityTransitionsRead(m.TenantID, p.IdentityID))
 	if err := d.identityStillPermitsIssuance(ctx, m.TenantID, p.IdentityID); err != nil {
 		// A terminal identity cannot authorize another signature or deployment.
 		// It can still have a completed signature whose request receipt was lost
 		// when this worker stopped. Reconcile only that exact retained result.
 		if strings.HasPrefix(m.IdempotencyKey, "transition:issuance-request-issue:") {
 			identity, readErr := d.store.GetIdentity(ctx, m.TenantID, p.IdentityID)
-			if readErr == nil && (identity.Status == string(orchestrator.StateRevoked) || identity.Status == string(orchestrator.StateRetired)) {
+			if readErr == nil && (identity.Status == string(orchestrator.StateRevoked) || identity.Status == string(orchestrator.StateRetired) || identity.Status == string(orchestrator.StateHandedOver)) {
 				requestKey := strings.TrimPrefix(m.IdempotencyKey, "transition:")
 				result, resultErr := d.store.GetIdentityIssuanceResult(ctx, m.TenantID, p.IdentityID, requestKey)
 				if resultErr == nil && result.Certificate != nil {
@@ -753,7 +830,8 @@ func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Mes
 	idemKey := "issue:" + m.IdempotencyKey
 	// Idempotent on the outbox key: a redelivery returns the recorded result
 	// without minting again (AN-5 ↔ AN-6).
-	result, err := d.idem.Do(ctx, m.TenantID, idemKey, func(ctx context.Context) ([]byte, error) {
+	claimCtx := orchestrator.WithExclusiveClaim(store.LeaveFlushToDelivery(ctx), idemKey) // the identity's fence is held
+	result, err := d.idem.Do(claimCtx, m.TenantID, idemKey, func(ctx context.Context) ([]byte, error) {
 		if shouldRecoverIssuedCertificate(m.Attempts) {
 			recovered, err := recoverCertificatesByIssuanceKey(ctx, d.store, d.log, m.TenantID, idemKey)
 			if err != nil {
@@ -807,10 +885,7 @@ func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Mes
 			if err != nil {
 				return nil, err
 			}
-			names := reviewedNames
-			if len(names) == 0 {
-				names = hostFirstIssuanceNames(ident, target)
-			}
+			names := orchestrator.IdentitySubjectNames(ident, target.Type, reviewedNames)
 			if err := d.enqueueHostRenewal(ctx, m.TenantID, ident, target,
 				ident.Name, names, nil, nil, nil, "", "", len(reviewedNames) > 0, binding, "host-issue:"+idemKey); err != nil {
 				return nil, err
@@ -820,7 +895,16 @@ func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Mes
 		}
 
 		material, err := d.mintServedLeafForTrigger(ctx, m.TenantID, ident, p, endpointBindingIssueKey(p, m), reviewedNames)
+		if signing.IsOperationConflict(err) {
+			return nil, orchestrator.SignedBeforeRestore()
+		}
 		if err != nil {
+			// The authority refused the request itself, before any signature;
+			// trying again would refuse it again. The job ends with the class
+			// that names the profile.
+			if crypto.IsLeafProfileViolation(err) && !orchestrator.IsDefiniteNoEffect(err) {
+				err = orchestrator.DefiniteNoEffect(orchestrator.IssuanceProfileRefused(err))
+			}
 			return nil, err
 		}
 		defer material.destroyKey()
@@ -829,7 +913,7 @@ func (d *issuanceDispatcher) handleIssue(ctx context.Context, m orchestrator.Mes
 		// A244-L4: an identity's issuance through the control plane is the
 		// api enrollment path its profile check names.
 		cert.EnrollmentProtocol = "api"
-		recorded, err := d.orch.RecordCertificate(ctx, m.TenantID, cert)
+		recorded, err := d.orch.RecordCertificate(issuanceRecordingContext(ctx), m.TenantID, cert)
 		if err != nil {
 			return nil, err
 		}
@@ -912,7 +996,35 @@ func (d *issuanceDispatcher) completeRecoveredRenewal(ctx context.Context, tenan
 	if reason == "" {
 		reason = "renewal completed"
 	}
-	return d.orch.Transition(ctx, tenantID, identityID, orchestrator.StateDeployed, reason)
+	ident, err := d.store.GetIdentity(ctx, tenantID, identityID)
+	if err != nil {
+		return err
+	}
+	connName, _ := deploymentRoutingAttrs(ident.Attributes)
+	if connName == "" {
+		return d.orch.Transition(ctx, tenantID, identityID, orchestrator.StateDeployed, reason)
+	}
+	// The successor's key is gone. A queued delivery still carries it and its
+	// receipt ends the renewal; without one, only a new renewal can deliver.
+	cert, found, err := d.store.LatestActiveIdentityCertificate(ctx, tenantID, identityID)
+	if err != nil {
+		return err
+	}
+	queued := false
+	if found {
+		if err := d.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			var err error
+			queued, err = d.store.OutboxKeyQueuedTx(ctx, tx, tenantID, "credential-deploy:"+identityID+":"+cert.Fingerprint)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	if queued {
+		return nil
+	}
+	return d.orch.Transition(ctx, tenantID, identityID, orchestrator.StateRenewalFailed,
+		"the renewed certificate was signed but its delivery was not queued; renew again")
 }
 
 // mintServedLeaf builds a fresh subject key through the crypto boundary, signs the
@@ -945,7 +1057,7 @@ func (d *issuanceDispatcher) mintServedLeafMaterial(ctx context.Context, tenantI
 // moves the identity back to deployed via identity.renewed. It is idempotent on
 // the outbox key (AN-5), so a redelivery cannot mint a second successor.
 func (d *issuanceDispatcher) handleRenew(ctx context.Context, m orchestrator.Message) error {
-	ctx = withLeafCommand(ctx, d.idem, m.TenantID, m.IdempotencyKey)
+	ctx = d.withLeafCommand(ctx, m.TenantID, m.IdempotencyKey, "renew:"+m.IdempotencyKey)
 	p, err := decodeRenewalTrigger(m.Payload)
 	if err != nil {
 		return fmt.Errorf("server: decode ca.renew payload: %w", err)
@@ -962,13 +1074,26 @@ func (d *issuanceDispatcher) handleRenew(ctx context.Context, m orchestrator.Mes
 		return err
 	}
 	idemKey := "renew:" + m.IdempotencyKey
-	_, err = d.idem.Do(ctx, m.TenantID, idemKey, func(ctx context.Context) ([]byte, error) {
+	claimCtx := orchestrator.WithExclusiveClaim(ctx, idemKey) // the identity's fence is held
+	_, err = d.idem.Do(claimCtx, m.TenantID, idemKey, func(ctx context.Context) ([]byte, error) {
 		return d.executeRenewal(ctx, m, p, idemKey)
 	})
 	if err != nil {
 		return err
 	}
 	return d.ensureIdentityCRL(ctx, m.TenantID, p.IdentityID)
+}
+
+// endRenewalWithoutCertificate ends a renewal that has no certificate to start from. The
+// identity says that its renewal failed and why, and the command does not run again; a
+// later sweep starts another one if there is a certificate then.
+func (d *issuanceDispatcher) endRenewalWithoutCertificate(ctx context.Context, tenantID string, run rotationRunEvidence, cause error) error {
+	_ = d.recordRotationRun(ctx, tenantID, run, "failed", cause.Error())
+	err := d.orch.Transition(ctx, tenantID, run.IdentityID, orchestrator.StateRenewalFailed, "there is no certificate to renew")
+	if err != nil && !errors.Is(err, orchestrator.ErrInvalidTransition) {
+		return errors.Join(cause, err)
+	}
+	return orchestrator.DefiniteNoEffect(fmt.Errorf("%w: %w", orchestrator.ErrNoRenewalCertificate, cause))
 }
 
 // executeRenewal is the credential-bearing effect inside the durable renewal
@@ -1002,8 +1127,9 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 			return d.completeRecoveredRenewalRun(ctx, m.TenantID, p, run, recovered)
 		}
 	}
+	var certs []store.Certificate
 	if p.SelectedRenewal != nil {
-		current, err := d.store.ReviewCertificateRenewal(ctx, m.TenantID, ident, p.SelectedRenewal.CertificateID)
+		current, predecessor, err := d.store.ReviewRenewalPredecessor(ctx, m.TenantID, ident, p.SelectedRenewal.CertificateID)
 		if err == nil && current != p.SelectedRenewal.CertificateRenewalSelection {
 			err = errors.New("the selected certificate, issuer, owner or destination changed after review")
 		}
@@ -1014,16 +1140,17 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 			_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
 			return nil, err
 		}
-	}
-	certs, err := d.activeRenewalCertificates(ctx, m.TenantID, ident)
-	if err != nil {
-		_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
-		return nil, err
+		certs = []store.Certificate{predecessor}
+	} else {
+		certs, err = d.activeRenewalCertificates(ctx, m.TenantID, ident)
+		if err != nil {
+			_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
+			return nil, err
+		}
 	}
 	certs, err = renewalCertificatesForTrigger(certs, p)
 	if err != nil {
-		_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
-		return nil, err
+		return nil, d.endRenewalWithoutCertificate(ctx, m.TenantID, run, err)
 	}
 	if run.PredecessorFingerprint == "" && len(certs) > 0 {
 		run.PredecessorFingerprint = certs[0].Fingerprint
@@ -1032,9 +1159,8 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 		return nil, err
 	}
 	if len(certs) == 0 {
-		err := fmt.Errorf("server: no active issued certificate to renew for identity %s", p.IdentityID)
-		_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
-		return nil, err
+		return nil, d.endRenewalWithoutCertificate(ctx, m.TenantID, run,
+			fmt.Errorf("server: no active issued certificate to renew for identity %s", p.IdentityID))
 	}
 	if err := d.admitIssuance(ctx, m, p, ident, "renew"); err != nil {
 		_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
@@ -1044,6 +1170,13 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 	if err != nil {
 		_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
 		return nil, err
+	}
+	ctx = withApprovedNames(ctx, p.Approval, certs[0])
+	// A certificate with an ordered rollout is renewed through it and no other way.
+	if taken, err := d.startOrderedRollout(ctx, m.TenantID, ident, certs[0], run, binding, idemKey); err != nil {
+		return nil, err
+	} else if taken {
+		return []byte("renewal handed to the ordered rollout"), nil
 	}
 	// B2: hand the whole renewal to the host, before anything is minted.
 	dispatched, hostErr := d.dispatchHostRenewal(ctx, m.TenantID, ident, certs[0], run, binding, idemKey)
@@ -1077,9 +1210,14 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 			return nil, err
 		}
 		successor := material.publicRecord()
+		if old.OwnerID != nil {
+			// The identity owns issuance policy. Each successor inherits its
+			// own predecessor's responder, including scheduled renewals.
+			successor.OwnerID = old.OwnerID
+		}
 		successor.IssuanceIdempotencyKey = idemKey
 		successor.EnrollmentProtocol = "api" // A244-L4: renewed through the control plane
-		recorded, err := d.orch.RecordSuccessorCertificate(ctx, m.TenantID, successor, old.ID)
+		recorded, err := d.orch.RecordSuccessorCertificate(issuanceRecordingContext(ctx), m.TenantID, successor, old.ID)
 		if err != nil {
 			material.destroyKey()
 			_ = d.recordRotationRun(ctx, m.TenantID, run, "failed", err.Error())
@@ -1115,26 +1253,9 @@ func (d *issuanceDispatcher) executeRenewal(ctx context.Context, m orchestrator.
 	return []byte(fmt.Sprintf("renewed:%d", len(certs))), nil
 }
 
-// activeRenewalCertificates resolves the predecessor candidates for one
-// lifecycle identity. Owner plus DNS name is a compatibility fallback, not an
-// identity key: retained estates can contain several endpoints with both.
+// activeRenewalCertificates lists what the next renewal of an identity replaces.
 func (d *issuanceDispatcher) activeRenewalCertificates(ctx context.Context, tenantID string, ident store.Identity) ([]store.Certificate, error) {
-	certs, err := d.store.ListActiveIssuedCertificatesForIdentity(ctx, tenantID, ident.OwnerID, ident.Name)
-	if err != nil {
-		return nil, fmt.Errorf("server: find issued certs for identity %s: %w", ident.ID, err)
-	}
-	deployedFingerprint, deployed, err := d.store.LatestDeployedCertificateFingerprintForIdentity(ctx, tenantID, ident.ID)
-	if err != nil {
-		return nil, fmt.Errorf("server: resolve deployed certificate for identity %s: %w", ident.ID, err)
-	}
-	if !deployed {
-		return certs, nil
-	}
-	deployedCertificate, err := d.store.GetCertificateByFingerprint(ctx, tenantID, deployedFingerprint)
-	if err != nil {
-		return nil, fmt.Errorf("server: load deployed certificate for identity %s: %w", ident.ID, err)
-	}
-	return []store.Certificate{deployedCertificate}, nil
+	return orchestrator.CertificatesToRenew(ctx, d.store, tenantID, ident)
 }
 
 // enforceProfile applies the served-side certificate-profile model to a mint
@@ -1221,33 +1342,24 @@ func (d *issuanceDispatcher) enforceProfileForPurpose(ctx context.Context, tenan
 		}
 		return crypto.LeafProfile{}, fmt.Errorf("server: profile %q: unparseable CSR: %w", profileName, err)
 	}
-	requestedEKUs := intendedProfileEKUs(info.RequestedEKUs, prof.AllowedEKUs)
 	protocol := purpose
 	if purpose == "ca-reprotect" {
 		// Empty means no enrollment protocol. This bypasses only the protocol
 		// allowlist; Validate still enforces every certificate property.
 		protocol = ""
 	}
-	preq := profile.Request{
-		KeyAlgorithm:   info.KeyAlgorithm,
-		KeyBits:        info.KeyBits,
-		RequestedEKUs:  requestedEKUs,
-		DeploymentEKUs: d.leafProfile.AllowedExtKeyUsage,
-		PlatformCA:     authority == "platform",
-		TTL:            ttl,
-		DNSNames:       profileDNSNames(info, dnsNames),
-		IPAddresses:    info.IPAddresses,
-		EmailAddresses: info.EmailAddresses,
-		URIs:           info.URIs,
-		Protocol:       protocol,
-	}
+	preq := prof.RequestFromCSR(info, dnsNames, profile.RequestContext{
+		Protocol: protocol, TTL: ttl, DeploymentEKUs: d.leafProfile.AllowedExtKeyUsage, PlatformCA: authority == "platform",
+	})
+	requestedEKUs := preq.RequestedEKUs
 	if verr := prof.Validate(preq); verr != nil {
-		if aerr := d.auditProfileDecision(ctx, tenantID, profileName, rec.Version, "deny", verr.Error(), purpose); aerr != nil {
+		if aerr := d.auditProfileDecision(ctx, tenantID, profileName, rec.Version, "deny", profileDenialReason(verr), purpose); aerr != nil {
 			return crypto.LeafProfile{}, aerr
 		}
 		// The refusal comes before any signature, so it is a definite
-		// no-effect: the job retries on its own budget without opening the
-		// tenant's circuit for every other issuance.
+		// no-effect: the job ends at once as certificate_profile_refused
+		// (B4-03) without opening the tenant's circuit for every other
+		// issuance. The audit record above keeps the rule that refused it.
 		return crypto.LeafProfile{}, orchestrator.DefiniteNoEffect(orchestrator.IssuanceProfileRefused(verr))
 	}
 	if err := d.auditProfileDecision(ctx, tenantID, profileName, rec.Version, "allow", "", purpose); err != nil {
@@ -1272,6 +1384,26 @@ func approvedIssuanceTTL(bindings []*store.OperationApprovalIssuanceBinding) (ti
 	return time.Duration(binding.EffectiveTTLSeconds) * time.Second, binding, nil
 }
 
+// issuanceTTL is the validity a mint asks for: the approved binding's, or, when
+// the work carries none, the lifetime the served profile gives a request that
+// names none. A default profile that does not resolve leaves the platform's 30
+// days; the profile gate then refuses the mint.
+func (d *issuanceDispatcher) issuanceTTL(ctx context.Context, tenantID string, bindings []*store.OperationApprovalIssuanceBinding) (time.Duration, *store.OperationApprovalIssuanceBinding, error) {
+	ttl, binding, err := approvedIssuanceTTL(bindings)
+	if err != nil || binding != nil {
+		return ttl, binding, err
+	}
+	rec, _, found, err := servedIssuanceProfile(ctx, d.store, d.defaultProfile, tenantID, nil)
+	if err != nil || !found {
+		return ttl, nil, nil
+	}
+	var prof profile.CertificateProfile
+	if err := json.Unmarshal(rec.Spec, &prof); err != nil {
+		return 0, nil, fmt.Errorf("server: decode profile %q: %w", rec.Name, err)
+	}
+	return prof.LifetimeFor(0).Effective, nil, nil
+}
+
 func issuanceBindingForTrigger(trigger transitionTrigger) (*store.OperationApprovalIssuanceBinding, error) {
 	if trigger.Approval != nil && trigger.Issuance != nil {
 		return nil, errors.New("server: lifecycle trigger has multiple issuance authority sources")
@@ -1291,17 +1423,42 @@ func (d *issuanceDispatcher) auditProfileDecision(ctx context.Context, tenantID,
 		return nil
 	}
 	payload, err := json.Marshal(struct {
-		Profile  string `json:"profile"`
-		Version  int    `json:"version"`
-		Decision string `json:"decision"`
-		Reason   string `json:"reason,omitempty"`
-		Protocol string `json:"protocol,omitempty"`
-	}{profileName, version, decision, reason, purpose})
+		Profile    string `json:"profile"`
+		Version    int    `json:"version"`
+		Decision   string `json:"decision"`
+		Reason     string `json:"reason,omitempty"`
+		Protocol   string `json:"protocol,omitempty"`
+		IdentityID string `json:"identity_id,omitempty"`
+	}{profileName, version, decision, reason, purpose, profileDecisionIdentity(ctx)})
 	if err != nil {
 		return err
 	}
 	_, err = d.log.Append(ctx, events.Event{Type: "issuance.profile_evaluated", TenantID: tenantID, Data: payload})
 	return err
+}
+
+type profileDecisionIdentityKey struct{}
+
+// withProfileDecisionIdentity names the identity a mint is for, so that the profile
+// decision the mint records says whose certificate it refused or allowed.
+func withProfileDecisionIdentity(ctx context.Context, identityID string) context.Context {
+	return context.WithValue(ctx, profileDecisionIdentityKey{}, identityID)
+}
+
+func profileDecisionIdentity(ctx context.Context) string {
+	id, _ := ctx.Value(profileDecisionIdentityKey{}).(string)
+	return id
+}
+
+// profileDenialReason is what the audit record and the identity keep of a refusal:
+// the sentence of trstctl's own profile check, bounded. Any other error is never
+// stored in its own words, because a decision's reason is shown to people.
+func profileDenialReason(err error) string {
+	var refusal *profile.Refusal
+	if errors.As(err, &refusal) {
+		return store.BoundProfileRefusalReason(refusal.Error())
+	}
+	return "the certificate profile could not be evaluated for this request"
 }
 
 func (d *issuanceDispatcher) publishTenantCRL(ctx context.Context, tenantID string) error {
@@ -1316,6 +1473,22 @@ func (d *issuanceDispatcher) ensureTenantCRL(ctx context.Context, tenantID strin
 		return nil
 	}
 	return d.ensureCRL(ctx, tenantID)
+}
+
+// ensureAuthorityRevocation provisions the responder and the first list of the
+// authority that signed a certificate, so the addresses the certificate names
+// answer before anyone holds it. An external CA publishes its own status.
+func (d *issuanceDispatcher) ensureAuthorityRevocation(ctx context.Context, tenantID string, selection endpointAuthoritySelection) error {
+	switch selection.Source {
+	case "platform":
+		return d.ensureTenantCRL(ctx, tenantID)
+	case "private":
+		if d.publishAuthorityCRL == nil {
+			return nil
+		}
+		return d.publishAuthorityCRL(ctx, tenantID, selection.ID)
+	}
+	return nil
 }
 
 // The default CRL belongs to the platform CA. A tenant using only another
@@ -1403,20 +1576,14 @@ func (d *issuanceDispatcher) deployCredential(ctx context.Context, tenantID stri
 	}
 	defer secret.Wipe(payload)
 	switch state {
-	case orchestrator.StateIssued, orchestrator.StateRenewing:
-		if state == orchestrator.StateIssued {
-			// A credential-rotate replacement is delivered now but marked
-			// deployed only by its run, after a signed verification.
-			awaiting, err := rotationAwaitingVerification(ctx, d.store, tenantID, ident.Attributes)
-			if err != nil {
-				return err
-			}
-			if awaiting {
-				return d.enqueueCredentialDeploy(ctx, tenantID, ident.ID, fingerprint, payload)
-			}
+	case orchestrator.StateIssued:
+		// The receipt marks it deployed (followDelivery). Refuse an unattested
+		// owner before the delivery, not after the target has the certificate.
+		if err := d.orch.RequireDeploymentReadiness(ctx, tenantID, ident.ID); err != nil {
+			return err
 		}
-		return d.orch.TransitionWithSideEffectPayloadTransform(ctx, tenantID, ident.ID, orchestrator.StateDeployed, reason, payload, d.sealConnectorDeploySideEffect)
-	case orchestrator.StateDeployed:
+		return d.enqueueCredentialDeploy(ctx, tenantID, ident.ID, fingerprint, payload)
+	case orchestrator.StateRenewing, orchestrator.StateDeployed:
 		return d.enqueueCredentialDeploy(ctx, tenantID, ident.ID, fingerprint, payload)
 	default:
 		return nil
@@ -1427,9 +1594,12 @@ func (d *issuanceDispatcher) enqueueCredentialDeploy(ctx context.Context, tenant
 	if d.outbox == nil || d.store == nil || identityID == "" || fingerprint == "" {
 		return nil
 	}
+	return d.enqueueCredentialDeployKeyed(ctx, tenantID, identityID, "credential-deploy:"+identityID+":"+fingerprint, payload)
+}
+
+func (d *issuanceDispatcher) enqueueCredentialDeployKeyed(ctx context.Context, tenantID, identityID, idemKey string, payload []byte) error {
 	// Classify the claim demand from the raw payload BEFORE sealing makes the
-	// connector name unreadable (epic A3) — the same classifier the transition
-	// path uses, so the two enqueue routes cannot disagree about a target.
+	// connector name unreadable.
 	requiredAgentRole := connectorSideEffectRoleClassifier(d.connectorRegistry, relayPluginCarrierFor(d.store))(ctx, tenantID, "connector.deploy", payload)
 	requiredAgentID := ""
 	if requiredAgentRole == "host" {
@@ -1443,7 +1613,16 @@ func (d *issuanceDispatcher) enqueueCredentialDeploy(ctx context.Context, tenant
 			return err
 		}
 	}
-	idemKey := "credential-deploy:" + identityID + ":" + fingerprint
+	// A retried issuance finds its delivery queued. Sealing again would make a
+	// different payload under the same key.
+	queued := false
+	if err := d.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		queued, err = d.store.OutboxKeyQueuedTx(ctx, tx, tenantID, idemKey)
+		return err
+	}); err != nil || queued {
+		return err
+	}
 	sealedPayload, err := d.sealConnectorDeployBytes(ctx, tenantID, "connector.deploy", idemKey, payload)
 	if err != nil {
 		return err
@@ -1487,6 +1666,7 @@ func (d *issuanceDispatcher) handleDeploy(ctx context.Context, m orchestrator.Me
 		return err
 	}
 	p.TenantID = m.TenantID
+	p.Redelivery = m.Attempts > 1
 	receipt := connectorDeliveryEvidence{
 		ID:                evidenceID("connector-delivery", m.TenantID, m.IdempotencyKey, m.ID),
 		OutboxID:          outboxPtr(m.ID),
@@ -1526,12 +1706,33 @@ func (d *issuanceDispatcher) handleDeploy(ctx context.Context, m orchestrator.Me
 				"native_payload_missing_fingerprint", "native connector payload is missing its public fingerprint",
 				orchestrator.DefiniteNoEffect(errors.New("server: native connector payload is missing its fingerprint")))
 		}
+		safety := d.connectorRegistry.ReplaySafetyFor(p.Connector)
+		tracked := trackedDelivery(p, identityID)
+		if tracked && m.Attempts > 1 {
+			if handled, err := d.redeliveryStep(ctx, m, &p, receipt, safety); handled || err != nil {
+				return err
+			}
+		}
+		if err := d.controlPlaneDeliveryKey(ctx, &p); err != nil {
+			return err
+		}
+		var reason, why string
 		effect := func(ctx context.Context) ([]byte, error) {
-			if derr := d.connectorRegistry.Deploy(ctx, p); derr != nil {
-				return nil, d.failConnectorDelivery(ctx, m.TenantID, receipt,
-					"native_delivery_failed", "served native connector reported a deployment failure", derr)
+			derr := connector.CheckDelivery(p, time.Now())
+			if derr == nil {
+				derr = d.connectorRegistry.Deploy(ctx, p)
+			}
+			if derr != nil {
+				var err error
+				reason, why, err = d.failNativeDelivery(ctx, m.TenantID, receipt, derr, tracked)
+				return nil, err
 			}
 			receipt.Detail = "delivered by served native connector registry"
+			note, err := softwareKeyNote(ctx, d.store, m.TenantID, p.TargetID)
+			if err != nil {
+				return nil, err
+			}
+			receipt.Detail += note
 			receipt.RollbackRef = "restore previous certificate for " + p.Target
 			if err := d.recordConnectorDelivery(ctx, m.TenantID, receipt, "delivered", "native_delivered"); err != nil {
 				return nil, err
@@ -1543,7 +1744,11 @@ func (d *issuanceDispatcher) handleDeploy(ctx context.Context, m orchestrator.Me
 			}
 			return []byte("deployed:" + p.Connector), nil
 		}
-		return d.closeCloudStoreGate(ctx, m, &p, d.runConnectorEffect(ctx, m, receipt, d.connectorRegistry.ReplaySafetyFor(p.Connector), effect))
+		err := d.deliverEffect(ctx, m, receipt, safety, effect)
+		if err != nil && tracked && reason != "" && reason != "native_delivery_failed" {
+			return d.holdDelivery(ctx, m, p, receipt, why, err)
+		}
+		return d.closeCloudStoreGate(ctx, m, &p, err)
 	}
 	// A63: a plugin-backed row stamped for a relay belongs to the relay that
 	// reported carrying the plugin. While one is enrolled the control plane
@@ -1594,7 +1799,21 @@ func (d *issuanceDispatcher) handleDeploy(ctx context.Context, m orchestrator.Me
 		}
 		return []byte("deployed:" + p.Connector), nil
 	}
-	return d.runConnectorEffect(ctx, m, receipt, connector.ReplaySafetyAtMostOnce, effect)
+	return d.deliverEffect(ctx, m, receipt, connector.ReplaySafetyAtMostOnce, effect)
+}
+
+// deliverEffect runs one delivery and moves the identity once its receipt says the
+// target took the certificate. A redelivery of a finished effect moves it too,
+// so an interruption between the receipt and the lifecycle converges.
+func (d *issuanceDispatcher) deliverEffect(ctx context.Context, m orchestrator.Message, receipt connectorDeliveryEvidence, safety connector.ReplaySafety, effect func(context.Context) ([]byte, error)) error {
+	if err := d.runConnectorEffect(ctx, m, receipt, safety, effect); err != nil {
+		return err
+	}
+	if receipt.IdentityID == nil || receipt.Destination != "connector.deploy" {
+		return nil
+	}
+	return followDelivery(ctx, d.orch, d.store, d.outbox, m.TenantID,
+		deliveryOutcome{identityID: *receipt.IdentityID, fingerprint: receipt.Fingerprint, delivered: true})
 }
 
 // deferDeployToEnrolledRelay is the E1 stage of handleDeploy: a family through
@@ -1696,12 +1915,79 @@ func (d *issuanceDispatcher) runConnectorEffect(ctx context.Context, m orchestra
 	return err
 }
 
+// failNativeDelivery records why a served native connector did not deliver, and returns the
+// receipt's reason and the sentence that goes with it. An attempt that certainly left the
+// target as it was releases its at-most-once claim: a store that was unreachable or that
+// refused, or a setting fixed since, lets the next attempt run. Any other failure keeps the
+// claim, because the target may have taken the certificate.
+func (d *issuanceDispatcher) failNativeDelivery(ctx context.Context, tenantID string, receipt connectorDeliveryEvidence, cause error, tracked bool) (string, string, error) {
+	answer := connector.Answer(cause)
+	why := "the connector reported a failed delivery."
+	if answer != "" {
+		why = "the target answered " + strings.TrimSuffix(answer, ".") + "."
+	}
+	again := ""
+	if tracked {
+		again = " It is delivered again by itself."
+	}
+	reason, detail, unchanged := "native_delivery_failed", why, false
+	uncontacted, notContacted := connector.NotContacted(cause)
+	if err := d.recordControlPlaneRefusal(ctx, tenantID, receipt.BoundTargetID, receipt.IdempotencyKey, cause); err != nil {
+		return reason, why, err
+	}
+	var keyRefusal *connector.KeyStorageError
+	switch refusal, refused := connector.RefusedTargetConfig(cause); {
+	case notContacted && refused:
+		reason, unchanged = store.DeliveryReasonConfigRefused, true
+		why = "the connector refused the target's saved settings: " + refusal
+		detail = "the connector refused the target's saved configuration, so nothing was sent: " + refusal
+	case notContacted:
+		reason, unchanged = store.DeliveryReasonNotContacted, true
+		why = "the target could not be reached: " + uncontacted
+		detail = "the delivery stopped before contacting the target, so nothing changed there and it is retried: " + uncontacted
+	case errors.As(cause, &keyRefusal):
+		reason, unchanged = store.DeliveryReasonRefused, true
+		why = keyRefusal.Reading.Words()
+		detail = "nothing changed at the target: " + why
+	case connector.Unchanged(cause):
+		reason, unchanged = store.DeliveryReasonRefused, true
+		detail = "nothing changed at the target: " + why + again
+	case tracked:
+		reason = store.DeliveryReasonUncertain
+		detail = "it is not known what the target took: " + why + " It is read before anything is sent again."
+	}
+	err := d.failConnectorDelivery(ctx, tenantID, receipt, reason, clipDeliveryDetail(detail), cause)
+	if unchanged {
+		err = orchestrator.ConfirmedNoMutation(orchestrator.NoRequestSent(err))
+	}
+	return reason, clipDeliveryDetail(why), err
+}
+
+// clipDeliveryDetail keeps one receipt line readable and bounded.
+func clipDeliveryDetail(detail string) string {
+	const limit = 600
+	detail = strings.Join(strings.Fields(detail), " ")
+	if len(detail) <= limit {
+		return detail
+	}
+	return strings.ToValidUTF8(detail[:limit], "") + "…"
+}
+
 func (d *issuanceDispatcher) failConnectorDelivery(ctx context.Context, tenantID string, receipt connectorDeliveryEvidence, reason, detail string, cause error) error {
 	receipt.Detail = detail
 	receipt.RollbackRef = ""
 	recordErr := d.recordConnectorDelivery(ctx, tenantID, receipt, "failed", reason)
 	if recordErr != nil {
 		return errors.Join(cause, fmt.Errorf("server: record connector delivery failure: %w", recordErr))
+	}
+	if receipt.IdentityID != nil && (receipt.Destination == "" || receipt.Destination == "connector.deploy") {
+		// A delivery to a saved target that is tried again by itself has a notice of its own.
+		if err := followDelivery(ctx, d.orch, d.store, d.outbox, tenantID,
+			deliveryOutcome{identityID: *receipt.IdentityID, fingerprint: receipt.Fingerprint, detail: detail,
+				told: receipt.BoundTargetID != "" && store.WaitingDeliveryReason(reason)}); err != nil {
+			// The cause keeps its delivery class; the next attempt moves the lifecycle.
+			return errors.Join(cause, err)
+		}
 	}
 	return cause
 }
@@ -1811,22 +2097,17 @@ func (d *issuanceDispatcher) resolveDeployPayload(ctx context.Context, m orchest
 		p.TargetRevision = configured.RevisionID
 		p.TargetConfig = append(json.RawMessage(nil), configured.Config...)
 	}
-	certs, err := d.store.ListActiveIssuedCertificatesForIdentity(ctx, m.TenantID, ident.OwnerID, ident.Name)
+	// A responder can differ from the application owner. Match issuance
+	// or delivery evidence for this identity even when a sibling has the same DNS name.
+	cert, found, err := d.store.LatestActiveIdentityCertificate(ctx, m.TenantID, trig.IdentityID)
 	if err != nil {
 		return connector.DeployPayload{}, nil, "", fmt.Errorf("server: load active certificate for deploy receipt %s: %w", trig.IdentityID, err)
 	}
-	if len(certs) > 0 {
-		p.Fingerprint = certs[len(certs)-1].Fingerprint
+	if found {
+		p.Fingerprint = cert.Fingerprint
 	}
 	identityID := trig.IdentityID
 	return p, &identityID, "lifecycle transition deploy payload", nil
-}
-
-func (d *issuanceDispatcher) sealConnectorDeploySideEffect(ctx context.Context, payloadCtx orchestrator.SideEffectPayloadContext) ([]byte, error) {
-	if payloadCtx.Destination != "connector.deploy" {
-		return payloadCtx.Payload, nil
-	}
-	return d.sealConnectorDeployBytes(ctx, payloadCtx.TenantID, payloadCtx.Destination, payloadCtx.IdempotencyKey, payloadCtx.Payload)
 }
 
 func (d *issuanceDispatcher) sealConnectorDeployBytes(ctx context.Context, tenantID, destination, idempotencyKey string, payload []byte) ([]byte, error) {
@@ -1935,14 +2216,7 @@ func deploymentRoutingAttrs(raw json.RawMessage) (string, string) {
 }
 
 func deploymentTargetID(raw json.RawMessage) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	var attrs map[string]any
-	if err := json.Unmarshal(raw, &attrs); err != nil {
-		return ""
-	}
-	return firstStringAttr(attrs, "deployment_target_id")
+	return orchestrator.IdentityDeploymentTargetID(raw)
 }
 
 func firstStringAttr(attrs map[string]any, keys ...string) string {
@@ -2106,14 +2380,7 @@ func nonempty(v, fallback string) string {
 }
 
 // sansOf collects the subject alternative names from a parsed certificate.
-func sansOf(info certinfo.Info) []string {
-	sans := make([]string, 0, len(info.DNSNames)+len(info.IPAddresses)+len(info.EmailAddresses)+len(info.URIs))
-	sans = append(sans, info.DNSNames...)
-	sans = append(sans, info.IPAddresses...)
-	sans = append(sans, info.EmailAddresses...)
-	sans = append(sans, info.URIs...)
-	return sans
-}
+func sansOf(info certinfo.Info) []string { return info.Names() }
 
 // relayPresence answers whether a tenant runs a network relay (epic E1).
 //
@@ -2198,3 +2465,9 @@ func (a *agentService) retainedEvidenceID(ctx context.Context, kind, tenantID, i
 	}
 	return id, nil
 }
+
+// siteClosedNotice ends a warning that was still queued when its site was taken out of service.
+type siteClosedNotice struct{}
+
+func (siteClosedNotice) Error() string             { return "the site was taken out of service" }
+func (siteClosedNotice) SafeDeliveryClass() string { return store.ClosedSiteNotification }

@@ -149,7 +149,7 @@ func dodSeedAPIToken(t *testing.T, ctx context.Context, st *store.Store, tenantI
 	}
 	defer secret.Wipe(raw)
 	if _, err := st.CreateAPIToken(ctx, store.APITokenRecord{
-		TenantID: tenantID, TokenHash: hash, Subject: subject, Scopes: scopes,
+		TenantID: tenantID, TokenHash: hash, Subject: subject, MintedBy: subject, Scopes: scopes,
 	}); err != nil {
 		t.Fatalf("seed API token: %v", err)
 	}

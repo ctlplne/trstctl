@@ -36,7 +36,9 @@ const (
 	RequiredRoleNetwork   = "network"
 	MaxTargets            = 10_000
 	maxFindings           = MaxTargets
-	maxTextBytes          = mcpprobe.MaxObservationTextBytes
+	// maxHostKeysPerTarget bounds the findings of one SSH server: it holds one key for each type.
+	maxHostKeysPerTarget = 8
+	maxTextBytes         = mcpprobe.MaxObservationTextBytes
 )
 
 // Intent is the immutable discovery.run command. For relay-owned source kinds,
@@ -707,10 +709,11 @@ func ValidateReport(intent Intent, report Report) error {
 	if report.Targets < 0 || report.Discovered < 0 || report.Failed < 0 || report.Rejected < 0 || report.Blocked < 0 {
 		return errors.New("segment scan: report counts must not be negative")
 	}
-	if report.Discovered != len(report.Findings) || len(report.Findings) > maxFindings {
+	if !findingsMatchTargets(report) {
 		return ErrFindingCountMismatch
 	}
-	if report.Discovered+report.Failed+report.Rejected+report.Blocked != report.Targets {
+	// A dry run touches no target, so it has no outcome to count.
+	if outcomes := report.Discovered + report.Failed + report.Rejected + report.Blocked; outcomes != report.Targets && !intent.DryRun {
 		return errors.New("segment scan: report outcome counts do not cover assigned targets")
 	}
 	if intent.DryRun && (len(report.Findings) != 0 || report.Failed != 0 || report.Rejected != 0 || report.Blocked != 0) {
@@ -738,6 +741,27 @@ func ValidateReport(intent Intent, report Report) error {
 		return err
 	}
 	return validateTargetResults(report, assigned)
+}
+
+// findingsMatchTargets says whether the findings come from as many targets as the report says
+// answered. A TLS endpoint gives one certificate; an SSH server gives a finding for each type of
+// host key it holds.
+func findingsMatchTargets(report Report) bool {
+	perTarget := 1
+	if report.Mode == ModeSSH {
+		perTarget = maxHostKeysPerTarget
+	}
+	if len(report.Findings) > perTarget*maxFindings {
+		return false
+	}
+	answered := map[string]int{}
+	for _, finding := range report.Findings {
+		answered[finding.Address]++
+		if answered[finding.Address] > perTarget {
+			return false
+		}
+	}
+	return len(answered) == report.Discovered
 }
 
 // ValidateFinding applies the same metadata bounds at the relay and receiver.

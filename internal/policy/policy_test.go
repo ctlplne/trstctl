@@ -93,3 +93,18 @@ func TestBulkheadSheds(t *testing.T) {
 	}
 	close(release)
 }
+
+func TestAllowsCodeSigningWithoutProfile(t *testing.T) {
+	e := newEngine(t, nil)
+	for _, operation := range []string{"csr", "attach_certificate", "sign"} {
+		d, err := e.Evaluate(context.Background(), policy.Input{
+			Action: policy.ActionCodeSign, TenantID: "t1", Subject: "release-key", Attrs: map[string]any{"operation": operation},
+		})
+		if err != nil || !d.Allow {
+			t.Errorf("code-signing %s should not need a certificate profile: allow=%v reason=%q err=%v", operation, d.Allow, d.Reason, err)
+		}
+	}
+	if d, _ := e.Evaluate(context.Background(), policy.Input{Action: policy.ActionDeploy, TenantID: "t1"}); d.Allow || !strings.Contains(d.Reason, "profile") {
+		t.Errorf("deployment without a profile must still be refused with its reason, got allow=%v reason=%q", d.Allow, d.Reason)
+	}
+}

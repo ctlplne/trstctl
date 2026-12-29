@@ -29,7 +29,8 @@ func TestRunShutdownSettlesLifetimeActivityBeforeClosingStore(t *testing.T) {
 			operationID, "build", "server-lifetime", func(context.Context) error {
 				cancelRun()
 				srv := &Server{store: st}
-				if err := srv.shutdownForRun(runCtx); !errors.Is(err, context.Canceled) {
+				// What was not delivered before the cancellation waits for the next start.
+				if err := srv.shutdownForRun(runCtx); err != nil && !errors.Is(err, context.Canceled) {
 					return fmt.Errorf("shutdown after cancellation: %w", err)
 				}
 				probeCtx, cancelProbe := context.WithTimeout(context.Background(), 2*time.Second)

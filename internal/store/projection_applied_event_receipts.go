@@ -29,25 +29,32 @@ func (s *Store) StagedProjectionEventReceiptTx(ctx context.Context, tx pgx.Tx,
 	if _, err := uuid.Parse(tenantID); err != nil {
 		return nil, false, nil
 	}
+	digest, err := scanStagedProjectionReceipt(tx.QueryRow(ctx, stagedProjectionEventReceiptSQL, tenantID, eventID), sequence)
+	return digest, digest != nil, err
+}
+
+// scanStagedProjectionReceipt returns the staged digest a receipt row holds for
+// the event at this sequence, or nil when there is none.
+func scanStagedProjectionReceipt(row pgx.Row, sequence uint64) ([]byte, error) {
 	var storedSequence int64
 	var digest []byte
-	err := tx.QueryRow(ctx, stagedProjectionEventReceiptSQL, tenantID, eventID).Scan(&storedSequence, &digest)
+	err := row.Scan(&storedSequence, &digest)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	if storedSequence != int64(sequence) {
-		return nil, false, ErrProjectionStagedEventMismatch
+	if storedSequence != int64(sequence) { // #nosec G115 -- both callers refuse a sequence above MaxInt64 (CWE-190)
+		return nil, ErrProjectionStagedEventMismatch
 	}
 	if len(digest) == 0 {
-		return nil, false, nil
+		return nil, nil
 	}
 	if len(digest) != 32 {
-		return nil, false, ErrProjectionStagedEventMismatch
+		return nil, ErrProjectionStagedEventMismatch
 	}
-	return digest, true, nil
+	return digest, nil
 }
 
 // RecordStagedProjectionEventReceiptTx commits the exact event binding with
@@ -62,8 +69,10 @@ func (s *Store) RecordStagedProjectionEventReceiptTx(ctx context.Context, tx pgx
 	// receipt earlier in this transaction. Replace only that exact empty
 	// receipt, using the table's existing narrow delete/insert grants. The
 	// delete, the insert and the read-back keep their order and travel as one
-	// round trip.
+	// round trip, behind the end of the event's certificate order if that is
+	// still open.
 	batch := &pgx.Batch{}
+	readLeave := stagedCertificateOrder(ctx).queueLeave(batch)
 	batch.Queue(
 		`DELETE FROM projection_applied_event_receipts
 		 WHERE tenant_id=$1 AND event_id=$2 AND event_sequence=$3 AND stage_digest IS NULL`,
@@ -78,6 +87,9 @@ func (s *Store) RecordStagedProjectionEventReceiptTx(ctx context.Context, tx pgx
 	var stored []byte
 	var read bool
 	err := runTxBatch(ctx, tx, batch, func(r pgx.BatchResults) error {
+		if err := readLeave(r); err != nil {
+			return err
+		}
 		for i := 0; i < 2; i++ {
 			if _, err := r.Exec(); err != nil {
 				return err
@@ -99,6 +111,7 @@ func (s *Store) RecordStagedProjectionEventReceiptTx(ctx context.Context, tx pgx
 	if storedSequence != int64(sequence) || len(stored) != 32 || !bytes.Equal(stored, digest) {
 		return ErrProjectionStagedEventMismatch
 	}
+	noteStagedProjection(ctx, tx, stagedProjection{eventID: eventID, sequence: sequence, digest: bytes.Clone(digest)})
 	return nil
 }
 

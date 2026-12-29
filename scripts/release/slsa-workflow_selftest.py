@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import zipfile
 from textwrap import dedent
 
 
@@ -37,7 +38,7 @@ for name, body in jobs.items():
         f"{name} must send provenance to the draft release"
     )
 
-assert found == 13, found
+assert found == 14, found
 
 # Run the actual MSI verification step. Git Bash and MSYS2 can map an absolute
 # /tmp path to different directories. Model a second runtime that only shares
@@ -58,13 +59,20 @@ msiextract() {
     changed) echo changed >> "$2/Program Files/trstctl/trstctl-agent.exe" ;;
     duplicate) cp dist/trstctl-agent.exe "$2/trstctl-agent.exe" ;;
   esac
+  mkdir -p "$2/Program Files/trstctl/licenses"
+  case "$CASE" in
+    unlicensed) ;;
+    other-license) echo other > "$2/Program Files/trstctl/licenses/LICENSE" ;;
+    *) echo terms > "$2/Program Files/trstctl/licenses/LICENSE" ;;
+  esac
 }
 cmp() {
   [[ "$2" == dist/* ]] || { echo 'payload outside the shared checkout' >&2; return 2; }
   command cmp "$@"
 }
 """
-for case in ("valid", "changed", "missing", "duplicate", "wrong-version", "wrong-checksum"):
+for case in ("valid", "changed", "missing", "duplicate", "unlicensed", "other-license", "wrong-version",
+             "wrong-checksum"):
     with tempfile.TemporaryDirectory() as tmp:
         dist = Path(tmp) / "dist"
         dist.mkdir()
@@ -73,6 +81,8 @@ for case in ("valid", "changed", "missing", "duplicate", "wrong-version", "wrong
             data = name.encode()
             (dist / name).write_bytes(data)
             sums.append(hashlib.sha256(data).hexdigest() + "  " + name)
+        with zipfile.ZipFile(dist / "trstctl-agent-windows-licenses.zip", "w") as legal:
+            legal.writestr("licenses/LICENSE", "terms\n")
         (dist / "SHA256SUMS").write_text("\n".join(sums) + "\n")
         if case == "wrong-checksum":
             (dist / "trstctl-agent.msi").write_bytes(b"wrong")
@@ -81,7 +91,8 @@ for case in ("valid", "changed", "missing", "duplicate", "wrong-version", "wrong
         result = subprocess.run(["bash", "-c", msi_tools + msi_check], cwd=tmp, env=env,
                                 capture_output=True, text=True, timeout=10)
         assert (result.returncode == 0) == (case == "valid"), (case, result.stdout, result.stderr)
-        assert sorted(p.name for p in dist.iterdir()) == ["SHA256SUMS", "trstctl-agent.exe", "trstctl-agent.msi"]
+        assert sorted(p.name for p in dist.iterdir()) == [
+            "SHA256SUMS", "trstctl-agent-windows-licenses.zip", "trstctl-agent.exe", "trstctl-agent.msi"]
 
 # GitHub can acknowledge a draft before either read path sees it. Run the
 # actual step with a local gh stand-in and count every attempted write.
@@ -149,6 +160,9 @@ ci = (repo / ".github/workflows/ci.yml").read_text()
 # the real resolver against an offline registry stand-in. One mismatch must
 # fail the check while still reporting all the other mismatches.
 preflight = "bash scripts/ci/verify-release-bases.sh"
+helm_job = re.search(r"(?ms)^  helm:\n(.*?)(?=^  [a-z0-9-]+:)", ci).group(1)
+assert "        run: python3 -I scripts/release/render-eval-compose_selftest.py\n" in helm_job
+assert "          python3 scripts/release/render-eval-compose_selftest.py\n" in jobs["compose-manifest"]
 lint_job = re.search(r"(?ms)^  build-lint:\n(.*?)(?=^  [a-z0-9-]+:)", ci).group(1)
 assert re.search(r"(?m)^        run: " + re.escape(preflight) + "$", lint_job)
 pins = dict(re.findall(r"(?m)^([A-Z0-9_]+)=(sha256:[a-f0-9]{64})$",
@@ -182,6 +196,7 @@ matrix = re.search(r"(?m)^ +embedded-postgres-arch: \[([^\]]+)\]$", ci)
 assert matrix, "missing PostgreSQL scan matrix"
 scanned = {item.strip() for item in matrix.group(1).split(",")}
 assert archives == scanned, (archives, scanned)
+subprocess.run(["python3", str(repo / "scripts/release/standalone-inventory_selftest.py")], check=True)
 for platform in platforms:
     assert f"platform: {platform}" in jobs["standalone-build"], platform
     assert f"platform: {platform}" in jobs["standalone-install"], platform
@@ -274,11 +289,17 @@ assert "compose-install" in jobs["publish-release"] and "trstctl-compose.yaml" i
 check_downloads = repo / "scripts/release/check-standalone-downloads.sh"
 expected = sorted(f"trstctl_1.2.3_{platform}{suffix}" for platform in platforms
                   for suffix in (".tar.gz", ".cdx.json", "_SHA256SUMS"))
-expected.extend(["slsa-verifier-v0.1.2-darwin-amd64", "slsa-verifier-v0.1.2-LICENSE.txt"])
+expected.extend(["slsa-verifier-v0.1.2-darwin-amd64", "slsa-verifier-v0.1.2-LICENSE.txt",
+                 "slsa-verifier-v0.1.2-THIRD_PARTY_NOTICES.txt"])
 direct_downloads = [f"trstctl_{platform}.tar.gz" for platform in sorted(platforms)]
 readme_start = (repo / "README.md").read_text().split("## The 60-second version")[0]
 for name in direct_downloads:
     assert f"https://github.com/ctlplne/trstctl/releases/latest/download/{name}" in readme_start, name
+# A filename census still passes when the Intel and ARM links are swapped.
+for label, platform in (("Linux x86-64", "linux_amd64"), ("Linux ARM64", "linux_arm64"),
+                        ("macOS Intel", "darwin_amd64"), ("macOS Apple silicon", "darwin_arm64")):
+    urls = re.findall(r"\[" + re.escape(label) + r"\]\(([^)]+)\)", readme_start)
+    assert urls == [f"https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_{platform}.tar.gz"], label
 assert any("scripts/install-standalone.sh" in line and line.endswith(' -- --start') for line in readme_start.splitlines())
 assert "-- --start" in jobs["publish-release"]
 required_assets = expected + direct_downloads
@@ -387,6 +408,17 @@ assert publication.index(chart_stage) < publication.index(chart_step) < publicat
 chart_download = publication.split("      - name: " + chart_stage + "\n", 1)[1].split("\n      - name:", 1)[0]
 assert "name: trstctl-helm-chart\n" in chart_download and "path: ${{ runner.temp }}/chart" in chart_download
 inventory = publication.split("      - name: Check the draft holds", 1)[1].split("\n      - name:", 1)[0]
+# Compare all file producers with the exact digests used by their builders.
+assert 'python3 -I scripts/release/check-draft-subjects.py "$manifest"' in inventory
+assert 'EVIDENCE_HASHES: ${{ needs.release-evidence.outputs.hashes }}' in inventory
+assert 'WINDOWS_SIGNED: ${{ needs.agent-windows.outputs.signed }}' in inventory
+assert 'CONTROL_DIGEST: ${{ needs.image.outputs.image_digest }}' in inventory
+for body in jobs.values():
+    if "generator_generic_slsa3.yml@" in body:
+        producer = re.search(r"(?m)^      base64-subjects: (.+)$", body).group(1)
+        name = re.search(r"(?m)^      provenance-name: ([a-z-]+)\.intoto\.jsonl$", body).group(1)
+        assert "SLSA_" + name.upper().replace("-", "_") + ": " + producer in inventory, name
+subprocess.run(["python3", "-I", str(repo / "scripts/release/check-draft-subjects_selftest.py")], check=True)
 required_assets = dedent(inventory.split("          missing=0\n", 1)[1])
 # Get all names from the real loop, then replace each chart file with a near match.
 env = dict(PATH=os.environ["PATH"], GITHUB_REF_NAME="v1.2.3")
@@ -468,6 +500,18 @@ assert 'set -euo pipefail' in public
 assert 'manifest="$RUNNER_TEMP/release-assets.json"' in jobs["publish-release"]
 subprocess.run(["python3", str(repo / "scripts/release/check-public-downloads_selftest.py")], check=True)
 
+guide_check = '      - name: Verify the public installer pinned by the three guides'
+assert publication.index(guide_check) < publication.index("      - name: Publish the release")
+guide_step = publication.split(guide_check, 1)[1].split("      - name:", 1)[0]
+assert 'python3 -I scripts/release/check-public-installers.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --check-guides' in guide_step
+assert all(term not in guide_step for term in ('continue-on-error', 'GH_TOKEN', 'github.token', 'if:'))
+# Run the same byte comparison on a candidate before tagging. The synthetic
+# downloader tests cannot tell us which script is actually at the pinned URL.
+helm_lane = ci.split("\n  helm:\n", 1)[1]
+helm_lane = re.split(r"\n  [a-zA-Z0-9_-]+:\n", helm_lane, maxsplit=1)[0]
+assert helm_lane.count(guide_check) == 1
+pretag_step = helm_lane.split(guide_check, 1)[1].split("      - name:", 1)[0]
+assert pretag_step.strip() == 'run: python3 -I scripts/release/check-public-installers.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" --check-guides'
 # Both public installers must issue a first certificate and support a
 # second login on a native Linux runner. Retry the
 # checks against the same published tag even if only this last step failed.
@@ -477,6 +521,7 @@ installer_check = publication.split(browser_step, 1)[1].split('      - name:', 1
 assert 'python3 -I scripts/release/check-public-installers.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"' in installer_check
 assert all(term not in installer_check for term in ('continue-on-error', 'TRSTCTL_RELEASE_DIR', 'GH_TOKEN', 'if:'))
 subprocess.run(["python3", "-I", str(repo / "scripts/release/check-public-installers_selftest.py")], check=True)
+subprocess.run(["python3", "-I", str(repo / "scripts/release/manual-install_selftest.py")], check=True)
 command = dedent(publish.split("        run: |\n", 1)[1])
 with tempfile.TemporaryDirectory() as temp:
     work = Path(temp)
@@ -509,6 +554,21 @@ else:
     for name in expected:
         if name.endswith(".tar.gz"):
             assert f"]({base}{name})" in notes, name
+    # The operator picks a platform by table row and CPU column.
+    assert "| Platform | AMD64 (Intel or AMD) | ARM64 |" in notes.splitlines()
+    for label, system in (("Linux", "linux"), ("macOS", "darwin")):
+        rows = [line for line in notes.splitlines() if line.startswith(f"| {label} |")]
+        assert len(rows) == 1, label
+        assert re.findall(r"\[Download\]\(([^)]+)\)", rows[0]) == [
+            f"{base}trstctl_1.2.3_{system}_{arch}.tar.gz" for arch in ("amd64", "arm64")
+        ], label
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    launcher = f"https://raw.githubusercontent.com/ctlplne/trstctl/{commit}/scripts/install-standalone.sh"
+    commands = [line for line in notes.splitlines() if line.startswith("installer=$(")]
+    assert len(commands) == 2
+    for command, mode in zip(commands, ("start", "compose")):
+        assert f'"{launcher}"' in command and command.endswith(f' -- --{mode} "v1.2.3"'), mode
+    assert f"]({base}trstctl-compose.yaml)" in notes
     assert f"]({base}trstctl-standalone.intoto.jsonl)" in notes
     for name in ("trstctl-1.2.3.tgz", "trstctl-1.2.3.tgz.sha256", "trstctl-helm-chart.intoto.jsonl"):
         assert f"]({base}{name})" in notes, name

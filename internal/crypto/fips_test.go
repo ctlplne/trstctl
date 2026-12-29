@@ -123,3 +123,21 @@ func TestPostQuantumVerificationIsRefusedWhileTheFIPSModuleIsActive(t *testing.T
 		t.Error("a classical algorithm was refused as post-quantum")
 	}
 }
+
+// With the FIPS module active, a ceremony asking for an ML-DSA CA key is
+// refused up front, as minting it would be; ecdsa-p256 stays allowed.
+func TestRefuseUnvalidatedSignerCAKeyFollowsTheModule(t *testing.T) {
+	prev := pqcFIPSProbe
+	t.Cleanup(func() { pqcFIPSProbe = prev })
+	pqcFIPSProbe = func() bool { return true }
+	if err := RefuseUnvalidatedSignerCAKey("ml-dsa-65"); !errors.Is(err, ErrPQCNotFIPSValidated) {
+		t.Fatalf("ML-DSA CA key under FIPS = %v, want ErrPQCNotFIPSValidated", err)
+	}
+	if err := RefuseUnvalidatedSignerCAKey("ecdsa-p256"); err != nil {
+		t.Fatalf("ECDSA CA key under FIPS = %v", err)
+	}
+	pqcFIPSProbe = func() bool { return false }
+	if err := RefuseUnvalidatedSignerCAKey("ml-dsa-65"); err != nil {
+		t.Fatalf("ML-DSA CA key without FIPS = %v", err)
+	}
+}

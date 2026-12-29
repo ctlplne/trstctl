@@ -144,7 +144,22 @@ func TestArchiveLegalHoldsProjectWithTheirBucketEffects(t *testing.T) {
 		t.Fatalf("failed hold reads %+v", h)
 	}
 
-	if holds, err := s.ListArchiveLegalHolds(ctx, tenantB, 100); err != nil || len(holds) != 0 {
+	// Pages follow one another without repeating or skipping a hold.
+	first, err := s.ListArchiveLegalHolds(ctx, tenantA, "", 1)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("first page = %+v %v", first, err)
+	}
+	rest, err := s.ListArchiveLegalHolds(ctx, tenantA, first[0].ID, 10)
+	if err != nil || len(rest) != 1 || rest[0].ID == first[0].ID {
+		t.Fatalf("page after %s = %+v %v", first[0].ID, rest, err)
+	}
+	if none, err := s.ListArchiveLegalHolds(ctx, tenantA, rest[0].ID, 10); err != nil || len(none) != 0 {
+		t.Fatalf("page after the last hold = %+v %v", none, err)
+	}
+	if none, err := s.ListArchiveLegalHolds(ctx, tenantA, "00000000-0000-4000-8000-000000000000", 10); err != nil || len(none) != 0 {
+		t.Fatalf("page after an unknown hold = %+v %v", none, err)
+	}
+	if holds, err := s.ListArchiveLegalHolds(ctx, tenantB, "", 100); err != nil || len(holds) != 0 {
 		t.Fatalf("tenant B lists %+v %v", holds, err)
 	}
 	if _, err := s.GetArchiveLegalHold(ctx, tenantB, holdA); !errors.Is(err, pgx.ErrNoRows) {

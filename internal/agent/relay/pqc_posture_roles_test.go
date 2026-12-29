@@ -10,6 +10,7 @@ import (
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/orderedrollout"
 )
 
 // A104: posture work is claimable by the network role too, and a network
@@ -39,7 +40,7 @@ func TestNetworkRelayWithARollbackStoreKeepsItsClaimSet(t *testing.T) {
 		[]string{mtls.AgentRoleHost}, 4, 30); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{relay.KindPQCPosture, relay.KindPQCPostureRollback, relay.KindAgentSelfCheck}
+	want := []string{relay.KindPQCPosture, relay.KindPQCPostureRollback, relay.KindAgentSelfCheck, orderedrollout.JobObserve}
 	if len(host.asked) != 1 || !slices.Equal(host.asked[0], want) {
 		t.Fatalf("host agent without an exec profile asked for %v; want %v", host.asked, want)
 	}

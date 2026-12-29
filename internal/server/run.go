@@ -41,6 +41,7 @@ import (
 	"trstctl.com/trstctl/internal/leader"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/logging"
+	"trstctl.com/trstctl/internal/memlimit"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/notify"
 	notifyemail "trstctl.com/trstctl/internal/notify/email"
@@ -54,12 +55,14 @@ import (
 	"trstctl.com/trstctl/internal/outboundcred"
 	"trstctl.com/trstctl/internal/pluginhost"
 	"trstctl.com/trstctl/internal/privacy"
+	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/protocols/spiffe"
 	"trstctl.com/trstctl/internal/ratelimit"
 	"trstctl.com/trstctl/internal/secrets"
 	"trstctl.com/trstctl/internal/secretscan/validity"
 	"trstctl.com/trstctl/internal/secrettext"
 	"trstctl.com/trstctl/internal/signing"
+	"trstctl.com/trstctl/internal/stacksettings"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/telemetry"
 	"trstctl.com/trstctl/internal/tenantseal"
@@ -105,6 +108,23 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 	// failure log, for one) lands in the same structured stream at the configured
 	// level instead of the text handler at INFO.
 	slog.SetDefault(logger)
+	for name, meant := range config.MisspelledProcessEnv() {
+		logger.Warn("no trstctl program reads this variable, so it has no effect", slog.String("name", name), slog.String("did_you_mean", meant))
+	}
+	for _, unknown := range cfg.UnknownSettings {
+		logger.Warn("this name in the settings file is not a setting of this release and has no effect", slog.String("name", unknown.Name), slog.String("did_you_mean", unknown.Meant))
+	}
+	for _, notice := range cfg.RevocationNotices() {
+		logger.Warn(notice)
+	}
+	// An installation that already runs on its own database and event log is
+	// meant for real use: say in one place what is still an evaluation setting.
+	if found := cfg.EvaluationSettings(); len(found) > 0 && cfg.Postgres.Mode == config.PostgresExternal && cfg.NATS.Mode == config.NATSExternal {
+		logger.Warn("this installation still has evaluation settings; see "+config.ProductionGuide, slog.Any("settings", found))
+	}
+	if threshold := memlimit.Apply(); threshold > 0 {
+		logger.Info("the heap stays inside this container's memory limit", slog.Int64("bytes", threshold))
+	}
 	// Every certifying path runs the structural weak-key checks; build their
 	// one-time tables now, off the request path, so the first issuance after a
 	// start is not seconds slower than the rest.
@@ -127,7 +147,29 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 		return err
 	}
 
+	if err := cfg.ApplyRehearsalCopy(); err != nil {
+		return err
+	}
+	if cfg.RehearsalCopy.Enabled {
+		// The PostgreSQL that the copy runs is no outside system of the installation. A new
+		// release may not have it yet, so it is fetched before the way out closes.
+		if cfg.Postgres.Mode == config.PostgresBundled {
+			if err := fetchBundledPostgres(); err != nil {
+				return err
+			}
+		}
+		netsec.SetProcessEgressPolicy(rehearsalEgress{})
+		defer netsec.SetProcessEgressPolicy(nil)
+		logger.Warn("this is a rehearsal copy: it serves the console only where it says below, takes no agents or protocol clients, "+
+			"starts no schedules, sends nothing and refuses changes", slog.String("addr", cfg.Server.Addr))
+	}
 	if err := checkStartupDestinations(cfg); err != nil {
+		return err
+	}
+	if err := CheckAuthorizationSecretOutOfReach(cfg); err != nil {
+		return err
+	}
+	if err := CheckMetricsTokenFile(cfg.Server); err != nil {
 		return err
 	}
 	st, stopPG, err := openMigratedStore(ctx, cfg, logger, extraMigrations)
@@ -141,6 +183,13 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 			}
 		}
 	}()
+	for _, notice := range startupAlertNotices(ctx, cfg, st.AnyNotificationChannelEnabled, logger) {
+		logger.Warn(notice)
+	}
+	// Only a start that got this far writes files and uses up what a restore left to say.
+	stacksettings.Record(cfg, func(msg string) { logger.Warn(msg) }, func(msg string, err error) {
+		logger.Warn(msg, slog.String("error", err.Error()))
+	})
 	// The license is bound to this installation's ID, which lives in the
 	// database, so it loads only now (C0432).
 	lic, stopLicenseClock, err := loadInstallationLicense(ctx, cfg, st, license.TrustedKeys(), logger)
@@ -198,6 +247,9 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 				return err
 			}
 			deps.eventProtection = protection
+			if cfg.RehearsalCopy.Enabled {
+				deps.RehearsalCopy, deps.localAgent = true, nil
+			}
 			// Starting the service may create its internal HTTPS identity. Simply
 			// building dependencies must never create a private key in the cwd.
 			if setup := deps.FirstRun; setup != nil && setup.Eligible && setup.TLSEnabled {
@@ -231,6 +283,7 @@ func RunWithExtraMigrations(ctx context.Context, cfg *config.Config, extraMigrat
 			}
 			logger.Info("control plane assembled",
 				slog.String("addr", cfg.Server.Addr), slog.String("tls_mode", cfg.Server.TLS.Mode))
+			warnOfRestore(ctx, st, log, logger)
 
 			if err := configureSnapshotCadence(srv, cfg); err != nil {
 				_ = srv.shutdownForRun(ctx)
@@ -341,6 +394,20 @@ func loadConfiguredLicense(cfg *config.Config, trustedPubPEMs [][]byte) (*licens
 // RunLicenseInstallID prints nothing itself: it returns this installation's
 // ID, minting it when the database has none, for `trstctl license install-id`.
 func RunLicenseInstallID(ctx context.Context, cfg *config.Config) (string, error) {
+	if cfg.Postgres.Mode == config.PostgresBundled {
+		running, err := runningBundledPostgres(cfg.Postgres)
+		if err != nil {
+			return "", err
+		}
+		if running != "" {
+			st, err := store.Open(ctx, running)
+			if err != nil {
+				return "", fmt.Errorf("open store: %w", err)
+			}
+			defer st.Close()
+			return ensureInstallID(ctx, st)
+		}
+	}
 	logger := slog.New(slog.NewTextHandler(discardWriter{}, &slog.HandlerOptions{Level: slog.LevelError}))
 	st, stopPG, err := openMigratedStore(ctx, cfg, logger, nil)
 	if err != nil {
@@ -352,8 +419,13 @@ func RunLicenseInstallID(ctx context.Context, cfg *config.Config) (string, error
 			_ = stopPG()
 		}
 	}()
+	return ensureInstallID(ctx, st)
+}
+
+func ensureInstallID(ctx context.Context, st *store.Store) (string, error) {
 	candidate := license.BuiltinInstallID()
 	if candidate == "" {
+		var err error
 		if candidate, err = license.NewInstallID(); err != nil {
 			return "", err
 		}
@@ -398,7 +470,7 @@ func openMigratedStore(ctx context.Context, cfg *config.Config, logger *slog.Log
 	if err != nil {
 		return nil, nil, fmt.Errorf("postgres acquire timeout: %w", err)
 	}
-	dsn, stopPG, err := openDatastore(cfg.Postgres, logger)
+	dsn, stopPG, err := openDatastore(cfg, logger)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -434,7 +506,7 @@ func openMigratedStore(ctx context.Context, cfg *config.Config, logger *slog.Log
 				}
 				attrs := []any{"count", len(pending)}
 				if plan, err := st.UpgradePlan(admitted); err == nil {
-					attrs = startupUpgradeAttrs(plan)
+					attrs = startupUpgradeAttrs(plan, upgradeRecoveryMode(cfg))
 				}
 				logger.Info("applying pending database migrations", attrs...)
 			}
@@ -449,8 +521,22 @@ func openMigratedStore(ctx context.Context, cfg *config.Config, logger *slog.Log
 			}); err != nil {
 				return fmt.Errorf("migrate: %w; %s", err, failedUpgradeHint)
 			}
+			if len(pending) > 0 {
+				notices, err := pkiEngineNotices(admitted, st, time.Now())
+				if err != nil {
+					logger.Warn("could not read the PKI engine's recent use", "error", err.Error())
+				}
+				for _, notice := range notices {
+					logger.Warn("PKI engine clients after this upgrade", "code", notice.Code, "detail", notice.Detail)
+				}
+			}
 			if len(pending) > 0 || applied > 0 {
-				logger.Info("database schema ready", "applied", applied)
+				// The count covers the files of every feature, so it is not the version.
+				attrs := []any{"applied", applied}
+				if plan, err := st.UpgradePlan(admitted); err == nil {
+					attrs = append(attrs, "schema_version", plan.SchemaVersion)
+				}
+				logger.Info("database schema ready", attrs...)
 			}
 			return nil
 		})
@@ -601,6 +687,14 @@ func openAdminAuditSigningRuntime(ctx context.Context, cfg *config.Config) (runS
 	return openAuditSigningRuntimeFor(ctx, cfg, true)
 }
 
+// errSignerCustodyUnavailable marks a signer that did not start or would not
+// open its key store. It adds no words to the error.
+var errSignerCustodyUnavailable = silentMark{}
+
+type silentMark struct{}
+
+func (silentMark) Error() string { return "" }
+
 func openAuditSigningRuntimeFor(ctx context.Context, cfg *config.Config, attachLive bool) (runSigner, *jose.SigningKey, error) {
 	if cfg.Signer.Mode == config.SignerExternal && cfg.Audit.SigningKeyFile != "" {
 		if _, err := os.Lstat(cfg.Audit.SigningKeyFile); err == nil {
@@ -614,17 +708,20 @@ func openAuditSigningRuntimeFor(ctx context.Context, cfg *config.Config, attachL
 	}
 	runtime, err := openRunSigner(ctx, cfg, attachLive)
 	if err != nil {
-		return runSigner{}, nil, err
+		return runSigner{}, nil, fmt.Errorf("%w%w", errSignerCustodyUnavailable, err)
 	}
 	key, err := loadRunAuditSigningKey(ctx, runtime.signer, nil)
 	if err != nil {
 		runtime.Close()
-		return runSigner{}, nil, err
+		return runSigner{}, nil, fmt.Errorf("%w%w", errSignerCustodyUnavailable, err)
 	}
 	return runtime, key, nil
 }
 
 func buildSignTokenProvider(cfg *config.Config) (signing.SignTokenProvider, error) {
+	if cfg.Signer.Authority.Configured() {
+		return newApprovalAuthorityClient(cfg.Signer.Authority)
+	}
 	if cfg.Signer.AuthTokenCommand != "" {
 		return newSignTokenCommand(cfg.Signer.AuthTokenCommand), nil
 	}
@@ -642,23 +739,32 @@ func connectExternalSigner(ctx context.Context, cfg config.Signer) (SignerProvid
 	if err := applySignerCallTimeout(cfg); err != nil {
 		return nil, nil, err
 	}
-	var c *signing.Client
-	var err error
-	if cfg.MTLSEnabled() {
-		c, err = signing.DialReadyMTLS(ctx, cfg.MTLSAddress, mtls.SignerPeerConfig{
-			CertFile: cfg.MTLSCertFile, KeyFile: cfg.MTLSKeyFile,
-			PeerCAFile: cfg.MTLSPeerCAFile, PeerPinHex: cfg.MTLSPeerPin,
-		}, cfg.MTLSServerName, 10*time.Second)
-		if err != nil {
+	c, err := dialExternalSigner(ctx, cfg, 0)
+	if err != nil {
+		if cfg.MTLSEnabled() {
 			return nil, nil, fmt.Errorf("connect external signer over mTLS at %s: %w", cfg.MTLSAddress, err)
 		}
-	} else {
-		c, err = signing.DialReady(ctx, cfg.Socket, 30*time.Second)
-		if err != nil {
-			return nil, nil, fmt.Errorf("connect external signer at %s: %w", cfg.Socket, err)
-		}
+		return nil, nil, fmt.Errorf("connect external signer at %s: %w", cfg.Socket, err)
 	}
 	return signing.StaticProvider{C: c}, func() { _ = c.Close() }, nil
+}
+
+// dialExternalSigner waits up to wait for the external signer to report ready;
+// zero waits as long as a starting control plane does.
+func dialExternalSigner(ctx context.Context, cfg config.Signer, wait time.Duration) (*signing.Client, error) {
+	if cfg.MTLSEnabled() {
+		if wait == 0 {
+			wait = 10 * time.Second
+		}
+		return signing.DialReadyMTLS(ctx, cfg.MTLSAddress, mtls.SignerPeerConfig{
+			CertFile: cfg.MTLSCertFile, KeyFile: cfg.MTLSKeyFile,
+			PeerCAFile: cfg.MTLSPeerCAFile, PeerPinHex: cfg.MTLSPeerPin,
+		}, cfg.MTLSServerName, wait)
+	}
+	if wait == 0 {
+		wait = 30 * time.Second
+	}
+	return signing.DialReady(ctx, cfg.Socket, wait)
 }
 
 // applySignerCallTimeout binds the validated per-call signer deadline before
@@ -715,7 +821,9 @@ func startChildSigner(ctx context.Context, cfg *config.Config) (SignerProvider, 
 	if cfg.Signer.AllowInsecureDevNonLinux {
 		args = append(args, "--allow-insecure-dev-nonlinux")
 	}
+	started := reportSlowStart(slog.Default(), 15*time.Second, "the signing process", 2*time.Minute)
 	sup, err := signing.Supervise(ctx, signerBin, socket, args...)
+	started()
 	if err != nil {
 		managedKeysCleanup()
 		socketCleanup()
@@ -738,7 +846,7 @@ func childSignerSocket(configured string) (string, func(), error) {
 	if configured != "" {
 		return configured, func() {}, nil
 	}
-	dir, err := os.MkdirTemp("", "trstctl-sg-")
+	dir, err := privateSocketDirectory("trstctl-sg-", "signer.sock")
 	if err != nil {
 		return "", nil, fmt.Errorf("create private signer socket directory: %w", err)
 	}
@@ -967,6 +1075,13 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 	if err != nil {
 		return Deps{}, err
 	}
+	var responseWindow time.Duration
+	if raw := cfg.Notifications.Email.CertificateResponseWindow; raw != "" {
+		responseWindow, err = time.ParseDuration(raw)
+		if err != nil || responseWindow < time.Minute || responseWindow > 7*24*time.Hour {
+			return Deps{}, errors.New("invalid certificate response window")
+		}
+	}
 	ownershipAttestationCadence, err := ownershipAttestationCadenceFromConfig(cfg.Lifecycle)
 	if err != nil {
 		return Deps{}, err
@@ -1049,6 +1164,7 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		ManagedOfferingProviderTenantID: cfg.Server.ManagedOfferingProviderTenantID,
 		// J2: empty when the operator configured no backup directory, which the
 		// DR surface reports as "not configured" rather than as a failure.
+		UpgradeRecoveryMode:          upgradeRecoveryMode(cfg),
 		BackupDirectory:              cfg.Backup.Directory,
 		BackupVerifier:               backupVerifier.Verify,
 		CBOMTLSProbeOpenSSL:          cfg.CBOM.TLSProbeOpenSSL,
@@ -1073,7 +1189,6 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		ServiceNowBindings:     serviceNowBindingsFromConfig(cfg.ITSM.ServiceNow),
 		ApplicationTickets:     cfg.ITSM.ApplicationTickets,
 		CMDBCertificateExports: cfg.ITSM.ServiceNow.CertificateExports,
-		BillingSync:            cfg.Provider.BillingSync,
 		// AUD-10/12/13: none of these three was ever assigned in production, so
 		// seven served routes were permanently unavailable with no operator
 		// switch. One line because they are one decision — the surfaces that
@@ -1081,18 +1196,22 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		AttestedIssuance:                attestedIssuanceFromConfig(cfg.AttestedIssuance),
 		EphemeralIssuance:               ephemeralIssuanceFromConfig(cfg.EphemeralIssuance),
 		AgentBroker:                     agentBrokerFromConfig(cfg.AgentBroker),
-		PAM:                             pamFromConfig(cfg.PAM),
+		PAM:                             pamWithRecordingGap(cfg),
+		RecordingNotices:                cfg.RecordingNotices(),
 		OutboundEnvCredentialBindings:   outboundEnvCredentialBindingsFromConfig(cfg.OutboundEnvCredentialBindings),
 		LegacyOutboundEnvCredentialRefs: append([]string(nil), cfg.OutboundEnvCredentialRefs...),
 		TelemetryReporter:               outbound.telemetryReporter,
-		APIOptions:                      []api.Option{kubernetesCSRPostureFromConfig(st), kubernetesCertManagerPostureFromConfig(st), kubernetesTrustBundlePostureFromConfig(st), kubernetesTrustRolloutsFromConfig(st)},
+		PublicationBaseURL:              cfg.CA.PublicationBaseURL,
+		PublicationHTTPAddr:             cfg.CA.PublicationHTTPAddr,
+		RevocationNotices:               cfg.RevocationNotices(),
+		APIOptions:                      []api.Option{kubernetesCSRPostureFromConfig(st), kubernetesCertManagerPostureFromConfig(st), kubernetesNativeCertificatePostureFromConfig(st), kubernetesTrustBundlePostureFromConfig(st), kubernetesTrustRolloutsFromConfig(st)},
 		CACertFile:                      cfg.CA.CertFile, CAPublicCertFile: cfg.CA.PublicCertFile, LeafProfile: leafProfileFromConfig(cfg), TenantDNSNamespaces: cfg.CA.TenantDNSNamespaces, HierarchyRevocationBaseURL: cfg.CA.HierarchyRevocationBaseURL, CAHierarchyRequireRevocationPointers: cfg.CA.GovernanceModeValue() == config.GovernanceRegulated, RegulatedGovernance: cfg.CA.GovernanceModeValue() == config.GovernanceRegulated, CACeremonyMinApprovals: cfg.CA.CeremonyApprovalFloor(), CARolloverDraftBandMonths: cfg.CA.RolloverDraftBandMonths, APITokenMaxLifetime: apiTokenMaxLifetimeFromConfig(cfg), DefaultProfile: cfg.CA.DefaultProfile,
 		PolicyModule: cfg.CA.Policy.Module, EnablePolicyGate: cfg.CA.Policy.Enabled,
 		ABACModule: cfg.Auth.ABAC.Module, EnableABAC: cfg.Auth.ABAC.Enabled, ABACEnvironment: cfg.Auth.ABAC.Environment,
 		BreakglassCACertDER: breakglassCACertDER, BreakglassPublicKeyDER: breakglassPublicKeyDER, BreakglassOfflineKit: breakglassOfflineKit, BreakglassTenantID: cfg.Breakglass.TenantID,
 		BreakglassIssuer: breakglassIssuer, BreakglassCeremonies: breakglassCeremonies,
 		BreakglassRotation: breakglassRotation, BreakglassReconciler: breakglassReconciler,
-		RequireApproval: cfg.CA.Policy.RequireApproval, RequiredApprovals: cfg.CA.Policy.RequiredApprovals,
+		RequireApproval: cfg.CA.Policy.RequireApproval, RequiredApprovals: cfg.CA.EffectiveRequiredApprovals(),
 		AuditSigningKey: securityGuards.auditKey, AuditRetention: windows.auditRetention, AuditArchiveDir: cfg.Audit.ArchiveDir,
 		ComplianceReportRetention: windows.reportRetention, AuditAnchorInterval: auditAnchorIntervalFromConfig(cfg),
 		PrivacyRetentionEnabled: windows.privacyRetentionEnabled, PrivacyRetentionInterval: windows.privacyRetentionInterval,
@@ -1102,7 +1221,10 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		LifecycleAlertBefore:         windows.alertBefore,
 		LifecycleLeafValidity:        leafValidity,
 		OwnershipAttestationCadence:  ownershipAttestationCadence,
+		OwnershipLapseStopsRenewal:   cfg.OwnershipLapseStopsRenewal(),
 		NotificationChannels:         notificationChannels,
+		CertificateOwnerNotices:      cfg.Notifications.Email.CertificateOwnerNotices,
+		CertificateResponseWindow:    responseWindow,
 		NotificationTenantEgress:     cfg.Notifications.TenantPrivateEgress,
 		notificationChannelOwner:     notificationOwner,
 		CodeSigning:                  codeSigning,
@@ -1125,31 +1247,36 @@ func buildRunDepsWithCustody(ctx context.Context, cfg *config.Config, st *store.
 		OIDC: cfg.Auth.OIDC, SAML: cfg.Auth.SAML, LDAP: cfg.Auth.LDAP, Kerberos: cfg.Auth.Kerberos, NTLM: cfg.Auth.NTLM, SCIM: cfg.Auth.SCIM,
 		EnableSecretsAPI: vaultCompatRuntimeFromConfig(cfg), KEK: sec.kek, DeploymentKEK: deploymentKEK.rotation, DeploymentKEKOperatorTenantID: cfg.Secrets.KEKOperatorTenantID, TenantKeyDomainTenants: cfg.Secrets.TenantKeyDomainTenants, TenantKeyDomainMinRotationInterval: tenantKeyDomainMinRotationInterval(cfg),
 		// A1/V2: without this assignment the sealed keyring never ran in production.
-		TransitKeyringDir:           cfg.Transit.KeyringDir,
-		TenantCrypto:                tenantCrypto,
-		TenantRecoveryAccessFactory: tenantRecoveryAccessFactory,
-		IdempotencyResultProtector:  resultProtector,
-		IdempotencyResultMigrator:   resultMigrator,
-		IdempotencyResultFleetReady: cfg.Secrets.IdempotencyResultFleetReady,
-		TenantKeyDomains:            tenantKeyDomains,
-		SecretsAuthSecret:           sec.authSecret,
-		SecretsAuthTokenTenantID:    cfg.Secrets.AuthTokenTenantID,
-		DeletedSecretRetention:      deletedSecretRetentionFromConfig(cfg),
-		SecretsAuthTokenScopes:      append([]string(nil), cfg.Secrets.AuthTokenScopes...),
-		MachineAuthMethods:          withMachineCredentialReplayGuardLimit(machineAuthMethods, st, cfg.Secrets.MachineAuthSingleUseLimit),
-		MachineCredentialUseLimit:   cfg.Secrets.MachineAuthSingleUseLimit,
-		SecretScanWebhooks:          cfg.Secrets.ScanWebhooks,
-		SecretValidity:              secretValidityChecker(cfg.Secrets.ValidityChecks),
-		SecretScanGitleaksBin:       cfg.Secrets.GitleaksBin,
-		SecretScanRoots:             append([]string(nil), cfg.Secrets.ScanRoots...),
-		DriftRoots:                  append([]string(nil), cfg.Secrets.DriftRoots...),
-		EnableAISurface:             cfg.AI.EnableAPI, AIModel: aiModel, AIModelStatus: aiModelStatus,
+		TransitKeyringDir:               cfg.Transit.KeyringDir,
+		TenantCrypto:                    tenantCrypto,
+		TenantRecoveryAccessFactory:     tenantRecoveryAccessFactory,
+		IdempotencyResultProtector:      resultProtector,
+		IdempotencyResultMigrator:       resultMigrator,
+		IdempotencyResultFleetReady:     cfg.Secrets.IdempotencyResultFleetReady,
+		TenantKeyDomains:                tenantKeyDomains,
+		SecretsAuthSecret:               sec.authSecret,
+		SecretsAuthTokenTenantID:        cfg.Secrets.AuthTokenTenantID,
+		DeletedSecretRetention:          deletedSecretRetentionFromConfig(cfg),
+		SecretRotationSchedulerOff:      !cfg.Secrets.RotationSchedulerOn(),
+		SecretRotationSchedulerInterval: rotationSchedulerIntervalFromConfig(cfg),
+		SecretsAuthTokenScopes:          append([]string(nil), cfg.Secrets.AuthTokenScopes...),
+		MachineAuthMethods:              withMachineCredentialReplayGuardLimit(machineAuthMethods, st, cfg.Secrets.MachineAuthSingleUseLimit),
+		MachineCredentialUseLimit:       cfg.Secrets.MachineAuthSingleUseLimit,
+		UnboundedMachineAuth:            config.UnboundedMachineAuth(cfg.Secrets.MachineAuth),
+		SecretScanWebhooks:              cfg.Secrets.ScanWebhooks,
+		SecretValidity:                  secretValidityChecker(cfg.Secrets.ValidityChecks),
+		SecretScanGitleaksBin:           cfg.Secrets.GitleaksBin,
+		SecretScanRoots:                 append([]string(nil), cfg.Secrets.ScanRoots...),
+		DriftRoots:                      append([]string(nil), cfg.Secrets.DriftRoots...),
+		EnableAISurface:                 cfg.AI.EnableAPI, AIModel: aiModel, AIModelStatus: aiModelStatus,
 		AIMCPIdentity: cfg.AI.MCPIdentity, EnableMCPWriteTools: cfg.AI.MCPWriteTools, AIRateMax: cfg.AI.RateMax, AIRateWindow: cfg.AI.RateWindow(),
 		EnableAgentChannel: cfg.AgentChannel.Enabled, AgentChannelAddr: cfg.AgentChannel.Addr, AgentChannelPublicAddress: cfg.AgentChannel.PublicAddress, AgentHTTPRenewalAddr: cfg.AgentChannel.HTTPRenewalAddr, ESTMTLSAddr: cfg.Protocols.ESTMTLSAddr, ServerTLS: cfg.Server.TLS,
+		SignerPeer:             signerPeerFiles(cfg.Signer),
 		AgentClaimableJobKinds: cfg.AgentChannel.ClaimableJobKinds, AgentMaxLiveClaimsPerAgent: cfg.AgentChannel.MaxLiveClaimsPerAgent,
 		AgentUpgradePublisherKeyFile: cfg.AgentChannel.UpgradePublisherKeyFile,
+		AgentReleasesDir:             cfg.AgentChannel.ReleasesDir,
 		AgentCACertFile:              AgentCACertFile(cfg), AgentHeartbeatInterval: agentHeartbeatInterval(cfg), AgentChannelServerName: cfg.AgentChannel.ServerName,
-		AgentClockSkewWarning: agentClockSkewWarning(cfg), ProbeScannedCertificates: cfg.AgentChannel.ProbeScannedCertificates,
+		AgentClockSkewWarning: agentClockSkewWarning(cfg), AgentRenewExpiredFor: agentRenewExpiredFor(cfg), ProbeScannedCertificates: cfg.AgentChannel.ProbeScannedCertificates,
 	}, nil
 }
 
@@ -1433,6 +1560,10 @@ func kubernetesCSRPostureFromConfig(st *store.Store) api.Option {
 		return api.WithKubernetesCSRPosture(nil)
 	}
 	return api.WithKubernetesCSRPosture(st)
+}
+
+func kubernetesNativeCertificatePostureFromConfig(st *store.Store) api.Option {
+	return api.WithKubernetesNativeCertificatePosture(st)
 }
 
 func kubernetesCertManagerPostureFromConfig(st *store.Store) api.Option {
@@ -1850,6 +1981,8 @@ func (w runtimeWorker) Stop() {
 
 func leaderRuntimeWork(srv *Server) func(context.Context) {
 	return func(workCtx context.Context) {
+		srv.takeOverInterruptedWork(workCtx)
+		srv.wakeWaitingNotices(workCtx)
 		workers := []runtimeWorker{
 			// First run: the default organization and the one-time setup link.
 			startRuntimeWorker(workCtx, srv.RunFirstRun),
@@ -1861,17 +1994,21 @@ func leaderRuntimeWork(srv *Server) func(context.Context) {
 			startRuntimeWorker(workCtx, srv.RunApplicationSecretMutationReconciler),
 			startRuntimeWorker(workCtx, srv.RunIdempotencyGC),
 			startRuntimeWorker(workCtx, srv.RunOutboxGC),
+			startRuntimeWorker(workCtx, srv.RunActivityLedger),
 			startRuntimeWorker(workCtx, srv.RunVaultScratchGC),
 			startRuntimeWorker(workCtx, srv.RunOutboxReceiptReconciliation),
 			// A236-L4: deleted secrets kept past secrets.deleted_retention go.
 			startRuntimeWorker(workCtx, srv.RunDeletedSecretRetention),
 			startRuntimeWorker(workCtx, srv.RunProjectionTail),
+			startRuntimeWorker(workCtx, srv.RunCertificateReceiptUpkeep),
 			startRuntimeWorker(workCtx, srv.RunFederation),
 			startRuntimeWorker(workCtx, srv.RunOTLPAuditStream),
 			// J1/AUD-52: standing Splunk HEC and Sentinel feeds. This producer
 			// selects exact tenant audit ranges and records outbox intent only;
 			// the bounded audit-feed family performs every collector call.
 			startRuntimeWorker(workCtx, srv.RunAuditFeedScheduler),
+			// Every replica: questions about the change history answer from memory.
+			startRuntimeWorker(workCtx, srv.RunAuditHistoryWarmUp),
 			startRuntimeWorker(workCtx, srv.RunSetupReminders),
 			startRuntimeWorker(workCtx, srv.RunTelemetry),
 			startRuntimeWorker(workCtx, srv.RunDynamicLeaseWorker),
@@ -1890,6 +2027,9 @@ func leaderRuntimeWork(srv *Server) func(context.Context) {
 			startRuntimeWorker(workCtx, srv.RunSecretMoveClosure),
 			// A237: auto scoped secret syncs apply when their sources change.
 			startRuntimeWorker(workCtx, srv.RunScopedSyncReconciler),
+			// Due secret rotation schedules run on the leader, the same way
+			// POST /api/v1/secrets/rotation-schedules/run-due runs them.
+			startRuntimeWorker(workCtx, srv.RunSecretRotationScheduler),
 			// A265: a recorded switching import's certificates and owners are
 			// applied in bounded batches; without this line an import would
 			// stay recorded and never reach the inventory.
@@ -1900,6 +2040,8 @@ func leaderRuntimeWork(srv *Server) func(context.Context) {
 			startRuntimeWorker(workCtx, srv.RunAWSHoneyTrails),
 			// Q1: access review revoke decisions finish and close on evidence.
 			startRuntimeWorker(workCtx, srv.RunNHIReviewReconcile),
+			// The sources of open sign-ins are asked again when their time comes.
+			startRuntimeWorker(workCtx, srv.RunSignInChecks),
 			// X3: migration waves that require observed traffic advance on wire evidence or pause.
 			startRuntimeWorker(workCtx, srv.RunMigrationTrafficGate),
 			startRuntimeWorker(workCtx, srv.RunCRLScheduler),
@@ -1933,6 +2075,7 @@ func leaderRuntimeWork(srv *Server) func(context.Context) {
 			// rollout ever reaches — the exact defect class this backlog keeps
 			// finding.
 			startRuntimeWorker(workCtx, srv.RunAgentUpgradeCampaigns),
+			startRuntimeWorker(workCtx, srv.RunOrderedRollouts),
 			startRuntimeWorker(workCtx, srv.RunSnapshotWorker),
 			startRuntimeWorker(workCtx, srv.RunRestoreDrillScheduler),
 			// D2/D3: periodic endpoint re-verification. This line was missing, and
@@ -1941,6 +2084,7 @@ func leaderRuntimeWork(srv *Server) func(context.Context) {
 			// the acceptance criterion "a renewal that never lands is detected
 			// within one interval" could not be met by any running binary.
 			startRuntimeWorker(workCtx, srv.RunEndpointVerificationScheduler),
+			startRuntimeWorker(workCtx, srv.RunInstallationCheckScheduler),
 			// R1: CRL/OCSP endpoint freshness is an observation loop. Without
 			// this registered producer, the relay executor and health view remain
 			// library-only and no running binary ever asks an internal relay to look.
@@ -2042,6 +2186,10 @@ func startBackgroundRuntime(ctx context.Context, cfg *config.Config, srv *Server
 			spiffeListener, err = spiffe.ListenWorkloadAPI(path)
 		} else {
 			err = spiffe.PrepareWorkloadSocket(path)
+			if srv.protocolProfile != nil {
+				srv.protocolProfile.bindWorkloadAPI = func() (net.Listener, error) { return spiffe.ListenWorkloadAPI(path) }
+				srv.protocolProfile.serveWorkloadAPI = func(ln net.Listener) { srv.protocols.spiffe.activated = ln }
+			}
 		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("start enabled SPIFFE Workload API: %w", err)
@@ -2050,24 +2198,43 @@ func startBackgroundRuntime(ctx context.Context, cfg *config.Config, srv *Server
 	if _, port, _ := net.SplitHostPort(cfg.Server.Addr); port == "0" && srv.firstRun != nil {
 		srv.firstRun.listenerReady = make(chan struct{})
 	}
+	publicationListener, err := srv.listenPublicationHTTP()
+	if err != nil {
+		if spiffeListener != nil {
+			_ = spiffeListener.Close()
+		}
+		return nil, nil, err
+	}
+	// A rehearsal copy starts no worker that sends, schedules, listens or writes:
+	// every one of them would act on the original installation's behalf. Only the
+	// watch on its own signer runs, so that readiness stays truthful.
+	if cfg.RehearsalCopy.Enabled {
+		signer := startRuntimeWorker(ctx, srv.RunSignerMonitor)
+		return signer.Stop, make(chan error), nil
+	}
 	leaderCtx, stopLeader := context.WithCancel(ctx)
 	leaderDone := make(chan struct{})
 	if cfg.HA.LeaderElectionEnabled() {
-		elector := leader.New(st, leaderRuntimeWork(srv), leader.WithLogger(logger), leader.WithInterval(campaign))
+		name := replicaName(cfg.Server.Addr)
+		elector := leader.New(st, leaderRuntimeWork(srv), leader.WithLogger(logger), leader.WithInterval(campaign), leader.WithName(name))
+		srv.replica.set(name, elector)
 		go func() { defer close(leaderDone); elector.Run(leaderCtx) }()
 		logger.Info("leader election enabled; continuous background workers run on the elected leader only (RESIL-004)")
 	} else {
+		srv.replica.set(replicaName(cfg.Server.Addr), nil)
 		go func() { defer close(leaderDone); leaderRuntimeWork(srv)(leaderCtx) }()
 		logger.Info("leader election disabled; running continuous background workers on this single replica")
 	}
 	signerW := startRuntimeWorker(ctx, srv.RunSignerMonitor)
 	fleetW := startRuntimeWorker(ctx, srv.RunAgentFleetMonitor)
+	renewalW := startRuntimeWorker(ctx, srv.RunRenewalHealthMonitor)
 	runtimeFailure := make(chan error, 1)
 	srv.spiffeBoundListener = spiffeListener
 	srv.spiffeRuntimeFailure = runtimeFailure
 	spiffeW := startRuntimeWorker(ctx, srv.RunSPIFFE)
 	agentW := startRuntimeWorker(ctx, srv.RunAgentChannel)
 	agentHTTPRenewalW := startRuntimeWorker(ctx, srv.RunAgentHTTPRenewal)
+	publicationW := startRuntimeWorker(ctx, func(ctx context.Context) { srv.runPublicationHTTP(ctx, publicationListener) })
 	estMTLSW := startRuntimeWorker(ctx, srv.RunESTMTLS)
 	kmipW := startRuntimeWorker(ctx, srv.RunKMIP)
 	acmeEmailW := startRuntimeWorker(ctx, srv.RunACMEEmailIntake) // P15: RFC 8823 replies over SMTP
@@ -2083,9 +2250,11 @@ func startBackgroundRuntime(ctx context.Context, cfg *config.Config, srv *Server
 		<-leaderDone
 		signerW.Stop()
 		fleetW.Stop()
+		renewalW.Stop()
 		spiffeW.Stop()
 		agentW.Stop()
 		agentHTTPRenewalW.Stop()
+		publicationW.Stop()
 		estMTLSW.Stop()
 		kmipW.Stop()
 		acmeEmailW.Stop()
@@ -2106,9 +2275,8 @@ func logMountedSurfaces(srv *Server, logger *slog.Logger) {
 		logger.Info("served embedded-agent HTTP renewal mTLS listener mounted",
 			slog.String("addr", addr), slog.Bool("agent_ca_in_signer", srv.OutOfProcessAgentCA()))
 	}
-	if addr := srv.ESTMTLSAddr(); addr != "" {
-		logger.Info("served EST mutual-TLS listener mounted: /simplereenroll authenticates by the presented device certificate",
-			slog.String("addr", addr))
+	if addr := srv.PublicationHTTPAddr(); addr != "" {
+		logger.Info("publishing CRL, OCSP and CA certificates over plain HTTP", slog.String("addr", addr))
 	}
 	if addr := srv.KMIPAddr(); addr != "" {
 		logger.Info("served KMIP mTLS listener mounted", slog.String("addr", addr))
@@ -2117,7 +2285,7 @@ func logMountedSurfaces(srv *Server, logger *slog.Logger) {
 		logger.Info("served ACME email reply intake (SMTP, RFC 8823) mounted", slog.String("addr", addr))
 	}
 	if srv.apiAISurfaceServed() {
-		logger.Info("served AI/RCA/NL-query/MCP surface mounted (read-only, tenant-scoped)")
+		logger.Info(aiSurfaceMountedMessage(srv.apiAIWriteToolsServed()))
 	}
 	for _, worker := range srv.licensedBackgroundWorkers {
 		logger.Info("licensed background worker mounted", slog.String("worker", worker.Name()))
@@ -2139,8 +2307,13 @@ func serveRuntime(ctx context.Context, cfg *config.Config, srv *Server, logger *
 		close(f.listenerReady)
 	}
 	logger.Info("control plane listener bound", slog.String("addr", ln.Addr().String()))
+	// With an address of its own the published port, not this one, is what a browser opens.
+	if cfg.RehearsalCopy.Enabled && cfg.RehearsalCopy.Addr == "" {
+		_, port, _ := net.SplitHostPort(ln.Addr().String())
+		logger.Warn("open the rehearsal copy in a browser on this computer", slog.String("url", "https://localhost:"+port))
+	}
 	serveErr := make(chan error, 1)
-	go func() { serveErr <- serveControlPlane(httpSrv, ln, cfg.Server.TLS, os.Stderr) }()
+	go func() { serveErr <- serveControlPlane(httpSrv, ln, cfg.Server.TLS, os.Stderr, srv.servingWith) }()
 	var agentDone chan error
 	var stopAgent context.CancelFunc
 	if agent != nil {
@@ -2184,6 +2357,7 @@ func serveRuntime(ctx context.Context, cfg *config.Config, srv *Server, logger *
 	stopBackground()
 	shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
+	httpSrv.RegisterOnShutdown(srv.endLongReads)
 	_ = httpSrv.Shutdown(shutCtx)
 	return errors.Join(failure, srv.shutdownForRun(shutCtx))
 }
@@ -2217,6 +2391,12 @@ func agentHeartbeatInterval(cfg *config.Config) time.Duration {
 	return d
 }
 
+// agentRenewExpiredFor resolves agent_channel.renew_expired_for (already validated).
+func agentRenewExpiredFor(cfg *config.Config) time.Duration {
+	d, _ := cfg.AgentChannel.RenewExpiredForDuration()
+	return d
+}
+
 // agentClockSkewWarning resolves agent_channel.clock_skew_warning (already
 // validated), defaulting to config.DefaultAgentClockSkewWarning.
 func agentClockSkewWarning(cfg *config.Config) time.Duration {
@@ -2235,12 +2415,27 @@ func siblingBinary(name string) (string, error) {
 	return filepath.Join(filepath.Dir(exe), name), nil
 }
 
+// explainBundledPostgresFailure says what to do when the bundled database cannot run.
+// "initdb: no such file or directory" means the system lacks a library the bundled
+// binary needs, which is how the container image is built: it carries the control
+// plane alone.
+func explainBundledPostgresFailure(err error) error {
+	text := err.Error()
+	if !strings.Contains(text, "initdb") || !strings.Contains(text, "no such file or directory") {
+		return err
+	}
+	return fmt.Errorf("the bundled PostgreSQL cannot run on this system, which usually means this container image: it carries no database. "+
+		"Point trstctl at an external PostgreSQL with TRSTCTL_POSTGRES_MODE=external and TRSTCTL_POSTGRES_DSN, "+
+		"or start the Compose evaluation (docker compose -f deploy/docker/docker-compose.yml up -d --wait), which brings its own database: %w", err)
+}
+
 // openDatastore resolves the PostgreSQL datastore per config (R4.5). External mode
 // connects to a deployed cluster by DSN. Bundled mode starts the embedded
 // single-node Postgres for evaluation and returns a stop function (nil for
 // external). An invalid mode fails fast — there is no default that silently cannot
 // serve.
-func openDatastore(pg config.Postgres, logger *slog.Logger) (dsn string, stop func() error, err error) {
+func openDatastore(cfg *config.Config, logger *slog.Logger) (dsn string, stop func() error, err error) {
+	pg := cfg.Postgres
 	switch pg.Mode {
 	case config.PostgresExternal:
 		if pg.DSN == "" {
@@ -2251,17 +2446,46 @@ func openDatastore(pg config.Postgres, logger *slog.Logger) (dsn string, stop fu
 		if err := checkBundledPostgresUser(os.Geteuid()); err != nil {
 			return "", nil, err
 		}
+		if err := refuseBesideRunningServer(cfg.NATS); err != nil {
+			return "", nil, err
+		}
 		logger.Info("starting bundled single-node PostgreSQL for evaluation",
 			slog.String("data_dir", pg.DataDir),
 			slog.String("note", "production should run TRSTCTL_POSTGRES_MODE=external against a managed cluster"))
+		done := reportSlowStart(logger, 15*time.Second, "bundled PostgreSQL", bundledPGStartTimeout)
 		dsn, stop, err := startBundledPostgres(pg)
+		done()
 		if err != nil {
-			return "", nil, err
+			return "", nil, explainBundledPostgresFailure(err)
 		}
 		logger.Info("bundled PostgreSQL ready", slog.Int("port", bundledPort(pg)))
 		return dsn, stop, nil
 	default:
 		return "", nil, fmt.Errorf("server: invalid postgres.mode %q (want %q or %q)", pg.Mode, config.PostgresExternal, config.PostgresBundled)
+	}
+}
+
+// reportSlowStart says every so often that what is still starting, so nobody takes a slow first
+// start for one that hangs. The returned function ends the reports.
+func reportSlowStart(logger *slog.Logger, every time.Duration, what string, limit time.Duration) func() {
+	started, stop, ended := time.Now(), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				logger.Info(what+" is still starting",
+					slog.String("elapsed", time.Since(started).Round(time.Second).String()), slog.String("limit", limit.String()))
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-ended
 	}
 }
 
@@ -2375,4 +2599,47 @@ func tenantKeyDomainMinRotationInterval(cfg *config.Config) time.Duration {
 		return time.Hour
 	}
 	return interval
+}
+
+// warnOfRestore says once, at the first start after a restore, that the
+// deployment went back in time: in the log of this process and in the audit log
+// of every organization. The notice stays open for administrators until one of
+// them confirms it.
+func warnOfRestore(ctx context.Context, st *store.Store, log *events.Log, logger *slog.Logger) {
+	// The audit records come first: a start that cannot write them leaves the
+	// notice unlogged, and the next start writes them under the same event IDs.
+	if err := recordRestoreInAudit(ctx, st, log); err != nil {
+		logger.Warn("could not record the restore in the audit log; the next start tries again", slog.String("error", err.Error()))
+		return
+	}
+	notice, err := st.RestoreNoticeToLog(ctx)
+	if err != nil {
+		logger.Warn("could not read the restore notice", slog.String("error", err.Error()))
+		return
+	}
+	if notice == nil {
+		return
+	}
+	logger.Warn("this deployment was restored from a backup: whatever was revoked, removed or changed after the backup is undone; check it with the checklist in docs/disaster-recovery.md, section \"After a restore\"",
+		slog.Time("restored_to", notice.CutAt), slog.Time("restored_at", notice.RestoredAt))
+}
+
+func recordRestoreInAudit(ctx context.Context, st *store.Store, log *events.Log) error {
+	restored, err := st.UnloggedRestores(ctx)
+	if err != nil {
+		return err
+	}
+	for _, organization := range restored {
+		data, err := json.Marshal(projections.RestoreCompleted{CutAt: organization.CutAt.UTC(), RestoredAt: organization.RestoredAt.UTC()})
+		if err != nil {
+			return err
+		}
+		id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("restore-completed\x00"+organization.TenantID+"\x00"+
+			organization.RestoredAt.UTC().Format(time.RFC3339Nano))).String()
+		if _, err := log.Append(ctx, events.Event{ID: id, Type: projections.EventRestoreCompleted,
+			TenantID: organization.TenantID, Data: data}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

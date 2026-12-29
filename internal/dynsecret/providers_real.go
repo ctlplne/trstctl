@@ -28,8 +28,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
+	"trstctl.com/trstctl/internal/cloudanswer"
 	"trstctl.com/trstctl/internal/cloudhttp"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/dbdsn"
@@ -281,6 +283,16 @@ func (b *PostgresBackend) retireTwoUser(ctx context.Context, account string) err
 // signal; a busy server can take a moment to end the process.
 const postgresSessionExitWait = 10 * time.Second
 
+// Report only a typed permission refusal from this specific operation.
+// The server can include private details in its error text.
+type postgresSessionDenied struct{ cause error }
+
+func (postgresSessionDenied) Error() string {
+	return "dynsecret postgres: permission denied ending a retired session"
+}
+func (postgresSessionDenied) SafeDeliveryClass() string { return "postgres_session_termination_denied" }
+func (e postgresSessionDenied) Unwrap() error           { return e.cause }
+
 func terminatePostgresRoleSessions(ctx context.Context, conn *pgx.Conn, account string) error {
 	deadline := time.Now().Add(postgresSessionExitWait)
 	for pause := 20 * time.Millisecond; ; pause = min(2*pause, time.Second) {
@@ -310,6 +322,10 @@ func terminatePostgresRoleSessions(ctx context.Context, conn *pgx.Conn, account 
 			// The next list, rather than this flag, decides completion.
 			var sent bool
 			if err := conn.QueryRow(ctx, `SELECT pg_terminate_backend($1)`, pid).Scan(&sent); err != nil {
+				var pgErr *pgconn.PgError
+				if errors.As(err, &pgErr) && pgErr.Code == "42501" {
+					return postgresSessionDenied{cause: err}
+				}
 				return fmt.Errorf("dynsecret postgres: terminate retired session: %w", err)
 			}
 		}
@@ -418,6 +434,13 @@ func (b *PostgresBackend) CreateCredential(ctx context.Context, req GenerateRequ
 	return user, secretDSN, nil
 }
 
+// LeaseLeftoverRef names the login a lease creates at the target. A lease
+// whose creation failed may have left it there: the name is the one
+// CreateCredential derives from the lease, so nothing else can be removed.
+func (b *PostgresBackend) LeaseLeftoverRef(req GenerateRequest) (string, error) {
+	return scopedNameForRequest(b.usernamePrefix, req, 63, "_")
+}
+
 func (b *PostgresBackend) Close() {
 	if b.dsn != nil {
 		b.dsn.Destroy()
@@ -443,21 +466,45 @@ func (b *PostgresBackend) Revoke(ctx context.Context, ref string) error {
 		return err
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	// A decoy login's own database goes first, while the role still proves it.
+	var inherits bool
+	err = conn.QueryRow(ctx, `SELECT pg_has_role(oid, 'USAGE') FROM pg_catalog.pg_roles WHERE rolname=$1`, ref).Scan(&inherits)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("dynsecret postgres: lookup role: %w", err)
+	}
+	// Commit the login block separately. Failure to end a session or remove a
+	// dependent grant must never reopen the login on rollback.
+	account := pgQuoteIdent(ref)
+	if _, err := conn.Exec(ctx, "ALTER ROLE "+account+" NOLOGIN"); err != nil {
+		return fmt.Errorf("dynsecret postgres: disable login: %w", err)
+	}
+	if err := terminatePostgresRoleSessions(ctx, conn, ref); err != nil {
+		return err
+	}
+	// A decoy still needs its own database removed before its grants go away.
 	if err := dropDecoyDatabase(ctx, conn, ref); err != nil {
 		return err
 	}
-
-	var exists bool
-	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname=$1)`, ref).Scan(&exists); err != nil {
-		return fmt.Errorf("dynsecret postgres: lookup role: %w", err)
-	}
-	if !exists {
-		return nil
-	}
-	_, _ = conn.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename=$1`, ref)
-	if _, err := conn.Exec(ctx, "DROP OWNED BY "+pgQuoteIdent(ref)); err != nil {
-		return fmt.Errorf("dynsecret postgres: drop owned: %w", err)
+	if inherits {
+		if _, err := conn.Exec(ctx, "DROP OWNED BY "+account); err != nil {
+			return fmt.Errorf("dynsecret postgres: drop owned: %w", err)
+		}
+	} else {
+		// PostgreSQL 16 can give the creator ADMIN without INHERIT. Revoke
+		// the grants made by CreateCredential without assuming that role or
+		// asking for more privileges. DROP ROLE still refuses any dependency
+		// the issuer cannot remove, leaving a disabled account for a retry.
+		for _, scope := range []string{
+			"ALL PRIVILEGES ON ALL TABLES IN SCHEMA " + pgQuoteIdent(b.schema),
+			"USAGE ON SCHEMA " + pgQuoteIdent(b.schema),
+			"CONNECT ON DATABASE " + pgQuoteIdent(b.database),
+		} {
+			if _, err := conn.Exec(ctx, "REVOKE "+scope+" FROM "+account); err != nil {
+				return fmt.Errorf("dynsecret postgres: remove lease grants: %w", err)
+			}
+		}
 	}
 	if _, err := conn.Exec(ctx, "DROP ROLE IF EXISTS "+pgQuoteIdent(ref)); err != nil {
 		return fmt.Errorf("dynsecret postgres: drop role: %w", err)
@@ -2978,7 +3025,8 @@ func (b *AWSIAMBackend) callService(ctx context.Context, params map[string]strin
 			// limit for the one that falls back.
 			return nil, fmt.Errorf("%w: %w", errAWSIAMLimitExceeded, &cloudhttp.StatusError{StatusCode: resp.StatusCode})
 		default:
-			return nil, &cloudhttp.StatusError{StatusCode: resp.StatusCode}
+			return nil, &cloudhttp.StatusError{StatusCode: resp.StatusCode, Reason: cloudanswer.Reason(resp.StatusCode, resp.Header, raw,
+				[]byte(req.Header.Get("Authorization")), []byte(req.Header.Get("X-Amz-Security-Token")))}
 		}
 	}
 	return raw, nil

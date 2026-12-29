@@ -68,6 +68,7 @@ type controlPlaneRollbackCommand struct {
 	Connector              string          `json:"connector"`
 	Target                 string          `json:"target"`
 	TargetID               string          `json:"target_id"`
+	TargetRevision         string          `json:"target_revision"`
 	IdentityID             string          `json:"identity_id"`
 	TargetConfig           json.RawMessage `json:"target_config"`
 	PredecessorFingerprint string          `json:"predecessor_fingerprint"`
@@ -144,21 +145,40 @@ func (d *issuanceDispatcher) handleControlPlaneConnectorRollback(ctx context.Con
 
 	payload := connector.DeployPayload{
 		IdentityID: req.IdentityID, TargetID: req.TargetID, Connector: req.Connector, Target: req.Target,
-		TargetConfig: append(json.RawMessage(nil), req.TargetConfig...), TenantID: m.TenantID,
+		// The credential lease checks the approved snapshot even when the
+		// command already carries the config. Never substitute a later edit.
+		TargetRevision: req.TargetRevision,
+		TargetConfig:   append(json.RawMessage(nil), req.TargetConfig...), TenantID: m.TenantID,
 	}
 	if len(payload.TargetConfig) == 0 && req.TargetID != "" && d.store != nil {
-		configured, err := d.store.GetDeploymentTarget(ctx, m.TenantID, req.TargetID)
+		var configured store.DeploymentTarget
+		var err error
+		if req.TargetRevision != "" {
+			configured, err = d.store.GetDeploymentTargetRevision(ctx, m.TenantID, req.TargetID, req.TargetRevision)
+		} else {
+			configured, err = d.store.GetDeploymentTarget(ctx, m.TenantID, req.TargetID)
+		}
 		if err != nil {
 			return orchestrator.DeferDelivery(fmt.Errorf("server: load deployment target for rollback: %w", err))
 		}
 		payload.TargetRevision = configured.RevisionID
 		payload.TargetConfig = append(json.RawMessage(nil), configured.Config...)
 	}
+	if err := d.controlPlaneDeliveryKey(ctx, &payload); err != nil {
+		return err
+	}
 	effect := func(ctx context.Context) ([]byte, error) {
 		result, err := d.connectorRegistry.Rollback(ctx, payload, connector.Rollback{
 			Target: req.Target, PredecessorFingerprint: req.PredecessorFingerprint,
+			SoftwareKeyAllowed: payload.SoftwareKeyAllowed,
 		})
+		var keyRefusal *connector.KeyStorageError
 		switch {
+		case errors.As(err, &keyRefusal):
+			if recordErr := d.recordControlPlaneRefusal(ctx, m.TenantID, req.TargetID, m.IdempotencyKey, err); recordErr != nil {
+				return nil, errors.Join(err, recordErr)
+			}
+			return nil, refuse(connector.KeyRefusalPhrase+". "+keyRefusal.Reading.Words(), err)
 		case errors.Is(err, connector.ErrRollbackUnsupported):
 			return nil, refuse(transport.RollbackRefusedCannotRebind, err)
 		case errors.Is(err, connector.ErrRollbackNotConfigured):
@@ -173,6 +193,15 @@ func (d *issuanceDispatcher) handleControlPlaneConnectorRollback(ctx context.Con
 			}
 			return nil, err
 		case err != nil:
+			// An attempt that never contacted the provider releases the claim, so
+			// a rollback queued while the provider was unreachable still runs.
+			if reason, uncontacted := connector.NotContacted(err); uncontacted {
+				receipt.Detail = clipDeliveryDetail("the rollback stopped before contacting the provider, so nothing changed there and it is retried: " + reason)
+				if recordErr := d.recordConnectorDelivery(ctx, m.TenantID, receipt, servedstatus.ConnectorRollbackFailed, "rollback_not_started"); recordErr != nil {
+					err = errors.Join(err, recordErr)
+				}
+				return nil, orchestrator.ConfirmedNoMutation(orchestrator.NoRequestSent(err))
+			}
 			receipt.Detail = "the control plane reached the provider and the rollback did not succeed: " + transport.RollbackFailedAtTarget + " (" + err.Error() + ")"
 			if recordErr := d.recordConnectorDelivery(ctx, m.TenantID, receipt, servedstatus.ConnectorRollbackFailed, "rollback_failed"); recordErr != nil {
 				return nil, errors.Join(err, recordErr)

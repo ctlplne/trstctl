@@ -42,6 +42,24 @@ var ErrIdempotencyNotFound = errors.New("orchestrator: idempotent operation not 
 // second effect. The only safe answer is a 409 at the transport boundary.
 var ErrIdempotencyConflict = errors.New("orchestrator: idempotency key was already used for a different authenticated request")
 
+// refusedInput marks the error of a command whose input was refused.
+type refusedInput struct{ cause error }
+
+func (e refusedInput) Error() string { return e.cause.Error() }
+func (e refusedInput) Unwrap() error { return e.cause }
+
+// RefusedInput marks err as the refusal of a command's input, before the command did
+// anything. DoDurableEffectBound then gives the key back, so that the caller can correct the
+// input and send it with the same key, as after any other refused command.
+func RefusedInput(err error) error { return refusedInput{cause: err} }
+
+// freesDurableKey holds for an error that proves that a fresh durable claim has no effect to
+// recover: the receiver knows the key from another command, or refused the input.
+func freesDurableKey(err error) bool {
+	var refused refusedInput
+	return errors.Is(err, ErrIdempotencyConflict) || errors.As(err, &refused)
+}
+
 // ErrEffectIndeterminate means a callback/receiver may have succeeded, but no
 // completed result was durably recorded. Retrying the callback could duplicate a
 // mutation, so the safe direction is a named subsystem reconciler or operator
@@ -526,21 +544,29 @@ func isCredentialExchangeKey(key string) bool {
 // claimKey inserts the pending claim in its own short transaction.
 func (i *Idempotency) claimKey(ctx context.Context, tenantID, key, binding string) (bool, error) {
 	ctx = store.WithBookkeepingPool(ctx)
-	claimed := false
-	// The claim's BEGIN, setup and INSERT travel as one round trip; COMMIT
-	// follows once the result is seen (CI-L37 d′).
-	err := i.store.WithTenantFirst(ctx, tenantID,
+	tag, err := i.store.ExecTenant(ctx, tenantID,
 		`INSERT INTO idempotency_keys (tenant_id, key, status, request_binding)
 			 VALUES ($1, $2, 'pending', $3)
-			 ON CONFLICT (tenant_id, key) DO NOTHING`,
-		[]any{tenantID, key, binding}, func(tag pgconn.CommandTag, err error, _ store.TxStatements) error {
-			if err != nil {
-				return fmt.Errorf("orchestrator: claim idempotency key: %w", err)
-			}
-			claimed = tag.RowsAffected() == 1
-			return nil
-		})
-	return claimed, err
+			 ON CONFLICT (tenant_id, key) DO NOTHING`, tenantID, key, binding)
+	if err != nil {
+		return false, fmt.Errorf("orchestrator: claim idempotency key: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+type exclusiveClaimKey struct{}
+
+// WithExclusiveClaim says that the caller holds a fence under which every attempt of the
+// command of key runs. A claim on key that is still pending then belongs to an attempt that
+// ended without releasing it, with its process for example. It is taken over at once, and not
+// when it is so old that nobody can still own it.
+func WithExclusiveClaim(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, exclusiveClaimKey{}, key)
+}
+
+func claimsExclusively(ctx context.Context, key string) bool {
+	exclusive, _ := ctx.Value(exclusiveClaimKey{}).(string)
+	return exclusive != "" && exclusive == key
 }
 
 // awaitClaim reads a key another caller claimed: a completed claim replays, an
@@ -549,6 +575,7 @@ func (i *Idempotency) claimKey(ctx context.Context, tenantID, key, binding strin
 // enough to be taken over.
 func (i *Idempotency) awaitClaim(ctx context.Context, tenantID, key, binding string) (claimOutcome, string, []byte, error) {
 	ctx = store.WithBookkeepingPool(ctx)
+	exclusive := claimsExclusively(ctx, key)
 	deadline := time.Now().Add(pendingClaimWait)
 	backoff := 50 * time.Millisecond
 	for {
@@ -611,8 +638,8 @@ func (i *Idempotency) awaitClaim(ctx context.Context, tenantID, key, binding str
 		case "indeterminate":
 			return 0, "", nil, ErrEffectIndeterminate
 		case "pending":
-			if stale {
-				taken, err := i.takeOverStaleClaim(ctx, tenantID, key, binding)
+			if stale || exclusive {
+				taken, err := i.takeOverClaim(ctx, tenantID, key, binding, exclusive)
 				if err != nil {
 					return 0, "", nil, err
 				}
@@ -637,9 +664,9 @@ func (i *Idempotency) awaitClaim(ctx context.Context, tenantID, key, binding str
 	}
 }
 
-// takeOverStaleClaim re-stamps an abandoned pending claim for this caller, and
-// binds it to this caller's request (C0297).
-func (i *Idempotency) takeOverStaleClaim(ctx context.Context, tenantID, key, binding string) (bool, error) {
+// takeOverClaim re-stamps an abandoned pending claim for this caller, and
+// binds it to this caller's request (C0297). exclusive: see WithExclusiveClaim.
+func (i *Idempotency) takeOverClaim(ctx context.Context, tenantID, key, binding string, exclusive bool) (bool, error) {
 	ctx = store.WithBookkeepingPool(ctx)
 	taken := false
 	err := i.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -647,11 +674,11 @@ func (i *Idempotency) takeOverStaleClaim(ctx context.Context, tenantID, key, bin
 			`UPDATE idempotency_keys
 			    SET created_at = now(), request_binding = $3
 			  WHERE tenant_id = $1 AND key = $2
-			    AND status = 'pending' AND created_at < now() - $4::interval
-			    AND (request_binding = $3 OR (request_binding <> '' AND result_codec = 'raw-v0'))`,
-			tenantID, key, binding, pendingClaimStale.String())
+			    AND status = 'pending' AND ($5 OR created_at < now() - $4::interval)
+			    AND (request_binding = $3 OR (created_at < now() - $4::interval AND request_binding <> '' AND result_codec = 'raw-v0'))`,
+			tenantID, key, binding, pendingClaimStale.String(), exclusive)
 		if err != nil {
-			return fmt.Errorf("orchestrator: take over stale idempotency claim: %w", err)
+			return fmt.Errorf("orchestrator: take over abandoned idempotency claim: %w", err)
 		}
 		taken = tag.RowsAffected() == 1
 		return nil
@@ -696,26 +723,21 @@ func (i *Idempotency) executeClaim(ctx context.Context, tenantID, key, binding s
 	// through a burst's pool pressure (each attempt already waits the acquire
 	// window) before walling the claim.
 	var recordErr error
-	recordCtx := store.WithBookkeepingPool(ctx)
+	recordCtx := store.FlushCompletion(store.WithBookkeepingPool(ctx))
 	for attempt := 0; attempt < recordAttempts; attempt++ {
-		recorded := false
-		recordErr = i.store.WithTenantFirst(recordCtx, tenantID,
+		var tag pgconn.CommandTag
+		tag, recordErr = i.store.ExecTenant(recordCtx, tenantID,
 			`UPDATE idempotency_keys
 				    SET status = 'completed', result_codec = $4, result = $5, completed_at = now()
 				  WHERE tenant_id = $1 AND key = $2 AND request_binding = $3 AND status = 'pending'`,
-			[]any{tenantID, key, binding, codec, protected}, func(tag pgconn.CommandTag, err error, _ store.TxStatements) error {
-				if err != nil {
-					return fmt.Errorf("orchestrator: record idempotency result: %w", err)
-				}
-				recorded = tag.RowsAffected() == 1
-				return nil
-			})
+			tenantID, key, binding, codec, protected)
 		if recordErr == nil {
-			if !recorded {
-				return nil, ErrInProgress
+			if tag.RowsAffected() != 1 {
+				return i.recordMissingCompletion(recordCtx, tenantID, key, binding, codec, protected, out)
 			}
 			return append([]byte(nil), out...), nil
 		}
+		recordErr = fmt.Errorf("orchestrator: record idempotency result: %w", recordErr)
 		if ctx.Err() != nil {
 			break
 		}
@@ -727,9 +749,36 @@ func (i *Idempotency) executeClaim(ctx context.Context, tenantID, key, binding s
 	return nil, protectedIndeterminateError(recordErr)
 }
 
+// recordMissingCompletion answers for a command that took effect while its claim was gone: an
+// identical request that was refused released the key, which it shared with this one. The
+// completed row is written again, so that a retry replays this result instead of running the
+// command a second time. A row that exists already is another caller's, and is left alone.
+func (i *Idempotency) recordMissingCompletion(ctx context.Context, tenantID, key, binding, codec string, protected, out []byte) ([]byte, error) {
+	tag, err := i.store.ExecTenant(ctx, tenantID,
+		`INSERT INTO idempotency_keys (tenant_id, key, status, request_binding, result_codec, result, completed_at)
+		 VALUES ($1, $2, 'completed', $3, $4, $5, now())
+		 ON CONFLICT (tenant_id, key) DO NOTHING`, tenantID, key, binding, codec, protected)
+	if err != nil {
+		return nil, fmt.Errorf("orchestrator: record idempotency result: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return nil, ErrInProgress
+	}
+	return append([]byte(nil), out...), nil
+}
+
 // releaseClaim drops this caller's pending claim after fn failed, so a retry can
 // try the command again. It runs on a detached, bounded context: the release
 // must happen even when the request context is already gone.
+// ReleaseSettledEffect gives up the claim of an at-most-once effect whose outcome the caller
+// has since established at the receiver itself: a read showed that it was not applied.
+func (i *Idempotency) ReleaseSettledEffect(ctx context.Context, tenantID, key string) error {
+	if i == nil || i.store == nil {
+		return nil
+	}
+	return i.releaseClaim(ctx, tenantID, key, "")
+}
+
 func (i *Idempotency) releaseClaim(ctx context.Context, tenantID, key, binding string) error {
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
@@ -961,6 +1010,40 @@ func (i *Idempotency) LookupBound(ctx context.Context, tenantID, key, binding st
 		return nil, false, openErr
 	}
 	return plaintext, true, nil
+}
+
+// Retain returns the value kept under key, and keeps the one build computes when
+// there is none. build must have no effect besides its result: a value that is
+// computed and then not kept changed nothing, so there is no claim to take before it
+// and nothing to wall after it, as DoBound needs for an effect.
+func (i *Idempotency) Retain(ctx context.Context, tenantID, key, binding string, build func(context.Context) ([]byte, error)) ([]byte, error) {
+	if i == nil || i.memory != nil || i.store == nil || tenantID == "" || binding == "" || validateApplicationIdempotencyKey(key) != nil {
+		return i.DoBound(ctx, tenantID, key, binding, build) // which refuses what is incomplete
+	}
+	value, err := build(ctx)
+	if err != nil {
+		secret.Wipe(value)
+		return nil, err
+	}
+	codec, protected, err := i.protectResult(ctx, tenantID, key, binding, value)
+	if err != nil {
+		secret.Wipe(value)
+		return nil, err
+	}
+	defer secret.Wipe(protected)
+	tag, err := i.store.ExecTenant(store.WithBookkeepingPool(ctx), tenantID,
+		`INSERT INTO idempotency_keys (tenant_id, key, status, request_binding, result_codec, result, completed_at)
+			 VALUES ($1, $2, 'completed', $3, $4, $5, now())
+			 ON CONFLICT (tenant_id, key) DO NOTHING`, tenantID, key, binding, codec, protected)
+	if err != nil {
+		secret.Wipe(value)
+		return nil, fmt.Errorf("orchestrator: retain value: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		return value, nil
+	}
+	secret.Wipe(value)
+	return i.DoBound(ctx, tenantID, key, binding, build) // reads the one kept first
 }
 
 // DoBound runs fn at most once per (tenantID, key, binding) and replays the
@@ -1247,10 +1330,10 @@ func (i *Idempotency) doBoundMemory(
 			record.result = append([]byte(nil), protected...)
 		} else if (callbackSucceeded && wallProtectFailure) || errors.Is(err, ErrEffectIndeterminate) {
 			record.indeterminate = true
-		} else if !callbackSucceeded && created && record.persist && errors.Is(err, ErrIdempotencyConflict) {
+		} else if !callbackSucceeded && created && record.persist && freesDurableKey(err) {
 			// A durable receiver may reveal that a fresh cache claim belongs to
-			// the wrong canonical command after generic idempotency GC. That
-			// conflict proves this newly-created claim has no effect to recover.
+			// the wrong canonical command after generic idempotency GC, or refuse
+			// its input. Either proves this newly-created claim has no effect to recover.
 			// Remove only this call's still-uncompleted claim so the original
 			// command can recover from the receiver; every other durable failure
 			// remains bound for reconciliation.
@@ -1385,9 +1468,10 @@ func (i *Idempotency) DoDurableEffect(ctx context.Context, tenantID, key string,
 // any callback or credential-bearing result is opened.
 //
 // Like DoDurableEffect, fn MUST use an independently durable receiver keyed by
-// the same raw Idempotency-Key. Concurrent identical callers may reach that
-// receiver; the receiver must collapse them to one effect. Only the first
-// completed HTTP result becomes authoritative.
+// the same raw Idempotency-Key. One attempt at a time runs it (see durable_lease.go):
+// an identical request waits for that attempt's result, on this replica or another,
+// and runs fn itself only when the attempt ended without recording one. fn then finds
+// ResumesCommand in its context.
 func (i *Idempotency) DoDurableEffectBound(ctx context.Context, tenantID, key, binding string, fn func(context.Context) ([]byte, error)) ([]byte, error) {
 	if err := validateApplicationIdempotencyKey(key); err != nil {
 		return nil, err
@@ -1405,65 +1489,35 @@ func (i *Idempotency) DoDurableEffectBound(ctx context.Context, tenantID, key, b
 		return nil, errors.New("orchestrator: idempotency store is not configured")
 	}
 
+	// A callback that runs under this key already owns the command; it does not wait for
+	// itself.
+	if holdsDurableKey(ctx, tenantID, key) {
+		out, err := fn(ctx)
+		return i.finishDurableEffect(ctx, tenantID, key, binding, false, out, err)
+	}
+	claim, err := i.claimDurableKey(ctx, tenantID, key, binding, true)
+	if err != nil {
+		return nil, err
+	}
+	if claim.completed {
+		defer secret.Wipe(claim.result)
+		return i.openResult(ctx, tenantID, key, binding, claim.codec, claim.result)
+	}
+	return i.runDurableClaim(ctx, tenantID, key, claim, fn, func(out []byte, err error) ([]byte, error) {
+		return i.finishDurableEffect(ctx, tenantID, key, binding, claim.fresh, out, err)
+	})
+}
+
+// finishDurableEffect records the outcome of a durable command that this caller ran.
+func (i *Idempotency) finishDurableEffect(ctx context.Context, tenantID, key, binding string, claimed bool, out []byte, err error) ([]byte, error) {
 	var (
-		completed    bool
-		claimed      bool
 		storedResult []byte
 		resultCodec  string
 	)
 	defer func() { secret.Wipe(storedResult) }()
-	const bindDurableKey = `INSERT INTO idempotency_keys (tenant_id, key, status, request_binding)
-			 VALUES ($1, $2, 'bound', $3)
-			 ON CONFLICT (tenant_id, key) DO NOTHING`
-	err := i.store.WithTenantFirst(ctx, tenantID, bindDurableKey, []any{tenantID, key, binding}, func(tag pgconn.CommandTag, err error, tx store.TxStatements) error {
-		if err != nil {
-			return fmt.Errorf("orchestrator: bind durable key: %w", err)
-		}
-		if tag.RowsAffected() == 1 {
-			claimed = true
-			return nil
-		}
-
-		var status, storedBinding string
-		if err := tx.QueryRow(ctx,
-			`SELECT status, request_binding
-			   FROM idempotency_keys
-			  WHERE tenant_id = $1 AND key = $2`,
-			tenantID, key).Scan(&status, &storedBinding); err != nil {
-			return fmt.Errorf("orchestrator: load bound durable key: %w", err)
-		}
-		if !idempotencyBindingEqual(storedBinding, binding) {
-			return ErrIdempotencyConflict
-		}
-		switch status {
-		case "bound":
-			return nil
-		case "completed":
-			if err := tx.QueryRow(ctx,
-				`SELECT result_codec, result FROM idempotency_keys
-					  WHERE tenant_id = $1 AND key = $2 AND request_binding = $3`,
-				tenantID, key, binding).Scan(&resultCodec, &storedResult); err != nil {
-				return fmt.Errorf("orchestrator: load bound durable result: %w", err)
-			}
-			completed = true
-			return nil
-		case "indeterminate":
-			return ErrEffectIndeterminate
-		default:
-			return ErrInProgress
-		}
-	})
-	if err != nil {
-		return nil, err
-	}
-	if completed {
-		return i.openResult(ctx, tenantID, key, binding, resultCodec, storedResult)
-	}
-
-	out, err := fn(ctx)
 	if err != nil {
 		secret.Wipe(out)
-		if claimed && errors.Is(err, ErrIdempotencyConflict) {
+		if claimed && freesDurableKey(err) {
 			cleanupErr := i.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 				if _, deleteErr := tx.Exec(ctx,
 					`DELETE FROM idempotency_keys
@@ -1491,14 +1545,14 @@ func (i *Idempotency) DoDurableEffectBound(ctx context.Context, tenantID, key, b
 			    SET status = 'completed', result_codec = $4, result = $5, completed_at = now()
 			  WHERE tenant_id = $1 AND key = $2
 			    AND status = 'bound' AND request_binding = $3`
-	err = i.store.WithTenantFirst(ctx, tenantID, completeDurableKey, []any{tenantID, key, binding, codec, protected}, func(tag pgconn.CommandTag, err error, tx store.TxStatements) error {
-		if err != nil {
-			return fmt.Errorf("orchestrator: complete bound durable key: %w", err)
-		}
-		if tag.RowsAffected() == 1 {
-			return nil
-		}
-
+	tag, err := i.store.ExecTenant(store.FlushCompletion(ctx), tenantID, completeDurableKey, tenantID, key, binding, codec, protected)
+	if err != nil {
+		return nil, fmt.Errorf("orchestrator: complete bound durable key: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		return append([]byte(nil), out...), nil
+	}
+	err = i.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var status, storedBinding string
 		if err := tx.QueryRow(ctx,
 			`SELECT status, request_binding
@@ -1574,17 +1628,17 @@ func (i *Idempotency) DoPreparedDurableEffectBound(
 	if err != nil {
 		return nil, err
 	}
-	if claim.Completed {
-		if claim.ResultCodec == "" || len(claim.CompletedResult) == 0 {
+	// A restored or pre-fix completed outer row is not proof by itself. The receiver
+	// verifier reads the opened bytes again, so that a replay still matches the exact
+	// terminal receiver state and its current closed schema.
+	replay := func(codec string, protected []byte) ([]byte, error) {
+		if codec == "" || len(protected) == 0 {
 			return nil, errors.New("orchestrator: completed prepared durable claim has no protected result")
 		}
-		opened, err := i.openResult(ctx, tenantID, key, binding, claim.ResultCodec, claim.CompletedResult)
+		opened, err := i.openResult(ctx, tenantID, key, binding, codec, protected)
 		if err != nil {
 			return nil, err
 		}
-		// A restored or pre-fix completed outer row is not proof by itself. Re-run
-		// the receiver verifier over the opened bytes so replay must still match
-		// the exact terminal receiver state and its current closed schema.
 		if err := i.store.WithPrivacyTenantProjectionRepeatableRead(
 			ctx, tenantID, "completed prepared durable result verification", func(tx pgx.Tx) error {
 				return verifyTerminal(ctx, tx, opened)
@@ -1595,8 +1649,29 @@ func (i *Idempotency) DoPreparedDurableEffectBound(
 		}
 		return opened, nil
 	}
+	if claim.Completed {
+		return replay(claim.ResultCodec, claim.CompletedResult)
+	}
+	// prepare bound the key; only one attempt at a time may run its receiver.
+	held, err := i.claimDurableKey(ctx, tenantID, key, binding, false)
+	if err != nil {
+		return nil, err
+	}
+	if held.completed {
+		defer secret.Wipe(held.result)
+		return replay(held.codec, held.result)
+	}
+	return i.runDurableClaim(ctx, tenantID, key, held, fn, func(out []byte, err error) ([]byte, error) {
+		return i.finishPreparedDurableEffect(ctx, tenantID, key, binding, verifyTerminal, out, err)
+	})
+}
 
-	out, err := fn(ctx)
+// finishPreparedDurableEffect proves and records the outcome of a prepared command that
+// this caller ran.
+func (i *Idempotency) finishPreparedDurableEffect(
+	ctx context.Context, tenantID, key, binding string,
+	verifyTerminal func(context.Context, pgx.Tx, []byte) error, out []byte, err error,
+) ([]byte, error) {
 	if err != nil {
 		secret.Wipe(out)
 		return nil, err
@@ -1616,6 +1691,7 @@ func (i *Idempotency) DoPreparedDurableEffectBound(
 	defer secret.Wipe(storedResult)
 	err = i.store.WithPrivacyTenantProjectionRepeatableRead(
 		ctx, tenantID, "secret rotation scheduler aggregate completion", func(tx pgx.Tx) error {
+			storedResult, storedCodec, usedStored = nil, "", false
 			if err := verifyTerminal(ctx, tx, out); err != nil {
 				return err
 			}
@@ -1734,6 +1810,14 @@ func (i *Idempotency) DoAtMostOnceEffect(ctx context.Context, tenantID, key stri
 		return nil, errors.New("orchestrator: idempotency store is not configured")
 	}
 
+	return i.doAtMostOnce(ctx, tenantID, key, nil, fn)
+}
+
+// doAtMostOnce is the recorded half of DoAtMostOnceEffect. resumable, when set,
+// is the mark of a DoResumableEffect claim.
+func (i *Idempotency) doAtMostOnce(ctx context.Context, tenantID, key string, resumable *effectClaim,
+	fn func(context.Context) ([]byte, error),
+) ([]byte, error) {
 	var (
 		claimed     bool
 		result      []byte
@@ -1742,9 +1826,9 @@ func (i *Idempotency) DoAtMostOnceEffect(ctx context.Context, tenantID, key stri
 	defer func() { secret.Wipe(result) }()
 	err := i.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
-			`INSERT INTO idempotency_keys (tenant_id, key, status)
-			 VALUES ($1, $2, 'pending')
-			 ON CONFLICT (tenant_id, key) DO NOTHING`, tenantID, key)
+			`INSERT INTO idempotency_keys (tenant_id, key, status, result)
+			 VALUES ($1, $2, 'pending', $3)
+			 ON CONFLICT (tenant_id, key) DO NOTHING`, tenantID, key, resumable.held())
 		if err != nil {
 			return fmt.Errorf("orchestrator: claim at-most-once effect: %w", err)
 		}
@@ -1762,6 +1846,12 @@ func (i *Idempotency) DoAtMostOnceEffect(ctx context.Context, tenantID, key stri
 			return ErrIdempotencyConflict
 		}
 		if status != "completed" {
+			if resumable != nil && status == "pending" {
+				var err error
+				if claimed, err = takeOverUnsent(ctx, tx, tenantID, key, resumable.mark); err != nil || claimed {
+					return err
+				}
+			}
 			return existingAtMostOnceClaimError{}
 		}
 		if err := tx.QueryRow(ctx,
@@ -1784,10 +1874,23 @@ func (i *Idempotency) DoAtMostOnceEffect(ctx context.Context, tenantID, key stri
 		if len(out) == 0 && isConfirmedNoMutation(err) {
 			safe := noMutationSafeResult(err)
 			destroyDeliveryError(err)
-			if releaseErr := i.releaseClaim(ctx, tenantID, key, ""); releaseErr != nil {
+			releaseErr := error(nil)
+			if resumable != nil {
+				releaseErr = i.settleFailedClaim(ctx, tenantID, key, resumable, true)
+			} else {
+				releaseErr = i.releaseClaim(ctx, tenantID, key, "")
+			}
+			if releaseErr != nil {
 				return nil, classifiedEffectIndeterminate(releaseErr)
 			}
 			return nil, safe
+		}
+		if resumable != nil && !resumable.begun {
+			// The worker is alive and said something went wrong: the claim
+			// stays, as any unclear outcome does.
+			if keepErr := i.settleFailedClaim(ctx, tenantID, key, resumable, false); keepErr != nil {
+				err = errors.Join(err, keepErr)
+			}
 		}
 		secret.Wipe(out)
 		// Deliberately retain the pending claim: without a provider-native lookup,

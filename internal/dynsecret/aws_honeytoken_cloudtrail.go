@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"trstctl.com/trstctl/internal/cloudanswer"
 	"trstctl.com/trstctl/internal/cloudhttp"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
@@ -84,48 +85,11 @@ func (c *AWSHoneyCloudTrail) LookupManagementPage(ctx context.Context, keyID str
 	if !awsAccessKeyID.MatchString(keyID) || start.IsZero() || end.IsZero() || !start.Before(end) || end.Sub(start) > 90*24*time.Hour || len(nextToken) > 4096 {
 		return nil, "", errors.New("aws honeytoken: invalid CloudTrail lookup bounds")
 	}
-	payload := struct {
-		LookupAttributes []struct {
-			AttributeKey   string `json:"AttributeKey"`
-			AttributeValue string `json:"AttributeValue"`
-		} `json:"LookupAttributes"`
-		StartTime int64  `json:"StartTime"`
-		EndTime   int64  `json:"EndTime"`
-		Max       int    `json:"MaxResults"`
-		Next      string `json:"NextToken,omitempty"`
-	}{StartTime: start.Unix(), EndTime: end.Unix(), Max: 50, Next: nextToken}
-	payload.LookupAttributes = append(payload.LookupAttributes, struct {
-		AttributeKey   string `json:"AttributeKey"`
-		AttributeValue string `json:"AttributeValue"`
-	}{"AccessKeyId", keyID})
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return nil, "", err
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.query.endpoint+"/", bytes.NewReader(body))
-	if err != nil {
-		return nil, "", err
-	}
-	request.Header.Set("Content-Type", "application/x-amz-json-1.1")
-	request.Header.Set("X-Amz-Target", awsCloudTrailTarget)
-	c.query.signV4(request, body, c.query.now().UTC(), "cloudtrail")
-	response, err := c.query.doer.Do(request)
-	if err != nil {
-		return nil, "", fmt.Errorf("aws honeytoken: CloudTrail lookup: %w", err)
-	}
-	defer func() { _ = response.Body.Close() }()
-	limit := cloudhttp.MaxBodyBytes
-	if response.StatusCode/100 != 2 {
-		limit = cloudhttp.MaxErrorBytes
-	}
-	raw, err := secret.ReadBounded(response.Body, limit)
+	raw, err := c.lookup(ctx, "AccessKeyId", keyID, start, end, nextToken)
 	if err != nil {
 		return nil, "", err
 	}
 	defer secret.Wipe(raw)
-	if response.StatusCode/100 != 2 {
-		return nil, "", &cloudhttp.StatusError{StatusCode: response.StatusCode}
-	}
 	var page struct {
 		Events []struct {
 			ID         string  `json:"EventId"`
@@ -192,4 +156,52 @@ func boundedAWSHoneyText(value string, maximum int) string {
 		clean.WriteRune(r)
 	}
 	return clean.String()
+}
+
+// lookup sends one LookupEvents request for one attribute; the caller wipes the answer.
+func (c *AWSHoneyCloudTrail) lookup(ctx context.Context, attribute, value string, start, end time.Time, nextToken string) ([]byte, error) {
+	payload := struct {
+		LookupAttributes []struct {
+			AttributeKey   string `json:"AttributeKey"`
+			AttributeValue string `json:"AttributeValue"`
+		} `json:"LookupAttributes"`
+		StartTime int64  `json:"StartTime"`
+		EndTime   int64  `json:"EndTime"`
+		Max       int    `json:"MaxResults"`
+		Next      string `json:"NextToken,omitempty"`
+	}{StartTime: start.Unix(), EndTime: end.Unix(), Max: 50, Next: nextToken}
+	payload.LookupAttributes = append(payload.LookupAttributes, struct {
+		AttributeKey   string `json:"AttributeKey"`
+		AttributeValue string `json:"AttributeValue"`
+	}{attribute, value})
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.query.endpoint+"/", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Content-Type", "application/x-amz-json-1.1")
+	request.Header.Set("X-Amz-Target", awsCloudTrailTarget)
+	c.query.signV4(request, body, c.query.now().UTC(), "cloudtrail")
+	response, err := c.query.doer.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("aws honeytoken: CloudTrail lookup: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	limit := cloudhttp.MaxBodyBytes
+	if response.StatusCode/100 != 2 {
+		limit = cloudhttp.MaxErrorBytes
+	}
+	raw, err := secret.ReadBounded(response.Body, limit)
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode/100 != 2 {
+		defer secret.Wipe(raw)
+		return nil, &cloudhttp.StatusError{StatusCode: response.StatusCode, Reason: cloudanswer.Reason(response.StatusCode, response.Header, raw,
+			[]byte(request.Header.Get("Authorization")), []byte(request.Header.Get("X-Amz-Security-Token")))}
+	}
+	return raw, nil
 }

@@ -112,7 +112,7 @@ describe("module KPI strip (S-B3)", () => {
 
     renderAt("/certificates");
     await screen.findByRole("heading", { level: 1, name: "Certificates" });
-    await waitFor(() => expect(screen.getByText("CN=svc.example.test")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("svc.example.test")).toBeInTheDocument());
     // Inventory renders, but with no served health the KPI strip stays absent.
     expect(screen.queryByRole("region", { name: /Certificate Lifecycle module metrics/i })).not.toBeInTheDocument();
   });

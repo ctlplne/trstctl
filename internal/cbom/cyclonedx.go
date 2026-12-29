@@ -53,6 +53,58 @@ type CycloneDXAsset struct {
 	// reaches through its built-in default, and whose default it is (X2-L7).
 	ConfigSource   string
 	ProductVersion string
+	Facts          AssetFacts
+}
+
+// AssetFacts is what the inventory knows about an asset beside its cryptography:
+// when and by whom it was seen, how sure the fact is, and who answers for it. An
+// empty value means unknown and is left out of the document.
+type AssetFacts struct {
+	FirstSeen    time.Time
+	LastObserved time.Time
+	ObservedBy   string
+	// Evidence is EvidenceObserved, EvidenceRecorded, EvidenceImported or EvidenceInferred.
+	Evidence      string
+	Owner         string
+	Application   string
+	BusinessUnit  string
+	Environment   string
+	Status        string
+	PublicKeyHash string
+}
+
+// How sure a fact is: read from the thing itself, held as a record, taken from
+// another tool's bill, or following from a product's built-in default.
+const (
+	EvidenceObserved = "observed"
+	EvidenceRecorded = "recorded"
+	EvidenceImported = "imported"
+	EvidenceInferred = "inferred"
+)
+
+func (f AssetFacts) properties() []cdxProperty {
+	var out []cdxProperty
+	add := func(name, value string) {
+		if value != "" {
+			out = append(out, cdxProperty{Name: "trstctl:" + name, Value: value})
+		}
+	}
+	stamp := func(name string, at time.Time) {
+		if !at.IsZero() {
+			add(name, at.UTC().Format(time.RFC3339))
+		}
+	}
+	stamp("first_seen", f.FirstSeen)
+	stamp("last_observed", f.LastObserved)
+	add("observed_by", f.ObservedBy)
+	add("evidence", f.Evidence)
+	add("owner", f.Owner)
+	add("application", f.Application)
+	add("business_unit", f.BusinessUnit)
+	add("environment", f.Environment)
+	add("status", f.Status)
+	add("public_key_fingerprint", f.PublicKeyHash)
+	return out
 }
 
 // CycloneDXSupplement is what the export carries beside the inventory's
@@ -81,6 +133,10 @@ type CycloneDXCertificate struct {
 	NotAfter    time.Time
 	KeyRefs     []string
 	Locations   []string
+	// KeyPlaces are the places that hold this certificate's private key, when it is
+	// known to be at more than one.
+	KeyPlaces []string
+	Facts     AssetFacts
 }
 
 // CycloneDXKeyMaterial is a private key a host agent found in a keystore or a
@@ -97,6 +153,7 @@ type CycloneDXKeyMaterial struct {
 	Encrypted   bool
 	Weak        bool
 	Reasons     []string
+	Facts       AssetFacts
 }
 
 // CycloneDXLibrary is a crypto library a host agent identified, with whether
@@ -107,6 +164,7 @@ type CycloneDXLibrary struct {
 	Version  string
 	Location string
 	PQHybrid string
+	Facts    AssetFacts
 }
 
 // CycloneDXObservation is a handshake a network or TLS session observer saw:
@@ -120,6 +178,7 @@ type CycloneDXObservation struct {
 	CipherSuite string
 	Group       string
 	PQHybrid    bool
+	Facts       AssetFacts
 }
 
 // CycloneDXMeta is the export's identity: its serial number (a UUID the
@@ -292,6 +351,7 @@ func CycloneDXWith(assets []CycloneDXAsset, extra CycloneDXSupplement, meta Cycl
 			continue
 		}
 		component := cycloneDXComponent(a)
+		component.Properties = append(component.Properties, a.Facts.properties()...)
 		d := links.project(&component, a, meta.SpecVersion)
 		if len(d.Provides) > 0 || len(d.DependsOn) > 0 {
 			dependencies = append(dependencies, d)
@@ -317,27 +377,37 @@ func CycloneDXWith(assets []CycloneDXAsset, extra CycloneDXSupplement, meta Cycl
 				component.Hashes = []cdxHash{{Alg: "SHA-256", Content: digest}}
 			}
 		}
+		component.Properties = append(component.Properties, c.Facts.properties()...)
 		components = append(components, component)
 		for _, l := range c.Locations {
 			locations[l] = true
+		}
+		if len(c.KeyPlaces) > 0 {
+			components = append(components, cycloneDXSharedKey(c))
 		}
 	}
 	keys := append([]CycloneDXKeyMaterial(nil), extra.Keys...)
 	sort.Slice(keys, func(i, j int) bool { return keys[i].ID < keys[j].ID })
 	for _, k := range keys {
-		components = append(components, cycloneDXKeyMaterial(k))
+		component := cycloneDXKeyMaterial(k)
+		component.Properties = append(component.Properties, k.Facts.properties()...)
+		components = append(components, component)
 		locations[k.Location] = true
 	}
 	libraries := append([]CycloneDXLibrary(nil), extra.Libraries...)
 	sort.Slice(libraries, func(i, j int) bool { return libraries[i].ID < libraries[j].ID })
 	for _, l := range libraries {
-		components = append(components, cycloneDXLibrary(l))
+		component := cycloneDXLibrary(l)
+		component.Properties = append(component.Properties, l.Facts.properties()...)
+		components = append(components, component)
 		locations[l.Location] = true
 	}
 	observations := append([]CycloneDXObservation(nil), extra.Observations...)
 	sort.Slice(observations, func(i, j int) bool { return observations[i].ID < observations[j].ID })
 	for _, o := range observations {
-		components = append(components, cycloneDXObservation(o))
+		component := cycloneDXObservation(o)
+		component.Properties = append(component.Properties, o.Facts.properties()...)
+		components = append(components, component)
 		locations[o.Location] = true
 	}
 	refs := make([]string, 0, len(components))
@@ -427,6 +497,24 @@ func cycloneDXCertificate(c CycloneDXCertificate) CycloneDXAssetJS {
 	return out
 }
 
+// cycloneDXSharedKey is one private key that is at several places: a certificate
+// whose key an ordered rollout copied.
+func cycloneDXSharedKey(c CycloneDXCertificate) CycloneDXAssetJS {
+	out := CycloneDXAssetJS{
+		Type: "cryptographic-asset", BOMRef: "private-key:" + c.Fingerprint, Name: "private key of " + c.Subject,
+		CryptoProperties: &cdxCryptoProperties{AssetType: "related-crypto-material",
+			RelatedCryptoMaterialProperties: &cdxRelatedCryptoProperties{Type: "private-key"}},
+		Properties: []cdxProperty{
+			{Name: "trstctl:asset_kind", Value: "shared_private_key"},
+			{Name: "trstctl:certificate_fingerprint", Value: c.Fingerprint},
+		},
+	}
+	for _, place := range c.KeyPlaces {
+		out.Evidence.Occurrences = append(out.Evidence.Occurrences, cdxOccurrence{Location: place})
+	}
+	return out
+}
+
 // cycloneDXKeyMaterial is a private key a host agent found, as related
 // crypto material: its type, size and container format.
 func cycloneDXKeyMaterial(k CycloneDXKeyMaterial) CycloneDXAssetJS {
@@ -451,6 +539,9 @@ func cycloneDXKeyMaterial(k CycloneDXKeyMaterial) CycloneDXAssetJS {
 			{Name: "trstctl:encrypted", Value: strconv.FormatBool(k.Encrypted)},
 			{Name: "trstctl:strength", Value: map[bool]string{true: "weak", false: "unrated"}[k.Weak]},
 		},
+	}
+	if !k.Secret && store.CryptoKeyAlgorithmUnknown(string(AssetKeyFile), k.Algorithm) {
+		out.Properties = append(out.Properties, cdxProperty{Name: "trstctl:unknown_algorithm", Value: "true"})
 	}
 	if k.Fingerprint != "" {
 		out.Properties = append(out.Properties, cdxProperty{Name: "trstctl:public_key_fingerprint", Value: k.Fingerprint})
@@ -546,6 +637,10 @@ func cycloneDXComponent(a CycloneDXAsset) CycloneDXAssetJS {
 		{Name: "trstctl:strength", Value: a.Strength},
 		{Name: "trstctl:quantum_vulnerable", Value: strconv.FormatBool(a.QuantumVulnerable)},
 		{Name: "trstctl:out_of_policy", Value: strconv.FormatBool(a.OutOfPolicy)},
+	}
+	if store.CryptoKeyAlgorithmUnknown(a.Kind, a.Algorithm) {
+		// The two verdicts above say nothing about such a key.
+		c.Properties = append(c.Properties, cdxProperty{Name: "trstctl:unknown_algorithm", Value: "true"})
 	}
 	if a.KeyBits > 0 {
 		c.Properties = append(c.Properties, cdxProperty{Name: "trstctl:key_bits", Value: strconv.Itoa(a.KeyBits)})

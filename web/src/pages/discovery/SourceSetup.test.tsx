@@ -58,6 +58,7 @@ const catalog: DiscoveryCapabilityCatalog = {
     capability("azure_machine_identity"),
     capability("ssh"),
     capability("ssh_trust"),
+    capability("tls_inspection"),
     capability("adcs"),
     capability("cloud_certificate", [
       {
@@ -170,6 +171,30 @@ describe("typed discovery source setup", () => {
       created_at: "2026-08-25T00:00:00Z",
       updated_at: "2026-08-25T00:00:00Z",
     } satisfies DiscoverySource);
+  });
+
+  it("saves a firewall TLS inspection source with its relay and a key reference", async () => {
+    const user = userEvent.setup();
+    renderSetup();
+    await screen.findByText("What this source does");
+    await user.type(screen.getByRole("textbox", { name: "Source name" }), "Edge firewall rules");
+    await user.selectOptions(screen.getByRole("combobox", { name: "What should trstctl inspect?" }), "tls_inspection");
+    await user.type(screen.getByRole("textbox", { name: "Firewall management address" }), "https://fw.example.test");
+    await user.type(screen.getByRole("textbox", { name: "Stored API key reference" }), "secret://connectors/fw-api-key");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Network relay that reaches the firewall" }), "a2270000-0000-4000-8000-000000000001");
+    await user.click(screen.getByRole("button", { name: "Review exact plan" }));
+    await user.click(await screen.findByRole("button", { name: "Save source" }));
+    await waitFor(() =>
+      expect(apiMock.createDiscoverySource).toHaveBeenCalledWith({
+        name: "Edge firewall rules",
+        kind: "tls_inspection",
+        config: {
+          endpoint: "https://fw.example.test",
+          api_key_ref: "secret://connectors/fw-api-key",
+          relay_agent_id: "a2270000-0000-4000-8000-000000000001",
+        },
+      }),
+    );
   });
 
   it("reviews and saves one exact workload IAM check with unknown context and reference-only custody", async () => {

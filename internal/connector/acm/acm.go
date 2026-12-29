@@ -76,6 +76,11 @@ const (
 	maxRollbackPages = 50
 )
 
+// listedKeyTypes is every key algorithm ACM lists. ListCertificates without
+// this filter answers only the RSA 1024 and 2048 ones, so an ECDSA certificate
+// this connector imported would look absent.
+var listedKeyTypes = []string{"RSA_1024", "RSA_2048", "RSA_3072", "RSA_4096", "EC_prime256v1", "EC_secp384r1", "EC_secp521r1"}
+
 // Credentials are the AWS access credentials used to sign requests. SessionToken
 // is set for temporary (STS/role) credentials.
 //
@@ -264,9 +269,24 @@ func (c *Connector) deployToListener(ctx context.Context, sb connector.Sandbox, 
 	if fingerprint == "" {
 		fingerprint = connector.CertificateFingerprint(dep.CertPEM)
 	}
-	arn, err := c.importCertificate(ctx, sb, dep, "", []tag{{Key: FingerprintTag, Value: fingerprint}})
-	if err != nil {
-		return err
+	var arn string
+	if dep.Redelivery {
+		// ACM has no idempotency token for an import, so an earlier attempt whose
+		// answer was lost may have left this certificate in the account. Reuse it.
+		// Without the answer nothing is imported: a second copy would look like
+		// this one to every later lookup.
+		found, err := c.importedCertificate(ctx, sb, strings.ToLower(fingerprint))
+		if err != nil {
+			return fmt.Errorf("acm: look for the certificate an earlier attempt may have imported: %w", err)
+		}
+		arn = found
+	}
+	if arn == "" {
+		imported, err := c.importCertificate(ctx, sb, dep, "", []tag{{Key: FingerprintTag, Value: fingerprint}})
+		if err != nil {
+			return err
+		}
+		arn = imported
 	}
 	if err := c.pointListener(ctx, sb, arn); err != nil {
 		return fmt.Errorf("acm: point listener at the new certificate %s: %w", arn, err)
@@ -288,6 +308,24 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 	if want == "" {
 		return connector.ErrNoPredecessorInstalled
 	}
+	arn, err := c.importedCertificate(ctx, sb, want)
+	if err != nil {
+		return err
+	}
+	if arn == "" {
+		return connector.ErrNoPredecessorInstalled
+	}
+	if err := c.pointListener(ctx, sb, arn); err != nil {
+		return fmt.Errorf("acm: point listener back at the predecessor %s: %w", arn, err)
+	}
+	return nil
+}
+
+// importedCertificate is the ARN of the certificate a listener-mode deploy
+// imported for this fingerprint, or "" when the account has none. The
+// fingerprint tag finds it and reading the certificate back confirms it, since
+// anyone with tag rights could move a tag.
+func (c *Connector) importedCertificate(ctx context.Context, sb connector.Sandbox, want string) (string, error) {
 	var next string
 	// N0138: bound pages as well as items, and stop on a repeated token, so a
 	// target that answers with empty pages cannot hold the rollback open.
@@ -299,12 +337,12 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 			} `json:"CertificateSummaryList"`
 			NextToken string `json:"NextToken"`
 		}
-		in := map[string]any{"MaxItems": 100}
+		in := map[string]any{"MaxItems": 100, "Includes": map[string]any{"keyTypes": listedKeyTypes}}
 		if next != "" {
 			in["NextToken"] = next
 		}
 		if err := c.callACM(ctx, sb, amzPreviewTarget, in, &page); err != nil {
-			return err
+			return "", err
 		}
 		for _, summary := range page.CertificateSummaryList {
 			read++
@@ -312,7 +350,7 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 				Tags []tag `json:"Tags"`
 			}
 			if err := c.callACM(ctx, sb, "CertificateManager.ListTagsForCertificate", map[string]string{"CertificateArn": summary.CertificateArn}, &tags); err != nil {
-				return err
+				return "", err
 			}
 			tagged := false
 			for _, t := range tags.Tags {
@@ -323,22 +361,18 @@ func (c *Connector) Rollback(ctx context.Context, sb connector.Sandbox, rb conne
 			}
 			fingerprint, err := c.certificateFingerprint(ctx, sb, summary.CertificateArn)
 			if err != nil {
-				return err
+				return "", err
 			}
-			if fingerprint != want {
-				continue
+			if fingerprint == want {
+				return summary.CertificateArn, nil
 			}
-			if err := c.pointListener(ctx, sb, summary.CertificateArn); err != nil {
-				return fmt.Errorf("acm: point listener back at the predecessor %s: %w", summary.CertificateArn, err)
-			}
-			return nil
 		}
 		if next = page.NextToken; next == "" || seenTokens[next] {
 			break
 		}
 		seenTokens[next] = true
 	}
-	return connector.ErrNoPredecessorInstalled
+	return "", nil
 }
 
 // Readback reports the certificate a listener-mode target's listener serves

@@ -13,13 +13,13 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 )
 
-// TestRebuildPastOutboxRetentionQueuesNoDiscoveryRiskAlertAgainA237L4L2: an
-// urgent discovery finding queues one notification.risk alert when first
-// projected. The row is delivered and, a day later, reclaimed by the sweep;
+// TestRebuildPastOutboxRetentionQueuesNoDiscoveryRiskAlertAgainA237L4L2: a
+// scan that ends with an urgent discovery finding queues one notification.risk
+// message when first projected. The row is delivered and, a day later, reclaimed by the sweep;
 // a full rebuild re-derives the finding and queues no second alert (the
 // finding's own read-model row, which kept a live replay from alerting
-// twice, is rebuilt by the same replay). A finding appended but not yet
-// projected when the rebuild starts still alerts once.
+// twice, is rebuilt by the same replay). A scan that ended but was not yet
+// projected when the rebuild starts still reports once.
 func TestRebuildPastOutboxRetentionQueuesNoDiscoveryRiskAlertAgainA237L4L2(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
@@ -31,18 +31,27 @@ func TestRebuildPastOutboxRetentionQueuesNoDiscoveryRiskAlertAgainA237L4L2(t *te
 		late  = "a2374102-0000-4000-8000-000000000002"
 	)
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
-	finding := func(id, ref string, when time.Time) {
+	const lateRun = "a2374102-0000-4000-8000-0000000000f2"
+	finding := func(id, runID, ref string, when time.Time) {
 		t.Helper()
 		mustAppend(t, log, events.Event{
 			Type: projections.EventDiscoveryFindingRecorded, TenantID: tenantA, Time: when,
 			Data: mustJSONAUD96(t, projections.DiscoveryFindingRecorded{
-				ID: id, RunID: aud96RunID, SourceID: aud96SourceID,
+				ID: id, RunID: runID, SourceID: aud96SourceID,
 				Kind: "x509_certificate", Ref: ref, Provenance: "manual:shadow-inventory",
 				Fingerprint: "a237l4l2-" + id, RiskScore: 82, Metadata: json.RawMessage(`{"display_name":"` + ref + `"}`),
 			}),
 		})
 	}
-	finding(first, "shadow-ingress.a237l4l2.test:443", at)
+	endRun := func(runID string, when time.Time) {
+		t.Helper()
+		mustAppend(t, log, events.Event{
+			Type: projections.EventDiscoveryRunCompleted, TenantID: tenantA, Time: when,
+			Data: mustJSONAUD96(t, projections.DiscoveryRunCompleted{ID: runID, Status: "succeeded", Targets: 1, Discovered: 1}),
+		})
+	}
+	finding(first, aud96RunID, "shadow-ingress.a237l4l2.test:443", at)
+	endRun(aud96RunID, at.Add(time.Second))
 	if err := p.ProjectCatchUp(ctx, log); err != nil {
 		t.Fatal(err)
 	}
@@ -67,8 +76,8 @@ func TestRebuildPastOutboxRetentionQueuesNoDiscoveryRiskAlertAgainA237L4L2(t *te
 		}
 		return out
 	}
-	if got := alerts(); len(got) != 1 || got[0] != "urgent-risk:"+first {
-		t.Fatalf("first projection queued %q, want the finding's one alert", got)
+	if got := alerts(); len(got) != 1 || got[0] != "urgent-risk-run:"+aud96RunID+":none" {
+		t.Fatalf("first projection queued %q, want the scan's one message", got)
 	}
 	if tag, err := s.SystemPool().Exec(ctx,
 		`UPDATE outbox SET status = 'delivered', delivered_at = now() - interval '25 hours'
@@ -81,12 +90,17 @@ func TestRebuildPastOutboxRetentionQueuesNoDiscoveryRiskAlertAgainA237L4L2(t *te
 	if got := alerts(); len(got) != 0 {
 		t.Fatalf("after the sweep the outbox still holds %q", got)
 	}
-	finding(late, "shadow-egress.a237l4l2.test:443", at.Add(time.Minute))
+	mustAppend(t, log, events.Event{
+		Type: projections.EventDiscoveryRunQueued, TenantID: tenantA, Time: at.Add(time.Minute),
+		Data: mustJSONAUD96(t, projections.DiscoveryRunQueued{ID: lateRun, SourceID: aud96SourceID, RequestedBy: "test"}),
+	})
+	finding(late, lateRun, "shadow-egress.a237l4l2.test:443", at.Add(time.Minute+time.Second))
+	endRun(lateRun, at.Add(time.Minute+2*time.Second))
 	if err := p.Rebuild(ctx, log); err != nil {
 		t.Fatalf("rebuild: %v", err)
 	}
-	if got := alerts(); len(got) != 1 || got[0] != "urgent-risk:"+late {
-		t.Fatalf("the rebuild queued %q, want only the unprojected finding's alert", got)
+	if got := alerts(); len(got) != 1 || got[0] != "urgent-risk-run:"+lateRun+":none" {
+		t.Fatalf("the rebuild queued %q, want only the unprojected scan's message", got)
 	}
 	if _, err := s.GetDiscoveryFinding(ctx, tenantA, first); err != nil {
 		t.Fatalf("the rebuild lost the first finding: %v", err)

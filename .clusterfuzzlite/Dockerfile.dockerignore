@@ -7,6 +7,14 @@
 !.clusterfuzzlite/go-package-list.patch
 !internal/**/*.go
 !ee/**/*.go
+!ee/accessreviews/migrations/*.sql
+!ee/cmdbsync/migrations/*.sql
+!ee/adcsforests/migrations/*.sql
+!ee/appliancehsm/migrations/*.sql
+!ee/estate/migrations/*.sql
+!ee/pamcases/migrations/*.sql
+!ee/policyfleet/migrations/*.sql
+!ee/provider/migrations/*.sql
 !third_party/**/*.go
 !tools/**/*.go
 !internal/**/testdata/fuzz/Fuzz*/*
@@ -31,6 +39,7 @@
 !internal/crypto/crewjamsaml/go.sum
 
 # Public embedded inputs used by the packages and their test entry points.
+!ee/provider/migrations/*.sql
 !internal/agent/observe/testdata/x1l2r-dtls12-ipv4-fragments.pcap
 !internal/agent/observe/testdata/x1l2r-dtls12-ipv6-fragments.pcap
 !internal/agent/observe/testdata/x1l3-tls13-mlkem.pcap
@@ -46,6 +55,9 @@
 !internal/agent/sshkrl/testdata/ssh-keygen-sha256.krl
 !internal/agent/sshkrl/testdata/ssh-keygen-wildcard.krl
 !internal/agentid/delegation/store/migrations/*.sql
+!internal/cli/request_bodies.gen.json
+!internal/cli/sshkrljob/*
+!internal/config/known_env_names.txt
 !internal/connector/wasm/host/builtin.sha256
 !internal/connector/wasm/host/builtin.wasm.gz
 !internal/crypto/certinfo/testdata/der-whitespace/signature-09.pem

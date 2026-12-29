@@ -41,7 +41,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	port := freePort()
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).
 		Port(uint32(port)). // #nosec G115 -- bounded fixture/corpus value packing inside a test (CWE-190)
 		RuntimePath(dir + "/rt").
@@ -86,7 +86,7 @@ func newStore(t *testing.T) *store.Store {
 	// Per-test isolation: the package shares one database, so reset every
 	// tenant-scoped table (and the operational tables) between tests.
 	if _, err := s.SystemPool().Exec(ctx,
-		`TRUNCATE trstctl_recovery.restore_activity_tokens, trstctl_recovery.restore_markers,
+		`TRUNCATE trstctl_recovery.restore_activity_tokens, trstctl_recovery.restore_markers, trstctl_recovery.restore_notices,
 		          trstctl_recovery.raw_history_journal, trstctl_recovery.restore_outbox_pairs,
 		          trstctl_recovery.recovery_pair_proofs, trstctl_recovery.tenant_key_domain_snapshots,
 		          mdm_scep_nonce_fences, approved_target_event_fences, code_signing_operations,
@@ -97,17 +97,18 @@ func newStore(t *testing.T) *store.Store {
 		          slack_installs, pam_recording_uploads, pam_session_recording_chunks, pam_session_recordings,
 		          secret_rotation_schedule_ticks, secret_static_rotation_commands,
 		          install_state, setup_secrets, local_credentials, local_signin_attempts, local_credential_recovery_receipts,
-		          tenant_setup_preferences, tenant_local_signin_policy, webauthn_challenges, administrator_invitations, local_passkey_revocations, local_passkeys, local_passkey_accounts,
+		          tenant_setup_preferences, tenant_single_operator, tenant_local_signin_policy, webauthn_challenges, administrator_invitations, local_passkey_revocations, local_passkeys, local_passkey_accounts,
 		          tenants, tenant_key_domains, projection_tenant_quarantines, deployment_kek_domain, idempotency_keys, outbox, rate_limits,
 		          acme_nonces, acme_finalize_claims,
 		          enrollment_diagnostic_observations, enrollment_diagnostics, migration_runs,
 		          audit_feed_deliveries, audit_feed_destinations,
 		          owners, issuers, identities, identity_transitions, deployment_targets,
 		          acme_upstream_authorizations, acme_upstream_ari,
-		          agents, agent_certificate_bindings, agent_bootstrap_tokens, agent_job_receipts, agent_job_attempt_bindings, agent_job_operator_releases, agent_job_credential_redemptions, kubernetes_controller_posture, kubernetes_cluster_controllers, policy_bindings, tenant_members, attestations, api_tokens, certificates, certificate_metadata_watermarks, certificate_metadata_receipts,
+		          kubernetes_controller_posture, kubernetes_certificate_provenance,
+		          agents, agent_upgrade_campaigns, agent_certificate_bindings, agent_bootstrap_tokens, agent_job_receipts, agent_job_attempt_bindings, agent_job_operator_releases, agent_job_credential_redemptions, kubernetes_controller_posture, kubernetes_cluster_controllers, policy_bindings, tenant_members, sso_people, attestations, api_tokens, certificates, certificate_metadata_watermarks, certificate_metadata_receipts,
 		          ca_authorities, ca_signer_handle_claims, ca_key_ceremonies, ca_ceremony_approvals, ca_ceremony_effect_commands, ca_cross_sign_receipts, breakglass_issue_receipts, breakglass_authority_receipts,
 		          ca_issued_certs, ca_crls, ca_crl_parts, ca_ocsp_responders, ssh_keys, ct_watched_domains, ct_log_checkpoints,
-		          discovery_findings, notification_channels, notification_reads, notification_threshold_deliveries,
+		          discovery_findings, notification_channels, notification_reads, notification_responses, expiry_interim_responders, notification_threshold_deliveries,
 		          notification_test_operations, notification_delivery_receipts, discovery_runs, discovery_schedules, discovery_sources,
 			          pam_sessions, incident_executions, nhi_access_review_campaigns, nhi_access_review_items,
 			          crypto_assets, credentials, audit_checkpoints, certificate_profiles, secret_sync_workload_identity_sources, workload_attester_trust_sources,

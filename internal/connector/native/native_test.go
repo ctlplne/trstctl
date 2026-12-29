@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -150,5 +152,53 @@ func TestEnvoyTargetRequiresTokenAndHTTPSForRemoteEndpoints(t *testing.T) {
 		if _, err := native.DecodeTarget("envoy", json.RawMessage(raw)); err != nil {
 			t.Errorf("DecodeTarget refused %s: %v", raw, err)
 		}
+	}
+}
+
+// The keys trstctl reads from any target (the listener it checks after a
+// deploy) must not make the connector refuse the target: the control plane
+// decodes the same configuration the verification sweep reads.
+func TestDecodeTargetPassesOverPlatformKeys(t *testing.T) {
+	const verified = `,"deployment_route":"web-prod","verify_address":"lb.example.com:443","verify_server_name":"lb.example.com",` +
+		`"verify_private_egress_cidrs":["10.0.0.0/8"],"strict_chain":true,"observed_addresses":["203.0.113.7:443"]}`
+	for family, raw := range map[string]string{
+		"aws-acm":                 `{"endpoint":"https://acm.us-east-1.amazonaws.com","region":"us-east-1","access_key_id":"AKIDEXAMPLE","secret_access_key_ref":"secret://aws"}`,
+		"azure-keyvault":          `{"endpoint":"https://vault.vault.azure.net","bearer_token_ref":"secret://az"}`,
+		"gcp-certificate-manager": `{"endpoint":"https://certificatemanager.googleapis.com","project":"p","location":"global","bearer_token_ref":"secret://gcp"}`,
+		"kemp":                    `{"endpoint":"https://kemp.example.com","token_ref":"secret://kemp"}`,
+	} {
+		plain, err := native.DecodeTarget(family, json.RawMessage(raw))
+		if err != nil {
+			t.Fatalf("%s: %v", family, err)
+		}
+		checked, err := native.DecodeTarget(family, json.RawMessage(strings.TrimSuffix(raw, "}")+verified))
+		if err != nil {
+			t.Fatalf("%s with a verified listener was refused: %v", family, err)
+		}
+		if !reflect.DeepEqual(plain, checked) {
+			t.Fatalf("%s: the verification keys changed what the connector was given: %+v, want %+v", family, checked, plain)
+		}
+	}
+	// Which agent carries the work is not the connector's to ignore.
+	_, err := native.DecodeTarget("kemp", json.RawMessage(`{"endpoint":"https://kemp.example.com","token_ref":"secret://kemp","required_agent_id":"a"}`))
+	if refusal, refused := connector.RefusedTargetConfig(err); !refused || !strings.Contains(refusal, "required_agent_id") {
+		t.Fatalf("an agent assignment reached the control plane's connector: %v", err)
+	}
+}
+
+func TestUnknownFieldNamesTheKeyNothingReads(t *testing.T) {
+	config := map[string]any{"region": "us-east-1", "verify_address": "lb:443", "required_agent_id": "a", "allow_insecure_loopback": true, "zone": "x"}
+	field, accepted := native.UnknownField("aws-acm", config)
+	if field != "allow_insecure_loopback" || !slices.Contains(accepted, "listener_arn") || !slices.IsSorted(accepted) {
+		t.Fatalf("unknown field = %q accepted = %v", field, accepted)
+	}
+	delete(config, "allow_insecure_loopback")
+	delete(config, "zone")
+	if field, _ := native.UnknownField("aws-acm", config); field != "" {
+		t.Fatalf("a field trstctl reads was named unknown: %q", field)
+	}
+	// A family an agent carries keeps its own, wider schema.
+	if field, _ := native.UnknownField("fortigate", map[string]any{"bind_to": "admin"}); field != "" {
+		t.Fatalf("a relay field was named unknown: %q", field)
 	}
 }

@@ -108,8 +108,9 @@ func TestServedCertificateRevocationRequiresConfiguredIndependentReview(t *testi
 				status, refusal := secretsReqKey(t, h, http.MethodPost, route, actor, "review-"+batch.path+"-"+batch.field, map[string]any{
 					batch.field: []string{batch.value}, "reason": reason,
 				})
-				if status != http.StatusForbidden || !strings.Contains(string(refusal), "dual control") || !strings.Contains(string(refusal), "independent approval") {
-					t.Fatalf("%s %s before review returned %d, want a dual control refusal", batch.path, batch.field, status)
+				if status != http.StatusForbidden || !strings.Contains(string(refusal), "dual control") || !strings.Contains(string(refusal), "needs a second person") ||
+					!strings.Contains(string(refusal), `"code":"certificate_approval_required"`) || !strings.Contains(string(refusal), `"approval_request_id":"`) {
+					t.Fatalf("%s %s before review returned %d %s, want a refusal that names the approval request it waits for", batch.path, batch.field, status, refusal)
 				}
 				check("issued", 0)
 				if n := exactRevocationOutboxCount(t, h); n != 0 {

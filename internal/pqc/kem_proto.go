@@ -9,7 +9,7 @@ import (
 	signerpb "trstctl.com/trstctl/internal/signing/proto"
 )
 
-// KEMAlgorithmFromProto maps the neutral licensed algorithm slots in the KEM RPC
+// KEMAlgorithmFromProto maps the neutral algorithm slots in the KEM RPC
 // context. These slots are context-scoped: the signing key factory maps the same
 // wire slots to signing algorithms, while the KEM custody RPC maps them to ML-KEM.
 func KEMAlgorithmFromProto(protoAlg signerpb.Algorithm) (crypto.Algorithm, error) {

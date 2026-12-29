@@ -8,10 +8,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { messagesFile, repoRoot, sourceRoots } from "../edition.mjs";
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(scriptDirectory, "..");
-const i18nRoot = path.resolve(webRoot, "src", "i18n");
 const check = process.argv.includes("--check");
 
 const locales = ["en-US"];
@@ -59,35 +59,53 @@ function literalEntries(file, variableName, valueSelector) {
   return entries;
 }
 
-const messagesFile = path.resolve(i18nRoot, "messages.ts");
-const messages = literalEntries(messagesFile, "messages", (initializer, key) => {
-  const descriptor = unwrap(initializer);
-  if (!ts.isObjectLiteralExpression(descriptor)) {
-    throw new Error(`${messagesFile}: descriptor for ${JSON.stringify(key)} must be an object literal`);
-  }
-  const defaultProperty = descriptor.properties.find(
-    (property) => ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) && property.name.text === "defaultMessage",
-  );
-  if (!defaultProperty || !ts.isPropertyAssignment(defaultProperty)) {
-    throw new Error(`${messagesFile}: descriptor for ${JSON.stringify(key)} has no defaultMessage`);
-  }
-  const value = unwrap(defaultProperty.initializer);
-  if (!ts.isStringLiteralLike(value)) {
-    throw new Error(`${messagesFile}: defaultMessage for ${JSON.stringify(key)} must be a string literal`);
-  }
-  return value.text;
-});
-const orderedKeys = [...messages.keys()];
+/** The ordered messages of one catalog source. */
+function readMessages(file) {
+  return literalEntries(file, "messages", (initializer, key) => {
+    const descriptor = unwrap(initializer);
+    if (!ts.isObjectLiteralExpression(descriptor)) {
+      throw new Error(`${file}: descriptor for ${JSON.stringify(key)} must be an object literal`);
+    }
+    const defaultProperty = descriptor.properties.find(
+      (property) => ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) && property.name.text === "defaultMessage",
+    );
+    if (!defaultProperty || !ts.isPropertyAssignment(defaultProperty)) {
+      throw new Error(`${file}: descriptor for ${JSON.stringify(key)} has no defaultMessage`);
+    }
+    const value = unwrap(defaultProperty.initializer);
+    if (!ts.isStringLiteralLike(value)) {
+      throw new Error(`${file}: defaultMessage for ${JSON.stringify(key)} must be a string literal`);
+    }
+    return value.text;
+  });
+}
 
-function generateEnglishRuntime() {
+function generateEnglishRuntime(messages) {
+  const orderedKeys = [...messages.keys()];
+  // Keep the one-byte prefix lengths together. Interleaving them with
+  // suffixes breaks up repeated terms before the browser transfer is compressed.
+  let prefixLengths = "";
   let previous = "";
-  const keys = orderedKeys.map((key) => {
+  const suffixes = orderedKeys.map((key) => {
     let shared = 0;
     while (shared < previous.length && shared < key.length && previous[shared] === key[shared]) shared++;
     if (shared >= 64) throw new Error(`runtime catalog key prefix exceeds one-byte encoding: ${key}`);
     previous = key;
-    return `${String.fromCharCode(35 + shared)}${key.slice(shared)}`;
+    prefixLengths += String.fromCharCode(35 + shared);
+    return key.slice(shared);
   });
+  // Separating the generated hexadecimal endings keeps unrelated hashes
+  // from breaking up repeated words in the startup download. Reattach each
+  // ending before the next entry uses this key as its prefix.
+  const markers = ["@", "%", "~", "^", "¤"].filter((marker) => suffixes.every((suffix) => !suffix.endsWith(marker)));
+  if (markers.length < 2) throw new Error("runtime catalog needs two unused hash markers");
+  let endings = "";
+  const stems = suffixes.map((suffix) =>
+    suffix.replace(/(?:[0-9a-f]{10}|[0-9a-f]{6})$/, (ending) => {
+      endings += ending;
+      return ending.length === 10 ? markers[0] : markers[1];
+    }),
+  );
   const values = orderedKeys.map((key) => messages.get(key));
   // A single string avoids thousands of quoted array-entry wrappers in the
   // shipped bundle. Pick a separator absent from this exact catalog; fail
@@ -103,26 +121,48 @@ function generateEnglishRuntime() {
     "",
     "// Production needs message IDs and values, but not translator descriptions.",
     "// prettier-ignore",
-    `const compressedMessageKeys = ${packed(keys, ["|", "¤", "§", "¶", "⌁", "◊"])};`,
+    `const prefixLengths = ${JSON.stringify(prefixLengths)};`,
+    "// prettier-ignore",
+    `const messageSuffixes = ${packed(stems, ["|", "¤", "§", "¶", "⌁", "◊"])};`,
+    "// prettier-ignore",
+    `const keyEndings = ${JSON.stringify(endings)};`,
+    "let offset = 0;",
     "export const orderedMessageKeys: string[] = [];",
-    "for (const encoded of compressedMessageKeys) {",
-    "  const shared = encoded.charCodeAt(0) - 35;",
+    "for (let index = 0; index < messageSuffixes.length; index++) {",
+    "  const shared = prefixLengths.charCodeAt(index) - 35;",
     '  const previous = orderedMessageKeys[orderedMessageKeys.length - 1] ?? "";',
-    "  orderedMessageKeys.push(previous.slice(0, shared) + encoded.slice(1));",
+    "  const stem = messageSuffixes[index];",
+    `  const length = stem.endsWith(${JSON.stringify(markers[0])}) ? 10 : stem.endsWith(${JSON.stringify(markers[1])}) ? 6 : 0;`,
+    "  const suffix = length ? stem.slice(0, -1) + keyEndings.slice(offset, offset + length) : stem;",
+    "  offset += length;",
+    "  orderedMessageKeys.push(previous.slice(0, shared) + suffix);",
     "}",
     "",
     "// One value for each ID above. The generator enforces exact ordering.",
     "// prettier-ignore",
-    `export const defaultMessageValues = ${packed(values, ["¤", "§", "¶", "⌁", "◊", "|"])};`,
+    // Prefer a single UTF-8 byte between values. The collision check in
+    // packed() selects a different separator if translations use it.
+    `export const defaultMessageValues = ${packed(values, ["~", "^", "¤", "§", "¶", "⌁", "◊", "|"])};`,
     "",
   ].join("\n");
 }
 
 let stale = false;
-const outputs = locales.map((locale) => ({
-  outputFile: path.resolve(i18nRoot, `catalog.${locale}.runtime.gen.ts`),
-  generated: generateEnglishRuntime(),
-}));
+// One runtime catalog beside each catalog source, so that the Core's never holds a sentence of the paid screens.
+const sources = sourceRoots().map((root) => ({ file: messagesFile(root), messages: readMessages(messagesFile(root)) }));
+const seen = new Set();
+for (const { file, messages } of sources) {
+  for (const key of messages.keys()) {
+    if (seen.has(key)) throw new Error(`${path.relative(repoRoot, file)}: ${JSON.stringify(key)} is already in the Core catalog`);
+    seen.add(key);
+  }
+}
+const outputs = sources.flatMap(({ file, messages }) =>
+  locales.map((locale) => ({
+    outputFile: path.join(path.dirname(file), `catalog.${locale}.runtime.gen.ts`),
+    generated: generateEnglishRuntime(messages),
+  })),
+);
 
 for (const { outputFile, generated } of outputs) {
   if (check) {

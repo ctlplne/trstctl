@@ -319,7 +319,7 @@ func openConfiguredEventSourceWithCustodyBeforeOpen(ctx context.Context, cfg *co
 func restoreEventIngressOptionWithCustody(st *store.Store, access func() tenantseal.Access,
 	projector ...func() *projections.Projector,
 ) events.OpenOption {
-	return events.WithAppendAdmission(restoreEventIngressAdmissionWithCustody(st, access, projector...))
+	return events.WithStagingAppendAdmission(restoreEventIngressAdmissionWithCustody(st, access, projector...))
 }
 
 // CustodyValidatedEventIngressOption lets an isolated local harness use the
@@ -423,7 +423,11 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 		run := func(tx pgx.Tx) error {
 			owned := admitted
 			if st.HasKeyStateOwnerContext(admitted) {
-				if err := st.RequireKeyStateOwnerTx(admitted, tx, event.TenantID, store.KeyStateShared); err != nil {
+				require := st.RequireKeyStateOwnerHandle // WithRestoreEventIngress asks PostgreSQL
+				if st.HasKeyStateSnapshotEvent(admitted) {
+					require = st.RequireKeyStateOwnerTx
+				}
+				if err := require(admitted, tx, event.TenantID, store.KeyStateShared); err != nil {
 					return err
 				}
 			} else {
@@ -433,13 +437,24 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 					return err
 				}
 			}
-			return st.WithRestoreEventIngress(owned, event.TenantID, event.ID, event.Type,
+			// A quarantined tenant is refused before anything is published. The check
+			// also queues this writer behind the tenant's others, so it comes before
+			// the event's identity and the log's position are read.
+			quarantine := &store.TenantQuarantineCheck{}
+			//
+			// The start of the append commits while the event is staged; every publication
+			// below waits for it first.
+			prepared := store.WithIngressStartBeside(store.WithTenantQuarantineCheck(owned, quarantine))
+			return st.WithRestoreEventIngress(prepared, event.TenantID, event.ID, event.Type,
 				func(ingress context.Context) error {
-					quarantined, err := st.ProjectionTenantQuarantinedTx(ingress, tx, event.TenantID)
-					if err != nil {
-						return store.RestoreActivityNoEffect(err)
+					if !quarantine.Done {
+						quarantined, err := st.ProjectionTenantQuarantinedTx(ingress, tx, event.TenantID)
+						if err != nil {
+							return store.RestoreActivityNoEffect(err)
+						}
+						quarantine.Done, quarantine.Quarantined = true, quarantined
 					}
-					if quarantined {
+					if quarantine.Quarantined {
 						return store.RestoreActivityNoEffect(errProjectionTenantQuarantined)
 					}
 					var current tenantseal.Access
@@ -455,12 +470,15 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 					if _, found, err := events.IngressEventByID(ingress, event.ID); err != nil {
 						return store.RestoreActivityNoEffect(err)
 					} else if found {
+						if err := st.IngressStarted(ingress); err != nil {
+							return err
+						}
 						var publishErr error
 						published, publishErr = publish(ingress)
 						if publishErr != nil {
 							return publishErr
 						}
-						return settleAcknowledgedCommandProjection(ingress, st, tx, event)
+						return settleAcknowledgedCommandProjection(ingress, st, tx, event, false)
 					}
 					position, err := events.IngressObserveAppendStream(ingress, event.TenantID)
 					if err != nil {
@@ -472,14 +490,13 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 					candidate := event
 					candidate.Sequence = position.Sequence() + 1
 					var stageErr error
+					staged := stageCore || previewProtectedCore && projector.ProtectedStagingReady()
 					if stageCore {
 						stageErr = projector.StagePreappendTx(ingress, tx, candidate)
+					} else if staged {
+						stageErr = projector.StageProtectedPreappendTx(ingress, tx, candidate)
 					} else if previewProtectedCore {
-						if projector.ProtectedStagingReady() {
-							stageErr = projector.StageProtectedPreappendTx(ingress, tx, candidate)
-						} else {
-							stageErr = projector.PreviewProtectedCoreTx(ingress, tx, candidate)
-						}
+						stageErr = projector.PreviewProtectedCoreTx(ingress, tx, candidate)
 					} else if previewRegistration {
 						stageErr = projector.PreviewTenantRegistrationTx(ingress, tx, candidate)
 					} else {
@@ -487,6 +504,9 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 					}
 					if stageErr != nil {
 						return store.RestoreActivityNoEffect(stageErr)
+					}
+					if err := st.IngressStarted(ingress); err != nil {
+						return err
 					}
 					published, err = events.IngressAtStreamPosition(ingress, event.TenantID, position, publish)
 					if errors.Is(err, events.ErrAppendPositionChanged) {
@@ -501,13 +521,13 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 						!bytes.Equal(published.Data, candidate.Data) || !reflect.DeepEqual(published.Actor, candidate.Actor) {
 						return store.RestoreActivityNoEffect(events.ErrAppendPositionChanged)
 					}
-					return settleAcknowledgedCommandProjection(ingress, st, tx, event)
+					return settleAcknowledgedCommandProjection(ingress, st, tx, event, staged)
 				})
 		}
-		if found, err := st.UseTenantEventTx(admitted, event.TenantID, run); found || err != nil {
+		if found, err := st.StageTenantEventTx(admitted, event.TenantID, run); found || err != nil {
 			return err
 		}
-		return st.WithTenantProjection(admitted, event.TenantID, run)
+		return st.WithTenantEventProjection(admitted, event.TenantID, run)
 	})
 	return published, err
 }
@@ -520,11 +540,17 @@ func admitStagedTenantEvent(ctx context.Context, st *store.Store, projector *pro
 // projects the event and settles it. Leaving the ingress start open instead
 // would block every tenant key-domain and restore operation with nothing
 // left to resolve it.
-func settleAcknowledgedCommandProjection(ctx context.Context, st *store.Store, tx pgx.Tx, event events.Event) error {
-	if err := st.SettleCommandProjectionTx(ctx, tx, event.TenantID, event.ID); err != nil {
-		return store.RestoreActivityTerminal(err)
+//
+// staged says that tx holds the event's projection, and with it the lock which makes the
+// catch-up of the read model wait for tx. Without one, as for an audit entry, the catch-up
+// reads the log on its own and can be first on a busy server. It has then applied the event
+// in full, and nothing of it is left for tx to do.
+func settleAcknowledgedCommandProjection(ctx context.Context, st *store.Store, tx pgx.Tx, event events.Event, staged bool) error {
+	err := st.SettleCommandProjectionTx(ctx, tx, event.TenantID, event.ID)
+	if err == nil || !staged && errors.Is(err, store.ErrCommandProjectionReplayed) {
+		return nil
 	}
-	return nil
+	return store.RestoreActivityTerminal(err)
 }
 
 // stagedPublishProofTimeout bounds the post-failure proof below. It runs on a
@@ -638,7 +664,7 @@ func restoreEventIngressOptionsWithJournal(st *store.Store, access func() tenant
 		events.WithIngressWireStage(func(ctx context.Context, _ events.Event, wireHash string) error {
 			return st.StageEventIngressCandidateWire(ctx, wireHash)
 		}),
-		events.WithAppendAdmission(func(admitCtx context.Context, event events.Event,
+		events.WithStagingAppendAdmission(func(admitCtx context.Context, event events.Event,
 			publish func(context.Context) (events.Event, error),
 		) (events.Event, error) {
 			if err := validateKnownCoreIngress(event); err != nil {

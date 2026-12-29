@@ -12,6 +12,8 @@ func TestConnectorSubstrateRejectsArbitrarySignalsAndReadbackPaths(t *testing.T)
 	repo := filepath.Clean(filepath.Join("..", ".."))
 	target := filepath.Join(repo, "tools", "dodcensus", "substrates", "connector_target.py")
 	const source = `
+import base64
+import json
 import pathlib
 import runpy
 import sys
@@ -21,6 +23,100 @@ sys.dont_write_bytecode = True
 ns = runpy.run_path(sys.argv[1])
 State = ns["State"]
 
+cloud_list = ns["cloud_list_reply"]
+azure_list = "/certificates?api-version=7.4&maxresults=1"
+google_list = "/v1/projects/dod-project/locations/global/certificates?pageSize=1"
+assert cloud_list("connector.azurekv", azure_list) == b'{"value":[]}'
+assert cloud_list("connector.gcpcm", google_list) == b'{"certificates":[]}'
+assert cloud_list("connector.azurekv", azure_list.replace("maxresults=1", "maxresults=2")) is None
+assert cloud_list("connector.gcpcm", google_list.replace("dod-project", "other")) is None
+assert cloud_list("connector.gcpcm", google_list.replace("pageSize=1", "pageSize=100")) is None
+for entry, path in [("connector.azurekv", azure_list), ("connector.gcpcm", google_list)]:
+    with tempfile.TemporaryDirectory() as folder:
+        state = State(entry, pathlib.Path(folder))
+        assert not ns["auth_ok"](state, "GET", {}, path, b"")
+        before = state.effect_digest()
+        state.record("GET", path, {}, b"")
+        assert state.effect_digest() == before
+        assert not state.passed(), "a list alone is not a deployment"
+
+from urllib.parse import urlencode
+
+with tempfile.TemporaryDirectory() as folder:
+    for entry, paths in ns["BINDING_READS"].items():
+        state = State(entry, pathlib.Path(folder))
+        before = state.effect_digest()
+        for path in paths:
+            assert not ns["auth_ok"](state, "GET", {}, path, b"")
+            assert state.binding_reply(path + "/wrong") is None
+            assert state.binding_reply(path)
+        assert before == state.effect_digest()
+        assert not state.binding_proof()
+        assert not state.passed()
+
+    state = State("connector.f5", pathlib.Path(folder))
+    assert state.binding_reply(ns["F5_PROFILE"])
+    before = state.effect_digest()
+    assert not state.binding_write("PATCH", ns["F5_PROFILE"], b'{"certKeyChain":[]}')
+    assert state.binding_write("PATCH", ns["F5_PROFILE"],
+        b'{"certKeyChain":[{"name":"default","cert":"new.crt","key":"new.key"}]}')
+    assert before != state.effect_digest()
+    assert not state.binding_proof()
+    assert b"new.crt" in state.binding_reply(ns["F5_PROFILE"])
+    assert not state.binding_proof(), "nobody asked where the key in use is held"
+    state.preview_reads.add(ns["F5_KEY"])
+    assert state.binding_proof()
+
+    # The issuers arrive first, in a file of their own; the certkey names what a client gets.
+    state = State("connector.netscaler", pathlib.Path(folder))
+    def upload(name, text):
+        content = base64.b64encode(f"-----BEGIN CERTIFICATE-----\n{text}\n-----END CERTIFICATE-----\n".encode()).decode()
+        state.record("POST", "/nitro/v1/config/systemfile", {}, json.dumps({"systemfile": {"filename": name, "filecontent": content}}).encode())
+    def bind(name):
+        return state.binding_write("POST", "/nitro/v1/config/sslcertkey?action=update",
+            json.dumps({"sslcertkey": {"certkey": "dod-target", "cert": name}}).encode())
+    upload("dod-target-0123-chain.crt", "aXNzdWVy")
+    assert not bind("dod-target-0123.crt"), "a certkey for a file that is not there"
+    upload("dod-target-0123.crt", "bGVhZg==")
+    assert bind("dod-target-0123.crt")
+    assert b"bGVhZg==" in state.cert and b"aXNzdWVy" not in state.cert
+
+    state = State("connector.paloalto", pathlib.Path(folder))
+    def call(**params):
+        return state.pan_response("/api/?" + urlencode(params), "", b"")
+    def pair(name, **changed):
+        fields = {"type": "import", "category": "keypair", "certificate-name": name, "format": "pem", "passphrase": "p" * 30,
+                  "file": "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n-----BEGIN ENCRYPTED PRIVATE KEY-----\n"} | changed
+        body = "".join(f'--b\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n' for k, v in fields.items()) + "--b--\r\n"
+        return state.pan_response("/api/", "multipart/form-data; boundary=b", body.encode())
+    def show():
+        return call(type="config", action="show", xpath=ns["PAN_PROFILE"])
+    before = state.effect_digest()
+    assert b"prior" in show()
+    assert state.effect_digest() == before
+    assert call(type="config", action="get", xpath=ns["PAN_PROFILE"]) is None
+    name = "dod-bound-012345abcdef"
+    assert call(type="import", category="certificate", **{"certificate-name": name}) is None, "an import in the address"
+    assert pair(name, category="private-key") is None
+    assert pair(name, passphrase="") is None
+    assert pair(name, file="-----BEGIN CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\n") is None, "an unprotected key"
+    assert pair(name)
+    assert call(type="config", action="set", xpath=ns["PAN_PROFILE"], element=f"<certificate>{name}</certificate>")
+    assert call(type="commit", action="full", cmd=ns["PAN_PARTIAL"]) is None
+    assert call(type="commit", action="partial", cmd=ns["PAN_PARTIAL"])
+    assert call(type="op", cmd="<show><jobs><id>11</id></jobs></show>") is None
+    assert b"prior" in show()
+    assert not state.binding_proof()
+    assert call(type="op", cmd="<show><jobs><id>37</id></jobs></show>")
+    assert not state.binding_proof()
+    assert name.encode() in show()
+    assert not state.binding_proof(), "nobody asked where the key in use is held"
+    held = ns["PAN_CERTIFICATES"] + f"/entry[@name='{name}']/private-key-on-hsm"
+    assert b"prior" in call(type="config", action="get", xpath=ns["PAN_CERTIFICATES"] + "/entry/@name")
+    assert call(type="config", action="get", xpath=held)
+    assert state.binding_proof()
+    assert not state.passed(), "a profile change without both uploads and independent readbacks cannot pass"
+
 sequences = {
     "connector.nginx": [("nginx", ["-t"]), ("nginx", ["-s", "reload"])],
     "connector.apache": [("apachectl", ["configtest"]), ("apachectl", ["graceful"])],
@@ -29,7 +125,7 @@ sequences = {
     "connector.postfix": [("postfix", ["check"]), ("doveconf", ["-n"]), ("postfix", ["reload"]), ("doveadm", ["reload"])],
     "connector.postgresql": [("pg_ctl", ["reload"])],
     "connector.mysql": [("mysql-tls-reload", [])],
-    "connector.rabbitmq": [("rabbitmqctl", ["rotate_certs"])],
+    "connector.rabbitmq": [("rabbitmqctl", ["eval", "ssl:clear_pem_cache()."])],
     "connector.tomcat": [("tomcat-tls-reload", [])],
 }
 
@@ -70,13 +166,21 @@ command = (
 iis = State("connector.iis", iis_root)
 valid = [
     ("powershell", ["-NoProfile", "-NonInteractive", "-Command", command]),
-    ("netsh", ["http", "delete", "sslcert", "ipport=0.0.0.0:443"]),
-    ("netsh", ["http", "add", "sslcert", "ipport=0.0.0.0:443", "certhash=" + "A" * 40, "appid={4dc3e181-e14b-4a21-b022-59fc669b0914}", "certstorename=MY"]),
+    ("netsh", ["http", "update", "sslcert", "ipport=0.0.0.0:443", "certhash=" + "A" * 40, "appid={4dc3e181-e14b-4a21-b022-59fc669b0914}", "certstorename=MY"]),
 ]
 for logical, args in valid:
     assert iis.record_signal({"entry_id": "connector.iis", "logical": logical, "args": args})
 iis.readback = b"imported certificate"
 assert iis.passed()
+
+unsafe = State("connector.iis", iis_root)
+assert unsafe.record_signal({"entry_id": "connector.iis", "logical": valid[0][0], "args": valid[0][1]})
+assert not unsafe.record_signal({"entry_id": "connector.iis", "logical": "netsh", "args": ["http", "delete", "sslcert", "ipport=0.0.0.0:443"]})
+assert not unsafe.passed()
+for bad_args in (["rotate_certs"], ["eval","other()."]):
+    bad = State("connector.rabbitmq", iis_root)
+    assert not bad.record_signal({"entry_id": "connector.rabbitmq","logical":"rabbitmqctl", "args":bad_args})
+    assert not bad.passed()
 
 outside = State("connector.iis", iis_root)
 bad_command = command.replace(str(import_dir), str(iis_root / "attacker"))
@@ -84,35 +188,30 @@ assert not outside.record_signal({"entry_id": "connector.iis", "logical": "power
 assert not outside.passed()
 
 kemp_root = pathlib.Path(tempfile.mkdtemp())
-kemp = State("connector.kemp", kemp_root)
-kemp.record(
-    "PUT", "/access/certificates/dod-target-trstctl-a1b2c3d4e5f6",
-    {"Authorization": "Bearer must-not-appear"}, b"certificate and private key must-not-appear",
-)
-kemp.record("PATCH", "/access/virtual-services/dod-target/certificate", {}, b"fingerprinted binding")
-kemp.readback = b"independent certificate readback"
-assert kemp.passed()
+
+def kemp_with(name):
+    state = State("connector.kemp", kemp_root)
+    state.kemp_reply(json.dumps({"cmd": "addcert", "cert": name, "data": "must-not-appear"}).encode())
+    state.kemp_reply(json.dumps({"cmd": "modvs", "CertFile": name}).encode())
+    state.record("POST", "/accessv2", {}, b'{"apikey":"must-not-appear"}')
+    state.readback = b"independent certificate readback"
+    return state
+
+assert kemp_with("dod-target-trstctl-a1b2c3d4e5f6").passed()
 
 for invalid in [
-    "/access/certificates/dod-target-trstctl",
-    "/access/certificates/dod-target-trstctl-a1b2c3d4e5",
-    "/access/certificates/dod-target-trstctl-a1b2c3d4e5f6-extra",
-    "/access/certificates/dod-target-trstctl-A1B2C3D4E5F6",
-    "/access/certificates/attacker-a1b2c3d4e5f6",
+    "dod-target-trstctl",
+    "dod-target-trstctl-a1b2c3d4e5",
+    "dod-target-trstctl-a1b2c3d4e5f6-extra",
+    "dod-target-trstctl-A1B2C3D4E5F6",
+    "attacker-a1b2c3d4e5f6",
 ]:
-    rejected = State("connector.kemp", kemp_root)
-    rejected.record("PUT", invalid, {"Authorization": "Bearer must-not-appear"}, b"private key must-not-appear")
-    rejected.record("PATCH", "/access/virtual-services/dod-target/certificate", {}, b"binding")
-    rejected.readback = b"independent certificate readback"
+    rejected = kemp_with(invalid)
     assert not rejected.passed(), invalid
     diagnostic = rejected.failure_diagnostic()
     assert set(diagnostic) == {"entry_id", "paths", "has_readback", "signal_count", "signal_error"}
-    rendered = repr(diagnostic)
-    assert "must-not-appear" not in rendered
-    assert diagnostic["paths"] == [
-        {"method": "PUT", "path": invalid},
-        {"method": "PATCH", "path": "/access/virtual-services/dod-target/certificate"},
-    ]
+    assert "must-not-appear" not in repr(diagnostic)
+    assert diagnostic["paths"] == [{"method": "POST", "path": "/accessv2"}]
 `
 	command := exec.Command("python3", "-c", source, target) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
 	output, err := command.CombinedOutput()

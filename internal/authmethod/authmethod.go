@@ -110,10 +110,12 @@ func (m *Manager) Login(ctx context.Context, method string, credential []byte) (
 	}
 	principal, scopes, err := meth.Authenticate(ctx, credential)
 	if err != nil {
-		if auditErr := auditsink.Emit(ctx, m.cfg.Audit, nil, "auth.rejected", m.cfg.TenantID, []byte(fmt.Sprintf(`{"method":%q}`, method))); auditErr != nil {
+		reference, auditErr := RecordRejection(ctx, m.cfg.Audit, m.cfg.TenantID, method, err)
+		if auditErr != nil {
 			return Session{}, fmt.Errorf("%w: %w", ErrAuditUnavailable, auditErr)
 		}
-		return Session{}, fmt.Errorf("authmethod: %s authentication failed: %w", method, err)
+		return Session{}, fmt.Errorf("authmethod: %s authentication failed: %w", method,
+			&Refused{Class: RefusalClass(err), Reference: reference, Err: err})
 	}
 	// Fail closed on an RNG failure: a discarded error would leave idb as 16 zero
 	// bytes and mint an all-zero, guessable, non-unique session ID. Propagate it
@@ -143,6 +145,77 @@ func (m *Manager) Login(ctx context.Context, method string, credential []byte) (
 		return Session{}, fmt.Errorf("%w: %w", ErrAuditUnavailable, auditErr)
 	}
 	return sess, nil
+}
+
+// Refused is a refused login as its caller may see it: a class of refusal from a
+// closed list and the reference of the audit record.
+type Refused struct {
+	Class, Reference string
+	Err              error
+}
+
+func (r *Refused) Error() string { return r.Err.Error() }
+func (r *Refused) Unwrap() error { return r.Err }
+
+// RefusalClass says what kind of refusal err is, or "" where saying would help
+// only somebody who forged the credential. Every class but the issuer's is
+// reached after the signature held.
+func RefusalClass(err error) string {
+	var rejected *RejectionError
+	if !errors.As(err, &rejected) {
+		return ""
+	}
+	switch rejected.Claim {
+	case "":
+		return ""
+	case "exp":
+		return "the token has expired or names no end"
+	case "nbf", "iat":
+		return "the token is not valid yet"
+	case "aud":
+		return "the token is for another audience"
+	case "iss":
+		return "the token's issuer is not one this method trusts"
+	case "jti", "replay":
+		return "the token was used already"
+	default:
+		return "no rule of this login method admits this subject"
+	}
+}
+
+// RecordRejection records a refused login or token exchange, within the bound
+// for refusals, and returns the reference of the record. It never holds the
+// credential: only the method and, for a credential whose signature holds, its
+// issuer, subject and the claim that did not match.
+func RecordRejection(ctx context.Context, a auditsink.Auditor, tenantID, method string, reason error) (string, error) {
+	record := struct {
+		Method    string `json:"method"`
+		Issuer    string `json:"issuer,omitempty"`
+		Subject   string `json:"subject,omitempty"`
+		Claim     string `json:"claim,omitempty"`
+		Reference string `json:"reference,omitempty"`
+	}{Method: method}
+	var rejected *RejectionError
+	if errors.As(reason, &rejected) {
+		record.Issuer, record.Subject, record.Claim = clipped(rejected.Issuer), clipped(rejected.Subject), clipped(rejected.Claim)
+	}
+	var marshalErr error
+	reference, err := auditsink.RecordRefusal(ctx, a, "auth.rejected", tenantID, method+" "+record.Claim, func(reference string) []byte {
+		record.Reference = reference
+		var out []byte
+		out, marshalErr = json.Marshal(record)
+		return out
+	})
+	return reference, errors.Join(err, marshalErr)
+}
+
+// clipped bounds a value that a token's issuer wrote.
+func clipped(value string) string {
+	const most = 512
+	if len(value) <= most {
+		return value
+	}
+	return strings.ToValidUTF8(value[:most], "")
 }
 
 const defaultTokenAudience = "machine-login"
@@ -382,7 +455,11 @@ type OIDCMethod struct {
 	ScopesClaim     string
 	RequiredClaims  map[string]string
 	PrincipalPrefix string
-	Now             func() time.Time
+	// BoundSubjects and BoundClaims limit which workloads of the issuer may log
+	// in (see bounds.go).
+	BoundSubjects []string
+	BoundClaims   map[string][]string
+	Now           func() time.Time
 	// Leeway tolerates small clock skew on the nbf/iat checks. Zero selects a
 	// conservative default (defaultLeeway); negative is treated as zero.
 	Leeway time.Duration
@@ -395,6 +472,8 @@ type OIDCMethod struct {
 	// before it expires (M4-L4); zero or one means once. Machine login reads
 	// AllowTokenReuse instead.
 	ExchangeUses int
+	// ExchangeAudiences limits what an exchange may ask for; see AudiencesAllowed.
+	ExchangeAudiences []AudienceRule
 }
 
 // ReplayGuard is a durable single-use record. FirstUse records key as used for
@@ -438,6 +517,8 @@ func (o OIDCMethod) Authenticate(ctx context.Context, credential []byte) (string
 		scopesClaim:     o.ScopesClaim,
 		requiredClaims:  o.RequiredClaims,
 		principalPrefix: o.PrincipalPrefix,
+		boundSubjects:   o.BoundSubjects,
+		boundClaims:     o.BoundClaims,
 		now:             o.Now,
 		leeway:          o.Leeway,
 		replay:          o.Replay,

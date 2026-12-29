@@ -70,8 +70,19 @@ func HMACSHA256(key, data []byte) []byte {
 // reveal this domain-separated HMAC. The derived value is never a gateway
 // preface ticket or an upstream credential.
 func LocalTunnelCapability(ticket []byte) string {
+	var buf [sha256.Size * 2]byte
+	encoded := AppendLocalTunnelCapability(buf[:0], ticket)
+	out := string(encoded)
+	clear(encoded)
+	runtime.KeepAlive(encoded)
+	return out
+}
+
+// AppendLocalTunnelCapability writes the existing HTTP tunnel proof into
+// a caller-owned buffer so the complete request can be wiped after use.
+func AppendLocalTunnelCapability(dst, ticket []byte) []byte {
 	mac := HMACSHA256(ticket, []byte("trstctl.local-http-tunnel/v1"))
-	out := hex.EncodeToString(mac)
+	out := hex.AppendEncode(dst, mac)
 	for i := range mac {
 		mac[i] = 0
 	}

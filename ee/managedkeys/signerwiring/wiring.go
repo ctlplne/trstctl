@@ -18,17 +18,17 @@ import (
 	"os"
 	"strings"
 
+	"trstctl.com/trstctl/ee/kms/awskms"
+	"trstctl.com/trstctl/ee/kms/azurekv"
+	"trstctl.com/trstctl/ee/kms/gcpkms"
+	"trstctl.com/trstctl/ee/kms/kmsconn"
+	"trstctl.com/trstctl/ee/kms/pkcs11"
+	"trstctl.com/trstctl/ee/kms/yubihsm"
 	"trstctl.com/trstctl/internal/cloudauth"
 	"trstctl.com/trstctl/internal/cloudhttp"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
-	"trstctl.com/trstctl/internal/kms/awskms"
-	"trstctl.com/trstctl/internal/kms/azurekv"
-	"trstctl.com/trstctl/internal/kms/gcpkms"
-	"trstctl.com/trstctl/internal/kms/kmsconn"
-	"trstctl.com/trstctl/internal/kms/pkcs11"
 	"trstctl.com/trstctl/internal/kms/tpm"
-	"trstctl.com/trstctl/internal/kms/yubihsm"
 	"trstctl.com/trstctl/internal/signing"
 )
 

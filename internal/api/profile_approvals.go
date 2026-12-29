@@ -19,9 +19,9 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
-// Profile create/edit under dual control (a profile whose spec carries
-// requires_approval) answers 202 with an approval id and parks the spec until a
-// distinct reviewer approves it. These routes are the served review surface for
+// Profile creation with per-issuance approval and every active profile edit
+// answer 202 with an approval id and park the spec until a distinct reviewer
+// approves it. These routes are the served review surface for
 // those parked requests (DP2-057): before them the orchestrator could record
 // the approval but no route reached it, so a governed profile could never be
 // created or edited through the API.
@@ -31,6 +31,7 @@ type profileEditApprovalDecision struct {
 	Decision     string `json:"decision"`
 	At           string `json:"at"`
 	SoleOperator bool   `json:"sole_operator,omitempty"`
+	Reason       string `json:"reason,omitempty"`
 }
 
 type profileEditApprovalRecord struct {
@@ -50,6 +51,10 @@ type profileEditApprovalRecord struct {
 	ExpectedActiveVersion int                           `json:"expected_active_version,omitempty"`
 	CreatedAt             string                        `json:"created_at"`
 	ExpiresAt             string                        `json:"expires_at"`
+}
+
+type profileEditApprovalDenialRequest struct {
+	Reason string `json:"reason"`
 }
 
 type profileEditApprovalList struct {
@@ -87,7 +92,7 @@ func toProfileEditApprovalRecord(r store.ProfileEditApproval, now time.Time) (pr
 		ExpiresAt:             r.ExpiresAt.UTC().Format(time.RFC3339),
 	}
 	for _, a := range r.Approvals {
-		rec.Approvals = append(rec.Approvals, profileEditApprovalDecision{Approver: a.Approver, Decision: a.Decision, At: a.At.UTC().Format(time.RFC3339), SoleOperator: a.SoleOperator})
+		rec.Approvals = append(rec.Approvals, profileEditApprovalDecision{Approver: a.Approver, Decision: a.Decision, At: a.At.UTC().Format(time.RFC3339), SoleOperator: a.SoleOperator, Reason: a.Reason})
 	}
 	return rec, nil
 }
@@ -101,10 +106,14 @@ func profileEditApprovalError(err error) error {
 		return errStatus(http.StatusNotFound, "no such profile approval request")
 	case errors.Is(err, orchestrator.ErrProfileEditApprovalExpired):
 		return errStatus(http.StatusConflict, "the profile approval request expired; resubmit the profile change to open a new request")
+	case errors.Is(err, orchestrator.ErrProfileRestoreStale):
+		return errStatus(http.StatusConflict, "the active profile changed after this request; review the current version and resubmit the edit")
+	case errors.Is(err, orchestrator.ErrProfileEditApprovalDecided):
+		return errStatus(http.StatusConflict, "this change was already approved and applied; restore the earlier rule version to undo it")
 	case errors.Is(err, orchestrator.ErrProfileEditSelfApproval):
 		return errStatus(http.StatusForbidden, "dual control: the requester cannot approve their own profile edit")
 	case errors.Is(err, store.ErrApprovalSoleOperatorUnavailable):
-		return errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or another member can operate this tenant and must approve")
+		return errStatus(http.StatusForbidden, "single-operator approval is not available: the tenant has not turned single-operator mode on, or someone else can decide certificate profile changes and must approve")
 	case errors.Is(err, store.ErrApprovalSoleOperatorNotRequester):
 		return errStatus(http.StatusForbidden, "single_operator is for the requester approving their own request; approve without it")
 	default:
@@ -118,6 +127,7 @@ func (a *API) profileEditApprovalRoutes() []route {
 		{method: "GET", path: "/api/v1/profiles/approvals", opID: "listProfileEditApprovals", summary: "List parked profile create/edit approval requests (dual control)", handler: a.listProfileEditApprovals, resSchema: "ProfileEditApprovalList", successCode: "200", perm: authz.ProfilesRead},
 		{method: "GET", path: "/api/v1/profiles/approvals/{id}", opID: "getProfileEditApproval", summary: "Get one parked profile create/edit approval request", handler: a.getProfileEditApproval, pathParams: approvalIDPath, resSchema: "ProfileEditApprovalRecord", successCode: "200", perm: authz.ProfilesRead},
 		{method: "POST", path: "/api/v1/profiles/approvals/{id}/approvals", opID: "approveProfileEdit", summary: "Approve a parked profile create/edit as a distinct reviewer; quorum applies the queued spec", handler: a.approveProfileEdit, pathParams: approvalIDPath, reqSchema: "ProfileEditApprovalDecisionRequest", reqOptional: true, resSchema: "ProfileEditApprovalRecord", successCode: "200", mutation: true, approval: true, perm: authz.ProfilesWrite},
+		{method: "POST", path: "/api/v1/profiles/approvals/{id}/denials", opID: "denyProfileEdit", summary: "Refuse a parked profile create/edit with a reason, or take back your own request; nothing changes", handler: a.denyProfileEdit, pathParams: approvalIDPath, reqSchema: "ProfileEditApprovalDenialRequest", resSchema: "ProfileEditApprovalRecord", successCode: "200", mutation: true, approval: true, perm: authz.ProfilesWrite},
 	}
 }
 
@@ -185,8 +195,39 @@ func (a *API) approveProfileEdit(w http.ResponseWriter, r *http.Request) {
 		parked, err := a.orch.ApproveProfileEditAs(ctx, tenantID, requestID, principal.Subject, body.SingleOperator)
 		if err != nil {
 			if errors.Is(err, orchestrator.ErrProfileEditSelfApproval) {
-				return 0, nil, a.selfApprovalRefusal(ctx, tenantID, "dual control: the requester cannot approve their own profile edit")
+				return 0, nil, a.selfApprovalRefusal(ctx, tenantID, authz.ApprovalProfiles, "dual control: the requester cannot approve their own profile edit")
 			}
+			if errors.Is(err, store.ErrApprovalSoleOperatorUnavailable) {
+				return 0, nil, a.soleOperatorUnavailable(ctx, tenantID, authz.ApprovalProfiles)
+			}
+			return 0, nil, profileEditApprovalError(err)
+		}
+		record, err := toProfileEditApprovalRecord(parked, time.Now().UTC())
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, record, nil
+	})
+}
+
+//trstctl:mutation
+func (a *API) denyProfileEdit(w http.ResponseWriter, r *http.Request) {
+	requestID := r.PathValue("id")
+	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
+		var body profileEditApprovalDenialRequest
+		if err := decodeJSON(r, &body); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		reason := strings.TrimSpace(body.Reason)
+		if reason == "" || len(reason) > 1024 {
+			return 0, nil, errStatus(http.StatusBadRequest, "give a reason of 1 to 1024 bytes; the person who asked reads it")
+		}
+		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+		if strings.TrimSpace(principal.Subject) == "" {
+			return 0, nil, errStatus(http.StatusUnauthorized, "missing authenticated principal")
+		}
+		parked, err := a.orch.DenyProfileEdit(ctx, tenantID, requestID, principal.Subject, reason)
+		if err != nil {
 			return 0, nil, profileEditApprovalError(err)
 		}
 		record, err := toProfileEditApprovalRecord(parked, time.Now().UTC())

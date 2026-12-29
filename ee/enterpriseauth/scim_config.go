@@ -89,11 +89,11 @@ func buildSCIMConfig(cfg config.SCIM) (*api.SCIMConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	out.NewHandler = func(_ api.SCIMConfig, d api.SCIMHandlerDeps) http.Handler {
+	out.NewHandler = func(cfg api.SCIMConfig, d api.SCIMHandlerDeps) http.Handler {
 		if set.empty() {
 			return nil
 		}
-		return newSCIMHandler(set, d)
+		return newSCIMHandler(set, d, cfg.Writable)
 	}
 	return &out, nil
 }

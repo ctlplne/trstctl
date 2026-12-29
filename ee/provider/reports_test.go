@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"trstctl.com/trstctl/ee/auditcompliance"
 
 	"github.com/jackc/pgx/v5"
 
@@ -100,7 +101,7 @@ func TestProviderSharesASignedBrandedAssuranceReport(t *testing.T) {
 	branding.SetSource(resolver)
 	t.Cleanup(func() { branding.SetSource(nil) })
 	var orch *orchestrator.Orchestrator
-	srv, err := server.Build(ctx, server.Deps{Store: st, Log: log, EnablePolicyGate: true, AuditArchiveDir: archive,
+	srv, err := server.Build(ctx, server.Deps{Store: st, Log: log, EnablePolicyGate: true, AuditArchiveDir: archive, AuditComplianceFactory: auditcompliance.Build,
 		APIOptions: []api.Option{api.WithComplianceEvidence(reportTestSigner{key: key})},
 		ProviderHandlerFactory: func(o *orchestrator.Orchestrator, services api.ProviderTenantServices) (http.Handler, error) {
 			orch = o

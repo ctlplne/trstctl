@@ -52,13 +52,15 @@ func (o *Orchestrator) revocationReview(ctx context.Context, tenantID string, id
 	return profileSpecRequiresApproval(profile.Spec)
 }
 
-// CertificateRevocationRequiresApproval runs inside exact-certificate batch
-// authorization. Use the same tenant transaction that holds the selected leaf.
-// A shared leaf must satisfy every bound identity. Never infer an identity
-// from the common name, owner, or issuer.
+// CertificateRevocationRequiresApproval says whether a certificate's
+// revocation needs two-person control: it does when any identity bound to the
+// certificate is governed by a profile that asks for approval. Inside an
+// exact-certificate batch it uses the transaction that holds the selected leaf;
+// outside one it reads. A shared leaf must satisfy every bound identity. Never
+// infer an identity from the common name, owner, or issuer.
 func (o *Orchestrator) CertificateRevocationRequiresApproval(ctx context.Context, tenantID, certificateID, servedProfile string) (bool, error) {
 	required := false
-	found, err := o.store.UseTenantEventTx(ctx, tenantID, func(tx pgx.Tx) error {
+	check := func(tx pgx.Tx) error {
 		links, err := o.store.CertificateIdentityBindingsTx(ctx, tx, tenantID, []string{certificateID})
 		if err != nil {
 			return err
@@ -74,9 +76,10 @@ func (o *Orchestrator) CertificateRevocationRequiresApproval(ctx context.Context
 			}
 		}
 		return nil
-	})
-	if !found {
-		return false, store.ErrTenantEventTxUnavailable
 	}
-	return required, err
+	found, err := o.store.UseTenantEventTx(ctx, tenantID, check)
+	if found {
+		return required, err
+	}
+	return required, o.store.WithTenant(ctx, tenantID, check)
 }

@@ -58,6 +58,10 @@ func PrepareSocket(path string) error {
 		return fmt.Errorf("workloadapi: socket directory: %w", err)
 	}
 	sock := filepath.Join(real, name)
+	// The listener binds the path as the operator wrote it.
+	if err := privatesocket.CheckPathLength(path); err != nil {
+		return fmt.Errorf("workloadapi: %w", err)
+	}
 	info, err := os.Lstat(sock)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

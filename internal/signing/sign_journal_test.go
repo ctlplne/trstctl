@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -237,5 +238,18 @@ func TestSignJournalRetryAfterUnconfirmedDirectoryPublication(t *testing.T) {
 				t.Fatalf("unexpected recovered %s result", state)
 			}
 		})
+	}
+}
+
+func TestIsOperationConflictRecognizesOnlyTheJournalConflict(t *testing.T) {
+	conflict := status.Errorf(codes.AlreadyExists, "sign journal: %v", errSignOperationConflict)
+	if !IsOperationConflict(conflict) || !IsOperationConflict(fmt.Errorf("mint: %w", conflict)) {
+		t.Fatal("the journal conflict was not recognized")
+	}
+	for _, err := range []error{nil, errors.New("sign journal: " + errSignOperationConflict.Error()),
+		status.Error(codes.AlreadyExists, "key handle already exists"), status.Error(codes.Internal, "sign journal: x")} {
+		if IsOperationConflict(err) {
+			t.Errorf("%v was taken for the journal conflict", err)
+		}
 	}
 }

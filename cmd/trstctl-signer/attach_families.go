@@ -28,8 +28,7 @@ import (
 // mechanisms of the core families — the PQC key factory, the AGID delegation
 // gate and issuance key op, the XREC artifact signer and plan gate, the VDEC
 // gated-destruction runtime, the PQC readiness-report signer, and the PCAS
-// succession minter with its KEM custody — attach in every build. Until
-// 2026-09-20 the PCAS minter sat behind lic.Has(FeaturePCAS) in ee_attach.go.
+// succession minter with its KEM custody — attach in every build.
 //
 // Attaching the minter is AN-4-safe (INT-02a): succession's crypto primitives
 // depend on the NATS-free internal/eventspec, not internal/events, so the
@@ -55,7 +54,7 @@ func appendFamilyOptions(opts []signing.ServerOption, floorDir string, wrapper s
 	}
 	// Issuance-precondition gate (AGID-04a seam; AGID-04b verifier). Attached in
 	// every build: the free single-hop issuance path is never gated
-	// -- the control plane enforces issuance policy; AGID needs no edition license --
+	// -- the control plane enforces issuance policy; AGID needs no license --
 	// and the AGID-04b verifier ENGAGES only when delegation preconditions, attestation,
 	// or an agent-stack subject are present, verifying each hop's signature+validity, the
 	// per-hop narrowing under the AGID-01 partial order, and the attestation (with the
@@ -114,7 +113,7 @@ func appendFamilyOptions(opts []signing.ServerOption, floorDir string, wrapper s
 
 	vdecRuntime, err := vdecsigner.NewRuntime(vdecsigner.Config{SignerID: "trstctl-signer", FloorDir: floorDir, Wrapper: wrapper})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "trstctl-signer: build VDEC signer runtime: %v\n", err)
+		fmt.Fprintf(os.Stderr, "trstctl-signer: build VDEC signer runtime: %v\n", explainKeystoreCustody(err))
 		os.Exit(1)
 	}
 	opts = append(opts, signing.WithGatedDestruction(vdecRuntime))

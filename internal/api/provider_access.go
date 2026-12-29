@@ -67,7 +67,7 @@ const providerAccessGuidance = "Provider emergency access is approved by two Pro
 func providerAccessPolicyFrom(p store.ProviderAccessPolicy, found bool) providerAccessPolicyResponse {
 	out := providerAccessPolicyResponse{Configured: found, RequireTenantConsent: p.RequireTenantConsent, Approvals: p.Approvals, SetBy: p.SetBy, Guidance: providerAccessGuidance}
 	if !found {
-		out.Approvals = 2
+		out.Approvals = 1
 	}
 	if !p.SetAt.IsZero() {
 		out.SetAt = p.SetAt.UTC().Format(time.RFC3339)
@@ -91,6 +91,10 @@ func (a *API) getProviderAccessPolicy(w http.ResponseWriter, r *http.Request) {
 
 //trstctl:mutation
 func (a *API) putProviderAccessPolicy(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkReviewedAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
 		if err := a.refuseHostTokenOnClaimedTenant(ctx, tenantID, "the rule for provider emergency access"); err != nil {
@@ -178,6 +182,10 @@ func (a *API) listProviderAccessConsents(w http.ResponseWriter, r *http.Request)
 
 //trstctl:mutation
 func (a *API) consentProviderAccess(w http.ResponseWriter, r *http.Request) {
+	if err := a.checkReviewedAccount(r); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	idempotencyKey := r.Header.Get("Idempotency-Key")
 	a.mutate(w, r, idempotencyKey, func(ctx context.Context, tenantID string) (int, any, error) {
 		// The tenant's consent to a provider's emergency access is the tenant's
@@ -214,7 +222,7 @@ func providerAccessPolicyWeakens(current store.ProviderAccessPolicy, found, requ
 		return true
 	}
 	if approvalsNew <= 0 {
-		approvalsNew = 2
+		approvalsNew = 1
 	}
 	return approvalsNew < current.Approvals
 }

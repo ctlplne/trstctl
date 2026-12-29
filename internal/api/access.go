@@ -5,9 +5,11 @@ package api
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +26,8 @@ type roleResponse struct {
 	Permissions []string `json:"permissions"`
 	// Custom marks a tenant custom role (A207).
 	Custom bool `json:"custom,omitempty"`
+	// Holders counts the members who hold a custom role: whom a change of it reaches.
+	Holders *int `json:"holders,omitempty"`
 }
 
 type roleListResponse struct {
@@ -47,6 +51,9 @@ type memberRequest struct {
 	Roles        []string            `json:"roles"`
 	Source       string              `json:"source"`
 	SCIMIdentity *store.SCIMIdentity `json:"scim_identity,omitempty"`
+	// Reason says why the roles change. Required where a second person decides the grant of
+	// a role that decides requests or administers.
+	Reason string `json:"reason,omitempty"`
 }
 
 type memberResponse struct {
@@ -82,15 +89,57 @@ type offboardMemberRequest struct {
 }
 
 type offboardMemberResponse struct {
-	Member            memberResponse `json:"member"`
-	RevokedTokenCount int            `json:"revoked_token_count"`
-	RotationEvidence  string         `json:"rotation_evidence"`
+	Member            memberResponse    `json:"member"`
+	RevokedTokenCount int               `json:"revoked_token_count"`
+	RotationEvidence  string            `json:"rotation_evidence"`
+	Ended             MemberAccessEnded `json:"ended"`
+}
+
+// MemberAccessEnded counts what an offboarding call ended beyond the person's
+// sign-ins and API tokens. A repeated call counts only what was still open.
+type MemberAccessEnded struct {
+	PAMSessions         int `json:"pam_sessions"`
+	SSHCertificates     int `json:"ssh_certificates"`
+	ApprovalRequests    int `json:"approval_requests"`
+	EmergencyResponders int `json:"emergency_responders"`
+	SecretProjects      int `json:"secret_projects"`
+	// CertificateRequests are the person's open certificate requests, which
+	// this call canceled.
+	CertificateRequests []EndedCertificateRequest `json:"certificate_requests,omitempty"`
+	// SSHReach says which hosts already refuse the person's SSH certificates:
+	// only those that hold the revocation list that names them. Set when the
+	// call ended any.
+	SSHReach *SSHRevocationReach `json:"ssh_reach,omitempty"`
+}
+
+// EndedCertificateRequest names one certificate request that an offboarding
+// canceled.
+type EndedCertificateRequest struct {
+	ID      string `json:"id"`
+	Subject string `json:"subject"`
+}
+
+// MemberAccessEnder ends the access an offboarded person holds outside the
+// console and API tokens: open privileged sessions, unexpired SSH
+// certificates, waiting requests, memberships of secrets projects and the
+// emergency responder entry. Each step
+// is repeatable. The server implements it beside PAMService.
+type MemberAccessEnder interface {
+	EndMemberAccess(ctx context.Context, tenantID, subject, actor, reason, idempotencyKey string) (MemberAccessEnded, error)
 }
 
 type apiTokenCreateRequest struct {
 	Subject   string     `json:"subject"`
 	Scopes    []string   `json:"scopes"`
 	ExpiresAt *time.Time `json:"expires_at"`
+	// AuthorityID and ProfileName limit the token to one certificate authority and one rule.
+	AuthorityID string `json:"authority_id"`
+	ProfileName string `json:"profile_name"`
+	// Assistant makes a key for an AI assistant: accepted by the assistant interface alone.
+	// Subject then names the assistant, and OwnerID may name the owner record of the team
+	// or person that answers for it.
+	Assistant bool   `json:"assistant"`
+	OwnerID   string `json:"owner_id"`
 }
 
 type apiTokenResponse struct {
@@ -98,13 +147,30 @@ type apiTokenResponse struct {
 	TenantID string `json:"tenant_id"`
 	Subject  string `json:"subject"`
 	MintedBy string `json:"minted_by"`
+	// MadeOnHostBy and MadeOnHost say who ran the host command that made the token, and where:
+	// the operating-system user and the host name. They are empty for any other token.
+	MadeOnHostBy string `json:"made_on_host_by,omitempty"`
+	MadeOnHost   string `json:"made_on_host,omitempty"`
 	// Origin is where the token was minted: "api" for the served API, or
 	// "host_cli" for `trstctl token create` on the deployment host (or a token
 	// minted by one that was). A claimed tenant's trust switches refuse a
 	// host_cli token.
-	Origin           string     `json:"origin"`
-	Scopes           []string   `json:"scopes"`
-	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
+	Origin string   `json:"origin"`
+	Scopes []string `json:"scopes"`
+	// EffectiveScopes is what of Scopes the key can use now. It is present only
+	// when the roles of its person give less.
+	EffectiveScopes *[]string `json:"effective_scopes,omitempty"`
+	// RestsBecause says why the key can do nothing now.
+	RestsBecause string `json:"rests_because,omitempty"`
+	// AuthorityID and ProfileName are the one certificate authority and the one rule that the
+	// token is limited to. They are empty for a token without a limit.
+	AuthorityID string     `json:"authority_id,omitempty"`
+	ProfileName string     `json:"profile_name,omitempty"`
+	Assistant   bool       `json:"assistant"`
+	OwnerID     string     `json:"owner_id,omitempty"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	// EndsSoon asks for a new token now, so that what uses this one does not stop.
+	EndsSoon         bool       `json:"ends_soon"`
 	CreatedAt        time.Time  `json:"created_at"`
 	RevokedAt        *time.Time `json:"revoked_at,omitempty"`
 	RevokedBy        string     `json:"revoked_by,omitempty"`
@@ -143,8 +209,16 @@ func (a *API) listAccessRoles(w http.ResponseWriter, r *http.Request) {
 			a.writeError(w, err)
 			return
 		}
+		var holders map[string]int
+		if len(custom) > 0 {
+			if holders, err = a.store.TenantRoleHolderCounts(r.Context(), tenantID); err != nil {
+				a.writeError(w, err)
+				return
+			}
+		}
 		for _, role := range custom {
-			items = append(items, roleResponse{Name: role.Name, Description: role.Description, Permissions: role.Permissions, Custom: true})
+			count := holders[role.Name]
+			items = append(items, roleResponse{Name: role.Name, Description: role.Description, Permissions: role.Permissions, Custom: true, Holders: &count})
 		}
 	}
 	a.writeJSON(w, http.StatusOK, roleListResponse{Items: items})
@@ -312,6 +386,20 @@ func (a *API) upsertMember(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		var held []string
+		if a.store != nil {
+			existing, gerr := a.store.GetTenantMember(ctx, tenantID, subject)
+			if gerr != nil && !store.IsNotFound(gerr) {
+				return 0, nil, gerr
+			}
+			if gerr == nil && existing.Status == "active" {
+				held = existing.Roles
+			}
+		}
+		ctx, err = a.decideRoleGrant(ctx, tenantID, principal.Subject, idempotencyKey, subject, held, req.Roles, req.Reason)
+		if err != nil {
+			return 0, nil, err
+		}
 		member, err := a.orch.UpsertTenantMemberWithAdmission(ctx, tenantID, store.TenantMember{
 			Subject: subject, DisplayName: req.DisplayName, Email: req.Email,
 			Roles: req.Roles, Source: source, SCIM: req.SCIMIdentity,
@@ -383,6 +471,11 @@ func (a *API) roleAssignmentRefusal(ctx context.Context, tenantID string, princi
 	// permission, so an operator or a role-provisioning token cannot create an
 	// administrator (F266). Other roles stay assignable with access:role.assign.
 	if !principal.Can(authz.Wildcard, target) {
+		comeBack, err := a.signInRolesThatComeBack(ctx, tenantID, subject, roles)
+		if err != nil {
+			return "", err
+		}
+		roles = append(slices.Clone(roles), comeBack...)
 		resolved, err := a.resolveRoles(ctx, tenantID, roles)
 		if err != nil {
 			return "", err
@@ -431,7 +524,7 @@ func (a *API) offboardMember(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errStatus(http.StatusBadRequest, "member subject is required")
 		}
 		var req offboardMemberRequest
-		if err := decodeJSON(r, &req); err != nil {
+		if err := decodeOptionalJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		if len(subject) > 1024 || len(req.Reason) > 2048 {
@@ -447,10 +540,25 @@ func (a *API) offboardMember(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		var ended MemberAccessEnded
+		if ender, ok := a.pam.(MemberAccessEnder); ok {
+			if ended, err = ender.EndMemberAccess(ctx, tenantID, subject, principal.Subject,
+				req.Reason, idempotencyKey); err != nil {
+				return 0, nil, err
+			}
+		}
+		requests, err := a.orch.CloseIssuanceRequestsOfMember(ctx, tenantID, subject, principal.Subject, req.Reason)
+		if err != nil {
+			return 0, nil, err
+		}
+		for _, request := range requests {
+			ended.CertificateRequests = append(ended.CertificateRequests, EndedCertificateRequest{ID: request.ID, Subject: request.Subject})
+		}
 		return http.StatusOK, offboardMemberResponse{
 			Member:            toMemberResponse(member),
 			RevokedTokenCount: revoked,
 			RotationEvidence:  "active API tokens for the offboarded subject were revoked; replacement tokens must be minted explicitly through this served admin surface",
+			Ended:             ended,
 		}, nil
 	})
 }
@@ -468,20 +576,7 @@ func (a *API) listAPITokens(w http.ResponseWriter, r *http.Request) {
 	}
 	subject := r.URL.Query().Get("subject")
 	includeRevoked := r.URL.Query().Get("include_revoked") == "true"
-	tokens, err := a.store.ListAPITokensPage(r.Context(), tenantID, after, subject, includeRevoked, limit)
-	if err != nil {
-		a.writeError(w, err)
-		return
-	}
-	items := make([]apiTokenResponse, 0, len(tokens))
-	for _, tok := range tokens {
-		items = append(items, toAPITokenResponse(tok))
-	}
-	next := ""
-	if len(tokens) == limit {
-		next = encodeCursor(tokens[len(tokens)-1].ID)
-	}
-	a.writeJSON(w, http.StatusOK, apiTokenListResponse{Items: items, NextCursor: next})
+	a.writeAPITokenPage(w, r, tenantID, after, subject, includeRevoked, false, limit)
 }
 
 //trstctl:mutation
@@ -503,8 +598,18 @@ func (a *API) createAPIToken(w http.ResponseWriter, r *http.Request) {
 		if principal.RunID != "" {
 			return 0, nil, errStatus(http.StatusForbidden, "an access bundle run cannot mint a lasting API token")
 		}
-		if req.Subject != principal.Subject {
-			return 0, nil, errStatus(http.StatusForbidden, "API token subject must be your authenticated subject; authenticate as the service identity to mint its key")
+		if req.Assistant {
+			if err := a.shapeAssistantKey(ctx, tenantID, &req); err != nil {
+				return 0, nil, err
+			}
+		} else if req.OwnerID != "" {
+			return 0, nil, errStatus(http.StatusBadRequest, "owner_id names who answers for a key for an assistant; send assistant: true with it")
+		}
+		if !req.Assistant && req.Subject != principal.Subject {
+			return 0, nil, errStatus(http.StatusForbidden, "an access key is made for the subject that asks for it: make your own, or let a machine sign in with a machine login; a host administrator can run trstctl token create --subject <name> for a machine. To make a key for an AI assistant, send assistant: true")
+		}
+		if !req.Assistant && strings.HasPrefix(req.Subject, auth.AssistantSubjectPrefix) {
+			return 0, nil, errStatus(http.StatusBadRequest, "token subjects starting with "+auth.AssistantSubjectPrefix+" are for assistant keys: send assistant: true")
 		}
 		if auth.ReservedSubject(req.Subject) {
 			return 0, nil, errStatus(http.StatusBadRequest, "token subjects starting with "+auth.ReservedSubjectPrefix+" are reserved for the control plane")
@@ -539,7 +644,19 @@ func (a *API) createAPIToken(w http.ResponseWriter, r *http.Request) {
 					formatTokenLifetime(limit)))
 			}
 		}
-		rec, raw, err := a.orch.CreateAPIToken(orchestrator.WithMintingCredential(ctx, principal.TokenID), tenantID, req.Subject, req.Scopes, req.ExpiresAt)
+		limit := orchestrator.APITokenLimit{AuthorityID: strings.TrimSpace(req.AuthorityID), ProfileName: strings.TrimSpace(req.ProfileName)}
+		mint := orchestrator.WithMintingCredential(ctx, principal.TokenID)
+		var rec store.APITokenRecord
+		var raw []byte
+		if req.Assistant {
+			rec, raw, err = a.orch.CreateAssistantKey(mint, tenantID, req.Subject, req.Scopes, req.ExpiresAt, req.OwnerID)
+		} else {
+			rec, raw, err = a.orch.CreateLimitedAPIToken(mint, tenantID, req.Subject, req.Scopes, req.ExpiresAt, limit)
+		}
+		var refused *orchestrator.APITokenLimitError
+		if errors.As(err, &refused) {
+			return 0, nil, errStatus(http.StatusUnprocessableEntity, refused.Detail)
+		}
 		if err != nil {
 			return 0, nil, err
 		}
@@ -557,6 +674,13 @@ func (a *API) revokeAPIToken(w http.ResponseWriter, r *http.Request) {
 			if err := decodeJSON(r, &req); err != nil {
 				return 0, nil, errWithStatus(http.StatusBadRequest, err)
 			}
+		}
+		if token, err := a.store.GetAPIToken(ctx, tenantID, id); err == nil {
+			if err := a.requireTokenRevocationAuthority(ctx, tenantID, token); err != nil {
+				return 0, nil, err
+			}
+		} else if !store.IsNotFound(err) {
+			return 0, nil, err
 		}
 		if err := a.orch.RevokeAPIToken(ctx, tenantID, id, req.Reason); err != nil {
 			return 0, nil, err
@@ -599,7 +723,10 @@ func (a *API) authorizeTokenScopeGrant(ctx context.Context, tenantID string, sco
 	}
 	target := authz.Scope{TenantID: tenantID}
 	for _, scope := range scopes {
-		if !principal.Can(authz.Permission(scope), target) {
+		// A token bound to keys mints nothing that signs with another.
+		key, oneKey := authz.SigningKeyOf(authz.Permission(scope))
+		widens := principal.SigningKeys != nil && (authz.Permission(scope) == authz.KeysSign || oneKey && !principal.MaySignWith(key))
+		if widens || !principal.Can(authz.Permission(scope), target) {
 			return errStatus(http.StatusForbidden,
 				"cannot grant a token the scope "+scope+" that you do not hold")
 		}
@@ -608,7 +735,12 @@ func (a *API) authorizeTokenScopeGrant(ctx context.Context, tenantID string, sco
 }
 
 func (a *API) validatePermissionScopes(scopes []string) error {
-	allowed := map[string]bool{string(authz.Wildcard): true}
+	// The host command lists these scopes, so this route accepts the same list.
+	// Granting one still needs the scope in the caller's own hands.
+	allowed := map[string]bool{}
+	for _, known := range authz.KnownPermissions() {
+		allowed[known] = true
+	}
 	for _, role := range a.roles.Roles() {
 		for _, p := range role.Permissions {
 			allowed[string(p)] = true
@@ -618,7 +750,8 @@ func (a *API) validatePermissionScopes(scopes []string) error {
 		if strings.TrimSpace(scope) == "" {
 			return errStatus(http.StatusBadRequest, "scopes must be non-empty")
 		}
-		if !allowed[scope] {
+		key, oneKey := authz.SigningKeyOf(authz.Permission(scope))
+		if boundToKey := oneKey && codeSigningKeyName.MatchString(key); !allowed[scope] && !boundToKey {
 			return errStatus(http.StatusUnprocessableEntity, "unknown permission scope "+scope)
 		}
 	}
@@ -636,8 +769,9 @@ func toMemberResponse(m store.TenantMember) memberResponse {
 
 func toAPITokenResponse(t store.APITokenRecord) apiTokenResponse {
 	return apiTokenResponse{
-		ID: t.ID, TenantID: t.TenantID, Subject: t.Subject, MintedBy: t.MintedBy, Origin: t.EffectiveOrigin(), Scopes: append([]string(nil), t.Scopes...),
-		ExpiresAt: t.ExpiresAt, CreatedAt: t.CreatedAt, RevokedAt: t.RevokedAt,
+		ID: t.ID, TenantID: t.TenantID, Subject: t.Subject, MintedBy: t.MintedBy, MadeOnHostBy: t.MadeOnHostBy, MadeOnHost: t.MadeOnHost, Origin: t.EffectiveOrigin(), Scopes: append([]string(nil), t.Scopes...),
+		AuthorityID: t.LimitAuthorityID, ProfileName: t.LimitProfileName, Assistant: t.Assistant(), OwnerID: t.OwnerID,
+		ExpiresAt: t.ExpiresAt, EndsSoon: t.EndsSoon(time.Now()), CreatedAt: t.CreatedAt, RevokedAt: t.RevokedAt,
 		RevokedBy: t.RevokedBy, RevocationReason: t.RevocationReason,
 	}
 }

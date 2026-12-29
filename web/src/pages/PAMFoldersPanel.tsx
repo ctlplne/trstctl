@@ -71,7 +71,7 @@ export function PAMFoldersPanel({ canManage }: { canManage: boolean }) {
     act(async () => {
       await api.savePAMFolder(
         form.name,
-        { template_id: form.template_id, revision: editing?.revision ?? 0, description: editing?.description ?? "" },
+        { template_id: form.template_id, revision: editing?.revision ?? 0, description: editing?.description ?? "", edit_revision: editing?.edit_revision },
         saveKey.current,
       );
       saveKey.current = crypto.randomUUID();

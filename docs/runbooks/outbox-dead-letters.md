@@ -8,7 +8,10 @@ An outbox row is dead-lettered when it exhausts its delivery attempts: its
 `status` becomes `failed`, it is never dispatched again, and — per AN-6 — it is
 never silently deleted. The gauge counts those rows per destination family, summed across tenants; the
 retention sweeper (`internal/outboxgc`) reclaims only eligible `delivered` rows,
-so a dead letter stays visible until an operator acts. A delivered event-derived
+so a dead letter stays visible until an operator acts. An attempt that ended because this
+installation's own signer or event log did not answer does not use up the budget: the row
+stays `pending`, its `last_error` is `signer_unavailable` or `event_log_unavailable`, and it
+is tried again every few seconds until the outage is over. A delivered event-derived
 secret-sync outbox row may also age out: its immutable queued/terminal events and
 terminal projected job retain the outcome/order. Migration-derived negative-order
 rows remain as FIFO evidence until tenant offboarding, and failed secret-sync

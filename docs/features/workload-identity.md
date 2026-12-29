@@ -87,6 +87,22 @@ token or an instance document) can race its first use, because those methods do 
 prove possession of the submitted private key. Keep proofs and `certs:issue` tokens
 inside the workload boundary.
 
+A job or pipeline therefore needs an access key to present its proof: the proof does
+not replace it. Give it the narrowest one, with the right `certs:attest` only: without
+a valid proof such a key gets nothing. On the control-plane host, with the settings of
+the server in the shell:
+
+```sh
+trstctl token create --claimed --subject ci-attest --scopes certs:attest --expires-in 720h
+```
+
+Store the printed key as a secret of your CI system and replace it before it ends.
+
+A refused proof answers `attestation rejected`, then the kind of refusal where naming
+it helps nobody who forged a proof (expired, another audience, an issuer that is not
+trusted, no rule for this workload, used already), and a reference to search for in
+the audit log.
+
 #### TPM quote challenge
 
 ```bash
@@ -248,11 +264,16 @@ For example, a Kubernetes subject `ns/qa/sa/web` in tenant
 spiffe://example.org/_trstctl/v1/tenant/11111111-1111-4111-8111-111111111111/attested/method/k8s_sat/subject/ns/qa/sa/web
 ```
 
-Valid subject path segments stay readable. Punctuation outside the SPIFFE alphabet
-is encoded as `trstctl-hex-` followed by lowercase hexadecimal bytes: `a:b` becomes
-`trstctl-hex-613a62`. Literal segments already starting with `trstctl-hex-` are encoded
-too, preventing encoded-looking names from impersonating another subject. Empty,
-`.` and `..` segments are rejected rather than stripped or cleaned. Agent IDs and
+A subject segment of letters, digits, dots, dashes and underscores stays as it is. Any
+other segment starts with `esc.`, and each byte outside letters, digits, dots and dashes
+is written as `_` and two hexadecimal digits: `repo:org` becomes `esc.repo_3aorg` and
+`mia@corp.example` becomes `esc.mia_40corp.example` (`_3a` is a colon, `_40` an `@`).
+Names that already start with `esc.` or `trstctl-hex-` are encoded too, so that two
+subjects never share an ID. Earlier releases wrote such segments as `trstctl-hex-` and
+hexadecimal; retained certificates are still read. Token exchange uses the same rule for
+`spiffe://<trust domain>/machine/<method>/<principal>`, and a Kubernetes service account
+is `/ns/<namespace>/sa/<name>`. Empty, `.` and `..` segments of an attested subject are
+rejected rather than stripped or cleaned. Agent IDs and
 methods are whole segments, so a slash in one cannot escape into another field.
 
 Ordinary CSR profiles cannot mint the reserved `/_trstctl` namespace, even with a
@@ -372,7 +393,7 @@ input after successful issuance; a failed attempt retains it for an unchanged re
 The CLI supports the same no-effect review:
 
 ```sh
-trstctl workloads attested-issuance preview -f attested-request.json
+trstctl-cli workloads attested-issuance preview -f attested-request.json
 ```
 
 The JSON uses the same `method`, `payload_base64`, `public_key_pem`, and optional
@@ -428,8 +449,8 @@ an older image may still have mode `0755`; correct that exact volume's root to
 reports the unsafe directory and keeps the endpoint closed until it is fixed.
 
 The X.509-SVID stream stays open after its first response. The server sends a
-fresh key and certificate after roughly two thirds of the current certificate's
-remaining lifetime, before expiry. A stock go-spiffe source can consume those
+fresh key and certificate when half of the current certificate's life has passed,
+counted from when it was issued (not from its backdated start), before expiry. A stock go-spiffe source can consume those
 updates without reconnecting for every certificate. The workload must keep the
 socket available; a one-shot fetch alone does not prove unattended renewal.
 
@@ -443,24 +464,162 @@ license gate. Keep the default for stock go-spiffe and spiffe-helper clients.
 
 #### Check the running path before connecting a workload
 
-Open **How machines request credentials** and find **SPIFFE workload identity
-readiness**. The console automatically asks the running control plane for a safe,
-tenant-scoped review of the exact trust domain, Unix socket, owner-only socket mode,
+In **How machines request credentials**, choose View setup beside Workload
+identity (SPIFFE), then Run safe SPIFFE check. Before that check the console
+shows a disabled example. The check asks the running control plane for the
+tenant's exact trust domain, Unix socket, owner-only socket mode,
 registration-rule count, isolated issuing path, activation gate, and bounded worker
 capacity. It does not dial the socket, request an SVID, call the signer, or write
 state. Each failed gate names the repair that keeps the system fail-closed.
 
-Headless operators can run the same check:
+The standalone archive includes a CLI for the same check.
 
 ```sh
-trstctl protocols spiffe qualify
+trstctl-cli protocols spiffe qualify
 ```
 
 That command calls `POST /api/v1/protocols/spiffe/qualification` as an authenticated
-read-only request. A green result proves the running server is ready for a workload
-client; it does not claim that a workload has fetched an identity. Final wire proof
-still uses a stock go-spiffe or spiffe-helper client against the reported
-`unix://...` path.
+read-only request. Compare `socket_uri` with the protocol register and the client
+setup examples on the same machine. A missing tenant binding hides the address
+and trust domain. Rechecking withdraws the previous instructions immediately.
+
+**Validation only** means this socket can return trust bundles and validate
+JWTs. To test the connection, use the Go example in Client setup with a bounded
+context. Check that the bundle returned by `FetchX509Bundles` contains the
+expected trust domain and root. For an identity, use the host agent's socket.
+The safe check alone cannot prove either client operation.
+
+For an existing local issuer, go-spiffe takes the full `unix:///...` URI.
+spiffe-helper 0.11 adds the scheme itself. Give that helper the absolute path
+in `SPIFFE_ENDPOINT_SOCKET`, unset `SPIRE_AGENT_ADDRESS` and omit
+`agent_address` from the helper config because it overrides the environment.
+Use the stock helper only with classical SVIDs. For hybrid SVIDs, the console
+shows the trust bundle example and a compatible workload client is required.
+
+**Before you use a socket.** The control plane's own socket refuses an X.509-SVID until
+the tenant allows key generation in the control plane (`trstctl-cli tenant key-generation
+set`; see [custody](../custody.md)) and `protocols.spiffe.serve_local_workloads` is on.
+The host agent's socket needs neither: it makes the key on the host. The agent needs two
+outbound connections to the control plane: the HTTPS port (8443 by default, `--enroll-url`)
+for enrollment and renewal, and the agent channel (9443 by default, `agent_channel.addr`;
+19443 in the Compose example, `--server`) for SVIDs. It listens on nothing but its Unix
+socket.
+
+A stock client that keeps its stream open gets a new certificate when half of the
+current one's life has passed, and a client that reconnects gets the certificate that is
+still good. Stopping the agent or the control plane ends open streams within 2 seconds.
+
+#### Recipe: a workload on a host, with the host agent's socket
+
+This is the whole path for one workload on one host that gets its identity from the host
+agent's socket and holds no secret. It uses the names of the examples above; replace them.
+
+1. On the control plane, turn the agent channel on and name the workload. Put the
+   `protocols` block in the settings file (`TRSTCTL_CONFIG_FILE`), because a list of entries has no
+   environment variable, and the channel in its environment, then restart:
+
+   ```yaml
+   protocols:
+     spiffe:
+       enabled: true
+       tenant_id: ORGANIZATION_ID
+       trust_domain: example.org
+       entries:
+         - spiffe_id: spiffe://example.org/payments
+           selectors: ["unix:uid:1000"]
+           agent: host-a
+   ```
+
+   ```sh
+   export TRSTCTL_AGENT_CHANNEL_ENABLED=true
+   export TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS=trstctl.example.test:9443
+   ```
+
+2. Still on the control plane, with the same settings in the shell (see
+   [the certificates that agents must trust](../cli.md#certificates-that-clients-and-agents-must-trust)),
+   write the agent's trust file and mint a one-time token for the name `host-a`:
+
+   ```sh
+   trstctl agent-trust-bundle > agent-trust.pem
+   printf '{"allowed_identity":"host-a"}\n' | trstctl-cli agents enroll-token -f - | jq -r .token > host-a.token
+   ```
+
+   `agent-trust-bundle` reads the settings of this shell, not the running server. Without them
+   it stops with "the agent channel is off".
+
+3. Copy `agent-trust.pem` and `host-a.token` to the host and start the agent. The socket
+   path must be absolute, in a directory that only the agent's user can write:
+
+   ```sh
+   trstctl-agent --enroll-url https://trstctl.example.test:8443 --bootstrap-token-file host-a.token \
+     --ca-bundle agent-trust.pem --server trstctl.example.test:9443 --name host-a \
+     --server-name trstctl.example.test \
+     --workload-api-socket /run/trstctl-agent/workload.sock
+   ```
+
+   The log says "connected" as `host-a` and that the Workload API is serving.
+
+   - **`--server-name`** is the name in the agent channel's certificate. Without it the agent
+     checks its own `--name`, and a mismatch stops it before it spends the token. The control
+     plane's setting is `agent_channel.server_name` (`TRSTCTL_AGENT_CHANNEL_SERVER_NAME`).
+   - **The trust bundle.** `agent-trust.pem` holds the CA of the agent channel. If the HTTPS
+     address of the control plane is issued by another CA (for example a CA you created in
+     trstctl), append that CA's certificate to `agent-trust.pem` too, or give it to
+     `--enroll-ca-bundle`.
+   - **The user and the folder.** The agent and the workload must run as the same user, and the
+     folder of the socket (`/run/trstctl-agent` here) must belong to that user with mode `0700`.
+     A workload that runs as another user cannot open the socket.
+
+4. Run the workload as the user of the selector, with its client pointed at the socket
+   (`SPIFFE_ENDPOINT_SOCKET=unix:///run/trstctl-agent/workload.sock`), for example
+   `spiffe-helper -config helper.conf` or a go-spiffe source. It receives an X.509-SVID for
+   `spiffe://example.org/payments` and a new one when half of its life has passed.
+
+5. Open **Protocols**. The SPIFFE row says how many host agents serve, and the list under
+   the SPIFFE check names each workload, the agent that serves it and the serial number and
+   end of the newest certificate fetched for it. The list starts empty after a restart of the
+   control plane and fills as workloads fetch. Without the console,
+   `openssl x509 -noout -serial -enddate` on the helper's certificate file shows the same.
+
+#### Services under different accounts on one host
+
+The agent's socket is open to the agent's own account only, so services that run as
+different accounts cannot share one agent. Run one agent for each account, as that
+account, each with its own name, token, working directory and socket. On the control
+plane give each entry the agent of its account:
+
+```yaml
+protocols:
+  spiffe:
+    entries:
+      - spiffe_id: spiffe://example.org/payments
+        selectors: ["unix:uid:1001", "unix:path:/opt/payments/server"]
+        agent: host-a-payments
+      - spiffe_id: spiffe://example.org/ledger
+        selectors: ["unix:uid:1002", "unix:path:/opt/ledger/server"]
+        agent: host-a-ledger
+```
+
+Mint one token for each name (`allowed_identity`), then, as `root` on the host:
+
+```sh
+for a in payments ledger; do
+  install -d -o $a -g $a -m 0700 /var/lib/trstctl-agent-$a /run/trstctl-agent-$a
+  install -o $a -g $a -m 0600 $a.token /var/lib/trstctl-agent-$a/token
+  runuser -u $a -- sh -c "cd /var/lib/trstctl-agent-$a && exec trstctl-agent \
+    --enroll-url https://trstctl.example.test:8443 --bootstrap-token-file token \
+    --ca-bundle /etc/trstctl-agent-trust.pem --server trstctl.example.test:9443 \
+    --server-name trstctl.example.test --name host-a-$a \
+    --workload-api-socket /run/trstctl-agent-$a/workload.sock" &
+done
+```
+
+Each service sets `SPIFFE_ENDPOINT_SOCKET=unix:///run/trstctl-agent-<account>/workload.sock`.
+Another account is refused at the socket. The package installs one service unit; to
+start these at boot, write one unit for each account with its `User`,
+`WorkingDirectory` and the command above, and create the directory under `/run` with
+`RuntimeDirectory`. The commands above were tried in a Linux container, not under
+systemd.
 
 The control plane's own socket no longer issues SVIDs to workloads by default. Run
 `trstctl-agent` on each host with `--workload-api-socket`, bind registration entries
@@ -481,6 +640,11 @@ socket the agent owns is removed (anything else at the path stops the agent's Wo
 with an error). The socket also bounds its callers: at most 32 streams per connection, 16
 calls in flight (more are refused with `ResourceExhausted`), a 20 second deadline per call,
 and a JWT-SVID request names at most 16 audiences of 256 bytes each.
+
+The host agent's socket also serves `FetchJWTBundles`, so go-spiffe's `NewJWTSource` and spiffe-helper work
+against it. It carries the JWT signing keys of the control plane's trust domain and sends them again within 30
+seconds when a key is added or removed. The keys are public: a caller needs the security header and nothing
+else. A control plane of an older release answers the stream as not served until it is upgraded.
 
 The control-plane socket keeps serving `FetchX509Bundles`, `FetchJWTBundles`, and
 `ValidateJWTSVID` for validators; a workload that still dials it for an SVID is
@@ -796,7 +960,7 @@ then `spiffe-jwt-g2` and so on), its state (`active`, `next`, `retiring` or `ret
 and when it was published, starts signing and retires. The exchanged tokens, the
 Workload API's JWT-SVIDs, `/oauth2/jwks` and the issuer's `jwks.json` all follow the
 same keys, and the rotation is recorded as `workload.jwt_key.rotated`, so a rebuild
-or restore reaches the same keys. In the console, **Workloads → OpenID issuer and
+or restore reaches the same keys. In the console, **Workloads & Machines → OpenID issuer and
 signing keys** shows the issuer and the keys and rotates them. Set the windows longer
 than the longest JWT-SVID lifetime you issue and than any cloud caches the key set.
 
@@ -861,6 +1025,17 @@ event, changes no projection, enqueues no outbox item, and contacts no signer or
 external system. The response says this plainly so an operator can tell the
 difference between “look” and “do.”
 
+When an X.509 request has been accepted, the preview includes
+`observed_status`. It reports the same signing evidence as inventory. The value
+`issuing` means work is pending. With `issuance_failed` the worker stopped before
+trstctl recorded a certificate. With `issuance_unconfirmed` there is insufficient
+evidence. Only `issued` confirms a recorded certificate. The separate `from`
+field identifies the lifecycle event used for approval and can already say
+`issued` when only the request has been accepted. A preview is a snapshot.
+Check the original request with the selected CA before retrying. After stopping
+local issuance, verify revocation of any signed serial with that CA and check
+that clients reject it.
+
 The same safe review is available to headless operators. Pass the intended
 transition body to `trstctl-cli identities transition-preview <id> -f -`; the CLI
 sends it to the effect-free preview route without adding an `Idempotency-Key`. After
@@ -894,6 +1069,28 @@ the original acceptance. To check the outcome, use **Identities** or
 `GET /api/v1/identities/{id}/issuance-result?request_key={original-key}`.
 An authorized reader can retrieve the signed public chain after the host
 agent signs its request. The private key stays on the host.
+
+Approval and signing are separate. On `GET /api/v1/issuance-requests` and
+`GET /api/v1/issuance-requests/{id}`, an approved row can also have an
+`issuance_status` once its exact signing command exists. A failed attempt can
+carry `issuance_failure_code` while the job is still pending. The identity and
+its exact issuance result expose the same safe category. A recorded public
+certificate takes precedence. See the [Vault checks](../configuration.md#when-vault-signing-stalls).
+
+Open **Machine identities**, select the identity and look under
+**Application view**. For an identity prepared from a certificate request,
+**Original certificate request** shows who asked, who approved, when they
+approved and the request ID. A single-operator approval is labelled. The
+console reads that exact request with `certs:read` and checks the tenant,
+identity and request IDs before displaying the decision. **Operation approvals**
+covers separate lifecycle reviews. An empty list there cannot tell you whether
+the original request was approved.
+
+If a signing reply is missing, first check the selected issuer for a matching
+certificate. Revoking an identity can stop queued work. Verify any signed
+certificate's revocation at the issuing authority and check client enforcement
+before retiring the identity. A local state change alone cannot prove that a
+certificate has stopped working.
 
 For `issuance_failed` or `issuance_unconfirmed`, inspect the original request
 and check the selected issuer before retrying. A missing local result alone
@@ -953,6 +1150,146 @@ each workload binds again on its next request. Token methods (`k8s_sat`, `gcp_ii
 OIDC) expire on their own and are not bound. The first presenter wins, so issue to a
 new workload before its instance document can be read by anything else.
 
+#### Turn the broker on
+
+```yaml
+agent_broker:
+  enabled: true
+  # The trust domain of the SPIFFE IDs it issues.
+  trust_domain: example.org
+  # The Rego text that decides each request. Without it nothing is issued.
+  policy_module: |
+    package trstctl.policy
+    ...
+  # Optional: lifetimes, and whether an ID must be registered before its first use.
+  default_ttl: 10m
+  max_ttl: 1h
+  require_registration: true
+```
+
+`require_registration` is off unless you set it, and on under
+`ca.governance_mode: regulated`.
+
+#### Who an agent ID belongs to
+
+An agent ID belongs to one workload: the attestation method and subject that proved
+itself for it, plus the issuer where the proof names one. The first workload that is
+issued an identity under a new ID holds it. Every other workload is refused before
+anything is signed, also after the certificates of the first one have expired, after a
+restart and after a restore. A spelling that differs only in letter case is refused. A
+new ID has at most 128 letters, digits, dots, dashes, underscores, colons or `@` signs
+and starts with a letter or digit.
+
+Register an agent before its first use to set who it is and what it may ask for:
+
+```bash
+cat > researcher.json <<'JSON'
+{"method": "k8s_sat", "subject": "ns/research/sa/researcher",
+ "scopes": ["tool:search.read"], "max_ttl_seconds": 600,
+ "requesters": ["deploy-pipeline"], "principals": ["agent-researcher"]}
+JSON
+trstctl-cli broker agents register researcher -f researcher.json
+```
+
+`subject` is exact, or a pattern in which `*` stands for any characters. `scopes`,
+`max_ttl_seconds` and `requesters` hold for every request, on top of the policy.
+`principals` names the sign-ins that the agent itself uses. Registering, changing and
+releasing need `access:write`, which a token that only issues does not have, and a second
+person where the deployment requires one (`ca.policy.require_approval`). Changing,
+releasing and withdrawing revoke certificates, so they also need `certs:revoke`. Approvals work with
+single-operator mode as for other approvals. A change revokes the certificates of the
+workload that no longer holds the ID. `trstctl-cli broker agents release <id>` revokes all
+certificates of the ID and lets another workload take it.
+
+```bash
+trstctl-cli broker agents list
+trstctl-cli broker agents preview-withdrawal researcher
+trstctl-cli broker agents withdraw researcher -f withdraw.json
+```
+
+`withdraw` (`access:write` and `certs:revoke`) ends every certificate and published key of the agent at
+once, and nothing new is issued for the ID until a person registers or releases it. The
+preview names the agents that the agent's sign-ins asked identities for. Send their IDs as
+`also_agent_ids` to withdraw them in the same step:
+`{"reason": "keyCompromise", "also_agent_ids": ["helper"]}`. trstctl finds those only
+through the sign-ins in `principals`, the agent ID itself and `--requester`.
+
+**Installations from before this binding.** An ID that already has certificates belongs
+to the workload they name, and that is recorded at its next request. Those certificates
+name no issuer: the next identity issued for the ID records the issuer its proof names,
+and the ID holds it from then on.
+
+**Two clusters.** An ID is bound to the trust source that verified the proof, not only to the
+issuer text: clusters set up with kubeadm, k3s, RKE2 or kind all have the same issuer. An ID
+from before takes the source of its next proof. When two enabled trust sources of a method have
+the same issuer, a registration names the one you mean with `trust_source` (the source's ID);
+the list and the approval request show it. Where the earlier
+certificates name more than one workload, or none, `trstctl-cli broker agents list` shows
+the ID as `waiting`: it issues nothing and publishes no key until you register it.
+
+#### The broker's policy
+
+The policy is Rego in the package `trstctl.policy`. The rule `allow` decides, and the
+rule `reason` is the text of a refusal. The broker asks it once per request, after the
+proof is verified and before anything is signed, with this input:
+
+```json
+{
+  "action": "issue",
+  "tenant_id": "11111111-1111-1111-1111-111111111111",
+  "subject": "researcher",
+  "actor": "deploy-pipeline",
+  "attrs": {
+    "agent_id": "researcher",
+    "scopes": ["tool:search.read"],
+    "attestation_method": "k8s_sat",
+    "attestation_checked": true,
+    "attested_subject": "ns/research/sa/researcher",
+    "attested_selectors": ["k8s:namespace:research", "k8s:pod:researcher-7d9", "k8s:sa:researcher"],
+    "requester": "deploy-pipeline"
+  }
+}
+```
+
+`subject` and `agent_id` are what the caller asks to be. `attested_subject` and
+`attested_selectors` are what the proof shows. `actor` and `requester` are the signed-in
+caller.
+
+The service account must have the agent's name:
+
+```rego
+package trstctl.policy
+
+default allow := false
+
+default reason := "the service account does not have the agent's name"
+
+allow if {
+	input.action == "issue"
+	input.attrs.attested_subject == sprintf("ns/agents/sa/%s", [input.attrs.agent_id])
+}
+```
+
+Only the deploy pipeline may ask, only for workloads of one namespace, and only for
+read scopes:
+
+```rego
+package trstctl.policy
+
+default allow := false
+
+default reason := "not a read-only request of the deploy pipeline for the research namespace"
+
+allow if {
+	input.action == "issue"
+	input.attrs.requester == "deploy-pipeline"
+	"k8s:namespace:research" in input.attrs.attested_selectors
+	every scope in input.attrs.scopes {
+		endswith(scope, ".read")
+	}
+}
+```
+
 #### Broker review and safety boundaries
 
 `POST /api/v1/broker/agent-identities/preview` and
@@ -960,14 +1297,17 @@ new workload before its instance document can be read by anything else.
 request before issuance. Both require `certs:issue`; the read-only preview does
 not send or reserve an `Idempotency-Key`. It returns the agent, scopes, trust
 domain, enabled methods, effective lifetime, safe input digests, and recovery
-steps. It never calls policy, the proof verifier, the licensed task gate, or the
-signer, and does not append events or write mutation state.
+steps. It answers what the request would answer: it checks the binding and
+registration of the agent ID, reads the proof (returning the `attested_subject`) and
+asks the policy. It records no decision, appends no event, takes no agent ID and never
+calls the signer or the task gate. A TPM quote is not read, because reading it
+uses up its challenge.
 
-**Ready means configured, not authorized.** Issuance still verifies fresh proof,
-checks current tenant trust and scope policy, and refuses invalid, expired or
+**Ready means the same request would be accepted now.** Issuance checks everything
+again and refuses invalid, expired or
 not-yet-valid proof and revoked trust. JWT proof uses the same required expiry
 and optional start/issued-at checks described above. A supplied
-`task_envelope_base64` requires the licensed task gate;
+`task_envelope_base64` requires the task gate;
 a deployment without that gate refuses it instead of silently dropping its task
 restriction. Preview exposes this as a blocker without consuming task proof.
 Requested scopes are issuance-policy inputs: the certificate proves identity,
@@ -1087,7 +1427,8 @@ GET /agent-keys/<tenant_id>/<agent_id>/jwks.json
 Register the agent at your authorization server as a client that authenticates
 with `private_key_jwt` against that URL. Each key's `kid` is the hex SHA-256 of
 its SubjectPublicKeyInfo; a revoked or expired certificate's key leaves the set at
-once, and an unknown agent gets the same empty set. See
+once, and an unknown agent gets the same empty set. The set holds keys of the workload
+that the agent ID belongs to and of no other. See
 [MCP authorization with a trstctl agent identity](../guides/mcp-authorization.md).
 
 ## Use it
@@ -1175,6 +1516,10 @@ A `k8s_sat` trust source can also name the namespaces it serves in
 `allowed_namespaces` (Kubernetes namespace names, at most 256). A service-account
 token from any other namespace is refused. Leave it empty to accept any namespace of
 the cluster the issuer and audience name.
+
+`allowed_service_accounts` names the accounts it serves as `namespace/name`, as the
+Kubernetes login does. Leave it empty to accept every service account of the allowed
+namespaces.
 
 ### Document age
 

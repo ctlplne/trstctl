@@ -53,6 +53,12 @@ func TestServedSingleOperatorApprovesOwnProfileEdit(t *testing.T) {
 	}
 
 	first := park("solo-profile-first")
+	// Asking for the same change again, with another key, is the same request.
+	st, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", solo, "park-again",
+		map[string]any{"name": "solo-profile-first", "spec": map[string]any{"max_validity": "24h", "requires_approval": true}})
+	if st != http.StatusAccepted || !strings.Contains(string(body), first) {
+		t.Fatalf("the same proposal again: %d %s, want request %s", st, body, first)
+	}
 	if st, body := approve(solo, "solo-plain", first, false); st != http.StatusForbidden || !strings.Contains(body, "dual control") {
 		t.Fatalf("own approval without the mark: %d %s", st, body)
 	}
@@ -63,8 +69,7 @@ func TestServedSingleOperatorApprovesOwnProfileEdit(t *testing.T) {
 	if st, body := approve(other, "outsider-mark", first, true); st != http.StatusForbidden || !strings.Contains(body, "single_operator is for the requester") {
 		t.Fatalf("another subject using the mark: %d %s", st, body)
 	}
-	st, body := approve(solo, "solo-approve", first, true)
-	if st != http.StatusOK || !strings.Contains(body, `"state":"issued"`) || !strings.Contains(body, `"sole_operator":true`) {
+	if st, body := approve(solo, "solo-approve", first, true); st != http.StatusOK || !strings.Contains(body, `"state":"issued"`) || !strings.Contains(body, `"sole_operator":true`) {
 		t.Fatalf("single-operator approval: %d %s", st, body)
 	}
 	var sole bool

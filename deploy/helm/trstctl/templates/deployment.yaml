@@ -54,14 +54,17 @@ spec:
       labels:
         {{- include "trstctl.labels" . | nindent 8 }}
       annotations:
-        # Roll the pod when the config changes.
-        checksum/config: {{ printf "%s|%s|%t" .Values.server.addr .Values.tls.mode .Values.tls.allowPlaintextDev | sha256sum }}
+        # Roll the pod when any setting in the ConfigMap changes.
+        checksum/config: {{ include "trstctl.configChecksum" . }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
       serviceAccountName: {{ include "trstctl.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       automountServiceAccountToken: false
+      # A Service called trstctl would add variables that look like settings, TRSTCTL_PORT for one.
+      enableServiceLinks: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -74,6 +77,69 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
+      {{- if .Values.signer.auth.allowCoResidentAuthorizer }}
+      # EVALUATION ONLY: the signer operator's one-time step, done for you, as the
+      # Compose evaluation does. The first container publishes the control plane's
+      # public verdict key; the second makes the signer trust it. Both change
+      # nothing on a later start, and the signer refuses a different key. An
+      # installation with an independent authorizer keeps this step with its operator.
+      initContainers:
+        - name: verdict-key
+          image: {{ include "trstctl.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["--export-agid-verdict-key"]
+          env:
+            {{- with .Values.fips }}{{- if .required }}
+            - name: TRSTCTL_FIPS
+              value: "1"
+            {{- end }}{{- end }}
+            - name: TRSTCTL_SECRETS_KEK_FILE
+              value: /etc/trstctl/kek/kek.bin
+            - name: TRSTCTL_SIGNER_KEY_STORE_DIR
+              value: /data/control-plane/keys
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: cp-data
+              mountPath: /data
+            - name: kek
+              mountPath: /etc/trstctl/kek
+              subPath: material
+              readOnly: true
+          resources:
+            {{- toYaml .Values.resources.signer | nindent 12 }}
+        - name: signer-trust
+          image: {{ include "trstctl.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/trstctl-signer"]
+          args:
+            - "--keystore=/data/signer/keys"
+            - "--agid-provision-verdict-pem=/control-plane/control-plane/keys/agid-control-plane/reachability-verdict-v1.pub"
+            - "--agid-verdict-key-id=agentid-reach-verdict"
+          {{- with .Values.fips }}{{- if .required }}
+          env:
+            - name: TRSTCTL_FIPS
+              value: "1"
+          {{- end }}{{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: signer-keys
+              mountPath: /data/signer
+            - name: cp-data
+              mountPath: /control-plane
+              readOnly: true
+          resources:
+            {{- toYaml .Values.resources.signer | nindent 12 }}
+      {{- end }}
       containers:
         {{- if eq .Values.signer.mode "sidecar" }}
         # ---- The signing service (AN-4): its OWN locked-down container with NO
@@ -168,6 +234,11 @@ spec:
             - name: https
               containerPort: 8443
               protocol: TCP
+            {{- with .Values.publication }}{{- if .http.enabled }}
+            - name: publication
+              containerPort: 8080
+              protocol: TCP
+            {{- end }}{{- end }}
             {{- if .Values.agentChannel.enabled }}
             # Served agent steady-state mTLS gRPC channel (WIRE-004 / OPS-005): the
             # port enrolled agents connect to in order to heartbeat + renew. Mutual
@@ -183,6 +254,13 @@ spec:
             - configMapRef:
                 name: {{ include "trstctl.fullname" . }}
           env:
+            {{- if eq (include "trstctl.authorityUsed" .) "true" }}
+            - name: TRSTCTL_SIGNER_AUTHORITY_PIN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.signer.authority.clientSecret }}
+                  key: peer-pin
+            {{- end }}
             {{- with .Values.fips }}{{- if .required }}
             - name: TRSTCTL_FIPS
               value: "1"
@@ -218,6 +296,9 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.signer.mtls.controlPlaneSecret | default (printf "%s-cp-signer-mtls" (include "trstctl.fullname" .)) }}
                   key: peer-pin
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
             {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
@@ -288,6 +369,11 @@ spec:
               subPath: material
               readOnly: true
             {{- end }}
+            {{- if eq (include "trstctl.authorityUsed" .) "true" }}
+            - name: authority-client
+              mountPath: /etc/trstctl/authority-client
+              readOnly: true
+            {{- end }}
             {{- if eq .Values.signer.mode "isolated" }}
             - name: signer-mtls
               mountPath: /etc/trstctl/signer-mtls
@@ -298,8 +384,19 @@ spec:
               mountPath: /etc/trstctl/license
               readOnly: true
             {{- end }}
+            {{- with .Values.settingsFiles }}{{- if .existingSecret }}
+            - name: settings-files
+              mountPath: /etc/trstctl/settings
+              subPath: material
+              readOnly: true
+            {{- end }}{{- end }}
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.agentChannel.releasesVolume }}
+            - name: agent-releases
+              mountPath: /usr/share/trstctl/agent-releases
+              readOnly: true
+            {{- end }}
             {{- if eq .Values.tls.mode "file" }}
             - name: tls
               mountPath: /etc/trstctl/tls
@@ -336,6 +433,10 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: {{ .Values.tmpSizeLimit | default "4Gi" | quote }}
+        {{- with .Values.agentChannel.releasesVolume }}
+        - name: agent-releases
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
         {{- if and (eq .Values.signer.mode "sidecar") $signerHSM }}{{- with .Values.signer.hsm.volumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}{{- end }}
@@ -377,6 +478,17 @@ spec:
               - key: {{ include "trstctl.signerKekSecretKey" . }}
                 path: material/kek.bin
         {{- end }}
+        {{- with .Values.settingsFiles }}{{- if .existingSecret }}
+        - name: settings-files
+          secret:
+            secretName: {{ .existingSecret | quote }}
+            defaultMode: 0440
+            items:
+              {{- range .keys }}
+              - key: {{ . | quote }}
+                path: {{ printf "material/%s" . | quote }}
+              {{- end }}
+        {{- end }}{{- end }}
         {{- if and .Values.metrics .Values.metrics.existingSecret }}
         - name: metrics-token
           secret:
@@ -410,6 +522,12 @@ spec:
               - key: {{ .Values.nats.caKey }}
                 path: material/{{ .Values.nats.caKey }}
               {{- end }}
+        {{- end }}
+        {{- if eq (include "trstctl.authorityUsed" .) "true" }}
+        - name: authority-client
+          secret:
+            secretName: {{ .Values.signer.authority.clientSecret }}
+            defaultMode: 0440
         {{- end }}
         {{- if eq .Values.signer.mode "sidecar" }}
         {{- if and .Values.signer.legacyAuditKeyMigration .Values.signer.legacyAuditKeyMigration.enabled .Values.signer.legacyAuditKeyMigration.existingSecret }}

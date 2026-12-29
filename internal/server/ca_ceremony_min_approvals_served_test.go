@@ -117,6 +117,13 @@ func TestServedCeremonyApprovalFloorComesFromDeploymentConfig(t *testing.T) {
 	if code, body := post("/api/v1/ca/ceremonies", "f264-start-three", 3); code != http.StatusCreated {
 		t.Errorf("start above the floor = %d body=%s; want 201", code, body)
 	}
+	// The console sends zero and takes the server's floor.
+	if code, body := post("/api/v1/ca/ceremonies/preview", "", 0); code != http.StatusOK || !strings.Contains(body, `"approval_threshold":2`) {
+		t.Errorf("preview asking for the floor = %d body=%s; want 200 with approval_threshold 2", code, body)
+	}
+	if code, body := post("/api/v1/ca/ceremonies", "f264-start-floor", 0); code != http.StatusCreated || !strings.Contains(body, `"threshold":2`) {
+		t.Errorf("start asking for the floor = %d body=%s; want 201 with threshold 2", code, body)
+	}
 	started := 0
 	if err := log.Replay(ctx, 0, func(e events.Event) error {
 		if e.Type != projections.EventCACeremonyStarted || e.TenantID != servedTestTenant {
@@ -134,7 +141,36 @@ func TestServedCeremonyApprovalFloorComesFromDeploymentConfig(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("replay events: %v", err)
 	}
-	if started != 1 {
-		t.Errorf("recorded ceremony starts = %d, want 1 (only the start above the floor)", started)
+	if started != 2 {
+		t.Errorf("recorded ceremony starts = %d, want 2 (above the floor, and at the floor when asked)", started)
+	}
+}
+
+// Zero asks for the server's floor: one approver besides the opener by default,
+// the raised floor otherwise. An explicit count below the floor is refused.
+func TestCeremonyThresholdZeroMeansTheServerFloor(t *testing.T) {
+	for _, tc := range []struct {
+		floor, requested, want int
+		refused                bool
+	}{
+		{floor: 0, requested: 0, want: 1},
+		{floor: 1, requested: 0, want: 1},
+		{floor: 2, requested: 0, want: 2},
+		{floor: 1, requested: 1, want: 1},
+		{floor: 2, requested: 3, want: 3},
+		{floor: 2, requested: 1, refused: true},
+		{floor: 1, requested: -1, refused: true},
+	} {
+		h := &caHierarchyService{minApprovals: tc.floor}
+		got, err := h.ceremonyThreshold(tc.requested)
+		if tc.refused {
+			if err == nil {
+				t.Errorf("floor %d, requested %d: accepted %d, want a refusal", tc.floor, tc.requested, got)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("floor %d, requested %d = %d %v, want %d", tc.floor, tc.requested, got, err, tc.want)
+		}
 	}
 }

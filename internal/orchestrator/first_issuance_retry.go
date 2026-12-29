@@ -24,6 +24,17 @@ import (
 type FirstIssuanceRetryQualifier func(context.Context, store.FirstIssuanceRetryCommand) (string, error)
 
 func (o *Orchestrator) RequestFirstIssuanceRetry(ctx context.Context, tenantID, identityID, requestKey, retryKey, reason string, qualify FirstIssuanceRetryQualifier) (store.FirstIssuanceRetryReceipt, error) {
+	if qualify == nil {
+		return store.FirstIssuanceRetryReceipt{}, store.ErrIssuanceRetryUnavailable
+	}
+	return o.RequestFirstIssuanceRetryWithProof(ctx, tenantID, identityID, requestKey, retryKey, reason, "", func(ctx context.Context, cmd store.FirstIssuanceRetryCommand, _ *store.VaultRecoveryGrant) (string, error) {
+		return qualify(ctx, cmd)
+	})
+}
+
+// RequestFirstIssuanceRetryWithProof binds an optional second, exhausted
+// issuer outbox row to the same approval, event and attempt budget.
+func (o *Orchestrator) RequestFirstIssuanceRetryWithProof(ctx context.Context, tenantID, identityID, requestKey, retryKey, reason, refusalPin string, qualify func(context.Context, store.FirstIssuanceRetryCommand, *store.VaultRecoveryGrant) (string, error)) (store.FirstIssuanceRetryReceipt, error) {
 	var receipt store.FirstIssuanceRetryReceipt
 	reason = strings.TrimSpace(reason)
 	requestKey = strings.TrimSpace(requestKey)
@@ -43,7 +54,8 @@ func (o *Orchestrator) RequestFirstIssuanceRetry(ctx context.Context, tenantID, 
 	if found {
 		if retained.TenantID != tenantID || retained.Type != projections.EventFirstIssuanceRetryRequested ||
 			json.Unmarshal(retained.Data, &receipt) != nil || receipt.EventID != eventID ||
-			receipt.IdentityID != identityID || receipt.RequestKey != requestKey || receipt.Reason != reason {
+			receipt.IdentityID != identityID || receipt.RequestKey != requestKey || receipt.Reason != reason || (receipt.ProofKind == store.VaultRefusalReceipt) != (refusalPin != "") ||
+			(refusalPin != "" && (receipt.Vault == nil || receipt.Vault.EvidenceSHA256 != refusalPin)) {
 			return store.FirstIssuanceRetryReceipt{}, store.ErrIdempotencyConflict
 		}
 		// A lost SQL commit after append is completed from the retained grant.
@@ -60,12 +72,20 @@ func (o *Orchestrator) RequestFirstIssuanceRetry(ctx context.Context, tenantID, 
 			(command.Identity.Status != string(StateIssued) && command.Identity.Status != string(StateDeployed)) {
 			return store.ErrIssuanceRetryUnavailable
 		}
-		proof, err := qualify(ctx, command)
+		var vault store.VaultRecoveryGrant
+		proof, err := qualify(ctx, command, &vault)
 		if err != nil {
 			return err
 		}
+		if (proof == store.VaultRefusalReceipt) != (refusalPin != "") || refusalPin != "" && refusalPin != vault.EvidenceSHA256 {
+			return fmt.Errorf("%w: review the current Vault evidence before authorizing a new signing attempt", store.ErrIssuanceRetryUnavailable)
+		}
 		switch proof {
 		case "recorded_certificate", "prepared_signing_operation", "external_issuer_result":
+		case store.VaultSignedReceipt, store.VaultRefusalReceipt, store.VaultSecondReceipt:
+			if vault.OutboxRef == 0 || vault.Attempts < 1 || vault.Attempts >= 2147483647 || len(vault.PayloadSHA256) != 64 || len(vault.EvidenceSHA256) != 64 {
+				return store.ErrIssuanceRetryUnavailable
+			}
 		default:
 			return errors.New("orchestrator: unsupported first-issuance recovery proof")
 		}
@@ -73,6 +93,9 @@ func (o *Orchestrator) RequestFirstIssuanceRetry(ctx context.Context, tenantID, 
 			EventID: eventID, IdentityID: identityID, RequestKey: requestKey,
 			OutboxRef: projections.EventOutboxRef(tenantID, command.OutboxID), OriginalPayloadSHA256: crypto.SHA256Hex(command.Payload),
 			Attempts: command.Attempts, ProofKind: proof, Reason: reason, RequestedAt: time.Now().UTC(),
+		}
+		if proof == store.VaultSignedReceipt || proof == store.VaultRefusalReceipt || proof == store.VaultSecondReceipt {
+			receipt.Vault = &vault
 		}
 		payload, err := json.Marshal(receipt)
 		if err != nil {

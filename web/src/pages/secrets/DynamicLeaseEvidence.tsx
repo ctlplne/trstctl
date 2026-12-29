@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { useTranslation } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import type { DynamicLease } from "@/lib/api";
-import { DynamicLeaseMetadata, RevealPanel, nativeExpiryKind } from "./SecretsPageParts";
+import { DynamicLeaseMetadata, RevealPanel, hasRemovalReceipt, nativeExpiryKind } from "./SecretsPageParts";
 
 // sshLeaseCredential reads an SSH certificate lease's credential (A239-L11).
 // Its private key and its certificate are saved as two files beside each
@@ -36,14 +36,20 @@ export function DynamicLeaseEvidence({
   credential: { leaseID: string; value: string } | null;
   dismiss: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, formatNumber } = useTranslation();
   const ssh = credential ? sshLeaseCredential(credential.value) : null;
-  const complete = lease.revocation_status === "completed" && !!lease.revocation_completed_at;
+  const complete = hasRemovalReceipt(lease);
   // Whose own expiry the lease can wait for (OD-5): an AWS session, or an
   // OAuth or GitHub App token.
   const kind = nativeExpiryKind(lease);
   const awsSession = kind === "aws_session";
   const token = kind === "oauth_token" || kind === "github_app_token";
+  // Compare the control plane's two recorded instants. The client may lose
+  // access before the worker records confirmation. Never infer a live session
+  // from this delay or conflate a native token expiry with provider removal.
+  const confirmed = !error && complete && !awsSession && !token;
+  const deadline = Date.parse(lease.expires_at);
+  const delay = confirmed && new Date(deadline).getUTCFullYear() > 1 ? Date.parse(lease.revocation_completed_at ?? "") - deadline : NaN;
   const completed = (): MessageKey => {
     switch (lease.revocation_method) {
       case "deny_policy":
@@ -81,17 +87,28 @@ export function DynamicLeaseEvidence({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div role="status">
           <h3 className="font-semibold">{status}</h3>
-          {lease.state !== "pending" && lease.state !== "failed" ? (
+          {!error && !token && lease.state !== "pending" && lease.state !== "failed" ? (
             <p className="mt-1 text-sm text-muted-foreground">
               {t(
                 awsSession
                   ? lease.role_chaining
                     ? "secrets.dynamic.awsChainingRevocationTiming"
                     : "secrets.dynamic.awsRevocationTiming"
-                  : "secrets.dynamic.revocationTiming",
+                  : confirmed
+                    ? "secrets.dynamic.checkRemoval"
+                    : lease.state === "revoked"
+                      ? "secrets.dynamic.checkSessions"
+                      : "secrets.dynamic.revocationTiming",
               )}
             </p>
           ) : null}
+          {delay > 0 && (
+            <p className="mt-1 text-sm text-status-warning">
+              {t("secrets.dynamic.confirmedLate", {
+                interval: formatNumber(delay / 1000, undefined, { style: "unit", unit: "second", unitDisplay: "long", maximumFractionDigits: 3 }),
+              })}
+            </p>
+          )}
         </div>
         <Button type="button" variant="outline" onClick={refresh}>
           {t("secrets.dynamic.refreshStatus")}

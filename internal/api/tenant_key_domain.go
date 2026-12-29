@@ -547,6 +547,9 @@ func mapTenantKeyDomainError(err error) error {
 	if errors.Is(err, tenantseal.ErrLifecycleConflict) || errors.Is(err, tenantseal.ErrMigrationAlreadyDone) {
 		return errStatus(http.StatusConflict, "tenant key-domain lifecycle state conflicts with this operation")
 	}
+	if errors.Is(err, tenantseal.ErrHeldKeyNotLicensed) {
+		return errStatus(http.StatusForbidden, heldKeyLicenseRefusal)
+	}
 	if errors.Is(err, tenantseal.ErrWrapperNotConfigured) {
 		return errStatus(http.StatusServiceUnavailable, "the requested tenant wrapper is not configured")
 	}
@@ -564,6 +567,10 @@ func mapTenantKeyDomainError(err error) error {
 	slog.Error("api: tenant key-domain lifecycle operation failed", slog.String("error", err.Error()))
 	return errStatus(http.StatusInternalServerError, "tenant key-domain lifecycle operation failed")
 }
+
+// heldKeyLicenseRefusal answers a new tenant or deployment KEK that an HSM or
+// cloud KMS would hold, without an active Enterprise license.
+const heldKeyLicenseRefusal = "a new key in an HSM or under a cloud KMS key needs an active Enterprise license; keys that already exist keep working. Renew the license, or use a local_file wrapper"
 
 // knownWrapperKind is a wrapper kind a tenant or deployment KEK may be
 // migrated to: a local operator file, an HSM key the signer holds (A123), or

@@ -96,6 +96,19 @@ func (p *PGAccessStore) ResolveOperatorByExternalID(ctx context.Context, subject
 	return p.resolveOperator(ctx, subject, true)
 }
 
+// HoldsDelegations reports whether the operator identifier holds a customer delegation that has
+// not been revoked.
+func (p *PGAccessStore) HoldsDelegations(ctx context.Context, operatorID string) (bool, error) {
+	if p == nil || p.store == nil {
+		return false, nil
+	}
+	held := false
+	//trstctl:system-query — Provider-global authority is read before a customer tenant is selected: cross-tenant by design, over the Provider's own grant table.
+	err := p.store.SystemPool().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM provider_operator_delegations
+		WHERE operator_id = $1 AND revoked_at IS NULL)`, operatorID).Scan(&held)
+	return held, err
+}
+
 func (p *PGAccessStore) resolveOperator(ctx context.Context, subject string, externalOnly bool) (OperatorIdentity, error) {
 	if p == nil || p.store == nil || strings.TrimSpace(subject) == "" {
 		return OperatorIdentity{}, ErrNotFound

@@ -29,8 +29,8 @@
 //
 // Adoption (CODE-006): every cloud provider family now routes its JSON/REST
 // round-trip through cloudhttp.JSON —
-//   - the bearer/API-key KMS backends internal/kms/gcpkms and internal/kms/azurekv;
-//   - internal/kms/awskms, which passes a SigV4 Signer (its keyed MAC stays in the
+//   - the bearer/API-key KMS backends ee/kms/gcpkms and ee/kms/azurekv;
+//   - ee/kms/awskms, which passes a SigV4 Signer (its keyed MAC stays in the
 //     awskms package, behind the crypto boundary) so AWS keeps its request signing
 //     while sharing the bounded-read / timeout-floor / error-normalization core;
 //   - the eight internal/dns/* DNS-01 providers (cloudflare, ns1, azuredns, googledns,
@@ -48,6 +48,7 @@ import (
 	"net/http"
 	"time"
 
+	"trstctl.com/trstctl/internal/cloudanswer"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
@@ -86,7 +87,12 @@ const (
 // context or translate it into a package-local status error.
 type StatusError struct {
 	StatusCode int
+	// Reason is the named reason the provider gave, cleaned and bounded.
+	Reason string
 }
+
+// ProviderReason is what the provider said, or "".
+func (e *StatusError) ProviderReason() string { return e.Reason }
 
 func (e *StatusError) Error() string {
 	return fmt.Sprintf("status %d", e.StatusCode)
@@ -170,7 +176,8 @@ func Bytes(doer Doer, req *http.Request, opts ...Option) ([]byte, error) {
 				return nil, mapped
 			}
 		}
-		return nil, &StatusError{StatusCode: resp.StatusCode}
+		return nil, &StatusError{StatusCode: resp.StatusCode,
+			Reason: cloudanswer.Reason(resp.StatusCode, resp.Header, msg, []byte(req.Header.Get("Authorization")))}
 	}
 	raw, err := secret.ReadBounded(resp.Body, MaxBodyBytes+1)
 	if err != nil {

@@ -205,3 +205,67 @@ func TestArchiveConformanceTranscriptsWritesAllFiles(t *testing.T) {
 		t.Fatalf("archived transcript = %q", got)
 	}
 }
+
+// A stock client that asks for a key update (`openssl cmp -cmd kur`) reads why
+// it was refused: the server answers with a CMP error message that says only
+// p10cr is served.
+func TestOpenSSLCMPKeyUpdateIsAnsweredWithAReadableError(t *testing.T) {
+	ossl := openssltest.RequireCMP(t)
+	ca := newRSACA(t)
+	srv := cmpsrv.New(cmpsrv.Config{
+		Enroller: realEnroller{ca: ca}, CACertDER: ca.certDER, CAKeyPKCS8: ca.keyPKCS8, ProfileName: "device",
+	})
+	srv.AllowUnauthenticatedClientsForTest()
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	clientCert, clientKey, _ := newClient(t)
+	dir := t.TempDir()
+	caFile := writePEMFile(t, dir, "ca.pem", "CERTIFICATE", ca.certDER)
+	clientCertFile := writePEMFile(t, dir, "client.pem", "CERTIFICATE", clientCert)
+	clientKeyFile := writePEMFile(t, dir, "client.key", "PRIVATE KEY", clientKey)
+	cmd := exec.Command(ossl, "cmp", // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
+		"-config", "", "-cmd", "kur", "-server", ts.URL, "-path", "/cmp",
+		"-cert", clientCertFile, "-key", clientKeyFile, "-extracerts", clientCertFile,
+		"-oldcert", clientCertFile, "-trusted", caFile, "-certout", filepath.Join(dir, "out.pem"), "-batch",
+	)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("a key update was accepted:\n%s", out)
+	}
+	if !bytes.Contains(out, []byte("only p10cr")) && !bytes.Contains(out, []byte("answers p10cr requests only")) {
+		t.Fatalf("openssl cmp did not print the server's reason:\n%s", out)
+	}
+}
+
+// A stock client that is refused for its protection certificate reads the
+// reason from the server's signed error message instead of "Bad Request".
+func TestOpenSSLCMPRefusedProtectionCertificateIsAnsweredWithAReadableError(t *testing.T) {
+	ossl := openssltest.RequireCMP(t)
+	ca := newRSACA(t)
+	srv := cmpsrv.New(cmpsrv.Config{
+		Enroller: realEnroller{ca: ca}, CACertDER: ca.certDER, CAKeyPKCS8: ca.keyPKCS8,
+		ProfileName: "device", ClientTrustAnchorsDER: [][]byte{ca.certDER},
+	})
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	clientCert, clientKey, csrDER := newClient(t)
+	dir := t.TempDir()
+	caFile := writePEMFile(t, dir, "ca.pem", "CERTIFICATE", ca.certDER)
+	clientCertFile := writePEMFile(t, dir, "client.pem", "CERTIFICATE", clientCert)
+	clientKeyFile := writePEMFile(t, dir, "client.key", "PRIVATE KEY", clientKey)
+	csrFile := writePEMFile(t, dir, "client.csr", "CERTIFICATE REQUEST", csrDER)
+	cmd := exec.Command(ossl, "cmp", // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
+		"-config", "", "-cmd", "p10cr", "-server", ts.URL, "-path", "/cmp", "-csr", csrFile,
+		"-cert", clientCertFile, "-key", clientKeyFile, "-extracerts", clientCertFile,
+		"-srvcert", caFile, "-ignore_keyusage", "-disable_confirm", "-certout", filepath.Join(dir, "out.pem"), "-batch",
+	)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("a request protected by an untrusted certificate was accepted:\n%s", out)
+	}
+	if !bytes.Contains(out, []byte("protection certificate not authorized")) {
+		t.Fatalf("openssl cmp did not print the server's reason:\n%s", out)
+	}
+}

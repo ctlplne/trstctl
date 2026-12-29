@@ -5,9 +5,12 @@ package connector
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -48,6 +51,23 @@ type LocalAction struct {
 	Args        []string
 	PassArgs    bool
 	Timeout     time.Duration
+	// Env are variables the program gets besides the fixed minimal set. Host
+	// actions otherwise run without the environment of the service.
+	Env map[string]string
+	// HideOutput keeps what the program wrote out of logs and reports, for a
+	// program that prints secrets.
+	HideOutput bool
+	// IISImportFingerprint is a public SHA-256 identifier for a pinned
+	// import script. This is never read from tenant JSON or a command line.
+	IISImportFingerprint string
+}
+
+// IISBinding grants a host agent one local listener and import directory.
+type IISBinding struct {
+	Binding    string `json:"binding"`
+	ImportDir  string `json:"import_dir"`
+	PowerShell string `json:"powershell"`
+	Netsh      string `json:"netsh"`
 }
 
 // LocalOpsConfig is the trusted boundary for co-resident/shared-volume targets.
@@ -71,6 +91,9 @@ type CertificateTrustConfig struct {
 }
 
 type LocalOpsConfig struct {
+	// Written, when set, is told which files a write put in place.
+	Written     func(paths []string)
+	IISBindings []IISBinding
 	// ServiceReadGroups binds a service and an exact installed path to a read-only group.
 	ServiceReadGroups []filepolicy.ReadGroup
 	// WindowsLocalAccountsInventory grants read-only local-SAM discovery.
@@ -88,7 +111,19 @@ type LocalOpsConfig struct {
 	// host profile. Tenant target/job JSON cannot set process authority.
 	TLSProbeOpenSSL string
 	AllowedRoots    []string
-	Actions         []LocalAction
+	// AllowedLinks names links, or folders with links, that are on the way to a
+	// delivered file by design, such as a "current" folder that a release moves.
+	AllowedLinks []string
+	// Folders is where each delivered folder led before. Nil remembers for the
+	// life of this value only.
+	Folders *FolderMemory
+	// Delivered says that this host has delivered to the destination before, so
+	// a link that it has been writing through all along stays accepted.
+	Delivered bool
+	// Notes, when set, takes what the job's report says about a link that
+	// AllowedLinks does not name.
+	Notes   *LinkNotes
+	Actions []LocalAction
 	// Containments are operator-owned bindings between one enrolled target,
 	// its local TLS listener and an exact stop action. Job payloads cannot add
 	// or override these bindings.
@@ -109,6 +144,10 @@ type LocalOpsConfig struct {
 	// cannot widen it, so a control plane the host's owner does not run
 	// cannot place another party's certificate here.
 	CertificateTrust *CertificateTrustConfig
+	// KeyCopyProfile is the host profile file that may allow a copy of a new
+	// private key to leave this host. It is read again for every copy, so a
+	// permission that is taken back counts at once.
+	KeyCopyProfile string
 }
 
 // LocalAccountWriteGrant carries an already validated host profile tuple to the
@@ -223,9 +262,14 @@ func PreflightLocalOps(cfg LocalOpsConfig, grant pluginhost.Grant, actions []Loc
 }
 
 type localOps struct {
-	readGroups map[string]filepolicy.ReadGroup
-	roots      []string
-	actions    map[string]LocalAction
+	readGroups   map[string]filepolicy.ReadGroup
+	roots        []string
+	actions      map[string]LocalAction
+	written      func(paths []string)
+	allowedLinks []string
+	folders      *FolderMemory
+	delivered    bool
+	notes        *LinkNotes
 }
 
 var (
@@ -242,9 +286,26 @@ type ContextExecutor interface {
 }
 
 // NewLocalOps returns real filesystem/process operations constrained by an
-// operator profile. Files default to 0600, with optional Linux service reads
-// during activation. Writes are synced and atomically renamed. Symlinked
+// operator profile. A replaced file keeps its owner, group and permissions, with
+// optional Linux service reads during activation, and a file with a private key
+// is never readable for others. Writes are synced and atomically renamed. Symlinked
 // parents and paths outside the allowlist fail closed.
+// localActionCommandError says why a pinned command was refused. A symbolic
+// link is never followed implicitly because it can be repointed later, so the
+// message names the program it resolves to for the operator to check and pin.
+func localActionCommandError(command string, info os.FileInfo, err error) error {
+	if err != nil {
+		return fmt.Errorf("connector: local action command %q cannot be read: %w", command, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		if target, resolveErr := filepath.EvalSymlinks(command); resolveErr == nil {
+			return fmt.Errorf("connector: local action command %q is a symbolic link to %q; check that program and pin its path in the host profile", command, target)
+		}
+		return fmt.Errorf("connector: local action command %q is a symbolic link; pin the program it points to in the host profile", command)
+	}
+	return fmt.Errorf("connector: local action command %q is not an executable regular non-symlink file", command)
+}
+
 func NewLocalOps(cfg LocalOpsConfig) (Ops, error) {
 	if len(cfg.AllowedRoots) == 0 {
 		return nil, errors.New("connector: local ops requires at least one allowed root")
@@ -271,12 +332,21 @@ func NewLocalOps(cfg LocalOpsConfig) (Ops, error) {
 			copyAction.LogicalArgs = append(make([]string, 0, len(copyAction.LogicalArgs)), copyAction.LogicalArgs...)
 		}
 		copyAction.Args = append([]string(nil), copyAction.Args...)
+		if err := ValidateActionEnv(copyAction.LogicalName, copyAction.Env); err != nil {
+			return nil, err
+		}
+		copyAction.Env = maps.Clone(copyAction.Env)
 		// On Windows only a drive-letter path is local: a UNC or device path is
 		// not (owner decision 2026-11-02, item 2g b).
 		if copyAction.LogicalName == "" || copyAction.Command == "" || !localexec.IsAbsolute(copyAction.Command) {
 			return nil, errors.New("connector: local action requires a logical name and absolute command")
 		}
 		base := strings.TrimSuffix(strings.ToLower(filepath.Base(copyAction.Command)), ".exe")
+		if fp := copyAction.IISImportFingerprint; fp != "" {
+			if _, err := hex.DecodeString(fp); err != nil || len(fp) != 64 || fp != strings.ToLower(fp) || base != "powershell" || copyAction.LogicalName != "powershell" {
+				return nil, errors.New("connector: invalid fingerprint or executable for IIS import")
+			}
+		}
 		if _, isShell := localShellExecutables[base]; isShell {
 			// IIS exposes PowerShell as its native administrative API. It is safe
 			// only when the operator pins both the connector's complete logical
@@ -294,7 +364,7 @@ func NewLocalOps(cfg LocalOpsConfig) (Ops, error) {
 		// never a .bat, .cmd, .ps1 or .com (owner decision 2026-11-02, item 2g a).
 		info, err := os.Lstat(copyAction.Command)
 		if err != nil || !localexec.IsProgram(copyAction.Command, info) {
-			return nil, fmt.Errorf("connector: local action command %q is not an executable regular non-symlink file", copyAction.Command)
+			return nil, localActionCommandError(copyAction.Command, info, err)
 		}
 		if copyAction.Timeout <= 0 {
 			copyAction.Timeout = 15 * time.Second
@@ -342,7 +412,16 @@ func NewLocalOps(cfg LocalOpsConfig) (Ops, error) {
 		seenListeners[listener] = true
 		seenStopActions[actionName] = true
 	}
-	ops := &localOps{roots: roots, actions: actions}
+	links, err := namedLinks(cfg.AllowedLinks)
+	if err != nil {
+		return nil, err
+	}
+	folders := cfg.Folders
+	if folders == nil {
+		folders = &FolderMemory{led: map[string]string{}}
+	}
+	ops := &localOps{roots: roots, actions: actions, written: cfg.Written,
+		allowedLinks: links, folders: folders, delivered: cfg.Delivered, notes: cfg.Notes}
 	if err := ops.bindReadGroups(cfg.ServiceReadGroups); err != nil {
 		return nil, err
 	}
@@ -362,7 +441,8 @@ func (o *localOps) ReadFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return o.readConfined(clean)
+	data, err := o.readConfined(clean)
+	return data, atPath(clean, err)
 }
 
 // openConfined opens the approved root that holds clean and returns it with
@@ -384,15 +464,27 @@ func (o *localOps) openConfined(clean string) (*os.Root, string, error) {
 	return nil, "", refusedPath("connector: local path %q is outside operator-approved roots", clean)
 }
 
+// openConfinedFolder opens the folder that holds clean, one step at a time and
+// without following a link, and returns it with the file's name in it. clean is
+// a name without links, so a link that appears now is one that was just put there.
+func (o *localOps) openConfinedFolder(clean string) (*os.Root, string, error) {
+	handle, rel, err := o.openConfined(clean)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = handle.Close() }()
+	return openFolder(handle, rel)
+}
+
 // readConfined reads one regular file through the root handle: the descriptor
 // is opened first and checked with fstat, so the file read is the file checked.
 func (o *localOps) readConfined(clean string) ([]byte, error) {
-	handle, rel, err := o.openConfined(clean)
+	folder, name, err := o.openConfinedFolder(clean)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = handle.Close() }()
-	f, err := handle.Open(rel)
+	defer func() { _ = folder.Close() }()
+	f, err := folder.Open(name)
 	if err != nil {
 		return nil, err
 	}
@@ -419,37 +511,80 @@ func ReadLocalFile(config LocalOpsConfig, path string) ([]byte, error) {
 }
 
 func (o *localOps) WriteFile(path string, data []byte) error {
-	clean, err := o.allowedPath(path)
-	if err != nil {
-		return err
-	}
-	if _, reserved := o.readGroups[clean]; reserved {
-		return refusedPath("connector: service_read_groups reserves this file for its configured service")
-	}
-	return o.writeConfined(clean, data)
+	return o.WriteFiles([]FileWrite{{Path: path, Data: data}})
 }
 
-// writeConfined writes data to clean through the root handle: the temporary
-// file is created and renamed relative to the handle, never by path.
-func (o *localOps) writeConfined(clean string, data []byte) error {
-	handle, rel, err := o.openConfined(clean)
-	if err != nil {
-		return err
+func (o *localOps) WriteFiles(files []FileWrite) error {
+	set := make([]FileWrite, len(files))
+	for i, file := range files {
+		clean, err := o.allowedPath(file.Path)
+		if err != nil {
+			return err
+		}
+		if _, reserved := o.readGroups[clean]; reserved {
+			return refusedPath("connector: service_read_groups reserves this file for its configured service")
+		}
+		set[i] = FileWrite{Path: clean, Data: file.Data}
 	}
-	defer func() { _ = handle.Close() }()
-	tmpRel, err := stageCredential(handle, rel, data, 0)
-	if err != nil {
-		return err
-	}
-	if err := handle.Rename(tmpRel, rel); err != nil {
-		return errors.Join(err, handle.Remove(tmpRel))
-	}
-	return syncLocalDirectory(filepath.Dir(clean))
+	return o.writeConfined(set)
 }
 
-// stageCredential sets any approved group on the open file before sync. The
-// caller owns it only after success and must rename it or remove it.
-func stageCredential(handle *os.Root, rel string, data []byte, gid int) (path string, err error) {
+// writeConfined prepares every file beside its place, on disk, before it renames
+// the first one. Each is created and renamed relative to a handle of the approved
+// root, never by path.
+func (o *localOps) writeConfined(files []FileWrite) (err error) {
+	type prepared struct {
+		handle             *os.Root
+		clean, rel, staged string
+	}
+	var set []*prepared
+	defer func() {
+		for _, f := range set {
+			if f.staged != "" {
+				err = errors.Join(err, f.handle.Remove(f.staged))
+			}
+			_ = f.handle.Close()
+		}
+	}()
+	for _, file := range files {
+		handle, rel, err := o.openConfinedFolder(file.Path)
+		if err != nil {
+			return atPath(file.Path, err)
+		}
+		f := &prepared{handle: handle, clean: file.Path, rel: rel}
+		set = append(set, f)
+		access, err := replacementAccess(handle, rel, file.Path, file.Data)
+		if err != nil {
+			return atPath(file.Path, err)
+		}
+		if f.staged, err = stageCredential(handle, rel, file.Data, access.Apply); err != nil {
+			return atPath(file.Path, err)
+		}
+	}
+	for _, f := range set {
+		if err := f.handle.Rename(f.staged, f.rel); err != nil {
+			return atPath(f.clean, err)
+		}
+		f.staged = ""
+	}
+	for _, f := range set {
+		if err := syncLocalDirectory(filepath.Dir(f.clean)); err != nil {
+			return atPath(f.clean, err)
+		}
+	}
+	if o.written != nil {
+		paths := make([]string, len(set))
+		for i, f := range set {
+			paths[i] = f.clean
+		}
+		o.written(paths)
+	}
+	return nil
+}
+
+// stageCredential gives the open file its access before sync. The caller owns it
+// only after success and must rename it or remove it.
+func stageCredential(handle *os.Root, rel string, data []byte, access func(*os.File) error) (path string, err error) {
 	relParent := filepath.Dir(rel)
 	tmpRel := filepath.Join(relParent, ".trstctl-credential-"+uuid.NewString())
 	tmp, err := handle.OpenFile(tmpRel, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
@@ -471,10 +606,8 @@ func stageCredential(handle *os.Root, rel string, data []byte, gid int) (path st
 	if _, err := tmp.Write(data); err != nil {
 		return "", err
 	}
-	if gid != 0 {
-		if err := grantServiceRead(tmp, gid); err != nil {
-			return "", fmt.Errorf("connector: cannot set service_read_groups on staged file: %w", err)
-		}
+	if err := access(tmp); err != nil {
+		return "", ownerRefusal(err)
 	}
 	if err := tmp.Sync(); err != nil {
 		return "", err
@@ -490,10 +623,14 @@ func stageCredential(handle *os.Root, rel string, data []byte, gid int) (path st
 // file. The error text still names the path and the reason.
 var ErrLocalPathRefused = errors.New("connector: local path refused by the operator profile")
 
-type refusedPathError struct{ msg string }
+type refusedPathError struct {
+	msg   string
+	cause error
+}
 
 func (e refusedPathError) Error() string        { return e.msg }
 func (e refusedPathError) Is(target error) bool { return target == ErrLocalPathRefused }
+func (e refusedPathError) Unwrap() error        { return e.cause }
 
 func refusedPath(format string, args ...any) error {
 	return refusedPathError{msg: fmt.Sprintf(format, args...)}
@@ -518,10 +655,52 @@ func RemoveLocalFile(cfg LocalOpsConfig, path string, expected []byte) error {
 	return ops.removeConfined(clean, expected)
 }
 
+// ScrubLocalFile destroys one regular file inside operator-approved roots: it
+// writes zeros over the bytes where they are, syncs them, and removes the file.
+// Nothing is replaced, so it needs no right to give a new file to anybody. A
+// file the agent may not write is removed all the same, and the log says so.
+func ScrubLocalFile(cfg LocalOpsConfig, path string) error {
+	raw, err := NewLocalOps(cfg)
+	if err != nil {
+		return err
+	}
+	ops := raw.(*localOps)
+	clean, err := ops.allowedPath(path)
+	if err != nil {
+		return err
+	}
+	if err := ops.zeroConfined(clean); errors.Is(err, os.ErrPermission) || errors.Is(err, errOtherNames) {
+		log.Printf("trstctl-agent: %q is removed without being overwritten first: %v", clean, err)
+	} else if err != nil {
+		return err
+	}
+	return ops.removeConfined(clean, nil)
+}
+
+func (o *localOps) zeroConfined(clean string) error {
+	handle, rel, err := o.openConfined(clean)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = handle.Close() }()
+	folder, name, err := openFolder(handle, rel)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = folder.Close() }()
+	return overwriteWithZeros(folder, name)
+}
+
 // removeConfined removes clean through the root handle after checking, on the
 // opened descriptor, that it is a regular file holding the expected bytes.
 func (o *localOps) removeConfined(clean string, expected []byte) error {
-	handle, rel, err := o.openConfined(clean)
+	handle, rel, err := o.openConfinedFolder(clean)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -572,6 +751,9 @@ func (o *localOps) ExecContext(parent context.Context, name string, args []strin
 	if action.LogicalArgs != nil && !slices.Equal(args, action.LogicalArgs) {
 		return fmt.Errorf("connector: activation %q %q does not match operator profile", name, args)
 	}
+	if err := heldSignIn(action); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(parent, action.Timeout)
 	defer cancel()
 	commandArgs := append([]string(nil), action.Args...)
@@ -579,17 +761,35 @@ func (o *localOps) ExecContext(parent context.Context, name string, args []strin
 		commandArgs = append(commandArgs, args...)
 	}
 	cmd := exec.CommandContext(ctx, action.Command, commandArgs...) // #nosec G204 -- operator-configured local-ops action command; running it is the feature (CWE-78)
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C"}
+	iisImport := action.IISImportFingerprint != ""
+	env, err := localActionEnvironment(iisImport)
+	if err != nil {
+		return err
+	}
+	if iisImport {
+		cmd.Stdin = strings.NewReader(action.IISImportFingerprint + "\n")
+	}
+	cmd.Env = withActionEnv(env, action.Env)
 	var output limitedBuffer
 	defer output.Destroy()
 	cmd.Stdout = &output
 	cmd.Stderr = &output
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return fmt.Errorf("connector: activation deadline exceeded: %w", ctx.Err())
+			err = fmt.Errorf("connector: activation deadline exceeded: %w", ctx.Err())
 		}
-		return &activationFailure{cause: err, hint: activationHint(output.Bytes())}
+		failure := &activationFailure{cause: err, hint: activationHint(output.Bytes()), signIn: signInRefusals.Match(output.Bytes())}
+		// The IIS import runs with a certificate password; only its phase is kept.
+		if !action.HideOutput && !iisImport {
+			failure.output = withoutOwnSecrets(output.String(), action)
+		}
+		recordSignIn(action, failure.signIn)
+		if iisImport {
+			return iisImportFailure(failure, output.Bytes())
+		}
+		return failure
 	}
+	recordSignIn(action, false)
 	return nil
 }
 
@@ -600,19 +800,39 @@ func (o *localOps) allowedPath(raw string) (string, error) {
 	clean := filepath.Clean(raw)
 	parent, err := canonicalExistingDir(filepath.Dir(clean))
 	if err != nil {
-		return "", err
+		return "", atPath(filepath.Dir(clean), err)
 	}
 	clean = filepath.Join(parent, filepath.Base(clean))
 	for _, root := range o.roots {
 		relative, err := filepath.Rel(root, clean)
 		if err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			if err := o.checkLinks(filepath.Dir(filepath.Clean(raw)), parent); err != nil {
+				return "", err
+			}
 			if info, statErr := os.Lstat(clean); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
 				return "", refusedPath("connector: local path %q is a symlink", clean)
 			}
 			return clean, nil
 		}
 	}
-	return "", refusedPath("connector: local path %q is outside operator-approved roots", clean)
+	return "", refusedPath("connector: local path %q is outside operator-approved roots: allowed_roots in the host profile lists %s", clean, strings.Join(o.roots, ", "))
+}
+
+// namedLinks reads allowed_links: each is written as the machine names the
+// folder that holds it.
+func namedLinks(raw []string) ([]string, error) {
+	out := make([]string, 0, len(raw))
+	for _, name := range raw {
+		clean := filepath.Clean(strings.TrimSpace(name))
+		if !filepath.IsAbs(clean) || filepath.Dir(clean) == clean {
+			return nil, fmt.Errorf("connector: allowed_links %q must be an absolute path below the root folder", name)
+		}
+		if parent, err := filepath.EvalSymlinks(filepath.Dir(clean)); err == nil {
+			clean = filepath.Join(parent, filepath.Base(clean))
+		}
+		out = append(out, clean)
+	}
+	return out, nil
 }
 
 func canonicalExistingDir(raw string) (string, error) {
@@ -634,20 +854,27 @@ func canonicalExistingDir(raw string) (string, error) {
 	return filepath.Clean(resolved), nil
 }
 
+// limitedBuffer keeps the last localCommandOutputLimit bytes a program wrote:
+// what it says about a failure comes at the end.
 type limitedBuffer struct {
 	bytes.Buffer
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	remaining := localCommandOutputLimit - b.Len()
-	if remaining <= 0 {
-		return len(p), nil
+	written := len(p)
+	if len(p) > localCommandOutputLimit {
+		p = p[len(p)-localCommandOutputLimit:]
 	}
-	written, err := b.Buffer.Write(p[:min(len(p), remaining)])
-	if err != nil {
-		return written, err
+	if over := b.Len() + len(p) - localCommandOutputLimit; over > 0 {
+		kept := b.Bytes()
+		n := copy(kept, kept[over:])
+		secret.Wipe(kept[n:])
+		b.Truncate(n)
 	}
-	return len(p), nil
+	if _, err := b.Buffer.Write(p); err != nil {
+		return 0, err
+	}
+	return written, nil
 }
 
 func (b *limitedBuffer) Destroy() {

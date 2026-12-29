@@ -264,10 +264,21 @@ func (m *SignerPeerPEM) Wipe() {
 // client certificate, each pinned by the other end — without touching the
 // filesystem. certTTL bounds both leaves.
 func GenerateSignerPeerPEM(serverName string, certTTL time.Duration) (*SignerPeerPEM, error) {
+	return generatePeerPEM("trstctl-signer-mtls-ca", serverName, certTTL)
+}
+
+// GenerateApprovalAuthorityPeerPEM is GenerateSignerPeerPEM for the channel
+// between the control plane and the approval authority. The Signer fields of
+// the result are the authority's.
+func GenerateApprovalAuthorityPeerPEM(serverName string, certTTL time.Duration) (*SignerPeerPEM, error) {
+	return generatePeerPEM("trstctl-approval-authority-ca", serverName, certTTL)
+}
+
+func generatePeerPEM(caName, serverName string, certTTL time.Duration) (*SignerPeerPEM, error) {
 	if strings.TrimSpace(serverName) == "" {
-		return nil, errors.New("mtls: signer mTLS material needs a server name (the signer certificate SAN)")
+		return nil, errors.New("mtls: mTLS material needs a server name (the server certificate SAN)")
 	}
-	ca, err := NewCA("trstctl-signer-mtls-ca")
+	ca, err := NewCA(caName)
 	if err != nil {
 		return nil, err
 	}

@@ -26,6 +26,14 @@ spec:
       port: {{ .Values.service.port }}
       targetPort: https
       protocol: TCP
+    {{- with .Values.publication }}{{- if .http.enabled }}
+    # Revocation lists, OCSP answers and CA certificates over plain HTTP. They are
+    # signed; nothing else is served here.
+    - name: publication
+      port: {{ .http.servicePort }}
+      targetPort: publication
+      protocol: TCP
+    {{- end }}{{- end }}
     {{- if .Values.agentChannel.enabled }}
     # Served agent steady-state mTLS gRPC channel (WIRE-004 / OPS-005): the control
     # plane exposes :9443 (default) so enrolled agents reach the heartbeat + renewal

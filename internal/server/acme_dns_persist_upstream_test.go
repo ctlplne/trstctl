@@ -44,6 +44,7 @@ func TestUpstreamDNSPersistPublishesTheStandingRecordOnce(t *testing.T) {
 	caa := &countingCAAResolver{}
 	h.srv.acmeDNS01.caaResolver = caa
 	zone := &persistTXT{txt: map[string][]string{}}
+	h.srv.acmeDNS01.zones = nil // only the fixture knows these names
 	h.srv.acmeDNS01.txtResolvers = []acme.Resolver{zone}
 
 	binding := (&upstreamDVHolder{}).bind("letsencrypt.org", "pebble")
@@ -67,6 +68,18 @@ func TestUpstreamDNSPersistPublishesTheStandingRecordOnce(t *testing.T) {
 	}
 	if got := countUpstreamPresentRows(t, ctx, h); got != 1 {
 		t.Fatalf("%d publishes for the first order, want 1", got)
+	}
+	// A challenge record is published with its removal already queued; a standing one is not.
+	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
+		var removals int
+		err := tx.QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id = $1 AND destination = $2`,
+			h.tenant, destinationACMEDNS01Cleanup).Scan(&removals)
+		if err == nil && removals != 0 {
+			t.Errorf("%d removals queued for a standing record", removals)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 	var payload acmeDNS01OutboxPayload
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
@@ -143,6 +156,7 @@ func TestUpstreamDNSPersistUsesThePinnedIssuerP1L5(t *testing.T) {
 	caa := &countingCAAResolver{}
 	h.srv.acmeDNS01.caaResolver = caa
 	zone := &persistTXT{txt: map[string][]string{}}
+	h.srv.acmeDNS01.zones = nil // only the fixture knows these names
 	h.srv.acmeDNS01.txtResolvers = []acme.Resolver{zone}
 	holder := &upstreamDVHolder{}
 	holder.set(h.srv.acmeDNS01, h.log)

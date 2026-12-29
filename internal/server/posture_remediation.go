@@ -30,6 +30,7 @@ import (
 
 const (
 	postureRemediationPerTenantLimit = 100
+	postureRemediationPage           = 2000
 	postureRemediationReasonPrefix   = "posture:"
 )
 
@@ -70,24 +71,48 @@ func (s *Server) remediateTenantPosture(ctx context.Context, tenantID string, no
 		// No active module for this tenant: nothing asks for remediation.
 		return 0, nil
 	}
-	rows, err := s.store.ListLifecycleAutomationInventory(ctx, tenantID, 500)
+	queued := 0
+	// One identity that cannot be renewed holds only itself, on every page.
+	var failures store.RowFailures
+	for after := ""; ; {
+		rows, err := s.store.LifecycleAutomationInventoryAfter(ctx, tenantID, after, postureRemediationPage)
+		if err != nil {
+			return queued, err
+		}
+		n, err := s.remediatePosturePage(ctx, tenantID, now, rows, postureRemediationPerTenantLimit-queued, &failures)
+		queued += n
+		if err != nil {
+			return queued, err
+		}
+		if queued >= postureRemediationPerTenantLimit || len(rows) < postureRemediationPage {
+			return queued, failures.Err()
+		}
+		after = rows[len(rows)-1].IdentityID
+	}
+}
+
+// remediatePosturePage does so for one page of the inventory and queues at most limit. What fails for
+// one identity goes to failures.
+func (s *Server) remediatePosturePage(ctx context.Context, tenantID string, now time.Time, rows []store.LifecycleAutomationInventory, limit int, failures *store.RowFailures) (int, error) {
+	fingerprints := make([]string, 0, len(rows))
+	for _, row := range rows {
+		fingerprints = append(fingerprints, row.CertificateFingerprint)
+	}
+	certificates, err := s.store.CertificatesByFingerprints(ctx, tenantID, fingerprints)
 	if err != nil {
 		return 0, err
 	}
 	queued := 0
 	for _, row := range rows {
-		if queued >= postureRemediationPerTenantLimit {
+		if queued >= limit {
 			break
 		}
 		if row.IdentityStatus != string(orchestrator.StateDeployed) || row.PendingRenewal || row.DeliveryUnverified ||
 			strings.TrimSpace(row.CertificateFingerprint) == "" {
 			continue
 		}
-		cert, err := s.store.GetCertificateByFingerprint(ctx, tenantID, row.CertificateFingerprint)
-		if err != nil {
-			continue
-		}
-		if cert.Status == "revoked" || cert.Status == "superseded" {
+		cert, found := certificates[row.CertificateFingerprint]
+		if !found || cert.Status == "revoked" || cert.Status == "superseded" {
 			continue
 		}
 		violations, err := s.postureEvaluator.EvaluatePosture(ctx, policy.Input{
@@ -103,11 +128,9 @@ func (s *Server) remediateTenantPosture(ctx context.Context, tenantID string, no
 		if rule == "" {
 			continue
 		}
-		if ident, err := s.store.GetIdentity(ctx, tenantID, row.IdentityID); err == nil {
-			if _, paused := orchestrator.RenewalPausedTarget(ident); paused {
-				// B4-8: a posture rule does not override an operator's rollback pause.
-				continue
-			}
+		if _, paused := orchestrator.RenewalPausedTarget(store.Identity{Attributes: row.Attributes}); paused {
+			// B4-8: a posture rule does not override an operator's rollback pause.
+			continue
 		}
 		reason := postureRemediationReasonPrefix + rule
 		payload, err := json.Marshal(transitionTrigger{
@@ -119,10 +142,13 @@ func (s *Server) remediateTenantPosture(ctx context.Context, tenantID string, no
 		}
 		if err := s.orch.TransitionWithSideEffectPayload(ctx, tenantID, row.IdentityID, orchestrator.StateRenewing, reason, payload); err != nil {
 			if errors.Is(err, store.ErrIdentityEnrollmentConflict) || errors.Is(err, orchestrator.ErrInvalidTransition) ||
-				errors.Is(err, orchestrator.ErrRenewalWorkPending) {
+				errors.Is(err, orchestrator.ErrRenewalWorkPending) || errors.Is(err, store.ErrOwnershipNotReady) {
 				continue
 			}
-			return queued, err
+			if stop := failures.Keep(ctx, "identity "+row.IdentityID, err); stop != nil {
+				return queued, stop
+			}
+			continue
 		}
 		if s.logger != nil {
 			s.logger.Info("posture remediation queued renewal", slog.String("tenant_id", tenantID),

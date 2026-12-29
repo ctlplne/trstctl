@@ -291,7 +291,12 @@ type vaultWrappingTokenRequest struct {
 
 func (a *API) vaultWrappingToken(w http.ResponseWriter, r *http.Request) (string, bool) {
 	var req vaultWrappingTokenRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || len(req.Token) == 0 {
+	raw, err := readOneSpelling(http.MaxBytesReader(w, r.Body, 4096), &req, 4096)
+	defer secret.Wipe(raw)
+	if err == nil {
+		err = json.NewDecoder(bytes.NewReader(raw)).Decode(&req)
+	}
+	if err != nil || len(req.Token) == 0 {
 		writeVaultError(w, http.StatusBadRequest, "token is required")
 		return "", false
 	}

@@ -1,12 +1,12 @@
 import type { Certificate, IdentityApplicationView, Me } from "@/lib/api";
 import { hasPermission } from "@/lib/access";
-import { certificateIdentityPath } from "@/lib/certificatePresentation";
+import { certificateIdentityPath, certificateLifecycleActive } from "@/lib/certificatePresentation";
 
 export function backendReviewPath(user: Me | null | undefined, certificate: Certificate) {
   if (
     !user ||
     user.tenant_id !== certificate.tenant_id ||
-    certificate.status !== "active" ||
+    !certificateLifecycleActive(certificate) ||
     certificate.identity_ids?.length !== 1 ||
     !certificate.identity_ids[0] ||
     !["identities:read", "certs:read", "connectors:read"].every((p) => hasPermission(user, p))

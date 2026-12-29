@@ -10,6 +10,19 @@ Topology:
   - TLS mode: {{ .Values.tls.mode }}
   - image: {{ include "trstctl.image" . }}{{ if not .Values.image.tag }} (default tag v{{ .Chart.AppVersion }}; override image.tag for a pinned vX.Y.Z or @sha256 digest){{ end }}
 
+{{ if .Values.signer.auth.allowCoResidentAuthorizer -}}
+Evaluation: the control plane authorizes its own signing, and the signer already
+trusts it. Wait until it is ready:
+
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "trstctl.fullname" . }}
+{{- if eq .Values.tls.mode "internal" }}
+
+Export the public HTTPS certificate through your trusted cluster connection, and use
+it to verify the console:
+
+  kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "trstctl.fullname" . }} -c trstctl -- /usr/local/bin/trstctl server-certificate > control-plane.crt
+{{- end }}
+{{- else -}}
 Signer trust (one-time operator step, kept explicit in production):
 {{- if ne .Values.tls.mode "disabled" }}
 The HTTPS console shows "Signer trust is waiting for an operator" until the signer
@@ -33,7 +46,8 @@ Independently read the public key fingerprint in your trusted cluster terminal:
 
   kubectl -n {{ .Release.Namespace }} exec deploy/{{ include "trstctl.fullname" . }} -c trstctl -- /usr/local/bin/trstctl --export-agid-verdict-key
 
-Compare it with the console and save the matching PUBLIC PEM as reviewed-verdict-key.pem.
+The command also prints the public key. Compare the fingerprint with the console and
+save the matching PUBLIC PEM as reviewed-verdict-key.pem.
 {{- else }}
 Plaintext evaluation stops before serving. Read the PUBLIC verdict key in the
 control-plane startup log and save the reviewed PEM as reviewed-verdict-key.pem:
@@ -48,14 +62,15 @@ Run this command in the directory holding the reviewed public key:
 The signer refuses to replace a different key. Check readiness after provisioning:
 
   kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "trstctl.fullname" . }}
+{{- end }}
 
 Reach the API/UI (in-cluster):
 
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "trstctl.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
   # Open https://localhost:{{ .Values.service.port }}. For internal TLS, verify the server certificate fingerprint through the cluster before trusting it.
 
-{{- $setup := .Values.setup }}
-{{- if or (not $setup) (ne ($setup.firstRun | default "auto") "off") }}
+{{ $setup := .Values.setup -}}
+{{- if or (not $setup) (ne ($setup.firstRun | default "auto") "off") -}}
 First administrator on a new installation without an identity provider
 
 {{- if and $setup $setup.existingSecret }}

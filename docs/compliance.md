@@ -43,6 +43,111 @@ Non-audit privacy retention is independent and stays in the core.
   exact signed artifacts are available under `/api/v1/compliance/report-runs`.
 - Tenant isolation. Every audit query is tenant-scoped.
 
+## A list of the certificates in use
+
+Auditors often ask first for a table: every certificate that is in use, who answers for it,
+when it ends and when it was last renewed. Only what is in use is listed, one row for each
+certificate, with its places in one cell. A certificate that no scan finds any more, a root that a
+host trusts and a site that is closed are left out, and a place counts when a check from the last
+two days saw the certificate there. This writes the table as a file for a spreadsheet, with a token
+that has `certs:read` and `owners:read`:
+
+```bash
+trstctl-cli certificates report --format csv > certificates.csv
+```
+
+The columns are `name`, `owner`, `state`, `issuer`, `serial`, `ends`, `last renewal` and
+`places`. A revoked certificate that a recent check still sees served is listed with the state
+`revoked, still served`: it is the line an auditor reads first. Without `--format csv` the
+command prints the rows as JSON. A list of more than 100,000 certificates is refused rather than
+cut.
+
+`last renewal` is when trstctl recorded a certificate as the renewal of another. It is empty for one
+that was never renewed, or that trstctl only found. What happened to a certificate in
+between is in the audit history of its identity
+(`trstctl-cli audit events --about shop.example.test`), and the
+[signed export](#the-tamper-evidence-trust-model-read-this) proves that history.
+
+### An export for one site
+
+An auditor who asks for "everything that happened to `shop.example.test`" gets it with
+`--about`:
+
+```bash
+trstctl-cli audit export --format jws --about shop.example.test > shop.jws.json
+```
+
+A site with a long history can exceed the 512 KiB one signature covers. The command then
+writes numbered signed parts (`audit-export.part-001.json` and so on) and prints the
+`audit verify` command that checks them together
+([split exports](cli.md#verify-audit-exports-offline)).
+
+`--about` takes a name, an identity ID, a certificate ID, a serial or a fingerprint. The
+server looks it up in your tenant and selects every record that mentions the name or any
+identifier it found: the identity IDs of that name, their certificates (ID, fingerprint
+and serial) and the deployment targets bound to them. A certificate's ID or serial leads
+to its identity, and an identity's ID to its certificates and targets. The revocation of
+a certificate, which names only the certificate ID, and the start of a renewal, which
+names only the identity ID, are in the file.
+
+The people who were responsible are named in records about the owner record, not about the
+site. The export therefore also takes the records about each owner record that the site's
+identities had, now or before: created, changed, asked to be confirmed, and who was asked to
+accept responsibility and what they answered. It takes nothing else of those owners, and the
+bundle lists the owner records it followed (`owner_records`).
+
+The signed bundle states the selection: what was asked, what it turned out to be, the
+rule, and the identifiers (up to 100; a larger set is stated by its count and a SHA-256
+digest). `trstctl-cli audit verify` prints it from the verified bundle, so a reader can
+check the rule against the records. Bundles made before this field existed still verify.
+
+Limits to know:
+
+- A name resolves to at most the newest 100 certificates, 20 identities and 20 targets.
+  When more exist, the statement and the page say that the oldest were left out. Records
+  that name the identity or the name itself are still selected.
+- Records are matched as text, ignoring case. A name that is part of a longer name
+  (`app.test` inside `myapp.test`) also matches. A serial shorter than eight characters
+  is not used as text; the certificate's ID and fingerprint select its records.
+- Serial numbers are written in whole bytes in lower case, as `openssl x509 -serial` prints
+  them (with its leading `0` when the first byte needs one). Every serial that you give,
+  with or without the leading zero and in either case, finds the same certificate.
+- Nothing known by that text selects nothing: the answer is empty and says so. Another
+  tenant's ID is unknown to you.
+- Credentials that hold secrets (identities of kind `secret` or `api_key`) are not
+  resolved, so `--about` cannot tell you that one exists. Fields the audit view hides stay
+  hidden.
+- Only the signed bundle (`--format jws`) carries the statement. A record stream
+  (`ndjson`, `csv`) holds the selected records and the chain trailer.
+
+`--q` is different: it keeps the records whose own text contains what you typed. It finds
+a record that spells the name and misses one that names the same thing by ID, such as the
+revocation of the site's certificate. Use it for a phrase, such as an actor or a reason;
+use `--about` for a thing.
+
+### Secrets in an export
+
+A signed export carries the events of the secrets store as they were recorded. The
+events of a secret version (`secret.created`, `secret.rotated`, `secret.batch_imported`,
+`secret.batch_versioned`) hold that version's value in its sealed, encrypted form. It
+opens only with the key of the installation that wrote it, but it is still the secret in
+a form that can be attacked later. Handle an export as confidential: store it where you
+store backups, and do not hand it to a reader who does not need the secrets store.
+
+`--type` is a list of the event types to include; it has no way to exclude one. To leave
+the secret events out, name every type that you do want, for example:
+
+```bash
+trstctl-cli audit export --format jws \
+  --type certificate.recorded,identity.issued,identity.deployed,identity.revoked > export.jws.json
+```
+
+Each type is spelled as in the `type` of a record that `trstctl-cli audit events` prints.
+An export chosen by type is a chain of its own: it verifies, but it cannot carry the
+anchor series that an export of a whole period does (see
+[Verify audit exports offline](cli.md#verify-audit-exports-offline)). An export of a whole
+period always contains the secret events.
+
 ## The tamper-evidence trust model (read this)
 
 The event log lives in NATS JetStream with append-only file storage.
@@ -102,7 +207,12 @@ statement; comparing heads across time (or across auditors) is what detects a
 split view. Hardware-notary checkpoints remain a separate roadmap control. The signed head names the last record of the export it was made
 for, so a head copied from another export is refused.
 
-The shipped workflow is `trstctl-cli audit verification-keys` while connected,
+An auditor does not need an access key of their own: signed in to the console with a role
+that reads the audit log (the built-in auditor role does), they open **Change history**,
+download the signed bundle and choose **Download the verification key (audit.jwks.json)**
+beside it.
+
+On the command line the workflow is `trstctl-cli audit verification-keys` while connected,
 followed by `trstctl-cli audit verify --artifact <saved-file> --audit-jwks
 <pinned.jwks.json> --tsa-root <pinned-root.pem> --max-anchor-delay <duration>` in
 the offline environment. The JWK flag is required for JWS and unnecessary for the
@@ -135,6 +245,18 @@ has seven stable fields:
 | `custody` | Convenience copy of the tenant certificate-custody summary. The authoritative copy is `signed_export.manifest.custody`; offline verification must verify that manifest before trusting any count or row. |
 | `adcs` | Convenience copy of the latest complete per-domain AD CS v2 observations and bounded semantic drift. The authoritative copy is `signed_export.manifest.adcs`; each row carries its immutable audit reference. |
 | `crypto_readiness` | Convenience copy of the canonical ordered graph-readiness dataset, bound actions, evidence references, recommendations, coverage wording, and `dataset_digest`. The authoritative copy is `signed_export.manifest.crypto_readiness`. |
+
+To check a saved pack offline, pin the evidence signing key first
+(`trstctl-cli compliance report-signing-key`, or `GET
+/api/v1/compliance/report-signing-key`, over an authenticated channel), then run
+`trstctl-cli compliance evidence-pack verify --pack <file> --public-key <key>`.
+It verifies the signature over the exact manifest inside `signed_export`,
+compares every field the file shows beside it (`custody`, `adcs`,
+`crypto_readiness`, `framework`) with that manifest, refuses any other field, and
+prints the framework, tenant, window and control verdicts; `--manifest <file>`
+writes the verified manifest. The evidence key signs the manifest bytes exactly
+as they appear inside `signed_export`, so a verifier must not re-serialize the
+manifest before checking it.
 
 The shipped control plane binds a separate `compliance-evidence` key in the
 isolated signer's persistent keystore. Its private key does not enter the control
@@ -274,6 +396,14 @@ API and CLI automation may use the finer one-hour minimum.
 `recipient_ref` is an optional non-secret correlation label in the schedule;
 it does not route the report or override `audit.archive_dir`.
 
+**What a notice by mail holds.** A `dispatch` sends an announcement, not the report:
+the schedule's name, the run, the report's SHA-256 and the path to download it from
+with `audit:read`. Attachments are not sent. A downloaded run holds the signed
+manifest, its signature and the public key; for an evidence pack the manifest holds
+the framework's controls with their verdicts and references, the gaps left to the
+operator, the certificate-custody and AD CS summaries and the crypto-readiness data
+of the evidence window.
+
 The worker checks due schedules every minute, bounds each sweep to 100
 attempts and each tenant to five, and locks the exact due edge in PostgreSQL.
 Each receipt is `queued`, `retrying`, `failed`, or `completed`; failures retry
@@ -296,7 +426,9 @@ trstctl-cli --idempotency-key retry-soc2-run-1 compliance report-runs requeue RU
 
 ### Report retention and legal holds
 
-Signed reports are kept until removed. Setting `audit.report_retention` (or
+Signed reports are kept until removed. The report retention is part of Enterprise
+audit compliance; it goes on after a license ends, and without any license it
+removes nothing. Setting `audit.report_retention` (or
 `TRSTCTL_AUDIT_REPORT_RETENTION`, a Go duration of at least `1h`, such as
 `2160h`) turns on the report retention: on each scheduler sweep, every completed
 run older than the window that no person holds has its removal queued, at most
@@ -336,7 +468,7 @@ cat > hold.json <<'JSON'
 {"reason":"litigation hold 2026-117"}
 JSON
 trstctl-cli --idempotency-key hold-soc2-run-1 compliance report-runs legal-hold RUN_ID -f hold.json
-trstctl-cli --idempotency-key release-soc2-run-1 compliance report-runs release-hold RUN_ID
+trstctl-cli --idempotency-key release-soc2-run-1 compliance report-runs release-hold RUN_ID --force
 ```
 
 A hold placed while that run's removal is in progress is refused with a retry,
@@ -365,8 +497,11 @@ cat > hold.json <<'JSON'
 JSON
 trstctl-cli --idempotency-key hold-segment-1 archives legal-holds place -f hold.json
 trstctl-cli archives legal-holds list
-trstctl-cli --idempotency-key release-segment-1 archives legal-holds release HOLD_ID
+trstctl-cli --idempotency-key release-segment-1 archives legal-holds release HOLD_ID --force
 ```
+
+The console lists these holds under **Audit** > **Signatures and export** > **Archive
+legal holds**, reviews a hold before placing it, and asks again before a release.
 
 A hold reads failed, with the reason, when the bucket does not have Object Lock or
 the object is gone; a bucket that acknowledges a hold without applying it leaves the
@@ -383,7 +518,7 @@ release fails, find its ID with `archives legal-holds list` (the row names its
 `report_run_id`), then retry that storage release:
 
 ```sh
-trstctl-cli --idempotency-key release-segment-retry-2 archives legal-holds release HOLD_ID
+trstctl-cli --idempotency-key release-segment-retry-2 archives legal-holds release HOLD_ID --force
 ```
 
 The storage route refuses direct release while the report remains held. Once the
@@ -448,6 +583,10 @@ now (1 to 366, default 30), compared with the newest completed scheduled one:
 trstctl-cli reports assurance --days 30
 ```
 
+The console offers the same report under **Audit** > **Reports on demand**: choose the
+report, read it in the page, and save it as JSON or as the self-contained HTML (the
+console never renders that HTML itself).
+
 Scheduled, each run covers the interval before its due edge and is compared
 with the schedule's previous completed run, which is read back from the
 archive and verified first. Add `dispatch` to announce each completed run on
@@ -474,6 +613,10 @@ trstctl-cli compliance report-runs verify --report signed-report.json \
   --public-key report-signing-key.pem --html assurance-report.html
 ```
 
+The console's **Policy** page has the same two steps beside each schedule's signed
+runs: **Download signing key** saves the PEM and shows its `sha256`, and **Run now**
+(`audit:write`) makes an enabled schedule due immediately after a confirmation.
+
 The verifier checks the signature over the run's manifest with the pinned key
 (the key inside the file is never trusted) and that the manifest binds a
 complete run. It works for every scheduled report type. For a customer
@@ -495,7 +638,7 @@ signed evidence an auditor can check offline:
 | `lifecycle_evidence` | certificates issued, renewed, renewal problems, deployed and verified at the endpoint, revoked, retired or superseded, recorded from outside trstctl, key compromise | certificates, expiring within 30 days, without an owner; identities by status |
 | `access_evidence` | members, roles, API tokens, access-change requests, agent access bundles and runs, privileged sessions, provider access | members by status, active API tokens, privileged sessions by status |
 | `rotation_evidence` | certificate renewals, secret rotations and schedule runs, key rotations (tenant key domain, deployment KEK, CA, OCSP responder, break-glass, attester trust, SCEP challenge), lease renewals | rotation schedules enabled and overdue, last-run outcomes |
-| `incident_response_evidence` | incident executions, fleet reissuance, key compromise effects, CA revocations, decoys, rogue certificates, break-glass | incident executions by status |
+| `incident_response_evidence` | incidents, incident executions, fleet reissuance, key compromise effects, CA revocations, decoys, rogue certificates, break-glass | incident executions by status |
 | `qualification_evidence` | rehearsals, restore drills, endpoint recovery checks, revocation health, CA ceremonies, post-quantum pilots, certificate transparency | rehearsal scenarios, runs and their verdicts |
 
 The lifecycle report counts a certificate issued by this installation under **issued**.
@@ -511,6 +654,22 @@ and a subject only as a UUID, so a name, an email address, free text, a
 certificate, a token or a secret has no field to travel in. People appear as
 counts and IDs; the audit log names them.
 
+The incident response report is the exception, because it answers who did what
+and how long each site was exposed. It also lists:
+
+- **incidents** and what each one covers, under the incidents section;
+- **exposure**: one row per checked site, with its identity and destination. A
+  site counts from the moment the compromise was declared, by whichever came
+  first: an incident that a person opened, the start of a replacement run, or
+  the revocation of its certificate or CA. It counts until a check saw another
+  certificate. A site that was taken back adds up its times;
+- **decisions**: each act of a person (open, approve, start, stop, go on, take
+  back, revoke, remove trust, emergency certificate) with their name and the
+  time.
+
+Because this report names people, keep its archive as closely as your audit
+exports. A signed run cannot be edited when a person is erased later.
+
 Every report says what it could not observe in `unobserved`: the window's
 edges, one line per section that recorded nothing in the window, and what the
 product cannot see — for example, certificates issued outside trstctl until
@@ -525,6 +684,10 @@ before scheduling it, render it unsigned over any window of up to 92 days:
 ```sh
 trstctl-cli reports evidence access_evidence --from 2026-10-01T00:00:00Z --through 2026-11-01T00:00:00Z
 ```
+
+**Audit** > **Reports on demand** renders the same unsigned report for a first and last
+day (UTC, at most 92 days) and saves it as JSON. The cryptographic risk report is there
+too, with a CSV download.
 
 ## What the operator must still do
 
@@ -570,9 +733,19 @@ trstctl enables the controls below; you operate them:
   auditor requires.
 
 Unlicensed exports report `anchor.kind=""` with detail
-`anchoring requires an Enterprise licence`. A licensed export whose configured
+`anchoring requires an Enterprise license`. A licensed export whose configured
 TSA fails instead reports that the timestamp authority did not answer. Both keep
 the ordinary signed history export available and visibly unanchored.
+
+## Anchoring, retention and signed schedules
+
+<!-- edition-ledger:begin paid-audit_compliance -->
+> **Needs an Enterprise license:** audit anchoring, retention and compliance packaging (`audit_compliance`). A Provider license includes it. Without one it is refused, and the message says that it needs a license.
+> When a license ends, everything goes on for 30 days of grace; after that, schedules that are running, anchoring, retention and legal holds go on, but no schedule is added or resumed and no run is queued again.
+<!-- edition-ledger:end paid-audit_compliance -->
+
+The audit log, its signed export, offline verification, the on-demand reports and legal holds are
+free. The sections below say which part needs the license.
 
 ## Audit retention and archive lifecycle
 
@@ -616,7 +789,7 @@ a license: archive download is a core audit right. With `audit:archive.read`
 can grant it), `GET /api/v1/audit/archives` lists the
 segments by opaque ID, record range, chain head and archive time, and `GET
 /api/v1/audit/archives/{id}` returns one segment's exact signed bytes
-(`?format=jws` for the raw JWS; `trstctl audit archives list|get`). A
+(`?format=jws` for the raw JWS; `trstctl-cli audit archives list|get`). A
 segment that directly follows a legacy segment, whose event the log does not
 give a start, lists the first record its own verified bundle holds (A234-L2);
 only one whose bundle cannot be read and verified lists `first_record` 0. The server
@@ -627,7 +800,7 @@ refused (404 for another tenant's or an unknown ID, 409 when the stored bytes
 are missing, moved or do not verify). An `audit.archive.downloaded` event with
 the segment ID, digest and record range is appended before the bytes leave, and
 downloads are limited to six a minute per caller and thirty a minute per tenant (A234-L3). Verify a download offline
-with `trstctl audit verify --artifact segment.jws --format retention-jws
+with `trstctl-cli audit verify --artifact segment.jws --format retention-jws
 --audit-jwks audit.jwks.json --expected-tenant <tenant-id>`.
 
 The worker splits a large overdue prefix into bounded, contiguous signed

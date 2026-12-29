@@ -261,3 +261,50 @@ test("N0013 an id that is a dot segment is refused before any request", async ()
     await assert.rejects(client.getIdentity(bad), /id is empty or a dot segment/, JSON.stringify(bad));
   }
 });
+
+test("owner, profile, certificate, secret and approval helpers use the served routes", async () => {
+  const { TrstctlClient } = await loadSdk();
+  const calls = [];
+  let pendingAnswers = 2;
+  const fetch = async (url, init = {}) => {
+    const u = new URL(String(url));
+    const method = init.method ?? "GET";
+    calls.push({ method, path: u.pathname, query: Object.fromEntries(u.searchParams), body: init.body ? JSON.parse(init.body) : undefined, key: init.headers["Idempotency-Key"] });
+    if (u.pathname === "/api/v1/approval-requests") {
+      pendingAnswers -= 1;
+      return json(200, { items: pendingAnswers >= 0 ? [{ id: "ap-1" }] : [] });
+    }
+    if (method === "DELETE") return new Response(null, { status: 204 });
+    return json(method === "POST" ? 201 : 200, { items: [] });
+  };
+  const client = new TrstctlClient({ baseUrl: "https://trstctl.example.test", token: "t", fetch, retry: { maxAttempts: 1 } });
+  const last = () => calls[calls.length - 1];
+
+  await client.getOwner("o-1");
+  assert.deepEqual([last().method, last().path], ["GET", "/api/v1/owners/o-1"]);
+  await client.updateOwner("o-1", { kind: "team", name: "sre" }, "k-up");
+  assert.deepEqual([last().method, last().path, last().key], ["PUT", "/api/v1/owners/o-1", "k-up"]);
+  await client.deleteOwner("o-1", "k-del");
+  assert.deepEqual([last().method, last().path, last().key], ["DELETE", "/api/v1/owners/o-1", "k-del"]);
+  await assert.rejects(client.getOwner(".."), /id/);
+
+  await client.createProfile({ name: "web", spec: { max_validity: "24h" }, expected_active_version: 3 });
+  assert.deepEqual(last().body, { name: "web", spec: { max_validity: "24h" }, expected_active_version: 3 });
+  await client.listProfiles();
+  assert.equal(last().path, "/api/v1/profiles");
+  await client.getProfileVersion("web", 2);
+  assert.equal(last().path, "/api/v1/profiles/web/versions/2");
+
+  await client.getCertificate("c-1");
+  assert.equal(last().path, "/api/v1/certificates/c-1");
+  await client.listSecrets({ limit: 5 });
+  assert.deepEqual([last().path, last().query], ["/api/v1/secrets/store", { limit: "5" }]);
+
+  await client.waitForApproval("ap-1", { timeoutMs: 5000, intervalMs: 5 });
+  const polls = calls.filter((c) => c.path === "/api/v1/approval-requests");
+  assert.equal(polls.length, 3);
+  assert.equal(polls[0].query.status, "pending");
+
+  pendingAnswers = 1e9;
+  await assert.rejects(client.waitForApproval("ap-1", { timeoutMs: 30, intervalMs: 5 }), /still pending/);
+});

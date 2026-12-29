@@ -5,9 +5,11 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"trstctl.com/trstctl/internal/accessrules"
@@ -17,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/attest"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/notify"
@@ -198,6 +201,7 @@ func (s *pamService) withTemplate(ctx context.Context, tenantID string, req api.
 	req.ResolvedWebSignIn = nil
 	req.ResolvedTemplateRefs = nil
 	req.ResolvedReauthenticateWithin = 0
+	req.ResolvedUnrecorded = ""
 	req.TemplateResolved = false
 	t, refs, recorded, err := s.pamRequestTemplate(ctx, tenantID, req.TargetType, req.TargetID, req.TemplateID)
 	if err != nil {
@@ -228,6 +232,9 @@ func (s *pamService) withTemplate(ctx context.Context, tenantID string, req api.
 		req.ResolvedWebSignIn = &signIn
 	}
 	if t == nil {
+		if req.ResolvedUnrecorded, err = s.sessionRecording(ctx, tenantID, req.TargetType, req.TargetID); err != nil {
+			return req, 0, nil, err
+		}
 		return req, s.requiredApprovals, refs, nil
 	}
 	req.ResolvedReauthenticateWithin = time.Duration(t.ReauthenticateWithinSeconds) * time.Second
@@ -238,7 +245,10 @@ func (s *pamService) withTemplate(ctx context.Context, tenantID string, req api.
 		}
 	}
 	if t.RequireRecording && !recorded {
-		return req, 0, nil, fmt.Errorf("%w: this template requires a recorded gateway session and configured recording storage", api.ErrPAMInvalid)
+		return req, 0, nil, s.templateNeedsRecording()
+	}
+	if req.ResolvedUnrecorded, err = s.sessionRecording(ctx, tenantID, req.TargetType, req.TargetID); err != nil {
+		return req, 0, nil, err
 	}
 	req.TemplateID = t.ID
 	reason := t.Reason
@@ -303,11 +313,15 @@ func (s *pamService) SetPAMEmergencyRespondersSole(ctx context.Context, tenantID
 	if err != nil {
 		return nil, err
 	}
+	unaddressed, err := s.unaddressedApprovers(ctx, tenantID, actor)
+	if err != nil {
+		return nil, err
+	}
 	e, err := s.log.Append(ctx, events.Event{Type: projections.EventPAMEmergencyRespondersSet, TenantID: tenantID, Data: data})
 	if err != nil {
 		return nil, err
 	}
-	entries, err := emergencyResponderNotices(tenantID, e.ID, actor, clean, named)
+	entries, err := emergencyResponderNotices(tenantID, e.ID, actor, clean, named, unaddressed)
 	if err != nil {
 		return nil, err
 	}
@@ -330,12 +344,12 @@ func (s *pamService) SetPAMEmergencyRespondersSole(ctx context.Context, tenantID
 	return s.store.ListPAMEmergencyResponders(ctx, tenantID)
 }
 
-func emergencyResponderNotices(tenantID, eventID, actor string, subjects []string, named []store.TenantMember) ([]orchestrator.Entry, error) {
+func emergencyResponderNotices(tenantID, eventID, actor string, subjects []string, named []store.TenantMember, unaddressed []string) ([]orchestrator.Entry, error) {
 	list := strings.Join(subjects, ", ")
 	if list == "" {
 		list = "(none)"
 	}
-	detail := fmt.Sprintf("%s replaced the emergency responder list with: %s. Review this change before emergency access is needed.", actor, list)
+	detail := fmt.Sprintf("%s replaced the emergency responder list with: %s. Review this change before emergency access is needed.", actor, list) + unaddressedSentence(unaddressed)
 	makeEntry := func(recipient *notify.AlertRecipient, suffix string) (orchestrator.Entry, error) {
 		alert, err := json.Marshal(notify.Alert{Kind: notify.KindEmergencyRespondersChanged, TenantID: tenantID,
 			OperationID: "emergency-responders-" + eventID, Subject: "emergency/responders", Detail: detail,
@@ -413,27 +427,31 @@ func (s *pamService) OpenPAMEmergencySession(ctx context.Context, tenantID, idem
 	if err := s.validateAttestedTarget(ctx, tenantID, req, att); err != nil {
 		return api.PAMSession{}, err
 	}
-	now := s.clock().UTC()
-	expiresAt := now.Add(s.ttl(req.TTLSeconds))
-	if err := s.recordEmergency(ctx, tenantID, projections.PAMEmergencyOpened{SessionID: id, Responder: responder,
-		Reason: strings.TrimSpace(req.Reason), TargetType: req.TargetType, TargetID: req.TargetID, Role: req.Role,
-		OpenedAt: now, ExpiresAt: expiresAt}); err != nil {
+	if _, err := s.store.GetPAMEmergencyGrant(ctx, tenantID, id); err == nil {
+		return api.PAMSession{}, fmt.Errorf("%w: an emergency opening already exists for this key; use a new one", orchestrator.ErrIdempotencyConflict)
+	} else if !errors.Is(err, store.ErrPAMEmergencyGrantNotFound) {
 		return api.PAMSession{}, err
-	}
-	if err := verifier.Bind(ctx, att, "pam:"+id); err != nil {
-		return api.PAMSession{}, fmt.Errorf("server: bind PAM attestation: %w", err)
 	}
 	var session api.PAMSession
-	switch {
-	case isPAMDatabaseType(req.TargetType):
-		session, err = s.openDatabase(ctx, tenantID, idempotencyKey, responder, id, now, expiresAt, att, req)
-	case req.TargetType == pamTargetSSH:
-		session, err = s.openSSH(ctx, tenantID, idempotencyKey, responder, id, now, expiresAt, att, req)
-	default:
-		err = fmt.Errorf("%w: unsupported target_type %q", api.ErrPAMInvalid, req.TargetType)
+	open := func() error {
+		var err error
+		session, err = s.openEmergencyTarget(ctx, tenantID, idempotencyKey, responder, id, verifier, att, req)
+		return err
 	}
-	if err != nil {
-		return api.PAMSession{}, err
+	if req.TargetType != pamTargetSSH {
+		if err := open(); err != nil {
+			return api.PAMSession{}, err
+		}
+	} else {
+		// The signing attempt is fenced as an approved SSH open's is, so the
+		// recovery worker does not revoke a certificate still being signed.
+		acquired, err := s.store.WithPAMSSHActivationFence(ctx, tenantID, id, open)
+		if err != nil {
+			return api.PAMSession{}, err
+		}
+		if !acquired {
+			return api.PAMSession{}, fmt.Errorf("%w: SSH activation or recovery is in progress; retry the same HTTP request", api.ErrPAMRejected)
+		}
 	}
 	grant, err := s.store.GetPAMEmergencyGrant(ctx, tenantID, id)
 	if err != nil {
@@ -475,11 +493,62 @@ func (s *pamService) requireIndependentEmergencyResponder(ctx context.Context, t
 	return nil
 }
 
+// openEmergencyTarget records the grant, then opens the session at the target.
+// An opening that fails after the grant is recorded ends any session it
+// started and closes the grant as not opened, so neither claims access that
+// nobody holds.
+func (s *pamService) openEmergencyTarget(ctx context.Context, tenantID, idempotencyKey, responder, id string,
+	verifier *attest.Verifier, att attest.Attestation, req api.PAMSessionRequest) (api.PAMSession, error) {
+	now := s.clock().UTC()
+	expiresAt := now.Add(s.ttl(req.TTLSeconds))
+	if err := s.recordEmergency(ctx, tenantID, projections.PAMEmergencyOpened{SessionID: id, Responder: responder,
+		Reason: strings.TrimSpace(req.Reason), TargetType: req.TargetType, TargetID: req.TargetID, Role: req.Role,
+		OpenedAt: now, ExpiresAt: expiresAt}); err != nil {
+		return api.PAMSession{}, err
+	}
+	session, err := s.startEmergencyTarget(ctx, tenantID, idempotencyKey, responder, id, now, expiresAt, verifier, att, req)
+	if err != nil {
+		err = s.endUnservedSession(ctx, tenantID, id, responder, err)
+		// A target's own words can carry a credential, so the record keeps only what
+		// trstctl says; the caller and the log have the rest.
+		failure := "the opening failed and no access was given"
+		if errors.Is(err, api.ErrPAMRejected) || errors.Is(err, api.ErrPAMInvalid) {
+			failure += ": " + err.Error()
+		}
+		failed := s.appendProject(context.WithoutCancel(ctx), tenantID, projections.EventPAMEmergencyFailed,
+			projections.PAMEmergencyFailed{SessionID: id, Failure: failure, At: s.clock().UTC()})
+		if failed != nil {
+			err = fmt.Errorf("%w; the grant could not be closed: %v", err, failed)
+		}
+		return api.PAMSession{}, err
+	}
+	return session, nil
+}
+
+func (s *pamService) startEmergencyTarget(ctx context.Context, tenantID, idempotencyKey, responder, id string, now, expiresAt time.Time,
+	verifier *attest.Verifier, att attest.Attestation, req api.PAMSessionRequest) (api.PAMSession, error) {
+	if err := verifier.Bind(ctx, att, "pam:"+id); err != nil {
+		return api.PAMSession{}, fmt.Errorf("server: bind PAM attestation: %w", err)
+	}
+	switch {
+	case isPAMDatabaseType(req.TargetType):
+		return s.openDatabase(ctx, tenantID, idempotencyKey, responder, id, now, expiresAt, att, req)
+	case req.TargetType == pamTargetSSH:
+		return s.openSSH(ctx, tenantID, idempotencyKey, responder, id, now, expiresAt, att, req)
+	default:
+		return api.PAMSession{}, fmt.Errorf("%w: unsupported target_type %q", api.ErrPAMInvalid, req.TargetType)
+	}
+}
+
 // recordEmergency appends the grant, then projects it and queues its notice
 // in one transaction; reconcileEmergencyNotices queues a notice a crash
 // between the two left out.
 func (s *pamService) recordEmergency(ctx context.Context, tenantID string, opened projections.PAMEmergencyOpened) error {
 	approvers, err := s.namedApprovers(ctx, tenantID, opened.Responder)
+	if err != nil {
+		return err
+	}
+	unaddressed, err := s.unaddressedApprovers(ctx, tenantID, opened.Responder)
 	if err != nil {
 		return err
 	}
@@ -495,7 +564,7 @@ func (s *pamService) recordEmergency(ctx context.Context, tenantID string, opene
 	if err != nil {
 		return err
 	}
-	entries, err := emergencyNotices(tenantID, opened.SessionID, opened.Responder, opened.TargetType, opened.TargetID, opened.Role, opened.Reason, approvers)
+	entries, err := emergencyNotices(tenantID, opened.SessionID, opened.Responder, opened.TargetType, opened.TargetID, opened.Role, opened.Reason, approvers, unaddressed)
 	if err != nil {
 		return err
 	}
@@ -541,13 +610,51 @@ func (s *pamService) namedApprovers(ctx context.Context, tenantID, responder str
 	return out, nil
 }
 
+// unaddressedApprovers are the approvers, other than the responder, whom a
+// by-name notice cannot reach because no mail address is on record. They get
+// only the shared notice, and that notice says so. None unless a channel
+// addresses named recipients, since otherwise nobody gets a notice by name.
+func (s *pamService) unaddressedApprovers(ctx context.Context, tenantID, responder string) ([]string, error) {
+	if !s.approverNoticesByName {
+		return nil, nil
+	}
+	members, err := s.pamApproverMembers(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, m := range members {
+		if m.Subject != responder && strings.TrimSpace(m.Email) == "" {
+			out = append(out, m.Subject)
+		}
+	}
+	return out, nil
+}
+
+// unaddressedSentence tells a reader of the shared notice that some approvers
+// were not notified by name, and why.
+func unaddressedSentence(subjects []string) string {
+	if len(subjects) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" %s no mail address on record, so this shared notice is the only one that reached them: %s. Each can add an address under their own details in the console.",
+		pluralApprovers(len(subjects)), approverList(subjects))
+}
+
+func pluralApprovers(n int) string {
+	if n == 1 {
+		return "1 approver has"
+	}
+	return strconv.Itoa(n) + " approvers have"
+}
+
 // emergencyNotices are a grant's notice on the approval channels and, for
 // each named approver, the same notice addressed to them (A258-L2), which
 // only a channel that addresses named recipients delivers, to that
 // approver's own address. Each has its own effect lane, so a failing channel
 // holds up no approver's notice.
-func emergencyNotices(tenantID, sessionID, responder, targetType, targetID, role, reason string, approvers []store.TenantMember) ([]orchestrator.Entry, error) {
-	entry, err := emergencyNotice(tenantID, sessionID, responder, targetType, targetID, role, reason)
+func emergencyNotices(tenantID, sessionID, responder, targetType, targetID, role, reason string, approvers []store.TenantMember, unaddressed []string) ([]orchestrator.Entry, error) {
+	entry, err := emergencyNotice(tenantID, sessionID, responder, targetType, targetID, role, reason, unaddressed)
 	if err != nil {
 		return nil, err
 	}
@@ -576,12 +683,12 @@ func emergencyNotices(tenantID, sessionID, responder, targetType, targetID, role
 
 // emergencyNotice is the alert every approver gets: on the approval channels,
 // critical, naming who opened what and why, never a credential.
-func emergencyNotice(tenantID, sessionID, responder, targetType, targetID, role, reason string) (orchestrator.Entry, error) {
+func emergencyNotice(tenantID, sessionID, responder, targetType, targetID, role, reason string, unaddressed []string) (orchestrator.Entry, error) {
 	alert, err := json.Marshal(notify.Alert{
 		Kind: notify.KindEmergencyAccess, TenantID: tenantID, OperationID: "emergency-" + sessionID,
 		Subject: targetType + "/" + targetID,
 		Detail: fmt.Sprintf("%s opened emergency access to %s/%s as %s without approval: %s. Its post-incident review is pending.",
-			responder, targetType, targetID, role, reason),
+			responder, targetType, targetID, role, reason) + unaddressedSentence(unaddressed),
 		Severity: notify.AlertSeverityCritical,
 	})
 	if err != nil {
@@ -612,7 +719,11 @@ func (s *pamService) reconcileEmergencyNotices(ctx context.Context) {
 				approvers = append(approvers, m)
 			}
 		}
-		entries, err := emergencyNotices(g.TenantID, g.SessionID, g.Responder, g.TargetType, g.TargetID, g.Role, g.Reason, approvers)
+		unaddressed, err := s.unaddressedApprovers(ctx, g.TenantID, g.Responder)
+		if err != nil {
+			continue
+		}
+		entries, err := emergencyNotices(g.TenantID, g.SessionID, g.Responder, g.TargetType, g.TargetID, g.Role, g.Reason, approvers, unaddressed)
 		if err != nil {
 			continue
 		}

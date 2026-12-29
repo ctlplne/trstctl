@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 func TestManagedKeyProviderAttachmentRequiresBYOKLicense(t *testing.T) {
@@ -50,12 +52,12 @@ func TestCoreSignerDependencyClosureExcludesEnterpriseManagedKeyProviders(t *tes
 	for _, forbidden := range []string{
 		"trstctl.com/trstctl/" + "ee/managedkeys/signerwiring",
 		"trstctl.com/trstctl/" + "ee/tenantkek",
-		"trstctl.com/trstctl/internal/kms/awskms",
-		"trstctl.com/trstctl/internal/kms/azurekv",
-		"trstctl.com/trstctl/internal/kms/gcpkms",
-		"trstctl.com/trstctl/internal/kms/pkcs11",
+		"trstctl.com/trstctl/" + "ee/kms/awskms",
+		"trstctl.com/trstctl/" + "ee/kms/azurekv",
+		"trstctl.com/trstctl/" + "ee/kms/gcpkms",
+		"trstctl.com/trstctl/" + "ee/kms/pkcs11",
 		"trstctl.com/trstctl/internal/kms/tpm",
-		"trstctl.com/trstctl/internal/kms/yubihsm",
+		"trstctl.com/trstctl/" + "ee/kms/yubihsm",
 	} {
 		if dependencies[forbidden] {
 			t.Errorf("core signer links Enterprise managed-key provider %s", forbidden)
@@ -69,6 +71,7 @@ func TestCoreSignerDependencyClosureExcludesEnterpriseManagedKeyProviders(t *tes
 }
 
 func TestManagedKeySignerWiringPreservesSacredDependencyClosure(t *testing.T) {
+	repotree.NeedPaidCode(t)
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)

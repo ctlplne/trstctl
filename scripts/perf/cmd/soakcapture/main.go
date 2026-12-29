@@ -68,6 +68,10 @@ func main() {
 		fmt.Fprintf(os.Stderr, "soak window %d/%d at %s: %d issuances, %.3f/s, p95 %.3f ms (%s), p99 %.3f ms (%s), projection lag %.0f, outbox lag %.0f\n",
 			window.Completed, window.Total, sample.T.UTC().Format(time.RFC3339), sample.IssuanceRequests,
 			sample.IssuanceRatePerSecond, sample.P95MS, sample.P95HotPath, sample.P99MS, sample.P99HotPath, sample.ProjectionLagEvents, sample.OutboxLagItems)
+		if host := sample.Host; host != nil {
+			fmt.Fprintf(os.Stderr, "  the machine in these %.0f ms: %.0f ms of processor time taken by the hypervisor, ready work waited %.0f ms for a processor and %.0f ms for the disk\n",
+				host.ElapsedMS, host.StolenMS, host.WaitedForCPUMS, host.WaitedForDiskMS)
+		}
 		if windowLog == nil {
 			return nil
 		}

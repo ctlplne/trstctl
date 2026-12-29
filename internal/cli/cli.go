@@ -9,6 +9,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/pem"
@@ -34,6 +35,8 @@ import (
 	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/inputtext"
+	"trstctl.com/trstctl/internal/lifetime"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/secretjson"
 	"trstctl.com/trstctl/internal/secretscli"
@@ -51,12 +54,26 @@ type Env struct {
 	// AllowInsecureHTTP permits a cleartext http:// server URL on a host that is
 	// not loopback (C0393). It is an explicit, named opt-in.
 	AllowInsecureHTTP bool
+	// ConfigDir is the folder for the CLI's own files; empty means trstctl in the
+	// user's configuration folder.
+	ConfigDir string
+	// TokenFile names a file that holds the token. Token, a flag and --token-file come first.
+	TokenFile string
+	// NoKeyMemory turns off the memory of Idempotency-Keys of commands that wait for an approval.
+	NoKeyMemory bool
+	// Timeout is how long one request may take; zero means the default of its command. It
+	// does not shorten a command that needs longer, which only the flag does.
+	Timeout time.Duration
+
+	timeoutFlag bool
+	notices     io.Writer // where Run says what the operator should know beside the answer
 }
 
 // Run parses args, performs the requested API operation, prints the JSON
 // response to stdout, and returns a process exit code: 0 on success, 1 on a
 // request/response error, 2 on a usage error.
 func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, stderr io.Writer) int {
+	env.notices = stderr
 	if commandHelpRequested(args) {
 		usage(stdout)
 		return 0
@@ -65,11 +82,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	fs.SetOutput(stderr)
 	server := fs.String("server", env.Server, "control-plane base URL (env TRSTCTL_SERVER)")
 	token := fs.String("token", env.Token, "API token (env TRSTCTL_TOKEN)")
-	tokenFile := fs.String("token-file", "", "file holding the API token (preferred over --token, which shows in process arguments)")
+	tokenFile := fs.String("token-file", "", "file holding the API token (env TRSTCTL_TOKEN_FILE; preferred over --token, which shows in process arguments)")
 	tenant := fs.String("tenant", env.Tenant, "tenant id for header auth (env TRSTCTL_TENANT)")
 	caFile := fs.String("ca-file", env.CAFile, "PEM CA bundle for control-plane TLS (env TRSTCTL_CA_FILE)")
 	idem := fs.String("idempotency-key", env.IdempotencyKey, "Idempotency-Key for a mutation (generated if unset)")
 	allowInsecure := fs.Bool("allow-insecure-http", env.AllowInsecureHTTP || os.Getenv("TRSTCTL_ALLOW_INSECURE_HTTP") == "1", "permit an http:// control-plane URL on a non-loopback host (the token then crosses the network in clear text; env TRSTCTL_ALLOW_INSECURE_HTTP)")
+	timeout := fs.Duration("timeout", 0, "how long to wait for the server's answer, for example 5m (env TRSTCTL_TIMEOUT; the default is 2m, and more for commands that take longer)")
+	noKeyMemory := fs.Bool("no-key-memory", env.NoKeyMemory, "do not remember the Idempotency-Key of a command that waits for an approval (env TRSTCTL_NO_KEY_MEMORY=1)")
 	globalForce := fs.Bool("force", false, "allow a destructive command")
 	showVersion := false
 	fs.BoolVar(&showVersion, "version", false, "print client version information and exit")
@@ -79,6 +98,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 			return 0
 		}
 		return 2
+	}
+	if *timeout < 0 {
+		_, _ = fmt.Fprintln(stderr, "error: --timeout must be a positive duration, for example 5m")
+		return 2
+	}
+	if *timeout > 0 {
+		env.Timeout, env.timeoutFlag = *timeout, true
 	}
 	rest := fs.Args()
 	if len(rest) > 0 && rest[0] == "completion" {
@@ -98,6 +124,11 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		_, _ = fmt.Fprintln(stderr, "error: long-running and child-launching commands require TRSTCTL_TOKEN from the environment or --token-file; --token exposes the caller credential in process arguments")
 		return 2
 	}
+	namedBy := "--token-file"
+	if *tokenFile == "" && !callerTokenInArguments && env.Token == "" && env.TokenFile != "" {
+		*tokenFile = env.TokenFile
+		namedBy = "TRSTCTL_TOKEN_FILE"
+	}
 	if callerTokenInArguments && *tokenFile != "" {
 		_, _ = fmt.Fprintln(stderr, "error: --token and --token-file are mutually exclusive")
 		return 2
@@ -105,7 +136,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	if *tokenFile != "" {
 		raw, err := os.ReadFile(*tokenFile) // #nosec G304 -- the operator names their own token file (CWE-22)
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "error: read --token-file: %v\n", err)
+			_, _ = fmt.Fprintf(stderr, "error: read %s: %v\n", namedBy, err)
 			return 2
 		}
 		trimmed := strings.TrimSpace(string(raw))
@@ -113,7 +144,7 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 			raw[i] = 0
 		}
 		if trimmed == "" {
-			_, _ = fmt.Fprintln(stderr, "error: --token-file is empty")
+			_, _ = fmt.Fprintf(stderr, "error: the file that %s names is empty\n", namedBy)
 			return 2
 		}
 		*token = trimmed
@@ -169,6 +200,27 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runAccessAgent(ctx, rest[2:], env, stdin, stdout, stderr, *server, *token, *tenant, *caFile)
 	}
+	if len(rest) == 3 && hasPrefix(rest, []string{"profiles", "protect-names"}) {
+		if commandHelpRequested(rest[2:]) {
+			_, _ = fmt.Fprintln(stdout, "Usage: trstctl-cli profiles protect-names <rule>\nMakes a rule that needs approval cover its names, whichever other rule or way asks for them.")
+			return 0
+		}
+		return runProfileProtectNames(ctx, rest[2], env, stdout, stderr, *server, *token, *tenant, *caFile, *idem)
+	}
+	if takesBackFromFiles(rest) {
+		return runCertificateTakeBack(ctx, rest[2:], env, stdout, stderr, *server, *token, *tenant, *caFile, *idem)
+	}
+	if len(rest) == 3 && hasPrefix(rest, []string{"certificates", "take-back"}) && commandHelpRequested(rest[2:]) {
+		certificateTakeBackUsage(stdout)
+		return 0
+	}
+	if len(rest) >= 2 && hasPrefix(rest, []string{"revocation", "compare"}) {
+		if commandHelpRequested(rest[2:]) {
+			revocationCompareUsage(stdout)
+			return 0
+		}
+		return runRevocationsCompare(ctx, rest[2:], env, stdout, stderr, *server, *token, *tenant, *caFile)
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"access", "run"}) {
 		if commandHelpRequested(rest[2:]) {
 			accessRunUsage(stdout)
@@ -187,6 +239,9 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runSwitchingImport(ctx, rest[2:], env, stdout, stderr, *server, *token, *tenant, *caFile, *idem)
 	}
+	if len(rest) >= 2 && hasPrefix(rest, []string{"ai", "questions"}) {
+		return runAIQuestions(rest[2:], stdout, stderr)
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"mcp", "serve"}) {
 		return runMCPServe(ctx, rest[2:], env, stdin, stdout, stderr, *server, *token, *tenant, *caFile)
 	}
@@ -196,6 +251,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 			return 0
 		}
 		return runAuditVerify(rest[2:], stdin, stdout, stderr)
+	}
+	if len(rest) >= 3 && hasPrefix(rest, []string{"audit", "feeds", "compare"}) {
+		if commandHelpRequested(rest[3:]) {
+			auditFeedCompareUsage(stdout)
+			return 0
+		}
+		return runAuditFeedCompare(rest[3:], stdin, stdout, stderr)
 	}
 	if len(rest) >= 4 && hasPrefix(rest, []string{"secrets", "scans", "hooks", "test"}) {
 		if commandHelpRequested(rest[4:]) {
@@ -217,6 +279,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 			return 0
 		}
 		return runSecretScanStagedDiff(ctx, rest[3:], stdout, stderr)
+	}
+	if len(rest) >= 3 && hasPrefix(rest, []string{"ssh", "krl", "host-job"}) {
+		if commandHelpRequested(rest[3:]) {
+			sshKRLHostJobUsage(stdout)
+			return 0
+		}
+		return runSSHKRLHostJob(rest[3:], *server, stdout, stderr)
 	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"cbom", "scan-source"}) {
 		if commandHelpRequested(rest[2:]) {
@@ -246,6 +315,13 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runTraceApplication(rest[2:], stdout, stderr)
 	}
+	if len(rest) >= 2 && hasPrefix(rest, []string{"ordered-rollouts", "verify-record"}) {
+		if commandHelpRequested(rest[2:]) {
+			orderedRolloutVerifyUsage(stdout)
+			return 0
+		}
+		return runOrderedRolloutRecordVerify(rest[2:], stdout, stderr)
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"cbom", "verify-application"}) {
 		if commandHelpRequested(rest[2:]) {
 			verifyApplicationUsage(stdout)
@@ -260,12 +336,61 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 		return runCompareApplication(rest[2:], stdout, stderr)
 	}
+	if len(rest) >= 3 && hasPrefix(rest, []string{"access", "sessions", "verify-recording"}) {
+		if commandHelpRequested(rest[3:]) {
+			recordingVerifyUsage(stdout)
+			return 0
+		}
+		return runRecordingVerify(rest[3:], stdout, stderr)
+	}
+	if len(rest) >= 3 && hasPrefix(rest, []string{"access", "cases", "verify-export"}) {
+		if commandHelpRequested(rest[3:]) {
+			caseVerifyUsage(stdout)
+			return 0
+		}
+		return runCaseVerifyExport(rest[3:], stdout, stderr)
+	}
+	if len(rest) >= 2 && hasPrefix(rest, []string{"adcs-forests", "verify-evidence"}) {
+		if commandHelpRequested(rest[2:]) {
+			adcsForestsVerifyUsage(stdout)
+			return 0
+		}
+		return runADCSForestsVerifyEvidence(rest[2:], stdout, stderr)
+	}
+	if len(rest) >= 2 && hasPrefix(rest, []string{"estate", "verify-evidence"}) {
+		if commandHelpRequested(rest[2:]) {
+			estateVerifyUsage(stdout)
+			return 0
+		}
+		return runEstateVerifyEvidence(rest[2:], stdout, stderr)
+	}
+	if len(rest) >= 3 && hasPrefix(rest, []string{"access", "campaigns", "verify-result"}) {
+		if commandHelpRequested(rest[3:]) {
+			accessCampaignVerifyUsage(stdout)
+			return 0
+		}
+		return runAccessCampaignVerify(rest[3:], stdout, stderr)
+	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"cbom", "verify-cyclonedx"}) {
 		if commandHelpRequested(rest[2:]) {
 			cbomVerifyCycloneDXUsage(stdout)
 			return 0
 		}
 		return runCBOMVerifyCycloneDX(rest[2:], stdout, stderr)
+	}
+	if len(rest) >= 3 && hasPrefix(rest, []string{"access", "reviews", "verify-result"}) {
+		if commandHelpRequested(rest[3:]) {
+			accessReviewVerifyResultUsage(stdout)
+			return 0
+		}
+		return runAccessReviewVerifyResult(rest[3:], stdout, stderr)
+	}
+	if len(rest) >= 3 && hasPrefix(rest, []string{"compliance", "evidence-pack", "verify"}) {
+		if commandHelpRequested(rest[3:]) {
+			complianceEvidencePackVerifyUsage(stdout)
+			return 0
+		}
+		return runComplianceEvidencePackVerify(rest[3:], stdout, stderr)
 	}
 	if len(rest) >= 3 && hasPrefix(rest, []string{"compliance", "report-runs", "verify"}) {
 		if commandHelpRequested(rest[3:]) {
@@ -280,6 +405,27 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 			return 0
 		}
 		return runCertificateVerifyAssuranceRecord(rest[2:], stdout, stderr)
+	}
+	if len(rest) >= 2 && hasPrefix(rest, []string{"agent-delegation", "build"}) {
+		if commandHelpRequested(rest[2:]) {
+			agentDelegationBuildUsage(stdout)
+			return 0
+		}
+		return runAgentDelegationBuild(rest[2:], stdout, stderr)
+	}
+	if len(rest) >= 3 && hasPrefix(rest, []string{"agent-delegation", "issuance", "wait"}) {
+		if commandHelpRequested(rest[3:]) {
+			agentDelegationWaitUsage(stdout)
+			return 0
+		}
+		return runAgentDelegationWait(ctx, args, len(args)-len(rest)+2, env, stdin, stdout, stderr)
+	}
+	if len(rest) >= 2 && hasPrefix(rest, []string{"agent-delegation", "verify"}) {
+		if commandHelpRequested(rest[2:]) {
+			agentDelegationVerifyUsage(stdout)
+			return 0
+		}
+		return runAgentDelegationVerify(rest[2:], *tenant, stdout, stderr)
 	}
 	if len(rest) >= 2 && hasPrefix(rest, []string{"certificates", "new-request"}) {
 		if commandHelpRequested(rest[2:]) {
@@ -333,6 +479,10 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		if len(group) > 0 && printGroupUsage(stdout, group) {
 			return 0
 		}
+		if hasPrefix(rest, []string{"audit", "jwks"}) {
+			_, _ = fmt.Fprintln(stderr, "error: the keys that verify audit exports come from 'trstctl-cli audit verification-keys > audit.jwks.json'")
+			return 2
+		}
 		_, _ = fmt.Fprintf(stderr, "error: unknown command %q (try 'trstctl-cli version' or --help)\n", strings.Join(rest, " "))
 		return 2
 	}
@@ -350,10 +500,18 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 	if certificateList {
 		cmd.Query = append(slices.Clone(cmd.Query), "expiring_in", "output")
 	}
+	cmdArgs, all := takeAll(cmd, cmdArgs)
+	cmdArgs, yes := takeYes(cmd, cmdArgs)
 	path, query, body, force, err := buildRequest(cmd, cmdArgs, stdin)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
 		return 2
+	}
+	auditExport := cmd.Method == http.MethodGet && cmd.Path == "/api/v1/audit/export"
+	outPath := ""
+	if auditExport {
+		outPath = query.Get("out")
+		query.Del("out")
 	}
 	var certView certificateListView
 	if certificateList {
@@ -364,15 +522,34 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 	}
 	if cmd.Destructive() && !*globalForce && !force {
+		if id, ok := offboardedAgent(cmd, path); ok {
+			tellWhatOffboardingLeaves(ctx, stderr, id, func(page url.Values) (int, []byte, error) {
+				client, err := httpClientForEnv(env, *caFile, cmd.RequestTimeout)
+				if err != nil {
+					return 0, nil, err
+				}
+				return do(ctx, client, *server, http.MethodGet, "/api/v1/agents", page, nil, *token, *tenant, "", "")
+			})
+		}
 		_, _ = fmt.Fprintf(stderr, "error: %s is destructive; rerun with --force after reviewing the command-specific help\n", strings.Join(cmd.Name, " "))
 		return 2
 	}
+	warnUndocumentedFields(stderr, cmd, body)
 
 	// Mutations require an Idempotency-Key (AN-5); generate a fresh one per
 	// invocation unless the caller supplies a stable key for safe retries.
 	idemKey := ""
+	var memory *approvalMemory
 	if cmd.Method != http.MethodGet && !cmd.ReadOnly {
 		idemKey = mutationIdempotencyKey(*idem)
+		env.NoKeyMemory = *noKeyMemory
+		memory = openApprovalMemory(env, *server, *tenant, cmd.Method, path, query, body, cmd.ContentType)
+		if *idem == "" {
+			if key, ok := memory.recall(); ok {
+				idemKey = key
+				_, _ = fmt.Fprintln(stderr, "Using the Idempotency-Key of the first attempt of this command, which waited for an approval.")
+			}
+		}
 	}
 
 	client, err := httpClientForEnv(env, *caFile, cmd.RequestTimeout)
@@ -380,12 +557,53 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		_, _ = fmt.Fprintf(stderr, "error: CA file: %v\n", err)
 		return 2
 	}
-	status, respBody, err := do(ctx, client, *server, cmd.Method, path, query, body, *token, *tenant, idemKey, cmd.ContentType)
+	if turnsSingleOperatorOn(cmd, body) && !yes {
+		status, current, err := do(ctx, client, *server, http.MethodGet, path, nil, nil, *token, *tenant, "", "")
+		if err != nil || status/100 != 2 {
+			_, _ = fmt.Fprintf(stderr, "error: could not read the setting before changing it: %v\n", cmp.Or(err, errors.New(refusedLine(status, current))))
+			return 1
+		}
+		askSingleOperator(stderr, current)
+		return 2
+	}
+	send := func(query url.Values) (int, []byte, error) {
+		return doBounded(ctx, client, *server, cmd.Method, path, query, body, *token, *tenant, idemKey, cmd.ContentType, cmd.MaxResponseBytes)
+	}
+	if all {
+		if slices.Contains(cmd.Query, "limit") && !query.Has("limit") {
+			query.Set("limit", largestPage(cmd.Path))
+		}
+		one := send
+		send = func(query url.Values) (int, []byte, error) { return readAllPages(query, one) }
+	}
+	status, respBody, err := send(query)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+		var waiting net.Error
+		if errors.As(err, &waiting) && waiting.Timeout() {
+			_, _ = fmt.Fprintln(stderr, stoppedWaiting(idemKey))
+		}
 		return 1
 	}
 
+	if found, allowed, asks := privateRecovery(cmd, status, respBody); asks {
+		if !yes {
+			defer askPrivateAddress(stderr, found)
+		} else {
+			// Another body is another request, so it has its own key.
+			body, idemKey = allowed, idemKey+"-private-address"
+			if status, respBody, err = send(query); err != nil {
+				_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+				return 1
+			}
+		}
+	}
+	rememberApprovalKey(memory, status, respBody, idemKey, stderr)
+	if auditExport {
+		if code, handled := finishAuditExport(send, query, outPath, status, respBody, stdout, stderr); handled {
+			return code
+		}
+	}
 	if status/100 == 2 && (certView.table || certView.relativeCutoff != "") {
 		if err := certView.writePage(stdout, stderr, respBody); err != nil {
 			_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
@@ -393,21 +611,77 @@ func Run(ctx context.Context, args []string, env Env, stdin io.Reader, stdout, s
 		}
 	} else if cmd.RawResponse {
 		_, _ = stdout.Write(respBody)
+	} else if status/100 == 2 && len(bytes.TrimSpace(respBody)) == 0 {
+		// The server has nothing to add, for example after a revocation.
+		_, _ = fmt.Fprintf(stderr, "%s: done\n", strings.Join(cmd.Name, " "))
 	} else {
 		writeJSON(stdout, respBody)
+		if status/100 == 2 {
+			sayInventoryLimits(stderr, cmd, respBody)
+			sayRunWaiting(stderr, cmd, respBody)
+		}
+		// Who gave neither a size nor a cursor may take the first page for the whole list.
+		if status/100 == 2 && cmd.paged() && !query.Has("limit") && !query.Has("cursor") {
+			sayThereIsMore(stderr, respBody)
+		}
 	}
 	if status/100 != 2 {
-		_, _ = fmt.Fprintf(stderr, "error: server returned status %d\n", status)
+		_, _ = fmt.Fprintln(stderr, refusedLine(status, respBody))
+		if status == http.StatusForbidden && idemKey != "" && approvalIsWaiting(respBody) {
+			_, _ = fmt.Fprintf(stderr, "hint: a second person must approve this request. When they have, run the same command again.%s\n", sameKeyHint(memory, idemKey))
+		}
+		if status == http.StatusForbidden && idemKey != "" && approvalEndedFor(respBody) {
+			_, _ = fmt.Fprintln(stderr, "hint: the request for this command ended. Run the command again to ask anew; it starts with a new Idempotency-Key.")
+		}
+		if status == http.StatusBadRequest && *tenant == "" && slices.Equal(cmd.Name, []string{"secrets", "login"}) {
+			_, _ = fmt.Fprintln(stderr, "hint: machine login needs a tenant; pass --tenant <tenant-id> or set TRSTCTL_TENANT")
+		}
 		return 1
 	}
 	return 0
 }
 
-const defaultHTTPTimeout = 30 * time.Second
+// ParseTimeout reads the TRSTCTL_TIMEOUT setting; empty means the default.
+func ParseTimeout(raw string) (time.Duration, error) {
+	if raw = strings.TrimSpace(raw); raw == "" {
+		return 0, nil
+	}
+	timeout, err := time.ParseDuration(raw)
+	if err != nil || timeout <= 0 {
+		return 0, fmt.Errorf("%q is not a duration such as 90s or 5m", raw)
+	}
+	return timeout, nil
+}
+
+// The server gives up on an answer after two minutes, so before that a client that still
+// waits may get one.
+const defaultHTTPTimeout = 2 * time.Minute
+
+// stoppedWaiting says what an operator can do after a timeout. A change is not undone by it:
+// the server goes on with what it has begun.
+func stoppedWaiting(idemKey string) string {
+	const longer = "To wait longer, use --timeout or TRSTCTL_TIMEOUT, for example --timeout 5m."
+	if idemKey == "" {
+		return "The server did not answer in time. " + longer
+	}
+	return "The server did not answer in time and may still finish this change. To get its result without doing it twice, repeat the same command with --idempotency-key " +
+		idemKey + ". " + longer
+}
 
 func httpClientForEnv(env Env, caFile string, minimumTimeout ...time.Duration) (*http.Client, error) {
+	client, err := baseHTTPClientForEnv(env, caFile, minimumTimeout...)
+	if err != nil {
+		return nil, err
+	}
+	return withTokenEndNotice(client, env.notices), nil
+}
+
+func baseHTTPClientForEnv(env Env, caFile string, minimumTimeout ...time.Duration) (*http.Client, error) {
 	timeout := defaultHTTPTimeout
-	if len(minimumTimeout) > 0 && minimumTimeout[0] > timeout {
+	if env.Timeout > 0 {
+		timeout = env.Timeout
+	}
+	if len(minimumTimeout) > 0 && minimumTimeout[0] > timeout && !env.timeoutFlag {
 		timeout = minimumTimeout[0]
 	}
 	if env.HTTPClient != nil {
@@ -609,6 +883,39 @@ func secretStorePath(name string) string {
 	return "/api/v1/secrets/store/" + strings.Join(parts, "/")
 }
 
+// codeSigningKeyBody builds the body of the commands that make, certify and exchange a
+// code-signing key from their flags, and takes those flags out of the query.
+func codeSigningKeyBody(cmd Command, query url.Values) ([]byte, error) {
+	required := map[bodyMode][]string{
+		bodyKeyCertificate: {"ca", "profile"}, bodyNewSigningKey: {"name"}, bodyKeyExchange: {"new_key", "reason"},
+	}
+	for _, name := range required[cmd.Body] {
+		if strings.TrimSpace(query.Get(name)) == "" {
+			return nil, fmt.Errorf("%s requires --%s", strings.Join(cmd.Name, " "), strings.ReplaceAll(name, "_", "-"))
+		}
+	}
+	fields := map[string]string{
+		"ca": "ca_id", "profile": "profile_name", "common_name": "common_name", "name": "key_id", "algorithm": "algorithm",
+		"new_key": "new_key_id", "reason": "reason",
+	}
+	body := map[string]any{}
+	for flagName, field := range fields {
+		if value := strings.TrimSpace(query.Get(flagName)); value != "" {
+			body[field] = value
+		}
+		query.Del(flagName)
+	}
+	if ttl := strings.TrimSpace(query.Get("ttl")); ttl != "" {
+		seconds, err := parseCertificateTTL(ttl)
+		if err != nil {
+			return nil, err
+		}
+		body["ttl_seconds"] = seconds
+	}
+	query.Del("ttl")
+	return json.Marshal(body)
+}
+
 // buildRequest resolves the path (substituting path params), query string, and
 // request body for a command from its arguments.
 func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, query url.Values, body []byte, force bool, err error) {
@@ -617,23 +924,55 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 		queryNames = append(append([]string(nil), cmd.Query...), "csr")
 	}
 	if cmd.Body == bodyEnabledFlag {
-		queryNames = append(append([]string(nil), cmd.Query...), "enabled")
+		queryNames = append(append([]string(nil), cmd.Query...), "enabled", "reason")
 	}
 	if cmd.Body == bodyUncertainRelease {
 		queryNames = append(append([]string(nil), cmd.Query...), "reason", "acknowledge", "approval_request_id")
 	}
+	if cmd.Body == bodyReasonFlag {
+		queryNames = append(append([]string(nil), cmd.Query...), "reason")
+	}
+	if cmd.Body == bodyRoleAnswer {
+		queryNames = append(append([]string(nil), cmd.Query...), "answer", "reason", "role")
+	}
+	if cmd.Body == bodyNewSigningKey {
+		queryNames = append(append([]string(nil), cmd.Query...), "name", "algorithm")
+	}
+	if cmd.Body == bodyKeyExchange {
+		queryNames = append(append([]string(nil), cmd.Query...), "new_key", "reason")
+	}
+	if cmd.Body == bodyIntentDigest {
+		queryNames = append(append([]string(nil), queryNames...), "reason")
+	}
+	if cmd.SingleOperator {
+		queryNames = append(append([]string(nil), queryNames...), "single_operator")
+	}
 	positionals, query, bodyFilePath, force, err := splitArgs(args, queryNames)
 	if err != nil {
 		return "", nil, nil, false, err
+	}
+	singleOperator := false
+	if cmd.SingleOperator {
+		if raw, ok := query["single_operator"]; ok {
+			singleOperator, err = strconv.ParseBool(strings.TrimSpace(raw[0]))
+			if err != nil {
+				return "", nil, nil, false, fmt.Errorf("--single-operator takes true or false")
+			}
+			query.Del("single_operator")
+		}
 	}
 	if cmd.Body == bodyUncertainRelease {
 		release := map[string]string{"reason": query.Get("reason"), "acknowledge": query.Get("acknowledge")}
 		if id := strings.TrimSpace(query.Get("approval_request_id")); id != "" {
 			release["approval_request_id"] = id
 		}
+		// Completing an approved request takes both from the request.
 		for _, name := range []string{"reason", "acknowledge"} {
 			if strings.TrimSpace(release[name]) == "" {
-				return "", nil, nil, false, fmt.Errorf("%s requires --%s", strings.Join(cmd.Name, " "), name)
+				if release["approval_request_id"] == "" {
+					return "", nil, nil, false, fmt.Errorf("%s requires --%s", strings.Join(cmd.Name, " "), name)
+				}
+				delete(release, name)
 			}
 		}
 		query.Del("reason")
@@ -644,13 +983,55 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 			return "", nil, nil, false, err
 		}
 	}
+	if cmd.Body == bodyRoleAnswer {
+		answer := map[string]string{"answer": strings.TrimSpace(query.Get("answer"))}
+		if answer["answer"] != "accepted" && answer["answer"] != "declined" {
+			return "", nil, nil, false, fmt.Errorf("%s requires --answer accepted or --answer declined", strings.Join(cmd.Name, " "))
+		}
+		for _, name := range []string{"reason", "role"} {
+			if value := strings.TrimSpace(query.Get(name)); value != "" {
+				answer[name] = value
+			}
+		}
+		if answer["answer"] == "declined" && answer["reason"] == "" {
+			return "", nil, nil, false, fmt.Errorf("%s --answer declined requires --reason: say why not", strings.Join(cmd.Name, " "))
+		}
+		for _, name := range []string{"answer", "reason", "role"} {
+			query.Del(name)
+		}
+		body, err = json.Marshal(answer)
+		if err != nil {
+			return "", nil, nil, false, err
+		}
+	}
+	if cmd.Body == bodyReasonFlag {
+		reason := strings.TrimSpace(query.Get("reason"))
+		if reason == "" {
+			return "", nil, nil, false, fmt.Errorf("%s requires --reason: say why", strings.Join(cmd.Name, " "))
+		}
+		query.Del("reason")
+		body, err = json.Marshal(map[string]string{"reason": reason})
+		if err != nil {
+			return "", nil, nil, false, err
+		}
+	}
+	if cmd.Body == bodyKeyCertificate || cmd.Body == bodyKeyExchange || cmd.Body == bodyNewSigningKey {
+		if body, err = codeSigningKeyBody(cmd, query); err != nil {
+			return "", nil, nil, false, err
+		}
+	}
 	if cmd.Body == bodyEnabledFlag {
 		enabled, err := strconv.ParseBool(strings.TrimSpace(query.Get("enabled")))
 		if err != nil {
 			return "", nil, nil, false, fmt.Errorf("%s requires --enabled=true or --enabled=false", strings.Join(cmd.Name, " "))
 		}
 		query.Del("enabled")
-		body, err = json.Marshal(map[string]bool{"enabled": enabled})
+		setting := map[string]any{"enabled": enabled}
+		if reason := strings.TrimSpace(query.Get("reason")); reason != "" {
+			setting["reason"] = reason
+		}
+		query.Del("reason")
+		body, err = json.Marshal(setting)
 		if err != nil {
 			return "", nil, nil, false, err
 		}
@@ -751,7 +1132,20 @@ func buildRequest(cmd Command, args []string, stdin io.Reader) (path string, que
 			return "", nil, nil, false, err
 		}
 	} else if cmd.Body == bodyIntentDigest {
-		body, err = json.Marshal(map[string]string{"intent_digest": positionals[len(params)]})
+		approval := map[string]any{"intent_digest": positionals[len(params)]}
+		if singleOperator {
+			approval["single_operator"] = true
+		}
+		if reason := strings.TrimSpace(query.Get("reason")); reason != "" {
+			approval["reason"] = reason
+		}
+		query.Del("reason")
+		body, err = json.Marshal(approval)
+		if err != nil {
+			return "", nil, nil, false, err
+		}
+	} else if singleOperator && body == nil {
+		body, err = json.Marshal(map[string]bool{"single_operator": true})
 		if err != nil {
 			return "", nil, nil, false, err
 		}
@@ -868,6 +1262,9 @@ func splitArgs(args, queryNames []string) (positionals []string, query url.Value
 				canonicalName = strings.ReplaceAll(name, "-", "_")
 			}
 			if !allowed[canonicalName] {
+				if slices.Contains([]string{"server", "token", "token-file", "tenant", "ca-file", "idempotency-key", "no-key-memory", "allow-insecure-http", "timeout"}, name) {
+					return nil, nil, "", false, fmt.Errorf("--%s goes before the command: trstctl-cli --%s ... <command>", name, name)
+				}
 				return nil, nil, "", false, fmt.Errorf("unknown flag --%s", name)
 			}
 			if canonicalName == "csr" && query.Has(canonicalName) {
@@ -881,12 +1278,27 @@ func splitArgs(args, queryNames []string) (positionals []string, query url.Value
 	return positionals, query, bodyFile, force, nil
 }
 
-// readBody reads a request body from a file, or stdin when the path is "-".
-func readBody(path string, stdin io.Reader) ([]byte, error) {
+// readBody reads a request body from a file, or stdin when the path is "-". A field that
+// stands twice in a JSON file is refused here, before a command rewrites the body.
+func readBody(path string, stdin io.Reader) (body []byte, err error) {
 	if path == "-" {
-		return io.ReadAll(stdin)
+		body, err = io.ReadAll(stdin)
+	} else {
+		body, err = os.ReadFile(path) // #nosec G304 -- operator-passed local file argument on their own command line (CWE-22)
 	}
-	return os.ReadFile(path) // #nosec G304 -- operator-passed local file argument on their own command line (CWE-22)
+	if err != nil || !startsJSON(body) {
+		return body, err
+	}
+	// The names under values, data and input are the operator's own.
+	if err := inputtext.OneSpelling(body, "values", "data", "input"); errors.Is(err, inputtext.ErrSecondSpelling) {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return body, nil
+}
+
+func startsJSON(body []byte) bool {
+	body = bytes.TrimSpace(body)
+	return len(body) > 0 && (body[0] == '{' || body[0] == '[')
 }
 
 // do performs the HTTP request and returns the status and response body.
@@ -905,6 +1317,11 @@ func generateIdempotencyKey() string {
 }
 
 func do(ctx context.Context, client *http.Client, server, method, path string, query url.Values, body []byte, token, tenant, idem, contentType string) (int, []byte, error) {
+	return doBounded(ctx, client, server, method, path, query, body, token, tenant, idem, contentType, 0)
+}
+
+// doBounded is do with a command's own bound on the answer; zero is 64 MiB.
+func doBounded(ctx context.Context, client *http.Client, server, method, path string, query url.Values, body []byte, token, tenant, idem, contentType string, maxResponseBytes int64) (int, []byte, error) {
 	u := strings.TrimRight(server, "/") + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
@@ -939,13 +1356,15 @@ func do(ctx context.Context, client *http.Client, server, method, path string, q
 		return 0, nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	const maxResponseBytes = 64 << 20
+	if maxResponseBytes <= 0 {
+		maxResponseBytes = 64 << 20
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return resp.StatusCode, nil, err
 	}
-	if len(data) > maxResponseBytes {
-		return resp.StatusCode, nil, errors.New("response exceeds 64 MiB CLI limit")
+	if int64(len(data)) > maxResponseBytes {
+		return resp.StatusCode, nil, fmt.Errorf("response exceeds %d MiB CLI limit", maxResponseBytes>>20)
 	}
 	return resp.StatusCode, data, nil
 }
@@ -969,7 +1388,7 @@ func writeJSON(w io.Writer, body []byte) {
 
 func usage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "trstctl-cli — command-line interface for the trstctl control plane")
-	_, _ = fmt.Fprintln(w, "\nUsage: trstctl-cli [--server URL] [--token TOKEN] [--tenant ID] [--ca-file PATH] <command> [args]")
+	_, _ = fmt.Fprintln(w, "\nUsage: trstctl-cli [--server URL] [--token-file PATH | --token TOKEN] [--tenant ID] [--ca-file PATH] [--idempotency-key KEY] <command> [args]")
 	_, _ = fmt.Fprintln(w, "\nStart with 'trstctl-cli certificates --help' to browse certificate commands.")
 	_, _ = fmt.Fprintln(w, "Use 'trstctl-cli help --all' to list every command or 'trstctl-cli help --markdown' for the full reference.")
 	printGroupUsage(w, nil)
@@ -1044,11 +1463,26 @@ func commandUsage(w io.Writer, cmd Command) {
 	if cmd.Body == bodyEnabledFlag {
 		_, _ = fmt.Fprint(w, " --enabled=true|false")
 	}
+	if cmd.Body == bodyReasonFlag {
+		_, _ = fmt.Fprint(w, " --reason text")
+	}
+	if cmd.Body == bodyRoleAnswer {
+		_, _ = fmt.Fprint(w, " --answer accepted|declined [--reason text] [--role owner|backup]")
+	}
+	if cmd.Body == bodyNewSigningKey {
+		_, _ = fmt.Fprint(w, " --name key-id [--algorithm ecdsa-p256]")
+	}
+	if cmd.Body == bodyKeyExchange {
+		_, _ = fmt.Fprint(w, " --new-key key-id --reason text")
+	}
 	if cmd.Body == bodyUncertainRelease {
-		_, _ = fmt.Fprint(w, " --reason text --acknowledge text [--approval-request-id id]")
+		_, _ = fmt.Fprint(w, " (--reason text --acknowledge text | --approval-request-id id)")
 	}
 	if cmd.Body == bodyIntentDigest {
-		_, _ = fmt.Fprint(w, " <intent_digest>")
+		_, _ = fmt.Fprint(w, " <intent_digest> [--reason text]")
+	}
+	if cmd.SingleOperator {
+		_, _ = fmt.Fprint(w, " [--single-operator=true]")
 	}
 	if cmd.Body == bodyIntentDigestReason {
 		_, _ = fmt.Fprint(w, " <intent_digest> <reason>")
@@ -1073,6 +1507,9 @@ func commandUsage(w io.Writer, cmd Command) {
 			_, _ = fmt.Fprintf(w, " [--%s value]", option)
 		}
 	}
+	if cmd.paged() {
+		_, _ = fmt.Fprint(w, " [--all]")
+	}
 	if cmd.Destructive() {
 		_, _ = fmt.Fprint(w, " --force")
 	}
@@ -1088,6 +1525,10 @@ func commandUsage(w io.Writer, cmd Command) {
 		_, _ = fmt.Fprintln(w, "\nMinimal request.json")
 		_, _ = fmt.Fprintln(w, `{"kind":"team","name":"Payments"}`)
 	}
+	if cmd.paged() {
+		_, _ = fmt.Fprintln(w, "The answer is one page. --all reads every page and prints the rows together.")
+	}
+	writeRequestBodyHelp(w, cmd)
 	if cmd.Path == "/api/v1/certificates" && cmd.Method == http.MethodGet {
 		_, _ = fmt.Fprintln(w, "Use --q VALUE to search the inventory, --expiring-in 30d for a relative cutoff, and --output table for a readable page (default json).")
 	}
@@ -1116,6 +1557,18 @@ func commandExample(cmd Command) string {
 	if cmd.Body == bodyEnabledFlag {
 		parts = append(parts, "--enabled=true")
 	}
+	if cmd.Body == bodyReasonFlag {
+		parts = append(parts, "--reason", "\"the host is retired\"")
+	}
+	if cmd.Body == bodyRoleAnswer {
+		parts = append(parts, "--answer", "declined", "--reason", "\"my team does not run it\"")
+	}
+	if cmd.Body == bodyNewSigningKey {
+		parts = append(parts, "--name", "release-2027")
+	}
+	if cmd.Body == bodyKeyExchange {
+		parts = append(parts, "--new-key", "release-2028", "--reason", "\"yearly exchange\"")
+	}
 	if cmd.Body == bodyUncertainRelease {
 		parts = append(parts, "--reason", "\"the CA was decommissioned\"", "--acknowledge", "\"the remote system may have completed this work\"")
 	}
@@ -1137,12 +1590,13 @@ func commandExample(cmd Command) string {
 	if cmd.Body == bodyCypher {
 		parts = append(parts, "\"MATCH (n) RETURN n\"")
 	}
+	// The example spells flags as the usage line does; both spellings parse.
 	if len(cmd.RequiredQuery) > 0 {
 		for _, q := range cmd.RequiredQuery {
-			parts = append(parts, "--"+q, "value")
+			parts = append(parts, "--"+strings.ReplaceAll(q, "_", "-"), "value")
 		}
 	} else if len(cmd.Query) > 0 {
-		parts = append(parts, "--"+cmd.Query[0], "value")
+		parts = append(parts, "--"+strings.ReplaceAll(cmd.Query[0], "_", "-"), "value")
 	}
 	if cmd.Destructive() {
 		parts = append(parts, "--force")
@@ -1177,4 +1631,60 @@ func requireSecureServerURL(raw string, allow bool) error {
 		return nil
 	}
 	return fmt.Errorf("refusing http://%s: the API token would be sent in clear text; use https, or pass --allow-insecure-http (env TRSTCTL_ALLOW_INSECURE_HTTP) to accept that", u.Host)
+}
+
+// approvalIsWaiting reports a refusal that waits for a reviewer: it names an
+// approval request and is not a denial.
+func approvalIsWaiting(body []byte) bool {
+	var problem struct {
+		Code              string `json:"code"`
+		Detail            string `json:"detail"`
+		ApprovalRequestID string `json:"approval_request_id"`
+	}
+	if json.Unmarshal(body, &problem) != nil || approvalEndedCode(problem.Code) || approvalEndedInText(problem.Detail) {
+		return false
+	}
+	return problem.ApprovalRequestID != "" || strings.Contains(problem.Detail, "approval_required:")
+}
+
+// approvalEndedFor reports a refusal that says the approval request of the command ended
+// without being used.
+func approvalEndedFor(body []byte) bool {
+	return classifyApprovalAnswer(body) == approvalFinished
+}
+
+// rememberApprovalKey keeps the key of a command that waits for an approval and
+// drops it once the command is finished: done, denied, expired or used.
+func rememberApprovalKey(memory *approvalMemory, status int, body []byte, key string, warn io.Writer) {
+	if memory == nil {
+		return
+	}
+	switch status / 100 {
+	case 2:
+		memory.forget(warn)
+	case 4:
+		switch classifyApprovalAnswer(body) {
+		case approvalWaiting:
+			memory.remember(key, warn)
+		case approvalFinished:
+			memory.forget(warn)
+		}
+	}
+}
+
+// sameKeyHint names the key when the CLI does not remember it for the operator.
+func sameKeyHint(memory *approvalMemory, key string) string {
+	if memory != nil {
+		return " It reuses the Idempotency-Key of this attempt, so the approval still counts."
+	}
+	return " Use --idempotency-key " + key + " so the approval still counts."
+}
+
+// parseCertificateTTL reads a validity such as 90d, 2160h or 7776000s into seconds.
+func parseCertificateTTL(text string) (int64, error) {
+	d, err := lifetime.Parse(text)
+	if err != nil || d < time.Second {
+		return 0, fmt.Errorf("--ttl %q: write a life %s", text, lifetime.Example)
+	}
+	return int64(d / time.Second), nil
 }

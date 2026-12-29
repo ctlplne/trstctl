@@ -1,5 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
+import * as auth from "@/auth/AuthProvider";
+import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { ToastProvider } from "@/components/ToastProvider";
@@ -78,13 +79,13 @@ describe("inventory search", () => {
     const user = userEvent.setup();
     renderCerts();
 
-    expect(await screen.findByText("CN=payments.example.com")).toBeInTheDocument();
-    expect(screen.getByText("CN=web.example.com")).toBeInTheDocument();
+    expect(await screen.findByText("payments.example.com")).toBeInTheDocument();
+    expect(screen.getByText("web.example.com")).toBeInTheDocument();
 
     await user.type(screen.getByRole("searchbox", { name: /search/i }), "payments");
 
-    await waitFor(() => expect(screen.queryByText("CN=web.example.com")).not.toBeInTheDocument());
-    expect(await screen.findByText("CN=payments.example.com")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("web.example.com")).not.toBeInTheDocument());
+    expect(await screen.findByText("payments.example.com")).toBeInTheDocument();
     expect(apiMock.certificatePage).toHaveBeenLastCalledWith(expect.objectContaining({ query: "payments" }));
   });
 
@@ -97,7 +98,7 @@ describe("inventory search", () => {
     const user = userEvent.setup();
     renderCerts();
 
-    await screen.findByText("CN=payments.example.com");
+    await screen.findByText("payments.example.com");
     await user.type(screen.getByRole("searchbox", { name: /search/i }), "nomatch");
     expect(await screen.findByText(/no (certificates )?match/i)).toBeInTheDocument();
   });
@@ -355,7 +356,12 @@ describe("guiding empty states", () => {
 });
 
 describe("certificate inventory gap closure", () => {
+  let session: { mockRestore: () => void };
   beforeEach(() => {
+    session = vi.spyOn(auth, "useAuth").mockReturnValue({
+      ...renderHook(auth.useAuth).result.current,
+      user: { tenant_id: "tenant-1", subject: "inventory-editor", permissions: ["certs:read", "certs:write"] },
+    });
     apiMock.certificatePage.mockReset();
     apiMock.certificateHealth.mockReset();
     apiMock.getCertificate.mockReset();
@@ -364,27 +370,26 @@ describe("certificate inventory gap closure", () => {
     apiMock.revocationHealth.mockReset();
     apiMock.submitCertificateTransparency.mockReset();
   });
+  afterEach(() => session.mockRestore());
 
   it("loads server-side pages, applies expiring_before, and reaches the no-more-pages state", async () => {
-    apiMock.certificatePage
-      .mockResolvedValueOnce({
-        items: [{ id: "c1", subject: "CN=page-one", issuer: "CN=CA", status: "active", fingerprint: "fp1" }],
-        next_cursor: "cursor-two",
-      })
-      .mockResolvedValueOnce({
-        items: [{ id: "c2", subject: "CN=page-two", issuer: "CN=CA", status: "active", fingerprint: "fp2" }],
-      })
-      .mockResolvedValueOnce({ items: [] });
+    apiMock.certificatePage.mockImplementation(async (options) => {
+      if (options.needsAction || options.expiringBefore) return { items: [] };
+      return options.cursor
+        ? { items: [{ id: "c2", subject: "CN=page-two", issuer: "CN=CA", status: "active", fingerprint: "fp2" }] }
+        : { items: [{ id: "c1", subject: "CN=page-one", issuer: "CN=CA", status: "active", fingerprint: "fp1" }], next_cursor: "cursor-two" };
+    });
     const user = userEvent.setup();
     renderCerts();
 
-    expect(await screen.findByText("CN=page-one")).toBeInTheDocument();
+    expect(await screen.findByText("page-one")).toBeInTheDocument();
     expect(apiMock.certificatePage).toHaveBeenCalledWith({
       limit: 20,
       cursor: undefined,
       query: undefined,
       signal: expect.any(AbortSignal),
       expiringBefore: undefined,
+      order: "expires_asc",
     });
 
     await user.click(screen.getByRole("button", { name: /load next page/i }));
@@ -395,9 +400,10 @@ describe("certificate inventory gap closure", () => {
         limit: 20,
         cursor: "cursor-two",
         expiringBefore: undefined,
+        order: "expires_asc",
       }),
     );
-    expect(await screen.findByText("CN=page-two")).toBeInTheDocument();
+    expect(await screen.findByText("page-two")).toBeInTheDocument();
     expect(screen.getByText(/no more certificate pages/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Filters" }));
@@ -410,6 +416,7 @@ describe("certificate inventory gap closure", () => {
         limit: 20,
         expiringBefore: expect.any(String),
         expiringFrom: expect.any(String),
+        order: "expires_asc",
       }),
     );
   });
@@ -437,6 +444,12 @@ describe("certificate inventory gap closure", () => {
   });
 
   it("follows the expiry metric into the filtered inventory without retaining retired rows", async () => {
+    const state = renderHook(auth.useAuth).result.current;
+    const session = vi.spyOn(auth, "useAuth").mockReturnValue({
+      ...state,
+      user: { tenant_id: "tenant-1", subject: "inventory-reader", permissions: ["certs:read"] },
+    });
+    onTestFinished(() => session.mockRestore());
     apiMock.certificatePage.mockImplementation(({ expiringBefore }: { expiringBefore?: string }) =>
       Promise.resolve({
         items: expiringBefore
@@ -473,11 +486,11 @@ describe("certificate inventory gap closure", () => {
     const user = userEvent.setup();
     renderCerts();
 
-    expect(await screen.findByText("CN=retired.example.com")).toBeInTheDocument();
-    await user.click(await screen.findByRole("link", { name: "Expiring ≤30d 1" }));
+    expect(await screen.findByText("retired.example.com")).toBeInTheDocument();
+    await user.click(await screen.findByRole("link", { name: /^Expiring ≤30d 1/ }));
     await waitFor(() => expect(apiMock.certificatePage).toHaveBeenLastCalledWith(expect.objectContaining({ expiringBefore: expect.any(String) })));
-    expect(screen.queryByText("CN=retired.example.com")).not.toBeInTheDocument();
-    expect(screen.getByText("CN=active.example.com")).toBeInTheDocument();
+    expect(screen.queryByText("retired.example.com")).not.toBeInTheDocument();
+    expect(screen.getAllByText("active.example.com").length).toBeGreaterThan(0);
   });
 
   it("renders expiry bands and revoked metadata from served certificate fields", async () => {
@@ -518,7 +531,7 @@ describe("certificate inventory gap closure", () => {
     expect(screen.queryByText("keyCompromise")).not.toBeInTheDocument();
     expect(screen.queryByText(/^active$/i)).not.toBeInTheDocument();
 
-    const revokedRow = screen.getByText("CN=revoked.example.com").closest("tr");
+    const revokedRow = screen.getByText("revoked.example.com").closest("tr");
     expect(revokedRow).not.toBeNull();
     await user.click(within(revokedRow!).getByRole("button", { name: /view|review/i }));
 
@@ -531,6 +544,12 @@ describe("certificate inventory gap closure", () => {
   });
 
   it("opens a served detail panel with SANs, fingerprint, issuer, and owner link", async () => {
+    const state = renderHook(auth.useAuth).result.current;
+    const session = vi.spyOn(auth, "useAuth").mockReturnValue({
+      ...state,
+      user: { tenant_id: "tenant-1", subject: "inventory-reader", permissions: ["certs:read", "owners:read"] },
+    });
+    onTestFinished(() => session.mockRestore());
     apiMock.certificatePage.mockResolvedValue({
       items: [{ id: "c1", subject: "CN=api.example.com", issuer: "CN=CA", status: "active", fingerprint: "fp-list" }],
     });
@@ -553,7 +572,7 @@ describe("certificate inventory gap closure", () => {
     const user = userEvent.setup();
     renderCerts();
 
-    const certificateRow = (await screen.findByText("CN=api.example.com")).closest("tr");
+    const certificateRow = (await screen.findByText("api.example.com")).closest("tr");
     expect(certificateRow).not.toBeNull();
     await user.click(within(certificateRow!).getByRole("button", { name: /view|review/i }));
 
@@ -610,8 +629,56 @@ describe("certificate inventory gap closure", () => {
         deployment_location: "cluster-a/api",
       }),
     );
-    expect(await screen.findByText("CN=new.example.com")).toBeInTheDocument();
+    expect(await screen.findByText("new.example.com")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent(/ingested CN=new.example.com/i);
+    expect(screen.getByRole("status")).toHaveTextContent(/no owner confirmed/i);
+    expect(screen.getByRole("status")).not.toHaveTextContent("owner-1");
+    expect(screen.queryByRole("button", { name: /ingest certificate/i })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["owner-1", false],
+    ["owner-2", true],
+  ] as const)("shows the saved owner %s on a receipt and starts the next import clean", async (saved, changed) => {
+    apiMock.certificatePage.mockResolvedValue({ items: [] });
+    apiMock.ingestCertificate.mockResolvedValue({
+      id: "c-saved",
+      subject: "CN=assigned.example.com",
+      owner_id: saved,
+      fingerprint: "fp-saved",
+    });
+    const user = userEvent.setup();
+    renderCerts();
+    const add = () => screen.getByRole("button", { name: /add certificate/i });
+    await user.click(add());
+    await user.type(screen.getByLabelText(/certificate pem/i), "public-leaf");
+    await user.click(screen.getByRole("button", { name: /next: assign ownership/i }));
+    await user.type(screen.getByLabelText(/owner id/i), "owner-1");
+    await user.type(screen.getByLabelText(/deployment location/i), "cluster-a/api");
+    fireEvent.submit(screen.getByRole("form", { name: /add certificate/i }));
+    expect(apiMock.ingestCertificate).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: /next: review/i }));
+    await user.click(screen.getByRole("button", { name: /ingest certificate/i }));
+    const receipt = await screen.findByRole("status");
+    expect(receipt).toHaveTextContent("CN=assigned.example.com");
+    expect(receipt).toHaveTextContent(saved);
+    expect(receipt).toHaveTextContent("fp-saved");
+    if (changed) {
+      expect(receipt).toHaveTextContent(/different owner/i);
+      expect(receipt).not.toHaveTextContent("owner-1");
+    } else {
+      expect(receipt).not.toHaveTextContent(/different owner/i);
+    }
+    expect(screen.queryByText(/no owner \(assign later\)/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /ingest certificate/i })).not.toBeInTheDocument();
+    await user.click(add());
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/certificate pem/i)).toHaveValue("");
+    await user.type(screen.getByLabelText(/certificate pem/i), "another-leaf");
+    await user.click(screen.getByRole("button", { name: /next: assign ownership/i }));
+    expect(screen.getByLabelText(/owner id/i)).toHaveValue("");
+    expect(screen.getByLabelText(/deployment location/i)).toHaveValue("");
+    expect(apiMock.ingestCertificate).toHaveBeenCalledTimes(1);
   });
 
   it("queues Certificate Transparency precert and certificate submission from the served console", async () => {

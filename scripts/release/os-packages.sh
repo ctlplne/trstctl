@@ -48,10 +48,12 @@ case "$version" in
 esac
 
 commit="$(git rev-parse HEAD)"
-date="$(git show -s --format=%cI "$commit")"
-SOURCE_DATE_EPOCH="$(git show -s --format=%ct "$commit")"
+date="$(git log -1 --format=%cI "$commit")"
+SOURCE_DATE_EPOCH="$(git log -1 --format=%ct "$commit")"
 export SOURCE_DATE_EPOCH
 ldflags="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=${version_input} -X trstctl.com/trstctl/internal/buildinfo.commit=${commit} -X trstctl.com/trstctl/internal/buildinfo.date=${date}"
+# The official agent release publisher, which official agents trust.
+ldflags="${ldflags} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64:-}"
 license_ldflags="${ldflags} -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=${LICENSE_KEYS_B64:-}"
 arches="${TRSTCTL_PKG_ARCHES:-amd64 arm64}"
 products="${TRSTCTL_PKG_PRODUCTS:-agent server}"
@@ -60,6 +62,45 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+
+# The signed agent builds that the control plane serves for upgrades. A release
+# must have them (TRSTCTL_REQUIRE_AGENT_KEY=1); other builds only when given a
+# publisher key.
+releases=""
+if [ "$prior" != 1 ] && { [ "${TRSTCTL_REQUIRE_AGENT_KEY:-0}" = 1 ] || [ -n "${AGENT_RELEASE_KEY_FILE:-}" ]; }; then
+	releases="${work}/agent-releases"
+	scripts/release/agent-upgrade-bundle.sh "$version_input" "$releases"
+fi
+
+# The same builds as a download of their own, for a control plane that is not
+# installed from these packages. It unpacks to <version>/ in a releases folder.
+releases_archive="trstctl-agent-releases_${version}.tar.gz"
+if [ -n "$releases" ]; then
+	# With the license texts and notices of the programs inside, as every
+	# download has them.
+	scripts/release/legal-files.sh "$version_input" "${work}/releases-licenses" "$releases/$version_input"/trstctl-agent_*
+	python3 -I - "$releases" "${work}/releases-licenses" "${out}/${releases_archive}" <<'PYEOF'
+import gzip, sys, tarfile
+from pathlib import Path
+
+root, licenses, archive = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+
+
+def plain(entry):
+    entry.uid = entry.gid = entry.mtime = 0
+    entry.uname = entry.gname = ""
+    entry.mode = 0o755 if entry.isdir() else 0o644
+    return entry
+
+
+with open(archive, "wb") as raw, gzip.GzipFile(fileobj=raw, filename="", mode="wb", mtime=0) as packed:
+    with tarfile.open(fileobj=packed, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for path in sorted(root.rglob("*")):
+            tar.add(path, path.relative_to(root).as_posix(), recursive=False, filter=plain)
+        for path in sorted(licenses.rglob("*")):
+            tar.add(path, ("licenses" / path.relative_to(licenses)).as_posix(), recursive=False, filter=plain)
+PYEOF
+fi
 
 # Fill the maintainer-script templates for one product.
 render_scripts() {
@@ -88,6 +129,7 @@ stage_conf() {
 }
 
 artifacts=()
+if [ -n "$releases" ]; then artifacts+=("$releases_archive"); fi
 for arch in $arches; do
 	case "$arch" in
 		amd64) rpm_arch=x86_64 ;;
@@ -104,6 +146,13 @@ for arch in $arches; do
 					go build -trimpath -buildvcs=false -ldflags "$ldflags" \
 					-o "${stage}/trstctl-agent" ./cmd/trstctl-agent
 				cp deploy/linux/systemd/trstctl-agent.service "${stage}/trstctl-agent.service"
+				cp deploy/linux/systemd/trstctl-agent-root.conf "${stage}/trstctl-agent-root.conf"
+				cp deploy/linux/systemd/trstctl-agent-upgrade.service deploy/linux/systemd/trstctl-agent-upgrade.path "${stage}/"
+				cp deploy/linux/scripts/agent-enable-root.sh "${stage}/agent-enable-root.sh"
+				for helper in agent-allow-service agent-service-action agent-publish-postgresql agent-check-postgresql agent-upgrade-guard; do
+					cp "deploy/linux/scripts/${helper}.sh" "${stage}/${helper}.sh"
+				done
+				chmod 0755 "${stage}"/agent-*.sh
 				stage_conf deploy/linux/etc/agent.env "${stage}/agent.env"
 				render_scripts "$stage" agent trstctl-agent trstctl-agent.service \
 					/etc/trstctl-agent/agent.env /etc/trstctl-agent
@@ -120,9 +169,17 @@ for arch in $arches; do
 					-o "${stage}/trstctl-signer" ./cmd/trstctl-signer
 				CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
 					go build -trimpath -buildvcs=false -ldflags "$ldflags" \
+					-o "${stage}/trstctl-authority" ./cmd/trstctl-authority
+				CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+					go build -trimpath -buildvcs=false -ldflags "$ldflags" \
 					-o "${stage}/trstctl-cli" ./cmd/trstctl-cli
 				cp deploy/linux/systemd/trstctl.service "${stage}/trstctl.service"
+				cp deploy/linux/systemd/trstctl-authority.service "${stage}/trstctl-authority.service"
+				cp deploy/linux/scripts/server-service.sh "${stage}/server-service.sh"
+				sh -n "${stage}/server-service.sh"
 				stage_conf deploy/linux/etc/trstctl.env "${stage}/trstctl.env"
+				cp deploy/evaluation/enterprise.env "${stage}/enterprise.env"
+				cp deploy/evaluation/enterprise.json "${stage}/enterprise.json"
 				render_scripts "$stage" server trstctl trstctl.service \
 					/etc/trstctl/trstctl.env /etc/trstctl
 				config="deploy/linux/nfpm-server.yaml"
@@ -130,11 +187,27 @@ for arch in $arches; do
 				;;
 			*) echo "unsupported package product: $product" >&2; exit 2 ;;
 		esac
+		case "$product" in
+			agent) scripts/release/legal-files.sh "$version_input" "${stage}/licenses" "${stage}/trstctl-agent" ;;
+			server)
+				# The signed agent builds that the package carries are programs of it too.
+				carried=()
+				if [ -n "$releases" ]; then carried=("$releases/$version_input"/trstctl-agent_*); fi
+				scripts/release/legal-files.sh "$version_input" "${stage}/licenses" --console \
+					"${stage}/trstctl" "${stage}/trstctl-signer" "${stage}/trstctl-authority" "${stage}/trstctl-cli" ${carried[@]+"${carried[@]}"} ;;
+		esac
 		deb="${pkg_name}_${version}_${arch}.deb"
 		rpm="${pkg_name}-${version}-1.${rpm_arch}.rpm"
 		# Fill the definition's placeholders ourselves: the output must not depend
 		# on how a given nfpm release expands environment variables.
+		# The server package carries the signed builds, for a control plane
+		# without internet access.
+		entry=""
+		if [ "$product" = server ] && [ -n "$releases" ]; then
+			entry="  - src: ${releases}/\n    dst: /usr/share/trstctl/agent-releases/\n    type: tree"
+		fi
 		sed \
+			-e "s|^# @AGENT_RELEASES@\$|${entry}|" \
 			-e "s|\${PKG_STAGE}|${stage}|g" \
 			-e "s|\${PKG_ARCH}|${arch}|g" \
 			-e "s|\${PKG_VERSION}|${pkg_version}|g" \

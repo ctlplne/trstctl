@@ -99,6 +99,8 @@ func TestEveryUntrustedParserIsFuzzed(t *testing.T) {
 	requireFuzzFuncByName(t, "tlsprobe", map[string]string{
 		"FuzzNativeProbeOutput":     "bounded native TLS chain and completed-handshake evidence",
 		"FuzzMySQLSSLRequestPacket": "bounded unauthenticated MySQL greeting before certificate observation",
+		"FuzzTLS13ServerMessages":   "bounded TLS 1.3 server messages read for a post-quantum certificate",
+		"FuzzTLS13ServerStream":     "bounded TLS 1.3 server record stream read for a post-quantum certificate",
 	})
 	requireFuzzFuncByName(t, "certinfo", map[string]string{
 		"FuzzMLDSASubjectInventory": "bounded RFC 9881 subject key identification without trust inference",

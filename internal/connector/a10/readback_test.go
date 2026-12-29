@@ -14,14 +14,14 @@ import (
 // Readback on a Thunder (epic E2) reports the certificate file the client-SSL
 // template names, as the device says it.
 func TestA10ReadbackReportsTheTemplateCertificate(t *testing.T) {
-	srv := a10test.New("admin", "s3cret")
+	srv := a10test.New("admin", "s3cret", "payments-client-ssl")
 	defer srv.Close()
 	c := a10.New(srv.URL(), "admin", []byte("s3cret"))
 	t.Cleanup(c.Close)
 	ops := connector.NewHTTPOps(srv.Client())
 	ctx := context.Background()
 
-	if got, err := connector.RunReadback(ctx, c, ops, a10Template); err != nil || connector.ClassifyReadback(got, "") != connector.ReadbackAbsent {
+	if got, err := connector.RunReadback(ctx, c, ops, "no-such-template"); err != nil || connector.ClassifyReadback(got, "") != connector.ReadbackAbsent {
 		t.Fatalf("readback of a template that does not exist = %+v %v, want absent", got, err)
 	}
 	first := connector.NewDeployment(a10Template, a10Predecessor, a10Key)

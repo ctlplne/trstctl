@@ -45,6 +45,8 @@ const (
 
 // SyncSweeper is the leader worker.
 type SyncSweeper struct {
+	// Writable reports whether the license lets new work be queued; nil means yes.
+	Writable func() bool
 	Store    *corestore.Store
 	Evidence EvidenceDeps
 	Targets  []config.ProviderBillingTarget
@@ -95,7 +97,7 @@ type SweepResult struct {
 func (s *SyncSweeper) Sweep(ctx context.Context) (SweepResult, error) {
 	var out SweepResult
 	box := s.queuer.Load()
-	if box == nil || s.Store == nil {
+	if box == nil || s.Store == nil || !writable(s.Writable) {
 		return out, nil
 	}
 	if s.Evidence.Reader == nil {
@@ -207,3 +209,6 @@ func ClosedSyncPeriods(cadence string, asOf time.Time, n int) []SyncPeriod {
 	}
 	return out
 }
+
+// writable is what a Provider worker's license gate says; none set means yes.
+func writable(gate func() bool) bool { return gate == nil || gate() }

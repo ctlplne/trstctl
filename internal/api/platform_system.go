@@ -28,6 +28,22 @@ type SystemDependency struct {
 	// sanitized by the probe (never a DSN or address).
 	Ready bool   `json:"ready"`
 	Error string `json:"error,omitempty"`
+	// State is ok, degraded or failed. Only failed takes the server out of rotation.
+	State string     `json:"state,omitempty"`
+	Since *time.Time `json:"since,omitempty"`
+	// Title, Stops, Advice and Guide say in plain words what the check is, what
+	// stops working when it is not ok, what to do, and where the guide says more.
+	Title  string `json:"title,omitempty"`
+	Stops  string `json:"stops,omitempty"`
+	Advice string `json:"advice,omitempty"`
+	Guide  string `json:"guide,omitempty"`
+	// InReadiness is true for a check of the answer that the load balancer reads.
+	InReadiness bool `json:"in_readiness"`
+	// Shared marks a detail that describes the whole installation. OthersOnly marks
+	// a check that is not ok only because of other organizations than the reader's
+	// own, as far as the server can tell before it knows the reader.
+	Shared     bool `json:"-"`
+	OthersOnly bool `json:"-"`
 }
 
 // SystemReadoutProvider is the server-side seam: internal/server owns the
@@ -57,10 +73,12 @@ type IdempotencyResultProtectionReadout struct {
 
 // SystemReadout is the served answer to "what is running, and is it healthy".
 type SystemReadout struct {
-	Version   string `json:"version"`
-	Commit    string `json:"commit"`
-	BuildDate string `json:"build_date"`
-	GoVersion string `json:"go_version"`
+	// RecordingNotices says which privileged sessions cannot be recorded.
+	RecordingNotices []string `json:"recording_notices,omitempty"`
+	Version          string   `json:"version"`
+	Commit           string   `json:"commit"`
+	BuildDate        string   `json:"build_date"`
+	GoVersion        string   `json:"go_version"`
 	// StartedAt and UptimeSeconds answer "did this just restart?" — the first
 	// question after unexplained behavior.
 	StartedAt     time.Time `json:"started_at"`
@@ -69,6 +87,16 @@ type SystemReadout struct {
 	// separate process, and an operator should be able to confirm which
 	// topology is live without reading the config.
 	SignerMode string `json:"signer_mode"`
+	// Ready is what GET /readyz answers now: whether a load balancer sends requests
+	// here. It is absent when that could not be found out.
+	Ready *bool `json:"ready,omitempty"`
+	// OwnOrganizationOnly is true when the installation serves others too, whose
+	// state this answer leaves out.
+	OwnOrganizationOnly bool `json:"own_organization_only,omitempty"`
+	// Region is the installations that this one copies records from.
+	Region []SystemRegionPeer `json:"region,omitempty"`
+	// Extensions are the modules that this server admitted at its start.
+	Extensions []SystemExtension `json:"extensions,omitempty"`
 	// DeploymentKeyLoaded reports whether this process opened a deployment
 	// wrapper. Attestation that a separate copy exists is a tenant setup fact.
 	DeploymentKeyLoaded *bool `json:"deployment_key_loaded,omitempty"`
@@ -84,6 +112,68 @@ type SystemReadout struct {
 	// only one sourced from observations of the outside world rather than from
 	// trstctl's own records.
 	Deployment DeploymentTriState `json:"deployment"`
+	// Replica is the control plane that answered, among the replicas of this
+	// deployment. It is absent until the background workers have started.
+	Replica *SystemReplica `json:"replica,omitempty"`
+	// Connections are the control plane's own encrypted connections and their ends.
+	Connections []SystemConnection `json:"connections,omitempty"`
+	// UnboundedLogins are the tenant's login methods without subject or claim
+	// bounds.
+	UnboundedLogins []UnboundedLoginMethod `json:"unbounded_logins,omitempty"`
+	// ApproverGaps says for which requests the organization has too few people.
+	ApproverGaps []string `json:"approver_gaps,omitempty"`
+	// SilentSignIns are the tenant's open sessions whose sign-in source gives no
+	// answer, and since when. Absent while every source answers.
+	SilentSignIns *SilentSignIns `json:"silent_sign_ins,omitempty"`
+}
+
+// SilentSignIns counts sessions that wait for their sign-in source.
+type SilentSignIns struct {
+	Sessions int       `json:"sessions"`
+	Since    time.Time `json:"since"`
+}
+
+// The connections of the control plane and how each is protected.
+const (
+	ConnectionAPI    = "api"
+	ConnectionAgents = "agents"
+	ConnectionSigner = "signer"
+
+	ProtectionTLS         = "tls"
+	ProtectionMutualTLS   = "mutual_tls"
+	ProtectionLocalSocket = "local_socket"
+	ProtectionNone        = "none"
+	ProtectionOff         = "off"
+
+	CertificateBuiltIn   = "built_in"
+	CertificateFromFiles = "operator_files"
+)
+
+// SystemConnection is one of the control plane's own connections: browsers and API
+// callers, agents, and the signer. It carries no address and no file name.
+type SystemConnection struct {
+	Name       string `json:"name"`
+	Protection string `json:"protection"`
+	// MinimumVersion is the lowest TLS version the web and API listener accepts.
+	MinimumVersion    string `json:"minimum_version,omitempty"`
+	CertificateSource string `json:"certificate_source,omitempty"`
+	// Issuer is the name on the certificate authority behind the connection.
+	Issuer               string     `json:"issuer,omitempty"`
+	CertificateExpiresAt *time.Time `json:"certificate_expires_at,omitempty"`
+	IssuerExpiresAt      *time.Time `json:"issuer_expires_at,omitempty"`
+}
+
+// SystemReplica says which replica answered and which one leads. Every replica
+// serves requests; the leader also runs the scheduled and background work.
+type SystemReplica struct {
+	Name  string `json:"name"`
+	Leads bool   `json:"leads"`
+	// LeaderElection is false on a deployment configured for a single replica.
+	LeaderElection bool `json:"leader_election"`
+	// Leader is empty while no replica leads, which lasts a few seconds after the
+	// leader stopped.
+	Leader      string     `json:"leader,omitempty"`
+	LeaderSince *time.Time `json:"leader_since,omitempty"`
 }
 
 // DeploymentTriState is how many targets are delivered, verified, failing
@@ -107,6 +197,15 @@ type DeploymentTriState struct {
 	// rather than 100: a percentage over nothing is the most misleading number
 	// a health surface can print.
 	VerifiedPercent int `json:"verified_percent"`
+}
+
+// UnboundedLoginMethod is a machine login method that accepts every subject of
+// its issuer.
+type UnboundedLoginMethod struct {
+	Method string `json:"method"`
+	Issuer string `json:"issuer"`
+	// TenantID is empty for a method that reaches every tenant.
+	TenantID string `json:"-"`
 }
 
 // getPlatformSystem returns the readout, or served=false shaped data when no
@@ -135,16 +234,29 @@ func (a *API) getPlatformSystem(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if a.systemReadout == nil {
-		a.writeJSON(w, http.StatusOK, SystemReadout{GoVersion: runtime.Version(), Dependencies: []SystemDependency{}, IdempotencyResults: protection})
+		a.writeJSON(w, http.StatusOK, SystemReadout{RecordingNotices: a.recordingNotices, GoVersion: runtime.Version(), Dependencies: []SystemDependency{}, IdempotencyResults: protection})
 		return
 	}
 	readout := a.systemReadout()
 	readout.IdempotencyResults = protection
+	readout.RecordingNotices = a.recordingNotices
+	all := readout.UnboundedLogins
+	readout.UnboundedLogins = nil
+	for _, method := range all {
+		if method.TenantID == "" || method.TenantID == tenantID {
+			readout.UnboundedLogins = append(readout.UnboundedLogins, method)
+		}
+	}
 	if readout.GoVersion == "" {
 		readout.GoVersion = runtime.Version()
 	}
 	if readout.Dependencies == nil {
 		readout.Dependencies = []SystemDependency{}
+	}
+	if a.store != nil && tenantID != "" {
+		if n, since, err := a.store.SilentSignInSessions(r.Context(), tenantID); err == nil && n > 0 && since != nil {
+			readout.SilentSignIns = &SilentSignIns{Sessions: n, Since: since.UTC()}
+		}
 	}
 	// D3: the estate's deployment truth, counted by what was VERIFIED rather
 	// than by what was delivered. A read failure leaves the zero value rather
@@ -161,5 +273,11 @@ func (a *API) getPlatformSystem(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if gaps, err := a.approverGaps(r.Context(), tenantID); err != nil {
+		a.logInternalError(w, err)
+	} else {
+		readout.ApproverGaps = gaps
+	}
+	readout.forTenant(tenantID, a.deploymentPostureVisible(r.Context(), tenantID))
 	a.writeJSON(w, http.StatusOK, readout)
 }

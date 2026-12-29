@@ -42,6 +42,19 @@ are refused unless the server can establish independent observed-state provenanc
 The current issuance path does not establish that independence, so it pauses
 issuance and renewal for the quarantined tenant until the quarantine is released.
 
+In **Algorithms and future readiness**, open **Certificate, AD CS, authority,
+and drift evidence** and choose **Check quarantines**. Match the workspace,
+authority and witness to the incident. The list requires `certs:read`. Check
+whether reconciliation is collecting evidence before interpreting an empty list.
+A later round can release a hold when the compared authorities agree.
+
+If a release cannot wait for convergence, an operator with `policy:write` can
+review a [signed override](../configuration.md#quarantine-release) when the
+service has a matching public key configured. Keep the private key outside the
+console. Check the justification and effect before confirming. The console checks
+the release receipt and reads the holds again. A successful release covers only
+that authority. Resolve any other holds before retrying issuance.
+
 Every certificate trstctl issues goes through a single, uniform interface — a `CA`
 with one real method, `Issue(request)` — no matter who actually signs. The built-in
 signer-backed CA, a CA in your own [hierarchy](#running-your-own-ca-hierarchy-f48), and
@@ -58,6 +71,18 @@ is signed or sent upstream, naming the check (see
 a configured external CA, submit CSR/DNS/profile/TTL, watch `outbox-pending` while the
 issue intent is recorded, then see `external-ca-issued` evidence — never the
 certificate PEM.
+
+A request may name `owner_id`, the team or person that answers for the certificate. Without it,
+the owner of the certificate that an enrollment protocol proved this one replaces applies, and then
+the profile's `default_owner_id`. A request that is held for approval by the upstream CA records the
+profile's default owner when it is resolved.
+
+The route that issues a leaf from a managed CA (`POST /api/v1/ca/authorities/{id}/issue`) and
+its evaluation apply the rule that the request names, else the rule of a token that is
+limited to one, else the configured default profile: its names, key, usages and lifetime bind the
+signing as well as the approval. The other routes that issue a leaf (an identity's issuance, an agent's
+request, an external CA) apply the same default. Signing an intermediate CA is no leaf issuance: its
+ceremony fixes what the intermediate may sign.
 
 The direct external CA route uses the configured default profile when the request
 does not name one. With an issuance policy enabled, an active profile is required
@@ -151,6 +176,13 @@ read-only `GET /api/v1/kubernetes/certificate-signing-requests` / CLI
 `trstctl-cli kubernetes csr` report the served CAP-K8S-04 surface, supported signer
 names, required RBAC, and residuals.
 
+To ask a CA whether it would issue, open the authority in **CA hierarchy**, choose
+**Issue leaf**, paste a request or choose a request file, pick a profile if you use one, set the
+lifetime, and choose **Check without issuing**. The dialog answers "would issue", with the lifetime
+and the day it would end, or it says that the CA would refuse and gives the rule. No certificate
+is made and nothing is recorded. If you change the request after a check, the dialog says the
+answer is out of date. You need permission to issue certificates.
+
 A cert-manager `Certificate` references trstctl with
 `issuerRef: {name: trstctl, kind: ClusterIssuer, group: trstctl.com}`; a workload can
 also use trstctl's native API directly:
@@ -235,6 +267,13 @@ reviewed resource: `root:<sha256-of-ca-spec>`,
 `import-existing-ca:<signer-handle>:<sha256-of-chain-der>:root:<sha256-of-ca-spec>`,
 binding the reviewed chain to the exact signer-held key handle.
 
+Which credential opens or approves a ceremony: a token from `trstctl token create` is
+minted on the deployment host. It never approves a ceremony, and once the tenant has a member it
+cannot open one or switch on single-operator mode. Use the console as a tenant administrator, or an
+access key made there (**Operations**, **People and roles**, **Access keys**),
+or a token from `trstctl-cli access tokens create` run with that administrator's credential.
+The refusal names the same credentials.
+
 For a key that trstctl must create, use `prepare_existing_ca` with the public
 external issuer chain and child CA profile. After two distinct custodians
 approve, `POST /api/v1/ca/authorities/imported/csr` reserves a tenant-bound
@@ -272,6 +311,14 @@ ceremony, or a ceremony already used or opened for a different resource/spec, fa
 closed before the CA mutation commits — stopping one compromised admin account from
 minting a rogue root or intermediate, and stopping one valid ceremony from being
 replayed against a different CA request.
+
+When a root or intermediate is created with other settings than the ones the custodians
+approved (a different common name, lifetime, path length, key usages, permitted domains or
+key algorithm), the refusal says which setting differs and what it was when it was
+approved. Put the approved settings back, or start a new ceremony for the new ones. A
+ceremony that nobody needs stays pending: **Certificate authorities → Lifecycle → Waiting for
+approval** lists every pending ceremony with a **Cancel** button, and
+`trstctl-cli ca ceremonies list --status pending` finds them on the command line.
 
 The console and CLI do not ask an operator to approve a blind change. The
 effect-free `POST /api/v1/ca/ceremonies/preview` route validates the exact ceremony
@@ -411,6 +458,93 @@ authority name together, using the tenant's successor CA record. A warm restart
 repairs names projected by older builds from the retained cutover events without
 changing a later CA selection or recreating an offboarded identity.
 
+### The last revocation list of a CA
+
+Once a CA key is destroyed, nothing can sign a revocation list for it. While certificates of the
+CA are still valid, the retirement checklist says until when, and whether the published list lasts
+that long. Publish the last list as the last step before you destroy the key.
+
+A client that reads such a list asks for no other until it ends, so it learns of no later
+revocation. trstctl therefore publishes it only for a CA that a successor replaced (re-key or
+rotate first) and that issues no more, and only after its custodians approve. Revoke everything
+that has to be revoked before you publish.
+
+1. Start the approval, in the console on the retirement checklist, or with
+   `trstctl-cli ca ceremonies start -f ceremony.json`:
+
+   ```json
+   { "operation": "publish_last_crl", "authority_id": "<authority id>", "threshold": 1 }
+   ```
+
+2. Another custodian approves it, as for any key ceremony.
+3. Publish, with a role that may manage keys (`keys:write`):
+
+   ```sh
+   echo '{"ceremony_id": "<ceremony id>"}' > last-list.json
+   trstctl-cli ca authorities last-crl <authority id> -f last-list.json
+   ```
+
+The list names everything revoked so far, its next update is the end of the last certificate of
+the CA, and it is served at the same address as before. A revocation made while the key still
+exists publishes an ordinary list again, which lasts a week; clients that already hold the last
+list do not see it. Publish the last list once more before you destroy the key. Then release the
+revoked certificates on the checklist and destroy the key.
+
+A revocation list has no field that says it is the last one. A client that reads it for months
+sees a next update in the future, so it accepts the list and expects no newer one before that
+date; by then every certificate it could name has ended. Clients that cached an earlier list get
+this one at their own next update.
+
+After the key is destroyed, the stored list, its manifest and its shards are still served, on
+every replica, after a restart and after a full restore, until the list's next update. Nothing
+can sign another one. OCSP answers for this CA end: a client is told that the responder cannot
+answer, at the latest when the responder certificate ends.
+
+### Signing a CA certificate for another product
+
+A CA of yours can sign a CA certificate for a key that lives elsewhere: another PKI product,
+a service mesh, an appliance. Send the product's request to
+`POST /api/v1/ca/authorities/{id}/intermediates/csr` with a ceremony that two custodians
+approved, or with the standing approval of a SPIRE server. You get the certificate once, and
+the answer names its `certificate_id`.
+
+trstctl keeps it from then on. The CA's ledger holds its serial, so the CA's CRL and OCSP
+answer for it, and the inventory holds the certificate, marked **CA certificate, key held
+outside trstctl**. Reports count it as they count any certificate, and the expiry warning says
+that everything below the certificate stops validating when it ends. trstctl never renews it:
+it does not hold the key. The retirement of the signing CA's key counts it as a dependent.
+
+To find it again, open the authority in **Certificate authorities** and choose **Signed for
+other products**, or run `trstctl-cli ca authorities signed <authority-id>` (`GET
+/api/v1/ca/authorities/{id}/signed-intermediates`, paged). Each row has the subject, the
+serial, the end date, the levels it may have below it, its name limits, who opened and who
+approved the ceremony or which standing approval signed it, its state, and the certificate to
+download. A CA certificate signed before this was kept has no certificate to show: the page
+counts those and says from which date the list is complete.
+
+To take one back, revoke the certificate as you revoke any other
+(`trstctl-cli certificates bulk-revoke`, with `caCompromise`, `keyCompromise`,
+`cessationOfOperation`, `superseded` or another reason of RFC 5280). A second person who
+decides a CA's own work must approve it, also when the workspace does not ask for approvals
+otherwise; in single-operator mode the only operator of the workspace approves their own
+request. The request says that every certificate below the CA certificate stops being valid
+where clients check revocation, and how many of those trstctl knows: only the certificates it
+issued, imported or found, so the real number can be larger. Revoking publishes the
+CA's CRL and OCSP answers; a client that does not check revocation still trusts the chain, so
+also remove the CA certificate from the product that holds the key.
+
+### Preparing independent CA retirement approvals
+
+For a signer-backed, superseded or revoked CA, open **Certificate authorities**
+and choose the lifecycle tab. Verify the key and final dependency epoch before
+preparing an approval. If the isolated signer requires a quorum, each operator
+provides their policy ID and a future Unix expiry and signs the downloaded bytes
+without editing them. Keep private keys outside the browser. Attach one base64
+signature per operator and review the separate destruction confirmation.
+Changing the epoch or refreshing the checklist discards approvals. Downloading a
+statement does not retire a key. Only the signer can accept the signatures and
+produce the destruction record.
+
 ### Recovering a failed CA-key retirement delivery
 
 The CA Hierarchy lifecycle tab shows the exact frozen retirement command and its
@@ -443,14 +577,43 @@ on the waves step does the same by profile or issuer, and **Use these cohorts** 
 the waves for review.
 
 ```sh
-trstctl migrations plan-cohorts --profile web-tls --canary_size 1 --cohort_size 25
+trstctl-cli migrations plan-cohorts --profile web-tls --canary_size 1 --cohort_size 25
 ```
 
 Then run the read-only assessment:
 
 ```sh
-trstctl migrations assess -f assessment.json
+trstctl-cli migrations assess -f assessment.json
 ```
+
+Give the assessment the issuer and each member's binding, and it also reports
+everything the start would refuse (`start_refused`), such as the wrong agent or one trust
+file shared by two waves:
+
+```json
+{
+  "new_authority_id": "11111111-1111-4111-8111-111111111111",
+  "member_bindings": [
+    {"identity_id": "22222222-2222-4222-8222-222222222222",
+     "agent_id": "33333333-3333-4333-8333-333333333333",
+     "trust_anchor_path": "/etc/trstctl/roots/next.pem"}
+  ]
+}
+```
+
+The console sends both. The answer's `needs` list names the jobs and agents the run depends
+on. Set these up before you start:
+
+| What | Where | For |
+| --- | --- | --- |
+| `trust.distribute`, `endpoint.renew`, `connector.rollback` in `agent_channel.claimable_job_kinds` | control plane, then restart | a host member |
+| `connector.deploy`, `connector.rollback` in the same list | control plane | a network appliance member |
+| `--relay-claim --host-exec-profile <file>` | the host agent | a host member |
+| `--inventory-os-trust-roots /etc/ssl/certs` (Red Hat: `/etc/pki/tls/certs`) | the host agent | so the assessment sees the host's trust store |
+
+A missing job kind is an unknown (`job_kind_not_allowed`). While a run waits, `waiting` on
+the run, and the Migration page, say for each step which job or agent it waits for, since
+when, and what to do.
 
 Then start a reviewed manifest with a fresh `Idempotency-Key` (the CLI supplies one
 unless you override it):
@@ -476,7 +639,12 @@ unless you override it):
 ```
 
 `new_authority_id` must name an active signer-backed hierarchy authority in the
-same tenant. The control plane reads its public certificate and freezes both the
+same tenant, a root or an issuing CA. A client has to trust the root, so the run
+distributes only the root at the top of that CA's chain. A host whose certificate
+chains to that root already, or whose last inventory shows the root in the system
+trust store, gets nothing: the assessment (`trust_held`) and the run
+(`trust_already_held`) say so, and a rollback removes nothing there. A rollback
+also leaves a trust file that held the root before the run (a file that the run itself wrote is removed, also when the host did the job a second time). The control plane reads its public certificate and freezes both the
 authority ID and anchor fingerprint into every member binding. Private keys never
 enter the manifest or control-plane process. When the trust receipt arrives, the
 successor is signed by that exact authority; a later CA rotation does not silently
@@ -551,7 +719,22 @@ the same migration event, and remove successor trust only after the leaf inverse
 passes. A failed inverse halts with its durable attempt cursor; a later manual retry
 uses fresh outbox identities rather than replaying a terminal job.
 
-Starting and resuming require both `keys:write` and `certs:issue`, because either
+Before you confirm **Review rollback**, the console lists each service with the certificate it
+gets back, who issued it and until when it is valid (`rollback_preview` on
+`GET /api/v1/migrations/runs/{id}`). A rollback never puts an ended certificate back: that
+service stays on the new certificate and keeps the new trust file, and `kept_successor` says
+so. To take it off the new CA, issue a new certificate from the old CA and deploy it to the
+service. If every previous certificate has ended, the rollback is refused.
+
+When a host cannot install the trust file, `halt_reason` names the file, the agent and the
+cause: the folder does not exist, the host profile does not allow the path (`allowed_roots`),
+something else is at the path, or the agent may not write there. Such a host wrote nothing,
+so the rollback has nothing to do on it. Create the folder or correct the profile, then start
+a new run. A run that halted because a rollback failed is not resumed: repair the cause and
+roll back again, or end the run with a reason (`migrations end`, or **End run** on the
+Migration page). What it changed on the hosts then stays.
+
+Starting, resuming and ending require both `keys:write` and `certs:issue`, because either
 operation can release a successor mint. Pause and rollback require `keys:write`.
 
 **Closed-loop proof (X3).** A run started with `"require_observed_traffic": true`
@@ -639,16 +822,17 @@ assessments per tenant run at once on each control-plane process. Split larger
 plans into reviewed cohorts before assessing them.
 
 ```sh
-trstctl migrations start -f run.json
-trstctl migrations list
-trstctl migrations show RUN_ID
-trstctl migrations pause RUN_ID
-trstctl migrations resume RUN_ID
-trstctl migrations rollback RUN_ID
+trstctl-cli migrations start -f run.json
+trstctl-cli migrations list
+trstctl-cli migrations show RUN_ID
+trstctl-cli migrations pause RUN_ID
+trstctl-cli migrations resume RUN_ID
+trstctl-cli migrations rollback RUN_ID
+trstctl-cli migrations end RUN_ID --reason "the host is retired"   # a halted run only
 ```
 
 The REST equivalents are `POST /api/v1/migrations/runs`, `GET
-/api/v1/migrations/runs`, `GET /api/v1/migrations/runs/{id}`, and the three action
+/api/v1/migrations/runs`, `GET /api/v1/migrations/runs/{id}`, and the four action
 routes below that run. The executable boundary is X.509 identities deployed by an
 enabled host-agent connector with a configured verification listener, by a network
 appliance through its relay, or into a cloud certificate store through the control
@@ -661,8 +845,8 @@ The run pins each identity's active certificate-profile revision and effective
 validity into the immutable member and successor job. A member whose profile requires a
 distinct issuance approval makes the start itself the approved operation: the
 first start answers `202` with an approval request, reviewers approve it by intent
-digest, and the same start posted again records the run with that single-use
-approval consumed. Incident fleet reissuance still refuses an approval-required
+digest, and the same start posted again with the same `Idempotency-Key` records the run with
+that single-use approval consumed. Incident fleet reissuance still refuses an approval-required
 profile before Start. A profile label alone never authorizes signing.
 
 ### Profiles and the registration-authority split (F53)
@@ -778,7 +962,16 @@ Saving a profile that names an external CA the tenant does not have is refused
 (422). An ACME revoke of an upstream-issued certificate is refused, because
 trstctl's CRL covers only its own CA; revoke it through trstctl's revocation
 (the Revocation center or `POST /api/v1/certificates/bulk-revoke`), which goes
-to the upstream CA.
+to the upstream CA. When the CA refuses, for example because the account lacks
+the right to revoke, the certificate stays **active**: its record shows
+`revocation_refusal` with the CA's sentence, the console says that the CA refused,
+and one alert goes to the revocation channels. trstctl keeps asking for two weeks,
+so granting the right at the CA finishes the revocation.
+
+An order that the CA has not filled yet answers with the id under which the
+certificate will be kept. The same request, or
+`trstctl-cli certificates get <id> --include-public-chain` once it is filled,
+returns it.
 
 **Revoking at AD CS.** Web Enrollment has no revoke call, so an `adcs` issuer
 revokes through a domain-joined network relay named in its `revocation_relay`.
@@ -807,7 +1000,9 @@ approval can never re-issue a request a manager already denied — then runs
 `GET /api/v1/external-cas/{id}/adcs-requests` lists the requests the issuer's CA holds,
 newest first, from the relay's latest read of its database (`adcs.ca_database`, N1-L2):
 each one's request id, template, requested name and requester, and whether a trstctl
-issuance is held on it. `truncated` says the CA held more than the newest 500, and
+issuance is held on it. The requested name is the common name only. The relay does not read
+the request's other names, such as a user principal name, by which Windows signs people in,
+and the decision says so: look at them at the CA before you approve. `truncated` says the CA held more than the newest 500, and
 `read_at` says when it was read; a later read replaces the list. The CA Hierarchy page
 shows the same list under each AD CS authority. CLI: `external-cas adcs-requests`.
 `GET /api/v1/external-cas/{id}/adcs-decisions` lists each decision as `queued`,
@@ -860,7 +1055,7 @@ submission would perform. Preview itself appends no event, writes no projection,
 creates no idempotency record, and contacts no CA. The console fails closed: it
 enables submission only while a green preview still matches every reviewed field.
 Operators and automation can ask the same question with
-`trstctl issuance-requests preview --body request.json`.
+`trstctl-cli issuance-requests preview -f request.json`.
 
 Once the exact approved issuance has a recorded certificate, the signing worker
 marks the request fulfilled without requiring the requester to keep a browser
@@ -906,11 +1101,24 @@ the whole signing request, including its names. The inbox shows both SHA-256
 fingerprints without displaying the raw request.
 
 The request deadline is the last time to act on the request. At intake the
-certificate lifetime is the duration that the signing command will ask for,
-currently 30 days. A separate signing review shows the requested and effective
+certificate lifetime is the duration that the signing command will ask for: the
+rule's `default_validity`, or 30 days when it sets none. **Review and submit** shows
+the lifetime the certificate will get, and why it is shorter when your selected
+rule caps the default. You can keep your host-generated CSR. The
+built-in and private signers count their clock-skew allowance within the
+maximum. If that leaves no usable time, choose a suitable rule before
+submitting. External authorities apply their own validity rules.
+
+A separate signing review shows the requested and effective
 lifetimes from that exact attempt. For example, a six-hour policy limit can
 reduce a 30-day request to six hours. Check the signed certificate for its
 actual validity dates.
+
+Under a rule with `default_validity` set to `8760h`, an administrator gets 365-day
+certificates from the identity API, from EST, SCEP and CMP, and from ACME orders without
+`notAfter`; see [How long certificates live](../guides/profile-authoring.md#how-long-certificates-live).
+An external CA receives the lifetime as a request and decides what it signs; check
+the certificate it returns.
 
 The request API reports `requested_ttl_seconds` for pending and approved
 requests. The pending approval API reports `certificate_review` when the
@@ -925,11 +1133,34 @@ deciding. A missing CSR is labeled separately.
 
 When dual control requires signing approval, there are two decisions. An
 intake reviewer first approves the certificate request. An issuing operator
-then prepares the identity and asks for a signature. Neither the original
-applicant nor the operator who started signing can supply an independent
-signing vote. This applies to the shared approval inbox and to reviews on
-the identity itself. The tenant's explicit single-operator procedure remains
-separate and records that exception.
+then prepares the identity and asks for a signature.
+
+In the two-person way (`ca.policy.required_approvals` of one, the default), the
+intake approval also stands for the signing approval of that request, so the
+applicant and one reviewer complete it: the reviewer approves, prepares and
+issues, and no third person is needed. It holds only for the identity prepared
+from that request, signed with the request's own issue key and exactly the CSR
+the reviewer saw, and only when the reviewer is a different person from the
+applicant who did not mint the applicant's token.
+
+With a higher count (for example under regulated governance), signing needs its
+own independent votes. Neither the original applicant nor the operator who
+started signing can supply one. This applies to the shared approval inbox and
+to reviews on the identity itself.
+
+In single-operator mode the only operator confirms their own request once, with
+the explicit mark, and that recorded exception also covers the signature of the
+same request: same identity, issue key and CSR, asked for by the same person
+while they are still the only operator. If someone else can decide certificate requests
+by then, the signature needs that person's approval.
+
+An enabled single-operator setting alone cannot authorize a decision.
+The exception stops applying when another operator joins. The request
+preview and list show the exception only to an eligible issuer. The
+`GET /api/v1/tenant/single-operator` response distinguishes the tenant
+setting (`enabled`) from the caller's current eligibility
+(`sole_operator_standing`). Every decision rechecks permissions and
+membership. A registration officer still needs a separate issuer.
 
 If an older pending operation included the applicant's vote, that decision
 stays in the audit history. The request still needs its full independent
@@ -948,14 +1179,17 @@ issuance risks, and proof steps; it emits no event and performs no external call
 `POST /api/v1/profiles/{name}/versions/{version}/restore` rechecks that active-version
 fence under the projection lock, creates one new event-sourced active version, and
 leaves every historical row untouched. Reusing the idempotency key returns the same
-result. A newer concurrent version fails closed with `409`, and profiles governed by
-`requires_approval` retain non-requester dual control. The console exposes the same
+result. A newer concurrent version fails closed with `409`. Every restore of an
+active profile waits for a non-requester reviewer. The console exposes the same
 flow after a version diff; the CLI commands are `profiles restore-preview` and
 `profiles restore`. See the [profile-authoring guide](../guides/profile-authoring.md)
 for a complete example.
 
-A profile create or edit that falls under `requires_approval` answers **202**
-with an `approval_id` and `state: awaiting_approval` instead of a new version.
+A profile's first version waits for review when its spec has `requires_approval`.
+Every later edit of an active profile waits for review, regardless of that field:
+it controls each certificate request, not who may change the signing rule.
+Such a submission answers **202** with an `approval_id` and
+`state: awaiting_approval` instead of a new version.
 A distinct reviewer holding `profiles:write` finds the parked request with
 `GET /api/v1/profiles/approvals` (or `GET /api/v1/profiles/approvals/{id}`) and
 reviews the exact proposed `spec`, its `spec_sha256` digest, requester, expiry,
@@ -977,6 +1211,10 @@ restart and is visible to every replica; it expires 24 hours after the 202
 change to open a new request.
 The digest is SHA-256 of the compact JSON `spec` bytes returned by the review
 record, so an API or CLI reviewer can verify what was displayed before deciding.
+An active edit also pins the version it was proposed against. If another
+reviewed change becomes active first, the old proposal appears as
+`superseded` in approval history. Approving it returns **409** and cannot
+replace the newer rule; review that rule and submit a new edit.
 
 ### Telling clients when to renew: ARI (F46)
 
@@ -1024,6 +1262,15 @@ certificate rows.
 
 ### Revocation: OCSP and CRLs (F47)
 
+**A certificate names where to check revocation only if you tell the server its public
+address.** The server answers revocation checks on its own, but it never guesses the address
+that clients reach it by. For the built-in CA set `ca.publication_base_url`
+(`TRSTCTL_CA_PUBLICATION_BASE_URL`); for CAs you create in trstctl set
+`ca.hierarchy_revocation_base_url` (`TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL`) before you
+create the CA. Without them certificates carry no CRL or OCSP address. `trstctl --check-config`
+and the start say so, the Protocols, CA and Certificates pages show the same sentence, and
+`trstctl-cli` prints it beside the answer of a command that issues a certificate.
+
 When a certificate must stop being trusted before it expires, you **revoke** it and
 publish that fact two ways. A **[CRL](../glossary.md)** is a signed list of revoked
 serials, regenerated periodically; **[OCSP](../glossary.md)** answers "is *this one*
@@ -1034,7 +1281,9 @@ cryptography path, and emits a v3 `ca.crl.published` event (CRL DER, artifact ki
 shard metadata, delta base, validity window) so CRL state rebuilds from the log.
 A list larger than 192 KiB is carried by several such events in order, each naming
 its part number and the SHA-256 of the whole list; it is served once the last part
-lands and the digest matches.
+lands and the digest matches. A CA publishes a new list when its revocations change and
+before the published one expires, not for each certificate it issues; revocations that
+arrive together share one list.
 Small estates use the plain `/crl/{tenant}` full CRL; at scale the same publication
 also serves `/crl/{tenant}/manifest.json`, `/crl/{tenant}/shards/{index}`, and
 `/crl/{tenant}/delta/{base}`, so relying parties fetch bounded or RFC 5280 delta CRLs
@@ -1046,7 +1295,9 @@ Public OCSP GET and POST requests are capped at 1 KiB. The responder accepts
 only positive certificate serials of at most 20 octets and does not cache
 answers for serials its issued-certificate ledger does not know. Each request's
 issuer hashes must match the configured CA. Issuance provisions the delegated
-responder certificate, and the scheduler renews it before expiry. Public status
+responder certificate and publishes the first list before the certificate is handed out, on
+every path: console and API, a host agent, ACME, EST, SCEP, CMP and the agent broker. The
+scheduler renews the responder before expiry. Public status
 requests read that certificate but cannot create or rotate it. A tenant with no
 issued certificates receives an unsigned OCSP unauthorized response; a tenant
 waiting for trusted responder provisioning receives an unsigned tryLater response.
@@ -1086,9 +1337,27 @@ Bulk identity revocation requires both `identities:write` and the privileged
 `certs:revoke` authority, which `certs:issue` includes. Every selected identity must pass the lifecycle policy and
 attribute-based restrictions before any selected identity is changed. A denial is
 not partial success: no revocation intent is queued for the selected batch.
-When dual control is required, the bulk request cannot supply the exact one-use
-approval for each identity and is refused. Use the individual reviewed revocation
-workflow below; a standing approval does not authorize a bulk action.
+When dual control is required, one approval covers the whole named set. A request
+with `certificate_ids` (1 to 100), or with explicit `ids` or `identity_ids`, answers
+`403` with the code `certificate_approval_required` and opens one approval request.
+The request tells the reviewer how many certificates it revokes, the first of them by
+name with serial number and issuing CA, the reason, and which endpoints still serve one
+of them. It binds the sorted IDs, the reason and the current fingerprint of each
+certificate (the status and lifecycle version of each identity). A second person
+approves it under **Approvals** or with `trstctl-cli approval-requests approve`. The
+same command with the same `Idempotency-Key` then runs once and spends the approval;
+a changed set, reason or certificate asks again, and a repeat with another key needs
+an approval of its own. A denied, withdrawn or expired request answers
+`approval_denied` or names its end. A selection by owner, issuer, kind or status
+stays refused under dual control, because it cannot say what the second person
+approves: name the certificates or identities. All other rules still apply to each
+member, and a refusal of the policy, attribute rules or `certs:revoke` comes before
+anyone is asked. A certificate whose issuing CA cannot revoke is reported as failed
+in the result; the others are revoked. Under single-operator mode, the only operator
+approves their own request with `single_operator`. A standing approval does not
+authorize a bulk action. Console revocations, `revocation compare --apply`, the
+Revocation center, access-review revocations and the MCP tools all use this one path;
+an access review's revocation that waits stays open as failed, and its retry runs it.
 
 Identity revocation processes certificates with verified issuing authorities
 even if another certificate for that identity has no supported issuer. That
@@ -1178,6 +1447,14 @@ be reviewed again. After success, the center links directly to the immutable
 `identity.revoked` audit evidence and the affected-systems graph. The lifecycle event
 and outbox remain the only mutation authority; the console does not invent a second
 browser-only revocation path.
+
+When you select an **exact certificate record** issued by an external CA,
+**Open immutable audit evidence** shows who requested revocation and whether
+the server queued it. After confirmation, **Open issuer confirmation** finds
+the worker's separate `certificate.revoked` receipt by fingerprint. Compare the
+serial and reason. The worker time is when trstctl recorded the issuer's reply.
+Older worker records with a zero payload date use the event timestamp.
+Check the signed CRL or OCSP response to establish relying-party rejection.
 
 For reason `keyCompromise`, a serving managed X.509 identity takes the compound
 response in [deployment connectors](deployment-connectors.md#one-reviewed-key-compromise-response).
@@ -1359,7 +1636,9 @@ CAP-KEY-05 — Multiple algorithms (RSA / ECDSA / Ed25519) + PQC — is served:
 the profile path is `POST /api/v1/profiles` and
 `trstctl-cli profiles create -f profile.json`. The profile API validates
 `allowed_key_algorithms` through `internal/crypto`, then stores the accepted policy as
-`profile.created` evidence. It accepts classical `RSA`, `ECDSA`, and `Ed25519` labels
+`profile.created` evidence. It accepts classical `RSA`, `ECDSA`, and `Ed25519` labels,
+sized labels such as `ECDSA-P256` or `RSA-3072` (a request must then use exactly that
+curve or modulus; a family label admits every size of the family),
 and, with PQC in the core since 2026-09-20, the PQC signature labels
 `Hybrid-ML-DSA-44-ECDSA-P256`, `ML-DSA-65`, and `SLH-DSA-SHA2-128s`. Unknown labels fail closed, and ML-KEM stays out of
 certificate-signing profiles because it's a key-encapsulation mechanism, not a signing
@@ -1464,8 +1743,9 @@ operation ID. It checks for a terminal result while the tab is visible and
 refreshes on return; **Refresh status** checks immediately. Copy the ID to
 continue with the CLI after leaving the page.
 
-Rotate, revoke, and zeroize require two distinct custodians to approve one exact
-request before the requester retries the action. The console retains that
+Rotate, revoke, and zeroize require a custodian other than the requester to
+approve one exact request before the requester retries the action (two
+custodians under regulated governance or a higher `ca.policy.required_approvals`). The console retains that
 request's `Idempotency-Key` in first-party browser storage, scoped to the signed-in
 tenant, requester, key, and action, through navigation and browser reloads. Return
 to the same browser profile after approval and click the action again. The console
@@ -1475,7 +1755,7 @@ new approval request and supersedes the old one; the custodians must approve the
 new request. API and CLI callers must likewise retain and reuse their original
 `Idempotency-Key` across the approval wait. A different key is a new intent.
 
-The CLI mirrors those verbs under `trstctl managed-keys`, including `list`,
+The CLI mirrors those verbs under `trstctl-cli managed-keys`, including `list`,
 `get <provider> <key_id>`, and `approve`.
 `operation <operation_id>` reads a pending command without issuing it again.
 Approval requires `keys:approve`; lifecycle mutation requires `keys:write`; the

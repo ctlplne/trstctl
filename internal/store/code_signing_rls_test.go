@@ -230,7 +230,7 @@ func TestCodeSigningIdentitiesJoinTransparencyByOutboxIdentity(t *testing.T) {
 		t.Fatalf("mark transparency intent delivered: %v", err)
 	}
 
-	rows, err := s.ListCodeSigningIdentities(ctx, tenantA, "transparency.rekor", 10)
+	rows, err := s.ListCodeSigningIdentities(ctx, tenantA, "transparency.rekor", "", 10)
 	if err != nil {
 		t.Fatalf("list code-signing identities: %v", err)
 	}

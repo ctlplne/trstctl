@@ -140,7 +140,12 @@ func (a *HTTPAPI) call(ctx context.Context, operation string, in, out any) error
 		}
 		var statusErr *cloudhttp.StatusError
 		if errors.As(err, &statusErr) {
-			return fmt.Errorf("awspca: %s: status %d", operation, statusErr.StatusCode)
+			refused := fmt.Errorf("awspca: %s: status %d", operation, statusErr.StatusCode)
+			// The service also answers 400 when it throttles, so only 403 is final.
+			if statusErr.StatusCode == http.StatusForbidden {
+				return ca.WithStatus(statusErr.StatusCode, refused)
+			}
+			return refused
 		}
 		return fmt.Errorf("awspca: %s request failed", operation)
 	}

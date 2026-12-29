@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -15,6 +17,7 @@ import (
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/orchestrator"
 )
 
@@ -232,4 +235,55 @@ func signedRekorReceipt(t *testing.T, proposed rekorProposedEntry, signer crypto
 		t.Fatal(err)
 	}
 	return receipt
+}
+
+// A failed delivery is stored under a class that names the refusal and carries
+// nothing the log answered: a private address, a connection that failed, and an
+// answer that refused the entry each have their own.
+func TestRekorDeliveryFailuresNameTheirClass(t *testing.T) {
+	key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Destroy()
+	digest := crypto.SHA256Sum([]byte("artifact"))
+	signature, err := key.SignDigest(digest, crypto.SignOptions{Hash: crypto.SHA256, RSAPadding: crypto.RSAPKCS1v15})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(codeSigningTransparencyPayload{
+		Mode: "key", KeyID: "release", ArtifactType: "blob", DigestHex: crypto.SHA256Hex([]byte("artifact")),
+		Algorithm: string(key.Algorithm()), Signature: signature, PublicKeyDER: key.Public().DER, QueuedAt: time.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name  string
+		class string
+		round func(*http.Request) (*http.Response, error)
+	}{
+		{"a private address", rekorClassAddressPrivate, func(*http.Request) (*http.Response, error) {
+			return nil, fmt.Errorf("dial: %w", netsec.ErrSSRFBlocked)
+		}},
+		{"a refused connection", rekorClassConnectionFailed, func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("dial tcp 192.0.2.1:443: connect: connection refused")
+		}},
+		{"an answer that refuses the entry", rekorClassAnswerRefused, func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusBadRequest, Header: make(http.Header),
+				Body: io.NopCloser(strings.NewReader(`{"message":"secret detail from the log"}`))}, nil
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			handler := &rekorHandler{endpoint: "https://rekor.example/api/v1/log/entries", client: &http.Client{Transport: roundTripFunc(c.round)}, logPublicKey: key.Public()}
+			err := handler.Deliver(context.Background(), orchestrator.Message{Destination: defaultRekorDestination, IdempotencyKey: "sign-1", Payload: payload})
+			var classified interface{ SafeDeliveryClass() string }
+			if !errors.As(err, &classified) || classified.SafeDeliveryClass() != c.class {
+				t.Fatalf("Deliver error = %v, want class %s", err, c.class)
+			}
+			if strings.Contains(err.Error(), "secret detail") {
+				t.Fatalf("the error carries the log's own words: %v", err)
+			}
+		})
+	}
 }

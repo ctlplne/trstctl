@@ -35,6 +35,23 @@ them):
 - **Cursor pagination** — list endpoints return `{ items, next_cursor }`; the
   SDK iterators follow `next_cursor`.
 
+## The same helpers in every SDK
+
+Go, TypeScript, Python and Java each have these calls, named in the language's own style
+(`create_owner`, `createOwner`, `CreateOwner`):
+
+| Area | Calls |
+| --- | --- |
+| Owners | create, get, update (replaces the owner), delete, list |
+| Profiles | create a version (with `expected_active_version` when editing), list the active versions, get a version |
+| Certificates | list, get |
+| Secrets | create, get, rotate, delete, list |
+| Approvals | list requests, wait for a request to leave the pending list |
+
+A change that waits for a second approver answers `403` with the request id (or, for a
+profile, `202` with an `approval_id`). Wait for the request, then repeat the change with
+its original `Idempotency-Key`; never make a new key to retry.
+
 ## Pinned to the served contract (no silent drift)
 
 ```
@@ -319,16 +336,19 @@ the same bearer auth, optional tenant hint, mutation idempotency, retries,
 `trstctl-python-sdk/1`.
 
 ```python
+import subprocess
+
 from trstctl_sdk import ProblemError, TrstctlClient
 
 client = TrstctlClient.from_env()
 
 try:
-    issued = client.issue_pki_secret(
-        "payments.service",
-        ttl_seconds=900,
-        idempotency_key="payments-pki-2026-06-25",
-    )
+    # The key is made here and stays here; only the signing request is sent.
+    subprocess.run(["openssl", "req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                    "-nodes", "-keyout", "payments.key", "-out", "payments.csr", "-subj", "/CN=payments.service",
+                    "-addext", "subjectAltName=DNS:payments.service"], check=True)
+    with open("payments.csr") as csr:
+        issued = client.issue_pki_secret(csr_pem=csr.read(), ttl_seconds=900)
     client.create_secret(
         "apps/payments/api-token",
         "initial-fixture-value",

@@ -5,32 +5,35 @@ package k8s
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/netsec"
 )
 
 const signerResponseLimit = 1 << 20
 
 // HTTPSigner is a Signer that forwards CSRs to a trstctl control-plane issuance
-// endpoint over HTTP and returns the issued certificate chain. It posts both
-// {"csr": base64(DER)} for older adapters and {"csr_pem": "<PEM CSR>"} for the
-// served trstctl issuance routes, and accepts either {"certificate": "..."} or
+// endpoint over HTTP and returns the issued certificate chain. It posts
+// {"csr_pem": "<PEM CSR>"} and accepts either {"certificate": "..."} or
 // {"certificate_pem": "..."} in response. Only a CSR crosses the wire — never a
 // private key.
 type HTTPSigner struct {
 	url         string
 	client      *http.Client
 	bearerToken []byte
+	tokenFile   string
+	tokenEnds   func(time.Time)
 }
 
 var _ Signer = (*HTTPSigner)(nil)
@@ -44,6 +47,42 @@ func WithBearerToken(token []byte) HTTPSignerOption {
 	return func(s *HTTPSigner) {
 		s.bearerToken = token
 	}
+}
+
+// WithBearerTokenFile reads the credential from path for each request, so a new token in
+// a mounted Secret needs no restart.
+func WithBearerTokenFile(path string) HTTPSignerOption {
+	return func(s *HTTPSigner) { s.tokenFile = path }
+}
+
+// WithTokenEnd calls ends whenever the control plane says that the credential should be
+// replaced, with the time from which it is refused.
+func WithTokenEnd(ends func(time.Time)) HTTPSignerOption {
+	return func(s *HTTPSigner) { s.tokenEnds = ends }
+}
+
+// send authorizes and sends a request to the control plane.
+func (s *HTTPSigner) send(req *http.Request) (*http.Response, error) {
+	token := s.bearerToken
+	if s.tokenFile != "" {
+		raw, err := os.ReadFile(s.tokenFile) // #nosec G304 -- operator-configured credential file (CWE-22)
+		if err != nil {
+			return nil, fmt.Errorf("read the token: %w", err)
+		}
+		defer secret.Wipe(raw)
+		token = bytes.TrimSpace(raw)
+	}
+	if len(token) > 0 {
+		req.Header.Set("Authorization", "Bearer "+string(token))
+	}
+	resp, err := s.client.Do(req)
+	if err != nil || s.tokenEnds == nil {
+		return resp, err
+	}
+	if end, err := time.Parse(time.RFC3339, resp.Header.Get("Trstctl-Token-Expires")); err == nil {
+		s.tokenEnds(end)
+	}
+	return resp, nil
 }
 
 // NewHTTPSigner returns a signer posting to url (using client, or a default
@@ -80,24 +119,24 @@ func (s *HTTPSigner) Sign(ctx context.Context, csrDER []byte, ttl time.Duration)
 	if ttl < time.Second || ttl%time.Second != 0 {
 		return nil, fmt.Errorf("k8s: requested certificate lifetime must be positive whole seconds")
 	}
-	body, err := json.Marshal(withUsages(ctx, map[string]any{
-		"csr":         base64.StdEncoding.EncodeToString(csrDER),
+	body, err := json.Marshal(withProfileName(ctx, withUsages(ctx, map[string]any{
 		"csr_pem":     string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})),
 		"ttl_seconds": int64(ttl / time.Second),
-	}))
+	})))
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, bytes.NewReader(body))
+	endpoint, err := signerEndpoint(ctx, s.url)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Idempotency-Key", signerIdempotencyKey(s.url, csrDER, ttl, csrUsagesFromContext(ctx)))
-	if len(s.bearerToken) > 0 {
-		req.Header.Set("Authorization", "Bearer "+string(s.bearerToken))
-	}
-	resp, err := s.client.Do(req)
+	req.Header.Set("Idempotency-Key", signerIdempotencyKey(endpoint, csrDER, ttl, csrUsagesFromContext(ctx), profileNameFromContext(ctx)))
+	resp, err := s.send(req)
 	if err != nil {
 		return nil, fmt.Errorf("k8s: signer request: %w", err)
 	}
@@ -137,22 +176,23 @@ func (s *HTTPSigner) Evaluate(ctx context.Context, csrDER []byte, ttl time.Durat
 	if ttl < time.Second || ttl%time.Second != 0 {
 		return ApprovalDecision{}, fmt.Errorf("k8s: requested certificate lifetime must be positive whole seconds")
 	}
-	body, err := json.Marshal(withUsages(ctx, map[string]any{
+	body, err := json.Marshal(withProfileName(ctx, withUsages(ctx, map[string]any{
 		"csr_pem":     string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})),
 		"ttl_seconds": int64(ttl / time.Second),
-	}))
+	})))
 	if err != nil {
 		return ApprovalDecision{}, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(s.url, "/")+"/evaluate", bytes.NewReader(body))
+	endpoint, err := signerEndpoint(ctx, strings.TrimSuffix(s.url, "/")+"/evaluate")
+	if err != nil {
+		return ApprovalDecision{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return ApprovalDecision{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if len(s.bearerToken) > 0 {
-		req.Header.Set("Authorization", "Bearer "+string(s.bearerToken))
-	}
-	resp, err := s.client.Do(req)
+	resp, err := s.send(req)
 	if err != nil {
 		return ApprovalDecision{}, fmt.Errorf("k8s: evaluation request: %w", err)
 	}
@@ -162,7 +202,7 @@ func (s *HTTPSigner) Evaluate(ctx context.Context, csrDER []byte, ttl time.Durat
 		return ApprovalDecision{}, fmt.Errorf("k8s: read evaluation response: %w", err)
 	}
 	if resp.StatusCode/100 != 2 {
-		return ApprovalDecision{}, fmt.Errorf("k8s: evaluation status %d: %s", resp.StatusCode, signerErrorContext(data, ""))
+		return ApprovalDecision{}, &SignerStatusError{Status: resp.StatusCode, Detail: signerErrorContext(data, "")}
 	}
 	var out struct {
 		Allowed bool   `json:"allowed"`
@@ -202,6 +242,45 @@ func withUsages(ctx context.Context, body map[string]any) map[string]any {
 	return body
 }
 
+type profileNameKey struct{}
+
+// withIssuerProfile carries the certificate rule that an issuer names (spec.profileName) to
+// the signer calls made with the returned context. An empty name leaves the context as it is.
+func withIssuerProfile(ctx context.Context, name string) context.Context {
+	if name == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, profileNameKey{}, name)
+}
+
+func profileNameFromContext(ctx context.Context) string {
+	name, _ := ctx.Value(profileNameKey{}).(string)
+	return name
+}
+
+// withProfileName adds the context's rule to a request body as profile_name.
+func withProfileName(ctx context.Context, body map[string]any) map[string]any {
+	if name := profileNameFromContext(ctx); name != "" {
+		body["profile_name"] = name
+	}
+	return body
+}
+
+// permanentSignerRefusal marks a refusal that asking again soon cannot change, such as a rule
+// that does not permit the names: the controller then waits for a change of the object, or for
+// the next pass over every object, instead of asking again with a growing delay. A refused token
+// is not marked: it is about the token, which somebody can repair at any moment.
+func permanentSignerRefusal(err error) error {
+	if _, _, token := isTokenRefusal(err); token {
+		return err
+	}
+	var refused *SignerStatusError
+	if errors.As(err, &refused) && refused.Permanent() {
+		return permanent(err)
+	}
+	return err
+}
+
 // specUsages reads spec.usages as strings.
 func specUsages(spec map[string]any) []string {
 	raw, _ := spec["usages"].([]any)
@@ -214,13 +293,16 @@ func specUsages(spec map[string]any) []string {
 	return out
 }
 
-func signerIdempotencyKey(endpoint string, csrDER []byte, ttl time.Duration, usages []string) string {
+func signerIdempotencyKey(endpoint string, csrDER []byte, ttl time.Duration, usages []string, profileName string) string {
 	// Idempotency is scoped by tenant, not by CA endpoint. Bind the selected
 	// authority as well as the CSR and lifetime to prevent a retry against a
 	// different CA from receiving the original authority's certificate.
 	identity := endpoint + "\x00" + crypto.SHA256Hex(csrDER) + "\x00" + strconv.FormatInt(int64(ttl/time.Second), 10)
 	if len(usages) > 0 {
 		identity += "\x00" + strings.Join(usages, ",")
+	}
+	if profileName != "" {
+		identity += "\x00profile=" + profileName
 	}
 	return "k8s-cert-manager-" + crypto.SHA256Hex([]byte(identity))
 }
@@ -229,7 +311,13 @@ func signerErrorContext(data []byte, apiError string) string {
 	if strings.TrimSpace(apiError) != "" {
 		return apiError
 	}
+	var problem struct {
+		Detail string `json:"detail"`
+	}
 	msg := strings.TrimSpace(string(data))
+	if json.Unmarshal(data, &problem) == nil && strings.TrimSpace(problem.Detail) != "" {
+		msg = strings.TrimSpace(problem.Detail) // the sentence for people in an API error
+	}
 	if msg == "" {
 		return "empty response body"
 	}

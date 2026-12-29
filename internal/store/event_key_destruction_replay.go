@@ -22,7 +22,14 @@ func (s *Store) PendingEventKeyDestructionAfter(ctx context.Context, tenantID st
 	if sequence == 0 || sequence > math.MaxInt64 {
 		return false, fmt.Errorf("store: invalid event key destruction replay sequence")
 	}
-	var skip bool
+	offboard, err := s.PendingEventKeyDestructionSequence(ctx, tenantID)
+	return offboard > sequence, err
+}
+
+// PendingEventKeyDestructionSequence is the source sequence of the latest offboard
+// whose inline erasure of this tenant is pending its key destruction, or zero.
+func (s *Store) PendingEventKeyDestructionSequence(ctx context.Context, tenantID string) (uint64, error) {
+	var offboard uint64
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT payload,idempotency_key,destination,
 			COALESCE(NULLIF(effect_lane,''),destination),required_agent_role,
@@ -48,11 +55,9 @@ func (s *Store) PendingEventKeyDestructionAfter(ctx context.Context, tenantID st
 				destination != EventKeyDestructionDestination || lane != destination || role != "control_plane" || agent != "" {
 				return fmt.Errorf("store: invalid pending event key destruction replay witness for tenant %s", tenantID)
 			}
-			if request.OffboardSequence > sequence {
-				skip = true
-			}
+			offboard = max(offboard, request.OffboardSequence)
 		}
 		return rows.Err()
 	})
-	return skip, err
+	return offboard, err
 }

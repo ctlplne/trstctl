@@ -38,7 +38,7 @@ var deliverOwnHandlers = []struct {
 	{orchestrator.DestinationLDAPWriteback, "DestinationLDAPWriteback", "d.ldapWriteback.Deliver", "LDAP directory writeback is not configured"},
 	{store.ComplianceReportArtifactExpiryDestination, "ComplianceReportArtifactExpiryDestination", "d.reportExpiry.Deliver", "report retention is not configured"},
 	{store.ArchiveLegalHoldDestination, "ArchiveLegalHoldDestination", "d.archiveHolds.Deliver", "archive legal holds are not configured"},
-	{"revocation.publish", `"revocation.publish"`, "d.handleRevoke", "revocation intent has no exact identity"},
+	{"revocation.publish", `"revocation.publish"`, "d.publishRevocation", "revocation intent has no exact identity"},
 	{store.CertificateCRLPublicationDestination, "CertificateCRLPublicationDestination", "d.handleCertificateCRLPublication", "requested certificate CRL authority is not served"},
 	{orchestrator.DestinationRevocationProbeRequest, "DestinationRevocationProbeRequest", "d.handleRevocationProbeRequest", "revocation health probing is not configured"},
 }

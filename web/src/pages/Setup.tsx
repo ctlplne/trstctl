@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
+import { withOrganization } from "@/lib/organizationSignIn";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Link } from "react-router-dom";
 import { Eyebrow } from "@/components/typography";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { BrandMark } from "@/components/BrandMark";
 import { ErrorState } from "@/components/StatePrimitives";
-import { invitationRole, invitationSummary, roleDescription, type LocalInvitationRole } from "@/lib/localInvitation";
+import { invitationOffer, invitationSummary, roleDescription, type InvitationOffer } from "@/lib/localInvitation";
 import { bootstrapApi } from "@/lib/bootstrapApi";
 import { translateNow } from "@/i18n/I18nProvider";
 
@@ -69,11 +70,14 @@ const USERNAME = /^[A-Za-z0-9._@-]{3,64}$/;
 export function Setup() {
   const [resetLink] = useState(() => resetFromFragment(window.location.hash));
   const [invitation] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("invite"));
+  const [contactEmail] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("email"));
+  // A link that a provider made names the organization of the new administrator.
+  const [organization] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("org") ?? "");
   const isInvite = invitation !== null;
-  const [assigned, setAssigned] = useState<LocalInvitationRole | null>(null);
+  const [assigned, setAssigned] = useState<InvitationOffer | null>(null);
   const [previewError, setPreviewError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const inviteAdmin = assigned === "admin";
+  const inviteAdmin = assigned?.role === "admin";
   const isReset = !isInvite && resetLink.code !== "";
   const mode = isInvite ? "invite" : isReset ? "reset" : "claim";
   const screen = {
@@ -114,7 +118,13 @@ export function Setup() {
           referrerPolicy: "no-referrer",
           signal: controller.signal,
           headers: { "Content-Type": "application/json", "Idempotency-Key": newIdempotencyKey() },
-          body: JSON.stringify({ invitation_id: invitation, username: resetLink.user, code: initialCode }),
+          body: JSON.stringify({
+            invitation_id: invitation,
+            username: resetLink.user,
+            code: initialCode,
+            ...(contactEmail ? { email: contactEmail } : {}),
+            ...(organization ? { organization } : {}),
+          }),
         });
         if (controller.signal.aborted) return;
         if (!response.ok) {
@@ -123,7 +133,7 @@ export function Setup() {
           );
           return;
         }
-        const parsed = invitationRole.safeParse((await response.json()).role);
+        const parsed = invitationOffer.safeParse(await response.json());
         if (controller.signal.aborted) return;
         if (parsed.success) setAssigned(parsed.data);
         else setPreviewError(translateNow("auth.invite.rejected"));
@@ -133,7 +143,7 @@ export function Setup() {
     }
     void preview();
     return () => controller.abort();
-  }, [invitation, initialCode, resetLink.user, attempt]);
+  }, [invitation, initialCode, resetLink.user, contactEmail, organization, attempt]);
 
   const schema = z
     .object({
@@ -142,6 +152,7 @@ export function Setup() {
       // Passphrase whitespace belongs to the credential; never trim it.
       passphrase: z.string().refine((value) => Array.from(value).length >= 12, translateNow("auth.setup.passphraseShort")),
       confirm: z.string(),
+      email: z.union([z.literal(""), z.string().trim().email(translateNow("auth.setup.emailInvalid"))]),
     })
     .refine((values) => values.passphrase === values.confirm, { message: translateNow("auth.setup.confirmMismatch"), path: ["confirm"] })
     .refine((values) => values.passphrase.toLowerCase() !== values.username.toLowerCase(), {
@@ -155,7 +166,7 @@ export function Setup() {
     formState: { errors, isSubmitting },
   } = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
-    defaultValues: { code: initialCode, username: resetLink.user, passphrase: "", confirm: "" },
+    defaultValues: { code: initialCode, username: resetLink.user, passphrase: "", confirm: "", email: "" },
   });
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [alreadyDone, setAlreadyDone] = useState(false);
@@ -174,10 +185,11 @@ export function Setup() {
         referrerPolicy: "no-referrer",
         headers: { "Content-Type": "application/json", Accept: "application/json", "Idempotency-Key": idempotencyKey },
         body: JSON.stringify({
-          ...(isInvite ? { invitation_id: invitation } : {}),
+          ...(isInvite ? { invitation_id: invitation, ...(contactEmail ? { email: contactEmail } : {}), ...(organization ? { organization } : {}) } : {}),
           code: values.code,
           username: values.username,
           passphrase: values.passphrase,
+          ...(mode === "claim" && values.email ? { email: values.email } : {}),
         }),
       });
       lastStatus = response.status;
@@ -225,7 +237,7 @@ export function Setup() {
         setPreviewError(translateNow("auth.invite.rejected"));
       }
       if (!claimed && !finished) setCodeFailed(true);
-      reset({ code: keepCode, username: values.username, passphrase: "", confirm: "" });
+      reset({ code: keepCode, username: values.username, passphrase: "", confirm: "", email: values.email });
       values.code = "";
       values.passphrase = "";
       values.confirm = "";
@@ -246,14 +258,11 @@ export function Setup() {
           </div>
         </div>
         <Card className="border-border/90 shadow-elevation1">
-          <CardHeader>
-            <CardTitle>{translateNow(screen[mode].titleKey)}</CardTitle>
-          </CardHeader>
           <CardContent>
             {resetDone ? (
               <div className="space-y-4" role="status">
                 <p className="text-body">{translateNow(isInvite ? (inviteAdmin ? "auth.invite.done" : "auth.invite.newDone") : "auth.setup.resetDone")}</p>
-                <Link to="/login" className={`${buttonVariants()} min-h-11 w-full`}>
+                <Link to={withOrganization("/login", organization)} className={`${buttonVariants()} min-h-11 w-full`}>
                   {translateNow("auth.setup.toSignIn")}
                 </Link>
               </div>
@@ -282,7 +291,7 @@ export function Setup() {
             ) : alreadyDone ? (
               <div className="space-y-4" role="status">
                 <p className="text-body">{translateNow("auth.setup.alreadyDone")}</p>
-                <Link to="/login" className={`${buttonVariants()} min-h-11 w-full`}>
+                <Link to={withOrganization("/login", organization)} className={`${buttonVariants()} min-h-11 w-full`}>
                   {translateNow("auth.setup.toSignIn")}
                 </Link>
               </div>
@@ -290,8 +299,11 @@ export function Setup() {
               <form className="space-y-4" onSubmit={submit} noValidate>
                 {assigned && (
                   <div className="space-y-1 rounded-md border p-3">
-                    <p className="text-body font-medium">{invitationSummary(resetLink.user, assigned)}</p>
+                    <p className="text-body font-medium">{invitationSummary(resetLink.user, assigned.role)}</p>
                     <p className="text-caption text-muted-foreground">{roleDescription(assigned)}</p>
+                    {assigned.email && (
+                      <p className="text-caption text-muted-foreground">{translateNow("auth.invite.emailOffer", { email: assigned.email })}</p>
+                    )}
                   </div>
                 )}
                 <p className="text-body text-muted-foreground">{translateNow(screen[mode].body)}</p>
@@ -311,6 +323,11 @@ export function Setup() {
                       <Input {...control} {...register("username")} readOnly={isInvite} autoComplete="username" autoCapitalize="none" spellCheck={false} />
                     )}
                   </Field>
+                  {mode === "claim" && (
+                    <Field label={translateNow("auth.setup.email")} description={translateNow("auth.setup.emailHelp")} error={errors.email?.message}>
+                      {(control) => <Input {...control} {...register("email")} type="email" autoComplete="email" autoCapitalize="none" spellCheck={false} />}
+                    </Field>
+                  )}
                   <Field
                     label={translateNow("auth.setup.passphrase")}
                     description={translateNow("auth.setup.passphraseHelp")}

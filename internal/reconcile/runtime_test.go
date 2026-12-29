@@ -15,7 +15,7 @@ import (
 
 // TestRuntime_QuarantineSurvivesRestart is the wiring half of the AH-59cce24d
 // fail-open tripwire. NewRuntime is exactly what a process restart runs
-// (cmd/trstctl/ee_attach.go calls it on every boot): before this fix it
+// (cmd/trstctl/attach_families.go calls it on every boot): before this fix it
 // allocated an empty quarantine MemoryState, registered no fold for it, and
 // loaded nothing -- so a tenant quarantined before the bounce was admitted again
 // on the served mint path.

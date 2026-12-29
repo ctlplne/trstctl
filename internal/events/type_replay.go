@@ -82,41 +82,20 @@ func (l *Log) replayTypesThrough(ctx context.Context, tenantID string, from, thr
 					return err
 				}
 			}
-			for {
-				pick := -1
-				for i := range cursors {
-					if cursors[i].raw != nil && (pick < 0 || cursors[i].raw.Sequence < cursors[pick].raw.Sequence) {
-						pick = i
-					}
-				}
-				if pick < 0 {
-					break
-				}
-				cursor := &cursors[pick]
-				event, err := l.decodeStored(cursor.raw.Data, cursor.raw.Sequence)
+			positioned := l.positioned(func(event Event) error {
+				event, err := l.openProtectedEvent(ctx, event)
 				if err != nil {
 					return err
 				}
-				if !typedReplaySubject(cursor.raw.Subject, event.Type) {
-					return fmt.Errorf("events: typed replay subject and retained envelope differ at sequence %d", event.Sequence)
+				return fn(event)
+			})
+			if err := positioned.finish(ctx, mergeTypedReplay(ctx, l, stream, cursors, through, func(event Event) error {
+				if (tenantID != "" && event.TenantID != tenantID) || !seen[event.Type] {
+					return nil
 				}
-				if (tenantID == "" || event.TenantID == tenantID) && seen[event.Type] {
-					if err := l.verifyAuthenticatedPosition(ctx, event); err != nil {
-						return err
-					}
-					event, err = l.openProtectedEvent(ctx, event)
-					if err != nil {
-						return err
-					}
-					if err := fn(event); err != nil {
-						return err
-					}
-				}
-				if cursor.raw.Sequence == through {
-					cursor.raw = nil
-				} else if err := cursor.next(ctx, stream, cursor.raw.Sequence+1, through); err != nil {
-					return err
-				}
+				return positioned.add(ctx, event)
+			})); err != nil {
+				return err
 			}
 		}
 		current, err := l.activeStreamName(ctx)
@@ -130,22 +109,70 @@ func (l *Log) replayTypesThrough(ctx context.Context, tenantID string, from, thr
 	})
 }
 
+// mergeTypedReplay visits the events that cursors hold in source order.
+func mergeTypedReplay(ctx context.Context, l *Log, stream jetstream.Stream, cursors []typedReplayCursor, through uint64, visit func(Event) error) error {
+	for {
+		pick := -1
+		for i := range cursors {
+			if cursors[i].raw != nil && (pick < 0 || cursors[i].raw.Sequence < cursors[pick].raw.Sequence) {
+				pick = i
+			}
+		}
+		if pick < 0 {
+			return nil
+		}
+		cursor := &cursors[pick]
+		event, err := l.decodeStored(cursor.raw.Data, cursor.raw.Sequence)
+		if err != nil {
+			return err
+		}
+		if !typedReplaySubject(cursor.raw.Subject, event.Type) {
+			return fmt.Errorf("events: typed replay subject and retained envelope differ at sequence %d", event.Sequence)
+		}
+		if err := visit(event); err != nil {
+			return err
+		}
+		if cursor.raw.Sequence == through {
+			cursor.raw = nil
+		} else if err := cursor.next(ctx, stream, cursor.raw.Sequence+1, through); err != nil {
+			return err
+		}
+	}
+}
+
 type typedReplayCursor struct {
 	subject string
 	raw     *jetstream.RawStreamMsg
+	// page holds the events after raw that the last request also returned, and
+	// ended says the subject had none after those.
+	page  []*jetstream.RawStreamMsg
+	ended bool
+	pages int
+}
+
+// A cursor asks for a short page first, because most replays need the newest few
+// events of a type, then for longer ones.
+const (
+	typedReplayFirstPage = 8
+	typedReplayPage      = 64
+)
+
+// subjectPager reads several events of one subject with one broker request.
+type subjectPager interface {
+	readSubjectPage(ctx context.Context, subject string, from uint64, count int) ([]*jetstream.RawStreamMsg, bool, error)
 }
 
 func (c *typedReplayCursor) next(ctx context.Context, stream jetstream.Stream, from, through uint64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	raw, err := stream.GetMsg(ctx, from, jetstream.WithGetMsgSubject(c.subject))
-	if errors.Is(err, jetstream.ErrMsgNotFound) {
-		c.raw = nil
-		return nil
-	}
+	raw, err := c.read(ctx, stream, from)
 	if err != nil {
 		return err
+	}
+	if raw == nil {
+		c.raw = nil
+		return nil
 	}
 	if raw.Sequence < from {
 		return errors.New("events: typed replay subject index regressed")
@@ -156,6 +183,35 @@ func (c *typedReplayCursor) next(ctx context.Context, stream jetstream.Stream, f
 	}
 	c.raw = raw
 	return nil
+}
+
+// read returns the subject's first event at or after from, or nil.
+func (c *typedReplayCursor) read(ctx context.Context, stream jetstream.Stream, from uint64) (*jetstream.RawStreamMsg, error) {
+	pager, paged := stream.(subjectPager)
+	if !paged {
+		raw, err := stream.GetMsg(ctx, from, jetstream.WithGetMsgSubject(c.subject))
+		if errors.Is(err, jetstream.ErrMsgNotFound) {
+			return nil, nil
+		}
+		return raw, err
+	}
+	if len(c.page) == 0 && !c.ended {
+		count := typedReplayPage
+		if c.pages == 0 {
+			count = typedReplayFirstPage
+		}
+		var err error
+		if c.page, c.ended, err = pager.readSubjectPage(ctx, c.subject, from, count); err != nil {
+			return nil, err
+		}
+		c.pages++
+	}
+	if len(c.page) == 0 {
+		return nil, nil
+	}
+	raw := c.page[0]
+	c.page = c.page[1:]
+	return raw, nil
 }
 
 func typedReplaySubject(subject, eventType string) bool {

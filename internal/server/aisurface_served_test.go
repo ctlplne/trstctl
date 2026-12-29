@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/aimodel"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
@@ -351,6 +352,26 @@ func TestServedRCAGroundedAndCited(t *testing.T) {
 	}
 }
 
+// F76, F77: an answer that opens with a model-written summary says so in its own field, so
+// a console can tell it from an answer that is the cited records alone.
+func TestServedRCAMarksModelSummary(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{}, withAIEnabled(), func(d *Deps) {
+		d.AIModel = aimodel.New(servedStatusModel{}, nil)
+	})
+	seedTenantAIData(t, h.store, h.log, h.tenant, "payments-api")
+	tok := seedScopedToken(t, h.store, h.tenant, "graph:read", "owners:read", "risk:read", "audit:read")
+	status, body := aiReq(t, h, http.MethodPost, "/api/v1/ai/rca", tok, map[string]any{
+		"subject":  "payments-api",
+		"question": "why did the renewal fail for this workload",
+	})
+	var ans struct {
+		ModelGenerated bool `json:"model_generated"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &ans) != nil || !ans.ModelGenerated {
+		t.Fatalf("served RCA with a model = %d %s, want model_generated", status, body)
+	}
+}
+
 // TestServedAICrossTenantDenial is the AN-1 proof: tenant B cannot read tenant A's data
 // through the served AI surface — neither the NL-query nor the MCP tool path returns a
 // row belonging to tenant A.
@@ -364,7 +385,7 @@ func TestServedAICrossTenantDenial(t *testing.T) {
 		t.Fatalf("create tenant B owner: %v", err)
 	}
 
-	tokB := seedScopedToken(t, h.store, tenantB, "graph:read", "access:read", "owners:read", "risk:read", "audit:read")
+	tokB := seedScopedToken(t, h.store, tenantB, "graph:read", "identities:read", "access:read", "owners:read", "risk:read", "audit:read")
 
 	// Tenant B's NL-query over owners must return ONLY tenant B's rows — never tenant A's
 	// uniquely-named workload.
@@ -431,7 +452,7 @@ func TestServedAIInjectionInertAndRedacted(t *testing.T) {
 func TestServedMCPListsAndInvokesReadOnlyTool(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{}, withAIEnabled())
 	seedTenantAIData(t, h.store, h.log, h.tenant, "payments-api")
-	tok := seedScopedToken(t, h.store, h.tenant, "graph:read", "owners:read", "risk:read", "audit:read")
+	tok := seedScopedToken(t, h.store, h.tenant, "graph:read", "owners:read", "risk:read", "audit:read", "access:read")
 
 	// List tools.
 	status, body := aiReq(t, h, http.MethodGet, "/api/v1/mcp/tools", tok, nil)
@@ -475,8 +496,11 @@ func TestServedMCPListsAndInvokesReadOnlyTool(t *testing.T) {
 		t.Fatalf("expected read-only tool %q in the list: %v", want, tools.Tools)
 	}
 
-	// Invoke a read-only tool.
-	status, body = aiReq(t, h, http.MethodPost, "/api/v1/mcp/tools/"+want, tok, map[string]any{"subject": "payments-api"})
+	// Invoke a read-only tool. The subject is the seeded owner's name, which resolves to
+	// that owner's node in the graph; its blast radius is cited. (The seeded renewal
+	// event names an identity that does not exist, so it cannot be tied to the owner.)
+	const invoked = "get_blast_radius"
+	status, body = aiReq(t, h, http.MethodPost, "/api/v1/mcp/tools/"+invoked, tok, map[string]any{"subject": "payments-api"})
 	if status != http.StatusOK {
 		t.Fatalf("MCP tool invoke: status %d body %s", status, body)
 	}
@@ -488,11 +512,10 @@ func TestServedMCPListsAndInvokesReadOnlyTool(t *testing.T) {
 	if err := json.Unmarshal(body, &res); err != nil {
 		t.Fatalf("decode tool result: %v (body %s)", err, body)
 	}
-	if res.Tool != want {
-		t.Fatalf("tool result tool = %q, want %q", res.Tool, want)
+	if res.Tool != invoked {
+		t.Fatalf("tool result tool = %q, want %q", res.Tool, invoked)
 	}
-	// The "explain_incident" tool plans the audit kind; the seeded renewal-failed event
-	// grounds it with a real citation. (Grounded-and-cited.)
+	// The blast radius of the resolved owner is grounded in graph records. (Grounded-and-cited.)
 	if len(res.Citations) == 0 {
 		t.Fatalf("MCP tool result is not cited (not grounded): %s", body)
 	}
@@ -675,7 +698,7 @@ func TestServedAIQueryPlansQuestionsBeyondExpiry(t *testing.T) {
 		{"Which RSA certificates are unowned?", []string{"certificates"}, []string{"serial=other-rsa", "with no owner", "1 shown"}, []string{"acme-rsa", "acme-ec"}},
 		{"Which certificates have expired?", []string{"certificates"}, []string{"serial=other-rsa", "validity ended before"}, []string{"acme-rsa", "acme-ec"}},
 		{"which certificates are owned by payments-team", []string{"certificates", "owners"}, []string{"serial=acme-rsa", "1 shown"}, []string{"acme-ec", "other-rsa"}},
-		{"Who owns acme-rsa.example.test?", []string{"certificates", "owners"}, []string{"serial=acme-rsa", "owner=[owners#" + owner.ID + "] payments-team"}, []string{"acme-ec"}},
+		{"Who owns acme-rsa.example.test?", []string{"certificates", "owners"}, []string{"serial=acme-rsa", "owner=[owners#" + owner.ID + `] \"payments-team\"`}, []string{"acme-ec"}},
 		{"which crypto assets are quantum-vulnerable and use RSA keys smaller than 2048 bits", []string{"cbom"}, []string{"key_bits=1024", "1 shown"}, nil},
 		{"Which workloads exist?", []string{"graph"}, []string{"kind=workload", "payments-team"}, nil},
 	} {

@@ -8,6 +8,7 @@ import { PAMTargetsPanel } from "@/pages/PAMTargetsPanel";
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     pamTargets: vi.fn(),
+    dynamicSecretProviders: vi.fn(),
     registerPAMTarget: vi.fn(),
     disablePAMTarget: vi.fn(),
     checkPAMTargetHealth: vi.fn(),
@@ -21,11 +22,11 @@ vi.mock("@/lib/api", async (original) => {
 beforeEach(() => {
   for (const mock of Object.values(apiMock)) mock.mockReset();
 });
-function mount(canManage: boolean) {
+function mount(canManage: boolean, canReadProviders = false) {
   render(
     <AppQueryProvider>
       <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
-        <PAMTargetsPanel canManage={canManage} />
+        <PAMTargetsPanel canManage={canManage} canReadProviders={canReadProviders} />
       </IntlProvider>
     </AppQueryProvider>,
   );
@@ -66,6 +67,72 @@ it("lets a target registrar create, read back, and disable a tenant target", asy
   expect(await screen.findByText("Target incident-db disabled for new requests.")).toBeInTheDocument();
 });
 
+it("offers the guided PostgreSQL role and requires the selected provider to support that exact role", async () => {
+  const user = userEvent.setup();
+  apiMock.pamTargets.mockResolvedValue({ items: [] });
+  apiMock.dynamicSecretProviders.mockResolvedValue({
+    configured_providers: [
+      { id: "guided", type: "postgresql", ready: true, allowed_roles: ["reader"] },
+      { id: "legacy", type: "postgresql", ready: true, allowed_roles: ["readonly"] },
+    ],
+  });
+  apiMock.registerPAMTarget.mockImplementation(async (input) => ({ ...input, source: "tenant", enabled: true }));
+  mount(true, true);
+  await user.click(await screen.findByRole("button", { name: "Register target" }));
+  const form = within(screen.getByRole("dialog", { name: "Register target" }));
+  await user.type(form.getByRole("textbox", { name: "Target ID" }), "reports");
+  const provider = form.getByRole("combobox", { name: "PostgreSQL provider ID" });
+  const roles = form.getByRole("textbox", { name: "Allowed roles or principals" });
+  const submit = form.getByRole("button", { name: "Register target" });
+  await user.type(provider, "guided");
+  const select = await form.findByRole("button", { name: "Use reader" });
+  expect(roles).toHaveValue("readonly");
+  await user.click(submit);
+  expect(await form.findByText(/Choose only roles enabled on this provider/)).toBeInTheDocument();
+  expect(apiMock.registerPAMTarget).not.toHaveBeenCalled();
+  await user.click(select);
+  expect(roles).toHaveValue("reader");
+  await user.clear(provider);
+  await user.type(provider, "legacy");
+  expect(form.queryByRole("button", { name: "Use reader" })).not.toBeInTheDocument();
+  await user.click(submit);
+  expect(await form.findByText(/Choose only roles enabled on this provider/)).toBeInTheDocument();
+  expect(apiMock.registerPAMTarget).not.toHaveBeenCalled();
+  await user.clear(provider);
+  await user.type(provider, "guided");
+  await user.click(submit);
+  await waitFor(() =>
+    expect(apiMock.registerPAMTarget).toHaveBeenCalledWith(
+      { id: "reports", target_type: "postgres", provider_id: "guided", allowed_roles: ["reader"] },
+      expect.any(String),
+    ),
+  );
+  expect(apiMock.registerPAMTarget).toHaveBeenCalledTimes(1);
+});
+
+it("supports the exact source role without requiring provider directory access", async () => {
+  const user = userEvent.setup();
+  apiMock.pamTargets.mockResolvedValue({ items: [] });
+  apiMock.registerPAMTarget.mockImplementation(async (input) => ({ ...input, source: "tenant", enabled: true }));
+  mount(true);
+  await user.click(await screen.findByRole("button", { name: "Register target" }));
+  const form = within(screen.getByRole("dialog", { name: "Register target" }));
+  await user.type(form.getByRole("textbox", { name: "Target ID" }), "reports");
+  await user.type(form.getByRole("combobox", { name: "PostgreSQL provider ID" }), "guided");
+  const roles = form.getByRole("textbox", { name: "Allowed roles or principals" });
+  expect(roles).toHaveAccessibleDescription(/Guided setup uses reader/);
+  await user.clear(roles);
+  await user.type(roles, "reader");
+  await user.click(form.getByRole("button", { name: "Register target" }));
+  await waitFor(() =>
+    expect(apiMock.registerPAMTarget).toHaveBeenCalledWith(
+      { id: "reports", target_type: "postgres", provider_id: "guided", allowed_roles: ["reader"] },
+      expect.any(String),
+    ),
+  );
+  expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
+});
+
 it("shows target inventory but no registration controls to a session requester", async () => {
   apiMock.pamTargets.mockResolvedValue({
     items: [{ id: "incident-db", target_type: "postgres", provider_id: "tenant-pg", allowed_roles: ["readonly"], source: "tenant", enabled: true }],
@@ -86,6 +153,87 @@ it("lists a gateway-served Redis target by its provider and roles", async () => 
   expect(screen.getByText("redis-writer")).toBeInTheDocument();
 });
 
+it("previews direct or gateway PostgreSQL delivery independently of personal sign-in", async () => {
+  const user = userEvent.setup();
+  let items: Array<Record<string, unknown>> = [];
+  apiMock.pamTargets.mockImplementation(async () => ({ items }));
+  apiMock.registerPAMTarget.mockImplementation(async (input) => {
+    const created = { ...input, source: "tenant", enabled: true };
+    items = [created];
+    return created;
+  });
+  mount(true);
+  await user.click(await screen.findByRole("button", { name: "Register target" }));
+  const form = within(screen.getByRole("dialog", { name: "Register target" }));
+  await user.type(form.getByRole("textbox", { name: "Target ID" }), "reports-web");
+  await user.type(form.getByRole("combobox", { name: "PostgreSQL provider ID" }), "reports-pg");
+  const agent = form.getByRole("textbox", { name: "Gateway agent ID" });
+  const address = form.getByRole("textbox", { name: "Gateway address (host:port)" });
+  const submit = form.getByRole("button", { name: "Register target" });
+  const agentID = "c95d1689-17c5-4ce0-a73b-fe244e53e11f";
+  expect(agent).toHaveAccessibleDescription(/leave both gateway fields blank.*Reveal one-time credential.*psql/i);
+  expect(address).toHaveAccessibleDescription(/enrolled gateway.*Open in the browser.*gateway ticket/i);
+  await user.click(form.getByLabelText("Allow personal sessions"));
+  expect(form.getByRole("status")).toHaveTextContent("Direct connection with a PostgreSQL client");
+  await user.type(agent, agentID);
+  expect(form.getByRole("status")).toHaveTextContent("Incomplete gateway settings");
+  await user.click(submit);
+  await waitFor(() => expect(address).toHaveAccessibleDescription(/complete both gateway fields or clear both/i));
+  expect(apiMock.registerPAMTarget).not.toHaveBeenCalled();
+  await user.clear(agent);
+  expect(form.getByRole("status")).toHaveTextContent("Direct connection with a PostgreSQL client");
+  await waitFor(() => expect(address).not.toHaveAttribute("aria-invalid"));
+  await user.type(address, "gateway.example:8443");
+  await user.click(submit);
+  await waitFor(() => expect(agent).toHaveAccessibleDescription(/complete both gateway fields or clear both/i));
+  expect(apiMock.registerPAMTarget).not.toHaveBeenCalled();
+  await user.type(agent, agentID);
+  expect(form.getByRole("status")).toHaveTextContent("Gateway connection by browser or CLI");
+  await user.click(submit);
+  await waitFor(() =>
+    expect(apiMock.registerPAMTarget).toHaveBeenCalledWith(
+      {
+        id: "reports-web",
+        target_type: "postgres",
+        provider_id: "reports-pg",
+        allowed_roles: ["readonly"],
+        allow_personal_sessions: true,
+        gateway_agent_id: agentID,
+        gateway_address: "gateway.example:8443",
+      },
+      expect.any(String),
+    ),
+  );
+  expect(apiMock.registerPAMTarget).toHaveBeenCalledTimes(1);
+  expect(await screen.findByRole("row", { name: /postgres\/reports-web/ })).toHaveTextContent("Gateway connection by browser or CLI");
+});
+
+it("labels each saved PostgreSQL connection from its binding without displaying gateway endpoint details", async () => {
+  const base = { target_type: "postgres", provider_id: "reports-pg", allowed_roles: ["reader"], source: "tenant", enabled: true };
+  const gateway = { gateway_agent_id: "c95d1689-17c5-4ce0-a73b-fe244e53e11f", gateway_address: "gateway.example:8443" };
+  apiMock.pamTargets.mockResolvedValue({
+    items: [
+      { ...base, id: "direct-db", allow_personal_sessions: true },
+      { ...base, id: "gateway-db", source: "operator", ...gateway },
+      { ...base, id: "partial-db", gateway_agent_id: gateway.gateway_agent_id, enabled: false },
+      { ...base, id: "other-db", target_type: "redis", ...gateway },
+    ],
+  });
+  mount(false);
+  const direct = await screen.findByRole("row", { name: /postgres\/direct-db/ });
+  expect(direct).toHaveTextContent("Direct connection with a PostgreSQL client");
+  expect(direct).toHaveTextContent("Personal sessions allowed");
+  const bound = screen.getByRole("row", { name: /postgres\/gateway-db/ });
+  expect(bound).toHaveTextContent("Gateway connection by browser or CLI");
+  expect(bound).not.toHaveTextContent("Personal sessions allowed");
+  expect(bound).not.toHaveTextContent(gateway.gateway_agent_id);
+  expect(bound).not.toHaveTextContent(gateway.gateway_address);
+  expect(screen.getByRole("row", { name: /postgres\/partial-db/ })).toHaveTextContent("Incomplete gateway settings");
+  expect(screen.getByRole("row", { name: /redis\/other-db/ })).not.toHaveTextContent(/Gateway connection|Direct connection|Incomplete gateway settings/);
+  expect(screen.queryByRole("button", { name: "Register target" })).not.toBeInTheDocument();
+  expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
+});
+
 it("tells the registrar a PostgreSQL target's private CA travels with each gateway session (A256-L1)", async () => {
   const user = userEvent.setup();
   apiMock.pamTargets.mockResolvedValue({ items: [] });
@@ -96,6 +244,101 @@ it("tells the registrar a PostgreSQL target's private CA travels with each gatew
   expect(within(form).getByText(/a private CA needs no copy on the gateway's host/)).toBeInTheDocument();
   await user.selectOptions(within(form).getByRole("combobox", { name: "Target type" }), "ssh");
   expect(within(form).queryByText(/a private CA needs no copy on the gateway's host/)).not.toBeInTheDocument();
+});
+
+async function sshRegistration() {
+  const user = userEvent.setup();
+  apiMock.pamTargets.mockResolvedValue({ items: [] });
+  apiMock.registerPAMTarget.mockImplementation(async (input) => ({ ...input, source: "tenant", enabled: true }));
+  mount(true);
+  await user.click(await screen.findByRole("button", { name: "Register target" }));
+  const form = within(screen.getByRole("dialog", { name: "Register target" }));
+  await user.selectOptions(form.getByLabelText("Target type"), "ssh");
+  await user.type(form.getByLabelText("Target ID"), "reports");
+  await user.type(form.getByLabelText("SSH host"), "ssh.example");
+  await user.type(form.getByLabelText("SSH principals"), "reporter");
+  expect(form.queryByRole("textbox", { name: "SSH host key fingerprints" })).not.toBeInTheDocument();
+  const agent = form.getByLabelText("Gateway agent ID");
+  const address = form.getByLabelText("Gateway address (host:port)");
+  const submit = form.getByRole("button", { name: "Register target" });
+  const gatewayID = "85c46b78-26b1-401d-bdf4-3b09cadb19eb";
+  await user.click(agent);
+  await user.paste(gatewayID);
+  return { user, form, agent, address, submit, gatewayID };
+}
+
+it("requires independently reviewed SSH host fingerprints for an enrolled gateway and sends exactly the reviewed list", async () => {
+  const { user, form, address, submit, gatewayID } = await sshRegistration();
+  await user.click(submit);
+  await waitFor(() => expect(address).toHaveAttribute("aria-invalid", "true"));
+  expect(apiMock.registerPAMTarget).not.toHaveBeenCalled();
+  await user.type(address, "gateway.example:8443");
+  const field = form.getByRole("textbox", { name: "SSH host key fingerprints" });
+  expect(field).toHaveAttribute("aria-required", "true");
+  expect(field).toHaveAccessibleDescription(/independently verified channel/i);
+  expect(field).toHaveValue("");
+  const pins = Array.from("ABCDEFGH", (letter) => "SHA256:" + letter.repeat(42) + "A");
+  for (const value of ["", "SHA256:short", pins[0] + "=", pins.concat(pins[0]).join("\n")]) {
+    await user.clear(field);
+    if (value) {
+      await user.click(field);
+      await user.paste(value);
+    }
+    await user.click(submit);
+    await waitFor(() => expect(field).toHaveAccessibleDescription(/Enter 1 to 8 reviewed fingerprints/));
+    expect(apiMock.registerPAMTarget).not.toHaveBeenCalled();
+  }
+  await user.clear(field);
+  await user.click(field);
+  await user.paste(" " + pins.join(" \r\n ") + "\n");
+  await user.click(submit);
+  await waitFor(() =>
+    expect(apiMock.registerPAMTarget).toHaveBeenCalledWith(
+      {
+        id: "reports",
+        target_type: "ssh",
+        host: "ssh.example",
+        port: 22,
+        principals: ["reporter"],
+        gateway_agent_id: gatewayID,
+        gateway_address: "gateway.example:8443",
+        host_key_fingerprints: pins,
+      },
+      expect.any(String),
+    ),
+  );
+  expect(apiMock.registerPAMTarget).toHaveBeenCalledTimes(1);
+});
+
+it("does not reuse SSH host fingerprints after a host or gateway change or send them for direct access", async () => {
+  const { user, form, agent, address, submit } = await sshRegistration();
+  await user.type(address, "gateway.example:443");
+  const field = form.getByRole("textbox", { name: "SSH host key fingerprints" });
+  for (const input of [form.getByLabelText("SSH host"), address]) {
+    await user.click(field);
+    await user.paste("SHA256:" + "A".repeat(43));
+    await user.type(input, "2");
+    expect(field).toHaveValue("");
+    await user.click(submit);
+    await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
+    expect(apiMock.registerPAMTarget).not.toHaveBeenCalled();
+  }
+  await user.click(field);
+  await user.paste("SHA256:" + "A".repeat(43));
+  await user.clear(agent);
+  expect(form.queryByRole("textbox", { name: "SSH host key fingerprints" })).not.toBeInTheDocument();
+  await user.click(submit);
+  await waitFor(() => expect(agent).toHaveAttribute("aria-invalid", "true"));
+  expect(apiMock.registerPAMTarget).not.toHaveBeenCalled();
+  await user.clear(address);
+  await user.click(submit);
+  await waitFor(() =>
+    expect(apiMock.registerPAMTarget).toHaveBeenCalledWith(
+      { id: "reports", target_type: "ssh", host: "ssh.example2", port: 22, principals: ["reporter"] },
+      expect.any(String),
+    ),
+  );
+  expect(apiMock.registerPAMTarget).toHaveBeenCalledTimes(1);
 });
 
 it("requires a gateway for a Snowflake stand-in account and submits only references", async () => {

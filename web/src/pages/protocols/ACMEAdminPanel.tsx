@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
 import { useTranslation } from "@/i18n/I18nProvider";
+import { RevocationCommand, revocationApproval } from "@/lib/revocationApproval";
 import { api, ApiError, type ACMEAccount, type ACMEAccountList, type ACMEOrder, type BulkRevokeRequest } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
 
@@ -62,6 +63,7 @@ export function ACMEAdminPanel() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reason, setReason] = useState<BulkRevokeRequest["reason"]>("keyCompromise");
+  const [revokeCommand] = useState(() => new RevocationCommand());
 
   if (!canRead || !available) return null;
   const list = accountsQuery.data?.kind === "ready" ? accountsQuery.data.list : null;
@@ -75,7 +77,7 @@ export function ACMEAdminPanel() {
       await action();
       await Promise.all([accountsQuery.refetch(), ordersQuery.refetch()]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(revocationApproval(err) ? t("revocationApproval.rogueWaiting") : err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
     }
@@ -189,7 +191,14 @@ export function ACMEAdminPanel() {
                   size="sm"
                   variant="destructive"
                   disabled={busy === order.id}
-                  onClick={() => void run(order.id, () => api.bulkRevokeCertificates({ certificate_ids: [order.certificate_record_id as string], reason }))}
+                  onClick={() =>
+                    void run(order.id, () =>
+                      api.bulkRevokeCertificates(
+                        { certificate_ids: [order.certificate_record_id as string], reason },
+                        revokeCommand.keyFor([order.certificate_record_id, reason].join("|")),
+                      ),
+                    )
+                  }
                 >
                   {t("protocols.acmeAdmin.revoke")}
                 </Button>

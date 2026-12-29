@@ -14,6 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/lifetime"
 )
 
 // A233: a tenant opts in to crypto-shredding of its sensitive event fields.
@@ -123,7 +124,7 @@ func NormalizeEventProtectionRequest(req EventProtectionRequest) (EventProtectio
 	if req.RegistrationIdentity == "" || len(req.RegistrationIdentity) > 512 {
 		return EventProtectionRequest{}, 0, fmt.Errorf("%w: registration_identity is required (read it from the status route)", ErrEventProtectionInvalid)
 	}
-	retention, err := time.ParseDuration(req.Retention)
+	retention, err := lifetime.Parse(req.Retention)
 	if err != nil || retention <= 0 || retention > maxEventProtectionRetention {
 		return EventProtectionRequest{}, 0, fmt.Errorf("%w: retention must be a positive duration of at most %s, such as 720h", ErrEventProtectionInvalid, maxEventProtectionRetention)
 	}

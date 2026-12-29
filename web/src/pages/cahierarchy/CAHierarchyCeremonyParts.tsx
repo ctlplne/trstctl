@@ -1,4 +1,8 @@
-import { X } from "lucide-react";
+import { X, FileKey2 } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { CEREMONY_SERVER_FLOOR, rootCeremonyRequest, rootCeremonySpec } from "@/lib/rootCeremony";
+import { EmptyState } from "@/components/EmptyState";
+import { ErrorState } from "@/components/StatePrimitives";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -7,38 +11,22 @@ import { Dialog } from "@/components/Dialog";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
-import { SingleOperatorApproveAction } from "@/components/SingleOperatorApproval";
+import { OnlyOperatorOffer, SingleOperatorApproveAction } from "@/components/SingleOperatorApproval";
 import { translateNow, useTranslation } from "@/i18n/I18nProvider";
-import type { CAAuthority, CAAuthorityRotationPlanPreview, CACeremonyPlanPreview, CACeremonyStartRequest, CAKeyCeremony } from "@/lib/api";
-
-const managedIntermediateSpec = z
-  .object({
-    common_name: z.string().trim().min(1),
-    max_path_len: z.number().int().min(0).optional(),
-    signature_algorithm: z.string().trim().min(1).optional(),
-    ttl_seconds: z.number().int().positive().optional(),
-    permitted_dns_domains: z.array(z.string().trim().min(1)).optional(),
-    extended_key_usages: z.array(z.string().trim().min(1)).optional(),
-  })
-  .strict();
-
-const managedIntermediateForm = z.object({
-  parent_id: z.uuid(),
-  spec_json: z
-    .string()
-    .trim()
-    .min(1)
-    .superRefine((value, context) => {
-      try {
-        if (managedIntermediateSpec.safeParse(JSON.parse(value)).success) return;
-      } catch {
-        // The same field error covers invalid JSON and an invalid CA spec.
-      }
-      context.addIssue({ code: "custom", message: translateNow("caHierarchy.managedIntermediate.invalidSpec") });
-    }),
-});
-
-type ManagedIntermediateValues = z.infer<typeof managedIntermediateForm>;
+import {
+  api,
+  type CAAuthority,
+  type CAAuthorityRotationPlanPreview,
+  type CACeremonyPlanPreview,
+  type CACeremonyStartRequest,
+  type CAKeyCeremony,
+} from "@/lib/api";
+import { useApiQuery } from "@/lib/query";
+import { CeremonyReviewFacts } from "@/components/CeremonyReviewFacts";
+import { AuthorityFields, useAuthorityDraft } from "@/pages/cahierarchy/AuthorityFields";
+import { CeremonyExecute } from "@/pages/cahierarchy/CeremonyExecute";
+import { ceremonyPurposeText } from "@/lib/ceremonyPurpose";
+import { who } from "@/lib/people";
 
 export const managedIntermediateDefaultSpec: CACeremonyStartRequest["spec"] = {
   common_name: "Issuing Intermediate CA",
@@ -57,34 +45,24 @@ export function ManagedIntermediateCeremonyForm({
   onReview: (request: CACeremonyStartRequest) => void;
 }) {
   const { t } = useTranslation();
-  const {
-    register,
-    handleSubmit,
-    formState: { errors },
-  } = useForm<ManagedIntermediateValues>({
-    resolver: zodResolver(managedIntermediateForm),
-    defaultValues: {
-      parent_id: "",
-      spec_json: JSON.stringify(managedIntermediateDefaultSpec, null, 2),
-    },
-  });
+  const threshold = CEREMONY_SERVER_FLOOR;
+  const draft = useAuthorityDraft(managedIntermediateDefaultSpec!);
+  const [parentID, setParentID] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  function review(event: FormEvent) {
+    event.preventDefault();
+    const spec = draft.spec();
+    const missing = parentID ? (typeof spec === "string" ? spec : null) : t("caHierarchy.managedIntermediate.parentRequired");
+    setError(missing);
+    if (!missing && typeof spec !== "string") onReview({ operation: "create_intermediate", threshold, parent_id: parentID, spec });
+  }
   return (
-    <form
-      className="grid gap-3 rounded-control border border-border p-4"
-      onSubmit={handleSubmit((values) =>
-        onReview({
-          operation: "create_intermediate",
-          threshold: 2,
-          parent_id: values.parent_id,
-          spec: managedIntermediateSpec.parse(JSON.parse(values.spec_json)),
-        }),
-      )}
-    >
+    <form className="grid gap-3 rounded-control border border-border p-4" onSubmit={review} noValidate>
       <h3 className="font-semibold">{t("caHierarchy.managedIntermediate.title")}</h3>
       <p className="text-sm text-muted-foreground">{t("caHierarchy.managedIntermediate.help")}</p>
       <label className="grid gap-1 text-sm font-medium">
         {t("caHierarchy.managedIntermediate.parent")}
-        <Select {...register("parent_id")}>
+        <Select value={parentID} onChange={(event) => setParentID(event.target.value)}>
           <option value="">{t("caHierarchy.managedIntermediate.selectParent")}</option>
           {parents.map((parent) => (
             <option key={parent.id} value={parent.id}>
@@ -93,18 +71,10 @@ export function ManagedIntermediateCeremonyForm({
           ))}
         </Select>
       </label>
-      {errors.parent_id ? (
+      <AuthorityFields draft={draft} />
+      {error ? (
         <p role="alert" className="text-sm text-destructive">
-          {t("caHierarchy.managedIntermediate.parentRequired")}
-        </p>
-      ) : null}
-      <label className="grid gap-1 text-sm font-medium">
-        {t("caHierarchy.managedIntermediate.spec")}
-        <textarea className="ui-input min-h-32 font-mono text-xs" rows={7} {...register("spec_json")} />
-      </label>
-      {errors.spec_json ? (
-        <p role="alert" className="text-sm text-destructive">
-          {errors.spec_json.message}
+          {error}
         </p>
       ) : null}
       <div>
@@ -218,7 +188,7 @@ export function CACeremonyReviewDialog({
   const authority = preview.authority ?? preview.parent;
   // A release or a key revocation acts on an existing authority: it has no CA
   // specification to show.
-  const specless = Boolean(preview.release_review) || preview.operation === "revoke_ca";
+  const specless = Boolean(preview.release_review) || preview.operation === "revoke_ca" || preview.operation === "publish_last_crl";
   return (
     <Dialog
       open
@@ -252,10 +222,7 @@ export function CACeremonyReviewDialog({
 
         <dl className="grid gap-3 sm:grid-cols-2">
           <ReviewValue label={t("caHierarchy.preview.operation")} value={preview.operation} />
-          <ReviewValue
-            label={t("caHierarchy.preview.approvals")}
-            value={t("caHierarchy.preview.approvalCount", { count: String(preview.approval_threshold) })}
-          />
+          <ReviewValue label={t("caHierarchy.preview.approvals")} value={t("caHierarchy.preview.approvalCount", { count: preview.approval_threshold })} />
           <ReviewValue label={t("caHierarchy.preview.permission")} value={preview.required_permission} />
           {!specless && <ReviewValue label={t("caHierarchy.preview.commonName")} value={preview.normalized_spec.common_name} />}
           {preview.release_review && (
@@ -353,16 +320,125 @@ function ReviewList({ items, title }: { items: string[]; title: string }) {
   );
 }
 
-export function CeremonyPanel({
+export function CeremonySection({
+  active,
+  parents,
+  ceremony,
+  busy,
+  error,
+  canWrite,
+  owned,
+  onReview,
+  onLookup,
+  onApprove,
+  onApproveAsOnlyOperator,
+  onCancel,
+  onView,
+  onExecuted,
+}: {
+  active: boolean;
+  parents: CAAuthority[];
+  ceremony: CAKeyCeremony | null;
+  busy: boolean;
+  error: string | null;
+  canWrite: boolean;
+  owned: boolean;
+  onReview: (request: CACeremonyStartRequest) => void;
+  onLookup: (id: string) => void;
+  onApprove: (id: string) => void;
+  onApproveAsOnlyOperator?: (id: string) => void;
+  onCancel: (ceremony: CAKeyCeremony) => void;
+  onView: (id: string) => void;
+  onExecuted?: () => void;
+}) {
+  const { t } = useTranslation();
+  const threshold = CEREMONY_SERVER_FLOOR;
+  const rootDraft = useAuthorityDraft(rootCeremonySpec);
+  const [rootError, setRootError] = useState<string | null>(null);
+  const [ceremonyLookupID, setCeremonyLookupID] = useState("");
+  const startRootCeremony = () => {
+    if (!canWrite || busy) return;
+    const spec = rootDraft.spec();
+    setRootError(typeof spec === "string" ? spec : null);
+    if (typeof spec !== "string") onReview({ ...rootCeremonyRequest, threshold, spec });
+  };
+  return (
+    <section aria-labelledby="ceremony-heading" className={active ? "grid gap-3 border-y border-border py-4" : "hidden"}>
+      <div className="flex items-start gap-3">
+        <FileKey2 className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <div>
+          <h2 id="ceremony-heading" className="text-title font-semibold">
+            {translateNow("source.ca.key.ceremony.244faa4ab3")}
+          </h2>
+          <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{t("caHierarchy.managedIntermediate.sectionHelp")}</p>
+        </div>
+      </div>
+      {!canWrite && (
+        <p id="ca-view-only" className="text-sm text-muted-foreground">
+          {t("caHierarchy.ceremony.viewOnly")}
+        </p>
+      )}
+      <fieldset disabled={!canWrite} className="min-w-0 grid gap-3">
+        <div className="grid gap-3 rounded-control border border-border p-4">
+          <h3 className="font-semibold">{t("caHierarchy.rootCeremony.title")}</h3>
+          <AuthorityFields draft={rootDraft} />
+          {rootError ? (
+            <p role="alert" className="text-sm text-destructive">
+              {rootError}
+            </p>
+          ) : null}
+          <Button
+            type="button"
+            className="w-fit"
+            onClick={startRootCeremony}
+            disabled={busy || !canWrite}
+            aria-describedby={canWrite ? undefined : "ca-view-only"}
+          >
+            {translateNow("source.start.root.ceremony.01836ae713")}
+          </Button>
+        </div>
+        {parents.length > 0 ? (
+          <ManagedIntermediateCeremonyForm key={parents.map((authority) => authority.id).join(",")} busy={busy} parents={parents} onReview={onReview} />
+        ) : null}
+      </fieldset>
+      <WaitingCeremonies active={active} busy={busy} shown={ceremony} onOpen={onLookup} onCancel={canWrite ? onCancel : undefined} />
+      <CeremonyLookupForm busy={busy} id={ceremonyLookupID} onChange={setCeremonyLookupID} onLoad={() => onLookup(ceremonyLookupID.trim())} />
+      {error && <ErrorState title={translateNow("source.ceremony.action.failed.974d5f2180")}>{error}</ErrorState>}
+      {ceremony ? (
+        <CeremonyPanel
+          ceremony={ceremony}
+          busy={busy}
+          canWrite={canWrite}
+          owned={owned}
+          onApprove={onApprove}
+          onApproveAsOnlyOperator={onApproveAsOnlyOperator}
+          onCancel={onCancel}
+          onView={onView}
+          onExecuted={onExecuted}
+        />
+      ) : (
+        <EmptyState title={translateNow("source.no.ceremony.loaded.3e9d28986c")}>{t("caHierarchy.ceremonyLookup.empty")}</EmptyState>
+      )}
+    </section>
+  );
+}
+
+function CeremonyPanel({
+  canWrite,
+  owned,
   busy,
   ceremony,
   onApprove,
   onApproveAsOnlyOperator,
   onCancel,
   onView,
+  onExecuted,
 }: {
+  onExecuted?: () => void;
   busy: boolean;
   ceremony: CAKeyCeremony;
+  canWrite: boolean;
+  owned: boolean;
   onApprove: (id: string) => void;
   /** Given only when the signed-in person opened this ceremony and single-operator mode is on. */
   onApproveAsOnlyOperator?: (id: string) => void;
@@ -371,6 +447,15 @@ export function CeremonyPanel({
 }) {
   const { t } = useTranslation();
   const complete = ceremony.approvals >= ceremony.threshold || ceremony.status !== "pending";
+  const reason =
+    ceremony.status !== "pending"
+      ? t("caHierarchy.ceremony.closed")
+      : complete
+        ? t("caHierarchy.ceremony.met")
+        : owned && canWrite
+          ? t(onApproveAsOnlyOperator ? "caHierarchy.ceremony.onlyOperator" : "caHierarchy.ceremony.requester")
+          : null;
+  const approvalHelp = !canWrite ? "ca-view-only" : reason ? "ca-approval-help" : undefined;
   return (
     <section aria-labelledby="active-ceremony-heading" className="ui-panel p-comfortable text-sm">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -382,20 +467,27 @@ export function CeremonyPanel({
         </div>
         <div className="flex flex-wrap gap-2">
           {ceremony.status === "pending" && (
-            <Button type="button" variant="outline" disabled={busy} onClick={() => onCancel(ceremony)}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy || !canWrite}
+              aria-describedby={canWrite ? undefined : "ca-view-only"}
+              onClick={() => onCancel(ceremony)}
+            >
               {t("caHierarchy.ceremonyCancel.action")}
             </Button>
           )}
           <Button
             type="button"
             variant="outline"
-            disabled={busy || complete}
+            disabled={busy || complete || owned || !canWrite}
+            aria-describedby={approvalHelp}
             onClick={() => onApprove(ceremony.id)}
             aria-label={translateNow("source.approve.ceremony.value1.36200975a5", { value1: ceremony.id })}
           >
             {translateNow("source.approve.6007acbe30")}
           </Button>
-          {onApproveAsOnlyOperator && ceremony.status === "pending" ? (
+          {canWrite && owned && onApproveAsOnlyOperator && !complete ? (
             <SingleOperatorApproveAction busy={busy} disabled={complete} onConfirm={() => onApproveAsOnlyOperator(ceremony.id)} />
           ) : null}
           <Button
@@ -409,14 +501,29 @@ export function CeremonyPanel({
           </Button>
         </div>
       </div>
+      {reason && (
+        <p id="ca-approval-help" className="mt-3 text-sm text-muted-foreground">
+          {reason}
+        </p>
+      )}
+      {ceremony.notice && !complete ? <p className="mt-3 text-sm text-status-warning">{ceremony.notice}</p> : null}
+      <OnlyOperatorOffer wanted={canWrite && owned && !complete} pick={{ kind: "ca_ceremonies" }} />
       <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <CeremonyValue label="Purpose" value={ceremony.purpose} mono />
+        <CeremonyValue label={t("caHierarchy.purpose.label")} value={ceremonyPurposeText(t, ceremony.purpose)} />
         <CeremonyValue label="Approvals" value={`${ceremony.approvals} / ${ceremony.threshold} approvals`} />
         <CeremonyValue label="Status" value={ceremony.status} />
         <CeremonyValue label="Opened by" value={ceremony.opener || "-"} />
-        {ceremony.closed_by && <CeremonyValue label={t("caHierarchy.ceremonyCancel.closedBy")} value={ceremony.closed_by} />}
+        {ceremony.closed_by && <CeremonyValue label={t("caHierarchy.ceremonyCancel.closedBy")} value={who(ceremony.closed_by, ceremony.closed_by_person)} />}
         {ceremony.close_reason && <CeremonyValue label={t("caHierarchy.ceremonyCancel.reason")} value={ceremony.close_reason} />}
       </dl>
+      {!ceremony.release_review && (
+        <div className="mt-4">
+          <CeremonyReviewFacts ceremony={ceremony} />
+        </div>
+      )}
+      <div className="mt-4 empty:hidden">
+        <CeremonyExecute ceremony={ceremony} withFacts={false} onDone={onExecuted} />
+      </div>
     </section>
   );
 }
@@ -500,6 +607,78 @@ export function CancelCeremonyDialog({
   );
 }
 
+/** The ceremonies that wait for an approval, so that a custodian need not be sent an ID. */
+function WaitingCeremonies({
+  active,
+  busy,
+  shown,
+  onOpen,
+  onCancel,
+}: {
+  active: boolean;
+  busy: boolean;
+  shown: CAKeyCeremony | null;
+  onOpen: (id: string) => void;
+  onCancel?: (ceremony: CAKeyCeremony) => void;
+}) {
+  const { t, formatDateTime } = useTranslation();
+  // The shown one is part of the key: approving or canceling it changes the list.
+  const waiting = useApiQuery(["ca-ceremonies-pending", shown?.id, shown?.status, shown?.approvals], () => api.caCeremonies("pending"), {
+    enabled: active,
+    retry: false,
+  });
+  const others = (waiting.data ?? []).filter((ceremony) => ceremony.id !== shown?.id);
+  if (others.length === 0) return null;
+  return (
+    <section aria-labelledby="waiting-ceremonies-heading" className="ui-panel p-comfortable text-sm">
+      <h3 id="waiting-ceremonies-heading" className="font-semibold">
+        {t("caHierarchy.ceremonyWaiting.title")}
+      </h3>
+      <p className="mt-1 text-muted-foreground">{t("caHierarchy.ceremonyWaiting.what")}</p>
+      <ul className="mt-2 grid gap-2">
+        {others.map((ceremony) => (
+          <li key={ceremony.id} className="flex flex-wrap items-center justify-between gap-2">
+            <span className="min-w-0 wrap-anywhere">
+              <span className="font-medium">{ceremonyPurposeText(t, ceremony.purpose)}</span>{" "}
+              {ceremony.review?.common_name || ceremony.review?.authority ? (
+                <bdi className="font-medium">{ceremony.review.common_name || ceremony.review.authority} </bdi>
+              ) : null}
+              {t("caHierarchy.ceremonyWaiting.row", {
+                opener: ceremony.opener || "-",
+                at: formatDateTime(ceremony.created_at),
+                approvals: String(ceremony.approvals),
+                threshold: String(ceremony.threshold),
+              })}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => onOpen(ceremony.id)}
+              aria-label={t("caHierarchy.ceremonyWaiting.openNamed", { purpose: ceremonyPurposeText(t, ceremony.purpose) })}
+            >
+              {t("caHierarchy.ceremonyWaiting.open")}
+            </Button>
+            {onCancel && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => onCancel(ceremony)}
+                aria-label={t("caHierarchy.ceremonyWaiting.cancelNamed", { purpose: ceremonyPurposeText(t, ceremony.purpose) })}
+              >
+                {t("caHierarchy.ceremonyWaiting.cancel")}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function CeremonyLookupForm({ busy, id, onChange, onLoad }: { busy: boolean; id: string; onChange: (id: string) => void; onLoad: () => void }) {
   const { t } = useTranslation();
   const valid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id.trim());
@@ -562,8 +741,11 @@ export function CeremonyDetailDialog({ ceremony, onClose }: { ceremony: CAKeyCer
             {translateNow("source.value1.of.value2.approvals.cb7e517061", { value1: ceremony.approvals, value2: ceremony.threshold })}
           </span>
         </div>
+        {!ceremony.release_review && <CeremonyReviewFacts ceremony={ceremony} />}
+        <CeremonyExecute ceremony={ceremony} withFacts={false} />
         <dl className="grid gap-3 sm:grid-cols-2">
-          <CeremonyValue label="Purpose" value={ceremony.purpose} mono />
+          <CeremonyValue label={t("caHierarchy.purpose.label")} value={ceremonyPurposeText(t, ceremony.purpose)} />
+          <CeremonyValue label={t("caHierarchy.purpose.exact")} value={ceremony.purpose} mono />
           {ceremony.release_review && (
             <>
               <CeremonyValue label={t("caHierarchy.release.certificate")} value={ceremony.release_review.certificate_id} mono />
@@ -589,7 +771,7 @@ export function CeremonyDetailDialog({ ceremony, onClose }: { ceremony: CAKeyCer
           <CeremonyValue label="Created" value={ceremony.created_at} />
           <CeremonyValue label="Threshold" value={`${ceremony.threshold} approvals required`} />
           {ceremony.closed_at && <CeremonyValue label={t("caHierarchy.ceremonyCancel.closedAt")} value={ceremony.closed_at} />}
-          {ceremony.closed_by && <CeremonyValue label={t("caHierarchy.ceremonyCancel.closedBy")} value={ceremony.closed_by} />}
+          {ceremony.closed_by && <CeremonyValue label={t("caHierarchy.ceremonyCancel.closedBy")} value={who(ceremony.closed_by, ceremony.closed_by_person)} />}
           {ceremony.close_reason && <CeremonyValue label={t("caHierarchy.ceremonyCancel.reason")} value={ceremony.close_reason} />}
         </dl>
         <footer className="flex justify-end border-t border-border pt-4">

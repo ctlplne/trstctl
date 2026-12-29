@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/ee/kms/pkcs11"
 	"trstctl.com/trstctl/ee/tenantkek"
 	"trstctl.com/trstctl/internal/crypto/kmswrap"
 	"trstctl.com/trstctl/internal/crypto/secret"
-	"trstctl.com/trstctl/internal/kms/pkcs11"
 	"trstctl.com/trstctl/internal/signing"
 )
 

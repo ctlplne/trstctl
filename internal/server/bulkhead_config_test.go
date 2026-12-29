@@ -43,18 +43,20 @@ func TestRunConfigBulkheadsCreateConfiguredPools(t *testing.T) {
 		workers int
 		queue   int
 	}{
-		bulkhead.SubsystemAPI:                 {workers: 3, queue: 17},
-		bulkhead.SubsystemKMIP:                {workers: 5, queue: 23},
-		bulkhead.SubsystemOutbox:              {workers: 2, queue: 19},
-		bulkhead.SubsystemOutboxExternalCA:    {workers: 2, queue: 19},
-		bulkhead.SubsystemOutboxConnectors:    {workers: 1, queue: 7},
-		bulkhead.SubsystemOutboxSecrets:       {workers: 2, queue: 19},
-		bulkhead.SubsystemOutboxManagedKeys:   {workers: 2, queue: 19},
-		bulkhead.SubsystemOutboxTransparency:  {workers: 2, queue: 19},
-		bulkhead.SubsystemOutboxNotifications: {workers: 2, queue: 19},
-		bulkhead.SubsystemOutboxTenantSeal:    {workers: 2, queue: 19},
-		bulkhead.SubsystemOutboxFleet:         {workers: 2, queue: 19},
-		bulkhead.SubsystemOutboxAuditFeeds:    {workers: 2, queue: 19},
+		bulkhead.SubsystemAPI:              {workers: 3, queue: 17},
+		bulkhead.SubsystemKMIP:             {workers: 5, queue: 23},
+		bulkhead.SubsystemOutbox:           {workers: 2, queue: 19},
+		bulkhead.SubsystemOutboxExternalCA: {workers: 2, queue: 19},
+		// Sized for waiting orders; it does not follow the outbox pair.
+		bulkhead.SubsystemOutboxExternalCAIssue: {workers: 32, queue: 256},
+		bulkhead.SubsystemOutboxConnectors:      {workers: 1, queue: 7},
+		bulkhead.SubsystemOutboxSecrets:         {workers: 2, queue: 19},
+		bulkhead.SubsystemOutboxManagedKeys:     {workers: 2, queue: 19},
+		bulkhead.SubsystemOutboxTransparency:    {workers: 2, queue: 19},
+		bulkhead.SubsystemOutboxNotifications:   {workers: 2, queue: 19},
+		bulkhead.SubsystemOutboxTenantSeal:      {workers: 2, queue: 19},
+		bulkhead.SubsystemOutboxFleet:           {workers: 2, queue: 19},
+		bulkhead.SubsystemOutboxAuditFeeds:      {workers: 2, queue: 19},
 	} {
 		got := stats[name]
 		if got.Workers != want.workers || got.Capacity != want.queue {
@@ -83,6 +85,7 @@ func TestRunConfigBulkheadsCreateConfiguredPools(t *testing.T) {
 	for _, name := range []string{
 		bulkhead.SubsystemOutbox,
 		bulkhead.SubsystemOutboxExternalCA,
+		bulkhead.SubsystemOutboxExternalCAIssue,
 		bulkhead.SubsystemOutboxConnectors,
 		bulkhead.SubsystemOutboxSecrets,
 		bulkhead.SubsystemOutboxManagedKeys,

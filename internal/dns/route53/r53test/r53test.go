@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"encoding/xml"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -83,6 +84,10 @@ func (s *Server) LookupTXT(_ context.Context, name string) ([]string, error) {
 }
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/rrset") {
+		s.list(w, r)
+		return
+	}
 	if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/rrset") {
 		s.fail(w, http.StatusNotFound, "NoSuchHostedZone", "no such resource")
 		return
@@ -102,46 +107,11 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	s.calls++
-	notFound := false
-	for _, c := range req.ChangeBatch.Changes {
-		rrs := c.ResourceRecordSet
-		if !strings.EqualFold(rrs.Type, "TXT") {
-			continue
-		}
-		name := canonName(rrs.Name)
-		switch strings.ToUpper(c.Action) {
-		case "UPSERT", "CREATE":
-			if s.records[name] == nil {
-				s.records[name] = map[string]bool{}
-			}
-			for _, rr := range rrs.ResourceRecords {
-				s.records[name][unquote(rr.Value)] = true
-			}
-		case "DELETE":
-			vs := s.records[name]
-			if vs == nil {
-				notFound = true
-				continue
-			}
-			for _, rr := range rrs.ResourceRecords {
-				v := unquote(rr.Value)
-				if !vs[v] {
-					notFound = true
-				}
-				delete(vs, v)
-			}
-			if len(vs) == 0 {
-				delete(s.records, name)
-			}
-		}
-	}
+	refusal := s.apply(req)
 	s.mu.Unlock()
 
-	if notFound {
-		// Real Route 53 rejects deletion of an absent record with InvalidChangeBatch;
-		// the provider treats this as a no-op so cleanup stays idempotent.
-		s.fail(w, http.StatusBadRequest, "InvalidChangeBatch",
-			"Tried to delete resource record set but it was not found")
+	if refusal != "" {
+		s.fail(w, http.StatusBadRequest, "InvalidChangeBatch", refusal)
 		return
 	}
 
@@ -151,6 +121,64 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		`<ChangeResourceRecordSetsResponse><ChangeInfo>`+
 		`<Id>/change/C0000000000000000000000</Id><Status>INSYNC</Status>`+
 		`</ChangeInfo></ChangeResourceRecordSetsResponse>`)
+}
+
+// apply applies a change batch completely or not at all, and returns why it refused.
+// As Route 53 does, it refuses to create a set that exists, and to delete a set with
+// other content than it has.
+func (s *Server) apply(req changeRequest) string {
+	next := maps.Clone(s.records)
+	for _, c := range req.ChangeBatch.Changes {
+		rrs := c.ResourceRecordSet
+		if !strings.EqualFold(rrs.Type, "TXT") {
+			continue
+		}
+		name := canonName(rrs.Name)
+		values := map[string]bool{}
+		for _, rr := range rrs.ResourceRecords {
+			values[unquote(rr.Value)] = true
+		}
+		switch strings.ToUpper(c.Action) {
+		case "CREATE":
+			if next[name] != nil {
+				return "Tried to create resource record set but it already exists"
+			}
+			next[name] = values
+		case "UPSERT":
+			next[name] = values
+		case "DELETE":
+			if next[name] == nil {
+				return "Tried to delete resource record set but it was not found"
+			}
+			if !maps.Equal(next[name], values) {
+				return "Tried to delete resource record set but the values provided do not match the current values"
+			}
+			delete(next, name)
+		}
+	}
+	s.records = next
+	return ""
+}
+
+// list answers ListResourceRecordSets for one name.
+func (s *Server) list(w http.ResponseWriter, r *http.Request) {
+	if !s.verifySigV4(r, nil) {
+		s.fail(w, http.StatusForbidden, "SignatureDoesNotMatch", "the request signature does not match")
+		return
+	}
+	name := canonName(r.URL.Query().Get("name"))
+	var records strings.Builder
+	for _, value := range s.Records(name) {
+		records.WriteString("<ResourceRecord><Value>&quot;" + value + "&quot;</Value></ResourceRecord>")
+	}
+	set := ""
+	if records.Len() != 0 {
+		set = "<ResourceRecordSet><Name>" + name + ".</Name><Type>TXT</Type><TTL>60</TTL><ResourceRecords>" + records.String() +
+			"</ResourceRecords></ResourceRecordSet>"
+	}
+	w.Header().Set("Content-Type", "text/xml")
+	_, _ = io.WriteString(w, `<?xml version="1.0"?><ListResourceRecordSetsResponse><ResourceRecordSets>`+set+ // #nosec G705 -- a stand-in answers the test's own client with XML (CWE-79)
+		`</ResourceRecordSets></ListResourceRecordSetsResponse>`)
 }
 
 // verifySigV4 reconstructs the canonical request from the received request and the
@@ -197,7 +225,7 @@ func (s *Server) verifySigV4(r *http.Request, body []byte) bool {
 	canonicalRequest := strings.Join([]string{
 		r.Method,
 		r.URL.EscapedPath(),
-		"",
+		r.URL.Query().Encode(),
 		canonHeaders.String(),
 		signedHeaders,
 		crypto.SHA256Hex(body),

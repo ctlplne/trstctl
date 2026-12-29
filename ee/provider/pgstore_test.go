@@ -44,7 +44,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	port := providerFreePort()
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).
 		Port(port).
 		RuntimePath(dir + "/rt").
@@ -87,7 +87,7 @@ func openProviderStore(t *testing.T) *corestore.Store {
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
-	if err := s.Migrate(ctx); err != nil {
+	if err := s.WithExtraMigrations(MigrationsFS()).Migrate(ctx); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
 	if _, err := s.SystemPool().Exec(ctx,

@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -104,6 +105,28 @@ func (l *durableDynamicSecretLifecycle) IssueBoundNonRenewable(ctx context.Conte
 }
 
 func (l *durableDynamicSecretLifecycle) issue(ctx context.Context, providerID, role string, ttl, nativeTTL time.Duration, idempotencyKey, requestBinding string) (dynsecret.Lease, []byte, error) {
+	return l.issueAt(ctx, providerID, role, ttl, nativeTTL, idempotencyKey, requestBinding, time.Time{})
+}
+
+// issueAt anchors a reviewed grant to the activation event. Ordinary leases
+// use the clock at admission. Replays always keep the original issue event.
+func (l *durableDynamicSecretLifecycle) issueAt(ctx context.Context, providerID, role string, ttl, nativeTTL time.Duration, idempotencyKey, requestBinding string, activatedAt time.Time) (dynsecret.Lease, []byte, error) {
+	return l.issueWithPlan(ctx, providerID, role, ttl, nativeTTL, idempotencyKey, requestBinding, activatedAt, nil)
+}
+
+// IssueAWSHoneyToken binds placement to the same pending event that permits
+// the worker to create a key, even if the caller never receives the result.
+func (l *durableDynamicSecretLifecycle) IssueAWSHoneyToken(ctx context.Context, plan projections.AWSHoneyPlan, ttl time.Duration, key, binding string) (dynsecret.Lease, []byte, error) {
+	if binding == "" {
+		return dynsecret.Lease{}, nil, errors.New("dynsecret: an authenticated AWS placement is required")
+	}
+	return l.issueWithPlan(ctx, awsHoneyProviderPrefix+plan.AccountConfigID, "decoy", ttl, 0, key, binding, time.Time{}, &plan)
+}
+
+func (l *durableDynamicSecretLifecycle) issueWithPlan(ctx context.Context, providerID, role string, ttl, nativeTTL time.Duration, idempotencyKey, requestBinding string, activatedAt time.Time, plan *projections.AWSHoneyPlan) (dynsecret.Lease, []byte, error) {
+	if !activatedAt.IsZero() && (requestBinding == "" || nativeTTL != ttl || !time.Now().Before(activatedAt.Add(ttl))) {
+		return dynsecret.Lease{}, nil, errors.New("dynsecret: an active non-renewable grant and authenticated request binding are required")
+	}
 	if idempotencyKey == "" {
 		return dynsecret.Lease{}, nil, errors.New("dynsecret: idempotency key is required")
 	}
@@ -177,8 +200,13 @@ func (l *durableDynamicSecretLifecycle) issue(ctx context.Context, providerID, r
 		// PostgreSQL timestamptz persists microseconds. Canonicalize the immutable
 		// command before it enters the event log/outbox so its binding has one
 		// representation across append, projection, restart, and worker delivery.
-		now := time.Now().UTC().Truncate(time.Microsecond)
+		now := activatedAt
+		if now.IsZero() {
+			now = time.Now()
+		}
+		now = now.UTC().Truncate(time.Microsecond)
 		pending := projections.DynamicSecretLeasePending{
+			AWSHoney:    plan,
 			TenantEpoch: tenantEpoch, ID: leaseID, IdempotencyKey: idempotencyKey,
 			RequestBinding: requestBinding, Provider: providerID, Role: role,
 			ExpiresAt:     now.Add(ttl).Truncate(time.Microsecond),
@@ -213,6 +241,16 @@ func (l *durableDynamicSecretLifecycle) issue(ctx context.Context, providerID, r
 	return lease, material, waitErr
 }
 
+// dynamicIssueFailure is a provider's definite failure to create a lease's
+// credential: none exists. class is the closed delivery class the failure
+// was recorded with, never text of the target.
+type dynamicIssueFailure struct {
+	message string
+	class   string
+}
+
+func (e *dynamicIssueFailure) Error() string { return e.message }
+
 func (l *durableDynamicSecretLifecycle) waitForIssued(ctx context.Context, leaseID string) (result dynsecret.Lease, material []byte, resultErr error) {
 	waitCtx, cancel := context.WithTimeout(ctx, dynamicSecretIssueWaitLimit)
 	defer cancel()
@@ -240,7 +278,8 @@ func (l *durableDynamicSecretLifecycle) waitForIssued(ctx context.Context, lease
 			credential, openErr := l.openCredential(waitCtx, record)
 			return dynamicLeaseFromStore(record), credential, openErr
 		case store.DynamicSecretLeaseFailed:
-			return dynsecret.Lease{}, nil, fmt.Errorf("dynsecret: provider issuance failed: %s", record.LastError)
+			return dynsecret.Lease{}, nil, &dynamicIssueFailure{
+				message: fmt.Sprintf("dynsecret: provider issuance failed: %s", record.LastError), class: record.LastError}
 		case store.DynamicSecretLeaseRevoked:
 			return dynamicLeaseFromStore(record), nil, fmt.Errorf("%w %q", dynsecret.ErrLeaseNotActive, record.ID)
 		case store.DynamicSecretLeasePending:
@@ -253,7 +292,7 @@ func (l *durableDynamicSecretLifecycle) waitForIssued(ctx context.Context, lease
 				if outboxRecord.LastError != "" {
 					message = outboxRecord.LastError
 				}
-				return dynsecret.Lease{}, nil, fmt.Errorf("dynsecret: %s", message)
+				return dynsecret.Lease{}, nil, &dynamicIssueFailure{message: "dynsecret: " + message, class: outboxRecord.LastError}
 			}
 		default:
 			return dynsecret.Lease{}, nil, fmt.Errorf("dynsecret: unsupported projected lease state %q", record.State)
@@ -307,6 +346,33 @@ func (l *durableDynamicSecretLifecycle) refreshNativeExpiry(ctx context.Context,
 	return nil
 }
 
+// extendActiveLease serializes the final renewal decision against expiry
+// and manual revocation. An overdue login cannot be revived while the worker
+// is starting up or waiting for the outbox. PostgreSQL has its own protocol.
+func (l *durableDynamicSecretLifecycle) extendActiveLease(ctx context.Context, snapshot store.DynamicSecretLease, operationID string, next time.Time) error {
+	return l.store.WithDynamicSecretRevocationPublication(ctx, l.tenantID, snapshot.ID, func(ctx context.Context) error {
+		record, err := l.store.GetDynamicSecretLease(ctx, l.tenantID, snapshot.ID)
+		if err != nil {
+			return leaseStoreError(err, snapshot.ID)
+		}
+		if record.TenantEpoch != snapshot.TenantEpoch {
+			return store.ErrDynamicSecretTenantEpochMismatch
+		}
+		if record.State != store.DynamicSecretLeaseActive || !time.Now().Before(record.ExpiresAt) {
+			return dynsecret.ErrLeaseNotActive
+		}
+		if !record.ExpiresAt.Before(next) {
+			return nil
+		}
+		if err := l.refreshNativeExpiry(ctx, record, next); err != nil {
+			return err
+		}
+		return l.appendAndProjectID(ctx, dynamicSecretEventID(l.tenantID, record.TenantEpoch, "lease-renewed", operationID), projections.EventDynamicSecretLeaseRenewed, projections.DynamicSecretLeaseRenewed{
+			TenantEpoch: record.TenantEpoch, OperationID: operationID, ID: record.ID, ExpiresAt: next,
+		})
+	})
+}
+
 func (l *durableDynamicSecretLifecycle) Renew(ctx context.Context, leaseID string, extend time.Duration) (dynsecret.Lease, error) {
 	if extend <= 0 {
 		return dynsecret.Lease{}, errors.New("dynsecret: positive renewal duration required")
@@ -315,7 +381,7 @@ func (l *durableDynamicSecretLifecycle) Renew(ctx context.Context, leaseID strin
 	if err != nil {
 		return dynsecret.Lease{}, leaseStoreError(err, leaseID)
 	}
-	if record.State != store.DynamicSecretLeaseActive {
+	if record.State != store.DynamicSecretLeaseActive || !time.Now().Before(record.ExpiresAt) {
 		return dynsecret.Lease{}, fmt.Errorf("%w %q", dynsecret.ErrLeaseNotActive, leaseID)
 	}
 	next := record.ExpiresAt.Add(extend)
@@ -327,13 +393,8 @@ func (l *durableDynamicSecretLifecycle) Renew(ctx context.Context, leaseID strin
 		binding := crypto.SHA256Hex([]byte(key + "\x00" + record.ExpiresAt.UTC().Format(time.RFC3339Nano)))
 		return l.renewBound(ctx, leaseID, extend, key, binding, record.ExpiresAt)
 	}
-	if err := l.refreshNativeExpiry(ctx, record, next); err != nil {
-		return dynsecret.Lease{}, err
-	}
 	operationID := "legacy-renew:" + leaseID + ":" + next.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
-	if err := l.appendAndProjectID(ctx, dynamicSecretEventID(l.tenantID, record.TenantEpoch, "lease-renewed", operationID), projections.EventDynamicSecretLeaseRenewed, projections.DynamicSecretLeaseRenewed{
-		TenantEpoch: record.TenantEpoch, OperationID: operationID, ID: leaseID, ExpiresAt: next,
-	}); err != nil {
+	if err := l.extendActiveLease(ctx, record, operationID, next); err != nil {
 		return dynsecret.Lease{}, err
 	}
 	record.ExpiresAt = next
@@ -374,6 +435,10 @@ func (l *durableDynamicSecretLifecycle) renewBound(ctx context.Context, leaseID 
 	if err != nil {
 		return dynsecret.Lease{}, leaseStoreError(err, leaseID)
 	}
+	if err := api.CheckReviewedLease(ctx, dynamicLeaseFromStore(record)); err != nil {
+		return dynsecret.Lease{}, err
+	}
+
 	if typed, ok := l.providers[record.Provider].(interface{ DynamicSecretProviderType() string }); ok &&
 		(typed.DynamicSecretProviderType() == "kubernetes" || typed.DynamicSecretProviderType() == "aws-iam" || typed.DynamicSecretProviderType() == "aws-sts") {
 		return dynsecret.Lease{}, errors.New("dynsecret: immutable provider credential renewal must rotate the credential")
@@ -390,13 +455,16 @@ func (l *durableDynamicSecretLifecycle) renewBound(ctx context.Context, leaseID 
 	if record.TenantEpoch != tenantEpoch {
 		return dynsecret.Lease{}, store.ErrDynamicSecretTenantEpochMismatch
 	}
+	if !time.Now().Before(record.ExpiresAt) {
+		return dynsecret.Lease{}, dynsecret.ErrLeaseNotActive
+	}
 	next := record.ExpiresAt.Add(extend)
 	if next.After(record.HardExpiresAt) {
 		return dynsecret.Lease{}, fmt.Errorf("%w %s", dynsecret.ErrLeaseHardExpiry, record.HardExpiresAt.Format(time.RFC3339))
 	}
 	result := dynamicSecretOperationResponseFromLease(dynamicLeaseFromStore(record), dynsecret.LeaseActive, next)
 	if l.postgresLease(record) {
-		if !time.Now().Before(record.ExpiresAt) || (!expected.IsZero() && !record.ExpiresAt.Equal(expected)) {
+		if !expected.IsZero() && !record.ExpiresAt.Equal(expected) {
 			return dynsecret.Lease{}, dynsecret.ErrLeaseNotActive
 		}
 		result.ExpiresAt = next.UTC().Truncate(time.Microsecond)
@@ -441,6 +509,10 @@ func (l *durableDynamicSecretLifecycle) RotateBound(ctx context.Context, leaseID
 	if err != nil {
 		return dynsecret.Lease{}, nil, leaseStoreError(err, leaseID)
 	}
+	if err := api.CheckReviewedLease(ctx, dynamicLeaseFromStore(record)); err != nil {
+		return dynsecret.Lease{}, nil, err
+	}
+
 	provider := l.providers[record.Provider]
 	typed, ok := provider.(interface{ DynamicSecretProviderType() string })
 	providerType := ""
@@ -564,13 +636,7 @@ func (l *durableDynamicSecretLifecycle) resumeRenewal(ctx context.Context, op st
 		return dynsecret.Lease{}, dynsecret.ErrRenewalUnconfirmed
 	}
 	if record.ExpiresAt.Before(response.ExpiresAt) {
-		if err := l.refreshNativeExpiry(ctx, record, response.ExpiresAt); err != nil {
-			return dynsecret.Lease{}, err
-		}
-		if err := l.appendAndProjectID(ctx, dynamicSecretEventID(l.tenantID, op.TenantEpoch, "lease-renewed", op.OperationID), projections.EventDynamicSecretLeaseRenewed, projections.DynamicSecretLeaseRenewed{
-			TenantEpoch: op.TenantEpoch, OperationID: op.OperationID,
-			ID: op.LeaseID, ExpiresAt: response.ExpiresAt,
-		}); err != nil {
+		if err := l.extendActiveLease(ctx, record, op.OperationID, response.ExpiresAt); err != nil {
 			return dynsecret.Lease{}, err
 		}
 	}
@@ -581,7 +647,13 @@ func (l *durableDynamicSecretLifecycle) resumeRenewal(ctx context.Context, op st
 }
 
 func (l *durableDynamicSecretLifecycle) Revoke(ctx context.Context, leaseID string) error {
-	return l.store.WithDynamicSecretRevocationPublication(ctx, l.tenantID, leaseID, func(ctx context.Context) error {
+	_, err := l.revokeLease(ctx, leaseID, "", time.Time{})
+	return err
+}
+
+func (l *durableDynamicSecretLifecycle) revokeLease(ctx context.Context, leaseID, epoch string, dueBy time.Time) (bool, error) {
+	selected := false
+	err := l.store.WithDynamicSecretRevocationPublication(ctx, l.tenantID, leaseID, func(ctx context.Context) error {
 		record, err := l.store.GetDynamicSecretLease(ctx, l.tenantID, leaseID)
 		if err != nil {
 			return leaseStoreError(err, leaseID)
@@ -592,6 +664,12 @@ func (l *durableDynamicSecretLifecycle) Revoke(ctx context.Context, leaseID stri
 		if record.State != store.DynamicSecretLeaseActive {
 			return fmt.Errorf("%w %q", dynsecret.ErrLeaseNotActive, leaseID)
 		}
+		// A sweep's snapshot can predate a renewal or tenant recreation.
+		// Explicit revocation does not depend on the expiry deadline.
+		if !dueBy.IsZero() && (epoch != record.TenantEpoch || record.ExpiresAt.After(dueBy)) {
+			return nil
+		}
+		selected = true
 		operationID := "legacy-revoke:" + record.ID
 		if found, err := l.recoverDynamicSecretRevocation(ctx, record, operationID); err != nil || found {
 			return err
@@ -599,6 +677,7 @@ func (l *durableDynamicSecretLifecycle) Revoke(ctx context.Context, leaseID stri
 		return l.publishDynamicSecretRevocationIntent(ctx, record, dynamicSecretEventID(l.tenantID, record.TenantEpoch, "lease-revocation-requested", operationID),
 			projections.EventDynamicSecretLeaseRevocationRequested, dynamicSecretRevocationRequest(record, operationID))
 	})
+	return selected && err == nil, err
 }
 
 // RevokeBound persists the caller and full canonical revoke command before the
@@ -627,6 +706,10 @@ func (l *durableDynamicSecretLifecycle) RevokeBound(ctx context.Context, leaseID
 	if err != nil {
 		return dynsecret.Lease{}, leaseStoreError(err, leaseID)
 	}
+	if err := api.CheckReviewedLease(ctx, dynamicLeaseFromStore(record)); err != nil {
+		return dynsecret.Lease{}, err
+	}
+
 	if record.State != store.DynamicSecretLeaseActive && record.State != store.DynamicSecretLeaseRevoked {
 		return dynsecret.Lease{}, fmt.Errorf("%w %q", dynsecret.ErrLeaseNotActive, leaseID)
 	}
@@ -747,17 +830,31 @@ func (l *durableDynamicSecretLifecycle) GetLeaseContext(ctx context.Context, lea
 	return dynamicLeaseFromStore(record), nil
 }
 
+func (l *durableDynamicSecretLifecycle) NextLeaseDeadline(ctx context.Context) (time.Time, error) {
+	return l.store.NextDynamicSecretLeaseExpiry(ctx, l.tenantID)
+}
+
 func (l *durableDynamicSecretLifecycle) ExpireDue(ctx context.Context, now time.Time) (int, error) {
 	records, err := l.store.ListDueDynamicSecretLeases(ctx, l.tenantID, now, 256)
 	if err != nil {
 		return 0, err
 	}
+	expired := 0
+	var firstErr error
 	for _, record := range records {
-		if err := l.Revoke(ctx, record.ID); err != nil {
-			return 0, err
+		if ctx.Err() != nil {
+			return expired, ctx.Err()
+		}
+		published, err := l.revokeLease(ctx, record.ID, record.TenantEpoch, now)
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+		if published {
+			expired++
+			l.wake()
 		}
 	}
-	return len(records), nil
+	return expired, firstErr
 }
 
 // Revocation delivery is owned by the process-wide PostgreSQL outbox worker.
@@ -777,6 +874,9 @@ func (l *durableDynamicSecretLifecycle) appendAndProjectIssueRequest(ctx context
 		ID: eventID, Type: projections.EventDynamicSecretLeasePending, TenantID: l.tenantID,
 		Time:          requestedAt.UTC().Truncate(time.Microsecond),
 		SchemaVersion: projections.DynamicSecretEventSchemaVersion, Data: data,
+	}
+	if err := pending.ValidateAWSHoneyPlan(candidate.SchemaVersion); err != nil {
+		return err
 	}
 	if actor, ok := events.ActorFromContext(ctx); ok {
 		candidate.Actor = &actor
@@ -814,7 +914,7 @@ func (l *durableDynamicSecretLifecycle) appendAndProjectIssueRequest(ctx context
 		canonical.ID != dynamicSecretEventID(l.tenantID, pending.TenantEpoch, "issue-requested", pending.ID) ||
 		retained.IdempotencyKey != pending.IdempotencyKey ||
 		retained.RequestBinding != pending.RequestBinding || retained.Provider != pending.Provider ||
-		retained.Role != pending.Role ||
+		retained.Role != pending.Role || !reflect.DeepEqual(retained.AWSHoney, pending.AWSHoney) ||
 		!retained.ExpiresAt.Equal(canonical.Time.Add(requestedTTL).Truncate(time.Microsecond)) ||
 		!retained.HardExpiresAt.Equal(canonical.Time.Add(maximumTTL).Truncate(time.Microsecond)) {
 		return fmt.Errorf("%w: canonical dynamic-secret issue command differs", store.ErrIdempotencyConflict)
@@ -944,6 +1044,8 @@ func dynamicSecretEventSchemaVersion(eventType string) int {
 	switch eventType {
 	case projections.EventDynamicSecretLeaseRevocationRequested, projections.EventDynamicSecretLeaseRevocationRetryRequested:
 		return projections.DynamicSecretRevocationReferenceSchemaVersion
+	case projections.EventPAMSessionTargetCleanup:
+		return 1
 	}
 	return projections.DynamicSecretEventSchemaVersion
 }

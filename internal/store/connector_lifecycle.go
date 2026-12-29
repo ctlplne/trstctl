@@ -537,6 +537,14 @@ func scanRotationRun(row pgx.Row, r *RotationRun) error {
 	return nil
 }
 
+// fromBeginning is the ID to list after when the caller names none.
+func fromBeginning(afterID string) string {
+	if afterID == "" {
+		return ZeroUUID
+	}
+	return afterID
+}
+
 // ListConnectorDeliveryReceiptsPage returns delivery receipts for one tenant.
 func (s *Store) ListConnectorDeliveryReceiptsPage(ctx context.Context, tenantID, identityID, afterID string, limit int) ([]ConnectorDeliveryReceipt, error) {
 	return s.ListConnectorDeliveryReceiptsMatchingPage(ctx, tenantID, identityID, "", afterID, limit)
@@ -545,6 +553,7 @@ func (s *Store) ListConnectorDeliveryReceiptsPage(ctx context.Context, tenantID,
 // ListConnectorDeliveryReceiptsMatchingPage optionally filters by the exact
 // receipt key, so an asynchronous result does not depend on a global history page.
 func (s *Store) ListConnectorDeliveryReceiptsMatchingPage(ctx context.Context, tenantID, identityID, key, afterID string, limit int) ([]ConnectorDeliveryReceipt, error) {
+	afterID = fromBeginning(afterID)
 	var out []ConnectorDeliveryReceipt
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
@@ -577,6 +586,7 @@ func (s *Store) ListConnectorDeliveryReceiptsMatchingPage(ctx context.Context, t
 // first. The composite cursor stays fixed if its receipt changes or is erased;
 // fresh activity appears when the operator refreshes the first page.
 func (s *Store) ListConnectorDeliveryReceiptsNewestPage(ctx context.Context, tenantID, identityID, key, afterID string, afterUpdatedAt *time.Time, limit int) ([]ConnectorDeliveryReceipt, error) {
+	afterID = fromBeginning(afterID)
 	var out []ConnectorDeliveryReceipt
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
@@ -662,6 +672,11 @@ func (s *Store) HasConnectorDeliveryHistoryForIdentity(ctx context.Context, tena
 // HasUnverifiedConnectorDeliveryAfterConfirmedServe prevents the unattended
 // scheduler from treating a prior successful rollout as recovery from a newer
 // failed deployment. An operator may repair the route and retry explicitly.
+//
+// A host renewal that ended before it changed anything on its host is not such
+// a deployment: the host still serves the certificate it served. The scheduler
+// starts the next one itself, however many ended that way, and waits longer
+// after each (failedRenewalWait).
 func (s *Store) HasUnverifiedConnectorDeliveryAfterConfirmedServe(ctx context.Context, tenantID, identityID string) (bool, error) {
 	var blocked bool
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -679,7 +694,12 @@ func (s *Store) HasUnverifiedConnectorDeliveryAfterConfirmedServe(ctx context.Co
 		         AND failed.idempotency_key = r.idempotency_key || ':verified')))
 		   ORDER BY coalesce(r.latest_event_sequence, 0) DESC, r.updated_at DESC, r.id DESC
 		   LIMIT 1
-		) SELECT EXISTS (SELECT 1 FROM connector_delivery_receipts failed
+		), failures AS (
+		  SELECT failed.status = 'failed' AND EXISTS (SELECT 1 FROM outbox job
+		           WHERE job.tenant_id = failed.tenant_id AND job.id = failed.outbox_id
+		             AND job.destination = 'endpoint.renew'
+		             AND (job.last_error = ANY($3::text[]) OR job.status = 'cancelled')) AS host_unchanged
+		    FROM connector_delivery_receipts failed
 		    LEFT JOIN proved ON true
 		    WHERE failed.tenant_id = $1 AND failed.identity_id = $2
 		      AND failed.destination = 'connector.deploy'
@@ -689,7 +709,10 @@ func (s *Store) HasUnverifiedConnectorDeliveryAfterConfirmedServe(ctx context.Co
 		          AND failed.latest_event_sequence > proved.sequence)
 		        OR (coalesce(failed.latest_event_sequence, 0) > 0 AND proved.sequence = 0)
 		        OR (coalesce(failed.latest_event_sequence, 0) = 0 AND proved.sequence = 0
-		          AND failed.updated_at >= proved.at)))`, tenantID, identityID).Scan(&blocked)
+		          AND failed.updated_at >= proved.at))
+		) SELECT coalesce(bool_or(NOT host_unchanged), false) FROM failures`,
+			tenantID, identityID,
+			[]string{OutboxLastErrorHostKeyNotRetained, OutboxLastErrorHostSlotBusy, OutboxLastErrorHostCertificateExpired, OutboxLastErrorHostRefused}).Scan(&blocked)
 	})
 	return blocked, err
 }
@@ -736,6 +759,7 @@ func (s *Store) GetConnectorDeliveryReceipt(ctx context.Context, tenantID, id st
 
 // ListRotationRunsPage returns rotation/renewal runs for one tenant.
 func (s *Store) ListRotationRunsPage(ctx context.Context, tenantID, identityID, afterID string, limit int) ([]RotationRun, error) {
+	afterID = fromBeginning(afterID)
 	var out []RotationRun
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
@@ -779,64 +803,6 @@ func (s *Store) GetRotationRun(ctx context.Context, tenantID, id string) (Rotati
 	return r, err
 }
 
-// ListRenewableIdentities returns deployed X.509 identities whose active served
-// certificates expire before cutoff. The scheduler uses this to queue the normal
-// deployed->renewing transition, so renewal still travels through the outbox.
-// Renewal candidates include renewal_failed as well as deployed. That state
-// exists so a failed renewal can be RECORDED without re-deploying a certificate
-// that was never renewed or revoking a valid one; if the scheduler then ignored
-// it, the identity would simply be stuck somewhere new instead of stuck in
-// renewing, which would defeat the point of adding the state.
-func (s *Store) ListRenewableIdentities(ctx context.Context, tenantID string, cutoff time.Time) ([]Identity, error) {
-	var out []Identity
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx,
-			`SELECT DISTINCT ON (i.id) i.id::text, i.tenant_id::text, i.kind, i.name, i.owner_id::text,
-			        i.issuer_id::text, i.status, i.not_before, i.not_after, i.attributes, i.created_at
-			   FROM identities i
-			   JOIN certificates c
-			     ON c.tenant_id = i.tenant_id
-			    AND ((c.owner_id = i.owner_id AND i.name = ANY(c.sans))
-			      OR EXISTS (SELECT 1 FROM connector_delivery_receipts served
-			        WHERE served.tenant_id = i.tenant_id AND served.identity_id = i.id
-			          AND served.fingerprint = c.fingerprint
-			          AND ((served.destination = 'connector.rollback' AND served.status = 'rolled_back')
-			            OR (served.destination = 'connector.deploy' AND served.status = 'verified'))))
-			  WHERE i.tenant_id = $1
-			    AND i.kind = 'x509_certificate'
-			    AND i.status IN ('deployed', 'renewal_failed')
-			    AND NOT EXISTS (SELECT 1 FROM identities replacement
-			      WHERE replacement.tenant_id = i.tenant_id
-			        AND replacement.attributes->>'endpoint_replaces_identity_id' = i.id::text
-			        AND replacement.status IN ('issued', 'deployed', 'renewing', 'renewal_failed'))
-			    AND (c.source = 'issued' OR c.issuance_idempotency_key <> '')
-			    AND c.status = 'active'
-			    AND c.not_after IS NOT NULL
-			    AND c.not_after < $2
-			  ORDER BY i.id, i.created_at`, tenantID, cutoff)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var (
-				it    Identity
-				kind  string
-				attrs []byte
-			)
-			if err := rows.Scan(&it.ID, &it.TenantID, &kind, &it.Name, &it.OwnerID, &it.IssuerID,
-				&it.Status, &it.NotBefore, &it.NotAfter, &attrs, &it.CreatedAt); err != nil {
-				return err
-			}
-			it.Kind = IdentityKind(kind)
-			it.Attributes = attrs
-			out = append(out, it)
-		}
-		return rows.Err()
-	})
-	return out, err
-}
-
 // RenewalIdentityCandidate is the scheduler input for one deployed X.509
 // identity and the issued active or proved-restored certificate that makes it renewable.
 // The server consumes the certificate validity span through the ARI package, so
@@ -856,50 +822,23 @@ type RenewalIdentityCandidate struct {
 func (s *Store) ListRenewalIdentityCandidates(ctx context.Context, tenantID string, fixedCutoff, ariNow time.Time) ([]RenewalIdentityCandidate, error) {
 	var out []RenewalIdentityCandidate
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx,
-			`SELECT DISTINCT ON (i.id)
+		rows, err := tx.Query(ctx, renewalPairsSQL("$1", "$2", "$3")+`
+			 SELECT DISTINCT ON (i.id)
 			        i.id::text, i.tenant_id::text, i.kind, i.name, i.owner_id::text,
 			        i.issuer_id::text, i.status, i.not_before, i.not_after, i.attributes, i.created_at,
 			        c.id::text, c.tenant_id::text, c.owner_id::text, c.subject, c.sans, c.issuer, c.serial,
 			        c.fingerprint, c.key_algorithm, c.not_before, c.not_after, c.deployment_location, c.source,
 			        c.certificate_der, c.issuance_idempotency_key, c.created_at, c.validity_anchor, c.issuing_external_ca_id,
 			        c.status, c.replaces_id::text, c.revoked_at, c.revocation_reason, c.renewed_at, c.alerted_at
-			   FROM identities i
-			   JOIN certificates c
-			     ON c.tenant_id = i.tenant_id
-			    AND ((c.owner_id = i.owner_id AND i.name = ANY(c.sans))
-			      OR EXISTS (SELECT 1 FROM connector_delivery_receipts served
-			        WHERE served.tenant_id = i.tenant_id AND served.identity_id = i.id
-			          AND served.fingerprint = c.fingerprint
-			          AND ((served.destination = 'connector.rollback' AND served.status = 'rolled_back')
-			            OR (served.destination = 'connector.deploy' AND served.status = 'verified'))))
-			   LEFT JOIN acme_upstream_ari upstream
-			     ON upstream.tenant_id=i.tenant_id AND upstream.certificate_id=c.id
-			    AND upstream.authority_id=c.issuing_external_ca_id AND upstream.fingerprint=c.fingerprint
+			   FROM pair
+			   JOIN identities i ON i.tenant_id = $1 AND i.id = pair.identity_id
+			   JOIN certificates c ON c.tenant_id = $1 AND c.id = pair.certificate_id
 			  WHERE i.tenant_id = $1
-			    AND i.kind = 'x509_certificate'
-			    AND i.status IN ('deployed', 'renewal_failed')
 			    AND NOT EXISTS (SELECT 1 FROM identities replacement
 			      WHERE replacement.tenant_id = i.tenant_id
 			        AND replacement.attributes->>'endpoint_replaces_identity_id' = i.id::text
 			        AND replacement.status IN ('issued', 'deployed', 'renewing', 'renewal_failed'))
-			    AND (c.source = 'issued' OR c.issuance_idempotency_key <> '')
-			    AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
-			    AND (c.status = 'active' OR (c.status = 'superseded' AND EXISTS (
-			      SELECT 1 FROM connector_delivery_receipts restored
-			       WHERE restored.tenant_id = $1 AND restored.tenant_id = i.tenant_id
-			         AND restored.identity_id = i.id AND restored.fingerprint = c.fingerprint
-			         AND restored.destination = 'connector.rollback' AND restored.status = 'rolled_back'
-			    )))
-			    AND c.not_after IS NOT NULL
-			    AND (
-			         c.not_after < $2
-			         OR (
-			              c.not_before IS NOT NULL
-			              AND c.not_after - ((c.not_after - c.not_before) / 3.0) <= $3
-			            )
-			         OR (upstream.window_start IS NOT NULL AND upstream.window_start <= $3)
-			        )
+			    AND `+renewalPairHoldsSQL("$2", "$3")+`
 			  ORDER BY i.id, c.not_after, c.created_at`,
 			tenantID, fixedCutoff, ariNow)
 		if err != nil {
@@ -930,14 +869,6 @@ func (s *Store) ListRenewalIdentityCandidates(ctx context.Context, tenantID stri
 	return out, err
 }
 
-// TenantsWithRenewableIdentities returns tenant ids that currently have at least
-// one deployed X.509 identity eligible for scheduled renewal. It is a system
-// enumerator for the leader-only scheduler; each tenant's actual identities are
-// then loaded through ListRenewableIdentities under that tenant's RLS context.
-func (s *Store) TenantsWithRenewableIdentities(ctx context.Context, cutoff time.Time) ([]string, error) {
-	return s.TenantsWithRenewalIdentityCandidates(ctx, cutoff, time.Time{})
-}
-
 // TenantsWithRenewalIdentityCandidates returns tenant ids that currently have at
 // least one deployed X.509 identity whose active or proved-restored issued certificate should be
 // evaluated by the scheduler. It is a system enumerator only: each tenant's rows
@@ -945,38 +876,12 @@ func (s *Store) TenantsWithRenewableIdentities(ctx context.Context, cutoff time.
 func (s *Store) TenantsWithRenewalIdentityCandidates(ctx context.Context, fixedCutoff, ariNow time.Time) ([]string, error) {
 	rows, err := s.SystemPool().Query(ctx,
 		//trstctl:system-query — cross-tenant by design: the leader scheduler enumerates which tenants have renewal work, then re-enters tenant-scoped RLS for the rows themselves.
-		`SELECT DISTINCT i.tenant_id::text
-		   FROM identities i
-		   JOIN certificates c
-		     ON c.tenant_id = i.tenant_id
-		    AND ((c.owner_id = i.owner_id AND i.name = ANY(c.sans))
-		      OR EXISTS (SELECT 1 FROM connector_delivery_receipts served
-		        WHERE served.tenant_id = i.tenant_id AND served.identity_id = i.id
-		          AND served.fingerprint = c.fingerprint
-		          AND ((served.destination = 'connector.rollback' AND served.status = 'rolled_back')
-		            OR (served.destination = 'connector.deploy' AND served.status = 'verified'))))
-		   LEFT JOIN acme_upstream_ari upstream
-		     ON upstream.tenant_id=i.tenant_id AND upstream.certificate_id=c.id
-		    AND upstream.authority_id=c.issuing_external_ca_id AND upstream.fingerprint=c.fingerprint
-		  WHERE i.kind = 'x509_certificate'
-		    AND i.status IN ('deployed', 'renewal_failed')
-		    AND (c.source = 'issued' OR c.issuance_idempotency_key <> '')
-		    AND c.issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
-		    AND (c.status = 'active' OR (c.status = 'superseded' AND EXISTS (
-		      SELECT 1 FROM connector_delivery_receipts restored
-		       WHERE restored.tenant_id = i.tenant_id
-		         AND restored.identity_id = i.id AND restored.fingerprint = c.fingerprint
-		         AND restored.destination = 'connector.rollback' AND restored.status = 'rolled_back'
-		    )))
-		    AND c.not_after IS NOT NULL
-		    AND (
-		         c.not_after < $1
-		         OR (
-		              c.not_before IS NOT NULL
-		              AND c.not_after - ((c.not_after - c.not_before) / 3.0) <= $2
-		            )
-		         OR (upstream.window_start IS NOT NULL AND upstream.window_start <= $2)
-		        )
+		renewalPairsSQL("", "$1", "$2")+`
+		 SELECT DISTINCT i.tenant_id::text
+		   FROM pair
+		   JOIN identities i ON i.tenant_id = pair.tenant_id AND i.id = pair.identity_id
+		   JOIN certificates c ON c.tenant_id = pair.tenant_id AND c.id = pair.certificate_id
+		  WHERE `+renewalPairHoldsSQL("$1", "$2")+`
 		  ORDER BY 1`, fixedCutoff, ariNow)
 	if err != nil {
 		return nil, err
@@ -1268,7 +1173,8 @@ func (s *Store) ConnectorRollbackProjectionNeedsRebuild(ctx context.Context) (bo
 
 // IdentityIDsBoundToDeploymentTarget lists the active X.509 identities whose
 // endpoint binding names this deployment target (A46). Requested identities
-// are not bound yet; retired and revoked ones no longer are.
+// are not bound yet; retired and revoked ones no longer are. The list is whole: a rule that
+// protects one of them decides about the destination.
 func (s *Store) IdentityIDsBoundToDeploymentTarget(ctx context.Context, tenantID, targetID string) ([]string, error) {
 	if strings.TrimSpace(targetID) == "" {
 		return nil, nil
@@ -1277,9 +1183,9 @@ func (s *Store) IdentityIDsBoundToDeploymentTarget(ctx context.Context, tenantID
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT id::text FROM identities
 			WHERE tenant_id = $1 AND kind IN ('x509_certificate', 'x509')
-			  AND attributes->>'deployment_target_id' = $2
+			  AND lower(btrim(attributes->>'deployment_target_id')) = lower(btrim($2))
 			  AND status IN ('issued', 'deployed', 'renewing', 'renewal_failed')
-			ORDER BY created_at, id LIMIT 50`, tenantID, targetID)
+			ORDER BY created_at, id`, tenantID, targetID)
 		if err != nil {
 			return err
 		}

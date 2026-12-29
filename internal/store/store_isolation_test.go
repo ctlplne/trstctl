@@ -212,6 +212,11 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// tenant is known; it reads no tenant row or payload and creates the
 		// target-local restore admission tables through the owner connection.
 		"internal/store/restore_admission.go": 1,
+		// The first start after a restore logs one deployment-wide warning: it
+		// reads the newest cut and restore times of the unlogged notices and
+		// marks them logged. It also lists the tenant ids of those notices, so
+		// that each organization's audit log records the restore. No payload.
+		"internal/store/restore_notice.go": 2,
 		// J2: one full-restore transaction replaces cross-tenant independent
 		// command state only after the artifact and event rebuild validate. The
 		// transaction never returns tenant payloads; every restored receiver row
@@ -230,28 +235,38 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// wait-event sampler (measurement only, never in production) copies
 		// the system pool's connection config to open one untraced connection
 		// that reads pg_stat_activity wait events — never a tenant row.
-		"internal/perf/live.go": 2,
+		"internal/perf/live.go": 3,
 		// finalizeClaim records its outcome — one UPDATE of the claimed row by
 		// id, tenant and lease worker, never a payload — through WithSystemFirst
-		// (CI-L37 d′), once per outcome: those are two calls. The third
+		// or, for a delivery, ExecSystem: those are two calls. The third
 		// system-pool call is claimOne's cross-tenant lease recovery and fair
 		// claim transaction, with each row still selected by its tenant and ID.
 		// The fourth scans one bounded page of receipt_observed row identities
 		// (tenant_id, destination, idempotency_key) and then completes each
 		// through its tenant RLS transaction; no payload or secret is read.
-		"internal/orchestrator/outbox.go": 4,
+		// The fifth asks before a sweep whether any row is open at all, and
+		// reads nothing but that answer. The sixth is a new leader's: it ends the
+		// leases of workers that are gone on work inside this installation, by
+		// destination, and reads no row.
+		"internal/orchestrator/outbox.go": 6,
 		// A98-L1: the lease hold moves a live claim's lease_until ahead while
 		// its worker delivers it — the same one-row UPDATE by id, tenant, lease
 		// worker and attempt as finalizeClaim, through WithSystemFirst, reading
 		// and writing no payload.
 		"internal/orchestrator/outbox_claim_hold.go": 1,
-		"internal/outboxgc/outboxgc.go":              2,
+		// The wake of notices that waited for a channel, when one is in the settings.
+		"internal/orchestrator/outbox_no_receiver.go": 1,
+		"internal/outboxgc/outboxgc.go":               2,
 		// The readiness "db" check moved to the store's dedicated probe pool
 		// (ProbePing, DP2-054), so server.go no longer touches SystemPool.
 		// The leader enumerates tenant IDs for renewal, then reads rows under RLS.
 		// Startup separately asks one deployment-wide boolean about legacy
 		// rollback ordering; that query exposes no tenant IDs or receipt data.
 		"internal/store/connector_lifecycle.go": 2,
+		// The upgrade preflight and first start name the organizations whose
+		// clients need a certificate rule for the PKI engine: public
+		// certificate names and rule names, read for the deployment operator.
+		"internal/store/pki_engine_use.go": 1,
 		// Event-derived stop maintenance enumerates at most 100 tenant IDs.
 		// The scheduler then re-enters each tenant's RLS context to validate
 		// immutable transitions and cancel only that tenant's idle work.
@@ -262,6 +277,14 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// removal in that candidate's tenant/RLS transaction.
 		"internal/store/event_key_destruction_cleanup_candidates.go": 1,
 		"internal/store/lifecycle.go":                                1,
+		"internal/store/renewal_recovery.go":                         1,
+		"internal/store/itsm_tickets.go":                             1,
+		// The installation checks ask which tenants have a site whose certificate no
+		// check has confirmed; tenant ids only, each site is then read under RLS.
+		"internal/store/unconfirmed_installation.go": 1,
+		"internal/store/stuck_installation.go":       1,
+		"internal/store/settled_issuance.go":         1,
+		"internal/store/revoked_in_service.go":       2,
 		// AUD-109: startup/rebuild must compare every tenant's terminal
 		// secret-sync SQL receipt with retained event history before any worker
 		// can run, so that inventory is deliberately deployment-wide and exposes
@@ -293,6 +316,10 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// tenant IDs with no recorded decision, then reads each tenant's evidence
 		// back inside that tenant's RLS context. It returns no tenant payload.
 		"internal/store/control_plane_keygen.go": 1,
+		// The lifecycle sweep asks which tenants have no mark yet that their
+		// revocations for compromise open incidents. Tenant identifiers only; the
+		// mark is an event of each tenant.
+		"internal/store/compromise_incidents.go": 1,
 		// H5: the CA calendar's leader enumerator — "which tenants operate a CA
 		// authority with a known expiry" — mirrors the expiry-alert enumerator in
 		// lifecycle.go. It reads tenant ids only; the authority rows themselves are
@@ -341,6 +368,29 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		"internal/store/identity_terminal_commands.go":       1,
 		"internal/store/provider_suspend_commands.go":        1,
 		"internal/store/workload_attester_trust_commands.go": 1,
+		// Renewal monitoring: three platform-wide counts (failing, overdue and
+		// expired managed certificates) for the metrics endpoint. Like the queue
+		// reads above, no tenant, identity or certificate leaves the query.
+		"internal/store/renewal_health.go": 1,
+		// The monitoring gauge of failed installations: one count over every
+		// tenant, no name or row leaves the query.
+		"internal/store/refused_installations.go": 1,
+		// The leader finds renewals of any tenant that ended without a result, and the time
+		// when the next short-lived certificate is due. It reads identifiers and one time
+		// only, and acts on each renewal under its tenant's own RLS context. It also finds the
+		// renewals under way, to end those that nothing can carry out any more.
+		"internal/store/unfinished_renewal.go": 3,
+		// The ordered rollout worker finds which tenants have an open run. Tenant
+		// identifiers only; each run is then read under that tenant's own RLS context.
+		"internal/store/ordered_rollouts.go": 1,
+		// The lifecycle sweep's reminders: which tenants have a renewal that keeps failing,
+		// and which have an agent that went quiet. Tenant identifiers only; every row is
+		// then read under that tenant's own RLS context.
+		"internal/store/failed_renewal_reminder.go": 1,
+		"internal/store/offline_agent_sites.go":     1,
+		// The start asks one boolean: does any tenant have a channel, before it says that
+		// warnings reach no one. No tenant, label or address leaves the query.
+		"internal/store/notification_channel.go": 1,
 		// A1: two process-wide reads of the signed receipt ledger for the same
 		// operations surface. "Is the evidence on this control plane intact" is
 		// a question about the deployment, not about one tenant's certificates —
@@ -415,6 +465,16 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		// window across tenants — tenant ids and names only, at most one batch —
 		// and purges each in its own tenant's RLS transaction under the name's lock.
 		"internal/store/secret_tombstones.go": 1,
+		// The leader's expiry scheduler asks for one point in time, when the next
+		// unanswered personal request of any tenant runs out. No tenant, person or
+		// certificate leaves the query.
+		// The lifecycle sweep enumerates tenants with a replacement to settle; each
+		// tenant's rows are read under its own isolation.
+		"internal/store/identity_replacement_end.go": 1,
+		"internal/store/expiry_in_service.go":        1,
+		// The lifecycle sweep asks which tenants have a certificate revoked for key
+		// compromise; tenant ids only, each is then read under RLS.
+		"internal/store/key_compromise_notice.go": 1,
 		// CR-045: the fenced full-restore owner enumerates tenant IDs for one
 		// operation, then reads each row under that tenant's RLS; its second
 		// system transaction settles a pair only after exact owner and hashes.
@@ -449,9 +509,13 @@ func TestSystemPoolProductionUseInventory(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		// WithSystemFirst is a system-pool transaction too (CI-L37 d′), so its
-		// call sites count as SystemPool uses.
-		if n := strings.Count(string(src), ".SystemPool()") + strings.Count(string(src), ".WithSystemFirst("); n > 0 {
+		// WithSystemFirst, WithSystemBatch and ExecSystem are system-pool
+		// transactions too (CI-L37 d′), so their call sites count.
+		n := 0
+		for _, use := range []string{".SystemPool()", ".WithSystemFirst(", ".WithSystemBatch(", ".ExecSystem("} {
+			n += strings.Count(string(src), use)
+		}
+		if n > 0 {
 			found[rel] = n
 		}
 		return nil

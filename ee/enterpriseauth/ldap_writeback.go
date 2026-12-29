@@ -22,6 +22,7 @@ import (
 // writes, and the role → group map.
 type ldapWritebackTarget struct {
 	URL          string
+	Trust        ldapTrust
 	BindDN       string
 	BindPassword []byte
 	Timeout      time.Duration
@@ -110,7 +111,7 @@ func (w *ldapWriteback) apply(ctx context.Context, target ldapWritebackTarget, m
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	conn, err := dialLDAPWithTrust(target.URL, timeout)
+	conn, err := dialLDAPWithTrust(target.URL, timeout, target.Trust)
 	if err != nil {
 		return nil, nil, fmt.Errorf("enterpriseauth: LDAP writeback dial: %w", err)
 	}

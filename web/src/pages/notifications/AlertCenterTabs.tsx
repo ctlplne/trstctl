@@ -2,15 +2,32 @@ import { BellRing, History, RadioTower, RotateCcw, Route, TriangleAlert } from "
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Notification } from "@/lib/api";
-import { meaningfulAttention } from "@/lib/notificationAttention";
+import {
+  canRetryDelivery,
+  channelReason,
+  deliveryFailureKey,
+  expiryResponseLabel,
+  heldExpiry,
+  meaningfulAttention,
+  notificationSubject,
+  retryingDelivery,
+} from "@/lib/notificationAttention";
 export { meaningfulAttention } from "@/lib/notificationAttention";
+import { ApprovalNotice } from "./ApprovalNotice";
 import { Button } from "@/components/ui/button";
+import { useCan } from "@/components/rbac";
 import { EmptyState } from "@/components/EmptyState";
 import { StatusBadge } from "@/components/StatusBadge";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { Eyebrow } from "@/components/typography";
 
 export type AlertCenterView = "attention" | "failures" | "history" | "routing" | "channels";
+
+const viewIDs: readonly AlertCenterView[] = ["attention", "failures", "history", "routing", "channels"];
+
+export function alertViewFromSearchParam(value: string | null): AlertCenterView {
+  return viewIDs.find((view) => view === value) ?? "attention";
+}
 
 const views: Array<{
   id: AlertCenterView;
@@ -62,6 +79,13 @@ export function AlertCenterTabs({
   );
 }
 
+function DeliveryFailureFact({ notification }: { notification: Notification }) {
+  const { t } = useTranslation();
+  const key = deliveryFailureKey(notification.last_error);
+  const reason = channelReason(t, { class: notification.last_error ?? "", target: notification.failure_target, detail: notification.failure_detail });
+  return key ? <Fact label={t("notifications.failure.cause")} value={reason || t(key)} /> : null;
+}
+
 export function NeedsAttention({
   notifications,
   busyId,
@@ -74,6 +98,7 @@ export function NeedsAttention({
   onRequeue: (notification: Notification) => void;
 }) {
   const { t, formatDateTime } = useTranslation();
+  const canWrite = useCan("notifications:write");
   const urgent = meaningfulAttention(notifications);
   if (urgent.length === 0) {
     return <EmptyState title={t("notifications.center.clearTitle")}>{t("notifications.center.clearBody")}</EmptyState>;
@@ -82,7 +107,7 @@ export function NeedsAttention({
     <section aria-labelledby="attention-chain-heading" className="grid min-w-0 max-w-full gap-3">
       <div className="grid gap-1">
         <h2 id="attention-chain-heading" className="text-title font-semibold">
-          {t("notifications.center.attentionCount", { count: urgent.length })}
+          {urgent.length === 1 ? t("notifications.center.attentionOne") : t("notifications.center.attentionCount", { count: urgent.length })}
         </h2>
         <p className="max-w-3xl text-sm text-muted-foreground">{t("notifications.center.attentionHelp")}</p>
       </div>
@@ -97,25 +122,62 @@ export function NeedsAttention({
                   ) : (
                     <BellRing className="h-4 w-4 text-status-warning" aria-hidden="true" />
                   )}
-                  <h3 className="min-w-0 wrap-anywhere font-semibold">{notification.subject || notification.certificate_id || notification.destination}</h3>
+                  <h3 className="min-w-0 wrap-anywhere font-semibold">{notificationSubject(notification, t)}</h3>
                   <StatusBadge
                     value={notification.severity || notification.status}
                     label={notification.severity || notification.status}
                     tone={notification.status === "dead" || notification.severity === "critical" ? "critical" : "warning"}
                   />
                 </div>
-                <p className="min-w-0 wrap-anywhere text-sm text-muted-foreground">{notification.detail || t("notifications.center.defaultImpact")}</p>
+                {notification.kind === "approval.requested" ? (
+                  <ApprovalNotice notification={notification} />
+                ) : (
+                  <p className="min-w-0 wrap-anywhere text-sm text-muted-foreground">
+                    {notification.destination === "notification.expiry_owner"
+                      ? t("notifications.expiry.message", { text: notification.detail || t("notifications.center.defaultImpact") })
+                      : notification.detail || t("notifications.center.defaultImpact")}
+                  </p>
+                )}
               </div>
               <div className="grid min-w-0 gap-4 sm:grid-cols-3">
+                {notification.kind !== "approval.requested" ? (
+                  <>
+                    <Fact
+                      label={t(notification.deployment_recorded_at ? "notifications.context.historicalDeadline" : "notifications.center.deadline")}
+                      value={notification.not_after ? formatDateTime(notification.not_after) : t("notifications.center.noDeadline")}
+                    />
+                    <Fact
+                      label={
+                        notification.kind === "certificate.expiry" || notification.destination === "notification.expiry_owner"
+                          ? t("notifications.expiry.ownerAtScan")
+                          : t("notifications.center.owner")
+                      }
+                      value={notification.owner_name || notification.owner_email || notification.owner_id || t("notifications.center.ownerMissing")}
+                    />
+                  </>
+                ) : null}
                 <Fact
-                  label={t(notification.deployment_recorded_at ? "notifications.context.historicalDeadline" : "notifications.center.deadline")}
-                  value={notification.not_after ? formatDateTime(notification.not_after) : t("notifications.center.noDeadline")}
+                  label={t("notifications.center.automation")}
+                  value={
+                    heldExpiry(notification)
+                      ? t("notifications.failure.heldAutomation")
+                      : notification.response && notification.delivered_at
+                        ? `${t("notifications.receipts.named_recipient")} · ${formatDateTime(notification.delivered_at)}`
+                        : automationLabel(notification, t)
+                  }
                 />
-                <Fact
-                  label={t("notifications.center.owner")}
-                  value={notification.owner_name || notification.owner_email || notification.owner_id || t("notifications.center.ownerMissing")}
-                />
-                <Fact label={t("notifications.center.automation")} value={automationLabel(notification, t)} />
+                {notification.response ? (
+                  <Fact
+                    label={t("notifications.response.title")}
+                    value={`${t(expiryResponseLabel(notification.response, notification.owner_id, notification.certificate_renewed))} ${notification.response.actor || notification.response.responder || t("notifications.response.unavailable")}`}
+                  />
+                ) : null}
+                {notification.response?.state === "waiting" ? (
+                  <p className="text-sm font-medium">
+                    {t("notifications.response.deadline", { time: formatDateTime(notification.response.due_at, undefined, { timeStyle: "long" }) })}
+                  </p>
+                ) : null}
+                <DeliveryFailureFact notification={notification} />
               </div>
               <div className="flex flex-wrap gap-2">
                 {notification.identity_id ? (
@@ -129,7 +191,7 @@ export function NeedsAttention({
                 <Button type="button" size="sm" variant="outline" onClick={() => onDetails(notification)}>
                   {t("notifications.center.review")}
                 </Button>
-                {notification.status === "dead" ? (
+                {canWrite && canRetryDelivery(notification) ? (
                   <Button type="button" size="sm" disabled={busyId === notification.id} onClick={() => onRequeue(notification)}>
                     <RotateCcw className="h-4 w-4" aria-hidden="true" />
                     {t("notifications.center.retry")}
@@ -170,11 +232,13 @@ function automationLabel(
     key:
       | "notifications.center.failedAutomation"
       | "notifications.center.queuedAutomation"
+      | "notifications.failure.retryAutomation"
       | "notifications.center.acceptedAutomation"
       | "notifications.center.recordedAutomation",
   ) => string,
 ): string {
   if (notification.status === "dead") return t("notifications.center.failedAutomation");
+  if (retryingDelivery(notification)) return t("notifications.failure.retryAutomation");
   if (notification.status === "pending") return t("notifications.center.queuedAutomation");
   if (notification.status === "sent") return t("notifications.center.acceptedAutomation");
   return t("notifications.center.recordedAutomation");

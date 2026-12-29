@@ -5,6 +5,7 @@ package auth
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -162,6 +163,9 @@ func (m TenantMapper) ResolveTenant(c Claims) (tenantID string, roles []string, 
 	// 4) Configured default — opt-in only.
 	if m.AllowDefault && m.DefaultTenant != "" {
 		return m.DefaultTenant, m.roles(nil), nil
+	}
+	if len(c.Groups) == 0 && slices.ContainsFunc(m.Mappings, func(mp TenantMapping) bool { return mp.Group != "" }) {
+		return "", nil, fmt.Errorf("%w (subject=%q tenant_claim=%q; groups are mapped, and the identity provider sent none: check the name of its groups claim, and whether it needs a scope to be asked for)", ErrNoTenant, c.Subject, c.Tenant)
 	}
 	return "", nil, fmt.Errorf("%w (subject=%q tenant_claim=%q groups=%v)", ErrNoTenant, c.Subject, c.Tenant, c.Groups)
 }

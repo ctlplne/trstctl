@@ -128,10 +128,15 @@ func Endpoint(ctx context.Context, req Request) (Result, error) {
 		// Validate() enforces that, so a caller cannot accidentally dress a
 		// failed dial up as a clean verification.
 		tr.Error = transport.SanitizeProbeError(err)
+		detail := "endpoint could not be reached: " + tr.Error
+		if strings.Contains(tr.Error, "first record does not look like a TLS handshake") {
+			detail = "the listener answers in plain text. Set verify_protocol on the destination to smtp, imap, pop3, ldap, " +
+				"postgresql or mysql, or point verify_address at its TLS port: " + tr.Error
+		}
 		return Result{
 			Verdict: certinfo.Verdict{
 				Mismatch: certinfo.MismatchNone,
-				Detail:   "endpoint could not be reached: " + tr.Error,
+				Detail:   detail,
 			},
 			Transcript: tr,
 		}, nil

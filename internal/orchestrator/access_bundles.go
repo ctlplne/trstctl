@@ -27,6 +27,12 @@ func BundleRunPrincipal(subject string) (string, bool) {
 }
 
 func (o *Orchestrator) emitAccessBundleEvent(ctx context.Context, tenantID, eventType string, payload any) error {
+	// Ending a run only takes access away from a running job.
+	if eventType != projections.EventAccessBundleRunRevoked {
+		if err := authz.MayWrite(ctx, tenantID, "what an access bundle grants and who holds it"); err != nil {
+			return err
+		}
+	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return err

@@ -32,11 +32,12 @@ fi
 case "$context_bytes" in
   ''|*[!0-9]*) echo "docker-context-audit: invalid archive byte count" >&2; exit 1 ;;
 esac
-# 96 MiB since 2026-11-04: the same generated files grew the filtered context
+# 112 MiB since 2026-12-28 (101,969,920 B measured: the generated API contract, the
+# console and the new parts of the product grew); 96 MiB since 2026-11-04: the same generated files grew the filtered context
 # past 80 MiB (84,275,200 B measured at commit 478); 80 MiB since 2026-10-23
 # (65.8 MiB measured then). The ceiling still catches caches, node_modules and
 # build outputs leaking in; it is raised to measured need, never removed.
-max_context_kib=$((96 * 1024))
+max_context_kib=$((112 * 1024))
 max_context_bytes=$((max_context_kib * 1024))
 if [ "$context_bytes" -gt "$max_context_bytes" ]; then
   echo "docker-context-audit: filtered context archive is ${context_bytes} bytes; limit is ${max_context_bytes} bytes" >&2

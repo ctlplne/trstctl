@@ -48,6 +48,10 @@ type EvidenceItem struct {
 	Source   string
 	ID       string
 	At       time.Time
+	// Attributes are facts of the record kept apart from its summary, so that a
+	// name somebody chose never becomes part of a sentence. A caller that sets
+	// them has cleaned every value.
+	Attributes map[string]string
 }
 
 // Evidence is the gathered, cited evidence bundle for a question.
@@ -61,6 +65,8 @@ type Evidence struct {
 type Pipeline struct {
 	query Query
 	audit auditsink.Auditor
+	// local marks an answer that stays in the installation.
+	local bool
 }
 
 // NewPipeline constructs an evidence Pipeline.
@@ -69,6 +75,14 @@ func NewPipeline(query Query, audit auditsink.Auditor) *Pipeline {
 		audit = auditsink.Nop{}
 	}
 	return &Pipeline{query: query, audit: audit}
+}
+
+// Local keeps the operator's own serial numbers and identifiers in the
+// evidence, for an answer that stays in the installation. A model still gets
+// only what Adapter.Reason lets through.
+func (p *Pipeline) Local() *Pipeline {
+	p.local = true
+	return p
 }
 
 // Gather plans queries from the question and gathers cited evidence via SF.7. An
@@ -81,9 +95,13 @@ func (p *Pipeline) Gather(ctx context.Context, tenantID, subject, question strin
 			return Evidence{}, err
 		}
 		for _, r := range recs {
+			summary := aimodel.DefaultRedactor(r.Summary) // AN-8: redact any key material in evidence
+			if p.local {
+				summary = aimodel.LocalRedactor(r.Summary)
+			}
 			ev.Items = append(ev.Items, EvidenceItem{
 				Citation: r.Source + "#" + r.ID,
-				Summary:  aimodel.DefaultRedactor(r.Summary), // AN-8: redact any key material in evidence
+				Summary:  summary,
 				Source:   r.Source, ID: r.ID, At: r.At,
 			})
 		}

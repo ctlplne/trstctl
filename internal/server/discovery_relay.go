@@ -11,12 +11,16 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	agentdiscovery "trstctl.com/trstctl/internal/agent/discovery"
+	"trstctl.com/trstctl/internal/cbom"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
+	"trstctl.com/trstctl/internal/discovery"
 	"trstctl.com/trstctl/internal/discovery/mcpprobe"
 	"trstctl.com/trstctl/internal/discovery/segmentscan"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/keyposture"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
@@ -123,9 +127,16 @@ func (s *Server) recordDiscoveryScan(ctx context.Context, tenantID, agentName, i
 		return validationErr
 	}
 
+	refused := 0
 	if !intent.DryRun {
 		for _, finding := range report.Findings {
-			if err := s.recordRelayDiscoveryFinding(ctx, tenantID, agentID, idempotencyKey, intent, finding); err != nil {
+			err := s.recordRelayDiscoveryFinding(ctx, tenantID, agentName, agentID, idempotencyKey, intent, finding)
+			if errors.Is(err, orchestrator.ErrDiscoveryFindingInvalid) {
+				// One host's malformed answer must not hide what the other hosts answered.
+				refused++
+				continue
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -135,10 +146,20 @@ func (s *Server) recordDiscoveryScan(ctx context.Context, tenantID, agentName, i
 			}
 		}
 	}
+	// The report counts the targets that answered, which its check above needs. The run says what
+	// was found: an SSH server that offers three host keys is three discoveries.
+	discovered := report.Discovered
+	if intent.Mode == segmentscan.ModeSSH && !intent.DryRun {
+		discovered = len(report.Findings) - refused
+	}
 	status, reason := segmentscan.Status(report)
+	if refused > 0 {
+		status = "partial"
+		reason = strings.TrimPrefix(reason+fmt.Sprintf("; %d findings are malformed and were left out", refused), "; ")
+	}
 	if err := s.orch.CompleteDiscoveryRunWithEventID(ctx, tenantID,
 		orchestrator.DiscoveryRelayEventID(tenantID, idempotencyKey, "run-completed"), store.DiscoveryRun{
-			ID: intent.ID, Status: status, Targets: report.Targets, Discovered: report.Discovered,
+			ID: intent.ID, Status: status, Targets: report.Targets, Discovered: discovered,
 			Failed: report.Failed, Rejected: report.Rejected, Blocked: report.Blocked, Error: reason,
 			Segment: intent.Segment, ExecutedByAgentID: agentID,
 			TargetResults: relayTargetResults(report),
@@ -148,7 +169,7 @@ func (s *Server) recordDiscoveryScan(ctx context.Context, tenantID, agentName, i
 	return nil
 }
 
-func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agentID, idempotencyKey string, intent segmentscan.Intent, finding segmentscan.Finding) error {
+func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agentName, agentID, idempotencyKey string, intent segmentscan.Intent, finding segmentscan.Finding) error {
 	metadata := map[string]any{
 		"location": finding.Address, "segment": intent.Segment,
 		"executed_by_agent_id": agentID, "key_material_present": false,
@@ -174,6 +195,7 @@ func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agen
 		metadata["not_after"] = notAfter
 		metadata["key_algorithm"] = finding.KeyType
 		metadata["public_key_bits"] = finding.PublicKeyBits
+		metadata["signature_algorithm"] = info.SignatureAlgorithm
 		metadata["is_ca"] = finding.IsCA
 		riskScore = discoveryRiskScore(notAfter)
 		riskScore = applyRelayKeyObservation(metadata, finding, riskScore)
@@ -187,9 +209,13 @@ func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agen
 			orchestrator.DiscoveryRelayEventID(tenantID, idempotencyKey, "certificate\x00"+observation), store.Certificate{
 				Subject: finding.Subject, SANs: finding.SANs, Issuer: finding.Issuer, Serial: finding.Serial,
 				Fingerprint: finding.Fingerprint, KeyAlgorithm: finding.KeyType,
+				KeyBits: info.PublicKeyBits, SignatureAlgorithm: info.SignatureAlgorithm,
 				NotBefore: &notBefore, NotAfter: &notAfter, DeploymentLocation: finding.Address,
 				Source: "discovery:network", ObservationOnly: true, CertificateDER: leafDER,
 			}); err != nil {
+			return err
+		}
+		if err := s.recordRelayCBOM(ctx, tenantID, agentName, info, finding.Address); err != nil {
 			return err
 		}
 		if len(chain.Issuers) > 0 {
@@ -206,19 +232,197 @@ func (s *Server) recordRelayDiscoveryFinding(ctx context.Context, tenantID, agen
 		metadata["standing_access"] = false
 		metadata["orphaned"] = false
 	}
-	encoded, err := json.Marshal(metadata)
+	encoded, err := discovery.EncodeFindingMetadata(metadata)
 	if err != nil {
 		return err
 	}
 	observation := intent.Mode + "\x00" + finding.Address + "\x00" + finding.Fingerprint
-	_, err = s.orch.RecordDiscoveryFindingWithEventID(ctx, tenantID,
+	recorded, err := s.orch.RecordDiscoveryFindingWithEventID(ctx, tenantID,
 		orchestrator.DiscoveryRelayEventID(tenantID, idempotencyKey, "finding\x00"+observation), store.DiscoveryFinding{
 			RunID: intent.ID, SourceID: intent.SourceID, Kind: kind, Ref: finding.Address,
 			Provenance: provenance, Fingerprint: finding.Fingerprint, RiskScore: riskScore,
 			Metadata: encoded,
 		})
+	if err != nil {
+		return err
+	}
+	if kind != "x509_certificate" {
+		return nil
+	}
+	// What the scan decides is recorded as the scan's, never as a person's.
+	scanner := events.ContextWithActor(ctx, events.Actor{Subject: "agent:" + agentID})
+	// The recorded observation carries no triage; the stored finding says whether a scan closed it.
+	current, err := s.store.GetDiscoveryFinding(ctx, tenantID, recorded.ID)
+	if err != nil {
+		return err
+	}
+	if current.TriageStatus == string(discovery.TriageRemediated) && current.TriageReason == replacedFindingReason {
+		// The certificate is back: a rollback, or another machine behind the same address.
+		if _, err := s.orch.ResolveDiscoveryFinding(scanner, tenantID, recorded.ID, orchestrator.DiscoveryFindingResolution{
+			Status: discovery.TriageUnmanaged, Reason: "The endpoint serves this certificate again.",
+			EvidenceRef: "certificate:" + finding.Fingerprint,
+		}); err != nil {
+			return err
+		}
+	}
+	if err := s.claimOwnCertificate(scanner, tenantID, recorded.ID, finding.Address, finding.Fingerprint); err != nil {
+		return err
+	}
+	return s.closeReplacedFindings(scanner, tenantID, intent.SourceID, finding.Address, finding.Fingerprint)
+}
+
+const (
+	// maxReplacedFindings bounds the findings one sighting can close at one place.
+	maxReplacedFindings = 16
+	// replacedFindingReason marks what a scan closed by itself, so that a scan opens it again
+	// when the certificate returns. What a person closed stays closed.
+	replacedFindingReason = "The endpoint now serves another certificate."
+	// notInOrderReason is the reason of a finding that a scan opened because the certificate
+	// is revoked or has ended, or because trstctl cannot tell that it belongs at this address.
+	notInOrderReason = "trstctl cannot tell that this certificate belongs at this address."
+)
+
+// claimOwnCertificate closes the finding of a certificate that trstctl issued and that a scan
+// saw where it belongs, and opens it again when that no longer holds. Without the claim every
+// renewal would come back as something new that nobody manages. What a person decided about
+// the finding stays. ctx names the scan's agent as the actor.
+func (s *Server) claimOwnCertificate(ctx context.Context, tenantID, findingID, address, fingerprint string) error {
+	current, err := s.store.GetDiscoveryFinding(ctx, tenantID, findingID)
+	if err != nil {
+		return err
+	}
+	status := discovery.TriageStatus(current.TriageStatus)
+	claimed := discovery.ClaimedByScan(status, current.TriageActor, current.TriageReason)
+	if status != "" && status != discovery.TriageUnmanaged && !claimed {
+		return nil
+	}
+	own, err := s.store.OwnCertificateAt(ctx, tenantID, fingerprint, address, time.Now())
+	if err != nil {
+		return err
+	}
+	reason := ""
+	switch {
+	case own.IdentityID != "":
+		reason = discovery.InstalledHereReason
+	case own.RenewedByClient:
+		reason = discovery.RenewedByClientReason
+	}
+	if reason != "" {
+		if !claimed || reason != current.TriageReason {
+			var identity *string
+			if own.IdentityID != "" {
+				identity = &own.IdentityID
+			}
+			if _, err := s.orch.ClaimDiscoveryFinding(ctx, tenantID, findingID, identity, reason, nil); err != nil {
+				return err
+			}
+		}
+		if !own.RenewedByClient {
+			return nil
+		}
+		// A person had accepted this address before. A copy that a scan met first, at an
+		// address that nobody accepted, is no longer the only place.
+		return s.reopenClaimsElsewhere(ctx, tenantID, address, fingerprint)
+	}
+	elsewhere, err := s.store.CertificateAddressesElsewhere(ctx, tenantID, fingerprint, address, maxReplacedFindings)
+	if err != nil {
+		return err
+	}
+	if !claimed && (!own.Issued || len(elsewhere) == 0) {
+		return nil
+	}
+	note := notInOrderReason
+	if len(elsewhere) > 0 {
+		note = "The same certificate also answers at " + strings.Join(elsewhere, ", ") + "."
+		if err := s.reopenClaimsElsewhere(ctx, tenantID, address, fingerprint); err != nil {
+			return err
+		}
+	}
+	return s.openFinding(ctx, tenantID, findingID, fingerprint, note)
+}
+
+// openFinding records on a finding that a scan could not claim why a person has to look at
+// it, and opens it if a scan had claimed it.
+func (s *Server) openFinding(ctx context.Context, tenantID, findingID, fingerprint, reason string) error {
+	_, err := s.orch.ResolveDiscoveryFinding(ctx, tenantID, findingID, orchestrator.DiscoveryFindingResolution{
+		Status: discovery.TriageUnmanaged, Reason: reason, EvidenceRef: "certificate:" + fingerprint,
+	})
 	return err
 }
+
+// reopenClaimsElsewhere opens the findings at other places that a scan claimed for the same
+// certificate of a client, now that it also answers at address: which of them is right is a
+// person's decision. A place that a person accepted for an earlier certificate of the client
+// stays claimed.
+func (s *Server) reopenClaimsElsewhere(ctx context.Context, tenantID, address, fingerprint string) error {
+	claimed, err := s.store.ClaimedFindingsOfCertificateElsewhere(ctx, tenantID, fingerprint, address,
+		[]string{discovery.RenewedByClientReason}, maxReplacedFindings)
+	if err != nil {
+		return err
+	}
+	for _, finding := range claimed {
+		own, err := s.store.OwnCertificateAt(ctx, tenantID, fingerprint, finding.Ref, time.Now())
+		if err != nil {
+			return err
+		}
+		if own.RenewedByClient || own.IdentityID != "" {
+			continue
+		}
+		if err := s.openFinding(ctx, tenantID, finding.ID, fingerprint, "The same certificate also answers at "+address+"."); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// closeReplacedFindings closes the findings of the certificates an endpoint served before it
+// served the one it serves now, with the reason, so they stop ranking as open risks. Their
+// history stays.
+func (s *Server) closeReplacedFindings(ctx context.Context, tenantID, sourceID, address, currentFingerprint string) error {
+	old, err := s.store.OpenDiscoveryFindingsReplacedAt(ctx, tenantID, sourceID, "x509_certificate", address, currentFingerprint, maxReplacedFindings)
+	if err != nil {
+		return err
+	}
+	for _, finding := range old {
+		if _, err := s.orch.ResolveDiscoveryFinding(ctx, tenantID, finding.ID, orchestrator.DiscoveryFindingResolution{
+			Status:      discovery.TriageRemediated,
+			Reason:      replacedFindingReason,
+			EvidenceRef: "certificate:" + currentFingerprint,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// recordRelayCBOM puts the certificate a scan agent saw at an endpoint into the cryptographic
+// inventory, with the agent as its observer, so the inventory and the migration plan start from
+// what discovery already saw and nothing is scanned twice.
+func (s *Server) recordRelayCBOM(ctx context.Context, tenantID, agentName string, info certinfo.Info, address string) error {
+	if s.log == nil {
+		return nil
+	}
+	finding := cbom.Finding{
+		Kind: cbom.AssetCertKey, Location: address, Algorithm: info.KeyAlgorithm, KeyBits: info.PublicKeyBits,
+		CertificateFingerprint: info.SHA256Fingerprint,
+		KeyWeakReasons:         keyposture.RateRecordedFacts("", info.KeyAlgorithm, info.PublicKeyBits, info.SignatureAlgorithm).WeakReasons,
+	}.Classified(cbom.DefaultPolicy())
+	observedBy := "network scan by agent " + agentName
+	fresh, replaces, err := s.store.CertificateKeyAssetState(ctx, tenantID, cbomAssetFor(tenantID, finding), observedBy, time.Now().Add(-relayCBOMRefresh))
+	if err != nil || (fresh && !replaces) {
+		return err
+	}
+	sink := &eventedCBOMSink{store: s.store, log: s.log, tenantID: tenantID, observedBy: observedBy}
+	if err := sink.Record(ctx, finding); err != nil || !replaces {
+		return err
+	}
+	// The endpoint had another key before: that one is history now.
+	return sink.Reconcile(ctx, store.RelayCertificateSource, address)
+}
+
+// relayCBOMRefresh is how old the inventory's last sighting of an unchanged certificate gets
+// before a scan writes a new one. A scan every hour is no reason for an event every hour.
+const relayCBOMRefresh = 24 * time.Hour
 
 // recordRelayMCPFinding records an MCP endpoint a network sweep found (P7's
 // network probe) beside the host detectors' MCP server findings, with the

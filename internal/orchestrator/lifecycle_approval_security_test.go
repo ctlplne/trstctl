@@ -651,6 +651,17 @@ func TestProfileRevisionDecisionRaceCannotLeaveExecutableStaleAuthority(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Queue the competing profile revision first. Its independent approval,
+	// rather than the requester's submission, is the moment signing policy can
+	// change and must race the issuance decision.
+	carolCtx := events.ContextWithActor(ctx, events.Actor{Subject: "carol"})
+	_, err = orch.CreateProfile(carolCtx, tenantA, profileName, mustProfileSpec(t, profile.CertificateProfile{
+		Name: profileName, MaxValidity: profile.Duration(time.Hour), AllowedProtocols: []string{"api"},
+	}))
+	var pending *orchestrator.ProfileEditPendingError
+	if !errors.As(err, &pending) {
+		t.Fatalf("queue concurrent profile revision: %v", err)
+	}
 
 	start := make(chan struct{})
 	var wait sync.WaitGroup
@@ -669,9 +680,8 @@ func TestProfileRevisionDecisionRaceCannotLeaveExecutableStaleAuthority(t *testi
 	go func() {
 		defer wait.Done()
 		<-start
-		_, profileErr := orch.CreateProfile(ctx, tenantA, profileName, mustProfileSpec(t, profile.CertificateProfile{
-			Name: profileName, MaxValidity: profile.Duration(time.Hour), AllowedProtocols: []string{"api"},
-		}))
+		daveCtx := events.ContextWithActor(ctx, events.Actor{Subject: "dave"})
+		_, profileErr := orch.ApproveProfileEdit(daveCtx, tenantA, pending.Request.ID, "dave")
 		profileResult <- profileErr
 	}()
 	close(start)

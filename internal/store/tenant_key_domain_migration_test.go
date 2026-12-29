@@ -43,6 +43,8 @@ func TestTenantKeyDomainCiphertextMigrationStagesAreFixed(t *testing.T) {
 		"idempotency_keys.result",
 		"outbox.payload",
 		"transit_keyrings.sealed",
+		"ordered_rollout_sealed_copies.sealed",
+		"sign_in_tokens.sealed",
 	}
 	if got := store.TenantKeyDomainCiphertextMigrationStages(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("migration stages = %v, want %v", got, want)

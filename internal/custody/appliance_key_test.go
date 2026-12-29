@@ -26,7 +26,14 @@ func TestKeyGenerationOnTheApplianceIsDeclaredExactly(t *testing.T) {
 		`"certificate_roles":["eap"],"key_generation":"appliance"}`)); err != nil {
 		t.Fatalf("an ISE node with roles generating its key was refused: %v", err)
 	}
-	marked := []byte(`{"endpoint":"https://ns.example.test","key_generation":"appliance"}`)
+	marked := []byte(`{"endpoint":"https://ns.example.test","key_generation":"appliance",` +
+		`"csr_country":"US","csr_state":"Ohio","csr_organization":"Example"}`)
+	// Without them the destination is refused when saved, and one saved before
+	// they existed still has its key made on the appliance, never elsewhere.
+	bare := []byte(`{"key_generation":"appliance"}`)
+	if custody.ValidateKeyGeneration("netscaler", bare) == nil || !custody.TargetGeneratesKeyOnAppliance("netscaler", bare) {
+		t.Fatal("a NetScaler target without request fields must be refused on save and must not fall back")
+	}
 	if !custody.TargetGeneratesKeyOnAppliance("netscaler", marked) {
 		t.Fatal("a NetScaler target marked key_generation=appliance does not generate on the appliance")
 	}

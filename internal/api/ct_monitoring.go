@@ -32,6 +32,9 @@ type ctMonitoringRequest struct {
 	DryRun               bool     `json:"dry_run,omitempty"`
 	AllowPrivateEndpoint bool     `json:"allow_private_endpoint,omitempty"`
 	PrivateEgressCIDRs   []string `json:"private_egress_cidrs,omitempty"`
+	CABundlePEM          string   `json:"ca_bundle_pem,omitempty"`
+	// PollIntervalSeconds is how often the logs are read; 0 keeps the current interval.
+	PollIntervalSeconds int `json:"poll_interval_seconds,omitempty"`
 }
 
 type ctMonitoringSourceConfig struct {
@@ -40,6 +43,7 @@ type ctMonitoringSourceConfig struct {
 	MaxBatch             int      `json:"max_batch,omitempty"`
 	AllowPrivateEndpoint bool     `json:"allow_private_endpoint,omitempty"`
 	PrivateEgressCIDRs   []string `json:"private_egress_cidrs,omitempty"`
+	CABundlePEM          string   `json:"ca_bundle_pem,omitempty"`
 }
 
 type ctMonitoringResponse struct {
@@ -58,6 +62,10 @@ type ctMonitoringResponse struct {
 	Run                     *discoveryRunResponse      `json:"run,omitempty"`
 	Findings                []discoveryFindingResponse `json:"findings"`
 	NextCursor              string                     `json:"next_cursor,omitempty"`
+	// PollIntervalSeconds is how often the source shown in Source is read, and 0 when
+	// nothing reads it by itself.
+	PollIntervalSeconds int  `json:"poll_interval_seconds"`
+	PollPaused          bool `json:"poll_paused,omitempty"`
 }
 
 type ctMonitoringLogResponse struct {
@@ -122,6 +130,9 @@ func (a *API) updateCTMonitoring(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
+		if err := checkCTPollInterval(req.PollIntervalSeconds); err != nil {
+			return 0, nil, err
+		}
 		cfgJSON, err := json.Marshal(cfg)
 		if err != nil {
 			return 0, nil, err
@@ -156,6 +167,10 @@ func (a *API) updateCTMonitoring(w http.ResponseWriter, r *http.Request) {
 		})
 		a.observeFeature("discovery", "ct_monitoring_update", start, err)
 		if err != nil {
+			return 0, nil, err
+		}
+
+		if err := a.ensureCTPolling(ctx, tenantID, source, req.PollIntervalSeconds); err != nil {
 			return 0, nil, err
 		}
 
@@ -216,6 +231,10 @@ func ctMonitoringConfigFromRequest(req ctMonitoringRequest, allowLoopbackHTTP ..
 		MaxBatch:             req.MaxBatch,
 		AllowPrivateEndpoint: req.AllowPrivateEndpoint,
 		PrivateEgressCIDRs:   cleanStringSet(req.PrivateEgressCIDRs),
+		CABundlePEM:          strings.TrimSpace(req.CABundlePEM),
+	}
+	if err := ctmonitor.ValidateLogCABundle(cfg.CABundlePEM); err != nil {
+		return ctMonitoringSourceConfig{}, errStatusFrom(http.StatusBadRequest, err)
 	}
 	return cfg, nil
 }
@@ -257,11 +276,16 @@ func validateCTLogSourceURLs(raw json.RawMessage, allowLoopbackHTTP ...bool) err
 	var cfg struct {
 		Log  string   `json:"log"`
 		Logs []string `json:"logs"`
+
+		CABundlePEM string `json:"ca_bundle_pem"`
 	}
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return errStatus(http.StatusBadRequest, "CT monitoring config must be valid JSON")
 	}
 	urls := append(append([]string(nil), cfg.Logs...), cfg.Log)
+	if err := ctmonitor.ValidateLogCABundle(strings.TrimSpace(cfg.CABundlePEM)); err != nil {
+		return errStatusFrom(http.StatusBadRequest, err)
+	}
 	_, err := cleanCTLogURLs(urls, allowLoopbackHTTP...)
 	return err
 }
@@ -419,6 +443,18 @@ func (a *API) ctMonitoringStatus(ctx context.Context, tenantID string, primary *
 		}
 		sourceByID[primary.ID] = *primary
 		addCTConfigToStatus(&out, primary.Config)
+	}
+	if out.Source != nil {
+		source, known := sourceByID[out.Source.ID]
+		if known {
+			schedule, err := a.store.GetDiscoveryScheduleByName(ctx, tenantID, ctPollScheduleName(source))
+			switch {
+			case err == nil && schedule.RetiredAt == nil:
+				out.PollIntervalSeconds, out.PollPaused = schedule.IntervalSeconds, !schedule.Enabled
+			case err != nil && !store.IsNotFound(err):
+				return out, err
+			}
+		}
 	}
 	if queued != nil {
 		resp := toDiscoveryRunResponse(*queued)

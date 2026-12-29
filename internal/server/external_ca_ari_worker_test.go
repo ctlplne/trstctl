@@ -95,7 +95,7 @@ func TestExternalARIWorkerBindsExactLeafAndReplaysCanonicalOutcome(t *testing.T)
 	// A CA's ARI window is RFC 3339 (whole seconds in practice), and the store
 	// keeps microseconds: a nanosecond time.Now() (Linux) never reads back equal.
 	start, end := time.Now().UTC().Add(time.Hour).Truncate(time.Second), time.Now().UTC().Add(2*time.Hour).Truncate(time.Second)
-	calls, fail := 0, false
+	calls, fail, explanation := 0, false, ""
 	h.handler.externalCAs = &externalCARegistry{byID: map[string]externalCAEntry{
 		"pebble": {
 			meta: api.ExternalCA{ID: "pebble", Type: "letsencrypt"}, tenantID: h.tenant,
@@ -104,7 +104,7 @@ func TestExternalARIWorkerBindsExactLeafAndReplaysCanonicalOutcome(t *testing.T)
 				if fail {
 					return ari.RenewalInfo{}, 0, errors.New("private upstream diagnostic must not be retained")
 				}
-				return ari.RenewalInfo{SuggestedWindow: ari.Window{Start: start, End: end}}, 5 * time.Second, nil
+				return ari.RenewalInfo{SuggestedWindow: ari.Window{Start: start, End: end}, ExplanationURL: explanation}, 5 * time.Second, nil
 			},
 		},
 	}}
@@ -203,6 +203,34 @@ func TestExternalARIWorkerBindsExactLeafAndReplaysCanonicalOutcome(t *testing.T)
 		operatorFailed.SuggestedWindow == nil || !operatorFailed.SuggestedWindow.Start.Equal(start) {
 		t.Fatalf("operator outage posture lost last CA window or status: %+v", operatorFailed)
 	}
+	// Asked now, the CA has moved the window to the past and says why. The
+	// waiting poll is replaced, not doubled, and the owner is told.
+	fail = false
+	h.handler.outbox = orchestrator.NewOutbox(h.store)
+	start, end = time.Now().UTC().Add(-2*time.Hour).Truncate(time.Second), time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	explanation = "https://ca.example.test/why-replace"
+	for range 2 {
+		if err := server.RefreshExternalARI(ctx, h.tenant, cert.ID, "ask-now"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var waiting int
+	if err := h.store.SystemPool().QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id=$1 AND destination=$2 AND status='pending' AND id>$3`,
+		h.tenant, store.ACMEUpstreamARIFetchDestination, second.ID).Scan(&waiting); err != nil || waiting != 1 {
+		t.Fatalf("fetches waiting after asking now = %d %v, want 1", waiting, err)
+	}
+	asked := readMessage(second.ID)
+	if err := h.handler.deliver(ctx, asked); err != nil {
+		t.Fatal(err)
+	}
+	if moved := readPosture(); moved.UpstreamExplanationURL != explanation || !moved.SuggestedWindow.Start.Equal(start) {
+		t.Fatalf("posture after asking now: %+v", moved)
+	}
+	var told int
+	if err := h.store.SystemPool().QueryRow(ctx, `SELECT count(*) FROM outbox WHERE tenant_id=$1 AND idempotency_key LIKE 'ca-replacement:%'`,
+		h.tenant).Scan(&told); err != nil || told != 1 {
+		t.Fatalf("replacement notices = %d %v, want 1", told, err)
+	}
 	if err := h.store.WithTenant(ctx, h.tenant, func(tx pgx.Tx) error {
 		return h.store.SetCertificateRevokedTx(ctx, tx, h.tenant, cert.Fingerprint, "compromised", time.Now().UTC())
 	}); err != nil {
@@ -211,8 +239,8 @@ func TestExternalARIWorkerBindsExactLeafAndReplaysCanonicalOutcome(t *testing.T)
 	if revoked := readPosture(); revoked.CertificateStatus != "revoked" || revoked.UpstreamNextPollAt != nil {
 		t.Fatalf("revoked leaf still advertises a scheduled ARI poll: %+v", revoked)
 	}
-	third := readMessage(second.ID)
-	if err := h.handler.deliver(ctx, third); err != nil || calls != 2 {
+	third := readMessage(asked.ID)
+	if err := h.handler.deliver(ctx, third); err != nil || calls != 3 {
 		t.Fatalf("revoked leaf initiated another upstream GET: err=%v calls=%d", err, calls)
 	}
 }

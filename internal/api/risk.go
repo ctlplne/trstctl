@@ -27,13 +27,21 @@ func (a *API) requireRiskInventoryReads(w http.ResponseWriter, r *http.Request, 
 			a.writeProblem(w, problem.New(http.StatusForbidden, "this risk report reads "+string(perm)+" data; the role also needs "+string(perm)))
 			return false
 		}
+		if err := a.checkABAC(r.Context(), r, principal, perm, authz.Scope{TenantID: principal.TenantID}); err != nil {
+			a.writeError(w, err)
+			return false
+		}
 	}
 	return true
 }
 
-// riskListResponse is the scored, sorted, filtered credential list.
+// riskListResponse is the scored, sorted, filtered credential list. Total, Critical and
+// High count every credential that the filters let through, not only those listed.
 type riskListResponse struct {
 	Credentials []risk.CredentialRisk `json:"credentials"`
+	Total       int                   `json:"total"`
+	Critical    int                   `json:"critical"`
+	High        int                   `json:"high"`
 }
 
 type contextualRiskResponse struct {
@@ -46,17 +54,21 @@ type contextualRiskResponse struct {
 }
 
 type contextualRiskSummary struct {
-	TotalAnalyzed     int `json:"total_analyzed"`
-	Priorities        int `json:"priorities"`
-	Critical          int `json:"critical"`
-	High              int `json:"high"`
-	Medium            int `json:"medium"`
-	Low               int `json:"low"`
-	HighBlastRadius   int `json:"high_blast_radius"`
-	WeakCryptoContext int `json:"weak_crypto_context"`
-	Orphaned          int `json:"orphaned"`
-	NearExpiry        int `json:"near_expiry"`
-	Recommendations   int `json:"recommendations"`
+	// TotalAnalyzed counts every ranked item: certificates, keys, managed identities and other
+	// findings. CertificatesAnalyzed counts the certificates alone, which is what the list of
+	// certificate risk scores ranks.
+	TotalAnalyzed        int `json:"total_analyzed"`
+	CertificatesAnalyzed int `json:"certificates_analyzed"`
+	Priorities           int `json:"priorities"`
+	Critical             int `json:"critical"`
+	High                 int `json:"high"`
+	Medium               int `json:"medium"`
+	Low                  int `json:"low"`
+	HighBlastRadius      int `json:"high_blast_radius"`
+	WeakCryptoContext    int `json:"weak_crypto_context"`
+	Orphaned             int `json:"orphaned"`
+	NearExpiry           int `json:"near_expiry"`
+	Recommendations      int `json:"recommendations"`
 }
 
 // privilegeByName maps the API's privilege filter values to classes.
@@ -121,6 +133,12 @@ func (a *API) listRiskScores(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	limit, err := topRows(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+
 	r, done, admitted := a.admitCostlyRead(w, r, "risk-scores", tenantID)
 	if !admitted {
 		return
@@ -141,7 +159,10 @@ func (a *API) listRiskScores(w http.ResponseWriter, r *http.Request) {
 	if scores == nil {
 		scores = []risk.CredentialRisk{}
 	}
-	a.writeJSON(w, http.StatusOK, riskListResponse{Credentials: scores})
+	urgent := risk.SummarizeUrgentRisk(scores, nil).CredentialRisk
+	a.writeJSON(w, http.StatusOK, riskListResponse{
+		Credentials: firstRows(scores, limit), Total: len(scores), Critical: urgent.Critical, High: urgent.High,
+	})
 }
 
 // listContextualRiskPriorities serves CAP-POST-05: blast-radius-aware
@@ -156,6 +177,11 @@ func (a *API) listContextualRiskPriorities(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	limit, err := topRows(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	r, done, admitted := a.admitCostlyRead(w, r, "risk-contextual", tenantID)
 	if !admitted {
 		return
@@ -184,14 +210,14 @@ func (a *API) listContextualRiskPriorities(w http.ResponseWriter, r *http.Reques
 			"cbom_crypto_context",
 			"owner_and_rotation_context",
 		},
-		Summary:    summarizeContextualRisk(priorities),
+		Summary:    summarizeContextualRisk(priorities, len(base)),
 		Urgent:     risk.SummarizeUrgentRisk(base, priorities),
-		Priorities: priorities,
+		Priorities: firstRows(priorities, limit),
 	})
 }
 
-func summarizeContextualRisk(priorities []risk.ContextualPriority) contextualRiskSummary {
-	s := contextualRiskSummary{TotalAnalyzed: len(priorities), Priorities: len(priorities)}
+func summarizeContextualRisk(priorities []risk.ContextualPriority, certificates int) contextualRiskSummary {
+	s := contextualRiskSummary{TotalAnalyzed: len(priorities), CertificatesAnalyzed: certificates, Priorities: len(priorities)}
 	for _, p := range priorities {
 		switch p.Severity {
 		case "critical":

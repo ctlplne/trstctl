@@ -281,7 +281,8 @@ func TestServedOracleTwoUserStaticRotationKeepsGrantsA240(t *testing.T) {
 	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/rotation-schedules", tok, "oracle-orders-schedule",
 		map[string]any{"name": "oracle-orders", "provider": oracleTwoUserProvider, "key": oracleTwoUserRole, "old_ref": oracleTwoUserAccountA,
 			"interval_seconds": 1, "enabled": true, "next_run_at": time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano),
-			"consumers": []string{"orders-app"}, "retire_after_seconds": 600})
+			"consumers": []string{"orders-app"}, "retire_after_seconds": 600,
+			"accept_value_form_change": true}) // the seed is a JSON document, the rotation writes a connection URL
 	if status != http.StatusCreated && status != http.StatusOK {
 		t.Fatalf("create schedule: %d %s", status, body)
 	}

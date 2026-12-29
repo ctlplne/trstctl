@@ -459,6 +459,124 @@
           "legendFormat": "{{tenant_id}}/{{destination}}"
         }
       ]
+    },
+    {
+      "id": 17,
+      "title": "Certificate renewals needing attention",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 64
+      },
+      "targets": [
+        {
+          "expr": "max(trstctl_lifecycle_certificates_expired)",
+          "legendFormat": "expired in service"
+        },
+        {
+          "expr": "max(trstctl_lifecycle_renewals_overdue)",
+          "legendFormat": "overdue"
+        },
+        {
+          "expr": "max(trstctl_lifecycle_renewals_failing)",
+          "legendFormat": "failing"
+        },
+        {
+          "expr": "time() - max(trstctl_lifecycle_scheduler_last_success_timestamp_seconds)",
+          "legendFormat": "seconds since the scheduler's last pass"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "title": "Time left for trstctl's own certificates, its license and its CA clients",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 72
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        }
+      },
+      "targets": [
+        {
+          "expr": "min(trstctl_own_certificate_expiry_timestamp_seconds) by (certificate) - time()",
+          "legendFormat": "{{certificate}}"
+        },
+        {
+          "expr": "min(trstctl_license_expiry_timestamp_seconds) - time()",
+          "legendFormat": "license"
+        },
+        {
+          "expr": "min(trstctl_external_ca_client_certificate_expiry_timestamp_seconds) by (external_ca) - time()",
+          "legendFormat": "client certificate for {{external_ca}}"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "title": "API tokens to replace",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 72
+      },
+      "targets": [
+        {
+          "expr": "max(trstctl_api_tokens_ending)",
+          "legendFormat": "end soon"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "title": "Room left for the event log",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 80
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        }
+      },
+      "targets": [
+        {
+          "expr": "max(trstctl_event_log_storage_bytes)",
+          "legendFormat": "used"
+        },
+        {
+          "expr": "min(trstctl_event_log_storage_limit_bytes)",
+          "legendFormat": "limit"
+        }
+      ]
     }
   ]
 }

@@ -5,10 +5,13 @@ package azuredns_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -119,7 +122,26 @@ func (f *fakeAzure) handle(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	f.calls++
 
+	if current, present := f.records[rel]; r.Header.Get("If-Match") != "" && (!present || r.Header.Get("If-Match") != etagOf(current)) ||
+		r.Header.Get("If-None-Match") == "*" && present {
+		http.Error(w, `{"error":{"code":"PreconditionFailed","message":"the record set changed"}}`, http.StatusPreconditionFailed)
+		return
+	}
+
 	switch r.Method {
+	case http.MethodGet:
+		set, present := f.records[rel]
+		if !present {
+			http.Error(w, `{"error":{"code":"NotFound","message":"record set not found"}}`, http.StatusNotFound)
+			return
+		}
+		records := []map[string][]string{}
+		for value := range set {
+			records = append(records, map[string][]string{"value": {value}})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"etag": etagOf(set), "properties": map[string]any{"TTL": 60, "TXTRecords": records}})
+
 	case http.MethodPut:
 		var rs struct {
 			Properties struct {
@@ -160,6 +182,11 @@ func (f *fakeAzure) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":{"code":"MethodNotAllowed","message":"unsupported"}}`,
 			http.StatusMethodNotAllowed)
 	}
+}
+
+// etagOf names the content of a record set, as Azure's etag names its version.
+func etagOf(set map[string]bool) string {
+	return fmt.Sprintf("%q", slices.Sorted(maps.Keys(set)))
 }
 
 // txtRelFromPath extracts {rel} from a path of the shape
@@ -303,4 +330,29 @@ func mustHost(t *testing.T, raw string) string {
 		t.Fatalf("parse %q: %v", raw, err)
 	}
 	return u.Host
+}
+
+// Another value may stand beside ours under the same name: somebody else's
+// record, or the second order for a name and its wildcard. Publishing and
+// removing ours leaves it in place.
+func TestTXTKeepsTheValueBesideOurs(t *testing.T) {
+	srv := newFakeAzure(testToken, testZone)
+	defer srv.Close()
+	p := newProvider(t, srv, goodCreds())
+	ctx := context.Background()
+	const name = "_acme-challenge.example.com"
+	for _, value := range []string{"theirs", "ours"} {
+		if err := p.PresentTXT(ctx, name, value); err != nil {
+			t.Fatalf("present %s: %v", value, err)
+		}
+	}
+	if got, _ := srv.LookupTXT(ctx, name); len(got) != 2 {
+		t.Fatalf("after two values, records = %v", got)
+	}
+	if err := p.CleanupTXT(ctx, name, "ours"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := srv.LookupTXT(ctx, name); len(got) != 1 || got[0] != "theirs" {
+		t.Fatalf("after our cleanup, records = %v, want only theirs", got)
+	}
 }

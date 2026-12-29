@@ -202,14 +202,14 @@ func sshKRLReceiptFor(o sshKRLWatchOptions, fetched []byte, fetchErr error, resu
 		return nil
 	}
 	receipt := &sshkrlreceipt.Receipt{
-		KRLTenantID: o.TenantID, InstalledVersion: installedVersion, InstalledSHA256: crypto.SHA256Hex(installed),
+		KRLTenantID: o.TenantID, InstalledVersion: installedVersion, InstalledSHA256: sshkrl.ContentSHA256(installed),
 		CheckedAtUnix: now.UTC().Unix(), PollEverySeconds: int64(o.PollEvery / time.Second),
 	}
 	if fetchErr != nil {
 		receipt.Outcome = sshkrlreceipt.OutcomeFetchFailed
 		return receipt
 	}
-	receipt.FetchedSHA256 = crypto.SHA256Hex(fetched)
+	receipt.FetchedSHA256 = sshkrl.ContentSHA256(fetched)
 	receipt.FetchedVersion, _ = sshkrl.Version(fetched)
 	var drop *sshkrl.DropError
 	switch {

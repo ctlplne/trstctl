@@ -1,14 +1,3041 @@
 ## [Unreleased]
 
+## [0.7.6] - 2026-12-29
+
+### Highlights
+
+- **trstctl renews the certificates that it signs for itself.** A deployment of 0.7.5 or earlier stops working 90 days after its first start, so upgrade before then, agents too. [The certificates trstctl signs for itself](docs/operations.md#the-certificates-trstctl-signs-for-itself).
+- **Renewals keep going.** A failed renewal or delivery is tried again for as long as the certificate is needed, a revoked certificate that a site still serves is replaced, and owners are told. [Deployment and renewal](docs/features/deployment-connectors.md#when-the-check-of-an-installation-fails).
+- **Keys in hardware are not replaced by software keys, and appliance deliveries use the requests that the vendors document.** Proven on stand-ins only. [Deployment connectors](docs/features/deployment-connectors.md#a-key-held-in-hardware-is-never-replaced).
+- **Ordered rollouts and Palo Alto SSL Inbound Inspection:** renew a firewall and the server behind it in the right order, with Panorama and high-availability pairs. [Guide](docs/guides/palo-alto-inbound-inspection.md).
+- **Upgrade a whole fleet of agents** from the console, API or command line, with a rollout that halts on a bad build. [Upgrade agents](docs/install.md#upgrade-agents-from-the-control-plane).
+- **Move everything that one authority issued**, and replace a compromised CA of your own in steps that you control. [When a contract with a CA ends](docs/guides/end-of-a-ca-contract.md).
+- **Notices that people can act on:** they name the certificate and the person, ServiceNow or Jira keep one ticket for one case, and owners are asked to accept. [Ticket channels](docs/configuration.md#ticket-channels).
+- **Only a person approves**, two people by default, with a single-operator mode for a workspace of one. [Who counts as a person](docs/features/policy-and-governance.md#who-counts-as-a-person).
+- **A certificate or key file that somebody deletes, moves or opens up on a host is reported** and can be put back. [Discovery and inventory](docs/features/discovery-and-inventory.md).
+- **Back up and restore on Kubernetes and Compose**, and a production installation from beginning to end. [A production installation](docs/production.md).
+- **Large estates work:** the console counts the whole inventory, and issuing and revoking cost the same after a million certificates as after the first. [Capacity](docs/performance-capacity.md).
+- **An assistant answers everyday questions** with about 40 tools and its own restricted key. [Connect an AI assistant](docs/guides/connect-an-assistant.md).
+- **New Enterprise features**, among them central policy, recurring access reviews, cases for privileged access, one CBOM across several installations, ServiceNow sync, several AD forests and keys in a BIG-IP's HSM. [What needs a license](docs/release-notes/0.7.6.md#features-that-need-a-license-now).
+- **Providers take on a customer without a restart**, and their staff work in a customer's workspace under their own names. [Operate as a provider](docs/journeys/operate-as-a-provider.md).
+- **Sign releases from start to verified file**, with or without a transparency log. [Sign a release](docs/guides/sign-a-release.md).
+
+### Before you upgrade
+
+What to do or decide before, or right after, going from 0.7.5 to 0.7.6. Read [what behaves
+differently](docs/runbooks/upgrade-rollback.md#what-behaves-differently-after-075) first. The reasons are
+in the areas below.
+
+- **Check every appliance and Key Vault destination, before and after.** A renewal over a key in
+  hardware is now refused. Give a Key Vault identity `keys/get` and the F5 account the right to read
+  key objects, and upgrade network relays with the control plane. [Upgrade notes](docs/runbooks/upgrade-rollback.md#appliance-and-cloud-connectors-across-this-upgrade).
+- **A relay sends nothing to a cloud certificate store over `http`** any more, except on its own
+  loopback. Give such a destination an `https` endpoint. [Upgrade notes](docs/runbooks/upgrade-rollback.md#appliance-and-cloud-connectors-across-this-upgrade).
+- **Upgrade every agent within 90 days of your old installation's first start**, or it loses the
+  control plane. Give the Kubernetes issuer controller a new token. [Upgrade notes](docs/runbooks/upgrade-rollback.md#agents-when-you-leave-075-or-earlier).
+- **trstctl now renews the certificates that it signs for itself.** The first start renews the
+  CAs, which now last 10 years. Give the new CA certificate to every system that keeps a copy. [Upgrade notes](docs/runbooks/upgrade-rollback.md#certificates-and-renewals).
+- **Take a backup with the new release before you upgrade, and keep it private.** 0.7.5 can restore
+  it, so its history and database rows are not encrypted. The preflight blocks on a named backup
+  folder that holds no verifiable backup. [Upgrade notes](docs/runbooks/upgrade-rollback.md#commands-preflight).
+- **Only a person approves or refuses.** Change scripts that approve with a host token or a
+  machine's key: use an access key that the approver made while signed in. One person alone uses
+  single-operator mode. [Upgrade notes](docs/runbooks/upgrade-rollback.md#approvals-and-people).
+- **Two people is now the default at every approval gate.** Changes of how you are governed wait
+  for the second person and answer `202`. Regulated governance keeps two approvers. [Upgrade notes](docs/runbooks/upgrade-rollback.md#approvals-and-people).
+- **Make a certificate rule for each PKI engine role.** The role in `pki/sign/<role>` is the rule's
+  name; where an organization has rules, a role without one is refused. Lifecycle rule and second
+  person apply too. [Upgrade notes](docs/runbooks/upgrade-rollback.md#pki-engine-roles).
+- **A certificate request now falls under a rule.** With several rules and no default, a request
+  that names none is refused (`422`). Ask first with `trstctl-cli ca authorities evaluate-leaf`. [Upgrade notes](docs/runbooks/upgrade-rollback.md#certificates-and-renewals).
+- **Check your policy rules.** A deny rule for `certs:issue` also stops attested issuance, and a
+  rule on the key now sees the key on your own CAs. [Upgrade notes](docs/runbooks/upgrade-rollback.md#approvals-and-people).
+- **Look through your secret rotation schedules.** They now run by themselves, also ones that never
+  ran. A rotation that would change what a secret holds asks first. [Upgrade notes](docs/runbooks/upgrade-rollback.md#workload-identity-secrets-and-access).
+- **Pause or close sites that must not be renewed.** Sites whose first installation check failed
+  are picked up, and may be renewed at once. [Upgrade notes](docs/runbooks/upgrade-rollback.md#certificates-and-renewals).
+- **The API refuses a field that it does not know** (`400`, with the field's name). Run your
+  automation against a test installation first. [Upgrade notes](docs/runbooks/upgrade-rollback.md#scripts-the-api-and-the-command-line).
+- **Some settings and requests are refused now**: for example an issuer `ttlSeconds` under 600, or a
+  one-time secret sync over a value that trstctl did not write. The notes list them. [Upgrade notes](docs/runbooks/upgrade-rollback.md#scripts-the-api-and-the-command-line).
+- **Check scripts that read output or wait for a state.** Serial numbers, `--list-scopes` columns,
+  sealed values in exports, the `deployed` state and Terraform's `trstctl_pki_certificate` changed. [Upgrade notes](docs/runbooks/upgrade-rollback.md#scripts-the-api-and-the-command-line).
+- **Register the agent IDs that wait.** An agent ID now belongs to one workload. After the upgrade,
+  run `trstctl-cli broker agents list` and register each ID that is `waiting`. [Upgrade notes](docs/runbooks/upgrade-rollback.md#workload-identity-secrets-and-access).
+- **Bound every shared login issuer** (GitHub Actions, GitLab.com, Google and others) with
+  `bound_subjects`, or `bound_claims` that name you. Without a bound the start stops; check with
+  `trstctl --check-config`. [Upgrade notes](docs/runbooks/upgrade-rollback.md#workload-identity-secrets-and-access).
+- **Update receivers that compare SPIFFE IDs** that come from subjects with punctuation: such
+  characters are now written differently. [Upgrade notes](docs/runbooks/upgrade-rollback.md#workload-identity-secrets-and-access).
+- **Name the administrators of each secrets project.** Only they decide who joins. Current members
+  keep their access. [Upgrade notes](docs/runbooks/upgrade-rollback.md#workload-identity-secrets-and-access).
+- **Give each AI assistant a key of its own** and remove ordinary access keys from its
+  settings. [Upgrade notes](docs/runbooks/upgrade-rollback.md#approvals-and-people).
+- **If an earlier approval shows a webhook's full address, make a new address** at the receiving
+  service and save it on the channel. The old one stays in history and backups. [Upgrade notes](docs/runbooks/upgrade-rollback.md#approvals-and-people).
+- **A privileged session through a gateway needs a place for its recording**, or
+  `pam.gateway_recording: optional`. `trstctl --check-config` tells you. [Upgrade notes](docs/runbooks/upgrade-rollback.md#appliances-the-gateway-and-clouds).
+- **Some features need a license now.** Read [what
+  changes](docs/release-notes/0.7.6.md#features-that-need-a-license-now). [Upgrade
+  notes](docs/runbooks/upgrade-rollback.md#licenses-and-the-provider-edition).
+- **Upgrade revocation relays that keep the list of a root CA** together with the control plane.
+  An older relay refuses the new list. [Upgrade notes](docs/runbooks/upgrade-rollback.md#revocation-relays-that-keep-the-list-of-a-root).
+- **CMP and SCEP clients may need new response certificates** where the default rule binds a
+  managed CA. [Upgrade notes](docs/runbooks/upgrade-rollback.md#certificates-and-renewals).
+- **Check your DNS settings and names.** A TSIG secret is now read as base64 and CAA records come
+  from your validation resolver. A second organization needs its DNS names first. [Upgrade notes](docs/runbooks/upgrade-rollback.md#backups-the-chart-and-names).
+- **Add the audience to every later hop of an agent delegation** whose parent names one. Such a
+  request is now refused, also a chain that was issued before. [Upgrade notes](docs/runbooks/upgrade-rollback.md#workload-identity-secrets-and-access).
+- **Look at your hosts.** Run `sudo trstctl-agent upgrade-setup --allow` where agents used
+  `--self-upgrade`, and name folders that are links in `allowed_links`. [Upgrade notes](docs/runbooks/upgrade-rollback.md#agents-and-hosts).
+- **Name the people who may request an offline emergency certificate** under `requesters` in the
+  offline policy. [Upgrade notes](docs/runbooks/upgrade-rollback.md#certificates-and-renewals).
+- **Provider edition:** a customer is claimed by its first administrative sign-in, and host tokens
+  for such a customer are limited and need a `--reason`. [Upgrade notes](docs/runbooks/upgrade-rollback.md#licenses-and-the-provider-edition).
+- **Know the way back.** End every ordered rollout before you go back to 0.7.5, stop the newer
+  release cleanly, and never rebuild the read model with the older one. [Upgrade notes](docs/runbooks/upgrade-rollback.md#end-ordered-rollouts-before-going-back).
+
+### Certificates and renewals
+
+- The certificate list answers faster: it reads less for each certificate and asks the database fewer
+  times. What it answers is unchanged.
+- [Ordered rollouts](docs/features/ordered-rollouts.md): save once the order in which a renewed
+  certificate reaches several destinations, such as a firewall that inspects TLS and the server behind
+  it. Each renewal follows that order, stops only where traffic works, and leaves a signed record. The
+  console sets one up in one guided way (**Keep an inspected site renewed**), shows each run and what
+  it waits for (which agent, what to look at, an agent that needs another version or setting), and
+  lets an approver approve an order; Discovery can save a firewall inspection source. A run that
+  waits, such as for a firewall that is away, reminds the owner as the end of the old certificate comes
+  nearer. Owners of the certificate and of a stuck destination are told when a run waits, stops,
+  finishes late or is taken back; after a take-back the inventory, renewal and alerts follow the old
+  certificate again. A certificate lists every server and firewall that holds it and where a copy of
+  its private key went, also in the CycloneDX export, and `certificates list --held-by` lists what a
+  destination holds. A key made on one host is copied to another agent only when the sending host's
+  profile allows it by name and for one device (`key_copies`, `trstctl-agent key-copy` or `allow-service key-copy`; see
+  [a key that two places share](docs/custody.md#a-key-that-two-named-places-share)). A renewal starts
+  early enough for the overlap and a weekend, and an overlap longer than what is left is refused.
+- **Palo Alto SSL Inbound Inspection.** A PAN-OS destination keeps the certificate of an inbound
+  inspection decryption rule current (`inspection_rule`) as the firewall's part of an ordered rollout:
+  one firewall, firewalls behind Panorama (`"manager": "panorama"`, which changes the rule and
+  template, pushes to exactly the approved firewalls and asks each one), and high-availability pairs
+  (`peer_endpoint`; both members are changed or synchronized and asked, and a failover during a step
+  does not lose it). A new discovery source, `tls_inspection`, reads which decryption rules hold which
+  certificates and which server each belongs to. Proven against a stand-in, not a real firewall. See
+  [the guide](docs/guides/palo-alto-inbound-inspection.md).
+- A site whose first installation passed the listener check only later can be taken back from a move; before,
+  it was told that the host keeps no earlier certificate.
+- The list of what a move of certificates left names every certificate that revoking it takes.
+- A certificate that a host kept from before the first delivery is offered for rollback only when it shares a name with the delivered certificate.
+- A move of certificates to another CA has one reviewed step that revokes everything that is left, with a result
+  for each certificate and the list of what the old CA refused (`lifecycle issuer-moves leftovers` and
+  `revoke-leftovers`).
+- The certificate page, the identity and the identity list say when the next renewal is planned and why.
+- Taking a host back to a certificate that a scan found, from a CA that trstctl does not know, now finishes. Earlier, the host's report was refused and its agent took no other job.
+- A move to another CA that names only some sites records what each of them answered. Earlier, a named site that came after an unnamed one could stay "not started".
+- Moving certificates that only a host scan found now takes the private key file that the same agent's key scan read, so the move no longer asks for it.
+- Taking a move to another CA back leaves the site renewed from its old CA. Earlier, a
+  replacement that was rolled back could leave the site with no renewal at all; such sites are
+  repaired at the next lifecycle check, and revoking the replacement no longer revokes the
+  certificate the site serves.
+- A renewal inside a CA's window is planned between half of the certificate's life and its last
+  sixth, and the renewal plan shows when and why.
+- A web server with a temporary certificate that a scan has seen can be set up: the review asks whether that certificate is yours. A failed installation now says why, when it is tried again or offers **Try again**, counts as failed on every page and in `trstctl_installations_failed`, and enrolling the same site again continues it.
+- **One site that cannot be renewed no longer stops the renewals of the sites after it**, and one
+  certificate that cannot be warned about no longer stops the warnings about the others. The log
+  names the site or certificate, with the reason, at every sweep.
+- **A hand-over approval counts only for the sites as they were approved.** The old command sent
+  again after a take-back is refused.
+- A certificate that is revoked while its site still serves it is replaced. Until now
+  nothing happened: every client that checks refused the site for the rest of the
+  certificate's life, the plan called it healthy, and a renewal failed. The next lifecycle
+  check now starts the replacement, the answer to the revocation names the sites that
+  still serve the certificate, and monitoring counts them.
+- A certificate profile says at once what it refuses, and how long its certificates live. A request that carries a
+  key or CSR the profile does not allow (RSA-2048 against a 3072-bit rule, an ML-DSA key, a name outside its suffixes) is
+  refused when it is made, with `409` `profile_refused` and the rule's own sentence, and nothing is recorded; the preview shows
+  the same sentence. When a refusal still comes later (a key that the control plane or a host creates), the identity reads
+  `issuance_failure_detail` and a refused renewal names the rule. The new profile field `default_validity` is the lifetime of
+  a certificate when the request names none: identity issuance and renewal, EST, SCEP, CMP and ACME orders without `notAfter`
+  get it (30 days when it is empty), and a client that names a lifetime, such as ACME `notAfter`, gets it up to `max_validity`,
+  or up to 30 days or the default when there is no maximum. Devices that renew once a year get 365 days. The previews say what the
+  certificate gets and why it is shorter than asked. The console's Profiles page has a "Default lifetime" field, and an AD CS
+  template's validity period becomes the default of its modernized profile.
+- trstctl renews the certificates it signs for itself. The built-in issuing CA, the agent
+  CA and each SPIFFE CA ended 90 days after the first start, and nothing renewed them:
+  the deployment stopped issuing, lost its agents and did not start again. They now last
+  10 years, and a start renews one that nears its end, for the same key, including those
+  of earlier releases. The built-in HTTPS certificate stopped the server from starting
+  after a year; it is renewed too, also while the server runs, as are the timestamping and
+  SAML certificates.
+  **Upgrade the agents as well**: an agent of 0.7.5 or earlier loses the control plane 90
+  days after that was first started
+  ([details](docs/operations.md#the-certificates-trstctl-signs-for-itself)).
+- **Sites whose first installation check failed are picked up.** An installation of 0.7.5 or
+  earlier can hold sites that stayed **Issued** after a failed check, or whose renewal waits for
+  **Retry delivery**. After the upgrade their hosts are asked to look again. Where the installed
+  certificate is found at the destination's check address, the site becomes **Deployed** by
+  itself. The others show a warning on Home and are now renewed at their usual time, which for a
+  certificate already near its end is at once. A check that fails again leaves the new certificate
+  installed. Pause or close a site before you upgrade if it must not be renewed.
+- **A lifecycle rule on the key now works on your own CAs**: issuing from a managed CA gave the
+  rule an `unknown` key, so a rule on `key.algorithm` or `key.bits` did not see it. The preview
+  of a PKI engine request now says when your lifecycle rule refuses it.
+- Secret rotation schedules run by themselves. They waited for somebody to call `run-due`,
+  so a schedule without a timer of its own never rotated anything. The leading replica now
+  runs what is due, once a minute (`secrets.rotation_scheduler_interval`; set
+  `secrets.rotation_scheduler_enabled` to `false` if you keep your own timer), and a
+  schedule that missed several times runs once. `trstctl_secret_rotation_schedules_overdue`
+  and its alert tell when one does not run. **Look through your schedules before you
+  upgrade**: one that never ran begins to. A schedule whose lease or provider was gone could
+  not record that, and held up every later one of its tenant.
+- A rotation that would change what a secret holds asks first. The first rotation of a
+  database password stored a whole connection URL, and the application that read a password
+  failed. The preview names both forms, and the run and the schedule need
+  `accept_value_form_change`.
+- **`ca.default_profile` is enforced when a managed CA issues a leaf.** The route that issues from
+  a CA, and its evaluation, applied the default rule to the approval only. A request that named no
+  rule was checked against none, so any name, key, usage and lifetime that the CA allowed was
+  signed. The rule that the request names, else the default one, now applies. A client that relied
+  on the gap, such as a cluster controller that asks for names outside the default rule, gets a
+  400 that says which name was refused. Nothing changes where `ca.default_profile` is not set.
+  Before you upgrade, ask with `trstctl-cli ca authorities evaluate-leaf` and the rule's name.
+- **A certificate reads *deployed* only when its destination took it.** Until then it is
+  *Delivering* or *Delivery failed*, with the reason, and a renewal whose certificate does not
+  arrive reads as a failed renewal until it does. The states *Delivered* and *Seen in use* of the
+  inventory are now called *Installed* and *Confirmed*. A script that waits for `deployed` waits
+  for the delivery now, and `deployed` cannot be set by hand where the site has a destination.
+- A certificate that was signed for a host and never installed no longer stays active. When a host
+  refused a renewal and a later one succeeded, the first certificate stayed beside the one in
+  service, counted in stock and drew an expiry warning; a site that kept refusing could collect
+  thirty. The next signing for the site now retires the ones that no host installed, and a site
+  that leaves service retires its own. A certificate that another site holds is left alone.
+- A certificate rule can have an end date (`ends_at`). After it the rule issues nothing and says
+  so with the date, Home warns 14 days before, and `profiles list` and the Profiles page show it.
+  It takes the same approval as any change of a rule.
+- A host renewal that failed is tried again sooner when the certificate it replaces ends soon: after a tenth of the time that is
+  left, instead of up to a minute. The answer "already has a renewal queued or running" says whether an attempt runs now or when the
+  next one starts, and the preview of a manual retry no longer refuses what the retry itself accepts.
+- Renewals go on when the server is busy. Three slow ones stopped all others for half a
+  minute, again and again, so on a loaded host sites whose certificates live for minutes
+  served an expired one. A command that ends inside the installation now has 75 seconds
+  and never holds back another, and publishing a revocation list no longer waits for the
+  whole read model.
+- A renewal that its certificate authority refused for longer than it had attempts no
+  longer stays in "renewing" for good. It is reported as failed and started again, after
+  ten minutes at first and at most every six hours.
+- A renewal that has nothing to renew is refused with the way to a new certificate. It
+  was accepted and then failed forever.
+- Short-lived certificates renew on time. One that lives for 15 minutes or less is
+  checked at the moment it is due and not up to a minute later, and a profile that is too
+  short to renew without a gap is refused.
+- A renewal retried after a long outage gets a certificate dated then. It used to
+  sign the certificate prepared at the first attempt, which could have expired. A
+  host refuses to install a certificate that has expired and keeps the one it serves.
+- An issuance or renewal job that its certificate profile refuses before signing
+  ends on its first attempt as `certificate_profile_refused` instead of retrying
+  as `external_delivery_failed`; a renewal failure notice says the profile
+  refused it, and the audit log's profile decision names the rule.
+- A renewal of an identity whose requester holds the private key gets one answer from every
+  route: trstctl cannot renew it in place, request a new certificate for the same name with
+  `trstctl-cli issuance-requests open -f request.json`, then revoke or retire the old identity.
+  The answers contradicted each other.
+- A certificate that its own client renews (EST, SCEP, CMP, ACME, a Kubernetes `Certificate`, a
+  cert-manager request through the issuer) is marked superseded when the client's next one is
+  recorded, so it no longer counts as expired or needs action, and no longer warns when it is issued.
+  trstctl tells you when a client stops: in the last quarter of its certificate's life it warns once
+  that the client has not asked for a new certificate, and the certificate needs action for one
+  more lifetime (30 days at most). Nobody is warned about a Kubernetes `Certificate` that was
+  deleted. Upgrading brings the existing certificates to the same state.
+- A certificate whose own client renews it (ACME, EST, SCEP, CMP, Kubernetes) no longer looks like a problem early in its life:
+  the list says "Its client renews it (EST)" and shows the problem only when the server says the client is late. A certificate
+  that lives under seven days shows the time of its end and the time left. The detail says that trstctl issued it, over which
+  protocol and under which profile (migration 0659), and offers the certificate for download. A renewal that EST, SCEP or CMP
+  proves by its authenticated certificate, or that an ACME account repeats for the same names, replaces the older certificate at
+  once, even early, and the two link to each other. A profile has `default_owner_id`: the team that owns what it issues to devices
+  that enroll by themselves; a renewal keeps the owner of the certificate before it. A refused single-operator approval says which
+  reason holds and, for a token of another subject, names both subjects. The console shows every time in the zone you chose.
+- A certificate that nothing renews needs action in the last third of its life when it lives for less
+  than 90 days, no longer from the moment it is issued.
+- A certificate trstctl renews by itself whose whole lifetime fits inside both
+  `alert_before` and `renew_before`, such as a seven-day or an evaluation
+  certificate, no longer sends an expiry warning as soon as it is issued. It
+  warns only when its renewal is overdue. Certificates a person renews warn as
+  before.
+- The certificate list no longer fails when it holds a certificate whose end nobody recorded. A certificate is found by its serial as
+  openssl and trstctl print it, with a leading zero or colons. `trstctl-cli evaluate` accepts a serial that starts with a zero. A person
+  who may not issue hears that first, before what the certificate profile or the CA would refuse.
+- A certificate's page lists every place that serves it (`places`: discovery findings with its fingerprint and endpoints
+  where it was seen in use, with address, server, time and whether it is managed), and the identity list says where each
+  one is installed (`installed_on`). `identities application` says which certificate is on the server and which one waits
+  (`certificate.placement`, `waiting_reason`).
+- Certificate search finds a certificate by the machine: the name of a deployment target or
+  connector it was delivered to, or the name, address or agent of a listener that was seen
+  serving it.
+- Revoking an identity warns when a service still uses its certificate. trstctl does not
+  renew a revoked identity, so the site went on serving a revoked certificate and nobody
+  was told. The preview names the destination, the owner gets a notice
+  (`certificate.revoked_in_service`) when the certificate is still there ten minutes
+  later, and the identity's page offers to authorize a new one or to revoke only the
+  certificate, which is then replaced
+  ([the difference](docs/start-here/web-servers.md#revoke-replace-and-retire)).
+- The review and the confirmation of a revocation say what happens to the sites: which ones keep
+  serving the certificate until a new one is installed, and whether a new one follows by itself
+  or none follows because nothing renews it. The review of an identity revocation also says who
+  is told and how, or that no one is told outside the console because no notification channel
+  is set up, with a link to set one up. Home shows at once that a site still serves a revoked
+  certificate (`revoked_in_service` in the certificate health view) and links to the identity,
+  which offers a new one. A notice that waits for a channel
+  reads "Waiting for a channel" with no attempts, in the console and as `waiting_for_channel`
+  in the API.
+- A refused lifecycle step says which steps are possible from the current state.
+- The identity Issue preview and the issuance request preview warn when the
+  certificate will carry no CRL or OCSP links (the built-in CA without a
+  publication address, or a managed CA without
+  `ca.hierarchy_revocation_base_url`); the CA page shows the same warning and
+  the CA listing marks each authority with `leaf_revocation_links`.
+- A certificate profile saved with sized key labels, such as `ECDSA-P256` or
+  `RSA-3072`, now admits requests with exactly that key. Before, the request
+  check compared only the family name and refused every request, while the
+  same profile was accepted when saved.
+- The configuration guide documents `lifecycle.not_before_skew` and how its
+  five-minute backdate shortens very short evaluation profiles.
+- The renewal review names the key the next renewal will use: a new host key,
+  your retained key, or a control-plane key.
+- A certificate from an external CA is recorded without an owner when its owner was deleted
+  meanwhile, and shows as a certificate that nobody answers for. The record failed.
+- A certificate's page and the identity list name deployment targets and agents only to callers
+  who can read them.
+- `trstctl-cli identities close` takes sites out of service in one command that you can repeat: it
+  stops renewal, revokes with `cessationOfOperation`, retires the identity and removes the
+  destination when nothing else uses it. `preview` says what happens and what stays yours to do,
+  and one approval covers all named sites ([Close a site](docs/start-here/close-a-site.md)).
+- A certificate that a person imported, and that nothing renews, needs a look 30 days before its
+  end, whatever its lifetime. The health counts say how much of "ends within 7 or 30 days" renews
+  by itself (`expiring_7d_renewing`, `expiring_30d_renewing`), and Home and the Certificates page
+  no longer call that part critical.
+- `trstctl-cli identities list --agent web-1` lists the identities of one host agent.
+- A site can be set up again at the paths of one that was closed. The host found the old
+  certificate there, the control plane refused the delivery that had replaced it, and the agent
+  did no other work.
+- The answer to a request that sets up a name which has a site already says so, names the
+  identity, and says how to change its owner, CA or profile and how to add a server.
+- The guide's commands that move a site to another CA revoke the old certificate only when the
+  server presents the new one. They revoked it at once, while the site still needed it.
+- A renewal that the host refuses for its paths or its profile ends with that reason and says what
+  to change (`allowed_roots` of the host profile); it is no longer tried again and again. Retry
+  the renewal of the identity once the host is repaired.
+- A command that closes sites and fails for some of them can be repeated under the same
+  `Idempotency-Key`: it tries the failed sites again and leaves the closed ones alone. The same
+  holds for a revocation of many identities. Until now the repeat returned the first answer.
+- A certificate in service is renewed although nobody confirmed its owner record in time. Until
+  now trstctl refused every renewal of that owner from day 90 on, after one alert that did not say
+  so, and the sites ran out. The renewal event records that the confirmation was missing. The
+  first deployment of a new certificate still waits for the confirmation.
+  `lifecycle.ownership_lapse: stop` (`TRSTCTL_LIFECYCLE_OWNERSHIP_LAPSE`) stops renewals as
+  before, now before any work starts on the host; it is the default when `ca.governance_mode` is
+  `regulated`.
+- `profiles create` warns when the lifetime of a rule is too short for any destination to use, and
+  names the two settings that decide it.
+- The badge of a certificate that ends in minutes and needs nobody says "No action needed". It
+  said "healthy for more than 90 days".
+- A certificate that you claim from the inventory takes the rule that you name when you put it
+  under management, for the first certificate and every renewal. An identity that follows another
+  rule is refused with the command that changes it.
+- The rule that an identity follows can be changed: **Change rule** on the identity, `trstctl-cli
+  identities profile <id>`, with a preview and a reason. The change is refused with the reason
+  when the next renewal would be refused by the new rule.
+- Closing sites also closes an identity that never got a certificate.
+- The warning before a certificate ends goes out for a certificate that trstctl renews only when
+  its renewal is late, that is when half of its lead is left. A renewal that failed, is held or
+  was refused warns as before.
+- The host agent asks for work more often when it holds very short certificates: every 5 seconds
+  for one of six minutes. The usual interval of 15 seconds took a large part of the time that such
+  a renewal has.
+- A renewal on a host is tried again for as long as its certificate is needed, with waits that
+  grow from ten minutes to six hours. The scheduler used to stop for good after three attempts
+  that ended before they reached the host, or after one that a retry replaced, and the site ran to
+  its end after one alert. Every attempt has a certificate signed, so after the third one that the
+  host refused an attempt comes once a day. With an outside CA no more than four are signed for
+  one identity in seven days, unless the certificate in service ends within two days.
+- A renewal that keeps failing is announced again, with its cause and the time of the next
+  attempt: when half and when a quarter of the time is left that was left at its first failure,
+  and when the certificate ends.
+- The run of a host renewal that a retry replaced no longer reads "running" for ever.
+- A rule that names no default lifetime gives a request without one 30 days, or its maximum when
+  that is shorter. The Rules page and the preview of a request now say which, and warn when the
+  maximum is longer than the 30 days that a request gets.
+- The certificate inventory answers faster, most of all in a large organization. Each page worked
+  out the state of every certificate and identity of the organization to say whether somebody has
+  to act on the hundred that it shows, and asked nine questions one after the other. It now asks
+  about its own certificates only, all at once. With 40,000 certificates that part of a page took
+  several hundred milliseconds and now takes a few.
+- A renewal that waits for an agent names it: "The renewal waits for agent web3, which has not
+  answered since ...", with what to do. The identity's page said only that a renewal was queued or
+  running, also while the server that had to install it was away.
+- **Move everything that one authority issued.** From a distrust finding, a certificate authority
+  or the certificate list filtered by issuer, the console (and `trstctl-cli lifecycle
+  issuer-moves`) lists every managed destination and every certificate file an agent's scan found,
+  reviews them together and moves them with one confirmation. Each site keeps its own checks and
+  approvals, progress stays on the server, and installed sites roll back to the certificate they
+  had.
+- Rolling back a replaced site now works when the host found the replaced site's certificate in
+  the files it wrote.
+- The rule editor in the console has a field for the end date, and the renewal plan names the
+  sites whose rule ends before their next renewal.
+- Lists of identities that share a name say where each one is installed, and a certificate rule
+  counts and links the identities issued under it.
+- The certificate list, its details, the lifecycle cockpit and Home say which agent a renewal
+  waits for, since when it has not answered, and what to do.
+- A site whose installation check fails is checked again after 30 seconds, 2, 5, 15 and 30
+  minutes, then hourly, and at once when you save the destination. It stays a warning until the
+  certificate is seen, and it is renewed on time. Automatic restore now applies only to a site
+  that has passed a check before. **Renew** works for such a site at any time, also after the
+  certificate has ended.
+- A retried delivery whose attempts end before the installation no longer replaces the record of
+  what is on the host. The site is still checked, and **Retry delivery** stays available.
+- The result of a restore, and of a target test, is no longer lost when it cannot be stored or
+  when the agent reports after its lease ran out. The job stays open and the agent sends the
+  report again.
+- A certificate that is installed and not confirmed can be replaced as well as renewed. **Deploy**
+  is refused for it, with the action to use instead.
+- Containment, its recovery check and the other listener checks on a host use the same STARTTLS
+  rules as delivery.
+- A site that got a replacement identity no longer warns through its old one: "ends soon",
+  "not confirmed", "renewal failed" and "serves a revoked certificate" follow the certificate
+  that is in service. The old identity cannot be deployed over its replacement by mistake.
+- **Review restore** shows when the certificate that comes back ends, and warns when that is soon
+  or past.
+- The result of a finished renewal is taken again when the database was busy, away or ended a
+  transaction to break a deadlock. The renewal was recorded as refused for good although the
+  certificate was installed.
+- **Issuing or revoking a certificate costs the same after a million certificates as after the
+  first.** Each new certificate over ACME, EST, SCEP or CMP, and for an attested workload or an
+  agent, read every certificate that the organization had ever recorded, and so did each
+  revocation: about two seconds at 100,000 certificates, now one to three milliseconds. After an
+  upgrade the control plane indexes the older records in the background, and works as before for
+  an organization until that is done.
+- When a certificate is revoked for key compromise, the person who answers for it and the deputy
+  each get one mail that says what happened, what replaces it and what to do (needs named
+  recipients for mail).
+- The certificate page says when a certificate that is marked as replaced was never revoked and
+  stays valid until its end date.
+- The page that moves certificates says how many sites prove their key themselves, wait for your
+  confirmation, or cannot be moved from here.
+- Importing certificates and handing them over keep their request across a reload of the page, so
+  that asking again is answered once.
+- Postfix and Dovecot get their certificate and key at nearly the same moment. A Postfix process
+  that started between the two files found a pair that does not match and offered no encryption
+  until the reload that followed.
+- A renewal that nothing can carry out (destination switched off or removed, agent removed, CA or
+  certificate rule retired) is held with the reason and a way out, and its owner is warned,
+  instead of showing as renewing until the certificate ends.
+- **Hand over** leaves a site without revoking its certificate: trstctl stops renewing and
+  watching it, and lists its files, CA, owner and end for whoever takes it, with when and to whom.
+  See [Hand a site over](docs/guides/hand-a-site-over.md).
+- A certificate that a restore lost can be taken back and revoked. Everything that was signed
+  after the last backup is unknown after a restore, and stays valid until it ends. `trstctl-cli
+  certificates take-back`, and a section on the certificates page, take what you still have: PEM
+  certificates or a signed audit export from before the loss ([after a
+  restore](docs/disaster-recovery.md)). It comes back revoked, with date and reason, when such an
+  export records the revocation; otherwise the answer says that nothing is known. For a CA of your
+  own a serial number is enough, except for an authority, a cross-certificate or a status
+  responder: `revocation compare --apply` opens the key ceremony that revokes an authority.
+- One `Idempotency-Key` runs one command, also when a client asks again while the first request is
+  still at work, on this replica or another one. The second request waits and gets the same
+  answer; it read `409` although the command had succeeded.
+- **A renewed certificate no longer stays undelivered after an outage.** A delivery that the
+  control plane makes itself is tried again for as long as the certificate is wanted, after 10
+  seconds at first and then up to every 5 minutes, more often as the certificate in service runs
+  out. The target is read before anything is sent again. The receipt has the target's own answer,
+  the responsible people get one alert, a corrected target takes effect at once, and **Retry
+  delivery** tries now. Until then the renewal's run reads `waiting`, not `succeeded`.
+- Handing sites over to somebody else asks what closing them asks: the right `certs:revoke`, your
+  deny rules and policy, and a second person where two people decide. The owner and the deputy of
+  each site are told, and a handed-over site can be **taken back** while its certificate is valid.
+- A first certificate that names no certificate rule falls under the only rule of the
+  organization, whatever way it is asked for: an identity, an endpoint binding, a managed or an
+  external CA. With several rules and no default one, one has to be named. Leaving the name out
+  was a way past every rule. Certificates that exist go on renewing as they were issued.
+- Home, the identities page and the alerts count certificates that could not be delivered, with
+  one message for each failure.
+- **Ask the CA now** (`trstctl-cli acme ari refresh <certificate id>`) reads the renewal window of
+  a certificate at once. The CA's page with its reason is linked, a window that moved to now is
+  told to the owner, and short-lived certificates are asked about more often.
+
+### Certificate authorities
+
+- **Enterprise: migrate several Active Directory forests in approved waves.** A forest that cannot
+  be reached shows as unknown since a time, never empty, and evidence verifies offline. Moving
+  certificates reaches every site of an issuer: the list of sites is read 100 at a time, a move can
+  name sites of any page, and a migration across forests reads all of them. A site that was taken back
+  serves a certificate that counts as the current one again and can move a second time, and the
+  preview says which of two servers with one DNS name moves and what the other needs. See [Migrate
+  several forests](docs/features/adcs-forest-migration.md). Discovery and migration inside one forest
+  stay free.
+- The approval authority now comes with the product. `trstctl-authority` runs apart from the control plane and the
+  signer, reads what is to be signed, decides by a rule file you write, asks a person for CA certificates and
+  destroyed keys, and keeps a signed log. [Set it up](docs/approval-authority.md). The approval-token command still
+  works.
+- The revocation list of the built-in CA is accepted by the curl of macOS while one organization uses that CA; with
+  several organizations on it, use an organization's own CA for such clients.
+- An outage of a CA (no connection, too many requests, refused sign-in) is told as that, with the CA, the error,
+  until when the certificate in service lasts and when the next attempt is, instead of as a fault of the host.
+  The connection can be tested from there.
+- An approved revocation list of the emergency CA is signed once, a request prepared before the newest list is refused, and the signer names serials that a new list leaves out. Prepare list requests with this version.
+- A CA's refusal (CAA, policy, name or account) is answered as a refusal, not as pending.
+- A new guide: [when a contract with a CA ends](docs/guides/end-of-a-ca-contract.md).
+- A CA is made with fields, including its organization, and an approved key ceremony has a button
+  that carries it out. The console keeps what was typed when a session ends, asks before it drops
+  a half-filled form, and accepts lengths of time such as `90d`, `12w` or `10y`.
+- A CA ceremony or a cloud change that asks for more approvals than the other people who may
+  approve can give is refused, with the number that is possible and who they are.
+- **CRL numbers are taken from the clock** and are much larger than before, so that a restore
+  never publishes a lower one than relying parties hold.
+- Registering a second tenant cannot stop the first one's renewals. From two tenants on,
+  the built-in CA signs only the DNS names assigned to each, and none were. The
+  registration is now refused with `tenant_names_unassigned` until they are, and a refused
+  certificate says `builtin_ca_names_refused` instead of an internal error
+  ([names per tenant](docs/configuration.md#tenant-names-under-the-platform-ca)).
+- **An offline emergency certificate is issued only for somebody whom the policy names**: a
+  custodian, or a person under `requesters` in the offline policy. Add the names before you need
+  them, so that nobody can approve their own request under another spelling. The team is told when
+  such a certificate is reconciled.
+- **Upgrade revocation relays that keep the list of a root CA with the control plane.** The
+  complete list of your own root CAs has no scope any more, so that OpenSSL 3 and `curl
+  --crlfile` accept healthy chains when they check every list; an older relay refuses it. See
+  [the upgrade notes](docs/runbooks/upgrade-rollback.md#revocation-relays-that-keep-the-list-of-a-root).
+- The last revocation list of a CA, and its manifest and shards, are served from the
+  database. They stay available after the CA key is destroyed, after a restart, on every
+  replica and after a full restore. OCSP then answers that it cannot answer for that CA.
+  `trstctl-cli ca authorities last-crl` now works only for a replaced CA, needs an approved
+  `publish_last_crl` ceremony and `keys:write`, and a later publication lasts a week again.
+- The incident response report counts each site's exposure from the moment the compromise was
+  declared, names the site and the incidents with what they cover, and lists every decision with
+  who made it and when. It now names people, also in scheduled runs. The console's download says
+  the same.
+- A host agent whose profile cannot be loaded says so, and loads it by itself when it appears.
+  Waiting sites, Home and the agent say why an agent installs nothing, and what repairs it.
+- A replacement of a compromised CA shows for each host whether it trusts the new root, with the
+  command to add it, and does not start while one does not unless you say why.
+- Notices about an owner's certificates also reach the owner record's address (with named
+  recipients on), and a stolen key is told to it without an account.
+- The disconnected signer can sign the list of the emergency CA with its custodians' quorum, and a
+  reconciled emergency certificate can be marked to be revoked.
+- Issuance continues after the signer restarts. The control plane restarted a
+  signer that stopped, but every CA it had already used kept the old process's
+  connection: `/readyz` was green while each private CA refused to issue until the
+  control plane itself was restarted. It now also replaces a signer that runs but
+  has not answered for a minute, and its log says when the signer stopped, why, and
+  when it was back.
+- A completed key ceremony reads `quorum_met: true`. It read `false` once the root existed. The
+  refusal for the person who opened a ceremony says where another custodian finds it:
+  Certificate authorities, Lifecycle, or `trstctl-cli ca ceremonies list --status pending`.
+- While the signer does not answer, the Signer isolation card on System health says so, and the
+  identity's revocation report says that the revocation list and OCSP answers follow when the
+  signer is back. The failover runbook names which credential may release an uncertain delivery.
+- CA ceremonies that wait for an approval are listed: under **Certificate authorities →
+  Lifecycle**, at `GET /api/v1/ca/ceremonies` and with `trstctl-cli ca ceremonies list`.
+  Finding one took its ID.
+- A revoked certificate of a private CA made in the console shows the CA's own record in the
+  identity's revocation report: OCSP answers revoked and the CRL lists the serial, instead of
+  "no record of this serial".
+- The console decides what a Windows CA holds (a second person approves, then the decision
+  is sent and the CA's answer is shown), disables a certificate version in Azure Key Vault
+  with the vault's readback, closes incidents and shows the state of the ServiceNow
+  resolution, asks one MDM device to check in, shows a signing operation's transparency
+  log entry with its bundle, creates a certificate request for a managed signing key, and
+  adopts the revocation list of a previous SSH control plane, with its reset. The audit
+  archive's legal holds list now reads on past 500 holds, and a wrong observer
+  `credential_ref` is refused with the form that is accepted. A rehearsal that tests a
+  profile asks for the profile's name and offers the existing ones.
+- Certificates of a CA that you create in trstctl name the address of their issuer's
+  certificate, like those of the built-in CA, when a publication address is set.
+- A CA that you create in trstctl publishes its revocation list when it changes. Until
+  now each certificate it issued signed the whole list again, with its shards, and stored
+  every copy for good. Revocations that arrive together share one list.
+- A CA ceremony says when it needs no further approval. It stays `pending` until the
+  operation it authorizes runs, so a full quorum read like a missing approval; the API
+  and SDKs now return `quorum_met`.
+- Stock revocation clients can reach trstctl. They fetch revocation lists, OCSP
+  answers and CA certificates over plain HTTP, and the console listener speaks only
+  HTTPS. `TRSTCTL_CA_PUBLICATION_HTTP_ADDR` opens a second listener that serves
+  those signed objects and nothing else.
+- A CA ceremony preview for a post-quantum (ML-DSA) CA key is refused while
+  the FIPS module is active, as minting the key already was, instead of
+  reporting the ceremony ready.
+- CA key ceremonies have two ways to run: the two-person way, an opener and one
+  approver, or a workspace's only operator approving alone in single-operator
+  mode. The console no longer asks two approvals besides the opener, which
+  took three people; it sends `0`, and the server applies its floor, raised
+  only by regulated governance or `ca.ceremony_min_approvals`.
+- A workspace's only operator, in single-operator mode, can now create a
+  built-in CA in the setup wizard and run every CA ceremony on the CA page
+  alone: the console asks for one approval, given with Approve as the only
+  operator, instead of a second approval nobody could give. The server still
+  enforces its own floor, two under regulated governance.
+- A CA ceremony that is used with other settings than the custodians approved says which setting
+  differs and what it was. The list of ceremonies that wait for an approval has a Cancel button on
+  each.
+- The status, the retry and the evidence of a key-compromise response work when a second person
+  approved it. They answered `404` or `409`, although the certificate was revoked and the listener
+  stopped, because an approved command is recorded under another event.
+- A migration run says why a trust file could not be installed on a host: a folder that does not
+  exist, a path that the host profile does not allow, another file at the path, or no right to
+  write. A host that wrote nothing has nothing to roll back, so the run no longer halts on it. A
+  halted run can be ended with a reason (`trstctl-cli migrations end`, and in the console); it
+  then no longer counts as open work.
+- A ceremony that needs more people than the workspace knows says so in its review and while it
+  waits. The answer to the retirement of a CA key says at once when something still depends on
+  the key, and names it; the signer's signed refusal follows in the checklist. A refused re-key
+  names the field of `spec` and the value that it needs.
+- A CA certificate that a CA of yours signed for a key held elsewhere (another PKI product, a
+  service mesh, an appliance) is kept. It is in the CA's ledger and in the inventory, **Signed for
+  other products** on the authority's page and `trstctl-cli ca authorities signed` list it with
+  who allowed it, and a warning says what stops when it ends. You can revoke it for any reason of
+  RFC 5280, always with a second person's approval unless the workspace has a single operator; the
+  request says how many certificates below it trstctl knows. The list says from which date it is
+  complete.
+- The first certificate that a host agent gets is answered at once by the addresses it names: its
+  status address and its revocation list exist before the agent holds it. They were missing for
+  minutes, until a renewal or the next check made them.
+- Setting up the first CA alone: the wizard does not offer an approval "with other people", a
+  ceremony with all its approvals reads "approved", the dialog that creates a root fills in the
+  ceremony, and the overview counts only ceremonies that wait for an approval.
+- An import that needs a key ceremony says how many approvals are missing and where to give them,
+  the authority overview updates after an import, and an offline root is no longer offered as an
+  issuing CA.
+- One bad name no longer holds up a whole CA. Orders that a CA refused for their own reason (a
+  broken delegation, a rejected challenge, a name that it does not issue) paused every other order
+  at that CA, and a healthy site could run out meanwhile. Only a CA that does not work is paused
+  now: no connection, a server error or a refused credential. A renewal that is due soon goes
+  first, and a new order goes before the repeats of failed ones. The same holds for each DNS
+  provider.
+- step-ca works as `step ca init` installs it. trstctl signs its request with the provisioner's
+  own key (PEM, JWK, or the encrypted key with `provisioner_password_ref`), asks for the lifetime
+  of the certificate rule, and shows what step-ca answered. See
+  [step-ca](docs/configuration.md#step-ca-connect-a-stock-installation).
+- **Test connection** checks an external CA without issuing: its address, its TLS certificate, and
+  the credential where the CA lets one ask. In the console, with `trstctl-cli external-cas check`,
+  and in the API. The list of the connected CAs says what trstctl can do with each and when it
+  last answered, and the console writes a settings example for each kind of CA from what you type.
+- A certificate that breaks its rule is revoked at the CA where the CA allows it. The identity and
+  Home say what the CA sent and what the rule wants, and **Try again** asks once more after the
+  correction. It stayed valid at the CA, and the identity stayed "issuing" with a text that
+  explained nothing.
+- An order that waits says what the CA waits for and which setting answers it, and the same
+  request joins the open order. Each repeat made one more certificate later.
+- A move of many sites selects a found site by itself when its host proves the key and trstctl
+  knows the authority that issued the old certificate. The page says what is missing otherwise.
+- A move holds its lock for one site at a time, so a run over many sites no longer keeps other
+  work of the control plane waiting.
+- A wildcard name can be bound to a site with an external CA. The request takes
+  `wildcard_blast_radius_acknowledged`, also in the console, on the command line and in Terraform.
+- A certificate that an external CA delivers after the request was answered can be fetched: the
+  answer names its ID, and `certificates get --include-public-chain` works for certificates
+  ordered at an external CA.
+- A revocation that the CA refuses is shown on the certificate with the CA's words, raises one
+  alert and is tried again.
+- AWS Private CA is asked for the lifetime that was requested when it is under one day; it was
+  asked for a year. Sectigo's refusal of such a lifetime is known before the order.
+- Validation records in DNS are removed also after a refused or cut-off order and after a restart,
+  without touching other values under the name. A removal that fails is tried again and warns
+  after a day. A DNS provider's refusal says what the server answered.
+- Attested certificates, agent identities and Workload API certificates name their revocation
+  list, status responder and issuer, so that `openssl`, NGINX and other standard software can
+  check them. The Workload API CA publishes its own list.
+- A move to another CA says before the start everything that the start would refuse, and which job
+  kinds and agents it needs. While a run waits it says for what, since when and what to do, and
+  the review of a rollback lists the certificate that each service gets back. A rollback no longer
+  puts an ended certificate back into service.
+- A run can move services to an issuing CA: it distributes the root above it, or nothing where the
+  host trusts that root already, and a trust file that the host refuses is explained.
+- A revocation that an external CA does not carry out stays on record with the CA's words and what
+  to do, until somebody tries again.
+- An external CA that proves names by DNS is asked only when every name server of the zone shows
+  the record, or when the DNS provider's `propagation_timeout_seconds` (120 when unset) has
+  passed. Orders failed because the CA looked before a hosted DNS service had the record
+  everywhere. The order says what trstctl did not see, and a validation that the CA refused is
+  tried again after ten minutes and then less often. A company whose own DNS shows an internal
+  view still gets its certificates. A name server with a private address is asked only in a network
+  that the DNS provider's `private_egress_cidrs` lists. One organization's waiting orders take at
+  most half of the places.
+- Orders that wait for DNS run side by side, 8 for one CA and 16 for one organization, and hold no
+  database session. A CA's "come back later" is obeyed and shown and costs no attempt, and a stop
+  of the server does not wait for DNS. New setting:
+  `TRSTCTL_BULKHEAD_OUTBOX_EXTERNAL_CA_ISSUE_WORKERS` (32).
+- A control plane that dies while an order at an ACME or Sectigo CA waits for DNS no longer leaves
+  an uncertain delivery for a person: the order goes on when the lease of the dead worker ends,
+  and the CA still signs one certificate. A CA that refuses the finalize request, for example with
+  a rate limit, is asked again later instead of the order being held.
+- **A compromised CA of your own is replaced in steps that you control.** Open the CA and choose
+  **This CA is compromised**: move one site, then groups that you choose, pause, take a group
+  back, go on, and revoke the old certificates only when everything works. At the end, trstctl
+  removes the trust files of that CA that it wrote, and lists the others with the command for each
+  host.
+- Fleet re-issuance takes the ID of a CA of your own.
+- A rollback of a move gives a managed site the certificate that it had before, a move that names
+  sites moves only those, and a rollback that takes nothing back ends with an error that says why.
+- A refused CAA check answers with the ACME error `caa`, and a missing validation record says who
+  has to publish it, with the alias where the name is delegated.
+
+### Hosts and agents
+
+- A whole fleet of agents upgrades from the console, API or command line. Installers take the
+  machine owner's consent, a build that does not work is taken back by the machine itself and
+  halts the rollout, switched-off machines upgrade when they return, and releases carry signed
+  agent builds. `--self-upgrade` now needs the upgrade guard: run
+  `trstctl-agent upgrade-setup --allow`.
+- Upgrade rollouts hold up for large and mixed fleets. Agent builds have download places of their own
+  (`bulkheads.agent_downloads`), and agents wait, retry and resume. A machine that somebody upgraded
+  further, or changed back, is left alone and shown so. The upgrade guard checks that the signed build
+  starts and names its release. Container images and archives trust the official key, releases publish
+  `trstctl-agent-releases_<version>.tar.gz`, and Helm can mount it (`agentChannel.releasesVolume`). The
+  owner's publisher key file must be writable by an administrator only.
+- A halted or paused agent upgrade also takes back orders without maintenance windows, and an agent installs a fetched build only when the control plane still gives the order at that moment and the window is open.
+- On Windows, withdrawing the upgrade consent (`trstctl-agent upgrade-setup --off`) survives a repair or update of the installer, and a consent file that an ordinary account made or may change does not count. A publisher key in a folder that another account can change is refused.
+- One address holds only a few downloads of agent builds at a time; an agent that is told to wait keeps its order.
+- The agent's Windows service now says what it does: a log in
+  `C:\ProgramData\trstctl\logs\` and events in the Application log, also why it did not start.
+  `--service install` keeps the upgrade settings and the other flags that you give it.
+- An agent goes on renewing and working while it downloads a new release, and installs it only
+  inside the rollout's maintenance window. On Windows, `upgrade-setup` refuses a publisher key
+  that the service would refuse later, and recovery after a power cut also works where `/var`
+  allows no programs to run.
+- A copied agent key is noticed: two certificates from one cannot both be used, and administrators are told.
+- **A failed action of a host shows what it wrote.** The agent's log, the failed delivery in the
+  console and the renewal alert carry the last five lines of a failed test or reload action, at
+  most 600 bytes, with keys, passwords and tokens taken out by the agent and again by the control
+  plane. Add `"hide_output": true` to an action in the host profile whose program may print
+  something else that should stay on the host.
+- **A host proves that it holds the old key before it gets a new certificate.** When a move of
+  many sites, or a destination that you point at a scanned certificate file, takes over that file,
+  the agent signs with the key beside it. A host that only reported somebody else's certificate
+  gets nothing and raises an alert. Upgrade the agents on your hosts to use this; sites of older
+  agents wait for your confirmation as before.
+- **The agent refuses to write through a symbolic link** in place of one of sshd's files, and
+  names the file behind it. Where a tool such as Stow or NixOS puts links there, name the real
+  file in the agent's settings.
+- The agent refuses a folder that became a link on the way to a certificate or key file. A host with links by design names them in `allowed_links` in its host profile; a destination that was delivered through a link all along keeps renewing and says so.
+- A host's report of changed files counts only for destinations that name its agent, and
+  **Put back** takes the agent from the destination. A root agent no longer follows a link or
+  a second file name when it sets permissions back or wipes files. Commands that a page shows
+  quote names that came from a host or a person, and file names with control characters are
+  refused.
+- The preview of an endpoint binding says which key the site has now and which it gets
+  (`current_key`, `new_key`). A site with an RSA key gets an ECDSA P-256 key, because a host key
+  is ECDSA P-256 or ML-DSA, and the preview now says so before you confirm.
+- Moving a site to an ML-DSA certificate no longer needs an OpenSSL for the agent: the agent
+  checks the served certificate itself. The preview refuses an agent that cannot (0.7.5 and
+  earlier without `tls_probe_openssl`) and says to update it. If a host refuses the job anyway,
+  the job ends at once with the reason and the advice instead of retrying in silence.
+- A key-compromise response that is tried again no longer blocks the host's agent. When the second try to stop a listener ended
+  differently from the first, the control plane refused the host's report for good, the agent repeated it and did no other work,
+  and the server got no replacement.
+- An agent whose certificate has ended comes back. When a host was off for more than a
+  day, its agent was lost for good: it could not renew the certificate, it ignored a new
+  token, and its name could not be used again. **Enroll again** on the Agents page now
+  makes a token that brings the same agent back with its destinations and history.
+  `TRSTCTL_AGENT_CHANNEL_RENEW_EXPIRED_FOR` lets a whole fleet renew by itself after an
+  outage; it is off by default.
+- An agent that restarts in the middle of a certificate renewal finishes it. If the
+  answer was lost, the restarted agent was refused until its certificate ended, and a
+  crash between writing the key and the certificate left an agent that did not start.
+- An agent that lost the key of a renewal in the middle, for example because its host was
+  rebuilt, makes a new key and finishes the renewal. The renewal ended as failed.
+- Retry renewal works after a service refused the new certificate or a deployment
+  was not confirmed. The host kept the ended job's key and refused every later
+  renewal for that destination until someone deleted a file. A renewal that ended
+  before it changed anything on its host starts again without an operator, up to
+  three times in a row.
+- An agent whose host was rebuilt is easier to bring back. The refusal of its enrollment
+  says why instead of "status 409", a token that would be refused is not made, and one
+  request revokes every certificate that the lost host had
+  (`trstctl-cli agents revoke-cert` with `"all": true`, or the same choice in the console).
+- An agent that still has the identity of another installation joins this one when you give
+  it a new token. After a fresh start of the control plane it was refused for good, with
+  `unknown certificate authority`.
+- A renewal of an identity that was revoked or retired, for example during a
+  key-compromise response, no longer blocks the next identity's renewals at the
+  same destination: the agent releases that job's pending key even when its
+  certificate was signed. A renewal stopped by another job's key ends at once
+  instead of retrying into a refusal it cannot pass; it, and a renewal whose key
+  the host lost, now say so and point to Retry renewal, and the stuck-renewal
+  runbook starts there.
+- A host renewal that fails before installing a certificate now closes its
+  rotation as failed with no successor, so the result recovery worker no longer
+  warns about the same job every five seconds.
+- A failed renewal names the host's reason when the host reported one: its
+  configuration test refused the certificate, its reload command failed, or it
+  refused to write the files. The alert and the identity show it.
+- A failed host containment alert names the host's answer, such as a missing
+  containment binding, and links to the incident with its key filled in.
+- A containment review says whether the host can stop the listener. That is written
+  only in the host operator's own profile, so a missing binding came to light when the
+  stop failed, during the incident. **Check host readiness** asks the host at any time
+  and changes nothing there; the review and the key-compromise plan repeat its answer.
+- The NGINX containment and recovery scripts in the documentation run on macOS. The
+  recovery script used options its LibreSSL does not have, so a contained site could
+  not be brought back.
+- The deployment connectors guide includes a tested NGINX containment and
+  recovery script pair for a key-compromise response: one parks the
+  compromised site while the others keep serving, the other restores it only
+  after the replacement certificate passes name, date, key, chain and CRL
+  checks.
+- The web-server start page lists the prerequisites the shortest path needs:
+  the agent channel and its allowed host jobs, the host profile, revocation
+  links before the first issuance, and creating a CA alone. A new section
+  explains short certificate lifetimes for an evaluation.
+- The endpoint preview says what happens to the host's current certificate and key, that the replaced certificate stays
+  valid at its CA, and that every server makes its own key. The refusals for an offline root with other name constraints
+  and for adding a server say what differs and which command to run. A discovery run that waits says why in the run table
+  and on the command line. A failed renewal that was retried and verified leaves **Needs attention** and shows as
+  **Recovered** in the history. Invitations read "Invitation issued" and "Invitation accepted" in the history.
+- Host agents install ML-DSA certificates again. In 0.7.5 the check before an installation does not know
+  the keys that the agent makes for them, and the deployment ends with "Installation failed".
+- An installation that the agent refuses before it changes a file says why: which part of the
+  certificate or key it could not accept, and that nothing was changed on the host.
+- "Add agent" asks, before the token is made, whether a web server on the host gets
+  certificates from trstctl, with yes as the choice; the command it gives then carries the
+  options that let the agent take deployment work. "Open CA custody" in the CA setup opens
+  the page where a ceremony waits for its approval. `trstctl agent-trust-bundle` says that it
+  read its settings from the shell's environment and how to give it the server's.
+- A device agent whose first connection fails keeps its token: before it spends it, the agent checks that it can reach the
+  agent channel and verify its name and CA, and the message names the names the server's certificate has and the option
+  (`--server-name`). While the channel does not answer at all, the agent says so and tries again instead of ending. An agent that enrolled and never connected is in **Agents** as "enrolled, never connected", and the
+  `409` that refuses a new token names how to revoke it. **Certificate rules** shows each rule's default and longest
+  lifetime, protocols, issuing CA, allowed names and where it is used. Enrollment failures say which key was refused ("RSA-1024
+  is below the 2048 bits that this rule asks for", "the key type P-192 is not supported"), a SCEP request signed with a weak key
+  leaves a row, and the device hears the same sentence. `--check-config`, the start, **Protocols**, **CA hierarchy**,
+  **Certificates** and `trstctl-cli` (beside the answer of a command that issues a certificate) say when certificates name no
+  revocation address and which setting gives them one, and when warnings have no channel. The image without a database setting
+  says it needs an external PostgreSQL. The setup link says which part to replace, **Certificates** shows the name without
+  `CN=` sorted by expiry, zero counters are no longer red, and the card that counted "short-lived by design" is named for what it
+  counts.
+- The agent's heartbeat error "certificate signed by unknown authority" names
+  `trstctl agent-trust-bundle`, as do the web server and getting started pages. A signed audit
+  export is documented as confidential because it carries sealed secret values, with the way to
+  leave them out.
+- A throttled agent heartbeat carries a `retry-after` the agent honors, rather
+  than the agent retrying on its own shorter backoff; the lifecycle dialogs say
+  why the confirm button is disabled (the reason or note changed after the
+  review, or the name is not typed yet).
+- An agent that asks for the same work outside its role on every poll is
+  audited once an hour (per role set and refused set) instead of once a
+  minute; a stand-in relay wrote 86 identical `agent.jobs.role_refused` events
+  in an hour.
+- Enrolled agents are no longer refused heartbeats with `ResourceExhausted`.
+  Agents wait 80 to 100 percent of the hinted interval between heartbeats, and
+  the control plane now sustains that cadence instead of draining a healthy
+  agent's burst in about half an hour.
+- The installation check is also available as `trstctl-cli connector target
+  installation-preview`, `installation-check` and `installation-status`.
+- A refused local reload or check command names the program a symbolic link
+  resolves to, so the profile can use that path.
+- The server log records failed agent jobs and host certificate requests that were
+  not signed, with the reason. The notice that a renewal recovered no longer says an
+  operator accepted the old certificate when a retry installed a new one, and a
+  failed configuration test names the command that shows the service's own message.
+- An agent that enrolled and has not reported yet is listed, and takes no place in the tenant's
+  quota until its first heartbeat. Its enrollment alone counted, so a new agent passed a quota
+  that was full.
+- One job report that the control plane cannot record no longer stops an agent. A report whose
+  records are gone or conflict is refused for two minutes, then its job ends as
+  `result_not_recorded`, the signed report is kept, and an alert names the agent. An agent whose
+  report is refused for 15 minutes for any reason sets it aside, intact, and goes on;
+  `--set-aside-pending-report` takes such a report too.
+- The jobs that an agent holds end when it is offboarded, and all but its renewals when its last
+  certificate is revoked. Its destinations stayed blocked. The error that a replacement cannot
+  start names the job, the agent, since when it waits and the command that ends it: `trstctl-cli
+  agents end-job AGENT JOB --reason "..."`. A job is not offered again, because its effect may
+  have happened, and one that an agent may still run cannot be ended.
+- A stop action that fails says how it ended (exit status, timed out, could not start), and where
+  on which host its output is.
+- An agent's page lists the jobs that it holds and has not reported, with when each began and when
+  its lease ends. A person who manages agents ends one that its agent can no longer finish, with a
+  reason. `trstctl-cli agents list` returns them as `held_jobs`, and the sites of each agent as
+  `sites_served`.
+- An upgrade campaign that has sent no ring can be cancelled, in the console or with `trstctl-cli
+  agents upgrade-campaign cancel`, so that another can be opened.
+- A machine that sleeps no longer loses its agents. The agent, the Kubernetes issuer controller
+  and the control plane's agent channel renew their own certificates by the wall clock: they used
+  to count only the time awake, so a laptop that slept over night, or a virtual machine that was
+  suspended, could wake up, wait for hours and see the certificate end first.
+- `GET /api/v1/identities?agent=` needs `agents:read` too, and the jobs that an agent holds leave
+  out the name of an identity (`identity_hidden`) for a caller without `identities:read`.
+- An agent is back about half a minute after its control plane. The wait between its tries is at
+  most 30 seconds, spread so that a large fleet does not return in the same second; it grew to two
+  minutes. The log says that the agent waits for the control plane and when it tries next.
+- After a restart or a restore of the control plane, an agent counts as offline from that start at
+  the earliest, and not from the heartbeat that the backup holds.
+- Two lines in the agent's log about a report that the control plane did not take say what happens
+  next: the job is offered again.
+- A pending host key that no job can use no longer refuses every renewal of its target. The agent
+  sets it aside, keeps it on the host for 30 days and says so in its log. A key whose certificate
+  can still be installed stays.
+- The Linux agent package ships a drop-in that runs the agent as root for a web server that runs
+  as root: `sudo /usr/lib/trstctl-agent/enable-root` switches it on, and `--off` switches it off.
+  `User=root` alone could not read the agent's own state or reload the web server.
+- A destination whose path lies outside the folders that the host's agent may write in is refused
+  when you preview it, with the allowed folders and how to add one. The agent reports its folders
+  with its heartbeat; an older agent changes nothing.
+- The agent install command uses `server.public_origin` when the console is open on a loopback
+  address, and says so when none is set.
+- The listener check speaks SMTP, IMAP, POP3 and LDAP StartTLS as well as PostgreSQL and MySQL,
+  chosen by the port or by the destination's new `verify_protocol` setting.
+- An action in the host profile can name the environment variables that its program needs (`env`),
+  for example `PGDATA` or `HOME`. The profile must then be writable by nobody but its owner, and
+  unreadable for others if it holds a password. The guide has complete profiles for PostgreSQL,
+  RabbitMQ, Postfix with Dovecot, HAProxy, MySQL and Tomcat.
+- When a management interface refuses the password of a reload action, the agent waits 5, then 15,
+  then 60 minutes instead of trying every half minute, which could lock the account. A changed
+  password file is tried at once.
+- A refused path is named together with the rule that refused it, or with the account that may not
+  write there.
+- A key whose file is reserved for a service's group can be destroyed after a compromise. The
+  reservation stopped it.
+- An agent sends an inventory report again when the control plane could not take it, for about 18
+  minutes and without another scan. It gave up after three tries, and an SSH, MCP or cryptography
+  report was lost at once.
+- A renewal that an agent of 0.7.5 or earlier cannot finish says so on the identity, on Home and
+  in the alert, with the host and how to replace its agent.
+- A host cannot vouch for itself: only your own authorities, certificates that a person imported
+  and the chain of a connected external CA check the old certificate of a site, and the proof is
+  asked for wherever a scan reported a file of the destination.
+- A purge looks at every file of a destination, and says for each of them what it did.
+- An agent renews Apache, Dovecot, HAProxy, NGINX, Postfix or PostgreSQL without running as root:
+  `sudo /usr/lib/trstctl-agent/allow-service <service>` gives it one folder and two units, one
+  that checks the configuration (for PostgreSQL, that the server would load it) and one that
+  reloads the service. Files of a group with rights over the machine get the agent's group, and
+  `--off` takes both away and gives the folder its permissions back. An agent that runs as root
+  has full control of its host, and the guides say so.
+- Offboarding an agent names the sites that only it serves, in the console and on the command
+  line. Removing the package undoes what gave the agent rights, and says what stays.
+- Files with private keys that an interrupted delivery left behind are wiped and removed at the
+  next start of the agent, and by the purge of a compromised key.
+- A trust job that is sent again no longer keeps the root of the run through a rollback.
+- The agent reads its trust stores again after each job and at its rescan interval, not only at
+  its start.
+- **A host that refuses an installation shows at once** on Home, on the certificate and on its
+  page, with the reason, and the owners get one notice after the second refusal, or at once when
+  the agent will not try again. "Last renewed by" names only an agent that installed a
+  certificate.
+- The agent names every file that it cannot replace, with one command that repairs all of them. It
+  never tells you to add it to a group with rights over the machine.
+- An offboarded agent says once what to do and stops asking. It registers again under a new name
+  without a reinstallation. The preview of an offboarding says why it cannot name sites.
+- **A certificate or key file that somebody deletes, moves, replaces or opens to more accounts is
+  reported within about a minute**, by mail to the owner and the team, on Home, at the destination
+  and at the certificate. One button, or `trstctl-cli hosts files put-back`, puts it back: the
+  same certificate where the host still holds its key, a new key and certificate where it does
+  not. `hosts files release` hands a file over to something else. A file is watched from its next
+  delivery on after the agent is upgraded.
+
+### Discovery and inventory
+
+- A certificate transparency source saved with the other discovery sources is polled without a
+  second step, every 5 minutes, without a schedule of its own to create.
+- A scan now reads a server that has moved to an ML-DSA certificate, with no OpenSSL needed. The
+  run is no longer `partial` for that site, and the new algorithm and key exchange group show in
+  the list of cryptography and on the readiness page.
+- When a scan reads another certificate at an address, and no other place shows the old one any
+  more, the old record says where and when it was replaced, links the new certificate, and leaves
+  the counts of expired and soon-ending certificates. One target that failed in the same run does
+  not prevent that. The new certificate shows the old owner as a proposal; it has no owner until a
+  person accepts the proposal. A certificate that a later scan meets again is active again.
+  Long-expired certificates that a scan still finds in service keep their names and place when
+  privacy retention runs.
+- The ownership list shows one record for one certificate, with the other places it was found
+  below it. A private key file is listed as a private key, not an SSH key, and a scan that finds
+  three SSH host keys reports three discoveries.
+- A network scan that meets a certificate where trstctl installed it, or one that a protocol client or a cluster enrolled for and
+  renews, reports it as managed, so a renewal no longer comes back as a new unmanaged finding. A copy at another address stays
+  unmanaged. The Risk page and the message at the end of a scan no longer count the end of a certificate that is renewed in time.
+- One host can no longer spoil a scan of many. An SSH server that holds several host keys does not make the whole
+  scan through an agent fail; a certificate with hundreds of long names is recorded with the first names and their number;
+  a dry run through an agent ends. In a message about a scan every name stays on its own line, Slack and Teams show one
+  finding to a line, and PagerDuty and text messages get a summary within their limits.
+- A certificate that a network scan or a host agent found carries its names, key algorithm and size and signature
+  algorithm (`key_bits`, `signature_algorithm` in the certificate list and the cryptographic inventory), so RSA-1024 and
+  SHA-1 are rated weak even when the certificate bytes were not kept. A certificate seen again takes what the first
+  record left empty. Discovered certificates enter the cryptographic inventory with the agent that saw them
+  (`observed_by`, `observed_at`) and key files with a finding are listed, an Ed25519 host key and an encrypted key too.
+- A certificate you installed by hand can enter managed renewal. The enrolled
+  host agent confirms the installed certificate, its matching key and the chain
+  served on three fresh connections, without changing the host. You choose
+  whether renewals keep your key, with automation off, or let the host create a
+  new key. Renewal never replaces a requester's key without that choice. The
+  inventory shows a verified installation as served.
+- Discovery recognizes the certificates trstctl manages on a host. When the
+  enrolled agent reports a destination's certificate file holding the certificate
+  trstctl delivered, restored or verified there, the finding is recorded as
+  managed by that identity, with your own CA certificate in the same file. A
+  copy elsewhere stays unmanaged.
+- The host agent scans its certificate directories again after finishing host
+  jobs and every `--inventory-rescan-every` (default `6h`), so discovery no
+  longer shows a certificate a renewal replaced until the agent restarts.
+- Replacing a certificate that trstctl found starts from that certificate. The link led
+  to an empty form; it now brings the name, the owner and a command that asks for every
+  name and address the old one covers, and offers to let an agent install and renew the
+  new one.
+- Importing a certificate that the inventory holds says so: the answer has `already_known`,
+  the owner it `owner_kept` and, when the import named another owner, `owner_change` with the
+  command that changes it. The owner is not replaced silently.
+- The inventory records every name of a certificate that an external authority signed, also IP
+  addresses, mail addresses and URIs, so a search for an address finds it.
+- A certificate that two CT logs hold, or as precertificate and certificate, raises one alert that names the logs.
+- A discovery run on the control plane may take as long as it needs, up to 16 minutes.
+  Every run was cut off after 25 seconds and started over, so a CA or cloud account with
+  hundreds of certificates, or a large source repository, never finished. Scans for
+  privileged accounts get their two minutes as well.
+- A new start page, "Certificates you already have", walks through finding an
+  existing estate, owners with a primary person and backups, personal expiry
+  requests and keeping your own CA, with the settings that path needs. The
+  personal expiry docs now say who is asked for person and team owners and which
+  permission a responder needs.
+- A scan closes a finding as managed only for a certificate that trstctl issued, and only where it
+  belongs: at the endpoint that trstctl installed it to, or, for a client's certificate, at the
+  one address where it was first seen. A second address stays an open finding that names the
+  first, and opens the first again; an address that a person accepted stays accepted for the
+  client's next certificates. A claim opens again when the certificate is revoked or has ended. A
+  cluster controller's report no longer claims a certificate that trstctl did not issue.
+- The Certificate Transparency monitor no longer stops reading a log because the same certificate
+  was already alerted for another log.
+- A certificate that only a scan knew, and that a complete later scan of every place where it was
+  found no longer lists, is `not_found`: it is out of the counts of active, expiring, unowned and
+  renewed certificates, raises no warning, and stays in the inventory with where and when it was
+  last seen. A scan that lists it again makes it active.
+- A root that a host's trust store holds is `trust_anchor` and counts nowhere, unless a network
+  scan meets it at an address. The upgrade brings the roots that are recorded already to that
+  state.
+- A scan of a host's files recognizes the file that trstctl's own agent wrote at that place, by
+  certificate and path, and the certificates of your own certificate authorities in any chain
+  file, so neither is a finding that needs a look.
+- Discover shows the findings that need a decision first. Closed findings are a choice away, and
+  the roots that your hosts trust are a line of their own with their count. The list of findings
+  takes `state=open|closed` and `exclude_kind`.
+- A finding says which other sources found the same certificate at the same place
+  (`same_certificate_sources`), and the declared segments have a list (`trstctl-cli discovery
+  segments list`).
+- A copy of a certificate and its key on another host, at the same path, is no longer taken for
+  the file that trstctl installed. It stays an unmanaged finding, because a private key on a
+  second host is what you want to hear about, and the renewal does not reach the copy.
+- The review of an import with many unknown column names compares each name once for the file and
+  not for each row, and a name longer than 40 characters not at all.
+- Home counts the certificates and identities in use. A certificate that a renewal replaced or
+  that was revoked, and an identity that was retired, no longer count.
+- The roots that a host trusts are no risk of yours: the Risk page and the message at the end of a
+  scan leave them out, a scan of a certificate folder skips the operating system's own trust
+  store, and the agent command in the console lists those roots only when you tick the option
+  under it.
+- The temporary certificate that a new web server needs before its first real one is called
+  superseded, not "not found", once trstctl has installed its own in the same file.
+- An import preview calls a row incomplete for a missing folder policy only when the file names
+  folders, and it takes an address of the form first.last@ for a person.
+- A discovery source can be changed: **Edit** on the page, or `trstctl-cli discovery sources update`.
+  Its runs and findings stay with it, and credential references that no read shows are kept.
+  Creating a source with the name of another one no longer changes that one; it is refused with a
+  hint to the update. The same source again returns the saved one, and adds the permission to prepare
+  deliveries when the caller has it. Terraform changes and renames a source where it is.
+- A scan run ends when its report is recorded. Recording a large report took longer than the agent
+  waits, and the run stayed `running` until the agent sent the report again.
+- A scan refuses RSA keys above 8192 bits before it computes with them, so a hostile server cannot
+  keep a scan busy. A certificate that vanished from a file is called replaced only when trstctl
+  keeps that file on the same host.
+- A certificate's page lists only the places that hold it now, says when each was last read, and
+  counts the ones it does not list. A file or key that a complete scan no longer finds leaves the
+  page.
+- **Read from** an address says when the name leads to a private address, and asks once whether to
+  read from exactly that one (`trstctl-cli certificates recover-der`, then the same with `--yes`).
+  It used to answer "unreachable".
+- SSH keys show the comment of their file, and the findings list and the search of the console
+  find a key by it (`q`).
+- A large JSON export with other unknown field names in every row is reviewed at once instead of
+  after half a minute.
+- The Certificate Transparency watch says why a run failed, accepts the CA certificate of a log of
+  your own, names the serial and the next step on each finding, and alerts the owner of the name.
+- An access key that was never used reads **Never** and comes first among the unused.
+- A cloud discovery source that names its credential with `secret://` is refused when it is
+  entered, because those sources read the server's environment. Until now every run failed.
+- A report of a host can no longer say what an address on the network serves. Only a scan of the
+  network can.
+- The alarm about a certificate that nobody ordered always reaches those who watch, and on top of
+  them every owner of a name in it.
+- An incomplete inventory of a host names the first entries that the agent could not read.
+- A discovery source can be deleted, with what it found or without. The same object that two
+  sources find is listed once, and a cloud source that cannot connect is not shown as ready.
+- The pages about AWS, Azure and Google list the rights that each task needs, with roles to paste.
+
+### Enrollment protocols (ACME, EST, SCEP, CMP)
+
+- A CA outage no longer uses up the renewals of a device certificate.
+- CMP answers a message of another type (`kur`, `ir`, `cr`) with a CMP error message that says only
+  `p10cr` is served. The console and the docs verify CMP replies with `-trusted` and the issuing CA
+  certificate instead of `-srvcert` with the SCEP certificate.
+- CMP and SCEP now answer under the CA that signs your devices. When the default rule binds a managed CA
+  (`managed_ca_id`), the CMP response-signing certificate and the SCEP registration certificates come from it, the CMP reply
+  carries its chain, and `GetCACert` returns it, so `openssl cmp -trusted <your root>` and a SCEP client that trusts only
+  that CA can check the answers. The signer keys do not change. A CA that cannot vouch for them for a full renewal period
+  leaves the platform issuing CA in that role, and **Protocols** says so. A request without its protection certificate or
+  without its intermediate gets a diagnosis of its own that names `-extracerts`. A refusal for the protection certificate or
+  the names is a signed CMP error message with a failure code and a short text, in an HTTP 200 answer, instead of a bare
+  `400` or `403`. `TRSTCTL_PROTOCOLS_CMP_RENEWAL_ENROLLMENT_PROTOCOLS` is in the reference, and the list adds to `cmp`: a
+  certificate that CMP issued can always renew over CMP.
+- A CAA record is read from the validation resolver that you configured, no longer from the
+  system's, and a lookup that fails refuses the order. That resolver has to answer for the parent
+  zones of your names too.
+- ACME can validate names on your own network. `protocols.acme_validation.private_cidrs` lists
+  the private or loopback networks that HTTP-01 and TLS-ALPN-01 may connect to, and
+  `protocols.acme_validation.resolver` names a DNS server for those lookups. Both are off by
+  default; link-local and cloud metadata addresses stay refused. A failed validation tells the
+  operator the full cause, including the refused address and the setting that allows it; the
+  client hears what a public address answered. The readiness plan names the limit, and the
+  [page](docs/features/acme-and-dns.md#acme-for-a-private-network) has a lab with certbot for one
+  machine.
+- EST renewals over mutual TLS compare the characters of the subject and not their encoding, so an
+  `openssl req` that writes the common name as UTF8String renews a certificate that has it as
+  PrintableString. The row for a real mismatch names what differs.
+- A refused SCEP challenge leaves an audit decision, a count on `mdm scep status` (`denied`,
+  `replay_rejected`) and a row under **Protocols → Enrollment failures** that says whether it was reused, expired or
+  unknown. Name-outside-the-profile (SCEP) and plain bad request or missing trust anchors (CMP) now
+  have rows that say so instead of "could not be placed".
+- `protocols.scep_plain_http` serves SCEP on the plain-HTTP publication listener for clients that
+  speak SCEP only over http. Off by default; nothing else of the API is on that listener.
+- The SCEP connection check says which CA answers (`GET /api/v1/protocols/scep/issuer`): the CA that signs your devices, or
+  the built-in issuing CA and why. CA authority and issuance answers keep the leading zero of a serial number. An automatic
+  PAM review rule that approves its author's own request records the operator's reason, or who approved alone and why. The
+  CSI drivers and the co-sign server stop within two seconds of an open call. A token that may not issue gets a 403 that names
+  `certs:issue` from the CSR approver, and the issuer reports it as a refused token.
+- An unknown client certificate on the EST mutual-TLS listener appears in Enrollment failures (at most six records per source
+  and sixty per minute). A `TRSTCTL_` variable that no trstctl program reads is named at the start and by `--check-config`,
+  with the closest name that one reads. The SPIFFE card on **Protocols** loads without a click, counts the host agents that
+  serve entries, and lists each entry with the serial number, end and agent of the newest certificate fetched for it.
+  The documentation says which settings need a restart, where `sscep` comes from, what to do when port 80 is taken, and has
+  one recipe for a workload on a host with the agent's socket.
+- An operator can revoke the CMP and SCEP response certificates that a managed CA signed; new keys follow under the same
+  CA. When that CA itself is revoked or retired, the platform issuing CA takes over. `revocation compare --apply` names each
+  certificate that the server refused to revoke and then exits with 1, and it compares every record that has the serial number.
+- A SCEP message with a weak signing key leaves a record only after its signature verifies, and at
+  most a few a minute. Limits per source count an IPv6 client as its /64, and rows of failed
+  enrollments no longer multiply with the host name that a sender puts in a request.
+- The DNS-01 preflight reads the CNAME of a delegation, and every lookup of a validation (the
+  challenge, the delegation and CAA) asks the same resolver and names it in the answer.
+- A DNS update is never sent unsigned: a TSIG key without its secret, or a secret without the
+  key's name, is refused with the field to correct, and so is a secret in the wrong field.
+- Domain validation asks for exactly the name that is being proved. The resolver of the host also
+  tried the name with the search domains of the machine, in a Kubernetes pod even first, so a
+  record or a service in one of those could prove a name that it does not belong to. This holds
+  for http-01, tls-alpn-01, dns-01, dns-persist-01, delegations and the sender checks of S/MIME
+  enrollment. A host of one label, such as `fileserver`, still uses the search domains.
+- `protocols.acme_validation.resolver` now also answers for dns-persist-01, which asked the
+  system's resolver before.
+- Publishing and removing a validation record no longer undo each other, and a value that another
+  client adds to the same record set survives with Route 53 and Azure DNS.
+- A device that lost the answer to a renewal renews again, with the same request or with a new
+  key, at most five times for one certificate.
+- The client for small devices (`clients/embedded`) speaks TLS with a pinned CA, enrolls with a
+  one-time token or over EST, and renews with its own certificate.
+- The readiness check of ACME follows the certificate rule that a client's credential is pinned
+  to. It said "not ready" when the default rule was for something else, although such clients got
+  their certificates.
+
+### Kubernetes and workloads
+
+- A hop of an agent delegation may no longer leave out the `audience` that its parent names: such a request is refused,
+  and a receiving service refuses a chain of that kind, also one issued before.
+- Agent delegation: a request that cannot succeed is refused at once with a sentence that names the hop; one that fails later ends as `refused` with its reason and no longer delays other requests. New: `agent-delegation issuance wait`, and a check for receiving services (`agent-delegation verify`, `POST /api/v1/agent-delegation/verify` with the right `agents:verify`, a test vector).
+- **An agent ID belongs to one workload.** The broker gave an identity under any `agent_id` to
+  every caller that could prove some workload. An ID now belongs to the workload that used it
+  first, or that you registered (`trstctl-cli broker agents register`). After the upgrade, run
+  `trstctl-cli broker agents list`: an ID whose earlier certificates name more than one workload
+  is `waiting`, issues nothing and publishes no key until you register it. A new ID may hold only
+  letters, digits, dots, dashes, underscores, colons and `@`. Under `ca.governance_mode:
+  regulated` only registered IDs are issued (`agent_broker.require_registration`). A policy of the
+  broker is asked once, after the proof is verified, and not a first time without
+  `attested_subject`.
+- **Some SPIFFE IDs are written differently.** A token exchange of a subject with a colon, `@` or
+  other punctuation gave an ID that SPIFFE libraries refuse. Such a subject now reads `esc.` with
+  `_` and two hexadecimal digits for each such character, for example
+  `spiffe://example.org/machine/oidc/esc.oidc_3amia_40corp.example`. Attested, ephemeral and
+  broker identities that held `trstctl-hex-...` use the same form. A receiver that compares such
+  an ID needs the new value; a plain name such as `ns/qa/sa/web` is unchanged. An approval of a
+  short-lived credential for such a subject that waits at the upgrade has to be asked for again.
+- **A shared issuer needs a bound.** An `oidc` or `jwt` login method for GitHub Actions,
+  GitLab.com, Google, a common Microsoft endpoint, HCP Terraform, Buildkite or CircleCI without
+  `bound_subjects` or `bound_claims` stops the start: it let every customer's jobs of that
+  platform log in. So does a subject pattern that does not write your own name out in full
+  (`repo:your-org*`). Add, for example, `bound_subjects: ["repo:your-org/your-repo:*"]`, and check
+  with `trstctl --check-config`. A `principal_prefix` may hold only letters, digits, `.`, `_`, `:`
+  and `-`.
+- A login method for an issuer that many customers share (GitHub Actions, GitLab.com, Google and
+  others) counts as bound only by a claim that names you, such as `repository_owner`; `trstctl
+  --check-config` says which ones are not. `azp`, `job_workflow_ref` and an `email` at a domain
+  that everybody shares do not count alone. Where two trust sources have the same issuer, a
+  registration of an agent ID names its `trust_source`. Import an authority certificate again if a
+  scan had seen it before you imported it.
+- **Microsoft's `appid` alone no longer bounds a shared issuer.** Add `tid` or `oid`.
+- A Kubernetes cluster with thousands of certificates is reported again. The controller lists only the newest
+  ready request of each cert-manager `Certificate`, and a list of more than 2,000 entries is sent in turns
+  with the failure code `too_many` and the number of objects, instead of the control plane refusing the whole
+  report. The event log records only what changed in the lists of requests and certificates, so a large
+  cluster that renews many certificates no longer grows it by the whole list every time.
+- A refused issuer token no longer fails silently on Kubernetes. When the control plane answers
+  the controller's token with 401 or 403, the `ClusterIssuer` or `Issuer` is `Ready=False` with
+  reason `TokenRefused` and a message that names the Secret and the command that makes a new
+  token. Each waiting `CertificateRequest` and `Certificate` carries the message (nothing is
+  marked failed), the controller logs one line when this starts and one when it ends, and
+  Workloads and the command line show `token_refused` instead of `controller_error`. A new
+  token in the Secret is found within half a minute after the kubelet delivers it. The
+  controller manifest passes `--bridge-signer-token-secret` to name the Secret.
+- A `Certificate` whose issuer is missing or cannot sign says so. Its `Ready` condition names
+  the issuer it asks for (`IssuerNotFound`, `IssuerNotReady`), and one event on the object says
+  the same, so `kubectl describe` shows it. Apply the updated `rbac.yaml`: the controller needs
+  `create` on `events`. A Secret that the controller may not use is tried again every 15
+  seconds, not after a back-off of minutes, and the message says so.
+- A trstctl `Certificate` the Kubernetes controller cannot issue now reports
+  `Ready=False` with the reason (`SecretAccessDenied` names the Role that fixes
+  missing Secret rights in a workload namespace) and a controller log line,
+  instead of being dropped silently.
+- The Kubernetes issuer controller renews its own certificate and shows as connected on
+  the Agents page. It never renewed it, so from the second day on a restart of the
+  control plane ended its cluster's posture reports and trust rollouts. **Give the
+  controller a new token when you upgrade it**
+  ([how](docs/guides/kubernetes-agent.md#how-the-controller-runs)).
+- A Kubernetes request that names no duration (`spec.duration`, `spec.expirationSeconds`) takes the `default_validity` of the
+  CA's profile, cut to the issuer's `ttlSeconds`; with no profile default it stays 24 hours. An older control plane signs 24 hours.
+- Agents in the same Kubernetes cluster connect to a Helm installation without edits. The
+  chart's network policy kept them out, and its HTTPS certificate lacked the Service's
+  name. The chart now admits the namespace `trstctl-agents`
+  (`agentChannel.inClusterNamespace`) and sets the name of the agent channel and
+  `TRSTCTL_SERVER_TLS_INTERNAL_NAMES` itself, and `trstctl agent-trust-bundle` prints what
+  the agents must trust. **An installation that uses the built-in HTTPS certificate gets a
+  new one with these names at its first start**; replace the copies that browsers, agents
+  and command lines trust (`trstctl server-certificate`).
+- trstctl's own Kubernetes `Certificate` objects are shown under **Workloads**, at
+  `GET /api/v1/kubernetes/certificates` and with `trstctl-cli kubernetes certificates`,
+  with the reason when one is not ready. The controller no longer reports a certificate as
+  failed because another client changed the object in the same moment, and an issuer says
+  when its `ttlSeconds` is too short for a pod that mounts the Secret.
+- The [steps to connect a cluster](docs/install.md#kubernetes-agent) are one tested path,
+  from the network policy to the first certificate, and CI follows them word for word. They
+  mounted the operator's own token in the issuer controller and left out the issuer.
+- The agent on a Kubernetes node stays within its memory limit. It prepared the sandbox for
+  deployment jobs, which it never gets, and was stopped for its memory again and again. An
+  agent on a web server uses the same memory as before.
+- The node agent DaemonSet tolerates the control-plane taint, so control-plane nodes run an
+  agent. The README says how to leave them out.
+- The Certificates page tells trstctl's own `Certificate` objects from cert-manager requests:
+  `kubernetes_provenance` has `source` (`cert-manager` or `native`), and the console says
+  **Kubernetes Certificate renewal observed** for the second.
+- The host agent's SPIFFE socket serves `FetchJWTBundles`, with rotation, so go-spiffe's JWT source and spiffe-helper work.
+- The host agent's Workload API keeps the X.509 stream open. It sends the new certificate at half
+  of the old one's life, and a client that reconnects gets the certificate that is still good, not
+  a new one: a stock client that reconnected every second used to cause an issuance each time.
+  `FetchX509Bundles` stays open on both sockets and `FetchJWTBundles` on the control plane's own
+  socket; the agent does not serve `FetchJWTBundles` yet.
+- Stopping the control plane ends open Workload API streams after 2 seconds, as the host agent
+  does. A client that held a stream open kept the control plane from stopping for minutes, and a
+  second start failed with "the embedded event store is in use". The agent channel stops the same
+  way, and an open terminal read in the console ends at once.
+- Certificates that workloads get by attestation and the credentials of brokered agents are meant to
+  end, like just-in-time certificates. They no longer count as expiring, expired, without an owner or
+  in need of action, and they never warn; the health view counts them as `expected_ephemeral`.
+- The Workloads page no longer calls urgency unknown on an installation without SSH
+  certificates, and names the checks that it could not read. The setup step for the
+  deployment key backup shows the commands for a Helm install.
+- **Workloads** no longer counts every host without a Workload API socket as needing
+  attention: most agents are there for certificates and serve none.
+- A SPIFFE Workload API socket path longer than the system allows is refused by
+  `--check-config` and at start, and activating the evaluation protocols binds the
+  socket first: a socket that cannot open answers 409 instead of stopping the
+  server. The refusal of a symbolic link such as macOS's `/tmp` names the real path.
+- A cert-manager request that no approver approved gets a warning event after a minute, on the
+  request and on its Certificate, and the console lists it as waiting for an approver.
+- A trstctl Certificate whose Secret the controller may not write is tried again every 15 seconds,
+  as its message says. It was only tried again when somebody changed it. The message gives the two
+  commands for one namespace.
+- The pods of the chart's backup and restore jobs, which mount the signer's key store and the
+  backup key, have a network policy of their own: nothing may reach them, and they reach DNS,
+  PostgreSQL, NATS, the object store and the isolated signer only. The isolated signer admits
+  them, so a restore can finish. Set `networkPolicy.objectStore.port` or
+  `networkPolicy.egress.extra` when your object store or database is somewhere unusual.
+- An API token can be limited to one certificate authority and one rule: `trstctl token create
+  --ca <id> --profile <name>`, or `authority_id` and `profile_name` on `POST
+  /api/v1/access/api-tokens`. Only a token whose scope is exactly `certs:issue` can carry the
+  limit. It issues from that authority under that rule and does nothing else. The Kubernetes steps
+  now make a rule and a limited token for the controller, so whoever can create a `Certificate` in
+  the cluster cannot get a name that the rule refuses.
+- `Issuer` and `ClusterIssuer` of trstctl take an optional `spec.profileName`, which every request
+  of the controller names. A refusal by the rule shows in the object in the rule's own words. The
+  controller asks again when the object changes, and at its regular check of every object.
+- The Secret that cert-manager writes now has `ca.crt`: the controller fills `status.ca` of the
+  `CertificateRequest` with the last certificate of the chain.
+- The workload page lists the connected Kubernetes clusters and their last contact at its start.
+- The Kubernetes pages name the resources in full (`clusterissuers.trstctl.com`), say that
+  cert-manager issues nothing without an approver, what nginx does when its Secret changes, and
+  that `kind load docker-image` cannot load an image pinned by digest.
+- With `networkPolicy.enabled`, the pod that checks the settings before a chart upgrade has a
+  network rule that lets nothing in or out.
+- Agents of the broker can be registered, changed, released and withdrawn (`trstctl-cli broker
+  agents`): the workload, the scopes, the longest lifetime and who may ask. One command withdraws
+  every certificate and key of an agent and names the agents that it asked identities for. The
+  preview of the broker answers what the request would.
+- `oidc` and `jwt` logins take `bound_subjects` and `bound_claims`, also for the token exchange. A
+  refused login or exchange records the issuer, the subject and the claim that did not match,
+  never the token. The system page names a login method without a bound.
+- A Kubernetes trust source can name the service accounts that it accepts. The console changes,
+  tests and switches off trust sources. A proof that is used twice is refused as a used proof; the
+  answer spoke of the Idempotency-Key.
+- The Workloads page says when no Kubernetes cluster is connected. It showed "Loading" for ever.
+- A Workload API identity is on record and can be revoked and held, in the console and with
+  `trstctl-cli workloads identities`. Host agents stop serving a removed, changed or revoked
+  identity at their next heartbeat. Its lifetime can be set from 5 minutes to 24 hours
+  (`protocols.spiffe.x509_svid_ttl`, or for one entry).
+- `trstctl-cli agent-delegation build` signs a delegation chain from a small file, and the guide
+  runs from the first key to the receiving service. Chain-bound issuance refuses an agent ID that
+  the agent broker holds for another workload.
+- An agent ID belongs to the trust source that verified its workload, so two clusters that call
+  themselves by the same issuer no longer share IDs. Giving an ID to another workload ends the
+  access runs and privileged sessions of the former one.
+- Revoking a machine identity revokes every certificate of it that is still valid, also one that
+  was handed out meanwhile, and the second certificate of a hybrid pair. That one now names its
+  revocation list.
+
+### Notifications and ownership
+
+- A notice shows a reader only the certificate facts that their rights let them read.
+- Notices about a certificate say its names, where it is installed, the CA and the owner.
+- Mail, Slack, Teams, webhook messages and ticket notes call people, certificates, identities and sessions by name instead of an ID, and lead to the page to act on. A person makes the key for their own assistant under **My access keys** (reading only by default; an administrator can allow proposals or switch it off).
+- **Enterprise: ServiceNow stays right by itself.** After a renewal, revocation, retirement or
+  rollback, trstctl updates the certificate's configuration item, reads it back, never writes a
+  field of yours, and asks before it writes over an edit (see
+  [Keep ServiceNow's configuration database right](docs/features/servicenow-sync.md)). The
+  certificate export and the reading of owners stay free.
+- A scan sends one message for all its urgent findings, not one for each: how many are urgent, the ten worst in the
+  order of the Risk page with place, reason and owner, and where the rest are. Each owner gets one message; a finding
+  already reported that did not get worse is not reported again. A later scan that finds a certificate that trstctl did
+  not issue and the inventory did not hold lists it under "New and not from trstctl"; a network source can turn that
+  part off with `new_certificate_alerts: false`.
+- A ServiceNow ticket that trstctl opened can be closed from trstctl: `trstctl-cli itsm
+  servicenow tickets close <id>` (or `POST /api/v1/itsm/servicenow/tickets/{id}/close`) resolves it
+  at the instance it was opened at, through the outbox. The documentation now says which tickets
+  open and close by themselves: a ConnectWise target does, ServiceNow does not.
+- Expiry mails and chat messages name the certificate (name, place, end, serial number) and carry
+  a link. With `server.public_origin` set the link is the whole address; without it the message
+  says which page to open and what to look for. A long file path in a scan mail keeps its
+  beginning and its file name.
+- When a server refuses its new certificate, the owner of the old one is asked by name before it ends. Until now only the
+  team heard of it, with the wrong hint to check the contacts. The request says that a server did not take the replacement, passes to the
+  backup like any other, and ends when the server serves the new certificate. The time to answer is shared equally between the owner,
+  the backups and the team, and a request passes on within seconds of its deadline instead of up to a minute later.
+- A notice that has no notification channel yet waits instead of failing. It uses no attempts,
+  goes out when a channel is added, and ends as failed after 14 days with
+  `notification_no_channel_expired`. It no longer sat in the dead letters after about three minutes.
+- A revoked certificate that a site still serves and that then expires gets one more notice to
+  its owner (kind `certificate.revoked_in_service`, "expired while still in service"), and the
+  identity's page says so. Times in expiry notices are in UTC and say so, as in
+  "not after 2027-01-19 19:36:06 UTC".
+- An expiry warning no longer arrives for a certificate that is being installed for the
+  first time.
+- The warning before a certificate ends is about the one in service. When a new one was
+  signed and never installed, nothing warned about the old one that clients still saw.
+  Alert emails also give the time of day.
+- A "renewal recovered" notice (`identity.renewal_recovered`) follows a renewal
+  failure once the identity is deployed again, by a retried renewal or by an
+  operator who accepted the serving certificate, so an operator watching mail
+  learns the incident ended.
+- The expiry alert reads the alert sweep's time, like every other stage of the
+  sweep, instead of the wall clock, so a sweep at a given time alerts exactly
+  the certificates inside the window at that time.
+- An expiry notice's details show the certificate's whole case history in order
+  (team notice, personal request, escalations, handoffs, reopenings, recovery)
+  with delivery and response states; `GET /api/v1/notifications?expiry_case=`
+  returns the same list.
+- A mail that fails says why: `notification_mail_unreachable`, `_name_not_found`, `_tls_refused`, `_sign_in_refused`,
+  `_recipient_refused` or `_refused` (the console shows a sentence and what to check; the relay's own text is not stored).
+  A personal request no longer shows the owner's ID.
+- The log says once an hour per tenant that an alert has no channel to go to, and not for
+  every alert. A renewal that waits because something else changed it at that moment no
+  longer logs an error.
+- Ownership counts are right for large estates. The inventory reads up to 50,000 records of each kind (it was 10,000), and
+  every answer that counts it (`record_summary`, `without_owner_by_kind`, `owners unowned`, `owners attribution`, the
+  ownership page, the MCP summary) says when a kind was cut: `complete: false`, `truncated_sources` and a `notice`. The
+  device list of MDM counts failed, unobserved and at-risk devices over up to 50,000 devices and says "the first 25 of N".
+  The Provider activity list loads older rows with **Load older activity**.
+- A certificate that an upstream CA issues through trstctl takes its owner from the request (`owner_id`), then from the
+  certificate it replaces, then from the profile's `default_owner_id`.
+- The certificate list shows and filters the enrollment path, and the owner line says which of
+  application and environment the owner lacks. `trstctl-cli owners assign` accepts a certificate's
+  bare ID as well as `certificate/<id>`. The Create root CA dialog starts the ceremony it needs.
+- Each count of records without an owner says what it counts. The certificate health view, the
+  inventory of non-human identities and the ownership attribution add `without_owner_by_kind`
+  and `without_owner_scope`, and the matching MCP tools say it in their text. The inventory
+  shows an expired certificate as `expired`, not `active`.
+- A request with a short deadline says why: the certificate ends first, and at what time.
+- An alert about a wrong certificate at an address ends when the next check from the same place
+  finds the right one. An accepted expiry request says when the replacement is in service.
+- The certificates of your own certificate authorities are no longer reported as certificates that
+  trstctl did not issue.
+- An import preview names the columns it does not know and the closest one it does. `environment`
+  is a known column and reaches the owner that the import creates. An owner that the file names
+  completely, with application and environment, is confirmed by the person who imports it, and the
+  preview lists what is missing for one it names in part.
+- An owner that only closed identities still name is refused with that reason. The answer advised
+  to retire the identities, which does not free the owner.
+- trstctl asks the people whom an owner record names to accept, once: the owner to accept
+  responsibility and each backup to accept as deputy. It asks when the first site is set up under
+  the record, when something is assigned to it and when a new person is named, on Home and Alerts,
+  by personal mail when a mail channel is set up, and with `trstctl-cli owners requests` and
+  `owners respond`. The owner page, the certificate and the owner list show who accepted, who has
+  not answered, who declined and why, and which name nobody can ask (no address, no account, a
+  shared mailbox, a refused address or a missing right). Owner records from before the upgrade are
+  not asked until you choose **Ask everybody who has not answered** (`trstctl-cli owners ask`).
+- Ownership counts a certificate that was found in six places once, and says so. A certificate and
+  an owner have a button that changes the owner and names the present one.
+- A person who is named in an owner record gets one mail that asks for an answer. Until now the
+  control plane sent the mail and then refused its own receipt of it, so it sent the mail again,
+  up to ten times. A mail also tells whom it calls responsible, and its link opens the page where
+  the person answers.
+- The reminder for a role in an owner record reaches every record. 200 requests whose person was
+  no longer named or had no address held back all later ones.
+- trstctl asks for the confirmation of an owner record two weeks before it ends, when it ends and
+  then every week, and says when it ends, what happens then and which command confirms it. It
+  asked once, at the end. After an edit of a record that nobody had confirmed yet it asked nobody.
+- A warning about a certificate that several servers share can be closed when every server serves
+  a new certificate that was checked after the warning was accepted. Until then the case names
+  each server that is not there yet, and what to do. It could never be closed.
+- One certificate has one responsible person: when you give a claimed certificate to another
+  owner, the identity that renews it moves along. The dialog lists what moves; tick the option to
+  give away the certificate alone.
+- The list of notifications shows a failed mail to another person only to people who may read the
+  owner directory (`owners:read`), because it names whom trstctl tried to reach.
+- An agent that renews certificates and has been quiet for longer than its sites can wait, and
+  never less than an hour, is announced once: with the number of its sites, the one that ends
+  first, and what to do.
+- Certificates that ended while the control plane was off are announced soon after it starts, in
+  one notice for each owner.
+- The start no longer warns that no notification channel is set when one was added in the console.
+- A channel that does not deliver says why. The log line, **Last error**, the channel's card and
+  **Test** name the step that failed (name lookup, connection, secure connection, sign-in, or the
+  receiver's refusal with its code) and the host and port in use. They never show the address of a
+  webhook, a token or the body of an answer.
+- Home names a channel that delivers nothing, since when, and how many notices wait: after three
+  failures in a row, or when a notice has waited for five minutes. With a second channel, the
+  outage of the first is also reported through it, once, and once a day while it lasts.
+- A certificate that several servers serve with keys of their own: an accepted expiry warning can
+  be resolved as soon as every server has shown its new certificate. Servers that had renewed
+  before somebody accepted the warning were called "still has the old certificate", and the
+  warning stayed open until they renewed once more. The list now gives each server's reading and
+  its time.
+- A listener at an address that only its own host reaches, such as `127.0.0.1:443`, is checked
+  every hour by that host's agent (`endpoint.local_verify`). The check went to a network relay,
+  for which the address means another machine, and warned about healthy servers as unreachable.
+  Agents of 0.7.5 and earlier do not know this work and are not asked.
+- A warning about an endpoint names the destination next to its address.
+- Closing a site ends its warnings. Requests that wait for an answer are passed on to nobody,
+  warnings that are still queued are not sent, and the alerts read **Closed**. A certificate that
+  a scan still reads at an address keeps its warnings.
+- Alerts, mails and chat messages name the owner instead of showing the ID of the owner record. A
+  certificate that a host renewed and a scan found again has the owner of its site, and a replaced
+  certificate says who was responsible while it was in use.
+- ServiceNow and Jira can be chosen as notification channels. trstctl keeps one ticket for one
+  case (an ending certificate, a failing renewal, an endpoint with the wrong certificate), adds a
+  note when the case gets worse, and closes the ticket when it ends. A retry or a restart opens no
+  second one. See [ticket channels](docs/configuration.md#ticket-channels).
+- The certificate, the incident and the Notifications page show their ServiceNow and Jira tickets
+  with number and state, and **Close ticket** ends one with a reason. On the command line:
+  `trstctl-cli itsm tickets list` and `close`.
+- Closing a ServiceNow ticket changes only the record that trstctl opened. It searched by
+  correlation ID, so other records with the same ID were resolved too. A ticket from an earlier
+  version is closed when exactly one record matches; otherwise the answer says to close it in
+  ServiceNow.
+- A notice that is no longer needed, because its approval was answered or its site was closed,
+  ends as canceled. It counted as a failed delivery.
+- A revocation list that could not be published shows on Home and in the provider's overview.
+- A ticket whose closing was refused once can be closed again.
+- The sweeps that tell people about failing renewals, compromised keys and leftover DNS records go
+  on where they stopped, so that the entries behind the oldest ones are reached.
+- A notice that was delivered keeps the people that it went to on record.
+- **A revocation for compromise is told once for one act**, to the team's channels and to the
+  person who answers for the certificates, also when it takes back thousands.
+- No warning about the end of a temporary certificate that a delivery has replaced.
+
+### Approvals and access control
+
+- A policy rule with a package name other than `trstctl.policy` is refused when it is saved, tried or activated. It compiled, went into force and then refused every request.
+- Login methods can limit the audiences a token exchange grants (`exchange_audiences`). Refused logins, exchanges and proofs say what kind of refusal it was and give a reference for the audit log; their records are rate bounded.
+- A tenant administrator's access key can name the first administrator of a secrets project. Delegated credentials are in the list of all identities, workload certificates are named by their identity, and the identity pages say when that list holds more.
+- A person who is deleted or switched off at the identity provider or directory loses their session here within
+  15 minutes and their own access keys rest, while they are signed in. A changed group changes their roles. See
+  [When a person leaves](docs/features/platform-and-api.md#when-a-person-leaves) for what is asked, how often and
+  what is not reached.
+- Access reviews and privileged access cases take away only what their reviewer may: decisions need
+  a person's own credential, a withdrawal runs with the decider's rights alone, silence withdraws only
+  after the full window, a removal that would give more is not made, and a case ends only its own
+  legal holds. See [recurring access reviews](docs/features/recurring-access-reviews.md) and
+  [privileged access cases](docs/features/privileged-access-cases.md).
+- A certificate rule that needs approval now protects the names it covers, whichever rule or way asks for them; renewals
+  with the same names need no new approval. A renewal, a move to another CA and a move to a post-quantum key are asked
+  about every name on the certificate that they replace, and a certificate that was only found, or issued for another
+  identity, gives no right to a name. A second person also decides before such a certificate goes to another place or
+  under another rule.
+  Rules from before keep what they did and say which other ways are open.
+- A change set, or another cluster agent on a Kubernetes source, no longer sends the certificates of a destination to
+  another machine for somebody who may not issue certificates. It needs `identities:write` and `certs:issue`, as a direct
+  change of the destination does.
+- Where two people are required, switching on a sign-in whose groups give a role that decides or administers
+  waits for a second person, and the other administrators are told.
+- A provider's work session can no longer make a deployment or privileged access target, a DNS provider, a
+  sign-in schedule or a secret sync that runs by itself. Switching a customer's sign-in off needs the same
+  permission as switching it on.
+- After an Enterprise or Provider license ran out, SCIM and the Provider console can still take people and
+  rights away; only adding, reactivating and granting are refused.
+- An approval of a governed change works once: after the member, feed, role or hold changed, the same command
+  asks again. Emptying a member's role list asks for a second person when roles of the sign-in come back, and
+  whoever gains by a change does not count as an approver.
+- A governed change that too few people could decide is refused at once with what to do. Each waiting request
+  says who can decide it, and System health says where an organization lacks people.
+- **Enterprise: one set of rules for several installations.** A security office publishes a
+  release of certificate profiles, the lifecycle rule and other settings, approved by a second
+  person, and brings it to the installations of its register stage by stage. Each installation
+  says which kinds of settings it accepts, previews the change, applies it itself, keeps a local
+  setting only with a dated exemption, and can put back what it had (see
+  [Central policy](docs/features/central-policy.md)). Change sets inside one installation stay free.
+- A provider takes on a customer without a restart, on one page or by script: its domain names,
+  shown as proven by a TXT record or permitted with a recorded reason; its sign-in (its own
+  OpenID Connect provider or a group of the provider's), tested before it is switched on; and one
+  72-hour link for its first administrator. A permit without the TXT record now needs a reason.
+- **Enterprise: recurring access reviews.** A review comes back every quarter for a department,
+  an application or the administrators, gives each row an independent reviewer, reminds and
+  escalates, takes exceptions that end by themselves, checks that withdrawn access is gone and
+  signs the result, which verifies offline without a license (see [Recurring access
+  reviews](docs/features/recurring-access-reviews.md)). Reviewers need the new permission
+  `access:review`.
+- **Where two people decide, the second person can no longer be left out.** Change sets, tenant
+  baselines, invitations, custom roles and directory groups ask for the same approval as the
+  member and rule pages. A role that gets more rights to decide or administer asks again, and a
+  person whom you took the right from in the last 30 days still counts. A directory group that
+  gives such a role needs two people to approve the mapping once.
+- A certificate rule with a misspelled or repeated field is now refused, and a longer default or
+  longest lifetime counts as granting more.
+- Trying a lifecycle rule on past requests shows names, people and reasons only with `audit:read`.
+- A personal access key never does more than its person may do now, rests after a long time without a sign-in, and ends when the person does.
+- An approval is no longer lost when the command is run again with a new key. The CLI keeps, for a command that waits for an
+  approval, the key of its first attempt in a file in your configuration folder (a digest of server, tenant, command and body,
+  the key and the time; no body, token or secret) and uses it for the same command until it is done, denied or a day old; it
+  says so on stderr. `--idempotency-key` wins, and `--no-key-memory` or `TRSTCTL_NO_KEY_MEMORY=1` turns the memory off. The
+  server no longer replaces an approved request that was not used by a new one: it answers `approval_already_granted` with the
+  request ID. The Software Trust page signs again with the key of the reviewed plan, so reviewing again after the approval
+  finishes the approved request.
+- Offboarding a person ends every way in that trstctl controls. Besides the sign-ins and API
+  tokens, it revokes their open privileged sessions and their unexpired SSH user
+  certificates (the key revocation list carries them), withdraws the requests they opened and
+  removes them from the emergency responders. The answer has an `ended` object with the
+  counts, and a sweep finishes an offboarding that stopped part way.
+- An operator can no longer revoke an administrator's access keys: a caller revokes their own
+  keys and those of subjects whose authority does not exceed theirs.
+- **Key ceremonies: a cross-signing or revocation ceremony takes no settings of its own**, and
+  settings that are too long to show in full are refused. What a custodian reads beside the
+  request is now computed from what the approval covers; only the reason is in the requester's
+  words.
+- **Only a person approves or refuses.** A token that was made on the server's host, the key of a
+  machine's sign-in and a key that somebody else made decide nothing, at every gate. Sign in, or
+  use an access key that you made for yourself while signed in. A script that approved with a host
+  token has to change; one person alone uses single-operator mode. See [who counts as a
+  person](docs/features/policy-and-governance.md#who-counts-as-a-person).
+- **A deny rule for a wide permission also stops what was split off it**: a rule for
+  `certs:issue` again stops attested X.509 and SSH certificates.
+- Every approval gate now takes the two-person way by default, the requester
+  plus one approver, with regulated governance keeping two approvers:
+  privileged access, short-lived credential issuance, managed-key rotate,
+  revoke and zeroize, cloud machine changes and the tenant's consent to
+  Provider emergency access join issuance, revocation, device check-ins,
+  Windows CA decisions and SSH trust changes. In a certificate request, the
+  reviewer's intake approval also covers signing that exact request, so the
+  applicant and one reviewer complete it without a third person.
+  Single-operator mode still lets a workspace's only operator approve alone.
+- Dual control for issuance and revocation defaults to the two-person way:
+  one approver besides the requester (`ca.policy.required_approvals` unset).
+  Regulated governance still needs two, and a configured count still wins.
+- **A new certificate rule does not go around the second person.** Where two people decide, a rule
+  under a new name that allows more than the existing rules waits for approval (`202`), as a
+  change does.
+- **Where a second person decides about certificates, one also decides how the organization is
+  governed**: activation and rollback of a policy rule, the grant of a role that decides or
+  administers, an erasure, the release of a legal hold, and a change that stops or moves the audit
+  feed. The activation of a rule asks for a reason. While too few people could ever approve the
+  grant of a role, it goes through and says so.
+- With single sign-on, approvals, history, certificates, incidents and reports show the name and
+  address of a person beside their ID, to anyone who may read people (`access:read`). The record
+  keeps the ID, and an erased person stays without a name. API answers add `..._person` fields.
+- A provider's work session can no longer set up an audit stream, an observer, a notification
+  channel or a scheduled report delivery, which would go on working after the session ended.
+- One person can run every approval in the console. The pages that waited for a second
+  custodian, the setup wizard among them, showed a one-person installation an **Approve**
+  button that stayed disabled. They now offer single-operator mode where it is off and
+  the approval where it is on. The wizard asks whether you work alone.
+- The only operator of a workspace can approve what their own assistant asked for and
+  their own privileged sessions, in the console where they are signed in. A token cannot
+  give these approvals. A request made with a token that you created counts as yours at
+  every gate.
+- In single-operator mode the tenant's only operator can approve and run a CA
+  re-key ceremony that the CA calendar drafted. The calendar opened it, so the
+  single-operator mark, which needed the approver to be the opener, refused it
+  before.
+- Certificates can be revoked when two people must decide. `certificates bulk-revoke` and `identities bulk-revoke` with
+  named IDs open one approval request for the exact set (`403`, `certificate_approval_required`): it names the number, the first
+  certificates with serial number and issuing CA, the reason and the endpoints that still serve one, and binds each
+  certificate's fingerprint. After a second person approves it, the same command with the same `Idempotency-Key` runs
+  once. This works for certificates that no identity manages (ACME, EST, SCEP, CMP, managed-CA, imported, a code-signing
+  key's), for a batch of up to 100, in the console (Certificates, Identities, the Revocation center), the CLI
+  (`revocation compare --apply` sends batches of 100 and says which wait) and for access reviews. A selection by owner,
+  issuer, kind or status stays refused; name the certificates.
+- A request for approval that you opened can be taken back while it waits or after it was approved and not used:
+  `trstctl-cli approval-requests withdraw <id>` (`POST /api/v1/approval-requests/{id}/withdrawals`, a **Withdraw** button
+  in the approvals page). The request ends as `superseded` with `ended_reason` `withdrawn_by_requester`; a reviewer who
+  opens it is told that the requester withdrew it; somebody else's request and a used one are refused. A command that
+  waits for an approval forgets its Idempotency-Key once its request ended.
+- **Approvals** shows what an assistant asked for through MCP: each argument by its name,
+  with the names of the certificates, identities, owners and destinations behind it.
+  Reviewers saw an operation and two digests. A second request no longer withdraws the
+  first when both create something, and an operation that needs an approval of its own
+  says so. The page also counts what waits for an administrator and the key ceremonies.
+- An approval may carry a reason (`reason`, `approval-requests approve --reason`).
+- Approval mail says who asks for what: the target, role or account, the reason in the
+  requester's words (on its own line, cut at 200 characters), how long, and until when it can
+  be decided. The same goes for certificates, secrets and managed keys.
+- A new start page, "An enterprise-wide evaluation of the free core", lists the
+  setting behind each capability, how many people each control needs, and what
+  the core records today.
+- The enterprise evaluation page says regulated governance needs three people,
+  how single-operator mode treats a host-minted CLI token, and that the KMS or
+  HSM key-store wrap needs the signer as its own process.
+- `TRSTCTL_CA_POLICY_REQUIRED_APPROVALS` sets `ca.policy.required_approvals` from
+  the environment, like the other approval settings; it was JSON-only.
+- A token made with `trstctl token create` records the operating-system user and the host name of the command
+  (`made_on_host_by`, `made_on_host` in `access tokens list`, "Made on the host by ..." in the console).
+- API tokens say when they end. A token lasts 90 days by default, and nothing warned the
+  pipeline or cluster that used it. `trstctl-cli` and the Kubernetes issuer controller
+  now report it during the last 14 days, the token list marks it, and there are metrics
+  and alerts for it, for the end of the license and for the client certificates that
+  trstctl shows to external CAs. The controller also takes a new token from its Secret
+  without a restart.
+- Single sign-on works behind a round-robin load balancer. A sign-in that starts on one replica can
+  finish on another: its state is kept in PostgreSQL (migration 0650) and an answer is accepted once. The
+  console, `GET /api/v1/access/sso-people` and `trstctl-cli access members signed-in` list people who signed in through OIDC, SAML or
+  LDAP, with their last sign-in, roles and whether a session is open (migration 0651); each sign-in is
+  an `auth.sso.signin_succeeded` audit event. An administrator can end their sessions
+  (`POST /api/v1/access/sso-people/{subject}/end-sessions`, `access members end-sessions`) or remove their
+  access (`access members offboard`), which ends sessions and API tokens on every replica. The setup
+  checklist counts an administrator who signs in through a provider as the second administrator. The sign-in page
+  mentions passkeys and server names only where a passkey is the way in. `auth.oidc.issuer` with `http://` on another
+  host than this machine is refused at start. See [When a person leaves](docs/features/platform-and-api.md#when-a-person-leaves).
+- An administrator can find the ID that gives a single sign-on user a role: the person
+  reads it in their account menu, and the server log names people who signed in without
+  a member record. Someone who has no role yet sees a page that says so and shows that
+  ID, on whatever page they open, instead of an almost empty Home.
+- A browser is never left on a bare error after single sign-on. A person whose access was
+  removed, whose account belongs to another sign-in method, or who took too long at a
+  SAML provider returns to the sign-in page, which says which it was.
+- Directory provisioning (SCIM): a deleted person answers 404 and can be created again,
+  also as somebody who is hired again with a new ID and the user name they had. The
+  first and last name are used when the directory sends no full one.
+- `GET /setup/status` keeps saying `claimed` after single sign-on is configured.
+- Single sign-on needs the provider's issuer, a client and the callback address.
+  trstctl reads the endpoints and signing keys from the provider's discovery document
+  and follows the keys when the provider replaces them; a pinned key file used to end
+  every sign-in at the next rotation. `TRSTCTL_AUTH_OIDC_CA_FILE` trusts a private CA.
+  Tokens signed with ES256, ES384, ES512, RS384 and RS512 are accepted beside RS256.
+  Installations that pin the endpoints and keys work as before.
+- Sign-in through Okta, Auth0 and Microsoft Entra ID works when you follow their
+  guides. The guides required a callback parameter these providers do not send, so
+  every sign-in was refused.
+- A single sign-on that does not finish returns to the sign-in page. A person who was
+  not assigned to the application, or took too long, saw a JSON error. The server log
+  has the provider's own reason, or the address it could not reach.
+- A sign-in method without its own `session_secret_file` shares the installation's.
+  Adding single sign-on to a running installation then signs nobody out, and several
+  replicas need one secret less.
+- `auth.oidc.client_secret_ref` takes the references other integrations take:
+  `secret://name` in the workspace's secret store, or `file:/path`. An operator
+  can now store a confidential client's secret with the CLI or console, and a
+  rotation takes effect at the next sign-in. The OIDC runbooks use it.
+- LDAP and Active Directory sign-in can trust a directory under a private CA
+  (`auth.ldap.ca_file`) and can use StartTLS on `ldap://`
+  (`auth.ldap.start_tls`). Before, an internal-CA directory could not be
+  reached over TLS at all.
+- A refused LDAP, SAML or OIDC sign-in logs its reason for the operator; the
+  person still sees a generic refusal. A browser refused at the SAML or OIDC
+  return lands on the console's sign-in page with an explanation instead of a
+  raw problem document, and the LDAP account lock answers that the account is
+  locked rather than reporting a tenant rate limit.
+- A local user who was offboarded can be invited again under the same user
+  name, including after the member record was re-added through the member
+  API; they choose a new passphrase and the old one stays revoked. Before, the
+  person was locked out for good. The invitation form says when a name belongs
+  to a single sign-on or SCIM member, and `trstctl admin local-signin reset`
+  refuses an account that cannot sign in locally instead of issuing a link that
+  could not work.
+- An invitation can give a new colleague one of the workspace's own roles and a contact
+  email. It offered only the five built-in roles, so a least-privilege responder needed a
+  second administrator action after joining. The person sees what the role allows before
+  choosing a passphrase. Editing the role ends an open link, and the address enters the
+  event log only when the invitation is accepted.
+- Every member can set their own display name and mail address, also the only administrator:
+  **Edit my details** in the roster, or `trstctl-cli access profile set`. Roles stay as they are.
+- Inviting a second local user in one sign-in offers **Sign in again** inside the form and
+  keeps what you typed.
+- New documentation: what offboarding a person ends and what it leaves
+  ([Policy & governance](docs/features/policy-and-governance.md#offboarding-a-person)), a worked
+  emergency access for a person with the proof a responder needs, the way from a discovered
+  database account to one that can be checked out
+  ([Incident response & JIT](docs/features/incident-and-jit.md)), carrying a revocation list
+  to a host that cannot reach the control plane, the one-minute start of SSH certificates and
+  accounts locked with `!` ([SSH](docs/features/ssh.md)), and the short socket path the
+  evaluation profile needs.
+- People of a second organization: `trstctl token create --tenant` now says on standard error
+  that they sign in through an identity provider, and so do the invitation route and
+  `trstctl admin local-signin reset` for a name that is not a local account of the first
+  organization. [Onboard a team](docs/journeys/onboard-a-team.md) has a worked example from the
+  organization's first token to its first administrator in the console.
+- `auth.oidc.scopes` (`TRSTCTL_AUTH_OIDC_SCOPES`) asks the identity provider for further
+  scopes. Some providers put the groups into the token only when `groups` is asked for, and
+  group mappings never matched there. The server log now says when groups are mapped and the
+  provider sent none.
+- Security: the embedded policy engine is upgraded to OPA v1.23.3. Tenant
+  policies no longer leak a set-valued grant to other keys or into other
+  policies (GHSA-3286-9922-cjp3), and a value with a backslash can no longer
+  skip a `glob.match` deny rule (GHSA-5g9p-48c5-fv9h). A rule that iterates an
+  empty collection compiles again and grants nothing.
+- A second operator whose role comes from an identity provider group counts, also when a member
+  record exists for them that names no role.
+- An approved revocation of a set of identities that stopped halfway continues under its recorded
+  approval, and the reviewer reads the certificates that most endpoints serve first.
+- A rebuild of the read model keeps what an only operator's own approval of a certificate request
+  confirmed, whatever the workspace's approval settings are later.
+- An access key that is refused says why in the console (a scope that you do not hold, a subject
+  that is not yours), and the form lists the scopes that you may give.
+- Single-operator mode is decided for each kind of request: inviting a developer who only handles
+  secrets no longer stops the only certificate administrator from approving certificate requests
+  alone. Settings shows, for each kind, whether you may approve alone and who else can decide, and
+  a refusal names both. The setup list's "second administrator" is now a second person who may
+  hand out roles. Several spellings of one person's name never hide somebody else who can decide.
+- The list of waiting approvals shows the revocation of CA certificates to everybody who may
+  decide it (`issuers:write`).
+- In single-operator mode the only operator can open their own waiting change from **Review
+  request**. Before, the button was disabled beside an open request.
+- An API token limited to one authority and one rule is refused on the Vault-compatible routes
+  too.
+- Changing the certificate profile of an identity waits for an approval when the present profile
+  or the deployment asks for one. One person could move an identity to a profile without a review
+  and then issue or revoke alone. A new destination or a replacement cannot drop the review
+  either.
+- Provider edition: one view of all customers (the Provider page, `GET /provider/v1/overview`,
+  `trstctl-cli provider customers overview`, CSV), the worst first. A customer with an ended
+  certificate is no longer reported as healthy, and one that shares nothing shows as not shared.
+- Provider edition: offboarding a customer works. It failed with `permission denied for table
+  pcas_genesis` and stopped every customer's read model until a restart. A step that the database
+  refuses now holds only that customer and is tried again, and a signed receipt says what was
+  erased, also after the customer is gone.
+- Offboarding also erases agent delegation, decommission, succession and remediation records,
+  which stayed behind. On a server whose clock is not in UTC, offboarding a customer that never
+  enrolled no longer answers 409.
+- Provider edition: the list of customers no longer empties for a while when the control plane
+  catches up with its history, and the Provider page no longer fails when no billing system is
+  configured.
+- Turning on single-operator mode shows what it changes and asks once. On the command line,
+  `trstctl-cli tenant single-operator set --enabled=true` needs `--yes` and takes `--reason`.
+- A reader is no longer offered Import inventory, Add certificate, CT submission or bulk
+  revocation.
+- In a restricted secrets project only its writers count when trstctl decides whether an
+  administrator is the only one who can approve.
+- Whoever approves a key ceremony or a certificate of a managed CA sees what they approve: names,
+  key, lifetime, parent and reason, not only a digest. Requests that promote or sync secrets or
+  use a managed key name what they touch.
+- A provider's staff work in a customer's workspace under their own names, for a limited time and
+  only with a role that the customer allows ([guide](docs/journeys/operate-as-a-provider.md)). A bar
+  says whose workspace it is, every change names the person, and the customer sees the session and
+  ends it at once.
+- What a provider does on its host in a customer that has an administrator of its own is shown to
+  that customer: in the history, on Home for thirty days and as a notice to its administrators.
+- One action closes every way in for a provider's operator who left, for all customers. A Provider
+  session ends within fifteen minutes after the identity provider refuses the person.
+- Switching on SCIM keeps the grants of the operators that the identity provider pushes under the
+  same subject, and a preview says who would lose access. A refused Provider sign-in shows a page
+  that says why.
+- A token made on the provider's host cannot change members, roles, policy, secrets projects,
+  bundles, approval rules or agents of a customer that has an administrator of its own, whichever
+  way it tries: change sets and baselines are covered too.
+- A revocation of several certificates, a rollout of SSH trust, a change of an agent's identity
+  and a decision on a request at an AD CS name each thing that is approved on a line of its own.
+- Readers without `agents:read` or `connectors:read` no longer see the names of agents and
+  destinations in other answers.
+- A proposed change of a certificate rule can be refused, and the person who proposed it can take
+  it back, each with a reason. An attempt to approve one's own request is on record.
+- An approval of a certificate request that came over the API shows its names, key and lifetime,
+  and people are named beside the ID of the identity provider in the approvals queue and the
+  change history.
+- In single-operator mode, somebody whom you took out of the writers of a restricted secrets
+  environment goes on counting as a second person for 30 days. Taking the other writer out no
+  longer lets you approve alone.
+- Names of owners and agents in lists of handed-over sites and in the views of a move need
+  `owners:read` and `agents:read`.
+- Every signed-in person can make, list and revoke access keys of their own, under **My access
+  keys** in the account menu, with no more than their own rights and for at most 30 days.
+  Administrators set the longest life or switch it off. A list of keys says what a key can really
+  do when the roles of its person give less.
+- A job can hold the scope `certs:attest`. It gets a certificate with a proof of identity, and
+  nothing without one.
+- Asking twice for the same change of a certificate rule leaves one request for the reviewers, not
+  two.
+- What a custodian reads about a key ceremony comes from what the approval covers: the certificate
+  to be signed or imported with its fingerprint, names, limits and end. Where there is no limit it
+  says so.
+- A work session of a provider's operator asks for the second factor, lasts 45 minutes for one
+  sign-in, can make no other way in, and ends the operator's privileged sessions, SSH certificates
+  and project memberships with it. The customer reads every change of a session page by page, also
+  after it ended (`trstctl-cli tenant provider-work changes`). The provider's identity provider
+  can end it by back-channel sign-out.
+- A provider's operator in a work session and the same person's own account count as one person
+  where two people are asked for.
+- An approved release of an uncertain delivery says that it waits for you, and one click finishes
+  it, also in a new browser (`uncertain-deliveries release <ref> --approval-request-id <id>`).
+- A lifecycle rule reads what a request holds in `input.request`: names, lifetime, key, authority,
+  owner, source, roles and destination. **Try on the last 30 days** says which past requests a new
+  rule would have decided otherwise (`trstctl-cli policy try-past`).
+- The console says how the installation is governed: whether it is regulated, how many approvals a
+  request needs and who can give them. An approved request whose signing waits for more approvals
+  says so.
+- An access review can list everybody: members, their roles and every access key. Taking back in
+  the review removes the person, the role or the key.
+- **A provider gives a customer its DNS names without a restart**: `trstctl-cli provider customers
+  dns-names` permits a name for the built-in CA and takes one away, on every replica at once.
+  Taking one away revokes nothing and says which certificates hold it. The customer sees its names
+  under **Platform** and asks for more there. Names in the settings file go on counting.
+
+### Secrets and connectors
+
+- A renewal no longer replaces a key that is held in hardware with a software key, on an F5 BIG-IP
+  (FIPS card or network HSM), NetScaler (`fipskey`, `hsmkey`), Azure Key Vault (`RSA-HSM`, `EC-HSM`),
+  PAN-OS (`private-key-on-hsm`, also outside an ordered rollout), FortiGate (`certificate hsm-local`)
+  and A10 (`hsm-type`, `template-hsm`). trstctl reads the key first, changes nothing and says why.
+  Where an F5 does not tell, it also stops unless an administrator allowed a software key for that
+  destination. The account on the BIG-IP must be able to read key objects, and a Key Vault identity
+  needs `keys/get`. Removing an installed certificate from a BIG-IP no longer deletes a key object
+  that is not shown to be a software key, and trstctl reads a destination before it orders its next
+  certificate where a test can run. A setting that names something the device does not show holds
+  the renewal. Cisco ISE and Kemp document no way to tell. The BIG-IP's own CSR
+  for `key_generation=appliance` is now made and downloaded as F5's tools do. Proven on stand-ins
+  only. See [keys in hardware](docs/features/deployment-connectors.md#a-key-held-in-hardware-is-never-replaced).
+- **Enterprise: keys in an appliance's HSM.** An F5 BIG-IP can have its onboard FIPS card or
+  network HSM make the key of a renewal, on one device and, for the FIPS card and nShield, on a pair.
+  The key is read back in the HSM before the profile changes, the replaced key is kept for an overlap,
+  and rollback binds the earlier certificate with its HSM key. Tested on a stand-in built from F5's
+  documents, on no device. See [Keys in a BIG-IP's HSM](docs/features/bigip-hsm-keys.md).
+- **Appliance connectors now send what the vendors document.** Kemp uses the LoadMaster JSON API
+  with an API key in `token_ref` (firmware 7.2.50 or later) and names the virtual service by index,
+  `address:port` or nickname. FortiGate creates certificates with the import call. NetScaler changes a
+  certkey with the change operation. F5 uploads state their byte range. A10 uploads files as aXAPI
+  takes them and changes only the certificate list of a client-SSL template;
+  `key_generation=appliance` is no longer offered for A10. Cisco ISE imports send the key under a
+  password. Azure Key Vault imports use POST. PAN-OS takes the certificate and key as one key pair
+  with a passphrase, in a multipart file; destinations keep their settings, and a chain must be in
+  issuing order.
+- A delivery is checked before it is sent: certificate first, issuers in order, the matching key, and
+  RSA or ECDSA for appliances and cloud stores. F5 and NetScaler now install the intermediates, F5
+  removes what it uploads, A10 can write memory (`configuration_save=exclusive_device`), and a
+  NetScaler that makes its own key needs `csr_country`, `csr_state` and `csr_organization`. A renewal
+  with `key_generation=appliance` now reaches the appliance (the relay could not fetch the sign-in
+  for it), and a rollback to a key that an F5, NetScaler, Cisco or Palo Alto appliance had made no
+  longer fails with an internal error. None of this is confirmed on a device or a live account. See
+  the [support matrix](docs/features/connector-support-matrix.md).
+- The saved ServiceNow password is asked again when the certificate authority or the private networks change,
+  and the approver reads both.
+- A delete of a scoped sync reads the key first and keeps a value that somebody else wrote.
+- The preview of a one-time secret sync no longer confirms a guess: it compares only what trstctl
+  delivered from a secret that you may read. A sync without overwrite stops at any other value.
+- **An approved change of a secret that was sent again no longer stops the control plane.** A
+  person who pressed **Retry** right after the approval could meet the moment in which the control
+  plane was finishing the same change. The change was made, but a second record of it stayed
+  behind, the secret took no other change, and the next start refused with `reconcile
+  application-secret mutation fences: … canonical application-secret event envelope differs`. The
+  second request now gets the result of the first. An installation that already has such a record
+  starts with this version and puts it aside.
+- A new `files` destination puts certificates on a service that has no connector of its own, such
+  as Redis, OpenLDAP or Mosquitto: you name the files and, if you like, an action that tests and
+  one that reloads.
+- **A removal of a delivered copy that waits reads the target again before it deletes.** A newer
+  value, a newer delivery or a value it cannot read is left in place, and you are warned.
+- **Only a project's own administrators decide who joins a secrets project.** `access:write`,
+  which every Operator holds, no longer lets a person add themselves, or anyone, to a project: the
+  member commands, change sets, the grants that a migration stages and the assistant's tools all
+  refuse (`403`, code `project_admin_required`). The members you have keep their access. For a
+  project without an administrator, which is every project made before this change unless one of
+  its members holds the role `admin`, a tenant administrator names the first one with a `reason`;
+  the grant shows `granted_via: tenant_admin_exception`. Name the administrators of a new project
+  with `admins` when you create it.
+- **The secret store's PKI engine waits for a second person and asks your lifecycle rule**, also
+  in an organization without a certificate rule. The second person reads every name that is asked
+  for. See [PKI engine roles](docs/runbooks/upgrade-rollback.md#pki-engine-roles).
+- **The secret store's PKI engine follows the certificate rules now.** The role that a client asks
+  for (`pki/sign/<role>`) is the certificate rule of that name. Where an organization has
+  certificate rules, a role without one is refused. The preflight and the first start name the
+  organizations whose clients used the engine; see [PKI engine
+  roles](docs/runbooks/upgrade-rollback.md#pki-engine-roles).
+- An issuer with `ttlSeconds` under 600 is `Ready=False` with reason `TTLTooShort` and issues
+  nothing. It was accepted before, and the certificates it issued were nearly over when the
+  pod received them.
+- A ServiceNow correlation ID with `^` or a line break, or longer than 100 characters, is refused
+  (`400`). `^` joins conditions in a ServiceNow query, so such an ID could reach other records.
+- A rotation with `old_ref: none` is refused (`409`) once trstctl itself made the account that the
+  secret uses now; the answer names the reference to set. `none` left that account alive. Roles
+  that are rotated in place and roles with a pair of accounts take it as before, and a schedule
+  made with `none` retires the account of its last run.
+- **A one-time secret sync stops at a value that trstctl did not write**, unless you say
+  `overwrite`. It wrote over it before. A script that relied on that adds `overwrite`.
+- **A discovery source for a cloud takes no plain HTTP address** outside this computer.
+- **Keys in an HSM, a cloud KMS or under your own master key are Enterprise**, also the CA key of
+  an offline site in an HSM. A TPM and a local key-encryption key stay free. After a license
+  lapses, keys that exist go on working and new ones are refused. Moving a signer's key store back
+  to a local key never needs a license: `trstctl-signer --rewrap-keystore`.
+- The TSIG secret of an RFC 2136 DNS provider is read as base64, the form that `tsig-keygen` and
+  BIND print. Up to 0.7.5 its characters were the key. A plain-text secret that also happens to be
+  valid base64, such as `mysecretkey1`, is decoded now, so the server refuses the signature: store
+  the value of BIND's `secret "..."` line instead. The provider's test and the refusal say which
+  reading was used.
+- With `ca.policy.require_approval` on, a static rotation stalled for good after it had changed the password at the target. Now a second
+  person reviews it once before anything changes: the command waits as `queued` with `awaiting_approval`, goes on by itself after the
+  approval, and ends with the reason and nothing changed when the request is denied or expires. The rotation that ends a
+  check-out, a console session or an approved account action does not wait.
+- A lease that cannot be issued, and a rotation, name `target_certificate_untrusted` when the database's certificate is not
+  trusted, besides unreachable, sign-in refused and change refused, on the lease, in the list of lease requests and in the
+  answer that timed out.
+- A rotation and a scoped sync that cannot go on name the cause: the target could not be
+  reached, it refused the sign-in or the change, or its mount is missing. A rotation also
+  shows its attempts and when it tries again.
+- A credential file may end with a line break. A token written with `echo` failed at the
+  target with an unrelated message.
+- Encrypting, decrypting or signing with a Transit key that does not exist answers `404` and
+  says so, also after the key was deleted. It answered `400` with "is not an AEAD key".
+- The console starts every new environment of a secrets project as restricted, and says who
+  can read one that is not.
+- A handler that records an event with sealed values now uses the deployment's projector, the one with the protected receipt
+  key. Promoting secrets between environments and rotating a secret answered `500` on the first call where that key is set.
+- Secret reads are audited per reader, secret and outcome: a
+  `secret.read_recorded` audit event names who read which secret and whether it
+  was `read`, `denied` or `not_found`, on the native, versioned and
+  KV-compatible read paths, recorded the first time each hour and at each
+  doubling of the hour's count so the cost stays bounded. Search it with
+  `trstctl audit events --type secret.read_recorded --q <name>`.
+- Secret sync to AWS Secrets Manager delivers again: an update named the
+  secret with `Name`, which only `CreateSecret` accepts, so AWS refused every
+  update of an existing secret. It now sends `SecretId`.
+- A certificate delivery or an external CA order whose first attempt could not
+  reach the other side (its name did not resolve, the connection was refused, TLS
+  or the outbound policy stopped it, a credential reference could not be read) runs
+  again. Before, one such failure ended the delivery or renewal for good: every
+  retry was refused as possibly already done. The receipt now says
+  `target_not_contacted` and what stopped it. Deliveries to AWS Certificate
+  Manager, Azure Key Vault and Google Certificate Manager also recover after a lost
+  answer, checking first what the earlier attempt left.
+- AWS Certificate Manager is asked for certificates of every key type. Its list
+  returns only RSA certificates by default, so cloud discovery left every ECDSA
+  certificate out of the inventory and a listener rollback could not find an ECDSA
+  predecessor.
+- A cloud certificate store target may name its listener check (`verify_address`,
+  `verify_server_name`): the control plane refused to deliver to such a target.
+  Saving one of these targets with a key nothing reads is refused, naming the key,
+  and a delivery refused for its configuration names the field.
+- An in-place `aws-acm` target must be named by the ARN of the ACM certificate it
+  re-imports into; saving one with another name is refused with the two ways
+  forward (name it by the ARN, or set `listener_arn`), instead of a deploy that
+  retried `ResourceNotFoundException`. The configuration guide adds the
+  approval-token command's input and token format with a tested example, an
+  external signer over mTLS, a SoftHSM evaluation recipe, the headers a script
+  needs for the first-administrator claim, and SAML subject and SCIM sign-in
+  notes.
+- A host destination's connector test no longer fails because the listener still
+  serves a placeholder for another name before the first install. It says so and
+  passes; the deploy still requires a certificate valid for `verify_server_name`.
+- Two new roles, `secrets-developer` and `secrets-reader`, hold the rights on secrets and manage
+  no access. The invitation, the list of roles and `--list-scopes` name them; the secrets page has
+  a section "Two teams in one tenant".
+- `secrets store history` and the console list each version of a secret with when it was written,
+  by whom and by what, and `recover` takes a `version` as well as a time.
+- A rotation proves the new credential before it publishes it where the provider keeps the old one
+  working meanwhile, so readers never get a value that does not work. A provider with one phase
+  still publishes first, and the preview says so.
+- A person's change of a secret and a rotation of it wait for their own reviews side by side; one
+  no longer ends the other's.
+- A lease whose revocation waits shows how often it was tried, why the last try failed and when
+  the next one is. A key of a scoped sync whose source has a newer version, or whose delivery
+  failed, reads `not_delivered`. The list of secrets shows the environment of the project.
+- The console turns a one-time share into a link that carries its token after the `#`, which a
+  browser never sends to a server.
+- The test of a destination on a host agent runs on that agent. It was queued on the control
+  plane, where nothing ran it.
+- An approved rotation of a secret no longer waits behind a change of the same secret that nobody
+  has decided yet. For an account whose old password ends with the new one, the store handed out a
+  dead password for as long as the change waited. The waiting change is now ended with the reason,
+  and its maker can ask for it again.
+- The person who saved a rotation schedule can no longer approve the rotations that it starts.
+  Schedules that exist at the upgrade take their maker from the history.
+- A one-time share link opens the form with its token filled in. The page opened with the form
+  closed, and when the recipient had to sign in first, the token went to the server in the address
+  of the sign-in, where a proxy may log it. The sign-in is now told the page only.
+- `trstctl-cli access run` and `secrets run` no longer tell the command that they start where the
+  caller's own token file is: every launcher drops each `TRSTCTL_*TOKEN*` variable.
+- A change of a secret that meets another one, which still waits for its approval, is refused with
+  that request's ID and how it is approved. The answer was "Idempotency-Key belongs to a different
+  application-secret command", although the key was new.
+- Deleting and restoring a secret keep their request across a reload of the page.
+- One role that a secret provider refuses no longer pauses the provider's other roles.
+- A refused cloud call says which right is missing and on which resource, in deliveries, target
+  tests, the discovery of certificates and access keys, and KMS scans.
+- A scoped sync to AWS Secrets Manager reads the destination back, so a value that somebody
+  changed in the account shows as drift and is written over. A role that may only write goes on as
+  before, from the delivery receipts. A new secret holds text in `SecretString`, which
+  applications read, and a secret that exists keeps its kind.
+- The rights that trstctl needs in an AWS account stand in one table with a policy to paste.
+- A destination that the issuance would refuse, for example because the control plane may not make
+  keys, is refused by the preview, and nothing is created.
+- A connector module's failure names the operation that was refused, the address and the reason.
+  Modules that need to be initialized, as TinyGo and Rust build them, work. The archive has an
+  example module, the schema of its manifest and a stand-in target, and `trstctl-agent module
+  keygen` and `module sign` sign a module without the source tree.
+- **A sync, a lease and the retirement of a key say why a cloud refuses them**, in its own words,
+  and when they are tried again, with one alert after three refusals. A refused role is asked for
+  again.
+- **A value that somebody changed in the account raises an alert**, and a sync can hold it until a
+  person decides. Azure Key Vault and Google Secret Manager are read back, as AWS Secrets Manager
+  is. The preview says which values are new, changed or the same.
+- **What trstctl put into your accounts** is one list (`trstctl-cli cloud-footprint list`),
+  with a preview and the removal of secret copies.
+
+### Privileged access, SSH and code signing
+
+- Stopping a code-signing key that is already off is now recorded with its reason and told to the others, and an
+  earlier approval to switch it on no longer counts.
+- Code signing: one person stops a signing key at once, also with two-person control, and the others are told; starting it again still needs the second person. A server with code signing on starts without a signing key. Software Trust says what is left to do after a key compromise, `code-signing identities --key_id` lists what one key signed, `approval-requests withdraw` takes back a certificate rule change, and the timestamp authority's certificate list carries its CA certificate.
+- `access sessions recording-export` now writes the answer byte for byte, so that the saved frames still match the digests in the signed manifest.
+- **Enterprise: cases for privileged access.** After an outage or a suspicion, a team gathers the
+  sessions of a case, reads one timeline that names the source of each line, writes notes for a named
+  circle, holds the recordings, has somebody who did not investigate review the finding, and exports a
+  signed file that verifies offline without a license. A case gives nobody a right: each look asks for
+  the right to each session at that moment and is recorded. Opening, replaying, verifying, exporting and
+  holding a recording stay free (see [Cases for privileged access](docs/features/privileged-access-cases.md)).
+- **A signing request that ended answers with a code of its own** (`approval_withdrawn`,
+  `approval_expired`, `approval_ended`), and an unknown `key_id` is refused at once.
+- **Provider edition: a customer is claimed by its first administrative sign-in**, by any way of
+  signing in, and no longer only by a member record. A token made on the host then changes no
+  provider permission, gives no approval, adds no member and makes no other token in that
+  customer. Permissions that exist at the upgrade count as set by the customer.
+- A token that the provider makes on its host for a customer with an administrator of its own ends
+  after 24 hours, unless the customer allows longer. The host commands `trstctl token create`,
+  `trstctl admin local-signin reset` and `trstctl provider-grant` need a `--reason` for such a
+  customer.
+- **Provider edition: a token of the provider's host in a customer that its own people hold can no
+  longer erase a person or set up a way to sign in**, such as a trust source, a KMIP client or an
+  enrollment credential. The customer's administrators do that.
+- A denied, expired or withdrawn access request or check-out says so when you activate, reveal or check it in; a withdrawn request reads
+  `withdrawn`; a check-out that waits for review can be read by its id. Transit key kinds (`aead`, `hmac`, `sign`) are an enum in the contract and in the refusal.
+  The console accepts every scope that `trstctl token create --list-scopes` lists.
+- Emergency access straight to an SSH server (no gateway) works: it answered 403 and left an
+  active session and a grant. An emergency opening that fails now ends its session and closes
+  the grant as `not_opened`.
+- A gateway-role agent started with `--access-gateway-listen` listens and serves without the
+  `host` role or `--relay-claim`. An address that cannot be listened on ends the start with the
+  reason, the log says where it listens and for which hosts, and opening a session for a gateway
+  that does not serve is refused with the reason instead of handing out an unserved ticket.
+- The access gateway reaches an SSH target whose pinned host key is not the first type the server
+  offers, accepts only a pinned key, and says why it refused one.
+- A request for privileged access can be found and used after its dialog is closed. Under
+  **People and roles → Sessions and access keys**, **Your access requests** lists what you
+  asked for (waiting, approved and not yet activated, denied, expired) with the target, role,
+  reason and deadline. **Activate** continues an approved request, asking for a fresh sign-in
+  where it is needed, and **Withdraw** takes back one that waits
+  (`trstctl-cli access sessions requests`, `access sessions withdraw`). When the answer to a
+  request is lost, the page looks for the request before it offers another try, so one click
+  no longer makes two requests; the member, access-key and offboarding forms send the same
+  key when you save again.
+- An access review is refused when its reviewer cannot decide it (the reviewer's roles lack
+  `access:write`), and the tenant's only operator may review their own request with
+  `single_operator`.
+- A PostgreSQL target accepts the role names the provider classifies (`readwrite` and `read`
+  among them) and the roles it binds with `role_access`; a role with neither is refused with a
+  message that says so.
+- Signing a release works from first call to verified file, and the new guide "Sign a release" shows every step.
+  The first signing call after an approval signs instead of answering `500`. A code-signing profile lists the publisher
+  names it signs in `allowed_subject_names`, and `ca authorities issue` and `evaluate-leaf` take `profile_name`, so trstctl's own CA
+  issues the certificate for a code-signing key; a request that the profile refuses ends with the reason and is not retried.
+  With dual control on, the default policy no longer refuses a key's certificate request. A signing request is refused before
+  anybody is asked to approve it when the policy denies it or the key's certificate has ended, is not valid yet or is revoked
+  in trstctl, each with a code of its own. A denied approval answers `approval_denied` with the request, who denied it and
+  why, for every command that waits for approval. A transparency log that refuses an entry now says why (`rekor_address_private`,
+  `rekor_connection_failed`, `rekor_answer_refused`, `rekor_receipt_not_matched`). `code-signing identities` and the Software Trust
+  page show key, artifact type, who asked and who approved. The new permission `keys:sign` signs and changes no key;
+  `keys:write` includes it. A profile accepts `ecdsa-p256` as well as `ECDSA-P256`, and Rego examples in the documentation compile.
+- A code-signing key that is switched off signs no certificate request either. When the store cannot say whether a key
+  is off, nothing is signed and the command waits. An approval to switch a key on does not count after somebody
+  switched it off again.
+- `trstctl-cli code-signing keys issue-certificate <key> --ca <id> --profile <name> [--ttl 90d]` (and **Get a certificate
+  from a CA** on the Software Trust page) gets a code-signing key's certificate from your CA in one step: the key signs a
+  request, the CA issues under the profile, and the certificate is attached. With two-person control one approval covers
+  the key's steps and says what follows; a repeat after an interruption continues without issuing twice. A profile bound to
+  a CA no longer refuses direct issuance for its enrollment protocol list.
+- A code-signing key can be switched off and on: `code-signing keys disable|enable <key> --reason ...`, with the same
+  two-person approval as other key changes. A key that is off refuses to sign (`key_disabled`) before anybody is asked to
+  approve, and again when the worker signs, which now also checks the key's certificate again. `code-signing keys list` and a
+  table on the Software Trust page show every key with its state, where it is held, its certificate and when it last signed.
+- Offboarding a person ends their memberships of secrets projects too, and says how many.
+- A privileged session that fails before you receive a credential no longer uses up its approval.
+  The page says what failed, the approval stays valid until it ends, and you open the session
+  again without asking anybody again. The record shows both tries. A session whose outcome is
+  unknown still uses the approval.
+- A database provider that cannot be used says why. `--check-config` reads the connection string
+  by the server's own rules: it refuses a setting that the server never accepts and a CA file that
+  it would not read (`sslrootcert` without `database_ca_file_root`; use `tls_ca_ref`), and it says
+  when a database host has no address on this machine. The target's health, the failed session and
+  the log line name the cause: `target_unreachable`, `target_certificate_untrusted` or
+  `target_refused_sign_in`. A target whose certificate is not trusted, or that refuses the
+  provider's sign-in, fails at once and is no longer tried ten times.
+- Revoking an SSH certificate, and offboarding a person, say how many hosts hold the revocation
+  list already and which do not, or that no host agent keeps the list, with the command that
+  fetches it. The console says so beside the result.
+- An access gateway agent starts before its first target. While no target uses its address it says
+  why and what to set, does its other work, and begins by itself when a target names it. The
+  access documentation gives the order of steps and a local example for the recordings.
+- Closing the window of a fresh credential, ticket or access key asks "Did you save it?" first.
+  The sign-in that a privileged session needs happens in one window, which closes itself, and the
+  step that asked for it continues without a second click. A session's page says that a lost
+  credential is never issued again and to end the session and ask again.
+- An access review of privileged accounts lists each person with the accounts and hosts they could
+  open in the last 90 days and the approval behind each, on the review's page, in the review's
+  items and in the signed result. An emergency responder's item says that they may open every
+  account and host without review. Erasing a person reaches the names in review items too.
+- Setup and the emergency access page tell an administrator who has no mail address, with a field
+  to enter it. An emergency notice that reaches only the shared channel names the approvers who
+  have no address.
+- The SSH request form asks for the account on the server, offers the target's accounts when it
+  knows them, and shows the role only when there is a choice. The emergency access documentation
+  has a recipe for an evaluation without a cluster.
+- A login that a failed privileged session may have left on its PostgreSQL target is removed as
+  soon as the target answers, and the session's record shows that it waits and later that it is
+  gone. An active credential is never touched.
+- `GET /ssh/krl/signed` returns the SSH revocation list with the signature of the SSH CA, made in
+  the signer. Hosts without an agent get a timer job (`trstctl-cli ssh krl host-job`) that installs a list
+  only when the pinned CA key signed it and its version is not older, in one step. The list at
+  `/ssh/krl` is unchanged.
+- After a burst of events the SSH revocation list is complete with the next request, which used to
+  answer 503 several times.
+- A password that a check-out showed is always replaced after the check-in. When a rotation of the
+  same account was already waiting for a second person, the check-out counted as done with it, and
+  the password stayed valid if that rotation was denied, withdrawn or expired. The check-out's own
+  approval now covers the rotation; when it fails, trstctl starts another and tells the people who
+  watch the account.
+- An access review of privileged accounts also names the people who were shown a password, the
+  requests that were approved and expired unused, and everything that was opened as an emergency.
+- The job that installs the SSH revocation list accepts a list signed by any ECDSA P-256 key of
+  the pinned CA file, so a host that trusts the old and the new CA during a change goes on
+  receiving lists.
+- **Privileged access can be set up from the console alone.** Make and change access templates
+  next to the targets, change a registered target (`trstctl-cli access targets update`), and see a
+  short list of what is still missing before a request can work. A target cannot be changed while
+  a session or check-out is open on it, and a request reviewed before a change must be made again.
+- **Code signing works without a transparency log.** Set `code_signing.transparency` to `off`;
+  each signature then says that it is not logged. A log stays the default, and regulated
+  governance refuses `off`. A refused private log address now names the setting that allows it,
+  `code_signing.rekor.allow_private_cidrs`.
+- A refused SSH principal now comes with the names that are allowed and the setting that adds one,
+  and the SSH certificate form shows them to people who may issue.
+- A check-out ends only when the account that was shown is retired, or changed in place. A
+  rotation that retired another account counted too, so a person who may change secrets could keep
+  what they had seen. An account whose secret was changed or deleted by hand is reported.
+- A retirement that the target refused (`retire_pending`) can be tried again: **Try retirement
+  again** in the rotation history, `trstctl-cli secrets rotations retire`, and by itself for a
+  check-out. The next rotation retired the next account, and the refused one lived on.
+- A certification of many privileged accounts still lists the people who could open them. It holds
+  up to 400 accounts and approver lists, and always at least 20 people.
+- Asking for a password before its approval answers with the approval's ID and digest.
+- `protocols.ssh_user_certificate_rules` says who may ask the direct SSH route for which login
+  names and for how long.
+- **Code-signing keys are made and exchanged without editing a file**, in the console, the API and
+  with `trstctl-cli code-signing keys create` and `exchange`. The signer holds them, and a second
+  person approves where two people decide.
+- A signing key that was revoked, exchanged or has ended says so in the list, with when and why. A
+  compromised key gets no new certificate, and a managed key shows `compromised`.
+- A token can be bound to one signing key (`keys:sign:<key_id>`) and then reads only the records
+  of that key. Signing records name the artifact, the certificate's serial, who asked and who
+  approved.
+- The image of the signer with HSM support takes the public key for licenses, which it needs to
+  accept one.
+
+### Risk, compliance and audit
+
+- A signed assurance record verifies again when somebody who may read people saved it. A file saved earlier with a
+  `requester_person` line inside `record` verifies after you take that line out.
+- A shared inventory sends only what the agreement names: imported libraries, package versions and certificate
+  fingerprints need their part.
+- Erasing a person now also reaches request justifications, approval records and their facts, who used a key, review names, stored answers and queued messages, and the reason of the erasure itself. Erase again if the name is written again.
+- A mail that asks to approve an erasure no longer names the person. The first administrator can give a mail address when the installation is claimed. The history names who read a secret.
+- An audit feed that failed now tries again by itself, with a longer pause each time, says why, and starts anew when you save it. Records carry the same hash as in a signed export, batches are chained, and `audit feeds compare` checks a collector's copy, also a saved Elastic search answer, against an export.
+- The offline checks of evidence packs, reports, case, estate, review and CBOM exports now also find a change in the readable copy beside the signature, and refuse a file in which a field stands twice, as the check of an audit export does for another letter case. New: `access sessions verify-recording` checks a saved recording, and a case export names each recording by its digest.
+- The report retention (`audit.report_retention`) needs an Enterprise license, like the scheduled reports themselves: without one no report is removed, and the server says so at start. Schedules, saved reports and legal holds stay.
+- **Enterprise: one CBOM across several installations.** Each installation agrees what it shares
+  and until when; a center collects over the network or reads carried, signed files, shows doubles
+  and disagreements, records what was taken from each installation, and gives a signed
+  evidence package that verifies offline without a license
+  (see [One CBOM across several installations](docs/features/several-installations.md)). The free
+  CycloneDX export now also says when and how each asset was observed, and, for readers of owners,
+  who answers for a certificate.
+- An audit feed is sent at least once a day, and each change that could keep records from the
+  collector asks a second person.
+- **Search across session recordings needs an Enterprise license.** Listing, opening, replaying,
+  verifying, exporting and holding recordings stay free, and so does finding them by session,
+  account, target and time.
+- What to fix first has one row for each credential, with the places it was seen, one sentence that says why
+  (`reason`), and an order that puts an expired certificate that an endpoint serves first, then broken cryptography
+  in service, then a certificate that ends soon without an owner, then a distrusted issuer. Scores no longer stop at 100.
+- A cryptographic assessment of a private address says that the address is private and names
+  `TRSTCTL_CBOM_PRIVATE_EGRESS_CIDRS`. A discovery run that waits for an agent says so (`waiting_for`): the agent role,
+  `--relay-claim`, and whether one is online. An owner given to a certificate applies to its findings and places and the
+  other way round; `owners unowned` lists the same records the ownership page counts. A new root CA with years to live
+  sends no expiry alert. When an endpoint serves another certificate, the old one's finding is closed with the reason.
+  The SSH scan reports every host key type a server offers. Adding a CA to the distrust list has a documented format.
+- The risk ranking gives a certificate with a weak or distrusted key the same floor
+  as the other posture views, with the reason (`key_findings`), and no longer
+  counts trstctl's own SCEP and CMP certificates as orphans.
+- What to fix first ranks credentials in use. Certificates replaced by renewal
+  or revoked are left out unless a rollback restored them, your own CA is no
+  longer shown as ownerless and overdue, and answered or no longer observed
+  discovery findings are left out.
+- The filters for privilege and owner on the Risk page work. Both always ended in an
+  error.
+- `trstctl-cli compliance evidence-pack verify` checks a saved framework
+  evidence pack offline against the pinned evidence signing key, and
+  `trstctl-cli compliance report-schedules run` (`POST
+  /api/v1/compliance/report-schedules/{id}/run`) makes an enabled schedule due
+  now, so its signed run is made on the report worker's next pass instead of
+  after a full interval of at least an hour.
+- `audit export --format jws` writes a range that is too large for one signature as numbered signed parts
+  (`--out NAME` gives `NAME.part-001.json`, ...), and `audit verify --artifact` repeated for the parts checks that none is
+  missing and that they join by sequence and chain head. The 413 names the command. The export panel no longer describes
+  continuous timestamping where the edition does not have it.
+- An audit search and a signed export can be asked for everything about one thing.
+  `--about site01.web.test` (also `about=` in the API and an **About** field on the
+  Audit page) takes a name, identity ID, certificate ID, serial or fingerprint and selects
+  the records that mention any of them, including the revocation of the site's
+  certificate and the start of its renewals, which `--q` missed because they name only an
+  ID. The signed export states what was asked and the identifiers it resolved to. New
+  events are recorded with times in UTC.
+- The auditor's list of certificates in use includes a revoked certificate that a site still
+  serves, marked as revoked.
+- `trstctl-cli audit verify` with several `--artifact` parts refuses an export without its first
+  part unless you name the start with `--starts-after`, and prints when each part was generated. A
+  split export whose size is an exact multiple of the part limit ends with an empty part that
+  verifies.
+- `trstctl-cli certificates report --format csv` writes the auditor's list: one row for each
+  certificate in use, with owner, end, last renewal and places.
+- Erasing a person reaches every column of the database that names them: who created, requested,
+  approved, ended or decided something, the free text of reasons, the version history of secrets
+  and the reason of a declined role. Until now 180 such columns kept the name. The preview counts
+  these rows (`person_columns`), and the export for a person names each table with the number of
+  its rows that name them (`mentions`).
+- **Export evidence** on the audit page exports every event that matches the applied filters. It
+  exported the events of the list, 100 at most, and called that "Current filters". A selection
+  that one signature cannot hold is written as numbered signed files, as
+  `trstctl-cli audit export` does, with the command that checks them together. Filters that were
+  changed and not applied are named at the button.
+- The same question gets the same number everywhere. A key whose algorithm cannot be read, such as a
+  key file that needs its passphrase, is counted as unknown in the list of cryptography, on the
+  readiness page, in the risk, assurance and compliance reports and in the CycloneDX export. Two of
+  them called it vulnerable and two not. Where a page and a command rank different things, both say
+  what they count.
+- The assurance report names the certificates replaced in the period: where, from which CA and key to
+  which, and when. It said "renewed: 0" after sites had moved to another CA.
+- A key file that needs its passphrase ranks below a plain one, and the page says why.
+- An audit export about a site also holds who was asked to take responsibility for it and what
+  they answered, for its present and its former owners.
+- **The change history answers quickly, also when it is long.** A search for the newest changes,
+  by type or by time reads only what it shows: with 100,000 entries it took minutes and takes
+  milliseconds. A search by words, or about one certificate, still looks into every record. After
+  two seconds the console says that it is reading, and you can stop it.
+- After a start, the control plane reads the change history once in the background. It keeps about
+  130 bytes for each entry in memory, at most a quarter of its memory limit, and refuses a search
+  over a history that does not fit, with the reason.
+- One scheduled report that fails no longer stops the others, and one bad row no longer stops
+  ticket upkeep, ownership confirmations or reminders of failing renewals.
+- A new page, All non-human identities, lists every identity, key and token with its owner, what
+  it may do, when it was last used and what ends it. Owners can be assigned there, and identities
+  retired after a preview.
+- The alert of an AWS decoy key says when, from where, which call, region, key and account, and
+  what to do. A trail that cannot be read is an alert of its own, and the lookup goes on.
+- The plan of a change set shows each field that differs, with both values.
+- The question why a delivery failed is answered from the receipts of that certificate. Answers
+  that stay in the installation name certificates and serial numbers; what goes to a model has
+  neither.
+- The incident report counts a compromise by its reason, says who decided and how long each
+  checked site still presented the certificate. The report for customers says so too.
+- `trstctl-cli graph trust-stores` answers for a CA of your own by its ID, with the hosts and the
+  files, and names anchors that a later scan no longer found.
+- **A file that the console downloads verifies offline.** Exports, evidence packs, review results
+  and CycloneDX files are saved as the server sent them, and `trstctl-cli access reviews
+  verify-result` checks a review result.
+- **One erasure removes a person.** Whoever is named by account, mail address or identity-provider
+  ID, the export and the erasure find the person's other names, show them and cover all of them.
+  An address that somebody else has too is named and left alone.
+- The audit feed sends the records of who set it up or changed it. An export without a timestamp
+  authority says that none is configured.
+
+### Assistant interface (MCP)
+
+- A cause investigation that a model did not summarize says so, and the API now reports
+  `model_generated` for it.
+- Approving an assistant's request now shows every argument, hides only what may hold a secret, says what the change would do, and refuses impossible changes before anybody is asked. The assistant reads why issuing, renewing, installing, delivering or notifying failed, searches the audit log newest first, and `notifications channels test` needs no request body.
+- An assistant finds the right tool. `trstctl-cli mcp serve` listed every tool that its token
+  may call: hundreds, and megabytes of text, which most clients refuse. It now lists about 40
+  for everyday questions, and `search_tools` and `use_tool` reach all the others.
+  `--tools all` lists everything as before. Each tool has an exact input schema.
+  [Connect an AI assistant](docs/guides/connect-an-assistant.md) has the steps and the
+  scopes of a read-only token.
+- **Give an assistant a key of its own.** A key for an AI assistant (`trsta_…`) is made in the
+  console, with `trstctl-cli access tokens create` or with `trstctl token create --assistant`.
+  Only the assistant interface accepts it. It reads no secret, decides no approval and changes
+  nothing that a person has not approved. Replace every ordinary access key that stands in an
+  assistant's settings: such a key does whatever its scopes allow.
+- Approvals of an assistant's requests show a webhook's address by its host, its first path step and a digest,
+  and show every text, also one that looks like a certificate request or ends with a key. **If an earlier approval
+  holds the full address of a webhook, make a new address at the receiving service and save it on the
+  notification channel:** the old one stays in the history, its exports and backups.
+- Assistant interface: an approved encrypt, rewrap, HMAC or sign call returns its result. A change of a secret under dual control
+  answers with a proposal that names the store's request and how it is approved, and the later `409` names the pending request.
+  A changed call under an approved key opens its own request. A change that a token minted on the deployment host cannot finish is refused before an approval is spent.
+  `rest_open_pam_terminal` answers with the terminal id, the audit log records who opened and closed which terminal, and
+  `GET /api/v1/access/sessions/{id}/terminals` lists them. A terminal opened before the gateway took the session waits up to ten seconds, then answers `409`.
+- The assistant interface checks a change before it asks anyone to approve it. A call that its route would refuse,
+  for a missing permission (also the ones only the handler checks), a request that breaks the contract (a missing field,
+  a value outside a fixed list, a UUID that is none), a service that is off, or a notification channel, routing policy or
+  change set that its own validation refuses, is answered at once with the part that is wrong, and no approval request is
+  made. A reviewed erasure of personal data can be approved: the request for it names its subject masked and no longer changes what the review counted.
+  A token that may only read is offered no tool that changes something, changing your own profile and reporting a secret
+  delivery are no tools, and KMIP client enrollments, which show a password once, are no tools either. A change answers with
+  the IDs, states, times and quoted names of what it made. A refused `issue_certificate` or `rotate_certificate` is
+  recorded. A number or `true` in `query` is accepted, a wrong type is named by argument, descriptions say what a value
+  must look like and what stops a token, and a call that was recorded is answered instead of reported as an unavailable audit.
+- An assistant asking about an unknown subject gets an honest answer. `get_blast_radius` and
+  `explain_incident` returned unrelated records marked `sufficient: true` for a subject that
+  matched nothing. They now resolve a certificate ID, an identity ID, a DNS name, a serial
+  number, a fingerprint, a graph node ID or an owner name to one node, name it, list the
+  candidates when several fit, and return `sufficient: false` with the tool that finds the
+  name when nothing matches. Blast radius now lists what the node reaches.
+- An assistant reads the names it needs. Subjects, DNS names, issuers, serials, validity,
+  deployment locations and the names of owners, roles, members, identities and targets come
+  back, each as a quoted field of its own that is cleaned and limited in length, and listed in
+  `quoted_fields`. Notes, reasons and errors stay out, and the answer names the operation that
+  returns them. `rest_search_audit` now gives time, event type, actor, object and outcome, and
+  no longer calls trstctl's own events uncatalogued.
+- `rest_ai_query` and `rest_ai_rca` return the answer text and its citations through MCP. They
+  returned only a count.
+- An AI agent's read says more than that it worked. 249 of the 319 MCP reads returned
+  only a receipt. They now return what the API contract types: counts, states,
+  numbers, times and IDs. Names, addresses, notes and errors stay out, so they can
+  neither leak into a model's context nor give it instructions.
+- An MCP call to a tool the caller is not offered, such as a write tool while
+  writes are off, is now recorded as `mcp.tool.denied` with the reason
+  `unlisted`; before, it was refused with no audit record.
+- The start-up line for the AI and MCP surface follows the setting: it says write tools are
+  enabled when they are, instead of "read-only". `GET /setup/status` stays `claimed` for an
+  installation that was claimed after a second organization exists, and a setup link still
+  cannot be used twice.
+- Documented: the built-in role `mcp` holds `discovery:write` and `certs:request`, so it is not
+  read-only. [Connect an AI assistant](docs/guides/connect-an-assistant.md) lists the scopes of
+  a read-only token.
+- The MCP lookups refuse a `limit` outside 1–100.
+- An assistant sees the serial number of a certificate that a scan found. Scans keep the facts and
+  usually not the certificate, and without it the number was replaced by `[REDACTED]`, as was every
+  serial number of 12 to 15 bytes.
+- A command that waits for a second decision answers in one shape, also for code signing, a
+  changed profile and the start of a migration run: the request's ID and its state.
+  `rotate_certificate` offers a proposal under two-person control, as `issue_certificate` does,
+  and the tools that need two decisions say so. A tool that makes a signed intermediate, a
+  certificate request of a code-signing key or a CA returns the public result. A migration run
+  that waits for approval starts under the same key.
+- **An assistant answers fifteen everyday questions**, such as what expires next, who answers for
+  it, why a renewal failed, what waits for approval and what to do today, most of them with one
+  call. `trstctl-cli ai questions` lists them with the tools and the scopes that each needs.
+- Every answer is whole or says what it leaves out and which right would show it.
+- A new proposal no longer ends a request that a person has approved. Each exact call is a request
+  of its own.
+- The audit log names who did what in searches of an assistant, and records refused calls.
+
+### Console
+
+- Wherever a person's name stands beside their ID, the ID now comes first, and a name that the person entered
+  themselves says so.
+- The console now has a way for more actions: your own identity provider for an organization that a
+  provider keeps (draft, test sign-in, switch on, switch off), what a change of roles does before you
+  save it, the encrypted connections with their certificate ends, stopping a scoped secret sync,
+  removing an attached code-signing certificate, keeping a session recording past retention, and ending
+  another person's gateway session. A disabled button now says why.
+- Two people who edit the same record no longer overwrite each other: a save made from an older
+  copy is refused, says who changed it and when, and the console shows both versions to choose from.
+  Records carry `edit_revision`; send it back, or in `If-Match`, to have an API or command-line edit
+  checked too.
+- The console no longer stops with an error when its menu shows a licensed page before that page was opened.
+- Home and the other pages agree: certificates that end this week and nothing renews now count as urgent, and failed alert deliveries are counted the same way everywhere.
+- **Privileged access** has its own page and menu entry; older links still open it.
+- Search finds pages, tabs and questions such as "revoke", "api token" or "who approved".
+- Wide tables keep their row actions in view on small screens, and a refused request now says which role to ask for.
+- The console no longer loses a request that waits for another person. A request for a site
+  survives a reload and is finished with one press once it is approved, on the computer where it
+  was made; an open page finishes it by itself. A secret rotation says that it waits, shows the
+  new version when it is written, and says so when the request is denied or runs out.
+- The console starts the key ceremony of an intermediate authority from its own dialog, and
+  ceremonies are named by what they are for. A reader no longer sees buttons that the server would
+  refuse. Adding a person asks how the person signs in. An access key is made from a list of
+  scopes with their meaning. The page says so when the server does not answer, and the request
+  that asked for a fresh sign-in is sent again after it.
+- The console says things in words: machine identities, findings, owners, ages and states instead of internal numbers and raw values.
+  A request to change a secret tells the approver what happens and that nothing has changed yet, and names the provider of a rotation.
+  Terminals of a session that are still open after a reload can be opened again or closed. No page is wider than a narrow window.
+- Lists in the console no longer end at the fifth, eighth or tenth entry: each says "Showing 5 of 37" and opens the next 20 or all of them, and a list the server cut says so. Unused identities can be handed to a new owner from the Risk page, a CA can be asked whether it would issue before it does, and a certificate the inventory lacks can be added from its public file in the import dialog.
+- Console figures that said "none" or gave a number from one page of a list now cover the whole list. The Discover page
+  counts unmanaged, high-risk and drift findings and credential types over every finding
+  (`GET /api/v1/discovery/findings?totals=true`). Operations and Workloads ask the server for the failed and unfinished jobs that are current
+  (`attention=true` on rotation runs and connector deliveries, with `total` and `failed`); the header alert
+  bell, the health cards on Trust Operations and Home read up to 300 rows and say "or more" past that;
+  the Secrets board reads further pages once. The lists of
+  migration runs, certificate requests and code-signing operations return server counts (`summary`, `open` and `total`,
+  `failed_count`), the crypto upgrade card counts each asset once (`needs_attention_assets`), and the ownerless
+  credential cards use the server's totals. The list of your own privileged-access requests and the operations ledger have a Load more
+  button, and the source pickers on Integrate, Posture and Risk read all sources.
+- The **Certificates** page counts the whole inventory. "Certificates need action" and the
+  chart of the next 90 days counted the rows that were loaded and, with certificates that
+  live for hours, those that trstctl renews by itself. A certificate's page names the
+  places where it is installed and whether it was seen in use there.
+- The console's search looks through the whole inventory on the server. It searched the
+  first rows of each kind and called sources unavailable that were only switched off. A
+  serial number is found in the form that `openssl` and browsers print, with leading zeros
+  and colons.
+- The console counts the whole inventory. Home, the Agents page and several pickers took
+  the first 20 rows for all of them: a fleet of 2,000 agents was shown as 20, "Expiring
+  within 7 days" looked at 20 certificates, and most certificates had no **Renew** button
+  once there were more than 20 identities. The numbers of Home now come from the server.
+- **Certificates → Revocation & CT** finds any certificate to revoke. It offered the first
+  20 of the inventory, replaced ones among them. It now lists the active certificates by
+  name, with serial number and end date, and searches all of them; replaced and revoked ones
+  are shown on request. The certificate search takes a line as `openssl` prints it
+  (`serial=...`, `sha256 Fingerprint=...`), and `GET /api/v1/certificates` takes
+  `status=active|superseded|revoked`.
+- An identity whose setup stopped before a certificate was requested says so and offers to
+  finish it, and a revoked identity offers to authorize a new certificate for its
+  destination. The first said "Issue when requested", and nothing ever happened.
+- Home stops asking for a second administrator after **Just me** and once two members can
+  administer or approve. The weekly chart of results ends with today, and **Need attention**
+  no longer counts alerts about certificates that were renewed since.
+- Home no longer asks for a first workload certificate when hosts already have theirs, and
+  **Agents** shows that a host can restore its previous certificate when it can.
+- The console has pages for what only the API and the CLI offered: reports on demand
+  (customer assurance, cryptographic risk and five kinds of evidence) with their downloads,
+  **Run now** and the signing key for scheduled reports, legal holds in the audit archive,
+  failure rehearsals, external observers and what they saw, the CAA policy of the ACME
+  server, and the destruction of Transit keys and of their old versions.
+- **System health** checks itself again every 30 seconds, no longer reports a fresh
+  installation as having an issue, and lets an administrator manage the tenant's keys.
+- The menu marks a page only when nothing on it can be used. Nearly every page said
+  "Limited", also for the first administrator.
+- The console's licensed feature count says that FIPS is listed with the build
+  rather than counted (the API lists one more feature than the console counts),
+  and the configuration guide explains that enabling or disabling a sign-in
+  method re-keys browser sessions.
+- The setup wizard resumes at the first unfinished step after a reload, and an
+  approved request that still needs its certificate is listed under the
+  signing requests and linked from the request page.
+- The Revocation center and the Certificates page say how many certificates match in all
+  (`total` on the first page of `GET /api/v1/certificates`), and the Team column shows the
+  owner's name, never an ID. The week labels of the outcome chart no longer overlap.
+- Home and Certificates no longer say that certificates renew without you when a device got them
+  over EST, SCEP, CMP or ACME. The certificate health view counts `automatic` (trstctl renews) and
+  `client_renewed` (the device or client renews).
+- The Software Trust page says that code signing is off, and how to turn it on, where it is off.
+  It showed forms that every server answered with an error.
+- Opening the page of enrollment methods checks nothing any more: which host agents serve
+  workloads is a read of its own (`trstctl-cli protocols spiffe hosts`).
+- The notice about certificates without a revocation address fits on a phone.
+- The certificate overview no longer says that all certificates it counts as renewed by their
+  client came over a protocol: it names ACME, EST, SCEP and CMP clients, Kubernetes clusters,
+  cert-manager and the controller.
+- The console asks first what a person wants when revoking an identity whose site keeps running:
+  replace the certificate, or end the identity. The review of a certificate revocation says who is
+  told. The endpoint form links to "Add an owner" and returns. Home drops the welcome once the
+  first certificate is issued.
+- Page names in the documentation match the console: a test checks every menu path in the pages
+  against the console's own names. The first-run guide says where to download the root certificate
+  of the CA it creates, and that the root signs certificates directly.
+- The console takes a site out of service from the identity's page, and several selected sites at
+  once. It shows what happens to each site and what stays yours to do, says when one other person
+  approves first, and finishes the same request after that approval.
+- Home says when a host agent that serves sites is offline: for how long, how many sites, and when
+  the first of them ends without it. The link opens exactly those sites.
+- The numbers on Home, Certificates, Ownership and Risk leave out the roots of trust stores and
+  the certificates that no scan finds any more, and each number opens the list of what it counts.
+  A certificate's badge follows the server's decision that a person has to look at it, not the
+  days alone.
+- The first-run guide asks where warnings should go: Slack, a web address that receives them, or
+  e-mail (set up on the server). Choosing Later is an answer. Home then reminds in one line until
+  a destination exists or the reminder is dismissed.
+- An invitation link and a new access key stay hidden until you choose **Show** or **Copy**.
+- The test of a notification channel says why a message was not delivered.
+- A page that gets no answer says so after 30 seconds and offers to try again, instead of
+  "Loading" without an end. A page whose session ended takes you to the sign-in and back.
+- The search for identities also finds the destination, the address and the host that the list
+  shows under an identity.
+- The details of a certificate or an identity have an address to share (`/certificates/<id>`,
+  `/identities/<id>`).
+- The chart of renewal outcomes reads up to 1,000 jobs and 1,000 deployment checks, not the first
+  100 and 50, and says when there are more.
+- Home lists what will hurt first, and only what is true now: sites that serve a certificate that
+  ended, renewals that failed or are on hold, hosts that are offline, a revoked certificate that a
+  site still serves, a channel that delivers nothing, and owner records whose confirmation ended.
+  Each line leads to the list of exactly these sites, and a line that the reader may not see is
+  left out. A certificate that is close to its end but renews by itself is counted apart.
+- The first certificate is one way: **Request credential** offers to make a rule for the chosen
+  authority and an owner record for you, and a person who works alone approves and issues on the
+  same page.
+- Home says that it is still reading, instead of that the summary is unavailable, while its first
+  answer is on the way.
+- The console opens without a dark flash, a credential without a date is no longer called expired,
+  and links in the change history lead only to pages that can open them.
+- "Make the rule and go on" on the page for a first certificate does what it says. It stood as a
+  form within the form of the request, and browsers reloaded the page instead.
+- An address that no page has shows a page that says so.
+- Text from outside marks characters that cannot be seen, such as those that turn the direction of
+  a name around.
+- The console's paid screens, the Provider console and customer provisioning, are in `ee/web`. The
+  same `make web` builds a complete console without them where the folder `ee/` is absent. The
+  official console works as before.
+
+### Command line
+
+- Status answers, SSH certificates, tokens and managed-key signatures now show the approval-token command the
+  content to be signed, as certificates and revocation lists already did.
+- The page of people counts those who sign in through an identity provider; `audit export` names the command that
+  fetches the verification keys.
+- `--check-config --expect-external-ca` can be given once for each CA.
+- With a license configured, `trstctl token create`, the backup, restore and rebuild commands and
+  local sign-in recovery work again: they now name the installation to the signer that they start,
+  where they stopped with `installation id is required`.
+- `trstctl token create --list-scopes` says what each scope allows. **Each line now has a
+  second column**; a script that reads the names takes the first.
+- `trstctl-cli` repeats the server's reason on standard error when a command is refused, so it is not lost when standard output goes into
+  another program. `TRSTCTL_TOKEN_FILE` names the file with the token, like `--token-file`.
+- `trstctl-cli` lists read every page with `--all` and take every filter that the API has.
+  Without `--all`, a list that has more rows says so on standard error; scripts took the
+  first 20 rows for all of them.
+- `trstctl-cli notifications resolve ID -f selection.json` sends its file, and its help lists the fields. Every command whose
+  operation takes a body now sends one or says how; a test over the whole command catalog keeps it so. The
+  console shows **Check replacement** and **Resolve expiry warning** to a responder as disabled controls that name the
+  missing permission, and Home no longer tells a role without `capabilities:read` about it. The role form has a **Responder**
+  template.
+- The first API token needs no browser: `trstctl token create --claimed` works before
+  anyone has claimed the installation. The documented way was a second workspace, beside
+  which the built-in CA then refused every name; such a workspace is now refused unless
+  you add `--allow-unassigned-names`.
+- `trstctl token create --claimed` works on Compose and other deployments with
+  external PostgreSQL: it reads the workspace the first administrator claimed
+  from the deployment's database and never registers a new one. The guide no
+  longer suggests copying an example workspace UUID, which created a second,
+  empty workspace.
+- `trstctl token create` refuses an unknown scope name instead of accepting it
+  silently, and `--list-scopes` prints every valid scope.
+- Every CLI command that takes a request body lists its fields in `--help`:
+  types, required fields, allowed values and a short description, with a
+  minimal body to start from, generated from the served API description.
+- `trstctl-cli` prints the request body of approval commands and `identities
+  transition`; each MCP tool's description names its arguments and which are
+  required; a refusal for a missing certificate profile says how to bind one. The
+  enterprise evaluation page adds the first hour in order, certificate rules and
+  `trstctl evaluate`. The IIS destination template uses a binding the agent accepts.
+- `trstctl token create --tenant` refuses, with the fix, when a service answers on
+  the configured address but this configuration cannot reach its host socket,
+  instead of creating the token in a separate new local installation.
+- The docs, the console and the previews of the Secrets API name the right program. Some
+  280 commands of `trstctl-cli` were written as commands of the server, which refuses
+  them, and a few did not exist at all. Another 25 examples had a wrong option, lacked
+  `--force` or sent an incomplete request. Tests now run every documented command line
+  through the CLI's own parser and compare every documented `curl` call with the API.
+- `trstctl-cli` confirms a command that the server answers with nothing, such as
+  `access tokens revoke`: it prints `done` on standard error.
+- `trstctl-cli discovery findings revoke-oauth-grant`, `block-oauth-app`,
+  `unblock-oauth-app` and `annotate` work without a request file; the reason is optional.
+- The CLI names a field in your request file that the operation does not document, before
+  it sends the request.
+- `trstctl-cli home attention` prints what **Home** names first: ended certificates still in
+  service, renewals that failed or are held, revoked certificates still served, and owner records
+  whose confirmation has ended.
+- Every example of a request body that the command line prints is accepted as it stands; a test
+  sends each to the server.
+- `--help` answers on `completion`, `access sessions connect`, `access sessions watch` and
+  `trust-bundle`.
+
+### API and SDKs
+
+- A request that names a field twice, also in another letter case, is now refused (HTTP API, assistant,
+  Vault, ACME, SCIM and provider routes, and the command line's files). Send each field once.
+- A copy of the source without `ee/` also builds its agent image with token inventory.
+- **The API refuses a field it does not know** (`400`, with the field and the ones that the
+  operation takes). It ignored the field, so a misspelled option had no effect and no
+  warning. A `PUT` still takes back what the matching read returned, and a step that starts
+  from the answer of the one before it, such as a request for approval after a preview, takes
+  that answer as it is. Run your automation against a test installation before you upgrade
+  production.
+- Serial numbers are written in whole bytes in lower case, as `openssl x509 -serial` prints
+  them, in the certificate API, the revocation report and the exports built from them. Every
+  lookup by serial still accepts the form with or without the leading zero.
+- **Terraform:** `trstctl_pki_certificate` takes `csr_pem` for a key that you make yourself. Set
+  `server_side_key = true` to keep the old behavior. A revoked or ended certificate is now a
+  difference, and `owner_id` and `role` are new.
+- A command whose input was refused leaves its idempotency key free: correct the input and send it with the same key.
+- A change goes on for up to a minute after its client stopped waiting, and its result is
+  kept for a repeated request with the same `Idempotency-Key`. A browser that was closed or
+  a script with a short timeout left a site half set up. `trstctl-cli` waits two minutes
+  instead of 30 seconds (`--timeout`, `TRSTCTL_TIMEOUT`) and says how to ask again.
+- An identity transition, and its preview, refuse an unknown field with `400`
+  naming it, before the `Idempotency-Key` is recorded. A misspelled
+  `csr_pem` (for `subject_csr_pem`) was ignored, so the certificate was issued
+  with a key the control plane generated instead of the caller's CSR, and the
+  key was spent.
+- Terraform and OpenTofu see a certificate profile that someone saved as a new version in the console or
+  the CLI: `plan` shows the attributes that differ and `apply` saves a new version over it. New resources:
+  `trstctl_owner`, `trstctl_notification_channel` and `trstctl_access_role`; new data sources find an
+  owner by name and read a profile. A change that waits for a second approver says so with the request's
+  ID, and `approval_wait` on the provider waits for the decision and goes on.
+- The Go, Python, TypeScript and Java SDKs have the same helpers for owners, profiles, certificates,
+  secrets and approvals. The Pulumi example creates an owner, a profile and a secret, like the GitOps one.
+- The Terraform example for GitOps and the Pulumi example create their secret. Both sent its
+  value in a field that does not exist.
+- A command that took effect while an identical request released its idempotency key answers with
+  its result and keeps it for retries. It could run a second time.
+- Terraform and OpenTofu manage a site and its certificate as code: `trstctl_deployment_target`,
+  `trstctl_endpoint` (a name on a destination with its owner, CA and profile, installed and
+  renewed by trstctl), `trstctl_discovery_source` with its schedule and
+  `trstctl_notification_routing_policy`, with data sources for a CA, an agent, a destination and
+  the certificate a site serves now. A changed CA, owner or profile replaces the certificate, and
+  the old one is revoked only when the host serves the new one. A destroy says in the plan whether
+  the site stays in service (the default) or is closed. The provider page has a full example.
+- The Terraform provider has a `trstctl_discovery_segment` resource.
+- Every request body with an unknown field is refused.
+- The Python SDK's `issue_pki_secret` takes `csr_pem`. An issued request names its certificate in
+  `certificate_id`.
+- The Core builds from source with the folder `ee/` deleted, and passes its tests that way in
+  continuous integration: [build the Core from source](docs/build-from-source.md). [What a license
+  covers](docs/paid-features.md) lists each paid feature and where its code is.
+
+### Operations (install, backup, restore, high availability, performance)
+
+- Every download now carries its license texts and notices or has them beside it, the Windows installer, SPIRE plugin, Terraform provider, SDKs, chart and images included, and each release publishes the source of the GPL and LGPL packages of its images.
+- The source archive of the GPL packages is fetched over `https` and checked against Debian's signed index and Alpine's commit identifiers.
+- System health lists every check of `/readyz` with since when, what stops and what to do, and says "Healthy" exactly
+  when `/readyz` answers 200. It also shows how far behind the other region is and which organizations are held back,
+  and the admitted extension modules. A read-only license shows its features as read-only.
+- [A production installation, from beginning to end](docs/production.md), for two hosts and Kubernetes.
+  `TRSTCTL_PRODUCTION=true` refuses to start while any evaluation setting remains, and names them all.
+- Certificates taken back after a restore get their owner again where it is still known; the others are listed as work.
+- One organization's slow addresses or many exports no longer hold up the estate and policy rounds of the others.
+- Two new pages: [install, renew and move a license](docs/license-lifecycle.md) and
+  [supported releases](docs/supported-releases.md). Every paid feature's page starts with the
+  license it needs and what stays when a license ends. The support status now says what is offered,
+  contracted, evidenced and unavailable (a new `coverage` field), and states no response times.
+- The Provider's automation in customers' systems (tickets, billing sync, remote-management fleets, documentation records) and adding a managed customer are part of the Provider services and need a Provider license. Without a current license nothing new is queued and nothing is sent: work accepted earlier waits, `GET /api/v1/managed-offering/status` counts it, and it continues when the license is back. A customer's consent, withdrawal, history and evidence are unchanged.
+- The documented NGINX block no longer answers 502 during a rolling restart.
+- Upgrade: migrations 0643 to 0647 add columns, two indexes, one kind of Kubernetes report
+  and texts that a schedule and an emergency grant may end with. The indexes are built while writes go on.
+- The Helm chart checks its values. `publication.baseURL` must be an `http://` or `https://`
+  origin without a path, and a value of the wrong type stops `helm template`, `helm install` and
+  `helm upgrade` with the correct form. `helm upgrade` also runs the new settings through the
+  image's own checker before the working pod is replaced: a refused setting fails the upgrade and
+  the old pod goes on. `preflight.enabled=false` turns that off, for instance with an image that
+  is older than the chart.
+- A setting that cannot be read stops `trstctl` and `trstctl-agent` with status 78, and the
+  packages' units do not start them again and again then. A file that a renewal replaces keeps its
+  owner, group and permissions; the agent replaces nothing when it cannot keep them, and says what
+  to do.
+- A signer socket is an absolute path that fits into 107 bytes, or `trstctl --check-config` and
+  the start refuse it with the reason. The console's forms no longer send an example as a value: a new
+  certificate rule permits any DNS name until you name the ones it is for.
+- **The upgrade preflight restores your backup into a throwaway database** and says when a restore
+  would fail. It takes as long as a restore and needs the space for one. Where it could check only
+  signatures and digests, it says so.
+- A full backup holds the event log and the PostgreSQL state as `events.jsonl.enc` and
+  `postgres-state.jsonl.enc`, encrypted with your backup key. Version 0.7.5 and earlier wrote both
+  as readable files that hold the names, addresses and histories of every tenant: keep such a set
+  on an encrypted disk, or take a new one and destroy it. This version restores the older sets. A
+  script that reads `events.jsonl` out of a full backup has to change; `trstctl --backup` still
+  writes a readable event log.
+- **Without a license, a paid place says so.** The console shows one sentence in place of recording
+  search, audit anchoring, new report schedules and managed keys, and the API, command line and
+  SDKs answer a paid address with `403` and the license it needs instead of "not found". After a
+  license lapses, what exists stays visible and usable, and only the controls for new things are
+  gone. The console without the paid code has no trace of these places.
+- The upgrade from 0.7.5 has a backup that works: the new release backs up the older database, in
+  a form that 0.7.5 can restore, and a backup that fails leaves nothing behind. The history and
+  the database rows in such a backup are not encrypted, because 0.7.5 cannot read them otherwise;
+  the keys are. The [Compose guide](docs/runbooks/compose-upgrade.md) says how, and the
+  one-program installation has [its own guide](docs/runbooks/upgrade-standalone.md), both with the
+  way back.
+- The upgrade preflight blocks on a named backup folder that holds no verifiable backup
+  (`backup_unusable`), tries to restore the backup into a throwaway database when it is given the
+  backup key, and every preflight and the server's log now give the same way back.
+- **The change history, its exports and the deliveries to a collector no longer show sealed
+  values**, such as the sealed login of a database lease or the sealed private key that a
+  deployment carries to its connector. The field reads `sealed`. The chain hashes of a new export
+  therefore differ from an earlier export from the first such record on. Records that an audit
+  timestamp covered before the upgrade keep their form, so that the timestamp still verifies:
+  treat exports with such records as confidential.
+- **Federation: a cluster that imports from a peer renews nothing by itself** until you promote it
+  by turning federation off. It refuses to start without the license, and names organizations with
+  field protection before it starts.
+- An outage of the signer or of the event log is waited out, and requests say so. After
+  about eight minutes without the signer, every waiting request, renewal and revocation
+  ended as failed, and until then nothing told why. They now wait for as long as the
+  outage lasts, go on within seconds of its end, and name the cause on the request, on
+  the identity and in **System health**. EST, SCEP, CMP and ACME clients are asked to
+  come back (`503` with `Retry-After`), and `/readyz` still reports the signer.
+- While PostgreSQL cannot be reached or is restarting, API calls answer a
+  retryable `503` (`datastore_unavailable`) instead of `401`, which clients
+  read as a revoked credential; a lock timeout answers `503` instead of `500`.
+- `GET /healthz` answers for the control plane alone. It failed while the signer was
+  away, so Kubernetes restarted the control plane as well. `/readyz` reports the signer.
+- When the leading replica stops, the next one goes on at once with the certificates that
+  the first had begun. They waited for the first one's claims to run out, for up to two
+  minutes.
+- After a control plane was killed, the tenants it was working for can migrate and rotate
+  their keys again. The operations it left open blocked that for good, and an in-place
+  full restore with it; the leading replica now settles them from the event log.
+- Issuing a certificate or writing a secret waits for the database about half as often.
+  One issuance needs 139 round trips to PostgreSQL where it needed 258, and 10 commits
+  that wait for the disk where it needed 24, so a slow disk or a distant database costs
+  much less. What a caller, a certificate authority or a device has been told is still on
+  disk first, as a test that crashes PostgreSQL shows.
+- Issuing a certificate asks PostgreSQL and the event log about a quarter less often than
+  before and takes about a fifth less time. Reads that a request will need travel together,
+  an event's locks and proofs travel with the start of its transaction, and the durable start
+  of an event is written while the event is prepared. An event that meets a running restore is
+  refused at once (`503`, repeat it) and no longer waits.
+- Issuing a certificate asks the event broker a third as many questions. Every
+  event first re-read its tenant's control history through some twenty requests; a
+  replica now keeps that history in memory and reads only what was appended since,
+  and one answer confirms which stream is active. With an external broker each
+  request is a network round trip, so the saving grows with the distance.
+- Several writers at once no longer make a replica re-read the whole event history.
+  A read that started just before another one finished found the checked prefix
+  ahead of it and checked again from the first event, holding a lock the other
+  writers need.
+- An idle server asks far less of PostgreSQL: some 70 transactions a second became about
+  ten. It also no longer keeps all key use waiting every five seconds to ask whether a
+  key rotation needs a step.
+- A write no longer fails because another one landed in the same instant. Under load
+  about one in two thousand was answered with `replay watermark regressed` or
+  `resource creation is in progress`.
+- The ledger of work in progress in PostgreSQL no longer grows without limit: finished
+  work leaves it after an hour.
+- trstctl works for tenants with tens of thousands of endpoints. The search for
+  certificates to renew compared every certificate with every endpoint: it took seconds
+  for 2,000 endpoints, and with about 10,000 it ran into the time limit and nothing was
+  renewed any more. The renewal plan, the readiness report and the page of an identity
+  have the same cure, and a posture rule reaches every identity and not only the 500 that
+  expire first
+  ([how a large tenant behaves](docs/performance-capacity.md#one-tenant-with-many-endpoints)).
+- Large answers are compressed, the browser keeps the console's files between visits, and
+  Home reads kilobytes where it read 50 MB for an estate of 50,000 certificates every
+  half minute. The lists of identities, agents, owners and issuers allow 1,000 rows a
+  page, and four reports take a `limit`.
+- An installation whose read model is too large for a snapshot says so and goes on. It
+  tried again every five minutes, held back other updates each time and raised an alert
+  that nobody could clear
+  ([details](docs/performance-capacity.md#read-model-snapshots)).
+- The event log no longer grows with every report of every agent. It keeps all events for
+  good, and each agent wrote one every 30 seconds: 1,000 agents added about 20 GB a day,
+  a Kubernetes controller its whole list of objects each time. A report that says nothing
+  new now only refreshes the row it is shown from and is recorded once a day.
+- You can see how full the event log is and are warned before it is full:
+  `trstctl_event_log_storage_bytes`, its limit, two alerts and a dashboard panel. A full
+  log is reported as `event_log_full` instead of an internal error
+  ([what to do](docs/operations.md#room-for-the-event-log)).
+- The server warns at startup when PostgreSQL is set to lose commits it has confirmed
+  (`fsync`, `full_page_writes` or `synchronous_commit` off).
+- A control plane with a long history starts in seconds. It checked every event's
+  authenticity with several broker requests and read the history more than once: with
+  630 certificates on an external broker a restart took almost five minutes, and now
+  takes about ten seconds. A second replica no longer waits for all readers before it
+  starts, and takes over from a stopped leader within three seconds.
+- The signer starts within a 128 MiB memory limit. Its table of known weak keys took
+  more, so Kubernetes stopped the signer of a default Helm installation at every start.
+  Building the table now takes a tenth of the memory and two thirds of the time.
+- The control plane and the signer keep their memory below their container's limit
+  instead of being stopped when they reach it. `GOMEMLIMIT` still overrides this.
+- You can ask which replica leads. `trstctl-cli platform system` and **Platform** in
+  the console name the replica that answered and the one that runs scheduled work;
+  before, only one line in one replica's log did.
+- A full restore into a fresh database works with `TRSTCTL_LICENSE_FILE` set:
+  it used the installation ID before startup had resolved it and stopped with
+  "installation id is required". It now uses the restored identity, or rebuilds
+  unlicensed when there is none, and the next start loads the license.
+- The migration runner no longer leaves its session settings on a pooled
+  connection. A connection it used kept a 60-second idle-in-transaction bound
+  and no statement timeout, so a long full restore on it was killed (SQLSTATE
+  `25P03`) and a request on it ran without the pool's statement timeout.
+- A replica starting next to a live peer opens the settled event stream right
+  away. It used to wait for the exclusive history-rewrite lock, which a busy
+  peer's shared locks left no gap for, so a join or restart took from a minute
+  to over six with no log line.
+- Restoring a deployment with one external signer beside several replicas now works from the documentation, step by step.
+  A full backup holds the control plane's sealed verdict key (`control-plane-keys`) when the signer's key store is another
+  directory, and its verification reports a backup without it. Set `TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR` to the signer's
+  `--keystore` for `--full-backup-dir` and `--full-restore-dir`; the backup that stopped with `missing issuing-ca.key` now says so.
+  `--full-restore-dir` no longer needs the signer to run first: it writes the key store and the files, checks what it can, and
+  tells you to start the signer and run it again (it writes nothing twice, and refuses to change the key store of a signer that
+  runs). A request that the signer signed before the cut ends as failed with the reason `signed_before_restore` instead of
+  `issuing` for ever. A restore ends by saying to which moment the deployment went back and what that undid; the first start logs
+  one warning, and administrators see a notice in the console until one confirms it (`platform restore-notice`). New:
+  `trstctl-cli revocation compare --crl <file or URL> [--apply]` lists the revocations that the last CRL you hold has and trstctl
+  lost, and revokes them again. A Unix socket path that is too long (103 bytes on macOS, 107 on Linux) stops the start with a
+  clear error. New pages: [After a restore](docs/disaster-recovery.md#after-a-restore) and
+  [upgrade replicas that run as host processes](docs/runbooks/upgrade-hosts.md).
+- The bundled PostgreSQL of an evaluation gets five minutes to start or stop, not 90 and 60 seconds, and the log
+  says every 15 seconds that it is still starting. On a busy or slow machine a start gave up while the database was
+  recovering, and left it running for the next start to trip over.
+- The settings file (`TRSTCTL_CONFIG_FILE`) may be YAML, the form that most examples in the
+  documentation use; until now only JSON was read. A name in the file that no setting has is
+  reported by `--check-config`, at the start and with the error of a refused configuration,
+  together with the setting that was probably meant. A credential itself is refused in a YAML
+  file; name the file or the stored secret that holds it.
+- `trstctl --check-config` lists the DNS names assigned to each organization.
+- `trstctl --check-config` reads the metrics token as the start does, and names a
+  misspelled setting with the one it was meant to be. A token file may end with a line
+  break.
+- `trstctl admin key-backup` reads its passphrase from standard input with
+  `--passphrase-file -`, which a container needs.
+- A Compose evaluation has a tested path to back up, upgrade and roll back. The
+  installer names it when it finds another release's stack, and the upgrade preflight
+  says which directory is the backup when it was given the parent.
+- A Helm evaluation runs on one small node. `values-evaluation.yaml` and
+  `deploy/helm/evaluation-datastores.yaml` hold everything that a kind, minikube or k3s
+  cluster needs, and the signer trusts the evaluation's control plane without a step by
+  hand. The documented commands asked for two replicas, shared storage and an encrypted
+  database that such a cluster does not have.
+- The Helm chart can set everything the control plane can. It had values for a fixed
+  list of settings, so single sign-on, ACME, email alerts and revocation links could
+  not be configured on Kubernetes without editing the templates. New values:
+  `extraEnv`, `settingsFiles` for private files from a Secret, `publication` for
+  certificate status, and `networkPolicy.egress.extra` to reach your identity
+  provider or mail server.
+- A changed chart setting takes effect. Most settings changed the ConfigMap but not
+  the pods, which kept the old configuration until something else restarted them.
+- The weak-key check of an elliptic-curve key, which every certified, discovered or
+  imported key passes, takes about a sixth of the time and finds the same keys.
+- After moving the signer's key store into KMS or HSM custody, the signer no longer
+  asks for `--kms-wrap-command` when the move did not use one.
+- `trstctl --export-agid-verdict-key` prints the public key as well as its fingerprint,
+  so the signer's operator can take it from a container without a shell.
+- A failure to lock key memory names the process's locked-memory limit and how
+  to raise it, instead of reading like a damaged stored event; the operations
+  guide has a "Locked key memory" section.
+- The editions guide spells out the first-start order for a license bound to
+  the installation ID, and the enterprise evaluation page points to the
+  regulated-governance prerequisites and the single sign-on session secret.
+- A new bundled evaluation database is created as UTF-8 even when the service
+  starts without a locale, such as under a service manager or in a container.
 - The Compose installer retries interrupted registry reads twice. A denied
   request or a failed integrity check still stops installation.
 - Future releases include the signed Helm chart and its checksum in the
   release downloads.
+- Backup and restore on Kubernetes need nothing but `kubectl` and the chart. `backup.enabled=true`
+  makes a CronJob that backs up while the control plane runs (`kubectl create job
+  --from=cronjob/<release>-backup` takes one now), in a pod of its own with the key store
+  read-only and its own signer, so the running control plane still never mounts the key store.
+  `restore.enabled=true` restores a set into an empty installation. `--full-backup-dir`,
+  `--full-restore-dir` and `--full-backup-upload` take a directory that ends with a slash: a new
+  set named after the time, or the newest complete one. Steps, what to keep outside the cluster
+  and a rehearsal are in [Backup and restore on
+  Kubernetes](docs/disaster-recovery.md#backup-and-restore-on-kubernetes).
+- The full backup holds the control plane's built-in HTTPS certificate and key (encrypted), and a
+  restore puts them back, so the controller, the agents and the command line that trust that
+  certificate keep working. A restore from an older backup ends with a note and the commands for
+  the new certificate. The controller and the node agents read a changed CA bundle again within
+  two minutes, without a restart.
+- `trstctl server-certificate` prints the certificate that the control plane presents now, and
+  fails while it is not serving, instead of the published file that can lag behind during a start.
+  Replicas that share a volume no longer make the built-in certificate at the same time.
+- With the evaluation overlay, the agent channel is published on the release's own Service, so the
+  documented steps work as printed. The steps stop at the first command that fails and make no
+  Secret from an empty answer. An address in `agentChannel.publicAddress` still wins.
+- `helm uninstall` is described in [Uninstall](docs/uninstall.md): what it deletes, and the
+  Secrets and the backup claim that it keeps.
+- [What to do about a stolen key](docs/runbooks/incident-response.md) has a section to follow step
+  by step: replace without an outage, or stop the server first, with worked NGINX examples and the
+  proof of the end. The page for the first start has one commented settings file for an
+  evaluation.
+- The Compose stack backs up and restores in one command each. `docker compose run --rm -T backup
+  < backup.key` saves the database, the event history, the signer's key store, the control plane's
+  own keys, its HTTPS certificate and the stack's keys, encrypted with a key that you keep
+  elsewhere; `docker compose run --rm -T restore < backup.key` puts them into an empty project,
+  with the right owner on every file, and `docker compose run --rm -T preflight < backup.key` tries
+  that in a throwaway database, before an upgrade or at any time. [The runbook](docs/runbooks/compose-backup-restore.md) says
+  what a backup does not hold.
+- The signer no longer stops with "is not sealed under the source key" when its key store is
+  already sealed under its own KEK, as a restored one is. `--kek-migrate-from` keeps those files,
+  moves the others, and names a key that opens under neither KEK. A signer that refuses a changed
+  verdict key says what to do after a restore.
+- Each published port of the Compose stack is one setting in `.env` (`TRSTCTL_CONSOLE_PORT`,
+  `TRSTCTL_AGENT_PORT`, `TRSTCTL_RENEWAL_PORT`), and the address that agents are told follows the
+  agent port.
+- The first-run guide's key-backup commands show both ways of starting the stack, with `-T` and
+  the passphrase file that the container needs.
+- `--check-config` prints the approval policy, the settings for secrets and the machine logins
+  that are on. The Gitleaks installer script is in the source repository and not in the release
+  archive, and the pages say what to download instead.
+- Both large files of a full backup are encrypted while they are written, in blocks with
+  AES-256-GCM, so that neither is on the disk in clear. The pages said so before, and it was not
+  true. A changed, shortened or reordered file is refused before anything is restored.
+- A restore of a Compose stack says what the old installation had switched on (jobs of agents,
+  addresses in certificates) and that the new stack needs the same files, and the control plane
+  warns at its first start about each setting that is missing.
+- The setup link names the port that the Compose stack publishes (`TRSTCTL_CONSOLE_PORT`, setting
+  `server.published_port`).
+- The refusal of a lifetime that is too short to renew names the setting that allows it
+  (`lifecycle.not_before_skew`).
+- A restore and a rebuild of the read model accept the history after
+  `lifecycle.ownership_attestation_cadence` was changed. They judged each earlier deployment by
+  the present setting and stopped.
+- `trstctl admin key-backup create` makes the folder of the kit, owner-only, when it does not
+  exist. The wizard and the pages show `/run/trstctl/backup/trstctl-deployment-key.jwe` for
+  Kubernetes, because `/data` is writable by the pod's group there.
+- The packaged control plane keeps the download of the bundled PostgreSQL in `/var/cache/trstctl`
+  and starts again without internet. It downloaded it at every start, because its private
+  temporary folder was gone.
+- A start that renewed the built-in HTTPS certificate says why, names the new fingerprint, and
+  says what to give to browsers, command lines and agents.
+- The page [Operations](docs/operations.md#what-an-installation-needs-from-people) lists what an
+  installation needs from people, how often, who is told and what stops when nobody acts.
+- One stored command that contradicts its record no longer keeps the control plane from starting.
+  The start names it in the log, what it protects stays denied or reserved, and everything else
+  goes on. Only a fault that concerns the whole installation, such as a database that does not
+  answer, still stops the start.
+  It stays reserved, and `trstctl_recovery_commands_waiting` counts it.
+- A start that fails because of a wrong path no longer creates the folder of the CA certificate,
+  and no longer uses up the message that names what a restored installation lacks.
+- A notice that could not be sent because the secure handshake got no answer now says so. It named
+  no step before.
+- The first start on a busy machine waits up to two minutes for the signing process and says so
+  in the log. It gave up after ten seconds, and the start had to be repeated by hand. A signing
+  process that stops, for example over a setting that it refuses, now ends the start at once with
+  its exit status. The lines about a slow start give the elapsed time in words, not in nanoseconds.
+- A busy server no longer refuses a request because its audit entry was applied too soon. The
+  background reader of the event log could apply an entry such as a policy decision before the
+  request had closed its own record of it. The request then answered 503 "policy decision audit
+  unavailable" or "evidence audit is unavailable", although the entry was written. 0.7.5 has this
+  fault too.
+- The evaluation page lists every setting each capability needs, and
+  `deploy/evaluation/enterprise.env` holds them all, commented out (the Linux packages install
+  it). `trstctl --check-config` now refuses attested issuance without a trust domain.
+- Going back to 0.7.5 no longer stops an organization because an agent, a cluster controller or an
+  invitation of this version reported something new: whatever 0.7.5 knows is recorded in the form
+  that it reads, and the rest under names that it skips. An organization that is stopped by a
+  record of a newer version now says so (`503`, `organization_stopped`, on the sign-in page, in
+  the command line and in the agent's log), is counted by `/readyz` and a shipped alert, and
+  serves again when a version that reads the record starts.
+- A full restore also takes a backup of an older release: tables and columns that it does not have
+  keep their defaults.
+- A restored copy can be looked at without reaching anybody: `TRSTCTL_REHEARSAL_COPY=true` serves
+  it on this computer only, starts no worker, asks no outside system and refuses every change. It
+  sends nothing when it stops either ([rehearse on a
+  copy](docs/disaster-recovery.md#rehearse-on-a-copy)).
+- Another `trstctl` in the directory of a running server no longer stops its bundled database: a
+  second start is refused at once, and `trstctl license install-id` asks the running database.
+  0.7.5 loses its database in both cases until it is restarted.
+- `trstctl-service` runs commands, backup, preflight and restore of the packaged server with its
+  settings, and a restore goes into the empty state folder of a new host ([upgrade the
+  packages](docs/runbooks/upgrade-packages.md)).
+- After a restore the change history of every organization names the restore and the moment of the
+  backup, so that a receiver can tell the numbers that are used again from the old ones.
+  `revocation compare` ends the identity of a certificate that it revokes. A backup no longer
+  holds up all writers behind one long request.
+- **A full backup can be restored again once a secret has an owner**, or while a rotation of a
+  privileged account waits for its retry. The restore put these rows back before it had rebuilt
+  the owners and sessions that they name, and stopped with `secret_store owner does not exist`.
+  Backups that 0.7.5 made have the same problem when 0.7.5 restores them; this release restores
+  them.
+- A catch-up of the read model with nothing new reads nothing, and one with news reads only the
+  news. A list of revocations or a question about one certificate read the whole event log for it,
+  four times. `trstctl_projection_history_rereads_total` says when the whole log had to be read
+  again, and why.
+- **A stop completes the read model** and logs the last record that it holds. An older release
+  that is started afterwards then has no newer record to read again, some of which stop an
+  organization. `--upgrade-preflight` and the Operations page show the same number, and the three
+  guides for going back say to check it. Compose and the Helm chart give a stop 45 seconds
+  (`terminationGracePeriodSeconds`).
+- Stopping the packaged server is a clean stop. systemd showed it as failed, because the bundled
+  database was ended together with the program.
+- `trstctl --check-config` lists the values that differ from their defaults; a secret reads "set".
+- **A full restore finishes the first time**, also for a backup that was taken while certificates
+  were issued. Deliveries with an unknown outcome come back and stay held for an administrator;
+  `--full-restore-carry-uncertain=false` refuses such a backup before anything is written. A
+  restore that stopped part way goes on when you run it again.
+- A certificate request that was open at the backup is not signed again after a restore. It ends
+  as `open_at_restore` and waits for you, and an open renewal starts again at its usual time.
+- Unanswered attempts of a certificate request whose certificate is on record clear themselves
+  when a replica was stopped in the middle.
+- A site that its host verified and that stayed at Issued becomes Deployed. The report of a host
+  that meets a busy organization is taken when it is sent again.
+- Federation imports an installation from its first event and says how far it is behind
+  (`trstctl_federation_events_behind`).
+- `trstctl token create` works with the bundled database and an external event log.
+- Without an Enterprise license, the support page lists no support tiers, response targets or
+  services, and says why.
+- Every package and image carries the license texts, the notices of the software in it and the
+  address of its exact source. A release also has a source archive for closed networks.
+
+### Fixes that fit nowhere else
+
+- Error messages about task envelopes and key retirement no longer say that these free features
+  need a license.
+- Sign-ins that wait for an identity provider are counted for an IPv6 /64 as one source. A scan leaves a finding open that
+  somebody is investigating. Restoring the same backup a second time opens the restore notice again.
+- Smaller fixes: `trstctl-cli compliance evidence-pack` writes the exact signed
+  bytes, so the documented `verify` accepts them; a second approval of an approved issuance request is a 409, not a 500; an
+  intermediate under a CA with `max_path_len 0` is refused when the ceremony is
+  previewed or opened, before approvals are spent; `--check-config` refuses a FIPS
+  requirement without the module, as startup does; an OIDC sign-in with no
+  tenant mapping is logged with the subject and the setting to fix; CA creation
+  names the algorithms it mints, and profiles name the spelling they expect;
+  `/readyz` reports a hung signer within two seconds; the "not signed" renewal
+  cause points at the signer. Docs: workspace mapping for OIDC providers, the
+  approval-token signer flags and trust step, SoftHSM permissions, ACM
+  prerequisites, the LDAP bind password restart, and uncertain deliveries, which
+  keep retrying with the same idempotency key while their marker holds lifecycle
+  changes.
+- Signer and deployment fixes from stand-in runs: `trstctl-signer
+  --rewrap-keystore` onto a KMS or HSM key no longer demands
+  `--kms-wrap-command` (the built-in adapter is used, as when serving); the
+  chart's default adapter command also works in the HSM signer image; a key
+  store sealed under another key names the configured key and the rewrap way
+  out; an unreachable signer answers `503` (`signer_unavailable`) instead of
+  `500`; a signer authorization refusal names the shared secret settings;
+  setting `signer.auth_token_command` turns the evaluation-only co-resident
+  authorizer off instead of conflicting with it; `trstctl-cli` approval
+  commands take `--single-operator=true`; and the Kubernetes issuer controller's
+  memory limit is 512 Mi (it was OOM-killed at 128 Mi).
+- When two agents report their inventory at the same moment, the second is
+  answered `Unavailable` and the agent retries it shortly, instead of logging an
+  internal error and skipping its files until the next scan.
+- The front doors of the demo laboratory stay on the release line of each program instead of one
+  exact build, so the image still builds after a security update of Alpine.
 
 ## [0.7.5] - 2026-12-16
 
 ### Installation
 
+- **Check this before you upgrade a deployment with access gateways:** a gateway session that nothing would record is now refused, naming the missing setting (`audit.archive_object_store`). Set `pam.gateway_recording: optional` to keep opening them unrecorded; they then say so. Approvals show what is asked in words, including a rule's changed lines and its trial on past requests (also `GET /api/v1/policy/versions/{id}` and `policy versions get`); a signing approval covered by the certificate request's approval says who gave it; a request that could never be issued is refused when it is made; a step that waits for approval says so, names who can decide and links to the request; taking a person off cancels their open certificate requests and names them.
 - The release workflow checks anonymous downloads and image pulls, then
   exercises both public installers through first issuance, import and a
   second sign-in. The installer accepts a version before or after the mode

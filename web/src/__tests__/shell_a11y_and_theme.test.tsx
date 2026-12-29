@@ -17,6 +17,7 @@ const { apiMock } = vi.hoisted(() => ({
     certificates: vi.fn(),
     certificatePage: vi.fn(),
     identities: vi.fn(),
+    identityPage: vi.fn(),
     owners: vi.fn(),
     risk: vi.fn(),
     secretPage: vi.fn(),
@@ -41,6 +42,7 @@ const { apiMock } = vi.hoisted(() => ({
     notifications: vi.fn(),
     createAPIToken: vi.fn(),
     revokeAPIToken: vi.fn(),
+    personalKeys: vi.fn(),
     logout: vi.fn(),
   },
 }));
@@ -129,6 +131,7 @@ function resizeViewport(width: number) {
 describe("app shell accessibility and theme", () => {
   beforeEach(() => {
     apiMock.notifications.mockResolvedValue({ items: [] });
+    apiMock.personalKeys.mockResolvedValue({ enabled: true, max_lifetime_days: 30 });
     apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "user-1", tenant_id: "t1", email: "u@example.test" });
     apiMock.certificatePage.mockResolvedValue({
       items: [
@@ -141,16 +144,9 @@ describe("app shell accessibility and theme", () => {
         },
       ],
     });
-    apiMock.identities.mockResolvedValue([
-      {
-        id: "id-1",
-        kind: "workload_identity",
-        name: "payments-worker",
-        owner_id: "owner-1",
-        status: "issued",
-        tenant_id: "t1",
-      },
-    ]);
+    const worker = { id: "id-1", kind: "workload_identity", name: "payments-worker", owner_id: "owner-1", status: "issued", tenant_id: "t1" };
+    apiMock.identities.mockResolvedValue([worker]);
+    apiMock.identityPage.mockResolvedValue({ items: [worker] });
     apiMock.secretPage.mockResolvedValue({ items: [{ name: "payments/db/password", version: 3 }] });
     apiMock.accessRoles.mockResolvedValue({
       items: [
@@ -428,6 +424,7 @@ describe("app shell accessibility and theme", () => {
         updated_at: "2026-01-02T00:00:00Z",
       },
       revoked_token_count: 1,
+      ended: { pam_sessions: 0, ssh_certificates: 0, approval_requests: 0, emergency_responders: 0, secret_projects: 0 },
       rotation_evidence: "active API tokens for the offboarded subject were revoked",
     });
     apiMock.createAPIToken.mockResolvedValue({
@@ -548,6 +545,30 @@ describe("app shell accessibility and theme", () => {
     expect(within(menu).getByRole("button", { name: "Sign out" })).toBeVisible();
   });
 
+  it("opens local passphrase change from the account menu and restores focus on cancellation", async () => {
+    apiMock.me.mockResolvedValue({
+      permissions: ["*"],
+      subject: "user-1",
+      tenant_id: "t1",
+      local_reauthentication: true,
+      signed_in_at: new Date().toISOString(),
+    });
+    const user = userEvent.setup();
+    renderShell();
+    const trigger = await screen.findByRole("button", { name: "Account and preferences" });
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "Change passphrase" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change passphrase" });
+    expect(within(dialog).getByLabelText(/Current passphrase/)).toHaveFocus();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(trigger).toHaveFocus();
+  });
+  it("hides passphrase change in an external identity session", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(await screen.findByRole("button", { name: "Account and preferences" }));
+    expect(screen.queryByRole("button", { name: "Change passphrase" })).toBeNull();
+  });
   it("keeps tenant context in the quiet account menu without a fake switch", async () => {
     const user = userEvent.setup();
     renderShell();
@@ -941,7 +962,7 @@ describe("app shell accessibility and theme", () => {
     expect(screen.getByRole("button", { name: "Offboard person" })).toBeInTheDocument();
     expect(screen.getByRole("main")).toHaveTextContent("access:write");
     expect(screen.getByRole("main")).toHaveTextContent("certs:issue");
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(screen.getByText("Access keys", { exact: true }));
     expect((await screen.findAllByText("revoked")).length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Create access key" })).toBeInTheDocument();
     expect(screen.queryByText("graph:read")).not.toBeInTheDocument();
@@ -1032,6 +1053,27 @@ describe("app shell accessibility and theme", () => {
     expect(document.getElementById("desktop-primary-nav")).not.toBeNull();
   });
 
+  it("counts only unsuccessful channel tests alongside actual incidents in the header", async () => {
+    const test = {
+      destination: "notification.test",
+      kind: "notification.channel_test",
+      tenant_id: "t1",
+      created_at: "2026-12-16T10:00:00Z",
+      attempts: 1,
+      severity: "critical",
+    };
+    apiMock.notifications.mockResolvedValue({
+      items: [
+        { ...test, id: "1", status: "sent", delivered_at: "2026-12-16T10:00:01Z" },
+        { ...test, id: "2", status: "pending", attempts: 0 },
+        { ...test, id: "3", status: "dead", severity: "low", last_error: "notification_destination_blocked" },
+        { ...test, id: "4", destination: "notification.expiry", kind: "certificate.expiring", status: "sent", subject: "orders.example" },
+      ],
+    });
+    renderShell();
+    expect(await screen.findByRole("link", { name: "Alerts and delivery: 2 need attention" })).toBeInTheDocument();
+  });
+
   it("badges only meaningful unresolved alert chains in the global header", async () => {
     apiMock.notifications.mockResolvedValue({
       items: [
@@ -1096,6 +1138,31 @@ describe("app shell accessibility and theme", () => {
     renderShell();
     const alerts = await screen.findByRole("link", { name: "Alerts and delivery: 100 need attention" });
     expect(within(alerts).getByText("99+")).toBeInTheDocument();
+  });
+
+  it("names the header alert count a lower bound and drops the all-clear while more alerts wait", async () => {
+    const item = (id: string, severity: string) => ({
+      id,
+      tenant_id: "t1",
+      destination: "notification.email",
+      kind: "certificate.expiring",
+      certificate_id: id,
+      subject: id,
+      severity,
+      status: "pending",
+      attempts: 0,
+      created_at: "2026-08-24T10:00:00Z",
+    });
+    apiMock.notifications.mockResolvedValue({ items: [item("one", "critical")], next_cursor: "more" });
+    renderShell();
+    expect(await screen.findByRole("link", { name: "Alerts and delivery: 1 or more need attention" })).toBeInTheDocument();
+  });
+
+  it("does not say nothing is urgent while more alerts wait behind the first page", async () => {
+    apiMock.notifications.mockResolvedValue({ items: [], next_cursor: "more" });
+    renderShell();
+    expect(await screen.findByRole("link", { name: "Alerts and delivery" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /nothing urgent/i })).not.toBeInTheDocument();
   });
 
   it("names a session without an email by its subject in the account menu", async () => {

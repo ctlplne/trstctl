@@ -25,7 +25,7 @@ func ShippedTargetVantage(name string) (TargetVantage, bool) {
 	switch name {
 	case "nginx", "apache", "caddy", "iis", "haproxy", "postfix", "traefik",
 		"java-keystore", "postgresql", "mysql", "rabbitmq", "elasticsearch",
-		"tomcat", "envoy", "k8s_secret":
+		"tomcat", "files", "envoy", "k8s_secret":
 		return VantageHostAgent, true
 	default:
 		return VantageControlPlane, false
@@ -46,6 +46,28 @@ func ControlPlaneCarriesNatively(name string) bool {
 		return true
 	}
 	return false
+}
+
+// RouteFromConfig is the object that a destination's settings name, or nothing.
+func RouteFromConfig(config []byte) string {
+	var cfg map[string]any
+	if json.Unmarshal(config, &cfg) != nil {
+		return ""
+	}
+	for _, key := range RouteConfigKeys() {
+		if s, ok := cfg[key].(string); ok && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
+}
+
+// RouteConfigKeys are the deployment-target config keys that name the remote
+// object a deploy writes, in the order they are read; without one the target's
+// own name does. trstctl reads them and hands the connector only the resulting
+// Deployment.Target.
+func RouteConfigKeys() []string {
+	return []string{"target", "route", "deployment_route", "object", "virtual_service"}
 }
 
 // VantageConfigKey is the deployment-target config key through which a target

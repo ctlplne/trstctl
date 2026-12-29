@@ -22,7 +22,7 @@ import (
 )
 
 // HostAgentHooks is the PQC-specific adapter at the core agent channel. The
-// edition attach seam supplies it; the channel itself knows no migration
+// core attach seam supplies it; the channel itself knows no migration
 // semantics. Both methods open the same tenant-sealed, AAD-bound outbox intent.
 type HostAgentHooks struct {
 	Store        *store.Store

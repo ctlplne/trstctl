@@ -1,13 +1,18 @@
-import { useEffect, useState } from "react";
+import { ExternalCAStatus } from "@/components/ExternalCAStatus";
+import { Link } from "react-router-dom";
+import { moveCertificatesPath } from "@/lib/issuerMovesApi";
+import { useExternalCAChoices } from "@/lib/useExternalCAChoices";
+import { useState } from "react";
 import { AlertTriangle, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { formatNumber as formatNumberPolicy } from "@/i18n/format";
 import type { MessageKey } from "@/i18n/messages";
-import { api, type ExternalCA, type RogueCertificatePosture } from "@/lib/api";
+import { api, type RogueCertificatePosture } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { HealthStat } from "./HealthStat";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { ROGUE_REVOCATION_REASONS, RogueIssuerRevocationCell, type RogueRevocationReason } from "./RogueIssuerRevocation";
 
 // The rogue-certificate panel of the Certificates page (A43 takedown lives
@@ -78,9 +83,14 @@ function severityClass(severity: RogueCertificateFinding["severity"]): string {
   }
 }
 
+function andMoreSuffix(total: number, shown: number, t: ReturnType<typeof useTranslation>["t"]): string {
+  return total > shown ? ` ${t("showMore.andMore", { count: total - shown })}` : "";
+}
+
 export function RogueCertificatePanel({ posture }: { posture: RogueCertificatePosture }) {
   const { t } = useTranslation();
-  const findings = posture.findings.slice(0, 6);
+  const findingsMore = useShowMore(posture.findings, 6);
+  const findings = findingsMore.visible;
   const highOrCritical = posture.summary.critical + posture.summary.high;
   // A43: queue removal of a delivered rogue leaf from one target. The reason
   // is recorded on the receipt; the receipt status is the only claim shown.
@@ -89,13 +99,8 @@ export function RogueCertificatePanel({ posture }: { posture: RogueCertificatePo
   const [takedownResult, setTakedownResult] = useState<string | null>(null);
   // A163: revoke at the issuer, with an RFC 5280 reason.
   const [revocationReason, setRevocationReason] = useState<RogueRevocationReason | "">("");
-  const [authorities, setAuthorities] = useState<ExternalCA[]>([]);
-  useEffect(() => {
-    api
-      .externalCAs()
-      .then(setAuthorities)
-      .catch(() => setAuthorities([]));
-  }, []);
+  const needsExternal = findings.some((finding) => finding.discovery_id && !finding.certificate_id && !finding.issuer_revocation);
+  const external = useExternalCAChoices(["rogue-revocation"], { enabled: needsExternal });
   const takedown = async (fingerprint: string, targetId: string, targetName: string) => {
     if (!fingerprint || !takedownReason.trim() || takedownBusy) return;
     setTakedownBusy(targetId);
@@ -110,6 +115,7 @@ export function RogueCertificatePanel({ posture }: { posture: RogueCertificatePo
   };
   return (
     <section aria-labelledby="rogue-certificates-heading" className="border-y border-border py-4">
+      {needsExternal && <ExternalCAStatus choices={external} />}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id="rogue-certificates-heading" className="text-base font-semibold">
@@ -191,12 +197,13 @@ export function RogueCertificatePanel({ posture }: { posture: RogueCertificatePo
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {findings.map((finding) => (
-                <tr key={finding.id}>
+              {findings.map((finding, index) => (
+                <tr key={finding.id} {...findingsMore.itemProps(index)}>
                   <td className="py-2 pr-4 align-top">
                     <span className="block max-w-[18rem] truncate font-medium">{finding.subject}</span>
                     <span className="block max-w-[18rem] truncate text-xs text-muted-foreground">
                       {finding.dns_names?.slice(0, 2).join(", ") || finding.source}
+                      {andMoreSuffix(finding.dns_names?.length ?? 0, 2, t)}
                     </span>
                   </td>
                   <td className="px-4 py-2 align-top">
@@ -216,6 +223,7 @@ export function RogueCertificatePanel({ posture }: { posture: RogueCertificatePo
                   <td className="px-4 py-2 align-top">
                     <span className="block max-w-[16rem] break-all font-mono text-xs text-muted-foreground">
                       {finding.evidence_refs.slice(0, 2).join(", ")}
+                      {andMoreSuffix(finding.evidence_refs.length, 2, t)}
                     </span>
                   </td>
                   <td className="pl-4 py-2 align-top">
@@ -227,7 +235,10 @@ export function RogueCertificatePanel({ posture }: { posture: RogueCertificatePo
                     ) : null}
                     {finding.distrust ? (
                       <span className="mt-1 block max-w-[24rem] text-xs text-destructive">
-                        {t(rogueDistrustHowKey(finding.distrust.how), { entry: finding.distrust.entry })}
+                        {t(rogueDistrustHowKey(finding.distrust.how), { entry: finding.distrust.entry })}{" "}
+                        <Link className="text-link underline" to={moveCertificatesPath({ distrust_entry: finding.distrust.entry })}>
+                          {t("move.fromDistrust")}
+                        </Link>
                       </span>
                     ) : null}
                   </td>
@@ -257,7 +268,7 @@ export function RogueCertificatePanel({ posture }: { posture: RogueCertificatePo
                     )}
                   </td>
                   <td className="pl-4 py-2 align-top">
-                    <RogueIssuerRevocationCell finding={finding} reason={revocationReason} authorities={authorities} onDone={setTakedownResult} />
+                    <RogueIssuerRevocationCell finding={finding} reason={revocationReason} authorities={external.items} onDone={setTakedownResult} />
                   </td>
                 </tr>
               ))}
@@ -265,6 +276,7 @@ export function RogueCertificatePanel({ posture }: { posture: RogueCertificatePo
           </table>
         </div>
       )}
+      <ShowMore state={findingsMore} />
     </section>
   );
 }

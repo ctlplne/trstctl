@@ -33,12 +33,18 @@ WHEN="$(git log -1 --format=%cI)"
 go build -o "$WORK/sdkpack" ./tools/sdkpack
 git ls-files clients/sdk > "$WORK/files"
 
+# The SDKs are clients/ code: each package carries that tree's license text and
+# where its source is. They hold no other party's code.
+LEGAL="$WORK/legal"
+scripts/release/legal-files.sh "v$VERSION" "$LEGAL" --client --source-only
+cp "$LEGAL"/* "$OUT/"
+
 # Go: the module proxy tree for trstctl.com/sdk/go.
 "$WORK/sdkpack" gomodule --files "$WORK/files" --src clients/sdk/go --module trstctl.com/sdk/go \
-  --version "v$VERSION" --time "$WHEN" --out "$OUT"
+  --version "v$VERSION" --legal "$LEGAL" --time "$WHEN" --out "$OUT"
 
 # Python: a pure-Python wheel and its simple index (no build backend needed).
-"$WORK/sdkpack" wheel --files "$WORK/files" --src clients/sdk/python --version "$VERSION" --out "$OUT"
+"$WORK/sdkpack" wheel --files "$WORK/files" --src clients/sdk/python --version "$VERSION" --legal "$LEGAL" --out "$OUT"
 
 # npm: compiled JavaScript and declarations, so plain Node can load the package
 # from node_modules (it will not strip types there), packed at this version.
@@ -46,9 +52,10 @@ STAGE="$WORK/npm"
 mkdir -p "$STAGE"
 cp clients/sdk/typescript/package.json clients/sdk/typescript/README.md "$STAGE/"
 cp -R clients/sdk/typescript/src "$STAGE/src"
+cp "$LEGAL"/* "$STAGE/"
 node clients/sdk/typescript/node_modules/typescript/bin/tsc -p clients/sdk/typescript/tsconfig.build.json --outDir "$STAGE/dist"
 node -e 'const fs = require("fs"); const [file, version] = process.argv.slice(1);
-  const pkg = JSON.parse(fs.readFileSync(file, "utf8")); pkg.version = version;
+  const pkg = JSON.parse(fs.readFileSync(file, "utf8")); pkg.version = version; pkg.files = [...pkg.files, "LICENSE", "SOURCE.txt"];
   fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n");' "$STAGE/package.json" "$VERSION"
 (cd "$STAGE" && npm pack --ignore-scripts --silent --pack-destination "$WORK" >/dev/null)
 "$WORK/sdkpack" npm --tarball "$WORK/trstctl-sdk-$VERSION.tgz" --out "$OUT"
@@ -59,6 +66,8 @@ if command -v javac >/dev/null 2>&1 && javac -version >/dev/null 2>&1 && command
   mkdir -p "$CLASSES"
   git ls-files 'clients/sdk/java/src/main/java/*.java' > "$WORK/java-sources"
   javac --release 11 -d "$CLASSES" @"$WORK/java-sources"
+  mkdir -p "$CLASSES/META-INF"
+  cp "$LEGAL"/* "$CLASSES/META-INF/"
   jar --create --file "$WORK/trstctl-sdk-$VERSION.jar" -C "$CLASSES" .
   python3 -c 'import re, sys; src, dst, version = sys.argv[1:]
 text = open(src, encoding="utf-8").read()

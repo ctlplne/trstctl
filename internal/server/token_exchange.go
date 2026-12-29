@@ -4,13 +4,14 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/auditsink"
 	"trstctl.com/trstctl/internal/authmethod"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
@@ -209,16 +211,24 @@ func (s *Server) exchangeToken(r *http.Request, methods func(string) []authmetho
 			available = append(available, candidate)
 		}
 	}
-	method, issuer := exchangeMethodFor(available, []byte(subject))
-	if method == nil {
-		return tokenExchangeResponse{}, oauthFail(http.StatusBadRequest, "invalid_grant", "no login method trusts the subject token's issuer")
+	candidates, issuer := exchangeMethodsFor(available, []byte(subject))
+	if len(candidates) == 0 {
+		// The issuer is unverified here, so only the fact is recorded.
+		return tokenExchangeResponse{}, s.refuseExchange(r.Context(), tenantID, "", &authmethod.RejectionError{Claim: "iss"}, "invalid_grant",
+			"no login method trusts the subject token's issuer", "")
 	}
 	// Verify first (no single-use record yet), check the whole request, and
 	// record the single use last, so a refused request never uses up the token.
-	method = withReplayGuard(method, nil)
-	principal, granted, err := method.Authenticate(r.Context(), []byte(subject))
+	method, principal, granted, refusedBy, err := authenticateExchange(r.Context(), candidates, []byte(subject))
 	if err != nil {
-		return tokenExchangeResponse{}, oauthFail(http.StatusBadRequest, "invalid_grant", "the subject token was not accepted")
+		return tokenExchangeResponse{}, s.refuseExchange(r.Context(), tenantID, refusedBy, err, "invalid_grant",
+			"the subject token was not accepted", authmethod.RefusalClass(err))
+	}
+	rules, prefix := exchangeAudiencesOf(method)
+	if ok, asked := authmethod.AudiencesAllowed(rules, prefix, principal, audience); !ok {
+		refused := &authmethod.RejectionError{Issuer: issuer, Subject: principal, Claim: "exchange_audiences"}
+		return tokenExchangeResponse{}, s.refuseExchange(r.Context(), tenantID, method.Name(), refused, "invalid_target",
+			fmt.Sprintf("this job may not ask for the audience %q: ask for one that its login method gives it", asked), "")
 	}
 	scopes := granted
 	if requested := strings.Fields(form.Get("scope")); len(requested) > 0 {
@@ -287,11 +297,12 @@ func (s *Server) exchangeToken(r *http.Request, methods func(string) []authmetho
 		return tokenExchangeResponse{}, err
 	}
 	if !allowed {
+		detail := "the subject token was already used"
 		if uses := exchangeUsesOf(method); uses > 1 {
-			return tokenExchangeResponse{}, oauthFail(http.StatusBadRequest, "invalid_grant",
-				fmt.Sprintf("the subject token has made its %d exchanges", uses))
+			detail = fmt.Sprintf("the subject token has made its %d exchanges", uses)
 		}
-		return tokenExchangeResponse{}, oauthFail(http.StatusBadRequest, "invalid_grant", "the subject token was already used")
+		used := &authmethod.RejectionError{Issuer: issuer, Subject: principal, Claim: "jti"}
+		return tokenExchangeResponse{}, s.refuseExchange(r.Context(), tenantID, method.Name(), used, "invalid_grant", detail, "")
 	}
 	return tokenExchangeResponse{
 		AccessToken: token, IssuedTokenType: issued, TokenType: "Bearer",
@@ -299,9 +310,10 @@ func (s *Server) exchangeToken(r *http.Request, methods func(string) []authmetho
 	}, nil
 }
 
-// exchangeMethodFor picks the JWT-family login method whose issuer the subject
-// token names. The unverified issuer only selects; the method then verifies.
-func exchangeMethodFor(methods []authmethod.Method, token []byte) (authmethod.Method, string) {
+// exchangeMethodsFor picks the JWT-family login methods whose issuer the subject
+// token names. The unverified issuer only selects; a method then verifies. Two
+// platforms can name themselves alike, so each method of the name is a candidate.
+func exchangeMethodsFor(methods []authmethod.Method, token []byte) ([]authmethod.Method, string) {
 	parts := bytes.Split(token, []byte("."))
 	if len(parts) != 3 {
 		return nil, ""
@@ -317,12 +329,28 @@ func exchangeMethodFor(methods []authmethod.Method, token []byte) (authmethod.Me
 	if json.Unmarshal(payload[:n], &claims) != nil || claims.Iss == "" {
 		return nil, ""
 	}
+	var out []authmethod.Method
 	for _, m := range methods {
 		if jwtMethodIssuer(m) == claims.Iss {
-			return m, claims.Iss
+			out = append(out, m)
 		}
 	}
-	return nil, ""
+	return out, claims.Iss
+}
+
+// authenticateExchange verifies the token with the candidate whose keys and bounds
+// accept it. refusedBy names the last candidate that did not, for the audit record.
+func authenticateExchange(ctx context.Context, candidates []authmethod.Method, token []byte) (
+	method authmethod.Method, principal string, granted []string, refusedBy string, err error,
+) {
+	for _, candidate := range candidates {
+		guardless := withReplayGuard(candidate, nil)
+		if principal, granted, err = guardless.Authenticate(ctx, token); err == nil {
+			return guardless, principal, granted, "", nil
+		}
+		refusedBy = candidate.Name()
+	}
+	return nil, "", nil, refusedBy, err
 }
 
 func jwtMethodIssuer(m authmethod.Method) string {
@@ -361,6 +389,24 @@ func exchangeUsesOf(m authmethod.Method) int {
 	return max(uses, 1)
 }
 
+// exchangeAudiencesOf is the method's limit on audiences and its principal prefix.
+func exchangeAudiencesOf(m authmethod.Method) ([]authmethod.AudienceRule, string) {
+	switch v := m.(type) {
+	case authmethod.OIDCMethod:
+		return v.ExchangeAudiences, v.PrincipalPrefix
+	case authmethod.JWTMethod:
+		return v.ExchangeAudiences, v.PrincipalPrefix
+	case authmethod.KubernetesSATMethod:
+		return v.ExchangeAudiences, ""
+	case authmethod.GCPMethod:
+		return v.ExchangeAudiences, ""
+	case authmethod.AzureMethod:
+		return v.ExchangeAudiences, ""
+	default:
+		return nil, ""
+	}
+}
+
 // withReplayGuard sets (or, with nil, clears) a method's durable single-use
 // guard. The exchange verifies with none and records the use itself, last.
 func withReplayGuard(m authmethod.Method, guard authmethod.ReplayGuard) authmethod.Method {
@@ -385,18 +431,30 @@ func withReplayGuard(m authmethod.Method, guard authmethod.ReplayGuard) authmeth
 	}
 }
 
+// refuseExchange audits a refused exchange as a refused login is and answers
+// with code and the record's reference. An exchange whose refusal cannot
+// be recorded answers as unavailable.
+func (s *Server) refuseExchange(ctx context.Context, tenantID, method string, reason error, code, detail, class string) error {
+	reference, err := authmethod.RecordRejection(ctx, brokerAuditor(s.log), tenantID, method, reason)
+	if err != nil {
+		slog.WarnContext(ctx, "token exchange: could not record a refusal", slog.String("error", err.Error()))
+		return oauthFail(http.StatusServiceUnavailable, "temporarily_unavailable", "the exchange could not be completed")
+	}
+	return oauthFail(http.StatusBadRequest, code, auditsink.RefusalSentence(detail, class, reference))
+}
+
 // exchangeSPIFFEID is the workload's SPIFFE ID: a Kubernetes service account
 // maps to /ns/<namespace>/sa/<name>; any other principal to
-// /machine/<method>/<escaped principal>.
+// /machine/<method>/<principal>, written by crypto.SPIFFESubjectPath.
 func exchangeSPIFFEID(trustDomain, method, principal string) string {
 	if method == "kubernetes" {
 		if rest, ok := strings.CutPrefix(principal, "system:serviceaccount:"); ok {
 			if ns, sa, ok := strings.Cut(rest, ":"); ok && ns != "" && sa != "" && !strings.Contains(sa, ":") {
-				return "spiffe://" + trustDomain + "/ns/" + url.PathEscape(ns) + "/sa/" + url.PathEscape(sa)
+				return "spiffe://" + trustDomain + "/ns/" + crypto.SPIFFESubjectPath(ns) + "/sa/" + crypto.SPIFFESubjectPath(sa)
 			}
 		}
 	}
-	return "spiffe://" + trustDomain + "/machine/" + url.PathEscape(method) + "/" + url.PathEscape(principal)
+	return "spiffe://" + trustDomain + "/machine/" + crypto.SPIFFESubjectPath(method) + "/" + crypto.SPIFFESubjectPath(principal)
 }
 
 // exchangeRequestsPerMinute is the configured per-client limit, or the default.

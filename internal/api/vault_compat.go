@@ -18,7 +18,6 @@ import (
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
-	"trstctl.com/trstctl/internal/dynsecret"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
@@ -252,8 +251,17 @@ func (a *API) vaultAuth(perm authz.Permission, h http.HandlerFunc) http.HandlerF
 			writeVaultError(w, http.StatusForbidden, "permission denied")
 			return
 		}
+		if principal.TokenLimit.IsSet() {
+			// Such a token issues from one authority, which none of these routes does. Some of
+			// them ask for no permission here, so the grant alone would not refuse it.
+			writeVaultError(w, http.StatusForbidden, limitedDenial(principal).Detail)
+			return
+		}
 		if err := a.checkTenantService(r, principal.TenantID); err != nil {
-			if errors.Is(err, tenancy.ErrServiceUnavailable) {
+			var stopped *tenancy.Stopped
+			if errors.As(err, &stopped) {
+				writeVaultError(w, http.StatusServiceUnavailable, stopped.Error())
+			} else if errors.Is(err, tenancy.ErrServiceUnavailable) {
 				writeVaultError(w, http.StatusForbidden, "tenant service is suspended or offboarded")
 			} else {
 				writeVaultError(w, http.StatusServiceUnavailable, "tenant service authority is unavailable; retry later")
@@ -355,7 +363,7 @@ func (a *API) vaultAuth(perm authz.Permission, h http.HandlerFunc) http.HandlerF
 			}
 		}
 		a.noteAuthorizedUse(r, principal) // C0113: after authorization and the tenant limit
-		ctx := context.WithValue(r.Context(), principalCtxKey, principal)
+		ctx := a.barProviderWrites(context.WithValue(r.Context(), principalCtxKey, principal), principal)
 		ctx = events.ContextWithActor(ctx, events.Actor{Subject: principal.Subject, Roles: principalRoles(principal)})
 		if capabilitiesView != nil {
 			ctx = context.WithValue(ctx, vaultCapabilitiesAuthorizationKey{}, capabilitiesView)
@@ -380,13 +388,20 @@ func (a *API) vaultAuth(perm authz.Permission, h http.HandlerFunc) http.HandlerF
 			h(w, request.WithContext(bounded))
 			return
 		}
+		serve := h
+		if principal.ProviderWork && vaultMutatingRequest(r, requestPath) {
+			// The same list as the other routes keep: the customer reads every change.
+			serve = func(w http.ResponseWriter, r *http.Request) {
+				a.listProviderWorkChange(w, r, principal, "Vault-compatible "+r.Method, false, h)
+			}
+		}
 		if a.secrets == nil || a.secrets.be.TenantCrypto == nil {
-			h(w, request)
+			serve(w, request)
 			return
 		}
 		err = a.secrets.withTenantCipher(ctx, principal.TenantID, func(cipher tenantseal.Cipher) error {
 			requestCtx := context.WithValue(ctx, tenantCipherCtxKey, cipher)
-			h(w, request.WithContext(requestCtx))
+			serve(w, request.WithContext(requestCtx))
 			return nil
 		})
 		if err == nil {
@@ -570,6 +585,9 @@ type vaultKVWriteRequest struct {
 	Options map[string]json.RawMessage `json:"options,omitempty"`
 }
 
+// The names inside data are the caller's own.
+func (vaultKVWriteRequest) freeKeys() []string { return []string{"data"} }
+
 type vaultKVMetadata struct {
 	CreatedTime  string         `json:"created_time"`
 	DeletionTime string         `json:"deletion_time"`
@@ -610,7 +628,7 @@ func (a *API) vaultKVWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req vaultKVWriteRequest
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeVendorJSON(r, &req, defaultRESTJSONBodyLimit); err != nil {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 		return
 	}
@@ -714,8 +732,17 @@ func (a *API) upsertVaultKVSecret(
 	plaintext []byte,
 	idempotencyKey, keyDigest, requestBinding string,
 ) (store.Secret, error) {
-	return a.upsertVaultKVSecretWithAdmission(ctx, tenantID, name, plaintext,
+	rec, err := a.upsertVaultKVSecretWithAdmission(ctx, tenantID, name, plaintext,
 		idempotencyKey, keyDigest, requestBinding, false)
+	if err != nil {
+		if receipt, done := a.settledApplicationSecret(ctx, tenantID, name, "vault-write", keyDigest, requestBinding, "create", "rotate"); done {
+			return store.Secret{
+				TenantID: receipt.TenantID, Name: receipt.Name, Version: receipt.ResultVersion,
+				CreatedAt: receipt.ResultCreatedAt, UpdatedAt: receipt.ResultUpdatedAt,
+			}, nil
+		}
+	}
+	return rec, err
 }
 
 func (a *API) upsertVaultKVSecretWithAdmission(
@@ -857,12 +884,17 @@ func (a *API) vaultKVRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rec, err := a.secrets.be.Store.GetSecret(r.Context(), tenantID, name)
+	scoped := false
 	if err == nil {
 		// A235: a restricted environment the caller is not granted reads as missing.
-		err = a.requireSecretRead(r.Context(), tenantID, name)
+		err = a.requireSecretReadNoted(r, tenantID, name)
+		scoped = err != nil
 	}
 	if err != nil {
 		if errors.Is(err, store.ErrSecretNotFound) {
+			if !scoped {
+				a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeNotFound)
+			}
 			writeVaultError(w, http.StatusNotFound, "no such secret")
 			return
 		}
@@ -884,6 +916,7 @@ func (a *API) vaultKVRead(w http.ResponseWriter, r *http.Request) {
 	// rotation, and that a migration's consumer moved.
 	a.observeMovedSecretRead(r, tenantID, name, rec.Version)
 	a.observeMigratedSecretRead(r, tenantID, name, rec.Version)
+	a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeRead)
 	a.writeVaultKVRead(w, rec, value)
 }
 
@@ -927,6 +960,7 @@ type vaultPKIIssueData struct {
 	SerialNumber string          `json:"serial_number"`
 	Certificate  secretJSONBytes `json:"certificate"`
 	PrivateKey   secretJSONBytes `json:"private_key,omitempty"`
+	IssuingCA    string          `json:"issuing_ca,omitempty"`
 }
 
 type vaultPKIIssueResponse struct {
@@ -949,8 +983,7 @@ func (a *API) vaultPKIIssue(w http.ResponseWriter, r *http.Request) {
 		writeVaultError(w, http.StatusNotFound, "secrets surface is not enabled")
 		return
 	}
-	if principal, err := a.principal(r); err != nil || !principal.Can(authz.CertsIssue, authz.Scope{TenantID: principal.TenantID}) {
-		writeVaultError(w, http.StatusForbidden, "permission denied")
+	if !a.vaultAuthorizeOperation(w, r, authz.CertsIssue) {
 		return
 	}
 	body, ok := a.captureVaultBody(w, r)
@@ -974,7 +1007,7 @@ func (a *API) vaultPKIIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mutateWithRecorder(vaultErrorShape{w}, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
 		var req vaultPKIIssueRequest
-		if err := decodeJSON(r, &req); err != nil {
+		if err := decodeVendorJSON(r, &req, defaultRESTJSONBodyLimit); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		req.CommonName = strings.TrimSpace(req.CommonName)
@@ -985,7 +1018,10 @@ func (a *API) vaultPKIIssue(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
 		}
-		provider := a.secrets.pkiProvider(ctx, tenantID, caCertDER, caSigner, a.compromisedKeyGuard(tenantID))
+		role, err := a.pkiRoleFor(ctx, tenantID, r.PathValue("role"))
+		if err != nil {
+			return 0, nil, err
+		}
 		// This route generates the key in the control plane, so the tenant's
 		// switch governs it like the native common-name mode.
 		if err := a.refuseControlPlaneKeygen(ctx, tenantID, orchestrator.VaultPKIKeygenReplacement); err != nil {
@@ -994,28 +1030,53 @@ func (a *API) vaultPKIIssue(w http.ResponseWriter, r *http.Request) {
 		if err := a.recordPKIServerSideKeygen(ctx, tenantID, req.CommonName, "vault_pki_issue"); err != nil {
 			return 0, nil, errStatusFrom(http.StatusServiceUnavailable, err)
 		}
-		cred, err := provider.Generate(ctx, dynsecret.GenerateRequest{
-			Role: req.CommonName,
-			TTL:  ttl,
-		})
-		if err != nil {
-			return 0, nil, errStatusFrom(http.StatusUnprocessableEntity, err)
-		}
-		certPEM, keyPEM := splitCertKeyPEM(cred.Secret)
-		secret.Wipe(cred.Secret)
-		resp := vaultPKIIssueResponse{
-			RequestID:     vaultCompatRequestID,
-			LeaseDuration: int(ttl.Seconds()),
-			Data: vaultPKIIssueData{
-				SerialNumber: cred.BackendRef,
-				Certificate:  secretJSONBytes(certPEM),
-				PrivateKey:   secretJSONBytes(keyPEM),
-			},
-			Warnings: nil,
-		}
-		a.auditSecret(ctx, "pkisecret.issued", tenantID, req.CommonName, 0)
-		return http.StatusOK, resp, nil
+		return a.vaultPKIResult(ctx, tenantID, role, pkiSignRequest{
+			commonName: req.CommonName, ttl: vaultRoleTTL(req.TTL, req.TTLSeconds, ttl), planned: ttl, idempotencyKey: idempotencyKey,
+		}, caCertDER, caSigner)
 	}, false)
+}
+
+// vaultRoleTTL is the lifetime a rule is asked for: none when the caller named
+// none, so that the rule's own default applies, as a Vault role's does.
+func vaultRoleTTL(raw string, seconds int, parsed time.Duration) time.Duration {
+	if raw == "" && seconds <= 0 {
+		return 0
+	}
+	return parsed
+}
+
+// vaultPKIResult signs and answers in the shape of a Vault client.
+func (a *API) vaultPKIResult(ctx context.Context, tenantID string, role *pkiRole, req pkiSignRequest, caCertDER []byte, caSigner crypto.DigestSigner) (int, any, error) {
+	provider := a.secrets.pkiProvider(ctx, tenantID, caCertDER, caSigner, a.compromisedKeyGuard(tenantID))
+	issued, err := a.signPKISecret(ctx, tenantID, role, provider, req)
+	if err != nil {
+		return 0, nil, vaultPKIRefusalStatus(err)
+	}
+	var warnings any
+	if len(issued.warnings) > 0 {
+		warnings = issued.warnings
+	}
+	a.auditSecret(ctx, "pkisecret.issued", tenantID, req.commonName, 0)
+	return http.StatusOK, vaultPKIIssueResponse{
+		RequestID:     vaultCompatRequestID,
+		LeaseDuration: int(issued.lifetime.Seconds()),
+		Data: vaultPKIIssueData{
+			SerialNumber: issued.serial,
+			Certificate:  secretJSONBytes(issued.certPEM),
+			PrivateKey:   secretJSONBytes(issued.keyPEM),
+			IssuingCA:    string(issued.chainPEM),
+		},
+		Warnings: warnings,
+	}, nil
+}
+
+// vaultPKIRefusalStatus answers a refusal of the request as Vault does, with 400.
+func vaultPKIRefusalStatus(err error) error {
+	var refusal *PKIRuleRefusal
+	if errors.As(err, &refusal) {
+		return errStatusFrom(http.StatusBadRequest, refusal)
+	}
+	return err
 }
 
 type vaultPKISignRequest struct {
@@ -1030,8 +1091,7 @@ func (a *API) vaultPKISign(w http.ResponseWriter, r *http.Request) {
 		writeVaultError(w, http.StatusNotFound, "secrets surface is not enabled")
 		return
 	}
-	if principal, err := a.principal(r); err != nil || !principal.Can(authz.CertsIssue, authz.Scope{TenantID: principal.TenantID}) {
-		writeVaultError(w, http.StatusForbidden, "permission denied")
+	if !a.vaultAuthorizeOperation(w, r, authz.CertsIssue) {
 		return
 	}
 	body, ok := a.captureVaultBody(w, r)
@@ -1055,7 +1115,7 @@ func (a *API) vaultPKISign(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mutateWithRecorder(vaultErrorShape{w}, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
 		var req vaultPKISignRequest
-		if err := decodeJSON(r, &req); err != nil {
+		if err := decodeVendorJSON(r, &req, defaultRESTJSONBodyLimit); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		if strings.TrimSpace(req.CSR) == "" {
@@ -1069,24 +1129,13 @@ func (a *API) vaultPKISign(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, errStatusFrom(http.StatusBadRequest, err)
 		}
-		provider := a.secrets.pkiProvider(ctx, tenantID, caCertDER, caSigner, a.compromisedKeyGuard(tenantID))
-		cred, err := provider.GenerateFromCSR(ctx, csrDER, ttl)
+		role, err := a.pkiRoleFor(ctx, tenantID, r.PathValue("role"))
 		if err != nil {
-			return 0, nil, errStatusFrom(http.StatusUnprocessableEntity, err)
+			return 0, nil, err
 		}
-		certPEM, _ := splitCertKeyPEM(cred.Secret)
-		secret.Wipe(cred.Secret)
-		resp := vaultPKIIssueResponse{
-			RequestID:     vaultCompatRequestID,
-			LeaseDuration: int(ttl.Seconds()),
-			Data: vaultPKIIssueData{
-				SerialNumber: cred.BackendRef,
-				Certificate:  secretJSONBytes(certPEM),
-			},
-			Warnings: nil,
-		}
-		a.auditSecret(ctx, "pkisecret.issued", tenantID, commonName, 0)
-		return http.StatusOK, resp, nil
+		return a.vaultPKIResult(ctx, tenantID, role, pkiSignRequest{
+			commonName: commonName, csrDER: csrDER, ttl: vaultRoleTTL(req.TTL, req.TTLSeconds, ttl), planned: ttl, idempotencyKey: idempotencyKey,
+		}, caCertDER, caSigner)
 	}, false)
 }
 

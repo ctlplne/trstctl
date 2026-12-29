@@ -80,7 +80,7 @@ func checkFederationTenantHold(t *testing.T, targetStore *store.Store, sourceLog
 	appendFederationTenantChange(t, sourceLog, renameEvent, federationTenantA, "Open Tenant Renamed")
 
 	newWorker := func() *Worker {
-		worker, err := New(ctx, targetLog, projections.New(targetStore, projections.WithCanonicalEventSource(targetLog)), targetStore, Config{
+		worker, err := New(ctx, targetLog, projections.New(targetStore, projections.WithCanonicalEventSource(targetLog)), NewCheckpoints(targetStore), Config{
 			Enabled: true, ClusterID: "c0428-hold-target", RPO: time.Hour, HoldRetry: time.Nanosecond,
 			Peers: []Peer{{ID: "c0428-hold-peer", source: source}},
 		})
@@ -108,7 +108,7 @@ func checkFederationTenantHold(t *testing.T, targetStore *store.Store, sourceLog
 	if err != nil {
 		t.Fatal(err)
 	}
-	if at, err := targetStore.FederationCheckpoint(ctx, "c0428-hold-peer"); err != nil || at != head || first.Sequence == 0 {
+	if at, err := NewCheckpoints(targetStore).FederationCheckpoint(ctx, "c0428-hold-peer"); err != nil || at != head || first.Sequence == 0 {
 		t.Fatalf("peer cursor = %d %v, want the head %d", at, err, head)
 	}
 
@@ -134,7 +134,7 @@ func checkFederationTenantHold(t *testing.T, targetStore *store.Store, sourceLog
 	if holds := worker.HeldTenants(); len(holds) != 0 {
 		t.Fatalf("the hold was not released: %+v", holds)
 	}
-	if at, err := targetStore.FederationCheckpoint(ctx, "c0428-hold-peer"); err != nil || at != renamed.Sequence {
+	if at, err := NewCheckpoints(targetStore).FederationCheckpoint(ctx, "c0428-hold-peer"); err != nil || at != renamed.Sequence {
 		t.Fatalf("peer cursor = %d %v, want %d", at, err, renamed.Sequence)
 	}
 }

@@ -17,9 +17,9 @@ import (
 // SuccessionMinter is a generic successor-minting extension attached to the AN-4
 // signer. The core defines only this generic seam; the concrete succession
 // semantics — commitment forming, dual-signing, and epoch discipline — live in an
-// edition implementation attached via WithSuccessionMinter. The core-only build
-// attaches none and mints no successions. The interface names nothing
-// edition-specific: it takes a generic minting request and returns a generic
+// PCAS implementation attached via WithSuccessionMinter. A signer without one
+// mints no successions. The interface names nothing
+// PCAS-specific: it takes a generic minting request and returns a generic
 // result whose record body is opaque to core.
 type SuccessionMinter interface {
 	MintSuccessor(ctx context.Context, req MintRequest) (MintResult, error)
@@ -55,12 +55,12 @@ type MintResult struct {
 	EncodedRecord      []byte
 }
 
-// ErrNoMinter is returned when no successor minter is attached (core-only build).
+// ErrNoMinter is returned when no successor minter is attached.
 var ErrNoMinter = errors.New("signing: no successor minter attached")
 
 // WithSuccessionMinter attaches a successor minter to the signer, beside
-// WithKeyFactory. The core names only the generic seam; the edition supplies the
-// implementation without importing ee/ into core.
+// WithKeyFactory. The core names only the generic seam; the attached code supplies
+// the implementation.
 func WithSuccessionMinter(m SuccessionMinter) ServerOption {
 	return func(s *Server) {
 		if m != nil {
@@ -88,7 +88,7 @@ func (s *Server) mintSuccessor(ctx context.Context, req MintRequest) (MintResult
 // (INT-01). It decodes the wire request, dispatches to the attached minter inside
 // the signer, and returns only public material — the successor public key and the
 // opaque encoded record. It fails closed with UNIMPLEMENTED when no minter is
-// attached (core-only or unlicensed signer). No private key crosses the boundary:
+// attached. No private key crosses the boundary:
 // the control plane can request a succession over this RPC but cannot forge one,
 // because it never obtains the key material (claims 1/12/49).
 func (s *Server) MintSuccessor(ctx context.Context, req *signerpb.MintSuccessorRequest) (*signerpb.MintSuccessorResponse, error) {
@@ -126,16 +126,15 @@ type SuccessorKeyStore interface {
 
 // SignerCustody is the signer's key-custody surface bound into the attached
 // succession minter at attach time: resolving predecessor handles and generating
-// persisted successor keys. The Server implements it; the edition minter opts in via
-// custodyAwareMinter, so core never imports ee/ and the minter needs no standalone
-// key store.
+// persisted successor keys. The Server implements it; the attached minter opts in via
+// custodyAwareMinter, so the minter needs no standalone key store.
 type SignerCustody interface {
 	PredecessorResolver
 	SuccessorKeyStore
 }
 
 // custodyAwareMinter is implemented by a succession minter that wants the signer's
-// own key custody injected. Core defines only this seam; the edition minter opts in.
+// own key custody injected. This package defines only the seam; the attached minter opts in.
 type custodyAwareMinter interface {
 	UseSignerCustody(SignerCustody)
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { ComplianceInventoryReportPanel, formatScheduleCadence, scheduleOverdueAtReportTime } from "@/pages/policy/ComplianceReportingPanels";
 import { I18nProvider } from "@/i18n/I18nProvider";
+import { AppQueryProvider } from "@/lib/query";
 import type { ComplianceInventoryReport, ComplianceReportSchedule } from "@/lib/api";
 
 const hourly: ComplianceReportSchedule = {
@@ -29,6 +30,7 @@ const report: ComplianceInventoryReport = {
   summary: {
     certificates: 0,
     crypto_assets: 0,
+    crypto_assets_unknown_algorithm: 0,
     discovery_schedules: 0,
     enabled_report_schedules: 1,
     frameworks_supported: 1,
@@ -41,9 +43,11 @@ const report: ComplianceInventoryReport = {
 describe("compliance report schedule cadence and due time", () => {
   it("shows the exact one-hour API schedule and its due time in the console", () => {
     render(
-      <I18nProvider initialTimeZone="America/New_York">
-        <ComplianceInventoryReportPanel report={report} schedules={[hourly]} scheduleAction={null} onToggleSchedule={() => {}} />
-      </I18nProvider>,
+      <AppQueryProvider>
+        <I18nProvider initialTimeZone="America/New_York">
+          <ComplianceInventoryReportPanel report={report} schedules={[hourly]} scheduleAction={null} onToggleSchedule={() => {}} />
+        </I18nProvider>
+      </AppQueryProvider>,
     );
     const row = screen.getByText("Hourly signed pack").closest("tr");
     expect(row).not.toBeNull();
@@ -60,7 +64,9 @@ describe("compliance report schedule cadence and due time", () => {
 
   it("does not promise a next run while the schedule is paused", () => {
     const paused = { ...hourly, enabled: false };
-    render(<ComplianceInventoryReportPanel report={report} schedules={[paused]} scheduleAction={null} onToggleSchedule={() => {}} />);
+    render(<ComplianceInventoryReportPanel report={report} schedules={[paused]} scheduleAction={null} onToggleSchedule={() => {}} />, {
+      wrapper: AppQueryProvider,
+    });
     const row = screen.getByText("Hourly signed pack").closest("tr");
     expect(row).not.toBeNull();
     const cells = within(row!).getAllByRole("cell");
@@ -70,7 +76,9 @@ describe("compliance report schedule cadence and due time", () => {
 
   it("labels a missed due time using the server report time, without trusting the browser clock", () => {
     const overdueReport = { ...report, generated_at: "2026-10-04T09:18:35Z" };
-    render(<ComplianceInventoryReportPanel report={overdueReport} schedules={[hourly]} scheduleAction={null} onToggleSchedule={() => {}} />);
+    render(<ComplianceInventoryReportPanel report={overdueReport} schedules={[hourly]} scheduleAction={null} onToggleSchedule={() => {}} />, {
+      wrapper: AppQueryProvider,
+    });
     const row = screen.getByText("Hourly signed pack").closest("tr");
     expect(within(row!).getAllByRole("cell")[4]).toHaveTextContent("Overdue — scheduled time passed");
     expect(scheduleOverdueAtReportTime(hourly, report.generated_at)).toBe(false);

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -16,7 +17,7 @@ func TestOperationApprovalQueueIsEmptyBeforeTenantProjectionMaterializes(t *test
 	const blankTenant = "77000000-0000-4000-8000-000000000099"
 
 	rows, err := s.ListOperationApprovalsPage(ctx, blankTenant, store.OperationApprovalListOptions{
-		Status: store.ApprovalStatusPending, Limit: 20, Visibility: store.AllOperationApprovalDomains(),
+		Status: store.ApprovalStatusPending, Limit: 20, Visibility: store.AllOperationApprovals(),
 	})
 	if err != nil {
 		t.Fatalf("list blank tenant approval queue: %v", err)
@@ -44,7 +45,7 @@ func TestOperationApprovalQueueStatusFilterUsesEffectiveExpiry(t *testing.T) {
 	}
 
 	approved, err := s.ListOperationApprovalsPage(ctx, tenantA, store.OperationApprovalListOptions{
-		Status: store.ApprovalStatusApproved, Limit: 20, Visibility: store.AllOperationApprovalDomains(),
+		Status: store.ApprovalStatusApproved, Limit: 20, Visibility: store.AllOperationApprovals(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +55,7 @@ func TestOperationApprovalQueueStatusFilterUsesEffectiveExpiry(t *testing.T) {
 	}
 
 	expired, err := s.ListOperationApprovalsPage(ctx, tenantA, store.OperationApprovalListOptions{
-		Status: store.ApprovalStatusExpired, Limit: 20, Visibility: store.AllOperationApprovalDomains(),
+		Status: store.ApprovalStatusExpired, Limit: 20, Visibility: store.AllOperationApprovals(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +101,7 @@ func TestOperationApprovalQueueStatusAndFilterUseOneDatabaseSnapshot(t *testing.
 	resultCh := make(chan result, 1)
 	go func() {
 		rows, err := s.ListOperationApprovalsPage(ctx, tenantA, store.OperationApprovalListOptions{
-			Status: store.ApprovalStatusPending, Limit: 20, Visibility: store.AllOperationApprovalDomains(),
+			Status: store.ApprovalStatusPending, Limit: 20, Visibility: store.AllOperationApprovals(),
 		})
 		resultCh <- result{rows: rows, err: err}
 	}()
@@ -176,7 +177,7 @@ func TestOperationApprovalQueuePaginatesNewestFirstWithoutHidingAuthorizedDomain
 		}
 	}
 
-	visibility := store.OperationApprovalDomainVisibility{CertificateOperations: true}
+	visibility := store.OperationApprovalVisibility{authz.CertsIssue}
 	first, err := s.ListOperationApprovalsPage(ctx, tenantA, store.OperationApprovalListOptions{
 		Status: store.ApprovalStatusPending, Limit: 1, Visibility: visibility,
 	})

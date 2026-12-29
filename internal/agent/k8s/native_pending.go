@@ -18,11 +18,12 @@ const (
 // generation whose Secret write or status update has not finished. The key
 // stays in a locked buffer until the issue completes, expires or is evicted.
 type nativePendingIssue struct {
-	key       *crypto.LockedSigner
-	chain     []byte
-	notBefore time.Time
-	notAfter  time.Time
-	at        time.Time
+	key         *crypto.LockedSigner
+	chain       []byte
+	fingerprint string
+	notBefore   time.Time
+	notAfter    time.Time
+	at          time.Time
 }
 
 // nativePendingStore holds at most nativePendingMax pending issues so a retry

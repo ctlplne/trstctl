@@ -4,12 +4,14 @@ package risk
 
 import (
 	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"trstctl.com/trstctl/internal/graph"
+	"trstctl.com/trstctl/internal/keyposture"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -56,7 +58,7 @@ func TestContextualActionsUsePlainOperatorLanguage(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := contextualAction(tt.score, tt.impact, tt.weakCrypto, tt.ownerActive)
+			got := contextualAction(tt.score, tt.impact, tt.weakCrypto, tt.ownerActive, false)
 			if got != tt.want {
 				t.Fatalf("contextualAction() = %q, want %q", got, tt.want)
 			}
@@ -101,8 +103,12 @@ func TestContextualPriorityRaisesBlastRadiusWeakCryptoAndOwnershipReasons(t *tes
 	}
 
 	got := contextualPriority(base, impact, now)
-	if got.Severity != "critical" || got.ContextualScore != 100 {
-		t.Fatalf("contextual priority = score %.1f severity %s, want capped critical", got.ContextualScore, got.Severity)
+	// Its own worst problem leads. The weak asset beside it and the wide reach lift it within
+	// that problem's range, and do not call its own cryptography broken.
+	alone := contextualPriority(base, graph.Impact{Node: impact.Node}, now)
+	if got.Severity != "high" || got.ContextualScore <= alone.ContextualScore || !strings.HasPrefix(got.Reason, "Ends in 10 days and has no owner") {
+		t.Fatalf("contextual priority = score %.1f severity %s reason %q, want high, above %.1f without its surroundings, and led by its own end",
+			got.ContextualScore, got.Severity, got.Reason, alone.ContextualScore)
 	}
 	for _, want := range []string{"high_blast_radius", "weak_crypto_context", "privileged_credential", "orphaned_owner", "near_expiry", "stale_rotation"} {
 		if !slices.Contains(got.PriorityReasons, want) {
@@ -115,7 +121,7 @@ func TestContextualPriorityRaisesBlastRadiusWeakCryptoAndOwnershipReasons(t *tes
 	if !slices.Contains(got.EvidenceRefs, "graph:blast-radius:id:api-key-1") || !slices.Contains(got.EvidenceRefs, "cbom:weak-crypto-assets:1") {
 		t.Fatalf("evidence refs missing graph/cbom context: %#v", got.EvidenceRefs)
 	}
-	if got.RecommendedAction == "" || got.RecommendedAction == contextualAction(10, 0, 0, true) {
+	if got.RecommendedAction == "" || got.RecommendedAction == contextualAction(10, 0, 0, true, false) {
 		t.Fatalf("unexpected recommended action: %q", got.RecommendedAction)
 	}
 }
@@ -130,7 +136,7 @@ func TestFreshCertificateIsNotImmediatelyRotationOverdue(t *testing.T) {
 	base := scoreCertificate(g, store.Certificate{
 		ID: "fresh-1", Subject: "fresh.example.test", NotBefore: &notBefore, NotAfter: &notAfter, CreatedAt: notBefore,
 		Source: "issued",
-	}, now)
+	}, now, false)
 	if base.Components.Rotation >= 0.75 {
 		t.Fatalf("fresh certificate rotation component = %.3f, want below overdue threshold", base.Components.Rotation)
 	}
@@ -142,7 +148,7 @@ func TestFreshCertificateIsNotImmediatelyRotationOverdue(t *testing.T) {
 	imported := scoreCertificate(g, store.Certificate{
 		ID: "fresh-import", Subject: "import.example.test", NotBefore: &notBefore, NotAfter: &notAfter, CreatedAt: notBefore,
 		Source: "import",
-	}, now)
+	}, now, false)
 	if imported.Components.Rotation != 1 {
 		t.Fatalf("import without renewal evidence rotation component = %.3f, want unknown-risk maximum", imported.Components.Rotation)
 	}
@@ -287,4 +293,81 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+// The tenant's own CA certificate, found in a chain file by a host agent, is
+// custodied by the CA hierarchy: it is neither orphaned nor overdue for rotation
+// on the day it was issued. The same certificate from an unknown issuer stays
+// unowned and of unknown rotation.
+func TestOwnCACertificateIsCustodiedAndRotatesFromIssuance(t *testing.T) {
+	now := time.Date(2026, 12, 21, 5, 0, 0, 0, time.UTC)
+	notBefore := now.Add(-time.Hour)
+	notAfter := now.Add(10 * 365 * 24 * time.Hour)
+	g := graph.New()
+	g.AddNode(graph.Node{ID: "cert:root-1", Kind: graph.KindCredential, Name: "root-1"})
+	discovered := store.Certificate{
+		ID: "root-1", Subject: "CN=Trust Root CA", NotBefore: &notBefore, NotAfter: &notAfter, CreatedAt: now,
+		Source: "discovery:agent:filesystem", Status: "active",
+	}
+	own := scoreCertificate(g, discovered, now, true)
+	if !own.OwnerActive || own.Components.Owner != 0 || own.Components.Rotation >= 0.75 {
+		t.Fatalf("own CA signals = owner %t/%.2f rotation %.3f; want custodied and freshly rotated", own.OwnerActive, own.Components.Owner, own.Components.Rotation)
+	}
+	reasons := contextualPriority(own, g.BlastRadius("cert:root-1"), now).PriorityReasons
+	if slices.Contains(reasons, "orphaned_owner") || slices.Contains(reasons, "stale_rotation") {
+		t.Fatalf("own CA reasons = %#v; must not be orphaned or overdue", reasons)
+	}
+	foreign := scoreCertificate(g, discovered, now, false)
+	if foreign.OwnerActive || foreign.Components.Rotation != 1 {
+		t.Fatalf("unknown CA signals = owner %t rotation %.3f; want unowned with unknown rotation", foreign.OwnerActive, foreign.Components.Rotation)
+	}
+}
+
+// B8-06: the ranking ignored the key itself, so an imported RSA-1024 certificate
+// ranked below the installation's own fresh protocol certificates. A weak key now
+// carries the floor every other posture view gives it, with the reason, and the
+// installation's own certificates are not orphans.
+func TestWeakKeyOutranksTheInstallationsOwnCertificates(t *testing.T) {
+	now := time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)
+	notBefore, notAfter := now.Add(-time.Hour), now.Add(90*24*time.Hour)
+	weakPEM, err := os.ReadFile("../keyposture/testdata/rsa-1024.pem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := "11111111-1111-1111-1111-111111111111"
+	g := graph.New()
+	score := func(c store.Certificate) CredentialRisk {
+		c.NotBefore, c.NotAfter, c.CreatedAt, c.Status = &notBefore, &notAfter, now, "active"
+		return scoreCertificate(g, c, now, inventoryUse{}.ownCA(c))
+	}
+	weak := score(store.Certificate{ID: "weak", Subject: "CN=legacy", Source: "import", OwnerID: &owner, CertificatePEM: weakPEM})
+	own := score(store.Certificate{ID: "ra", Subject: "CN=trstctl SCEP RA signing", Source: store.CertificateSourceProtocolRA, KeyAlgorithm: "ECDSA"})
+	recorded := score(store.Certificate{ID: "recorded", Subject: "CN=ordinary", Source: "import", OwnerID: &owner, KeyAlgorithm: "ECDSA"})
+	if weak.Score != float64(keyposture.RiskWeak) || len(weak.KeyFindings) != 1 || !strings.Contains(weak.KeyFindings[0], "RSA-1024") {
+		t.Fatalf("RSA-1024 = score %.1f findings %v, want the weak-key floor and its reason", weak.Score, weak.KeyFindings)
+	}
+	if !own.OwnerActive || own.Components.Rotation >= 0.75 || own.Score >= recorded.Score || own.Score >= weak.Score {
+		t.Fatalf("the installation's own certificate = owner %t rotation %.2f score %.1f, want it custodied, fresh and below both imports (%.1f, %.1f)",
+			own.OwnerActive, own.Components.Rotation, own.Score, recorded.Score, weak.Score)
+	}
+	if len(own.KeyFindings)+len(recorded.KeyFindings) != 0 {
+		t.Fatalf("ordinary keys were given findings: %v %v", own.KeyFindings, recorded.KeyFindings)
+	}
+	priority := contextualPriority(weak, graph.Impact{}, now)
+	if priority.Severity != "critical" || priority.PriorityReasons[0] != "replace_key" || !strings.Contains(priority.RecommendedAction, "new key") ||
+		len(priority.KeyFindings) != 1 {
+		t.Fatalf("contextual priority of a weak key = %+v", priority)
+	}
+}
+
+// Only findings nobody has answered are ranked as risks of their own.
+func TestOnlyOpenDiscoveryFindingsAreRanked(t *testing.T) {
+	for status, want := range map[string]bool{
+		"": true, "unmanaged": true, "investigating": true,
+		"managed": false, "dismissed": false, "remediated": false, "accepted_risk": false,
+	} {
+		if got := openDiscoveryFinding(store.DiscoveryFinding{TriageStatus: status}); got != want {
+			t.Errorf("open(%q) = %t, want %t", status, got, want)
+		}
+	}
 }

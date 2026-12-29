@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/ca/digicert/digicertfake"
 	"trstctl.com/trstctl/internal/config"
 	acmesrv "trstctl.com/trstctl/internal/protocols/acme"
@@ -69,6 +70,8 @@ func TestServedDigiCertDomainValidationCompletesUnattended(t *testing.T) {
 		withDNS01LoopbackEgress(d)
 	})
 	h.srv.acmeDNS01.caaResolver = dns
+	h.srv.acmeDNS01.zones = nil                            // only the fixture knows these names
+	h.srv.acmeDNS01.txtResolvers = []acmesrv.Resolver{dns} // the record is seen here before the CA is asked
 	startServedExternalCADispatcher(t, h)
 	tok := seedScopedToken(t, h.store, h.tenant, "issuers:read", "issuers:write", "secrets:read", "secrets:write", "egress:private")
 	issue := func(name, key string) (int, []byte) {
@@ -204,6 +207,8 @@ func TestServedDigiCertWildcardValidatesTheBaseNameUnderWildcardRulesA165L3(t *t
 		withDNS01LoopbackEgress(d)
 	})
 	h.srv.acmeDNS01.caaResolver = dns
+	h.srv.acmeDNS01.zones = nil                            // only the fixture knows these names
+	h.srv.acmeDNS01.txtResolvers = []acmesrv.Resolver{dns} // the record is seen here before the CA is asked
 	startServedExternalCADispatcher(t, h)
 	tok := seedScopedToken(t, h.store, h.tenant, "issuers:read", "issuers:write", "secrets:read", "secrets:write", "egress:private")
 	if status, body := secretsReq(t, h, http.MethodPost, "/api/v1/secrets/store", tok, map[string]any{
@@ -326,8 +331,10 @@ func TestServedVendorValidationWaitsForPropagationA165L4(t *testing.T) {
 	})
 	view := &slowTXTView{inner: dns, lookups: map[string]int{}, hideUnder: map[string]int{".slow.dcv.test": 3, ".never.dcv.test": -1}}
 	h.srv.acmeDNS01.caaResolver = dns
+	h.srv.acmeDNS01.zones = nil // only the fixture knows these names
 	h.srv.acmeDNS01.txtResolvers = []acmesrv.Resolver{view}
-	h.srv.acmeDNS01.dcvPropagationInterval = 20 * time.Millisecond
+	h.srv.acmeDNS01.propagationInterval = 20 * time.Millisecond
+	h.srv.acmeDNS01.resolverNamed = true // the operator's own resolver: never seen, never asked
 	startServedExternalCADispatcher(t, h)
 	tok := seedScopedToken(t, h.store, h.tenant, "issuers:read", "issuers:write", "secrets:read", "secrets:write", "egress:private")
 	if status, body := secretsReq(t, h, http.MethodPost, "/api/v1/secrets/store", tok, map[string]any{
@@ -392,20 +399,58 @@ func TestServedVendorValidationWaitsForPropagationA165L4(t *testing.T) {
 	}
 }
 
-// A165-L4: the propagation wait reads the provider config's budget and, when
-// the record never shows, names the record and the budget.
-func TestAwaitDCVPropagationNamesTheBudgetA165L4(t *testing.T) {
+// The wait reads the provider config's budget and, with the operator's own
+// resolver, names the record and what to do when it never shows.
+func TestAwaitRecordNamesTheRecordAndTheSettingA165L4(t *testing.T) {
 	view := &slowTXTView{inner: newServedDNSWebhookFixture(t, "unused"), lookups: map[string]int{}, hideUnder: map[string]int{".example.test": -1}}
-	solver := &upstreamACMEDNS01Solver{automation: &servedACMEDNS01Automation{txtResolvers: []acmesrv.Resolver{view}, dcvPropagationInterval: 10 * time.Millisecond}}
-	cfg := store.ACMEDNS01ProviderConfig{Config: json.RawMessage(`{"propagation_timeout_seconds":1}`)}
-	err := solver.awaitDCVPropagation(context.Background(), cfg, "_dnsauth.app.example.test", "value")
-	if err == nil || !strings.Contains(err.Error(), "_dnsauth.app.example.test did not appear in DNS within 1s") {
-		t.Fatalf("a record that never shows = %v; want the record and the 1s budget named", err)
+	automation := &servedACMEDNS01Automation{txtResolvers: []acmesrv.Resolver{view}, propagationInterval: 10 * time.Millisecond, resolverNamed: true}
+	published := publication{tenantID: "t", identifier: "app.example.test", recordName: "_dnsauth.app.example.test", value: "value",
+		cfg: store.ACMEDNS01ProviderConfig{Config: json.RawMessage(`{"propagation_timeout_seconds":1}`)}}
+	err := automation.awaitRecord(context.Background(), published, nil)
+	if said := ca.AnswerText(err); !strings.Contains(said, "_dnsauth.app.example.test") || !strings.Contains(said, "waited 1 seconds") ||
+		!strings.Contains(said, "protocols.acme_validation.resolver") {
+		t.Fatalf("a record that never shows = %v, said %q; want the record, the wait and the setting named", err, said)
 	}
 	if got := dns01PropagationBudget(store.ACMEDNS01ProviderConfig{Config: json.RawMessage(`{}`)}); got != 2*time.Minute {
 		t.Fatalf("a config with no budget waits %s, want 2m", got)
 	}
-	if err := (&upstreamACMEDNS01Solver{automation: &servedACMEDNS01Automation{}}).awaitDCVPropagation(context.Background(), cfg, "_dnsauth.app.example.test", "value"); err != nil {
-		t.Fatalf("with no DNS view configured there is nothing to wait on: %v", err)
+}
+
+// Without an operator's resolver the CA is asked all the same, the order hears
+// what was not seen, and once the CA accepts, the next order for that DNS
+// provider waits only briefly. A record kept for a long budget outlasts it.
+func TestAwaitRecordRemembersAViewThatCannotSee(t *testing.T) {
+	view := &slowTXTView{inner: newServedDNSWebhookFixture(t, "unused"), lookups: map[string]int{}, hideUnder: map[string]int{".example.test": -1}}
+	automation := &servedACMEDNS01Automation{txtResolvers: []acmesrv.Resolver{view}, propagationInterval: 10 * time.Millisecond}
+	cfg := store.ACMEDNS01ProviderConfig{ID: "p1", Config: json.RawMessage(`{"propagation_timeout_seconds":1}`)}
+	published := publication{tenantID: "t", identifier: "*.app.example.test", recordName: "_acme-challenge.app.example.test", value: "value", cfg: cfg}
+	var told []string
+	ctx, look := watchValidation(context.Background(), func(_ context.Context, sentence string) error {
+		told = append(told, sentence)
+		return nil
+	})
+	if err := automation.awaitRecord(ctx, published, nil); err != nil {
+		t.Fatalf("the CA's view decides: %v", err)
+	}
+	if len(told) != 1 || told[0] != look.said() || !strings.Contains(told[0], "The CA was asked all the same") {
+		t.Fatalf("the order was told %q", told)
+	}
+	if _, blind := automation.blind.Load(blindEntry("t", cfg)); blind {
+		t.Fatal("remembered before any CA accepted the record")
+	}
+	automation.accepted(ctx, "*.app.example.test")
+	if _, blind := automation.blind.Load(blindEntry("t", cfg)); !blind {
+		t.Fatal("the accepted record did not mark the provider as one that cannot be seen here")
+	}
+	changed := cfg
+	changed.Config = json.RawMessage(`{"propagation_timeout_seconds":2}`)
+	if _, blind := automation.blind.Load(blindEntry("t", changed)); blind {
+		t.Fatal("a changed provider entry keeps the old memory")
+	}
+	if got := dns01KeptFor(json.RawMessage(`{}`)); got != dns01RecordKept {
+		t.Fatalf("a record is kept %s by default, want %s", got, dns01RecordKept)
+	}
+	if got := dns01KeptFor(json.RawMessage(`{"propagation_timeout_seconds":3600}`)); got <= time.Hour {
+		t.Fatalf("a record of a provider that needs an hour is kept only %s", got)
 	}
 }

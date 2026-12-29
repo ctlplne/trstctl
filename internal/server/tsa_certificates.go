@@ -69,6 +69,7 @@ func (s *Server) activeTSAHandle(ctx context.Context, tenantID, certFile string)
 // registerTSACertificate records certDER in the issuing CA's ledger under the
 // TSA's tenant, once.
 func (s *Server) registerTSACertificate(ctx context.Context, tenantID, handle string, certDER []byte) error {
+	s.noteOwnCertificate("timestamping", tenantID, certDER)
 	if s.store == nil || s.log == nil {
 		return nil
 	}
@@ -125,6 +126,12 @@ func (s *Server) revokeTSACertificateSerial(ctx context.Context, tenantID, seria
 	return nil
 }
 
+// TSACertificatesAvailable follows the same tenant and storage checks as a certificate read.
+func (s *Server) TSACertificatesAvailable(tenantID string) bool {
+	_, err := s.tsaManagement(tenantID)
+	return err == nil
+}
+
 func (s *Server) tsaManagement(tenantID string) (*servedProtocols, error) {
 	sp := s.protocols
 	if sp == nil || sp.tsa == nil || sp.tsaTenant != tenantID {
@@ -154,6 +161,7 @@ func (s *Server) TSACertificates(ctx context.Context, tenantID string) (api.TSAC
 	list := api.TSACertificateList{
 		Items: make([]api.TSACertificate, 0, len(certs)),
 		CRL:   "/crl/" + tenantID + ".crl", OCSP: "/ocsp/" + tenantID,
+		CACertificatePEM: string(crypto.EncodeCertificatePEM(s.caCertDER)),
 	}
 	for _, c := range certs {
 		list.Items = append(list.Items, tsaCertificateView(c, activeInfo.SerialNumber))
@@ -168,6 +176,9 @@ func tsaCertificateView(c store.TSACertificate, activeSerial string) api.TSACert
 	}
 	if c.Serial == activeSerial {
 		view.State = "active"
+		if time.Now().After(c.NotAfter) {
+			view.State = "ended"
+		}
 	}
 	if c.RevokedAt != nil {
 		view.State = "revoked"
@@ -195,8 +206,11 @@ func (s *Server) RotateTSACertificate(ctx context.Context, tenantID, revokeReaso
 	if reason != "" && !crypto.IsRevocationActionReason(string(reason)) {
 		return api.TSARotation{}, fmt.Errorf("%w: unknown revocation reason %q", api.ErrInvalidTSARequest, reason)
 	}
-	if s.signer == nil || s.signer.Client() == nil {
+	if s.signer == nil {
 		return api.TSARotation{}, errors.New("rotating the TSA requires the signer")
+	}
+	if s.signer.Client() == nil {
+		return api.TSARotation{}, errSignerAway
 	}
 	sp.tsaState.mu.Lock()
 	defer sp.tsaState.mu.Unlock()

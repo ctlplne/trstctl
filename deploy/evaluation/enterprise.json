@@ -1,0 +1,16 @@
+{
+  "pam": {
+    "enabled": true,
+    "allow_empty_targets": true
+  },
+  "code_signing": {
+    "keys": [
+      {
+        "tenant_id": "00000000-0000-0000-0000-000000000000",
+        "id": "release",
+        "algorithm": "ecdsa-p256",
+        "create_if_missing": true
+      }
+    ]
+  }
+}

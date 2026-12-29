@@ -14,9 +14,11 @@ package crypto
 // SignedData echoing the transaction id and nonces.
 
 import (
+	"bytes"
 	stdcrypto "crypto"
 	"crypto/rsa"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/asn1"
 	"errors"
 	"fmt"
@@ -55,7 +57,57 @@ type SCEPRequest struct {
 	TransactionID string
 	SenderNonce   []byte
 	CSRDER        []byte            // the decrypted PKCS#10
-	signerCert    *x509.Certificate // the requester's (self-signed) cert; the reply is enveloped to it
+	signerCert    *x509.Certificate // CMS signer, potentially self-signed, used to encrypt the response
+}
+
+// RequiresRenewalAdmission distinguishes self-signed enrollment from
+// requests carrying an issued credential. sscep 0.10.0 can send PKCSReq
+// even when configured with the old key and certificate. The wire type
+// alone cannot establish continuity or exempt a device from validation.
+func (r *SCEPRequest) RequiresRenewalAdmission() bool {
+	return r != nil && (r.MessageType == SCEPMessageRenewalReq ||
+		(r.MessageType == SCEPMessagePKCSReq && r.signerCert != nil && VerifyCertificateSelfSignature(r.signerCert.Raw) != nil))
+}
+
+// The local issuer writes a single printable CN as PrintableString. Some
+// clients always encode the same text as UTF8String. Compare both complete
+// DER subjects against those two exact forms. Comparing parsed CNs alone
+// would discard additional attributes, duplicates and RDN grouping.
+func scepEquivalentCN(subject []byte, signer *x509.Certificate) bool {
+	cn := signer.Subject.CommonName
+	if cn == "" {
+		return false
+	}
+	rdns := pkix.Name{CommonName: cn}.ToRDNSequence()
+	issued, err := asn1.Marshal(rdns)
+	if err != nil || !bytes.Equal(signer.RawSubject, issued) {
+		return false
+	}
+	rdns[0][0].Value = asn1.RawValue{Tag: asn1.TagUTF8String, Bytes: []byte(cn)}
+	requested, err := asn1.Marshal(rdns)
+	return err == nil && bytes.Equal(subject, requested)
+}
+
+// RenewalSignerDER returns a copy of the verified CMS signer only for a
+// renewal of an identity it covers. Trust and standing are checked by the
+// issuer. The inspector must read the CSR from this same request.
+func (r *SCEPRequest) RenewalSignerDER(inspect func([]byte) (CSRInfo, error)) ([]byte, error) {
+	if !r.RequiresRenewalAdmission() || r.signerCert == nil || r.signerCert.IsCA || inspect == nil {
+		return nil, ErrCSRNotBoundToIdentity
+	}
+	info, err := inspect(r.CSRDER)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(info.identity.subject, r.signerCert.RawSubject) && scepEquivalentCN(info.identity.subject, r.signerCert) {
+		// Only normalize this local copy. The usual typed SAN and issuance
+		// checks still apply to the signed request.
+		info.identity.subject = r.signerCert.RawSubject
+	}
+	if err := CSRInfoBoundToCertificateIdentity(info, r.signerCert); err != nil {
+		return nil, err
+	}
+	return append([]byte(nil), r.signerCert.Raw...), nil
 }
 
 // ParseSCEPRequest parses a SCEP pkiMessage, verifies its CMS self-signature, reads the
@@ -105,11 +157,14 @@ func ParseSCEPRequestWithVerifier(pkiMessageDER, raCertDER, raKeyPKCS8 []byte, v
 	if !ok {
 		return nil, errors.New("scep: signer public key must support RSA reply encryption")
 	}
-	if public.N.BitLen() < 2048 {
-		return nil, errors.New("scep: signer RSA key requires at least 2048 bits")
-	}
+	// The signature comes first: a refusal that names the key is evidence for the operator only
+	// when the sender holds that key.
 	if err := safeVerifyPKCS7(p7); err != nil {
 		return nil, fmt.Errorf("scep: verify pkiMessage signature: %w", err)
+	}
+	if public.N.BitLen() < 2048 {
+		return nil, fmt.Errorf("scep: signer certificate: %w", &UnsupportedKeyError{
+			Detail: fmt.Sprintf("the key that signed the request is RSA-%d, below the 2048 bits SCEP requests must be signed with", public.N.BitLen())})
 	}
 
 	var messageType string

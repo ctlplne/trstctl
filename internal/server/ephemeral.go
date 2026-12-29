@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/attest"
 	"trstctl.com/trstctl/internal/auditsink"
 	"trstctl.com/trstctl/internal/config"
@@ -46,6 +47,8 @@ type EphemeralIssuanceConfig struct {
 }
 
 type ephemeralIssuerService struct {
+	// The platform CA's revocation addresses go on every certificate.
+	leafProfile       crypto.LeafProfile
 	trustDomain       string
 	defaultTTL        time.Duration
 	maxTTL            time.Duration
@@ -65,16 +68,20 @@ type ephemeralIssuerService struct {
 }
 
 type ephemeralIssuerDeps struct {
-	Config    EphemeralIssuanceConfig
-	Store     *store.Store
-	Log       *events.Log
-	Orch      *orchestrator.Orchestrator
-	Idem      *orchestrator.Idempotency
-	Outbox    *orchestrator.Outbox
-	CASigner  crypto.DigestSigner
-	CACertDER []byte
-	CAID      string
-	Audit     auditsink.Auditor
+	// The platform CA's revocation addresses go on every certificate.
+	LeafProfile crypto.LeafProfile
+	Config      EphemeralIssuanceConfig
+	Store       *store.Store
+	Log         *events.Log
+	Orch        *orchestrator.Orchestrator
+	Idem        *orchestrator.Idempotency
+	Outbox      *orchestrator.Outbox
+	CASigner    crypto.DigestSigner
+	CACertDER   []byte
+	CAID        string
+	Audit       auditsink.Auditor
+	// RegulatedGovernance keeps two approvers when no count is configured.
+	RegulatedGovernance bool
 }
 
 func newEphemeralIssuerService(d ephemeralIssuerDeps) (*ephemeralIssuerService, error) {
@@ -116,13 +123,12 @@ func newEphemeralIssuerService(d ephemeralIssuerDeps) (*ephemeralIssuerService, 
 	if cfg.ApprovalTTL <= 0 {
 		cfg.ApprovalTTL = defaultEphemeralApprovalTTL
 	}
-	if cfg.RequiredApprovals <= 0 {
-		cfg.RequiredApprovals = defaultRequiredApprovals
-	}
+	cfg.RequiredApprovals = twoPersonApprovals(cfg.RequiredApprovals, d.RegulatedGovernance)
 	if d.Audit == nil {
 		d.Audit = auditsink.Nop{}
 	}
 	return &ephemeralIssuerService{
+		leafProfile:       d.LeafProfile,
 		trustDomain:       strings.TrimSpace(cfg.TrustDomain),
 		defaultTTL:        cfg.DefaultTTL,
 		maxTTL:            cfg.MaxTTL,
@@ -141,6 +147,9 @@ func newEphemeralIssuerService(d ephemeralIssuerDeps) (*ephemeralIssuerService, 
 		caID:              d.CAID,
 	}, nil
 }
+
+// EphemeralIssuanceAvailable reports whether the temporary issuer behind this server is enabled.
+func (s *Server) EphemeralIssuanceAvailable() bool { return s.ephemeralIssuer != nil }
 
 func (s *Server) IssueEphemeralCredential(ctx context.Context, tenantID, idempotencyKey, requester string, req api.EphemeralCredentialRequest) (api.EphemeralCredential, error) {
 	if s.ephemeralIssuer == nil {
@@ -656,6 +665,7 @@ func (s *ephemeralIssuerService) ensureEphemeralApprovalRequest(ctx context.Cont
 		FromState: "attested", ToState: toState, TargetVersion: 0,
 		Reason:            "authorize one exact attested ephemeral credential issuance",
 		EvidenceRefs:      evidenceRefs,
+		Facts:             askedEphemeral(att, s.ttl(req.TTLSeconds)),
 		RequiredApprovals: s.requiredApprovals, TTL: s.approvalTTL,
 	})
 }
@@ -723,7 +733,8 @@ func (s *ephemeralIssuerService) sign(tenantID string) ephemerallib.SignFunc {
 		if err := refuseCompromisedPublicKey(ctx, s.store, tenantID, pubDER); err != nil {
 			return nil, err
 		}
-		return crypto.SignSVID(s.caCertDER, s.caSigner, pubDER, spiffeID, ttl)
+		return crypto.SignSVID(s.caCertDER, s.caSigner, pubDER, spiffeID, ttl,
+			tenantBoundPlatformRevocationProfile(s.leafProfile, tenantID).Pointers())
 	}
 }
 
@@ -743,4 +754,15 @@ func ephemeralIssuanceFromConfig(c config.EphemeralIssuance) EphemeralIssuanceCo
 		out.ApprovalTTL = d
 	}
 	return out
+}
+
+// askedEphemeral is what a second person reads about one attested credential,
+// whose evidence holds digests.
+func askedEphemeral(att attest.Attestation, lifetime time.Duration) []string {
+	var asked approvalresource.Asked
+	asked.Add("who gets the credential", att.Subject)
+	asked.Add("how that identity is proven", att.Method)
+	asked.Each("claim", att.Selectors, "")
+	asked.Add("lifetime", lifetime.String())
+	return asked
 }

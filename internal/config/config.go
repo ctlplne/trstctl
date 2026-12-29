@@ -42,6 +42,7 @@ import (
 	"trstctl.com/trstctl/internal/safefile"
 	"trstctl.com/trstctl/internal/secretscan/validity"
 	"trstctl.com/trstctl/internal/tenantnames"
+	"trstctl.com/trstctl/internal/unixsock"
 )
 
 // Datastore mode values.
@@ -99,16 +100,21 @@ const (
 type Config struct {
 	// RuntimeFIPSRequired is the resolved startup assertion from the CLI, environment,
 	// and regulated CA configuration. It is process state, never a config-file key.
-	RuntimeFIPSRequired bool                     `json:"-"`
-	CBOM                CBOM                     `json:"cbom"`
-	Server              Server                   `json:"server"`
-	Postgres            Postgres                 `json:"postgres"`
-	NATS                NATS                     `json:"nats"`
-	Log                 Log                      `json:"log"`
-	Lifecycle           Lifecycle                `json:"lifecycle"`
-	Connectors          Connectors               `json:"connectors"`
-	ExternalCAs         []ExternalCAConfig       `json:"external_cas,omitempty"`
-	SecretIntegrations  SecretIntegrationsConfig `json:"secret_integrations,omitempty"`
+	RuntimeFIPSRequired bool `json:"-"`
+	// UnknownSettings are the names in the settings file that no setting has.
+	UnknownSettings []UnknownSetting `json:"-"`
+	// Production declares a production installation: the start is refused
+	// while any evaluation setting remains.
+	Production         bool                     `json:"production,omitempty"`
+	CBOM               CBOM                     `json:"cbom"`
+	Server             Server                   `json:"server"`
+	Postgres           Postgres                 `json:"postgres"`
+	NATS               NATS                     `json:"nats"`
+	Log                Log                      `json:"log"`
+	Lifecycle          Lifecycle                `json:"lifecycle"`
+	Connectors         Connectors               `json:"connectors"`
+	ExternalCAs        []ExternalCAConfig       `json:"external_cas,omitempty"`
+	SecretIntegrations SecretIntegrationsConfig `json:"secret_integrations,omitempty"`
 	// SlackApp (N8) is trstctl's Slack app: installs, the approval channel,
 	// and Approve and Deny buttons. Empty disables it.
 	SlackApp                  SlackAppConfig    `json:"slack_app,omitempty"`
@@ -141,6 +147,7 @@ type Config struct {
 	ManagedKeys               ManagedKeys       `json:"managed_keys"`
 	Signer                    Signer            `json:"signer"`
 	Setup                     Setup             `json:"setup"`
+	RehearsalCopy             RehearsalCopy     `json:"rehearsal_copy,omitempty"`
 	CA                        CA                `json:"ca"`
 	Protocols                 Protocols         `json:"protocols"`
 	Auth                      Auth              `json:"auth"`
@@ -534,8 +541,8 @@ type OIDC struct {
 	Enabled bool `json:"enabled,omitempty"`
 	// Issuer is the IdP's issuer identifier (the `iss` claim it stamps). Required.
 	Issuer string `json:"issuer,omitempty"`
-	// AuthorizationResponseIssParamSupported enables RFC 9207 callback `iss`
-	// validation when the IdP discovery document advertises it.
+	// AuthorizationResponseIssParamSupported requires the callback's `iss` parameter
+	// (RFC 9207). A discovery document that announces it turns this on by itself.
 	AuthorizationResponseIssParamSupported bool `json:"authorization_response_iss_parameter_supported,omitempty"`
 	// ClientID is trstctl's registered OAuth client id (the expected `aud`). Required.
 	ClientID string `json:"client_id,omitempty"`
@@ -554,33 +561,40 @@ type OIDC struct {
 	// on-disk config form and TRSTCTL_AUTH_OIDC_CLIENT_SECRET are unchanged; a
 	// bare []byte would have silently switched this field to base64.
 	//
-	// Prefer ClientSecretTenant/ClientSecretRef below: they keep the secret
-	// encrypted at rest in the credential store instead of in the config file.
+	// Prefer ClientSecretRef below: it keeps the secret encrypted in a tenant's
+	// secret store, or in a private file, instead of in the config file.
 	ClientSecret secret.JSONBytes `json:"client_secret,omitempty"`
-	// ClientSecretTenant / ClientSecretRef point to an encrypted credential-store
-	// entry for confidential clients. The row is tenant-scoped as
-	// (tenant, auth.oidc, ref, client_secret), and is opened only for token exchange.
+	// ClientSecretRef names where a confidential client's secret is read from at
+	// each token exchange: secret://name in ClientSecretTenant's secret store
+	// (written with `trstctl-cli secrets store put` or in the console), or
+	// file:/path for a private file, which needs no tenant. A plain name is the
+	// older sealed entry (tenant, auth.oidc, ref, client_secret).
 	ClientSecretTenant string `json:"client_secret_tenant,omitempty"`
 	ClientSecretRef    string `json:"client_secret_ref,omitempty"`
 	// AuthEndpoint is the IdP authorization endpoint the browser is redirected to.
-	// Required.
+	// This, TokenEndpoint and the signing keys are read from the discovery document
+	// at the issuer when they are left out.
 	AuthEndpoint string `json:"auth_endpoint,omitempty"`
 	// TokenEndpoint is the IdP token endpoint the callback exchanges the code at.
-	// Required.
 	TokenEndpoint string `json:"token_endpoint,omitempty"`
 	// RedirectURI is this server's /auth/callback URL, registered with the IdP.
 	// Required.
 	RedirectURI string `json:"redirect_uri,omitempty"`
-	// JWKSFile is a path to the IdP's JWKS document (its signing public keys). One of
-	// JWKSFile / JWKSJSON is required so id_token signatures verify offline (no
-	// network fetch on the hot path).
+	// JWKSFile is a path to the IdP's JWKS document (its signing public keys). It
+	// pins the keys: they are never fetched, and stay the same until this changes.
 	JWKSFile string `json:"jwks_file,omitempty"`
 	// JWKSJSON is the IdP's JWKS document inline (an alternative to JWKSFile).
 	JWKSJSON string `json:"jwks_json,omitempty"`
+	// JWKSURL is where the IdP publishes that document (its jwks_uri), for a provider
+	// without discovery. Its keys, like discovered ones, are read at the first
+	// sign-in and again when the IdP replaces them.
+	JWKSURL string `json:"jwks_url,omitempty"`
+	// CAFile is a PEM bundle of the CA certificates that issue the IdP's server
+	// certificate, for a private CA. Empty uses the system's.
+	CAFile string `json:"ca_file,omitempty"`
 	// SessionSecretFile persists the HMAC secret that signs session cookies, so a
 	// restart does not invalidate live sessions. Created (0600) on first boot if
-	// absent. Required when Enabled (a process-random secret would log users out on
-	// every restart and could not be shared across HA replicas).
+	// absent. Loading the configuration defaults it to auth.session_secret_file.
 	SessionSecretFile string `json:"session_secret_file,omitempty"`
 	// SessionTTL is the lifetime of a session cookie (a Go duration). Empty defaults
 	// to 12h.
@@ -596,6 +610,9 @@ type OIDC struct {
 	// GroupsClaim names the id_token claim carrying the user's group memberships, for
 	// an IdP-group → tenant/role mapping. Optional.
 	GroupsClaim string `json:"groups_claim,omitempty"`
+	// Scopes are asked for at sign-in besides openid, email and profile. Some providers put
+	// the groups into the token only for a scope of its own, usually "groups".
+	Scopes []string `json:"scopes,omitempty"`
 	// ClaimIsTenant, when true, uses the TenantClaim value directly as the trstctl
 	// tenant id (the IdP stamps the real tenant id into the token). Otherwise the
 	// claim is matched against TenantMappings.
@@ -885,9 +902,17 @@ func (n NTLM) validate() []error {
 // incomplete.
 type LDAP struct {
 	Enabled bool `json:"enabled,omitempty"`
-	// URL is the LDAP endpoint. Use ldaps:// for production directories; ldap:// is
-	// accepted only on loopback so local OpenLDAP fixtures do not need TLS.
+	// URL is the LDAP endpoint. Use ldaps:// for production directories, or
+	// ldap:// with StartTLS; plain ldap:// is accepted only on loopback so local
+	// OpenLDAP fixtures do not need TLS.
 	URL string `json:"url,omitempty"`
+	// CAFile is a PEM bundle of the CA certificates that issue the directory's
+	// TLS certificate, for a directory under a private CA. Empty trusts the
+	// operating system's roots.
+	CAFile string `json:"ca_file,omitempty"`
+	// StartTLS upgrades an ldap:// connection to TLS before any bind, for a
+	// directory that serves TLS on the plain LDAP port (389).
+	StartTLS bool `json:"start_tls,omitempty"`
 	// UserDNTemplate enables direct bind without a service-account search, e.g.
 	// "uid={username},ou=people,dc=example,dc=org". The username is DN-escaped.
 	UserDNTemplate string `json:"user_dn_template,omitempty"`
@@ -1160,9 +1185,14 @@ type Protocols struct {
 	// never requests a client certificate. Empty keeps the listener off.
 	ESTMTLSAddr string         `json:"est_mtls_addr,omitempty"`
 	SCEP        ProtocolToggle `json:"scep"`
-	CMP         ProtocolToggle `json:"cmp"`
-	TSA         ProtocolToggle `json:"tsa"`
-	KMIP        KMIPProtocol   `json:"kmip"`
+	// SCEPPlainHTTP also serves SCEP on the plain-HTTP publication listener
+	// (ca.publication_http_addr), for clients such as sscep and network devices
+	// that speak SCEP only over http. SCEP messages are signed and encrypted
+	// themselves (RFC 8894). Off by default; the TLS mount is unchanged.
+	SCEPPlainHTTP bool           `json:"scep_plain_http,omitempty"`
+	CMP           ProtocolToggle `json:"cmp"`
+	TSA           ProtocolToggle `json:"tsa"`
+	KMIP          KMIPProtocol   `json:"kmip"`
 	// ACMEQuota caps public ACME state retained by the in-process protocol view.
 	// It complements the protocol bulkhead: the bulkhead limits concurrent work,
 	// while these caps bound total nonce/account/order/authz/challenge state.
@@ -1177,6 +1207,9 @@ type Protocols struct {
 	// ACMEDNS01PrivateEgressCIDRs is the operator ceiling for tenant DNS-01
 	// provider endpoints. An empty list refuses all private destinations.
 	ACMEDNS01PrivateEgressCIDRs []string `json:"acme_dns01_private_egress_cidrs,omitempty"`
+	// ACMEValidation lets http-01 and tls-alpn-01 validation connect to the
+	// operator's own private networks and use a DNS server of their own.
+	ACMEValidation ACMEValidation `json:"acme_validation,omitempty"`
 	// ACMEEmail offers S/MIME certificates over ACME (RFC 8823, P15); an empty
 	// from keeps it off.
 	ACMEEmail ACMEEmail `json:"acme_email,omitempty"`
@@ -1209,7 +1242,8 @@ type Protocols struct {
 	// Unset means ["cmp"]: only a certificate CMP itself issued renews here,
 	// so a short-lived or single-purpose certificate another path issued
 	// cannot be exchanged for a renewable CMP certificate. "est" and "scep"
-	// may be added for devices that move to CMP from those protocols.
+	// may be added for devices that move to CMP from those protocols. The list
+	// adds to "cmp"; it never removes it.
 	CMPRenewalEnrollmentProtocols []string       `json:"cmp_renewal_enrollment_protocols,omitempty"`
 	TSACertFile                   string         `json:"tsa_cert_file,omitempty"`
 	SPIFFE                        SPIFFEProtocol `json:"spiffe"`
@@ -1221,6 +1255,11 @@ type Protocols struct {
 	// empty refuses direct user certificates. The eval profile defaults it to
 	// DefaultEvalSSHUserPrincipal.
 	SSHUserPrincipals []string `json:"ssh_user_principals,omitempty"`
+	// SSHUserCertificateRules says who may ask the direct route for which of
+	// SSHUserPrincipals, and for how long. With no rule, anyone who holds
+	// certs:issue may ask for any listed name for up to 24 hours. With rules, a
+	// request has to fit one of them.
+	SSHUserCertificateRules []SSHUserCertificateRule `json:"ssh_user_certificate_rules,omitempty"`
 	// SSHHostPrincipals is the operator-approved exact set of host identities
 	// this CA may certify. Empty disables host certificates. Pattern syntax is
 	// refused even if the operator accidentally lists it.
@@ -1239,6 +1278,19 @@ type Protocols struct {
 	// certificates. Served SCEP always wires this validator; without anchors the
 	// validator fails closed rather than accepting unauthenticated CSRs.
 	SCEPIntuneChallenge SCEPIntuneChallenge `json:"scep_intune_challenge,omitempty"`
+}
+
+// SSHUserCertificateRule lets the people or keys it names ask for some login
+// names on the direct SSH user certificate route.
+type SSHUserCertificateRule struct {
+	// Subjects are exact caller names; Roles are role names. A caller that
+	// matches either one falls under the rule.
+	Subjects []string `json:"subjects,omitempty"`
+	Roles    []string `json:"roles,omitempty"`
+	// Principals are the login names, each also in ssh_user_principals.
+	Principals []string `json:"principals"`
+	// MaxTTL is the longest lifetime, such as 1h; empty leaves the 24 hours of the route.
+	MaxTTL string `json:"max_ttl,omitempty"`
 }
 
 const (
@@ -1436,6 +1488,9 @@ type SPIFFEProtocol struct {
 	// is where workload identity is delivered. The retention release is over;
 	// this switch is the last, explicit, audited escape hatch.
 	ServeLocalWorkloads bool `json:"serve_local_workloads,omitempty"`
+	// X509SVIDTTL is how long a Workload API X.509 identity lasts, from 5m to
+	// 24h. The default is 1h. A shorter time ends a leaked identity sooner.
+	X509SVIDTTL string `json:"x509_svid_ttl,omitempty"`
 	// OIDCIssuerURL (N5) is the public https base URL at which this control
 	// plane publishes an OpenID issuer per tenant, <base>/oidc/<tenant-id>, so
 	// a cloud (AWS AssumeRoleWithWebIdentity, Google STS, Azure federated
@@ -1501,6 +1556,28 @@ type SPIFFEEntry struct {
 	Selectors []string `json:"selectors"`
 	// Agent is the name the host agent enrolled with.
 	Agent string `json:"agent"`
+	// X509TTL is how long this workload's X.509 identity lasts, from 5m to 24h.
+	// Empty takes protocols.spiffe.x509_svid_ttl.
+	X509TTL string `json:"x509_svid_ttl,omitempty"`
+}
+
+// The range of a Workload API X.509 identity's lifetime, and its default.
+const (
+	MinSPIFFEX509TTL     = 5 * time.Minute
+	MaxSPIFFEX509TTL     = 24 * time.Hour
+	DefaultSPIFFEX509TTL = time.Hour
+)
+
+// ParseSPIFFEX509TTL reads an X.509 identity lifetime. Empty gives fallback.
+func ParseSPIFFEX509TTL(value string, fallback time.Duration) (time.Duration, error) {
+	if strings.TrimSpace(value) == "" {
+		return fallback, nil
+	}
+	ttl, err := time.ParseDuration(strings.TrimSpace(value))
+	if err != nil || ttl < MinSPIFFEX509TTL || ttl > MaxSPIFFEX509TTL {
+		return 0, fmt.Errorf("%q must be a duration from 5m to 24h, such as 15m or 1h", value)
+	}
+	return ttl, nil
 }
 
 // spiffeEntryAgentName is an enrolled agent's name as it appears in its
@@ -1509,13 +1586,16 @@ var spiffeEntryAgentName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}
 
 // validateSPIFFEEntries checks protocols.spiffe.entries (B8-D1).
 func validateSPIFFEEntries(p SPIFFEProtocol) []error {
+	var errs []error
+	if _, err := ParseSPIFFEX509TTL(p.X509SVIDTTL, DefaultSPIFFEX509TTL); err != nil {
+		errs = append(errs, fmt.Errorf("protocols.spiffe.x509_svid_ttl: %w", err))
+	}
 	if len(p.Entries) == 0 {
-		return nil
+		return errs
 	}
 	if !p.Enabled {
-		return []error{errors.New("protocols.spiffe.entries needs protocols.spiffe.enabled: the entries are served by its trust domain")}
+		return append(errs, errors.New("protocols.spiffe.entries needs protocols.spiffe.enabled: the entries are served by its trust domain"))
 	}
-	var errs []error
 	seen := map[string]bool{}
 	for i, e := range p.Entries {
 		where := fmt.Sprintf("protocols.spiffe.entries[%d]", i)
@@ -1550,6 +1630,9 @@ func validateSPIFFEEntries(p SPIFFEProtocol) []error {
 		}
 		if !spiffeEntryAgentName.MatchString(e.Agent) {
 			errs = append(errs, fmt.Errorf("%s.agent %q must be the name a host agent enrolled with", where, e.Agent))
+		}
+		if _, err := ParseSPIFFEX509TTL(e.X509TTL, DefaultSPIFFEX509TTL); err != nil {
+			errs = append(errs, fmt.Errorf("%s.x509_svid_ttl: %w", where, err))
 		}
 		key := e.SPIFFEID + "\x00" + e.Agent
 		if seen[key] {
@@ -1672,6 +1755,10 @@ type Server struct {
 	// the setup link names it. With plain HTTP and none set, those two routes
 	// accept only a loopback Host, which defeats DNS rebinding.
 	PublicOrigin string `json:"public_origin,omitempty"`
+	// PublishedPort is the port under which people reach the control plane when it
+	// is not the one of Addr, as with a container that publishes another port. Only
+	// the setup link uses it; unlike PublicOrigin it restricts nothing.
+	PublishedPort string `json:"published_port,omitempty"`
 }
 
 // TLS configures the control plane's transport encryption (B4). Mode is one of
@@ -1690,13 +1777,32 @@ type TLS struct {
 	// clients that need to verify the self-signed server. It must never alias the
 	// combined private state file. Mount or distribute this file, never the state.
 	InternalTrustFile string `json:"internal_trust_file,omitempty"`
-	AllowPlaintextDev bool   `json:"allow_plaintext_dev,omitempty"`
+	// InternalNames are further DNS names and IP addresses for internal mode's
+	// certificate, beside localhost, trstctl and the host name: the names of a
+	// Kubernetes Service, for example. A certificate that lacks one is made again
+	// at the next start.
+	InternalNames     []string `json:"internal_names,omitempty"`
+	AllowPlaintextDev bool     `json:"allow_plaintext_dev,omitempty"`
 	// MinVersion is the lowest TLS version the served listener negotiates:
 	// "1.3" (the default; the credential control plane never negotiates a
 	// legacy version) or "1.2", an explicit opt-in for device-enrollment fleets
 	// whose stock EST/SCEP/CMP clients cap at TLS 1.2 (cisco libest does). At
 	// 1.2 only AEAD cipher suites are offered. Design-partner finding DP2-036.
 	MinVersion string `json:"min_version,omitempty"`
+}
+
+// validInternalServerName accepts a plain host name, with or without dots.
+func validInternalServerName(name string) bool {
+	if name == "" || len(name) > 253 {
+		return false
+	}
+	for label := range strings.SplitSeq(name, ".") {
+		if label == "" || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") ||
+			strings.Trim(strings.ToLower(label), "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // AllowsTLS12 reports whether the operator lowered the served floor to TLS 1.2.
@@ -1852,6 +1958,11 @@ type Lifecycle struct {
 	// attestation authorizes steady-state deployment before re-confirmation is
 	// required. Empty selects 90 days.
 	OwnershipAttestationCadence string `json:"ownership_attestation_cadence,omitempty"`
+	// OwnershipLapse says what happens to certificates in service when nobody
+	// confirmed their owner record in time: "renew" goes on and asks again, "stop"
+	// renews nothing more for that owner. A first deployment always waits for the
+	// confirmation. Empty is "renew", or "stop" under ca.governance_mode=regulated.
+	OwnershipLapse string `json:"ownership_lapse,omitempty"`
 	// NotBeforeSkew backdates every issued certificate's NotBefore so fresh
 	// certs are immediately valid at verifiers with modest clock skew
 	// (OPS-CLOCKSKEW-001). Default "5m" per common CA practice; bounds 30s..1h.
@@ -1910,6 +2021,21 @@ func (l Lifecycle) OwnershipAttestationCadenceDuration() (time.Duration, error) 
 	return time.ParseDuration(l.OwnershipAttestationCadence)
 }
 
+// What lifecycle.ownership_lapse can say.
+const (
+	OwnershipLapseRenew = "renew"
+	OwnershipLapseStop  = "stop"
+)
+
+// OwnershipLapseStopsRenewal reports whether a lapsed owner confirmation ends the renewals of
+// the certificates in service.
+func (c Config) OwnershipLapseStopsRenewal() bool {
+	if c.Lifecycle.OwnershipLapse == "" {
+		return c.CA.GovernanceModeValue() == GovernanceRegulated
+	}
+	return c.Lifecycle.OwnershipLapse == OwnershipLapseStop
+}
+
 // LeafValidityDuration parses the CA-calendar reference leaf validity
 // ("" = default 90 days).
 func (l Lifecycle) LeafValidityDuration() (time.Duration, error) {
@@ -1960,6 +2086,10 @@ type NotificationEmail struct {
 	// notice addressed to an approver by name goes to that approver's own
 	// address, from the tenant's member record, instead of To.
 	NamedRecipients bool `json:"named_recipients,omitempty"`
+	// CertificateOwnerNotices opts into personal expiry email in addition
+	// to the ordinary route. NamedRecipients alone only enables approvers.
+	CertificateOwnerNotices   bool   `json:"certificate_owner_notices,omitempty"`
+	CertificateResponseWindow string `json:"certificate_response_window,omitempty"`
 	// RequireTLS refuses a relay that does not offer STARTTLS, unless it is on
 	// the loopback interface, so the password and mail never cross the network
 	// in the clear (N0209).
@@ -2242,6 +2372,10 @@ type AgentBroker struct {
 	MaxTTL      string `json:"max_ttl,omitempty"`
 	// PolicyModule is an optional policy gate over brokered identities.
 	PolicyModule string `json:"policy_module,omitempty"`
+	// RequireRegistration issues identities only for agent IDs that a person
+	// registered. Unset means true under ca.governance_mode=regulated and false
+	// otherwise, where an ID belongs to the workload that uses it first.
+	RequireRegistration *bool `json:"require_registration,omitempty"`
 }
 
 // AgentDelegation configures chain-bound agent credential issuance.
@@ -2333,6 +2467,10 @@ type PAM struct {
 	// recording is kept before its objects are deleted, unless a legal hold
 	// keeps it; empty keeps recordings.
 	RecordingRetention string `json:"recording_retention,omitempty"`
+	// GatewayRecording says what happens to a session through an access gateway
+	// when nothing keeps recordings: "required" (the default) refuses it,
+	// "optional" opens it unrecorded and says so wherever the session is shown.
+	GatewayRecording string `json:"gateway_recording,omitempty"`
 	// SignInRetention (A274) is how long the sign-ins bypass detection read
 	// are kept; empty is 90 days.
 	SignInRetention string `json:"signin_retention,omitempty"`
@@ -2450,7 +2588,7 @@ func ValidSSHHostKeyFingerprint(fp string) bool {
 // The rounds worker existed, was registered, and appeared in the runtime worker
 // roster — and hit a len(Schedules)==0 guard on its first tick, then blocked for
 // the life of the process. Zero rounds ever ran, no witness was ever raised, and
-// the served agreement report answered "0 open witnesses" forever. A licensed
+// the served agreement report answered "0 open witnesses" forever. An
 // operator saw a healthy registered worker and concluded reconciliation was
 // running while nothing was ever compared.
 //
@@ -3034,6 +3172,17 @@ func (r PrivacyRetention) IntervalDuration() (time.Duration, error) {
 // used.
 type Backup struct {
 	EncryptionKeyFile string `json:"encryption_key_file,omitempty"`
+	// SignerKeyStoreDir is the key store directory of an external signer
+	// (its --keystore), for a backup or restore that runs where the replicas'
+	// own key directory (signer.key_store_dir) is not the signer's. Empty means
+	// signer.key_store_dir is the signer's store, as with a child signer.
+	SignerKeyStoreDir string `json:"signer_key_store_dir,omitempty"`
+	// RestoreCarryUncertain, on by default, lets a full restore bring back a
+	// backup that holds deliveries whose outcome was unknown when it was taken
+	// (a crash or failover in progress). Their uncertainty marker stays, as after
+	// a crash, until a tenant administrator releases it. Off, such a backup is
+	// refused before anything is written.
+	RestoreCarryUncertain bool `json:"restore_carry_uncertain"`
 	// ManifestSigningKeyFile is the deployment key that signs each artifact's
 	// manifest. It is deliberately NOT derived from the KEK: the whole point is
 	// that a restorer sharing no secret with this deployment can still establish
@@ -3161,6 +3310,7 @@ type Bulkheads struct {
 	// while every family still receives a distinct Pool instance.
 	Outbox                    BulkheadLimit  `json:"outbox"`
 	OutboxExternalCA          *BulkheadLimit `json:"outbox_external_ca,omitempty"`
+	OutboxExternalCAIssue     *BulkheadLimit `json:"outbox_external_ca_issue,omitempty"`
 	OutboxConnectors          *BulkheadLimit `json:"outbox_connectors,omitempty"`
 	OutboxCloudMachine        *BulkheadLimit `json:"outbox_cloud_machine,omitempty"`
 	OutboxPAMDiscovery        *BulkheadLimit `json:"outbox_pam_discovery,omitempty"`
@@ -3184,6 +3334,7 @@ type Bulkheads struct {
 	ProtocolHTTP              BulkheadLimit  `json:"protocol_http"`
 	PublicHTTP                BulkheadLimit  `json:"public_http"`
 	RevocationHTTP            BulkheadLimit  `json:"revocation_http"`
+	AgentDownloads            BulkheadLimit  `json:"agent_downloads"`
 	// KMIP is connection-scoped: a worker is held for a whole client
 	// connection, TLS handshake included, so it must never share the
 	// request-scoped protocols lane (AN-7). This field was missing after the
@@ -3212,6 +3363,8 @@ func defaultBulkheads() Bulkheads {
 			out.Projections = limit
 		case bulkhead.SubsystemOutbox:
 			out.Outbox = limit
+		case bulkhead.SubsystemOutboxExternalCAIssue:
+			out.OutboxExternalCAIssue = &limit
 		case bulkhead.SubsystemOutboxCloudMachine:
 			out.OutboxCloudMachine = &limit
 		case bulkhead.SubsystemOutboxPAMDiscovery:
@@ -3232,6 +3385,8 @@ func defaultBulkheads() Bulkheads {
 			out.PublicHTTP = limit
 		case bulkhead.SubsystemRevocationHTTP:
 			out.RevocationHTTP = limit
+		case bulkhead.SubsystemAgentDownloads:
+			out.AgentDownloads = limit
 		case bulkhead.SubsystemKMIP:
 			out.KMIP = limit
 		case bulkhead.SubsystemAgent:
@@ -3257,6 +3412,7 @@ func (b Bulkheads) items() []bulkheadLimitItem {
 		{name: bulkhead.SubsystemProjections, limit: b.Projections},
 		{name: bulkhead.SubsystemOutbox, limit: b.Outbox},
 		{name: bulkhead.SubsystemOutboxExternalCA, limit: familyLimit(b.OutboxExternalCA)},
+		{name: bulkhead.SubsystemOutboxExternalCAIssue, limit: familyLimit(b.OutboxExternalCAIssue)},
 		{name: bulkhead.SubsystemOutboxConnectors, limit: familyLimit(b.OutboxConnectors)},
 		{name: bulkhead.SubsystemOutboxCloudMachine, limit: familyLimit(b.OutboxCloudMachine)},
 		{name: bulkhead.SubsystemOutboxPAMDiscovery, limit: familyLimit(b.OutboxPAMDiscovery)},
@@ -3280,6 +3436,7 @@ func (b Bulkheads) items() []bulkheadLimitItem {
 		{name: bulkhead.SubsystemProtocolHTTP, limit: b.ProtocolHTTP},
 		{name: bulkhead.SubsystemPublicHTTP, limit: b.PublicHTTP},
 		{name: bulkhead.SubsystemRevocationHTTP, limit: b.RevocationHTTP},
+		{name: bulkhead.SubsystemAgentDownloads, limit: b.AgentDownloads},
 		{name: bulkhead.SubsystemKMIP, limit: b.KMIP},
 		{name: bulkhead.SubsystemAgent, limit: b.Agent},
 		{name: bulkhead.SubsystemGatewayCommands, limit: b.GatewayCommands},
@@ -3377,6 +3534,30 @@ func (s Secrets) DeletedRetentionDuration() (time.Duration, error) {
 	return d, nil
 }
 
+// defaultRotationSchedulerInterval is how often the leader looks for due
+// rotation schedules by default.
+const defaultRotationSchedulerInterval = time.Minute
+
+// RotationSchedulerOn reports whether the leader runs due rotation schedules
+// by itself. It is on unless secrets.rotation_scheduler_enabled is false.
+func (s Secrets) RotationSchedulerOn() bool {
+	return s.RotationSchedulerEnabled == nil || *s.RotationSchedulerEnabled
+}
+
+// RotationSchedulerIntervalDuration parses secrets.rotation_scheduler_interval:
+// how often the leader looks for due rotation schedules (default 1m, from 10s
+// to 24h).
+func (s Secrets) RotationSchedulerIntervalDuration() (time.Duration, error) {
+	if strings.TrimSpace(s.RotationSchedulerInterval) == "" {
+		return defaultRotationSchedulerInterval, nil
+	}
+	d, err := time.ParseDuration(s.RotationSchedulerInterval)
+	if err != nil || d < 10*time.Second || d > 24*time.Hour {
+		return 0, errors.New("secrets.rotation_scheduler_interval must be a duration from 10s to 24h")
+	}
+	return d, nil
+}
+
 // Secrets configures credentials-at-rest (R3.1). KEKFile is the key-encryption
 // key that wraps every stored CA/connector credential (envelope encryption). It
 // is the root of trust for secrets at rest: back it up with the same care as the
@@ -3415,6 +3596,13 @@ type Secrets struct {
 	// sealed with its version history, so it can be restored (A236-L4;
 	// default 720h, at most 8760h). 0s keeps none.
 	DeletedRetention string `json:"deleted_retention,omitempty"`
+	// RotationSchedulerEnabled turns the leader's own run of due rotation
+	// schedules on or off (default on). Turn it off only when something else
+	// calls POST /api/v1/secrets/rotation-schedules/run-due.
+	RotationSchedulerEnabled *bool `json:"rotation_scheduler_enabled,omitempty"`
+	// RotationSchedulerInterval is how often the leader looks for due rotation
+	// schedules (default 1m, from 10s to 24h).
+	RotationSchedulerInterval string `json:"rotation_scheduler_interval,omitempty"`
 	// TenantSealLocalWrappers are operator-provisioned local custody keys that may
 	// independently wrap tenant data-domain KEKs. The database stores only the
 	// stable ID; paths stay in operator configuration. Multiple entries are
@@ -3671,24 +3859,30 @@ type TenantSealKMSWrapper struct {
 
 // MachineAuthMethod configures one served workload-login method.
 type MachineAuthMethod struct {
-	Name                   string   `json:"name"`
-	TenantID               string   `json:"tenant_id,omitempty"`
-	TenantClaim            string   `json:"tenant_claim,omitempty"`
-	Issuer                 string   `json:"issuer,omitempty"`
-	Audience               string   `json:"audience,omitempty"`
-	JWKSFile               string   `json:"jwks_file,omitempty"`
-	JWKSJSON               string   `json:"jwks_json,omitempty"`
-	SubjectClaim           string   `json:"subject_claim,omitempty"`
-	PrincipalPrefix        string   `json:"principal_prefix,omitempty"`
-	Scopes                 []string `json:"scopes,omitempty"`
-	ScopesClaim            string   `json:"scopes_claim,omitempty"`
-	AllowedNamespaces      []string `json:"allowed_namespaces,omitempty"`
-	AllowedServiceAccounts []string `json:"allowed_service_accounts,omitempty"`
-	AllowedAccounts        []string `json:"allowed_accounts,omitempty"`
-	AllowedARNs            []string `json:"allowed_arns,omitempty"`
-	AllowedProjects        []string `json:"allowed_projects,omitempty"`
-	AllowedAzureTenants    []string `json:"allowed_azure_tenants,omitempty"`
-	STSEndpoint            string   `json:"sts_endpoint,omitempty"`
+	Name            string   `json:"name"`
+	TenantID        string   `json:"tenant_id,omitempty"`
+	TenantClaim     string   `json:"tenant_claim,omitempty"`
+	Issuer          string   `json:"issuer,omitempty"`
+	Audience        string   `json:"audience,omitempty"`
+	JWKSFile        string   `json:"jwks_file,omitempty"`
+	JWKSJSON        string   `json:"jwks_json,omitempty"`
+	SubjectClaim    string   `json:"subject_claim,omitempty"`
+	PrincipalPrefix string   `json:"principal_prefix,omitempty"`
+	Scopes          []string `json:"scopes,omitempty"`
+	ScopesClaim     string   `json:"scopes_claim,omitempty"`
+	// BoundSubjects (oidc and jwt) are patterns of which the token's subject
+	// claim must match one; * stands for any characters. BoundClaims names
+	// claims that must each match one of their patterns. An issuer that many
+	// customers share needs one of the two.
+	BoundSubjects          []string            `json:"bound_subjects,omitempty"`
+	BoundClaims            map[string][]string `json:"bound_claims,omitempty"`
+	AllowedNamespaces      []string            `json:"allowed_namespaces,omitempty"`
+	AllowedServiceAccounts []string            `json:"allowed_service_accounts,omitempty"`
+	AllowedAccounts        []string            `json:"allowed_accounts,omitempty"`
+	AllowedARNs            []string            `json:"allowed_arns,omitempty"`
+	AllowedProjects        []string            `json:"allowed_projects,omitempty"`
+	AllowedAzureTenants    []string            `json:"allowed_azure_tenants,omitempty"`
+	STSEndpoint            string              `json:"sts_endpoint,omitempty"`
 	// ServerID is the exact trstctl relying-party value signed into AWS IAM
 	// GetCallerIdentity proofs through X-Trstctl-AWS-IAM-Server-ID.
 	ServerID string `json:"server_id,omitempty"`
@@ -3704,6 +3898,17 @@ type MachineAuthMethod struct {
 	// require single use; a pod that exchanges its kubelet-projected token
 	// more than once per rotation sets it.
 	ExchangeUses int `json:"exchange_uses,omitempty"`
+	// ExchangeAudiences (every method but aws-iam) limits the audiences a token
+	// exchange may ask for. Without it any audience is granted. With it a job
+	// gets only the audiences of the rules whose subject matches it.
+	ExchangeAudiences []ExchangeAudienceRule `json:"exchange_audiences,omitempty"`
+}
+
+// ExchangeAudienceRule gives the jobs whose subject matches Subject (* stands
+// for any characters, empty for every job of the method) these audiences.
+type ExchangeAudienceRule struct {
+	Subject   string   `json:"subject,omitempty"`
+	Audiences []string `json:"audiences"`
 }
 
 // MaxMachineAuthExchangeUses bounds a method's exchange_uses (M4-L4).
@@ -3806,6 +4011,9 @@ type Signer struct {
 	// AuthTokenCommand is an independent approval-token authority. The control
 	// plane writes sign-intent JSON to stdin and reads a base64 token from stdout.
 	AuthTokenCommand string `json:"auth_token_command,omitempty"`
+	// Authority is the approval authority the control plane asks before each
+	// privileged signature.
+	Authority SignerAuthority `json:"authority,omitempty"`
 	// TenantApproversDir is a directory of "<tenant-id>.pem" files the child
 	// signer pins: the public keys of each listed tenant's own sign approver.
 	// A CA key sealed to a listed tenant signs only with that tenant's fresh
@@ -3898,6 +4106,14 @@ type CA struct {
 	CRLDistributionPoints []string `json:"crl_distribution_points,omitempty"`
 	OCSPServers           []string `json:"ocsp_servers,omitempty"`
 	IssuerURLs            []string `json:"issuer_urls,omitempty"`
+	// PublicationBaseURL opts the built-in issuer into publishing its public
+	// certificate, plus tenant-bound CRL and OCSP addresses. Never infer it
+	// from a request Host header, a proxy header or the console's login URL.
+	PublicationBaseURL string `json:"publication_base_url,omitempty"`
+	// PublicationHTTPAddr opens a second listener that serves the public CRL,
+	// OCSP and issuer-certificate routes over plain HTTP, and nothing else. The
+	// objects are signed, and stock revocation clients fetch them that way.
+	PublicationHTTPAddr string `json:"publication_http_addr,omitempty"`
 	// HierarchyRevocationBaseURL is the operator-owned origin that serves the
 	// exact managed-CA CRL and OCSP routes. Ordinary ca.* leaf pointers are for
 	// the built-in issuer and must not be stamped on another authority's leaf.
@@ -4014,11 +4230,18 @@ type AgentChannel struct {
 	// every artifact a staged upgrade campaign publishes (A68). Empty, the default,
 	// accepts the operator-supplied sha256 pin alone.
 	UpgradePublisherKeyFile string `json:"upgrade_publisher_key_file,omitempty"`
+	// ReleasesDir holds official agent releases, one folder per version, which
+	// campaigns roll out and agents download from this control plane.
+	ReleasesDir string `json:"releases_dir,omitempty"`
 	// ClockSkewWarning is how far an agent's clock may be from the control
 	// plane's, measured on each heartbeat, before the agent is flagged (A194):
 	// a Go duration, default "2m". The agent still times its own certificate
 	// renewal by its own clock.
 	ClockSkewWarning string `json:"clock_skew_warning,omitempty"`
+	// RenewExpiredFor is how long after its certificate has ended an agent may still
+	// renew it, and do nothing else with it: a Go duration of at most 720h. Empty or 0,
+	// the default, refuses an expired certificate for everything.
+	RenewExpiredFor string `json:"renew_expired_for,omitempty"`
 	// ProbeScannedCertificates has network discovery sweeps keep the public
 	// bytes of each certificate they find, with its first served issuers, and
 	// has the revocation health scheduler probe CRL and OCSP for certificates
@@ -4030,6 +4253,26 @@ type AgentChannel struct {
 // DefaultAgentClockSkewWarning is the clock drift past which an agent is
 // flagged when agent_channel.clock_skew_warning is unset.
 const DefaultAgentClockSkewWarning = 2 * time.Minute
+
+// maxAgentRenewExpiredFor bounds how old an expired agent certificate may be when it is
+// renewed. A host that was off for longer enrolls again.
+const maxAgentRenewExpiredFor = 720 * time.Hour
+
+// RenewExpiredForDuration parses agent_channel.renew_expired_for; zero refuses every
+// expired agent certificate.
+func (a AgentChannel) RenewExpiredForDuration() (time.Duration, error) {
+	if strings.TrimSpace(a.RenewExpiredFor) == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(strings.TrimSpace(a.RenewExpiredFor))
+	if err != nil {
+		return 0, err
+	}
+	if d < 0 || d > maxAgentRenewExpiredFor {
+		return 0, fmt.Errorf("%s is outside 0 to %s", d, maxAgentRenewExpiredFor)
+	}
+	return d, nil
+}
 
 // ClockSkewWarningDuration parses agent_channel.clock_skew_warning, returning
 // DefaultAgentClockSkewWarning when it is unset.
@@ -4071,8 +4314,10 @@ type PolicyGate struct {
 	// issue/revoke is denied unless a DISTINCT approver has approved it via the served
 	// approval endpoint (self-approval is rejected).
 	RequireApproval bool `json:"require_approval,omitempty"`
-	// RequiredApprovals is the number of distinct approvals required when
-	// RequireApproval is on. Zero defaults to 2 (dual control).
+	// RequiredApprovals is the number of distinct approvals, besides the
+	// requester's, required when RequireApproval is on. Zero means the
+	// two-person way, one approver, or two under regulated governance (see
+	// CA.EffectiveRequiredApprovals).
 	RequiredApprovals int `json:"required_approvals,omitempty"`
 }
 
@@ -4098,6 +4343,20 @@ func (c CA) GovernanceModeValue() string {
 	return m
 }
 
+// EffectiveRequiredApprovals is how many distinct approvals, besides the
+// requester's, an issue or revoke needs under dual control: the configured
+// count, else one approver (the two-person way), or two under regulated
+// governance, which refuses fewer.
+func (c CA) EffectiveRequiredApprovals() int {
+	if c.Policy.RequiredApprovals > 0 {
+		return c.Policy.RequiredApprovals
+	}
+	if c.GovernanceModeValue() == GovernanceRegulated {
+		return 2
+	}
+	return 1
+}
+
 // CeremonyApprovalFloor is the effective minimum custodian approvals for a CA key
 // ceremony: at least 1, at least 2 under regulated governance, and never below
 // the operator's ceremony_min_approvals (F264).
@@ -4119,6 +4378,7 @@ func Default() *Config {
 		Server: Server{Addr: "127.0.0.1:8443", TLS: TLS{
 			Mode: TLSInternal, InternalStateFile: "data/tls/internal-server.pem", InternalTrustFile: "data/tls/internal-server.crt",
 		}},
+		Backup:   Backup{RestoreCarryUncertain: true},
 		Postgres: Postgres{Mode: PostgresBundled, DataDir: "data/postgres", Port: 5432},
 		// The embedded event log fsyncs on a tight bounded cadence by default so a
 		// single-node power loss bounds data loss to ~1s rather than nats-server's
@@ -4235,9 +4495,13 @@ func Default() *Config {
 	}
 }
 
-// Parse overlays a JSON document onto the defaults. Keys absent from the
+// Parse overlays a JSON or YAML document onto the defaults. Keys absent from the
 // document keep their default values.
 func Parse(data []byte) (*Config, error) {
+	data, fromYAML, err := settingsJSON(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse config: %w", err)
+	}
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(data, &root); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
@@ -4253,6 +4517,9 @@ func Parse(data []byte) (*Config, error) {
 	}
 	cfg := Default()
 	if err := json.Unmarshal(data, cfg); err != nil {
+		return nil, fmt.Errorf("parse config: %w", err)
+	}
+	if cfg.UnknownSettings, err = checkConfigFields(data, fromYAML); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
 	cfg.normalizeExternalCATypes()
@@ -4285,11 +4552,23 @@ func Load(getenv func(string) string) (*Config, error) {
 		cfg = parsed
 	}
 	cfg.applyEnv(getenv)
+	cfg.shareSessionSecret()
 	cfg.normalizeExternalCATypes()
+	cfg.preferIndependentSignerTokens()
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// preferIndependentSignerTokens turns the evaluation-only co-resident
+// authorizer off when an independent token provider is configured. The
+// default child signer has it on, so setting signer.auth_token_command alone
+// used to be refused as conflicting with a setting the operator never chose.
+func (c *Config) preferIndependentSignerTokens() {
+	if strings.TrimSpace(c.Signer.AuthTokenCommand) != "" || c.Signer.Authority.Configured() {
+		c.Signer.AllowCoResidentAuthorizer = false
+	}
 }
 
 // applyEnv overlays TRSTCTL_*-prefixed environment variables. Only non-empty
@@ -4369,6 +4648,8 @@ func (c *Config) applyEnv(getenv func(string) string) {
 	setCSV(getenv, "TRSTCTL_SECRETS_TENANT_KEY_DOMAIN_TENANTS", &c.Secrets.TenantKeyDomainTenants)
 	setString(getenv, "TRSTCTL_SECRETS_TENANT_KEY_DOMAIN_MIN_ROTATION_INTERVAL", &c.Secrets.TenantKeyDomainMinRotationInterval)
 	setString(getenv, "TRSTCTL_SECRETS_DELETED_RETENTION", &c.Secrets.DeletedRetention)
+	setBoolPtr(getenv, "TRSTCTL_SECRETS_ROTATION_SCHEDULER_ENABLED", &c.Secrets.RotationSchedulerEnabled)
+	setString(getenv, "TRSTCTL_SECRETS_ROTATION_SCHEDULER_INTERVAL", &c.Secrets.RotationSchedulerInterval)
 	setBool(getenv, "TRSTCTL_SECRETS_ENABLE_API", &c.Secrets.EnableAPI)
 	setString(getenv, "TRSTCTL_SECRETS_AUTH_SECRET_FILE", &c.Secrets.AuthSecretFile)
 	setString(getenv, "TRSTCTL_SECRETS_AUTH_TOKEN_TENANT_ID", &c.Secrets.AuthTokenTenantID)
@@ -4413,6 +4694,13 @@ func (c *Config) applyEnv(getenv func(string) string) {
 	setString(getenv, "TRSTCTL_SIGNER_KEY_STORE_DIR", &c.Signer.KeyStoreDir)
 	setString(getenv, "TRSTCTL_SIGNER_AUTH_SECRET_FILE", &c.Signer.AuthSecretFile)
 	setString(getenv, "TRSTCTL_SIGNER_AUTH_TOKEN_COMMAND", &c.Signer.AuthTokenCommand)
+	setCSV(getenv, "TRSTCTL_SIGNER_AUTHORITY_ADDRESSES", &c.Signer.Authority.Addresses)
+	setString(getenv, "TRSTCTL_SIGNER_AUTHORITY_SERVER_NAME", &c.Signer.Authority.ServerName)
+	setString(getenv, "TRSTCTL_SIGNER_AUTHORITY_CERT_FILE", &c.Signer.Authority.CertFile)
+	setString(getenv, "TRSTCTL_SIGNER_AUTHORITY_KEY_FILE", &c.Signer.Authority.KeyFile)
+	setString(getenv, "TRSTCTL_SIGNER_AUTHORITY_CA_FILE", &c.Signer.Authority.CAFile)
+	setString(getenv, "TRSTCTL_SIGNER_AUTHORITY_PIN", &c.Signer.Authority.Pin)
+	setBool(getenv, "TRSTCTL_PRODUCTION", &c.Production)
 	setString(getenv, "TRSTCTL_SIGNER_TENANT_APPROVERS_DIR", &c.Signer.TenantApproversDir)
 	setString(getenv, "TRSTCTL_SIGNER_TENANT_APPROVAL_COMMAND", &c.Signer.TenantApprovalCommand)
 	setBool(getenv, "TRSTCTL_SIGNER_ALLOW_CO_RESIDENT_AUTHORIZER", &c.Signer.AllowCoResidentAuthorizer)
@@ -4420,6 +4708,8 @@ func (c *Config) applyEnv(getenv func(string) string) {
 	setString(getenv, "TRSTCTL_SIGNER_TRUST_OPERATOR_COMMAND", &c.Signer.TrustOperatorCommand)
 	setString(getenv, "TRSTCTL_SIGNER_AUTO_TRUST", &c.Signer.AutoTrust)
 	c.Setup.KubernetesPod = getenv("KUBERNETES_SERVICE_HOST") != ""
+	setBool(getenv, "TRSTCTL_REHEARSAL_COPY", &c.RehearsalCopy.Enabled)
+	setString(getenv, "TRSTCTL_REHEARSAL_COPY_ADDR", &c.RehearsalCopy.Addr)
 	setString(getenv, "TRSTCTL_SETUP_FIRST_RUN", &c.Setup.FirstRun)
 	setString(getenv, "TRSTCTL_SETUP_SECRET_TTL", &c.Setup.SecretTTL)
 	setString(getenv, "TRSTCTL_SETUP_PRINT_LINK", &c.Setup.PrintLink)
@@ -4495,11 +4785,14 @@ func applyCAEnv(getenv func(string) string, ca *CA) {
 	setString(getenv, "TRSTCTL_CA_CERT_FILE", &ca.CertFile)
 	setString(getenv, "TRSTCTL_CA_PUBLIC_CERT_FILE", &ca.PublicCertFile)
 	setString(getenv, "TRSTCTL_CA_HIERARCHY_REVOCATION_BASE_URL", &ca.HierarchyRevocationBaseURL)
+	setString(getenv, "TRSTCTL_CA_PUBLICATION_BASE_URL", &ca.PublicationBaseURL)
+	setString(getenv, "TRSTCTL_CA_PUBLICATION_HTTP_ADDR", &ca.PublicationHTTPAddr)
 	setString(getenv, "TRSTCTL_CA_GOVERNANCE_MODE", &ca.GovernanceMode)
 	// The regulated-mode startup message names these three variables, so they
 	// must do what it says.
 	setBool(getenv, "TRSTCTL_CA_POLICY_ENABLED", &ca.Policy.Enabled)
 	setBool(getenv, "TRSTCTL_CA_POLICY_REQUIRE_APPROVAL", &ca.Policy.RequireApproval)
+	setInt(getenv, "TRSTCTL_CA_POLICY_REQUIRED_APPROVALS", &ca.Policy.RequiredApprovals)
 	setString(getenv, "TRSTCTL_CA_DEFAULT_PROFILE", &ca.DefaultProfile)
 	setBool(getenv, "TRSTCTL_CA_REQUIRE_FIPS", &ca.RequireFIPS)
 	setInt(getenv, "TRSTCTL_CA_CEREMONY_MIN_APPROVALS", &ca.CeremonyMinApprovals)
@@ -4528,6 +4821,7 @@ func applyLifecycleEnv(getenv func(string) string, lifecycle *Lifecycle) {
 	setString(getenv, "TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW", &lifecycle.NotBeforeSkew)
 	setString(getenv, "TRSTCTL_LIFECYCLE_LEAF_VALIDITY", &lifecycle.LeafValidity)
 	setString(getenv, "TRSTCTL_LIFECYCLE_OWNERSHIP_ATTESTATION_CADENCE", &lifecycle.OwnershipAttestationCadence)
+	setString(getenv, "TRSTCTL_LIFECYCLE_OWNERSHIP_LAPSE", &lifecycle.OwnershipLapse)
 }
 
 func applyProviderEnv(getenv func(string) string, provider *Provider) {
@@ -4580,6 +4874,7 @@ func applyAgentChannelEnv(getenv func(string) string, a *AgentChannel) {
 	setString(getenv, "TRSTCTL_AGENT_CHANNEL_CA_CERT_FILE", &a.CACertFile)
 	setString(getenv, "TRSTCTL_AGENT_CHANNEL_HEARTBEAT_INTERVAL", &a.HeartbeatInterval)
 	setString(getenv, "TRSTCTL_AGENT_CHANNEL_CLOCK_SKEW_WARNING", &a.ClockSkewWarning)
+	setString(getenv, "TRSTCTL_AGENT_CHANNEL_RENEW_EXPIRED_FOR", &a.RenewExpiredFor)
 	// The claimable-job allowlist was the ONE AgentChannel field with no env key,
 	// so a container deployment could enable the channel and had no way to let an
 	// agent claim anything — the ledger is served, hands nothing out, and the
@@ -4589,6 +4884,7 @@ func applyAgentChannelEnv(getenv func(string) string, a *AgentChannel) {
 	setCSV(getenv, "TRSTCTL_AGENT_CHANNEL_CLAIMABLE_JOB_KINDS", &a.ClaimableJobKinds)
 	setInt(getenv, "TRSTCTL_AGENT_CHANNEL_MAX_LIVE_CLAIMS_PER_AGENT", &a.MaxLiveClaimsPerAgent)
 	setString(getenv, "TRSTCTL_AGENT_CHANNEL_UPGRADE_PUBLISHER_KEY_FILE", &a.UpgradePublisherKeyFile)
+	setString(getenv, "TRSTCTL_AGENT_CHANNEL_RELEASES_DIR", &a.ReleasesDir)
 	setBool(getenv, "TRSTCTL_AGENT_CHANNEL_PROBE_SCANNED_CERTIFICATES", &a.ProbeScannedCertificates)
 }
 
@@ -4603,11 +4899,13 @@ func applyServerAndSpineEnv(getenv func(string) string, c *Config) {
 	setString(getenv, "TRSTCTL_SERVER_TLS_KEY_FILE", &c.Server.TLS.KeyFile)
 	setString(getenv, "TRSTCTL_SERVER_TLS_INTERNAL_STATE_FILE", &c.Server.TLS.InternalStateFile)
 	setString(getenv, "TRSTCTL_SERVER_TLS_INTERNAL_TRUST_FILE", &c.Server.TLS.InternalTrustFile)
+	setCSV(getenv, "TRSTCTL_SERVER_TLS_INTERNAL_NAMES", &c.Server.TLS.InternalNames)
 	setBool(getenv, "TRSTCTL_DEV_ALLOW_PLAINTEXT", &c.Server.TLS.AllowPlaintextDev)
 	setString(getenv, "TRSTCTL_SERVER_TLS_MIN_VERSION", &c.Server.TLS.MinVersion)
 	setCSV(getenv, "TRSTCTL_CORS_ALLOWED_ORIGINS", &c.Server.CORSAllowedOrigins)
 	setCSV(getenv, "TRSTCTL_SERVER_TRUSTED_PROXIES", &c.Server.TrustedProxies)
 	setString(getenv, "TRSTCTL_SERVER_PUBLIC_ORIGIN", &c.Server.PublicOrigin)
+	setString(getenv, "TRSTCTL_SERVER_PUBLISHED_PORT", &c.Server.PublishedPort)
 	setCSV(getenv, "TRSTCTL_SERVER_TENANT_PRIVATE_EGRESS_CIDRS", &c.Server.TenantPrivateEgressCIDRs)
 	setString(getenv, "TRSTCTL_MANAGED_OFFERING_PROVIDER_TENANT_ID", &c.Server.ManagedOfferingProviderTenantID)
 	setString(getenv, "TRSTCTL_POSTGRES_MODE", &c.Postgres.Mode)
@@ -4759,11 +5057,14 @@ func applyAuthEnv(getenv func(string) string, a *Auth) {
 	setString(getenv, "TRSTCTL_AUTH_OIDC_REDIRECT_URI", &a.OIDC.RedirectURI)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_JWKS_FILE", &a.OIDC.JWKSFile)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_JWKS_JSON", &a.OIDC.JWKSJSON)
+	setString(getenv, "TRSTCTL_AUTH_OIDC_JWKS_URL", &a.OIDC.JWKSURL)
+	setString(getenv, "TRSTCTL_AUTH_OIDC_CA_FILE", &a.OIDC.CAFile)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_SESSION_SECRET_FILE", &a.OIDC.SessionSecretFile)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_SESSION_TTL", &a.OIDC.SessionTTL)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_LOGIN_REDIRECT", &a.OIDC.LoginRedirect)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_TENANT_CLAIM", &a.OIDC.TenantClaim)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_GROUPS_CLAIM", &a.OIDC.GroupsClaim)
+	setCSV(getenv, "TRSTCTL_AUTH_OIDC_SCOPES", &a.OIDC.Scopes)
 	setBool(getenv, "TRSTCTL_AUTH_OIDC_CLAIM_IS_TENANT", &a.OIDC.ClaimIsTenant)
 	setString(getenv, "TRSTCTL_AUTH_OIDC_DEFAULT_TENANT", &a.OIDC.DefaultTenant)
 	setBool(getenv, "TRSTCTL_AUTH_OIDC_ALLOW_DEFAULT_TENANT", &a.OIDC.AllowDefaultTenant)
@@ -4790,6 +5091,8 @@ func applyAuthEnv(getenv func(string) string, a *Auth) {
 
 	setBool(getenv, "TRSTCTL_AUTH_LDAP_ENABLED", &a.LDAP.Enabled)
 	setString(getenv, "TRSTCTL_AUTH_LDAP_URL", &a.LDAP.URL)
+	setString(getenv, "TRSTCTL_AUTH_LDAP_CA_FILE", &a.LDAP.CAFile)
+	setBool(getenv, "TRSTCTL_AUTH_LDAP_START_TLS", &a.LDAP.StartTLS)
 	setString(getenv, "TRSTCTL_AUTH_LDAP_USER_DN_TEMPLATE", &a.LDAP.UserDNTemplate)
 	setString(getenv, "TRSTCTL_AUTH_LDAP_BIND_DN", &a.LDAP.BindDN)
 	setString(getenv, "TRSTCTL_AUTH_LDAP_BIND_PASSWORD_FILE", &a.LDAP.BindPasswordFile)
@@ -4841,6 +5144,9 @@ func applyProtocolsEnv(getenv func(string) string, p *Protocols) {
 	}
 	setCSV(getenv, "TRSTCTL_PROTOCOLS_ACME_DNS_PERSIST_ISSUER_DOMAINS", &p.ACMEDNSPersist.IssuerDomainNames)
 	setCSV(getenv, "TRSTCTL_PROTOCOLS_ACME_DNS01_PRIVATE_EGRESS_CIDRS", &p.ACMEDNS01PrivateEgressCIDRs)
+	setBool(getenv, "TRSTCTL_PROTOCOLS_SCEP_PLAIN_HTTP", &p.SCEPPlainHTTP)
+	setCSV(getenv, "TRSTCTL_PROTOCOLS_ACME_VALIDATION_PRIVATE_CIDRS", &p.ACMEValidation.PrivateCIDRs)
+	setString(getenv, "TRSTCTL_PROTOCOLS_ACME_VALIDATION_RESOLVER", &p.ACMEValidation.Resolver)
 	setString(getenv, "TRSTCTL_PROTOCOLS_ACME_DNS_PERSIST_ACCOUNTURI_FORM", &p.ACMEDNSPersist.AccountURIForm)
 	setInt(getenv, "TRSTCTL_PROTOCOLS_ACME_MAX_NONCES", &p.ACMEQuota.MaxNonces)
 	setInt(getenv, "TRSTCTL_PROTOCOLS_ACME_MAX_ACCOUNTS", &p.ACMEQuota.MaxAccounts)
@@ -4896,9 +5202,11 @@ func applyProtocolsEnv(getenv func(string) string, p *Protocols) {
 	setString(getenv, "TRSTCTL_PROTOCOLS_SPIFFE_JWT_KEY_ALGORITHM", &p.SPIFFE.JWTKeyAlgorithm)
 	setBool(getenv, "TRSTCTL_PROTOCOLS_SPIFFE_HYBRID_SVIDS_ENABLED", &p.SPIFFE.HybridSVIDs)
 	setBool(getenv, "TRSTCTL_PROTOCOLS_SPIFFE_SERVE_LOCAL_WORKLOADS", &p.SPIFFE.ServeLocalWorkloads)
+	setString(getenv, "TRSTCTL_PROTOCOLS_SPIFFE_X509_SVID_TTL", &p.SPIFFE.X509SVIDTTL)
 	setBool(getenv, "TRSTCTL_PROTOCOLS_SSH_ENABLED", &p.SSH.Enabled)
 	setString(getenv, "TRSTCTL_PROTOCOLS_SSH_TENANT_ID", &p.SSH.TenantID)
 	setCSV(getenv, "TRSTCTL_PROTOCOLS_SSH_USER_PRINCIPALS", &p.SSHUserPrincipals)
+	setSSHUserCertificateRules(getenv, "TRSTCTL_PROTOCOLS_SSH_USER_CERTIFICATE_RULES", &p.SSHUserCertificateRules)
 	setCSV(getenv, "TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS", &p.SSHHostPrincipals)
 	setString(getenv, "TRSTCTL_PROTOCOLS_SSH_KRL_RESET_KEYS_FILE", &p.SSHKRLResetKeysFile)
 	setCSV(getenv, "TRSTCTL_PROTOCOLS_SSH_ATTESTED_PRINCIPAL_CLAIMS", &p.SSHAttestedPrincipalClaims)
@@ -4931,6 +5239,8 @@ func applyBackupEnv(getenv func(string) string, b *Backup) {
 	setString(getenv, "TRSTCTL_BACKUP_MANIFEST_SIGNING_KEY_FILE", &b.ManifestSigningKeyFile)
 	setCSV(getenv, "TRSTCTL_BACKUP_TRUSTED_MANIFEST_KEY_FILES", &b.TrustedManifestKeyFiles)
 	setBool(getenv, "TRSTCTL_BACKUP_ALLOW_UNENCRYPTED", &b.AllowUnencrypted)
+	setBool(getenv, "TRSTCTL_BACKUP_RESTORE_CARRY_UNCERTAIN", &b.RestoreCarryUncertain)
+	setString(getenv, "TRSTCTL_BACKUP_SIGNER_KEY_STORE_DIR", &b.SignerKeyStoreDir)
 	setString(getenv, "TRSTCTL_BACKUP_DIRECTORY", &b.Directory)
 	setString(getenv, "TRSTCTL_BACKUP_DRILL_INTERVAL", &b.DrillInterval)
 	setString(getenv, "TRSTCTL_BACKUP_DRILL_RPO", &b.DrillRPO)
@@ -4963,6 +5273,11 @@ func applyBulkheadEnv(getenv func(string) string, b *Bulkheads) {
 	setInt(getenv, "TRSTCTL_BULKHEAD_OUTBOX_WORKERS", &b.Outbox.Workers)
 	setInt(getenv, "TRSTCTL_BULKHEAD_OUTBOX_QUEUE", &b.Outbox.Queue)
 	applyOptionalBulkheadEnv(getenv, "TRSTCTL_BULKHEAD_OUTBOX_EXTERNAL_CA", b.Outbox, &b.OutboxExternalCA)
+	externalCAIssueBase := b.Outbox
+	if b.OutboxExternalCAIssue != nil {
+		externalCAIssueBase = *b.OutboxExternalCAIssue
+	}
+	applyOptionalBulkheadEnv(getenv, "TRSTCTL_BULKHEAD_OUTBOX_EXTERNAL_CA_ISSUE", externalCAIssueBase, &b.OutboxExternalCAIssue)
 	applyOptionalBulkheadEnv(getenv, "TRSTCTL_BULKHEAD_OUTBOX_CONNECTORS", b.Outbox, &b.OutboxConnectors)
 	cloudMachineBase := b.Outbox
 	if b.OutboxCloudMachine != nil {
@@ -5002,6 +5317,8 @@ func applyBulkheadEnv(getenv func(string) string, b *Bulkheads) {
 	setInt(getenv, "TRSTCTL_BULKHEAD_PROTOCOL_HTTP_QUEUE", &b.ProtocolHTTP.Queue)
 	setInt(getenv, "TRSTCTL_BULKHEAD_PUBLIC_HTTP_WORKERS", &b.PublicHTTP.Workers)
 	setInt(getenv, "TRSTCTL_BULKHEAD_PUBLIC_HTTP_QUEUE", &b.PublicHTTP.Queue)
+	setInt(getenv, "TRSTCTL_BULKHEAD_AGENT_DOWNLOADS_WORKERS", &b.AgentDownloads.Workers)
+	setInt(getenv, "TRSTCTL_BULKHEAD_AGENT_DOWNLOADS_QUEUE", &b.AgentDownloads.Queue)
 	setInt(getenv, "TRSTCTL_BULKHEAD_REVOCATION_HTTP_WORKERS", &b.RevocationHTTP.Workers)
 	setInt(getenv, "TRSTCTL_BULKHEAD_REVOCATION_HTTP_QUEUE", &b.RevocationHTTP.Queue)
 	setInt(getenv, "TRSTCTL_BULKHEAD_KMIP_WORKERS", &b.KMIP.Workers)
@@ -5069,6 +5386,8 @@ func setNotificationEnv(getenv func(string) string, n *Notifications) {
 	setBytes(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_PASSWORD", &n.Email.Password)
 	setString(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_PASSWORD_FILE", &n.Email.PasswordFile)
 	setBool(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENTS", &n.Email.NamedRecipients)
+	setBool(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_OWNER_NOTICES", &n.Email.CertificateOwnerNotices)
+	setString(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_RESPONSE_WINDOW", &n.Email.CertificateResponseWindow)
 	setBool(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_REQUIRE_TLS", &n.Email.RequireTLS)
 	setCSV(getenv, "TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENT_DOMAINS", &n.Email.NamedRecipientDomains)
 	setBool(getenv, "TRSTCTL_NOTIFICATIONS_SMS_ENABLED", &n.SMS.Enabled)
@@ -5236,7 +5555,7 @@ func setInt(getenv func(string) string, key string, dst *int) {
 // setup must stop startup because an operator must never believe SAML or SCIM is
 // protecting the plane while the runtime silently fell back to bearer-only.
 func validateProviderConfig(c *Config) []error {
-	errs := validateProviderBillingSync(c.Provider.BillingSync)
+	var errs []error
 	oidc := c.Provider.OIDC
 	if oidc.Configured() {
 		if strings.TrimSpace(oidc.Issuer) == "" {
@@ -5357,11 +5676,15 @@ func (c *Config) Validate() error {
 		validateOptionalServices,
 		validateBulkheadConfig,
 		validateSignerConfig,
+		validateSignerAuthority,
+		validateProduction,
 		validateSetupConfig,
 		validateAuthLocalConfig,
 		validateServedSurfaces,
 		validateGovernanceConfig,
 		validateHierarchyRevocationBaseURL,
+		validatePlatformPublication,
+		validatePublicationHTTPAddr,
 		validateHAConfig,
 		validateFederationConfig,
 		validatePCASConfig,
@@ -5374,7 +5697,45 @@ func (c *Config) Validate() error {
 }
 
 func validateHierarchyRevocationBaseURL(c *Config) []error {
-	base := c.CA.HierarchyRevocationBaseURL
+	return validatePublicationOrigin("ca.hierarchy_revocation_base_url", c.CA.HierarchyRevocationBaseURL)
+}
+
+func validatePlatformPublication(c *Config) []error {
+	if c.CA.PublicationBaseURL == "" {
+		return nil
+	}
+	if len(c.CA.CRLDistributionPoints)+len(c.CA.OCSPServers)+len(c.CA.IssuerURLs) != 0 {
+		return []error{errors.New("ca.publication_base_url cannot be combined with individual ca.crl_distribution_points, ca.ocsp_servers or ca.issuer_urls. Choose a single publication origin or preserve the existing custom addresses")}
+	}
+	base := c.CA.PublicationBaseURL
+	if strings.Contains(base, "%") || strings.IndexFunc(base, func(r rune) bool { return r > 127 }) >= 0 {
+		return []error{errors.New("ca.publication_base_url must use an ASCII hostname and no escape sequences")}
+	}
+	return validatePublicationOrigin("ca.publication_base_url", base)
+}
+
+func validatePublicationHTTPAddr(c *Config) []error {
+	addr := c.CA.PublicationHTTPAddr
+	if addr == "" {
+		if c.Protocols.SCEPPlainHTTP {
+			return []error{errors.New("protocols.scep_plain_http needs ca.publication_http_addr: SCEP over plain HTTP is served on that listener")}
+		}
+		return nil
+	}
+	if c.Protocols.SCEPPlainHTTP && !c.Protocols.SCEP.Enabled && c.Protocols.Profile == "" {
+		return []error{errors.New("protocols.scep_plain_http needs protocols.scep.enabled: there is no SCEP to serve over plain HTTP")}
+	}
+	_, port, err := net.SplitHostPort(addr)
+	if number, parseErr := strconv.ParseUint(port, 10, 16); err != nil || parseErr != nil || number == 0 || addr != strings.TrimSpace(addr) {
+		return []error{errors.New("ca.publication_http_addr must be a listen address with a port, such as :8080 or 10.0.0.5:80")}
+	}
+	if addr == c.Server.Addr {
+		return []error{errors.New("ca.publication_http_addr must differ from server.addr: it is a second listener that serves only revocation status and CA certificates over plain HTTP")}
+	}
+	return nil
+}
+
+func validatePublicationOrigin(field, base string) []error {
 	if base == "" {
 		return nil
 	}
@@ -5384,12 +5745,12 @@ func validateHierarchyRevocationBaseURL(c *Config) []error {
 		parsed.Hostname() == "" || strings.HasSuffix(parsed.Host, ":") || parsed.User != nil || parsed.Opaque != "" ||
 		(parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.ForceQuery ||
 		strings.Contains(base, "#") || parsed.Fragment != "" {
-		return []error{errors.New("ca.hierarchy_revocation_base_url must be an http(s) origin without credentials, path, query, or fragment")}
+		return []error{fmt.Errorf("%s must be an http(s) origin without credentials, path, query, or fragment", field)}
 	}
 	if port := parsed.Port(); port != "" {
 		value, err := strconv.Atoi(port)
 		if err != nil || value < 1 || value > 65535 {
-			return []error{errors.New("ca.hierarchy_revocation_base_url has an invalid TCP port")}
+			return []error{fmt.Errorf("%s has an invalid TCP port", field)}
 		}
 	}
 	return nil
@@ -5441,6 +5802,11 @@ func validateServerConfig(c *Config) []error {
 			errs = append(errs, errors.New("server.managed_offering_provider_tenant_id must be a canonical UUID"))
 		}
 	}
+	if port := c.Server.PublishedPort; port != "" {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			errs = append(errs, fmt.Errorf("server.published_port %q must be a port number from 1 to 65535", port))
+		}
+	}
 	if _, err := ParsePublicOrigin(c.Server.PublicOrigin); err != nil {
 		errs = append(errs, err)
 	}
@@ -5470,6 +5836,11 @@ func validateServerConfig(c *Config) []error {
 		}
 		if c.Server.TLS.InternalStateFile != "" && c.Server.TLS.InternalTrustFile != "" && filepath.Clean(c.Server.TLS.InternalStateFile) == filepath.Clean(c.Server.TLS.InternalTrustFile) {
 			errs = append(errs, errors.New("server.tls.internal_trust_file must not alias the private server.tls.internal_state_file"))
+		}
+		for _, name := range c.Server.TLS.InternalNames {
+			if net.ParseIP(name) == nil && !validInternalServerName(name) {
+				errs = append(errs, fmt.Errorf("server.tls.internal_names: %q is not a DNS name or an IP address", name))
+			}
 		}
 	case TLSDisabled:
 		if !c.Server.TLS.AllowPlaintextDev {
@@ -5575,6 +5946,11 @@ func validateLoggingAndLifecycle(c *Config) []error {
 	} else if d < time.Hour || d > 365*24*time.Hour {
 		errs = append(errs, errors.New("lifecycle.ownership_attestation_cadence must be within [1h, 1 year]"))
 	}
+	switch c.Lifecycle.OwnershipLapse {
+	case "", OwnershipLapseRenew, OwnershipLapseStop:
+	default:
+		errs = append(errs, fmt.Errorf("lifecycle.ownership_lapse %q is invalid (want renew or stop)", c.Lifecycle.OwnershipLapse))
+	}
 	if d, err := c.Postgres.StatementTimeoutDuration(); err != nil {
 		errs = append(errs, fmt.Errorf("postgres.statement_timeout %q is invalid: %w", c.Postgres.StatementTimeout, err))
 	} else if d < time.Second || d > 10*time.Minute {
@@ -5619,6 +5995,14 @@ func validateNotifications(n Notifications) []error {
 	}
 	if n.Teams.Enabled {
 		errs = append(errs, validateNotificationEgress("notifications.teams", "webhook_url", n.Teams.WebhookURL, n.Teams.AllowPrivateCIDRs, n.Teams.AllowInsecureHTTP)...)
+	}
+	if n.Email.CertificateResponseWindow != "" {
+		if w, err := time.ParseDuration(n.Email.CertificateResponseWindow); err != nil || w < time.Minute || w > 7*24*time.Hour {
+			errs = append(errs, errors.New("notifications.email.certificate_response_window must be between 1m and 168h"))
+		}
+	}
+	if n.Email.CertificateOwnerNotices && (!n.Email.Enabled || !n.Email.NamedRecipients) {
+		errs = append(errs, errors.New("notifications.email.certificate_owner_notices requires email.enabled and email.named_recipients"))
 	}
 	if n.Email.Enabled {
 		if strings.TrimSpace(n.Email.SMTPAddr) == "" {
@@ -6019,10 +6403,10 @@ func validateSignerConfig(c *Config) []error {
 	}
 	if c.NATS.Mode == NATSExternal && !c.NATS.AllowSingleReplica {
 		if c.Signer.AllowCoResidentAuthorizer {
-			errs = append(errs, errors.New("signer.allow_co_resident_authorizer is evaluation-only; production external NATS deployments must use signer.auth_token_command or another independent token provider"))
+			errs = append(errs, errors.New("signer.allow_co_resident_authorizer is evaluation-only; production external NATS deployments must use signer.authority, signer.auth_token_command or another independent token provider"))
 		}
-		if c.Signer.AuthTokenCommand == "" {
-			errs = append(errs, errors.New("signer.auth_token_command is required for production external NATS deployments so privileged signer handles have an independent token provider"))
+		if c.Signer.AuthTokenCommand == "" && !c.Signer.Authority.Configured() {
+			errs = append(errs, errors.New("production external NATS deployments need an independent approval authority so privileged signer handles have an independent token provider: set signer.authority (run \"trstctl-authority init\") or signer.auth_token_command"))
 		}
 	}
 	if c.Signer.TrustOperatorCommand != "" && (c.Signer.Mode != SignerExternal || c.Server.TLS.Mode == TLSDisabled || len(c.Signer.TrustOperatorCommand) > 4096) {
@@ -6073,6 +6457,14 @@ func validateSignerConfig(c *Config) []error {
 			}
 		case c.Signer.Socket == "":
 			errs = append(errs, errors.New("signer.socket or signer.mtls_address is required when signer.mode is external"))
+		case !filepath.IsAbs(c.Signer.Socket):
+			// The signer and each replica resolve it in their own working folder.
+			errs = append(errs, fmt.Errorf("signer.socket %q is a relative path; give the full path of the signer's socket, "+
+				"at most %d bytes long, such as /run/trstctl/signer.sock", c.Signer.Socket, unixsock.MaxPathBytes()))
+		default:
+			if err := unixsock.CheckPath("signer.socket", c.Signer.Socket); err != nil {
+				errs = append(errs, err)
+			}
 		}
 	default:
 		errs = append(errs, fmt.Errorf("signer.mode %q is invalid (want %q or %q)", c.Signer.Mode, SignerChild, SignerExternal))
@@ -6200,6 +6592,9 @@ func validateServedSurfaces(c *Config) []error {
 	if c.Breakglass.SingleOperator && c.CA.GovernanceModeValue() == GovernanceRegulated {
 		errs = append(errs, errors.New("breakglass.single_operator cannot be true under ca.governance_mode=regulated"))
 	}
+	if c.CodeSigning.Enabled && c.CodeSigning.TransparencyOff() && c.CA.GovernanceModeValue() == GovernanceRegulated {
+		errs = append(errs, errors.New("code_signing.transparency cannot be off under ca.governance_mode=regulated"))
+	}
 	if c.Secrets.KEKOperatorTenantID != "" {
 		if err := uuid.Validate(c.Secrets.KEKOperatorTenantID); err != nil {
 			errs = append(errs, errors.New("secrets.kek_operator_tenant_id must be a UUID"))
@@ -6228,6 +6623,9 @@ func validateServedSurfaces(c *Config) []error {
 		}
 	}
 	if _, err := c.Secrets.DeletedRetentionDuration(); err != nil {
+		errs = append(errs, err)
+	}
+	if _, err := c.Secrets.RotationSchedulerIntervalDuration(); err != nil {
 		errs = append(errs, err)
 	}
 	if c.Secrets.AuthSecretFile != "" {
@@ -6291,11 +6689,17 @@ func validateServedSurfaces(c *Config) []error {
 		errs = append(errs, effectiveProtocols.ValidateTenantBindings("")...)
 	}
 	errs = append(errs, validateSSHUserPrincipals(c.Protocols.SSHUserPrincipals)...)
+	errs = append(errs, validateSSHUserCertificateRules(c.Protocols.SSHUserCertificateRules, c.Protocols.SSHUserPrincipals)...)
+	if c.AttestedIssuance.Enabled && strings.TrimSpace(c.AttestedIssuance.TrustDomain) == "" {
+		errs = append(errs, errors.New("attested_issuance.enabled needs attested_issuance.trust_domain (TRSTCTL_ATTESTED_ISSUANCE_TRUST_DOMAIN), "+
+			"the SPIFFE trust domain of the identities it issues"))
+	}
 	errs = append(errs, validateSSHHostPrincipals(c.Protocols.SSHHostPrincipals)...)
 	errs = append(errs, validateSSHAttestedPrincipalClaims(c.Protocols.SSHAttestedPrincipalClaims)...)
 	errs = append(errs, c.Protocols.ACMEQuota.validate()...)
 	errs = append(errs, validateACMEEAB(c.Protocols.ACMEEAB)...)
 	errs = append(errs, validateACMEDNSPersist(c.Protocols.ACMEDNSPersist)...)
+	errs = append(errs, validateACMEValidation(c.Protocols.ACMEValidation)...)
 	for _, raw := range c.Protocols.ACMEDNS01PrivateEgressCIDRs {
 		if _, err := netsec.ParsePrivateEgressPrefix(raw); err != nil {
 			errs = append(errs, fmt.Errorf("protocols.acme_dns01_private_egress_cidrs: %w", err))
@@ -6323,6 +6727,9 @@ func validateServedSurfaces(c *Config) []error {
 		if _, err := c.AgentChannel.ClockSkewWarningDuration(); err != nil {
 			errs = append(errs, fmt.Errorf("agent_channel.clock_skew_warning: %w", err))
 		}
+		if _, err := c.AgentChannel.RenewExpiredForDuration(); err != nil {
+			errs = append(errs, fmt.Errorf("agent_channel.renew_expired_for: %w", err))
+		}
 		if c.AgentChannel.MaxLiveClaimsPerAgent < 0 {
 			errs = append(errs, errors.New("agent_channel.max_live_claims_per_agent must be zero (no quota) or a positive count"))
 		}
@@ -6337,6 +6744,13 @@ func validateServedSurfaces(c *Config) []error {
 		}
 	}
 	return errs
+}
+
+// ValidPAMPostgresRole lists the exact role names an operator-configured
+// PostgreSQL target takes. A target registered through the API may also name
+// any role its provider classifies, by name or by role_access.
+func ValidPAMPostgresRole(role string) bool {
+	return role == "reader" || role == "readonly" || role == "writer" || role == "readwrite"
 }
 
 func validatePAM(p PAM) []error {
@@ -6365,6 +6779,11 @@ func validatePAM(p PAM) []error {
 	_ = parsePositive("recording_retention", p.RecordingRetention)
 	_ = parsePositive("signin_retention", p.SignInRetention)
 	_ = parsePositive("unused_after", p.UnusedAfter)
+	switch p.GatewayRecording {
+	case "", GatewayRecordingRequired, GatewayRecordingOptional:
+	default:
+		errs = append(errs, errors.New("pam.gateway_recording must be required or optional"))
+	}
 	if p.RecordingStagingBytes != 0 && p.RecordingStagingBytes < 1<<20 {
 		errs = append(errs, errors.New("pam.recording_staging_bytes must be 0 (16 MiB) or at least 1 MiB"))
 	}
@@ -6401,8 +6820,8 @@ func validatePAM(p PAM) []error {
 		}
 		seen[key] = true
 		for _, role := range target.AllowedRoles {
-			if role != "readonly" && role != "writer" {
-				errs = append(errs, fmt.Errorf("%s role %q must be readonly or writer", prefix, role))
+			if !ValidPAMPostgresRole(role) {
+				errs = append(errs, fmt.Errorf("%s role %q must be reader, readonly, writer or readwrite; register the target through the API to use a role its provider binds with role_access", prefix, role))
 			}
 		}
 	}
@@ -6742,6 +7161,7 @@ func validateSecretsMachineAuth(methods []MachineAuthMethod) []error {
 				break
 			}
 		}
+		errs = append(errs, validateMachineAuthBounds(i, name, m)...)
 		hasScopes := false
 		seenScopes := map[string]bool{}
 		for j, rawScope := range m.Scopes {
@@ -6777,6 +7197,14 @@ func validateSecretsMachineAuth(methods []MachineAuthMethod) []error {
 			errs = append(errs, fmt.Errorf("secrets.machine_auth[%d].exchange_uses must be between 1 and %d (0 means 1)", i, MaxMachineAuthExchangeUses))
 		case m.ExchangeUses > 1 && name == "aws-iam":
 			errs = append(errs, fmt.Errorf("secrets.machine_auth[%d].exchange_uses does not apply to aws-iam: the token exchange takes a JWT subject token", i))
+		}
+		if len(m.ExchangeAudiences) > 0 && name == "aws-iam" {
+			errs = append(errs, fmt.Errorf("secrets.machine_auth[%d].exchange_audiences does not apply to aws-iam: the token exchange takes a JWT subject token", i))
+		}
+		for j, rule := range m.ExchangeAudiences {
+			if len(rule.Audiences) == 0 || slices.Contains(rule.Audiences, "") {
+				errs = append(errs, fmt.Errorf("secrets.machine_auth[%d].exchange_audiences[%d].audiences must list at least one audience and no empty one", i, j))
+			}
 		}
 		if name != "aws-iam" && m.ServerID != "" {
 			errs = append(errs, fmt.Errorf("secrets.machine_auth[%d].server_id applies only to aws-iam", i))
@@ -6891,8 +7319,8 @@ func validateGovernanceConfig(c *Config) []error {
 	if strings.TrimSpace(c.CA.DefaultProfile) == "" {
 		errs = append(errs, errors.New("ca.governance_mode=regulated requires a bound default certificate profile (set ca.default_profile / TRSTCTL_CA_DEFAULT_PROFILE)"))
 	}
-	if len(c.CA.CRLDistributionPoints) == 0 && len(c.CA.OCSPServers) == 0 {
-		errs = append(errs, errors.New("ca.governance_mode=regulated requires revocation publication: set at least one of ca.crl_distribution_points or ca.ocsp_servers so issued certificates carry a status pointer"))
+	if c.CA.PublicationBaseURL == "" && len(c.CA.CRLDistributionPoints) == 0 && len(c.CA.OCSPServers) == 0 {
+		errs = append(errs, errors.New("ca.governance_mode=regulated requires revocation publication: set ca.publication_base_url or at least one of ca.crl_distribution_points or ca.ocsp_servers so issued certificates carry a status pointer"))
 	}
 	if c.CA.RequireFIPS && !fipsActive() {
 		errs = append(errs, errors.New("ca.governance_mode=regulated with ca.require_fips=true requires the FIPS 140-3 module to be active: build with GOFIPS140=v1.0.0 (make fips-build) or run with GODEBUG=fips140=on"))
@@ -7017,6 +7445,15 @@ func validateHAConfig(c *Config) []error {
 	return errs
 }
 
+// federationPeerError names the peer's own settings in a NATS security error.
+func federationPeerError(i int, err error) string {
+	peer := fmt.Sprintf("federation.peers[%d].", i)
+	return strings.NewReplacer("external nats.url", peer+"nats_url", "nats.url", peer+"nats_url",
+		"nats.allow_plaintext_dev", peer+"allow_plaintext_dev", "nats.event_auth_key_file", peer+"nats_event_auth_key_file",
+		"nats.tls_cert_file", peer+"nats_tls_cert_file", "nats.tls_key_file", peer+"nats_tls_key_file",
+		"external NATS", peer[:len(peer)-1]+":").Replace(err.Error())
+}
+
 func validateFederationConfig(c *Config) []error {
 	var errs []error
 	if _, err := c.Federation.IntervalDuration(); err != nil {
@@ -7058,7 +7495,8 @@ func validateFederationConfig(c *Config) []error {
 			TLSCAFile: peer.NATSTLSCAFile, CredentialsFile: peer.NATSCredentialsFile,
 			NKeySeedFile: peer.NATSNKeySeedFile, EventAuthKeyFile: peer.NATSEventAuthKeyFile, TLSCertFile: peer.NATSTLSCertFile,
 			TLSKeyFile: peer.NATSTLSKeyFile, AllowPlaintextDev: peer.AllowPlaintextDev}).ValidateExternalSecurity(); err != nil {
-			errs = append(errs, fmt.Errorf("federation.peers[%d]: %w", i, err))
+			// The shared NATS check names the server's own settings.
+			errs = append(errs, errors.New(federationPeerError(i, err)))
 		}
 	}
 	for _, d := range []struct {
@@ -7193,10 +7631,17 @@ func (p Plugins) validate() []error {
 // isLoopbackHost reports whether host is a loopback hostname/IP (127.0.0.0/8, ::1,
 // or "localhost"), for the OIDC endpoint http exemption (RFC 8252).
 
+// secureProviderURL reports whether v is an https URL, or an http one of a loopback
+// host.
+func secureProviderURL(v string) bool {
+	u, err := url.Parse(v)
+	return err == nil && u.Host != "" && (u.Scheme == "https" || (u.Scheme == "http" && netsec.IsLoopbackHost(u.Hostname())))
+}
+
 // validate reports the configuration problems of an enabled OIDC block. It is the
-// fail-closed gate: a missing endpoint, missing client id/issuer, no signing keys,
-// no session secret, or no way to resolve a tenant is a hard startup error rather
-// than a silently degraded login.
+// fail-closed gate: a missing client id/issuer, endpoints or signing keys that are
+// neither set nor readable from the issuer, no session secret, or no way to resolve
+// a tenant is a hard startup error rather than a silently degraded login.
 func (o OIDC) validate() []error {
 	var errs []error
 	req := func(v, name string) {
@@ -7206,12 +7651,21 @@ func (o OIDC) validate() []error {
 	}
 	req(o.Issuer, "issuer")
 	req(o.ClientID, "client_id")
-	req(o.AuthEndpoint, "auth_endpoint")
-	req(o.TokenEndpoint, "token_endpoint")
 	req(o.RedirectURI, "redirect_uri")
 	req(o.SessionSecretFile, "session_secret_file")
-	if strings.TrimSpace(o.JWKSFile) == "" && strings.TrimSpace(o.JWKSJSON) == "" {
-		errs = append(errs, errors.New("auth.oidc requires jwks_file or jwks_json (the IdP signing keys) when enabled"))
+	pinned := strings.TrimSpace(o.JWKSFile) != "" || strings.TrimSpace(o.JWKSJSON) != ""
+	published := strings.TrimSpace(o.JWKSURL) != ""
+	if pinned && published {
+		errs = append(errs, errors.New("auth.oidc.jwks_url excludes jwks_file and jwks_json; pin the keys or follow the provider, not both"))
+	}
+	if complete := strings.TrimSpace(o.AuthEndpoint) != "" && strings.TrimSpace(o.TokenEndpoint) != "" && (pinned || published); !complete &&
+		strings.TrimSpace(o.Issuer) != "" && !secureProviderURL(o.Issuer) {
+		errs = append(errs, fmt.Errorf("auth.oidc.issuer %q must be an absolute https URL, because the provider's discovery document is read from it "+
+			"(http is allowed only for a loopback host); or set auth_endpoint, token_endpoint and jwks_url, jwks_file or jwks_json", o.Issuer))
+	}
+	if u, err := url.Parse(strings.TrimSpace(o.Issuer)); err == nil && u.Scheme == "http" && !netsec.IsLoopbackHost(u.Hostname()) {
+		errs = append(errs, fmt.Errorf("auth.oidc.issuer %q uses http, which sends sign-in traffic in the clear; use the provider's https address "+
+			"(http is allowed only for a loopback host)", o.Issuer))
 	}
 	// bytes.TrimSpace, not strings.TrimSpace(string(...)): converting the secret to
 	// a string here would reintroduce exactly the unwipeable copy this field's type
@@ -7220,8 +7674,17 @@ func (o OIDC) validate() []error {
 	if len(bytes.TrimSpace(o.ClientSecret)) > 0 && strings.TrimSpace(o.ClientSecretRef) != "" {
 		errs = append(errs, errors.New("auth.oidc.client_secret and auth.oidc.client_secret_ref are mutually exclusive"))
 	}
-	if strings.TrimSpace(o.ClientSecretRef) != "" && strings.TrimSpace(o.ClientSecretTenant) == "" {
-		errs = append(errs, errors.New("auth.oidc.client_secret_tenant is required when auth.oidc.client_secret_ref is set"))
+	path, fileRef := strings.CutPrefix(strings.TrimSpace(o.ClientSecretRef), "file:")
+	if fileRef && strings.TrimSpace(path) == "" {
+		errs = append(errs, errors.New("auth.oidc.client_secret_ref file: needs a path"))
+	}
+	if credref.IsStored(o.ClientSecretRef) {
+		if _, err := credref.Parse(o.ClientSecretRef); err != nil {
+			errs = append(errs, fmt.Errorf("auth.oidc.client_secret_ref: %w", err))
+		}
+	}
+	if strings.TrimSpace(o.ClientSecretRef) != "" && !fileRef && strings.TrimSpace(o.ClientSecretTenant) == "" {
+		errs = append(errs, errors.New("auth.oidc.client_secret_tenant (the workspace whose secret store holds the secret) is required when auth.oidc.client_secret_ref is set"))
 	}
 	if strings.TrimSpace(o.ClientSecretTenant) != "" && strings.TrimSpace(o.ClientSecretRef) == "" {
 		errs = append(errs, errors.New("auth.oidc.client_secret_ref is required when auth.oidc.client_secret_tenant is set"))
@@ -7232,13 +7695,12 @@ func (o OIDC) validate() []error {
 	// (RFC 8252) treats loopback as a safe, non-network transport, which is also what
 	// makes a local mock IdP and a `kind`/dev IdP usable.
 	for _, e := range []struct{ v, name string }{
-		{o.AuthEndpoint, "auth_endpoint"}, {o.TokenEndpoint, "token_endpoint"}, {o.RedirectURI, "redirect_uri"},
+		{o.AuthEndpoint, "auth_endpoint"}, {o.TokenEndpoint, "token_endpoint"}, {o.RedirectURI, "redirect_uri"}, {o.JWKSURL, "jwks_url"},
 	} {
 		if strings.TrimSpace(e.v) == "" {
 			continue
 		}
-		u, err := url.Parse(e.v)
-		if err != nil || u.Host == "" || (u.Scheme != "https" && (u.Scheme != "http" || !netsec.IsLoopbackHost(u.Hostname()))) {
+		if !secureProviderURL(e.v) {
 			errs = append(errs, fmt.Errorf("auth.oidc.%s %q must be an absolute https URL (http is allowed only for a loopback host)", e.name, e.v))
 		}
 	}
@@ -7246,6 +7708,12 @@ func (o OIDC) validate() []error {
 		errs = append(errs, fmt.Errorf("auth.oidc.session_ttl %q is invalid: %w", o.SessionTTL, err))
 	} else if d <= 0 {
 		errs = append(errs, errors.New("auth.oidc.session_ttl must be positive"))
+	}
+	for _, scope := range o.Scopes {
+		// RFC 6749 section 3.3: printable ASCII without a space, a quote or a backslash.
+		if scope == "" || strings.ContainsFunc(scope, func(r rune) bool { return r <= ' ' || r > '~' || r == '"' || r == '\\' }) {
+			errs = append(errs, fmt.Errorf("auth.oidc.scopes: %q is not one scope; give each scope as an item of its own", scope))
+		}
 	}
 	errs = append(errs, validateTenantMappings("auth.oidc", o.TenantMappings, o.TenantClaim, o.AllowDefaultTenant, o.DefaultTenant)...)
 	return errs
@@ -7309,6 +7777,9 @@ func (l LDAP) validate() []error {
 	}
 	req(l.URL, "url")
 	req(l.SessionSecretFile, "session_secret_file")
+	if l.StartTLS && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(l.URL)), "ldap://") {
+		errs = append(errs, errors.New("auth.ldap.start_tls needs an ldap:// url; an ldaps:// directory is TLS from the first byte"))
+	}
 	if l.Writeback.Enabled {
 		// One role-group map is shared by every mapped tenant. A write from one
 		// tenant would change a directory group that can authorize another.
@@ -7386,8 +7857,8 @@ func (l LDAP) validate() []error {
 			switch u.Scheme {
 			case "ldaps":
 			case "ldap":
-				if !netsec.IsLoopbackHost(u.Hostname()) {
-					errs = append(errs, fmt.Errorf("auth.ldap.url %q uses plaintext ldap://; use ldaps:// for non-loopback directories", l.URL))
+				if !l.StartTLS && !netsec.IsLoopbackHost(u.Hostname()) {
+					errs = append(errs, fmt.Errorf("auth.ldap.url %q uses plaintext ldap://; use ldaps:// or auth.ldap.start_tls for non-loopback directories", l.URL))
 				}
 			default:
 				errs = append(errs, fmt.Errorf("auth.ldap.url %q must use ldap:// or ldaps://", l.URL))
@@ -7777,6 +8248,46 @@ func validateExchangeAllTenants(s SPIFFEProtocol) []error {
 	for i, t := range s.ExchangeTenants {
 		if suffix != "" && strings.HasSuffix(t.TrustDomain, "."+suffix) {
 			errs = append(errs, fmt.Errorf("protocols.spiffe.exchange_tenants[%d].trust_domain %q falls under tenant_trust_domain_suffix", i, t.TrustDomain))
+		}
+	}
+	return errs
+}
+
+// setSSHUserCertificateRules reads the rules from their JSON form. A value that
+// does not parse becomes one empty rule, which validation refuses.
+func setSSHUserCertificateRules(getenv func(string) string, key string, dst *[]SSHUserCertificateRule) {
+	raw := strings.TrimSpace(getenv(key))
+	if raw == "" {
+		return
+	}
+	var rules []SSHUserCertificateRule
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&rules); err != nil {
+		rules = []SSHUserCertificateRule{{}}
+	}
+	*dst = rules
+}
+
+func validateSSHUserCertificateRules(rules []SSHUserCertificateRule, principals []string) []error {
+	var errs []error
+	for i, rule := range rules {
+		at := fmt.Sprintf("protocols.ssh_user_certificate_rules[%d]", i)
+		if len(rule.Subjects) == 0 && len(rule.Roles) == 0 {
+			errs = append(errs, fmt.Errorf("%s names nobody: set subjects or roles (the value is a JSON list of objects with subjects, roles, principals and max_ttl)", at))
+		}
+		if len(rule.Principals) == 0 {
+			errs = append(errs, fmt.Errorf("%s.principals lists no login name", at))
+		}
+		for _, principal := range rule.Principals {
+			if !slices.Contains(principals, principal) {
+				errs = append(errs, fmt.Errorf("%s names %q, which protocols.ssh_user_principals does not list", at, principal))
+			}
+		}
+		if rule.MaxTTL != "" {
+			if ttl, err := time.ParseDuration(rule.MaxTTL); err != nil || ttl < time.Second || ttl > 24*time.Hour {
+				errs = append(errs, fmt.Errorf("%s.max_ttl %q must be a duration up to 24h, such as 1h", at, rule.MaxTTL))
+			}
 		}
 	}
 	return errs

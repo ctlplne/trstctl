@@ -12,6 +12,7 @@ import { ApiError, UnauthorizedError, type PendingApprovalRequest } from "@/lib/
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
     me: vi.fn(),
+    singleOperator: vi.fn().mockResolvedValue({ enabled: false }),
     authMethods: vi.fn().mockResolvedValue({ oidc: true, saml: false, ldap: false }),
     identities: vi.fn(),
     approvalRequests: vi.fn(),
@@ -19,12 +20,14 @@ const { apiMock } = vi.hoisted(() => ({
     pamServiceReconciliationReviewPage: vi.fn(),
     pamServiceDependentReviewPage: vi.fn(),
     approvalRequestHistory: vi.fn(),
+    getProfileVersion: vi.fn(),
     profileEditApprovals: vi.fn(),
     approveProfileEditApproval: vi.fn(),
     issuanceRequests: vi.fn(),
     ticketIntakeSchedules: vi.fn(),
     approveApprovalRequest: vi.fn(),
     denyApprovalRequest: vi.fn(),
+    withdrawApprovalRequest: vi.fn(),
     approveIssuanceRequest: vi.fn(),
     denyIssuanceRequest: vi.fn(),
     approveEphemeralCredential: vi.fn(),
@@ -149,6 +152,50 @@ describe("dedicated approvals inbox", () => {
     apiMock.exportAudit.mockResolvedValue({ format: "jws", bundle: "sealed" });
   });
 
+  it.each([true, false])("compares a proposed rule with its pinned version and checks whether it is still active (%s)", async (active) => {
+    apiMock.profileEditApprovals.mockResolvedValue({
+      items: [
+        {
+          id: "pinned",
+          kind: "profile_edit",
+          resource: "profile:ridge",
+          profile_name: "ridge",
+          requester: "someone-else",
+          spec: { max_validity: "192h", allowed_protocols: ["api"] },
+          spec_sha256: "sha256:abcd",
+          required_approvals: 1,
+          approvals: [],
+          state: "awaiting_approval",
+          expected_active_version: 2,
+          created_at: "2026-06-19T17:00:00Z",
+          expires_at: "2026-06-19T18:00:00Z",
+        },
+      ],
+    });
+    apiMock.getProfileVersion.mockResolvedValue({
+      id: "version-2",
+      name: "ridge",
+      version: 2,
+      active,
+      spec: { max_validity: "168h", allowed_protocols: ["api"] },
+    });
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await user.click(await screen.findByRole("button", { name: "Review request" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Review request" }));
+    if (active) {
+      expect(await dialog.findByText("168h")).toBeVisible();
+      expect(dialog.getByText("192h")).toBeVisible();
+      expect(dialog.getByText("Maximum lifetime")).toBeVisible();
+      expect(dialog.getByRole("button", { name: "Approve request" })).toBeEnabled();
+    } else {
+      expect(await dialog.findByText(/Cannot confirm the current rule/)).toBeVisible();
+      expect(dialog.getByRole("button", { name: "Approve request" })).toBeDisabled();
+    }
+    expect(apiMock.getProfileVersion).toHaveBeenCalledWith("ridge", 2);
+    expect(apiMock.approveProfileEditApproval).not.toHaveBeenCalled();
+  });
+
   it("offers exact governed profile changes to an independent reviewer", async () => {
     apiMock.profileEditApprovals.mockResolvedValue({
       items: [
@@ -214,8 +261,52 @@ describe("dedicated approvals inbox", () => {
     const queue = screen.getByRole("region", { name: "Certificate rule changes waiting for review" });
     await user.click(within(queue).getByRole("button", { name: "Review request" }));
     const dialog = screen.getByRole("dialog", { name: "Review request" });
-    expect(within(dialog).getByText(/A different person must approve or reject it/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/A different person must approve or deny it/)).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Approve request" })).toBeDisabled();
+    expect(apiMock.approveProfileEditApproval).not.toHaveBeenCalled();
+  });
+
+  it("moves a stale profile proposal out of the review queue with a recovery instruction", async () => {
+    apiMock.profileEditApprovals.mockResolvedValue({
+      items: [
+        {
+          id: "profile-approval-stale",
+          kind: "profile_edit",
+          resource: "profile:qa-stale",
+          profile_name: "qa-stale",
+          requester: "requester@example.test",
+          spec: { max_validity: "48h" },
+          spec_sha256: "sha256:old",
+          expected_active_version: 1,
+          required_approvals: 1,
+          approvals: [],
+          state: "superseded",
+          created_at: "2026-06-19T17:00:00Z",
+          expires_at: "2026-06-19T18:00:00Z",
+        },
+        {
+          id: "profile-approval-initial",
+          kind: "profile_edit",
+          resource: "profile:shop-web",
+          profile_name: "shop-web",
+          requester: "requester@example.test",
+          spec: { max_validity: "72h" },
+          spec_sha256: "sha256:first",
+          required_approvals: 1,
+          approvals: [],
+          state: "superseded",
+          created_at: "2026-06-19T17:00:00Z",
+          expires_at: "2026-06-19T18:00:00Z",
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await user.click(await screen.findByText("Decision lifecycle and history"));
+    expect(await screen.findByText(/qa-stale: the rule changed since this request was opened against version 1/)).toBeInTheDocument();
+    expect(screen.getByText(/Another proposal activated shop-web first/)).toBeVisible();
+    expect(screen.queryByText(/version 0/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review request" })).toBeDisabled();
     expect(apiMock.approveProfileEditApproval).not.toHaveBeenCalled();
   });
 
@@ -244,6 +335,33 @@ describe("dedicated approvals inbox", () => {
     expect(screen.getByRole("button", { name: "Review request" })).toBeEnabled();
     expect(apiMock.approvalRequests).not.toHaveBeenCalled();
     expect(apiMock.issuanceRequests).not.toHaveBeenCalled();
+  });
+
+  it("never asks a restricted author to read the tenant's administrator setting", async () => {
+    apiMock.me.mockResolvedValue({ permissions: ["profiles:read", "profiles:write"], subject: "author", tenant_id: "t1" });
+    apiMock.singleOperator.mockResolvedValue({ enabled: true, available: true });
+    apiMock.profileEditApprovals.mockResolvedValue({
+      items: [
+        {
+          id: "own-draft",
+          kind: "profile_edit",
+          resource: "profile:ridge-web",
+          profile_name: "ridge-web",
+          requester: "author",
+          spec: { max_validity: "168h" },
+          spec_sha256: "sha256:abcd",
+          required_approvals: 1,
+          approvals: [],
+          state: "awaiting_approval",
+          created_at: "2026-06-19T17:00:00Z",
+          expires_at: "2026-06-19T18:00:00Z",
+        },
+      ],
+    });
+    renderAt("/approvals");
+    expect(await screen.findByText("1 request is waiting for a decision")).toBeInTheDocument();
+    expect(apiMock.singleOperator).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /approve as the only operator/i })).not.toBeInTheDocument();
   });
 
   it("lets a profile reader inspect a request but does not offer a decision", async () => {
@@ -275,6 +393,65 @@ describe("dedicated approvals inbox", () => {
     await user.click(within(queue).getByRole("button", { name: "Review request" }));
     expect(within(screen.getByRole("dialog", { name: "Review request" })).getByRole("button", { name: "Approve request" })).toBeDisabled();
     expect(apiMock.approveProfileEditApproval).not.toHaveBeenCalled();
+  });
+
+  it("counts the certificate requests waiting on the server, not the ones in the newest page", async () => {
+    apiMock.issuanceRequests.mockResolvedValue({
+      items: [
+        {
+          id: "only-one",
+          tenant_id: "t1",
+          subject: "a.test",
+          requester: "someone",
+          status: "requested",
+          created_at: "2026-06-19T17:00:00Z",
+          expires_at: "2026-06-19T18:00:00Z",
+        },
+      ],
+      open: 300,
+      total: 450,
+      guidance: "",
+    });
+    renderAt("/approvals");
+    expect(await screen.findByText("300 requests are waiting for a decision")).toBeVisible();
+  });
+
+  it("surfaces a failed signing attempt even when no reviewer decision is pending", async () => {
+    apiMock.issuanceRequests.mockResolvedValue({
+      items: [
+        ...Array.from({ length: 25 }, (_, i) => ({
+          id: "historical-" + i,
+          status: "issued",
+          subject: "old" + i + ".test",
+          tenant_id: "t1",
+          requester: "demo-admin",
+        })),
+        {
+          id: "lost-reply",
+          tenant_id: "t1",
+          subject: "orders.test",
+          requester: "demo-admin",
+          identity_id: "vault-id",
+          status: "approved",
+          issuance_status: "issuance_failed",
+          issuance_failure_code: "external_ca_vault_result_unconfirmed",
+          created_at: "2026-06-19T17:00:00Z",
+          expires_at: "2026-06-19T18:00:00Z",
+        },
+      ],
+      open: 0,
+      guidance: "",
+    });
+    renderAt("/approvals");
+    expect(await screen.findByText(/Vault may already have signed/)).toBeVisible();
+    expect(screen.getByText("0 requests are waiting for a decision")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Check signing status for orders.test" })).toBeVisible();
+    expect(screen.getByText("Decision lifecycle and history").closest("details")).not.toHaveAttribute("open");
+    expect(screen.queryByText("Nothing needs approval right now")).toBeNull();
+    expect(screen.queryByText("old0.test")).toBeNull();
+    await userEvent.setup().click(screen.getByText("Decision lifecycle and history"));
+    expect(await screen.findByText("old0.test")).toBeVisible();
+    expect(screen.getAllByText(/Vault may already have signed/)).toHaveLength(1);
   });
 
   it("answers what needs approval before revealing request history and specialized tools", async () => {
@@ -378,6 +555,57 @@ describe("dedicated approvals inbox", () => {
       expect(dialog).toHaveTextContent(fact);
     expect(dialog).not.toHaveTextContent("Effective certificate lifetime");
     expect(apiMock.approveIssuanceRequest).not.toHaveBeenCalled();
+  });
+
+  it("shows the exact reviewed rule limit separately from the requested lifetime before approval", async () => {
+    apiMock.issuanceRequests.mockResolvedValue({ items: [{ ...intake, profile: "payments:2", profile_limited_ttl_seconds: 172800 }], open: 1, guidance: "" });
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await user.click(await screen.findByRole("button", { name: "Review request" }));
+    const dialog = await screen.findByRole("dialog", { name: "Review request" });
+    for (const fact of ["Requested certificate lifetime", "30 days", "Maximum lifetime for this request", "48 hours", "payments:2"]) {
+      expect(dialog).toHaveTextContent(fact);
+    }
+    expect(dialog).not.toHaveTextContent("Effective certificate lifetime");
+    expect(within(dialog).getByRole("button", { name: "Approve request" })).toBeEnabled();
+  });
+
+  it("keeps the evidence readable and explains both unavailable certificate decisions to a viewer", async () => {
+    apiMock.me.mockResolvedValue({ permissions: ["certs:read"], subject: "viewer", tenant_id: "t1" });
+    apiMock.issuanceRequests.mockResolvedValue({ items: [intake], open: 1, guidance: "" });
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    const review = await screen.findByRole("button", { name: "Review request" });
+    await waitFor(() => expect(review).toBeEnabled());
+    await user.click(review);
+    const dialog = await screen.findByRole("dialog", { name: "Review request" });
+    expect(dialog).toHaveTextContent(intake.id);
+    for (const name of ["Approve request", "Deny request"]) {
+      const decision = within(dialog).getByRole("button", { name });
+      expect(decision).toBeDisabled();
+      expect(decision).toHaveAccessibleDescription(/certs:issue/i);
+      await user.click(decision);
+    }
+    expect(review).toHaveAccessibleDescription(/certs:issue/i);
+    expect(within(dialog).getByText(/share the request ID/i)).toBeVisible();
+    expect(apiMock.approveIssuanceRequest).not.toHaveBeenCalled();
+    expect(apiMock.denyIssuanceRequest).not.toHaveBeenCalled();
+  });
+
+  it("explains why the old rule cannot be approved while leaving rejection available", async () => {
+    apiMock.issuanceRequests.mockResolvedValue({
+      items: [{ ...intake, profile: "payments:1", profile_limited_ttl_seconds: 86400, profile_inactive: true }],
+      open: 1,
+      guidance: "",
+    });
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await user.click(await screen.findByRole("button", { name: "Review request" }));
+    const dialog = await screen.findByRole("dialog", { name: "Review request" });
+    expect(dialog).toHaveTextContent("This certificate rule is no longer active");
+    expect(within(dialog).getByRole("button", { name: "Approve request" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Approve request" })).toHaveAccessibleDescription(/no longer active/i);
+    expect(within(dialog).getByRole("button", { name: "Deny request" })).toBeEnabled();
   });
 
   it("uses the signing record for the policy limit and CSR even when the request list contains a lookalike", async () => {
@@ -496,15 +724,15 @@ describe("dedicated approvals inbox", () => {
 
     await user.click(await screen.findByRole("button", { name: "Review request" }));
     const dialog = screen.getByRole("dialog", { name: "Review request" });
-    await user.click(within(dialog).getByRole("button", { name: "Reject request" }));
-    const reason = within(dialog).getByRole("textbox", { name: "Why is this request being rejected?" });
+    await user.click(within(dialog).getByRole("button", { name: "Deny request" }));
+    const reason = within(dialog).getByRole("textbox", { name: "Why is this request being denied?" });
     await user.type(reason, "The requested host is outside the approved deployment scope.");
-    await user.click(within(dialog).getByRole("button", { name: "Record rejection" }));
+    await user.click(within(dialog).getByRole("button", { name: "Record denial" }));
 
     await waitFor(() =>
       expect(apiMock.denyIssuanceRequest).toHaveBeenCalledWith("issuance-request-jit-deny", "The requested host is outside the approved deployment scope."),
     );
-    expect(await screen.findByRole("status")).toHaveTextContent(/issue request rejected/i);
+    expect(await screen.findByRole("status")).toHaveTextContent(/issue request denied/i);
   });
 
   it("AUD-77 does not invent approval rows from issued or deployed identities", async () => {
@@ -693,9 +921,9 @@ describe("dedicated approvals inbox", () => {
     expect(dialog).toHaveClass("max-h-[calc(100dvh-2rem)]", "overflow-y-auto", "overscroll-contain");
     expect(within(dialog).getByText(/credential values and private keys never enter this review/i)).toBeInTheDocument();
     expect(dialog.textContent).not.toMatch(/BEGIN .* PRIVATE KEY|raw token/i);
-    await user.click(within(dialog).getByRole("button", { name: "Reject request" }));
-    await user.type(within(dialog).getByRole("textbox", { name: "Why is this request being rejected?" }), "Evidence does not justify the outage");
-    await user.click(within(dialog).getByRole("button", { name: "Record rejection" }));
+    await user.click(within(dialog).getByRole("button", { name: "Deny request" }));
+    await user.type(within(dialog).getByRole("textbox", { name: "Why is this request being denied?" }), "Evidence does not justify the outage");
+    await user.click(within(dialog).getByRole("button", { name: "Record denial" }));
 
     await waitFor(() =>
       expect(apiMock.denyApprovalRequest).toHaveBeenCalledWith("approval-request-1", "sha256:8ec59a9c", "Evidence does not justify the outage"),
@@ -820,7 +1048,7 @@ describe("dedicated approvals inbox", () => {
     const user = userEvent.setup();
     renderAt("/approvals");
 
-    expect(await screen.findByRole("heading", { name: "Create payments/database" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Create the secret payments/database" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Review request" }));
     await user.click(within(screen.getByRole("dialog", { name: "Review request" })).getByRole("button", { name: "Approve request" }));
 
@@ -845,7 +1073,7 @@ describe("dedicated approvals inbox", () => {
     const dialog = screen.getByRole("dialog", { name: "Review request" });
     const approve = within(dialog).getByRole("button", { name: "Approve request" });
     expect(approve).toBeDisabled();
-    expect(approve).toHaveAccessibleDescription(/different person must approve or reject/i);
+    expect(approve).toHaveAccessibleDescription(/different person must approve or deny/i);
     expect(within(dialog).getByText(/audit record proves an independent review/i)).toBeInTheDocument();
   });
 
@@ -864,11 +1092,18 @@ describe("dedicated approvals inbox", () => {
     expect(loading.container.querySelector('[data-state-primitive="loading"]')).toBeInTheDocument();
     loading.unmount();
 
-    apiMock.approvalRequests.mockRejectedValue(new UnauthorizedError());
+    apiMock.approvalRequests.mockRejectedValue(new ApiError(403, JSON.stringify({ title: "Forbidden", detail: "missing required permission" })));
     const denied = renderAt("/approvals");
     expect(await screen.findByText("Permission denied", {}, { timeout: 3_000 })).toBeInTheDocument();
     expect(denied.container.querySelector('[data-state-primitive="permission-denied"]')).toBeInTheDocument();
     denied.unmount();
+
+    // A session that ended is no missing right: the person signs in again and comes back.
+    apiMock.approvalRequests.mockRejectedValue(new UnauthorizedError());
+    const ended = renderAt("/approvals");
+    expect(await screen.findByTestId("brand-mark", {}, { timeout: 3_000 })).toBeInTheDocument();
+    expect(screen.queryByText("Permission denied")).toBeNull();
+    ended.unmount();
 
     apiMock.approvalRequests.mockReset();
     apiMock.approvalRequests.mockRejectedValue(new ApiError(503, JSON.stringify({ title: "Bulkhead shed", detail: "approval queue is shedding" })));
@@ -1070,4 +1305,30 @@ it("A267 keeps paged reconciliation approval closed until every exact page is av
   expect(apiMock.pamServiceDependentReviewPage).not.toHaveBeenCalled();
   await user.click(within(dialog).getByRole("button", { name: "Approve request" }));
   await waitFor(() => expect(apiMock.approveApprovalRequest).toHaveBeenCalledWith("approval-request-1", "sha256:8ec59a9c"));
+});
+
+describe("withdrawing an own approval request", () => {
+  it("offers the requester a Withdraw button on their own request and sends the withdrawal", async () => {
+    for (const mock of Object.values(apiMock)) mock.mockReset();
+    apiMock.me.mockResolvedValue({ permissions: ["*"], subject: "ra-1", tenant_id: "t1", email: "ra@example.test" });
+    apiMock.authMethods.mockResolvedValue({ oidc: true, saml: false, ldap: false });
+    apiMock.singleOperator.mockResolvedValue({ enabled: false });
+    apiMock.approvalRequests.mockResolvedValue([
+      approvalRequest({ id: "own-1", requester: "ra@example.test" }),
+      approvalRequest({ id: "other-1", requester: "dev@example.test" }),
+    ]);
+    apiMock.approvalRequestHistory.mockResolvedValue({ items: [], next_cursor: "" });
+    apiMock.profileEditApprovals.mockResolvedValue({ items: [] });
+    apiMock.issuanceRequests.mockResolvedValue({ items: [], open: 0, guidance: "" });
+    apiMock.ticketIntakeSchedules.mockResolvedValue({ items: [] });
+    apiMock.withdrawApprovalRequest.mockResolvedValue(approvalRequest({ id: "own-1", status: "superseded", ended_reason: "withdrawn_by_requester" }));
+    const user = userEvent.setup();
+    renderAt("/approvals");
+    await user.click(await screen.findByText("All pending requests and evidence"));
+    const buttons = await screen.findAllByRole("button", { name: "Withdraw" });
+    expect(buttons).toHaveLength(1);
+    await user.click(buttons[0]);
+    await waitFor(() => expect(apiMock.withdrawApprovalRequest).toHaveBeenCalledWith("own-1"));
+    expect(await screen.findByText(/withdrawn\. Nobody can approve it now/)).toBeInTheDocument();
+  });
 });

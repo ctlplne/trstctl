@@ -58,7 +58,17 @@ type mdmDeviceList struct {
 	// problem.
 	RenewalAtRisk int    `json:"renewal_at_risk"`
 	Guidance      string `json:"guidance"`
+	// Total is the number of devices the three counts cover. Items holds the first
+	// mdmDeviceRowsShown of them, and CountsComplete is false when there are more devices
+	// than the counts read, which is then Total.
+	Total          int  `json:"total"`
+	CountsComplete bool `json:"counts_complete"`
 }
+
+const (
+	mdmDeviceRowsShown = 200
+	mdmDeviceRowsRead  = 50000
+)
 
 const mdmGuidance = "This correlation is READ-ONLY: nothing here writes to Intune or Jamf, and no " +
 	"configuration turns that on. An 'unknown' install state is NOT a failure — an MDM we could not " +
@@ -95,11 +105,13 @@ func (a *API) listMDMDevices(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "mdm must be intune or jamf"))
 		return
 	}
-	rows, err := a.store.ListMDMDeviceCorrelations(r.Context(), tenantID, which, 200)
+	rows, err := a.store.ListAllMDMDeviceCorrelations(r.Context(), tenantID, which, mdmDeviceRowsRead+1)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
+	complete := len(rows) <= mdmDeviceRowsRead
+	rows = rows[:min(len(rows), mdmDeviceRowsRead)]
 	// The serial->identity join carries not_after for the renewal check, and
 	// per-MDM window overrides come from the poll schedules. Both reads are
 	// best-effort: a failed join must degrade to "no verdict", never to a
@@ -112,7 +124,7 @@ func (a *API) listMDMDevices(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	now := time.Now().UTC()
-	out := mdmDeviceList{Items: []mdmDeviceResponse{}, Guidance: mdmGuidance}
+	out := mdmDeviceList{Items: []mdmDeviceResponse{}, Guidance: mdmGuidance, Total: len(rows), CountsComplete: complete}
 	for _, row := range rows {
 		switch row.InstallState {
 		case string(mdm.OutcomeFailed):
@@ -129,7 +141,9 @@ func (a *API) listMDMDevices(w http.ResponseWriter, r *http.Request) {
 				out.RenewalAtRisk++
 			}
 		}
-		out.Items = append(out.Items, item)
+		if len(out.Items) < mdmDeviceRowsShown {
+			out.Items = append(out.Items, item)
+		}
 	}
 	a.writeJSON(w, http.StatusOK, out)
 }

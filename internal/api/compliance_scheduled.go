@@ -180,7 +180,7 @@ func (a *API) scheduledCompliancePayload(ctx context.Context, tenantID string, s
 		return json.Marshal(scheduledInventorySnapshot{
 			Format: "trstctl.compliance.inventory-snapshot.v1", Counts: counts,
 			NHIInventory: inventory, NHIViewLimitPerSource: maxNHIInventoryRowsPerSource,
-			NHIViewMayBeIncomplete: inventorySourceMayBeTruncated(inventory),
+			NHIViewMayBeIncomplete: !inventory.Complete,
 		})
 	case "cbom_posture":
 		g, err := graph.BuildWith(ctx, a.store, tenantID, a.graphOptions(tenantID, graph.BuildOptions{}))
@@ -211,13 +211,6 @@ func (a *API) scheduledCompliancePayload(ctx context.Context, tenantID string, s
 	}
 }
 
-func inventorySourceMayBeTruncated(inventory nhiInventoryResponse) bool {
-	return inventory.RecordSummary.CertificateRecords >= maxNHIInventoryRowsPerSource ||
-		inventory.RecordSummary.APITokenRecords >= maxNHIInventoryRowsPerSource ||
-		inventory.RecordSummary.AgentRecords >= maxNHIInventoryRowsPerSource ||
-		inventory.RecordSummary.DiscoveryFindingRecords >= maxNHIInventoryRowsPerSource
-}
-
 func (a *API) buildScheduledAuditSummary(ctx context.Context, tenantID string, schedule store.ComplianceReportSchedule) (json.RawMessage, error) {
 	if a.log == nil {
 		return nil, errors.New("compliance: event log is not configured")
@@ -245,7 +238,7 @@ func (a *API) buildScheduledAuditSummary(ctx context.Context, tenantID string, s
 }
 
 // replayScheduledAuditSummary is the headMemo rebuild for one tenant's exact
-// due window. ReplayThrough pins the signed source head; retries at that head
+// due window. It reads only that tenant's events, up to a pinned source head; retries at that head
 // reuse the result, while a later append invalidates it.
 func (a *API) replayScheduledAuditSummary(ctx context.Context, tenantID string, from, through time.Time) (scheduledAuditSummary, uint64, error) {
 	summary := scheduledAuditSummary{
@@ -262,7 +255,7 @@ func (a *API) replayScheduledAuditSummary(ctx context.Context, tenantID string, 
 	var tenantOrdinal uint64
 	counts := map[string]int{}
 	if head > 0 {
-		err = a.log.ReplayThrough(ctx, 1, head, func(event events.Event) error {
+		err = a.log.ReplayTenantThrough(ctx, tenantID, 1, head, func(event events.Event) error {
 			a.scheduledAuditMemo.scannedEvents.Add(1)
 			if event.TenantID != tenantID {
 				return nil

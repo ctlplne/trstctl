@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -94,18 +95,70 @@ func (s retainedBatchStream) readRetainedPages(ctx context.Context, from, throug
 }
 
 func (s retainedBatchStream) readBatch(ctx context.Context, from, through uint64) (page []*jetstream.RawStreamMsg, last uint64, complete bool, err error) {
-	if err := ctx.Err(); err != nil {
-		return nil, 0, false, err
-	}
 	count := retainedBatchMessages
 	if remaining := through - from; remaining < retainedBatchMessages {
 		count = int(remaining) + 1
 	}
-	request, err := json.Marshal(struct {
-		Seq      uint64 `json:"seq"`
-		Batch    int    `json:"batch"`
-		MaxBytes int    `json:"max_bytes"`
-	}{from, count, retainedBatchBytes})
+	return s.requestBatch(ctx, directBatch{Seq: from, Batch: count})
+}
+
+// readSubjectPage returns up to count retained events on one subject from
+// sequence from onward, in order. complete means no later one existed. A server
+// that ignores batch fields answers with the first event alone, which is still
+// the right next event; the caller reads on from there.
+func (s retainedBatchStream) readSubjectPage(ctx context.Context, subject string, from uint64, count int) (page []*jetstream.RawStreamMsg, complete bool, err error) {
+	page, _, complete, err = s.requestBatch(ctx, directBatch{Seq: from, NextFor: subject, Batch: min(count, retainedBatchMessages)})
+	return page, complete, err
+}
+
+// readLastOf returns the last message of each of these exact subjects, at most
+// retainedBatchMessages of them, in source order. A subject that has none is
+// absent. A server that cannot answer for several at once says so with
+// errRetainedBatchUnsupported.
+func (s retainedBatchStream) readLastOf(ctx context.Context, subjects []string) ([]*jetstream.RawStreamMsg, error) {
+	if len(subjects) == 0 || len(subjects) > retainedBatchMessages {
+		return nil, errors.New("events: a last-message batch names 1 to 128 subjects")
+	}
+	page, _, complete, err := s.requestBatch(ctx, directBatch{LastOf: subjects, Batch: len(subjects)})
+	if err == nil && !complete {
+		return nil, errors.New("events: last-message batch ended early")
+	}
+	seen := make(map[string]bool, len(page))
+	for _, raw := range page {
+		if seen[raw.Subject] {
+			return nil, errors.New("events: last-message batch repeated a subject")
+		}
+		seen[raw.Subject] = true
+	}
+	return page, err
+}
+
+// directBatch is one direct batch request. It reads the stream itself from
+// sequence Seq, only NextFor's messages from there, or the last message of each
+// subject in LastOf.
+type directBatch struct {
+	Seq      uint64   `json:"seq,omitempty"`
+	NextFor  string   `json:"next_by_subj,omitempty"`
+	LastOf   []string `json:"multi_last,omitempty"`
+	Batch    int      `json:"batch"`
+	MaxBytes int      `json:"max_bytes"`
+}
+
+// answers reports whether the broker may answer the request with subject.
+func (r directBatch) answers(subject string) bool {
+	if len(r.LastOf) > 0 {
+		return slices.Contains(r.LastOf, subject)
+	}
+	return subject != "" && (r.NextFor == "" || subjectCovered(r.NextFor, subject))
+}
+
+func (s retainedBatchStream) requestBatch(ctx context.Context, batch directBatch) (page []*jetstream.RawStreamMsg, last uint64, complete bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, 0, false, err
+	}
+	subject, from, count := batch.NextFor, batch.Seq, batch.Batch
+	batch.MaxBytes = retainedBatchBytes
+	request, err := json.Marshal(batch)
 	if err != nil {
 		return nil, 0, false, err
 	}
@@ -143,6 +196,9 @@ func (s retainedBatchStream) readBatch(ctx context.Context, from, through uint64
 			return nil, 0, false, errors.New("events: ambiguous retained batch status")
 		}
 		if msg.Header.Get("Status") == "404" && len(page) == 0 && len(msg.Data) == 0 {
+			if subject != "" || len(batch.LastOf) > 0 {
+				return nil, 0, true, nil // nothing on these subjects from here on, batched or not
+			}
 			// A server without batch support can mean only that the requested
 			// first sequence was deleted. It does not prove the range is empty.
 			return nil, 0, false, errRetainedBatchUnsupported
@@ -155,15 +211,22 @@ func (s retainedBatchStream) readBatch(ctx context.Context, from, through uint64
 			}
 			return page, last, pending == 0, nil
 		}
+		if msg.Header.Get("Status") == "408" && len(batch.LastOf) > 0 && len(page) == 0 {
+			return nil, 0, false, errRetainedBatchUnsupported // the server read no subject in the request
+		}
 		if msg.Header.Get("Status") != "" {
 			return nil, 0, false, errors.New("events: retained batch was refused")
 		}
 		if len(page) == 0 && msg.Header.Get("Nats-Last-Sequence") == "" && msg.Header.Get("Nats-Num-Pending") == "" {
 			legacySequence, legacyErr := retainedUintHeader(msg.Header, "Nats-Sequence")
-			_, stampErr := time.Parse(time.RFC3339Nano, msg.Header.Get("Nats-Time-Stamp"))
-			if legacyErr != nil || stampErr != nil || legacySequence != from ||
-				msg.Header.Get("Nats-Stream") != s.name || msg.Header.Get("Nats-Subject") == "" {
+			legacyStamp, stampErr := time.Parse(time.RFC3339Nano, msg.Header.Get("Nats-Time-Stamp"))
+			if legacyErr != nil || stampErr != nil || msg.Header.Get("Nats-Stream") != s.name || msg.Header.Get("Nats-Subject") == "" ||
+				subject == "" && legacySequence != from ||
+				subject != "" && (legacySequence < from || !subjectCovered(subject, msg.Header.Get("Nats-Subject"))) {
 				return nil, 0, false, errors.New("events: invalid legacy direct response")
+			}
+			if subject != "" {
+				return []*jetstream.RawStreamMsg{{Subject: msg.Header.Get("Nats-Subject"), Sequence: legacySequence, Header: msg.Header, Data: msg.Data, Time: legacyStamp}}, legacySequence, false, nil
 			}
 			return nil, 0, false, errRetainedBatchUnsupported
 		}
@@ -173,7 +236,7 @@ func (s retainedBatchStream) readBatch(ctx context.Context, from, through uint64
 		stamp, timeErr := time.Parse(time.RFC3339Nano, msg.Header.Get("Nats-Time-Stamp"))
 		bytesRead += msg.Size()
 		if seqErr != nil || priorErr != nil || pendingErr != nil || timeErr != nil ||
-			msg.Header.Get("Nats-Stream") != s.name || msg.Header.Get("Nats-Subject") == "" ||
+			msg.Header.Get("Nats-Stream") != s.name || !batch.answers(msg.Header.Get("Nats-Subject")) ||
 			sequence < from || sequence <= last || prior != last ||
 			(len(page) > 0 && (previousPending == 0 || pending != previousPending-1)) ||
 			len(page) >= count || bytesRead > byteLimit {
@@ -185,6 +248,15 @@ func (s retainedBatchStream) readBatch(ctx context.Context, from, through uint64
 		})
 		last, previousPending = sequence, pending
 	}
+}
+
+// subjectCovered reports whether subject is one that filter asks for: the
+// filter itself, or a subject below a filter that ends in ".>".
+func subjectCovered(filter, subject string) bool {
+	if prefix, wildcard := strings.CutSuffix(filter, ">"); wildcard && strings.HasSuffix(prefix, ".") {
+		return strings.HasPrefix(subject, prefix)
+	}
+	return subject == filter
 }
 
 func retainedUintHeader(header nats.Header, name string) (uint64, error) {

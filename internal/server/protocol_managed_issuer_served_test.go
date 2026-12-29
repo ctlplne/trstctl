@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -45,6 +46,39 @@ func newEnrollmentHierarchy(t *testing.T, h *servedHarness, usages ...string) (s
 	inter := createIntermediateCA(t, h, operator, interCeremony.ID, root.ID, interSpec, "enroll-inter-create")
 
 	return root, inter
+}
+
+// An active issuer edit must stay pending until another operator approves
+// the exact proposal. Confirm both versions, including the selected issuer.
+func changeEnrollmentIssuer(t *testing.T, h *servedHarness, editor, name string, version int, previous, selected string, spec map[string]any) {
+	t.Helper()
+	check := func(want int, id string) {
+		t.Helper()
+		active, err := h.store.GetActiveProfile(t.Context(), h.tenant, name)
+		if err != nil || active.Version != want {
+			t.Fatalf("profile %s active version %d, want %d: %v", name, active.Version, want, err)
+		}
+		var rule struct {
+			Managed string `json:"managed_ca_id"`
+		}
+		if err := json.Unmarshal(active.Spec, &rule); err != nil || rule.Managed != id {
+			t.Fatalf("unexpected issuer in %s version %d: %v", name, want, err)
+		}
+	}
+	status, proposal := secretsReq(t, h, http.MethodPost, "/api/v1/profiles", editor, map[string]any{"name": name, "spec": spec})
+	if version == 1 {
+		if status != http.StatusCreated {
+			t.Fatalf("create enrollment profile: %d", status)
+		}
+	} else {
+		if status != http.StatusAccepted {
+			t.Fatalf("issuer edit must wait for independent approval: %d", status)
+		}
+		check(version-1, previous)
+		reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "issuer-reviewer", "profiles:write", "profiles:read", "issuers:read", "issuers:write")
+		approveServedProfileChange(t, h, reviewer, proposal)
+	}
+	check(version, selected)
 }
 
 func TestServedESTExplicitManagedIssuer(t *testing.T) {
@@ -124,10 +158,7 @@ func TestServedESTExplicitManagedIssuer(t *testing.T) {
 	}
 	// An operator has since activated a platform profile. Revocation still
 	// belongs to the original private CA, even with a different selection.
-	status, _ := secretsReq(t, h, http.MethodPost, "/api/v1/profiles", editor, map[string]any{"name": "tenant-devices", "spec": map[string]any{"allowed_protocols": []string{"est"}, "max_validity": "8h"}})
-	if status != http.StatusCreated {
-		t.Fatalf("change default issuer: %d", status)
-	}
+	changeEnrollmentIssuer(t, h, editor, "tenant-devices", 2, inter.ID, "", map[string]any{"allowed_protocols": []string{"est"}, "max_validity": "8h"})
 	limited := seedScopedToken(t, h.store, h.tenant, "profiles:read", "profiles:write")
 	restore := map[string]any{"expected_active_version": 2, "reason": "Restore the prior private issuer for managed devices"}
 	if code, _ := secretsReq(t, h, http.MethodPost, "/api/v1/profiles/tenant-devices/versions/1/restore", limited, restore); code != http.StatusForbidden {
@@ -157,8 +188,8 @@ func TestServedESTExplicitManagedIssuer(t *testing.T) {
 	}
 	list, _ := readAllClose(resp)
 	crl, err := crypto.ParseCRL(list, ca)
-	if err != nil || resp.StatusCode != http.StatusOK || !protoContains(crl.RevokedSerials, info.SerialNumber) {
-		t.Fatalf("managed list status=%d, serial present=%v error=%v", resp.StatusCode, protoContains(crl.RevokedSerials, info.SerialNumber), err)
+	if err != nil || resp.StatusCode != http.StatusOK || !serialListed(crl.RevokedSerials, info.SerialNumber) {
+		t.Fatalf("managed list status=%d, serial present=%v error=%v", resp.StatusCode, serialListed(crl.RevokedSerials, info.SerialNumber), err)
 	}
 	if _, found, err := h.store.LookupIssuedCert(ctx, h.tenant, IssuingCAID(), info.SerialNumber); err != nil || found {
 		t.Fatalf("managed serial appeared on platform ledger: found=%t error=%v", found, err)
@@ -179,10 +210,10 @@ func TestServedSCEPAndCMPManagedEnrollment(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.SCEPIntuneChallenge{TrustAnchorsDER: [][]byte{anchor}}
-	challenge := func(nonce string) string {
+	challenge := func(nonce string, dns ...string) string {
 		now := time.Now().UTC()
 		return signedServedIntuneChallenge(t, challengeSigner, map[string]any{
-			"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(time.Minute).Unix(), "nonce": nonce, "device_name": device,
+			"iat": now.Add(-time.Minute).Unix(), "exp": now.Add(time.Minute).Unix(), "nonce": nonce, "device_name": device, "san_dns": dns,
 		})
 	}
 	cmpClient, cmpKey, cmpCSR := newSCEPClient(t, "client.devices.example.test")
@@ -246,6 +277,7 @@ func TestServedSCEPAndCMPManagedEnrollment(t *testing.T) {
 			t.Fatal(err)
 		}
 		verify(t, leaf)
+		owner := assignDeviceOwner(t, h, leaf, "ManagedScep")
 		// The device generates a new key and authenticates with its first
 		// certificate plus a new, independently validated MDM challenge.
 		_, newKey, nextCSR := newSCEPClientWithChallenge(t, device, challenge("renew-device-request"))
@@ -267,6 +299,66 @@ func TestServedSCEPAndCMPManagedEnrollment(t *testing.T) {
 			t.Fatalf("SCEP renewal did not return a new certificate: %v", err)
 		}
 		verify(t, renewed)
+		checkDeviceOwner(t, h, renewed, owner)
+		// sscep 0.10.0 signs with its prior certificate but sends PKCSReq
+		// even with -K and -O. Exercise another key change and a handoff.
+		handedOff := assignDeviceOwner(t, h, renewed, "ManagedSuccessor")
+		_, thirdKey, thirdCSR := newSCEPClientWithChallenge(t, device, challenge("renew-legacy"))
+		defer clear(thirdKey)
+		legacy, err := crypto.BuildSCEPRequest(thirdCSR, renewed, newKey, scepRARecipient(t, bundle), "managed-scep-3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacyRes, err := h.ts.Client().Post(h.ts.URL+"/scep?operation=PKIOperation", "application/x-pki-message", bytes.NewReader(legacy))
+		if err != nil {
+			t.Fatal(err)
+		}
+		legacyBody, _ := readAllClose(legacyRes)
+		if legacyRes.StatusCode != http.StatusOK {
+			t.Fatalf("signed PKCSReq with fresh challenge: %d", legacyRes.StatusCode)
+		}
+		third, err := crypto.ParseSCEPResponse(legacyBody, renewed, newKey)
+		if err != nil || bytes.Equal(renewed, third) {
+			t.Fatalf("signed PKCSReq replacement: %v", err)
+		}
+		verify(t, third)
+		checkDeviceOwner(t, h, third, handedOff)
+		checkDeviceOwner(t, h, leaf, owner)
+		refuse := func(label string, signer, signerKey []byte, dns []string) {
+			t.Helper()
+			_, wrongKey, wrongCSR := newSCEPClientWithChallengeDNS(t, device, challenge(label, dns...), dns)
+			defer clear(wrongKey)
+			build := crypto.BuildSCEPRenewalRequest
+			if label == "revoked-legacy" {
+				build = crypto.BuildSCEPRequest
+			}
+			wrong, err := build(wrongCSR, signer, signerKey, scepRARecipient(t, bundle), label)
+			if err != nil {
+				t.Fatal(err)
+			}
+			refused, err := h.ts.Client().Post(h.ts.URL+"/scep?operation=PKIOperation", "application/x-pki-message", bytes.NewReader(wrong))
+			if err != nil {
+				t.Fatal(err)
+			}
+			reason, _ := readAllClose(refused)
+			if refused.StatusCode != http.StatusForbidden || string(reason) != "scep: enrollment refused\n" {
+				t.Errorf("%s: wanted refusal, got HTTP %d", label, refused.StatusCode)
+			}
+		}
+		// All cases have fresh MDM challenges matching their CSR. None may use that
+		// challenge to renew as an unproven or no longer trusted identity.
+		refuse("bootstrap-signer", cert, key, nil)
+		refuse("extra-name", leaf, key, []string{"other.devices.example.test"})
+		info, err := certinfo.Inspect(leaf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.srv.newProtocolIssuer().RevokeProtocolLeaf(context.Background(), h.tenant, "scep", info.SHA256Fingerprint, info.SerialNumber, 1, leaf); err != nil {
+			t.Fatal(err)
+		}
+		refuse("revoked-device", leaf, key, nil)
+		refuse("revoked-legacy", leaf, key, nil)
+		checkDeviceOwner(t, h, renewed, handedOff)
 	})
 	t.Run("cmp", func(t *testing.T) {
 		req, err := crypto.BuildCMPRequest(cmpCSR, cmpClient, cmpKey, []byte("managed-cmp"), []byte("nonce-1234567890"))
@@ -303,10 +395,14 @@ func TestServedSCEPAndCMPManagedEnrollment(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/cmp", bytes.NewReader(msg)))
-			if rec.Code != want {
-				t.Fatalf("CMP renewal status %d, want %d", rec.Code, want)
+			// A refusal is a CMP error message in an HTTP 200 answer.
+			if rec.Code != http.StatusOK {
+				t.Fatalf("CMP renewal status %d, want %d", rec.Code, http.StatusOK)
 			}
 			if want != http.StatusOK {
+				if _, err := crypto.ParseCMPResponse(rec.Body.Bytes()); err == nil {
+					t.Fatal("CMP renewal was not refused")
+				}
 				return nil
 			}
 			renewed, err := crypto.ParseCMPResponse(rec.Body.Bytes())
@@ -315,7 +411,10 @@ func TestServedSCEPAndCMPManagedEnrollment(t *testing.T) {
 			}
 			return renewed
 		}
-		verify(t, renew("managed-cmp-2", http.StatusOK))
+		owner := assignDeviceOwner(t, h, leaf, "ManagedCmp")
+		renewed := renew("managed-cmp-2", http.StatusOK)
+		verify(t, renewed)
+		checkDeviceOwner(t, h, renewed, owner)
 		info, err := certinfo.Inspect(leaf)
 		if err != nil {
 			t.Fatal(err)
@@ -334,20 +433,18 @@ func TestServedESTMTLSManagedIssuer(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{EST: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant}}, func(d *Deps) { d.DefaultProfile = "managed-mtls" })
 	_, inter := newEnrollmentHierarchy(t, h, "clientAuth")
 	editor := seedScopedToken(t, h.store, h.tenant, "profiles:write", "profiles:read", "issuers:read", "issuers:write")
-	setIssuer := func(id string) {
+	setIssuer := func(version int, previous, id string) {
 		t.Helper()
 		spec := map[string]any{"allowed_protocols": []string{"est"}, "allowed_dns_suffixes": []string{"devices.example.test"}, "max_validity": "8h", "allowed_ekus": []string{"clientAuth"}}
 		if id != "" {
 			spec["managed_ca_id"] = id
 		}
-		status, _ := secretsReq(t, h, http.MethodPost, "/api/v1/profiles", editor, map[string]any{"name": "managed-mtls", "spec": spec})
-		if status != http.StatusCreated {
-			t.Fatalf("activate enrollment profile: %d", status)
-		}
+		changeEnrollmentIssuer(t, h, editor, "managed-mtls", version, previous, id, spec)
 	}
-	setIssuer(inter.ID)
+	setIssuer(1, "", inter.ID)
 	s := startESTMTLSScope(t, h)
 	leaf := s.enroll(t, "est.devices.example.test")
+	owner := assignDeviceOwner(t, h, leaf.der, "ManagedEst")
 	issuer := caCertDER(t, []byte(inter.CertificatePEM))
 	if err := crypto.VerifyLeafSignedByCA(leaf.der, issuer); err != nil {
 		t.Fatalf("initial: %v", err)
@@ -355,14 +452,15 @@ func TestServedESTMTLSManagedIssuer(t *testing.T) {
 	renew := func() {
 		t.Helper()
 		der := estEnroll(t, leaf.client, s.base+"simplereenroll", "", renewalCSR(t, leaf), http.StatusOK)
+		checkDeviceOwner(t, h, der, owner)
 		if err := crypto.VerifyLeafSignedByCA(der, issuer); err != nil || bytes.Equal(leaf.der, der) {
 			t.Fatalf("expected new leaf from original issuer: %v", err)
 		}
 	}
 	renew()
-	setIssuer("")
+	setIssuer(2, inter.ID, "")
 	s.refusedRenewal(t, "profile no longer selects this device issuer", leaf, h.tenant)
-	setIssuer(inter.ID)
+	setIssuer(3, "", inter.ID)
 	renew()
 	if err := h.srv.newProtocolIssuer().RevokeProtocolLeaf(t.Context(), h.tenant, "est", leaf.info.SHA256Fingerprint, leaf.info.SerialNumber, 1, leaf.der); err != nil {
 		t.Fatal(err)

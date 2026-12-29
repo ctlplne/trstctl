@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/cloudanswer"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/discovery/lbtls"
 	"trstctl.com/trstctl/internal/netsec"
@@ -261,7 +262,8 @@ func (r *Reader) call(ctx context.Context, params url.Values) ([]byte, error) {
 			Code string `xml:"Error>Code"`
 		}
 		_ = xml.Unmarshal(raw, &e)
-		return nil, &lbtls.HTTPStatusError{Status: resp.StatusCode, Diagnostic: fmt.Sprintf("awselb: %s: status %d %s (response body redacted)", params.Get("Action"), resp.StatusCode, e.Code)}
+		return nil, &lbtls.HTTPStatusError{Status: resp.StatusCode, Diagnostic: fmt.Sprintf("awselb: %s: status %d %s (response body redacted)", params.Get("Action"), resp.StatusCode, e.Code),
+			Reason: cloudanswer.Reason(resp.StatusCode, resp.Header, raw, []byte(req.Header.Get("Authorization")), []byte(req.Header.Get("X-Amz-Security-Token")))}
 	}
 	return raw, nil
 }

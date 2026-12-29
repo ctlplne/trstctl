@@ -39,8 +39,10 @@ services to stop hard-coding secrets.
 
 The control plane keeps the store off until an administrator enables it.
 From the same directory, with the same user and configuration as the running
-service, validate the proposed setting before restarting. If you normally
-supply a `--config` file, include it in the check.
+service, validate the proposed setting before restarting. If the service
+reads JSON, set `TRSTCTL_CONFIG_FILE` to the absolute path of that file in
+both the check environment and the service configuration. Environment
+settings override values from the file.
 
 ```sh
 TRSTCTL_SECRETS_ENABLE_API=true trstctl --check-config
@@ -131,6 +133,14 @@ today (see [Current limitations](../limitations.md) and
    marks its session revoked. Rehiring the member does not revive an earlier
    session, even if its start event is processed late.
 
+   A machine login needs the tenant: pass `--tenant <tenant-id>` or set
+   `TRSTCTL_TENANT` for the CLI, or send an `X-Tenant-ID` header with `curl`.
+   [Secrets](../features/secrets.md#example-the-jwt-method-on-one-computer-from-the-key-to-a-secret)
+   walks through a `jwt` login on one computer, from making the key to reading a
+   secret and withdrawing the access again. The workload's principal is
+   `jwt:<sub>`. To read a secret in a restricted environment it must first be made a
+   member of the project; until then that secret answers `404`.
+
    After granting a workload credential, explicitly choose **Secret to verify** on
    the Machine access page. The check uses that exact name and the new bearer,
    without the human session cookie. It never substitutes the first stored secret.
@@ -143,11 +153,24 @@ today (see [Current limitations](../limitations.md) and
    `secret.version.written` event. See [Secrets](../features/secrets.md).
 
    ```sh
-   curl -fsS --cacert "$TRSTCTL_CA_FILE" -X POST https://localhost:8443/api/v1/secrets/store/db/password \
+   curl -fsS --cacert "$TRSTCTL_CA_FILE" -X POST https://localhost:8443/api/v1/secrets/store \
      -H "Authorization: Bearer $TRSTCTL_TOKEN" \
      -H "Idempotency-Key: $(uuidgen)" \
      -H 'Content-Type: application/json' \
      -d '{"name":"db/password","value":"s3cr3t"}'
+   ```
+
+   The same step with the CLI. The file holds the real value, so keep it private and
+   delete it afterward:
+
+   ```sh
+   umask 077
+   cat > db-password.json <<'JSON'
+   {"name":"db/password","value":"s3cr3t"}
+   JSON
+   trstctl-cli --idempotency-key store-db-password-1 secrets store put -f db-password.json
+   rm db-password.json
+   trstctl-cli secrets store get db/password
    ```
 
    -> the secret is stored as version 1; reading it back returns the latest live
@@ -208,6 +231,14 @@ today (see [Current limitations](../limitations.md) and
      -H "Authorization: Bearer $TRSTCTL_TOKEN"
    ```
 
+   With the CLI, write each body to a private file and read with `--resolve true`:
+
+   ```sh
+   echo '{"name":"app/db/user","value":"payments"}' > app-db-user.json
+   trstctl-cli secrets store put -f app-db-user.json
+   trstctl-cli secrets store get app/db/dsn --resolve true
+   ```
+
    -> each create response contains metadata only; the final response expands the
    referenced value for this tenant. A circular reference is a `409` problem response
    with a `cycle` field.
@@ -229,6 +260,14 @@ today (see [Current limitations](../limitations.md) and
      -H "Idempotency-Key: $ROTATE_KEY" \
      -H 'Content-Type: application/json' \
      -d '{"value":"r0tat3d"}'
+   ```
+
+   The CLI equivalent replaces the value from a private file. It needs no `--force`,
+   because it adds a version and removes nothing:
+
+   ```sh
+   echo '{"value":"r0tat3d"}' > rotated.json
+   trstctl-cli --idempotency-key "$ROTATE_KEY" secrets store update db/password -f rotated.json
    ```
 
    -> if approvals are disabled, a new native-store version is recorded. If approvals
@@ -274,9 +313,35 @@ today (see [Current limitations](../limitations.md) and
    Payload shapes and the rotation-mode taxonomy are on the
    [Secrets feature page](../features/secrets.md).
 
-5. Read history or recover to a timestamp. Historical reads are explicit value reads,
-   and point-in-time recovery republishes the version that was current at `at` as the
-   next monotonic version.
+   Rotating a database login has one trap. A static PostgreSQL rotation writes the
+   new value as a complete connection URL (`postgres://user:password@host/db`) and
+   alternates between two accounts, so the user name changes as well as the
+   password. Seed the secret with a connection URL, not a bare password, or the
+   preview blocks the rotation until you accept the change of form. The feature page
+   has the full
+   [PostgreSQL example](../features/secrets.md#example-a-postgresql-secret-that-rotates-between-two-accounts):
+   the provider entry, the preview fields, what the application must do when the value
+   changes, and a schedule. With the CLI:
+
+   ```sh
+   echo '{"key":"db/orders","provider":"orders","old_ref":"orders_app_a"}' > rotate.json
+   trstctl-cli secrets rotations preview -f rotate.json
+   trstctl-cli secrets rotations run -f rotate.json
+   trstctl-cli secrets rotations get <command_id>
+   ```
+
+   A schedule needs no scheduler of your own: the leader runs due schedules every
+   `secrets.rotation_scheduler_interval` (default one minute). Set
+   `secrets.rotation_scheduler_enabled` to `false` only if you call
+   `POST /api/v1/secrets/rotation-schedules/run-due` yourself. If a rotation
+   cannot move forward, `secrets rotations get` shows `last_failure_cause`,
+   `attempts` and `next_attempt_at`.
+
+5. Read history or recover. The history lists each version with when it was written, by
+   whom and by what (a person, a rotation, a recovery or an import), without values;
+   reading one version's value is an explicit value read. Recovery republishes a version
+   you name (`{"version": 1}`) or the one that was current at `at` as the next monotonic
+   version.
 
    ```sh
    curl -fsS --cacert "$TRSTCTL_CA_FILE" "https://localhost:8443/api/v1/secrets/store/history/db/password?version=1" \
@@ -287,6 +352,15 @@ today (see [Current limitations](../limitations.md) and
      -H "Idempotency-Key: $(uuidgen)" \
      -H 'Content-Type: application/json' \
      -d '{"at":"2026-06-25T12:00:00Z"}'
+   ```
+
+   With the CLI. Recovery rewrites the current value, so the CLI asks for `--force`:
+
+   ```sh
+   trstctl-cli secrets store history db/password              # versions, times, writers
+   trstctl-cli secrets store history db/password --version 1  # one value
+   echo '{"version":1}' > recover.json
+   trstctl-cli secrets store recover db/password -f recover.json --force
    ```
 
    -> the recovered value becomes the latest version; metadata and audit records do not
@@ -315,13 +389,13 @@ today (see [Current limitations](../limitations.md) and
    after the child exits.
 
    ```sh
-   trstctl-cli run --secret DB_PASSWORD=db/password -- env
+   trstctl-cli run --secret DB_PASSWORD=db/password -- ./payments-api
    trstctl-cli run --resolve --secret DATABASE_URL=app/db/dsn -- ./payments-api
    ```
 
-   -> `env` is useful only in an isolated lab because it prints the child
-   environment. In production, point `run` at the application process itself and
-   never use a debug command that dumps environment variables into logs. If access
+   Replace `./payments-api` with your trusted application. Verify it can use
+   the new credential, for example by reading a test row. Keep environment
+   variables out of debug output and logs. If access
    fails, correct the named secret, reference, tenant, or permission and retry the
    reviewed plan. If the secret version changed, review again before execution.
 
@@ -371,6 +445,12 @@ today (see [Current limitations](../limitations.md) and
    curl -fsS --cacert "$TRSTCTL_CA_FILE" -X POST https://localhost:8443/api/v1/secrets/leases/<lease-id>/revoke \
      -H "Authorization: Bearer $TRSTCTL_TOKEN" \
      -H "Idempotency-Key: $(uuidgen)"
+
+   # The same three steps with the CLI. Revoking ends the credential, so it needs --force.
+   trstctl-cli secrets leases get <lease-id>
+   echo '{"extend_seconds":900}' > renew.json
+   trstctl-cli secrets leases renew <lease-id> -f renew.json
+   trstctl-cli secrets leases revoke <lease-id> --force
    ```
 
    -> catalog and preview responses contain no secret reference or credential value;
@@ -425,7 +505,7 @@ today (see [Current limitations](../limitations.md) and
    pipeline and the public leaf is projected into certificate inventory. See
    [Secrets](../features/secrets.md).
 
-   In the console, open **Secrets → Engines → Certificate request**. The three-step
+   In the console, open **Secrets → Automatic secret sources → Certificate request**. The three-step
    journey first configures custody/name/lifetime, then asks the server to review the
    exact CA, profile, key, revocation, audit, effects, recovery, and verification plan
    without signing or writing. Only a ready, unchanged plan enables **Issue reviewed
@@ -491,6 +571,9 @@ today (see [Current limitations](../limitations.md) and
      --data-binary @share-create.json
    ```
 
+   The CLI does the same from the same file:
+   `trstctl-cli --idempotency-key share-one-off-1 secrets shares create -f share-create.json`.
+
    -> the API returns the bearer token once. The server stores only the token hash and
    the sealed value, so the share survives an API restart but a database reader still
    cannot redeem it. If the response is interrupted, repeat the exact create request
@@ -512,6 +595,18 @@ today (see [Current limitations](../limitations.md) and
      -d '{"token":"<returned-token>"}'
    ```
 
+   The CLI equivalent, run by the colleague with their own credentials:
+
+   ```sh
+   echo '{"token":"<returned-token>"}' > redeem.json
+   trstctl-cli --idempotency-key "$SHARE_REDEEM_KEY" secrets shares redeem -f redeem.json
+   ```
+
+   The colleague signs in as themselves (a person or an API token with `secrets:read`
+   in the same tenant) and uses a `SHARE_REDEEM_KEY` of their own, not the key the
+   creator used. A second redemption of the same token answers `404`; retrying with
+   the same key returns the first answer again.
+
    -> a new redemption consumes the share once; another new request fails. If the
    response is interrupted, retry the identical authenticated request with its
    original `Idempotency-Key` to recover the original value. The console offers
@@ -530,7 +625,8 @@ today (see [Current limitations](../limitations.md) and
    current control plane. A deployment administrator first adds a tenant-bound
    `secret_integrations.sync_targets` entry to the [deployment configuration](../configuration.md#secrets-credentials-at-rest),
    supplies its provider-specific fields and `file:` or `secret://` credential
-   references, and restarts the control plane. The Secrets console then lists that
+   references (the [sync target fields](../configuration.md#sync-target-fields-by-kind)
+   list each kind's fields with an example), and restarts the control plane. The Secrets console then lists that
    configured target. Operations → **Where credentials are installed** manages
    certificate deployment connectors; it does not register secret sync targets.
 
@@ -567,9 +663,12 @@ today (see [Current limitations](../limitations.md) and
 
 12. Scan a repository or CI workspace for committed secrets. Run
     `tools/gitleaks/install.sh` during image build or host provisioning to install the
-    checksum-verified Gitleaks `v8.27.2` release tarball, then set
+    checksum-verified Gitleaks `v8.27.2` release tarball (the script is in the source
+    repository, not in the release archive; with the archive, download that Gitleaks
+    release from the Gitleaks project and check it against its published checksum), then set
     `TRSTCTL_SECRETS_GITLEAKS_BIN` to that binary's absolute path outside every
-    scan root. The served scan uses the pinned default rule set (`213` rules),
+    scan root. The served scan uses the pinned default rule set (`213` rules) plus
+    trstctl's own `6`, so a default scan reports `rules_active: 219`. It
     redacts the match, and records only
     rule/file/line/fingerprint metadata into discovery and graph. In the Secrets
     console, **Start a scan** focuses the exact path and mode form. Continuous
@@ -577,8 +676,11 @@ today (see [Current limitations](../limitations.md) and
     source picker does not register a repository webhook.
 
    ```sh
+   # The path must lie inside <scan root>/<tenant ID>/, where <scan root> is an entry
+   # of secrets.scan_roots. A path such as "." is refused with "path is outside the
+   # configured scan roots". Check the code out under that directory first.
    cat > secret-scan.json <<'JSON'
-   {"path":"."}
+   {"path":"/var/lib/trstctl/scan/<tenant-id>/payments-api"}
    JSON
    trstctl-cli secrets scans preview -f secret-scan.json
    # Put the returned request_fingerprint in preview_fingerprint, then execute.
@@ -586,7 +688,7 @@ today (see [Current limitations](../limitations.md) and
    trstctl-cli --idempotency-key ci-secret-scan-1 secrets scans run -f reviewed-secret-scan.json
 
    cat > deep-secret-scan.json <<'JSON'
-   {"path":".","mode":"git_history","custom_rules_path":"./gitleaks-custom-rules.toml"}
+   {"path":"/var/lib/trstctl/scan/<tenant-id>/payments-api","mode":"git_history","custom_rules_path":"/var/lib/trstctl/scan/<tenant-id>/gitleaks-custom-rules.toml"}
    JSON
    trstctl-cli --idempotency-key ci-secret-scan-deep-1 secrets scans run -f deep-secret-scan.json
 

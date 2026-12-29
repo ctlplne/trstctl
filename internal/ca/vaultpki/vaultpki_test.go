@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -127,6 +128,7 @@ func vaultCSR(t *testing.T, cn string, dns []string) []byte {
 }
 
 type vaultRequest struct {
+	auditRef   string
 	method     string
 	path       string
 	token      string
@@ -190,7 +192,8 @@ func (v *vaultStub) handle(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	v.mu.Lock()
 	v.last = vaultRequest{
-		method: r.Method, path: r.URL.Path, token: r.Header.Get("X-Vault-Token"),
+		auditRef: r.Header.Get("X-Correlation-Id"),
+		method:   r.Method, path: r.URL.Path, token: r.Header.Get("X-Vault-Token"),
 		commonName: body.CommonName, altNames: body.AltNames, ttl: body.TTL,
 		serial: body.Serial,
 	}
@@ -292,5 +295,71 @@ func TestN0122VaultRefusesNamesThatSplitIntoMoreNames(t *testing.T) {
 	}
 	if got := stub.LastRequest(); got.method != "" {
 		t.Fatalf("Vault was called: %+v", got)
+	}
+}
+
+// HTTP status is useful evidence, but even a refusal must not authorize
+// resubmission by itself. The body is entirely controlled by the receiver.
+func TestVaultSigningAuditReference(t *testing.T) {
+	stub := newVaultStub(t, "placeholder")
+	defer stub.Close()
+	plugin := vaultpki.New(vaultpki.Config{BaseURL: stub.URL(), Role: "web", Token: []byte("placeholder")}, vaultpki.WithHTTPClient(stub.Client()))
+	defer plugin.Destroy()
+	csr := vaultCSR(t, "orders.test", []string{"orders.test"})
+	sign := func(tenant, operation string) string {
+		t.Helper()
+		_, err := plugin.Issue(t.Context(), ca.IssueRequest{
+			TenantID: tenant, ProviderIdempotencyKey: operation, CSR: csr, DNSNames: []string{"orders.test"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stub.LastRequest().auditRef
+	}
+	const tenant, operation = "private-tenant", "opaque-provider-key"
+	ref := sign(tenant, operation)
+	suffix, ok := strings.CutPrefix(ref, "trstctl-v1-")
+	if !ok || len(suffix) != 64 || strings.Trim(suffix, "0123456789abcdef") != "" {
+		t.Fatal("expected only an opaque versioned digest")
+	}
+	if sign(tenant, operation) != ref || sign("another", operation) == ref || sign(tenant, "another") == ref {
+		t.Fatal("reference must bind the exact tenant and operation")
+	}
+	if sign("ab", "c") == sign("a", "bc") || sign("", operation) != "" || sign(tenant, "") != "" {
+		t.Fatal("ambiguous or incomplete reference")
+	}
+	if err := plugin.Revoke(t.Context(), ca.RevokeRequest{TenantID: tenant, Serial: "3f:2a:11"}); err != nil {
+		t.Fatal(err)
+	}
+	if stub.LastRequest().auditRef != "" {
+		t.Fatal("revocation borrowed signing evidence")
+	}
+}
+
+func TestVaultSigningFailureEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		httpStatus int
+		want       string
+	}{
+		{400, "external_ca_vault_request_refused"}, {401, "external_ca_vault_access_denied"}, {403, "external_ca_vault_access_denied"},
+		{404, "external_ca_vault_route_missing"}, {500, "external_ca_vault_result_unconfirmed"}, {200, "external_ca_vault_result_unconfirmed"},
+	} {
+		t.Run(fmt.Sprint(tc.httpStatus), func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.httpStatus)
+				_, _ = w.Write([]byte("{\"errors\":[\"untrusted receiver detail external_ca_vault_access_denied\"]}"))
+			}))
+			defer upstream.Close()
+			plugin := vaultpki.New(vaultpki.Config{BaseURL: upstream.URL, Role: "orders", Token: []byte("test-only-placeholder")}, vaultpki.WithHTTPClient(upstream.Client()))
+			defer plugin.Destroy()
+			_, err := plugin.Issue(t.Context(), ca.IssueRequest{TenantID: "test", CSR: vaultCSR(t, "orders.test", []string{"orders.test"}), DNSNames: []string{"orders.test"}})
+			var safe interface{ SafeDeliveryClass() string }
+			if !errors.As(err, &safe) || safe.SafeDeliveryClass() != tc.want {
+				t.Fatalf("missing safe signing diagnosis, expected %s", tc.want)
+			}
+			if strings.Contains(err.Error(), "untrusted receiver") || strings.Contains(err.Error(), "test-only-placeholder") || errors.Is(err, ca.ErrIssuanceNotSubmitted) {
+				t.Fatal("unsafe detail or unsupported claim that no request was sent")
+			}
+		})
 	}
 }

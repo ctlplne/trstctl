@@ -460,6 +460,7 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	// C0463 adds `ssh krl adoptions`, `adoption` and `reset` (921).
 	// `certificates new-request` creates a composite ML-DSA key and request locally (922).
 	// C0374 adds `code-signing keys detach-certificate` (923).
+	// `discovery sources update` changes a saved source (924).
 	// C0385 adds the three `attestation-challenge` commands (926).
 	// The tenant single-operator setting adds `tenant single-operator get` and `set` (928).
 	// Tenant-held provider permissions add `tenant provider-permissions get` and `set` (930).
@@ -499,8 +500,60 @@ func cliCommandSet(t *testing.T) map[string]bool {
 	if !out["cbom sync-ticket"] || !out["cbom ticket-sync"] {
 		t.Fatal("missing ticket synchronization or receipt command")
 	}
-	if len(out) != 955 {
-		t.Fatalf("CLI commands = %d, want 955", len(out))
+	for _, command := range []string{"notifications accept", "notifications handoff", "notifications resolve", "connectors deliveries retry"} {
+		if !out[command] {
+			t.Fatalf("missing operator response command %q", command)
+		}
+	}
+	for _, command := range []string{"owners expiry-coverage show", "owners expiry-coverage set"} {
+		if !out[command] {
+			t.Fatalf("missing expiry coverage command %q", command)
+		}
+	}
+	for _, command := range []string{"connector target installation-preview", "connector target installation-check", "connector target installation-status"} {
+		if !out[command] {
+			t.Fatalf("missing installed-certificate handoff command %q", command)
+		}
+	}
+	// The offline `compliance evidence-pack verify` raised it to 965, and
+	// `compliance report-schedules run` to 968, on the compliance reporting row. The
+	// person's own access requests, their withdrawal and their own profile make 971; listing the people who signed in through a provider and ending their sessions make 973.
+	// The restore notice's two commands and `revocation compare` make 976, and the
+	// code-signing key list, disable and enable make 979, withdrawing an approval request 980, and getting a key's certificate from a CA 981. The CA behind SCEP and the certificates without a revocation address make 983, the list of open terminals 984. The host agents that serve SPIFFE workloads make 985, ending an agent's job 986, closing sites and the auditor's list 988, the list of declared discovery segments 989, and cancelling an upgrade campaign 990, and ending a halted migration run 991. The people an owner record names are asked and answer with four more, which make 995, and listing what a CA signed for keys held outside trstctl makes 996. Changing the profile of an identity makes 997.
+	// Reading what Home names first makes 998, previewing the bindings of many sites and closing a ticket 1000, changing a discovery source 1001, changing a privileged target 1002, and moving everything one CA issued 1009.
+	// Listing the ServiceNow and Jira tickets and closing one make 1011, trying a rotation's retirement again 1012, and checking an external CA 1013.
+	// Listing, registering, releasing and withdrawing agents, with the withdrawal
+	// preview, make 1018, and testing a trust source 1019. The provider's overview of every
+	// customer and an erasure receipt make 1021. The four Workload API identity commands and
+	// the delegation build command make 1026. Handing sites over and listing the handed-over
+	// ones make 1028. Opening and ending a provider's work session, the directory check and the
+	// leaver make 1032. Taking certificates back, revoking a serial of a private CA and
+	// refusing a proposed rule make 1035. Taking a handed-over site back makes 1036. A person's
+	// own access keys and the rule for them make 1041. Taking services of a compromise run
+	// back, revoking what it replaced and removing the anchors of that CA make 1044. Reading
+	// every change of a provider's work session makes 1045. Asking a CA for a renewal window
+	// now makes 1046. Listing, putting back and handing over changed host files make 1049.
+	// Making and exchanging a code-signing key make 1051. Trying a rule on past requests,
+	// reading how the installation is governed and verifying a saved review result make 1054.
+	// Deleting a discovery source, and listing and removing what was written into accounts,
+	// make 1058. Listing, opening, showing and closing an incident of compromise make 1062,
+	// listing the reconciled offline emergency certificates 1063 and publishing the last
+	// revocation list of a CA 1064. The DNS names of a provider's customer make 1069.
+	// The estate commands make 1088.
+	// The fetch list, confirmation and card preview make 1091. Taking on a customer (its
+	// sign-in, proof, first administrator and staff) makes 1108. Asking for the revocation of
+	// an emergency certificate makes 1109. The ServiceNow sync makes 1121,
+	// the cases for privileged access, with the offline check of an export, 1139,
+	// listing and revoking what is left of a move to another CA 1141, the recurring access
+	// reviews 1158, central policy for several installations 1188, the migration
+	// across forests, with the offline check of its evidence, 1209, reading one rule
+	// version 1210, ordered rollouts 1225, checking a delegated call (offline and
+	// online) and waiting for an issuance 1228, the offline checks of a recording and
+	// of a feed's copy 1230, the three sign-in check commands 1233, and
+	// allowing and withdrawing a software key 1235.
+	// Keys in an appliance's HSM: listing, the support table and marking one removed 1238.
+	if len(out) != 1238 {
+		t.Fatalf("CLI commands = %d, want 1238", len(out))
 	}
 	return out
 }

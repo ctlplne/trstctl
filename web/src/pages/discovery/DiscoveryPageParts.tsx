@@ -1,6 +1,89 @@
 import { StatusBadge } from "@/components/StatusBadge";
 import { translateNow } from "@/i18n/I18nProvider";
-import type { DiscoveryMonitoring } from "@/lib/api";
+import { useMemo } from "react";
+import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
+import { api, ApiError, type DiscoveryFinding, type DiscoveryMonitoring, type Identity, type Owner } from "@/lib/api";
+import { useApiQuery, useQueryClient } from "@/lib/query";
+
+// The picker is a first page. Resolve only linked identities missing from it,
+// with bounded concurrency and no requests based on scanner-supplied metadata.
+async function linkedIdentities(ids: string[], signal: AbortSignal): Promise<Identity[]> {
+  const found: Identity[] = [];
+  let next = 0;
+  async function read() {
+    while (next < ids.length) {
+      signal.throwIfAborted();
+      const id = ids[next++];
+      try {
+        const identity = await api.getIdentity(id);
+        if (identity.id === id) found.push(identity);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) continue;
+        next = ids.length;
+        throw err;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, ids.length) }, read));
+  return found;
+}
+
+const noIdentities: Identity[] = [];
+const noOwners: Owner[] = [];
+
+export function useFindingDirectory(findings: DiscoveryFinding[], active: boolean) {
+  const { user } = useAuth();
+  const client = useQueryClient();
+  const scope = [user?.tenant_id, user?.subject, user?.permissions];
+  const canReadIdentities = active && hasPermission(user, "identities:read");
+  const canReadOwners = active && hasPermission(user, "owners:read") && canReadIdentities;
+  const identitiesKey = ["identities", "discovery", ...scope];
+  const ownerKey = ["owners", "discovery", ...scope];
+  const initial = useApiQuery(identitiesKey, () => api.identities(), { enabled: canReadIdentities, retry: false });
+  const directory = useApiQuery(ownerKey, ({ signal }) => api.owners({ signal }), { enabled: canReadOwners, retry: false });
+  const first = canReadIdentities && !initial.error && initial.data ? initial.data : noIdentities;
+  const missing = useMemo(() => {
+    const ids = new Set(first.map((item) => item.id));
+    const linked = new Set<string>();
+    for (const finding of findings) {
+      const id = finding.managed_identity_id;
+      if (id && !ids.has(id)) linked.add(id);
+    }
+    return [...linked].sort();
+  }, [first, findings]);
+  const extra = useApiQuery([...identitiesKey, missing], ({ signal }) => linkedIdentities(missing, signal), {
+    enabled: canReadIdentities && !!initial.data && !initial.error && missing.length > 0,
+    gcTime: 0,
+    retry: false,
+  });
+  const additional = canReadIdentities && initial.data && !initial.error && !extra.error && extra.data ? extra.data : noIdentities;
+  const identities = useMemo(() => [...first, ...additional], [first, additional]);
+  const owners = canReadOwners && !directory.error && directory.data ? directory.data : noOwners;
+  const byIdentity = useMemo(() => new Map(identities.map((item) => [item.id, item])), [identities]);
+  const byOwner = useMemo(() => new Map(owners.map((item) => [item.id, item])), [owners]);
+  const linkedOwner = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const identity of identities) {
+      const owner = byOwner.get(identity.owner_id);
+      if (owner) names.set(identity.id, owner.name);
+    }
+    return names;
+  }, [identities, byOwner]);
+  function remember(created: Identity) {
+    client.setQueryData<Identity[]>(identitiesKey, (current) => [created, ...(current ?? []).filter((item) => item.id !== created.id)]);
+  }
+  return {
+    identities,
+    owners,
+    linkedOwner,
+    byIdentity,
+    byOwner,
+    remember,
+    error: !!(initial.error || directory.error || extra.error),
+    refresh: () => Promise.all([client.invalidateQueries({ queryKey: identitiesKey }), client.invalidateQueries({ queryKey: ownerKey })]),
+  };
+}
 
 type DiscoveryMonitoringSource = DiscoveryMonitoring["sources"][number];
 

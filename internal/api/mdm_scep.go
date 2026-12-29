@@ -492,8 +492,8 @@ func decodeMDMSCEPPolicyRequest(r *http.Request) (mdmSCEPPolicyRequest, error) {
 		return mdmSCEPPolicyRequest{}, errStatus(http.StatusBadRequest, "MDM SCEP policies accept reference fields, not inline secret values")
 	}
 	var req mdmSCEPPolicyRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return mdmSCEPPolicyRequest{}, errStatus(http.StatusBadRequest, "invalid MDM SCEP policy request")
+	if err := decodeStrictRaw(r.Context(), raw, &req); err != nil {
+		return mdmSCEPPolicyRequest{}, errStatus(http.StatusBadRequest, "invalid MDM SCEP policy request: "+err.Error())
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.Provider = strings.TrimSpace(req.Provider)
@@ -627,7 +627,7 @@ func (a *API) mdmSCEPTelemetry(ctx context.Context, tenantID string) (mdmSCEPTel
 				if err != nil {
 					return out, 0, err
 				}
-				err = a.log.ReplayTenantTypesThrough(ctx, tenantID, scope.first, through,
+				err = a.log.ReplayTenantTailThrough(ctx, tenantID, scope.first, through,
 					[]string{"mdm.intune_scep_challenge", "mdm.intune_scep_challenge.replay_rejected"}, func(ev events.Event) error {
 						a.mdmTelemetryMemo.scannedEvents.Add(1)
 						return foldMDMSCEPTelemetryEvent(&out, tenantID, ev)
@@ -642,7 +642,7 @@ func (a *API) mdmSCEPTelemetry(ctx context.Context, tenantID string) (mdmSCEPTel
 					if from < scope.first {
 						from = scope.first
 					}
-					return a.log.ReplayTenantTypesThrough(ctx, tenantID, from, through,
+					return a.log.ReplayTenantTailThrough(ctx, tenantID, from, through,
 						[]string{"mdm.intune_scep_challenge", "mdm.intune_scep_challenge.replay_rejected"}, visit)
 				},
 				Fold: func(state *mdmSCEPTelemetryResponse, ev events.Event) error {

@@ -237,6 +237,7 @@ function PolicyForm({ credential, busy, onCancel, onSubmit }: FormProps) {
         max_orders: Number.isFinite(quota) && quota > 0 ? quota : 0,
         not_after: notAfter ? new Date(notAfter).toISOString() : undefined,
         profile: profile.trim() || undefined,
+        edit_revision: credential.edit_revision,
       }),
     );
   };

@@ -39,6 +39,15 @@ func TestServedPolicyVersionActivationAndRollbackTRACE006(t *testing.T) {
 		t.Fatalf("issue before live activation = %d, want 200 from boot policy; body=%s", status, body)
 	}
 
+	// A rule of another package would compile and then refuse everything, so it is not taken.
+	for _, path := range []string{"/api/v1/policy/versions", "/api/v1/policy/try-past"} {
+		status, raw := secretsReqKey(t, h, http.MethodPost, path, policyTok, "trace-006-other-package",
+			map[string]any{"module": "package trstctl.lifecycle\n\ndefault allow := true\n"})
+		if status != http.StatusBadRequest || !bytes.Contains(raw, []byte("package trstctl.policy")) {
+			t.Fatalf("%s with a rule of another package = %d %s", path, status, raw)
+		}
+	}
+
 	createBody := map[string]any{
 		"kind":          "lifecycle",
 		"description":   "Deny issue during emergency change freeze",

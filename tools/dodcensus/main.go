@@ -87,6 +87,7 @@ type BuildProfile struct {
 	RuntimeRunnerImage string             `json:"-"`
 	RuntimeScratchDir  string             `json:"-"`
 	RuntimeBroker      *substrateBroker   `json:"-"`
+	testSyntax         *runtimeSyntaxCache
 }
 
 // RuntimeRunnerProof pins the native execution environment used when the
@@ -474,7 +475,13 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if cacheDir == "" {
 		cacheDir = filepath.Join(os.TempDir(), "trstctl-dodcensus-gocache")
 	}
-	report, err := evaluate(ctx, repo, manifest, osRunner{CacheDir: cacheDir, LinuxRunner: newLinuxRuntimeExecutor()}, sel)
+	runner := newLinuxRuntimeExecutor()
+	defer func() {
+		if err := runner.release(repo); err != nil {
+			_, _ = fmt.Fprintf(stderr, "dodcensus: runner cleanup: %v\n", err)
+		}
+	}()
+	report, err := evaluate(ctx, repo, manifest, osRunner{CacheDir: cacheDir, LinuxRunner: runner}, sel)
 	if err != nil {
 		if errors.Is(err, errSelectionNoMatch) {
 			_, _ = fmt.Fprintln(stderr, "dodcensus: selection matches no exact manifest entry")
@@ -553,6 +560,12 @@ func loadManifest(path string) (Manifest, error) {
 	}
 	if err := validateManifest(manifest); err != nil {
 		return Manifest{}, fmt.Errorf("validate manifest %s: %w", path, err)
+	}
+	// Each manifest owns its syntax cache. Only parsed source is shared.
+	syntax := &runtimeSyntaxCache{}
+	for name, profile := range manifest.BuildProfiles {
+		profile.testSyntax = syntax
+		manifest.BuildProfiles[name] = profile
 	}
 	return manifest, nil
 }

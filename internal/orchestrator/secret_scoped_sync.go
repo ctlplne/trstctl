@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -42,8 +44,26 @@ func (o *Orchestrator) RecordSecretScopedSyncReconciled(ctx context.Context, ten
 }
 
 // ReportSecretDelivery records a consumer's delivery report (A238).
-func (o *Orchestrator) ReportSecretDelivery(ctx context.Context, tenantID string, reported projections.SecretDeliveryReported) error {
-	return o.emitSecretProjectEvent(ctx, tenantID, projections.EventSecretDeliveryReported, reported)
+func (o *Orchestrator) ReportSecretDelivery(ctx context.Context, tenantID string, reported projections.SecretDeliveryReported, writer bool) error {
+	reported.KeepFirstReporter = true
+	data, err := json.Marshal(reported)
+	if err != nil {
+		return err
+	}
+	names := make([]string, len(reported.Items))
+	for i, item := range reported.Items {
+		names[i] = item.Name
+	}
+	return o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+		if err := o.store.LockSecretDeliveryLabelTx(ctx, tx, tenantID, reported.Consumer); err != nil {
+			return err
+		}
+		if err := o.store.CheckSecretDeliveryClaimTx(ctx, tx, tenantID, reported.Consumer, reported.ReportedBy, names, writer); err != nil {
+			return err
+		}
+		var stored events.Event
+		return o.emitPreparedTx(ctx, tx, events.Event{TenantID: tenantID, Type: projections.EventSecretDeliveryReported, Data: data}, false, &stored)
+	})
 }
 
 // RecordSecretScopedSyncApplied records an applied plan under its stable event
@@ -62,4 +82,15 @@ func (o *Orchestrator) RecordSecretScopedSyncApplied(ctx context.Context, tenant
 		return applied, fmt.Errorf("%w: a different scoped sync apply holds this plan's event", store.ErrIdempotencyConflict)
 	}
 	return applied, nil
+}
+
+// RequestSecretCopyRemoval records, under a stable event ID, that one copy at a target is
+// to be deleted; its projection queues the delete.
+func (o *Orchestrator) RequestSecretCopyRemoval(ctx context.Context, tenantID, eventID string, requested projections.SecretCopyRemovalRequested) error {
+	data, err := json.Marshal(requested)
+	if err != nil {
+		return err
+	}
+	_, err = o.emitPrepared(ctx, events.Event{ID: eventID, Type: projections.EventSecretCopyRemovalRequested, TenantID: tenantID, Data: data})
+	return err
 }

@@ -43,6 +43,24 @@ func (p LeafPreparation) validatedSerial() (*big.Int, error) {
 	return new(big.Int).SetBytes(p.Serial), nil
 }
 
+// ReuseWindow is how long after its anchor this preparation is still worth
+// signing: two thirds of the time it leaves the certificate, the point at which
+// the lifecycle scheduler replaces one. A preparation fixes the certificate's
+// dates, so a retry much later than that would sign a certificate that is
+// already due for renewal, or already expired. It is 0 when the profile and TTL
+// leave no usable validity, which signing itself refuses with the reason.
+func (p LeafPreparation) ReuseWindow(ttl time.Duration, prof LeafProfile) time.Duration {
+	anchor := p.ValidityAnchor.UTC()
+	_, notAfter, err := leafValidityBounds(anchor, ttl, prof.MaxValidity)
+	if err != nil {
+		return 0
+	}
+	return notAfter.Sub(anchor) * 2 / 3
+}
+
+// SerialHex is the serial as certificates and the inventory write it.
+func (p LeafPreparation) SerialHex() string { return new(big.Int).SetBytes(p.Serial).Text(16) }
+
 // SignLeafFromCSRWithPreparation retains the exact validity anchor and serial
 // across receiver retries. CSR, issuer, profile and returned-signature validation
 // are the same as the ordinary leaf constructor; no policy gate is bypassed.

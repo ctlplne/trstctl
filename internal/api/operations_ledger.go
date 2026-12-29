@@ -295,7 +295,7 @@ func (a *API) operationVisible(r *http.Request, principal authz.Principal, tenan
 		return principal.Can(authz.SecretsRead, scope)
 	case "approval":
 		permission, ok := approvalRecordPermission(row.SubjectKind, row.Detail)
-		return ok && a.approvalPermissionAuthorized(r, principal, tenantID, permission)
+		return ok && a.approvalReadable(r, principal, tenantID, permission)
 	case "agent_job":
 		return principal.Can(authz.AgentsRead, scope)
 	case "access_session_revocation":

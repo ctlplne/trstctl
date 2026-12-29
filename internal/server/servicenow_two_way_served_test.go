@@ -101,6 +101,14 @@ func (s *p13ServiceNow) handler(t *testing.T) http.Handler {
 				}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"result": rows})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/now/table/incident/"):
+			for _, record := range s.incidents {
+				if record["sys_id"] == strings.TrimPrefix(r.URL.Path, "/api/now/table/incident/") {
+					_ = json.NewEncoder(w).Encode(map[string]any{"result": record})
+					return
+				}
+			}
+			w.WriteHeader(http.StatusNotFound)
 		case r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/now/table/incident/"):
 			id := strings.TrimPrefix(r.URL.Path, "/api/now/table/incident/")
 			var body map[string]string

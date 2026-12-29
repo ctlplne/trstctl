@@ -86,7 +86,7 @@ func (h *caHierarchyService) RevokeAuthority(ctx context.Context, tenantID, caID
 	}
 	client := h.signer.Client()
 	if client == nil {
-		return api.CAAuthorityRevocation{}, api.ErrCAHierarchyUnavailable
+		return api.CAAuthorityRevocation{}, errSignerAway
 	}
 	var result api.CAAuthorityRevocation
 	err = h.store.WithTenantEvent(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {

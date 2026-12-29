@@ -16,6 +16,7 @@
 # Web UI dependencies are never committed.
 /web/node_modules/
 /web/coverage/
+/web/*.tsbuildinfo
 
 # Keep Java SDK sources trackable even if a local exclude pattern overmatches
 # the com/trstctl package path.
@@ -124,3 +125,5 @@ CLAUDE.md
 /deploy/supply-chain/evidence/
 /docs/evidence/
 /qa-runs/
+/web/.build-report/
+/web/.vite/

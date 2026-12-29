@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	embeddedpostgres "trstctl.com/trstctl/third_party/embedded-postgres"
 
 	"trstctl.com/trstctl/internal/api"
@@ -140,6 +142,7 @@ func TestServedPAMJITBrokersPostgresAndSSHWithAuditAndExpiry(t *testing.T) {
 	if pg.ID == "" || pg.TargetType != "postgres" || pg.Status != "active" || pg.Postgres == nil || pg.Postgres.DSN == "" {
 		t.Fatalf("postgres PAM response = %+v", pg)
 	}
+	t.Logf("PostgreSQL lifetime remaining at API return: %s", time.Until(pg.ExpiresAt))
 	status, body := secretsReq(t, h, http.MethodGet, "/api/v1/access/sessions/"+pg.ID, admin, nil)
 	if status != http.StatusOK {
 		t.Fatalf("postgres PAM readback status=%d; body=%s", status, body)
@@ -160,6 +163,7 @@ func TestServedPAMJITBrokersPostgresAndSSHWithAuditAndExpiry(t *testing.T) {
 	if !strings.HasPrefix(pg.Postgres.Username, "trstctl_pam_") {
 		t.Fatalf("postgres PAM username = %q", pg.Postgres.Username)
 	}
+	t.Logf("PostgreSQL lifetime remaining at first connect: %s", time.Until(pg.ExpiresAt))
 	assertPAMPostgresAccess(t, pg.Postgres.DSN, pgDSN, true)
 	if nativeExpiry := pamPostgresRoleValidUntil(t, pgDSN, pg.Postgres.Username); nativeExpiry.After(pg.ExpiresAt.Add(time.Second)) {
 		t.Fatalf("PostgreSQL role natively valid until %s, after PAM session deadline %s", nativeExpiry, pg.ExpiresAt)
@@ -216,6 +220,7 @@ func TestServedPAMJITBrokersPostgresAndSSHWithAuditAndExpiry(t *testing.T) {
 	// Exercise the positive path before replay and database assertions consume
 	// the lease. Native sshd startup and a first handshake can be slow under
 	// race/coverage on a loaded host; expiry is asserted below at ValidBefore.
+	checkSSHUserPermissions(t, ssh.SSH.Certificate, map[string]string{"permit-pty": ""})
 	assertPAMSSHAccess(t, sshd, keyPath, ssh.SSH.Certificate, true)
 	issuedBeforeReplay := pamEventCount(t, h, "ssh.cert.issued")
 	cacheReplay := servedPAMOpen(t, h, admin, "pam-01-ssh", sshRequest)
@@ -391,6 +396,7 @@ func TestServedPAMPostgresUsesProtectedProviderOutbox(t *testing.T) {
 		t.Fatal("provider-backed PAM did not return one PostgreSQL credential")
 	}
 	assertPAMPostgresAccess(t, issued.Postgres.DSN, pgDSN, true)
+	assertPAMCredentialWindow(t, h, issued.ID, 5*time.Second)
 	if !h.hasEvent(t, "dynsecret.lease.pending") || !h.hasEvent(t, "pam.session.started") {
 		t.Fatal("provider-backed PAM did not record the durable lease request and session start")
 	}
@@ -420,7 +426,7 @@ func TestServedPAMRequestDoesNotMintBeforeApproval(t *testing.T) {
 		func(d *Deps) {
 			wirePAMPostgresProvider(d, adminDSNRef, time.Minute)
 			d.PAM = PAMConfig{
-				Enabled: true, MaxTTL: time.Minute, Attestors: []attest.Attestor{servedPAMAttestor{}},
+				Enabled: true, RequiredApprovals: 2, MaxTTL: time.Minute, Attestors: []attest.Attestor{servedPAMAttestor{}},
 				PostgresTargets: []PAMPostgresTarget{{
 					TenantID: servedTestTenant, ID: "approval-pg", ProviderID: "pam-pg-provider",
 					AllowedRoles: []string{"readonly"},
@@ -743,7 +749,7 @@ func startPAMPostgres(t *testing.T) (string, func()) {
 		}
 	}
 	port := freePAMPort(t)
-	db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).
 		Username("postgres").Password("postgres").Database("postgres").
 		Port(uint32(port)).RuntimePath(runtime).DataPath(data).BinariesPath(binaries). // #nosec G115 -- bounded fixture/corpus value packing inside a test (CWE-190)
@@ -906,6 +912,12 @@ func assertPAMPostgresAccess(t *testing.T, dsn, adminDSN string, wantOK bool) {
 		if wantOK {
 			t.Fatalf("connect with PAM postgres credential: %v", err)
 		}
+		// Network and configuration errors cannot establish that this
+		// PostgreSQL instance actually refused the former credential.
+		var refusal *pgconn.PgError
+		if !errors.As(err, &refusal) || (refusal.Code != "28P01" && refusal.Code != "28000") {
+			t.Fatalf("expected PostgreSQL authentication refusal, got %v", err)
+		}
 		return
 	}
 	defer func() { _ = conn.Close(context.Background()) }()
@@ -914,8 +926,8 @@ func assertPAMPostgresAccess(t *testing.T, dsn, adminDSN string, wantOK bool) {
 	if wantOK && (err != nil || n != 1) {
 		t.Fatalf("query with PAM postgres credential: n=%d err=%v", n, err)
 	}
-	if !wantOK && err == nil {
-		t.Fatalf("expired PAM postgres credential still queried target")
+	if !wantOK {
+		t.Fatal("expired or revoked PAM postgres credential still opened a connection")
 	}
 }
 

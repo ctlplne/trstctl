@@ -6,16 +6,25 @@ import { RbacProvider } from "@/components/rbac";
 import { ToastProvider } from "@/components/ToastProvider";
 import { ApiError, type EnrollmentDiagnosticList } from "@/lib/api";
 import { AppQueryProvider } from "@/lib/query";
+import { CapabilityFixtureProvider } from "@/lib/capabilities";
+import type { CapabilityView } from "@/lib/api-types.gen";
 import { Protocols } from "@/pages/Protocols";
+import { EnrollmentSetup } from "@/pages/protocols/EnrollmentSetup";
+import { ESTOperatorPanel } from "@/pages/protocols/ESTOperatorPanel";
+import { CMPOperatorPanel } from "@/pages/protocols/CMPOperatorPanel";
 
-const { apiMock } = vi.hoisted(() => ({
+const { apiMock, tenant } = vi.hoisted(() => ({
+  tenant: "11111111-1111-4111-8111-111111111111",
   apiMock: {
     protocolStatuses: vi.fn(),
+    protocolProfileStatus: vi.fn(),
+    sshStatus: vi.fn(),
     estQualification: vi.fn(),
     scepQualification: vi.fn(),
     cmpQualification: vi.fn(),
     tsaQualification: vi.fn(),
     spiffeQualification: vi.fn(),
+    spiffeHosts: vi.fn(),
     acmeOperatorPlan: vi.fn(),
     acmeAccounts: vi.fn(),
     acmeAccountOrders: vi.fn(),
@@ -43,7 +52,7 @@ const { apiMock } = vi.hoisted(() => ({
     acmeUpstreamAuthorizations: vi.fn(),
     enrollmentDiagnostics: vi.fn(),
     proveEnrollmentDiagnosticFixed: vi.fn(),
-    agentPage: vi.fn(),
+    agents: vi.fn(),
     revocationCaches: vi.fn(),
   },
 }));
@@ -57,6 +66,11 @@ vi.mock("@/lib/api", async (orig) => {
   const actual = await orig<typeof import("@/lib/api")>();
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
+
+vi.mock("@/auth/AuthProvider", async (orig) => ({
+  ...(await orig<typeof import("@/auth/AuthProvider")>()),
+  useAuth: () => ({ user: { tenant_id: tenant, subject: "operator" } }),
+}));
 
 function mountProtocols(permissions: readonly string[] | null = null, openOperations = true) {
   const result = render(
@@ -107,6 +121,7 @@ function readyACMEOperatorPlan() {
     tenant_bound: true,
     directory_path: "/directory",
     challenge_methods: ["http-01", "dns-01", "tls-alpn-01"],
+    private_network_validation: false,
     eab_required: true,
     eab_configured: 2,
     eab_active: 1,
@@ -147,11 +162,14 @@ describe("protocol surface", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     apiMock.protocolStatuses.mockReset();
+    apiMock.protocolProfileStatus.mockReset();
+    apiMock.sshStatus.mockReset();
     apiMock.estQualification.mockReset();
     apiMock.scepQualification.mockReset();
     apiMock.cmpQualification.mockReset();
     apiMock.tsaQualification.mockReset();
     apiMock.spiffeQualification.mockReset();
+    apiMock.spiffeHosts.mockReset().mockResolvedValue({ host_agents_serving: 0, host_entries: [] });
     apiMock.acmeOperatorPlan.mockReset();
     apiMock.acmeAccounts.mockReset();
     apiMock.acmeAccountOrders.mockReset();
@@ -180,7 +198,7 @@ describe("protocol surface", () => {
     apiMock.acmeUpstreamAuthorizations.mockReset();
     apiMock.enrollmentDiagnostics.mockReset();
     apiMock.proveEnrollmentDiagnosticFixed.mockReset();
-    apiMock.agentPage.mockReset();
+    apiMock.agents.mockReset();
     apiMock.revocationCaches.mockReset();
     apiMock.acmeOperatorPlan.mockResolvedValue(readyACMEOperatorPlan());
     apiMock.estQualification.mockResolvedValue({
@@ -269,13 +287,18 @@ describe("protocol surface", () => {
           detail: "At least one operator-approved client protection trust anchor is loaded.",
         },
         { id: "issuing-path", label: "Isolated issuing path", passed: true, detail: "The event-sourced issuer and isolated signer path are attached." },
-        { id: "profile-policy", label: "Issuing profile", passed: true, detail: "The server can enforce the device-90d certificate profile." },
+        {
+          id: "profile-policy",
+          label: "Issuing profile",
+          passed: true,
+          detail: "The device-90d policy permits CMP. Each request must still meet its identity, key and lifetime rules.",
+        },
         { id: "bounded-capacity", label: "Bounded enrollment capacity", passed: true, detail: "CMP enrollment uses the bounded protocol worker pool." },
       ],
       preview_writes: [],
       preview_external_effects: [],
       preview_signer_calls: [],
-      proof: ["In-memory only.", "No request material.", "No effects."],
+      proof: ["Running configuration and current tenant policy.", "No request material.", "No effects."],
       blockers: [],
     });
     apiMock.tsaQualification.mockResolvedValue({
@@ -304,6 +327,8 @@ describe("protocol surface", () => {
       effect_free: true,
       trust_domain: "workloads.example.test",
       socket_uri: "unix:///run/trstctl-spiffe/workload.sock",
+      host_agents_serving: 0,
+      host_entries: [],
       transport: "unix",
       socket_mode: "Srwx------",
       registration_entry_count: 1,
@@ -389,61 +414,59 @@ describe("protocol surface", () => {
         },
       ],
     });
-    apiMock.agentPage.mockResolvedValue({
-      agents: [
-        {
-          id: "relay-primary",
-          name: "plant-7-relay-a",
-          status: "active",
-          roles: ["network"],
-          role_source: "certificate",
-          inventory_report_path: "agent.mtls.ReportInventory",
-          discovery_capabilities: [],
-          relay_capabilities: [],
-          workload_api: { state: "unreported", svids_issued: 0, detail: "Not reported." },
-          enrollment_proxy: {
-            state: "degraded",
-            segment: "plant-7",
-            public_url: "https://enrol.plant-7.example",
-            healthy_upstreams: 1,
-            unhealthy_upstreams: 1,
-            unknown_upstreams: 0,
-            upstream_failures: 2,
-            forwarded_requests: 41,
-            refused_requests: 3,
-            last_forwarded_at: "2026-08-12T13:58:00Z",
-            last_failover_at: "2026-08-12T13:57:00Z",
-            reported_at: "2026-08-12T14:00:00Z",
-            detail: "One configured control-plane endpoint is in cooldown.",
-          },
+    apiMock.agents.mockResolvedValue([
+      {
+        id: "relay-primary",
+        name: "plant-7-relay-a",
+        status: "active",
+        roles: ["network"],
+        role_source: "certificate",
+        inventory_report_path: "agent.mtls.ReportInventory",
+        discovery_capabilities: [],
+        relay_capabilities: [],
+        workload_api: { state: "unreported", svids_issued: 0, detail: "Not reported." },
+        enrollment_proxy: {
+          state: "degraded",
+          segment: "plant-7",
+          public_url: "https://enrol.plant-7.example",
+          healthy_upstreams: 1,
+          unhealthy_upstreams: 1,
+          unknown_upstreams: 0,
+          upstream_failures: 2,
+          forwarded_requests: 41,
+          refused_requests: 3,
+          last_forwarded_at: "2026-08-12T13:58:00Z",
+          last_failover_at: "2026-08-12T13:57:00Z",
+          reported_at: "2026-08-12T14:00:00Z",
+          detail: "One configured control-plane endpoint is in cooldown.",
         },
-        {
-          id: "relay-secondary",
-          name: "plant-7-relay-b",
-          status: "active",
-          roles: ["network"],
-          role_source: "certificate",
-          inventory_report_path: "agent.mtls.ReportInventory",
-          discovery_capabilities: [],
-          relay_capabilities: [],
-          workload_api: { state: "unreported", svids_issued: 0, detail: "Not reported." },
-          enrollment_proxy: {
-            state: "serving",
-            segment: "plant-7",
-            public_url: "https://enrol.plant-7.example",
-            healthy_upstreams: 2,
-            unhealthy_upstreams: 0,
-            unknown_upstreams: 0,
-            upstream_failures: 0,
-            forwarded_requests: 9,
-            refused_requests: 0,
-            last_forwarded_at: "2026-08-12T13:59:00Z",
-            reported_at: "2026-08-12T14:00:00Z",
-            detail: "All configured control-plane endpoints are reachable.",
-          },
+      },
+      {
+        id: "relay-secondary",
+        name: "plant-7-relay-b",
+        status: "active",
+        roles: ["network"],
+        role_source: "certificate",
+        inventory_report_path: "agent.mtls.ReportInventory",
+        discovery_capabilities: [],
+        relay_capabilities: [],
+        workload_api: { state: "unreported", svids_issued: 0, detail: "Not reported." },
+        enrollment_proxy: {
+          state: "serving",
+          segment: "plant-7",
+          public_url: "https://enrol.plant-7.example",
+          healthy_upstreams: 2,
+          unhealthy_upstreams: 0,
+          unknown_upstreams: 0,
+          upstream_failures: 0,
+          forwarded_requests: 9,
+          refused_requests: 0,
+          last_forwarded_at: "2026-08-12T13:59:00Z",
+          reported_at: "2026-08-12T14:00:00Z",
+          detail: "All configured control-plane endpoints are reachable.",
         },
-      ],
-    });
+      },
+    ]);
     apiMock.acmeARIPosture.mockResolvedValue(ariPosture());
     apiMock.protocolStatuses.mockResolvedValue({
       source: "public_responder_probe",
@@ -764,6 +787,8 @@ describe("protocol surface", () => {
 
     const panel = screen.getByRole("region", { name: "ACME readiness and next step" });
     expect(within(panel).getByText("Ready for ACME clients")).toBeInTheDocument();
+    // The readiness badge names its limit: names on a private network are not validated.
+    expect(within(panel).getByText(/HTTP-01 and TLS-ALPN-01 check public addresses only/)).toBeInTheDocument();
     expect(within(panel).getByText("Connect an ACME client")).toBeInTheDocument();
     expect(within(panel).getByText("/directory")).toBeInTheDocument();
     expect(within(panel).getByText("1 active of 2 configured")).toBeInTheDocument();
@@ -901,18 +926,17 @@ describe("protocol surface", () => {
     expect(within(panel).getAllByText("https://enrol.plant-7.example")).toHaveLength(2);
     expect(within(panel).getByText("1 verified / 1 unavailable / 0 unverified")).toBeInTheDocument();
     expect(within(panel).getByText("2 upstream failures")).toBeInTheDocument();
-    expect(within(panel).getByText("Last forwarded: Aug 12, 2026, 1:59 PM")).toBeInTheDocument();
-    expect(within(panel).getByText("Last control-plane failover: Aug 12, 2026, 1:57 PM")).toBeInTheDocument();
+    expect(within(panel).getByText(/^Last forwarded: Aug 12, 2026, 1:59 PM \S+$/)).toBeInTheDocument();
+    expect(within(panel).getByText(/^Last control-plane failover: Aug 12, 2026, 1:57 PM \S+$/)).toBeInTheDocument();
   });
 
   it("does not call relays redundant when their stock-client authorities differ", async () => {
-    const page = await apiMock.agentPage();
-    apiMock.agentPage.mockResolvedValue({
-      ...page,
-      agents: page.agents.map((agent: { id: string; enrollment_proxy: { public_url: string } }) =>
+    const fleet = await apiMock.agents();
+    apiMock.agents.mockResolvedValue(
+      fleet.map((agent: { id: string; enrollment_proxy: { public_url: string } }) =>
         agent.id === "relay-secondary" ? { ...agent, enrollment_proxy: { ...agent.enrollment_proxy, public_url: "https://other.plant-7.example" } } : agent,
       ),
-    });
+    );
     await renderProtocols();
     fireEvent.click(screen.getByText("Network-segment evidence"));
 
@@ -1141,7 +1165,10 @@ describe("protocol surface", () => {
     mountProtocols();
 
     const panel = screen.getByRole("region", { name: "ACME Renewal Information (ARI)" });
+    // The next page is read when the operator asks for it. A large estate has hundreds.
+    fireEvent.click(await within(panel).findByRole("button", { name: "Load more certificates" }));
     expect(await within(panel).findByText("second-page-cert")).toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "Load more certificates" })).not.toBeInTheDocument();
     expect(apiMock.acmeARIPosture).toHaveBeenNthCalledWith(1, { limit: 100, cursor: undefined });
     expect(apiMock.acmeARIPosture).toHaveBeenNthCalledWith(2, { limit: 100, cursor: "page-two" });
   });
@@ -1365,6 +1392,19 @@ describe("protocol surface", () => {
     expect(screen.queryByText(/does not invent order, challenge, or transcript data/i)).not.toBeInTheDocument();
   });
 
+  it("routes both device setup panels to their own client verification and inventory handoff", async () => {
+    await renderProtocols();
+    for (const method of ["EST", "CMP"]) {
+      const id = method.toLowerCase() + "-receipt";
+      const link = screen.getByRole("link", { name: "Match an issued " + method + " certificate to its owner" });
+      expect(link).toHaveAttribute("href", "#" + id);
+      const client = within(screen.getByRole("region", { name: method }));
+      expect(client.getByRole("region", { name: "Find the " + method + " certificate in inventory" })).toHaveAttribute("id", id);
+    }
+    expect(apiMock.estQualification).not.toHaveBeenCalled();
+    expect(apiMock.cmpQualification).not.toHaveBeenCalled();
+  });
+
   it("previews, runs, observes, and safely retries the exact EST path without enrolling", async () => {
     const user = userEvent.setup();
     await renderProtocols();
@@ -1379,7 +1419,10 @@ describe("protocol surface", () => {
     await user.click(within(panel).getByRole("button", { name: "Run safe EST check" }));
 
     await waitFor(() => expect(apiMock.estQualification).toHaveBeenCalledTimes(1));
-    expect((await within(panel).findAllByText("EST is ready for a client")).length).toBeGreaterThanOrEqual(1);
+    expect(await within(panel).findAllByText("EST connection checks passed")).toHaveLength(2);
+    expect(within(panel).queryByText("EST is ready for a client")).not.toBeInTheDocument();
+    expect(within(panel).getByText(/Issuance is still unverified/)).toHaveTextContent("ca.default_profile");
+    expect(within(panel).getByRole("link", { name: "Enroll a test device" })).toHaveAttribute("href", "#est-heading");
     expect(within(panel).getByText("Enrollment refused the credential-free probe before reading a CSR.")).toBeInTheDocument();
     expect(within(panel).getByText("No certificate was issued by this check.")).toBeInTheDocument();
 
@@ -1401,9 +1444,73 @@ describe("protocol surface", () => {
     await user.click(within(panel).getByRole("button", { name: "Run again" }));
 
     expect((await within(panel).findAllByText("EST needs attention")).length).toBeGreaterThanOrEqual(1);
+    expect(within(panel).queryByText("EST connection checks passed")).not.toBeInTheDocument();
     expect(
       within(panel).getByText("Keep authentication strict. Repair the named responder or signer configuration, then run this same check again."),
     ).toBeInTheDocument();
+  });
+
+  it("rejects a successful EST result with missing, duplicate or contradictory checks", async () => {
+    await renderProtocols();
+    const panel = screen.getByRole("region", { name: "EST connection check" });
+    const sample = await apiMock.estQualification();
+    const [ca, csr, auth] = sample.checks;
+    for (const checks of [[], [ca, csr, csr], [ca, csr, { ...auth, passed: false }], [ca, csr, { ...auth, status_code: 200 }]]) {
+      apiMock.estQualification.mockResolvedValueOnce({ ...sample, checks });
+      fireEvent.click(within(panel).getByRole("button", { name: "Run safe EST check" }));
+      expect(await within(panel).findByText("The EST check returned incomplete evidence.")).toBeInTheDocument();
+      expect(within(panel).queryByText("EST connection checks passed")).not.toBeInTheDocument();
+    }
+  });
+
+  it("keeps mutual TLS rekey, retry and issuer verification separate from initial enrollment", async () => {
+    const writeText = installClipboardSpy();
+    await renderProtocols();
+    const setup = within(screen.getByRole("region", { name: "EST" }));
+    for (const label of ["Prepare renewal", "Renew device", "Verify replacement"]) {
+      fireEvent.click(setup.getByRole("button", { name: `Copy EST ${label} command` }));
+    }
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(3));
+    const [prepare, send, verify] = writeText.mock.calls.map(([value]) => value);
+    expect(setup.getByText(/clientAuth.*serverAuth/)).toBeVisible();
+    expect(prepare).toContain("-purpose sslclient");
+    expect(prepare).toContain("mkdir -m 700 renew &&");
+    expect(prepare).toContain("string_mask = default");
+    expect(prepare).toContain("-keyout renew/device-key.pem");
+    expect(prepare).toContain("EST_RENEWAL_ID=$(uuidgen)");
+    expect(send).toContain("--cert device.pem --key device-key.pem");
+    expect(send).toContain("EST_MTLS_ORIGIN");
+    expect(send).toContain("Idempotency-Key: ${EST_RENEWAL_ID");
+    expect(send).toContain("/.well-known/est/simplereenroll");
+    expect(send).toContain("--data-binary @renew/request.b64");
+    expect(send).toContain("--output renew/issued.p7");
+    expect(send).not.toMatch(/--insecure|uuidgen|Bearer|--location/);
+    expect(verify).toContain("-purpose sslclient");
+    expect(verify).toContain("cmp renew/requested.pub renew/issued.pub");
+    expect(verify).toContain("-fingerprint -sha256");
+  });
+
+  it("copies separate EST setup, authenticated retry and certificate verification steps", async () => {
+    const writeText = installClipboardSpy();
+    await renderProtocols();
+    const setup = within(screen.getByRole("region", { name: "EST" }));
+    for (const label of ["cacerts", "Device request", "Issuance key", "simpleenroll", "Verify certificate"]) {
+      fireEvent.click(setup.getByRole("button", { name: `Copy EST ${label} command` }));
+    }
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(5));
+    const [trust, request, key, send, verify] = writeText.mock.calls.map(([value]) => value);
+    expect(trust).toContain("EST_ORIGIN");
+    expect(trust).toContain("-fingerprint -sha256");
+    expect(request).toContain("subjectAltName=DNS:$DEVICE_DNS");
+    expect(key).toContain("read -r -s");
+    expect(key).toContain("EST_REQUEST_ID=$(uuidgen)");
+    expect(send).toContain("Authorization: Bearer %s");
+    expect(send).toContain("--header @-");
+    expect(send).toContain("Idempotency-Key:");
+    expect(send).toContain("--data-binary @request.b64");
+    expect(send).not.toMatch(/bootstrap-token|uuidgen|@device\.csr|--insecure/);
+    expect(verify).toContain("openssl verify -CAfile chain.pem");
+    expect(verify).toContain("cmp requested.pub issued.pub");
   });
 
   it("previews, runs, observes, and safely retries the exact SCEP path without enrolling", async () => {
@@ -1460,12 +1567,13 @@ describe("protocol surface", () => {
     const panel = screen.getByRole("region", { name: "CMP readiness check" });
     expect(
       within(panel).getByText(
-        "Safety boundary: this reads in-memory readiness only. It sends no PKIMessage, CSR, client certificate, credential, or private key; it makes no write, signer call, or network call.",
+        "This reads the running configuration and your organization's active certificate policy. It sends no PKIMessage, CSR, client certificate, credential or private key. It makes no writes, signer calls or calls to external systems.",
       ),
     ).toBeInTheDocument();
     expect(within(panel).getByText("Endpoint and tenant")).toBeInTheDocument();
     expect(within(panel).getByText("Protection identity and trust")).toBeInTheDocument();
     expect(within(panel).getByText("Profile and isolated signer")).toBeInTheDocument();
+    expect(within(panel).getByText(/the active profile permits CMP/i)).toBeInTheDocument();
     expect(within(panel).getByText("Bounded capacity")).toBeInTheDocument();
     expect(apiMock.cmpQualification).not.toHaveBeenCalled();
 
@@ -1473,6 +1581,7 @@ describe("protocol surface", () => {
 
     await waitFor(() => expect(apiMock.cmpQualification).toHaveBeenCalledTimes(1));
     expect((await within(panel).findAllByText("CMP is ready for a protected client")).length).toBeGreaterThanOrEqual(1);
+    expect(within(panel).getByRole("status", { name: "CMP is ready for a protected client" })).toHaveFocus();
     expect(within(panel).getByText("device-90d")).toBeInTheDocument();
     expect(within(panel).getByText("Client may request only its own names")).toBeInTheDocument();
     expect(within(panel).getByText("2 approved trust anchor(s)")).toBeInTheDocument();
@@ -1505,7 +1614,75 @@ describe("protocol surface", () => {
     await user.click(within(panel).getByRole("button", { name: "Run again" }));
 
     expect((await within(panel).findAllByText("CMP needs attention")).length).toBeGreaterThanOrEqual(1);
+    expect(within(panel).getByRole("status", { name: "CMP needs attention" })).toHaveFocus();
     expect(within(panel).getByText(/anonymous CMP enrollment stays refused/i)).toBeInTheDocument();
+  });
+
+  it("shows the blocked CMP check first and leaves focus alone when the operator has moved on", async () => {
+    const user = userEvent.setup();
+    await renderProtocols();
+    const panel = screen.getByRole("region", { name: "CMP readiness check" });
+    await user.click(within(panel).getByRole("button", { name: "Run safe CMP check" }));
+    await within(panel).findByText("device-90d");
+    const valid = await apiMock.cmpQualification.mock.results[0].value;
+    const gate = valid.checks.find((check: { id: string }) => check.id === "profile-policy");
+    const blocked = {
+      ...valid,
+      ready: false,
+      blockers: ["Human approval required"],
+      checks: valid.checks.map((check: { id: string }) =>
+        check.id === gate.id ? { ...check, passed: false, detail: "Requires approval.", recovery: "Request approval first." } : check,
+      ),
+    };
+    apiMock.cmpQualification.mockResolvedValueOnce(blocked);
+    await user.click(within(panel).getByRole("button", { name: "Run again" }));
+    const result = await within(panel).findByRole("status", { name: "CMP needs attention" });
+    expect(result).toHaveFocus();
+    const checks = within(result).getAllByRole("listitem");
+    expect(checks).toHaveLength(8);
+    expect(checks[0]).toHaveTextContent("Request approval first.");
+    expect(blocked.checks[0].id).toBe("configured");
+
+    let finish!: (value: typeof valid) => void;
+    const pending = new Promise<typeof valid>((resolve) => {
+      finish = resolve;
+    });
+    apiMock.cmpQualification.mockReturnValueOnce(pending);
+    await user.click(within(panel).getByRole("button", { name: "Run again" }));
+    expect(within(panel).queryByText("Request approval first.")).not.toBeInTheDocument();
+    await user.tab();
+    const other = document.activeElement;
+    expect(other).not.toBe(document.body);
+    finish(valid);
+    await within(panel).findByText("device-90d");
+    expect(other).toHaveFocus();
+  });
+
+  it("withdraws CMP readiness when the evidence is incomplete, contradictory or shows effects", async () => {
+    const user = userEvent.setup();
+    await renderProtocols();
+    const panel = screen.getByRole("region", { name: "CMP readiness check" });
+    await user.click(within(panel).getByRole("button", { name: "Run safe CMP check" }));
+    expect(await within(panel).findByText("device-90d")).toBeInTheDocument();
+    const valid = await apiMock.cmpQualification.mock.results[0].value;
+    for (const incomplete of [
+      { checks: [] },
+      { checks: [...valid.checks.slice(0, 7), valid.checks[0]] },
+      { checks: [{ ...valid.checks[0], passed: false }, ...valid.checks.slice(1)] },
+      { client_trust_anchor_count: 0 },
+      { blockers: ["Profile unavailable"] },
+      { preview_writes: ["certificate"] },
+      { preview_external_effects: ["contact issuer"] },
+      { preview_signer_calls: ["sign"] },
+    ]) {
+      apiMock.cmpQualification.mockResolvedValueOnce({ ...valid, ...incomplete });
+      await user.click(within(panel).getByRole("button", { name: /Run safe CMP check|Run again/ }));
+      expect(await within(panel).findByText("The CMP check returned incomplete evidence.")).toBeInTheDocument();
+      expect(within(panel).getByRole("region", { name: "CMP check could not run" })).toHaveFocus();
+      expect(within(panel).queryByText("CMP is ready for a protected client")).not.toBeInTheDocument();
+      expect(within(panel).queryByText("device-90d")).not.toBeInTheDocument();
+      expect(within(panel).queryByText(/0 writes · 0 outside calls · 0 signer calls/i)).not.toBeInTheDocument();
+    }
   });
 
   it("renders bounded CMP refusal receipts and copy-safe interoperable OpenSSL guidance", async () => {
@@ -1542,22 +1719,169 @@ describe("protocol surface", () => {
       "-cert cmp-client.pem",
       "-key cmp-client.key",
       "-extracerts cmp-client.pem",
-      "-srvcert cmp-ra.pem",
+      "-trusted trstctl-ca.pem",
       "-reqout request.der",
       "-rspout response.der",
     ]) {
       expect(command).toContain(required);
     }
     expect(command).not.toMatch(/BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY|password=|secret=/i);
+    // Replies are protected by a certificate the issuing CA issued, so the client
+    // trusts the CA; pinning the SCEP registration certificate fails with an
+    // unexpected sender.
+    expect(command).not.toContain("-srvcert");
+  });
+
+  it("uses the checked SPIFFE validator socket in the register and both client examples, even when public probes arrive later", async () => {
+    const uri = "unix:///srv/security/validate.sock";
+    const writeText = installClipboardSpy();
+    const fixture = await apiMock.spiffeQualification.getMockImplementation()!();
+    apiMock.spiffeQualification.mockResolvedValueOnce({
+      ...fixture,
+      socket_uri: uri,
+      local_workloads_served: false,
+      supported_operations: ["FetchX509Bundles", "FetchJWTBundles", "ValidateJWTSVID"],
+    });
+    const probes = await apiMock.protocolStatuses.getMockImplementation()!();
+    let finish!: () => void;
+    apiMock.protocolStatuses.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve(probes);
+      }),
+    );
+    mountProtocols();
+    const setup = within(screen.getByRole("region", { name: "SPIFFE" }));
+    for (const button of setup.getAllByRole("button")) expect(button).toBeDisabled();
+    expect(setup.getByText(/example only/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Run safe SPIFFE check" }));
+    const env = "export SPIFFE_ENDPOINT_SOCKET='unix:///srv/security/validate.sock'";
+    const go = 'bundles, err := workloadapi.FetchX509Bundles(ctx, workloadapi.WithAddr("unix:///srv/security/validate.sock"))';
+    expect(await setup.findByText(env)).toBeInTheDocument();
+    finish();
+    await screen.findByText("ACME directory responded.");
+    const row = within(screen.getByRole("row", { name: /SPIFFE.*validate.sock/ }));
+    expect(row.getByText(uri)).toBeInTheDocument();
+    expect(row.getByText("Validation only")).toBeInTheDocument();
+    expect(row.queryByText(/HTTP 0/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\/run\/trstctl-spiffe\/workload.sock/)).not.toBeInTheDocument();
+    expect(setup.getByText(go)).toBeInTheDocument();
+    expect(setup.getByText(/--workload-api-socket/)).toBeInTheDocument();
+    expect(setup.queryByText(/NewX509Source|spiffe-helper/)).not.toBeInTheDocument();
+    for (const button of setup.getAllByRole("button")) fireEvent.click(button);
+    expect(writeText.mock.calls).toEqual([[env], [go]]);
+  });
+
+  it("formats the checked path for spiffe-helper and a URI for go-spiffe and reports a rejected clipboard write", async () => {
+    const writeText = installClipboardSpy().mockRejectedValueOnce(new Error("denied"));
+    const fixture = await apiMock.spiffeQualification.getMockImplementation()!();
+    apiMock.spiffeQualification.mockResolvedValueOnce({ ...fixture, socket_uri: "unix:///run/team one/issue.sock" });
+    await renderProtocols();
+    fireEvent.click(screen.getByRole("button", { name: "Run safe SPIFFE check" }));
+    const setup = within(screen.getByRole("region", { name: "SPIFFE" }));
+    const shell = "SPIFFE_ENDPOINT_SOCKET='/run/team one/issue.sock' spiffe-helper -config ./spiffe-helper.conf";
+    expect(await setup.findByText(shell)).toBeInTheDocument();
+    expect(setup.getByText(/workloadapi.WithAddr\("unix:\/\/\/run\/team one\/issue.sock"\)/)).toBeInTheDocument();
+    fireEvent.click(setup.getByRole("button", { name: "Copy SPIFFE spiffe-helper command" }));
+    expect(writeText).toHaveBeenCalledWith(shell);
+    expect(await setup.findByRole("alert")).toHaveTextContent(/copy.*manually/i);
+    expect(setup.queryByText(/Copied command/)).not.toBeInTheDocument();
+  });
+
+  it("withdraws old SPIFFE instructions immediately on recheck, including failure and blocked replies", async () => {
+    const fixture = await apiMock.spiffeQualification.getMockImplementation()!();
+    apiMock.spiffeQualification.mockResolvedValueOnce({ ...fixture, socket_uri: "unix:///run/prior.sock" });
+    await renderProtocols();
+    const panel = within(screen.getByRole("region", { name: "SPIFFE workload identity readiness" }));
+    const setup = within(screen.getByRole("region", { name: "SPIFFE" }));
+    fireEvent.click(panel.getByRole("button", { name: "Run safe SPIFFE check" }));
+    await panel.findByText("unix:///run/prior.sock");
+    let fail!: () => void;
+    apiMock.spiffeQualification.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        fail = () => reject(new Error("Socket review interrupted"));
+      }),
+    );
+    fireEvent.click(panel.getByRole("button", { name: "Run again" }));
+    expect(screen.queryByText(/prior\.sock/)).not.toBeInTheDocument();
+    expect(setup.queryByRole("button", { name: /Copy/ })).not.toBeInTheDocument();
+    fail();
+    await panel.findByText("Socket review interrupted");
+    expect(screen.queryByText(/prior\.sock|workload\.sock/)).not.toBeInTheDocument();
+    apiMock.spiffeQualification.mockResolvedValueOnce({
+      ...fixture,
+      ready: false,
+      blockers: ["Stopped"],
+      checks: fixture.checks.map((c: { id: string }) => ({ ...c, passed: c.id !== "socket-listening" })),
+    });
+    fireEvent.click(panel.getByRole("button", { name: "Run safe SPIFFE check" }));
+    await panel.findByText("SPIFFE needs attention");
+    expect(setup.queryByRole("button", { name: /Copy/ })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("row", { name: /SPIFFE.*workload.sock/ })).queryByText("Enabled")).not.toBeInTheDocument();
+  });
+
+  it("rejects malformed or contradictory SPIFFE evidence before offering a client command", async () => {
+    const fixture = await apiMock.spiffeQualification.getMockImplementation()!();
+    await renderProtocols();
+    const panel = within(screen.getByRole("region", { name: "SPIFFE workload identity readiness" }));
+    const setup = within(screen.getByRole("region", { name: "SPIFFE" }));
+    for (const override of [
+      { socket_uri: "unix://remote/path" },
+      { socket_uri: "unix:///run/../private.sock" },
+      { socket_uri: "unix:///run/a.sock\nextra" },
+      { socket_uri: "unix:///run/a.sock?options=unsupported" },
+      { checks: fixture.checks.filter((c: { id: string }) => c.id !== "tenant-binding") },
+      { local_workloads_served: false },
+      { preview_signer_calls: ["unexpected"] },
+    ]) {
+      apiMock.spiffeQualification.mockResolvedValueOnce({ ...fixture, ...override });
+      fireEvent.click(panel.getByRole("button", { name: "Run safe SPIFFE check" }));
+      expect(await panel.findByText("The SPIFFE check returned incomplete evidence.")).toBeInTheDocument();
+      expect(setup.queryByRole("button", { name: /Copy/ })).not.toBeInTheDocument();
+    }
+  });
+
+  it("quotes the socket separately for a shell and Go and limits hybrid client examples to bundle reads", async () => {
+    const fixture = await apiMock.spiffeQualification.getMockImplementation()!();
+    const path = "unix:///run/O'Brien/service.sock";
+    apiMock.spiffeQualification.mockResolvedValueOnce({ ...fixture, socket_uri: path, hybrid_svids: true });
+    await renderProtocols();
+    fireEvent.click(screen.getByRole("button", { name: "Run safe SPIFFE check" }));
+    const setup = within(screen.getByRole("region", { name: "SPIFFE" }));
+    expect(await setup.findByText("export SPIFFE_ENDPOINT_SOCKET='unix:///run/O'\\''Brien/service.sock'")).toBeInTheDocument();
+    expect(setup.getByText('bundles, err := workloadapi.FetchX509Bundles(ctx, workloadapi.WithAddr("unix:///run/O\'Brien/service.sock"))')).toBeInTheDocument();
+    expect(setup.queryByText(/NewX509Source|spiffe-helper/)).not.toBeInTheDocument();
+  });
+
+  it("counts the host agents that serve workloads and lists what each workload last received, without a check", async () => {
+    apiMock.spiffeHosts.mockResolvedValue({
+      host_agents_serving: 2,
+      host_entries: [
+        {
+          spiffe_id: "spiffe://workloads.example.test/worker",
+          agent: "host-a",
+          agent_serving: true,
+          last_certificate: { serial: "85045e35b00ea506", not_after: "2026-08-29T13:00:00Z", agent: "host-a", issued_at: "2026-08-29T12:00:00Z" },
+        },
+        { spiffe_id: "spiffe://workloads.example.test/batch", agent: "host-b", agent_serving: false },
+      ],
+    });
+    await renderProtocols();
+    const panel = screen.getByRole("region", { name: "SPIFFE workload identity readiness" });
+    expect(await within(panel).findByText("85045e35b00ea506")).toBeInTheDocument();
+    expect(within(panel).getByText("spiffe://workloads.example.test/batch")).toBeInTheDocument();
+    expect(screen.getAllByText(/2 host agents serving/i).length).toBeGreaterThan(0);
   });
 
   it("runs the effect-free SPIFFE UDS readiness check only when the operator asks", async () => {
     const user = userEvent.setup();
     await renderProtocols();
 
+    // The page has read which host agents serve workloads, and shows nothing of the check.
     const panel = screen.getByRole("region", { name: "SPIFFE workload identity readiness" });
+    await waitFor(() => expect(apiMock.spiffeHosts).toHaveBeenCalledTimes(1));
     expect(apiMock.spiffeQualification).not.toHaveBeenCalled();
     expect(within(panel).getByText("What this check will inspect")).toBeInTheDocument();
+    expect(within(panel).queryByText("SPIFFE is ready for a workload client")).not.toBeInTheDocument();
     await user.click(within(panel).getByRole("button", { name: "Run safe SPIFFE check" }));
     await waitFor(() => expect(apiMock.spiffeQualification).toHaveBeenCalledTimes(1));
     expect(await within(panel).findAllByText("SPIFFE is ready for a workload client")).toHaveLength(1);
@@ -1602,6 +1926,454 @@ describe("protocol surface", () => {
 
     expect(await within(panel).findAllByText("SPIFFE needs attention")).toHaveLength(1);
     expect(within(panel).getByText(/Repair the socket directory, mount, permissions/i)).toBeInTheDocument();
+  });
+
+  it("takes the SSH setup action straight to SSH and keeps the authority files untouched", async () => {
+    await renderProtocols();
+    expect(screen.queryByText(/curl .* -o \/etc\/ssh\//)).not.toBeInTheDocument();
+    const row = screen.getByRole("heading", { name: /\(SSH CA\)/ }).closest("li")!;
+    await userEvent.click(within(row).getByRole("button", { name: "View setup" }));
+    expect(await screen.findByRole("heading", { name: "Set up SSH certificates" })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Set up ACME" })).not.toBeInTheDocument();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  function mountEnrollment(state: "startup" | "eval" | "denied", permissions = ["issuers:read", "issuers:write"]) {
+    const view: CapabilityView = {
+      schema_version: 2,
+      contract_schema_version: 3,
+      enforcement_note: "Check the live operation",
+      license: { tier: "community", state: "community" },
+      items: [],
+      operations: [
+        {
+          operation_id: "getProtocolProfile",
+          ...(state === "startup"
+            ? { state: "unavailable" as const, code: "dependency_not_configured", detail: "Off" }
+            : { state: state === "denied" ? ("denied" as const) : ("allowed" as const) }),
+        },
+        { operation_id: "activateProtocolProfile", state: permissions.includes("issuers:write") ? "allowed" : "denied" },
+      ],
+    };
+    return render(
+      <AppQueryProvider>
+        <CapabilityFixtureProvider view={view}>
+          <RbacProvider permissions={permissions}>
+            <MemoryRouter>
+              <ToastProvider>
+                <ESTOperatorPanel />
+                <CMPOperatorPanel diagnostics={[]} />
+              </ToastProvider>
+            </MemoryRouter>
+          </RbacProvider>
+        </CapabilityFixtureProvider>
+      </AppQueryProvider>,
+    );
+  }
+
+  function openInstalledSetup(access: "admin" | "viewer" | "denied" = "admin") {
+    const view: CapabilityView = {
+      schema_version: 2,
+      contract_schema_version: 3,
+      enforcement_note: "Check the live operation",
+      license: { tier: "community", state: "community" },
+      items: [],
+      operations: [
+        {
+          operation_id: "getProtocolProfile",
+          ...(access === "denied" ? { state: "denied" as const } : { state: "unavailable" as const, code: "dependency_not_configured", detail: "Off" }),
+        },
+        { operation_id: "activateProtocolProfile", state: "unavailable", code: "dependency_not_configured", detail: "Off" },
+      ],
+    };
+    return render(
+      <AppQueryProvider>
+        <CapabilityFixtureProvider view={view}>
+          <RbacProvider permissions={access === "viewer" ? ["issuers:read"] : ["issuers:read", "issuers:write"]}>
+            <EnrollmentSetup method="workspace" />
+          </RbacProvider>
+        </CapabilityFixtureProvider>
+      </AppQueryProvider>,
+    );
+  }
+
+  it("gives a private, tenant-bound preflight before a local evaluation restart and forgets confirmation on host change", async () => {
+    openInstalledSetup();
+    await userEvent.click(screen.getByRole("button", { name: "Review enrollment setup" }));
+    const select = screen.getByRole("combobox", { name: "Local installer" });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await userEvent.selectOptions(select, "standalone");
+    const check = screen.getByRole("textbox", { name: "Check without restarting" }) as HTMLTextAreaElement;
+    expect(check.readOnly).toBe(true);
+    expect(check.value).toContain("TRSTCTL_PROTOCOLS_EVAL_TENANT_ID=" + tenant);
+    expect(check.value).toContain('TRSTCTL_PROTOCOLS_SPIFFE_SOCKET_PATH="$PWD/spiffe/workload.sock"');
+    expect(check.value).toContain("../bin/trstctl --check-config");
+    expect(check.value).not.toContain("exec ../bin/trstctl-eval");
+    expect(screen.queryByRole("textbox", { name: "Restart with evaluation settings" })).toBeNull();
+    await userEvent.click(screen.getByRole("checkbox", { name: /checked the installation/ }));
+    const start = screen.getByRole("textbox", { name: "Restart with evaluation settings" }) as HTMLTextAreaElement;
+    expect(start.value).toContain("exec ../bin/trstctl-eval");
+    expect(start.value.indexOf("--check-config")).toBeLessThan(start.value.indexOf("exec ../bin/trstctl-eval"));
+    await userEvent.selectOptions(select, "compose");
+    expect(screen.getByRole("checkbox", { name: /checked the installation/ })).not.toBeChecked();
+    expect(screen.queryByRole("textbox", { name: "Restart with evaluation settings" })).toBeNull();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+    expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
+  });
+
+  it("checks an existing Compose project and preserves the installer override without changing the signed manifest", async () => {
+    openInstalledSetup();
+    await userEvent.click(screen.getByRole("button", { name: "Review enrollment setup" }));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Local installer" }), "compose");
+    const check = (screen.getByRole("textbox", { name: "Check without restarting" }) as HTMLTextAreaElement).value;
+    expect(check).toContain("unset COMPOSE_PROJECT_NAME TRSTCTL_EVAL_DB_PASSWORD");
+    expect(check).toContain("compose.override.yaml");
+    expect(check).toContain('TRSTCTL_PROTOCOLS_EVAL_TENANT_ID: "' + tenant + '"');
+    expect(check).toContain("config --quiet");
+    expect(check).not.toContain(" up ");
+    await userEvent.click(screen.getByRole("checkbox", { name: /checked the installation/ }));
+    const start = (screen.getByRole("textbox", { name: "Restart with evaluation settings" }) as HTMLTextAreaElement).value;
+    expect(start).toContain("up --no-build --pull never --no-deps --detach --wait --wait-timeout 300 trstctl");
+    expect(start).toContain("ps --status running -q trstctl");
+    expect(start).not.toMatch(/down|--volumes|> *compose|--force-recreate/);
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it.each(["viewer", "denied"] as const)("withholds host enrollment commands for %s", async (access) => {
+    openInstalledSetup(access);
+    await userEvent.click(screen.getByRole("button", { name: "Review enrollment setup" }));
+    expect(screen.queryByRole("combobox", { name: "Local installer" })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("starts a workspace activation review from the unanswered responder summary and probes again after explicit consent", async () => {
+    apiMock.protocolStatuses.mockResolvedValueOnce({
+      source: "public_responder_probe",
+      checked_at: "",
+      items: [{ protocol: "est", endpoint: "/.well-known/est/cacerts", enabled: false, served: false, status_code: 503 }],
+    });
+    apiMock.protocolProfileStatus.mockResolvedValueOnce(profile).mockResolvedValue({ ...profile, active: true });
+    apiMock.activateProtocolProfile.mockResolvedValue({ ...profile, active: true });
+    const view: CapabilityView = {
+      schema_version: 2,
+      contract_schema_version: 3,
+      enforcement_note: "Check the live operation",
+      license: { tier: "community", state: "community" },
+      items: [],
+      operations: [
+        { operation_id: "getProtocolProfile", state: "allowed" },
+        { operation_id: "activateProtocolProfile", state: "allowed" },
+      ],
+    };
+    render(
+      <AppQueryProvider>
+        <CapabilityFixtureProvider view={view}>
+          <RbacProvider permissions={["issuers:read", "issuers:write"]}>
+            <MemoryRouter>
+              <ToastProvider>
+                <Protocols />
+              </ToastProvider>
+            </MemoryRouter>
+          </RbacProvider>
+        </CapabilityFixtureProvider>
+      </AppQueryProvider>,
+    );
+    expect(await screen.findByText(/No public responder answered/)).toBeVisible();
+    expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Review enrollment setup" }));
+    const activate = await screen.findByRole("button", { name: "Activate evaluation protocols" });
+    expect(activate).toBeDisabled();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("checkbox", { name: /all seven/i }));
+    await userEvent.click(activate);
+    await waitFor(() => expect(apiMock.protocolStatuses).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Each client still needs authorization/)).toBeVisible();
+    expect(screen.queryByText(/No public responder answered/)).toBeNull();
+    expect(apiMock.activateProtocolProfile).toHaveBeenCalledTimes(1);
+    expect(apiMock.estQualification).not.toHaveBeenCalled();
+    expect(apiMock.cmpQualification).not.toHaveBeenCalled();
+  });
+
+  it("prepares only this tenant's EST settings and requires an enrollment after the connection check", async () => {
+    mountEnrollment("startup");
+    expect(screen.queryByLabelText("EST settings for the host")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Review EST setup" }));
+    const output = await screen.findByRole("textbox", { name: "EST settings for the host" });
+    expect(output).toHaveAttribute("readonly");
+    expect(output).toHaveValue("TRSTCTL_PROTOCOLS_EST_ENABLED=true\nTRSTCTL_PROTOCOLS_EST_TENANT_ID=" + tenant);
+    expect(screen.getByText(/trstctl --check-config/)).toBeVisible();
+    expect(screen.getByText(/restore the previous settings/i)).toBeVisible();
+    expect(screen.getByText(/ca.default_profile/)).toBeVisible();
+    expect(screen.getByText(/Follow the device enrollment steps with an access key scoped to certs:issue/)).toBeVisible();
+    expect(apiMock.estQualification).not.toHaveBeenCalled();
+    expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("asks which issuer protects CMP before preparing trust settings and removes stale file hints", async () => {
+    mountEnrollment("startup");
+    await userEvent.click(screen.getByRole("button", { name: "Review CMP setup" }));
+    const trust = await screen.findByRole("combobox", { name: "Protection certificate issuer" });
+    expect(screen.queryByLabelText("CMP settings for the host")).toBeNull();
+    await userEvent.selectOptions(trust, "external");
+    const output = screen.getByRole("textbox", { name: "CMP settings for the host" });
+    const common =
+      "TRSTCTL_PROTOCOLS_CMP_ENABLED=true\nTRSTCTL_PROTOCOLS_CMP_TENANT_ID=" +
+      tenant +
+      "\nTRSTCTL_PROTOCOLS_CMP_CLIENT_TRUST_ANCHOR_FILE=/REPLACE/client-roots.pem";
+    expect(output).toHaveValue(common + "\nTRSTCTL_PROTOCOLS_CMP_CLIENT_CRL_FILE=/REPLACE/issuer-crls.pem");
+    expect(screen.getByText(/each external issuer/i)).toBeVisible();
+    await userEvent.selectOptions(trust, "local");
+    expect(output).toHaveValue(common);
+    expect(screen.getByText(/revocation ledger/i)).toBeVisible();
+    await userEvent.selectOptions(trust, "");
+    expect(screen.queryByLabelText("CMP settings for the host")).toBeNull();
+    expect(apiMock.cmpQualification).not.toHaveBeenCalled();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("does not show host changes or probe an evaluation profile for a denied caller", async () => {
+    mountEnrollment("denied");
+    await userEvent.click(screen.getByRole("button", { name: "Review EST setup" }));
+    expect(await screen.findByText(/issuers:read/)).toBeVisible();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("requires setup permission before showing host changes", async () => {
+    mountEnrollment("startup", ["issuers:read"]);
+    await userEvent.click(screen.getByRole("button", { name: "Review CMP setup" }));
+    expect(await screen.findByText(/issuers:write/)).toBeVisible();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("opens all seven evaluation methods only after explicit consent and rechecks without claiming device enrollment", async () => {
+    apiMock.protocolProfileStatus.mockResolvedValueOnce(profile).mockResolvedValue({ ...profile, active: true });
+    apiMock.activateProtocolProfile.mockResolvedValue({ ...profile, active: true });
+    mountEnrollment("eval");
+    expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Review EST setup" }));
+    const activate = await screen.findByRole("button", { name: "Activate evaluation protocols" });
+    expect(activate).toBeDisabled();
+    expect(screen.getByText("ACME, EST, SCEP, CMP, SSH, TSA, SPIFFE")).toBeVisible();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await userEvent.click(screen.getByRole("checkbox", { name: /all seven/i }));
+    await userEvent.click(activate);
+    await waitFor(() => expect(apiMock.protocolProfileStatus).toHaveBeenCalledTimes(2));
+    expect(apiMock.activateProtocolProfile).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/evaluation profile is active/i)).toBeVisible();
+    expect(apiMock.estQualification).not.toHaveBeenCalled();
+    expect(screen.queryByText("EST connection checks passed")).toBeNull();
+  });
+
+  it("withholds host changes and activation on incomplete evaluation evidence", async () => {
+    apiMock.protocolProfileStatus.mockResolvedValue({ ...profile, protocols: ["est", "cmp"] });
+    mountEnrollment("eval");
+    await userEvent.click(screen.getByRole("button", { name: "Review CMP setup" }));
+    expect(await screen.findByText(/Could not verify the evaluation profile/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Activate evaluation protocols" })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("clears consent in both panels when the activation reply is lost and never retries by itself", async () => {
+    apiMock.protocolProfileStatus.mockResolvedValue(profile);
+    apiMock.activateProtocolProfile.mockRejectedValue(new Error("private upstream detail"));
+    mountEnrollment("eval");
+    const est = within(screen.getByRole("region", { name: "EST connection check" }));
+    const cmp = within(screen.getByRole("region", { name: "CMP readiness check" }));
+    await userEvent.click(est.getByRole("button", { name: "Review EST setup" }));
+    await userEvent.click(cmp.getByRole("button", { name: "Review CMP setup" }));
+    await userEvent.click(await est.findByRole("checkbox", { name: /all seven/i }));
+    await userEvent.click(await cmp.findByRole("checkbox", { name: /all seven/i }));
+    await userEvent.click(est.getByRole("button", { name: "Activate evaluation protocols" }));
+    expect(await est.findByText(/Activation could not be confirmed/)).toBeVisible();
+    expect(screen.queryByText(/private upstream detail/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Activate evaluation protocols" })).toBeNull();
+    await userEvent.click(cmp.getByRole("button", { name: "Check CMP setup again" }));
+    expect(await cmp.findByRole("checkbox", { name: /all seven/i })).not.toBeChecked();
+    expect(cmp.getByRole("button", { name: "Activate evaluation protocols" })).toBeDisabled();
+    expect(apiMock.activateProtocolProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it("resets consent in the other method when a new profile check starts", async () => {
+    apiMock.protocolProfileStatus.mockResolvedValue(profile);
+    mountEnrollment("eval");
+    const est = within(screen.getByRole("region", { name: "EST connection check" }));
+    const cmp = within(screen.getByRole("region", { name: "CMP readiness check" }));
+    await userEvent.click(est.getByRole("button", { name: "Review EST setup" }));
+    await userEvent.click(cmp.getByRole("button", { name: "Review CMP setup" }));
+    const consent = await cmp.findByRole("checkbox", { name: /all seven/i });
+    await userEvent.click(consent);
+    expect(consent).toBeChecked();
+    let finish!: (value: typeof profile) => void;
+    apiMock.protocolProfileStatus.mockReturnValueOnce(
+      new Promise<typeof profile>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await userEvent.click(est.getByRole("button", { name: "Check EST setup again" }));
+    await waitFor(() => expect(cmp.queryByRole("checkbox")).toBeNull());
+    finish(profile);
+    expect(await cmp.findByRole("checkbox", { name: /all seven/i })).not.toBeChecked();
+    expect(cmp.getByRole("button", { name: "Activate evaluation protocols" })).toBeDisabled();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  function mountSSHSetup(state: "startup" | "eval" | "enabled" | "denied", readOnly = false) {
+    const off = { state: "unavailable", code: "dependency_not_configured", detail: "Off" } as const;
+    const operations: CapabilityView["operations"] = [
+      { operation_id: "getSSHStatus", ...(state === "enabled" ? { state: "allowed" as const } : off) },
+      { operation_id: "getProtocolProfile", ...(state === "startup" ? off : { state: state === "denied" ? ("denied" as const) : ("allowed" as const) }) },
+      { operation_id: "activateProtocolProfile", state: readOnly ? "denied" : "allowed" },
+    ];
+    const view: CapabilityView = {
+      schema_version: 2,
+      contract_schema_version: 3,
+      enforcement_note: "Check the live operation",
+      license: { tier: "community", state: "community" },
+      items: [],
+      operations,
+    };
+    return render(
+      <AppQueryProvider>
+        <CapabilityFixtureProvider view={view}>
+          <MemoryRouter initialEntries={["/protocols?setup=ssh"]}>
+            <ToastProvider>
+              <Protocols />
+            </ToastProvider>
+          </MemoryRouter>
+        </CapabilityFixtureProvider>
+      </AppQueryProvider>,
+    );
+  }
+
+  const profile = { active: false, profile: "eval", protocols: ["acme", "est", "scep", "cmp", "ssh", "tsa", "spiffe"] };
+
+  it("builds a tenant-bound SSH configuration only from explicit literal principals and clears stale output", async () => {
+    const writeText = installClipboardSpy();
+    mountSSHSetup("startup");
+    const login = await screen.findByLabelText("Allowed SSH logins");
+    const host = screen.getByLabelText("Allowed SSH hosts");
+    const build = screen.getByRole("button", { name: "Review SSH settings" });
+    await userEvent.click(build);
+    expect(await screen.findByText(/Enter at least one/)).toBeVisible();
+    for (const value of ["ops,*", "ops,ops", "ops;echo", "ops$(id)", "ops user"]) {
+      fireEvent.change(login, { target: { value } });
+      await userEvent.click(build);
+      expect(screen.queryByRole("button", { name: "Copy SSH settings" })).toBeNull();
+    }
+    fireEvent.change(login, { target: { value: "ops, deploy" } });
+    fireEvent.change(host, { target: { value: "*.example.test" } });
+    await userEvent.click(build);
+    expect(await screen.findByText(/Use literal host/)).toBeVisible();
+    fireEvent.change(host, { target: { value: "edge.example.test" } });
+    await userEvent.click(build);
+    await userEvent.click(await screen.findByRole("button", { name: "Copy SSH settings" }));
+    expect(writeText).toHaveBeenCalledWith(
+      [
+        "TRSTCTL_PROTOCOLS_SSH_ENABLED=true",
+        "TRSTCTL_PROTOCOLS_SSH_TENANT_ID=" + tenant,
+        "TRSTCTL_PROTOCOLS_SSH_USER_PRINCIPALS=ops,deploy",
+        "TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS=edge.example.test",
+      ].join("\n"),
+    );
+    expect(screen.getByText(/trstctl --check-config/)).toBeVisible();
+    fireEvent.change(login, { target: { value: "" } });
+    expect(screen.queryByRole("button", { name: "Copy SSH settings" })).toBeNull();
+    expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+    expect(apiMock.sshStatus).not.toHaveBeenCalled();
+    expect(apiMock.acmeOperatorPlan).not.toHaveBeenCalled();
+  });
+
+  it("lists every staged protocol and requires explicit consent before activating the evaluation", async () => {
+    apiMock.protocolProfileStatus.mockResolvedValueOnce(profile).mockResolvedValue({ ...profile, active: true });
+    apiMock.activateProtocolProfile.mockResolvedValue({ ...profile, active: true });
+    mountSSHSetup("eval");
+    const button = await screen.findByRole("button", { name: "Activate evaluation protocols" });
+    expect(screen.getByText("ACME, EST, SCEP, CMP, SSH, TSA, SPIFFE")).toBeVisible();
+    expect(button).toBeDisabled();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("checkbox", { name: /all seven/i }));
+    await userEvent.click(button);
+    await waitFor(() => expect(apiMock.protocolProfileStatus).toHaveBeenCalledTimes(2));
+    expect(apiMock.activateProtocolProfile).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/Activation recorded/)).toBeVisible();
+    expect(screen.queryByText(/SSH trust is ready/i)).toBeNull();
+    expect(screen.queryByText(/The SSH authority and revocation list are available/i)).toBeNull();
+    expect(screen.queryByLabelText("Allowed SSH logins")).toBeNull();
+  });
+
+  it("withholds activation for a reader and refuses to assume a profile on a malformed reply", async () => {
+    apiMock.protocolProfileStatus.mockResolvedValueOnce(profile).mockResolvedValue({ ...profile, protocols: ["ssh"] });
+    mountSSHSetup("eval", true);
+    expect(await screen.findByText(/issuers:write/)).toBeVisible();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Check SSH setup again" }));
+    expect(await screen.findByText(/Could not verify the evaluation profile/)).toBeVisible();
+    expect(screen.queryByLabelText("Allowed SSH logins")).toBeNull();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("rechecks a lost activation response without posting twice or disclosing the error", async () => {
+    apiMock.protocolProfileStatus.mockResolvedValueOnce(profile).mockResolvedValue({ ...profile, active: true });
+    apiMock.activateProtocolProfile.mockRejectedValue(new Error("sensitive backend message"));
+    mountSSHSetup("eval");
+    await userEvent.click(await screen.findByRole("checkbox", { name: /all seven/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Activate evaluation protocols" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Activation could not be confirmed");
+    expect(screen.queryByText(/sensitive backend message/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Activate evaluation protocols" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Check SSH setup again" }));
+    expect(await screen.findByText(/has an active evaluation profile/)).toBeVisible();
+    expect(apiMock.activateProtocolProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it("never requests a profile when the caller is denied", async () => {
+    mountSSHSetup("denied");
+    expect(await screen.findByText(/issuers:read/)).toBeVisible();
+    expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("Allowed SSH logins")).toBeNull();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("offers only missing principal settings on an active authority and forgets them when configuration changes", async () => {
+    const status = { served: true, tenant_id: tenant, authority_key: "ssh-ed25519 QA", krl_version: 9, revoked_count: 4, user_principals_configured: true };
+    apiMock.sshStatus
+      .mockResolvedValueOnce({ ...status, host_principals_configured: false })
+      .mockResolvedValue({ ...status, host_principals_configured: true });
+    mountSSHSetup("enabled");
+    const host = await screen.findByLabelText("Allowed SSH hosts");
+    expect(screen.queryByLabelText("Allowed SSH logins")).toBeNull();
+    await userEvent.type(host, "edge.example.test");
+    await userEvent.click(screen.getByRole("button", { name: "Review SSH settings" }));
+    const config = await screen.findByText(/TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS=/);
+    expect(config.textContent).toBe("TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS=edge.example.test");
+    await userEvent.click(screen.getByRole("button", { name: "Check SSH setup again" }));
+    await waitFor(() => expect(apiMock.sshStatus).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Revocation list version 9/)).toBeVisible();
+    expect(screen.queryByText(/TRSTCTL_PROTOCOLS_SSH_HOST_PRINCIPALS=/)).toBeNull();
+    expect(screen.queryByLabelText("Allowed SSH hosts")).toBeNull();
+    expect(apiMock.activateProtocolProfile).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes a served SSH authority from verified issuance and drops evidence on a failed refresh", async () => {
+    apiMock.sshStatus
+      .mockResolvedValueOnce({ served: true, tenant_id: tenant, authority_key: "ssh-ed25519 QA", krl_version: 9, revoked_count: 4 })
+      .mockResolvedValueOnce({ served: true, tenant_id: "another-tenant", authority_key: "private-marker", krl_version: 20, revoked_count: 5 });
+    mountSSHSetup("enabled");
+    expect(await screen.findByText(/Revocation list version 9/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open SSH access" })).toHaveAttribute("href", "/ssh");
+    expect(screen.getByText(/Issuance and host access still need verification/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Check SSH setup again" }));
+    expect(await screen.findByText(/Could not verify the SSH authority/)).toBeVisible();
+    expect(screen.queryByText(/version 9|private-marker|version 20/)).toBeNull();
+    expect(apiMock.protocolProfileStatus).not.toHaveBeenCalled();
   });
 
   it("renders SPIFFE, SSH CA, and TSA setup without exposing private key material", async () => {

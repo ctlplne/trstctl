@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -224,29 +225,105 @@ type CodeSigningIdentityRow struct {
 	LastError   string
 	// Transparency is the publication state: "verified" once the outbox row
 	// delivered (the handler refuses to ack an unverified Rekor receipt),
-	// "pending"/"failed" while in flight, and "not-published" when the
-	// operation queued no transparency row at all.
+	// "pending"/"failed" while in flight, "not_logged" when it was signed with
+	// transparency logging off, and "not-published" when the operation queued
+	// no transparency row for any other reason.
 	Transparency      string
 	TransparencyError string
+	// KeyID, ArtifactType and Algorithm come from the stored answer of a
+	// completed operation; they are empty until it completes.
+	KeyID        string
+	ArtifactType string
+	Algorithm    string
+	// Digest is the hex digest the signature covers; it is empty for an answer stored before it was kept.
+	Digest            string
+	ArtifactName      string
+	CertificateSerial string
+}
+
+// CodeSigningOperationCounts counts a tenant's signing operations.
+type CodeSigningOperationCounts struct {
+	Total, Verified, NotPublished, Failed int
+}
+
+// signaturesOfKey lists the completed operations that signed with one key, newest
+// first. The database reads the key out of each stored answer as it is written.
+func signaturesOfKey(ctx context.Context, tx pgx.Tx, tenantID, keyID string) ([]string, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT operation_id FROM code_signing_operations
+		  WHERE tenant_id = $1 AND key_id = $2 AND status = 'completed' AND mode = 'key'
+		  ORDER BY created_at DESC, operation_id`, tenantID, keyID)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if ids == nil {
+		// An empty list selects nothing, where a missing one would select every operation.
+		ids = []string{}
+	}
+	return ids, err
+}
+
+// CountCodeSigningOperations counts every operation by the same transparency
+// state the list shows: delivered rows are verified, a missing row is
+// not-published, and a failed operation or entry is a failure. With a keyID it
+// counts the signatures of that key only.
+func (s *Store) CountCodeSigningOperations(ctx context.Context, tenantID, destination, keyID string) (CodeSigningOperationCounts, error) {
+	var out CodeSigningOperationCounts
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var only []string
+		if keyID != "" {
+			var err error
+			if only, err = signaturesOfKey(ctx, tx, tenantID, keyID); err != nil {
+				return err
+			}
+		}
+		return tx.QueryRow(ctx,
+			`SELECT count(*),
+			        count(*) FILTER (WHERE COALESCE(ob.status, 'not-published') = 'delivered'),
+			        count(*) FILTER (WHERE ob.status IS NULL),
+			        count(*) FILTER (WHERE op.status = 'failed' OR ob.status = 'failed')
+			   FROM code_signing_operations op
+			   LEFT JOIN LATERAL (
+			     SELECT status
+			       FROM outbox
+			      WHERE tenant_id = op.tenant_id
+			        AND destination = $2
+			        AND idempotency_key = 'codesign.rekor:' || op.operation_id
+			      ORDER BY id DESC
+			      LIMIT 1
+			   ) ob ON true
+			  WHERE op.tenant_id = $1
+			    AND ($3::text[] IS NULL OR op.operation_id = ANY($3))`, tenantID, destination, only).Scan(&out.Total, &out.Verified, &out.NotPublished, &out.Failed)
+	})
+	return out, err
 }
 
 // ListCodeSigningIdentities returns recent signing operations with their
-// transparency state, newest first. Tenant-scoped (RLS-enforced); it reads no
+// transparency state, newest first, of one key when keyID is set. Tenant-scoped (RLS-enforced); it reads no
 // sealed command bytes, so no plaintext identity assertion or digest can leave
 // through this path.
-func (s *Store) ListCodeSigningIdentities(ctx context.Context, tenantID, destination string, limit int) ([]CodeSigningIdentityRow, error) {
+func (s *Store) ListCodeSigningIdentities(ctx context.Context, tenantID, destination, keyID string, limit int) ([]CodeSigningIdentityRow, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	var out []CodeSigningIdentityRow
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var only []string
+		if keyID != "" {
+			var err error
+			if only, err = signaturesOfKey(ctx, tx, tenantID, keyID); err != nil {
+				return err
+			}
+		}
 		rows, err := tx.Query(ctx,
 			`SELECT op.operation_id,
 			        CASE op.mode WHEN 'key' THEN 'managed' ELSE op.mode END AS public_mode,
 			        op.status, op.request_hash,
 			        op.created_at, op.updated_at, COALESCE(op.last_error, ''),
 			        COALESCE(ob.status, 'not-published') AS transparency,
-			        COALESCE(ob.last_error, '')          AS transparency_error
+			        COALESCE(ob.last_error, '')          AS transparency_error,
+			        CASE WHEN op.status = 'completed' THEN op.response ELSE ''::bytea END
 			   FROM code_signing_operations op
 			   LEFT JOIN LATERAL (
 			     SELECT status, last_error
@@ -258,18 +335,39 @@ func (s *Store) ListCodeSigningIdentities(ctx context.Context, tenantID, destina
 			      LIMIT 1
 			   ) ob ON true
 			  WHERE op.tenant_id = $1
+			    AND ($4::text[] IS NULL OR op.operation_id = ANY($4))
 			  ORDER BY op.created_at DESC, op.operation_id
-			  LIMIT $3`, tenantID, destination, limit)
+			  LIMIT $3`, tenantID, destination, limit, only)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var row CodeSigningIdentityRow
+			var response []byte
 			if err := rows.Scan(&row.OperationID, &row.Mode, &row.Status, &row.RequestHash,
 				&row.CreatedAt, &row.UpdatedAt, &row.LastError,
-				&row.Transparency, &row.TransparencyError); err != nil {
+				&row.Transparency, &row.TransparencyError, &response); err != nil {
 				return err
+			}
+			// The stored answer names the key and the artifact type; a row
+			// whose answer was rewritten or is absent simply shows neither.
+			var answer struct {
+				KeyID        string `json:"key_id"`
+				ArtifactType string `json:"artifact_type"`
+				Algorithm    string `json:"algorithm"`
+				Digest       string `json:"digest"`
+				Transparency string `json:"transparency"`
+
+				ArtifactName      string `json:"artifact_name"`
+				CertificateSerial string `json:"certificate_serial"`
+			}
+			if len(response) > 0 && json.Unmarshal(response, &answer) == nil {
+				row.KeyID, row.ArtifactType, row.Algorithm, row.Digest = answer.KeyID, answer.ArtifactType, answer.Algorithm, answer.Digest
+				row.ArtifactName, row.CertificateSerial = answer.ArtifactName, answer.CertificateSerial
+				if answer.Transparency != "" && row.Transparency == "not-published" {
+					row.Transparency = answer.Transparency // signed while logging was off
+				}
 			}
 			// The Rekor handler refuses to acknowledge an entry whose signed
 			// receipt does not verify, so a delivered row IS a verified entry.
@@ -595,12 +693,15 @@ func (s *Store) ApplyCodeSigningCompletedTx(
 	ephemeralHandle string,
 	at time.Time,
 ) error {
-	if tenantID == "" || operationID == "" || requestHash == "" || len(response) == 0 || rekorDestination == "" || len(rekorPayload) == 0 {
+	if tenantID == "" || operationID == "" || requestHash == "" || len(response) == 0 || (rekorDestination == "") != (len(rekorPayload) == 0) {
 		return errors.New("store: code-signing completion is incomplete")
 	}
-	if _, err := ensureCodeSigningOutboxTx(ctx, tx, tenantID, rekorDestination,
-		codeSigningEffectLane(rekorDestination, operationID), "codesign.rekor:"+operationID, rekorPayload); err != nil {
-		return err
+	// No destination: transparency logging is off, so nothing is published.
+	if rekorDestination != "" {
+		if _, err := ensureCodeSigningOutboxTx(ctx, tx, tenantID, rekorDestination,
+			codeSigningEffectLane(rekorDestination, operationID), "codesign.rekor:"+operationID, rekorPayload); err != nil {
+			return err
+		}
 	}
 	var cleanupID any
 	cleanupStatus := "not_required"

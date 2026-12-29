@@ -5,6 +5,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { Secrets } from "@/pages/Secrets";
+import { AppQueryProvider } from "@/lib/query";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -38,10 +39,12 @@ vi.mock("@/lib/api", async (orig) => {
 function renderSecrets(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/secrets" element={<Secrets />} />
-        <Route path="/secrets/:workspace" element={<Secrets />} />
-      </Routes>
+      <AppQueryProvider>
+        <Routes>
+          <Route path="/secrets" element={<Secrets />} />
+          <Route path="/secrets/:workspace" element={<Secrets />} />
+        </Routes>
+      </AppQueryProvider>
     </MemoryRouter>,
   );
 }
@@ -82,7 +85,7 @@ describe("WIRE-06 ephemeral API-key issuance wiring", () => {
       execute_external_effects: [],
       recovery_steps: ["Retry the same reviewed command with the same Idempotency-Key."],
       verification_steps: ["Use the bearer on an API allowed by its scopes.", "Revoke the key and confirm it is rejected."],
-      cli_argv: ["trstctl", "ephemeral", "api-keys", "issue", "-f", "ephemeral-api-key.json"],
+      cli_argv: ["trstctl-cli", "ephemeral", "api-keys", "issue", "-f", "ephemeral-api-key.json"],
       token_data_handling: "The raw bearer is returned once and is never written to events or metadata reads.",
       native_secret_store_needed: false,
     });

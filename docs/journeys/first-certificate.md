@@ -8,18 +8,44 @@ inventory record.
    private setup link and claim the first administrator account.
    [Verified installers and first sign-in](../getting-started.md#shortest-safe-path).
 2. In the setup wizard, save the organization, check signer health and choose
-   **Decide later — use the setup issuer**. Continue to **Issue your first
-   certificate**. On the workstation that will keep the private key, generate
-   the public signing request.
+   the authority for your first certificate (or **Decide later — use the setup
+   issuer**). On the workstation that will keep the private key, generate the
+   public signing request.
    [OpenSSL command](../getting-started.md#make-the-public-request).
-3. Enter the service name, application, environment and contact. Confirm
-   ownership, paste the complete public CSR and choose **Issue certificate**.
-   Keep `payments.key` on the workstation. When the download appears, save
-   the public leaf as `payments.crt`.
+3. If you chose an authority, the wizard's step opens **Request credential**.
+   A new installation has no certificate rule yet, so the page offers **Make a
+   rule for this authority**. Type the domains your names live under. The rule
+   allows names below them, for servers, for 90 days at most, and the page
+   makes an owner record for you when there is none. You can change the rule
+   later under **Certificate rules**. Choose **Make the rule and go on**, pick the rule,
+   name the certificate, choose the owner and paste the public CSR. Keep
+   `payments.key` on the workstation.
+   - **Working alone:** on the review step, leave **I work alone: approve and
+     issue this request now** checked. The page approves the request as the
+     only operator and issues the certificate in the same place. See
+     [single-operator approval](../features/policy-and-governance.md).
+   - **Two people:** submit the request. A second person approves it under
+     **Approvals**, and then **Issue** there finishes it.
+   When the request is issued, save the public leaf as `payments.crt`.
 4. Run `openssl x509 -in payments.crt -noout -subject -issuer -dates -fingerprint -sha256`.
    Open **Certificates**, find `payments.svc` and select **Review**. Match the
    displayed SHA-256 fingerprint to the downloaded leaf. The **Change history**
    entry records when this installation learned about that certificate.
+
+## Choose who responds
+
+The setup contact identifies the application. A personal expiry alert also
+needs a named responder. In the issuance result, find **Confirm who will
+respond** and copy the certificate ID. Choose **Check or assign a person in
+Ownership**. The new tab keeps your setup progress open. A reader can review
+the record. If you lack access, give the ID to an ownership administrator.
+
+Match the certificate ID before assigning a person. Check their backup under
+**Escalation recipients**, then check both accounts under **Personal expiry
+alerts**. This eligibility check sends no email. Finish the wizard in the
+original tab. When a notice is due, check delivery and the recipient's
+decision in **Alerts and delivery**. Opening the message leaves the timer
+running. See [Personal expiry email](../features/policy-and-governance.md#personal-expiry-email).
 
 To use an existing CA account and verify renewal at a live service, follow
 the [existing-CA walkthrough](preserve-existing-ca.md).
@@ -43,9 +69,18 @@ request**. The request check reads `GET /api/v1/issuance-requests/{id}` with
 The approval check requires a recorded decision by someone other than the
 requester. The inventory check reads that request's identity, exact issuance
 result and certificate ID, then reads the same certificate from inventory. A
-certificate from another request cannot complete these steps. The guide review
-and other manual journey marks live only in this browser. Checklist counts are
-not proof of endpoint installation, renewal or relying-party acceptance.
+certificate from another request cannot complete these steps.
+
+The count records what happened. A certificate that was later revoked still
+counts as issued. Select **Track request** to check the current inventory
+status. While **Checking request…** is visible, wait for the result. The
+guide hides the previous status and link until the new check finishes.
+You can enter another request ID while you wait.
+**Inspect this certificate** opens the matching fingerprint. If the status is
+unavailable, check your inventory permissions and select **Refresh status**.
+If it is revoked, stop using it and verify the replacement on each endpoint.
+Even an active inventory record does not establish which certificate a service
+presents or whether clients accept it. Manual review marks stay in this browser.
 
 Submitting the identity transition accepts work. It does not mean that a
 certificate exists yet. Keep the page open while it reads the result for that

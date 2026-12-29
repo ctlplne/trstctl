@@ -50,8 +50,8 @@ func (r *roundTripTracer) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceB
 func (r *roundTripTracer) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData)     {}
 
 // CI-L37 (d′): an idempotent command's claim and its recorded result are each
-// one round trip and a COMMIT — the claim's BEGIN, tenant setup and INSERT
-// travel together, and so do the record's.
+// one round trip — the claim's BEGIN, tenant setup, INSERT and COMMIT travel
+// together, and so do the record's.
 func TestIdempotencyClaimAndRecordAreOneRoundTripEach(t *testing.T) {
 	_ = newStore(t) // migrated, isolated tables
 	tracer := &roundTripTracer{}
@@ -72,8 +72,8 @@ func TestIdempotencyClaimAndRecordAreOneRoundTripEach(t *testing.T) {
 		t.Fatalf("Do = %q, %v", got, err)
 	}
 	sent := tracer.take()
-	if len(sent) != 4 || sent[0] != "[batch]" || sent[1] != "commit" || sent[2] != "[batch]" || sent[3] != "commit" {
-		t.Fatalf("a claimed, executed and recorded command sent %q; want the claim's batch, commit, the record's batch, commit", sent)
+	if len(sent) != 2 || sent[0] != "[batch]" || sent[1] != "[batch]" {
+		t.Fatalf("a claimed, executed and recorded command sent %q; want the claim's batch and the record's", sent)
 	}
 
 	// A replay reads the recorded result and runs nothing.

@@ -23,6 +23,7 @@ import (
 	upstreamauthorityv1 "github.com/spiffe/spire-plugin-sdk/proto/spire/plugin/server/upstreamauthority/v1"
 	configv1 "github.com/spiffe/spire-plugin-sdk/proto/spire/service/common/config/v1"
 
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
@@ -246,6 +247,14 @@ ttl_seconds = 3600
 	}
 	if got := list(); got.Signings != 1 || got.LastSignedAt == nil || got.Status != "active" {
 		t.Fatalf("after one signing the approval = %+v", got)
+	}
+	// The signing is kept like one by ceremony: the CA's page lists it with the standing approval that signed it.
+	code, raw = doBearer(t, h.ts, http.MethodGet, "/api/v1/ca/authorities/"+root.ID+"/signed-intermediates", operator, "", nil)
+	var kept api.CASignedIntermediateList
+	if code != http.StatusOK || json.Unmarshal(raw, &kept) != nil || len(kept.Items) != 1 ||
+		kept.Items[0].StandingApprovalID != approval.ID || kept.Items[0].StandingApprovalPrincipal != "spire-server-a" ||
+		kept.Items[0].Fingerprint != info.SHA256Fingerprint || kept.Items[0].Status != "active" {
+		t.Fatalf("signed list after the standing-approval signing = %d %s", code, raw)
 	}
 
 	// Outside the approval: another trust domain, a longer lifetime, another

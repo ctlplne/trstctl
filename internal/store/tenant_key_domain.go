@@ -206,7 +206,7 @@ func (s *Store) WithTenantKeyDomainShared(
 	if fn == nil {
 		return errors.New("store: tenant key-domain access callback is required")
 	}
-	if release, held, err := s.holdTenantKeyDomainSharedOnServiceSession(ctx, tenantID); err != nil {
+	if release, held, err := s.holdTenantKeyDomainSharedOnServiceSession(ctx, tenantID, nil, nil); err != nil {
 		return err
 	} else if held {
 		defer release()
@@ -311,11 +311,15 @@ func (s *Store) LockTenantKeyDomainExclusiveTx(ctx context.Context, tx pgx.Tx, t
 // when it has one. The lock conflicts with LockTenantKeyDomainExclusiveTx
 // exactly as the transaction lock does, so a transition still waits for it;
 // the callback then runs without a transaction held open around it.
-func (s *Store) holdTenantKeyDomainSharedOnServiceSession(ctx context.Context, tenantID string) (func(), bool, error) {
+//
+// queue and read add a read that runs behind the lock (holdOnTenantServiceSession).
+func (s *Store) holdTenantKeyDomainSharedOnServiceSession(ctx context.Context, tenantID string,
+	queue func(*pgx.Batch), read func(pgx.BatchResults) error,
+) (func(), bool, error) {
 	release, held, err := s.holdOnTenantServiceSession(ctx, tenantID,
 		`SELECT pg_advisory_lock_shared(hashtextextended($1, 0))`,
 		`SELECT pg_advisory_unlock_shared(hashtextextended($1, 0))`,
-		tenantKeyDomainLockNamespace+tenantID)
+		tenantKeyDomainLockNamespace+tenantID, queue, read)
 	if err != nil {
 		return nil, false, fmt.Errorf("store: acquire tenant key-domain shared lock: %w", err)
 	}

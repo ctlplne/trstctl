@@ -5,6 +5,7 @@ package rounds_test
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -39,6 +40,32 @@ func TestDrift_ProjectionReconstructable(t *testing.T) {
 	if a.ReplayWatermark != 2 || a.OpenWitnesses != 0 || len(a.CompletionDurations) != 1 ||
 		a.CompletionDurations[0].Seconds != int64((10*time.Minute).Seconds()) {
 		t.Fatalf("snapshot = %+v, want deterministic completion duration and watermark", a)
+	}
+}
+
+// A producer validates its event for the position it hopes to get. When another producer
+// got that position first, this fold is past it. That is the broker's to refuse, and the
+// producer then tries the next position: a refusal here went back to the caller as a 500.
+// Replaying an event twice stays an error.
+func TestDrift_ValidatesACandidateWhosePositionHasPassed(t *testing.T) {
+	base := time.Date(2026, 7, 8, 4, 0, 0, 0, time.UTC)
+	landed := witnessRecordedEvent(t, 5, base, "tenant-a", "witness-1", witness.ClassPresence, "vault", "kms")
+	proj := rounds.NewDriftProjection(time.Hour)
+	if err := proj.Apply(landed); err != nil {
+		t.Fatal(err)
+	}
+	for _, sequence := range []uint64{4, 5, 6} {
+		candidate := witnessRecordedEvent(t, sequence, base, "tenant-a", "witness-2", witness.ClassPresence, "vault", "kms")
+		if err := proj.Validate(candidate); err != nil {
+			t.Errorf("a candidate for position %d was refused with the fold at 5: %v", sequence, err)
+		}
+		candidate.TenantID = "tenant-b"
+		if err := proj.Validate(candidate); !errors.Is(err, rounds.ErrTenantMismatch) {
+			t.Errorf("a candidate for position %d that names two tenants: %v", sequence, err)
+		}
+	}
+	if err := proj.Apply(landed); !errors.Is(err, rounds.ErrReplayRegressed) {
+		t.Errorf("the same event was replayed twice: %v", err)
 	}
 }
 

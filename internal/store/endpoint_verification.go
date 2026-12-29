@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -24,13 +25,44 @@ func (s *Store) CurrentEndpointExpectationTx(ctx context.Context, tx pgx.Tx, ten
 	if len(reviewed) == 1 {
 		return reviewed[0].Fingerprint, reviewed[0].Address, nil
 	}
+	return s.HostEndpointExpectationTx(ctx, tx, tenantID, endpointID)
+}
+
+// HostEndpointExpectationTx returns the certificate that a host's own listener has to serve and
+// the listener's address, as the host's last delivery left them. Both are empty without one.
+func (s *Store) HostEndpointExpectationTx(ctx context.Context, tx pgx.Tx, tenantID, endpointID string) (string, string, error) {
 	var fingerprint, address string
-	err = tx.QueryRow(ctx, `SELECT expected_fingerprint, address FROM endpoint_verifications
-	 WHERE tenant_id=$1 AND endpoint_id=$2 AND vantage='local'`, tenantID, endpointID).Scan(&fingerprint, &address)
+	// A destination whose check address was corrected is served at the new one.
+	err := tx.QueryRow(ctx, `SELECT ev.expected_fingerprint, coalesce(nullif(btrim(t.config->>'verify_address'), ''), ev.address)
+	   FROM endpoint_verifications ev
+	   LEFT JOIN deployment_targets t ON t.tenant_id = ev.tenant_id AND t.id::text = ev.endpoint_id
+	  WHERE ev.tenant_id=$1 AND ev.endpoint_id=$2 AND ev.vantage='local'`, tenantID, endpointID).Scan(&fingerprint, &address)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", nil
 	}
 	return fingerprint, address, err
+}
+
+// EndpointNameTx returns the name of the destination that an endpoint belongs to, or "" for an
+// endpoint without one.
+func (s *Store) EndpointNameTx(ctx context.Context, tx pgx.Tx, tenantID, endpointID string) (string, error) {
+	var name string
+	err := tx.QueryRow(ctx, `SELECT name FROM deployment_targets WHERE tenant_id=$1 AND id::text=$2`,
+		tenantID, endpointID[strings.LastIndex(endpointID, "/")+1:]).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return name, err
+}
+
+// AgentHasOpenWorkTx reports whether work of one kind still waits for this very agent or is
+// under way there.
+func (s *Store) AgentHasOpenWorkTx(ctx context.Context, tx pgx.Tx, tenantID, destination, agentID string) (bool, error) {
+	var open bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM outbox
+	 WHERE tenant_id=$1 AND destination=$2 AND required_agent_id=$3::uuid AND status IN ('pending','processing'))`,
+		tenantID, destination, agentID).Scan(&open)
+	return open, err
 }
 
 // EndpointVerificationLastGoodTx snapshots the control plane's own observation
@@ -192,6 +224,16 @@ func (s *Store) ListEndpointVerifications(ctx context.Context, tenantID string) 
 // ApplicationEndpointVerifications reads both vantages for the reviewed
 // destinations. Empty membership must never expand to the whole tenant.
 func (s *Store) ApplicationEndpointVerifications(ctx context.Context, tenantID, identityID string, ids []string) ([]EndpointVerification, error) {
+	var items []EndpointVerification
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		items, err = applicationEndpointVerificationsTx(ctx, tx, tenantID, identityID, ids)
+		return err
+	})
+	return items, err
+}
+
+func applicationEndpointVerificationsTx(ctx context.Context, tx pgx.Tx, tenantID, identityID string, ids []string) ([]EndpointVerification, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -207,7 +249,7 @@ func (s *Store) ApplicationEndpointVerifications(ctx context.Context, tenantID, 
 		scope = append(scope, id, key)
 		members[key] = id
 	}
-	rows, err := s.listEndpointVerifications(ctx, tenantID, scope)
+	rows, err := listEndpointVerificationsTx(ctx, tx, tenantID, scope)
 	for i := range rows {
 		if id, ok := members[rows[i].EndpointID]; ok {
 			rows[i].EndpointID = id
@@ -422,21 +464,25 @@ func (s *Store) DestinationsAwaitingVerification(ctx context.Context, tenantID s
 	var out []DestinationToVerify
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT DISTINCT ON (t.id) t.id::text, t.config->>'verify_address', r.fingerprint
-			  FROM identities i
-			  JOIN deployment_targets t ON t.tenant_id = i.tenant_id AND t.id::text = i.attributes->>'deployment_target_id'
+			-- By itself, so that the limit below cannot make this join compare every pair.
+			WITH bound AS MATERIALIZED (
+			  SELECT i.id AS identity_id, i.tenant_id, t.id, t.config->>'verify_address' AS address
+			    FROM identities i JOIN deployment_targets t ON t.tenant_id = i.tenant_id AND t.id::text = i.attributes->>'deployment_target_id'
+			   WHERE i.tenant_id = $1 AND t.enabled AND coalesce(t.config->>'verify_address', '') <> ''
+			)
+			SELECT DISTINCT ON (t.id) t.id::text, t.address, r.fingerprint
+			  FROM bound t
 			  JOIN LATERAL (
 			        SELECT r.fingerprint, r.updated_at, r.id FROM connector_delivery_receipts r
 			          LEFT JOIN outbox job ON job.tenant_id = r.tenant_id AND job.id = r.outbox_id
-			         WHERE r.tenant_id = i.tenant_id AND r.identity_id = i.id AND r.fingerprint <> ''
+			         WHERE r.tenant_id = t.tenant_id AND r.identity_id = t.identity_id AND r.fingerprint <> ''
 			           AND `+deliveryReceiptTargetID+` = t.id::text
 			           AND ((r.destination IN ('connector.deploy', 'endpoint.renew') AND r.status IN ('delivered', 'verified'))
 			             OR (r.destination = 'connector.rollback' AND r.status = 'rolled_back'))
 			         ORDER BY r.updated_at DESC, r.id DESC LIMIT 1) r ON true
-			  JOIN certificates c ON c.tenant_id = i.tenant_id AND c.fingerprint = r.fingerprint AND c.status = 'active'
-			 WHERE i.tenant_id = $1 AND t.enabled AND coalesce(t.config->>'verify_address', '') <> ''
-			   AND NOT EXISTS (SELECT 1 FROM endpoint_verifications ev
-			                    WHERE ev.tenant_id = i.tenant_id AND ev.endpoint_id = t.id::text
+			  JOIN certificates c ON c.tenant_id = t.tenant_id AND c.fingerprint = r.fingerprint AND c.status = 'active'
+			 WHERE NOT EXISTS (SELECT 1 FROM endpoint_verifications ev
+			                    WHERE ev.tenant_id = t.tenant_id AND ev.endpoint_id = t.id::text
 			                      AND ev.expected_fingerprint = r.fingerprint)
 			 ORDER BY t.id, r.updated_at DESC, r.id DESC
 			 LIMIT $2`, tenantID, limit)

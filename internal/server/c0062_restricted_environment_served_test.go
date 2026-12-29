@@ -33,7 +33,7 @@ func TestServedC0062RestrictedEnvironmentCoversDecoysSyncPreviewAndSchedules(t *
 		}
 		return raw
 	}
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", map[string]any{"slug": "c0062", "name": "Payments", "environments": []any{
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", map[string]any{"admins": []string{"c0062-admin"}, "slug": "c0062", "name": "Payments", "environments": []any{
 		map[string]any{"slug": "prod", "name": "Production", "restricted": true},
 	}}, http.StatusCreated)
 	call(admin, http.MethodPut, "/api/v1/secrets/projects/c0062/members/c0062-member", map[string]any{"role": "developer", "environments": []string{"prod"}}, http.StatusOK)

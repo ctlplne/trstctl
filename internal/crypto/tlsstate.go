@@ -64,9 +64,20 @@ func enrollmentSANs(der []byte) (map[string]int, error) {
 	return names, nil
 }
 
-func (id enrollmentIdentity) bind(authority *x509.Certificate, exactSANs bool) error {
-	if authority == nil || len(id.subject) == 0 || !bytes.Equal(id.subject, authority.RawSubject) {
-		return fmt.Errorf("%w: full subject differs from the authenticated certificate", ErrCSRNotBoundToIdentity)
+// bind checks the request against the authenticating certificate. byValue
+// compares the characters of the subject and not their string types; otherwise
+// the subject encodings must be identical.
+func (id enrollmentIdentity) bind(authority *x509.Certificate, exactSANs, byValue bool) error {
+	if authority == nil || len(id.subject) == 0 {
+		return fmt.Errorf("%w: the request has no subject", ErrCSRNotBoundToIdentity)
+	}
+	sameSubject := bytes.Equal(id.subject, authority.RawSubject)
+	if byValue {
+		sameSubject = distinguishedNamesEqual(id.subject, authority.RawSubject)
+	}
+	if !sameSubject {
+		return fmt.Errorf("%w: the subject differs from the authenticated certificate (request %s, certificate %s)",
+			ErrCSRNotBoundToIdentity, describeSubject(id.subject), describeSubject(authority.RawSubject))
 	}
 	requested, err := enrollmentSANs(id.san)
 	if err != nil {
@@ -81,7 +92,8 @@ func (id enrollmentIdentity) bind(authority *x509.Certificate, exactSANs bool) e
 	}
 	if exactSANs {
 		if !maps.Equal(requested, allowed) {
-			return fmt.Errorf("%w: subjectAltName differs from the authenticated certificate", ErrCSRNotBoundToIdentity)
+			return fmt.Errorf("%w: the subjectAltName differs from the authenticated certificate (request %s, certificate %s)",
+				ErrCSRNotBoundToIdentity, describeSANs(requested), describeSANs(allowed))
 		}
 		return nil
 	}
@@ -92,10 +104,26 @@ func (id enrollmentIdentity) bind(authority *x509.Certificate, exactSANs bool) e
 	}
 	for name := range requested {
 		if allowed[name] == 0 {
-			return fmt.Errorf("%w: subjectAltName is outside the protection identity", ErrCSRNotBoundToIdentity)
+			return fmt.Errorf("%w: the subjectAltName %s is outside the protection identity", ErrCSRNotBoundToIdentity, sanLabel(name))
 		}
 	}
 	return nil
+}
+
+// SameEnrollmentIdentity compares the full signed subjects and exact typed
+// alternative names of two leaves. It permits key rotation and SAN reordering.
+// The caller must independently verify enrollment authority and possession.
+func SameEnrollmentIdentity(previousDER, issuedDER []byte) bool {
+	previous, err := x509.ParseCertificate(previousDER)
+	if err != nil || previous.IsCA {
+		return false
+	}
+	issued, err := x509.ParseCertificate(issuedDER)
+	if err != nil || issued.IsCA {
+		return false
+	}
+	id := enrollmentIdentity{subject: issued.RawSubject, san: enrollmentSANExtension(issued.Extensions)}
+	return id.bind(previous, true, false) == nil
 }
 
 // CSRBoundToCertificateIdentity checks the full subject and authorized SANs
@@ -105,17 +133,19 @@ func CSRBoundToCertificateIdentity(csrDER []byte, authority *x509.Certificate) e
 	if err != nil {
 		return fmt.Errorf("crypto: parse CSR for identity binding: %w", err)
 	}
-	return enrollmentIdentityFromCSR(csr).bind(authority, false)
+	return enrollmentIdentityFromCSR(csr).bind(authority, false, false)
 }
 
 // CSRInfoBoundToCertificateIdentity applies the same check to the signed name
 // fields retained by the classical or opaque public-key inspector.
 func CSRInfoBoundToCertificateIdentity(info CSRInfo, authority *x509.Certificate) error {
-	return info.identity.bind(authority, false)
+	return info.identity.bind(authority, false, false)
 }
 
 // CSRBoundToTLSClientIdentity requires the authenticated EST subject and SANs
-// on the renewal CSR. The key may change and SAN order is immaterial.
+// on the renewal CSR. The key may change and SAN order is immaterial. The
+// subject compares by value, so a request that another tool wrote with another
+// string type still renews.
 func CSRBoundToTLSClientIdentity(state *tls.ConnectionState, csrDER []byte) error {
 	if state == nil || len(state.PeerCertificates) == 0 {
 		return errors.New("crypto: TLS client certificate required to bind the CSR")
@@ -124,7 +154,7 @@ func CSRBoundToTLSClientIdentity(state *tls.ConnectionState, csrDER []byte) erro
 	if err != nil {
 		return fmt.Errorf("crypto: parse CSR for identity binding: %w", err)
 	}
-	return enrollmentIdentityFromCSR(csr).bind(state.PeerCertificates[0], true)
+	return enrollmentIdentityFromCSR(csr).bind(state.PeerCertificates[0], true, true)
 }
 
 // TLSConnectionState is a small wrapper for tests and protocol packages that

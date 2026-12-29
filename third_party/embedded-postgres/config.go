@@ -5,29 +5,32 @@ package embeddedpostgres
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"time"
 )
 
 // Config maintains the runtime configuration for the Postgres process to be created.
 type Config struct {
-	version             PostgresVersion
-	port                uint32
-	database            string
-	username            string
-	password            string
-	connectionHost      string
-	cachePath           string
-	archiveSourcePath   string
-	runtimePath         string
-	dataPath            string
-	binariesPath        string
-	locale              string
-	encoding            string
-	startParameters     map[string]string
-	binaryRepositoryURL string
-	startTimeout        time.Duration
-	logger              io.Writer
+	version               PostgresVersion
+	port                  uint32
+	database              string
+	username              string
+	password              string
+	connectionHost        string
+	cachePath             string
+	archiveSourcePath     string
+	offlineArchiveSources []string
+	runtimePath           string
+	dataPath              string
+	binariesPath          string
+	locale                string
+	encoding              string
+	startParameters       map[string]string
+	binaryRepositoryURL   string
+	startTimeout          time.Duration
+	ephemeral             bool
+	logger                io.Writer
 }
 
 // DefaultConfig provides a default set of configuration to be used "as is" or modified using the provided builders.
@@ -40,12 +43,17 @@ type Config struct {
 // StartTimeout: 15 Seconds
 func DefaultConfig() Config {
 	return Config{
-		version:             V16,
-		port:                5432,
-		database:            "postgres",
-		username:            "postgres",
-		password:            "postgres",
-		connectionHost:      "localhost",
+		version:        V16,
+		port:           5432,
+		database:       "postgres",
+		username:       "postgres",
+		password:       "postgres",
+		connectionHost: "localhost",
+		// trstctl: initdb must not inherit the caller's locale. A service or
+		// test started without LANG would otherwise create a SQL_ASCII
+		// cluster that accepts invalid text and rejects JSON Unicode escapes.
+		locale:              "C",
+		encoding:            "UTF8",
 		startTimeout:        15 * time.Second,
 		logger:              os.Stdout,
 		binaryRepositoryURL: "https://repo.maven.apache.org/maven2",
@@ -111,6 +119,15 @@ func (c Config) ArchiveSourcePath(path string) Config {
 	return c
 }
 
+// OfflineArchiveSources disables downloads for NewVerifiedDatabase, including
+// reacquisition during Start. On a cache miss, use only the first existing
+// file in paths instead of ArchiveSourcePath. No paths means cache only.
+// The committed digest is mandatory for every source.
+func (c Config) OfflineArchiveSources(paths ...string) Config {
+	c.offlineArchiveSources = append([]string{}, paths...)
+	return c
+}
+
 // DataPath sets the path that will be used for the Postgres data directory.
 // If this option is set, a previously initialized data directory will be reused if possible.
 func (c Config) DataPath(path string) Config {
@@ -150,6 +167,23 @@ func (c Config) StartParameters(parameters map[string]string) Config {
 func (c Config) StartTimeout(timeout time.Duration) Config {
 	c.startTimeout = timeout
 	return c
+}
+
+// Ephemeral is for a database that lives as long as one test. The server does not force its
+// writes to disk, so the data survives a crash of the server and not a crash of the machine.
+func (c Config) Ephemeral() Config {
+	c.ephemeral = true
+	return c
+}
+
+// serverParameters returns the parameters the server starts with. What the caller set wins.
+func (c Config) serverParameters() map[string]string {
+	if !c.ephemeral {
+		return c.startParameters
+	}
+	parameters := map[string]string{"fsync": "off", "full_page_writes": "off"}
+	maps.Copy(parameters, c.startParameters)
+	return parameters
 }
 
 // Logger sets the logger for postgres output

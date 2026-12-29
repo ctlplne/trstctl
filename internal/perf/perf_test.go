@@ -189,6 +189,30 @@ func TestPerfLiveLoadHarnessCoversEveryHotPathAndPhase(t *testing.T) {
 	if report.Summary.Measurements != len(report.Results) || report.Summary.HotPaths != len(HotPaths()) {
 		t.Fatalf("bad live summary: %+v", report.Summary)
 	}
+	requireIssuanceRoundTripBudget(t, report.IssuanceBreakdown)
+}
+
+// issuanceRoundTripBudget is how often one issuance, from the request that creates the
+// identity to the recorded certificate, may wait for an answer from PostgreSQL. The
+// load gate measures time, which depends on the machine; this does not, so it names the
+// change that added a statement, a transaction or an admission to the path.
+const issuanceRoundTripBudget = 160
+
+func requireIssuanceRoundTripBudget(t *testing.T, breakdown *IssuanceBreakdown) {
+	t.Helper()
+	if breakdown == nil || len(breakdown.Phases) == 0 {
+		t.Fatal("the live report does not say where the time of an issuance went")
+	}
+	for _, phase := range breakdown.Phases {
+		m := phase.Median
+		trips := m.PGRoundTrips + m.PGCommits + m.IdempotencyStatements
+		t.Logf("%s: an issuance waited for PostgreSQL %d times (%d of them to commit alone), appended %d events and signed %d times",
+			phase.Phase, trips, m.PGCommits, m.JetStreamAppends, m.SignerRPCs)
+		if phase.Requests == 0 || trips == 0 || trips > issuanceRoundTripBudget {
+			t.Errorf("%s: %d round trips to PostgreSQL per issuance over %d requests, want 1 to %d",
+				phase.Phase, trips, phase.Requests, issuanceRoundTripBudget)
+		}
+	}
 }
 
 func TestPerfLiveMutationHotPathsMeetSLOFromFreshStack(t *testing.T) {

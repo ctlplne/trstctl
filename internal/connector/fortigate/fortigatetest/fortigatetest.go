@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Package fortigatetest is a faithful in-process double of the FortiOS REST API
-// local-certificate surface (`/api/v2/cmdb/vpn.certificate/local/{name}`), for
-// testing the fortigate connector without a real FortiGate or FortiWeb.
+// Package fortigatetest is an in-process double of the FortiOS REST API local
+// certificate surface, built from the FortiOS administration guide (see
+// ASSUMPTIONS.md for what the guide does not say), for testing the fortigate
+// connector without a real FortiGate.
 //
 // Faithful, not permissive: the double authenticates every request as the
 // appliance does, serves exactly one method on exactly one path, and validates
@@ -18,6 +19,7 @@ package fortigatetest
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -29,8 +31,10 @@ import (
 	"trstctl.com/trstctl/internal/secretjson"
 )
 
-// certPath is the only FortiOS endpoint this connector is allowed to touch.
-const certPath = "/api/v2/cmdb/vpn.certificate/local/"
+const (
+	certPath   = "/api/v2/cmdb/vpn.certificate/local/"
+	importPath = "/api/v2/monitor/vpn-certificate/local/import"
+)
 
 // LocalCert is the material held by a vpn.certificate/local object.
 type LocalCert struct {
@@ -53,6 +57,8 @@ type Server struct {
 
 	mu       sync.Mutex
 	certs    map[string]LocalCert
+	hsmLocal map[string]bool   // names in the certificate hsm-local table
+	writes   int               // requests that change something
 	bound    map[string]string // setting field -> local certificate name
 	puts     int
 	bodies   [][]byte // every request body received, for leak assertions
@@ -72,7 +78,9 @@ func New(token []byte) *Server {
 	s := &Server{
 		token: append([]byte(nil), token...),
 		certs: map[string]LocalCert{},
-		bound: map[string]string{},
+
+		hsmLocal: map[string]bool{},
+		bound:    map[string]string{},
 	}
 	s.srv = httptest.NewServer(http.HandlerFunc(s.handle))
 	return s
@@ -86,6 +94,32 @@ func (s *Server) Client() *http.Client { return s.srv.Client() }
 
 // Close shuts the server down.
 func (s *Server) Close() { s.srv.Close() }
+
+// SeedHSM puts a certificate whose key an HSM holds into certificate hsm-local,
+// and a setting on it when field is named.
+func (s *Server) SeedHSM(name, field string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hsmLocal[name] = true
+	if field != "" {
+		s.bound[field] = name
+	}
+}
+
+// SetBound points a setting at a name without putting anything under it, as a
+// setting names a certificate that the account is not shown.
+func (s *Server) SetBound(field, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.bound[field] = name
+}
+
+// Writes counts the requests that change something.
+func (s *Server) Writes() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writes
+}
 
 // Stored returns the local-certificate object imported under name.
 func (s *Server) Stored(name string) (LocalCert, bool) {
@@ -189,6 +223,9 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	s.bodies = append(s.bodies, body)
 	s.authSeen = append(s.authSeen, r.Header.Get("Authorization"))
 	s.targets = append(s.targets, r.URL.RequestURI())
+	if r.Method != http.MethodGet {
+		s.writes++
+	}
 	s.mu.Unlock()
 
 	// Authentication first, exactly as the appliance orders it: FortiOS does not
@@ -206,6 +243,24 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// certificate hsm-local is the second table of local certificates.
+	for _, table := range []string{"/api/v2/cmdb/certificate/hsm-local/", "/api/v2/cmdb/vpn.certificate/hsm-local/"} {
+		if name, ok := strings.CutPrefix(r.URL.Path, table); ok && r.Method == http.MethodGet {
+			s.mu.Lock()
+			held := s.hsmLocal[name]
+			s.mu.Unlock()
+			if !held {
+				writeJSON(w, http.StatusNotFound, response{Status: "error", HTTPStatus: 404, Error: -3})
+				return
+			}
+			writeJSON(w, http.StatusOK, response{Status: "success", HTTPStatus: 200})
+			return
+		}
+	}
+	if r.URL.Path == importPath {
+		s.handleImport(w, r, body)
+		return
+	}
 	if r.URL.Path == "/api/v2/cmdb/system/global" || r.URL.Path == "/api/v2/cmdb/vpn.ssl/settings" {
 		s.handleBinding(w, r, body)
 		return
@@ -239,6 +294,15 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_, _ = w.Write(failBody) // #nosec G705 -- test-support package compiled only into test binaries (CWE-79)
+		return
+	}
+
+	// A CMDB PUT changes an object that exists; an import creates one.
+	s.mu.Lock()
+	_, exists := s.certs[name]
+	s.mu.Unlock()
+	if !exists {
+		writeJSON(w, http.StatusNotFound, response{Status: "error", HTTPStatus: 404, Error: -3})
 		return
 	}
 
@@ -276,6 +340,52 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		PrivateKey:  append([]byte(nil), in.PrivateKey...),
 	}
 	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, response{Status: "success", HTTPStatus: 200})
+}
+
+// handleImport models the documented local certificate import: a POST with the
+// type, the name, the base64 files and the scope. A name already in use is
+// refused.
+func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, body []byte) {
+	if r.Method != http.MethodPost {
+		s.refuse(w, r, http.StatusMethodNotAllowed)
+		return
+	}
+	if status, failBody, failing := s.failure(); failing {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write(failBody) // #nosec G705 -- test-support package compiled only into test binaries (CWE-79)
+		return
+	}
+	var in struct {
+		Type     string `json:"type"`
+		CertName string `json:"certname"`
+		File     string `json:"file_content"`
+		KeyFile  string `json:"key_file_content"`
+		Scope    string `json:"scope"`
+		Password string `json:"password"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil || in.Type != "regular" || in.CertName == "" || len(in.CertName) > 35 ||
+		(in.Scope != "vdom" && in.Scope != "global") {
+		writeJSON(w, http.StatusBadRequest, response{Status: "error", HTTPStatus: 400, Error: -8})
+		return
+	}
+	cert, certErr := base64.StdEncoding.DecodeString(in.File)
+	key, keyErr := base64.StdEncoding.DecodeString(in.KeyFile)
+	if certErr != nil || keyErr != nil || !isPEM(cert, "CERTIFICATE") || !isPEM(key, "PRIVATE KEY") {
+		writeJSON(w, http.StatusBadRequest, response{Status: "error", HTTPStatus: 400, Error: -651})
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.certs[in.CertName]; exists {
+		writeJSON(w, http.StatusInternalServerError, response{Status: "error", HTTPStatus: 500, Error: -5})
+		return
+	}
+	s.puts++
+	s.certs[in.CertName] = LocalCert{Certificate: cert, PrivateKey: key}
 	writeJSON(w, http.StatusOK, response{Status: "success", HTTPStatus: 200})
 }
 

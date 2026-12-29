@@ -105,7 +105,7 @@ func TestServedSinglePhaseRotationWarnsBeforeItRunsA240(t *testing.T) {
 
 	status, body := secretsReq(t, h, http.MethodPost, "/api/v1/secrets/rotations/preview", tok, rotation)
 	if status != http.StatusOK || !strings.Contains(string(body), `"ready":false`) || !strings.Contains(string(body), "set acknowledge_single_phase to run it") ||
-		!strings.Contains(string(body), "invalidates the current one at once") {
+		!strings.Contains(string(body), `"rotation_phase":"single_phase"`) || !strings.Contains(string(body), "invalidates the current one at once") {
 		t.Fatalf("unacknowledged single-phase preview: %d %s", status, body)
 	}
 	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/secrets/rotations", tok, rotation)
@@ -123,7 +123,7 @@ func TestServedSinglePhaseRotationWarnsBeforeItRunsA240(t *testing.T) {
 
 	rotation["acknowledge_single_phase"] = true
 	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/secrets/rotations/preview", tok, rotation)
-	if status != http.StatusOK || !strings.Contains(string(body), `"ready":true`) {
+	if status != http.StatusOK || !strings.Contains(string(body), `"rotation_phase":"single_phase"`) || !strings.Contains(string(body), `"ready":true`) {
 		t.Fatalf("acknowledged single-phase preview: %d %s", status, body)
 	}
 	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/rotations", tok, "auth0-rotate-1", rotation)

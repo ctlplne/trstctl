@@ -9,6 +9,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/fsatomic"
@@ -22,6 +26,14 @@ const signJournalVersion = 1
 var (
 	errSignOperationConflict = errors.New("signing: operation id already binds a different signing tuple")
 )
+
+// IsOperationConflict reports whether the signer refused a signing request
+// because its journal already holds that operation id with other content: the
+// signer signed this operation before, for bytes this caller no longer has.
+func IsOperationConflict(err error) bool {
+	st, ok := status.FromError(err)
+	return ok && st.Code() == codes.AlreadyExists && strings.Contains(st.Message(), errSignOperationConflict.Error())
+}
 
 type signJournalRecord struct {
 	Version     int    `json:"version"`

@@ -7,15 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/credref"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	dnsacmedns "trstctl.com/trstctl/internal/dns/acmedns"
@@ -66,9 +67,15 @@ type servedACMEDNS01Automation struct {
 	cnameResolver acme.CNAMEResolver
 	caaResolver   acme.CAAResolver
 	txtResolvers  []acme.Resolver
-	// dcvPropagationInterval spaces the propagation checks before a vendor
-	// validation (A165-L4); zero uses the checker's default.
-	dcvPropagationInterval time.Duration
+	// zones asks the name servers of a record; nil asks only txtResolvers.
+	zones *acme.AuthoritativeDNS
+	// resolverNamed says that the operator set the validation resolver.
+	resolverNamed bool
+	// propagationInterval spaces the propagation checks; zero uses the default.
+	propagationInterval time.Duration
+	// blind holds the DNS provider entries whose records cannot be seen here
+	// although a CA saw them.
+	blind sync.Map
 }
 
 type acmeDNS01OutboxPayload struct {
@@ -92,10 +99,14 @@ type acmeDNS01OutboxPayload struct {
 	FailureStage                  string          `json:"failure_stage,omitempty"`
 	ErrorCategory                 string          `json:"error_category,omitempty"`
 	RecoveryOf                    string          `json:"recovery_of,omitempty"`
+	LookedAt                      string          `json:"looked_at,omitempty"`
 	// PersistDelegationTarget (P1-L4) is the CNAME target the config's
 	// _validation-persist names point at, when it is not DelegationTarget.
 	PersistDelegationTarget string `json:"persist_delegation_target,omitempty"`
-	egressOptions           netsec.SafeClientOptions
+	// PublishBefore (Unix seconds) ends the time in which a queued publish may
+	// still happen: later, the order that asked for the record is over.
+	PublishBefore int64 `json:"publish_before,omitempty"`
+	egressOptions netsec.SafeClientOptions
 }
 
 type acmeDNS01RecordEvent struct {
@@ -146,14 +157,47 @@ func (a *servedACMEDNS01Automation) Present(ctx context.Context, tenantID, domai
 	return a.presentRecord(ctx, tenantID, cfg, domain, recordName, value)
 }
 
-// presentRecord publishes one TXT record and returns its retraction.
+// presentRecord publishes one TXT record and returns its retraction. The removal
+// is queued with the publish, so that the record goes also when nobody retracts it.
 //
 // Split out of Present so the upstream client solver (epic B7) publishes
 // through exactly this path rather than a second one. Two publish paths would
 // drift, and the one that drifts is always the one exercised less — which here
 // would be the one that runs unattended every validation cycle.
 func (a *servedACMEDNS01Automation) presentRecord(ctx context.Context, tenantID string, cfg store.ACMEDNS01ProviderConfig, domain, recordName, value string) (func(context.Context) error, error) {
-	payload := acmeDNS01OutboxPayload{
+	payload, presentKey, cleanupKey := dns01Publication(cfg, domain, recordName, value)
+	if err := a.queuePublish(ctx, tenantID, presentKey, cleanupKey, payload); err != nil {
+		return nil, fmt.Errorf("acme: dns-01 present %s: %w", recordName, err)
+	}
+	if _, err := a.waitOutboxDeliveredRecord(ctx, tenantID, destinationACMEDNS01Present, presentKey); err != nil {
+		// Refused, abandoned or lost on the way: whatever did reach the zone
+		// goes now rather than at the end of the waiting time.
+		err = errors.Join(err, a.outbox.Expedite(context.WithoutCancel(ctx), tenantID, cleanupKey))
+		return nil, fmt.Errorf("acme: dns-01 present %s: %w", recordName, err)
+	}
+	return func(cleanupCtx context.Context) error {
+		if err := a.outbox.Expedite(cleanupCtx, tenantID, cleanupKey); err != nil {
+			return err
+		}
+		_, err := a.waitOutboxDeliveredRecord(cleanupCtx, tenantID, destinationACMEDNS01Cleanup, cleanupKey)
+		return err
+	}, nil
+}
+
+// presentStanding publishes a record that is meant to stay, such as the one of
+// dns-persist-01. No removal is queued for it.
+func (a *servedACMEDNS01Automation) presentStanding(ctx context.Context, tenantID string, cfg store.ACMEDNS01ProviderConfig, domain, recordName, value string) error {
+	payload, presentKey, _ := dns01Publication(cfg, domain, recordName, value)
+	if err := a.enqueueAndWait(ctx, tenantID, destinationACMEDNS01Present, presentKey, payload); err != nil {
+		return fmt.Errorf("acme: present the standing record %s: %w", recordName, err)
+	}
+	return nil
+}
+
+// dns01Publication is the command that publishes one TXT record, with its key and
+// the key of its removal.
+func dns01Publication(cfg store.ACMEDNS01ProviderConfig, domain, recordName, value string) (payload acmeDNS01OutboxPayload, presentKey, cleanupKey string) {
+	payload = acmeDNS01OutboxPayload{
 		ConfigID:                      cfg.ID,
 		Provider:                      cfg.Provider,
 		Domain:                        domain,
@@ -186,17 +230,82 @@ func (a *servedACMEDNS01Automation) presentRecord(ctx context.Context, tenantID 
 	// value is an upsert at every supported provider, so the cost of being
 	// wrong in this direction is nothing.
 	publishNonce := uuid.NewString()
-	presentKey := acmeDNS01IdempotencyKey(destinationACMEDNS01Present, cfg.ID, recordName, value+"#"+publishNonce)
-	if err := a.enqueueAndWait(ctx, tenantID, destinationACMEDNS01Present, presentKey, payload); err != nil {
-		return nil, fmt.Errorf("acme: dns-01 present %s: %w", recordName, err)
-	}
+	presentKey = acmeDNS01IdempotencyKey(destinationACMEDNS01Present, cfg.ID, recordName, value+"#"+publishNonce)
 	// The cleanup pairs with THIS publish, so it carries the same nonce: a
 	// retraction deduplicated against an earlier attempt's cleanup would leave
 	// this attempt's record live in public DNS.
-	cleanupKey := acmeDNS01IdempotencyKey(destinationACMEDNS01Cleanup, cfg.ID, recordName, value+"#"+publishNonce)
-	return func(cleanupCtx context.Context) error {
-		return a.enqueueAndWait(cleanupCtx, tenantID, destinationACMEDNS01Cleanup, cleanupKey, payload)
-	}, nil
+	cleanupKey = acmeDNS01IdempotencyKey(destinationACMEDNS01Cleanup, cfg.ID, recordName, value+"#"+publishNonce)
+	return payload, presentKey, cleanupKey
+}
+
+// dns01RecordKept is how long a published record may stand before trstctl removes
+// it on its own, when the order that needed it never asked: after a crash, a
+// restart or an abandoned order. A provider with a long propagation budget
+// keeps its records longer (dns01KeptFor).
+const dns01RecordKept = 15 * time.Minute
+
+// queuePublish records the publish and its removal in one transaction, so no
+// record can reach a zone without its removal already being queued.
+func (a *servedACMEDNS01Automation) queuePublish(ctx context.Context, tenantID, presentKey, cleanupKey string, payload acmeDNS01OutboxPayload) error {
+	removal, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	kept := time.Now().UTC().Add(dns01KeptFor(payload.Config))
+	payload.PublishBefore = kept.Unix()
+	publish, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	return a.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if _, err := a.outbox.EnqueueIfAbsent(ctx, tx, dns01Entry(tenantID, destinationACMEDNS01Present, presentKey, payload, publish)); err != nil {
+			return err
+		}
+		later := dns01Entry(tenantID, destinationACMEDNS01Cleanup, cleanupKey, payload, removal)
+		later.NotBefore = kept
+		_, err := a.outbox.EnqueueIfAbsent(ctx, tx, later)
+		return err
+	})
+}
+
+func dns01Entry(tenantID, destination, key string, payload acmeDNS01OutboxPayload, body []byte) orchestrator.Entry {
+	return orchestrator.Entry{TenantID: tenantID, Destination: destination, IdempotencyKey: key, Payload: body,
+		EffectLane: dns01Lane(payload)}
+}
+
+// dns01Lane is the one lane of a zone, whatever is done to it: a record set is read
+// and written back, so a publish and a removal side by side could undo each other.
+// One DNS server's trouble holds back its own zone only.
+func dns01Lane(payload acmeDNS01OutboxPayload) string {
+	if zone := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(payload.Zone), ".")); zone != "" {
+		return "acme.dns01:zone:" + zone
+	}
+	return "acme.dns01:config:" + payload.ConfigID
+}
+
+// pairedDNS01Key is the key of the publish that belongs to a removal, or of the
+// removal that belongs to a publish.
+func pairedDNS01Key(key, from, to string) string { return to + strings.TrimPrefix(key, from) }
+
+// publishIsOver says whether a queued publish must not happen any more: its time
+// has passed, or its removal is already due or done.
+func (a *servedACMEDNS01Automation) publishIsOver(ctx context.Context, m orchestrator.Message, payload acmeDNS01OutboxPayload) (bool, error) {
+	now := time.Now().UTC()
+	if payload.PublishBefore != 0 && now.Unix() >= payload.PublishBefore {
+		return true, nil
+	}
+	return a.outboxRowExists(ctx, m.TenantID,
+		pairedDNS01Key(m.IdempotencyKey, destinationACMEDNS01Present, destinationACMEDNS01Cleanup),
+		`(status <> 'pending' OR next_attempt_at <= $3)`, now)
+}
+
+func (a *servedACMEDNS01Automation) outboxRowExists(ctx context.Context, tenantID, key, condition string, args ...any) (bool, error) {
+	var found bool
+	err := a.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM outbox WHERE tenant_id = $1 AND idempotency_key = $2 AND `+condition+`)`,
+			append([]any{tenantID, key}, args...)...).Scan(&found)
+	})
+	return found, err
 }
 
 func (a *servedACMEDNS01Automation) Deliver(ctx context.Context, m orchestrator.Message) error {
@@ -210,23 +319,51 @@ func (a *servedACMEDNS01Automation) Deliver(ctx context.Context, m orchestrator.
 	if payload.ConfigID == "" || payload.Provider == "" || payload.Domain == "" || payload.RecordName == "" || payload.Value == "" {
 		return errors.New("server: acme dns-01 payload requires config_id, provider, domain, record_name, and value")
 	}
+	switch m.Destination {
+	case destinationACMEDNS01Present:
+		if over, err := a.publishIsOver(ctx, m, payload); err != nil || over {
+			return err
+		}
+	case destinationACMEDNS01Cleanup:
+		// A publish that is running now could land after this removal.
+		if running, err := a.outboxRowExists(ctx, m.TenantID,
+			pairedDNS01Key(m.IdempotencyKey, destinationACMEDNS01Cleanup, destinationACMEDNS01Present), `status = 'processing'`); err != nil {
+			return err
+		} else if running {
+			return orchestrator.CommandFailure(errors.New("server: the publish of this record is still running"), false)
+		}
+		var err error
+		if payload, err = a.currentAuthorityForRemoval(ctx, m.TenantID, payload); err != nil {
+			return orchestrator.KeepTrying(orchestrator.CommandFailure(err, false))
+		}
+	}
+	// A removal stays owed until it succeeds.
+	owed := func(err error) error {
+		if m.Destination == destinationACMEDNS01Cleanup {
+			return orchestrator.KeepTrying(err)
+		}
+		return err
+	}
 	provider, err := a.providerForPayload(ctx, m.TenantID, payload)
 	if err != nil {
-		return err
+		return owed(orchestrator.CommandFailure(err, false))
 	}
 	provider, err = a.wrapDelegatedDNS01Provider(payload, provider)
 	if err != nil {
-		return err
+		return owed(orchestrator.CommandFailure(err, false))
 	}
+	ctx, health := watchReceiver(ctx)
+	health.keepAnswer = true
+	refused := func(err error) error { return owed(orchestrator.WithAnswer(health.judge(err), health.dnsAnswer(err))) }
 	switch m.Destination {
 	case destinationACMEDNS01Present:
 		if err := provider.PresentTXT(ctx, payload.RecordName, payload.Value); err != nil {
-			return err
+			return refused(err)
 		}
 		return a.appendRecordEvent(ctx, m, payload, projections.EventACMEDNS01RecordPresented)
 	case destinationACMEDNS01Cleanup:
 		if err := provider.CleanupTXT(ctx, payload.RecordName, payload.Value); err != nil {
-			return err
+			return refused(err)
 		}
 		return a.appendRecordEvent(ctx, m, payload, projections.EventACMEDNS01RecordCleaned)
 	default:
@@ -478,6 +615,7 @@ func (a *servedACMEDNS01Automation) enqueueAndWaitRecord(ctx context.Context, te
 	if err := a.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		_, err := a.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
 			TenantID: tenantID, Destination: destination, IdempotencyKey: idempotencyKey, Payload: body,
+			EffectLane: dns01Lane(payload),
 		})
 		return err
 	}); err != nil {
@@ -487,49 +625,67 @@ func (a *servedACMEDNS01Automation) enqueueAndWaitRecord(ctx context.Context, te
 }
 
 func (a *servedACMEDNS01Automation) waitOutboxDeliveredRecord(ctx context.Context, tenantID, destination, idempotencyKey string) (orchestrator.Record, error) {
-	waitCtx := ctx
-	cancel := func() {}
-	if _, ok := ctx.Deadline(); !ok {
-		waitCtx, cancel = context.WithTimeout(ctx, acmeDNS01OutboxWait)
-	}
+	// A delivery to a CA may take hours; one change of the zone may not.
+	waitCtx, cancel := context.WithTimeout(ctx, acmeDNS01OutboxWait)
 	defer cancel()
 
 	ticker := time.NewTicker(acmeDNS01OutboxPollInterval)
 	defer ticker.Stop()
+	// What the DNS side last said, which a wait that runs out still reports.
+	var last orchestrator.Record
+	timedOut := func(cause error) error {
+		if strings.HasPrefix(last.LastError, dnsAnswerPrefix) {
+			return dnsRefusal(last.LastError)
+		}
+		return fmt.Errorf("outbox delivery timed out: %w", cause)
+	}
 	for {
 		rec, ok, err := a.outboxRecord(waitCtx, tenantID, destination, idempotencyKey)
 		if err != nil {
+			if waitCtx.Err() != nil {
+				return last, timedOut(waitCtx.Err())
+			}
 			return rec, err
 		}
 		if ok {
-			switch rec.Status {
-			case "delivered":
+			last = rec
+			// A change that the DNS side refused a few times keeps being tried
+			// in the background; the caller is told now instead of after its
+			// whole wait.
+			refused := strings.HasPrefix(rec.LastError, dnsAnswerPrefix)
+			switch {
+			case rec.Status == "delivered":
 				return rec, nil
-			case "failed":
-				if rec.LastError != "" {
-					return rec, errors.New(rec.LastError)
-				}
+			case rec.Status == "failed" && rec.LastError == "":
 				return rec, errors.New("outbox delivery failed")
+			case rec.Status == "failed" && !refused:
+				return rec, errors.New(rec.LastError)
+			case rec.Status == "failed" || rec.Status == "pending" && rec.Attempts >= 3 && refused:
+				return rec, dnsRefusal(rec.LastError)
 			}
 		}
 		select {
 		case <-waitCtx.Done():
-			return rec, fmt.Errorf("outbox delivery timed out: %w", waitCtx.Err())
+			return last, timedOut(waitCtx.Err())
 		case <-ticker.C:
 		}
 	}
 }
 
+// dnsRefusal carries the DNS side's sentence to the order, which shows it.
+func dnsRefusal(sentence string) error { return ca.Answered(errors.New(sentence), sentence) }
+
 func (a *servedACMEDNS01Automation) outboxRecord(ctx context.Context, tenantID, destination, idempotencyKey string) (orchestrator.Record, bool, error) {
 	var rec orchestrator.Record
+	var facts []byte
 	err := a.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`SELECT id, tenant_id::text, destination, payload, idempotency_key, status, attempts, COALESCE(last_error, '')
+			`SELECT id, tenant_id::text, destination, payload, idempotency_key, status, attempts, COALESCE(last_error, ''), last_error_facts
 			   FROM outbox
 			  WHERE tenant_id = $1 AND destination = $2 AND idempotency_key = $3
 			  ORDER BY id
 			  LIMIT 1`, tenantID, destination, idempotencyKey).
-			Scan(&rec.ID, &rec.TenantID, &rec.Destination, &rec.Payload, &rec.IdempotencyKey, &rec.Status, &rec.Attempts, &rec.LastError)
+			Scan(&rec.ID, &rec.TenantID, &rec.Destination, &rec.Payload, &rec.IdempotencyKey, &rec.Status, &rec.Attempts, &rec.LastError, &facts)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return orchestrator.Record{}, false, nil
@@ -537,7 +693,29 @@ func (a *servedACMEDNS01Automation) outboxRecord(ctx context.Context, tenantID, 
 	if err != nil {
 		return orchestrator.Record{}, false, err
 	}
+	// The class alone says nothing a person can act on.
+	if answer := orchestrator.ReceiverAnswer(facts); answer != "" {
+		rec.LastError = answer
+	}
 	return rec, true, nil
+}
+
+// currentAuthorityForRemoval removes a record with what the provider config says
+// now: an operator who repairs a credential, an endpoint or a network grant must
+// not leave the earlier records behind. It stays the same config, provider and
+// zone, and the command still removes only the value that it names.
+func (a *servedACMEDNS01Automation) currentAuthorityForRemoval(ctx context.Context, tenantID string, payload acmeDNS01OutboxPayload) (acmeDNS01OutboxPayload, error) {
+	current, err := a.store.GetACMEDNS01ProviderConfig(ctx, tenantID, payload.ConfigID)
+	if err != nil {
+		return payload, fmt.Errorf("server: DNS-01 provider config is unavailable: %w", err)
+	}
+	if current.Provider != payload.Provider || current.Zone != payload.Zone {
+		return payload, errors.New("server: the DNS-01 provider config now names another provider or zone; remove the record by hand")
+	}
+	payload.Config, payload.CredentialRefs = current.Config, current.CredentialRefs
+	payload.AllowPrivateEndpoint, payload.PrivateEgressAdmissionVersion = current.AllowPrivateEndpoint, current.PrivateEgressAdmissionVersion
+	payload.PrivateEgressCIDRs = append([]string(nil), current.PrivateEgressCIDRs...)
+	return payload, nil
 }
 
 func (a *servedACMEDNS01Automation) providerForPayload(ctx context.Context, tenantID string, payload acmeDNS01OutboxPayload) (acme.DNSProvider, error) {
@@ -643,7 +821,7 @@ func (a *servedACMEDNS01Automation) route53ProviderForPayload(ctx context.Contex
 	if len(secretAccessKey) == 0 {
 		return nil, errors.New("server: route53 dns-01 credential ref aws_secret_key_ref is required")
 	}
-	opts := []dnsroute53.Option{dnsroute53.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions))}
+	opts := []dnsroute53.Option{dnsroute53.WithHTTPClient(dnsAPIClient(payload.egressOptions))}
 	if endpoint := strings.TrimSpace(cfg.Endpoint); endpoint != "" {
 		opts = append(opts, dnsroute53.WithEndpoint(endpoint))
 	}
@@ -672,7 +850,7 @@ func (a *servedACMEDNS01Automation) googleDNSProviderForPayload(ctx context.Cont
 	if len(token) == 0 {
 		return nil, errors.New("server: googledns dns-01 credential ref oauth_token_ref is required")
 	}
-	opts := []dnsgoogledns.Option{dnsgoogledns.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions))}
+	opts := []dnsgoogledns.Option{dnsgoogledns.WithHTTPClient(dnsAPIClient(payload.egressOptions))}
 	if endpoint := strings.TrimSpace(cfg.Endpoint); endpoint != "" {
 		opts = append(opts, dnsgoogledns.WithEndpoint(endpoint))
 	}
@@ -703,7 +881,7 @@ func (a *servedACMEDNS01Automation) azureDNSProviderForPayload(ctx context.Conte
 	if len(token) == 0 {
 		return nil, errors.New("server: azuredns dns-01 credential ref aad_token_ref is required")
 	}
-	opts := []dnsazuredns.Option{dnsazuredns.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions))}
+	opts := []dnsazuredns.Option{dnsazuredns.WithHTTPClient(dnsAPIClient(payload.egressOptions))}
 	if endpoint := strings.TrimSpace(cfg.Endpoint); endpoint != "" {
 		opts = append(opts, dnsazuredns.WithEndpoint(endpoint))
 	}
@@ -729,7 +907,7 @@ func (a *servedACMEDNS01Automation) cloudflareProviderForPayload(ctx context.Con
 	if len(token) == 0 {
 		return nil, errors.New("server: cloudflare dns-01 credential ref api_token_ref is required")
 	}
-	opts := []dnscloudflare.Option{dnscloudflare.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions))}
+	opts := []dnscloudflare.Option{dnscloudflare.WithHTTPClient(dnsAPIClient(payload.egressOptions))}
 	if endpoint := strings.TrimSpace(cfg.Endpoint); endpoint != "" {
 		opts = append(opts, dnscloudflare.WithEndpoint(endpoint))
 	}
@@ -779,7 +957,7 @@ func (a *servedACMEDNS01Automation) webhookProviderForPayload(ctx context.Contex
 	if err != nil {
 		return nil, err
 	}
-	provider := dnswebhook.New(cfg.Endpoint, dnswebhook.Credentials{BearerToken: token}, dnswebhook.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions)))
+	provider := dnswebhook.New(cfg.Endpoint, dnswebhook.Credentials{BearerToken: token}, dnswebhook.WithHTTPClient(dnsAPIClient(payload.egressOptions)))
 	secret.Wipe(token)
 	return provider, nil
 }
@@ -806,7 +984,7 @@ func (a *servedACMEDNS01Automation) ns1ProviderForPayload(ctx context.Context, t
 	if len(apiKey) == 0 {
 		return nil, errors.New("server: ns1 dns-01 credential ref api_key_ref is required")
 	}
-	opts := []dnsns1.Option{dnsns1.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions))}
+	opts := []dnsns1.Option{dnsns1.WithHTTPClient(dnsAPIClient(payload.egressOptions))}
 	if endpoint := strings.TrimSpace(cfg.Endpoint); endpoint != "" {
 		opts = append(opts, dnsns1.WithEndpoint(endpoint))
 	}
@@ -847,7 +1025,7 @@ func (a *servedACMEDNS01Automation) akamaiProviderForPayload(ctx context.Context
 	}
 	return dnsakamai.New(cfg.Zone, dnsakamai.Credentials{
 		ClientToken: clientToken, ClientSecret: clientSecret, AccessToken: accessToken,
-	}, dnsakamai.WithEndpoint(cfg.Endpoint), dnsakamai.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions))), nil
+	}, dnsakamai.WithEndpoint(cfg.Endpoint), dnsakamai.WithHTTPClient(dnsAPIClient(payload.egressOptions))), nil
 }
 
 func (a *servedACMEDNS01Automation) ultradnsProviderForPayload(ctx context.Context, tenantID string, payload acmeDNS01OutboxPayload) (acme.DNSProvider, error) {
@@ -872,7 +1050,7 @@ func (a *servedACMEDNS01Automation) ultradnsProviderForPayload(ctx context.Conte
 	if len(token) == 0 {
 		return nil, errors.New("server: ultradns dns-01 credential ref bearer_token_ref is required")
 	}
-	opts := []dnsultradns.Option{dnsultradns.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions))}
+	opts := []dnsultradns.Option{dnsultradns.WithHTTPClient(dnsAPIClient(payload.egressOptions))}
 	if endpoint := strings.TrimSpace(cfg.Endpoint); endpoint != "" {
 		opts = append(opts, dnsultradns.WithEndpoint(endpoint))
 	}
@@ -902,7 +1080,7 @@ func (a *servedACMEDNS01Automation) acmeDNSProviderForPayload(ctx context.Contex
 	if username == "" || len(password) == 0 {
 		return nil, errors.New("server: acmedns dns-01 credential refs username_ref and password_ref are required")
 	}
-	opts := []dnsacmedns.Option{dnsacmedns.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions))}
+	opts := []dnsacmedns.Option{dnsacmedns.WithHTTPClient(dnsAPIClient(payload.egressOptions))}
 	if endpoint := strings.TrimSpace(cfg.Endpoint); endpoint != "" {
 		opts = append(opts, dnsacmedns.WithEndpoint(endpoint))
 	}
@@ -924,7 +1102,7 @@ func (a *servedACMEDNS01Automation) pluginProviderForPayload(ctx context.Context
 	if err != nil {
 		return nil, err
 	}
-	provider := dnswebhook.New(cfg.Endpoint, dnswebhook.Credentials{BearerToken: token}, dnswebhook.WithHTTPClient(netsec.SafeClientWithOptions(30*time.Second, payload.egressOptions)))
+	provider := dnswebhook.New(cfg.Endpoint, dnswebhook.Credentials{BearerToken: token}, dnswebhook.WithHTTPClient(dnsAPIClient(payload.egressOptions)))
 	secret.Wipe(token)
 	return &dns01PluginProvider{
 		plugins: a.plugins, log: a.log, tenantID: tenantID, provider: payload.Provider,
@@ -1034,7 +1212,7 @@ func (a *servedACMEDNS01Automation) wrapDelegatedDNS01Provider(payload acmeDNS01
 	}
 	resolver := a.cnameResolver
 	if resolver == nil {
-		resolver = net.DefaultResolver
+		resolver = netsec.ExactResolver{}
 	}
 	return acme.DelegatingProvider{
 		Base: provider,

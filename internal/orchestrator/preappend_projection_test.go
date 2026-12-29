@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
@@ -96,6 +97,44 @@ func TestPreparedEventRejectsInvalidPolicyBeforePublication(t *testing.T) {
 	if _, err := orchestrator.EmitPreparedForTest(ctx, orch, events.Event{Type: projections.EventNotificationRoutingPolicyUpserted,
 		TenantID: secondTenant, Data: data}); err != nil {
 		t.Fatalf("tenant-owned policy identity was refused: %v", err)
+	}
+}
+
+// The check before publication happens once. A log whose admission stages core events
+// makes it there, in the same transaction; for any other log the command makes it.
+func TestPreparedEventLeavesTheCheckToAStagingLog(t *testing.T) {
+	st := newStore(t)
+	data, err := json.Marshal(projections.NotificationRoutingPolicyUpserted{
+		ID: "invalid-policy-id", Name: "Invalid policy", ScopeKind: "manual",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, test := range map[string]struct {
+		admission func(events.AppendAdmission) events.OpenOption
+		asked     int
+	}{
+		"staging": {events.WithStagingAppendAdmission, 1},
+		"other":   {events.WithAppendAdmission, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			refused, asked := errors.New("the admission refused it"), 0
+			log, err := events.Open(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: t.TempDir()},
+				test.admission(func(context.Context, events.Event, func(context.Context) (events.Event, error)) (events.Event, error) {
+					asked++
+					return events.Event{}, refused
+				}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = log.Close() })
+			_, err = orchestrator.EmitPreparedForTest(t.Context(), orchestrator.NewOrchestrator(log, st, nil), events.Event{
+				Type: projections.EventNotificationRoutingPolicyUpserted, TenantID: uuid.NewString(), Data: data,
+			})
+			if err == nil || errors.Is(err, refused) != (test.asked == 1) || asked != test.asked {
+				t.Fatalf("the admission was asked %d times and the command returned %v, want %d", asked, err, test.asked)
+			}
+		})
 	}
 }
 

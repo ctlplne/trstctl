@@ -10,7 +10,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/orchestrator"
 )
 
@@ -38,6 +41,8 @@ func TestQueuedServiceNowRowsFollowTheOperatorsCurrentBindingsCR008(t *testing.T
 		return []api.ServiceNowBinding{b}
 	}
 	const rematch = "no longer matches an operator-approved binding"
+	h := newServedHarness(t, config.Protocols{})
+	registerServedTenant(t, h, "ServiceNow bindings")
 	for _, tc := range []struct {
 		name       string
 		bindings   []api.ServiceNowBinding
@@ -70,12 +75,13 @@ func TestQueuedServiceNowRowsFollowTheOperatorsCurrentBindingsCR008(t *testing.T
 			bindings: []api.ServiceNowBinding{queuedUnder}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := &issuanceDispatcher{serviceNowBindings: tc.bindings}
+			ticketID := uuid.NewString() // a ticket that was opened once is not opened again
+			d := &issuanceDispatcher{serviceNowBindings: tc.bindings, orch: h.srv.orch, store: h.store}
 			var cidrs []string
 			if tc.rowPrivate {
 				cidrs = []string{sinkCIDR}
 			}
-			ticket, err := json.Marshal(orchestrator.ServiceNowTicketRequest{ID: "cr008-ticket", InstanceURL: sink.server.URL,
+			ticket, err := json.Marshal(orchestrator.ServiceNowTicketRequest{ID: ticketID, InstanceURL: sink.server.URL,
 				Table: "incident", TokenRef: ref, ShortDescription: "CR-008 re-match", AllowPrivateEndpoint: tc.rowPrivate,
 				PrivateEgressCIDRs: cidrs})
 			if err != nil {
@@ -93,7 +99,7 @@ func TestQueuedServiceNowRowsFollowTheOperatorsCurrentBindingsCR008(t *testing.T
 			}{
 				{"ticket", func() error {
 					return d.handleServiceNowTicket(t.Context(), orchestrator.Message{TenantID: servedTestTenant,
-						IdempotencyKey: "cr008-ticket", Payload: ticket})
+						IdempotencyKey: ticketID, Payload: ticket})
 				}},
 				{"incident close", func() error {
 					return d.handleServiceNowClose(t.Context(), orchestrator.Message{TenantID: servedTestTenant,
@@ -137,8 +143,8 @@ type rematchServiceNowSink struct {
 }
 
 // newRematchServiceNowSink answers a ticket POST with a created record and an
-// incident query with one incident already resolved with closeNotes, so both
-// workers finish after one request each.
+// incident query with one incident already resolved with closeNotes, so the
+// close worker finds it done and changes nothing.
 func newRematchServiceNowSink(t *testing.T, closeNotes string) *rematchServiceNowSink {
 	t.Helper()
 	sink := &rematchServiceNowSink{}
@@ -149,7 +155,12 @@ func newRematchServiceNowSink(t *testing.T, closeNotes string) *rematchServiceNo
 		sink.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {
-			_ = json.NewEncoder(w).Encode(map[string]any{"result": []map[string]string{{"sys_id": "cr008", "state": "6", "close_notes": closeNotes}}})
+			incident := map[string]string{"sys_id": "cr008", "state": "6", "close_notes": closeNotes}
+			if strings.HasSuffix(r.URL.Path, "/cr008") { // one record, where a query answers a list
+				_ = json.NewEncoder(w).Encode(map[string]any{"result": incident})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"result": []map[string]string{incident}})
 			return
 		}
 		w.WriteHeader(http.StatusCreated)

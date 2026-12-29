@@ -4,6 +4,7 @@ package editionseam
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"trstctl.com/trstctl/internal/api"
@@ -35,24 +36,28 @@ type LicensedCSRInspector func(csrDER []byte, classical crypto.CSRInfo) (useLice
 // LicensedCSRParser verifies and describes a subject algorithm the core Go
 // toolchain cannot inspect yet. recognized=false means the request is not owned
 // by this parser; recognized=true with an error is a fail-closed malformed
-// licensed request. The parser is supplied only by the tagged attach seam.
+// request. The attach seam supplies the parser.
 type LicensedCSRParser func(csrDER []byte) (info crypto.CSRInfo, recognized bool, err error)
 
 // LicensedSPIFFESVIDFactory attaches an additional X509-SVID key/certificate
 // issuer after the server provisions its signer-backed CA. Nil keeps the core
 // Workload API's single-key response.
-type LicensedSPIFFESVIDFactory func(caCertDER []byte, caSigner crypto.DigestSigner) (spiffe.AdditionalX509SVIDIssuer, error)
+type LicensedSPIFFESVIDFactory func(caCertDER []byte, caSigner crypto.DigestSigner, status crypto.RevocationPointers) (spiffe.AdditionalX509SVIDIssuer, error)
 
+// The Licensed* seams carry licensed features, and free ones such as PCAS, AGID,
+// XREC, VDEC and PQC that attach in every build.
 type LicensedAPIOptionsFactory func(LicensedAPIOptionsDeps) ([]api.Option, error)
 
 type LicensedOutboxFactory func(LicensedOutboxDeps) (LicensedOutboxHandler, error)
 
 type LicensedAPIOptionsDeps struct {
-	Store               *store.Store
-	Log                 *events.Log
-	Outbox              *orchestrator.Outbox
-	Projector           *projections.Projector
-	DefaultProfile      string
+	Store          *store.Store
+	Log            *events.Log
+	Outbox         *orchestrator.Outbox
+	Projector      *projections.Projector
+	DefaultProfile string
+	// RequiredApprovals is how many people the installation asks for beside the requester.
+	RequiredApprovals   int
 	TLSPostureDeployer  connector.TLSPostureDeployer
 	OutboxIntegrityKey  seal.KeyWrapper
 	TenantCrypto        tenantseal.Access
@@ -63,6 +68,15 @@ type LicensedAPIOptionsDeps struct {
 	AGIDIssuingCA       AgentIssuingCAReader
 	KEMCustody          KEMCustody
 	PCASLeafIssuer      PCASLeafIssuer
+	// ArtifactSigner signs a document with the audit evidence key; nil when the
+	// deployment has none. PrivateEgressCeiling is the operator's bound on the
+	// private addresses a tenant may ask the control plane to reach.
+	ArtifactSigner       api.PQCCampaignClosureSigner
+	PrivateEgressCeiling []string
+	// PAMRecordings reads and holds the broker's session recordings.
+	// RegulatedGovernance refuses every act by one person alone.
+	PAMRecordings       PAMCaseRecordings
+	RegulatedGovernance bool
 }
 
 // AgentRootAnchorProvisioner writes and reads only public tenant-bound trust
@@ -111,7 +125,7 @@ type ProtocolLeafIssuer func(ctx context.Context, tenantID, protocol, idempotenc
 // SuccessionMinter mints a PCAS successor inside the out-of-process signer over the
 // signer transport (satisfied by *signing.Client). It is optional in
 // LicensedOutboxDeps: nil when no out-of-process signer is configured, in which case
-// a PCAS licensed-outbox handler mints nothing and fails closed.
+// a PCAS outbox handler mints nothing and fails closed.
 type SuccessionMinter interface {
 	MintSuccessor(ctx context.Context, req signing.MintRequest) (signing.MintResult, error)
 }
@@ -157,14 +171,14 @@ type ManagedKeyCustody interface {
 }
 
 // GatedDestruction is the isolated signer's narrow irreversible-operation
-// surface. It is supplied only to licensed outbox workers: API handlers receive
+// surface. It is supplied only to outbox workers: API handlers receive
 // no signer destruction capability, so every external custody effect must first
 // exist as a recoverable outbox command (AN-6).
 type GatedDestruction interface {
 	GatedDestroy(context.Context, signing.GatedDestroyRequest) (signing.GatedDestroyDecision, error)
 }
 
-// Compile-time proof the out-of-process signer client satisfies both licensed-outbox
+// Compile-time proof the out-of-process signer client satisfies both outbox
 // signer seams, so internal/server can wire *signing.Client into LicensedOutboxDeps.Minter
 // and LicensedOutboxDeps.IssuanceGate directly (a signature drift is a build error).
 var (
@@ -175,9 +189,9 @@ var (
 	_ GatedDestruction  = (*signing.Client)(nil)
 )
 
-// LicensedPolicyEngine is the lifecycle policy gate the licensed outbox workers
+// LicensedPolicyEngine is the lifecycle policy gate the outbox workers
 // evaluate (the served policy.LiveEngine satisfies it, so tenant-activated
-// policy versions apply). It is a narrow interface so edition code never gets
+// policy versions apply). It is a narrow interface so attached code never gets
 // module-management capability.
 type LicensedPolicyEngine interface {
 	Evaluate(context.Context, policy.Input) (policy.Decision, error)
@@ -198,7 +212,7 @@ type LicensedOutboxDeps struct {
 	OutboxIntegrityKey seal.KeyWrapper
 	TenantCrypto       tenantseal.Access
 	// FeatureObserver records low-cardinality feature/action/outcome/duration signals
-	// on served licensed outbox hot paths. Labels must be closed, non-tenant, and
+	// on served outbox hot paths. Labels must be closed, non-tenant, and
 	// non-secret so the shared metrics endpoint never leaks AN-1/AN-8 material.
 	FeatureObserver func(feature, action, outcome string, seconds float64)
 	// SignerKeyStoreDir is this process's durable key directory. It need not share
@@ -207,11 +221,11 @@ type LicensedOutboxDeps struct {
 	AGIDEvidenceCustody  *signing.Client
 	AGIDReachabilityKeys AgentReachabilityKeyProvisioner
 	// Minter is the out-of-process signer as a succession minter (INT-04); nil when no
-	// signer is configured. A PCAS licensed-outbox handler uses it to mint on a
+	// signer is configured. A PCAS outbox handler uses it to mint on a
 	// pcas.succession-request message.
 	Minter SuccessionMinter
 	// IssuanceGate is the out-of-process signer as an AGID chain-bound issuance gate
-	// (AGID-INT-WIRE); nil when no signer is configured. The AGID licensed-outbox handler
+	// (AGID-INT-WIRE); nil when no signer is configured. The AGID outbox handler
 	// uses it to drive a REAL gated issuance over the signer transport on an
 	// agentid.issue-chain-bound message, so the control plane requests but cannot forge.
 	IssuanceGate IssuanceGate
@@ -228,17 +242,35 @@ type LicensedOutboxDeps struct {
 	// DestructionAuthorizer obtains independent approval for the exact frozen
 	// VDEC evidence and handle before the isolated signer may destroy custody.
 	DestructionAuthorizer signing.SignTokenProvider
-	// Transit is the core envelope/transit service. Licensed outbox handlers may use
+	// Transit is the core envelope/transit service. Outbox handlers may use
 	// it for public ciphertext re-wrap operations; nil means those operations fail
 	// closed instead of inventing a non-durable substitute.
 	Transit *transit.Service
+	// Orchestrator is the served command spine, for handlers that record the
+	// outcome of a delivery as Core's own commands do.
+	Orchestrator *orchestrator.Orchestrator
+	// OutboundHTTPClient is the egress client of one configured endpoint, under
+	// the installation's outbound rules.
+	OutboundHTTPClient func(endpoint string, allowPrivate, allowInsecureLoopback bool, privateCIDRs []string) (*http.Client, error)
+	// AgentEnrollment mints one-time agent enrollment tokens; AgentServer and
+	// AgentServerName are where an agent enrolls. Nil and empty when the agent
+	// channel has no public address.
+	AgentEnrollment AgentEnrollment
+	AgentServer     string
+	AgentServerName string
+}
+
+// AgentEnrollment mints a one-time enrollment token pinned to one identity of one
+// tenant. The caller wipes the token.
+type AgentEnrollment interface {
+	IssueBootstrapTokenWithRoles(ctx context.Context, tenantID, allowedIdentity string, roles []string) ([]byte, error)
 }
 
 type LicensedOutboxHandler interface {
 	DeliverLicensed(context.Context, orchestrator.Message) (handled bool, err error)
 }
 
-// LicensedOutboxTerminalFailureHandler is an optional seam for edition-owned
+// LicensedOutboxTerminalFailureHandler is an optional seam for feature-owned
 // destinations whose event-sourced read model needs a terminal failure fact.
 // Keeping it separate preserves compatibility for handlers with no domain state.
 type LicensedOutboxTerminalFailureHandler interface {

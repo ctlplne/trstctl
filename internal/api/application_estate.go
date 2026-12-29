@@ -235,7 +235,7 @@ func (a *API) readApplicationIdentity(ctx context.Context, e applicationEstate, 
 	item.IdentityID = f.ID
 	item.Owner = &cbom.ReadingOwner{ID: f.OwnerID, Application: e.ApplicationID, Service: f.Service, Environment: f.Environment}
 	if f.Bound != "" {
-		item.Destination = &cbom.ReadingDestination{TargetID: f.Bound, Revision: f.Revision, Enabled: f.Enabled, Fingerprint: f.Delivery.Fingerprint, Status: f.Delivery.ReceiptStatus, At: f.Delivery.DeliveredAt}
+		item.Destination = &cbom.ReadingDestination{TargetID: f.Bound, Revision: f.Revision, Enabled: f.Enabled, Fingerprint: f.Delivery.Fingerprint, Status: f.Delivery.DeliveryStatus(), At: f.Delivery.DeliveredAt}
 	}
 	for _, pair := range []struct {
 		cert   *store.Certificate
@@ -266,6 +266,6 @@ func (a *API) readApplicationIdentity(ctx context.Context, e applicationEstate, 
 		}
 		item.Pilot = evidence
 	}
-	item.Verification = evaluateApplication(e.AsOf, e.TenantID, f.Bound, f.Review, f.Members, f.Current, f.Previous, f.Current.ID != "", f.Delivery, f.Readings)
+	item.Verification = cbom.EvaluateApplication(e.AsOf, e.TenantID, f.Bound, f.Review, f.Members, f.Current, f.Previous, f.Current.ID != "", f.Delivery, f.Readings)
 	return item, nil
 }

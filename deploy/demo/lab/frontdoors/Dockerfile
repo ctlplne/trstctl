@@ -6,21 +6,14 @@ ARG APACHE_IMAGE=httpd:2.4-alpine3.24@sha256:32bd0639bcc4917ef1fd9363a1d9dd2dd9c
 FROM ${TRSTCTL_IMAGE} AS trstctl
 FROM ${APACHE_IMAGE}
 
-# Alpine 3.24 supplies PostgreSQL 16. The first five pins update libraries and
-# utilities already in the Apache image to the patched Alpine revisions.
+# Alpine keeps only the newest build of a package, so an exact pin stops this image from
+# building with the next security update. Each program stays on its release line here, and
+# the lower bounds are fixes that the base image lacks.
 RUN apk add --no-cache \
-    busybox=1.37.0-r32 \
-    busybox-binsh=1.37.0-r32 \
-    ssl_client=1.37.0-r32 \
-    libexpat=2.11.0-r0 \
-    libxml2=2.13.9-r5 \
-    nginx=1.30.9-r0 \
-    haproxy=3.4.9-r0 \
-    caddy=2.11.9-r0 \
-    traefik=3.7.1-r2 \
-    postgresql16=16.16-r0 \
-    postgresql16-client=16.16-r0 \
-    openssl=3.5.10-r0 \
+    'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32' \
+    'libexpat>=2.11.0-r0' 'libxml2>=2.13.9-r5' \
+    'nginx~1.30' 'haproxy~3.4' 'caddy~2.11' 'traefik~3.7' \
+    'postgresql16~16' 'postgresql16-client~16' 'openssl~3.5' \
     && addgroup -S -g 65532 trstctl \
     && adduser -S -D -H -u 65532 -G trstctl trstctl
 COPY --from=trstctl /usr/local/bin/trstctl-agent /usr/local/bin/trstctl-agent
@@ -28,8 +21,10 @@ COPY --from=trstctl /usr/local/bin/trstctl-agent /usr/local/bin/trstctl-agent
 # per-root files apk may have added are removed so the bundle is the only store.
 RUN rm -rf /etc/ssl/certs/* /usr/share/ca-certificates /usr/local/share/ca-certificates
 COPY --from=trstctl /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY deploy/demo/lab/frontdoors/httpd-lab.conf /usr/local/apache2/conf/extra/httpd-lab.conf
-COPY deploy/demo/lab/frontdoors/nginx.conf /etc/nginx/nginx.conf
+# These public configs stay root-owned. A checkout made with umask 077
+# must still allow the unprivileged listeners to read them.
+COPY --chmod=0444 deploy/demo/lab/frontdoors/httpd-lab.conf /usr/local/apache2/conf/extra/httpd-lab.conf
+COPY --chmod=0444 deploy/demo/lab/frontdoors/nginx.conf /etc/nginx/nginx.conf
 COPY deploy/demo/lab/frontdoors/haproxy.cfg /lab/haproxy.cfg
 COPY deploy/demo/lab/frontdoors/Caddyfile /lab/Caddyfile
 COPY deploy/demo/lab/frontdoors/traefik-dynamic.yml /lab/traefik-dynamic.template.yml
@@ -54,6 +49,9 @@ RUN set -eu; \
     chmod 0500 /lab/entrypoint.sh /lab/reload-haproxy
 
 USER 65532:65532
+RUN --network=none for config in /usr/local/apache2/conf/extra/httpd-lab.conf /etc/nginx/nginx.conf; do \
+        test -r "$config" && test ! -w "$config" || exit 1; \
+    done
 WORKDIR /lab
 EXPOSE 10443 10444 10445 10446 10447 10448 10449
 ENTRYPOINT ["/lab/entrypoint.sh"]

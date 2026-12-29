@@ -57,7 +57,11 @@ func (a *API) readPasskeyScope(w http.ResponseWriter, r *http.Request, purpose s
 		a.writeProblem(w, problem.New(http.StatusUnprocessableEntity, "passkeys need a server name"))
 		return in, false
 	}
-	tenant, found, err := a.store.LocalSignInTenant(r.Context())
+	organization := a.namedOrganization(r, r.URL.Query().Get("organization"))
+	if session, ok := a.sessionFrom(r); ok && purpose == "register" {
+		organization = session.TenantID
+	}
+	tenant, found, err := a.localAccountsTenant(r.Context(), organization)
 	if err != nil {
 		a.writePasskeyError(w, err)
 		return in, false
@@ -104,7 +108,18 @@ func (a *API) readPasskeyScope(w http.ResponseWriter, r *http.Request, purpose s
 			a.writePasskeyError(w, passkey.ErrVerification)
 			return in, false
 		}
-		in.Scope.Binding = crypto.SHA256Sum(append([]byte("trstctl/passkey-login/"+policy.LastDisabledID+"/"), flow...))
+		prior, allowed := a.localReauthentication(w, r, tenant, policy.LastDisabledID)
+		if !allowed {
+			return in, false
+		}
+		binding := "trstctl/passkey-login/" + policy.LastDisabledID + "/"
+		if prior.Subject != "" {
+			// Beginning a challenge, signing it and completing it must all
+			// belong to the same browser session, even across two tabs.
+			in.session = prior
+			binding = "trstctl/passkey-reauth/" + policy.LastDisabledID + "/" + prior.ID + "/"
+		}
+		in.Scope.Binding = crypto.SHA256Sum(append([]byte(binding), flow...))
 	}
 	return in, true
 }
@@ -189,7 +204,9 @@ func (a *API) finishLocalPasskey(purpose string) http.HandlerFunc {
 				return
 			}
 		} else {
-			identity, err := a.orch.SignInWithLocalPasskey(r.Context(), orchestrator.PasskeyLogin{PasskeyCeremony: in.PasskeyCeremony, Open: a.localSignIn.cfg.Open})
+			identity, err := a.orch.SignInWithLocalPasskey(r.Context(), orchestrator.PasskeyLogin{
+				PasskeyCeremony: in.PasskeyCeremony, Open: a.localSignIn.cfg.Open, ExpectedSubject: in.session.Subject,
+			})
 			if err != nil {
 				a.writePasskeyError(w, err)
 				return

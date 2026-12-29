@@ -98,7 +98,7 @@ func (a *API) exportApplicationCBOM(w http.ResponseWriter, r *http.Request) {
 	if e.Profile == nil {
 		missing("profile_unavailable")
 	}
-	if allowed(authz.ApprovalsReview) {
+	if allowed(authz.CertsIssue) {
 		approvals, cursor, err := a.applicationApprovals(ctx, tenantID, view, identity, nil)
 		if err != nil {
 			a.writeError(w, err)

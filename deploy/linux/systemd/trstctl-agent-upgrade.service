@@ -1,0 +1,35 @@
+# The upgrade guard: it checks the publisher's signature on a build that the
+# agent handed over, replaces /usr/bin/trstctl-agent, restarts the agent and puts
+# the previous build back when the new one does not connect. It takes nothing
+# else from the agent. After a power cut it finishes what it had started.
+[Unit]
+Description=trstctl agent upgrade guard
+Documentation=https://trstctl.com/docs/install/
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=|/var/lib/trstctl-agent-upgrade/state/journal.json
+ConditionPathExists=|/var/lib/trstctl-agent-upgrade/inbox/request.json
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/trstctl-agent/upgrade-guard
+UMask=0022
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/usr/bin /var/lib/trstctl-agent-upgrade
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

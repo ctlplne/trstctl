@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 type negativeProofReference struct {
@@ -44,9 +46,9 @@ var highRiskVerdictProofs = []highRiskVerdictProof{
 	{
 		Verdict: "ComplianceReportRun.status",
 		NegativeTests: []negativeProofReference{
-			{Test: "internal/server/compliance_report_worker_test.go:TestComplianceReportScheduleRefusesUnconfiguredExecution", RequiredTokens: []string{"unconfigured schedule appended an event", "http.StatusServiceUnavailable"}},
-			{Test: "internal/server/compliance_report_worker_test.go:TestComplianceReportWorkerSignsArchivesAndRecoversExactDueEdge", RequiredTokens: []string{"served artifact changed signed bytes", "non-auditor downloaded signed report"}},
-			{Test: "internal/server/compliance_report_worker_test.go:TestComplianceReportWorkerDeadLetterRequeueAndRecover", RequiredTokens: []string{"dead-letter receipt", "idempotent requeue replay"}},
+			{Test: "ee/auditcompliance/report_worker_served_test.go:TestComplianceReportScheduleRefusesUnconfiguredExecution", RequiredTokens: []string{"unconfigured schedule appended an event", "http.StatusServiceUnavailable"}},
+			{Test: "ee/auditcompliance/report_worker_served_test.go:TestComplianceReportWorkerSignsArchivesAndRecoversExactDueEdge", RequiredTokens: []string{"served artifact changed signed bytes", "non-auditor downloaded signed report"}},
+			{Test: "ee/auditcompliance/report_worker_served_test.go:TestComplianceReportWorkerDeadLetterRequeueAndRecover", RequiredTokens: []string{"dead-letter receipt", "idempotent requeue replay"}},
 		},
 		Console:       "web/src/pages/policy/ComplianceReportingPanels.tsx:ScheduledReportRuns",
 		ConsoleTokens: []string{"run.status", "run.error_code", "run.artifact_digest"},
@@ -195,6 +197,10 @@ func TestHighRiskVerdictsRetainNegativeProofAndConsoleEvidence(t *testing.T) {
 			t.Errorf("high-risk verdict %s has no negative assembled proof", proof.Verdict)
 		}
 		for _, ref := range proof.NegativeTests {
+			// A copy without ee/ cannot have the proofs that are under it.
+			if strings.HasPrefix(ref.Test, "ee/") && !repotree.HasPaidCode(t) {
+				continue
+			}
 			if failure := validateNegativeTestReference(ref); failure != "" {
 				t.Errorf("high-risk verdict %s %s", proof.Verdict, failure)
 			}

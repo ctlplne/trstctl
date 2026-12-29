@@ -77,7 +77,7 @@ func TestServedLifecycleSweepContinuesForOperatingTenants(t *testing.T) {
 	secondIdentity, secondCert := seedDueIdentity("second.lifecycle.test")
 	h.tenant = firstTenant
 
-	renewalAt := time.Now().Add(60 * time.Hour)
+	renewalAt := time.Now().Add(62 * time.Hour)
 	candidates, err := h.store.TenantsWithRenewalIdentityCandidates(t.Context(), renewalAt.Add(24*time.Hour), renewalAt)
 	if err != nil {
 		t.Fatal(err)
@@ -99,6 +99,11 @@ func TestServedLifecycleSweepContinuesForOperatingTenants(t *testing.T) {
 	}
 	if identity.Status != "renewing" {
 		t.Fatalf("operating tenant identity status = %q, want renewing", identity.Status)
+	}
+	// The warning stage reads the real clock. A certificate that renews by itself is
+	// warned about when half of the renewal's lead is left, so give it such a time.
+	if alerted, err := h.srv.runLifecycleAlertsAt(t.Context(), renewalAt); err != nil || alerted != 1 {
+		t.Fatalf("alerts raised for the operating tenant = %d, err=%v; want one", alerted, err)
 	}
 	cert, err := h.store.GetCertificate(t.Context(), operatingTenant, secondCert.ID)
 	if err != nil {

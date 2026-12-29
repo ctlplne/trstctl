@@ -100,7 +100,11 @@ func (s *IssuanceService) ResumeHeld(ctx context.Context, tenantID string, reque
 		s.observeLifetime(tenantID, cert)
 		// A held issuance keeps no enrollment path, so the certificate it
 		// delivers records none (A244-L4).
-		if err := s.record(ctx, tenantID, held.IssueKey, held.RequestBinding, held.KeyOrigin, "", cert); err != nil {
+		owner, err := s.heldProfileOwner(ctx, tenantID, held)
+		if err != nil {
+			return HeldResume{}, err
+		}
+		if err := s.record(ctx, tenantID, held.IssueKey, held.RequestBinding, held.KeyOrigin, "", owner, cert); err != nil {
 			return HeldResume{}, safeExternalIssueError("external_ca_record_failed", "external CA certificate recording failed", err)
 		}
 		if err := s.recordDependentOnce(ctx, IssueRequest{TenantID: tenantID}, held.IssueKey, cert); err != nil {
@@ -278,4 +282,24 @@ func (s *IssuanceService) resolveHeld(ctx context.Context, tenantID string, held
 		held = resolved
 	}
 	return HeldResume{Status: held.Status, Certificate: cert, Held: held}, nil
+}
+
+// heldProfileOwner is the default owner of the profile revision that the held request was
+// checked against. A held issuance keeps no owner of its own.
+func (s *IssuanceService) heldProfileOwner(ctx context.Context, tenantID string, held store.ExternalCAHeldIssue) (string, error) {
+	if held.ProfileName == "" || held.ProfileVersion == 0 {
+		return "", nil
+	}
+	record, err := s.store.GetProfileVersion(ctx, tenantID, held.ProfileName, held.ProfileVersion)
+	if store.IsNotFound(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var spec profile.CertificateProfile
+	if err := json.Unmarshal(record.Spec, &spec); err != nil {
+		return "", fmt.Errorf("ca: decode held profile revision: %w", err)
+	}
+	return spec.DefaultOwnerID, nil
 }

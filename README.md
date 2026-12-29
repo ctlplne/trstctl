@@ -38,10 +38,16 @@ API keys, and SPIFFE workload identities. No per-certificate or ephemeral-identi
 Run this command as your own user to verify the release, install the server, signer, agent and CLI, and start a local evaluation. On macOS, review the signer protections described in the terminal and confirm before starting.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/3fcef860d2be855f644c0624f5418414c86e0989/scripts/install-standalone.sh) && bash -c "$installer" -- --start
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/56b9dc55069c99dc61b2f980765e85de39ca27ee/scripts/install-standalone.sh) && bash -c "$installer" -- --start
 ```
 
-Keep this terminal open and follow the private setup link to [claim your administrator account](docs/getting-started.md#claim-the-install). Press Ctrl-C to stop. Running the same command again reopens the evaluation in `$HOME/.local/share/trstctl/evaluation`.
+Keep this terminal open. [Claim the administrator account](docs/getting-started.md#claim-the-install) with the one-time link. If the link is hidden, run `"$HOME/.local/share/trstctl/bin/trstctl-eval" setup-link` in a second private terminal. Press Ctrl-C to stop.
+
+Restart the installed version without contacting GitHub. This uses the evaluation in `$HOME/.local/share/trstctl/evaluation`.
+
+```bash
+"$HOME/.local/share/trstctl/bin/trstctl-eval"
+```
 
 Download the latest archives directly for [Linux x86-64](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_linux_amd64.tar.gz) · [Linux ARM64](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_linux_arm64.tar.gz) · [macOS Apple silicon](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_darwin_arm64.tar.gz) · [macOS Intel](https://github.com/ctlplne/trstctl/releases/latest/download/trstctl_darwin_amd64.tar.gz). [Verify a manual download](docs/install.md#manual-verification-and-extraction). If the latest release has only source archives, use the [source-build instructions for Docker Compose](docs/getting-started.md#build-the-blank-compose-stack-from-source).
 
@@ -50,7 +56,7 @@ Download the latest archives directly for [Linux x86-64](https://github.com/ctlp
 On a workstation with Docker Compose, this command verifies the release manifest, pulls the pinned images and starts a blank installation.
 
 ```bash
-installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/3fcef860d2be855f644c0624f5418414c86e0989/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
+installer=$(curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/ctlplne/trstctl/56b9dc55069c99dc61b2f980765e85de39ca27ee/scripts/install-standalone.sh) && bash -c "$installer" -- --compose
 ```
 
 If you already created an administrator, sign in at https://localhost:8443.
@@ -212,7 +218,7 @@ each served claim below was proved.
 | **Workload identity**   | SPIFFE Workload API (X.509 + JWT SVIDs), **6** cloud/hardware attesters, ephemeral issuance, an AI-agent broker                                                                                                                                                                                                                                                                                                                                                                                                   |
 | **SSH**                 | SSH certificate authority + KRL, approved fleet trust jobs with per-host opt-in (validate → reload → health-check → checked rollback), attestation-gated user certs                                                                                                                                                                                                                                                                                                                                                                                 |
 | **Secrets**             | envelope-encrypted store, transit + KMIP, PKI-as-a-secrets-engine, and rotation. Dynamic-secret backends: **8 inventory / 8 served through the production-assembled handler**; the AWS STS row is proven against an STS stand-in, and a real AWS-account run is still to come. Secret-sync targets: **13 inventory / 13 served through the production-assembled handler**, and 34 hosted targets on one engine (47 in the catalog), each proven through the served API against a stand-in of its vendor's API. Each is tenant-bound, operator-configured, and reached only through the event-projected sealed outbox.                                                                                                                                 |
-| **Deployment**          | Deployment connectors: **24 inventory / 24 served through the production-assembled handler** (web servers, load balancers, appliances, mail proxies, databases, messaging/search targets, and cloud cert stores). Production `buildRunDeps` constructs the selected native registry; served target/identity/deploy flows perform target-specific mutation and independent readback. Also includes an example connector harness, Kubernetes agent/Operator, and cert-manager `Issuer`/`ClusterIssuer` integration. |
+| **Deployment**          | Deployment connectors: **24 inventory / 24 served through the production-assembled handler** (web servers, load balancers, appliances, mail proxies, databases, messaging/search targets, and cloud cert stores). Production `buildRunDeps` constructs the selected native registry; served target/identity/deploy flows perform target-specific mutation and independent readback. A `files` destination, the 25th connector, puts PEM files on any other service on a host. Also includes an example connector harness, Kubernetes agent/Operator, and cert-manager `Issuer`/`ClusterIssuer` integration. |
 | **Discovery & posture** | network/filesystem, SSH, agentless cloud certs (AWS/Azure/GCP), CBOM crypto posture, PQC migration posture, CT monitoring, drift, risk scoring, the credential graph                                                                                                                                                                                                                                                                                                                                   |
 | **Key protection**      | HSM/KMS backends: **6 inventory / 6 served by the launched shipped binary** through the separately shipped cgo HSM signer profile: AWS KMS, Azure Key Vault / Managed HSM, GCP Cloud KMS, PKCS#11, TPM 2.0, and YubiHSM 2. The managed-key surface remains Enterprise-license- and configuration-gated, and every provider operation stays inside the isolated signer.                                                                                                                                            |
 | **Crypto-agility**      | classical and post-quantum algorithms (ML-DSA, ML-KEM, SLH-DSA, hybrid) and the PQC-migration orchestrator in the core (`internal/pqc`, `internal/pqcmigration`)                                                                                                                                                                                                                                                                                                                                   |
@@ -275,7 +281,7 @@ worker), `trstctl-operator`, `trstctl-cli`, `terraform-provider-trstctl`,
 `trstctl-license`, and `trstctl-spire-upstream-authority`. In single-node mode
 the control plane supervises the signer as a child; production-style Compose
 connects to the signer in its separate container.
-The repository contains ~9688 Go files across the internal subsystem packages, with
+The repository contains ~11471 Go files across the internal subsystem packages, with
 property, differential, fuzz, and real-PostgreSQL/NATS integration tests, plus
 the architecture linter in CI.
 
@@ -444,7 +450,7 @@ off, and [ee/LICENSE](ee/LICENSE) lets anyone copy, build and run them that way 
 read the source for evaluation and security review. [TRADEMARKS.md](TRADEMARKS.md)
 covers use of the trstctl name and logos.
 <!-- edition-ledger:begin readme-editions -->
-Enterprise adds FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO) and audit anchoring, retention and compliance packaging. Provider / MSP adds Provider plane, metering, white label and siloed isolation on top of every Enterprise feature, with the rights to operate as a managed service and resell. See the [edition and qualification ledger](docs/editions-ledger.md).
+Enterprise adds FIPS artifact posture, HA support, BYOK, governance, tenant SAML/LDAP/SCIM (Enterprise SSO), audit anchoring, retention and compliance packaging, search across session recordings, one CBOM across several installations, continuous ServiceNow configuration database sync, cases for privileged access, recurring access reviews, central policy for several installations, migration across several Active Directory forests and Keys in an appliance's HSM. Provider / MSP adds Provider plane, metering, white label and siloed isolation on top of every Enterprise feature, with the rights to operate as a managed service and resell. See the [edition and qualification ledger](docs/editions-ledger.md).
 <!-- edition-ledger:end readme-editions -->
 Provider licenses include every Enterprise feature plus managed-service and resale
 rights. A Provider license is scoped by a managed-customer band; the MSP controls

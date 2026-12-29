@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"unicode"
 
 	"trstctl.com/trstctl/internal/agent/sshtrust"
+	"trstctl.com/trstctl/internal/connector/native/fileaccess"
 )
 
 // sshTrustOptions are the operator opt-in for the privileged SSH-trust rewrite
@@ -110,7 +112,7 @@ func (osFS) WriteFileAtomic(p string, data []byte, mode os.FileMode) error {
 		_ = tmp.Close()
 		return err
 	}
-	if err := tmp.Chmod(mode); err != nil {
+	if err := keepAccess(tmp, p, mode); err != nil {
 		_ = tmp.Close()
 		return err
 	}
@@ -122,6 +124,46 @@ func (osFS) WriteFileAtomic(p string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmpName, p)
+}
+
+// keepAccess gives a file that replaces p the owner, group and permissions of p,
+// and a new file the mode that the caller asks for. sshd's files hold no private
+// key, so nothing is narrowed. A link is refused: replacing it would leave the
+// file that it points at as it was, and a link's own mode allows everybody to
+// write.
+func keepAccess(tmp *os.File, p string, mode os.FileMode) error {
+	named, err := os.Lstat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return tmp.Chmod(mode)
+	}
+	if err != nil {
+		return err
+	}
+	if named.Mode()&os.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			target = "the file that it points at"
+		}
+		return fmt.Errorf("%s is a symbolic link, and the agent does not write through links: nothing was changed in it. "+
+			"Name %s instead, or change it with the tool that manages the link", p, target)
+	}
+	prior, err := os.Open(p) // #nosec G304 -- the sshd file the operator configured, opened to copy its access list
+	if err != nil {
+		return err
+	}
+	defer func() { _ = prior.Close() }()
+	info, err := prior.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(named, info) {
+		return fmt.Errorf("%s is not the regular file that it was a moment ago: nothing was changed in it", p)
+	}
+	access, err := fileaccess.For(p, prior, info, false)
+	if err != nil {
+		return err
+	}
+	return access.Apply(tmp)
 }
 
 func (osFS) Remove(p string) error { return os.Remove(p) }

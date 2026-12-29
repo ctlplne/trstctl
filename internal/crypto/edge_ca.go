@@ -268,6 +268,18 @@ func MintDelegatedEdgeCA(parentCertDER []byte, parentSigner DigestSigner, childP
 	})
 }
 
+// CountOtherSubjectNames counts the names in a certificate's subject alternative
+// name that are not a DNS name, IP address, mail address or URI, so that a caller
+// that compares names knows of the ones it did not read.
+func CountOtherSubjectNames(certDER []byte) (int, error) {
+	certificate, err := x509.ParseCertificate(certDER)
+	if err != nil {
+		return 0, fmt.Errorf("crypto: parse certificate: %w", err)
+	}
+	tags, err := otherSANTags(certificate.Extensions)
+	return len(tags), err
+}
+
 // otherSANTags returns the GeneralName tags of the raw subjectAltName that
 // are none of dNSName (2), iPAddress (7), rfc822Name (1) or URI (6).
 func otherSANTags(exts []pkix.Extension) ([]int, error) {

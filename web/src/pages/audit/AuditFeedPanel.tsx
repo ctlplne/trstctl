@@ -40,7 +40,7 @@ function buildSchema(t: (key: ValidationMessage) => string) {
         .string()
         .trim()
         .regex(/^(env:[A-Z][A-Z0-9_]*)?$/, t("audit.feeds.validation.tokenRef")),
-      intervalSeconds: z.number().int().min(60, t("audit.feeds.validation.interval")),
+      intervalSeconds: z.number().int().min(60, t("audit.feeds.validation.interval")).max(86400, t("audit.feeds.validation.interval")),
       batchSize: z.number().int().min(1, t("audit.feeds.validation.batch")).max(500, t("audit.feeds.validation.batch")),
       enabled: z.boolean(),
       allowPrivateEndpoint: z.boolean(),
@@ -93,6 +93,7 @@ export function AuditFeedPanel() {
   const feeds = useApiQuery(["audit-feeds"], () => (available ? api.auditFeeds() : Promise.resolve({ items: [] })), { enabled: canRead && available });
   const [busy, setBusy] = useState<"review" | "save" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [changeReason, setChangeReason] = useState("");
   const [operationError, setOperationError] = useState<string | null>(null);
   const [reviewed, setReviewed] = useState<{ plan: AuditFeedPreview; requestKey: string } | null>(null);
   const schema = useMemo(() => buildSchema(t), [t]);
@@ -120,7 +121,8 @@ export function AuditFeedPanel() {
     setNotice(null);
     setOperationError(null);
     try {
-      await api.putAuditFeed(values.id, request);
+      const edit_revision = feedItems.find((feed) => feed.id === values.id)?.edit_revision;
+      await api.putAuditFeed(values.id, { ...request, ...(changeReason.trim() ? { reason: changeReason.trim() } : {}), edit_revision });
       form.reset(emptyValues());
       setReviewed(null);
       setNotice(t("audit.feeds.saved"));
@@ -214,7 +216,8 @@ export function AuditFeedPanel() {
         <span className="grid gap-1 text-xs">
           <span>{t("audit.feeds.attempts", { count: formatNumber(feed.attempts) })}</span>
           <span>{t("audit.feeds.nextRun", { time: formatDateTime(feed.next_attempt_at || feed.next_run_at) })}</span>
-          {feed.last_error_code ? <span className="font-mono text-risk-critical">{feed.last_error_code}</span> : null}
+          {feed.last_error_code ? <span className="text-risk-critical">{reasonLabel(feed.last_error_code, t)}</span> : null}
+          {feed.status === "failed" && feed.enabled ? <span>{t("audit.feeds.triesAgain")}</span> : null}
           {feed.collector_request_id ? <span className="font-mono text-muted-foreground">{feed.collector_request_id}</span> : null}
         </span>
       ),
@@ -332,7 +335,7 @@ export function AuditFeedPanel() {
               </Field>
             ) : null}
             <Field label={t("audit.feeds.interval")} error={form.formState.errors.intervalSeconds?.message} required>
-              {(control) => <Input {...control} type="number" min={60} {...form.register("intervalSeconds", { valueAsNumber: true })} />}
+              {(control) => <Input {...control} type="number" min={60} max={86400} {...form.register("intervalSeconds", { valueAsNumber: true })} />}
             </Field>
             <Field label={t("audit.feeds.batch")} error={form.formState.errors.batchSize?.message} required>
               {(control) => <Input {...control} type="number" min={1} max={500} {...form.register("batchSize", { valueAsNumber: true })} />}
@@ -372,6 +375,14 @@ export function AuditFeedPanel() {
               {t("audit.feeds.reviewChanged")}
             </p>
           ) : null}
+          <label className="grid gap-1 text-sm">
+            <span>{t("governance.feed.reason")}</span>
+            <input
+              className="min-h-10 rounded-md border border-border bg-background px-3 py-2"
+              value={changeReason}
+              onChange={(event) => setChangeReason(event.target.value)}
+            />
+          </label>
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" disabled={busy !== null} onClick={() => void review()}>
               {busy === "review" ? t("audit.feeds.reviewing") : t("audit.feeds.review")}
@@ -494,6 +505,28 @@ function statusTone(status: AuditFeed["status"]): "success" | "warning" | "criti
   if (status === "retrying") return "warning";
   if (status === "queued" || status === "delivering") return "info";
   return "neutral";
+}
+
+// The server answers one of a fixed set of words; a newer word is shown as it is.
+function reasonLabel(code: string, t: ReturnType<typeof useTranslation>["t"]): string {
+  const reasons: Record<string, () => string> = {
+    collector_source_unavailable: () => t("audit.feeds.reason.source"),
+    credential_unavailable: () => t("audit.feeds.reason.credential"),
+    receiver_ca_unreadable: () => t("audit.feeds.reason.receiverCa"),
+    client_certificate_unreadable: () => t("audit.feeds.reason.clientCertificate"),
+    receiver_name_not_found: () => t("audit.feeds.reason.nameNotFound"),
+    receiver_refused_connection: () => t("audit.feeds.reason.connectionRefused"),
+    receiver_certificate_untrusted: () => t("audit.feeds.reason.untrusted"),
+    tls_handshake_failed: () => t("audit.feeds.reason.tls"),
+    endpoint_refused: () => t("audit.feeds.reason.endpoint"),
+    collector_rejected_records: () => t("audit.feeds.reason.records"),
+    collector_http_error: () => t("audit.feeds.reason.http"),
+    collector_timeout: () => t("audit.feeds.reason.timeout"),
+    collector_transport_error: () => t("audit.feeds.reason.transport"),
+    superseded_by_new_settings: () => t("audit.feeds.reason.superseded"),
+    collector_retry_scheduled: () => t("audit.feeds.reason.retry"),
+  };
+  return reasons[code]?.() ?? code;
 }
 
 function statusLabel(status: AuditFeed["status"], t: ReturnType<typeof useTranslation>["t"]): string {

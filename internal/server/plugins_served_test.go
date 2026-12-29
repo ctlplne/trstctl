@@ -395,7 +395,7 @@ func TestServedReferenceWASMCAAndConnectorPluginsIssueAndDeploy(t *testing.T) {
 	}
 	managedIssuer, _ = pem.Decode([]byte(authority.CertificatePEM))
 	crl, err := crypto.ParseCRL(crlDER, managedIssuer.Bytes)
-	if err != nil || !protoContains(crl.RevokedSerials, cert.Serial) {
+	if err != nil || !serialListed(crl.RevokedSerials, cert.Serial) {
 		t.Fatalf("plugin CA CRL omitted exact serial %s: %+v, %v", cert.Serial, crl, err)
 	}
 }

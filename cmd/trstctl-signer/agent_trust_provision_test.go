@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,8 +161,14 @@ func TestVerdictPEMProvisionBuildsTheBindingInTheSigner(t *testing.T) {
 	if err := os.WriteFile(pemPath, crypto.MarshalPublicKeyPEM(otherDER), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The refusal says what it means after a restore and what to do, and the trusted key stays.
 	if err := runVerdictPEMProvision(pemPath, "agentid-reach-verdict", floor, 0); err == nil {
 		t.Fatal("a changed key was accepted for an already bound ID")
+	} else if !strings.Contains(err.Error(), "control-plane-keys") || !strings.Contains(err.Error(), "agentid-reach-verdict.der") {
+		t.Fatalf("a changed key was refused without saying what to do: %v", err)
+	}
+	if kept, err := delegation.NewDurableReachabilityTrustStore(floor).ReadVerdictSigner(context.Background(), "agentid-reach-verdict"); err != nil || !bytes.Equal(kept, publicDER) {
+		t.Fatalf("the refused key replaced the trusted one: %v", err)
 	}
 	for name, content := range map[string]string{"garbage": "not a pem", "private key": "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n", "empty": ""} {
 		path := filepath.Join(t.TempDir(), name)

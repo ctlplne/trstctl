@@ -43,6 +43,7 @@ const primaryKinds = [
   "cloud_machine_entitlement",
   "gcp_machine_identity",
   "azure_machine_identity",
+  "tls_inspection",
 ] as const;
 export type PrimaryKind = (typeof primaryKinds)[number];
 const noProviders: NonNullable<DiscoveryCapability["providers"]> = [];
@@ -60,7 +61,7 @@ const networkFieldPaths = [
   "allow_loopback",
 ] as const;
 // A network source also carries the MCP probe's settings (P7's network probe).
-const networkSourceFieldPaths = [...networkFieldPaths, "mcp", "mcp_schemes", "mcp_ca_pem"] as const;
+const networkSourceFieldPaths = [...networkFieldPaths, "mcp", "mcp_schemes", "mcp_ca_pem", "new_certificate_alerts"] as const;
 const commonCloudFieldPaths = [
   "providers[].provider",
   "providers[].region",
@@ -113,6 +114,7 @@ export const sourceWizardFieldPaths: Record<PrimaryKind, readonly string[]> = {
   cloud_machine_entitlement: machineFieldPaths,
   gcp_machine_identity: gcpFieldPaths,
   azure_machine_identity: azureFieldPaths,
+  tls_inspection: ["endpoint", "api_key_ref", "relay_agent_id", "expiry_warning_days"],
   network: networkSourceFieldPaths,
   ssh: networkFieldPaths,
   ssh_trust: [
@@ -190,6 +192,7 @@ const setupSchema = z
     ),
     segment: z.string().trim(),
     relayAgentID: z.string().trim(),
+    warningDays: z.string().trim(),
     targets: z.string(),
     cidrs: z.string(),
     addressRanges: z.string(),
@@ -199,6 +202,7 @@ const setupSchema = z
     excludePorts: z.string(),
     allowRFC1918: z.boolean(),
     allowLoopback: z.boolean(),
+    newCertificateAlerts: z.boolean(),
     mcpProbe: z.boolean(),
     mcpHTTP: z.boolean(),
     mcpCAPEM: z.string().trim(),
@@ -266,6 +270,16 @@ const setupSchema = z
     }
     if (value.kind === "cloud_machine_entitlement") {
       for (const [field, message] of machineValidation(value)) ctx.addIssue({ code: "custom", path: [field], message });
+      return;
+    }
+    if (value.kind === "tls_inspection") {
+      if (!/^https:\/\/[^\s/]+/.test(value.endpoint))
+        ctx.addIssue({ code: "custom", path: ["endpoint"], message: translateNow("discovery.setup.inspection.endpointRequired") });
+      if (!/^secret:\/\/\S+$/.test(value.apiKeyRef))
+        ctx.addIssue({ code: "custom", path: ["apiKeyRef"], message: translateNow("discovery.setup.inspection.keyRequired") });
+      requireField(ctx, value.relayAgentID, "relayAgentID", translateNow("discovery.setup.inspection.relayRequired"));
+      if (value.warningDays && !/^(?:[0-9]{1,2}|[1-7][0-9]{2}|8[01][0-9]|82[0-5])$/.test(value.warningDays))
+        ctx.addIssue({ code: "custom", path: ["warningDays"], message: translateNow("discovery.setup.inspection.daysRange") });
       return;
     }
     if (value.kind === "ssh_trust") {
@@ -398,6 +412,7 @@ const defaults: SetupValues = {
   sshHosts: [{ address: "", username: "trstctl_observe", host_key_fingerprint: "", credential_ref: "" }],
   segment: "",
   relayAgentID: "",
+  warningDays: "",
   targets: "",
   cidrs: "",
   addressRanges: "",
@@ -407,6 +422,7 @@ const defaults: SetupValues = {
   excludePorts: "",
   allowRFC1918: false,
   allowLoopback: false,
+  newCertificateAlerts: true,
   mcpProbe: false,
   mcpHTTP: false,
   mcpCAPEM: "",
@@ -658,6 +674,7 @@ export function SourceSetup({ onCreated }: { onCreated: (source: DiscoverySource
                 }}
               />
             ) : null}
+            {values.kind === "tls_inspection" ? <InspectionFields form={form} agents={relayAgents.list} /> : null}
             {values.kind === "ssh_trust" ? <SSHCollectionFields form={form} segments={declaredScopes} agents={relayAgents.list} /> : null}
             {values.kind === "cloud_machine_entitlement" ? <MachineSourceFields form={form} /> : null}
             {values.kind === "gcp_machine_identity" ? <GCPSourceFields form={form} /> : null}
@@ -945,6 +962,15 @@ function NetworkFields({
         </label>
       </details>
       {kind === "network" ? (
+        <label htmlFor="source-setup-new-certificates" className="flex items-start gap-3 text-sm">
+          <Checkbox {...form.register("newCertificateAlerts")} id="source-setup-new-certificates" className="mt-0.5" />
+          <span>
+            <strong>{t("discovery.setup.newCertificateAlerts")}</strong>
+            <span className="mt-0.5 block text-muted-foreground">{t("discovery.setup.newCertificateAlertsDescription")}</span>
+          </span>
+        </label>
+      ) : null}
+      {kind === "network" ? (
         <details className="rounded-panel border border-border p-4" open={values.mcpProbe}>
           <summary className="cursor-pointer font-medium">{t("discovery.setup.mcpProbe")}</summary>
           <label htmlFor="source-setup-mcp" className="mt-3 flex items-start gap-3 text-sm">
@@ -970,6 +996,36 @@ function NetworkFields({
           ) : null}
         </details>
       ) : null}
+    </div>
+  );
+}
+
+function InspectionFields({ form, agents }: { form: ReturnType<typeof useForm<SetupValues>>; agents: Agent[] }) {
+  const { t } = useTranslation();
+  const errors = form.formState.errors;
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Field label={t("discovery.setup.inspection.endpoint")} error={errors.endpoint?.message} required>
+        {(control) => <Input {...control} {...form.register("endpoint")} placeholder={examples.apiURL} />}
+      </Field>
+      <Field label={t("discovery.setup.inspection.keyRef")} description={t("discovery.setup.inspection.keyHelp")} error={errors.apiKeyRef?.message} required>
+        {(control) => <Input {...control} {...form.register("apiKeyRef")} />}
+      </Field>
+      <Field label={t("discovery.setup.inspection.relay")} error={errors.relayAgentID?.message} required>
+        {(control) => (
+          <Select {...control} {...form.register("relayAgentID")}>
+            <option value="">{t("rollout.choose")}</option>
+            {agents.map((agent) => (
+              <option key={agent.id} value={agent.id}>
+                {agent.name}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
+      <Field label={t("discovery.setup.inspection.days")} error={errors.warningDays?.message}>
+        {(control) => <Input {...control} {...form.register("warningDays")} inputMode="numeric" />}
+      </Field>
     </div>
   );
 }
@@ -1236,6 +1292,13 @@ function buildConfig(values: SetupValues): Record<string, unknown> {
   if (values.kind === "cloud_machine_entitlement") return buildMachineConfig(values);
   if (values.kind === "gcp_machine_identity") return buildGCPConfig(values);
   if (values.kind === "azure_machine_identity") return buildAzureConfig(values);
+  if (values.kind === "tls_inspection")
+    return compact({
+      endpoint: values.endpoint,
+      api_key_ref: values.apiKeyRef,
+      relay_agent_id: values.relayAgentID,
+      ...(values.warningDays ? { expiry_warning_days: Number(values.warningDays) } : {}),
+    });
   if (values.kind === "ssh_trust")
     return {
       enabled: values.sshEnabled,
@@ -1258,6 +1321,7 @@ function buildConfig(values: SetupValues): Record<string, unknown> {
       relay_agent_id: values.relayAgentID,
       allow_rfc1918: values.allowRFC1918,
       allow_loopback: values.allowLoopback,
+      ...(values.kind === "network" && !values.newCertificateAlerts ? { new_certificate_alerts: false } : {}),
       ...(values.kind === "network" && values.mcpProbe
         ? { mcp: true, mcp_schemes: values.mcpHTTP ? ["https", "http"] : ["https"], mcp_ca_pem: values.mcpCAPEM }
         : {}),

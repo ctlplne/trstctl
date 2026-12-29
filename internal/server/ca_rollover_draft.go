@@ -29,7 +29,7 @@ import (
 var caRolloverNamespace = uuid.MustParse("4d2b7e1c-9a63-5f08-b1c4-6e0a3f8d2c57")
 
 // caCalendarActor opens drafted ceremonies.
-const caCalendarActor = "trstctl:ca-calendar"
+const caCalendarActor = store.CACalendarOpener
 
 // caCalendarMinApprovals is the approval count a calendar-drafted ceremony needs at
 // minimum: the calendar opens it, so two people must still approve (C0485).

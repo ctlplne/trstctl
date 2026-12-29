@@ -3,7 +3,9 @@
 package api
 
 import (
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -128,6 +130,12 @@ type Schema struct {
 	AdditionalProperties *Schema `json:"additionalProperties,omitempty"`
 	// ApprovalActions preserves the valid pairs behind two separate string enums.
 	ApprovalActions map[string][]string `json:"x-trstctl-approval-actions,omitempty"`
+	// namesField is the field whose person this field names (person_names.go).
+	namesField string
+	// signedAsIs marks a part of an answer that is signed: nothing is written into it.
+	signedAsIs bool
+	// revisedFields are the fields of an editable record that edit_revision covers (record_revision.go).
+	revisedFields []string
 }
 
 func ref(name string) *Schema { return &Schema{Ref: "#/components/schemas/" + name} }
@@ -211,6 +219,30 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 	for name, schema := range secretRestoreSchemas() {
 		schemas[name] = schema
 	}
+	for name, schema := range cloudFootprintSchemas() {
+		schemas[name] = schema
+	}
+	for name, schema := range pamCaseSchemas() {
+		schemas[name] = schema
+	}
+	for name, schema := range adcsForestSchemas() {
+		schemas[name] = schema
+	}
+	for name, schema := range applianceHSMSchemas() {
+		schemas[name] = schema
+	}
+	for name, schema := range estateSchemas() {
+		schemas[name] = schema
+	}
+	for name, schema := range accessCampaignSchemas() {
+		schemas[name] = schema
+	}
+	for name, schema := range cmdbSyncSchemas() {
+		schemas[name] = schema
+	}
+	for name, schema := range policyFleetSchemas() {
+		schemas[name] = schema
+	}
 	for name, schema := range secretScopedSyncSchemas() {
 		schemas[name] = schema
 	}
@@ -265,6 +297,21 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 	for name, schema := range incidentCloseSchemas() {
 		schemas[name] = schema
 	}
+	for name, schema := range orderedRolloutSchemas() {
+		schemas[name] = schema
+	}
+	for name, schema := range compromiseIncidentSchemas() {
+		schemas[name] = schema
+	}
+	for name, schema := range breakglassOfflineSchemas() {
+		schemas[name] = schema
+	}
+	for name, schema := range caLastCRLSchemas() {
+		schemas[name] = schema
+	}
+	for name, schema := range ticketSchemas() {
+		schemas[name] = schema
+	}
 	for name, schema := range keyVaultDisableSchemas() {
 		schemas[name] = schema
 	}
@@ -283,15 +330,26 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 	for name, schema := range switchingWaveSchemas() {
 		schemas[name] = schema
 	}
+	for name, schema := range issuerMoveLeftoverSchemas() {
+		schemas[name] = schema
+	}
+	for name, schema := range issuerMoveSchemas() {
+		schemas[name] = schema
+	}
+	for name, schema := range hostFileSchemas() {
+		schemas[name] = schema
+	}
 	for name, schema := range extraSchemas {
 		schemas[name] = schema
 	}
+	addPersonFields(routes, schemas)
+	revisionSchemas(routes, schemas)
 	doc := &Document{
 		OpenAPI: "3.1.0",
 		Info: Info{
 			Title:       "trstctl API",
 			Version:     "v1",
-			Description: "Resource-oriented REST API for trstctl. Mutations require an Idempotency-Key; errors use RFC 7807 problem+json unless an operation documents a typed status receipt; lists use cursor pagination.",
+			Description: "Resource-oriented REST API for trstctl. Mutations require an Idempotency-Key; errors use RFC 7807 problem+json unless an operation documents a typed status receipt; lists use cursor pagination. A command that needs a second person answers 403 with its own approval-required code and the ID of the approval request while a reviewer has not decided; when a reviewer denied the request, the same command answers 403 with the code approval_denied, the request ID, who denied it and their reason, and a pipeline stops instead of waiting.",
 		},
 		Paths: map[string]PathItem{},
 		Components: Components{
@@ -350,7 +408,13 @@ func buildSpec(routes []route, extraSchemas map[string]*Schema) *Document {
 				Parameter{Name: "X-Trstctl-Expected-Subject", In: "header", Schema: str(), Description: "Percent-encoded authenticated subject that reviewed the request, paired with X-Tenant-ID. Required for requests carrying a browser session cookie; optional for other callers. Missing browser assertions or a changed operator return 409 before mutation or replay; duplicate, empty or malformed values return 400. This assertion does not authenticate the caller."},
 			)
 		}
-		if r.opID == "assignOwnership" || r.opID == "claimDiscoveryFinding" {
+		switch r.opID {
+		case "openAgentUpgradeCampaign", "pauseAgentUpgradeCampaign", "resumeAgentUpgradeCampaign", "assignAgentUpgradeRing", "autoAssignAgentUpgradeRings":
+			op.Parameters = append(op.Parameters,
+				Parameter{Name: "X-Tenant-ID", In: "header", Schema: uuid(), Description: "Tenant that reviewed the rollout change. Required with a browser session."},
+				Parameter{Name: "X-Trstctl-Expected-Subject", In: "header", Schema: str(), Description: "Percent-encoded subject that reviewed the rollout change. Required with a browser session. A changed operator returns 409 before mutation or replay."})
+		case "changeExpiryCoverage", "assignOwnership", "claimDiscoveryFinding", "createOwner", "updateOwner", "attestOwner",
+			"putProviderAccessPolicy", "consentProviderAccess", "putProviderPermissions", "endProviderWork", "changeLocalPassphrase":
 			op.Parameters = append(op.Parameters,
 				Parameter{Name: "X-Tenant-ID", In: "header", Schema: uuid(), Description: "Tenant that reviewed the selection. When supplied, it must match the authenticated tenant."},
 				Parameter{Name: "X-Trstctl-Expected-Subject", In: "header", Schema: str(), Description: "Percent-encoded subject that reviewed the selection. A changed account returns 409 before saving the decision or replaying its receipt."},
@@ -425,6 +489,11 @@ func object(props map[string]*Schema, required ...string) *Schema {
 	return &Schema{Type: "object", Properties: props, Required: required}
 }
 
+// auditActor is who made a change, as the history records it.
+func auditActor() *Schema {
+	return object(map[string]*Schema{"subject": str(), "roles": {Type: "array", Items: str()}})
+}
+
 func componentSchemas() map[string]*Schema {
 	capabilityLicensePosture := object(map[string]*Schema{
 		"tier":  {Type: "string", Enum: []string{"community", "enterprise", "provider"}},
@@ -478,6 +547,13 @@ func componentSchemas() map[string]*Schema {
 		"items":                   {Type: "array", Items: ref("CapabilityViewItem")},
 	}, "schema_version", "contract_schema_version", "license", "enforcement_note", "operations", "items")
 
+	expiryGrant := &Schema{Type: "string", Enum: []string{"granted", "missing", "unknown", "unavailable"}, Description: "Directory roles include both notification read and write, lack one, could not be assessed, or have no eligible recipient. No grant of authority or proof of delivery."}
+	ownerExpiryResponseAccess := object(map[string]*Schema{"primary": expiryGrant, "next_backup": expiryGrant}, "primary", "next_backup")
+	ownerExpiryReadiness := object(map[string]*Schema{
+		"status":           {Type: "string", Enum: []string{"disabled", "review_required", "checked", "unavailable"}, Description: "Only checked reports current recipient eligibility. No message is sent. Returned on individual owner reads to editors with notification visibility."},
+		"primary_eligible": {Type: "boolean"},
+		"backup_eligible":  {Type: "boolean"},
+	}, "status", "primary_eligible", "backup_eligible")
 	owner := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "kind": {Type: "string", Enum: []string{"user", "team", "workload", "service", "vendor"}},
 		"name": str(), "email": str(), "created_at": timestamp(),
@@ -486,6 +562,9 @@ func componentSchemas() map[string]*Schema {
 		"ownership_verified_at": timestamp(), "ownership_verified_by": str(),
 		"ownership_complete": {Type: "boolean"}, "ownership_attested": {Type: "boolean"},
 		"ownership_current": {Type: "boolean"}, "ownership_attestation_due_at": timestamp(),
+		"acceptance":             {Type: "string", Enum: []string{"accepted", "not_answered", "declined", "offboarded", "not_asked"}, Description: "Whether the responsible person accepted; returned in owner lists."},
+		"expiry_readiness":       ref("OwnerExpiryReadiness"),
+		"expiry_response_access": ref("OwnerExpiryResponseAccess"),
 		// I2 provenance. Optional, because absent must stay distinguishable from
 		// recorded-and-empty: a row that predates provenance has no origin, and
 		// stamping one would read like a recorded answer.
@@ -494,16 +573,29 @@ func componentSchemas() map[string]*Schema {
 	}, "id", "tenant_id", "kind", "name", "escalation_chain", "ownership_complete", "ownership_attested", "ownership_current")
 	ownerReq := object(map[string]*Schema{
 		"kind": {Type: "string", Enum: []string{"user", "team", "workload", "service", "vendor"}}, "name": str(), "email": str(),
-		"application_id": str(), "service": str(), "business_unit": str(), "environment": str(),
+		"application_id": {Type: "string", Description: "The application this owner answers for. Needed, with environment, before the owner can be confirmed with owners attest."},
+		"service":        str(), "business_unit": str(),
+		"environment":      {Type: "string", Description: "The environment this owner answers for, such as production. Needed, with application_id, before the owner can be confirmed with owners attest."},
 		"escalation_chain": {Type: "array", Items: str()},
 	}, "kind", "name")
+	expiryCoverage := object(map[string]*Schema{
+		"responder_id": {Type: "string", Description: "Interim responder owner ID, empty when no responder is configured. This does not assign certificates."},
+		"revision":     {Type: "string", Description: "Reviewed revision. Empty before the first assignment."},
+	}, "responder_id", "revision")
+	expiryCoverageChange := object(map[string]*Schema{
+		"action":            {Type: "string", Enum: []string{"assign", "clear"}},
+		"responder_id":      {Type: "string", Description: "Attested person with an eligible backup for assign. Omit for clear."},
+		"previous_revision": {Type: "string", Description: "The revision from the last read. Empty before the first assignment."},
+	}, "action")
 	ownershipAssignmentReq := object(map[string]*Schema{
 		"owner_id": uuid(),
 		"inventory_ids": {
 			Type: "array", MinItems: 1, MaxItems: projections.MaxOwnershipAssignmentAssets,
 			Items: &Schema{Type: "string", MinLength: 3, MaxLength: projections.MaxOwnershipAssignmentInventoryIDLength},
 		},
-		"reason": {Type: "string", MinLength: 1, MaxLength: projections.MaxOwnershipAssignmentReasonLength},
+		"reason":           {Type: "string", MinLength: 1, MaxLength: projections.MaxOwnershipAssignmentReasonLength},
+		"certificate_only": {Type: "boolean", Description: "Give only the certificates to the owner. Without it, the identity that manages a claimed certificate moves along, because one certificate has one responsible person. Set it when two different owners are wanted on purpose."},
+		"preview":          {Type: "boolean", Description: "Say which records the owner would get, with the identities that move along, and change nothing."},
 	}, "owner_id", "inventory_ids", "reason")
 	ownershipAssignmentResult := object(map[string]*Schema{
 		"owner_id": uuid(),
@@ -511,9 +603,45 @@ func componentSchemas() map[string]*Schema {
 			Type: "array", MinItems: 1, MaxItems: projections.MaxOwnershipAssignmentAssets,
 			Items: &Schema{Type: "string", MinLength: 3, MaxLength: projections.MaxOwnershipAssignmentInventoryIDLength},
 		},
-		"assigned_by": {Type: "string", MinLength: 1, MaxLength: projections.MaxOwnershipAssignmentPrincipalLength},
-		"assigned_at": timestamp(),
-	}, "owner_id", "assigned", "assigned_by", "assigned_at")
+		"also_assigned": {Type: "array", Items: str(), Description: "The identities that moved along with the selected certificates; they are in assigned as well."},
+		"preview":       {Type: "boolean", Description: "True when nothing was changed; assigned says what would happen."},
+		"assigned_by":   {Type: "string", MinLength: 1, MaxLength: projections.MaxOwnershipAssignmentPrincipalLength},
+		"assigned_at":   timestamp(),
+	}, "owner_id", "assigned", "also_assigned", "assigned_by", "assigned_at")
+	roleStates := []string{"accepted", "not_answered", "declined", "nobody_to_ask", "offboarded", "not_asked"}
+	ownerRolePerson := object(map[string]*Schema{
+		"role": {Type: "string", Enum: []string{"owner", "backup"}}, "name": str(), "display_name": str(),
+		"state": {Type: "string", Enum: roleStates, Description: "accepted; not_answered (asked, with since); declined (with reason); nobody_to_ask (see problem); offboarded (counts as not accepted); not_asked (named before anybody was asked)"},
+		"since": timestamp(), "answered_at": timestamp(), "reason": str(),
+		"problem":        {Type: "string", Enum: []string{"no_address", "no_account", "shared_address", "offboarded", "address_not_allowed", "cannot_answer"}},
+		"repair":         {Type: "string", Enum: []string{"set_address", "invite_person", "use_personal_address", "choose_another_person", "use_allowed_address", "grant_rights"}},
+		"missing_rights": {Type: "array", Items: str()},
+		"mine":           {Type: "boolean", Description: "You are this person: only you can answer for the role."},
+	}, "role", "name", "state")
+	ownerResponsibilityObj := object(map[string]*Schema{
+		"owner_id": uuid(), "state": {Type: "string", Enum: roleStates}, "assets": {Type: "integer"},
+		"asset_names": {Type: "array", Items: str()},
+		"mail":        {Type: "string", Enum: []string{"mail", "console_only"}, Description: "mail: requests also go by personal mail; console_only: no channel for personal mail, only the console asks"},
+		"people":      {Type: "array", Items: ownerRolePerson},
+	}, "owner_id", "state", "assets", "mail", "people")
+	ownerRoleAnswerReq := object(map[string]*Schema{
+		"role":   {Type: "string", Enum: []string{"owner", "backup"}},
+		"answer": {Type: "string", Enum: []string{"accepted", "declined"}},
+		"reason": {Type: "string", MaxLength: projections.MaxRoleAnswerReasonLength, Description: "Required to decline."},
+	}, "answer")
+	ownerRoleAnswerResult := object(map[string]*Schema{
+		"owner_id": uuid(), "state": {Type: "string", Enum: roleStates}, "assets": {Type: "integer"},
+		"asset_names": {Type: "array", Items: str()}, "mail": {Type: "string", Enum: []string{"mail", "console_only"}},
+		"people":      {Type: "array", Items: ownerRolePerson},
+		"assigned_by": str(), "told": {Type: "boolean", Description: "A decline was passed on to the person who assigned, by mail."},
+	}, "owner_id", "state", "assets", "mail", "people", "told")
+	ownerRoleAskReq := object(map[string]*Schema{"owner_id": uuid()})
+	ownerRoleAskResult := object(map[string]*Schema{"asked": {Type: "integer"}, "owners": {Type: "integer"}}, "asked", "owners")
+	ownerRoleRequestList := object(map[string]*Schema{"items": {Type: "array", Items: object(map[string]*Schema{
+		"owner_id": uuid(), "owner_name": str(), "role": {Type: "string", Enum: []string{"owner", "backup"}},
+		"since": timestamp(), "assigned_by": str(), "assets": {Type: "integer"}, "asset_names": {Type: "array", Items: str()},
+		"other": {Type: "string", Description: "The deputy of an owner, or the owner of a deputy."},
+	}, "owner_id", "owner_name", "role", "since", "assets")}}, "items")
 	ownershipException := object(map[string]*Schema{
 		"id": uuid(), "identity_id": uuid(), "reason": str(), "granted_by": str(),
 		"granted_at": timestamp(), "expires_at": timestamp(), "revoked_by": str(),
@@ -554,7 +682,7 @@ func componentSchemas() map[string]*Schema {
 	}, "id", "label", "passed", "detail")
 	tsaCertificate := object(map[string]*Schema{
 		"serial":      {Type: "string", Description: "Lowercase hex serial, as the CA's CRL and OCSP responder name it."},
-		"state":       {Type: "string", Enum: []string{"active", "retired", "revoked"}, Description: "active: tokens are issued under it; retired: rotated out and still valid for the tokens it signed; revoked."},
+		"state":       {Type: "string", Enum: []string{"active", "retired", "revoked", "ended"}, Description: "active: tokens are issued under it; retired: rotated out and still valid for the tokens it signed; revoked; ended: the certificate tokens would be issued under is past its end, so rotate."},
 		"not_before":  timestamp(),
 		"not_after":   timestamp(),
 		"cert_sha256": str(),
@@ -563,10 +691,11 @@ func componentSchemas() map[string]*Schema {
 		"reason":      {Type: "string", Description: "RFC 5280 revocation reason name."},
 	}, "serial", "state", "not_before", "not_after", "cert_sha256", "cert_pem")
 	tsaCertificateList := object(map[string]*Schema{
-		"items": {Type: "array", Items: ref("TSACertificate")},
-		"crl":   {Type: "string", Description: "Where the issuing CA publishes the CRL that lists revoked TSA certificates."},
-		"ocsp":  {Type: "string", Description: "The issuing CA's OCSP responder for this tenant."},
-	}, "items", "crl", "ocsp")
+		"items":              {Type: "array", Items: ref("TSACertificate")},
+		"crl":                {Type: "string", Description: "Where the issuing CA publishes the CRL that lists revoked TSA certificates."},
+		"ocsp":               {Type: "string", Description: "The issuing CA's OCSP responder for this tenant."},
+		"ca_certificate_pem": {Type: "string", Description: "The certificate of the issuing CA. Who verifies timestamps trusts it."},
+	}, "items", "crl", "ocsp", "ca_certificate_pem")
 	tsaRotation := object(map[string]*Schema{
 		"current":  ref("TSACertificate"),
 		"previous": ref("TSACertificate"),
@@ -597,21 +726,31 @@ func componentSchemas() map[string]*Schema {
 	spiffeQualificationCheck := object(map[string]*Schema{
 		"id": str(), "label": str(), "passed": {Type: "boolean"}, "detail": str(), "recovery": str(),
 	}, "id", "label", "passed", "detail")
+	spiffeHostCertificate := object(map[string]*Schema{
+		"serial": str(), "not_after": timestamp(), "agent": str(), "issued_at": timestamp(),
+	}, "serial", "not_after", "agent", "issued_at")
+	spiffeHostEntry := object(map[string]*Schema{
+		"spiffe_id": str(), "agent": str(), "agent_serving": {Type: "boolean"},
+		"last_certificate": spiffeHostCertificate,
+	}, "spiffe_id", "agent", "agent_serving")
 	spiffeQualification := object(map[string]*Schema{
 		"checked_at": timestamp(), "ready": {Type: "boolean"}, "effect_free": {Type: "boolean"},
 		"trust_domain": str(), "socket_uri": str(), "transport": {Type: "string", Enum: []string{"unix"}}, "socket_mode": str(),
 		"registration_entry_count": {Type: "integer"}, "local_socket_deprecated": {Type: "boolean"}, "local_workloads_served": {Type: "boolean", Description: "A85: whether this control-plane socket still issues SVIDs to local workloads (protocols.spiffe.serve_local_workloads). False means it serves bundles and JWT validation only; workloads fetch from their host agent's socket."}, "hybrid_svids": {Type: "boolean", Description: "Whether this socket returns a classical plus ML-DSA-65 SVID pair. Stock go-spiffe v2.8.1 requires false."},
 		"supported_operations":     {Type: "array", Items: str()},
+		"host_agents_serving":      {Type: "integer", Description: "Host agents that serve registration entries and answer workloads now."},
+		"host_entries":             {Type: "array", Items: spiffeHostEntry, Description: "Entries that host agents deliver, each with the newest certificate fetched for it since the control plane started."},
 		"checks":                   {Type: "array", Items: ref("SPIFFEQualificationCheck")},
 		"preview_writes":           {Type: "array", Items: str()},
 		"preview_external_effects": {Type: "array", Items: str()},
 		"preview_signer_calls":     {Type: "array", Items: str()},
 		"proof":                    {Type: "array", Items: str()}, "blockers": {Type: "array", Items: str()},
 		"client_boundary": str(),
-	}, "checked_at", "ready", "effect_free", "trust_domain", "socket_uri", "transport", "socket_mode", "registration_entry_count", "local_socket_deprecated", "local_workloads_served", "hybrid_svids", "supported_operations", "checks", "preview_writes", "preview_external_effects", "preview_signer_calls", "proof", "blockers", "client_boundary")
+	}, "checked_at", "ready", "effect_free", "trust_domain", "socket_uri", "transport", "socket_mode", "registration_entry_count", "local_socket_deprecated", "local_workloads_served", "hybrid_svids", "supported_operations", "host_agents_serving", "host_entries", "checks", "preview_writes", "preview_external_effects", "preview_signer_calls", "proof", "blockers", "client_boundary")
 
 	caSpec := object(map[string]*Schema{
 		"common_name":           str(),
+		"organization":          {Type: "string", Description: "The organization name in the CA certificate's subject; none when empty."},
 		"permitted_dns_domains": {Type: "array", Items: str()},
 		"max_path_len":          {Type: "integer"},
 		"extended_key_usages":   {Type: "array", Items: str()},
@@ -620,7 +759,7 @@ func componentSchemas() map[string]*Schema {
 	}, "common_name")
 	caCeremonyStartReq := object(map[string]*Schema{
 		"find_existing_root": {Type: "boolean"},
-		"operation":          {Type: "string", Enum: []string{"create_root", "import_offline_root", "import_existing_ca", "prepare_existing_ca", "create_intermediate", "create_offline_intermediate", "issue_intermediate_csr", "rekey_ca", "cross_sign_ca", "import_offline_cross_sign", "rekey_offline_root", "release_managed_ca_leaf", "revoke_ca", "import_ca_key", "grant_upstream_standing_approval"}},
+		"operation":          {Type: "string", Enum: []string{"create_root", "import_offline_root", "import_existing_ca", "prepare_existing_ca", "create_intermediate", "create_offline_intermediate", "issue_intermediate_csr", "rekey_ca", "cross_sign_ca", "import_offline_cross_sign", "rekey_offline_root", "release_managed_ca_leaf", "revoke_ca", "import_ca_key", "grant_upstream_standing_approval", "publish_last_crl"}},
 		"parent_id":          uuid(), "authority_id": uuid(), "csr_pem": str(), "certificate_pem": str(),
 		"dependent_id": uuid(), "expected_certificate_sha256": str(), "risk_accepted": {Type: "boolean"},
 		"target_certificate_pem": str(), "cross_certificate_pem": str(), "reverse_cross_certificate_pem": str(),
@@ -637,16 +776,53 @@ func componentSchemas() map[string]*Schema {
 		"signings":       {Type: "integer", Description: "How many CA CSRs were signed under the approval; each is in the audit trail."},
 		"last_signed_at": timestamp(),
 	}, "id", "ca_id", "principal", "trust_domain", "spec", "ceremony_id", "granted_by", "granted_at", "expires_at", "status", "signings")
+	caSignedIntermediate := object(map[string]*Schema{
+		"certificate_id": uuid(), "serial": str(), "subject": str(), "fingerprint": str(),
+		"status":    {Type: "string", Enum: []string{"active", "ended", "revoked"}},
+		"signed_at": timestamp(), "not_before": timestamp(), "not_after": timestamp(),
+		"max_path_len":          {Type: "integer", Description: "How many CA levels may follow this certificate; -1 says it states no limit."},
+		"permitted_dns_domains": {Type: "array", Items: str()}, "excluded_dns_domains": {Type: "array", Items: str()},
+		"permitted_uri_domains": {Type: "array", Items: str()},
+		"ceremony_id":           str(), "ceremony_opened_by": str(), "ceremony_approved_by": {Type: "array", Items: str()},
+		"standing_approval_id": str(), "standing_approval_principal": str(),
+		"revoked_at": timestamp(), "revocation_reason": str(),
+		"certificate_pem": str(),
+	}, "certificate_id", "serial", "subject", "fingerprint", "status", "signed_at", "not_before", "not_after", "max_path_len",
+		"permitted_dns_domains", "excluded_dns_domains", "permitted_uri_domains", "ceremony_id", "ceremony_opened_by",
+		"ceremony_approved_by", "certificate_pem")
+	caSignedIntermediateBefore := object(map[string]*Schema{
+		"count":         {Type: "integer", Description: "CA certificates signed before trstctl kept the certificate; they are not on the list and cannot be revoked here."},
+		"oldest_serial": str(), "oldest_signed_at": timestamp(),
+		"complete_since": {Type: "string", Format: "date-time", Description: "The date of the newest of them. Every CA certificate signed after it is on the list."},
+	}, "count")
+	caSignedIntermediateList := object(map[string]*Schema{
+		"items": {Type: "array", Items: ref("CASignedIntermediate")}, "next_cursor": str(),
+		"before": ref("CASignedIntermediatesBefore"),
+	}, "items", "next_cursor", "before")
 	caStandingApprovalGrantReq := object(map[string]*Schema{
 		"ceremony_id": uuid(), "principal": str(), "trust_domain": str(), "valid_for_seconds": {Type: "integer"}, "spec": ref("CASpec"),
 	}, "ceremony_id", "principal", "trust_domain", "valid_for_seconds", "spec")
 	caStandingApprovalRevokeReq := object(map[string]*Schema{"reason": str()}, "reason")
 	caCeremony := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "purpose": str(), "threshold": {Type: "integer"},
-		"status": str(), "approvals": {Type: "integer"}, "opener": str(), "created_at": timestamp(),
+		"status":     {Type: "string", Description: "pending until the operation the ceremony authorizes has run, also once enough custodians approved it (quorum_met)."},
+		"notice":     {Type: "string", Description: "Present while the ceremony waits and the workspace knows too few people who can approve it. Somebody who has never signed in is not known yet."},
+		"quorum_met": {Type: "boolean", Description: "The ceremony has every approval it needs. A pending one waits for someone to run the operation it authorizes, such as creating the root; a completed one records that its quorum was met. A cancelled one is never met."},
+		"approvals":  {Type: "integer"}, "opener": str(), "created_at": timestamp(),
 		"closed_at": timestamp(), "closed_by": str(), "close_reason": str(),
 		"release_review": ref("CAReleaseCeremonyReview"),
-	}, "id", "tenant_id", "purpose", "threshold", "status", "approvals", "created_at")
+		"review": object(map[string]*Schema{
+			"operation": str(), "common_name": str(), "authority": str(), "parent": str(), "key_algorithm": str(),
+			"ttl_seconds": {Type: "integer"}, "permitted_dns_domains": {Type: "array", Items: str()},
+			"max_path_len": {Type: "integer", Description: "Levels of authority allowed below it. -1 is no limit."}, "extended_key_usages": {Type: "array", Items: str()},
+			"other_permitted_names": {Type: "array", Items: str()}, "excluded_names": {Type: "array", Items: str()},
+			"organization": str(), "approved_request": ref("CACeremonyStartRequest"),
+			"certificate_sha256": str(), "public_key_sha256": str(), "not_after": timestamp(),
+			"outside_key": {Type: "boolean", Description: "The certificate to be signed holds a key that none of the organization's authorities signs with."},
+			"principal":   str(), "trust_domain": str(), "valid_for_seconds": {Type: "integer"},
+			"reason": {Type: "string", Description: "The words of the person who opened the ceremony. Everything else is read from what the approval covers."},
+		}, "operation", "permitted_dns_domains", "extended_key_usages", "other_permitted_names", "excluded_names"),
+	}, "id", "tenant_id", "purpose", "threshold", "status", "approvals", "quorum_met", "created_at")
 	caReleaseReview := object(map[string]*Schema{
 		"key_id": uuid(), "certificate_id": uuid(), "source_event_id": str(),
 		"source_sequence": {Type: "integer"}, "serial": str(), "certificate_sha256": str(),
@@ -1036,9 +1212,10 @@ func componentSchemas() map[string]*Schema {
 	}, "order_id", "domain", "order_status", "authorization_status", "challenge_methods", "validation_skipped", "created_at")
 	acmeOperatorPlan := object(map[string]*Schema{
 		"ready": {Type: "boolean"}, "served": {Type: "boolean"}, "tenant_bound": {Type: "boolean"},
-		"directory_path":    {Type: "string", Enum: []string{"/directory"}},
-		"challenge_methods": {Type: "array", Items: &Schema{Type: "string", Enum: []string{"http-01", "dns-01", "tls-alpn-01"}}},
-		"eab_required":      {Type: "boolean"}, "eab_configured": {Type: "integer"}, "eab_active": {Type: "integer"},
+		"directory_path":             {Type: "string", Enum: []string{"/directory"}},
+		"challenge_methods":          {Type: "array", Items: &Schema{Type: "string", Enum: []string{"http-01", "dns-01", "tls-alpn-01"}}},
+		"private_network_validation": {Type: "boolean"},
+		"eab_required":               {Type: "boolean"}, "eab_configured": {Type: "integer"}, "eab_active": {Type: "integer"},
 		"dns01_provider_configs": {Type: "integer"}, "issuing_profile": str(),
 		"issuing_profile_auth_mode": {Type: "string", Enum: []string{"public_trust", "trust_authenticated"}},
 		"issuing_profile_ready":     {Type: "boolean"},
@@ -1050,7 +1227,7 @@ func componentSchemas() map[string]*Schema {
 		"preview_writes": {Type: "array", Items: str()}, "preview_external_effects": {Type: "array", Items: str()},
 		"validation_activity": {Type: "array", Items: ref("ACMEDomainValidationActivity")},
 		"generated_at":        timestamp(),
-	}, "ready", "served", "tenant_bound", "directory_path", "challenge_methods", "eab_required", "eab_configured", "eab_active",
+	}, "ready", "served", "tenant_bound", "directory_path", "challenge_methods", "private_network_validation", "eab_required", "eab_configured", "eab_active",
 		"dns01_provider_configs", "issuing_profile", "issuing_profile_auth_mode", "issuing_profile_ready", "activation_mode", "activation_required", "activation_available",
 		"next_action", "blockers", "warnings", "recovery_steps", "preview_writes", "preview_external_effects", "validation_activity", "generated_at")
 	caAuthorityHorizon := object(map[string]*Schema{
@@ -1066,8 +1243,9 @@ func componentSchemas() map[string]*Schema {
 	}, "months_remaining", "severity", "validity_compressed", "leaf_validity_days", "expired", "expiry_unknown")
 	caAuthority := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "parent_id": uuid(), "common_name": str(),
-		"kind": str(), "status": str(), "certificate_pem": str(), "signer_handle": str(),
-		"serial": str(), "not_after": timestamp(), "max_path_len": {Type: "integer"},
+		"kind": str(), "status": str(), "signer_handle": str(),
+		"certificate_pem": {Type: "string", Description: "The CA's certificate followed by its chain up to the root. To trust only one of them, take that block; the root is the last."},
+		"serial":          str(), "not_after": timestamp(), "max_path_len": {Type: "integer"},
 		"permitted_dns_names": {Type: "array", Items: str()},
 		"extended_key_usages": {Type: "array", Items: str()},
 		"replaces_id":         uuid(),
@@ -1079,6 +1257,8 @@ func componentSchemas() map[string]*Schema {
 			Description: "How possession of the authority's key was established by the call that created or imported it. Present on that call's response and in the creation event; listings omit it."},
 		"revoked_at":        timestamp(),
 		"revocation_reason": {Type: "string", Enum: caRevocationReasons, Description: "Why the authority's key was revoked; set with status revoked."},
+		"leaf_revocation_links": {Type: "boolean",
+			Description: "In listings: whether certificates this authority issues carry CRL and OCSP links. False means ca.hierarchy_revocation_base_url is not set, so relying parties cannot check revocation."},
 	}, "id", "tenant_id", "common_name", "kind", "status", "certificate_pem", "signer_handle", "serial", "max_path_len", "created_at")
 	caRolloverDraft := object(map[string]*Schema{
 		"band_months": {Type: "integer", Description: "The CA calendar band the authority had entered when the draft was made."},
@@ -1155,8 +1335,10 @@ func componentSchemas() map[string]*Schema {
 		"summary": ref("CADiscoverySummary"),
 	}, "items", "summary")
 	caIssueLeafReq := object(map[string]*Schema{
-		"csr_pem": str(), "ttl_seconds": {Type: "integer"},
-	}, "csr_pem", "ttl_seconds")
+		"csr_pem": str(), "ttl_seconds": {Type: "integer", Description: "Lifetime of the certificate in seconds. Omit it when profile_name is set to get the profile's default lifetime."},
+		"usages":       {Type: "array", Items: str(), Description: "Key usages that the request asks for, by their names in a Kubernetes CertificateSigningRequest, such as digital signature or server auth. They only narrow what the authority would issue."},
+		"profile_name": {Type: "string", Description: "Name of an active certificate profile to issue under. Its extended key usages, validity, key rules and names apply, and a profile bound to a CA (managed_ca_id) issues only from that CA. A code-signing profile checks the subject against its allowed_subject_names."},
+	}, "csr_pem")
 	caLeafEvaluation := object(map[string]*Schema{
 		"allowed":               {Type: "boolean"},
 		"reason":                {Type: "string", Description: "Why the authority would refuse the request; absent when allowed."},
@@ -1168,17 +1350,35 @@ func componentSchemas() map[string]*Schema {
 	}, "certificate_pem", "serial", "not_after")
 	caIssuedIntermediate := object(map[string]*Schema{
 		"certificate_pem": str(), "serial": str(), "not_after": timestamp(),
-	}, "certificate_pem", "serial", "not_after")
+		"certificate_id": {Type: "string", Format: "uuid", Description: "The certificate's record in the inventory, where it can be found and revoked."},
+	}, "certificate_pem", "serial", "not_after", "certificate_id")
 	externalCA := object(map[string]*Schema{
 		"id": str(), "type": str(), "name": str(), "status": str(),
 		"revokes_managed_certificates": {Type: "boolean", Description: "Whether this configured account can revoke a managed inventory certificate through trstctl. Includes the selected account protocol and any configured AD CS revocation relay."},
 		"revokes_by_serial":            {Type: "boolean", Description: "This authority, when available, revokes a certificate trstctl did not issue by its serial alone (A163)."},
 		"revokes_by_certificate":       {Type: "boolean", Description: "This authority, when available, revokes a found certificate from its bytes (an ACME authority, N10)."},
 		"revoke_by":                    {Type: "string", Enum: []string{"thumbprint", "certificate_dn"}, Description: "A Venafi authority's revocation addressing (OD-7): by the certificate's SHA-1 thumbprint, or by the DN of the certificate object that holds it (found by thumbprint, for a policy that revokes only by DN). Absent for other authorities."},
-	}, "id", "type", "name", "status", "revokes_by_serial", "revokes_by_certificate")
+		"issues":                       {Type: "boolean", Description: "trstctl can order certificates from this CA."},
+		"renews":                       {Type: "boolean", Description: "trstctl can renew certificates through this CA."},
+		"revokes":                      {Type: "boolean", Description: "trstctl can revoke at this CA a certificate that it recorded."},
+		"reads_status":                 {Type: "boolean", Description: "trstctl reads a certificate's status back from the CA's OCSP responder when the certificate names one."},
+		"last_answer": object(map[string]*Schema{
+			"to":     {Type: "string", Enum: []string{"check", "order"}},
+			"ok":     {Type: "boolean"},
+			"reason": {Type: "string", Description: "What the CA answered, or what a check found."},
+			"at":     timestamp(),
+		}, "to", "ok", "at"),
+	}, "id", "type", "name", "status", "revokes_by_serial", "revokes_by_certificate", "issues", "renews", "revokes", "reads_status")
+	externalCACheck := object(map[string]*Schema{
+		"id": str(), "ok": {Type: "boolean"}, "checked_at": timestamp(),
+		"steps": {Type: "array", Items: object(map[string]*Schema{
+			"name": str(), "ok": {Type: "boolean"}, "detail": str(),
+		}, "name", "ok", "detail")},
+	}, "id", "ok", "checked_at", "steps")
 	externalCAIssueReq := object(map[string]*Schema{
 		"csr_pem": str(), "dns_names": {Type: "array", Items: str()}, "ttl_seconds": {Type: "integer"},
 		"profile_name": str(), "requested_ekus": {Type: "array", Items: str()},
+		"owner_id": {Type: "string", Format: "uuid", Description: "The owner that answers for the certificate. When omitted, the owner of the certificate it replaces applies, and then the profile's default_owner_id."},
 	}, "csr_pem", "dns_names")
 	externalCAIssued := object(map[string]*Schema{
 		"certificate_pem": str(), "serial": str(), "not_after": timestamp(), "issuer": str(),
@@ -1202,24 +1402,54 @@ func componentSchemas() map[string]*Schema {
 	identity := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "kind": {Type: "string", Enum: identityKinds},
 		"name": str(), "owner_id": uuid(), "issuer_id": uuid(),
-		"status":                {Type: "string", Description: "An accepted X.509 request returns issuing. Read the identity for the current outcome. Issued requires a retained, verifiable public certificate. A failed attempt is issuance_failed. Missing or conflicting evidence is issuance_unconfirmed."},
-		"issuance_failure_code": {Type: "string", Description: "Safe local failure category for issuance_failed. Check the selected issuer and the original issuance result before recovery."},
-		"terminal_pending":      {Type: "boolean", Description: "A revoked or retired identity command is already authoritative but its event has not projected. Signing, deployment and host renewal are denied while recovery completes."},
+		"status":                  {Type: "string", Description: "An accepted X.509 request returns issuing. Read the identity for the current outcome. Issued requires a retained, verifiable public certificate. A failed attempt is issuance_failed. Missing or conflicting evidence is issuance_unconfirmed."},
+		"issuance_failure_code":   {Type: "string", Description: "Safe category for a failed signing attempt. The worker may still be active. Check the exact issuer result before recovery."},
+		"issuance_failure_detail": {Type: "string", Description: "The sentence of the certificate profile rule that refused the request, when issuance_failure_code is certificate_profile_refused. At most 512 bytes."},
+		"terminal_pending":        {Type: "boolean", Description: "A revoked or retired identity command is already authoritative but its event has not projected. Signing, deployment and host renewal are denied while recovery completes."},
 		// B4-8: targets on which an operator rollback holds automatic renewal.
 		"renewal_paused":        {Type: "array", Items: ref("IdentityRenewalPause")},
 		"terminal_target_state": {Type: "string", Enum: []string{"revoked", "retired"}, Description: "Target of the accepted pending terminal command; absent when no command is pending."},
 		"not_before":            timestamp(), "not_after": timestamp(), "attributes": {Type: "object"}, "created_at": timestamp(),
 		// A244: what the inventory says the certificate is.
 		"inventory_state": {Type: "string", Enum: inventoryStates(),
-			Description: "issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued: the active certificate is not delivered; delivered: a target took it; served: it was seen served (read back by the delivering connector, or observed by an endpoint verification)."},
+			Description: "issuing means signing is pending. issuance_failed means work failed before a certificate was recorded. issuance_unconfirmed means the public result cannot be established. issued means the active certificate awaits delivery. delivery_failed means the last attempt to deliver it failed; the delivery receipt says why and an attempt that can retry does. delivered means a target took it. verify_failed means the bound destination failed a check. served requires a successful readback with no outstanding contradictory check for that delivery."},
+		"installed_on": object(map[string]*Schema{
+			"server": {Type: "string", Description: "The host agent that installs the certificate."}, "destination": {Type: "string", Description: "The deployment target that holds it."}, "address": {Type: "string", Description: "The address trstctl checks."},
+		}, "destination"),
+		"replaced_by_identity_id": {Type: "string", Description: "On lists: the identity whose certificate this site serves now, after a move or another reviewed replacement. This record is history."},
+		"install_refusal": object(map[string]*Schema{
+			"destination":             {Type: "string", Description: "The deployment target whose agent could not install the certificate."},
+			"renewal":                 {Type: "boolean", Description: "An earlier certificate is installed there and stays. False: nothing has been installed there yet."},
+			"detail":                  {Type: "string", Description: "What the host said, or, when not_signed, why the control plane had no certificate for it."},
+			"at":                      timestamp(),
+			"ended":                   {Type: "boolean", Description: "Nothing more happens by itself: ask for another try."},
+			"next_attempt_at":         timestamp(),
+			"question":                {Type: "boolean", Description: "Say that the certificate on the destination is yours when you try again."},
+			"destination_certificate": ref("EndpointDestinationCertificate"),
+			"not_signed":              {Type: "boolean", Description: "The host is not the cause: the control plane had no certificate to give it."},
+			"unavailable_ca":          {Type: "string", Description: "The CA whose outage is the cause; its connection can be tested."},
+		}, "destination", "renewal", "detail", "at", "ended"),
+		"renewal_blocked": {Type: "string", Description: "Why nothing can carry out a renewal now, and what to do: the destination is switched off or removed, its agent was removed, or the CA or certificate rule is retired."},
 		// A36: why the last host renewal did not complete.
 		"renewal_failure": func() *Schema {
 			s := object(map[string]*Schema{
-				"cause":   {Type: "string", Description: "Why, in plain words, from the control plane's own records (the job's certificate authority request, or whether a certificate was signed); never the agent's own text."},
-				"job_id":  {Type: "integer", Format: "int64"},
-				"attempt": {Type: "integer"},
+				"cause":          {Type: "string", Description: "Why, in plain words, from the control plane's own records (the job's certificate authority request, or whether a certificate was signed); never the agent's own text."},
+				"job_id":         {Type: "integer", Format: "int64"},
+				"attempt":        {Type: "integer"},
+				"unavailable_ca": {Type: "string", Description: "The CA whose outage is the cause; its connection can be tested."},
 			}, "cause", "job_id", "attempt")
-			s.Description = "On a single identity read while status is renewal_failed: the newest host renewal job that did not complete, and why. Retry renewal (a transition to renewing) starts a new attempt."
+			s.Description = "On a single identity read. While status is renewal_failed: the newest renewal that did not complete, and why; retry renewal (a transition to renewing) starts a new attempt. While status is renewing: present only when the renewal waits for the signer or the event log, and goes on by itself."
+			return s
+		}(),
+		"installation_check": func() *Schema {
+			s := object(map[string]*Schema{
+				"destination": {Type: "string", Description: "The deployment target the certificate was installed on. Absent for a caller without connectors:read."},
+				"address":     {Type: "string", Description: "Where trstctl looked. Absent when the failed check left no observation, and for a caller without connectors:read."},
+				"found":       {Type: "string", Enum: []string{"unreachable", "another_certificate", "not_checked"}, Description: "What it saw there."},
+				"since":       timestamp(),
+				"checked_at":  timestamp(),
+			}, "found", "since")
+			s.Description = "Present while the installed certificate has not been found at its listener. trstctl looks again by itself, and renews at the usual time."
 			return s
 		}(),
 	}, "id", "kind", "name", "owner_id", "status")
@@ -1235,7 +1465,7 @@ func componentSchemas() map[string]*Schema {
 	// issuance.server_side_keygen event every time it runs.
 	transitionReq := object(map[string]*Schema{
 		"selected_certificate_id": {Type: "string", Format: "uuid", Description: "Exact active certificate to renew through its recorded identity and destination. Preview before executing."},
-		"preview_fingerprint":     {Type: "string", Description: "Echo the request fingerprint for this operator, selected certificate, signing policy and destination revision."},
+		"preview_fingerprint":     {Type: "string", Description: "The preview's request_fingerprint. Required with selected_certificate_id, optional otherwise: when it is sent, the request is refused with 409 if the preview no longer holds."},
 		"to":                      {Type: "string", Enum: []string{"issued", "deployed", "renewing", "renewal_failed", "revoked", "retired"}},
 		"reason":                  str(),
 		"subject_csr_pem":         {Type: "string", Description: "One public PKCS#10 CSR PEM, at most 64 KiB. A malformed nonempty CSR can return a durably replayed 400 problem with code identity_csr_rejected_before_transition and an exact tenant/subject/identity/request-key/CSR-SHA256/to/reason disposition. Only that exact disposition confirms no issuance transition was performed for this attempt; arbitrary 4xx responses do not authorize replacing an uncertain request key."},
@@ -1243,7 +1473,7 @@ func componentSchemas() map[string]*Schema {
 	}, "to")
 	identityTransitionPreview := object(map[string]*Schema{
 		"selected_renewal": object(map[string]*Schema{
-			"certificate_id": uuid(), "fingerprint": str(), "owner_id": uuid(), "target_id": uuid(), "target_revision": str(), "issuer_source": str(), "issuer_id": str(), "identity_digest": str(), "approval_required": {Type: "boolean"},
+			"certificate_id": uuid(), "fingerprint": str(), "owner_id": uuid(), "certificate_owner_id": uuid(), "target_id": uuid(), "target_revision": str(), "issuer_source": str(), "issuer_id": str(), "identity_digest": str(), "approval_required": {Type: "boolean"},
 			"profile": object(map[string]*Schema{"profile_name": str(), "profile_id": uuid(), "profile_version": {Type: "integer"}, "profile_spec_digest": str(), "requested_ttl_seconds": {Type: "integer"}, "effective_ttl_seconds": {Type: "integer"}}, "requested_ttl_seconds", "effective_ttl_seconds"),
 		}, "certificate_id", "fingerprint", "owner_id", "issuer_source", "issuer_id", "identity_digest", "approval_required", "profile"),
 		"capability":                 str(),
@@ -1254,6 +1484,7 @@ func componentSchemas() map[string]*Schema {
 		"owner_id":                   uuid(),
 		"owner_name":                 str(),
 		"from":                       str(),
+		"observed_status":            {Type: "string", Description: "For an accepted X.509 issuance, the observed signing result at preview time. Use this for display. The from field remains the internal lifecycle edge used for approval and execution."},
 		"to":                         str(),
 		"expected_version":           {Type: "integer"},
 		"event_type":                 str(),
@@ -1268,12 +1499,79 @@ func componentSchemas() map[string]*Schema {
 		"execution_external_effects": {Type: "array", Items: str()},
 		"verification_steps":         {Type: "array", Items: str()},
 		"warnings":                   {Type: "array", Items: str()},
+		"no_notification_channel":    {Type: "boolean", Description: "A revocation review only: this installation has no notification channel, so no one is told outside the console."},
 		"guidance":                   str(),
 		"keygen_refused":             {Type: "boolean", Description: "The issuance needs a requester key: this tenant has control-plane key generation off and neither a CSR nor an agent-executed target would supply one."},
 		"profile_refused":            {Type: "boolean", Description: "The certificate profile the mint would apply refuses this issuance for a reason that needs no key (its enrollment protocol or validity); execution refuses it before recording anything."},
 		"profile_refusal":            {Type: "string", Description: "The profile's own reason when profile_refused is true."},
+		"requested_ttl_seconds":      {Type: "integer", Description: "On an issuance preview: the lifetime the profile asks for, its default_validity or 30 days."},
+		"effective_ttl_seconds":      {Type: "integer", Description: "On an issuance preview: the lifetime the certificate gets after the profile's maximum. The issuing authority may shorten it more."},
+		"lifetime_reason":            {Type: "string", Description: "Why effective_ttl_seconds is shorter than requested_ttl_seconds; omitted when it is not."},
+		"key_plan": object(map[string]*Schema{
+			"next_key": {Type: "string", Enum: []string{"host_generated", "requester_retained", "appliance", "control_plane", "unknown"},
+				Description: "Who creates the private key for the next certificate, as the renewal dispatcher will decide it."},
+			"replaces_requester_key": {Type: "boolean", Description: "true when the requester created the current key and the host will replace it under the operator's recorded installation-check choice."},
+			"target_id":              uuid(),
+			"consent_check_id":       uuid(),
+			"consent_by":             str(),
+			"explanation":            str(),
+		}, "next_key", "replaces_requester_key", "explanation"),
+		"served_certificate_id": {Type: "string", Format: "uuid", Description: "On a revocation: the certificate that the identity's endpoint serves now. Revoking the identity ends its renewals, so nothing replaces that certificate. Revoke only the certificate to keep the identity and have trstctl put a new one in its place."},
 	}, "capability", "ready", "identity_id", "identity_name", "identity_kind", "owner_id", "from", "to", "expected_version", "event_type", "side_effect", "request_fingerprint", "required_permission", "prerequisites", "preview_writes", "preview_external_effects", "execution_writes", "execution_external_effects", "verification_steps", "warnings", "guidance")
 	revocationReasons := []string{"unspecified", "keyCompromise", "caCompromise", "affiliationChanged", "superseded", "cessationOfOperation", "certificateHold", "privilegeWithdrawn", "aaCompromise"}
+	brokerAgentStrings := func(desc string) *Schema { return &Schema{Type: "array", Items: str(), Description: desc} }
+	brokerAgent := object(map[string]*Schema{
+		"agent_id":        str(),
+		"state":           {Type: "string", Enum: []string{"active", "released", "withdrawn", "waiting"}, Description: "active: the workload holds the ID. released: any workload may take it. withdrawn: no identity is issued until a person decides. waiting: its earlier certificates do not show one workload, so an administrator registers it."},
+		"registered":      {Type: "boolean", Description: "a person registered it, with limits"},
+		"method":          str(),
+		"subject":         {Type: "string", Description: "the attested subject, or a pattern with * that a person registered"},
+		"subject_pattern": {Type: "boolean"},
+		"issuer":          {Type: "string", Description: "the issuer the workload's proof must name; empty admits any issuer of a configured trust source"},
+		"trust_source":    {Type: "string", Description: "the ID of the trust source whose keys verified the workload, the one platform the ID is bound to; empty until the next proof for a binding made before sources were kept"},
+		"scopes":          brokerAgentStrings("the scopes the registration allows; empty when not registered"),
+		"max_ttl_seconds": {Type: "integer", Description: "the longest lifetime the registration allows; 0 is the broker's limit"},
+		"requesters":      brokerAgentStrings("who may ask for this agent; empty is anybody who may issue certificates"),
+		"principals":      brokerAgentStrings("the sign-ins the agent itself uses, to find what it asked for"),
+		"bound_source":    {Type: "string", Enum: []string{"", "first_use", "history", "registration"}},
+		"updated_by":      str(), "reason": str(), "updated_at": timestamp(),
+	}, "agent_id", "state", "registered", "method", "subject", "subject_pattern", "issuer", "trust_source", "scopes", "max_ttl_seconds",
+		"requesters", "principals", "bound_source", "updated_by", "reason")
+	brokerAgentList := object(map[string]*Schema{
+		"items": {Type: "array", Items: ref("BrokerAgent")}, "next_cursor": str(),
+	}, "items", "next_cursor")
+	brokerAgentRegistrationReq := object(map[string]*Schema{
+		"method":          {Type: "string", Description: "the attestation method the workload proves itself with"},
+		"subject":         {Type: "string", Description: "the attested subject, or a pattern in which * stands for any characters"},
+		"issuer":          {Type: "string", Description: "the issuer the proof must name; leave empty to accept any configured trust source of the method"},
+		"trust_source":    {Type: "string", Description: "the ID of the trust source whose workload you mean; needed when two enabled sources of the method have the same issuer, such as two clusters"},
+		"scopes":          brokerAgentStrings("the scopes the agent may ask for"),
+		"max_ttl_seconds": {Type: "integer", Description: "the longest lifetime; 0 or absent is the broker's limit"},
+		"requesters":      brokerAgentStrings("who may ask; absent is anybody who may issue certificates"),
+		"principals":      brokerAgentStrings("the sign-ins the agent itself uses"),
+	}, "method", "subject", "scopes")
+	brokerAgentReleaseReq := object(map[string]*Schema{
+		"reason": {Type: "string", Description: "an RFC 5280 revocation reason such as affiliationChanged or keyCompromise"},
+	}, "reason")
+	brokerAgentWithdrawReq := object(map[string]*Schema{
+		"reason":         {Type: "string", Description: "an RFC 5280 revocation reason such as keyCompromise or cessationOfOperation"},
+		"also_agent_ids": brokerAgentStrings("other agents to withdraw in the same step, such as those the preview names"),
+	}, "reason")
+	brokerAgentResult := object(map[string]*Schema{
+		"agent": ref("BrokerAgent"), "revoked_certificates": {Type: "integer"},
+		"runs": {Type: "array", Items: uuid(), Description: "access bundle runs given out under the agent's ID, revoked by this command"},
+		"sessions": {Type: "array", Description: "live privileged sessions opened under the agent's ID, revoked by this command", Items: object(map[string]*Schema{
+			"id": uuid(), "target_type": str(), "target_id": str(), "role": str(), "status": str(),
+		}, "id", "target_type", "target_id", "role", "status")},
+	}, "agent", "revoked_certificates", "runs", "sessions")
+	brokerAgentWithdrawal := object(map[string]*Schema{
+		"agents": {Type: "array", Items: ref("BrokerAgent")}, "revoked_certificates": {Type: "integer"},
+	}, "agents", "revoked_certificates")
+	brokerAgentWithdrawalPreview := object(map[string]*Schema{
+		"agent": ref("BrokerAgent"), "live_certificates": {Type: "integer"},
+		"requested_agent_ids": brokerAgentStrings("agents that the searched sign-ins asked for, and those they asked for in turn"),
+		"searched_requesters": brokerAgentStrings("the sign-ins that were searched"), "guidance": str(),
+	}, "agent", "live_certificates", "requested_agent_ids", "searched_requesters", "guidance")
 	// Q4: revoke one AI agent's broker identity in one call.
 	brokerAgentIdentityRevokeReq := object(map[string]*Schema{
 		"reason": {Type: "string", Description: "an RFC 5280 revocation reason such as keyCompromise or cessationOfOperation"},
@@ -1286,13 +1584,97 @@ func componentSchemas() map[string]*Schema {
 		"owner_id":  uuid(),
 		"issuer_id": uuid(),
 		"kind":      {Type: "string", Enum: identityKinds},
-		"status":    {Type: "string", Enum: []string{"requested", "issued", "deployed", "renewing", "renewal_failed", "revoked", "retired"}},
+		"status":    {Type: "string", Enum: []string{"requested", "issued", "deployed", "renewing", "renewal_failed", "revoked", "retired", "handed_over"}},
 		"reason":    {Type: "string", Enum: revocationReasons},
 	}, "reason")
+	identityCloseReq := object(map[string]*Schema{
+		"identity_ids": {Type: "array", Items: uuid(), MinItems: 1, MaxItems: 200, Description: "The sites to take out of service, one identity each."},
+		"preview":      {Type: "boolean", Description: "Say what would happen and change nothing."},
+	}, "identity_ids")
+	identityHandOverReq := object(map[string]*Schema{
+		"identity_ids": {Type: "array", Items: uuid(), MinItems: 1, MaxItems: 200, Description: "The sites to hand over, one identity each."},
+		"handed_to":    {Type: "string", Description: "Who takes the sites; recorded with the time of the hand-over."},
+		"preview":      {Type: "boolean", Description: "Say what would happen and change nothing."},
+	}, "identity_ids", "handed_to")
+	identityTakeBackReq := object(map[string]*Schema{
+		"identity_ids": {Type: "array", Items: uuid(), MinItems: 1, MaxItems: 200, Description: "The handed-over sites to take back, one identity each."},
+		"preview":      {Type: "boolean", Description: "Say what would happen and change nothing."},
+	}, "identity_ids")
+	handOverItem := object(map[string]*Schema{
+		"identity_id": uuid(),
+		"name":        str(),
+		"state":       str(),
+		"result": {Type: "string", Enum: []string{"handed_over", "would_hand_over", "already_handed_over", "cannot_hand_over", "failed",
+			"taken_back", "would_take_back", "not_handed_over", "cannot_take_back"}},
+		"detail":         str(),
+		"handed_over_at": timestamp(),
+		"handed_to":      str(),
+		"certificate": object(map[string]*Schema{
+			"serial": str(), "fingerprint": str(), "issuer": str(), "dns_names": {Type: "array", Items: str()}, "not_after": timestamp(),
+		}, "serial", "fingerprint", "issuer", "dns_names"),
+		"owner": object(map[string]*Schema{"name": str(), "email": str()}, "name"),
+		"destination": object(map[string]*Schema{
+			"name": str(), "connector": str(), "agent": str(),
+			"files": {Type: "object", Description: "The destination's file paths, names and checked address."},
+		}, "name", "connector", "files"),
+	}, "identity_id", "name", "state")
+	identityHandOverResult := object(map[string]*Schema{
+		"preview":           {Type: "boolean"},
+		"approval_required": {Type: "boolean", Description: "Another person approves the hand-over before anything happens."},
+		"items":             {Type: "array", Items: ref("HandOverItem")},
+	}, "preview", "approval_required", "items")
+	identityTakeBackResult := object(map[string]*Schema{
+		"preview": {Type: "boolean"},
+		"items":   {Type: "array", Items: ref("HandOverItem")},
+	}, "preview", "items")
+	handedOverList := object(map[string]*Schema{
+		"items":     {Type: "array", Items: ref("HandOverItem")},
+		"truncated": {Type: "boolean", Description: "Older hand-overs exist than the list holds: it ends at the newest 1,000."},
+	}, "items")
+	identityProfileReq := object(map[string]*Schema{
+		"profile_name": {Type: "string", Description: "The active certificate profile the identity follows from now on."},
+		"reason":       {Type: "string", Description: "Why the identity changes profile; kept in the audit log."},
+		"preview":      {Type: "boolean", Description: "Say what would change and change nothing."},
+	}, "profile_name", "reason")
+	identityProfileResult := object(map[string]*Schema{
+		"identity_id":              uuid(),
+		"name":                     str(),
+		"preview":                  {Type: "boolean"},
+		"previous_profile_name":    {Type: "string", Description: "The profile the identity followed before; empty when it had none."},
+		"profile_name":             str(),
+		"changed":                  {Type: "boolean", Description: "False when the identity follows this profile already."},
+		"change_approval_required": {Type: "boolean", Description: "The change waits for a second person, because the present profile or the deployment asks for approval."},
+		"approval_required":        {Type: "boolean", Description: "The profile asks a second person to approve each issuance."},
+		"effective_ttl_seconds":    {Type: "integer", Format: "int64", Description: "The lifetime of the next certificate under this profile."},
+		"steps":                    {Type: "array", Items: str()},
+	}, "identity_id", "name", "preview", "profile_name", "changed", "approval_required", "change_approval_required", "effective_ttl_seconds", "steps")
+	identityCloseItem := object(map[string]*Schema{
+		"identity_id": uuid(),
+		"name":        str(),
+		"state":       {Type: "string", Description: "The lifecycle state of the identity after the command, or now with a preview."},
+		"result":      {Type: "string", Enum: []string{"closed", "would_close", "already_closed", "cannot_close", "failed"}, Description: "What the command did; with a preview, would_close says that it would close the site. A failed site says in detail how far it got; repeat the command."},
+		"steps":       {Type: "array", Items: str(), Description: "What closing the site does."},
+		"yours":       {Type: "array", Items: str(), Description: "What stays for the operator: the site in the configuration of the web server, and the files on the host."},
+		"detail":      str(),
+	}, "identity_id", "name", "state", "result", "steps", "yours")
+	identityCloseResult := object(map[string]*Schema{
+		"preview":           {Type: "boolean"},
+		"approval_required": {Type: "boolean", Description: "Another person approves the revocation of all named sites once, before anything happens. The command without preview then answers 403 with the request; send it again, with the same key, after the approval."},
+		"items":             {Type: "array", Items: ref("IdentityCloseItem")},
+	}, "preview", "approval_required", "items")
+	certificateReportRow := object(map[string]*Schema{
+		"name": str(), "owner": str(), "state": str(), "issuer": str(), "serial": str(),
+		"ends": timestamp(), "last_renewal": timestamp(),
+		"places": {Type: "array", Items: str(), Description: "Every place where a recent check saw the certificate served."},
+	}, "name", "owner", "state", "issuer", "serial", "places")
+	certificateReport := object(map[string]*Schema{
+		"items": {Type: "array", Items: certificateReportRow},
+	}, "items")
 	bulkRevokeItem := object(map[string]*Schema{
 		"id":     uuid(),
 		"status": {Type: "string", Enum: []string{"revoked", "queued", "skipped", "failed"}},
 		"error":  str(),
+		"notice": {Type: "string", Description: "What the revocation leaves to do: the names of the identities whose endpoints still serve this certificate, and whether trstctl replaces it."},
 	}, "id", "status")
 	bulkRevokeResult := object(map[string]*Schema{
 		"total_matched": {Type: "integer"},
@@ -1341,23 +1723,36 @@ func componentSchemas() map[string]*Schema {
 	approvalRequestRecord := object(map[string]*Schema{
 		"certificate_review": ref("CertificateSigningReview"),
 		"id":                 uuid(), "intent_digest": str(), "resource_id": str(), "resource_name": str(),
-		"resource_kind": {Type: "string", Enum: operationApprovalResourceKinds},
+		"resource_kind": {Type: "string", Enum: append(slices.Clone(operationApprovalResourceKinds), profileEditResourceKind)},
 		"action":        {Type: "string", Enum: operationApprovalActions}, "requester": str(),
 		"from_state": str(), "to_state": str(), "target_version": str(), "reason": str(),
-		"evidence_refs":      {Type: "array", Items: str()},
+		"evidence_refs": {Type: "array", Items: str()},
+		"asked": {Type: "array", Description: "What the request asks for, one argument at a time, for a person to read. An argument that could hold a secret is named and its value is not shown.",
+			Items: object(map[string]*Schema{"argument": str(), "text": str()}, "argument", "text")},
+		"not_ready":          {Type: "array", Items: str(), Description: "What would stop the work today, such as an agent that needs another version. It is read when the request is shown and is no part of what is approved."},
+		"own_request":        {Type: "boolean", Description: "The caller made this request, or an API token that the caller created did. Another person approves it, or the caller as the only operator in single-operator mode."},
 		"approval_count":     {Type: "integer"},
+		"deciders_count":     {Type: "integer", Description: "How many can decide this waiting request: those who hold the right, other than the requester and whoever gains by it. At most 25 are counted."},
+		"deciders":           {Type: "array", Items: str(), Description: "Who they are, for a caller with access:read."},
 		"required_approvals": {Type: "integer"},
 		"status":             {Type: "string", Enum: operationApprovalStatuses},
+		"ended_reason":       {Type: "string", Enum: []string{"withdrawn_by_requester"}, Description: "Set on a superseded request that its requester withdrew."},
+		"covered_by":         approvalCoverSchema(),
 		"created_at":         timestamp(), "expires_at": timestamp(),
 	}, "id", "intent_digest", "resource_id", "resource_name", "resource_kind", "action", "requester", "target_version", "evidence_refs", "approval_count", "required_approvals", "status", "created_at", "expires_at")
-	approvalRequestRecord.ApprovalActions = byKind
+	// Taking back a change of a certificate rule answers in the same shape, though
+	// such a change waits in the list of profile approvals and not in this queue.
+	approvalRequestRecord.ApprovalActions = maps.Clone(byKind)
+	approvalRequestRecord.ApprovalActions[profileEditResourceKind] = []string{"change"}
 	approvalRequestList := object(map[string]*Schema{
-		"items":       {Type: "array", Items: ref("PendingApprovalRequest")},
-		"next_cursor": str(),
+		"items":                  {Type: "array", Items: ref("PendingApprovalRequest")},
+		"next_cursor":            str(),
+		"awaiting_administrator": {Type: "integer", Description: "How many waiting requests only an administrator may see and decide; absent for administrators and when there are none."},
 	}, "items")
 	approvalDecisionInput := object(map[string]*Schema{
 		"intent_digest":   str(),
 		"single_operator": {Type: "boolean", Description: "The requester approving their own request under the tenant's single-operator mode; refused otherwise and under regulated governance."},
+		"reason":          {Type: "string", Description: "What the reviewer wants to keep with the approval, at most 1000 characters. It is recorded in the audit log."},
 	}, "intent_digest")
 	approvalDenialInput := object(map[string]*Schema{
 		"intent_digest": str(),
@@ -1486,6 +1881,16 @@ func componentSchemas() map[string]*Schema {
 		return object(map[string]*Schema{
 			"items":       {Type: "array", Items: ref(item)},
 			"next_cursor": str(),
+		}, "items")
+	}
+
+	// attentionList is a list that, with attention=true, also counts what needs somebody.
+	attentionList := func(item string) *Schema {
+		return object(map[string]*Schema{
+			"items":       {Type: "array", Items: ref(item)},
+			"next_cursor": str(),
+			"total":       {Type: "integer", Description: "With attention=true on a first page: every current failed or unfinished record."},
+			"failed":      {Type: "integer", Description: "With attention=true on a first page: how many of them failed."},
 		}, "items")
 	}
 
@@ -1621,19 +2026,21 @@ func componentSchemas() map[string]*Schema {
 		"packaging":              ref("EditionPackaging"),
 	}, "tier", "state", "features", "fips", "packaging")
 	managedOfferingStatus := object(map[string]*Schema{
-		"served":                 {Type: "boolean"},
-		"provisioning_available": {Type: "boolean"},
-		"deployment_model":       str(),
-		"tier":                   {Type: "string", Enum: editionTiers},
-		"license_state":          {Type: "string", Enum: editionStates},
-		"provider_plane_mode":    {Type: "string", Enum: featureModes},
-		"tenant_band":            {Type: "integer"},
-		"managed_customer_band":  {Type: "integer"},
-		"billing_unit":           str(),
-		"managed_boundary":       str(),
-		"idempotency_required":   {Type: "boolean"},
-		"event_type":             str(),
-		"mutation_path":          str(),
+		"waiting_provider_work":      {Type: "integer"},
+		"waiting_provider_work_note": str(),
+		"served":                     {Type: "boolean"},
+		"provisioning_available":     {Type: "boolean"},
+		"deployment_model":           str(),
+		"tier":                       {Type: "string", Enum: editionTiers},
+		"license_state":              {Type: "string", Enum: editionStates},
+		"provider_plane_mode":        {Type: "string", Enum: featureModes},
+		"tenant_band":                {Type: "integer"},
+		"managed_customer_band":      {Type: "integer"},
+		"billing_unit":               str(),
+		"managed_boundary":           str(),
+		"idempotency_required":       {Type: "boolean"},
+		"event_type":                 str(),
+		"mutation_path":              str(),
 	}, "served", "provisioning_available", "deployment_model", "tier", "license_state", "provider_plane_mode", "billing_unit", "managed_boundary", "idempotency_required", "event_type", "mutation_path")
 	platformRunMode := object(map[string]*Schema{
 		"id":                   str(),
@@ -1704,6 +2111,10 @@ func componentSchemas() map[string]*Schema {
 		"engagement_model": str(),
 		"deliverables":     {Type: "array", Items: str()},
 	}, "id", "name", "engagement_model", "deliverables")
+	enterpriseSupportCoverage := object(map[string]*Schema{
+		"status": {Type: "string", Enum: []string{SupportOffered, SupportContracted, SupportEvidenced, SupportUnavailable}},
+		"item":   str(),
+	}, "status", "item")
 	enterpriseSupportStatus := object(map[string]*Schema{
 		"served":                {Type: "boolean"},
 		"capability":            str(),
@@ -1712,11 +2123,12 @@ func componentSchemas() map[string]*Schema {
 		"support_mode":          {Type: "string", Enum: featureModes},
 		"license_feature":       str(),
 		"contract_boundary":     str(),
+		"coverage":              {Type: "array", Items: ref("EnterpriseSupportCoverage")},
 		"support_tiers":         {Type: "array", Items: ref("EnterpriseSupportTier")},
 		"sla_targets":           {Type: "array", Items: ref("EnterpriseSupportSLATarget")},
 		"professional_services": {Type: "array", Items: ref("EnterpriseProfessionalService")},
 		"evidence_refs":         {Type: "array", Items: str()},
-	}, "served", "capability", "tier", "license_state", "support_mode", "license_feature", "contract_boundary", "support_tiers", "sla_targets", "professional_services", "evidence_refs")
+	}, "served", "capability", "tier", "license_state", "support_mode", "license_feature", "contract_boundary", "coverage", "support_tiers", "sla_targets", "professional_services", "evidence_refs")
 	scaleBand := object(map[string]*Schema{
 		"id":                 str(),
 		"managed_credential": str(),
@@ -1895,13 +2307,14 @@ func componentSchemas() map[string]*Schema {
 		"architecture_invariants": {Type: "array", Items: str()},
 	}, "capability", "served", "evidence_scope", "generated_at", "topology", "write_model", "regions", "tenant_write_fences", "issuance_lanes", "failover_runbook", "release_gates", "rpo_seconds", "rto_seconds", "operator_actions", "residuals", "evidence_refs", "architecture_invariants")
 	managedTenantReq := object(map[string]*Schema{
-		"tenant_id":      uuid(),
-		"name":           str(),
-		"region":         str(),
-		"data_residency": str(),
-		"plan":           str(),
-		"support_tier":   str(),
-		"slo_tier":       str(),
+		"tenant_id":              uuid(),
+		"name":                   str(),
+		"region":                 str(),
+		"data_residency":         str(),
+		"plan":                   str(),
+		"support_tier":           str(),
+		"slo_tier":               str(),
+		"allow_unassigned_names": {Type: "boolean", Description: "Registers a second tenant although no DNS names are assigned to the tenants that would share the built-in issuing CA, and the first tenant's certificates from it then no longer renew. Without it such a request answers 409 tenant_names_unassigned."},
 	}, "tenant_id", "name")
 	managedTenant := object(map[string]*Schema{
 		"tenant_id":          uuid(),
@@ -1926,6 +2339,7 @@ func componentSchemas() map[string]*Schema {
 	nhiReviewCampaignStartReq := object(map[string]*Schema{
 		"name": str(), "scope": str(), "reviewer_subject": str(),
 		"due_at": timestamp(), "items": {Type: "array", Items: ref("NHIReviewItemRequest")},
+		"single_operator": {Type: "boolean", Description: "the tenant's only operator names themself the reviewer, while single-operator mode holds (refused under regulated governance)"},
 	}, "name", "items")
 	nhiReviewDecisionReq := object(map[string]*Schema{
 		"decision":         {Type: "string", Enum: []string{"certified", "revoked", "exception"}},
@@ -1955,10 +2369,11 @@ func componentSchemas() map[string]*Schema {
 	// Q1: a campaign generated from the access graph or stale owner attestations.
 	nhiReviewGenerateReq := object(map[string]*Schema{
 		"name":             str(),
-		"source":           {Type: "string", Enum: []string{"graph_reachers", "stale_owner_attestation", "pam_accounts"}},
+		"source":           {Type: "string", Enum: []string{"people_and_keys", "graph_reachers", "stale_owner_attestation", "pam_accounts"}},
 		"target":           {Type: "string", Description: "graph_reachers: the graph node whose reachers to review"},
 		"older_than_days":  {Type: "integer", Description: "stale_owner_attestation: attested longer ago than this (default: the attestation cadence). Owners with no application or environment, which cannot be attested, are always listed."},
 		"reviewer_subject": str(), "due_at": timestamp(),
+		"single_operator": {Type: "boolean", Description: "the tenant's only operator names themself the reviewer, while single-operator mode holds (refused under regulated governance)"},
 	}, "name", "source")
 	nhiReviewGenerateResp := object(map[string]*Schema{
 		"campaign": ref("NHIReviewCampaign"),
@@ -1969,6 +2384,7 @@ func componentSchemas() map[string]*Schema {
 	nhiReviewCampaign := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "name": str(), "scope": str(),
 		"reviewer_subject": str(), "requested_by": str(),
+		"sole_operator":   {Type: "boolean", Description: "the requester is also the reviewer, as the tenant's only operator"},
 		"status":          {Type: "string", Enum: []string{"open", "completed"}},
 		"due_at":          timestamp(),
 		"item_count":      {Type: "integer"},
@@ -2126,31 +2542,90 @@ func componentSchemas() map[string]*Schema {
 		"certificate_name": str(), "certificate_uid": str(),
 		"fingerprint": str(), "controller_id": uuid(), "report_id": uuid(),
 		"observed_at": timestamp(),
-	}, "cluster_id", "namespace", "request_name", "request_uid", "certificate_name", "certificate_uid", "fingerprint", "controller_id", "report_id", "observed_at")
-	kubernetesCertificateProvenance.Description = "Authenticated enrolled-agent observation linking an exact issued leaf fingerprint to a cert-manager CertificateRequest and its controller-owned Certificate UID. Retained across request garbage collection. Does not prove Secret delivery or a served workload endpoint."
+		"source":      {Type: "string", Enum: []string{"cert-manager", "native"}, Description: "Which kind of object asked for the certificate: a cert-manager CertificateRequest, or trstctl's own Certificate (which is then its own request: both names and UIDs are the Certificate's)."},
+	}, "cluster_id", "namespace", "request_name", "request_uid", "certificate_name", "certificate_uid", "fingerprint", "controller_id", "report_id", "observed_at", "source")
+	kubernetesCertificateProvenance.Description = "Authenticated enrolled-agent observation linking an exact issued leaf fingerprint to a cert-manager CertificateRequest and its controller-owned Certificate UID, or to a trstctl Certificate. Retained across request garbage collection. Does not prove Secret delivery or a served workload endpoint."
+	inventoryStatusSchema := &Schema{Type: "string", Enum: []string{"active", "superseded", "revoked", "expired", "not_yet_valid", "not_found", "trust_anchor"}, Description: "Inventory state at read time. Revoked, superseded, not_found (a scan no longer finds it) and trust_anchor (a root that a host trusts) take precedence. Active means no known date boundary excludes the leaf. It does not prove trust, complete dates or a live deployment."}
+	lifecycleStatusSchema := &Schema{Type: "string", Enum: []string{"active", "superseded", "revoked", "not_found", "trust_anchor"}, Description: "Recorded lifecycle state independent of the clock. Check status for expiry or a future validity start."}
+	renewalWaitSchema := object(map[string]*Schema{
+		"identity_id": uuid(), "name": str(),
+		"agent_id":   {Type: "string", Description: "Left out for a caller without agents:read."},
+		"agent_name": {Type: "string", Description: "Left out for a caller without agents:read."},
+		"since":      {Type: "string", Format: "date-time", Description: "When the agent stopped answering. Left out for an agent that never answered, and for a caller without agents:read."},
+		"reason":     {Type: "string", Enum: []string{waitAgentAbsent, waitAgentNotGranted, waitProfileUnusable, waitClaimsPaused, waitAgentNotStarted, waitPathNotPermitted}, Description: "Why the agent does not install. Left out for a caller without agents:read."},
+		"detail":     {Type: "string", Description: "Who the certificate waits for, why, and what to do."},
+	}, "identity_id", "name", "detail")
 	certificate := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "owner_id": uuid(), "subject": str(),
+		"renewal_waits":         ref("RenewalWait"),
+		"owner_acceptance":      {Type: "string", Enum: []string{"accepted", "not_answered", "declined", "offboarded", "not_asked"}, Description: "Whether the person responsible in the owner record accepted. Read the owner's responsibility for the reason."},
 		"identity_ids":          {Type: "array", Items: uuid(), Description: "Managing identities proved by retained issuance or successful delivery evidence. Returned by certificate inventory list/detail reads. Absent means no resolved binding; multiple values require explicit selection. Never inferred from a name or owner."},
 		"kubernetes_provenance": {Type: "array", Items: ref("KubernetesCertificateProvenance"), Description: "Exact authenticated cert-manager request/Certificate UID observations for this issued fingerprint; absent when unobserved. Not deployment verification."},
 		"sans":                  {Type: "array", Items: str()}, "issuer": str(), "serial": str(),
 		"fingerprint": str(), "key_algorithm": str(), "not_before": timestamp(), "not_after": timestamp(),
+		"key_bits":            {Type: "integer", Description: "Public key size in bits; omitted when unknown."},
+		"signature_algorithm": {Type: "string", Description: "Algorithm the issuer signed the certificate with, for example SHA256-RSA; omitted when unknown."},
 		"deployment_location": str(), "source": str(), "created_at": timestamp(),
-		"expected_ephemeral_expiry": {Type: "boolean", Description: "True only for a JIT certificate whose immutable issuance command expects short expiry. Inventory and audit retain it, but it is not actionable renewal or owner-gap work."},
-		"status":                    {Type: "string", Enum: []string{"active", "superseded", "revoked"}},
+		"replaced_at_address":       {Type: "string", Description: "Where a scan read another certificate in place of this one. Omitted for a certificate that is still served, and for one that a renewal by trstctl replaced."},
+		"replaced_at":               {Type: "string", Format: "date-time", Description: "When the scan that showed the replacement finished."},
+		"proposed_owner_id":         {Type: "string", Format: "uuid", Description: "The owner of the certificate that this one replaced at an address. It is a proposal: this certificate has no owner until a person assigns one."},
+		"enrollment_protocol":       {Type: "string", Description: "The path that issued the certificate: api, acme, est, scep, cmp or agent. Omitted when it was not recorded"},
+		"profile_name":              {Type: "string", Description: "The certificate profile that the enrollment protocol applied when trstctl issued the certificate. Omitted when it is not known"},
+		"issued_by_trstctl":         {Type: "boolean", Description: "True when trstctl issued the certificate, over a protocol or by request, and not only found it"},
+		"ca_signed_for_outside_key": {Type: "boolean", Description: "True for a CA certificate that a served CA signed for a key held outside trstctl. trstctl cannot renew it; revoking it ends everything below it."},
+		"client_renewal":            {Type: "string", Description: "The client that renews the certificate itself: ACME, EST, SCEP, CMP or Kubernetes. Omitted when trstctl or a person renews it"},
+		"came_back_unowned":         {Type: "boolean", Description: "This certificate came back from the CA after a restore and has no owner: nobody renews it. Assign an owner"},
+		"needs_action":              {Type: "boolean", Description: "Whether a person has to look at this active certificate. The health counts and the alerts use the same rule"},
+		"replaces_id":               {Type: "string", Format: "uuid", Description: "The certificate that this one replaced, when the renewal is known"},
+		"replaced_by_id":            {Type: "string", Format: "uuid", Description: "The certificate that replaced this one, when the renewal is known or a scan read it at the same address"},
+		"expected_ephemeral_expiry": {Type: "boolean", Description: "True for a certificate that is meant to end, by its immutable issuance command: a just-in-time certificate, one that a workload got by attestation, or a brokered agent's credential. Inventory and audit retain it, but it is not actionable renewal or owner-gap work."},
+		"status":                    inventoryStatusSchema,
+		"lifecycle_status":          lifecycleStatusSchema,
+		"last_seen_at":              {Type: "string", Format: "date-time", Description: "When a scan last listed a certificate that is no longer found."},
+		"last_seen_place":           {Type: "string", Description: "Where a scan last listed a certificate that is no longer found."},
 		"revocation_pending":        {Type: "boolean", Description: "An exact local issuer revocation command is authoritative while its event projection is pending; OCSP Good and predecessor CRLs are refused."},
-		"revoked_at":                timestamp(),
-		"revocation_reason":         str(),
+		"revocation_refusal": object(map[string]*Schema{"authority_id": str(), "answer": {Type: "string", Description: "What the CA said, without anything that was sent to it."},
+			"refused_at": timestamp()}, "authority_id", "answer", "refused_at"),
+		"revoked_at":        timestamp(),
+		"revocation_reason": str(),
 		// B5: per-certificate key custody. Empty means UNRECORDED, which is a
 		// distinct answer from any observation.
-		"key_origin":       {Type: "string", Enum: []string{"", "requester", "host_agent", "device", "appliance", "control_plane", "signer"}},
-		"key_storage":      {Type: "string", Enum: []string{"", "locked_memory", "sealed_store", "file", "os_store", "pkcs11", "device_bound", "service", "kubernetes_secret", "appliance"}},
-		"key_exportable":   {Type: "string", Enum: []string{"", "exportable", "non_exportable"}},
-		"key_generated_by": str(),
+		"key_origin":             {Type: "string", Enum: []string{"", "requester", "host_agent", "device", "appliance", "control_plane", "signer"}},
+		"key_storage":            {Type: "string", Enum: []string{"", "locked_memory", "sealed_store", "file", "os_store", "pkcs11", "device_bound", "service", "kubernetes_secret", "appliance"}},
+		"key_exportable":         {Type: "string", Enum: []string{"", "exportable", "non_exportable"}},
+		"key_generated_by":       str(),
+		"issuing_external_ca_id": {Type: "string", Description: "The configured external CA that issued this certificate, when one did."},
 		"key_origin_derivation": {Type: "string", Enum: []string{"protocol_enrollment", "pqc_migration_reissue", "identity_issuance", "identity_renewal", "kubernetes_auto_issuance", "ephemeral_credential", "attested_svid", "agent_broker", "external_ca_order"},
 			Description: "Set only when key_origin was derived from this certificate's retained issuance event because it was issued before its path recorded custody: the rule that proves it. Absent when the origin was recorded at issuance or is unrecorded."},
 		"key_origin_proof_event_id": {Type: "string", Description: "The retained issuance event that proves a derived key_origin."},
 		"custody_summary":           str(),
+		"already_known":             {Type: "boolean", Description: "Set only on the answer to an import of a certificate the inventory already held. The import is an observation and never replaces the recorded owner."},
+		"owner_kept":                {Type: "string", Description: "Set with already_known: the owner the certificate keeps."},
+		"owner_change":              {Type: "string", Description: "Set when an import named a different owner than the one kept: the command that changes the owner."},
 		"key_observations":          {Type: "array", Items: ref("CertificateKeyObservation"), Description: "A121: private-key files host agents reported whose public key matches this certificate, newest first (detail reads only). Where a matching key was seen, from the agent's metadata-only report; not a custody record. Absent when none was reported or the certificate's bytes are not held."},
+		"deployments": {Type: "array", Description: "Destinations that trstctl put this certificate on, the newest delivery first (detail reads only, for a caller with connectors:read).", Items: object(map[string]*Schema{
+			"connector": str(), "target": str(), "at": timestamp(),
+			"verified": {Type: "boolean", Description: "whether the destination was seen presenting the certificate after a delivery"},
+			"now":      {Type: "string", Enum: []string{store.DestinationReplaced, store.DestinationRemoved, store.DestinationStillDeployed, store.DestinationFailed, store.DestinationFilesChanged}, Description: "what the destination holds since"},
+		}, "connector", "target", "at", "verified", "now")},
+		"holders": {Type: "array", Description: "The units of destinations that hold this certificate now, such as one firewall or one server (detail reads only, for a caller with connectors:read).", Items: object(map[string]*Schema{
+			"destination_id": str(), "destination": str(), "unit_id": str(), "unit": str(), "kind": str(),
+			"state": {Type: "string", Enum: []string{"active", "beside"}, Description: "beside: the place holds another certificate too."},
+			"since": timestamp(), "seen_at": timestamp(),
+		}, "destination_id", "unit_id", "state", "since", "seen_at")},
+		"key_copies": {Type: "array", Description: "The destinations that an ordered rollout sent a copy of this private key to, sealed for the agent named (detail reads only, for a caller with connectors:read).", Items: object(map[string]*Schema{
+			"run_id": str(), "destination_id": str(), "destination": str(), "agent_id": str(), "made_at": timestamp(),
+		}, "run_id", "destination_id", "agent_id", "made_at")},
+		"rollout_runs": {Type: "array", Description: "The runs of ordered rollouts that brought this certificate into service (new) or replaced it (old), newest first (detail reads only, for a caller with connectors:read).", Items: object(map[string]*Schema{
+			"run_id": str(), "rollout_id": str(), "rollout": str(), "as": {Type: "string", Enum: []string{"new", "old"}},
+			"step": str(), "status": str(), "started_at": timestamp(), "ended_at": timestamp(),
+		}, "run_id", "rollout_id", "as", "step", "status", "started_at")},
+		"places_not_shown": {Type: "integer", Description: "How many more places hold this certificate than places lists (detail reads only)."},
+		"places": {Type: "array", Description: "The places that hold this certificate now, newest first (detail reads only, for a caller with discovery:read): discovery findings that the last scan of their place still showed, and endpoints where trstctl saw it served. A place that nothing has read since stays, with the time it was last seen.", Items: object(map[string]*Schema{
+			"source":  {Type: "string", Enum: []string{"discovery", "verified", "firewall"}, Description: "discovery: a finding with this fingerprint. verified: an endpoint where trstctl saw it served. firewall: a firewall that also holds the certificate for SSL Inbound Inspection, as the newest run of its inspection source found it; server then names the firewall and the rule."},
+			"address": str(), "server": {Type: "string", Description: "The discovery source or deployment target that names the place."}, "seen_at": timestamp(),
+			"managed": {Type: "boolean", Description: "Whether trstctl manages the place: a verified endpoint, or a finding that was claimed."},
+		}, "source", "address", "seen_at", "managed")},
 		"revocation_observations": {Type: "array", Items: ref("RevocationEndpointHealth"),
 			Description: "Relay-verified CRL and OCSP answers that name this certificate, newest first (detail reads only): checks of its own serial when it is known only from a scan, and endpoint checks it represents."},
 		"transparency": {Type: "array", Items: ref("CertificateTransparencyEntry"),
@@ -2174,9 +2649,11 @@ func componentSchemas() map[string]*Schema {
 	certificateDERRecovery := object(map[string]*Schema{
 		"certificate_id": uuid(), "fingerprint": str(),
 		"method": {Type: "string", Enum: []string{"ca_ledger", "endpoint"}},
-		"outcome": {Type: "string", Enum: []string{"recovered", "already_held", "not_found", "mismatch", "unreachable"},
-			Description: "recovered: bytes that hash to the row's fingerprint were attached; already_held: the row had them; not_found: no mint retained them or the row records no endpoint; mismatch: the endpoint serves another certificate; unreachable: the endpoint could not be read."},
+		"outcome": {Type: "string", Enum: []string{"recovered", "already_held", "not_found", "mismatch", "unreachable", "private_address"},
+			Description: "recovered: bytes that hash to the row's fingerprint were attached; already_held: the row had them; not_found: no mint retained them or the row records no endpoint; mismatch: the endpoint serves another certificate; unreachable: the endpoint could not be read; private_address: its name leads to a private address, and the request may be sent again with exactly that address allowed."},
 		"evidence": str(), "detail": str(),
+		"private_address":     {Type: "string", Description: "With outcome private_address: the address the name led to. Send allow_private_endpoint with this address alone in private_egress_cidrs to read from it."},
+		"relay_read_possible": {Type: "boolean", Description: "With outcome private_address: an agent with the network role is online and its scans keep certificates, so a network scan of the endpoint from that agent reads it too."},
 	}, "certificate_id", "fingerprint", "method", "outcome")
 	certificateTransparencyEntry := object(map[string]*Schema{
 		"submission_id": uuid(), "log_url": str(),
@@ -2217,10 +2694,12 @@ func componentSchemas() map[string]*Schema {
 		"first_observed": timestamp(), "last_observed": timestamp(),
 	}, "agent", "path", "encrypted", "first_observed", "last_observed")
 	identityIssuanceResult := object(map[string]*Schema{
-		"identity_id": uuid(), "request_key": str(),
+		"issuance_failure_code":   {Type: "string", Description: "Last safe signing diagnosis while no certificate is recorded. A pending command can have a failed attempt. No code authorizes resubmission."},
+		"issuance_failure_detail": {Type: "string", Description: "The sentence of the certificate profile rule that refused the request, when issuance_failure_code is certificate_profile_refused. At most 512 bytes."},
+		"identity_id":             uuid(), "request_key": str(),
 		"state":       {Type: "string", Enum: []string{"pending", "issued", "failed", "unavailable", "cancelled"}},
 		"certificate": ref("Certificate"), "certificate_pem": str(),
-		"retry": object(map[string]*Schema{"allowed": {Type: "boolean"}, "reason": str()}, "allowed", "reason"),
+		"retry": object(map[string]*Schema{"allowed": {Type: "boolean"}, "reason": str(), "vault_refusal_sha256": {Type: "string", Pattern: "^[a-f0-9]{64}$", Description: "Digest of the administrator-supplied Vault refusal. Sending the exact current digest explicitly authorizes one new signing attempt after issuer verification. Omit for read-only certificate recovery."}}, "allowed", "reason"),
 		"delivery": object(map[string]*Schema{
 			"status":   {Type: "string", Enum: []string{"pending", "processing", "delivered", "failed", "cancelled"}},
 			"attempts": {Type: "integer"},
@@ -2231,7 +2710,8 @@ func componentSchemas() map[string]*Schema {
 		"identity_id": uuid(), "read_at": timestamp(),
 		"receipt": ref("ConnectorDelivery"), "certificate": ref("Certificate"),
 	}, "identity_id", "read_at")
-	firstIssuanceRetryRequest := object(map[string]*Schema{"request_key": str(), "reason": str()}, "request_key", "reason")
+	firstIssuanceRetryRequest := object(map[string]*Schema{"request_key": str(), "reason": str(), "confirmed_certificate_sha256": {Type: "string", Description: "After a failed first installation: your answer about the certificate on the destination, as for an enrollment. Leave request_key empty then."}, "vault_refusal_sha256": {Type: "string", Pattern: "^[a-f0-9]{64}$", Description: "Digest of the administrator-supplied Vault refusal. Sending the exact current digest explicitly authorizes one new signing attempt after issuer verification. Omit for read-only certificate recovery."}}, "reason")
+	firstIssuanceRetryRequest.Description = "request_key names the failed issuance. Leave it out after a CA sent a certificate that the rule refused: the identity names the order, and one more is made."
 	firstIssuanceRetry := object(map[string]*Schema{
 		"identity_id": uuid(), "request_key": str(), "retry_event_id": str(),
 		"state":    {Type: "string", Enum: []string{"pending"}},
@@ -2248,9 +2728,13 @@ func componentSchemas() map[string]*Schema {
 		"expected_ephemeral":    {Type: "integer"},
 		"revoked":               {Type: "integer"},
 		"superseded":            {Type: "integer"},
+		"not_found":             {Type: "integer", Description: "Certificates that no complete scan finds any more. They are not in active."},
+		"trust_anchor":          {Type: "integer", Description: "Roots that host trust stores hold. They are not in active."},
 		"expired":               {Type: "integer"},
 		"expiring_7d":           {Type: "integer"},
 		"expiring_30d":          {Type: "integer"},
+		"expiring_7d_renewing":  {Type: "integer", Description: "The part of expiring_7d that renews by itself and is not late. Nobody has to act on it."},
+		"expiring_30d_renewing": {Type: "integer", Description: "The part of expiring_30d that renews by itself and is not late. Nobody has to act on it."},
 		"expiring_90d":          {Type: "integer"},
 		"expiring_180d":         {Type: "integer"},
 		"expiring_1y":           {Type: "integer"},
@@ -2282,7 +2766,8 @@ func componentSchemas() map[string]*Schema {
 	}, "source", "count", "external", "expired", "expiring_30d")
 	certificateHealthItem := object(map[string]*Schema{
 		"id": uuid(), "subject": str(), "fingerprint": str(), "deployment_location": str(), "source": str(),
-		"status":            {Type: "string", Enum: []string{"active", "superseded", "revoked"}},
+		"status":            inventoryStatusSchema,
+		"lifecycle_status":  lifecycleStatusSchema,
 		"not_after":         timestamp(),
 		"days_remaining":    {Type: "integer"},
 		"externally_issued": {Type: "boolean"},
@@ -2295,7 +2780,27 @@ func componentSchemas() map[string]*Schema {
 		"expiry_buckets":   {Type: "array", Items: ref("CertificateExpiryBucket")},
 		"source_breakdown": {Type: "array", Items: ref("CertificateSourceHealth")},
 		"expiring":         {Type: "array", Items: ref("CertificateHealthItem")},
-	}, "generated_at", "inventory_path", "expiring_path", "summary", "expiry_buckets", "source_breakdown", "expiring")
+		"key_algorithms": {Type: "array", Description: "active certificates by key algorithm, the most common first", Items: object(map[string]*Schema{
+			"name": str(), "count": {Type: "integer"},
+		}, "name", "count")},
+		"recorded_by_day":       {Type: "array", Description: "certificates recorded on each of the last 30 days, in UTC; days without one are left out", Items: ref("CertificateDayCount")},
+		"expiring_by_day":       {Type: "array", Description: "active certificates that expire on each of the next 90 days, in UTC; days without one are left out", Items: ref("CertificateDayCount")},
+		"expiring_by_15_days":   {Type: "array", Items: &Schema{Type: "integer"}, Description: "active certificates that expire in each of the next six windows of 15 days, counted from generated_at"},
+		"without_owner":         {Type: "integer", Description: "active certificates without an owner"},
+		"without_owner_by_kind": {Type: "object", Description: "the records without_owner counts, by kind: certificates only", AdditionalProperties: &Schema{Type: "integer"}},
+		"without_owner_scope":   {Type: "string", Description: "what without_owner counts and which other views count more kinds of record"},
+		"renewal": object(map[string]*Schema{
+			"automatic":           {Type: "integer", Description: "active certificates served for a managed identity: trstctl renews them"},
+			"client_renewed":      {Type: "integer", Description: "active certificates that a device or client got through EST, SCEP, CMP, ACME, cert-manager or an attested workload: trstctl does not renew them, the client asks again if it does"},
+			"manual":              {Type: "integer", Description: "the other active certificates, without those that are meant to expire"},
+			"manual_expiring_47d": {Type: "integer", Description: "those of the manual ones that expire within 47 days"},
+			"needs_action":        {Type: "integer", Description: "certificates that a person has to look at: expired, with a failed renewal, ending within 30 days (or in the last third of a shorter life) with nothing that renews them, or late because the device or client that renews them has not asked for a new one. List them with needs_action=true"},
+		}, "automatic", "manual", "manual_expiring_47d", "needs_action"),
+		"revoked_in_service": {Type: "array", Description: "the newest revoked identities whose certificate a site still serves; nothing replaces those certificates by itself", Items: object(map[string]*Schema{
+			"identity_id": uuid(), "name": str(), "target": str(), "serial": str(), "revoked_at": timestamp(),
+		}, "identity_id", "name", "target", "serial", "revoked_at")},
+		"revoked_in_service_total": {Type: "integer", Description: "how many such identities there are in all"},
+	}, "generated_at", "inventory_path", "expiring_path", "summary", "expiry_buckets", "source_breakdown", "expiring", "key_algorithms", "recorded_by_day", "expiring_by_day", "expiring_by_15_days", "without_owner", "renewal")
 	rogueCertificateSummary := object(map[string]*Schema{
 		"total_analyzed":      {Type: "integer"},
 		"findings":            {Type: "integer"},
@@ -2496,7 +3001,9 @@ func componentSchemas() map[string]*Schema {
 		"execution": {Type: "string", Enum: []string{"control_plane", "relay"}},
 		"segment":   str(), "required_agent_role": str(), "required_agent_id": uuid(), "executed_by_agent_id": uuid(),
 		"targets": {Type: "integer"}, "discovered": {Type: "integer"}, "failed": {Type: "integer"},
-		"rejected": {Type: "integer"}, "blocked": {Type: "integer"}, "error": str(), "started_at": timestamp(),
+		"rejected": {Type: "integer"}, "blocked": {Type: "integer"}, "error": str(),
+		"waiting_for":  {Type: "string", Description: "Present while a run waits for an agent to claim it: which agent, the flag to start it with, and whether one is online."},
+		"started_at":   timestamp(),
 		"completed_at": timestamp(), "created_at": timestamp(),
 		"target_results": {Type: "array", Items: object(map[string]*Schema{
 			"kind":   {Type: "string", Enum: []string{"network", "ssh", "cloud_provider", "k8s_tls_auto_issuance", "filesystem"}},
@@ -2529,7 +3036,8 @@ func componentSchemas() map[string]*Schema {
 		"first_seen_at": timestamp(), "last_seen_at": timestamp(), "seen_count": {Type: "integer"},
 		"triage_assignee": str(), "triage_due_at": timestamp(), "triage_evidence_ref": str(), "risk_accepted_until": timestamp(),
 		"overdue": {Type: "boolean"}, "regressed": {Type: "boolean"}, "secret_move": discoveryFindingSecretMove,
-		"removed_at": {Type: "string", Format: "date-time", Description: "when a complete report confirmed absence from this source, including an MCP configuration or a filesystem scan of the same roots"},
+		"removed_at":               {Type: "string", Format: "date-time", Description: "when a complete report confirmed absence from this source, including an MCP configuration or a filesystem scan of the same roots"},
+		"same_certificate_sources": {Type: "array", Items: uuid(), Description: "The other discovery sources whose findings hold this same certificate at the same place. Each of those findings lists this source in turn."},
 	}, "id", "tenant_id", "run_id", "source_id", "kind", "ref", "provenance", "fingerprint", "metadata", "discovered_at", "first_seen_at", "last_seen_at", "seen_count")
 	discoveryFindingSecretMoveReq := object(map[string]*Schema{
 		"secret_name": str(), "secret_version": {Type: "integer"},
@@ -2572,6 +3080,7 @@ func componentSchemas() map[string]*Schema {
 		"last_run_id":                 str(),
 		"last_run_status":             str(),
 		"last_run_error":              str(),
+		"last_run_waiting_for":        {Type: "string", Description: "Present while the last run waits for an agent to claim it: which agent, the flag to start it with, and whether one is online."},
 		"last_run_completed_at":       timestamp(),
 		"last_discovery_at":           timestamp(),
 		"run_count":                   {Type: "integer"},
@@ -2818,6 +3327,8 @@ func componentSchemas() map[string]*Schema {
 		"dry_run":                {Type: "boolean"},
 		"allow_private_endpoint": {Type: "boolean"},
 		"private_egress_cidrs":   {Type: "array", Items: str()},
+		"ca_bundle_pem":          {Type: "string", Description: "PEM certificate of the CA that signed a log of your own, trusted beside the system roots."},
+		"poll_interval_seconds":  {Type: "integer", Description: "How often the logs are read, 60 seconds to 7 days. A new source is read every 300 seconds."},
 	}, "logs", "watched_domains")
 	ctMonitoringLog := object(map[string]*Schema{
 		"url":            str(),
@@ -2854,6 +3365,8 @@ func componentSchemas() map[string]*Schema {
 		"findings_path":            str(),
 		"notification_destination": str(),
 		"outbox_backed_alerts":     {Type: "boolean"},
+		"poll_interval_seconds":    {Type: "integer"},
+		"poll_paused":              {Type: "boolean"},
 		"watched_domains":          {Type: "array", Items: str()},
 		"logs":                     {Type: "array", Items: ref("CTMonitoringLog")},
 		"retired_logs":             {Type: "array", Items: ref("CTMonitoringLog")},
@@ -2862,7 +3375,7 @@ func componentSchemas() map[string]*Schema {
 		"run":                      ref("DiscoveryRun"),
 		"findings":                 {Type: "array", Items: ref("DiscoveryFinding")},
 		"next_cursor":              str(),
-	}, "capability", "watchlist_path", "sources_path", "runs_path", "findings_path", "notification_destination", "outbox_backed_alerts", "watched_domains", "logs", "retired_logs", "summary", "findings")
+	}, "capability", "watchlist_path", "sources_path", "runs_path", "findings_path", "notification_destination", "outbox_backed_alerts", "watched_domains", "logs", "retired_logs", "summary", "findings", "poll_interval_seconds")
 	driftRemediationDecisionReq := object(map[string]*Schema{
 		"decision":            {Type: "string", Enum: []string{"investigate", "mark_managed", "dismiss"}},
 		"managed_identity_id": uuid(),
@@ -2935,20 +3448,26 @@ func componentSchemas() map[string]*Schema {
 		"finding":       ref("DriftRemediationFinding"),
 	}, "decision", "evidence_refs", "finding")
 	nhiInventoryItem := object(map[string]*Schema{
-		"id":            str(),
-		"tenant_id":     uuid(),
-		"kind":          str(),
-		"source":        str(),
-		"display_name":  str(),
-		"owner_id":      uuid(),
-		"status":        str(),
-		"ref":           str(),
-		"provenance":    str(),
-		"fingerprint":   str(),
-		"risk_score":    {Type: "integer"},
-		"metadata":      {Type: "object"},
-		"not_before":    timestamp(),
-		"not_after":     timestamp(),
+		"id":           str(),
+		"tenant_id":    uuid(),
+		"kind":         str(),
+		"source":       str(),
+		"display_name": str(),
+		"owner_id":     uuid(),
+		"status":       str(),
+		"ref":          str(),
+		"provenance":   str(),
+		"fingerprint":  str(),
+		"risk_score":   {Type: "integer"},
+		"metadata":     {Type: "object"},
+		"not_before":   timestamp(),
+		"not_after":    timestamp(),
+		"may":          {Type: "array", Items: str()},
+		"last_used":    str(),
+		"last_used_at": timestamp(),
+		"ends_by":      str(),
+		"also_found": {Type: "array", Description: "The other records of this same object, found again by discovery.",
+			Items: object(map[string]*Schema{"id": str(), "source": str(), "provenance": str()}, "id", "source")},
 		"discovered_at": timestamp(),
 		"created_at":    timestamp(),
 	}, "id", "tenant_id", "kind", "source", "display_name", "status", "metadata", "created_at")
@@ -2963,11 +3482,17 @@ func componentSchemas() map[string]*Schema {
 		"privileged_account_records": {Type: "integer", Description: "brokered accounts: privileged access targets (A276)"},
 	}, "counting_mode", "total_records", "managed_identity_records", "certificate_records", "api_token_records", "agent_records", "discovery_finding_records")
 	nhiInventory := object(map[string]*Schema{
-		"generated_at":   timestamp(),
-		"items":          {Type: "array", Items: ref("NHIInventoryItem")},
-		"summary":        {Type: "object"},
-		"record_summary": ref("NHIInventoryRecordSummary"),
-		"coverage":       {Type: "array", Items: str()},
+		"generated_at":          timestamp(),
+		"items":                 {Type: "array", Items: ref("NHIInventoryItem")},
+		"summary":               {Type: "object"},
+		"record_summary":        ref("NHIInventoryRecordSummary"),
+		"coverage":              {Type: "array", Items: str()},
+		"without_owner_by_kind": {Type: "object", Description: "the records of this inventory that name no owner, by kind", AdditionalProperties: &Schema{Type: "integer"}},
+		"without_owner_scope":   {Type: "string", Description: "what without_owner_by_kind counts and which other views count fewer kinds of record"},
+		"complete":              {Type: "boolean", Description: "false when a source holds more records than the inventory reads; the counts then cover the records read"},
+		"truncated_sources":     {Type: "array", Items: str(), Description: "the sources that were cut at the limit"},
+		"items_total":           {Type: "integer", Description: "the number of records the counts cover; items holds the first rows of them when limit is set"},
+		"notice":                {Type: "string", Description: "says in words that the counts are not complete; absent when they are"},
 	}, "generated_at", "items", "summary", "record_summary", "coverage")
 	nhiShadowSummary := object(map[string]*Schema{
 		"total_analyzed": {Type: "integer"},
@@ -3385,18 +3910,25 @@ func componentSchemas() map[string]*Schema {
 	}, "id", "tenant_id", "kind", "name")
 	ownershipAttributionItem := object(map[string]*Schema{
 		"id": str(), "tenant_id": uuid(), "kind": str(), "source": str(),
-		"display_name": str(), "ref": str(), "owner": ref("OwnershipAttributionOwner"),
+		"display_name": str(), "ref": str(), "fingerprint": {Type: "string", Description: "SHA-256 fingerprint of the certificate this record describes; records that share it are one certificate in several places."}, "owner": ref("OwnershipAttributionOwner"),
 		"attribution_status":   {Type: "string", Enum: []string{"attributed", "orphaned"}},
 		"attribution_source":   str(),
 		"attribution_evidence": {Type: "array", Items: str()},
+		"places":               {Type: "array", Items: object(map[string]*Schema{"source": str(), "ref": str()}, "source"), Description: "The other records of the same certificate, where else it was found. One certificate is one record."},
 		"created_at":           timestamp(),
 		"discovered_at":        timestamp(),
 	}, "id", "tenant_id", "kind", "source", "display_name", "attribution_status", "attribution_source", "attribution_evidence", "created_at")
 	ownershipAttribution := object(map[string]*Schema{
-		"generated_at": timestamp(),
-		"items":        {Type: "array", Items: ref("OwnershipAttributionItem")},
-		"summary":      {Type: "object"},
-		"coverage":     {Type: "array", Items: str()},
+		"generated_at":          timestamp(),
+		"items":                 {Type: "array", Items: ref("OwnershipAttributionItem")},
+		"summary":               {Type: "object"},
+		"coverage":              {Type: "array", Items: str()},
+		"without_owner_by_kind": {Type: "object", Description: "the records no owner could be attributed to, by kind", AdditionalProperties: &Schema{Type: "integer"}},
+		"without_owner_scope":   {Type: "string", Description: "what without_owner_by_kind counts and which other views count fewer kinds of record"},
+		"complete":              {Type: "boolean", Description: "false when a source holds more records than the inventory reads; the counts then cover the records read"},
+		"truncated_sources":     {Type: "array", Items: str(), Description: "the sources that were cut at the limit"},
+		"items_total":           {Type: "integer", Description: "the number of records the counts cover; items holds the first rows of them when limit is set"},
+		"notice":                {Type: "string", Description: "says in words that the counts are not complete; absent when they are"},
 	}, "generated_at", "items", "summary", "coverage")
 	connectorCatalogItem := object(map[string]*Schema{
 		"name": str(), "kind": str(), "delivery_mode": str(), "rollback": str(),
@@ -3500,6 +4032,14 @@ func componentSchemas() map[string]*Schema {
 		"last_drill":    ref("DRDrill"),
 		"drill_history": {Type: "array", Items: ref("DRDrill")},
 	}, "backup_configured", "verified", "artifacts_checked", "artifacts_unverifiable", "detail", "guidance")
+	restoreNotice := object(map[string]*Schema{
+		"pending":         {Type: "boolean"},
+		"cut_at":          timestamp(),
+		"restored_at":     timestamp(),
+		"acknowledged_at": timestamp(),
+		"acknowledged_by": str(),
+		"guidance":        str(),
+	}, "pending")
 	// I4: recent enrollment refusals, classified.
 	enrollmentDiagnostic := object(map[string]*Schema{
 		"id":       str(),
@@ -3687,6 +4227,7 @@ func componentSchemas() map[string]*Schema {
 		"propagation_status": {Type: "string", Enum: []string{"not_run", "pending", "passed", "failed"}},
 		"cleanup_status":     {Type: "string", Enum: []string{"not_needed", "pending", "delivered", "failed"}},
 		"error_category":     str(), "attempts": {Type: "integer"}, "started_at": timestamp(), "completed_at": timestamp(),
+		"looked_at":   str(),
 		"duration_ms": {Type: "integer"}, "recovery_steps": {Type: "array", Items: str()}, "secret_data_handling": str(),
 	}, "id", "config_id", "config_name", "provider", "domain", "record_name", "status", "stage", "propagation_status", "cleanup_status", "attempts", "started_at", "duration_ms", "recovery_steps", "secret_data_handling")
 	acmeDNS01QualificationRunList := object(map[string]*Schema{
@@ -3725,9 +4266,10 @@ func componentSchemas() map[string]*Schema {
 			ACMEARIUpstreamNotRequested, ACMEARIUpstreamQueued, ACMEARIUpstreamReady,
 			ACMEARIUpstreamError, ACMEARIUpstreamUnavailable,
 		}},
-		"upstream_error_class":  {Type: "string", Enum: []string{"not_advertised", "upstream_timeout", "upstream_unavailable"}},
-		"upstream_fetched_at":   timestamp(),
-		"upstream_next_poll_at": timestamp(),
+		"upstream_error_class":     {Type: "string", Enum: []string{"not_advertised", "upstream_timeout", "upstream_unavailable"}},
+		"upstream_fetched_at":      timestamp(),
+		"upstream_next_poll_at":    timestamp(),
+		"upstream_explanation_url": {Type: "string", Description: "The CA's own page about this window."},
 		"scheduler_status": {Type: "string", Enum: []string{
 			ACMEARIRunPending,
 			ACMEARIRunRunning,
@@ -3821,10 +4363,22 @@ func componentSchemas() map[string]*Schema {
 	}, "name", "connector")
 	rollbackReadiness := object(map[string]*Schema{
 		"model": {Type: "string", Enum: []string{"re-bind", "host", "none"}}, "ready": {Type: "boolean"}, "reason": str(),
-		"identity_id": uuid(), "predecessor_fingerprint": str(), "predecessor_serial": str(),
+		"identity_id": uuid(), "predecessor_fingerprint": str(), "predecessor_serial": str(), "predecessor_not_after": timestamp(),
 	}, "model", "ready")
+	softwareKeyPermission := object(map[string]*Schema{
+		"allowed_by": str(), "approved_by": {Type: "array", Items: str()}, "reason": str(), "allowed_at": timestamp(),
+	}, "allowed_by", "reason", "allowed_at")
+	targetKeyStorage := object(map[string]*Schema{
+		"storage": {Type: "string", Enum: []string{"software", "hardware", "unknown", "none"}, Description: "Where the device says the key in use lives. Absent until the device has been asked: test the destination."},
+		"said":    {Type: "string", Enum: []string{"fips", "nethsm", "hsm"}},
+		"why":     {Type: "string", Enum: []string{"forbidden", "not_found", "no_field", "unknown_word", "read_failed"}},
+		"device":  str(), "binding": str(), "object": str(), "read_at": timestamp(),
+		"stops":                   {Type: "string", Description: "Why nothing that carries a software key is delivered here, and what to do."},
+		"software_key_permission": softwareKeyPermission,
+	})
 	deploymentTarget := object(map[string]*Schema{
 		"rollback_readiness": rollbackReadiness,
+		"key_storage":        targetKeyStorage,
 		// B4-8: identities whose automatic renewal an operator rollback holds here.
 		"renewal_paused_identities": {Type: "array", Items: uuid()},
 		"id":                        uuid(), "revision_id": str(), "tenant_id": uuid(), "name": str(), "connector": str(), "config": {Type: "object"}, "enabled": {Type: "boolean"}, "created_at": timestamp(),
@@ -3840,49 +4394,81 @@ func componentSchemas() map[string]*Schema {
 		"availability": str(),
 	}, "source", "id")
 	endpointBindingPlanReq := object(map[string]*Schema{
-		"subject_key_algorithm": {Type: "string", Enum: []string{"ECDSA-P256", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}, Description: "Optional explicit certificate subject-key algorithm, retained for unattended renewal. ML-DSA requires a host-executed destination, a compatible CA/profile, host native TLS readback and compatible clients. The exact choice is bound by preview; no hybrid or classical substitution is authorized."},
-		"profile_name":          {Type: "string", Description: "Optional active certificate profile name in this tenant. Omit to keep an existing identity's policy or use the configured default for a new identity. An explicit choice is retained on a new or replacement identity; it cannot override a reused identity's policy. Preview binds the exact revision and approval requirement."},
-		"owner_id":              uuid(),
-		"replace_identity_id":   uuid(),
-		"identity_name":         str(),
-		"target_id":             uuid(),
-		"target":                ref("DeploymentTargetRequest"),
-		"issuer":                ref("EndpointIssuer"),
-		"reason":                str(),
+		"confirmed_certificate_sha256":       {Type: "string", Description: "Your answer to destination_certificate.question of the preview: the SHA-256 of that certificate, when it is yours. It counts for that certificate on that destination only, and the history keeps it with your name. A host that can prove the key still has to."},
+		"wildcard_blast_radius_acknowledged": {Type: "boolean", Description: "Required true for a wildcard identity_name: the certificate and its key work for every host directly under the domain. A replacement, a move and an added server keep the acceptance of the identity they start from."},
+		"pool_identity_id":                   {Type: "string", Format: "uuid", Description: "First server for this service. Add a different host with the same DNS name, owner, CA, profile and key algorithm. Requires target_id and separate review. Mutually exclusive with replace_identity_id."},
+		"subject_key_algorithm":              {Type: "string", Enum: []string{"ECDSA-P256", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}, Description: "Optional explicit certificate subject-key algorithm, retained for unattended renewal. ML-DSA requires a host-executed destination, a compatible CA/profile, host native TLS readback and compatible clients. The exact choice is bound by preview; no hybrid or classical substitution is authorized."},
+		"profile_name":                       {Type: "string", Description: "Optional active certificate profile name in this tenant. Omit to keep an existing identity's policy or use the configured default for a new identity. An explicit choice is retained on a new or replacement identity; it cannot override a reused identity's policy. Preview binds the exact revision and approval requirement."},
+		"owner_id":                           uuid(),
+		"replace_identity_id":                uuid(),
+		"identity_name":                      str(),
+		"target_id":                          uuid(),
+		"target":                             ref("DeploymentTargetRequest"),
+		"issuer":                             ref("EndpointIssuer"),
+		"reason":                             str(),
 	}, "owner_id", "identity_name", "issuer")
 	endpointBindingReq := object(map[string]*Schema{
-		"subject_key_algorithm": {Type: "string", Enum: []string{"ECDSA-P256", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}, Description: "Optional explicit certificate subject-key algorithm, retained for unattended renewal. ML-DSA requires a host-executed destination, a compatible CA/profile, host native TLS readback and compatible clients. The exact choice is bound by preview; no hybrid or classical substitution is authorized."},
-		"profile_name":          {Type: "string", Description: "The same optional certificate profile name used for preview. Changing the choice or active revision requires a fresh preview and request key."},
-		"owner_id":              uuid(),
-		"replace_identity_id":   uuid(),
-		"identity_name":         str(),
-		"target_id":             uuid(),
-		"target":                ref("DeploymentTargetRequest"),
-		"issuer":                ref("EndpointIssuer"),
-		"reason":                str(),
-		"preview_fingerprint":   str(),
+		"confirmed_certificate_sha256":       {Type: "string", Description: "Your answer to destination_certificate.question of the preview: the SHA-256 of that certificate, when it is yours. It counts for that certificate on that destination only, and the history keeps it with your name. A host that can prove the key still has to."},
+		"wildcard_blast_radius_acknowledged": {Type: "boolean", Description: "Required true for a wildcard identity_name: the certificate and its key work for every host directly under the domain. A replacement, a move and an added server keep the acceptance of the identity they start from."},
+		"pool_identity_id":                   {Type: "string", Format: "uuid", Description: "First server for this service. Add a different host with the same DNS name, owner, CA, profile and key algorithm. Requires target_id and separate review. Mutually exclusive with replace_identity_id."},
+		"subject_key_algorithm":              {Type: "string", Enum: []string{"ECDSA-P256", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}, Description: "Optional explicit certificate subject-key algorithm, retained for unattended renewal. ML-DSA requires a host-executed destination, a compatible CA/profile, host native TLS readback and compatible clients. The exact choice is bound by preview; no hybrid or classical substitution is authorized."},
+		"profile_name":                       {Type: "string", Description: "The same optional certificate profile name used for preview. Changing the choice or active revision requires a fresh preview and request key."},
+		"owner_id":                           uuid(),
+		"replace_identity_id":                uuid(),
+		"identity_name":                      str(),
+		"target_id":                          uuid(),
+		"target":                             ref("DeploymentTargetRequest"),
+		"issuer":                             ref("EndpointIssuer"),
+		"reason":                             str(),
+		"preview_fingerprint":                str(),
 	}, "owner_id", "identity_name", "issuer", "preview_fingerprint")
 	endpointBindingTarget := object(map[string]*Schema{
 		"id": uuid(), "name": str(), "connector": str(), "config": {Type: "object"},
 		"enabled": {Type: "boolean"}, "revision": str(),
 	}, "name", "connector", "config", "enabled")
+	endpointDestinationCertificate := object(map[string]*Schema{
+		"host": str(), "path": str(), "certificate_sha256": str(), "names": {Type: "array", Items: str()}, "issuer": str(),
+		"self_signed": {Type: "boolean"}, "authority_known": {Type: "boolean", Description: "An authority that you know signed the certificate."},
+		"host_can_prove_key": {Type: "boolean", Description: "False when only your word can settle it."},
+		"question":           str(), "confirmed": {Type: "boolean", Description: "The answer is given. Without it the preview is not ready and nothing is queued."},
+	}, "host", "path", "certificate_sha256", "self_signed", "authority_known", "host_can_prove_key", "question", "confirmed")
 	endpointBindingCustody := object(map[string]*Schema{
 		"key_origin": str(), "private_key_enters_control_plane": {Type: "boolean"}, "detail": str(),
 	}, "key_origin", "private_key_enters_control_plane", "detail")
+	endpointBindingBatchReq := object(map[string]*Schema{
+		"sites": {Type: "array", Description: "One endpoint binding request for each site, 1 to 100. Each is reviewed exactly like a single preview.", Items: ref("EndpointBindingPlanRequest")},
+	}, "sites")
+	endpointBindingBatchPreview := object(map[string]*Schema{
+		"items": {Type: "array", Items: object(map[string]*Schema{
+			"index": {Type: "integer"}, "identity_name": str(), "movable": {Type: "boolean"},
+			"reason":   {Type: "string", Description: "Why the site cannot be moved, when movable is false."},
+			"agent_id": str(), "agent_name": str(), "cert_path": str(), "key_path": str(),
+			"current_key":      {Type: "string", Description: "The key the site has now, when the inventory knows it."},
+			"new_key":          {Type: "string", Description: "The key the site gets."},
+			"key_type_changes": {Type: "boolean", Description: "True when the new key is of another type than the current one."},
+			"preview":          ref("EndpointBindingPreview"),
+		}, "index", "movable")},
+		"movable": {Type: "integer"}, "blocked": {Type: "integer"},
+	}, "items", "movable", "blocked")
 	endpointBindingPreview := object(map[string]*Schema{
-		"subject_key_algorithm": {Type: "string", Enum: []string{"ECDSA-P256", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}, Description: "Optional explicit certificate subject-key algorithm, retained for unattended renewal. ML-DSA requires a host-executed destination, a compatible CA/profile, host native TLS readback and compatible clients. The exact choice is bound by preview; no hybrid or classical substitution is authorized."},
+		"wildcard_blast_radius_acknowledged": {Type: "boolean", Description: "The name is a wildcard and its reach was accepted."},
+		"pool_identity_id":                   uuid(),
+		"subject_key_algorithm":              {Type: "string", Enum: []string{"ECDSA-P256", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}, Description: "Optional explicit certificate subject-key algorithm, retained for unattended renewal. ML-DSA requires a host-executed destination, a compatible CA/profile, host native TLS readback and compatible clients. The exact choice is bound by preview; no hybrid or classical substitution is authorized."},
 		"issuance": object(map[string]*Schema{
 			"profile_name": str(), "profile_id": uuid(), "profile_version": {Type: "integer"}, "profile_spec_digest": str(),
 			"requested_ttl_seconds": {Type: "integer"}, "effective_ttl_seconds": {Type: "integer"},
 		}, "requested_ttl_seconds", "effective_ttl_seconds"),
 		"approval_required":         {Type: "boolean"},
 		"existing_identity_version": {Type: "integer"},
+		"current_key":               {Type: "string", Description: "The key the site has now, such as RSA 2048, when the inventory holds the certificate that the destination serves."},
+		"new_key":                   {Type: "string", Description: "The key the site gets, such as ECDSA P-256. When its type differs from current_key, the changes say so."},
 		"capability":                str(), "ready": {Type: "boolean"}, "effect_free": {Type: "boolean"},
 		"request_fingerprint": str(), "owner_id": uuid(), "identity_name": str(),
 		"existing_identity":         ref("Identity"),
 		"replaced_identity":         ref("Identity"),
 		"replaced_identity_version": {Type: "integer"},
 		"recovery_readiness":        ref("EndpointRecoveryReadiness"),
+		"destination_certificate":   ref("EndpointDestinationCertificate"),
 		"issuer":                    ref("EndpointIssuer"), "target": ref("EndpointBindingTarget"), "custody": ref("EndpointBindingCustody"),
 		"changes": {Type: "array", Items: str()}, "queued_lifecycle_intents": {Type: "array", Items: str()},
 		"recovery_steps": {Type: "array", Items: str()}, "verification_steps": {Type: "array", Items: str()},
@@ -3897,6 +4483,9 @@ func componentSchemas() map[string]*Schema {
 		"queued_lifecycle_intents": {Type: "array", Items: str()},
 		"renewal_intent":           str(),
 	}, "identity", "target", "issuer", "preview_fingerprint", "queued_lifecycle_intents", "renewal_intent")
+	softwareKeyPermissionReq := object(map[string]*Schema{
+		"reason": {Type: "string", Description: "Why this destination may take a software key although the device does not tell where the key in use lives. Kept in the history with your name."},
+	}, "reason")
 	connectorTargetActionReq := object(map[string]*Schema{
 		"identity_id": uuid(), "reason": str(),
 	}, "identity_id")
@@ -3911,17 +4500,24 @@ func componentSchemas() map[string]*Schema {
 		"connector": str(), "target_enabled": {Type: "boolean"},
 		"identity_id": uuid(), "identity_name": str(), "identity_status": str(),
 		"certificate_status": str(), "expected_fingerprint": str(),
-		"required_agent_id": uuid(), "preview_fingerprint": str(),
+		"required_agent_id":   uuid(),
+		"preview_fingerprint": {Type: "string", Description: "Of the host containment alone. The key compromise command takes the preview_fingerprint at the top level of its own preview, not this one."},
 		"required_permission": str(),
 		"execution_effects":   {Type: "array", Items: str()},
 		"verification_steps":  {Type: "array", Items: str()},
 		"warnings":            {Type: "array", Items: str()},
+		"host_readiness":      ref("EndpointHostReadiness"),
 	}, "capability", "ready", "effect_free", "target_id", "target_name", "target_revision", "connector",
 		"target_enabled", "identity_id", "identity_name", "identity_status", "certificate_status",
 		"expected_fingerprint", "required_agent_id", "preview_fingerprint", "required_permission",
 		"execution_effects", "verification_steps", "warnings")
+	endpointHostReadiness := object(map[string]*Schema{
+		"state": {Type: "string", Enum: []string{"can_stop_and_restore", "can_stop", "cannot_stop", "unchecked", "queued", "stale", "failed"},
+			Description: "What the enrolled host last answered about this listener. cannot_stop means its profile has no containment binding for this target, so the stop would fail. unchecked and stale mean it has not been asked since the target last changed. It does not block the request: the host reads its profile again when it claims the job."},
+		"detail": str(), "checked_at": timestamp(),
+	}, "state", "detail")
 	endpointRecoveryCheckReq := object(map[string]*Schema{
-		"identity_id": {Type: "string", Format: "uuid", Description: "The contained identity. Its contained leaves are the ones the listener must not serve again."},
+		"identity_id": {Type: "string", Format: "uuid", Description: "The identity whose certificate the target serves or was contained for. Its contained leaves are the ones the listener must not serve again."},
 	}, "identity_id")
 	endpointRecoveryCheck := object(map[string]*Schema{
 		"check_id": uuid(), "target_id": uuid(), "target_revision": str(), "agent_id": uuid(),
@@ -3940,6 +4536,44 @@ func componentSchemas() map[string]*Schema {
 		"serving_fingerprint": str(), "failure": str(), "job_id": {Type: "integer"}, "evidence_digest": str(),
 		"checked_at": timestamp(),
 	}, "check_id", "target_id", "target_revision", "agent_id", "requested_at", "status")
+	installationCheckReq := object(map[string]*Schema{
+		"target_id": {Type: "string", Format: "uuid", Description: "The destination where the certificate is installed. The certificate must already be bound to it."},
+		"renewal_key": {Type: "string", Enum: []string{"unchanged", "host_generated"},
+			Description: "unchanged keeps the requester's key and leaves automatic renewal off; host_generated lets the destination's host agent create a new key at each renewal and starts managed renewal once verified."},
+		"review_sha256": {Type: "string", Description: "The review_sha256 from the preview. A changed certificate, destination or choice refuses the request."},
+	}, "target_id", "renewal_key", "review_sha256")
+	installationCheck := object(map[string]*Schema{
+		"check_id": uuid(), "identity_id": uuid(), "certificate_id": uuid(), "fingerprint": str(),
+		"target_id": uuid(), "target_revision": str(), "agent_id": uuid(), "connector": str(),
+		"verify_address": str(), "server_name": str(),
+		"renewal_key":  {Type: "string", Enum: []string{"unchanged", "host_generated"}},
+		"requested_by": str(), "requested_at": timestamp(),
+		"status": {Type: "string", Enum: []string{"queued", "verified", "failed"},
+			Description: "queued until the destination's host agent answers; verified once its signed answer shows the installed leaf, its matching key and the served chain on three fresh connections; failed when it could not."},
+		"observed_at": timestamp(), "evidence_digest": str(),
+		"failure_code": {Type: "string", Enum: []string{"invalid_request", "unreadable_files", "material_mismatch", "listener_mismatch", "host_refused"}},
+		"explanation":  str(), "next_step": str(),
+		"managed_renewal": {Type: "boolean", Description: "true when the verified check started managed renewal of this certificate on the destination."},
+	}, "check_id", "identity_id", "certificate_id", "fingerprint", "target_id", "target_revision", "agent_id",
+		"connector", "verify_address", "server_name", "renewal_key", "requested_by", "requested_at", "status",
+		"explanation", "managed_renewal")
+	installationRenewalKeyOption := object(map[string]*Schema{
+		"value": {Type: "string", Enum: []string{"unchanged", "host_generated"}}, "label": str(), "consequence": str(),
+	}, "value", "label", "consequence")
+	installationCheckPreview := object(map[string]*Schema{
+		"ready":       {Type: "boolean", Description: "true when the host can be asked now; reasons explain anything that blocks it."},
+		"reasons":     {Type: "array", Items: str()},
+		"identity_id": uuid(), "identity_name": str(), "identity_status": str(), "certificate_id": uuid(),
+		"fingerprint": str(), "serial": str(), "issuer": str(), "not_after": timestamp(),
+		"key_origin": {Type: "string", Description: "Who created the active leaf's private key: requester, host_agent, device, appliance, control_plane or signer."},
+		"target_id":  uuid(), "target_name": str(), "target_revision": str(), "connector": str(), "agent_id": uuid(),
+		"verify_address": str(), "server_name": str(),
+		"renewal_key":         {Type: "string", Enum: []string{"unchanged", "host_generated"}},
+		"renewal_key_options": {Type: "array", Items: ref("InstallationRenewalKeyOption")},
+		"review_sha256":       str(),
+		"checks":              {Type: "array", Items: str()},
+		"current":             ref("InstallationCheck"),
+	}, "ready", "reasons", "identity_id", "target_id", "renewal_key", "renewal_key_options", "checks")
 	endpointRecoveryReadiness := object(map[string]*Schema{
 		"state": {Type: "string", Enum: []string{"ready", "not_ready", "unchecked", "queued", "stale", "failed"},
 			Description: "ready only when a recovery check requested after the containment shows a pinned recovery action the connector runs while deploying and a listener that is not serving the contained leaf."},
@@ -3964,7 +4598,12 @@ func componentSchemas() map[string]*Schema {
 		"executing_job_ids": {Type: "array", Items: &Schema{Type: "integer"}},
 		"receipts":          {Type: "array", Items: ref("ConnectorDelivery")},
 	}, "target_id", "withdrawn_job_ids", "recalled_job_ids", "executing_job_ids", "receipts")
+	hostDeliveryRetry := object(map[string]*Schema{
+		"identity_id": uuid(), "target_id": uuid(), "target_revision": str(), "fingerprint": str(), "attempt": {Type: "integer"},
+	}, "identity_id", "target_id", "target_revision", "fingerprint", "attempt")
+	hostDeliveryRetry.Description = "Submit the unmodified retry object from the failed receipt. The enrolled host must still hold this exact certificate and key. A fresh signed listener check determines the outcome."
 	connectorDelivery := object(map[string]*Schema{
+		"retry": ref("HostDeliveryRetry"), "retry_pending": {Type: "boolean"},
 		"id": uuid(), "tenant_id": uuid(), "outbox_id": {Type: "integer"}, "identity_id": uuid(),
 		"destination": str(), "connector": str(), "target": str(), "fingerprint": str(),
 		// Generated from the served status vocabulary so the published contract
@@ -3991,7 +4630,7 @@ func componentSchemas() map[string]*Schema {
 		"certificates":          {Type: "array", Items: ref("KeyCompromiseCertificate")},
 		"excluded_certificates": {Type: "array", Items: ref("KeyCompromiseExcludedCertificate")},
 		"warnings":              {Type: "array", Items: str()},
-		"preview_fingerprint":   str(),
+		"preview_fingerprint":   {Type: "string", Description: "Of the whole plan. Send this value, not the preview_fingerprint inside target, as preview_fingerprint of the command."},
 		"required_permissions":  {Type: "array", Items: str()},
 		"execution_effects":     {Type: "array", Items: str()},
 		"verification_steps":    {Type: "array", Items: str()},
@@ -4000,7 +4639,7 @@ func componentSchemas() map[string]*Schema {
 		"target_id": uuid(), "target_revision": str(), "target_name": str(),
 		"connector": str(), "identity_id": uuid(), "expected_fingerprint": str(),
 		"required_agent_id": uuid(), "expected_version": {Type: "integer"},
-		"preview_fingerprint": str(),
+		"preview_fingerprint": {Type: "string", Description: "The preview_fingerprint at the top level of the compromise preview. The one inside its target belongs to the host containment alone and is refused."},
 	}, "target_id", "target_revision", "target_name", "connector", "identity_id", "expected_fingerprint", "required_agent_id", "expected_version", "preview_fingerprint")
 	keyCompromiseResult := object(map[string]*Schema{
 		"identity": ref("Identity"), "revocation": ref("KeyCompromiseRevocationAttempt"), "containment": ref("ConnectorDelivery"),
@@ -4019,11 +4658,38 @@ func componentSchemas() map[string]*Schema {
 	}, "kind", "subject")
 	notificationDelivery := object(map[string]*Schema{
 		"id": str(), "channel": str(), "attempts": {Type: "integer"}, "delivered_at": timestamp(),
-		"routing_source":    {Type: "string", Enum: []string{"explicit_policy", "inherited_policy", "default_policy", "all_channels", "channel_test", "report_schedule"}, Description: "Selection used by this successful channel. Absent on historical receipts that did not retain routing evidence."},
+		"routing_source":    {Type: "string", Enum: []string{"explicit_policy", "inherited_policy", "default_policy", "all_channels", "channel_test", "report_schedule", "named_recipient"}, Description: "Selection used by this successful channel. Absent on historical receipts that did not retain routing evidence."},
 		"routing_policy_id": str(), "routing_policy_scope": str(), "routing_policy_digest": str(),
 	}, "id", "channel", "attempts", "delivered_at")
+	notificationList := list("Notification")
+	notificationList.Properties["next_reply"] = ref("Notification")
+	expiryResolutionRequest := object(map[string]*Schema{
+		"shared_evidence_sha256": {Type: "string", Description: "Required for a shared warning. Use the digest returned by shared_recovery and the first application's identity, successor, review and fingerprint from the same ordered response. A changed observation requires a fresh review."},
+		"identity_id":            str(), "successor_id": str(), "review_id": str(), "expected_fingerprint": str(), "previous_version": {Type: "string", Description: "For a reopened incident, supply its most recent recovery version."},
+	}, "identity_id", "successor_id", "review_id", "expected_fingerprint")
+	expiryResponse := object(map[string]*Schema{
+		"shared_recovery": object(map[string]*Schema{
+			"evidence_sha256": str(), "valid_until": timestamp(), "servers": {Type: "integer"},
+			"applications": {Type: "array", Items: object(map[string]*Schema{
+				"identity_id": str(), "name": str(), "successor_id": str(), "review_id": str(), "current_fingerprint": str(), "servers": {Type: "integer"}, "renewals": {Type: "integer"},
+			}, "identity_id", "name", "successor_id", "review_id", "current_fingerprint", "servers", "renewals")},
+		}, "evidence_sha256", "valid_until", "servers", "applications"),
+		"renewal_path": object(map[string]*Schema{
+			"identity_id": str(), "successor_id": str(), "review_id": str(), "original_fingerprint": str(), "previous_fingerprint": str(), "current_fingerprint": str(), "renewals": {Type: "integer", Description: "Number of recorded replacements. Links do not establish deployment."},
+		}, "identity_id", "successor_id", "review_id", "original_fingerprint", "previous_fingerprint", "current_fingerprint", "renewals"),
+		"recovery": object(map[string]*Schema{
+			"state": {Type: "string", Enum: []string{"resolved", "reopened"}}, "version": str(), "servers": {Type: "integer"}, "evidence_sha256": str(), "resolved_at": timestamp(), "reopened_at": timestamp(),
+		}, "state", "version", "servers", "evidence_sha256", "resolved_at"),
+		"state":  {Type: "string", Enum: []string{"waiting", "accepted", "escalated", "handed_off", "exhausted", "changed"}},
+		"due_at": timestamp(), "decided_at": timestamp(), "actor": str(), "responder": str(), "assigned_to_you": {Type: "boolean"}, "next_id": str(), "accepted_at": timestamp(),
+	}, "state", "due_at")
 	notification := object(map[string]*Schema{
-		"id": str(), "tenant_id": uuid(), "destination": str(), "kind": str(),
+		"approval": object(map[string]*Schema{
+			"request_id": uuid(), "status": {Type: "string", Enum: []string{"pending", "approved", "denied", "expired", "superseded", "consumed"}},
+			"expires_at": timestamp(), "resource_id": str(), "resource_kind": str(), "action": str(), "resource_name": str(), "operation": str(),
+		}, "request_id", "status", "expires_at", "resource_id", "resource_kind", "action"),
+		"response": ref("ExpiryResponse"),
+		"id":       str(), "tenant_id": uuid(), "destination": str(), "kind": str(),
 		"identity_id": uuid(), "operation_id": str(),
 		"rotation_run_id": uuid(), "renewal_job_id": {Type: "integer", Format: "int64"}, "renewal_attempt": {Type: "integer", Description: "Historical failed host-job attempt; separate from notification delivery attempts."},
 		"certificate_fingerprint": str(), "deployment_receipt_id": uuid(),
@@ -4033,28 +4699,81 @@ func componentSchemas() map[string]*Schema {
 		"routing_policy_id": str(), "threshold_days": {Type: "integer"},
 		"owner_id": uuid(), "owner_name": str(), "owner_email": str(),
 		"escalation_recipients": {Type: "array", Items: ref("AlertRecipient")},
-		"status":                {Type: "string", Enum: []string{"pending", "sent", "dead", "read"}},
-		"attempts":              {Type: "integer"}, "last_error": str(), "idempotency_key": str(),
-		"created_at": timestamp(), "delivered_at": timestamp(), "read_at": timestamp(),
-		"deliveries": {Type: "array", Items: ref("NotificationDelivery"), Description: "Successful channel receipts for this exact command, included on notification detail reads. Current policy changes do not rewrite historical receipts."},
+		"has_retry_history":     {Type: "boolean", Description: "A manual retry was recorded for this notification. Reviewing the event requires audit:read. This does not confirm delivery."},
+		"status":                {Type: "string", Enum: []string{"pending", "sent", "dead", "read", "canceled"}, Description: "canceled: not sent on purpose, for example because the approval it asked for was answered first."},
+		"attempts":              {Type: "integer", Description: "Delivery attempts. A notice that waits for a channel shows 0: nothing was tried."},
+		"waiting_for_channel":   {Type: "boolean", Description: "The notice is pending because this installation has no notification channel. It goes out once a channel is set up under Notifications."},
+		"last_error":            str(), "idempotency_key": str(),
+		"failure_channel": {Type: "string", Description: "The channel that failed on the last attempt."},
+		"failure_target":  {Type: "string", Description: "The host and port the installation is set to use for that channel. Never an address with a path, a token or an answer body."},
+		"failure_detail":  {Type: "string", Description: "The short code the receiver answered with, such as SMTP 550 or HTTP 503."},
+		"created_at":      timestamp(), "delivered_at": timestamp(), "read_at": timestamp(),
+		"site_closed":         {Type: "boolean", Description: "A warning about a site that was taken out of service. Nothing more is asked or sent about it, and it stays in the history."},
+		"certificate_renewed": {Type: "boolean", Description: "An expiry notice whose certificate a newer certificate has replaced. It no longer needs attention."},
+		"recovered":           {Type: "boolean", Description: "A renewal-failure notice whose identity was deployed again after it. The incident ended: it no longer needs attention and stays in the history."},
+		"deliveries":          {Type: "array", Items: ref("NotificationDelivery"), Description: "Successful channel receipts for this exact command, included on notification detail reads. Current policy changes do not rewrite historical receipts."},
 	}, "id", "tenant_id", "destination", "status", "attempts", "created_at")
 	notificationChannel := object(map[string]*Schema{
-		"id":                  str(),
-		"channel_type":        str(),
-		"label":               str(),
-		"category":            str(),
-		"configured":          {Type: "boolean"},
-		"enabled":             {Type: "boolean"},
-		"delivery":            str(),
-		"description":         str(),
-		"source":              str(),
-		"endpoint_configured": {Type: "boolean"},
-		"credential_ref":      str(),
-		"secret_handling":     str(),
+		"updated_at":                 timestamp(),
+		"id":                         str(),
+		"channel_type":               str(),
+		"label":                      str(),
+		"category":                   str(),
+		"configured":                 {Type: "boolean"},
+		"enabled":                    {Type: "boolean"},
+		"delivery":                   str(),
+		"description":                str(),
+		"source":                     str(),
+		"endpoint_configured":        {Type: "boolean"},
+		"server_fallback_configured": {Type: "boolean", Description: "For workspace channels, whether deleting this override would restore a server-configured destination of the same family. No destination address is disclosed."},
+		"credential_ref":             str(),
+		"secret_handling":            str(),
+		"delivery_problem": object(map[string]*Schema{
+			"class":             {Type: "string", Description: "Where the exchange stopped: a closed class such as notification_mail_unreachable."},
+			"target":            {Type: "string", Description: "The host and port the installation is set to use. Never an address with a path, a token or an answer body."},
+			"detail":            {Type: "string", Description: "The short code the receiver answered with, such as SMTP 550 or HTTP 503."},
+			"since":             timestamp(),
+			"failures":          {Type: "integer", Description: "The most attempts any waiting notice has had."},
+			"waiting":           {Type: "integer", Description: "How many notices wait for this channel."},
+			"last_delivered_at": timestamp(),
+		}, "class", "since", "failures", "waiting"),
 	}, "id", "label", "category", "configured", "enabled", "delivery")
+	homeCount := object(map[string]*Schema{
+		"count":         {Type: "integer"},
+		"first_ends_at": timestamp(),
+	}, "count")
+	homeAttention := object(map[string]*Schema{
+		"ended_served":            ref("HomeCount"),
+		"renewals_failed":         {Type: "integer", Description: "Sites whose renewal failed."},
+		"renewals_held":           {Type: "integer", Description: "Sites whose renewal is on hold."},
+		"revocation_lists_failed": {Type: "integer", Description: "Certificate authorities whose newest revocation list could not be published and will not be tried again."},
+		"refused_certificates":    {Type: "array", Description: "Identities whose CA sent a certificate that the rule refuses, waiting for a person.", Items: object(map[string]*Schema{"identity_id": uuid(), "detail": str()}, "identity_id", "detail")},
+		"installations_refused": {Type: "array", Description: "Sites whose certificate an agent could not install, the longest waiting first.", Items: object(map[string]*Schema{
+			"identity_id": uuid(), "name": str(), "destination": str(), "renewal": {Type: "boolean"}, "detail": str(), "at": timestamp(),
+			"ended": {Type: "boolean"}, "next_attempt_at": timestamp(), "question": {Type: "boolean"}, "destination_certificate": ref("EndpointDestinationCertificate"),
+			"not_signed": {Type: "boolean"}, "unavailable_ca": str(),
+		}, "identity_id", "name", "destination", "renewal", "detail", "at", "ended")},
+		"installations_unconfirmed": {Type: "integer", Description: "Sites whose installed certificate no check has found at its listener yet."},
+		"deliveries_failed":         {Type: "integer", Description: "Sites whose first delivery to their destination failed, so nothing is installed."},
+		"revoked_served":            {Type: "integer", Description: "Sites that still serve a revoked certificate that needs replacing."},
+		"renewals_waiting":          {Type: "array", Description: "Sites whose certificate is queued or running and waits for an agent that does not answer or will not install it.", Items: ref("RenewalWait")},
+		"agents_to_replace": {Type: "array", Description: "Sites whose renewal keeps failing until the old agent on their host is replaced, the certificate that ends first before the others.", Items: object(map[string]*Schema{
+			"identity_id": uuid(), "name": str(), "agent_name": str(), "agent_release": str(), "ends_at": timestamp(),
+		}, "identity_id", "name", "agent_name", "agent_release", "ends_at")},
+		"old_agents": object(map[string]*Schema{
+			"count": {Type: "integer"}, "names": {Type: "array", Items: str(), Description: "The first of them, by name."},
+			"ends_at": {Type: "string", Format: "date-time", Description: "When their agent CA certificate ends."},
+		}, "count", "names", "ends_at"),
+		"owners_lapsed": {Type: "integer", Description: "Owner records whose confirmation ended. Left out when the reader may not read owners."},
+		"lapsed_sites":  {Type: "integer", Description: "Sites in service that those owner records stand for."},
+		"rules_ending": {Type: "array", Description: "Certificate rules that end within 14 days, the soonest first, with the identities in service that follow each. Left out when the reader may not read rules.", Items: object(map[string]*Schema{
+			"name": str(), "ends_at": timestamp(), "identities": {Type: "integer"},
+		}, "name", "ends_at", "identities")},
+		"ownership_lapse_stops_renewal": {Type: "boolean", Description: "Whether nothing of a lapsed owner record's sites is renewed, or they renew and a person is asked again."},
+	}, "ownership_lapse_stops_renewal")
 	notificationChannelReq := object(map[string]*Schema{
-		"id":             str(),
-		"channel_type":   str(),
+		"id":             {Type: "string", Enum: tenantFamilies(), Description: "The channel's family. A tenant has one channel per family, so the id is the family and equals channel_type."},
+		"channel_type":   {Type: "string", Enum: tenantFamilies(), Description: "The channel's family. It equals id."},
 		"label":          str(),
 		"endpoint_url":   str(),
 		"credential_ref": str(),
@@ -4240,8 +4959,10 @@ func componentSchemas() map[string]*Schema {
 	codeSigningIdentity := object(map[string]*Schema{
 		"operation_id": str(), "mode": {Type: "string", Enum: []string{"managed", "keyless"}},
 		"status": str(), "request_hash": str(),
-		"transparency":       {Type: "string", Enum: []string{"verified", "pending", "failed", "not-published"}},
-		"transparency_error": str(), "last_error": str(),
+		"transparency":       {Type: "string", Enum: []string{"verified", "pending", "failed", "not-published", "not_logged"}},
+		"transparency_error": str(), "transparency_hint": str(), "last_error": str(),
+		"key_id": str(), "artifact_type": str(), "algorithm": str(), "digest": {Type: "string", Description: "the signed digest in hex"},
+		"requested_by": str(), "approved_by": {Type: "array", Items: str()}, "approved_at": timestamp(), "artifact_name": str(), "certificate_serial": str(),
 		"created_at": timestamp(), "updated_at": timestamp(),
 	}, "operation_id", "mode", "status", "request_hash", "transparency", "created_at", "updated_at")
 	// P9-L2: a signing operation's recorded Rekor entry and its cosign bundle.
@@ -4251,10 +4972,12 @@ func componentSchemas() map[string]*Schema {
 		"cosign_bundle": {Type: "string", Description: "the bundle document stock cosign reads: the signature and its Rekor bundle (cosign attach signature --rekor-response, cosign verify-blob --bundle)"},
 	}, "operation_id", "entry_uuid", "log_index", "log_id", "integrated_time", "recorded_at", "cosign_bundle")
 	codeSigningIdentityList := object(map[string]*Schema{
-		"items": {Type: "array", Items: ref("CodeSigningIdentity")},
-		"total": {Type: "integer"}, "verified_count": {Type: "integer"},
+		"enabled": {Type: "boolean", Description: "False while code signing is off in the server's settings, so that nothing can be signed."},
+		"items":   {Type: "array", Items: ref("CodeSigningIdentity")},
+		"total":   {Type: "integer"}, "verified_count": {Type: "integer"},
 		"not_published_count": {Type: "integer"},
-	}, "items", "total", "verified_count", "not_published_count")
+		"failed_count":        {Type: "integer", Description: "Operations that failed or whose transparency entry failed, counted over every operation."},
+	}, "enabled", "items", "total", "verified_count", "not_published_count", "failed_count")
 	// B-2: observed SSH key locations and standing grants. Key inventory does
 	// not prove whether a host trusts or serves a CA-signed certificate.
 	sshFleetHost := object(map[string]*Schema{
@@ -4314,7 +5037,22 @@ func componentSchemas() map[string]*Schema {
 	// B-5: running build, uptime, signer topology, and spine reachability.
 	systemDependency := object(map[string]*Schema{
 		"name": str(), "ready": {Type: "boolean"}, "error": str(),
-	}, "name", "ready")
+		"state": {Type: "string", Enum: []string{"ok", "degraded", "failed"}, Description: "Only failed takes the server out of rotation."},
+		"since": timestamp(), "title": str(), "stops": str(), "advice": str(), "guide": str(),
+		"in_readiness": {Type: "boolean", Description: "Whether the check is part of the answer that a load balancer reads."},
+	}, "name", "ready", "in_readiness")
+	systemExtension := object(map[string]*Schema{
+		"name": str(), "kind": {Type: "string", Enum: []string{ExtensionConnector, ExtensionCertificateAuthority, ExtensionDNS}},
+		"version": str(), "digest": str(), "publisher": str(),
+		"rights": {Type: "array", Items: str()}, "limits": {Type: "array", Items: str()},
+	}, "name", "kind", "version", "digest", "publisher", "rights")
+	systemRegionPeer := object(map[string]*Schema{
+		"id": str(), "region": str(), "reachable": {Type: "boolean"},
+		"behind_records": {Type: "integer"}, "behind_seconds": {Type: "integer"},
+		"last_import_at": timestamp(), "problem": str(), "problem_since": timestamp(),
+		"held": {Type: "array", Items: object(map[string]*Schema{"tenant_id": str(), "reason": str(), "since": timestamp(), "from_record": {Type: "integer"}},
+			"tenant_id", "reason", "from_record")},
+	}, "id", "reachable", "behind_records", "behind_seconds", "held")
 	idempotencyResultProtection := object(map[string]*Schema{
 		"state":       {Type: "string", Enum: []string{"unavailable", "empty", "ready_for_ratchet", "partial", "failed", "recovery_required", "complete"}},
 		"fleet_ready": {Type: "boolean"}, "sealed_only_floor": {Type: "boolean"},
@@ -4390,15 +5128,42 @@ func componentSchemas() map[string]*Schema {
 		"recovery": str(),
 	}, "served", "protection_mode", "state", "progress_completed", "progress_total", "retryable", "legacy_history_exposure", "last_transition_evidence_refs", "local_wrapper_zero_egress", "remote_wrapper_state", "recovery")
 	systemReadout := object(map[string]*Schema{
-		"version": str(), "commit": str(), "build_date": str(), "go_version": str(),
+		"recording_notices": {Type: "array", Items: str()}, "version": str(), "commit": str(), "build_date": str(), "go_version": str(),
 		"started_at": timestamp(), "uptime_seconds": {Type: "integer"},
 		"signer_mode":           {Type: "string", Enum: []string{"child", "external", "none"}},
 		"deployment_key_loaded": {Type: "boolean", Description: "Whether this control plane opened a deployment encryption key wrapper."},
+		"ready":                 {Type: "boolean", Description: "What GET /readyz answers now. Absent when it could not be found out."},
+		"own_organization_only": {Type: "boolean", Description: "The installation serves other organizations too, and their state is left out."},
+		"region":                {Type: "array", Description: "The installations that this one copies records from.", Items: ref("SystemRegionPeer")},
+		"extensions":            {Type: "array", Description: "The modules that this server admitted at its start.", Items: ref("SystemExtension")},
 		"fips_module_active":    {Type: "boolean"},
 		"dependencies":          {Type: "array", Items: ref("SystemDependency")},
 		"idempotency_results":   ref("IdempotencyResultProtectionReadout"),
 		"deployment":            ref("DeploymentTriState"),
+		"replica":               ref("SystemReplica"),
+		"connections":           {Type: "array", Description: "The control plane's own connections (web and API, agents, signer), how each is protected and when its certificates end.", Items: ref("SystemConnection")},
+		"unbounded_logins": {Type: "array", Description: "Machine login methods that accept every subject of their issuer. Set bound_subjects or bound_claims on them.",
+			Items: object(map[string]*Schema{"method": str(), "issuer": str()}, "method", "issuer")},
+		"approver_gaps": {Type: "array", Items: str(), Description: "Where a second person decides: the requests for which the organization has too few people, one sentence each."},
+		"silent_sign_ins": {Type: "object", Description: "Open sessions whose identity provider or directory gives no answer, and since when. Absent while every source answers.",
+			Properties: map[string]*Schema{"sessions": {Type: "integer"}, "since": timestamp()}, Required: []string{"sessions", "since"}},
 	}, "version", "commit", "build_date", "go_version", "started_at", "uptime_seconds", "signer_mode", "fips_module_active", "dependencies", "idempotency_results")
+	systemConnection := object(map[string]*Schema{
+		"name":                   {Type: "string", Enum: []string{ConnectionAPI, ConnectionAgents, ConnectionSigner}},
+		"protection":             {Type: "string", Enum: []string{ProtectionTLS, ProtectionMutualTLS, ProtectionLocalSocket, ProtectionNone, ProtectionOff}, Description: "none means plain text; off means this deployment does not serve the connection."},
+		"minimum_version":        {Type: "string", Description: "Lowest TLS version the web and API listener accepts."},
+		"certificate_source":     {Type: "string", Enum: []string{CertificateBuiltIn, CertificateFromFiles}},
+		"issuer":                 {Type: "string", Description: "Name on the certificate authority behind the connection."},
+		"certificate_expires_at": timestamp(),
+		"issuer_expires_at":      timestamp(),
+	}, "name", "protection")
+	systemReplica := object(map[string]*Schema{
+		"name":            {Type: "string", Description: "The control plane that answered: its host name and listener port."},
+		"leads":           {Type: "boolean", Description: "Whether it runs the scheduled and background work now. Every replica serves requests."},
+		"leader_election": {Type: "boolean", Description: "Whether the replicas of this deployment elect a leader."},
+		"leader":          {Type: "string", Description: "The replica that leads. Absent for a few seconds after a leader stopped."},
+		"leader_since":    timestamp(),
+	}, "name", "leads", "leader_election")
 	// B-1: bounded worker-pool pressure (AN-7) as served telemetry.
 	bulkheadPool := object(map[string]*Schema{
 		"name": str(), "workers": {Type: "integer"}, "capacity": {Type: "integer"},
@@ -4411,7 +5176,7 @@ func componentSchemas() map[string]*Schema {
 	}, "served", "pools")
 	rotationRun := object(map[string]*Schema{
 		"id": uuid(), "tenant_id": uuid(), "identity_id": uuid(), "outbox_id": {Type: "integer"},
-		"status":  {Type: "string", Enum: []string{"running", "succeeded", "failed", "cancelled"}, Description: "Canceled means retained identity revocation or retirement stopped queued issuance work; it does not undo an external effect."},
+		"status":  {Type: "string", Enum: []string{"running", "succeeded", "failed", "waiting", "cancelled"}, Description: "Waiting means the new certificate is not at its destination yet and is delivered again by itself. Canceled means retained identity revocation or retirement stopped queued issuance work; it does not undo an external effect."},
 		"trigger": str(), "reason": str(), "predecessor_fingerprint": str(),
 		"successor_fingerprint": str(), "rollback_ref": str(), "error": str(),
 		"idempotency_key": str(), "created_at": timestamp(), "updated_at": timestamp(),
@@ -4431,13 +5196,17 @@ func componentSchemas() map[string]*Schema {
 	}, "status", "renew_before", "renew_before_seconds", "alert_before", "alert_before_seconds", "interval", "interval_seconds", "ari_first", "maintenance_window_status")
 	lifecycleAutomationSummary := object(map[string]*Schema{
 		"monitored": {Type: "integer"}, "due_now": {Type: "integer"}, "renewal_failed": {Type: "integer"},
-		"outbox_pending": {Type: "integer"}, "outbox_processing": {Type: "integer"}, "outbox_failed": {Type: "integer"},
-	}, "monitored", "due_now", "renewal_failed", "outbox_pending", "outbox_processing", "outbox_failed")
+		"installations_unconfirmed": {Type: "integer", Description: "Sites whose installed certificate no check has found, other than failed renewals."},
+		"deliveries_failed":         {Type: "integer", Description: "Sites whose first delivery to their destination failed, so nothing is installed."},
+		"outbox_pending":            {Type: "integer"}, "outbox_processing": {Type: "integer"}, "outbox_failed": {Type: "integer"},
+	}, "monitored", "due_now", "renewal_failed", "installations_unconfirmed", "deliveries_failed", "outbox_pending", "outbox_processing", "outbox_failed")
 	lifecycleAutomationItem := object(map[string]*Schema{
 		"identity_id": uuid(), "identity_name": str(), "identity_status": str(),
 		"owner_id": uuid(), "owner_name": str(), "certificate_id": uuid(), "not_after": timestamp(),
-		"due": {Type: "boolean"}, "renewal_source": {Type: "string", Enum: []string{"ari", "fixed_deadline", "not_due", "in_flight", "target_conflict", "unverified_delivery"}},
-		"reason": str(), "latest_run_id": uuid(), "latest_run_status": str(), "rollback_ref": str(),
+		"due": {Type: "boolean"}, "renewal_source": {Type: "string", Enum: []string{"ari", "fixed_deadline", "revoked", "not_due", "in_flight", "target_conflict", "unverified_delivery", "delivery_waiting", "paused_by_operator_rollback"}},
+		"reason": str(), "rule_name": str(), "rule_ends_at": {Type: "string", Format: "date-time"}, "rule_ends_before_renewal": {Type: "boolean"},
+		"planned_renewal_at": timestamp(), "planned_renewal_because": str(), "next_attempt_at": timestamp(),
+		"latest_run_id": uuid(), "latest_run_status": str(), "rollback_ref": str(),
 		"blockers": {Type: "array", Items: str()},
 	}, "identity_id", "identity_name", "identity_status", "owner_id", "owner_name", "certificate_id", "due", "renewal_source", "reason", "blockers")
 	lifecycleAutomationControl := object(map[string]*Schema{
@@ -4495,12 +5264,14 @@ func componentSchemas() map[string]*Schema {
 	}, "certificate_id", "subject", "issuer", "not_before", "not_after", "validity_days", "scope", "max_days_at_issuance", "exceeds_maximum_at_issuance", "automation", "deployment", "steps")
 	validityProfileStep := object(map[string]*Schema{
 		"effective": date(), "max_days": integer(), "flagged": boolean(),
-		"reason": {Type: "string", Enum: []string{"no_validity_ceiling", "requested_validity_exceeds_maximum"}},
+		"reason": {Type: "string", Enum: []string{"no_validity_ceiling", "requested_validity_exceeds_maximum", "default_validity_exceeds_maximum"}},
 	}, "effective", "max_days", "flagged")
 	validityProfile := object(map[string]*Schema{
 		"name": str(), "version": integer(), "public_tls": boolean(), "server_auth": boolean(),
 		"max_validity": str(), "requested_days": integer(),
-		"steps": {Type: "array", Items: ref("ValidityReadinessProfileStep")},
+		"default_validity": {Type: "string", Description: "The lifetime a request that names none gets, as written; omitted when the profile sets none."},
+		"default_days":     {Type: "integer", Description: "default_validity in days; omitted when the profile sets none."},
+		"steps":            {Type: "array", Items: ref("ValidityReadinessProfileStep")},
 	}, "name", "version", "public_tls", "server_auth", "max_validity", "requested_days", "steps")
 	validityReport := object(map[string]*Schema{
 		"requirements": ref("ValidityReadinessRequirements"), "generated_at": timestamp(),
@@ -4529,7 +5300,7 @@ func componentSchemas() map[string]*Schema {
 		"subject":   str(),
 		"algorithm": str(),
 		"key_bits":  {Type: "integer"},
-		"exposures": {Type: "array", Items: &Schema{Type: "string", Enum: []string{"distrusted", "weak", "quantum_vulnerable", "out_of_policy"}}},
+		"exposures": {Type: "array", Items: &Schema{Type: "string", Enum: []string{"distrusted", "weak", "quantum_vulnerable", "out_of_policy", "unknown_algorithm"}}},
 		"reasons":   {Type: "array", Items: str()},
 		"distrust":  object(map[string]*Schema{"entry": str(), "how": str()}, "entry", "how"),
 		"dependents": object(map[string]*Schema{
@@ -4555,9 +5326,10 @@ func componentSchemas() map[string]*Schema {
 		"cnsa_2_0": {Type: "string", Description: "What the report does not encode for national security systems."},
 		"summary": object(map[string]*Schema{
 			"items": {Type: "integer"}, "distrusted": {Type: "integer"}, "weak": {Type: "integer"}, "quantum_vulnerable": {Type: "integer"},
-			"replace_now": {Type: "integer"}, "deprecated": {Type: "integer"}, "upcoming": {Type: "integer"},
+			"unknown_algorithm": {Type: "integer", Description: "Keys whose algorithm could not be read; not counted as quantum-vulnerable or weak."},
+			"replace_now":       {Type: "integer"}, "deprecated": {Type: "integer"}, "upcoming": {Type: "integer"},
 			"with_plan": {Type: "integer"}, "without_plan": {Type: "integer"},
-		}, "items", "distrusted", "weak", "quantum_vulnerable", "replace_now", "deprecated", "upcoming", "with_plan", "without_plan"),
+		}, "items", "distrusted", "weak", "quantum_vulnerable", "unknown_algorithm", "replace_now", "deprecated", "upcoming", "with_plan", "without_plan"),
 		"items":       {Type: "array", Items: ref("CryptoRiskItem")},
 		"truncated":   {Type: "boolean", Description: "More keys qualified than the report lists; the summary and changes count every key."},
 		"input_limit": {Type: "string", Description: "Which inputs were read only in part."},
@@ -4651,25 +5423,31 @@ func componentSchemas() map[string]*Schema {
 	}, "sequence", "event_id", "type", "at", "hash")
 	assuranceRecord := object(map[string]*Schema{
 		"format": {Type: "string", Enum: []string{"trstctl.credential-assurance-record/v1"}}, "tenant_id": uuid(), "generated_at": timestamp(),
-		"credential":             ref("AssuranceCredential"),
-		"discovery":              {Type: "array", Items: ref("AssuranceDiscovery")},
-		"owner":                  {OneOf: []*Schema{ref("AssuranceOwner"), {Type: "null"}}, Description: "null when the certificate has no recorded owner"},
-		"issuance":               ref("AssuranceIssuance"),
-		"deployments":            {Type: "array", Items: ref("AssuranceDeployment")},
-		"verifications":          {Type: "array", Items: ref("AssuranceVerification")},
-		"external_observations":  {Type: "array", Items: ref("AssuranceExternalObservation")},
-		"renewals":               ref("AssuranceRenewals"),
-		"revocation":             {OneOf: []*Schema{ref("AssuranceRevocation"), {Type: "null"}}, Description: "null while the certificate is not revoked"},
-		"audit":                  {Type: "array", Items: ref("AssuranceAuditReference")},
+		"credential":            ref("AssuranceCredential"),
+		"discovery":             {Type: "array", Items: ref("AssuranceDiscovery")},
+		"owner":                 {OneOf: []*Schema{ref("AssuranceOwner"), {Type: "null"}}, Description: "null when the certificate has no recorded owner"},
+		"issuance":              ref("AssuranceIssuance"),
+		"deployments":           {Type: "array", Items: ref("AssuranceDeployment")},
+		"verifications":         {Type: "array", Items: ref("AssuranceVerification")},
+		"external_observations": {Type: "array", Items: ref("AssuranceExternalObservation")},
+		"renewals":              ref("AssuranceRenewals"),
+		"revocation":            {OneOf: []*Schema{ref("AssuranceRevocation"), {Type: "null"}}, Description: "null while the certificate is not revoked"},
+		"audit":                 {Type: "array", Items: ref("AssuranceAuditReference")},
+		"ordered_rollouts": {Type: "array", Description: "The runs of ordered rollouts that this certificate is part of, newest first.", Items: object(map[string]*Schema{
+			"evidence_id": str(), "basis": basis(), "run_id": str(), "rollout": str(), "as": {Type: "string", Enum: []string{"new", "old"}},
+			"step": str(), "status": str(), "started_at": timestamp(), "ended_at": timestamp(), "key_copies": {Type: "integer"},
+		}, "evidence_id", "basis", "run_id", "as", "step", "status", "started_at")},
 		"independently_observed": stageList(), "recorded_only": stageList(), "absent": stageList(),
 		"truncated": {Type: "array", Items: str()},
 	}, "format", "tenant_id", "generated_at", "credential", "discovery", "issuance", "deployments", "verifications", "external_observations", "renewals", "audit", "independently_observed", "recorded_only", "absent", "truncated")
+	assuranceRecord.signedAsIs = true
 	certificateAssuranceRecord := object(map[string]*Schema{
 		"record":        ref("AssuranceRecord"),
 		"signed_record": {Type: "string", Description: "Compact JWS over the record's exact bytes under the trstctl.audit-evidence/credential-assurance-record/v1 artifact domain; verify it with the audit JWK set you pinned"},
 		"record_sha256": str(),
 		"public_jwks":   {Type: "object", Description: "The signer's public JWK set, for convenience; an offline verifier pins its own copy"},
 		"rendering":     {Type: "string", Description: "Markdown rendering of the signed record"},
+		"requester":     {Type: "string", Description: "Who asked for the issuance that was approved, for a reader; it repeats record.issuance.approval.requester outside the signed record"},
 	}, "record", "signed_record", "record_sha256", "public_jwks", "rendering")
 	observerRequest := object(map[string]*Schema{
 		"name":           {Type: "string", Description: "letters, digits, spaces, dots, dashes or underscores; unique in the tenant"},
@@ -4784,8 +5562,31 @@ func componentSchemas() map[string]*Schema {
 		"issuer_id": uuid(), "replacement_authority_id": uuid(),
 		"mode":   {Type: "string", Enum: []string{"live", "game_day"}},
 		"reason": str(), "cohorts": {Type: "array", Items: ref("MigrationRunStartWave")},
-		"rollback_ref": str(),
-	}, "issuer_id", "replacement_authority_id", "mode", "cohorts")
+		"rollback_ref":                  str(),
+		"group_by":                      {Type: "string", Enum: []string{groupByHost, groupByOwner}, Description: "for an own CA without cohorts: propose one group for each host or owner"},
+		"first_identity_ids":            {Type: "array", Items: uuid(), Description: "for an own CA without cohorts: the services of the first group; one service when left out"},
+		"confirm_groups":                {Type: "boolean", Description: "for an own CA without cohorts: hold every proposed group after the first until a person resumes the run"},
+		"trust_anchor_path":             {Type: "string", Description: "for an own CA: where a host that does not trust the new root yet writes it"},
+		"accept_untrusted_hosts_reason": {Type: "string", Description: "for an own CA: why the run starts although a listed host does not trust the new root; without it such a run is refused"},
+		"sites_after":                   {Type: "string", Description: "for a preview: list sites after this one, as next_sites_after answered"},
+		"unmovable_after":               {Type: "string", Description: "for a preview: list certificates that cannot move after this one"},
+		"trusting_after":                {Type: "string", Description: "for a preview: list hosts that trust the CA after this one"},
+	}, "issuer_id", "replacement_authority_id", "mode")
+	fleetCAReferenceSchema := object(map[string]*Schema{"id": uuid(), "name": str(), "status": str()}, "id", "name", "status")
+	fleetSiteSchema := object(map[string]*Schema{
+		"identity_id": uuid(), "name": str(), "owner_id": uuid(), "owner_name": str(), "agent_id": uuid(), "host_name": str(),
+		"service": str(), "serial": str(), "ca_name": str(), "movable": {Type: "boolean"}, "reason": str(),
+	}, "identity_id", "name", "service", "serial", "ca_name", "movable")
+	fleetUnmovableSchema := object(map[string]*Schema{
+		"certificate_id": uuid(), "names": {Type: "array", Items: str()}, "serial": str(), "ca_name": str(), "where": str(), "action": str(),
+	}, "certificate_id", "names", "serial", "ca_name", "action")
+	fleetRunSiteSchema := object(map[string]*Schema{
+		"identity_id": uuid(), "name": str(), "service": str(), "group": str(),
+		"state": {Type: "string", Enum: []string{fleetSiteWaiting, fleetSiteMoving, fleetSiteMoved, fleetSiteFailed,
+			fleetSiteGoingBack, fleetSiteTakenBack, fleetSiteRestored, fleetSiteRevoked}},
+		"moved_at": timestamp(), "taken_back_at": timestamp(), "revoked_at": timestamp(),
+		"can_take_back": {Type: "boolean"}, "cannot_take_back": str(),
+	}, "identity_id", "name", "service", "group", "state", "can_take_back")
 	fleetReissuancePreview := object(map[string]*Schema{
 		"capability": str(), "ready": {Type: "boolean"}, "effect_free": {Type: "boolean"},
 		"blockers":                  {Type: "array", Items: str()},
@@ -4797,9 +5598,33 @@ func componentSchemas() map[string]*Schema {
 		"outside_calls":             {Type: "array", Items: str()},
 		"signer_calls":              {Type: "integer"},
 		"durable_writes":            {Type: "array", Items: str()},
+		"compromised_ca":            fleetCAReferenceSchema,
+		"authorities_below":         {Type: "array", Items: fleetCAReferenceSchema},
+		"sites":                     {Type: "array", Items: fleetSiteSchema},
+		"unmovable_certificates":    {Type: "array", Items: fleetUnmovableSchema},
+		"trusting_hosts":            {Type: "array", Items: str()},
+		"host_trust": {Type: "array", Description: "Each host whose inventory shows the old CA or the new root, and whether it trusts the new root.", Items: object(map[string]*Schema{
+			"agent_id": uuid(), "host_name": str(), "holds_new_root": {Type: "boolean"},
+			"path":    {Type: "string", Description: "The file that holds the old CA, on a host that does not trust the new root."},
+			"command": {Type: "string", Description: "The command that adds the new root, saved as new-root.pem on that host."},
+		}, "agent_id", "host_name", "holds_new_root")},
+		"new_root_pem": {Type: "string", Description: "The new CA's root certificate, to add to a host by hand."},
+		"cohorts":      {Type: "array", Items: ref("MigrationRunStartWave")},
+		"counts": object(map[string]*Schema{
+			"certificates": {Type: "integer"}, "sites": {Type: "integer"}, "movable_sites": {Type: "integer"},
+			"hosts": {Type: "integer"}, "trusting_hosts": {Type: "integer"}, "unmovable_certificates": {Type: "integer"},
+		}, "certificates", "sites", "movable_sites", "hosts", "trusting_hosts", "unmovable_certificates"),
+		"sites_per_run":             {Type: "integer", Description: "how many services one run carries"},
+		"sites_left_for_later_runs": {Type: "integer"},
+		"next_sites_after":          str(), "next_unmovable_after": str(), "next_trusting_after": str(),
 	}, "capability", "ready", "effect_free", "blockers", "exact_trust_store_ids", "exact_trust_hosts", "affected_identity_ids", "outside_calls", "signer_calls", "durable_writes")
 	fleetReissuanceActionReq := object(map[string]*Schema{
 		"reason": str(), "rollback_ref": str(),
+	})
+	fleetReissuanceTakeBackReq := object(map[string]*Schema{
+		"reason": str(), "rollback_ref": str(),
+		"identity_ids": {Type: "array", Items: uuid(), Description: "the services to take back; or name a group"},
+		"group":        {Type: "string", Description: "take back every moved service of this group"},
 	})
 	serviceNowTicketReq := object(map[string]*Schema{
 		"instance_url":           str(),
@@ -4812,7 +5637,12 @@ func componentSchemas() map[string]*Schema {
 		"impact":                 str(),
 		"correlation_id":         str(),
 		"allow_private_endpoint": {Type: "boolean"},
+		"certificate_id":         {Type: "string", Description: "the certificate the ticket is about; the console shows the ticket there"},
+		"incident_id":            {Type: "string", Description: "the incident the ticket is about"},
 	}, "instance_url", "token_ref", "short_description")
+	serviceNowTicketCloseReq := object(map[string]*Schema{
+		"close_notes": {Type: "string", Description: "What to write on the ticket when it is resolved. The instance, table and credential are those the ticket was opened with."},
+	}, "close_notes")
 	responseIntegrationDestinationReq := object(map[string]*Schema{
 		"id":                     str(),
 		"provider":               {Type: "string", Enum: []string{"splunk", "jira", "slack", "servicenow"}},
@@ -4827,6 +5657,7 @@ func componentSchemas() map[string]*Schema {
 		"private_egress_cidrs":   {Type: "array", Items: str()},
 	}, "provider")
 	responseIntegrationDispatchReq := object(map[string]*Schema{
+		"certificate_id":     {Type: "string", Description: "the certificate the dispatch is about; its tickets show there"},
 		"incident_id":        str(),
 		"remediation_run_id": str(),
 		"title":              str(),
@@ -4843,6 +5674,7 @@ func componentSchemas() map[string]*Schema {
 		"status":          str(),
 		"outbox_id":       {Type: "integer"},
 		"idempotency_key": str(),
+		"ticket_id":       {Type: "string", Description: "the ticket a ServiceNow or Jira destination opens; close it by this ID"},
 	}, "id", "provider", "destination", "status", "outbox_id", "idempotency_key")
 	responseIntegrationDispatch := object(map[string]*Schema{
 		"id":              str(),
@@ -4855,8 +5687,10 @@ func componentSchemas() map[string]*Schema {
 	role := object(map[string]*Schema{
 		"name": str(), "permissions": {Type: "array", Items: str()},
 		"description": str(), "custom": {Type: "boolean", Description: "true for a role the tenant defined"},
+		"holders": {Type: "integer", Description: "For a custom role: how many members hold it now."},
 	}, "name", "permissions")
 	tenantCustomRoleRequest := object(map[string]*Schema{
+		"reason":      {Type: "string", Description: "Why, where a second person decides a change that lets the holders of the role decide requests or administer."},
 		"description": {Type: "string", Description: "at most 512 characters"},
 		"permissions": {Type: "array", Items: str(), Description: "one or more permissions you hold, from the custom role vocabulary"},
 	}, "permissions")
@@ -4890,23 +5724,60 @@ func componentSchemas() map[string]*Schema {
 		"display_name": str(), "email": str(), "roles": {Type: "array", Items: str()}, "source": str(),
 		"scim_identity": {Type: "object", Description: "Required when source is scim: an operator-verified binding whose selected userName or externalId exactly equals the member subject; SCIM cannot adopt a local member itself.",
 			Properties: scimMemberBinding.Properties, Required: scimMemberBinding.Required},
+		"reason": {Type: "string", Description: "Why the roles change. Required where a second person decides the grant of a role that decides requests or administers."},
 	}, "roles")
+	memberProfileReq := object(map[string]*Schema{
+		"display_name": str(), "email": {Type: "string", Description: "one plain mail address, or empty to remove it"},
+	}, "display_name", "email")
+	ssoPerson := object(map[string]*Schema{
+		"subject": str(), "display_name": str(), "email": str(),
+		"method":             {Type: "string", Description: "How the person signed in: oidc, saml, ldap, kerberos or ntlm."},
+		"roles":              {Type: "array", Items: str(), Description: "The roles of the last sign-in."},
+		"roles_from":         {Type: "string", Enum: []string{"group_rule", "member_record"}, Description: "Whether the roles came from a group rule or from a member record."},
+		"first_signed_in_at": timestamp(), "last_signed_in_at": timestamp(),
+		"has_open_session":  {Type: "boolean", Description: "Whether the person has a browser session that is still open."},
+		"access_removed":    {Type: "boolean", Description: "Whether an administrator removed the person's access; they then hold no roles when they sign in again."},
+		"provider_asked_at": {Type: "string", Format: "date-time", Description: "When the identity provider or directory was last asked about the person. Absent for somebody nobody has asked about."},
+		"provider_answer":   {Type: "string", Enum: []string{"yes", "refused", "expired", "silent", "not_possible"}, Description: "What it said: yes; refused (deleted, switched off, session ended or no access); expired (the sign-in there reached its own end); silent (no answer, which is not a no); not_possible (it cannot be asked)."},
+		"provider_detail":   {Type: "string", Description: "A sentence about an answer that is not yes."},
+	}, "subject", "display_name", "email", "method", "roles", "roles_from", "first_signed_in_at", "last_signed_in_at", "has_open_session", "access_removed")
+	ssoSessionsEnded := object(map[string]*Schema{"subject": str()}, "subject")
 	offboardMemberReq := object(map[string]*Schema{"reason": str()})
 	offboardMemberResp := object(map[string]*Schema{
 		"member": ref("Member"), "revoked_token_count": {Type: "integer"}, "rotation_evidence": str(),
-	}, "member", "revoked_token_count", "rotation_evidence")
+		"ended": object(map[string]*Schema{
+			"pam_sessions":         {Type: "integer", Description: "Open privileged sessions this call ended."},
+			"ssh_certificates":     {Type: "integer", Description: "Unexpired SSH user certificates this call added to the key revocation list."},
+			"ssh_reach":            ref("SSHRevocationReach"),
+			"approval_requests":    {Type: "integer", Description: "Waiting or approved-but-unused requests this call withdrew."},
+			"emergency_responders": {Type: "integer", Description: "Emergency responder entries this call removed."},
+			"secret_projects":      {Type: "integer", Description: "Memberships of secrets projects this call ended."},
+			"certificate_requests": {Type: "array", Description: "The person's open certificate requests, which this call canceled.", Items: object(map[string]*Schema{"id": str(), "subject": str()}, "id", "subject")},
+		}, "pam_sessions", "ssh_certificates", "approval_requests", "emergency_responders", "secret_projects"),
+	}, "member", "revoked_token_count", "rotation_evidence", "ended")
+	apiTokenEndsSoon := &Schema{Type: "boolean", Description: "Replace the token now: it ends within 14 days, or a quarter of its life if that is shorter. False for a token that was made for less than a week. The answer to a request that uses such a token carries its end in the Trstctl-Token-Expires header."}
 	apiToken := object(map[string]*Schema{
-		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "origin": {Type: "string", Enum: []string{"api", "host_cli"}, Description: "Where the token was minted: api (the served API) or host_cli (trstctl token create on the deployment host, or a token minted by one)."}, "scopes": {Type: "array", Items: str()},
+		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "made_on_host_by": {Type: "string", Description: "The operating-system user who ran the host command that made the token; empty for a token made any other way."}, "made_on_host": {Type: "string", Description: "The host name where that command ran."}, "origin": {Type: "string", Enum: []string{"api", "host_cli"}, Description: "Where the token was minted: api (the served API) or host_cli (trstctl token create on the deployment host, or a token minted by one)."}, "scopes": {Type: "array", Items: str()},
+		"effective_scopes": {Type: "array", Items: str(), Description: "What of the scopes the key can use now; present only when the roles of its person give less, or the key rests."},
+		"rests_because":    {Type: "string", Enum: []string{"sign_in_too_old", "access_ended", "change_pending"}, Description: "Why the key can do nothing now. sign_in_too_old: its person's last sign-in is older than the rule allows, and the key works again after the next one. access_ended: its person's access ended. change_pending: a change to its person's roles is not finished."},
+		"authority_id":     {Type: "string", Description: "The one certificate authority that the token may issue from. Empty for a token without a limit."}, "profile_name": {Type: "string", Description: "The one certificate rule that the token issues under: a request that names no rule gets this one, and a request that names another is refused. Empty for a token without a limit."},
 		"expires_at": timestamp(), "created_at": timestamp(), "revoked_at": timestamp(),
+		"ends_soon":  apiTokenEndsSoon,
 		"revoked_by": str(), "revocation_reason": str(),
-	}, "id", "tenant_id", "subject", "minted_by", "scopes", "created_at")
+		"assistant": {Type: "boolean", Description: "A key for an AI assistant: the assistant interface accepts it and nothing else does."}, "owner_id": {Type: "string", Format: "uuid", Description: "The owner record of the team or person that answers for an assistant key. Empty when the key names none; minted_by is who made it."},
+	}, "id", "tenant_id", "subject", "minted_by", "scopes", "created_at", "ends_soon")
 	apiTokenCreateReq := object(map[string]*Schema{
 		"subject": str(), "scopes": {Type: "array", Items: str()}, "expires_at": timestamp(),
+		"authority_id": {Type: "string", Description: "Limit the token to this certificate authority. Needs profile_name, and the scopes must be exactly certs:issue."},
+		"profile_name": {Type: "string", Description: "Limit the token to issue under this certificate rule. Needs authority_id, and the scopes must be exactly certs:issue."},
+		"assistant":    {Type: "boolean", Description: "Make a key for an AI assistant. Only the assistant interface accepts it: it reads no secret, key or token, decides no approval and changes nothing by itself. subject names the assistant and is recorded as assistant:<subject>. Without expires_at it lasts 90 days."},
+		"owner_id":     {Type: "string", Format: "uuid", Description: "With assistant: the owner record of the team or person that answers for the key."},
 	}, "subject", "scopes")
 	apiTokenCreateResp := object(map[string]*Schema{
-		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "origin": {Type: "string", Enum: []string{"api", "host_cli"}}, "scopes": {Type: "array", Items: str()},
-		"expires_at": timestamp(), "created_at": timestamp(), "token": str(),
-	}, "id", "tenant_id", "subject", "minted_by", "scopes", "created_at", "token")
+		"id": uuid(), "tenant_id": uuid(), "subject": str(), "minted_by": str(), "made_on_host_by": str(), "made_on_host": str(), "origin": {Type: "string", Enum: []string{"api", "host_cli"}}, "scopes": {Type: "array", Items: str()},
+		"authority_id": str(), "profile_name": str(), "assistant": {Type: "boolean"}, "owner_id": uuid(),
+		"expires_at": timestamp(), "ends_soon": apiTokenEndsSoon, "created_at": timestamp(), "token": str(),
+	}, "id", "tenant_id", "subject", "minted_by", "scopes", "created_at", "ends_soon", "token")
 	apiTokenRevokeReq := object(map[string]*Schema{"reason": str()})
 	honeyToken := object(map[string]*Schema{
 		"id": uuid(), "kind": {Type: "string", Enum: []string{"native"}}, "name": str(), "placement": str(), "state": {Type: "string", Enum: []string{"active", "triggered", "revoked"}},
@@ -5109,18 +5980,31 @@ func componentSchemas() map[string]*Schema {
 
 	auditEvent := object(map[string]*Schema{
 		"sequence": {Type: "integer"}, "id": str(), "type": str(),
-		"tenant_id": uuid(), "time": timestamp(), "actor": {Type: "object"}, "data": {Type: "object"}, "hash": str(),
+		"tenant_id": uuid(), "time": timestamp(), "actor": auditActor(), "data": {Type: "object"}, "hash": str(),
 	}, "sequence", "type", "tenant_id", "time")
 	auditReadableEvent := object(map[string]*Schema{
 		"sequence": {Type: "integer", Description: "Tenant-local sequence of the exact immutable event."},
-		"id":       str(), "actor": {Type: "object"}, "data": {Type: "object"},
+		"id":       str(), "actor": auditActor(), "data": {Type: "object"},
 		"sensitive_erased": {Type: "boolean", Description: "Current independent custody verifies erasure; no readable actor or data is returned."},
 	}, "sequence", "id")
 	auditArchivedPrefix := object(map[string]*Schema{
 		"record_count": {Type: "integer", Description: "Tenant-local records retired from the served audit view into signed offline archives."},
 		"chain_head":   str(),
 	}, "record_count", "chain_head")
+	auditAbout := object(map[string]*Schema{
+		"asked":              {Type: "string", Description: "What was asked about."},
+		"matched":            {Type: "string", Description: "What it turned out to be: name, identity, certificate, serial or fingerprint; none when nothing by that text is known."},
+		"rule":               {Type: "string", Description: "The rule that selects a record."},
+		"name":               {Type: "string", Description: "The text records are matched on when a name was asked."},
+		"identifiers":        {Type: "array", Items: str(), Description: "The identity IDs, certificate IDs, fingerprints, serials and target IDs the text resolved to, sorted. Listed up to 100; a larger set is stated by identifier_count and identifiers_digest."},
+		"identifier_count":   {Type: "integer"},
+		"owner_records":      {Type: "array", Items: uuid(), Description: "The owner records that the site's identities had, present and former. Only records about those owner records themselves are selected for them."},
+		"identifiers_digest": {Type: "string", Description: "SHA-256 of the sorted identifiers, one per line."},
+		"cut":                {Type: "array", Items: str(), Description: "Kinds of object (identities, certificates, targets) of which more exist than the selection resolves; the oldest are left out."},
+		"note":               {Type: "string", Description: "What a reader needs to know in words: nothing found, or what was left out."},
+	}, "asked", "matched", "rule", "identifier_count", "identifiers_digest")
 	auditEventList := object(map[string]*Schema{
+		"about":           ref("AuditAbout"),
 		"events":          {Type: "array", Items: ref("AuditEvent")},
 		"readable_events": {Type: "array", Items: ref("AuditReadableEvent"), Description: "Authorized readable details matched by event sequence and ID. They are separate from the immutable signed records."},
 		"count":           {Type: "integer"},
@@ -5175,9 +6059,10 @@ func componentSchemas() map[string]*Schema {
 		"name":         str(),
 		"provider":     {Type: "string", Enum: []string{"splunk-hec", "sentinel", "syslog", "elastic"}},
 		"endpoint_url": str(), "token_ref": str(),
-		"interval_seconds": {Type: "integer"}, "batch_size": {Type: "integer"},
+		"interval_seconds": {Type: "integer", Description: "60 to 86400 (one day)."}, "batch_size": {Type: "integer"},
 		"enabled": {Type: "boolean"}, "allow_private_endpoint": {Type: "boolean"},
 		"private_egress_cidrs": {Type: "array", Items: str()},
+		"reason":               {Type: "string", Description: "Why a feed that is on changes, where a second person decides that: every change except its name and a shorter interval."},
 		"auth_scheme": {Type: "string", Enum: []string{"api_key", "basic", "bearer"},
 			Description: "elastic only (P5-L4): present token_ref's credential as an API key (default), with basic auth (the credential is user:password) or as a bearer token"},
 		"client_cert_ref": {Type: "string",
@@ -5369,15 +6254,16 @@ func componentSchemas() map[string]*Schema {
 		"public_key_der": {Type: "string", Format: "byte"},
 	}, "manifest", "signature", "public_key_der")
 	complianceInventorySummary := object(map[string]*Schema{
-		"certificates":             {Type: "integer"},
-		"crypto_assets":            {Type: "integer"},
-		"discovery_schedules":      {Type: "integer"},
-		"report_schedules":         {Type: "integer"},
-		"enabled_report_schedules": {Type: "integer"},
-		"frameworks_supported":     {Type: "integer"},
-		"report_types_supported":   {Type: "integer"},
-		"inventory_rows":           {Type: "integer"},
-	}, "certificates", "crypto_assets", "discovery_schedules", "report_schedules", "enabled_report_schedules", "frameworks_supported", "report_types_supported", "inventory_rows")
+		"certificates":                    {Type: "integer"},
+		"crypto_assets":                   {Type: "integer"},
+		"crypto_assets_unknown_algorithm": {Type: "integer", Description: "Keys among crypto_assets whose algorithm could not be read."},
+		"discovery_schedules":             {Type: "integer"},
+		"report_schedules":                {Type: "integer"},
+		"enabled_report_schedules":        {Type: "integer"},
+		"frameworks_supported":            {Type: "integer"},
+		"report_types_supported":          {Type: "integer"},
+		"inventory_rows":                  {Type: "integer"},
+	}, "certificates", "crypto_assets", "crypto_assets_unknown_algorithm", "discovery_schedules", "report_schedules", "enabled_report_schedules", "frameworks_supported", "report_types_supported", "inventory_rows")
 	complianceInventoryReport := object(map[string]*Schema{
 		"capability":    str(),
 		"generated_at":  timestamp(),
@@ -5495,11 +6381,38 @@ func componentSchemas() map[string]*Schema {
 		"retention":             str(),
 		"state":                 str(),
 	}, "operation_id", "registration_identity", "retention", "state")
+	policyTryReq := object(map[string]*Schema{
+		"module": str(),
+		"days":   {Type: "integer", Description: "How far back to look. 30 when not given, at most 366."},
+	}, "module")
+	policyTry := object(map[string]*Schema{
+		"module_sha256": str(), "from": timestamp(), "through": timestamp(),
+		"evaluated": {Type: "integer"}, "now_refused": {Type: "integer"}, "now_allowed": {Type: "integer"},
+		"incomplete":       {Type: "integer", Description: "Requests for which some fact was not recorded."},
+		"not_evaluated":    {Type: "integer", Description: "Decisions recorded without their input, which no rule can read again."},
+		"truncated":        {Type: "boolean"},
+		"details_withheld": {Type: "boolean", Description: "Names, people and reasons are left out, because the caller lacks audit:read."},
+		"changed": {Type: "array", Items: object(map[string]*Schema{
+			"at": timestamp(), "action": str(), "actor": str(), "subject": str(), "names": {Type: "array", Items: str()},
+			"was_allowed": {Type: "boolean"}, "would_allow": {Type: "boolean"}, "reason": str(),
+			"missing": {Type: "array", Items: str()},
+		}, "at", "action", "names", "was_allowed", "would_allow", "missing")},
+	}, "module_sha256", "from", "through", "evaluated", "now_refused", "now_allowed", "incomplete", "not_evaluated", "truncated", "changed", "details_withheld")
 	privacyErasureReq := object(map[string]*Schema{
 		"subject":              str(),
 		"reason":               str(),
 		"reviewed_fingerprint": {Type: "string", Description: "request_fingerprint of the review this erasure was read from. Required by the erase route; the review echoes it in normalized_request."},
+		"names":                {Type: "array", Items: str(), Description: "The names of the person that the erasure covers: account name, mail address, identity provider subject, former names. The review finds them and echoes them in normalized_request; send that list back. A review without it finds every name."},
 	}, "subject")
+	privacyPerson := object(map[string]*Schema{
+		"names": {Type: "array", Items: object(map[string]*Schema{
+			"value": str(), "kind": {Type: "string", Enum: []string{"account", "email", "display_name", "identity_provider_subject"}},
+			"found_in": {Type: "array", Items: str()},
+		}, "value", "kind", "found_in"), Description: "Every name the records give this person."},
+		"shared": {Type: "array", Items: object(map[string]*Schema{
+			"value": str(), "kind": str(), "held_by": {Type: "array", Items: str()},
+		}, "value", "kind", "held_by"), Description: "Names of this person that somebody else has too. An erasure leaves them alone."},
+	}, "names", "shared")
 	privacySubjectErasurePreview := object(map[string]*Schema{
 		"capability":               str(),
 		"operation":                str(),
@@ -5508,6 +6421,7 @@ func componentSchemas() map[string]*Schema {
 		"request_fingerprint":      str(),
 		"required_permission":      str(),
 		"normalized_request":       ref("PrivacySubjectErasureRequest"),
+		"person":                   privacyPerson,
 		"subject_ref":              str(),
 		"counts":                   {Type: "object", AdditionalProperties: &Schema{Type: "integer"}},
 		"total_records":            {Type: "integer"},
@@ -5524,7 +6438,7 @@ func componentSchemas() map[string]*Schema {
 		"verification_steps":       {Type: "array", Items: str()},
 		"secret_data_handling":     str(),
 	}, "capability", "operation", "ready", "effect_free", "request_fingerprint", "required_permission",
-		"normalized_request", "subject_ref", "counts", "total_records", "archive_attestations", "active_legal_holds",
+		"normalized_request", "person", "subject_ref", "counts", "total_records", "archive_attestations", "active_legal_holds",
 		"prerequisites", "blockers", "warnings", "preview_writes", "preview_external_effects", "execute_writes",
 		"execute_external_effects", "recovery_steps", "verification_steps", "secret_data_handling")
 	privacyErasureSelectors := object(map[string]*Schema{
@@ -5544,6 +6458,7 @@ func componentSchemas() map[string]*Schema {
 		"selectors":        ref("PrivacyErasureSelectors"),
 		"counts":           {Type: "object"},
 		"erased_at":        timestamp(),
+		"also_erased":      {Type: "array", Items: str(), Description: "References of the person's further names, erased with the first."},
 	}, "subject_ref", "selectors", "counts", "erased_at")
 	privacyRetentionCutoffs := object(map[string]*Schema{
 		"owner_inactive_before":            timestamp(),
@@ -5633,9 +6548,11 @@ func componentSchemas() map[string]*Schema {
 		"tenant_members": objArray(),
 		"api_tokens":     objArray(),
 		"approvals":      objArray(),
+		"mentions":       {Type: "array", Items: object(map[string]*Schema{"table": str(), "rows": {Type: "integer"}}, "table", "rows"), Description: "Each other table with the number of its rows that name the person. The rows themselves are not returned."},
 		"counts":         {Type: "object"},
 		"truncated":      {Type: "array", Items: str(), Description: "Categories that held more than 1000 rows; only the first 1000 of each are returned."},
 		"generated_at":   timestamp(),
+		"person":         privacyPerson,
 	}, "tenant_id", "subject", "subject_ref", "counts", "generated_at")
 	attestation := object(map[string]*Schema{
 		"id":          str(),
@@ -5694,21 +6611,22 @@ func componentSchemas() map[string]*Schema {
 		"preview_writes", "preview_external_effects", "preview_signer_calls", "execution_writes", "execution_external_effects", "execution_signer_calls",
 		"steps", "blockers", "recovery_steps", "data_handling")
 	workloadAttesterTrustSourceReq := object(map[string]*Schema{
-		"name":                   str(),
-		"method":                 {Type: "string", Enum: []string{"aws_iid", "azure_imds", "gcp_iit", "github_oidc", "k8s_sat", "tpm"}},
-		"issuer":                 str(),
-		"audience":               str(),
-		"jwks":                   {Type: "object"},
-		"root_certs_pem":         {Type: "array", Items: str()},
-		"expected_nonce_base64":  str(),
-		"enabled":                {Type: "boolean"},
-		"self_authenticating":    {Type: "boolean", Description: "For github_oidc, the verified token can authenticate attested issuance for this tenant."},
-		"allowed_owners":         {Type: "array", Items: str(), Description: "Optional case-insensitive owner names for github_oidc. Requires an owner ID or repository ID pin."},
-		"allowed_owner_ids":      {Type: "array", Items: str(), Description: "Canonical positive decimal GitHub repository_owner_id strings in this issuer's namespace. Supply both ID arrays when replacing a pinned source."},
-		"allowed_accounts":       {Type: "array", Items: str(), Description: "Required for aws_iid, azure_imds and gcp_iit: the 12-digit AWS account IDs, Azure subscription IDs or Google Cloud project IDs this source serves. A proof from any other account is refused."},
-		"allowed_namespaces":     {Type: "array", Items: str(), Description: "Optional for k8s_sat: the Kubernetes namespaces this source serves. A token from any other namespace is refused. Empty means any namespace of the cluster."},
-		"max_age_seconds":        {Type: "integer", Description: "Optional for aws_iid and azure_imds: how old, in seconds (60 to 31536000), the signed document may be. AWS measures from the instance launch time (pendingTime) and Azure from the document creation time. Omit or 0 for no age limit."},
-		"allowed_repository_ids": {Type: "array", Items: str(), Description: "Canonical positive decimal GitHub repository_id strings in this issuer's namespace. When both ID arrays are populated, both must match. An explicit empty array removes that condition on replacement."},
+		"name":                     str(),
+		"method":                   {Type: "string", Enum: []string{"aws_iid", "azure_imds", "gcp_iit", "github_oidc", "k8s_sat", "tpm"}},
+		"issuer":                   str(),
+		"audience":                 str(),
+		"jwks":                     {Type: "object"},
+		"root_certs_pem":           {Type: "array", Items: str()},
+		"expected_nonce_base64":    str(),
+		"enabled":                  {Type: "boolean"},
+		"self_authenticating":      {Type: "boolean", Description: "For github_oidc, the verified token can authenticate attested issuance for this tenant."},
+		"allowed_owners":           {Type: "array", Items: str(), Description: "Optional case-insensitive owner names for github_oidc. Requires an owner ID or repository ID pin."},
+		"allowed_owner_ids":        {Type: "array", Items: str(), Description: "Canonical positive decimal GitHub repository_owner_id strings in this issuer's namespace. Supply both ID arrays when replacing a pinned source."},
+		"allowed_accounts":         {Type: "array", Items: str(), Description: "Required for aws_iid, azure_imds and gcp_iit: the 12-digit AWS account IDs, Azure subscription IDs or Google Cloud project IDs this source serves. A proof from any other account is refused."},
+		"allowed_namespaces":       {Type: "array", Items: str(), Description: "Optional for k8s_sat: the Kubernetes namespaces this source serves. A token from any other namespace is refused. Empty means any namespace of the cluster."},
+		"allowed_service_accounts": {Type: "array", Items: str(), Description: "Optional for k8s_sat: the service accounts this source serves, as namespace/name. A token of any other account is refused. Empty means any account of the allowed namespaces."},
+		"max_age_seconds":          {Type: "integer", Description: "Optional for aws_iid and azure_imds: how old, in seconds (60 to 31536000), the signed document may be. AWS measures from the instance launch time (pendingTime) and Azure from the document creation time. Omit or 0 for no age limit."},
+		"allowed_repository_ids":   {Type: "array", Items: str(), Description: "Canonical positive decimal GitHub repository_id strings in this issuer's namespace. When both ID arrays are populated, both must match. An explicit empty array removes that condition on replacement."},
 	}, "name", "method")
 	workloadAttesterTrustSourceRotateReq := object(map[string]*Schema{
 		"issuer":                str(),
@@ -5738,6 +6656,7 @@ func componentSchemas() map[string]*Schema {
 		"immutable_pin_required":   {Type: "boolean", Description: "This GitHub source needs an immutable pin to verify proofs. Present in current reads; older replayed responses may omit it."},
 		"allowed_accounts":         {Type: "array", Items: str(), Description: "The AWS accounts, Azure subscriptions or Google Cloud projects a cloud source serves. Present in current reads; older replayed responses may omit it."},
 		"allowed_namespaces":       {Type: "array", Items: str(), Description: "The Kubernetes namespaces a k8s_sat source serves; empty means any namespace of the cluster. Present in current reads; older replayed responses may omit it."},
+		"allowed_service_accounts": {Type: "array", Items: str(), Description: "The service accounts a k8s_sat source serves, as namespace/name; empty means any account of the allowed namespaces."},
 		"max_age_seconds":          {Type: "integer", Description: "The maximum document age in seconds for an aws_iid or azure_imds source; 0 means no age limit. Present in current reads; older replayed responses may omit it."},
 		"account_binding_required": {Type: "boolean", Description: "This cloud source verifies no proof until an update names allowed_accounts (and, for gcp_iit, issuer and audience). Present in current reads; older replayed responses may omit it."},
 		"enabled":                  {Type: "boolean", Description: "Effective enabled state. Pending or issuer-review-required sources are denied even when configured_enabled is true."},
@@ -5799,13 +6718,25 @@ func componentSchemas() map[string]*Schema {
 		"updated_at":                  timestamp(),
 	}, "id", "tenant_id", "name", "provider", "role_arn", "service_account", "azure_tenant_id", "client_id", "target_scope", "audience", "subject", "target_id", "allowed_remote_key_prefixes", "workload_proof_ref", "trust_source_id", "enabled", "status", "status_reason", "created_at", "updated_at")
 	sshStatus := object(map[string]*Schema{
-		"served":        {Type: "boolean"},
-		"tenant_id":     uuid(),
-		"authority_key": str(),
-		"krl_version":   {Type: "integer"},
-		"revoked_count": {Type: "integer"},
-		"attestors":     {Type: "array", Items: str()},
+		"host_principals_configured": {Type: "boolean", Description: "The host name allowlist has entries. Preview still checks each requested name."},
+		"user_principals_configured": {Type: "boolean", Description: "The direct SSH login allowlist has entries. Preview still checks each requested login."},
+		"host_principals":            {Type: "array", Items: str(), Description: "The host names a certificate may carry. Present only for a caller who may issue certificates."},
+		"user_principals":            {Type: "array", Items: str(), Description: "The login names a certificate may carry. Present only for a caller who may issue certificates."},
+		"served":                     {Type: "boolean"},
+		"tenant_id":                  uuid(),
+		"authority_key":              str(),
+		"krl_version":                {Type: "integer"},
+		"revoked_count":              {Type: "integer"},
+		"attestors":                  {Type: "array", Items: str()},
+		"revocation_reach":           ref("SSHRevocationReach"),
 	}, "served", "tenant_id", "krl_version", "revoked_count")
+	sshRevocationReach := object(map[string]*Schema{
+		"list_version":        {Type: "integer", Description: "The revocation list version that carries the revocation."},
+		"hosts_with_list":     {Type: "integer", Description: "Hosts whose list is the served one: they refuse the certificate."},
+		"hosts_without_list":  {Type: "array", Items: str(), Description: "Hosts that do not have the list yet, at most 50: each still accepts the certificate until it has it."},
+		"no_agent_keeps_list": {Type: "boolean", Description: "No host agent reports a list, so every host must fetch it itself."},
+		"fetch_command":       str(),
+	}, "list_version", "hosts_with_list", "hosts_without_list", "no_agent_keeps_list")
 	sshTrustRolloutReq := object(map[string]*Schema{
 		"source_id":                uuid(),
 		"target_hosts":             {Type: "array", Items: str()},
@@ -6049,7 +6980,7 @@ func componentSchemas() map[string]*Schema {
 	brokerPreviewRequired = append(brokerPreviewRequired, "agent_id", "scopes", "policy_evaluation", "task_envelope_verification", "task_envelope_sha256")
 	brokerAgentIdentityPreview := object(brokerPreviewProperties, brokerPreviewRequired...)
 	brokerIssuanceFacts := object(map[string]*Schema{
-		"agent_id": str(), "subject": str(), "method": str(), "owner_id": uuid(),
+		"agent_id": str(), "subject": str(), "method": str(), "owner_id": uuid(), "issuer": {Type: "string", Description: "the issuer the proof was verified against, where the proof names one"},
 		"scopes": {Type: "array", Items: str()}, "task_envelope_digest": str(),
 		"requested_ttl_seconds": {Type: "integer"}, "effective_ttl_seconds": {Type: "integer"},
 		"requested_by": {Type: "string", Description: "the authenticated principal that asked for this identity (Q4); absent on older issuances"},
@@ -6096,6 +7027,7 @@ func componentSchemas() map[string]*Schema {
 		"effect_free":                 {Type: "boolean"},
 		"request_id":                  str(),
 		"method":                      str(),
+		"attested_subject":            {Type: "string", Description: "the workload that the proof names, when the preview could read it without using it up"},
 		"requester":                   str(),
 		"trust_domain":                str(),
 		"supported_methods":           stringList(),
@@ -6186,6 +7118,15 @@ func componentSchemas() map[string]*Schema {
 		"account_secret":        {Type: "string", Description: "A vaulted database target (A261): the application secret holding the account its sessions sign in as through the gateway; its provider must allow static rotation of that secret's role, which must be the target's only allowed role."},
 		"web":                   ref("PAMWebConsoleRoute"),
 	}, "id", "target_type")
+	pamTargetUpdateProperties := map[string]*Schema{
+		"revision": {Type: "integer", Description: "The revision you read. A target changed since then answers 409."},
+	}
+	for name, property := range pamTargetReq.Properties {
+		if name != "id" && name != "target_type" {
+			pamTargetUpdateProperties[name] = property
+		}
+	}
+	pamTargetUpdateReq := object(pamTargetUpdateProperties, "revision")
 	pamTarget := object(map[string]*Schema{
 		"allow_personal_sessions": {Type: "boolean", Description: "Permit fresh browser sign-in with independent review on this target. Existing targets and omitted values require workload evidence."},
 		"id":                      str(), "target_type": {Type: "string", Enum: []string{"aws", "aws-console", "azure", "clickhouse", "gcp", "kubernetes", "mongodb", "mysql", "postgres", "rdp", "redis", "snowflake", "ssh", "windows_local", "netdevice", "account", "breakglass", "webconsole"}},
@@ -6199,13 +7140,15 @@ func componentSchemas() map[string]*Schema {
 		"hardware_key_holders": {Type: "array", Items: str(), Description: "who holds a break-glass account's hardware security keys (A272); the keys stay with them"},
 		"owner_id":             {Type: "string", Format: "uuid", Description: "the brokered account's accountable owner (A276): the ownership assignment of its inventory record pam-account/<target_type>/<id>"},
 		"web":                  ref("PAMWebConsoleRoute"),
+		"revision":             {Type: "integer", Description: "how many times a registered target was saved; a change names it"},
 		"health": object(map[string]*Schema{
-			"status": {Type: "string", Enum: []string{"healthy", "rejected", "expired", "locked", "unreachable", "error", "not_supported", "lockout_risk"},
+			"status": {Type: "string", Enum: []string{"healthy", "rejected", "expired", "locked", "unreachable", "untrusted", "error", "not_supported", "lockout_risk"},
 				Description: "the last read-only sign-in check of the credential the target's provider holds (A258). lockout_risk (A258-L1): a vaulted Active Directory account's failed sign-ins are one short of its lockout threshold, so the check signed in with nothing"},
 			"attempts":      {Type: "integer", Description: "sign-ins the check took (more than one only when no sign-in exchange took place)"},
 			"checked_at":    timestamp(),
 			"failing_since": timestamp(),
 			"not_retried":   {Type: "boolean", Description: "the server judged and refused the credential: it is not tried again until it changes or an operator checks it now"},
+			"cause":         {Type: "string", Enum: []string{"target_unreachable", "target_certificate_untrusted", "target_refused_sign_in"}, Description: "where a failed check stopped, in the words a failed lease uses"},
 		}, "status", "attempts", "checked_at", "not_retried"),
 	}, "id", "target_type", "enabled", "source")
 	pamActivationReq := object(map[string]*Schema{
@@ -6224,9 +7167,19 @@ func componentSchemas() map[string]*Schema {
 		"target_id":   str(), "role": str(), "approval_count": {Type: "integer"},
 		"required_approvals": {Type: "integer"}, "expires_at": timestamp(),
 	}, "request_id", "approval_request_id", "intent_digest", "status", "subject", "target_type", "target_id", "role", "approval_count", "required_approvals", "expires_at")
+	pamRequestStatuses := append(append([]string{}, operationApprovalStatuses...), "withdrawn")
+	pamOwnRequest := object(map[string]*Schema{
+		"request_id": uuid(), "approval_request_id": uuid(), "intent_digest": str(),
+		"status":      {Type: "string", Enum: pamRequestStatuses, Description: "withdrawn: you took the request back"},
+		"target_type": str(), "target_id": str(), "role": str(), "reason": str(),
+		"ttl_seconds":   {Type: "integer", Description: "how long the session lasts once activated"},
+		"ssh_principal": str(), "personal": {Type: "boolean", Description: "the request uses your own sign-in, so activation asks for a fresh sign-in"},
+		"approval_count": {Type: "integer"}, "required_approvals": {Type: "integer"},
+		"created_at": timestamp(), "expires_at": timestamp(),
+	}, "request_id", "approval_request_id", "intent_digest", "status", "target_type", "target_id", "role", "personal", "approval_count", "required_approvals", "created_at", "expires_at")
 	pamRequestProgress := object(map[string]*Schema{
 		"request_id": uuid(), "approval_request_id": uuid(), "intent_digest": str(),
-		"status":         {Type: "string", Enum: operationApprovalStatuses},
+		"status":         {Type: "string", Enum: pamRequestStatuses, Description: "withdrawn: you took the request back"},
 		"approval_count": {Type: "integer"}, "required_approvals": {Type: "integer"},
 		"expires_at": timestamp(),
 	}, "request_id", "approval_request_id", "intent_digest", "status", "approval_count", "required_approvals", "expires_at")
@@ -6255,9 +7208,10 @@ func componentSchemas() map[string]*Schema {
 		"gateway_end": object(map[string]*Schema{
 			"ended": {Type: "string", Enum: []string{"deadline", "recalled"}}, "ended_at": timestamp(),
 		}, "ended", "ended_at"),
-		"uncertain_until": {Type: "string", Format: "date-time", Description: "A revoked or terminated gateway session whose gateway has not reported its end may still serve connections until this time, its native deadline (A255)."},
-		"gateway_lost":    {Type: "boolean", Description: "The pooled gateway that owned the session stopped reporting, so the session was revoked (A278); it may still serve until uncertain_until."},
-		"emergency":       ref("PAMEmergencyGrant"),
+		"uncertain_until":   {Type: "string", Format: "date-time", Description: "A revoked or terminated gateway session whose gateway has not reported its end may still serve connections until this time, its native deadline (A255)."},
+		"unrecorded_reason": {Type: "string", Description: "Why the session is not recorded; a recorded session has none."},
+		"gateway_lost":      {Type: "boolean", Description: "The pooled gateway that owned the session stopped reporting, so the session was revoked (A278); it may still serve until uncertain_until."},
+		"emergency":         ref("PAMEmergencyGrant"),
 	}, "id", "target_id", "target_type", "role", "status", "subject", "requested_by", "started_at", "expires_at")
 	// A258: access templates and emergency access.
 	pamTemplate := object(map[string]*Schema{
@@ -6294,7 +7248,7 @@ func componentSchemas() map[string]*Schema {
 		"session_id": uuid(), "responder": str(), "reason": str(), "target_type": str(), "target_id": str(), "role": str(),
 		"opened_at": timestamp(), "expires_at": timestamp(),
 		"review": object(map[string]*Schema{
-			"status": {Type: "string", Enum: []string{"pending", "reviewed"}}, "reviewer": str(),
+			"status": {Type: "string", Enum: []string{"pending", "reviewed", "not_opened"}, Description: "not_opened: the opening failed and no access was given."}, "reviewer": str(),
 			"outcome": {Type: "string", Enum: []string{"justified", "unjustified"}}, "notes": str(), "reviewed_at": timestamp(),
 			"sole_operator": {Type: "boolean", Description: "the responder reviewed their own emergency access as the tenant's only operator (single-operator mode)"},
 		}, "status"),
@@ -6351,6 +7305,7 @@ func componentSchemas() map[string]*Schema {
 	}, "target", "reachers", "by_kind", "paths", "access", "coverage")
 	// I1: managed identities whose ownership cannot answer an incident question.
 	unownedIdentity := object(map[string]*Schema{
+		"owner_id":    {Type: "string", Description: "ID of the owner record to review. Omitted if the identity has no matching owner in this tenant."},
 		"identity_id": str(), "name": str(), "status": str(),
 		"reason": {Type: "string", Enum: []string{
 			"no_owner", "owner_missing_application_model", "ownership_never_attested", "ownership_attestation_stale",
@@ -6358,9 +7313,17 @@ func componentSchemas() map[string]*Schema {
 		"detail": str(),
 	}, "identity_id", "name", "reason")
 	unownedQueue := object(map[string]*Schema{
-		"items":  {Type: "array", Items: ref("UnownedIdentity")},
-		"counts": {Type: "object"},
-		"total":  {Type: "integer"}, "guidance": str(),
+		"next_cursor": str(),
+		"items":       {Type: "array", Items: ref("UnownedIdentity")},
+		"counts":      {Type: "object"},
+		"total":       {Type: "integer"}, "guidance": str(),
+		"records": {Type: "array", Description: "On the first page: the certificates and findings that no owner answers for, as the ownership page counts them. Each id is the one an assignment takes.", Items: object(map[string]*Schema{
+			"id": str(), "kind": str(), "name": str(),
+		}, "id", "kind", "name")},
+		"records_total":             {Type: "integer", Description: "How many records have no effective owner, of which records lists the first 200."},
+		"records_complete":          {Type: "boolean", Description: "false when a source holds more records than the inventory reads; records_total then covers the records read"},
+		"records_truncated_sources": {Type: "array", Items: str(), Description: "the sources that were cut at the limit"},
+		"records_notice":            {Type: "string", Description: "says in words that records_total is not complete; absent when it is"},
 	}, "items", "counts", "total", "guidance")
 	// H4: what blocks a CA key's destruction.
 	retirementDependent := object(map[string]*Schema{
@@ -6374,8 +7337,9 @@ func componentSchemas() map[string]*Schema {
 		"refusal_record": str(), "command_event_id": str(),
 		"delivery_status": str(), "delivery_attempts": {Type: "integer"},
 		"delivery_attempt_limit": {Type: "integer"}, "final_epoch": {Type: "integer"},
-		"recovery_action": {Type: "string", Enum: []string{"none", "retry_delivery", "fresh_command"}},
-		"guidance":        str(),
+		"recovery_action":      {Type: "string", Enum: []string{"none", "retry_delivery", "fresh_command"}},
+		"guidance":             str(),
+		"last_revocation_list": ref("RetirementLastList"),
 	}, "key_id", "blocked", "outstanding", "accounted", "total", "recovery_action", "guidance")
 	// H2: read-only migration assessment.
 	migrationAssessRequest := object(map[string]*Schema{
@@ -6385,12 +7349,17 @@ func componentSchemas() map[string]*Schema {
 			"members": {Type: "array", Items: str()},
 		}, "id", "ordinal", "members")},
 		"require_full_trust": {Type: "boolean"}, "min_trust_percent": {Type: "integer"},
-		"revoke_predecessors": {Type: "boolean", Description: "assess a planned CA switch (P3-L4): also list the certificate each member's switch would revoke and the trstctl CA that would revoke it"},
+		"revoke_predecessors":  {Type: "boolean", Description: "assess a planned CA switch (P3-L4): also list the certificate each member's switch would revoke and the trstctl CA that would revoke it"},
+		"new_authority_id":     {Type: "string", Format: "uuid", Description: "with member_bindings, also report everything a start with this CA would refuse"},
+		"new_external_ca_id":   {Type: "string", Description: "the same for a start with this external CA; needs new_trust_anchor_pem"},
+		"new_trust_anchor_pem": str(),
+		"member_bindings":      {Type: "array", Items: ref("MigrationRunStartMember"), Description: "each member's agent and trust file, as the start would take them"},
 	}, "waves")
 	migrationUnknown := object(map[string]*Schema{
 		"member": str(),
 		"kind": {Type: "string", Enum: []string{
 			"no_trust_store_observed", "no_verification_address", "no_deployment_target", "predecessor_not_revocable",
+			"start_refused", "job_kind_not_allowed",
 		}},
 		"detail": str(),
 	}, "member", "kind", "detail")
@@ -6433,6 +7402,13 @@ func componentSchemas() map[string]*Schema {
 		"guidance":            str(),
 		"revoke_predecessors": {Type: "boolean"},
 		"predecessors":        {Type: "array", Items: ref("MigrationPredecessorPreview")},
+		"trust_held": {Type: "array", Description: "Members whose host trusts the new CA's root already, so nothing is distributed.", Items: object(map[string]*Schema{
+			"member": str(), "detail": str(),
+		}, "member", "detail")},
+		"needs": {Type: "array", Description: "The job kinds and agents the run depends on.", Items: object(map[string]*Schema{
+			"kind": {Type: "string", Enum: []string{"job_kind", "agent"}}, "name": str(), "ready": {Type: "boolean"},
+			"detail": str(), "members": {Type: "array", Items: str()},
+		}, "kind", "name", "ready", "detail", "members")},
 	}, "plan_id", "waves", "unknowns", "members", "migratable", "guidance", "revoke_predecessors")
 	migrationRunStartMember := object(map[string]*Schema{
 		"identity_id": uuid(), "agent_id": uuid(), "trust_anchor_path": str(),
@@ -6440,6 +7416,7 @@ func componentSchemas() map[string]*Schema {
 	migrationRunStartWave := object(map[string]*Schema{
 		"id": str(), "ordinal": {Type: "integer"},
 		"members": {Type: "array", Items: ref("MigrationRunStartMember")},
+		"confirm": {Type: "boolean", Description: "hold the run before this wave until a person resumes it"},
 	}, "id", "ordinal", "members")
 	migrationRunStartRequest := object(map[string]*Schema{
 		"plan_id": str(), "new_authority_id": {Type: "string", Format: "uuid", Description: "the trstctl CA authority the members move to; omit with new_external_ca_id"},
@@ -6461,7 +7438,9 @@ func componentSchemas() map[string]*Schema {
 		"subject_email_addresses":    {Type: "array", Items: str()},
 		"subject_uris":               {Type: "array", Items: str()},
 		"predecessor_certificate_id": uuid(), "predecessor_fingerprint": str(),
-		"predecessor_source": str(), "predecessor_external_ca_id": str(),
+		"predecessor_not_after": timestamp(),
+		"trust_already_held":    {Type: "string", Description: "Why this host needs no new anchor; the member has no trust work."},
+		"predecessor_source":    str(), "predecessor_external_ca_id": str(),
 		"execution_model":       {Type: "string", Enum: []string{"host", "appliance", "cloud_store"}},
 		"successor_fingerprint": str(),
 		"observed_addresses": {Type: "array", Items: str(), Description: "where an observer sees the endpoint's traffic when NAT or a " +
@@ -6475,21 +7454,41 @@ func componentSchemas() map[string]*Schema {
 		"rollback_successor_verdict": str(), "rollback_trust_verdict": str(),
 		"traffic_verdict": str(), "live_verified_at": timestamp(),
 		"revocation_verdict": str(), "attempt": {Type: "integer"},
+		"taken_back": {Type: "boolean"}, "taken_back_at": timestamp(), "generation": {Type: "integer"}, "revoked_at": timestamp(),
+		"trust_unchanged": {Type: "boolean", Description: "True when the host refused the trust file and wrote nothing, so that a rollback has nothing to remove there."},
+		"kept_successor":  {Type: "string", Description: "Why a rollback leaves this member on its new certificate and trust."},
+		"kept_trust":      {Type: "boolean", Description: "A rollback left this member's trust file, because a service on the host stays on the new certificate."},
 	}, "identity_id", "binding")
 	migrationRunWave := object(map[string]*Schema{
 		"id": str(), "ordinal": {Type: "integer"}, "phase": str(), "started": {Type: "boolean"}, "halt_reason": str(),
+		"confirm": {Type: "boolean"},
 		"members": {Type: "array", Items: ref("MigrationRunMember")},
 	}, "id", "ordinal", "members", "phase", "started")
 	migrationRun := object(map[string]*Schema{
 		"id": uuid(), "plan_id": str(), "status": {Type: "string", Enum: []string{
-			"planned", "running", "paused", "halted", "rolling_back", "rolled_back", "complete",
+			"planned", "running", "paused", "halted", "rolling_back", "rolled_back", "complete", "ended",
 		}},
 		"waves":       {Type: "array", Items: ref("MigrationRunWave")},
-		"halt_reason": str(), "rollback_wave_id": str(), "rollback_stage": str(), "rollback_attempt": {Type: "integer"}, "pause_reason": str(),
+		"halt_reason": str(), "rollback_wave_id": str(), "rollback_stage": str(), "rollback_attempt": {Type: "integer"}, "pause_reason": str(), "end_reason": {Type: "string", Description: "Why a person ended a halted run."},
+		"take_back":                       {Type: "array", Items: uuid()},
+		"awaiting_confirmation":           str(),
 		"approval":                        ref("MigrationApprovalUse"),
 		"require_observed_traffic":        {Type: "boolean"},
 		"observed_traffic_window_seconds": {Type: "integer"},
 		"revoke_predecessors":             {Type: "boolean"},
+		"waiting": {Type: "array", Description: "The steps of a running or rolling-back run that have not reported.", Items: object(map[string]*Schema{
+			"wave_id": str(), "identity_id": uuid(), "service": str(), "job_kind": str(), "agent_name": str(),
+			"reason": {Type: "string", Enum: []string{"job_kind_not_allowed", "agent_removed", "agent_not_reporting", "agent_working",
+				"waiting_for_agent", "waiting_for_control_plane", "delivery_failed", "waiting_for_traffic"}},
+			"since": timestamp(), "detail": str(),
+		}, "wave_id", "identity_id", "service", "job_kind", "reason", "detail")},
+		"rollback_preview": object(map[string]*Schema{
+			"refused": {Type: "string", Description: "Why the run cannot be rolled back at all."},
+			"services": {Type: "array", Items: object(map[string]*Schema{
+				"identity_id": uuid(), "identity_name": str(), "service": str(), "serial": str(), "fingerprint": str(),
+				"issuer": str(), "not_after": timestamp(), "goes_back": {Type: "boolean"}, "detail": str(),
+			}, "identity_id", "service", "fingerprint", "goes_back", "detail")},
+		}, "services"),
 	}, "id", "status", "waves")
 	migrationApprovalUse := object(map[string]*Schema{
 		"request_id": uuid(), "intent_digest": str(), "requester": str(), "resource_kind": str(), "resource_id": str(),
@@ -6501,12 +7500,16 @@ func componentSchemas() map[string]*Schema {
 		}, "requested_ttl_seconds", "effective_ttl_seconds"),
 	}, "request_id", "intent_digest", "requester", "resource_kind", "resource_id", "action", "target_version", "required_approvals")
 	migrationRunStartPending := object(map[string]*Schema{
-		"status": {Type: "string", Enum: []string{"pending_approval"}}, "approval_request_id": uuid(), "intent_digest": str(),
+		"status": {Type: "string", Enum: []string{"pending_approval"}}, "code": {Type: "string", Enum: []string{"migration_approval_required"}},
+		"approval_request_id": uuid(), "approval_status": str(), "intent_digest": str(),
 		"required_approvals": {Type: "integer"}, "approval_disposition": str(), "detail": str(),
-	}, "status", "approval_request_id", "intent_digest", "required_approvals", "approval_disposition", "detail")
+	}, "status", "code", "approval_request_id", "approval_status", "intent_digest", "required_approvals", "approval_disposition", "detail")
 	migrationRunActionRequest := object(map[string]*Schema{"reason": str()})
 	// H1: who trusts a CA, and where those stores live.
+	trustAnchorSchema := object(map[string]*Schema{"host": str(), "store": str(), "path": str(), "last_seen_at": timestamp()}, "host", "store", "path", "last_seen_at")
 	graphTrustStores := object(map[string]*Schema{
+		"anchors":          {Type: "array", Items: trustAnchorSchema},
+		"removed_anchors":  {Type: "array", Items: trustAnchorSchema},
 		"issuer":           str(),
 		"stores":           {Type: "array", Items: ref("GraphNode")},
 		"hosts":            {Type: "array", Items: ref("GraphNode")},
@@ -6579,10 +7582,11 @@ func componentSchemas() map[string]*Schema {
 		"custom": {Type: "boolean"},
 	}, "product_name", "custom")
 	agentUpgradeCampaignSchema := object(map[string]*Schema{
-		"id": uuid(), "target_version": str(),
+		"review_revision": {Type: "string", Description: "Active campaign GET only. Return this value in expected_revision when pausing or resuming."},
+		"id":              uuid(), "target_version": str(),
 		// active separates "no campaign has ever run" from "one is running".
 		"active": {Type: "boolean"},
-		"status": {Type: "string", Enum: []string{"pending", "running", "halted", "paused", "complete"}},
+		"status": {Type: "string", Enum: []string{"pending", "running", "halted", "paused", "complete", "cancelled"}},
 		// halted_at_ring is served alongside current_ring because an operator
 		// needs to know where a resume would restart — the halted ring, not the
 		// next one.
@@ -6595,6 +7599,17 @@ func componentSchemas() map[string]*Schema {
 		// dispatched_ring / dispatch_round are the live dispatch state.
 		"soak_seconds":    {Type: "integer"},
 		"dispatched_ring": str(), "dispatch_round": {Type: "integer"},
+		"batch_size":          {Type: "integer"},
+		"maintenance_windows": {Type: "array", Items: ref("UpgradeWindow")},
+		"previous_version":    str(),
+		"releases":            {Type: "array", Items: str()},
+		"machines":            {Type: "object"},
+		"holding": {Type: "array", Items: object(map[string]*Schema{
+			"agent_id": uuid(), "name": str(), "ring": str(), "version": str(),
+			"state":  {Type: "string", Enum: []string{"queued", "upgrading", "off", "held", "failed", "silent", "newer"}},
+			"reason": str(), "self_healing": {Type: "boolean"},
+		}, "agent_id", "name", "ring", "version", "state", "self_healing")},
+		"holding_total": {Type: "integer", Description: "How many machines the holding filter matches; holding carries one page of them."},
 		// functional_checks (A71): the live round's post-upgrade self-checks.
 		"functional_checks": object(map[string]*Schema{
 			"pending": {Type: "integer"}, "passed": {Type: "integer"}, "failed": {Type: "integer"},
@@ -6623,8 +7638,18 @@ func componentSchemas() map[string]*Schema {
 		// dispatches: one build per platform. Omitted = observe-only. A named
 		// component ref, not an inline object: generated clients get a real
 		// type and the contract-drift parser reads a parseable field.
-		"artifacts": {Type: "array", Items: ref("UpgradeArtifact")},
-	}, "target_version")
+		"artifacts":           {Type: "array", Items: ref("UpgradeArtifact")},
+		"release":             str(),
+		"batch_size":          {Type: "integer"},
+		"maintenance_windows": {Type: "array", Items: ref("UpgradeWindow")},
+		"go_back":             {Type: "boolean"},
+		"expected_revision":   str(),
+	})
+	upgradeWindowSchema := object(map[string]*Schema{
+		"days":    {Type: "array", Items: &Schema{Type: "string", Enum: []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}}},
+		"start":   str(),
+		"minutes": {Type: "integer"},
+	}, "days", "start", "minutes")
 	agentRingInput := object(map[string]*Schema{
 		"agent_id": uuid(),
 		"ring":     {Type: "string", Enum: []string{"canary", "early", "broad", ""}},
@@ -6668,6 +7693,8 @@ func componentSchemas() map[string]*Schema {
 		// at-risk is counted apart from failed: nothing failed yet, and that
 		// is exactly the problem.
 		"renewal_at_risk": {Type: "integer"}, "guidance": str(),
+		"total":           {Type: "integer", Description: "the devices that failed, unobserved and renewal_at_risk count; items holds the first 200 of them"},
+		"counts_complete": {Type: "boolean", Description: "false when there are more devices than the counts read; total is then the number read"},
 	}, "items", "failed", "unobserved", "guidance")
 	mdmPollScheduleSchema := object(map[string]*Schema{
 		"configured": {Type: "boolean"},
@@ -6888,12 +7915,22 @@ func componentSchemas() map[string]*Schema {
 		"key_algorithm": str(), "key_bits": {Type: "integer", Description: "Public key size in bits, when known."}, "spki_sha256": str(), "csr_sha256": str(),
 	}, "common_name", "dns_names", "ip_addresses", "email_addresses", "uris", "requested_ekus", "key_algorithm", "spki_sha256", "csr_sha256")
 	issuanceRequestSchema := object(map[string]*Schema{
-		"id": uuid(), "tenant_id": uuid(), "subject": str(), "owner_id": uuid(), "profile": str(),
+		"issue_approvals_required": {Type: "integer", Description: "How many people besides the requester must approve the signing of an approved request. Absent when signing needs no decision of its own."},
+		"issue_approvals":          {Type: "integer", Description: "How many of them have approved."},
+		"issue_covered_by":         approvalCoverSchema(),
+		"certificate_id":           {Type: "string", Format: "uuid", Description: "On a read of one issued request, the certificate that it got."},
+		"issuance_status":          {Type: "string", Description: "On approval queue reads, the exact signing operation, separate from approval. Absent until a matching transition exists. Values include issuing, issuance_failed, issuance_unconfirmed and issued."},
+		"issuance_failure_code":    {Type: "string", Description: "Safe local category for the last observed failed attempt. Check the named issuer before considering a retry."},
+		"issuance_failure_detail":  {Type: "string", Description: "The sentence of the certificate profile rule that refused the request, when issuance_failure_code is certificate_profile_refused. At most 512 bytes."},
+		"vault_audit_reference":    {Type: "string", Description: "Opaque X-Correlation-Id lookup hint for this Vault signing operation. Earlier versions may omit the header. A match or a missing entry cannot authorize another signature."},
+		"id":                       uuid(), "tenant_id": uuid(), "subject": str(), "owner_id": uuid(), "profile": str(),
 		"requester": str(), "justification": str(), "origin": str(), "ticket_ref": str(),
-		"issuer":                ref("IssuanceRequestIssuer"),
-		"csr_identifiers":       ref("IssuanceRequestCSRIdentifiers"),
-		"csr_supplied":          {Type: "boolean"},
-		"requested_ttl_seconds": {Type: "integer", Description: "Current requested certificate lifetime for a pending or approved request, before a signing policy limit. The request deadline is expires_at."},
+		"issuer":                      ref("IssuanceRequestIssuer"),
+		"csr_identifiers":             ref("IssuanceRequestCSRIdentifiers"),
+		"csr_supplied":                {Type: "boolean"},
+		"requested_ttl_seconds":       {Type: "integer", Description: "Current requested certificate lifetime for a pending or approved request: the pinned rule's default lifetime, or 30 days, before a signing policy limit. The request deadline is expires_at."},
+		"profile_limited_ttl_seconds": {Type: "integer", Description: "Maximum requested lifetime after applying the exact pinned rule, in seconds. The issuing authority may shorten it. Omitted for closed requests or unavailable rules."},
+		"profile_inactive":            {Type: "boolean", Description: "The pinned certificate rule is no longer active or available. Open a new request against the current rule."},
 		// status is an enum drawn from issuancerequest.States, the same list the
 		// server validates against — a hand-copied second enum drifts, and the
 		// one that drifts accepts a state the other rejects.
@@ -6911,8 +7948,12 @@ func componentSchemas() map[string]*Schema {
 		"owner_name": str(), "owner_kind": str(), "profile": str(), "profile_name": str(),
 		"issuer":          ref("EndpointIssuer"),
 		"profile_version": {Type: "integer"}, "requester": str(), "csr_supplied": {Type: "boolean"},
-		"key_origin":        {Type: "string", Enum: []string{"requester_csr", "deprecated_control_plane_generation"}},
-		"approval_required": {Type: "boolean"}, "approval_permission": str(),
+		"requested_ttl_seconds":       {Type: "integer", Description: "Lifetime the selected rule asks for: its default lifetime, or 30 days."},
+		"lifetime_reason":             {Type: "string", Description: "Why the lifetime is shorter than requested; empty when it is not."},
+		"protected_by":                {Type: "string", Description: "Which rule protects the asked names, when one does, and who decides: somebody else who may issue certificates"},
+		"profile_limited_ttl_seconds": {Type: "integer", Description: "Lifetime the certificate gets after applying the selected rule, in seconds. The issuing authority may shorten it."},
+		"key_origin":                  {Type: "string", Enum: []string{"requester_csr", "deprecated_control_plane_generation"}},
+		"approval_required":           {Type: "boolean"}, "approval_permission": str(),
 		"issuance_permissions":     {Type: "array", Items: str()},
 		"preview_writes":           {Type: "array", Items: str()},
 		"preview_external_effects": {Type: "array", Items: str()},
@@ -6929,8 +7970,9 @@ func componentSchemas() map[string]*Schema {
 		"items": {Type: "array", Items: ref("IssuanceRequest")},
 		// open is separate from the item count: one number cannot say whether a
 		// queue needs attention or is merely long with history.
-		"open": {Type: "integer"}, "guidance": str(),
-	}, "items", "open", "guidance")
+		"open":  {Type: "integer", Description: "Requests waiting for a decision, counted over every request."},
+		"total": {Type: "integer", Description: "Every request of the tenant; the list holds the newest 200."}, "guidance": str(),
+	}, "items", "open", "total", "guidance")
 	issuanceRequestIssuerList := object(map[string]*Schema{
 		"items": {Type: "array", Items: ref("EndpointIssuer")},
 	}, "items")
@@ -7025,6 +8067,8 @@ func componentSchemas() map[string]*Schema {
 	secretMetaList := list("SecretMeta")
 	secretMetaList.Properties["secret_change_approval_required"] = secretChangePolicy
 	singleOperator := object(map[string]*Schema{
+		"only_operator":                   {Type: "boolean", Description: "True when nobody else can decide anything that the caller can decide, whether or not the mode is on. With the mode off, such a caller's own requests wait for an approver who does not exist."},
+		"sole_operator_standing":          {Type: "boolean", Description: "True when the caller currently has sole-operator standing for every kind of request they can decide (see kinds for each one). Each approval still checks its required permission and tenant membership at decision time."},
 		"secret_change_approval_required": secretChangePolicy,
 		"configured":                      {Type: "boolean", Description: "True once an administrator has made the setting; false means it was never made and reads as off."},
 		"enabled":                         {Type: "boolean", Description: "True when the only operator of this tenant may approve their own requests."},
@@ -7032,17 +8076,26 @@ func componentSchemas() map[string]*Schema {
 		"available":           {Type: "boolean", Description: "False when the deployment runs ca.governance_mode regulated, or while this tenant runs zero-trust approval mode; the setting cannot be turned on there."},
 		"zero_trust_approval": {Type: "boolean", Description: "True while this tenant's own approver key is pinned in the signer. The setting then cannot be turned on and gives no standing."},
 		"guidance":            str(),
-	}, "configured", "enabled", "set_by", "set_at", "available", "guidance")
+		"kinds": {Type: "array", Description: "For each kind of request, whether the caller may approve their own request of that kind alone now, and who else can decide it.", Items: object(map[string]*Schema{
+			"kind":              {Type: "string", Enum: singleOperatorKindNames()},
+			"title":             {Type: "string", Description: "What the kind covers, in a sentence."},
+			"may_approve_alone": {Type: "boolean", Description: "True when the mode is on and applies, the caller holds the right that decides this kind, and nobody else does."},
+			"others_who_decide": {Type: "array", Items: str(), Description: "The first few people besides the caller who can decide this kind. Any of them ends the caller's standing for it."},
+			"you_can_decide":    {Type: "boolean", Description: "True when the caller holds the right that decides this kind."},
+			"operations":        {Type: "array", Items: str(), Description: "The approval queue's resource and action pairs, such as identity/issue, that belong to this kind. Empty for a kind that has its own screen."},
+		}, "kind", "title", "may_approve_alone", "others_who_decide", "operations", "you_can_decide")},
+	}, "configured", "enabled", "set_by", "set_at", "available", "guidance", "kinds")
 	tenantSetupChecklist := object(map[string]*Schema{
 		"organization_name": {Type: "string"}, "organization_named": {Type: "boolean"},
 		"setup_issuer_source": {Type: "string", Enum: []string{"", "deferred", endpointIssuerPrivate, endpointIssuerExternal}, Description: "The administrator's choice for the first certificate. Empty before a choice is made."},
 		"setup_issuer_id":     {Type: "string", Description: "Exact tenant authority ID selected for setup; empty when deferred."},
 		"guide_complete":      {Type: "boolean"}, "key_backup_confirmed": {Type: "boolean"},
 		"first_workload_certificate": {Type: "boolean"}, "agent_seen": {Type: "boolean"},
-		"ca_configured": {Type: "boolean"}, "second_administrator": {Type: "boolean"}, "identity_provider_configured": {Type: "boolean", Description: "An external browser login method is configured on the control plane."},
+		"recording_notices": {Type: "array", Items: str()}, "ca_configured": {Type: "boolean"}, "second_administrator": {Type: "boolean", Description: "Independent approvals are arranged: the tenant chose single-operator mode, or at least two active members can administer or approve."}, "identity_provider_configured": {Type: "boolean", Description: "An external browser login method is configured on the control plane."},
 	}, "organization_name", "organization_named", "guide_complete", "key_backup_confirmed", "first_workload_certificate", "agent_seen", "ca_configured", "second_administrator", "identity_provider_configured")
 	singleOperatorInput := object(map[string]*Schema{
 		"enabled": {Type: "boolean", Description: "True to let the only operator of this tenant approve their own requests; false to require another approver."},
+		"reason":  {Type: "string", MaxLength: maxSingleOperatorReason, Description: "Why; recorded with the change."},
 	}, "enabled")
 	localPassphraseChange := object(map[string]*Schema{
 		"current_passphrase": {Type: "string", Format: "password", MaxLength: 512, Description: "The passphrase being replaced."},
@@ -7056,10 +8109,69 @@ func componentSchemas() map[string]*Schema {
 		"claimed":    {Type: "boolean", Description: "True once this tenant has at least one active member. Until then every class is allow so the provider can set the tenant up."},
 		"operations": {Type: "object", AdditionalProperties: str(), Description: "Every class (read, configure, brand, export, enroll, suspend, offboard, release) mapped to its effective mode, allow or refuse."},
 		"set_by":     str(), "set_at": timestamp(), "guidance": str(),
-	}, "configured", "claimed", "operations", "set_by", "set_at", "guidance")
+		"work_roles":           {Type: "array", Items: str(), Description: "Roles the provider's staff may work with under their own names. Empty until the tenant names one."},
+		"max_host_token_hours": {Type: "integer", Description: "The longest a token made on the deployment host for this tenant may live once its own people hold it."},
+		"work":                 {Type: "array", Items: ref("ProviderWorkSession"), Description: "The newest work sessions of the provider's staff."},
+		"host_actions": {Type: "array", Description: "What the provider did here from its host, and emergency access that ran out, in the last 30 days, newest first.", Items: object(map[string]*Schema{
+			"action": str(), "by": str(), "subject": str(), "scopes": {Type: "array", Items: str()}, "expires_at": timestamp(), "reason": str(), "at": timestamp(),
+		}, "action", "by", "subject", "reason", "at")},
+		"role_choices": {Type: "array", Description: "Every role the tenant may allow, with what the provider's staff could then do.", Items: object(map[string]*Schema{
+			"name": str(), "custom": {Type: "boolean"}, "can": {Type: "array", Items: str()},
+		}, "name", "custom", "can")},
+	}, "configured", "claimed", "operations", "set_by", "set_at", "guidance", "work_roles", "max_host_token_hours", "work", "role_choices", "host_actions")
+	providerWorkSession := object(map[string]*Schema{
+		"id": uuid(), "operator_id": str(), "operator": str(), "role": str(), "reason": str(),
+		"opened_at": timestamp(), "expires_at": timestamp(), "ended_at": timestamp(), "ended_by": str(),
+		"made": {Type: "array", Items: object(map[string]*Schema{"at": timestamp(), "action": str(), "path": str()}, "at", "action", "path"),
+			Description: "The first 50 changes of the session. The list of its changes has every one."},
+	}, "id", "operator_id", "operator", "role", "reason", "opened_at", "expires_at")
+	providerWorkChangeList := object(map[string]*Schema{
+		"items":       {Type: "array", Items: object(map[string]*Schema{"at": timestamp(), "action": str(), "path": str()}, "at", "action", "path")},
+		"next_cursor": str(),
+	}, "items")
 	providerPermissionsInput := object(map[string]*Schema{
-		"operations": {Type: "object", AdditionalProperties: str(), Description: "Class to mode (allow or refuse). May name only some classes; the others keep their value."},
-	}, "operations")
+		"operations":           {Type: "object", AdditionalProperties: str(), Description: "Class to mode (allow or refuse). May name only some classes; the others keep their value."},
+		"work_roles":           {Type: "array", Items: str(), Description: "Replaces the roles the provider's staff may work with; an empty list allows none."},
+		"max_host_token_hours": {Type: "integer", Description: "0 keeps the default of 24 hours; up to 8760."},
+	})
+	dnsNameRequest := object(map[string]*Schema{"name": str(), "at": timestamp()}, "name", "at")
+	tenantDNSNames := object(map[string]*Schema{
+		"fixed_names": {Type: "array", Items: str(), Description: "Names set in the settings file. They cannot be changed here."},
+		"names":       {Type: "array", Items: str(), Description: "Names recorded while the product ran."},
+		"requested":   {Type: "array", Items: dnsNameRequest, Description: "Names the tenant asked its provider for."},
+		"limited":     {Type: "boolean", Description: "Whether the built-in issuing CA signs only assigned names."},
+		"can_request": {Type: "boolean", Description: "Whether a provider keeps this tenant and can be asked for more names."},
+	}, "fixed_names", "names", "requested", "limited", "can_request")
+	dnsNameInput := object(map[string]*Schema{"name": str()}, "name")
+	signInGroup := object(map[string]*Schema{
+		"group": str(), "roles": {Type: "array", Items: str()},
+	}, "group", "roles")
+	signInProps := func() map[string]*Schema {
+		return map[string]*Schema{
+			"issuer":            {Type: "string", Description: "The identity provider's https address."},
+			"client_id":         str(),
+			"client_secret_ref": {Type: "string", Description: "secret://sign-in/<host of the issuer>, a secret in this organization. The secret itself is never sent here."},
+			"groups_claim":      {Type: "string", Description: "The claim that lists a person's groups; empty means groups."},
+			"scopes":            {Type: "array", Items: str()},
+			"groups":            {Type: "array", Items: signInGroup, Description: "Which groups get which roles. Nobody else gets in."},
+		}
+	}
+	signInSettingsProps := signInProps()
+	signInSettingsProps["kind"] = &Schema{Type: "string", Enum: []string{"own", "group"}}
+	signInSettings := object(signInSettingsProps, "kind", "groups")
+	tenantSignInInput := object(signInProps(), "issuer", "client_id", "groups")
+	tenantSignIn := object(map[string]*Schema{
+		"fixed_mappings": {Type: "array", Items: object(map[string]*Schema{"subject": str(), "claim": str(), "group": str(),
+			"tenant_id": str(), "roles": {Type: "array", Items: str()}}, "tenant_id"), Description: "Lines of the settings file that lead to this organization. They cannot be changed here."},
+		"live":          signInSettings,
+		"draft":         signInSettings,
+		"draft_version": {Type: "integer"},
+		"tested":        {Type: "boolean", Description: "A test sign-in of the draft let an administrator in."},
+		"used":          {Type: "boolean", Description: "Somebody has signed in through the recorded way."},
+		"sign_in_path":  str(),
+		"test_path":     str(),
+		"recordable":    {Type: "boolean", Description: "Whether this organization records its own sign-in while the product runs. When false, the settings file of the installation decides."},
+	}, "fixed_mappings", "draft_version", "tested", "used", "recordable", "sign_in_path", "test_path")
 	uncertainDelivery := object(map[string]*Schema{
 		"ref":                       {Type: "integer", Format: "int64", Description: "The tenant's own reference for this delivery, the value the release route takes. It is not a deployment-wide row number."},
 		"destination":               str(),
@@ -7075,15 +8187,19 @@ func componentSchemas() map[string]*Schema {
 		"blocks_restore":            {Type: "boolean", Description: "True while this row refuses an in-place full restore."},
 		"releasable":                {Type: "boolean", Description: "False while a worker or agent may still be running the work; never true by time alone."},
 		"not_releasable_because":    str(),
+		"release": object(map[string]*Schema{
+			"approval_request_id": {Type: "string", Format: "uuid"},
+			"approved":            {Type: "boolean", Description: "True when the release waits only for you, its requester, to complete it."},
+		}, "approval_request_id", "approved"),
 	}, "ref", "destination", "purpose", "state", "attempts", "unresolved_markers", "unresolved_agent_attempts", "unresolved", "oldest_at", "age_seconds", "blocks_offboarding", "blocks_restore", "releasable")
 	uncertainDeliveryList := object(map[string]*Schema{
 		"items": {Type: "array", Items: uncertainDelivery}, "next_cursor": {Type: "string", Description: "Sealed cursor for the next page; absent on the last page."},
 	}, "items")
 	uncertainDeliveryReleaseInput := object(map[string]*Schema{
-		"reason":              {Type: "string", Description: "Why the delivery is released (required, at most 1024 bytes). Recorded with the approvers."},
-		"acknowledge":         {Type: "string", Description: "Must be exactly: the remote system may have completed this work"},
+		"reason":              {Type: "string", Description: "Why the delivery is released (at most 1024 bytes). Recorded with the approvers. Required to open the request; with approval_request_id, omit it to keep the reason of the request."},
+		"acknowledge":         {Type: "string", Description: "Must be exactly: the remote system may have completed this work. Required to open the request."},
 		"approval_request_id": {Type: "string", Format: "uuid", Description: "The approved request from the first call. Omit it to open the request."},
-	}, "reason", "acknowledge")
+	})
 	uncertainDeliveryRelease := object(map[string]*Schema{
 		"state":                    {Type: "string", Description: "pending_approval while the request awaits review; released once it is recorded."},
 		"ref":                      {Type: "integer", Format: "int64"},
@@ -7129,9 +8245,10 @@ func componentSchemas() map[string]*Schema {
 	}, "started", "detail", "schedule")
 	ownershipResolveInput := object(map[string]*Schema{"resolution": str()}, "resolution")
 	ownershipConflictList := object(map[string]*Schema{
-		"items":    {Type: "array", Items: ref("OwnershipConflict")},
-		"refused":  {Type: "integer"},
-		"guidance": str(),
+		"next_cursor": str(),
+		"items":       {Type: "array", Items: ref("OwnershipConflict")},
+		"refused":     {Type: "integer"},
+		"guidance":    str(),
 	}, "items", "refused", "guidance")
 	graphImpact := object(map[string]*Schema{
 		"node":     ref("GraphNode"),
@@ -7198,6 +8315,14 @@ func componentSchemas() map[string]*Schema {
 		"idempotency_key": str(), "created_by": str(), "created_at": timestamp(), "updated_at": timestamp(),
 		"replacement_identities": {Type: "array", Items: ref("Identity")},
 		"connector_deliveries":   {Type: "array", Items: ref("ConnectorDelivery")},
+		"sites":                  {Type: "array", Items: ref("FleetReissuanceSite")},
+		"awaiting_confirmation":  str(),
+		"can_revoke_replaced":    {Type: "boolean"},
+		"revocation_started":     {Type: "boolean"},
+		"anchors": {Type: "array", Items: object(map[string]*Schema{
+			"agent_id": str(), "host_name": str(), "path": str(), "detail": str(), "command": str(), "at": timestamp(),
+			"state": {Type: "string", Enum: []string{anchorCanRemove, anchorBlocked, anchorRemoving, anchorRemoved, anchorFailed, anchorByHand}},
+		}, "agent_id", "host_name", "path", "state")},
 	}, "id", "tenant_id", "issuer_id", "mode", "exact_trust_store_ids", "exact_trust_hosts",
 		"candidate_trust_store_ids", "candidate_trust_hosts", "status", "phase", "batch_size",
 		"batch_count", "next_batch_index", "graph_impact", "affected_identity_ids",
@@ -7234,11 +8359,12 @@ func componentSchemas() map[string]*Schema {
 		"private_key_bytes": {Type: "boolean"},
 	}, "source_kind", "label", "reported_over", "metadata_only", "private_key_bytes")
 	agentPresence := object(map[string]*Schema{
-		"state":        {Type: "string", Enum: []string{"online", "stale", "unreported", "offboarded", "clock_skew"}},
-		"online":       {Type: "boolean"},
-		"evaluated_at": timestamp(),
-		"fresh_until":  timestamp(),
-		"detail":       str(),
+		"state":         {Type: "string", Enum: []string{"online", "stale", "unreported", "offboarded", "clock_skew"}},
+		"online":        {Type: "boolean"},
+		"evaluated_at":  timestamp(),
+		"fresh_until":   timestamp(),
+		"offline_since": {Type: "string", Format: "date-time", Description: "When this server first had no heartbeat of the agent to rely on: the last heartbeat, or the start of this server when that is later. Present for a stale agent."},
+		"detail":        str(),
 	}, "state", "online", "evaluated_at", "detail")
 	agent := object(map[string]*Schema{
 		"first_heartbeat_at": {Type: "string", Format: "date-time", Description: "Control-plane time of the first recorded authenticated heartbeat. Omitted until observed."},
@@ -7265,6 +8391,7 @@ func componentSchemas() map[string]*Schema {
 		"capability_source":             {Type: "string", Enum: []string{"reported", "server_census"}},
 		"capabilities_reported_at":      timestamp(),
 		"reported_executor_version":     str(),
+		"upgrade_ring":                  {Type: "string", Description: "Assigned rollout ring. Empty means unassigned. An omitted field on an older server means unknown."},
 		"reported_host_tls_probe":       {Type: "boolean"},
 		"reported_ssh_trust_readiness":  ref("SSHTrustReadiness"),
 		"reported_host_profile_error":   {Type: "string", Description: "The enrolled binary's own reason its host execution profile could not be loaded; absent when it loaded."},
@@ -7278,6 +8405,8 @@ func componentSchemas() map[string]*Schema {
 		// A66/A67: the jobs this agent holds under an unexpired lease and the
 		// per-agent quota (0 = none) the channel enforces on new claims.
 		"live_claims":         {Type: "array", Items: ref("AgentLiveClaim")},
+		"held_jobs":           {Type: "array", Items: ref("AgentHeldJob"), Description: "Jobs the agent holds and has not reported, also those whose lease ended. can_end says that a person may end one."},
+		"sites_served":        ref("AgentSitesServed"),
 		"claim_quota":         {Type: "integer"},
 		"claim_quota_reached": {Type: "boolean"},
 		"workload_api":        ref("AgentWorkloadAPIStatus"),
@@ -7322,6 +8451,20 @@ func componentSchemas() map[string]*Schema {
 		"attempt":          {Type: "integer"},
 		"lease_expires_at": timestamp(),
 	}, "job_id", "kind", "attempt", "lease_expires_at")
+	agentHeldJob := object(map[string]*Schema{
+		"job_id":          {Type: "integer"},
+		"kind":            str(),
+		"identity":        {Type: "string", Description: "The identity the job is for; left out when the caller may not read identities."},
+		"identity_hidden": {Type: "boolean", Description: "True when the job is for an identity that the caller may not read, so its name is left out."},
+		"held_since":      timestamp(),
+		"lease_ends_at":   timestamp(),
+		"can_end":         {Type: "boolean"},
+	}, "job_id", "kind", "held_since", "can_end")
+	agentSites := object(map[string]*Schema{
+		"names":         {Type: "array", Items: str()},
+		"count":         {Type: "integer"},
+		"first_ends_at": timestamp(),
+	}, "count")
 	agentList := object(map[string]*Schema{
 		"agents":      {Type: "array", Items: ref("Agent")},
 		"next_cursor": str(),
@@ -7331,7 +8474,8 @@ func componentSchemas() map[string]*Schema {
 		// The effective grant this token carries into the enrolled certificate,
 		// after normalization — so an operator sees what they authorized rather
 		// than what they typed (epic A2).
-		"roles": {Type: "array", Items: &Schema{Type: "string", Enum: []string{"host", "network", "observer", "gateway", "session-observer"}}},
+		"roles":         {Type: "array", Items: &Schema{Type: "string", Enum: []string{"host", "network", "observer", "gateway", "session-observer"}}},
+		"public_origin": {Type: "string", Description: "The address people reach this installation at (server.public_origin). Absent when none is set."},
 	}, "token", "roles", "agent_server", "agent_server_name")
 	enrollmentTokenReq := object(map[string]*Schema{
 		"require_unused_identity": {Type: "boolean", Description: "Require an explicitly named agent with no existing enrollment at mint time."},
@@ -7359,14 +8503,22 @@ func componentSchemas() map[string]*Schema {
 	}, "ready", "side_effects", "roles", "required_permissions", "enroll_path", "agent_server", "agent_server_name", "renewal_ready", "renewal_path", "renewal_authentication", "data_handling", "blocked_reasons")
 	agentCertRevocationReq := object(map[string]*Schema{
 		"agent": str(), "serial": str(), "fingerprint": str(), "reason": str(),
+		"all": {Type: "boolean", Description: "Revoke every working certificate of this agent instead of one, for a host that is lost or was rebuilt. Do not send serial or fingerprint with it."},
 	})
 	agentCertRevocation := object(map[string]*Schema{
 		"agent_id": uuid(), "agent": str(), "serial": str(), "fingerprint": str(),
 		"reason": str(), "revoked_at": timestamp(),
+		"serials": {Type: "array", Items: str(), Description: "The certificates that a request for all of them revoked, newest first."},
 	}, "agent_id", "revoked_at")
 	agentOffboardReq := object(map[string]*Schema{
 		"reason": str(),
 	})
+	agentJobEndReq := object(map[string]*Schema{
+		"reason": {Type: "string", Description: "Why the job is ended; kept in the audit log."},
+	}, "reason")
+	agentJobEndResp := object(map[string]*Schema{
+		"agent_id": uuid(), "job_id": {Type: "integer"}, "kind": str(), "state": str(), "detail": str(),
+	}, "agent_id", "job_id", "kind", "state", "detail")
 	// A191: an operator's change to the roles an agent's next certificate
 	// carries. Requires agents:relay.grant.
 	agentRoleGrantReq := object(map[string]*Schema{
@@ -7402,24 +8554,29 @@ func componentSchemas() map[string]*Schema {
 		"privilege": {Type: "integer"}, "sensitivity": {Type: "integer"},
 		"exposure": {Type: "integer"}, "owner_active": {Type: "boolean"},
 		"expires_at": timestamp(), "score": {Type: "number"},
-		"components": ref("RiskComponents"),
-	}, "credential_id", "subject", "kind", "privilege", "sensitivity", "exposure", "owner_active", "expires_at", "score", "components")
+		"components":   ref("RiskComponents"),
+		"key_findings": {Type: "array", Items: str(), Description: "Why the certificate's key itself must be replaced (weak, or on the distrust list). Present, it raises the score to that finding's floor whatever the factors say."},
+	}, "credential_id", "subject", "kind", "privilege", "sensitivity", "exposure", "owner_active", "score", "components")
 	credentialRiskList := object(map[string]*Schema{
 		"credentials": {Type: "array", Items: ref("CredentialRisk")},
-	}, "credentials")
+		"total":       {Type: "integer", Description: "every credential that the filters let through, listed here or not"},
+		"critical":    {Type: "integer", Description: "those of them with a critical score"},
+		"high":        {Type: "integer", Description: "those of them with a high score"},
+	}, "credentials", "total", "critical", "high")
 	contextualRiskSummary := object(map[string]*Schema{
-		"total_analyzed":      {Type: "integer"},
-		"priorities":          {Type: "integer"},
-		"critical":            {Type: "integer"},
-		"high":                {Type: "integer"},
-		"medium":              {Type: "integer"},
-		"low":                 {Type: "integer"},
-		"high_blast_radius":   {Type: "integer"},
-		"weak_crypto_context": {Type: "integer"},
-		"orphaned":            {Type: "integer"},
-		"near_expiry":         {Type: "integer"},
-		"recommendations":     {Type: "integer"},
-	}, "total_analyzed", "priorities", "critical", "high", "medium", "low", "high_blast_radius", "weak_crypto_context", "orphaned", "near_expiry", "recommendations")
+		"certificates_analyzed": {Type: "integer", Description: "Certificates among the items analyzed; the list of certificate risk scores ranks exactly these."},
+		"total_analyzed":        {Type: "integer"},
+		"priorities":            {Type: "integer"},
+		"critical":              {Type: "integer"},
+		"high":                  {Type: "integer"},
+		"medium":                {Type: "integer"},
+		"low":                   {Type: "integer"},
+		"high_blast_radius":     {Type: "integer"},
+		"weak_crypto_context":   {Type: "integer"},
+		"orphaned":              {Type: "integer"},
+		"near_expiry":           {Type: "integer"},
+		"recommendations":       {Type: "integer"},
+	}, "total_analyzed", "certificates_analyzed", "priorities", "critical", "high", "medium", "low", "high_blast_radius", "weak_crypto_context", "orphaned", "near_expiry", "recommendations")
 	urgentRiskProjectionSummary := object(map[string]*Schema{
 		"analyzed": {Type: "integer"},
 		"critical": {Type: "integer"},
@@ -7455,10 +8612,13 @@ func componentSchemas() map[string]*Schema {
 		"owner_active":              {Type: "boolean"},
 		"expires_at":                timestamp(),
 		"components":                ref("RiskComponents"),
+		"key_findings":              {Type: "array", Items: str(), Description: "Why the certificate's key itself must be replaced (weak, or on the distrust list)."},
 		"priority_reasons":          {Type: "array", Items: str()},
 		"evidence_refs":             {Type: "array", Items: str()},
 		"recommended_action":        str(),
-	}, "rank", "credential_id", "subject", "kind", "severity", "contextual_score", "base_score", "blast_radius", "resource_blast_radius", "workload_blast_radius", "credential_blast_radius", "crypto_asset_blast_radius", "weak_crypto_context", "privilege", "sensitivity", "owner_active", "expires_at", "components", "priority_reasons", "evidence_refs", "recommended_action")
+		"reason":                    {Type: "string", Description: "One sentence that says why this row ranks where it does, for example: Expired 6 days ago and still served at 10.0.0.5:443."},
+		"places":                    {Type: "array", Items: str(), Description: "Every place the credential was seen, endpoints that serve it first."},
+	}, "rank", "credential_id", "subject", "kind", "severity", "contextual_score", "base_score", "blast_radius", "resource_blast_radius", "workload_blast_radius", "credential_blast_radius", "crypto_asset_blast_radius", "weak_crypto_context", "privilege", "sensitivity", "owner_active", "components", "priority_reasons", "evidence_refs", "recommended_action")
 	contextualRiskPriorities := object(map[string]*Schema{
 		"capability":     str(),
 		"generated_at":   timestamp(),
@@ -7519,16 +8679,21 @@ func componentSchemas() map[string]*Schema {
 		"total_assets":              {Type: "integer"},
 		"quantum_vulnerable_assets": {Type: "integer"},
 		"out_of_policy_assets":      {Type: "integer"},
+		"needs_attention_assets":    {Type: "integer", Description: "Assets that are out of policy or quantum vulnerable, each counted once."},
+		"unknown_algorithm_assets":  {Type: "integer", Description: "Keys whose algorithm could not be read, such as a private key that needs its passphrase. They are in none of the other counts."},
 		"post_quantum_ready_assets": {Type: "integer"},
 		"percent_migrated":          {Type: "number"},
-	}, "total_assets", "quantum_vulnerable_assets", "out_of_policy_assets", "post_quantum_ready_assets", "percent_migrated")
+	}, "total_assets", "quantum_vulnerable_assets", "out_of_policy_assets", "unknown_algorithm_assets", "post_quantum_ready_assets", "percent_migrated")
 	cbomAsset := object(map[string]*Schema{
 		"certificate_fingerprint": {Type: "string", Description: "SHA-256 of the exact leaf observed for this certificate-key finding. Absent on historical or non-certificate observations; absence must not be inferred from a hostname or algorithm."},
 		"id":                      uuid(), "kind": str(), "location": str(), "algorithm": str(),
 		"key_bits": {Type: "integer"}, "protocol": str(), "cipher": str(), "library": str(),
 		"strength": str(), "quantum_vulnerable": {Type: "boolean"}, "out_of_policy": {Type: "boolean"},
-		"reasons": {Type: "array", Items: str()}, "migration_target": str(),
+		"unknown_algorithm": {Type: "boolean", Description: "The key's algorithm could not be read, so quantum_vulnerable and out_of_policy say nothing about it."},
+		"reasons":           {Type: "array", Items: str()}, "migration_target": str(),
 		"migration_standard": str(), "migration_generation": str(),
+		"observed_by":     {Type: "string", Description: "The agent whose report this fact came from; omitted for a fact the control plane read itself."},
+		"observed_at":     {Type: "string", Format: "date-time", Description: "When the fact was last observed."},
 		"config_source":   {Type: "string", Enum: []string{"default"}, Description: "default: a host-config fact the product reaches only through its built-in default, with nothing in the file stating it (X2-L7); absent for a stated fact."},
 		"product_version": {Type: "string", Description: "With config_source default: the installed package whose default it is, as the host's package database names it (for example haproxy 2.8.5-1ubuntu3). On a crypto-library asset, which a host agent reported (X2-L5R): the library and its version (for example openssl 3.5.9)."},
 	}, "id", "kind", "location", "strength", "quantum_vulnerable", "out_of_policy", "migration_target", "migration_standard", "migration_generation")
@@ -7542,7 +8707,8 @@ func componentSchemas() map[string]*Schema {
 	}, "spec_version", "components", "bom", "bom_sha256", "signed_bom", "public_jwks")
 	cbomCertKey := object(map[string]*Schema{
 		"certificate_id": uuid(), "fingerprint": str(), "subject": str(), "status": str(), "algorithm": str(), "key_bits": {Type: "integer"},
-		"evidence": {Type: "string", Enum: []string{"verified_leaf", "metadata_only", "unverified_leaf"}, Description: "verified_leaf means the retained public leaf matches the inventory fingerprint. Listener verification is separate."},
+		"signature_algorithm": {Type: "string", Description: "Algorithm the issuer signed the leaf with, when known."},
+		"evidence":            {Type: "string", Enum: []string{"verified_leaf", "recorded_facts", "metadata_only", "unverified_leaf"}, Description: "verified_leaf means the retained public leaf matches the inventory fingerprint. recorded_facts means the key and its size were recorded when the certificate was seen and the leaf is not retained. Listener verification is separate."},
 	}, "certificate_id", "fingerprint", "subject", "status", "evidence")
 	cbomCertKeys := object(map[string]*Schema{"items": {Type: "array", Items: ref("CBOMCertificateKey")}, "next_cursor": str()}, "items")
 	cbomTLSCoverage := object(map[string]*Schema{
@@ -7620,11 +8786,14 @@ func componentSchemas() map[string]*Schema {
 		"name":                    str(),
 		"version":                 {Type: "integer"},
 		"requires_approval":       {Type: "boolean"},
+		"approval_covers":         {Type: "string", Enum: []string{"names", "rule"}, Description: "What the approval protects: names means the names the rule covers, whichever rule or way asks for them; rule means only requests under this rule. A new rule that needs approval gets names; one from before keeps rule until you change it"},
+		"approval_exceptions":     {Type: "array", Description: "Requesters who may have some protected names without a second person. Changing them is a change to the rule, which a second person decides", Items: &Schema{Type: "object", Properties: map[string]*Schema{"by": str(), "names": {Type: "array", Items: str()}}, Required: []string{"by", "names"}}},
 		"allowed_key_algorithms":  {Type: "array", Items: str()},
 		"min_rsa_bits":            {Type: "integer", Description: "RSA key floor in bits; unset enforces 2048, and an explicit lower value is honored but raises a profile-rsa-floor-below-default finding"},
 		"min_ecdsa_bits":          {Type: "integer"},
 		"allowed_ekus":            {Type: "array", Items: str()},
-		"max_validity":            str(),
+		"max_validity":            {Type: "string", Description: "Longest lifetime a certificate under this profile may have, as a duration such as 8760h. Empty means no ceiling, and a client that names no lifetime still gets 30 days."},
+		"default_validity":        {Type: "string", Description: "Lifetime of a certificate when the request names none, as a duration such as 8760h. Empty keeps 30 days, or max_validity when that is shorter. It must not exceed max_validity."},
 		"allowed_protocols":       {Type: "array", Items: str()},
 		"acme_auth_mode":          {Type: "string", Enum: []string{"public_trust", "trust_authenticated"}},
 		"allow_wildcards":         {Type: "boolean", Description: "Permit ACME wildcard orders under this profile. Defaults to false. Wildcards always require DNS proof, including for trusted accounts."},
@@ -7632,35 +8801,49 @@ func componentSchemas() map[string]*Schema {
 		"allowed_ip_cidrs":        {Type: "array", Items: str()},
 		"allowed_email_domains":   {Type: "array", Items: str()},
 		"allowed_uri_prefixes":    {Type: "array", Items: str()},
+		"allowed_subject_names":   {Type: "array", Items: str(), Description: "Code-signing profiles only: the publisher names a request's common name may take. A code-signing request carries a common name and no DNS name, so this list, not the DNS suffixes, decides which names the profile signs."},
 		"acme_device_attestation": ref("ACMEDeviceAttestationPolicy"),
 		"host_key_attestation":    ref("HostKeyAttestationPolicy"),
 		"public_tls":              {Type: "boolean", Description: "The profile issues publicly trusted TLS server certificates; requires serverAuth, and the validity-readiness report flags a max_validity over the CA/Browser Forum's dated maximum"},
 		"upstream_external_ca":    {Type: "string", Description: "Registry ID of a configured external authority such as an AD CS template. Choose only one authority. With both issuer fields empty, enrollment uses the platform CA."},
 		"managed_ca_id":           {Type: "string", Format: "uuid", Description: "ID of an active private authority in this tenant. Select enrollment protocols from acme, est, scep and cmp. Requires issuers:write on the authority and explicit profile selection. Incompatible with upstream_external_ca and public_tls."},
+		"ends_at":                 {Type: "string", Format: "date-time", Description: "When the rule stops. From then on it issues nothing and says so with this date. Empty means it stands until somebody changes it. Setting or lengthening it needs the same approval as any other change of the rule. Renewal plans and Home warn 14 days before it ends, with the identities that follow the rule."},
+		"default_owner_id":        {Type: "string", Format: "uuid", Description: "ID of the team that answers for certificates this profile issues to clients that enroll by themselves. It applies when nothing else names an owner; a renewal keeps the owner of the certificate before it. The team must exist in this tenant, and it cannot be deleted while a profile names it."},
 	})
 	profile := object(map[string]*Schema{
 		"id": uuid(), "name": str(), "version": {Type: "integer"},
 		"active": {Type: "boolean"}, "created_by": str(), "spec": ref("CertificateProfileSpec"),
+		"ends_at": {Type: "string", Format: "date-time", Description: "When the rule stops, from its spec."},
+		"ended":   {Type: "boolean", Description: "True when the active rule has reached its end date and issues nothing."},
+		"used_by": {Type: "array", Description: "Where the active version of the rule is used: the deployment default, SCEP challenge policies, ACME external account keys and identities that name it. At most 10 identities are listed; identity_count counts them all. Identities are left out for a caller without identities:read. Only the list carries it.", Items: object(map[string]*Schema{
+			"kind": {Type: "string", Enum: []string{profileUseDeploymentDefault, profileUseSCEPPolicy, profileUseACMEKey, profileUseIdentity}}, "name": str(), "id": uuid(),
+		}, "kind")},
+		"open_ways":      {Type: "array", Items: str(), Description: "For a rule that needs approval and does not protect its names: the other rules and ways that give the same names to one person alone. Set approval_covers to names to close them"},
+		"identity_count": {Type: "integer", Description: "How many identities that are neither revoked nor retired are issued and renewed under the rule. Only the list carries it."},
+		"issuing_ca":     {Type: "string", Description: "Name of the private CA the active version issues from. Empty when the rule uses the deployment's own CA or an external one. Only the list carries it."},
+		"warnings":       {Type: "array", Items: str(), Description: "What the author of a new version should know although it was saved, for example that no destination can use its lifetime. Only the answer to creating a version carries it."},
 	}, "id", "name", "version")
 	profileReq := object(map[string]*Schema{
-		"name": str(), "spec": ref("CertificateProfileSpec"),
+		"expected_active_version": {Type: "integer", Description: "Positive active version used to prepare an edit. The server returns 409 without opening a review if the version is missing or has changed. Omit for a new rule."},
+		"name":                    str(), "spec": ref("CertificateProfileSpec"),
 	}, "name", "spec")
 	profileEditApprovalDecision := &Schema{Type: "object", Properties: map[string]*Schema{
-		"approver": str(), "decision": {Type: "string", Enum: []string{"approve"}}, "at": timestamp(),
+		"approver": str(), "decision": {Type: "string", Enum: []string{"approve", "deny", "withdraw"}}, "at": timestamp(), "reason": str(),
 	}, Required: []string{"approver", "decision", "at"}}
 	profileEditApprovalRecord := &Schema{Type: "object", Properties: map[string]*Schema{
 		"id": uuid(), "kind": {Type: "string", Enum: []string{"profile_edit"}}, "resource": str(), "profile_name": str(),
 		"spec": ref("CertificateProfileSpec"), "spec_sha256": str(),
 		"requester": str(), "required_approvals": {Type: "integer"},
 		"approvals":  {Type: "array", Items: ref("ProfileEditApprovalDecision")},
-		"state":      {Type: "string", Enum: []string{"awaiting_approval", "approved", "issued", "denied", "expired"}},
+		"state":      {Type: "string", Enum: []string{"awaiting_approval", "approved", "issued", "denied", "expired", "superseded"}},
 		"profile_id": uuid(), "created_at": timestamp(), "expires_at": timestamp(),
 		"restored_from_version": {Type: "integer"}, "restore_reason": str(), "expected_active_version": {Type: "integer"},
 	}, Required: []string{"id", "kind", "resource", "profile_name", "spec", "spec_sha256", "requester", "required_approvals", "approvals", "state", "created_at", "expires_at"}}
 	profileEditApprovalDecisionReq := &Schema{Type: "object", Properties: map[string]*Schema{"reason": str(), "single_operator": {Type: "boolean"}}}
 	profileApproval := object(map[string]*Schema{
 		"approval_id": uuid(), "state": str(), "resource": str(),
-	}, "approval_id", "state", "resource")
+		"code": {Type: "string", Enum: []string{"profile_approval_required"}}, "approval_request_id": uuid(), "approval_status": str(),
+	}, "approval_id", "state", "resource", "code", "approval_request_id", "approval_status")
 	profileRestoreReq := object(map[string]*Schema{
 		"expected_active_version": {Type: "integer"},
 		"reason":                  {Type: "string", MinLength: 1, MaxLength: 1000},
@@ -7743,6 +8926,7 @@ func componentSchemas() map[string]*Schema {
 	}, "seed", "code")
 	upgradeFinding := object(map[string]*Schema{"code": str(), "detail": str()}, "code", "detail")
 	upgradePreflight := object(map[string]*Schema{
+		"recovery_mode":  {Type: "string", Enum: []string{"standalone", "external", "custom"}, Description: "Recovery procedure for the running installation. A live schema check does not verify an offline archive or the target binary."},
 		"format":         {Type: "string", Enum: []string{"trstctl.upgrade-preflight.v1"}},
 		"generated_at":   timestamp(),
 		"ready":          {Type: "boolean"},
@@ -7753,8 +8937,10 @@ func componentSchemas() map[string]*Schema {
 		}, "version", "name", "destructive", "transactional")},
 		"checksum_mismatches": {Type: "array", Items: str()},
 		"newer_than_binary":   {Type: "array", Items: &Schema{Type: "integer", Format: "int64"}},
-		"invalid_indexes":     {Type: "array", Items: str()},
-		"lock_held":           {Type: "boolean"},
+		"read_model_complete_through_record": {Type: "integer", Format: "int64",
+			Description: "The last record of the event log that the read model holds completely."},
+		"invalid_indexes": {Type: "array", Items: str()},
+		"lock_held":       {Type: "boolean"},
 		"backup": object(map[string]*Schema{
 			"configured": {Type: "boolean"}, "verified": {Type: "boolean"}, "taken_at": str(), "fresh": {Type: "boolean"}, "detail": str(),
 		}, "configured", "verified", "fresh"),
@@ -7770,6 +8956,7 @@ func componentSchemas() map[string]*Schema {
 	}, "values")
 	secretMeta := object(map[string]*Schema{
 		"name": str(), "owner_id": uuid(), "version": {Type: "integer"}, "created_at": timestamp(), "updated_at": timestamp(),
+		"environment": {Type: "string", Description: "the project environment the name belongs to (<project>/<environment>/...); absent for a name outside the projects"},
 	}, "name", "version")
 	secretImportResp := object(map[string]*Schema{
 		"batch_id": uuid(), "count": {Type: "integer"}, "items": {Type: "array", Items: ref("SecretMeta")},
@@ -7789,9 +8976,11 @@ func componentSchemas() map[string]*Schema {
 		"requirements": {Type: "array", Items: ref("DynamicSecretProviderRequirement")},
 	}, "type", "label", "purpose", "authority", "revocation", "requirements")
 	dynamicSecretConfiguredProvider := object(map[string]*Schema{
-		"id": str(), "type": str(), "label": str(),
+		"static_rotation_roles": {Type: "array", Items: str(), Description: "Visible roles for which this running source permits stored credential rotation. Empty for a lease-only source. Preview still checks access and provider readiness."},
+		"id":                    str(), "type": str(), "label": str(),
 		"allowed_roles": {Type: "array", Items: str()}, "maximum_ttl_seconds": {Type: "integer"},
-		"ready": {Type: "boolean"}, "configuration_revision": str(),
+		"minimum_ttl_seconds": {Type: "integer", Description: "Shortest initial lifetime accepted by lease preview and issuance, in whole seconds. Earlier servers may omit this field. For a replacement token the limit applies to the total remaining lifetime after extension."},
+		"ready":               {Type: "boolean"}, "configuration_revision": str(),
 		"environment":         {Type: "string", Description: "the secrets environment the provider is placed in, <project>/<environment> (A235-L2); absent when it is the tenant's. In a restricted environment only its members see and use the provider."},
 		"backend_expiry":      {Type: "string", Enum: []string{"directory"}, Description: "directory when the provider's lease credentials also expire in the backend on their own (A239-L2: an ldap provider with dynamic_entries, whose directory deletes each lease's entry when its time runs out, even if trstctl is down); absent otherwise."},
 		"client_auth":         {Type: "string", Enum: []string{"client_secret_basic", "private_key_jwt"}, Description: "How an oauth-client-credentials provider's client authenticates to the authorization server (A239-L7): its secret over HTTP Basic, or a JWT it signs with its private key (RFC 7523); absent for other types."},
@@ -7829,11 +9018,13 @@ func componentSchemas() map[string]*Schema {
 		Description: "Static rotations (A240): the approved deadline, in seconds after verification (0 to 2592000), at which the predecessor retires even if a named consumer never reports."}
 	rotationAcknowledge := &Schema{Type: "boolean",
 		Description: "Static rotations (A240): accept a single-phase provider, which invalidates the current credential when it issues the next; such a rotation is refused without it."}
+	rotationAcceptForm := &Schema{Type: "boolean",
+		Description: "Static rotations: accept that the rotation writes the secret's value in another form than the current one, for example a complete connection URL where a bare password was stored. Without it such a rotation is refused with 409 (code value_form_change)."}
 	secretRotationReq := object(map[string]*Schema{
 		"provider": rotationProvider, "key": str(), "old_ref": str(),
 		"target": str(), "remote_key": str(), "ttl_seconds": rotationTTL,
 		"consumers": rotationConsumers, "retire_after_seconds": rotationRetireAfter,
-		"acknowledge_single_phase": rotationAcknowledge,
+		"acknowledge_single_phase": rotationAcknowledge, "accept_value_form_change": rotationAcceptForm,
 	}, "provider", "key", "old_ref")
 	secretRotation := object(map[string]*Schema{
 		"key": str(), "old_ref": str(), "new_ref": str(),
@@ -7844,13 +9035,17 @@ func componentSchemas() map[string]*Schema {
 	}, "key", "old_ref", "new_ref", "completed", "queued", "rolled_back", "rollback_attempted", "rollback_failed")
 	secretStaticRotation := object(map[string]*Schema{
 		"id": uuid(), "provider": str(), "provider_type": str(), "key": str(), "old_ref": str(), "new_ref": str(),
-		"phase":            {Type: "string", Enum: []string{"queued", "staged", "cutover", "verified", "completed", "rolled_back", "rollback_failed", "failed", "retire_pending"}},
-		"terminal":         {Type: "boolean"},
-		"expected_version": {Type: "integer"}, "result_version": {Type: "integer"}, "restored_version": {Type: "integer"},
+		"phase":              {Type: "string", Enum: []string{"queued", "staged", "cutover", "verified", "completed", "rolled_back", "rollback_failed", "failed", "retire_pending"}},
+		"terminal":           {Type: "boolean"},
+		"last_failure_cause": {Type: "string", Enum: []string{"target_unreachable", "target_certificate_untrusted", "target_refused_sign_in", "target_refused_change", "awaiting_approval"}, Description: "Why the last delivery attempt stopped: the target could not be reached, its certificate is not trusted, it refused the sign-in, it refused the change, or the review of the change waits for a second person. Never the target's own text."},
+		"attempts":           {Type: "integer", Description: "Delivery attempts made so far, shown while the command waits or after a stop with a cause."},
+		"next_attempt_at":    timestamp(),
+		"expected_version":   {Type: "integer"}, "result_version": {Type: "integer"}, "restored_version": {Type: "integer"},
 		"verify_mode": str(), "error": str(), "schedule_id": uuid(),
 		"ttl_seconds": {Type: "integer"}, "new_expires_at": timestamp(),
 		"consumers": {Type: "array", Items: str()}, "retire_after_seconds": {Type: "integer"},
 		"retire_approved_by": str(), "retire_not_before": timestamp(),
+		"retirement_issue": {Type: "string", Enum: []string{"postgres_session_termination_denied"}, Description: "On an individual job, the latest recorded retirement attempt was denied permission to end a PostgreSQL session. Absence does not prove termination."},
 		"credential_valid": {Type: "boolean", Description: "The successor passed its own verification."},
 		"consumer_adoption": {Type: "string", Enum: []string{"not_requested", "pending", "adopted"},
 			Description: "Whether every named consumer reported the result version verified; kept apart from credential_valid."},
@@ -7862,11 +9057,13 @@ func componentSchemas() map[string]*Schema {
 		"created_at":                timestamp(), "updated_at": timestamp(), "terminal_at": timestamp(),
 	}, "id", "provider", "key", "old_ref", "new_ref", "phase", "terminal", "expected_version", "result_version", "restored_version", "credential_valid", "consumer_adoption", "created_at", "updated_at")
 	secretRotationPreview := object(map[string]*Schema{
-		"capability": {Type: "string", Enum: []string{"F37"}},
-		"ready":      {Type: "boolean"}, "effect_free": {Type: "boolean"},
+		"rotation_phase": {Type: "string", Enum: []string{"two_phase", "single_phase"}, Description: "Static provider behavior for this role. A single-phase replacement immediately invalidates the old credential, regardless of any retirement deadline."},
+		"capability":     {Type: "string", Enum: []string{"F37"}},
+		"ready":          {Type: "boolean"}, "effect_free": {Type: "boolean"},
 		"provider": str(), "key": str(), "old_ref": str(), "target": str(), "remote_key": str(),
 		"current_version": {Type: "integer"}, "next_version": {Type: "integer"},
 		"required_permission": str(), "request_fingerprint": str(),
+		"current_value_form": str(), "new_value_form": str(), "new_value_description": str(), "value_form_change": {Type: "boolean"},
 		"blockers":                 {Type: "array", Items: str()},
 		"preview_writes":           {Type: "array", Items: str()},
 		"preview_external_effects": {Type: "array", Items: str()},
@@ -7890,6 +9087,8 @@ func componentSchemas() map[string]*Schema {
 	secretProjectMember := object(map[string]*Schema{
 		"subject": str(), "role": {Type: "string", Enum: []string{"viewer", "developer", "admin"}},
 		"environments": {Type: "array", Items: str()}, "granted_by": str(), "granted_at": timestamp(),
+		"granted_via": {Type: "string", Enum: []string{"tenant_admin_exception"}, Description: "present when a tenant administrator made the grant for a project that had no administrator"},
+		"reason":      {Type: "string", Description: "why the tenant administrator made the grant; present with granted_via"},
 	}, "subject", "role", "environments", "granted_at")
 	secretProjectResource := object(map[string]*Schema{
 		"id": str(), "kind": str(), "name": str(), "status": str(), "not_after": timestamp(),
@@ -7904,17 +9103,20 @@ func componentSchemas() map[string]*Schema {
 	secretProject := object(map[string]*Schema{
 		"slug": str(), "name": str(), "owner_id": str(), "owner": str(), "created_by": str(), "created_at": timestamp(),
 		"environments": {Type: "array", Items: secretProjectEnvironment}, "members": {Type: "array", Items: secretProjectMember},
-		"owner_resources":         secretProjectOwnerResources,
-		"can_manage_members":      {Type: "boolean", Description: "whether the caller may grant and revoke members: access:write, or the project's admin role (A235-L1)"},
-		"manageable_environments": {Type: "array", Items: str(), Description: "the environments a project admin restricted to some environments may grant and revoke; absent: every environment"},
+		"owner_resources":            secretProjectOwnerResources,
+		"can_manage_members":         {Type: "boolean", Description: "whether the caller may grant and revoke members: the project's admin role, or a tenant administrator for a project that has no administrator"},
+		"member_change_needs_reason": {Type: "boolean", Description: "true when the caller acts as a tenant administrator for a project without an administrator: each change then carries a reason"},
+		"manageable_environments":    {Type: "array", Items: str(), Description: "the environments a project admin restricted to some environments may grant and revoke; absent: every environment"},
 	}, "slug", "owner", "created_at")
 	secretProjectEnvironmentReq := object(map[string]*Schema{"slug": str(), "name": str(), "restricted": {Type: "boolean"}}, "slug")
 	secretProjectRenameReq := object(map[string]*Schema{"name": {Type: "string", Description: "the new display name, 1-128 characters; the slug never changes (A235-L3)"}}, "name")
 	secretProjectCreateReq := object(map[string]*Schema{
 		"slug": str(), "name": str(), "owner_id": str(), "environments": {Type: "array", Items: secretProjectEnvironmentReq},
+		"admins": {Type: "array", Items: str(), Description: "subjects that administer the new project: they alone decide who joins it (1-256 characters each, at most 10)"},
 	}, "slug", "environments")
 	secretProjectMemberReq := object(map[string]*Schema{
 		"role": {Type: "string", Enum: []string{"viewer", "developer", "admin"}}, "environments": {Type: "array", Items: str()},
+		"reason": {Type: "string", Description: "required of a tenant administrator who acts for a project that has no administrator (1-500 characters)"},
 	}, "role")
 	secretAccessLayer := object(map[string]*Schema{
 		"layer":   {Type: "string", Enum: []string{"permission", "environment", "acl_policy"}},
@@ -7937,8 +9139,8 @@ func componentSchemas() map[string]*Schema {
 		"interval_seconds": {Type: "integer"}, "enabled": {Type: "boolean"},
 		"next_run_at": timestamp(),
 		"consumers":   rotationConsumers, "retire_after_seconds": rotationRetireAfter,
-		"acknowledge_single_phase": rotationAcknowledge,
-		"ttl_seconds":              secretRotationScheduleTTL,
+		"acknowledge_single_phase": rotationAcknowledge, "accept_value_form_change": rotationAcceptForm,
+		"ttl_seconds": secretRotationScheduleTTL,
 	}, "name", "provider", "key", "old_ref", "interval_seconds")
 	secretRotationRunStatuses := []string{
 		"completed", "queued", "failed", "rolled_back", "rollback_failed", "retire_pending", "delivery_failed", "unsupported",
@@ -7955,6 +9157,7 @@ func componentSchemas() map[string]*Schema {
 		"last_new_ref": str(), "last_error": str(),
 		"consumers": {Type: "array", Items: str()}, "retire_after_seconds": {Type: "integer"},
 		"single_phase_acknowledged": {Type: "boolean"},
+		"value_form_accepted":       {Type: "boolean", Description: "The runs may change what the secret holds, for example from a password to a connection URL. Without it such a run fails with the reason and changes nothing."},
 		"ttl_seconds":               {Type: "integer"},
 		"created_at":                timestamp(), "updated_at": timestamp(),
 	}, "id", "tenant_id", "name", "provider", "key", "old_ref", "interval_seconds", "enabled", "next_run_at", "last_run_status", "created_at", "updated_at")
@@ -7990,12 +9193,15 @@ func componentSchemas() map[string]*Schema {
 	}, "ran", "scanned", "runs", "deferred", "run_limit_reached", "scan_limit_reached", "complete", "partial")
 	secretSyncReq := object(map[string]*Schema{
 		"name": str(), "target": str(), "remote_key": str(), "preview_fingerprint": str(),
+		"overwrite": {Type: "boolean", Description: "Replace a value at the target that trstctl did not deliver. Without it, a job to a target that can be read stops at such a value."},
 	}, "name", "target")
 	secretSyncPreview := object(map[string]*Schema{
 		"capability": str(), "operation": str(), "ready": {Type: "boolean"}, "effect_free": {Type: "boolean"},
 		"name": str(), "secret_version": {Type: "integer"}, "target": str(), "remote_key": str(),
 		"required_permission": str(), "request_fingerprint": str(),
-		"blockers": {Type: "array", Items: str()}, "preview_reads": {Type: "array", Items: str()},
+		"value_kind": {Type: "string", Enum: []string{"text", "binary"}, Description: "Whether the value to be written is a text or bytes."},
+		"at_target":  {Type: "string", Enum: []string{writeNew, writeChanged, writeSame, writeForeign, writeUnknown}, Description: "The key at the target: new; holding another value that trstctl delivered; holding this one; holding a value that trstctl did not write, which is not compared; or not readable."},
+		"blockers":   {Type: "array", Items: str()}, "preview_reads": {Type: "array", Items: str()},
 		"preview_writes": {Type: "array", Items: str()}, "preview_external_effects": {Type: "array", Items: str()},
 		"execute_writes": {Type: "array", Items: str()}, "execute_external_effects": {Type: "array", Items: str()},
 		"recovery_steps": {Type: "array", Items: str()}, "verification_steps": {Type: "array", Items: str()},
@@ -8007,7 +9213,7 @@ func componentSchemas() map[string]*Schema {
 		"job_id": str(), "name": str(), "target": str(), "remote_key": str(),
 		"enqueued": {Type: "boolean"}, "delivered": {Type: "boolean"},
 	}, "job_id", "name", "target", "remote_key", "enqueued", "delivered")
-	secretSyncJob := object(map[string]*Schema{
+	secretSyncJob := object(refusalSchema(map[string]*Schema{
 		"job_id": str(), "name": str(), "secret_version": {Type: "integer"},
 		"target": str(), "remote_key": str(),
 		"status":   {Type: "string", Enum: []string{"pending", "delivered", "failed"}},
@@ -8018,7 +9224,7 @@ func componentSchemas() map[string]*Schema {
 		"blocked_by_job_id":     {Type: "string", Description: "The older command on the same target lane that still holds the FIFO barrier in front of this pending job."},
 		"reconcilable":          {Type: "boolean", Description: "Whether this job's target can read its receiver back for reconciliation."},
 		"last_error":            str(),
-	}, "job_id", "name", "secret_version", "target", "remote_key", "status", "attempts", "requested_at", "updated_at", "receiver_io_starts", "reconcilable")
+	}), "job_id", "name", "secret_version", "target", "remote_key", "status", "attempts", "requested_at", "updated_at", "receiver_io_starts", "reconcilable")
 	secretSyncReconcileRequest := object(map[string]*Schema{
 		"operator_verified": {Type: "boolean", Description: "True only when a person checked the destination; it must come with observed."},
 		"observed":          {Type: "string", Enum: []string{"value_present", "value_absent"}, Description: "What the operator saw at the destination for this exact command's version."},
@@ -8213,7 +9419,8 @@ func componentSchemas() map[string]*Schema {
 		"cluster_id":         str(),
 		"report_id":          str(),
 		"reconcile_complete": {Type: "boolean"},
-		"failure_code":       str(),
+		"failure_code":       {Type: "string", Description: "Why the report is not complete: not_reconciled, reconcile_failed, or too_many, which means the cluster holds more objects than one report lists."},
+		"total":              {Type: "integer", Description: "With too_many, how many objects the cluster holds. Observed is how many the report lists."},
 		"last_sync":          timestamp(),
 		"stale":              {Type: "boolean"},
 		"observed":           {Type: "integer"},
@@ -8237,18 +9444,24 @@ func componentSchemas() map[string]*Schema {
 	kubernetesCSRSupportRule := object(map[string]*Schema{
 		"api_group": str(), "resource": str(), "verbs": {Type: "array", Items: str()}, "scope": str(),
 	}, "api_group", "resource", "verbs")
+	kubernetesNoReportReason := &Schema{Type: "string", Enum: []string{KubernetesNoCluster},
+		Description: "Why the lists are empty: no_cluster means that no cluster's controller has reported. Absent once one has."}
 	kubernetesCertManagerRequests := object(map[string]*Schema{
+		"reason":     kubernetesNoReportReason,
 		"capability": str(), "served": {Type: "boolean"}, "generated_at": timestamp(), "last_sync": timestamp(),
 		"summary":     ref("KubernetesPostureSummary"),
 		"controllers": {Type: "array", Items: ref("KubernetesPostureController")},
 		"objects":     {Type: "array", Items: ref("KubernetesPostureObject")},
 	}, "capability", "served", "generated_at", "summary", "controllers", "objects")
 	kubernetesCertManagerRequests.Description = "Latest enrolled-controller cert-manager CertificateRequest observations. A ready object includes its issued leaf hash and exact parent Certificate UID; this does not prove Secret delivery or listener state."
+	kubernetesCertificates := object(kubernetesCertManagerRequests.Properties, kubernetesCertManagerRequests.Required...)
+	kubernetesCertificates.Description = "Latest observations of trstctl's own Certificate objects by the enrolled controller of each cluster. A ready object includes the hash of the certificate that its Secret holds; this does not prove that a pod serves it."
 	// Preserve the original descriptor fields and required set so older clients
 	// remain source-compatible. The four posture fields are additive and optional
 	// in the contract; a current server always emits them from controller-reported
 	// state, and never derives served truth from these legacy descriptors.
 	kubernetesCSRSupport := object(map[string]*Schema{
+		"reason":                   kubernetesNoReportReason,
 		"capability":               str(),
 		"served":                   {Type: "boolean"},
 		"generated_at":             timestamp(),
@@ -8269,6 +9482,7 @@ func componentSchemas() map[string]*Schema {
 		"objects":                  {Type: "array", Items: ref("KubernetesPostureObject")},
 	}, "capability", "served", "generated_at", "api_group", "api_version", "resource", "signer_names", "controller_flow", "rbac_rules", "status_fields", "architecture_controls", "evidence_refs", "residuals", "recommended_next_actions")
 	kubernetesTrustBundleDistribution := object(map[string]*Schema{
+		"reason":                   kubernetesNoReportReason,
 		"capability":               str(),
 		"served":                   {Type: "boolean"},
 		"generated_at":             timestamp(),
@@ -8461,8 +9675,9 @@ func componentSchemas() map[string]*Schema {
 	dynamicLeaseRenewReq := object(map[string]*Schema{
 		"extend_seconds": {Type: "integer"},
 	}, "extend_seconds")
-	dynamicLease := object(map[string]*Schema{
-		"id": str(), "provider": str(), "role": str(), "state": str(),
+	leaseFailureCause := &Schema{Type: "string", Enum: []string{"target_unreachable", "target_certificate_untrusted", "target_refused_sign_in", "target_refused_change"}, Description: "Why a pending lease is not issued yet: the provider's database could not be reached, its certificate is not trusted, it refused the sign-in, or it refused the change. Never the target's own text."}
+	dynamicLease := object(refusalSchema(map[string]*Schema{
+		"id": str(), "provider": str(), "role": str(), "state": str(), "last_failure_cause": leaseFailureCause,
 		"credential": {Type: "string", Description: "Reveal-once provider credential on issue. A Kubernetes renewal returns a replacement bound token with a new lease ID after predecessor revocation completes. Metadata reads omit this field."}, "issued_at": timestamp(), "expires_at": timestamp(),
 		"hard_expires_at":    {Type: "string", Format: "date-time", Description: "Original lease renewal ceiling. Not proof of native credential expiry."},
 		"native_expires_at":  {Type: "string", Format: "date-time", Description: "The credential's own expiry, which native_expiry_kind names: an AWS STS session expiration returned by the provider (or an hour after it when role_chaining is set, the longest a session chained from it can run), or an OAuth or GitHub App token's expiry. An early lease revoke of an AWS session remains pending until this time unless the provider has revoke_with_deny_policy, which denies the exact session through its role sooner; an OAuth token without a revocation endpoint, or a token whose credential is not at hand, lapses then."},
@@ -8472,15 +9687,18 @@ func componentSchemas() map[string]*Schema {
 		"revocation_method":  {Type: "string", Enum: []string{"deny_policy", "native_expiry", "token_revoked"}, Description: "For a lease whose revocation completed, how its credential ended: deny_policy when an inline policy on an AWS STS session's role, read back before completion, denies that one session (aws:userid) before its expiry — AWS enforces the denial; token_revoked when the provider confirmed a GitHub App or OAuth token ended when it was presented (GitHub's DELETE /installation/token, an RFC 7009 revocation endpoint); native_expiry when the session or token lapsed at its own expiry. Absent for other providers, which remove the credential themselves."},
 		"revocation_status":  {Type: "string", Enum: []string{"none", "pending", "completed", "failed"}, Description: "Provider revocation progress. Revoked lease state alone acknowledges queuing, not provider removal. After failed, POST revoke with a fresh Idempotency-Key queues a new audited provider-removal attempt; replaying the old key returns its original receipt."},
 		"revoked_at":         timestamp(), "revocation_completed_at": timestamp(),
-	}, "id", "provider", "role", "state", "issued_at", "expires_at")
+		"revocation_attempts":        {Type: "integer", Description: "While revocation_status is pending: how often the provider was tried."},
+		"revocation_last_cause":      leaseFailureCause,
+		"revocation_next_attempt_at": {Type: "string", Format: "date-time", Description: "While revocation_status is pending: when the next try is."},
+	}), "id", "provider", "role", "state", "issued_at", "expires_at")
 	transitKeyReq := object(map[string]*Schema{
-		"name": str(), "kind": str(),
+		"name": str(), "kind": {Type: "string", Enum: []string{"aead", "hmac", "sign"}, Description: "aead encrypts and decrypts, hmac computes and checks a MAC, sign signs and verifies."},
 	}, "name", "kind")
 	transitRotateReq := object(map[string]*Schema{
 		"name": str(),
 	}, "name")
 	transitKey := object(map[string]*Schema{
-		"name": str(), "kind": str(), "version": {Type: "integer"},
+		"name": str(), "kind": {Type: "string", Enum: []string{"aead", "hmac", "sign"}}, "version": {Type: "integer"},
 		"min_available_version": {Type: "integer", Description: "Oldest retained version; versions below it were trimmed and can no longer decrypt or verify."},
 	}, "name", "kind", "version")
 	transitTrimReq := object(map[string]*Schema{
@@ -8581,6 +9799,9 @@ func componentSchemas() map[string]*Schema {
 	}, "valid")
 	codeSigningReq := object(map[string]*Schema{
 		"key_id": str(), "artifact_type": str(), "digest": {Type: "string", Format: "byte"}, "preview_fingerprint": str(),
+		"artifact_name": {Type: "string", MaxLength: 256, Description: "What is signed, such as the file name. The approval review shows it. Printable text without control characters."},
+		"reason":        {Type: "string", MaxLength: 512, Description: "Why this artifact is signed. The approval review shows it. Printable text without control characters."},
+		"payload":       {Type: "string", Format: "byte", Description: "The signed bytes themselves, when they say what is signed, such as cosign's image payload. digest must be their SHA-256. The approval review shows the repository and image digest read from them. At most 64 KiB."},
 	}, "key_id", "artifact_type", "digest")
 	codeSigningKeylessReq := object(map[string]*Schema{
 		"artifact_type": str(), "digest": {Type: "string", Format: "byte"},
@@ -8593,7 +9814,8 @@ func componentSchemas() map[string]*Schema {
 		"key_id": str(), "identity_method": str(), "required_permission": str(),
 		"request_fingerprint": str(), "configuration_fingerprint": str(), "signing_algorithm": str(),
 		"transparency_destination": str(), "approval_required": {Type: "boolean"},
-		"blockers": {Type: "array", Items: str()}, "preview_reads": {Type: "array", Items: str()},
+		"transparency": {Type: "string", Enum: []string{"not_logged"}, Description: "present when the installation publishes to no transparency log"},
+		"blockers":     {Type: "array", Items: str()}, "preview_reads": {Type: "array", Items: str()},
 		"preview_writes": {Type: "array", Items: str()}, "preview_external_effects": {Type: "array", Items: str()},
 		"execute_writes": {Type: "array", Items: str()}, "execute_external_effects": {Type: "array", Items: str()},
 		"recovery_steps": {Type: "array", Items: str()}, "verification_steps": {Type: "array", Items: str()},
@@ -8612,13 +9834,48 @@ func componentSchemas() map[string]*Schema {
 	codeSigningKeyCertificateDetached := object(map[string]*Schema{
 		"key_id": str(), "leaf_fingerprint": str(), "configured_chain_served": {Type: "boolean"},
 	}, "key_id", "leaf_fingerprint", "configured_chain_served")
+	codeSigningKeyStatus := object(map[string]*Schema{
+		"key_id": str(), "state": {Type: "string", Enum: []string{"active", "disabled", "revoked", "retired", "ended", "not_yet_valid"}, Description: "only an active key signs"}, "algorithm": str(),
+		"source":                 {Type: "string", Enum: []string{"configuration", "api"}},
+		"compromised":            {Type: "boolean", Description: "a certificate for the key was revoked, or is being revoked, for keyCompromise"},
+		"certificate_revoked_at": timestamp(), "certificate_revocation_reason": str(), "certificate_ends_soon": {Type: "boolean"},
+		"replaces": str(), "replaced_by": str(), "retired_at": timestamp(),
+		"location":    {Type: "string", Description: "signer for a key held in the isolated signer, or the name of the HSM or KMS provider that holds it"},
+		"disabled_by": str(), "disabled_reason": str(), "disabled_at": timestamp(),
+		"certificate_source":  {Type: "string", Enum: []string{"attached", "configured"}},
+		"certificate_subject": str(), "certificate_issuer": str(), "certificate_fingerprint": str(),
+		"certificate_not_after": timestamp(), "last_used_at": timestamp(),
+	}, "key_id", "state", "algorithm", "source", "location")
+	codeSigningKeyCreateRequest := object(map[string]*Schema{
+		"key_id":    {Type: "string", Description: "letters, digits, dots, underscores and hyphens, up to 64"},
+		"algorithm": {Type: "string", Enum: []string{"ecdsa-p256", "rsa-2048", "rsa-3072", "rsa-4096"}, Description: "default ecdsa-p256"},
+	}, "key_id")
+	codeSigningKeyExchangeRequest := object(map[string]*Schema{
+		"new_key_id":   str(),
+		"reason":       {Type: "string", Description: "why the key is exchanged, at most 500 characters"},
+		"ca_id":        {Type: "string", Description: "the trstctl CA that issues the new key's certificate; required when the old key has one"},
+		"profile_name": {Type: "string", Description: "the code-signing profile; required with ca_id"},
+		"common_name":  str(),
+		"ttl_seconds":  {Type: "integer"},
+	}, "new_key_id", "reason")
+	codeSigningKeyList := object(map[string]*Schema{
+		"items": {Type: "array", Items: &Schema{Ref: "#/components/schemas/CodeSigningKeyStatus"}},
+	}, "items")
+	codeSigningKeyStateRequest := object(map[string]*Schema{"reason": {Type: "string", Description: "why the key is switched off or on again, at most 500 characters"}}, "reason")
+	codeSigningKeyIssueRequest := object(map[string]*Schema{
+		"ca_id":        {Type: "string", Description: "the trstctl CA that issues the certificate"},
+		"profile_name": {Type: "string", Description: "the code-signing profile the certificate is issued under"},
+		"common_name":  {Type: "string", Description: "the publisher name; optional when the profile lists exactly one"},
+		"ttl_seconds":  {Type: "integer", Description: "validity asked for; default 90 days, or the profile's ceiling if lower"},
+	}, "ca_id", "profile_name")
 	codeSigningKeyCSRRequest := object(map[string]*Schema{"common_name": str()}, "common_name")
 	codeSigningKeyCSR := object(map[string]*Schema{"key_id": str(), "csr_pem": str()}, "key_id", "csr_pem")
 	codeSigningSignature := object(map[string]*Schema{
 		"operation_id": {Type: "string", Description: "the signing operation; read its transparency entry by it (P9-L2)"},
-		"algorithm":    str(), "key_id": str(), "artifact_type": str(),
+		"algorithm":    str(), "key_id": str(), "artifact_name": str(), "certificate_serial": str(), "artifact_type": str(), "digest": {Type: "string", Description: "the signed digest in hex"},
 		"signature": {Type: "string", Format: "byte"}, "public_key_der": {Type: "string", Format: "byte"},
 		"fulcio_san": str(), "fulcio_issuer": str(), "transparency_destination": str(),
+		"transparency": {Type: "string", Enum: []string{"not_logged"}, Description: "present when the installation publishes to no transparency log"},
 	}, "algorithm", "artifact_type", "signature", "public_key_der")
 	// Managed-key (BYOK/HSM) lifecycle schemas (CRYPTO-005). public_der is the PKIX
 	// public key (base64 in JSON); the private material is never represented here.
@@ -8693,6 +9950,7 @@ func componentSchemas() map[string]*Schema {
 			Description: "When the provider itself created the key, as a lifecycle result reported it (cloud KMS providers); absent until one does."},
 		"provider_deletion_at": {Type: "string", Format: "date-time",
 			Description: "When the provider will destroy the key's material, once destruction is scheduled (cloud KMS providers)."},
+		"compromised": {Type: "boolean", Description: "a certificate for the key was revoked, or is being revoked, for keyCompromise"},
 	}, "provider", "key_id", "algorithm", "version", "state", "extractable", "created_at", "updated_at", "custody_status")
 	managedKeyRecordList := object(map[string]*Schema{
 		"items": {Type: "array", Items: ref("ManagedKeyRecord")}, "next_cursor": str(),
@@ -8735,8 +9993,20 @@ func componentSchemas() map[string]*Schema {
 		"value": str(),
 	}, "value")
 	secretRecoverReq := object(map[string]*Schema{
-		"at": timestamp(),
-	}, "at")
+		"at":      {Type: "string", Format: "date-time", Description: "recover the version that was current at this time; give this or version"},
+		"version": {Type: "integer", Description: "recover this version; give this or at"},
+	})
+	secretHistory := object(map[string]*Schema{
+		"name": str(), "version": {Type: "integer", Description: "the version read; with value"}, "value": str(),
+		"versions": {Type: "array", Description: "every stored version, newest first, when the read names no version; carries no value", Items: object(map[string]*Schema{
+			"version":    {Type: "integer"},
+			"written_at": timestamp(),
+			"written_by": {Type: "string", Description: "the subject that wrote the version; absent for a version from before it was kept"},
+			"written_via": {Type: "string", Enum: []string{"person", "rotation", "recovery", "import", "promotion", "restore", "undelete"},
+				Description: "by what the version was written; absent for a version from before it was kept"},
+			"recovered_from_version": {Type: "integer", Description: "the version a recovery copied"},
+		}, "version", "written_at")},
+	}, "name")
 	pkiSecretReq := object(map[string]*Schema{
 		"common_name": {
 			Type:        "string",
@@ -8747,6 +10017,7 @@ func componentSchemas() map[string]*Schema {
 			Description: "Recommended requester-key mode: one self-signed PKCS#10 PEM request. trstctl signs it and never receives or returns the matching private key.",
 		},
 		"ttl_seconds": {Type: "integer"},
+		"role":        {Type: "string", Description: "The certificate rule to issue under. An organization that has certificate rules is held to one; left out, the default rule or the only rule applies."},
 		"preview_fingerprint": {
 			Type:        "string",
 			Description: "Optional server-keyed fingerprint returned by preview. When supplied, execution fails closed if the reviewed tenant, principal, CA, custody input, profile, or TTL changed.",
@@ -8760,8 +10031,11 @@ func componentSchemas() map[string]*Schema {
 		"capability": str(), "operation": str(), "ready": {Type: "boolean"}, "effect_free": {Type: "boolean"},
 		"custody_mode": str(), "common_name": str(), "dns_names": {Type: "array", Items: str()}, "requested_ttl_seconds": {Type: "integer"},
 		"effective_ttl_seconds": {Type: "integer"}, "profile": str(), "ca_certificate_sha256": str(),
+		"role": str(), "role_version": {Type: "integer"}, "approval_required": {Type: "boolean"}, "warnings": {Type: "array", Items: str()},
 		"csr_sha256": str(), "subject_key_algorithm": str(), "subject_key_bits": {Type: "integer"},
-		"required_permission": str(), "request_fingerprint": str(), "vault_path": str(),
+		"required_permission":  {Type: "string", Description: "Primary route permission retained for existing callers. Use required_permissions for the full set."},
+		"required_permissions": {Type: "array", Items: str(), Description: "All permissions checked for both preview and issuance."},
+		"request_fingerprint":  str(), "vault_path": str(),
 		"prerequisites": {Type: "array", Items: &Schema{Ref: "#/components/schemas/PKISecretPrerequisite"}},
 		"blockers":      {Type: "array", Items: str()}, "preview_writes": {Type: "array", Items: str()},
 		"preview_external_effects": {Type: "array", Items: str()}, "execute_writes": {Type: "array", Items: str()},
@@ -8769,11 +10043,12 @@ func componentSchemas() map[string]*Schema {
 		"verification_steps": {Type: "array", Items: str()}, "cli_argv": {Type: "array", Items: str()},
 		"secret_data_handling": str(),
 	}, "capability", "operation", "ready", "effect_free", "custody_mode", "common_name", "dns_names", "requested_ttl_seconds",
-		"effective_ttl_seconds", "profile", "subject_key_algorithm", "subject_key_bits", "required_permission",
+		"effective_ttl_seconds", "profile", "subject_key_algorithm", "subject_key_bits", "required_permission", "required_permissions",
 		"request_fingerprint", "vault_path", "prerequisites", "blockers", "preview_writes", "preview_external_effects",
 		"execute_writes", "execute_external_effects", "recovery_steps", "verification_steps", "cli_argv", "secret_data_handling")
 	pkiSecret := object(map[string]*Schema{
 		"certificate_id": uuid(), "serial": str(), "common_name": str(), "certificate": str(), "private_key": str(),
+		"role": str(), "issuing_ca": str(), "warnings": {Type: "array", Items: str()},
 	}, "certificate_id", "serial", "common_name", "certificate")
 	machineLoginReq := object(map[string]*Schema{
 		"method": str(), "credential": str(),
@@ -8861,6 +10136,10 @@ func componentSchemas() map[string]*Schema {
 		"descriptions":  {Type: "object", AdditionalProperties: str(), Description: "What each listed tool does."},
 		"impact":        {Type: "object", AdditionalProperties: &Schema{Type: "string", Enum: []string{"read", "change", "destructive"}}, Description: "Impact per visible tool. Destructive operations require independent approval."},
 		"result_schema": {Type: "object", AdditionalProperties: &Schema{}, Description: "The published JSON Schema (draft-07) every tool result conforms to; MCP clients use it as each tool's output schema."},
+		"set":           {Type: "string", Enum: []string{"all", "everyday"}, Description: "Present when the request names q, names, set, limit or schemas: the set the answer was taken from."},
+		"total":         {Type: "integer", Description: "Present with set: how many tools matched before limit."},
+		"truncated":     {Type: "boolean", Description: "True when limit left matching tools out."},
+		"input_schemas": {Type: "object", AdditionalProperties: &Schema{Type: "object", AdditionalProperties: &Schema{}}, Description: "With schemas=true: one JSON Schema per listed tool. It holds only the members the tool takes (path_params, query, body, subject, identity_id, csr_pem, reason, idempotency_key). An oversized or cyclic part is a plain object that names its schema in GET /api/v1/openapi.json. The MCP bridge sends idempotency_key as the Idempotency-Key header."},
 	}, "read_only", "tools")
 	mcpFinding := object(map[string]*Schema{
 		"finding_id":   {Type: "string", Description: "Stable for the same fact: the same evidence yields the same ID on every call."},
@@ -8868,11 +10147,14 @@ func componentSchemas() map[string]*Schema {
 		"summary":      str(),
 		"evidence_ids": {Type: "array", Items: str(), Description: "The records the finding rests on, as kind:id references a caller can read back."},
 		"source":       {Type: "string", Description: "The record set the finding was read from."},
-		"observed_at":  {Type: "string", Format: "date-time", Description: "When the evidence was recorded or observed; null when the record carries no time."},
+		"observed_at":  {OneOf: []*Schema{{Type: "string", Format: "date-time"}, {Type: "null"}}, Description: "The time the source recorded the evidence, or null when the source carries no timestamp."},
 		"confidence":   {Type: "string", Enum: []string{"verified", "observed", "recorded", "inferred"}, Description: "verified: an observation whose signature the control plane checked; observed: reported from outside trstctl's own record without a checked signature; recorded: trstctl's record of its own action or an operator's statement; inferred: a correlation that can be wrong, such as a match by name only."},
 		"attributes":   {Type: "object", AdditionalProperties: str()},
 	}, "finding_id", "kind", "summary", "evidence_ids", "source", "observed_at", "confidence")
 	mcpToolCall := object(map[string]*Schema{
+		"path_params":     {Type: "object", AdditionalProperties: str(), Description: "Named path values for a route-backed tool. Use id for an exact inventory record."},
+		"query":           {Type: "object", AdditionalProperties: str(), Description: "Named filters and paging arguments for the selected tool. Pass next_cursor as cursor with the same filters."},
+		"body":            {Type: "object", AdditionalProperties: &Schema{}, Description: "JSON object for a permitted operation that takes a request body. Inventory reads have no body."},
 		"subject":         str(),
 		"identity_id":     {Type: "string", Description: "The lifecycle identity issue_certificate and rotate_certificate act on, through the lifecycle gate (policy and dual control)."},
 		"csr_pem":         {Type: "string", Description: "issue_certificate: the subject's PKCS#10 request, so the subject key never reaches trstctl."},
@@ -8882,6 +10164,7 @@ func componentSchemas() map[string]*Schema {
 		"previous_serial": {Type: "string", Description: "Unused since the write tools act on lifecycle identities."},
 	})
 	mcpToolResult := object(map[string]*Schema{
+		"next_cursor":         {Type: "string", Description: "Opaque token for the next page of the same search. Keep the current filters when using it."},
 		"schema":              {Type: "string", Description: "The published result schema this result conforms to (trstctl.mcp.tool-result/v1)."},
 		"generated_at":        timestamp(),
 		"findings":            {Type: "array", Items: ref("MCPFinding"), Description: "Structured findings behind the narrative, each with evidence IDs, source, time and confidence."},
@@ -8908,6 +10191,7 @@ func componentSchemas() map[string]*Schema {
 		"CapabilityViewActions":                 capabilityViewActions,
 		"CapabilityViewItem":                    capabilityViewItem,
 		"CapabilityView":                        capabilityView,
+		"EnterpriseSupportCoverage":             enterpriseSupportCoverage,
 		"EnterpriseSupportStatus":               enterpriseSupportStatus,
 		"EnterpriseSupportTier":                 enterpriseSupportTier,
 		"EnterpriseSupportSLATarget":            enterpriseSupportSLATarget,
@@ -8977,6 +10261,8 @@ func componentSchemas() map[string]*Schema {
 		"AgentRelayCapability":                  agentRelayCapability,
 		"AgentReportedCapability":               agentReportedCapability,
 		"AgentLiveClaim":                        agentLiveClaim,
+		"AgentHeldJob":                          agentHeldJob,
+		"AgentSitesServed":                      agentSites,
 		"AgentList":                             agentList,
 		"EnrollmentTokenRequest":                enrollmentTokenReq,
 		"EnrollmentToken":                       enrollmentToken,
@@ -8984,6 +10270,8 @@ func componentSchemas() map[string]*Schema {
 		"AgentCertRevocationRequest":            agentCertRevocationReq,
 		"AgentCertRevocation":                   agentCertRevocation,
 		"AgentOffboardRequest":                  agentOffboardReq,
+		"AgentJobEndRequest":                    agentJobEndReq,
+		"AgentJobEndResponse":                   agentJobEndResp,
 		"AgentRoleGrantRequest":                 agentRoleGrantReq,
 		"AgentRoleGrant":                        agentRoleGrant,
 		"AgentClockSkew":                        agentClockSkew,
@@ -9010,10 +10298,12 @@ func componentSchemas() map[string]*Schema {
 		"CBOMImportDocument":                    cbomImportDocument,
 		"CBOMImport":                            cbomImport,
 		"IdentityIssuanceResult":                identityIssuanceResult,
+		"EndpointDestinationCertificate":        endpointDestinationCertificate,
 		"FirstIssuanceRetryRequest":             firstIssuanceRetryRequest,
 		"FirstIssuanceRetry":                    firstIssuanceRetry,
 		"IdentityDeploymentEvidence":            identityDeploymentEvidence,
 		"Certificate":                           certificate,
+		"RenewalWait":                           renewalWaitSchema,
 		"CertificateKeyObservation":             certificateKeyObservation,
 		"VerificationSuggestions":               verificationSuggestions,
 		"VerificationSuggestion":                verificationSuggestion,
@@ -9025,14 +10315,43 @@ func componentSchemas() map[string]*Schema {
 		"CertificateDERRecovery":                certificateDERRecovery,
 		"KubernetesCertificateProvenance":       kubernetesCertificateProvenance,
 		"CertificateIngest":                     certificateIngest,
-		"CertificateList":                       list("Certificate"),
-		"CertificateHealthSummary":              certificateHealthSummary,
-		"CertificateExpiryBucket":               certificateExpiryBucket,
-		"CertificateSourceHealth":               certificateSourceHealth,
-		"CertificateHealthItem":                 certificateHealthItem,
-		"CertificateHealthDashboard":            certificateHealthDashboard,
-		"RogueCertificateSummary":               rogueCertificateSummary,
-		"RogueCertificateFinding":               rogueCertificateFinding,
+		"CertificateList": object(map[string]*Schema{
+			"items":       {Type: "array", Items: ref("Certificate")},
+			"next_cursor": str(),
+			"total":       {Type: "integer", Description: "How many certificates match the search, status and expiry window in all. The first page carries it; later pages leave it out."},
+		}, "items"),
+		"CertificateHealthSummary":   certificateHealthSummary,
+		"CertificateExpiryBucket":    certificateExpiryBucket,
+		"CertificateSourceHealth":    certificateSourceHealth,
+		"CertificateHealthItem":      certificateHealthItem,
+		"CertificateHealthDashboard": certificateHealthDashboard,
+		"CertificateReport":          certificateReport,
+		"WorkloadCertificate": object(map[string]*Schema{
+			"serial": str(), "not_after": {Type: "string", Format: "date-time"}, "revoked": {Type: "boolean"},
+		}, "serial", "not_after", "revoked"),
+		"WorkloadIdentity": object(map[string]*Schema{
+			"spiffe_id": str(), "host": str(), "entry_present": {Type: "boolean"}, "selectors": {Type: "array", Items: str()},
+			"lifetime_seconds": {Type: "integer"}, "certificates": {Type: "array", Items: ref("WorkloadCertificate")},
+			"last_issued_at": {Type: "string", Format: "date-time"}, "held": {Type: "boolean"}, "held_by": str(),
+			"held_at": {Type: "string", Format: "date-time"}, "reason": str(),
+			"host_took_change_at": {Type: "string", Format: "date-time"}, "host_up_to_date": {Type: "boolean"},
+		}, "spiffe_id", "host", "entry_present", "certificates", "held", "host_up_to_date"),
+		"WorkloadIdentityList": object(map[string]*Schema{"items": {Type: "array", Items: ref("WorkloadIdentity")}}, "items"),
+		"WorkloadIdentityRevokeRequest": object(map[string]*Schema{
+			"spiffe_id": str(), "serial": str(), "reason": str(),
+		}, "spiffe_id"),
+		"WorkloadIdentityReleaseRequest": object(map[string]*Schema{"spiffe_id": str(), "reason": str()}, "spiffe_id", "reason"),
+		"WorkloadRevocationPlan": object(map[string]*Schema{
+			"spiffe_id": str(), "certificates": {Type: "array", Items: ref("WorkloadCertificate")},
+			"hosts": {Type: "array", Items: str()}, "held": {Type: "boolean"},
+			"last_expiry": {Type: "string", Format: "date-time"}, "consequences": {Type: "array", Items: str()},
+		}, "spiffe_id", "certificates", "hosts", "held", "last_expiry", "consequences"),
+		"RevocationNotices": object(map[string]*Schema{
+			"notices": {Type: "array", Items: str(), Description: "One sentence for each kind of CA whose certificates name no revocation address, with the setting that gives them one. Empty when every kind has one."},
+		}, "notices"),
+		"CertificateDayCount":     object(map[string]*Schema{"day": {Type: "string", Description: "date in UTC, such as 2026-12-31"}, "count": {Type: "integer"}}, "day", "count"),
+		"RogueCertificateSummary": rogueCertificateSummary,
+		"RogueCertificateFinding": rogueCertificateFinding,
 		"RogueCertificateRevokeRequest": object(map[string]*Schema{
 			"discovery_id": uuid(),
 			"authority_id": {Type: "string", Description: "The external CA that issued the certificate; it must revoke by serial"},
@@ -9049,352 +10368,427 @@ func componentSchemas() map[string]*Schema {
 			"attempts":     {Type: "integer"},
 			"last_error":   str(),
 		}, "discovery_id", "authority_id", "serial", "reason", "status", "attempts"),
-		"RogueCertificatePosture":                  rogueCertificatePosture,
-		"CRLDistributionShard":                     crlDistributionShard,
-		"CRLDistribution":                          crlDistribution,
-		"CRLDistributionList":                      list("CRLDistribution"),
-		"CTLogSubmissionRequest":                   ctLogSubmissionReq,
-		"CTLogSubmissionLog":                       ctLogSubmissionLog,
-		"CTLogSubmissionNote":                      ctLogSubmissionNote,
-		"CTLogSubmission":                          ctLogSubmission,
-		"DiscoverySource":                          discoverySource,
-		"DiscoverySourceRequest":                   discoverySourceReq,
-		"DiscoverySourceList":                      list("DiscoverySource"),
-		"DiscoveryCapabilityField":                 discoveryCapabilityField,
-		"DiscoveryCapabilityProvider":              discoveryCapabilityProvider,
-		"DiscoveryCapability":                      discoveryCapability,
-		"DiscoveryCapabilityCatalog":               discoveryCapabilityCatalog,
-		"DiscoveryPlanPreview":                     discoveryPlanPreview,
-		"DiscoverySegment":                         discoverySegment,
-		"DiscoverySegmentRequest":                  discoverySegmentReq,
-		"DiscoverySchedule":                        discoverySchedule,
-		"DiscoveryScheduleRequest":                 discoveryScheduleReq,
-		"DiscoveryScheduleList":                    list("DiscoverySchedule"),
-		"DiscoveryRun":                             discoveryRun,
-		"DiscoveryRunRequest":                      discoveryRunReq,
-		"DiscoveryRunList":                         list("DiscoveryRun"),
-		"DiscoveryFinding":                         discoveryFinding,
-		"DiscoveryFindingTriageRequest":            discoveryFindingTriageReq,
-		"DiscoveryFindingResolutionRequest":        discoveryFindingResolutionReq,
-		"DiscoveryFindingSecretMoveRequest":        discoveryFindingSecretMoveReq,
-		"DiscoveryFindingList":                     list("DiscoveryFinding"),
-		"DiscoveryMonitoringSummary":               discoveryMonitoringSummary,
-		"DiscoveryMonitoringSource":                discoveryMonitoringSource,
-		"DiscoveryMonitoring":                      discoveryMonitoring,
-		"DiscoveryCoverage":                        discoveryCoverage,
-		"CoverageCandidate":                        coverageCandidate,
-		"CoverageCandidates":                       coverageCandidates,
-		"ACMEUpstreamAuthorization":                acmeUpstreamAuthorization,
-		"DeploymentTriState":                       deploymentTriState,
-		"RenewalSLO":                               renewalSLO,
-		"EndpointVerification":                     endpointVerification,
-		"EndpointVerificationSummary":              endpointVerificationSummary,
-		"EndpointVerificationList":                 endpointVerificationList,
-		"RevocationEndpointHealth":                 revocationEndpointHealth,
-		"RevocationHealthSummary":                  revocationHealthSummary,
-		"RevocationHealth":                         revocationHealth,
-		"RevocationProbeNow":                       revocationProbeNow,
-		"RevocationRelayWait":                      revocationRelayWait,
-		"RevocationRelayWaits":                     revocationRelayWaits,
-		"RevocationCacheStatus":                    revocationCacheStatus,
-		"RevocationCacheSummary":                   revocationCacheSummary,
-		"RevocationCachePosture":                   revocationCachePosture,
-		"EndpointKeyCustody":                       endpointKeyCustody,
-		"EndpointCustodySummary":                   endpointCustodySummary,
-		"EndpointKeyCustodyList":                   endpointKeyCustodyList,
-		"ACMEUpstreamAuthorizationList":            acmeUpstreamAuthorizationList,
-		"IssuerCapability":                         issuerCapability,
-		"IssuerCapabilityMatrix":                   issuerCapabilityMatrix,
-		"DiscoverySegmentCoverage":                 discoverySegmentCoverage,
-		"DiscoveryProvenanceSummary":               discoveryProvenanceSummary,
-		"DiscoveryUnknown":                         discoveryUnknown,
-		"DiscoveryCoverageClass":                   discoveryCoverageClass,
-		"CTMonitoringRequest":                      ctMonitoringReq,
-		"CTMonitoringLog":                          ctMonitoringLog,
-		"CTMonitoringSummary":                      ctMonitoringSummary,
-		"CTMonitoring":                             ctMonitoring,
-		"DriftRemediationDecisionRequest":          driftRemediationDecisionReq,
-		"DriftRemediationSummary":                  driftRemediationSummary,
-		"DriftRemediationFinding":                  driftRemediationFinding,
-		"DriftRemediation":                         driftRemediation,
-		"DriftRemediationDecision":                 driftRemediationDecision,
-		"NHIInventoryItem":                         nhiInventoryItem,
-		"NHIInventoryRecordSummary":                nhiInventoryRecordSummary,
-		"NHIInventory":                             nhiInventory,
-		"NHIShadowSummary":                         nhiShadowSummary,
-		"NHIShadowFinding":                         nhiShadowFinding,
-		"NHIShadowPosture":                         nhiShadowPosture,
-		"NHIPolicyComplianceSummary":               nhiPolicyComplianceSummary,
-		"NHIPolicyComplianceFinding":               nhiPolicyComplianceFinding,
-		"NHIPolicyCompliance":                      nhiPolicyCompliance,
-		"NHIOverPrivilegeSummary":                  nhiOverPrivilegeSummary,
-		"NHIOverPrivilegeFinding":                  nhiOverPrivilegeFinding,
-		"NHIOverPrivilegePosture":                  nhiOverPrivilegePosture,
-		"NHIStaleThresholds":                       nhiStaleThresholds,
-		"NHIStaleSummary":                          nhiStaleSummary,
-		"NHIStaleFinding":                          nhiStaleFinding,
-		"NHIStaleUsage":                            nhiStaleUsage,
-		"NHIStaleUsageSource":                      nhiStaleUsageSource,
-		"NHIStalePosture":                          nhiStalePosture,
-		"NHIStaticThresholds":                      nhiStaticThresholds,
-		"NHIStaticSummary":                         nhiStaticSummary,
-		"NHIStaticFinding":                         nhiStaticFinding,
-		"NHIStaticPosture":                         nhiStaticPosture,
-		"NHIExposureSummary":                       nhiExposureSummary,
-		"NHIExposureFinding":                       nhiExposureFinding,
-		"NHIExposurePosture":                       nhiExposurePosture,
-		"NHIExposureReachability":                  nhiExposureReachability,
-		"NHIExposureReachabilityProbe":             nhiExposureReachabilityProbe,
-		"NHIExposureProbeRequest":                  nhiExposureProbeRequest,
-		"NHIExposureProbeEndpoint":                 nhiExposureProbeEndpoint,
-		"NHIExposureProbeResult":                   nhiExposureProbeResult,
-		"NHIExposureAttackPath":                    nhiExposureAttackPath,
-		"NHIExposureAttackPathAddress":             nhiExposureAttackPathAddress,
-		"NHIAttackPathRequest":                     nhiAttackPathRequest,
-		"NHIAttackPathResult":                      nhiAttackPathResult,
-		"NHIStaleHandoffRequest":                   nhiStaleHandoffRequest,
-		"NHIStaleHandoffItem":                      nhiStaleHandoffItem,
-		"NHIStaleHandoffResult":                    nhiStaleHandoffResult,
-		"NHIPostureAutomationSummary":              nhiPostureAutomationSummary,
-		"NHIPostureAutomationRun":                  nhiPostureAutomationRun,
-		"NHIPostureAutomationItem":                 nhiPostureAutomationItem,
-		"NHIPostureAutomation":                     nhiPostureAutomation,
-		"NHIDecommissionSignal":                    nhiDecommissionSignal,
-		"NHIDecommissionRequest":                   nhiDecommissionRequest,
-		"NHIDecommissionSummary":                   nhiDecommissionSummary,
-		"NHIDecommissionItem":                      nhiDecommissionItem,
-		"NHIDecommissionResponse":                  nhiDecommissionResponse,
-		"OwnershipAttributionOwner":                ownershipAttributionOwner,
-		"OwnershipAttributionItem":                 ownershipAttributionItem,
-		"OwnershipAttribution":                     ownershipAttribution,
-		"ACMEDNS01ProviderCatalogItem":             acmeDNS01ProviderCatalogItem,
-		"ACMEDNS01ProviderCatalog":                 acmeDNS01ProviderCatalog,
-		"ACMEDNS01ProviderConfigRequest":           acmeDNS01ProviderConfigReq,
-		"ACMEDNS01ProviderConfig":                  acmeDNS01ProviderConfig,
-		"ACMEDNS01ProviderConfigList":              acmeDNS01ProviderConfigList,
-		"ACMEDNS01PreflightRequest":                acmeDNS01PreflightReq,
-		"ACMEDNS01PreflightCheck":                  acmeDNS01PreflightCheck,
-		"ACMEDNS01CAAPolicyRecord":                 acmeDNS01CAAPolicyRecord,
-		"ACMEDNS01CAAPolicyEvidence":               acmeDNS01CAAPolicyEvidence,
-		"ACMEDNS01Preflight":                       acmeDNS01Preflight,
-		"ACMEDNS01QualificationRequest":            acmeDNS01QualificationReq,
-		"ACMEDNS01QualificationCheck":              acmeDNS01QualificationCheck,
-		"ACMEDNS01QualificationPreview":            acmeDNS01QualificationPreview,
-		"ACMEDNS01QualificationRun":                acmeDNS01QualificationRun,
-		"ACMEDNS01QualificationRunList":            acmeDNS01QualificationRunList,
-		"ACMEARIWindow":                            acmeARIWindow,
-		"ACMEARIPostureSummary":                    acmeARIPostureSummary,
-		"ACMEARICertificatePosture":                acmeARICertificatePosture,
-		"ACMEARIPosture":                           acmeARIPosture,
-		"MDMSCEPPolicyRequest":                     mdmSCEPPolicyReq,
-		"MDMSCEPPolicy":                            mdmSCEPPolicy,
-		"MDMSCEPPolicyList":                        mdmSCEPPolicyList,
-		"MDMSCEPPolicyPreview":                     mdmSCEPPolicyPreview,
-		"MDMSCEPTelemetry":                         mdmSCEPTelemetry,
-		"MDMSCEPStatus":                            mdmSCEPStatus,
-		"MDMSCEPChallengeRotated":                  mdmSCEPChallengeRotated,
-		"MDMSCEPChallengeRotationPreview":          mdmSCEPChallengeRotationPreview,
-		"DRArtifactFailure":                        drArtifactFailure,
-		"DRDrill":                                  drDrill,
-		"DRPosture":                                drPosture,
-		"EnrollmentDiagnostic":                     enrollmentDiagnostic,
-		"EnrollmentDiagnosticList":                 enrollmentDiagnosticList,
-		"EnrollmentDiagnosticVerification":         enrollmentDiagnosticVerification,
-		"EnrollmentDiagnosticSupportAggregate":     enrollmentDiagnosticSupportAggregate,
-		"EnrollmentDiagnosticsSupportAddendum":     enrollmentDiagnosticsSupportAddendum,
-		"ConnectorSupportRow":                      connectorSupportRow,
-		"ConnectorRelayParity":                     connectorRelayParity,
-		"ConnectorCatalogItem":                     connectorCatalogItem,
-		"RelayPluginGrant":                         relayPluginGrant,
-		"RelayPluginEntry":                         relayPluginEntry,
-		"RelayPluginModule":                        relayPluginModule,
-		"RelayPluginModuleInput":                   relayPluginModuleInput,
-		"RelayPluginModuleHealth":                  relayPluginModuleHealth,
-		"RelayPluginRuntime":                       relayPluginRuntime,
-		"ConnectorCatalog":                         connectorCatalog,
-		"DeploymentTargetRequest":                  deploymentTargetReq,
-		"DeploymentTarget":                         deploymentTarget,
-		"DeploymentTargetList":                     list("DeploymentTarget"),
-		"IdentityConnectorTargetRequest":           identityConnectorTargetReq,
-		"EndpointIssuer":                           endpointIssuer,
-		"EndpointBindingRequest":                   endpointBindingReq,
-		"EndpointBindingPlanRequest":               endpointBindingPlanReq,
-		"EndpointBindingTarget":                    endpointBindingTarget,
-		"EndpointBindingCustody":                   endpointBindingCustody,
-		"EndpointBindingPreview":                   endpointBindingPreview,
-		"EndpointBinding":                          endpointBinding,
-		"ConnectorTargetActionRequest":             connectorTargetActionReq,
-		"EndpointContainmentRequest":               endpointContainmentReq,
-		"EndpointContainmentPreview":               endpointContainmentPreview,
-		"EndpointRecoveryCheckRequest":             endpointRecoveryCheckReq,
-		"EndpointRecoveryCheck":                    endpointRecoveryCheck,
-		"EndpointRecoveryReadiness":                endpointRecoveryReadiness,
-		"ConnectorDelivery":                        connectorDelivery,
-		"ConnectorDeliveryList":                    list("ConnectorDelivery"),
-		"ConnectorWorkCancellation":                connectorWorkCancellation,
-		"RogueInstalledTarget":                     rogueInstalledTarget,
-		"RogueCertificateTakedownRequest":          rogueCertificateTakedownReq,
-		"KeyCompromisePlanRequest":                 keyCompromisePlanRequest,
-		"KeyCompromiseCertificate":                 keyCompromiseCertificate,
-		"KeyCompromiseExcludedCertificate":         keyCompromiseExcludedCertificate,
-		"KeyCompromisePlan":                        keyCompromisePlan,
-		"KeyCompromiseExecutionRequest":            keyCompromiseExecutionRequest,
-		"KeyCompromiseResult":                      keyCompromiseResult,
-		"KeyCompromiseRetryRequest":                keyCompromiseRetryRequest,
-		"KeyCompromiseRevocationAttempt":           keyCompromiseRevocationAttempt,
-		"AlertRecipient":                           alertRecipient,
-		"NotificationChannel":                      notificationChannel,
-		"NotificationChannelList":                  list("NotificationChannel"),
-		"NotificationChannelRequest":               notificationChannelReq,
-		"NotificationChannelTestRequest":           notificationChannelTestReq,
-		"NotificationChannelTest":                  notificationChannelTest,
-		"NotificationDigestPreview":                notificationDigestPreview,
-		"NotificationRoutingPolicyRequest":         notificationRoutingPolicyReq,
-		"NotificationRoutingPolicy":                notificationRoutingPolicy,
-		"NotificationRoutingPolicyList":            list("NotificationRoutingPolicy"),
-		"NotificationRoutingPolicyPreview":         notificationRoutingPolicyPreview,
-		"NotificationRoutingPreview":               notificationRoutingPreview,
-		"Notification":                             notification,
-		"NotificationDelivery":                     notificationDelivery,
-		"NotificationList":                         list("Notification"),
-		"PolicyDryRunRequest":                      policyDryRunReq,
-		"PolicyDryRunTrace":                        policyDryRunTrace,
-		"PolicyDryRunInputSummary":                 policyDryRunInputSummary,
-		"PolicyDryRun":                             policyDryRun,
-		"PolicyVersionRequest":                     policyVersionReq,
-		"PolicyVersionActionRequest":               policyVersionActionReq,
-		"PolicyVersion":                            policyVersion,
-		"PolicyVersionListSummary":                 policyVersionListSummary,
-		"PolicyVersionList":                        policyVersionList,
-		"OutboxCircuit":                            outboxCircuit,
-		"CodeSigningIdentity":                      codeSigningIdentity,
-		"CodeSigningIdentityList":                  codeSigningIdentityList,
-		"CodeSigningRekorBundle":                   codeSigningRekorBundle,
-		"SSHFleetHost":                             sshFleetHost,
-		"SSHFleetInventory":                        sshFleetInventory,
-		"SSHHostCertificate":                       sshHostCertificate,
-		"SSHHostTrust":                             sshHostTrust,
-		"SSHHostTrustSummary":                      sshHostTrustSummary,
-		"SSHHostTrustView":                         sshHostTrustView,
-		"SystemDependency":                         systemDependency,
-		"IdempotencyResultProtectionReadout":       idempotencyResultProtection,
-		"CertificateKeyAttestation":                certificateKeyAttestation,
-		"TenantKeyDomainMigrateRequest":            tenantKeyDomainMigrateRequest,
-		"TenantKeyDomainRotateRequest":             tenantKeyDomainRotateRequest,
-		"TenantKeyDomainSealReceipt":               tenantKeyDomainSealReceipt,
-		"TenantKeyDomainStatus":                    tenantKeyDomainStatus,
-		"DeploymentKEKRotateRequest":               deploymentKEKRotateRequest,
-		"DeploymentKEKRotation":                    deploymentKEKRotation,
-		"DeploymentKEKStatus":                      deploymentKEKStatus,
-		"SystemReadout":                            systemReadout,
-		"BulkheadPool":                             bulkheadPool,
-		"BulkheadStats":                            bulkheadStats,
-		"OutboxCircuitList":                        list("OutboxCircuit"),
-		"RotationRun":                              rotationRun,
-		"RotationRunList":                          list("RotationRun"),
-		"LifecycleAutomationScheduler":             lifecycleAutomationScheduler,
-		"LifecycleAutomationSummary":               lifecycleAutomationSummary,
-		"LifecycleAutomationItem":                  lifecycleAutomationItem,
-		"LifecycleAutomationControl":               lifecycleAutomationControl,
-		"LifecycleAutomationPlan":                  lifecycleAutomationPlan,
-		"ValidityReadinessRequirements":            validityRequirements,
-		"ValidityReadinessScheduler":               validityScheduler,
-		"ValidityReadinessStep":                    validityStep,
-		"ValidityReadinessCertificateStep":         validityCertificateStep,
-		"ValidityReadinessCertificate":             validityCertificate,
-		"ValidityReadinessProfileStep":             validityProfileStep,
-		"ValidityReadinessProfile":                 validityProfile,
-		"ValidityReadinessReport":                  validityReport,
-		"ValidityReadinessExport":                  validityExport,
-		"CryptoRiskDeadline":                       cryptoRiskDeadline,
-		"CryptoRiskPlanAction":                     cryptoRiskPlanAction,
-		"CryptoRiskItem":                           cryptoRiskItem,
-		"CryptoRiskChange":                         cryptoRiskChange,
-		"CryptoRiskReport":                         cryptoRiskReport,
-		"CryptoRiskExport":                         cryptoRiskExport,
-		"AssuranceCredential":                      assuranceCredential,
-		"AssuranceDiscovery":                       assuranceDiscovery,
-		"AssuranceOwner":                           assuranceOwner,
-		"AssuranceProfile":                         assuranceProfile,
-		"AssuranceApproval":                        assuranceApproval,
-		"AssuranceIssuance":                        assuranceIssuance,
-		"AssuranceDeployment":                      assuranceDeployment,
-		"AssuranceVerification":                    assuranceVerification,
-		"AssuranceExternalObservation":             assuranceExternalObservation,
-		"AssuranceLink":                            assuranceLink,
-		"AssuranceRenewalRun":                      assuranceRenewalRun,
-		"AssuranceRenewals":                        assuranceRenewals,
-		"AssuranceRevocation":                      assuranceRevocation,
-		"AssuranceAuditReference":                  assuranceAuditReference,
-		"AssuranceRecord":                          assuranceRecord,
-		"CertificateAssuranceRecord":               certificateAssuranceRecord,
-		"ObserverRequest":                          observerRequest,
-		"Observer":                                 observer,
-		"ObserverList":                             object(map[string]*Schema{"items": {Type: "array", Items: ref("Observer")}}, "items"),
-		"ObservationRequest":                       observationRequest,
-		"Observation":                              observation,
-		"ObservationList":                          object(map[string]*Schema{"items": {Type: "array", Items: ref("Observation")}}, "items"),
-		"IncidentExecutionRequest":                 incidentExecutionReq,
-		"IncidentExecution":                        incidentExecution,
-		"IncidentExecutionList":                    list("IncidentExecution"),
-		"OutboxReconciliationConflict":             outboxReconciliationConflict,
-		"OutboxReconciliationConflictList":         outboxReconciliationConflictList,
-		"RemediationPlaybook":                      remediationPlaybook,
-		"RemediationPlaybookCatalog":               remediationPlaybookCatalog,
-		"RemediationPlaybookRunRequest":            remediationPlaybookRunReq,
-		"RemediationPlaybookRun":                   remediationPlaybookRun,
-		"RemediationPlaybookRunList":               list("RemediationPlaybookRun"),
-		"OwnerRemediationSummary":                  ownerRemediationSummary,
-		"OwnerRemediationAction":                   ownerRemediationAction,
-		"OwnerRemediationQueue":                    ownerRemediationQueue,
-		"OwnerRemediationAcceptRequest":            ownerRemediationAcceptReq,
-		"OwnerRemediationRun":                      ownerRemediationRun,
-		"FleetReissuanceHealthGate":                fleetHealthGate,
-		"FleetReissuanceBatch":                     fleetBatch,
-		"FleetReissuanceRequest":                   fleetReissuanceReq,
-		"FleetReissuancePreview":                   fleetReissuancePreview,
-		"FleetReissuanceActionRequest":             fleetReissuanceActionReq,
-		"FleetReissuanceRun":                       fleetReissuanceRun,
-		"FleetReissuanceRunList":                   list("FleetReissuanceRun"),
-		"FleetReissuanceEvidence":                  fleetReissuanceEvidence,
-		"ServiceNowTicketRequest":                  serviceNowTicketReq,
-		"ITSMTicket":                               itsmTicket,
-		"ResponseIntegrationDestinationRequest":    responseIntegrationDestinationReq,
-		"ResponseIntegrationDispatchRequest":       responseIntegrationDispatchReq,
-		"ResponseIntegrationQueuedDestination":     responseIntegrationQueuedDestination,
-		"ResponseIntegrationDispatch":              responseIntegrationDispatch,
-		"Role":                                     role,
-		"RoleList":                                 list("Role"),
-		"TenantCustomRoleRequest":                  tenantCustomRoleRequest,
-		"OIDCTenantMapping":                        oidcTenantMapping,
-		"OIDCMappingStatus":                        oidcMappingStatus,
-		"Member":                                   member,
-		"MemberRequest":                            memberReq,
-		"MemberList":                               list("Member"),
-		"OffboardMemberRequest":                    offboardMemberReq,
-		"OffboardMemberResponse":                   offboardMemberResp,
-		"APIToken":                                 apiToken,
-		"APITokenList":                             list("APIToken"),
-		"APITokenCreateRequest":                    apiTokenCreateReq,
-		"APITokenCreateResponse":                   apiTokenCreateResp,
-		"APITokenRevokeRequest":                    apiTokenRevokeReq,
-		"HoneyToken":                               honeyToken,
-		"HoneyTokenList":                           list("HoneyToken"),
-		"DecoySecret":                              decoySecret,
-		"DecoySecretList":                          list("DecoySecret"),
-		"DecoySecretRegisterRequest":               decoySecretRegisterReq,
-		"DatabaseDecoy":                            databaseDecoy,
-		"DatabaseDecoyList":                        list("DatabaseDecoy"),
-		"DecoyFile":                                decoyFile,
-		"DecoyFileList":                            list("DecoyFile"),
-		"KubernetesDecoy":                          kubernetesDecoy,
-		"KubernetesDecoyList":                      list("KubernetesDecoy"),
-		"KubernetesDecoyRegistration":              kubernetesDecoyRegistration,
-		"KubernetesDecoyRegisterRequest":           kubernetesDecoyRegisterReq,
-		"KubernetesAuditEventList":                 kubernetesAuditEventList,
-		"KubernetesAuditReport":                    kubernetesAuditReport,
-		"DatabaseDecoyCreateRequest":               databaseDecoyCreateReq,
-		"DatabaseDecoyCreateResponse":              databaseDecoyCreateResp,
+		"RogueCertificatePosture":           rogueCertificatePosture,
+		"CRLDistributionShard":              crlDistributionShard,
+		"CRLDistribution":                   crlDistribution,
+		"CRLDistributionList":               list("CRLDistribution"),
+		"CTLogSubmissionRequest":            ctLogSubmissionReq,
+		"CTLogSubmissionLog":                ctLogSubmissionLog,
+		"CTLogSubmissionNote":               ctLogSubmissionNote,
+		"CTLogSubmission":                   ctLogSubmission,
+		"DiscoverySource":                   discoverySource,
+		"DiscoverySourceRequest":            discoverySourceReq,
+		"DiscoverySourceList":               list("DiscoverySource"),
+		"DiscoveryCapabilityField":          discoveryCapabilityField,
+		"DiscoveryCapabilityProvider":       discoveryCapabilityProvider,
+		"DiscoveryCapability":               discoveryCapability,
+		"DiscoveryCapabilityCatalog":        discoveryCapabilityCatalog,
+		"DiscoveryPlanPreview":              discoveryPlanPreview,
+		"DiscoverySegment":                  discoverySegment,
+		"DiscoverySegmentRequest":           discoverySegmentReq,
+		"DiscoverySchedule":                 discoverySchedule,
+		"DiscoveryScheduleRequest":          discoveryScheduleReq,
+		"DiscoveryScheduleList":             list("DiscoverySchedule"),
+		"DiscoverySegmentList":              list("DiscoverySegment"),
+		"DiscoveryRun":                      discoveryRun,
+		"DiscoveryRunRequest":               discoveryRunReq,
+		"DiscoveryRunList":                  list("DiscoveryRun"),
+		"DiscoveryFinding":                  discoveryFinding,
+		"DiscoveryFindingTriageRequest":     discoveryFindingTriageReq,
+		"DiscoveryFindingResolutionRequest": discoveryFindingResolutionReq,
+		"DiscoveryFindingSecretMoveRequest": discoveryFindingSecretMoveReq,
+		"DiscoveryFindingList": object(map[string]*Schema{
+			"items":       {Type: "array", Items: ref("DiscoveryFinding")},
+			"next_cursor": str(),
+			"totals":      ref("DiscoveryFindingTotals"),
+		}, "items"),
+		"DiscoveryFindingTotals": object(map[string]*Schema{
+			"findings":  {Type: "integer", Description: "Every finding the request's filters match."},
+			"unmanaged": {Type: "integer", Description: "Findings still unmanaged, leaving out those their source no longer reports (removed_at)."},
+			"high_risk": {Type: "integer", Description: "Unmanaged findings with a risk score of 70 or more."},
+			"kinds":     {Type: "integer", Description: "Distinct finding kinds among the unmanaged findings."},
+			"drift":     {Type: "integer", Description: "Findings recorded under drift sources."},
+		}, "findings", "unmanaged", "high_risk", "kinds", "drift"),
+		"DiscoveryMonitoringSummary":           discoveryMonitoringSummary,
+		"DiscoveryMonitoringSource":            discoveryMonitoringSource,
+		"DiscoveryMonitoring":                  discoveryMonitoring,
+		"DiscoveryCoverage":                    discoveryCoverage,
+		"CoverageCandidate":                    coverageCandidate,
+		"CoverageCandidates":                   coverageCandidates,
+		"ACMEUpstreamAuthorization":            acmeUpstreamAuthorization,
+		"DeploymentTriState":                   deploymentTriState,
+		"RenewalSLO":                           renewalSLO,
+		"EndpointVerification":                 endpointVerification,
+		"EndpointVerificationSummary":          endpointVerificationSummary,
+		"EndpointVerificationList":             endpointVerificationList,
+		"RevocationEndpointHealth":             revocationEndpointHealth,
+		"RevocationHealthSummary":              revocationHealthSummary,
+		"RevocationHealth":                     revocationHealth,
+		"RevocationProbeNow":                   revocationProbeNow,
+		"RevocationRelayWait":                  revocationRelayWait,
+		"RevocationRelayWaits":                 revocationRelayWaits,
+		"RevocationCacheStatus":                revocationCacheStatus,
+		"RevocationCacheSummary":               revocationCacheSummary,
+		"RevocationCachePosture":               revocationCachePosture,
+		"EndpointKeyCustody":                   endpointKeyCustody,
+		"EndpointCustodySummary":               endpointCustodySummary,
+		"EndpointKeyCustodyList":               endpointKeyCustodyList,
+		"ACMEUpstreamAuthorizationList":        acmeUpstreamAuthorizationList,
+		"IssuerCapability":                     issuerCapability,
+		"IssuerCapabilityMatrix":               issuerCapabilityMatrix,
+		"DiscoverySegmentCoverage":             discoverySegmentCoverage,
+		"DiscoveryProvenanceSummary":           discoveryProvenanceSummary,
+		"DiscoveryUnknown":                     discoveryUnknown,
+		"DiscoveryCoverageClass":               discoveryCoverageClass,
+		"CTMonitoringRequest":                  ctMonitoringReq,
+		"CTMonitoringLog":                      ctMonitoringLog,
+		"CTMonitoringSummary":                  ctMonitoringSummary,
+		"CTMonitoring":                         ctMonitoring,
+		"DriftRemediationDecisionRequest":      driftRemediationDecisionReq,
+		"DriftRemediationSummary":              driftRemediationSummary,
+		"DriftRemediationFinding":              driftRemediationFinding,
+		"DriftRemediation":                     driftRemediation,
+		"DriftRemediationDecision":             driftRemediationDecision,
+		"NHIInventoryItem":                     nhiInventoryItem,
+		"NHIInventoryRecordSummary":            nhiInventoryRecordSummary,
+		"NHIInventory":                         nhiInventory,
+		"NHIShadowSummary":                     nhiShadowSummary,
+		"NHIShadowFinding":                     nhiShadowFinding,
+		"NHIShadowPosture":                     nhiShadowPosture,
+		"NHIPolicyComplianceSummary":           nhiPolicyComplianceSummary,
+		"NHIPolicyComplianceFinding":           nhiPolicyComplianceFinding,
+		"NHIPolicyCompliance":                  nhiPolicyCompliance,
+		"NHIOverPrivilegeSummary":              nhiOverPrivilegeSummary,
+		"NHIOverPrivilegeFinding":              nhiOverPrivilegeFinding,
+		"NHIOverPrivilegePosture":              nhiOverPrivilegePosture,
+		"NHIStaleThresholds":                   nhiStaleThresholds,
+		"NHIStaleSummary":                      nhiStaleSummary,
+		"NHIStaleFinding":                      nhiStaleFinding,
+		"NHIStaleUsage":                        nhiStaleUsage,
+		"NHIStaleUsageSource":                  nhiStaleUsageSource,
+		"NHIStalePosture":                      nhiStalePosture,
+		"NHIStaticThresholds":                  nhiStaticThresholds,
+		"NHIStaticSummary":                     nhiStaticSummary,
+		"NHIStaticFinding":                     nhiStaticFinding,
+		"NHIStaticPosture":                     nhiStaticPosture,
+		"NHIExposureSummary":                   nhiExposureSummary,
+		"NHIExposureFinding":                   nhiExposureFinding,
+		"NHIExposurePosture":                   nhiExposurePosture,
+		"NHIExposureReachability":              nhiExposureReachability,
+		"NHIExposureReachabilityProbe":         nhiExposureReachabilityProbe,
+		"NHIExposureProbeRequest":              nhiExposureProbeRequest,
+		"NHIExposureProbeEndpoint":             nhiExposureProbeEndpoint,
+		"NHIExposureProbeResult":               nhiExposureProbeResult,
+		"NHIExposureAttackPath":                nhiExposureAttackPath,
+		"NHIExposureAttackPathAddress":         nhiExposureAttackPathAddress,
+		"NHIAttackPathRequest":                 nhiAttackPathRequest,
+		"NHIAttackPathResult":                  nhiAttackPathResult,
+		"NHIStaleHandoffRequest":               nhiStaleHandoffRequest,
+		"NHIStaleHandoffItem":                  nhiStaleHandoffItem,
+		"NHIStaleHandoffResult":                nhiStaleHandoffResult,
+		"NHIPostureAutomationSummary":          nhiPostureAutomationSummary,
+		"NHIPostureAutomationRun":              nhiPostureAutomationRun,
+		"NHIPostureAutomationItem":             nhiPostureAutomationItem,
+		"NHIPostureAutomation":                 nhiPostureAutomation,
+		"NHIDecommissionSignal":                nhiDecommissionSignal,
+		"NHIDecommissionRequest":               nhiDecommissionRequest,
+		"NHIDecommissionSummary":               nhiDecommissionSummary,
+		"NHIDecommissionItem":                  nhiDecommissionItem,
+		"NHIDecommissionResponse":              nhiDecommissionResponse,
+		"OwnershipAttributionOwner":            ownershipAttributionOwner,
+		"OwnershipAttributionItem":             ownershipAttributionItem,
+		"OwnershipAttribution":                 ownershipAttribution,
+		"ACMEDNS01ProviderCatalogItem":         acmeDNS01ProviderCatalogItem,
+		"ACMEDNS01ProviderCatalog":             acmeDNS01ProviderCatalog,
+		"ACMEDNS01ProviderConfigRequest":       acmeDNS01ProviderConfigReq,
+		"ACMEDNS01ProviderConfig":              acmeDNS01ProviderConfig,
+		"ACMEDNS01ProviderConfigList":          acmeDNS01ProviderConfigList,
+		"ACMEDNS01PreflightRequest":            acmeDNS01PreflightReq,
+		"ACMEDNS01PreflightCheck":              acmeDNS01PreflightCheck,
+		"ACMEDNS01CAAPolicyRecord":             acmeDNS01CAAPolicyRecord,
+		"ACMEDNS01CAAPolicyEvidence":           acmeDNS01CAAPolicyEvidence,
+		"ACMEDNS01Preflight":                   acmeDNS01Preflight,
+		"ACMEDNS01QualificationRequest":        acmeDNS01QualificationReq,
+		"ACMEDNS01QualificationCheck":          acmeDNS01QualificationCheck,
+		"ACMEDNS01QualificationPreview":        acmeDNS01QualificationPreview,
+		"ACMEDNS01QualificationRun":            acmeDNS01QualificationRun,
+		"ACMEDNS01QualificationRunList":        acmeDNS01QualificationRunList,
+		"ACMEARIWindow":                        acmeARIWindow,
+		"ACMEARIPostureSummary":                acmeARIPostureSummary,
+		"ACMEARICertificatePosture":            acmeARICertificatePosture,
+		"ACMEARIPosture":                       acmeARIPosture,
+		"ACMEARIRefresh":                       object(map[string]*Schema{"certificate_id": uuid()}, "certificate_id"),
+		"MDMSCEPPolicyRequest":                 mdmSCEPPolicyReq,
+		"MDMSCEPPolicy":                        mdmSCEPPolicy,
+		"MDMSCEPPolicyList":                    mdmSCEPPolicyList,
+		"MDMSCEPPolicyPreview":                 mdmSCEPPolicyPreview,
+		"MDMSCEPTelemetry":                     mdmSCEPTelemetry,
+		"MDMSCEPStatus":                        mdmSCEPStatus,
+		"MDMSCEPChallengeRotated":              mdmSCEPChallengeRotated,
+		"MDMSCEPChallengeRotationPreview":      mdmSCEPChallengeRotationPreview,
+		"DRArtifactFailure":                    drArtifactFailure,
+		"DRDrill":                              drDrill,
+		"DRPosture":                            drPosture,
+		"RestoreNotice":                        restoreNotice,
+		"EnrollmentDiagnostic":                 enrollmentDiagnostic,
+		"EnrollmentDiagnosticList":             enrollmentDiagnosticList,
+		"EnrollmentDiagnosticVerification":     enrollmentDiagnosticVerification,
+		"EnrollmentDiagnosticSupportAggregate": enrollmentDiagnosticSupportAggregate,
+		"EnrollmentDiagnosticsSupportAddendum": enrollmentDiagnosticsSupportAddendum,
+		"ConnectorSupportRow":                  connectorSupportRow,
+		"ConnectorRelayParity":                 connectorRelayParity,
+		"ConnectorCatalogItem":                 connectorCatalogItem,
+		"RelayPluginGrant":                     relayPluginGrant,
+		"RelayPluginEntry":                     relayPluginEntry,
+		"RelayPluginModule":                    relayPluginModule,
+		"RelayPluginModuleInput":               relayPluginModuleInput,
+		"RelayPluginModuleHealth":              relayPluginModuleHealth,
+		"RelayPluginRuntime":                   relayPluginRuntime,
+		"ConnectorCatalog":                     connectorCatalog,
+		"DeploymentTargetRequest":              deploymentTargetReq,
+		"DeploymentTarget":                     deploymentTarget,
+		"DeploymentTargetList":                 list("DeploymentTarget"),
+		"IdentityConnectorTargetRequest":       identityConnectorTargetReq,
+		"EndpointIssuer":                       endpointIssuer,
+		"EndpointBindingRequest":               endpointBindingReq,
+		"EndpointBindingPlanRequest":           endpointBindingPlanReq,
+		"EndpointBindingTarget":                endpointBindingTarget,
+		"EndpointBindingCustody":               endpointBindingCustody,
+		"EndpointBindingPreview":               endpointBindingPreview,
+		"EndpointBindingBatchRequest":          endpointBindingBatchReq,
+		"EndpointBindingBatchPreview":          endpointBindingBatchPreview,
+		"EndpointBinding":                      endpointBinding,
+		"ConnectorTargetActionRequest":         connectorTargetActionReq,
+		"SoftwareKeyPermissionRequest":         softwareKeyPermissionReq,
+		"EndpointContainmentRequest":           endpointContainmentReq,
+		"EndpointContainmentPreview":           endpointContainmentPreview,
+		"EndpointHostReadiness":                endpointHostReadiness,
+		"EndpointRecoveryCheckRequest":         endpointRecoveryCheckReq,
+		"EndpointRecoveryCheck":                endpointRecoveryCheck,
+		"EndpointRecoveryReadiness":            endpointRecoveryReadiness,
+		"InstallationCheckRequest":             installationCheckReq,
+		"InstallationCheck":                    installationCheck,
+		"InstallationCheckPreview":             installationCheckPreview,
+		"InstallationRenewalKeyOption":         installationRenewalKeyOption,
+		"ConnectorDelivery":                    connectorDelivery,
+		"HostDeliveryRetry":                    hostDeliveryRetry,
+		"HostDeliveryRetryAccepted":            object(map[string]*Schema{"receipt_id": uuid(), "status": {Type: "string", Enum: []string{"queued"}}, "retry": ref("HostDeliveryRetry")}, "receipt_id", "status", "retry"),
+		"ConnectorDeliveryList":                attentionList("ConnectorDelivery"),
+		"ConnectorWorkCancellation":            connectorWorkCancellation,
+		"RogueInstalledTarget":                 rogueInstalledTarget,
+		"RogueCertificateTakedownRequest":      rogueCertificateTakedownReq,
+		"KeyCompromisePlanRequest":             keyCompromisePlanRequest,
+		"KeyCompromiseCertificate":             keyCompromiseCertificate,
+		"KeyCompromiseExcludedCertificate":     keyCompromiseExcludedCertificate,
+		"KeyCompromisePlan":                    keyCompromisePlan,
+		"KeyCompromiseExecutionRequest":        keyCompromiseExecutionRequest,
+		"KeyCompromiseResult":                  keyCompromiseResult,
+		"KeyCompromiseRetryRequest":            keyCompromiseRetryRequest,
+		"KeyCompromiseRevocationAttempt":       keyCompromiseRevocationAttempt,
+		"AlertRecipient":                       alertRecipient,
+		"HomeCount":                            homeCount,
+		"HomeAttention":                        homeAttention,
+		"NotificationChannel":                  notificationChannel,
+		"NotificationChannelList": object(map[string]*Schema{
+			"items":      {Type: "array", Items: ref("NotificationChannel")},
+			"links_work": {Type: "boolean", Description: "True when the installation knows its public address (server.public_origin), so links in mails and chat messages are whole addresses. When false they name the page and what to look for in words."},
+		}, "items", "links_work"),
+		"NotificationChannelRequest":            notificationChannelReq,
+		"NotificationChannelTestRequest":        notificationChannelTestReq,
+		"NotificationChannelTest":               notificationChannelTest,
+		"NotificationDigestPreview":             notificationDigestPreview,
+		"NotificationRoutingPolicyRequest":      notificationRoutingPolicyReq,
+		"NotificationRoutingPolicy":             notificationRoutingPolicy,
+		"NotificationRoutingPolicyList":         list("NotificationRoutingPolicy"),
+		"NotificationRoutingPolicyPreview":      notificationRoutingPolicyPreview,
+		"NotificationRoutingPreview":            notificationRoutingPreview,
+		"Notification":                          notification,
+		"ExpiryResponse":                        expiryResponse,
+		"ExpiryResolutionRequest":               expiryResolutionRequest,
+		"NotificationDelivery":                  notificationDelivery,
+		"NotificationList":                      notificationList,
+		"PolicyDryRunRequest":                   policyDryRunReq,
+		"PolicyDryRunTrace":                     policyDryRunTrace,
+		"PolicyDryRunInputSummary":              policyDryRunInputSummary,
+		"PolicyDryRun":                          policyDryRun,
+		"PolicyVersionRequest":                  policyVersionReq,
+		"PolicyVersionActionRequest":            policyVersionActionReq,
+		"PolicyVersion":                         policyVersion,
+		"PolicyVersionListSummary":              policyVersionListSummary,
+		"PolicyVersionList":                     policyVersionList,
+		"OutboxCircuit":                         outboxCircuit,
+		"CodeSigningIdentity":                   codeSigningIdentity,
+		"CodeSigningIdentityList":               codeSigningIdentityList,
+		"CodeSigningRekorBundle":                codeSigningRekorBundle,
+		"SSHFleetHost":                          sshFleetHost,
+		"SSHFleetInventory":                     sshFleetInventory,
+		"SSHHostCertificate":                    sshHostCertificate,
+		"SSHHostTrust":                          sshHostTrust,
+		"SSHHostTrustSummary":                   sshHostTrustSummary,
+		"SSHHostTrustView":                      sshHostTrustView,
+		"SystemDependency":                      systemDependency,
+		"SystemExtension":                       systemExtension,
+		"SystemRegionPeer":                      systemRegionPeer,
+		"SystemConnection":                      systemConnection,
+		"IdempotencyResultProtectionReadout":    idempotencyResultProtection,
+		"CertificateKeyAttestation":             certificateKeyAttestation,
+		"TenantKeyDomainMigrateRequest":         tenantKeyDomainMigrateRequest,
+		"TenantKeyDomainRotateRequest":          tenantKeyDomainRotateRequest,
+		"TenantKeyDomainSealReceipt":            tenantKeyDomainSealReceipt,
+		"TenantKeyDomainStatus":                 tenantKeyDomainStatus,
+		"DeploymentKEKRotateRequest":            deploymentKEKRotateRequest,
+		"DeploymentKEKRotation":                 deploymentKEKRotation,
+		"DeploymentKEKStatus":                   deploymentKEKStatus,
+		"SystemReadout":                         systemReadout,
+		"SystemReplica":                         systemReplica,
+		"BulkheadPool":                          bulkheadPool,
+		"BulkheadStats":                         bulkheadStats,
+		"OutboxCircuitList":                     list("OutboxCircuit"),
+		"RotationRun":                           rotationRun,
+		"RotationRunList":                       attentionList("RotationRun"),
+		"LifecycleAutomationScheduler":          lifecycleAutomationScheduler,
+		"LifecycleAutomationSummary":            lifecycleAutomationSummary,
+		"LifecycleAutomationItem":               lifecycleAutomationItem,
+		"LifecycleAutomationControl":            lifecycleAutomationControl,
+		"LifecycleAutomationPlan":               lifecycleAutomationPlan,
+		"ValidityReadinessRequirements":         validityRequirements,
+		"ValidityReadinessScheduler":            validityScheduler,
+		"ValidityReadinessStep":                 validityStep,
+		"ValidityReadinessCertificateStep":      validityCertificateStep,
+		"ValidityReadinessCertificate":          validityCertificate,
+		"ValidityReadinessProfileStep":          validityProfileStep,
+		"ValidityReadinessProfile":              validityProfile,
+		"ValidityReadinessReport":               validityReport,
+		"ValidityReadinessExport":               validityExport,
+		"CryptoRiskDeadline":                    cryptoRiskDeadline,
+		"CryptoRiskPlanAction":                  cryptoRiskPlanAction,
+		"CryptoRiskItem":                        cryptoRiskItem,
+		"CryptoRiskChange":                      cryptoRiskChange,
+		"CryptoRiskReport":                      cryptoRiskReport,
+		"CryptoRiskExport":                      cryptoRiskExport,
+		"AssuranceCredential":                   assuranceCredential,
+		"AssuranceDiscovery":                    assuranceDiscovery,
+		"AssuranceOwner":                        assuranceOwner,
+		"AssuranceProfile":                      assuranceProfile,
+		"AssuranceApproval":                     assuranceApproval,
+		"AssuranceIssuance":                     assuranceIssuance,
+		"AssuranceDeployment":                   assuranceDeployment,
+		"AssuranceVerification":                 assuranceVerification,
+		"AssuranceExternalObservation":          assuranceExternalObservation,
+		"AssuranceLink":                         assuranceLink,
+		"AssuranceRenewalRun":                   assuranceRenewalRun,
+		"AssuranceRenewals":                     assuranceRenewals,
+		"AssuranceRevocation":                   assuranceRevocation,
+		"AssuranceAuditReference":               assuranceAuditReference,
+		"AssuranceRecord":                       assuranceRecord,
+		"CertificateAssuranceRecord":            certificateAssuranceRecord,
+		"ObserverRequest":                       observerRequest,
+		"Observer":                              observer,
+		"ObserverList":                          object(map[string]*Schema{"items": {Type: "array", Items: ref("Observer")}}, "items"),
+		"ObservationRequest":                    observationRequest,
+		"Observation":                           observation,
+		"ObservationList":                       object(map[string]*Schema{"items": {Type: "array", Items: ref("Observation")}}, "items"),
+		"IncidentExecutionRequest":              incidentExecutionReq,
+		"IncidentExecution":                     incidentExecution,
+		"IncidentExecutionList":                 list("IncidentExecution"),
+		"OutboxReconciliationConflict":          outboxReconciliationConflict,
+		"OutboxReconciliationConflictList":      outboxReconciliationConflictList,
+		"RemediationPlaybook":                   remediationPlaybook,
+		"RemediationPlaybookCatalog":            remediationPlaybookCatalog,
+		"RemediationPlaybookRunRequest":         remediationPlaybookRunReq,
+		"RemediationPlaybookRun":                remediationPlaybookRun,
+		"RemediationPlaybookRunList":            list("RemediationPlaybookRun"),
+		"OwnerRemediationSummary":               ownerRemediationSummary,
+		"OwnerRemediationAction":                ownerRemediationAction,
+		"OwnerRemediationQueue":                 ownerRemediationQueue,
+		"OwnerRemediationAcceptRequest":         ownerRemediationAcceptReq,
+		"OwnerRemediationRun":                   ownerRemediationRun,
+		"FleetReissuanceHealthGate":             fleetHealthGate,
+		"FleetReissuanceBatch":                  fleetBatch,
+		"FleetReissuanceRequest":                fleetReissuanceReq,
+		"FleetReissuancePreview":                fleetReissuancePreview,
+		"FleetReissuanceActionRequest":          fleetReissuanceActionReq,
+		"FleetReissuanceTakeBackRequest":        fleetReissuanceTakeBackReq,
+		"FleetReissuanceSite":                   fleetRunSiteSchema,
+		"FleetReissuanceRun":                    fleetReissuanceRun,
+		"FleetReissuanceRunList":                list("FleetReissuanceRun"),
+		"FleetReissuanceEvidence":               fleetReissuanceEvidence,
+		"ServiceNowTicketRequest":               serviceNowTicketReq,
+		"ServiceNowTicketCloseRequest":          serviceNowTicketCloseReq,
+		"ITSMTicket":                            itsmTicket,
+		"ResponseIntegrationDestinationRequest": responseIntegrationDestinationReq,
+		"ResponseIntegrationDispatchRequest":    responseIntegrationDispatchReq,
+		"ResponseIntegrationQueuedDestination":  responseIntegrationQueuedDestination,
+		"ResponseIntegrationDispatch":           responseIntegrationDispatch,
+		"Role":                                  role,
+		"RoleList":                              list("Role"),
+		"TenantCustomRoleRequest":               tenantCustomRoleRequest,
+		"OIDCTenantMapping":                     oidcTenantMapping,
+		"OIDCMappingStatus":                     oidcMappingStatus,
+		"Member":                                member,
+		"MemberRequest":                         memberReq,
+		"MemberProfileRequest":                  memberProfileReq,
+		"MemberList":                            list("Member"),
+		"SSOPerson":                             ssoPerson,
+		"SSOPersonList":                         list("SSOPerson"),
+		"SSOPersonSessionsEnded":                ssoSessionsEnded,
+		"OffboardMemberRequest":                 offboardMemberReq,
+		"OffboardMemberResponse":                offboardMemberResp,
+		"APIToken":                              apiToken,
+		"APITokenList":                          list("APIToken"),
+		"APITokenCreateRequest":                 apiTokenCreateReq,
+		"OwnAPIKeyRequest": object(map[string]*Schema{"scopes": {Type: "array", Items: str()}, "expires_at": {Type: "string", Format: "date-time", Description: "Left out, the key lasts as long as the organization allows."},
+			"assistant": {Type: "boolean", Description: "Ask for a key for your own assistant. It works only with the assistant interface."},
+			"name":      {Type: "string", Description: "What the records call your assistant; \"assistant\" when left out."}}),
+		"PersonalKeySetting": object(map[string]*Schema{"enabled": {Type: "boolean"}, "max_lifetime_days": {Type: "integer", Description: "Longest life of a personal key, 1 to 366 days; 30 unless the organization says otherwise."}, "sign_in_days": {Type: "integer", Description: "For a person without a member record: their own keys rest when the last sign-in is older than this, 1 to 366 days; 30 unless the organization says otherwise."},
+			"assistant_keys": {Type: "string", Enum: []string{"off", "read", "propose"}, Description: "Which keys people make for their own assistants: none, keys that only read (the default), or also keys that propose changes. A change that leaves it out keeps it."}}, "enabled"),
+		"SignInCheckSetting": object(map[string]*Schema{"interval_minutes": {Type: "integer", Description: "How often the source of an open session is asked again, 1 to 720 minutes; 15 unless the organization says otherwise."},
+			"silence_minutes": {Type: "integer", Description: "How long a session goes on when its source gives no answer, 0 to 720 minutes; 60 unless the organization says otherwise."}}, "interval_minutes", "silence_minutes"),
+		"SignInChecks": object(map[string]*Schema{
+			"interval_minutes": {Type: "integer"}, "silence_minutes": {Type: "integer"},
+			"asked_again": {Type: "string", Enum: []string{"works", "not_yet_known", "not_possible"}, Description: "Whether the OpenID Connect provider could be asked again at the last sign-in."},
+			"way":         {Type: "string", Enum: []string{"refresh", "userinfo", "introspection", "directory", "none"}},
+			"detail":      {Type: "string"}, "last_asked_at": timestamp(), "last_answer": {Type: "string"},
+			"waiting_sessions":      {Type: "integer", Description: "Open sessions whose source gives no answer now."},
+			"backchannel_announced": {Type: "boolean", Description: "Whether the provider announces back-channel logout. It still has to be given the address of this server."},
+			"backchannel_path":      {Type: "string"},
+			"scim_members":          {Type: "boolean", Description: "Whether at least one member was created through SCIM."},
+		}, "interval_minutes", "silence_minutes", "asked_again", "waiting_sessions", "backchannel_announced", "backchannel_path", "scim_members"),
+		"SignInCheckTest":                object(map[string]*Schema{"way": {Type: "string"}, "answer": {Type: "string"}, "detail": {Type: "string"}}, "way", "answer"),
+		"APITokenCreateResponse":         apiTokenCreateResp,
+		"APITokenRevokeRequest":          apiTokenRevokeReq,
+		"HoneyToken":                     honeyToken,
+		"HoneyTokenList":                 list("HoneyToken"),
+		"DecoySecret":                    decoySecret,
+		"DecoySecretList":                list("DecoySecret"),
+		"DecoySecretRegisterRequest":     decoySecretRegisterReq,
+		"DatabaseDecoy":                  databaseDecoy,
+		"DatabaseDecoyList":              list("DatabaseDecoy"),
+		"DecoyFile":                      decoyFile,
+		"DecoyFileList":                  list("DecoyFile"),
+		"KubernetesDecoy":                kubernetesDecoy,
+		"KubernetesDecoyList":            list("KubernetesDecoy"),
+		"KubernetesDecoyRegistration":    kubernetesDecoyRegistration,
+		"KubernetesDecoyRegisterRequest": kubernetesDecoyRegisterReq,
+		"KubernetesAuditEventList":       kubernetesAuditEventList,
+		"KubernetesAuditReport":          kubernetesAuditReport,
+		"DatabaseDecoyCreateRequest":     databaseDecoyCreateReq,
+		"DatabaseDecoyCreateResponse":    databaseDecoyCreateResp,
+		"BrokerAgent":                    brokerAgent,
+		"WorkloadAttesterTrustSourceTestRequest": object(map[string]*Schema{
+			"payload_base64": {Type: "string", Format: "byte", Description: "the workload's proof; it is read and not kept"},
+		}, "payload_base64"),
+		"WorkloadAttesterTrustSourceTestResult": object(map[string]*Schema{
+			"accepted": {Type: "boolean"}, "subject": str(), "selectors": {Type: "array", Items: str()},
+			"reason": {Type: "string", Description: "why the proof was refused; empty when accepted"},
+		}, "accepted", "subject", "selectors", "reason"),
+		"BrokerAgentList":                          brokerAgentList,
+		"BrokerAgentRegistrationRequest":           brokerAgentRegistrationReq,
+		"BrokerAgentReleaseRequest":                brokerAgentReleaseReq,
+		"BrokerAgentWithdrawRequest":               brokerAgentWithdrawReq,
+		"BrokerAgentResult":                        brokerAgentResult,
+		"BrokerAgentWithdrawal":                    brokerAgentWithdrawal,
+		"BrokerAgentWithdrawalPreview":             brokerAgentWithdrawalPreview,
 		"BrokerAgentIdentityRevokeRequest":         brokerAgentIdentityRevokeReq,
 		"HoneyTokenCreateRequest":                  honeyTokenCreateReq,
 		"HoneyTokenCreateResponse":                 honeyTokenCreateResp,
@@ -9411,6 +10805,7 @@ func componentSchemas() map[string]*Schema {
 		"AuditEvent":                               auditEvent,
 		"AuditReadableEvent":                       auditReadableEvent,
 		"AuditArchivedPrefix":                      auditArchivedPrefix,
+		"AuditAbout":                               auditAbout,
 		"AuditEventList":                           auditEventList,
 		"AuditTimestampInfo":                       auditTimestampInfo,
 		"AuditTimestampToken":                      auditTimestampToken,
@@ -9448,6 +10843,8 @@ func componentSchemas() map[string]*Schema {
 		"NHIComplianceControl":                     nhiComplianceControl,
 		"NHIComplianceReport":                      nhiComplianceReport,
 		"PrivacySubjectErasureRequest":             privacyErasureReq,
+		"PolicyTryRequest":                         policyTryReq,
+		"PolicyTry":                                policyTry,
 		"EventProtectionRequest":                   eventProtectionReq,
 		"EventProtectionStatus":                    eventProtectionStatus,
 		"EventProtectionPlan":                      eventProtectionPlan,
@@ -9485,6 +10882,7 @@ func componentSchemas() map[string]*Schema {
 		"SecretSyncWorkloadIdentitySource":         secretSyncWorkloadIdentitySource,
 		"SecretSyncWorkloadIdentitySourceList":     list("SecretSyncWorkloadIdentitySource"),
 		"SSHStatus":                                sshStatus,
+		"SSHRevocationReach":                       sshRevocationReach,
 		"SSHTrustRolloutRequest":                   sshTrustRolloutReq,
 		"SSHTrustRollout":                          sshTrustRollout,
 		"SSHCertificateRequest":                    sshCertificateReq,
@@ -9503,6 +10901,22 @@ func componentSchemas() map[string]*Schema {
 			"evidence":          {Type: "string", Enum: []string{"retained_v2_leaf", "operator_public_leaf"}},
 			"already_recovered": {Type: "boolean"},
 		}, "certificate_id", "serial", "fingerprint", "original_event_id", "evidence", "already_recovered"),
+		"CASerialRevocationRequest": object(map[string]*Schema{"serial": str(), "confirm_serial": str(), "reason": str()}, "serial", "confirm_serial", "reason"),
+		"CASerialRevocation":        object(map[string]*Schema{"ca_id": uuid(), "serial": str(), "reason": str()}, "ca_id", "serial", "reason"),
+		"CertificateTakeBackRequest": object(map[string]*Schema{
+			"certificates_pem": {Type: "string", Description: "one or many PEM certificates that a CA of this installation signed"},
+			"audit_exports":    {Type: "array", Items: str(), Description: "signed audit exports from before the loss, each as the saved file"},
+		}),
+		"CertificateTakeBackResult": object(map[string]*Schema{
+			"items": {Type: "array", Items: object(map[string]*Schema{
+				"outcome": {Type: "string", Enum: []string{TakenBack, TakeBackAlreadyKnown, TakeBackRefused}},
+				"subject": str(), "sans": {Type: "array", Items: str()}, "serial": str(), "fingerprint": str(),
+				"not_after": timestamp(), "ca_id": str(), "certificate_id": str(), "proof": str(), "detail": str(),
+				"revoked_at": timestamp(), "revocation_reason": str(),
+				"newer_certificate_id": str(), "newer_serial": str(), "owner_id": str(), "identity_id": str(),
+			}, "outcome", "subject", "sans", "serial", "fingerprint")},
+			"taken_back": {Type: "integer"}, "already_in_inventory": {Type: "integer"}, "refused": {Type: "integer"},
+		}, "items", "taken_back", "already_in_inventory", "refused"),
 		"SSHKRLBinary":         {Type: "string", Format: "binary", Description: "a predecessor control plane's OpenSSH binary KRL, as its /ssh/krl served it or a host installed it; at most 4 MiB"},
 		"SSHKRLAdoption":       sshKRLAdoption,
 		"SSHKRLAdoptionRecord": sshKRLAdoptionRecord,
@@ -9540,12 +10954,14 @@ func componentSchemas() map[string]*Schema {
 		"EphemeralApproval":              ephemeralApproval,
 		"PAMSessionRequest":              pamSessionReq,
 		"PAMTargetRequest":               pamTargetReq,
+		"PAMTargetUpdateRequest":         pamTargetUpdateReq,
 		"PAMTarget":                      pamTarget,
 		"PAMTargetList":                  list("PAMTarget"),
 		"PAMTargetDisableRequest":        object(map[string]*Schema{"reason": str()}, "reason"),
 		"PAMSessionActivationRequest":    pamActivationReq,
 		"PAMApprovalRequest":             pamApprovalRequest,
 		"PAMRequestProgress":             pamRequestProgress,
+		"PAMOwnRequest":                  pamOwnRequest,
 		"PAMSession":                     pamSession,
 		"PAMAccessTemplate":              pamTemplate,
 		"PAMCommandRule":                 pamCommandRuleSchema(false),
@@ -9580,7 +10996,7 @@ func componentSchemas() map[string]*Schema {
 		"PAMSignInList": object(map[string]*Schema{"items": {Type: "array", Items: ref("PAMSignIn")}}, "items"),
 		"CertificationResult": object(map[string]*Schema{
 			"artifact":  {Type: "string", Enum: []string{"access-certification-result"}},
-			"result":    {Type: "object", Description: "the completed campaign's canonical result: campaign, requester, reviewer, completion, counts and every item's decision"},
+			"result":    {Type: "object", Description: "the completed campaign's canonical result: campaign, requester, reviewer, completion, counts and every item's decision, with the evidence it was shown, among it the accounts and hosts each person could open and the approval behind each"},
 			"signature": {Type: "string", Description: "the audit key's signature over result; verify it with GET /api/v1/audit/verification-keys"},
 		}, "artifact", "result", "signature"),
 		"PAMAccountFlag": object(map[string]*Schema{
@@ -9707,7 +11123,7 @@ func componentSchemas() map[string]*Schema {
 		"PAMCheckout": object(map[string]*Schema{
 			"request_id": uuid(), "target_type": str(), "target_id": str(), "provider_id": str(), "account_secret": str(), "secret_version": {Type: "integer"},
 			"requested_by": str(), "reason": str(), "approval_request_id": uuid(), "revealed_at": timestamp(), "expires_at": timestamp(),
-			"status":   {Type: "string", Enum: []string{"revealed", "checked_in", "expired"}},
+			"status":   {Type: "string", Enum: []string{"revealed", "checked_in", "expired", "pending", "approved", "denied", "withdrawn"}, Description: "pending, approved, denied and withdrawn describe a check-out that was requested and not revealed; revealed_at is then empty"},
 			"ended_at": timestamp(), "ended_by": str(), "rotation_command_id": str(),
 			"emergency": {Type: "boolean", Description: "a break-glass release under emergency access (A272): no review; its emergency grant's ID is this request's"},
 		}, "request_id", "target_type", "target_id", "provider_id", "account_secret", "secret_version", "requested_by", "reason",
@@ -9814,6 +11230,7 @@ func componentSchemas() map[string]*Schema {
 			}, "name", "containers"), Description: "the pods the session's own account can see, by name; at most 500"},
 			"truncated": {Type: "boolean", Description: "the namespace has more pods than the first page"},
 		}, "namespace", "pods"),
+		"PAMTerminalList":  object(map[string]*Schema{"items": {Type: "array", Items: ref("PAMTerminal")}}, "items"),
 		"PAMTerminal":      object(map[string]*Schema{"id": uuid(), "session_id": uuid(), "cols": {Type: "integer"}, "rows": {Type: "integer"}}, "id", "session_id"),
 		"PAMTerminalInput": object(map[string]*Schema{"data": {Type: "string", Format: "byte", Description: "the keystrokes, standard base64"}}, "data"),
 		"PAMTerminalOutput": object(map[string]*Schema{
@@ -9851,151 +11268,187 @@ func componentSchemas() map[string]*Schema {
 			"scope":    {Type: "string", Description: "Expected recording scope, checked against the signed manifest. native_console_handoff does not capture native console activity."},
 			"verified": {Type: "boolean"}, "chunks": {Type: "integer"}, "problems": {Type: "array", Items: str()},
 		}, "verified", "chunks"),
-		"PAMSessionList":                     list("PAMSession"),
-		"PAMPostgresCredential":              pamPostgresCredential,
-		"PAMSSHCredential":                   pamSSHCredential,
-		"GraphNode":                          graphNode,
-		"GraphEdge":                          graphEdge,
-		"GraphEvidencePath":                  graphEvidencePath,
-		"GraphResponse":                      graphResponse,
-		"GraphReachable":                     graphReachable,
-		"GraphPath":                          graphPath,
-		"GraphAccessLink":                    graphAccessLink,
-		"GraphAccessGrant":                   graphAccessGrant,
-		"GraphReachers":                      graphReachers,
-		"GraphImpact":                        graphImpact,
-		"OwnershipCSV":                       {Type: "string", Description: "UTF-8 CSV with owner header and optional email, application_id, service, business_unit, environment, and source_ref columns; at most 8 MiB"},
-		"OwnershipImportResult":              ownershipImportResult,
-		"OwnershipConflictList":              ownershipConflictList,
-		"OwnershipResolveInput":              ownershipResolveInput,
-		"SSHTrustReadiness":                  sshTrustReadinessSchema(),
-		"SSHTrustFleetPlan":                  sshTrustFleetPlanSchema(),
-		"SSHTrustFleetPreviewInput":          sshTrustFleetPreviewInputSchema(),
-		"SSHTrustFleetPlanInput":             sshTrustFleetPlanInputSchema(),
-		"SSHTrustFleetPreview":               sshTrustFleetPreviewSchema(),
-		"SSHTrustFleetApproval":              sshTrustFleetApprovalSchema(),
-		"SSHTrustFleetStartInput":            sshTrustFleetStartInputSchema(),
-		"SSHTrustFleetReport":                sshTrustFleetReportSchema(),
-		"SSHTrustFleetHost":                  sshTrustFleetHostSchema(),
-		"SSHTrustFleetRollout":               sshTrustFleetRolloutSchema(),
-		"SSHTrustFleetList":                  sshTrustFleetListSchema(),
-		"CMDBCertificateExportBinding":       cmdbExportBindingSchema(),
-		"CMDBCertificateExportBindingList":   list("CMDBCertificateExportBinding"),
-		"CMDBCertificateExportInput":         cmdbExportInputSchema(),
-		"CMDBCertificateExport":              cmdbExportStatusSchema(),
-		"CMDBReconcileSchedule":              cmdbReconcileSchedule,
-		"CMDBReconcileRunNow":                cmdbReconcileRunNow,
-		"ControlPlaneKeygen":                 controlPlaneKeygen,
-		"ControlPlaneKeygenInput":            controlPlaneKeygenInput,
-		"ACMECAAPolicy":                      acmeCAAPolicy,
-		"ACMECAAPolicyInput":                 acmeCAAPolicyInput,
-		"SingleOperator":                     singleOperator,
-		"TenantLocalSigninPolicyInput":       object(map[string]*Schema{"enabled": {Type: "boolean"}}, "enabled"),
-		"TenantLocalSigninPolicy":            object(map[string]*Schema{"enabled": {Type: "boolean"}, "local_account_available": {Type: "boolean"}, "identity_provider_configured": {Type: "boolean"}, "identity_provider_session": {Type: "boolean"}}, "enabled", "local_account_available", "identity_provider_configured", "identity_provider_session"),
-		"TenantSetupChecklist":               tenantSetupChecklist,
-		"TenantOrganizationName":             object(map[string]*Schema{"name": {Type: "string", MinLength: 1, MaxLength: 128}}, "name"),
-		"SetupGuideCompletion":               object(map[string]*Schema{"completed": {Type: "boolean"}}, "completed"),
-		"SetupIssuerSelection":               object(map[string]*Schema{"source": {Type: "string", Enum: []string{"deferred", endpointIssuerPrivate, endpointIssuerExternal}}, "id": str()}, "source", "id"),
-		"SetupBackupConfirmation":            object(map[string]*Schema{"confirmed": {Type: "boolean", Description: "Confirm only after storing the host-created backup."}}, "confirmed"),
-		"SingleOperatorInput":                singleOperatorInput,
-		"LocalPassphraseChange":              localPassphraseChange,
-		"LocalPassphraseChanged":             localPassphraseChanged,
-		"ProviderPermissions":                providerPermissions,
-		"UncertainDelivery":                  uncertainDelivery,
-		"UncertainDeliveryList":              uncertainDeliveryList,
-		"UncertainDeliveryReleaseInput":      uncertainDeliveryReleaseInput,
-		"UncertainDeliveryRelease":           uncertainDeliveryRelease,
-		"ProviderPermissionsInput":           providerPermissionsInput,
-		"ProviderAccessPolicy":               providerAccessPolicy,
-		"ProviderAccessPolicyInput":          providerAccessPolicyInput,
-		"ProviderAccessRequestList":          providerAccessRequestList,
-		"ProviderAccessConsent":              providerAccessConsent,
-		"ProviderAccessConsentList":          providerAccessConsentList,
-		"ProviderAccessConsentInput":         providerAccessConsentInput,
-		"CMDBReconcileScheduleInput":         cmdbReconcileScheduleInput,
-		"IssuanceRequest":                    issuanceRequestSchema,
-		"Brand":                              brandSchema,
-		"AgentUpgradeCampaign":               agentUpgradeCampaignSchema,
-		"AgentUpgradeCampaignInput":          agentUpgradeCampaignInput,
-		"UpgradeArtifact":                    upgradeArtifactSchema,
-		"AgentRingInput":                     agentRingInput,
-		"AgentRingAutoAssignInput":           agentRingAutoAssignInput,
-		"IdentityRenewalPause":               identityRenewalPause,
-		"IdentityRenewalResumeRequest":       identityRenewalResumeRequest,
-		"AgentRingAutoAssignedAgent":         agentRingAutoAssignedAgent,
-		"AgentRingAutoAssignment":            agentRingAutoAssignment,
-		"MDMDevice":                          mdmDeviceSchema,
-		"MDMDeviceList":                      mdmDeviceListSchema,
-		"MDMPollSchedule":                    mdmPollScheduleSchema,
-		"MDMPollScheduleInput":               mdmPollScheduleInput,
-		"MDMEntraAppRegistration":            mdmEntraAppRegistration,
-		"MDMJamfAPIClient":                   mdmJamfAPIClient,
-		"MDMPollScheduleList":                mdmPollScheduleList,
-		"ADCSDatabaseSummary":                adcsDatabaseSummarySchema,
-		"ADCSDatabaseIngest":                 adcsDatabaseIngestSchema,
-		"ADCSDatabaseList":                   adcsDatabaseListSchema,
-		"ADCSDatabaseCollectRequest":         adcsDatabaseCollectRequestSchema,
-		"ADCSDatabaseCollection":             adcsDatabaseCollectionSchema,
-		"TicketIntakeSchedule":               ticketIntakeSchema,
-		"TicketIntakeScheduleList":           object(map[string]*Schema{"items": {Type: "array", Items: ref("TicketIntakeSchedule")}}, "items"),
-		"TicketIntakeInput":                  ticketIntakeInput,
-		"EdgeSegmentPolicy":                  edgeSegmentPolicySchema,
-		"EdgeSegmentPolicyInput":             edgeSegmentPolicyInput,
-		"EdgeSegmentPolicyList":              edgeSegmentPolicyList,
-		"EdgeDelegation":                     edgeDelegationSchema,
-		"EdgeDelegationMintInput":            edgeDelegationMintInput,
-		"EdgeDelegationList":                 edgeDelegationList,
-		"EdgeIssuance":                       edgeIssuanceSchema,
-		"EdgeDelegationDetail":               edgeDelegationDetailSchema,
-		"EdgeDelegationRevokeInput":          edgeDelegationRevokeInput,
-		"EdgeReconcileInput":                 edgeReconcileInput,
-		"EdgeReconcileResult":                edgeReconcileResultSchema,
-		"MDMTraceStep":                       mdmTraceStepSchema,
-		"MDMDeviceTrace":                     mdmDeviceTraceSchema,
-		"IssuanceRequestInput":               issuanceRequestInput,
-		"IssuanceRequestIssuer":              issuanceRequestIssuer,
-		"IssuanceRequestCSRIdentifiers":      issuanceRequestCSRIdentifiers,
-		"IssuanceRequestPreview":             issuanceRequestPreview,
-		"IssuanceRequestIssuerList":          issuanceRequestIssuerList,
-		"IssuanceDecisionInput":              issuanceDecisionInput,
-		"IssuanceRequestList":                issuanceRequestListSchema,
-		"IssuanceRequestPreparation":         issuanceRequestPreparation,
-		"OwnershipConflict":                  ownershipConflictSchema,
-		"CryptoReadiness":                    cryptoReadiness,
-		"CryptoReadinessRow":                 cryptoReadinessRow,
-		"CryptoReadinessAction":              cryptoReadinessAction,
-		"CryptoReadinessExport":              cryptoReadinessExport,
-		"CryptoDependent":                    cryptoDependent,
-		"GraphTrustStores":                   graphTrustStores,
-		"UnownedIdentity":                    unownedIdentity,
-		"UnownedQueue":                       unownedQueue,
-		"RetirementDependent":                retirementDependent,
-		"RetirementChecklist":                retirementChecklist,
-		"MigrationAssessRequest":             migrationAssessRequest,
-		"MigrationUnknown":                   migrationUnknown,
-		"MigrationAssessedWave":              migrationAssessedWave,
-		"MigrationAssessment":                migrationAssessment,
-		"MigrationPredecessorPreview":        migrationPredecessorPreview,
-		"MigrationCohortPlan":                migrationCohortPlan,
-		"MigrationPlannedCohort":             migrationPlannedCohort,
-		"MigrationPlannedMember":             migrationPlannedMember,
-		"MigrationRunStartMember":            migrationRunStartMember,
-		"MigrationRunStartWave":              migrationRunStartWave,
-		"MigrationRunStartRequest":           migrationRunStartRequest,
-		"MigrationMemberBinding":             migrationMemberBinding,
-		"MigrationRunMember":                 migrationRunMember,
-		"MigrationRunWave":                   migrationRunWave,
-		"MigrationRun":                       migrationRun,
-		"MigrationApprovalUse":               migrationApprovalUse,
-		"MigrationRunStartPending":           migrationRunStartPending,
-		"MigrationRunList":                   list("MigrationRun"),
+		"PAMSessionList":                   list("PAMSession"),
+		"PAMOwnRequestList":                list("PAMOwnRequest"),
+		"PAMPostgresCredential":            pamPostgresCredential,
+		"PAMSSHCredential":                 pamSSHCredential,
+		"GraphNode":                        graphNode,
+		"GraphEdge":                        graphEdge,
+		"GraphEvidencePath":                graphEvidencePath,
+		"GraphResponse":                    graphResponse,
+		"GraphReachable":                   graphReachable,
+		"GraphPath":                        graphPath,
+		"GraphAccessLink":                  graphAccessLink,
+		"GraphAccessGrant":                 graphAccessGrant,
+		"GraphReachers":                    graphReachers,
+		"GraphImpact":                      graphImpact,
+		"OwnershipCSV":                     {Type: "string", Description: "UTF-8 CSV with owner header and optional email, application_id, service, business_unit, environment, and source_ref columns; at most 8 MiB"},
+		"OwnershipImportResult":            ownershipImportResult,
+		"OwnershipConflictList":            ownershipConflictList,
+		"OwnershipResolveInput":            ownershipResolveInput,
+		"SSHTrustReadiness":                sshTrustReadinessSchema(),
+		"SSHTrustFleetPlan":                sshTrustFleetPlanSchema(),
+		"SSHTrustFleetPreviewInput":        sshTrustFleetPreviewInputSchema(),
+		"SSHTrustFleetPlanInput":           sshTrustFleetPlanInputSchema(),
+		"SSHTrustFleetPreview":             sshTrustFleetPreviewSchema(),
+		"SSHTrustFleetApproval":            sshTrustFleetApprovalSchema(),
+		"SSHTrustFleetStartInput":          sshTrustFleetStartInputSchema(),
+		"SSHTrustFleetReport":              sshTrustFleetReportSchema(),
+		"SSHTrustFleetHost":                sshTrustFleetHostSchema(),
+		"SSHTrustFleetRollout":             sshTrustFleetRolloutSchema(),
+		"SSHTrustFleetList":                sshTrustFleetListSchema(),
+		"CMDBCertificateExportBinding":     cmdbExportBindingSchema(),
+		"CMDBCertificateExportBindingList": list("CMDBCertificateExportBinding"),
+		"CMDBCertificateExportInput":       cmdbExportInputSchema(),
+		"CMDBCertificateExport":            cmdbExportStatusSchema(),
+		"CMDBReconcileSchedule":            cmdbReconcileSchedule,
+		"CMDBReconcileRunNow":              cmdbReconcileRunNow,
+		"ControlPlaneKeygen":               controlPlaneKeygen,
+		"ControlPlaneKeygenInput":          controlPlaneKeygenInput,
+		"ACMECAAPolicy":                    acmeCAAPolicy,
+		"ACMECAAPolicyInput":               acmeCAAPolicyInput,
+		"SingleOperator":                   singleOperator,
+		"TenantDNSNames":                   tenantDNSNames,
+		"DNSNameInput":                     dnsNameInput,
+		"TenantSignIn":                     tenantSignIn,
+		"TenantSignInInput":                tenantSignInInput,
+		"Governance": object(map[string]*Schema{
+			"mode":               {Type: "string", Enum: []string{"regulated", "standard"}},
+			"second_person":      {Type: "boolean", Description: "Whether issuing and revoking certificates, and governance changes, need another person."},
+			"approvals_required": {Type: "integer", Description: "How many people besides the requester approve a request."},
+			"kinds": {Type: "array", Items: object(map[string]*Schema{
+				"kind": str(), "title": str(), "deciders": {Type: "array", Items: str()},
+				"enough": {Type: "boolean", Description: "Whether enough people can decide this kind when one of them asks."},
+			}, "kind", "title", "deciders", "enough")},
+		}, "mode", "second_person", "approvals_required", "kinds"),
+		"TenantLocalSigninPolicyInput":  object(map[string]*Schema{"enabled": {Type: "boolean"}}, "enabled"),
+		"TenantLocalSigninPolicy":       object(map[string]*Schema{"enabled": {Type: "boolean"}, "local_account_available": {Type: "boolean"}, "identity_provider_configured": {Type: "boolean"}, "identity_provider_session": {Type: "boolean"}}, "enabled", "local_account_available", "identity_provider_configured", "identity_provider_session"),
+		"TenantSetupChecklist":          tenantSetupChecklist,
+		"TenantOrganizationName":        object(map[string]*Schema{"name": {Type: "string", MinLength: 1, MaxLength: 128}}, "name"),
+		"SetupGuideCompletion":          object(map[string]*Schema{"completed": {Type: "boolean"}}, "completed"),
+		"SetupIssuerSelection":          object(map[string]*Schema{"source": {Type: "string", Enum: []string{"deferred", endpointIssuerPrivate, endpointIssuerExternal}}, "id": str()}, "source", "id"),
+		"SetupBackupConfirmation":       object(map[string]*Schema{"confirmed": {Type: "boolean", Description: "Confirm only after storing the host-created backup."}}, "confirmed"),
+		"SingleOperatorInput":           singleOperatorInput,
+		"LocalPassphraseChange":         localPassphraseChange,
+		"LocalPassphraseChanged":        localPassphraseChanged,
+		"ProviderPermissions":           providerPermissions,
+		"UncertainDelivery":             uncertainDelivery,
+		"UncertainDeliveryList":         uncertainDeliveryList,
+		"UncertainDeliveryReleaseInput": uncertainDeliveryReleaseInput,
+		"UncertainDeliveryRelease":      uncertainDeliveryRelease,
+		"ProviderPermissionsInput":      providerPermissionsInput,
+		"ProviderWorkSession":           providerWorkSession,
+		"ProviderWorkChangeList":        providerWorkChangeList,
+		"ProviderAccessPolicy":          providerAccessPolicy,
+		"ProviderAccessPolicyInput":     providerAccessPolicyInput,
+		"ProviderAccessRequestList":     providerAccessRequestList,
+		"ProviderAccessConsent":         providerAccessConsent,
+		"ProviderAccessConsentList":     providerAccessConsentList,
+		"ProviderAccessConsentInput":    providerAccessConsentInput,
+		"CMDBReconcileScheduleInput":    cmdbReconcileScheduleInput,
+		"IssuanceRequest":               issuanceRequestSchema,
+		"Brand":                         brandSchema,
+		"AgentUpgradeCampaign":          agentUpgradeCampaignSchema,
+		"AgentUpgradeCampaignInput":     agentUpgradeCampaignInput,
+		"UpgradeArtifact":               upgradeArtifactSchema,
+		"UpgradeWindow":                 upgradeWindowSchema,
+		"AgentRingInput":                agentRingInput,
+		"AgentRingAutoAssignInput":      agentRingAutoAssignInput,
+		"IdentityRenewalPause":          identityRenewalPause,
+		"IdentityRenewalResumeRequest":  identityRenewalResumeRequest,
+		"AgentRingAutoAssignedAgent":    agentRingAutoAssignedAgent,
+		"AgentRingAutoAssignment":       agentRingAutoAssignment,
+		"MDMDevice":                     mdmDeviceSchema,
+		"MDMDeviceList":                 mdmDeviceListSchema,
+		"MDMPollSchedule":               mdmPollScheduleSchema,
+		"MDMPollScheduleInput":          mdmPollScheduleInput,
+		"MDMEntraAppRegistration":       mdmEntraAppRegistration,
+		"MDMJamfAPIClient":              mdmJamfAPIClient,
+		"MDMPollScheduleList":           mdmPollScheduleList,
+		"ADCSDatabaseSummary":           adcsDatabaseSummarySchema,
+		"ADCSDatabaseIngest":            adcsDatabaseIngestSchema,
+		"ADCSDatabaseList":              adcsDatabaseListSchema,
+		"ADCSDatabaseCollectRequest":    adcsDatabaseCollectRequestSchema,
+		"ADCSDatabaseCollection":        adcsDatabaseCollectionSchema,
+		"TicketIntakeSchedule":          ticketIntakeSchema,
+		"TicketIntakeScheduleList":      object(map[string]*Schema{"items": {Type: "array", Items: ref("TicketIntakeSchedule")}}, "items"),
+		"TicketIntakeInput":             ticketIntakeInput,
+		"EdgeSegmentPolicy":             edgeSegmentPolicySchema,
+		"EdgeSegmentPolicyInput":        edgeSegmentPolicyInput,
+		"EdgeSegmentPolicyList":         edgeSegmentPolicyList,
+		"EdgeDelegation":                edgeDelegationSchema,
+		"EdgeDelegationMintInput":       edgeDelegationMintInput,
+		"EdgeDelegationList":            edgeDelegationList,
+		"EdgeIssuance":                  edgeIssuanceSchema,
+		"EdgeDelegationDetail":          edgeDelegationDetailSchema,
+		"EdgeDelegationRevokeInput":     edgeDelegationRevokeInput,
+		"EdgeReconcileInput":            edgeReconcileInput,
+		"EdgeReconcileResult":           edgeReconcileResultSchema,
+		"MDMTraceStep":                  mdmTraceStepSchema,
+		"MDMDeviceTrace":                mdmDeviceTraceSchema,
+		"IssuanceRequestInput":          issuanceRequestInput,
+		"IssuanceRequestIssuer":         issuanceRequestIssuer,
+		"IssuanceRequestCSRIdentifiers": issuanceRequestCSRIdentifiers,
+		"IssuanceRequestPreview":        issuanceRequestPreview,
+		"IssuanceRequestIssuerList":     issuanceRequestIssuerList,
+		"IssuanceDecisionInput":         issuanceDecisionInput,
+		"IssuanceRequestList":           issuanceRequestListSchema,
+		"IssuanceRequestPreparation":    issuanceRequestPreparation,
+		"OwnershipConflict":             ownershipConflictSchema,
+		"CryptoReadiness":               cryptoReadiness,
+		"CryptoReadinessRow":            cryptoReadinessRow,
+		"CryptoReadinessAction":         cryptoReadinessAction,
+		"CryptoReadinessExport":         cryptoReadinessExport,
+		"CryptoDependent":               cryptoDependent,
+		"GraphTrustStores":              graphTrustStores,
+		"UnownedIdentity":               unownedIdentity,
+		"UnownedQueue":                  unownedQueue,
+		"RetirementDependent":           retirementDependent,
+		"RetirementChecklist":           retirementChecklist,
+		"MigrationAssessRequest":        migrationAssessRequest,
+		"MigrationUnknown":              migrationUnknown,
+		"MigrationAssessedWave":         migrationAssessedWave,
+		"MigrationAssessment":           migrationAssessment,
+		"MigrationPredecessorPreview":   migrationPredecessorPreview,
+		"MigrationCohortPlan":           migrationCohortPlan,
+		"MigrationPlannedCohort":        migrationPlannedCohort,
+		"MigrationPlannedMember":        migrationPlannedMember,
+		"MigrationRunStartMember":       migrationRunStartMember,
+		"MigrationRunStartWave":         migrationRunStartWave,
+		"MigrationRunStartRequest":      migrationRunStartRequest,
+		"MigrationMemberBinding":        migrationMemberBinding,
+		"MigrationRunMember":            migrationRunMember,
+		"MigrationRunWave":              migrationRunWave,
+		"MigrationRun":                  migrationRun,
+		"MigrationApprovalUse":          migrationApprovalUse,
+		"MigrationRunStartPending":      migrationRunStartPending,
+		"MigrationRunList": object(map[string]*Schema{
+			"items":       {Type: "array", Items: ref("MigrationRun")},
+			"next_cursor": str(),
+			"summary": object(map[string]*Schema{
+				"total":     {Type: "integer", Description: "Every migration run of the tenant."},
+				"active":    {Type: "integer", Description: "Runs running, paused, halted or rolling back."},
+				"attention": {Type: "integer", Description: "Runs paused, halted or rolling back."},
+			}, "total", "active", "attention"),
+		}, "items", "summary"),
 		"MigrationRunActionRequest":          migrationRunActionRequest,
 		"GraphQueryRequest":                  graphQueryRequest,
 		"GraphQueryResult":                   graphQueryResult,
 		"Owner":                              owner,
+		"OwnerExpiryReadiness":               ownerExpiryReadiness,
+		"OwnerExpiryResponseAccess":          ownerExpiryResponseAccess,
 		"OwnerRequest":                       ownerReq,
 		"OwnerList":                          list("Owner"),
+		"ExpiryCoverage":                     expiryCoverage,
+		"ExpiryCoverageChange":               expiryCoverageChange,
 		"OwnershipAssignmentRequest":         ownershipAssignmentReq,
+		"OwnerRolePerson":                    ownerRolePerson,
+		"OwnerResponsibility":                ownerResponsibilityObj,
+		"OwnerRoleAnswerRequest":             ownerRoleAnswerReq,
+		"OwnerRoleAnswerResult":              ownerRoleAnswerResult,
+		"OwnerRoleAskRequest":                ownerRoleAskReq,
+		"OwnerRoleAskResult":                 ownerRoleAskResult,
+		"OwnerRoleRequestList":               ownerRoleRequestList,
 		"OwnershipAssignmentResult":          ownershipAssignmentResult,
 		"OwnershipException":                 ownershipException,
 		"OwnershipExceptionRequest":          ownershipExceptionReq,
@@ -10008,6 +11461,7 @@ func componentSchemas() map[string]*Schema {
 		"ProfileEditApprovalDecision":        profileEditApprovalDecision,
 		"ProfileEditApprovalRecord":          profileEditApprovalRecord,
 		"ProfileEditApprovalList":            list("ProfileEditApprovalRecord"),
+		"ProfileEditApprovalDenialRequest":   object(map[string]*Schema{"reason": {Type: "string", Description: "why; the person who asked reads it"}}, "reason"),
 		"ProfileEditApprovalDecisionRequest": profileEditApprovalDecisionReq,
 		"ProfileRestoreRequest":              profileRestoreReq,
 		"ProfileRestorePreview":              profileRestorePreview,
@@ -10026,22 +11480,35 @@ func componentSchemas() map[string]*Schema {
 			"challenge":  {Type: "string", Format: "byte", Description: "Base64 challenge. Pass SHA-256(\"trstctl-tpm-quote-v1\" || 0x00 || big-endian uint32 length of the challenge || challenge || binding) to TPM2_Quote as qualifyingData, and send the challenge back in the quote envelope's challenge field. The binding is the DER SubjectPublicKeyInfo of the public key the credential is requested for; for an SSH user certificate it is the public key line as sent; for a privileged session, which has no key, it is \"trstctl-pam-requester-v1\" || 0x00 || the requesting subject."},
 			"expires_at": timestamp(),
 		}, "method", "challenge", "expires_at"),
-		"CMPQualificationCheck":                   cmpQualificationCheck,
-		"CMPQualification":                        cmpQualification,
-		"TSAQualificationCheck":                   tsaQualificationCheck,
-		"TSAQualification":                        tsaQualification,
-		"TSACertificate":                          tsaCertificate,
-		"TSACertificateList":                      tsaCertificateList,
-		"TSARotation":                             tsaRotation,
-		"TSARotateRequest":                        tsaRotateRequest,
-		"TSARevokeRequest":                        tsaRevokeRequest,
-		"AuditTSAStatus":                          auditTSAStatus,
-		"AuditValidation":                         auditValidation,
-		"SPIFFEQualificationCheck":                spiffeQualificationCheck,
-		"SPIFFEQualification":                     spiffeQualification,
+		"CMPQualificationCheck": cmpQualificationCheck,
+		"CMPQualification":      cmpQualification,
+		"SCEPIssuer": object(map[string]*Schema{
+			"served":   {Type: "boolean"},
+			"ca":       {Type: "string", Enum: []string{"managed", "built_in"}, Description: "managed: the CA that signs the devices answers; built_in: the built-in issuing CA answers"},
+			"fallback": {Type: "string", Description: "why the built-in CA answers when a managed CA was wanted: constraints, signing or unavailable"},
+			"detail":   str(),
+		}, "served", "ca", "detail"),
+		"TSAQualificationCheck":    tsaQualificationCheck,
+		"TSAQualification":         tsaQualification,
+		"TSACertificate":           tsaCertificate,
+		"TSACertificateList":       tsaCertificateList,
+		"TSARotation":              tsaRotation,
+		"TSARotateRequest":         tsaRotateRequest,
+		"TSARevokeRequest":         tsaRevokeRequest,
+		"AuditTSAStatus":           auditTSAStatus,
+		"AuditValidation":          auditValidation,
+		"SPIFFEQualificationCheck": spiffeQualificationCheck,
+		"SPIFFEQualification":      spiffeQualification,
+		"SPIFFEHosts": object(map[string]*Schema{
+			"host_agents_serving": {Type: "integer", Description: "Host agents that serve registration entries and answer workloads now."},
+			"host_entries":        {Type: "array", Items: spiffeHostEntry, Description: "Entries that host agents deliver, each with the newest certificate fetched for it since the control plane started."},
+		}, "host_agents_serving", "host_entries"),
 		"CASpec":                                  caSpec,
 		"CACeremonyStartRequest":                  caCeremonyStartReq,
 		"CAUpstreamStandingApproval":              caStandingApproval,
+		"CASignedIntermediate":                    caSignedIntermediate,
+		"CASignedIntermediatesBefore":             caSignedIntermediateBefore,
+		"CASignedIntermediateList":                caSignedIntermediateList,
 		"CAUpstreamStandingApprovalGrantRequest":  caStandingApprovalGrantReq,
 		"CAUpstreamStandingApprovalRevokeRequest": caStandingApprovalRevokeReq,
 		"CAKeyCeremony":                           caCeremony,
@@ -10131,6 +11598,7 @@ func componentSchemas() map[string]*Schema {
 		"ADCSTemplateDriftChange":        adcsTemplateDriftChange,
 		"ADCSTemplateLifecycleChange":    adcsTemplateLifecycleChange,
 		"CAAuthorityList":                list("CAAuthority"),
+		"CAKeyCeremonyList":              list("CAKeyCeremony"),
 		"CAUpstreamStandingApprovalList": list("CAUpstreamStandingApproval"),
 		"CADiscoveryItem":                caDiscoveryItem,
 		"CADiscoverySummary":             caDiscoverySummary,
@@ -10141,6 +11609,7 @@ func componentSchemas() map[string]*Schema {
 		"CALeafEvaluation":               caLeafEvaluation,
 		"ExternalCA":                     externalCA,
 		"ExternalCAList":                 list("ExternalCA"),
+		"ExternalCACheck":                externalCACheck,
 		"ExternalCAIssueRequest":         externalCAIssueReq,
 		"ExternalCAIssuedCertificate":    externalCAIssued,
 		"ExternalCAHeldIssue":            externalCAHeldIssue,
@@ -10160,6 +11629,17 @@ func componentSchemas() map[string]*Schema {
 		"TransitionRequest":               transitionReq,
 		"IdentityTransitionPreview":       identityTransitionPreview,
 		"BulkRevokeRequest":               bulkRevokeReq,
+		"IdentityCloseRequest":            identityCloseReq,
+		"IdentityProfileRequest":          identityProfileReq,
+		"IdentityProfileResult":           identityProfileResult,
+		"IdentityCloseItem":               identityCloseItem,
+		"IdentityCloseResult":             identityCloseResult,
+		"IdentityHandOverRequest":         identityHandOverReq,
+		"HandOverItem":                    handOverItem,
+		"IdentityTakeBackRequest":         identityTakeBackReq,
+		"IdentityTakeBackResult":          identityTakeBackResult,
+		"IdentityHandOverResult":          identityHandOverResult,
+		"HandedOverList":                  handedOverList,
 		"BulkRevokeItem":                  bulkRevokeItem,
 		"BulkRevokeResult":                bulkRevokeResult,
 		"BrokerAgentIdentityRevokeResult": brokerAgentIdentityRevokeResult,
@@ -10204,6 +11684,7 @@ func componentSchemas() map[string]*Schema {
 		"SecretRecoverRequest":            secretRecoverReq,
 		"SecretMeta":                      secretMeta,
 		"SecretProject":                   secretProject,
+		"SecretProjectMember":             secretProjectMember,
 		"SecretProjectList":               list("SecretProject"),
 		"SecretProjectCreateRequest":      secretProjectCreateReq,
 		"SecretProjectEnvironmentRequest": secretProjectEnvironmentReq,
@@ -10218,6 +11699,8 @@ func componentSchemas() map[string]*Schema {
 			"scopes_by_principal":      {Type: "object", AdditionalProperties: &Schema{Type: "array", Items: str()}},
 			"allowed_namespaces":       {Type: "array", Items: str()},
 			"allowed_service_accounts": {Type: "array", Items: str()},
+			"bound_subjects":           {Type: "array", Items: str()},
+			"bound_claims":             {Type: "object", AdditionalProperties: &Schema{Type: "array", Items: str()}},
 			"allowed_projects":         {Type: "array", Items: str()},
 			"allowed_azure_tenants":    {Type: "array", Items: str()},
 			"allowed_accounts":         {Type: "array", Items: str()},
@@ -10226,12 +11709,13 @@ func componentSchemas() map[string]*Schema {
 			"jwks_configured":          {Type: "boolean"},
 			"allow_unexpiring":         {Type: "boolean"},
 			"allow_token_reuse":        {Type: "boolean", Description: "kubernetes, gcp, azure: the operator let the same token log in again until it expires (A238-L8); otherwise each token logs in once."},
+			"exchange_audiences":       {Type: "array", Items: &Schema{Type: "object", Properties: map[string]*Schema{"subject": {Type: "string"}, "audiences": {Type: "array", Items: &Schema{Type: "string"}}}}, Description: "which audiences a token exchange may ask for, by subject pattern; absent means any audience."},
 			"exchange_uses":            {Type: "integer", Description: "how many token exchanges (POST /oauth2/token) one subject token of the method may make before it expires (M4-L4), 2 to 10; absent means one."},
 			"disabled":                 {Type: "boolean"},
 		}, "name", "type", "source", "jwks_configured"),
 		"MachineAuthMethodList": list("MachineAuthMethod"),
 		"MachineSession": object(map[string]*Schema{
-			"id": str(), "principal": str(), "method": str(),
+			"id": str(), "session_id": str(), "principal": str(), "method": str(),
 			"scopes":     {Type: "array", Items: str()},
 			"status":     {Type: "string", Enum: []string{"active", "expired", "revoked"}},
 			"issued_at":  timestamp(),
@@ -10249,6 +11733,7 @@ func componentSchemas() map[string]*Schema {
 		"MachineLoginPreview":               machineLoginPreview,
 		"SecretMetaList":                    secretMetaList,
 		"SecretValue":                       secretValue,
+		"SecretHistory":                     secretHistory,
 		"SecretRotationRequest":             secretRotationReq,
 		"SecretRotation":                    secretRotation,
 		"SecretStaticRotation":              secretStaticRotation,
@@ -10286,6 +11771,7 @@ func componentSchemas() map[string]*Schema {
 		"KubernetesCSRSupportRule":          kubernetesCSRSupportRule,
 		"KubernetesCSRSupport":              kubernetesCSRSupport,
 		"KubernetesCertManagerRequests":     kubernetesCertManagerRequests,
+		"KubernetesCertificates":            kubernetesCertificates,
 		"KubernetesTrustBundleDistribution": kubernetesTrustBundleDistribution,
 		"KubernetesTrustRolloutRequest":     kubernetesTrustRolloutRequest,
 		"KubernetesTrustRolloutCluster":     kubernetesTrustRolloutCluster,
@@ -10318,7 +11804,7 @@ func componentSchemas() map[string]*Schema {
 		"DynamicLeaseRenewRequest":          dynamicLeaseRenewReq,
 		"DynamicLease":                      dynamicLease,
 		"DynamicLeaseReceipt": object(map[string]*Schema{
-			"id": str(), "provider": str(), "role": str(), "state": str(), "requested_at": timestamp(), "expires_at": timestamp(), "revocation_status": str(),
+			"id": str(), "provider": str(), "role": str(), "state": str(), "requested_at": timestamp(), "expires_at": timestamp(), "revocation_status": str(), "last_failure_cause": leaseFailureCause,
 		}, "id", "provider", "role", "state", "requested_at", "expires_at", "revocation_status"),
 		"DynamicLeaseHistory": object(map[string]*Schema{
 			"items": {Type: "array", Items: ref("DynamicLeaseReceipt")}, "next_cursor": str(),
@@ -10358,6 +11844,12 @@ func componentSchemas() map[string]*Schema {
 		"CodeSigningKeyCertificateAttach":    codeSigningKeyCertificateAttach,
 		"CodeSigningKeyCertificateDetached":  codeSigningKeyCertificateDetached,
 		"CodeSigningKeyCSRRequest":           codeSigningKeyCSRRequest,
+		"CodeSigningKeyIssueRequest":         codeSigningKeyIssueRequest,
+		"CodeSigningKeyStatus":               codeSigningKeyStatus,
+		"CodeSigningKeyList":                 codeSigningKeyList,
+		"CodeSigningKeyStateRequest":         codeSigningKeyStateRequest,
+		"CodeSigningKeyCreateRequest":        codeSigningKeyCreateRequest,
+		"CodeSigningKeyExchangeRequest":      codeSigningKeyExchangeRequest,
 		"CodeSigningKeyCSR":                  codeSigningKeyCSR,
 		"ManagedKeyCustodyRequirement":       managedKeyCustodyRequirement,
 		"ManagedKeyCustodyProvider":          managedKeyCustodyProvider,
@@ -10419,3 +11911,11 @@ func (a *API) Spec() *Document { return a.spec }
 // discoveryTriageStatusEnum is every triage status a finding reports (A106
 // adds remediated and accepted_risk).
 var discoveryTriageStatusEnum = []string{"unmanaged", "investigating", "managed", "dismissed", "remediated", "accepted_risk"}
+
+// approvalCoverSchema is the certificate request decision that stood for a
+// signing approval.
+func approvalCoverSchema() *Schema {
+	return object(map[string]*Schema{
+		"issuance_request_id": str(), "decided_by": str(), "decided_at": str(), "single_operator": {Type: "boolean"},
+	}, "issuance_request_id", "decided_by", "decided_at")
+}

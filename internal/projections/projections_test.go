@@ -37,7 +37,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	port := freePort()
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		// Pin the PostgreSQL binary version explicitly so the runtime binary this
 		// pulls from Maven Central (outside go.sum) is the one the supply-chain
 		// manifest records and CI checksum-verifies + scans. See
@@ -86,8 +86,8 @@ func newStore(t *testing.T) *store.Store {
 	// Per-test isolation: the whole package shares one database, so reset the
 	// read model and the orchestrator's state/outbox tables between tests.
 	if _, err := s.SystemPool().Exec(ctx,
-		`TRUNCATE trstctl_recovery.restore_activity_tokens, trstctl_recovery.restore_markers,
-		          oidc_session_locators, oidc_logout_receipts,
+		`TRUNCATE trstctl_recovery.restore_activity_tokens, trstctl_recovery.restore_markers, trstctl_recovery.restore_notices,
+		          oidc_session_locators, oidc_logout_receipts, oidc_prelogin_states,
 		          ca_ceremony_cancel_commands, ca_ceremony_effect_commands, provider_suspend_commands,
 		          workload_attester_trust_commands, workload_attester_trust_receipts,
 		          identity_terminal_commands, identity_terminal_receipts,
@@ -103,7 +103,7 @@ func newStore(t *testing.T) *store.Store {
 		          tenants, tenant_key_domains, projection_tenant_quarantines, projection_applied_event_receipts,
 		          idempotency_keys, outbox, rate_limits, audit_checkpoints,
 		          owners, issuers, identities, identity_transitions, deployment_targets,
-		          agents, agent_bootstrap_tokens, kubernetes_controller_posture, kubernetes_cluster_controllers, policy_bindings, tenant_members, attestations, api_tokens, certificates, acme_upstream_ari, certificate_metadata_watermarks, certificate_metadata_receipts,
+		          agents, agent_bootstrap_tokens, kubernetes_controller_posture, kubernetes_certificate_provenance, kubernetes_cluster_controllers, policy_bindings, tenant_members, attestations, api_tokens, certificates, acme_upstream_ari, certificate_metadata_watermarks, certificate_metadata_receipts,
 		          ca_authorities, ca_key_ceremonies, ca_ceremony_approvals,
 		          ca_issued_certs, ca_crls, ca_crl_parts, ca_ocsp_responders, credentials, certificate_profiles,
 		          discovery_findings, discovery_runs, discovery_schedules, discovery_sources, discovery_segments,

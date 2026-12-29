@@ -4,10 +4,10 @@ package store
 
 import "testing"
 
-func TestPAMPersonalReviewCannotUseSoleOperatorStanding(t *testing.T) {
+func TestRequestsThatOnlyASignedInPersonDecidesAlone(t *testing.T) {
 	for _, tc := range []struct {
 		kind, action, reference string
-		independent             bool
+		person                  bool
 	}{
 		{"pam", "activate", "pam-attestor:browser_session", true},
 		{"pam", "activate", "pam-attestor:github_oidc", false},
@@ -17,8 +17,8 @@ func TestPAMPersonalReviewCannotUseSoleOperatorStanding(t *testing.T) {
 		{MCPApprovalKind, MCPApprovalAction, "", true},
 	} {
 		r := OperationApprovalRequest{ResourceKind: tc.kind, Action: tc.action, EvidenceRefs: []string{"other", tc.reference}}
-		if r.RequiresIndependentDecision() != tc.independent {
-			t.Errorf("%s/%s %s: independent decision should be %t", tc.kind, tc.action, tc.reference, tc.independent)
+		if r.RequiresSignedInPerson() != tc.person {
+			t.Errorf("%s/%s %s: needs a signed-in person should be %t", tc.kind, tc.action, tc.reference, tc.person)
 		}
 	}
 }

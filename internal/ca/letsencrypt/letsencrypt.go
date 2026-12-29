@@ -21,7 +21,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/crypto"
@@ -112,6 +114,46 @@ func WithDVObserver(o acmekey.DVObserver) Option {
 // Name identifies the authority.
 func (p *Plugin) Name() string { return p.name }
 
+var _ ca.Checker = (*Plugin)(nil)
+
+// Check reads the directory and looks up the account. It registers nothing and
+// orders nothing.
+func (p *Plugin) Check(ctx context.Context) []ca.CheckStep {
+	registered, err := p.driver.Check(ctx)
+	if err != nil {
+		detail := "The ACME directory or account could not be read. Check directory_url."
+		if status, problem := acmekey.ProblemDetail(err); problem != "" {
+			detail = ca.AnswerText(ca.Refusal(status, problem)) + ". Check the account and, if the CA needs one, the external account binding."
+		}
+		return []ca.CheckStep{{Name: "ACME account", Detail: detail}}
+	}
+	account := ca.CheckStep{Name: "ACME account", OK: true, Detail: "The directory answers and the CA knows the account."}
+	if !registered {
+		account.Detail = "The directory answers. The CA has no account for trstctl yet; the first order registers it."
+	}
+	return append([]ca.CheckStep{account}, p.profileStep(ctx)...)
+}
+
+// profileStep says which certificate profile orders get, when the CA offers
+// profiles at all.
+func (p *Plugin) profileStep(ctx context.Context) []ca.CheckStep {
+	offered, err := p.driver.OfferedProfiles(ctx)
+	if err != nil {
+		return nil // the account step already says the directory cannot be read
+	}
+	chosen := p.driver.Profile()
+	switch {
+	case len(offered) == 0 && chosen == "":
+		return nil
+	case chosen == "":
+		return []ca.CheckStep{{Name: "certificate profile", OK: true, Detail: "No profile is set, so the CA picks one itself for every order, and its choice can set a short lifetime. It offers: " +
+			strings.Join(offered, ", ") + ". Set acme_profile to choose one."}}
+	case slices.Contains(offered, chosen):
+		return []ca.CheckStep{{Name: "certificate profile", OK: true, Detail: "Orders ask for the profile " + chosen + "."}}
+	}
+	return []ca.CheckStep{{Name: "certificate profile", OK: true, Detail: "Orders ask for the profile " + chosen + ", which the CA does not list: it is refused unless the CA allows it for this account."}}
+}
+
 // Destroy releases the ACME client. Local/test constructors also zero their
 // process-local account scalar; the shipped remote constructor only drops its
 // public-key/transport adapter because signer custody remains out of process.
@@ -134,12 +176,17 @@ func (p *Plugin) Issue(ctx context.Context, req ca.IssueRequest) (ca.Certificate
 	// no solver existed, and an AN-1 hole the moment one did.
 	der, err := p.driver.IssueChain(ctx, acmekey.OrderRequest{
 		TenantID: req.TenantID, DNSNames: req.DNSNames, CSR: req.CSR,
+		// Everything before finalize only proves control of the names.
+		BeforeFinalize: ca.BeginSigning,
 	})
 	if err != nil {
 		notSubmitted := errors.Is(err, acmekey.ErrIssuanceNotSubmitted)
 		resultErr := err
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			resultErr = dvFailureOrGeneric(err)
+			resultErr = explain(dvFailureOrGeneric(err), err, req.DNSNames)
+		}
+		if errors.Is(err, acmekey.ErrAuthorizationRefused) {
+			resultErr = ca.ValidationRefused(resultErr)
 		}
 		if notSubmitted {
 			resultErr = fmt.Errorf("%w: %w", ca.ErrIssuanceNotSubmitted, resultErr)
@@ -170,7 +217,13 @@ func (p *Plugin) Issue(ctx context.Context, req ca.IssueRequest) (ca.Certificate
 	}, nil
 }
 
-var _ ca.Revoker = (*Plugin)(nil)
+// MarksSigning says that Issue calls ca.BeginSigning before it finalizes.
+func (p *Plugin) MarksSigning() {}
+
+var (
+	_ ca.Revoker       = (*Plugin)(nil)
+	_ ca.SigningMarker = (*Plugin)(nil)
+)
 
 // Revoke revokes through the ACME authority (epic R2, RFC 8555 §7.6).
 //
@@ -237,6 +290,43 @@ func authorizationFailure(err error) error {
 		return newSafeACMEError("external_ca_authorization_failed",
 			"letsencrypt: the authority did not authorize trstctl's account for every name in the certificate", err)
 	}
+}
+
+// explain says what the authority waits for and which setting answers it, or
+// passes on the authority's own refusal.
+func explain(result, cause error, dnsNames []string) error {
+	if wait, detail, later := acmekey.ComeBackLater(cause); later {
+		at := time.Now().Add(wait)
+		return ca.ComeBack(ca.Answered(result, "The CA asked us to come back later, so trstctl tries again after "+
+			at.UTC().Format("2006-01-02 15:04 UTC")+". The CA said: "+detail), at)
+	}
+	names := strings.Join(dnsNames, ", ")
+	const answer = " Set upstream_dns01 and caa_issuer_domain on this CA, and add a DNS provider for the zone " +
+		"that allows upstream validation (allow_upstream_dv)."
+	switch {
+	case errors.Is(cause, acmekey.ErrSolverNotConfigured):
+		return ca.Answered(result, "The CA waits for proof that you control "+names+" (domain validation), and nothing here answers it."+answer)
+	case errors.Is(cause, acmekey.ErrNoSolvableChallenge):
+		return ca.Answered(result, "The CA offers no way to prove control of "+names+" that trstctl can use. trstctl answers DNS-01."+answer)
+	case errors.Is(cause, acme.ErrNoDNS01ProviderConfig):
+		return ca.Answered(result, "The CA waits for a DNS record for "+names+", and no DNS provider covers that zone. "+
+			"Add a DNS provider for the zone that allows upstream validation (allow_upstream_dv).")
+	}
+	// What stopped trstctl's own proof, such as a CAA record or the DNS
+	// server's refusal, already has its sentence.
+	if answer := ca.AnswerText(cause); answer != "" {
+		if errors.Is(cause, acme.ErrCAAForbids) {
+			return ca.WithStatus(http.StatusForbidden, ca.Answered(result, answer+" Change the CAA record to allow this CA, or issue from a CA that it allows."))
+		}
+		return ca.Answered(result, answer)
+	}
+	if detail := acmekey.ValidationProblem(cause); detail != "" {
+		return ca.Answered(result, "The CA looked for the proof and did not accept it: "+detail)
+	}
+	if status, detail := acmekey.ProblemDetail(cause); detail != "" {
+		return ca.WithStatus(status, ca.Answered(result, ca.AnswerText(ca.Refusal(status, detail))))
+	}
+	return result
 }
 
 // dvFailureOrGeneric maps a classified domain-validation failure to a closed

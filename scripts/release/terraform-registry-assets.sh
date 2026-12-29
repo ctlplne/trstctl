@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: BUSL-1.1
 #
 # Package terraform-provider-trstctl in the exact release layout the Terraform
-# Registry ingests: one zip per OS/arch whose only entry is the provider binary
-# named terraform-provider-trstctl_v<VERSION>, the registry manifest declaring
+# Registry ingests: one zip per OS/arch with the provider binary named
+# terraform-provider-trstctl_v<VERSION> and, beside it, its license, the notices
+# of what is linked into it and where its source is; the registry manifest declaring
 # plugin protocol 6.0, a SHA256SUMS manifest over all of them, and a binary
 # (not armored) detached GPG signature of that manifest. The default registry
 # mode requires the signing key. GitHub downloads can use the release's SLSA
@@ -38,8 +39,9 @@ esac
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 
+legal_files="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/legal-files.sh"
 COMMIT="$(git rev-parse --short=12 HEAD 2>/dev/null || echo none)"
-DATE="$(git show -s --format=%cI HEAD 2>/dev/null || echo unknown)"
+DATE="$(git log -1 --format=%cI HEAD 2>/dev/null || echo unknown)"
 LDFLAGS="-s -w -buildid= -X trstctl.com/terraform-provider/internal/version.version=v${VERSION}"
 
 for platform in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64; do
@@ -54,17 +56,21 @@ for platform in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64;
 	CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
 		go -C clients/terraform build -trimpath -buildvcs=false -ldflags "$LDFLAGS" \
 		-o "${workdir}/${bin}" .
+	"$legal_files" "v${VERSION}" "${workdir}/legal" --client "${workdir}/${bin}" >/dev/null
 	# python3 zipfile keeps the packaging dependency surface at what the
 	# runners and the sandbox already carry (no zip(1) requirement).
 	python3 - "$workdir" "$bin" "${OUT}/terraform-provider-trstctl_${VERSION}_${platform}.zip" <<'PYEOF'
 import os, sys, zipfile
 workdir, name, dest = sys.argv[1], sys.argv[2], sys.argv[3]
-src = os.path.join(workdir, name)
-info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-info.external_attr = 0o755 << 16
-with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
-    with open(src, "rb") as fh:
-        zf.writestr(info, fh.read())
+legal = os.path.join(workdir, "legal")
+members = [(name, os.path.join(workdir, name), 0o755)]
+members += [(n, os.path.join(legal, n), 0o644) for n in sorted(os.listdir(legal))]
+with zipfile.ZipFile(dest, "w") as zf:
+    for entry, src, mode in members:
+        info = zipfile.ZipInfo(entry, date_time=(1980, 1, 1, 0, 0, 0))
+        info.external_attr = mode << 16
+        with open(src, "rb") as fh:
+            zf.writestr(info, fh.read(), compress_type=zipfile.ZIP_DEFLATED)
 PYEOF
 	rm -rf "$workdir"
 done

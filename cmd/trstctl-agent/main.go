@@ -13,6 +13,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -31,6 +32,9 @@ import (
 	"syscall"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"trstctl.com/trstctl/internal/agent"
 	agentdiscovery "trstctl.com/trstctl/internal/agent/discovery"
 	"trstctl.com/trstctl/internal/agent/k8s"
@@ -38,13 +42,14 @@ import (
 	"trstctl.com/trstctl/internal/agent/secretinject"
 	"trstctl.com/trstctl/internal/agent/sshdiscovery"
 	"trstctl.com/trstctl/internal/agent/transport"
+	fleet "trstctl.com/trstctl/internal/agentupgrade"
 	"trstctl.com/trstctl/internal/buildinfo"
 	"trstctl.com/trstctl/internal/connector"
-	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/crypto/secretfile"
+	"trstctl.com/trstctl/internal/crypto/wallclock"
 	"trstctl.com/trstctl/internal/keyposture"
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/plugincensus"
@@ -52,16 +57,63 @@ import (
 	"trstctl.com/trstctl/internal/sshkrlreceipt"
 )
 
+// exitSettings is sysexits' EX_CONFIG, for a command line or setting that the agent
+// cannot use. The service unit does not start it again after it.
+const exitSettings = 78
+
+// exit ends the program with code, after a service has written down why.
+func exit(code int) {
+	endServiceLog(code)
+	os.Exit(code)
+}
+
 func main() {
+	beginServiceLog(os.Args[1:])
+	defer endServiceLog(0)
 	// The runtime distrust list guards the process default transport too (eMudhra, Part 2).
 	netsec.HardenProcessDefaults()
+	if len(os.Args) > 1 && os.Args[1] == "upgrade-keys" {
+		upgradeKeysCommand(os.Stdout)
+		return
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "upgrade-guard" || os.Args[1] == "upgrade-setup") {
+		var err error
+		if os.Args[1] == "upgrade-guard" {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			err = upgradeGuardCommand(ctx, os.Args[2:], os.Stdout)
+			stop()
+		} else {
+			err = upgradeSetupCommand(os.Args[2:], os.Stdout)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
+			exit(1)
+		}
+		return
+	}
+	// The connector module author's commands need no enrollment and no flags of
+	// the running agent.
+	if len(os.Args) > 1 && os.Args[1] == "module" {
+		if err := moduleCommand(os.Stdout, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
+			exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "key-copy" {
+		if err := keyCopyCommand(os.Stdout, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
+			exit(1)
+		}
+		return
+	}
 	showVersion := flag.Bool("version", false, "print version information and exit")
 	taskExecutionAction := flag.String("task-execution", "", "one-shot with the agent stopped: inspect retained native task fences, or reconcile one exact terminal instance without starting, stopping or updating a task; uses the existing registration and private report state")
 	taskExecutionJob := flag.Int64("task-job", 0, "exact retained job ID for --task-execution=reconcile")
 	taskExecutionStep := flag.String("task-step", "", "exact retained step ID for --task-execution=reconcile")
 	taskExecutionInstance := flag.String("task-instance", "", "existing native instance GUID to observe, never a request to run it")
 	taskExecutionReason := flag.String("task-recovery-reason", "", "bounded reason for retaining a separate native terminal observation; the original failed or uncertain result stays unchanged")
-	setAsidePendingReport := flag.Bool("set-aside-pending-report", false, "one-shot, with the agent stopped: move a pending job report this registration cannot open (after re-enrollment, a changed --ca-bundle or --server-name, a missing sealing key, or damage) aside, intact and unsent, so job claims resume; a report the agent can still send is left in place. Reads --key, --cert, --ca-bundle, --name and --server-name, then exits")
+	setAsidePendingReport := flag.Bool("set-aside-pending-report", false, "one-shot, with the agent stopped: move a pending job report this registration cannot open (after re-enrollment, a changed --ca-bundle or --server-name, a missing sealing key, or damage) aside, intact and unsent, so job claims resume; a report that the control plane refused is moved too; a report the agent can still send is left in place. Reads --key, --cert, --ca-bundle, --name and --server-name, then exits")
 	distrustFile := flag.String("distrust-file", "", "optional operator distrust list, in the control plane's trust.distrust_file format, added to the shipped entries; the agent rates discovered certificates and removes distrusted trust-store roots against it")
 	tomcatReloadURL := flag.String("tomcat-reload-url", "", "one-shot: reload TLS through the stock Tomcat Manager /manager/text/sslReload on a literal loopback address, then exit")
 	tomcatReloadUser := flag.String("tomcat-reload-user", "", "Tomcat Manager username with manager-script permission (one-shot TLS reload)")
@@ -91,6 +143,7 @@ func main() {
 	certPath := flag.String("cert", "agent.crt", "path to persist the agent certificate")
 	rotateEvery := flag.Duration("rotate-every", 12*time.Hour, "how often to rotate the client certificate")
 	inventoryCertRoots := flag.String("inventory-cert-roots", "", "comma-separated directories whose public certificates the agent inventories and reports over the agent channel")
+	inventoryRescanEvery := flag.Duration("inventory-rescan-every", defaultInventoryRescanEvery, "how often the agent scans --inventory-cert-roots again; it also rescans after finishing host jobs. 0 rescans only after host jobs; otherwise at least 1m")
 	inventoryOSTrustRoots := flag.String("inventory-os-trust-roots", "", "comma-separated OS trust-store files/directories whose public CA certificates the agent inventories")
 	inventoryJavaTrustStores := flag.String("inventory-java-trust-stores", "", "comma-separated Java JKS/cacerts trust stores whose public CA certificates the agent inventories")
 	inventoryJavaTrustStorePassword := flag.String("inventory-java-trust-store-password", "changeit", "password for Java JKS/cacerts trust stores")
@@ -99,8 +152,10 @@ func main() {
 	inventoryPrivateKeyRoots := flag.String("inventory-private-key-roots", "", "comma-separated directories whose private-key material the agent locates and classifies without sending key bytes")
 	relayClaim := flag.Bool("relay-claim", false, "claim certificate lifecycle jobs allowed by this agent's enrolled roles: host agents execute destinations assigned to their agent ID using --host-exec-profile; network agents execute appliance work in their segment. Off by default; enable deliberately because jobs may redeem credentials")
 	adcsCertutil := flag.String("adcs-certutil", relay.CertutilPath, "path of certutil.exe for AD CS CA database reads on a domain-joined Windows relay (A162): the relay runs it as its own domain identity and returns per-disposition counts only. Defaults to certutil.exe on Windows; empty disables the reads")
-	upgradePublisherKeyFile := flag.String("upgrade-publisher-key", "", "path to the upgrade publisher's Ed25519 public key (PEM) this agent pins (A68); required with --self-upgrade, and every staged artifact must carry its signature")
-	selfUpgrade := flag.Bool("self-upgrade", false, "claim this agent's own agent.upgrade jobs from staged rollout campaigns (epic A5): download the campaign's artifact for this platform, verify its sha256, swap the binary, and restart. Off by default because it replaces this executable — the control-plane operator starts the campaign, but replacing the binary on THIS machine is this machine's operator's decision. The previous binary is kept beside it as .old")
+	upgradePublisherKeyFile := flag.String("upgrade-publisher-key", "", "public key (PEM) of the release publisher this agent trusts instead of the official one; for builds that you make yourself")
+	selfUpgrade := flag.Bool("self-upgrade", false, "take part in staged rollouts: the machine owner's consent for an agent that is started by hand. Installed agents get it from the consent file that upgrade-setup writes. A signed build replaces this program through the upgrade guard, which takes it back when it does not work")
+	upgradeDir := flag.String("upgrade-dir", "", "folder of the upgrade guard (default: the platform's)")
+	upgradeConsentFile := flag.String("upgrade-consent-file", "", "the machine owner's upgrade consent file (default: the platform's)")
 	hostExecProfile := flag.String("host-exec-profile", "", "path to this host's connector exec profile: the operator-owned allowlist of directories a deploy may write and commands it may run (epic D1). A file rather than flags, because it is the boundary that stops a compromised control plane running arbitrary commands here — and because it describes THIS machine's paths and binaries. Without it the agent claims no file/reload deploys")
 	hostRollbackDir := flag.String("host-rollback-dir", "", "directory for this agent's encrypted, two-generation connector predecessor bundles (AUD32/G1): a host agent's deploys and a host or network relay's Envoy TLS posture (A104). Empty stores them beside --key under host-rollbacks. The bundles never return to the control plane and are required for rollback after restart")
 	enrollProxyListen := flag.String("enroll-proxy-listen", "", "serve a LAN-local ACME/EST/SCEP proxy on this address for hosts and devices in this segment that have no route to the control plane (epic A4). The proxy is pass-through: it forwards protocol traffic unaltered, adds no credential of its own, and makes no trust decision — the control plane's validators and policy still decide. Empty disables it")
@@ -144,6 +199,7 @@ func main() {
 	k8sCSRApprover := flag.Bool("k8s-csr-approver", false, "with --cert-manager-controller, approve or deny pending native Kubernetes CertificateSigningRequests for trstctl signer names by asking the issuing CA whether its profile allows them, writing Denied with the CA's reason. Off by default: a Kubernetes approver decides. Needs deploy/kubernetes/rbac-csr-approver.yaml")
 	bridgeSignerURL := flag.String("bridge-signer-url", "", "control-plane issuance URL the cert-manager bridge forwards CSRs to")
 	bridgeSignerTokenFile := flag.String("bridge-signer-token-file", "", "file containing the API token used by the cert-manager bridge signer")
+	bridgeSignerTokenSecret := flag.String("bridge-signer-token-secret", "", "namespace/name/key of the Secret that holds the token file, named in messages when the control plane refuses the token")
 	reconcileEvery := flag.Duration("reconcile-every", 30*time.Second, "how often the cert-manager bridge reconciles, and the Kubernetes controller's posture heartbeat")
 	k8sResync := flag.Duration("k8s-resync", 10*time.Minute, "how often the Kubernetes controller re-checks every object, beyond what its watches report")
 	k8sTrustRollouts := flag.Bool("k8s-trust-rollouts", false, "opt this Kubernetes controller or CSI trust process into remote TrustBundles (public CA certificates only)")
@@ -193,7 +249,7 @@ func main() {
 	sshKRLResetKeys := flag.String("ssh-krl-reset-keys", "", "PEM file of SSH KRL reset public keys this host pins; --ssh-krl-watch then takes a list that stops revoking something only under a reset one of them signed for --ssh-krl-tenant. Without it the host never does")
 	sshKRLResetKeygen := flag.Bool("ssh-krl-reset-keygen", false, "one-shot, offline: create an SSH KRL reset key at --ssh-krl-reset-key (never overwritten) and print the public key that hosts and the control plane pin")
 	sshKRLResetKey := flag.String("ssh-krl-reset-key", "", "0600 PKCS#8 PEM file holding an SSH KRL reset private key (ECDSA); keep it offline")
-	sshKRLResetSign := flag.String("ssh-krl-reset-sign", "", "one-shot, offline: sign a reset for the release list with this SHA-256 (64 hex digits, from `trstctl ssh krl adoption`) using --ssh-krl-reset-key for --ssh-krl-tenant, and print it as base64")
+	sshKRLResetSign := flag.String("ssh-krl-reset-sign", "", "one-shot, offline: sign a reset for the release list with this SHA-256 (64 hex digits, from `trstctl-cli ssh krl adoption`) using --ssh-krl-reset-key for --ssh-krl-tenant, and print it as base64")
 	sshKRLResetLifetime := flag.Duration("ssh-krl-reset-lifetime", 30*24*time.Hour, "how long hosts accept a reset signed with --ssh-krl-reset-sign; at most 2160h (90 days)")
 	sshKRLAllowPrivateCIDRs := flag.String("ssh-krl-allow-private-cidrs", "", "comma-separated exact private CIDRs allowed for the KRL HTTPS endpoint; metadata, link-local, and loopback stay blocked")
 	// Workload-held predecessor co-sign (PCAS claim 19, INT-16) — DEFAULT OFF. When
@@ -260,66 +316,76 @@ func main() {
 	edgeIssueTTL := flag.Duration("edge-issue-ttl", 24*time.Hour, "leaf validity; capped so a leaf never outlives the delegated CA")
 	edgeCertOut := flag.String("edge-cert-out", "edge-leaf.crt", "where edge-issue writes the leaf certificate")
 	edgeLeafKeyOut := flag.String("edge-leaf-key-out", "edge-leaf.key", "where edge-issue writes the leaf private key (0600)")
-	edgeJournalPath := flag.String("edge-journal", "edge-journal.json", "issuance journal, maintained in the exact shape `trstctl edge delegations reconcile -f` posts")
+	edgeJournalPath := flag.String("edge-journal", "edge-journal.json", "issuance journal, maintained in the exact shape `trstctl-cli edge delegations reconcile -f` posts")
 	edgeJournalUpload := flag.Bool("edge-journal-upload", false, "send the edge issuance journal (--edge-journal) over the agent channel when the agent connects or reconnects, for the control plane to reconcile")
 	factoryIssueMode := flag.Bool("factory-issue", false, "one-shot factory station (P12): certify one device's own CSR as a birth certificate for a factory batch under the delegated edge CA, refusing past the batch's quota, and append it to the batch journal; no listener, no network")
-	factoryManifest := flag.String("factory-manifest", "", "factory-issue: the batch manifest (trstctl edge factory-batches manifest <batch>)")
+	factoryManifest := flag.String("factory-manifest", "", "factory-issue: the batch manifest (trstctl-cli edge factory-batches manifest <batch>)")
 	factoryCSR := flag.String("factory-csr", "", "factory-issue: the device's certificate request (DER or PEM), made with the device's own key")
 	factoryDevice := flag.String("factory-device", "", "factory-issue: the device's name, inside the delegation's name constraints; the CSR must name it")
-	factoryJournal := flag.String("factory-journal", "factory-journal.json", "factory-issue: the batch journal, in the shape `trstctl edge factory-batches reconcile -f` posts")
+	factoryJournal := flag.String("factory-journal", "factory-journal.json", "factory-issue: the batch journal, in the shape `trstctl-cli edge factory-batches reconcile -f` posts")
 	factoryAttestation := flag.String("factory-attestation", "", "factory-issue (P12-L1): the device's TPM attestation of its own key (trstctl-agent --edge-attest on the device, segment factory/<batch>/<device>); required when the batch pins device attestation roots")
 	edgeRenew := flag.Bool("edge-renew", false, "renew the delegated edge CA in --edge-ca-cert over the agent channel with a fresh TPM attestation when it nears expiry; uses the --edge-* TPM handle, AIK, tenant and segment flags")
 	edgeRenewBefore := flag.Duration("edge-renew-before", 7*24*time.Hour, "with --edge-renew, how long before the delegation expires the agent asks to renew it")
-	flag.Parse()
+	// The flag package would exit 2, which is also what a crash exits with.
+	flag.CommandLine.Init(flag.CommandLine.Name(), flag.ContinueOnError)
+	if err := flag.CommandLine.Parse(os.Args[1:]); errors.Is(err, flag.ErrHelp) {
+		return
+	} else if err != nil {
+		exit(exitSettings)
+	}
 	if flag.NArg() != 0 {
 		fmt.Fprintln(os.Stderr, "trstctl-agent: unexpected command or argument; use --help for usage")
-		os.Exit(2)
+		exit(exitSettings)
+	}
+	if err := validInventoryRescanEvery(*inventoryRescanEvery); err != nil {
+		fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
+		exit(exitSettings)
 	}
 	if *sshKRLResetKeygen {
 		if err := runSSHKRLResetKeygen(*sshKRLResetKey, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
 	if *sshKRLResetSign != "" {
 		if err := runSSHKRLResetSign(*sshKRLResetKey, *sshKRLTenant, *sshKRLResetSign, *sshKRLResetLifetime, os.Stdout, time.Now()); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
 	if *signApproverKeygen {
 		if err := runSignApproverKeygen(*signApproverKey, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
 	if *signApproverPolicy != "" {
 		if err := runSignApprover(*signApproverPolicy, *signApproverKey, *signApproverLog, os.Stdin, os.Stdout, time.Now()); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
-	connectorPrepared, err := applyConnectorIsolation(*connectorIsolation)
+	connectorPrepared, err := applyConnectorIsolation(*connectorIsolation, *relayClaim)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-		os.Exit(2)
+		exit(exitSettings)
 	}
 	if err := setupMCPValidity(); err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-		os.Exit(2)
+		exit(exitSettings)
 	}
 	if err := installAgentDistrust(*distrustFile); err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-		os.Exit(1)
+		exit(1)
 	}
 	tpmPersistentHandleBase, err := checkedTPMPersistentHandleBase(*edgeTPMHandleBase)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-		os.Exit(1)
+		exit(1)
 	}
 
 	edgeOpts := edgeCAOptions{
@@ -341,14 +407,14 @@ func main() {
 	if *workloadGenesisProof {
 		if err := printWorkloadGenesisProof(os.Stdout, *workloadPredecessorKey, *workloadTenant, *workloadIdentity, *workloadDeployment); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
 	if handled, err := runEdgeCAOps(edgeOpts, *commonName); handled {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -360,7 +426,7 @@ func main() {
 	if *showDeployFailures {
 		if err := printDeployFailures(os.Stdout, deployFailureLogPath(*deployFailureLog, *keyPath)); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -379,7 +445,7 @@ func main() {
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -388,7 +454,7 @@ func main() {
 	}); handled {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		fmt.Println("Tomcat acknowledged TLS reload; the connector must verify the served certificate")
 		return
@@ -397,7 +463,7 @@ func main() {
 	if *prepareIdentityDirPath != "" {
 		if err := prepareIdentityDir(*prepareIdentityDirPath, *prepareIdentityUID, *prepareIdentityGID); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -408,7 +474,7 @@ func main() {
 	// flag off this is a no-op and the agent proceeds normally.
 	if (*sshTrustFleet && (*sshTrustAddCA || *sshKRLApply)) || (*sshTrustAddCA && (*sshKRLApply || *sshKRLWatch)) || (*sshKRLApply && *sshKRLWatch) {
 		fmt.Fprintln(os.Stderr, "trstctl-agent: choose one SSH operation mode at a time")
-		os.Exit(2)
+		exit(exitSettings)
 	}
 	sshCtx, sshStop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	sshTrustConfigOptions := sshTrustOptions{fleet: *sshTrustFleet, addCA: *sshTrustAddCA, confirm: *sshTrustConfirm, caKeyPath: *sshTrustCAKey, tenantID: *sshTrustTenant, sshdConfig: *sshTrustConfig, trustedKeys: *sshTrustKeysFile, reloadCmd: *sshTrustReloadCmd, validateCmd: *sshTrustValidateCmd, healthCmd: *sshTrustHealthCmd}
@@ -416,7 +482,7 @@ func main() {
 		sshStop()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -430,7 +496,7 @@ func main() {
 		krlStop()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -440,12 +506,12 @@ func main() {
 		privateCIDRs, err := parseKRLPrivateCIDRs(*sshKRLAllowPrivateCIDRs)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(2)
+			exit(exitSettings)
 		}
 		resetKeys, err := readSSHKRLResetKeys(*sshKRLResetKeys)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(2)
+			exit(exitSettings)
 		}
 		watch := sshKRLWatchOptions{
 			Enabled: true, Confirm: *sshKRLConfirm, URL: *sshKRLURL, CAFile: *caBundle,
@@ -461,7 +527,7 @@ func main() {
 			krlAgentWatch, err = newSSHKRLAgentWatch(watch, checks)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-				os.Exit(2)
+				exit(exitSettings)
 			}
 		} else {
 			watchCtx, watchStop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -469,7 +535,7 @@ func main() {
 			watchStop()
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-				os.Exit(1)
+				exit(1)
 			}
 			return
 		}
@@ -483,7 +549,7 @@ func main() {
 		defer stop()
 		if err := runCSITrust(ctx, *csiTrustSocket, *k8sTrustRollouts); err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -496,7 +562,7 @@ func main() {
 		defer stop()
 		if err := runCSISecrets(ctx, *csiSecretsSocket, *csiSecretsConfig); err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -506,7 +572,7 @@ func main() {
 		defer stop()
 		if err := runSecretRender(ctx, *secretRenderConfig); err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -515,7 +581,7 @@ func main() {
 		mappings, err := secretinject.ParseMappings(*secretInjectMap)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(2)
+			exit(exitSettings)
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
@@ -528,7 +594,7 @@ func main() {
 		})
 		if err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -555,7 +621,7 @@ func main() {
 			PeerUID:               *workloadCoSignPeerUID,
 		}); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -571,6 +637,7 @@ func main() {
 		allowInsecureDevBootstrapTokenArg: *allowInlineToken,
 		allowInsecureLoopbackEnrollment:   *allowLoopbackEnrollment,
 		inventoryCertRoots:                splitList(*inventoryCertRoots),
+		inventoryRescanEvery:              *inventoryRescanEvery,
 		edgeJournalUpload:                 edgeJournalUploadPath(*edgeJournalUpload, *edgeJournalPath),
 		edgeRenewal:                       edgeRenewalOptions{edge: edgeOpts, enabled: *edgeRenew, before: *edgeRenewBefore},
 		inventoryOSTrustRoots:             splitList(*inventoryOSTrustRoots),
@@ -589,6 +656,8 @@ func main() {
 		relayClaim:                        *relayClaim,
 		adcsCertutil:                      strings.TrimSpace(*adcsCertutil),
 		selfUpgrade:                       *selfUpgrade,
+		upgradeDir:                        strings.TrimSpace(*upgradeDir),
+		upgradeConsentFile:                strings.TrimSpace(*upgradeConsentFile),
 		upgradePublisherKeyFile:           strings.TrimSpace(*upgradePublisherKeyFile),
 		workloadAPISocket:                 *workloadAPISocket,
 		enrollProxyListen:                 *enrollProxyListen,
@@ -622,26 +691,26 @@ func main() {
 	}
 	if o.inlineToken != "" && !o.allowInsecureDevBootstrapTokenArg {
 		fmt.Fprintln(os.Stderr, "trstctl-agent: inline bootstrap tokens are development-only because process arguments expose bearer credentials; write the token to a 0600 file and use --bootstrap-token-file")
-		os.Exit(2)
+		exit(exitSettings)
 	}
 
 	// Uninstalling a service needs no connection settings; everything else does.
 	if *service != "uninstall" && *taskExecutionAction == "" {
 		if o.enrollURL == "" || o.caBundle == "" || o.serverAddr == "" || o.commonName == "" {
-			fmt.Fprintln(os.Stderr, "trstctl-agent: --enroll-url, --ca-bundle, --server, and --name are required")
-			os.Exit(2)
+			fmt.Fprintln(os.Stderr, "trstctl-agent: --enroll-url, --ca-bundle, --server, and --name are required on every start. An enrolled agent keeps --enroll-url because it renews an expired certificate there; the bootstrap token file is needed only for the first enrollment")
+			exit(exitSettings)
 		}
 	}
 
 	if *taskExecutionAction != "" {
 		if *service != "" || *setAsidePendingReport {
 			fmt.Fprintln(os.Stderr, "trstctl-agent: task execution recovery requires its own stopped-agent invocation")
-			os.Exit(2)
+			exit(2)
 		}
 		raw, err := runTaskExecutionCommand(o, taskRecoveryCommand{Action: *taskExecutionAction, JobID: *taskExecutionJob, StepID: *taskExecutionStep, Instance: *taskExecutionInstance, Reason: *taskExecutionReason})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		fmt.Println(string(raw))
 		return
@@ -654,7 +723,7 @@ func main() {
 		moved, err := setAsideAllPendingReportsFor(o)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		if moved == "" {
 			fmt.Println("trstctl-agent: no pending job report that this registration cannot open; nothing was set aside")
@@ -667,7 +736,7 @@ func main() {
 	if *service != "" {
 		if err := handleService(*service, o); err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-			os.Exit(1)
+			exit(1)
 		}
 		return
 	}
@@ -679,7 +748,7 @@ func main() {
 	if *k8sMode {
 		kopts := k8sOptions{
 			issuer: *cmIssuer, group: *cmGroup,
-			controller: *cmController, signerURL: *bridgeSignerURL, signerTokenFile: *bridgeSignerTokenFile,
+			controller: *cmController, signerURL: *bridgeSignerURL, signerTokenFile: *bridgeSignerTokenFile, signerTokenSecret: *bridgeSignerTokenSecret,
 			reconcileEvery: *reconcileEvery, resync: *k8sResync, trustRollouts: *k8sTrustRollouts, trustNamespaces: *k8sTrustNamespaces,
 			csrApprover:           *k8sCSRApprover,
 			csrApproverRequesters: splitList(*k8sCSRApproverRequesters),
@@ -688,7 +757,7 @@ func main() {
 	}
 	if err := run(ctx, o); err != nil {
 		fmt.Fprintln(os.Stderr, "trstctl-agent:", err)
-		os.Exit(1)
+		exit(1)
 	}
 }
 
@@ -710,9 +779,11 @@ type agentOptions struct {
 	connectorIsolation                string
 	connectorPrepared                 <-chan struct{}
 	rotateEvery                       time.Duration
+	clock                             wallclock.Clock
 	allowInsecureDevBootstrapTokenArg bool
 	allowInsecureLoopbackEnrollment   bool
 	inventoryCertRoots                []string
+	inventoryRescanEvery              time.Duration
 	inventoryOSTrustRoots             []string
 	inventoryJavaTrustStores          []string
 	inventoryJavaTrustStorePassword   string
@@ -754,6 +825,11 @@ type agentOptions struct {
 	// this machine's operator's decision, made here, not implied by a
 	// control-plane campaign alone.
 	selfUpgrade bool
+	// upgradeFetch runs a download beside the other jobs; nil downloads inside
+	// the job.
+	upgradeFetch *relay.UpgradeFetch
+	// upgradeDir and upgradeConsentFile override the platform's places.
+	upgradeDir, upgradeConsentFile string
 	// upgradePublisherKeyFile pins the publisher key an artifact's signature must
 	// verify against (A68); empty keeps the digest pin as the only control.
 	upgradePublisherKeyFile string
@@ -840,13 +916,27 @@ var errAgentIdentityRotated = errors.New("agent identity rotated; reconnect the 
 // channel and every client derived from it, then dials again with the new key and
 // certificate before another heartbeat, job, or renewal is attempted.
 func runAgent(ctx context.Context, o agentOptions) error {
-	if o.selfUpgrade && strings.TrimSpace(o.upgradePublisherKeyFile) == "" {
-		return errors.New("--self-upgrade requires --upgrade-publisher-key; a campaign-supplied sha256 cannot authorize a new executable")
+	if o.selfUpgrade && o.upgradePublisherKeyFile == "" && len(fleet.OfficialPublisherKeys()) == 0 {
+		return fmt.Errorf("--self-upgrade: %w", fleet.ErrNoPublisherKey)
 	}
+	if waitsAsOffboarded(o) {
+		return waitOffboarded(ctx, os.Stderr, o)
+	}
+	// A download of a new build outlives the reconnect after a renewal.
+	fetching, stopFetching := context.WithCancel(ctx)
+	o.upgradeFetch = relay.NewUpgradeFetch(fetching)
+	defer o.upgradeFetch.Wait()
+	defer stopFetching()
 	for {
 		err := runAgentUntilRotation(ctx, o)
 		if errors.Is(err, errAgentIdentityRotated) {
 			continue
+		}
+		if errors.Is(err, errAgentOffboarded) {
+			if moveErr := setAsideOffboarded(o); moveErr != nil {
+				fmt.Fprintln(os.Stderr, "trstctl-agent: the offboarded identity could not be moved aside:", moveErr)
+			}
+			return waitOffboarded(ctx, os.Stderr, o)
 		}
 		return err
 	}
@@ -863,13 +953,14 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	if err != nil {
 		return fmt.Errorf("read CA bundle: %w", err)
 	}
-	token, err := bootstrapTokenForRun(o)
+	token, err := bootstrapTokenForRun(o, caPEM)
 	if err != nil {
 		return err
 	}
 	defer secret.Wipe(token)
-	enrollPEM := caPEM
+	enrollPEM, enrollPath := caPEM, o.caBundle
 	if o.enrollCA != "" {
+		enrollPath = o.enrollCA
 		if err := windowsFileCustody(o.enrollCA, false); err != nil {
 			return fmt.Errorf("enrollment CA: %w", err)
 		}
@@ -878,9 +969,12 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 			return fmt.Errorf("read enrollment CA: %w", err)
 		}
 	}
-	enrollClient, err := enrollmentHTTPClient(enrollPEM)
+	enrollClient, err := enrollmentHTTPClientFromFile(enrollPath, enrollPEM)
 	if err != nil {
 		return fmt.Errorf("build enrollment TLS trust: %w", err)
+	}
+	if err := validateGatewayListen(*accessGatewayListen); err != nil {
+		return err
 	}
 	if o.relayCABundle != "" && !o.relayClaim {
 		return errors.New("--relay-ca-bundle requires --relay-claim")
@@ -923,8 +1017,16 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	if serverName == "" {
 		serverName = o.commonName
 	}
+	// A token is good for one enrollment. Wait for the channel it leads to first, so a wrong
+	// address, name or CA does not cost the operator a new token.
+	if len(token) > 0 {
+		if err := awaitAgentChannel(ctx, os.Stderr, o.serverAddr, serverName, caPEM); err != nil {
+			return err
+		}
+	}
 
-	a := agent.New(agent.Config{
+	upgrades := upgradeSetting(o)
+	a, err := bootstrapAgent(ctx, o, agent.Config{
 		CommonName:     o.commonName,
 		BootstrapToken: token,
 		KeyPath:        o.keyPath,
@@ -934,19 +1036,18 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 		RefreshBefore:  o.rotateEvery,
 		Version:        buildinfo.Version(),
 	}, enroller)
-
-	if err := a.Bootstrap(ctx); err != nil {
-		return fmt.Errorf("bootstrap: %w", err)
+	if err != nil {
+		return err
 	}
 	if strings.TrimSpace(o.enrollProxyListen) != "" && !agentCarriesRole(a.Roles(), mtls.AgentRoleNetwork) {
-		return fmt.Errorf("--enroll-proxy-listen requires a certificate carrying the %q role; have an operator grant it (trstctl agents roles grant) and let this agent renew, or enroll it with a network-role bootstrap token", mtls.AgentRoleNetwork)
+		return fmt.Errorf("--enroll-proxy-listen requires a certificate carrying the %q role; have an operator grant it (trstctl-cli agents roles grant) and let this agent renew, or enroll it with a network-role bootstrap token", mtls.AgentRoleNetwork)
 	}
 	if revocationCacheConfigured(o) && !agentCarriesRole(a.Roles(), mtls.AgentRoleNetwork) {
-		return fmt.Errorf("revocation caching requires a certificate carrying the %q role; have an operator grant it (trstctl agents roles grant) and let this agent renew, or enroll it with a network-role bootstrap token", mtls.AgentRoleNetwork)
+		return fmt.Errorf("revocation caching requires a certificate carrying the %q role; have an operator grant it (trstctl-cli agents roles grant) and let this agent renew, or enroll it with a network-role bootstrap token", mtls.AgentRoleNetwork)
 	}
 	if w := o.sshKRLWatch; w != nil {
 		if !agentCarriesRole(a.Roles(), mtls.AgentRoleHost) {
-			return fmt.Errorf("--ssh-krl-watch beside an enrolled agent requires a certificate carrying the %q role; have an operator grant it (trstctl agents roles grant) and let this agent renew, or enroll it with a host-role bootstrap token", mtls.AgentRoleHost)
+			return fmt.Errorf("--ssh-krl-watch beside an enrolled agent requires a certificate carrying the %q role; have an operator grant it (trstctl-cli agents roles grant) and let this agent renew, or enroll it with a host-role bootstrap token", mtls.AgentRoleHost)
 		}
 		if id := a.Identity(); id == nil || id.TenantID() != w.options.TenantID {
 			return errors.New("--ssh-krl-tenant must be this agent's own tenant: its KRL receipts are reported on the agent's heartbeat")
@@ -989,6 +1090,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	// B13-R1: set when a pending job report pauses claims; every later census
 	// carries it so work bound to this agent is refused by name.
 	var pendingReportError atomic.Pointer[string]
+	var setAsideReport atomic.Pointer[transport.ReportSetAside]
 	sshFleet, err := startSSHTrustFleetLoop(ctx, o, a, conn, caPEM, serverName)
 	if err != nil {
 		return fmt.Errorf("initialize SSH trust receipt state: %w", err)
@@ -1001,10 +1103,12 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 		revocationIssuedAt: &atomic.Int64{},
 		executors: func() *transport.ExecutorReport {
 			report := executorCensus(o, relayCAStatus)
+			report.Upgrade = upgrades.report()
 			report.SSHTrust = sshFleet.Readiness()
 			if reason := pendingReportError.Load(); reason != nil {
 				report.PendingReportError = *reason
 			}
+			report.SetAsideReport = setAsideReport.Load()
 			return report
 		},
 	}
@@ -1036,8 +1140,11 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	if resp, herr := firstHeartbeat(ctx, func() (*agent.HeartbeatResponse, error) {
 		return a.Heartbeat(ctx, ch, nil)
 	}); herr != nil {
-		fmt.Fprintln(os.Stderr, "trstctl-agent: initial heartbeat failed:", herr)
+		if offboardedAnswer(herr) {
+			return errAgentOffboarded
+		}
 		nextHeartbeat = rotateBackoff(heartbeatFailures, rng)
+		fmt.Fprintln(os.Stderr, "trstctl-agent: initial heartbeat failed:", heartbeatFailureText(herr)+"; "+waitingForControlPlane(nextHeartbeat))
 		heartbeatFailures++
 	} else {
 		fmt.Printf("trstctl-agent: heartbeat ok (tenant %s, next in %ds)\n", resp.TenantID, resp.NextHeartbeatSeconds)
@@ -1059,18 +1166,27 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	// background, so a slow file cannot hold out the heartbeat loop (C0417).
 	hostCtx, stopHostScan := inventoryScanContext(ctx)
 	defer stopHostScan() // cancel before the mTLS channel closes on rotation
+	// A report that the control plane did not take waits here and is sent again.
+	resendCtx, stopResend := context.WithCancel(ctx)
+	reports := newInventoryResender(resendCtx, ch)
+	defer reports.wait()
+	defer stopResend() // cancel before the mTLS channel closes on rotation
 	// X2: keystores, TLS libraries, Go programs.
-	startHostCryptoInventory(hostCtx, func(c context.Context) { reportHostCryptoInventory(c, a, ch) })
+	startHostCryptoInventory(hostCtx, func(c context.Context) { reportHostCryptoInventory(c, a, reports) })
 	if hasSSHInventory(o.inventorySSH) {
 		inventoryCtx, stopInventory := context.WithCancel(ctx)
 		defer stopInventory() // cancel this run's scan before closing its mTLS channel on rotation
-		startSSHInventory(inventoryCtx, a, ch, o.inventorySSH)
+		startSSHInventory(inventoryCtx, a, reports, o.inventorySSH)
 	}
 	// C0417: the other start-up inventories run in one background sequence,
 	// each under its own scan deadline, so none holds out the heartbeat loop.
 	otherCtx, stopOther := context.WithCancel(ctx)
 	defer stopOther() // cancel before the mTLS channel closes on rotation
-	startInventorySteps(otherCtx, startupInventorySteps(o, a, ch))
+	startupDone := startInventorySteps(otherCtx, startupInventorySteps(o, a, reports))
+	var rescanner *certificateRescanner
+	if rescan := inventoryRescan(o, a, reports); rescan != nil {
+		rescanner = startCertificateRescanner(otherCtx, startupDone, o.inventoryRescanEvery, inventoryRescanSettle, minInventoryRescanEvery, rescan)
+	}
 
 	stopObserver := startObserver(ctx, a, ch) // X1: passive handshake observation, observer role only
 	defer stopObserver()
@@ -1078,11 +1194,12 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	defer stopSessionObserver()
 	heartbeatTimer := time.NewTimer(nextHeartbeat)
 	defer heartbeatTimer.Stop()
-	rotateTimer := time.NewTimer(nextRotationDelay(o.rotateEvery, a.CertificateNotAfter(), time.Now(), rng))
+	// On the wall clock: the certificate also gets older while this machine sleeps.
+	rotateTimer := o.clock.NewTimer(nextRotationDelay(o.rotateEvery, a.CertificateNotAfter(), time.Now(), rng))
 	defer rotateTimer.Stop()
 	if renewRequested {
 		fmt.Println("trstctl-agent: the control plane changed this agent's roles; renewing now")
-		resetTimer(rotateTimer, 0)
+		rotateTimer.Reset(0)
 	}
 	// The relay loop (epic A3) runs beside the heartbeat and renewal timers
 	// rather than as its own scheduler, so one agent has one cadence story. It
@@ -1090,9 +1207,15 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	// actually carries the network role — a host agent that turned the flag on
 	// would poll forever and be handed nothing, which reads as a stalled fabric
 	// instead of a misconfiguration.
+	// A machine that is ready for upgrades claims its own orders, whether the
+	// consent came from the file or from --self-upgrade.
+	o.selfUpgrade = len(upgrades.keys) > 0
 	relayTimer, relayCh, hostProfile := relayLoopFor(o, a, conn)
+	profileWaiting := o.relayClaim && hostProfileUnread(o)
 	claimsEnabled := relayCh != nil
-	pendingReports, err := openAgentReportState(o, a.Identity(), caPEM, serverName, claimsEnabled)
+	// The gateway claims its own session jobs through the report store, with no
+	// relay claiming and no other role.
+	pendingReports, err := openAgentReportState(o, a.Identity(), caPEM, serverName, claimsEnabled || gatewayWanted(a))
 	if err != nil {
 		if relayTimer != nil {
 			relayTimer.Stop()
@@ -1112,13 +1235,23 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	}
 	if pendingReports != nil {
 		defer func() { _ = pendingReports.Close() }()
-		reporter := relayChannel{c: ch.c, id: a.Identity, pending: pendingReports, leaseSeconds: int(relayLeaseFor(o.relayPollEvery).Seconds())}
+		reporter := relayChannel{c: ch.c, id: a.Identity, pending: pendingReports, setAside: &setAsideReport, leaseSeconds: int(relayLeaseFor(o.relayPollEvery).Seconds())}
 		relayCh = reporter
 		if relayTimer == nil {
 			relayTimer = time.NewTimer(0)
 		}
-		stopGateway := startGateway(ctx, a, reporter, caPEM, databaseEgress) // A254: brokered access sessions, gateway role only
+		stopGateway, err := startGateway(ctx, a, reporter, caPEM, databaseEgress) // A254: brokered access sessions, gateway role only
+		if err != nil {
+			return err
+		}
 		defer stopGateway()
+	}
+	// Nothing delivers yet: what a delivery left behind when the agent stopped can
+	// be removed now, and holds a private key.
+	if removed, err := connector.RemoveStagedLeftovers(hostProfile); err != nil {
+		fmt.Fprintf(os.Stderr, "trstctl-agent: some files of an interrupted delivery could not be removed: %v\n", err)
+	} else if removed > 0 {
+		fmt.Printf("trstctl-agent: removed %d files that an interrupted delivery left behind\n", removed)
 	}
 	var hostRollback *relay.HostRollbackStore
 	// A network relay keeps a store too: a remote Envoy's TLS posture (A104)
@@ -1140,10 +1273,32 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 			return fmt.Errorf("initialize host rollback predecessor store: %w", err)
 		}
 		fmt.Printf("trstctl-agent: encrypted host rollback state enabled at %s\n", stateDir)
+		// Made at start, so that "key-copy pin" can show it before a first run.
+		if o.relayClaim {
+			receiver, err := hostRollback.ReceiverKey()
+			if err != nil {
+				return fmt.Errorf("initialize the receiver key for copies of private keys: %w", err)
+			}
+			receiver.Destroy()
+		}
+	}
+	// The files this host installed are checked beside the heartbeat, so a slow
+	// disk never holds it out, and a difference is sent at once.
+	filesChanged := make(chan struct{}, 1)
+	if hostRollback != nil {
+		watch := hostRollback.Files()
+		ch.managedFiles = watch
+		go watch.Run(otherCtx, managedFilesEvery, func() {
+			select {
+			case filesChanged <- struct{}{}:
+			default:
+			}
+		})
 	}
 	if relayCh != nil {
 		reporter := relayCh.(relayChannel)
 		reporter.connectorPrepared = o.connectorPrepared
+		reporter.caBundle = o.caBundle
 		if pendingReports != nil {
 			reporter.hostRollback = hostRollback
 		}
@@ -1152,30 +1307,13 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 	if relayTimer != nil {
 		defer relayTimer.Stop()
 	}
-	// A5: this agent's own upgrade executor. Built once — the executable path
-	// and version do not change for the life of the process, and a nil selfUp
+	// A5: this agent's own upgrade executor. Built once per session, and nil
 	// means the claim loop never asks for the kind.
-	var selfUp *relay.SelfUpgrade
-	if o.selfUpgrade {
-		if exe, exeErr := os.Executable(); exeErr != nil {
-			fmt.Fprintln(os.Stderr, "trstctl-agent: --self-upgrade disabled: cannot locate own executable:", exeErr)
-		} else {
-			selfUp = &relay.SelfUpgrade{
-				ExecutablePath:  exe,
-				CurrentVersion:  buildinfo.Version(),
-				PublisherKeyDER: upgradePublisherKey(o.upgradePublisherKeyFile),
-				// Private ranges allowed, deliberately: this agent lives inside
-				// the customer network and an air-gapped estate's artifact
-				// mirror is RFC1918 by construction. The agent checks the
-				// pinned publisher signature before fetching, then checks the
-				// digest before staging. Loopback, link-local and other SSRF classes
-				// stay blocked.
-				Client: netsec.SafeClientWithOptions(5*time.Minute, netsec.SafeClientOptions{
-					AllowPrivateCIDRs: rfc1918AndULA(),
-				}),
-				Restart: restartSelf,
-			}
-		}
+	selfUp := upgrades.executor(o)
+	if selfUp != nil && o.upgradeFetch != nil && relayCh != nil {
+		selfUp.Fetch = o.upgradeFetch
+		// Closed before the connection is: see the deferred Close above.
+		defer o.upgradeFetch.Connect(relayCh.(relayChannel))()
 	}
 
 	// B3: the SPIFFE Workload API, served on this host for the workloads that
@@ -1204,14 +1342,24 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 		case <-ctx.Done():
 			fmt.Println("trstctl-agent: shutting down")
 			return nil
+		case <-filesChanged:
+			resetTimer(heartbeatTimer, 0)
 		case <-heartbeatTimer.C:
 			// Heartbeat on the server's requested cadence, with bounded jitter, so a
 			// large fleet does not synchronize on the same second after boot or after a
 			// control-plane restart. Failures retry with the same full-jitter backoff
 			// family as renewal, keeping a saturated control plane from being hammered.
 			if resp, herr := a.Heartbeat(ctx, ch, nil); herr != nil {
-				fmt.Fprintln(os.Stderr, "trstctl-agent: heartbeat failed:", herr)
-				resetTimer(heartbeatTimer, rotateBackoff(heartbeatFailures, rng))
+				if offboardedAnswer(herr) {
+					return errAgentOffboarded
+				}
+				// A throttled beat waits at least as long as the control plane asked.
+				wait := rotateBackoff(heartbeatFailures, rng)
+				if asked := transport.RetryAfter(herr); asked > wait {
+					wait = asked
+				}
+				fmt.Fprintln(os.Stderr, "trstctl-agent: heartbeat failed:", heartbeatFailureText(herr)+"; "+waitingForControlPlane(wait))
+				resetTimer(heartbeatTimer, wait)
 				heartbeatFailures++
 			} else {
 				reconnected := heartbeatFailures > 0
@@ -1219,6 +1367,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 					fmt.Println(notice)
 				}
 				heartbeatFailures = 0
+				upgrades.heartbeatAccepted(time.Duration(resp.NextHeartbeatSeconds) * time.Second)
 				journalUploader.afterHeartbeat(ctx, ch.c, reconnected)
 				renewer.afterHeartbeat(ctx, ch.c)
 				resetTimer(heartbeatTimer, heartbeatDelaySeconds(resp.NextHeartbeatSeconds, defaultHeartbeatInterval, rng))
@@ -1231,7 +1380,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 					if relayDone != nil {
 						rotationPending = true
 					} else {
-						resetTimer(rotateTimer, 0)
+						rotateTimer.Reset(0)
 					}
 				}
 			}
@@ -1240,13 +1389,18 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 			// renewal. Shutdown and claim loss also cancel the worker.
 			remaining := time.Until(a.CertificateNotAfter())
 			if remaining <= 0 {
-				resetTimer(rotateTimer, 0)
+				rotateTimer.Reset(0)
 				continue
+			}
+			// A profile that was missing or wrong at the start is read again before each
+			// claim, so that putting the file in place is all it takes.
+			if profileWaiting {
+				hostProfile, profileWaiting = retryHostExecProfile(o, conn)
 			}
 			workCtx, cancel := context.WithTimeout(ctx, remaining/2)
 			cancelRelay = cancel
 			relayDone = make(chan relayResult, 1)
-			go func(done chan<- relayResult) {
+			go func(done chan<- relayResult, hostProfile connector.LocalOpsConfig) {
 				lease := int(relayLeaseFor(o.relayPollEvery).Seconds())
 				var result relayResult
 				if !claimsEnabled {
@@ -1257,20 +1411,25 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 					result.executed, result.err = relay.RunOnceSelfUpgradeOnly(workCtx, relayCh, selfUp, relayClaimBatch, lease)
 				}
 				done <- result
-			}(relayDone)
+			}(relayDone, hostProfile)
 		case result := <-relayDone:
 			cancelRelay()
 			relayDone = nil
+			if offboardedAnswer(result.err) {
+				return errAgentOffboarded
+			}
 			if result.err != nil {
-				fmt.Fprintln(os.Stderr, "trstctl-agent: relay claim failed:", result.err)
+				fmt.Fprintln(os.Stderr, "trstctl-agent: relay claim failed:", result.err.Error()+"; "+waitingForControlPlane(o.relayPollEvery))
 			} else if result.executed > 0 {
 				fmt.Printf("trstctl-agent: relay executed %d job(s)\n", result.executed)
+				// A finished host job may have replaced a certificate file.
+				rescanner.Request()
 			}
 			if rotationPending {
 				rotationPending = false
-				resetTimer(rotateTimer, 0)
+				rotateTimer.Reset(0)
 			} else {
-				delay := o.relayPollEvery
+				delay := relayPollDelay(o.relayPollEvery, time.Duration(lastSignedLife.Load()))
 				if result.executed > 0 {
 					// Drain ready work without pre-claiming a batch or adding one
 					// polling interval between each successful deployment.
@@ -1279,6 +1438,9 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 				resetTimer(relayTimer, delay)
 			}
 		case <-rotateTimer.C:
+			if !rotateTimer.Due() {
+				continue
+			}
 			if relayDone != nil {
 				rotationPending = true
 				continue
@@ -1303,7 +1465,7 @@ func runAgentUntilRotation(ctx context.Context, o agentOptions) error {
 			// A5: re-armed from the credential's remaining life, not from the
 			// configured cadence alone, so a renewal that failed through an
 			// outage comes back before expiry rather than one interval later.
-			resetTimer(rotateTimer, nextRotationDelay(o.rotateEvery, a.CertificateNotAfter(), time.Now(), rng))
+			rotateTimer.Reset(nextRotationDelay(o.rotateEvery, a.CertificateNotAfter(), time.Now(), rng))
 			if relayTimer != nil {
 				resetTimer(relayTimer, o.relayPollEvery)
 			}
@@ -1366,7 +1528,7 @@ func reportFilesystemInventory(ctx context.Context, a *agent.Agent, ch agent.Cha
 		return err
 	}
 	if !coverage.Complete() {
-		fmt.Fprintf(os.Stderr, "trstctl-agent: incomplete certificate scan (malformed files %d, unreadable or oversized entries %d, limits reached %d). Check certificate encoding, directory access and file sizes, then rescan. Missing files remain unconfirmed.\n", coverage.Malformed, coverage.Unreadable, coverage.Limited)
+		fmt.Fprintf(os.Stderr, "trstctl-agent: incomplete certificate scan (malformed files %d, unreadable or oversized entries %d, limits reached %d). Check certificate encoding, directory access and file sizes, then rescan. Missing files remain unconfirmed.%s\n", coverage.Malformed, coverage.Unreadable, coverage.Limited, coverage.SkippedText())
 	}
 	if coverage.Scope == "" {
 		return errors.New("no certificate scan roots available")
@@ -1512,6 +1674,26 @@ func reportWindowsStoreInventory(ctx context.Context, a *agent.Agent, ch agent.C
 	return reportFoundInventory(ctx, a, ch, agentdiscovery.SourceWindowsCert, found, 30, "windows certificate store inventory")
 }
 
+// inventoryRescan is what a later scan reads again: the certificate folders and the trust
+// stores, which host jobs and people both change while the agent runs. It is nil when the
+// agent reads neither.
+func inventoryRescan(o agentOptions, a *agent.Agent, ch agent.ChannelClient) func(context.Context) error {
+	certificates, trust := len(o.inventoryCertRoots) > 0, hasTrustStoreInventory(o)
+	if !certificates && !trust {
+		return nil
+	}
+	return func(ctx context.Context) error {
+		var err error
+		if certificates {
+			err = reportFilesystemInventory(ctx, a, ch, o.inventoryCertRoots)
+		}
+		if trust {
+			err = errors.Join(err, reportTrustStoreInventory(ctx, a, ch, o))
+		}
+		return err
+	}
+}
+
 func hasTrustStoreInventory(o agentOptions) bool {
 	return len(o.inventoryOSTrustRoots) > 0 ||
 		len(o.inventoryJavaTrustStores) > 0 ||
@@ -1533,6 +1715,9 @@ func reportTrustStoreInventory(ctx context.Context, a *agent.Agent, ch agent.Cha
 	if len(o.inventoryBrowserTrustRoots) > 0 {
 		sources = append(sources, agentdiscovery.NewBrowserTrustStoreSource("configured", "configured", o.inventoryBrowserTrustRoots...))
 	}
+	if len(sources) == 0 {
+		return nil
+	}
 	sink := agentdiscovery.NewMemorySink()
 	rep := agentdiscovery.Discover(ctx, sources, sink)
 	for _, err := range rep.Errors {
@@ -1542,19 +1727,44 @@ func reportTrustStoreInventory(ctx context.Context, a *agent.Agent, ch agent.Cha
 	if len(found) == 0 && len(rep.Errors) > 0 {
 		return rep.Errors[0]
 	}
-	return reportFoundInventory(ctx, a, ch, agentdiscovery.SourceTrustStore, found, 20, "trust-store inventory")
-}
-
-func reportPrivateKeyInventory(ctx context.Context, a *agent.Agent, ch agent.ChannelClient, roots []string) error {
-	found, err := agentdiscovery.NewPrivateKeySource(roots...).Discover(ctx)
+	findings := foundInventoryFindings(agentdiscovery.SourceTrustStore, found, 20)
+	if len(rep.Errors) > 0 {
+		// Some store could not be read: an anchor that is not listed is not proven gone.
+		for i := range findings {
+			findings[i].Metadata["scan_incomplete"] = "true"
+		}
+	}
+	// An empty report is sent too: it says that the anchors seen before are gone.
+	resp, err := a.ReportInventory(ctx, ch, agentdiscovery.SourceTrustStore, findings)
+	if len(findings) == 0 && status.Code(err) == codes.InvalidArgument {
+		return nil // An older control plane takes no empty report.
+	}
 	if err != nil {
 		return err
 	}
-	findings := privateKeyInventoryFindings(found)
-	if len(findings) == 0 {
-		return nil
+	fmt.Printf("trstctl-agent: reported %d trust-store inventory findings (run %s, rejected %d)\n", resp.Recorded, resp.RunID, resp.Rejected)
+	return nil
+}
+
+func reportPrivateKeyInventory(ctx context.Context, _ *agent.Agent, ch agent.ChannelClient, roots []string) error {
+	found, coverage, err := agentdiscovery.NewPrivateKeySource(roots...).Scan(ctx)
+	if err != nil {
+		return err
 	}
-	resp, err := a.ReportInventory(ctx, ch, agentdiscovery.SourcePrivateKey, findings)
+	if !coverage.Complete() {
+		fmt.Fprintf(os.Stderr, "trstctl-agent: incomplete private-key scan (unparsable files %d, unreadable or oversized entries %d). Check directory access and file sizes, then rescan. Missing files remain unconfirmed.%s\n", coverage.Malformed, coverage.Unreadable, coverage.SkippedText())
+	}
+	if coverage.Scope == "" {
+		return errors.New("no private-key scan roots available")
+	}
+	// An empty report is sent too: it says that the keys seen before are gone.
+	report := &agent.InventoryRequest{SourceKind: agentdiscovery.SourcePrivateKey, Findings: privateKeyInventoryFindings(found),
+		FilesystemScope: coverage.Scope, FilesystemIncomplete: !coverage.Complete()}
+	resp, err := ch.ReportInventory(ctx, report)
+	if status.Code(err) == codes.InvalidArgument && len(report.Findings) > 0 {
+		// An older control plane takes a scope from the certificate scan only.
+		resp, err = ch.ReportInventory(ctx, &agent.InventoryRequest{SourceKind: report.SourceKind, Findings: report.Findings})
+	}
 	if err != nil {
 		return err
 	}
@@ -1590,15 +1800,23 @@ func foundInventoryFindings(sourceKind string, found []agentdiscovery.Found, ris
 	}
 	for _, f := range found {
 		meta := map[string]string{
-			"subject":          f.Cert.Subject,
-			"issuer":           f.Cert.Issuer,
-			"serial":           f.Cert.SerialNumber,
-			"key_algorithm":    f.Cert.KeyAlgorithm,
-			"public_key_bits":  strconv.Itoa(f.Cert.PublicKeyBits),
-			"not_after":        f.Cert.NotAfter.Format(time.RFC3339),
-			"spki_sha256":      f.Cert.SPKISHA256,
-			"subject_key_id":   f.Cert.SubjectKeyID,
-			"authority_key_id": f.Cert.AuthorityKeyID,
+			"subject":                   f.Cert.Subject,
+			"issuer":                    f.Cert.Issuer,
+			"serial":                    f.Cert.SerialNumber,
+			"key_algorithm":             f.Cert.KeyAlgorithm,
+			"public_key_bits":           strconv.Itoa(f.Cert.PublicKeyBits),
+			"not_before":                f.Cert.NotBefore.Format(time.RFC3339),
+			"is_ca":                     strconv.FormatBool(f.Cert.IsCA),
+			"signature_algorithm":       f.Cert.SignatureAlgorithm,
+			"not_after":                 f.Cert.NotAfter.Format(time.RFC3339),
+			agentdiscovery.MetadataSPKI: f.Cert.SPKISHA256,
+			"subject_key_id":            f.Cert.SubjectKeyID,
+			"authority_key_id":          f.Cert.AuthorityKeyID,
+		}
+		if names := f.Cert.Names(); len(names) > 0 {
+			if encoded, err := json.Marshal(names); err == nil {
+				meta["sans"] = string(encoded)
+			}
 		}
 		for k, v := range f.Metadata {
 			meta[k] = v
@@ -1661,15 +1879,15 @@ func privateKeyInventoryFindings(found []agentdiscovery.PrivateKeyFound) []agent
 		for k, v := range f.Metadata {
 			meta[k] = v
 		}
-		risk := 85
-		if len(f.WeakReasons) > 0 {
+		weak := len(f.WeakReasons) > 0
+		if weak {
 			// Part 4: a weak key is rated weak with the reason, whatever its algorithm.
 			meta["key_strength"] = "weak"
 			meta["key_weak_reason"] = strings.Join(f.WeakReasons, "; ")
-			risk = 95
 		}
+		risk := agentdiscovery.PrivateKeyRisk(weak, f.Encrypted)
 		findings = append(findings, agent.InventoryFinding{
-			Kind:        "private_key",
+			Kind:        agentdiscovery.FindingKindPrivateKey,
 			Ref:         f.Location,
 			Provenance:  f.Source + ":" + f.Location,
 			Fingerprint: f.Fingerprint,
@@ -1762,19 +1980,71 @@ func reportSSHInventory(ctx context.Context, reporter inventoryReporter, ch agen
 	return nil
 }
 
-func bootstrapTokenForRun(o agentOptions) ([]byte, error) {
-	if agentIdentityFilesExist(o) {
+// bootstrapTokenForRun reads the one-time token when there is a use for it: the agent has
+// no identity yet, or an operator has left it a new token because its certificate has ended
+// or is another installation's, which the control plane of caPEM refuses.
+func bootstrapTokenForRun(o agentOptions, caPEM []byte) ([]byte, error) {
+	if o.keyPath != "" && o.certPath != "" {
+		if err := mtls.FinishAgentIdentitySave(o.commonName, o.keyPath, o.certPath); err != nil {
+			fmt.Fprintln(os.Stderr, "trstctl-agent: the last renewal cannot be finished:", err)
+		}
+	}
+	if !agentIdentityFilesExist(o) {
+		return bootstrapToken(o)
+	}
+	identity, err := mtls.LoadAgentIdentity(o.commonName, o.keyPath, o.certPath)
+	if err != nil {
+		return nil, nil // its use names the reason
+	}
+	defer identity.Destroy()
+	ours := identity.IssuedUnder(caPEM)
+	if ours && time.Now().Before(identity.NotAfter()) {
 		return nil, nil
 	}
-	return bootstrapToken(o)
+	token, err := bootstrapToken(o)
+	if err == nil {
+		return token, nil
+	}
+	// The file of the first enrollment is gone, as it should be.
+	if !ours {
+		fmt.Fprintf(os.Stderr, "trstctl-agent: no CA in --ca-bundle issued this agent's certificate, so it comes from another installation and this control plane will refuse it. "+
+			"To enroll here, save a new token for %s to the --bootstrap-token-file and restart the agent\n", o.commonName)
+	}
+	return nil, nil
 }
 
-func enrollmentHTTPClient(caPEM []byte) (*http.Client, error) {
-	enrollTransport, err := mtls.ControlPlaneHTTPTransport(caPEM)
+// bootstrapAgent starts the agent with the identity it has saved, or enrolls it. An agent
+// whose certificate is of no use any more enrolls again if it was given a token. Otherwise,
+// or if that token is refused, it goes on with what it has: the control plane may allow a
+// renewal.
+func bootstrapAgent(ctx context.Context, o agentOptions, cfg agent.Config, enroller agent.Enroller) (*agent.Agent, error) {
+	enrolls := len(cfg.BootstrapToken) > 0
+	a := agent.New(cfg, enroller)
+	err := a.Bootstrap(ctx)
+	if err != nil && enrolls && agentIdentityFilesExist(o) {
+		fmt.Fprintln(os.Stderr, "trstctl-agent: enrolling again was refused:", err)
+		cfg.BootstrapToken = nil
+		a = agent.New(cfg, enroller)
+		err = a.Bootstrap(ctx)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("bootstrap: %w", err)
+	}
+	if end := a.CertificateNotAfter(); !end.IsZero() && !time.Now().Before(end) {
+		fmt.Fprintf(os.Stderr, "trstctl-agent: this agent's certificate ended %s, so the control plane accepts it for nothing but a renewal, and for that only if agent_channel.renew_expired_for allows it. "+
+			"To enroll again under the same name (%s), save a new token to the --bootstrap-token-file and restart the agent; its destinations and history stay\n", end.UTC().Format(time.RFC3339), o.commonName)
+	}
+	return a, nil
+}
+
+// enrollmentHTTPClientFromFile verifies the control plane under the bundle in caPEM, which it
+// read from path, and under that file again whenever it changes.
+func enrollmentHTTPClientFromFile(path string, caPEM []byte) (*http.Client, error) {
+	enrollTransport, err := newEnrollTrustTransport(path, caPEM)
 	if err != nil {
 		return nil, err
 	}
-	return &http.Client{Transport: enrollTransport, Timeout: 30 * time.Second}, nil
+	return netsec.ClientFor(enrollTransport, 30*time.Second, nil), nil
 }
 
 // enrollmentEnroller keeps the development exception narrow. HTTPS always uses
@@ -1822,18 +2092,22 @@ type channelAdapter struct {
 	sshKRL         func() *sshkrlreceipt.Receipt
 	sshKRLIdentity *mtls.AgentIdentity
 	sshKRLIssuedAt *atomic.Int64
+	// managedFiles is the watch over the files this host installed.
+	managedFiles *relay.ManagedFiles
 }
 
 // executorCensus is what THIS binary ships and which enabling flags this
 // process was started without, so the console can show the enrolled binary's
 // own executor list rather than the server build's. It authorizes nothing.
 // hostProfileCensus loads the host exec profile the way the relay loop does
-// and reports whether it pins the native TLS probe and, when it cannot be
-// loaded, the bounded reason (B7), so a deploy bound to this host is refused
-// by name instead of waiting on a claim the relay will never make.
-func hostProfileCensus(o agentOptions) (pinsProbe bool, loadError string) {
+// and reports whether this agent can check a post-quantum certificate that a
+// service on the host serves and, when the profile cannot be loaded, the bounded
+// reason (B7), so a deploy bound to this host is refused by name instead of waiting
+// on a claim the relay will never make. This version reads such a listener itself;
+// earlier ones could only do so with tls_probe_openssl in the profile.
+func hostProfileCensus(o agentOptions) (checksPostQuantum bool, loadError string, roots []string) {
 	if o.hostExecProfile == "" {
-		return false, ""
+		return false, "", nil
 	}
 	loaded, err := relay.LoadHostProfile(o.hostExecProfile)
 	if err != nil {
@@ -1841,9 +2115,9 @@ func hostProfileCensus(o agentOptions) (pinsProbe bool, loadError string) {
 		if len(reason) > hostProfileErrorLimit {
 			reason = reason[:hostProfileErrorLimit]
 		}
-		return false, reason
+		return false, reason, nil
 	}
-	return loaded.TLSProbeOpenSSL != "", ""
+	return true, "", loaded.AllowedRoots
 }
 
 const hostProfileErrorLimit = 512
@@ -1852,17 +2126,19 @@ const hostProfileErrorLimit = 512
 // relay runs with --relay-ca-bundle, reports the bundle actually in force
 // (A86); nil means no relay bundle is configured.
 func executorCensus(o agentOptions, relayCAStatus func() *transport.RelayCABundleReport) *transport.ExecutorReport {
+	pinsProbe, profileError, roots := hostProfileCensus(o)
 	set := map[string]bool{
-		"--access-gateway-listen":         strings.TrimSpace(*accessGatewayListen) != "",
+		"--access-gateway-listen":         gatewayServing.Load(),
 		"--access-gateway-desktop-helper": desktopHelperReady(),
 		"--relay-claim":                   o.relayClaim,
 		"--adcs-certutil":                 o.adcsCertutil != "",
 		"--ssh-trust-fleet":               o.sshTrust.fleet, "--ssh-trust-confirm": o.sshTrust.confirm, "--ssh-trust-ca-key": o.sshTrust.caKeyPath != "", "--ssh-trust-reload-cmd": o.sshTrust.reloadCmd != "", "--ssh-trust-health-cmd": o.sshTrust.healthCmd != "",
-		"--host-exec-profile": o.hostExecProfile != "",
-		"--host-rollback-dir": o.hostRollbackDir != "",
+		// A profile that cannot be loaded switches the same work off as no profile.
+		"--host-exec-profile": o.hostExecProfile != "" && profileError == "",
+		// Without the flag the store is beside the agent's key, so nothing is missing.
+		"--host-rollback-dir": true,
 	}
-	pinsProbe, profileError := hostProfileCensus(o)
-	report := &transport.ExecutorReport{Version: buildinfo.Version(), Kinds: []transport.ExecutorKind{}, HostTLSProbe: pinsProbe, HostProfileError: profileError}
+	report := &transport.ExecutorReport{Version: buildinfo.Version(), Kinds: []transport.ExecutorKind{}, HostTLSProbe: pinsProbe, HostProfileError: profileError, HostRoots: roots}
 	if relayCAStatus != nil {
 		report.RelayCABundle = relayCAStatus()
 	}
@@ -1873,6 +2149,8 @@ func executorCensus(o agentOptions, relayCAStatus func() *transport.RelayCABundl
 			report.RelayEgress = &transport.RelayEgressReport{Allow: egress.Entries()}
 		}
 	}
+	// Not a job kind: the ability that goes with a host renewal's signing request.
+	report.Kinds = append(report.Kinds, transport.ExecutorKind{Kind: transport.ExecutorKindHeldKeyProof})
 	for _, kind := range relay.ShippedJobKinds() {
 		missing := []string{}
 		for _, flag := range kind.Flags {
@@ -1893,6 +2171,7 @@ func (a channelAdapter) Heartbeat(ctx context.Context, req *agent.HeartbeatReque
 		CertSerial: req.CertSerial, Inventory: workloadAPICounters(req.Inventory),
 		// A194: this host's clock, for the control plane to compare.
 		AgentTimeUnixMilli: time.Now().UnixMilli(),
+		WorkloadEntries:    workloadEntriesReport(),
 	}
 	if a.enrollmentProxy != nil {
 		wire.EnrollmentProxy = a.enrollmentProxy()
@@ -1942,9 +2221,18 @@ func (a channelAdapter) Heartbeat(ctx context.Context, req *agent.HeartbeatReque
 			}
 		}
 	}
+	if a.managedFiles != nil {
+		wire.ManagedFiles = a.managedFiles.Report()
+	}
 	resp, err := a.c.Heartbeat(ctx, wire)
 	if err != nil {
 		return nil, err
+	}
+	if a.managedFiles != nil {
+		a.managedFiles.Release(resp.ReleaseFiles)
+	}
+	if applyWorkloadEntries(resp.Workload) {
+		resp.NextHeartbeatSeconds = 1
 	}
 	return &agent.HeartbeatResponse{
 		TenantID: resp.TenantID, NextHeartbeatSeconds: resp.NextHeartbeatSeconds, RenewCertificate: resp.RenewCertificate,
@@ -2022,6 +2310,9 @@ const (
 
 const defaultHeartbeatInterval = 30 * time.Second
 
+// managedFilesEvery is how often an agent looks at the files it installed.
+const managedFilesEvery = time.Minute
+
 // The relay signs its plugin census in whole Unix seconds. During a rapid
 // restart the previous process may already have used this second. Rebuild
 // the entire heartbeat once after the clock ticks, before starting inventory.
@@ -2038,6 +2329,12 @@ func firstHeartbeat(ctx context.Context, send func() (*agent.HeartbeatResponse, 
 	case <-time.After(time.Second - time.Duration(now.Nanosecond())):
 		return send()
 	}
+}
+
+// waitingForControlPlane tells a reader of the log that a failed call is not the
+// end of the agent: it keeps running, waits for the control plane and asks again.
+func waitingForControlPlane(wait time.Duration) string {
+	return "the agent waits for the control plane and tries again in " + wait.Round(time.Second).String()
 }
 
 func heartbeatRecoveryNotice(failures int) string {
@@ -2093,7 +2390,7 @@ func jitterHeartbeat(base time.Duration, rng *rand.Rand) time.Duration {
 	if base <= time.Nanosecond {
 		return time.Nanosecond
 	}
-	floor := base * 8 / 10
+	floor := base * transport.HeartbeatJitterFloorPercent / 100
 	spread := base - floor
 	if spread <= 0 {
 		return base
@@ -2181,27 +2478,6 @@ func nextRotationDelay(rotateEvery time.Duration, notAfter, now time.Time, rng *
 		target = time.Second
 	}
 	return target
-}
-
-// upgradePublisherKey reads the pinned upgrade publisher key (A68). An
-// unreadable or non-public-key file is fatal: an operator who pinned a key
-// meant it, and silently falling back to the digest pin would be the opposite
-// of what they configured.
-func upgradePublisherKey(path string) []byte {
-	if path == "" {
-		return nil
-	}
-	raw, err := os.ReadFile(path) // #nosec G304 -- operator-named key file (CWE-22)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "trstctl-agent: --upgrade-publisher-key:", err)
-		os.Exit(2)
-	}
-	key, err := crypto.ParsePublicKeyPEM(raw)
-	if err != nil || key.Algorithm != crypto.Ed25519 {
-		fmt.Fprintln(os.Stderr, "trstctl-agent: --upgrade-publisher-key must be one Ed25519 PUBLIC KEY PEM block:", err)
-		os.Exit(2)
-	}
-	return key.DER
 }
 
 // windowsFileCustody refuses, on Windows, a file the agent is about to trust

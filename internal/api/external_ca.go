@@ -21,6 +21,9 @@ import (
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/policy"
+	"trstctl.com/trstctl/internal/profile"
+	"trstctl.com/trstctl/internal/store"
 )
 
 var (
@@ -64,6 +67,14 @@ type ExternalCA struct {
 	// certificate (OD-7): by its SHA-1 thumbprint, or by the DN of the
 	// certificate object that holds it; empty for other authorities.
 	RevokeBy string `json:"revoke_by,omitempty"`
+	// What trstctl can do with this CA.
+	Issues      bool `json:"issues"`
+	Renews      bool `json:"renews"`
+	Revokes     bool `json:"revokes"`
+	ReadsStatus bool `json:"reads_status"`
+	// LastAnswer is when the CA last answered, to a check or an order; absent
+	// until it has.
+	LastAnswer *ExternalCALastAnswer `json:"last_answer,omitempty"`
 	// UpstreamDNS01 is in-process metadata (never serialized): the authority
 	// validates names through tenant DNS-01 provider configs, so the endpoint
 	// preview must confirm one can publish for the requested name.
@@ -90,6 +101,15 @@ type ExternalCAIssueRequest struct {
 	// the caller's CSR); a control-plane caller records its own custody and
 	// leaves it empty. It is never decoded from a client (A121).
 	KeyOrigin string
+	// OwnerID is the team that answers for the certificate. Empty takes the owner of the
+	// certificate that this one replaces, and then the profile's default_owner_id.
+	OwnerID string
+	// IdentityID is the identity an internal caller issues for, so that the CA's
+	// answer can be shown on it. It is never decoded from a client.
+	IdentityID string
+	// RenewsLeafDER is the certificate that an enrollment protocol proved this one replaces.
+	// It is never decoded from a client.
+	RenewsLeafDER []byte
 	// Protocol is the enrollment protocol a served path brokers for (A159:
 	// ACME or EST through a profile's upstream_external_ca). Empty means the
 	// external CA issue route. It is never decoded from a client.
@@ -102,6 +122,7 @@ type externalCAIssueJSON struct {
 	TTLSeconds    int64    `json:"ttl_seconds"`
 	ProfileName   string   `json:"profile_name"`
 	RequestedEKUs []string `json:"requested_ekus"`
+	OwnerID       string   `json:"owner_id"`
 }
 
 type ExternalCAIssuedCertificate struct {
@@ -125,6 +146,23 @@ func (a *API) listExternalCAs(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		a.writeError(w, err)
 		return
+	}
+	// Only this list, the one a person reads, asks when each CA last answered.
+	if a.store != nil {
+		ids := make([]string, len(items))
+		for i := range items {
+			ids[i] = items[i].ID
+		}
+		answers, err := a.store.ExternalCALastAnswers(r.Context(), tenantID, ids)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		for i := range items {
+			if last, ok := answers[items[i].ID]; ok {
+				items[i].LastAnswer = &ExternalCALastAnswer{To: last.To, OK: last.OK, Reason: last.Reason, At: last.At}
+			}
+		}
 	}
 	for i := range items {
 		items[i].RevokesBySerial, items[i].RevokesByCertificate = externalCARevocation(items[i])
@@ -177,7 +215,7 @@ func (a *API) issueExternalCA(w http.ResponseWriter, r *http.Request) {
 	request := ExternalCAIssueRequest{
 		CSRDER: append([]byte(nil), block.Bytes...), DNSNames: dnsNames,
 		TTLSeconds: wire.TTLSeconds, ProfileName: strings.TrimSpace(wire.ProfileName), RequestedEKUs: requestedEKUs,
-		KeyOrigin: string(custody.OriginRequester),
+		KeyOrigin: string(custody.OriginRequester), OwnerID: strings.TrimSpace(wire.OwnerID),
 	}
 	if request.ProfileName == "" {
 		request.ProfileName = strings.TrimSpace(a.gate.Profile)
@@ -204,6 +242,14 @@ func (a *API) issueExternalCA(w http.ResponseWriter, r *http.Request) {
 		if !ok || principal.Subject == "" {
 			return 0, nil, errStatus(http.StatusUnauthorized, "an authenticated issuer is required")
 		}
+		rule, err := a.ruleForUnnamedRequest(ctx, tenantID, request.ProfileName)
+		if err != nil {
+			return 0, nil, err
+		}
+		request.ProfileName = rule
+		if err := a.checkExternalCAOwner(ctx, tenantID, request.OwnerID); err != nil {
+			return 0, nil, err
+		}
 		if err := a.admitExternalCAIssue(ctx, tenantID, principal, id, request); err != nil {
 			return 0, nil, err
 		}
@@ -215,20 +261,46 @@ func (a *API) issueExternalCA(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// checkExternalCAOwner refuses an owner that is not an owner of this tenant.
+func (a *API) checkExternalCAOwner(ctx context.Context, tenantID, ownerID string) error {
+	if ownerID == "" || a.store == nil {
+		return nil
+	}
+	if _, err := a.store.GetOwner(ctx, tenantID, ownerID); err != nil {
+		if store.IsNotFound(err) {
+			return errStatus(http.StatusUnprocessableEntity, "owner_id must name an owner that exists in this tenant. Create the owner under Owners first.")
+		}
+		return err
+	}
+	return nil
+}
+
 func (a *API) admitExternalCAIssue(ctx context.Context, tenantID string, principal authz.Principal, id string, request ExternalCAIssueRequest) error {
 	gate := a.gate
+	requirement := orchestrator.ProfileApprovalRequirement{ProfileName: request.ProfileName}
 	if request.ProfileName != "" && a.orch != nil {
-		requirement, err := a.orch.ProfileApprovalRequirementByName(ctx, tenantID, request.ProfileName)
-		if err != nil {
+		var err error
+		if requirement, err = a.orch.ProfileApprovalRequirementByName(ctx, tenantID, request.ProfileName); err != nil {
 			return err
 		}
-		gate = gateWithProfileApproval(gate, requirement)
 	}
+	asks := profile.AskedFromNames(request.DNSNames...)
+	if names, ok := askedCSRNames(request.CSRDER); ok {
+		asks.Add(names.All()...)
+	}
+	if err := a.protectNames(ctx, tenantID, &requirement, asks, false); err != nil {
+		return err
+	}
+	gate = gateWithProfileApproval(gate, requirement)
 	gate.Profile = request.ProfileName
 	if gate.Policy != nil && gate.Profile == "" {
 		return errStatus(http.StatusBadRequest, "external CA issuance requires an active certificate profile")
 	}
-	_, err := gate.checkWithApprovalScope(ctx, principal, tenantID, id, orchestrator.StateIssued,
+	asked := policy.RequestFrom(ctx)
+	asked.Issuer = &policy.IssuerFacts{Source: "external", ID: id, Name: id}
+	asked.LifetimeHours = int((request.TTLSeconds + 3599) / 3600)
+	asked.DNSNames = request.DNSNames
+	_, err := gate.checkWithApprovalScope(contextWithCSR(policy.WithRequest(ctx, asked), request.CSRDER), principal, tenantID, id, orchestrator.StateIssued,
 		map[string]string{"issuer": id, "profile": request.ProfileName}, nil,
 		authz.Scope{TenantID: tenantID, Issuer: id, Profile: request.ProfileName})
 	if err == nil {
@@ -236,6 +308,9 @@ func (a *API) admitExternalCAIssue(ctx context.Context, tenantID string, princip
 	}
 	var denial *gateError
 	if errors.As(err, &denial) {
+		if requirement.ProtectedBy != "" {
+			denial.detail += ". " + requirement.ProtectedBy
+		}
 		return errStatus(denial.status, denial.detail)
 	}
 	return err
@@ -271,10 +346,11 @@ func externalCAIssueBinding(principal, id string, request ExternalCAIssueRequest
 		TTLSeconds    int64    `json:"ttl_seconds"`
 		ProfileName   string   `json:"profile_name"`
 		RequestedEKUs []string `json:"requested_ekus"`
+		OwnerID       string   `json:"owner_id,omitempty"`
 	}{
 		Operation: "external-ca.issue", Principal: principal, CAID: id,
 		CSRDER: request.CSRDER, DNSNames: request.DNSNames, TTLSeconds: request.TTLSeconds,
-		ProfileName: request.ProfileName, RequestedEKUs: request.RequestedEKUs,
+		ProfileName: request.ProfileName, RequestedEKUs: request.RequestedEKUs, OwnerID: request.OwnerID,
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {

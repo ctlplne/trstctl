@@ -23,7 +23,7 @@ import (
 // the device's own CSR — its key is made on the device and never reaches the
 // station. The station holds no network listener and makes no network call:
 // the batch journal it appends to is reconciled with
-// `trstctl edge factory-batches reconcile <batch> -f <journal>` when it
+// `trstctl-cli edge factory-batches reconcile <batch> -f <journal>` when it
 // reconnects. The quota is enforced here against the journal, and again at
 // reconcile, where a birth certificate past it is recorded as over-production
 // and cannot enroll.
@@ -219,7 +219,7 @@ func runFactoryIssue(opts edgeCAOptions, host string) error {
 	fmt.Printf("birth certificate %d of %d for %s: serial %s, expires %s\n", len(journal.CertificatesPEM), manifest.Quota,
 		strings.TrimSpace(opts.factoryDevice), leaf.SerialHex, leaf.NotAfter.UTC().Format(time.RFC3339))
 	fmt.Printf("certificate: %s  journal: %s\n", certOut, journalPath)
-	fmt.Println("reconcile the journal when the station reconnects: trstctl edge factory-batches reconcile " + manifest.BatchID + " -f " + journalPath)
+	fmt.Println("reconcile the journal when the station reconnects: trstctl-cli edge factory-batches reconcile " + manifest.BatchID + " -f " + journalPath)
 	return nil
 }
 

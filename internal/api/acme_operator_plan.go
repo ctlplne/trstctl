@@ -39,29 +39,33 @@ type ACMEDomainValidationActivity struct {
 // request time. Empty preview effect lists are explicit evidence, not an omitted
 // implementation detail.
 type ACMEOperatorPlan struct {
-	Ready                  bool                           `json:"ready"`
-	Served                 bool                           `json:"served"`
-	TenantBound            bool                           `json:"tenant_bound"`
-	DirectoryPath          string                         `json:"directory_path"`
-	ChallengeMethods       []string                       `json:"challenge_methods"`
-	EABRequired            bool                           `json:"eab_required"`
-	EABConfigured          int                            `json:"eab_configured"`
-	EABActive              int                            `json:"eab_active"`
-	DNS01ProviderConfigs   int                            `json:"dns01_provider_configs"`
-	IssuingProfile         string                         `json:"issuing_profile"`
-	IssuingProfileAuthMode string                         `json:"issuing_profile_auth_mode"`
-	IssuingProfileReady    bool                           `json:"issuing_profile_ready"`
-	ActivationMode         string                         `json:"activation_mode"`
-	ActivationRequired     bool                           `json:"activation_required"`
-	ActivationAvailable    bool                           `json:"activation_available"`
-	NextAction             ACMEOperatorAction             `json:"next_action"`
-	Blockers               []string                       `json:"blockers"`
-	Warnings               []string                       `json:"warnings"`
-	RecoverySteps          []string                       `json:"recovery_steps"`
-	PreviewWrites          []string                       `json:"preview_writes"`
-	PreviewExternalEffects []string                       `json:"preview_external_effects"`
-	ValidationActivity     []ACMEDomainValidationActivity `json:"validation_activity"`
-	GeneratedAt            time.Time                      `json:"generated_at"`
+	Ready            bool     `json:"ready"`
+	Served           bool     `json:"served"`
+	TenantBound      bool     `json:"tenant_bound"`
+	DirectoryPath    string   `json:"directory_path"`
+	ChallengeMethods []string `json:"challenge_methods"`
+	// PrivateNetworkValidation is true when the operator listed private
+	// networks that HTTP-01 and TLS-ALPN-01 may connect to. False means those
+	// two methods validate names on public addresses only.
+	PrivateNetworkValidation bool                           `json:"private_network_validation"`
+	EABRequired              bool                           `json:"eab_required"`
+	EABConfigured            int                            `json:"eab_configured"`
+	EABActive                int                            `json:"eab_active"`
+	DNS01ProviderConfigs     int                            `json:"dns01_provider_configs"`
+	IssuingProfile           string                         `json:"issuing_profile"`
+	IssuingProfileAuthMode   string                         `json:"issuing_profile_auth_mode"`
+	IssuingProfileReady      bool                           `json:"issuing_profile_ready"`
+	ActivationMode           string                         `json:"activation_mode"`
+	ActivationRequired       bool                           `json:"activation_required"`
+	ActivationAvailable      bool                           `json:"activation_available"`
+	NextAction               ACMEOperatorAction             `json:"next_action"`
+	Blockers                 []string                       `json:"blockers"`
+	Warnings                 []string                       `json:"warnings"`
+	RecoverySteps            []string                       `json:"recovery_steps"`
+	PreviewWrites            []string                       `json:"preview_writes"`
+	PreviewExternalEffects   []string                       `json:"preview_external_effects"`
+	ValidationActivity       []ACMEDomainValidationActivity `json:"validation_activity"`
+	GeneratedAt              time.Time                      `json:"generated_at"`
 }
 
 // ACMEOperatorPlanProvider resolves the late-bound protocol assembly for one

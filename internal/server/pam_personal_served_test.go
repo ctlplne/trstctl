@@ -34,7 +34,7 @@ func TestServedPersonalPAMRequiresARealSignInAndDistinctReview(t *testing.T) {
 			AuthEndpoint: idp.issuer + "/authorize", TokenEndpoint: idp.issuer + "/token", RedirectURI: baseURL + "/auth/callback",
 			JWKSJSON: idp.jwksJSON(t), SessionSecretFile: t.TempDir() + "/session.secret", SessionTTL: "1h", TenantClaim: "tenant", ClaimIsTenant: true, DefaultRoles: []string{"operator"}}
 		wirePAMPostgresProvider(d, ref, time.Minute)
-		d.PAM = PAMConfig{Enabled: true, MaxTTL: time.Minute, ExpiryInterval: 250 * time.Millisecond,
+		d.PAM = PAMConfig{Enabled: true, RequiredApprovals: 2, MaxTTL: time.Minute, ExpiryInterval: 250 * time.Millisecond,
 			PostgresTargets: []PAMPostgresTarget{{TenantID: servedTestTenant, ID: "approval-pg", ProviderID: "pam-pg-provider", AllowedRoles: []string{"readonly"}}}}
 	})
 	startServedExternalCADispatcher(t, h)

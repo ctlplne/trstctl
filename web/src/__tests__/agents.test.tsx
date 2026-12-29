@@ -202,30 +202,36 @@ describe("agent fleet surface", () => {
     expect(screen.getByRole("button", { name: "Refresh fleet" })).toBeInTheDocument();
   });
 
-  it("requires an exact certificate selector and explains immediate agent-channel refusal", async () => {
+  it("revokes everything a lost host had, or one exact certificate", async () => {
     renderAgents();
     await screen.findByRole("heading", { name: /1 of 3 active agents/i });
     fireEvent.click(screen.getByText("Fleet status and safe actions"));
     await screen.findByRole("table", { name: "Registered in-network agents" });
-    fireEvent.click(screen.getAllByRole("button", { name: "Revoke certificate" })[0]);
-    const dialog = screen.getByRole("alertdialog", { name: "Revoke certificate for edge-01" });
-    expect(dialog).toHaveTextContent(/provide the exact serial or sha-256 fingerprint/i);
-    expect(dialog).toHaveTextContent(/next agent request/i);
-    expect(dialog).not.toHaveTextContent(/once crl and ocsp propagate/i);
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: /i understand this revocation cannot be undone/i }));
-    const submit = within(dialog).getByRole("button", { name: "Revoke certificate" });
-    expect(submit).toBeDisabled();
-    expect(apiMock.revokeAgentCert).not.toHaveBeenCalled();
-    fireEvent.change(within(dialog).getByLabelText(/serial/i), { target: { value: "a17e" } });
-    expect(submit).toBeEnabled();
-    fireEvent.click(submit);
-    await waitFor(() =>
-      expect(apiMock.revokeAgentCert).toHaveBeenCalledWith("ag-1", {
-        reason: "keyCompromise",
-        serial: "a17e",
-        fingerprint: undefined,
-      }),
-    );
+    const open = () => {
+      fireEvent.click(screen.getAllByRole("button", { name: "Revoke certificate" })[0]);
+      const dialog = screen.getByRole("alertdialog", { name: "Revoke certificate for edge-01" });
+      const submit = within(dialog).getByRole("button", { name: "Revoke certificate" });
+      expect(submit).toBeDisabled();
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: /i understand this revocation cannot be undone/i }));
+      return { dialog, submit };
+    };
+
+    const all = open();
+    expect(all.dialog).toHaveTextContent(/next agent request/i);
+    expect(all.dialog).not.toHaveTextContent(/once crl and ocsp propagate/i);
+    expect(within(all.dialog).queryByLabelText(/serial/i)).not.toBeInTheDocument();
+    fireEvent.click(all.submit);
+    await waitFor(() => expect(apiMock.revokeAgentCert).toHaveBeenCalledWith("ag-1", { reason: "keyCompromise", all: true }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+
+    const one = open();
+    fireEvent.change(within(one.dialog).getByRole("combobox", { name: "What to revoke" }), { target: { value: "one" } });
+    expect(one.submit).toBeDisabled();
+    expect(one.dialog).toHaveTextContent("openssl x509 -in agent.crt");
+    fireEvent.change(within(one.dialog).getByLabelText(/serial/i), { target: { value: "a17e" } });
+    expect(one.submit).toBeEnabled();
+    fireEvent.click(one.submit);
+    await waitFor(() => expect(apiMock.revokeAgentCert).toHaveBeenLastCalledWith("ag-1", { reason: "keyCompromise", serial: "a17e", fingerprint: undefined }));
   });
 
   it("records a role change and shows it as what the next renewal signs, not as the agent's roles", async () => {
@@ -294,6 +300,32 @@ describe("agent fleet surface", () => {
     const row = screen.getByRole("row", { name: /edge-01/ });
     expect(row).toHaveTextContent(/next renewal: host, session observer/i);
   });
+
+  it("counts, finds and orders the agents of a fleet that is longer than one screen", async () => {
+    const [edge] = await apiMock.agents();
+    const fleet = Array.from({ length: 110 }, (_, n) => ({
+      ...edge,
+      id: `fleet-${n}`,
+      name: `host-${n}`,
+      version: n === 7 ? "0.3.1" : "0.4.0",
+      ...(n === 109 ? { role_source: "legacy_default" } : {}),
+    }));
+    apiMock.agents.mockResolvedValue(fleet);
+    renderAgents();
+    expect(await screen.findByText("110 of 110 active agents are online with a fresh heartbeat")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("Fleet status and safe actions"));
+    expect(await screen.findByText("110 of 110 agents")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search agents" }), { target: { value: "0.3.1" } });
+    expect(screen.getByText("1 of 110 agents")).toBeInTheDocument();
+    expect(within(screen.getByRole("table", { name: "Registered in-network agents" })).getByText("host-7")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search agents" }), { target: { value: "no such host" } });
+    expect(screen.getByText("No agent matches")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("Enrollment and trust evidence"));
+    expect(await screen.findByText("The first 100 of 110 agents, those without evidence before the others.")).toBeInTheDocument();
+    expect(screen.getByText("host-109")).toBeInTheDocument();
+  }, 20_000);
 
   it("opens the agent a link names, as the graph's host agent node does (G1-L3)", async () => {
     renderAgents("/agents?agent=ag-2");
@@ -471,7 +503,7 @@ describe("agent fleet surface", () => {
     await screen.findByRole("heading", { name: "rebuilt-host" });
     expect(screen.getByText(/Job claims paused:/)).toBeInTheDocument();
     expect(screen.getByText(/--set-aside-pending-report/)).toBeInTheDocument();
-    expect(screen.getByText(/Host execution profile not loaded; this agent claims no host work:/)).toBeInTheDocument();
+    expect(screen.getByText(/Host execution profile not loaded, so this agent installs nothing:/)).toBeInTheDocument();
   });
 
   it("says when an agent has not reported its own executors", async () => {
@@ -585,12 +617,12 @@ describe("agent fleet surface", () => {
     await screen.findByRole("heading", { name: /1 of 1 active agents/i });
     fireEvent.click(screen.getByText("Fleet status and safe actions"));
     await screen.findByRole("table", { name: "Registered in-network agents" });
-    expect(screen.getAllByText("Oct 1, 2026, 5:34 AM")).toHaveLength(2);
-    expect(screen.getAllByText("Reported Oct 1, 2026, 5:34 AM")).toHaveLength(2);
-    expect(screen.queryByText("Oct 1, 2026, 9:34 AM")).not.toBeInTheDocument();
+    expect(screen.getAllByText(/^Oct 1, 2026, 5:34 AM \S+$/)).toHaveLength(2);
+    expect(screen.getAllByText(/^Reported Oct 1, 2026, 5:34 AM \S+$/)).toHaveLength(2);
+    expect(screen.queryByText(/^Oct 1, 2026, 9:34 AM \S+$/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Versions, queues, and diagnostics"));
-    expect(await screen.findByText("Measured Oct 1, 2026, 5:34 AM")).toBeInTheDocument();
+    expect(await screen.findByText(/^Measured Oct 1, 2026, 5:34 AM \S+$/)).toBeInTheDocument();
   });
 
   it("derives online presence from the served active lifecycle and a fresh heartbeat", async () => {
@@ -717,6 +749,94 @@ describe("agent fleet surface", () => {
     expect(screen.getByText(/stale heartbeat/i)).toBeInTheDocument();
   });
 
+  it("keeps an active enrollment visibly offline in both views until a fresh fleet read", async () => {
+    const [fresh, stale] = await apiMock.agents();
+    const enrolled = { ...fresh, last_seen_at: stale.last_seen_at, presence: stale.presence };
+    apiMock.agents.mockResolvedValueOnce([enrolled]).mockResolvedValueOnce([fresh]);
+    renderAgents("/agents?agent=ag-1");
+
+    await screen.findByRole("heading", { name: "0 of 1 active agents are online with a fresh heartbeat" });
+    const row = () => screen.getByRole("row", { name: /edge-01/ });
+    const panel = () => screen.getByRole("region", { name: "edge-01" });
+    expect(screen.getByRole("columnheader", { name: "Connection" })).toBeVisible();
+    expect(screen.getByRole("columnheader", { name: "Enrollment" })).toBeVisible();
+    expect(within(row()).getByText("Offline")).toBeVisible();
+    expect(within(row()).getByText("Active")).toBeVisible();
+    const diagnostic = within(row()).getByText(stale.presence.detail);
+    expect(diagnostic.closest("details")).not.toHaveAttribute("open");
+    fireEvent.click(within(row()).getByText("Last seen"));
+    expect(diagnostic).toBeVisible();
+    expect(within(panel()).getByText("Enrollment").nextElementSibling).toHaveTextContent("active");
+    expect(within(panel()).getByText("Connection").nextElementSibling).toHaveTextContent("Offline");
+    expect(within(panel()).getByText(stale.presence.detail)).toBeVisible();
+    expect(within(row()).getByRole("button", { name: "View details" })).toBeEnabled();
+    expect(within(row()).getByRole("button", { name: "Offboard" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh fleet" }));
+    await screen.findByRole("heading", { name: "1 of 1 active agents is online with a fresh heartbeat" });
+    expect(within(row()).getByText("Online")).toBeVisible();
+    expect(within(panel()).getByText("Online")).toBeVisible();
+    expect(within(panel()).getByText("Enrollment").nextElementSibling).toHaveTextContent("active");
+    expect(screen.queryByText(stale.presence.detail)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["unreported", false, "Unknown", "No heartbeat has been recorded."],
+    ["clock_skew", false, "Offline", "The last heartbeat is ahead of the control plane."],
+    ["online", false, "Unknown", "Contradictory positive report."],
+    ["stale", true, "Unknown", "Contradictory stale report."],
+  ] as const)("separates enrollment from %s heartbeat evidence with online=%s", async (state, online, label, detail) => {
+    const [agent] = await apiMock.agents();
+    apiMock.agents.mockResolvedValueOnce([{ ...agent, presence: { state, online, detail, evaluated_at: "2026-12-20T10:00:00Z" } }]);
+    renderAgents("/agents?agent=ag-1");
+    await screen.findByRole("heading", { name: "0 of 1 active agents are online with a fresh heartbeat" });
+    const row = screen.getByRole("row", { name: /edge-01/ });
+    const panel = screen.getByRole("region", { name: "edge-01" });
+    expect(within(row).getByText(label)).toBeVisible();
+    expect(within(panel).getByText("Connection").nextElementSibling).toHaveTextContent(label);
+    expect(within(panel).getByText("Enrollment").nextElementSibling).toHaveTextContent("active");
+    if (state === "unreported" || state === "clock_skew") {
+      expect(within(panel).getByText(detail)).toBeVisible();
+    } else {
+      expect(screen.queryByText(detail)).not.toBeInTheDocument();
+      expect(within(panel).getByText(/reliable heartbeat assessment/)).toBeVisible();
+    }
+    if (label === "Unknown") expect(within(panel).queryByText(/this agent is not online/i)).not.toBeInTheDocument();
+  });
+
+  it("does not use a last-seen timestamp to guess connectivity when the server supplied no presence", async () => {
+    apiMock.agents.mockResolvedValueOnce([{ id: "ag-1", name: "edge-01", status: "active", last_seen_at: "2999-01-01T00:00:00Z" }]);
+    renderAgents("/agents?agent=ag-1");
+    const row = await screen.findByRole("row", { name: /edge-01/ });
+    expect(within(row).getByText("Unknown")).toBeVisible();
+    const panel = screen.getByRole("region", { name: "edge-01" });
+    expect(within(panel).getByText(/reliable heartbeat assessment/)).toBeVisible();
+    expect(screen.queryByText("Online")).not.toBeInTheDocument();
+    expect(screen.queryByText("Offline")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { status: "offboarded" },
+    { offboarded_at: "2026-12-20T11:00:00Z" },
+    { presence: { state: "offboarded", online: false, detail: "No more work.", evaluated_at: "2026-12-20T11:00:00Z" } },
+  ])("keeps offboarding terminal despite older active evidence (%o)", async (terminal) => {
+    const [agent] = await apiMock.agents();
+    apiMock.agents.mockResolvedValueOnce([{ ...agent, ...terminal, offboard_reason: "Retired test host" }]);
+    renderAgents("/agents?agent=ag-1");
+    await screen.findByRole("heading", { name: "No active agents remain" });
+    const row = screen.getByRole("row", { name: /edge-01/ });
+    expect(within(row).getByText("Not applicable")).toBeVisible();
+    expect(within(row).getByText("offboarded")).toBeVisible();
+    expect(within(row).queryByRole("button", { name: "Change roles" })).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Offboard" })).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Revoke certificate" })).not.toBeInTheDocument();
+    const panel = screen.getByRole("region", { name: "edge-01" });
+    expect(within(panel).getByText("Connection").nextElementSibling).toHaveTextContent("Not applicable");
+    expect(within(panel).getByText("Enrollment").nextElementSibling).toHaveTextContent("offboarded");
+    expect(within(panel).getByText("Retired test host")).toBeVisible();
+    expect(screen.queryByText("Online")).not.toBeInTheDocument();
+  });
+
   it("shows empty-fleet guidance when no agents are enrolled", async () => {
     apiMock.agents.mockResolvedValueOnce([]);
 
@@ -731,6 +851,15 @@ describe("agent fleet surface", () => {
     const storageSpy = vi.spyOn(Storage.prototype, "setItem");
     renderAgents();
     await screen.findByRole("heading", { name: /1 of 3 active agents/i });
+    // As long as a real token: it is shown once, so all of it must be readable.
+    const oneTimeToken = "BOOT-TOKEN-XYZ-" + "0123456789abcdef".repeat(4);
+    apiMock.createEnrollmentToken.mockResolvedValue({
+      token: oneTimeToken,
+      enroll_path: "/enroll/bootstrap",
+      agent_server: "localhost:19443",
+      agent_server_name: "localhost",
+      roles: ["host"],
+    });
     fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
 
     fireEvent.change(screen.getByLabelText(/agent identity/i), { target: { value: "edge-01" } });
@@ -741,6 +870,12 @@ describe("agent fleet surface", () => {
     expect(await screen.findByRole("region", { name: "Agent enrollment plan" })).toHaveTextContent("No one-time token exists yet");
     expect(screen.getByRole("region", { name: "Agent enrollment plan" })).toHaveTextContent("/enroll/renewal");
     expect(screen.getByRole("region", { name: "Agent enrollment plan" })).toHaveTextContent(/current verified agent certificate over mtls/i);
+    expect(screen.getByText("Agent certificate renewal")).toBeVisible();
+    expect(screen.getByText("Host-generated keys need endpoint.renew")).toBeVisible();
+    expect(apiMock.agentJobPosture).not.toHaveBeenCalled();
+    // The question comes before the token, and "yes" is its first choice.
+    expect(screen.getByRole("radio", { name: /Yes, install and renew certificates here/ })).toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: /No, only list what is on this host/ }));
     fireEvent.click(screen.getByRole("button", { name: /mint one-time token/i }));
 
     await waitFor(() => expect(apiMock.createEnrollmentToken).toHaveBeenCalledTimes(1));
@@ -748,8 +883,12 @@ describe("agent fleet surface", () => {
     // the default because it is what an agent with no grant already is — the
     // form cannot offer "no capability", because no such agent exists.
     expect(apiMock.createEnrollmentToken).toHaveBeenCalledWith({ allowed_identity: "edge-01", roles: ["host"] });
-    expect(await screen.findByText("BOOT-TOKEN-XYZ")).toBeInTheDocument();
+    expect(await screen.findByText(oneTimeToken)).toBeInTheDocument();
     expect(screen.getByText(/shown once/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no one-time token exists yet/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/no token minted and no agent contacted/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/a one-time token is not minted or returned/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Agent enrollment plan" })).toHaveTextContent("/enroll/renewal");
     const command = screen.getByText(/trstctl-agent --enroll-url/i).textContent ?? "";
     expect(command).toContain("--enroll-url http://localhost");
     expect(command).toContain("--allow-insecure-loopback-enrollment");
@@ -768,9 +907,38 @@ describe("agent fleet surface", () => {
     expect(await navigator.clipboard.readText()).toBe(command);
     expect(clipboard).toHaveBeenLastCalledWith(command);
     expect(command).not.toContain("BOOT-TOKEN-XYZ");
+    expect(command).not.toContain("--host-exec-profile");
+    expect(screen.queryByRole("checkbox", { name: "Deploy certificates on this host" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("NGINX host profile")).not.toBeInTheDocument();
+    expect(apiMock.createEnrollmentToken).toHaveBeenCalledTimes(1);
     expect(storageSpy).not.toHaveBeenCalled();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
+  });
+
+  it("gives a host that deploys certificates the command that takes deployment work", async () => {
+    const user = userEvent.setup();
+    apiMock.createEnrollmentToken.mockResolvedValueOnce({
+      token: "BOOT-TOKEN-XYZ",
+      enroll_path: "/enroll/bootstrap",
+      agent_server: "localhost:19443",
+      agent_server_name: "localhost",
+      roles: ["host"],
+    });
+    renderAgents();
+    await screen.findByRole("heading", { name: /1 of 3 active agents/i });
+    fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+    fireEvent.change(screen.getByLabelText(/agent identity/i), { target: { value: "edge-01" } });
+    fireEvent.click(screen.getByRole("button", { name: /review exact enrollment plan/i }));
+    await screen.findByRole("region", { name: "Agent enrollment plan" });
+    fireEvent.click(screen.getByRole("button", { name: /mint one-time token/i }));
+    await waitFor(() => expect(apiMock.createEnrollmentToken).toHaveBeenCalledTimes(1));
+    const deployCommand = (await screen.findByLabelText("Runnable Linux agent command")).textContent ?? "";
+    expect(deployCommand).toContain("--relay-claim --host-exec-profile ./trstctl-host.json");
+    const profile = JSON.parse(screen.getByLabelText("NGINX host profile").textContent ?? "");
+    expect(profile.allowed_roots).toEqual(["/etc/nginx/tls"]);
+    await user.click(screen.getByRole("button", { name: "Copy command" }));
+    expect(await navigator.clipboard.readText()).toBe(deployCommand);
   });
 
   it("turns a network-role token into a relay-capable command", async () => {
@@ -803,6 +971,8 @@ describe("agent fleet surface", () => {
     await waitFor(() => expect(apiMock.createEnrollmentToken).toHaveBeenCalledWith({ roles: ["host", "network"] }));
     expect(screen.getByText(/trstctl-agent --enroll-url/i)).toHaveTextContent("--server localhost:61943");
     expect(screen.getByText(/trstctl-agent --enroll-url/i)).toHaveTextContent("--relay-claim");
+    expect(screen.queryByRole("checkbox", { name: "Deploy certificates on this host" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Host-generated keys need endpoint.renew")).not.toBeInTheDocument();
   });
 
   it("opens an agent detail panel with served endpoint discovery coverage", async () => {
@@ -832,6 +1002,42 @@ describe("agent fleet surface", () => {
     expect(screen.getByRole("link", { name: /view discovery findings/i })).toHaveAttribute("href", "/discovery");
   });
 
+  it("brings an offline agent back under its own name and roles", async () => {
+    apiMock.agents.mockResolvedValue([
+      { id: "ag-1", name: "edge-01", status: "active", presence: { state: "online", online: true, detail: "" }, roles: ["host"], role_source: "certificate" },
+      {
+        id: "ag-2",
+        name: "branch-02",
+        status: "active",
+        presence: { state: "stale", online: false, detail: "" },
+        roles: ["host", "network"],
+        role_source: "certificate",
+      },
+    ]);
+    renderAgents();
+    await screen.findByRole("heading", { name: /1 of 2 active agents/i });
+    fireEvent.click(screen.getByText("Fleet status and safe actions"));
+    const fleet = await screen.findByRole("table", { name: "Registered in-network agents" });
+    const row = (name: string) => within(within(fleet).getByText(name).closest("tr") as HTMLElement);
+    expect(row("edge-01").queryByRole("button", { name: "Enroll again" })).toBeNull();
+
+    fireEvent.click(row("branch-02").getByRole("button", { name: "Enroll again" }));
+    const dialog = await screen.findByRole("dialog", { name: "Enroll branch-02 again" });
+    const identity = within(dialog).getByLabelText(/agent identity/i);
+    expect(identity).toHaveValue("branch-02");
+    expect(identity).toBeDisabled();
+    expect(dialog).toHaveTextContent(/after the old certificate has ended or was revoked/i);
+    fireEvent.click(within(dialog).getByRole("button", { name: /review exact enrollment plan/i }));
+    await waitFor(() => expect(apiMock.previewEnrollmentPlan).toHaveBeenCalledWith({ allowed_identity: "branch-02", roles: ["host", "network"] }));
+
+    // The next agent added starts from an empty form.
+    fireEvent.click(within(dialog).getByRole("button", { name: /^cancel$/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+    const fresh = await screen.findByRole("dialog", { name: "Add agent" });
+    expect(within(fresh).getByLabelText(/agent identity/i)).toHaveValue("");
+    expect(within(fresh).getByLabelText(/agent identity/i)).toBeEnabled();
+  });
+
   it("fails closed when the exact enrollment plan is unavailable or blocked", async () => {
     apiMock.previewEnrollmentPlan.mockRejectedValueOnce(new Error("enrollment planner unavailable"));
     renderAgents();
@@ -843,6 +1049,51 @@ describe("agent fleet surface", () => {
     expect(await screen.findByText("enrollment planner unavailable")).toBeInTheDocument();
     expect(apiMock.createEnrollmentToken).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: /mint one-time token/i })).not.toBeInTheDocument();
+  });
+
+  it("offers local channel recovery on a blank host without issuing an enrollment token", async () => {
+    apiMock.previewEnrollmentPlan.mockResolvedValueOnce({
+      ready: false,
+      side_effects: false,
+      allowed_identity: "edge-local",
+      roles: ["host"],
+      required_permissions: ["agents:write"],
+      enroll_path: "/enroll/bootstrap",
+      agent_server: "",
+      agent_server_name: "",
+      renewal_ready: false,
+      renewal_path: "/enroll/renewal",
+      renewal_authentication: "Current verified agent certificate over mTLS",
+      data_handling: "No one-time token exists yet.",
+      blocked_reasons: ["Advertised address, verified name and renewal listener missing."],
+    });
+    renderAgents();
+    await screen.findByRole("heading", { name: /1 of 3 active agents/i });
+    fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+    fireEvent.change(screen.getByLabelText(/agent identity/i), { target: { value: "edge-local" } });
+    fireEvent.click(screen.getByRole("button", { name: /review exact enrollment plan/i }));
+    const plan = await screen.findByRole("region", { name: "Agent enrollment plan" });
+    const setup = within(plan).getByRole("button", { name: "Set up a local agent channel" });
+    expect(within(plan).queryByRole("textbox")).toBeNull();
+    fireEvent.click(setup);
+    const check = within(plan).getByLabelText("Check the local agent settings") as HTMLTextAreaElement;
+    expect(check.readOnly).toBe(true);
+    expect(check.value).toContain("TRSTCTL_AGENT_CHANNEL_ENABLED=true");
+    expect(check.value).toContain("TRSTCTL_AGENT_CHANNEL_ADDR=127.0.0.1:19443");
+    expect(check.value).toContain("TRSTCTL_AGENT_CHANNEL_PUBLIC_ADDRESS=localhost:19443");
+    expect(check.value).toContain("TRSTCTL_AGENT_CHANNEL_SERVER_NAME=localhost");
+    expect(check.value).toContain("TRSTCTL_AGENT_CHANNEL_HTTP_RENEWAL_ADDR=127.0.0.1:19444");
+    expect(check.value).toContain("trstctl --check-config");
+    expect(check.value).not.toMatch(/exec |edge-local|0\.0\.0\.0|INSECURE|CLAIMABLE|token/i);
+    expect(within(plan).queryByLabelText("Start with the local agent channel")).toBeNull();
+    fireEvent.click(within(plan).getByLabelText(/I checked these settings/));
+    const restart = within(plan).getByLabelText("Start with the local agent channel") as HTMLTextAreaElement;
+    expect(restart.value).toContain("exec ../bin/trstctl-eval");
+    expect(restart.value).toContain("trstctl --check-config");
+    expect(apiMock.createEnrollmentToken).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /mint one-time token/i })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/agent identity/i), { target: { value: "changed" } });
+    expect(screen.queryByLabelText("Start with the local agent channel")).toBeNull();
   });
 
   it("explains and blocks a lifecycle whose verified-mTLS renewal listener is unavailable", async () => {
@@ -869,6 +1120,7 @@ describe("agent fleet surface", () => {
 
     const plan = await screen.findByRole("region", { name: "Agent enrollment plan" });
     expect(plan).toHaveTextContent(/renewal is unavailable/i);
+    expect(within(plan).queryByRole("button", { name: "Set up a local agent channel" })).toBeNull();
     expect(plan).toHaveTextContent(/enable the verified-mtls renewal listener/i);
     expect(screen.queryByRole("button", { name: /mint one-time token/i })).not.toBeInTheDocument();
     expect(apiMock.createEnrollmentToken).not.toHaveBeenCalled();

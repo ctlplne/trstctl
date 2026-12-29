@@ -239,7 +239,17 @@ func TestServedSlackAppApprovesFromButtonsN8(t *testing.T) {
 
 	// Members link their Slack users by typing a one-time code into Slack.
 	for _, subject := range []string{"slack-reviewer@example.test", "slack-requester@example.test"} {
-		call(admin, http.MethodPut, "/api/v1/access/members/"+subject, "n8-member-"+subject, map[string]any{"display_name": subject, "roles": []string{"operator"}, "source": "manual"}, http.StatusOK)
+		member := func() (int, []byte) {
+			return secretsReqKey(t, h, http.MethodPut, "/api/v1/access/members/"+subject, admin, "n8-member-"+subject,
+				map[string]any{"display_name": subject, "roles": []string{"operator"}, "source": "manual", "reason": "joins the PKI team"})
+		}
+		if subject == "slack-reviewer@example.test" { // nobody could approve the first one
+			if status, body := member(); status != http.StatusOK {
+				t.Fatalf("first member = %d %s", status, body)
+			}
+			continue
+		}
+		afterASecondPerson(t, h.ts, member, seedScopedTokenSubject(t, h.store, h.tenant, "slack-reviewer@example.test", "access:write"))
 	}
 	link := func(token, slackUser string) {
 		t.Helper()
@@ -338,7 +348,7 @@ func TestServedSlackAppApprovesFromButtonsN8(t *testing.T) {
 		t.Fatalf("recorded Slack decision = %+v %v", message, err)
 	}
 	stand.mu.Lock()
-	updated := len(stand.updates) == 1 && strings.Contains(fmt.Sprint(stand.updates[0]["text"]), "approved by slack-reviewer@example.test")
+	updated := len(stand.updates) == 1 && strings.Contains(fmt.Sprint(stand.updates[0]["text"]), "slack-reviewer@example.test approved the request to issue n8-api.example.test (request ")
 	if updated {
 		decided, _ := json.Marshal(stand.updates[0]["blocks"])
 		updated = strings.HasSuffix(string(decided), `{"elements":[{"text":"Powered by trstctl","type":"mrkdwn"}],"type":"context"}]`)
@@ -435,7 +445,8 @@ func TestServedSlackAppApprovesFromButtonsN8(t *testing.T) {
 	stand.mu.Lock()
 	deniedText := fmt.Sprint(stand.updates[len(stand.updates)-1]["text"])
 	stand.mu.Unlock()
-	if !strings.Contains(deniedText, "denied by slack-reviewer@example.test: the change window is closed") {
+	if !strings.Contains(deniedText, "slack-reviewer@example.test denied the request to issue n8l2-api.example.test (request ") ||
+		!strings.HasSuffix(deniedText, "Reason: the change window is closed") {
 		t.Fatalf("the denied message reads %q", deniedText)
 	}
 

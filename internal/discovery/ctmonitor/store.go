@@ -6,11 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/ctlog"
 	"trstctl.com/trstctl/internal/notify"
+	"trstctl.com/trstctl/internal/oneline"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -44,11 +47,16 @@ func knownGoodKeys(e ctlog.Entry) (fingerprint, issuer, serial string) {
 	return e.FingerprintSHA256, e.Issuer, e.SerialHex
 }
 
+// UnexpectedNextStep is what to do about a certificate trstctl did not order.
+const UnexpectedNextStep = "Ask the owner of the name whether they ordered this certificate. If nobody did, revoke it at the " +
+	"issuer named here, find out how control of the name was proved, and allow only your own CAs with CAA records"
+
 // StoreAlerter raises CT findings onto the shared notification surface through
 // the outbox (AN-6): the alert is enqueued on notify.DestinationCTLog — the same
 // surface and Alert payload as expiration alerts — in its own transaction. The
-// idempotency key (log URL + entry index) lets at-least-once delivery collapse
-// to a single effect downstream (AN-5).
+// idempotency key names the certificate, not the log entry, so a certificate that several logs
+// hold, as a precertificate and as a certificate, raises one alert that names the logs, and
+// at-least-once delivery collapses to a single effect downstream (AN-5).
 type StoreAlerter struct {
 	store  *store.Store
 	outbox *orchestrator.Outbox
@@ -61,22 +69,35 @@ func NewStoreAlerter(s *store.Store, ob *orchestrator.Outbox) *StoreAlerter {
 
 // Raise enqueues an unexpected-issuance alert.
 func (a *StoreAlerter) Raise(ctx context.Context, tenantID string, f Finding) error {
-	payload, err := json.Marshal(notify.Alert{
+	alert := notify.Alert{
 		Kind:     notify.KindUnexpectedIssuance,
 		TenantID: tenantID,
 		Subject:  f.Subject,
 		Serial:   f.Serial,
 		NotAfter: f.NotAfter,
 		Severity: notify.AlertSeverityCritical,
-		Detail: fmt.Sprintf("unexpected certificate for watched domain %q in CT log %s (index %d, issuer %q)",
-			f.MatchedDomain, f.LogURL, f.Index, f.Issuer),
-	})
+		Detail: fmt.Sprintf("unexpected certificate for watched domain %q in %s (issuer %q). %s.",
+			f.MatchedDomain, logsPhrase(f), f.Issuer, UnexpectedNextStep),
+	}
+	// The watched name that matched is asked first, then every name in the certificate.
+	owners, err := a.store.OwnersOfNames(ctx, tenantID, append([]string{f.MatchedDomain}, f.DNSNames...))
 	if err != nil {
 		return err
 	}
-	idem := fmt.Sprintf("ct:%s:%d", f.LogURL, f.Index)
+	nameOwners(&alert, owners)
+	payload, err := json.Marshal(alert)
+	if err != nil {
+		return err
+	}
+	idem := "ct-cert:" + crypto.SHA256Hex([]byte(CertificateKey(f)))
 	return a.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		_, err := a.outbox.Enqueue(ctx, tx, orchestrator.Entry{
+		// The text names the logs seen so far, so a later sighting in another log is a different
+		// text under the same key. The first alert stands; the log must still move on.
+		queued, err := a.store.OutboxKeyQueuedTx(ctx, tx, tenantID, idem)
+		if err != nil || queued {
+			return err
+		}
+		_, err = a.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{
 			TenantID:       tenantID,
 			Destination:    notify.DestinationCTLog,
 			IdempotencyKey: idem,
@@ -84,6 +105,42 @@ func (a *StoreAlerter) Raise(ctx context.Context, tenantID string, f Finding) er
 		})
 		return err
 	})
+}
+
+// namedOwners is how many owners the text of an alarm names.
+const namedOwners = 10
+
+// nameOwners puts every owner whose name is in the certificate on the alarm.
+// They hear it on top of those who watch: whoever ordered the certificate chose
+// its names, and must not choose by them who is told.
+func nameOwners(alert *notify.Alert, owners []store.Owner) {
+	if len(owners) == 0 {
+		return
+	}
+	alert.OwnerID, alert.OwnerName, alert.OwnerEmail = owners[0].ID, owners[0].Name, owners[0].Email
+	names := make([]string, 0, namedOwners)
+	for i, owner := range owners {
+		if i > 0 {
+			alert.MoreOwnerIDs = append(alert.MoreOwnerIDs, owner.ID)
+		}
+		if i < namedOwners {
+			names = append(names, oneline.Text(owner.Name, 120))
+		}
+	}
+	list := strings.Join(names, ", ")
+	if more := len(owners) - len(names); more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
+	}
+	alert.Detail += " Owners of names in it: " + list + "."
+}
+
+// logsPhrase names the logs that hold the certificate: "CT log X (index 5)" for one, and the
+// list of logs for several.
+func logsPhrase(f Finding) string {
+	if len(f.Logs) <= 1 {
+		return fmt.Sprintf("CT log %s (index %d)", f.LogURL, f.Index)
+	}
+	return "CT logs " + strings.Join(f.Logs, ", ")
 }
 
 // StorePersistence adapts the certificate store to the Scheduler's Persistence

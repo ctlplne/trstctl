@@ -15,6 +15,7 @@ import (
 
 	guuid "github.com/google/uuid"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/policy"
 )
@@ -152,6 +153,7 @@ type liveLifecyclePolicy interface {
 	SetModuleResolver(policy.ModuleResolver)
 	BootModule() (string, policy.ModuleInfo)
 	ActiveModule(context.Context, string) (string, policy.ModuleInfo, error)
+	Complete(context.Context, policy.Input) (policy.Input, error)
 }
 
 //trstctl:mutation
@@ -196,6 +198,9 @@ func (a *API) createPolicyVersion(w http.ResponseWriter, r *http.Request) {
 		compileCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		_, info, module, err = live.PrepareModuleContext(compileCtx, req.Module)
+		if err == nil {
+			err = policy.CheckLifecyclePackage(module)
+		}
 		return policyVersionCompileError(err)
 	}, func(ctx context.Context, tenantID string) (int, any, error) {
 		state, err := a.policyVersions(ctx, tenantID)
@@ -299,6 +304,32 @@ func (a *API) listPolicyVersions(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, policyVersionListResponse{Items: items, Active: active, Counts: summary, Enforcement: posture})
 }
 
+// getPolicyVersion reads one version whole: an approver agrees to a text, not to
+// a digest of it.
+func (a *API) getPolicyVersion(w http.ResponseWriter, r *http.Request) {
+	tenantID, ok := a.tenant(r)
+	if !ok {
+		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	state, err := a.policyVersions(r.Context(), tenantID)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	rec := state.items[strings.TrimSpace(r.PathValue("id"))]
+	if rec == nil {
+		a.writeError(w, errStatus(http.StatusNotFound, "there is no rule version with this ID"))
+		return
+	}
+	out := *rec
+	if out.Module, err = a.policyVersionModuleText(r.Context(), rec); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeJSON(w, http.StatusOK, out)
+}
+
 //trstctl:mutation
 func (a *API) activatePolicyVersion(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
@@ -343,6 +374,9 @@ func (a *API) activatePolicyVersion(w http.ResponseWriter, r *http.Request) {
 		compileCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		_, info, module, err = live.PrepareModuleContext(compileCtx, text)
+		if err == nil {
+			err = policy.CheckLifecyclePackage(module)
+		}
 		if err != nil {
 			return policyVersionCompileError(err)
 		}
@@ -379,6 +413,10 @@ func (a *API) activatePolicyVersion(w http.ResponseWriter, r *http.Request) {
 		if evActor, ok := events.ActorFromContext(ctx); ok {
 			actor = evActor.Subject
 		}
+		decision, err := a.decidePolicyChange(ctx, tenantID, "activate", id, previousID, state, idempotencyKey, req.Reason, info, previousInfo)
+		if err != nil {
+			return 0, nil, err
+		}
 		payload, err := json.Marshal(policyVersionActivatedEvent{
 			ID: id, Kind: rec.Kind, Reason: req.Reason, EvidenceRefs: req.EvidenceRefs, ActivatedBy: actor,
 			PreviousID: payloadPreviousID, PreviousModule: previousModule, PreviousModuleSHA256: previousInfo.ModuleSHA256,
@@ -387,7 +425,7 @@ func (a *API) activatePolicyVersion(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		ev, err := a.appendPolicyVersionEvent(ctx, tenantID, policyVersionActivatedEventType, payload)
+		ev, err := a.appendRuleChange(ctx, tenantID, policyVersionActivatedEventType, payload, decision)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -450,6 +488,9 @@ func (a *API) rollbackPolicyVersion(w http.ResponseWriter, r *http.Request) {
 		compileCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		_, info, module, err = live.PrepareModuleContext(compileCtx, previousModule)
+		if err == nil {
+			err = policy.CheckLifecyclePackage(module)
+		}
 		if err != nil {
 			return policyVersionCompileError(err)
 		}
@@ -474,6 +515,10 @@ func (a *API) rollbackPolicyVersion(w http.ResponseWriter, r *http.Request) {
 		if evActor, ok := events.ActorFromContext(ctx); ok {
 			actor = evActor.Subject
 		}
+		decision, err := a.decidePolicyChange(ctx, tenantID, "rollback", id, id, state, idempotencyKey, req.Reason, info, policy.ModuleInfo{ModuleSHA256: rec.ModuleSHA256})
+		if err != nil {
+			return 0, nil, err
+		}
 		payload, err := json.Marshal(policyVersionRolledBackEvent{
 			ID: id, Kind: rec.Kind, Reason: req.Reason, EvidenceRefs: req.EvidenceRefs, RolledBackBy: actor,
 			RollbackToID: rollbackToID, RollbackToModule: module, RollbackToModuleSHA256: info.ModuleSHA256,
@@ -482,7 +527,7 @@ func (a *API) rollbackPolicyVersion(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		ev, err := a.appendPolicyVersionEvent(ctx, tenantID, policyVersionRolledBackEventType, payload)
+		ev, err := a.appendRuleChange(ctx, tenantID, policyVersionRolledBackEventType, payload, decision)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -506,6 +551,16 @@ func (a *API) liveLifecyclePolicy() (liveLifecyclePolicy, bool) {
 }
 
 func (a *API) appendPolicyVersionEvent(ctx context.Context, tenantID, eventType string, payload []byte) (events.Event, error) {
+	if eventType != policyVersionAuthoredEventType {
+		return events.Event{}, errStatus(http.StatusForbidden, "this rule change has no decision")
+	}
+	return a.writePolicyVersionEvent(ctx, tenantID, eventType, payload)
+}
+
+func (a *API) writePolicyVersionEvent(ctx context.Context, tenantID, eventType string, payload []byte) (events.Event, error) {
+	if err := authz.MayWrite(ctx, tenantID, "the policy"); err != nil {
+		return events.Event{}, err
+	}
 	if a.log == nil {
 		return events.Event{}, errStatus(http.StatusServiceUnavailable, "policy version event log is not configured")
 	}
@@ -550,7 +605,7 @@ func (a *API) policyVersions(ctx context.Context, tenantID string) (*policyVersi
 						if from < scope.first {
 							from = scope.first
 						}
-						return a.log.ReplayTenantTypesThrough(ctx, tenantID, from, through,
+						return a.log.ReplayTenantTailThrough(ctx, tenantID, from, through,
 							[]string{policyVersionAuthoredEventType, policyVersionActivatedEventType, policyVersionRolledBackEventType}, visit)
 					},
 					Fold: func(state **policyVersionState, ev events.Event) error {
@@ -572,7 +627,7 @@ func (a *API) replayPolicyVersions(ctx context.Context, tenantID string, first u
 	if err != nil {
 		return nil, 0, err
 	}
-	err = a.log.ReplayTenantTypesThrough(ctx, tenantID, first, through,
+	err = a.log.ReplayTenantTailThrough(ctx, tenantID, first, through,
 		[]string{policyVersionAuthoredEventType, policyVersionActivatedEventType, policyVersionRolledBackEventType}, func(ev events.Event) error {
 			return foldPolicyVersionEvent(state, tenantID, ev)
 		})
@@ -1034,3 +1089,41 @@ func policyVersionCompileError(err error) error {
 	}
 	return errStatusFrom(http.StatusBadRequest, err)
 }
+
+// decidePolicyChange records, and where a second person decides first asks for, one change of
+// the rule that decides certificate requests.
+func (a *API) decidePolicyChange(ctx context.Context, tenantID, action, id, activeID string, state *policyVersionState, command, reason string, to, from policy.ModuleInfo) (ruleDecision, error) {
+	since := ""
+	if active := state.items[activeID]; active != nil && active.UpdatedAt != nil {
+		since = active.UpdatedAt.UTC().Format(time.RFC3339Nano)
+	}
+	verb := "Activate"
+	if action == "rollback" {
+		verb = "Go back from"
+	}
+	return ruleDecision{versionID: id}, a.decideGovernanceChange(ctx, tenantID, changeRequester(ctx), command, governedChange{
+		Change: "policy." + action, ResourceKind: "policy_version", Action: action, ResourceID: id,
+		Name: "certificate request rule " + id, From: from.ModuleSHA256 + "@" + since, Reason: reason,
+		Statement: []string{
+			fmt.Sprintf("%s rule version %s.", verb, id),
+			fmt.Sprintf("Every certificate request is then decided by the rule %s instead of %s.", shortDigest(to.ModuleSHA256), shortDigest(from.ModuleSHA256)),
+		},
+	})
+}
+
+// ruleDecision is the decision about one activation or rollback of a rule. Only
+// decidePolicyChange makes one, and without it no such event is written.
+type ruleDecision struct{ versionID string }
+
+// appendRuleChange writes the event that changes which rule is in force.
+func (a *API) appendRuleChange(ctx context.Context, tenantID, eventType string, payload []byte, decision ruleDecision) (events.Event, error) {
+	var changed struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(payload, &changed); err != nil || decision.versionID == "" || changed.ID != decision.versionID {
+		return events.Event{}, errStatus(http.StatusForbidden, "this rule change has no decision")
+	}
+	return a.writePolicyVersionEvent(ctx, tenantID, eventType, payload)
+}
+
+func shortDigest(sha256 string) string { return "sha256:" + sha256[:min(12, len(sha256))] }

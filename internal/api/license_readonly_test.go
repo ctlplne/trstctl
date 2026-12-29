@@ -65,14 +65,24 @@ func TestAUD56ExpiredLicenseKeepsLicensedReadsAndRefusesLicensedMutations(t *tes
 
 func expiredLicenseManager(t *testing.T) *license.Manager {
 	t.Helper()
+	manager := signedLicenseManager(t, license.TierEnterprise, -60*24*time.Hour)
+	if manager.State() != license.StateReadOnly {
+		t.Fatalf("test fixture state = %s, want read_only", manager.State())
+	}
+	return manager
+}
+
+// signedLicenseManager loads a license of tier that ends after expiresIn.
+func signedLicenseManager(t *testing.T, tier license.Tier, expiresIn time.Duration) *license.Manager {
+	t.Helper()
 	privateKey, publicKey, err := crypto.GenerateEd25519KeyPEM()
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	raw, err := license.Sign(license.Claims{
-		V: license.LicenseVersion, DeploymentEntitlement: licensetest.Entitlement(), ID: "lic_aud56_expired", Customer: "Acme Robotics", Tier: license.TierEnterprise,
-		IssuedAt: now.Add(-90 * 24 * time.Hour), ExpiresAt: now.Add(-60 * 24 * time.Hour),
+		V: license.LicenseVersion, DeploymentEntitlement: licensetest.Entitlement(), ID: "lic_aud56_expired", Customer: "Acme Robotics", Tier: tier,
+		IssuedAt: now.Add(-90 * 24 * time.Hour), ExpiresAt: now.Add(expiresIn),
 	}, privateKey)
 	if err != nil {
 		t.Fatal(err)
@@ -84,9 +94,6 @@ func expiredLicenseManager(t *testing.T) *license.Manager {
 	manager, err := license.Load(path, [][]byte{publicKey})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if manager.State() != license.StateReadOnly {
-		t.Fatalf("test fixture state = %s, want read_only", manager.State())
 	}
 	return manager
 }

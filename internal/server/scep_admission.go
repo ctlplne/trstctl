@@ -43,7 +43,7 @@ func (sp *servedProtocols) scepSourceAdmissionWithLimits(next http.Handler, sour
 			writeSCEPRateLimit(w, wait)
 			return
 		}
-		source := crypto.SHA256Hex([]byte(netsec.ClientIP(r)))
+		source := crypto.SHA256Hex([]byte(netsec.ClientLimiterKey(r)))
 		allowed, wait, err = sp.scepRateStore.RateLimitTakeSCEPSource(r.Context(), sp.scepTenant,
 			source, sourceLimit, time.Minute)
 		if err != nil {

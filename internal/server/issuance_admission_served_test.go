@@ -100,16 +100,17 @@ func TestServedIdentityIssuanceIsRefusedUpFrontWhenTheProfileForbidsTheAPI(t *te
 
 	// The transition pins the profile revision it admitted, so a later edit
 	// cannot strand queued work; what can still refuse at the mint is a check
-	// that needs the key. That refusal is a definite no-effect, and it does not
-	// open the tenant's circuit for the issuance that follows it.
+	// that needs a key the control plane generates itself. That refusal is a
+	// definite no-effect, and it does not open the tenant's circuit for the
+	// issuance that follows it.
 	storeServerTestProfile(t, h.store, h.tenant, "acme-only", profile.CertificateProfile{
 		Name: "acme-only", MaxValidity: profile.Duration(2160 * time.Hour), AllowedProtocols: []string{"acme", "api"},
 		AllowedKeyAlgorithms: []string{"RSA"},
 	})
-	ecID, ecCSR := identityWithCSR("ecdsa-refused.example.test")
+	ecID, _ := identityWithCSR("ecdsa-refused.example.test")
 	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/identities/"+ecID+"/transitions", tok, "issue-ecdsa",
-		map[string]any{"to": "issued", "reason": "requester key", "subject_csr_pem": ecCSR}); status != http.StatusOK {
-		t.Fatalf("issue an ECDSA request under an RSA-only profile = %d %s, want it admitted (the key is checked at the mint)", status, body)
+		map[string]any{"to": "issued", "reason": "control plane key"}); status != http.StatusOK {
+		t.Fatalf("issue with no request under an RSA-only profile = %d %s, want it admitted (the generated key is checked at the mint)", status, body)
 	}
 	pending := pendingServedOutboxByDestination(t, h, "ca.issue")
 	message := orchestrator.Message{ID: pending.ID, TenantID: h.tenant, Destination: pending.Destination, Payload: pending.Payload, IdempotencyKey: pending.IdempotencyKey}

@@ -14,6 +14,50 @@ import (
 	"trstctl.com/trstctl/internal/projections"
 )
 
+func TestServedOwnerReviewBindsOperatorBeforeSaveAndReplay(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	const base = "/api/v1/owners"
+	admin := seedScopedTokenSubject(t, h.store, h.tenant, "reviewer@lab.example", "owners:write", "owners:read")
+	review := map[string]string{"X-Trstctl-Expected-Subject": "reviewer%40lab.example"}
+	verify := func(method, path, key string, body map[string]any, status int) []byte {
+		t.Helper()
+		review["Idempotency-Key"] = key
+		check := func(subject string, want int) []byte {
+			t.Helper()
+			review["X-Trstctl-Expected-Subject"] = subject
+			code, b := servedMutationRequestWithHeaders(t, h, method, path, admin, review, body)
+			if code != want {
+				t.Fatalf("%s: got HTTP %d, want %d", key, code, want)
+			}
+			return b
+		}
+		check("someone-else", http.StatusConflict)
+		check("bad%ZZ", http.StatusBadRequest)
+		const reviewer = "reviewer%40lab.example"
+		receipt := check(reviewer, status)
+		check("someone-else", http.StatusConflict)
+		if string(check(reviewer, status)) != string(receipt) {
+			t.Fatalf("%s replay changed the receipt", key)
+		}
+		return receipt
+	}
+	payload := map[string]any{"name": "Device operator", "kind": "user", "application_id": "devices", "environment": "test"}
+	var person struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(verify(http.MethodPost, base, "contact-add", payload, http.StatusCreated), &person); err != nil || person.ID == "" {
+		t.Fatalf("missing contact: %v", err)
+	}
+	path := base + "/" + person.ID
+	payload["environment"] = "production"
+	verify(http.MethodPut, path, "contact-update", payload, http.StatusOK)
+	verify(http.MethodPost, path+"/attest", "contact-attest", map[string]any{}, http.StatusOK)
+	stored, err := h.store.GetOwner(t.Context(), h.tenant, person.ID)
+	if err != nil || stored.Environment != "production" || !stored.OwnershipAttested() || stored.OwnershipVerifiedBy != "reviewer@lab.example" {
+		t.Fatalf("unexpected confirmation: %v", err)
+	}
+}
+
 func TestServedBulkOwnerAssignmentChangesOnlyTheSelectedCertificateRows(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	const base = "/api/v1/switching/imports"
@@ -74,6 +118,39 @@ func TestServedBulkOwnerAssignmentChangesOnlyTheSelectedCertificateRows(t *testi
 		if err != nil || cert.OwnerID == nil || *cert.OwnerID != owner || cert.IssuanceEventID != "" {
 			t.Fatalf("replayed ownership or observed certificate provenance changed: %v", err)
 		}
+	}
+}
+
+// A certificate is named by the ID that the certificate list shows, or as
+// certificate/<id>.
+func TestServedOwnerAssignmentAcceptsTheBareCertificateID(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	const base = "/api/v1/switching/imports"
+	admin := seedScopedTokenSubject(t, h.store, h.tenant, "estate-importer", "certs:write", "certs:read", "owners:write")
+	owner := servedCreateID(t, h, admin, "bare-owner", "/api/v1/owners", map[string]any{"kind": "team", "name": "Payments"})
+	fingerprint := strings.Repeat("c3", 32)
+	input := map[string]any{"name": "Bare ID inventory", "export": "fingerprint_sha256,common_name\n" + fingerprint + ",bare.example.test\n"}
+	code, body := doBearer(t, h.ts, http.MethodPost, base+"/preview", admin, "", input)
+	var preview struct{ Digest string }
+	if code != http.StatusOK || json.Unmarshal(body, &preview) != nil || preview.Digest == "" {
+		t.Fatalf("estate preview HTTP %d", code)
+	}
+	input["preview_digest"] = preview.Digest
+	if code, _ = doBearer(t, h.ts, http.MethodPost, base, admin, "bare-import", input); code != http.StatusCreated {
+		t.Fatalf("estate import HTTP %d", code)
+	}
+	applySwitchingImportsPass(t, h, t.Context())
+	cert, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, fingerprint)
+	if err != nil || cert.OwnerID != nil {
+		t.Fatalf("expected an observed certificate with no owner: %v", err)
+	}
+	cmd := map[string]any{"owner_id": owner, "reason": "Payments operates the listener.", "inventory_ids": []string{cert.ID}}
+	if code, body = doBearer(t, h.ts, http.MethodPost, "/api/v1/ownership/assignments", admin, "bare-id", cmd); code != http.StatusOK {
+		t.Fatalf("assignment by the bare certificate ID HTTP %d %s", code, body)
+	}
+	assigned, err := h.store.GetCertificateByFingerprint(t.Context(), h.tenant, fingerprint)
+	if err != nil || assigned.OwnerID == nil || *assigned.OwnerID != owner {
+		t.Fatalf("the certificate was not assigned: %v", err)
 	}
 }
 

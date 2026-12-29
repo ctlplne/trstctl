@@ -258,8 +258,14 @@ func (a *API) operationChain(r *http.Request, tenantID string, row store.Operati
 func (a *API) operationActions(r *http.Request, tenantID string, row store.OperationLedgerRow, item operationLedgerItem) ([]operationAction, error) {
 	actions := []operationAction{}
 	targetID, identityStatus, rotationRunID := "", "", ""
+	undelivered := false
 	if row.SubjectID != "" && (row.Source == "connector_delivery" || row.Source == "certificate_rotation") {
 		identity, err := a.store.GetIdentity(r.Context(), tenantID, row.SubjectID)
+		if err == nil && identity.Status == "issued" {
+			if undelivered, err = a.store.DeliveryFailedSite(r.Context(), tenantID, identity.ID); err != nil {
+				return nil, err
+			}
+		}
 		if err != nil && !store.IsNotFound(err) {
 			return nil, err
 		}
@@ -282,7 +288,9 @@ func (a *API) operationActions(r *http.Request, tenantID string, row store.Opera
 		switch {
 		case !failed:
 			retry.Reason = "the delivery did not fail"
-		case identityStatus == "issued":
+		case identityStatus == "issued" && (!undelivered || rotationRunID != "" || targetID == ""):
+			// A first delivery that failed is renewed like any other. A
+			// replacement that a rotation waits for is not.
 			reason, err := a.issuedDeliveryRecoveryReason(r, tenantID, row, rotationRunID)
 			if err != nil {
 				return nil, err
@@ -290,7 +298,7 @@ func (a *API) operationActions(r *http.Request, tenantID string, row store.Opera
 			retry.Reason = reason
 		case targetID == "":
 			retry.Reason = "the identity is no longer bound to a destination"
-		case identityStatus == "deployed" || identityStatus == "renewal_failed":
+		case identityStatus == "issued" || identityStatus == "deployed" || identityStatus == "renewal_failed":
 			// A delivery can't be repeated: no private key is kept to deliver
 			// again. The retry renews through the bound issuer and delivers the
 			// new certificate (A245-L4).

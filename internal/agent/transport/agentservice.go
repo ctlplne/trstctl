@@ -27,9 +27,12 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
+	"trstctl.com/trstctl/internal/agentupgrade"
 	"trstctl.com/trstctl/internal/sshtrustrollout"
 
 	"google.golang.org/grpc"
@@ -79,6 +82,9 @@ const agentCapabilitiesValue = AgentCapabilityHeartbeat + "," + AgentCapabilityR
 // client-certificate SPIFFE SAN (AN-1), so an agent cannot claim another tenant's
 // scope by setting a field.
 type HeartbeatRequest struct {
+	// WorkloadEntries is sent by an agent that serves the Workload API: the set
+	// of entries it has taken. Nil means it serves none, or predates the field.
+	WorkloadEntries *WorkloadEntriesReport `json:"workload_entries,omitempty"`
 	// AgentID is the agent's stable identifier (its certificate common name today).
 	AgentID string `json:"agent_id"`
 	// Version is the agent build version, recorded for fleet/compat visibility.
@@ -121,10 +127,63 @@ type HeartbeatRequest struct {
 	// (A194). The control plane records how far it is from its own clock and
 	// warns past a threshold; the agent still times renewal by its own clock.
 	AgentTimeUnixMilli int64 `json:"agent_time_unix_ms,omitempty"`
+	// ManagedFiles is what this agent finds in the certificate and key files it
+	// installed itself. Nil means an older agent, or one that manages none yet.
+	ManagedFiles *ManagedFilesReport `json:"managed_files,omitempty"`
 }
+
+// ManagedFilesReport names the installed files that are no longer what the agent
+// left there after its last delivery. It never carries any content of a file.
+type ManagedFilesReport struct {
+	Watched int                 `json:"watched"`
+	Changed []ManagedFileChange `json:"changed,omitempty"`
+}
+
+// The ways a managed file differs from what the agent left there.
+const (
+	ManagedFileMissing    = "missing"
+	ManagedFileContent    = "content"
+	ManagedFileMode       = "mode"
+	ManagedFileOwner      = "owner"
+	ManagedFileType       = "not_a_file"
+	ManagedFileUnreadable = "unreadable"
+)
+
+// ManagedFileChange is one installed file that differs.
+type ManagedFileChange struct {
+	Path        string    `json:"path"`
+	TargetID    string    `json:"target_id"`
+	Connector   string    `json:"connector"`
+	DeliveredAt time.Time `json:"delivered_at"`
+	// Fingerprint is that of the certificate the delivery installed.
+	Fingerprint string   `json:"fingerprint"`
+	PrivateKey  bool     `json:"private_key,omitempty"`
+	Differences []string `json:"differences"`
+	Mode        uint32   `json:"mode,omitempty"`
+	WantMode    uint32   `json:"want_mode,omitempty"`
+	// CanRestore says that this host still holds the delivered certificate and
+	// key, so the same delivery can be written again.
+	CanRestore bool `json:"can_restore,omitempty"`
+}
+
+// ManagedFileRelease names one delivery of one file that somebody else looks
+// after from now on.
+type ManagedFileRelease struct {
+	Path        string    `json:"path"`
+	DeliveredAt time.Time `json:"delivered_at"`
+}
+
+// UpgradeReport and UpgradeOutcome are an agent's account of its upgrades.
+type (
+	UpgradeReport  = agentupgrade.Report
+	UpgradeOutcome = agentupgrade.Outcome
+)
 
 // ExecutorReport is one agent process's executor census.
 type ExecutorReport struct {
+	// Upgrade says whether this machine can be upgraded, and what became of the
+	// latest upgrade. Nil means an older agent that cannot say.
+	Upgrade  *UpgradeReport             `json:"upgrade,omitempty"`
 	SSHTrust *sshtrustrollout.Readiness `json:"ssh_trust,omitempty"`
 	// Version is the agent build version the census belongs to.
 	Version string `json:"version"`
@@ -142,6 +201,10 @@ type ExecutorReport struct {
 	// them wait on a claim that never comes. Empty when the profile loaded or
 	// none was configured.
 	HostProfileError string `json:"host_profile_error,omitempty"`
+	// HostRoots are the folders this host's exec profile lets the agent write in. They are a fact
+	// about the host that the control plane shows and checks a destination against; they grant
+	// nothing, and the host's own profile still decides every write.
+	HostRoots []string `json:"host_roots,omitempty"`
 	// PendingReportError is why this agent has paused job claims (B13-R1): it
 	// holds a pending job report it cannot send under its current registration
 	// (sealed under another registration or server trust, without its sealing
@@ -149,6 +212,10 @@ type ExecutorReport struct {
 	// work bound to it by name instead of letting it wait on a claim that never
 	// comes. Empty while claims run.
 	PendingReportError string `json:"pending_report_error,omitempty"`
+	// SetAsideReport tells that this agent set a job report aside because the
+	// control plane kept refusing it. The agent goes on claiming work. Nil
+	// while it has set none aside since it started.
+	SetAsideReport *ReportSetAside `json:"set_aside_report,omitempty"`
 	// RelayCABundle is the --relay-ca-bundle actually in force on this relay
 	// (A86): its digest, when it was loaded, and the last reload error if the
 	// operator's latest replacement was unusable. Nil when no bundle is set.
@@ -158,6 +225,16 @@ type ExecutorReport struct {
 	// none is set (then only the always-refused ranges are refused). Nil when
 	// the agent claims no relay jobs.
 	RelayEgress *RelayEgressReport `json:"relay_egress,omitempty"`
+}
+
+// ReportSetAside names a job report that an agent set aside, intact and unsent.
+// It holds only numbers, a time and the name of the file in the agent's own
+// report folder, never anything the report says.
+type ReportSetAside struct {
+	JobID   int64  `json:"job_id"`
+	Attempt int    `json:"attempt"`
+	AtUnix  int64  `json:"at_unix"`
+	File    string `json:"file"`
 }
 
 // RelayEgressReport is a relay's own account of its job-connection egress
@@ -220,6 +297,30 @@ type HeartbeatResponse struct {
 	// ClockSkewWarning says the agent's clock reading is further from the
 	// control plane's than the configured warning threshold (A194).
 	ClockSkewWarning bool `json:"clock_skew_warning,omitempty"`
+	// Workload is the set of entries the agent may serve now, sent when it
+	// differs from the one the agent reported. The agent stops serving every
+	// identity that is not in it, or whose digest changed.
+	Workload *WorkloadEntries `json:"workload,omitempty"`
+	// ReleaseFiles are installed files an operator handed over: the agent stops
+	// watching them until it delivers to them again.
+	ReleaseFiles []ManagedFileRelease `json:"release_files,omitempty"`
+}
+
+// WorkloadEntriesReport is what an agent says about the entries it has taken.
+type WorkloadEntriesReport struct {
+	Applied string `json:"applied,omitempty"`
+}
+
+// WorkloadEntries is the set of entries a host agent may serve.
+type WorkloadEntries struct {
+	Digest  string          `json:"digest"`
+	Entries []WorkloadEntry `json:"entries,omitempty"`
+}
+
+// WorkloadEntry is one identity and the digest of the terms it is served on.
+type WorkloadEntry struct {
+	SPIFFEID string `json:"spiffe_id"`
+	Digest   string `json:"digest"`
 }
 
 // RenewRequest carries the agent's rotation CSR (DER) for its own client
@@ -294,13 +395,15 @@ type AgentServiceServer interface {
 // agentServiceName / method names are the gRPC routing identifiers. They are fixed
 // strings the client and server both use; changing them is a wire-breaking change.
 const (
-	agentServiceName            = "trstctl.agent.v1.AgentService"
-	methodHeartbeat             = "Heartbeat"
-	methodRenew                 = "Renew"
-	methodInventory             = "ReportInventory"
-	methodKubernetesPosture     = "ReportKubernetesPosture"
-	fullMethodHeartbeat         = "/" + agentServiceName + "/" + methodHeartbeat
-	fullMethodRenew             = "/" + agentServiceName + "/" + methodRenew
+	agentServiceName        = "trstctl.agent.v1.AgentService"
+	methodHeartbeat         = "Heartbeat"
+	methodRenew             = "Renew"
+	methodInventory         = "ReportInventory"
+	methodKubernetesPosture = "ReportKubernetesPosture"
+	fullMethodHeartbeat     = "/" + agentServiceName + "/" + methodHeartbeat
+	fullMethodRenew         = "/" + agentServiceName + "/" + methodRenew
+	// FullMethodRenew is the one call an agent with an expired certificate may make.
+	FullMethodRenew             = fullMethodRenew
 	fullMethodInventory         = "/" + agentServiceName + "/" + methodInventory
 	fullMethodKubernetesPosture = "/" + agentServiceName + "/" + methodKubernetesPosture
 )
@@ -493,12 +596,60 @@ func (c *AgentClient) withProtocolCapabilities(ctx context.Context, capabilities
 }
 
 // Heartbeat sends one steady-state beat and returns the server's acknowledgment.
+// A throttled beat returns a *ThrottledError carrying the delay the control
+// plane asked for.
 func (c *AgentClient) Heartbeat(ctx context.Context, req *HeartbeatRequest) (*HeartbeatResponse, error) {
 	out := new(HeartbeatResponse)
-	if err := c.cc.Invoke(c.withProtocol(ctx), fullMethodHeartbeat, req, out, grpc.CallContentSubtype(AgentCodecName)); err != nil {
+	var header, trailer metadata.MD
+	if err := c.cc.Invoke(c.withProtocol(ctx), fullMethodHeartbeat, req, out, grpc.CallContentSubtype(AgentCodecName),
+		grpc.Header(&header), grpc.Trailer(&trailer)); err != nil {
+		if status.Code(err) == codes.ResourceExhausted {
+			if wait := retryAfterFrom(header, trailer); wait > 0 {
+				return nil, &ThrottledError{Err: err, Delay: wait}
+			}
+		}
 		return nil, err
 	}
 	return out, nil
+}
+
+// maxRetryAfter bounds how long a server's retry-after can hold an agent back.
+const maxRetryAfter = time.Hour
+
+// ThrottledError is a refusal that names how long the control plane asked the
+// agent to wait before its next call.
+type ThrottledError struct {
+	Err   error
+	Delay time.Duration
+}
+
+func (e *ThrottledError) Error() string { return e.Err.Error() }
+func (e *ThrottledError) Unwrap() error { return e.Err }
+
+// RetryAfter is the delay a throttled call asked for, or zero.
+func RetryAfter(err error) time.Duration {
+	var throttled *ThrottledError
+	if errors.As(err, &throttled) {
+		return throttled.Delay
+	}
+	return 0
+}
+
+func retryAfterFrom(sets ...metadata.MD) time.Duration {
+	for _, md := range sets {
+		for _, value := range md.Get("retry-after") {
+			seconds, err := strconv.Atoi(strings.TrimSpace(value))
+			if err != nil || seconds <= 0 {
+				continue
+			}
+			wait := time.Duration(seconds) * time.Second
+			if wait > maxRetryAfter {
+				wait = maxRetryAfter
+			}
+			return wait
+		}
+	}
+	return 0
 }
 
 // Renew submits the agent's rotation CSR and returns the freshly minted chain.
@@ -663,6 +814,26 @@ type ReportJobResultRequest struct {
 	// keepalive would put the agent's key on the hot path of every heartbeat for
 	// no evidentiary gain.
 	Signature []byte `json:"signature,omitempty"`
+
+	// signedDetail is the digest of the detail that the agent signed, on a copy
+	// whose detail the server changed. It does not travel.
+	signedDetail string
+}
+
+// WithDetail is a copy of the request with another detail, for a part of it that the server
+// took out to record on its own. The copy still commits to the detail that the agent signed.
+func (r *ReportJobResultRequest) WithDetail(detail string) *ReportJobResultRequest {
+	out := *r
+	out.signedDetail, out.Detail = r.SignedDetailDigest(), detail
+	return &out
+}
+
+// SignedDetailDigest is the digest of the detail as the agent signed it.
+func (r *ReportJobResultRequest) SignedDetailDigest() string {
+	if r.signedDetail != "" {
+		return r.signedDetail
+	}
+	return DetailDigest(r.Detail)
 }
 
 // SignedReport builds a signed terminal report for a claimed job.
@@ -879,6 +1050,10 @@ type FetchWorkloadSVIDRequest struct {
 	Selectors []string `json:"selectors,omitempty"`
 	// Audience requests JWT-SVIDs instead of X.509-SVIDs when non-empty.
 	Audience []string `json:"audience,omitempty"`
+	// JWTBundle asks for the trust domain's JWT signing keys and nothing else. They are public,
+	// so the request carries no key and no selectors. An older control plane refuses it for the
+	// missing key, which the agent reports to the workload as not served.
+	JWTBundle bool `json:"jwt_bundle,omitempty"`
 }
 
 // FetchWorkloadSVIDResponse returns the issued SVIDs and the trust bundle.
@@ -887,6 +1062,11 @@ type FetchWorkloadSVIDResponse struct {
 	JWTSVIDs  []WorkloadJWTSVID  `json:"jwt_svids,omitempty"`
 	// Bundle is the trust domain's X.509 authorities, DER-encoded.
 	Bundle [][]byte `json:"bundle,omitempty"`
+	// JWTBundle is the trust domain's JWT signing keys as a JWKS document, answering a
+	// request that set JWTBundle.
+	JWTBundle []byte `json:"jwt_bundle,omitempty"`
+	// TrustDomain names the trust domain that JWTBundle belongs to.
+	TrustDomain string `json:"trust_domain,omitempty"`
 }
 
 // WorkloadX509SVID is one issued X.509-SVID.
@@ -941,6 +1121,12 @@ type SignJobCSRRequest struct {
 	// signing and keeps it as the certificate's custody evidence. It holds
 	// public data only.
 	KeyAttestation []byte `json:"key_attestation,omitempty"`
+	// HeldKeyProof answers a job's held_key demand: the certificate the host reported
+	// and a signature its key made. It holds public data only.
+	HeldKeyProof *HeldKeyProof `json:"held_key_proof,omitempty"`
+	// KeyCopies go with the CSR of a key home in an ordered rollout: the new
+	// private key, sealed once for each recipient that the job names.
+	KeyCopies []SealedKeyCopy `json:"key_copies,omitempty"`
 }
 
 // MaxKeyAttestationBytes bounds a SignJobCSR key attestation.

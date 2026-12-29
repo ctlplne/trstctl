@@ -15,14 +15,12 @@ import (
 // regular replay path, including exclusion of the caller's own operation.
 func (s *Store) ProjectionReplayNeedsHistory(ctx context.Context, tenantID, eventID string) (bool, error) {
 	var needed bool
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT
+	err := s.tenantQueryRow(ctx, tenantID, `SELECT
 		    EXISTS (SELECT 1 FROM application_secret_rewrap_gates
 		             WHERE tenant_id=$1 AND (rewrap_in_progress OR generation<>0))
 		    OR EXISTS (SELECT 1 FROM trstctl_recovery.restore_activity_tokens
 		                WHERE tenant_id=$1 AND event_id=$2 AND activity_kind='projection'
-		                  AND lane='command-apply' AND phase='started')`, tenantID, eventID).Scan(&needed)
-	})
+		                  AND lane='command-apply' AND phase='started')`, []any{tenantID, eventID}, func(row pgx.Row) error { return row.Scan(&needed) })
 	return needed, err
 }
 

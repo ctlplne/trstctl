@@ -799,8 +799,8 @@ func TestRestoreActivitySettlesProvenNoEffect(t *testing.T) {
 	const operation = "49900000-0000-4000-8000-000000000027"
 	cause := errors.New("the operation refused before any effect")
 	if err := s.WithRestoreActivity(ctx, tenant, operation, "maintenance", "no-effect-proof",
-		func(context.Context) error { return store.RestoreActivityNoEffect(cause) }); !errors.Is(err, cause) {
-		t.Fatalf("no-effect cause = %v", err)
+		func(context.Context) error { return store.RestoreActivityNoEffect(cause) }); err != cause { //nolint:errorlint // callers compare a lost log position exactly
+		t.Fatalf("no-effect cause = %#v, want the callback's own error unwrapped", err)
 	}
 	var started bool
 	if err := s.SystemPool().QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM trstctl_recovery.restore_activity_tokens

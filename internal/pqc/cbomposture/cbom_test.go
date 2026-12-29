@@ -92,10 +92,10 @@ func TestCBOMClassifyKeyRecognizesPostQuantumFamilies(t *testing.T) {
 	}
 }
 
-// TestProgressCountsLicensedFutureReady proves the served rollup moves off zero
-// once the licensed posture is installed: a mixed classical + post-quantum
+// TestProgressCountsPostQuantumFutureReady proves the served rollup moves off zero
+// once the post-quantum posture is installed: a mixed classical + post-quantum
 // estate reports the post-quantum share as migrated.
-func TestProgressCountsLicensedFutureReady(t *testing.T) {
+func TestProgressCountsPostQuantumFutureReady(t *testing.T) {
 	cbom.InstallLicensedPosture(CBOMTargetFor, CBOMClassifyKey)
 
 	policy := cbom.DefaultPolicy()
@@ -116,7 +116,7 @@ func TestProgressCountsLicensedFutureReady(t *testing.T) {
 	if p.PercentMigrated != 25 {
 		t.Fatalf("PercentMigrated = %v, want 25", p.PercentMigrated)
 	}
-	// The licensed classifier ran at Classified time: only the classical RSA
+	// The post-quantum classifier ran at Classified time: only the classical RSA
 	// key is quantum-vulnerable; the ML-DSA and hybrid keys are not.
 	if p.QuantumVulnerableAssets != 1 {
 		t.Fatalf("QuantumVulnerableAssets = %d, want 1", p.QuantumVulnerableAssets)

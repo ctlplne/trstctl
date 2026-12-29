@@ -124,7 +124,7 @@ func TestServedMCPToolsAnswerWithSchemaValidFindingsA184(t *testing.T) {
 	requested := mcpGateIdentity(t, h, "evidence-issue", orchestrator.StateRequested)
 
 	token := seedScopedToken(t, h.store, h.tenant, "graph:read", "certs:read", "certs:issue", "identities:read", "identities:write",
-		"discovery:read", "nhi:read", "risk:read", "audit:read", "owners:read")
+		"discovery:read", "nhi:read", "risk:read", "audit:read", "owners:read", "access:read")
 	status, body := aiReq(t, h, http.MethodGet, "/api/v1/mcp/tools", token, nil)
 	var listed struct {
 		Tools        []string          `json:"tools"`
@@ -169,7 +169,7 @@ func TestServedMCPToolsAnswerWithSchemaValidFindingsA184(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		{"query_credentials", map[string]any{"subject": "mcp-evidence"}},
+		{"query_credentials", map[string]any{"subject": requested.Name}},
 		{"get_blast_radius", map[string]any{"subject": "mcp-evidence"}},
 		{"explain_incident", map[string]any{"subject": "mcp-evidence"}},
 		{"compliance_status", map[string]any{"subject": "mcp-evidence"}},

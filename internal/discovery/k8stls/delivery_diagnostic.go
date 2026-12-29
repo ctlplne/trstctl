@@ -5,6 +5,7 @@ package k8stls
 const (
 	ListenerVerificationFailure = "the cluster agent wrote the Secret, but the listener at verify_address did not serve the new certificate"
 	IdentityOwnerMismatch       = "this resource's identity belongs to another owner; set owner_id back to that owner or retire the identity"
+	PlaceNeedsSecondPerson      = "a rule protects this resource's certificate, so it goes to another cluster agent or Secret only when a second person agrees: save the new settings of the destination, which starts with k8s:, under Connectors, and run the source again after the approval"
 	OwnerIncomplete             = "owner_application_model_is_incomplete"
 	OwnerChanged                = "owner_application_model_changed_after_attestation"
 	SigningValidityRefused      = "signing: the host reports a certificate-profile validity refusal; review the pinned profile and its NotBefore backdate before scheduling a new issuance or replacement; changing the active profile does not rewrite this job"

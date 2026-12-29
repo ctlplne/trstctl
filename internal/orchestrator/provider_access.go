@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/projections"
 )
 
@@ -28,8 +29,10 @@ func (o *Orchestrator) SetProviderAccessPolicy(ctx context.Context, tenantID str
 	if strings.TrimSpace(by) == "" {
 		return projections.ProviderAccessPolicySet{}, fmt.Errorf("orchestrator: a policy change needs the operator who made it")
 	}
+	// One tenant approval by default: the Provider asks and one member of
+	// this tenant approves. A tenant may require more.
 	if approvals <= 0 {
-		approvals = 2
+		approvals = 1
 	}
 	if approvals > 10 {
 		return projections.ProviderAccessPolicySet{}, fmt.Errorf("orchestrator: approvals must be between 1 and 10")
@@ -53,6 +56,9 @@ func (o *Orchestrator) ConsentProviderAccess(ctx context.Context, tenantID, gran
 	}
 	if !approve && strings.TrimSpace(reason) == "" {
 		return projections.ProviderAccessConsented{}, ErrProviderAccessReasonRequired
+	}
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return projections.ProviderAccessConsented{}, err
 	}
 	payload := projections.ProviderAccessConsented{GrantID: grantID, Subject: subject, Approve: approve, Reason: strings.TrimSpace(reason), DecidedAt: time.Now().UTC()}
 	raw, err := json.Marshal(payload)

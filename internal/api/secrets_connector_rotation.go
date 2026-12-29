@@ -82,18 +82,24 @@ func (a *API) previewStaticSecretRotation(w http.ResponseWriter, r *http.Request
 	}
 
 	canonical := struct {
-		Domain     string `json:"domain"`
-		TenantID   string `json:"tenant_id"`
-		Provider   string `json:"provider"`
-		Key        string `json:"key"`
-		OldRef     string `json:"old_ref"`
-		Target     string `json:"target,omitempty"`
-		RemoteKey  string `json:"remote_key,omitempty"`
-		TTLSeconds *int   `json:"ttl_seconds,omitempty"`
+		Domain                 string   `json:"domain"`
+		TenantID               string   `json:"tenant_id"`
+		Provider               string   `json:"provider"`
+		Key                    string   `json:"key"`
+		OldRef                 string   `json:"old_ref"`
+		Target                 string   `json:"target,omitempty"`
+		RemoteKey              string   `json:"remote_key,omitempty"`
+		TTLSeconds             *int     `json:"ttl_seconds,omitempty"`
+		Consumers              []string `json:"consumers,omitempty"`
+		RetireAfterSeconds     int      `json:"retire_after_seconds,omitempty"`
+		AcknowledgeSinglePhase bool     `json:"acknowledge_single_phase,omitempty"`
+		AcceptValueFormChange  bool     `json:"accept_value_form_change,omitempty"`
 	}{
 		Domain: "trstctl.api.secret-rotation-preview.f37.v1", TenantID: tenantID,
 		Provider: req.Provider, Key: req.Key, OldRef: req.OldRef,
 		Target: req.Target, RemoteKey: req.RemoteKey, TTLSeconds: req.TTLSeconds,
+		Consumers: req.Consumers, RetireAfterSeconds: req.RetireAfterSeconds, AcknowledgeSinglePhase: req.AcknowledgeSinglePhase,
+		AcceptValueFormChange: req.AcceptValueFormChange,
 	}
 	encoded, err := json.Marshal(canonical)
 	if err != nil {
@@ -143,15 +149,18 @@ func (a *API) previewStaticSecretRotation(w http.ResponseWriter, r *http.Request
 			"project each worker phase (staged, cutover, verified, completed) as an immutable secret.static_rotation.advanced event with the staged credential sealed under the tenant key domain",
 			"append one secret.rotated event for the next secret version at cutover (and one more at rollback)",
 		}
+		if a.gate.RequireApproval {
+			plan.ExecuteWrites = append(plan.ExecuteWrites, "ask for one review of this rotation before anything changes at the provider: until a second person approves it (in the console under Approvals, or with POST /api/v1/secrets/store/approvals/{name}) the command stays queued with last_failure_cause awaiting_approval")
+		}
 		plan.ExecuteExternalEffects = []string{
 			"mint a long-lived credential for role " + req.Key + " at provider " + req.Provider,
-			"verify the staged credential at provider " + req.Provider + " before retiring anything",
+			"verify the staged credential at provider " + req.Provider + " before the new version is published, so readers only ever get a value that works",
 			"retire " + predecessor + " at provider " + req.Provider + " after verification",
 		}
 		plan.RecoverySteps = []string{
 			"retry the same command with the same Idempotency-Key after a transient failure",
 			"follow GET /api/v1/secrets/rotations/{command_id} to the terminal phase",
-			"a failed verification restores the predecessor as a new version and revokes the successor",
+			"a failed verification publishes nothing and revokes the successor",
 		}
 		if req.TTLSeconds != nil {
 			plan.Blockers = append(plan.Blockers, "ttl_seconds is unsupported for static rotation")
@@ -171,7 +180,7 @@ func (a *API) previewStaticSecretRotation(w http.ResponseWriter, r *http.Request
 			}
 			plan.ExecuteExternalEffects = []string{
 				"set a new password on account " + next + " of role " + req.Key + " at provider " + req.Provider + "; its grants stay",
-				"verify the staged credential at provider " + req.Provider + " before retiring anything",
+				"verify the staged credential at provider " + req.Provider + " before the new version is published, so readers only ever get a value that works",
 				"retire account " + req.OldRef + " at provider " + req.Provider + " after verification by " + retirement + "; its grants stay",
 			}
 		}
@@ -186,9 +195,33 @@ func (a *API) previewStaticSecretRotation(w http.ResponseWriter, r *http.Request
 			plan.CurrentVersion = current.Version
 			plan.NextVersion = current.Version + 1
 		}
+		if getErr == nil && providerErr == nil {
+			check, err := a.checkStaticValueForm(r.Context(), tenantID, provider, req.Key)
+			if err != nil {
+				a.writeError(w, err)
+				return
+			}
+			if check.New != "" {
+				plan.CurrentValueForm, plan.NewValueForm = check.Current, check.New
+				plan.NewValueDescription = staticValueFormDescription(check.New)
+				plan.ValueFormChange = check.Changed()
+				if check.Changed() && !req.AcceptValueFormChange {
+					plan.Blockers = append(plan.Blockers, check.Blocker)
+				}
+			}
+		}
 		if getErr == nil && providerErr == nil && dynsecret.HostedReferenceProviderType(provider) == "" {
 			var denial *apiError
 			if err := a.checkNativeStaticRotationPredecessor(r.Context(), tenantID, req.Key, provider, req.OldRef, "", &current); errors.As(err, &denial) {
+				plan.Blockers = append(plan.Blockers, denial.detail)
+			} else if err != nil {
+				a.writeError(w, err)
+				return
+			}
+		}
+		if getErr == nil && providerErr == nil {
+			var denial *apiError
+			if err := a.refuseForgottenStaticPredecessor(r.Context(), tenantID, current, provider, req.OldRef, ""); errors.As(err, &denial) {
 				plan.Blockers = append(plan.Blockers, denial.detail)
 			} else if err != nil {
 				a.writeError(w, err)
@@ -202,10 +235,13 @@ func (a *API) previewStaticSecretRotation(w http.ResponseWriter, r *http.Request
 			plan.Blockers = append(plan.Blockers, staticRotationInFlightDetail)
 		}
 		// A240: a single-phase provider warns before it runs.
-		if providerErr == nil &&
-			staticRotationPhase(provider, req.Key) == dynsecret.RotationSinglePhase {
+		if providerErr == nil {
+			plan.RotationPhase = staticRotationPhase(provider, req.Key)
+		}
+		if plan.RotationPhase == dynsecret.RotationSinglePhase {
 			plan.ExecuteExternalEffects = append(plan.ExecuteExternalEffects, "single phase: issuing the new credential at provider "+
-				req.Provider+" invalidates the current one at once, so consumers fail until they read the new version")
+				req.Provider+" invalidates the current one at once, so consumers fail until they read the new version; the new version is published first and verified after, and a failed verification restores the earlier value as a new version")
+			plan.RecoverySteps = append(plan.RecoverySteps, "with one phase there is no way to verify before publishing: a failed verification restores the predecessor as a new version, and readers get a value that does not work until then")
 			if !req.AcknowledgeSinglePhase {
 				plan.Blockers = append(plan.Blockers, staticRotationSinglePhaseDetail)
 			}
@@ -312,6 +348,19 @@ func (a *API) executeConnectorApplicationSecretRotation(
 	tenantID, idempotencyKey, requestBinding string,
 	req secretRotationRequest,
 ) (rotation.Report, error) {
+	report, err := a.connectorApplicationSecretRotationOnce(ctx, tenantID, idempotencyKey, requestBinding, req)
+	if errors.Is(err, store.ErrApplicationSecretMutationSettled) {
+		// The recovery sweep finished this very rotation meanwhile; its receipt has the result.
+		return a.connectorApplicationSecretRotationOnce(ctx, tenantID, idempotencyKey, requestBinding, req)
+	}
+	return report, err
+}
+
+func (a *API) connectorApplicationSecretRotationOnce(
+	ctx context.Context,
+	tenantID, idempotencyKey, requestBinding string,
+	req secretRotationRequest,
+) (rotation.Report, error) {
 	targetID, remoteKey, err := connectorSecretRotationTarget(req)
 	if err != nil {
 		return rotation.Report{Key: req.Key, OldRef: req.OldRef}, err
@@ -352,6 +401,10 @@ func (a *API) executeConnectorApplicationSecretRotation(
 		}
 		return rotation.Report{Key: req.Key, OldRef: req.OldRef}, err
 	}
+	if err := checkReviewedRotation(ctx, tenantID, current.ID, current.Version); err != nil {
+		return rotation.Report{Key: req.Key, OldRef: req.OldRef}, err
+	}
+
 	if current.Version != oldVersion {
 		return rotation.Report{Key: req.Key, OldRef: req.OldRef},
 			errStatus(http.StatusConflict, connectorRotationOldRefStaleDetail)

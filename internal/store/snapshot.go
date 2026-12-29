@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -438,7 +439,56 @@ import (
 // rebuild from the log so a limited grant can never become an administrator.
 // Version 164 retains failed and successful CBOM service assessments. An
 // earlier snapshot can lack a failed service even though it has its old assets.
-const SnapshotFormatVersion = 164
+// Version 165 preserves individual acceptance, handoff and unanswered expiry decisions.
+// Version 166 preserves the interim responder revision, including an explicit clear.
+// Version 167 keeps the people who signed in through a provider, and whether a code-signing
+// key was switched off.
+// Version 168 keeps why an approval request ended, and whether an only operator's decision
+// covers a signing request.
+// Version 169 keeps the answers of the people named in an owner record.
+// Version 170 keeps who made a rotation schedule.
+// Version 171 keeps the authority and the rule that an API token is limited to; an earlier
+// snapshot would restore such a token without its limit.
+// Version 172 keeps where a scan read another certificate in place of one, and the owner
+// proposed for the certificate that took the place.
+// Version 173 keeps how often a privileged target was changed, and the moves of every
+// certificate of one authority.
+// Version 174 keeps the tickets in ServiceNow and Jira, how often the retirement of a rotated
+// account was tried again, what each external CA last answered to an order and to a check,
+// and which workload each agent ID belongs to. An earlier snapshot would let any workload
+// take an ID again.
+// Version 175 keeps who first signed in with an administrator's right, and whether the customer
+// itself set what a provider may do. Without both a customer would count as not claimed again.
+// It also keeps on each certificate receipt the digest of its issuance key and the fingerprint
+// of its evidence. An earlier snapshot restores receipts that are "not filled", and lookups
+// read the history until they are filled. And it keeps the Workload API identities and which of
+// them are held; without that a revoked identity would get a new certificate.
+// Version 176 keeps the work sessions of a provider's staff, the roles that the customer allows
+// them, the plain words and the certificate request that a person reads beside an approval
+// request, which certificates a person imported, and which trust source each agent ID is bound to.
+// Version 177 keeps who was taken out of the writers of a secrets project, and by whom. An
+// earlier snapshot would let the remover approve alone again. It keeps the code-signing keys
+// made through the API and which keys were exchanged; without them an exchanged key would sign
+// again. It also keeps what an organization decided about the access keys that its people make
+// for themselves, every change of a provider's work session, and installed files that changed
+// on a host.
+// Version 178 keeps the incidents of compromise, open and closed. An earlier snapshot would
+// restore an installation that no longer knows of an incident nobody has closed. It also keeps
+// the reconciled offline emergency certificates.
+// Version 179 keeps who took the right to decide from whom. Without it a restored read
+// model would let a person who removed the others stand alone. It also keeps which agent
+// certificates were used, how old a sign-in may be before a person's own keys rest, and which
+// certificate on a destination a person called theirs, and which emergency certificates
+// somebody asked to revoke; an earlier snapshot has no value for any of these columns.
+// Version 180 keeps which keys people make for their own assistants; an earlier snapshot
+// has no value for that column.
+// Version 181 keeps ordered rollouts and their runs. An earlier snapshot would restore an
+// installation that renews a server alone although a firewall has to hold the certificate first.
+// Version 182 keeps the holds on recordings one by one; an earlier snapshot would
+// restore a held recording without saying who keeps it.
+// Version 183 keeps how often the source of a sign-in is asked again and when it last refused
+// a person; without the second a resting key would wake.
+const SnapshotFormatVersion = 183
 
 const snapshotSetPayloadKey = "_trstctl_snapshot_set"
 
@@ -471,7 +521,7 @@ type snapshotSetQuerier interface {
 // identity_transitions (which references identities) comes last. The revocation
 // responder tables have no foreign keys, but they are pure projections too, so
 // snapshots carry them with the rest of the tenant read model.
-var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "issuers", "certificate_profiles", "acme_dns01_provider_configs", "acme_upstream_authorizations", "endpoint_verifications", "revocation_endpoint_health", "migration_runs", "mdm_scep_policies", "workload_attester_trust_sources", "secret_sync_workload_identity_sources", "projection_applied_event_receipts", "tenant_key_domains", "transit_key_facts", "identities", "ownership_readiness_exceptions", "certificates", "compromised_subject_keys", "acme_upstream_ari", "certificate_metadata_watermarks", "certificate_metadata_receipts", "crypto_assets", "pqc_migration_campaigns", "pqc_migration_campaign_findings", "pqc_pilots", "pqc_pilot_waves", "agents", "agent_role_grants", "kmip_clients", "kubernetes_controller_posture", "kubernetes_cluster_controllers", "kubernetes_trust_rollouts", "kubernetes_trust_rollout_clusters", "ssh_trust_fleet_rollouts", "ssh_trust_fleet_hosts", "audit_anchors", "tsa_certificates", "external_observers", "external_observations", "spiffe_upstream_jwt_keys", "ca_upstream_standing_approvals", "tenant_custom_roles", "archive_legal_holds", "endpoint_recovery_checks", "scanned_certificate_chains", "certificate_scts", "certificate_der_recoveries", "ca_rollover_drafts", "kubernetes_certificate_provenance", "ca_key_ceremonies", "ca_ceremony_approvals", "ca_cross_sign_receipts", "ca_offline_rekey_receipts", "breakglass_issue_receipts", "breakglass_authority_receipts", "ca_issued_certs", "ca_crls", "ca_crl_parts", "ca_ocsp_responders", "discovery_segments", "discovery_sources", "discovery_schedules", "discovery_runs", "discovery_findings", "discovery_coverage", "notification_channels", "notification_routing_policies", "notification_reads", "notification_threshold_deliveries", "notification_test_operations", "notification_delivery_receipts", "connector_delivery_receipts", "lifecycle_rotation_runs", "outbox_reconciliation_conflicts", "incident_executions", "incident_fleet_reissuance_runs", "remediation_playbook_runs", "pam_sessions", "pam_targets", "pam_ssh_activations", "pam_session_approval_links", "compliance_report_schedules", "compliance_report_runs", "secret_rotation_schedules", "dynamic_secret_operations", "dynamic_secret_leases", "secret_sync_jobs", "managed_key_operations", "managed_keys", "code_signing_operations", "privacy_subject_erasures", "privacy_retention_runs", "privacy_archive_erasure_attestations", "nhi_access_review_campaigns", "nhi_access_review_items", "access_change_requests", "access_change_request_decisions", "machine_sessions", "machine_auth_method_overrides", "identity_transitions",
+var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "ownership_role_answers", "issuers", "certificate_profiles", "acme_dns01_provider_configs", "acme_upstream_authorizations", "endpoint_verifications", "revocation_endpoint_health", "migration_runs", "mdm_scep_policies", "workload_attester_trust_sources", "secret_sync_workload_identity_sources", "projection_applied_event_receipts", "tenant_key_domains", "transit_key_facts", "identities", "ownership_readiness_exceptions", "certificates", "compromised_subject_keys", "acme_upstream_ari", "certificate_metadata_watermarks", "certificate_metadata_receipts", "crypto_assets", "pqc_migration_campaigns", "pqc_migration_campaign_findings", "pqc_pilots", "pqc_pilot_waves", "agents", "agent_role_grants", "kmip_clients", "kubernetes_controller_posture", "kubernetes_cluster_controllers", "kubernetes_trust_rollouts", "kubernetes_trust_rollout_clusters", "ssh_trust_fleet_rollouts", "ssh_trust_fleet_hosts", "audit_anchors", "tsa_certificates", "external_observers", "external_observations", "spiffe_upstream_jwt_keys", "ca_upstream_standing_approvals", "tenant_custom_roles", "archive_legal_holds", "endpoint_recovery_checks", "installation_checks", "scanned_certificate_chains", "certificate_scts", "certificate_der_recoveries", "ca_rollover_drafts", "kubernetes_certificate_provenance", "ca_key_ceremonies", "ca_ceremony_approvals", "ca_cross_sign_receipts", "ca_offline_rekey_receipts", "breakglass_issue_receipts", "breakglass_authority_receipts", "ca_issued_certs", "ca_crls", "ca_crl_parts", "ca_ocsp_responders", "discovery_segments", "discovery_sources", "discovery_schedules", "discovery_runs", "discovery_findings", "discovery_coverage", "notification_channels", "notification_routing_policies", "notification_reads", "notification_responses", "expiry_interim_responders", "notification_threshold_deliveries", "notification_test_operations", "notification_delivery_receipts", "connector_delivery_receipts", "lifecycle_rotation_runs", "outbox_reconciliation_conflicts", "incident_executions", "incident_fleet_reissuance_runs", "remediation_playbook_runs", "pam_sessions", "pam_targets", "pam_ssh_activations", "pam_session_approval_links", "compliance_report_schedules", "compliance_report_runs", "secret_rotation_schedules", "dynamic_secret_operations", "dynamic_secret_leases", "secret_sync_jobs", "managed_key_operations", "managed_keys", "code_signing_operations", "privacy_subject_erasures", "privacy_retention_runs", "privacy_archive_erasure_attestations", "nhi_access_review_campaigns", "nhi_access_review_items", "access_change_requests", "access_change_request_decisions", "machine_sessions", "machine_auth_method_overrides", "identity_transitions",
 	// Format 13. EIGHT tables sat in ReadModelTables without entering this
 	// list or the capture payload — and the restore truncates the WHOLE read
 	// model, then reloads only what snapshots carry, so any restore erased
@@ -509,7 +559,7 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "iss
 	// Format 72: P6's leaked-secret findings moved into the native store.
 	"discovery_finding_secret_moves",
 	// Format 73: A235's secrets workspace.
-	"secret_projects", "secret_project_environments", "secret_project_members",
+	"secret_projects", "secret_project_environments", "secret_project_members", "secret_project_removed_writers",
 	// Format 74: A237's scoped secret syncs.
 	"secret_scoped_syncs", "secret_scoped_sync_keys", "secret_scoped_sync_deletes",
 	// Format 75: A238's secret delivery reports.
@@ -520,7 +570,9 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "iss
 	"rehearsal_scenarios", "rehearsal_runs",
 	// Format 78: A251's access bundles; grants reference their bundle.
 	"access_bundles", "access_bundle_grants", "access_bundle_runs", "access_bundle_activity", "access_bundle_standing_approvals",
-	"switching_imports", "switching_import_rows", "switching_waves", "switching_wave_rows",
+	"switching_imports", "switching_import_rows", "switching_waves", "switching_wave_rows", "issuer_moves", "itsm_tickets",
+	"external_ca_order_notes", "external_ca_checks", "broker_agents",
+	"workload_identities",
 	"application_catalog_reviews",
 	"cbom_tls_coverage",
 	"ca_account_order_observations",
@@ -549,13 +601,25 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "iss
 	// Format 119: N9-L2's MDM check-in waves.
 	"mdm_check_in_waves",
 	// Format 123: P9-L1's code-signing key chains attached through the API.
-	"code_signing_key_certificates", "code_signing_transparency_entries",
+	"code_signing_key_certificates", "code_signing_key_states", "host_file_changes", "code_signing_transparency_entries",
+	// Format 177: code-signing keys made through the API, and exchanged keys.
+	"code_signing_keys",
+	// Format 178: the incidents of compromise; no foreign keys.
+	"compromise_incidents",
+	"compromise_incident_covers",
+	"breakglass_offline_receipts",
+	// Format 179: who took the right to decide from whom.
+	"tenant_removed_deciders",
+	// Format 181: ordered rollouts, their runs, units and copies of keys.
+	"ordered_rollouts", "ordered_rollout_runs", "ordered_rollout_units", "ordered_rollout_key_copies",
 	// Format 87: P12's factory batches and their birth certificates.
 	"factory_batches", "factory_birth_certificates",
 	// Format 88: P13's incident closures.
 	"incident_closures",
 	// Format 89: A255's session recordings and their chunks.
 	"pam_session_recordings", "pam_session_recording_chunks",
+	// Format 181: the holds on recordings.
+	"pam_recording_holds",
 	// Format 90: A258's brokered account credential health, access
 	// templates, emergency responders and emergency grants.
 	"pam_account_health", "pam_account_health_checks", "pam_access_templates", "pam_emergency_responders", "pam_emergency_grants",
@@ -620,12 +684,22 @@ var snapshotTables = []string{"tenants", "owners", "ownership_assignments", "iss
 	// Format 149: the tenant's provider permissions; same pairing with
 	// ReadModelTables.
 	"tenant_provider_permissions",
+	// Format 177: every change of a provider's work session; same pairing with ReadModelTables.
+	"tenant_provider_work_changes",
 	// Format 150: the install state and setup secret hashes; same pairing with
 	// ReadModelTables.
 	"install_state", "setup_secrets",
 	// Format 151: the local sign-in credentials; same pairing with ReadModelTables.
 	"local_credentials", "tenant_setup_preferences", "tenant_local_signin_policy",
-	"local_passkey_accounts", "local_passkeys", "local_passkey_revocations", "administrator_invitations"}
+	"local_passkey_accounts", "local_passkeys", "local_passkey_revocations", "administrator_invitations",
+	// Format 167: the people who signed in through a provider; same pairing with
+	// ReadModelTables.
+	"sso_people",
+	// Format 177: the organization's rule for personal access keys; same pairing
+	// with ReadModelTables.
+	"tenant_personal_keys",
+	// The organization's rule for asking the source of a sign-in again; same pairing with ReadModelTables.
+	"tenant_sign_in_checks"}
 
 // joinReadModel renders the read-model table list for a TRUNCATE, matching the set
 // the rebuild path empties so a snapshot restore starts from the same clean slate.
@@ -635,6 +709,19 @@ func joinReadModel() string { return strings.Join(ReadModelTables, ", ") }
 // yet, so the boot path knows to fall through to the existing checkpoint catch-up
 // (or a full rebuild) rather than treating the absence as an error.
 var ErrNoSnapshot = errors.New("store: no read-model snapshot")
+
+// ErrSnapshotTooLarge says that a tenant's rows do not fit into one JSON document of
+// PostgreSQL, which ends at 256 MB: about 30,000 to 50,000 certificate records.
+var ErrSnapshotTooLarge = errors.New("store: the read model is too large for a snapshot")
+
+// snapshotLimit reports PostgreSQL's size limits (SQLSTATE 54000) as ErrSnapshotTooLarge.
+func snapshotLimit(err error) error {
+	var limit *pgconn.PgError
+	if errors.As(err, &limit) && limit.Code == "54000" {
+		return fmt.Errorf("%w: %s", ErrSnapshotTooLarge, limit.Message)
+	}
+	return err
+}
 
 // WriteTenantSnapshot captures one tenant's current read-model rows. It is the
 // compatibility entry point for narrow callers; the periodic worker uses
@@ -1000,19 +1087,33 @@ SELECT jsonb_build_object(
     'captured_at', $5::timestamptz
   )
 ) || jsonb_build_object(
+  'host_file_changes', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM host_file_changes t),
   -- The fourth object is full (49 tables and the snapshot set, 100
   -- arguments): N1-L2 starts a fifth.
+  'tenant_personal_keys', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_personal_keys t),
+  'issuer_moves', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM issuer_moves t),
+  'external_ca_order_notes', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM external_ca_order_notes t),
+  'external_ca_checks', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM external_ca_checks t),
+  'broker_agents', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM broker_agents t),
+  'workload_identities', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM workload_identities t),
+  'secret_project_removed_writers', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM secret_project_removed_writers t),
+  'ownership_role_answers', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ownership_role_answers t),
+  'installation_checks', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM installation_checks t),
+  'expiry_interim_responders', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM expiry_interim_responders t),
+  'notification_responses', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM notification_responses t),
   'cbom_tls_coverage', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM cbom_tls_coverage t),
   'application_catalog_reviews', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM application_catalog_reviews t),
   'ca_account_order_observations', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ca_account_order_observations t),
   'adcs_ca_pending_requests', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM adcs_ca_pending_requests t),
   'mdm_check_in_waves', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM mdm_check_in_waves t),
   'code_signing_key_certificates', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM code_signing_key_certificates t),
+  'code_signing_key_states', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM code_signing_key_states t),
   'code_signing_transparency_entries', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM code_signing_transparency_entries t),
   'ca_upstream_standing_approvals', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ca_upstream_standing_approvals t),
   'access_bundle_standing_approvals', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM access_bundle_standing_approvals t),
   'provider_billing_sync_pushes', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM provider_billing_sync_pushes t),
   'provider_psa_tickets', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM provider_psa_tickets t),
+  'itsm_tickets', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM itsm_tickets t),
   'provider_rmm_devices', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM provider_rmm_devices t),
   'provider_doc_records', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM provider_doc_records t),
   'ssh_certificate_revocations', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ssh_certificate_revocations t),
@@ -1020,6 +1121,7 @@ SELECT jsonb_build_object(
   'pam_session_approval_links', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM pam_session_approval_links t),
   'pam_account_health_checks', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM pam_account_health_checks t),
   'agent_certificate_bindings', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM agent_certificate_bindings t),
+  'code_signing_keys', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM code_signing_keys t),
   'projection_applied_event_receipts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM projection_applied_event_receipts t),
   'kubernetes_cluster_controllers', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM kubernetes_cluster_controllers t),
   'ca_crl_parts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ca_crl_parts t),
@@ -1034,14 +1136,28 @@ SELECT jsonb_build_object(
   'local_passkeys', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM local_passkeys t),
   'administrator_invitations', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM administrator_invitations t),
   'local_passkey_revocations', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM local_passkey_revocations t),
-  'tenant_setup_preferences', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_setup_preferences t)
+  'sso_people', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM sso_people t),
+  'tenant_setup_preferences', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_setup_preferences t),
+  'tenant_provider_work_changes', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_provider_work_changes t)
+) || jsonb_build_object(
+  -- The fifth object is full: the incidents of compromise start a sixth.
+  'compromise_incidents', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM compromise_incidents t),
+  'compromise_incident_covers', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM compromise_incident_covers t),
+  'breakglass_offline_receipts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM breakglass_offline_receipts t),
+  'tenant_removed_deciders', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_removed_deciders t),
+  'ordered_rollouts', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ordered_rollouts t),
+  'ordered_rollout_runs', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ordered_rollout_runs t),
+  'ordered_rollout_units', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ordered_rollout_units t),
+  'ordered_rollout_key_copies', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM ordered_rollout_key_copies t),
+  'pam_recording_holds', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM pam_recording_holds t),
+  'tenant_sign_in_checks', (SELECT coalesce(jsonb_agg(to_jsonb(t.*)), '[]'::jsonb) FROM tenant_sign_in_checks t)
 )`
 		var payload []byte
 		if err := tx.QueryRow(ctx, payloadSQL,
 			metadata.ID, int64(metadata.CoveredSequence), // #nosec G115 -- the projection sequence is stored in a PostgreSQL bigint throughout this file (CWE-190)
 			metadata.TenantCount, metadata.TenantSetSHA256, metadata.CapturedAt,
 		).Scan(&payload); err != nil {
-			return fmt.Errorf("store: capture snapshot payload: %w", err)
+			return fmt.Errorf("store: capture snapshot payload: %w", snapshotLimit(err))
 		}
 		defer secret.Wipe(payload)
 		encoded, err := protectSnapshotPayload(ctx, tenantID, metadata, payload, provider)
@@ -1060,7 +1176,7 @@ SELECT jsonb_build_object(
 			          created_at = now()`,
 			tenantID, int64(coveredSeq), SnapshotFormatVersion, encoded) // #nosec G115 -- event sequence/count fits int64 by construction; the column is a Postgres bigint (CWE-190)
 		if err != nil {
-			return fmt.Errorf("store: write snapshot: %w", err)
+			return fmt.Errorf("store: write snapshot: %w", snapshotLimit(err))
 		}
 		return nil
 	})

@@ -434,6 +434,8 @@ type KeyCeremony struct {
 	ClosedAt    *time.Time
 	ClosedBy    string
 	CloseReason string
+	// Reviewed is the CA settings that the custodians reviewed, as JSON text, or empty.
+	Reviewed string
 }
 
 // KeyCeremonyApprovalEvidence is one distinct custodian approval that is bound
@@ -468,12 +470,28 @@ var ErrKeyCeremonyPurposeMismatch = errors.New("store: key ceremony purpose mism
 
 // ErrKeyCeremonyQuorumNotMet is returned when a CA operation tries to consume a
 // ceremony before its approval threshold is reached.
-var ErrKeyCeremonyQuorumNotMet = errors.New("store: key ceremony quorum not met")
+var ErrKeyCeremonyQuorumNotMet = errors.New("the key ceremony does not have its approvals yet: give them under Certificate authorities, tab Lifecycle, at the bottom of the page")
+
+// KeyCeremonyQuorumError says how far a ceremony is from its threshold, so the person who
+// tried to use it learns how many approvals are missing and where they are given.
+type KeyCeremonyQuorumError struct{ Approvals, Threshold int }
+
+func (e *KeyCeremonyQuorumError) Error() string {
+	missing := "1 more is needed"
+	if n := e.Threshold - e.Approvals; n != 1 {
+		missing = fmt.Sprintf("%d more are needed", n)
+	}
+	return fmt.Sprintf("this key ceremony is short of its quorum with %d of %d approvals, so %s: give them under Certificate authorities, tab Lifecycle, at the bottom of the page, then try again",
+		e.Approvals, e.Threshold, missing)
+}
+
+// Is lets callers keep matching ErrKeyCeremonyQuorumNotMet.
+func (e *KeyCeremonyQuorumError) Is(target error) bool { return target == ErrKeyCeremonyQuorumNotMet }
 
 var (
 	// ErrCeremonySoleOperatorUnavailable refuses an opener's approval of their
-	// own ceremony when single-operator mode is off or another member can
-	// operate the tenant.
+	// own ceremony when single-operator mode is off or another person
+	// can decide CA ceremonies.
 	ErrCeremonySoleOperatorUnavailable = errors.New("store: single-operator approval is not available for this tenant")
 	// ErrCeremonySoleOperatorNotOpener refuses a single-operator approval from
 	// anyone but the ceremony's opener.
@@ -507,10 +525,10 @@ func (s *Store) ApplyKeyCeremonyStartedTx(ctx context.Context, tx pgx.Tx, c KeyC
 		status = "pending"
 	}
 	_, err := tx.Exec(ctx,
-		`INSERT INTO ca_key_ceremonies (id, tenant_id, purpose, opener, threshold, status, created_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		`INSERT INTO ca_key_ceremonies (id, tenant_id, purpose, opener, threshold, status, created_at, reviewed)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		 ON CONFLICT (id) DO NOTHING`,
-		c.ID, c.TenantID, c.Purpose, c.Opener, c.Threshold, status, c.CreatedAt)
+		c.ID, c.TenantID, c.Purpose, c.Opener, c.Threshold, status, c.CreatedAt, c.Reviewed)
 	return err
 }
 
@@ -538,14 +556,27 @@ func (s *Store) ApplyKeyCeremonyApprovedTx(ctx context.Context, tx pgx.Tx, tenan
 	return s.ApplyKeyCeremonyApprovalTx(ctx, tx, tenantID, ceremonyID, custodian, eventID, eventSequence, approvedAt, false)
 }
 
+// CACalendarOpener opens the re-key ceremonies the CA calendar drafts. It is
+// not a person, so in single-operator mode the tenant's only operator may
+// approve such a ceremony alone, as if they had opened it.
+const CACalendarOpener = "trstctl:ca-calendar"
+
 // SoleOperatorCeremonyApprovalAllowedTx is the live check for an opener's own
-// approval: custodian must be the ceremony's opener and hold single-operator
-// standing. The caller holds the ceremony row lock.
+// approval: the ceremony must be custodian's own (see OwnRequestTx) or drafted by the
+// calendar, and custodian must hold single-operator standing. The caller holds the
+// ceremony row lock.
 func (s *Store) SoleOperatorCeremonyApprovalAllowedTx(ctx context.Context, tx pgx.Tx, tenantID, opener, custodian string) error {
-	if opener == "" || !authz.SameApprovalPrincipal(opener, custodian) {
+	own := opener == CACalendarOpener
+	if opener != "" && !own {
+		var err error
+		if own, err = s.OwnRequestTx(ctx, tx, tenantID, opener, custodian); err != nil {
+			return err
+		}
+	}
+	if !own {
 		return ErrCeremonySoleOperatorNotOpener
 	}
-	standing, err := s.SingleOperatorStandingTx(ctx, tx, tenantID, custodian)
+	standing, err := s.SingleOperatorStandingTx(ctx, tx, tenantID, custodian, authz.ApprovalCACeremonies)
 	if err != nil {
 		return err
 	}
@@ -597,7 +628,8 @@ func (s *Store) ApplyKeyCeremonyApprovalTx(ctx context.Context, tx pgx.Tx, tenan
 	// Keep replay compatible with alias votes accepted before C0004. Live
 	// reservation rejects them, and quorum validation excludes them.
 	if soleOperator {
-		if opener == "" || !authz.SameApprovalPrincipal(opener, custodian) {
+		// Whose ceremony it is was checked when the approval was given.
+		if opener == "" {
 			return ErrCeremonySoleOperatorNotOpener
 		}
 	} else if opener != "" && opener == custodian {
@@ -727,10 +759,10 @@ func (s *Store) GetKeyCeremony(ctx context.Context, tenantID, id string) (KeyCer
 			        (SELECT count(*) FROM ca_ceremony_approvals a
 			          WHERE a.tenant_id = c.tenant_id AND a.ceremony_id = c.id
 			            AND a.approval_event_id IS NOT NULL),
-			        c.closed_at, COALESCE(c.closed_by, ''), COALESCE(c.close_reason, '')
+			        c.closed_at, COALESCE(c.closed_by, ''), COALESCE(c.close_reason, ''), c.reviewed
 			   FROM ca_key_ceremonies c WHERE tenant_id = $1 AND id = $2`, tenantID, id).
 			Scan(&c.ID, &c.TenantID, &c.Purpose, &c.Threshold, &c.Status, &c.Opener, &c.CreatedAt, &c.Approvals,
-				&c.ClosedAt, &c.ClosedBy, &c.CloseReason); err != nil {
+				&c.ClosedAt, &c.ClosedBy, &c.CloseReason, &c.Reviewed); err != nil {
 			return err
 		}
 		var err error
@@ -738,6 +770,22 @@ func (s *Store) GetKeyCeremony(ctx context.Context, tenantID, id string) (KeyCer
 		return err
 	})
 	return c, err
+}
+
+// ListKeyCeremonyIDs returns the ceremonies of a tenant with that status, or with any for an
+// empty one, the newest first.
+func (s *Store) ListKeyCeremonyIDs(ctx context.Context, tenantID, status string, limit int) ([]string, error) {
+	var ids []string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id::text FROM ca_key_ceremonies
+			WHERE tenant_id = $1 AND ($2 = '' OR status = $2) ORDER BY created_at DESC, id LIMIT $3`, tenantID, status, limit)
+		if err != nil {
+			return err
+		}
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	return ids, err
 }
 
 // Keep pre-fix event-backed approvals in the audit history, but give them no
@@ -757,9 +805,7 @@ func (s *Store) countIndependentKeyCeremonyApprovalsTx(ctx context.Context, tx p
 			rows.Close()
 			return 0, err
 		}
-		if sole && opener != "" && authz.SameApprovalPrincipal(custodian, opener) {
-			soleSeen = true
-		}
+		soleSeen = soleSeen || sole && opener != ""
 		custodians = append(custodians, custodian)
 	}
 	if err := rows.Err(); err != nil {
@@ -1034,8 +1080,9 @@ func (s *Store) keyCeremonyWithApprovalEvidenceTx(ctx context.Context, tx pgx.Tx
 	valid := evidence[:0]
 	soleStands := false
 	for _, item := range evidence {
-		if item.SoleOperator && c.Opener != "" && authz.SameApprovalPrincipal(item.Custodian, c.Opener) {
-			// The opener's recorded single-operator approval: kept as evidence
+		if item.SoleOperator && c.Opener != "" {
+			// The recorded single-operator approval of the opener (or of the only
+			// operator, for a ceremony that a token of theirs or the calendar opened): kept as evidence
 			// and standing for the whole threshold. The recorded flag is trusted;
 			// the live standing is not re-read.
 			soleStands = true
@@ -1059,7 +1106,7 @@ func (s *Store) keyCeremonyWithApprovalEvidenceTx(ctx context.Context, tx pgx.Tx
 		c.Approvals = c.Threshold
 	}
 	if c.Approvals < c.Threshold {
-		return c, nil, ErrKeyCeremonyQuorumNotMet
+		return c, nil, &KeyCeremonyQuorumError{Approvals: c.Approvals, Threshold: c.Threshold}
 	}
 	if !consume {
 		return c, evidence, nil

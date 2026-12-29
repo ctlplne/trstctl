@@ -93,10 +93,11 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
       fips_module_active: false,
       dependencies: [],
       idempotency_results: {
-        state: "empty",
+        // Work left in the configuration section, for the tests that open it from here.
+        state: "partial",
         fleet_ready: false,
         sealed_only_floor: false,
-        raw_v0_remaining: 0,
+        raw_v0_remaining: 1,
         legacy_dynamic_remaining: 0,
         sealed_results: 0,
         pending_results: 0,
@@ -223,6 +224,8 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
     expect(screen.getByText("Which features are enabled and when the signed license expires.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add license" })).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Enterprise plan is active" })).toBeInTheDocument();
+    // With a license in place there is nothing to add; the same guide replaces it.
+    expect(screen.queryByRole("button", { name: "Add license" })).not.toBeInTheDocument();
     expect(screen.getByText("Signed license verified at startup")).toBeInTheDocument();
     expect(screen.getByText("Signature verification", { exact: true })).toBeInTheDocument();
     expect(screen.getByText("Feature table", { exact: true })).toBeInTheDocument();
@@ -235,14 +238,14 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
     await user.click(screen.getByText("Signature verification", { exact: true }));
     expect(screen.getByText(/The UI cannot bypass it/i)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Add license" }));
-    const guide = await screen.findByRole("dialog", { name: "Add license" });
+    await user.click(screen.getByRole("button", { name: "Replace license" }));
+    const guide = await screen.findByRole("dialog", { name: "Replace license" });
     expect(within(guide).getByText(/trstctl verifies the Ed25519 signature before startup completes/i)).toBeInTheDocument();
     expect(within(guide).getByText(/The browser never uploads or stores the license file/i)).toBeInTheDocument();
     expect(within(guide).getByText("TRSTCTL_LICENSE_FILE", { exact: true })).toBeInTheDocument();
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog", { name: "Add license" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add license" })).toHaveFocus();
+    expect(screen.queryByRole("dialog", { name: "Replace license" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Replace license" })).toHaveFocus();
 
     const featureSummary = screen.getByText("Feature table", { exact: true });
     expect(featureSummary.closest("details")).toHaveClass("min-w-0");
@@ -268,7 +271,7 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
     expect(apiMock.platformDistribution).toHaveBeenCalledTimes(1);
     const regionalHeading = await screen.findByRole("heading", { name: "Regional issuance reference" });
     expect(regionalHeading.closest("section")).toHaveClass("min-w-0");
-    expect(screen.getByText("CAP-SCALE-02 reference available")).toBeInTheDocument();
+    expect(screen.getByText("Reference architecture available")).toBeInTheDocument();
     expect(screen.getByText(/does not verify this deployment's regions or recovery times/i)).toBeInTheDocument();
     expect(screen.getByText("Target RPO / RTO (not measured)")).toBeInTheDocument();
     expect(
@@ -319,14 +322,14 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
       tier: "enterprise" as const,
       answer: "Enterprise plan has expired and is in grace",
       signature: "Signed license verified at startup",
-      expiry: "Dec 31, 2035, 11:59 PM",
+      expiry: /^Dec 31, 2035, 11:59 PM \S+$/,
     },
     {
       state: "read_only" as const,
       tier: "provider" as const,
       answer: "Provider plan is read-only",
       signature: "Signed license verified at startup",
-      expiry: "Dec 31, 2035, 11:59 PM",
+      expiry: /^Dec 31, 2035, 11:59 PM \S+$/,
     },
   ])("states license truth plainly for $state", async ({ state, tier, answer, signature, expiry }) => {
     apiMock.editions.mockResolvedValue({
@@ -348,6 +351,20 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
     expect(apiMock.platformDistribution).not.toHaveBeenCalled();
   });
 
+  it("says that a license has not started yet, not only that it is read-only", async () => {
+    apiMock.editions.mockResolvedValue({
+      tier: "enterprise",
+      state: "read_only",
+      not_yet_valid: true,
+      rights: ["self_host"],
+      features: [],
+      fips: { module_active: false, required: false, self_test_passed: true },
+    });
+
+    renderAt("/admin/editions");
+    expect(await screen.findByRole("heading", { name: /^Enterprise license has not started yet\./ })).toBeInTheDocument();
+  });
+
   it.each([false, true])("separates FIPS artifact state %s from commercial license grants", async (moduleActive) => {
     apiMock.editions.mockResolvedValue({
       tier: "community",
@@ -362,7 +379,7 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
 
     renderAt("/admin/editions");
     expect(await screen.findByRole("heading", { name: "Free plan is active" })).toBeInTheDocument();
-    expect(screen.getByText("Licensed features enabled").parentElement).toHaveTextContent("0 of 1 enabled");
+    expect(screen.getByText("Licensed features").parentElement).toHaveTextContent("0 of 1 enabled (FIPS is shown with the build, not counted here)");
     await userEvent.click(screen.getByText("Feature table", { exact: true }));
     const rows = within(screen.getByRole("table", { name: "Feature table" })).getAllByRole("row");
     const fipsRow = rows.find((row) => within(row).queryAllByText("fips", { exact: true }).length > 0);
@@ -379,31 +396,113 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
 
   it("identifies a stopped signer, rechecks it after restart and clears stale evidence on a failed read", async () => {
     const user = userEvent.setup();
-    const readout = { signer_mode: "external", idempotency_results: { state: "complete" } };
+    const readout = { ready: true, signer_mode: "external", idempotency_results: { state: "complete" } };
     apiMock.platformSystem
-      .mockResolvedValueOnce({ ...readout, dependencies: [{ name: "signer", ready: false, error: "private transport detail" }] })
+      .mockResolvedValueOnce({ ...readout, ready: false, dependencies: [{ name: "signer", ready: false, error: "private transport detail" }] })
       .mockResolvedValueOnce({ ...readout, dependencies: [{ name: "signer", ready: true }] })
       .mockRejectedValueOnce(new Error("private transport detail"));
 
     renderAt("/admin/system");
-    await screen.findByRole("heading", { name: "1 issue needs attention" });
+    await screen.findByRole("heading", { name: "Not healthy: 1 issue needs attention" });
+    // The answer itself names the service and the next step.
+    const notReady = screen.getByRole("list", { name: "Services that are not ready" });
+    expect(notReady).toHaveTextContent(/Signing service is not ready\. Check that the signing service runs/);
+    expect(notReady).not.toHaveTextContent("private transport detail");
+    // The signer isolation card says the signer does not answer, not only how it runs.
+    expect(screen.getByText("external, not answering")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Fix first issue" }));
     const checks = await screen.findByRole("region", { name: "Service readiness" });
     expect(within(checks).getByText("Signing service")).toBeVisible();
     expect(within(checks).getByText("Unavailable")).toBeVisible();
-    expect(within(checks).getByText(/check that the signer process is running/i)).toBeVisible();
+    expect(within(checks).getByText(/check that the signing service runs/i)).toBeVisible();
     expect(screen.queryByText("private transport detail")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Refresh health" }));
-    await screen.findByRole("heading", { name: "Core services are ready" });
+    await screen.findByRole("heading", { name: "Healthy" });
     expect(within(screen.getByRole("region", { name: "Service readiness" })).getByText("Ready")).toBeVisible();
-    expect(screen.queryByText(/check that the signer process is running/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Services that are not ready" })).not.toBeInTheDocument();
+    expect(screen.queryByText("external, not answering")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Fix first issue" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Refresh health" }));
     await screen.findByRole("heading", { name: "System health is unknown" });
     expect(screen.queryByRole("region", { name: "Service readiness" })).not.toBeInTheDocument();
     expect(screen.queryByText("private transport detail")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeVisible();
+  });
+
+  it.each([
+    ["empty", "Healthy"],
+    ["ready_for_ratchet", "Healthy"],
+    ["complete", "Healthy"],
+    ["partial", "Healthy, but 1 issue needs attention"],
+    ["failed", "Healthy, but 1 issue needs attention"],
+    ["recovery_required", "Healthy, but 1 issue needs attention"],
+    ["unavailable", "Healthy, but 1 issue needs attention"],
+  ])("answers for result protection in state %s: %s", async (state, answer) => {
+    apiMock.platformSystem.mockResolvedValue({
+      ready: true,
+      signer_mode: "external",
+      idempotency_results: { state },
+      dependencies: [{ name: "signer", ready: true }],
+    });
+    renderAt("/admin/system");
+    expect(await screen.findByRole("heading", { name: answer })).toBeInTheDocument();
+  });
+
+  it("counts the features of a read-only license as read-only", async () => {
+    apiMock.editions.mockResolvedValue({
+      tier: "enterprise",
+      state: "read_only",
+      features: [
+        { name: "ha_support", tier: "enterprise", licensed: true, mode: "read_only" },
+        { name: "pcas", tier: "enterprise", licensed: true, mode: "read_only" },
+      ],
+      fips: { module_active: false, required: false, self_test_passed: true },
+    });
+    renderAt("/admin/editions");
+    expect(await screen.findByText(/^2 of 2 read-only, 0 enabled/)).toBeInTheDocument();
+  });
+
+  it("notices an outage and its end while the page stays open", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const readout = { ready: true, signer_mode: "external", idempotency_results: { state: "complete" } };
+      apiMock.platformSystem
+        .mockReset()
+        .mockResolvedValueOnce({ ...readout, dependencies: [{ name: "signer", ready: true }] })
+        .mockResolvedValueOnce({ ...readout, ready: false, dependencies: [{ name: "signer", ready: false }] })
+        .mockRejectedValueOnce(new Error("private transport detail"))
+        .mockResolvedValue({ ...readout, dependencies: [{ name: "signer", ready: true }] });
+      renderAt("/admin/system");
+      await screen.findByRole("heading", { name: "Healthy" });
+      expect(screen.getByText("This page checks again every 30 seconds while it is open.")).toBeInTheDocument();
+      for (const answer of ["Not healthy: 1 issue needs attention", "System health is unknown", "Healthy"]) {
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(await screen.findByRole("heading", { name: answer })).toBeInTheDocument();
+      }
+      expect(document.body.textContent).not.toContain("private transport detail");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says which replica answered and which one runs the scheduled work", async () => {
+    const user = userEvent.setup();
+    const readout = { signer_mode: "external", idempotency_results: { state: "complete" }, dependencies: [{ name: "signer", ready: true }] };
+    const replica = { name: "node-b:8443", leads: false, leader_election: true, leader: "node-a:8443" };
+    apiMock.platformSystem
+      .mockResolvedValueOnce({ ...readout, replica })
+      .mockResolvedValueOnce({ ...readout, replica: { ...replica, leader: undefined } })
+      .mockResolvedValueOnce({ ...readout, replica: { ...replica, leads: true, leader: "node-b:8443" } })
+      .mockResolvedValueOnce({ ...readout, replica: { name: "node-a:8443", leads: true, leader_election: false, leader: "node-a:8443" } });
+    renderAt("/admin/system");
+    expect(await screen.findByText("node-b:8443 answered; node-a:8443 leads")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh health" }));
+    expect(await screen.findByText("No replica leads right now")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh health" }));
+    expect(await screen.findByText("node-b:8443 answered and leads")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh health" }));
+    await waitFor(() => expect(screen.queryByText("Scheduled work")).not.toBeInTheDocument());
   });
 
   it("answers system health first and loads exact evidence only when the operator asks", async () => {
@@ -446,7 +545,8 @@ describe("C-A1 /admin split + permanent /platform redirects", () => {
 
     expect(await screen.findByText("Tenant custody status is unavailable")).toBeInTheDocument();
     expect(screen.getByText("Check your access and connection, then refresh the status.")).toBeInTheDocument();
-    expect(document.body.textContent).not.toMatch(/secret|\/var\/lib\/trstctl|deadbeef/i);
+    // The page speaks of secrets projects itself; the text of the failure may not appear.
+    expect(document.body.textContent).not.toMatch(/secret \/|\/var\/lib\/trstctl|deadbeef/i);
 
     expect(screen.queryByRole("button", { name: "Pull evidence" })).not.toBeInTheDocument();
   });

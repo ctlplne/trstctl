@@ -22,13 +22,19 @@ func TestServedProfileRSAFloorBelowDefaultRaisesAFinding(t *testing.T) {
 	h := newOperatingServedHarness(t, config.Protocols{})
 	ctx := t.Context()
 	token := seedScopedToken(t, h.store, h.tenant, "profiles:read", "profiles:write")
+	reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "rsa-floor-reviewer", "profiles:read", "profiles:write")
 	version := 0
 	create := func(spec map[string]any) {
 		t.Helper()
 		version++
 		status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", token, "legacy-rsa-"+strconv.Itoa(version),
 			map[string]any{"name": "legacy-rsa", "spec": spec})
-		if status != http.StatusCreated {
+		if version > 1 {
+			if status != http.StatusAccepted {
+				t.Fatalf("edit profile version %d must wait for review: %d: %s", version, status, body)
+			}
+			approveServedProfileChange(t, h, reviewer, body)
+		} else if status != http.StatusCreated {
 			t.Fatalf("create profile version %d = %d: %s", version, status, body)
 		}
 	}
@@ -101,9 +107,10 @@ func TestServedProfileRSAFloorBelowDefaultRaisesAFinding(t *testing.T) {
 	// Restoring the compliant version is a new active version: resolved again.
 	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles/legacy-rsa/versions/3/restore", token, "legacy-rsa-restore",
 		map[string]any{"expected_active_version": 4, "reason": "back to the 3072-bit floor"})
-	if status != http.StatusCreated && status != http.StatusOK {
+	if status != http.StatusAccepted {
 		t.Fatalf("restore the compliant version = %d: %s", status, body)
 	}
+	approveServedProfileChange(t, h, reviewer, body)
 	if f := read(); f.Status != "remediated" || f.EvidenceRef != "profile:legacy-rsa@v5" {
 		t.Fatalf("restoring the compliant version did not resolve the finding: %+v", f)
 	}

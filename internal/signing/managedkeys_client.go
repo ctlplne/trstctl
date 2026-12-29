@@ -75,7 +75,13 @@ func (s *ManagedKeySigner) Public() crypto.PublicKey { return s.public }
 func (s *ManagedKeySigner) Algorithm() crypto.Algorithm { return s.algorithm }
 
 func (s *ManagedKeySigner) SignDigest(digest []byte, opts crypto.SignOptions) ([]byte, error) {
-	return s.signDigest("", digest, opts)
+	return s.signDigest("", nil, digest, opts)
+}
+
+// SignDigestOfMessage shows the key's approval authority the content the digest
+// covers (crypto.MessageDigestSigner).
+func (s *ManagedKeySigner) SignDigestOfMessage(message, digest []byte, opts crypto.SignOptions) ([]byte, error) {
+	return s.signDigest("", message, digest, opts)
 }
 
 // SignDigestForOperation signs like SignDigest with the signature journaled in
@@ -86,10 +92,10 @@ func (s *ManagedKeySigner) SignDigestForOperation(operationID string, digest []b
 	if strings.TrimSpace(operationID) == "" {
 		return nil, fmt.Errorf("signing: managed-key operation id is required")
 	}
-	return s.signDigest(operationID, digest, opts)
+	return s.signDigest(operationID, nil, digest, opts)
 }
 
-func (s *ManagedKeySigner) signDigest(operationID string, digest []byte, opts crypto.SignOptions) ([]byte, error) {
+func (s *ManagedKeySigner) signDigest(operationID string, message, digest []byte, opts crypto.SignOptions) ([]byte, error) {
 	// The signer rebuilds the authorization intent from the request, where the
 	// RSA padding always has a value. Authorize that value, not the empty one an
 	// ECDSA caller (an X.509 or CSR signature) leaves unset, or the signer
@@ -106,7 +112,7 @@ func (s *ManagedKeySigner) signDigest(operationID string, digest []byte, opts cr
 	if err != nil {
 		return nil, err
 	}
-	token, err := s.authorizer.Authorize(intent)
+	token, err := s.authorizer.Authorize(intent.WithMessage(message))
 	if err != nil {
 		return nil, fmt.Errorf("signing: authorize managed-key private operation: %w", err)
 	}

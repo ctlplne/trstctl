@@ -1,4 +1,7 @@
+import { deadlineTime } from "@/lib/deadline";
 import { hasAnyPermission, hasPermission } from "@/lib/access";
+import { countAcrossPages, countPhrase } from "@/lib/countAcrossPages";
+import { deliveryProblem } from "@/lib/notificationAttention";
 import { permissionAnyForPath } from "@/lib/navigation";
 import { useAuth } from "@/auth/AuthProvider";
 import type { ReactNode } from "react";
@@ -30,8 +33,8 @@ function domainKey(kind: string): "nav.module.certificates" | "nav.module.secret
 }
 
 function riskDeadline(priority: ContextualRiskPriority, t: ReturnType<typeof useTranslation>["t"]): string {
-  const deadline = new Date(priority.expires_at).getTime();
-  if (!Number.isFinite(deadline)) return t("trustOperations.deadline.unknown");
+  const deadline = deadlineTime(priority.expires_at);
+  if (deadline === null) return t("trustOperations.deadline.unknown");
   const days = Math.ceil((deadline - Date.now()) / 86_400_000);
   if (days < 0) return t("trustOperations.deadline.expired");
   if (days === 0) return t("trustOperations.deadline.today");
@@ -55,6 +58,8 @@ function ownerLabel(owner: EffectiveOwner, t: ReturnType<typeof useTranslation>[
  * tenant-scoped read models; it does not invent another risk, owner, alert, or
  * worker authority. The linked pages remain the places where operators mutate
  * each system and inspect exact evidence. */
+const openIncident = (row: { status: string }) => row.status !== "completed" && row.status !== "rolled_back";
+
 export function TrustOperations() {
   const { t } = useTranslation();
   const { user, loading: accountLoading } = useAuth();
@@ -70,27 +75,51 @@ export function TrustOperations() {
   };
   const limited = !Object.values(can).every(Boolean);
   const incidentList = useCapabilityExecution("F31", "listIncidentExecutions");
-  const risks = useApiQuery(["risk", "contextual-priorities"], api.contextualRiskPriorities, { enabled: can.risk, live: { intervalMs: 30_000 } });
-  const incidents = useApiQuery(["incident-executions", { limit: 100 }], () => api.incidentExecutions({ limit: 100 }), {
+  // The first rows, highest score first. An estate has tens of thousands.
+  const risks = useApiQuery(["risk", "contextual-priorities", { limit: 10 }], () => api.contextualRiskPriorities({ limit: 10 }), {
+    enabled: can.risk,
+    live: { intervalMs: 30_000 },
+  });
+  const urgent = (can.risk ? (risks.data?.priorities ?? []) : []).filter((row) => row.severity === "critical" || row.severity === "high").slice(0, 5);
+  const urgentSummary = risks.data?.urgent_summary;
+  // The queue shows the first rows; the title counts every urgent credential the server found.
+  const urgentTotal =
+    urgentSummary?.status === "complete" && Number.isSafeInteger(urgentSummary.urgent) ? Math.max(urgentSummary.urgent, urgent.length) : urgent.length;
+  const listed = urgent.flatMap((row) => [row.credential_id, row.subject]).sort();
+  const incidents = useApiQuery(["incident-executions", "open-count"], () => countAcrossPages(api.incidentExecutions, openIncident), {
     enabled: can.incidents && !incidentList.checking && incidentList.runnable,
     live: { intervalMs: 30_000 },
   });
-  const notifications = useApiQuery(["notifications", { limit: 100 }], () => api.notifications({ limit: 100 }), {
-    enabled: can.notifications,
-    live: { intervalMs: 30_000 },
-  });
+  const notifications = useApiQuery(
+    ["notifications", "delivery-problem-count"],
+    // The same test as the failures view of Alerts and delivery: given up, held or being retried.
+    () => countAcrossPages(api.notifications, deliveryProblem),
+    {
+      enabled: can.notifications,
+      live: { intervalMs: 30_000 },
+    },
+  );
   const channels = useApiQuery(["notification-channels"], api.notificationChannels, { enabled: can.notifications, live: { intervalMs: 60_000 } });
   const policies = useApiQuery(["notification-routing-policies"], api.notificationRoutingPolicies, {
     enabled: can.notifications,
     live: { intervalMs: 60_000 },
   });
-  const ownership = useApiQuery(["ownership-attribution"], api.ownershipAttribution, { enabled: can.nhi, live: { intervalMs: 60_000 } });
+  // The owners of those rows, and the counts of all records.
+  const ownership = useApiQuery(
+    ["ownership-attribution", { match: listed }],
+    () => api.ownershipAttribution(listed.length > 0 ? { match: listed } : { limit: 0 }),
+    { enabled: can.nhi, live: { intervalMs: 60_000 } },
+  );
   const workers = useApiQuery(["operations", "bulkheads"], api.bulkheadStats, { enabled: can.access, live: { intervalMs: 30_000 } });
   const audit = useApiQuery(["audit-events", { limit: 1 }], () => api.auditEvents({ limit: 1 }), { enabled: can.audit, live: { intervalMs: 60_000 } });
-  const connectors = useApiQuery(["connector-deliveries", { limit: 100 }], () => api.connectorDeliveries({ limit: 100 }), {
-    enabled: can.connectors,
-    live: { intervalMs: 30_000 },
-  });
+  const connectors = useApiQuery(
+    ["connector-deliveries", "failure-count"],
+    async () => ({ count: (await api.connectorDeliveries({ limit: 1, attention: true })).failed ?? 0, more: false }),
+    {
+      enabled: can.connectors,
+      live: { intervalMs: 30_000 },
+    },
+  );
   const agentJobs = useApiQuery(["agent-job-posture"], api.agentJobPosture, { enabled: can.access, live: { intervalMs: 30_000 } });
   const system = useApiQuery(["platform-system"], api.platformSystem, { enabled: can.access, live: { intervalMs: 60_000 } });
 
@@ -110,23 +139,27 @@ export function TrustOperations() {
   const loading = accountLoading || (can.incidents && incidentList.checking) || sources.some((source) => source?.loading);
   const incidentsUnavailable = can.incidents && (!incidentList.runnable || incidents.error !== null);
   const sourceUnavailable = incidentsUnavailable || sources.some((source) => source?.error);
-  const urgent = (can.risk ? (risks.data?.priorities ?? []) : []).filter((row) => row.severity === "critical" || row.severity === "high").slice(0, 5);
-  const openIncidents = (incidents.data?.items ?? []).filter((row) => row.status !== "completed" && row.status !== "rolled_back").length;
-  const deadDeliveries = (notifications.data?.items ?? []).filter((row) => row.status === "dead").length;
+  const openIncidents = incidents.data?.count ?? 0;
+  const openIncidentsText = countPhrase(incidents.data ?? { count: 0, more: false });
+  const deadDeliveries = notifications.data?.count ?? 0;
+  const deadDeliveriesText = countPhrase(notifications.data ?? { count: 0, more: false });
   const ownerGaps = summaryCount(ownership.data?.summary, "orphaned");
   const readyChannels = (channels.data?.items ?? []).filter(readyChannel).length;
   const routingReady = readyChannels > 0 && (policies.data?.items ?? []).length > 0;
   const workerHealthy = Boolean(workers.data?.served) && (workers.data?.pools ?? []).every((pool) => pool.rejected === 0 && pool.panicked === 0);
-  const connectorFailureStates = new Set(["failed", "verify_failed", "rollback_refused", "rollback_failed", "dry_run_blocked"]);
-  const connectorFailures = (connectors.data?.items ?? []).filter((delivery) => connectorFailureStates.has(delivery.status)).length;
+  const connectorFailures = connectors.data?.count ?? 0;
+  const connectorFailuresText = countPhrase(connectors.data ?? { count: 0, more: false });
   const waitingAgentJobs = (agentJobs.data?.queues ?? []).reduce((sum, queue) => sum + queue.pending, 0);
   const agentHealthy = Boolean(agentJobs.data?.served) && waitingAgentJobs === 0 && (agentJobs.data?.receipts?.rejected ?? 0) === 0;
   const systemDependencies = system.data?.dependencies ?? [];
   const systemReady =
-    system.data !== null && system.data.signer_mode !== "none" && systemDependencies.length > 0 && systemDependencies.every((dependency) => dependency.ready);
+    system.data !== null &&
+    system.data.signer_mode !== "none" &&
+    systemDependencies.length > 0 &&
+    (system.data.ready ?? systemDependencies.every((dependency) => dependency.ready));
   const primaryTo =
     can.notifications && deadDeliveries > 0
-      ? "/notifications?status=dead"
+      ? "/notifications?view=failures"
       : urgent.length > 0
         ? "/risk?sort=score"
         : canVisit("/operations")
@@ -163,7 +196,7 @@ export function TrustOperations() {
                 {sourceUnavailable || limited
                   ? t("trustOperations.attentionUnknown")
                   : urgent.length > 0
-                    ? t("trustOperations.attentionTitle", { count: String(urgent.length) })
+                    ? t("trustOperations.attentionTitle", { count: String(urgentTotal) })
                     : t("trustOperations.attentionHealthy")}
               </h2>
               <p className="mt-1 text-sm text-muted-foreground">
@@ -222,6 +255,14 @@ export function TrustOperations() {
                 ))}
               </ul>
             ) : null}
+            {urgentTotal > urgent.length ? (
+              <p className="text-sm text-muted-foreground">
+                {t("trustOperations.attentionMore", { shown: String(urgent.length), total: String(urgentTotal) })}{" "}
+                <Link to="/risk?sort=score" className="font-semibold text-brand-accent hover:underline">
+                  {t("trustOperations.attentionSeeAll")}
+                </Link>
+              </p>
+            ) : null}
           </section>
 
           <section aria-labelledby="trust-operations-health-heading" className="space-y-3">
@@ -239,7 +280,9 @@ export function TrustOperations() {
                   label={
                     incidentsUnavailable
                       ? t("trustOperations.incidents.unavailable")
-                      : t(openIncidents === 1 ? "trustOperations.incidents.one" : "trustOperations.incidents.many", { count: String(openIncidents) })
+                      : t(openIncidents === 1 && !incidents.data?.more ? "trustOperations.incidents.one" : "trustOperations.incidents.many", {
+                          count: openIncidentsText,
+                        })
                   }
                   urgent={incidentsUnavailable || openIncidents > 0}
                 />
@@ -256,14 +299,16 @@ export function TrustOperations() {
                   urgent={ownership.error !== null || ownerGaps > 0}
                 />
               ) : null}
-              {can.notifications && canVisit("/notifications?status=dead") ? (
+              {can.notifications && canVisit("/notifications?view=failures") ? (
                 <HealthLink
-                  to="/notifications?status=dead"
+                  to="/notifications?view=failures"
                   icon={<BellRing className="h-4 w-4" aria-hidden="true" />}
                   label={
                     notifications.error
                       ? t("trustOperations.alerts.unavailable")
-                      : t(deadDeliveries === 1 ? "trustOperations.alerts.one" : "trustOperations.alerts.many", { count: String(deadDeliveries) })
+                      : t(deadDeliveries === 1 && !notifications.data?.more ? "trustOperations.alerts.one" : "trustOperations.alerts.many", {
+                          count: deadDeliveriesText,
+                        })
                   }
                   urgent={notifications.error !== null || deadDeliveries > 0}
                 />
@@ -287,7 +332,9 @@ export function TrustOperations() {
                   label={
                     connectors.error
                       ? t("trustOperations.connectors.unavailable")
-                      : t(connectorFailures === 1 ? "trustOperations.connectors.one" : "trustOperations.connectors.many", { count: String(connectorFailures) })
+                      : t(connectorFailures === 1 && !connectors.data?.more ? "trustOperations.connectors.one" : "trustOperations.connectors.many", {
+                          count: connectorFailuresText,
+                        })
                   }
                   urgent={connectors.error !== null || connectorFailures > 0}
                 />

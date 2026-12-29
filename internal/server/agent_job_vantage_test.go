@@ -38,7 +38,7 @@ func TestVantageCensusCoversEveryShippedConnector(t *testing.T) {
 	shipped := []string{
 		"nginx", "apache", "caddy", "iis", "haproxy", "postfix", "traefik",
 		"java-keystore", "postgresql", "mysql", "rabbitmq", "elasticsearch", "tomcat",
-		"envoy", "f5", "netscaler", "a10", "kemp", "cisco", "fortigate",
+		"files", "envoy", "f5", "netscaler", "a10", "kemp", "cisco", "fortigate",
 		"paloalto", "aws-acm", "azure-keyvault", "gcp-certificate-manager", "k8s_secret",
 	}
 	explicit := map[string]connector.TargetVantage{
@@ -50,7 +50,7 @@ func TestVantageCensusCoversEveryShippedConnector(t *testing.T) {
 		"traefik": connector.VantageHostAgent, "java-keystore": connector.VantageHostAgent,
 		"postgresql": connector.VantageHostAgent, "mysql": connector.VantageHostAgent,
 		"rabbitmq": connector.VantageHostAgent, "elasticsearch": connector.VantageHostAgent,
-		"tomcat": connector.VantageHostAgent,
+		"tomcat": connector.VantageHostAgent, "files": connector.VantageHostAgent,
 		// envoy is HTTP-driven but its admin/SDS surface binds loopback in the
 		// deployments we ship for — transport does not decide vantage.
 		"envoy": connector.VantageHostAgent,

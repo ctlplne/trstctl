@@ -55,6 +55,10 @@ type SecretProjectMemberGranted struct {
 	Role         string   `json:"role"`
 	Environments []string `json:"environments,omitempty"`
 	GrantedBy    string   `json:"granted_by"`
+	// Via and Reason mark a grant that a tenant administrator made for a
+	// project without an administrator; Reason is what they gave then.
+	Via    string `json:"via,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // SecretProjectMemberRevoked is the payload of secret.project.member_revoked.
@@ -130,6 +134,7 @@ func (p *Projector) applySecretProjectTx(ctx context.Context, tx pgx.Tx, e event
 		}
 		return true, p.store.ApplySecretProjectMemberGrantedTx(ctx, tx, e.TenantID, store.SecretProjectMember{
 			Project: pl.Project, Subject: pl.Subject, Role: pl.Role, Environments: pl.Environments, GrantedBy: pl.GrantedBy, GrantedAt: e.Time,
+			GrantedVia: pl.Via, GrantReason: pl.Reason,
 		}, e.Sequence)
 	case EventSecretProjectMemberRevoked:
 		var pl SecretProjectMemberRevoked
@@ -139,7 +144,7 @@ func (p *Projector) applySecretProjectTx(ctx context.Context, tx pgx.Tx, e event
 		if pl.Project == "" || pl.Subject == "" {
 			return true, fmt.Errorf("projections: %s payload is incomplete", e.Type)
 		}
-		return true, p.store.ApplySecretProjectMemberRevokedTx(ctx, tx, e.TenantID, pl.Project, pl.Subject, e.Sequence)
+		return true, p.store.ApplySecretProjectMemberRevokedTx(ctx, tx, e.TenantID, pl.Project, pl.Subject, pl.RevokedBy, e.Time, e.Sequence)
 	case EventSecretProjectRenamed:
 		var pl SecretProjectRenamed
 		if err := decode(e, &pl); err != nil {
@@ -186,7 +191,7 @@ func addSecretProjectPrivacyPolicies(policies map[privacyEventPolicyKey]events.P
 	}, env("/environment")...)...)
 	policies[privacyEventPolicyKey{EventSecretProjectMemberGranted, 1}] = privacyRules(
 		privacyRule("/project", opaque), privacyRule("/subject", exact), privacyRule("/role", opaque),
-		privacyRule("/environments/*", opaque), privacyRule("/granted_by", exact))
+		privacyRule("/environments/*", opaque), privacyRule("/granted_by", exact), privacyRule("/via", opaque), privacyRule("/reason", opaque))
 	policies[privacyEventPolicyKey{EventSecretProjectMemberRevoked, 1}] = privacyRules(
 		privacyRule("/project", opaque), privacyRule("/subject", exact), privacyRule("/revoked_by", exact))
 	policies[privacyEventPolicyKey{EventSecretProjectRenamed, 1}] = privacyRules(
@@ -194,6 +199,7 @@ func addSecretProjectPrivacyPolicies(policies map[privacyEventPolicyKey]events.P
 	policies[privacyEventPolicyKey{EventSecretProjectEnvironmentRenamed, 1}] = privacyRules(
 		privacyRule("/project", opaque), privacyRule("/environment", opaque), privacyRule("/name", opaque), privacyRule("/renamed_by", exact))
 	addSecretScopedSyncPrivacyPolicies(policies)
+	addDiscoverySourceDeletedPrivacy(policies)
 }
 
 // addSecretProjectPrivacyShapes registers the workspace events' payload shapes.
@@ -205,4 +211,5 @@ func addSecretProjectPrivacyShapes(shapes map[privacyEventPolicyKey]events.Priva
 	shapes[privacyEventPolicyKey{EventSecretProjectRenamed, 1}] = privacyPayloadShape[SecretProjectRenamed]()
 	shapes[privacyEventPolicyKey{EventSecretProjectEnvironmentRenamed, 1}] = privacyPayloadShape[SecretProjectEnvironmentRenamed]()
 	addSecretScopedSyncPrivacyShapes(shapes)
+	shapes[privacyEventPolicyKey{EventDiscoverySourceDeleted, 1}] = privacyPayloadShape[DiscoverySourceDeleted]()
 }

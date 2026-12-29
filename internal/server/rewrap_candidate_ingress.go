@@ -281,24 +281,21 @@ func validateSealedIngressCandidate(ctx context.Context, access tenantseal.Acces
 			return err
 		}
 		return check(registration.SealedVerifier, aad)
-	case projections.EventAdministratorInvitationAccepted:
+	case projections.EventAdministratorInvitationAccepted, projections.EventMemberInvitationAccepted, projections.EventProviderInvitationAccepted:
 		var acceptance projections.AdministratorInvitationAccepted
-		switch event.SchemaVersion {
-		case 1:
+		if event.Type == projections.EventAdministratorInvitationAccepted && event.SchemaVersion == 1 {
 			if err := decodeSealedIngressPayload(event.Data, &acceptance); err != nil {
 				return err
 			}
-		case projections.RoleInvitationSchema:
+		} else {
 			var scoped projections.MemberInvitationAccepted
 			if err := decodeSealedIngressPayload(event.Data, &scoped); err != nil {
 				return err
 			}
-			if _, err := projections.InvitationRole(event.SchemaVersion, scoped.Role); err != nil {
-				return err
+			if _, err := projections.InvitationRole(event.Type, event.SchemaVersion, scoped.Role); err != nil {
+				return fmt.Errorf("server: unsupported administrator invitation format: %w", err)
 			}
 			acceptance = scoped.AdministratorInvitationAccepted
-		default:
-			return fmt.Errorf("server: unsupported administrator invitation format")
 		}
 		aad, err := projections.LocalCredentialSealAAD(event.TenantID, acceptance.Subject, projections.InvitationCredentialFormat, event.ID)
 		if err != nil {
@@ -366,6 +363,9 @@ func validateSealedIngressCandidate(ctx context.Context, access tenantseal.Acces
 		}
 		var pending projections.DynamicSecretLeasePending
 		if err := decodeSealedIngressPayload(event.Data, &pending); err != nil {
+			return err
+		}
+		if err := pending.ValidateAWSHoneyPlan(event.SchemaVersion); err != nil {
 			return err
 		}
 		if len(pending.SealedPreparation) == 0 {

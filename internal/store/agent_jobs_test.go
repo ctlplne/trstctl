@@ -508,14 +508,22 @@ func TestClaimHonorsPerRowAgentIdentityDemand(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 
-	target := "cccccccc-0000-0000-0000-000000000001"
-	bystander := "cccccccc-0000-0000-0000-000000000002"
-
+	const (
+		target    = "cccccccc-0000-0000-0000-000000000001"
+		bystander = "cccccccc-0000-0000-0000-000000000002"
+		rollout   = "cccccccc-0000-0000-0000-0000000000c1"
+		order     = "agent-upgrade:" + rollout + ":1:target"
+	)
 	if err := st.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO agent_upgrade_campaigns (id, tenant_id, target_version, status, current_ring, created_by)
+			 VALUES ($2, $1, 'v9.9.9', 'running', 'canary', 'operator')`, tenantID, rollout); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx,
 			`INSERT INTO outbox (tenant_id, destination, payload, idempotency_key, required_agent_id)
-			 VALUES ($1, 'agent.upgrade', $2, 'agent-upgrade:c1:1:target', $3::uuid)`,
-			tenantID, []byte(`{}`), target)
+			 VALUES ($1, 'agent.upgrade', $2, $3, $4::uuid)`,
+			tenantID, []byte(`{}`), order, target)
 		return err
 	}); err != nil {
 		t.Fatalf("seed targeted job: %v", err)
@@ -530,12 +538,81 @@ func TestClaimHonorsPerRowAgentIdentityDemand(t *testing.T) {
 			"The first symptom in production would be the WRONG BOX restarting on a new binary", got)
 	}
 
-	got, err = st.ClaimAgentJobs(ctx, tenantID, target, []string{"agent.upgrade"}, []string{"host"}, 10, time.Minute, now)
-	if err != nil {
-		t.Fatalf("target claim: %v", err)
+	// An order that was not fetched waits while its rollout does, and is there again after it.
+	for _, step := range []struct {
+		status  string
+		claimed int
+	}{{"paused", 0}, {"halted", 0}, {"cancelled", 0}, {"complete", 1}} {
+		if err := st.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE agent_upgrade_campaigns SET status = $3 WHERE tenant_id = $1 AND id = $2`, tenantID, rollout, step.status)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err = st.ClaimAgentJobs(ctx, tenantID, target, []string{"agent.upgrade"}, []string{"host"}, 10, time.Minute, now)
+		if err != nil {
+			t.Fatalf("target claim while the rollout is %s: %v", step.status, err)
+		}
+		if len(got) != step.claimed || step.claimed == 1 && got[0].IdempotencyKey != order {
+			t.Fatalf("the named agent claimed %v while the rollout is %s, want %d", got, step.status, step.claimed)
+		}
 	}
-	if len(got) != 1 || got[0].IdempotencyKey != "agent-upgrade:c1:1:target" {
-		t.Fatalf("the named agent could not claim its own upgrade: %v", got)
+}
+
+// An agent that waits for a maintenance window keeps its claim for days. A
+// rollout that is paused or halted meanwhile takes the order back by not
+// extending it. An order without windows keeps its claim, as before.
+func TestStoppedRolloutDoesNotExtendAWaitingUpgradeOrder(t *testing.T) {
+	st, tenantID := newStore(t), tenantA
+	ctx := context.Background()
+	now := time.Now().UTC()
+	const (
+		agent   = "cccccccc-0000-0000-0000-000000000011"
+		rollout = "cccccccc-0000-0000-0000-0000000000c2"
+	)
+	setStatus := func(status string) {
+		t.Helper()
+		if err := st.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE agent_upgrade_campaigns SET status = $3 WHERE tenant_id = $1 AND id = $2`, tenantID, rollout, status)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO agent_upgrade_campaigns (id, tenant_id, target_version, status, current_ring, created_by)
+			 VALUES ($2, $1, 'v9.9.9', 'running', 'canary', 'operator')`, tenantID, rollout); err != nil {
+			return err
+		}
+		for key, payload := range map[string]string{
+			"windowed": `{"maintenance_windows":[{"days":["mon"],"start":"02:00","minutes":60}]}`, "open": `{}`} {
+			if _, err := tx.Exec(ctx,
+				`INSERT INTO outbox (tenant_id, destination, payload, idempotency_key, required_agent_id)
+				 VALUES ($1, 'agent.upgrade', $2, $3, $4::uuid)`,
+				tenantID, []byte(payload), "agent-upgrade:"+rollout+":1:"+key, agent); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed orders: %v", err)
+	}
+	jobs, err := st.ClaimAgentJobs(ctx, tenantID, agent, []string{"agent.upgrade"}, []string{"host"}, 10, time.Minute, now)
+	if err != nil || len(jobs) != 2 {
+		t.Fatalf("claim: %v %v", jobs, err)
+	}
+	for _, status := range []string{"running", "paused", "halted", "complete"} {
+		setStatus(status)
+		for _, job := range jobs {
+			// With and without maintenance windows: the agent asks again before it
+			// installs, and a stopped rollout takes every order back.
+			want := status == "running" || status == "complete"
+			ok, err := st.ExtendAgentJobClaim(ctx, tenantID, agent, job.ID, job.ClaimAttempts, now, now.Add(time.Minute))
+			if err != nil || ok != want {
+				t.Errorf("rollout %s, order %s: extended %v (%v), want %v", status, job.IdempotencyKey, ok, err, want)
+			}
+		}
 	}
 }
 

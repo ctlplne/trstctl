@@ -98,7 +98,7 @@ func TestTheBrokerAndPAMConfigKeysReachTheAssembledServer(t *testing.T) {
 	}
 	for _, want := range []string{
 		"agentBrokerFromConfig(cfg.AgentBroker)",
-		"pamFromConfig(cfg.PAM)",
+		"pamWithRecordingGap(cfg)",
 	} {
 		if !strings.Contains(src, want) {
 			t.Fatalf("run.go does not assign %s.\n\n"+

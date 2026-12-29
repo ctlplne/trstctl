@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
@@ -27,9 +28,8 @@ type mcpWriteResult struct {
 // TestServedMCPWritesTakeTheLifecycleGateA184 proves an MCP certificate write is
 // never executed around the lifecycle gate: an authorized write queues the
 // identity's transition, a deny-all policy refuses it, and under dual control the
-// issuance is proposed (an approval request, nothing executed) and runs only when
-// the same call is made after a distinct approver approved it; a rotation, which
-// cannot carry an approval, is refused.
+// issuance and a rotation are proposed (an approval request, nothing executed) and run
+// only when the same call is made after a distinct approver approved it.
 func TestServedMCPWritesTakeTheLifecycleGateA184(t *testing.T) {
 	agentScopes := []string{"graph:read", "identities:read", "identities:write", "certs:request", "certs:issue"}
 	issueCSR := func(t *testing.T, h *servedHarness, token, key, identityID, csr string) (int, mcpWriteResult, []byte) {
@@ -145,7 +145,7 @@ func TestServedMCPWritesTakeTheLifecycleGateA184(t *testing.T) {
 			t.Fatalf("the proposal's approval request %s is not listed: %s", got.ApprovalRequestID, raw)
 		}
 		if st, raw := secretsReqKey(t, h, http.MethodPost, "/api/v1/approval-requests/"+got.ApprovalRequestID+"/approvals", reviewer,
-			"mcp-gate-approve", map[string]any{"intent_digest": digest, "reason": "reviewed the agent's request"}); st/100 != 2 {
+			"mcp-gate-approve", map[string]any{"intent_digest": digest}); st/100 != 2 {
 			t.Fatalf("approve: %d %s", st, raw)
 		}
 		// The agent makes the same call again: same arguments, same Idempotency-Key.
@@ -156,12 +156,13 @@ func TestServedMCPWritesTakeTheLifecycleGateA184(t *testing.T) {
 		if s := statusOf(t, h, requested.ID); s != string(orchestrator.StateIssued) {
 			t.Fatalf("identity after the approved MCP issue = %s, want issued", s)
 		}
-		deployed := mcpGateIdentity(t, h, "refused-rotate", orchestrator.StateDeployed)
-		if status, _, body := rotate(t, h, agent, "mcp-gate-dual-rotate", deployed.ID); status != http.StatusForbidden || !strings.Contains(string(body), "dual control") {
-			t.Fatalf("MCP rotate under dual control = %d %s, want 403", status, body)
+		deployed := mcpGateIdentity(t, h, "proposed-rotate", orchestrator.StateDeployed)
+		status, got, body = rotate(t, h, agent, "mcp-gate-dual-rotate", deployed.ID)
+		if status != http.StatusAccepted || got.Outcome != "proposed" || got.ApprovalRequestID == "" {
+			t.Fatalf("MCP rotate under dual control = %d %s, want 202 proposed", status, body)
 		}
 		if s := statusOf(t, h, deployed.ID); s != string(orchestrator.StateDeployed) {
-			t.Fatalf("a refused MCP rotate changed the identity: %s", s)
+			t.Fatalf("a proposed MCP rotate changed the identity: %s", s)
 		}
 	})
 
@@ -218,6 +219,16 @@ func mcpGateIdentity(t *testing.T, h *servedHarness, name string, state orchestr
 	}[state]
 	for _, to := range path {
 		if err := h.srv.orch.Transition(t.Context(), h.tenant, identity.ID, to, "fixture"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if state == orchestrator.StateDeployed {
+		// A renewal starts from a certificate, so a deployed identity has one.
+		from, until := time.Now().UTC(), time.Now().UTC().Add(90*24*time.Hour)
+		if _, err := h.srv.orch.RecordCertificate(t.Context(), h.tenant, store.Certificate{
+			OwnerID: &owner.ID, Subject: "CN=" + identity.Name, SANs: []string{identity.Name}, Issuer: "fixture CA", Serial: "01",
+			Fingerprint: crypto.SHA256Hex([]byte(identity.ID)), KeyAlgorithm: "ECDSA-P256", NotBefore: &from, NotAfter: &until, Source: "issued",
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -1,3 +1,4 @@
+import { useLifetimeText } from "@/components/issuance/Lifetime";
 import { useState, type FormEvent } from "react";
 import { BadgeCheck, Ban, Eye, KeyRound, Loader2, RotateCcw } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -29,6 +30,7 @@ export default function EphemeralAPIKeyWorkflow({ canGrant, nativeStoreUnavailab
   // TRACE-005 source anchor: ephemeral API-key issuance is served through POST /api/v1/ephemeral/api-keys,
   // trstctl-cli ephemeral api-keys issue, and durable api_token.revoked verification.
   const { t } = useTranslation();
+  const lifetimeText = useLifetimeText();
   const { user } = useAuth();
   const subject = user?.subject ?? "";
   const [scopes, setScopes] = useState("access:read");
@@ -276,7 +278,7 @@ export default function EphemeralAPIKeyWorkflow({ canGrant, nativeStoreUnavailab
             </div>
             <div>
               <dt className="text-muted-foreground">{t("secrets.ephemeral.lifetime")}</dt>
-              <dd className="font-medium">{t("secrets.ephemeral.lifetimeValue", { seconds: preview.effective_ttl_seconds })}</dd>
+              <dd className="font-medium">{lifetimeText(preview.effective_ttl_seconds)}</dd>
             </div>
             <div>
               <dt className="text-muted-foreground">{t("secrets.ephemeral.permission")}</dt>

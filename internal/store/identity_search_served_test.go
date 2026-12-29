@@ -203,7 +203,7 @@ func TestIdentitySummaryCoversAllTenantRowsBeyondPage(t *testing.T) {
 	if len(page.Items) != 1 || page.Summary.Total != 30 || page.Summary.ByStatus["issued"] != 20 || page.Summary.ByStatus["deployed"] != 10 || page.Summary.ByStatus["revoked"] != 0 {
 		t.Fatalf("first page must keep one row while full tenant summary covers 30: page=%s", rec.Body.String())
 	}
-	if results, err := s.SearchIdentitiesPage(ctx, tenantA, store.ZeroUUID, 31, "issued", store.KindX509Certificate); err != nil || len(results) != 20 {
+	if results, err := s.SearchIdentitiesPage(ctx, tenantA, store.ZeroUUID, 31, "issued", store.KindX509Certificate, store.IdentityPlaceSearch{}); err != nil || len(results) != 20 {
 		t.Fatalf("status search returned %d certificates, want the same 20 as the summary, error=%v", len(results), err)
 	}
 	filtered := httptest.NewRequest(http.MethodGet, "/api/v1/identities?limit=1&q=no-such-name&kind=secret&include_summary=true", nil)

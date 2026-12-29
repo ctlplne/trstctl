@@ -24,7 +24,7 @@ const HostKeyAttestationPurpose = "trstctl-host-key"
 // agent and the control plane build it identically from the job and the CSR
 // (the control plane reads the job under the agent's own tenant); its SHA-256
 // is the attestation's challenge, and it is kept with the evidence, so
-// `trstctl certificates verify-key-attestation` re-checks the custody claim
+// `trstctl-cli certificates verify-key-attestation` re-checks the custody claim
 // offline (its csr_key_sha256 names the certificate's key).
 func HostKeyBinding(jobID int64, csrDER []byte) ([]byte, error) {
 	if jobID <= 0 {

@@ -4,8 +4,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/connector"
@@ -86,11 +88,47 @@ func (a *API) validateContainmentExecutionReady() error {
 	return nil
 }
 
+// requireAgentJobKind refuses work that only an agent can carry out while no
+// agent may claim it: queued, it would stand still without saying why.
+func (a *API) requireAgentJobKind(kind, work string) error {
+	if a.agentJobClaimable == nil || a.agentJobClaimable(kind) {
+		return nil
+	}
+	return errStatus(http.StatusServiceUnavailable, work+" needs "+kind+
+		" enabled in agent_channel.claimable_job_kinds; ask the control-plane operator to enable it, then try again")
+}
+
 // A purge preview promises that an enrolled host can claim the removal job.
 func (a *API) validatePurgeExecutionReady() error {
 	if a.agentJobClaimable == nil || !a.agentJobClaimable("endpoint.purge") {
 		return errStatus(http.StatusServiceUnavailable,
 			"host material removal requires an assembled agent channel with endpoint.purge enabled in agent_channel.claimable_job_kinds; ask the control-plane operator to enable that exact job kind, then preview again")
+	}
+	return nil
+}
+
+// requireHostProbeForPostQuantum refuses to preview a post-quantum binding for a host whose
+// agent reports that it cannot check a served ML-DSA certificate: an earlier version without
+// tls_probe_openssl. It would refuse the job after the control plane queued it; saying so now
+// saves an identity that cannot issue.
+func (a *API) requireHostProbeForPostQuantum(ctx context.Context, tenantID, algorithm string, target endpointBindingTargetSummary) error {
+	if !strings.HasPrefix(algorithm, "ML-DSA") || !custody.TargetGeneratesKeyOnHost(target.Connector, target.Config) {
+		return nil
+	}
+	var cfg struct {
+		RequiredAgentID string `json:"required_agent_id"`
+	}
+	if json.Unmarshal(target.Config, &cfg) != nil || cfg.RequiredAgentID == "" {
+		return nil
+	}
+	agent, err := a.store.GetAgent(ctx, tenantID, cfg.RequiredAgentID)
+	if err != nil {
+		return nil
+	}
+	if probe := agentReportedHostTLSProbe(agent); probe != nil && !*probe {
+		return errStatus(http.StatusUnprocessableEntity,
+			"agent "+agent.Name+" cannot check an "+algorithm+" certificate that a service serves. Install the present version of the agent on that host, "+
+				"start it with its host profile and preview again; an older version needs tls_probe_openssl in its host profile, set to an OpenSSL that supports ML-DSA")
 	}
 	return nil
 }

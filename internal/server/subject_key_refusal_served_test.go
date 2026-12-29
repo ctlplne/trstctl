@@ -260,8 +260,9 @@ func TestServedCMPRefusesBadSubjectKeys(t *testing.T) {
 				t.Fatal(err)
 			}
 			text, _ := readAllClose(resp)
-			if resp.StatusCode != http.StatusBadRequest {
-				t.Fatalf("CMP %s subject key = %d, want 400: %s", bad.name, resp.StatusCode, text)
+			// A refusal is a signed CMP error message, in an HTTP 200 answer.
+			if _, err := crypto.ParseCMPResponse(text); resp.StatusCode != http.StatusOK || err == nil {
+				t.Fatalf("CMP %s subject key = %d, want a CMP error message: %s", bad.name, resp.StatusCode, text)
 			}
 			assertRefusalNames(t, "CMP", bad, text)
 			assertNoCertificateFor(t, h, "CMP")

@@ -58,7 +58,8 @@ func TestProviderOpenAPIReflectsAttachedRoutes(t *testing.T) {
 	}
 	for path, methods := range doc.Paths {
 		for method, op := range methods {
-			if method != "post" && method != "put" {
+			// A public route is authenticated by what the identity provider signed, not by a key.
+			if method != "post" && method != "put" || len(op.Security) == 0 {
 				continue
 			}
 			if !hasRequiredHeader(op.Parameters, "Idempotency-Key") {
@@ -162,8 +163,12 @@ func TestProviderOpenAPIIncludesConfiguredIdentityRoutes(t *testing.T) {
 	// /rmm-devices/{target}/{device}/actions (POST, MSP-9): 49 / 61;
 	// /doc-records (GET, MSP-14): 50 / 62.
 	// /uncertain-deliveries (GET) and its /{ref}/release (POST): 52 / 64.
-	if len(paths) != 52 || operationCount != 64 {
-		t.Fatalf("configured Provider/SCIM contract = %d paths / %d operations, want 52 / 64", len(paths), operationCount)
+	// The overview of every customer and a customer's erasure receipt: 54 / 66.
+	// Opening and entering a work session: 56 / 68. The directory check: 57 / 69. The leaver action: 58 / 70.
+	// The identity provider's back-channel sign-out: 59 / 71.
+	// A customer's DNS names (list, permit, withdraw): 61 / 74.
+	if len(paths) != 66 || operationCount != 82 {
+		t.Fatalf("configured Provider/SCIM contract = %d paths / %d operations, want 66 / 82", len(paths), operationCount)
 	}
 	components := doc["components"].(map[string]any)
 	schemas := components["schemas"].(map[string]any)

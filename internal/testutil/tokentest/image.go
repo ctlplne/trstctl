@@ -20,11 +20,20 @@ type ImageBuild struct {
 	output *os.Root
 }
 
+// Inventory names the fixture of the Core's own token tests. It is outside ee/,
+// so a copy of the source without the commercial code can build it.
+const Inventory = "inventory"
+
 // PrepareImage supplies arguments to the test's Docker runner and reserves
 // a private file for the immutable image ID returned by that build.
 func PrepareImage(t *testing.T, repoRoot, fixture string) *ImageBuild {
 	t.Helper()
-	if fixture != "softhsm" && fixture != "kryoptic" {
+	dir := filepath.Join("ee", "kms", "pkcs11", "testdata", fixture)
+	switch fixture {
+	case "softhsm", "kryoptic":
+	case Inventory:
+		dir = filepath.Join("internal", "testutil", "tokentest", "testdata", "softhsm")
+	default:
 		t.Fatalf("unknown software-token fixture %q", fixture)
 	}
 	repo, err := os.OpenRoot(repoRoot)
@@ -77,9 +86,9 @@ func PrepareImage(t *testing.T, repoRoot, fixture string) *ImageBuild {
 	})
 	return &ImageBuild{
 		Args: []string{
-			"build", "--load", "--build-arg", "BUILD_IMAGE=" + base,
+			"build", "--load", "--progress=plain", "--build-arg", "BUILD_IMAGE=" + base,
 			"--iidfile", filepath.Join(output.Name(), "image-id"),
-			filepath.Join(repoRoot, "internal", "kms", "pkcs11", "testdata", fixture),
+			filepath.Join(repoRoot, dir),
 		},
 		t: t, output: output,
 	}

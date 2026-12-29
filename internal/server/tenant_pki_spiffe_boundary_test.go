@@ -67,13 +67,13 @@ func TestCR042PKISecretCannotMintNeighborDNSName(t *testing.T) {
 		"csr_pem":     string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr})),
 		"ttl_seconds": 3600,
 	})
-	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "DNS namespace") {
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "DNS names assigned to this organization") {
 		t.Fatalf("neighbor PKI secret = %d %s, want namespace refusal", code, body)
 	}
 	vault := vaultServedRequestKey(t, h, token, http.MethodPost, "/v1/pki/sign/default", "cr042-vault-cross-tenant", map[string]any{
 		"csr": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr})), "ttl": "1h",
 	}, http.StatusUnprocessableEntity)
-	if !strings.Contains(string(vault), "DNS namespace") {
+	if !strings.Contains(string(vault), "DNS names assigned to this organization") {
 		t.Fatalf("Vault PKI sign did not explain the tenant namespace refusal: %s", vault)
 	}
 	ownedKey, err := crypto.GenerateLockedKey(crypto.ECDSAP256)

@@ -1,0 +1,1 @@
+var t={common_name:"Trust Root CA",max_path_len:1,signature_algorithm:"ECDSA-P256",ttl_seconds:31536e4},a={operation:"create_root",threshold:0,spec:t};function o(t){return"pending"===t.status&&t.approvals>=t.threshold?"approved":t.status}export{a as n,t as r,o as t};

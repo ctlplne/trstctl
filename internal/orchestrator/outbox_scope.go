@@ -99,3 +99,14 @@ func (o *Outbox) constrainScope(scope DestinationScope) (DestinationScope, error
 	}
 	return scope, nil
 }
+
+// resumable are the resumable destinations that this scope sweeps.
+func (s DestinationScope) resumable(destinations []string) []string {
+	out := []string{}
+	for _, destination := range destinations {
+		if s.matches(destination) {
+			out = append(out, destination)
+		}
+	}
+	return out
+}

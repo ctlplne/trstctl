@@ -34,7 +34,7 @@ func (v KerberosVerifier) Login(next func(http.ResponseWriter, *http.Request, au
 	})
 }
 
-func buildKerberosAuthConfig(k config.Kerberos, secure bool, newSessionIssuer func([]byte, time.Duration) *auth.SessionIssuer) (*api.AuthConfig, error) {
+func buildKerberosSignIn(k config.Kerberos, secure bool, newSessionIssuer func([]byte, time.Duration) *auth.SessionIssuer) (*negotiatedSignIn, error) {
 	if !k.Enabled {
 		return nil, nil
 	}
@@ -62,17 +62,19 @@ func buildKerberosAuthConfig(k config.Kerberos, secure bool, newSessionIssuer fu
 	}
 	mapper := tenantMapperFromKerberosConfig(k)
 	verifier := KerberosVerifier{Service: service}
-	return &api.AuthConfig{
-		KerberosEnabled:       true,
-		KerberosLogin:         verifier.Login,
-		ResolveKerberosTenant: mapper.ResolveTenant,
-		TenantMappings:        kerberosMappingsForAPI(k),
-		AllowDefaultTenant:    k.AllowDefaultTenant,
-		DefaultTenant:         k.DefaultTenant,
-		DefaultRoles:          k.DefaultRoles,
-		Sessions:              newSessionIssuer(secret, ttl),
-		LoginRedirect:         k.LoginRedirect,
-		Secure:                secure,
+	return &negotiatedSignIn{
+		method: "kerberos",
+		base: api.AuthConfig{
+			TenantMappings:     kerberosMappingsForAPI(k),
+			AllowDefaultTenant: k.AllowDefaultTenant,
+			DefaultTenant:      k.DefaultTenant,
+			DefaultRoles:       k.DefaultRoles,
+			Sessions:           newSessionIssuer(secret, ttl),
+			LoginRedirect:      k.LoginRedirect,
+			Secure:             secure,
+		},
+		login:         verifier.Login,
+		resolveTenant: mapper.ResolveTenant,
 	}, nil
 }
 

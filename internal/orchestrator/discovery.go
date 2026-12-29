@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -20,11 +21,13 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"trstctl.com/trstctl/internal/agent/relay"
+	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/discovery"
 	adcsdiscovery "trstctl.com/trstctl/internal/discovery/adcs"
 	"trstctl.com/trstctl/internal/discovery/segmentscan"
 	"trstctl.com/trstctl/internal/discovery/sourcecatalog"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/sshcollection"
 	"trstctl.com/trstctl/internal/store"
@@ -153,6 +156,47 @@ func (o *Orchestrator) UpsertDiscoverySegment(ctx context.Context, tenantID stri
 	return o.store.GetDiscoverySegmentByName(ctx, tenantID, name)
 }
 
+// DiscoverySourceNameTaken says that a new source asks for the name of a saved one whose
+// settings differ.
+type DiscoverySourceNameTaken struct{ ID string }
+
+func (e *DiscoverySourceNameTaken) Error() string {
+	return "orchestrator: discovery source name is taken by source " + e.ID
+}
+
+// CreateDiscoverySource records a new source. A request that equals the saved source of the
+// same name returns that source and records nothing; a different one is refused, so creating
+// never changes a source's settings. The same settings from someone who may also prepare
+// deliveries add that permission. The caller sets no ID.
+func (o *Orchestrator) CreateDiscoverySource(ctx context.Context, tenantID string, in store.DiscoverySource) (store.DiscoverySource, error) {
+	var result store.DiscoverySource
+	err := o.store.WithTenantResourceCreation(ctx, tenantID, "discovery-source", func(fenced context.Context) error {
+		saved, err := o.store.GetDiscoverySourceByName(fenced, tenantID, strings.TrimSpace(in.Name))
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			result, err = o.upsertDiscoverySourceFenced(fenced, tenantID, in)
+			return err
+		case err != nil:
+			return err
+		case saved.Kind != in.Kind:
+			return ErrDiscoverySourceIdentityConflict
+		case !sameJSON(saved.Config, in.Config):
+			return &DiscoverySourceNameTaken{ID: saved.ID}
+		case in.PreparationAuthorized && !saved.PreparationAuthorized:
+			result, err = o.upsertDiscoverySourceFenced(fenced, tenantID, in)
+			return err
+		}
+		result = saved
+		return nil
+	})
+	return result, err
+}
+
+func sameJSON(a, b json.RawMessage) bool {
+	var left, right any
+	return json.Unmarshal(a, &left) == nil && json.Unmarshal(b, &right) == nil && reflect.DeepEqual(left, right)
+}
+
 // UpsertDiscoverySource records a tenant discovery source as an event and returns
 // the projected source row. Config is metadata/reference JSON only; API validation
 // rejects inline credential values before calling this command.
@@ -180,7 +224,18 @@ func (o *Orchestrator) upsertDiscoverySourceFenced(ctx context.Context, tenantID
 		return store.DiscoverySource{}, nameErr
 	}
 	if errors.Is(nameErr, pgx.ErrNoRows) {
-		if err := o.guardUnprojectedDiscoveryIdentity(ctx, tenantID, projections.EventDiscoverySourceUpserted, name, id); err != nil {
+		// A rename asks for the ID of a saved source, whose own earlier events are no
+		// competing first declaration: only the new name has to be free.
+		unclaimed := id
+		if id != "" {
+			switch _, err := o.store.GetDiscoverySource(ctx, tenantID, id); {
+			case err == nil:
+				unclaimed = ""
+			case !errors.Is(err, pgx.ErrNoRows):
+				return store.DiscoverySource{}, err
+			}
+		}
+		if err := o.guardUnprojectedDiscoveryIdentity(ctx, tenantID, projections.EventDiscoverySourceUpserted, name, unclaimed); err != nil {
 			return store.DiscoverySource{}, err
 		}
 	}
@@ -594,6 +649,13 @@ func (o *Orchestrator) QueueDiscoveryRun(ctx context.Context, tenantID string, i
 		resolved.KeepChain = o.keepScannedChains && resolved.Mode == segmentscan.ModeTLS && !resolved.DryRun
 		queued = resolved
 		command = resolved
+	case inspectiondiscovery.SourceKind:
+		resolved, err := o.resolveInspectionRun(ctx, tenantID, source, in, id, requestedBy)
+		if err != nil {
+			return store.DiscoveryRun{}, err
+		}
+		queued = projections.DiscoveryRunQueued{ID: id, SourceID: in.SourceID, ScheduleID: in.ScheduleID, RetryOfRunID: in.RetryOfRunID, RequestedBy: requestedBy, Execution: resolved.Execution, RequiredAgentRole: resolved.RequiredAgentRole, RequiredAgentID: resolved.RequiredAgentID}
+		command, destination, eventType = resolved, inspectiondiscovery.Destination, projections.EventInspectionDiscoveryQueued
 	case sshcollection.SourceKind:
 		if in.DryRun {
 			return store.DiscoveryRun{}, errors.New("SSH trust collection is read-only; use preflight for an effect-free plan")
@@ -1056,7 +1118,11 @@ func (o *Orchestrator) applyDiscoveryTriage(ctx context.Context, tenantID, findi
 	if err := discovery.ValidateTriageTransition(discovery.TriageStatus(current.TriageStatus), status); err != nil {
 		return store.DiscoveryFinding{}, err
 	}
-	if discovery.TriageStatus(current.TriageStatus) == status {
+	// A certificate of the tenant's own CAs is claimed in any file, without an identity. When the
+	// file turns out to be a destination's, the identity is added to that claim.
+	namesIdentity := status == discovery.TriageManaged && managedIdentityID != nil &&
+		current.ManagedIdentityID == nil && current.TriageReason == discovery.OwnAuthorityReason
+	if discovery.TriageStatus(current.TriageStatus) == status && !namesIdentity {
 		return current, nil
 	}
 	actor := ""
@@ -1124,7 +1190,10 @@ type InventoryCoverage struct {
 	Refused              int
 }
 
-const filesystemIncomplete = "Certificate scan incomplete. Check the agent log for malformed certificates, unreadable files or scan limits, then rescan. Missing files remain unconfirmed."
+const (
+	filesystemIncomplete = "Certificate scan incomplete. Check " + transport.AgentLog + " for malformed certificates, unreadable files or scan limits, then rescan. Missing files remain unconfirmed."
+	privateKeyIncomplete = "Private-key scan incomplete. Check " + transport.AgentLog + " for unreadable or unparsable files, then rescan. Missing files remain unconfirmed."
+)
 
 // RecordAgentInventoryWithCoverage commits the scope and success of the
 // scan in the same completion event as the counts. An empty successful
@@ -1134,14 +1203,16 @@ func (o *Orchestrator) RecordAgentInventoryWithCoverage(ctx context.Context, ten
 		return store.DiscoveryRun{}, 0, 0, ErrDiscoveryFindingInvalid
 	}
 	if scope := coverage.FilesystemScope; scope != "" || coverage.FilesystemIncomplete {
-		if sourceKind != "filesystem" || len(scope) != 64 || strings.ToLower(scope) != scope {
+		// The two scans of files on a host say what they covered; only their findings may.
+		scanned, known := map[string]string{"filesystem": "x509_certificate", "private-key": "private_key"}[sourceKind]
+		if !known || len(scope) != 64 || strings.ToLower(scope) != scope {
 			return store.DiscoveryRun{}, 0, 0, ErrDiscoveryFindingInvalid
 		}
 		if _, err := hex.DecodeString(scope); err != nil {
 			return store.DiscoveryRun{}, 0, 0, ErrDiscoveryFindingInvalid
 		}
 		for _, row := range findings {
-			if row.Kind != "x509_certificate" {
+			if row.Kind != scanned {
 				return store.DiscoveryRun{}, 0, 0, ErrDiscoveryFindingInvalid
 			}
 		}
@@ -1203,12 +1274,13 @@ func (o *Orchestrator) RecordAgentInventoryWithCoverage(ctx context.Context, ten
 	if err != nil {
 		return store.DiscoveryRun{}, 0, 0, err
 	}
-	if _, err := o.UpsertDiscoverySource(ctx, tenantID, store.DiscoverySource{
+	if err := o.upsertAgentInventorySource(ctx, tenantID, store.DiscoverySource{
 		ID: sourceID, Kind: "agent", Name: sourceName, Config: cfg,
 	}); err != nil {
 		return store.DiscoveryRun{}, 0, 0, err
 	}
 
+	authorities := sync.OnceValues(func() (map[string]bool, error) { return o.store.OwnAuthorityFingerprints(ctx, tenantID) })
 	runID := uuid.NewString()
 	requestedBy := "agent:" + agentName
 	payload, err := json.Marshal(projections.DiscoveryRunQueued{
@@ -1238,8 +1310,18 @@ func (o *Orchestrator) RecordAgentInventoryWithCoverage(ctx context.Context, ten
 		}
 		f.RunID = runID
 		f.SourceID = sourceID
-		if _, err := o.RecordDiscoveryFinding(ctx, tenantID, f); err != nil {
+		recordedFinding, err := o.RecordDiscoveryFinding(ctx, tenantID, f)
+		if errors.Is(err, ErrDiscoveryFindingInvalid) {
+			rejected++ // one malformed finding must not hide the others
+			continue
+		} else if err != nil {
 			return store.DiscoveryRun{}, recorded, rejected, err
+		}
+		if err := o.claimOwnCertificateFile(ctx, tenantID, agentID, sourceKind, recordedFinding, authorities); err != nil {
+			return store.DiscoveryRun{}, recorded, rejected, fmt.Errorf("orchestrator: claim own certificate file: %w", err)
+		}
+		if err := o.recordAgentCertificate(ctx, tenantID, sourceKind, f); err != nil {
+			return store.DiscoveryRun{}, recorded, rejected, fmt.Errorf("orchestrator: record agent certificate observation: %w", err)
 		}
 		recorded++
 	}
@@ -1253,6 +1335,9 @@ func (o *Orchestrator) RecordAgentInventoryWithCoverage(ctx context.Context, ten
 	if coverage.FilesystemIncomplete {
 		status = "partial"
 		msg = filesystemIncomplete
+		if sourceKind == "private-key" {
+			msg = privateKeyIncomplete
+		}
 	}
 	// An empty report (P7-L2: a host with no MCP client configuration left)
 	// is a complete inventory that lists nothing, not a failure.
@@ -1276,6 +1361,29 @@ func (o *Orchestrator) RecordAgentInventoryWithCoverage(ctx context.Context, ten
 		return store.DiscoveryRun{}, recorded, rejected, err
 	}
 	return run, recorded, rejected, nil
+}
+
+// agentSourceFenceWait bounds how long one agent's report waits for another source to be
+// declared.
+const agentSourceFenceWait = 5 * time.Second
+
+// upsertAgentInventorySource declares the source of an agent's report. The fence around a
+// declaration lets one writer per tenant in at a time, so that the quota of sources and the
+// first use of a name are decided once. A fleet reports at the same moment and each turn
+// is short, so a report waits its turn here instead of being sent back.
+func (o *Orchestrator) upsertAgentInventorySource(ctx context.Context, tenantID string, source store.DiscoverySource) error {
+	deadline := time.Now().Add(agentSourceFenceWait)
+	for {
+		_, err := o.UpsertDiscoverySource(ctx, tenantID, source)
+		if !errors.Is(err, store.ErrResourceAdmissionBusy) || time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
 }
 
 // RecordSecretScan records one already-executed code secret-scan batch. The
@@ -1335,7 +1443,10 @@ func (o *Orchestrator) RecordSecretScan(ctx context.Context, tenantID, scanner, 
 		}
 		f.RunID = runID
 		f.SourceID = sourceID
-		if _, err := o.RecordDiscoveryFinding(ctx, tenantID, f); err != nil {
+		if _, err := o.RecordDiscoveryFinding(ctx, tenantID, f); errors.Is(err, ErrDiscoveryFindingInvalid) {
+			rejected++ // one malformed finding must not hide the others
+			continue
+		} else if err != nil {
 			return store.DiscoveryRun{}, recorded, rejected, err
 		}
 		recorded++
@@ -1398,6 +1509,7 @@ func (o *Orchestrator) completeDiscoveryRun(ctx context.Context, tenantID string
 		targetAuthority.KubernetesNamespace = authority.KubernetesNamespaces[target.Target]
 		targetAuthority.refusedOrigin = authority.RefusedOrigins[target.Target]
 		target.Error = targetAuthority.classify(target.Error)
+		target.Error = withProviderReason(target.Error, authority.ProviderReasons[target.Target])
 	}
 	in.Error = withArtifactCleanup(authority.runSummary(in.Error, in.TargetResults), authority.ArtifactCleanup)
 	if err := validateDiscoveryTargetResults(in.TargetResults); err != nil {
@@ -1423,7 +1535,11 @@ func (o *Orchestrator) completeDiscoveryRun(ctx context.Context, tenantID string
 		ID: eventID, Type: projections.EventDiscoveryRunCompleted, TenantID: tenantID,
 		SchemaVersion: projections.DiscoveryDiagnosticsSchemaVersion, Data: payload,
 	}, sameDiscoveryCompletion)
-	return err
+	if err != nil {
+		return err
+	}
+	o.recordCertificatePresence(ctx, tenantID, in.ID)
+	return nil
 }
 
 // Keep the elected privacy operation and active history generation stable
@@ -1626,4 +1742,59 @@ func (o *Orchestrator) emitPreparedExact(ctx context.Context, next events.Event)
 		return events.Event{}, fmt.Errorf("%w: canonical discovery receipt event differs", store.ErrIdempotencyConflict)
 	}
 	return ev, nil
+}
+
+// ownCertificateFileReason says why a scan of a host's files leaves a file of trstctl's own alone.
+const ownCertificateFileReason = "trstctl issued this certificate and installed it in this file."
+
+// claimOwnCertificateFile claims what an agent's inventory shows of trstctl's own, so that it is no
+// stranger on the host: the certificate file that trstctl's own agent wrote at that very path, and
+// a certificate of the tenant's own CA hierarchy, which any chain file or trust store may hold.
+// Without the claim each renewal would come back as something new that nobody manages. The
+// same certificate in another file is not claimed, and what a person decided about the finding
+// stays. authorities is read once for a whole inventory.
+func (o *Orchestrator) claimOwnCertificateFile(ctx context.Context, tenantID, agentID, sourceKind string, finding store.DiscoveryFinding, authorities func() (map[string]bool, error)) error {
+	if finding.Kind != "x509_certificate" && finding.Kind != "trust-store" {
+		return nil
+	}
+	current, err := o.store.GetDiscoveryFinding(ctx, tenantID, finding.ID)
+	if err != nil || (current.TriageStatus != "" && current.TriageStatus != string(discovery.TriageUnmanaged)) {
+		return err
+	}
+	var identity *string
+	reason := ""
+	if sourceKind == "filesystem" {
+		identityID, err := o.store.OwnCertificateFileIdentity(ctx, tenantID, agentID, finding.Fingerprint, finding.Ref)
+		if err != nil {
+			return err
+		}
+		if identityID != "" {
+			identity, reason = &identityID, ownCertificateFileReason
+		}
+	}
+	if reason == "" {
+		own, err := authorities()
+		if err != nil {
+			return err
+		}
+		if !own[strings.ToLower(finding.Fingerprint)] {
+			return nil
+		}
+		reason = discovery.OwnAuthorityReason
+	}
+	actor := events.ContextWithActor(ctx, events.Actor{Subject: "agent:" + agentID})
+	_, err = o.ClaimDiscoveryFinding(actor, tenantID, finding.ID, identity, reason, nil)
+	return err
+}
+
+// DeleteDiscoverySource records that a source is out of use, and whether what it found
+// stays.
+func (o *Orchestrator) DeleteDiscoverySource(ctx context.Context, tenantID string, deleted projections.DiscoverySourceDeleted) error {
+	data, err := json.Marshal(deleted)
+	if err != nil {
+		return err
+	}
+	_, err = o.emitPrepared(ctx, events.Event{ID: DiscoveryRelayEventID(tenantID, deleted.ID, "source-deleted"),
+		Type: projections.EventDiscoverySourceDeleted, TenantID: tenantID, Data: data})
+	return err
 }

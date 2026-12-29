@@ -15,10 +15,7 @@ import (
 
 const modulePath = "trstctl.com/trstctl"
 
-// InScopePackages are the XREC packages. ee/federation (the licensed HA import
-// worker, attached from the tagged ee/ seam) was listed here while XREC was
-// itself an ee/ feature; it is not part of the family and left the list when
-// XREC moved into the core on 2026-09-20.
+// InScopePackages are the XREC packages.
 var InScopePackages = []string{
 	"internal/reconcile",
 	"internal/reconcile/canon",
@@ -344,7 +341,7 @@ func importAliasMap(f *ast.File) map[string]string {
 	return out
 }
 
-func AssertSeamOnlyRoot(root string) ([]SeamRootedResult, error) {
+func AssertSeamOnlyRoot(root string, searchRoots []string) ([]SeamRootedResult, error) {
 	ctors, err := LiveConstructors(root)
 	if err != nil {
 		return nil, err
@@ -367,7 +364,7 @@ func AssertSeamOnlyRoot(root string) ([]SeamRootedResult, error) {
 		forward[from][to] = true
 	}
 	for _, c := range ctors {
-		refs, err := NonTestCallers(root, c, defaultSearchRoots)
+		refs, err := NonTestCallers(root, c, searchRoots)
 		if err != nil {
 			return nil, err
 		}

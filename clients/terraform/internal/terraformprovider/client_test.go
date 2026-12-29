@@ -60,13 +60,13 @@ func TestClientUsesServedOpenAPIRoutesAndHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewClient: %v", err)
 	}
-	if _, err := client.CreateProfile(t.Context(), "web", json.RawMessage(`{"ttl":"1h"}`), "idem-profile"); err != nil {
+	if _, _, err := client.CreateProfile(t.Context(), "web", json.RawMessage(`{"ttl":"1h"}`), 0, "idem-profile"); err != nil {
 		t.Fatalf("CreateProfile: %v", err)
 	}
 	if _, err := client.GetProfileVersion(t.Context(), "web", 1); err != nil {
 		t.Fatalf("GetProfileVersion: %v", err)
 	}
-	if _, err := client.IssuePKISecret(t.Context(), "svc.example.test", 3600, "idem-pki"); err != nil {
+	if _, err := client.IssuePKISecret(t.Context(), PKIRequest{CommonName: "svc.example.test", TTLSeconds: 3600}, "idem-pki"); err != nil {
 		t.Fatalf("IssuePKISecret: %v", err)
 	}
 	if _, err := client.CreateSecret(t.Context(), "apps/api/password", "fixture-value", "idem-secret-create"); err != nil {
@@ -153,7 +153,7 @@ func TestResourceApplyHelpersUseClientAndStableSeeds(t *testing.T) {
 		SpecJSON:       types.StringValue(`{"allowed_key_algorithms":["ECDSA-P256"],"max_validity":"1h"}`),
 		IdempotencyKey: types.StringNull(),
 	}
-	profile, profileSeed, err := profileRes.apply(t.Context(), profilePlan, "create")
+	profile, profileSeed, err := profileRes.apply(t.Context(), profilePlan, "create", 0)
 	if err != nil {
 		t.Fatalf("profile apply: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestResourceApplyHelpersUseClientAndStableSeeds(t *testing.T) {
 
 	pkiRes := &pkiCertificateResource{client: client}
 	pkiPlan := pkiCertificateResourceModel{
-		CommonName: types.StringValue("svc.example.test"),
+		CommonName: types.StringValue("svc.example.test"), ServerSideKey: types.BoolValue(true),
 		TTLSeconds: types.Int64Value(600),
 	}
 	issued, pkiSeed, ttl, err := pkiRes.issue(t.Context(), pkiPlan, "create")

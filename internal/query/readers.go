@@ -64,7 +64,7 @@ func (e *Engine) readCertificates(ctx context.Context, tenant string, eq map[Fie
 		if byOwner && row.Columns["owner_id"] != wantOwner {
 			continue
 		}
-		if bySerial && c.Serial != wantSerial {
+		if bySerial && store.StoredSerial(c.Serial) != store.StoredSerial(wantSerial) {
 			continue
 		}
 		if !add(row) {
@@ -104,7 +104,7 @@ func certificateRow(c store.Certificate) Row {
 	}
 	return Row{Surface: SurfaceCertificates, Columns: map[string]string{
 		"id": c.ID, "owner_id": owner, "serial": c.Serial,
-		"subject": c.Subject, "fingerprint": c.Fingerprint, "status": c.Status,
+		"subject": c.Subject, "names": strings.Join(c.SANs, ", "), "fingerprint": c.Fingerprint, "status": c.Status,
 		"issuer": c.Issuer, "key_algorithm": c.KeyAlgorithm,
 		"not_after": certificateExpiry(c.NotAfter),
 	}}

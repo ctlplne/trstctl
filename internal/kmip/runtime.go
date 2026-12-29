@@ -34,12 +34,12 @@ const (
 	maxKMIPFramesPerTenant    = 2
 )
 
-// NewFactory adapts the licensed KMIP runtime to the core server seam.
+// NewFactory adapts the KMIP runtime to the core server seam. KMIP needs no license.
 func NewFactory() server.KMIPFactory { return NewFactoryWithWritable(nil) }
 
-// NewFactoryWithWritable is NewFactory with a license read-only check: while
-// writable returns false, state-creating and state-changing operations are
-// refused (C0431). Nil means always writable.
+// NewFactoryWithWritable is NewFactory with a read-only check: while writable
+// returns false, state-creating and state-changing operations are refused
+// (C0431). Nil means always writable, as in every build today.
 func NewFactoryWithWritable(writable func() bool) server.KMIPFactory {
 	return func(d server.KMIPFactoryDeps) (server.KMIPRuntime, error) {
 		cfg := d.Protocols.KMIP
@@ -133,7 +133,7 @@ func NewFactoryWithWritable(writable func() bool) server.KMIPFactory {
 	}
 }
 
-// Runtime is the licensed KMIP listener implementation.
+// Runtime is the KMIP listener implementation.
 type Runtime struct {
 	addr         string
 	certFile     string

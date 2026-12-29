@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/authz"
 )
 
 // TenantSetupChecklist is a point-in-time read of the tenant's durable setup facts.
@@ -26,11 +28,17 @@ type TenantSetupChecklist struct {
 	SecondAdministrator      bool   `json:"second_administrator"`
 }
 
+// TenantSetupChecklistFor reads the setup facts. SecondAdministrator is true when independent
+// approvals are arranged: the tenant chose single-operator mode, or at least two people could
+// take over everything, because they may hand out roles: active members, and people whose last
+// sign-in through an identity provider gave them such a role.
 func (s *Store) TenantSetupChecklistFor(ctx context.Context, tenantID string) (TenantSetupChecklist, error) {
 	var c TenantSetupChecklist
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		// Match the exact issued transition to its persisted certificate. A
-		// protocol's bootstrap certificate has no such workload transition.
+		// protocol's bootstrap certificate has no such workload transition. A
+		// certificate whose key an agent made on the host has another key, and its
+		// identity is deployed only once a host has it.
 		return tx.QueryRow(ctx, `SELECT
 			COALESCE(NULLIF(p.organization_name,''),t.name), COALESCE(p.organization_name<>'',false),
 			COALESCE(p.guide_complete,false), COALESCE(p.key_backup_confirmed,false),
@@ -38,14 +46,17 @@ func (s *Store) TenantSetupChecklistFor(ctx context.Context, tenantID string) (T
 			EXISTS (SELECT 1 FROM identity_transitions i JOIN certificates c
 				ON c.tenant_id=i.tenant_id AND c.issuance_idempotency_key='issue:transition:' || i.idempotency_key
 				WHERE i.tenant_id=$1 AND i.event_type='identity.issued' AND i.from_state='requested'
-				AND i.to_state='issued' AND i.idempotency_key<>''),
+				AND i.to_state='issued' AND i.idempotency_key<>'')
+				OR EXISTS (SELECT 1 FROM identities WHERE tenant_id=$1 AND kind='x509_certificate'
+				AND status IN ('deployed','renewing','renewal_failed')),
 			EXISTS (SELECT 1 FROM agents WHERE tenant_id=$1 AND status<>'offboarded'
                 AND (first_heartbeat_at IS NOT NULL OR version<>'' OR workload_api_reported_at IS NOT NULL
                      OR enrollment_proxy_reported_at IS NOT NULL OR clock_skew_observed_at IS NOT NULL)),
 			EXISTS (SELECT 1 FROM ca_authorities WHERE tenant_id=$1 AND status='active')
 				OR EXISTS (SELECT 1 FROM issuers WHERE tenant_id=$1 AND kind='x509_ca' AND NOT internal),
-			EXISTS (SELECT 1 FROM tenant_members WHERE tenant_id=$1 AND status='active' AND 'admin'=ANY(roles) OFFSET 1)
-			FROM tenants t LEFT JOIN tenant_setup_preferences p ON p.tenant_id=t.tenant_id WHERE t.tenant_id=$1`, tenantID).
+			EXISTS (SELECT 1 FROM tenant_single_operator WHERE tenant_id=$1 AND enabled)
+				OR (SELECT count(*) FROM (`+operatorsSQL+`) AS approvers) >= 2
+			FROM tenants t LEFT JOIN tenant_setup_preferences p ON p.tenant_id=t.tenant_id WHERE t.tenant_id=$1`, tenantID, authz.BuiltinRolesLacking(authz.AccessRoleAssign), authz.PermissionsGranting(authz.AccessRoleAssign)).
 			Scan(&c.OrganizationName, &c.OrganizationNamed, &c.GuideComplete, &c.KeyBackupConfirmed, &c.SetupIssuerSource, &c.SetupIssuerID, &c.FirstWorkloadCertificate, &c.AgentSeen, &c.CAConfigured, &c.SecondAdministrator)
 	})
 	return c, err

@@ -3,6 +3,8 @@
 package migration_test
 
 import (
+	"time"
+
 	"encoding/json"
 	"testing"
 
@@ -64,7 +66,7 @@ func TestApplianceMembersSkipTheTrustStagesHonestly(t *testing.T) {
 		if done.Status != migration.RunComplete || len(actions) != 0 {
 			t.Fatalf("after the verified successor: status %s actions %v", done.Status, kindsOf(actions))
 		}
-		rolling, actions, err := migration.StartRollback(done)
+		rolling, actions, err := migration.StartRollback(done, time.Time{})
 		if err != nil {
 			t.Fatal(err)
 		}

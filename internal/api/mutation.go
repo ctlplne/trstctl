@@ -234,8 +234,10 @@ func (a *API) mutatePreparedDurableBound(
 			ContentType: cachedResponseContentType(body), SchedulerTerminalDigest: digest,
 		})
 	}
+	ctx, done := a.changeContext(r)
+	defer done()
 	raw, err := a.idem.DoPreparedDurableEffectBound(
-		r.Context(), tenantID, idempotencyKey, binding,
+		ctx, tenantID, idempotencyKey, binding,
 		func(ctx context.Context, tx pgx.Tx) (orchestrator.PreparedDurableEffectClaim, error) {
 			return prepare(ctx, tenantID, tx)
 		},
@@ -282,6 +284,17 @@ func (a *API) mutatePreparedDurableBound(
 	w.WriteHeader(cached.Status)
 	_, _ = w.Write(body)
 }
+
+// waitingAnswer is the answer of a command that is not finished, with the status and body that the
+// caller reads: it waits for a second decision, or a part of it failed and repeating it tries
+// that part again. It is not recorded under the Idempotency-Key, so that the same command,
+// repeated under the same key, runs.
+type waitingAnswer struct {
+	status int
+	body   any
+}
+
+func (e *waitingAnswer) Error() string { return "the command waits for a second decision" }
 
 func (a *API) mutateWithRecorder(w http.ResponseWriter, r *http.Request, idempotencyKey, binding string, fn func(ctx context.Context, tenantID string) (int, any, error), durable bool) {
 	a.mutateWithRecorderLimit(w, r, idempotencyKey, binding, fn, durable, defaultRESTJSONBodyLimit, nil)
@@ -331,8 +344,24 @@ func (a *API) mutateWithRecorderLimit(w http.ResponseWriter, r *http.Request, id
 	var firstResponse []byte
 	defer func() { secret.Wipe(firstResponse) }()
 	recordResult := func(ctx context.Context) ([]byte, error) {
-		status, body, ferr := fn(ctx, tenantID)
+		var (
+			status int
+			body   any
+			ferr   error
+		)
+		apply := func() error {
+			status, body, ferr = fn(ctx, tenantID)
+			return ferr
+		}
+		if compare, _ := r.Context().Value(revisionPreconditionKey{}).(revisionPrecondition); compare != nil {
+			ferr = compare(ctx, tenantID, apply)
+		} else {
+			_ = apply()
+		}
 		if ferr != nil {
+			if refusesInput(ferr) {
+				ferr = orchestrator.RefusedInput(ferr)
+			}
 			return nil, ferr
 		}
 		bodyJSON := json.RawMessage("null")
@@ -368,16 +397,24 @@ func (a *API) mutateWithRecorderLimit(w http.ResponseWriter, r *http.Request, id
 		raw []byte
 		err error
 	)
+	ctx, done := a.changeContext(r)
+	defer done()
 	if durable {
-		raw, err = a.idem.DoDurableEffectBound(r.Context(), tenantID, idempotencyKey, binding, recordResult)
+		raw, err = a.idem.DoDurableEffectBound(ctx, tenantID, idempotencyKey, binding, recordResult)
 	} else {
-		raw, err = a.idem.DoBound(r.Context(), tenantID, idempotencyKey, binding, recordResult)
+		raw, err = a.idem.DoBound(ctx, tenantID, idempotencyKey, binding, recordResult)
+	}
+	var waiting *waitingAnswer
+	if errors.As(err, &waiting) {
+		a.writeJSON(w, waiting.status, waiting.body)
+		return
 	}
 	if err != nil {
 		if errors.Is(err, orchestrator.ErrIdempotencyConflict) || errors.Is(err, store.ErrIdempotencyConflict) {
 			err = errStatus(http.StatusConflict, "Idempotency-Key was already used for a different authenticated request")
 		}
-		a.writeError(w, err)
+		a.recordSelfApprovalRefusal(ctx, tenantID, r, err)
+		a.writeError(w, a.sayWhoDecides(r, tenantID, err))
 		return
 	}
 	if firstResponse != nil {
@@ -385,6 +422,13 @@ func (a *API) mutateWithRecorderLimit(w http.ResponseWriter, r *http.Request, id
 		raw, firstResponse = firstResponse, nil
 	}
 	a.writeBoundMutationResponse(w, r.Context(), tenantID, binding, raw, present)
+}
+
+// refusesInput holds for an error that says the request itself is wrong: the caller has to
+// change it, and the command did nothing.
+func refusesInput(err error) bool {
+	var refusal *apiError
+	return errors.As(err, &refusal) && (refusal.status == http.StatusBadRequest || refusal.status == http.StatusUnprocessableEntity)
 }
 
 // maxRecordedMutationResultBytes bounds the response body one idempotency

@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { AppQueryProvider } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
 import { ThemeProvider } from "@/components/ThemeProvider";
-import { AdminAccess } from "@/pages/AdminAccess";
+import { PrivilegedAccess } from "@/pages/AdminAccess";
 import { PAMEmergencyRespondersPanel } from "@/pages/PAMEmergencyRespondersPanel";
 
 // A258: the console names the emergency responders, and a responder opens a
@@ -74,14 +74,13 @@ it("opens a session at once as a named responder only after confirming every app
       <ThemeProvider>
         <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
           <MemoryRouter>
-            <AdminAccess />
+            <PrivilegedAccess />
           </MemoryRouter>
         </IntlProvider>
       </ThemeProvider>
     </AppQueryProvider>,
   );
-  await screen.findByRole("heading", { level: 1, name: "People and roles" });
-  await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+  await screen.findByRole("heading", { level: 1, name: "Privileged access" });
   await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
   const dialog = screen.getByRole("dialog", { name: "Request privileged session" });
   await user.type(within(dialog).getByRole("textbox", { name: "Target ID" }), "incident-db");

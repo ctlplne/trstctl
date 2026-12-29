@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"slices"
@@ -30,6 +31,8 @@ const (
 // plane.
 type HierarchyCAProfile struct {
 	CommonName string
+	// Organization is the subject's O; empty leaves it out.
+	Organization string
 	// For a subordinate certificate these identify its parent's status
 	// services. A self-signed trust anchor has no parent.
 	CRLDistributionPoints []string
@@ -91,8 +94,8 @@ func SignIntermediateHierarchyCA(parentCertDER []byte, parentSigner DigestSigner
 		return IssuedHierarchyCA{}, fmt.Errorf("crypto: parse parent CA: %w", err)
 	}
 	parentHasPathLen := parent.MaxPathLen > 0 || parent.MaxPathLenZero
-	if parentHasPathLen && parent.MaxPathLen == 0 {
-		return IssuedHierarchyCA{}, fmt.Errorf("crypto: parent CA path-length constraint is exhausted")
+	if parentPathLengthExhausted(parent) {
+		return IssuedHierarchyCA{}, ErrParentPathLengthExhausted
 	}
 	if len(profile.PermittedDNSDomains) == 0 {
 		profile.PermittedDNSDomains = append([]string(nil), parent.PermittedDNSDomains...)
@@ -383,80 +386,9 @@ func CrossSignHierarchyCA(issuerCertDER []byte, issuerSigner DigestSigner, targe
 	if err := VerifyCertificateSigner(issuerCertDER, issuerSigner.Public()); err != nil {
 		return IssuedHierarchyCA{}, err
 	}
-	target, err := x509.ParseCertificate(targetCertDER)
-	if err != nil {
-		return IssuedHierarchyCA{}, fmt.Errorf("crypto: parse cross-sign target: %w", err)
-	}
-	if err := refuseCeremonyCertificate(target, "the cross-sign target"); err != nil {
-		return IssuedHierarchyCA{}, err
-	}
-	if err := verifyCAUsable(target, "cross-sign target"); err != nil {
-		return IssuedHierarchyCA{}, err
-	}
-	pathLen, hasPathLen := hierarchyCrossPathLen(target)
-	issuerPathLen, issuerHasPathLen := hierarchyCrossPathLen(issuer)
-	if issuerHasPathLen && issuerPathLen == 0 {
-		return IssuedHierarchyCA{}, fmt.Errorf("crypto: cross-sign issuer path-length constraint is exhausted")
-	}
-	if issuerHasPathLen && (!hasPathLen || issuerPathLen < pathLen) {
-		pathLen, hasPathLen = issuerPathLen, true
-	}
-	permitted := hierarchyIntersectDNS(target.PermittedDNSDomains, issuer.PermittedDNSDomains)
-	if len(target.PermittedDNSDomains) > 0 && len(issuer.PermittedDNSDomains) > 0 && len(permitted) == 0 {
-		return IssuedHierarchyCA{}, fmt.Errorf("crypto: cross-sign issuer and target DNS constraints do not overlap")
-	}
-	ekus, customEKUs, err := hierarchyIntersectCertEKUs(target, issuer)
+	tmpl, target, err := crossSignTemplate(issuer, targetCertDER)
 	if err != nil {
 		return IssuedHierarchyCA{}, err
-	}
-	serial, err := randomSerial()
-	if err != nil {
-		return IssuedHierarchyCA{}, err
-	}
-	notBefore := target.NotBefore
-	if issuer.NotBefore.After(notBefore) {
-		notBefore = issuer.NotBefore
-	}
-	notAfter := target.NotAfter
-	if issuer.NotAfter.Before(notAfter) {
-		notAfter = issuer.NotAfter
-	}
-	if !notAfter.After(notBefore) {
-		return IssuedHierarchyCA{}, fmt.Errorf("crypto: cross-sign issuer and target validity windows do not overlap")
-	}
-	tmpl := &x509.Certificate{
-		SerialNumber: serial, Subject: target.Subject, RawSubject: append([]byte(nil), target.RawSubject...),
-		NotBefore: notBefore, NotAfter: notAfter,
-		KeyUsage:              target.KeyUsage,
-		BasicConstraintsValid: true, IsCA: true,
-		PermittedDNSDomains: permitted,
-		// C0477: critical whenever ANY name-constraint field is present, so a
-		// validator cannot skip an excluded/IP/email/URI-only extension.
-		PermittedDNSDomainsCritical: len(permitted) > 0 || len(target.ExcludedDNSDomains) > 0 ||
-			len(target.PermittedIPRanges) > 0 || len(target.ExcludedIPRanges) > 0 ||
-			len(target.PermittedEmailAddresses) > 0 || len(target.ExcludedEmailAddresses) > 0 ||
-			len(target.PermittedURIDomains) > 0 || len(target.ExcludedURIDomains) > 0,
-		// Carry the target's COMPLETE name-constraint set, not just permittedDNS.
-		// Excluded subtrees are the half that matters most: an excluded
-		// "secret.corp.example" carves a hole out of a permitted "corp.example",
-		// so dropping it re-permits exactly the names the operator had carved
-		// out. The IP/email/URI constraints were likewise discarded, silently
-		// widening a cross-signed CA beyond the authority it was given.
-		ExcludedDNSDomains:      append([]string(nil), target.ExcludedDNSDomains...),
-		PermittedIPRanges:       append([]*net.IPNet(nil), target.PermittedIPRanges...),
-		ExcludedIPRanges:        append([]*net.IPNet(nil), target.ExcludedIPRanges...),
-		PermittedEmailAddresses: append([]string(nil), target.PermittedEmailAddresses...),
-		ExcludedEmailAddresses:  append([]string(nil), target.ExcludedEmailAddresses...),
-		PermittedURIDomains:     append([]string(nil), target.PermittedURIDomains...),
-		ExcludedURIDomains:      append([]string(nil), target.ExcludedURIDomains...),
-		ExtKeyUsage:             ekus,
-		UnknownExtKeyUsage:      customEKUs,
-		SubjectKeyId:            append([]byte(nil), target.SubjectKeyId...),
-		AuthorityKeyId:          append([]byte(nil), issuer.SubjectKeyId...),
-	}
-	if hasPathLen {
-		tmpl.MaxPathLen = pathLen
-		tmpl.MaxPathLenZero = pathLen == 0
 	}
 	adapter, err := newX509Signer(issuerSigner)
 	if err != nil {
@@ -787,7 +719,7 @@ func signHierarchyCA(signer DigestSigner, subjectPublic PublicKey, issuer *x509.
 	now := time.Now()
 	tmpl := &x509.Certificate{
 		SerialNumber:            serial,
-		Subject:                 pkix.Name{CommonName: profile.CommonName},
+		Subject:                 hierarchySubject(profile),
 		NotBefore:               IssuanceNotBefore(now),
 		NotAfter:                now.Add(profile.TTL),
 		KeyUsage:                x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
@@ -948,7 +880,9 @@ func verifyImportedProfile(cert *x509.Certificate, profile HierarchyCAProfile) e
 		}
 	}
 	if len(profile.PermittedDNSDomains) > 0 && !sameStringSet(profile.PermittedDNSDomains, cert.PermittedDNSDomains) {
-		return fmt.Errorf("crypto: imported CA permitted DNS domains do not match ceremony profile")
+		return fmt.Errorf("crypto: imported CA permitted DNS domains do not match ceremony profile: the certificate permits [%s] and the ceremony asked for [%s]. "+
+			"Set the ceremony's permitted_dns_domains to what the certificate has, or import a certificate made with the constraint the ceremony asks for",
+			strings.Join(cert.PermittedDNSDomains, ", "), strings.Join(profile.PermittedDNSDomains, ", "))
 	}
 	if len(profile.EKUs) > 0 && !sameStringSet(profile.EKUs, extKeyUsageStringsForCertificate(cert)) {
 		return fmt.Errorf("crypto: imported CA extended key usages do not match ceremony profile")
@@ -1095,6 +1029,17 @@ func SignerBackedCAKeyAlgorithm(label string) (Algorithm, error) {
 	}
 }
 
+// RefuseUnvalidatedSignerCAKey refuses a post-quantum CA key label while the
+// FIPS module is active, so a ceremony preview fails the way minting the key
+// would. The classical ecdsa-p256 key runs inside the module.
+func RefuseUnvalidatedSignerCAKey(label string) error {
+	algorithm, err := SignerBackedCAKeyAlgorithm(label)
+	if err != nil || algorithm == ECDSAP256 {
+		return err
+	}
+	return RefuseUnvalidatedPQC(algorithm)
+}
+
 // CertificateKeyAlgorithmLabel names a certificate's public-key algorithm with
 // the platform's labels (ecdsa-p256, ml-dsa-65, ...); empty for unparseable DER.
 func CertificateKeyAlgorithmLabel(der []byte) string {
@@ -1103,4 +1048,129 @@ func CertificateKeyAlgorithmLabel(der []byte) string {
 		return ""
 	}
 	return publicKeyAlgorithmLabel(cert)
+}
+
+// ErrParentPathLengthExhausted marks a CA whose path-length constraint lets it
+// sign no further CA certificate (max_path_len 0).
+var ErrParentPathLengthExhausted = errors.New("crypto: parent CA path-length constraint is exhausted")
+
+func parentPathLengthExhausted(parent *x509.Certificate) bool {
+	return (parent.MaxPathLen > 0 || parent.MaxPathLenZero) && parent.MaxPathLen == 0
+}
+
+// ParentCanSignIntermediate reports, before any key is generated or any
+// approval consumed, whether the CA certificate parentCertDER may sign an
+// intermediate CA under its path-length constraint.
+func ParentCanSignIntermediate(parentCertDER []byte) error {
+	parent, err := x509.ParseCertificate(parentCertDER)
+	if err != nil {
+		return fmt.Errorf("crypto: parse parent CA: %w", err)
+	}
+	if parentPathLengthExhausted(parent) {
+		return ErrParentPathLengthExhausted
+	}
+	return nil
+}
+
+// crossSignTemplate is everything a cross-signature says except its serial number: what is
+// signed, and what the people who approve it read.
+func crossSignTemplate(issuer *x509.Certificate, targetCertDER []byte) (*x509.Certificate, *x509.Certificate, error) {
+	target, err := x509.ParseCertificate(targetCertDER)
+	if err != nil {
+		return nil, nil, fmt.Errorf("crypto: parse cross-sign target: %w", err)
+	}
+	if err := refuseCeremonyCertificate(target, "the cross-sign target"); err != nil {
+		return nil, nil, err
+	}
+	if err := verifyCAUsable(target, "cross-sign target"); err != nil {
+		return nil, nil, err
+	}
+	pathLen, hasPathLen := hierarchyCrossPathLen(target)
+	issuerPathLen, issuerHasPathLen := hierarchyCrossPathLen(issuer)
+	if issuerHasPathLen && issuerPathLen == 0 {
+		return nil, nil, fmt.Errorf("crypto: cross-sign issuer path-length constraint is exhausted")
+	}
+	if issuerHasPathLen && (!hasPathLen || issuerPathLen < pathLen) {
+		pathLen, hasPathLen = issuerPathLen, true
+	}
+	permitted := hierarchyIntersectDNS(target.PermittedDNSDomains, issuer.PermittedDNSDomains)
+	if len(target.PermittedDNSDomains) > 0 && len(issuer.PermittedDNSDomains) > 0 && len(permitted) == 0 {
+		return nil, nil, fmt.Errorf("crypto: cross-sign issuer and target DNS constraints do not overlap")
+	}
+	ekus, customEKUs, err := hierarchyIntersectCertEKUs(target, issuer)
+	if err != nil {
+		return nil, nil, err
+	}
+	serial, err := randomSerial()
+	if err != nil {
+		return nil, nil, err
+	}
+	notBefore := target.NotBefore
+	if issuer.NotBefore.After(notBefore) {
+		notBefore = issuer.NotBefore
+	}
+	notAfter := target.NotAfter
+	if issuer.NotAfter.Before(notAfter) {
+		notAfter = issuer.NotAfter
+	}
+	if !notAfter.After(notBefore) {
+		return nil, nil, fmt.Errorf("crypto: cross-sign issuer and target validity windows do not overlap")
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: serial, Subject: target.Subject, RawSubject: append([]byte(nil), target.RawSubject...),
+		NotBefore: notBefore, NotAfter: notAfter,
+		KeyUsage:              target.KeyUsage,
+		BasicConstraintsValid: true, IsCA: true,
+		PermittedDNSDomains: permitted,
+		// C0477: critical whenever ANY name-constraint field is present, so a
+		// validator cannot skip an excluded/IP/email/URI-only extension.
+		PermittedDNSDomainsCritical: len(permitted) > 0 || len(target.ExcludedDNSDomains) > 0 ||
+			len(target.PermittedIPRanges) > 0 || len(target.ExcludedIPRanges) > 0 ||
+			len(target.PermittedEmailAddresses) > 0 || len(target.ExcludedEmailAddresses) > 0 ||
+			len(target.PermittedURIDomains) > 0 || len(target.ExcludedURIDomains) > 0,
+		// Carry the target's COMPLETE name-constraint set, not just permittedDNS.
+		// Excluded subtrees are the half that matters most: an excluded
+		// "secret.corp.example" carves a hole out of a permitted "corp.example",
+		// so dropping it re-permits exactly the names the operator had carved
+		// out. The IP/email/URI constraints were likewise discarded, silently
+		// widening a cross-signed CA beyond the authority it was given.
+		ExcludedDNSDomains:      append([]string(nil), target.ExcludedDNSDomains...),
+		PermittedIPRanges:       append([]*net.IPNet(nil), target.PermittedIPRanges...),
+		ExcludedIPRanges:        append([]*net.IPNet(nil), target.ExcludedIPRanges...),
+		PermittedEmailAddresses: append([]string(nil), target.PermittedEmailAddresses...),
+		ExcludedEmailAddresses:  append([]string(nil), target.ExcludedEmailAddresses...),
+		PermittedURIDomains:     append([]string(nil), target.PermittedURIDomains...),
+		ExcludedURIDomains:      append([]string(nil), target.ExcludedURIDomains...),
+		ExtKeyUsage:             ekus,
+		UnknownExtKeyUsage:      customEKUs,
+		SubjectKeyId:            append([]byte(nil), target.SubjectKeyId...),
+		AuthorityKeyId:          append([]byte(nil), issuer.SubjectKeyId...),
+	}
+	if hasPathLen {
+		tmpl.MaxPathLen = pathLen
+		tmpl.MaxPathLenZero = pathLen == 0
+	}
+	return tmpl, target, nil
+}
+
+func hierarchySubject(profile HierarchyCAProfile) pkix.Name {
+	name := pkix.Name{CommonName: profile.CommonName}
+	if profile.Organization != "" {
+		name.Organization = []string{profile.Organization}
+	}
+	return name
+}
+
+// SubjectOrganizationPEM returns the first organization of a certificate's subject, or "" when
+// it names none or cannot be read.
+func SubjectOrganizationPEM(certificatePEM []byte) string {
+	block, _ := pem.Decode(certificatePEM)
+	if block == nil {
+		return ""
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || len(cert.Subject.Organization) == 0 {
+		return ""
+	}
+	return cert.Subject.Organization[0]
 }

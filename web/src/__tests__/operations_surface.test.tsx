@@ -1,3 +1,4 @@
+import { asServed } from "@/test/asServed";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -28,6 +29,8 @@ const { apiMock } = vi.hoisted(() => ({
     nhiPolicyCompliance: vi.fn(),
     nhiOverPrivilegePosture: vi.fn(),
     nhiStalePosture: vi.fn(),
+    handOffStaleNHIs: vi.fn(),
+    owners: vi.fn(),
     nhiStaticPosture: vi.fn(),
     nhiExposurePosture: vi.fn(),
     nhiPostureAutomation: vi.fn(),
@@ -39,6 +42,7 @@ const { apiMock } = vi.hoisted(() => ({
     approveApprovalRequest: vi.fn(),
     denyApprovalRequest: vi.fn(),
     agentJobPosture: vi.fn(),
+    operationsDashboard: vi.fn(),
     bulkheadStats: vi.fn(),
     renewalSLO: vi.fn(),
     approveIdentityAction: vi.fn(),
@@ -97,6 +101,9 @@ describe("operational console surface", () => {
       approval_count: 1,
       required_approvals: 2,
     });
+    apiMock.operationsDashboard.mockResolvedValue({
+      queues: { state: "ok", detail: "Draining", pending: 0, processing: 0, stranded: 0, failed: 0 },
+    });
     apiMock.agentJobPosture.mockResolvedValue({ served: true, generated_at: "2026-06-19T17:00:00Z", claimable_kinds: [], queues: [] });
     apiMock.bulkheadStats.mockResolvedValue({ served: true, pools: [] });
     apiMock.renewalSLO.mockResolvedValue({
@@ -113,6 +120,7 @@ describe("operational console surface", () => {
     apiMock.nhiPolicyCompliance.mockResolvedValue(emptyNHIPolicyCompliance());
     apiMock.nhiOverPrivilegePosture.mockResolvedValue(emptyNHIOverPrivilegePosture());
     apiMock.nhiStalePosture.mockResolvedValue(emptyNHIStalePosture());
+    apiMock.owners.mockResolvedValue([]);
     apiMock.nhiStaticPosture.mockResolvedValue(emptyNHIStaticPosture());
     apiMock.nhiExposurePosture.mockResolvedValue(emptyNHIExposurePosture());
     apiMock.nhiPostureAutomation.mockResolvedValue({
@@ -137,6 +145,24 @@ describe("operational console surface", () => {
     const renewal = await screen.findByRole("region", { name: "Renewal reliability" });
     expect(await within(renewal).findByText("No completed renewals in the last 30 days.")).toBeInTheDocument();
     expect(within(renewal).queryByText("100% success")).not.toBeInTheDocument();
+  });
+
+  it("asks the server what is current and failed, and says all clear only when it counts none", async () => {
+    apiMock.rotationRuns.mockResolvedValue({ items: [], total: 0, failed: 0 });
+    apiMock.connectorDeliveries.mockResolvedValue({ items: [], total: 0, failed: 0 });
+    renderAt("/operations");
+    expect(await screen.findByText("No failed or waiting jobs.")).toBeInTheDocument();
+    expect(apiMock.rotationRuns).toHaveBeenCalledWith({ limit: 100, attention: true });
+    expect(apiMock.connectorDeliveries).toHaveBeenCalledWith({ limit: 100, attention: true });
+  });
+
+  it("does not say nothing failed while the server counts failures that the rows do not show", async () => {
+    apiMock.rotationRuns.mockResolvedValue({ items: [], next_cursor: "more", total: 130, failed: 120 });
+    apiMock.connectorDeliveries.mockResolvedValue({ items: [], total: 0, failed: 0 });
+    renderAt("/operations");
+    expect(await screen.findByText("120 failed jobs need review.")).toBeInTheDocument();
+    expect(screen.getByText("10 jobs are queued or running.")).toBeInTheDocument();
+    expect(screen.queryByText("No failed or waiting jobs.")).not.toBeInTheDocument();
   });
 
   it("shows the served renewal denominator and failed count with the observed rate", async () => {
@@ -258,7 +284,8 @@ describe("operational console surface", () => {
     await user.type(screen.getByLabelText("Rule name"), "payments");
     const flag = screen.getByRole("checkbox", { name: "Require approval" });
     expect(flag).not.toBeChecked();
-    expect(flag).toHaveAccessibleDescription(/issue.*revoke/i);
+    expect(flag).toHaveAccessibleDescription(/second person approves every certificate for the names this rule allows/i);
+    expect(flag).toHaveAccessibleDescription(/renewing a certificate with the same names needs no new approval/i);
     await user.click(flag);
     expect(JSON.parse(screen.getByTestId("profile-spec-preview").textContent!)).toMatchObject({ requires_approval: true });
     await user.click(screen.getByRole("button", { name: "Expert JSON" }));
@@ -275,6 +302,98 @@ describe("operational console surface", () => {
     expect(screen.queryByRole("button", { name: "View payments version 1" })).toBeNull();
   });
 
+  it("sets how long certificates live by default and refuses a default above the maximum", async () => {
+    apiMock.profiles.mockResolvedValue([]);
+    apiMock.createProfile.mockResolvedValue({ id: "printers", name: "printers", version: 1, active: true });
+    const user = userEvent.setup();
+    renderAt("/profiles");
+    await user.click(await screen.findByRole("button", { name: "Create rule" }));
+    await user.type(screen.getByLabelText("Rule name"), "printers");
+    const maximum = screen.getByLabelText("Maximum validity");
+    const lifetime = screen.getByRole("textbox", { name: /Default lifetime/ });
+    expect(lifetime).toHaveAccessibleDescription(/when the request names no lifetime/i);
+    await user.clear(maximum);
+    await user.type(maximum, "8784h");
+    await user.type(lifetime, "9000h");
+    await user.click(screen.getByRole("button", { name: "Create rule" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/not longer than the maximum lifetime/i);
+    expect(apiMock.createProfile).not.toHaveBeenCalled();
+
+    await user.clear(lifetime);
+    await user.type(lifetime, "8760h");
+    expect(JSON.parse(screen.getByTestId("profile-spec-preview").textContent!)).toMatchObject({ default_validity: "8760h", max_validity: "8784h" });
+    await user.click(screen.getByRole("button", { name: "Create rule" }));
+    await waitFor(() =>
+      expect(apiMock.createProfile).toHaveBeenCalledWith({
+        name: "printers",
+        spec: expect.objectContaining({ default_validity: "8760h", max_validity: "8784h" }),
+      }),
+    );
+  });
+
+  it("proposes a lifetime change against the displayed version and keeps every other policy field", async () => {
+    const spec = {
+      max_validity: "168h",
+      requires_approval: true,
+      allowed_protocols: ["acme"],
+      allowed_dns_suffixes: ["ridge.test"],
+      acme_device_attestation: { enabled: true, format: "tpm", identifiers: ["node.ridge.test"] },
+    };
+    const current = { id: "p2", name: "ridge-web", version: 2, active: true, spec };
+    apiMock.me.mockResolvedValue({ permissions: ["profiles:read", "profiles:write"], subject: "author", tenant_id: "t1" });
+    apiMock.profiles.mockResolvedValue([current]);
+    apiMock.getProfileVersion.mockResolvedValueOnce(current);
+    apiMock.createProfile
+      .mockRejectedValueOnce(new Error("The active rule changed. Reopen the latest version."))
+      .mockResolvedValueOnce({ approval_id: "reviewed-rule", state: "awaiting_approval", resource: "ridge-web" });
+    const user = userEvent.setup();
+    renderAt("/profiles");
+    await user.click(await screen.findByRole("button", { name: "View ridge-web version 2" }));
+    await user.click(await screen.findByRole("button", { name: "Propose a change" }));
+    const lifetime = screen.getByRole("textbox", { name: "Maximum lifetime" });
+    expect(lifetime).toHaveValue("168h");
+    expect(screen.getByLabelText(/Rule name/i)).toHaveAttribute("readonly");
+    expect(screen.getByRole("button", { name: "Submit for review" })).toBeDisabled();
+    await user.clear(lifetime);
+    await user.type(lifetime, "192h");
+    expect(JSON.parse(screen.getByTestId("profile-spec-preview").textContent!)).toEqual({ ...spec, max_validity: "192h" });
+    await user.click(screen.getByRole("button", { name: "Submit for review" }));
+    expect(await screen.findByText(/The active rule changed/)).toBeVisible();
+    expect(lifetime).toHaveValue("192h");
+    expect(apiMock.createProfile).toHaveBeenCalledWith({ name: "ridge-web", spec: { ...spec, max_validity: "192h" }, expected_active_version: 2 });
+    await user.click(screen.getByRole("button", { name: "Submit for review" }));
+    expect(await screen.findByText(/reviewed-rule/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Submit for review" })).not.toBeInTheDocument();
+  });
+
+  it("explains the disabled creation action and hides edits for a read-only operator", async () => {
+    const current = { id: "p2", name: "reader-web", version: 2, active: true, spec: { max_validity: "216h" } };
+    apiMock.me.mockResolvedValue({ permissions: ["profiles:read"], subject: "reader", tenant_id: "t1" });
+    apiMock.profiles.mockResolvedValue([current]);
+    apiMock.getProfileVersion
+      .mockResolvedValueOnce(current)
+      .mockResolvedValueOnce({ ...current, id: "p1", version: 1, active: false, spec: { max_validity: "168h" } });
+    const user = userEvent.setup();
+    renderAt("/profiles");
+    await user.click(await screen.findByRole("button", { name: "View reader-web version 2" }));
+    expect(await screen.findByRole("region", { name: /reader-web.*version 2/i })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Propose a change" })).not.toBeInTheDocument();
+    const create = screen.getByRole("button", { name: "Create rule" });
+    expect(create).toBeDisabled();
+    expect(create).toHaveAccessibleDescription(/profiles:write/);
+    await user.click(create);
+    expect(screen.queryByLabelText(/Rule name/i)).not.toBeInTheDocument();
+    expect(apiMock.createProfile).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Diff version" }));
+    expect(await screen.findByRole("cell", { name: "168h" })).toBeVisible();
+    // The longest lifetime is the default one too when the rule names no other.
+    expect(screen.getAllByRole("cell", { name: "216h" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Review recovery" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Why is recovery needed?" })).not.toBeInTheDocument();
+    expect(apiMock.previewProfileRestore).not.toHaveBeenCalled();
+    expect(apiMock.restoreProfileVersion).not.toHaveBeenCalled();
+  });
+
   it("shows active and historical approval settings from the exact rule version", async () => {
     const active = { id: "p2", name: "payments", active: true, version: 2, spec: { requires_approval: true } };
     const prior = { id: "p1", name: "payments", active: false, version: 1, spec: {} };
@@ -283,10 +402,13 @@ describe("operational console surface", () => {
     const user = userEvent.setup();
     renderAt("/profiles");
     expect(await screen.findByText("Required by this rule")).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /issuance and revocation review/i })).toBeVisible();
     expect(screen.getByText("Rule settings unavailable")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "View payments version 1" }));
     const detail = await screen.findByRole("region", { name: /payments.*version 1/i });
-    expect(within(detail).getByText("No additional rule approval")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Propose a change" })).not.toBeInTheDocument();
+    expect(within(detail).getByText("Issuance and revocation review")).toBeVisible();
+    expect(within(detail).getByText("Follow deployment policy")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "View payments version 2" }));
     expect(within(await screen.findByRole("region", { name: /payments.*version 2/i })).getByText("Required by this rule")).toBeVisible();
   });
@@ -342,7 +464,6 @@ describe("operational console surface", () => {
           allowed_ekus: ["serverAuth"],
           max_validity: "2160h",
           allowed_protocols: ["api", "acme"],
-          allowed_dns_suffixes: ["example.com"],
         },
       }),
     );
@@ -526,6 +647,7 @@ describe("operational console surface", () => {
     fireEvent.change(screen.getByLabelText("Operator attestation roots (PEM)"), {
       target: { value: "-----BEGIN CERTIFICATE-----\nnew-root\n-----END CERTIFICATE-----" },
     });
+    await user.type(screen.getByLabelText(/identifiers/i), "host-01.example.com");
     await user.click(screen.getByRole("button", { name: /Create rule/i }));
 
     await waitFor(() =>
@@ -789,13 +911,15 @@ describe("operational console surface", () => {
         data: { resource_id: "cert-1" },
       },
     ]);
-    apiMock.exportAudit.mockResolvedValue({
-      schema_version: 1,
-      format: "jws",
-      bundle: "sealed.bundle",
-      chain_head: "head-1",
-      anchor: { kind: "", chain_head: "head-1", anchored_at: "0001-01-01T00:00:00Z", detail: "TSA not configured" },
-    });
+    apiMock.exportAudit.mockResolvedValue(
+      asServed({
+        schema_version: 1,
+        format: "jws",
+        bundle: "sealed.bundle",
+        chain_head: "head-1",
+        anchor: { kind: "", chain_head: "head-1", anchored_at: "0001-01-01T00:00:00Z", detail: "TSA not configured" },
+      }),
+    );
     const user = userEvent.setup();
     renderAt("/audit");
 
@@ -811,20 +935,22 @@ describe("operational console surface", () => {
     await user.click(screen.getByRole("button", { name: /Export evidence/i }));
     expect(await screen.findByText("jws: sealed.bundle")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Download signed bundle" })).toHaveAttribute("download", "audit-evidence.jws.json");
-    expect(apiMock.exportAudit).toHaveBeenCalledWith({ limit: 50, window: "latest" }, expect.any(AbortSignal));
+    expect(apiMock.exportAudit).toHaveBeenCalledWith({ limit: "all" }, expect.any(AbortSignal));
   });
 
   it("distinguishes a catalog action from an event type and preserves scope through signed export", async () => {
     apiMock.auditEvents
       .mockResolvedValueOnce([])
       .mockResolvedValue([{ sequence: 4, id: "evt-4", type: "certificate.recorded", tenant_id: "t1", time: "2026-06-17T11:00:00Z" }]);
-    apiMock.exportAudit.mockResolvedValue({
-      schema_version: 1,
-      format: "jws",
-      bundle: "filtered",
-      chain_head: "head",
-      anchor: { kind: "", chain_head: "head", anchored_at: "0001-01-01T00:00:00Z", detail: "TSA not configured" },
-    });
+    apiMock.exportAudit.mockResolvedValue(
+      asServed({
+        schema_version: 1,
+        format: "jws",
+        bundle: "filtered",
+        chain_head: "head",
+        anchor: { kind: "", chain_head: "head", anchored_at: "0001-01-01T00:00:00Z", detail: "TSA not configured" },
+      }),
+    );
     const user = userEvent.setup();
     renderAt("/audit?feature_id=F1&action=certificate.recorded&as_of=10&q=app&limit=12");
     expect(await screen.findByText("No audit events match these filters")).toBeInTheDocument();
@@ -839,7 +965,9 @@ describe("operational console surface", () => {
     expect(apiMock.auditEvents).toHaveBeenLastCalledWith(expected, expect.any(AbortSignal));
     await user.click(screen.getByText("Signatures and evidence export", { exact: true }));
     await user.click(screen.getByRole("button", { name: /Export evidence/i }));
-    await waitFor(() => expect(apiMock.exportAudit).toHaveBeenCalledWith(expected, expect.any(AbortSignal)));
+    // The page size belongs to the list; an export holds every match.
+    const everyMatch = { featureID: "F1", type: "certificate.recorded", asOf: 10, q: "app", limit: "all" };
+    await waitFor(() => expect(apiMock.exportAudit).toHaveBeenCalledWith(everyMatch, expect.any(AbortSignal)));
   });
 
   it("filters audit events through served params and opens the event detail drawer", async () => {
@@ -910,7 +1038,7 @@ describe("operational console surface", () => {
     expect(screen.getByText(/newest matching records \(1\)/i)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Search activity" }));
     await user.click(screen.getByRole("button", { name: "Filters" }));
-    expect(screen.getByText("1–100 events")).toBeInTheDocument();
+    expect(screen.getByText("1–100 events in the list")).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("Result window"), "earliest");
     await user.click(screen.getByRole("button", { name: "Apply filters" }));
     await waitFor(() => expect(apiMock.auditEvents).toHaveBeenLastCalledWith({ limit: 50, window: "earliest" }, expect.any(AbortSignal)));
@@ -974,10 +1102,10 @@ describe("operational console surface", () => {
     const user = userEvent.setup();
     renderAt("/operations");
 
-    const opener = await screen.findByRole("button", { name: "Reject issue for requested-svc" });
+    const opener = await screen.findByRole("button", { name: "Deny issue for requested-svc" });
     await user.click(opener);
 
-    const dialog = await screen.findByRole("dialog", { name: "Reject issue for requested-svc" });
+    const dialog = await screen.findByRole("dialog", { name: "Deny issue for requested-svc" });
     const reason = within(dialog).getByLabelText("Reason");
     const cancel = within(dialog).getByRole("button", { name: "Cancel" });
 
@@ -990,7 +1118,7 @@ describe("operational console surface", () => {
     expect(reason).toHaveFocus();
 
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("dialog", { name: "Reject issue for requested-svc" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Deny issue for requested-svc" })).not.toBeInTheDocument();
     expect(opener).toHaveFocus();
   });
 
@@ -1017,14 +1145,14 @@ describe("operational console surface", () => {
     const user = userEvent.setup();
     renderAt("/operations");
 
-    await user.click(await screen.findByRole("button", { name: "Reject rotate for payments/api-key" }));
-    const dialog = await screen.findByRole("dialog", { name: "Reject rotate for payments/api-key" });
+    await user.click(await screen.findByRole("button", { name: "Deny rotate for payments/api-key" }));
+    const dialog = await screen.findByRole("dialog", { name: "Deny rotate for payments/api-key" });
     await user.type(within(dialog).getByLabelText("Reason"), "unsafe rollout window");
-    await user.click(within(dialog).getByRole("button", { name: "Reject request" }));
+    await user.click(within(dialog).getByRole("button", { name: "Deny request" }));
 
     await waitFor(() => expect(apiMock.denyApprovalRequest).toHaveBeenCalledWith("approval-request-1", "sha256:request", "unsafe rollout window"));
     expect(apiMock.transitionIdentity).not.toHaveBeenCalled();
-    expect(await screen.findByRole("status")).toHaveTextContent("request rejected for payments/api-key");
+    expect(await screen.findByRole("status")).toHaveTextContent("request denied for payments/api-key");
   });
 
   it("routes to graph inventory and runs blast-radius analysis", async () => {
@@ -1204,6 +1332,7 @@ describe("operational console surface", () => {
       summary: {
         ...emptyContextualRiskPriorities().summary,
         total_analyzed: 2,
+        certificates_analyzed: 1,
         priorities: 2,
         critical: 1,
         high_blast_radius: 1,
@@ -1265,7 +1394,8 @@ describe("operational console surface", () => {
           owner_active: false,
           expires_at: "2026-09-02T00:00:00Z",
           components: { age: 0.5, rotation: 0.6, privilege: 0.4, exposure: 0.2, owner: 1, sensitivity: 0.5 },
-          priority_reasons: ["orphaned_owner"],
+          key_findings: ["weak key: RSA-1024 is below the 2048-bit minimum"],
+          priority_reasons: ["replace_key", "orphaned_owner"],
           evidence_refs: ["credential:cert-unnamed"],
           recommended_action: "Assign an active owner before the next rotation.",
         },
@@ -1281,12 +1411,14 @@ describe("operational console surface", () => {
     const topReview = await screen.findByRole("button", { name: "Review payments-api.prod" });
     expect(screen.getByRole("heading", { name: "Highest-risk credentials" })).toBeInTheDocument();
     expect(screen.getByRole("table", { name: "Highest-risk credentials and known affected items" })).toBeInTheDocument();
-    expect(screen.getByText("Showing the top 2 with a concrete next action.")).toBeInTheDocument();
+    expect(screen.getByText("Credentials with a concrete next action: 2")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Known affected items" })).toBeInTheDocument();
     expect(within(topReview.closest("tr") as HTMLElement).getByText("4")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review Unnamed TLS certificate #2" })).toBeInTheDocument();
     expect(screen.getByText("Wide impact")).toBeInTheDocument();
     expect(screen.getByText("Outdated cryptography")).toBeInTheDocument();
+    expect(screen.getByText("Weak or distrusted key")).toBeInTheDocument();
+    expect(screen.getByText("weak key: RSA-1024 is below the 2048-bit minimum")).toBeInTheDocument();
     expect(screen.queryByText("high_blast_radius, weak_crypto_context")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Crypto migration sequencing" })).not.toBeVisible();
 
@@ -1305,7 +1437,7 @@ describe("operational console surface", () => {
     expect(screen.getByText("cert-payments")).not.toBeVisible();
     await user.click(screen.getByText("Exact score and evidence"));
     expect(screen.getByText("cert-payments")).toBeVisible();
-    expect(screen.getByText("CAP-POST-05")).toBeVisible();
+    expect(screen.queryByText("CAP-POST-05")).not.toBeInTheDocument();
     expect(screen.getByText("Impact breakdown")).toBeVisible();
     expect(screen.getByText("resources=1, workloads=0, credentials=0, cryptography=3")).toBeVisible();
     expect(screen.getByText("graph:blast-radius:cert:cert-payments")).toBeVisible();
@@ -1562,6 +1694,7 @@ describe("operational console surface", () => {
       ...emptyContextualRiskPriorities(),
       summary: {
         total_analyzed: 2,
+        certificates_analyzed: 1,
         priorities: 2,
         critical: 1,
         high: 0,
@@ -1612,7 +1745,7 @@ describe("operational console surface", () => {
     await waitFor(() => expect(apiMock.nhiStaticPosture).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(apiMock.nhiExposurePosture).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("heading", { name: "Highest-risk credentials" })).toBeInTheDocument();
-    expect(screen.getByText("Credentials analyzed: 2")).toBeInTheDocument();
+    expect(screen.getByText("Items analyzed (certificates, keys, identities and findings): 2. Certificates among them: 1.")).toBeInTheDocument();
     expect(screen.getByText("payments-api.prod")).toBeInTheDocument();
     expect(screen.getByText("Wide impact")).toBeInTheDocument();
     expect(screen.getByText("Outdated cryptography")).toBeInTheDocument();
@@ -1620,31 +1753,29 @@ describe("operational console surface", () => {
     expect(within(screen.getByRole("button", { name: "Review payments-api.prod" }).closest("tr") as HTMLElement).getByText("4")).toBeInTheDocument();
     await user.click(screen.getByText("Score inputs and supporting projections"));
     expect(screen.getByRole("heading", { name: "NHI policy compliance" })).toBeInTheDocument();
-    expect(screen.getByText(/CAP-GOV-03: 2 policy violations across 3 governed NHIs/)).toBeInTheDocument();
+    expect(screen.getByText(/2 policy violations across 3 governed machine identities/)).toBeInTheDocument();
     expect(screen.getByText("governed-ci-token")).toBeInTheDocument();
     expect(screen.getByText("rotation_overdue, scope_out_of_policy, geo_out_of_policy, business_purpose_missing")).toBeInTheDocument();
     expect(screen.getByText("Scopes: admin:org / Geos: RU")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "NHI over-privilege" })).toBeInTheDocument();
-    expect(screen.getByText(/CAP-POST-01: 1 over-privileged of 2 usage-backed NHIs; 2 unused grants/)).toBeInTheDocument();
+    expect(screen.getByText(/1 over-privileged of 2 machine identities with usage records; 2 unused grants/)).toBeInTheDocument();
     expect(screen.getByText("legacy-github-app")).toBeInTheDocument();
     expect(screen.getByText("admin:org, workflow")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Stale and dormant NHIs" })).toBeInTheDocument();
-    expect(screen.getByText(/CAP-POST-02: 3 stale, unused, orphaned, or dormant of 5 analyzed NHIs/)).toBeInTheDocument();
+    expect(screen.getByText(/3 of 5 machine identities need a look/)).toBeInTheDocument();
     expect(screen.getByText("dormant-github-pat")).toBeInTheDocument();
-    expect(screen.getByText("stale_activity, dormant_activity")).toBeInTheDocument();
+    expect(screen.getByText("Not used for a while, Dormant for a long time")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Static credentials" })).toBeInTheDocument();
-    expect(screen.getByText(/CAP-POST-03: 2 static or long-lived of 4 analyzed NHIs/)).toBeInTheDocument();
+    expect(screen.getByText(/2 static or long-lived of 4 analyzed machine identities/)).toBeInTheDocument();
     expect(screen.getByText("legacy-static-api-key")).toBeInTheDocument();
-    expect(screen.getByText("long_lived_credential, static_credential, rotation_overdue")).toBeInTheDocument();
+    expect(screen.getByText("Lives too long, Fixed credential, Rotation overdue")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Exposed NHI deployments" })).toBeInTheDocument();
-    expect(screen.getByText(/CAP-POST-04: 2 exposure findings across 4 analyzed NHIs/)).toBeInTheDocument();
+    expect(screen.getByText(/2 exposure findings across 4 analyzed machine identities/)).toBeInTheDocument();
     expect(screen.getByText("public-ci-api-key")).toBeInTheDocument();
-    expect(screen.getByText("internet_exposed, insecure_transport, weak_authentication, wildcard_reachability")).toBeInTheDocument();
+    expect(screen.getByText("Reachable from the internet, Unencrypted connection, Weak sign-in, Reachable from anywhere")).toBeInTheDocument();
     expect(screen.getByText("internet / none / plaintext_http")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Automatic NHI posture actions" })).toBeInTheDocument();
-    expect(
-      screen.getByText(/CAP-POST-06: 3 rule matches; 1 to revoke, 1 to right-size, 1 OAuth grants to revoke and 0 apps to block at the provider/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/3 rule matches; 1 to revoke, 1 to right-size, 1 OAuth grants to revoke and 0 apps to block at the provider/)).toBeInTheDocument();
     const automatic = screen.getByText("dormant-managed-revoke").closest("tr")!;
     expect(within(automatic).getByText("Revoke through the lifecycle gate")).toBeInTheDocument();
     expect(within(automatic).getByText("refused")).toBeInTheDocument();
@@ -1675,15 +1806,16 @@ describe("operational console surface", () => {
     await user.click(screen.getByRole("button", { name: "Filters" }));
     await user.clear(screen.getByLabelText("Minimum score"));
     await user.type(screen.getByLabelText("Minimum score"), "80");
-    await user.selectOptions(screen.getByLabelText("Privilege"), "3");
-    await user.type(screen.getByLabelText("Owner"), "platform");
+    // The words that the API takes. It refused the numbers and owner names that this form used to send.
+    await user.selectOptions(screen.getByLabelText("Privilege"), "Critical");
+    await user.selectOptions(screen.getByLabelText("Owner"), "Without an active owner");
     await user.click(screen.getByRole("button", { name: "Apply risk filters" }));
     await waitFor(() =>
       expect(apiMock.risk).toHaveBeenLastCalledWith({
         sort: "expiry",
         minScore: 80,
-        privilege: 3,
-        owner: "platform",
+        privilege: "critical",
+        owner: "inactive",
       }),
     );
   });
@@ -1771,6 +1903,107 @@ describe("operational console surface", () => {
     expect(idle).toHaveTextContent(/No recorded use since/);
   });
 
+  function staleFindings(count: number) {
+    return Array.from({ length: count }, (_, index) => ({
+      inventory_id: `api-token/t${index + 1}`,
+      kind: "api_token",
+      source: "access_api_token",
+      display_name: `idle-token-${index + 1}`,
+      owner_status: "orphaned" as const,
+      status: "active",
+      severity: "medium" as const,
+      risk_score: 35,
+      finding_types: ["unused_no_activity"],
+      activity_age_days: 0,
+      created_age_days: 45,
+      created_at: "2026-09-28T00:00:00Z",
+      recommendation: "Revoke the token unless its owner still needs it.",
+      evidence_refs: [],
+    }));
+  }
+
+  it("reaches every unused identity behind the count, not only the first five", async () => {
+    apiMock.risk.mockResolvedValue([]);
+    apiMock.nhiStalePosture.mockResolvedValue({
+      ...emptyNHIStalePosture(),
+      summary: { ...emptyNHIStalePosture().summary, total_analyzed: 40, findings: 37, unused: 37 },
+      findings: staleFindings(37),
+    });
+    const user = userEvent.setup();
+    renderAt("/risk");
+    await user.click(await screen.findByText("Score inputs and supporting projections"));
+    const table = await screen.findByRole("table", { name: /stale/i });
+    expect(within(table).queryByText("idle-token-6")).not.toBeInTheDocument();
+    const section = table.closest("section") as HTMLElement;
+    expect(within(section).getByText("Showing 5 of 37")).toBeInTheDocument();
+    await user.click(within(section).getByRole("button", { name: "Show 20 more" }));
+    expect(within(section).getByText("Showing 25 of 37")).toBeInTheDocument();
+    expect(within(table).getByText("idle-token-25")).toBeInTheDocument();
+    await waitFor(() => expect(within(table).getByText("idle-token-6").closest("tr")).toHaveFocus());
+    await user.click(within(section).getByRole("button", { name: "Show 12 more" }));
+    expect(within(table).getByText("idle-token-37")).toBeInTheDocument();
+    expect(within(section).getByText("Showing all 37")).toBeInTheDocument();
+  });
+
+  it("hands selected unused identities to a new owner and reports who had them and who was told", async () => {
+    apiMock.risk.mockResolvedValue([]);
+    apiMock.nhiStalePosture.mockResolvedValue({
+      ...emptyNHIStalePosture(),
+      summary: { ...emptyNHIStalePosture().summary, total_analyzed: 3, findings: 3, unused: 3 },
+      findings: staleFindings(3),
+    });
+    apiMock.owners.mockResolvedValue([{ id: "owner-1", name: "Payments Platform", kind: "team", environment: "prod" }]);
+    apiMock.handOffStaleNHIs.mockResolvedValue({
+      owner_id: "owner-1",
+      assigned_by: "user-1",
+      assigned_at: "2026-11-11T12:00:00Z",
+      notice_queued: true,
+      items: [
+        { inventory_id: "api-token/t1", display_name: "idle-token-1", kind: "api_token", from_owner_status: "orphaned", finding_types: ["unused_no_activity"] },
+        { inventory_id: "api-token/t2", display_name: "idle-token-2", kind: "api_token", from_owner_status: "orphaned", finding_types: ["unused_no_activity"] },
+      ],
+    });
+    const user = userEvent.setup();
+    renderAt("/risk");
+    await user.click(await screen.findByText("Score inputs and supporting projections"));
+    const table = await screen.findByRole("table", { name: /stale/i });
+    const section = table.closest("section") as HTMLElement;
+    expect(within(section).getByRole("button", { name: "Hand over 0 selected" })).toBeDisabled();
+    await user.click(within(table).getByRole("checkbox", { name: "Select idle-token-1 for hand-over" }));
+    await user.click(within(table).getByRole("checkbox", { name: "Select idle-token-2 for hand-over" }));
+    await user.click(within(section).getByRole("button", { name: "Hand over 2 selected" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.selectOptions(await within(dialog).findByLabelText("New owner"), "owner-1");
+    await user.type(within(dialog).getByLabelText("Reason"), "Team reorganized");
+    await user.click(within(dialog).getByRole("button", { name: "Hand over 2" }));
+    await waitFor(() =>
+      expect(apiMock.handOffStaleNHIs).toHaveBeenCalledWith(
+        { owner_id: "owner-1", inventory_ids: ["api-token/t1", "api-token/t2"], reason: "Team reorganized" },
+        expect.any(String),
+      ),
+    );
+    const receipt = await screen.findByTestId("stale-handoff-receipt");
+    expect(receipt).toHaveTextContent("Handed over to Payments Platform: 2.");
+    expect(receipt).toHaveTextContent("Payments Platform was told");
+    expect(receipt).toHaveTextContent("idle-token-1");
+    expect(receipt).toHaveTextContent("Before: orphaned");
+    await waitFor(() => expect(apiMock.nhiStalePosture).toHaveBeenCalledTimes(2));
+  });
+
+  it("says which permission is missing instead of offering a hand-over", async () => {
+    apiMock.me.mockResolvedValue({ permissions: ["risk:read", "nhi:read"], subject: "user-1", tenant_id: "t1", email: "u@example.test" });
+    apiMock.risk.mockResolvedValue([]);
+    apiMock.nhiStalePosture.mockResolvedValue({ ...emptyNHIStalePosture(), findings: staleFindings(2) });
+    const user = userEvent.setup();
+    renderAt("/risk");
+    await user.click(await screen.findByText("Score inputs and supporting projections"));
+    const table = await screen.findByRole("table", { name: /stale/i });
+    const section = table.closest("section") as HTMLElement;
+    expect(within(section).getByText(/You need permission to change owners to hand identities over/)).toBeInTheDocument();
+    expect(within(section).getByRole("button", { name: /Hand over/ })).toBeDisabled();
+    expect(within(table).getByRole("checkbox", { name: "Select idle-token-1 for hand-over" })).toBeDisabled();
+  });
+
   it("links a risk row to certificate detail, graph blast-radius, owner state, and audit evidence", async () => {
     apiMock.risk.mockResolvedValue([
       riskRow({
@@ -1807,6 +2040,7 @@ describe("operational console surface", () => {
       ...emptyContextualRiskPriorities(),
       summary: {
         total_analyzed: 1,
+        certificates_analyzed: 1,
         priorities: 1,
         critical: 1,
         high: 0,
@@ -1847,7 +2081,7 @@ describe("operational console surface", () => {
     renderAt("/risk");
 
     expect(await screen.findByText("ssh-key-prod")).toBeInTheDocument();
-    expect(screen.getByText("Credentials analyzed: 1")).toBeInTheDocument();
+    expect(screen.getByText("Items analyzed (certificates, keys, identities and findings): 1. Certificates among them: 1.")).toBeInTheDocument();
     expect(screen.getByText("Wide impact")).toBeInTheDocument();
     expect(screen.getByText("No active owner")).toBeInTheDocument();
     expect(screen.queryByText("Certificates only today")).not.toBeInTheDocument();
@@ -1995,6 +2229,7 @@ function emptyContextualRiskPriorities() {
     coverage: ["credential_risk_scores", "graph_blast_radius", "resource_reachability", "cbom_crypto_context", "owner_and_rotation_context"],
     summary: {
       total_analyzed: 0,
+      certificates_analyzed: 0,
       priorities: 0,
       critical: 0,
       high: 0,

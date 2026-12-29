@@ -1,0 +1,11 @@
+[Unit]
+Description=Fetch the SSH revocation list from trstctl every minute
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+AccuracySec=5s
+RandomizedDelaySec=10s
+
+[Install]
+WantedBy=timers.target

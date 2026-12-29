@@ -16,7 +16,8 @@ func TestPublicProductMapMatchesNavigationRegistry(t *testing.T) {
 	messages := read(t, "../web/src/i18n/messages.ts")
 	readme := read(t, "../README.md")
 
-	start := strings.Index(navigation, "export const navSpaces: NavSpace[] = [")
+	// The Core's registry names every tool; a paid entry only joins a group of one.
+	start := strings.Index(navigation, "const coreSpaces: NavSpace[] = [")
 	end := strings.Index(navigation, "export const navModules: NavModule[]")
 	if start < 0 || end <= start {
 		t.Fatal("DP-005: could not isolate the canonical navSpaces registry")

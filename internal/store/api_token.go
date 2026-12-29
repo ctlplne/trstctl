@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,20 @@ func (s *Store) DelegatedTokenMinterMatches(ctx context.Context, tenantID, reque
 	return matched, err
 }
 
+// OwnRequestTx reports whether a request counts as principal's own: principal made it, or an
+// API token that principal created did, such as the one a script or an assistant uses, or a
+// schedule that principal made. Nobody
+// approves such a request as a second person. The only operator of a tenant approves it as
+// their own, with the single-operator mark.
+func (s *Store) OwnRequestTx(ctx context.Context, tx pgx.Tx, tenantID, requester, principal string) (bool, error) {
+	return s.DelegatedTokenMinterMatchesTx(ctx, tx, tenantID, requester, []string{principal})
+}
+
+// OwnRequest is OwnRequestTx in a tenant read of its own.
+func (s *Store) OwnRequest(ctx context.Context, tenantID, requester, principal string) (bool, error) {
+	return s.DelegatedTokenMinterMatches(ctx, tenantID, requester, []string{principal})
+}
+
 // DelegatedTokenMinterMatchesTx is the transaction-local form for approval
 // recorders that already hold the request row lock.
 func (s *Store) DelegatedTokenMinterMatchesTx(ctx context.Context, tx pgx.Tx, tenantID, requester string, reviewers []string) (bool, error) {
@@ -44,10 +59,38 @@ func (s *Store) DelegatedTokenMinterMatchesTx(ctx context.Context, tx pgx.Tx, te
 			return true, nil
 		}
 	}
+	// What a provider's person asked for in a work session is that person's own, under
+	// their account here, its mail address and the tokens made with it.
+	if person, ok := authz.ProviderPerson(requester); ok {
+		requester = person
+		for _, reviewer := range reviewers {
+			var email string
+			err := tx.QueryRow(ctx, `SELECT email FROM tenant_members WHERE tenant_id=$1 AND subject_ref=$2`,
+				tenantID, privacy.SubjectRef(tenantID, reviewer)).Scan(&email)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return false, fmt.Errorf("store: read the approver's mail address: %w", err)
+			}
+			if strings.EqualFold(email, person) {
+				return true, nil
+			}
+		}
+	}
 	requesterRef := privacy.SubjectRef(tenantID, requester)
 	ownerRef := requesterRef
 	if owner, ok := authz.BundleRunPrincipal(requester); ok {
 		ownerRef = privacy.SubjectRef(tenantID, owner)
+	}
+	// Behind a schedule stands the person who made it.
+	if maker, names, err := secretRotationScheduleMakerTx(ctx, tx, tenantID, requester); err != nil {
+		return false, err
+	} else if maker != "" {
+		requesterRef, ownerRef = maker, maker
+		for _, reviewer := range reviewers {
+			if privacy.SubjectRef(tenantID, reviewer) == maker ||
+				slices.ContainsFunc(names, func(name string) bool { return authz.SameApprovalPrincipal(name, reviewer) }) {
+				return true, nil
+			}
+		}
 	}
 	var unknownMinter bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (
@@ -84,6 +127,26 @@ func (s *Store) DelegatedTokenMinterMatchesTx(ctx context.Context, tx pgx.Tx, te
 		return false, err
 	}
 	rows.Close()
+	// An assistant acts for the person its key names, as much as for who made the key.
+	named, err := tx.Query(ctx, `SELECT o.email, o.name FROM api_tokens AS t
+	     JOIN owners AS o ON o.tenant_id=t.tenant_id AND o.id::text=t.owner_id
+	    WHERE t.tenant_id=$1 AND t.subject_ref IN ($2,$3) AND t.owner_id<>'' AND o.email<>'' LIMIT 1025`,
+		tenantID, requesterRef, ownerRef)
+	if err != nil {
+		return false, fmt.Errorf("store: read who an assistant key names: %w", err)
+	}
+	for named.Next() {
+		var email, name string
+		if err := named.Scan(&email, &name); err != nil {
+			named.Close()
+			return false, err
+		}
+		minters = append(minters, minterIdentity{ref: privacy.SubjectRef(tenantID, email), name: email})
+	}
+	named.Close()
+	if err := named.Err(); err != nil {
+		return false, err
+	}
 	if len(minters) > 1024 {
 		return false, fmt.Errorf("store: delegated token lineage exceeds review bound")
 	}
@@ -128,13 +191,21 @@ type APITokenRecord struct {
 	TokenHash string
 	Subject   string
 	MintedBy  string
+	// MadeOnHostBy and MadeOnHost are the operating-system user and the host name of the host
+	// command that made the token; both are empty for any other token.
+	MadeOnHostBy string
+	MadeOnHost   string
 	// MintedVia is the token or machine session the caller used to mint this
 	// token (M0021).
 	MintedVia string
 	// Origin is where the token was minted: APITokenOriginAPI or
 	// APITokenOriginHostCLI. Read it through EffectiveOrigin.
-	Origin           string
-	Scopes           []string
+	Origin string
+	Scopes []string
+	// LimitAuthorityID and LimitProfileName limit the token to one certificate authority and
+	// one certificate rule. Both are empty for a token without a limit.
+	LimitAuthorityID string
+	LimitProfileName string
 	ExpiresAt        *time.Time
 	CreatedAt        time.Time
 	RevokedAt        *time.Time
@@ -147,6 +218,63 @@ type APITokenRecord struct {
 	// EventSequence orders this bearer against a durable subject offboard fence.
 	// It is populated by the projector and is not secret material.
 	EventSequence uint64
+	// OwnerID names the owner record that answers for an assistant key, when the key
+	// names one. MintedBy is the person who made it.
+	OwnerID string
+	// Member is the current authority of the member the token was made for. Only
+	// LookupAPITokenByHash reads it, and leaves it nil for a row whose subject reference is not
+	// the one this release writes; MemberSessionAuthority then answers.
+	Member *TokenMember
+}
+
+// assistantKeyHashPrefix starts the stored hash of a key for an assistant (auth.HashAssistantKey,
+// repeated here because the store may not import the auth layer).
+const assistantKeyHashPrefix = "assistant:"
+
+// Assistant reports whether the record is a key for an assistant.
+func (r APITokenRecord) Assistant() bool {
+	return strings.HasPrefix(r.TokenHash, assistantKeyHashPrefix)
+}
+
+// TokenMember is what MemberSessionAuthority reads, without the source of browser logins.
+type TokenMember struct {
+	Roles          []string
+	Status         string
+	Found, Pending bool
+	// SignIn is the last sign-in of a person who made this key for themselves,
+	// nil for another key or a subject that never signed in.
+	SignIn *LastSignIn
+	// RefusedAt is when their source refused them after their last sign-in.
+	RefusedAt *time.Time
+}
+
+// Whatever uses an API token stops when the token ends. Its users hear of that in the last
+// quarter of its life, at most apiTokenNotice ahead. A token made for less than
+// apiTokenNoticeLife is meant to end, and says nothing.
+const (
+	apiTokenNotice     = 14 * 24 * time.Hour
+	apiTokenNoticeLife = 7 * 24 * time.Hour
+)
+
+// EndsSoon reports whether the token should be replaced now. APITokensEndingSoon applies
+// the same rule.
+func (r APITokenRecord) EndsSoon(now time.Time) bool {
+	if r.RevokedAt != nil || r.ExpiresAt == nil || !r.ExpiresAt.After(now) {
+		return false
+	}
+	life := r.ExpiresAt.Sub(r.CreatedAt)
+	return life >= apiTokenNoticeLife && r.ExpiresAt.Sub(now) <= min(apiTokenNotice, life/4)
+}
+
+// APITokensEndingSoon counts the API tokens that should be replaced now.
+func (s *Store) APITokensEndingSoon(ctx context.Context, now time.Time) (count int64, err error) {
+	err = s.pool.QueryRow(ctx,
+		//trstctl:system-query — cross-tenant by design: a deployment-wide count for the metrics; no tenant, subject or token leaves the query.
+		`SELECT count(*) FROM api_tokens
+		  WHERE revoked_at IS NULL AND expires_at > $1::timestamptz AND expires_at - created_at >= $2::interval
+		    AND expires_at - $1::timestamptz <= least($3::interval, (expires_at - created_at) / 4)`,
+		now, apiTokenNoticeLife, apiTokenNotice).Scan(&count)
+	return count, err
 }
 
 // Where a token was minted.
@@ -209,11 +337,16 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 	if r.MintedBy != "" {
 		minterRef = privacy.SubjectRef(r.TenantID, r.MintedBy)
 	}
+	hostRef := ""
+	if r.MadeOnHostBy != "" {
+		hostRef = privacy.SubjectRef(r.TenantID, r.MadeOnHostBy)
+	}
 	if err := lockUpsertArbiterTx(ctx, tx, "api_tokens", r.TenantID, r.ID); err != nil {
 		return err
 	}
 	tag, err := tx.Exec(ctx,
-		`INSERT INTO api_tokens (id, tenant_id, token_hash, subject, subject_ref, scopes, expires_at, created_at, delegated, minted_by, minted_by_ref, minted_via, origin, revoked_at)
+		`INSERT INTO api_tokens (id, tenant_id, token_hash, subject, subject_ref, scopes, expires_at, created_at, delegated, minted_by, minted_by_ref, minted_via, origin, revoked_at,
+		                         made_on_host_by, made_on_host_by_ref, made_on_host, limit_authority_id, limit_profile_name, owner_id)
 		 VALUES ($1, $2, $3,
 		   CASE WHEN EXISTS (SELECT 1 FROM privacy_subject_erasures AS e
 		                     WHERE e.tenant_id = $2 AND e.subject_ref = $5::char(64))
@@ -228,7 +361,10 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 		                     WHERE via.tenant_id = $2 AND via.id::text = $13 AND via.revoked_at IS NOT NULL))
 		          OR EXISTS (SELECT 1 FROM tenant_member_offboard_commands AS c
 		                     WHERE c.tenant_id = $2 AND c.subject_ref IN ($5::char(64), $12::char(64))
-		                       AND c.last_event_sequence >= $10::bigint) THEN $8::timestamptz ELSE NULL END)
+		                       AND c.last_event_sequence >= $10::bigint) THEN $8::timestamptz ELSE NULL END,
+		   CASE WHEN EXISTS (SELECT 1 FROM privacy_subject_erasures AS e
+		                     WHERE e.tenant_id = $2 AND e.subject_ref = $16::char(64))
+		        THEN 'erased:' || left($16, 12) ELSE $15 END, $16::char(64), $17, $18, $19, $20)
 		 ON CONFLICT (id) DO UPDATE
 		    SET token_hash = EXCLUDED.token_hash,
 		        subject = EXCLUDED.subject,
@@ -241,9 +377,15 @@ func (s *Store) ApplyAPITokenCreatedTx(ctx context.Context, tx pgx.Tx, r APIToke
 		        minted_by_ref = EXCLUDED.minted_by_ref,
 		        minted_via = EXCLUDED.minted_via,
 		        origin = EXCLUDED.origin,
+		        made_on_host_by = EXCLUDED.made_on_host_by,
+		        made_on_host_by_ref = EXCLUDED.made_on_host_by_ref,
+		        made_on_host = EXCLUDED.made_on_host,
+		        limit_authority_id = EXCLUDED.limit_authority_id,
+		        limit_profile_name = EXCLUDED.limit_profile_name,
+		        owner_id = EXCLUDED.owner_id,
 		        revoked_at = COALESCE(api_tokens.revoked_at, EXCLUDED.revoked_at)
 		  WHERE api_tokens.tenant_id = EXCLUDED.tenant_id`,
-		r.ID, r.TenantID, r.TokenHash, r.Subject, privacy.SubjectRef(r.TenantID, r.Subject), scopes, r.ExpiresAt, r.CreatedAt, r.Delegated, strconv.FormatUint(r.EventSequence, 10), r.MintedBy, minterRef, r.MintedVia, r.EffectiveOrigin())
+		r.ID, r.TenantID, r.TokenHash, r.Subject, privacy.SubjectRef(r.TenantID, r.Subject), scopes, r.ExpiresAt, r.CreatedAt, r.Delegated, strconv.FormatUint(r.EventSequence, 10), r.MintedBy, minterRef, r.MintedVia, r.EffectiveOrigin(), r.MadeOnHostBy, hostRef, r.MadeOnHost, r.LimitAuthorityID, r.LimitProfileName, r.OwnerID)
 	if err != nil {
 		return err
 	}
@@ -338,10 +480,12 @@ func (s *Store) GetAPIToken(ctx context.Context, tenantID, id string) (APITokenR
 	var r APITokenRecord
 	err := s.tenantQueryRow(ctx, tenantID,
 		`SELECT id::text, tenant_id::text, token_hash, subject, scopes, expires_at, created_at,
-			        revoked_at, revoked_by, revocation_reason, minted_by, minted_via, origin
+			        revoked_at, revoked_by, revocation_reason, minted_by, minted_via, origin,
+			        limit_authority_id, limit_profile_name, owner_id
 			   FROM api_tokens WHERE tenant_id = $1 AND id = $2`,
 		[]any{tenantID, id}, func(row pgx.Row) error {
-			return row.Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy, &r.MintedVia, &r.Origin)
+			return row.Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy, &r.MintedVia, &r.Origin,
+				&r.LimitAuthorityID, &r.LimitProfileName, &r.OwnerID)
 		})
 	return r, err
 }
@@ -358,29 +502,54 @@ func (s *Store) CountActiveAPITokensForSubject(ctx context.Context, tenantID, su
 	return n, err
 }
 
+// ListOwnAPIKeysPage returns the keys that are a person's own: those made for their
+// name, and those they made for their assistants, whose names start with assistantPrefix.
+func (s *Store) ListOwnAPIKeysPage(ctx context.Context, tenantID, afterID, person, assistantPrefix string, includeRevoked bool, limit int) ([]APITokenRecord, error) {
+	return s.listAPITokens(ctx, tenantID, afterID,
+		`(subject = $3 OR (minted_by = $3 AND starts_with(subject, $6)))`, person, includeRevoked, limit, assistantPrefix)
+}
+
+// APITokenSubjectOfAnother reports whether somebody other than person made a key under
+// this subject that still counts.
+func (s *Store) APITokenSubjectOfAnother(ctx context.Context, tenantID, subject, person string) (bool, error) {
+	var taken bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM api_tokens WHERE tenant_id = $1 AND subject = $2 AND minted_by <> $3
+			AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()))`, tenantID, subject, person).Scan(&taken)
+	})
+	return taken, err
+}
+
 // ListAPITokensPage returns a tenant-scoped page of token metadata. It never
 // returns token secrets.
 func (s *Store) ListAPITokensPage(ctx context.Context, tenantID, afterID, subject string, includeRevoked bool, limit int) ([]APITokenRecord, error) {
+	return s.listAPITokens(ctx, tenantID, afterID, `($3 = '' OR subject = $3)`, subject, includeRevoked, limit)
+}
+
+// listAPITokens pages the keys that match, a fixed condition on the parameter $3.
+func (s *Store) listAPITokens(ctx context.Context, tenantID, afterID, match, value string, includeRevoked bool, limit int, more ...any) ([]APITokenRecord, error) {
 	var out []APITokenRecord
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			`SELECT id::text, tenant_id::text, token_hash, subject, scopes, expires_at, created_at,
-			        revoked_at, revoked_by, revocation_reason, minted_by, origin
+			        revoked_at, revoked_by, revocation_reason, minted_by, origin, made_on_host_by, made_on_host,
+			        limit_authority_id, limit_profile_name, owner_id
 			   FROM api_tokens
 			  WHERE tenant_id = $1
 			    AND id > $2
-			    AND ($3 = '' OR subject = $3)
+			    AND `+match+`
 			    AND ($4 OR revoked_at IS NULL)
 			    AND ($4 OR expires_at IS NULL OR expires_at > now())
 			  ORDER BY api_tokens.id LIMIT $5`,
-			tenantID, afterID, subject, includeRevoked, limit)
+			append([]any{tenantID, afterID, value, includeRevoked, limit}, more...)...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var r APITokenRecord
-			if err := rows.Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy, &r.Origin); err != nil {
+			if err := rows.Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.MintedBy, &r.Origin, &r.MadeOnHostBy, &r.MadeOnHost,
+				&r.LimitAuthorityID, &r.LimitProfileName, &r.OwnerID); err != nil {
 				return err
 			}
 			out = append(out, r)
@@ -426,14 +595,35 @@ func (s *Store) ListExpiredAPITokens(ctx context.Context, now time.Time, limit i
 // LookupAPITokenByHash finds a token by its hash. Authentication runs before any
 // tenant context is known, so this is a system operation (the token's hash is a
 // globally unique, high-entropy secret); it returns the token's tenant. It
-// returns pgx.ErrNoRows (see IsNotFound) when no such token exists.
+// returns pgx.ErrNoRows (see IsNotFound) when no such token exists. Every request
+// then needs the authority of the member the token was made for, so it comes along.
 func (s *Store) LookupAPITokenByHash(ctx context.Context, hash string) (APITokenRecord, error) {
 	var r APITokenRecord
+	var member TokenMember
+	var subjectRef string
+	var status *string
+	var signIn struct {
+		roles   []string
+		at      *time.Time
+		seconds *int64
+		refused *time.Time
+	}
 	err := s.pool.QueryRow(ctx,
 		//trstctl:system-query — auth runs before any tenant is known; the lookup is keyed by the globally-unique, high-entropy token hash and returns the owning tenant. Cross-tenant by design; runs on the pool, not under RLS (AN-1 exemption).
-		`SELECT id::text, tenant_id::text, token_hash, subject, scopes, expires_at, created_at,
-		        revoked_at, revoked_by, revocation_reason, COALESCE(delegated, false), minted_by, origin
+		`SELECT t.id::text, t.tenant_id::text, token_hash, t.subject, scopes, expires_at, created_at,
+		        revoked_at, revoked_by, revocation_reason, COALESCE(delegated, false), minted_by, origin,
+		        t.limit_authority_id, t.limit_profile_name,
+		        COALESCE(t.subject_ref, ''), member.roles, member.status, EXISTS (
+		          SELECT 1 FROM tenant_member_upsert_commands AS c
+		           WHERE c.tenant_id = t.tenant_id AND c.subject_ref = t.subject_ref AND c.status = 'pending'),
+		        signin.roles, signin.last_signed_in_at, signin.max_age, signin.refused
 		   FROM api_tokens AS t
+		   LEFT JOIN LATERAL (SELECT p.roles, p.last_signed_in_at, COALESCE(k.sign_in_max_age_seconds, $2::bigint) AS max_age,
+		                             p.provider_refused_at AS refused
+		                        FROM sso_people AS p LEFT JOIN tenant_personal_keys AS k ON k.tenant_id = p.tenant_id
+		                       WHERE p.tenant_id = t.tenant_id AND p.subject = t.subject AND t.minted_by = t.subject) AS signin ON true
+		   LEFT JOIN LATERAL (SELECT m.roles, m.status FROM tenant_members AS m
+		                       WHERE m.tenant_id = t.tenant_id AND m.subject = t.subject) AS member ON true
 		  WHERE t.token_hash = $1 AND t.revoked_at IS NULL
 		    AND NOT (COALESCE(t.delegated, false) AND btrim(t.minted_by_ref) = '')
 		    AND NOT EXISTS (
@@ -454,7 +644,19 @@ func (s *Store) LookupAPITokenByHash(ctx context.Context, hash string) (APIToken
 		    AND NOT EXISTS (
 		      SELECT 1 FROM privacy_subject_erasure_preparations AS p
 		       WHERE p.tenant_id = t.tenant_id AND p.subject_ref IN (t.subject_ref, t.minted_by_ref)
-		    )`, hash).
-		Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.Delegated, &r.MintedBy, &r.Origin)
+		    )`, hash, int64(DefaultPersonalKeySignInAge/time.Second)).
+		Scan(&r.ID, &r.TenantID, &r.TokenHash, &r.Subject, &r.Scopes, &r.ExpiresAt, &r.CreatedAt, &r.RevokedAt, &r.RevokedBy, &r.RevocationReason, &r.Delegated, &r.MintedBy, &r.Origin,
+			&r.LimitAuthorityID, &r.LimitProfileName,
+			&subjectRef, &member.Roles, &status, &member.Pending, &signIn.roles, &signIn.at, &signIn.seconds, &signIn.refused)
+	if err == nil && subjectRef == privacy.SubjectRef(r.TenantID, r.Subject) {
+		member.RefusedAt = refusedSinceSignIn(signIn.at, signIn.refused)
+		if status != nil {
+			member.Status, member.Found = *status, true
+		}
+		if signIn.at != nil && signIn.seconds != nil {
+			member.SignIn = &LastSignIn{Roles: signIn.roles, At: *signIn.at, MaxAge: time.Duration(*signIn.seconds) * time.Second, RefusedAt: signIn.refused}
+		}
+		r.Member = &member
+	}
 	return r, err
 }

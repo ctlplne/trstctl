@@ -74,20 +74,17 @@ func (o *Orchestrator) RequestEndpointRecoveryCheck(ctx context.Context, tenantI
 	if err != nil {
 		return projections.EndpointRecoveryCheckRequested{}, err
 	}
-	intent, err := json.Marshal(relay.RecoveryCheckIntent{
+	intent := relay.RecoveryCheckIntent{
 		CheckID: requested.CheckID, TargetID: requested.TargetID, TargetRevision: requested.TargetRevision,
 		RequiredAgentID: requested.AgentID, RevokedFingerprints: requested.RevokedFingerprints,
-	})
-	if err != nil {
-		return projections.EndpointRecoveryCheckRequested{}, err
 	}
 	eventID := uuid.NewSHA1(endpointRecoveryCheckNamespace, append([]byte("event\x00"), seed...)).String()
 	err = o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
-		var revision string
+		var revision, connectorName string
 		var config []byte
 		if err := tx.QueryRow(ctx,
-			`SELECT revision_id, config FROM deployment_targets WHERE tenant_id = $1 AND id = $2 FOR SHARE`,
-			tenantID, requested.TargetID).Scan(&revision, &config); err != nil {
+			`SELECT revision_id, config, type FROM deployment_targets WHERE tenant_id = $1 AND id = $2 FOR SHARE`,
+			tenantID, requested.TargetID).Scan(&revision, &config, &connectorName); err != nil {
 			return err
 		}
 		if revision != requested.TargetRevision {
@@ -109,9 +106,20 @@ func (o *Orchestrator) RequestEndpointRecoveryCheck(ctx context.Context, tenantI
 		if err := o.proj.ApplyTx(ctx, tx, event); err != nil {
 			return err
 		}
+		var listener struct {
+			Protocol string `json:"verify_protocol"`
+		}
+		if err := json.Unmarshal(config, &listener); err != nil {
+			return err
+		}
+		intent.Connector, intent.Protocol = connectorName, listener.Protocol
+		payload, err := json.Marshal(intent)
+		if err != nil {
+			return err
+		}
 		_, err = o.outbox.EnqueueIfAbsent(ctx, tx, Entry{
 			TenantID: tenantID, Destination: relay.KindEndpointRecoveryCheck,
-			IdempotencyKey: "endpoint-recovery-check:" + requested.CheckID, Payload: intent,
+			IdempotencyKey: "endpoint-recovery-check:" + requested.CheckID, Payload: payload,
 			EffectLane:        ConnectorTargetEffectLane(requested.TargetID),
 			RequiredAgentRole: "host", RequiredAgentID: requested.AgentID,
 		})

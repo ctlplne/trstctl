@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/testutil/repotree"
 	"trstctl.com/trstctl/internal/testutil/tokentest"
 )
 
@@ -18,6 +19,8 @@ import (
 // agent is built with cgo as the HSM images build it; the inner test is
 // TestSoftHSMEdgeAttestWritesThePKCS11MintBodyA175L2.
 func TestSoftHSMContainerEdgeAttestWritesThePKCS11MintBodyA175L2(t *testing.T) {
+	// The agent keeps a CA key in an HSM only with the paid code.
+	repotree.NeedPaidCode(t)
 	if os.Getenv("TRSTCTL_SOFTHSM_INNER") == "1" {
 		t.Skip("outer SoftHSM container harness is skipped inside the container")
 	}
@@ -55,7 +58,7 @@ func TestSoftHSMContainerEdgeAttestWritesThePKCS11MintBodyA175L2(t *testing.T) {
 		"export TRSTCTL_SOFTHSM_MODULE=\"$(find /usr/lib -name libsofthsm2.so | head -n 1)\"",
 		"export TRSTCTL_SOFTHSM_TOKEN_LABEL=trstctl-a175l2 TRSTCTL_SOFTHSM_USER_PIN=987654",
 		"export CGO_ENABLED=1 GOCACHE=/tmp/gocache GOMODCACHE=/gomodcache GOPROXY=off GOFLAGS=-buildvcs=false",
-		"go test -tags=pkcs11cgo ./cmd/trstctl-agent -run 'TestSoftHSMEdgeAttestWritesThePKCS11MintBodyA175L2' -count=1 -v",
+		"go test -tags=pkcs11cgo,trstctl_agent_hsm ./cmd/trstctl-agent -run 'TestSoftHSMEdgeAttestWritesThePKCS11MintBodyA175L2' -count=1 -v",
 	}, "\n")
 	out, err := docker(15*time.Minute, "run", "--rm",
 		"-e", "TRSTCTL_SOFTHSM_INNER=1",

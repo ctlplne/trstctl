@@ -4,12 +4,31 @@ trstctl ships a signed, attested, scanned supply chain. This page is the
 source of truth for what is signed, what is scanned, and how to verify it —
 nothing here is aspirational, and every gate below runs in CI.
 
+## License files and source in every package
+
+Each file that a release publishes carries its license texts, the notices of
+what is inside and where its source is, or has them beside it when it is a plain
+program (`trstctl-agent-windows-licenses.zip` and
+`trstctl-spire-upstream-authority-licenses.tar.gz`). The notices are written from
+the built programs. Files from `clients/` carry the Mozilla Public License 2.0
+alone. In the images they are in `/usr/share/licenses/trstctl/`, and
+`OS_PACKAGES.txt` there lists the packages of the base system.
+
+The images hold packages under the GPL and LGPL. Each release publishes their
+exact source as `trstctl_<version>_os-source.tar.gz`, with its build record
+`trstctl-os-sources.intoto.jsonl`. Download it together with the images when you
+take them into a network without internet access. The source of trstctl and of
+its Mozilla Public License modules is `trstctl_<version>_source.tar.gz`.
+
+[Cut a release](releasing.md) is the page for maintainers.
+
 ## Signed, reproducible releases
 
 A version tag (`vX.Y.Z`) drives `.github/workflows/release.yml`, which:
 
 - builds a reproducible distroless image (`CGO_ENABLED=0`, `-trimpath`, layer
-  timestamps pinned to the commit) under a 300,000,000-byte exported-runtime-filesystem cap;
+  timestamps pinned to the commit) under a 300,000,000-byte exported-runtime-filesystem cap. The image and the Linux server
+  package carry the approval authority (`trstctl-authority`) beside the control plane and signer;
 - pushes it to GHCR (with an optional Docker Hub mirror) under a per-commit
   candidate tag, and adds the version tag and `latest` only after the image is
   signed and its SBOM attested;
@@ -47,6 +66,14 @@ Before installing a release archive, verify that its bytes match the signed
 build record for the trstctl tag you chose. Download the archive and its
 matching `*.intoto.jsonl` file. Install the verification CLI from
 [slsa-framework/verifier](https://github.com/slsa-framework/verifier/releases/tag/v0.1.2).
+
+On Intel macOS, download `slsa-verifier-v0.1.2-darwin-amd64` from the **same
+trstctl release**. The [release build](https://github.com/ctlplne/trstctl/blob/c714139a96a8e67453bfe2b23ab556bf28e573d0/scripts/release/intel-macos-verifier.py)
+supplies this platform separately. Run `shasum -a 256 slsa-verifier-v0.1.2-darwin-amd64`.
+The result must match the [installer's pinned SHA-256](https://github.com/ctlplne/trstctl/blob/c714139a96a8e67453bfe2b23ab556bf28e573d0/scripts/install-standalone.sh),
+`6af65b0042d3ef95a38f6e8b8181af28bce4efcf4b74865558626a9f5820912b`.
+Stop if the file is missing or the digest differs. After verification, install
+the executable as `slsa-verifier` on your PATH.
 
 Run the helper from a trusted trstctl source checkout for the release. For
 the Linux amd64 CLI, set `tag` to the version you downloaded.

@@ -30,12 +30,13 @@ func TestServedHostRenewalsKeepPolicyWhenDefaultChanges(t *testing.T) {
 
 func testServedHostRenewalProfile(t *testing.T, changeDefault bool) {
 	t.Helper()
-	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleHost}, []string{agentJobKindEndpointRenew}, func(d *Deps) {
+	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleHost}, []string{agentJobKindEndpointRenew}, withIsolatedTenant, func(d *Deps) {
 		d.DefaultProfile = "mail-short-life"
 	})
 	// The enrolled role agent is bound to the fixture's existing registration.
 	// Reuse it; a second registration would invalidate that authority.
 	token := seedScopedToken(t, h.store, h.tenant, "owners:write", "connectors:write", "certs:issue", "profiles:write", "identities:write")
+	reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "host-renewal-profile-reviewer", "profiles:read", "profiles:write")
 	post := func(path string, input any, expected int) map[string]json.RawMessage {
 		t.Helper()
 		code, body := secretsReq(t, h.servedHarness, http.MethodPost, path, token, input)
@@ -125,9 +126,19 @@ func testServedHostRenewalProfile(t *testing.T, changeDefault bool) {
 		if generation == 1 {
 			// Editing policy after handoff must not reinterpret this queued job.
 			// The following renewal must then resolve the new active revision.
-			profileID = str(post("/api/v1/profiles", map[string]any{"name": "mail-short-life", "spec": map[string]any{
+			parked := post("/api/v1/profiles", map[string]any{"name": "mail-short-life", "spec": map[string]any{
 				"max_validity": "10m", "allowed_protocols": []string{"api"}, "allowed_dns_suffixes": []string{"renewal.test"},
-			}}, http.StatusCreated)["id"])
+			}}, http.StatusAccepted)
+			approvalID := str(parked["approval_id"])
+			if status, body := secretsReqKey(t, h.servedHarness, http.MethodPost, "/api/v1/profiles/approvals/"+approvalID+"/approvals", reviewer,
+				"host-renewal-profile-review", map[string]any{"reason": "review shorter renewal lifetime"}); status != http.StatusOK {
+				t.Fatalf("approve shorter renewal profile: %d %s", status, body)
+			}
+			active, err := h.store.GetActiveProfile(t.Context(), h.tenant, "mail-short-life")
+			if err != nil || active.Version != 2 {
+				t.Fatalf("reviewed profile is not active: %+v %v", active, err)
+			}
+			profileID = active.ID
 		}
 		key, err := crypto.GenerateHostSubjectKey("mail.renewal.test", []string{"mail.renewal.test"})
 		if err != nil {

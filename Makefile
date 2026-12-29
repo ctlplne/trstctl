@@ -11,7 +11,7 @@ SHELL := /usr/bin/env bash
 
 MODULE  := trstctl.com/trstctl
 BIN_DIR := bin
-CMDS    := trstctl trstctl-signer trstctl-agent trstctl-operator trstctl-cli trstctl-license trstctl-spire-upstream-authority
+CMDS    := trstctl trstctl-signer trstctl-agent trstctl-operator trstctl-cli trstctl-license trstctl-spire-upstream-authority trstctl-authority
 
 GO          ?= go
 CGO_ENABLED ?= 0
@@ -24,7 +24,9 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo none)
 # Commit timestamp in strict ISO-8601; sourced from the commit (not wall-clock)
 # so the build is reproducible regardless of when or where it runs.
-DATE    ?= $(shell git show -s --format=%cI HEAD 2>/dev/null || echo unknown)
+# Read only metadata. Even 'show -s' can inspect the parent's files to
+# detect renames, requiring a second network fetch in a partial clone.
+DATE    ?= $(shell git log -1 --format=%cI HEAD 2>/dev/null || echo unknown)
 
 BUILDINFO := $(MODULE)/internal/buildinfo
 LICENSEINFO := $(MODULE)/internal/license
@@ -33,6 +35,7 @@ LDFLAGS   := -s -w \
 	-X $(BUILDINFO).version=$(VERSION) \
 	-X $(BUILDINFO).commit=$(COMMIT) \
 	-X $(BUILDINFO).date=$(DATE) \
+	-X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=$(AGENT_RELEASE_PUBLIC_KEY_B64) \
 	-X $(LICENSEINFO).builtinPubKeysB64=$(LICENSE_KEYS_B64)
 GO_BUILD  := CGO_ENABLED=$(CGO_ENABLED) $(GO) build -trimpath -ldflags '$(LDFLAGS)'
 # The Terraform provider is its own MPL-2.0 module under clients/terraform (see its
@@ -216,7 +219,7 @@ fips-build: ## Build all binaries with the Go FIPS 140-3 Cryptographic Module en
 	@# boundary in --check-config; assert it says module_active:true, and that the
 	@# --fips power-on self-test (POST) boots cleanly rather than failing closed.
 	@echo ">> verify the FIPS module is active in the built binary"
-	@$(BIN_DIR)/trstctl-fips --check-config 2>/dev/null | grep -qx 'crypto.fips.module_active: true' \
+	@set -o pipefail; $(BIN_DIR)/trstctl-fips --check-config 2>/dev/null | grep -Fx 'crypto.fips.module_active: true' >/dev/null \
 		|| { echo "FAIL: fips-build produced a binary whose FIPS module is NOT active" >&2; exit 1; }
 	@echo ">> FIPS build verified: crypto.fips.module_active: true"
 	@echo ">> verify post-quantum operations are refused while the FIPS module is active"
@@ -263,10 +266,12 @@ test-selftests: ## The test lanes' own self-tests (server slices, package shards
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/server-test-shards_selftest.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/demo-seed-convergence_test.py
 	@bash scripts/ci/seed-bundled-pg-archive_selftest.sh
+	@bash scripts/labs/active-directory/check-passes-test.sh
 	@bash scripts/supply-chain/fetch-maven-central-jar_selftest.sh
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/seed-pg-legacy-cache_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/wait_outbox_terminal_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/verify_web_vitest_blobs_test.py
+	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/verify_go_passes_test.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/perf/live-baseline_selftest.py
 	@PYTHONDONTWRITEBYTECODE=1 python3 scripts/ci/go-test-units_selftest.py
 	@bash scripts/ci/go-package-parallelism_selftest.sh
@@ -367,6 +372,7 @@ perf-live-wall: ## Run the serialized live-performance SLO wall for iteration ti
 	@echo ">> live performance SLO wall (serial, uninstrumented, uncached)"
 	@set -euo pipefail; baseline="$${PERF_LIVE_BASELINE:?Set PERF_LIVE_BASELINE to a stored receipt from this quiet machine}"; \
 	 out="$${PERF_LIVE_OUT:-$${TMPDIR:-/tmp}/trstctl-perf-live-wall.json}"; \
+	 python3 scripts/perf/live-baseline.py preflight "$$baseline" "$$out"; \
 	 mkdir -p $(BIN_DIR); \
 	 $(GO_BUILD) -o $(PERF_SIGNER_BIN) ./cmd/trstctl-signer; \
 	 env -u TRSTCTL_PERF_INSTRUMENTED_TIMEOUT TRSTCTL_PERF_SIGNER_BIN=$(PERF_SIGNER_BIN) scripts/perf/run-local.sh --profile live --out "$$out"; \
@@ -691,12 +697,41 @@ lint: ## Run the full lint gate: gofmt, go vet, architecture lint, golangci-lint
 		$(MAKE) -f $(firstword $(MAKEFILE_LIST)) ee-lint-ratchet; \
 	fi
 
-.PHONY: editions-gate editions-gate-build editions-gate-tests
+.PHONY: editions-gate editions-gate-build editions-gate-tests paid-code-check paid-code-release-check license-keys-check
+# All stock client cases that need only the bundled database. Kubernetes
+# and LocalStack exercise separate substrates and require their own labs.
+VAULT_CLI_CASES := TestVaultCLICompatibilityAgainstServedHandler|TestServedVaultDatabaseCredentialsWithTheStockCLI|TestServedVaultEngineConfigPathsWithTheStockCLIA203L2|TestVaultCLIShowsWhyPKIIssueIsRefused|TestServedDynamicProvidersInRestrictedEnvironmentsA235L2
+
 .PHONY: vault-compat-gate
 vault-compat-gate: ## Run the Vault/OpenBao shim acceptance against a real CLI (TEST-VAULT-001)
 	@echo ">> vault-compat-gate (real vault/openbao CLI, non-skipped)"
 	@if [ -z "$${TRSTCTL_VAULT_BIN:-}" ] && ! command -v vault >/dev/null 2>&1; then 		echo "FAIL: TEST-VAULT-001 requires a real vault/openbao CLI; set TRSTCTL_VAULT_BIN or install 'vault'" >&2; 		exit 1; 	fi
-	@$(GO) test ./internal/server -run '^(TestVaultCLICompatibilityAgainstServedHandler|TestServedVaultDatabaseCredentialsWithTheStockCLI|TestServedVaultEngineConfigPathsWithTheStockCLIA203L2)$$' -count=1
+	@set -eo pipefail; $(GO) test ./internal/server -run '^($(VAULT_CLI_CASES))$$' -count=1 -json | \
+		python3 -I scripts/ci/verify_go_passes.py '$(VAULT_CLI_CASES)'
+
+# A parent test can pass even if its engine skipped every review scenario.
+# Require each named decision, disconnect and capacity check independently.
+.PHONY: pam-database-reviews
+pam-database-reviews: ## Exercise command approval on pinned MySQL, MongoDB, Redis and ClickHouse fixtures
+	@set -euo pipefail; \
+	for engine in MySQL Mongo Redis ClickHouse; do \
+		test="TestServed$${engine}CommandReviewWaitsAndCancelsA262"; \
+		children="$$test/approve|$$test/disconnect"; \
+		if [[ "$$engine" == ClickHouse ]]; then children+="|$$test/pipeline_disconnect|$$test/capacity"; fi; \
+		$(GO) test ./internal/server -run "^$$test\$$" -count=1 -json | \
+			python3 -I scripts/ci/verify_go_passes.py "$$test" "$$children"; \
+	done
+
+# A separate stock client must cross the CLI's same-user admission check.
+# The in-process command review tests cannot exercise that OS boundary.
+.PHONY: pam-database-clients
+pam-database-clients: ## Verify gateway sessions and command refusals with four stock database clients
+	@set -euo pipefail; \
+	for engine in MySQL Mongo Redis ClickHouse; do \
+		cases="TestServed$${engine}CommandRuleBlocksAndRecordsA262|TestServedGateway$${engine}SessionsA256"; \
+		$(GO) test ./internal/server -run "^($$cases)\$$" -count=1 -json | \
+			python3 -I scripts/ci/verify_go_passes.py "$$cases"; \
+	done
 
 .PHONY: ee-test
 ee-test: ## Run the ee/ unit tests with a coverage floor (TEST-EE-CI-001)
@@ -708,6 +743,7 @@ ee-test: ## Run the ee/ unit tests with a coverage floor (TEST-EE-CI-001)
 	test "$${#packages[@]}" -gt 0; \
 	python3 scripts/ci/go-test-units.py --go '$(GO)' --parallelism 2 --timeout 10m --coverpkg './ee/...' --coverprofile $(COVERPROFILE).ee \
 		"$${packages[@]}" ./ee/enterpriseauth#0/3 ./ee/enterpriseauth#1/3 ./ee/enterpriseauth#2/3; \
+	$(GO) test ./ee/estate -run '^TestEstateReadingMemoryIsBounded$$' -count=1 -timeout 10m; \
 	scripts/ci/coverage-normalize.sh $(COVERPROFILE).ee $(COVERPROFILE).ee.normalized; \
 	mv $(COVERPROFILE).ee.normalized $(COVERPROFILE).ee; \
 	total=$$($(GO) tool cover -func=$(COVERPROFILE).ee | awk '/^total:/ {print $$3}' | tr -d '%'); \
@@ -717,15 +753,41 @@ ee-test: ## Run the ee/ unit tests with a coverage floor (TEST-EE-CI-001)
 
 editions-gate: editions-gate-build editions-gate-tests ## Prove the editions one-way valve and core-only build
 
-editions-gate-build: ## The editions import guard, the trstctl_core build and its dependency graph (zero ee/, every core family)
+paid-code-check: ## Fail when paid code is outside ee/ without an entry in tools/paidcode/paid-code.yaml
+	@echo ">> paid code list (tools/paidcode/paid-code.yaml)"
+	@$(GO) run ./tools/paidcode -check
+
+paid-code-release-check: ## As paid-code-check, and also fail while anything still has to move (release candidates)
+	@$(GO) run ./tools/paidcode -release
+
+license-keys-check: ## Every recipe that builds a program which checks a license bakes the vendor's public keys in
+	@python3 scripts/release/check-license-keys.py
+	@python3 scripts/release/check-license-keys_selftest.py
+
+editions-gate-build: paid-code-check license-keys-check ## The paid code list, the editions import guard, the trstctl_core build and its dependency graph (zero ee/)
 	@echo ">> editions import guard self-test"
 	@SELFTEST=1 ./scripts/check_editions_imports.sh
 	@echo ">> trstctl_core build"
 	@$(GO) build -tags trstctl_core ./cmd/trstctl
+	@$(GO) build -tags trstctl_core -o /dev/null ./cmd/trstctl-signer
 	@echo ">> trstctl_core dependency graph links zero ee/"
 	@if $(GO) list -tags trstctl_core -deps ./cmd/trstctl | grep -E '^$(MODULE)/ee(/|$$)' >/dev/null; then \
 		echo "FAIL: trstctl_core build links ee/ packages" >&2; \
 		$(GO) list -tags trstctl_core -deps ./cmd/trstctl | grep -E '^$(MODULE)/ee(/|$$)' >&2; \
+		exit 1; \
+	fi
+	@echo ">> the core signer, the core agent, the command line, the operator and the authority link zero ee/"
+	@if $(GO) list -tags trstctl_core -deps ./cmd/trstctl-signer ./cmd/trstctl-agent | grep -E '^$(MODULE)/ee(/|$$)'; then \
+		echo "FAIL: the trstctl_core signer or agent links ee/ packages" >&2; \
+		exit 1; \
+	fi
+	@if $(GO) list -deps ./cmd/trstctl-cli ./cmd/trstctl-operator ./cmd/trstctl-authority | grep -E '^$(MODULE)/ee(/|$$)'; then \
+		echo "FAIL: a program without an attach file links ee/ packages" >&2; \
+		exit 1; \
+	fi
+	@echo ">> the ordinary agent links no ee/ package but the one for keys in an appliance's HSM"
+	@if $(GO) list -deps ./cmd/trstctl-agent | grep -E '^$(MODULE)/ee(/|$$)' | grep -v -x -F '$(MODULE)/ee/appliancehsm/device'; then \
+		echo "FAIL: the ordinary agent links another ee/ package" >&2; \
 		exit 1; \
 	fi
 	@echo ">> trstctl_core dependency graph links the core families (PCAS, AGID, XREC, VDEC, PQC)"
@@ -819,6 +881,10 @@ dist-windows: ## Build the Windows agent + MSI, remote-sign when WINDOWS_CODESIG
 	else \
 		echo ">> WINDOWS_CODESIGN_URL not set; leaving trstctl-agent.exe unsigned"; \
 	fi
+	@# The license files of the program: inside the installer, and in a zip beside
+	@# the plain download.
+	bash scripts/release/legal-files.sh "$(VERSION)" $(DIST_DIR)/licenses $(DIST_DIR)/trstctl-agent.exe
+	python3 scripts/release/legal-archive.py $(DIST_DIR)/licenses $(DIST_DIR)/trstctl-agent-windows-licenses.zip
 	@# Native WiX v3 supports all service and upgrade elements in the template.
 	@if command -v candle.exe >/dev/null 2>&1 && command -v light.exe >/dev/null 2>&1; then \
 		set -eu; \
@@ -838,7 +904,7 @@ dist-windows: ## Build the Windows agent + MSI, remote-sign when WINDOWS_CODESIG
 		echo ">> built Windows executable; use native WiX v3 on Windows for the MSI"; \
 	fi
 	@echo ">> publish SHA-256 sums"
-	@( cd $(DIST_DIR) && sha256sum $$(ls trstctl-agent.exe trstctl-agent.msi 2>/dev/null) > SHA256SUMS && cat SHA256SUMS )
+	@( cd $(DIST_DIR) && sha256sum $$(ls trstctl-agent.exe trstctl-agent.msi trstctl-agent-windows-licenses.zip 2>/dev/null) > SHA256SUMS && cat SHA256SUMS )
 
 .PHONY: tools
 tools: ## Install developer tooling (golangci-lint v2, govulncheck, actionlint)
@@ -892,7 +958,7 @@ supply-chain: sbom sca dependency-freshness ## Full supply-chain pass: module SB
 .PHONY: connector-wasm
 connector-wasm: ## Rebuild the embedded first-party connector module (run after changing a connector family)
 	@mkdir -p $(BIN_DIR)
-	GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -buildmode=c-shared -trimpath -buildvcs=false -ldflags='-s -w' -o $(BIN_DIR)/connector-module.wasm ./internal/connector/wasm/module
+	GOFLAGS= GOOS=wasip1 GOARCH=wasm CGO_ENABLED=0 go build -buildmode=c-shared -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o $(BIN_DIR)/connector-module.wasm ./internal/connector/wasm/module
 	go run ./internal/connector/wasm/host/gen $(BIN_DIR)/connector-module.wasm
 
 .PHONY: generate
@@ -910,6 +976,10 @@ tidy: ## Tidy and verify the module graph
 .PHONY: clean
 clean: ## Remove build artifacts
 	rm -rf $(BIN_DIR)
+
+.PHONY: web-core
+web-core: ## Build the Core console, without ee/, in a throwaway copy of this checkout
+	scripts/ci/build-core-console.sh
 
 .PHONY: web
 web: ## Install deps, build the web console into internal/webui/dist (embedded by the binary), and verify the embed is a REAL Vite build
@@ -968,7 +1038,22 @@ sdk-packages: ## Build the four client SDKs as installable packages of SDK_VERSI
 .PHONY: sdk-install-check
 sdk-install-check: ## A250: build the SDK packages, serve them as local registries, install each by exact version in a clean environment and run auth, read, rotate and revoke against a served control plane
 	npm --prefix clients/sdk/typescript ci
+ifeq ($(TRSTCTL_REQUIRE_JAVA_SDK),1)
+	@set -euo pipefail; \
+	name=TestServedSDKsInstallFromALocalRegistryA250; \
+	log=$$(mktemp "$${TMPDIR:-/tmp}/trstctl-sdk-install.XXXXXX"); \
+	if TRSTCTL_SDK_REGISTRY_INSTALL=1 $(GO) test -count=1 -run "^$$name\$$" -json ./internal/server/ > "$$log" && \
+		python3 -I scripts/ci/verify_go_passes.py "$$name" "$$name/go|$$name/npm|$$name/pypi|$$name/maven" < "$$log"; then \
+		rm -f -- "$$log"; \
+	else \
+		status=$$?; \
+		echo "SDK registry check failed. Private test log at $$log" >&2; \
+		grep -Eo 'sdk_registry_install_served_test[.]go:[0-9]+' "$$log" | sort -u >&2 || :; \
+		exit "$$status"; \
+	fi
+else
 	TRSTCTL_SDK_REGISTRY_INSTALL=1 $(GO) test -count=1 -run 'TestServedSDKsInstallFromALocalRegistryA250' ./internal/server/
+endif
 
 .PHONY: docker-context-check
 docker-context-check: ## Prove ignored caches/secrets cannot enter any Docker build stage
@@ -979,6 +1064,7 @@ docker-context-check: ## Prove ignored caches/secrets cannot enter any Docker bu
 image: docker-context-check ## Build the control-plane container image (deploy/docker/Dockerfile)
 	docker build -f deploy/docker/Dockerfile \
 		--target release \
+		--build-arg AGENT_RELEASE_PUBLIC_KEY_B64=$(AGENT_RELEASE_PUBLIC_KEY_B64) \
 		--build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) \
 		-t trstctl:$(VERSION) .
 
@@ -991,6 +1077,7 @@ fips-image: docker-context-check ## Build a FIPS-capable control-plane/signer im
 	docker build -f deploy/docker/Dockerfile \
 		--target release \
 		--build-arg GOFIPS140=$(GOFIPS140) --build-arg LICENSE_KEYS_B64=$(LICENSE_KEYS_B64) \
+		--build-arg AGENT_RELEASE_PUBLIC_KEY_B64=$(AGENT_RELEASE_PUBLIC_KEY_B64) \
 		--build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) \
 		-t trstctl:$(VERSION)-fips .
 
@@ -1001,8 +1088,9 @@ AGENT_PKCS11_BASE_IMAGE ?= debian:bookworm-slim
 
 .PHONY: agent-pkcs11-image
 agent-pkcs11-image: ## Build the cgo agent image that inventories PKCS#11 tokens (deploy/docker/Dockerfile.agent-pkcs11; set BUILD_IMAGE/BASE_IMAGE to pinned refs)
-	docker build -f deploy/docker/Dockerfile.agent-pkcs11 \
+	docker build -f deploy/docker/Dockerfile.agent-pkcs11 $(if $(wildcard ee),,--build-arg EDITION_TAGS=trstctl_core) \
 		--build-arg BUILD_IMAGE=$(AGENT_PKCS11_BUILD_IMAGE) --build-arg BASE_IMAGE=$(AGENT_PKCS11_BASE_IMAGE) \
+		--build-arg AGENT_RELEASE_PUBLIC_KEY_B64=$(AGENT_RELEASE_PUBLIC_KEY_B64) \
 		--build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) \
 		-t trstctl-agent-pkcs11:$(VERSION) .
 
@@ -1016,7 +1104,7 @@ reproducible-check: ## Build shipped binaries and image layers twice; verify byt
 	@set -euo pipefail; \
 	tmp=$$(mktemp -d); \
 	trap 'rm -rf "$$tmp"' EXIT; \
-	reproducible_cmds="trstctl trstctl-signer trstctl-agent trstctl-operator trstctl-cli trstctl-license trstctl-spire-upstream-authority"; \
+	reproducible_cmds="trstctl trstctl-signer trstctl-agent trstctl-operator trstctl-cli trstctl-license trstctl-spire-upstream-authority trstctl-authority"; \
 	for cmd in $$reproducible_cmds; do \
 		a="$$tmp/$$cmd.a"; b="$$tmp/$$cmd.b"; \
 		echo ">> reproducible binary $$cmd"; \
@@ -1050,7 +1138,7 @@ reproducible-check: ## Build shipped binaries and image layers twice; verify byt
 	build_image() { \
 		local tag="$$1"; local oci="$$2"; local meta="$$3"; \
 		echo ">> reproducible image layers $$tag"; \
-		DOCKER_BUILDKIT=1 SOURCE_DATE_EPOCH=$$(git show -s --format=%ct HEAD 2>/dev/null || echo 0) \
+		DOCKER_BUILDKIT=1 SOURCE_DATE_EPOCH=$$(git log -1 --format=%ct HEAD 2>/dev/null || echo 0) \
 		docker buildx build \
 			--target release \
 			--provenance=false \

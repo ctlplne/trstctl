@@ -29,14 +29,14 @@ type CACeremonyCancelCommand struct {
 const caCeremonyCancelColumns = `tenant_id::text, ceremony_id::text, event_id,
     event_time, event_actor, event_payload, payload_sha256, status`
 
-func scanCACeremonyCancelCommand(row pgx.Row) (CACeremonyCancelCommand, error) {
-	var c CACeremonyCancelCommand
+func scanCACeremonyCancelCommand(row pgx.Row) (c CACeremonyCancelCommand, failed error) {
 	var actor, payload []byte
 	var digest *string
 	if err := row.Scan(&c.TenantID, &c.CeremonyID, &c.Event.ID, &c.Event.Time,
 		&actor, &payload, &digest, &c.Status); err != nil {
 		return c, err
 	}
+	defer func() { failed = Contradiction(failed) }()
 	c.Event.TenantID = c.TenantID
 	c.Event.Type = "ca.ceremony.cancelled"
 	c.Event.SchemaVersion = events.DefaultSchemaVersion
@@ -191,7 +191,7 @@ func (s *Store) CompleteCACeremonyCancelCommandTx(ctx context.Context, tx pgx.Tx
 		return err
 	}
 	if c.Event.ID != event.ID {
-		return errors.New("store: CA ceremony cancel event conflicts with first command")
+		return Contradiction(errors.New("store: CA ceremony cancel event conflicts with first command"))
 	}
 	if c.Status == "completed" {
 		return nil
@@ -199,7 +199,7 @@ func (s *Store) CompleteCACeremonyCancelCommandTx(ctx context.Context, tx pgx.Tx
 	if !c.Event.Time.Equal(event.Time) || !bytes.Equal(c.Event.Data, event.Data) ||
 		!reflect.DeepEqual(c.Event.Actor, event.Actor) || c.Event.Type != event.Type ||
 		c.Event.SchemaVersion != event.SchemaVersion {
-		return errors.New("store: CA ceremony cancel event differs from first command")
+		return Contradiction(errors.New("store: CA ceremony cancel event differs from first command"))
 	}
 	_, err = tx.Exec(ctx, `UPDATE ca_ceremony_cancel_commands
 		SET status='completed', event_actor=NULL, event_payload=NULL, payload_sha256=NULL, updated_at=now()
@@ -207,26 +207,22 @@ func (s *Store) CompleteCACeremonyCancelCommandTx(ctx context.Context, tx pgx.Tx
 	return err
 }
 
-func (s *Store) ListPendingCACeremonyCancels(ctx context.Context, tenantID string, limit int) ([]CACeremonyCancelCommand, error) {
+func (s *Store) ListPendingCACeremonyCancels(ctx context.Context, tenantID string, limit int, except ...string) ([]CACeremonyCancelCommand, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
 	var out []CACeremonyCancelCommand
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+caCeremonyCancelColumns+` FROM ca_ceremony_cancel_commands
-			WHERE tenant_id=$1 AND status='pending' ORDER BY created_at, ceremony_id LIMIT $2`, tenantID, limit)
+			WHERE tenant_id=$1 AND status='pending' AND event_id::text <> ALL($3::text[])
+			 ORDER BY created_at, ceremony_id LIMIT $2`, tenantID, limit, exceptCommands(except))
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
-			c, err := scanCACeremonyCancelCommand(rows)
-			if err != nil {
-				return err
-			}
-			out = append(out, c)
-		}
-		return rows.Err()
+		out, err = scanCommands(rows, scanCACeremonyCancelCommand,
+			func(c CACeremonyCancelCommand) (string, string) { return c.TenantID, c.Event.ID })
+		return err
 	})
 	return out, err
 }

@@ -22,7 +22,7 @@ const a10Template = "payments-client-ssl"
 var a10Predecessor = []byte("-----BEGIN CERTIFICATE-----\na10-previous\n-----END CERTIFICATE-----\n")
 
 func TestA10RollbackRepointsTheTemplateAtThePredecessor(t *testing.T) {
-	srv := a10test.New("admin", "s3cret")
+	srv := a10test.New("admin", "s3cret", "payments-client-ssl")
 	defer srv.Close()
 	c := a10.New(srv.URL(), "admin", []byte("s3cret"))
 	t.Cleanup(c.Close)
@@ -57,7 +57,7 @@ func TestA10RollbackRepointsTheTemplateAtThePredecessor(t *testing.T) {
 }
 
 func TestA10RollbackRefusesWhenThePredecessorIsGone(t *testing.T) {
-	srv := a10test.New("admin", "s3cret")
+	srv := a10test.New("admin", "s3cret", "payments-client-ssl")
 	defer srv.Close()
 	c := a10.New(srv.URL(), "admin", []byte("s3cret"))
 	t.Cleanup(c.Close)

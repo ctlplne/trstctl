@@ -94,12 +94,13 @@ func (r *secretResource) Create(ctx context.Context, req resource.CreateRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	name, value, seed, err := secretPlanFields(plan)
+	name, value, _, err := secretPlanFields(plan)
 	if err != nil {
 		resp.Diagnostics.AddError("Create trstctl secret", err.Error())
 		return
 	}
-	if seed, err = createIdempotencySeed(plan.IdempotencyKey); err != nil {
+	seed, err := createIdempotencySeed(plan.IdempotencyKey)
+	if err != nil {
 		resp.Diagnostics.AddError("Create trstctl secret", err.Error())
 		return
 	}

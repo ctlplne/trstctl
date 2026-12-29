@@ -25,7 +25,7 @@ vi.mock("@/lib/api", async (original) => {
 const onboardBilling: ChangeSet = {
   name: "onboard billing",
   owners: [{ key: "billing", kind: "team", name: "Billing", application_id: "app-7", environment: "staging" }],
-  profiles: [{ name: "billing-web", spec: { allowed_key_algorithms: ["ECDSA"], allowed_protocols: ["acme"], max_validity: "720h" } }],
+  profiles: [{ name: "billing-web", spec: { allowed_key_algorithms: ["ECDSA"], allowed_protocols: ["acme"], default_validity: "360h", max_validity: "720h" } }],
   members: [{ subject: "dev@billing.example", roles: ["viewer"] }],
 };
 

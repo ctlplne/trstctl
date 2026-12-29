@@ -210,6 +210,10 @@ func (a *API) queueDynamicLeaseRotationCommand(ctx context.Context, tenantID, id
 	if err != nil {
 		return store.SecretStaticRotationCommand{}, err
 	}
+	if err := checkReviewedRotation(ctx, tenantID, current.ID, current.Version); err != nil {
+		return store.SecretStaticRotationCommand{}, err
+	}
+
 	if expectedVersion > 0 && current.Version != expectedVersion {
 		return store.SecretStaticRotationCommand{}, errStatus(http.StatusConflict, "approved replacement secret version drifted")
 	}
@@ -283,7 +287,7 @@ func (a *API) stepDynamicLeaseRotation(ctx context.Context, cmd store.SecretStat
 	case store.SecretStaticRotationQueued:
 		return a.stageDynamicLeaseRotation(ctx, cmd, issuer)
 	case store.SecretStaticRotationStaged:
-		return a.cutoverStaticRotation(ctx, cmd, leaseRotationRevoker{cmd: cmd, revoker: revoker})
+		return a.cutoverStaticRotation(ctx, cmd, leaseRotationRevoker{cmd: cmd, revoker: revoker}, nil, attempt)
 	case store.SecretStaticRotationCutover:
 		return a.verifyDynamicLeaseRotation(ctx, cmd, leaseRotationRevoker{cmd: cmd, revoker: revoker}, attempt)
 	case store.SecretStaticRotationVerified:

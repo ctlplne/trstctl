@@ -34,8 +34,9 @@ func writeFile(p string, data []byte) error {
 // GoModule writes module@version as a GOPROXY tree under out/go: @v/list, the
 // .info, the .mod and the module zip, built from the listed files under src
 // (the module's root, holding its go.mod). Files of nested modules are left
-// out, as the go command leaves them out.
-func GoModule(repo string, files []string, src, module, version string, at time.Time, out string) (Package, error) {
+// out, as the go command leaves them out. legal holds the license files of the
+// package, which go to the module's root.
+func GoModule(repo string, files []string, src, module, version string, legal map[string][]byte, at time.Time, out string) (Package, error) {
 	if !strings.HasPrefix(version, "v") {
 		return Package{}, fmt.Errorf("registry: Go module version %q needs its v", version)
 	}
@@ -65,6 +66,12 @@ func GoModule(repo string, files []string, src, module, version string, at time.
 		if !skip && !strings.HasPrefix(name, "vendor/") {
 			entries = append(entries, zipEntry{module + "@" + version + "/" + name, data})
 		}
+	}
+	for name, data := range legal {
+		if _, ok := sources[name]; ok {
+			return Package{}, fmt.Errorf("registry: %s already holds a %s", src, name)
+		}
+		entries = append(entries, zipEntry{module + "@" + version + "/" + name, data})
 	}
 	root := filepath.Join(out, "go", filepath.FromSlash(module), "@v")
 	if err := writeZip(filepath.Join(root, version+".zip"), entries); err != nil {
@@ -163,7 +170,7 @@ func readPyproject(raw []byte) (pyproject, error) {
 // Wheel writes a pure-Python wheel of the package under src/src/<package>
 // (the listed files only) to out/pypi/packages, with the simple index pip
 // reads at out/pypi/simple.
-func Wheel(repo string, files []string, src, version, out string) (Package, error) {
+func Wheel(repo string, files []string, src, version string, legal map[string][]byte, out string) (Package, error) {
 	pyprojectRaw, err := os.ReadFile(filepath.Join(repo, src, "pyproject.toml")) // #nosec G304 -- the SDK's own pyproject.toml in the checkout (CWE-22)
 	if err != nil {
 		return Package{}, err
@@ -183,12 +190,15 @@ func Wheel(repo string, files []string, src, version, out string) (Package, erro
 	}
 	distInfo := module + "-" + version + ".dist-info"
 	var meta strings.Builder
-	fmt.Fprintf(&meta, "Metadata-Version: 2.1\nName: %s\nVersion: %s\nSummary: %s\n", project.Name, version, project.Description)
+	fmt.Fprintf(&meta, "Metadata-Version: 2.4\nName: %s\nVersion: %s\nSummary: %s\n", project.Name, version, project.Description)
 	if project.Author != "" {
 		fmt.Fprintf(&meta, "Author: %s\n", project.Author)
 	}
 	if project.License != "" {
 		fmt.Fprintf(&meta, "License: %s\n", project.License)
+	}
+	for _, name := range sortedNames(legal) {
+		fmt.Fprintf(&meta, "License-File: %s\n", name)
 	}
 	if len(project.Keywords) > 0 {
 		fmt.Fprintf(&meta, "Keywords: %s\n", strings.Join(project.Keywords, ","))
@@ -204,6 +214,9 @@ func Wheel(repo string, files []string, src, version, out string) (Package, erro
 		distInfo + "/METADATA":      []byte(meta.String()),
 		distInfo + "/WHEEL":         []byte("Wheel-Version: 1.0\nGenerator: trstctl-sdkpack\nRoot-Is-Purelib: true\nTag: py3-none-any\n"),
 		distInfo + "/top_level.txt": []byte(module + "\n"),
+	}
+	for name, data := range legal {
+		contents[distInfo+"/licenses/"+name] = data
 	}
 	for name, data := range sources {
 		if strings.Contains(name, "__pycache__/") || strings.HasSuffix(name, ".pyc") {
@@ -254,6 +267,15 @@ func Wheel(repo string, files []string, src, version, out string) (Package, erro
 		return Package{}, err
 	}
 	return pkg, writeFile(filepath.Join(out, "pypi", "simple", "index.html"), []byte(index))
+}
+
+func sortedNames(files map[string][]byte) []string {
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func sortEntries(entries []zipEntry) {

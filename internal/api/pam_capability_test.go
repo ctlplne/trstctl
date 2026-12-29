@@ -29,3 +29,22 @@ func TestCapabilitiesPAMRequestNeedsConfiguredBroker(t *testing.T) {
 		}
 	}
 }
+
+func TestPAMSessionsIdentifyDisabledBroker(t *testing.T) {
+	server := api.New(nil, nil, nil, api.WithInsecureHeaderResolver())
+	for _, path := range []string{"/api/v1/access/sessions", "/api/v1/access/sessions/44444444-4444-4444-8444-444444444444"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header = capabilityViewRequest("11111111-1111-4111-8111-111111111111", "admin").Header
+		response := httptest.NewRecorder()
+		server.ServeHTTP(response, req)
+		var problem struct {
+			Code string `json:"code"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &problem); err != nil {
+			t.Fatal(err)
+		}
+		if response.Code != http.StatusServiceUnavailable || problem.Code != "pam_broker_disabled" {
+			t.Fatalf("%s: expected a specific disabled broker response, got %d %s", path, response.Code, response.Body.String())
+		}
+	}
+}

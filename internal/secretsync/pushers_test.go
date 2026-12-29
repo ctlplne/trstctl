@@ -173,17 +173,27 @@ func TestCloudSecretManagerPushersPerformRealUpserts(t *testing.T) {
 				t.Fatalf("missing SigV4 authorization")
 			}
 			switch req.Header.Get("X-Amz-Target") {
+			case "secretsmanager.GetSecretValue":
+				return http.StatusBadRequest, `{"__type":"ResourceNotFoundException"}`
 			case "secretsmanager.PutSecretValue":
+				// As AWS does: PutSecretValue names the secret with SecretId.
+				var put map[string]any
+				if err := json.Unmarshal(body, &put); err != nil {
+					t.Fatal(err)
+				}
+				if put["SecretId"] != "DATABASE_URL" || put["Name"] != nil || put["SecretString"] != "aws-secret" || put["SecretBinary"] != nil {
+					return http.StatusBadRequest, `{"__type":"ValidationException","message":"Value null at 'secretId' failed to satisfy constraint"}`
+				}
 				return http.StatusBadRequest, `{"__type":"ResourceNotFoundException"}`
 			case "secretsmanager.CreateSecret":
 				var payload struct {
 					Name   string `json:"Name"`
-					Secret []byte `json:"SecretBinary"`
+					Secret string `json:"SecretString"`
 				}
 				if err := json.Unmarshal(body, &payload); err != nil {
 					t.Fatal(err)
 				}
-				if payload.Name != "DATABASE_URL" || !bytes.Equal(payload.Secret, []byte("aws-secret")) {
+				if payload.Name != "DATABASE_URL" || payload.Secret != "aws-secret" {
 					t.Fatalf("AWS payload = %+v", payload)
 				}
 				return http.StatusOK, `{}`
@@ -203,7 +213,7 @@ func TestCloudSecretManagerPushersPerformRealUpserts(t *testing.T) {
 		if err := pusher.Push(context.Background(), "DATABASE_URL", []byte("aws-secret")); err != nil {
 			t.Fatal(err)
 		}
-		if len(doer.calls) != 2 {
+		if len(doer.calls) != 3 {
 			t.Fatalf("AWS calls = %#v", doer.calls)
 		}
 	})
@@ -352,6 +362,9 @@ func TestVersionCreatingPushersReconcileStableOutboxOperation(t *testing.T) {
 		doer := &scriptedHTTPDoer{t: t}
 		calls := 0
 		doer.handler = func(req *http.Request, body []byte) (int, string) {
+			if req.Header.Get("X-Amz-Target") == "secretsmanager.GetSecretValue" {
+				return http.StatusBadRequest, `{"__type":"ResourceNotFoundException"}`
+			}
 			calls++
 			var payload struct {
 				ClientRequestToken string `json:"ClientRequestToken"`

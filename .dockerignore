@@ -138,6 +138,7 @@ kubeconfig
 # the web capability-contract generator as existence evidence. The context
 # audit verifies that each cited path survives this filter.
 **/*_test.go
+cmd/trstctl/testdata/
 !cmd/trstctl-agent/bootstrap_token_test.go
 !cmd/trstctl/dod_connector_right_size_runtime_test.go
 !cmd/trstctl/main_test.go
@@ -147,6 +148,8 @@ kubeconfig
 !ee/federation/federation_served_test.go
 !ee/governance/governance_test.go
 !ee/managedkeys/managedkeys_test.go
+!ee/provider/take_on_served_test.go
+!ee/providerservices/managed_offering_served_test.go
 !internal/agent/discovery/discovery_test.go
 !internal/agent/discovery/privatekey_test.go
 !internal/agent/k8s/issuer_controller_test.go
@@ -173,6 +176,7 @@ kubeconfig
 !internal/api/platform_distribution_test.go
 !internal/api/privacy_review_contract_test.go
 !internal/api/scale_orchestration_test.go
+!internal/api/scep_issuer_test.go
 !internal/api/secret_repository_scan_test.go
 !internal/api/secret_sync_preview_contract_test.go
 !internal/api/spiffe_qualification_test.go
@@ -205,9 +209,9 @@ kubeconfig
 !internal/kmip/asymmetric_test.go
 !internal/kmip/kmip_test.go
 !internal/kmip/pykmip_client_test.go
-!internal/kms/pkcs11/pkcs11_test.go
-!internal/kms/pkcs11/softhsm_container_test.go
-!internal/kms/pkcs11/softhsm_real_test.go
+!ee/kms/pkcs11/pkcs11_test.go
+!ee/kms/pkcs11/softhsm_container_test.go
+!ee/kms/pkcs11/softhsm_real_test.go
 !internal/mdm/challenge/intune_challenge_test.go
 !internal/notify/dispatch_test.go
 !internal/operator/reconcile_test.go
@@ -232,6 +236,7 @@ kubeconfig
 !internal/secretscan/gitdiff_test.go
 !internal/secretscan/gitleaks_options_test.go
 !internal/secretsync/secretsync_test.go
+!internal/server/access_admin_served_test.go
 !internal/server/access_change_request_served_test.go
 !internal/server/acme_device_attestation_test.go
 !internal/server/acme_operator_plan_served_test.go
@@ -339,6 +344,7 @@ kubeconfig
 !internal/server/ssh_trust_fleet_served_test.go
 !internal/server/ssh_workflow_error_test.go
 !internal/server/sshcollection_openssh_test.go
+!internal/server/system_connections_test.go
 !internal/server/transit_served_test.go
 !internal/server/transit_wiring_test.go
 !internal/server/unvaulted_secret_posture_served_test.go
@@ -353,3 +359,5 @@ kubeconfig
 !tools/dodcensus/external_ca_manifest_test.go
 !tools/dodcensus/kubernetes_posture_manifest_test.go
 !tools/dodcensus/notification_codesign_manifest_test.go
+web/.build-report/
+web/.vite/

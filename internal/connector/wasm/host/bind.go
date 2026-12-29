@@ -194,6 +194,11 @@ type (
 		*bound
 		postureOp
 	}
+	posturePreviewBinding struct {
+		*bound
+		postureOp
+		previewOp
+	}
 	rebindBinding struct {
 		*bound
 		readbackOp
@@ -218,6 +223,10 @@ type (
 		legacyRollbackOp
 		takedownOp
 	}
+	appliancePreviewBinding struct {
+		applianceBinding
+		previewOp
+	}
 	applianceBinding struct {
 		*bound
 		readbackOp
@@ -241,6 +250,8 @@ func (b *bound) withOperations(built connector.Connector) (connector.Connector, 
 		return previewBinding{b, pv}, nil
 	case opsPosture:
 		return postureBinding{b, posture}, nil
+	case opsPosture | opsPreview:
+		return posturePreviewBinding{b, posture, pv}, nil
 	case opsReadback | opsRollback:
 		return rebindBinding{b, rb, rk}, nil
 	case opsReadback | opsPreview | opsRollback:
@@ -249,6 +260,8 @@ func (b *bound) withOperations(built connector.Connector) (connector.Connector, 
 		return rebindKeyBinding{b, rb, rk, key}, nil
 	case opsReadback | opsRollback | opsLegacyRollback | opsTakedown:
 		return rebindTakedownBinding{b, rb, rk, legacy, td}, nil
+	case opsReadback | opsRollback | opsLegacyRollback | opsTakedown | opsApplianceKey | opsPreview:
+		return appliancePreviewBinding{applianceBinding{b, rb, rk, legacy, td, key}, pv}, nil
 	case opsReadback | opsRollback | opsLegacyRollback | opsTakedown | opsApplianceKey:
 		return applianceBinding{b, rb, rk, legacy, td, key}, nil
 	default:

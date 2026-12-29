@@ -4,6 +4,7 @@ package events_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -231,6 +232,31 @@ func TestAppendAssignsSequenceAndTime(t *testing.T) {
 	}
 	if e2.Sequence != 2 {
 		t.Errorf("second append Sequence = %d, want 2 (monotonic)", e2.Sequence)
+	}
+}
+
+func TestAppendStampsEventTimeInUTC(t *testing.T) {
+	log := openEmbedded(t)
+	ctx := context.Background()
+	zone := time.FixedZone("IST", 5*3600+30*60)
+	given := time.Date(2026, 12, 1, 18, 30, 0, 0, zone)
+
+	stored, err := log.Append(ctx, events.Event{Type: "tenant.registered", TenantID: "t1", Time: given, Data: []byte("x")})
+	if err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if !stored.Time.Equal(given) {
+		t.Fatalf("time moved: got %s, want the same instant as %s", stored.Time, given)
+	}
+	if _, offset := stored.Time.Zone(); offset != 0 {
+		t.Fatalf("stored time has offset %d seconds, want UTC", offset)
+	}
+	raw, err := json.Marshal(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"Time":"2026-12-01T13:00:00Z"`) {
+		t.Fatalf("envelope time is not written in UTC: %s", raw)
 	}
 }
 

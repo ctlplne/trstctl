@@ -5,12 +5,13 @@
 // certificate from the Windows certificate store and binds it to an HTTPS site
 // by thumbprint. The connector therefore: computes the certificate thumbprint,
 // imports the certificate (as a PFX) into the machine store, and binds the
-// thumbprint to the site's HTTPS binding with `netsh http`. It runs only
-// commands — no filesystem, no network.
+// thumbprint to the site's HTTPS binding with `netsh http`. It writes two
+// temporary import files and runs local commands. It does not use the network.
 package iis
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -103,31 +104,45 @@ func (c *Connector) Deploy(_ context.Context, sb connector.Sandbox, dep connecto
 	defer secret.Wipe(pfxDER)
 	defer secret.Wipe(password)
 
-	pfxPath, passwordPath := c.importPaths(dep.Fingerprint)
-	cleanupStaged := false
-	defer func() {
-		if cleanupStaged {
-			_ = sb.WriteFile(pfxPath, nil)
-			_ = sb.WriteFile(passwordPath, nil)
+	if err := c.importCertificate(sb, dep.Fingerprint, pfxDER, password); err != nil {
+		return err
+	}
+
+	// Never delete a listener to install a replacement. HTTP.sys updates an
+	// existing binding in place. Add is create-only and cannot overwrite a
+	// binding when the update was refused. Preserve both failures.
+	bind := func(verb string) error {
+		return sb.Exec(c.netsh, "http", verb, "sslcert", "ipport="+c.binding, "certhash="+thumb, "appid="+c.appID, "certstorename="+c.store)
+	}
+	if updateErr := bind("update"); updateErr != nil {
+		if addErr := bind("add"); addErr != nil {
+			return fmt.Errorf("iis: update binding: %w, add missing binding: %w", updateErr, addErr)
 		}
-	}()
+	}
+	return nil
+}
+
+// importCertificate returns only after clearing every attempted staging
+// path. A write can fail after publishing a file. PowerShell may also finish
+// the import but leave a locked file behind. Preserve both cleanup errors and
+// any original failure before allowing netsh to change the listener.
+func (c *Connector) importCertificate(sb connector.Sandbox, fingerprint string, pfxDER, password []byte) (result error) {
+	pfxPath, passwordPath := c.importPaths(fingerprint)
+	clearFile := func(path, label string) {
+		if err := sb.WriteFile(path, nil); err != nil {
+			result = errors.Join(result, fmt.Errorf("iis: clear staged %s: %w", label, err))
+		}
+	}
+	defer clearFile(pfxPath, "PFX")
 	if err := sb.WriteFile(pfxPath, pfxDER); err != nil {
 		return fmt.Errorf("iis: stage PFX: %w", err)
 	}
-	cleanupStaged = true
+	defer clearFile(passwordPath, "password")
 	if err := sb.WriteFile(passwordPath, password); err != nil {
 		return fmt.Errorf("iis: stage PFX password: %w", err)
 	}
 	if err := sb.Exec(c.powershell, "-NoProfile", "-NonInteractive", "-Command", importCommand(pfxPath, passwordPath, c.store)); err != nil {
 		return fmt.Errorf("iis: import certificate: %w", err)
-	}
-
-	// Rebind idempotently: remove any existing binding (best effort — it may not
-	// exist), then add the new one.
-	_ = sb.Exec(c.netsh, "http", "delete", "sslcert", "ipport="+c.binding)
-	if err := sb.Exec(c.netsh, "http", "add", "sslcert",
-		"ipport="+c.binding, "certhash="+thumb, "appid="+c.appID, "certstorename="+c.store); err != nil {
-		return fmt.Errorf("iis: bind certificate: %w", err)
 	}
 	return nil
 }

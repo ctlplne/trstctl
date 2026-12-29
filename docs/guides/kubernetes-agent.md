@@ -4,7 +4,7 @@ This guide covers the trstctl Kubernetes agent's integration paths — cert-mana
 native `CertificateSigningRequest`s, `TrustBundle` distribution, and the
 trstctl-native `Certificate` API — plus how to exercise all of them end-to-end,
 including the kind-based CI path. Deploy the agent first with
-`deploy/kubernetes/README.md` in the source checkout; come here once
+`deploy/kubernetes/README.md` (in a source checkout, or `release/deploy` of the release archive); come here once
 it is running and you need to wire in one of these integrations or reproduce the
 e2e/kind test locally.
 
@@ -24,6 +24,47 @@ its CRDs the other paths run and the cert-manager posture is complete and
 empty. The issuer Deployment elects one controller through a
 `coordination.k8s.io` Lease; a pod that loses the lease stops its watches.
 
+The controller is an agent of its own, `trstctl-issuer-controller`. It reports in, so
+**Agents** shows whether it is connected, and it renews its 24-hour certificate, which
+the volume `trstctl-issuer-controller-identity` keeps. If it was off for more than a
+day, [enroll it again](../troubleshooting.md#an-agent-stays-offline-after-its-machine-was-off)
+under the same name, so that its cluster stays bound to it; the new token goes into
+`Secret/trstctl-issuer-controller-bootstrap` as `token`. In 0.7.5 and earlier the
+controller did not renew its certificate: from the second day on, a restart of the
+control plane ended its posture reports and trust rollouts. Give it a new token when you
+upgrade it from one of these releases.
+
+The controller uses two credentials, and a fault in one does not show in the other. Its
+own identity, bootstrapped from `Secret/trstctl-issuer-controller-bootstrap`, carries the
+agent channel: the heartbeat that makes **Agents** read `online`, the posture reports and
+the trust rollouts. The API token in `Secret/trstctl-cert-manager-issuer` is used only
+when the controller asks the control plane's issuance endpoint to sign: cert-manager
+requests, trstctl `Certificate` objects and native `CertificateSigningRequest`s. So the
+controller can read `online` while a refused or expired issuer token stops all signing.
+
+When the control plane refuses the issuer token (status 401 or 403), the issuer is
+`Ready=False` with reason `TokenRefused` and a message that names the Secret and the
+command that makes a new token. Each waiting `CertificateRequest` and `Certificate`
+carries the same message, the controller logs it once, and Workloads shows
+`token_refused` for the objects. Nothing is marked failed: put a new token in the Secret
+and the controller finds it within half a minute after the kubelet has delivered it,
+signs what waits, and the issuer is Ready again. The steps are under
+"Replace the issuer token" in `deploy/kubernetes/README.md`.
+
+The API token that the controller issues with, `token` in
+`Secret/trstctl-cert-manager-issuer`, ends as every API token does, by default 90 days
+after it was made. The controller says so in its log once a day during the last 14 days.
+Make a new token with the same scope and replace the Secret; the controller uses it from
+its next request, without a restart. Then revoke the old one.
+
+The shipped RBAC lets the controller write Secrets only in its own namespace
+(`trstctl-agents`). A `Certificate` in another namespace (for example `apps`)
+needs a namespaced Role and RoleBinding there that lets
+`trstctl-issuer-controller` get, create and update Secrets; copy the namespaced
+grant in `deploy/kubernetes/rbac.yaml` and change its namespace. Without it the
+Certificate gets no Secret. The controller's memory limit is 512 Mi; a busy
+cluster with many watched objects may need more.
+
 The controller reduces list page size when a Kubernetes API response exceeds
 its 4 MiB read bound, then starts a new consistent collection snapshot at that
 size. If one full object still cannot fit, a metadata-only list identifies it
@@ -35,9 +76,110 @@ signing or bundle state. If the API does not support a bounded metadata-only
 response, the collection remains failed rather than silently skipping an
 unidentified object.
 
+### What the controller reports
+
+After each burst of changes, and every reconcile interval, the controller sends the control
+plane a report with four lists: native signing requests, cert-manager `CertificateRequest`s,
+trstctl `Certificate`s and `TrustBundle`s. Each entry holds names, UIDs, a state and a hash of
+public material, never a key or a certificate.
+
+- **Requests.** Of the requests that belong to one cert-manager `Certificate`, the report
+  lists the newest ready one and every later one that is not ready. Older ready requests are
+  history: their certificates were reported when they were new. cert-manager's revision
+  annotation says which is newer; without it the creation time does. A request without a
+  `Certificate` is always listed.
+- **Limits.** A list holds at most 2,000 entries, and the four lists together stay under
+  640 KiB, so a cluster with very long names lists fewer. A list that is cut says
+  `too_many`, with the number of objects the cluster holds, and the section counts as not
+  complete: Workloads shows the controller as not complete, and the API gives `failure_code:
+  too_many` and `total`. Nothing is refused. The controller lists first the objects that are not
+  ready, then ready ones that the control plane has not acknowledged since the controller
+  started, then the rest in name order. After a few reports every object is known (5,000
+  certificates need three), and a cluster that does not change sends the same report again.
+  `too_many` does not mean an error. It means one report cannot hold the cluster: no object
+  is skipped, but the lists never show them all at once. While a section says `too_many`, trstctl
+  does not judge from it that an object is gone.
+- **Older control plane.** A controller that meets a control plane from before `too_many`
+  reports `reconcile_failed` for such a list instead, and the log says so once.
+- **What a report costs.** The event log records a report only when it says something new.
+  For the requests and the `Certificate`s it records what changed since the list the
+  control plane holds: the entries that are new or different, and the UIDs that are gone.
+  A first report, a new controller, a new failure code and the first report after a day
+  record the whole list. If a difference does not apply to the held list, the section is
+  marked `not_reconciled` and the next report is recorded in full. The certificate record is written
+  only for the entries an event carries. In a measured cluster of 5,000 certificates that
+  renews 200 at a time, a report added about 76 KB to the event log and wrote 200
+  certificate rows, where the whole list added about 702 KB and wrote 2,000.
+
+### Where to see what failed
+
+**Workloads & Machines → Kubernetes controller evidence** in the console shows what the controller reports, one
+list for each kind of object: the request or `Certificate`, its state, and in plain words why it
+waits or failed (a refused token, a missing issuer, a Secret it may not write, a request that
+nobody approved). `trstctl-cli kubernetes certificates` and `trstctl-cli kubernetes
+cert-manager-requests` give the same answers on the command line. The same
+reason is on the object in the cluster: `kubectl describe` shows its `Ready` condition and an event.
+
+### When the control plane's HTTPS certificate changes
+
+The controller and the node agents trust the control plane's HTTPS certificate through the CA bundle in
+the ConfigMap `trstctl-ca-bundle`. When you replace the bundle, they read it again by themselves: the
+kubelet gives the pods the new file within about a minute, and each agent looks at the file
+every 15 seconds, so the new bundle is in force within two minutes, without a restart. The agent's log says
+`the CA bundle ... changed and is now in force`. A replacement that holds no CA certificate is ignored, and the
+log says so once.
+
+## Limit the controller's token
+
+Whoever can create a `Certificate` in the cluster, or change an issuer, can ask the controller
+for any name that the certificate authority permits. Two things in the control plane close
+that, and the cluster cannot change either.
+
+1. **A certificate rule** (a profile) lists the names, key types, usages and lifetime that may
+   be issued. The example in `deploy/kubernetes/README.md` allows the names below `apps.svc`,
+   server and client use, and 90 days at most.
+2. **A token limited to one authority and one rule.** Give the controller's token the authority
+   and the rule that it issues under:
+
+   ```sh
+   trstctl token create --claimed --subject cluster-issuer --scopes certs:issue \
+     --ca <ca-authority-id> --profile cluster-leaf
+   ```
+
+   Through the API, `POST /api/v1/access/api-tokens` takes `authority_id` and `profile_name`
+   beside `scopes`, and the same fields come back in the token list (`trstctl-cli access tokens list`
+   and **Access keys** in the console). Only a token whose scopes are exactly `certs:issue` can be
+   limited, and the authority and the rule must be active in the tenant when it is made.
+
+A limited token can issue from its authority and ask whether it would, and nothing else: every
+other route refuses it with a 403. A request that names no rule is issued under the rule of the
+token. A request that names another rule is refused, and the answer says which rule the token is
+for, so the cluster needs no change and cannot get around the rule. The certificates that the
+token obtains carry the rule's name in their event, as for any issuance under a rule.
+
+If the authority is replaced by its successor, requests that still name the old authority are
+routed to the new one, and the token goes on working for both ends of that line and for no other
+authority. If the rule is retired later, the token issues nothing and the answer says that the
+rule is retired: make a new token for an active rule. A token that you made before this
+existed keeps what it had; replace it with a limited one.
+
 ## cert-manager external issuer
 
-Install the CRDs and create a trstctl `ClusterIssuer`:
+This section and the [approval runbook](../runbooks/kubernetes-cert-manager-approval.md)
+need cert-manager itself. trstctl's own `Certificate` objects, native
+`CertificateSigningRequest`s and `TrustBundle`s do not, so skip the install for those.
+Install cert-manager before you create the cert-manager `Certificate` below, following
+[its installation guide](https://cert-manager.io/docs/installation/). The CI job that
+tests this path runs release v1.16.2:
+
+```sh
+kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml
+kubectl -n cert-manager rollout status deploy/cert-manager deploy/cert-manager-webhook deploy/cert-manager-cainjector --timeout=3m
+```
+
+Create a trstctl `ClusterIssuer`. It names the certificate authority
+that signs, by its ID (`trstctl-cli ca authorities list`), and its `signerURL` is exactly
+the `signer-url` in `Secret/trstctl-cert-manager-issuer`:
 
 ```yaml
 apiVersion: trstctl.com/v1alpha1
@@ -45,21 +187,45 @@ kind: ClusterIssuer
 metadata:
   name: trstctl
 spec:
-  signerURL: https://trstctl:8443/api/v1/ca/authorities/<ca-authority-id>/issue
+  signerURL: https://trstctl.trstctl.svc:8443/api/v1/ca/authorities/<ca-authority-id>/issue
   caAuthorityID: <ca-authority-id>
+  profileName: cluster-leaf
   ttlSeconds: 7200
 ```
 
-Then point a cert-manager `Certificate` at it:
+`profileName` names a certificate rule. It is optional; with it, the controller sends the name as
+`profile_name` for all three paths (a cert-manager `CertificateRequest`, trstctl's own
+`Certificate` and a Kubernetes `CertificateSigningRequest`), and the control plane checks the
+names, key, usages and lifetime of each request against it. The name is part of the request's
+idempotency key. A refusal by the rule shows as a condition on the object, in the rule's own
+words. The controller asks again when you change the `Certificate` or the issuer, and at its regular
+check of every object (`--k8s-resync`, 10 minutes by default), so a rule that you correct in the control plane takes effect by itself. A cert-manager
+`CertificateRequest` that is refused has failed for good: cert-manager makes a new one, after an
+hour at first. The rule of the issuer is a convenience; what holds is the token's own limit (see
+[Limit the controller's token](#limit-the-controllers-token)).
+
+If you followed the steps in `deploy/kubernetes/README.md`, this replaces the
+`ClusterIssuer` of the same name that they created with one that caps lifetimes at two
+hours, which the approval policy in the runbook requires.
+
+Then point a cert-manager `Certificate` at it. Its name and Secret differ from those of
+trstctl's own `web` / `web-tls` example in the same README, so both can exist in `apps`.
+The two-hour lifetime and the ECDSA P-256 key are what the approval policy in the
+[runbook](../runbooks/kubernetes-cert-manager-approval.md) accepts; without them
+cert-manager asks for 90 days and an RSA key, and the policy denies the request:
 
 ```yaml
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: web
+  name: web-cm
   namespace: apps
 spec:
-  secretName: web-tls
+  secretName: web-cm-tls
+  duration: 2h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
   dnsNames:
     - web.apps.svc.cluster.local
   issuerRef:
@@ -68,9 +234,26 @@ spec:
     group: trstctl.com
 ```
 
-cert-manager creates the `CertificateRequest`. A separate Kubernetes approver
-must set `Approved=True` first; the trstctl agent does not approve
-cert-manager requests and ignores unapproved or denied ones.
+cert-manager creates the `CertificateRequest`. **Nothing is issued until something approves
+it.** cert-manager's own approver approves requests for its built-in issuers only. For an
+external issuer such as trstctl, a separate approver must set `Approved=True` first, for example
+[approver-policy](../runbooks/kubernetes-cert-manager-approval.md) with a policy for these
+requests; the trstctl agent does not approve cert-manager requests and ignores unapproved or
+denied ones. Without an approver the request waits, and after about 30 seconds the issuer
+writes an `ApprovalMissing` event on it that points to that runbook.
+
+**What lands in the Secret.** `tls.crt` holds the certificate and the chain that the control
+plane returned. `ca.crt` holds the last certificate of that chain, which the controller writes
+into the request's `status.ca`. That is the issuing authority's certificate: when the authority
+is an intermediate, `ca.crt` is the intermediate, not the root. A client that must trust the
+chain needs the root, from a [`TrustBundle`](#trustbundle-ca-bundle-distribution).
+
+**A program that reads the Secret once.** Kubernetes updates the files of a mounted Secret by
+itself, within a minute or two of a renewal, but nginx and most servers read them only at
+start. After a renewal, nginx keeps serving the old certificate until it reloads. Make it
+reload: restart the pods (`kubectl rollout restart deploy/<name>`), run a controller that restarts a
+Deployment when a Secret that it mounts changes, or run a sidecar that sends `nginx -s reload`
+when the file changes.
 
 **Native CSRs approved by the CA's profile (opt-in).** For native
 `CertificateSigningRequest`s addressed to a trstctl signer name
@@ -94,7 +277,11 @@ issuance endpoint in the operator-owned `Secret/trstctl-cert-manager-issuer`'s
 `ttlSeconds`, or a `caAuthorityID` that differs from the URL leaves the Issuer
 `Ready=False`; it never silently selects the configured CA. `ttlSeconds` caps
 the requested lifetime for cert-manager, native Kubernetes CSRs, and trstctl
-Certificates. For a native CSR the requester's annotations can name a namespaced
+Certificates. A request that names no lifetime (no `spec.duration`, no
+`spec.expirationSeconds`) gets the `default_validity` of the profile that the CA uses, cut to
+`ttlSeconds` and to the profile's `max_validity`; when the profile sets no default, it gets 24 hours.
+A request that names a lifetime, even 24 hours, gets that lifetime. A control plane of an older
+release signs for 24 hours in both cases. For a native CSR the requester's annotations can name a namespaced
 Issuer, so the smallest `ttlSeconds` across the ClusterIssuer and every Issuer of
 that name applies. The CA's own profile can restrict it further. The earlier
 `profileName` field is unsupported by this endpoint and is no longer offered by
@@ -113,13 +300,15 @@ namespace. It forwards the CSR and requested
 `CertificateRequest.spec.duration` to the configured issuance endpoint, and sets
 the request `Ready=True` with the issued certificate. When duration is absent,
 the agent requests 24 hours; the CA profile may cap the issued lifetime. cert-manager
-then writes `Secret/web-tls`. Only a CSR crosses the wire to the control plane —
+then writes `Secret/web-cm-tls`. Only a CSR crosses the wire to the control plane —
 never a private key. A `Ready=True` Issuer proves that its configuration matches
 the operator endpoint; the issued CertificateRequest and Secret prove that the
 network, token, and CA can actually complete issuance.
 
 After each burst of changes, and on its heartbeat, the enrolled agent sends a metadata-only report over its
-authenticated agent connection. `GET /api/v1/kubernetes/cert-manager-certificate-requests`
+authenticated agent connection. A report that says what the last recorded one did only
+refreshes the time shown; it is recorded again when an object changes, when a trust
+rollout reaches the cluster, or after a day. `GET /api/v1/kubernetes/cert-manager-certificate-requests`
 shows the current `CertificateRequest` UID, parent `Certificate` UID, state, and
 SHA-256 fingerprint of the issued leaf. The agent verifies the request signature
 and that the leaf contains the request's exact public key before reporting a
@@ -128,12 +317,15 @@ certificate inventory return `kubernetes_provenance` only when that fingerprint
 matches a certificate issued by trstctl. The event projection retains this
 exact binding after cert-manager removes the request. The Certificates console
 labels the leaf **cert-manager renewal observed**, links to the exact request
-under Workloads & Machines, and shows both UIDs. A name, SAN, or idempotency-key
+under Workloads & Machines, and shows both UIDs. A leaf that one of trstctl's own
+`Certificate` objects asked for carries `source: native` in `kubernetes_provenance`
+(and `cert-manager` otherwise), and the console labels it **Kubernetes Certificate
+renewal observed** with the `Certificate` alone, as it has no request. A name, SAN, or idempotency-key
 prefix never creates the link. Earlier leaves for which no authenticated report
 exists remain unlinked.
 
 This observation proves that the agent saw the issued leaf in the approved
-request's status. Check `Secret/web-tls` with `kubectl`, then read the actual
+request's status. Check `Secret/web-cm-tls` with `kubectl`, then read the actual
 listener with a stock TLS client to prove delivery and serving. The provenance
 field and console never claim those later effects on their own. A stale report
 also does not prove the controller is currently healthy; the Workloads view
@@ -218,6 +410,18 @@ cert-manager documents the [exact signer
 RBAC syntax](https://cert-manager.io/docs/usage/certificaterequest/) and
 [`cmctl approve`](https://cert-manager.io/docs/reference/cmctl/).
 
+**After a refused request.** When a request is denied, or fails, cert-manager does not
+create the next one for an hour. Once the cause is repaired, ask for a new request at
+once with [`cmctl renew`](https://cert-manager.io/docs/reference/cmctl/#renew):
+
+```sh
+cmctl renew web-cm -n apps
+```
+
+Without `cmctl`, delete the `Certificate` and create it again from its manifest:
+`kubectl -n apps delete certificates.cert-manager.io web-cm`. The Secret stays, and the new `Certificate`
+asks for a request without waiting.
+
 ## Native Kubernetes CertificateSigningRequest
 
 Kubernetes clients can use the built-in `certificates.k8s.io/v1`
@@ -275,7 +479,12 @@ CAP-K8S-04 posture, supported signer names, required RBAC, and residuals.
 To distribute a public CA bundle into multiple namespaces, first set the
 controller's Deployment arg to `--k8s-trust-namespaces=apps,payments`, using the
 exact namespace names that should receive trust. The shipped value is empty and
-permits no namespaces. The list applies to locally created TrustBundles and
+permits no namespaces. Change it in `deploy/kubernetes/issuer-controller.yaml`, on the
+line `- "--k8s-trust-namespaces="`, then render and apply the file again as in step 4 of
+`deploy/kubernetes/README.md`; the Deployment restarts its pod with the new list. On a
+running installation, `kubectl -n trstctl-agents edit deploy/trstctl-issuer-controller`
+changes the same argument. A later render from the unchanged file puts the empty value
+back. The list applies to locally created TrustBundles and
 control-plane rollouts. Names beginning `kube-` are always refused. Keep the
 Kubernetes RBAC grants for the intended targets.
 
@@ -329,7 +538,7 @@ namespace anywhere in the list blocks the bundle before it touches any target.
 An API failure after preflight can leave a partial distribution, since
 Kubernetes writes each object independently.
 
-`kubectl get trustbundle` shows `Ready=False` and the `DistributionFailed`
+`kubectl get trustbundles.trstctl.com` shows `Ready=False` and the `DistributionFailed`
 reason when distribution fails for an eligible local CR or a CR with a valid
 agent-owned rollout identity. The agent leaves status untouched for reserved
 names and unowned remote identities. Correct the spec, local
@@ -409,6 +618,8 @@ the canonical certificates into the volume as one read-only file. Local
 TrustBundles are eligible by default. For remote-origin TrustBundles, set
 `--k8s-trust-rollouts=true` on the CSI driver DaemonSet itself. The driver
 checks the object's rollout identity and admitted bundle hash before serving it.
+When the agent stops, the driver gives an open kubelet call about two seconds to finish and then
+cuts it off, as the other servers of the agent do, so a stuck call cannot hold up a restart.
 The namespace allowlist controls the controller's object fan-out. CSI volume
 access uses Kubernetes Pod admission and kubelet volume authorization. The plugin never
 mounts anything and drops every capability, but runs as root because the
@@ -532,10 +743,17 @@ remote execution fenced pending qualified ordered recovery. The shipped
 ## trstctl native Certificate API
 
 If you do not want cert-manager to own the workload object, create a trstctl
-`Certificate` directly. The agent verifies the referenced trstctl `Issuer` or
-`ClusterIssuer` exists, generates the workload key locally, forwards only the CSR
-to the served trstctl issuance endpoint, writes `Secret/<secretName>` as a
-`kubernetes.io/tls` Secret, and marks the `Certificate` Ready.
+`Certificate` directly. It needs an issuer first: the [`ClusterIssuer`](#cert-manager-external-issuer)
+above, with `caAuthorityID`, whether or not cert-manager is installed. The agent verifies
+the referenced trstctl `Issuer` or `ClusterIssuer` exists, generates the workload key
+locally, forwards only the CSR to the served trstctl issuance endpoint, writes
+`Secret/<secretName>` as a `kubernetes.io/tls` Secret, and marks the `Certificate` Ready.
+Until the issuer exists the `Certificate` waits. Its `Ready` condition is `False` with
+reason `IssuerNotFound` and a message that names the issuer it asks for (`IssuerNotReady`
+when the issuer exists but cannot sign, with its reason), the console says
+`issuer_not_found`, and one event on the `Certificate` says the same, so that
+`kubectl describe` shows it. The controller needs the `create` grant on `events` that
+`deploy/kubernetes/rbac.yaml` carries; without it the condition still holds the message.
 
 ```yaml
 apiVersion: trstctl.com/v1alpha1
@@ -561,6 +779,19 @@ after the Kubernetes Secret write, and never sent to the control plane. The
 served controller test proves the path: `Certificate` -> local CSR -> trstctl
 signer -> `Secret` -> `Certificate.status.conditions[Ready=True]`.
 
+A pod that mounts `Secret/web-tls` sees a replaced Secret only after the kubelet syncs
+it, which takes one to two minutes. A pod that reads the certificate once at start,
+or that was started with the Secret as `subPath` or an environment variable, never sees
+it: restart that pod, or have it reload the file.
+
+How an application picks up a renewed Secret is the application's part, not trstctl's. Mount the
+Secret as a directory (not `subPath`), and have the program read the files again when they
+change: most servers do on a signal (`nginx -s reload`, `kill -HUP`), and a program that cannot be
+told can run a small loop beside it that compares the file's checksum and sends the signal. A controller that
+restarts a pod when a Secret changes does the same job. Renew early enough to leave the kubelet and
+the reload time: the certificate is renewed two thirds into its life, and an issuer with `ttlSeconds`
+of two hours renews after 80 minutes.
+
 The agent renews the certificate with a new key two thirds of the way through
 the validity it had when issued. `status.notBefore` and `status.notAfter` record
 the issued validity, `status.renewalTime` when the replacement is due, and
@@ -568,7 +799,65 @@ the issued validity, `status.renewalTime` when the replacement is due, and
 algorithm or Secret) is reissued at once, and a deleted Secret is reissued at
 the next re-check. The issuer's `ttlSeconds` and the CA profile bound the
 lifetime; without either, a certificate lasts 24 hours and is renewed after
-about 16.
+about 16. trstctl does not renew these certificates; the controller does, and the controller's
+report of the new certificate marks the one it replaced as superseded. When it stops
+(it is down, its token is refused, or the cluster lost its connection), trstctl warns once
+that the client has not asked for a new certificate, in the last quarter of the
+certificate's life, and lists the certificate as needing action. The warning names the
+certificate's names and points to the controller. When you delete a `Certificate`, the
+cluster's next complete report no longer names it, and nobody is warned.
+
+`ttlSeconds` must be 600 or more. A certificate is renewed when a third of its life is
+left, so 600 seconds leaves 200 for Kubernetes to bring the changed Secret into a running
+pod's volume, which takes up to two minutes, and for the pod's server to load it. With a
+shorter lifetime a pod serves expired certificates between renewals, so the issuer is
+`Ready=False` with reason `TTLTooShort`, its message names the value to use, and nothing
+is issued through it. The CRD schema keeps `minimum: 1`: a stricter minimum would make
+Kubernetes before 1.30 refuse every update of an issuer that already has a shorter value,
+the status update that reports the problem as well. A certificate is also valid from a few
+minutes before it was issued (`TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW`), for clients whose
+clock is behind.
+
+**Workloads & Machines → Kubernetes controller evidence** in the console, `trstctl-cli kubernetes
+certificates` and `GET /api/v1/kubernetes/certificates` list the `Certificate` objects of
+every connected cluster, whether each is ready and why one is not, and the fingerprint of
+the certificate that its Secret holds. The certificate's own page links back to the
+object.
+
+**Secrets in other namespaces.** The shipped RBAC (`deploy/kubernetes/rbac.yaml`)
+lets the controller use Secrets only in its own namespace. A `Certificate` in a
+workload namespace needs a namespaced grant there, or nothing is issued and the
+`Certificate` reports `Ready=False` with reason `SecretAccessDenied` (and the
+controller logs the same line). Bind a Role in each workload namespace:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: trstctl-certificate-secrets, namespace: apps}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: trstctl-certificate-secrets, namespace: apps}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: trstctl-certificate-secrets}
+subjects:
+  - {kind: ServiceAccount, name: trstctl-issuer-controller, namespace: trstctl-agents}
+```
+
+The two commands that make it for one namespace are in the `Certificate`'s event:
+`kubectl -n apps create role trstctl-certificates --verb=get,create,update,patch --resource=secrets`, then
+`kubectl -n apps create rolebinding trstctl-certificates --role=trstctl-certificates --serviceaccount=trstctl-agents:trstctl-issuer-controller`.
+Do not apply `deploy/kubernetes/rbac-trust-secrets.yaml` for this: it lets the controller read
+the Secrets of every namespace, which a TrustBundle that targets a Secret in many namespaces
+may need and one workload namespace does not.
+The controller tries a refused Secret again every 15 seconds, so the `Certificate` is
+Ready within that time after the Role exists, and its message says so. Any other failure
+reports `Ready=False` with reason `IssueFailed`, the error, and when the controller tries
+again (a refused token reports `TokenRefused`); `kubectl describe certificates.trstctl.com <name>`
+shows the condition and its event.
 
 ## End-to-end test
 

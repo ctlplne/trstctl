@@ -58,9 +58,10 @@ func TestCMPCSRVerifierSeamConsulted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("strict server status = %d, want 400 (core parser must reject the opaque CSR)", resp.StatusCode)
+	if !refused(resp.StatusCode, body) {
+		t.Fatalf("strict server status = %d, want a refusal (core parser must reject the opaque CSR)", resp.StatusCode)
 	}
 
 	// With the seam, the injected verifier owns the carried-CSR check and the
@@ -116,9 +117,10 @@ func TestCMPCSRVerifierSeamConsulted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	body3, _ := io.ReadAll(resp3.Body)
 	_ = resp3.Body.Close()
-	if resp3.StatusCode != http.StatusBadRequest {
-		t.Fatalf("refusing verifier status = %d, want 400", resp3.StatusCode)
+	if !refused(resp3.StatusCode, body3) {
+		t.Fatalf("refusing verifier status = %d, want a refusal", resp3.StatusCode)
 	}
 }
 
@@ -153,8 +155,9 @@ func TestCMPSeamNeverBypassesProtection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("tampered protection status = %d, want 400 even with an accepting verifier", resp.StatusCode)
+	if !refused(resp.StatusCode, body) {
+		t.Fatalf("tampered protection status = %d, want a refusal even with an accepting verifier", resp.StatusCode)
 	}
 }

@@ -5,6 +5,8 @@ package docs
 import (
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // AUD-25 crossed seven package boundaries. This guard pins the joins, because
@@ -40,6 +42,9 @@ func TestCustodyReceiptAndEvidencePackStayEndToEndAUD25(t *testing.T) {
 		{"compliance.md", []string{"signed_export.manifest.custody", "unrecorded_certificates", "missing_fields"}},
 	}
 	for _, check := range checks {
+		if strings.HasPrefix(check.file, "../ee/") && !repotree.HasPaidCode(t) {
+			continue
+		}
 		body := read(t, check.file)
 		for _, want := range check.wants {
 			if !strings.Contains(body, want) {

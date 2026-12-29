@@ -55,12 +55,16 @@ func (s *Server) SSHStatus(ctx context.Context, tenantID string) (api.SSHStatus,
 		return api.SSHStatus{}, sshWorkflowUnavailable("list attester trust sources", err)
 	}
 	return api.SSHStatus{
-		Served:       true,
-		TenantID:     tenantID,
-		AuthorityKey: string(key),
-		KRLVersion:   sp.KRLVersion(),
-		RevokedCount: sp.RevokedCount(),
-		Attestors:    attestors,
+		Served:                   true,
+		TenantID:                 tenantID,
+		AuthorityKey:             string(key),
+		HostPrincipalsConfigured: len(sp.hostPrincipals) > 0,
+		UserPrincipalsConfigured: len(sp.userPrincipals) > 0,
+		HostPrincipals:           slices.Clone(sp.hostPrincipals),
+		UserPrincipals:           slices.Clone(sp.userPrincipals),
+		KRLVersion:               sp.KRLVersion(),
+		RevokedCount:             sp.RevokedCount(),
+		Attestors:                attestors,
 	}, nil
 }
 
@@ -206,7 +210,7 @@ func (s *Server) IssueSSHCertificate(ctx context.Context, tenantID, idempotencyK
 		return api.SSHCertificate{}, sshWorkflowIssuanceError(err)
 	}
 	return api.SSHCertificate{
-		Certificate:          string(issued.Certificate),
+		Certificate:          strings.TrimRight(string(issued.Certificate), "\n"),
 		CertificateType:      plan.certificateType,
 		Serial:               issued.Serial,
 		KeyID:                issued.KeyID,
@@ -219,6 +223,15 @@ func (s *Server) IssueSSHCertificate(ctx context.Context, tenantID, idempotencyK
 	}, nil
 }
 
+// allowedNames writes a principal list into a refusal, cut short when long.
+func allowedNames(names []string) string {
+	const shown = 20
+	if len(names) > shown {
+		return fmt.Sprintf("%s and %d more", strings.Join(names[:shown], ", "), len(names)-shown)
+	}
+	return strings.Join(names, ", ")
+}
+
 // allowUserPrincipals enforces protocols.ssh_user_principals for direct and
 // attested user certificates. A certificate's principals are the login names
 // sshd will accept it for, so without a list any certs:issue caller could mint
@@ -229,7 +242,9 @@ func (p *sshProtocol) allowUserPrincipals(principals []string) error {
 	}
 	for _, principal := range principals {
 		if !slices.Contains(p.userPrincipals, principal) {
-			return fmt.Errorf("%w: principal %q is not listed in protocols.ssh_user_principals", api.ErrSSHWorkflowRejected, principal)
+			return fmt.Errorf("%w: principal %q is not listed in protocols.ssh_user_principals. Allowed: %s. "+
+				"To allow another, an administrator adds it to that setting and restarts trstctl",
+				api.ErrSSHWorkflowRejected, principal, allowedNames(p.userPrincipals))
 		}
 	}
 	return nil
@@ -241,7 +256,9 @@ func (p *sshProtocol) allowHostPrincipals(principals []string) error {
 	}
 	for _, principal := range principals {
 		if !config.ValidSSHHostPrincipal(principal) || !slices.Contains(p.hostPrincipals, principal) {
-			return fmt.Errorf("%w: host principal %q is not a literal name listed in protocols.ssh_host_principals", api.ErrSSHWorkflowRejected, principal)
+			return fmt.Errorf("%w: host principal %q is not a literal name listed in protocols.ssh_host_principals. Allowed: %s. "+
+				"To allow another, an administrator adds it to that setting and restarts trstctl",
+				api.ErrSSHWorkflowRejected, principal, allowedNames(p.hostPrincipals))
 		}
 	}
 	return nil
@@ -339,12 +356,7 @@ func (s *Server) normalizeSSHCertificate(tenantID string, req api.SSHCertificate
 	}
 	defaultExtensions := map[string]string{}
 	if typ == "user" {
-		defaultExtensions = map[string]string{
-			"permit-agent-forwarding": "",
-			"permit-port-forwarding":  "",
-			"permit-pty":              "",
-			"permit-user-rc":          "",
-		}
+		defaultExtensions = sshTerminalPermissions()
 	}
 	extensions, err := normalizeSSHOptionMap(typ, "extension", req.Extensions, map[string]bool{
 		"permit-agent-forwarding": true,
@@ -381,6 +393,12 @@ func (s *Server) normalizeSSHCertificate(tenantID string, req api.SSHCertificate
 		authorityFingerprint: authorityInfo.FingerprintSHA256,
 		criticalOptions:      critical, extensions: defaultExtensions,
 	}, sp, nil
+}
+
+// sshTerminalPermissions gives an interactive session a terminal. Each request
+// gets its own map so explicit direct grants cannot leak into other sessions.
+func sshTerminalPermissions() map[string]string {
+	return map[string]string{"permit-pty": ""}
 }
 
 func normalizeSSHOptionMap(certificateType, kind string, input map[string]string, allowed map[string]bool) (map[string]string, error) {
@@ -525,7 +543,8 @@ func (s *Server) normalizeAttestedSSHUserCert(ctx context.Context, tenantID stri
 	}
 	plan := normalizedAttestedSSHUserCert{sp: sp, criticalOptions: map[string]string{}, requestedTTLSeconds: req.TTLSeconds}
 	if s.attestedIssuance == nil {
-		return normalizedAttestedSSHUserCert{}, fmt.Errorf("%w: attestors are not configured", api.ErrSSHWorkflowUnavailable)
+		return normalizedAttestedSSHUserCert{}, fmt.Errorf("%w: attestors are not configured. Set attested_issuance.enabled and attested_issuance.trust_domain "+
+			"(TRSTCTL_ATTESTED_ISSUANCE_ENABLED, TRSTCTL_ATTESTED_ISSUANCE_TRUST_DOMAIN), restart trstctl, and add a trust source", api.ErrSSHWorkflowUnavailable)
 	}
 	actor, ok := events.ActorFromContext(ctx)
 	if !ok || strings.TrimSpace(actor.Subject) == "" {
@@ -659,12 +678,10 @@ func (s *Server) IssueAttestedSSHUserCert(ctx context.Context, tenantID, idempot
 		AllowedPrincipals:      plan.sp.userPrincipals,
 		AllowedPrincipalClaims: plan.sp.attestedPrincipalClaims,
 		Profile: sshca.Profile{
-			Name:           "served-ssh-attested",
-			MaxTTL:         time.Hour,
-			AllowUserCerts: true,
-			DefaultExtensions: map[string]string{
-				"permit-pty": "",
-			},
+			Name:              "served-ssh-attested",
+			MaxTTL:            time.Hour,
+			AllowUserCerts:    true,
+			DefaultExtensions: sshTerminalPermissions(),
 		},
 		TTL:   plan.effectiveTTL,
 		Audit: attestedIssuanceAuditor(s.eventLogForSSHWorkflow()),
@@ -693,7 +710,7 @@ func (s *Server) IssueAttestedSSHUserCert(ctx context.Context, tenantID, idempot
 		responsePrincipals = []string{att.Subject}
 	}
 	return api.SSHAttestedUserCert{
-		Certificate:     string(issued.Certificate),
+		Certificate:     strings.TrimRight(string(issued.Certificate), "\n"),
 		Serial:          issued.Serial,
 		KeyID:           issued.KeyID,
 		Subject:         att.Subject,
@@ -790,7 +807,12 @@ func (s *Server) RevokeSSHCertificate(ctx context.Context, tenantID, idempotency
 	if err := sp.syncRevocations(ctx, true); err != nil {
 		return api.SSHStatus{}, sshWorkflowUnavailable("the revocation is recorded and will be listed once the event log is readable", err)
 	}
-	return s.SSHStatus(ctx, tenantID)
+	status, err := s.SSHStatus(ctx, tenantID)
+	if err != nil {
+		return api.SSHStatus{}, err
+	}
+	status.Reach = s.SSHRevocationReach(ctx, tenantID)
+	return status, nil
 }
 
 func (s *Server) RetireSSHHost(ctx context.Context, tenantID, idempotencyKey string, req api.SSHHostRetireRequest) (api.SSHHostRetirement, error) {
@@ -821,6 +843,11 @@ func (s *Server) RetireSSHHost(ctx context.Context, tenantID, idempotencyKey str
 func (s *Server) sshWorkflowProtocol(tenantID string) (*sshProtocol, error) {
 	if s.protocols == nil || s.protocols.ssh == nil {
 		return nil, api.ErrSSHWorkflowUnavailable
+	}
+	// The authenticated product API and lease providers do not pass through
+	// the public listener's activation middleware. Apply its gate here too.
+	if gate := s.protocols.activation; gate != nil && !gate.Active() {
+		return nil, fmt.Errorf("%w: activate the evaluation protocol profile before using SSH", api.ErrSSHWorkflowUnavailable)
 	}
 	if tenantID == "" || tenantID != s.protocols.ssh.tenantID {
 		return nil, fmt.Errorf("%w: tenant is not bound to the served SSH protocol", api.ErrSSHWorkflowRejected)
@@ -939,5 +966,5 @@ func sshWorkflowUnavailable(hint string, cause error) error {
 // reading a key or syncing revocations while a caller lists capabilities.
 func (s *Server) SSHWorkflowAvailable(tenantID string) bool {
 	_, err := s.sshWorkflowProtocol(tenantID)
-	return err == nil && (s.protocols.activation == nil || s.protocols.activation.Active())
+	return err == nil
 }

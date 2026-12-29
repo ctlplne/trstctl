@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/crypto/sshkeys"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
@@ -127,7 +128,11 @@ func (s *sshTrustFleetService) RequestSSHTrustFleetApproval(ctx context.Context,
 	if required <= 0 {
 		required = defaultRequiredApprovals
 	}
-	request, err := s.orch.EnsureOperationApprovalRequest(ctx, tenantID, orchestrator.OperationApprovalIntent{ResourceKind: "ssh_trust_rollout", ResourceID: sshtrustrollout.ResourceID(input.PlanDigest), ResourceName: input.Plan.Name, Action: "apply", Requester: requester, FromState: "planned", ToState: "queued", TargetVersion: 1, Reason: input.Plan.Reason, EvidenceRefs: []string{input.PlanDigest}, RequiredApprovals: required, TTL: time.Until(input.Plan.ExpiresAt)})
+	asked, err := s.askedSSHTrustRollout(ctx, tenantID, input.Plan)
+	if err != nil {
+		return out, err
+	}
+	request, err := s.orch.EnsureOperationApprovalRequest(ctx, tenantID, orchestrator.OperationApprovalIntent{ResourceKind: "ssh_trust_rollout", ResourceID: sshtrustrollout.ResourceID(input.PlanDigest), ResourceName: input.Plan.Name, Action: "apply", Requester: requester, FromState: "planned", ToState: "queued", TargetVersion: 1, Reason: input.Plan.Reason, EvidenceRefs: []string{input.PlanDigest}, Facts: asked, RequiredApprovals: required, TTL: time.Until(input.Plan.ExpiresAt)})
 	if err != nil {
 		return out, err
 	}
@@ -211,4 +216,26 @@ func requireCAKeyTypeMatchesBlob(line []byte) error {
 		return errors.New("SSH public CA line's key type does not match its key")
 	}
 	return nil
+}
+
+// askedSSHTrustRollout says what a rollout changes, so that the second person does not
+// approve a digest: the authority that hosts will trust, and each host.
+func (s *sshTrustFleetService) askedSSHTrustRollout(ctx context.Context, tenantID string, plan sshtrustrollout.Plan) (approvalresource.Asked, error) {
+	var asked approvalresource.Asked
+	asked.Add("certificate authority key to trust", plan.CAFingerprint)
+	asked.Add("apply before", plan.ExpiresAt.UTC().Format(time.RFC3339))
+	hosts := make([]string, 0, len(plan.Hosts))
+	for _, host := range plan.Hosts {
+		agent, err := s.store.GetAgent(ctx, tenantID, host.AgentID)
+		if err != nil {
+			return nil, err
+		}
+		line := agent.Name + " (" + host.AgentID + "), " + host.State
+		if host.Reason != "" {
+			line += ": " + host.Reason
+		}
+		hosts = append(hosts, line)
+	}
+	asked.Each("host", hosts, "none")
+	return asked, nil
 }

@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
 )
@@ -39,7 +41,31 @@ type UpgradeIntent struct {
 	Round         int        `json:"round"`
 	TargetVersion string     `json:"target_version"`
 	Artifacts     []Artifact `json:"artifacts"`
+	// PreviousVersion is the release that the rollout takes the fleet away
+	// from. A machine that runs one newer than it and than the target is left
+	// alone. An older agent ignores it.
+	PreviousVersion string `json:"previous_version,omitempty"`
+	// Windows are the rollout's maintenance windows. An agent installs only
+	// inside one, however long its download took. An older agent ignores them.
+	Windows []Window `json:"maintenance_windows,omitempty"`
 }
+
+// NewerThanRollout says whether a machine on release current is ahead of the
+// whole rollout: newer than the target and newer than the release that the
+// rollout takes the fleet away from. Somebody upgraded it further, and a
+// rollout never takes that back.
+func NewerThanRollout(current, target, previous string) bool {
+	newer := func(than string) bool {
+		order, ok := CompareVersions(current, than)
+		return ok && order > 0
+	}
+	return newer(target) && (previous == "" || newer(previous))
+}
+
+// DownloadLimit is how long an agent keeps trying to fetch a build before it
+// reports that the order failed. A control plane hands out a bounded number of
+// downloads at once, so a large batch waits its turn.
+const DownloadLimit = time.Hour
 
 // ValidateArtifacts refuses an artifact list a campaign could not act on.
 //
@@ -169,17 +195,19 @@ func VerifyArtifactSignature(a Artifact, version string, publisherKeyDER []byte)
 }
 
 // ValidateArtifactSignatures refuses a campaign whose artifacts are not all
-// signed by the pinned publisher key. An observe-only campaign needs no key,
-// but a campaign publishing executable artifacts fails closed without one.
-func ValidateArtifactSignatures(artifacts []Artifact, version string, publisherKeyDER []byte) error {
+// signed by a trusted publisher: the key the operator pinned, or else the
+// official release keys. An observe-only campaign needs no key, but a campaign
+// publishing executable artifacts fails closed without one.
+func ValidateArtifactSignatures(artifacts []Artifact, version string, publisherKeyDER ...[]byte) error {
 	if len(artifacts) == 0 {
 		return nil
 	}
-	if len(publisherKeyDER) == 0 {
+	keys := slices.DeleteFunc(slices.Clone(publisherKeyDER), func(k []byte) bool { return len(k) == 0 })
+	if len(keys) == 0 {
 		return fmt.Errorf("agentupgrade: a staged upgrade requires a configured publisher key; the campaign's own sha256 cannot authorize executable code")
 	}
 	for i, a := range artifacts {
-		if err := VerifyArtifactSignature(a, version, publisherKeyDER); err != nil {
+		if err := VerifyWithAnyKey(a, version, keys); err != nil {
 			return fmt.Errorf("artifact %d: %w; this control plane pins an upgrade publisher key, so every artifact must carry that publisher's Ed25519 signature for this target version, platform and sha256", i, err)
 		}
 	}

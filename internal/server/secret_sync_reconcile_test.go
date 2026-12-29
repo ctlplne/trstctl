@@ -27,9 +27,8 @@ func TestConfiguredSecretSyncTargetsReportReceiverReconciliationFromTheirType(t 
 		want       bool
 	}{
 		{"vault-kv-v2", true}, {"terraform-cloud-opentofu", true}, {"gcp-secret-manager", true},
-		{"azure-key-vault", true}, {"kubernetes-secrets", true},
+		{"azure-key-vault", true}, {"kubernetes-secrets", true}, {"aws-secrets-manager", true},
 		{"github-actions", false}, {"gitlab-ci", false}, {"vercel", false}, {"generic-ci-json", false},
-		{"aws-secrets-manager", false},
 	} {
 		pusher := newConfiguredSyncPusher(config.SecretSyncTargetConfig{TenantID: "t", ID: "x", Type: tc.configType}, integrationCredentialResolver{}, nil, nil, nil, nil)
 		target := secretsync.NewConfiguredTarget("x", tc.configType, false, pusher)

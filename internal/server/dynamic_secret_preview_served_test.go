@@ -61,6 +61,8 @@ type servedDynamicProviderCatalog struct {
 		ID                    string   `json:"id"`
 		Type                  string   `json:"type"`
 		AllowedRoles          []string `json:"allowed_roles"`
+		StaticRotationRoles   []string `json:"static_rotation_roles"`
+		MinimumTTLSeconds     int      `json:"minimum_ttl_seconds"`
 		MaximumTTLSeconds     int64    `json:"maximum_ttl_seconds"`
 		Ready                 bool     `json:"ready"`
 		ConfigurationRevision string   `json:"configuration_revision"`
@@ -89,6 +91,58 @@ type servedDynamicLeasePreview struct {
 	RecoverySteps          []string `json:"recovery_steps"`
 	VerificationSteps      []string `json:"verification_steps"`
 	DataHandling           string   `json:"secret_data_handling"`
+}
+
+// The console must be able to choose a valid first lifetime using only
+// the catalog. Check the actual preview handler, including both STS names.
+func TestServedDynamicSecretCatalogLifetimeMatchesPreview(t *testing.T) {
+	backend := newServedDynamicSecretBackend()
+	minimum := map[string]int{"kubernetes": 600, "aws-iam": 900, "aws-sts": 900, "postgresql": 1}
+	h := newServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
+		for _, kind := range []string{"kubernetes", "aws-iam", "aws-sts", "postgresql"} {
+			d.DynamicSecretProviders = append(d.DynamicSecretProviders, previewServedDynamicProvider{
+				Provider: dynsecret.NewProvider("test-"+kind, backend), providerType: kind,
+				roles: []string{"reader"}, revision: "lifetime-test",
+			})
+		}
+	})
+	registerServedTenant(t, h, "catalog lifetimes")
+	tok := seedScopedToken(t, h.store, h.tenant, "secrets:read", "secrets:write")
+	code, body := secretsReq(t, h, http.MethodGet, "/api/v1/secrets/leases/providers", tok, nil)
+	var catalog servedDynamicProviderCatalog
+	if code != http.StatusOK || json.Unmarshal(body, &catalog) != nil || len(catalog.ConfiguredProviders) != len(minimum) {
+		t.Fatalf("catalog returned HTTP %d with %d providers", code, len(catalog.ConfiguredProviders))
+	}
+	for _, p := range catalog.ConfiguredProviders {
+		floor, known := minimum[p.Type]
+		if !known || p.ID != "test-"+p.Type || p.MinimumTTLSeconds != floor || p.MaximumTTLSeconds != 3600 || !p.Ready {
+			t.Errorf("unexpected %s interval %d..%d, want %d..3600", p.Type, p.MinimumTTLSeconds, p.MaximumTTLSeconds, floor)
+		}
+		delete(minimum, p.Type)
+		for _, seconds := range []int{floor - 1, floor, 3600, 3601} {
+			req := map[string]any{"provider": p.ID, "role": "reader", "ttl_seconds": seconds}
+			code, body := secretsReq(t, h, http.MethodPost, "/api/v1/secrets/leases/preview", tok, req)
+			if seconds < floor || seconds > 3600 {
+				want := http.StatusUnprocessableEntity
+				if seconds == 0 {
+					want = http.StatusBadRequest
+				}
+				if code != want {
+					t.Errorf("%s at %d seconds returned HTTP %d, want %d", p.Type, seconds, code, want)
+				}
+				continue
+			}
+			var preview servedDynamicLeasePreview
+			if code != http.StatusOK || json.Unmarshal(body, &preview) != nil || !preview.Ready || !preview.EffectFree || preview.EffectiveTTLSeconds != int64(seconds) {
+				t.Errorf("%s at %d seconds did not preview the exact lifetime, HTTP %d", p.Type, seconds, code)
+			}
+		}
+	}
+	backend.mu.Lock()
+	defer backend.mu.Unlock()
+	if len(minimum) != 0 || backend.n != 0 {
+		t.Fatalf("missing provider types %v or preview created %d credentials", minimum, backend.n)
+	}
 }
 
 // TestServedDynamicSecretCatalogAndPreviewBindTheExactRuntimeConfiguration is
@@ -149,6 +203,22 @@ func TestServedDynamicSecretCatalogAndPreviewBindTheExactRuntimeConfiguration(t 
 		t.Fatalf("configured providers = %+v", catalog.ConfiguredProviders)
 	}
 	configured := catalog.ConfiguredProviders[0]
+	if configured.StaticRotationRoles == nil || len(configured.StaticRotationRoles) != 0 {
+		t.Fatalf("lease-only provider must explicitly report an empty set of static rotation roles, got %#v", configured.StaticRotationRoles)
+	}
+	var listed bool
+	for _, p := range catalog.SupportedProviders {
+		if p.Type == "postgresql" {
+			for _, field := range p.Requirements {
+				if field.Key == "allow_static_rotation" && !field.Required {
+					listed = true
+				}
+			}
+		}
+	}
+	if !listed {
+		t.Fatal("PostgreSQL setup must explain the optional host-side permission for stored rotations")
+	}
 	if configured.ID != "payments-db" || configured.Type != "postgresql" ||
 		configured.MaximumTTLSeconds != 3600 || !configured.Ready || configured.ConfigurationRevision == "" ||
 		len(configured.AllowedRoles) != 2 || configured.AllowedRoles[0] != "readonly-reporting" {

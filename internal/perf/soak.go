@@ -55,6 +55,8 @@ type SoakSample struct {
 	// SlowestIssuance records one completed request. Work on other goroutines
 	// can overlap its wall time, including the durable projection consumer.
 	SlowestIssuance IssuanceRequest `json:"slowest_issuance,omitzero"`
+	// Host is what the machine did during the measured requests. Recorded, never judged.
+	Host *HostPressure `json:"host,omitempty"`
 }
 
 // SoakThresholds is the committed soak contract: the ceiling each metric may not

@@ -26,7 +26,7 @@ var NativeConnectorNames = []string{
 	"netscaler", "a10", "kemp", "cisco", "fortigate", "paloalto",
 	"postfix", "traefik", "aws-acm", "azure-keyvault",
 	"gcp-certificate-manager", "java-keystore", "postgresql", "mysql",
-	"rabbitmq", "elasticsearch", "tomcat",
+	"rabbitmq", "elasticsearch", "tomcat", "files",
 }
 
 // Connectors is operator-owned policy for native deployment integrations.

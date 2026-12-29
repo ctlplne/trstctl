@@ -7,11 +7,13 @@ package main
 import (
 	"bytes"
 	"flag"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/crypto/kmswrap"
 )
@@ -19,12 +21,20 @@ import (
 const (
 	asSignerEnv = "TRSTCTL_SIGNER_TEST_AS_SIGNER"
 	pidFileEnv  = "TRSTCTL_SIGNER_TEST_PIDFILE"
+	// echoAdapterEnv makes the adapter child return its input, in place of a KMS.
+	echoAdapterEnv = "TRSTCTL_SIGNER_TEST_ECHO_ADAPTER"
 )
 
 // TestMain lets this test binary run as the signer's own executable: when the
 // signer re-runs itself as the KMS wrap adapter, the child is this binary, and
 // it records its process ID before entering the real main.
 func TestMain(m *testing.M) {
+	if os.Getenv(echoAdapterEnv) == "1" && len(os.Args) > 1 && os.Args[1] == kmswrap.AdapterSubcommand {
+		if _, err := io.Copy(os.Stdout, os.Stdin); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if os.Getenv(asSignerEnv) == "1" && len(os.Args) > 1 && os.Args[1] == kmswrap.AdapterSubcommand {
 		if path := os.Getenv(pidFileEnv); path != "" {
 			_ = os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0o600) // #nosec G703,G304 -- the test reads or writes only a path under its own t.TempDir (CWE-22)
@@ -88,5 +98,32 @@ func TestSignerRunsItsKMSWrapAdapterInAnotherProcess(t *testing.T) {
 	pid, err := strconv.Atoi(string(raw))
 	if err != nil || pid <= 0 || pid == os.Getpid() {
 		t.Fatalf("adapter pid %q, signer pid %d: want a different process", raw, os.Getpid())
+	}
+}
+
+// After a move into KMS custody the operator starts the signer with the flags
+// the message names. It names a wrap command only when the move used one.
+func TestRewrapNamesTheFlagsTheSignerNeeds(t *testing.T) {
+	t.Setenv(echoAdapterEnv, "1")
+	helper := filepath.Join(t.TempDir(), "vendor-wrap")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\ncat\n"), 0o700); err != nil { // #nosec G306 -- the test's own helper script (CWE-732)
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct{ command, want string }{
+		"built-in adapter": {"", "start the signer with --kms-provider and --kms-key-ref and without --kek"},
+		"custom helper":    {helper, "start the signer with --kms-provider, --kms-key-ref and --kms-wrap-command and without --kek"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			keystore, kekFile := filepath.Join(dir, "keys"), filepath.Join(dir, "kek.bin")
+			c0032Store(t, keystore, kekFile)
+			var out bytes.Buffer
+			if err := runRewrapKeystore(keystore, kekFile, "", "awskms", "key-1", tc.command, 30*time.Second, &out); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), tc.want) {
+				t.Fatalf("message = %q, want %q", out.String(), tc.want)
+			}
+		})
 	}
 }

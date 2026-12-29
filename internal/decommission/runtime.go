@@ -25,7 +25,7 @@ type RuntimeConfig struct {
 // the API options factory are mounted by the Core family attach seam. Mounting
 // only the outbox factory was AUD-2/AUD-3:
 // the handler had no producer and the retirement checklist had no source, so a
-// licensed deployment logged "attached" and could neither start re-protection
+// deployment logged "attached" and could neither start re-protection
 // nor answer the checklist.
 type Runtime struct {
 	Store                     *decstore.Repo

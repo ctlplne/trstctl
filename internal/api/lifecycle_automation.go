@@ -15,6 +15,9 @@ import (
 // several unrelated endpoints.
 type LifecycleAutomationPlanProvider interface {
 	LifecycleAutomationPlan(context.Context, string, time.Time) (LifecycleAutomationPlan, error)
+	// LifecycleAutomationItem is the plan's entry for one identity. The plan itself ends
+	// with the first 500 that expire.
+	LifecycleAutomationItem(ctx context.Context, tenantID, identityID string, at time.Time) (*LifecycleAutomationItem, error)
 }
 
 type LifecycleAutomationPlan struct {
@@ -47,9 +50,14 @@ type LifecycleAutomationScheduler struct {
 }
 
 type LifecycleAutomationSummary struct {
-	Monitored        int `json:"monitored"`
-	DueNow           int `json:"due_now"`
-	RenewalFailed    int `json:"renewal_failed"`
+	Monitored     int `json:"monitored"`
+	DueNow        int `json:"due_now"`
+	RenewalFailed int `json:"renewal_failed"`
+	// InstallationsUnconfirmed counts sites whose installed certificate no check has
+	// found, other than those already counted as a failed renewal.
+	InstallationsUnconfirmed int `json:"installations_unconfirmed"`
+	// DeliveriesFailed counts certificates that never reached their destination.
+	DeliveriesFailed int `json:"deliveries_failed"`
 	OutboxPending    int `json:"outbox_pending"`
 	OutboxProcessing int `json:"outbox_processing"`
 	OutboxFailed     int `json:"outbox_failed"`
@@ -70,6 +78,17 @@ type LifecycleAutomationItem struct {
 	LatestRunStatus string     `json:"latest_run_status,omitempty"`
 	RollbackRef     string     `json:"rollback_ref,omitempty"`
 	Blockers        []string   `json:"blockers"`
+	// PlannedRenewalAt is when the scheduler renews, and PlannedRenewalBecause where that
+	// time comes from. NextAttemptAt is the earliest next try after a failed renewal.
+	PlannedRenewalAt      *time.Time `json:"planned_renewal_at,omitempty"`
+	PlannedRenewalBecause string     `json:"planned_renewal_because,omitempty"`
+	NextAttemptAt         *time.Time `json:"next_attempt_at,omitempty"`
+	// RuleName and RuleEndsAt name the identity's certificate rule when it has an end date.
+	// RuleEndsBeforeRenewal is true when that date comes before the next renewal, which the
+	// rule would then refuse.
+	RuleName              string     `json:"rule_name,omitempty"`
+	RuleEndsAt            *time.Time `json:"rule_ends_at,omitempty"`
+	RuleEndsBeforeRenewal bool       `json:"rule_ends_before_renewal,omitempty"`
 }
 
 type LifecycleAutomationControl struct {

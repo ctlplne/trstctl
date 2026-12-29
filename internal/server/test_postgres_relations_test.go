@@ -17,6 +17,12 @@ import (
 // burns I/O on each new test. Under the same exclusive locks, an empty heap
 // without an owned sequence or TRUNCATE trigger is already in its reset state.
 func resetServerTestRelations(ctx context.Context, tx pgx.Tx, roots string) error {
+	return resetFixtureRelations(ctx, tx, roots, false)
+}
+
+// Only the package's disposable database opts into all tenant tables. A
+// targeted reset of a named fixture must stay within that table's closure.
+func resetFixtureRelations(ctx context.Context, tx pgx.Tx, roots string, allTenantTables bool) error {
 	names := strings.Split(roots, ",")
 	for i := range names {
 		names[i] = strings.TrimSpace(names[i])
@@ -30,11 +36,17 @@ func resetServerTestRelations(ctx context.Context, tx pgx.Tx, roots string) erro
 		UNION ALL SELECT inhparent,inhrelid FROM pg_inherits
 	), covered(id) AS (
 		SELECT name::regclass::oid FROM unnest($1::text[]) AS roots(name)
+		UNION
+		SELECT c.oid FROM pg_class c
+		JOIN pg_namespace n ON n.oid=c.relnamespace
+		JOIN pg_attribute a ON a.attrelid=c.oid
+		WHERE $2 AND n.nspname IN ('public','trstctl_recovery') AND c.relkind IN ('r','p')
+		AND a.attname='tenant_id' AND a.attnum>0 AND NOT a.attisdropped
 		UNION SELECT edges.child FROM covered JOIN edges ON edges.parent=covered.id
 	)
 	SELECT array_agg(c.oid ORDER BY c.oid),
 		string_agg(format('%I.%I',n.nspname,c.relname),',' ORDER BY c.oid)
-	FROM covered JOIN pg_class c ON c.oid=covered.id JOIN pg_namespace n ON n.oid=c.relnamespace`, names).Scan(&ids, &locks)
+	FROM covered JOIN pg_class c ON c.oid=covered.id JOIN pg_namespace n ON n.oid=c.relnamespace`, names, allTenantTables).Scan(&ids, &locks)
 	if err != nil {
 		return fmt.Errorf("resolve fixture tables: %w", err)
 	}

@@ -107,10 +107,58 @@ func TestDeployRollsBackAllFilesOnReloadFailure(t *testing.T) {
 	if !strings.Contains(err.Error(), "rollback") {
 		t.Fatalf("deploy error = %q, want rollback context", err)
 	}
+	assertExecs(t, base.Execs(), "postfix check", "doveconf -n", "postfix reload", "doveadm reload", "postfix reload", "doveadm reload")
+	if !strings.Contains(err.Error(), "rollback failed") {
+		t.Fatalf("second reload failure must remain visible, got %v", err)
+	}
 	assertFile(t, base, "/etc/postfix/certs/server.pem", mailCertA)
 	assertFile(t, base, "/etc/postfix/certs/server.key", mailKeyA)
 	assertFile(t, base, "/etc/dovecot/certs/server.pem", mailCertA)
 	assertFile(t, base, "/etc/dovecot/certs/server.key", mailKeyA)
+}
+
+type mailRuntime struct {
+	*connector.MemoryOps
+	served   map[string][]byte
+	failOnce bool
+}
+
+func (m *mailRuntime) Exec(name string, args []string) error {
+	if err := m.MemoryOps.Exec(name, args); err != nil {
+		return err
+	}
+	if len(args) != 1 || args[0] != "reload" {
+		return nil
+	}
+	daemon := name
+	if name == "doveadm" {
+		daemon = "dovecot"
+	}
+	cert, ok := m.File("/etc/" + daemon + "/certs/server.pem")
+	if !ok {
+		return errors.New("certificate missing")
+	}
+	m.served[daemon] = cert
+	if name == "doveadm" && m.failOnce {
+		m.failOnce = false
+		return errors.New("reload acknowledgement lost")
+	}
+	return nil
+}
+func TestReloadAfterRestoreRevertsBothRunningServices(t *testing.T) {
+	base := connector.NewMemoryOps()
+	seedMailFiles(t, base, mailCertA, mailKeyA)
+	ops := &mailRuntime{MemoryOps: base, served: map[string][]byte{}, failOnce: true}
+	_, err := connector.Run(context.Background(), postfix.New(testConfig()), ops, connector.NewDeployment("mail/edge", mailCertB, mailKeyB))
+	if err == nil || !strings.Contains(err.Error(), "rollback complete") {
+		t.Fatalf("must report original failure and verified restore actions: %v", err)
+	}
+	for _, name := range []string{"postfix", "dovecot"} {
+		if !bytes.Equal(ops.served[name], mailCertA) {
+			t.Errorf("%s still serving rejected certificate", name)
+		}
+	}
+	assertExecs(t, base.Execs(), "postfix check", "doveconf -n", "postfix reload", "doveadm reload", "postfix reload", "doveadm reload")
 }
 
 func TestValidateCommandRejectsInjection(t *testing.T) {

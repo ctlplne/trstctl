@@ -65,6 +65,8 @@ type Installed struct {
 	// is uploaded-but-not-bound: it looks like success from every angle except
 	// the client's.
 	Bound bool
+	// Key says where the key of the binding lives, for a family that reads it.
+	Key *KeyReading `json:",omitempty"`
 }
 
 // ErrReadbackUnsupported is returned when a family cannot report installed state.

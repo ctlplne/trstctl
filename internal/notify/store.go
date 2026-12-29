@@ -151,11 +151,17 @@ func (r *StoreChannelResolver) SetHTTPClient(c HTTPDoer) {
 	r.skipEndpointValidation = true
 }
 
+// WorkspaceChannelBinding uses the persisted revision, never a URL or a
+// credential reference. Both admission and delivery read the projected row.
+func WorkspaceChannelBinding(ch store.NotificationChannel) string {
+	return "tenant:" + ch.UpdatedAt.UTC().Format(time.RFC3339Nano)
+}
+
 // ResolveNotificationChannels returns enabled tenant-authored channels matching
 // names. When names is empty it returns every enabled tenant-authored channel.
-func (r *StoreChannelResolver) ResolveNotificationChannels(ctx context.Context, tenantID string, names []string) ([]Notifier, error) {
+func (r *StoreChannelResolver) ResolveNotificationChannels(ctx context.Context, tenantID string, names []string) (ChannelSelection, error) {
 	if r == nil || r.store == nil || strings.TrimSpace(tenantID) == "" {
-		return nil, nil
+		return ChannelSelection{}, nil
 	}
 	wanted := make(map[string]bool, len(names))
 	for _, name := range names {
@@ -172,25 +178,27 @@ func (r *StoreChannelResolver) ResolveNotificationChannels(ctx context.Context, 
 			ch, err = r.store.GetNotificationChannel(ctx, tenantID, id)
 			if err != nil {
 				if store.IsNotFound(err) {
-					return nil, nil
+					return ChannelSelection{}, nil
 				}
-				return nil, err
+				return ChannelSelection{}, err
 			}
 			rows = []store.NotificationChannel{ch}
 		}
 	} else {
 		rows, err = r.store.ListNotificationChannels(ctx, tenantID)
 		if err != nil {
-			return nil, err
+			return ChannelSelection{}, err
 		}
 	}
+	selection := ChannelSelection{Overrides: make(map[string]string, len(rows))}
 	out := make([]Notifier, 0, len(rows))
 	for _, ch := range rows {
 		id := normalizeChannelName(ch.ID)
-		if id == "" || !ch.Enabled || strings.TrimSpace(ch.EndpointURL) == "" {
+		if id == "" || (len(wanted) > 0 && !wanted[id]) {
 			continue
 		}
-		if len(wanted) > 0 && !wanted[id] {
+		selection.Overrides[id] = WorkspaceChannelBinding(ch)
+		if !ch.Enabled || strings.TrimSpace(ch.EndpointURL) == "" {
 			continue
 		}
 		if len(ch.EndpointURLSealed) > 0 {
@@ -218,7 +226,8 @@ func (r *StoreChannelResolver) ResolveNotificationChannels(ctx context.Context, 
 			skipEndpointValidation: r.skipEndpointValidation,
 		})
 	}
-	return out, nil
+	selection.Channels = out
+	return selection, nil
 }
 
 // build resolves the row's credential and hands the row to the family factory.
@@ -309,7 +318,7 @@ func (c tenantHTTPChannel) Notify(ctx context.Context, alert Alert) error {
 	defer func() { _ = resp.Body.Close() }()
 	_ = secret.DrainBounded(resp.Body, 1024)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("tenant channel %q: endpoint returned HTTP %d", c.id, resp.StatusCode)
+		return &StatusRefusal{Channel: c.id, Status: resp.StatusCode}
 	}
 	return nil
 }
@@ -384,10 +393,16 @@ func NewStoreDeliveryReceiptLedger(s *store.Store, log *events.Log) *StoreDelive
 }
 
 // HasNotificationDelivery returns true only when the deterministic receipt has
-// the exact receiver-command binding supplied by the current outbox message.
+// the exact receiver-command binding supplied by the current outbox message. It
+// fails when the receipt of this message could not be recorded after the send.
 func (l *StoreDeliveryReceiptLedger) HasNotificationDelivery(ctx context.Context, want NotificationDeliveryReceipt) (bool, error) {
 	if l == nil || l.store == nil {
 		return false, nil
+	}
+	if err := store.ValidateNotificationDeliveryRouting(store.NotificationDeliveryReceipt{Destination: want.Destination, Channel: want.Channel,
+		RoutingSource: want.RoutingSource, RoutingPolicyID: want.RoutingPolicyID, RoutingPolicyScope: want.RoutingPolicyScope,
+		RoutingPolicyDigest: want.RoutingPolicyDigest}); err != nil {
+		return false, err
 	}
 	got, err := l.store.GetNotificationDeliveryReceipt(ctx, want.TenantID, want.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -415,11 +430,12 @@ func (l *StoreDeliveryReceiptLedger) RecordNotificationDelivery(ctx context.Cont
 	if l.log == nil || l.projector == nil {
 		return fmt.Errorf("notify: delivery receipt ledger requires event log and projector")
 	}
+	routing, refinedRouting := projections.RecordedRoutingSource(rec.RoutingSource)
 	payload, err := json.Marshal(projections.NotificationDeliveryRecorded{
 		ID: rec.ID, Destination: rec.Destination,
 		NotificationKeyDigest: rec.NotificationKeyDigest, PayloadDigest: rec.PayloadDigest,
 		Channel: rec.Channel, OutboxRef: projections.EventOutboxRefOf(rec.TenantID, rec.OutboxID), Attempts: rec.Attempts,
-		DeliveredAt: rec.DeliveredAt, RoutingSource: rec.RoutingSource,
+		DeliveredAt: rec.DeliveredAt, RoutingSource: routing, RefinedRoutingSource: refinedRouting,
 		RoutingPolicyID: rec.RoutingPolicyID, RoutingPolicyScope: rec.RoutingPolicyScope,
 		RoutingPolicyDigest: rec.RoutingPolicyDigest,
 	})

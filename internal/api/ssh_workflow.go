@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/attest"
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
@@ -55,12 +56,38 @@ func WithSSHWorkflow(svc SSHWorkflowService) Option {
 }
 
 type SSHStatus struct {
-	Served       bool     `json:"served"`
-	TenantID     string   `json:"tenant_id"`
-	AuthorityKey string   `json:"authority_key,omitempty"`
-	KRLVersion   uint64   `json:"krl_version"`
-	RevokedCount int      `json:"revoked_count"`
-	Attestors    []string `json:"attestors,omitempty"`
+	HostPrincipalsConfigured bool   `json:"host_principals_configured"`
+	UserPrincipalsConfigured bool   `json:"user_principals_configured"`
+	Served                   bool   `json:"served"`
+	TenantID                 string `json:"tenant_id"`
+	// HostPrincipals and UserPrincipals are the names a certificate may carry.
+	// Only a caller who may issue certificates is told them.
+	HostPrincipals []string `json:"host_principals,omitempty"`
+	UserPrincipals []string `json:"user_principals,omitempty"`
+	AuthorityKey   string   `json:"authority_key,omitempty"`
+	KRLVersion     uint64   `json:"krl_version"`
+	RevokedCount   int      `json:"revoked_count"`
+	Attestors      []string `json:"attestors,omitempty"`
+	// Reach is set only in the answer to a revocation: which hosts hold the
+	// list that carries it.
+	Reach *SSHRevocationReach `json:"revocation_reach,omitempty"`
+}
+
+// SSHRevocationReach says where a revocation is enforced. A host refuses a
+// revoked SSH certificate only once it holds the revocation list that names
+// it; trstctl ends the certificate here at once, but the hosts load the list
+// on their own. Hosts are the enrolled host agents that report their list.
+type SSHRevocationReach struct {
+	ListVersion uint64 `json:"list_version"`
+	// HostsWithList counts the hosts whose list is the served one.
+	HostsWithList int `json:"hosts_with_list"`
+	// HostsWithoutList names the hosts that do not have it yet, at most 50.
+	HostsWithoutList []string `json:"hosts_without_list"`
+	// NoAgentKeepsList is true when no host agent reports a list: every host
+	// has to fetch it itself.
+	NoAgentKeepsList bool `json:"no_agent_keeps_list"`
+	// FetchCommand fetches the list on a host that does not have it.
+	FetchCommand string `json:"fetch_command,omitempty"`
 }
 
 type SSHTrustRolloutRequest struct {
@@ -467,7 +494,16 @@ func (a *API) getSSHStatus(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, status)
+	a.writeJSON(w, http.StatusOK, sshStatusFor(r.Context(), tenantID, status))
+}
+
+// sshStatusFor leaves the names that a certificate may carry to callers who may issue one.
+func sshStatusFor(ctx context.Context, tenantID string, status SSHStatus) SSHStatus {
+	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+	if !principal.Can(authz.CertsAttest, authz.Scope{TenantID: tenantID}) {
+		status.HostPrincipals, status.UserPrincipals = nil, nil
+	}
+	return status
 }
 
 func (a *API) previewSSHCertificate(w http.ResponseWriter, r *http.Request) {
@@ -483,6 +519,10 @@ func (a *API) previewSSHCertificate(w http.ResponseWriter, r *http.Request) {
 	var req SSHCertificateRequest
 	if err := decodeJSON(r, &req); err != nil {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
+		return
+	}
+	if err := CheckSSHUserRules(r.Context(), a.sshUserRules, req); err != nil {
+		a.writeError(w, err)
 		return
 	}
 	preview, err := a.sshWorkflow.PreviewSSHCertificate(r.Context(), tenantID, req)
@@ -506,6 +546,9 @@ func (a *API) issueSSHCertificate(w http.ResponseWriter, r *http.Request) {
 		var req SSHCertificateRequest
 		if err := decodeJSON(r, &req); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		if err := CheckSSHUserRules(ctx, a.sshUserRules, req); err != nil {
+			return 0, nil, err
 		}
 		out, err := a.sshWorkflow.IssueSSHCertificate(ctx, tenantID, idempotencyKey, req)
 		return http.StatusCreated, out, err
@@ -599,7 +642,7 @@ func (a *API) revokeSSHCertificate(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		out, err := a.sshWorkflow.RevokeSSHCertificate(ctx, tenantID, idempotencyKey, req)
-		return http.StatusOK, out, err
+		return http.StatusOK, sshStatusFor(ctx, tenantID, out), err
 	})
 }
 

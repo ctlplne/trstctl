@@ -108,7 +108,7 @@ func serverTestProviderPostgresDSN(t *testing.T) string {
 		}
 		port := freeTCPPort(t)
 		password := uuid.NewString()
-		db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+		db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 			Version(embeddedpostgres.V16).
 			Username("postgres").Password(password).Database("postgres").
 			Port(uint32(port)).ConnectionHost("127.0.0.1"). // #nosec G115 -- test port is bounded by TCP listener
@@ -233,7 +233,7 @@ func serverTestPostgres(t *testing.T) (dsn, binaries string) {
 			Mode:    config.PostgresBundled,
 			DataDir: dir,
 			Port:    freeTCPPort(t),
-		}, nil)
+		}, map[string]string{"fsync": "off", "full_page_writes": "off"}) // the data lives as long as this test run
 		if err != nil {
 			_ = os.RemoveAll(dir)
 			serverTestPG.dir = ""
@@ -297,6 +297,45 @@ func newServerTestStore(t *testing.T, options ...store.OpenOption) *store.Store 
 	return st
 }
 
+func TestServerTestResetClearsOnlyPriorSCEPFixtures(t *testing.T) {
+	st := newServerTestStore(t)
+	nonce := "fixture-replay-check"
+	expires := time.Now().UTC().Add(time.Minute)
+	claim := func(want bool) {
+		t.Helper()
+		claimed, err := st.ConsumeMDMSCEPNonce(t.Context(), servedTestTenant, nonce, expires)
+		if err != nil || claimed != want {
+			t.Fatalf("SCEP fixture claim=%v want %v err=%v", claimed, want, err)
+		}
+	}
+	// Two requests in one installation must still reject the replay.
+	claim(true)
+	claim(false)
+	// A new test represents an independent installation.
+	resetServerTestStore(t, st)
+	claim(true)
+	claim(false)
+}
+
+func TestServerTestResetClearsProfileEditApprovals(t *testing.T) {
+	st := newServerTestStore(t)
+	now := time.Now().UTC()
+	err := st.WithTenant(t.Context(), servedTestTenant, func(tx pgx.Tx) error {
+		return st.ApplyProfileEditApprovalRequestedTx(t.Context(), tx, store.ProfileEditApproval{
+			TenantID: servedTestTenant, ID: uuid.NewString(), Name: "fixture", Requester: "fixture-writer",
+			RequiredApprovals: 1, ExpectedActiveVersion: 1, CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resetServerTestStore(t, st)
+	rows, err := st.ListProfileEditApprovals(t.Context(), servedTestTenant)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("profile approval rows after fixture reset = %d, error %v", len(rows), err)
+	}
+}
+
 func TestServerTestResetClearsPAMSessionApprovalLinks(t *testing.T) {
 	st := newServerTestStore(t)
 	ctx := context.Background()
@@ -356,6 +395,43 @@ func TestCR016ServerTestResetClearsCertificateBindings(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("reset retained %d live certificate bindings from the previous served test", count)
 	}
+}
+
+func TestServerTestResetClearsSwitchingImports(t *testing.T) {
+	st := newServerTestStore(t)
+	ctx := t.Context()
+	id := uuid.NewString()
+	err := st.WithTenant(ctx, servedTestTenant, func(tx pgx.Tx) error {
+		imp := store.SwitchingImport{
+			ID: id, Name: "fixture import", Format: "csv", PreviewDigest: "fixture",
+			RowsTotal: 1, Counts: map[string]int{"unparseable": 1}, GapCounts: map[string]int{},
+			CreatedBy: "fixture-writer", CreatedAt: time.Now().UTC(),
+		}
+		if err := st.ApplySwitchingImportStartedTx(ctx, tx, servedTestTenant, imp, 1); err != nil {
+			return err
+		}
+		return st.ApplySwitchingImportRowsRecordedTx(ctx, tx, servedTestTenant, id, []store.SwitchingImportRow{{Row: 1, Outcome: "unparseable"}}, 2)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int) {
+		t.Helper()
+		imports, err := st.ListSwitchingImports(ctx, servedTestTenant, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := st.ListSwitchingImportRows(ctx, servedTestTenant, id, "", "", 0, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(imports) != want || len(rows) != want {
+			t.Fatalf("fixture imports=%d rows=%d, want %d of each", len(imports), len(rows), want)
+		}
+	}
+	check(1)
+	resetServerTestStore(t, st)
+	check(0)
 }
 
 func TestServerTestResetClearsSecretProjects(t *testing.T) {
@@ -447,24 +523,25 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	const roots = `trstctl_recovery.event_ingress_journal,
-		          trstctl_recovery.restore_activity_tokens, trstctl_recovery.restore_markers,
-		          tenants, projection_tenant_quarantines, projection_applied_event_receipts, browser_sessions, idempotency_keys, outbox, external_observers, external_observations, rate_limits, deployment_kek_domain,
+		          trstctl_recovery.restore_activity_tokens, trstctl_recovery.restore_markers, trstctl_recovery.restore_notices,
+		          installation_identity, tenants, projection_tenant_quarantines, projection_applied_event_receipts, browser_sessions, idempotency_keys, outbox, external_observers, external_observations, rate_limits, deployment_kek_domain,
 		          windows_local_account_scans, windows_local_account_rotations,
 		          slack_installs, slack_user_links, slack_approval_messages, slack_one_time_codes,
 		          access_bundles, access_bundle_runs, access_bundle_activity,
 		          owners, issuers, identities, identity_transitions, deployment_target_revisions, deployment_targets,
 		          application_catalog_reviews, cbom_tls_coverage,
-		          agents, agent_certificate_bindings, agent_cert_revocations, agent_role_grants, kmip_clients, agent_removal_commands, agent_bootstrap_tokens, kubernetes_controller_posture, kubernetes_cluster_controllers, ssh_trust_fleet_hosts, ssh_trust_fleet_rollouts, kubernetes_trust_rollout_clusters, kubernetes_trust_rollouts, audit_anchors, tsa_certificates, policy_bindings, tenant_members, attestations, api_tokens, api_token_revocation_commands, oidc_session_locators, oidc_logout_receipts, certificates, acme_upstream_ari, certificate_metadata_watermarks, certificate_metadata_receipts,
+		          agents, agent_certificate_bindings, agent_cert_revocations, agent_role_grants, kmip_clients, agent_removal_commands, agent_bootstrap_tokens, kubernetes_controller_posture, kubernetes_cluster_controllers, ssh_trust_fleet_hosts, ssh_trust_fleet_rollouts, kubernetes_trust_rollout_clusters, kubernetes_trust_rollouts, audit_anchors, tsa_certificates, policy_bindings, tenant_members, attestations, api_tokens, api_token_revocation_commands, oidc_session_locators, oidc_logout_receipts, oidc_prelogin_states, certificates, acme_upstream_ari, certificate_metadata_watermarks, certificate_metadata_receipts,
 		          identity_terminal_commands, identity_terminal_receipts,
-		          migration_runs, ca_authorities, ca_key_ceremonies, ca_ceremony_approvals, ca_ceremony_cancel_commands, ca_ceremony_effect_commands,
+		          migration_runs, switching_imports, ca_authorities, ca_key_ceremonies, ca_ceremony_approvals, ca_ceremony_cancel_commands, ca_ceremony_effect_commands,
 		          certificate_revocation_authority_commands, certificate_revocation_authority_fences,
 		          ca_issued_certs, ca_crls, ca_crl_parts, ca_ocsp_responders, ssh_keys, ct_watched_domains, ct_log_checkpoints,
-		          crypto_assets, credentials, audit_checkpoints, certificate_profiles,
+		          crypto_assets, credentials, audit_checkpoints, certificate_profiles, profile_edit_approvals,
 		          secret_sync_workload_identity_sources, workload_attester_trust_sources, workload_attester_trust_commands, workload_attester_trust_receipts,
 		          discovery_segments, discovery_sources, discovery_schedules, discovery_runs, discovery_findings,
 		          revocation_endpoint_health, tenant_control_plane_keygen, tenant_acme_caa_policy, tenant_single_operator, install_state, setup_secrets, local_credentials, local_signin_attempts, tenant_provider_permissions,
+		          tenant_member_upsert_commands, tenant_member_offboard_commands, tenant_custom_roles,
 		          tenant_setup_preferences, tenant_local_signin_policy, webauthn_challenges, local_passkey_accounts, local_passkeys, local_passkey_revocations,
-		          notification_channels, notification_reads, notification_threshold_deliveries, notification_test_operations,
+		          notification_channels, notification_reads, notification_responses, expiry_interim_responders, notification_threshold_deliveries, notification_test_operations,
 		          notification_delivery_receipts, notification_routing_policies,
 		          endpoint_verifications, connector_delivery_receipts, lifecycle_rotation_runs, remediation_playbook_runs,
 		          outbox_reconciliation_conflicts, incident_executions, incident_fleet_reissuance_runs,
@@ -485,7 +562,7 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 		          enrollment_diagnostic_observations, enrollment_diagnostics,
 		          acme_dns01_provider_configs,
 		          audit_feed_deliveries, audit_feed_destinations,
-		          mdm_scep_policies, mdm_poll_schedules, mdm_device_correlations, agent_upgrade_campaigns,
+		          mdm_scep_policies, mdm_scep_nonce_fences, mdm_poll_schedules, mdm_device_correlations, agent_upgrade_campaigns,
 		          provider_breakglass_grants, provider_tenants, provider_operator_delegations, provider_suspend_commands,
 		          provider_tenant_quotas, provider_usage_coverage, provider_usage_meters, provider_billing_companies,
 		          provider_billing_sync_pushes, provider_psa_tickets, provider_rmm_devices, provider_doc_records,
@@ -496,7 +573,7 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 	err := pgx.BeginFunc(ctx, st.SystemPool(), func(tx pgx.Tx) error {
 		observe = watchFixtureReset(ctx, st.SystemPool(), tx.Conn().PgConn().PID(), 5*time.Second)
 		step = "reset tables"
-		if err := resetServerTestRelations(ctx, tx, roots); err != nil {
+		if err := resetFixtureRelations(ctx, tx, roots, true); err != nil {
 			return err
 		}
 		step = "commit transaction"
@@ -510,16 +587,11 @@ func resetServerTestStore(t *testing.T, st *store.Store) {
 	if err != nil {
 		t.Fatalf("reset shared server postgres (%s) after %v: %v", step, time.Since(start).Round(time.Millisecond), err)
 	}
-	if _, err := st.SystemPool().Exec(ctx,
-		`UPDATE projection_checkpoint
-		    SET applied_seq = 0, failed_seq = NULL, last_error = NULL,
-		        failed_at = NULL, breakglass_issue_checked_through = NULL,
-		        breakglass_authority_checked_through = NULL,
-		        legacy_managed_ca_inventory_checked_through = 0,
-		        external_issuer_checked_through = 0,
-		        key_origin_derivation_checked_through = 0,
-		        ca_reprotection_name_checked_through = NULL, updated_at = now()
-		  WHERE id = 1`); err != nil {
+	// The row of a new installation, whatever cursors later migrations add to it.
+	if _, err := st.SystemPool().Exec(ctx, `DELETE FROM projection_checkpoint`); err != nil {
+		t.Fatalf("reset projection checkpoint: %v", err)
+	}
+	if _, err := st.SystemPool().Exec(ctx, `INSERT INTO projection_checkpoint (id, applied_seq) VALUES (1, 0)`); err != nil {
 		t.Fatalf("reset projection checkpoint: %v", err)
 	}
 	if _, err := st.SystemPool().Exec(ctx, `UPDATE outbox_reconciliation_checkpoint SET reconciled_seq = 0, updated_at = now() WHERE id = 1`); err != nil {

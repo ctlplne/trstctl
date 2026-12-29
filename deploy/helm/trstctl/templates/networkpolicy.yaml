@@ -23,7 +23,9 @@ spec:
     {{- $ic := .Values.networkPolicy.ingress.ingressController }}
     {{- $sameNS := .Values.networkPolicy.ingress.sameNamespace }}
     {{- $extraNS := .Values.networkPolicy.allowedIngressNamespaces }}
-    {{- if or (and $ic $ic.enabled) $sameNS $extraNS }}
+    {{- $agentNS := "" }}
+    {{- with .Values.agentChannel }}{{- if .enabled }}{{- $agentNS = .inClusterNamespace }}{{- end }}{{- end }}
+    {{- if or (and $ic $ic.enabled) $sameNS $extraNS $agentNS }}
     - from:
         {{- if and $ic $ic.enabled }}
         # The ingress controller (namespace + pod label), not every pod.
@@ -43,11 +45,47 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ .name | quote }}
         {{- end }}
+        {{- if $agentNS }}
+        # Agents in this cluster enroll and request certificates at the API port.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $agentNS | quote }}
+        {{- end }}
       ports:
         - protocol: TCP
           port: 8443
     {{- end }}
-    {{- if and .Values.agentChannel.enabled (or (and $ic $ic.enabled) $sameNS $extraNS .Values.agentChannel.allowedCIDRs) }}
+    {{- $publication := false }}{{- $publicationCIDRs := list }}
+    {{- with .Values.publication }}{{- if .http.enabled }}{{- $publication = true }}{{- $publicationCIDRs = .http.allowedCIDRs }}{{- end }}{{- end }}
+    {{- if and $publication (or (and $ic $ic.enabled) $sameNS $extraNS $publicationCIDRs) }}
+    # Certificate status over plain HTTP: the peers admitted to the API port, and
+    # the configured client ranges. With neither, the rule is omitted (default deny).
+    - from:
+        {{- if and $ic $ic.enabled }}
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml $ic.namespaceLabels | nindent 14 }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $ic.podLabels | nindent 14 }}
+        {{- end }}
+        {{- if $sameNS }}
+        - podSelector: {}
+        {{- end }}
+        {{- range $extraNS }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .name | quote }}
+        {{- end }}
+        {{- range $publicationCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- end }}
+    {{- if and .Values.agentChannel.enabled (or (and $ic $ic.enabled) $sameNS $extraNS $agentNS .Values.agentChannel.allowedCIDRs) }}
     # Served agent steady-state mTLS gRPC channel (WIRE-004 / OPS-005): admit the agent
     # port (9443). Agents authenticate by mutual TLS (the agent CA is custodied in the
     # signer), so this rule controls L3/L4 reachability while mTLS controls identity. The
@@ -72,6 +110,11 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ .name | quote }}
+        {{- end }}
+        {{- if $agentNS }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $agentNS | quote }}
         {{- end }}
         {{- range .Values.agentChannel.allowedCIDRs }}
         - ipBlock:
@@ -105,6 +148,19 @@ spec:
             cidr: {{ . | quote }}
         {{- end }}
       {{- end }}
+    {{- with .Values.networkPolicy.egress.extra }}
+    # networkPolicy.egress.extra
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- if and (eq (include "trstctl.authorityUsed" .) "true") .Values.signer.authority.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "trstctl.authoritySelectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9450
+    {{- end }}
     {{- if eq .Values.signer.mode "isolated" }}
     # Isolated signer mTLS channel (AN-4 / SIGNER-005). Without this rule the
     # default-deny egress policy would render a valid-looking isolated topology

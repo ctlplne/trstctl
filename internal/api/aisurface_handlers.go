@@ -7,9 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -117,6 +120,14 @@ type mcpToolsResponse struct {
 	Descriptions map[string]string           `json:"descriptions,omitempty"`
 	Impact       map[string]mcpserver.Impact `json:"impact"`
 	ResultSchema json.RawMessage             `json:"result_schema,omitempty"`
+	// The members below appear only when the request names q, names, set,
+	// limit or schemas. Set names the set the answer was taken from, Total
+	// counts the matching tools before limit, and InputSchemas holds one JSON
+	// Schema per listed tool when schemas=true.
+	Set          string                     `json:"set,omitempty"`
+	Total        *int                       `json:"total,omitempty"`
+	Truncated    bool                       `json:"truncated,omitempty"`
+	InputSchemas map[string]json.RawMessage `json:"input_schemas,omitempty"`
 }
 
 // mcpCallRequest invokes one MCP tool (F78). Read tools use Subject. The guarded
@@ -125,18 +136,21 @@ type mcpToolsResponse struct {
 // REST-backed tools use path_params/query/body and are replayed through the served
 // HTTP router so normal route guards remain authoritative.
 type mcpCallRequest struct {
-	Subject    string `json:"subject"`
-	IdentityID string `json:"identity_id,omitempty"`
-	CSRPem     string `json:"csr_pem,omitempty"`
-	Reason     string `json:"reason,omitempty"`
+	// Set by the REST bridge after authorization. A tool argument can never
+	// select the tenant used to verify a returned privacy subject.
+	callerTenant string
+	Subject      string `json:"subject"`
+	IdentityID   string `json:"identity_id,omitempty"`
+	CSRPem       string `json:"csr_pem,omitempty"`
+	Reason       string `json:"reason,omitempty"`
 	// AuthorityID, TTLSeconds and PreviousSerial named a direct CA issuance the
 	// write tools no longer make; a call that still sends authority_id is refused
 	// with the replacement, so it cannot be mistaken for a gated issuance.
 	AuthorityID    string            `json:"authority_id,omitempty"`
 	TTLSeconds     int64             `json:"ttl_seconds,omitempty"`
 	PreviousSerial string            `json:"previous_serial,omitempty"`
-	PathParams     map[string]string `json:"path_params,omitempty"`
-	Query          map[string]string `json:"query,omitempty"`
+	PathParams     mcpPathArguments  `json:"path_params,omitempty"`
+	Query          mcpQueryArguments `json:"query,omitempty"`
 	Body           json.RawMessage   `json:"body,omitempty"`
 }
 
@@ -153,6 +167,7 @@ type mcpCallResponse struct {
 	// answer, the token could not read part of it, or the findings were truncated.
 	GeneratedAt time.Time           `json:"generated_at"`
 	Findings    []mcpserver.Finding `json:"findings"`
+	NextCursor  string              `json:"next_cursor,omitempty"`
 	Sufficient  *bool               `json:"sufficient,omitempty"`
 	Truncated   bool                `json:"truncated,omitempty"`
 	// Outcome, IdentityID and ApprovalRequestID report a certificate write: queued
@@ -340,7 +355,7 @@ func (a *API) aiQuery(w http.ResponseWriter, r *http.Request) {
 	for _, row := range res.Rows {
 		ev.Items = append(ev.Items, rca.EvidenceItem{
 			Citation: string(row.Surface) + "#" + recordID(row),
-			Summary:  aimodel.DefaultRedactor(rowSummary(row)),
+			Summary:  aimodel.LocalRedactor(rowSummary(row)),
 		})
 	}
 	var ans aiAnswer
@@ -405,7 +420,7 @@ func plannedAnswer(plan query.Plan, ev rca.Evidence, res *query.Result, owners m
 			ownerID := res.Rows[i].Columns["owner_id"]
 			if name, ok := owners[ownerID]; ok && ownerID != "" {
 				cites = append(cites, "owners#"+ownerID)
-				fmt.Fprintf(&b, " owner=[owners#%s] %s", ownerID, aimodel.DefaultRedactor(name))
+				fmt.Fprintf(&b, " owner=[owners#%s] %s", ownerID, aimodel.LocalRedactor(quotedName(name)))
 			} else {
 				b.WriteString(" owner=none recorded")
 			}
@@ -475,7 +490,15 @@ func (a *API) aiRCA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pipeline := rca.NewPipeline(engineQuery{engine: a.ai.be.Query, principal: principal, gate: a.aiSurfaceGate(r, principal)}, a.ai.be.Audit)
+	if answer, answered, err := a.deliveryFailureAnswer(r, principal, req); err != nil {
+		a.writeError(w, err)
+		return
+	} else if answered {
+		a.writeJSON(w, http.StatusOK, answer)
+		return
+	}
+
+	pipeline := rca.NewPipeline(engineQuery{engine: a.ai.be.Query, principal: principal, gate: a.aiSurfaceGate(r, principal)}, a.ai.be.Audit).Local()
 	synth := rca.NewSynthesizer(a.ai.be.Model)
 
 	ev, err := pipeline.Gather(r.Context(), principal.TenantID, req.Subject, req.Question)
@@ -489,10 +512,11 @@ func (a *API) aiRCA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.writeJSON(w, http.StatusOK, aiAnswer{
-		Text:       ans.Text,
-		Citations:  ans.Citations,
-		Sufficient: ans.Sufficient,
-		Grounded:   len(ans.Citations) > 0,
+		Text:           ans.Text,
+		Citations:      ans.Citations,
+		Sufficient:     ans.Sufficient,
+		Grounded:       len(ans.Citations) > 0,
+		ModelGenerated: ans.ModelGenerated,
 	})
 }
 
@@ -510,6 +534,11 @@ func (a *API) mcpTools(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
+	filter, err := parseMCPToolFilter(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	routes := a.routes()
 	srv := a.mcpServerFor(principal, routes, a.aiSurfaceGate(r, principal))
 	tools, readOnly, err := a.mcpVisibleTools(r, principal, srv, routes)
@@ -517,25 +546,129 @@ func (a *API) mcpTools(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	if filter.active {
+		tools = slices.DeleteFunc(tools, func(name string) bool { return !filter.keepsName(name) })
+	}
+	byOperation := make(map[string]route, len(routes))
+	for _, rt := range routes {
+		byOperation[rt.opID] = rt
+	}
 	descriptions := make(map[string]string, len(tools))
 	impact := make(map[string]mcpserver.Impact, len(tools))
 	for _, tool := range tools {
-		tier, known := srv.Impact(tool)
+		toolImpact, known := srv.Impact(tool)
 		if !known {
 			a.writeError(w, errStatus(http.StatusServiceUnavailable, "tool catalog unavailable"))
 			return
 		}
-		impact[tool] = tier
+		impact[tool] = toolImpact
 		descriptions[tool] = srv.Describe(tool)
+		if view, ok := mcpInventoryViews[tool]; ok {
+			descriptions[tool] += " " + view.usage
+		} else if rt, rest := srv.RESTTool(tool); rest {
+			if toolImpact == mcpserver.Read {
+				descriptions[tool] += a.mcpReadUsage(rt)
+			}
+			if !filter.schemas {
+				descriptions[tool] += a.mcpArguments(byOperation[rt.OperationID])
+			}
+			descriptions[tool] += mcpTokenLimit(rt.OperationID)
+		}
 	}
-	a.writeJSON(w, http.StatusOK, mcpToolsResponse{
+	resp := mcpToolsResponse{
 		Identity:     srv.Identity(),
 		ReadOnly:     readOnly,
 		Tools:        tools,
 		Descriptions: descriptions,
 		Impact:       impact,
 		ResultSchema: mcpserver.ResultSchema(),
-	})
+	}
+	if filter.active {
+		a.narrowMCPTools(&resp, srv, filter, byOperation)
+	}
+	if len(filter.words) > 0 && !a.auditMCPSearch(w, r, principal, len(resp.Tools)) {
+		return
+	}
+	a.writeJSON(w, http.StatusOK, resp)
+}
+
+// narrowMCPTools applies the text search and the limit to a listing whose
+// tools already passed the caller's permissions, then adds the input schemas.
+// Nothing here can add a tool the caller was not offered.
+func (a *API) narrowMCPTools(resp *mcpToolsResponse, srv *mcpserver.Server, filter mcpToolFilter, byOperation map[string]route) {
+	if len(filter.words) > 0 {
+		resp.Tools = slices.DeleteFunc(resp.Tools, func(name string) bool {
+			haystack := name + " " + resp.Descriptions[name]
+			if rt, ok := srv.RESTTool(name); ok {
+				haystack += " " + rt.Path
+			}
+			return !filter.keepsText(haystack)
+		})
+	}
+	total := len(resp.Tools)
+	resp.Set, resp.Total = filter.set(), &total
+	if filter.limit > 0 && total > filter.limit {
+		resp.Tools = resp.Tools[:filter.limit]
+		resp.Truncated = true
+	}
+	kept := make(map[string]bool, len(resp.Tools))
+	for _, name := range resp.Tools {
+		kept[name] = true
+	}
+	for name := range resp.Descriptions {
+		if !kept[name] {
+			delete(resp.Descriptions, name)
+			delete(resp.Impact, name)
+		}
+	}
+	if !filter.schemas {
+		return
+	}
+	resp.InputSchemas = make(map[string]json.RawMessage, len(resp.Tools))
+	for _, name := range resp.Tools {
+		if schema := a.mcpInputSchema(srv, name, byOperation); schema != nil {
+			resp.InputSchemas[name] = mustRawJSON(schema)
+		}
+	}
+}
+
+// mcpArguments lists what a REST-backed tool takes. Every tool shares one input
+// schema (path_params, query and body), so without this a caller learned a
+// required argument only from the refusal of a call without it.
+func (a *API) mcpArguments(rt route) string {
+	var args []string
+	add := func(name string, required bool, desc string, s *Schema) {
+		if required {
+			name += " (required)"
+		}
+		if constraint := a.mcpConstraints(s); constraint != "" {
+			if desc = strings.TrimSuffix(strings.TrimSpace(desc), "."); desc == "" {
+				desc = constraint
+			} else {
+				desc += " (" + constraint + ")"
+			}
+		}
+		if desc != "" {
+			name += ": " + desc
+		}
+		args = append(args, name)
+	}
+	for _, p := range rt.pathParams {
+		add("path_params."+p.name, true, p.desc, mcpParamSchemaOf(p))
+	}
+	for _, p := range rt.query {
+		add("query."+p.name, p.required, p.desc, mcpParamSchemaOf(p))
+	}
+	if schema := a.spec.Components.Schemas[rt.reqSchema]; schema != nil {
+		for _, name := range slices.Sorted(maps.Keys(schema.Properties)) {
+			prop := schema.Properties[name]
+			add("body."+name, slices.Contains(schema.Required, name), mcpPropertyText(a.mcpResolve(prop)), prop)
+		}
+	}
+	if len(args) == 0 {
+		return " Takes no arguments."
+	}
+	return " Arguments: " + strings.Join(args, "; ") + "."
 }
 
 // mcpCall invokes one MCP tool, scoped to the caller's tenant via SF.7. Investigation
@@ -555,22 +688,34 @@ func (a *API) mcpCall(w http.ResponseWriter, r *http.Request) {
 	tool := r.PathValue("tool")
 	var req mcpCallRequest
 	if r.ContentLength != 0 {
-		if err := decodeJSON(r, &req); err != nil {
-			a.writeError(w, errWithStatus(http.StatusBadRequest, err))
+		if err := decodeMCPCall(r, &req); err != nil {
+			a.refuseMCPCall(w, r, principal, tool, errWithStatus(http.StatusBadRequest, err))
 			return
 		}
 	}
 
 	srv := a.mcpServerFor(principal, a.routes(), a.aiSurfaceGate(r, principal))
+	srv.UseSubjectResolver(a.mcpSubjectResolver(r, principal))
 	if rt, ok := srv.RESTTool(tool); ok {
 		a.mcpCallREST(w, r, principal, tool, rt, req)
 		return
 	}
 	if srv.Describe(tool) == "" {
-		a.writeError(w, errStatus(http.StatusNotFound, "unknown or non-read-only tool"))
+		// A call to a tool this caller is not offered is recorded, so a probe
+		// for write or out-of-role tools leaves evidence.
+		if a.auditMCPDenial(w, r, principal, tool, "unlisted") {
+			a.writeError(w, errStatus(http.StatusNotFound, "unknown or non-read-only tool"))
+		}
 		return
 	}
 	if !a.requireMCPNativeAccess(w, r, principal, tool) {
+		return
+	}
+	if tool == "query_credentials" {
+		a.mcpCallREST(w, r, principal, tool, mcpserver.RESTTool{
+			Method: http.MethodGet, Path: "/api/v1/identities", OperationID: "listIdentities",
+			Summary: "Query credential identities", Permission: "identities:read",
+		}, req)
 		return
 	}
 	if srv.IsWriteTool(tool) {
@@ -585,6 +730,9 @@ func (a *API) mcpCall(w http.ResponseWriter, r *http.Request) {
 	// enumeration cannot exhaust another's budget.
 	res, err := srv.Call(r.Context(), principal.Subject, principal.TenantID, tool, req.Subject)
 	if err != nil {
+		if !a.auditMCPDenial(w, r, principal, tool, "refused") {
+			return
+		}
 		a.writeMCPCallError(w, err)
 		return
 	}
@@ -593,11 +741,79 @@ func (a *API) mcpCall(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, out)
 }
 
+// refuseMCPCall answers a call that could not run, and records that it was refused.
+func (a *API) refuseMCPCall(w http.ResponseWriter, r *http.Request, principal authz.Principal, tool string, err error) {
+	if a.auditMCPDenial(w, r, principal, tool, "refused: the arguments of the call") {
+		a.writeError(w, err)
+	}
+}
+
+// auditMCPSearch records a search of the tool list, which tells the caller what it may
+// call. The rate limit bounds the records one caller can add.
+func (a *API) auditMCPSearch(w http.ResponseWriter, r *http.Request, principal authz.Principal, found int) bool {
+	const tool = "search_tools"
+	if !a.ai.rateFor(principal.TenantID).Allow(principal.TenantID + "|" + principal.Subject + "|" + tool) {
+		a.writeError(w, errStatus(http.StatusTooManyRequests, "rate limit exceeded"))
+		return false
+	}
+	if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.call", principal.TenantID,
+		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "scope": principal.TenantID, "citations": found, "outcome": "ok"})); err != nil {
+		a.writeError(w, mcpserver.ErrAuditUnavailable)
+		return false
+	}
+	return true
+}
+
+// auditMCPDenial records that a caller named a tool it may not use. The rate
+// limiter bounds the records one caller can add. It reports whether the record
+// is made; when it is not, the answer is already written.
+func (a *API) auditMCPDenial(w http.ResponseWriter, r *http.Request, principal authz.Principal, tool, reason string) bool {
+	event, status := "mcp.tool.denied", ""
+	payload := map[string]any{"caller": principal.Subject, "tool": boundedMCPToolName(tool)}
+	if !a.ai.rateFor(principal.TenantID).Allow(principal.TenantID + "|" + principal.Subject + "|denied") {
+		event, status = "mcp.tool.ratelimited", "rate limit exceeded"
+	} else {
+		payload["reason"] = reason
+	}
+	if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, event, principal.TenantID, mcpAuditPayload(payload)); err != nil {
+		a.writeError(w, mcpserver.ErrAuditUnavailable)
+		return false
+	}
+	if status != "" {
+		a.writeError(w, errStatus(http.StatusTooManyRequests, status))
+		return false
+	}
+	return true
+}
+
+// auditMCPStart records that a change is about to run, before it runs. The
+// change is recorded only if this record is, so no change goes unrecorded
+// because the audit log was unavailable. It reports whether the change may
+// run; when it may not, the answer is already written.
+func (a *API) auditMCPStart(w http.ResponseWriter, r *http.Request, principal authz.Principal, tool, method, path string) bool {
+	if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.rest.started", principal.TenantID,
+		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "method": method, "path": path})); err != nil {
+		a.writeError(w, mcpserver.ErrAuditUnavailable)
+		return false
+	}
+	return true
+}
+
 // mcpCallREST executes one route-backed MCP tool by re-entering the served API router
 // with the caller's original authentication headers. That keeps RBAC, tenant scoping,
 // ABAC, CSRF, idempotency, per-tenant rate limiting, and handler validation in the
 // normal route path; the MCP layer only translates tool arguments to an HTTP request.
 func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal authz.Principal, tool string, rt mcpserver.RESTTool, req mcpCallRequest) {
+	view, inventory := mcpInventoryViews[tool]
+	if inventory {
+		query, err := view.query(req)
+		if err != nil {
+			a.refuseMCPCall(w, r, principal, tool, err)
+			return
+		}
+		req.Query = query
+		mcpAuditDefaults(tool, req.Query)
+	}
 	if !a.ai.rateFor(principal.TenantID).Allow(principal.TenantID + "|" + principal.Subject + "|" + tool) {
 		if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.ratelimited", principal.TenantID,
 			mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool})); err != nil {
@@ -609,7 +825,10 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 	}
 	path, err := mcpRESTPath(rt.Path, req.PathParams, req.Subject)
 	if err != nil {
-		a.writeError(w, err)
+		a.refuseMCPCall(w, r, principal, tool, err)
+		return
+	}
+	if rt.Impact() == mcpserver.Change && !a.auditMCPStart(w, r, principal, tool, rt.Method, rt.Path) {
 		return
 	}
 	path = mcpRESTURL(path, req.Query)
@@ -630,15 +849,57 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 	a.ServeHTTP(rec, inner)
 	status := rec.status()
 	if status == http.StatusAccepted && review.proposalID != "" {
-		a.writeMCPReviewProposal(w, r, principal, tool, review.proposalID)
+		a.writeMCPReviewProposal(w, r, principal, tool, review)
 		return
 	}
-	_ = auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.rest", principal.TenantID,
-		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "method": rt.Method, "path": rt.Path, "status": status}))
+	// The record carries the status that the caller gets, so an answer is read before it
+	// is recorded.
+	var inventoryResult mcpCallResponse
+	var inventoryErr error
+	if inventory && status >= 200 && status < 300 {
+		req.callerTenant = principal.TenantID
+		if inventoryResult, inventoryErr = view.result(tool, req, rec.body.Bytes()); inventoryErr != nil {
+			status = http.StatusServiceUnavailable
+		}
+	}
+	if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.rest", principal.TenantID,
+		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "method": rt.Method, "path": rt.Path, "status": status})); err != nil {
+		a.writeError(w, mcpserver.ErrAuditUnavailable)
+		return
+	}
+	if inventoryErr != nil {
+		a.writeError(w, errStatus(status, "inventory tool result is unavailable; retry"))
+		return
+	}
 	if status < 200 || status >= 300 {
 		copyMCPRESTResponseHeaders(w.Header(), rec.Header())
 		w.WriteHeader(status)
 		_, _ = w.Write(rec.body.Bytes())
+		return
+	}
+	if inventory {
+		review.applyPublicSerials(inventoryResult.Findings)
+		a.mcpCompleteAnswer(r, principal, tool, req, &inventoryResult)
+		a.writeJSON(w, http.StatusOK, inventoryResult)
+		return
+	}
+	if result, ok := mcpTransitResult(tool, rt.OperationID, status, rec.body.Bytes()); ok {
+		a.writeJSON(w, status, result)
+		return
+	}
+	if result, ok := mcpPublicResult(tool, rt.OperationID, status, rec.body.Bytes()); ok {
+		a.writeJSON(w, status, result)
+		return
+	}
+	if result, ok := a.mcpTypedFacts(tool, rt, status, rec.body.Bytes()); ok {
+		answer := http.StatusOK
+		if rt.Impact() != mcpserver.Read {
+			answer = status
+		} else {
+			review.applyPublicSerials(result.Findings)
+			a.mcpCompleteAnswer(r, principal, tool, req, &result)
+		}
+		a.writeJSON(w, answer, result)
 		return
 	}
 	text := mcpRESTResponseSummary(rt, status)
@@ -648,14 +909,24 @@ func (a *API) mcpCallREST(w http.ResponseWriter, r *http.Request, principal auth
 	if status == http.StatusNoContent || status == http.StatusResetContent {
 		status = http.StatusOK
 	}
-	a.writeJSON(w, status, mcpResult(tool, text, []string{rt.Method + " " + rt.Path}, []mcpserver.Finding{{
+	result := mcpResult(tool, text, []string{rt.Method + " " + rt.Path}, []mcpserver.Finding{{
 		FindingID: "rest_response:operation:" + rt.OperationID, Kind: "rest_response", Summary: text,
 		EvidenceIDs: []string{"operation:" + rt.OperationID}, Source: "rest", ObservedAt: mcpserver.At(time.Now()),
 		Confidence: mcpserver.ConfidenceRecorded,
-	}}))
+	}})
+	// A successful transport receipt says nothing about which records exist.
+	// Preserve the receipt and status while leaving write outcomes untouched.
+	if rt.Impact() == mcpserver.Read {
+		sufficient := false
+		result.Sufficient = &sufficient
+	}
+	a.writeJSON(w, status, result)
 }
 
 func mcpRESTResponseSummary(rt mcpserver.RESTTool, status int) string {
+	if rt.Impact() == mcpserver.Read {
+		return fmt.Sprintf("Receipt only. %s %s returned HTTP %d. The full response body is omitted from MCP output. Record contents and counts remain unknown.", rt.Method, rt.Path, status)
+	}
 	summary := strings.TrimSpace(rt.Summary)
 	if summary == "" {
 		summary = strings.TrimSpace(rt.OperationID)
@@ -684,21 +955,27 @@ func (a *API) mcpCallWrite(w http.ResponseWriter, r *http.Request, principal aut
 		return
 	}
 	identityID := strings.TrimSpace(req.IdentityID)
+	refuse := func(err error) {
+		if a.auditMCPDenial(w, r, principal, tool, "refused") {
+			a.writeError(w, err)
+		}
+	}
 	if strings.TrimSpace(req.AuthorityID) != "" {
-		a.writeError(w, errStatus(http.StatusBadRequest,
+		refuse(errStatus(http.StatusBadRequest,
 			tool+" acts on a lifecycle identity (identity_id) through the lifecycle gate; direct CA issuance is not available to MCP"))
 		return
 	}
 	if identityID == "" {
-		a.writeError(w, errStatus(http.StatusBadRequest, "identity_id is required for "+tool))
+		refuse(errStatus(http.StatusBadRequest, "identity_id is required for "+tool))
 		return
 	}
 	transition := map[string]any{"to": string(orchestrator.StateIssued), "reason": req.Reason}
 	if tool == "rotate_certificate" {
 		// The renewal transition is outside the gate's issue/revoke/deploy set, but it
-		// issues a certificate, so the issue decision is taken first.
-		if err := a.gateOperatorTransition(r.Context(), principal, principal.TenantID, identityID, orchestrator.StateIssued); err != nil {
-			a.writeError(w, err)
+		// issues a certificate, so the issue decision is taken first. The approval is not part
+		// of it: the transition below asks for the exact approval of the renewal itself.
+		if err := a.gateTransitionDecision(r.Context(), principal, principal.TenantID, identityID, orchestrator.StateIssued, true); err != nil {
+			refuse(err)
 			return
 		}
 		transition["to"] = string(orchestrator.StateRenewing)
@@ -720,15 +997,35 @@ func (a *API) mcpCallWrite(w http.ResponseWriter, r *http.Request, principal aut
 		a.writeError(w, err)
 		return
 	}
+	if !a.auditMCPStart(w, r, principal, tool, http.MethodPost, "/api/v1/identities/{id}/transitions") {
+		return
+	}
 	copyMCPRESTHeaders(inner.Header, r.Header)
 	inner.Header.Set("Content-Type", "application/json")
+	var review *mcpReview
+	if principal.Assistant {
+		// The lifecycle gate asks a second person only where the tenant says so. An
+		// assistant's certificate write waits for a person everywhere.
+		if review, err = a.mcpTransitionReview(principal); err != nil {
+			a.writeError(w, err)
+			return
+		}
+		inner = review.bind(inner)
+	}
 	rec := newMCPRESTRecorder()
 	a.ServeHTTP(rec, inner)
 	status := rec.status()
+	if status == http.StatusAccepted && review != nil && review.proposalID != "" {
+		a.writeMCPReviewProposal(w, r, principal, tool, review)
+		return
+	}
 	citations := []string{"POST /api/v1/identities/{id}/transitions", "identity:" + identityID}
 	if approvalID, ok := mcpApprovalProposal(status, rec.body.Bytes()); ok {
-		_ = auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.proposed", principal.TenantID,
-			mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "identity_id": identityID, "approval_request_id": approvalID}))
+		if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.proposed", principal.TenantID,
+			mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "identity_id": identityID, "approval_request_id": approvalID})); err != nil {
+			a.writeError(w, mcpserver.ErrAuditUnavailable)
+			return
+		}
 		res := mcpResult(tool, "dual control applies: the write waits for a distinct approver on approval request "+approvalID+
 			"; nothing was executed. After it is approved, make the same call again with the same arguments and Idempotency-Key.",
 			append(citations, "approval_request:"+approvalID), []mcpserver.Finding{{
@@ -742,13 +1039,19 @@ func (a *API) mcpCallWrite(w http.ResponseWriter, r *http.Request, principal aut
 		return
 	}
 	if status < 200 || status >= 300 {
+		if !a.auditMCPDenial(w, r, principal, tool, "refused with HTTP "+strconv.Itoa(status)) {
+			return
+		}
 		copyMCPRESTResponseHeaders(w.Header(), rec.Header())
 		w.WriteHeader(status)
 		_, _ = w.Write(rec.body.Bytes())
 		return
 	}
-	_ = auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.write", principal.TenantID,
-		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "identity_id": identityID, "transition": transition["to"], "reason": req.Reason}))
+	if err := auditsink.Emit(r.Context(), a.ai.be.Audit, nil, "mcp.tool.write", principal.TenantID,
+		mcpAuditPayload(map[string]any{"caller": principal.Subject, "tool": tool, "identity_id": identityID, "transition": transition["to"], "reason": req.Reason})); err != nil {
+		a.writeError(w, mcpserver.ErrAuditUnavailable)
+		return
+	}
 	text := "issuance of identity " + identityID + " is recorded and its CA call queued; the certificate is recorded when the call completes"
 	if tool == "rotate_certificate" {
 		text = "renewal of identity " + identityID + " is recorded and its CA call queued; the new certificate is deployed when the call completes"
@@ -763,17 +1066,20 @@ func (a *API) mcpCallWrite(w http.ResponseWriter, r *http.Request, principal aut
 	a.writeJSON(w, http.StatusOK, res)
 }
 
-// mcpApprovalProposal reports the approval request a dual-control refusal of the
-// transition route names; that refusal is where the request was recorded.
+// mcpApprovalProposal reports the approval request that a dual-control refusal (403) or a
+// receipt of a command that waits (202) names. It is where the request was recorded. One that was denied or has ended waits for
+// nothing, so its refusal is passed on.
 func mcpApprovalProposal(status int, body []byte) (string, bool) {
-	if status != http.StatusForbidden {
+	if status != http.StatusForbidden && status != http.StatusAccepted {
 		return "", false
 	}
 	var p struct {
 		Code              string `json:"code"`
 		ApprovalRequestID string `json:"approval_request_id"`
+		Status            string `json:"approval_status"`
 	}
-	if err := json.Unmarshal(body, &p); err != nil || p.Code != "identity_approval_required" || p.ApprovalRequestID == "" {
+	if err := json.Unmarshal(body, &p); err != nil || p.ApprovalRequestID == "" || ApprovalDisposition(p.Status).Terminal() ||
+		!strings.HasSuffix(p.Code, "_approval_required") && !strings.HasSuffix(p.Code, "_approval_pending") {
 		return "", false
 	}
 	return p.ApprovalRequestID, true
@@ -786,16 +1092,84 @@ func mcpApprovalProposal(status int, body []byte) (string, bool) {
 // outside it.
 func mcpExclusion(rt route) string {
 	switch {
+	case rt.opID == "executeIncident":
+		// A retained REST endpoint explains the migration to fleet runs.
+		// Never present that refusal as an executable assistant operation.
+		return retiredIncidentReason
 	case rt.consoleOnly != "":
 		return rt.consoleOnly
 	case rt.approval:
 		return "approval decision: an agent never approves or denies a dual-control request"
-	case rt.mutation && rt.perm == authz.CertsIssue:
+	case rt.opID == "registerBrokerAgent" || rt.opID == "releaseBrokerAgent" || rt.opID == "withdrawBrokerAgent":
+		return "decides which workload may have an agent's identity: a person registers, releases and withdraws agents, never an assistant"
+	case rt.opID == "testWorkloadAttesterTrustSource":
+		return "takes a workload's proof, which is a credential: a person tests a trust source"
+	case rt.perm == authz.OwnKeys && rt.method != http.MethodGet:
+		return "makes or ends a person's own access keys: a person does that, never an assistant"
+	case rt.mutation && (rt.perm == authz.CertsIssue || rt.perm == authz.CertsAttest):
 		return "privileged certificate mutation outside the lifecycle gate: MCP certificate writes use issue_certificate and rotate_certificate"
 	case rt.perm == authz.SecretsSessionSelf:
 		return "ends the credential presenting the request: a tool call never ends the session it runs under"
+	case rt.opID == "exportAudit":
+		return "answers with a signed bundle to keep and verify, which an assistant cannot use: export with trstctl-cli audit export"
+	case rt.opID == "updateOwnProfile":
+		return "changes the signed-in person's own contact details: a token has no profile of its own"
+	case rt.opID == "reportSecretDelivery":
+		return "reported by the application that read the secret, with its own credential: an assistant does not report a delivery"
+	case (rt.mutation || rt.method == http.MethodDelete) && strings.HasSuffix(string(rt.perm), ":read"):
+		return "changes something with only a read permission: a token that may only read must not be offered it"
 	}
 	return ""
+}
+
+// mcpTokenLimits names, for the operations a token may be offered but cannot
+// always complete, what stops it. The tool's description says so, so that a
+// caller does not learn it from a refusal after an approval.
+var mcpTokenLimits = func() map[string]string {
+	limits := map[string]string{}
+	for op, text := range mcpTwoDecisionLimits {
+		limits[op] = text
+	}
+	for op, text := range mcpTokenOnlyLimits {
+		limits[op] = text
+	}
+	return limits
+}()
+
+// mcpTwoDecisionLimits names the operations that need a second decision of their own after the
+// approval of the call. Such an answer is again a proposal that names the request.
+var mcpTwoDecisionLimits = func() map[string]string {
+	const own = "This call needs two decisions: the approval of the call, and then an approval of the change itself by a second person. After the first, the repeated call answers a proposal that names the request (approval_request_id); after the second, repeat it once more with the same arguments and Idempotency-Key."
+	limits := map[string]string{}
+	for _, op := range []string{"createCodeSigningKeyCSR", "attachCodeSigningKeyCertificate", "detachCodeSigningKeyCertificate",
+		"enableCodeSigningKey", "disableCodeSigningKey", "createCodeSigningKey", "exchangeCodeSigningKey", "startMigrationRun", "executeKeyCompromise", "createEndpointBinding"} {
+		limits[op] = own
+	}
+	limits["createProfile"] = "Where profile changes need a second person, the answer names the request (approval_request_id), and the change takes effect when that person approves it."
+	limits["restoreProfileVersion"] = limits["createProfile"]
+	return limits
+}()
+
+var mcpTokenOnlyLimits = map[string]string{
+	"requeueNotification": "A notice of an approval request is requeued only by a person who may review that request. A token cannot, because approvals:review is not a token scope; the call is refused for such a notice.",
+	"acceptExpiryNotice":  "Only the person this warning is assigned to can accept it. A token acts as the person who minted it, so it works only when that person is the one the warning names.",
+	"resolveExpiryNotice": "Only the person who accepted this warning can resolve it. A token acts as the person who minted it, so it works only when that person accepted it.",
+	"handOffExpiryNotice": "Only the person this warning is assigned to can pass it on. A token acts as the person who minted it, so it works only when that person is the one the warning names.",
+	"startIssuerMove":     "Each site keeps its own checks after the approval of this call. The answer lists every site; one that waits for a second person names its request (approval_request_id). When that person has approved, continue the move by its id.",
+	"openPAMSession":      "A session with the method personal needs the requester's own interactive sign-in. A token is refused for it; use another method.",
+	"requestPAMSession":   "The approval of this call only records the request. The access itself is reviewed next by the approvers of the access policy, a second person again. The session starts when you (or the person who requested it) activate it in the console or with trstctl-cli; no tool activates or ends a session.",
+	"requestPAMCheckout":  "The approval of this call only records the request. The check-out itself is reviewed next by the approvers of the access policy. Read it with the check-out tool by its request_id; the answer names request_id and approval_request_id.",
+}
+
+func mcpTokenLimit(operationID string) string {
+	out := ""
+	if limit := mcpTokenLimits[operationID]; limit != "" {
+		out = " " + limit
+	}
+	if decisionRoutes[operationID] {
+		out += " This is a decision, which only a person makes: the key of an assistant or of a machine is refused."
+	}
+	return out
 }
 
 // mcpServerFor builds an MCP server bound to the caller's principal, over the
@@ -1040,4 +1414,13 @@ func mcpAuditPayload(fields map[string]any) []byte {
 		return []byte(`{}`)
 	}
 	return out
+}
+
+// boundedMCPToolName keeps a caller-supplied tool name in an audit record
+// short: real tool names are well under 128 characters.
+func boundedMCPToolName(tool string) string {
+	if r := []rune(tool); len(r) > 128 {
+		return string(r[:128])
+	}
+	return tool
 }

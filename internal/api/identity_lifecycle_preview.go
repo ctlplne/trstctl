@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/store"
 )
@@ -27,6 +28,7 @@ type identityLifecyclePreviewResponse struct {
 	OwnerID                string                            `json:"owner_id"`
 	OwnerName              string                            `json:"owner_name,omitempty"`
 	From                   string                            `json:"from"`
+	ObservedStatus         string                            `json:"observed_status,omitempty"`
 	To                     string                            `json:"to"`
 	ExpectedVersion        uint64                            `json:"expected_version"`
 	EventType              string                            `json:"event_type"`
@@ -41,6 +43,7 @@ type identityLifecyclePreviewResponse struct {
 	ExecutionEffects       []string                          `json:"execution_external_effects"`
 	VerificationSteps      []string                          `json:"verification_steps"`
 	Warnings               []string                          `json:"warnings"`
+	NoNotificationChannel  bool                              `json:"no_notification_channel,omitempty"`
 	Guidance               string                            `json:"guidance"`
 	// KeygenRefused says the issuance needs a requester key: the tenant has
 	// control-plane key generation off and nothing else would supply one.
@@ -50,6 +53,18 @@ type identityLifecyclePreviewResponse struct {
 	// validity); ProfileRefusal is the profile's own reason.
 	ProfileRefused bool   `json:"profile_refused,omitempty"`
 	ProfileRefusal string `json:"profile_refusal,omitempty"`
+	// RequestedTTLSeconds and EffectiveTTLSeconds are the lifetime the issuance
+	// asks for and the one the certificate gets; LifetimeReason says why the second
+	// is shorter, when it is.
+	RequestedTTLSeconds int64  `json:"requested_ttl_seconds,omitempty"`
+	EffectiveTTLSeconds int64  `json:"effective_ttl_seconds,omitempty"`
+	LifetimeReason      string `json:"lifetime_reason,omitempty"`
+	// KeyPlan says, before a renewal runs, who will create the next key.
+	KeyPlan *renewalKeyPlan `json:"key_plan,omitempty"`
+	// ServedCertificateID is the certificate that the endpoint of an identity about to be
+	// revoked serves now. Revoking only that certificate keeps the identity, and trstctl
+	// replaces it where it is served.
+	ServedCertificateID string `json:"served_certificate_id,omitempty"`
 	// refusals are the warnings that made Ready false, each as it reads in
 	// Warnings; the application view's review plan names them apart from
 	// the other warnings (A244-L2).
@@ -126,7 +141,7 @@ func (a *API) previewIdentityTransition(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req transitionRequest
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSONWithLimitOptions(r, &req, defaultRESTJSONBodyLimit, true); err != nil {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 		return
 	}
@@ -155,21 +170,29 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 	if err := canonicalizeTransitionRequest(&req); err != nil {
 		return identityLifecyclePreviewResponse{}, err
 	}
-	identity, version, err := a.store.IdentityApprovalTarget(ctx, tenantID, id)
+	identity, version, signing, err := a.store.IdentityTransitionReview(ctx, tenantID, id)
 	if err != nil {
 		return identityLifecyclePreviewResponse{}, err
 	}
 	to := orchestrator.State(req.To)
 	eventType, valid := orchestrator.EventTypeFor(orchestrator.State(identity.Status), to)
+	unconfirmedRenewal := false
 	if !valid {
-		return identityLifecyclePreviewResponse{}, &orchestrator.TransitionError{IdentityID: id, From: orchestrator.State(identity.Status), To: to}
+		if unconfirmedRenewal, err = a.renewsUnconfirmed(ctx, tenantID, identity, to); err != nil {
+			return identityLifecyclePreviewResponse{}, err
+		}
+		if unconfirmedRenewal {
+			eventType, valid = "identity.renewing", true
+		}
+	}
+	if !valid {
+		return identityLifecyclePreviewResponse{}, a.transitionError(ctx, tenantID, id, orchestrator.State(identity.Status), to)
 	}
 	var profileRefusal error
+	var lifetime orchestrator.ProfileApprovalRequirement
 	if to == orchestrator.StateIssued && (identity.Kind == store.KindX509Certificate || identity.Kind == "x509") {
-		requirement, err := a.orch.ProfileApprovalRequirement(ctx, tenantID, id)
-		if err == nil && requirement.ProfileName == "" && a.gate.Profile != "" {
-			requirement, err = a.orch.ProfileApprovalRequirementByName(ctx, tenantID, a.gate.Profile)
-		}
+		requirement, err := a.issuanceProfileRequirement(ctx, tenantID, id, a.gate.Profile, req.SubjectCSRPEM, to)
+		lifetime = requirement
 		if err == nil {
 			err = a.validateIdentityProfileLifetime(ctx, tenantID, identity, requirement, req.SubjectCSRPEM)
 		}
@@ -183,12 +206,13 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		}
 	}
 	if to == orchestrator.StateRenewing {
-		pending, err := a.store.IdentityRenewalWorkPending(ctx, tenantID, id)
+		retry := orchestrator.State(identity.Status) == orchestrator.StateRenewalFailed
+		work, err := a.store.IdentityRenewalWork(ctx, tenantID, id, retry, time.Now())
 		if err != nil {
 			return identityLifecyclePreviewResponse{}, err
 		}
-		if pending {
-			return identityLifecyclePreviewResponse{}, orchestrator.ErrRenewalWorkPending
+		if work.Pending {
+			return identityLifecyclePreviewResponse{}, orchestrator.RenewalWorkPending(work)
 		}
 		replacement, err := a.store.ActiveEndpointReplacement(ctx, tenantID, id)
 		if err != nil {
@@ -202,7 +226,7 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 	csrPEM := strings.TrimSpace(req.SubjectCSRPEM)
 	if csrPEM != "" {
 		if to != orchestrator.StateIssued {
-			return identityLifecyclePreviewResponse{}, errStatus(http.StatusBadRequest, "subject_csr_pem is only meaningful on a transition to issued")
+			return identityLifecyclePreviewResponse{}, a.csrRefusal(ctx, tenantID, id, to)
 		}
 		if err := a.validateSubjectCSRPEM(ctx, tenantID, csrPEM); err != nil {
 			return identityLifecyclePreviewResponse{}, errWithStatus(http.StatusBadRequest, err)
@@ -213,6 +237,9 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		return identityLifecyclePreviewResponse{}, err
 	}
 	destination, sideEffect := orchestrator.SideEffectFor(orchestrator.State(identity.Status), to)
+	if unconfirmedRenewal {
+		destination, sideEffect = "ca.renew", true
+	}
 	principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
 	var selection *store.ReviewedCertificateRenewal
 	if req.SelectedCertificateID != "" {
@@ -229,7 +256,7 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 			}
 			return identityLifecyclePreviewResponse{}, err
 		}
-		profile, err := a.issuanceProfileRequirement(ctx, tenantID, id, a.gate.Profile)
+		profile, err := a.issuanceProfileRequirement(ctx, tenantID, id, a.gate.Profile, "", to)
 		if err != nil {
 			return identityLifecyclePreviewResponse{}, err
 		}
@@ -257,7 +284,7 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		SelectedRenewal: selection, Capability: "nhi_lifecycle_transition", Ready: true,
 		IdentityID: id, IdentityName: identity.Name, IdentityKind: string(identity.Kind),
 		OwnerID: identity.OwnerID, OwnerName: owner.Name,
-		From: identity.Status, To: req.To, ExpectedVersion: version, EventType: eventType,
+		From: identity.Status, ObservedStatus: signing.Status, To: req.To, ExpectedVersion: version, EventType: eventType,
 		SideEffect: sideEffect, SideEffectDestination: destination,
 		RequestFingerprint: crypto.SHA256Hex(fingerprintBody),
 		RequiredPermission: string(authz.IdentitiesWrite),
@@ -271,10 +298,59 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 			"Append one tenant-scoped " + eventType + " event.",
 			"Project the identity from " + identity.Status + " to " + req.To + ".",
 		},
-		ExecutionEffects:  []string{},
-		VerificationSteps: transitionReadback(id, req.To, eventType, sideEffect),
-		Warnings:          []string{},
-		Guidance:          "This preview performed no write and contacted no external system. Execution rechecks the lifecycle version, policy, quota, approval, and idempotency boundaries.",
+		ExecutionEffects:    []string{},
+		VerificationSteps:   transitionReadback(id, req.To, eventType, sideEffect),
+		Warnings:            []string{},
+		Guidance:            "This preview performed no write and contacted no external system. Execution rechecks the lifecycle version, policy, quota, approval, and idempotency boundaries.",
+		RequestedTTLSeconds: lifetime.RequestedTTLSeconds, EffectiveTTLSeconds: lifetime.EffectiveTTLSeconds, LifetimeReason: lifetime.LifetimeReason,
+	}
+	// Never describe an accepted command as a fulfilled signature. The
+	// state machine still uses the raw edge for event and effect selection.
+	if identity.NeedsIssuanceEvidence() && signing.Unkeyed {
+		plan.Prerequisites[0] = "This identity has no original signing request key. Review the certificate records at lifecycle version " + strconv.FormatUint(version, 10) + "."
+		plan.ExecutionWrites[1] = "Record the identity transition to " + req.To + " without asserting that a certificate was signed."
+		if to != orchestrator.StateRevoked {
+			plan.Warnings = append(plan.Warnings, "The original signature cannot be verified from this lifecycle record. Check the exact certificate with its issuing CA.")
+		}
+	} else if identity.NeedsIssuanceEvidence() && signing.Status != "issued" {
+		plan.Prerequisites[0] = "The accepted signing request is still at lifecycle version " + strconv.FormatUint(version, 10) + "."
+		plan.ExecutionWrites[1] = "Record the identity transition to " + req.To + " without asserting that a certificate was signed."
+		plan.Warnings = append(plan.Warnings, "The original signing request was accepted, but trstctl has no confirmed certificate for it. Check the original result with the selected issuer.")
+		if to == orchestrator.StateRevoked {
+			plan.VerificationSteps = append(plan.VerificationSteps, "Check the original request with the issuing CA. If it signed a certificate, verify revocation of that exact serial and confirm clients reject it. Stopping local issuance alone cannot prove revocation.")
+		}
+	}
+	if to == orchestrator.StateRenewing || to == orchestrator.StateIssued {
+		note, found, err := a.store.ExternalCAIdentityNote(ctx, tenantID, identity.ID)
+		if err != nil {
+			return identityLifecyclePreviewResponse{}, err
+		}
+		if found && note.Waiting() {
+			plan.Warnings = append(plan.Warnings, note.Sentence())
+		}
+	}
+	if to == orchestrator.StateRenewing {
+		keyPlan, err := a.renewalKeyPlan(ctx, tenantID, identity)
+		if err != nil {
+			return identityLifecyclePreviewResponse{}, err
+		}
+		plan.KeyPlan = &keyPlan
+		block, err := a.renewalBlock(ctx, tenantID, identity)
+		if err != nil {
+			return identityLifecyclePreviewResponse{}, err
+		}
+		if block.Blocked() {
+			plan.refuse("This identity cannot be renewed: " + block.Reason + ".")
+		}
+		if req.SelectedCertificateID == "" {
+			refusal, err := a.nothingToRenew(ctx, tenantID, identity)
+			if err != nil {
+				return identityLifecyclePreviewResponse{}, err
+			}
+			if refusal != "" {
+				plan.refuse(refusal)
+			}
+		}
 	}
 	if sideEffect {
 		plan.ExecutionWrites = append(plan.ExecutionWrites,
@@ -290,15 +366,29 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		if authorityWarning != "" {
 			plan.Warnings = append(plan.Warnings, authorityWarning)
 		}
+		// B2-04: say before issuing when the certificate will carry no
+		// revocation links, rather than leaving it to be found after a revoke.
+		switch issuingAuthoritySource(identity.Attributes) {
+		case "", endpointIssuerPlatform:
+			if a.platformLinkWarning != "" {
+				plan.Warnings = append(plan.Warnings, a.platformLinkWarning)
+			}
+		case endpointIssuerPrivate:
+			if a.hierarchyLinksMissing {
+				plan.Warnings = append(plan.Warnings, hierarchyLinkWarning)
+			}
+		}
 		admission := profileRefusal
 		if admission == nil {
-			admission = a.orch.IssuanceAdmissionRefusal(ctx, tenantID, identity, nil)
+			admission = a.orch.IssuanceAdmissionRefusal(ctx, tenantID, identity, csrPEM, nil)
 		}
 		if errors.Is(admission, orchestrator.ErrIssuanceProfileRefused) {
 			// The profile the mint would apply refuses it; execution would
 			// refuse this issuance before recording anything.
 			plan.ProfileRefused = true
 			plan.ProfileRefusal = admission.Error()
+			plan.refuse(admission.Error())
+		} else if errors.Is(admission, orchestrator.ErrBuiltInCANamesRefused) {
 			plan.refuse(admission.Error())
 		} else if admission != nil {
 			return identityLifecyclePreviewResponse{}, admission
@@ -311,7 +401,7 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 				plan.refuse(err.Error())
 			} else if err != nil {
 				return identityLifecyclePreviewResponse{}, err
-			} else {
+			} else if !a.keyMadeOnTheHost(ctx, tenantID, identity) {
 				plan.Warnings = append(plan.Warnings,
 					"No requester-generated CSR is attached. The deprecated compatibility path may generate a subject key inside the control plane.")
 			}
@@ -323,9 +413,14 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 		if err != nil {
 			return identityLifecyclePreviewResponse{}, err
 		}
+		if refusal == "" {
+			refusal = deliveryReceiptRefusal(identity, to)
+		}
 		if refusal != "" {
 			plan.refuse(refusal)
 		}
+	} else if refusal := deliveryReceiptRefusal(identity, to); refusal != "" {
+		plan.refuse(refusal)
 	}
 	if to == orchestrator.StateRevoked && (identity.Kind == store.KindX509Certificate || identity.Kind == "x509") {
 		gate, err := a.revocationGate(ctx, tenantID, identity)
@@ -342,9 +437,19 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 			plan.VerificationSteps = append(plan.VerificationSteps,
 				"Follow both CA publication and host containment receipts, then verify signed CA revocation evidence and the fresh served leaf with stock clients.")
 		}
+		outlook, noChannel, err := a.revocationOutlook(ctx, tenantID, id)
+		if err != nil {
+			return identityLifecyclePreviewResponse{}, err
+		}
+		plan.ExecutionEffects = append(plan.ExecutionEffects, outlook...)
+		plan.NoNotificationChannel = noChannel
 		certs, err := a.store.IdentityRevocationCertificates(ctx, tenantID, id, 101)
 		if err != nil {
 			return identityLifecyclePreviewResponse{}, err
+		}
+		if signing.Unkeyed && len(certs) == 0 {
+			plan.Warnings = append(plan.Warnings, "There is no linked certificate to revoke. Check the issuing CA for any outstanding certificate before relying on local revocation.")
+			plan.VerificationSteps = append(plan.VerificationSteps, "Check the issuing CA for the exact serial and confirm clients reject it after revocation.")
 		}
 		if len(certs) > 100 {
 			plan.refuse(
@@ -381,7 +486,20 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 			if binding.TargetID != "" {
 				target = "deployment target " + binding.TargetID
 			}
-			plan.Warnings = append(plan.Warnings,
+			served, deployed, err := a.store.LatestDeployedCertificateFingerprintForIdentity(ctx, tenantID, id)
+			if err != nil {
+				return identityLifecyclePreviewResponse{}, err
+			}
+			for _, cert := range certs {
+				if deployed && cert.Fingerprint == served {
+					plan.ServedCertificateID = cert.ID
+				}
+			}
+			replace := "Nothing replaces the certificate of “" + identity.Name + "” after this: revoking the identity also ends its renewals."
+			if plan.ServedCertificateID != "" && plan.Ready && store.ReplacedWhenRevoked(req.Reason) {
+				replace += " To withdraw the certificate and get a new one in its place, revoke only the certificate: POST /api/v1/certificates/bulk-revoke with certificate_ids [\"" + plan.ServedCertificateID + "\"]."
+			}
+			plan.Warnings = append(plan.Warnings, replace,
 				"CA revocation and an identity state change alone do not stop "+target+
 					". It may still serve the revoked certificate to clients that do not enforce CRLs or OCSP. For key compromise, stop or replace the serving credential immediately; never roll back to a revoked predecessor.")
 			plan.VerificationSteps = append(plan.VerificationSteps,
@@ -391,15 +509,94 @@ func (a *API) identityTransitionPlan(ctx context.Context, tenantID, id string, r
 	return plan, nil
 }
 
+// nothingToRenew says why a renewal of the identity could not start. It would be accepted
+// and then fail for good, since the next certificate takes its names, issuer and
+// destination from the one it replaces.
+func (a *API) nothingToRenew(ctx context.Context, tenantID string, identity store.Identity) (string, error) {
+	if identity.Kind != store.KindX509Certificate && identity.Kind != "x509" {
+		return "", nil
+	}
+	// The worker reads the same list, so that a renewal which is accepted has one to start from.
+	certificates, err := orchestrator.CertificatesToRenew(ctx, a.store, tenantID, identity)
+	if err != nil && !store.IsNotFound(err) {
+		return "", err
+	}
+	if len(certificates) > 0 {
+		return "", nil
+	}
+	return "This identity has no certificate to renew: none is active, and none is known to be in service. Authorize a new one for its destination: preview an endpoint binding with replace_identity_id set to this identity, or revoke and retire it.", nil
+}
+
 func needsDeploymentCertificate(identity store.Identity, to orchestrator.State) bool {
 	return to == orchestrator.StateDeployed && orchestrator.State(identity.Status) == orchestrator.StateIssued &&
 		(identity.Kind == store.KindX509Certificate || identity.Kind == "x509")
+}
+
+// deliveryReceiptRefusal refuses to mark a certificate deployed by hand when it
+// has a destination: the receipt of its delivery records that, so an operator
+// cannot make a delivery that failed or is still waiting read as installed.
+func deliveryReceiptRefusal(identity store.Identity, to orchestrator.State) string {
+	from := orchestrator.State(identity.Status)
+	if to != orchestrator.StateDeployed || identityDeploymentTargetID(identity) == "" && !hasConnectorRoute(identity) ||
+		from != orchestrator.StateIssued && from != orchestrator.StateRenewing && from != orchestrator.StateRenewalFailed {
+		return ""
+	}
+	return "This certificate has a destination, and only the receipt of a delivery there marks it deployed. Read the newest delivery receipt for the reason, then use Retry delivery or renew the certificate. Nothing was changed."
+}
+
+// hasConnectorRoute reports whether the identity names a connector its
+// certificate is delivered by, with or without a saved destination.
+func hasConnectorRoute(identity store.Identity) bool {
+	var attributes map[string]any
+	if json.Unmarshal(identity.Attributes, &attributes) != nil {
+		return false
+	}
+	for _, key := range []string{"connector", "deployment_connector", "connector_name"} {
+		if name, ok := attributes[key].(string); ok && strings.TrimSpace(name) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// renewsUnconfirmed reports whether this asks to renew a certificate that is installed
+// and that no check has confirmed, which is allowed at any time although the identity
+// still reads issued.
+func (a *API) renewsUnconfirmed(ctx context.Context, tenantID string, identity store.Identity, to orchestrator.State) (bool, error) {
+	if orchestrator.State(identity.Status) != orchestrator.StateIssued || to != orchestrator.StateRenewing {
+		return false, nil
+	}
+	sites, err := a.store.ListUnconfirmedInstallations(ctx, tenantID, []string{identity.ID}, 1)
+	if err != nil || len(sites) == 1 {
+		return len(sites) == 1, err
+	}
+	// A certificate whose delivery failed reaches its destination by a renewal.
+	return a.store.DeliveryFailedSite(ctx, tenantID, identity.ID)
 }
 
 // The issued transition records acceptance of a command. Signing can still
 // be queued, waiting for an agent, or failed. Never use a matching DNS name
 // or owner as evidence that this identity obtained a certificate.
 func (a *API) deploymentCertificateRefusal(ctx context.Context, tenantID, id string) (string, error) {
+	// What is installed and not confirmed must not be marked deployed by hand: say
+	// which action does what this one cannot.
+	sites, err := a.store.ListUnconfirmedInstallations(ctx, tenantID, []string{id}, 1)
+	if err != nil {
+		return "", err
+	}
+	if len(sites) == 1 {
+		if !time.Now().Before(sites[0].NotAfter) {
+			return "The installed certificate has ended, so deploying it again cannot help. Use Renew: it installs a new one.", nil
+		}
+		return "This certificate is installed already and only its check is missing. Use Retry delivery on its receipt to install it again, or Renew for a new one. The site becomes deployed when a check sees the certificate.", nil
+	}
+	replacement, err := a.store.ActiveEndpointReplacement(ctx, tenantID, id)
+	if err != nil {
+		return "", err
+	}
+	if replacement != "" {
+		return "Identity " + replacement + " replaced this one at its destination, so deploying this certificate would put the old one back. Revoke this identity when the replacement is in service.", nil
+	}
 	cert, found, err := a.store.LatestActiveIdentityCertificate(ctx, tenantID, id)
 	if err != nil {
 		return "", err
@@ -418,6 +615,13 @@ func (a *API) deploymentCertificateRefusal(ctx context.Context, tenantID, id str
 	if info.IsCA || now.Before(info.NotBefore) || !now.Before(info.NotAfter) {
 		return "Deployment requires a currently valid end-entity certificate. Check its type and validity dates.", nil
 	}
+	// This transition queues a connector job. It has no access to the
+	// requester's private key and cannot attest a manual installation.
+	if cert.KeyOrigin == string(custody.OriginRequester) {
+		return "The requester holds the private key, so trstctl cannot deploy this certificate on its own, and cannot renew this identity in place. " +
+			"Download the public certificate from Certificates, install it where the key was created, then verify the live endpoint. " +
+			orchestrator.RequesterKeyNewRequest, nil
+	}
 	return "", nil
 }
 
@@ -429,6 +633,17 @@ func (a *API) deploymentCertificateRefusal(ctx context.Context, tenantID, id str
 // certificate without ever choosing a CA. The preview now names the authority
 // and warns when it is the silent default, so a CA-preserving customer can stop
 // before execution and use the endpoint lifecycle wizard instead.
+// issuingAuthoritySource is the identity's pinned issuing-authority source, or
+// "" when none is pinned (the built-in platform CA issues).
+func issuingAuthoritySource(raw json.RawMessage) string {
+	var attrs map[string]any
+	if len(raw) == 0 || json.Unmarshal(raw, &attrs) != nil {
+		return ""
+	}
+	source, _ := attrs["issuing_authority_source"].(string)
+	return strings.TrimSpace(source)
+}
+
 func issuingAuthorityFacts(raw json.RawMessage) (fact, warning string) {
 	const defaultFact = "Issuing authority: the built-in platform CA (trstctl issuing CA) — no CA is pinned on this identity."
 	const defaultWarning = "No issuing authority is pinned on this identity, so execution uses the built-in platform CA. " +
@@ -461,4 +676,18 @@ func issuingAuthorityFacts(raw json.RawMessage) (fact, warning string) {
 	default:
 		return "Issuing authority: " + source + ":" + id + " is pinned on this identity but is not a supported source; execution refuses rather than substituting a CA.", ""
 	}
+}
+
+// keyMadeOnTheHost reports whether the destination that this identity is bound to makes the key on the host
+// or the appliance and sends only a signing request, so that the control plane never holds the key.
+func (a *API) keyMadeOnTheHost(ctx context.Context, tenantID string, identity store.Identity) bool {
+	id := boundTargetID(identity)
+	if id == "" || a.store == nil {
+		return false
+	}
+	target, err := a.store.GetDeploymentTarget(ctx, tenantID, id)
+	if err != nil {
+		return false
+	}
+	return custody.TargetGeneratesKeyOnHost(target.Type, target.Config) || custody.TargetGeneratesKeyOnAppliance(target.Type, target.Config)
 }

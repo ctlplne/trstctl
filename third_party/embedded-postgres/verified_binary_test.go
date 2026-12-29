@@ -117,6 +117,68 @@ func TestVerifiedArchiveIdentityRejectsMissingAndWrongScope(t *testing.T) {
 	}
 }
 
+func TestVerifiedOfflineAcquisitionNeverDownloads(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, "good.txz")
+	if err := os.WriteFile(good, verifiedFixtureArchive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(dir, "wrong.txz")
+	if err := os.WriteFile(bad, []byte("wrong bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.txz")
+	if err := os.Symlink(good, link); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "missing.txz")
+	for _, tc := range []struct {
+		name    string
+		sources []string
+		want    string
+	}{
+		{"cache only", nil, "offline"},
+		{"all missing", []string{missing}, "offline"},
+		{"wrong before valid", []string{bad, good}, "provenance check FAILED"},
+		{"linked before valid", []string{link, good}, "linked"},
+		{"missing before valid", []string{missing, good}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := verifiedTestConfig(t.TempDir()).ArchiveSourcePath(good).OfflineArchiveSources(tc.sources...)
+			ep := verifiedTestDatabase(t, cfg, nil)
+			ep.fetchVerifiedArchive = func(string) error { t.Fatal("offline acquisition attempted a download"); return nil }
+			err := ep.AcquireArchive()
+			cache, _ := ep.cacheLocator()
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("want %q, got %v", tc.want, err)
+				}
+				if _, err := os.Lstat(cache); !os.IsNotExist(err) {
+					t.Fatalf("bad source published: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(cache); err != nil || !bytes.Equal(got, verifiedFixtureArchive) {
+				t.Fatalf("incorrect verified copy: %v", err)
+			}
+			// Start independently reopens the cache. Losing both copies must
+			// never switch the second acquisition to an online fetch.
+			if err := os.Remove(cache); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(good); err != nil {
+				t.Fatal(err)
+			}
+			if err := ep.Start(); err == nil || !strings.Contains(err.Error(), "offline") {
+				t.Fatalf("missing copies at start: %v", err)
+			}
+		})
+	}
+}
+
 func TestVerifiedStartAuthenticatesColdArchiveBeforeInit(t *testing.T) {
 	ep := verifiedTestDatabase(t, verifiedTestConfig(t.TempDir()), nil)
 	fetches, initializations := 0, 0

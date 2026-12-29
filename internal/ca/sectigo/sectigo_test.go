@@ -133,3 +133,16 @@ func TestRejectsBadCredentials(t *testing.T) {
 		t.Error("Issue accepted bad credentials")
 	}
 }
+
+// A lifetime that Sectigo's whole-day terms cannot express is refused before an
+// order, instead of becoming a year.
+func TestSectigoRefusesALifetimeUnderOneDay(t *testing.T) {
+	if err := sectigo.ValidateValidity(time.Hour); err == nil {
+		t.Fatal("a one-hour lifetime passed")
+	}
+	for _, ttl := range []time.Duration{0, 24 * time.Hour, 36 * time.Hour} {
+		if err := sectigo.ValidateValidity(ttl); err != nil {
+			t.Errorf("%s: %v", ttl, err)
+		}
+	}
+}

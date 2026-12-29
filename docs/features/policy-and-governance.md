@@ -26,7 +26,29 @@ inevitable audit. Without these, the platform is a liability; with them, it's wh
 
 ## How it works
 
-### The policy engine (F28)
+### How many people each approval asks for
+
+The counts below are people other than the one who asks. "Ordinary" is an installation with
+`ca.policy.require_approval` on. "Regulated" is `ca.governance_mode: regulated`. In
+single-operator mode, which a regulated installation does not offer, the only operator's
+marked approval stands for the whole count.
+
+| Approval | Ordinary | Regulated | Single operator |
+| --- | --- | --- | --- |
+| A certificate request (`issuance-requests approve`) | 1 | 1 | your own, marked |
+| Signing that certificate | 1: the approval of the request is that approval | 2, besides the decision on the request | your own decision on the request covers it |
+| Revocation, renewal and other certificate operations; code signing; managed keys; stored secrets | `ca.policy.required_approvals`, at least 1 | at least 2 | 1, marked |
+| Privileged sessions, check-outs, command reviews, account actions, discovery imports | `pam.required_approvals`, at least 1 (an access template may ask for more) | at least 2 | 1, marked |
+| Governed changes: rules for certificate requests, roles, erasure of a person, legal holds, the audit feed | 1 | 2 | 1, marked |
+| A role that the identity provider gives through a group | one more than a governed change | one more | 2 |
+| SSH revocation list adoption, release of an uncertain delivery, reconciliation of service accounts | 1 | 1 | 1, marked |
+| CA key ceremonies | the number chosen for the ceremony | the number chosen for the ceremony | not covered by the mode |
+
+The record of a signing approval that a request's approval covered names that request, who
+approved it and when (`covered_by`), and the `identity.issued` event carries the same
+(`approval_covered_by`).
+
+## The policy engine (F28)
 
 When `ca.policy.enabled` is true, every `issue`, `deploy`, and `revoke` transition
 passes through an embedded **[OPA](../glossary.md) / Rego** policy gate before it
@@ -64,7 +86,9 @@ an access bundle run cannot mint another token. The short-lived API-key route
 uses the same subject rule: authenticate as the service identity before minting
 its key, or use the custody-bound local `trstctl token create` command for
 bootstrap. The token inventory shows its
-authenticated minter. Offboarding that minter revokes both their own tokens and
+authenticated minter. A caller revokes their own keys and the keys of subjects whose
+authority, and the key's scopes, do not exceed theirs; an operator cannot revoke an
+administrator's key, and an administrator revokes any. Offboarding that minter revokes both their own tokens and
 tokens they minted for another subject; a pending offboard fence denies either
 bearer before projection catches up. Historical cross-subject tokens are read-only:
 every native mutation route refuses them with 403. This prevents an old token
@@ -118,6 +142,129 @@ does not prove enforcement is enabled. The list response includes
 cannot be read or disagrees with the returned active version, the read fails
 instead of reporting protection. Enabled means the rule is evaluated; it does
 not certify that its allow/deny logic is safe.
+
+**What a rule can read.** An issue, deploy or revoke decision carries the request
+in `input.request`, beside `input.action`, `input.actor`, `input.profile`,
+`input.subject` (the identity's or certificate's ID) and `input.tenant_id`. Every
+way that asks the rule gives the same input. A fact that trstctl does not have is
+left out, so write a rule that requires something as "refuse unless it is there",
+as the examples below do.
+
+| `input.request.` | What it holds |
+| --- | --- |
+| `common_name`, `dns_names`, `ip_addresses`, `email_addresses`, `uris` | The names asked for: from the CSR, otherwise the identity's name. |
+| `lifetime_hours` | The lifetime the certificate would get, in whole hours, rounded up. |
+| `key.algorithm`, `key.bits` | `ECDSA`, `RSA` or `Ed25519`, and its size. |
+| `issuer.source`, `issuer.id`, `issuer.name` | The authority that would issue: `platform`, `private` or `external`. |
+| `owner.named` | Always present. `false` when nobody is named. |
+| `owner.id`, `owner.name`, `owner.kind`, `owner.team`, `owner.environment`, `owner.service`, `owner.application_id`, `owner.business_unit` | The owner record. `team` is the name of a team owner, otherwise the business unit. |
+| `tags` | The identity's `tags` attribute. |
+| `source` | `console`, `api`, or the enrollment protocol (`est`). |
+| `requester_roles` | The roles of whoever asks. |
+| `destination.connector`, `destination.target` | Where the certificate would be installed. |
+
+ACME, SCEP and CMP enrollment do not ask this rule; limit them with their
+certificate profile.
+
+No certificate over 90 days for names under a domain:
+
+```rego
+# example: lifetime
+package trstctl.policy
+
+default allow := false
+
+refused if {
+	input.action == "issue"
+	some name in input.request.dns_names
+	endswith(name, ".payments.example.com")
+	not short_enough
+}
+
+short_enough if input.request.lifetime_hours <= 90 * 24
+
+reason := "names under payments.example.com get at most 90 days" if refused
+
+allow if not refused
+```
+
+No request without an owner:
+
+```rego
+# example: owner
+package trstctl.policy
+
+default allow := false
+
+refused if {
+	input.action == "issue"
+	not input.request.owner.named == true
+}
+
+reason := "name an owner for this request" if refused
+
+allow if not refused
+```
+
+ECDSA keys only:
+
+```rego
+# example: ecdsa
+package trstctl.policy
+
+default allow := false
+
+refused if {
+	input.action == "issue"
+	not ecdsa
+}
+
+ecdsa if input.request.key.algorithm == "ECDSA"
+
+reason := "use an ECDSA key" if refused
+
+allow if not refused
+```
+
+One authority for production (replace the name with your CA's):
+
+```rego
+# example: production-ca
+package trstctl.policy
+
+default allow := false
+
+refused if {
+	input.action == "issue"
+	input.request.owner.environment == "production"
+	not production_ca
+}
+
+production_ca if input.request.issuer.name == "Production Issuing CA"
+
+reason := "production certificates come from Production Issuing CA" if refused
+
+allow if not refused
+```
+
+No wildcard names:
+
+```rego
+# example: wildcard
+package trstctl.policy
+
+default allow := false
+
+refused if {
+	input.action == "issue"
+	some name in array.concat([object.get(input.request, "common_name", "")], object.get(input.request, "dns_names", []))
+	startswith(name, "*.")
+}
+
+reason := "wildcard names are not allowed" if refused
+
+allow if not refused
+```
 
 **Certificate posture rules.** The same module may declare a
 `certificate_posture` set. The rogue-certificate listing
@@ -240,15 +387,79 @@ console waits for the current version list before offering rollback.
 ### RBAC (F8)
 
 Role-based access control decides *who* may do *what*. Permissions are
-`<resource>:<verb>` strings (`certs:issue`, `audit:read`); five built-in roles ship —
+`<resource>:<verb>` strings (`certs:issue`, `audit:read`); seven built-in roles for people ship —
 `admin`, `operator`, `viewer`, `auditor`, and `ra-officer` (which can request but not
-self-issue, the registration-authority separation). Grants are scoped to a
+self-issue, the registration-authority separation), plus `secrets-developer` and
+`secrets-reader` for people who work with secrets and manage no access. The machine roles `agent`, `cli` and
+`mcp` ship as well. The `mcp` role is not read-only: besides reads it holds
+`discovery:write` and `certs:request`. For a read-only assistant, create a token with the
+scopes in [Connect an AI assistant](../guides/connect-an-assistant.md) instead of the
+`mcp` role. Grants are scoped to a
 tenant, and a scope check hard-blocks cross-tenant access at the database layer, so one
 tenant can never read another's. The API's `guard` middleware checks the required
 permission on every route, returns `403 application/problem+json` on failure, and stamps
 the acting principal into the immutable event record for audit attribution.
 
 **Status:** enforced on every served route.
+
+### Offboarding a person
+
+Offboard a person when they leave or change role. In the console, open **People
+and roles** and select **Offboard person**; from the command line, with
+`reason.json` holding `{"reason": "left the company"}`:
+
+```sh
+trstctl-cli access members offboard bob -f reason.json --force
+```
+
+The command asks for `--force` because it cannot be undone. The last administrator
+cannot be offboarded; add a second one first.
+
+**What offboarding ends, at once:**
+
+- Their console sign-ins and every access key (API token) they hold, including
+  the keys they made for other subjects.
+- Their SSH certificates that are still valid. Each one is revoked, so the next
+  key revocation list carries it. A host stops accepting it only after the host
+  has that list; see [SSH certificates](ssh.md) for how the list reaches a host.
+- Their open privileged sessions. A gateway session is recalled, a direct
+  database session drops its temporary role, and the SSH certificate behind a
+  direct SSH session is revoked.
+- Their requests that still wait for approval, or that were approved and not used
+  yet. They end as `superseded`, and nobody can approve them later.
+- Their entry on the emergency responder list. The other entries stay.
+
+The answer counts each of these in its `ended` object. A call that stopped part way,
+and a person removed through the directory feed, are finished by a check that runs
+every five minutes for 24 hours. Repeating the call does the same at once.
+
+**What offboarding does not end:**
+
+- Accounts on the systems themselves: operating system users, database roles
+  and cloud users. trstctl removes access it granted, not accounts it did not
+  create. A credential the person checked out stays valid until it is checked in
+  or its deadline passes, and then trstctl rotates the account.
+- A key revocation list on a host that has not fetched it yet. Check the host
+  as described in [SSH certificates](ssh.md).
+- Work assigned to them by name: the owner of a certificate or secret, a reviewer
+  on an access review campaign, and a named approver on an access template. Find
+  these with `trstctl-cli owners` and `trstctl-cli access reviews list`, then
+  reassign them. A review item that still names the person can no longer be
+  decided by them.
+- What they decided before. Their approvals, denials and reasons stay in the
+  audit log and in every evidence export.
+- The record of the person. It stays, marked offboarded, so the history reads
+  correctly. Their subject can be invited again later; that brings back no key,
+  session or request.
+
+To check what is left, list the person's access keys, their sessions and the
+responders:
+
+```sh
+trstctl-cli access tokens list --subject bob
+trstctl-cli access sessions list
+trstctl-cli access emergency responders
+```
 
 ### Agent access bundles (A251)
 
@@ -329,7 +540,7 @@ token hash, an `Authorization` value or a request body, because none is ever rec
 the command with the run's token as `TRSTCTL_TOKEN` (your own token is not passed on), and
 revokes the run when the command exits.
 
-**In the console.** **Admin console → Agent access** lists the bundles with their live grants and
+**In the console.** **Operations → Agent access** lists the bundles with their live grants and
 active runs, creates and deletes them (deleting asks first), gives and removes grants and shows
 the principal's effective authority after every change, looks up any principal's authority with
 its active runs, delegation chains and bounds, starts a run for yourself (its token shown once,
@@ -349,16 +560,109 @@ unresolved as `orphaned` rather than counted as accountability. See
 kinds, and evidence-ref shape; the same data is available via
 `trstctl-cli owners attribution` and the Owners console.
 
+Before deleting a directory owner, transfer responsibility for credentials,
+inventory assignments and projects. Replace or explicitly clear interim expiry
+coverage. A pending secret creation or a deleted secret still within its
+recovery window keeps its owner. Retain the directory entry when an issuance
+request or project still names it. The delete command returns HTTP 409 with
+`owner_in_use` for these links without disclosing restricted resource names.
+An owner of identities is refused with `owner_has_identities`, which says how many are
+still open (`open_identities`). Closed ones keep the owner for their history: give them to
+another owner, or keep the entry. Removing the person's sign-in rights is a separate operation.
+
+To find certificates without a named person, open **Ownership → Review missing
+people**. The count includes the returned certificate inventory, managed identity
+and discovery records. These sources can describe the same certificate. A team
+or service can own the record while a person still needs to accept responsibility.
+In **Certificates → Certificate action queue**, use **Assign owner** on the
+individual row. Ownership opens the matching `certificate/<id>` record. If that
+record has disappeared, refresh the inventory. The **Owner gaps (loaded)**
+count opens the broader list for review.
+Compare the record ID with the certificate inventory before making a change,
+especially when two certificates share a DNS name. Choose **Assign owner** or
+**Change owner**, select the person and give a reason. Changing an assignment
+overrides the current owner for that record.
+
+**Missing contact details** counts incomplete contact information. Select
+**Check alert delivery** to inspect channels, routing rules and failed attempts.
+Test the intended receiver and check its receipt. A person appearing in the
+directory does not prove that the account is active, that the contact works
+or that anyone accepted the incident.
+
+In **Ownership → Add owner**, enter the application ID and environment to
+attest the record immediately. Clear the attestation checkbox only when
+someone will finish that review later. Saving and attesting are separate
+requests. If only the save succeeds, select **Review saved owner**. Check
+the saved record and choose **Attest** if it still needs confirmation.
+If the save response was lost, keep the form open and retry the same values
+to reuse the original request key.
+
+For owner creation, editing and attestation the console sends `X-Tenant-ID`
+and the percent-encoded operator in `X-Trstctl-Expected-Subject`. The API checks
+the pair against the authenticated session before a write or a replay.
+A changed operator receives HTTP 409. Reopen the record under the intended
+account to review it again. These optional checks do not grant permissions.
+
 Ownership attribution is also deployment authority. Owner create/update carries
 `application_id`, `service`, `business_unit`, `environment`, and an ordered
 escalation chain in `owner.*` v2 events. `POST /api/v1/owners/{id}/attest` records
 the authenticated principal and a digest of the exact application/environment
-model. A deployment event carries either that still-current proof or one active,
+model. The first deployment of a certificate carries either that still-current proof or one active,
 reasoned, attributed exception from
 `/api/v1/identities/{id}/ownership-exceptions`; it is rejected with `409` when
-neither exists. The configurable cadence scheduler requests re-attestation once
-per stale verification edge and writes the owner/escalation notification intent
-through the outbox in the same tenant transaction.
+neither exists.
+
+A confirmation holds for 90 days (`TRSTCTL_LIFECYCLE_OWNERSHIP_ATTESTATION_CADENCE`). trstctl asks the
+owner and the backups for the next one two weeks before the end, at the end, and every week after
+it. An edit of the application or the environment ends a confirmation at once, and trstctl asks
+again. Confirm a record in **Ownership**, or with `trstctl-cli owners attest <owner id>`.
+
+A certificate in service goes on being renewed when nobody confirmed its owner in time, because a
+missed reminder must not end in an outage. The event `identity.renewed` then says
+`renewal_without_current_attestation`, with who confirmed the record last, when that ended and why
+it does not count. The record stays in the list of gaps until somebody confirms it. If your rules ask for the
+opposite, set `TRSTCTL_LIFECYCLE_OWNERSHIP_LAPSE=stop`: trstctl then starts no renewal for that owner, and the
+reminder says so. That is the default when `ca.governance_mode` is `regulated`.
+
+In **Ownership**, compare certificate IDs before choosing a row. Two
+different certificates can have the same name. A reader with
+`owners:read` can inspect the directory, the gap list, import conflicts and
+exception history. The asset attribution queue also needs `nhi:read`.
+Creating, editing, re-attesting, deleting, assigning and resolving conflicts
+require `owners:write`. The console hides these controls from viewers and
+the API checks each request independently.
+
+In **Coverage gaps and temporary exceptions**, use **Review owner** on an
+identity with an assigned owner to open that exact directory record. Compare
+the application, environment and responder before confirming anything.
+Opening the record leaves the assignment unchanged. A temporary exception
+keeps the gap visible. The REST and MCP ownership lists return `owner_id`
+when the identity has a matching owner in the same tenant.
+
+The ownership gaps and disagreements panels show 25 records per page.
+Use **Next page** to continue and **Previous page** to go back. A reviewer
+may have resolved an item since you opened the queue. Refresh the first
+page to see recent changes.
+
+The `owners unowned`, `owners ownership-conflicts` and `owners exceptions list`
+commands accept `--limit` and `--cursor`. Use the same values as `limit` and
+`cursor` on the corresponding GET routes. The limit is 1 to 500. The default
+is 200 gaps or 100 disagreements. Exception history returns all entries
+unless you request paging. With only a cursor it returns up to 100 entries.
+The inventory behind the ownership page and `owners unowned` reads up to 50,000 records of each kind
+(certificates, tokens, agents, findings and the rest). When a kind holds more, the answer says so:
+`complete` is `false`, `truncated_sources` names the kinds that were cut, `notice` says it in words, and the
+console, the CLI and the MCP tools show that sentence. Every count then covers the records read, and no
+answer claims to be complete when it is not. A list that shows only the first rows says "the first N of M":
+`items_total` is the number of records the counts cover, and `owners unowned` lists the first 200 of `records_total`.
+The returned counts describe one page. On the first page `owners unowned` also lists
+the certificates, findings and other records that no owner answers for (`records`, the first
+200, and `records_total` for their number): the same definition that the ownership page
+counts as "No effective owner", with the IDs an assignment takes. An owner given to a
+certificate also applies to the findings and places that carry its fingerprint, and one given to
+a finding applies to the certificate, so one certificate needs one assignment. Continue with `next_cursor` until it
+is absent. A cursor is bound to the tenant and route, including the identity
+for exception history.
 
 For an urgent identity with incomplete ownership, open **Ownership → Coverage gaps
 and temporary exceptions**, select the exact identity, and review any existing
@@ -367,23 +671,23 @@ grantor, expiry and state from the server. An active exception can be revoked
 there with a required reason; the console then reads the server's revoked
 record. To inspect a past exception after the identity leaves the gap queue,
 enter its inventory or incident **Identity ID** in the same panel and choose
-**Inspect exception history**. That lookup is read-only for grants but still
-allows a reasoned revocation if the server reports an active exception. API and
+**Inspect exception history**. This lookup cannot grant a new exception.
+A user with `owners:write` can revoke an active exception with a reason. API and
 CLI equivalents are `GET` and `POST`
 `/api/v1/identities/{id}/ownership-exceptions` and `POST`
 `/api/v1/identities/{id}/ownership-exceptions/{exception_id}/revoke`, or
-`trstctl owners exceptions list|grant|revoke`. The CLI requires `--force` for
+`trstctl-cli owners exceptions list|grant|revoke`. The CLI requires `--force` for
 revocation. Expiry or revocation removes this temporary admission proof; it
 does not repair the owner record or provide a permanent waiver.
 
 **Status:** served for managed identities plus discovery-fed NHIs.
 
 For a one-time ownership CSV import, create the owner record first, then run
-`trstctl owners import -f ownership.csv`. The file needs an `owner` column; it may
+`trstctl-cli owners import -f ownership.csv`. The file needs an `owner` column; it may
 also carry `application_id`, `service`, `business_unit`, `environment`, and
 `source_ref`. The CLI sends it as `text/csv`. An import records disagreements in
-`trstctl owners ownership-conflicts`; resolve each one with a reason using
-`trstctl owners resolve-conflict <id> -f request.json`. A CSV row cannot invent
+`trstctl-cli owners ownership-conflicts`; resolve each one with a reason using
+`trstctl-cli owners resolve-conflict <id> -f request.json`. A CSV row cannot invent
 an owner or overwrite an attested field. The decision target must be an
 existing, open disagreement in the caller's tenant: an unknown ID returns 404,
 and a second decision with a new idempotency key returns 409 rather than
@@ -399,7 +703,7 @@ Scheduled ServiceNow reconciliation is configured with
 URL, a `secret://` token reference, an interval of at least 300 seconds, and
 relay execution. `GET /api/v1/owners/cmdb-schedule` distinguishes never
 configured, paused, incomplete, failed, and completed coverage.
-`POST /api/v1/owners/cmdb-schedule/run` (`trstctl owners cmdb-schedule run`)
+`POST /api/v1/owners/cmdb-schedule/run` (`trstctl-cli owners cmdb-schedule run`)
 starts a sweep now, as the scheduler's own durable relay job, without waiting
 for the interval; it refuses a paused schedule and never stacks a read behind a
 sweep that is still in flight.
@@ -430,6 +734,549 @@ applied values, unchanged values, and disagreements; resolve the latter from
 the queue below it. The browser retains the same idempotency key with the
 selected file after an uncertain response, so retrying does not make a second
 decision.
+
+#### Who answers when a certificate has no owner
+
+After enabling personal expiry email, open **Ownership → Unassigned
+certificate alerts → Review coverage**. Choose an attested person with a
+verified address and a distinct backup. Check the contact preview and
+select **Save coverage**. The saved name identifies who should respond.
+Check **Alerts and delivery** for actual delivery and acknowledgement.
+
+The team still receives its warning. If there is no certificate owner and
+no owner inherited from discovery, the interim responder also receives a
+personal request. A missed deadline passes the request to an eligible
+backup. Unassigned certificates stay visible in the ownership queue.
+Interim coverage gives nobody permission to issue, deploy or renew.
+An existing owner with an overdue attestation still needs review.
+
+Assign the permanent owner from the ownership queue. The interim link
+stops accepting decisions. An open warning gets a fresh request for
+the permanent owner, even when the same person covered the gap.
+To stop this arrangement, select **Remove interim coverage** in the
+responder list and confirm removal. Team notifications continue.
+
+Run `trstctl-cli owners expiry-coverage show` to review the responder and
+revision. Use `trstctl-cli owners expiry-coverage set -f request.json` to
+assign or clear the responder with the same JSON fields as the API.
+
+For automation, read `GET /api/v1/ownership/expiry-coverage` with
+`owners:read` and `notifications:read`. The response contains
+`responder_id` and `revision`. An empty responder means no interim
+coverage. To edit, also grant `owners:write` and `notifications:write`.
+Send a `PUT` to the same path with an `Idempotency-Key`, the returned
+revision in `previous_revision`, and either `action: "assign"` with the
+person's directory ID in `responder_id` or `action: "clear"` without an ID.
+After a lost reply, repeat the identical request with the same key.
+HTTP 409 means another change won. Read and review the new setting first.
+HTTP 422 means the selected pair could not be verified. Check account
+access, address verification, allowed mail domains and current attestation.
+
+#### Who can answer
+
+An owner record that answers for something asks the people it names, once, to accept: the
+owner for the role of the responsible person, and each backup for the role of the deputy.
+It asks when you set up the first site or identity under it, when you assign a certificate or
+another asset to it, and when you name a new person in it.
+The request reads, for example, "Ana named you responsible for booking.trial.test and 2 more.
+Your deputy is Ben. Accept, or say why not." It appears under **Asked of you** on Home and
+on Alerts, and goes by personal mail when a mail channel is set up. An unanswered request
+is repeated once, after three days. Without a mail channel only the console asks, and the
+owner page says so.
+
+Only the person named can answer, and the same rule picks them as for the personal expiry
+warnings below: an active account with an address of its own, matched to the owner's address
+or to a name in the escalation chain. An administrator cannot accept for somebody else. A
+decline changes no assignment. It shows on the owner page with its reason and tells the
+person who assigned.
+
+An answer belongs to the person and their role in that owner record. Changing a backup asks
+nobody again. Making the deputy the owner asks them again, for the new role. A new
+certificate for the same owner record asks nobody. A person who leaves counts as not
+accepted until you name somebody else. Existing owner records are not asked when you upgrade;
+choose **Ask everybody who has not answered** on the owner page, or run
+`trstctl-cli owners ask`, to ask them.
+
+```bash
+trstctl-cli owners requests                       # what you were asked
+trstctl-cli owners respond "$OWNER_ID" --answer accepted
+trstctl-cli owners respond "$OWNER_ID" --answer declined --reason "My team does not run it."
+trstctl-cli owners responsibility "$OWNER_ID"     # each person's answer, and why anybody cannot be asked
+trstctl-cli owners ask                            # ask everybody who has not answered
+```
+
+The state of each person is `accepted`, `not_answered` (with the date it was asked),
+`not_asked`, `declined` (with the reason), `offboarded`, or `nobody_to_ask`. The last says
+what is missing: an address, an account with that address, a mailbox of its own, an address
+the mail settings allow, or a right (notifications read and write) to answer. The owner list
+takes `?acceptance=not_accepted`, and the console list has a filter **Not accepted yet**.
+
+#### Personal expiry email
+
+If several devices have the same hostname, find the certificate by its
+fingerprint. Match the `certificate/<id>` in the action queue before opening
+**Check alert contacts**. This opens the assigned owner's record. Editing
+that record affects all assets that use the contact.
+
+When assigning a certificate, select an owner and read **Personal expiry
+alerts** before confirming. Choose **Review alert contacts** to inspect that
+person's record in a new tab while keeping the assignment draft open. After changing the account, contact or escalation chain,
+refresh the record and choose **Check again**. The result distinguishes
+disabled email, an overdue review, an unavailable check, and which of the
+primary and backup recipients are eligible. A saved address alone does not
+establish eligibility. This check sends no message. Look at delivery history
+and the responder's acknowledgement to verify what happened.
+
+**Who is asked.** A personal request goes to people, in order. For an owner
+of kind `user`, the owner's own email is the primary responder when it belongs
+to an active member, and the people in its escalation chain are the backups.
+A `team` owner has no primary person: its mailbox receives the team warning,
+and the people in its escalation chain are asked in order, so `team` owners
+show `primary_eligible: false`. To give a team a named primary person, make
+that person the owner (kind `user`) and list the rest of the team as its
+escalation chain.
+
+**Who can answer.** Accepting or handing off a personal request needs
+`notifications:write`, and only the current responder may decide. The built-in
+Viewer role cannot answer; Operator can but also holds issuance and secrets.
+For a least-privilege responder, define a custom role (see
+[Custom roles](../configuration.md#custom-roles)) with `notifications:read`,
+`notifications:write`, `owners:read`, `certs:read`, `identities:read`,
+`connectors:read` and `capabilities:read`, then choose it and enter the
+person's contact email when you [invite them](../getting-started.md#add-a-person-with-a-local-account).
+In the console, **People and roles → Define custom role → Start from template →
+Responder** ticks these seven. Without `identities:read` or `connectors:read` the
+**Check replacement** button stays visible but disabled and names the missing
+permission; without `capabilities:read` the console leaves out the capability
+notices instead of showing them. **A deputy accepts only when asked.** Naming a backup in the escalation chain does
+not make that person a deputy who has agreed. The only acceptance in the product is the
+answer to a personal expiry request: the backup accepts the request that reaches them
+after the owner did not answer, or that the owner handed to them with **Hand off**. To
+see the whole path before an incident, give the certificate an alert window that covers it
+and watch the request move from the owner to the backup in the case history.
+
+**The deadline is never longer than the certificate allows.** A person gets the response
+time of the settings (`TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_RESPONSE_WINDOW`) or an
+equal share of the time the certificate has left, whichever is shorter. The share is
+counted from the moment that person is asked, not from issuance: the time left, divided by
+the number of people who can still be asked (this one included) plus one for the team.
+Every message and page that shows a deadline says when it is shorter and why: "The time to
+answer is short because the certificate ends at ...".
+
+The first person is asked when the certificate gets its warning. For a certificate that
+trstctl renews by itself, that is when the renewal is late: half of the renewal lead is
+left. The lead is `lifecycle.renew_before` (30 days), or a third of the signed lifetime
+when that setting covers the whole life; the signed lifetime starts 5 minutes before
+issuance to allow for clock differences. The warning check runs once a minute.
+
+| Certificate life | Warning is due with | Owner and one backup each get about |
+|---|---|---|
+| 90 days, renewed 30 days ahead | 15 days left | 24 hours (the response time) |
+| 1 day | 4 hours left | 1 hour 20 minutes |
+| 6 minutes | under 2 minutes left, often 1 minute by the next check | 20 seconds |
+
+A very short-lived certificate therefore cannot use the personal flow reliably. For it,
+rely on the renewal and the host's own checks, or try the flow with a life of a day.
+
+The single-owner read `GET /api/v1/owners/{id}` includes `expiry_readiness`
+only for callers with `owners:read`, `owners:write` and `notifications:read`.
+Use `primary_eligible` and `backup_eligible` only when `status` is `checked`.
+Other statuses are `disabled`, `review_required` and `unavailable`. An absent
+result gives no evidence of eligibility. The owner directory does not
+perform these checks. The dispatcher checks recipients again at send time.
+
+The usual expiry route still warns the team. To ask a named person to take
+responsibility, configure the deployment's SMTP relay, team recipients and
+[notification settings](../configuration.md). For example, replace the sample
+domain with the exact mail domain you operate and set these values on the server.
+
+```sh
+TRSTCTL_NOTIFICATIONS_EMAIL_ENABLED=true
+TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENTS=true
+TRSTCTL_NOTIFICATIONS_EMAIL_NAMED_RECIPIENT_DOMAINS=ops.example
+TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_OWNER_NOTICES=true
+TRSTCTL_NOTIFICATIONS_EMAIL_CERTIFICATE_RESPONSE_WINDOW=24h
+```
+
+Enabling named recipients also enables individual emergency access notices.
+Leaving the domain list empty allows any domain. Named mail shares the relay's
+per-tenant rate limit. The additional expiry setting defaults to off.
+
+With named recipients on, a certificate revoked for key compromise is also mailed to the
+person responsible for it and to the deputy, once each: what happened, what replaces the
+certificate if anything does yet, and what to do.
+
+With named recipients on, the address of the owner record itself is told too, whatever kind
+of owner it is (a person, a team, a workload, a service or a vendor), and needs no account:
+every notice that names the owner also goes there, beside the team list, and so does the
+notice of a stolen key. The expiry warning is the exception for an owner of kind *user*, who
+is asked by name instead. Only answering a warning needs an account.
+
+Local invitations set the username, the role and a contact email. Every person can
+set their own display name and mail address later, without any role change, and
+this works for the only administrator too. Open **People and roles → SSO groups
+and role bindings**, find your own row and select **Edit my details**. Or from the
+command line, with `profile.json` holding
+`{"display_name": "Alice Admin", "email": "alice@example.com"}`:
+
+```sh
+trstctl-cli access profile set -f profile.json
+```
+
+The address must be one plain address, as in the invitation form; an empty
+address removes it. The change is recorded as a member event like any other
+member change. A person whose account the directory manages changes the address
+at the identity provider instead.
+
+To change somebody else's address, an administrator selects **Edit roles** on
+that person's row, fills in **Email** and selects **Save roles**. Leave the
+existing roles selected unless you intend to change permissions. Reopen the
+account and check the address. Do this for the primary and each backup using a
+separate mailbox for each person.
+
+1. In **Ownership**, assign a user whose email matches one active tenant member.
+   Confirm the application and environment, attest the assignment and list
+   backup members in order by account subject or email.
+2. On the next expiry scan for a newly eligible certificate, the server checks
+   the current attestation. If the owner is unavailable, the first eligible
+   backup receives the personal notice. Shared or ambiguous mailboxes do not
+   qualify. When no one qualifies, the team alert flags the missing contact.
+   An expired attestation blocks all personal delivery for that owner.
+3. In the alert center, open **Review details**. Look for separate team and
+   **Direct email to one person** receipts. The latter confirms that the relay
+   accepted the message. Check **Responder** for the human decision.
+   To open the exact receipt from an expiry email, sign in to your usual
+   console. Keep its site address and replace the path after the hostname and
+   port with the entire `/notifications?...` line from the message. The console
+   checks the current tenant, certificate ID and email receipt. Opening the
+   warning leaves it unread and does not accept responsibility. If the receipt
+   is still pending, select **Check this email again**. You can also open
+   **History → Review details** and compare the certificate ID with the email.
+4. Sign in as the named person with `notifications:read` and
+   `notifications:write`. Select **Accept responsibility** to stop the timer.
+   The certificate still needs attention until you verify the replacement on
+   each live endpoint. To pass the work to the next eligible person, choose
+   **Hand off**, confirm **Notify backup** and follow **View follow-up**.
+   The backup gets a fresh deadline and must accept separately. For an
+   unanswered notice the next lifecycle scan starts the handoff. The default
+   scan runs once a minute, so the backup email may arrive after the deadline
+   even when mail delivery is working. Check the handoff and delivery times
+   separately. A read-only
+   owner can receive email but cannot take the decision. Check permissions
+   when assigning people. A different administrator cannot accept for them.
+
+**Case history.** The details of any expiry notice list the certificate's whole
+case in order: the team notice, the personal request, escalations to backups,
+handoffs, unanswered warnings, reopenings and recovery, each with its delivery
+status and who answered how. The API returns the same list with
+`GET /api/v1/notifications?expiry_case=<certificate id>&order=asc`. A refused
+answer (for example a former owner without the permission) is not part of the
+case; the person sees the refusal when they try.
+
+The worker checks the certificate and recipient again before sending. If you
+see **Personal expiry notice held**, confirm that the certificate is still
+active and call the current responder. A retry cannot redirect an old notice to
+a new contact.
+
+In **Alerts and delivery**, **Your next reply** shows your earliest delivered
+certificate request that still needs an answer. It looks across inbox pages.
+Select **Review my request** to inspect it. Opening the request does not accept
+it. Check the actual service before treating an accepted request as resolved.
+
+After accepting, select **Check replacement** to read the original inventory
+record and the server evidence for its application. This requires certificate,
+identity and connector read access. It does not deploy anything or contact
+servers. Use **Review server evidence** to review the destinations, request
+fresh readings if permitted and check the results. Return to the alert and
+check again. A request for a new reading is still pending until results arrive.
+
+Match the original certificate ID, even if several records share a hostname.
+If **Inspect original certificate** shows no managed identity, confirm the
+deployment with the owner. If there are multiple identities, select **Review
+linked identities**. The console reads up to four applications at a time.
+Compare each identity ID, application owner and server result. Select an
+application name to open its evidence. A missing or inaccessible record
+leaves that application unverified. Use **Check replacement** to start a
+fresh review after a change. These reads leave the warning open. A single
+application cannot establish recovery for a shared certificate.
+
+**When two or more applications use the certificate**, the assigned
+responder can select **Check all applications together**. This reads the
+latest evidence across every linked identity, including those on other
+pages. It never deploys a certificate or starts a probe. If even one server
+still presents the old certificate, open that application's evidence and
+request a new reading after repairing the deployment. A missing review,
+an unconfirmed issuance, an unconfirmed delivery to a configured target
+or a broken renewal path also leaves the warning open. A matching TLS
+reading alone cannot prove that the application's signing request finished.
+
+Compare the application names, server counts and SHA-256 fingerprints in
+the joint review. The time shown is the earliest point when its evidence
+expires. Select **Resolve expiry warning** only when the results match the
+intended rollout. A new observation between review and submission means
+you must check again. An incomplete review cannot close the warning.
+A later rollback, a new binding or a changed review reopens the warning
+even when the other applications remain healthy. The earlier acceptance,
+the prior evidence digest and both decision times remain available.
+
+For automation, fetch the accepted notification with
+`include_renewal_path=true`. Only the assigned responder with resolution
+permissions can read this review. For a shared warning, wait for
+`response.shared_recovery`. Send its `evidence_sha256` as
+`shared_evidence_sha256` to the same notification's `/resolve` action,
+along with the first listed identity, successor, review and expected
+fingerprint. Use the current `previous_version` after reopening and an
+`Idempotency-Key` for each decision. The server checks every application
+again. Never send a partial set or choose an application by hostname.
+A snapshot supports up to 250 identities and 1,500 distinct listeners,
+with up to 100 per identity. Larger sets stay unverified.
+
+For hosts with separate keys, **Check replacement** lists every server with what its own
+listener showed and when. A server counts once it has shown a new certificate, also when it
+renewed before the warning was accepted, as long as that reading is less than two hours old.
+The host's agent repeats the check every hour. A server whose last reading is older is named
+with its time: start its agent, or update the agent if it is of 0.7.5 or earlier.
+
+For one identity with a shared certificate, the count covers only the
+reviewed servers. Compare the replacement with the previous fingerprint and
+confirm its validity extends past the original expiry. Each server needs a
+fresh observation of that replacement after acceptance. A missing result,
+a rollback or a different certificate leaves recovery unverified. The time
+shown is when the evidence was evaluated. This check leaves the original
+decision and delivery history unchanged.
+
+If some servers are missing, compare their names, addresses and individual
+results with the reviewed list. During rollback the count tracks the **original**
+certificate. For example, if one of three servers returned to that certificate,
+check the other two before relying on rollback. Even a complete rollback
+leaves the original expiry risk open. Plan a new replacement.
+
+When the new certificate is visible on every reviewed server, the person
+who accepted the warning can select **Resolve expiry warning**. Check that
+the receipt shows the expected server count. Expand **Evidence SHA-256**
+to compare the digest with the signed response history. The receipt describes
+what was observed at that time. The original acceptance stays in the history.
+
+For this action the signed-in responder needs notification read and write
+access plus certificate, identity and connector read access. The server
+rechecks the original assignment, attestation, recipient and application
+evidence. When a certificate has renewed more than once, **Check replacement**
+shows how many recorded renewals connect the warning to the current
+certificate. Every link must belong to the same single identity in this
+tenant. A missing link, a repeated certificate or an ambiguous identity
+leaves the warning open. Check the issuance history and reconcile the
+inventory before trying again. A matching hostname alone cannot establish
+the link. This check covers up to 1,000 certificates including the original.
+
+The current certificate must be active and expire later than both the
+original and its immediate predecessor. Read the renewal count separately
+from the server results. Each reviewed destination needs an independent
+relay reading after acceptance and deployment, less than two hours old.
+Rollback, a pending revocation or a conflicting host observation prevents
+resolution. If the review changes while you are working, refresh the
+warning and compare the new readings before trying again.
+
+The expiry scheduler reviews up to 100 resolved warnings per tenant per
+pass, including those whose original certificate has been superseded.
+Lost or stale proof reopens the warning. The team receives a new alert
+through its configured channels. A separate email goes to the original
+responder only if the assignment and recipient still match at dispatch.
+A delayed retry cannot direct the email to a different person. A reopened
+warning requires a fresh check and another explicit resolution.
+
+If the original certificate changes owners during a reopened incident,
+choose **View follow-up** on the previous request. The previous responder
+loses access to the renewal check immediately. After the next expiry scan,
+the current attested owner or an eligible backup receives a separate request.
+If the link is missing, check the assignment, attestation, mailbox and
+permissions. The new responder must accept and obtain fresh readings from
+every reviewed server before resolving the warning. The earlier acceptance
+stays in history. This follows an open incident across renewals. An ordinary
+warning for a superseded certificate does not start another response timer.
+
+If a later decision makes a queued reopening obsolete, trstctl stops the
+old team and personal reminders before contacting the next receiver.
+Look in **Operations → Alerts and delivery → History** for **Expiry reminder no longer current**.
+Open the original warning to check the latest decision. A stopped reminder
+does not prove that every server has recovered. It cannot be resent. The
+API keeps the attempt in history with status `dead` and reason
+`notification_expiry_reopening_inactive`. A manual retry returns HTTP 409.
+A contact change on a current warning is different. Check the person's
+assignment and email access, then contact the responsible person directly.
+
+To check the links through the API, the assigned responder can request
+`GET /api/v1/notifications/{id}?include_renewal_path=true` on the accepted
+warning with the same permissions as resolution. Compare
+`response.renewal_path` with the current application review. Check the
+identity, review, successor, renewal count and fingerprints for the
+original, previous and current certificates. An absent path means there is
+no verified link to rely on. The path alone cannot confirm deployment.
+After another renewal, review the new evidence before resolving a reopened
+warning. A rollback can restore an intermediate certificate instead of
+the one that first raised the warning.
+
+Automation can call `POST /api/v1/notifications/{id}/resolve` or
+`trstctl-cli notifications resolve <id> -f selection.json`. Use an `Idempotency-Key` for each
+decision and reuse it only to retry that same decision. Supply
+`identity_id`, `successor_id`, `review_id` and `expected_fingerprint`
+from the reviewed replacement. After reopening, also send
+`response.recovery.version` as `previous_version`. Expect HTTP 403
+for missing access and HTTP 409 if the selection or evidence is no
+longer valid. Read `response.recovery.state` on the original notice
+to distinguish a historical resolution from a reopened warning.
+
+With audit read access, choose **View response history** on a personal
+expiry receipt. The link opens **Change history** filtered by the exact
+certificate ID and response event type. Check the dates, people and automated
+steps across all notices for that certificate. Under **Signatures and evidence
+export**, choose **Export evidence** and **Download signed bundle**. Verify
+the download against a separately trusted audit key. The acceptance proves
+who responded. It does not prove the certificate changed on the server.
+
+For automation, request `GET /api/v1/notifications?include_next_reply=true`.
+The optional `next_reply` is separate from `items` and `next_cursor`. Paging,
+sorting and delivery filters only apply to the list. The server uses the
+signed-in subject, tenant and notification permissions. Only a responder with
+read and write access can receive their own pending request. A missed deadline,
+ownership transfer or recorded decision removes the old request from that
+position. It remains in the delivery history.
+
+In **Ownership**, **Ownership status** shows the current assignment separately
+from any warning. A team can be assigned while a certificate still needs
+a named person. Open a certificate from an expiry warning to see its
+current owner ID. With permission to edit owners and read notifications,
+you can check that person's alert route. The extra permission check for
+the primary and backup also requires `access:read`. Opening the full
+queue does not trigger a contact check for every asset.
+
+In **Alerts and delivery**, an expiry warning shows the ownership recorded
+when the warning was created. After a handoff, check who is responsible
+today before contacting anyone. With `owners:read` and `nhi:read`, a reader
+can open **Check current certificate owner** from the warning. Match the
+certificate ID even if the same hostname appears on several records. If
+the record is missing or unassigned, give its ID to an operator who can
+check inventory and assign the owner. This lookup leaves the original
+delivery receipt and the assignment unchanged.
+
+If the team warning says **No eligible personal contact**, open its details
+and select **Review or assign a certificate owner**. This link requires
+`owners:read` and `owners:write`. It opens **Ownership** with the exact
+certificate ID selected for review, even if another certificate uses the
+same hostname. Confirm the ID, choose **Assign owner** or **Change owner**,
+select a person and explain the assignment. No assignment is submitted
+until you confirm. If the certificate is missing, check inventory before
+making any change. Verify the attestation and the member email. Keep
+personal notices enabled. While the certificate remains active and inside
+the warning window, the scheduler checks up to 100 pending contacts per
+tenant each sweep. Once someone qualifies, they get a new personal request
+with its own timer. Look for it under **Alerts and delivery**. The team
+warning keeps the original text and receipt. The team gets no extra copy.
+Enabling personal notices today leaves earlier team-only installations’
+warnings alone.
+
+If you change ownership while a reply is pending or after someone accepted,
+refresh the original alert. It shows that the assignment changed. The
+outgoing responder can no longer act on that request. Confirming the same
+owner leaves the decision and any pending deadline alone.
+
+The next scan checks the same active certificate against the new owner's
+attestation, contacts and allowed domains. **View follow-up** opens the
+replacement request with its own deadline and delivery receipt. The new
+responder must accept separately. The original receipt stays with its
+recipient, and the event history retains the outgoing person's acceptance.
+
+If no follow-up appears, check the new contact and call the responsible
+team directly. For a transfer after acceptance, the scheduler checks
+again while the certificate remains active and unexpired. On upgrade,
+this requires the earlier personal delivery and its recorded acceptance.
+Verify the live endpoints separately before closing the incident.
+
+The deadline starts when each personal warning is queued. It is the earlier
+of the configured window and an equal share of the time that is left: the
+person who is asked, each backup who can still be asked and the team get the same
+part. An owner with one backup and a certificate that ends in six minutes has
+two minutes, the backup two more, and the last two are left for the team.
+The default window is 24 hours. Set a duration between `1m` and `168h`. When a
+deadline passes, the leader passes the request on within seconds.
+
+People cannot carry certificates that live for minutes: the first warning comes in the
+last sixth of the lifetime, which is one minute for a certificate of six. Let the
+renewal recover by itself there (a failed one is tried again after a tenth of the
+time that is left), send the warnings to a team address or an on-call service, and use
+personal requests for certificates that live for days. To rehearse a personal request, use
+a certificate that lives for some hours.
+
+A server that refuses its new certificate keeps the old one. The inventory then calls the
+old certificate replaced, and its end still counts: the team's warning and the personal
+request say that a server did not take the replacement, and the warning ends when that server
+serves it.
+
+Existing notices keep their original deadline after restart. Earlier releases’
+messages without a timer remain historical. Keep the email route and lifecycle
+scheduler running. A broken channel can delay or prevent an escalation email.
+
+**Hand off** checks the next named backup again when you confirm **Notify
+backup**. The backup needs both `notifications:read` and `notifications:write`.
+If the service cannot confirm both permissions from the member's current
+roles, it refuses the handoff. The existing acceptance or pending deadline
+stays in force. Check the backup's access with an administrator and try
+again. No one gets additional rights by receiving email. Unattended
+escalations still follow the configured chain and its deadlines. If the final
+responder misses the deadline, the team warning identifies the missed
+request. A different person may have accepted an earlier request.
+
+When the person who accepted is offboarded or loses a required directory
+permission, the next lifecycle scan checks the remaining contacts. An
+eligible backup gets a separate request. If the backup list is exhausted,
+the team receives a warning about lost access. Check the affected account
+and the current owner before assigning the work. A role change that
+retains both permissions leaves the acceptance in place. The check uses
+committed directory membership and role definitions. It cannot infer
+session-only permissions from an empty directory role list.
+
+In **Alerts and delivery**, check the original reply time as well as
+the latest action. The API returns `response.accepted_at` when the
+earlier acceptance is available. For older completed handoffs without
+that date, use the original event log. A successful transfer does not
+prove that the endpoint has received a replacement certificate.
+
+Reading a pending notice preserves its read time. If delivery later fails,
+find it in **Delivery failures**. The API reports `dead` with the original
+`read_at`. Repair the receiver before retrying. Check the delivery receipt.
+
+Reading the alert does not stop escalation. If nobody accepts by the deadline,
+the next eligible backup gets a separate warning. If the list is exhausted,
+the system queues a final team warning. Contact a responder directly. A changed
+assignment or inactive certificate stops automatic forwarding for that chain.
+Review the new owner and served certificate before taking further action.
+
+If both the primary and backups miss their deadlines, use **Review or
+assign a certificate owner** on the final warning. Choose a different,
+current owner and verify their access. Confirming the same assignment
+leaves the old deadlines closed. While the certificate is active and
+inside the warning window, the scheduler checks the replacement and
+sends one new personal request once someone qualifies. The selected
+responder must still accept. Check **Review my request** in that account.
+The previous team warning and the missed deadlines remain in history.
+
+On upgrade, this check needs the final team warning, the matching
+personal delivery and its exhausted decision. If history was purged,
+contact the new owner directly and check the live service.
+
+The alert list and detail include `response` on personal warnings. The fields
+include `state`, `due_at` and, where available, a responder, decision time,
+actor and `next_id` for the follow-up delivery. Submit an empty POST to
+`/api/v1/notifications/{id}/accept` or `/api/v1/notifications/{id}/handoff`
+with an `Idempotency-Key`. Use the ID of the personal delivery. A successful
+response records a decision. A transfer can still be waiting for email
+delivery. If the decision conflicts with a later state, refresh the alert.
+
+From the CLI, use the personal delivery ID as `notice`. Choose one action.
+Run `trstctl-cli --idempotency-key "$decision_key" notifications accept "$notice"`
+to take responsibility or
+`trstctl-cli --idempotency-key "$decision_key" notifications handoff "$notice"`
+to notify the next eligible backup. Set `decision_key` to a unique value for
+each decision and reuse it only when retrying that same decision.
 
 ### NHI policy compliance
 
@@ -583,7 +1430,7 @@ read side is projected from `access.change_request.created` and
 
 ```bash
 trstctl-cli access requests create -f access-request.json
-trstctl-cli access requests list --status pending
+trstctl-cli access requests list
 trstctl-cli access requests get <request-id>
 trstctl-cli access requests decide <request-id> -f access-decision.json
 ```
@@ -649,6 +1496,14 @@ set does not remove objects; each names the route that does, such as
 gained, a name given where there was none, and any object whose earlier state holds a secret
 value, which a change set never carries.
 
+A plan lists, for every object it would update, each field that differs with its value now
+and its value after the apply (`fields`). A change set never holds a secret value, and an
+object whose current state holds one shows no values.
+
+A CA binding's `kind` is `x509_ca` or `ssh_ca`. A change set with a lifecycle `policy`
+needs the policy gate to be on (`ca.policy.enabled`, `TRSTCTL_CA_POLICY_ENABLED=true`,
+then restart); otherwise the plan is refused.
+
 **The other kinds (A248-L3).**
 
 - `policy` is the tenant's lifecycle policy module (`module`, optional `description`). Applying
@@ -685,7 +1540,7 @@ owners:
   - {key: payments, kind: team, name: Payments, application_id: app-42, environment: production,
      escalation_chain: [payments-oncall]}
 profiles:
-  - {name: payments-web, spec: {allowed_key_algorithms: [ECDSA], allowed_protocols: [acme], max_validity: 720h}}
+  - {name: payments-web, spec: {allowed_key_algorithms: [ECDSA], allowed_protocols: [acme], default_validity: 360h, max_validity: 720h}}
 deployment_targets:
   - {key: payments-lb, name: payments-lb, connector: f5, config: {address_ref: payments-lb}, enabled: false}
 members:
@@ -734,8 +1589,15 @@ schedules, agent role grants and secrets projects, with a rollback for every app
 ### Single-operator mode
 
 Single-operator mode lets the only operator of this tenant approve their own
-requests. It applies only while no other member of this tenant can operate it
-(members with only the viewer or auditor role do not count). Each such approval is
+requests. It applies to each kind of request on its own, and only while nobody else holds
+the right that decides that kind (the table below). A person counts by what their roles hold:
+the built-in roles, roles of your own and people whose sign-in through an identity provider
+gave them a role are all read the same way, and the administrator role holds every right. So
+a developer with the `secrets-developer` role ends the standing for stored secrets only, and
+the only certificate administrator still approves certificate requests alone. A role that
+nobody defines counts, because it might hold the right and the request would wait for it. A
+person who holds the right but is the requester under another name is not another person.
+Each such approval is
 recorded as a single-operator approval in this tenant's history. It is not
 available under regulated governance. The setting is off until an administrator
 turns it on, and each change is recorded as a `tenant.single_operator.set` event
@@ -743,53 +1605,138 @@ with who made it. How approvals behave under it: see below.
 
 ```bash
 trstctl-cli tenant single-operator get
-trstctl-cli tenant single-operator set --enabled=true
+# Shows what changes. Add --yes to turn it on, and --reason to record why.
+trstctl-cli tenant single-operator set --enabled=true --yes
 ```
 
 Reading the setting needs `access:read`; changing it needs the administrator
-(`*`) permission. Turning it on is refused with a 409 when the deployment runs
+(`*`) permission. Once the tenant is claimed by its own people, it must come from a tenant
+administrator's own sign-in or a token one created: a token minted on the
+deployment host (`trstctl token create`) is refused, because the setting belongs
+to the tenant's people, not to whoever runs the host. Turning it on is refused with a 409 when the deployment runs
 `ca.governance_mode: regulated`; the read then reports `"available": false`.
 API: `GET` and `PUT /api/v1/tenant/single-operator`.
 
 A lone operator also needs a token that can do all of this. The default scopes of
 `trstctl token create` exclude `certs:issue`, so the first token cannot issue a
-certificate or approve one; create it with `--scopes '*'` (the administrator
-permission), which also covers turning single-operator mode on.
+certificate. A token of the host approves nothing; to approve your own request, sign in or
+use an access key that you made while signed in.
+
+When a single-operator approval is refused, the answer says why. It tells you whether the tenant has not
+turned the mode on, or somebody else can decide that kind of request (it names them: "Ana can also decide certificate
+requests, so one of you approves the other's"), or this sign-in or token belongs to another subject than
+the person who is the only one who can decide it; in the last case it names both subjects. A token that
+`trstctl token create --claimed` makes for the deployment host belongs to the subject `bootstrap-admin`, not to you:
+approve with your own sign-in or a token created for your own subject. To approve a CA ceremony that you opened, run
+`trstctl-cli ca ceremonies approve <id> --single-operator=true` while the mode is on.
+
+#### A new certificate rule
+
+A change of a certificate rule always waits for a second person. A rule under a new name waits
+too when it asks for approval itself, or when two people decide in this organization (the
+installation asks for approval, or one of its rules does) and the new rule allows more than
+every rule that exists: no approval where they ask for one, other names, a longer life, another
+CA, another usage, a weaker key or more protocols. A rule that fits within an existing one takes
+effect at once, as does the first rule. The lifetimes compared are the ones a request really
+gets, when it names none and when it names the longest.
+
+Write each field of a rule once, spelled as documented. A field that trstctl does not know, a
+field in other letter case and a repeated field are refused. A rule that an earlier release
+stored with two spellings keeps working as before; the server log names it, so that you can save
+it again.
+
+#### Who counts as a person
+
+A decision (approve or refuse) comes from a person, at every gate: certificate requests and
+rules, code signing, key ceremonies, stored secrets, managed keys, privileged access, access
+requests and reviews, assistant tool calls, and a customer's consent to a provider. Two
+credentials count:
+
+- a sign-in in the browser;
+- an access key that this person made for themselves while signed in (**Operations**,
+  **People and roles**, **Access keys**), and a key made with such a key.
+
+A token made on the server's host (`trstctl token create`), the key of a machine sign-in, an
+access run's key, a key that somebody else made for the name on it, and a workload's proof
+decide nothing, whatever their scopes say. They can still ask, read and sign what was
+approved. The refusal says so. To get a second person, invite them
+(**Operations**, **People and roles**) and let them sign in; if you are the only one, turn on
+single-operator mode. A second token under another name is not a second person.
+Automatic review rules that people saved keep answering as before.
 
 #### Approving your own request
 
-Every gate that asks for a second person has the same single-operator path. It
-never happens by default: the caller sends `"single_operator": true` on the
+Every gate that asks for a second person has the same single-operator path. That
+covers certificate requests and revocations, changes and rotations of stored secrets,
+managed keys, key ceremonies and privileged access; the first-run question "Who
+approves requests?" sets it for all of them. Whether a kind of request asks for
+approval at all is the server's approval policy (for stored secrets, the setting
+`ca.policy.require_approval`, which `--check-config` shows). It never happens by
+default: the caller sends `"single_operator": true` on the
 approval, and the server then checks, at that moment, that
 
-1. the caller is the person who opened the request,
+1. the caller is the person who opened the request, or who created the API token that did,
 2. the tenant has single-operator mode on,
-3. no other active member holds a role that can operate the tenant, and
+3. no other active member holds the right that decides this kind of request (the table below; for a
+   restricted secrets environment, see the paragraph after it), and
 4. the deployment does not run `ca.governance_mode: regulated`.
+
+From the CLI, add `--single-operator=true` to `trstctl-cli ca ceremonies
+approve`, `approval-requests approve` or `issuance-requests approve`; other
+approval commands take the mark in their `-f` request body.
+
+Two kinds of request take this approval only in the console, from the person who is
+signed in: what an assistant asked for through MCP, and a personal session of privileged
+access. A token cannot give it, because the program that asked may hold one of yours.
 
 If all four hold, that one approval stands for the gate's whole count, and it is
 recorded as `sole_operator: true` on the event and on the record, so an auditor
 can list every such approval. Without the mark a self-approval is refused exactly
-as before. The moment a second operator is added, the path closes for new
-approvals; approvals already recorded stay valid.
+as before. The moment a second person who can decide that kind is added, the path closes for
+new approvals of that kind; approvals already recorded stay valid, and a request that
+recorded its standing when it was made keeps what was decided then.
+
+| Kind of request | Who can decide it |
+| --- | --- |
+| Certificate requests, signing and revocations | `certs:issue` |
+| Code signing | `certs:issue` |
+| Certificate profile changes | `profiles:write` |
+| CA ceremonies | `issuers:write` |
+| Changes and rotations of stored secrets | `secrets:write` |
+| Managed keys and code-signing keys | `keys:approve` |
+| Privileged access and account actions | `access:approve` |
+| Access changes, access bundles and access reviews | `access:write` |
+| SSH revocation lists | `ssh:krl.adopt` |
+| Uncertain deliveries and assistant tool calls | the administrator (`*`) |
+
+`GET /api/v1/tenant/single-operator` lists, for each of these kinds, whether you may approve
+alone now and who else can decide it; the console shows the same list under Settings.
+
+A change under a restricted environment of a secrets project is different: only people who hold
+`secrets:write` **and** are developers or administrators of the project for that environment can
+decide it. Somebody you took out of those writers in the last 30 days still counts for you,
+whether you removed them, made them a viewer or took the environment from them. So nobody stands
+alone by removing the other writer and adding them back afterwards. The project's page under
+**Secrets** lists its members and their environments.
 
 | Gate | Where the mark goes |
 |---|---|
 | Dual-control operations (certificate lifecycle, secrets, managed keys, access sessions, command rules, discovery imports and the rest of the shared approval list) | `POST /api/v1/approval-requests/{id}/approvals` |
 | The same operations through their own approval routes (identities, secrets, ephemeral credentials) | `POST /api/v1/identities/{id}/approvals` and the matching secrets and ephemeral-credential approval routes |
 | Managed-key approvals | `POST /api/v1/managed-keys/approvals` |
-| CA key ceremonies, including online break-glass | `POST /api/v1/ca/ceremonies/{id}/approvals` |
+| CA key ceremonies, including online break-glass and re-keys the CA calendar drafted | `POST /api/v1/ca/ceremonies/{id}/approvals` |
 | Profile edits | `POST /api/v1/profiles/approvals/{id}/approvals` |
 | Issuance requests | `POST /api/v1/issuance-requests/{id}/approve` |
 | Access changes | `POST /api/v1/access/requests/{id}/decisions` |
 | Emergency responders (naming yourself) | `PUT /api/v1/access/emergency/responders` |
 | Emergency access review (your own) | `POST /api/v1/access/emergency-sessions/{id}/review` |
+| Access review you start (you are its reviewer) | `POST /api/v1/access/reviews` and `POST /api/v1/access/reviews/generate`, with `"single_operator": true` and no `reviewer_subject`; the review records `sole_operator` |
 | Automatic access review rules | `PUT /api/v1/access/auto-approval-rules/{id}` |
 | Standing approvals on an access bundle | `POST /api/v1/access/bundles/{id}/standing-approvals` |
 
 A rule or standing approval saved with the mark is a standing grant, so it is
-checked again each time it is used and stops applying once a second operator
-exists.
+checked again each time it is used and stops applying once a second person who can decide
+privileged access exists.
 
 Two gates are set in configuration, because they are not per tenant:
 
@@ -801,9 +1748,10 @@ Two gates are set in configuration, because they are not per tenant:
   custodian signature is still required.
 
 When the mode is on and you are the requester, a refused self-approval says so and
-names `single_operator` in its message. Two gates on the same operation (for
-example an issuance request and the identity's own issue approval) each need
-their own marked approval: they record different facts.
+names `single_operator` in its message. Two gates on different operations each
+need their own marked approval: they record different facts. A marked approval of
+an issuance request also covers [the signature of that same
+request](issuance-and-cas.md#who-can-review-signing-after-intake), so issuing one certificate takes one mark.
 
 Renewal follows deployment: an identity moves to `renewing` only from `deployed`.
 
@@ -820,10 +1768,70 @@ What it does not do:
   accept a threshold of 1 by their own policy; this setting does not apply to them.
 - A managed-service provider cannot turn it on for a customer: changing it needs
   the tenant's own administrator, and a token minted on the deployment host is
-  refused once the tenant has a member.
+  refused once the tenant is claimed by its own people.
 - It does not combine with tenant-held approver keys. A tenant whose approver key
   is pinned at the signer gets a 409 when turning the mode on, and a
   single-operator approval is refused for it.
+
+### Changes of how the organization is governed
+
+Where a second person decides certificates (`require_approval`, or regulated
+governance), one decides these changes too. The request names what changes, asks
+for a `reason`, and both are recorded (`governance.change.authorized`) with the
+approval it spends. Send the same request again after the approval. A lone
+operator in single-operator mode approves their own with a reason.
+
+It does not matter which way the change comes: the member and role pages, a
+change set, a tenant baseline, a provider template, an invitation or a directory.
+A change set or baseline reports such a step as waiting for approval; apply it
+again after the approval. A person whom you took the right to decide from in the
+last 30 days still counts as somebody who could decide. That holds too when a review took
+the right away: by an exception that ran out, or because nobody answered. A removal whose
+record names nobody counts for everyone.
+
+A request about a role of your organization lists everything that the role allows. When the
+role changes before the approved command is sent, that command asks again. A grant, an
+accepted invitation and a change of a role are checked and written one at a time, so two
+commands sent together cannot slip past the rule.
+
+An approval is spent by the one change that it was asked for. After the member, the
+feed, the role or the hold has changed since, the same command asks again.
+
+Somebody who gains by a change does not count as one of its approvers: the member who
+gets a role, whoever made the key that gets it, the holders of a custom role that gets
+more rights, and the person whom an erasure removes. Somebody who approved the role of a
+directory group does not get that role through the group; another person grants it. A
+single operator approves as before.
+
+A change in this table that too few people could decide is not recorded: the answer says
+how many more people need which right. Each waiting request says how many can decide it,
+and **System health** says for which requests the organization lacks people. A person
+counts as a member, after a first sign-in, or with an access key that they made for
+themselves.
+
+| Change | Second person |
+| --- | --- |
+| Activate or roll back a lifecycle rule | Yes |
+| Give a member, or a custom role that members hold or that a group rule gives, the right to decide requests or administer | Yes. While too few people could ever approve it, the grant goes through and its record says so |
+| Empty the role list of a member whose sign-in gives roles that decide or administer | Yes: those roles apply again |
+| Erase a person | Yes |
+| Release a report or archive legal hold (`?reason=`) | Yes |
+| Change an audit feed that is on | Yes, every change except its name and a shorter interval |
+| Change a certificate profile that requires approval | Yes, as before |
+| Send a certificate to another place, or put it under another rule, when its rule asks for approval or a rule protects its name | Yes, also where the installation asks for nobody. See [what the approval protects](../guides/profile-authoring.md#what-the-approval-protects) |
+| Privileged-access templates and standing approvals | As before; regulated governance refuses a self-approval |
+| Retention periods | Set only in the server's configuration |
+| Single-operator mode | Not available in regulated governance |
+| Turn local sign-in off or on | No: it is the way back when the identity provider fails, and needs a fresh administrator sign-in in the console |
+
+An identity provider that provisions by SCIM decides its people and their groups
+itself, and each change is recorded with the directory as the actor. A group that
+gives a role which decides or administers does so only after two people approved
+that this group gives this role. Until then the directory gets `403` with the
+number of the request; it can send the group again after the approval.
+
+Trying a rule on past requests (`policy try-past`) shows their names, people and
+reasons only to a caller who also holds `audit:read`.
 
 ### ABAC deny overlay
 
@@ -831,6 +1839,11 @@ Attribute-based access control (ABAC) narrows a permission RBAC already granted.
 one-way: ABAC can deny, but never grants a route or certificate action the caller
 didn't hold through RBAC. RBAC answers "is this caller allowed in principle?";
 ABAC answers "is this exact request allowed right now?"
+
+Some permissions include a narrower one: `certs:issue` includes `certs:revoke` and
+`certs:attest`. A route that asks for the narrower one asks the module once for each, and one
+denial is enough. So a rule that denies `certs:issue` also stops attested certificates. A rule
+that denies everything except one permission has to name the wider ones too.
 
 Enable it with `auth.abac.enabled` and a Rego module that declares
 `package trstctl.abac`. The module evaluates after RBAC on every guarded API route with
@@ -885,18 +1898,39 @@ old segments are archived.
 
 **Status:** served — `GET /api/v1/audit/events` and `GET /api/v1/audit/export`.
 
+**Sealed values are named and never shown.** Where an event holds a sealed or encrypted
+value, such as the sealed login of a database lease or the private key that a deployment
+carries to its connector, the change history, exports and
+collector deliveries show the field with the word `sealed` in place of the value. One
+exception: records that an audit timestamp covered before this rule keep the form they were
+timestamped in, so the timestamp still verifies against a new export. Treat exports of an
+installation that used audit timestamping before this version as confidential. Archived
+segments and exports made earlier are unchanged and still verify.
+
+**Long histories.** After a start the server reads and checks the retained history of every
+tenant in the background; a search that comes earlier waits for the rest of its own. Later
+searches read only what they show or have to look into. A search by words, or about one
+certificate, looks into every record, so it takes longer the longer the history is: plan about
+five seconds for each 100,000 entries. After two seconds the console says so and lets you stop
+the search.
+
+The server keeps about 130 bytes for each entry in memory and uses at most a quarter of its
+memory limit for them, which is about two million entries with the default of 1 GiB. It refuses
+a search over a longer history with `change_history_too_long` and says what helps: more memory
+(about 512 MiB for each further million entries) or archiving older entries.
+
 **Archived segments are downloadable by their tenant (served).** Once retention has
 archived older records, a tenant fetches its own signed segments without an archive
 custodian: `GET /api/v1/audit/archives` lists them by opaque ID, record range, chain
 head and archive time, and `GET /api/v1/audit/archives/{id}` returns one segment's
-exact signed bytes (`?format=jws` for the raw JWS; `trstctl audit archives list|get`;
+exact signed bytes (`?format=jws` for the raw JWS; `trstctl-cli audit archives list|get`;
 console Audit → **Archived segments**). It needs the separate `audit:archive.read`
 permission, which of the built-in roles only admin and auditor hold. The server
 verifies the bytes as the tenant's own signed retention segment, appends an
 `audit.archive.downloaded` audit event before releasing them, never returns a host
 path or object locator, and limits downloads to six a minute per caller and thirty a
 minute per tenant. A download
-verifies offline with `trstctl audit verify --format retention-jws --audit-jwks ...
+verifies offline with `trstctl-cli audit verify --format retention-jws --audit-jwks ...
 --expected-tenant ...`. Each segment's `audit.archived` event records the public key
 that signed it (A234-L1), so after the audit key is rotated a tenant still downloads an
 older segment: the server verifies it with that retained key from the immutable event
@@ -911,6 +1945,18 @@ result limit. For example, `tool=workloads_machines` includes attestation and
 workload issuance, not just events containing the word “ssh.” Unknown tools fail
 with HTTP 400. Every export encoding preserves the same scope and retained-prefix
 chain. See [the CLI filter examples](../cli.md#verify-audit-exports-offline).
+
+The **Certificates** history also follows the recorded X.509 identity. A
+reviewed revocation can include the request, each matching approval decision,
+the identity transition and the certificate event. The request ID and intent
+digest connect each decision to the request. A similar name does not establish
+a link. For a specific leaf, use **Open affected certificate** on its recording
+or revocation event. Check its full fingerprint before acting.
+
+Content filters build a chain from the selected events. The same event can have
+a different hash in the full tenant history and the Certificates view. Compare
+the tenant, sequence, event type and original timestamp to locate the event.
+Verify each signed export with its own selection and starting hash.
 
 Audit search keeps immutable records in `events`. For protected source records,
 authorized readable actor and payload fields are returned separately in
@@ -1040,6 +2086,108 @@ scheduler and role qualification remain unverified.
 
 ### Notifications (F29)
 
+In **Alerts and delivery**, readers can inspect alerts, delivery attempts and
+saved routes. A user with `notifications:write` can mark an alert read, retry
+delivery, preview a draft or edit a route. Only the named responder with
+write access can accept or hand off a personal expiry request. Reading
+a message leaves that decision open.
+
+To check the destination before a failure, open **Which saved rule would
+apply?** Choose a severity and supply the workspace, owner or asset you
+want to check. The first matching rule wins in this order — asset, owner,
+workspace, then global. A manual rule only applies when selected explicitly.
+This lookup sends nothing. Check a real delivery receipt before relying on
+a channel.
+
+A message that goes out names people, certificates, identities, destinations,
+agents and sessions, and ends with the page to act on. Set the public address of
+the installation to get a link; without it the message names the page. Mail,
+Slack, Teams and webhook messages carry people's names. Paging, ticket and
+collector channels get the records' IDs for people, and a message to one person
+who may not read people (`access:read`) does too. A webhook also lists the ID
+behind each name in `references`. The queued alert keeps only IDs, so a message
+sent after a person was erased does not name them.
+
+For an approval request, open **Review details**. A reviewer can see the
+target, action, status and deadline. Check the requested change in
+**Approvals** before acting. If the status is unavailable, ask a reviewer
+to check the current decision. A delivery failure alone cannot tell you
+whether someone has already decided.
+
+The notification list and detail API include `approval` only for callers
+who can review the matching request. Normal review permissions still
+apply, including access to the secret's environment. Retrying also needs
+`notifications:write`. A request that has expired or already received a
+decision needs no further delivery. The worker records
+`notification_approval_inactive` when it stops a stale attempt. A reviewer
+who tries to resend a closed failed request receives HTTP 409. Emergency
+access notices follow their own review process.
+
+An approval email with a verified request identifier includes a path such
+as `/approvals?request=<request-id>`. Open that path on your own trstctl
+console and sign in. Check the target and the proposed action before voting.
+Receiving or forwarding the email grants no permission to view or decide.
+
+Under **Ownership**, check the primary and backup on the exact owner
+record. Email eligibility tells you who can receive a request. A viewer
+can receive it and still be unable to respond. An owner editor with
+notification read and access read can also check whether the primary and
+the first eligible backup each have both `notifications:read` and
+`notifications:write` through their current directory roles. The check
+sends no email, grants no permissions and discloses no role names.
+If a grant is missing or unconfirmed, ask an access administrator to
+review the responder's roles or select an authorized responder. Refresh
+after a change. Test signing in and accepting a live request before
+depending on that contact. Session restrictions, reassignment and the
+response deadline still apply.
+
+For one public PEM, open **Certificates → Add certificate → Assign
+ownership**. Under **Find owner by name**, type a name and choose the
+matching record. Use Tab and Enter to choose with the keyboard. When two
+names match, compare the service, environment and full ID before choosing.
+Editing the search clears your earlier choice. Clear the search to
+continue without an owner.
+
+If you know the exact **Owner ID**, you can enter it directly. This also
+works without permission to browse the directory. Ask a directory reader
+to verify the contact if the alert check is unavailable. A blank or
+unmatched ID cannot establish who can respond.
+
+Compare the name and ID before review and on the saved receipt. An existing
+certificate can retain its original owner. **Review alert contacts** opens
+the exact record in a new tab. Eligibility alone cannot prove that a person
+received the alert or accepted responsibility.
+
+If ownership changes while an expiry request is waiting for a reply, the
+old link stops working. Check the new owner's attestation and alert
+contacts. While the certificate is active and unexpired, the scheduler
+rechecks the assignment even after the old reply deadline. Once a
+contact qualifies, look for a new request with its own deadline. A
+changed assignment alone does not prove that anyone received or
+accepted that request.
+
+If the alert appears in **Alerts and delivery** with read-only access,
+contact the on-call backup now and ask an administrator to review the
+notification permissions. Reading a notice leaves the deadline running.
+Only the assigned, authorized responder can accept it. After acceptance,
+verify the served certificate before closing the incident.
+
+**Delivery failures** includes unsuccessful attempts that will retry automatically.
+Reading the alert leaves it in that list until delivery succeeds. Correct a blocked
+route and check the channel receipt. Only use **Retry delivery** after automatic
+retries stop and the destination has been verified.
+
+To check who restarted delivery, open the notification details and choose
+**View retry history**. This link appears for `audit:read` users when the
+notification reports `has_retry_history: true`. Each new manual retry
+records the authenticated operator and time, the notification ID, how many
+attempts failed in that cycle and the failure category. The audit event is
+`notification.retry.requested`. Check the separate channel receipt to confirm
+delivery. A request that is already pending creates no extra retry event.
+Older retries cannot be reconstructed from receipts alone. If the event service
+returns HTTP 503, check the alert and its delivery receipts. For an API retry,
+reuse the original command and Idempotency-Key after service returns.
+
 When something matters — a certificate nearing expiry, a CT-log anomaly — trstctl alerts
 the right channel using reliable, journaled delivery: the alert intent is written in the
 same transaction as the triggering change so a crash can't drop it, and a dispatcher
@@ -1087,7 +2235,8 @@ metadata and credential references only, redact those in responses, and rebuild 
 channels at delivery time into their family's own transport (Slack and Teams incoming
 webhooks, PagerDuty Events v2 and OpsGenie with the key the row's canonical
 `secret://` `credential_ref` names in the tenant's secret store, an HMAC-signed webhook, a bearer-authenticated
-SIEM event), opening the credential only for that delivery; email and SMS remain
+SIEM event, one ServiceNow or Jira ticket per case; see
+[ticket channels](../configuration.md#ticket-channels)), opening the credential only for that delivery; email and SMS remain
 operator-configured because a tenant row cannot carry their SMTP or gateway settings.
 Process-configured channels remain supported for bootstrap.
 Severity and threshold-day metadata route through the
@@ -1161,6 +2310,10 @@ only after bucket readback. A failed storage release can be requested again with
 hold is released. The old attempt stays in the evidence, and another active hold
 on the same object still prevents the older hold's release. See
 [Report retention and legal holds](../compliance.md#report-retention-and-legal-holds).
+A schedule signs and keeps its runs, so it needs `audit.archive_dir`
+(`TRSTCTL_AUDIT_ARCHIVE_DIR`), a mounted folder that only the control plane can
+read and write, or `audit.archive_object_store`; without one, saving a schedule
+answers 503. See [Compliance](../compliance.md#evidence-report-templates).
 `POST /api/v1/compliance/report-schedules/preview` validates and
 fingerprints the exact unsaved definition without appending an event, projecting a row,
 generating a report, or calling a destination. The console invalidates that review after
@@ -1240,8 +2393,8 @@ narrower target.
 `incident_response_evidence` and `qualification_evidence` — replay one window of
 the event log into signed evidence that verifies offline: counts by event type,
 closed outcome words, up to 25 opaque subject IDs per section, current-state
-counts, and what each could not observe, with no event body, secret, token or
-name. `GET /api/v1/reports/evidence/{kind}` renders one unsigned for review. See
+counts, and what each could not observe, with no event body, secret or token.
+Only the incident response report names sites and people. `GET /api/v1/reports/evidence/{kind}` renders one unsigned for review. See
 [Evidence report templates](../compliance.md#evidence-report-templates).
 **Status:** served.
 
@@ -1272,6 +2425,21 @@ stage with its evidence ID:
   their chain hashes. Each hash is the one the entry has in the tenant's full audit
   chain, so it matches the same entry in an unfiltered audit export.
 
+To trace an issuance, open **Certificates**, choose **Review**, then **Build
+the signed assurance record**. With `audit:read`, open the related events in
+**Change history**. Compare each event's sequence number and hash with the
+signed record. For a lifecycle request, `identity.issued` or
+`identity.renewing` identifies the initiating account when the actor is
+available. The control plane's issuance worker records the resulting
+certificate as `trstctl:issuance-worker`. Approval, when required, has its own
+evidence. A recording by the worker alone proves neither approval nor deployment.
+
+The record looks up the retained request by event ID, even if its text
+predates the certificate fingerprint. Older recordings can have no actor.
+Building a new record leaves that history intact. If a referenced event has
+moved to an archive, check the corresponding signed export. The audit
+references are limited to 100 per certificate.
+
 Each stage is classified: `independently_observed` when evidence came from outside
 trstctl's own record (a discovery scan, an endpoint seen serving this certificate),
 `recorded_only` when only trstctl's record of its own action stands behind it, and
@@ -1282,7 +2450,7 @@ observer's matching report.
 The response carries the record, a compact JWS over its exact bytes (artifact domain
 `trstctl.audit-evidence/credential-assurance-record/v1`, signed by the isolated
 signer's `audit-export` key), its SHA-256, the signer's public JWK set, and a
-Markdown rendering. `trstctl certificates verify-assurance-record --record <file>
+Markdown rendering. `trstctl-cli certificates verify-assurance-record --record <file>
 --audit-jwks <pinned file>` checks a saved record offline: the signature and its
 domain against a JWK set you pinned separately (the file's own copy is never
 trusted), and that the record beside the signature is exactly the signed one; a
@@ -1302,6 +2470,14 @@ active-legal-hold evidence, later writes, a tenant-bound fingerprint, and explic
 recovery/verification instructions. Retention review resolves the effective tenant
 policy and returns the current cutoffs and eligible counts. Neither preview appends an
 event, projects a row, reserves an idempotency key, or calls an outside system.
+A person is one subject with several names: the account name, mail addresses, the
+identity provider's subject and former names. Export and erasure take any of them,
+find the others in the members, sign-ins, owners and membership history, and cover
+them all. The review lists each name and where it was found in `person.names`; send
+`normalized_request` back to erase exactly those. A name that somebody else has too
+is listed in `person.shared` and left alone. A one-word display name is not searched
+for, because it cannot be told from an ordinary word.
+
 `POST /api/v1/privacy/subject-erasures` records a tenant-scoped subject erasure, emits
 `privacy.subject.erased`, and projects pseudonymized or cleared personal data while
 keeping audit evidence verifiable. The erase request must carry the review's
@@ -1309,6 +2485,17 @@ fingerprint as `reviewed_fingerprint`; the review's `normalized_request` already
 includes it, so post that object unchanged. A request with no fingerprint answers
 `400`. If the matched records, the archive evidence or the request changed since the
 review, the erase answers `409` and nothing is erased; review again.
+
+An erasure also reaches the account names and the free text that the records of every
+domain keep: who created, requested, approved, decided or closed something, the reason given,
+and the person's name in the history of a secret. The review counts these rows under
+`person_columns`, and the subject export names each such table with the number of its rows
+(`mentions`), without their contents. Erasure replaces the person's account name with the
+placeholder, replaces only the words of a free text that are the person, and clears the reason
+of a role the person declined. A person whose name is part of another person's name keeps that
+other name. A few columns are left alone because they hold no person, such as the subjects of
+certificates that a CA or a responder presented; the list, with the reason for each, is in
+`internal/store/privacy_person_columns.go`.
 
 An erased subject leaves two things behind: a reference (`subject_ref`, 64 hex
 characters) and a placeholder cut from it (`erased:` plus 12 hex characters). Both
@@ -1342,6 +2529,15 @@ an erasure runs, a request in any tenant that must wait for it (a bulk revocatio
 token revocation, an offboard) waits at most fifteen seconds and is then answered HTTP
 503 with `Retry-After` and the code `history_rewrite_in_progress` instead of holding
 its worker; between two erasures the waiting requests go first.
+
+The erasure also covers stored answers of repeated requests and queued messages, such
+as a batch of an audit feed. The request knows the name and replaces it wherever it
+stands in them. A waiting job for an agent, a connector or a certificate authority names
+hosts and files, so a short sign-in name such as `sam` is replaced there only where it is
+the whole value: `sam-dev.example.com` stays. When a restart or another replica finishes the erasure, only the
+pseudonymous reference is known: a value that is exactly the name is replaced, and a
+name inside a longer text stays until the answer or the delivered message is removed
+by its normal cleanup. A rebuild of the read model leaves stored messages as they are.
 
 The durable erasure preparation also closes the subject's sign-in authority
 before the history rewrite and final event projection finish. Every replica
@@ -1466,6 +2662,25 @@ Splunk HEC/Sentinel delivery with cursor, record lag, retry, failure, and collec
 receipt state; the `/privacy` screen renders
 the served data-subject controls and catalog. See [The web console](../web-console.md).
 
+## Stopping in an emergency
+
+Stopping something never waits for a second person where starting it does, with the exceptions that
+this table names. Those exceptions revoke certificates, which cannot be undone.
+
+| What you stop | How (command line) | One person, at once? | Starting again |
+| --- | --- | --- | --- |
+| A code-signing key | `code-signing keys disable` | Yes, whoever may use, manage or approve the key | A second person approves `keys enable` |
+| A certificate or an identity | `certificates bulk-revoke` | No. Revocation cannot be undone, so a second person decides where one decides issuance | A new certificate, decided as before |
+| A CA | `ca authorities revoke` | No. It cannot be undone and takes a key ceremony with its quorum. There is no switch that pauses a CA | A new CA |
+| An access key | `access tokens revoke`, `access my-keys revoke` | Yes | A new key |
+| A session | `access sessions terminate` or `revoke`, `secrets sessions revoke`, `access members end-sessions` | Yes | A new sign-in or request, approved as before |
+| A secret sync | `secrets scoped-syncs mode` (manual), `cmdb-sync disable` | Yes. Leaving an approval-gated sync needs `access:write` | ServiceNow writing and approval-gated syncs are approved again |
+| Work of a connector | `connector target cancel`, `access targets disable` | Yes | Set the target up again |
+| A rollout to agents or installations | `agents upgrade-campaign pause`, `policy-fleet rollouts pause`, `kubernetes trust-rollouts pause` | Yes | A policy rollout goes on with a second person |
+| What an AI agent can reach | `access runs revoke`, `access sessions terminate` | Yes | A new run, approved as before |
+| An AI agent's identity | `broker agents withdraw` | No. It revokes the agent's certificates. End its runs and sessions first | A new registration |
+| A service provider's access | `tenant provider-work end`, `tenant provider-permissions set` | Yes | The customer allows it again |
+
 ## Use it
 
 The audit log is served — query it and export evidence:
@@ -1482,8 +2697,11 @@ trstctl-cli audit feeds preview <feed-uuid> -f audit-feed.json
 trstctl-cli --idempotency-key audit-feed-production audit feeds set <feed-uuid> -f audit-feed.json
 trstctl-cli audit feeds list
 
-# export a signed SOC 2 evidence pack
-trstctl-cli compliance evidence-pack soc2
+# export a signed SOC 2 evidence pack, then verify it offline against the
+# evidence signing key pinned separately (compliance report-signing-key)
+trstctl-cli compliance evidence-pack soc2 > soc2-pack.json
+trstctl-cli compliance report-signing-key > report-signing-key.pem
+trstctl-cli compliance evidence-pack verify --pack soc2-pack.json --public-key report-signing-key.pem
 
 # read compliance inventory coverage
 trstctl-cli compliance inventory-report
@@ -1492,7 +2710,7 @@ trstctl-cli compliance inventory-report
 trstctl-cli compliance nhi-report
 
 # dry-run a candidate Rego module, then author/activate a lifecycle policy version
-trstctl-cli policy dry-run --body policy-dry-run.json
+trstctl-cli policy dry-run -f policy-dry-run.json
 trstctl-cli --idempotency-key policy-author-42 policy versions create -f lifecycle-policy-version.json
 printf '{"reason":"CAB approved"}' | trstctl-cli --idempotency-key policy-activate-42 policy versions activate <version-id> -f -
 
@@ -1506,6 +2724,9 @@ cat > soc2-schedule.json <<'JSON'
                        "table":"sc_task","token_ref":"secret://itsm/servicenow"}}}
 JSON
 trstctl-cli compliance report-schedules preview -f soc2-schedule.json
+# make an enabled schedule due now: the report worker signs a run on its next
+# pass, and the interval after that run is unchanged
+trstctl-cli compliance report-schedules run <schedule-id>
 trstctl-cli --idempotency-key weekly-soc2 compliance report-schedules create -f soc2-schedule.json
 trstctl-cli --idempotency-key pause-weekly-soc2 compliance report-schedules pause SCHEDULE_ID
 trstctl-cli --idempotency-key resume-weekly-soc2 compliance report-schedules resume SCHEDULE_ID
@@ -1514,10 +2735,12 @@ trstctl-cli compliance report-runs get RUN_ID
 trstctl-cli compliance report-runs download RUN_ID > signed-report.json
 trstctl-cli --idempotency-key retry-run-1 compliance report-runs requeue FAILED_RUN_ID
 trstctl-cli --idempotency-key hold-run-1 compliance report-runs legal-hold RUN_ID -f hold.json
-trstctl-cli --idempotency-key release-run-1 compliance report-runs release-hold RUN_ID
+trstctl-cli --idempotency-key release-run-1 compliance report-runs release-hold RUN_ID --force
 
 # start and decide an NHI access certification campaign
-# The start request assigns a reviewer distinct from this authenticated creator.
+# The start request assigns a reviewer distinct from this authenticated creator, who must
+# be an active member whose roles hold access:write (the start is refused otherwise).
+# The tenant's only operator may be both: see single-operator mode.
 trstctl-cli access reviews start -f nhi-review.json
 # Sign in as that assigned reviewer before making the decision.
 trstctl-cli access reviews decide <campaign-id> <item-id> -f nhi-review-decision.json
@@ -1526,8 +2749,8 @@ trstctl-cli --idempotency-key pg-review-1 access reviews generate -f generate.js
 
 # file and review data-subject privacy controls
 trstctl-cli privacy erasures preview -f subject-erasure.json   # copy normalized_request into reviewed-erasure.json
-trstctl-cli privacy erasures erase -f reviewed-erasure.json
-trstctl-cli privacy retention run
+trstctl-cli privacy erasures erase -f reviewed-erasure.json --force
+trstctl-cli privacy retention run --force
 trstctl-cli privacy catalog
 ```
 
@@ -1537,11 +2760,17 @@ Routes for every command above are in [Reference](#reference); all mutations nee
 can verify the manifest offline. RBAC is enforced automatically. A default-deny policy
 looks like this in Rego:
 
-```text
+```rego
 package trstctl.policy
-default allow = false
-allow { input.action == "revoke" }
-allow { input.action == "issue"; input.profile != "" }
+
+default allow := false
+
+allow if input.action == "revoke"
+
+allow if {
+	input.action == "issue"
+	input.profile != ""
+}
 ```
 
 Turn on the ABAC deny overlay when a decision depends on current deployment state or
@@ -1695,7 +2924,8 @@ without another write. Credentials are leased as locked bytes only for delivery.
 Use the Connect other tools console or `trstctl-cli cmdb certificate-exports
 create|show`; the API paths are `/api/v1/integrations/cmdb/certificate-exports`
 and its `/{id}` read. A queue acknowledgment stays pending until readback matches.
-Later lifecycle changes require another explicit export. The served TLS stand-in
+Later lifecycle changes require another explicit export, or
+[the continuous sync](servicenow-sync.md) (Enterprise). The served TLS stand-in
 proof is `TestServedCertificateExportWritesOnlyItsOwnCMDBBindingAndReadsBack`;
 SQL rollback recovery is `TestCMDBExportRecoversAnAppendWhoseOutboxTransactionRolledBack`.
 Live ServiceNow class/source/ACL behavior needs an instance. See

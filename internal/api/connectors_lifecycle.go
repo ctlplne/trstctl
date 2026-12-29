@@ -7,19 +7,23 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
 	"path"
-	"sort"
+	"regexp"
 	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/connector"
+	"trstctl.com/trstctl/internal/connector/native"
+	"trstctl.com/trstctl/internal/connector/paloalto"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/custody"
+	"trstctl.com/trstctl/internal/inputtext"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/plugincensus"
@@ -206,6 +210,9 @@ type deploymentTargetResponse struct {
 	// RenewalPausedIdentities lists identities whose automatic renewal an operator
 	// rollback holds on this target (B4-8); present on the single-target read.
 	RenewalPausedIdentities []string `json:"renewal_paused_identities,omitempty"`
+	// KeyStorage is where the device says the key in use lives, for a kind of
+	// destination that tells; present on the single-target read.
+	KeyStorage *targetKeyStorageResponse `json:"key_storage,omitempty"`
 }
 
 type identityConnectorTargetRequest struct {
@@ -213,16 +220,22 @@ type identityConnectorTargetRequest struct {
 }
 
 type endpointBindingRequest struct {
-	SubjectKeyAlgorithm string                   `json:"subject_key_algorithm,omitempty"`
-	OwnerID             string                   `json:"owner_id"`
-	ReplaceIdentityID   string                   `json:"replace_identity_id,omitempty"`
-	IdentityName        string                   `json:"identity_name"`
-	ProfileName         string                   `json:"profile_name,omitempty"`
-	TargetID            string                   `json:"target_id"`
-	Target              *deploymentTargetRequest `json:"target"`
-	Issuer              endpointIssuerRequest    `json:"issuer"`
-	Reason              string                   `json:"reason"`
-	PreviewFingerprint  string                   `json:"preview_fingerprint"`
+	PoolIdentityID      string `json:"pool_identity_id,omitempty"`
+	SubjectKeyAlgorithm string `json:"subject_key_algorithm,omitempty"`
+	OwnerID             string `json:"owner_id"`
+	// ConfirmedCertificate is the person's answer about the certificate that the preview showed.
+	ConfirmedCertificate string                   `json:"confirmed_certificate_sha256,omitempty"`
+	ReplaceIdentityID    string                   `json:"replace_identity_id,omitempty"`
+	IdentityName         string                   `json:"identity_name"`
+	ProfileName          string                   `json:"profile_name,omitempty"`
+	TargetID             string                   `json:"target_id"`
+	Target               *deploymentTargetRequest `json:"target"`
+	Issuer               endpointIssuerRequest    `json:"issuer"`
+	Reason               string                   `json:"reason"`
+	PreviewFingerprint   string                   `json:"preview_fingerprint"`
+	// WildcardAcknowledged is a person's acceptance that one key then works for
+	// every host directly under the domain.
+	WildcardAcknowledged bool `json:"wildcard_blast_radius_acknowledged,omitempty"`
 }
 
 type endpointBindingResponse struct {
@@ -274,54 +287,66 @@ type endpointBindingCustody struct {
 }
 
 type endpointBindingPreviewResponse struct {
+	WildcardAcknowledged    bool   `json:"wildcard_blast_radius_acknowledged,omitempty"`
+	PoolIdentityID          string `json:"pool_identity_id,omitempty"`
+	poolDigest              string
 	SubjectKeyAlgorithm     string                                  `json:"subject_key_algorithm,omitempty"`
 	ExistingIdentityVersion uint64                                  `json:"existing_identity_version,omitempty"`
 	Issuance                *store.OperationApprovalIssuanceBinding `json:"issuance"`
 	ApprovalRequired        bool                                    `json:"approval_required"`
-	Capability              string                                  `json:"capability"`
-	Ready                   bool                                    `json:"ready"`
-	EffectFree              bool                                    `json:"effect_free"`
-	RequestFingerprint      string                                  `json:"request_fingerprint"`
-	OwnerID                 string                                  `json:"owner_id"`
-	IdentityName            string                                  `json:"identity_name"`
-	ExistingIdentity        *identityResponse                       `json:"existing_identity,omitempty"`
-	ReplacedIdentity        *identityResponse                       `json:"replaced_identity,omitempty"`
-	ReplacedIdentityVersion uint64                                  `json:"replaced_identity_version,omitempty"`
+	// CurrentKey is the key the site has now, when the inventory knows it, and NewKey the key it gets.
+	CurrentKey              string            `json:"current_key,omitempty"`
+	NewKey                  string            `json:"new_key"`
+	Capability              string            `json:"capability"`
+	Ready                   bool              `json:"ready"`
+	EffectFree              bool              `json:"effect_free"`
+	RequestFingerprint      string            `json:"request_fingerprint"`
+	OwnerID                 string            `json:"owner_id"`
+	IdentityName            string            `json:"identity_name"`
+	ExistingIdentity        *identityResponse `json:"existing_identity,omitempty"`
+	ReplacedIdentity        *identityResponse `json:"replaced_identity,omitempty"`
+	ReplacedIdentityVersion uint64            `json:"replaced_identity_version,omitempty"`
 	replacementSource       store.Identity
 	Issuer                  endpointIssuerSummary        `json:"issuer"`
 	Target                  endpointBindingTargetSummary `json:"target"`
 	Custody                 endpointBindingCustody       `json:"custody"`
 	Changes                 []string                     `json:"changes"`
-	QueuedLifecycleIntents  []string                     `json:"queued_lifecycle_intents"`
-	RecoverySteps           []string                     `json:"recovery_steps"`
-	RecoveryReadiness       *endpointRecoveryReadiness   `json:"recovery_readiness,omitempty"`
-	VerificationSteps       []string                     `json:"verification_steps"`
-	PreviewWrites           []string                     `json:"preview_writes"`
-	PreviewExternalEffects  []string                     `json:"preview_external_effects"`
+	// DestinationCertificate is set when a person has to say that a certificate is theirs.
+	DestinationCertificate *endpointDestinationCertificate `json:"destination_certificate,omitempty"`
+	QueuedLifecycleIntents []string                        `json:"queued_lifecycle_intents"`
+	RecoverySteps          []string                        `json:"recovery_steps"`
+	RecoveryReadiness      *endpointRecoveryReadiness      `json:"recovery_readiness,omitempty"`
+	VerificationSteps      []string                        `json:"verification_steps"`
+	PreviewWrites          []string                        `json:"preview_writes"`
+	PreviewExternalEffects []string                        `json:"preview_external_effects"`
 }
 
 type connectorTargetActionRequest struct {
 	IdentityID string `json:"identity_id"`
 	Reason     string `json:"reason"`
+	// takesMoveBack is set by a move's way back: its pause ends with the replacement.
+	takesMoveBack bool
 }
 
 type connectorDeliveryResponse struct {
-	ID             string    `json:"id"`
-	TenantID       string    `json:"tenant_id"`
-	OutboxID       *int64    `json:"outbox_id,omitempty"`
-	IdentityID     *string   `json:"identity_id,omitempty"`
-	Destination    string    `json:"destination"`
-	Connector      string    `json:"connector"`
-	Target         string    `json:"target"`
-	Fingerprint    string    `json:"fingerprint"`
-	Status         string    `json:"status"`
-	Attempts       int       `json:"attempts"`
-	Reason         string    `json:"reason"`
-	Detail         string    `json:"detail"`
-	RollbackRef    string    `json:"rollback_ref"`
-	IdempotencyKey string    `json:"idempotency_key"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	Retry          *store.HostDeliveryRetry `json:"retry,omitempty"`
+	RetryPending   bool                     `json:"retry_pending,omitempty"`
+	ID             string                   `json:"id"`
+	TenantID       string                   `json:"tenant_id"`
+	OutboxID       *int64                   `json:"outbox_id,omitempty"`
+	IdentityID     *string                  `json:"identity_id,omitempty"`
+	Destination    string                   `json:"destination"`
+	Connector      string                   `json:"connector"`
+	Target         string                   `json:"target"`
+	Fingerprint    string                   `json:"fingerprint"`
+	Status         string                   `json:"status"`
+	Attempts       int                      `json:"attempts"`
+	Reason         string                   `json:"reason"`
+	Detail         string                   `json:"detail"`
+	RollbackRef    string                   `json:"rollback_ref"`
+	IdempotencyKey string                   `json:"idempotency_key"`
+	CreatedAt      time.Time                `json:"created_at"`
+	UpdatedAt      time.Time                `json:"updated_at"`
 }
 
 type outboxCircuitResponse struct {
@@ -373,6 +398,9 @@ func toOutboxCircuitResponse(s orchestrator.CircuitSnapshot) outboxCircuitRespon
 }
 
 func toConnectorDeliveryResponse(r store.ConnectorDeliveryReceipt) connectorDeliveryResponse {
+	if advice := store.HostRefusalAdvice(r.Detail); advice != "" {
+		r.Detail += ". " + advice
+	}
 	return connectorDeliveryResponse{
 		ID: r.ID, TenantID: r.TenantID, OutboxID: maskOutboxIDPtr(r.TenantID, r.OutboxID), IdentityID: r.IdentityID,
 		Destination: r.Destination, Connector: r.Connector, Target: r.Target,
@@ -458,6 +486,24 @@ func toRotationRunResponse(r store.RotationRun) rotationRunResponse {
 	}
 }
 
+// rotationRunAsDelivered is a run as a person has to read it: a renewal whose certificate is
+// not at its destination has not succeeded, whatever it recorded when it queued the delivery.
+func (a *API) rotationRunAsDelivered(ctx context.Context, tenantID string, r store.RotationRun) (rotationRunResponse, error) {
+	response := toRotationRunResponse(r)
+	if r.Status != "succeeded" || r.SuccessorFingerprint == "" {
+		return response, nil
+	}
+	receipt, found, err := a.store.IdentityNewestDelivery(ctx, tenantID, r.IdentityID, r.SuccessorFingerprint)
+	if err != nil || !found || receipt.Status != "failed" {
+		return response, err
+	}
+	response.Status, response.Error, response.CompletedAt = "failed", receipt.Detail, nil
+	if store.WaitingDelivery(receipt) {
+		response.Status = "waiting"
+	}
+	return response, nil
+}
+
 var servedConnectorCatalog = []connectorCatalogItem{
 	{Name: "nginx", Kind: "file/process", DeliveryMode: "native registry, signed plugin, or receipt", Rollback: "restore previous fullchain/key pair and reload nginx"},
 	{Name: "apache", Kind: "file/process", DeliveryMode: "native registry, signed plugin, or receipt", Rollback: "restore previous SSLCertificateFile and graceful reload"},
@@ -476,6 +522,7 @@ var servedConnectorCatalog = []connectorCatalogItem{
 	{Name: "rabbitmq", Kind: "messaging", DeliveryMode: "native registry, signed plugin, or receipt", Rollback: "restore previous broker certificate/key files"},
 	{Name: "elasticsearch", Kind: "search", DeliveryMode: "native registry, signed plugin, or receipt", Rollback: "restore previous watched HTTP TLS files"},
 	{Name: "tomcat", Kind: "application-server", DeliveryMode: "native registry, signed plugin, or receipt", Rollback: "restore previous connector certificate/key files"},
+	{Name: "files", Kind: "file/process", DeliveryMode: "native registry, signed plugin, or receipt", Rollback: "restore the previous certificate, key and bundle files and run the reload action"},
 	{Name: "k8s_secret", Kind: "kubernetes", DeliveryMode: "in-cluster agent; the key is generated in the cluster", Rollback: "restore the previous certificate and key into the Secret from the agent's encrypted predecessor ledger"},
 	{Name: "f5", Kind: "appliance", DeliveryMode: "native registry, signed plugin, or receipt", Rollback: "swap virtual server back to previous cert/key object"},
 	{Name: "netscaler", Kind: "appliance", DeliveryMode: "native registry, signed plugin, or receipt", Rollback: "bind previous certKey to the service group"},
@@ -572,11 +619,17 @@ func (a *API) createConnectorTarget(w http.ResponseWriter, r *http.Request) {
 				return 0, nil, errWithStatus(http.StatusUnprocessableEntity, err)
 			}
 		}
+		if err := a.checkApplianceHSM(req.Connector, req.Config); err != nil {
+			return 0, nil, err
+		}
 		target, err := a.orch.UpsertDeploymentTarget(ctx, tenantID, store.DeploymentTarget{
 			Name: req.Name, Type: req.Connector, Config: req.Config,
 			Enabled: deploymentTargetRequestEnabled(req.Enabled), EnabledSet: true,
 		})
 		if err != nil {
+			return 0, nil, err
+		}
+		if err := a.applianceHSMSaved(ctx, tenantID, target); err != nil {
 			return 0, nil, err
 		}
 		return http.StatusCreated, toDeploymentTargetResponse(target), nil
@@ -587,6 +640,10 @@ func (a *API) listConnectorTargets(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := a.tenant(r)
 	if !ok {
 		a.writeProblem(w, problemUnauthorized())
+		return
+	}
+	if review, _ := r.Context().Value(mcpReviewKey{}).(*mcpReview); review != nil && review.tenant == tenantID && review.route.OperationID == "listConnectorTargets" {
+		a.listMCPDeploymentTargets(w, r, tenantID)
 		return
 	}
 	rows, err := a.store.ListDeploymentTargets(r.Context(), tenantID)
@@ -614,8 +671,24 @@ func (a *API) getConnectorTarget(w http.ResponseWriter, r *http.Request) {
 	}
 	response := toDeploymentTargetResponse(target)
 	readiness := a.rollbackReadiness(r.Context(), tenantID, target)
+	if readiness.PredecessorFingerprint != "" {
+		previous, err := a.store.GetCertificateByFingerprint(r.Context(), tenantID, readiness.PredecessorFingerprint)
+		if err != nil && !store.IsNotFound(err) {
+			a.writeError(w, err)
+			return
+		}
+		readiness.PredecessorNotAfter = previous.NotAfter
+	}
 	response.RollbackReadiness = &readiness
-	response.RenewalPausedIdentities = a.renewalPausedIdentitiesOn(r.Context(), tenantID, target.ID)
+	response.RenewalPausedIdentities, err = a.store.PausedIdentityIDsOnTarget(r.Context(), tenantID, target.ID)
+	if err != nil {
+		a.writeError(w, errStatus(http.StatusServiceUnavailable, "could not read renewal pauses for this target; retry"))
+		return
+	}
+	if response.KeyStorage, err = a.targetKeyStorage(r.Context(), tenantID, target); err != nil {
+		a.writeError(w, errStatus(http.StatusServiceUnavailable, "could not read where the key in use is held; retry"))
+		return
+	}
 	a.writeJSON(w, http.StatusOK, response)
 }
 
@@ -650,16 +723,9 @@ func (a *API) updateConnectorTarget(w http.ResponseWriter, r *http.Request) {
 		// C0087: re-pointing a target that issued identities deliver to moves
 		// their next renewal (certificate and key) just as a rebind would, so it
 		// needs the same authority.
-		if connectorTargetDestinationChanged(current, req.Connector, req.Config) {
-			bound, err := a.store.IdentityIDsBoundToDeploymentTarget(ctx, tenantID, id)
-			if err != nil {
-				return 0, nil, err
-			}
-			if len(bound) > 0 {
-				if err := requireTargetRepointAuthority(ctx, tenantID); err != nil {
-					return 0, nil, err
-				}
-			}
+		bound, err := a.destinationIdentities(ctx, tenantID, current, req.Connector, req.Config)
+		if err != nil {
+			return 0, nil, err
 		}
 		enabled := current.Enabled
 		if req.Enabled != nil {
@@ -670,11 +736,23 @@ func (a *API) updateConnectorTarget(w http.ResponseWriter, r *http.Request) {
 				return 0, nil, errWithStatus(http.StatusUnprocessableEntity, err)
 			}
 		}
-		target, err := a.orch.UpsertDeploymentTarget(ctx, tenantID, store.DeploymentTarget{
-			ID: id, Name: req.Name, Type: req.Connector, Config: req.Config,
-			Enabled: enabled, EnabledSet: true,
-		})
+		if err := a.checkApplianceHSM(req.Connector, req.Config); err != nil {
+			return 0, nil, err
+		}
+		next := store.DeploymentTarget{ID: id, Name: req.Name, Type: req.Connector, Config: req.Config, Enabled: enabled, EnabledSet: true}
+		decided, err := a.decideDestinationChange(ctx, tenantID, &current, next, bound...)
 		if err != nil {
+			return 0, nil, err
+		}
+		target, err := a.orch.UpsertDeploymentTarget(decided, tenantID, next)
+		if err != nil {
+			return 0, nil, err
+		}
+		if err := a.applianceHSMSaved(ctx, tenantID, target); err != nil {
+			return 0, nil, err
+		}
+		// What waits for this target takes the saved settings at once.
+		if err := a.store.WakeTargetDeliveries(ctx, tenantID, target.ID); err != nil {
 			return 0, nil, err
 		}
 		return http.StatusOK, toDeploymentTargetResponse(target), nil
@@ -735,7 +813,13 @@ func (a *API) bindIdentityConnectorTarget(w http.ResponseWriter, r *http.Request
 		if err := requireNoRouteOverwrite(identity, target.ID); err != nil {
 			return 0, nil, err
 		}
-		identity, err = a.orch.BindIdentityDeploymentTarget(ctx, tenantID, identityID, target)
+		decided := ctx
+		if orchestrator.State(identity.Status) != orchestrator.StateRequested && identityDeploymentTargetID(identity) != target.ID {
+			if decided, err = a.decideDestinationChange(ctx, tenantID, nil, target, identity.ID); err != nil {
+				return 0, nil, err
+			}
+		}
+		identity, err = a.orch.BindIdentityDeploymentTarget(decided, tenantID, identityID, target)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -862,6 +946,37 @@ func (a *API) runConnectorTargetTest(ctx context.Context, tenantID, targetID, id
 	return http.StatusOK, toConnectorDeliveryResponse(receipt), nil
 }
 
+// deployStateRefusal says why an identity in this state cannot be deployed to the target, or
+// nil for one that has not been issued yet. The check before an assistant's request uses it too.
+func deployStateRefusal(state orchestrator.State, identity store.Identity, target store.DeploymentTarget) error {
+	switch state {
+	case orchestrator.StateRequested:
+		return nil
+	case orchestrator.StateIssued:
+		return errStatus(http.StatusConflict,
+			"trstctl accepted the issuance request but does not retain the private key needed for a new deployment. Check the original request and its bound delivery before planning a renewal or reissue. For this attempt, nothing was queued or changed.")
+	case orchestrator.StateRenewing:
+		return errStatus(http.StatusConflict,
+			"this identity is already renewing; wait for the successor credential and its bound connector delivery instead of queuing a keyless deploy; nothing was queued or changed")
+	case orchestrator.StateRenewalFailed:
+		return errStatus(http.StatusConflict,
+			"the last renewal failed, so there is no successor credential to deploy; retry the renewal after repairing its failure; nothing was queued or changed")
+	case orchestrator.StateRevoked, orchestrator.StateRetired, orchestrator.StateHandedOver:
+		return errStatus(http.StatusConflict,
+			"a revoked or retired identity cannot be deployed; issue an active replacement instead; nothing was queued or changed")
+	case orchestrator.StateDeployed:
+		if identityDeploymentTargetID(identity) != target.ID {
+			return errStatus(http.StatusConflict,
+				"this identity is already deployed to a different target, and trstctl does not retain its private key for copying elsewhere; bind the new target and renew/reissue first; nothing was queued or changed")
+		}
+		return errStatus(http.StatusConflict,
+			"this identity was deployed before, but that historical state does not prove what the target serves now; trstctl does not retain its private key for another deploy. Bind the target and renew or reissue to deliver fresh credential material, then independently verify the listener; nothing was queued or changed")
+	default:
+		return errStatus(http.StatusConflict,
+			"this identity state cannot safely produce a credential-bearing deployment; issue or renew it after binding the target; nothing was queued or changed")
+	}
+}
+
 //trstctl:mutation
 func (a *API) deployConnectorTarget(w http.ResponseWriter, r *http.Request) {
 	idempotencyKey := r.Header.Get("Idempotency-Key")
@@ -899,9 +1014,16 @@ func (a *API) deployConnectorTarget(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		switch state {
-		case orchestrator.StateRequested:
+		if err := deployStateRefusal(state, identity, target); err != nil {
+			return 0, nil, err
+		}
+		if state == orchestrator.StateRequested {
 			if err := requireEndpointIssuancePermission(ctx, tenantID); err != nil {
+				return 0, nil, err
+			}
+			// Refuse before the binding is written, not after it.
+			if err := a.endpointIssuanceRefusal(ctx, tenantID, endpointBindingTargetSummary{Connector: target.Type, Config: target.Config},
+				&identityResponse{ID: identity.ID, Status: identity.Status, Attributes: identity.Attributes}); err != nil {
 				return 0, nil, err
 			}
 			// Keep a retry on its existing destination. The full identity snapshot
@@ -920,28 +1042,6 @@ func (a *API) deployConnectorTarget(w http.ResponseWriter, r *http.Request) {
 				transitionRequest{To: string(orchestrator.StateIssued), Reason: reason, ExpectedVersion: &version, reviewedIdentity: &reviewedIdentity}, idempotencyKey); err != nil {
 				return 0, nil, err
 			}
-		case orchestrator.StateIssued:
-			return 0, nil, errStatus(http.StatusConflict,
-				"trstctl accepted the issuance request but does not retain the private key needed for a new deployment. Check the original request and its bound delivery before planning a renewal or reissue. For this attempt, nothing was queued or changed.")
-		case orchestrator.StateRenewing:
-			return 0, nil, errStatus(http.StatusConflict,
-				"this identity is already renewing; wait for the successor credential and its bound connector delivery instead of queuing a keyless deploy; nothing was queued or changed")
-		case orchestrator.StateRenewalFailed:
-			return 0, nil, errStatus(http.StatusConflict,
-				"the last renewal failed, so there is no successor credential to deploy; retry the renewal after repairing its failure; nothing was queued or changed")
-		case orchestrator.StateRevoked, orchestrator.StateRetired:
-			return 0, nil, errStatus(http.StatusConflict,
-				"a revoked or retired identity cannot be deployed; issue an active replacement instead; nothing was queued or changed")
-		case orchestrator.StateDeployed:
-			if identityDeploymentTargetID(identity) != target.ID {
-				return 0, nil, errStatus(http.StatusConflict,
-					"this identity is already deployed to a different target, and trstctl does not retain its private key for copying elsewhere; bind the new target and renew/reissue first; nothing was queued or changed")
-			}
-			return 0, nil, errStatus(http.StatusConflict,
-				"this identity was deployed before, but that historical state does not prove what the target serves now; trstctl does not retain its private key for another deploy. Bind the target and renew or reissue to deliver fresh credential material, then independently verify the listener; nothing was queued or changed")
-		default:
-			return 0, nil, errStatus(http.StatusConflict,
-				"this identity state cannot safely produce a credential-bearing deployment; issue or renew it after binding the target; nothing was queued or changed")
 		}
 		identity, err = a.store.GetIdentity(ctx, tenantID, req.IdentityID)
 		if err != nil {
@@ -960,181 +1060,194 @@ func (a *API) rollbackConnectorTarget(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		target, err := a.store.GetDeploymentTarget(ctx, tenantID, targetID)
-		if err != nil {
-			return 0, nil, err
-		}
-		if err := requireDeploymentTargetEnabled(target); err != nil {
-			return 0, nil, err
-		}
-		var identityID *string
-		fingerprint := ""
-		if strings.TrimSpace(req.IdentityID) != "" {
-			identityID = &req.IdentityID
-			identity, err := a.store.GetIdentity(ctx, tenantID, req.IdentityID)
-			if err != nil {
-				return 0, nil, err
-			}
-			if err := requireIdentityConnectorCompatible(identity, target); err != nil {
-				return 0, nil, err
-			}
-			if err := requireIdentityBoundForRollback(identity, target); err != nil {
-				return 0, nil, err
-			}
-			certs, err := a.store.ListActiveIssuedCertificatesForIdentity(ctx, tenantID, identity.OwnerID, identity.Name)
-			if err != nil {
-				return 0, nil, err
-			}
-			if len(certs) > 0 {
-				fingerprint = certs[len(certs)-1].Fingerprint
-			}
-		}
-		reason := strings.TrimSpace(req.Reason)
-		if reason == "" {
-			reason = "operator rollback"
-		}
-		// D4/AUD32: this EXECUTES where it can.
-		//
-		// For a host target, the predecessor is the last certificate this
-		// exact agent proved serving before the new deployment. Issuance
-		// ancestry can differ after a successful rollback. Where the connector
-		// family can address an installed object
-		// separately from uploading one, the rollback is queued as a real
-		// connector.rollback job a network relay claims and performs as a
-		// re-bind. A host connector instead routes to the exact host agent whose
-		// encrypted local ledger holds the predecessor bundle; the control plane
-		// never receives that bundle or its key.
-		//
-		// A family without either execution model is refused below; it never gets
-		// a rollback-shaped success receipt.
-		predecessor := resolvePredecessorCertificate(ctx, a.store, tenantID, identityID)
-		var rollbackRef string
-		if !connector.CanExecuteRollback(target.Type) {
-			msg := "this connector family has no executable rollback route; no rollback receipt was recorded"
-			if why := connector.RollbackUnsupportedReason(target.Type); why != "" {
-				msg += ". " + why
-			}
-			return 0, nil, errStatus(http.StatusConflict, msg)
-		}
-		if connector.CanRollback(target.Type) && !connector.CanRollbackOnHost(target.Type) {
-			// A re-bind family whose target does not name the binding deploys
-			// in place and leaves nothing to re-bind; refuse here rather than
-			// queue work its executor would decline (the same refusal
-			// rollback_readiness reports).
-			if why := rebindBindingMissing(target.Type, target.Config); why != "" {
-				return 0, nil, errStatus(http.StatusConflict, why+"; no rollback was queued or recorded")
-			}
-		}
-		if a.orch == nil {
-			return 0, nil, errors.New("connector rollback orchestrator is not configured")
-		}
-		statusReason := "rollback_queued_for_agent_execution"
-		var requiredAgentID string
-		if connector.CanRollbackOnHost(target.Type) {
-			evidence, found, evidenceErr := a.reviewedHostDeployment(ctx, tenantID, target.ID)
-			err = evidenceErr
-			if err != nil {
-				return 0, nil, err
-			}
-			if !found {
-				return 0, nil, errStatus(http.StatusConflict,
-					"no successful enrolled host-agent deploy owns a predecessor for this target; no rollback was queued or recorded")
-			}
-			if strings.TrimSpace(req.IdentityID) != "" && evidence.IdentityID != strings.TrimSpace(req.IdentityID) {
-				return 0, nil, errStatus(http.StatusConflict,
-					"the latest host deploy belongs to a different identity; no rollback was queued or recorded")
-			}
-			requiredAgentID = evidence.AgentID
-			req.IdentityID = evidence.IdentityID
-			if req.IdentityID != "" {
-				identityID = &req.IdentityID
-			}
-			fingerprint = evidence.Fingerprint
-			if evidence.PredecessorFingerprint == "" {
-				return 0, nil, errStatus(http.StatusConflict,
-					"this host has no confirmed prior served certificate for the same identity and target; no rollback was queued or recorded")
-			}
-			previous, previousErr := a.store.GetCertificateByFingerprint(ctx, tenantID, evidence.PredecessorFingerprint)
-			if previousErr != nil {
-				return 0, nil, previousErr
-			}
-			predecessor = predecessorCertificate{Serial: previous.Serial, Fingerprint: previous.Fingerprint}
-		}
-		if predecessor.Fingerprint == "" {
-			return 0, nil, errStatus(http.StatusConflict,
-				"this target has no predecessor certificate to restore; no rollback receipt was recorded")
-		}
-		if connector.CanRollback(target.Type) && !connector.CanRollbackOnHost(target.Type) && identityID != nil {
-			// C0321: issuance ancestry is not delivery history. A re-bind
-			// restores only a certificate a connector delivered to this target.
-			delivered, err := a.store.TargetDeliveredFingerprint(ctx, tenantID, target.ID, *identityID, predecessor.Fingerprint)
-			if err != nil {
-				return 0, nil, err
-			}
-			if !delivered {
-				return 0, nil, errStatus(http.StatusConflict,
-					"no successful delivery of the predecessor certificate to this target is recorded for this identity; no rollback was queued or recorded")
-			}
-		}
-
-		// Execution uses the configured route; receipt text names the destination.
-		rollbackTarget := orchestrator.DeploymentRoute(target)
-		if strings.TrimSpace(rollbackTarget) == "" {
-			rollbackTarget = target.Name
-		}
-		if connector.CanRollbackOnHost(target.Type) {
-			rollbackRef = "queued for exact enrolled host-agent execution on " + target.Name +
-				": restore predecessor certificate serial " + predecessor.Serial +
-				" (fingerprint " + predecessor.Fingerprint + ") from that agent's encrypted local ledger. " +
-				"The predecessor key never passes through the control plane. " +
-				"The agent reloads the service and reverifies the configured listener; missing or mismatched local state fails closed."
-		} else if a.rollbackExecutesOnControlPlane(ctx, tenantID, target.Type) {
-			statusReason = "rollback_queued_for_control_plane_execution"
-			rollbackRef = "queued for control-plane execution on " + target.Name +
-				": re-bind to the predecessor certificate serial " + predecessor.Serial +
-				" (fingerprint " + predecessor.Fingerprint + ") through the provider API, where this family's deploys also run. " +
-				"No key is uploaded. Whether that object still exists in the provider is verified when it runs; " +
-				"if it is gone the rollback fails rather than reporting success."
-		} else {
-			rollbackRef = "queued for enrolled network-relay execution on " + target.Name +
-				": re-bind to the predecessor certificate serial " + predecessor.Serial +
-				" (fingerprint " + predecessor.Fingerprint + "). No key is uploaded. " +
-				"Whether that object is still installed on the target is verified by the relay when it runs; " +
-				"if it is gone the rollback fails rather than reporting success."
-		}
-		queued, receipt, err := a.orch.RequestConnectorRollbackWithReceipt(ctx, tenantID, orchestrator.ConnectorRollbackRequest{
-			Connector: target.Type, Target: rollbackTarget, TargetID: target.ID,
-			IdentityID: strings.TrimSpace(req.IdentityID), TargetConfig: target.Config, TargetRevision: target.RevisionID,
-			PredecessorFingerprint: predecessor.Fingerprint, PredecessorSerial: predecessor.Serial,
-			SuccessorFingerprint: fingerprint, RequiredAgentID: requiredAgentID, Reason: reason,
-			// A45: an appliance predecessor delivered before fingerprint naming
-			// sits under the target-derived name; the relay tries the
-			// fingerprint-named object first and says which one it re-bound to.
-			AllowLegacyObject: connector.CanRollback(target.Type),
-		}, store.ConnectorDeliveryReceipt{
-			IdentityID: identityID, Target: target.Name, Reason: statusReason, Detail: reason,
-			RollbackRef: rollbackRef, IdempotencyKey: idempotencyKey,
-		})
-		if errors.Is(err, store.ErrUnsafeRollback) {
-			return 0, nil, errStatus(http.StatusConflict, store.ErrUnsafeRollback.Error())
-		}
-		if err != nil {
-			return 0, nil, err
-		}
-		if !queued.Queued {
-			return 0, nil, errStatus(http.StatusConflict,
-				"a rollback for this target and predecessor exists and could not be re-queued; "+
-					"inspect the connector delivery receipts for its outcome before retrying")
-		}
-		// B4-8: an operator's rollback holds automatic renewal of this identity on
-		// this target until an operator resumes it; its other targets keep renewing.
-		if pausedIdentity := strings.TrimSpace(req.IdentityID); pausedIdentity != "" {
-			if err := a.orch.PauseIdentityRenewal(ctx, tenantID, pausedIdentity, target.ID, "operator rollback: "+reason); err != nil {
-				return 0, nil, err
-			}
-		}
-		return http.StatusOK, toConnectorDeliveryResponse(receipt), nil
+		return a.queueTargetRollback(ctx, tenantID, targetID, req, idempotencyKey)
 	})
+}
+
+// queueTargetRollback queues the restore of a destination's predecessor certificate and
+// holds the identity's automatic renewal there, with every check of the command.
+func (a *API) queueTargetRollback(ctx context.Context, tenantID, targetID string, req connectorTargetActionRequest, idempotencyKey string) (int, any, error) {
+	target, err := a.store.GetDeploymentTarget(ctx, tenantID, targetID)
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := requireDeploymentTargetEnabled(target); err != nil {
+		return 0, nil, err
+	}
+	var identityID *string
+	fingerprint := ""
+	if strings.TrimSpace(req.IdentityID) != "" {
+		identityID = &req.IdentityID
+		identity, err := a.store.GetIdentity(ctx, tenantID, req.IdentityID)
+		if err != nil {
+			return 0, nil, err
+		}
+		if err := requireIdentityConnectorCompatible(identity, target); err != nil {
+			return 0, nil, err
+		}
+		if err := requireIdentityBoundForRollback(identity, target); err != nil {
+			return 0, nil, err
+		}
+		certs, err := a.store.ListActiveIssuedCertificatesForIdentity(ctx, tenantID, identity.OwnerID, identity.Name)
+		if err != nil {
+			return 0, nil, err
+		}
+		if len(certs) > 0 {
+			fingerprint = certs[len(certs)-1].Fingerprint
+		}
+	}
+	reason := strings.TrimSpace(req.Reason)
+	if reason == "" {
+		reason = "operator rollback"
+	}
+	// D4/AUD32: this EXECUTES where it can.
+	//
+	// For a host target, the predecessor is the last certificate this
+	// exact agent proved serving before the new deployment. Issuance
+	// ancestry can differ after a successful rollback. Where the connector
+	// family can address an installed object
+	// separately from uploading one, the rollback is queued as a real
+	// connector.rollback job a network relay claims and performs as a
+	// re-bind. A host connector instead routes to the exact host agent whose
+	// encrypted local ledger holds the predecessor bundle; the control plane
+	// never receives that bundle or its key.
+	//
+	// A family without either execution model is refused below; it never gets
+	// a rollback-shaped success receipt.
+	predecessor := resolvePredecessorCertificate(ctx, a.store, tenantID, identityID)
+	var rollbackRef string
+	if !connector.CanExecuteRollback(target.Type) {
+		msg := "this connector family has no executable rollback route; no rollback receipt was recorded"
+		if why := connector.RollbackUnsupportedReason(target.Type); why != "" {
+			msg += ". " + why
+		}
+		return 0, nil, errStatus(http.StatusConflict, msg)
+	}
+	if connector.CanRollback(target.Type) && !connector.CanRollbackOnHost(target.Type) {
+		// A re-bind family whose target does not name the binding deploys
+		// in place and leaves nothing to re-bind; refuse here rather than
+		// queue work its executor would decline (the same refusal
+		// rollback_readiness reports).
+		if why := rebindBindingMissing(target.Type, target.Config); why != "" {
+			return 0, nil, errStatus(http.StatusConflict, why+"; no rollback was queued or recorded")
+		}
+	}
+	if a.orch == nil {
+		return 0, nil, errors.New("connector rollback orchestrator is not configured")
+	}
+	statusReason := "rollback_queued_for_agent_execution"
+	var requiredAgentID string
+	if connector.CanRollbackOnHost(target.Type) {
+		evidence, found, evidenceErr := a.reviewedHostDeployment(ctx, tenantID, target.ID)
+		err = evidenceErr
+		if err != nil {
+			return 0, nil, err
+		}
+		if !found {
+			return 0, nil, errStatus(http.StatusConflict,
+				"no successful enrolled host-agent deploy owns a predecessor for this target; no rollback was queued or recorded")
+		}
+		if strings.TrimSpace(req.IdentityID) != "" && evidence.IdentityID != strings.TrimSpace(req.IdentityID) {
+			return 0, nil, errStatus(http.StatusConflict,
+				"the latest host deploy belongs to a different identity; no rollback was queued or recorded")
+		}
+		requiredAgentID = evidence.AgentID
+		if err := a.requireAgentJobKind("connector.rollback", "a rollback on this host"); err != nil {
+			return 0, nil, err
+		}
+		req.IdentityID = evidence.IdentityID
+		if req.IdentityID != "" {
+			identityID = &req.IdentityID
+		}
+		fingerprint = evidence.Fingerprint
+		if evidence.PredecessorFingerprint == "" {
+			return 0, nil, errStatus(http.StatusConflict,
+				"this host has no confirmed prior served certificate for the same identity and target; no rollback was queued or recorded")
+		}
+		previous, previousErr := a.store.GetCertificateByFingerprint(ctx, tenantID, evidence.PredecessorFingerprint)
+		if previousErr != nil {
+			return 0, nil, previousErr
+		}
+		predecessor = predecessorCertificate{Serial: previous.Serial, Fingerprint: previous.Fingerprint}
+	}
+	if predecessor.Fingerprint == "" {
+		return 0, nil, errStatus(http.StatusConflict,
+			"this target has no predecessor certificate to restore; no rollback receipt was recorded")
+	}
+	if connector.CanRollback(target.Type) && !connector.CanRollbackOnHost(target.Type) && identityID != nil {
+		// C0321: issuance ancestry is not delivery history. A re-bind
+		// restores only a certificate a connector delivered to this target.
+		delivered, err := a.store.TargetDeliveredFingerprint(ctx, tenantID, target.ID, *identityID, predecessor.Fingerprint)
+		if err != nil {
+			return 0, nil, err
+		}
+		if !delivered {
+			return 0, nil, errStatus(http.StatusConflict,
+				"no successful delivery of the predecessor certificate to this target is recorded for this identity; no rollback was queued or recorded")
+		}
+	}
+
+	// Execution uses the configured route; receipt text names the destination.
+	rollbackTarget := orchestrator.DeploymentRoute(target)
+	if strings.TrimSpace(rollbackTarget) == "" {
+		rollbackTarget = target.Name
+	}
+	if connector.CanRollbackOnHost(target.Type) {
+		rollbackRef = "queued for exact enrolled host-agent execution on " + target.Name +
+			": restore predecessor certificate serial " + predecessor.Serial +
+			" (fingerprint " + predecessor.Fingerprint + ") from that agent's encrypted local ledger. " +
+			"The predecessor key never passes through the control plane. " +
+			"The agent reloads the service and reverifies the configured listener; missing or mismatched local state fails closed."
+	} else if a.rollbackExecutesOnControlPlane(ctx, tenantID, target.Type) {
+		statusReason = "rollback_queued_for_control_plane_execution"
+		rollbackRef = "queued for control-plane execution on " + target.Name +
+			": re-bind to the predecessor certificate serial " + predecessor.Serial +
+			" (fingerprint " + predecessor.Fingerprint + ") through the provider API, where this family's deploys also run. " +
+			"No key is uploaded. Whether that object still exists in the provider is verified when it runs; " +
+			"if it is gone the rollback fails rather than reporting success."
+	} else {
+		rollbackRef = "queued for enrolled network-relay execution on " + target.Name +
+			": re-bind to the predecessor certificate serial " + predecessor.Serial +
+			" (fingerprint " + predecessor.Fingerprint + "). No key is uploaded. " +
+			"Whether that object is still installed on the target is verified by the relay when it runs; " +
+			"if it is gone the rollback fails rather than reporting success."
+	}
+	queued, receipt, err := a.orch.RequestConnectorRollbackWithReceipt(ctx, tenantID, orchestrator.ConnectorRollbackRequest{
+		Connector: target.Type, Target: rollbackTarget, TargetID: target.ID,
+		IdentityID: strings.TrimSpace(req.IdentityID), TargetConfig: target.Config, TargetRevision: target.RevisionID,
+		PredecessorFingerprint: predecessor.Fingerprint, PredecessorSerial: predecessor.Serial,
+		SuccessorFingerprint: fingerprint, RequiredAgentID: requiredAgentID, Reason: reason,
+		// A45: an appliance predecessor delivered before fingerprint naming
+		// sits under the target-derived name; the relay tries the
+		// fingerprint-named object first and says which one it re-bound to.
+		AllowLegacyObject: connector.CanRollback(target.Type),
+	}, store.ConnectorDeliveryReceipt{
+		IdentityID: identityID, Target: target.Name, Reason: statusReason, Detail: reason,
+		RollbackRef: rollbackRef, IdempotencyKey: idempotencyKey,
+	})
+	if errors.Is(err, store.ErrUnsafeRollback) {
+		return 0, nil, errStatus(http.StatusConflict, store.ErrUnsafeRollback.Error())
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	if !queued.Queued {
+		return 0, nil, errStatus(http.StatusConflict,
+			"a rollback for this target and predecessor exists and could not be re-queued; "+
+				"inspect the connector delivery receipts for its outcome before retrying")
+	}
+	pauseKind := "operator rollback: "
+	if req.takesMoveBack {
+		pauseKind = orchestrator.MoveTakenBackPause
+	}
+	// B4-8: an operator's rollback holds automatic renewal of this identity on
+	// this target until an operator resumes it; its other targets keep renewing.
+	if pausedIdentity := strings.TrimSpace(req.IdentityID); pausedIdentity != "" {
+		if err := a.orch.PauseIdentityRenewal(ctx, tenantID, pausedIdentity, target.ID, pauseKind+reason); err != nil {
+			return 0, nil, err
+		}
+	}
+	return http.StatusOK, toConnectorDeliveryResponse(receipt), nil
 }
 
 // predecessorCertificate is the credential a rollback binds back to.
@@ -1202,7 +1315,7 @@ func endpointReplacementGuidance(source store.Identity, name, ownerName, ownerID
 		return change + "The original is already revoked and may still be served until the replacement is verified on a fresh connection. Retire it after confirming issuing-CA revocation and target readback. Never restore a revoked certificate.",
 			"Do not roll back to the revoked predecessor. If replacement deployment fails, stop or disable the destination through its host-owned procedure until a fresh valid certificate is verified."
 	}
-	return change + "Keep the original until the replacement is verified, then revoke and retire it. Renewal of the original is held once replacement issuance is queued.",
+	return change + "Keep the original until the replacement is verified. Nothing revokes it: when you no longer need it, revoke and retire it as a step of its own. Renewal of the original is held once replacement issuance is queued.",
 		"Use the connector delivery receipt and predecessor fingerprint for supported rollback."
 }
 
@@ -1217,12 +1330,15 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 	if cadence := a.ownershipAttestationCadence; cadence > 0 {
 		if ready, why := ownerReadyForLifecycle(owner, time.Now().UTC(), cadence); !ready {
 			return endpointBindingPreviewResponse{}, errStatus(http.StatusUnprocessableEntity,
-				"owner "+strings.TrimSpace(owner.Name)+" is not ready to own a deployed credential: "+why+
-					"; deployment would be refused after issuance. Complete the accountability record and use Ownership → Re-attest, then preview again; nothing was queued")
+				endpointOwnerReadinessMessage(owner, why))
 		}
 	}
-	if err := validateWildcardIdentityPolicy(req.IdentityName, nil); err != nil {
+	continuedFailed, resumes, err := a.continuedInstall(ctx, tenantID, req)
+	if err != nil {
 		return endpointBindingPreviewResponse{}, err
+	}
+	if resumes {
+		req.TargetID, req.Target = continuedFailed.TargetID, nil
 	}
 	target, err := a.endpointBindingPreviewTarget(ctx, tenantID, req)
 	if err != nil {
@@ -1233,10 +1349,21 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		return endpointBindingPreviewResponse{}, err
 	}
 	target.Config = cfg
-	if _, err := a.store.ValidateHostTargetAssignment(ctx, tenantID, target.Connector, target.Config); err != nil {
+	agentID, err := a.store.ValidateHostTargetAssignment(ctx, tenantID, target.Connector, target.Config)
+	if err != nil {
 		return endpointBindingPreviewResponse{}, errWithStatus(http.StatusUnprocessableEntity, err)
 	}
+	certificate, err := a.reviewDestinationCertificate(ctx, tenantID, agentID, req.IdentityName, req.ConfirmedCertificate, target)
+	if err != nil {
+		return endpointBindingPreviewResponse{}, err
+	}
 	if err := a.validateEndpointExecutionReady(ctx, tenantID, target); err != nil {
+		return endpointBindingPreviewResponse{}, err
+	}
+	if err := a.requireTargetPathsAllowed(ctx, tenantID, target); err != nil {
+		return endpointBindingPreviewResponse{}, err
+	}
+	if err := a.requireHostProbeForPostQuantum(ctx, tenantID, req.SubjectKeyAlgorithm, target); err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}
 	if err := validateEndpointBindingVerificationName(req.IdentityName, target.Config); err != nil {
@@ -1265,12 +1392,27 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 	var replacedVersion uint64
 	identityChange := "Create one X.509 identity for " + req.IdentityName + " owned by " + strings.TrimSpace(owner.Name) + " (" + req.OwnerID + ")."
 	recoveryStep := "Use the connector delivery receipt and predecessor fingerprint for supported rollback."
-	if req.ReplaceIdentityID != "" {
+	var poolDigest string
+	if req.PoolIdentityID != "" {
+		poolDigest, err = a.orch.ReviewEndpointPoolMember(ctx, tenantID, req.poolMember(target.Revision))
+		if errors.Is(err, store.ErrIdentityEnrollmentConflict) {
+			return endpointBindingPreviewResponse{}, errWithStatus(http.StatusConflict, err)
+		}
+		if err != nil {
+			return endpointBindingPreviewResponse{}, err
+		}
+		identityChange = "Add " + target.Name + " as a separate server for " + req.IdentityName + " under " + strings.TrimSpace(owner.Name) + ". Keep the original server (" + req.PoolIdentityID + ") unchanged. The new host generates its own key and requests a separate certificate."
+		recoveryStep = "If verification fails, repair only this listener and retry its delivery from the failed receipt."
+	} else if req.ReplaceIdentityID != "" {
 		replaced, replacedVersion, err = a.store.IdentityApprovalTarget(ctx, tenantID, req.ReplaceIdentityID)
 		if err != nil {
 			return endpointBindingPreviewResponse{}, err
 		}
-		if err := store.ValidateEndpointReplacementSource(replaced, req.IdentityName, req.TargetID); err != nil {
+		unconfirmed, err := a.store.InstalledUnconfirmed(ctx, tenantID, replaced.ID)
+		if err != nil {
+			return endpointBindingPreviewResponse{}, err
+		}
+		if err := store.ValidateEndpointReplacementSource(replaced, req.IdentityName, req.TargetID, unconfirmed); err != nil {
 			return endpointBindingPreviewResponse{}, errWithStatus(http.StatusConflict, err)
 		}
 		resp, err := a.observedIdentity(ctx, tenantID, replaced)
@@ -1289,17 +1431,33 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		if existing.Name != req.IdentityName {
 			return endpointBindingPreviewResponse{}, errStatus(http.StatusConflict, "existing identity changed during preview; preview again")
 		}
-		if err := store.ValidateIdentityEndpointIssuer(existing, store.IdentityEndpointIssuer{
-			OwnerID: req.OwnerID, Source: issuer.Source, ID: issuer.ID, Name: issuer.Name, SubjectKeyAlgorithm: req.SubjectKeyAlgorithm,
-		}); err != nil {
-			return endpointBindingPreviewResponse{}, errWithStatus(http.StatusConflict, err)
+		if !resumes {
+			if err := store.ValidateIdentityEndpointIssuer(existing, store.IdentityEndpointIssuer{
+				OwnerID: req.OwnerID, Source: issuer.Source, ID: issuer.ID, Name: issuer.Name, SubjectKeyAlgorithm: req.SubjectKeyAlgorithm,
+			}); err != nil {
+				return endpointBindingPreviewResponse{}, errWithStatus(http.StatusConflict, err)
+			}
 		}
 		resp, err := a.observedIdentity(ctx, tenantID, existing)
 		if err != nil {
 			return endpointBindingPreviewResponse{}, err
 		}
 		existingResp = &resp
-		identityChange = "Enroll existing X.509 identity " + existing.ID + " for " + req.IdentityName + " owned by " + strings.TrimSpace(owner.Name) + " (" + req.OwnerID + ")."
+		identityChange = "Continue with the existing X.509 identity " + existing.ID + " for " + req.IdentityName + " owned by " + strings.TrimSpace(owner.Name) + " (" + req.OwnerID + ")."
+		if resumes {
+			identityChange = "Try the failed installation of " + req.IdentityName + " on " + target.Name + " again, under the request that was accepted before."
+		}
+		current, err := a.orch.IdentityProfileName(ctx, tenantID, existing)
+		if err != nil {
+			return endpointBindingPreviewResponse{}, err
+		}
+		if current == "" && req.ProfileName != "" {
+			identityChange += " It has no certificate profile yet and takes " + req.ProfileName + " for its first certificate and every renewal."
+		}
+	}
+	wildcard, err := a.endpointWildcard(ctx, tenantID, req, existingResp, replacedResp)
+	if err != nil {
+		return endpointBindingPreviewResponse{}, err
 	}
 	subjectAlgorithm, err := endpointSubjectChoice(req.SubjectKeyAlgorithm, existingResp, replacedResp)
 	if err != nil {
@@ -1308,11 +1466,26 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 	if err := validateEndpointSubjectChoice(subjectAlgorithm, target); err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}
-	profileRequirement, err := a.endpointIssuanceRequirement(ctx, tenantID, existingResp, req.ProfileName)
+	profileRequirement, err := a.endpointIssuanceRequirement(ctx, tenantID, existingResp, req.ProfileName, req.IdentityName)
 	if err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}
+	continued := req.PoolIdentityID
+	if existingResp != nil {
+		continued = existingResp.ID
+	} else if replacedResp != nil {
+		continued = replacedResp.ID
+	}
+	if err := a.refuseUnboundEndpointIssuance(ctx, tenantID, continued, profileRequirement); err != nil {
+		return endpointBindingPreviewResponse{}, err
+	}
+	if err := a.refuseReviewDroppedByBinding(ctx, tenantID, continued, profileRequirement); err != nil {
+		return endpointBindingPreviewResponse{}, err
+	}
 	if err := a.validateEndpointProfileMetadata(ctx, tenantID, []string{req.IdentityName}, issuer, profileRequirement, subjectAlgorithm); err != nil {
+		return endpointBindingPreviewResponse{}, err
+	}
+	if err := a.endpointIssuanceRefusal(ctx, tenantID, target, existingResp); err != nil {
 		return endpointBindingPreviewResponse{}, err
 	}
 	fingerprintInput := struct {
@@ -1328,7 +1501,16 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		ExistingIdentity        *identityResponse                       `json:"existing_identity,omitempty"`
 		ReplacedIdentity        *identityResponse                       `json:"replaced_identity,omitempty"`
 		ReplacedVersion         uint64                                  `json:"replaced_identity_version,omitempty"`
-	}{subjectAlgorithm, existingVersion, profileRequirement.IssuanceBinding(), a.gate.RequireApproval || profileRequirement.RequiresApproval, req.OwnerID, req.IdentityName, endpointBindingReason(req), issuer, target, existingResp, replacedResp, replacedVersion}
+		PoolDigest              string                                  `json:"pool_digest,omitempty"`
+		WildcardAcknowledged    bool                                    `json:"wildcard_blast_radius_acknowledged,omitempty"`
+		Certificate             *endpointDestinationCertificate         `json:"destination_certificate,omitempty"`
+		TakenBack               int                                     `json:"replacements_taken_back,omitempty"`
+	}{subjectAlgorithm, existingVersion, profileRequirement.IssuanceBinding(), a.gate.RequireApproval || profileRequirement.RequiresApproval, req.OwnerID, req.IdentityName, endpointBindingReason(req), issuer, target, existingResp, replacedResp, replacedVersion, poolDigest, wildcard, certificate, 0}
+	if replacedResp != nil {
+		if fingerprintInput.TakenBack, err = a.store.EndedReplacementCount(ctx, tenantID, replaced.ID); err != nil {
+			return endpointBindingPreviewResponse{}, err
+		}
+	}
 	raw, err := json.Marshal(fingerprintInput)
 	if err != nil {
 		return endpointBindingPreviewResponse{}, err
@@ -1372,6 +1554,29 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 			return endpointBindingPreviewResponse{}, err
 		}
 	}
+	currentKey, newKey, keyChange := a.endpointKeyChange(ctx, tenantID, target, subjectAlgorithm)
+	changes := []string{
+		identityChange,
+		"Pin issuance and renewal to " + issuer.Name + " (" + issuer.Source + ":" + issuer.ID + ").",
+		"Bind the identity to " + target.Name + " through the " + target.Connector + " connector.",
+		"Replace the certificate and key now at this destination's paths with the new ones once the install succeeds. If the host refuses the new files, it keeps serving what it has now.",
+		"The certificate it replaces is not revoked. It stays valid at its own CA until it ends or somebody revokes it there.",
+		"Every server makes its own key. Servers that share a name each need their own destination and their own certificate.",
+	}
+	// A store that the control plane writes to has no server of its own and takes the key.
+	if connector.ControlPlaneCarriesNatively(target.Connector) {
+		changes[len(changes)-3] = "Write the new certificate and its key to " + target.Name + " through " + target.Connector + ". If it refuses them, it keeps what it has, and trstctl tries again by itself."
+		changes[len(changes)-1] = "trstctl makes the key and sends it to " + target.Connector + ". No server makes a key of its own here."
+	}
+	if certificate != nil && certificate.Confirmed {
+		changes = append(changes, destinationCertificateFact(certificate))
+	}
+	if wildcard {
+		changes = append(changes, "The certificate and its key work for every host directly under "+strings.TrimPrefix(req.IdentityName, "*.")+". Somebody who takes the key from this server can pretend to be any of them.")
+	}
+	if keyChange != "" {
+		changes = append(changes[:1], append([]string{keyChange}, changes[1:]...)...)
+	}
 	agentKeygen := custody.TargetGeneratesKeyOnHost(target.Connector, target.Config)
 	custodySummary := endpointBindingCustody{
 		KeyOrigin:              "control_plane",
@@ -1387,6 +1592,7 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 	}
 	return withRecoveryReadiness(endpointBindingPreviewResponse{
 		SubjectKeyAlgorithm:     subjectAlgorithm,
+		WildcardAcknowledged:    wildcard,
 		ExistingIdentityVersion: existingVersion,
 		Issuance:                profileRequirement.IssuanceBinding(),
 		ApprovalRequired:        a.gate.RequireApproval || profileRequirement.RequiresApproval,
@@ -1394,20 +1600,19 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 		ReplacedIdentity:        replacedResp,
 		ReplacedIdentityVersion: replacedVersion,
 		replacementSource:       replaced,
-		Capability:              "endpoint_binding",
-		Ready:                   true,
-		EffectFree:              true,
-		RequestFingerprint:      fingerprint,
-		OwnerID:                 req.OwnerID,
-		IdentityName:            req.IdentityName,
-		Issuer:                  issuer,
-		Target:                  target,
-		Custody:                 custodySummary,
-		Changes: []string{
-			identityChange,
-			"Pin issuance and renewal to " + issuer.Name + " (" + issuer.Source + ":" + issuer.ID + ").",
-			"Bind the identity to " + target.Name + " through the " + target.Connector + " connector.",
-		},
+		PoolIdentityID:          req.PoolIdentityID, poolDigest: poolDigest,
+		Capability:             "endpoint_binding",
+		Ready:                  certificate == nil || certificate.Confirmed,
+		DestinationCertificate: certificate,
+		EffectFree:             true,
+		RequestFingerprint:     fingerprint,
+		OwnerID:                req.OwnerID,
+		IdentityName:           req.IdentityName,
+		Issuer:                 issuer,
+		Target:                 target,
+		Custody:                custodySummary,
+		Changes:                changes,
+		CurrentKey:             currentKey, NewKey: newKey,
 		QueuedLifecycleIntents: []string{"ca.issue", "connector.deploy"},
 		RecoverySteps: []string{
 			"Stop or disable the destination before retrying if deployment is unsafe.",
@@ -1422,6 +1627,41 @@ func (a *API) endpointBindingPreview(ctx context.Context, tenantID string, req e
 	}, recovery, replaced.ID), nil
 }
 
+// endpointWildcard says whether the binding is for a wildcard name, and refuses
+// one whose reach nobody accepted: in this request, or on the identity that it
+// continues, replaces or adds a server to.
+func (a *API) endpointWildcard(ctx context.Context, tenantID string, req endpointBindingRequest, existing, replaced *identityResponse) (bool, error) {
+	if !strings.HasPrefix(req.IdentityName, "*.") {
+		return false, nil
+	}
+	if req.WildcardAcknowledged {
+		return true, nil
+	}
+	var accepted []json.RawMessage
+	for _, identity := range []*identityResponse{existing, replaced} {
+		if identity != nil {
+			accepted = append(accepted, identity.Attributes)
+		}
+	}
+	if req.PoolIdentityID != "" {
+		source, err := a.store.GetIdentity(ctx, tenantID, req.PoolIdentityID)
+		if err != nil {
+			return false, err
+		}
+		accepted = append(accepted, source.Attributes)
+	}
+	for _, attributes := range accepted {
+		var values struct {
+			Acknowledged any `json:"wildcard_blast_radius_acknowledged"`
+		}
+		if json.Unmarshal(attributes, &values) == nil && values.Acknowledged == true {
+			return true, nil
+		}
+	}
+	return false, errStatus(http.StatusBadRequest, req.IdentityName+" is a wildcard name: its certificate and key work for every host directly under "+
+		strings.TrimPrefix(req.IdentityName, "*.")+". Send wildcard_blast_radius_acknowledged=true to accept that")
+}
+
 // validateEndpointBindingVerificationName stops a deploy that is guaranteed to
 // fail its own post-write TLS proof. A host connector's verify_server_name is
 // the SNI/DNS name clients are expected to use. The single-name endpoint
@@ -1434,9 +1674,7 @@ func validateEndpointBindingVerificationName(identityName string, raw json.RawMe
 	if err := json.Unmarshal(raw, &target); err != nil {
 		return errWithStatus(http.StatusBadRequest, err)
 	}
-	want := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(target.VerifyServerName)), ".")
-	got := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(identityName)), ".")
-	if want == "" || got == want {
+	if strings.TrimSpace(target.VerifyServerName) == "" || store.CertificateNameCovers(identityName, target.VerifyServerName) {
 		return nil
 	}
 	return errStatus(http.StatusConflict,
@@ -1602,6 +1840,15 @@ func externalIssuerRequiresHostCustody(source, connector string, cfg json.RawMes
 	return !custody.TargetExecutorIsAgent(cfg)
 }
 
+func endpointOwnerReadinessMessage(o store.Owner, why string) string {
+	action := "Attest"
+	if o.OwnershipAttested() {
+		action = "Re-attest"
+	}
+	return "owner " + strings.TrimSpace(o.Name) + " is not ready to own a deployed credential. " + why +
+		". Deployment would be refused after issuance. Complete the accountability record and use Ownership → " + action + ", then preview again. No certificate was issued and nothing was queued."
+}
+
 // ownerReadyForLifecycle is the preview's copy of the rule the lifecycle enforces
 // at issued->deployed (ownership readiness). Checking it before authorization
 // turns a silent post-deploy refusal into an actionable 422 while nothing has
@@ -1662,27 +1909,41 @@ func (a *API) listOutboxCircuits(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, listResponse{Items: items})
 }
 
+// acmCertificateARN is an AWS Certificate Manager certificate ARN in any AWS
+// partition.
+var acmCertificateARN = regexp.MustCompile(`^arn:aws[a-z-]*:acm:[a-z0-9-]+:[0-9]{12}:certificate/[A-Za-z0-9-]+$`)
+
 func decodeDeploymentTargetRequest(r *http.Request) (deploymentTargetRequest, error) {
 	var raw json.RawMessage
 	if err := decodeJSON(r, &raw); err != nil {
 		return deploymentTargetRequest{}, errWithStatus(http.StatusBadRequest, err)
 	}
-	return parseDeploymentTargetRequest(raw)
+	return parseDeploymentTargetRequestIn(r.Context(), raw)
 }
 
 // parseDeploymentTargetRequest validates one connector target definition,
 // whether an operator's request or a tenant baseline names it.
 func parseDeploymentTargetRequest(raw json.RawMessage) (deploymentTargetRequest, error) {
+	return parseDeploymentTargetRequestIn(context.Background(), raw)
+}
+
+// parseDeploymentTargetRequestIn is parseDeploymentTargetRequest for the body of a request,
+// whose route says which fields of an answer may be sent back.
+func parseDeploymentTargetRequestIn(ctx context.Context, raw json.RawMessage) (deploymentTargetRequest, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "request body must be a JSON object")
+	}
+	// The body and its config are stored: one spelling of each field.
+	if err := inputtext.OneSpelling(raw); err != nil {
+		return deploymentTargetRequest{}, errStatusFrom(http.StatusBadRequest, err)
 	}
 	if containsInlineSecret(obj) {
 		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "connector targets accept credential references, not inline secret values")
 	}
 	var req deploymentTargetRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "invalid connector target request")
+	if err := decodeStrictRaw(ctx, raw, &req); err != nil {
+		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "invalid connector target request: "+err.Error())
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.Connector = strings.TrimSpace(req.Connector)
@@ -1709,6 +1970,22 @@ func parseDeploymentTargetRequest(raw json.RawMessage) (deploymentTargetRequest,
 	if _, ok := cfg.(map[string]any); !ok {
 		return deploymentTargetRequest{}, errStatus(http.StatusBadRequest, "config must be a JSON object")
 	}
+	if err := unknownTargetFieldError(req.Connector, cfg.(map[string]any)); err != nil {
+		return deploymentTargetRequest{}, err
+	}
+	if req.Connector == "aws-acm" {
+		// C-07: without listener_arn the connector re-imports in place under
+		// the target's name, so that name must be the ACM certificate's ARN; a
+		// first deploy cannot create it. Say so here, not as a deploy that
+		// retries ResourceNotFoundException.
+		config := cfg.(map[string]any)
+		if listener, _ := config["listener_arn"].(string); strings.TrimSpace(listener) == "" && !acmCertificateARN.MatchString(req.Name) {
+			return deploymentTargetRequest{}, errStatus(http.StatusUnprocessableEntity,
+				"an aws-acm target without listener_arn re-imports in place into one ACM certificate, so its name must be that certificate's ARN "+
+					"(arn:aws:acm:<region>:<account>:certificate/<id>): import a certificate into ACM first and name the target with its ARN, "+
+					"or set listener_arn to import each certificate new and point the load balancer listener at it")
+		}
+	}
 	if req.Connector == "haproxy" {
 		config := cfg.(map[string]any)
 		crtPath, _ := config["crt_path"].(string)
@@ -1726,6 +2003,16 @@ func decodeEndpointBindingRequest(r *http.Request) (endpointBindingRequest, erro
 	if err := decodeJSON(r, &raw); err != nil {
 		return endpointBindingRequest{}, errWithStatus(http.StatusBadRequest, err)
 	}
+	return parseEndpointBindingRequestIn(r.Context(), raw)
+}
+
+// parseEndpointBindingRequest checks one endpoint binding request, as a single request or as a
+// site of a batch.
+func parseEndpointBindingRequest(raw json.RawMessage) (endpointBindingRequest, error) {
+	return parseEndpointBindingRequestIn(context.Background(), raw)
+}
+
+func parseEndpointBindingRequestIn(ctx context.Context, raw json.RawMessage) (endpointBindingRequest, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 		return endpointBindingRequest{}, errStatus(http.StatusBadRequest, "request body must be a JSON object")
@@ -1740,11 +2027,12 @@ func decodeEndpointBindingRequest(r *http.Request) (endpointBindingRequest, erro
 		}
 	}
 	var req endpointBindingRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return endpointBindingRequest{}, errStatus(http.StatusBadRequest, "invalid endpoint binding request")
+	if err := decodeStrictRaw(ctx, raw, &req); err != nil {
+		return endpointBindingRequest{}, errStatus(http.StatusBadRequest, "invalid endpoint binding request: "+err.Error())
 	}
 	req.OwnerID = strings.TrimSpace(req.OwnerID)
 	req.ReplaceIdentityID = strings.TrimSpace(req.ReplaceIdentityID)
+	req.PoolIdentityID = strings.TrimSpace(req.PoolIdentityID)
 	req.IdentityName = strings.TrimSpace(req.IdentityName)
 	req.ProfileName = strings.TrimSpace(req.ProfileName)
 	req.SubjectKeyAlgorithm = strings.TrimSpace(req.SubjectKeyAlgorithm)
@@ -1767,6 +2055,11 @@ func decodeEndpointBindingRequest(r *http.Request) (endpointBindingRequest, erro
 	}
 	if req.TargetID != "" && req.Target != nil {
 		return endpointBindingRequest{}, errStatus(http.StatusBadRequest, "provide target_id or target, not both")
+	}
+	if req.PoolIdentityID != "" {
+		if err := checkAddingServer(req); err != nil {
+			return endpointBindingRequest{}, err
+		}
 	}
 	if req.ReplaceIdentityID != "" && req.TargetID == "" {
 		return endpointBindingRequest{}, errStatus(http.StatusBadRequest, "replacement requires the original destination's target_id")
@@ -1813,7 +2106,34 @@ func validateDeploymentTargetRequest(req deploymentTargetRequest) (deploymentTar
 	if err := applianceEndpointSchemeError(req.Connector, cfgObject); err != nil {
 		return deploymentTargetRequest{}, err
 	}
+	if err := unknownTargetFieldError(req.Connector, cfgObject); err != nil {
+		return deploymentTargetRequest{}, err
+	}
+	if req.Connector == "paloalto" && paloalto.IsInspectionDestination(req.Config) {
+		if _, err := paloalto.ParseInspectionSettings(req.Config); err != nil {
+			return deploymentTargetRequest{}, errStatus(http.StatusUnprocessableEntity, strings.TrimPrefix(err.Error(), "paloalto: "))
+		}
+	}
+	if value, set := cfgObject[relay.VerifyProtocolKey]; set {
+		if protocol, ok := value.(string); !ok || !relay.KnownVerifyProtocol(protocol) {
+			return deploymentTargetRequest{}, errStatus(http.StatusBadRequest,
+				"verify_protocol must be tls, smtp, imap, pop3, ldap, postgresql or mysql")
+		}
+	}
 	return req, nil
+}
+
+// unknownTargetFieldError refuses a cloud certificate store target with a key
+// nothing reads (RC-02): its connector would refuse the whole target at every
+// delivery, after the certificate was issued.
+func unknownTargetFieldError(connectorName string, cfg map[string]any) error {
+	field, accepted := native.UnknownField(connectorName, cfg)
+	if field == "" {
+		return nil
+	}
+	return errStatus(http.StatusUnprocessableEntity, fmt.Sprintf(
+		"%s does not read config field %q; it takes %s, and any target takes verify_address and verify_server_name",
+		connectorName, field, strings.Join(accepted, ", ")))
 }
 
 // applianceConnectorFamilies are the connectors that send an admin credential
@@ -1932,6 +2252,15 @@ func (a *API) listConnectorDeliveries(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	attention, err := attentionRequested(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if attention {
+		a.listConnectorDeliveryAttention(w, r, tenantID, limit, afterUpdatedAt, after)
+		return
+	}
 	identityID := r.URL.Query().Get("identity_id")
 	key := r.URL.Query().Get("idempotency_key")
 	if len(key) > 2048 {
@@ -1965,7 +2294,21 @@ func (a *API) getConnectorDelivery(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, toConnectorDeliveryResponse(row))
+	response := toConnectorDeliveryResponse(row)
+	if row.Status == "verify_failed" || row.Reason == "agent_delivered_verification_failed" {
+		response.Retry, response.RetryPending, err = a.store.HostDeliveryRetryReview(r.Context(), tenantID, row.ID)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+	} else if row.Status == "failed" {
+		response.Retry, err = a.store.ServerDeliveryRetryReview(r.Context(), tenantID, row.ID)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+	}
+	a.writeJSON(w, http.StatusOK, response)
 }
 
 func (a *API) listRotationRuns(w http.ResponseWriter, r *http.Request) {
@@ -1979,15 +2322,33 @@ func (a *API) listRotationRuns(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return
 	}
+	attention, err := attentionRequested(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	if attention {
+		a.listRotationRunAttention(w, r, tenantID, limit, after)
+		return
+	}
 	identityID := r.URL.Query().Get("identity_id")
 	rows, err := a.store.ListRotationRunsPage(r.Context(), tenantID, identityID, after, limit)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
+	if err := a.endFailedRotations(r.Context(), tenantID, rows); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	items := make([]rotationRunResponse, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, toRotationRunResponse(row))
+		item, err := a.rotationRunAsDelivered(r.Context(), tenantID, row)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		items = append(items, item)
 	}
 	next := ""
 	if len(rows) == limit {
@@ -2007,7 +2368,16 @@ func (a *API) getRotationRun(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	response := toRotationRunResponse(row)
+	one := []store.RotationRun{row}
+	if err := a.endFailedRotations(r.Context(), tenantID, one); err != nil {
+		a.writeError(w, err)
+		return
+	}
+	response, err := a.rotationRunAsDelivered(r.Context(), tenantID, one[0])
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	job, err := a.store.RotationRunHostJob(r.Context(), tenantID, row)
 	if err != nil {
 		a.writeError(w, err)
@@ -2017,6 +2387,35 @@ func (a *API) getRotationRun(w http.ResponseWriter, r *http.Request) {
 		response.HostJob = &rotationHostJobResponse{ID: tenantview.MaskID(tenantID, tenantview.OutboxID, job.ID), Status: job.Status, Attempts: job.Attempt, CompletedAt: job.CompletedAt}
 	}
 	a.writeJSON(w, http.StatusOK, response)
+}
+
+// rotationFailedReason is what a run says when the host that had to install its
+// certificate reported that it could not.
+const rotationFailedReason = "the renewal did not complete; the identity says why (renewal_failure)"
+
+// endFailedRotations reads a run of a failed renewal as failed. A host that cannot install
+// a certificate reports on the identity, and the run that handed the work to it is still
+// recorded as running. The record stays as it is, so a later try that succeeds can end it.
+func (a *API) endFailedRotations(ctx context.Context, tenantID string, rows []store.RotationRun) error {
+	failed := map[string]bool{}
+	for i := range rows {
+		if rows[i].Status != "running" {
+			continue
+		}
+		done, seen := failed[rows[i].IdentityID]
+		if !seen {
+			identity, err := a.store.GetIdentity(ctx, tenantID, rows[i].IdentityID)
+			if err != nil && !store.IsNotFound(err) {
+				return err
+			}
+			done = identity.Status == string(orchestrator.StateRenewalFailed)
+			failed[rows[i].IdentityID] = done
+		}
+		if done {
+			rows[i].Status, rows[i].Error = "failed", rotationFailedReason
+		}
+	}
+	return nil
 }
 
 // connectorCatalogWithSandbox annotates the static descriptions with the live
@@ -2151,28 +2550,6 @@ func parityGateNames(gates []connector.ParityGate) []string {
 	return out
 }
 
-// renewalPausedIdentitiesOn lists the identities bound to targetID whose
-// automatic renewal an operator rollback holds there (B4-8). A read failure
-// reads as no pause rather than as a 500 on the target view.
-func (a *API) renewalPausedIdentitiesOn(ctx context.Context, tenantID, targetID string) []string {
-	ids, err := a.store.IdentityIDsBoundToDeploymentTarget(ctx, tenantID, targetID)
-	if err != nil {
-		return nil
-	}
-	var paused []string
-	for _, id := range ids {
-		ident, err := a.store.GetIdentity(ctx, tenantID, id)
-		if err != nil {
-			continue
-		}
-		if _, held := store.IdentityRenewalPauses(ident.Attributes)[targetID]; held {
-			paused = append(paused, id)
-		}
-	}
-	sort.Strings(paused)
-	return paused
-}
-
 // identityRenewalResumeRequest names the target whose pause the operator lifts.
 type identityRenewalResumeRequest struct {
 	TargetID string `json:"target_id"`
@@ -2223,4 +2600,18 @@ func maskOutboxIDs(tenantID string, ids []int64) []int64 {
 		out = append(out, tenantview.MaskID(tenantID, tenantview.OutboxID, id))
 	}
 	return out
+}
+
+// checkAddingServer says which part of an add-a-server request is wrong and how to
+// fix it. A server of its own needs its own destination and its own certificate.
+func checkAddingServer(req endpointBindingRequest) error {
+	switch {
+	case !validUUIDText(req.PoolIdentityID):
+		return errStatus(http.StatusBadRequest, "pool_identity_id must be the id of the identity of the first server. Read it with trstctl-cli identities list --q NAME: it is the id of the row with that name")
+	case req.ReplaceIdentityID != "":
+		return errStatus(http.StatusBadRequest, "choose either adding a server (pool_identity_id) or replacing a certificate (replace_identity_id), not both")
+	case req.TargetID == "":
+		return errStatus(http.StatusBadRequest, "adding a server needs a destination of its own. Create it with trstctl-cli connector target create -f target.json, then send its id as target_id with pool_identity_id (the first server's identity id, from trstctl-cli identities list --q NAME)")
+	}
+	return nil
 }

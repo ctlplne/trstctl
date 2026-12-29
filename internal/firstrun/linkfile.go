@@ -18,6 +18,7 @@ const (
 	linkPrefix        = "link: "
 	expiresPrefix     = "expires: "
 	fingerprintPrefix = "certificate-sha256: "
+	notePrefix        = "note: "
 	// ClaimedMarker names the empty file the service leaves beside the link
 	// file once the install is claimed, so `trstctl setup-link` can say so
 	// without a datastore.
@@ -32,6 +33,9 @@ type Link struct {
 	URL         []byte
 	ExpiresAt   time.Time
 	Fingerprint string
+	// Note says which part of the link to replace when the server cannot know the
+	// address that people reach it by. Empty when the configured public address is used.
+	Note string
 }
 
 // Wipe zeroes the link's URL.
@@ -56,6 +60,9 @@ func WriteLinkFile(path string, l Link) error {
 	body.WriteString("\n" + expiresPrefix + l.ExpiresAt.UTC().Format(time.RFC3339) + "\n")
 	if l.Fingerprint != "" {
 		body.WriteString(fingerprintPrefix + l.Fingerprint + "\n")
+	}
+	if l.Note != "" {
+		body.WriteString(notePrefix + l.Note + "\n")
 	}
 	data := body.Bytes()
 	defer secret.Wipe(data)
@@ -121,6 +128,8 @@ func ReadLinkFile(path string) (Link, error) {
 			l.ExpiresAt = t
 		case bytes.HasPrefix(line, []byte(fingerprintPrefix)):
 			l.Fingerprint = strings.TrimSpace(string(line[len(fingerprintPrefix):]))
+		case bytes.HasPrefix(line, []byte(notePrefix)):
+			l.Note = strings.TrimSpace(string(line[len(notePrefix):]))
 		}
 	}
 	if len(l.URL) == 0 || l.ExpiresAt.IsZero() {

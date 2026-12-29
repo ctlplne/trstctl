@@ -20,6 +20,7 @@ ACMEARICertificatePosture = TypedDict(
         'suggested_window': dict[str, Any],
         'upstream_authority_id': str,
         'upstream_error_class': str,
+        'upstream_explanation_url': str,
         'upstream_fetched_at': str,
         'upstream_next_poll_at': str,
         'upstream_provenance': str,
@@ -52,6 +53,14 @@ ACMEARIPostureSummary = TypedDict(
         'scheduler_consumed': int,
         'scheduler_failed': int,
         'scheduler_pending': int,
+    },
+    total=False,
+)
+
+ACMEARIRefresh = TypedDict(
+    'ACMEARIRefresh',
+    {
+        'certificate_id': str,
     },
     total=False,
 )
@@ -103,11 +112,13 @@ ACMEAuthorization = TypedDict(
 ACMECAAPolicy = TypedDict(
     'ACMECAAPolicy',
     {
+        'edit_revision': str,
         'enforced': bool,
         'guidance': str,
         'issuer_domain': str,
         'set_at': str,
         'set_by': str,
+        'set_by_person': str,
     },
     total=False,
 )
@@ -115,6 +126,7 @@ ACMECAAPolicy = TypedDict(
 ACMECAAPolicyInput = TypedDict(
     'ACMECAAPolicyInput',
     {
+        'edit_revision': str,
         'issuer_domain': str,
     },
     total=False,
@@ -241,6 +253,7 @@ ACMEDNS01ProviderConfig = TypedDict(
         'created_at': str,
         'credential_refs': dict[str, Any],
         'delegation_target': str,
+        'edit_revision': str,
         'id': str,
         'name': str,
         'persist_delegation_target': str,
@@ -274,6 +287,7 @@ ACMEDNS01ProviderConfigRequest = TypedDict(
         'config': dict[str, Any],
         'credential_refs': dict[str, Any],
         'delegation_target': str,
+        'edit_revision': str,
         'name': str,
         'persist_delegation_target': str,
         'private_egress_cidrs': list[str],
@@ -342,6 +356,7 @@ ACMEDNS01QualificationRun = TypedDict(
         'duration_ms': int,
         'error_category': str,
         'id': str,
+        'looked_at': str,
         'propagation_status': str,
         'provider': str,
         'record_name': str,
@@ -397,6 +412,7 @@ ACMEEABCredential = TypedDict(
         'allowed_identifiers': list[str],
         'disabled_by_operator': bool,
         'disabled_in_config': bool,
+        'edit_revision': str,
         'hmac_key_ref': str,
         'key_id': str,
         'last_used_at': str,
@@ -415,6 +431,7 @@ ACMEEABPolicyUpdate = TypedDict(
     'ACMEEABPolicyUpdate',
     {
         'allowed_identifiers': list[str],
+        'edit_revision': str,
         'max_orders': int,
         'not_after': str,
         'profile': str,
@@ -474,6 +491,7 @@ ACMEOperatorPlan = TypedDict(
         'next_action': dict[str, Any],
         'preview_external_effects': list[str],
         'preview_writes': list[str],
+        'private_network_validation': bool,
         'ready': bool,
         'recovery_steps': list[str],
         'served': bool,
@@ -563,6 +581,24 @@ ADCSAuditReference = TypedDict(
     total=False,
 )
 
+ADCSAuthorityRetirement = TypedDict(
+    'ADCSAuthorityRetirement',
+    {
+        'ca_config': str,
+        'criteria': list[dict[str, Any]],
+        'forest': str,
+        'forest_id': str,
+        'issued_since_retirement': int,
+        'reach': dict[str, Any],
+        'ready': bool,
+        'remaining': list[dict[str, Any]],
+        'retired_at': str,
+        'retired_by': str,
+        'retired_by_person': str,
+    },
+    total=False,
+)
+
 ADCSComplianceDrift = TypedDict(
     'ADCSComplianceDrift',
     {
@@ -601,6 +637,26 @@ ADCSComplianceObservation = TypedDict(
         'reference': dict[str, Any],
         'run_id': str,
         'source_id': str,
+    },
+    total=False,
+)
+
+ADCSCount = TypedDict(
+    'ADCSCount',
+    {
+        'count': int,
+        'name': str,
+    },
+    total=False,
+)
+
+ADCSCriterion = TypedDict(
+    'ADCSCriterion',
+    {
+        'detail': str,
+        'met': bool,
+        'name': str,
+        'step': str,
     },
     total=False,
 )
@@ -686,6 +742,7 @@ ADCSDecision = TypedDict(
         'reason': str,
         'request_id': int,
         'requested_by': str,
+        'requested_by_person': str,
         'serial': str,
         'status': str,
     },
@@ -732,6 +789,36 @@ ADCSDecisionStart = TypedDict(
     {
         'approval_intent_digest': str,
         'approval_request_id': str,
+    },
+    total=False,
+)
+
+ADCSDependencies = TypedDict(
+    'ADCSDependencies',
+    {
+        'authorities': list[dict[str, Any]],
+        'forest': str,
+        'reach': dict[str, Any],
+        'trust_error': str,
+        'trusts': list[dict[str, Any]],
+        'trusts_read_at': str,
+    },
+    total=False,
+)
+
+ADCSDependency = TypedDict(
+    'ADCSDependency',
+    {
+        'applications': list[dict[str, Any]],
+        'at_known_sites': int,
+        'ca_config': str,
+        'certificates': int,
+        'enrolled_by': list[dict[str, Any]],
+        'if_ended_today': list[str],
+        'moved': int,
+        'sites': list[str],
+        'templates': list[dict[str, Any]],
+        'unplaced': int,
     },
     total=False,
 )
@@ -869,11 +956,230 @@ ADCSEnrollmentTrustee = TypedDict(
     total=False,
 )
 
+ADCSEvidencePackage = TypedDict(
+    'ADCSEvidencePackage',
+    {
+        'format': str,
+        'signed': str,
+        'table': str,
+    },
+    total=False,
+)
+
+ADCSExceptionRequest = TypedDict(
+    'ADCSExceptionRequest',
+    {
+        'ca_config': str,
+        'forest_id': str,
+        'reason': str,
+        'serial': str,
+    },
+    total=False,
+)
+
 ADCSFindingEvidence = TypedDict(
     'ADCSFindingEvidence',
     {
         'attribute': str,
         'observed': str,
+    },
+    total=False,
+)
+
+ADCSForest = TypedDict(
+    'ADCSForest',
+    {
+        'ca_configs': list[str],
+        'certificates': int,
+        'dns_name': str,
+        'id': str,
+        'last_read_at': str,
+        'name': str,
+        'reach': dict[str, Any],
+        'reading': bool,
+        'relay_id': str,
+        'rows_rejected': int,
+        'source_id': str,
+        'trust_error': str,
+        'trusts': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+ADCSForestCertificate = TypedDict(
+    'ADCSForestCertificate',
+    {
+        'ca_config': str,
+        'common_name': str,
+        'domain': str,
+        'enrolled_by': str,
+        'inventoried': bool,
+        'not_after': str,
+        'places': list[str],
+        'request_id': int,
+        'serial': str,
+        'template': str,
+    },
+    total=False,
+)
+
+ADCSForestCertificateList = TypedDict(
+    'ADCSForestCertificateList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+ADCSForestList = TypedDict(
+    'ADCSForestList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+ADCSForestRequest = TypedDict(
+    'ADCSForestRequest',
+    {
+        'ca_configs': list[str],
+        'dns_name': str,
+        'name': str,
+        'source_id': str,
+    },
+    total=False,
+)
+
+ADCSForestTemplate = TypedDict(
+    'ADCSForestTemplate',
+    {
+        'certificates': int,
+        'display_name': str,
+        'may_enroll': list[str],
+        'name': str,
+        'observed_at': str,
+    },
+    total=False,
+)
+
+ADCSGroup = TypedDict(
+    'ADCSGroup',
+    {
+        'approver': str,
+        'ca_config': str,
+        'confirm_found_sites': bool,
+        'connector': str,
+        'forest_id': str,
+        'host_profile': str,
+        'id': str,
+        'issuer_id': str,
+        'issuer_source': str,
+        'name': str,
+        'owner_id': str,
+        'profile_name': str,
+        'verify_addresses': dict[str, Any],
+        'wave': int,
+    },
+    total=False,
+)
+
+ADCSGroupDecisionRequest = TypedDict(
+    'ADCSGroupDecisionRequest',
+    {
+        'approve': bool,
+        'digest': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+ADCSGroupPreview = TypedDict(
+    'ADCSGroupPreview',
+    {
+        'approver': str,
+        'approver_person': str,
+        'ca_config': str,
+        'can_start': bool,
+        'cannot_move': list[dict[str, Any]],
+        'confirm_found_sites': bool,
+        'connector': str,
+        'decided_at': str,
+        'decided_by': str,
+        'decided_by_person': str,
+        'digest': str,
+        'forest': str,
+        'forest_id': str,
+        'held': int,
+        'host_profile': str,
+        'id': str,
+        'issuer_id': str,
+        'issuer_source': str,
+        'moved': list[dict[str, Any]],
+        'name': str,
+        'owner_id': str,
+        'plan_note': str,
+        'planned': list[dict[str, Any]],
+        'profile_name': str,
+        'reach': dict[str, Any],
+        'reason': str,
+        'shared_names': list[str],
+        'state': str,
+        'to_move': list[dict[str, Any]],
+        'unplaced': int,
+        'verify_addresses': dict[str, Any],
+        'wave': int,
+        'why': str,
+    },
+    total=False,
+)
+
+ADCSGroupResult = TypedDict(
+    'ADCSGroupResult',
+    {
+        'detail': str,
+        'forest': str,
+        'group': str,
+        'group_id': str,
+        'sites': int,
+        'started': bool,
+    },
+    total=False,
+)
+
+ADCSGroupView = TypedDict(
+    'ADCSGroupView',
+    {
+        'approver': str,
+        'approver_person': str,
+        'ca_config': str,
+        'cannot_move': list[dict[str, Any]],
+        'confirm_found_sites': bool,
+        'connector': str,
+        'decided_at': str,
+        'decided_by': str,
+        'decided_by_person': str,
+        'digest': str,
+        'forest': str,
+        'forest_id': str,
+        'held': int,
+        'host_profile': str,
+        'id': str,
+        'issuer_id': str,
+        'issuer_source': str,
+        'moved': list[dict[str, Any]],
+        'name': str,
+        'owner_id': str,
+        'profile_name': str,
+        'reach': dict[str, Any],
+        'reason': str,
+        'state': str,
+        'to_move': list[dict[str, Any]],
+        'unplaced': int,
+        'verify_addresses': dict[str, Any],
+        'wave': int,
+        'why': str,
     },
     total=False,
 )
@@ -1040,6 +1346,18 @@ ADCSPendingRequests = TypedDict(
     total=False,
 )
 
+ADCSPlanSite = TypedDict(
+    'ADCSPlanSite',
+    {
+        'key': str,
+        'movable': bool,
+        'name': str,
+        'place': str,
+        'reason': str,
+    },
+    total=False,
+)
+
 ADCSPosture = TypedDict(
     'ADCSPosture',
     {
@@ -1056,6 +1374,113 @@ ADCSPosture = TypedDict(
     total=False,
 )
 
+ADCSProgram = TypedDict(
+    'ADCSProgram',
+    {
+        'created_at': str,
+        'created_by': str,
+        'created_by_person': str,
+        'groups': list[dict[str, Any]],
+        'id': str,
+        'name': str,
+        'windows': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+ADCSProgramList = TypedDict(
+    'ADCSProgramList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+ADCSProgramPreview = TypedDict(
+    'ADCSProgramPreview',
+    {
+        'groups': list[dict[str, Any]],
+        'windows': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+ADCSProgramRequest = TypedDict(
+    'ADCSProgramRequest',
+    {
+        'groups': list[dict[str, Any]],
+        'name': str,
+        'program_id': str,
+        'windows': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+ADCSProgramSummary = TypedDict(
+    'ADCSProgramSummary',
+    {
+        'created_at': str,
+        'created_by': str,
+        'created_by_person': str,
+        'groups': int,
+        'id': str,
+        'name': str,
+    },
+    total=False,
+)
+
+ADCSReach = TypedDict(
+    'ADCSReach',
+    {
+        'as_of': str,
+        'known': bool,
+        'since': str,
+        'why': str,
+    },
+    total=False,
+)
+
+ADCSRemaining = TypedDict(
+    'ADCSRemaining',
+    {
+        'accepted_by': str,
+        'accepted_by_person': str,
+        'accepted_reason': str,
+        'common_name': str,
+        'enrolled_by': str,
+        'not_after': str,
+        'places': list[str],
+        'serial': str,
+    },
+    total=False,
+)
+
+ADCSRetireRequest = TypedDict(
+    'ADCSRetireRequest',
+    {
+        'ca_config': str,
+        'forest_id': str,
+    },
+    total=False,
+)
+
+ADCSRetirement = TypedDict(
+    'ADCSRetirement',
+    {
+        'authorities': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+ADCSRollbackRequest = TypedDict(
+    'ADCSRollbackRequest',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
 ADCSRuleFinding = TypedDict(
     'ADCSRuleFinding',
     {
@@ -1068,6 +1493,19 @@ ADCSRuleFinding = TypedDict(
         'severity': str,
         'summary': str,
         'template': str,
+    },
+    total=False,
+)
+
+ADCSSite = TypedDict(
+    'ADCSSite',
+    {
+        'detail': str,
+        'key': str,
+        'move_id': str,
+        'name': str,
+        'place': str,
+        'state': str,
     },
     total=False,
 )
@@ -1145,6 +1583,36 @@ ADCSTemplateLifecycleChange = TypedDict(
     total=False,
 )
 
+ADCSTrust = TypedDict(
+    'ADCSTrust',
+    {
+        'direction': str,
+        'forest': str,
+        'kind': str,
+        'partner': str,
+    },
+    total=False,
+)
+
+ADCSWaveResult = TypedDict(
+    'ADCSWaveResult',
+    {
+        'groups': list[dict[str, Any]],
+        'wave': int,
+    },
+    total=False,
+)
+
+ADCSWindow = TypedDict(
+    'ADCSWindow',
+    {
+        'from': str,
+        'until': str,
+        'wave': int,
+    },
+    total=False,
+)
+
 AIAnswer = TypedDict(
     'AIAnswer',
     {
@@ -1193,16 +1661,28 @@ AIStatus = TypedDict(
 APIToken = TypedDict(
     'APIToken',
     {
+        'assistant': bool,
+        'authority_id': str,
         'created_at': str,
+        'effective_scopes': list[str],
+        'ends_soon': bool,
         'expires_at': str,
         'id': str,
+        'made_on_host': str,
+        'made_on_host_by': str,
         'minted_by': str,
+        'minted_by_person': str,
         'origin': str,
+        'owner_id': str,
+        'profile_name': str,
+        'rests_because': str,
         'revocation_reason': str,
         'revoked_at': str,
         'revoked_by': str,
+        'revoked_by_person': str,
         'scopes': list[str],
         'subject': str,
+        'subject_person': str,
         'tenant_id': str,
     },
     total=False,
@@ -1211,7 +1691,11 @@ APIToken = TypedDict(
 APITokenCreateRequest = TypedDict(
     'APITokenCreateRequest',
     {
+        'assistant': bool,
+        'authority_id': str,
         'expires_at': str,
+        'owner_id': str,
+        'profile_name': str,
         'scopes': list[str],
         'subject': str,
     },
@@ -1221,13 +1705,22 @@ APITokenCreateRequest = TypedDict(
 APITokenCreateResponse = TypedDict(
     'APITokenCreateResponse',
     {
+        'assistant': bool,
+        'authority_id': str,
         'created_at': str,
+        'ends_soon': bool,
         'expires_at': str,
         'id': str,
+        'made_on_host': str,
+        'made_on_host_by': str,
         'minted_by': str,
+        'minted_by_person': str,
         'origin': str,
+        'owner_id': str,
+        'profile_name': str,
         'scopes': list[str],
         'subject': str,
+        'subject_person': str,
         'tenant_id': str,
         'token': str,
     },
@@ -1457,6 +1950,7 @@ AccessAuthority = TypedDict(
         'grants': list[dict[str, Any]],
         'permissions': list[dict[str, Any]],
         'principal': str,
+        'principal_person': str,
         'runs': list[dict[str, Any]],
     },
     total=False,
@@ -1470,7 +1964,9 @@ AccessBundle = TypedDict(
         'audiences': list[str],
         'created_at': str,
         'created_by': str,
+        'created_by_person': str,
         'description': str,
+        'edit_revision': str,
         'grants': list[dict[str, Any]],
         'id': str,
         'live_grants': int,
@@ -1530,6 +2026,7 @@ AccessBundleRequest = TypedDict(
         'access_targets': list[dict[str, Any]],
         'audiences': list[str],
         'description': str,
+        'edit_revision': str,
         'max_run_ttl_seconds': int,
         'name': str,
         'permissions': list[str],
@@ -1546,12 +2043,14 @@ AccessBundleStandingApproval = TypedDict(
         'expires_at': str,
         'granted_at': str,
         'granted_by': str,
+        'granted_by_person': str,
         'id': str,
         'last_approved_at': str,
         'reason': str,
         'revoke_reason': str,
         'revoked_at': str,
         'revoked_by': str,
+        'revoked_by_person': str,
         'role': str,
         'sole_operator': bool,
         'status': str,
@@ -1599,10 +2098,51 @@ AccessBundleStandingApprovalRevoked = TypedDict(
     total=False,
 )
 
+AccessCampaign = TypedDict(
+    'AccessCampaign',
+    {
+        'created_at': str,
+        'definition': dict[str, Any],
+        'id': str,
+        'next_start': str,
+        'requested_by': str,
+        'requested_by_person': str,
+        'rounds': list[dict[str, Any]],
+        'stopped_at': str,
+    },
+    total=False,
+)
+
+AccessCampaignList = TypedDict(
+    'AccessCampaignList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+AccessCampaignRequest = TypedDict(
+    'AccessCampaignRequest',
+    {
+        'escalate_days': int,
+        'escalate_to': str,
+        'every_months': int,
+        'first_start': str,
+        'name': str,
+        'remind_days': int,
+        'reviewers': list[dict[str, Any]],
+        'scope': dict[str, Any],
+        'undecided': str,
+        'window_days': int,
+    },
+    total=False,
+)
+
 AccessChangeDecision = TypedDict(
     'AccessChangeDecision',
     {
         'approver_subject': str,
+        'approver_subject_person': str,
         'decided_at': str,
         'decision': str,
         'decision_evidence_refs': list[str],
@@ -1645,6 +2185,7 @@ AccessChangeRequest = TypedDict(
         'reason': str,
         'requested_action': str,
         'requester_subject': str,
+        'requester_subject_person': str,
         'required_approvals': int,
         'resource': str,
         'risk': str,
@@ -1687,6 +2228,301 @@ AccessChangeRequestList = TypedDict(
     total=False,
 )
 
+AccessDecision = TypedDict(
+    'AccessDecision',
+    {
+        'accountable': str,
+        'control': str,
+        'decision': str,
+        'ends_at': str,
+        'item_id': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+AccessDecisions = TypedDict(
+    'AccessDecisions',
+    {
+        'decided': list[str],
+        'refused': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+AccessDecisionsRequest = TypedDict(
+    'AccessDecisionsRequest',
+    {
+        'decisions': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+AccessDelegation = TypedDict(
+    'AccessDelegation',
+    {
+        'active': bool,
+        'created_by': str,
+        'created_by_person': str,
+        'delegate': str,
+        'ended_at': str,
+        'from': str,
+        'id': str,
+        'reason': str,
+        'reviewer': str,
+        'reviewer_person': str,
+        'until': str,
+    },
+    total=False,
+)
+
+AccessDelegationList = TypedDict(
+    'AccessDelegationList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+AccessDelegationRequest = TypedDict(
+    'AccessDelegationRequest',
+    {
+        'delegate': str,
+        'from': str,
+        'reason': str,
+        'reviewer': str,
+        'until': str,
+    },
+    total=False,
+)
+
+AccessException = TypedDict(
+    'AccessException',
+    {
+        'access_ref': str,
+        'accountable': str,
+        'asked_at': str,
+        'control': str,
+        'display_name': str,
+        'end_reason': str,
+        'ended_at': str,
+        'ends_at': str,
+        'granted_at': str,
+        'granted_by': str,
+        'granted_by_person': str,
+        'id': str,
+        'item_id': str,
+        'reason': str,
+        'round_id': str,
+    },
+    total=False,
+)
+
+AccessExceptionAnswer = TypedDict(
+    'AccessExceptionAnswer',
+    {
+        'accountable': str,
+        'answer': str,
+        'control': str,
+        'ends_at': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+AccessExceptionList = TypedDict(
+    'AccessExceptionList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+AccessItem = TypedDict(
+    'AccessItem',
+    {
+        'access_ref': str,
+        'by_default': bool,
+        'carried_by': str,
+        'carried_by_person': str,
+        'change': str,
+        'checked_at': str,
+        'decided_at': str,
+        'decided_by': str,
+        'decided_by_person': str,
+        'decision': str,
+        'display_name': str,
+        'entitlement': str,
+        'exception_id': str,
+        'facts': list[str],
+        'holder': str,
+        'item_id': str,
+        'kind': str,
+        'last_used_at': str,
+        'on_behalf_of': str,
+        'owner_record': str,
+        'previous_decision': str,
+        'reason': str,
+        'resource': str,
+        'reviewer': str,
+        'reviewer_person': str,
+        'reviewer_rule': str,
+        'risk': str,
+        'round_id': str,
+        'since': str,
+        'withdrawal': str,
+        'withdrawal_detail': str,
+    },
+    total=False,
+)
+
+AccessQueue = TypedDict(
+    'AccessQueue',
+    {
+        'exceptions': list[dict[str, Any]],
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+AccessQueueRow = TypedDict(
+    'AccessQueueRow',
+    {
+        'access_ref': str,
+        'by_default': bool,
+        'campaign_name': str,
+        'carried_by': str,
+        'carried_by_person': str,
+        'change': str,
+        'checked_at': str,
+        'decided_at': str,
+        'decided_by': str,
+        'decided_by_person': str,
+        'decision': str,
+        'display_name': str,
+        'ends_at': str,
+        'entitlement': str,
+        'exception_id': str,
+        'facts': list[str],
+        'holder': str,
+        'item_id': str,
+        'kind': str,
+        'last_used_at': str,
+        'on_behalf_of': str,
+        'owner_record': str,
+        'previous_decision': str,
+        'reason': str,
+        'resource': str,
+        'reviewer': str,
+        'reviewer_person': str,
+        'reviewer_rule': str,
+        'risk': str,
+        'round_id': str,
+        'since': str,
+        'withdrawal': str,
+        'withdrawal_detail': str,
+    },
+    total=False,
+)
+
+AccessReassignRequest = TypedDict(
+    'AccessReassignRequest',
+    {
+        'item_ids': list[str],
+        'reason': str,
+        'reviewer': str,
+    },
+    total=False,
+)
+
+AccessRefusedRow = TypedDict(
+    'AccessRefusedRow',
+    {
+        'item_id': str,
+        'why': str,
+    },
+    total=False,
+)
+
+AccessReviewerRule = TypedDict(
+    'AccessReviewerRule',
+    {
+        'kind': str,
+        'role': str,
+        'subjects': list[str],
+    },
+    total=False,
+)
+
+AccessRound = TypedDict(
+    'AccessRound',
+    {
+        'campaign_id': str,
+        'campaign_name': str,
+        'closed_at': str,
+        'closed_by': str,
+        'closed_by_person': str,
+        'counts': dict[str, Any],
+        'ends_at': str,
+        'id': str,
+        'items': list[dict[str, Any]],
+        'number': int,
+        'problems': list[str],
+        'started_at': str,
+        'state': str,
+    },
+    total=False,
+)
+
+AccessRoundCounts = TypedDict(
+    'AccessRoundCounts',
+    {
+        'excepted': int,
+        'kept': int,
+        'proven_gone': int,
+        'rows': int,
+        'still_open': int,
+        'waiting': int,
+        'withdrawn': int,
+    },
+    total=False,
+)
+
+AccessRoundRequest = TypedDict(
+    'AccessRoundRequest',
+    {
+        'ends_at': str,
+    },
+    total=False,
+)
+
+AccessRoundResult = TypedDict(
+    'AccessRoundResult',
+    {
+        'artifact': str,
+        'result': dict[str, Any],
+        'signature': str,
+    },
+    total=False,
+)
+
+AccessRoundSummary = TypedDict(
+    'AccessRoundSummary',
+    {
+        'campaign_id': str,
+        'closed_at': str,
+        'closed_by': str,
+        'closed_by_person': str,
+        'counts': dict[str, Any],
+        'ends_at': str,
+        'id': str,
+        'number': int,
+        'started_at': str,
+        'state': str,
+    },
+    total=False,
+)
+
 AccessRun = TypedDict(
     'AccessRun',
     {
@@ -1699,11 +2535,14 @@ AccessRun = TypedDict(
         'id': str,
         'issued_at': str,
         'issued_by': str,
+        'issued_by_person': str,
         'label': str,
         'permissions': list[str],
         'principal': str,
+        'principal_person': str,
         'revoked_at': str,
         'revoked_by': str,
+        'revoked_by_person': str,
         'status': str,
     },
     total=False,
@@ -1736,6 +2575,24 @@ AccessRunRequest = TypedDict(
         'permissions': list[str],
         'principal': str,
         'ttl_seconds': int,
+    },
+    total=False,
+)
+
+AccessScope = TypedDict(
+    'AccessScope',
+    {
+        'kinds': list[str],
+        'type': str,
+        'value': str,
+    },
+    total=False,
+)
+
+AccessWithdrawalRequest = TypedDict(
+    'AccessWithdrawalRequest',
+    {
+        'item_id': str,
     },
     total=False,
 )
@@ -1775,6 +2632,7 @@ Agent = TypedDict(
         'discovery_capabilities': list[dict[str, Any]],
         'enrollment_proxy': dict[str, Any],
         'first_heartbeat_at': str,
+        'held_jobs': list[dict[str, Any]],
         'id': str,
         'inventory_report_path': str,
         'last_seen_at': str,
@@ -1783,6 +2641,7 @@ Agent = TypedDict(
         'offboard_reason': str,
         'offboarded_at': str,
         'offboarded_by': str,
+        'offboarded_by_person': str,
         'presence': dict[str, Any],
         'relay_capabilities': list[dict[str, Any]],
         'reported_capabilities': list[dict[str, Any]],
@@ -1796,7 +2655,9 @@ Agent = TypedDict(
         'role_grant': dict[str, Any],
         'role_source': str,
         'roles': list[str],
+        'sites_served': dict[str, Any],
         'status': str,
+        'upgrade_ring': str,
         'version': str,
         'workload_api': dict[str, Any],
     },
@@ -1812,6 +2673,7 @@ AgentCertRevocation = TypedDict(
         'reason': str,
         'revoked_at': str,
         'serial': str,
+        'serials': list[str],
     },
     total=False,
 )
@@ -1820,6 +2682,7 @@ AgentCertRevocationRequest = TypedDict(
     'AgentCertRevocationRequest',
     {
         'agent': str,
+        'all': bool,
         'fingerprint': str,
         'reason': str,
         'serial': str,
@@ -1868,6 +2731,40 @@ AgentEnrollmentProxyStatus = TypedDict(
         'unhealthy_upstreams': int,
         'unknown_upstreams': int,
         'upstream_failures': int,
+    },
+    total=False,
+)
+
+AgentHeldJob = TypedDict(
+    'AgentHeldJob',
+    {
+        'can_end': bool,
+        'held_since': str,
+        'identity': str,
+        'identity_hidden': bool,
+        'job_id': int,
+        'kind': str,
+        'lease_ends_at': str,
+    },
+    total=False,
+)
+
+AgentJobEndRequest = TypedDict(
+    'AgentJobEndRequest',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
+AgentJobEndResponse = TypedDict(
+    'AgentJobEndResponse',
+    {
+        'agent_id': str,
+        'detail': str,
+        'job_id': int,
+        'kind': str,
+        'state': str,
     },
     total=False,
 )
@@ -1961,6 +2858,7 @@ AgentPresence = TypedDict(
         'detail': str,
         'evaluated_at': str,
         'fresh_until': str,
+        'offline_since': str,
         'online': bool,
         'state': str,
     },
@@ -2050,19 +2948,37 @@ AgentRoleGrantRequest = TypedDict(
     total=False,
 )
 
+AgentSitesServed = TypedDict(
+    'AgentSitesServed',
+    {
+        'count': int,
+        'first_ends_at': str,
+        'names': list[str],
+    },
+    total=False,
+)
+
 AgentUpgradeCampaign = TypedDict(
     'AgentUpgradeCampaign',
     {
         'active': bool,
+        'batch_size': int,
         'current_ring': str,
         'dispatch_round': int,
         'dispatched_ring': str,
         'functional_checks': dict[str, Any],
         'guidance': str,
         'halted_at_ring': str,
+        'holding': list[dict[str, Any]],
+        'holding_total': int,
         'id': str,
+        'machines': dict[str, Any],
+        'maintenance_windows': list[dict[str, Any]],
         'observe_only': bool,
+        'previous_version': str,
         'reason': str,
+        'releases': list[str],
+        'review_revision': str,
         'rings': dict[str, Any],
         'soak_seconds': int,
         'status': str,
@@ -2076,6 +2992,11 @@ AgentUpgradeCampaignInput = TypedDict(
     'AgentUpgradeCampaignInput',
     {
         'artifacts': list[dict[str, Any]],
+        'batch_size': int,
+        'expected_revision': str,
+        'go_back': bool,
+        'maintenance_windows': list[dict[str, Any]],
+        'release': str,
         'soak_seconds': int,
         'target_version': str,
     },
@@ -2101,6 +3022,78 @@ AlertRecipient = TypedDict(
         'kind': str,
         'roles': list[str],
         'subject': str,
+    },
+    total=False,
+)
+
+ApplianceHSMKey = TypedDict(
+    'ApplianceHSMKey',
+    {
+        'bound_at': str,
+        'certificate_fingerprint': str,
+        'custody': str,
+        'destination': str,
+        'identity_id': str,
+        'keep_until': str,
+        'key_id': str,
+        'key_object': str,
+        'key_storage': str,
+        'license_note': str,
+        'made_at': str,
+        'partition': str,
+        'previous_key_object': str,
+        'read_at': str,
+        'removal_marked_at': str,
+        'removal_marked_by': str,
+        'removal_marked_by_person': str,
+        'removed_at': str,
+        'set_up_by': str,
+        'set_up_by_person': str,
+        'state': str,
+        'target_id': str,
+        'unit': str,
+        'why': str,
+    },
+    total=False,
+)
+
+ApplianceHSMKeyList = TypedDict(
+    'ApplianceHSMKeyList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+ApplianceHSMKeyRemovedRequest = TypedDict(
+    'ApplianceHSMKeyRemovedRequest',
+    {
+        'key_object': str,
+        'target_id': str,
+    },
+    total=False,
+)
+
+ApplianceHSMSupport = TypedDict(
+    'ApplianceHSMSupport',
+    {
+        'key_note': str,
+        'key_storage': str,
+        'keys': list[str],
+        'name': str,
+        'page': str,
+        'pair_how': str,
+        'pair_refused': str,
+        'removal': str,
+        'vendor': str,
+    },
+    total=False,
+)
+
+ApplianceHSMSupportList = TypedDict(
+    'ApplianceHSMSupportList',
+    {
+        'items': list[dict[str, Any]],
     },
     total=False,
 )
@@ -2165,6 +3158,7 @@ ApplicationCatalogReview = TypedDict(
         'review_id': str,
         'reviewed_at': str,
         'reviewer': str,
+        'reviewer_person': str,
     },
     total=False,
 )
@@ -2258,6 +3252,7 @@ Approval = TypedDict(
         'approval_count': int,
         'approvals': int,
         'approver': str,
+        'approver_person': str,
         'id': str,
         'intent_digest': str,
         'required_approvals': int,
@@ -2274,6 +3269,7 @@ ApprovalDecision = TypedDict(
         'approval_count': int,
         'approvals': int,
         'approver': str,
+        'approver_person': str,
         'id': str,
         'intent_digest': str,
         'required_approvals': int,
@@ -2287,6 +3283,7 @@ ApprovalDecisionInput = TypedDict(
     'ApprovalDecisionInput',
     {
         'intent_digest': str,
+        'reason': str,
         'single_operator': bool,
     },
     total=False,
@@ -2315,6 +3312,7 @@ ApprovalRequest = TypedDict(
 ApprovalRequestList = TypedDict(
     'ApprovalRequestList',
     {
+        'awaiting_administrator': int,
         'items': list[dict[str, Any]],
         'next_cursor': str,
     },
@@ -2329,6 +3327,7 @@ ArchiveLegalHold = TypedDict(
         'object': str,
         'placed_at': str,
         'placed_by': str,
+        'placed_by_person': str,
         'reason': str,
         'released_at': str,
         'report_run_id': str,
@@ -2510,6 +3509,7 @@ AssuranceRecord = TypedDict(
         'generated_at': str,
         'independently_observed': list[str],
         'issuance': dict[str, Any],
+        'ordered_rollouts': list[dict[str, Any]],
         'owner': Any,
         'recorded_only': list[str],
         'renewals': dict[str, Any],
@@ -2590,6 +3590,7 @@ Attestation = TypedDict(
         'method': str,
         'selectors': list[str],
         'subject': str,
+        'subject_person': str,
         'verified_at': str,
     },
     total=False,
@@ -2650,6 +3651,7 @@ AttestedSVIDPreview = TypedDict(
         'recovery_steps': list[str],
         'requested_ttl_seconds': int,
         'requester': str,
+        'requester_person': str,
         'required_permission': str,
         'steps': list[str],
         'supported_methods': list[str],
@@ -2667,6 +3669,23 @@ AttestedSVIDRequest = TypedDict(
         'payload_base64': str,
         'public_key_pem': str,
         'ttl_seconds': int,
+    },
+    total=False,
+)
+
+AuditAbout = TypedDict(
+    'AuditAbout',
+    {
+        'asked': str,
+        'cut': list[str],
+        'identifier_count': int,
+        'identifiers': list[str],
+        'identifiers_digest': str,
+        'matched': str,
+        'name': str,
+        'note': str,
+        'owner_records': list[str],
+        'rule': str,
     },
     total=False,
 )
@@ -2817,6 +3836,7 @@ AuditEvent = TypedDict(
 AuditEventList = TypedDict(
     'AuditEventList',
     {
+        'about': dict[str, Any],
         'archived_prefix': dict[str, Any],
         'count': int,
         'events': list[dict[str, Any]],
@@ -2835,6 +3855,7 @@ AuditFeed = TypedDict(
         'batch_size': int,
         'client_cert_ref': str,
         'collector_request_id': str,
+        'edit_revision': str,
         'enabled': bool,
         'endpoint_url': str,
         'id': str,
@@ -2903,12 +3924,14 @@ AuditFeedRequest = TypedDict(
         'auth_scheme': str,
         'batch_size': int,
         'client_cert_ref': str,
+        'edit_revision': str,
         'enabled': bool,
         'endpoint_url': str,
         'interval_seconds': int,
         'name': str,
         'private_egress_cidrs': list[str],
         'provider': str,
+        'reason': str,
         'token_ref': str,
     },
     total=False,
@@ -2999,6 +4022,7 @@ BreakglassAuthorityReceipt = TypedDict(
         'request_digest': str,
         'rotation': dict[str, Any],
         'subject': str,
+        'subject_person': str,
         'tenant_id': str,
     },
     total=False,
@@ -3118,6 +4142,7 @@ BreakglassIssuePlanPreview = TypedDict(
         'requested_ttl_seconds': int,
         'required_permission': str,
         'subject': str,
+        'subject_person': str,
         'verification_steps': list[str],
     },
     total=False,
@@ -3133,6 +4158,7 @@ BreakglassIssueReceipt = TypedDict(
         'request_digest': str,
         'request_id': str,
         'subject': str,
+        'subject_person': str,
         'tenant_id': str,
     },
     total=False,
@@ -3155,6 +4181,7 @@ BreakglassIssueRequest = TypedDict(
         'reason': str,
         'request_id': str,
         'subject': str,
+        'subject_person': str,
         'ttl_seconds': int,
     },
     total=False,
@@ -3166,6 +4193,45 @@ BreakglassIssueResponse = TypedDict(
         'audit_event_type': str,
         'bundle': dict[str, Any],
         'reconciled': int,
+    },
+    total=False,
+)
+
+BreakglassOfflineCertificate = TypedDict(
+    'BreakglassOfflineCertificate',
+    {
+        'approvals': list[str],
+        'fingerprint': str,
+        'issued_at': str,
+        'not_after': str,
+        'reason': str,
+        'request_id': str,
+        'requester': str,
+        'requester_named': bool,
+        'requester_person': str,
+        'revocation_note': str,
+        'revocation_requested_at': str,
+        'revocation_requested_by': str,
+        'revocation_requested_by_person': str,
+        'serial': str,
+        'subject': str,
+    },
+    total=False,
+)
+
+BreakglassOfflineCertificateList = TypedDict(
+    'BreakglassOfflineCertificateList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+BreakglassOfflineRevocationRequest = TypedDict(
+    'BreakglassOfflineRevocationRequest',
+    {
+        'reason': str,
     },
     total=False,
 )
@@ -3227,6 +4293,32 @@ BreakglassRotationRequest = TypedDict(
         'ceremony_id': str,
         'reason': str,
         'ttl_seconds': int,
+    },
+    total=False,
+)
+
+BrokerAgent = TypedDict(
+    'BrokerAgent',
+    {
+        'agent_id': str,
+        'bound_source': str,
+        'edit_revision': str,
+        'issuer': str,
+        'max_ttl_seconds': int,
+        'method': str,
+        'principals': list[str],
+        'reason': str,
+        'registered': bool,
+        'requesters': list[str],
+        'scopes': list[str],
+        'state': str,
+        'subject': str,
+        'subject_pattern': bool,
+        'subject_person': str,
+        'trust_source': str,
+        'updated_at': str,
+        'updated_by': str,
+        'updated_by_person': str,
     },
     total=False,
 )
@@ -3310,6 +4402,7 @@ BrokerAgentIdentityPreview = TypedDict(
         'recovery_steps': list[str],
         'requested_ttl_seconds': int,
         'requester': str,
+        'requester_person': str,
         'required_permission': str,
         'scopes': list[str],
         'steps': list[str],
@@ -3360,17 +4453,94 @@ BrokerAgentIdentityRevokeResult = TypedDict(
     total=False,
 )
 
+BrokerAgentList = TypedDict(
+    'BrokerAgentList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+BrokerAgentRegistrationRequest = TypedDict(
+    'BrokerAgentRegistrationRequest',
+    {
+        'edit_revision': str,
+        'issuer': str,
+        'max_ttl_seconds': int,
+        'method': str,
+        'principals': list[str],
+        'requesters': list[str],
+        'scopes': list[str],
+        'subject': str,
+        'trust_source': str,
+    },
+    total=False,
+)
+
+BrokerAgentReleaseRequest = TypedDict(
+    'BrokerAgentReleaseRequest',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
+BrokerAgentResult = TypedDict(
+    'BrokerAgentResult',
+    {
+        'agent': dict[str, Any],
+        'revoked_certificates': int,
+        'runs': list[str],
+        'sessions': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+BrokerAgentWithdrawRequest = TypedDict(
+    'BrokerAgentWithdrawRequest',
+    {
+        'also_agent_ids': list[str],
+        'reason': str,
+    },
+    total=False,
+)
+
+BrokerAgentWithdrawal = TypedDict(
+    'BrokerAgentWithdrawal',
+    {
+        'agents': list[dict[str, Any]],
+        'revoked_certificates': int,
+    },
+    total=False,
+)
+
+BrokerAgentWithdrawalPreview = TypedDict(
+    'BrokerAgentWithdrawalPreview',
+    {
+        'agent': dict[str, Any],
+        'guidance': str,
+        'live_certificates': int,
+        'requested_agent_ids': list[str],
+        'searched_requesters': list[str],
+    },
+    total=False,
+)
+
 BrokerIssuanceFacts = TypedDict(
     'BrokerIssuanceFacts',
     {
         'agent_id': str,
         'effective_ttl_seconds': int,
+        'issuer': str,
         'method': str,
         'owner_id': str,
         'requested_by': str,
+        'requested_by_person': str,
         'requested_ttl_seconds': int,
         'scopes': list[str],
         'subject': str,
+        'subject_person': str,
         'task_envelope_digest': str,
     },
     total=False,
@@ -3381,6 +4551,7 @@ BulkRevokeItem = TypedDict(
     {
         'error': str,
         'id': str,
+        'notice': str,
         'status': str,
     },
     total=False,
@@ -3450,6 +4621,7 @@ CAAuthority = TypedDict(
         'id': str,
         'key_algorithm': str,
         'kind': str,
+        'leaf_revocation_links': bool,
         'max_path_len': int,
         'not_after': str,
         'parent_id': str,
@@ -3830,7 +5002,9 @@ CAIssueLeafRequest = TypedDict(
     'CAIssueLeafRequest',
     {
         'csr_pem': str,
+        'profile_name': str,
         'ttl_seconds': int,
+        'usages': list[str],
     },
     total=False,
 )
@@ -3838,6 +5012,7 @@ CAIssueLeafRequest = TypedDict(
 CAIssuedIntermediate = TypedDict(
     'CAIssuedIntermediate',
     {
+        'certificate_id': str,
         'certificate_pem': str,
         'not_after': str,
         'serial': str,
@@ -3862,14 +5037,27 @@ CAKeyCeremony = TypedDict(
         'close_reason': str,
         'closed_at': str,
         'closed_by': str,
+        'closed_by_person': str,
         'created_at': str,
         'id': str,
+        'notice': str,
         'opener': str,
         'purpose': str,
+        'quorum_met': bool,
         'release_review': dict[str, Any],
+        'review': dict[str, Any],
         'status': str,
         'tenant_id': str,
         'threshold': int,
+    },
+    total=False,
+)
+
+CAKeyCeremonyList = TypedDict(
+    'CAKeyCeremonyList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
     },
     total=False,
 )
@@ -3903,6 +5091,25 @@ CAKeyImportOfferRequest = TypedDict(
         'certificate_pem': str,
         'parent_id': str,
         'spec': dict[str, Any],
+    },
+    total=False,
+)
+
+CALastCRL = TypedDict(
+    'CALastCRL',
+    {
+        'ca_id': str,
+        'next_update': str,
+        'revoked_count': int,
+        'this_update': str,
+    },
+    total=False,
+)
+
+CALastCRLRequest = TypedDict(
+    'CALastCRLRequest',
+    {
+        'ceremony_id': str,
     },
     total=False,
 )
@@ -4000,12 +5207,84 @@ CARolloverDraft = TypedDict(
     total=False,
 )
 
+CASerialRevocation = TypedDict(
+    'CASerialRevocation',
+    {
+        'ca_id': str,
+        'reason': str,
+        'serial': str,
+    },
+    total=False,
+)
+
+CASerialRevocationRequest = TypedDict(
+    'CASerialRevocationRequest',
+    {
+        'confirm_serial': str,
+        'reason': str,
+        'serial': str,
+    },
+    total=False,
+)
+
+CASignedIntermediate = TypedDict(
+    'CASignedIntermediate',
+    {
+        'ceremony_approved_by': list[str],
+        'ceremony_approved_by_people': list[str],
+        'ceremony_id': str,
+        'ceremony_opened_by': str,
+        'ceremony_opened_by_person': str,
+        'certificate_id': str,
+        'certificate_pem': str,
+        'excluded_dns_domains': list[str],
+        'fingerprint': str,
+        'max_path_len': int,
+        'not_after': str,
+        'not_before': str,
+        'permitted_dns_domains': list[str],
+        'permitted_uri_domains': list[str],
+        'revocation_reason': str,
+        'revoked_at': str,
+        'serial': str,
+        'signed_at': str,
+        'standing_approval_id': str,
+        'standing_approval_principal': str,
+        'standing_approval_principal_person': str,
+        'status': str,
+        'subject': str,
+    },
+    total=False,
+)
+
+CASignedIntermediateList = TypedDict(
+    'CASignedIntermediateList',
+    {
+        'before': dict[str, Any],
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+CASignedIntermediatesBefore = TypedDict(
+    'CASignedIntermediatesBefore',
+    {
+        'complete_since': str,
+        'count': int,
+        'oldest_serial': str,
+        'oldest_signed_at': str,
+    },
+    total=False,
+)
+
 CASpec = TypedDict(
     'CASpec',
     {
         'common_name': str,
         'extended_key_usages': list[str],
         'max_path_len': int,
+        'organization': str,
         'permitted_dns_domains': list[str],
         'signature_algorithm': str,
         'ttl_seconds': int,
@@ -4021,12 +5300,15 @@ CAUpstreamStandingApproval = TypedDict(
         'expires_at': str,
         'granted_at': str,
         'granted_by': str,
+        'granted_by_person': str,
         'id': str,
         'last_signed_at': str,
         'principal': str,
+        'principal_person': str,
         'revoke_reason': str,
         'revoked_at': str,
         'revoked_by': str,
+        'revoked_by_person': str,
         'signings': int,
         'spec': dict[str, Any],
         'status': str,
@@ -4079,12 +5361,15 @@ CBOMAsset = TypedDict(
         'migration_generation': str,
         'migration_standard': str,
         'migration_target': str,
+        'observed_at': str,
+        'observed_by': str,
         'out_of_policy': bool,
         'product_version': str,
         'protocol': str,
         'quantum_vulnerable': bool,
         'reasons': list[str],
         'strength': str,
+        'unknown_algorithm': bool,
     },
     total=False,
 )
@@ -4097,6 +5382,7 @@ CBOMCertificateKey = TypedDict(
         'evidence': str,
         'fingerprint': str,
         'key_bits': int,
+        'signature_algorithm': str,
         'status': str,
         'subject': str,
     },
@@ -4165,11 +5451,13 @@ CBOMInventory = TypedDict(
 CBOMMigrationProgress = TypedDict(
     'CBOMMigrationProgress',
     {
+        'needs_attention_assets': int,
         'out_of_policy_assets': int,
         'percent_migrated': float,
         'post_quantum_ready_assets': int,
         'quantum_vulnerable_assets': int,
         'total_assets': int,
+        'unknown_algorithm_assets': int,
     },
     total=False,
 )
@@ -4317,6 +5605,7 @@ CMDBReconcileSchedule = TypedDict(
         'configured': bool,
         'coverage_complete': bool,
         'coverage_status': str,
+        'edit_revision': str,
         'enabled': bool,
         'execution': str,
         'expected_count': int,
@@ -4342,11 +5631,213 @@ CMDBReconcileScheduleInput = TypedDict(
     {
         'allow_private_endpoint': bool,
         'ci_query': str,
+        'edit_revision': str,
         'enabled': bool,
         'execution': str,
         'instance_url': str,
         'interval_seconds': int,
         'token_ref': str,
+    },
+    total=False,
+)
+
+CMDBSyncConflict = TypedDict(
+    'CMDBSyncConflict',
+    {
+        'field': str,
+        'ours': str,
+        'seen_at': str,
+        'theirs': str,
+    },
+    total=False,
+)
+
+CMDBSyncCredentialRequest = TypedDict(
+    'CMDBSyncCredentialRequest',
+    {
+        'credential': str,
+    },
+    total=False,
+)
+
+CMDBSyncDecisionRequest = TypedDict(
+    'CMDBSyncDecisionRequest',
+    {
+        'decision': str,
+        'field': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+CMDBSyncEnableRequest = TypedDict(
+    'CMDBSyncEnableRequest',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
+CMDBSyncField = TypedDict(
+    'CMDBSyncField',
+    {
+        'column': str,
+        'ownership': str,
+        'value': str,
+    },
+    total=False,
+)
+
+CMDBSyncInstance = TypedDict(
+    'CMDBSyncInstance',
+    {
+        'checked_at': str,
+        'counts': dict[str, Any],
+        'created_at': str,
+        'disabled_at': str,
+        'edit_revision': str,
+        'enabled_at': str,
+        'enabled_by': str,
+        'enabled_by_person': str,
+        'id': str,
+        'last_error': str,
+        'last_success_at': str,
+        'paused_until': str,
+        'previewed': bool,
+        'settings': dict[str, Any],
+        'state': str,
+        'waiting': int,
+    },
+    total=False,
+)
+
+CMDBSyncInstanceList = TypedDict(
+    'CMDBSyncInstanceList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+CMDBSyncInstanceRequest = TypedDict(
+    'CMDBSyncInstanceRequest',
+    {
+        'api': str,
+        'auth': str,
+        'ca_pem': str,
+        'check_minutes': int,
+        'class': str,
+        'credential': str,
+        'edit_revision': str,
+        'fields': list[dict[str, Any]],
+        'max_writes_per_minute': int,
+        'mode': str,
+        'name': str,
+        'private_egress_cidrs': list[str],
+        'relation_type': str,
+        'scope': dict[str, Any],
+        'source': str,
+        'url': str,
+        'username': str,
+    },
+    total=False,
+)
+
+CMDBSyncItem = TypedDict(
+    'CMDBSyncItem',
+    {
+        'certificate_id': str,
+        'conflicts': list[dict[str, Any]],
+        'decision': dict[str, Any],
+        'digest': str,
+        'error': str,
+        'fingerprint': str,
+        'instance_id': str,
+        'item_id': str,
+        'kept': dict[str, Any],
+        'name': str,
+        'note': str,
+        'related_to': str,
+        'retry_at': str,
+        'status': str,
+        'synced_at': str,
+        'sys_id': str,
+        'written': dict[str, Any],
+    },
+    total=False,
+)
+
+CMDBSyncItemList = TypedDict(
+    'CMDBSyncItemList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+CMDBSyncPreview = TypedDict(
+    'CMDBSyncPreview',
+    {
+        'instance_id': str,
+        'records': list[dict[str, Any]],
+        'total': int,
+    },
+    total=False,
+)
+
+CMDBSyncPreviewRecord = TypedDict(
+    'CMDBSyncPreviewRecord',
+    {
+        'action': str,
+        'certificate_id': str,
+        'changes': list[str],
+        'name': str,
+        'note': str,
+        'sys_id': str,
+    },
+    total=False,
+)
+
+CMDBSyncScope = TypedDict(
+    'CMDBSyncScope',
+    {
+        'include_imported': bool,
+        'issuer_contains': str,
+        'name_suffixes': list[str],
+        'owner_ids': list[str],
+    },
+    total=False,
+)
+
+CMDBSyncSettings = TypedDict(
+    'CMDBSyncSettings',
+    {
+        'api': str,
+        'auth': str,
+        'ca_pem': str,
+        'check_minutes': int,
+        'class': str,
+        'fields': list[dict[str, Any]],
+        'max_writes_per_minute': int,
+        'mode': str,
+        'name': str,
+        'private_egress_cidrs': list[str],
+        'relation_type': str,
+        'scope': dict[str, Any],
+        'source': str,
+        'url': str,
+        'username': str,
+    },
+    total=False,
+)
+
+CMDBSyncStopped = TypedDict(
+    'CMDBSyncStopped',
+    {
+        'instance': dict[str, Any],
+        'stays': str,
     },
     total=False,
 )
@@ -4472,12 +5963,15 @@ CTMonitoring = TypedDict(
     'CTMonitoring',
     {
         'capability': str,
+        'edit_revision': str,
         'findings': list[dict[str, Any]],
         'findings_path': str,
         'logs': list[dict[str, Any]],
         'next_cursor': str,
         'notification_destination': str,
         'outbox_backed_alerts': bool,
+        'poll_interval_seconds': int,
+        'poll_paused': bool,
         'retired_logs': list[dict[str, Any]],
         'run': dict[str, Any],
         'runs_path': str,
@@ -4507,10 +6001,13 @@ CTMonitoringRequest = TypedDict(
     'CTMonitoringRequest',
     {
         'allow_private_endpoint': bool,
+        'ca_bundle_pem': str,
         'dry_run': bool,
+        'edit_revision': str,
         'logs': list[str],
         'max_batch': int,
         'name': str,
+        'poll_interval_seconds': int,
         'private_egress_cidrs': list[str],
         'run_now': bool,
         'source_id': str,
@@ -4632,18 +6129,29 @@ CapabilityViewStage = TypedDict(
 Certificate = TypedDict(
     'Certificate',
     {
+        'already_known': bool,
+        'ca_signed_for_outside_key': bool,
+        'came_back_unowned': bool,
         'certificate_bytes_held': bool,
         'certificate_pem': str,
+        'client_renewal': str,
         'created_at': str,
         'custody_summary': str,
         'deployment_location': str,
+        'deployments': list[dict[str, Any]],
         'der_recovery': dict[str, Any],
+        'enrollment_protocol': str,
         'expected_ephemeral_expiry': bool,
         'fingerprint': str,
+        'holders': list[dict[str, Any]],
         'id': str,
         'identity_ids': list[str],
+        'issued_by_trstctl': bool,
         'issuer': str,
+        'issuing_external_ca_id': str,
         'key_algorithm': str,
+        'key_bits': int,
+        'key_copies': list[dict[str, Any]],
         'key_exportable': str,
         'key_generated_by': str,
         'key_observations': list[dict[str, Any]],
@@ -4652,16 +6160,35 @@ Certificate = TypedDict(
         'key_origin_proof_event_id': str,
         'key_storage': str,
         'kubernetes_provenance': list[dict[str, Any]],
+        'last_seen_at': str,
+        'last_seen_place': str,
+        'lifecycle_status': str,
+        'needs_action': bool,
         'not_after': str,
         'not_before': str,
+        'owner_acceptance': str,
+        'owner_change': str,
         'owner_id': str,
+        'owner_kept': str,
+        'places': list[dict[str, Any]],
+        'places_not_shown': int,
+        'profile_name': str,
+        'proposed_owner_id': str,
         'public_chain_state': str,
+        'renewal_waits': dict[str, Any],
+        'replaced_at': str,
+        'replaced_at_address': str,
+        'replaced_by_id': str,
+        'replaces_id': str,
         'revocation_observations': list[dict[str, Any]],
         'revocation_pending': bool,
         'revocation_reason': str,
+        'revocation_refusal': dict[str, Any],
         'revoked_at': str,
+        'rollout_runs': list[dict[str, Any]],
         'sans': list[str],
         'serial': str,
+        'signature_algorithm': str,
         'source': str,
         'status': str,
         'subject': str,
@@ -4678,6 +6205,8 @@ CertificateAssuranceRecord = TypedDict(
         'record': dict[str, Any],
         'record_sha256': str,
         'rendering': str,
+        'requester': str,
+        'requester_person': str,
         'signed_record': str,
     },
     total=False,
@@ -4706,6 +6235,8 @@ CertificateDERRecovery = TypedDict(
         'fingerprint': str,
         'method': str,
         'outcome': str,
+        'private_address': str,
+        'relay_read_possible': bool,
     },
     total=False,
 )
@@ -4730,6 +6261,15 @@ CertificateDERRecoveryRequest = TypedDict(
     total=False,
 )
 
+CertificateDayCount = TypedDict(
+    'CertificateDayCount',
+    {
+        'count': int,
+        'day': str,
+    },
+    total=False,
+)
+
 CertificateExpiryBucket = TypedDict(
     'CertificateExpiryBucket',
     {
@@ -4743,12 +6283,22 @@ CertificateHealthDashboard = TypedDict(
     'CertificateHealthDashboard',
     {
         'expiring': list[dict[str, Any]],
+        'expiring_by_15_days': list[int],
+        'expiring_by_day': list[dict[str, Any]],
         'expiring_path': str,
         'expiry_buckets': list[dict[str, Any]],
         'generated_at': str,
         'inventory_path': str,
+        'key_algorithms': list[dict[str, Any]],
+        'recorded_by_day': list[dict[str, Any]],
+        'renewal': dict[str, Any],
+        'revoked_in_service': list[dict[str, Any]],
+        'revoked_in_service_total': int,
         'source_breakdown': list[dict[str, Any]],
         'summary': dict[str, Any],
+        'without_owner': int,
+        'without_owner_by_kind': dict[str, Any],
+        'without_owner_scope': str,
     },
     total=False,
 )
@@ -4761,6 +6311,7 @@ CertificateHealthItem = TypedDict(
         'externally_issued': bool,
         'fingerprint': str,
         'id': str,
+        'lifecycle_status': str,
         'not_after': str,
         'source': str,
         'status': str,
@@ -4780,15 +6331,19 @@ CertificateHealthSummary = TypedDict(
         'expiring_1y': int,
         'expiring_2y': int,
         'expiring_30d': int,
+        'expiring_30d_renewing': int,
         'expiring_3y': int,
         'expiring_7d': int,
+        'expiring_7d_renewing': int,
         'expiring_90d': int,
         'external_source_count': int,
         'health': str,
         'imported_count': int,
+        'not_found': int,
         'revoked': int,
         'superseded': int,
         'total': int,
+        'trust_anchor': int,
         'unknown_expiry_count': int,
     },
     total=False,
@@ -4843,6 +6398,7 @@ CertificateList = TypedDict(
     {
         'items': list[dict[str, Any]],
         'next_cursor': str,
+        'total': int,
     },
     total=False,
 )
@@ -4859,7 +6415,13 @@ CertificateProfileSpec = TypedDict(
         'allowed_ip_cidrs': list[str],
         'allowed_key_algorithms': list[str],
         'allowed_protocols': list[str],
+        'allowed_subject_names': list[str],
         'allowed_uri_prefixes': list[str],
+        'approval_covers': str,
+        'approval_exceptions': list[dict[str, Any]],
+        'default_owner_id': str,
+        'default_validity': str,
+        'ends_at': str,
         'host_key_attestation': dict[str, Any],
         'managed_ca_id': str,
         'max_validity': str,
@@ -4870,6 +6432,14 @@ CertificateProfileSpec = TypedDict(
         'requires_approval': bool,
         'upstream_external_ca': str,
         'version': int,
+    },
+    total=False,
+)
+
+CertificateReport = TypedDict(
+    'CertificateReport',
+    {
+        'items': list[dict[str, Any]],
     },
     total=False,
 )
@@ -4898,6 +6468,26 @@ CertificateSourceHealth = TypedDict(
         'expiring_30d': int,
         'external': bool,
         'source': str,
+    },
+    total=False,
+)
+
+CertificateTakeBackRequest = TypedDict(
+    'CertificateTakeBackRequest',
+    {
+        'audit_exports': list[str],
+        'certificates_pem': str,
+    },
+    total=False,
+)
+
+CertificateTakeBackResult = TypedDict(
+    'CertificateTakeBackResult',
+    {
+        'already_in_inventory': int,
+        'items': list[dict[str, Any]],
+        'refused': int,
+        'taken_back': int,
     },
     total=False,
 )
@@ -5016,6 +6606,14 @@ ChangeSet = TypedDict(
     total=False,
 )
 
+CloudFootprint = TypedDict(
+    'CloudFootprint',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
 CloudKeyActionResult = TypedDict(
     'CloudKeyActionResult',
     {
@@ -5052,6 +6650,7 @@ CloudMachineChange = TypedDict(
         'intent': dict[str, Any],
         'intent_digest': str,
         'requested_by': str,
+        'requested_by_person': str,
         'result': dict[str, Any],
         'state': str,
         'tenant_id': str,
@@ -5068,6 +6667,7 @@ CloudMachineChangeAdoption = TypedDict(
         'name': str,
         'sequence': int,
         'subject': str,
+        'subject_person': str,
         'verified_at': str,
         'version': int,
     },
@@ -5165,6 +6765,41 @@ CloudMachineChangeResult = TypedDict(
     total=False,
 )
 
+CloudRemovalPlan = TypedDict(
+    'CloudRemovalPlan',
+    {
+        'action': str,
+        'approval_required': bool,
+        'at_target': str,
+        'name': str,
+        'plan_digest': str,
+        'reason': str,
+        'source': str,
+        'target': str,
+    },
+    total=False,
+)
+
+CloudRemovalReceipt = TypedDict(
+    'CloudRemovalReceipt',
+    {
+        'name': str,
+        'removal_id': str,
+        'target': str,
+    },
+    total=False,
+)
+
+CloudRemovalRequest = TypedDict(
+    'CloudRemovalRequest',
+    {
+        'name': str,
+        'plan_digest': str,
+        'target': str,
+    },
+    total=False,
+)
+
 CloudSecretManagerIntegration = TypedDict(
     'CloudSecretManagerIntegration',
     {
@@ -5225,14 +6860,26 @@ CloudSecretManagerSummary = TypedDict(
 CodeSigningIdentity = TypedDict(
     'CodeSigningIdentity',
     {
+        'algorithm': str,
+        'approved_at': str,
+        'approved_by': list[str],
+        'approved_by_people': list[str],
+        'artifact_name': str,
+        'artifact_type': str,
+        'certificate_serial': str,
         'created_at': str,
+        'digest': str,
+        'key_id': str,
         'last_error': str,
         'mode': str,
         'operation_id': str,
         'request_hash': str,
+        'requested_by': str,
+        'requested_by_person': str,
         'status': str,
         'transparency': str,
         'transparency_error': str,
+        'transparency_hint': str,
         'updated_at': str,
     },
     total=False,
@@ -5241,6 +6888,8 @@ CodeSigningIdentity = TypedDict(
 CodeSigningIdentityList = TypedDict(
     'CodeSigningIdentityList',
     {
+        'enabled': bool,
+        'failed_count': int,
         'items': list[dict[str, Any]],
         'not_published_count': int,
         'total': int,
@@ -5272,8 +6921,10 @@ CodeSigningKeyCertificate = TypedDict(
         'algorithm': str,
         'attached_at': str,
         'attached_by': str,
+        'attached_by_person': str,
         'chain_pem': str,
         'code_signing_eku': bool,
+        'edit_revision': str,
         'key_id': str,
         'leaf_fingerprint': str,
         'not_after': str,
@@ -5287,6 +6938,7 @@ CodeSigningKeyCertificateAttach = TypedDict(
     'CodeSigningKeyCertificateAttach',
     {
         'chain_pem': str,
+        'edit_revision': str,
     },
     total=False,
 )
@@ -5297,6 +6949,85 @@ CodeSigningKeyCertificateDetached = TypedDict(
         'configured_chain_served': bool,
         'key_id': str,
         'leaf_fingerprint': str,
+    },
+    total=False,
+)
+
+CodeSigningKeyCreateRequest = TypedDict(
+    'CodeSigningKeyCreateRequest',
+    {
+        'algorithm': str,
+        'key_id': str,
+    },
+    total=False,
+)
+
+CodeSigningKeyExchangeRequest = TypedDict(
+    'CodeSigningKeyExchangeRequest',
+    {
+        'ca_id': str,
+        'common_name': str,
+        'new_key_id': str,
+        'profile_name': str,
+        'reason': str,
+        'ttl_seconds': int,
+    },
+    total=False,
+)
+
+CodeSigningKeyIssueRequest = TypedDict(
+    'CodeSigningKeyIssueRequest',
+    {
+        'ca_id': str,
+        'common_name': str,
+        'profile_name': str,
+        'ttl_seconds': int,
+    },
+    total=False,
+)
+
+CodeSigningKeyList = TypedDict(
+    'CodeSigningKeyList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+CodeSigningKeyStateRequest = TypedDict(
+    'CodeSigningKeyStateRequest',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
+CodeSigningKeyStatus = TypedDict(
+    'CodeSigningKeyStatus',
+    {
+        'algorithm': str,
+        'certificate_ends_soon': bool,
+        'certificate_fingerprint': str,
+        'certificate_issuer': str,
+        'certificate_not_after': str,
+        'certificate_revocation_reason': str,
+        'certificate_revoked_at': str,
+        'certificate_source': str,
+        'certificate_subject': str,
+        'compromised': bool,
+        'disabled_at': str,
+        'disabled_by': str,
+        'disabled_by_person': str,
+        'disabled_reason': str,
+        'key_id': str,
+        'last_used_at': str,
+        'location': str,
+        'replaced_by': str,
+        'replaced_by_person': str,
+        'replaces': str,
+        'retired_at': str,
+        'source': str,
+        'state': str,
     },
     total=False,
 )
@@ -5341,6 +7072,7 @@ CodeSigningPreview = TypedDict(
         'required_permission': str,
         'secret_data_handling': str,
         'signing_algorithm': str,
+        'transparency': str,
         'transparency_destination': str,
         'verification_steps': list[str],
     },
@@ -5364,10 +7096,13 @@ CodeSigningRekorBundle = TypedDict(
 CodeSigningRequest = TypedDict(
     'CodeSigningRequest',
     {
+        'artifact_name': str,
         'artifact_type': str,
         'digest': str,
         'key_id': str,
+        'payload': str,
         'preview_fingerprint': str,
+        'reason': str,
     },
     total=False,
 )
@@ -5376,13 +7111,17 @@ CodeSigningSignature = TypedDict(
     'CodeSigningSignature',
     {
         'algorithm': str,
+        'artifact_name': str,
         'artifact_type': str,
+        'certificate_serial': str,
+        'digest': str,
         'fulcio_issuer': str,
         'fulcio_san': str,
         'key_id': str,
         'operation_id': str,
         'public_key_der': str,
         'signature': str,
+        'transparency': str,
         'transparency_destination': str,
     },
     total=False,
@@ -5422,6 +7161,7 @@ ComplianceInventorySummary = TypedDict(
     {
         'certificates': int,
         'crypto_assets': int,
+        'crypto_assets_unknown_algorithm': int,
         'discovery_schedules': int,
         'enabled_report_schedules': int,
         'frameworks_supported': int,
@@ -5511,6 +7251,7 @@ ComplianceReportSchedule = TypedDict(
         'name': str,
         'next_run_at': str,
         'recipient_ref': str,
+        'recipient_ref_person': str,
         'report_type': str,
         'tenant_id': str,
         'updated_at': str,
@@ -5576,6 +7317,37 @@ ComplianceReportTicket = TypedDict(
     total=False,
 )
 
+CompromiseDeclaration = TypedDict(
+    'CompromiseDeclaration',
+    {
+        'count': int,
+        'decided_by': str,
+        'decided_by_person': str,
+        'declared_at': str,
+        'event': str,
+        'event_id': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+CompromiseExposure = TypedDict(
+    'CompromiseExposure',
+    {
+        'address': str,
+        'declared_at': str,
+        'destination': str,
+        'endpoint_id': str,
+        'exposed_seconds': int,
+        'fingerprint': str,
+        'last_seen_at': str,
+        'site': str,
+        'stopped_at': str,
+        'vantage': str,
+    },
+    total=False,
+)
+
 ConnectorCatalog = TypedDict(
     'ConnectorCatalog',
     {
@@ -5624,6 +7396,8 @@ ConnectorDelivery = TypedDict(
         'identity_id': str,
         'outbox_id': int,
         'reason': str,
+        'retry': dict[str, Any],
+        'retry_pending': bool,
         'rollback_ref': str,
         'status': str,
         'target': str,
@@ -5636,8 +7410,10 @@ ConnectorDelivery = TypedDict(
 ConnectorDeliveryList = TypedDict(
     'ConnectorDeliveryList',
     {
+        'failed': int,
         'items': list[dict[str, Any]],
         'next_cursor': str,
+        'total': int,
     },
     total=False,
 )
@@ -5715,16 +7491,20 @@ ContextualRiskPriority = TypedDict(
         'crypto_asset_blast_radius': int,
         'evidence_refs': list[str],
         'expires_at': str,
+        'key_findings': list[str],
         'kind': str,
         'owner_active': bool,
+        'places': list[str],
         'priority_reasons': list[str],
         'privilege': int,
         'rank': int,
+        'reason': str,
         'recommended_action': str,
         'resource_blast_radius': int,
         'sensitivity': int,
         'severity': str,
         'subject': str,
+        'subject_person': str,
         'weak_crypto_context': int,
         'workload_blast_radius': int,
     },
@@ -5734,6 +7514,7 @@ ContextualRiskPriority = TypedDict(
 ContextualRiskSummary = TypedDict(
     'ContextualRiskSummary',
     {
+        'certificates_analyzed': int,
         'critical': int,
         'high': int,
         'high_blast_radius': int,
@@ -5754,6 +7535,7 @@ ControlPlaneKeygen = TypedDict(
     {
         'control_plane_identities': int,
         'decided': bool,
+        'edit_revision': str,
         'enabled': bool,
         'evidence': dict[str, Any],
         'guidance': str,
@@ -5761,6 +7543,7 @@ ControlPlaneKeygen = TypedDict(
         'reason': str,
         'set_at': str,
         'set_by': str,
+        'set_by_person': str,
         'source': str,
     },
     total=False,
@@ -5769,6 +7552,7 @@ ControlPlaneKeygen = TypedDict(
 ControlPlaneKeygenInput = TypedDict(
     'ControlPlaneKeygenInput',
     {
+        'edit_revision': str,
         'enabled': bool,
         'reason': str,
     },
@@ -5804,12 +7588,14 @@ CredentialRisk = TypedDict(
         'credential_id': str,
         'expires_at': str,
         'exposure': int,
+        'key_findings': list[str],
         'kind': str,
         'owner_active': bool,
         'privilege': int,
         'score': float,
         'sensitivity': int,
         'subject': str,
+        'subject_person': str,
     },
     total=False,
 )
@@ -5818,6 +7604,9 @@ CredentialRiskList = TypedDict(
     'CredentialRiskList',
     {
         'credentials': list[dict[str, Any]],
+        'critical': int,
+        'high': int,
+        'total': int,
     },
     total=False,
 )
@@ -6055,6 +7844,14 @@ CustomerAssuranceReport = TypedDict(
     total=False,
 )
 
+DNSNameInput = TypedDict(
+    'DNSNameInput',
+    {
+        'name': str,
+    },
+    total=False,
+)
+
 DRArtifactFailure = TypedDict(
     'DRArtifactFailure',
     {
@@ -6198,6 +7995,7 @@ DecoyFile = TypedDict(
         'trigger_method': str,
         'trigger_path': str,
         'trigger_subject': str,
+        'trigger_subject_person': str,
         'triggered_at': str,
     },
     total=False,
@@ -6229,6 +8027,7 @@ DecoySecret = TypedDict(
         'trigger_method': str,
         'trigger_path': str,
         'trigger_subject': str,
+        'trigger_subject_person': str,
         'triggered_at': str,
     },
     total=False,
@@ -6345,8 +8144,10 @@ DeploymentTarget = TypedDict(
         'config': dict[str, Any],
         'connector': str,
         'created_at': str,
+        'edit_revision': str,
         'enabled': bool,
         'id': str,
+        'key_storage': dict[str, Any],
         'name': str,
         'renewal_paused_identities': list[str],
         'revision_id': str,
@@ -6370,6 +8171,7 @@ DeploymentTargetRequest = TypedDict(
     {
         'config': dict[str, Any],
         'connector': str,
+        'edit_revision': str,
         'enabled': bool,
         'name': str,
     },
@@ -6494,12 +8296,15 @@ DiscoveryFinding = TypedDict(
         'risk_accepted_until': str,
         'risk_score': int,
         'run_id': str,
+        'same_certificate_sources': list[str],
         'secret_move': dict[str, Any],
         'seen_count': int,
         'source_id': str,
         'tenant_id': str,
         'triage_actor': str,
+        'triage_actor_person': str,
         'triage_assignee': str,
+        'triage_assignee_person': str,
         'triage_due_at': str,
         'triage_evidence_ref': str,
         'triage_reason': str,
@@ -6514,6 +8319,7 @@ DiscoveryFindingList = TypedDict(
     {
         'items': list[dict[str, Any]],
         'next_cursor': str,
+        'totals': dict[str, Any],
     },
     total=False,
 )
@@ -6537,6 +8343,18 @@ DiscoveryFindingSecretMoveRequest = TypedDict(
         'history_residue': list[dict[str, Any]],
         'secret_name': str,
         'secret_version': int,
+    },
+    total=False,
+)
+
+DiscoveryFindingTotals = TypedDict(
+    'DiscoveryFindingTotals',
+    {
+        'drift': int,
+        'findings': int,
+        'high_risk': int,
+        'kinds': int,
+        'unmanaged': int,
     },
     total=False,
 )
@@ -6587,6 +8405,7 @@ DiscoveryMonitoringSource = TypedDict(
         'last_run_error': str,
         'last_run_id': str,
         'last_run_status': str,
+        'last_run_waiting_for': str,
         'monitoring_interval_seconds': int,
         'name': str,
         'open_finding_count': int,
@@ -6670,6 +8489,7 @@ DiscoveryRun = TypedDict(
         'id': str,
         'rejected': int,
         'requested_by': str,
+        'requested_by_person': str,
         'required_agent_id': str,
         'required_agent_role': str,
         'retry_of_run_id': str,
@@ -6681,6 +8501,7 @@ DiscoveryRun = TypedDict(
         'target_results': list[dict[str, Any]],
         'targets': int,
         'tenant_id': str,
+        'waiting_for': str,
     },
     total=False,
 )
@@ -6772,6 +8593,15 @@ DiscoverySegmentCoverage = TypedDict(
     total=False,
 )
 
+DiscoverySegmentList = TypedDict(
+    'DiscoverySegmentList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
 DiscoverySegmentRequest = TypedDict(
     'DiscoverySegmentRequest',
     {
@@ -6789,6 +8619,7 @@ DiscoverySource = TypedDict(
     {
         'config': dict[str, Any],
         'created_at': str,
+        'edit_revision': str,
         'id': str,
         'kind': str,
         'name': str,
@@ -6812,6 +8643,7 @@ DiscoverySourceRequest = TypedDict(
     'DiscoverySourceRequest',
     {
         'config': dict[str, Any],
+        'edit_revision': str,
         'kind': str,
         'name': str,
     },
@@ -6825,6 +8657,7 @@ DiscoveryUnknown = TypedDict(
         'detail': str,
         'kind': str,
         'subject': str,
+        'subject_person': str,
     },
     total=False,
 )
@@ -6900,7 +8733,9 @@ DriftRemediationFinding = TypedDict(
         'source_id': str,
         'source_name': str,
         'triage_actor': str,
+        'triage_actor_person': str,
         'triage_assignee': str,
+        'triage_assignee_person': str,
         'triage_due_at': str,
         'triage_evidence_ref': str,
         'triage_reason': str,
@@ -6943,12 +8778,20 @@ DynamicLease = TypedDict(
         'hard_expires_at': str,
         'id': str,
         'issued_at': str,
+        'last_failure_cause': str,
         'native_expires_at': str,
         'native_expiry_kind': str,
+        'next_attempt_at': str,
         'provider': str,
+        'refusal': str,
+        'refusals': int,
         'requested_by': str,
+        'requested_by_person': str,
+        'revocation_attempts': int,
         'revocation_completed_at': str,
+        'revocation_last_cause': str,
         'revocation_method': str,
+        'revocation_next_attempt_at': str,
         'revocation_status': str,
         'revoked_at': str,
         'role': str,
@@ -7002,6 +8845,7 @@ DynamicLeaseReceipt = TypedDict(
     {
         'expires_at': str,
         'id': str,
+        'last_failure_cause': str,
         'provider': str,
         'requested_at': str,
         'revocation_status': str,
@@ -7041,9 +8885,11 @@ DynamicSecretConfiguredProvider = TypedDict(
         'id': str,
         'label': str,
         'maximum_ttl_seconds': int,
+        'minimum_ttl_seconds': int,
         'ready': bool,
         'refresh_token_roles': list[str],
         'revocation': str,
+        'static_rotation_roles': list[str],
         'type': str,
     },
     total=False,
@@ -7109,6 +8955,7 @@ EdgeDelegation = TypedDict(
         'not_before': str,
         'permitted_dns_domains': list[str],
         'renewed_by': str,
+        'renewed_by_person': str,
         'renewed_from': str,
         'revoke_reason': str,
         'revoked_at': str,
@@ -7205,6 +9052,7 @@ EdgeSegmentPolicy = TypedDict(
     {
         'allowed_key_providers': list[str],
         'attestation_roots': int,
+        'edit_revision': str,
         'enabled': bool,
         'excluded_dns_domains': list[str],
         'permitted_dns_domains': list[str],
@@ -7224,6 +9072,7 @@ EdgeSegmentPolicyInput = TypedDict(
     {
         'allowed_key_providers': list[str],
         'attestation_roots_pem': list[str],
+        'edit_revision': str,
         'enabled': bool,
         'excluded_dns_domains': list[str],
         'permitted_dns_domains': list[str],
@@ -7328,6 +9177,24 @@ EndpointBinding = TypedDict(
     total=False,
 )
 
+EndpointBindingBatchPreview = TypedDict(
+    'EndpointBindingBatchPreview',
+    {
+        'blocked': int,
+        'items': list[dict[str, Any]],
+        'movable': int,
+    },
+    total=False,
+)
+
+EndpointBindingBatchRequest = TypedDict(
+    'EndpointBindingBatchRequest',
+    {
+        'sites': list[dict[str, Any]],
+    },
+    total=False,
+)
+
 EndpointBindingCustody = TypedDict(
     'EndpointBindingCustody',
     {
@@ -7341,15 +9208,18 @@ EndpointBindingCustody = TypedDict(
 EndpointBindingPlanRequest = TypedDict(
     'EndpointBindingPlanRequest',
     {
+        'confirmed_certificate_sha256': str,
         'identity_name': str,
         'issuer': dict[str, Any],
         'owner_id': str,
+        'pool_identity_id': str,
         'profile_name': str,
         'reason': str,
         'replace_identity_id': str,
         'subject_key_algorithm': str,
         'target': dict[str, Any],
         'target_id': str,
+        'wildcard_blast_radius_acknowledged': bool,
     },
     total=False,
 )
@@ -7360,14 +9230,18 @@ EndpointBindingPreview = TypedDict(
         'approval_required': bool,
         'capability': str,
         'changes': list[str],
+        'current_key': str,
         'custody': dict[str, Any],
+        'destination_certificate': dict[str, Any],
         'effect_free': bool,
         'existing_identity': dict[str, Any],
         'existing_identity_version': int,
         'identity_name': str,
         'issuance': dict[str, Any],
         'issuer': dict[str, Any],
+        'new_key': str,
         'owner_id': str,
+        'pool_identity_id': str,
         'preview_external_effects': list[str],
         'preview_writes': list[str],
         'queued_lifecycle_intents': list[str],
@@ -7380,6 +9254,7 @@ EndpointBindingPreview = TypedDict(
         'subject_key_algorithm': str,
         'target': dict[str, Any],
         'verification_steps': list[str],
+        'wildcard_blast_radius_acknowledged': bool,
     },
     total=False,
 )
@@ -7387,9 +9262,11 @@ EndpointBindingPreview = TypedDict(
 EndpointBindingRequest = TypedDict(
     'EndpointBindingRequest',
     {
+        'confirmed_certificate_sha256': str,
         'identity_name': str,
         'issuer': dict[str, Any],
         'owner_id': str,
+        'pool_identity_id': str,
         'preview_fingerprint': str,
         'profile_name': str,
         'reason': str,
@@ -7397,6 +9274,7 @@ EndpointBindingRequest = TypedDict(
         'subject_key_algorithm': str,
         'target': dict[str, Any],
         'target_id': str,
+        'wildcard_blast_radius_acknowledged': bool,
     },
     total=False,
 )
@@ -7423,6 +9301,7 @@ EndpointContainmentPreview = TypedDict(
         'effect_free': bool,
         'execution_effects': list[str],
         'expected_fingerprint': str,
+        'host_readiness': dict[str, Any],
         'identity_id': str,
         'identity_name': str,
         'identity_status': str,
@@ -7461,6 +9340,33 @@ EndpointCustodySummary = TypedDict(
         'host_generated': int,
         'migrated_percent': int,
         'targets': int,
+    },
+    total=False,
+)
+
+EndpointDestinationCertificate = TypedDict(
+    'EndpointDestinationCertificate',
+    {
+        'authority_known': bool,
+        'certificate_sha256': str,
+        'confirmed': bool,
+        'host': str,
+        'host_can_prove_key': bool,
+        'issuer': str,
+        'names': list[str],
+        'path': str,
+        'question': str,
+        'self_signed': bool,
+    },
+    total=False,
+)
+
+EndpointHostReadiness = TypedDict(
+    'EndpointHostReadiness',
+    {
+        'checked_at': str,
+        'detail': str,
+        'state': str,
     },
     total=False,
 )
@@ -7521,6 +9427,7 @@ EndpointRecoveryCheck = TypedDict(
         'recovery_action': str,
         'requested_at': str,
         'requested_by': str,
+        'requested_by_person': str,
         'serving_fingerprint': str,
         'status': str,
         'target_id': str,
@@ -7701,6 +9608,7 @@ EnrollmentToken = TypedDict(
         'agent_server': str,
         'agent_server_name': str,
         'enroll_path': str,
+        'public_origin': str,
         'roles': list[str],
         'token': str,
     },
@@ -7728,6 +9636,15 @@ EnterpriseProfessionalService = TypedDict(
     total=False,
 )
 
+EnterpriseSupportCoverage = TypedDict(
+    'EnterpriseSupportCoverage',
+    {
+        'item': str,
+        'status': str,
+    },
+    total=False,
+)
+
 EnterpriseSupportSLATarget = TypedDict(
     'EnterpriseSupportSLATarget',
     {
@@ -7746,6 +9663,7 @@ EnterpriseSupportStatus = TypedDict(
     {
         'capability': str,
         'contract_boundary': str,
+        'coverage': list[dict[str, Any]],
         'evidence_refs': list[str],
         'license_feature': str,
         'license_state': str,
@@ -7782,6 +9700,7 @@ EphemeralAPIKey = TypedDict(
         'id': str,
         'scopes': list[str],
         'subject': str,
+        'subject_person': str,
         'tenant_id': str,
         'token': str,
     },
@@ -7811,6 +9730,7 @@ EphemeralAPIKeyPreview = TypedDict(
         'required_permission': str,
         'scopes': list[str],
         'subject': str,
+        'subject_person': str,
         'token_data_handling': str,
         'verification_steps': list[str],
     },
@@ -7835,6 +9755,7 @@ EphemeralApproval = TypedDict(
         'approval_count': int,
         'approvals': int,
         'approver': str,
+        'approver_person': str,
         'id': str,
         'intent_digest': str,
         'required_approvals': int,
@@ -7883,6 +9804,7 @@ EphemeralCredentialPreview = TypedDict(
         'approval_required': bool,
         'approval_ttl_seconds': int,
         'attestation_verification': str,
+        'attested_subject': str,
         'blockers': list[str],
         'capability': str,
         'data_handling': list[str],
@@ -7905,6 +9827,7 @@ EphemeralCredentialPreview = TypedDict(
         'request_permission': str,
         'requested_ttl_seconds': int,
         'requester': str,
+        'requester_person': str,
         'required_approvals': int,
         'steps': list[str],
         'submission_external_effects': list[str],
@@ -7926,6 +9849,422 @@ EphemeralCredentialRequest = TypedDict(
         'public_key_pem': str,
         'request_id': str,
         'ttl_seconds': int,
+    },
+    total=False,
+)
+
+EstateBundle = TypedDict(
+    'EstateBundle',
+    {
+        'body': str,
+        'format': str,
+        'key_fingerprint': str,
+        'signed': str,
+    },
+    total=False,
+)
+
+EstateCard = TypedDict(
+    'EstateCard',
+    {
+        'center': str,
+        'data': list[str],
+        'expires_at': str,
+        'fingerprint': str,
+        'format': str,
+        'public_jwks': dict[str, Any],
+        'share_id': str,
+    },
+    total=False,
+)
+
+EstateCardPreview = TypedDict(
+    'EstateCardPreview',
+    {
+        'center': str,
+        'data': list[str],
+        'earlier': list[dict[str, Any]],
+        'expires_at': str,
+        'key_fingerprint': str,
+    },
+    total=False,
+)
+
+EstateCardPreviewRequest = TypedDict(
+    'EstateCardPreviewRequest',
+    {
+        'card': dict[str, Any],
+    },
+    total=False,
+)
+
+EstateConflict = TypedDict(
+    'EstateConflict',
+    {
+        'attribute': str,
+        'decision': dict[str, Any],
+        'identity': str,
+        'name': str,
+        'open': bool,
+        'values': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+EstateConflictList = TypedDict(
+    'EstateConflictList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+EstateConflictValue = TypedDict(
+    'EstateConflictValue',
+    {
+        'installation': str,
+        'installation_id': str,
+        'observed_at': str,
+        'value': str,
+    },
+    total=False,
+)
+
+EstateCounts = TypedDict(
+    'EstateCounts',
+    {
+        'at_risk': int,
+        'certificates': int,
+        'conflicts': int,
+        'items': int,
+        'keys': int,
+        'quantum_vulnerable': int,
+        'unknown_algorithm': int,
+    },
+    total=False,
+)
+
+EstateDecision = TypedDict(
+    'EstateDecision',
+    {
+        'at': str,
+        'by': str,
+        'by_person': str,
+        'reason': str,
+        'value': str,
+    },
+    total=False,
+)
+
+EstateDecisionRequest = TypedDict(
+    'EstateDecisionRequest',
+    {
+        'attribute': str,
+        'identity': str,
+        'reason': str,
+        'value': str,
+    },
+    total=False,
+)
+
+EstateEarlier = TypedDict(
+    'EstateEarlier',
+    {
+        'key_fingerprint': str,
+        'name': str,
+        'removed': bool,
+    },
+    total=False,
+)
+
+EstateEvidencePackage = TypedDict(
+    'EstateEvidencePackage',
+    {
+        'format': str,
+        'signed': str,
+        'table': str,
+    },
+    total=False,
+)
+
+EstateExport = TypedDict(
+    'EstateExport',
+    {
+        'csv': str,
+        'cyclonedx': dict[str, Any],
+        'format': str,
+    },
+    total=False,
+)
+
+EstateFetch = TypedDict(
+    'EstateFetch',
+    {
+        'count': int,
+        'digest': str,
+        'entries': int,
+        'first_at': str,
+        'last_at': str,
+        'parts': dict[str, Any],
+        'reader': str,
+    },
+    total=False,
+)
+
+EstateFetchList = TypedDict(
+    'EstateFetchList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+EstateGroup = TypedDict(
+    'EstateGroup',
+    {
+        'at_risk': int,
+        'items': int,
+        'quantum_vulnerable': int,
+        'value': str,
+    },
+    total=False,
+)
+
+EstateImport = TypedDict(
+    'EstateImport',
+    {
+        'data_taken_at': str,
+        'installation_id': str,
+        'state': str,
+    },
+    total=False,
+)
+
+EstateInstallation = TypedDict(
+    'EstateInstallation',
+    {
+        'age_seconds': int,
+        'business_unit': str,
+        'data_taken_at': str,
+        'id': str,
+        'import': dict[str, Any],
+        'items': int,
+        'key_fingerprint': str,
+        'last_attempt_at': str,
+        'last_error': str,
+        'method': str,
+        'missing': list[str],
+        'name': str,
+        'next_collect_at': str,
+        'received_at': str,
+        'registered_at': str,
+        'removed_at': str,
+        'share_id': str,
+        'stale': bool,
+        'url': str,
+        'why': str,
+    },
+    total=False,
+)
+
+EstateInstallationList = TypedDict(
+    'EstateInstallationList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+EstateInstallationRequest = TypedDict(
+    'EstateInstallationRequest',
+    {
+        'business_unit': str,
+        'ca_pem': str,
+        'card': dict[str, Any],
+        'fingerprint': str,
+        'interval_minutes': int,
+        'name': str,
+        'private_egress_cidrs': list[str],
+        'token': str,
+        'url': str,
+    },
+    total=False,
+)
+
+EstateItem = TypedDict(
+    'EstateItem',
+    {
+        'algorithm': str,
+        'application': str,
+        'at_risk': bool,
+        'business_unit': str,
+        'class': str,
+        'conflicts': list[str],
+        'identity': str,
+        'issuer': str,
+        'key_bits': int,
+        'migration_target': str,
+        'name': str,
+        'not_after': str,
+        'out_of_policy': bool,
+        'owner': str,
+        'places': list[dict[str, Any]],
+        'quantum_vulnerable': bool,
+        'strength': str,
+        'subject': str,
+    },
+    total=False,
+)
+
+EstateItemList = TypedDict(
+    'EstateItemList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+EstatePicture = TypedDict(
+    'EstatePicture',
+    {
+        'groups': list[dict[str, Any]],
+        'installations': list[dict[str, Any]],
+        'not_covered': list[str],
+        'risk': bool,
+        'total': dict[str, Any],
+        'truncated': bool,
+        'view': str,
+    },
+    total=False,
+)
+
+EstatePlace = TypedDict(
+    'EstatePlace',
+    {
+        'data_taken_at': str,
+        'evidence': str,
+        'installation': str,
+        'installation_id': str,
+        'locations': list[str],
+        'observed_at': str,
+    },
+    total=False,
+)
+
+EstatePoint = TypedDict(
+    'EstatePoint',
+    {
+        'at': str,
+        'at_risk': int,
+        'installations': int,
+        'items': int,
+        'quantum_vulnerable': int,
+        'unknown_algorithm': int,
+    },
+    total=False,
+)
+
+EstateProgress = TypedDict(
+    'EstateProgress',
+    {
+        'points': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+EstateShare = TypedDict(
+    'EstateShare',
+    {
+        'active': bool,
+        'agreed_by': str,
+        'agreed_by_person': str,
+        'card': dict[str, Any],
+        'center': str,
+        'created_at': str,
+        'current_key_fingerprint': str,
+        'data': list[str],
+        'ended_at': str,
+        'expires_at': str,
+        'fetches': int,
+        'id': str,
+        'key_fingerprint': str,
+        'last_fetch': dict[str, Any],
+        'needs_confirmation': bool,
+        'reader': str,
+        'why': str,
+    },
+    total=False,
+)
+
+EstateShareList = TypedDict(
+    'EstateShareList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+EstateShareRequest = TypedDict(
+    'EstateShareRequest',
+    {
+        'center': str,
+        'data': list[str],
+        'expires_at': str,
+        'reader': str,
+    },
+    total=False,
+)
+
+EstateUpload = TypedDict(
+    'EstateUpload',
+    {
+        'added': int,
+        'changed': int,
+        'data_taken_at': str,
+        'entries': int,
+        'error': str,
+        'received_at': str,
+        'recorded': int,
+        'removed': int,
+        'source': str,
+        'state': str,
+        'to_record': int,
+        'unchanged': bool,
+    },
+    total=False,
+)
+
+EstateViewer = TypedDict(
+    'EstateViewer',
+    {
+        'business_units': list[str],
+        'edit_revision': str,
+        'subject': str,
+        'subject_person': str,
+    },
+    total=False,
+)
+
+EstateViewerList = TypedDict(
+    'EstateViewerList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+EstateViewerRequest = TypedDict(
+    'EstateViewerRequest',
+    {
+        'business_units': list[str],
+        'edit_revision': str,
+        'subject': str,
     },
     total=False,
 )
@@ -7991,10 +10330,32 @@ EventProtectionStatus = TypedDict(
     total=False,
 )
 
+EvidenceIncident = TypedDict(
+    'EvidenceIncident',
+    {
+        'closed_at': str,
+        'closed_by': str,
+        'closed_by_person': str,
+        'covers': list[dict[str, Any]],
+        'covers_count': int,
+        'declared_at': str,
+        'declared_by': str,
+        'declared_by_person': str,
+        'id': str,
+        'reason': str,
+        'source': str,
+        'title': str,
+    },
+    total=False,
+)
+
 EvidenceReport = TypedDict(
     'EvidenceReport',
     {
+        'compromises': list[dict[str, Any]],
         'current_state': dict[str, Any],
+        'decisions': list[dict[str, Any]],
+        'exposure': list[dict[str, Any]],
         'format': str,
         'kind': str,
         'scope': list[str],
@@ -8008,17 +10369,86 @@ EvidenceReport = TypedDict(
     total=False,
 )
 
+ExpiryCoverage = TypedDict(
+    'ExpiryCoverage',
+    {
+        'responder_id': str,
+        'responder_id_person': str,
+        'revision': str,
+    },
+    total=False,
+)
+
+ExpiryCoverageChange = TypedDict(
+    'ExpiryCoverageChange',
+    {
+        'action': str,
+        'previous_revision': str,
+        'responder_id': str,
+    },
+    total=False,
+)
+
+ExpiryResolutionRequest = TypedDict(
+    'ExpiryResolutionRequest',
+    {
+        'expected_fingerprint': str,
+        'identity_id': str,
+        'previous_version': str,
+        'review_id': str,
+        'shared_evidence_sha256': str,
+        'successor_id': str,
+    },
+    total=False,
+)
+
+ExpiryResponse = TypedDict(
+    'ExpiryResponse',
+    {
+        'accepted_at': str,
+        'actor': str,
+        'actor_person': str,
+        'assigned_to_you': bool,
+        'decided_at': str,
+        'due_at': str,
+        'next_id': str,
+        'recovery': dict[str, Any],
+        'renewal_path': dict[str, Any],
+        'responder': str,
+        'responder_person': str,
+        'shared_recovery': dict[str, Any],
+        'state': str,
+    },
+    total=False,
+)
+
 ExternalCA = TypedDict(
     'ExternalCA',
     {
         'id': str,
+        'issues': bool,
+        'last_answer': dict[str, Any],
         'name': str,
+        'reads_status': bool,
+        'renews': bool,
         'revoke_by': str,
+        'revokes': bool,
         'revokes_by_certificate': bool,
         'revokes_by_serial': bool,
         'revokes_managed_certificates': bool,
         'status': str,
         'type': str,
+    },
+    total=False,
+)
+
+ExternalCACheck = TypedDict(
+    'ExternalCACheck',
+    {
+        'checked_at': str,
+        'id': str,
+        'ok': bool,
+        'steps': list[dict[str, Any]],
     },
     total=False,
 )
@@ -8065,6 +10495,7 @@ ExternalCAIssueRequest = TypedDict(
     {
         'csr_pem': str,
         'dns_names': list[str],
+        'owner_id': str,
         'profile_name': str,
         'requested_ekus': list[str],
         'ttl_seconds': int,
@@ -8180,6 +10611,7 @@ FactoryBatch = TypedDict(
         'birth_ttl_seconds': int,
         'created_at': str,
         'created_by': str,
+        'created_by_person': str,
         'delegation_id': str,
         'device_attestation_roots_pem': list[str],
         'enrolled': int,
@@ -8201,6 +10633,7 @@ FactoryBatchDetail = TypedDict(
         'births': list[dict[str, Any]],
         'created_at': str,
         'created_by': str,
+        'created_by_person': str,
         'delegation_id': str,
         'device_attestation_roots_pem': list[str],
         'enrolled': int,
@@ -8311,8 +10744,10 @@ FirstIssuanceRetry = TypedDict(
 FirstIssuanceRetryRequest = TypedDict(
     'FirstIssuanceRetryRequest',
     {
+        'confirmed_certificate_sha256': str,
         'reason': str,
         'request_key': str,
+        'vault_refusal_sha256': str,
     },
     total=False,
 )
@@ -8364,17 +10799,31 @@ FleetReissuancePreview = TypedDict(
     'FleetReissuancePreview',
     {
         'affected_identity_ids': list[str],
+        'authorities_below': list[dict[str, Any]],
         'blockers': list[str],
         'candidate_trust_hosts': list[str],
         'candidate_trust_store_ids': list[str],
         'capability': str,
+        'cohorts': list[dict[str, Any]],
+        'compromised_ca': dict[str, Any],
+        'counts': dict[str, Any],
         'durable_writes': list[str],
         'effect_free': bool,
         'exact_trust_hosts': list[str],
         'exact_trust_store_ids': list[str],
+        'host_trust': list[dict[str, Any]],
+        'new_root_pem': str,
+        'next_sites_after': str,
+        'next_trusting_after': str,
+        'next_unmovable_after': str,
         'outside_calls': list[str],
         'ready': bool,
         'signer_calls': int,
+        'sites': list[dict[str, Any]],
+        'sites_left_for_later_runs': int,
+        'sites_per_run': int,
+        'trusting_hosts': list[str],
+        'unmovable_certificates': list[dict[str, Any]],
     },
     total=False,
 )
@@ -8382,12 +10831,20 @@ FleetReissuancePreview = TypedDict(
 FleetReissuanceRequest = TypedDict(
     'FleetReissuanceRequest',
     {
+        'accept_untrusted_hosts_reason': str,
         'cohorts': list[dict[str, Any]],
+        'confirm_groups': bool,
+        'first_identity_ids': list[str],
+        'group_by': str,
         'issuer_id': str,
         'mode': str,
         'reason': str,
         'replacement_authority_id': str,
         'rollback_ref': str,
+        'sites_after': str,
+        'trust_anchor_path': str,
+        'trusting_after': str,
+        'unmovable_after': str,
     },
     total=False,
 )
@@ -8396,9 +10853,12 @@ FleetReissuanceRun = TypedDict(
     'FleetReissuanceRun',
     {
         'affected_identity_ids': list[str],
+        'anchors': list[dict[str, Any]],
+        'awaiting_confirmation': str,
         'batch_count': int,
         'batch_size': int,
         'batches': list[dict[str, Any]],
+        'can_revoke_replaced': bool,
         'candidate_trust_hosts': list[str],
         'candidate_trust_store_ids': list[str],
         'connector': str,
@@ -8406,6 +10866,7 @@ FleetReissuanceRun = TypedDict(
         'connector_delivery_ids': list[str],
         'created_at': str,
         'created_by': str,
+        'created_by_person': str,
         'evidence_bundle': str,
         'evidence_bundle_format': str,
         'exact_trust_hosts': list[str],
@@ -8429,8 +10890,10 @@ FleetReissuanceRun = TypedDict(
         'replacement_identities': list[dict[str, Any]],
         'replacement_identity_ids': list[str],
         'revocation_publication': dict[str, Any],
+        'revocation_started': bool,
         'revoked_identity_ids': list[str],
         'rollback_refs': list[str],
+        'sites': list[dict[str, Any]],
         'status': str,
         'target': str,
         'tenant_id': str,
@@ -8444,6 +10907,45 @@ FleetReissuanceRunList = TypedDict(
     {
         'items': list[dict[str, Any]],
         'next_cursor': str,
+    },
+    total=False,
+)
+
+FleetReissuanceSite = TypedDict(
+    'FleetReissuanceSite',
+    {
+        'can_take_back': bool,
+        'cannot_take_back': str,
+        'group': str,
+        'identity_id': str,
+        'moved_at': str,
+        'name': str,
+        'revoked_at': str,
+        'service': str,
+        'state': str,
+        'taken_back_at': str,
+    },
+    total=False,
+)
+
+FleetReissuanceTakeBackRequest = TypedDict(
+    'FleetReissuanceTakeBackRequest',
+    {
+        'group': str,
+        'identity_ids': list[str],
+        'reason': str,
+        'rollback_ref': str,
+    },
+    total=False,
+)
+
+Governance = TypedDict(
+    'Governance',
+    {
+        'approvals_required': int,
+        'kinds': list[dict[str, Any]],
+        'mode': str,
+        'second_person': bool,
     },
     total=False,
 )
@@ -8578,6 +11080,7 @@ GraphResponse = TypedDict(
 GraphTrustStores = TypedDict(
     'GraphTrustStores',
     {
+        'anchors': list[dict[str, Any]],
         'candidate_host_count': int,
         'candidate_hosts': list[dict[str, Any]],
         'candidate_store_count': int,
@@ -8586,8 +11089,67 @@ GraphTrustStores = TypedDict(
         'host_count': int,
         'hosts': list[dict[str, Any]],
         'issuer': str,
+        'removed_anchors': list[dict[str, Any]],
         'store_count': int,
         'stores': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+HandOverItem = TypedDict(
+    'HandOverItem',
+    {
+        'certificate': dict[str, Any],
+        'destination': dict[str, Any],
+        'detail': str,
+        'handed_over_at': str,
+        'handed_to': str,
+        'identity_id': str,
+        'name': str,
+        'owner': dict[str, Any],
+        'result': str,
+        'state': str,
+    },
+    total=False,
+)
+
+HandedOverList = TypedDict(
+    'HandedOverList',
+    {
+        'items': list[dict[str, Any]],
+        'truncated': bool,
+    },
+    total=False,
+)
+
+HomeAttention = TypedDict(
+    'HomeAttention',
+    {
+        'agents_to_replace': list[dict[str, Any]],
+        'deliveries_failed': int,
+        'ended_served': dict[str, Any],
+        'installations_refused': list[dict[str, Any]],
+        'installations_unconfirmed': int,
+        'lapsed_sites': int,
+        'old_agents': dict[str, Any],
+        'owners_lapsed': int,
+        'ownership_lapse_stops_renewal': bool,
+        'refused_certificates': list[dict[str, Any]],
+        'renewals_failed': int,
+        'renewals_held': int,
+        'renewals_waiting': list[dict[str, Any]],
+        'revocation_lists_failed': int,
+        'revoked_served': int,
+        'rules_ending': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+HomeCount = TypedDict(
+    'HomeCount',
+    {
+        'count': int,
+        'first_ends_at': str,
     },
     total=False,
 )
@@ -8641,6 +11203,59 @@ HoneyTokenList = TypedDict(
     total=False,
 )
 
+HostDeliveryRetry = TypedDict(
+    'HostDeliveryRetry',
+    {
+        'attempt': int,
+        'fingerprint': str,
+        'identity_id': str,
+        'target_id': str,
+        'target_revision': str,
+    },
+    total=False,
+)
+
+HostDeliveryRetryAccepted = TypedDict(
+    'HostDeliveryRetryAccepted',
+    {
+        'receipt_id': str,
+        'retry': dict[str, Any],
+        'status': str,
+    },
+    total=False,
+)
+
+HostFileChange = TypedDict(
+    'HostFileChange',
+    {
+        'agent_id': str,
+        'certificate_id': str,
+        'connector': str,
+        'consequence': str,
+        'detected_at': str,
+        'difference': str,
+        'differences': list[str],
+        'fingerprint': str,
+        'host': str,
+        'id': str,
+        'key_file': bool,
+        'path': str,
+        'put_back': str,
+        'status': str,
+        'target': str,
+        'target_id': str,
+    },
+    total=False,
+)
+
+HostFileChangeList = TypedDict(
+    'HostFileChangeList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
 HostKeyAttestationPolicy = TypedDict(
     'HostKeyAttestationPolicy',
     {
@@ -8690,16 +11305,22 @@ Identity = TypedDict(
         'attributes': dict[str, Any],
         'created_at': str,
         'id': str,
+        'install_refusal': dict[str, Any],
+        'installation_check': dict[str, Any],
+        'installed_on': dict[str, Any],
         'inventory_state': str,
         'issuance_failure_code': str,
+        'issuance_failure_detail': str,
         'issuer_id': str,
         'kind': str,
         'name': str,
         'not_after': str,
         'not_before': str,
         'owner_id': str,
+        'renewal_blocked': str,
         'renewal_failure': dict[str, Any],
         'renewal_paused': list[dict[str, Any]],
+        'replaced_by_identity_id': str,
         'status': str,
         'tenant_id': str,
         'terminal_pending': bool,
@@ -8741,6 +11362,7 @@ IdentityApplicationView = TypedDict(
         'defaults': dict[str, Any],
         'destination': dict[str, Any],
         'enrollment': dict[str, Any],
+        'host_pool': dict[str, Any],
         'identity': dict[str, Any],
         'inventory_state': str,
         'issuer': dict[str, Any],
@@ -8749,6 +11371,39 @@ IdentityApplicationView = TypedDict(
         'renewal': dict[str, Any],
         'review_plan': list[dict[str, Any]],
         'served': dict[str, Any],
+    },
+    total=False,
+)
+
+IdentityCloseItem = TypedDict(
+    'IdentityCloseItem',
+    {
+        'detail': str,
+        'identity_id': str,
+        'name': str,
+        'result': str,
+        'state': str,
+        'steps': list[str],
+        'yours': list[str],
+    },
+    total=False,
+)
+
+IdentityCloseRequest = TypedDict(
+    'IdentityCloseRequest',
+    {
+        'identity_ids': list[str],
+        'preview': bool,
+    },
+    total=False,
+)
+
+IdentityCloseResult = TypedDict(
+    'IdentityCloseResult',
+    {
+        'approval_required': bool,
+        'items': list[dict[str, Any]],
+        'preview': bool,
     },
     total=False,
 )
@@ -8772,6 +11427,26 @@ IdentityDeploymentEvidence = TypedDict(
     total=False,
 )
 
+IdentityHandOverRequest = TypedDict(
+    'IdentityHandOverRequest',
+    {
+        'handed_to': str,
+        'identity_ids': list[str],
+        'preview': bool,
+    },
+    total=False,
+)
+
+IdentityHandOverResult = TypedDict(
+    'IdentityHandOverResult',
+    {
+        'approval_required': bool,
+        'items': list[dict[str, Any]],
+        'preview': bool,
+    },
+    total=False,
+)
+
 IdentityIssuanceResult = TypedDict(
     'IdentityIssuanceResult',
     {
@@ -8779,6 +11454,8 @@ IdentityIssuanceResult = TypedDict(
         'certificate_pem': str,
         'delivery': dict[str, Any],
         'identity_id': str,
+        'issuance_failure_code': str,
+        'issuance_failure_detail': str,
         'request_key': str,
         'retry': dict[str, Any],
         'state': str,
@@ -8792,6 +11469,33 @@ IdentityList = TypedDict(
         'items': list[dict[str, Any]],
         'next_cursor': str,
         'summary': dict[str, Any],
+    },
+    total=False,
+)
+
+IdentityProfileRequest = TypedDict(
+    'IdentityProfileRequest',
+    {
+        'preview': bool,
+        'profile_name': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+IdentityProfileResult = TypedDict(
+    'IdentityProfileResult',
+    {
+        'approval_required': bool,
+        'change_approval_required': bool,
+        'changed': bool,
+        'effective_ttl_seconds': int,
+        'identity_id': str,
+        'name': str,
+        'preview': bool,
+        'previous_profile_name': str,
+        'profile_name': str,
+        'steps': list[str],
     },
     total=False,
 )
@@ -8844,10 +11548,29 @@ IdentityStatusSummary = TypedDict(
     total=False,
 )
 
+IdentityTakeBackRequest = TypedDict(
+    'IdentityTakeBackRequest',
+    {
+        'identity_ids': list[str],
+        'preview': bool,
+    },
+    total=False,
+)
+
+IdentityTakeBackResult = TypedDict(
+    'IdentityTakeBackResult',
+    {
+        'items': list[dict[str, Any]],
+        'preview': bool,
+    },
+    total=False,
+)
+
 IdentityTransitionPreview = TypedDict(
     'IdentityTransitionPreview',
     {
         'capability': str,
+        'effective_ttl_seconds': int,
         'event_type': str,
         'execution_external_effects': list[str],
         'execution_writes': list[str],
@@ -8857,7 +11580,11 @@ IdentityTransitionPreview = TypedDict(
         'identity_id': str,
         'identity_kind': str,
         'identity_name': str,
+        'key_plan': dict[str, Any],
         'keygen_refused': bool,
+        'lifetime_reason': str,
+        'no_notification_channel': bool,
+        'observed_status': str,
         'owner_id': str,
         'owner_name': str,
         'prerequisites': list[str],
@@ -8867,8 +11594,10 @@ IdentityTransitionPreview = TypedDict(
         'profile_refused': bool,
         'ready': bool,
         'request_fingerprint': str,
+        'requested_ttl_seconds': int,
         'required_permission': str,
         'selected_renewal': dict[str, Any],
+        'served_certificate_id': str,
         'side_effect': bool,
         'side_effect_destination': str,
         'to': str,
@@ -8892,10 +11621,36 @@ IncidentClosure = TypedDict(
     {
         'closed_at': str,
         'closed_by': str,
+        'closed_by_person': str,
         'incident_id': str,
         'resolution': str,
         'servicenow': str,
         'servicenow_error': str,
+    },
+    total=False,
+)
+
+IncidentDecision = TypedDict(
+    'IncidentDecision',
+    {
+        'action': str,
+        'at': str,
+        'decided_by': str,
+        'decided_by_person': str,
+        'event': str,
+        'event_id': str,
+        'section': str,
+        'subject': str,
+        'subject_person': str,
+    },
+    total=False,
+)
+
+IncidentDeclareRequest = TypedDict(
+    'IncidentDeclareRequest',
+    {
+        'reason': str,
+        'title': str,
     },
     total=False,
 )
@@ -8909,6 +11664,7 @@ IncidentExecution = TypedDict(
         'connector_delivery_id': str,
         'created_at': str,
         'created_by': str,
+        'created_by_person': str,
         'evidence_bundle': str,
         'evidence_bundle_format': str,
         'failed_targets': list[str],
@@ -8949,6 +11705,124 @@ IncidentExecutionRequest = TypedDict(
     total=False,
 )
 
+IncidentRecord = TypedDict(
+    'IncidentRecord',
+    {
+        'close_note': str,
+        'closed_at': str,
+        'closed_by': str,
+        'closed_by_person': str,
+        'covers': list[dict[str, Any]],
+        'covers_count': int,
+        'declared_at': str,
+        'declared_by': str,
+        'declared_by_person': str,
+        'id': str,
+        'last_act_at': str,
+        'left_open': list[dict[str, Any]],
+        'reason': str,
+        'remaining': list[dict[str, Any]],
+        'source': str,
+        'state': str,
+        'title': str,
+    },
+    total=False,
+)
+
+IncidentRecordCloseRequest = TypedDict(
+    'IncidentRecordCloseRequest',
+    {
+        'note': str,
+    },
+    total=False,
+)
+
+IncidentRecordList = TypedDict(
+    'IncidentRecordList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+InstallationCheck = TypedDict(
+    'InstallationCheck',
+    {
+        'agent_id': str,
+        'certificate_id': str,
+        'check_id': str,
+        'connector': str,
+        'evidence_digest': str,
+        'explanation': str,
+        'failure_code': str,
+        'fingerprint': str,
+        'identity_id': str,
+        'managed_renewal': bool,
+        'next_step': str,
+        'observed_at': str,
+        'renewal_key': str,
+        'requested_at': str,
+        'requested_by': str,
+        'requested_by_person': str,
+        'server_name': str,
+        'status': str,
+        'target_id': str,
+        'target_revision': str,
+        'verify_address': str,
+    },
+    total=False,
+)
+
+InstallationCheckPreview = TypedDict(
+    'InstallationCheckPreview',
+    {
+        'agent_id': str,
+        'certificate_id': str,
+        'checks': list[str],
+        'connector': str,
+        'current': dict[str, Any],
+        'fingerprint': str,
+        'identity_id': str,
+        'identity_name': str,
+        'identity_status': str,
+        'issuer': str,
+        'key_origin': str,
+        'not_after': str,
+        'ready': bool,
+        'reasons': list[str],
+        'renewal_key': str,
+        'renewal_key_options': list[dict[str, Any]],
+        'review_sha256': str,
+        'serial': str,
+        'server_name': str,
+        'target_id': str,
+        'target_name': str,
+        'target_revision': str,
+        'verify_address': str,
+    },
+    total=False,
+)
+
+InstallationCheckRequest = TypedDict(
+    'InstallationCheckRequest',
+    {
+        'renewal_key': str,
+        'review_sha256': str,
+        'target_id': str,
+    },
+    total=False,
+)
+
+InstallationRenewalKeyOption = TypedDict(
+    'InstallationRenewalKeyOption',
+    {
+        'consequence': str,
+        'label': str,
+        'value': str,
+    },
+    total=False,
+)
+
 IssuanceDecisionInput = TypedDict(
     'IssuanceDecisionInput',
     {
@@ -8977,29 +11851,43 @@ IssuanceRegion = TypedDict(
 IssuanceRequest = TypedDict(
     'IssuanceRequest',
     {
+        'certificate_id': str,
         'created_at': str,
         'csr_identifiers': dict[str, Any],
         'csr_supplied': bool,
         'decided_at': str,
         'decided_by': str,
+        'decided_by_person': str,
         'decision_reason': str,
         'expires_at': str,
         'id': str,
         'identity_id': str,
+        'issuance_failure_code': str,
+        'issuance_failure_detail': str,
+        'issuance_status': str,
+        'issue_approvals': int,
+        'issue_approvals_required': int,
+        'issue_covered_by': dict[str, Any],
         'issued_at': str,
         'issued_by': str,
+        'issued_by_person': str,
         'issuer': dict[str, Any],
         'justification': str,
         'origin': str,
         'owner_id': str,
         'profile': str,
+        'profile_inactive': bool,
+        'profile_limited_ttl_seconds': int,
         'requested_ttl_seconds': int,
         'requester': str,
+        'requester_person': str,
         'sole_operator': bool,
         'status': str,
         'subject': str,
+        'subject_person': str,
         'tenant_id': str,
         'ticket_ref': str,
+        'vault_audit_reference': str,
     },
     total=False,
 )
@@ -9060,6 +11948,7 @@ IssuanceRequestList = TypedDict(
         'guidance': str,
         'items': list[dict[str, Any]],
         'open': int,
+        'total': int,
     },
     total=False,
 )
@@ -9086,18 +11975,24 @@ IssuanceRequestPreview = TypedDict(
         'issuance_permissions': list[str],
         'issuer': dict[str, Any],
         'key_origin': str,
+        'lifetime_reason': str,
         'owner_id': str,
         'owner_kind': str,
         'owner_name': str,
         'preview_external_effects': list[str],
         'preview_writes': list[str],
         'profile': str,
+        'profile_limited_ttl_seconds': int,
         'profile_name': str,
         'profile_version': int,
+        'protected_by': str,
         'ready': bool,
+        'requested_ttl_seconds': int,
         'requester': str,
+        'requester_person': str,
         'steps': list[str],
         'subject': str,
+        'subject_person': str,
         'submission_effects': list[str],
         'warnings': list[str],
     },
@@ -9159,6 +12054,102 @@ IssuerList = TypedDict(
     total=False,
 )
 
+IssuerMove = TypedDict(
+    'IssuerMove',
+    {
+        'authority': str,
+        'can_continue': bool,
+        'created_at': str,
+        'created_by': str,
+        'created_by_person': str,
+        'id': str,
+        'issuer_name': str,
+        'sites': list[dict[str, Any]],
+        'way_back': str,
+    },
+    total=False,
+)
+
+IssuerMoveActionRequest = TypedDict(
+    'IssuerMoveActionRequest',
+    {
+        'reason': str,
+        'sites': list[int],
+    },
+    total=False,
+)
+
+IssuerMoveLeftovers = TypedDict(
+    'IssuerMoveLeftovers',
+    {
+        'certificates': list[dict[str, Any]],
+        'digest': str,
+        'refused': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+IssuerMoveList = TypedDict(
+    'IssuerMoveList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+IssuerMovePreview = TypedDict(
+    'IssuerMovePreview',
+    {
+        'authority': str,
+        'blocked': int,
+        'digest': str,
+        'issuer_name': str,
+        'items': list[dict[str, Any]],
+        'movable': int,
+        'selected': int,
+        'total': int,
+        'truncated': bool,
+    },
+    total=False,
+)
+
+IssuerMoveRequest = TypedDict(
+    'IssuerMoveRequest',
+    {
+        'authority_id': str,
+        'connector': str,
+        'distrust_entry': str,
+        'host_profile': str,
+        'issuer': str,
+        'owner_id': str,
+        'preview_digest': str,
+        'profile_name': str,
+        'reason': str,
+        'sites': list[dict[str, Any]],
+        'subject_key_algorithm': str,
+        'to_issuer': dict[str, Any],
+    },
+    total=False,
+)
+
+IssuerMoveRevokeRequest = TypedDict(
+    'IssuerMoveRevokeRequest',
+    {
+        'digest': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+IssuerMoveRevokeResult = TypedDict(
+    'IssuerMoveRevokeResult',
+    {
+        'note': str,
+        'results': list[dict[str, Any]],
+    },
+    total=False,
+)
+
 IssuerRequest = TypedDict(
     'IssuerRequest',
     {
@@ -9167,6 +12158,19 @@ IssuerRequest = TypedDict(
         'kind': str,
         'name': str,
         'public_key': str,
+    },
+    total=False,
+)
+
+IssuerSiteList = TypedDict(
+    'IssuerSiteList',
+    {
+        'authority': str,
+        'issuer_name': str,
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+        'total': int,
+        'truncated': bool,
     },
     total=False,
 )
@@ -9344,6 +12348,7 @@ KeyVaultDisable = TypedDict(
         'reason': str,
         'requested_at': str,
         'requested_by': str,
+        'requested_by_person': str,
         'resource_id': str,
         'revoked': bool,
         'status': str,
@@ -9400,6 +12405,7 @@ KubernetesCSRSupport = TypedDict(
         'last_sync': str,
         'objects': list[dict[str, Any]],
         'rbac_rules': list[dict[str, Any]],
+        'reason': str,
         'recommended_next_actions': list[str],
         'residuals': list[str],
         'resource': str,
@@ -9430,6 +12436,7 @@ KubernetesCertManagerRequests = TypedDict(
         'generated_at': str,
         'last_sync': str,
         'objects': list[dict[str, Any]],
+        'reason': str,
         'served': bool,
         'summary': dict[str, Any],
     },
@@ -9449,6 +12456,22 @@ KubernetesCertificateProvenance = TypedDict(
         'report_id': str,
         'request_name': str,
         'request_uid': str,
+        'source': str,
+    },
+    total=False,
+)
+
+KubernetesCertificates = TypedDict(
+    'KubernetesCertificates',
+    {
+        'capability': str,
+        'controllers': list[dict[str, Any]],
+        'generated_at': str,
+        'last_sync': str,
+        'objects': list[dict[str, Any]],
+        'reason': str,
+        'served': bool,
+        'summary': dict[str, Any],
     },
     total=False,
 )
@@ -9473,6 +12496,7 @@ KubernetesDecoy = TypedDict(
         'trigger_method': str,
         'trigger_path': str,
         'trigger_subject': str,
+        'trigger_subject_person': str,
         'triggered_at': str,
     },
     total=False,
@@ -9522,6 +12546,7 @@ KubernetesDecoyRegistration = TypedDict(
         'trigger_method': str,
         'trigger_path': str,
         'trigger_subject': str,
+        'trigger_subject_person': str,
         'triggered_at': str,
     },
     total=False,
@@ -9541,6 +12566,7 @@ KubernetesPostureController = TypedDict(
         'reconcile_complete': bool,
         'report_id': str,
         'stale': bool,
+        'total': int,
     },
     total=False,
 )
@@ -9624,6 +12650,7 @@ KubernetesTrustBundleDistribution = TypedDict(
         'last_sync': str,
         'objects': list[dict[str, Any]],
         'rbac_rules': list[dict[str, Any]],
+        'reason': str,
         'recommended_next_actions': list[str],
         'residuals': list[str],
         'resource': str,
@@ -9711,12 +12738,18 @@ LifecycleAutomationItem = TypedDict(
         'identity_status': str,
         'latest_run_id': str,
         'latest_run_status': str,
+        'next_attempt_at': str,
         'not_after': str,
         'owner_id': str,
         'owner_name': str,
+        'planned_renewal_at': str,
+        'planned_renewal_because': str,
         'reason': str,
         'renewal_source': str,
         'rollback_ref': str,
+        'rule_ends_at': str,
+        'rule_ends_before_renewal': bool,
+        'rule_name': str,
     },
     total=False,
 )
@@ -9761,7 +12794,9 @@ LifecycleAutomationScheduler = TypedDict(
 LifecycleAutomationSummary = TypedDict(
     'LifecycleAutomationSummary',
     {
+        'deliveries_failed': int,
         'due_now': int,
+        'installations_unconfirmed': int,
         'monitored': int,
         'outbox_failed': int,
         'outbox_pending': int,
@@ -9796,7 +12831,7 @@ MCPFinding = TypedDict(
         'evidence_ids': list[str],
         'finding_id': str,
         'kind': str,
-        'observed_at': str,
+        'observed_at': Any,
         'source': str,
         'summary': str,
     },
@@ -9807,9 +12842,12 @@ MCPToolCall = TypedDict(
     'MCPToolCall',
     {
         'authority_id': str,
+        'body': dict[str, Any],
         'csr_pem': str,
         'identity_id': str,
+        'path_params': dict[str, Any],
         'previous_serial': str,
+        'query': dict[str, Any],
         'reason': str,
         'subject': str,
         'ttl_seconds': int,
@@ -9823,9 +12861,13 @@ MCPToolList = TypedDict(
         'descriptions': dict[str, Any],
         'identity': str,
         'impact': dict[str, Any],
+        'input_schemas': dict[str, Any],
         'read_only': bool,
         'result_schema': dict[str, Any],
+        'set': str,
         'tools': list[str],
+        'total': int,
+        'truncated': bool,
     },
     total=False,
 )
@@ -9839,6 +12881,7 @@ MCPToolResult = TypedDict(
         'findings': list[dict[str, Any]],
         'generated_at': str,
         'identity_id': str,
+        'next_cursor': str,
         'not_after': str,
         'outcome': str,
         'schema': str,
@@ -9865,6 +12908,7 @@ MDMCheckIn = TypedDict(
         'queued_at': str,
         'reason': str,
         'requested_by': str,
+        'requested_by_person': str,
         'status': str,
     },
     total=False,
@@ -9925,6 +12969,7 @@ MDMCheckInWave = TypedDict(
         'queued_at': str,
         'reason': str,
         'requested_by': str,
+        'requested_by_person': str,
     },
     total=False,
 )
@@ -9994,10 +13039,12 @@ MDMDevice = TypedDict(
 MDMDeviceList = TypedDict(
     'MDMDeviceList',
     {
+        'counts_complete': bool,
         'failed': int,
         'guidance': str,
         'items': list[dict[str, Any]],
         'renewal_at_risk': int,
+        'total': int,
         'unobserved': int,
     },
     total=False,
@@ -10036,6 +13083,7 @@ MDMPollSchedule = TypedDict(
         'base_url': str,
         'client_credentials': dict[str, Any],
         'configured': bool,
+        'edit_revision': str,
         'enabled': bool,
         'execution': str,
         'filter': str,
@@ -10058,6 +13106,7 @@ MDMPollScheduleInput = TypedDict(
     {
         'base_url': str,
         'client_credentials': dict[str, Any],
+        'edit_revision': str,
         'enabled': bool,
         'execution': str,
         'filter': str,
@@ -10116,6 +13165,7 @@ MDMSCEPPolicy = TypedDict(
         'challenge_mode': str,
         'challenge_path': str,
         'created_at': str,
+        'edit_revision': str,
         'enabled': bool,
         'expected_audience': str,
         'id': str,
@@ -10175,6 +13225,7 @@ MDMSCEPPolicyRequest = TypedDict(
     {
         'challenge_credential_ref': str,
         'challenge_mode': str,
+        'edit_revision': str,
         'enabled': bool,
         'expected_audience': str,
         'name': str,
@@ -10235,7 +13286,10 @@ MachineAuthMethod = TypedDict(
         'allowed_projects': list[str],
         'allowed_service_accounts': list[str],
         'audience': str,
+        'bound_claims': dict[str, Any],
+        'bound_subjects': list[str],
         'disabled': bool,
+        'exchange_audiences': list[dict[str, Any]],
         'exchange_uses': int,
         'issuer': str,
         'jwks_configured': bool,
@@ -10338,6 +13392,7 @@ MachineLoginResponse = TypedDict(
         'expires_at': str,
         'method': str,
         'principal': str,
+        'principal_person': str,
         'replaced': bool,
         'scopes': list[str],
         'session_id': str,
@@ -10354,9 +13409,12 @@ MachineSession = TypedDict(
         'issued_at': str,
         'method': str,
         'principal': str,
+        'principal_person': str,
         'revoked_at': str,
         'revoked_by': str,
+        'revoked_by_person': str,
         'scopes': list[str],
+        'session_id': str,
         'status': str,
     },
     total=False,
@@ -10402,6 +13460,7 @@ ManagedKeyApproval = TypedDict(
         'action': str,
         'approvals': int,
         'approver': str,
+        'approver_person': str,
         'resource': str,
     },
     total=False,
@@ -10539,6 +13598,7 @@ ManagedKeyRecord = TypedDict(
     'ManagedKeyRecord',
     {
         'algorithm': str,
+        'compromised': bool,
         'created_at': str,
         'custody_checked_at': str,
         'custody_status': str,
@@ -10580,6 +13640,8 @@ ManagedOfferingStatus = TypedDict(
         'served': bool,
         'tenant_band': int,
         'tier': str,
+        'waiting_provider_work': int,
+        'waiting_provider_work_note': str,
     },
     total=False,
 )
@@ -10596,6 +13658,7 @@ ManagedTenant = TypedDict(
         'plan': str,
         'provider_tenant_id': str,
         'provisioned_by': str,
+        'provisioned_by_person': str,
         'region': str,
         'slo_tier': str,
         'support_tier': str,
@@ -10607,6 +13670,7 @@ ManagedTenant = TypedDict(
 ManagedTenantProvisionRequest = TypedDict(
     'ManagedTenantProvisionRequest',
     {
+        'allow_unassigned_names': bool,
         'data_residency': str,
         'name': str,
         'plan': str,
@@ -10623,6 +13687,7 @@ Member = TypedDict(
     {
         'created_at': str,
         'display_name': str,
+        'edit_revision': str,
         'email': str,
         'last_sign_in_at': str,
         'last_sign_in_network': str,
@@ -10630,6 +13695,7 @@ Member = TypedDict(
         'offboard_reason': str,
         'offboarded_at': str,
         'offboarded_by': str,
+        'offboarded_by_person': str,
         'roles': list[str],
         'scim_identity': dict[str, Any],
         'source': str,
@@ -10650,11 +13716,23 @@ MemberList = TypedDict(
     total=False,
 )
 
+MemberProfileRequest = TypedDict(
+    'MemberProfileRequest',
+    {
+        'display_name': str,
+        'edit_revision': str,
+        'email': str,
+    },
+    total=False,
+)
+
 MemberRequest = TypedDict(
     'MemberRequest',
     {
         'display_name': str,
+        'edit_revision': str,
         'email': str,
+        'reason': str,
         'roles': list[str],
         'scim_identity': dict[str, Any],
         'source': str,
@@ -10673,6 +13751,7 @@ MigrationApprovalUse = TypedDict(
         'reason': str,
         'request_id': str,
         'requester': str,
+        'requester_person': str,
         'required_approvals': int,
         'resource_id': str,
         'resource_kind': str,
@@ -10685,7 +13764,11 @@ MigrationApprovalUse = TypedDict(
 MigrationAssessRequest = TypedDict(
     'MigrationAssessRequest',
     {
+        'member_bindings': list[dict[str, Any]],
         'min_trust_percent': int,
+        'new_authority_id': str,
+        'new_external_ca_id': str,
+        'new_trust_anchor_pem': str,
         'plan_id': str,
         'require_full_trust': bool,
         'revoke_predecessors': bool,
@@ -10712,9 +13795,11 @@ MigrationAssessment = TypedDict(
         'guidance': str,
         'members': int,
         'migratable': int,
+        'needs': list[dict[str, Any]],
         'plan_id': str,
         'predecessors': list[dict[str, Any]],
         'revoke_predecessors': bool,
+        'trust_held': list[dict[str, Any]],
         'unknowns': list[dict[str, Any]],
         'waves': list[dict[str, Any]],
     },
@@ -10748,6 +13833,7 @@ MigrationMemberBinding = TypedDict(
         'predecessor_certificate_id': str,
         'predecessor_external_ca_id': str,
         'predecessor_fingerprint': str,
+        'predecessor_not_after': str,
         'predecessor_source': str,
         'required_agent_id': str,
         'subject_common_name': str,
@@ -10760,6 +13846,7 @@ MigrationMemberBinding = TypedDict(
         'target_config': dict[str, Any],
         'target_id': str,
         'target_revision': str,
+        'trust_already_held': str,
         'trust_anchor_fingerprint': str,
         'trust_anchor_path': str,
         'trust_anchor_pem': str,
@@ -10809,6 +13896,8 @@ MigrationRun = TypedDict(
     'MigrationRun',
     {
         'approval': dict[str, Any],
+        'awaiting_confirmation': str,
+        'end_reason': str,
         'halt_reason': str,
         'id': str,
         'observed_traffic_window_seconds': int,
@@ -10817,9 +13906,12 @@ MigrationRun = TypedDict(
         'require_observed_traffic': bool,
         'revoke_predecessors': bool,
         'rollback_attempt': int,
+        'rollback_preview': dict[str, Any],
         'rollback_stage': str,
         'rollback_wave_id': str,
         'status': str,
+        'take_back': list[str],
+        'waiting': list[dict[str, Any]],
         'waves': list[dict[str, Any]],
     },
     total=False,
@@ -10838,6 +13930,7 @@ MigrationRunList = TypedDict(
     {
         'items': list[dict[str, Any]],
         'next_cursor': str,
+        'summary': dict[str, Any],
     },
     total=False,
 )
@@ -10847,13 +13940,20 @@ MigrationRunMember = TypedDict(
     {
         'attempt': int,
         'binding': dict[str, Any],
+        'generation': int,
         'identity_id': str,
+        'kept_successor': str,
+        'kept_trust': bool,
         'live_verified_at': str,
         'revocation_verdict': str,
+        'revoked_at': str,
         'rollback_successor_verdict': str,
         'rollback_trust_verdict': str,
         'successor_verdict': str,
+        'taken_back': bool,
+        'taken_back_at': str,
         'traffic_verdict': str,
+        'trust_unchanged': bool,
         'trust_verdict': str,
     },
     total=False,
@@ -10874,6 +13974,8 @@ MigrationRunStartPending = TypedDict(
     {
         'approval_disposition': str,
         'approval_request_id': str,
+        'approval_status': str,
+        'code': str,
         'detail': str,
         'intent_digest': str,
         'required_approvals': int,
@@ -10900,6 +14002,7 @@ MigrationRunStartRequest = TypedDict(
 MigrationRunStartWave = TypedDict(
     'MigrationRunStartWave',
     {
+        'confirm': bool,
         'id': str,
         'members': list[dict[str, Any]],
         'ordinal': int,
@@ -10910,6 +14013,7 @@ MigrationRunStartWave = TypedDict(
 MigrationRunWave = TypedDict(
     'MigrationRunWave',
     {
+        'confirm': bool,
         'halt_reason': str,
         'id': str,
         'members': list[dict[str, Any]],
@@ -11228,11 +14332,17 @@ NHIExposureSummary = TypedDict(
 NHIInventory = TypedDict(
     'NHIInventory',
     {
+        'complete': bool,
         'coverage': list[str],
         'generated_at': str,
         'items': list[dict[str, Any]],
+        'items_total': int,
+        'notice': str,
         'record_summary': dict[str, Any],
         'summary': dict[str, Any],
+        'truncated_sources': list[str],
+        'without_owner_by_kind': dict[str, Any],
+        'without_owner_scope': str,
     },
     total=False,
 )
@@ -11240,12 +14350,17 @@ NHIInventory = TypedDict(
 NHIInventoryItem = TypedDict(
     'NHIInventoryItem',
     {
+        'also_found': list[dict[str, Any]],
         'created_at': str,
         'discovered_at': str,
         'display_name': str,
+        'ends_by': str,
         'fingerprint': str,
         'id': str,
         'kind': str,
+        'last_used': str,
+        'last_used_at': str,
+        'may': list[str],
         'metadata': dict[str, Any],
         'not_after': str,
         'not_before': str,
@@ -11469,9 +14584,12 @@ NHIReviewCampaign = TypedDict(
         'name': str,
         'pending_count': int,
         'requested_by': str,
+        'requested_by_person': str,
         'reviewer_subject': str,
+        'reviewer_subject_person': str,
         'revoked_count': int,
         'scope': str,
+        'sole_operator': bool,
         'status': str,
         'tenant_id': str,
         'updated_at': str,
@@ -11496,6 +14614,7 @@ NHIReviewCampaignStartRequest = TypedDict(
         'name': str,
         'reviewer_subject': str,
         'scope': str,
+        'single_operator': bool,
     },
     total=False,
 )
@@ -11519,6 +14638,7 @@ NHIReviewGenerateRequest = TypedDict(
         'name': str,
         'older_than_days': int,
         'reviewer_subject': str,
+        'single_operator': bool,
         'source': str,
         'target': str,
     },
@@ -11543,6 +14663,7 @@ NHIReviewItem = TypedDict(
         'created_at': str,
         'decided_at': str,
         'decision_by': str,
+        'decision_by_person': str,
         'decision_evidence_refs': list[str],
         'decision_reason': str,
         'display_name': str,
@@ -11704,6 +14825,7 @@ NHIStaleHandoffResult = TypedDict(
     {
         'assigned_at': str,
         'assigned_by': str,
+        'assigned_by_person': str,
         'items': list[dict[str, Any]],
         'notice_queued': bool,
         'owner_id': str,
@@ -11848,9 +14970,11 @@ NHIStaticThresholds = TypedDict(
 Notification = TypedDict(
     'Notification',
     {
+        'approval': dict[str, Any],
         'attempts': int,
         'certificate_fingerprint': str,
         'certificate_id': str,
+        'certificate_renewed': bool,
         'created_at': str,
         'delivered_at': str,
         'deliveries': list[dict[str, Any]],
@@ -11859,6 +14983,10 @@ Notification = TypedDict(
         'destination': str,
         'detail': str,
         'escalation_recipients': list[dict[str, Any]],
+        'failure_channel': str,
+        'failure_detail': str,
+        'failure_target': str,
+        'has_retry_history': bool,
         'id': str,
         'idempotency_key': str,
         'identity_id': str,
@@ -11870,16 +14998,20 @@ Notification = TypedDict(
         'owner_id': str,
         'owner_name': str,
         'read_at': str,
+        'recovered': bool,
         'renewal_attempt': int,
         'renewal_job_id': int,
+        'response': dict[str, Any],
         'rotation_run_id': str,
         'routing_policy_id': str,
         'serial': str,
         'severity': str,
+        'site_closed': bool,
         'status': str,
         'subject': str,
         'tenant_id': str,
         'threshold_days': int,
+        'waiting_for_channel': bool,
     },
     total=False,
 )
@@ -11892,13 +15024,17 @@ NotificationChannel = TypedDict(
         'configured': bool,
         'credential_ref': str,
         'delivery': str,
+        'delivery_problem': dict[str, Any],
         'description': str,
+        'edit_revision': str,
         'enabled': bool,
         'endpoint_configured': bool,
         'id': str,
         'label': str,
         'secret_handling': str,
+        'server_fallback_configured': bool,
         'source': str,
+        'updated_at': str,
     },
     total=False,
 )
@@ -11907,7 +15043,7 @@ NotificationChannelList = TypedDict(
     'NotificationChannelList',
     {
         'items': list[dict[str, Any]],
-        'next_cursor': str,
+        'links_work': bool,
     },
     total=False,
 )
@@ -11917,6 +15053,7 @@ NotificationChannelRequest = TypedDict(
     {
         'channel_type': str,
         'credential_ref': str,
+        'edit_revision': str,
         'enabled': bool,
         'endpoint_url': str,
         'id': str,
@@ -11983,6 +15120,7 @@ NotificationList = TypedDict(
     {
         'items': list[dict[str, Any]],
         'next_cursor': str,
+        'next_reply': dict[str, Any],
     },
     total=False,
 )
@@ -11996,6 +15134,7 @@ NotificationRoutingPolicy = TypedDict(
         'digest_interval_seconds': int,
         'digest_preview': dict[str, Any],
         'digest_timezone': str,
+        'edit_revision': str,
         'id': str,
         'name': str,
         'owner_email': str,
@@ -12055,6 +15194,7 @@ NotificationRoutingPolicyRequest = TypedDict(
         'default_channels': list[str],
         'digest_interval_seconds': int,
         'digest_timezone': str,
+        'edit_revision': str,
         'id': str,
         'name': str,
         'owner_email': str,
@@ -12093,6 +15233,7 @@ OAuthProviderActionResult = TypedDict(
         'app_id': str,
         'finding_id': str,
         'principal': str,
+        'principal_person': str,
         'provider': str,
         'request_id': str,
         'status': str,
@@ -12139,6 +15280,7 @@ OIDCTenantMapping = TypedDict(
         'group': str,
         'roles': list[str],
         'subject': str,
+        'subject_person': str,
         'tenant_id': str,
     },
     total=False,
@@ -12194,6 +15336,7 @@ Observer = TypedDict(
     {
         'created_at': str,
         'credential_ref': str,
+        'edit_revision': str,
         'enabled': bool,
         'events_url': str,
         'id': str,
@@ -12215,6 +15358,7 @@ ObserverRequest = TypedDict(
     'ObserverRequest',
     {
         'credential_ref': str,
+        'edit_revision': str,
         'enabled': bool,
         'events_url': str,
         'name': str,
@@ -12233,6 +15377,7 @@ OffboardMemberRequest = TypedDict(
 OffboardMemberResponse = TypedDict(
     'OffboardMemberResponse',
     {
+        'ended': dict[str, Any],
         'member': dict[str, Any],
         'revoked_token_count': int,
         'rotation_evidence': str,
@@ -12303,6 +15448,138 @@ OperationsDashboard = TypedDict(
     total=False,
 )
 
+OrderedRollout = TypedDict(
+    'OrderedRollout',
+    {
+        'created_at': str,
+        'held_why': str,
+        'id': str,
+        'identity_id': str,
+        'name': str,
+        'not_ready': list[str],
+        'open_run_id': str,
+        'order': dict[str, Any],
+        'revision': int,
+        'statement': list[str],
+        'status': str,
+        'updated_at': str,
+    },
+    total=False,
+)
+
+OrderedRolloutActRequest = TypedDict(
+    'OrderedRolloutActRequest',
+    {
+        'destination_id': str,
+        'reason': str,
+        'sequence': int,
+        'unit_id': str,
+    },
+    total=False,
+)
+
+OrderedRolloutEndRequest = TypedDict(
+    'OrderedRolloutEndRequest',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
+OrderedRolloutList = TypedDict(
+    'OrderedRolloutList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+OrderedRolloutPreview = TypedDict(
+    'OrderedRolloutPreview',
+    {
+        'host_permissions': list[dict[str, Any]],
+        'not_ready': list[str],
+        'order': dict[str, Any],
+        'statement': list[str],
+    },
+    total=False,
+)
+
+OrderedRolloutRecord = TypedDict(
+    'OrderedRolloutRecord',
+    {
+        'record': dict[str, Any],
+        'signature': str,
+    },
+    total=False,
+)
+
+OrderedRolloutRequest = TypedDict(
+    'OrderedRolloutRequest',
+    {
+        'compromise_overlap_minutes': int,
+        'identity_id': str,
+        'key_home': str,
+        'name': str,
+        'observe': dict[str, Any],
+        'overlap_hours': int,
+        'reason': str,
+        'revision': int,
+        'revoke_old': bool,
+        'stages': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+OrderedRolloutRun = TypedDict(
+    'OrderedRolloutRun',
+    {
+        'changed_at': str,
+        'compromise': bool,
+        'destinations': list[dict[str, Any]],
+        'ended_at': str,
+        'id': str,
+        'identity_id': str,
+        'key_copies': list[dict[str, Any]],
+        'left_out': list[dict[str, Any]],
+        'new_fingerprint': str,
+        'next': str,
+        'old_fingerprint': str,
+        'overlap_until': str,
+        'probe': dict[str, Any],
+        'revision': int,
+        'rollout_id': str,
+        'sequence': int,
+        'started_at': str,
+        'status': str,
+        'step': str,
+        'traffic': str,
+        'trigger': str,
+        'units': list[dict[str, Any]],
+        'waiting': list[dict[str, Any]],
+        'why': str,
+    },
+    total=False,
+)
+
+OrderedRolloutRunList = TypedDict(
+    'OrderedRolloutRunList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+OrderedRolloutStartRequest = TypedDict(
+    'OrderedRolloutStartRequest',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
 OutboxCircuit = TypedDict(
     'OutboxCircuit',
     {
@@ -12362,15 +15639,30 @@ OutboxReconciliationConflictList = TypedDict(
     total=False,
 )
 
+OwnAPIKeyRequest = TypedDict(
+    'OwnAPIKeyRequest',
+    {
+        'assistant': bool,
+        'expires_at': str,
+        'name': str,
+        'scopes': list[str],
+    },
+    total=False,
+)
+
 Owner = TypedDict(
     'Owner',
     {
+        'acceptance': str,
         'application_id': str,
         'business_unit': str,
         'created_at': str,
+        'edit_revision': str,
         'email': str,
         'environment': str,
         'escalation_chain': list[str],
+        'expiry_readiness': dict[str, Any],
+        'expiry_response_access': dict[str, Any],
         'id': str,
         'kind': str,
         'name': str,
@@ -12383,8 +15675,28 @@ Owner = TypedDict(
         'ownership_source_ref': str,
         'ownership_verified_at': str,
         'ownership_verified_by': str,
+        'ownership_verified_by_person': str,
         'service': str,
         'tenant_id': str,
+    },
+    total=False,
+)
+
+OwnerExpiryReadiness = TypedDict(
+    'OwnerExpiryReadiness',
+    {
+        'backup_eligible': bool,
+        'primary_eligible': bool,
+        'status': str,
+    },
+    total=False,
+)
+
+OwnerExpiryResponseAccess = TypedDict(
+    'OwnerExpiryResponseAccess',
+    {
+        'next_backup': str,
+        'primary': str,
     },
     total=False,
 )
@@ -12485,6 +15797,7 @@ OwnerRequest = TypedDict(
     {
         'application_id': str,
         'business_unit': str,
+        'edit_revision': str,
         'email': str,
         'environment': str,
         'escalation_chain': list[str],
@@ -12495,11 +15808,95 @@ OwnerRequest = TypedDict(
     total=False,
 )
 
+OwnerResponsibility = TypedDict(
+    'OwnerResponsibility',
+    {
+        'asset_names': list[str],
+        'assets': int,
+        'mail': str,
+        'owner_id': str,
+        'people': list[dict[str, Any]],
+        'state': str,
+    },
+    total=False,
+)
+
+OwnerRoleAnswerRequest = TypedDict(
+    'OwnerRoleAnswerRequest',
+    {
+        'answer': str,
+        'reason': str,
+        'role': str,
+    },
+    total=False,
+)
+
+OwnerRoleAnswerResult = TypedDict(
+    'OwnerRoleAnswerResult',
+    {
+        'asset_names': list[str],
+        'assets': int,
+        'assigned_by': str,
+        'assigned_by_person': str,
+        'mail': str,
+        'owner_id': str,
+        'people': list[dict[str, Any]],
+        'state': str,
+        'told': bool,
+    },
+    total=False,
+)
+
+OwnerRoleAskRequest = TypedDict(
+    'OwnerRoleAskRequest',
+    {
+        'owner_id': str,
+    },
+    total=False,
+)
+
+OwnerRoleAskResult = TypedDict(
+    'OwnerRoleAskResult',
+    {
+        'asked': int,
+        'owners': int,
+    },
+    total=False,
+)
+
+OwnerRolePerson = TypedDict(
+    'OwnerRolePerson',
+    {
+        'answered_at': str,
+        'display_name': str,
+        'mine': bool,
+        'missing_rights': list[str],
+        'name': str,
+        'problem': str,
+        'reason': str,
+        'repair': str,
+        'role': str,
+        'since': str,
+        'state': str,
+    },
+    total=False,
+)
+
+OwnerRoleRequestList = TypedDict(
+    'OwnerRoleRequestList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
 OwnershipAssignmentRequest = TypedDict(
     'OwnershipAssignmentRequest',
     {
+        'certificate_only': bool,
         'inventory_ids': list[str],
         'owner_id': str,
+        'preview': bool,
         'reason': str,
     },
     total=False,
@@ -12508,10 +15905,13 @@ OwnershipAssignmentRequest = TypedDict(
 OwnershipAssignmentResult = TypedDict(
     'OwnershipAssignmentResult',
     {
+        'also_assigned': list[str],
         'assigned': list[str],
         'assigned_at': str,
         'assigned_by': str,
+        'assigned_by_person': str,
         'owner_id': str,
+        'preview': bool,
     },
     total=False,
 )
@@ -12519,10 +15919,16 @@ OwnershipAssignmentResult = TypedDict(
 OwnershipAttribution = TypedDict(
     'OwnershipAttribution',
     {
+        'complete': bool,
         'coverage': list[str],
         'generated_at': str,
         'items': list[dict[str, Any]],
+        'items_total': int,
+        'notice': str,
         'summary': dict[str, Any],
+        'truncated_sources': list[str],
+        'without_owner_by_kind': dict[str, Any],
+        'without_owner_scope': str,
     },
     total=False,
 )
@@ -12536,9 +15942,11 @@ OwnershipAttributionItem = TypedDict(
         'created_at': str,
         'discovered_at': str,
         'display_name': str,
+        'fingerprint': str,
         'id': str,
         'kind': str,
         'owner': dict[str, Any],
+        'places': list[dict[str, Any]],
         'ref': str,
         'source': str,
         'tenant_id': str,
@@ -12582,6 +15990,7 @@ OwnershipConflictList = TypedDict(
     {
         'guidance': str,
         'items': list[dict[str, Any]],
+        'next_cursor': str,
         'refused': int,
     },
     total=False,
@@ -12594,12 +16003,14 @@ OwnershipException = TypedDict(
         'expires_at': str,
         'granted_at': str,
         'granted_by': str,
+        'granted_by_person': str,
         'id': str,
         'identity_id': str,
         'reason': str,
         'revocation_reason': str,
         'revoked_at': str,
         'revoked_by': str,
+        'revoked_by_person': str,
     },
     total=False,
 )
@@ -12655,6 +16066,7 @@ PAMAccessTemplate = TypedDict(
     {
         'command_rules': list[dict[str, Any]],
         'desktop_clipboard': str,
+        'edit_revision': str,
         'id': str,
         'max_ttl_seconds': int,
         'name': str,
@@ -12665,6 +16077,7 @@ PAMAccessTemplate = TypedDict(
         'revision': int,
         'saved_at': str,
         'saved_by': str,
+        'saved_by_person': str,
         'web_sign_in': dict[str, Any],
     },
     total=False,
@@ -12692,6 +16105,7 @@ PAMAccessTemplateRequest = TypedDict(
     {
         'command_rules': list[dict[str, Any]],
         'desktop_clipboard': str,
+        'edit_revision': str,
         'max_ttl_seconds': int,
         'name': str,
         'reason': str,
@@ -12741,6 +16155,7 @@ PAMAccountFlag = TypedDict(
         'action_rotation_id': str,
         'actioned_at': str,
         'actioned_by': str,
+        'actioned_by_person': str,
         'approval_request_id': str,
         'cleared_at': str,
         'detail': str,
@@ -12775,6 +16190,7 @@ PAMApprovalRequest = TypedDict(
         'role': str,
         'status': str,
         'subject': str,
+        'subject_person': str,
         'target_id': str,
         'target_type': str,
     },
@@ -12785,6 +16201,7 @@ PAMAutoApprovalRule = TypedDict(
     'PAMAutoApprovalRule',
     {
         'applies_to': list[str],
+        'edit_revision': str,
         'enabled': bool,
         'folders': list[str],
         'id': str,
@@ -12794,6 +16211,7 @@ PAMAutoApprovalRule = TypedDict(
         'revision': int,
         'saved_at': str,
         'saved_by': str,
+        'saved_by_person': str,
         'single_operator': bool,
         'target_ids': list[str],
         'target_types': list[str],
@@ -12824,6 +16242,7 @@ PAMAutoApprovalRuleRequest = TypedDict(
     'PAMAutoApprovalRuleRequest',
     {
         'applies_to': list[str],
+        'edit_revision': str,
         'enabled': bool,
         'folders': list[str],
         'max_ttl_seconds': int,
@@ -12850,6 +16269,312 @@ PAMAutoApprovalWindow = TypedDict(
     total=False,
 )
 
+PAMCase = TypedDict(
+    'PAMCase',
+    {
+        'closed_at': str,
+        'done': str,
+        'evidence': list[dict[str, Any]],
+        'finding': str,
+        'holds': list[dict[str, Any]],
+        'id': str,
+        'lead': str,
+        'looks': list[dict[str, Any]],
+        'may_change': bool,
+        'may_manage_team': bool,
+        'may_release_holds': bool,
+        'may_review_alone': bool,
+        'member': bool,
+        'open_items': str,
+        'opened_at': str,
+        'opened_by': str,
+        'opened_by_person': str,
+        'people': list[dict[str, Any]],
+        'reason': str,
+        'reopen_reason': str,
+        'review_comment': str,
+        'reviewed_by': str,
+        'reviewed_by_person': str,
+        'revision': int,
+        'sessions': list[dict[str, Any]],
+        'single_operator_review': bool,
+        'state': str,
+        'title': str,
+    },
+    total=False,
+)
+
+PAMCaseChanged = TypedDict(
+    'PAMCaseChanged',
+    {
+        'id': str,
+    },
+    total=False,
+)
+
+PAMCaseEvidence = TypedDict(
+    'PAMCaseEvidence',
+    {
+        'added_at': str,
+        'added_by': str,
+        'added_by_person': str,
+        'bytes': int,
+        'chunks': int,
+        'id': str,
+        'installation': str,
+        'installation_id': str,
+        'manifest_sha256': str,
+        'sealed_at': str,
+        'session_id': str,
+        'started_at': str,
+    },
+    total=False,
+)
+
+PAMCaseEvidenceRequest = TypedDict(
+    'PAMCaseEvidenceRequest',
+    {
+        'frames': list[dict[str, Any]],
+        'installation_id': str,
+        'manifest': dict[str, Any],
+        'manifest_signature': str,
+        'session_id': str,
+    },
+    total=False,
+)
+
+PAMCaseExport = TypedDict(
+    'PAMCaseExport',
+    {
+        'document': str,
+        'format': str,
+        'left_out': list[str],
+        'signed': str,
+    },
+    total=False,
+)
+
+PAMCaseHold = TypedDict(
+    'PAMCaseHold',
+    {
+        'at': str,
+        'by': str,
+        'by_person': str,
+        'held_now': bool,
+        'meaning': str,
+        'session_id': str,
+        'state': str,
+    },
+    total=False,
+)
+
+PAMCaseHoldList = TypedDict(
+    'PAMCaseHoldList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PAMCaseLineRequest = TypedDict(
+    'PAMCaseLineRequest',
+    {
+        'happened_at': str,
+        'text': str,
+    },
+    total=False,
+)
+
+PAMCaseList = TypedDict(
+    'PAMCaseList',
+    {
+        'items': list[dict[str, Any]],
+        'truncated': bool,
+    },
+    total=False,
+)
+
+PAMCaseLook = TypedDict(
+    'PAMCaseLook',
+    {
+        'at': str,
+        'by': str,
+        'by_person': str,
+        'read': list[str],
+        'refused': list[str],
+        'what': str,
+    },
+    total=False,
+)
+
+PAMCaseNote = TypedDict(
+    'PAMCaseNote',
+    {
+        'added_at': str,
+        'author': str,
+        'body': str,
+        'id': str,
+        'readers': list[str],
+        'whole_team': bool,
+    },
+    total=False,
+)
+
+PAMCaseNoteList = TypedDict(
+    'PAMCaseNoteList',
+    {
+        'items': list[dict[str, Any]],
+        'withheld': int,
+    },
+    total=False,
+)
+
+PAMCaseNoteRequest = TypedDict(
+    'PAMCaseNoteRequest',
+    {
+        'body': str,
+        'readers': list[str],
+    },
+    total=False,
+)
+
+PAMCaseOpenRequest = TypedDict(
+    'PAMCaseOpenRequest',
+    {
+        'investigators': list[str],
+        'lead': str,
+        'reason': str,
+        'subjects': list[str],
+        'title': str,
+    },
+    total=False,
+)
+
+PAMCasePerson = TypedDict(
+    'PAMCasePerson',
+    {
+        'added_at': str,
+        'added_by': str,
+        'added_by_person': str,
+        'cannot_read': list[str],
+        'role': str,
+        'subject': str,
+        'subject_person': str,
+    },
+    total=False,
+)
+
+PAMCasePersonRequest = TypedDict(
+    'PAMCasePersonRequest',
+    {
+        'remove': bool,
+        'role': str,
+        'subject': str,
+    },
+    total=False,
+)
+
+PAMCaseReopenRequest = TypedDict(
+    'PAMCaseReopenRequest',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
+PAMCaseReviewRequest = TypedDict(
+    'PAMCaseReviewRequest',
+    {
+        'accept': bool,
+        'comment': str,
+        'holds': str,
+        'revision': int,
+        'single_operator': bool,
+    },
+    total=False,
+)
+
+PAMCaseSession = TypedDict(
+    'PAMCaseSession',
+    {
+        'gateway_id': str,
+        'held': bool,
+        'holder': str,
+        'id': str,
+        'linked_at': str,
+        'linked_by': str,
+        'linked_by_person': str,
+        'recording': str,
+        'requested_by': str,
+        'requested_by_person': str,
+        'started_at': str,
+        'status': str,
+        'target_id': str,
+        'target_type': str,
+        'withheld': str,
+    },
+    total=False,
+)
+
+PAMCaseSessionRequest = TypedDict(
+    'PAMCaseSessionRequest',
+    {
+        'session_id': str,
+    },
+    total=False,
+)
+
+PAMCaseSubmitRequest = TypedDict(
+    'PAMCaseSubmitRequest',
+    {
+        'done': str,
+        'finding': str,
+        'open_items': str,
+        'revision': int,
+    },
+    total=False,
+)
+
+PAMCaseSummary = TypedDict(
+    'PAMCaseSummary',
+    {
+        'closed_at': str,
+        'id': str,
+        'lead': str,
+        'member': bool,
+        'opened_at': str,
+        'sessions': int,
+        'state': str,
+        'title': str,
+    },
+    total=False,
+)
+
+PAMCaseTimeline = TypedDict(
+    'PAMCaseTimeline',
+    {
+        'items': list[dict[str, Any]],
+        'left_out': list[str],
+        'sessions': list[dict[str, Any]],
+        'truncated': bool,
+    },
+    total=False,
+)
+
+PAMCaseTimelineItem = TypedDict(
+    'PAMCaseTimelineItem',
+    {
+        'at': str,
+        'by': str,
+        'by_person': str,
+        'kind': str,
+        'session_id': str,
+        'source': str,
+        'text': str,
+    },
+    total=False,
+)
+
 PAMCheckout = TypedDict(
     'PAMCheckout',
     {
@@ -12858,11 +16583,13 @@ PAMCheckout = TypedDict(
         'emergency': bool,
         'ended_at': str,
         'ended_by': str,
+        'ended_by_person': str,
         'expires_at': str,
         'provider_id': str,
         'reason': str,
         'request_id': str,
         'requested_by': str,
+        'requested_by_person': str,
         'revealed_at': str,
         'rotation_command_id': str,
         'secret_version': int,
@@ -13355,6 +17082,7 @@ PAMDiscoveryRun = TypedDict(
         'provider_id': str,
         'removed': int,
         'requested_by': str,
+        'requested_by_person': str,
         'started_at': str,
         'status': str,
     },
@@ -13372,12 +17100,14 @@ PAMDiscoveryRunList = TypedDict(
 PAMDiscoverySource = TypedDict(
     'PAMDiscoverySource',
     {
+        'edit_revision': str,
         'interval_seconds': int,
         'last_run': dict[str, Any],
         'provider_id': str,
         'provider_type': str,
         'saved_at': str,
         'saved_by': str,
+        'saved_by_person': str,
     },
     total=False,
 )
@@ -13402,6 +17132,7 @@ PAMDiscoverySourceList = TypedDict(
 PAMDiscoverySourceRequest = TypedDict(
     'PAMDiscoverySourceRequest',
     {
+        'edit_revision': str,
         'interval_seconds': int,
     },
     total=False,
@@ -13423,9 +17154,11 @@ PAMEmergencyGrant = TypedDict(
     {
         'expires_at': str,
         'notified_approvers': list[str],
+        'notified_approvers_people': list[str],
         'opened_at': str,
         'reason': str,
         'responder': str,
+        'responder_person': str,
         'review': dict[str, Any],
         'role': str,
         'session_id': str,
@@ -13446,6 +17179,7 @@ PAMEmergencyGrantList = TypedDict(
 PAMEmergencyResponders = TypedDict(
     'PAMEmergencyResponders',
     {
+        'edit_revision': str,
         'single_operator': bool,
         'subjects': list[str],
     },
@@ -13482,10 +17216,12 @@ PAMFolder = TypedDict(
     'PAMFolder',
     {
         'description': str,
+        'edit_revision': str,
         'name': str,
         'revision': int,
         'saved_at': str,
         'saved_by': str,
+        'saved_by_person': str,
         'targets': int,
         'template_id': str,
     },
@@ -13513,6 +17249,7 @@ PAMFolderRequest = TypedDict(
     'PAMFolderRequest',
     {
         'description': str,
+        'edit_revision': str,
         'revision': int,
         'template_id': str,
     },
@@ -13550,11 +17287,13 @@ PAMGatewayMember = TypedDict(
 PAMGatewayPool = TypedDict(
     'PAMGatewayPool',
     {
+        'edit_revision': str,
         'members': list[dict[str, Any]],
         'name': str,
         'revision': int,
         'saved_at': str,
         'saved_by': str,
+        'saved_by_person': str,
     },
     total=False,
 )
@@ -13579,6 +17318,7 @@ PAMGatewayPoolList = TypedDict(
 PAMGatewayPoolRequest = TypedDict(
     'PAMGatewayPoolRequest',
     {
+        'edit_revision': str,
         'members': list[dict[str, Any]],
         'revision': int,
     },
@@ -13593,6 +17333,7 @@ PAMImportedAccount = TypedDict(
         'id': str,
         'imported_at': str,
         'imported_by': str,
+        'imported_by_person': str,
         'key': str,
         'kind': str,
         'name': str,
@@ -13609,6 +17350,37 @@ PAMImportedAccountList = TypedDict(
     'PAMImportedAccountList',
     {
         'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PAMOwnRequest = TypedDict(
+    'PAMOwnRequest',
+    {
+        'approval_count': int,
+        'approval_request_id': str,
+        'created_at': str,
+        'expires_at': str,
+        'intent_digest': str,
+        'personal': bool,
+        'reason': str,
+        'request_id': str,
+        'required_approvals': int,
+        'role': str,
+        'ssh_principal': str,
+        'status': str,
+        'target_id': str,
+        'target_type': str,
+        'ttl_seconds': int,
+    },
+    total=False,
+)
+
+PAMOwnRequestList = TypedDict(
+    'PAMOwnRequestList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
     },
     total=False,
 )
@@ -13725,6 +17497,7 @@ PAMRecordingSearchHit = TypedDict(
         'session_started_at': str,
         'source': str,
         'subject': str,
+        'subject_person': str,
         'target_id': str,
         'target_type': str,
         'text': str,
@@ -13773,6 +17546,7 @@ PAMSSHCredential = TypedDict(
         'certificate': str,
         'key_id': str,
         'principal': str,
+        'principal_person': str,
         'serial': int,
         'valid_before': str,
     },
@@ -13786,6 +17560,7 @@ PAMServiceDependentHost = TypedDict(
         'binding_digest': str,
         'latest_scan': dict[str, Any],
         'saved_by': str,
+        'saved_by_person': str,
         'updated_at': str,
     },
     total=False,
@@ -13847,6 +17622,7 @@ PAMServiceDependentReview = TypedDict(
     'PAMServiceDependentReview',
     {
         'actor': str,
+        'actor_person': str,
         'entry_count': int,
         'header': dict[str, Any],
         'header_digest': str,
@@ -13961,6 +17737,7 @@ PAMServiceDependentRotation = TypedDict(
     'PAMServiceDependentRotation',
     {
         'actor': str,
+        'actor_person': str,
         'command_id': str,
         'created_at': str,
         'direction': str,
@@ -14078,6 +17855,7 @@ PAMServiceDependentScan = TypedDict(
         'pool_count': int,
         'queued_at': str,
         'queued_by': str,
+        'queued_by_person': str,
         'queued_event_id': str,
         'receipt_job_id': int,
         'receipt_signature_base64': str,
@@ -14176,19 +17954,23 @@ PAMSession = TypedDict(
         'postgres': dict[str, Any],
         'reason': str,
         'requested_by': str,
+        'requested_by_person': str,
         'revocation_failed_at': str,
         'revocation_failure': str,
         'revocation_reason': str,
         'revocation_requested_at': str,
         'revocation_requested_by': str,
+        'revocation_requested_by_person': str,
         'role': str,
         'ssh': dict[str, Any],
         'started_at': str,
         'status': str,
         'subject': str,
+        'subject_person': str,
         'target_id': str,
         'target_type': str,
         'uncertain_until': str,
+        'unrecorded_reason': str,
     },
     total=False,
 )
@@ -14294,7 +18076,9 @@ PAMTarget = TypedDict(
         'allowed_roles': list[str],
         'disabled_at': str,
         'disabled_by': str,
+        'disabled_by_person': str,
         'disabled_reason': str,
+        'edit_revision': str,
         'enabled': bool,
         'folder': str,
         'gateway_address': str,
@@ -14310,6 +18094,8 @@ PAMTarget = TypedDict(
         'provider_id': str,
         'registered_at': str,
         'registered_by': str,
+        'registered_by_person': str,
+        'revision': int,
         'source': str,
         'target_type': str,
         'web': dict[str, Any],
@@ -14363,6 +18149,27 @@ PAMTargetRequest = TypedDict(
     total=False,
 )
 
+PAMTargetUpdateRequest = TypedDict(
+    'PAMTargetUpdateRequest',
+    {
+        'account_secret': str,
+        'allow_personal_sessions': bool,
+        'allowed_roles': list[str],
+        'edit_revision': str,
+        'folder': str,
+        'gateway_address': str,
+        'gateway_agent_id': str,
+        'host': str,
+        'host_key_fingerprints': list[str],
+        'port': int,
+        'principals': list[str],
+        'provider_id': str,
+        'revision': int,
+        'web': dict[str, Any],
+    },
+    total=False,
+)
+
 PAMTerminal = TypedDict(
     'PAMTerminal',
     {
@@ -14378,6 +18185,14 @@ PAMTerminalInput = TypedDict(
     'PAMTerminalInput',
     {
         'data': str,
+    },
+    total=False,
+)
+
+PAMTerminalList = TypedDict(
+    'PAMTerminalList',
+    {
+        'items': list[dict[str, Any]],
     },
     total=False,
 )
@@ -14517,6 +18332,7 @@ PAMWindowsLocalAccountScan = TypedDict(
         'outbox_id': int,
         'queued_at': str,
         'queued_by': str,
+        'queued_by_person': str,
         'queued_event_id': str,
         'receipt_job_id': int,
         'receipt_signature_base64': str,
@@ -14555,8 +18371,11 @@ PKISecret = TypedDict(
         'certificate': str,
         'certificate_id': str,
         'common_name': str,
+        'issuing_ca': str,
         'private_key': str,
+        'role': str,
         'serial': str,
+        'warnings': list[str],
     },
     total=False,
 )
@@ -14590,6 +18409,7 @@ PKISecretPrerequisite = TypedDict(
 PKISecretPreview = TypedDict(
     'PKISecretPreview',
     {
+        'approval_required': bool,
         'blockers': list[str],
         'ca_certificate_sha256': str,
         'capability': str,
@@ -14612,11 +18432,15 @@ PKISecretPreview = TypedDict(
         'request_fingerprint': str,
         'requested_ttl_seconds': int,
         'required_permission': str,
+        'required_permissions': list[str],
+        'role': str,
+        'role_version': int,
         'secret_data_handling': str,
         'subject_key_algorithm': str,
         'subject_key_bits': int,
         'vault_path': str,
         'verification_steps': list[str],
+        'warnings': list[str],
     },
     total=False,
 )
@@ -14627,6 +18451,7 @@ PKISecretRequest = TypedDict(
         'common_name': str,
         'csr_pem': str,
         'preview_fingerprint': str,
+        'role': str,
         'ttl_seconds': int,
     },
     total=False,
@@ -14641,6 +18466,7 @@ PQCMigrationCampaign = TypedDict(
         'closure': dict[str, Any],
         'created_at': str,
         'deadline': str,
+        'edit_revision': str,
         'excepted_count': int,
         'finding_count': int,
         'findings': list[dict[str, Any]],
@@ -14736,6 +18562,7 @@ PQCMigrationCampaignUpdateRequest = TypedDict(
     'PQCMigrationCampaignUpdateRequest',
     {
         'deadline': str,
+        'edit_revision': str,
         'owner': str,
         'readiness_criteria': list[str],
         'readiness_evidence_refs': list[str],
@@ -14769,6 +18596,7 @@ PQCPilot = TypedDict(
         'name': str,
         'observed_traffic_window_seconds': int,
         'requested_by': str,
+        'requested_by_person': str,
         'require_observed_traffic': bool,
         'signed_report': dict[str, Any],
         'status': str,
@@ -14894,15 +18722,23 @@ PendingApprovalRequest = TypedDict(
     {
         'action': str,
         'approval_count': int,
+        'asked': list[dict[str, Any]],
         'certificate_review': dict[str, Any],
+        'covered_by': dict[str, Any],
         'created_at': str,
+        'deciders': list[str],
+        'deciders_count': int,
+        'ended_reason': str,
         'evidence_refs': list[str],
         'expires_at': str,
         'from_state': str,
         'id': str,
         'intent_digest': str,
+        'not_ready': list[str],
+        'own_request': bool,
         'reason': str,
         'requester': str,
+        'requester_person': str,
         'required_approvals': int,
         'resource_id': str,
         'resource_kind': str,
@@ -14910,6 +18746,18 @@ PendingApprovalRequest = TypedDict(
         'status': str,
         'target_version': str,
         'to_state': str,
+    },
+    total=False,
+)
+
+PersonalKeySetting = TypedDict(
+    'PersonalKeySetting',
+    {
+        'assistant_keys': str,
+        'edit_revision': str,
+        'enabled': bool,
+        'max_lifetime_days': int,
+        'sign_in_days': int,
     },
     total=False,
 )
@@ -14979,6 +18827,102 @@ PlatformRunMode = TypedDict(
     total=False,
 )
 
+PolicyAcceptRequest = TypedDict(
+    'PolicyAcceptRequest',
+    {
+        'ca_pem': str,
+        'card': dict[str, Any],
+        'fingerprint': str,
+        'kinds': list[str],
+        'private_egress_cidrs': list[str],
+        'token': str,
+        'url': str,
+    },
+    total=False,
+)
+
+PolicyApplyRequest = TypedDict(
+    'PolicyApplyRequest',
+    {
+        'keep': list[dict[str, Any]],
+        'plan_digest': str,
+        'put_back': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PolicyCenter = TypedDict(
+    'PolicyCenter',
+    {
+        'accepted_at': str,
+        'agreed_by': str,
+        'agreed_by_person': str,
+        'approved_by': str,
+        'approved_by_person': str,
+        'created_by': str,
+        'created_by_person': str,
+        'drift': list[dict[str, Any]],
+        'drift_checked_at': str,
+        'ended_at': str,
+        'follows': int,
+        'follows_name': str,
+        'id': str,
+        'items': list[dict[str, Any]],
+        'key_fingerprint': str,
+        'kinds': list[str],
+        'last_error': str,
+        'name': str,
+        'not_restored': list[dict[str, Any]],
+        'offer_action': str,
+        'offer_kinds': list[str],
+        'offer_name': str,
+        'offer_release': int,
+        'state': str,
+        'url': str,
+        'why': str,
+    },
+    total=False,
+)
+
+PolicyCenterCard = TypedDict(
+    'PolicyCenterCard',
+    {
+        'center': str,
+        'enrollment_id': str,
+        'fingerprint': str,
+        'format': str,
+        'public_jwks': dict[str, Any],
+        'site_fingerprint': str,
+    },
+    total=False,
+)
+
+PolicyCenterList = TypedDict(
+    'PolicyCenterList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PolicyClose = TypedDict(
+    'PolicyClose',
+    {
+        'evidence': str,
+    },
+    total=False,
+)
+
+PolicyConflict = TypedDict(
+    'PolicyConflict',
+    {
+        'key': str,
+        'kind': str,
+        'why': str,
+    },
+    total=False,
+)
+
 PolicyDryRun = TypedDict(
     'PolicyDryRun',
     {
@@ -15004,9 +18948,11 @@ PolicyDryRunInputSummary = TypedDict(
     {
         'action': str,
         'actor': str,
+        'actor_person': str,
         'permission': str,
         'profile': str,
         'subject': str,
+        'subject_person': str,
         'tenant_id': str,
     },
     total=False,
@@ -15036,16 +18982,344 @@ PolicyDryRunTrace = TypedDict(
     total=False,
 )
 
+PolicyEnrollRequest = TypedDict(
+    'PolicyEnrollRequest',
+    {
+        'center': str,
+        'installation_id': str,
+        'reader': str,
+    },
+    total=False,
+)
+
+PolicyExemption = TypedDict(
+    'PolicyExemption',
+    {
+        'accountable_owner': str,
+        'accountable_owner_person': str,
+        'center_id': str,
+        'closed_at': str,
+        'closed_by': str,
+        'closed_by_person': str,
+        'closure_evidence': str,
+        'compensating_control': str,
+        'ends_at': str,
+        'expiry_told': bool,
+        'granted_at': str,
+        'granted_by': str,
+        'granted_by_person': str,
+        'id': str,
+        'object': dict[str, Any],
+        'reason': str,
+    },
+    total=False,
+)
+
+PolicyExemptionList = TypedDict(
+    'PolicyExemptionList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PolicyExemptionRequest = TypedDict(
+    'PolicyExemptionRequest',
+    {
+        'accountable_owner': str,
+        'center_id': str,
+        'compensating_control': str,
+        'ends_at': str,
+        'key': str,
+        'kind': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+PolicyItem = TypedDict(
+    'PolicyItem',
+    {
+        'error': str,
+        'key': str,
+        'kind': str,
+        'outcome': str,
+    },
+    total=False,
+)
+
+PolicyKeep = TypedDict(
+    'PolicyKeep',
+    {
+        'accountable_owner': str,
+        'compensating_control': str,
+        'ends_at': str,
+        'key': str,
+        'kind': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+PolicyKinds = TypedDict(
+    'PolicyKinds',
+    {
+        'kinds': list[str],
+    },
+    total=False,
+)
+
+PolicyLeftOut = TypedDict(
+    'PolicyLeftOut',
+    {
+        'at': str,
+        'decided_by': str,
+        'decided_by_person': str,
+        'reason': str,
+        'site_id': str,
+    },
+    total=False,
+)
+
+PolicyNotRestored = TypedDict(
+    'PolicyNotRestored',
+    {
+        'key': str,
+        'kind': str,
+        'object_id': str,
+        'reason': str,
+    },
+    total=False,
+)
+
+PolicyPreview = TypedDict(
+    'PolicyPreview',
+    {
+        'action': str,
+        'conflicts': list[dict[str, Any]],
+        'exempted': list[dict[str, Any]],
+        'not_restored': list[dict[str, Any]],
+        'plan': dict[str, Any],
+        'policy_module': str,
+        'release_id': str,
+        'release_name': str,
+        'release_number': int,
+        'try': dict[str, Any],
+        'try_note': str,
+    },
+    total=False,
+)
+
+PolicyPreviewRequest = TypedDict(
+    'PolicyPreviewRequest',
+    {
+        'keep': list[dict[str, Any]],
+        'put_back': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PolicyReason = TypedDict(
+    'PolicyReason',
+    {
+        'reason': str,
+    },
+    total=False,
+)
+
+PolicyReceived = TypedDict(
+    'PolicyReceived',
+    {
+        'received': bool,
+    },
+    total=False,
+)
+
+PolicyRef = TypedDict(
+    'PolicyRef',
+    {
+        'key': str,
+        'kind': str,
+    },
+    total=False,
+)
+
+PolicyRelease = TypedDict(
+    'PolicyRelease',
+    {
+        'approved_at': str,
+        'approved_by': str,
+        'approved_by_person': str,
+        'change_set': dict[str, Any],
+        'created_at': str,
+        'created_by': str,
+        'created_by_person': str,
+        'description': str,
+        'digest': str,
+        'id': str,
+        'kinds': list[str],
+        'name': str,
+        'number': int,
+        'state': str,
+    },
+    total=False,
+)
+
+PolicyReleaseDraft = TypedDict(
+    'PolicyReleaseDraft',
+    {
+        'change_set': dict[str, Any],
+        'description': str,
+        'name': str,
+    },
+    total=False,
+)
+
+PolicyReleaseList = TypedDict(
+    'PolicyReleaseList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PolicyReportedExemption = TypedDict(
+    'PolicyReportedExemption',
+    {
+        'accountable_owner': str,
+        'accountable_owner_person': str,
+        'closed': bool,
+        'compensating_control': str,
+        'ends_at': str,
+        'expired': bool,
+        'id': str,
+        'object': dict[str, Any],
+        'reason': str,
+    },
+    total=False,
+)
+
+PolicyRollout = TypedDict(
+    'PolicyRollout',
+    {
+        'id': str,
+        'left_out': list[dict[str, Any]],
+        'open_stages': int,
+        'release_id': str,
+        'stages': list[list[str]],
+        'started_at': str,
+        'started_by': str,
+        'started_by_person': str,
+        'state': str,
+        'taken_back': list[str],
+        'why': str,
+    },
+    total=False,
+)
+
+PolicyRolloutList = TypedDict(
+    'PolicyRolloutList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PolicyRolloutRequest = TypedDict(
+    'PolicyRolloutRequest',
+    {
+        'release_id': str,
+        'stages': list[list[str]],
+    },
+    total=False,
+)
+
+PolicySigned = TypedDict(
+    'PolicySigned',
+    {
+        'format': str,
+        'signed': str,
+    },
+    total=False,
+)
+
+PolicySite = TypedDict(
+    'PolicySite',
+    {
+        'asked_action': str,
+        'asked_release': int,
+        'drift': list[dict[str, Any]],
+        'enrolled_at': str,
+        'exemptions': list[dict[str, Any]],
+        'failed_objects': list[dict[str, Any]],
+        'follows': int,
+        'heard_at': str,
+        'id': str,
+        'kinds': list[str],
+        'name': str,
+        'reader': str,
+        'state': str,
+        'why': str,
+    },
+    total=False,
+)
+
+PolicySiteList = TypedDict(
+    'PolicySiteList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+PolicyTakeBack = TypedDict(
+    'PolicyTakeBack',
+    {
+        'reason': str,
+        'sites': list[str],
+    },
+    total=False,
+)
+
+PolicyTry = TypedDict(
+    'PolicyTry',
+    {
+        'changed': list[dict[str, Any]],
+        'details_withheld': bool,
+        'evaluated': int,
+        'from': str,
+        'incomplete': int,
+        'module_sha256': str,
+        'not_evaluated': int,
+        'now_allowed': int,
+        'now_refused': int,
+        'through': str,
+        'truncated': bool,
+    },
+    total=False,
+)
+
+PolicyTryRequest = TypedDict(
+    'PolicyTryRequest',
+    {
+        'days': int,
+        'module': str,
+    },
+    total=False,
+)
+
 PolicyVersion = TypedDict(
     'PolicyVersion',
     {
         'activated_at': str,
         'activated_by': str,
+        'activated_by_person': str,
         'active': bool,
         'audit_event': str,
         'change_ref': str,
         'created_at': str,
         'created_by': str,
+        'created_by_person': str,
         'description': str,
         'evidence_refs': list[str],
         'id': str,
@@ -15256,6 +19530,7 @@ PrivacyRetentionRunList = TypedDict(
 PrivacySubjectErasure = TypedDict(
     'PrivacySubjectErasure',
     {
+        'also_erased': list[str],
         'counts': dict[str, Any],
         'erased_at': str,
         'reason': str,
@@ -15288,6 +19563,7 @@ PrivacySubjectErasurePreview = TypedDict(
         'execute_writes': list[str],
         'normalized_request': dict[str, Any],
         'operation': str,
+        'person': dict[str, Any],
         'prerequisites': list[str],
         'preview_external_effects': list[str],
         'preview_writes': list[str],
@@ -15307,6 +19583,7 @@ PrivacySubjectErasurePreview = TypedDict(
 PrivacySubjectErasureRequest = TypedDict(
     'PrivacySubjectErasureRequest',
     {
+        'names': list[str],
         'reason': str,
         'reviewed_fingerprint': str,
         'subject': str,
@@ -15324,9 +19601,12 @@ PrivacySubjectExport = TypedDict(
         'counts': dict[str, Any],
         'generated_at': str,
         'identities': list[dict[str, Any]],
+        'mentions': list[dict[str, Any]],
         'owners': list[dict[str, Any]],
+        'person': dict[str, Any],
         'ssh_keys': list[dict[str, Any]],
         'subject': str,
+        'subject_person': str,
         'subject_ref': str,
         'tenant_id': str,
         'tenant_members': list[dict[str, Any]],
@@ -15361,10 +19641,18 @@ Profile = TypedDict(
     {
         'active': bool,
         'created_by': str,
+        'created_by_person': str,
+        'ended': bool,
+        'ends_at': str,
         'id': str,
+        'identity_count': int,
+        'issuing_ca': str,
         'name': str,
+        'open_ways': list[str],
         'spec': dict[str, Any],
+        'used_by': list[dict[str, Any]],
         'version': int,
+        'warnings': list[str],
     },
     total=False,
 )
@@ -15373,6 +19661,9 @@ ProfileApprovalResponse = TypedDict(
     'ProfileApprovalResponse',
     {
         'approval_id': str,
+        'approval_request_id': str,
+        'approval_status': str,
+        'code': str,
         'resource': str,
         'state': str,
     },
@@ -15383,8 +19674,10 @@ ProfileEditApprovalDecision = TypedDict(
     'ProfileEditApprovalDecision',
     {
         'approver': str,
+        'approver_person': str,
         'at': str,
         'decision': str,
+        'reason': str,
     },
     total=False,
 )
@@ -15394,6 +19687,14 @@ ProfileEditApprovalDecisionRequest = TypedDict(
     {
         'reason': str,
         'single_operator': bool,
+    },
+    total=False,
+)
+
+ProfileEditApprovalDenialRequest = TypedDict(
+    'ProfileEditApprovalDenialRequest',
+    {
+        'reason': str,
     },
     total=False,
 )
@@ -15419,6 +19720,7 @@ ProfileEditApprovalRecord = TypedDict(
         'profile_id': str,
         'profile_name': str,
         'requester': str,
+        'requester_person': str,
         'required_approvals': int,
         'resource': str,
         'restore_reason': str,
@@ -15442,6 +19744,7 @@ ProfileList = TypedDict(
 ProfileRequest = TypedDict(
     'ProfileRequest',
     {
+        'expected_active_version': int,
         'name': str,
         'spec': dict[str, Any],
     },
@@ -15499,6 +19802,7 @@ ProviderAccessConsent = TypedDict(
         'grant_id': str,
         'reason': str,
         'subject': str,
+        'subject_person': str,
     },
     total=False,
 )
@@ -15525,10 +19829,12 @@ ProviderAccessPolicy = TypedDict(
     {
         'approvals': int,
         'configured': bool,
+        'edit_revision': str,
         'guidance': str,
         'require_tenant_consent': bool,
         'set_at': str,
         'set_by': str,
+        'set_by_person': str,
     },
     total=False,
 )
@@ -15537,6 +19843,7 @@ ProviderAccessPolicyInput = TypedDict(
     'ProviderAccessPolicyInput',
     {
         'approvals': int,
+        'edit_revision': str,
         'require_tenant_consent': bool,
     },
     total=False,
@@ -15555,10 +19862,17 @@ ProviderPermissions = TypedDict(
     {
         'claimed': bool,
         'configured': bool,
+        'edit_revision': str,
         'guidance': str,
+        'host_actions': list[dict[str, Any]],
+        'max_host_token_hours': int,
         'operations': dict[str, Any],
+        'role_choices': list[dict[str, Any]],
         'set_at': str,
         'set_by': str,
+        'set_by_person': str,
+        'work': list[dict[str, Any]],
+        'work_roles': list[str],
     },
     total=False,
 )
@@ -15566,7 +19880,39 @@ ProviderPermissions = TypedDict(
 ProviderPermissionsInput = TypedDict(
     'ProviderPermissionsInput',
     {
+        'edit_revision': str,
+        'max_host_token_hours': int,
         'operations': dict[str, Any],
+        'work_roles': list[str],
+    },
+    total=False,
+)
+
+ProviderWorkChangeList = TypedDict(
+    'ProviderWorkChangeList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+ProviderWorkSession = TypedDict(
+    'ProviderWorkSession',
+    {
+        'ended_at': str,
+        'ended_by': str,
+        'ended_by_person': str,
+        'expires_at': str,
+        'id': str,
+        'made': list[dict[str, Any]],
+        'opened_at': str,
+        'operator': str,
+        'operator_id': str,
+        'operator_id_person': str,
+        'operator_person': str,
+        'reason': str,
+        'role': str,
     },
     total=False,
 )
@@ -15624,6 +19970,7 @@ RehearsalRun = TypedDict(
         'scenario_revision': int,
         'started_at': str,
         'started_by': str,
+        'started_by_person': str,
         'status': str,
         'tool_version': str,
         'verdict': str,
@@ -15653,7 +20000,9 @@ RehearsalScenario = TypedDict(
         'candidate': dict[str, Any],
         'created_at': str,
         'created_by': str,
+        'created_by_person': str,
         'data_set': dict[str, Any],
+        'edit_revision': str,
         'id': str,
         'kind': str,
         'name': str,
@@ -15677,6 +20026,7 @@ RehearsalScenarioRequest = TypedDict(
     {
         'candidate': dict[str, Any],
         'data_set': dict[str, Any],
+        'edit_revision': str,
         'kind': str,
         'name': str,
         'steps': list[dict[str, Any]],
@@ -15801,6 +20151,7 @@ RemediationPlaybookRun = TypedDict(
         'connector_delivery_id': str,
         'created_at': str,
         'created_by': str,
+        'created_by_person': str,
         'evidence_refs': list[str],
         'id': str,
         'idempotency_key': str,
@@ -15863,6 +20214,20 @@ RenewalSLO = TypedDict(
     total=False,
 )
 
+RenewalWait = TypedDict(
+    'RenewalWait',
+    {
+        'agent_id': str,
+        'agent_name': str,
+        'detail': str,
+        'identity_id': str,
+        'name': str,
+        'reason': str,
+        'since': str,
+    },
+    total=False,
+)
+
 ReportSigningKey = TypedDict(
     'ReportSigningKey',
     {
@@ -15907,6 +20272,7 @@ ResponseIntegrationDispatch = TypedDict(
 ResponseIntegrationDispatchRequest = TypedDict(
     'ResponseIntegrationDispatchRequest',
     {
+        'certificate_id': str,
         'correlation_id': str,
         'destinations': list[dict[str, Any]],
         'evidence_refs': list[str],
@@ -15928,6 +20294,21 @@ ResponseIntegrationQueuedDestination = TypedDict(
         'outbox_id': int,
         'provider': str,
         'status': str,
+        'ticket_id': str,
+    },
+    total=False,
+)
+
+RestoreNotice = TypedDict(
+    'RestoreNotice',
+    {
+        'acknowledged_at': str,
+        'acknowledged_by': str,
+        'acknowledged_by_person': str,
+        'cut_at': str,
+        'guidance': str,
+        'pending': bool,
+        'restored_at': str,
     },
     total=False,
 )
@@ -15945,6 +20326,7 @@ RetirementChecklist = TypedDict(
         'final_epoch': int,
         'guidance': str,
         'key_id': str,
+        'last_revocation_list': dict[str, Any],
         'outstanding': list[dict[str, Any]],
         'recovery_action': str,
         'refusal_record': str,
@@ -15960,6 +20342,16 @@ RetirementDependent = TypedDict(
         'detail': str,
         'kind': str,
         'ref': str,
+    },
+    total=False,
+)
+
+RetirementLastList = TypedDict(
+    'RetirementLastList',
+    {
+        'certificates_end': str,
+        'covered': bool,
+        'list_until': str,
     },
     total=False,
 )
@@ -16066,6 +20458,14 @@ RevocationHealthSummary = TypedDict(
         'stale': int,
         'unparseable': int,
         'unreachable': int,
+    },
+    total=False,
+)
+
+RevocationNotices = TypedDict(
+    'RevocationNotices',
+    {
+        'notices': list[str],
     },
     total=False,
 )
@@ -16258,6 +20658,8 @@ Role = TypedDict(
     {
         'custom': bool,
         'description': str,
+        'edit_revision': str,
+        'holders': int,
         'name': str,
         'permissions': list[str],
     },
@@ -16299,8 +20701,30 @@ RotationRun = TypedDict(
 RotationRunList = TypedDict(
     'RotationRunList',
     {
+        'failed': int,
         'items': list[dict[str, Any]],
         'next_cursor': str,
+        'total': int,
+    },
+    total=False,
+)
+
+SCEPIssuer = TypedDict(
+    'SCEPIssuer',
+    {
+        'ca': str,
+        'detail': str,
+        'fallback': str,
+        'served': bool,
+    },
+    total=False,
+)
+
+SPIFFEHosts = TypedDict(
+    'SPIFFEHosts',
+    {
+        'host_agents_serving': int,
+        'host_entries': list[dict[str, Any]],
     },
     total=False,
 )
@@ -16313,6 +20737,8 @@ SPIFFEQualification = TypedDict(
         'checks': list[dict[str, Any]],
         'client_boundary': str,
         'effect_free': bool,
+        'host_agents_serving': int,
+        'host_entries': list[dict[str, Any]],
         'hybrid_svids': bool,
         'local_socket_deprecated': bool,
         'local_workloads_served': bool,
@@ -16391,6 +20817,7 @@ SSHAttestedUserCert = TypedDict(
     'SSHAttestedUserCert',
     {
         'approver': str,
+        'approver_person': str,
         'attestation': dict[str, Any],
         'certificate': str,
         'force_command': str,
@@ -16408,6 +20835,7 @@ SSHAttestedUserCertPreview = TypedDict(
     'SSHAttestedUserCertPreview',
     {
         'approver': str,
+        'approver_person': str,
         'attestation_verification': str,
         'authority_fingerprint': str,
         'blockers': list[str],
@@ -16681,6 +21109,7 @@ SSHKRLAdoptionRecord = TypedDict(
         'release': str,
         'release_sha256': str,
         'reset_by': str,
+        'reset_by_person': str,
         'reset_not_after': str,
         'status': str,
     },
@@ -16729,6 +21158,7 @@ SSHKRLReset = TypedDict(
         'krl': dict[str, Any],
         'release_sha256': str,
         'reset_by': str,
+        'reset_by_person': str,
         'reset_not_after': str,
     },
     total=False,
@@ -16738,6 +21168,18 @@ SSHKRLResetRequest = TypedDict(
     'SSHKRLResetRequest',
     {
         'reset': str,
+    },
+    total=False,
+)
+
+SSHRevocationReach = TypedDict(
+    'SSHRevocationReach',
+    {
+        'fetch_command': str,
+        'hosts_with_list': int,
+        'hosts_without_list': list[str],
+        'list_version': int,
+        'no_agent_keeps_list': bool,
     },
     total=False,
 )
@@ -16757,10 +21199,15 @@ SSHStatus = TypedDict(
     {
         'attestors': list[str],
         'authority_key': str,
+        'host_principals': list[str],
+        'host_principals_configured': bool,
         'krl_version': int,
+        'revocation_reach': dict[str, Any],
         'revoked_count': int,
         'served': bool,
         'tenant_id': str,
+        'user_principals': list[str],
+        'user_principals_configured': bool,
     },
     total=False,
 )
@@ -16885,6 +21332,7 @@ SSHTrustFleetRollout = TypedDict(
         'plan': dict[str, Any],
         'plan_digest': str,
         'requester': str,
+        'requester_person': str,
         'state': str,
         'tenant_id': str,
         'updated_at': str,
@@ -16945,6 +21393,44 @@ SSHTrustRolloutRequest = TypedDict(
         'source_id': str,
         'status': str,
         'target_hosts': list[str],
+    },
+    total=False,
+)
+
+SSOPerson = TypedDict(
+    'SSOPerson',
+    {
+        'access_removed': bool,
+        'display_name': str,
+        'email': str,
+        'first_signed_in_at': str,
+        'has_open_session': bool,
+        'last_signed_in_at': str,
+        'method': str,
+        'provider_answer': str,
+        'provider_asked_at': str,
+        'provider_detail': str,
+        'roles': list[str],
+        'roles_from': str,
+        'subject': str,
+    },
+    total=False,
+)
+
+SSOPersonList = TypedDict(
+    'SSOPersonList',
+    {
+        'items': list[dict[str, Any]],
+        'next_cursor': str,
+    },
+    total=False,
+)
+
+SSOPersonSessionsEnded = TypedDict(
+    'SSOPersonSessionsEnded',
+    {
+        'subject': str,
+        'subject_person': str,
     },
     total=False,
 )
@@ -17157,6 +21643,7 @@ SecretAccessExplain = TypedDict(
         'roles': list[str],
         'secret': str,
         'subject': str,
+        'subject_person': str,
         'surfaces': list[dict[str, Any]],
     },
     total=False,
@@ -17209,6 +21696,7 @@ SecretApproval = TypedDict(
         'approval_count': int,
         'approvals': int,
         'approver': str,
+        'approver_person': str,
         'id': str,
         'intent_digest': str,
         'required_approvals': int,
@@ -17259,6 +21747,17 @@ SecretDeliveryReport = TypedDict(
     total=False,
 )
 
+SecretHistory = TypedDict(
+    'SecretHistory',
+    {
+        'name': str,
+        'value': str,
+        'version': int,
+        'versions': list[dict[str, Any]],
+    },
+    total=False,
+)
+
 SecretImportRequest = TypedDict(
     'SecretImportRequest',
     {
@@ -17282,6 +21781,8 @@ SecretMeta = TypedDict(
     'SecretMeta',
     {
         'created_at': str,
+        'edit_revision': str,
+        'environment': str,
         'name': str,
         'owner_id': str,
         'updated_at': str,
@@ -17307,8 +21808,10 @@ SecretMigration = TypedDict(
         'consumers': list[dict[str, Any]],
         'created_at': str,
         'created_by': str,
+        'created_by_person': str,
         'cut_over_at': str,
         'cut_over_by': str,
+        'cut_over_by_person': str,
         'digest': str,
         'id': str,
         'objects': list[dict[str, Any]],
@@ -17374,8 +21877,10 @@ SecretProject = TypedDict(
         'can_manage_members': bool,
         'created_at': str,
         'created_by': str,
+        'created_by_person': str,
         'environments': list[dict[str, Any]],
         'manageable_environments': list[str],
+        'member_change_needs_reason': bool,
         'members': list[dict[str, Any]],
         'name': str,
         'owner': str,
@@ -17389,6 +21894,7 @@ SecretProject = TypedDict(
 SecretProjectCreateRequest = TypedDict(
     'SecretProjectCreateRequest',
     {
+        'admins': list[str],
         'environments': list[dict[str, Any]],
         'name': str,
         'owner_id': str,
@@ -17416,10 +21922,29 @@ SecretProjectList = TypedDict(
     total=False,
 )
 
+SecretProjectMember = TypedDict(
+    'SecretProjectMember',
+    {
+        'edit_revision': str,
+        'environments': list[str],
+        'granted_at': str,
+        'granted_by': str,
+        'granted_by_person': str,
+        'granted_via': str,
+        'reason': str,
+        'role': str,
+        'subject': str,
+        'subject_person': str,
+    },
+    total=False,
+)
+
 SecretProjectMemberRequest = TypedDict(
     'SecretProjectMemberRequest',
     {
+        'edit_revision': str,
         'environments': list[str],
+        'reason': str,
         'role': str,
     },
     total=False,
@@ -17482,6 +22007,7 @@ SecretRecoverRequest = TypedDict(
     'SecretRecoverRequest',
     {
         'at': str,
+        'version': int,
     },
     total=False,
 )
@@ -17614,6 +22140,7 @@ SecretRestoreRequest = TypedDict(
 SecretRotateRequest = TypedDict(
     'SecretRotateRequest',
     {
+        'edit_revision': str,
         'value': str,
     },
     total=False,
@@ -17661,11 +22188,14 @@ SecretRotationPreview = TypedDict(
     {
         'blockers': list[str],
         'capability': str,
+        'current_value_form': str,
         'current_version': int,
         'effect_free': bool,
         'execute_external_effects': list[str],
         'execute_writes': list[str],
         'key': str,
+        'new_value_description': str,
+        'new_value_form': str,
         'next_version': int,
         'old_ref': str,
         'preview_external_effects': list[str],
@@ -17676,8 +22206,10 @@ SecretRotationPreview = TypedDict(
         'remote_key': str,
         'request_fingerprint': str,
         'required_permission': str,
+        'rotation_phase': str,
         'secret_data_handling': str,
         'target': str,
+        'value_form_change': bool,
     },
     total=False,
 )
@@ -17685,6 +22217,7 @@ SecretRotationPreview = TypedDict(
 SecretRotationRequest = TypedDict(
     'SecretRotationRequest',
     {
+        'accept_value_form_change': bool,
         'acknowledge_single_phase': bool,
         'consumers': list[str],
         'key': str,
@@ -17722,6 +22255,7 @@ SecretRotationSchedule = TypedDict(
         'tenant_id': str,
         'ttl_seconds': int,
         'updated_at': str,
+        'value_form_accepted': bool,
     },
     total=False,
 )
@@ -17749,6 +22283,7 @@ SecretRotationScheduleList = TypedDict(
 SecretRotationScheduleRequest = TypedDict(
     'SecretRotationScheduleRequest',
     {
+        'accept_value_form_change': bool,
         'acknowledge_single_phase': bool,
         'consumers': list[str],
         'enabled': bool,
@@ -17854,8 +22389,10 @@ SecretScopedSync = TypedDict(
         'adopt_existing': bool,
         'created_at': str,
         'defined_by': str,
+        'defined_by_person': str,
         'delete_scope': str,
         'destination_prefix': str,
+        'edit_revision': str,
         'id': str,
         'key_transform': str,
         'keys': list[dict[str, Any]],
@@ -17864,6 +22401,7 @@ SecretScopedSync = TypedDict(
         'last_reconcile_at': str,
         'mode': str,
         'name': str,
+        'outside_change': str,
         'reconcile_interval': str,
         'reconcile_reason': str,
         'reconcile_status': str,
@@ -17894,6 +22432,7 @@ SecretScopedSyncList = TypedDict(
 SecretScopedSyncModeRequest = TypedDict(
     'SecretScopedSyncModeRequest',
     {
+        'edit_revision': str,
         'mode': str,
     },
     total=False,
@@ -17930,9 +22469,11 @@ SecretScopedSyncRequest = TypedDict(
         'adopt_existing': bool,
         'delete_scope': str,
         'destination_prefix': str,
+        'edit_revision': str,
         'key_transform': str,
         'mode': str,
         'name': str,
+        'outside_change': str,
         'reconcile_interval': str,
         'source_prefix': str,
         'target': str,
@@ -17943,6 +22484,7 @@ SecretScopedSyncRequest = TypedDict(
 SecretStaticRotation = TypedDict(
     'SecretStaticRotation',
     {
+        'attempts': int,
         'consumer_adoption': str,
         'consumer_states': list[dict[str, Any]],
         'consumers': list[str],
@@ -17952,8 +22494,10 @@ SecretStaticRotation = TypedDict(
         'expected_version': int,
         'id': str,
         'key': str,
+        'last_failure_cause': str,
         'new_expires_at': str,
         'new_ref': str,
+        'next_attempt_at': str,
         'old_ref': str,
         'phase': str,
         'provider': str,
@@ -17962,7 +22506,9 @@ SecretStaticRotation = TypedDict(
         'result_version': int,
         'retire_after_seconds': int,
         'retire_approved_by': str,
+        'retire_approved_by_person': str,
         'retire_not_before': str,
+        'retirement_issue': str,
         'rotation_phase': str,
         'schedule_id': str,
         'single_phase_acknowledged': bool,
@@ -18029,9 +22575,12 @@ SecretSyncJob = TypedDict(
         'job_id': str,
         'last_error': str,
         'name': str,
+        'next_attempt_at': str,
         'receiver_effect_state': str,
         'receiver_io_starts': int,
         'reconcilable': bool,
+        'refusal': str,
+        'refusals': int,
         'remote_key': str,
         'requested_at': str,
         'secret_version': int,
@@ -18045,6 +22594,7 @@ SecretSyncJob = TypedDict(
 SecretSyncPreview = TypedDict(
     'SecretSyncPreview',
     {
+        'at_target': str,
         'blockers': list[str],
         'capability': str,
         'cli_argv': list[str],
@@ -18064,6 +22614,7 @@ SecretSyncPreview = TypedDict(
         'secret_data_handling': str,
         'secret_version': int,
         'target': str,
+        'value_kind': str,
         'verification_steps': list[str],
     },
     total=False,
@@ -18092,6 +22643,7 @@ SecretSyncRequest = TypedDict(
     'SecretSyncRequest',
     {
         'name': str,
+        'overwrite': bool,
         'preview_fingerprint': str,
         'remote_key': str,
         'target': str,
@@ -18144,6 +22696,7 @@ SecretSyncWorkloadIdentitySource = TypedDict(
         'azure_tenant_id': str,
         'client_id': str,
         'created_at': str,
+        'edit_revision': str,
         'enabled': bool,
         'id': str,
         'last_exchange_at': str,
@@ -18155,6 +22708,7 @@ SecretSyncWorkloadIdentitySource = TypedDict(
         'status': str,
         'status_reason': str,
         'subject': str,
+        'subject_person': str,
         'target_id': str,
         'target_scope': str,
         'tenant_id': str,
@@ -18182,6 +22736,7 @@ SecretSyncWorkloadIdentitySourceRequest = TypedDict(
         'audience': str,
         'azure_tenant_id': str,
         'client_id': str,
+        'edit_revision': str,
         'enabled': bool,
         'name': str,
         'provider': str,
@@ -18265,14 +22820,24 @@ SecretWorkloadInjectionMode = TypedDict(
     total=False,
 )
 
+ServiceNowTicketCloseRequest = TypedDict(
+    'ServiceNowTicketCloseRequest',
+    {
+        'close_notes': str,
+    },
+    total=False,
+)
+
 ServiceNowTicketRequest = TypedDict(
     'ServiceNowTicketRequest',
     {
         'allow_private_endpoint': bool,
         'category': str,
+        'certificate_id': str,
         'correlation_id': str,
         'description': str,
         'impact': str,
+        'incident_id': str,
         'instance_url': str,
         'short_description': str,
         'table': str,
@@ -18301,6 +22866,7 @@ SetupGuideCompletion = TypedDict(
 SetupIssuerSelection = TypedDict(
     'SetupIssuerSelection',
     {
+        'edit_revision': str,
         'id': str,
         'source': str,
     },
@@ -18376,16 +22942,60 @@ ShareValue = TypedDict(
     total=False,
 )
 
+SignInCheckSetting = TypedDict(
+    'SignInCheckSetting',
+    {
+        'edit_revision': str,
+        'interval_minutes': int,
+        'silence_minutes': int,
+    },
+    total=False,
+)
+
+SignInCheckTest = TypedDict(
+    'SignInCheckTest',
+    {
+        'answer': str,
+        'detail': str,
+        'way': str,
+    },
+    total=False,
+)
+
+SignInChecks = TypedDict(
+    'SignInChecks',
+    {
+        'asked_again': str,
+        'backchannel_announced': bool,
+        'backchannel_path': str,
+        'detail': str,
+        'edit_revision': str,
+        'interval_minutes': int,
+        'last_answer': str,
+        'last_asked_at': str,
+        'scim_members': bool,
+        'silence_minutes': int,
+        'waiting_sessions': int,
+        'way': str,
+    },
+    total=False,
+)
+
 SingleOperator = TypedDict(
     'SingleOperator',
     {
         'available': bool,
         'configured': bool,
+        'edit_revision': str,
         'enabled': bool,
         'guidance': str,
+        'kinds': list[dict[str, Any]],
+        'only_operator': bool,
         'secret_change_approval_required': bool,
         'set_at': str,
         'set_by': str,
+        'set_by_person': str,
+        'sole_operator_standing': bool,
         'zero_trust_approval': bool,
     },
     total=False,
@@ -18394,7 +23004,9 @@ SingleOperator = TypedDict(
 SingleOperatorInput = TypedDict(
     'SingleOperatorInput',
     {
+        'edit_revision': str,
         'enabled': bool,
+        'reason': str,
     },
     total=False,
 )
@@ -18406,9 +23018,11 @@ SlackApp = TypedDict(
         'approval_channel_name': str,
         'configured': bool,
         'duplicate_post_check': bool,
+        'edit_revision': str,
         'installed': bool,
         'installed_at': str,
         'installed_by': str,
+        'installed_by_person': str,
         'team_id': str,
         'team_name': str,
     },
@@ -18419,6 +23033,7 @@ SlackApprovalChannel = TypedDict(
     'SlackApprovalChannel',
     {
         'channel_id': str,
+        'edit_revision': str,
     },
     total=False,
 )
@@ -18453,6 +23068,14 @@ SlackLinkList = TypedDict(
     'SlackLinkList',
     {
         'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+SoftwareKeyPermissionRequest = TypedDict(
+    'SoftwareKeyPermissionRequest',
+    {
+        'reason': str,
     },
     total=False,
 )
@@ -18500,6 +23123,7 @@ SwitchingExportRecord = TypedDict(
         'fingerprint_sha256': str,
         'renewal_route': str,
         'subject': str,
+        'subject_person': str,
     },
     total=False,
 )
@@ -18512,6 +23136,7 @@ SwitchingImport = TypedDict(
         'counts': dict[str, Any],
         'created_at': str,
         'created_by': str,
+        'created_by_person': str,
         'format': str,
         'gap_counts': dict[str, Any],
         'id': str,
@@ -18603,6 +23228,7 @@ SwitchingWave = TypedDict(
         'can_resume': bool,
         'created_at': str,
         'created_by': str,
+        'created_by_person': str,
         'id': str,
         'import_id': str,
         'issuer': dict[str, Any],
@@ -18613,6 +23239,7 @@ SwitchingWave = TypedDict(
         'rollback_reason': str,
         'rolled_back_at': str,
         'rolled_back_by': str,
+        'rolled_back_by_person': str,
         'rows': list[dict[str, Any]],
         'status': str,
         'withdrawn': int,
@@ -18671,12 +23298,47 @@ SwitchingWaveRollbackRequest = TypedDict(
     total=False,
 )
 
+SystemConnection = TypedDict(
+    'SystemConnection',
+    {
+        'certificate_expires_at': str,
+        'certificate_source': str,
+        'issuer': str,
+        'issuer_expires_at': str,
+        'minimum_version': str,
+        'name': str,
+        'protection': str,
+    },
+    total=False,
+)
+
 SystemDependency = TypedDict(
     'SystemDependency',
     {
+        'advice': str,
         'error': str,
+        'guide': str,
+        'in_readiness': bool,
         'name': str,
         'ready': bool,
+        'since': str,
+        'state': str,
+        'stops': str,
+        'title': str,
+    },
+    total=False,
+)
+
+SystemExtension = TypedDict(
+    'SystemExtension',
+    {
+        'digest': str,
+        'kind': str,
+        'limits': list[str],
+        'name': str,
+        'publisher': str,
+        'rights': list[str],
+        'version': str,
     },
     total=False,
 )
@@ -18684,18 +23346,56 @@ SystemDependency = TypedDict(
 SystemReadout = TypedDict(
     'SystemReadout',
     {
+        'approver_gaps': list[str],
         'build_date': str,
         'commit': str,
+        'connections': list[dict[str, Any]],
         'dependencies': list[dict[str, Any]],
         'deployment': dict[str, Any],
         'deployment_key_loaded': bool,
+        'extensions': list[dict[str, Any]],
         'fips_module_active': bool,
         'go_version': str,
         'idempotency_results': dict[str, Any],
+        'own_organization_only': bool,
+        'ready': bool,
+        'recording_notices': list[str],
+        'region': list[dict[str, Any]],
+        'replica': dict[str, Any],
         'signer_mode': str,
+        'silent_sign_ins': dict[str, Any],
         'started_at': str,
+        'unbounded_logins': list[dict[str, Any]],
         'uptime_seconds': int,
         'version': str,
+    },
+    total=False,
+)
+
+SystemRegionPeer = TypedDict(
+    'SystemRegionPeer',
+    {
+        'behind_records': int,
+        'behind_seconds': int,
+        'held': list[dict[str, Any]],
+        'id': str,
+        'last_import_at': str,
+        'problem': str,
+        'problem_since': str,
+        'reachable': bool,
+        'region': str,
+    },
+    total=False,
+)
+
+SystemReplica = TypedDict(
+    'SystemReplica',
+    {
+        'leader': str,
+        'leader_election': bool,
+        'leader_since': str,
+        'leads': bool,
+        'name': str,
     },
     total=False,
 )
@@ -18727,6 +23427,7 @@ TSACertificate = TypedDict(
 TSACertificateList = TypedDict(
     'TSACertificateList',
     {
+        'ca_certificate_pem': str,
         'crl': str,
         'items': list[dict[str, Any]],
         'ocsp': str,
@@ -18793,7 +23494,21 @@ TenantCustomRoleRequest = TypedDict(
     'TenantCustomRoleRequest',
     {
         'description': str,
+        'edit_revision': str,
         'permissions': list[str],
+        'reason': str,
+    },
+    total=False,
+)
+
+TenantDNSNames = TypedDict(
+    'TenantDNSNames',
+    {
+        'can_request': bool,
+        'fixed_names': list[str],
+        'limited': bool,
+        'names': list[str],
+        'requested': list[dict[str, Any]],
     },
     total=False,
 )
@@ -18835,6 +23550,7 @@ TenantKeyDomainStatus = TypedDict(
         'failure_code': str,
         'generation': int,
         'last_transition_actor': str,
+        'last_transition_actor_person': str,
         'last_transition_at': str,
         'last_transition_evidence_refs': list[str],
         'last_transition_type': str,
@@ -18865,6 +23581,7 @@ TenantKeyDomainStatus = TypedDict(
 TenantLocalSigninPolicy = TypedDict(
     'TenantLocalSigninPolicy',
     {
+        'edit_revision': str,
         'enabled': bool,
         'identity_provider_configured': bool,
         'identity_provider_session': bool,
@@ -18876,6 +23593,7 @@ TenantLocalSigninPolicy = TypedDict(
 TenantLocalSigninPolicyInput = TypedDict(
     'TenantLocalSigninPolicyInput',
     {
+        'edit_revision': str,
         'enabled': bool,
     },
     total=False,
@@ -18884,6 +23602,7 @@ TenantLocalSigninPolicyInput = TypedDict(
 TenantOrganizationName = TypedDict(
     'TenantOrganizationName',
     {
+        'edit_revision': str,
         'name': str,
     },
     total=False,
@@ -18894,15 +23613,48 @@ TenantSetupChecklist = TypedDict(
     {
         'agent_seen': bool,
         'ca_configured': bool,
+        'edit_revision': str,
         'first_workload_certificate': bool,
         'guide_complete': bool,
         'identity_provider_configured': bool,
         'key_backup_confirmed': bool,
         'organization_name': str,
         'organization_named': bool,
+        'recording_notices': list[str],
         'second_administrator': bool,
         'setup_issuer_id': str,
         'setup_issuer_source': str,
+    },
+    total=False,
+)
+
+TenantSignIn = TypedDict(
+    'TenantSignIn',
+    {
+        'draft': dict[str, Any],
+        'draft_version': int,
+        'edit_revision': str,
+        'fixed_mappings': list[dict[str, Any]],
+        'live': dict[str, Any],
+        'recordable': bool,
+        'sign_in_path': str,
+        'test_path': str,
+        'tested': bool,
+        'used': bool,
+    },
+    total=False,
+)
+
+TenantSignInInput = TypedDict(
+    'TenantSignInInput',
+    {
+        'client_id': str,
+        'client_secret_ref': str,
+        'edit_revision': str,
+        'groups': list[dict[str, Any]],
+        'groups_claim': str,
+        'issuer': str,
+        'scopes': list[str],
     },
     total=False,
 )
@@ -18989,10 +23741,39 @@ ThirdPartySecretScanReceipt = TypedDict(
     total=False,
 )
 
+Ticket = TypedDict(
+    'Ticket',
+    {
+        'certificate_id': str,
+        'channel': str,
+        'id': str,
+        'incident_id': str,
+        'number': str,
+        'opened_at': str,
+        'problem': str,
+        'state': str,
+        'status': str,
+        'summary': str,
+        'system': str,
+        'updated_at': str,
+    },
+    total=False,
+)
+
+TicketCloseRequest = TypedDict(
+    'TicketCloseRequest',
+    {
+        'reason': str,
+        'transition': str,
+    },
+    total=False,
+)
+
 TicketIntakeInput = TypedDict(
     'TicketIntakeInput',
     {
         'allow_private_endpoint': bool,
+        'edit_revision': str,
         'enabled': bool,
         'instance_url': str,
         'interval_seconds': int,
@@ -19018,6 +23799,7 @@ TicketIntakeSchedule = TypedDict(
         'allow_private_endpoint': bool,
         'configured': bool,
         'coverage_complete': bool,
+        'edit_revision': str,
         'eligible_count': int,
         'enabled': bool,
         'expected_count': int,
@@ -19051,6 +23833,14 @@ TicketIntakeSchedule = TypedDict(
 
 TicketIntakeScheduleList = TypedDict(
     'TicketIntakeScheduleList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+TicketList = TypedDict(
+    'TicketList',
     {
         'items': list[dict[str, Any]],
     },
@@ -19320,6 +24110,7 @@ UncertainDelivery = TypedDict(
         'purpose': str,
         'ref': int,
         'releasable': bool,
+        'release': dict[str, Any],
         'state': str,
         'unresolved': int,
         'unresolved_agent_attempts': int,
@@ -19345,6 +24136,7 @@ UncertainDeliveryRelease = TypedDict(
         'approval_request_id': str,
         'approval_status': str,
         'approvers': list[str],
+        'approvers_people': list[str],
         'destination': str,
         'expires_at': str,
         'intent_digest': str,
@@ -19352,6 +24144,7 @@ UncertainDeliveryRelease = TypedDict(
         'ref': int,
         'released_at': str,
         'released_by': str,
+        'released_by_person': str,
         'released_markers': int,
         'required_approvals': int,
         'sole_operator': bool,
@@ -19376,6 +24169,7 @@ UnownedIdentity = TypedDict(
         'detail': str,
         'identity_id': str,
         'name': str,
+        'owner_id': str,
         'reason': str,
         'status': str,
     },
@@ -19388,6 +24182,12 @@ UnownedQueue = TypedDict(
         'counts': dict[str, Any],
         'guidance': str,
         'items': list[dict[str, Any]],
+        'next_cursor': str,
+        'records': list[dict[str, Any]],
+        'records_complete': bool,
+        'records_notice': str,
+        'records_total': int,
+        'records_truncated_sources': list[str],
         'total': int,
     },
     total=False,
@@ -19496,10 +24296,22 @@ UpgradePreflight = TypedDict(
         'lock_held': bool,
         'newer_than_binary': list[int],
         'pending': list[dict[str, Any]],
+        'read_model_complete_through_record': int,
         'ready': bool,
+        'recovery_mode': str,
         'rollback': dict[str, Any],
         'schema_version': int,
         'warnings': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+UpgradeWindow = TypedDict(
+    'UpgradeWindow',
+    {
+        'days': list[str],
+        'minutes': int,
+        'start': str,
     },
     total=False,
 )
@@ -19591,6 +24403,8 @@ ValidityReadinessExport = TypedDict(
 ValidityReadinessProfile = TypedDict(
     'ValidityReadinessProfile',
     {
+        'default_days': int,
+        'default_validity': str,
         'max_validity': str,
         'name': str,
         'public_tls': bool,
@@ -19724,10 +24538,12 @@ WorkloadAttesterTrustSource = TypedDict(
         'allowed_owner_ids': list[str],
         'allowed_owners': list[str],
         'allowed_repository_ids': list[str],
+        'allowed_service_accounts': list[str],
         'audience': str,
         'authority_pending': bool,
         'configured_enabled': bool,
         'created_at': str,
+        'edit_revision': str,
         'enabled': bool,
         'expected_nonce_base64': str,
         'id': str,
@@ -19766,7 +24582,9 @@ WorkloadAttesterTrustSourceRequest = TypedDict(
         'allowed_owner_ids': list[str],
         'allowed_owners': list[str],
         'allowed_repository_ids': list[str],
+        'allowed_service_accounts': list[str],
         'audience': str,
+        'edit_revision': str,
         'enabled': bool,
         'expected_nonce_base64': str,
         'issuer': str,
@@ -19817,6 +24635,83 @@ WorkloadAttesterTrustSourceRotated = TypedDict(
     total=False,
 )
 
+WorkloadAttesterTrustSourceTestRequest = TypedDict(
+    'WorkloadAttesterTrustSourceTestRequest',
+    {
+        'payload_base64': str,
+    },
+    total=False,
+)
+
+WorkloadAttesterTrustSourceTestResult = TypedDict(
+    'WorkloadAttesterTrustSourceTestResult',
+    {
+        'accepted': bool,
+        'reason': str,
+        'selectors': list[str],
+        'subject': str,
+        'subject_person': str,
+    },
+    total=False,
+)
+
+WorkloadCertificate = TypedDict(
+    'WorkloadCertificate',
+    {
+        'not_after': str,
+        'revoked': bool,
+        'serial': str,
+    },
+    total=False,
+)
+
+WorkloadIdentity = TypedDict(
+    'WorkloadIdentity',
+    {
+        'certificates': list[dict[str, Any]],
+        'entry_present': bool,
+        'held': bool,
+        'held_at': str,
+        'held_by': str,
+        'host': str,
+        'host_took_change_at': str,
+        'host_up_to_date': bool,
+        'last_issued_at': str,
+        'lifetime_seconds': int,
+        'reason': str,
+        'selectors': list[str],
+        'spiffe_id': str,
+    },
+    total=False,
+)
+
+WorkloadIdentityList = TypedDict(
+    'WorkloadIdentityList',
+    {
+        'items': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+WorkloadIdentityReleaseRequest = TypedDict(
+    'WorkloadIdentityReleaseRequest',
+    {
+        'reason': str,
+        'spiffe_id': str,
+    },
+    total=False,
+)
+
+WorkloadIdentityRevokeRequest = TypedDict(
+    'WorkloadIdentityRevokeRequest',
+    {
+        'reason': str,
+        'serial': str,
+        'spiffe_id': str,
+    },
+    total=False,
+)
+
 WorkloadJWTKey = TypedDict(
     'WorkloadJWTKey',
     {
@@ -19843,6 +24738,19 @@ WorkloadJWTKeys = TypedDict(
     'WorkloadJWTKeys',
     {
         'keys': list[dict[str, Any]],
+    },
+    total=False,
+)
+
+WorkloadRevocationPlan = TypedDict(
+    'WorkloadRevocationPlan',
+    {
+        'certificates': list[dict[str, Any]],
+        'consequences': list[str],
+        'held': bool,
+        'hosts': list[str],
+        'last_expiry': str,
+        'spiffe_id': str,
     },
     total=False,
 )

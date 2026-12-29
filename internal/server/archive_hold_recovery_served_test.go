@@ -21,7 +21,7 @@ func TestServedFailedArchiveHoldReleaseCanBeRetriedWithoutLosingReportHold(t *te
 			linked := test.linked
 			srv := s3test.NewServer(t)
 			objects := &lockingObjectStore{Store: srv.Open(t), until: map[string]time.Time{}, holds: map[string]bool{}, configured: true}
-			r := newA206Retention(t, objects, 24*time.Hour, 1)
+			r := newA206Retention(t, objects, 1)
 			run := r.runs[0]
 			var id string
 			if linked {
@@ -107,7 +107,7 @@ func TestServedFailedArchiveHoldReleaseCanBeRetriedWithoutLosingReportHold(t *te
 func TestServedFailedArchiveHoldCanReleaseAfterVerifiedObjectAbsence(t *testing.T) {
 	srv := s3test.NewServer(t)
 	objects := &lockingObjectStore{Store: srv.Open(t), until: map[string]time.Time{}, holds: map[string]bool{}, configured: true}
-	r := newA206Retention(t, objects, 24*time.Hour, 1)
+	r := newA206Retention(t, objects, 1)
 	object := r.runs[0].ArtifactRef
 	objects.mu.Lock()
 	objects.noLock = true

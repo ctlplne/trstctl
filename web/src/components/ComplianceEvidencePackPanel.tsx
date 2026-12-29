@@ -1,3 +1,4 @@
+import { receivedText } from "@/lib/receivedText";
 import { ScrollableTableRegion } from "@/components/ScrollableTableRegion";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import type { ComplianceEvidencePack } from "@/lib/api";
@@ -56,7 +57,7 @@ export function ComplianceEvidencePackPanel({ label, pack }: { label: string; pa
   // cached packs prevents a schema upgrade from turning historical evidence
   // into a blank page before the operator downloads a fresh artifact.
   const adcsEvidence = manifest.adcs ?? pack.adcs ?? { observations: [], drift: [] };
-  const payload = JSON.stringify(pack, null, 2);
+  const payload = receivedText(pack);
 
   return (
     <section aria-labelledby="compliance-pack-heading" className="ui-panel min-w-0 p-comfortable text-sm">

@@ -261,7 +261,12 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "agent.jobs.envelope_refused":
 		return shape(`{"agent":"","job_id":1,"kind":""}`), true
 	case "agent.jobs.csr_signed":
-		return shape(`{"agent":"","job_id":1,"names":[""],"fingerprint":""}`), true
+		return shape(`{"agent":"","job_id":1,"names":[""],"fingerprint":"","old_certificate_checked_against":""}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/old_certificate_checked_against"}}), true
+	case "agent.jobs.key_proof_refused":
+		return shape(`{"agent":"","job_id":1,"identity_id":"","fingerprint":"","reason":""}`), true
+	case "agent.cert.key_reused":
+		return shape(`{"agent":"","serial":"","fingerprint":"","successor_serial":""}`), true
 	case "agent.jobs.signed_result_recovered":
 		return shape(`{"agent":"","job_id":1,"fingerprint":""}`), true
 	case "agent.gateway.server_certificate_signed":
@@ -282,6 +287,11 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 		return PrivacyPayloadShapeOneOf(
 			shape(`{"agent":"","job_id":1,"detail":"","receipt_statement":"","receipt_signature":"","receipt_signer_fingerprint":""}`),
 			shape(`{"agent":"","job_id":1,"detail":"","outcome":"","receipt_statement":"","receipt_signature":"","receipt_signer_fingerprint":""}`)), true
+	case "agent.job.ended":
+		return PrivacyPayloadShapeOneOf(
+			shape(`{"agent_id":"","reason":"","jobs":1}`),
+			shape(`{"agent_id":"","job_id":1,"kind":"","reason":"","operator_reason":"","actor":""}`),
+			shape(`{"agent":"","job_id":1,"reason":""}`)), true
 	case "spiffe.workload.svid_issued_via_agent":
 		return shape(`{"agent":"","node":"","selectors":[""],"x509":1,"jwt":1}`), true
 	case "agent.identity.issued":
@@ -297,12 +307,13 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "attestation.bound":
 		return shape(`{"attestation_id":"","credential_id":"","method":""}`), true
 	case "attestation.rejected":
-		return shape(`{"method":"","error":""}`), true
+		return shape(`{"method":"","error":"","reference":""}`, catalogPrivacyShapeOptions{Optional: []string{"/reference"}}), true
 	case "attestation.verified":
-		return shape(`{"id":"","method":"","subject":"","selectors":[""],"claims":{"key":""},"verified_at":""}`,
-			catalogPrivacyShapeOptions{DynamicObject: []string{"/claims"}, Nullable: []string{"/claims"}}), true
+		return shape(`{"id":"","method":"","subject":"","selectors":[""],"claims":{"key":""},"verified_at":"","trust_source":""}`,
+			catalogPrivacyShapeOptions{DynamicObject: []string{"/claims"}, Nullable: []string{"/claims"}, Optional: []string{"/trust_source"}}), true
 	case "auth.rejected":
-		return shape(`{"method":""}`), true
+		return shape(`{"method":"","issuer":"","subject":"","claim":"","reference":""}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/issuer", "/subject", "/claim", "/reference"}}), true
 	case "auth.session.issued":
 		return shape(`{"method":"","principal":"","scopes":1}`), true
 	case "breakglass.admin_login":
@@ -312,16 +323,21 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "ca.intermediate_csr.sign_requested":
 		return shape(`{"ca_id":"","ceremony_id":"","csr_sha256":""}`), true
 	case "ca.intermediate_csr.issued":
-		// One event name has two already-served, mutually exclusive producers:
-		// the offline signer-held CSR and the online signed CSR audit result.
+		// One event name has mutually exclusive producers: the offline signer-held
+		// CSR, the older online signing result, and the signing that keeps the
+		// certificate.
 		return PrivacyPayloadShapeOneOf(
 			shape(`{"ca_id":"","ceremony_id":"","signer_handle":"","csr_sha256":"","offline_root":true}`),
 			shape(`{"ca_id":"","ceremony_id":"","serial":"","subject":"","csr_sha256":""}`),
+			shape(`{"id":"","ca_id":"","serial":"","subject":"","ceremony_id":"","csr_sha256":"","fingerprint":"","certificate_der":""}`),
+			shape(`{"id":"","ca_id":"","serial":"","subject":"","ceremony_id":"","csr_sha256":"","fingerprint":"","certificate_der":"","standing_approval_id":""}`),
 		), true
 	case "certificate.expiring":
 		return shape(`{"certificate_id":"","serial":"","not_after":""}`), true
 	case "broker.agent_identity.task_bound":
 		return shape(`{"agent_id":"","credential_id":"","task_envelope_digest":""}`), true
+	case "pam.terminal.opened", "pam.terminal.closed":
+		return shape(`{"session_id":"","terminal_id":"","principal":""}`), true
 	case "codesign.keyless.refused":
 		return shape(`{"principal":"","reason":"","claimed_san":"","verified_san":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/claimed_san", "/verified_san"}}), true
@@ -331,14 +347,19 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "codesign.refused":
 		return shape(`{"principal":"","key":"","reason":""}`), true
 	case "codesign.signed":
-		return shape(`{"principal":"","key":"","artifact_type":"","digest":""}`), true
+		return shape(`{"principal":"","key":"","artifact_type":"","digest":"","operation_id":"","artifact_name":"","certificate_serial":"","approved_by":[""]}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/operation_id", "/artifact_name", "/certificate_serial", "/approved_by"}}), true
 	case "codesign.csr_signed":
 		return shape(`{"principal":"","key":"","csr_sha256":""}`), true
+	case "codesign.issuance_step":
+		return shape(`{"principal":"","key":"","step":"","pem":""}`), true
 	case "ca.plugin_issued", "ca.plugin_failed", "ca.plugin_denied":
 		return shape(`{"plugin":"","detail":""}`, catalogPrivacyShapeOptions{Optional: []string{"/detail"}}), true
 	case "connector.plugin_deployed", "connector.plugin_failed", "connector.plugin_denied":
 		return shape(`{"connector":"","target":"","fingerprint":"","detail":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/fingerprint", "/detail"}}), true
+	case "connector.host_retry.requested":
+		return shape(`{"receipt_id":"","identity_id":"","target_id":"","target_revision":"","fingerprint":"","attempt":1}`), true
 	case "connector.rollback.requested":
 		return shape(`{"connector":"","target":"","target_id":"","identity_id":"","target_config":{"key":""},"predecessor_fingerprint":"","allow_legacy_object":true,"predecessor_serial":"","successor_fingerprint":"","reason":"","requested_by":"","required_agent_id":"","required_agent_role":""}`,
 			catalogPrivacyShapeOptions{
@@ -385,8 +406,8 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 		return shape(`{"identity_id":"","target_id":"","target_name":"","connector":"","dns_names":[""],"ip_addresses":[""],"custody":"","detail":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/ip_addresses"}}), true
 	case "issuance.profile_evaluated":
-		return shape(`{"profile":"","version":1,"decision":"","reason":"","protocol":""}`,
-			catalogPrivacyShapeOptions{Optional: []string{"/reason", "/protocol"}}), true
+		return shape(`{"profile":"","version":1,"decision":"","reason":"","protocol":"","identity_id":""}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/reason", "/protocol", "/identity_id"}}), true
 	case "revocation.probe.requested":
 		return shape(`{"bucket":"","requested_by":""}`), true
 	case "issuance.server_side_keygen":
@@ -400,11 +421,14 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "application.ticket_stopped":
 		return shape(`{"request_id":"","reason":""}`), true
 	case "itsm.ticket.requested":
-		return shape(`{"id":"","instance_url":"","table":"","token_ref":"","short_description":"","description":"","category":"","urgency":"","impact":"","correlation_id":"","allow_private_endpoint":true,"private_egress_cidrs":[""],"requested_by":""}`,
+		return shape(`{"id":"","instance_url":"","table":"","token_ref":"","short_description":"","description":"","category":"","urgency":"","impact":"","correlation_id":"","allow_private_endpoint":true,"private_egress_cidrs":[""],"requested_by":"","certificate_id":"","incident_id":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{
-				"/description", "/category", "/urgency", "/impact", "/correlation_id",
+				"/certificate_id", "/incident_id", "/description", "/category", "/urgency", "/impact", "/correlation_id",
 				"/allow_private_endpoint", "/private_egress_cidrs", "/requested_by",
 			}}), true
+	case "itsm.ticket.close_requested":
+		return shape(`{"ticket_id":"","instance_url":"","table":"","token_ref":"","correlation_id":"","close_notes":"","allow_private_endpoint":true,"private_egress_cidrs":[""],"system":"","transition":""}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/correlation_id", "/allow_private_endpoint", "/private_egress_cidrs", "/system", "/transition"}}), true
 	case "lifecycle.renewal.deferred":
 		return shape(`{"reason":"","deferred_at":"","window_open":""}`), true
 	case "mcp.tool.call":
@@ -415,6 +439,8 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 		return shape(`{"caller":"","tool":""}`), true
 	case "mcp.tool.rest":
 		return shape(`{"caller":"","tool":"","method":"","path":"","status":1}`), true
+	case "mcp.tool.rest.started":
+		return shape(`{"caller":"","tool":"","method":"","path":""}`), true
 	case "mcp.tool.rest.proposed":
 		return shape(`{"caller":"","tool":"","approval_request_id":""}`), true
 	case "mcp.tool.proposed":
@@ -433,8 +459,9 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 		return shape(`{"permission":"","action":"","actor":"","subject":"","profile":"","issuer":"","project":"","deny":true,"reason":"","error":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/action", "/actor", "/subject", "/profile", "/issuer", "/project", "/reason", "/error"}}), true
 	case "policy.decision":
-		return shape(`{"action":"","profile":"","actor":"","allow":true,"reason":"","error":""}`,
-			catalogPrivacyShapeOptions{Optional: []string{"/profile", "/actor", "/reason", "/error"}}), true
+		return shape(`{"action":"","profile":"","actor":"","allow":true,"reason":"","error":"","subject":"","request":{"common_name":"","dns_names":[""],"ip_addresses":[""],"email_addresses":[""],"uris":[""],"lifetime_hours":1,"key":{"algorithm":"","bits":1},"issuer":{"source":"","id":"","name":""},"owner":{"named":true,"id":"","name":"","kind":"","team":"","environment":"","service":"","application_id":"","business_unit":""},"tags":[""],"source":"","requester_roles":[""],"destination":{"connector":"","target":""}}}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/profile", "/actor", "/reason", "/error", "/subject", "/request",
+				"/request/common_name", "/request/dns_names", "/request/ip_addresses", "/request/email_addresses", "/request/uris", "/request/lifetime_hours", "/request/key", "/request/key/algorithm", "/request/key/bits", "/request/issuer", "/request/issuer/source", "/request/issuer/id", "/request/issuer/name", "/request/owner/id", "/request/owner/name", "/request/owner/kind", "/request/owner/team", "/request/owner/environment", "/request/owner/service", "/request/owner/application_id", "/request/owner/business_unit", "/request/tags", "/request/source", "/request/requester_roles", "/request/destination", "/request/destination/connector", "/request/destination/target"}}), true
 	case "policy.version.authored":
 		return shape(`{"id":"","kind":"","module":"","module_sha256":"","package":"","query":"","description":"","change_ref":"","evidence_refs":[""],"author":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/description", "/change_ref", "/evidence_refs", "/author"}}), true
@@ -459,12 +486,15 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "profile.edit_approval.approved":
 		return shape(`{"id":"","approver":"","requester":"","resource":"","sole_operator":true}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/sole_operator"}}), true
+	case "profile.edit_approval.denied":
+		return shape(`{"id":"","approver":"","requester":"","resource":"","reason":"","withdrawn":true}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/withdrawn"}}), true
 	case "profile.edit_approval.refused":
 		return shape(`{"id":"","approver":"","reason":""}`), true
 	case "profile.edit_approval.requested":
-		return shape(`{"request":{"id":"","tenant_id":"","kind":"","resource":"","requester":"","required_approvals":1,"approvals":[{"approver":"","decision":"","at":""}],"state":"","credential_id":"","payload":{},"created_at":"","expires_at":""},"name":"","spec":{}}`,
+		return shape(`{"request":{"id":"","tenant_id":"","kind":"","resource":"","requester":"","required_approvals":1,"approvals":[{"approver":"","decision":"","at":""}],"state":"","credential_id":"","payload":{},"created_at":"","expires_at":""},"name":"","spec":{},"restored_from_version":1,"restore_reason":"","expected_active_version":1}`,
 			catalogPrivacyShapeOptions{
-				Optional: []string{"/request/credential_id", "/request/payload"},
+				Optional: []string{"/request/credential_id", "/request/payload", "/restored_from_version", "/restore_reason", "/expected_active_version"},
 				Open:     []string{"/request/payload", "/spec"}, Nullable: []string{"/request/payload", "/spec"},
 			}), true
 	case "protocol.cmp.enroll", "protocol.scep.enroll":
@@ -541,7 +571,9 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "secretscli.inject":
 		return shape(`{"vars":[""]}`), true
 	case "spiffe.svid.issued":
-		return shape(`{"type":"","spiffe_id":""}`), true
+		// The certificate and its host were added later, and a token has none.
+		return shape(`{"type":"","spiffe_id":"","ca_id":"","host":"","entry_digest":"","serial":"","not_after":""}`,
+			catalogPrivacyShapeOptions{Optional: []string{"/ca_id", "/host", "/entry_digest", "/serial", "/not_after"}}), true
 	case "spiffe.workload_api.local_socket_used":
 		return shape(`{"type":"","detail":""}`), true
 	case "ssh.attested_cert.issued":
@@ -558,6 +590,8 @@ func coreProductionPrivacyPayloadShape(eventType string) (PrivacyPayloadShape, b
 	case "ssh.host.retired":
 		return shape(`{"id":"","tenant_id":"","host":"","source_id":"","run_id":"","identity_id":"","reason":"","status":"","recorded_at":""}`,
 			catalogPrivacyShapeOptions{Optional: []string{"/source_id", "/run_id", "/identity_id", "/reason"}}), true
+	case "ssh.krl.timestamps.enabled":
+		return shape(`{"format":""}`), true
 	case "ssh.krl.adopted":
 		// One part of a predecessor KRL adopted by a replacement control plane
 		// (A110); each list is present only when that part carries entries.

@@ -23,9 +23,7 @@ func (s *Server) acmeOperatorPlan(ctx context.Context, tenantID string) (api.ACM
 	plan := api.ACMEOperatorPlan{
 		DirectoryPath:          "/directory",
 		ChallengeMethods:       []string{"http-01", "dns-01", "tls-alpn-01"},
-		IssuingProfile:         s.defaultProfile,
 		IssuingProfileAuthMode: string(profile.ACMEAuthModePublicTrust),
-		IssuingProfileReady:    s.defaultProfile == "",
 		ActivationMode:         "startup_configuration",
 		Blockers:               []string{},
 		Warnings:               []string{},
@@ -46,6 +44,11 @@ func (s *Server) acmeOperatorPlan(ctx context.Context, tenantID string) (api.ACM
 		return plan, nil
 	}
 	plan.TenantBound = true
+	plan.IssuingProfile = s.defaultProfile
+	plan.PrivateNetworkValidation = sp.acmePrivateValidation
+	if !sp.acmePrivateValidation {
+		plan.Warnings = append(plan.Warnings, "HTTP-01 and TLS-ALPN-01 connect to public addresses only, so names on a private network fail those checks. For a private network, list its ranges in protocols.acme_validation.private_cidrs and restart the control plane.")
+	}
 	plan.Served = sp.activation == nil || sp.activation.Active()
 	activities, err := sp.acme.DomainValidationActivitiesContext(ctx, 12)
 	if err != nil {
@@ -78,10 +81,14 @@ func (s *Server) acmeOperatorPlan(ctx context.Context, tenantID string) (api.ACM
 	plan.EABRequired = posture.Required
 	plan.EABConfigured = len(posture.Items)
 	activeDefaultPin := false
+	var pinned []string
 	for _, credential := range posture.Items {
 		if credential.State == "active" {
 			plan.EABActive++
 			activeDefaultPin = activeDefaultPin || credential.Profile == plan.IssuingProfile
+			if credential.Profile != "" && credential.Profile != plan.IssuingProfile && !slices.Contains(pinned, credential.Profile) {
+				pinned = append(pinned, credential.Profile)
+			}
 		}
 	}
 	if plan.EABRequired && plan.EABActive == 0 {
@@ -103,8 +110,27 @@ func (s *Server) acmeOperatorPlan(ctx context.Context, tenantID string) (api.ACM
 		plan.RecoverySteps = append(plan.RecoverySteps, "For wildcard or private DNS names, add a least-privilege DNS-01 provider reference and run its preflight before retrying the ACME client.")
 	}
 
-	if err := s.acmeOperatorProfile(ctx, tenantID, &plan); err != nil {
+	before := len(plan.Blockers)
+	own := plan
+	if err := s.acmeOperatorProfile(ctx, tenantID, "", &plan); err != nil {
 		return api.ACMEOperatorPlan{}, err
+	}
+	// An account whose credential is pinned to a rule issues under that rule, whatever the
+	// default rule allows.
+	for _, name := range pinned {
+		if len(plan.Blockers) == before {
+			break
+		}
+		other := own
+		other.Blockers, other.Warnings = slices.Clip(own.Blockers), slices.Clip(own.Warnings)
+		other.RecoverySteps, other.IssuingProfile = slices.Clip(own.RecoverySteps), name
+		if err := s.acmeOperatorProfile(ctx, tenantID, name, &other); err != nil {
+			return api.ACMEOperatorPlan{}, err
+		}
+		if len(other.Blockers) == before {
+			other.Warnings = append(other.Warnings, "The default certificate rule does not serve ACME. Clients issue under "+name+" when they register with an External Account Binding credential that is pinned to it.")
+			plan, activeDefaultPin = other, true
+		}
 	}
 	if plan.IssuingProfileAuthMode == string(profile.ACMEAuthModeTrustAuthenticated) &&
 		plan.EABRequired && plan.EABActive > 0 && !activeDefaultPin {
@@ -142,9 +168,10 @@ func (s *Server) acmeOperatorPlan(ctx context.Context, tenantID string) (api.ACM
 	return plan, nil
 }
 
-// acmeOperatorProfile resolves the active issuing profile and puts its
-// authentication and lifetime prerequisites into the read-only operator plan.
-func (s *Server) acmeOperatorProfile(ctx context.Context, tenantID string, plan *api.ACMEOperatorPlan) error {
+// acmeOperatorProfile resolves the active issuing profile, the named one or without a
+// name the default, and puts its authentication and lifetime prerequisites into the
+// read-only operator plan.
+func (s *Server) acmeOperatorProfile(ctx context.Context, tenantID, name string, plan *api.ACMEOperatorPlan) error {
 	plan.IssuingProfileReady = false
 	if s.store == nil {
 		plan.Blockers = append(plan.Blockers, "The named issuing profile cannot be checked because the profile store is unavailable.")
@@ -152,7 +179,10 @@ func (s *Server) acmeOperatorProfile(ctx context.Context, tenantID string, plan 
 	}
 	var rec store.ProfileRecord
 	var err error
-	if s.defaultProfile == "" {
+	switch {
+	case name != "":
+		rec, err = s.store.GetActiveProfile(ctx, tenantID, name)
+	case s.defaultProfile == "":
 		rec, err = unboundProtocolProfile(ctx, s.store, tenantID, "acme")
 		if errors.Is(err, errProtocolProfileBinding) {
 			plan.Blockers = append(plan.Blockers, "The active tenant profiles require an explicit ACME issuing profile.")
@@ -167,7 +197,7 @@ func (s *Server) acmeOperatorProfile(ctx context.Context, tenantID string, plan 
 			return nil
 		}
 		plan.IssuingProfile = rec.Name
-	} else {
+	default:
 		rec, err = s.store.GetActiveProfile(ctx, tenantID, s.defaultProfile)
 	}
 	if err != nil {
@@ -185,6 +215,11 @@ func (s *Server) acmeOperatorProfile(ctx context.Context, tenantID string, plan 
 	if len(spec.AllowedProtocols) > 0 && !slices.Contains(spec.AllowedProtocols, "acme") {
 		plan.Blockers = append(plan.Blockers, "The active certificate profile does not permit ACME enrollment.")
 		plan.RecoverySteps = append(plan.RecoverySteps, "Choose an active profile that permits ACME in ca.default_profile and restart the control plane.")
+		return nil
+	}
+	if spec.RequiresApproval {
+		plan.Blockers = append(plan.Blockers, "The active profile requires human approval for each certificate. An ACME order cannot supply that decision.")
+		plan.RecoverySteps = append(plan.RecoverySteps, "Submit this certificate through the approval workflow. Keep the profile's approval requirement enabled.")
 		return nil
 	}
 	mode, err := profile.NormalizeACMEAuthMode(spec.ACMEAuthMode)

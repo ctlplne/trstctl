@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -16,6 +17,47 @@ import (
 
 	"trstctl.com/trstctl/internal/netsec"
 )
+
+// VaultRecoveryConfig names an operator-controlled receipt directory and
+// pins the original caller at the selected audit device. It carries no token.
+type VaultRecoveryConfig struct {
+	Directory    string `json:"directory"`
+	Device       string `json:"audit_device"`
+	AccessorHMAC string `json:"signing_accessor_hmac"`
+}
+
+var vaultDeviceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
+var vaultAccessorDigest = regexp.MustCompile(`^hmac-sha256:[0-9a-f]{64}$`)
+
+var vaultPathComponent = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,255}$`)
+
+// ValidVaultSigningPath limits recovery to one PKI signing route. The
+// worker also calls the privileged audit-hash API on the same origin.
+func ValidVaultSigningPath(mount, role string) bool {
+	parts := strings.Split(mount, "/")
+	if len(mount) > 1024 || !vaultPathComponent.MatchString(role) {
+		return false
+	}
+	switch parts[0] {
+	case "sys", "auth", "cubbyhole", "identity":
+		return false
+	}
+	for _, part := range parts {
+		if !vaultPathComponent.MatchString(part) {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidFor is shared by configuration validation and worker-side inspection.
+func (v VaultRecoveryConfig) ValidFor(endpoint, mount, role string) bool {
+	u, err := url.Parse(endpoint)
+	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil &&
+		(endpoint == "https://"+u.Host || endpoint == "https://"+u.Host+"/") &&
+		ValidVaultSigningPath(mount, role) && filepath.IsAbs(v.Directory) && filepath.Clean(v.Directory) == v.Directory &&
+		vaultDeviceName.MatchString(v.Device) && vaultAccessorDigest.MatchString(v.AccessorHMAC)
+}
 
 // ExternalCATypes is the closed set of upstream certificate-authority drivers
 // compiled into the shipped control-plane binary. An integration is reachable
@@ -186,11 +228,16 @@ type ExternalCAConfig struct {
 	// Smallstep.
 	ProvisionerName   string `json:"provisioner_name,omitempty"`
 	ProvisionerKeyRef string `json:"provisioner_key_ref,omitempty"`
+	// ProvisionerPasswordRef opens a provisioner key that is kept encrypted,
+	// such as the encryptedKey that `step ca provisioner list` prints.
+	ProvisionerPasswordRef string `json:"provisioner_password_ref,omitempty"`
 
 	// Vault PKI.
-	Mount      string `json:"mount,omitempty"`
-	Role       string `json:"role,omitempty"`
-	DefaultTTL string `json:"default_ttl,omitempty"`
+	NotBeforeDuration string               `json:"not_before_duration,omitempty"`
+	VaultRecovery     *VaultRecoveryConfig `json:"vault_recovery,omitempty"`
+	Mount             string               `json:"mount,omitempty"`
+	Role              string               `json:"role,omitempty"`
+	DefaultTTL        string               `json:"default_ttl,omitempty"`
 
 	// Venafi TPP / TLS Protect.
 	AccessTokenRef string `json:"access_token_ref,omitempty"`
@@ -292,7 +339,20 @@ func (c ExternalCAConfig) PollIntervalDuration() (time.Duration, error) {
 	return d, nil
 }
 
-// DefaultTTLDuration returns zero when Vault should use its own default.
+// VaultBackdate mirrors the signing role. Vault starts validity before the
+// current time but measures its TTL from the current time.
+func (c ExternalCAConfig) VaultBackdate() (time.Duration, error) {
+	if c.NotBeforeDuration == "" {
+		return 30 * time.Second, nil
+	}
+	d, err := time.ParseDuration(c.NotBeforeDuration)
+	if err != nil || d < 0 || d%time.Second != 0 {
+		return 0, errors.New("not_before_duration must be a nonnegative whole number of seconds, for example 30s")
+	}
+	return d, nil
+}
+
+// DefaultTTLDuration returns zero when the adapter should use its own default.
 func (c ExternalCAConfig) DefaultTTLDuration() (time.Duration, error) {
 	if strings.TrimSpace(c.DefaultTTL) == "" {
 		return 0, nil
@@ -519,6 +579,7 @@ func validateExternalCAProvider(where string, c ExternalCAConfig) []error {
 	case "smallstep":
 		require(c.ProvisionerName, "provisioner_name")
 		credential(c.ProvisionerKeyRef, "provisioner_key_ref", false)
+		credential(c.ProvisionerPasswordRef, "provisioner_password_ref", true)
 	case "vaultpki":
 		require(c.Mount, "mount")
 		require(c.Role, "role")
@@ -539,6 +600,18 @@ func validateExternalCAProvider(where string, c ExternalCAConfig) []error {
 // validation is automated right up until the reuse window closes.
 func validateExternalCAFieldScope(where string, c ExternalCAConfig) []error {
 	var errs []error
+	if c.NotBeforeDuration != "" {
+		if c.Type != "vaultpki" {
+			errs = append(errs, fmt.Errorf("%s.not_before_duration requires vaultpki", where))
+		} else if _, err := c.VaultBackdate(); err != nil {
+			errs = append(errs, fmt.Errorf("%s.%w", where, err))
+		}
+	}
+	if v := c.VaultRecovery; v != nil {
+		if c.Type != "vaultpki" || c.Network.AllowInsecureHTTP || !v.ValidFor(c.Endpoint, c.Mount, c.Role) {
+			errs = append(errs, fmt.Errorf("%s.vault_recovery requires a Vault HTTPS origin, a PKI mount and role without path escapes, an absolute clean directory, a single audit device name and a signing accessor HMAC", where))
+		}
+	}
 	if c.EntrustGatewayV1 && c.Type != "entrust" {
 		errs = append(errs, fmt.Errorf("%s.entrust_gateway_v1 requires an entrust authority", where))
 	}

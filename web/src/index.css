@@ -41,6 +41,8 @@
 
   --color-status-success: hsl(var(--status-success));
   --color-status-warning: hsl(var(--status-warning));
+  --color-status-danger: hsl(var(--risk-critical));
+  --color-status-critical: hsl(var(--risk-critical));
   --color-status-neutral: hsl(var(--status-neutral));
   --color-status-info: hsl(var(--status-info));
 
@@ -512,5 +514,23 @@
   *::-webkit-scrollbar-thumb:hover {
     background: hsl(var(--muted-foreground));
     background-clip: content-box;
+  }
+}
+
+/* A wide table scrolls sideways on a narrow screen or a zoomed page. The column of row actions
+   stays in view there, so that nobody has to find it by scrolling. */
+@media (max-width: 1279px) {
+  table tbody td:last-child:has(button, a[href]),
+  table:has(tbody td:last-child :is(button, a[href])) thead th:last-child {
+    position: sticky;
+    inset-inline-end: 0;
+    z-index: 1;
+    width: 1%;
+    max-width: 11rem;
+    background: hsl(var(--card));
+    box-shadow: -1px 0 0 hsl(var(--border));
+  }
+  table tbody tr:hover td:last-child:has(button, a[href]) {
+    background: hsl(var(--card));
   }
 }

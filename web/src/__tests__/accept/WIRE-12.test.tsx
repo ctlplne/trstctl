@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { AuthProvider } from "@/auth/AuthProvider";
+import { PrivilegedAccess } from "@/pages/AdminAccess";
 import { AdminAccess, AdminEditions, AdminSystem } from "@/pages/Platform";
 import { ApiError } from "@/lib/api";
 import { AppQueryProvider } from "@/lib/query";
@@ -44,8 +45,8 @@ vi.mock("@/lib/api", async (orig) => {
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
 
-function renderAdminPage(page: "access" | "system" | "editions") {
-  const element = page === "access" ? <AdminAccess /> : page === "system" ? <AdminSystem /> : <AdminEditions />;
+function renderAdminPage(page: "access" | "privileged" | "system" | "editions") {
+  const element = { access: <AdminAccess />, privileged: <PrivilegedAccess />, system: <AdminSystem />, editions: <AdminEditions /> }[page];
   return render(
     <AppQueryProvider>
       <AuthProvider>
@@ -144,6 +145,10 @@ describe("WIRE-12 Platform served admin surface", () => {
       support_mode: "enabled",
       license_feature: "ha_support",
       contract_boundary: "Commercial support terms control legal SLA credits and named contacts.",
+      coverage: [
+        { status: "offered", item: "Fixes in the newest release" },
+        { status: "unavailable", item: "Fixes for older releases" },
+      ],
       support_tiers: [
         {
           id: "24x7-production",
@@ -369,7 +374,7 @@ describe("WIRE-12 Platform served admin surface", () => {
     expect(await screen.findByRole("heading", { name: "Regional issuance reference" })).toBeInTheDocument();
     expect(apiMock.activeActiveIssuance).toHaveBeenCalledTimes(1);
     expect(apiMock.platformDistribution).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("CAP-SCALE-02 reference available")).toBeInTheDocument();
+    expect(screen.getByText("Reference architecture available")).toBeInTheDocument();
     expect(screen.getByText("regional-smoke")).toBeInTheDocument();
     editionsPage.unmount();
 
@@ -392,6 +397,10 @@ describe("WIRE-12 Platform served admin surface", () => {
     expect(screen.getByRole("heading", { name: "Enterprise support" })).toBeInTheDocument();
     expect(screen.getByText("support enabled")).toBeInTheDocument();
     expect(screen.getByText("Enterprise 24x7 production support")).toBeInTheDocument();
+    // What support covers, in the four words of the supported releases page.
+    const coverage = screen.getByRole("table", { name: "What support covers" });
+    expect(within(coverage).getByRole("row", { name: /Offered Fixes in the newest release/ })).toBeInTheDocument();
+    expect(within(coverage).getByRole("row", { name: /Unavailable Fixes for older releases/ })).toBeInTheDocument();
     expect(screen.getByText("Credential incident retainer")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Managed offering" })).toBeInTheDocument();
     expect(screen.getByText("managed_provider")).toBeInTheDocument();
@@ -413,9 +422,9 @@ describe("WIRE-12 Platform served admin surface", () => {
     await waitFor(() => expect(apiMock.oidcMappingStatus).toHaveBeenCalledTimes(1));
     expect(screen.getByText("platform-admins")).toBeInTheDocument();
     expect(screen.getAllByText("admin@example.test").length).toBeGreaterThan(0);
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    await user.click(screen.getByText("Access keys", { exact: true }));
     await waitFor(() => expect(apiMock.apiTokens).toHaveBeenCalledWith({ includeRevoked: true, limit: 50 }));
-    expect(apiMock.pamSessions).toHaveBeenCalledWith({ limit: 20 });
+    expect(apiMock.pamSessions).not.toHaveBeenCalled();
     expect(screen.getByText("automation-client")).toBeInTheDocument();
 
     expect(screen.queryByRole("heading", { name: "Single-binary runtime" })).not.toBeInTheDocument();
@@ -423,6 +432,35 @@ describe("WIRE-12 Platform served admin surface", () => {
     expect(screen.queryByRole("heading", { name: "Cross-cluster federation" })).not.toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/Runtime status view|Plugin administration|Platform status view|Tenant switching|Live schema publication/i);
     expect(document.body.textContent).not.toMatch(/connector-f5\.wasm|unsigned plugin|replication worker|fixture|coming soon|not served yet/i);
+  });
+
+  it("never loads the roster if the session cannot be established", async () => {
+    apiMock.me.mockRejectedValueOnce(new Error("private session lookup failed"));
+    renderAdminPage("access");
+    expect(await screen.findByRole("alert")).toHaveTextContent("People and roles are unavailable");
+    expect(screen.queryByText(/private session lookup failed/)).toBeNull();
+    expect(apiMock.members).not.toHaveBeenCalled();
+    expect(apiMock.accessRoles).not.toHaveBeenCalled();
+    expect(apiMock.pamSessions).not.toHaveBeenCalled();
+  });
+
+  it("waits for the operator before requesting or showing a member roster", async () => {
+    let identify!: () => void;
+    apiMock.me.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          identify = () => resolve({ permissions: ["*"], subject: "platform-admin", tenant_id: "tenant-platform" });
+        }),
+    );
+    renderAdminPage("access");
+    await waitFor(() => expect(apiMock.me).toHaveBeenCalledTimes(1));
+    expect(apiMock.members).not.toHaveBeenCalled();
+    expect(apiMock.accessRoles).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "People and roles" })).toBeNull();
+    identify();
+    expect(await screen.findByRole("heading", { name: "People and roles" })).toBeInTheDocument();
+    await waitFor(() => expect(apiMock.members).toHaveBeenCalledTimes(1));
+    expect(apiMock.accessRoles).toHaveBeenCalledTimes(1);
   });
 
   it("keeps Admin Access usable when an older member record returns null roles", async () => {
@@ -447,18 +485,30 @@ describe("WIRE-12 Platform served admin surface", () => {
   });
 
   it("explains when privileged access sessions are not enabled", async () => {
-    const user = userEvent.setup();
+    apiMock.pamSessions.mockRejectedValue(
+      new ApiError(503, JSON.stringify({ title: "Service Unavailable", status: 503, detail: "PAM broker is not enabled", code: "pam_broker_disabled" })),
+    );
+
+    renderAdminPage("privileged");
+
+    expect(await screen.findByRole("heading", { name: "Privileged access" })).toBeInTheDocument();
+    expect(await screen.findByText("Privileged access sessions are unavailable")).toBeInTheDocument();
+    expect(screen.getByText("This deployment has no privileged-access broker enabled. People, roles, and access-key metadata still work.")).toBeInTheDocument();
+    expect(screen.getByText(/trstctl --check-config/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Reload privileged sessions" })).toBeEnabled();
+    expect(screen.queryByText("PAM broker is not enabled")).not.toBeInTheDocument();
+  });
+
+  it("treats the same 503 without a broker code as an unknown outage", async () => {
     apiMock.pamSessions.mockRejectedValue(
       new ApiError(503, JSON.stringify({ title: "Service Unavailable", status: 503, detail: "PAM broker is not enabled" })),
     );
-
-    renderAdminPage("access");
-
-    expect(await screen.findByRole("heading", { name: "People and roles" })).toBeInTheDocument();
-    expect(apiMock.pamSessions).not.toHaveBeenCalled();
-    await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+    renderAdminPage("privileged");
+    expect(await screen.findByRole("heading", { name: "Privileged access" })).toBeInTheDocument();
     expect(await screen.findByText("Privileged access sessions are unavailable")).toBeInTheDocument();
-    expect(screen.getByText("This deployment has no privileged-access broker enabled. People, roles, and access-key metadata still work.")).toBeInTheDocument();
+    expect(screen.getByText("The session list could not be loaded. Check access and service health, then retry.")).toBeVisible();
+    expect(screen.queryByText(/TRSTCTL_CONFIG_FILE|has no privileged-access broker enabled/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reload privileged sessions" })).toBeEnabled();
     expect(screen.queryByText("PAM broker is not enabled")).not.toBeInTheDocument();
   });
 

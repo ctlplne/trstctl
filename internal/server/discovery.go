@@ -26,6 +26,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/discovery"
 	"trstctl.com/trstctl/internal/discovery/apikey"
 	"trstctl.com/trstctl/internal/discovery/cloudcert"
 	"trstctl.com/trstctl/internal/discovery/cloudcert/acmdisc"
@@ -110,6 +111,8 @@ type ctLogDiscoveryConfig struct {
 	MaxBatch             int      `json:"max_batch"`
 	AllowPrivateEndpoint bool     `json:"allow_private_endpoint"`
 	PrivateEgressCIDRs   []string `json:"private_egress_cidrs"`
+	// CABundlePEM is the CA of a log of one's own, trusted beside the system roots.
+	CABundlePEM string `json:"ca_bundle_pem"`
 }
 
 type manualDiscoveryFinding struct {
@@ -187,6 +190,14 @@ func (d *issuanceDispatcher) discoveryDiagnosticAuthority(ctx context.Context, t
 				authority.RefusedOrigins = make(map[string]string)
 			}
 			authority.RefusedOrigins[target.Target] = target.RefusedOrigin
+		}
+	}
+	for _, target := range targets {
+		if target.Said != "" {
+			if authority.ProviderReasons == nil {
+				authority.ProviderReasons = make(map[string]string)
+			}
+			authority.ProviderReasons[target.Target] = target.Said
 		}
 	}
 	if src.Kind != k8stls.SourceKind {
@@ -370,6 +381,7 @@ func (d *issuanceDispatcher) executeCloudCertificateDiscoveryRun(ctx context.Con
 		outcomes = append(outcomes, cloudProviderOutcome{
 			Provider: o.Provider, Status: o.Status, Error: orchestrator.SanitizeDiscoveryRunError(o.Error),
 			RefusedOrigin: outboundcred.RefusedDestinationOrigin(o.Cause),
+			Said:          orchestrator.ProviderReason(o.Cause),
 		})
 	}
 	sortCloudProviderOutcomes(outcomes)
@@ -416,6 +428,7 @@ func (d *issuanceDispatcher) executeCloudSecretDiscoveryRun(ctx context.Context,
 		outcomes = append(outcomes, cloudProviderOutcome{
 			Provider: o.Provider, Status: o.Status, Error: secretStoreProviderDiagnostic(o.Cause, o.Error),
 			RefusedOrigin: outboundcred.RefusedDestinationOrigin(o.Cause),
+			Said:          orchestrator.ProviderReason(o.Cause),
 		})
 	}
 	sortCloudProviderOutcomes(outcomes)
@@ -499,6 +512,8 @@ type cloudProviderOutcome struct {
 	Status        string
 	Error         string
 	RefusedOrigin string
+	// Said is what the provider itself answered.
+	Said string
 }
 
 // cloudProviderTargetResults carries provider outcomes into the completion
@@ -520,7 +535,7 @@ func cloudProviderTargetResults(outcomes []cloudProviderOutcome) []netscan.Targe
 		if n := seen[target]; n > 1 {
 			target = fmt.Sprintf("%s#%d", target, n)
 		}
-		out = append(out, netscan.TargetResult{Kind: "cloud_provider", Target: target, Status: o.Status, Error: o.Error, RefusedOrigin: o.RefusedOrigin})
+		out = append(out, netscan.TargetResult{Kind: "cloud_provider", Target: target, Status: o.Status, Error: o.Error, RefusedOrigin: o.RefusedOrigin, Said: o.Said})
 	}
 	return out
 }
@@ -908,6 +923,9 @@ func ctLogDiscoverySettings(raw json.RawMessage, ceiling []string, allowLoopback
 			}
 		}
 	}
+	if err := ctmonitor.TrustLogCA(client, cfg.CABundlePEM); err != nil {
+		return nil, nil, 0, nil, err
+	}
 	return logs, domains, cfg.MaxBatch, client, nil
 }
 
@@ -955,6 +973,7 @@ func ctFindingMetadata(f ctmonitor.Finding) (map[string]any, int) {
 		"not_after":        f.NotAfter,
 		"matched_domain":   f.MatchedDomain,
 		"authority_key_id": f.AuthorityKeyID,
+		"next_step":        ctmonitor.UnexpectedNextStep,
 	}
 	f.Posture.AddTo(meta)
 	if f.RSASPKI != "" {
@@ -970,7 +989,7 @@ func ctFindingMetadata(f ctmonitor.Finding) (map[string]any, int) {
 func (d *issuanceDispatcher) recordCTLogFindings(ctx context.Context, tenantID, sourceID, runID string, findings []ctmonitor.Finding) error {
 	for _, f := range findings {
 		metaMap, risk := ctFindingMetadata(f)
-		meta, err := json.Marshal(metaMap)
+		meta, err := discovery.EncodeFindingMetadata(metaMap)
 		if err != nil {
 			return err
 		}
@@ -1336,6 +1355,10 @@ type discoveryTenantPrivateEgressCeilingKey struct{}
 // learned from a provider response can still be refused by the pin, but
 // that refusal carries no authority to display the remote hostname.
 func discoveryCloudHTTPClient(ctx context.Context, endpoint string, allowPrivate bool, privateCIDRs []string) (*http.Client, error) {
+	// Signed requests and tokens must not cross a network in the clear.
+	if err := api.RefuseCloudPlainHTTP(endpoint); err != nil {
+		return nil, err
+	}
 	ceiling, _ := ctx.Value(discoveryTenantPrivateEgressCeilingKey{}).([]string)
 	client, err := tenantCloudHTTPClient(endpoint, allowPrivate, privateCIDRs, ceiling)
 	if err == nil {
@@ -1476,6 +1499,11 @@ func secretRepositoryRunMessage(rep netscan.Report, truncated bool) string {
 	}
 	return ""
 }
+
+// discoveryRunDeadline bounds one run that the control plane does itself: reading an
+// account and recording what it holds. A run that needs longer continues from what it
+// recorded when it is retried.
+const discoveryRunDeadline = 16 * time.Minute
 
 // secretRepositoryRunDeadline bounds one secret-repository run end to end:
 // clone, scan and recording up to secretscan.MaxFindingsPerRun findings (M0062).
@@ -1987,7 +2015,7 @@ func keptCloudCertificateBytes(f cloudcert.Found) ([]byte, projections.ScannedCe
 
 func (s cloudDiscoveryRunSink) Record(ctx context.Context, f cloudcert.Found) error {
 	metaMap, risk := cloudFindingMetadata(f)
-	meta, err := json.Marshal(metaMap)
+	meta, err := discovery.EncodeFindingMetadata(metaMap)
 	if err != nil {
 		return err
 	}
@@ -2042,7 +2070,7 @@ func (s cloudSecretDiscoveryRunSink) Record(ctx context.Context, f cloudsecret.F
 		for k, v := range f.Metadata {
 			metaMap[k] = v
 		}
-		meta, err := json.Marshal(metaMap)
+		meta, err := discovery.EncodeFindingMetadata(metaMap)
 		if err != nil {
 			return err
 		}
@@ -2071,7 +2099,7 @@ func (s cloudSecretDiscoveryRunSink) Record(ctx context.Context, f cloudsecret.F
 	for k, v := range f.Metadata {
 		metaMap[k] = v
 	}
-	meta, err := json.Marshal(metaMap)
+	meta, err := discovery.EncodeFindingMetadata(metaMap)
 	if err != nil {
 		return err
 	}

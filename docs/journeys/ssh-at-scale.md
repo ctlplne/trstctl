@@ -75,7 +75,7 @@ mutation stays in the operator-confirmed agent path.
    trstctl-agent ... \
      --inventory-ssh-authorized-keys '/home/*/.ssh/authorized_keys' \
      --inventory-ssh-sshd-configs /etc/ssh/sshd_config
-   trstctl ssh fleet
+   trstctl-cli ssh fleet
    ```
 
    -> you get a list of standing-access keys to retire as certificates take over. The
@@ -94,7 +94,7 @@ mutation stays in the operator-confirmed agent path.
    check its fingerprint against the authority you intend to trust:
 
    ```sh
-   trstctl ssh status > ssh-ca-status.json
+   trstctl-cli ssh status > ssh-ca-status.json
    jq -er '.authority_key' ssh-ca-status.json > trstctl-ssh-ca.pub
    ssh-keygen -lf trstctl-ssh-ca.pub
    ```
@@ -102,7 +102,7 @@ mutation stays in the operator-confirmed agent path.
    For an enrolled fleet, use the [approved fleet trust
    runbook](../runbooks/ssh-trust-fleet.md): stage this same public key and
    explicitly opt in on each host, then preview, approve and dispatch from
-   **SSH access → Trust rollout** or `ssh trust-fleet`. Hosts without local
+   **Workloads & Machines → SSH access** or `ssh trust-fleet`. Hosts without local
    opt-in remain skipped. The one-shot alternative below stays available.
 
    Run the next command on the target with permission to update its SSH files
@@ -151,15 +151,12 @@ mutation stays in the operator-confirmed agent path.
    reports the result:
 
    ```sh
-   trstctl ssh trust-rollout \
-     --source <source-id> \
-     --hosts edge-1.internal \
-     --ca-fingerprint SHA256:... \
-     --reload-cmd 'systemctl reload sshd' \
-     --health-cmd 'ssh -o BatchMode=yes localhost true' \
-     --rollback-plan 'restore trusted_user_ca_keys backup and reload sshd' \
-     --status health_passed \
-     --confirm
+   cat > trust-rollout.json <<'JSON'
+   {"source_id": "<source-id>", "target_hosts": ["edge-1.internal"], "candidate_ca_fingerprint": "SHA256:...",
+    "reload_command": "systemctl reload sshd", "health_command": "ssh -o BatchMode=yes localhost true",
+    "rollback_plan": "restore trusted_user_ca_keys backup and reload sshd", "status": "health_passed", "confirmed": true}
+   JSON
+   trstctl-cli ssh trust-rollout -f trust-rollout.json
    ```
 
 4. Review and issue a direct host certificate when provisioning a server. Preview is
@@ -168,19 +165,12 @@ mutation stays in the operator-confirmed agent path.
    path before making a change. Preview allocates no serial and makes no signer call.
 
    ```sh
-   trstctl ssh preview \
-     --type host \
-     --public-key "$(cat /etc/ssh/ssh_host_ed25519_key.pub)" \
-     --key-id edge-1.internal \
-     --principals edge-1.internal,edge-1 \
-     --ttl-seconds 86400
-
-   trstctl ssh issue \
-     --type host \
-     --public-key "$(cat /etc/ssh/ssh_host_ed25519_key.pub)" \
-     --key-id edge-1.internal \
-     --principals edge-1.internal,edge-1 \
-     --ttl-seconds 86400
+   cat > host-cert.json <<JSON
+   {"certificate_type": "host", "public_key": "$(cat /etc/ssh/ssh_host_ed25519_key.pub)",
+    "key_id": "edge-1.internal", "principals": ["edge-1.internal", "edge-1"], "ttl_seconds": 86400}
+   JSON
+   trstctl-cli ssh preview -f host-cert.json
+   trstctl-cli ssh issue -f host-cert.json
    ```
 
    -> the private host key never leaves the server; only its public `.pub` line enters
@@ -188,44 +178,85 @@ mutation stays in the operator-confirmed agent path.
    mint a second certificate. Use the direct user type only for an already-authorized
    provisioning workflow; use the attested path below for just-in-time access.
 
-5. Issue a short-lived user certificate tied to a verified identity, not handed to
-   anyone who asks. The attested issuer runs an attestation check first and only then
-   derives the certificate's principals from the verified result, defaulting to a short
-   TTL. The authenticated `certs:issue` operator is recorded as issuer and must
-   differ from the verified subject; this step does not ask a second person to
-   approve. Every issuance is an immutable `ssh.attested_cert.issued` event. See [SSH](../features/ssh.md).
+5. Issue a short-lived user certificate to a job that proves who it is. No key is
+   stored for the job: it signs in with its own platform token and gets a session
+   that can ask for a certificate with a proof, and nothing else.
 
-   Create a mode-0600 `ssh-attested-user.json` with the projected token,
-   requester public key, intended principals, and session constraints using
-   the [private-file example](../features/ssh.md#use-it). Keep the proof out of
-   process arguments and shell environment.
+   Turn attested issuance on and name the login method (then restart):
 
-   ```sh
-   export TRSTCTL_IDEMPOTENCY_KEY="ssh-jit-deployer-$(date -u +%Y%m%dT%H%M%SZ)"
-   trstctl ssh preview-attested-user -f ssh-attested-user.json
-
-   # After reviewing the exact effect-free plan, execute the same body.
-   trstctl ssh issue-attested-user -f ssh-attested-user.json
+   ```yaml
+   attested_issuance:
+     enabled: true
+     trust_domain: example.org
+   protocols:
+     ssh:
+       enabled: true
+       tenant_id: "11111111-1111-1111-1111-111111111111"
+     ssh_user_principals: ["deploy"]
+     ssh_attested_principal_claims: ["k8s_sat:sa"]
+   secrets:
+     enable_api: true
+     machine_auth:
+       - name: kubernetes
+         tenant_id: 11111111-1111-1111-1111-111111111111
+         issuer: https://kubernetes.default.svc
+         audience: trstctl
+         jwks_file: /etc/trstctl/k8s-sa-jwks.json
+         allowed_service_accounts: ["ci/deploy"]
+         scopes: ["certs:attest"]
    ```
 
-   -> the user connects normally and `sshd` validates the certificate against
-   the trusted CA with no stored key. Access expires on its own, the
-   certificate's principals come from the verified attestation (the caller
-   cannot request extras), and the private key stays with the user — never in
-   trstctl. The attestation-gated issuer is served through the SSH workflow
-   API, CLI, and UI. If the response is lost, rerun the unchanged issue command
-   with the same `TRSTCTL_IDEMPOTENCY_KEY`; a changed command is refused rather
-   than replaying unrelated certificate output.
+   Add a `k8s_sat` trust source for the same issuer (see
+   [SSH](../features/ssh.md#use-it)). Then the job logs in with its projected token
+   and asks for its certificate. Keep the token and the session out of process
+   arguments:
+
+   ```sh
+   umask 077
+   python3 - <<'PY'
+   import base64, json, pathlib, ssl, urllib.request, uuid
+   url, tenant = "https://trstctl.example.com:8443", "11111111-1111-1111-1111-111111111111"
+   context = ssl.create_default_context(cafile="/etc/trstctl/control-plane-ca.pem")
+   def post(path, body, headers):
+       headers |= {"Content-Type": "application/json", "Idempotency-Key": str(uuid.uuid4()),
+                   "X-Tenant-ID": tenant}
+       request = urllib.request.Request(url + path, json.dumps(body).encode(), headers)
+       return json.load(urllib.request.urlopen(request, context=context))
+   proof = pathlib.Path("/var/run/secrets/trstctl/token").read_text().strip()
+   session = post("/api/v1/secrets/login", {"method": "kubernetes", "credential": proof}, {})
+   cert = post("/api/v1/ssh/attested-user-certs", {
+       "method": "k8s_sat",
+       "payload_base64": base64.b64encode(proof.encode()).decode(),
+       "public_key": (pathlib.Path.home() / ".ssh/id_ed25519.pub").read_text().strip(),
+       "principals": ["deploy"], "ttl_seconds": 600,
+   }, {"Authorization": "Bearer " + session["token"]})
+   (pathlib.Path.home() / ".ssh/id_ed25519-cert.pub").write_text(cert["certificate"].strip() + "\n")
+   PY
+   ssh deploy@edge-1.internal
+   ```
+
+   -> the job connects and `sshd` validates the certificate against the trusted CA.
+   Access expires on its own, the login names come from the verified proof, and the
+   private key never leaves the job. Every issuance is an immutable
+   `ssh.attested_cert.issued` event. A person can do the same with
+   `trstctl-cli ssh preview-attested-user` and `ssh issue-attested-user`.
+
+   The direct route (`ssh issue`) asks for no proof. It stays for provisioning by
+   people who hold `certs:issue`; `protocols.ssh_user_certificate_rules` limits who
+   may ask it for which login names and for how long (see [SSH](../features/ssh.md)).
+   Do not give a job `certs:issue`.
 
 6. Pull a certificate back before it expires. Revoking it puts its serial on the SSH
    CA's key-revocation list, served in OpenSSH binary format at `/ssh/krl`, which a
    host's `sshd` consumes via its `RevokedKeys` directive. See [SSH](../features/ssh.md).
 
    ```sh
-   trstctl ssh status
-   trstctl ssh revoke --serial <serial> --reason 'operator requested revocation'
+   trstctl-cli ssh status
+   echo '{"serial": 42, "reason": "operator requested revocation"}' > revoke.json
+   trstctl-cli ssh revoke -f revoke.json --force
    curl -fsS --cacert "$TRSTCTL_CA_FILE" "$TRSTCTL_URL/ssh/krl" -o trstctl.krl
-   trstctl ssh retire-host --host edge-1.internal --source <source-id> --run <run-id> --reason 'standing SSH access replaced'
+   echo '{"host": "edge-1.internal", "source_id": "<source-id>", "run_id": "<run-id>", "reason": "standing SSH access replaced"}' > retire-host.json
+   trstctl-cli ssh retire-host -f retire-host.json
    ```
 
    In **SSH access → Remove access**, choose the revocation scope and review it
@@ -299,7 +330,7 @@ mutation stays in the operator-confirmed agent path.
    against the agent's certificate before recording it:
 
    ```sh
-   trstctl ssh krl receipts
+   trstctl-cli ssh krl receipts
    ```
 
    Each reporting host is `current` (it enforces the served list), `behind`
@@ -318,15 +349,15 @@ mutation stays in the operator-confirmed agent path.
    ```sh
    scp edge-1.internal:/etc/ssh/revoked_keys predecessor.krl
    ssh-keygen -Q -l -f predecessor.krl
-   trstctl ssh krl adopt -f predecessor.krl --confirm-sha256 "$(shasum -a 256 predecessor.krl | cut -d' ' -f1)"
-   trstctl ssh status
+   trstctl-cli ssh krl adopt -f predecessor.krl --confirm-sha256 "$(shasum -a 256 predecessor.krl | cut -d' ' -f1)"
+   trstctl-cli ssh status
    ```
 
    Adopted revocations are permanent, so the confirmation above works only in
    a tenant with one admin. With two or more, run `adopt` without it: the
    response is `pending_approval` with an `approval_request_id`. Have another
    admin approve that request, then run
-   `trstctl ssh krl adopt -f predecessor.krl --approval-request-id <id>`.
+   `trstctl-cli ssh krl adopt -f predecessor.krl --approval-request-id <id>`.
 
    The response counts what was carried (`scoped_to_ca` counts the revocations
    the predecessor made under one named CA, which stay under that CA) and shows the new KRL version,

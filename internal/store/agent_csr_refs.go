@@ -34,15 +34,21 @@ func agentCSRKeyJoinSQL(key, jobIDText string) string {
 }
 
 func setAgentCSRRefsTx(ctx context.Context, tx pgx.Tx, refs map[string]string) error {
+	setting, err := agentCSRRefsRead(refs)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, setting.sql, setting.args...)
+	return err
+}
+
+// agentCSRRefsRead is the statement that hands refs to the statements after it.
+func agentCSRRefsRead(refs map[string]string) (TenantRead, error) {
 	if refs == nil {
 		refs = map[string]string{}
 	}
 	body, err := json.Marshal(refs)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `SELECT set_config('`+agentCSRRefsSetting+`', $1, true)`, string(body))
-	return err
+	return TenantRead{sql: `SELECT set_config('` + agentCSRRefsSetting + `', $1, true)`, args: []any{string(body)}}, err
 }
 
 // agentCSRRefsForIdentityTx hands the transaction the references of the host
@@ -51,7 +57,7 @@ func setAgentCSRRefsTx(ctx context.Context, tx pgx.Tx, refs map[string]string) e
 func agentCSRRefsForIdentityTx(ctx context.Context, tx pgx.Tx, tenantID, identityID string) error {
 	rows, err := tx.Query(ctx,
 		`SELECT id FROM outbox
-		  WHERE tenant_id = $1 AND destination = 'endpoint.renew' AND required_agent_role IN ('host', 'network')
+		  WHERE tenant_id = $1 AND destination = 'endpoint.renew' AND required_agent_role IN ('host', 'host_led', 'network')
 		    AND convert_from(payload, 'UTF8')::jsonb ->> 'identity_id' = $2::text`, tenantID, identityID)
 	if err != nil {
 		return err

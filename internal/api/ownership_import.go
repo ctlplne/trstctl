@@ -207,7 +207,8 @@ func ownershipImportDetail(out ownershipImportResponse) string {
 }
 
 type ownershipConflictList struct {
-	Items []ownershipConflict `json:"items"`
+	NextCursor string              `json:"next_cursor,omitempty"`
+	Items      []ownershipConflict `json:"items"`
 	// Refused counts the ones an import declined to apply. Served separately
 	// because a queue that mixes "we did not do this" with "we did this and are
 	// telling you" is one an operator learns to ignore.
@@ -222,12 +223,26 @@ func (a *API) listOwnershipConflicts(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "tenant is required"))
 		return
 	}
-	rows, err := a.store.ListOpenOwnershipConflicts(r.Context(), tenantID, 100)
+	page, err := ownershipPage(r, tenantID, 100)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	rows, err := a.store.ListOpenOwnershipConflictsPage(r.Context(), tenantID, page)
 	if err != nil {
 		a.writeError(w, err)
 		return
 	}
 	out := ownershipConflictList{Items: []ownershipConflict{}, Guidance: ownershipImportGuidance}
+	if len(rows) == page.Limit {
+		rows = rows[:len(rows)-1]
+		last := rows[len(rows)-1]
+		out.NextCursor, err = ownershipCursor(r, tenantID, last.ID, last.DetectedAt)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+	}
 	for _, c := range rows {
 		if c.CurrentAttested {
 			out.Refused++

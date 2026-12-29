@@ -5,6 +5,7 @@ package relay
 import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/mtls"
+	"trstctl.com/trstctl/internal/orderedrollout"
 	"trstctl.com/trstctl/internal/sshtrustrollout"
 )
 
@@ -91,6 +92,19 @@ func ShippedJobKinds() []ShippedJobKind {
 			Roles:      []string{mtls.AgentRoleHost, mtls.AgentRoleNetwork},
 		},
 		{
+			// Ordered rollout: a one-time key to receive a copy of a private key.
+			Kind: orderedrollout.JobOffer, Flags: []string{"--relay-claim"}, Roles: []string{mtls.AgentRoleHost, mtls.AgentRoleNetwork},
+		},
+		{
+			// Ordered rollout: one phase at one destination, with the connectors
+			// of this agent or the implementation of a device type.
+			Kind: orderedrollout.JobStep, Flags: []string{"--relay-claim", "--host-exec-profile"}, Roles: []string{mtls.AgentRoleHost, mtls.AgentRoleNetwork},
+		},
+		{
+			// Ordered rollout: one connection from the clients' side.
+			Kind: orderedrollout.JobObserve, Flags: []string{"--relay-claim"}, Roles: []string{mtls.AgentRoleHost, mtls.AgentRoleNetwork},
+		},
+		{
 			// D5: the dry-run. Appliance relays resolve their management credential
 			// and make one read-only request. Host agents validate their operator
 			// profile and handshake the listener without receiving certificate/key
@@ -107,6 +121,19 @@ func ShippedJobKinds() []ShippedJobKind {
 			// work: the host profile supplies the one listener and executable.
 			Kind:  KindEndpointContain,
 			Flags: []string{"--relay-claim", "--host-exec-profile"},
+			Roles: []string{mtls.AgentRoleHost},
+		},
+		{
+			// Inspect an installed pair and probe the listener without a reload.
+			Kind:  KindEndpointInstallationCheck,
+			Flags: []string{"--relay-claim", "--host-exec-profile"},
+			Roles: []string{mtls.AgentRoleHost},
+		},
+		{
+			// Repeat, from the host itself, the check of a listener that only this machine
+			// can reach. It needs no host profile: it reads what the listener presents.
+			Kind:  KindEndpointLocalVerify,
+			Flags: []string{"--relay-claim"},
 			Roles: []string{mtls.AgentRoleHost},
 		},
 		{
@@ -134,6 +161,12 @@ func ShippedJobKinds() []ShippedJobKind {
 			Connectors: RollbackExecutableKinds(),
 			Flags:      []string{"--relay-claim", "--host-exec-profile", "--host-rollback-dir"},
 			Roles:      []string{mtls.AgentRoleHost, mtls.AgentRoleNetwork},
+		},
+		{
+			// Keys that trstctl had made in an appliance's HSM, removed after their
+			// overlap. Only an agent with the Enterprise code for it asks.
+			Kind: connector.ApplianceHSMRemoveKind, Connectors: []string{"f5"}, Flags: []string{"--relay-claim"},
+			Roles: []string{mtls.AgentRoleHost, mtls.AgentRoleNetwork},
 		},
 		{
 			// A43: a network relay removes the fingerprint-named object a deploy
@@ -222,6 +255,13 @@ func ShippedJobKinds() []ShippedJobKind {
 			Roles: []string{mtls.AgentRoleNetwork},
 		},
 		{
+			// Which decryption rules of a firewall inspect which certificates. It
+			// reads the firewall's configuration with the API key it redeems.
+			Kind:  KindInspectionDiscover,
+			Flags: []string{"--relay-claim"},
+			Roles: []string{mtls.AgentRoleNetwork},
+		},
+		{
 			Kind:  KindADCSEndpointProbe,
 			Flags: []string{"--relay-claim"},
 			Roles: []string{mtls.AgentRoleNetwork},
@@ -258,6 +298,14 @@ func ShippedJobKinds() []ShippedJobKind {
 			// Windows relay as the relay's own identity; only per-disposition
 			// counts return.
 			Kind:  KindADCSDatabase,
+			Flags: []string{"--relay-claim", "--adcs-certutil"},
+			Roles: []string{mtls.AgentRoleNetwork},
+		},
+		{
+			// One page of a forest read: the trusts of the forest and the
+			// unexpired certificates of its authorities. The control plane
+			// queues it only for an installation that may migrate forests.
+			Kind:  KindADCSForestRead,
 			Flags: []string{"--relay-claim", "--adcs-certutil"},
 			Roles: []string{mtls.AgentRoleNetwork},
 		},

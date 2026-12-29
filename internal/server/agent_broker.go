@@ -14,8 +14,6 @@ import (
 	"time"
 	"trstctl.com/trstctl/internal/config"
 
-	"github.com/google/uuid"
-
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/attest"
 	"trstctl.com/trstctl/internal/audit"
@@ -37,8 +35,6 @@ const (
 	maxBrokerCredentialTTL     = time.Hour
 )
 
-var brokerAgentOwnerNamespace = uuid.MustParse("d05321d7-6867-5c89-90d6-3a7b0f0a6103")
-
 // AgentBrokerConfig turns on the served AI-agent / NHI broker (F61). It is
 // explicit because it mints credentials: the operator/test harness supplies the
 // attesters, trust domain, and policy module. Empty leaves the route fail-closed.
@@ -49,38 +45,47 @@ type AgentBrokerConfig struct {
 	MaxTTL       time.Duration
 	Attestors    []attest.Attestor
 	PolicyModule string
+	// RequireRegistration refuses agent IDs that no person registered. Nil means
+	// yes under regulated governance and no otherwise.
+	RequireRegistration *bool
 }
 
 type agentBrokerService struct {
+	// The platform CA's revocation addresses go on every certificate.
+	leafProfile crypto.LeafProfile
 	trustDomain string
 	defaultTTL  time.Duration
 	maxTTL      time.Duration
 	attestors   []attest.Attestor
 	methods     map[string]struct{}
 	policy      broker.PolicyGate
-	audit       auditsink.Auditor
-	store       *store.Store
-	log         *events.Log
-	orch        *orchestrator.Orchestrator
-	caSigner    crypto.DigestSigner
-	caCertDER   []byte
-	caID        string
+	// requireRegistration refuses IDs that no person registered.
+	requireRegistration bool
+	audit               auditsink.Auditor
+	store               *store.Store
+	log                 *events.Log
+	orch                *orchestrator.Orchestrator
+	caSigner            crypto.DigestSigner
+	caCertDER           []byte
+	caID                string
 	// issuancePrecondition is the feature-neutral chain-bound issuance precondition
-	// supplied only by the tagged EE attach seam (Deps.BrokerIssuancePrecondition). It
+	// supplied by the core attach seam (Deps.BrokerIssuancePrecondition). It
 	// is passed to broker.New via broker.WithIssuancePrecondition so the broker consults
-	// it ONLY on its chain-bound issuance path (broker.IssueChainBound). Nil in
-	// Community / core-only builds, leaving the seam inert and the free single-hop badge
+	// it ONLY on its chain-bound issuance path (broker.IssueChainBound). Nil
+	// leaves the seam inert and the free single-hop badge
 	// (broker.Issue) unaffected (INV-A10 zero removal). The core names only the generic
-	// seam type; what the precondition verifies lives entirely in the edition.
+	// seam type; what the precondition verifies lives entirely in the attached code.
 	issuancePrecondition broker.IssuancePrecondition
 	// taskEnvelopeGate is the feature-neutral AGID-05 task-envelope gate (B-7),
-	// supplied only by the tagged EE attach seam. Core never interprets envelope
+	// supplied by the core attach seam (AGID). Core never interprets envelope
 	// bytes; it only enforces the rule that makes the binding meaningful — see
 	// bindTaskEnvelope.
 	taskEnvelopeGate BrokerTaskEnvelopeGate
 }
 
 type agentBrokerDeps struct {
+	// The platform CA's revocation addresses go on every certificate.
+	LeafProfile          crypto.LeafProfile
 	Config               AgentBrokerConfig
 	Store                *store.Store
 	Log                  *events.Log
@@ -91,9 +96,10 @@ type agentBrokerDeps struct {
 	Audit                auditsink.Auditor
 	Policy               *policy.Engine
 	IssuancePrecondition broker.IssuancePrecondition
-	// TaskEnvelopeGate is the AGID-05 task-envelope gate (B-7); nil in
-	// Community / core-only builds, where an envelope-bearing request is
-	// refused rather than downgraded.
+	// RegulatedGovernance is ca.governance_mode: regulated.
+	RegulatedGovernance bool
+	// TaskEnvelopeGate is the AGID-05 task-envelope gate (B-7); when nil, an
+	// envelope-bearing request is refused rather than downgraded.
 	TaskEnvelopeGate BrokerTaskEnvelopeGate
 }
 
@@ -144,20 +150,26 @@ func newAgentBrokerService(d agentBrokerDeps) (*agentBrokerService, error) {
 			return nil, err
 		}
 	}
+	requireRegistration := d.RegulatedGovernance
+	if cfg.RequireRegistration != nil {
+		requireRegistration = *cfg.RequireRegistration
+	}
 	return &agentBrokerService{
-		trustDomain: strings.TrimSpace(cfg.TrustDomain),
-		defaultTTL:  cfg.DefaultTTL,
-		maxTTL:      cfg.MaxTTL,
-		attestors:   append([]attest.Attestor(nil), cfg.Attestors...),
-		methods:     methods,
-		policy:      pol,
-		audit:       d.Audit,
-		store:       d.Store,
-		log:         d.Log,
-		orch:        d.Orch,
-		caSigner:    d.CASigner,
-		caCertDER:   append([]byte(nil), d.CACertDER...),
-		caID:        d.CAID,
+		leafProfile:         d.LeafProfile,
+		requireRegistration: requireRegistration,
+		trustDomain:         strings.TrimSpace(cfg.TrustDomain),
+		defaultTTL:          cfg.DefaultTTL,
+		maxTTL:              cfg.MaxTTL,
+		attestors:           append([]attest.Attestor(nil), cfg.Attestors...),
+		methods:             methods,
+		policy:              pol,
+		audit:               d.Audit,
+		store:               d.Store,
+		log:                 d.Log,
+		orch:                d.Orch,
+		caSigner:            d.CASigner,
+		caCertDER:           append([]byte(nil), d.CACertDER...),
+		caID:                d.CAID,
 		// Feature-neutral: nil unless the EE attach seam supplied a precondition. It is
 		// consulted only on the chain-bound path, so a nil value leaves the free badge
 		// unchanged (INV-A10).
@@ -202,7 +214,7 @@ func (s *agentBrokerService) bindTaskEnvelope(ctx context.Context, tenantID stri
 		return nil, nil
 	}
 	if s.taskEnvelopeGate == nil {
-		return nil, fmt.Errorf("%w: task_envelope requires the licensed agent-identity gate; refusing to issue an unscoped credential in its place", api.ErrBrokerRejected)
+		return nil, fmt.Errorf("%w: this server cannot verify task_envelope; send the request without it or check the server log for the agent delegation setup. No unscoped credential is issued in its place", api.ErrBrokerRejected)
 	}
 	digest, err := s.taskEnvelopeGate(ctx, tenantID, req.TaskEnvelope, time.Now().UTC())
 	if err != nil {
@@ -222,6 +234,20 @@ func (s *agentBrokerService) IssueBrokerAgentIdentity(ctx context.Context, tenan
 	if err != nil {
 		return api.BrokerAgentIdentity{}, err
 	}
+	// Nothing else decides about this ID while this request does: not another
+	// first use, and not a change, release or withdrawal of its binding.
+	var out api.BrokerAgentIdentity
+	err = s.store.WithBrokerAgent(ctx, tenantID, req.AgentID, func(ctx context.Context) error {
+		out, err = s.issueForAgent(ctx, tenantID, idempotencyKey, requester, binding, req)
+		return err
+	})
+	if err != nil {
+		return api.BrokerAgentIdentity{}, err
+	}
+	return out, nil
+}
+
+func (s *agentBrokerService) issueForAgent(ctx context.Context, tenantID, idempotencyKey, requester, binding string, req api.BrokerAgentIdentityRequest) (api.BrokerAgentIdentity, error) {
 	idemKey := "broker-issue:" + idempotencyKey
 	recovered, err := recoverCertificatesByIssuanceKey(ctx, s.store, s.log, tenantID, idemKey)
 	if err != nil {
@@ -245,13 +271,27 @@ func (s *agentBrokerService) IssueBrokerAgentIdentity(ctx context.Context, tenan
 	if len(attestors) == 0 {
 		return api.BrokerAgentIdentity{}, fmt.Errorf("%w: attestation method %q is not configured for this tenant", api.ErrBrokerInvalid, req.Method)
 	}
+	admission, err := s.admitAgent(ctx, tenantID, requester, req)
+	if err != nil {
+		if errors.Is(err, api.ErrBrokerRejected) {
+			s.auditAgentRefusal(ctx, tenantID, requester, req, err)
+		}
+		return api.BrokerAgentIdentity{}, err
+	}
+	if err := s.recordAgentHistory(ctx, tenantID, admission); err != nil {
+		return api.BrokerAgentIdentity{}, err
+	}
 	taskDigest, err := s.bindTaskEnvelope(ctx, tenantID, req)
 	if err != nil {
 		return api.BrokerAgentIdentity{}, err
 	}
 	if len(recovered) > 0 {
-		return s.reverifyRecoveredBrokerIdentity(ctx, tenantID, req, recovered[0], taskDigest)
+		if !admission.held {
+			return api.BrokerAgentIdentity{}, agentBelongsElsewhere(req.AgentID)
+		}
+		return s.reverifyRecoveredBrokerIdentity(ctx, tenantID, req, admission, recovered[0], taskDigest)
 	}
+	ttl := s.lifetime(admission, req.TTLSeconds)
 
 	ownerID := brokerOwnerID(tenantID, req.AgentID)
 	bGraph := graph.New()
@@ -259,9 +299,20 @@ func (s *agentBrokerService) IssueBrokerAgentIdentity(ctx context.Context, tenan
 	// and before the key signs, so a policy denial on the attested subject,
 	// selectors and requester mints nothing.
 	var gate *broker.Broker
+	var proofIssuer, proofSource string
+	var refused error
 	authorizeAttested := func(ctx context.Context, att attest.Attestation) error {
+		proofIssuer, proofSource = attestedIssuer(att), att.TrustSource
 		return gate.AuthorizeAttested(ctx, broker.IssueRequest{AgentID: req.AgentID, Method: req.Method,
 			Scopes: append([]string(nil), req.Scopes...), Requester: requester}, att)
+	}
+	claim := func(ctx context.Context, att attest.Attestation) error {
+		err := s.claimAgent(ctx, tenantID, req.AgentID, admission, att)
+		if errors.Is(err, api.ErrBrokerRejected) {
+			refused = err
+			s.auditAgentRefusal(ctx, tenantID, requester, req, err)
+		}
+		return err
 	}
 	verifier, err := attest.NewVerifier(attest.Config{
 		TenantID:  tenantID,
@@ -275,11 +326,13 @@ func (s *agentBrokerService) IssueBrokerAgentIdentity(ctx context.Context, tenan
 	issuer, err := ephemeral.New(ephemeral.Config{
 		TenantID: tenantID,
 		Verifier: verifier,
-		Sign:     s.sign(tenantID, req.AgentID, authorizeAttested),
+		Sign:     s.sign(tenantID, req.AgentID, authorizeAttested, claim),
+		// The signing step still refuses a proof that was used before.
+		RecordAfterSigning: true,
 		Policy: ephemeral.TTLPolicy{
 			// This issuer is request-local. Carry the exact policy-bounded request
 			// lifetime into its signing policy instead of silently using the default.
-			Default: s.ttl(req.TTLSeconds),
+			Default: ttl,
 			Max:     s.maxTTL,
 		},
 		Idem:  ephemeral.NewMemoryIdempotencer(),
@@ -288,9 +341,9 @@ func (s *agentBrokerService) IssueBrokerAgentIdentity(ctx context.Context, tenan
 	if err != nil {
 		return api.BrokerAgentIdentity{}, err
 	}
-	// Attach the feature-neutral chain-bound issuance precondition when the EE seam
-	// supplied one. WithIssuancePrecondition(nil) is a no-op, so Community / core-only
-	// builds construct the exact single-hop broker they did before, and the served path
+	// Attach the feature-neutral chain-bound issuance precondition when the attach seam
+	// supplied one. WithIssuancePrecondition(nil) is a no-op, so servers without one
+	// construct the exact single-hop broker they did before, and the served path
 	// below (which calls b.Issue, the free single-hop path) never consults the
 	// precondition regardless — only broker.IssueChainBound does (INV-A10 zero removal).
 	b, err := broker.New(broker.Config{
@@ -300,6 +353,8 @@ func (s *agentBrokerService) IssueBrokerAgentIdentity(ctx context.Context, tenan
 		Graph:    bGraph,
 		Audit:    s.audit,
 		Revoker:  brokerDiscardRevoker{audit: s.audit},
+		// The signing step below asks the policy, with everything it knows.
+		AuthorizedAtSigning: true,
 	}, broker.WithIssuancePrecondition(s.issuancePrecondition))
 	if err != nil {
 		return api.BrokerAgentIdentity{}, err
@@ -315,14 +370,22 @@ func (s *agentBrokerService) IssueBrokerAgentIdentity(ctx context.Context, tenan
 		Requester:      requester,
 	})
 	if err != nil {
+		if refused != nil {
+			return api.BrokerAgentIdentity{}, refused
+		}
+		if errors.Is(err, errAttestedProofBound) {
+			reference := verifier.Refuse(ctx, req.Method, "the proof was already used for another key")
+			return api.BrokerAgentIdentity{}, fmt.Errorf("%w: %s", api.ErrBrokerRejected,
+				auditsink.RefusalSentence(brokerRefusalText(err), "", reference))
+		}
 		if strings.Contains(err.Error(), "verification failed") {
 			// N0143: the verifier's text stays in the log, not the response.
 			slog.WarnContext(ctx, "agent broker: proof verification failed",
 				slog.String("tenant_id", tenantID), slog.String("method", req.Method), slog.String("error", err.Error()))
-			return api.BrokerAgentIdentity{}, fmt.Errorf("%w: %s", api.ErrBrokerRejected, attestedRejectionReason)
+			return api.BrokerAgentIdentity{}, fmt.Errorf("%w: %s", api.ErrBrokerRejected, proofRefusal(err))
 		}
 		if strings.Contains(err.Error(), "policy denied") || strings.Contains(err.Error(), "refused") {
-			return api.BrokerAgentIdentity{}, fmt.Errorf("%w: %v", api.ErrBrokerRejected, err)
+			return api.BrokerAgentIdentity{}, fmt.Errorf("%w: %s", api.ErrBrokerRejected, brokerRefusalText(err))
 		}
 		return api.BrokerAgentIdentity{}, err
 	}
@@ -346,8 +409,10 @@ func (s *agentBrokerService) IssueBrokerAgentIdentity(ctx context.Context, tenan
 			AgentID: identity.AgentID, Subject: identity.Subject, Method: identity.Attestation.Method,
 			OwnerID: owner.ID, Scopes: append([]string(nil), identity.Scopes...),
 			TaskEnvelopeDigest: hex.EncodeToString(taskDigest), RequestedTTLSeconds: req.TTLSeconds,
-			EffectiveTTLSeconds: int64(s.ttl(req.TTLSeconds) / time.Second),
+			EffectiveTTLSeconds: int64(ttl / time.Second),
 			RequestedBy:         requester,
+			Issuer:              proofIssuer,
+			TrustSource:         proofSource,
 		},
 		// The agent supplied only its public key. Do not invent a storage,
 		// exportability, or hardware-security claim for the unseen private key.
@@ -374,7 +439,7 @@ func (s *agentBrokerService) IssueBrokerAgentIdentity(ctx context.Context, tenan
 // The caller has already matched the durable authenticated-command binding and
 // rechecked tenant trust and any task gate. This stage rechecks current proof and
 // scope policy before returning the original public certificate; it never signs.
-func (s *agentBrokerService) reverifyRecoveredBrokerIdentity(ctx context.Context, tenantID string, req api.BrokerAgentIdentityRequest, certificate store.Certificate, taskDigest []byte) (api.BrokerAgentIdentity, error) {
+func (s *agentBrokerService) reverifyRecoveredBrokerIdentity(ctx context.Context, tenantID string, req api.BrokerAgentIdentityRequest, admission brokerAdmission, certificate store.Certificate, taskDigest []byte) (api.BrokerAgentIdentity, error) {
 	facts := certificate.BrokerIssuance
 	if facts == nil {
 		return api.BrokerAgentIdentity{}, fmt.Errorf("%w: original broker issuance facts are unavailable", orchestrator.ErrIdempotencyConflict)
@@ -385,6 +450,9 @@ func (s *agentBrokerService) reverifyRecoveredBrokerIdentity(ctx context.Context
 	}
 	if att.Subject != facts.Subject || att.Method != facts.Method || hex.EncodeToString(taskDigest) != facts.TaskEnvelopeDigest {
 		return api.BrokerAgentIdentity{}, fmt.Errorf("%w: current verification no longer matches the recorded broker identity or task", api.ErrBrokerRejected)
+	}
+	if !admission.agent.Admits(att.Method, att.Subject, attestedIssuer(att), att.TrustSource) {
+		return api.BrokerAgentIdentity{}, agentBelongsElsewhere(req.AgentID)
 	}
 	resp, err := brokerResponseFromCertificate(facts.AgentID, facts.OwnerID, facts.Scopes, certificate, att)
 	if err != nil {
@@ -464,28 +532,6 @@ func (s *agentBrokerService) ttl(seconds int64) time.Duration {
 }
 
 func (s *agentBrokerService) verifyAndAuthorize(ctx context.Context, tenantID string, req api.BrokerAgentIdentityRequest) (attest.Attestation, error) {
-	in := policy.Input{
-		Action:   policy.ActionIssue,
-		TenantID: tenantID,
-		Subject:  req.AgentID,
-		Attrs: map[string]any{
-			"agent_id":           req.AgentID,
-			"scopes":             req.Scopes,
-			"attestation_method": req.Method,
-		},
-	}
-	dec, err := s.policy.Evaluate(ctx, in)
-	if err != nil {
-		return attest.Attestation{}, fmt.Errorf("%w: policy evaluation failed", api.ErrBrokerRejected)
-	}
-	if !dec.Allow {
-		_ = auditsink.Emit(ctx, s.audit, nil, "agent.identity.refused", tenantID,
-			brokerAuditJSON(struct {
-				AgentID string `json:"agent_id"`
-				Reason  string `json:"reason"`
-			}{req.AgentID, dec.Reason}))
-		return attest.Attestation{}, fmt.Errorf("%w: policy denied agent %q: %s", api.ErrBrokerRejected, req.AgentID, dec.Reason)
-	}
 	attestors, err := resolveWorkloadAttestors(ctx, s.store, s.attestors, tenantID, strings.TrimSpace(req.Method))
 	if err != nil {
 		return attest.Attestation{}, fmt.Errorf("%w: resolve tenant trust: %v", api.ErrBrokerInvalid, err)
@@ -507,12 +553,12 @@ func (s *agentBrokerService) verifyAndAuthorize(ctx context.Context, tenantID st
 		// N0143: log the verifier's text; the caller gets a closed reason.
 		slog.WarnContext(ctx, "agent broker: proof verification failed",
 			slog.String("tenant_id", tenantID), slog.String("method", req.Method), slog.String("error", err.Error()))
-		return attest.Attestation{}, fmt.Errorf("%w: %s", api.ErrBrokerRejected, attestedRejectionReason)
+		return attest.Attestation{}, fmt.Errorf("%w: %s", api.ErrBrokerRejected, proofRefusal(err))
 	}
-	// N0252: evaluate again with the verified attestation and the requester.
+	// N0252: the policy decides with the verified attestation and the requester.
 	requester, _ := api.AuthenticatedPrincipalSubject(ctx)
 	attested, err := s.policy.Evaluate(ctx, policy.Input{
-		Action: policy.ActionIssue, TenantID: tenantID, Subject: req.AgentID,
+		Action: policy.ActionIssue, TenantID: tenantID, Subject: req.AgentID, Actor: requester,
 		Attrs: map[string]any{
 			"agent_id": req.AgentID, "scopes": req.Scopes, "attestation_method": att.Method,
 			"attested_subject": att.Subject, "attested_selectors": append([]string(nil), att.Selectors...),
@@ -541,7 +587,7 @@ func (r brokerDiscardRevoker) Revoke(ctx context.Context, tenantID, credentialID
 		}{credentialID, "discarded after attested policy denial"}))
 }
 
-func (s *agentBrokerService) sign(tenantID, agentID string, authorize func(context.Context, attest.Attestation) error) ephemeral.SignFunc {
+func (s *agentBrokerService) sign(tenantID, agentID string, authorize, claim func(context.Context, attest.Attestation) error) ephemeral.SignFunc {
 	return func(ctx context.Context, att attest.Attestation, pubDER []byte, ttl time.Duration) ([]byte, error) {
 		if authorize != nil {
 			if err := authorize(ctx, att); err != nil {
@@ -552,6 +598,9 @@ func (s *agentBrokerService) sign(tenantID, agentID string, authorize func(conte
 		if err != nil {
 			return nil, err
 		}
+		if err := refuseProtectedWorkloadName(ctx, s.store, tenantID, spiffeID); err != nil {
+			return nil, fmt.Errorf("%w: %w", api.ErrBrokerRejected, err)
+		}
 		if err := refuseCompromisedPublicKey(ctx, s.store, tenantID, pubDER); err != nil {
 			return nil, err
 		}
@@ -559,7 +608,13 @@ func (s *agentBrokerService) sign(tenantID, agentID string, authorize func(conte
 		if err := bindStaticAttestedProof(ctx, s.store, tenantID, "broker", att, pubDER); err != nil {
 			return nil, err
 		}
-		return crypto.SignSVID(s.caCertDER, s.caSigner, pubDER, spiffeID, ttl)
+		// Last, so that only a request that would otherwise be signed takes a
+		// free ID.
+		if err := claim(ctx, att); err != nil {
+			return nil, err
+		}
+		return crypto.SignSVID(s.caCertDER, s.caSigner, pubDER, spiffeID, ttl,
+			tenantBoundPlatformRevocationProfile(s.leafProfile, tenantID).Pointers())
 	}
 }
 
@@ -601,7 +656,7 @@ func brokerResponseFromCertificate(agentID, ownerID string, scopes []string, cer
 }
 
 func brokerOwnerID(tenantID, agentID string) string {
-	return uuid.NewSHA1(brokerAgentOwnerNamespace, []byte(tenantID+"\x00"+agentID)).String()
+	return orchestrator.BrokerAgentOwnerID(tenantID, agentID)
 }
 
 func brokerSPIFFEID(trustDomain, tenantID, agentID, method, subject string) (string, error) {
@@ -622,9 +677,10 @@ func brokerAuditor(log *events.Log) auditsink.Auditor {
 // attestor list into config makes one tenant's trust decision every tenant's.
 func agentBrokerFromConfig(c config.AgentBroker) AgentBrokerConfig {
 	out := AgentBrokerConfig{
-		Enabled:      c.Enabled,
-		TrustDomain:  strings.TrimSpace(c.TrustDomain),
-		PolicyModule: strings.TrimSpace(c.PolicyModule),
+		Enabled:             c.Enabled,
+		TrustDomain:         strings.TrimSpace(c.TrustDomain),
+		PolicyModule:        strings.TrimSpace(c.PolicyModule),
+		RequireRegistration: c.RequireRegistration,
 	}
 	// A malformed duration leaves zero so the built-in bound applies. Silently
 	// substituting a LONGER lifetime than the operator wrote is the dangerous
@@ -647,4 +703,22 @@ func brokerAuditJSON(v any) []byte {
 		return []byte("{}")
 	}
 	return b
+}
+
+// brokerRefusalText is a refusal without the names of the packages it passed.
+func brokerRefusalText(err error) string {
+	text := err.Error()
+	for _, prefix := range []string{"ephemeral: sign: ", "ephemeral: refused — ", "ephemeral: ", "broker: "} {
+		text = strings.TrimPrefix(text, prefix)
+	}
+	return text
+}
+
+// proofRefusal is what the sender of a proof that did not verify reads.
+func proofRefusal(err error) string {
+	var rejected *attest.Rejected
+	if !errors.As(err, &rejected) {
+		return attestedRejectionReason
+	}
+	return auditsink.RefusalSentence(attestedRejectionReason, rejected.Class, rejected.Reference)
 }

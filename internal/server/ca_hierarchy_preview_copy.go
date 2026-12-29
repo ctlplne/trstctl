@@ -42,6 +42,8 @@ func ceremonyPreviewChanges(operation string) []string {
 		return []string{"Prepare a two-custodian disposition of the exact expired managed CA leaf, its original mint event and the operator's explicit external-use risk decision. The preview writes nothing."}
 	case "grant_upstream_standing_approval":
 		return []string{"Prepare an m-of-n ceremony to grant the reviewed SPIRE server (its token subject) a standing approval at the reviewed authority: once granted, its CA CSRs that name exactly the reviewed trust domain and match the reviewed spec, within its lifetime, are signed without a ceremony each until the approval expires or is revoked. The preview writes nothing."}
+	case operationPublishLastCRL:
+		return []string{"Prepare an m-of-n ceremony to publish the last revocation list of the reviewed replaced authority. The list names everything revoked so far and lasts until the last certificate of the authority ends. The preview writes nothing."}
 	case "revoke_ca":
 		return []string{"Prepare an m-of-n ceremony to revoke the reviewed authority's key for the reviewed reason. Executing it makes the isolated signer refuse every signature with that key, stops the authority issuing, and revokes its certificate on a managed parent's CRL. The preview writes nothing and contacts no signer."}
 	default:
@@ -50,6 +52,12 @@ func ceremonyPreviewChanges(operation string) []string {
 }
 
 func ceremonyPreviewRisks(operation string) []string {
+	if operation == operationPublishLastCRL {
+		return []string{
+			"A client that fetches this list asks for no other until the last certificate of the authority ends, so it does not learn of a revocation made afterwards. Revoke everything that has to be revoked first.",
+			"Publish it as the last step before the key is destroyed.",
+		}
+	}
 	if operation == "revoke_ca" {
 		return []string{
 			"Revocation is permanent: the key signs no certificate, CRL or OCSP response again, and its last published CRL stays until its next-update time.",
@@ -83,6 +91,12 @@ func ceremonyPreviewRisks(operation string) []string {
 }
 
 func ceremonyPreviewVerification(operation string) []string {
+	if operation == operationPublishLastCRL {
+		return []string{
+			"Confirm that the authority is replaced, issues no more, and that every certificate to be revoked is revoked.",
+			"After publication, read the list at the authority's CRL address and check its next update against the end of its last certificate.",
+		}
+	}
 	if operation == "revoke_ca" {
 		return []string{
 			"Confirm the authority, its status and the reason match the intended revocation before opening the ceremony.",

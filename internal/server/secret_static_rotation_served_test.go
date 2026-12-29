@@ -26,6 +26,11 @@ type staticRotationProviderDouble struct {
 	role       string
 	initialRef string
 	verifyFail bool
+	// failWhen, when set, limits verifyFail to the verifications for which it is true,
+	// so the proof before publication can pass and the one after it fail.
+	failWhen func() bool
+	// onVerify, when set, runs at the start of every verification.
+	onVerify func()
 
 	mu       sync.Mutex
 	minted   []dynsecret.GenerateRequest
@@ -61,11 +66,16 @@ func (p *staticRotationProviderDouble) OwnsStaticRotationReference(role, referen
 }
 
 func (p *staticRotationProviderDouble) VerifyStaticCredential(context.Context, string, []byte) (string, error) {
+	if p.onVerify != nil {
+		p.onVerify()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.verified++
 	if p.verifyFail {
-		return "connected", errors.New("double: staged credential refused")
+		if p.failWhen == nil || p.failWhen() {
+			return "connected", errors.New("double: staged credential refused")
+		}
 	}
 	return "connected", nil
 }
@@ -207,7 +217,8 @@ func TestServedStaticSecretRotationRunsThroughDurableWorker(t *testing.T) {
 	if len(minted) != 1 || !minted[0].Static || minted[0].Role != "db/reporting" || minted[0].LeaseID != queued.CommandID {
 		t.Fatalf("mint requests: %+v", minted)
 	}
-	if verified != 1 || len(revoked) != 1 || revoked[0] != "role:old" {
+	// The new credential is proved once before it is published and once after.
+	if verified != 2 || len(revoked) != 1 || revoked[0] != "role:old" {
 		t.Fatalf("verify/retire: verified=%d revoked=%v", verified, revoked)
 	}
 	firstRef := done.NewRef
@@ -220,8 +231,15 @@ func TestServedStaticSecretRotationRunsThroughDurableWorker(t *testing.T) {
 		t.Fatal("the staged credential appeared in plaintext in the event log")
 	}
 
-	// Verification failure: the predecessor is restored and the successor revoked.
+	// Verification failure: the new value is proved before it is published, so a
+	// failed proof publishes nothing and the successor is revoked.
 	provider.verifyFail = true
+	var versionsSeen []int
+	provider.onVerify = func() {
+		if current, err := h.store.GetSecret(ctx, h.tenant, "db/reporting"); err == nil {
+			versionsSeen = append(versionsSeen, current.Version)
+		}
+	}
 	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/rotations", tok, "static-2",
 		map[string]any{"provider": "pg-main", "key": "db/reporting", "old_ref": firstRef})
 	if status != http.StatusOK {
@@ -229,15 +247,20 @@ func TestServedStaticSecretRotationRunsThroughDurableWorker(t *testing.T) {
 	}
 	_ = json.Unmarshal(body, &queued)
 	rolled := awaitTerminal(queued.CommandID, 40*time.Second)
-	if rolled.Phase != "rolled_back" || rolled.RestoredVersion != 4 || !strings.Contains(rolled.Error, "predecessor restored") {
-		t.Fatalf("rolled-back command: %+v", rolled)
+	if rolled.Phase != "failed" || rolled.ResultVersion != 0 || rolled.RestoredVersion != 0 || !strings.Contains(rolled.Error, "nothing was published") {
+		t.Fatalf("failed command: %+v", rolled)
 	}
-	if value, version := readValue(); version != 4 || value != "dsn-for-"+firstRef {
-		t.Fatalf("secret after rollback: version=%d value=%q", version, value)
+	if value, version := readValue(); version != 2 || value != "dsn-for-"+firstRef {
+		t.Fatalf("secret after the failed proof: version=%d value=%q, want the published version 2 untouched", version, value)
+	}
+	for _, seen := range versionsSeen {
+		if seen != 2 {
+			t.Fatalf("a reader could see version %d while the new value was being proved: %v", seen, versionsSeen)
+		}
 	}
 	_, revoked, verified = provider.snapshot()
-	if verified < 3 || len(revoked) != 2 || revoked[1] != rolled.NewRef {
-		t.Fatalf("rollback effects: verified=%d revoked=%v want successor %s revoked", verified, revoked, rolled.NewRef)
+	if verified < 4 || len(revoked) != 2 || revoked[1] != rolled.NewRef {
+		t.Fatalf("failed-proof effects: verified=%d revoked=%v want successor %s revoked", verified, revoked, rolled.NewRef)
 	}
 	for _, ref := range revoked {
 		if ref == firstRef {
@@ -245,6 +268,7 @@ func TestServedStaticSecretRotationRunsThroughDurableWorker(t *testing.T) {
 		}
 	}
 	provider.verifyFail = false
+	provider.onVerify = nil
 
 	// Schedules: a due edge queues one command and chains the predecessor
 	// from the last completed command, not the schedule's original old_ref.
@@ -277,7 +301,7 @@ func TestServedStaticSecretRotationRunsThroughDurableWorker(t *testing.T) {
 		t.Fatalf("scheduled command chain: %+v (body=%s all=%s esc=%s schedule=%s store rows=%d err=%v)", list.Items, body, all, esc, sched.ID, len(rows), listErr)
 	}
 	final := awaitTerminal(list.Items[0].ID, 15*time.Second)
-	if final.Phase != "completed" || final.ResultVersion != 5 {
+	if final.Phase != "completed" || final.ResultVersion != 3 {
 		t.Fatalf("scheduled command: %+v", final)
 	}
 	_, revoked, _ = provider.snapshot()

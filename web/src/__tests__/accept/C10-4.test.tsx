@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import * as auth from "@/auth/AuthProvider";
+import { render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { ToastProvider } from "@/components/ToastProvider";
@@ -115,10 +116,16 @@ describe("C10-4 certificate inventory filters", () => {
   });
 
   it("filters by issuer, profile, team, and environment while rendering the Team column", async () => {
+    const state = renderHook(auth.useAuth).result.current;
+    const session = vi.spyOn(auth, "useAuth").mockReturnValue({
+      ...state,
+      user: { tenant_id: "t1", subject: "inventory-reader", permissions: ["certs:read", "owners:read"] },
+    });
+    onTestFinished(() => session.mockRestore());
     const user = userEvent.setup();
     renderCerts();
 
-    expect(await screen.findByText("CN=payments.example.test")).toBeInTheDocument();
+    expect(await screen.findByText("payments.example.test")).toBeInTheDocument();
 
     // CRL distribution lives behind the Revocation & CT workspace tab.
     await user.click(screen.getByRole("tab", { name: "Revocation & CT" }));
@@ -137,9 +144,9 @@ describe("C10-4 certificate inventory filters", () => {
     await user.selectOptions(screen.getByLabelText("Team filter"), "team-platform");
     await user.selectOptions(screen.getByLabelText("Environment filter"), "prod");
 
-    expect(screen.getByText("CN=payments.example.test")).toBeInTheDocument();
-    expect(screen.queryByText("CN=admin.example.test")).not.toBeInTheDocument();
-    expect(screen.queryByText("CN=dev.example.test")).not.toBeInTheDocument();
+    expect(screen.getByText("payments.example.test")).toBeInTheDocument();
+    expect(screen.queryByText("admin.example.test")).not.toBeInTheDocument();
+    expect(screen.queryByText("dev.example.test")).not.toBeInTheDocument();
 
     const params = new URLSearchParams(screen.getByLabelText("location search").textContent ?? "");
     expect(params.get("issuer")).toBe("CN=Platform CA");
@@ -153,6 +160,7 @@ describe("C10-4 certificate inventory filters", () => {
         query: undefined,
         signal: expect.any(AbortSignal),
         expiringBefore: undefined,
+        order: "expires_asc",
       }),
     );
   });
@@ -176,7 +184,7 @@ describe("C10-4 certificate inventory filters", () => {
     const user = userEvent.setup();
     renderCerts();
 
-    expect(await screen.findByText("CN=payments.example.test")).toBeInTheDocument();
+    expect(await screen.findByText("payments.example.test")).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Revocation & CT" }));
 
     expect(screen.getByRole("heading", { name: "CRL distribution" })).toBeInTheDocument();

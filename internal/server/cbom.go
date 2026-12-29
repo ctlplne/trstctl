@@ -124,7 +124,7 @@ func (s *cbomService) plan(req api.CBOMScanRequest) (api.CBOMScanPreview, error)
 	}
 	for _, selector := range normalized.HostConfigs {
 		if !s.approvedHostSelector(selector) {
-			return api.CBOMScanPreview{}, errors.New("CBOM host config selector is outside operator-approved roots")
+			return api.CBOMScanPreview{}, fmt.Errorf("CBOM host config selector %q is outside operator-approved roots: the operator lists the directories in TRSTCTL_CBOM_HOST_ROOTS (cbom.host_roots) and restarts the control plane", selector)
 		}
 	}
 	// One ordinary handshake, one TLS-1.2-capped compatibility handshake,
@@ -341,7 +341,10 @@ type eventedCBOMSink struct {
 	tenantID string
 	// importSource names the CBOM import source on each observation (X6-L3);
 	// empty for trstctl's own scans.
-	importSource    string
+	importSource string
+	// observedBy names the agent whose report the sink records; empty for the control
+	// plane's own reads.
+	observedBy      string
 	mu              sync.Mutex
 	observed        map[string]store.CryptoAsset
 	failedTLSWrites map[string]bool
@@ -457,6 +460,7 @@ func (s *eventedCBOMSink) Record(ctx context.Context, f cbom.Finding) (err error
 		Library: asset.Library, Strength: asset.Strength, QuantumVulnerable: asset.QuantumVulnerable,
 		OutOfPolicy: asset.OutOfPolicy, Reasons: asset.Reasons, ImportSource: s.importSource,
 		ConfigSource: asset.ConfigSource, ProductVersion: asset.ProductVersion, Supplier: asset.Supplier,
+		ObservedBy: s.observedBy,
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -532,6 +536,7 @@ func (s *eventedCBOMSink) RecordBatch(ctx context.Context, findings []cbom.Findi
 			Library: asset.Library, Strength: asset.Strength, QuantumVulnerable: asset.QuantumVulnerable,
 			OutOfPolicy: asset.OutOfPolicy, Reasons: asset.Reasons, ImportSource: s.importSource,
 			ConfigSource: asset.ConfigSource, ProductVersion: asset.ProductVersion, Supplier: asset.Supplier,
+			ObservedBy: s.observedBy,
 		}
 		encoded, err := json.Marshal(payload)
 		if err != nil {

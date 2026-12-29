@@ -3,8 +3,13 @@
 package connector
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"mime/multipart"
+	"net/http"
 	"sort"
 	"strings"
 
@@ -78,7 +83,7 @@ func Conformance(ctx context.Context, c Connector) Report {
 		grant.Has(pluginhost.CapNetDial) || grant.Has(CapExec)
 	r.add("declares at least one capability", declares, "")
 
-	ops := NewMemoryOps()
+	ops := &conformanceTargetOps{MemoryOps: NewMemoryOps()}
 	dep := NewDeployment(conformanceTarget, conformanceCert, conformanceKey)
 	if _, err := Run(ctx, c, ops, dep); err != nil {
 		r.add("deploys a credential", false, err.Error())
@@ -91,18 +96,94 @@ func Conformance(ctx context.Context, c Connector) Report {
 
 	// Idempotency is over persistent target state (files + sent), not over
 	// side-effecting reloads, which may safely repeat.
-	before := stateSignature(ops)
+	before := stateSignature(ops.MemoryOps)
 	if _, err := Run(ctx, c, ops, dep); err != nil {
 		r.add("redeploy is idempotent", false, err.Error())
 		return r
 	}
-	r.add("redeploy is idempotent", stateSignature(ops) == before, "")
+	r.add("redeploy is idempotent", stateSignature(ops.MemoryOps) == before, "")
 
 	// Least privilege: every capability the connector did not request is denied
 	// by the sandbox, and it requests fewer than all of them.
 	r.add("denies operations outside its grant", deniesUngranted(grant), "")
 
 	return r
+}
+
+// conformanceTargetOps records every request through MemoryOps, including
+// the profile check and the operation result required by appliance and cloud
+// deployments. A bare HTTP 200 is insufficient evidence of either.
+type conformanceTargetOps struct {
+	*MemoryOps
+	// What a LoadMaster was told to hold, so that its lists say so.
+	loadMasterCerts []string
+	loadMasterList  string
+}
+
+// loadMaster answers one LoadMaster command for the virtual service that the
+// conformance deployment names.
+func (o *conformanceTargetOps) loadMaster(body []byte) string {
+	var in struct {
+		Cmd      string `json:"cmd"`
+		Cert     string `json:"cert"`
+		CertFile string `json:"CertFile"`
+	}
+	_ = json.Unmarshal(body, &in)
+	out := map[string]any{"code": http.StatusOK, "status": "ok"}
+	switch in.Cmd {
+	case "addcert":
+		o.loadMasterCerts = append(o.loadMasterCerts, in.Cert)
+	case "modvs":
+		o.loadMasterList = in.CertFile
+	case "listvs":
+		out["VS"] = []map[string]any{{"Index": 1, "NickName": conformanceTarget, "CertFile": o.loadMasterList}}
+	case "listcert":
+		certs := []map[string]string{}
+		for _, name := range o.loadMasterCerts {
+			certs = append(certs, map[string]string{"name": name})
+		}
+		out["cert"] = certs
+	}
+	data, _ := json.Marshal(out)
+	return string(data)
+}
+
+func (o *conformanceTargetOps) Request(req *http.Request) (*http.Response, error) {
+	resp, err := o.MemoryOps.Request(req)
+	if err != nil {
+		return nil, err
+	}
+	var data string
+	switch {
+	case req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/mgmt/tm/ltm/profile/client-ssl/"):
+		data = `{"certKeyChain":[{"name":"existing","cert":"existing.crt","key":"existing.key"}]}`
+		if patch := o.Requests()[http.MethodPatch+" "+req.URL.String()]; len(patch) > 0 {
+			data = string(patch)
+		}
+	case req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/mgmt/tm/sys/file/ssl-key/"):
+		data = `{"securityType":"normal"}`
+	case req.Method == http.MethodPatch && strings.HasPrefix(req.URL.Path, "/v1/projects/") && strings.Contains(req.URL.Path, "/certificates/"):
+		data = `{"name":"projects/example/locations/global/operations/1","done":true,"response":{}}`
+	case strings.Contains(req.URL.Path, "/hsm-local/"):
+		resp.StatusCode = http.StatusNotFound
+		return resp, nil
+	case req.URL.Path == "/api/":
+		data = `<response status="success"><result></result></response>`
+	case req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/certificates/"):
+		resp.StatusCode = http.StatusNotFound
+		return resp, nil
+	case req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/axapi/v3/slb/template/client-ssl/"):
+		return resp, nil
+	case strings.HasPrefix(req.URL.Path, "/api/v2/"):
+		data = `{"status":"success"}`
+	case req.Method == http.MethodPost && req.URL.Path == "/accessv2":
+		data = o.loadMaster(o.Requests()[http.MethodPost+" "+req.URL.String()])
+	default:
+		return resp, nil
+	}
+	_ = resp.Body.Close()
+	resp.Body = io.NopCloser(strings.NewReader(data))
+	return resp, nil
 }
 
 // deniesUngranted builds a sandbox from grant and confirms that each operation
@@ -151,8 +232,42 @@ func stateSignature(m *MemoryOps) string {
 		parts = append(parts, "S:"+k+"="+string(v))
 	}
 	for k, v := range m.requests {
-		parts = append(parts, "R:"+k+"="+string(v))
+		// A read changes nothing, and a redeploy may read other objects.
+		if !strings.HasPrefix(k, http.MethodGet+" ") {
+			parts = append(parts, "R:"+k+"="+string(StableRequestBody(v)))
+		}
 	}
 	sort.Strings(parts)
 	return strings.Join(parts, "\n")
+}
+
+// StableRequestBody is a request body without what a secure upload draws afresh each
+// time and the target does not keep: the boundary of a multipart form, the
+// passphrase made for one transfer and the key block that it protects.
+func StableRequestBody(body []byte) []byte {
+	first, _, ok := bytes.Cut(body, []byte("\r\n"))
+	if !ok || !bytes.HasPrefix(first, []byte("--")) {
+		return body
+	}
+	form := multipart.NewReader(bytes.NewReader(body), string(first[2:]))
+	var out []byte
+	for {
+		part, err := form.NextPart()
+		if errors.Is(err, io.EOF) {
+			return out
+		}
+		if err != nil {
+			return body
+		}
+		value, err := io.ReadAll(part)
+		if err != nil {
+			return body
+		}
+		if part.FormName() == "passphrase" {
+			continue
+		}
+		value, _, _ = bytes.Cut(value, []byte("-----BEGIN ENCRYPTED PRIVATE KEY-----"))
+		out = append(append(append(out, part.FormName()...), '='), value...)
+		out = append(out, '\n')
+	}
 }

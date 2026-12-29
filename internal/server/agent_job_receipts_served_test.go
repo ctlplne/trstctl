@@ -404,6 +404,7 @@ func TestRollbackContactClassificationMatchesWhatTheRelayDid(t *testing.T) {
 		}
 	}
 	reachedTarget := []string{
+		transport.DeviceSaveBlocked, transport.DeviceSaveUnconfirmed,
 		transport.RollbackFailedPredecessorGone,
 		transport.RollbackFailedAtTarget,
 	}

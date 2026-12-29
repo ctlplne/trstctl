@@ -18,6 +18,7 @@ const (
 	// not consume the workers that issue through an external CA, synchronize a
 	// secret, write transparency evidence, or page an operator (AN-7).
 	SubsystemOutboxExternalCA          = "outbox.external_ca"
+	SubsystemOutboxExternalCAIssue     = "outbox.external_ca_issue"
 	SubsystemOutboxConnectors          = "outbox.connectors"
 	SubsystemOutboxCloudMachine        = "outbox.cloud_machine"
 	SubsystemOutboxPAMDiscovery        = "outbox.pam_discovery"
@@ -61,6 +62,9 @@ const (
 	// workers, and a busy REST tenant cannot delay revocation status.
 	SubsystemPublicHTTP     = "public_http"
 	SubsystemRevocationHTTP = "revocation_http"
+	// SubsystemAgentDownloads bounds the agent builds sent out at once. One
+	// download holds a place for as long as its line takes.
+	SubsystemAgentDownloads = "agent_downloads"
 
 	// SubsystemKMIP owns the connection workers after a bounded pre-auth TLS
 	// stage. Long-lived KMIP sessions stay separate from other protocols.
@@ -105,6 +109,9 @@ func DefaultConfigs() []Config {
 		{Name: SubsystemProjections, Workers: 2, Queue: 128},
 		{Name: SubsystemOutbox, Workers: 4, Queue: 256},
 		{Name: SubsystemOutboxExternalCA, Workers: 4, Queue: 256},
+		// An order waits here for DNS before its CA is asked, so this pool is
+		// sized for waiting work, not for work in progress.
+		{Name: SubsystemOutboxExternalCAIssue, Workers: 32, Queue: 256},
 		{Name: SubsystemOutboxConnectors, Workers: 4, Queue: 256},
 		{Name: SubsystemOutboxSecrets, Workers: 4, Queue: 256},
 		{Name: SubsystemOutboxCloudMachine, Workers: 2, Queue: 64},
@@ -142,6 +149,9 @@ func DefaultConfigs() []Config {
 		{Name: SubsystemProtocolHTTP, Workers: 8, Queue: 64},
 		{Name: SubsystemPublicHTTP, Workers: 8, Queue: 64},
 		{Name: SubsystemRevocationHTTP, Workers: 4, Queue: 64},
+		// A short queue: an agent told to come back waits better than a held
+		// connection.
+		{Name: SubsystemAgentDownloads, Workers: 32, Queue: 1},
 		// Connection-scoped, so workers here are held far longer than a request.
 		{Name: SubsystemKMIP, Workers: 8, Queue: 128},
 		// The agent steady-state pool (SPINE-001/AN-7): heartbeat is cheap but can fan

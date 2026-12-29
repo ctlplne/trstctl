@@ -212,15 +212,15 @@ func FuzzSetupClaimBody(f *testing.F) {
 		r := httptest.NewRequest(http.MethodPost, "/setup/claim", strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		var req setupClaimRequest
-		err := decodeLDAPAuthBody(httptest.NewRecorder(), r, &req)
+		err := DecodeSignInBody(httptest.NewRecorder(), r, &req)
 		if err == nil {
 			// Whatever decoded must be policy-checkable without panicking.
 			name, _ := localUsername(req.Username)
 			_ = checkPassphrase(req.Passphrase, name)
 			_ = claimDigest("k", name, req.Code)
 		}
-		req.Code.wipe()
-		req.Passphrase.wipe()
+		req.Code.Wipe()
+		req.Passphrase.Wipe()
 		for _, b := range req.Passphrase {
 			if b != 0 {
 				t.Fatal("wipe left a byte")
@@ -241,11 +241,11 @@ func FuzzLocalLoginBody(f *testing.F) {
 		r := httptest.NewRequest(http.MethodPost, "/auth/local/login", strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
 		var req localLoginRequest
-		if err := decodeLDAPAuthBody(httptest.NewRecorder(), r, &req); err == nil {
+		if err := DecodeSignInBody(httptest.NewRecorder(), r, &req); err == nil {
 			name, _ := localUsername(req.Username)
 			_ = checkPassphrase(req.Passphrase, name)
 		}
-		req.Passphrase.wipe()
+		req.Passphrase.Wipe()
 		for _, b := range req.Passphrase {
 			if b != 0 {
 				t.Fatal("wipe left a byte")

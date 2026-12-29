@@ -129,6 +129,7 @@ const (
 	ReasonRenewalLifetimeExceedsMaximum = "renewal_lifetime_exceeds_maximum"
 	ReasonNoValidityCeiling             = "no_validity_ceiling"
 	ReasonRequestedValidityExceeds      = "requested_validity_exceeds_maximum"
+	ReasonDefaultValidityExceeds        = "default_validity_exceeds_maximum"
 )
 
 // Scheduler is the renewal scheduler's configuration.
@@ -177,6 +178,9 @@ type ProfileFacts struct {
 	ServerAuth bool
 	// MaxValidity is the profile's validity ceiling; zero is none.
 	MaxValidity time.Duration
+	// DefaultValidity is the lifetime a request that names none gets; zero is
+	// the platform's 30 days, or the ceiling when that is shorter.
+	DefaultValidity time.Duration
 }
 
 // Report is the dated lifetime-reduction readiness of one tenant.
@@ -260,9 +264,13 @@ type ProfileReadiness struct {
 	ServerAuth bool   `json:"server_auth"`
 	// MaxValidity is the profile's ceiling as written ("" when it has none);
 	// RequestedDays is that ceiling in BR days (0 when it has none).
-	MaxValidity   string        `json:"max_validity"`
-	RequestedDays int           `json:"requested_days"`
-	Steps         []ProfileStep `json:"steps"`
+	MaxValidity   string `json:"max_validity"`
+	RequestedDays int    `json:"requested_days"`
+	// DefaultValidity is the lifetime a request that names none gets, as
+	// written ("" when the profile sets none); DefaultDays is that in BR days.
+	DefaultValidity string        `json:"default_validity,omitempty"`
+	DefaultDays     int           `json:"default_days,omitempty"`
+	Steps           []ProfileStep `json:"steps"`
 }
 
 // ProfileStep is whether a profile requests more than one step allows.
@@ -337,6 +345,10 @@ func NewReport(now time.Time, scheduler Scheduler, certificates []CertificateFac
 		if facts.MaxValidity > 0 {
 			row.MaxValidity = facts.MaxValidity.String()
 			row.RequestedDays = RequestedDays(facts.MaxValidity)
+		}
+		if facts.DefaultValidity > 0 {
+			row.DefaultValidity = facts.DefaultValidity.String()
+			row.DefaultDays = RequestedDays(facts.DefaultValidity)
 		}
 		for i, step := range steps {
 			flag := evaluateProfile(facts, step)
@@ -416,6 +428,8 @@ func evaluateProfile(facts ProfileFacts, step Step) ProfileStep {
 		return out
 	}
 	switch {
+	case facts.DefaultValidity > 0 && RequestedDays(facts.DefaultValidity) > step.MaxDays:
+		out.Flagged, out.Reason = true, ReasonDefaultValidityExceeds
 	case facts.MaxValidity <= 0:
 		out.Flagged, out.Reason = true, ReasonNoValidityCeiling
 	case RequestedDays(facts.MaxValidity) > step.MaxDays:

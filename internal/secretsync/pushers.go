@@ -17,11 +17,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"trstctl.com/trstctl/internal/cloudhttp"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/netsec"
+	"trstctl.com/trstctl/internal/secretjson"
 	"trstctl.com/trstctl/internal/secrettext"
 )
 
@@ -175,27 +177,75 @@ func (p *AWSSecretsManagerPusher) Push(ctx context.Context, key string, value []
 	if err := p.ValidKey(key); err != nil {
 		return err
 	}
-	body, err := json.Marshal(struct {
-		Name               string `json:"Name"`
-		SecretBinary       []byte `json:"SecretBinary"`
-		ClientRequestToken string `json:"ClientRequestToken,omitempty"`
-	}{Name: key, SecretBinary: value, ClientRequestToken: operationIDFromContext(ctx)})
+	token := operationIDFromContext(ctx)
+	asText, err := p.writesText(ctx, key, value)
 	if err != nil {
 		return err
 	}
-	defer secret.Wipe(body)
-	err = p.call(ctx, "secretsmanager.PutSecretValue", body)
+	// PutSecretValue names the secret with SecretId; only CreateSecret takes
+	// Name. AWS refuses a put without SecretId as a validation error.
+	request := secretsManagerWrite{SecretID: key, ClientRequestToken: token}
+	request.set(value, asText)
+	put, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	defer secret.Wipe(put)
+	err = p.call(ctx, "secretsmanager.PutSecretValue", put)
 	if !isAWSMissingSecret(err) {
 		return err
 	}
 	// PutSecretValue updates an existing secret but cannot create the first
 	// version. CreateSecret makes the target a real upsert instead of a fixture-
 	// only write. A concurrent creator is handled by retrying the put.
-	err = p.call(ctx, "secretsmanager.CreateSecret", body)
+	request.SecretID, request.Name = "", key
+	create, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	defer secret.Wipe(create)
+	err = p.call(ctx, "secretsmanager.CreateSecret", create)
 	if isAWSAlreadyExists(err) {
-		return p.call(ctx, "secretsmanager.PutSecretValue", body)
+		return p.call(ctx, "secretsmanager.PutSecretValue", put)
 	}
 	return err
+}
+
+// secretsManagerWrite is a PutSecretValue or CreateSecret request. A value goes into one of
+// its two fields: SecretString, which is what applications read, or SecretBinary.
+type secretsManagerWrite struct {
+	SecretID           string                 `json:"SecretId,omitempty"`
+	Name               string                 `json:"Name,omitempty"`
+	SecretString       secretjson.StringBytes `json:"SecretString,omitempty"`
+	SecretBinary       []byte                 `json:"SecretBinary,omitempty"`
+	ClientRequestToken string                 `json:"ClientRequestToken,omitempty"`
+}
+
+func (w *secretsManagerWrite) set(value []byte, asText bool) {
+	if asText {
+		w.SecretString = value
+		return
+	}
+	w.SecretBinary = value
+}
+
+// writesText decides which field takes the value. A secret that exists keeps its kind, so
+// that whoever reads it goes on reading it; a new one holds text as text.
+func (p *AWSSecretsManagerPusher) writesText(ctx context.Context, key string, value []byte) (bool, error) {
+	if len(value) == 0 || !utf8.Valid(value) || bytes.IndexByte(value, 0) >= 0 {
+		return false, nil
+	}
+	current, found, err := p.readValue(ctx, key)
+	if RightMissing(err) {
+		// A role that may only write gets what it always got, so that a sync which worked
+		// before the value was read goes on.
+		return false, nil
+	}
+	if err != nil || !found {
+		return err == nil, err
+	}
+	defer current.wipe()
+	return len(current.SecretBinary) == 0, nil
 }
 
 func (p *AWSSecretsManagerPusher) call(ctx context.Context, target string, body []byte) error {
@@ -356,33 +406,12 @@ func (p *GCPSecretManagerPusher) Push(ctx context.Context, key string, value []b
 }
 
 func (p *GCPSecretManagerPusher) latestMatches(ctx context.Context, key string, value []byte) (bool, error) {
-	path := "/v1/projects/" + pathEscape(p.project) + "/secrets/" + pathEscape(key) + "/versions/latest:access"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.endpoint+path, nil)
-	if err != nil {
+	held, found, err := p.readValue(ctx, key)
+	if err != nil || !found {
 		return false, err
 	}
-	setBearer(req, secretBufferBytes(p.token))
-	var out struct {
-		Payload struct {
-			Data secret.JSONBytes `json:"data"`
-		} `json:"payload"`
-	}
-	err = readJSON2xx(p.doer, req, &out)
-	if statusCode(err) == http.StatusNotFound {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	// Closure: the field is nil until the response is decoded below, so a bare
-	// defer would capture that nil and wipe nothing (AN-8).
-	defer func() { secret.Wipe(out.Payload.Data) }()
-	decoded, err := decodeBase64Secret(out.Payload.Data)
-	if err != nil {
-		return false, fmt.Errorf("secretsync: decode GCP latest secret: %w", err)
-	}
-	defer secret.Wipe(decoded)
-	return crypto.ConstantTimeEqual(decoded, value), nil
+	defer secret.Wipe(held)
+	return crypto.ConstantTimeEqual(held, value), nil
 }
 
 func (p *GCPSecretManagerPusher) send(ctx context.Context, method, path string, body []byte) error {
@@ -465,31 +494,12 @@ func (p *AzureKeyVaultPusher) Push(ctx context.Context, key string, value []byte
 }
 
 func (p *AzureKeyVaultPusher) latestMatches(ctx context.Context, key string, value []byte) (bool, error) {
-	path := "/secrets/" + pathEscape(key) + "?api-version=" + url.QueryEscape(p.apiVersion)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.endpoint+path, nil)
-	if err != nil {
+	held, found, err := p.readValue(ctx, key)
+	if err != nil || !found {
 		return false, err
 	}
-	setBearer(req, secretBufferBytes(p.token))
-	var out struct {
-		Value secret.JSONBytes `json:"value"`
-	}
-	err = readJSON2xx(p.doer, req, &out)
-	if statusCode(err) == http.StatusNotFound {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	// Closure: the field is nil until the response is decoded below, so a bare
-	// defer would capture that nil and wipe nothing (AN-8).
-	defer func() { secret.Wipe(out.Value) }()
-	decoded, err := decodeBase64Secret(out.Value)
-	if err != nil {
-		return false, fmt.Errorf("secretsync: decode Azure latest secret: %w", err)
-	}
-	defer secret.Wipe(decoded)
-	return crypto.ConstantTimeEqual(decoded, value), nil
+	defer secret.Wipe(held)
+	return crypto.ConstantTimeEqual(held, value), nil
 }
 
 func (p *AzureKeyVaultPusher) Close() { destroySecretBuffer(&p.token) }
@@ -980,8 +990,9 @@ func setBearer(req *http.Request, token []byte) {
 }
 
 type responseStatusError struct {
-	code int
-	kind responseStatusKind
+	code   int
+	kind   responseStatusKind
+	reason string
 }
 
 type responseStatusKind uint8
@@ -990,11 +1001,15 @@ const (
 	responseStatusGeneric responseStatusKind = iota
 	responseStatusAWSMissing
 	responseStatusAWSAlreadyExists
+	responseStatusAWSDenied
 )
 
 func (e *responseStatusError) Error() string {
 	return fmt.Sprintf("returned HTTP %d", e.code)
 }
+
+// ProviderReason is what the destination said, without what was sent to it.
+func (e *responseStatusError) ProviderReason() string { return e.reason }
 
 func statusCode(err error) int {
 	var status *responseStatusError
@@ -1012,6 +1027,13 @@ func isAWSMissingSecret(err error) bool {
 func isAWSAlreadyExists(err error) bool {
 	var status *responseStatusError
 	return errors.As(err, &status) && status.kind == responseStatusAWSAlreadyExists
+}
+
+// RightMissing reports that AWS knows the credential and refused the call because its
+// policy lacks the right. AWS answers this with HTTP 400, so the status does not tell.
+func RightMissing(err error) bool {
+	var status *responseStatusError
+	return errors.As(err, &status) && status.kind == responseStatusAWSDenied
 }
 
 func readJSON2xx(doer HTTPDoer, req *http.Request, out any) error {
@@ -1035,11 +1057,15 @@ func readJSON2xx(doer HTTPDoer, req *http.Request, out any) error {
 			kind = responseStatusAWSMissing
 		} else if bytes.Contains(raw, []byte("ResourceExistsException")) {
 			kind = responseStatusAWSAlreadyExists
+		} else if bytes.Contains(raw, []byte("AccessDeniedException")) {
+			kind = responseStatusAWSDenied
 		}
+		// A receiver may echo the submitted secret. Retain a closed status
+		// classification and the named reason without what was sent, and destroy
+		// the response bytes before returning (AN-8).
+		reason := refusalReason(req, resp, raw)
 		secret.Wipe(raw)
-		// A receiver may echo the submitted secret. Retain only a closed status
-		// classification and destroy the response bytes before returning (AN-8).
-		return &responseStatusError{code: resp.StatusCode, kind: kind}
+		return &responseStatusError{code: resp.StatusCode, kind: kind, reason: reason}
 	}
 	defer secret.Wipe(raw)
 	if out != nil && len(raw) > 0 {

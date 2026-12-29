@@ -259,7 +259,7 @@ func (b *backend) doJSON(ctx context.Context, method, url string, body, out any)
 }
 
 func apiError(status int, _ []byte) error {
-	return fmt.Errorf("entrust: api error %d", status)
+	return ca.WithStatus(status, fmt.Errorf("entrust: api error %d", status))
 }
 
 func statusIssued(status string) bool {

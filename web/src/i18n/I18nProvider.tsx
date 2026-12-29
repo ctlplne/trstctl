@@ -9,7 +9,16 @@ import {
   type MessageKey,
   type MessageValues,
 } from "@/i18n/messages";
-import { browserTimeZone, formatDate, formatDateTime, formatNumber, formatPlural, normalizeTimeZone, type FormatPolicy } from "@/i18n/format";
+import {
+  browserTimeZone,
+  formatDate,
+  formatDateTime,
+  formatNumber,
+  formatPlural,
+  normalizeTimeZone,
+  setActiveFormatPolicy,
+  type FormatPolicy,
+} from "@/i18n/format";
 
 export interface I18nContextValue extends FormatPolicy {
   dir: "ltr" | "rtl";
@@ -65,6 +74,19 @@ export function formatMessage(key: MessageKey, values?: MessageValues, locale: L
   return interpolateMessage(message, values, locale);
 }
 
+const closeKey = /\.(cancel|close)$/i;
+
+/** The words on the buttons that leave a dialog without saving it. */
+export function closeWords(): Set<string> {
+  const catalog = eagerCatalogs[activeLocaleRef.current] ?? eagerCatalogs[defaultLocale];
+  if (!closeWordsByCatalog.has(catalog)) {
+    closeWordsByCatalog.set(catalog, new Set(Object.entries(catalog).flatMap(([key, text]) => (closeKey.test(key) ? [String(text)] : []))));
+  }
+  return closeWordsByCatalog.get(catalog)!;
+}
+
+const closeWordsByCatalog = new WeakMap<object, Set<string>>();
+
 /* activeLocale mirrors the provider's current locale for module-scope copy.
  * The DA-14 sweep keys strings in plain helpers and config factories where the
  * useTranslation hook cannot reach; translateNow reads this mirror instead.
@@ -113,6 +135,10 @@ export function IntlProvider({ children, initialLocale, initialTimeZone, serverL
   const t = useCallback((key: MessageKey, values?: MessageValues) => formatMessage(key, values, locale), [locale]);
 
   const policy = useMemo<FormatPolicy>(() => ({ locale, timeZone }), [locale, timeZone]);
+  // Written during render, like the locale mirror, so that a page formatting a time in this
+  // same pass already sees the zone.
+  setActiveFormatPolicy(policy);
+  useEffect(() => () => setActiveFormatPolicy(null), []);
 
   useEffect(() => {
     if (serverLocale) updateLocale(supportedPreference(serverLocale));

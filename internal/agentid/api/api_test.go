@@ -88,6 +88,7 @@ func TestRoutes_Surface(t *testing.T) {
 		{"GET /api/v1/agent-delegation/revocations/evidence-key", false, "200", authz.AgentsRead},
 		{"GET /api/v1/agent-delegation/issuing-ca", false, "200", authz.AgentsRead},
 		{"GET /api/v1/agent-delegation/credential-status", false, "200", authz.AgentsRead},
+		{"POST /api/v1/agent-delegation/verify", false, "200", authz.AgentsVerify},
 	}
 	if len(routes) != len(want) {
 		t.Fatalf("route count = %d, want %d", len(routes), len(want))
@@ -269,7 +270,7 @@ func TestDestinations_Stable(t *testing.T) {
 }
 
 // TestService_NilBackedReadsAreSafe asserts the read models fail soft (empty, no panic)
-// when the service is built without a store — the Community/unlicensed shape. The mutating
+// when the service is built without a store. The mutating
 // paths still return an acknowledgment (the outbox enqueue is skipped without a store).
 func TestService_NilBackedReadsAreSafe(t *testing.T) {
 	svc := agidapi.NewService(nil, nil, nil)

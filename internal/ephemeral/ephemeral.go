@@ -64,11 +64,15 @@ func (p TTLPolicy) For(method string) time.Duration {
 type Config struct {
 	TenantID string
 	Verifier *attest.Verifier // gates which workload may receive a credential
-	Sign     SignFunc
-	Policy   TTLPolicy
-	Idem     Idempotencer      // AN-5; required
-	Pool     *bulkhead.Pool    // AN-7; nil runs inline
-	Audit    auditsink.Auditor // AN-2; nil = no-op
+	// RecordAfterSigning records a proof as verified only once a credential was
+	// signed for it, for a Sign that can still refuse the proof, such as one
+	// that was used before.
+	RecordAfterSigning bool
+	Sign               SignFunc
+	Policy             TTLPolicy
+	Idem               Idempotencer      // AN-5; required
+	Pool               *bulkhead.Pool    // AN-7; nil runs inline
+	Audit              auditsink.Auditor // AN-2; nil = no-op
 }
 
 // Issuer mints attestation-gated short-TTL credentials.
@@ -126,7 +130,11 @@ func (i *Issuer) Issue(ctx context.Context, req Request) (Result, error) {
 	var out Result
 	err := i.run(func() error {
 		raw, err := i.cfg.Idem.Do(ctx, i.cfg.TenantID, req.IdempotencyKey, func(ctx context.Context) ([]byte, error) {
-			att, err := i.cfg.Verifier.Verify(ctx, req.Method, req.Payload) // the gate
+			verify := i.cfg.Verifier.Verify
+			if i.cfg.RecordAfterSigning {
+				verify = i.cfg.Verifier.Check
+			}
+			att, err := verify(ctx, req.Method, req.Payload) // the gate
 			if err != nil {
 				return nil, fmt.Errorf("ephemeral: refused — %w", err)
 			}
@@ -140,6 +148,9 @@ func (i *Issuer) Issue(ctx context.Context, req Request) (Result, error) {
 				return nil, err
 			}
 			credID := "cred:" + crypto.SHA256Hex(certDER)
+			if i.cfg.RecordAfterSigning {
+				i.cfg.Verifier.Record(ctx, att)
+			}
 			if err := i.cfg.Verifier.Bind(ctx, att, credID); err != nil {
 				return nil, fmt.Errorf("ephemeral: bind attestation: %w", err)
 			}

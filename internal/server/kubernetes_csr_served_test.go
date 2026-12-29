@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net"
@@ -57,6 +58,11 @@ func TestServedKubernetesPostureReportUsesAuthenticatedAgentEventProjection(t *t
 			State: "ready", Reason: "signed", PublicHash: strings.Repeat("d", 64),
 			ParentName: "managed", ParentUID: "certificate-uid",
 		}}},
+		NativeCertificates: &transport.KubernetesPostureSection{Complete: true, Resources: []transport.KubernetesPostureResource{{
+			Namespace: "shop", Name: "web", UID: "native-uid", ResourceVersion: "31", State: "ready", Reason: "already_ready", PublicHash: strings.Repeat("e", 64),
+		}, {
+			Namespace: "shop", Name: "api", UID: "refused-uid", ResourceVersion: "32", State: "failed", Reason: "secret_access_denied",
+		}}},
 		TrustBundles: transport.KubernetesPostureSection{Complete: true, Resources: []transport.KubernetesPostureResource{{
 			Name: "corp-roots", UID: "bundle-uid", ResourceVersion: "9", State: "ready", Reason: "distributed", PublicHash: strings.Repeat("c", 64),
 		}}},
@@ -70,11 +76,12 @@ func TestServedKubernetesPostureReportUsesAuthenticatedAgentEventProjection(t *t
 	if receipt.TenantID != h.tenant || receipt.ReportID != request.ReportID || receipt.RecordedAtUnix == 0 {
 		t.Fatalf("Kubernetes posture receipt = %+v", receipt)
 	}
-	if !h.hasEvent(t, projections.EventKubernetesControllerPostureReported) {
+	// The report names trstctl's own Certificates, which the last release does not read.
+	if !h.hasEvent(t, projections.EventKubernetesControllerPostureObserved) {
 		t.Fatal("Kubernetes posture report did not append its source event")
 	}
 	if err := h.log.Replay(ctx, 0, func(event events.Event) error {
-		if event.Type != projections.EventKubernetesControllerPostureReported {
+		if event.Type != projections.EventKubernetesControllerPostureObserved {
 			return nil
 		}
 		body := strings.ToLower(string(event.Data))
@@ -106,12 +113,24 @@ func TestServedKubernetesPostureReportUsesAuthenticatedAgentEventProjection(t *t
 		t.Fatalf("mTLS cert-manager provenance = %+v err=%v", provenance, err)
 	}
 
-	before := servedEventCount(t, h, projections.EventKubernetesControllerPostureReported)
+	// trstctl's own Certificate objects: which are ready, why one is not, and which
+	// certificate a Secret holds.
+	native, err := h.store.ListKubernetesCertificateProvenance(ctx, h.tenant, []string{strings.Repeat("e", 64)})
+	if rows := native[strings.Repeat("e", 64)]; err != nil || len(rows) != 1 || rows[0].Namespace != "shop" || rows[0].CertificateName != "web" || rows[0].CertificateUID != "native-uid" {
+		t.Fatalf("provenance of a native certificate = %+v err=%v", native, err)
+	}
+	code, body := secretsReq(t, h, http.MethodGet, "/api/v1/kubernetes/certificates", seedScopedToken(t, h.store, h.tenant, "certs:read"), nil)
+	if code != http.StatusOK || !strings.Contains(string(body), `"reason":"secret_access_denied"`) || !strings.Contains(string(body), `"ready":1`) ||
+		!strings.Contains(string(body), `"failed":1`) || !strings.Contains(string(body), `"capability":"native-certificates"`) {
+		t.Fatalf("native certificates = %d %s", code, body)
+	}
+
+	before := servedEventCount(t, h, projections.EventKubernetesControllerPostureObserved)
 	replayed, err := client.ReportKubernetesPosture(ctx, request)
 	if err != nil || replayed.RecordedAtUnix != receipt.RecordedAtUnix {
 		t.Fatalf("idempotent Kubernetes posture replay = %+v err=%v", replayed, err)
 	}
-	if after := servedEventCount(t, h, projections.EventKubernetesControllerPostureReported); after != before {
+	if after := servedEventCount(t, h, projections.EventKubernetesControllerPostureObserved); after != before {
 		t.Fatalf("idempotent replay appended %d events, want 0", after-before)
 	}
 
@@ -128,8 +147,9 @@ func TestServedKubernetesCertificateSigningRequestCAPK8S04(t *testing.T) {
 	tok := seedScopedToken(t, h.store, h.tenant, "certs:read")
 
 	status, body := secretsReq(t, h, http.MethodGet, "/api/v1/kubernetes/certificate-signing-requests", tok, nil)
-	if status != http.StatusServiceUnavailable {
-		t.Fatalf("Kubernetes CSR posture before report: status %d body %s, want 503", status, body)
+	// No cluster is a normal state: an empty list that says why.
+	if status != http.StatusOK || !bytes.Contains(body, []byte(`"reason":"no_cluster"`)) || !bytes.Contains(body, []byte(`"objects":[]`)) {
+		t.Fatalf("Kubernetes CSR posture before report: status %d body %s", status, body)
 	}
 	seedKubernetesPosture(t, h, projections.KubernetesControllerPostureReported{
 		ReportID:  "33333333-3333-3333-3333-333333333333",

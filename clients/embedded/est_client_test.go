@@ -5,17 +5,20 @@ package embedded_test
 import (
 	"bytes"
 	"context"
-	"net"
+	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/protocols/est"
 )
 
@@ -34,203 +37,185 @@ func (e signingEnroller) Enroll(_ context.Context, csrDER []byte, _, _, _ string
 	return crypto.SignLeafFromCSR(e.caCertDER, e.caSigner, csrDER, time.Hour)
 }
 
-// TestEmbeddedESTClientEnrolls compiles the C EST client with cc and runs it end-to-end
-// against the real EST server, proving a constrained-device enrollment works.
-func TestEmbeddedESTClientEnrolls(t *testing.T) {
+// buildClient compiles the C client against the host's OpenSSL with every warning an error.
+func buildClient(t *testing.T, extra ...string) string {
+	t.Helper()
 	if _, err := exec.LookPath("cc"); err != nil {
-		t.Skip("cc not available; the embedded EST client is built on the CI backstop")
+		t.Skip("cc not available; the embedded client is built on the CI backstop")
 	}
-	if _, err := exec.LookPath("openssl"); err != nil {
-		t.Skip("openssl CLI not available; required by the embedded client")
+	flags := []string{"-lssl", "-lcrypto"}
+	if out, err := exec.Command("pkg-config", "--cflags", "--libs", "openssl").Output(); err == nil {
+		flags = strings.Fields(string(out))
+	} else if brew := "/opt/homebrew/opt/openssl@3"; isDir(brew) {
+		flags = []string{"-I" + brew + "/include", "-L" + brew + "/lib", "-lssl", "-lcrypto"}
 	}
-
-	tmp := t.TempDir()
-	bin := filepath.Join(tmp, "est_client")
-	build := exec.Command("cc", "-O2", "-o", bin, filepath.Join("csrc", "est_client.c")) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
-	if out, err := build.CombinedOutput(); err != nil {
+	bin := filepath.Join(t.TempDir(), "est_client")
+	args := append([]string{"-std=c11", "-D_DEFAULT_SOURCE", "-D_DARWIN_C_SOURCE", "-Os", "-Wall", "-Wextra", "-Werror"}, extra...)
+	args = append(append(args, "-o", bin, filepath.Join("csrc", "est_client.c")), flags...)
+	out, err := exec.Command("cc", args...).CombinedOutput() // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
+	if err != nil {
+		if strings.Contains(string(out), "openssl/") || (len(extra) > 0 && sanitizerUnavailable(out)) {
+			t.Skipf("this C toolchain cannot build the client here: %s", out)
+		}
 		t.Fatalf("cc build failed: %v\n%s", err, out)
 	}
+	return bin
+}
 
-	caSigner, err := crypto.GenerateLockedKey(crypto.RSA2048)
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// estServer is the real EST server behind TLS, with its CA file and a token file.
+func estServer(t *testing.T) (url, ca, token, dir string) {
+	t.Helper()
+	caSigner, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer caSigner.Destroy()
+	t.Cleanup(caSigner.Destroy)
 	caCertDER, err := crypto.SelfSignedCACert(caSigner, "EST C-client Test CA", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := est.New(est.Config{
+	ts := httptest.NewTLSServer(est.New(est.Config{
 		Enroller:    signingEnroller{caCertDER: caCertDER, caSigner: caSigner},
 		Auth:        allowAll{},
 		CAChainDER:  [][]byte{caCertDER},
 		ProfileName: "device",
-	})
-	ts := httptest.NewServer(srv)
-	defer ts.Close()
+	}))
+	t.Cleanup(ts.Close)
+	ca, token, dir = clientFiles(t, ts)
+	return ts.URL, ca, token, dir
+}
 
-	enrollDir := filepath.Join(tmp, "enroll")
-	if err := os.MkdirAll(enrollDir, 0o755); err != nil { // #nosec G301 -- fixture tree in a test tempdir; the mode is part of the fixture (CWE-276)
+func clientFiles(t *testing.T, ts *httptest.Server) (ca, token, dir string) {
+	t.Helper()
+	dir = t.TempDir()
+	ca, token = filepath.Join(dir, "server-ca.pem"), filepath.Join(dir, "token")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	run := exec.Command(bin, ts.URL, enrollDir) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
-	if out, err := run.CombinedOutput(); err != nil {
-		t.Fatalf("embedded EST client failed: %v\n%s", err, out)
+	if err := os.WriteFile(token, []byte("one-time-token\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
+	return ca, token, dir
+}
 
-	cert, err := os.ReadFile(filepath.Join(enrollDir, "cert.pem")) // #nosec G304 -- test reads its own fixture/tempdir path (CWE-22)
-	if err != nil || !bytes.Contains(cert, []byte("BEGIN CERTIFICATE")) {
-		t.Fatalf("client did not produce a certificate (err=%v)", err)
+func runClient(bin string, args ...string) (int, string) {
+	out, err := exec.Command(bin, args...).CombinedOutput() // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
+	var exit *exec.ExitError
+	switch {
+	case errors.As(err, &exit):
+		return exit.ExitCode(), string(out)
+	case err != nil:
+		return -1, err.Error()
+	}
+	return 0, string(out)
+}
+
+func enrollArgs(url, ca, token, dir string, more ...string) []string {
+	return append([]string{"enroll", "--protocol", "est", "--url", url, "--ca", ca, "--token-file", token, "--name", "sensor-1",
+		"--dns", "sensor-1.dev.test", "--key", filepath.Join(dir, "key.pem"), "--cert", filepath.Join(dir, "cert.pem")}, more...)
+}
+
+func enrollAndCheck(t *testing.T, bin string) {
+	t.Helper()
+	url, ca, token, dir := estServer(t)
+	if code, out := runClient(bin, enrollArgs(url, ca, token, dir)...); code != 0 {
+		t.Fatalf("enrollment over TLS failed: %d\n%s", code, out)
+	}
+	certPEM, err := os.ReadFile(filepath.Join(dir, "cert.pem")) // #nosec G304 -- test reads its own fixture/tempdir path (CWE-22)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(certPEM)
+	if block == nil {
+		t.Fatalf("no certificate: %s", certPEM)
+	}
+	info, err := certinfo.Inspect(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.KeyAlgorithm != "ECDSA" && !strings.HasPrefix(info.KeyAlgorithm, "ECDSA") || !slices.Contains(info.DNSNames, "sensor-1.dev.test") {
+		t.Fatalf("certificate key %s names %v", info.KeyAlgorithm, info.DNSNames)
+	}
+	key, err := os.Stat(filepath.Join(dir, "key.pem"))
+	if err != nil || key.Mode().Perm() != 0o600 {
+		t.Fatalf("key file mode = %v, %v", key.Mode(), err)
 	}
 }
 
-// TestEmbeddedESTClientRejectsOversizedResponse is the CODE-003 regression: a
-// response whose body exceeds the client's fixed ~64 KiB read buffer must be treated
-// as an error — the client must exit NON-ZERO and write NO cert.pem — rather than
-// base64-decoding a TRUNCATED PKCS#7 into a corrupt certificate. We drive the client
-// against a raw TCP server that returns a well-formed HTTP/1.0 200 with a body far
-// larger than the cap; pre-fix, the client silently truncated and tried to decode it.
+// TestEmbeddedESTClientEnrolls proves a constrained-device enrollment against the
+// real EST server over TLS: an ECDSA P-256 key, the asked names and a key file
+// that only its owner reads.
+func TestEmbeddedESTClientEnrolls(t *testing.T) {
+	enrollAndCheck(t, buildClient(t))
+}
+
+// A server that the CA file does not vouch for gets nothing, and so does a
+// server over plain HTTP.
+func TestEmbeddedESTClientTrustsOnlyItsCAFile(t *testing.T) {
+	bin := buildClient(t)
+	url, _, token, dir := estServer(t)
+	other := filepath.Join(dir, "other-ca.pem")
+	signer, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer signer.Destroy()
+	der, err := crypto.SelfSignedCACert(signer, "Another CA", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := runClient(bin, enrollArgs(url, other, token, dir)...); code != 4 || !strings.Contains(out, "TLS failed") {
+		t.Fatalf("unknown server certificate = %d %s, want exit 4", code, out)
+	}
+	if code, out := runClient(bin, enrollArgs(strings.Replace(url, "https://", "http://", 1), other, token, dir)...); code != 2 {
+		t.Fatalf("plain HTTP = %d %s, want exit 2", code, out)
+	}
+}
+
+// TestEmbeddedESTClientRejectsOversizedResponse: a reply larger than the fixed
+// buffer is an error and writes no certificate (CODE-003).
 func TestEmbeddedESTClientRejectsOversizedResponse(t *testing.T) {
-	if _, err := exec.LookPath("cc"); err != nil {
-		t.Skip("cc not available; the embedded EST client is built on the CI backstop")
+	bin := buildClient(t)
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(bytes.Repeat([]byte("QUFBQQ=="), 32*1024))
+	}))
+	defer ts.Close()
+	ca, token, dir := clientFiles(t, ts)
+	code, out := runClient(bin, enrollArgs(ts.URL, ca, token, dir)...)
+	if code == 0 || !strings.Contains(out, "response too large") {
+		t.Fatalf("oversized reply = %d %s", code, out)
 	}
-	if _, err := exec.LookPath("openssl"); err != nil {
-		t.Skip("openssl CLI not available; required by the embedded client to build the CSR")
+	if _, err := os.Stat(filepath.Join(dir, "cert.pem")); err == nil {
+		t.Error("client wrote cert.pem from a truncated chain")
 	}
+}
 
-	tmp := t.TempDir()
-	bin := filepath.Join(tmp, "est_client")
-	build := exec.Command("cc", "-O2", "-o", bin, filepath.Join("csrc", "est_client.c")) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("cc build failed: %v\n%s", err, out)
-	}
-
-	// A raw listener that, regardless of the request, returns a 200 whose body is
-	// ~256 KiB of base64 — well over the client's 64 KiB read cap. Using a raw
-	// listener (not the real EST server) lets us deterministically force the
-	// over-cap condition without depending on issuing a giant real chain.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+// TestEmbeddedESTClientRunsNoOtherProgram: no argument can reach a shell,
+// because the client starts no process at all (FUZZ-005).
+func TestEmbeddedESTClientRunsNoOtherProgram(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("csrc", "est_client.c"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = ln.Close() }()
-
-	oversized := bytes.Repeat([]byte("QUFBQQ=="), 32*1024) // 8 bytes * 32Ki = 256 KiB
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		conn, aerr := ln.Accept()
-		if aerr != nil {
-			return
+	for _, call := range []string{"system(", "popen(", "execl", "execv", "fork("} {
+		if bytes.Contains(source, []byte(call)) {
+			t.Errorf("the client calls %s", call)
 		}
-		defer func() { _ = conn.Close() }()
-		// Drain the request (best-effort) so the client's write completes.
-		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-		buf := make([]byte, 4096)
-		_, _ = conn.Read(buf)
-		hdr := "HTTP/1.0 200 OK\r\nContent-Type: application/pkcs7-mime\r\n" +
-			"Content-Transfer-Encoding: base64\r\nConnection: close\r\n\r\n"
-		_, _ = conn.Write([]byte(hdr))
-		_, _ = conn.Write(oversized)
-	}()
-
-	enrollDir := filepath.Join(tmp, "enroll")
-	if err := os.MkdirAll(enrollDir, 0o755); err != nil { // #nosec G301 -- fixture tree in a test tempdir; the mode is part of the fixture (CWE-276)
-		t.Fatal(err)
-	}
-	url := "http://" + ln.Addr().String()
-	run := exec.Command(bin, url, enrollDir) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
-	out, err := run.CombinedOutput()
-	<-done
-
-	// The client must FAIL (non-zero exit) on the over-cap response.
-	if err == nil {
-		t.Fatalf("client exited 0 on an oversized response; it must reject truncation (CODE-003)\noutput: %s", out)
-	}
-	if !bytes.Contains(out, []byte("response too large")) {
-		t.Errorf("client did not report 'response too large' on truncation (CODE-003); got: %s", out)
-	}
-	// And it must NOT have written a (corrupt) cert.pem.
-	if _, statErr := os.Stat(filepath.Join(enrollDir, "cert.pem")); statErr == nil {
-		t.Error("client wrote cert.pem from a truncated chain; it must produce no certificate on truncation (CODE-003)")
 	}
 }
 
-// TestEmbeddedESTClientRejectsShellInjectionWorkdir is the FUZZ-005 acceptance: the
-// client builds openssl commands by interpolating the operator-supplied workdir into
-// a system() command line, so a workdir containing shell metacharacters must be
-// rejected up front, not interpolated. The test passes a workdir crafted to write a
-// sentinel file via command injection and asserts (a) the client exits non-zero with
-// a "refusing unsafe workdir" message and (b) the injected command did NOT run (the
-// sentinel was never created). Pre-fix the client interpolated the workdir verbatim
-// and the injected command would execute.
-func TestEmbeddedESTClientRejectsShellInjectionWorkdir(t *testing.T) {
-	if _, err := exec.LookPath("cc"); err != nil {
-		t.Skip("cc not available; the embedded EST client is built on the CI backstop")
-	}
-
-	tmp := t.TempDir()
-	bin := filepath.Join(tmp, "est_client")
-	build := exec.Command("cc", "-O2", "-o", bin, filepath.Join("csrc", "est_client.c")) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("cc build failed: %v\n%s", err, out)
-	}
-
-	sentinel := filepath.Join(tmp, "pwned")
-	// A workdir that, if interpolated into `openssl req ... -keyout <wd>/key.pem ...`,
-	// would close the openssl command and run `touch <sentinel>`.
-	maliciousWD := tmp + "; touch " + sentinel + "; echo "
-	run := exec.Command(bin, "http://127.0.0.1:9/", maliciousWD) // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
-	out, err := run.CombinedOutput()
-	if err == nil {
-		t.Fatalf("client accepted a shell-metacharacter workdir (should have rejected it); output:\n%s", out)
-	}
-	if !bytes.Contains(out, []byte("unsafe workdir")) {
-		t.Errorf("expected an 'unsafe workdir' rejection message, got:\n%s", out)
-	}
-	if _, statErr := os.Stat(sentinel); statErr == nil {
-		t.Fatalf("command injection executed: sentinel file %s was created", sentinel)
-	}
-
-	// A clean workdir is still accepted past the validation gate (it then fails later
-	// for network reasons against the unreachable URL, which is fine — we only assert
-	// it was NOT rejected as unsafe).
-	cleanWD := filepath.Join(tmp, "enroll")
-	if err := os.MkdirAll(cleanWD, 0o755); err != nil { // #nosec G301 -- fixture tree in a test tempdir; the mode is part of the fixture (CWE-276)
-		t.Fatal(err)
-	}
-	out2, _ := exec.Command(bin, "http://127.0.0.1:9/", cleanWD).CombinedOutput() // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
-	if bytes.Contains(out2, []byte("unsafe workdir")) {
-		t.Errorf("a clean workdir was wrongly rejected as unsafe:\n%s", out2)
-	}
-}
-
-// TestEmbeddedESTClientBuildsWithSanitizersWhenAvailable locks CODE-103: C changes
-// to the tiny EST client should keep compiling under memory/undefined-behavior
-// instrumentation on toolchains that provide it. Some CI/dev images do not ship the
-// sanitizer runtime, so unsupported flags skip; real compile failures stay red.
+// TestEmbeddedESTClientBuildsWithSanitizersWhenAvailable enrolls once with a
+// client built under AddressSanitizer and UBSan (CODE-103).
 func TestEmbeddedESTClientBuildsWithSanitizersWhenAvailable(t *testing.T) {
-	if _, err := exec.LookPath("cc"); err != nil {
-		t.Skip("cc not available; the embedded EST client is built on the CI backstop")
-	}
-
-	tmp := t.TempDir()
-	bin := filepath.Join(tmp, "est_client_sanitized")
-	build := exec.Command("cc", // #nosec G204 -- test executes a fixed local tool or fixture it built itself (CWE-78)
-		"-O1",
-		"-g",
-		"-fsanitize=address,undefined",
-		"-fno-omit-frame-pointer",
-		"-o", bin,
-		filepath.Join("csrc", "est_client.c"),
-	)
-	out, err := build.CombinedOutput()
-	if err != nil {
-		if sanitizerUnavailable(out) {
-			t.Skipf("C sanitizer toolchain not available here: %s", out)
-		}
-		t.Fatalf("sanitized C client build failed: %v\n%s", err, out)
-	}
+	enrollAndCheck(t, buildClient(t, "-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"))
 }
 
 func sanitizerUnavailable(out []byte) bool {

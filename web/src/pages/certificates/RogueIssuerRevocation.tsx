@@ -5,6 +5,7 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { api, type ExternalCA, type RogueCertificateFinding } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/apiTransport";
+import { RevocationCommand, revocationApproval } from "@/lib/revocationApproval";
 
 // A163: revoke a rogue certificate at the CA that issued it. A Certificate
 // Transparency finding is revoked by serial at the external CA the operator
@@ -70,6 +71,7 @@ export function RogueIssuerRevocationCell({
   const { t } = useTranslation();
   const [authority, setAuthority] = useState("");
   const [busy, setBusy] = useState(false);
+  const [command] = useState(() => new RevocationCommand());
   const current = finding.issuer_revocation;
   if (current) {
     return (
@@ -84,7 +86,11 @@ export function RogueIssuerRevocationCell({
     setBusy(true);
     try {
       if (finding.certificate_id) {
-        const result = await api.bulkRevokeCertificates({ certificate_ids: [finding.certificate_id], reason });
+        const result = await api.bulkRevokeCertificates(
+          { certificate_ids: [finding.certificate_id], reason },
+          command.keyFor([finding.certificate_id, reason].join("|")),
+        );
+        command.renew();
         onDone(
           t("certificates.rogue.issuerInventoryResult", {
             queued: result.total_queued ?? 0,
@@ -92,12 +98,12 @@ export function RogueIssuerRevocationCell({
             failed: result.total_failed ?? 0,
           }),
         );
-      } else if (finding.discovery_id && authority) {
+      } else if (finding.discovery_id && chosen && !reasonRefused) {
         const queued = await api.revokeRogueCertificateAtIssuer({ discovery_id: finding.discovery_id, authority_id: authority, reason }, newIdempotencyKey());
         onDone(t("certificates.rogue.issuerQueuedResult", { authority: queued.authority_id }));
       }
     } catch (error) {
-      onDone(error instanceof Error ? error.message : String(error));
+      onDone(revocationApproval(error) ? t("revocationApproval.rogueWaiting") : error instanceof Error ? error.message : String(error));
     } finally {
       setBusy(false);
     }
@@ -129,7 +135,7 @@ export function RogueIssuerRevocationCell({
         </Select>
       </label>
       {reasonRefused ? <span className="text-destructive">{t("certificates.rogue.adcsReason")}</span> : null}
-      <Button type="button" size="sm" variant="outline" disabled={busy || !reason || !authority || reasonRefused} onClick={() => void revoke()}>
+      <Button type="button" size="sm" variant="outline" disabled={busy || !reason || !chosen || reasonRefused} onClick={() => void revoke()}>
         {t("certificates.rogue.revokeAtIssuer")}
       </Button>
     </span>

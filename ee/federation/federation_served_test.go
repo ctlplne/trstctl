@@ -42,7 +42,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	port := freePort()
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).
 		Port(port).
 		RuntimePath(dir + "/rt").
@@ -205,7 +205,7 @@ func TestFederationDoesNotLeapOrderedProjectionCheckpointPastPoison(t *testing.T
 	}
 
 	const peerID = "us-east-poison-source"
-	worker, err := New(ctx, targetLog, projections.New(targetStore), targetStore, Config{
+	worker, err := New(ctx, targetLog, projections.New(targetStore), NewCheckpoints(targetStore), Config{
 		Enabled:   true,
 		ClusterID: "us-west-poison-target",
 		Peers: []Peer{{
@@ -227,7 +227,7 @@ func TestFederationDoesNotLeapOrderedProjectionCheckpointPastPoison(t *testing.T
 	if targetHead <= poison.Sequence {
 		t.Fatalf("target log head = %d, want imported event after poison sequence %d", targetHead, poison.Sequence)
 	}
-	peerCheckpoint, err := targetStore.FederationCheckpoint(ctx, peerID)
+	peerCheckpoint, err := NewCheckpoints(targetStore).FederationCheckpoint(ctx, peerID)
 	if err != nil {
 		t.Fatalf("read peer checkpoint: %v", err)
 	}

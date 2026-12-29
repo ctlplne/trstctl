@@ -71,6 +71,25 @@ type Info struct {
 	KeyUsageEncipher   bool   // keyEncipherment bit
 	KeyUsageCertSign   bool   // keyCertSign bit
 	BasicConstraints   bool   // whether basicConstraints is present/valid
+
+	// MaxPathLen is the basicConstraints path length: -1 when the certificate
+	// states none, 0 and up when it does. The name constraints are those the
+	// certificate puts on every certificate below it.
+	MaxPathLen          int
+	PermittedDNSDomains []string
+	ExcludedDNSDomains  []string
+	PermittedURIDomains []string
+}
+
+// fillCAConstraints reads what a CA certificate limits below it.
+func (i *Info) fillCAConstraints(cert *x509.Certificate) {
+	i.MaxPathLen = cert.MaxPathLen
+	if cert.MaxPathLen == 0 && !cert.MaxPathLenZero {
+		i.MaxPathLen = -1
+	}
+	i.PermittedDNSDomains = append([]string(nil), cert.PermittedDNSDomains...)
+	i.ExcludedDNSDomains = append([]string(nil), cert.ExcludedDNSDomains...)
+	i.PermittedURIDomains = append([]string(nil), cert.PermittedURIDomains...)
 }
 
 // LeafDER returns a copy of the first certificate's canonical DER bytes from a
@@ -103,6 +122,16 @@ func parsePublicCertificate(raw []byte) (*x509.Certificate, error) {
 		return nil, fmt.Errorf("certinfo: parse certificate: %w", err)
 	}
 	return cert, nil
+}
+
+// Names lists every alternative name of the certificate: DNS names, IP addresses, mail
+// addresses and URIs, in this order, which is that of the inventory.
+func (i Info) Names() []string {
+	names := make([]string, 0, len(i.DNSNames)+len(i.IPAddresses)+len(i.EmailAddresses)+len(i.URIs))
+	names = append(names, i.DNSNames...)
+	names = append(names, i.IPAddresses...)
+	names = append(names, i.EmailAddresses...)
+	return append(names, i.URIs...)
 }
 
 // Inspect parses a certificate (PEM or DER) and returns its inventory metadata.
@@ -172,6 +201,7 @@ func Inspect(raw []byte) (Info, error) {
 	info.KeyUsageEncipher = cert.KeyUsage&x509.KeyUsageKeyEncipherment != 0
 	info.KeyUsageCertSign = cert.KeyUsage&x509.KeyUsageCertSign != 0
 	info.BasicConstraints = cert.BasicConstraintsValid
+	info.fillCAConstraints(cert)
 	return info, nil
 }
 
@@ -326,6 +356,7 @@ func InspectDER(der []byte) (Info, error) {
 	info.KeyUsageEncipher = cert.KeyUsage&x509.KeyUsageKeyEncipherment != 0
 	info.KeyUsageCertSign = cert.KeyUsage&x509.KeyUsageCertSign != 0
 	info.BasicConstraints = cert.BasicConstraintsValid
+	info.fillCAConstraints(cert)
 	return info, nil
 }
 

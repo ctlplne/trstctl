@@ -18,6 +18,7 @@ import (
 	"trstctl.com/trstctl/ee/enterpriseauth/scim"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 const providerSCIMMaxBody = 1 << 20
@@ -41,6 +42,8 @@ type providerSCIMHandler struct {
 	access    OperatorAccessStore
 	mutations MutationSink
 	clock     func() time.Time
+	// writable is false when the license ran out; nil means no limit.
+	writable func() bool
 }
 
 type providerSCIMRole struct {
@@ -201,7 +204,7 @@ func (h *providerSCIMHandler) userByID(w http.ResponseWriter, r *http.Request, t
 			return
 		}
 		if !activePresent {
-			in.Active = current.Active
+			in.Active = scim.Flag(current.Active)
 		}
 		identity, mutateErr := h.upsertUser(r.Context(), token, current.ID, in, providerSCIMMutationKey(r, token, raw), providerSCIMBinding(r, token, raw))
 		if mutateErr != nil {
@@ -325,6 +328,15 @@ func (h *providerSCIMHandler) upsertUser(ctx context.Context, token SCIMToken, p
 			stable = userName
 		}
 		identity.ID = uuid.NewSHA1(providerSCIMNamespace, []byte(token.Name+"\x00"+stable)).String()
+		// Grants stay with the person: somebody who was delegated customers under the identity
+		// provider's subject, before the directory was switched on, keeps that identifier.
+		held, err := h.holdsGrants(ctx, externalID)
+		if err != nil {
+			return OperatorIdentity{}, err
+		}
+		if held {
+			identity.ID = externalID
+		}
 		identity.CreatedAt = now
 	}
 	if strings.TrimSpace(pathID) != "" && identity.ID != strings.TrimSpace(pathID) {
@@ -345,8 +357,17 @@ func (h *providerSCIMHandler) upsertUser(ctx context.Context, token SCIMToken, p
 		email = userName
 	}
 	identity.ExternalID, identity.UserName, identity.Email = externalID, userName, email
-	identity.DisplayName, identity.Role, identity.Active = displayName, role, in.Active
+	identity.DisplayName, identity.Role, identity.Active = displayName, role, bool(in.Active)
 	identity.Source, identity.UpdatedAt = "scim:"+token.Name, now
+	if h.lapsed() {
+		takes, err := h.onlyTakesAway(ctx, current, identity, currentErr == nil)
+		if err != nil {
+			return OperatorIdentity{}, err
+		}
+		if !takes {
+			return OperatorIdentity{}, providerSCIMLapsed()
+		}
+	}
 	typ := EventOperatorUpserted
 	if !identity.Active {
 		typ = EventOperatorOffboarded
@@ -479,7 +500,7 @@ func operatorIdentityToSCIM(identity OperatorIdentity, base string) providerSCIM
 	return providerSCIMUser{
 		User: scim.User{
 			Schemas: []string{scim.SchemaUser}, ID: identity.ID, ExternalID: identity.ExternalID,
-			UserName: identity.UserName, DisplayName: identity.DisplayName, Active: identity.Active,
+			UserName: identity.UserName, DisplayName: identity.DisplayName, Active: scim.Flag(identity.Active),
 			Emails: []scim.Email{{Value: identity.Email, Primary: true}},
 			Meta:   &scim.Meta{ResourceType: "User", Created: &created, LastModified: &updated, Location: location},
 		},
@@ -561,6 +582,12 @@ func readProviderSCIMBody(w http.ResponseWriter, r *http.Request) ([]byte, bool)
 		writeProviderSCIMError(w, http.StatusRequestEntityTooLarge, "tooLarge", "SCIM body exceeds 1 MiB")
 		return nil, false
 	}
+	// SCIM attribute names do not depend on letter case (RFC 7643, section 2.1).
+	if err := inputtext.OneSpelling(raw); errors.Is(err, inputtext.ErrSecondSpelling) {
+		secret.Wipe(raw)
+		writeProviderSCIMError(w, http.StatusBadRequest, "invalidSyntax", err.Error())
+		return nil, false
+	}
 	return raw, true
 }
 
@@ -613,4 +640,19 @@ func writeProviderSCIMError(w http.ResponseWriter, status int, scimType, detail 
 	w.Header().Set("Content-Type", scim.ContentType)
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(scim.NewError(status, scimType, detail))
+}
+
+// grantHolders answers whether an operator identifier already holds customer delegations.
+type grantHolders interface {
+	HoldsDelegations(context.Context, string) (bool, error)
+}
+
+// holdsGrants reports whether subject holds delegations and can be a SCIM resource ID, which is
+// a part of a request path.
+func (h *providerSCIMHandler) holdsGrants(ctx context.Context, subject string) (bool, error) {
+	holders, ok := h.access.(grantHolders)
+	if !ok || subject == "" || strings.ContainsAny(subject, "/?#%") {
+		return false, nil
+	}
+	return holders.HoldsDelegations(ctx, subject)
 }

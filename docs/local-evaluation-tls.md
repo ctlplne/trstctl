@@ -130,6 +130,38 @@ Delete the directory when you finish; no other profile or store ever learned abo
 certificate. The same profile drives headless Playwright (`launchPersistentContext`)
 for scripted evaluations without `ignoreHTTPSErrors`.
 
+### Brave, Chrome or Edge with a profile of its own
+
+These browsers use the workstation's trust store, so an own profile does not hold a
+certificate. Pin the one public key instead: the browser then accepts a certificate with
+that key and still validates every other site. Compute the pin from the certificate you
+inspected above, and open the console in a new profile directory:
+
+```sh
+spki="$(openssl x509 -in trstctl-eval-control-plane.crt -pubkey -noout \
+  | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl enc -base64)"
+profile="$PWD/trstctl-eval-chromium-profile"
+```
+
+On macOS, name the browser (`Brave Browser`, `Google Chrome` or `Microsoft Edge`):
+
+```sh
+open -na "Brave Browser" --args --user-data-dir="$profile" \
+  --ignore-certificate-errors-spki-list="$spki" https://localhost:8443
+```
+
+On Linux, run the browser's command (`brave-browser`, `google-chrome` or `microsoft-edge`):
+
+```sh
+brave-browser --user-data-dir="$profile" \
+  --ignore-certificate-errors-spki-list="$spki" https://localhost:8443
+```
+
+The browser shows a bar that says it runs with an unsupported flag; that is the pin. Use
+this window for the evaluation only, and delete the profile directory when you finish. The
+pin stops matching when the certificate's key changes, for example after a reinstall; compute
+it again then.
+
 ## 3. Open the UI
 
 - Blank evaluation: <https://localhost:8443>

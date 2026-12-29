@@ -239,7 +239,7 @@ func ctLogGet(ctx context.Context, client *http.Client, logURL, path string, que
 	if err != nil {
 		return nil, 0, err
 	}
-	resp, err := client.Do(req)
+	resp, err := client.Do(req) // #nosec G704 -- the reviewed CT log URL, through the egress-guarded client (CWE-918)
 	if err != nil {
 		return nil, 0, fmt.Errorf("read %s from %s: %w", path, logURL, err)
 	}

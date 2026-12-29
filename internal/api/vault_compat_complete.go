@@ -167,7 +167,7 @@ func (a *API) vaultEnableMount(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mutate(w, r, key, func(ctx context.Context, tenantID string) (int, any, error) {
 		var req vaultMountRequest
-		if err := decodeJSON(r, &req); err != nil {
+		if err := decodeVendorJSON(r, &req, defaultRESTJSONBodyLimit); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		req.Type = strings.ToLower(strings.TrimSpace(req.Type))
@@ -446,7 +446,7 @@ func (a *API) vaultPutPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mutate(w, r, key, func(ctx context.Context, tenantID string) (int, any, error) {
 		var req vaultPolicyRequest
-		if err := decodeJSON(r, &req); err != nil {
+		if err := decodeVendorJSON(r, &req, defaultRESTJSONBodyLimit); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		req.Policy = strings.TrimSpace(req.Policy)
@@ -692,7 +692,7 @@ func (a *API) vaultTransitCreateKey(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mutate(w, r, key, func(ctx context.Context, tenantID string) (int, any, error) {
 		var req vaultTransitKeyRequest
-		if err := decodeJSON(r, &req); err != nil {
+		if err := decodeVendorJSON(r, &req, defaultRESTJSONBodyLimit); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		var kind transit.Kind
@@ -758,7 +758,7 @@ func (a *API) vaultTransitTrimKey(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			MinAvailableVersion int `json:"min_available_version"`
 		}
-		if err := decodeJSON(r, &req); err != nil {
+		if err := decodeVendorJSON(r, &req, defaultRESTJSONBodyLimit); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		if req.MinAvailableVersion < 2 {
@@ -806,7 +806,7 @@ func (a *API) vaultTransitMutation(w http.ResponseWriter, r *http.Request, fn fu
 	}
 	a.mutate(w, r, key, func(ctx context.Context, tenantID string) (int, any, error) {
 		var req vaultTransitInputRequest
-		if err := decodeJSON(r, &req); err != nil {
+		if err := decodeVendorJSON(r, &req, defaultRESTJSONBodyLimit); err != nil {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		defer secret.Wipe(req.Plaintext)

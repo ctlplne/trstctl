@@ -78,6 +78,7 @@ type ACMEDNS01QualificationRun struct {
 	PropagationStatus  string   `json:"propagation_status"`
 	CleanupStatus      string   `json:"cleanup_status"`
 	ErrorCategory      string   `json:"error_category,omitempty"`
+	LookedAt           string   `json:"looked_at,omitempty"`
 	Attempts           int      `json:"attempts"`
 	StartedAt          string   `json:"started_at"`
 	CompletedAt        string   `json:"completed_at,omitempty"`

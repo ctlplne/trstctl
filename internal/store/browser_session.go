@@ -162,17 +162,19 @@ func (s *Store) LocalBrowserAuthority(ctx context.Context, tenant, subject, poli
 func (s *Store) LocalBrowserAuthorityTx(ctx context.Context, tx pgx.Tx, tenant, subject, policyID, registration string) (bool, error) {
 	var allowed bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(
-		SELECT 1 FROM install_state i
-		JOIN tenant_members m ON m.tenant_id=i.tenant_id AND m.subject_ref=$3
-		JOIN local_credentials c ON c.tenant_id=i.tenant_id AND c.subject_ref=m.subject_ref
-		LEFT JOIN tenant_local_signin_policy p ON p.tenant_id=i.tenant_id
-		WHERE i.tenant_id=$1 AND i.state='claimed' AND m.status='active' AND m.login_source='local'
+		SELECT 1 FROM tenant_members m
+		JOIN local_credentials c ON c.tenant_id=m.tenant_id AND c.subject_ref=m.subject_ref
+		LEFT JOIN install_state i ON i.tenant_id=m.tenant_id AND i.state='claimed'
+		LEFT JOIN tenant_local_signin_policy p ON p.tenant_id=m.tenant_id
+		WHERE m.tenant_id=$1 AND m.subject_ref=$3 AND m.status='active' AND m.login_source='local'
 		AND COALESCE(p.enabled,true) AND COALESCE(p.last_disabled_id,'')=$4
 		AND (i.claimed_by=$2 OR EXISTS(SELECT 1 FROM administrator_invitations a
-			WHERE a.tenant_id=i.tenant_id AND a.subject_ref=m.subject_ref AND a.accepted_at IS NOT NULL))
+			WHERE a.tenant_id=m.tenant_id AND a.subject_ref=m.subject_ref AND a.accepted_at IS NOT NULL))
+		AND (i.tenant_id IS NOT NULL OR EXISTS(SELECT 1 FROM administrator_invitations a
+			WHERE a.tenant_id=m.tenant_id AND starts_with(a.issuer_ref,$6)))
 		AND ($5='' OR EXISTS(SELECT 1 FROM local_passkeys k
-			WHERE k.tenant_id=i.tenant_id AND k.subject_ref=m.subject_ref AND k.source_event_id=$5)))`,
-		tenant, subject, privacy.SubjectRef(tenant, subject), policyID, registration).Scan(&allowed)
+			WHERE k.tenant_id=m.tenant_id AND k.subject_ref=m.subject_ref AND k.source_event_id=$5)))`,
+		tenant, subject, privacy.SubjectRef(tenant, subject), policyID, registration, ProviderInvitationIssuer).Scan(&allowed)
 	return allowed, err
 }
 
@@ -329,7 +331,8 @@ func (s *Store) RevokeBrowserSession(ctx context.Context, tenantID, sessionHash 
 		if tag.RowsAffected() == 0 {
 			return pgx.ErrNoRows
 		}
-		return nil
+		_, err = tx.Exec(ctx, `DELETE FROM sign_in_tokens WHERE tenant_id = $1 AND session_hash = $2`, tenantID, sessionHash)
+		return err
 	})
 }
 
@@ -367,6 +370,9 @@ func (s *Store) RevokeBrowserSessionsBySubjectTx(ctx context.Context, tx pgx.Tx,
 			  WHERE tenant_id = $1 AND subject_hash = $2`,
 		tenantID, subjectHash, revokedAt)
 	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sign_in_tokens WHERE tenant_id = $1 AND subject_ref = $2`, tenantID, subjectHash); err != nil {
 		return err
 	}
 	// Subject retirement and privacy erasure must also remove the bounded

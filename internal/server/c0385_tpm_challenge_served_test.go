@@ -56,11 +56,15 @@ func TestC0385TPMQuoteIsBoundToAServedChallenge(t *testing.T) {
 	admin := seedScopedTokenSubject(t, h.store, h.tenant, "c0385-trust-admin@example.test",
 		"certs:issue", "certs:read", "issuers:read", "issuers:write")
 	// No stored nonce: the source needs only its roots.
-	if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/workloads/attester-trust-sources", admin, "c0385-create-tpm",
-		map[string]any{"name": "c0385-tpm", "method": "tpm",
-			"root_certs_pem": []string{string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: manuCert}))}}); status != http.StatusCreated {
-		t.Fatalf("create tpm trust source: %d %s", status, body)
+	trust := func(name string, manufacturer []byte) {
+		t.Helper()
+		if status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/workloads/attester-trust-sources", admin, "create-"+name,
+			map[string]any{"name": name, "method": "tpm",
+				"root_certs_pem": []string{string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: manufacturer}))}}); status != http.StatusCreated {
+			t.Fatalf("create tpm trust source: %d %s", status, body)
+		}
 	}
+	trust("c0385-tpm", manuCert)
 	issuer := seedScopedToken(t, h.store, h.tenant, "certs:issue", "certs:read")
 
 	newKey := func() (string, []byte) {
@@ -176,5 +180,25 @@ func TestC0385TPMQuoteIsBoundToAServedChallenge(t *testing.T) {
 	if status != http.StatusCreated || json.Unmarshal(body, &second) != nil || second.CertificatePEM == first.CertificatePEM ||
 		second.Attestation.Subject != first.Attestation.Subject {
 		t.Fatalf("the device could not attest again for a new key: %d %s", status, body)
+	}
+
+	// The devices of a second manufacturer come with a second trust source. Those of the first
+	// go on, and their quotes are checked as before.
+	other, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(other.Destroy)
+	otherCert, err := crypto.SelfSignedCACert(other, "C0385 other manufacturer", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust("c0385-tpm-other", otherCert)
+	laterPEM, laterDER := newKey()
+	if status, body := issue("c0385-two-sources", envelope(challengeFrom(challenges, issuer), laterDER), laterPEM); status != http.StatusCreated {
+		t.Fatalf("a quote beside a second trust source: %d %s", status, body)
+	}
+	if status, body := issue("c0385-two-sources-replay", envelope(challenge, laterDER), laterPEM); status == http.StatusCreated {
+		t.Fatalf("a used challenge was accepted for another key: %s", body)
 	}
 }

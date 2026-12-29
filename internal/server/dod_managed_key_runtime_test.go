@@ -37,6 +37,7 @@ import (
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/license/licensetest"
 	"trstctl.com/trstctl/internal/signing"
+	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/tools/dodcensus/proof"
 )
 
@@ -133,6 +134,7 @@ type dodManagedKeyRuntime struct {
 	serverPort              int
 	control                 *proof.ShippedProcess
 	token                   string
+	ownToken                string
 	approvalTokens          []string
 	approvalSubjects        []string
 	controlProviderEndpoint string
@@ -310,11 +312,12 @@ func dodBuildManagedKeyArtifacts(t *testing.T, platform string) dodManagedKeyArt
 		t.Fatal(err)
 	}
 	trustedKey := base64.StdEncoding.EncodeToString(publicKey)
-	signerLDFlags := "-s -w -buildid= -X trstctl.com/trstctl/internal/license.builtinPubKeysB64=" + trustedKey + " " + licensetest.LDFlag()
+	// The key goes in as a release puts it in, by the image's own build argument.
+	signerLDFlags := "-s -w -buildid= " + licensetest.LDFlag()
 	goVersion := dodManagedKeyToolchainVersion(t, repo)
 	buildBase := dodPinnedBaseImage(t, "golang:"+goVersion+"-bookworm", "golang", platform, "GOLANG_"+strings.ReplaceAll(goVersion, ".", "_")+"_BOOKWORM")
 	runtimeBase := dodPinnedBaseImage(t, "debian:bookworm-slim", "debian", platform, "DEBIAN_BOOKWORM_SLIM")
-	dodRunCommandAt(t, repo, "build shipped cgo signer image", "docker", "build", "--platform", platform, "-f", "deploy/docker/Dockerfile.signer-hsm", "--build-arg", "BUILD_IMAGE="+buildBase, "--build-arg", "BASE_IMAGE="+runtimeBase, "--build-arg", "LDFLAGS="+signerLDFlags, "-t", "trstctl-signer-hsm:dod", ".")
+	dodRunCommandAt(t, repo, "build shipped cgo signer image", "docker", "build", "--platform", platform, "-f", "deploy/docker/Dockerfile.signer-hsm", "--build-arg", "BUILD_IMAGE="+buildBase, "--build-arg", "BASE_IMAGE="+runtimeBase, "--build-arg", "LDFLAGS="+signerLDFlags, "--build-arg", "LICENSE_KEYS_B64="+trustedKey, "-t", "trstctl-signer-hsm:dod", ".")
 	signerImage := dodBuiltImageID(t, "trstctl-signer-hsm:dod", platform)
 	// BuildKit resolves a bare sha256 image ID as a registry repository name.
 	// Docker's local image-ID resolver is the path that can consume these exact
@@ -1002,7 +1005,9 @@ func (r *dodManagedKeyRuntime) configure(endpoint string) {
 	}
 	containerEndpoint := "http://127.0.0.1:" + strconv.Itoa(dodManagedKeyLoopbackProxyPort)
 	signerConfig := config.ManagedKeys{Enabled: true, Provider: r.provider}
-	control := map[string]string{}
+	// The proof shows a configured two-approver quorum is enforced end to end
+	// (one approval is refused); the shipped default is one approver.
+	control := map[string]string{"TRSTCTL_CA_POLICY_REQUIRED_APPROVALS": "2"}
 	writeSecret := func(name, value string) (host, container string) {
 		host = filepath.Join(r.dir, name)
 		if err := os.WriteFile(host, []byte(value), 0o600); err != nil {
@@ -1697,13 +1702,20 @@ func (r *dodManagedKeyRuntime) bootstrapToken() {
 		r.t.Fatal("bootstrap returned an empty API token")
 	}
 	r.approvalSubjects = []string{"dod-hsm-custodian-one", "dod-hsm-custodian-two"}
-	for index, subject := range r.approvalSubjects {
-		token := r.control.CreateToken(r.dir, r.env, "token", "create", "--tenant", tenant, "--tenant-name", "DoD managed keys", "--subject", subject, "--scopes", "keys:approve")
-		if token == "" {
-			r.t.Fatalf("bootstrap returned an empty API token for approver %d", index+1)
-		}
-		r.approvalTokens = append(r.approvalTokens, token)
+	// A custodian is a person, and a token of the host is not. Each custodian holds the key
+	// that a person makes for themselves; the fixture records it directly.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	database, err := store.Open(ctx, r.artifacts.postgresDSN)
+	if err != nil {
+		r.t.Fatalf("open the database for the custodians' keys: %v", err)
 	}
+	defer database.Close()
+	for _, subject := range r.approvalSubjects {
+		r.approvalTokens = append(r.approvalTokens, seedServedAPIToken(r.t, ctx, database, tenant, subject, []string{"keys:approve"}))
+	}
+	// The person who asks holds such a key too, and may not approve what they asked for.
+	r.ownToken = seedServedAPIToken(r.t, ctx, database, tenant, "dod-hsm-operator", []string{"keys:approve"})
 }
 
 func (r *dodManagedKeyRuntime) waitControlPlane() {
@@ -1800,7 +1812,12 @@ func (r *dodManagedKeyRuntime) approveManagedKeyAction(keyID, action string) {
 		"key_id": keyID, "action": action,
 		"request_id": authority.ID, "intent_digest": authority.IntentDigest,
 	}
-	self := dodManagedKeyRequest(r, http.MethodPost, "/api/v1/managed-keys/approvals", action+"-self-approval", approval)
+	host := dodManagedKeyRequest(r, http.MethodPost, "/api/v1/managed-keys/approvals", action+"-host-approval", approval)
+	hostBody := r.readManagedKeyResponse(host)
+	if host.StatusCode != http.StatusForbidden || !bytes.Contains(hostBody, []byte("a decision comes from a person")) {
+		r.t.Fatalf("managed-key %s approval with a key of the host status=%d body=%s, want 403", action, host.StatusCode, hostBody)
+	}
+	self := dodManagedKeyRequestWithToken(r, r.ownToken, http.MethodPost, "/api/v1/managed-keys/approvals", action+"-self-approval", approval)
 	selfBody := r.readManagedKeyResponse(self)
 	if self.StatusCode != http.StatusForbidden || !bytes.Contains(selfBody, []byte("cannot approve")) {
 		r.t.Fatalf("managed-key %s self-approval status=%d body=%s, want 403", action, self.StatusCode, selfBody)

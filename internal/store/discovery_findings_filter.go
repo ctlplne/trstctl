@@ -39,6 +39,18 @@ type DiscoveryFindingFilter struct {
 	// whatever its kind (A172-L2), and every leaked secret that holds the
 	// stored credential it fingerprints (A172-L1).
 	Fingerprint string
+	// Fingerprints selects every finding that names one of these certificates or keys, so that
+	// a caller with many of them reads once.
+	Fingerprints []string
+	// Text selects findings whose reference, or whose key comment, holds this text.
+	Text string
+	// State "open" keeps the findings that still need a decision and "closed" the others: triaged
+	// ones, and certificates that a later complete scan no longer lists. ExcludeKind leaves out one kind,
+	// such as the roots of a host's trust store.
+	State       string
+	ExcludeKind string
+	// Ref selects the findings at one place, such as one file.
+	Ref string
 }
 
 // MaxDiscoveryFindingTallyGroups bounds one count: the dashboards count one
@@ -90,8 +102,30 @@ func (f DiscoveryFindingFilter) where(args []any) (string, []any) {
 		args = append(args, f.Fingerprint)
 		fmt.Fprintf(&b, " AND (f.fingerprint = $%d OR f.metadata->>'credential_fingerprint' = $%d)", len(args), len(args))
 	}
+	if f.Text != "" {
+		args = append(args, f.Text)
+		fmt.Fprintf(&b, " AND (strpos(lower(f.ref), lower($%d)) > 0 OR strpos(lower(COALESCE(f.metadata->>'comment', '')), lower($%d)) > 0)", len(args), len(args))
+	}
+	if f.Fingerprints != nil {
+		args = append(args, f.Fingerprints)
+		fmt.Fprintf(&b, " AND f.fingerprint = ANY($%d::text[])", len(args))
+	}
 	if f.KeyVerdict {
 		b.WriteString(" AND (COALESCE(f.metadata->>'distrust_entry', '') <> '' OR f.metadata->>'key_strength' = 'weak')")
+	}
+	if f.Ref != "" {
+		args = append(args, f.Ref)
+		fmt.Fprintf(&b, " AND f.ref = $%d", len(args))
+	}
+	if f.ExcludeKind != "" {
+		args = append(args, f.ExcludeKind)
+		fmt.Fprintf(&b, " AND f.kind <> $%d", len(args))
+	}
+	switch f.State {
+	case "open":
+		b.WriteString(" AND " + findingIsOpenSQL)
+	case "closed":
+		b.WriteString(" AND NOT " + findingIsOpenSQL)
 	}
 	if f.SourceKind != "" {
 		args = append(args, f.SourceKind)
@@ -99,6 +133,18 @@ func (f DiscoveryFindingFilter) where(args []any) (string, []any) {
 	}
 	return b.String(), args
 }
+
+// findingIsOpenSQL holds for a finding f that still needs a decision. It is the rule of
+// totalsSQL for a single finding, so a list and its count agree.
+const findingIsOpenSQL = `(f.triage_status IN ('', 'unmanaged')
+	AND NOT (f.kind IN ('x509_certificate', 'private_key') AND f.run_id IN (
+	      SELECT seen.id FROM discovery_runs seen ` + newerFilesystemRun + `
+	       WHERE seen.tenant_id = $1 AND seen.target_results->0->>'kind' = 'filesystem' AND absent.completed_at IS NOT NULL))
+	AND NOT (f.kind = 'mcp_server' AND f.source_id IN (
+	      SELECT r.source_id FROM discovery_runs r WHERE r.tenant_id = $1 AND r.status = 'succeeded')
+	    AND (f.source_id, f.run_id) NOT IN (
+	      SELECT DISTINCT ON (r.source_id) r.source_id, r.id FROM discovery_runs r
+	       WHERE r.tenant_id = $1 AND r.status = 'succeeded' ORDER BY r.source_id, r.created_at DESC, r.id DESC)))`
 
 // findingPageSQL accepts only fixed SQL fragments. No request bytes become SQL.
 // The same tenant-scoped statement reads the anchor and the next rows. A tie
@@ -210,6 +256,37 @@ func (s *Store) TallyDiscoveryFindings(ctx context.Context, tenantID string, fil
 	return out, err
 }
 
+// DiscoveryFindingTotals counts every finding a filter matches, so the
+// Discover page's headline figures cover the whole estate and not one page.
+// Unmanaged leaves out a finding its source no longer reports, as the
+// findings list marks it with removed_at; HighRisk and Kinds count that same
+// open set. Drift counts the findings recorded under drift sources.
+type DiscoveryFindingTotals struct {
+	Findings  int
+	Unmanaged int
+	HighRisk  int
+	Kinds     int
+	Drift     int
+}
+
+// HighRiskScore is the risk score from which a finding counts as high risk.
+const HighRiskScore = 70
+
+// DiscoveryFindingTotals counts a tenant's findings matching the filter in
+// one pass. A finding is removed from its source when a later filesystem scan
+// of the same directories no longer lists the certificate, or when the newest
+// successful run of a complete-inventory source did not see it again.
+func (s *Store) DiscoveryFindingTotals(ctx context.Context, tenantID string, filter DiscoveryFindingFilter) (DiscoveryFindingTotals, error) {
+	var out DiscoveryFindingTotals
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		where, args := filter.where([]any{tenantID})
+		args = append(args, HighRiskScore)
+		return tx.QueryRow(ctx, totalsSQL(where, len(args)), args...).
+			Scan(&out.Findings, &out.Unmanaged, &out.HighRisk, &out.Kinds, &out.Drift)
+	})
+	return out, err
+}
+
 // ListDiscoverySourcesOfKind reads a tenant's sources of one kind, by id.
 func (s *Store) ListDiscoverySourcesOfKind(ctx context.Context, tenantID, kind string) ([]DiscoverySource, error) {
 	var out []DiscoverySource
@@ -270,4 +347,36 @@ func (s *Store) ExpiredRiskAcceptances(ctx context.Context, tenantID string, now
 		return rows.Err()
 	})
 	return out, err
+}
+
+// totalsSQL counts per finding kind, so the many findings are aggregated
+// without a sort. The runs that prove a finding gone are few, and the IN
+// lists below keep their lookups hashed whatever the planner expects.
+func totalsSQL(where string, riskArg int) string {
+	return `
+		WITH run_absence AS (
+		       SELECT seen.id AS run_id
+		         FROM discovery_runs seen ` + newerFilesystemRun + `
+		        WHERE seen.tenant_id = $1 AND seen.target_results->0->>'kind' = 'filesystem'
+		          AND absent.completed_at IS NOT NULL),
+		     inventory_run AS (
+		       SELECT DISTINCT ON (r.source_id) r.source_id, r.id AS run_id
+		         FROM discovery_runs r
+		        WHERE r.tenant_id = $1 AND r.status = 'succeeded'
+		          AND r.source_id IN (SELECT m.source_id FROM discovery_findings m WHERE m.tenant_id = $1 AND m.kind = 'mcp_server')
+		        ORDER BY r.source_id, r.created_at DESC, r.id DESC)
+		SELECT COALESCE(sum(total), 0)::bigint, COALESCE(sum(open), 0)::bigint, COALESCE(sum(high), 0)::bigint,
+		       count(*) FILTER (WHERE open > 0), COALESCE(sum(drift), 0)::bigint
+		  FROM (SELECT kind, count(*) AS total, count(*) FILTER (WHERE is_open) AS open,
+		               count(*) FILTER (WHERE is_open AND risk_score >= $` + fmt.Sprint(riskArg) + `) AS high,
+		               count(*) FILTER (WHERE in_drift_source) AS drift
+		          FROM (SELECT f.kind, f.risk_score,
+		                       f.triage_status IN ('', 'unmanaged')
+		                         AND NOT (f.kind IN ('x509_certificate', 'private_key') AND f.run_id IN (SELECT run_id FROM run_absence))
+		                         AND NOT (f.kind = 'mcp_server' AND f.source_id IN (SELECT source_id FROM inventory_run)
+		                                  AND (f.source_id, f.run_id) NOT IN (SELECT source_id, run_id FROM inventory_run)) AS is_open,
+		                       f.source_id IN (SELECT d.id FROM discovery_sources d WHERE d.tenant_id = $1 AND d.kind = 'drift') AS in_drift_source
+		                  FROM discovery_findings f
+		                 WHERE f.tenant_id = $1` + where + `) classified
+		         GROUP BY kind) per_kind`
 }

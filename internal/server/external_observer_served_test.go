@@ -33,7 +33,7 @@ func TestServedExternalObserverA180(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), func(d *Deps) {
+	h := newOperatingServedHarness(t, config.Protocols{}, withSecretsEnabled(t, nil), withDeliveringConnector("azure-keyvault"), func(d *Deps) {
 		d.LifecycleRenewBefore = time.Hour
 		d.AuditSigningKey = auditKey
 	})
@@ -90,7 +90,7 @@ func TestServedExternalObserverA180(t *testing.T) {
 	const name = "observed.served.test"
 	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/identities", operator, map[string]any{
 		"kind": "x509_certificate", "name": name, "owner_id": owner.ID,
-		"attributes": map[string]any{"connector": "nginx", "target": "edge-observed"},
+		"attributes": map[string]any{"connector": "azure-keyvault", "target": "edge-observed"},
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("identity: %d %s", status, body)

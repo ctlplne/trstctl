@@ -1,12 +1,29 @@
+import { RecordingNotices } from "@/components/RecordingNotices";
+import { GovernanceSummary } from "@/components/GovernanceSummary";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { Cable, CheckCircle2, KeyRound, Loader2, Network, RotateCcw, Server, ShieldCheck } from "lucide-react";
-import { ApiError, api, type Agent, type EnrollmentToken, type Identity, type ProtocolProfileStatus } from "@/lib/api";
+import { Cable, CheckCircle2, Loader2, Network, RotateCcw, Server, ShieldCheck } from "lucide-react";
+import {
+  ApiError,
+  api,
+  type Agent,
+  type ConnectorCatalogItem,
+  type DeploymentTarget,
+  type EnrollmentToken,
+  type Identity,
+  type ProtocolProfileStatus,
+  type TenantSetupChecklist,
+} from "@/lib/api";
 import { useAuth } from "@/auth/AuthProvider";
+import { WizardLeaseProof, type WizardLeaseAttempt } from "@/pages/wizard/WizardLeaseProof";
+import { WarningsStep } from "@/pages/wizard/WarningsStep";
+import { warningChannelReady } from "@/lib/warningsReminder";
 import { FirstCertificateStep } from "@/pages/wizard/FirstCertificateStep";
 import type { WizardRecordedCertificate } from "@/lib/wizardFirstCertificate";
 import { PageHeader } from "@/components/PageHeader";
-import { CopyAgentInstallCommand } from "@/components/CopyAgentInstallCommand";
+import { AgentInstallInstructions } from "@/components/AgentInstallInstructions";
+import { HostDeployChoice } from "@/components/HostDeployChoice";
+import { AgentChannelSetup } from "@/components/AgentChannelSetup";
 import { Button } from "@/components/ui/button";
 import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
 import { forgetIssuedIdentity, tenantSetupQueryKey } from "@/lib/onboardingState";
@@ -15,14 +32,29 @@ import { newIdempotencyKey } from "@/lib/apiTransport";
 import { hasPermission } from "@/lib/access";
 import { useCan } from "@/components/rbac";
 import { OrganizationStep } from "@/pages/wizard/OrganizationStep";
+import { DestinationFields } from "@/pages/connectors/DestinationFields";
+import { EndpointBindingWorkflow } from "@/pages/connectors/EndpointBindingWorkflow";
+import { defaultTargetConfig } from "@/lib/connectorTargetTemplates";
 import { SetupHealthSummary } from "@/pages/wizard/SetupHealthSummary";
 import { SetupIssuerChoice } from "@/pages/wizard/SetupIssuerChoice";
 import { SetupKeyBackup } from "@/pages/wizard/SetupKeyBackup";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
-import { useCapabilityExecution } from "@/lib/capabilities";
+import { useRuntimeOperationExecution, useCapabilityExecution } from "@/lib/capabilities";
 import { buildAgentInstallPlan } from "@/lib/agentInstall";
+import { useRetryKey } from "@/lib/useRetryKey";
 
-type WizardStepID = "organization" | "issuer" | "protocols" | "certificate" | "integrations" | "agent" | "complete";
+type WizardStepID = "organization" | "issuer" | "protocols" | "certificate" | "integrations" | "agent" | "warnings" | "complete";
+
+/** The first step whose recorded setup is unfinished. A reload resumes there
+ * instead of replaying steps the server already records as done. */
+export function resumeStepID(checklist: TenantSetupChecklist): WizardStepID {
+  if (!checklist.organization_named) return "organization";
+  const source = checklist.setup_issuer_source;
+  const chosen = source === "deferred" || ((source === "private" || source === "external") && Boolean(checklist.setup_issuer_id?.trim()));
+  if (!chosen || !checklist.key_backup_confirmed) return "issuer";
+  if (!checklist.first_workload_certificate) return "protocols";
+  return checklist.agent_seen ? "complete" : "integrations";
+}
 
 function optionalCatalogIsUnavailable(reason: unknown): boolean {
   return reason instanceof ApiError && [404, 501, 503].includes(reason.status);
@@ -34,7 +66,7 @@ function optionalCatalog<T>(result: PromiseSettledResult<T>): T | undefined {
   throw result.reason;
 }
 
-function onboardingSteps(t: ReturnType<typeof useTranslation>["t"]): CarouselStep[] {
+export function onboardingSteps(t: ReturnType<typeof useTranslation>["t"]): CarouselStep[] {
   return [
     { id: "organization", label: t("wizard.organization.heading"), description: t("wizard.organization.description") },
     {
@@ -57,6 +89,11 @@ function onboardingSteps(t: ReturnType<typeof useTranslation>["t"]): CarouselSte
       id: "agent",
       label: t("wizard.agent.stepLabel"),
       description: t("wizard.agent.stepDescription"),
+    },
+    {
+      id: "warnings",
+      label: t("wizard.warnings.stepLabel"),
+      description: t("wizard.warnings.stepDescription"),
     },
     {
       id: "complete",
@@ -89,8 +126,12 @@ function WizardBody({ pollMs }: { pollMs: number }) {
   const certificate = recorded?.result.certificate.status === "active" ? recorded.identity : null;
   const onRecorded = useCallback((value: WizardRecordedCertificate | null) => setRecorded(value), []);
   const [integrationSummary, setIntegrationSummary] = useState<string | null>(null);
+  const [lease, setLease] = useState<WizardLeaseAttempt | null>(null);
   const [agent, setAgent] = useState<Agent | null>(null);
   const [agentDeferred, setAgentDeferred] = useState(false);
+  const [warningsDeferred, setWarningsDeferred] = useState(false);
+  const warningChannels = useApiQuery(["alert-center", "channels"], () => api.notificationChannels(), { retry: false });
+  const warningsAnswered = warningsDeferred || warningChannelReady(warningChannels.data?.items);
   const onAgent = useCallback(
     (nextAgent: Agent | null) => {
       setAgent(nextAgent);
@@ -117,6 +158,15 @@ function WizardBody({ pollMs }: { pollMs: number }) {
 
   const currentStep = steps[stepIndex]?.id as WizardStepID;
 
+  // Resume once, when the recorded checklist first arrives.
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (resumed.current || !setup.data || completed) return;
+    resumed.current = true;
+    const index = steps.findIndex((step) => step.id === resumeStepID(setup.data!));
+    if (index > 0) setStepIndex(index);
+  }, [setup.data, completed, steps]);
+
   // The old browser-local identity ID has no CSR or request-key binding.
   // It cannot establish delivery. The new workflow retains an exact attempt
   // in memory only and explains reload uncertainty instead of minting on mount.
@@ -128,9 +178,10 @@ function WizardBody({ pollMs }: { pollMs: number }) {
     currentStep === "organization" ||
     (currentStep === "issuer" && issuerReady && selectionReady) ||
     (currentStep === "protocols" && Boolean(protocolSummary)) ||
-    (currentStep === "certificate" && selectionReady && useSetupIssuer && Boolean(certificate)) ||
+    (currentStep === "certificate" && selectionReady && ((useSetupIssuer && Boolean(certificate)) || setup.data?.first_workload_certificate === true)) ||
     (currentStep === "integrations" && Boolean(integrationSummary)) ||
-    (currentStep === "agent" && (Boolean(agent) || agentDeferred));
+    (currentStep === "agent" && (Boolean(agent) || agentDeferred)) ||
+    (currentStep === "warnings" && warningsAnswered);
 
   function startWithAgent() {
     setAgentFirst(true);
@@ -149,6 +200,7 @@ function WizardBody({ pollMs }: { pollMs: number }) {
     setIntegrationSummary(null);
     setAgent(null);
     setAgentDeferred(false);
+    setWarningsDeferred(false);
     forgetIssuedIdentity();
   }
 
@@ -223,6 +275,8 @@ function WizardBody({ pollMs }: { pollMs: number }) {
         actions={importLink}
         technicalDetails={t("wizard.header.technicalDetails")}
       />
+      <GovernanceSummary />
+      <RecordingNotices notices={setup.data?.recording_notices} />
 
       <StepShell
         steps={steps}
@@ -233,6 +287,9 @@ function WizardBody({ pollMs }: { pollMs: number }) {
         }}
         onNext={currentStep === "complete" ? undefined : () => setStepIndex((current) => Math.min(steps.length - 1, current + 1))}
         nextDisabled={!nextEnabled || savingOrganization}
+        nextHint={
+          nextEnabled ? undefined : currentStep !== "issuer" ? t("wizard.next.finish") : t(issuerReady ? "wizard.next.authority" : "wizard.next.signing")
+        }
         nextLabel={nextLabel(currentStep, t)}
       >
         {currentStep === "organization" && (
@@ -312,8 +369,11 @@ function WizardBody({ pollMs }: { pollMs: number }) {
           ) : (
             <FirstCertificateStep onRecorded={onRecorded} onAgentFirst={startWithAgent} />
           ))}
-        {currentStep === "integrations" && certificate && <IntegrationProofStep identity={certificate} onReady={setIntegrationSummary} />}
+        {currentStep === "integrations" && certificate && (
+          <IntegrationProofStep identity={certificate} onReady={setIntegrationSummary} lease={lease} setLease={setLease} />
+        )}
         {currentStep === "agent" && <AgentStep pollMs={pollMs} agent={agent} deferred={agentDeferred} onAgent={onAgent} onDefer={setAgentDeferred} />}
+        {currentStep === "warnings" && <WarningsStep deferred={warningsDeferred} onDefer={setWarningsDeferred} />}
         {currentStep === "complete" && (
           <CompleteStep
             certificateName={certificate?.name ?? null}
@@ -334,6 +394,9 @@ function WizardBody({ pollMs }: { pollMs: number }) {
 
 function ProtocolProfileStep({ onReady }: { onReady: (summary: string) => void }) {
   const { t } = useTranslation();
+  // A server without the evaluation profile has nothing to read, so it is not asked.
+  const profileRead = useRuntimeOperationExecution("getProtocolProfile");
+  const notOffered = profileRead.enforced && !profileRead.checking && profileRead.state === "unavailable";
   const [status, setStatus] = useState<ProtocolProfileStatus | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -363,10 +426,17 @@ function ProtocolProfileStep({ onReady }: { onReady: (summary: string) => void }
   }
 
   useEffect(() => {
-    void loadStatus();
+    if (profileRead.checking) return;
+    if (!notOffered) {
+      void loadStatus();
+      return;
+    }
+    setUnavailable(true);
+    setLoading(false);
+    onReady(t("wizard.protocols.summaryOperator"));
     // This is a one-time server-state read when the carousel mounts this step.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [profileRead.checking, notOffered]);
 
   async function activate() {
     setActivating(true);
@@ -391,7 +461,7 @@ function ProtocolProfileStep({ onReady }: { onReady: (summary: string) => void }
           <h3 id="step-protocols-heading" className="text-title font-semibold">
             {t("wizard.protocols.heading")}
           </h3>
-          <p className="mt-1 text-sm text-muted-foreground">{t("wizard.protocols.description")}</p>
+          {status && <p className="mt-1 text-sm text-muted-foreground">{t("wizard.protocols.description")}</p>}
         </div>
       </div>
 
@@ -515,27 +585,40 @@ function IssuerStep({
   );
 }
 
-function IntegrationProofStep({ identity, onReady }: { identity: Identity; onReady: (summary: string) => void }) {
+function IntegrationProofStep({
+  identity,
+  onReady,
+  lease,
+  setLease,
+}: {
+  identity: Identity;
+  onReady: (summary: string) => void;
+  lease: WizardLeaseAttempt | null;
+  setLease: (attempt: WizardLeaseAttempt | null) => void;
+}) {
   const { t } = useTranslation();
   const externalCAList = useCapabilityExecution("F4", "listExternalCAs");
   const externalCAIssue = useCapabilityExecution("F4", "issueExternalCA");
-  const [connectorKinds, setConnectorKinds] = useState<Array<{ kind: string; name: string }>>([]);
+  const issueRetry = useRetryKey();
+  const [connectorKinds, setConnectorKinds] = useState<ConnectorCatalogItem[]>([]);
   const [externalCAs, setExternalCAs] = useState<Array<{ id: string; name: string }>>([]);
   const [connectorKind, setConnectorKind] = useState("nginx");
   const [targetName, setTargetName] = useState("first-nginx");
-  const [targetConfig, setTargetConfig] = useState('{"base_url":"https://nginx.example"}');
+  const [targetConfig, setTargetConfig] = useState(() => defaultTargetConfig("nginx"));
+  const [savedDestination, setSavedDestination] = useState<DeploymentTarget | null>(null);
+  const targetAttempt = useRef<{ body: string; key: string } | null>(null);
+  const destination = connectorKinds.find((item) => item.name === connectorKind);
   const [externalCAID, setExternalCAID] = useState("");
   const [csrPEM, setCSRPEM] = useState("");
   const [dnsNames, setDNSNames] = useState("");
-  const [leaseProvider, setLeaseProvider] = useState("postgres");
-  const [leaseRole, setLeaseRole] = useState("readonly");
   const [connectorStatus, setConnectorStatus] = useState<string | null>(null);
   const [externalCAStatus, setExternalCAStatus] = useState<string | null>(null);
-  const [leaseStatus, setLeaseStatus] = useState<string | null>(null);
+  const leaseStatus = lease?.state === "issued";
   const [loadingCatalogs, setLoadingCatalogs] = useState(true);
   const [catalogFailed, setCatalogFailed] = useState(false);
   const [catalogAttempt, setCatalogAttempt] = useState(0);
-  const [busy, setBusy] = useState<"connector" | "external-ca" | "lease" | null>(null);
+  const [otherBusy, setBusy] = useState<"connector" | "external-ca" | null>(null);
+  const busy = lease?.state === "sending" ? "lease" : otherBusy;
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -550,15 +633,14 @@ function IntegrationProofStep({ identity, onReady }: { identity: Identity; onRea
       .then(([catalogResult, caResult]) => {
         if (!active) return;
         try {
-          const kinds = (optionalCatalog(catalogResult)?.items ?? []).map(({ kind, name }) => ({ kind, name }));
+          const kinds = optionalCatalog(catalogResult)?.items ?? [];
           const availableCAs = (optionalCatalog(caResult) ?? []).map(({ id, name }) => ({ id, name }));
           setConnectorKinds(kinds);
           if (kinds.length > 0) {
-            setConnectorKind((current) => {
-              const next = kinds.some((item) => item.kind === current) ? current : kinds[0].kind;
-              setTargetName(`first-${next}`);
-              return next;
-            });
+            const name = kinds.find((item) => item.name === "nginx")?.name ?? kinds[0].name;
+            setConnectorKind(name);
+            setTargetName("first-" + name);
+            setTargetConfig(defaultTargetConfig(name));
           }
           setExternalCAs(availableCAs);
           setExternalCAID(availableCAs[0]?.id ?? "");
@@ -578,22 +660,27 @@ function IntegrationProofStep({ identity, onReady }: { identity: Identity; onRea
 
   useEffect(() => {
     if (connectorStatus && externalCAStatus && leaseStatus) {
-      onReady("Connector deployment, upstream-CA issuance, and dynamic-secret lease proven");
+      onReady(t("wizard.destination.result"));
     }
-  }, [connectorStatus, externalCAStatus, leaseStatus, onReady]);
+  }, [connectorStatus, externalCAStatus, leaseStatus, onReady, t]);
 
-  async function deployConnector(event: FormEvent<HTMLFormElement>) {
+  async function saveDestination(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || savedDestination || !destination) return;
     setBusy("connector");
     setError(null);
     try {
       const parsed = JSON.parse(targetConfig) as unknown;
-      if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error("target config must be a JSON object");
-      const target = await api.createConnectorTarget({ name: targetName.trim(), connector: connectorKind, config: parsed as Record<string, unknown> });
-      await api.deployConnectorTarget(target.id, { identity_id: identity.id, reason: "first-run connector verification" });
-      setConnectorStatus(`${connectorKind} target ${target.name} accepted the deployment`);
+      if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error(t("connectors.host.invalidConfig"));
+      const payload = { name: targetName.trim(), connector: destination.name, config: parsed as Record<string, unknown> };
+      const body = JSON.stringify(payload);
+      if (targetAttempt.current?.body !== body) targetAttempt.current = { body, key: newIdempotencyKey() };
+      const target = await api.createConnectorTarget(payload, targetAttempt.current.key);
+      if (!target.id || target.name !== payload.name || target.connector !== destination.name || !target.enabled)
+        throw new Error(t("wizard.destination.review"));
+      setSavedDestination(target);
     } catch (err) {
-      setError(`Connector deployment failed: ${String(err instanceof Error ? err.message : err)}`);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
     }
@@ -613,14 +700,16 @@ function IntegrationProofStep({ identity, onReady }: { identity: Identity; onRea
     }
     setBusy("external-ca");
     try {
-      const issued = await api.issueExternalCA(externalCAID, {
+      const request = {
         csr_pem: csrPEM,
         dns_names: dnsNames
           .split(",")
           .map((name) => name.trim())
           .filter(Boolean),
         ttl_seconds: 900,
-      });
+      };
+      const issued = await api.issueExternalCA(externalCAID, request, issueRetry.keyFor([externalCAID, request]));
+      issueRetry.finish();
       setExternalCAStatus(`${issued.issuer} issued serial ${issued.serial}`);
     } catch (err) {
       setError(`External-CA issuance failed: ${String(err instanceof Error ? err.message : err)}`);
@@ -629,23 +718,7 @@ function IntegrationProofStep({ identity, onReady }: { identity: Identity; onRea
     }
   }
 
-  async function issueLease(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy("lease");
-    setError(null);
-    try {
-      const lease = await api.issueDynamicLease({ provider: leaseProvider.trim(), role: leaseRole.trim(), ttl_seconds: 900 });
-      // Deliberately retain only metadata. The one-time credential returned by
-      // the API is neither rendered nor copied into component state.
-      setLeaseStatus(`${lease.provider}/${lease.role} lease ${lease.id} is ${lease.state}`);
-    } catch (err) {
-      setError(`Dynamic-secret lease failed: ${String(err instanceof Error ? err.message : err)}`);
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  const noConfiguredCatalogs = !loadingCatalogs && !catalogFailed && connectorKinds.length === 0 && externalCAs.length === 0;
+  const noConfiguredCatalogs = !lease && !loadingCatalogs && !catalogFailed && connectorKinds.length === 0 && externalCAs.length === 0;
 
   return (
     <section aria-labelledby="step-integrations-heading" className="grid gap-5">
@@ -680,60 +753,90 @@ function IntegrationProofStep({ identity, onReady }: { identity: Identity; onRea
         </div>
       ) : null}
 
-      {connectorKinds.length > 0 ? (
-        <form onSubmit={deployConnector} className="grid gap-3 rounded-control border border-border p-4" aria-labelledby="connector-proof-heading">
+      {savedDestination ? (
+        <section className="grid gap-3" aria-label={translateNow("source.deploy.through.connector.47966b95ca")}>
+          <EndpointBindingWorkflow
+            targets={[savedDestination]}
+            identities={[]}
+            defaults={{ owner_id: identity.owner_id }}
+            onComplete={(binding) => {
+              if (
+                binding.target.id !== savedDestination.id ||
+                binding.target.connector !== savedDestination.connector ||
+                !binding.identity.id ||
+                binding.identity.id === identity.id ||
+                !binding.queued_lifecycle_intents.includes("ca.issue") ||
+                !binding.queued_lifecycle_intents.includes("connector.deploy")
+              ) {
+                setError(t("wizard.destination.review"));
+                return;
+              }
+              setConnectorStatus(binding.identity.id);
+            }}
+          />
+          {connectorStatus && (
+            <p role="status">
+              {t("wizard.destination.queued")}{" "}
+              <Link className="text-link underline" to={"/identities?identity=" + encodeURIComponent(connectorStatus)}>
+                {connectorStatus}
+              </Link>
+            </p>
+          )}
+        </section>
+      ) : connectorKinds.length > 0 ? (
+        <form onSubmit={saveDestination} className="grid gap-3 rounded-control border border-border p-4" aria-labelledby="connector-proof-heading">
           <h4 id="connector-proof-heading" className="font-semibold">
             {t("wizard.integrations.connector.heading")}
           </h4>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label htmlFor="wizard-connector-kind" className="grid gap-1 text-sm font-medium">
-              {translateNow("source.connector.8f0d706fff")}
-              <select
-                id="wizard-connector-kind"
-                value={connectorKind}
-                onChange={(event) => {
-                  setConnectorKind(event.target.value);
-                  setTargetName(`first-${event.target.value}`);
-                }}
-                className="rounded-control border border-border bg-background px-3 py-2"
-              >
-                {connectorKinds.length === 0 && <option value={connectorKind}>{connectorKind}</option>}
-                {connectorKinds.map((item) => (
-                  <option key={item.kind} value={item.kind}>
-                    {item.name} ({item.kind})
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label htmlFor="wizard-connector-target" className="grid gap-1 text-sm font-medium">
-              {t("wizard.integrations.connector.targetName")}
-              <input
-                id="wizard-connector-target"
-                value={targetName}
-                onChange={(event) => setTargetName(event.target.value)}
-                className="rounded-control border border-border bg-background px-3 py-2"
+          <p className="text-sm">{t("wizard.destination.custody")}</p>
+          <fieldset className="grid gap-3" disabled={busy !== null}>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label htmlFor="wizard-connector-kind" className="grid gap-1 text-sm font-medium">
+                {translateNow("source.connector.8f0d706fff")}
+                <select
+                  id="wizard-connector-kind"
+                  value={connectorKind}
+                  onChange={(event) => {
+                    setConnectorKind(event.target.value);
+                    setTargetConfig(defaultTargetConfig(event.target.value));
+                    setTargetName(`first-${event.target.value}`);
+                  }}
+                  className="rounded-control border border-border bg-background px-3 py-2"
+                >
+                  {connectorKinds.map((item) => (
+                    <option key={item.name} value={item.name}>
+                      {item.name} ({item.kind})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label htmlFor="wizard-connector-target" className="grid gap-1 text-sm font-medium">
+                {t("wizard.integrations.connector.targetName")}
+                <input
+                  id="wizard-connector-target"
+                  value={targetName}
+                  onChange={(event) => setTargetName(event.target.value)}
+                  className="rounded-control border border-border bg-background px-3 py-2"
+                />
+              </label>
+            </div>
+            <label htmlFor="wizard-connector-config" className="grid gap-1 text-sm font-medium">
+              {t("wizard.integrations.connector.config")}
+              <textarea
+                id="wizard-connector-config"
+                value={targetConfig}
+                onChange={(event) => setTargetConfig(event.target.value)}
+                rows={3}
+                spellCheck={false}
+                className="rounded-control border border-border bg-background px-3 py-2 font-mono text-caption"
               />
             </label>
-          </div>
-          <label htmlFor="wizard-connector-config" className="grid gap-1 text-sm font-medium">
-            {t("wizard.integrations.connector.config")}
-            <textarea
-              id="wizard-connector-config"
-              value={targetConfig}
-              onChange={(event) => setTargetConfig(event.target.value)}
-              rows={3}
-              spellCheck={false}
-              className="rounded-control border border-border bg-background px-3 py-2 font-mono text-caption"
-            />
-          </label>
-          {connectorStatus ? (
-            <ProofStatus text={connectorStatus} />
-          ) : (
-            <Button type="submit" className="justify-self-start" disabled={busy !== null || !targetName.trim()}>
-              {busy === "connector" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}{" "}
-              {translateNow("source.deploy.through.connector.47966b95ca")}
+            <DestinationFields item={destination} config={targetConfig} onChange={setTargetConfig} required />
+            <Button type="submit" className="justify-self-start" disabled={busy !== null || !targetName.trim() || !destination}>
+              {busy === "connector" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+              {t("wizard.destination.save")}
             </Button>
-          )}
+          </fieldset>
         </form>
       ) : null}
 
@@ -791,44 +894,7 @@ function IntegrationProofStep({ identity, onReady }: { identity: Identity; onRea
         </form>
       ) : null}
 
-      <details className="rounded-control border border-border bg-card">
-        <summary className="cursor-pointer px-4 py-3 text-sm font-medium">{t("wizard.integrations.leaseDisclosure")}</summary>
-        <form onSubmit={issueLease} className="grid gap-3 border-t border-border p-4" aria-labelledby="lease-proof-heading">
-          <div className="flex items-start gap-2">
-            <KeyRound className="mt-0.5 h-4 w-4 text-brand-accent" aria-hidden="true" />
-            <h4 id="lease-proof-heading" className="font-semibold">
-              {t("wizard.integrations.lease.heading")}
-            </h4>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label htmlFor="wizard-lease-provider" className="grid gap-1 text-sm font-medium">
-              {t("wizard.integrations.lease.provider")}
-              <input
-                id="wizard-lease-provider"
-                value={leaseProvider}
-                onChange={(event) => setLeaseProvider(event.target.value)}
-                className="rounded-control border border-border bg-background px-3 py-2"
-              />
-            </label>
-            <label htmlFor="wizard-lease-role" className="grid gap-1 text-sm font-medium">
-              {t("wizard.integrations.lease.role")}
-              <input
-                id="wizard-lease-role"
-                value={leaseRole}
-                onChange={(event) => setLeaseRole(event.target.value)}
-                className="rounded-control border border-border bg-background px-3 py-2"
-              />
-            </label>
-          </div>
-          {leaseStatus ? (
-            <ProofStatus text={leaseStatus} />
-          ) : (
-            <Button type="submit" className="justify-self-start" disabled={busy !== null || !leaseProvider.trim() || !leaseRole.trim()}>
-              {busy === "lease" && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />} {translateNow("source.issue.dynamic.lease.7f0d0fe084")}
-            </Button>
-          )}
-        </form>
-      </details>
+      <WizardLeaseProof attempt={lease} onChange={setLease} disabled={busy !== null} />
 
       {error && (
         <p role="alert" className="text-sm text-destructive">
@@ -839,6 +905,7 @@ function IntegrationProofStep({ identity, onReady }: { identity: Identity; onRea
         type="button"
         variant="ghost"
         className="justify-self-start"
+        disabled={busy !== null}
         onClick={() => onReady("Integration proof skipped; configure systems and reopen setup")}
       >
         {t("wizard.integrations.skip")}
@@ -877,6 +944,7 @@ function AgentStep({
   const [agentIdentity, setAgentIdentity] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [minting, setMinting] = useState(false);
+  const [deployHere, setDeployHere] = useState(true);
   const lookup = useApiQuery(["first-run-agent", enrollment?.lookupKey, enrollment?.name], () => api.agents(enrollment?.name), {
     enabled: Boolean(enrollment) && !agent && !deferred,
     live: { intervalMs: pollMs },
@@ -911,6 +979,7 @@ function AgentStep({
     roles: token?.roles,
     agentServer: token?.agent_server,
     agentServerName: token?.agent_server_name,
+    publicOrigin: token?.public_origin,
   });
 
   return (
@@ -937,6 +1006,7 @@ function AgentStep({
             spellCheck={false}
           />
         </label>
+        {!token && <HostDeployChoice deploy={deployHere} onChange={setDeployHere} disabled={minting} />}
         <Button type="button" className="justify-self-start" onClick={() => void mintToken()} disabled={minting}>
           {minting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
           {translateNow("source.mint.enrollment.token.b50d28fa1d")}
@@ -948,6 +1018,7 @@ function AgentStep({
           <code className="mt-1 block break-all rounded-control bg-muted px-3 py-2 text-caption">{token.token}</code>
         </div>
       )}
+      {!token && !agent && <AgentChannelSetup />}
       <p className="text-caption text-muted-foreground">{t("wizard.agent.commandIntro")}</p>
       {!token ? (
         <p className="rounded-control border border-border bg-muted/40 p-3 text-caption text-muted-foreground" role="status">
@@ -958,12 +1029,7 @@ function AgentStep({
           {installPlan.blockedReason}
         </p>
       ) : (
-        <div className="grid gap-2">
-          <pre className="overflow-x-auto rounded-control border border-border bg-muted p-3 text-caption" aria-label={t("wizard.agent.commandLabel")}>
-            <code>{installPlan.command}</code>
-          </pre>
-          <CopyAgentInstallCommand key={installPlan.command} command={installPlan.command} />
-        </div>
+        <AgentInstallInstructions key={enrollment?.lookupKey} plan={installPlan} deploy={deployHere} />
       )}
       {agent ? (
         <p className="flex items-center gap-2 text-sm font-medium text-status-success">
@@ -1057,6 +1123,7 @@ function nextLabel(step: WizardStepID, t: ReturnType<typeof useTranslation>["t"]
   if (step === "protocols") return "Next: issue certificate";
   if (step === "certificate") return "Next: prove integrations";
   if (step === "integrations") return t("wizard.agent.nextOptional");
-  if (step === "agent") return t("wizard.agent.nextReview");
+  if (step === "agent") return t("wizard.warnings.next");
+  if (step === "warnings") return t("wizard.agent.nextReview");
   return "Next";
 }

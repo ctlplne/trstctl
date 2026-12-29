@@ -115,7 +115,8 @@
                 "listSwitchingWaves",
                 "getSwitchingWave",
                 "resumeSwitchingWave",
-                "rollbackSwitchingWave"
+                "rollbackSwitchingWave",
+                "getCertificateReport"
             ],
             "api_na": "",
             "cli_surface": [
@@ -142,7 +143,8 @@
                 "switching waves list",
                 "switching waves get",
                 "switching waves resume",
-                "switching waves rollback"
+                "switching waves rollback",
+                "certificates report"
             ],
             "cli_na": "",
             "facet_evidence": {
@@ -403,7 +405,10 @@
                 "claimDiscoveryFinding",
                 "createDiscoverySchedule",
                 "createDiscoverySegment",
+                "listDiscoverySegments",
                 "createDiscoverySource",
+                "updateDiscoverySource",
+                "deleteDiscoverySource",
                 "dismissDiscoveryFinding",
                 "resolveDiscoveryFinding",
                 "removeDistrustedRoot",
@@ -441,9 +446,12 @@
             "api_na": "",
             "cli_surface": [
                 "discovery segments create",
+                "discovery segments list",
                 "discovery capabilities",
                 "discovery plans preview",
                 "discovery sources create",
+                "discovery sources update",
+                "discovery sources delete",
                 "discovery sources list",
                 "discovery sources preflight",
                 "discovery schedules create",
@@ -806,6 +814,7 @@
                 "createEnrollmentToken",
                 "revokeAgentCertificate",
                 "offboardAgent",
+                "endAgentJob",
                 "grantAgentRoles",
                 "listDiscoveryFindings",
                 "getGraph",
@@ -818,6 +827,7 @@
                 "agents enroll-token",
                 "agents revoke-cert",
                 "agents offboard",
+                "agents end-job",
                 "agents roles grant",
                 "discovery findings list",
                 "graph nodes"
@@ -2033,7 +2043,15 @@
                 "listDiscoveryFindings",
                 "listAPITokens",
                 "createAPIToken",
-                "revokeAPIToken"
+                "revokeAPIToken",
+                "listOwnAPIKeys",
+                "createOwnAPIKey",
+                "revokeOwnAPIKey",
+                "getPersonalAccessKeys",
+                "setPersonalAccessKeys",
+                "getSignInChecks",
+                "setSignInChecks",
+                "testSignInCheck"
             ],
             "api_na": "",
             "cli_surface": [
@@ -2047,7 +2065,15 @@
                 "discovery findings list",
                 "access tokens list",
                 "access tokens create",
-                "access tokens revoke"
+                "access tokens revoke",
+                "access my-keys list",
+                "access my-keys create",
+                "access my-keys revoke",
+                "access my-keys rule",
+                "access my-keys set-rule",
+                "access sign-in-checks show",
+                "access sign-in-checks set",
+                "access sign-in-checks test"
             ],
             "cli_na": "",
             "facet_evidence": {
@@ -3237,7 +3263,7 @@
             "priority": 51,
             "served_state": "served",
             "backend_status": "served-cbom-scan-and-inventory",
-            "current_frontend_mapping": "served three-step CBOM scope/review/scan/recovery workflow and standalone core PQC migration campaigns are operated from /posture; the effect-free server plan normalizes exact targets and states read/write ceilings before execution, while campaigns remain useful without a licence and the Enterprise engine is an optional execution handoff",
+            "current_frontend_mapping": "served three-step CBOM scope/review/scan/recovery workflow and standalone core PQC migration campaigns are operated from /posture; the effect-free server plan normalizes exact targets and states read/write ceilings before execution, while campaigns remain useful without a licence and hand over to the automated migration, which is part of the core too",
             "target_gui_mapping": "CBOM UI showing algorithms, key sizes, TLS versions, weak crypto, PQC posture, source host/service, and policy violations.",
             "acceptance_test": "internal/server/cbom_served_test.go proves effect-free preview, invalid-scope refusal, normalized bounded execution, real TLS/host inspection, event-backed inventory, and migration posture; web/src/__tests__/accept/WIRE-03.test.tsx proves review-first execution plus preview/execution recovery; internal/server/pqc_migration_campaign_served_test.go proves tenant-scoped manual campaign closure and offline-verifiable signed evidence.",
             "source_docs": [
@@ -3286,10 +3312,53 @@
                 "getPQCMigrationCampaignEvidence",
                 "getCryptoRiskReport",
                 "exportCryptoRiskReport",
-                "runWeakKeyAudit"
+                "runWeakKeyAudit",
+                "listEstateShares",
+                "listEstateShareFetches",
+                "confirmEstateShare",
+                "previewEstateCard",
+                "createEstateShare",
+                "endEstateShare",
+                "exportEstateShare",
+                "listEstateInstallations",
+                "registerEstateInstallation",
+                "removeEstateInstallation",
+                "importEstateBundle",
+                "collectEstateInstallation",
+                "getEstatePicture",
+                "listEstateItems",
+                "listEstateConflicts",
+                "decideEstateConflict",
+                "getEstateProgress",
+                "exportEstate",
+                "getEstateEvidence",
+                "setEstateViewer",
+                "listEstateViewers"
             ],
             "api_na": "",
             "cli_surface": [
+                "estate shares list",
+                "estate shares fetches",
+                "estate shares confirm",
+                "estate installations preview",
+                "estate shares create",
+                "estate shares end",
+                "estate shares export",
+                "estate installations list",
+                "estate installations register",
+                "estate installations remove",
+                "estate installations import",
+                "estate installations collect",
+                "estate picture",
+                "estate items",
+                "estate conflicts list",
+                "estate conflicts decide",
+                "estate progress",
+                "estate export",
+                "estate evidence",
+                "estate viewers list",
+                "estate viewers set",
+                "estate verify-evidence",
                 "cbom preview",
                 "cbom scan",
                 "cbom assets",
@@ -3326,7 +3395,7 @@
                     "evidence": [
                         "server.Build wires api.WithCBOM, mounting effect-free POST /api/v1/cbom/scans/preview, bounded POST /api/v1/cbom/scans, and GET /api/v1/cbom/assets on the served handler.",
                         "internal/server/cbom.go uses one normalized plan for preview and execution, invokes tlssource/hostsource through a four-worker/64-queue cbom.Scanner, caps per-source findings, and persists observations only after cbom.asset.observed is appended.",
-                        "Core campaign routes stay mounted without a licence and track manual or external remediation through signed closure; automated execution is explicitly unavailable by edition.",
+                        "Campaign routes track manual or external remediation through signed closure; automated execution is a separate core workflow. Neither needs a license.",
                         "served_state=served",
                         "backend_status=served-cbom-scan-and-inventory"
                     ],
@@ -3637,6 +3706,7 @@
                 "issueExternalCA",
                 "getKubernetesCSRSupport",
                 "getKubernetesCertManagerRequests",
+                "getKubernetesCertificates",
                 "getKubernetesTrustBundleDistribution",
                 "startKubernetesTrustRollout",
                 "listKubernetesTrustRollouts",
@@ -3649,6 +3719,7 @@
                 "listADCSDecisions",
                 "listExternalCAHeldIssues",
                 "resumeExternalCAHeldIssue",
+                "checkExternalCA",
                 "listADCSPendingRequests"
             ],
             "api_na": "",
@@ -3665,6 +3736,7 @@
                 "identities issuance-result",
                 "issuance-requests preview",
                 "identities approve",
+                "external-cas check",
                 "external-cas list",
                 "external-cas issue",
                 "external-cas adcs-requests ask",
@@ -3675,6 +3747,7 @@
                 "external-cas adcs-requests",
                 "kubernetes csr",
                 "kubernetes cert-manager-requests",
+                "kubernetes certificates",
                 "kubernetes trust-bundles",
                 "kubernetes trust-rollouts start",
                 "kubernetes trust-rollouts list",
@@ -4056,6 +4129,7 @@
                 "previewCACeremony",
                 "createCACeremony",
                 "getCACeremony",
+                "listCACeremonies",
                 "approveCACeremony",
                 "cancelCACeremony",
                 "listCADiscoveryInventory",
@@ -4069,6 +4143,7 @@
                 "createOfflineIntermediateCSR",
                 "importOfflineIntermediateCA",
                 "issueIntermediateCAFromCSR",
+                "listCASignedIntermediates",
                 "listCAUpstreamStandingApprovals",
                 "grantCAUpstreamStandingApproval",
                 "revokeCAUpstreamStandingApproval",
@@ -4078,6 +4153,7 @@
                 "rotateCAAuthority",
                 "rekeyCAAuthority",
                 "revokeCAAuthority",
+                "publishCALastCRL",
                 "prepareCAKeyImport",
                 "importCAKey",
                 "crossSignCAAuthority",
@@ -4103,13 +4179,15 @@
                 "getMigrationRun",
                 "pauseMigrationRun",
                 "resumeMigrationRun",
-                "rollbackMigrationRun"
+                "rollbackMigrationRun",
+                "endMigrationRun"
             ],
             "api_na": "",
             "cli_surface": [
                 "ca ceremonies preview",
                 "ca ceremonies start",
                 "ca ceremonies get",
+                "ca ceremonies list",
                 "ca ceremonies approve",
                 "ca ceremonies cancel",
                 "ca discovery list",
@@ -4123,6 +4201,7 @@
                 "ca authorities offline-intermediate-csr",
                 "ca authorities import-offline-intermediate",
                 "ca authorities issue-intermediate-csr",
+                "ca authorities signed",
                 "ca authorities standing-approvals list",
                 "ca authorities standing-approvals grant",
                 "ca authorities standing-approvals revoke",
@@ -4130,6 +4209,7 @@
                 "ca authorities rotate",
                 "ca authorities rekey",
                 "ca authorities revoke",
+                "ca authorities last-crl",
                 "ca authorities key-offer",
                 "ca authorities wrap-key",
                 "ca authorities import-key",
@@ -4158,7 +4238,8 @@
                 "migrations show",
                 "migrations pause",
                 "migrations resume",
-                "migrations rollback"
+                "migrations rollback",
+                "migrations end"
             ],
             "cli_na": "",
             "facet_evidence": {
@@ -4507,7 +4588,8 @@
                 "restoreProfileVersion",
                 "listProfileEditApprovals",
                 "getProfileEditApproval",
-                "approveProfileEdit"
+                "approveProfileEdit",
+                "denyProfileEdit"
             ],
             "api_na": "",
             "cli_surface": [
@@ -4519,7 +4601,8 @@
                 "profiles restore",
                 "profiles approvals list",
                 "profiles approvals get",
-                "profiles approvals approve"
+                "profiles approvals approve",
+                "profiles approvals deny"
             ],
             "cli_na": "",
             "facet_evidence": {
@@ -4781,11 +4864,13 @@
             "status": "closed",
             "notes": "F46 is closed by literal operator surfaces, not route-only inference: authenticated lifecycle:read callers use GET /api/v1/acme/ari/posture, trstctl-cli acme ari posture, or the Protocols ARI posture panel. TestServedLifecycleSchedulerUsesARIWindowForRenewal proves the returned suggested window is the one consumed by the durable scheduler run and proves a tenant-B token cannot read tenant-A certificate identifiers or rotation evidence.",
             "api_surface": [
-                "getACMEARIPosture"
+                "getACMEARIPosture",
+                "refreshACMEARI"
             ],
             "api_na": "",
             "cli_surface": [
-                "acme ari posture"
+                "acme ari posture",
+                "acme ari refresh"
             ],
             "cli_na": "",
             "facet_evidence": {
@@ -5068,7 +5153,12 @@
                 "listRevocationHealth",
                 "probeRevocationHealth",
                 "listRevocationRelayWaits",
-                "listRevocationCaches"
+                "listRevocationCaches",
+                "listRevocationNotices",
+                "closeIdentities",
+                "handOverIdentities",
+                "takeBackIdentities",
+                "listHandedOverIdentities"
             ],
             "api_na": "",
             "cli_surface": [
@@ -5088,7 +5178,12 @@
                 "identities compromise-preview",
                 "identities compromise",
                 "identities compromise-status",
-                "identities compromise-retry"
+                "identities compromise-retry",
+                "certificates revocation-notices",
+                "identities close",
+                "identities hand-over",
+                "identities take-back",
+                "identities handed-over"
             ],
             "cli_na": "",
             "facet_evidence": {
@@ -5157,7 +5252,8 @@
                         "CLI command: revocation rogue-certificates",
                         "CLI command: identities compromise-preview",
                         "CLI command: identities compromise",
-                        "CLI command: identities compromise-status"
+                        "CLI command: identities compromise-status",
+                        "CLI command: certificates revocation-notices"
                     ],
                     "refs": [
                         "internal/cli/command.go",
@@ -5175,7 +5271,8 @@
                         "OpenAPI operationId: submitCertificateTransparency",
                         "OpenAPI operationId: listRogueCertificates",
                         "OpenAPI operationId: listRevocationHealth",
-                        "OpenAPI operationId: listRevocationCaches"
+                        "OpenAPI operationId: listRevocationCaches",
+                        "OpenAPI operationId: listRevocationNotices"
                     ],
                     "refs": [
                         "internal/api/testdata/openapi.golden.json",
@@ -5456,13 +5553,14 @@
                 "internal/server/managedkeys_seam_test.go",
                 "internal/server/managedkeys_pkcs11_served_test.go",
                 "internal/kms",
+                "ee/kms",
                 "internal/crypto/backend.go",
-                "internal/kms/pkcs11/pkcs11_lifecycle.go",
-                "internal/kms/azurekv/azurekv_lifecycle.go",
-                "internal/kms/gcpkms/gcpkms_lifecycle.go",
-                "internal/kms/pkcs11/session_cgo.go",
-                "internal/kms/pkcs11/session_nocgo.go",
-                "internal/kms/pkcs11/softhsm_real_test.go",
+                "ee/kms/pkcs11/pkcs11_lifecycle.go",
+                "ee/kms/azurekv/azurekv_lifecycle.go",
+                "ee/kms/gcpkms/gcpkms_lifecycle.go",
+                "ee/kms/pkcs11/session_cgo.go",
+                "ee/kms/pkcs11/session_nocgo.go",
+                "ee/kms/pkcs11/softhsm_real_test.go",
                 "ee/managedkeys/signerwiring/wiring.go",
                 "internal/signing/managedkeys.go",
                 "internal/server/dod_managed_key_runtime_test.go",
@@ -5475,7 +5573,7 @@
             ],
             "source_frontend": [
                 "web/src/pages/CAHierarchy.tsx",
-                "web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx",
+                "ee/web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx",
                 "web/src/pages/Platform.tsx",
                 "web/src/__tests__/ca_hierarchy.test.tsx"
             ],
@@ -5522,7 +5620,7 @@
                         "internal/server/managedkeys.go",
                         "ee/managedkeys/config.go",
                         "internal/config/config.go",
-                        "internal/kms/pkcs11/pkcs11_lifecycle.go",
+                        "ee/kms/pkcs11/pkcs11_lifecycle.go",
                         "internal/api/editions.go",
                         "internal/crypto/fips.go",
                         "internal/server/server.go"
@@ -5534,14 +5632,14 @@
                 "ui": {
                     "evidence": [
                         "current_frontend_mapping: /ca-hierarchy?tab=custody serves six providers with startup requirements, effect-free preview, generation, lifecycle actions, and a dated signature proof of provider custody",
-                        "web/src/__tests__/ca_hierarchy.test.tsx proves the ready journey and a deliberately disabled/unattached oracle that must keep generation locked",
+                        "ee/web/src/__tests__/managed_key_custody.test.tsx proves the ready journey and a deliberately disabled/unattached oracle that must keep generation locked",
                         "target_gui_mapping: delivered for the operator lifecycle; dedicated continuous device-health history is separately deferred as an observability enhancement"
                     ],
                     "refs": [
                         "web/src/lib/navigation.ts",
                         "web/src/App.tsx",
                         "web/src/pages/CAHierarchy.tsx",
-                        "web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx",
+                        "ee/web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx",
                         "web/src/pages/Platform.tsx"
                     ]
                 },
@@ -5586,9 +5684,9 @@
                         "internal/server/managedkeys_seam_test.go",
                         "internal/server/managedkeys_pkcs11_served_test.go",
                         "internal/api/editions_test.go",
-                        "internal/kms/pkcs11/pkcs11_test.go",
-                        "internal/kms/pkcs11/softhsm_container_test.go",
-                        "internal/kms/pkcs11/session_cgo.go",
+                        "ee/kms/pkcs11/pkcs11_test.go",
+                        "ee/kms/pkcs11/softhsm_container_test.go",
+                        "ee/kms/pkcs11/session_cgo.go",
                         "internal/featureparity/feature_facet_coverage_test.go",
                         "web/src/__tests__/route_parity.test.ts",
                         "web/src/__tests__/feature_coverage.test.tsx"
@@ -5699,7 +5797,7 @@
                         "status": "complete",
                         "evidence": [
                             "GET /api/v1/managed-keys/custody returns the configured provider, lifecycle attachment, exact blockers, and secret-free environment-variable/file-reference requirements for all six providers.",
-                            "web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx"
+                            "ee/web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx"
                         ]
                     },
                     "preview": {
@@ -8032,10 +8130,14 @@
             ],
             "status": "closed",
             "notes": "Closed by route-level feature-map evidence. Test evidence: web/src/__tests__/feature_coverage.test.tsx renders all 78 backlog rows, all 16 domains, non-certificate disclosure rows, and focused search; web/src/__tests__/auth_and_dashboards.test.tsx proves the customer shell redirects removed internal routes without exposing token storage. Verification evidence: npm --prefix web run typecheck, npm --prefix web run test, npm --prefix web run build, and git diff --check passed after implementation.",
-            "api_surface": [],
-            "api_na": "N/A: served through protocol-specific endpoints/configuration, not the /api/v1 OpenAPI contract.",
-            "cli_surface": [],
-            "cli_na": "N/A: served through protocol-specific endpoints/configuration, not the trstctl CLI command table.",
+            "api_surface": [
+                "getSCEPIssuer"
+            ],
+            "api_na": "",
+            "cli_surface": [
+                "protocols scep issuer"
+            ],
+            "cli_na": "",
             "facet_evidence": {
                 "served": {
                     "evidence": [
@@ -8060,10 +8162,22 @@
                     ]
                 },
                 "cli": {
-                    "na": "N/A: served through protocol-specific endpoints/configuration, not the trstctl CLI command table."
+                    "evidence": [
+                        "CLI command: protocols scep issuer"
+                    ],
+                    "refs": [
+                        "internal/cli/command.go",
+                        "internal/cli/cli_test.go"
+                    ]
                 },
                 "api": {
-                    "na": "N/A: served through protocol-specific endpoints/configuration, not the /api/v1 OpenAPI contract."
+                    "evidence": [
+                        "OpenAPI operationId: getSCEPIssuer"
+                    ],
+                    "refs": [
+                        "internal/api/openapi.go",
+                        "internal/api/scep_issuer_test.go"
+                    ]
                 },
                 "test": {
                     "evidence": [
@@ -8102,12 +8216,15 @@
                 "rbac": {
                     "evidence": [
                         "protocol authz manifest maps scep route/RPC patterns to an explicit public protocol rationale, tenant mapping, principal mapping, and admin enablement authority.",
-                        "scep is served outside the /api/v1 OpenAPI contract and carries an explicit protocol credential/public rationale instead of a fake REST RBAC claim."
+                        "scep is served outside the /api/v1 OpenAPI contract and carries an explicit protocol credential/public rationale instead of a fake REST RBAC claim.",
+                        "The API feature authz manifest maps getSCEPIssuer to certs:read; it names the CA behind SCEP and cannot authorize an enrollment."
                     ],
                     "refs": [
                         "internal/server/protocol_authz.go",
                         "internal/server/protocol_authz_test.go",
-                        "internal/server/protocols_served_enroll_test.go"
+                        "internal/server/protocols_served_enroll_test.go",
+                        "internal/api/scep_issuer_test.go",
+                        "internal/api/feature_authz_test.go"
                     ]
                 },
                 "audit": {
@@ -8247,7 +8364,7 @@
             "phase": "P1",
             "priority": 25,
             "served_state": "conditional",
-            "backend_status": "conditional: complete served /cmp p10cr PKIMessage workflow when protocols.cmp.enabled, its tenant binding, sealed RA transport identity, client-protection trust anchors, issuing profile, event/idempotency spine, isolated signer, and bounded protocol pool are ready. POST /api/v1/protocols/cmp/qualification reads those exact in-memory gates with zero writes, network calls, signer calls, or enrollment material; protected stock OpenSSL enrollment remains the external wire oracle, records certificate.recorded, and all missing prerequisites fail closed; typed CMP refusals persist as bounded tenant diagnostics.",
+            "backend_status": "conditional: complete served /cmp p10cr PKIMessage workflow when protocols.cmp.enabled, its tenant binding, sealed RA transport identity, client-protection trust anchors, issuing profile, event/idempotency spine, isolated signer, and bounded protocol pool are ready. POST /api/v1/protocols/cmp/qualification checks the mounted service and active tenant profile without writes, external calls, signer calls or enrollment material; protected stock OpenSSL enrollment remains the external wire oracle, records certificate.recorded, and all missing prerequisites fail closed; typed CMP refusals persist as bounded tenant diagnostics.",
             "current_frontend_mapping": "operate: Protocols at /protocols now previews four plain-language CMP readiness groups, runs the authenticated effect-free server qualification, shows exact gates and recovery, preserves recent tenant CMP refusal receipts, and hands off a copy-safe complete OpenSSL p10cr command for real enrollment.",
             "target_gui_mapping": "Roadmap residual: an optional dedicated CMP admin console for advanced trust-anchor/profile editing and redacted transcript drill-down beyond this complete operator workflow; it is not required to configure, qualify, enroll, observe, repair, retry, or automate CMP.",
             "acceptance_test": "Served GA acceptance is TestServedCMPEndToEnd and TestServedCMPOpenSSLClientP10CREnrollment on the assembled handler, TestCMPQualificationIsTenantScopedEffectFreeAndExact, CMP typed-diagnostic tests, CLI/API parity, web/src/__tests__/cmp_qualification.test.ts transport isolation, and web/src/__tests__/protocols.test.tsx preview/run/observe/recover coverage. Roadmap residual is the optional advanced CMP admin console beyond this complete workflow.",
@@ -8262,7 +8379,7 @@
                 "web/src/pages/protocols/CMPOperatorPanel.tsx"
             ],
             "status": "closed",
-            "notes": "F55 closure adds one product-owned qualification contract without turning the browser into a CMP client. The read-only POST is authenticated, tenant-scoped, and assembled from live in-memory state; it cannot issue, sign, persist, contact a network target, or handle client credentials. Real p10cr execution remains a stock OpenSSL interoperability proof. Every server refusal now emits a closed, conservative CMP diagnosis: known protection, identity-binding, or local-capacity branches name a repair; ambiguous parser, enroller, signer, persistence, or encoding failures remain unknown instead of guessing. The Protocols console renders preview, exact result, recovery, bounded receipts, and the full protected OpenSSL command. Focused Go and web tests prove the effect boundary, transport shape, no-secret result, retry journey, and diagnostics.",
+            "notes": "F55 closure adds one product-owned qualification contract without turning the browser into a CMP client. The authenticated, read-only POST checks the tenant's live mount and current certificate profile. It cannot issue, sign, persist, contact an external target or handle client credentials. Real p10cr execution remains a stock OpenSSL interoperability proof. Every server refusal now emits a closed, conservative CMP diagnosis: known protection, identity binding, renewal origin, profile, approval and capacity refusals name a repair; ambiguous parser, enroller, signer, persistence, or encoding failures remain unknown instead of guessing. The Protocols console renders preview, exact result, recovery, bounded receipts, and the full protected OpenSSL command. Focused Go and web tests prove the effect boundary, transport shape, no-secret result, retry journey, and diagnostics.",
             "api_surface": [
                 "qualifyCMP"
             ],
@@ -9158,6 +9275,7 @@
             "notes": "Closed by route-level feature-map evidence. Test evidence: web/src/__tests__/feature_coverage.test.tsx renders all 78 backlog rows, all 16 domains, non-certificate disclosure rows, and focused search; web/src/__tests__/auth_and_dashboards.test.tsx proves the customer shell redirects removed internal routes without exposing token storage. Verification evidence: npm --prefix web run typecheck, npm --prefix web run test, npm --prefix web run build, and git diff --check passed after implementation.",
             "api_surface": [
                 "qualifySPIFFE",
+                "listSPIFFEHosts",
                 "publishSPIFFEUpstreamJWTKey",
                 "listSPIFFEUpstreamJWTKeys",
                 "revokeSPIFFEUpstreamJWTKey"
@@ -9165,6 +9283,7 @@
             "api_na": "",
             "cli_surface": [
                 "protocols spiffe qualify",
+                "protocols spiffe hosts",
                 "spiffe upstream-jwt-keys publish",
                 "spiffe upstream-jwt-keys list",
                 "spiffe upstream-jwt-keys revoke"
@@ -9195,6 +9314,7 @@
                 "cli": {
                     "evidence": [
                         "CLI command: protocols spiffe qualify",
+                        "CLI command: protocols spiffe hosts",
                         "The read-only command sends no body or Idempotency-Key and returns the same bounded posture as the console."
                     ],
                     "refs": [
@@ -9205,6 +9325,7 @@
                 "api": {
                     "evidence": [
                         "OpenAPI operationId: qualifySPIFFE",
+                        "OpenAPI operationId: listSPIFFEHosts",
                         "POST /api/v1/protocols/spiffe/qualification is authenticated with certs:read, tenant-scoped, and explicitly effect-free."
                     ],
                     "refs": [
@@ -9248,6 +9369,7 @@
                 "rbac": {
                     "evidence": [
                         "protocol authz manifest maps SPIFFE RPC patterns to an explicit workload credential rationale, tenant mapping, principal mapping, and admin enablement authority.",
+                        "The API feature authz manifest maps listSPIFFEHosts to certs:read; it names host agents and public certificate facts of the authenticated tenant only.",
                         "The API feature authz manifest maps qualifySPIFFE to certs:read; the route resolves tenant identity only from authenticated context and cannot mint or return an SVID."
                     ],
                     "refs": [
@@ -9725,6 +9847,7 @@
                 "listWorkloadAttesterTrustSources",
                 "getWorkloadAttesterTrustSource",
                 "updateWorkloadAttesterTrustSource",
+                "testWorkloadAttesterTrustSource",
                 "rotateWorkloadAttesterTrustSource",
                 "revokeWorkloadAttesterTrustSource",
                 "deleteWorkloadAttesterTrustSource",
@@ -9742,6 +9865,7 @@
                 "workloads attester-trust-sources list",
                 "workloads attester-trust-sources get",
                 "workloads attester-trust-sources update",
+                "workloads attester-trust-sources test",
                 "workloads attester-trust-sources rotate",
                 "workloads attester-trust-sources revoke",
                 "workloads attester-trust-sources delete",
@@ -10363,13 +10487,22 @@
                 "web/src/pages/workloads/BrokerPlanReview.tsx"
             ],
             "status": "closed",
-            "notes": "Closed by route-level feature-map evidence. Test evidence: web/src/__tests__/feature_coverage.test.tsx renders all 78 backlog rows, all 16 domains, non-certificate disclosure rows, and focused search; web/src/__tests__/auth_and_dashboards.test.tsx proves the customer shell redirects removed internal routes without exposing token storage. Verification evidence: npm --prefix web run typecheck, npm --prefix web run test, npm --prefix web run build, and git diff --check passed after implementation. B-7 lets the broker's single-hop path carry an AGID-05 task envelope: the request accepts task_envelope_base64 and the response returns the bound task_envelope_digest. Verification is the licensed gate (requester signature over canonical bytes against an operator-provisioned trust store the caller cannot inject into, plus expiry); an envelope supplied to a build with no gate is REFUSED rather than downgraded to an unscoped credential. Covered by TestBrokerTaskEnvelopeGate* (ee) and TestBrokerRefusesTaskEnvelopeWithoutLicensedGate (core).",
+            "notes": "Closed by route-level feature-map evidence. Test evidence: web/src/__tests__/feature_coverage.test.tsx renders all 78 backlog rows, all 16 domains, non-certificate disclosure rows, and focused search; web/src/__tests__/auth_and_dashboards.test.tsx proves the customer shell redirects removed internal routes without exposing token storage. Verification evidence: npm --prefix web run typecheck, npm --prefix web run test, npm --prefix web run build, and git diff --check passed after implementation. B-7 lets the broker's single-hop path carry an AGID-05 task envelope: the request accepts task_envelope_base64 and the response returns the bound task_envelope_digest. Verification is the task gate (requester signature over canonical bytes against an operator-provisioned trust store the caller cannot inject into, plus expiry); an envelope supplied to a build with no gate is REFUSED rather than downgraded to an unscoped credential. Covered by TestBrokerTaskEnvelopeGate* (ee) and TestBrokerRefusesTaskEnvelopeWithoutLicensedGate (core).",
             "api_surface": [
                 "previewBrokerAgentIdentity",
                 "listBrokerAgentIdentities",
                 "getBrokerAgentIdentity",
                 "issueBrokerAgentIdentity",
                 "revokeBrokerAgentIdentity",
+                "listBrokerAgents",
+                "registerBrokerAgent",
+                "releaseBrokerAgent",
+                "previewBrokerAgentWithdrawal",
+                "withdrawBrokerAgent",
+                "listWorkloadIdentities",
+                "previewWorkloadIdentityRevocation",
+                "revokeWorkloadIdentity",
+                "releaseWorkloadIdentity",
                 "registerAgentDelegationRootAnchor",
                 "listAgentDelegationRootAnchors",
                 "registerAgentDelegationAttestor",
@@ -10379,6 +10512,7 @@
                 "revokeAgentDelegation",
                 "getAgentDelegationChain",
                 "getAgentDelegationCredential",
+                "checkAgentDelegationCall",
                 "getAgentDelegationCredentialStatus",
                 "getAgentDelegationIssuingCA",
                 "getRevocationIncompleteJobs",
@@ -10392,11 +10526,24 @@
                 "broker agent-identities get",
                 "broker agent-identities issue",
                 "broker agent-identities revoke",
+                "broker agents list",
+                "broker agents register",
+                "broker agents release",
+                "broker agents preview-withdrawal",
+                "broker agents withdraw",
+                "workloads identities list",
+                "workloads identities preview-revocation",
+                "workloads identities revoke",
+                "workloads identities release",
                 "agent-delegation roots register",
                 "agent-delegation roots list",
                 "agent-delegation attestors register",
                 "agent-delegation attestors list",
+                "agent-delegation build",
                 "agent-delegation issue",
+                "agent-delegation verify",
+                "agent-delegation check-call",
+                "agent-delegation issuance wait",
                 "agent-delegation issuance get",
                 "agent-delegation revoke",
                 "agent-delegation chain get",
@@ -10568,7 +10715,7 @@
                 "dependencies": [
                     "Issuance: configured broker, enabled tenant attestation trust, scope policy, trust domain and isolated signer-backed CA.",
                     "History: certs:read and the shared certificate projection; broker issuance may be disabled independently.",
-                    "Optional task envelope: attached licensed verification gate; absence refuses the envelope rather than dropping its restriction."
+                    "Optional task envelope: attached verification gate; absence refuses the envelope rather than dropping its restriction."
                 ],
                 "side_effects": "mixed",
                 "secret_data_handling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
@@ -11600,6 +11747,19 @@
                 "transitionIdentity",
                 "createEndpointBinding",
                 "previewEndpointBinding",
+                "previewEndpointBindingBatch",
+                "listIssuerMoveSites",
+                "previewIssuerMove",
+                "startIssuerMove",
+                "listIssuerMoves",
+                "getIssuerMove",
+                "continueIssuerMove",
+                "rollbackIssuerMove",
+                "getIssuerMoveLeftovers",
+                "revokeIssuerMoveLeftovers",
+                "listHostFileChanges",
+                "putBackHostFile",
+                "releaseHostFile",
                 "getLifecycleAutomationPlan",
                 "getValidityReadiness",
                 "exportValidityReadiness",
@@ -11627,6 +11787,19 @@
                 "identities transition",
                 "audit events",
                 "lifecycle endpoint-bindings preview",
+                "lifecycle endpoint-bindings batch-preview",
+                "lifecycle issuer-moves sites",
+                "lifecycle issuer-moves preview",
+                "lifecycle issuer-moves start",
+                "lifecycle issuer-moves list",
+                "lifecycle issuer-moves get",
+                "lifecycle issuer-moves continue",
+                "lifecycle issuer-moves rollback",
+                "lifecycle issuer-moves leftovers",
+                "lifecycle issuer-moves revoke-leftovers",
+                "hosts files list",
+                "hosts files put-back",
+                "hosts files release",
                 "lifecycle endpoint-bindings create",
                 "lifecycle automation-plan",
                 "certificates validity-readiness",
@@ -12181,7 +12354,7 @@
                     "/posture"
                 ],
                 "permission_authority": "internal/api route registry and feature authorization manifest",
-                "edition": "core_with_licensed_extensions",
+                "edition": "core",
                 "dependencies": [],
                 "side_effects": "mixed",
                 "secret_data_handling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
@@ -12244,7 +12417,7 @@
                             "internal/server/crypto_agility_served_test.go",
                             "The served crypto-agility test proves unsupported profile algorithms are rejected and classical labels are accepted through the internal crypto boundary.",
                             "internal/pqcmigration",
-                            "Licensed migration tests prove re-issuance and rollback behind the editions boundary.",
+                            "Migration tests prove re-issuance and rollback.",
                             "A live run proves exact g138 API and native CLI agreement, independent saved-row readback, stable IDs, idempotent replay, controlled restart, and post-restart persistence.",
                             "A live browser run proves the live served verification copy, exact saved IDs and migration targets, desktop/mobile rendering, zero console errors, and strict HTTPS persistence after browser cleanup."
                         ]
@@ -12283,10 +12456,10 @@
             "phase": "P2",
             "priority": 68,
             "served_state": "partial",
-            "backend_status": "partial: core campaign ownership/readiness/disposition/signed closure is served standalone; automated fleet planning/start/progress/rollback attaches from ee/ when licensed",
-            "current_frontend_mapping": "served split on Posture at /posture: PQCCampaigns is the standalone core ownership/evidence workflow; PQCMigrationWorkflow is the licence-aware fleet plan/start/progress/rollback workflow",
-            "target_gui_mapping": "Keep the useful standalone core campaign workflow and the licensed fleet-execution workflow visibly separate on Posture.",
-            "acceptance_test": "TestPQCMigrationCampaignServedManualClosureSignedEvidence proves manual or external work can close with signed evidence in core; TestPQCMigrationCampaignTenantIsolation proves the campaign path is tenant-scoped; internal/pqcmigration tests prove licensed planning, execution, progress, and rollback.",
+            "backend_status": "partial: campaign ownership/readiness/disposition/signed closure and automated fleet planning/start/progress/rollback are served by the core without a license",
+            "current_frontend_mapping": "served split on Posture at /posture: PQCCampaigns is the ownership/evidence workflow; PQCMigrationWorkflow is the fleet plan/start/progress/rollback workflow",
+            "target_gui_mapping": "Keep the campaign workflow and the fleet-execution workflow visibly separate on Posture.",
+            "acceptance_test": "TestPQCMigrationCampaignServedManualClosureSignedEvidence proves manual or external work can close with signed evidence in core; TestPQCMigrationCampaignTenantIsolation proves the campaign path is tenant-scoped; internal/pqcmigration tests prove planning, execution, progress, and rollback.",
             "source_docs": [
                 "docs/features/lifecycle-and-pqc.md",
                 "docs/cli.md",
@@ -12310,7 +12483,7 @@
                 "web/src/__tests__/posture.test.tsx"
             ],
             "status": "closed",
-            "notes": "Owner edition decision: campaign seeing, ownership, assignment, readiness, manual or external disposition, and signed closure evidence are CORE and remain genuinely useful without a licence; automated fleet execution remains EE. Community can find, own, track, and prove closure over core CBOM findings by any execution means. The separate licence-aware workflow may plan/start/read/rollback fleet execution only when internal/pqcmigration is attached.",
+            "notes": "Owner edition decision: campaign seeing, ownership, assignment, readiness, manual or external disposition, and signed closure evidence and automated fleet execution are core and need no license. Findings can be found, owned, tracked and closed by any execution means.",
             "api_surface": [
                 "startPQCMigrationCampaign",
                 "listPQCMigrationCampaigns",
@@ -12343,10 +12516,10 @@
                 "served": {
                     "evidence": [
                         "Core serves tenant-scoped PQC campaigns for owner, deadline, wave, readiness, manual or external finding disposition, and signed closure evidence over core CBOM findings.",
-                        "The core campaign remains useful without a licence and never requires the EE engine to record operator work or prove closure.",
-                        "internal/pqcmigration attaches planPQCMigration, startPQCMigration, getPQCMigrationProgress, and rollbackPQCMigration only when licensed; the core-only dependency graph links zero ee/ packages.",
+                        "A campaign never requires the automated engine to record operator work or prove closure.",
+                        "cmd/trstctl/attach_families.go attaches planPQCMigration, startPQCMigration, getPQCMigrationProgress, and rollbackPQCMigration from internal/pqcmigration in every build; no license is asked.",
                         "served_state=partial",
-                        "backend_status=partial: core campaign ownership/readiness/disposition/signed closure is served standalone; automated fleet planning/start/progress/rollback attaches from ee/ when licensed"
+                        "backend_status=partial: campaign ownership/readiness/disposition/signed closure and automated fleet planning/start/progress/rollback are served by the core without a license"
                     ],
                     "refs": [
                         "internal/api/pqc_migration_campaign.go",
@@ -12366,7 +12539,7 @@
                 "ui": {
                     "evidence": [
                         "Posture at /posture mounts PQCCampaigns for the core create/list/detail/readiness/disposition/close/export workflow.",
-                        "The same page mounts PQCMigrationWorkflow for licensed plan/start/status/rollback and honestly says fleet execution is unavailable when the edition does not attach it."
+                        "The same page mounts PQCMigrationWorkflow for plan/start/status/rollback."
                     ],
                     "refs": [
                         "web/src/pages/Posture.tsx",
@@ -12379,7 +12552,7 @@
                 "cli": {
                     "evidence": [
                         "Core CLI serves pqc campaigns create, list, get, update, readiness, disposition, close, and evidence against the eight core campaign operations.",
-                        "Separate migration plan/start/status/rollback entries are thin HTTP-client commands for attach-time licensed routes; they carry no core execution engine and receive 404 when EE is not attached."
+                        "Separate migration plan/start/status/rollback entries are thin HTTP-client commands; the server executes."
                     ],
                     "refs": [
                         "internal/cli/command.go",
@@ -12406,8 +12579,8 @@
                     "evidence": [
                         "TestPQCMigrationCampaignServedManualClosureSignedEvidence proves a core campaign can track manually performed work and close with independently verifiable signed evidence.",
                         "TestPQCMigrationCampaignTenantIsolation and TestPQCMigrationCampaignConcurrentCloseSerializesSignedEvidence prove tenant isolation and serialized closure.",
-                        "pqc_campaigns.test.tsx proves the core operator workflow; posture.test.tsx proves the licence-aware execution plan/start/status/rollback workflow and honest Community degradation.",
-                        "internal/pqcmigration tests prove the licensed engine plans from CBOM findings, queues execution through the outbox, reports progress, and rolls back.",
+                        "pqc_campaigns.test.tsx proves the core operator workflow; posture.test.tsx proves the execution plan/start/status/rollback workflow.",
+                        "internal/pqcmigration tests prove that the engine plans from CBOM findings, queues execution through the outbox, reports progress, and rolls back.",
                         "FeatureFacetCoverage enforces served/UI/CLI/API/test/docs/RBAC/audit/telemetry/a11y/i18n cells for this row.",
                         "Route parity and feature coverage tests keep feature evidence tied to registered customer routes."
                     ],
@@ -12423,8 +12596,8 @@
                 },
                 "docs": {
                     "evidence": [
-                        "docs/features/lifecycle-and-pqc.md separates core campaign tracking/evidence from licensed automated fleet execution.",
-                        "docs/cli.md lists all eight core campaign verbs and the separate licensed migration client workflow.",
+                        "docs/features/lifecycle-and-pqc.md separates campaign tracking/evidence from automated fleet execution.",
+                        "docs/cli.md lists all eight campaign verbs and the separate migration client workflow.",
                         "docs/web-console.md and docs/limitations.md document the Posture edition boundary and honest Community behavior."
                     ],
                     "refs": [
@@ -12450,7 +12623,7 @@
                 "audit": {
                     "evidence": [
                         "Core campaign mutations append pqc.migration_campaign.started, pqc.migration_campaign.updated, pqc.migration_campaign.finding_dispositioned, and pqc.migration_campaign.closed; closure carries signer-produced JWS and public JWKS evidence.",
-                        "Licensed execution appends licensed_crypto.migration.started, licensed_crypto.migration.asset_completed, licensed_crypto.migration.rollback_completed, and protocol.issued."
+                        "Automated execution appends licensed_crypto.migration.started, licensed_crypto.migration.asset_completed, licensed_crypto.migration.rollback_completed, and protocol.issued."
                     ],
                     "refs": [
                         "internal/projections/projections.go",
@@ -12462,7 +12635,7 @@
                 "telemetry": {
                     "evidence": [
                         "Core campaign HTTP operations are covered by normalized request metrics and tracing without tenant or finding labels.",
-                        "Licensed plan/start/progress/rollback calls ObserveFeature for pqc_migration inside the EE route bundle."
+                        "Plan/start/progress/rollback call ObserveFeature for pqc_migration."
                     ],
                     "refs": [
                         "internal/observ/middleware.go",
@@ -12472,7 +12645,7 @@
                 },
                 "a11y": {
                     "evidence": [
-                        "feature-specific a11y receipt: Posture exposes semantic, keyboard-reachable core campaign forms and the separate licence-aware migration workflow; the registered route is rendered under axe by feature_a11y_receipts.test.tsx."
+                        "feature-specific a11y receipt: Posture exposes semantic, keyboard-reachable campaign forms and the separate migration workflow; the registered route is rendered under axe by feature_a11y_receipts.test.tsx."
                     ],
                     "refs": [
                         "web/src/__tests__/feature_a11y_receipts.test.tsx",
@@ -12485,7 +12658,7 @@
                 },
                 "i18n": {
                     "evidence": [
-                        "Core campaign and licensed migration labels, edition-unavailable copy, loading/error states, and action text live in the typed English message and runtime catalogs with npm run i18n:check coverage."
+                        "Campaign and migration labels, loading/error states, and action text live in the typed English message and runtime catalogs with npm run i18n:check coverage."
                     ],
                     "refs": [
                         "web/src/i18n/messages.ts",
@@ -12509,7 +12682,7 @@
                     "/posture"
                 ],
                 "permission_authority": "internal/api route registry and feature authorization manifest",
-                "edition": "core_with_licensed_extensions",
+                "edition": "core",
                 "dependencies": [
                     "One or more lifecycle or console stages remain incomplete and are shown in the stage ledger."
                 ],
@@ -12620,16 +12793,34 @@
                 "internal/connector/localops.go",
                 "internal/agent/relay/hostexec.go",
                 "internal/agent/relay/loop.go",
+                "internal/agent/relay/installation_check.go",
+                "internal/api/installation_check.go",
                 "internal/events/privacy_event_catalog.go"
             ],
             "source_frontend": [
                 "web/src/pages/Connectors.tsx",
+                "web/src/components/certs/InstallationCheckPanel.tsx",
                 "web/src/lib/api.ts"
             ],
             "status": "closed",
             "notes": "F7 is a complete review-first connector vertical slice. The served target test route performs either a target-vantage zero-write dry-run on the exact enrolled host or relay, or labels a local-only validation honestly; it never sends credential bytes during preview. Deployment remains event-sourced and outbox-driven, refuses keyless identities that cannot supply deployable key material, and records the execution vantage in metadata-only receipts. Supported rollback requires explicit review, selects the exact encrypted predecessor ledger entry, queues work only to the agent that owns it, restores certificate and key mode atomically, and verifies the restored target independently; unsupported rollback fails without a success-shaped receipt. connector.rollback.requested is admitted by the closed production privacy vocabulary without exposing payload material. The Connectors console explains preview, execution, verification, and recovery in operator language and contains its evidence ledger on 390 px viewports. Exact g188 evidence proves an Apache preview/deploy/renew/rollback lifecycle, independent TLS fingerprints, restored predecessor bytes and key match, native CLI parity, revoked-token refusal, unsupported-rollback refusal, no unexpected authenticated browser errors or 5xx responses, and desktop/phone usability.",
             "api_surface": [
                 "listConnectorCatalog",
+                "listOrderedRollouts",
+                "previewOrderedRollout",
+                "createOrderedRollout",
+                "getOrderedRollout",
+                "updateOrderedRollout",
+                "endOrderedRollout",
+                "listOrderedRolloutRuns",
+                "startOrderedRolloutRun",
+                "getOrderedRolloutRun",
+                "getOrderedRolloutRunRecord",
+                "retryOrderedRolloutRun",
+                "leaveOutOrderedRolloutUnit",
+                "takeBackOrderedRolloutRun",
+                "pauseOrderedRolloutRun",
+                "resumeOrderedRolloutRun",
                 "createConnectorTarget",
                 "listConnectorTargets",
                 "getConnectorTarget",
@@ -12640,6 +12831,11 @@
                 "deployConnectorTarget",
                 "rollbackConnectorTarget",
                 "cancelConnectorTargetWork",
+                "allowSoftwareKey",
+                "listApplianceHSMSupport",
+                "listApplianceHSMKeys",
+                "markApplianceHSMKeyRemoved",
+                "withdrawSoftwareKey",
                 "previewEndpointContainment",
                 "containEndpoint",
                 "requestEndpointRecoveryCheck",
@@ -12653,8 +12849,12 @@
                 "readKeyCompromise",
                 "retryKeyCompromiseEffect",
                 "bindIdentityConnectorTarget",
+                "previewInstallationCheck",
+                "requestInstallationCheck",
+                "getInstallationCheck",
                 "listConnectorDeliveries",
                 "getConnectorDelivery",
+                "retryHostDelivery",
                 "listOutboxCircuits",
                 "listEndpointVerifications",
                 "getEndpointVerification",
@@ -12669,10 +12869,27 @@
                 "getEnrollmentDiagnosticsSupportAddendum",
                 "proveEnrollmentDiagnosticFixed",
                 "getDRPosture",
-                "getUpgradePreflight"
+                "getUpgradePreflight",
+                "getRestoreNotice",
+                "acknowledgeRestoreNotice"
             ],
             "api_na": "",
             "cli_surface": [
+                "ordered-rollouts list",
+                "ordered-rollouts preview",
+                "ordered-rollouts create",
+                "ordered-rollouts show",
+                "ordered-rollouts change",
+                "ordered-rollouts end",
+                "ordered-rollouts runs",
+                "ordered-rollouts run",
+                "ordered-rollouts run-show",
+                "ordered-rollouts run-record",
+                "ordered-rollouts retry",
+                "ordered-rollouts leave-out",
+                "ordered-rollouts take-back",
+                "ordered-rollouts pause",
+                "ordered-rollouts resume",
                 "connectors catalog",
                 "connector target list",
                 "connector target get",
@@ -12681,10 +12898,18 @@
                 "connector target update",
                 "connector target delete",
                 "connector target bind",
+                "connector target installation-preview",
+                "connector target installation-check",
+                "connector target installation-status",
                 "connector target test",
                 "connector target deploy",
                 "connector target rollback",
                 "connector target cancel",
+                "connector target allow-software-key",
+                "connector target withdraw-software-key",
+                "appliance-hsm support",
+                "appliance-hsm keys list",
+                "appliance-hsm keys mark-removed",
                 "connector target contain-preview",
                 "connector target contain",
                 "connector target recovery-check",
@@ -12699,6 +12924,7 @@
                 "identities compromise-retry",
                 "connectors deliveries list",
                 "connectors deliveries get",
+                "connectors deliveries retry",
                 "connectors outbox-circuits",
                 "endpoints verifications",
                 "endpoints verifications get",
@@ -12712,7 +12938,10 @@
                 "enrollment diagnostics support-addendum",
                 "enrollment diagnostics prove-fixed",
                 "platform dr-posture",
-                "platform upgrade-preflight"
+                "platform upgrade-preflight",
+                "platform restore-notice",
+                "platform restore-notice acknowledge",
+                "revocation compare"
             ],
             "cli_na": "",
             "facet_evidence": {
@@ -12955,6 +13184,7 @@
                             "OpenAPI operationId: bindIdentityConnectorTarget",
                             "OpenAPI operationId: listConnectorDeliveries",
                             "OpenAPI operationId: getConnectorDelivery",
+                            "OpenAPI operationId: retryHostDelivery",
                             "OpenAPI operationId: listOutboxCircuits",
                             "OpenAPI operationId: listEndpointVerifications",
                             "OpenAPI operationId: getEndpointVerification",
@@ -12964,6 +13194,8 @@
                             "OpenAPI operationId: proveEnrollmentDiagnosticFixed",
                             "OpenAPI operationId: getDRPosture",
                             "OpenAPI operationId: getUpgradePreflight",
+                            "OpenAPI operationId: getRestoreNotice",
+                            "OpenAPI operationId: acknowledgeRestoreNotice",
                             "CLI command: connectors catalog",
                             "CLI command: connector target list",
                             "CLI command: connector target get",
@@ -12976,6 +13208,7 @@
                             "CLI command: connector target rollback",
                             "CLI command: connectors deliveries list",
                             "CLI command: connectors deliveries get",
+                            "CLI command: connectors deliveries retry",
                             "CLI command: connectors outbox-circuits",
                             "CLI command: endpoints verifications",
                             "CLI command: endpoints verifications get",
@@ -12984,7 +13217,10 @@
                             "CLI command: enrollment diagnostics support-addendum",
                             "CLI command: enrollment diagnostics prove-fixed",
                             "CLI command: platform dr-posture",
-                            "CLI command: platform upgrade-preflight"
+                            "CLI command: platform upgrade-preflight",
+                            "CLI command: platform restore-notice",
+                            "CLI command: platform restore-notice acknowledge",
+                            "CLI command: revocation compare"
                         ]
                     }
                 },
@@ -13344,11 +13580,19 @@
                 "getCodeSigningKeyCertificate",
                 "attachCodeSigningKeyCertificate",
                 "detachCodeSigningKeyCertificate",
+                "listCodeSigningKeys",
+                "createCodeSigningKey",
+                "exchangeCodeSigningKey",
+                "disableCodeSigningKey",
+                "enableCodeSigningKey",
                 "createCodeSigningKeyCSR",
+                "issueCodeSigningKeyCertificate",
                 "getCodeSigningRekorBundle"
             ],
             "api_na": "",
             "cli_surface": [
+                "code-signing keys create",
+                "code-signing keys exchange",
                 "code-signing identities",
                 "code-signing keyless",
                 "code-signing keyless-preview",
@@ -13357,7 +13601,11 @@
                 "code-signing keys certificate",
                 "code-signing keys attach-certificate",
                 "code-signing keys detach-certificate",
+                "code-signing keys list",
+                "code-signing keys disable",
+                "code-signing keys enable",
                 "code-signing keys csr",
+                "code-signing keys issue-certificate",
                 "code-signing rekor-bundle"
             ],
             "cli_na": "",
@@ -13883,7 +14131,7 @@
             "priority": 72,
             "served_state": "conditional",
             "backend_status": "conditional: the Core remediation spine and connector.right_size external entitlement mutation are production-served when bound to an operator-configured tenant/connector endpoint",
-            "current_frontend_mapping": "conditional: licensed Incidents at /incidents exposes compromise execution, revoke/rotate evidence, response dispatch, owner recommendations, right-size delivered/failed receipts, and audit bundles; Discovery exposes metadata-only compromise and OAuth-grant findings",
+            "current_frontend_mapping": "conditional: Incidents at /incidents exposes compromise execution, revoke/rotate evidence, response dispatch, owner recommendations, right-size delivered/failed receipts, and audit bundles; Discovery exposes metadata-only compromise and OAuth-grant findings",
             "target_gui_mapping": "Incident workflow UI for compromised credential intake, blast-radius preview, remediation plan, reissue-before-revoke order, approvals, and evidence bundle.",
             "acceptance_test": "API tests exercise Core incident/remediation and discovery spines; the connector.right_size DoD proof enters through the served playbook route, replays idempotently, performs the external entitlement mutation, reads effective scopes back, and exposes the delivered receipt.",
             "source_docs": [
@@ -13918,10 +14166,17 @@
                 "executeIncident",
                 "dispatchResponseIntegrations",
                 "createServiceNowTicket",
+                "closeServiceNowTicket",
+                "listTickets",
+                "closeTicket",
                 "listIncidentExecutions",
                 "getIncidentExecution",
                 "closeIncidentExecution",
                 "getIncidentClosure",
+                "listIncidentRecords",
+                "declareIncidentRecord",
+                "getIncidentRecord",
+                "closeIncidentRecord",
                 "listOwnerRemediationActions",
                 "acceptOwnerRemediationAction",
                 "listRemediationPlaybooks",
@@ -13939,10 +14194,17 @@
                 "incidents executions execute",
                 "incidents response-integrations dispatch",
                 "itsm servicenow tickets create",
+                "itsm servicenow tickets close",
                 "incidents executions list",
                 "incidents executions get",
                 "incidents executions close",
+                "itsm tickets list",
+                "itsm tickets close",
                 "incidents executions closure",
+                "incidents list",
+                "incidents open",
+                "incidents show",
+                "incidents close",
                 "incidents outbox-reconciliation-conflicts list",
                 "remediation owner-actions list",
                 "remediation owner-actions accept",
@@ -14000,7 +14262,7 @@
                 },
                 "ui": {
                     "evidence": [
-                        "current_frontend_mapping: conditional licensed Incidents workflow with served compromise evidence, response dispatch, right-size external mutation receipts, and metadata-only Discovery compromise/OAuth-grant findings",
+                        "current_frontend_mapping: conditional Incidents workflow with served compromise evidence, response dispatch, right-size external mutation receipts, and metadata-only Discovery compromise/OAuth-grant findings",
                         "target_gui_mapping: Incident workflow UI for compromised credential intake, blast-radius preview, remediation plan, reissue-before-revoke order, approvals, and evidence bundle.",
                         "Incidents at /incidents renders CAP-REM-02 owner self-remediation actions and accepts an action through the served API."
                     ],
@@ -14154,7 +14416,7 @@
                     "/incidents"
                 ],
                 "permission_authority": "internal/api route registry and feature authorization manifest",
-                "edition": "core_with_licensed_extensions",
+                "edition": "core",
                 "dependencies": [
                     "Configuration, deployment, or edition prerequisite is named by the served capability evidence."
                 ],
@@ -14281,6 +14543,9 @@
                 "/api/v1/incidents/fleet-reissuance-runs/{id}/pause",
                 "/api/v1/incidents/fleet-reissuance-runs/{id}/resume",
                 "/api/v1/incidents/fleet-reissuance-runs/{id}/rollback",
+                "/api/v1/incidents/fleet-reissuance-runs/{id}/take-back",
+                "/api/v1/incidents/fleet-reissuance-runs/{id}/remove-anchors",
+                "/api/v1/incidents/fleet-reissuance-runs/{id}/revoke-replaced",
                 "/api/v1/incidents/fleet-reissuance-runs/{id}/evidence",
                 "internal/api/incident_fleet_reissuance.go",
                 "internal/server/incident_fleet_reissuance_served_test.go"
@@ -14300,6 +14565,9 @@
                 "pauseFleetReissuance",
                 "resumeFleetReissuance",
                 "rollbackFleetReissuance",
+                "takeBackFleetReissuance",
+                "removeFleetReissuanceAnchors",
+                "revokeReplacedFleetReissuance",
                 "exportFleetReissuanceEvidence",
                 "saveRehearsalScenario",
                 "listRehearsalScenarios",
@@ -14318,6 +14586,9 @@
                 "incidents fleet-reissuance pause",
                 "incidents fleet-reissuance resume",
                 "incidents fleet-reissuance rollback",
+                "incidents fleet-reissuance take-back",
+                "incidents fleet-reissuance remove-anchors",
+                "incidents fleet-reissuance revoke-replaced",
                 "incidents fleet-reissuance evidence",
                 "rehearsals scenarios save",
                 "rehearsals scenarios list",
@@ -14361,6 +14632,9 @@
                         "CLI command: incidents fleet-reissuance pause",
                         "CLI command: incidents fleet-reissuance resume",
                         "CLI command: incidents fleet-reissuance rollback",
+                        "CLI command: incidents fleet-reissuance take-back",
+                        "CLI command: incidents fleet-reissuance remove-anchors",
+                        "CLI command: incidents fleet-reissuance revoke-replaced",
                         "CLI command: incidents fleet-reissuance evidence"
                     ],
                     "refs": [
@@ -14377,6 +14651,9 @@
                         "OpenAPI operationId: pauseFleetReissuance",
                         "OpenAPI operationId: resumeFleetReissuance",
                         "OpenAPI operationId: rollbackFleetReissuance",
+                        "OpenAPI operationId: takeBackFleetReissuance",
+                        "OpenAPI operationId: removeFleetReissuanceAnchors",
+                        "OpenAPI operationId: revokeReplacedFleetReissuance",
                         "OpenAPI operationId: exportFleetReissuanceEvidence"
                     ],
                     "refs": [
@@ -14555,6 +14832,9 @@
                             "OpenAPI operationId: pauseFleetReissuance",
                             "OpenAPI operationId: resumeFleetReissuance",
                             "OpenAPI operationId: rollbackFleetReissuance",
+                            "OpenAPI operationId: takeBackFleetReissuance",
+                            "OpenAPI operationId: removeFleetReissuanceAnchors",
+                            "OpenAPI operationId: revokeReplacedFleetReissuance",
                             "OpenAPI operationId: exportFleetReissuanceEvidence",
                             "CLI command: incidents fleet-reissuance start",
                             "CLI command: incidents fleet-reissuance list",
@@ -14562,6 +14842,9 @@
                             "CLI command: incidents fleet-reissuance pause",
                             "CLI command: incidents fleet-reissuance resume",
                             "CLI command: incidents fleet-reissuance rollback",
+                            "CLI command: incidents fleet-reissuance take-back",
+                            "CLI command: incidents fleet-reissuance remove-anchors",
+                            "CLI command: incidents fleet-reissuance revoke-replaced",
                             "CLI command: incidents fleet-reissuance evidence"
                         ]
                     }
@@ -14599,6 +14882,7 @@
                 "/api/v1/approval-requests",
                 "/api/v1/approval-requests/{id}/approvals",
                 "/api/v1/approval-requests/{id}/denials",
+                "/api/v1/approval-requests/{id}/withdrawals",
                 "/api/v1/identities/{id}/approvals",
                 "/api/v1/ephemeral",
                 "/api/v1/ephemeral/{id}/approvals",
@@ -14651,6 +14935,7 @@
                 "listApprovalRequests",
                 "approveApprovalRequest",
                 "denyApprovalRequest",
+                "withdrawApprovalRequest",
                 "getSlackApp",
                 "startSlackInstall",
                 "listSlackChannels",
@@ -14666,6 +14951,8 @@
                 "requestPAMSession",
                 "issueAccessAttestationChallenge",
                 "getPAMRequestProgress",
+                "listPAMOwnRequests",
+                "withdrawPAMRequest",
                 "openPAMSession",
                 "listPAMSessions",
                 "getPAMSession",
@@ -14680,6 +14967,7 @@
                 "terminatePAMSession",
                 "listPAMTargets",
                 "registerPAMTarget",
+                "updatePAMTarget",
                 "getPAMTarget",
                 "disablePAMTarget",
                 "checkPAMTargetHealth",
@@ -14694,6 +14982,23 @@
                 "openPAMEmergencyCheckout",
                 "listPAMSignIns",
                 "searchPAMRecordings",
+                "listPAMCases",
+                "openPAMCase",
+                "getPAMCase",
+                "setPAMCasePerson",
+                "linkPAMCaseSession",
+                "unlinkPAMCaseSession",
+                "addPAMCaseEvidence",
+                "getPAMCaseTimeline",
+                "addPAMCaseLine",
+                "listPAMCaseNotes",
+                "addPAMCaseNote",
+                "holdPAMCaseRecordings",
+                "releasePAMCaseHolds",
+                "submitPAMCase",
+                "reviewPAMCase",
+                "reopenPAMCase",
+                "exportPAMCase",
                 "listPAMAccountFlags",
                 "scanPAMAccountFlags",
                 "requestPAMAccountAction",
@@ -14705,6 +15010,7 @@
                 "listPAMEmergencyGrants",
                 "reviewPAMEmergencyGrant",
                 "openPAMTerminal",
+                "listPAMTerminals",
                 "readPAMTerminalOutput",
                 "writePAMTerminalInput",
                 "resizePAMTerminal",
@@ -14781,6 +15087,7 @@
                 "approval-requests list",
                 "approval-requests approve",
                 "approval-requests deny",
+                "approval-requests withdraw",
                 "integrations slack status",
                 "integrations slack install",
                 "integrations slack channels",
@@ -14799,6 +15106,8 @@
                 "access attestation-challenge",
                 "access sessions request",
                 "access sessions request-status",
+                "access sessions requests",
+                "access sessions withdraw",
                 "access sessions open",
                 "access sessions list",
                 "access sessions get",
@@ -14809,9 +15118,11 @@
                 "access sessions recording-frames",
                 "access sessions recording-index",
                 "access sessions recording-export",
+                "access sessions verify-recording",
                 "access sessions recording-hold",
                 "access sessions recording-release",
                 "access sessions terminal-open",
+                "access sessions terminal-list",
                 "access sessions terminal-output",
                 "access sessions terminal-input",
                 "access sessions terminal-resize",
@@ -14821,6 +15132,7 @@
                 "access agent",
                 "access targets list",
                 "access targets register",
+                "access targets update",
                 "access targets get",
                 "access targets disable",
                 "access targets health-check",
@@ -14855,6 +15167,24 @@
                 "access emergency checkout",
                 "access signins list",
                 "access recordings search",
+                "access cases list",
+                "access cases open",
+                "access cases get",
+                "access cases people",
+                "access cases sessions add",
+                "access cases sessions remove",
+                "access cases evidence add",
+                "access cases timeline",
+                "access cases lines add",
+                "access cases notes list",
+                "access cases notes add",
+                "access cases hold",
+                "access cases release",
+                "access cases submit",
+                "access cases review",
+                "access cases reopen",
+                "access cases export",
+                "access cases verify-export",
                 "access account-flags list",
                 "access account-flags scan",
                 "access account-flags propose",
@@ -14941,6 +15271,7 @@
                         "CLI command: approval-requests list",
                         "CLI command: approval-requests approve",
                         "CLI command: approval-requests deny",
+                        "CLI command: approval-requests withdraw",
                         "CLI command: identities approve",
                         "CLI command: identities transition",
                         "CLI command: ephemeral issue",
@@ -14963,12 +15294,15 @@
                         "OpenAPI operationId: listApprovalRequests",
                         "OpenAPI operationId: approveApprovalRequest",
                         "OpenAPI operationId: denyApprovalRequest",
+                        "OpenAPI operationId: withdrawApprovalRequest",
                         "OpenAPI operationId: approveIdentityAction",
                         "OpenAPI operationId: transitionIdentity",
                         "OpenAPI operationId: issueEphemeralCredential",
                         "OpenAPI operationId: approveEphemeralCredential",
                         "OpenAPI operationId: requestPAMSession",
                         "OpenAPI operationId: getPAMRequestProgress",
+                        "OpenAPI operationId: listPAMOwnRequests",
+                        "OpenAPI operationId: withdrawPAMRequest",
                         "OpenAPI operationId: openPAMSession",
                         "OpenAPI operationId: listPAMSessions",
                         "OpenAPI operationId: getPAMSession",
@@ -15167,12 +15501,15 @@
                             "OpenAPI operationId: listApprovalRequests",
                             "OpenAPI operationId: approveApprovalRequest",
                             "OpenAPI operationId: denyApprovalRequest",
+                            "OpenAPI operationId: withdrawApprovalRequest",
                             "OpenAPI operationId: approveIdentityAction",
                             "OpenAPI operationId: transitionIdentity",
                             "OpenAPI operationId: issueEphemeralCredential",
                             "OpenAPI operationId: approveEphemeralCredential",
                             "OpenAPI operationId: requestPAMSession",
                             "OpenAPI operationId: getPAMRequestProgress",
+                            "OpenAPI operationId: listPAMOwnRequests",
+                            "OpenAPI operationId: withdrawPAMRequest",
                             "OpenAPI operationId: openPAMSession",
                             "OpenAPI operationId: listPAMSessions",
                             "OpenAPI operationId: getPAMSession",
@@ -15182,6 +15519,7 @@
                             "CLI command: approval-requests list",
                             "CLI command: approval-requests approve",
                             "CLI command: approval-requests deny",
+                            "CLI command: approval-requests withdraw",
                             "CLI command: identities approve",
                             "CLI command: identities approve issue",
                             "CLI command: identities approve rotate",
@@ -15191,6 +15529,8 @@
                             "CLI command: ephemeral approve",
                             "CLI command: access sessions request",
                             "CLI command: access sessions request-status",
+                            "CLI command: access sessions requests",
+                            "CLI command: access sessions withdraw",
                             "CLI command: access sessions open",
                             "CLI command: access sessions list",
                             "CLI command: access sessions get"
@@ -15236,6 +15576,8 @@
                 "startBreakglassIssueCeremony",
                 "issueBreakglass",
                 "listBreakglassIssues",
+                "listBreakglassOfflineCertificates",
+                "requestBreakglassOfflineRevocation",
                 "getBreakglassIssue",
                 "startBreakglassRotationCeremony",
                 "rotateBreakglass",
@@ -15251,6 +15593,8 @@
                 "breakglass issue-ceremony",
                 "breakglass issue",
                 "breakglass issues list",
+                "breakglass offline-certificates",
+                "breakglass revoke-offline-certificate",
                 "breakglass issues get",
                 "breakglass rotation-ceremony",
                 "breakglass rotate",
@@ -15552,6 +15896,7 @@
                 "rotateStaticSecret",
                 "listStaticSecretRotations",
                 "getStaticSecretRotation",
+                "retryStaticSecretRotationRetirement",
                 "createSecretRotationSchedule",
                 "listSecretRotationSchedules",
                 "getSecretRotationSchedule",
@@ -15567,6 +15912,7 @@
                 "secrets rotations run",
                 "secrets rotations list",
                 "secrets rotations get",
+                "secrets rotations retire",
                 "secrets rotation-schedules create",
                 "secrets rotation-schedules list",
                 "secrets rotation-schedules get",
@@ -17408,7 +17754,7 @@
             "phase": "P2",
             "priority": 78,
             "served_state": "conditional",
-            "backend_status": "conditional: the served Transit API and CLI expose tenant-bound metadata, complete key-version history, sealed startup-restore posture, create/rotate/encrypt/decrypt/rewrap/HMAC/sign/verify, and filtered immutable audit proof; the optional licensed KMIP mTLS listener truthfully reports its tenant-bound AES-256 SymmetricKey Create/Get/Locate/Revoke/Destroy appliance profile and live listener state",
+            "backend_status": "conditional: the served Transit API and CLI expose tenant-bound metadata, complete key-version history, sealed startup-restore posture, create/rotate/encrypt/decrypt/rewrap/HMAC/sign/verify, and filtered immutable audit proof; the optional KMIP mTLS listener truthfully reports its tenant-bound AES-256 SymmetricKey Create/Get/Locate/Revoke/Destroy appliance profile and live listener state",
             "current_frontend_mapping": "complete conditional journey: Secrets at /secrets/engines lists non-secret Transit key and complete version metadata; shows sealed startup-restore and tenant-bound KMIP posture; creates and rotates purpose-locked AEAD/HMAC/signing keys; encrypts, decrypts, rewraps, HMACs, signs, and verifies; renders Transit-filtered immutable audit receipts; and provides an explicit no-automatic-retry recovery proof without rendering held key material",
             "target_gui_mapping": "No GA frontend residual: the conditional console journey covers safe key setup, automatic sealed restore, effect-free runtime proof, execute, observe, failed-operation recovery, signature verification, complete version metadata, filtered audit receipts, KMIP posture, and equivalent API/CLI automation without rendering held key material.",
             "acceptance_test": "Vitest proves a blank console can create and rotate purpose-locked Transit keys, encrypt/decrypt/HMAC/sign, verify a real signature, show complete version metadata, filter immutable Transit audit receipts, render sealed-restore and KMIP posture, and recover from an uncertain operation without automatically retrying it; served tests prove tenant isolation, restart restore, metadata-only versions and posture, every Transit operation, and the corresponding KMIP wire operations.",
@@ -17475,7 +17821,7 @@
                         "served Transit API mounted at /api/v1/transit for safe key and complete version metadata, effect-free restore/KMIP posture, key create/rotate, encrypt/decrypt, rewrap, HMAC, sign, and verify",
                         "served KMIP mTLS listener handles AES-256 SymmetricKey Create/Get/Locate/Revoke/Destroy over bounded TTLV frames",
                         "served_state=conditional",
-                        "backend_status=conditional: Transit is served when configured; the licensed tenant-bound KMIP appliance listener is optional and reports its honest runtime state"
+                        "backend_status=conditional: Transit is served when configured; the tenant-bound KMIP appliance listener is optional and reports its honest runtime state"
                     ],
                     "refs": [
                         "internal/api/transit.go",
@@ -17630,7 +17976,7 @@
                 }
             },
             "ga_served_scope": "out_of_ga",
-            "ga_scope_reason": "Residual GA conditions are configured sealed persistence for restart-safe Transit use plus the licensed Enterprise implementation and mTLS trust configuration for the tenant-bound KMIP appliance listener.",
+            "ga_scope_reason": "Residual GA conditions are configured sealed persistence for restart-safe Transit use plus mTLS trust configuration for the tenant-bound KMIP appliance listener.",
             "dod_capabilities": [
                 "secrets_residuals"
             ],
@@ -17766,6 +18112,8 @@
                 "issuePKISecret",
                 "recoverPKISecretLeaf",
                 "recoverManagedCALeaf",
+                "takeBackCertificates",
+                "revokeCASerial",
                 "recoverCertificateDER"
             ],
             "api_na": "",
@@ -17774,6 +18122,8 @@
                 "secrets pki",
                 "certificates inventory-pki-secret",
                 "certificates inventory-managed-ca",
+                "certificates take-back",
+                "ca authorities revoke-serial",
                 "certificates recover-der"
             ],
             "cli_na": "",
@@ -18103,6 +18453,9 @@
                 "previewSecretScopedSync",
                 "applySecretScopedSync",
                 "setSecretScopedSyncMode",
+                "listCloudFootprint",
+                "previewCloudRemoval",
+                "removeCloudCopy",
                 "reportSecretDelivery",
                 "listSecretDeliveries",
                 "getKubernetesSecretOperator",
@@ -18125,6 +18478,9 @@
                 "secrets scoped-syncs preview",
                 "secrets scoped-syncs apply",
                 "secrets scoped-syncs mode",
+                "cloud-footprint list",
+                "cloud-footprint preview",
+                "cloud-footprint remove",
                 "secrets deliveries report",
                 "secrets deliveries list",
                 "secrets syncs workload-identities create",
@@ -19068,13 +19424,21 @@
                 "issuePKISecret",
                 "listOwnershipAttribution",
                 "assignOwnership",
+                "getOwnerResponsibility",
+                "answerOwnerRole",
+                "askOwnerRoles",
+                "listOwnerRoleRequests",
+                "getExpiryCoverage",
+                "changeExpiryCoverage",
                 "attestOwner",
                 "listOwnershipExceptions",
                 "grantOwnershipException",
                 "revokeOwnershipException",
                 "dryRunPolicy",
+                "tryPolicyOnPastRequests",
                 "createPolicyVersion",
                 "listPolicyVersions",
+                "getPolicyVersion",
                 "activatePolicyVersion",
                 "rollbackPolicyVersion",
                 "listNHIPolicyCompliance",
@@ -19084,7 +19448,37 @@
                 "decideAccessChangeRequest",
                 "planChangeSet",
                 "applyChangeSet",
-                "draftChangeSet"
+                "draftChangeSet",
+                "getPolicyOffer",
+                "previewPolicyRelease",
+                "listPolicyReleases",
+                "createPolicyRelease",
+                "getPolicyRelease",
+                "publishPolicyRelease",
+                "listPolicySites",
+                "enrollPolicySite",
+                "getPolicySiteCard",
+                "removePolicySite",
+                "submitPolicyReport",
+                "listPolicyRollouts",
+                "startPolicyRollout",
+                "advancePolicyRollout",
+                "pausePolicyRollout",
+                "resumePolicyRollout",
+                "leaveOutPolicySite",
+                "takeBackPolicyRollout",
+                "listPolicyCenters",
+                "acceptPolicyCenter",
+                "setPolicyCenterKinds",
+                "endPolicyCenter",
+                "importPolicyOffer",
+                "checkPolicyCenter",
+                "exportPolicyReport",
+                "applyPolicyRelease",
+                "refusePolicyRelease",
+                "listPolicyExemptions",
+                "createPolicyExemption",
+                "closePolicyExemption"
             ],
             "api_na": "",
             "cli_surface": [
@@ -19102,13 +19496,21 @@
                 "secrets pki",
                 "owners attribution",
                 "owners assign",
+                "owners responsibility",
+                "owners respond",
+                "owners ask",
+                "owners requests",
+                "owners expiry-coverage show",
+                "owners expiry-coverage set",
                 "owners attest",
                 "owners exceptions list",
                 "owners exceptions grant",
                 "owners exceptions revoke",
                 "policy dry-run",
+                "policy try-past",
                 "policy versions create",
                 "policy versions list",
+                "policy versions get",
                 "policy versions activate",
                 "policy versions rollback",
                 "nhi policy compliance",
@@ -19118,7 +19520,37 @@
                 "access requests decide",
                 "changes plan",
                 "changes apply",
-                "changes draft"
+                "changes draft",
+                "policy-fleet releases list",
+                "policy-fleet releases get",
+                "policy-fleet releases create",
+                "policy-fleet releases publish",
+                "policy-fleet sites list",
+                "policy-fleet sites add",
+                "policy-fleet sites card",
+                "policy-fleet sites remove",
+                "policy-fleet offer",
+                "policy-fleet receive-report",
+                "policy-fleet rollouts list",
+                "policy-fleet rollouts start",
+                "policy-fleet rollouts advance",
+                "policy-fleet rollouts pause",
+                "policy-fleet rollouts resume",
+                "policy-fleet rollouts leave-out",
+                "policy-fleet rollouts take-back",
+                "policy-fleet centers list",
+                "policy-fleet centers accept",
+                "policy-fleet centers kinds",
+                "policy-fleet centers end",
+                "policy-fleet centers import",
+                "policy-fleet centers check",
+                "policy-fleet centers report",
+                "policy-fleet centers preview",
+                "policy-fleet centers apply",
+                "policy-fleet centers refuse",
+                "policy-fleet exemptions list",
+                "policy-fleet exemptions create",
+                "policy-fleet exemptions close"
             ],
             "cli_na": "",
             "facet_evidence": {
@@ -19430,6 +19862,12 @@
                             "OpenAPI operationId: issuePKISecret",
                             "OpenAPI operationId: listOwnershipAttribution",
                             "OpenAPI operationId: assignOwnership",
+                            "OpenAPI operationId: getOwnerResponsibility",
+                            "OpenAPI operationId: answerOwnerRole",
+                            "OpenAPI operationId: askOwnerRoles",
+                            "OpenAPI operationId: listOwnerRoleRequests",
+                            "OpenAPI operationId: getExpiryCoverage",
+                            "OpenAPI operationId: changeExpiryCoverage",
                             "OpenAPI operationId: attestOwner",
                             "OpenAPI operationId: listOwnershipExceptions",
                             "OpenAPI operationId: grantOwnershipException",
@@ -19458,6 +19896,12 @@
                             "CLI command: secrets pki",
                             "CLI command: owners attribution",
                             "CLI command: owners assign",
+                            "CLI command: owners responsibility",
+                            "CLI command: owners respond",
+                            "CLI command: owners ask",
+                            "CLI command: owners requests",
+                            "CLI command: owners expiry-coverage show",
+                            "CLI command: owners expiry-coverage set",
                             "CLI command: owners attest",
                             "CLI command: owners exceptions list",
                             "CLI command: owners exceptions grant",
@@ -19528,6 +19972,9 @@
                 "listNotifications",
                 "getNotification",
                 "markNotificationRead",
+                "acceptExpiryNotice",
+                "handOffExpiryNotice",
+                "resolveExpiryNotice",
                 "requeueNotification",
                 "previewNotificationRouting"
             ],
@@ -19548,6 +19995,9 @@
                 "notifications list",
                 "notifications get",
                 "notifications read",
+                "notifications accept",
+                "notifications handoff",
+                "notifications resolve",
                 "notifications requeue",
                 "notifications routing-preview"
             ],
@@ -19660,7 +20110,7 @@
                 },
                 "rbac": {
                     "evidence": [
-                        "feature authz manifest maps api_surface operations to route permissions: listNotificationChannels/getNotificationChannel/listNotificationRoutingPolicies/getNotificationRoutingPolicy/listNotifications/getNotification require notifications:read; createNotificationChannel/updateNotificationChannel/deleteNotificationChannel/testNotificationChannel/createNotificationRoutingPolicy/updateNotificationRoutingPolicy/deleteNotificationRoutingPolicy/markNotificationRead/requeueNotification require notifications:write.",
+                        "feature authz manifest maps api_surface operations to route permissions: listNotificationChannels/getNotificationChannel/listNotificationRoutingPolicies/getNotificationRoutingPolicy/listNotifications/getNotification require notifications:read; createNotificationChannel/updateNotificationChannel/deleteNotificationChannel/testNotificationChannel/createNotificationRoutingPolicy/updateNotificationRoutingPolicy/deleteNotificationRoutingPolicy/markNotificationRead/acceptExpiryNotice/handOffExpiryNotice/resolveExpiryNotice/requeueNotification require notifications:write. Resolving also requires notifications:read, certs:read, identities:read and connectors:read and the original assigned responder.",
                         "notification channel, inbox, and policy read routes require notifications:read; channel lifecycle mutations, channel tests, policy mutations, mark-read, and requeue require notifications:write and Idempotency-Key.",
                         "built-in viewer/mcp/cli/operator roles include the notification read/write split according to their role shape."
                     ],
@@ -19816,6 +20266,9 @@
                             "OpenAPI operationId: listNotifications",
                             "OpenAPI operationId: getNotification",
                             "OpenAPI operationId: markNotificationRead",
+                            "OpenAPI operationId: acceptExpiryNotice",
+                            "OpenAPI operationId: handOffExpiryNotice",
+                            "OpenAPI operationId: resolveExpiryNotice",
                             "OpenAPI operationId: requeueNotification",
                             "OpenAPI operationId: previewNotificationRouting",
                             "CLI command: notifications channels",
@@ -19833,6 +20286,9 @@
                             "CLI command: notifications list",
                             "CLI command: notifications get",
                             "CLI command: notifications read",
+                            "CLI command: notifications accept",
+                            "CLI command: notifications handoff",
+                            "CLI command: notifications resolve",
                             "CLI command: notifications requeue",
                             "CLI command: notifications routing-preview"
                         ]
@@ -19884,6 +20340,7 @@
                 "listComplianceReportSchedules",
                 "pauseComplianceReportSchedule",
                 "resumeComplianceReportSchedule",
+                "runComplianceReportScheduleNow",
                 "listComplianceReportRuns",
                 "getComplianceReportRun",
                 "downloadComplianceReportArtifact",
@@ -19905,7 +20362,23 @@
                 "listPrivacySubjectErasures",
                 "exportPrivacySubject",
                 "getPrivacyCatalog",
-                "getEvidenceReport"
+                "getEvidenceReport",
+                "listAccessCampaigns",
+                "createAccessCampaign",
+                "stopAccessCampaign",
+                "startAccessCampaignRound",
+                "getAccessCampaignRound",
+                "closeAccessCampaignRound",
+                "reassignAccessCampaignItems",
+                "retryAccessCampaignWithdrawal",
+                "getAccessCampaignResult",
+                "listAccessCampaignQueue",
+                "decideAccessCampaignItems",
+                "listAccessDelegations",
+                "createAccessDelegation",
+                "endAccessDelegation",
+                "listAccessExceptions",
+                "answerAccessException"
             ],
             "api_na": "",
             "cli_surface": [
@@ -19917,6 +20390,7 @@
                 "compliance report-schedules list",
                 "compliance report-schedules pause",
                 "compliance report-schedules resume",
+                "compliance report-schedules run",
                 "compliance report-schedules runs",
                 "compliance report-runs get",
                 "compliance report-runs download",
@@ -19927,6 +20401,8 @@
                 "archives legal-holds release",
                 "archives legal-holds list",
                 "compliance report-runs verify",
+                "compliance evidence-pack verify",
+                "access reviews verify-result",
                 "compliance report-signing-key",
                 "reports assurance",
                 "access reviews start",
@@ -19939,7 +20415,24 @@
                 "privacy erasures list",
                 "privacy export",
                 "privacy catalog",
-                "reports evidence"
+                "reports evidence",
+                "access campaigns list",
+                "access campaigns create",
+                "access campaigns stop",
+                "access campaigns start",
+                "access campaigns round",
+                "access campaigns close",
+                "access campaigns reassign",
+                "access campaigns withdraw",
+                "access campaigns result",
+                "access campaigns queue",
+                "access campaigns decide",
+                "access campaigns verify-result",
+                "access delegations list",
+                "access delegations create",
+                "access delegations end",
+                "access exceptions list",
+                "access exceptions answer"
             ],
             "cli_na": "",
             "facet_evidence": {
@@ -20258,7 +20751,7 @@
             "priority": 7,
             "served_state": "served",
             "backend_status": "served",
-            "current_frontend_mapping": "implicit: auth-gated routes and permission errors",
+            "current_frontend_mapping": "operate: People and access at /admin/access adds people, changes their roles and custom roles with a summary of what the change gives, takes and reaches, and removes access.",
             "target_gui_mapping": "Access-control UI for roles, scopes, current principal, denied actions, tenant boundary, and per-feature permission requirements.",
             "acceptance_test": "UI tests permission-gated nav/actions and 403 messages that explain missing scope without leaking tenant data.",
             "source_docs": [
@@ -20286,6 +20779,7 @@
                 "getOIDCMappingStatus",
                 "listMembers",
                 "upsertMember",
+                "updateOwnProfile",
                 "getProviderAccessPolicy",
                 "putProviderAccessPolicy",
                 "listProviderAccessRequests",
@@ -20293,12 +20787,22 @@
                 "consentProviderAccess",
                 "getSingleOperator",
                 "putSingleOperator",
+                "getGovernance",
                 "getProviderPermissions",
+                "getTenantDNSNames",
+                "requestDNSName",
+                "getTenantSignIn",
+                "putTenantSignIn",
+                "switchOnTenantSignIn",
+                "switchOffTenantSignIn",
                 "putProviderPermissions",
+                "endProviderWork",
+                "listProviderWorkChanges",
                 "listUncertainDeliveries",
                 "releaseUncertainDelivery",
                 "changeLocalPassphrase",
                 "getTenantSetupChecklist",
+                "getHomeAttention",
                 "renameTenant",
                 "setSetupGuideCompletion",
                 "confirmSetupKeyBackup",
@@ -20306,6 +20810,8 @@
                 "getTenantLocalSignin",
                 "setTenantLocalSignin",
                 "offboardMember",
+                "listSSOPeople",
+                "endSSOPersonSessions",
                 "listCapabilities",
                 "createAccessBundle",
                 "listAccessBundles",
@@ -20326,6 +20832,7 @@
             ],
             "api_na": "",
             "cli_surface": [
+                "home attention",
                 "owners list",
                 "owners create",
                 "owners import",
@@ -20353,9 +20860,11 @@
                 "agents upgrade-campaign start",
                 "agents upgrade-campaign pause",
                 "agents upgrade-campaign resume",
+                "agents upgrade-campaign cancel",
                 "agents upgrade-ring",
                 "agents upgrade-rings auto",
                 "identities renewal-resume",
+                "identities profile",
                 "brand show",
                 "certificates list",
                 "secrets store put",
@@ -20378,12 +20887,45 @@
                 "tenant local-signin show",
                 "tenant single-operator get",
                 "tenant single-operator set",
+                "tenant governance",
+                "provider customers erasure-receipt",
+                "provider customers overview",
                 "tenant provider-permissions get",
                 "tenant provider-permissions set",
+                "tenant provider-work end",
+                "tenant provider-work changes",
+                "provider customers work-open",
+                "provider customers dns-names list",
+                "provider customers dns-names permit",
+                "provider customers dns-names withdraw",
+                "provider customers list",
+                "provider customers create",
+                "provider customers dns-names check",
+                "provider customers sign-in get",
+                "provider customers sign-in set",
+                "provider customers sign-in switch-on",
+                "provider customers sign-in switch-off",
+                "provider customers administrator show",
+                "provider customers administrator invite",
+                "provider customers administrator withdraw",
+                "provider operators list",
+                "provider operators grant",
+                "provider operators revoke",
+                "tenant sign-in get",
+                "tenant sign-in set",
+                "tenant sign-in switch-on",
+                "tenant sign-in switch-off",
+                "tenant dns-names list",
+                "tenant dns-names request",
+                "provider operators directory-check",
+                "provider operators leave",
                 "uncertain-deliveries list",
                 "uncertain-deliveries release",
                 "access members upsert",
+                "access profile set",
                 "access members offboard",
+                "access members signed-in",
+                "access members end-sessions",
                 "capabilities list",
                 "access bundles list",
                 "access bundles create",
@@ -20437,7 +20979,10 @@
                         "CLI command: access oidc-mapping",
                         "CLI command: access members list",
                         "CLI command: access members upsert",
+                        "CLI command: access profile set",
                         "CLI command: access members offboard",
+                        "CLI command: access members signed-in",
+                        "CLI command: access members end-sessions",
                         "CLI command: capabilities list"
                     ],
                     "refs": [
@@ -20456,6 +21001,7 @@
                         "OpenAPI operationId: getOIDCMappingStatus",
                         "OpenAPI operationId: listMembers",
                         "OpenAPI operationId: upsertMember",
+                        "OpenAPI operationId: updateOwnProfile",
                         "OpenAPI operationId: offboardMember",
                         "OpenAPI operationId: listCapabilities"
                     ],
@@ -20560,7 +21106,7 @@
                 "dependencies": [],
                 "side_effects": "mixed",
                 "secret_data_handling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-                "maturity": "partial_workflow",
+                "maturity": "complete_vertical_slice",
                 "stages": {
                     "discover": {
                         "status": "complete",
@@ -20582,12 +21128,23 @@
                         ]
                     },
                     "preview": {
-                        "status": "missing",
-                        "reason": "No exact, effect-free server preview is linked from this workflow."
+                        "status": "complete",
+                        "evidence": [
+                            "web/src/pages/access/RoleChange.tsx",
+                            "web/src/pages/access/CustomRoleDialog.tsx",
+                            "web/src/pages/AdminAccessJourney.tsx",
+                            "internal/server/access_admin_served_test.go",
+                            "web/src/__tests__/capability_ways.test.tsx"
+                        ]
                     },
                     "execute": {
-                        "status": "missing",
-                        "reason": "No complete console execution path is proved for this capability."
+                        "status": "complete",
+                        "evidence": [
+                            "web/src/pages/AdminAccessJourney.tsx",
+                            "web/src/pages/access/CustomRoleDialog.tsx",
+                            "internal/server/access_admin_served_test.go",
+                            "web/src/__tests__/capability_ways.test.tsx"
+                        ]
                     },
                     "observe": {
                         "status": "complete",
@@ -20596,12 +21153,19 @@
                         ]
                     },
                     "recover": {
-                        "status": "missing",
-                        "reason": "Failure recovery, retry, or rollback is not yet proved from this console journey."
+                        "status": "complete",
+                        "evidence": [
+                            "web/src/pages/AdminAccessJourney.tsx",
+                            "web/src/pages/access/CustomRoleDialog.tsx",
+                            "web/src/__tests__/capability_ways.test.tsx"
+                        ]
                     },
                     "verify": {
-                        "status": "missing",
-                        "reason": "Durable or external-effect verification is not yet proved from this console journey."
+                        "status": "complete",
+                        "evidence": [
+                            "web/src/pages/AdminAccessJourney.tsx",
+                            "internal/server/access_admin_served_test.go"
+                        ]
                     },
                     "automate": {
                         "status": "complete",
@@ -20615,6 +21179,7 @@
                             "OpenAPI operationId: getOIDCMappingStatus",
                             "OpenAPI operationId: listMembers",
                             "OpenAPI operationId: upsertMember",
+                            "OpenAPI operationId: updateOwnProfile",
                             "OpenAPI operationId: offboardMember",
                             "OpenAPI operationId: listCapabilities",
                             "CLI command: owners list",
@@ -20651,7 +21216,10 @@
                             "CLI command: access oidc-mapping",
                             "CLI command: access members list",
                             "CLI command: access members upsert",
+                            "CLI command: access profile set",
                             "CLI command: access members offboard",
+                            "CLI command: access members signed-in",
+                            "CLI command: access members end-sessions",
                             "CLI command: capabilities list"
                         ]
                     }
@@ -20659,7 +21227,7 @@
                 "owner": "platform",
                 "target_checkpoint": "frontend-convergence",
                 "candidate_sha": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-                "freshness": "2026-08-25"
+                "freshness": "2026-12-28"
             }
         },
         {
@@ -20714,6 +21282,7 @@
                 "audit feeds preview",
                 "audit feeds set",
                 "audit feeds list",
+                "audit feeds compare",
                 "audit archives list",
                 "audit archives get"
             ],
@@ -21022,9 +21591,11 @@
                 "openAgentUpgradeCampaign",
                 "pauseAgentUpgradeCampaign",
                 "resumeAgentUpgradeCampaign",
+                "cancelAgentUpgradeCampaign",
                 "assignAgentUpgradeRing",
                 "autoAssignAgentUpgradeRings",
                 "resumeIdentityRenewal",
+                "changeIdentityProfile",
                 "getBrand",
                 "deleteSecret",
                 "enforcePrivacyRetention",
@@ -21071,7 +21642,39 @@
                 "updateOwner",
                 "listCMDBCertificateExportBindings",
                 "createCMDBCertificateExport",
-                "getCMDBCertificateExport"
+                "getCMDBCertificateExport",
+                "listCMDBSyncInstances",
+                "createCMDBSyncInstance",
+                "getCMDBSyncInstance",
+                "updateCMDBSyncInstance",
+                "removeCMDBSyncInstance",
+                "setCMDBSyncCredential",
+                "previewCMDBSyncInstance",
+                "enableCMDBSyncInstance",
+                "disableCMDBSyncInstance",
+                "syncCMDBSyncInstance",
+                "listCMDBSyncItems",
+                "decideCMDBSyncItem",
+                "listADCSForests",
+                "addADCSForest",
+                "getADCSForest",
+                "removeADCSForest",
+                "readADCSForest",
+                "listADCSForestCertificates",
+                "getADCSForestDependencies",
+                "listADCSPrograms",
+                "saveADCSProgram",
+                "getADCSProgram",
+                "removeADCSProgram",
+                "previewADCSProgram",
+                "decideADCSGroup",
+                "startADCSWave",
+                "continueADCSGroup",
+                "rollbackADCSGroup",
+                "getADCSRetirement",
+                "acceptADCSException",
+                "retireADCSAuthority",
+                "getADCSProgramEvidence"
             ],
             "api_na": "",
             "cli_na": "N/A: REST API is the HTTP contract; CLI parity is tracked by F11.",
@@ -21411,7 +22014,40 @@
                 "secrets store update",
                 "cmdb certificate-export-bindings list",
                 "cmdb certificate-exports create",
-                "cmdb certificate-exports show"
+                "cmdb certificate-exports show",
+                "adcs-forests forests list",
+                "adcs-forests forests add",
+                "adcs-forests forests get",
+                "adcs-forests forests remove",
+                "adcs-forests forests read",
+                "adcs-forests forests certificates",
+                "adcs-forests forests dependencies",
+                "adcs-forests programs list",
+                "adcs-forests programs save",
+                "adcs-forests programs get",
+                "adcs-forests programs remove",
+                "adcs-forests programs preview",
+                "adcs-forests programs decide",
+                "adcs-forests programs start",
+                "adcs-forests programs continue",
+                "adcs-forests programs rollback",
+                "adcs-forests programs retirement",
+                "adcs-forests programs accept",
+                "adcs-forests programs retire",
+                "adcs-forests programs evidence",
+                "adcs-forests verify-evidence",
+                "cmdb-sync list",
+                "cmdb-sync get",
+                "cmdb-sync create",
+                "cmdb-sync update",
+                "cmdb-sync remove",
+                "cmdb-sync credential",
+                "cmdb-sync preview",
+                "cmdb-sync enable",
+                "cmdb-sync disable",
+                "cmdb-sync sync",
+                "cmdb-sync items",
+                "cmdb-sync decide"
             ],
             "cli_na": "",
             "facet_evidence": {
@@ -21879,7 +22515,7 @@
             "priority": 11,
             "served_state": "conditional",
             "backend_status": "conditional: served browser OIDC auth",
-            "current_frontend_mapping": "operate: Login, AppShell, and Platform at /login and /platform serve OIDC sign-in, /auth/callback session establishment, /auth/me current session loading, CSRF diagnostics, OIDC mapping status, served sign-out through /auth/logout, access membership, token, and offboarding workflows.",
+            "current_frontend_mapping": "operate: Login at /login signs people in. People and access at /admin/access shows the group mapping and, where a provider keeps the organization, saves, tests, switches on and switches off its own identity provider.",
             "target_gui_mapping": "Served browser OIDC auth settings/status UI for enabled state, issuer/audience/tenant mapping, current session, logout, CSRF state, and fail-closed diagnostics. Roadmap residual: provider setup wizard and richer login diagnostics for provider-specific claim previews and troubleshooting beyond the served route/runbook workflow.",
             "acceptance_test": "Served GA acceptance covers OIDC disabled state, enabled /auth/login redirect, /auth/callback session establishment, /auth/me loaded, /auth/logout, /auth/oidc/back-channel-logout, PKCE S256, authorization response iss validation, tenant mapping, CSRF, and no fake-token login path; roadmap residual is the provider setup wizard and richer login diagnostics.",
             "source_docs": [
@@ -22021,7 +22657,7 @@
                 ],
                 "side_effects": "mixed",
                 "secret_data_handling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-                "maturity": "partial_workflow",
+                "maturity": "complete_vertical_slice",
                 "stages": {
                     "discover": {
                         "status": "complete",
@@ -22046,8 +22682,12 @@
                         ]
                     },
                     "preview": {
-                        "status": "missing",
-                        "reason": "No exact, effect-free server preview is linked from this workflow."
+                        "status": "complete",
+                        "evidence": [
+                            "web/src/components/TenantSignInPanel.tsx",
+                            "ee/provider/take_on_served_test.go",
+                            "web/src/__tests__/capability_ways.test.tsx"
+                        ]
                     },
                     "execute": {
                         "status": "complete",
@@ -22063,8 +22703,12 @@
                         ]
                     },
                     "recover": {
-                        "status": "missing",
-                        "reason": "Failure recovery, retry, or rollback is not yet proved from this console journey."
+                        "status": "complete",
+                        "evidence": [
+                            "web/src/components/TenantSignInPanel.tsx",
+                            "ee/provider/take_on_served_test.go",
+                            "web/src/__tests__/capability_ways.test.tsx"
+                        ]
                     },
                     "verify": {
                         "status": "complete",
@@ -22080,7 +22724,7 @@
                 "owner": "platform",
                 "target_checkpoint": "frontend-convergence",
                 "candidate_sha": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-                "freshness": "2026-08-25"
+                "freshness": "2026-12-28"
             }
         },
         {
@@ -22310,7 +22954,7 @@
             "priority": 12,
             "served_state": "served",
             "backend_status": "served",
-            "current_frontend_mapping": "observe: Platform at /platform - browser transport posture and platform-status gap",
+            "current_frontend_mapping": "observe: Admin System at /admin/system shows how the web and API, agent and signer connections are protected and when their certificates end.",
             "target_gui_mapping": "Transport security status UI showing HTTPS/mTLS mode, cert issuer/expiry, agent channel address, signer transport, and insecure-dev warnings.",
             "acceptance_test": "UI warns on dev/plaintext loopback and shows production TLS status without leaking private cert/key data.",
             "source_docs": [
@@ -22421,7 +23065,7 @@
                 "dependencies": [],
                 "side_effects": "read_only",
                 "secret_data_handling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-                "maturity": "partial_workflow",
+                "maturity": "complete_vertical_slice",
                 "stages": {
                     "discover": {
                         "status": "complete",
@@ -22448,8 +23092,13 @@
                         "reason": "This workflow reads tenant-scoped state and performs no product mutation."
                     },
                     "observe": {
-                        "status": "missing",
-                        "reason": "The console still has a platform-status gap and does not prove the active HTTPS, agent mTLS, signer transport, issuer, and expiry posture from served runtime data."
+                        "status": "complete",
+                        "evidence": [
+                            "web/src/components/ConnectionsPanel.tsx",
+                            "internal/server/system_connections.go",
+                            "internal/server/system_connections_test.go",
+                            "web/src/__tests__/capability_ways.test.tsx"
+                        ]
                     },
                     "recover": {
                         "status": "not_applicable",
@@ -22469,7 +23118,7 @@
                 "owner": "platform",
                 "target_checkpoint": "frontend-convergence",
                 "candidate_sha": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-                "freshness": "2026-08-25"
+                "freshness": "2026-12-28"
             }
         },
         {
@@ -22490,7 +23139,7 @@
             "source_backend": [
                 "internal/store",
                 "internal/auth",
-                "internal/orchestrator/managed_offering.go",
+                "ee/providerservices/managed_tenant.go",
                 "internal/api/managed_offering.go",
                 "internal/api/enterprise_support.go",
                 "internal/tenantseal/lifecycle.go",
@@ -22501,7 +23150,7 @@
                 "web/src/pages/Platform.tsx"
             ],
             "status": "closed",
-            "notes": "Closed by route-level feature-map evidence, COMPETE-006, and COMPETE-016. Test evidence: internal/server/managed_offering_served_test.go proves CAP-MODEL-02 provider-plane status, provider-license-gated hosted tenant creation, tenant.registered event metadata, projection into the tenant read model, and idempotent replay. internal/server/enterprise_support_served_test.go proves CAP-MODEL-04 by serving the enterprise support posture, support tiers, P1/P2/P3 SLA targets, professional-services packages, license mode, and contract boundary. I-aa8623a3 adds tenant-scoped key-domain status, local-wrapper migration, seal, and unseal operations to the default binary. Rotation moves the domain to a new generation (a new domain KEK under the same or another configured wrapper), re-wraps every hot-state container and the tenant event history without opening payloads, keeps both generations readable until the promotion commits, and resumes after a failure; internal/store/tenant_key_domain_rotation_integration_test.go and internal/server/tenant_key_domain_rotation_served_test.go prove it. Seal first persists a stable accepted result, then a dedicated bounded outbox worker proves that result completed before taking the cross-replica exclusive fence and making tenant crypto unavailable; an exact retry reconstructs the byte-identical accepted receipt without opening sealed result bytes. Exhausted seal delivery emits a sanitized immutable failure, restores the proven tenant-only crypto posture, and tells the operator to retry with a new idempotency identity while the old identity keeps replaying its original receipt. UI evidence: Admin System at /admin/system calls the served tenant-key-domain routes, presents loading/error/legacy/partial/queued/failed/sealed states, requires an accessible confirmation before seal, and exposes recovery and unseal actions according to the operator's keys:write permission. The historical /platform route redirects to the split admin routes.",
+            "notes": "Closed by route-level feature-map evidence, COMPETE-006, and COMPETE-016. Test evidence: ee/providerservices/managed_offering_served_test.go proves CAP-MODEL-02 provider-plane status, provider-license-gated hosted tenant creation, tenant.registered event metadata, projection into the tenant read model, and idempotent replay. internal/server/enterprise_support_served_test.go proves CAP-MODEL-04 by serving the enterprise support posture, support tiers, P1/P2/P3 SLA targets, professional-services packages, license mode, and contract boundary. I-aa8623a3 adds tenant-scoped key-domain status, local-wrapper migration, seal, and unseal operations to the default binary. Rotation moves the domain to a new generation (a new domain KEK under the same or another configured wrapper), re-wraps every hot-state container and the tenant event history without opening payloads, keeps both generations readable until the promotion commits, and resumes after a failure; internal/store/tenant_key_domain_rotation_integration_test.go and internal/server/tenant_key_domain_rotation_served_test.go prove it. Seal first persists a stable accepted result, then a dedicated bounded outbox worker proves that result completed before taking the cross-replica exclusive fence and making tenant crypto unavailable; an exact retry reconstructs the byte-identical accepted receipt without opening sealed result bytes. Exhausted seal delivery emits a sanitized immutable failure, restores the proven tenant-only crypto posture, and tells the operator to retry with a new idempotency identity while the old identity keeps replaying its original receipt. UI evidence: Admin System at /admin/system calls the served tenant-key-domain routes, presents loading/error/legacy/partial/queued/failed/sealed states, requires an accessible confirmation before seal, and exposes recovery and unseal actions according to the operator's keys:write permission. The historical /platform route redirects to the split admin routes.",
             "api_surface": [
                 "listOwners",
                 "listCertificates",
@@ -22603,7 +23252,7 @@
                 "test": {
                     "evidence": [
                         "acceptance_test: Execution tests prove CAP-MODEL-02 is served by provider-plane status plus idempotent managed tenant provisioning and CAP-MODEL-04 is served by enterprise support/SLA/professional-services posture; UI tests cross-tenant denial, current tenant display, and no tenant ID taken from user-editable route fields for ordinary tenant operations.",
-                        "internal/server/managed_offering_served_test.go boots the served binary composition with real PostgreSQL, NATS, and signer boundaries for the managed-offering route.",
+                        "ee/providerservices/managed_offering_served_test.go boots the served binary composition with real PostgreSQL, NATS, and signer boundaries for the managed-offering route.",
                         "internal/server/enterprise_support_served_test.go proves CAP-MODEL-04 through the served support endpoint, including support tiers, SLA targets, professional-services packages, and license posture.",
                         "FeatureFacetCoverage enforces served/UI/CLI/API/test/docs/RBAC/audit/telemetry/a11y/i18n cells for this row.",
                         "Route parity and feature coverage tests keep feature evidence tied to registered customer routes.",
@@ -22612,7 +23261,7 @@
                     ],
                     "refs": [
                         "internal/featureparity/feature_facet_coverage_test.go",
-                        "internal/server/managed_offering_served_test.go",
+                        "ee/providerservices/managed_offering_served_test.go",
                         "web/src/__tests__/feature_coverage.test.tsx",
                         "web/src/__tests__/route_parity.test.ts",
                         "web/src/__tests__/admin_split.test.tsx"
@@ -22644,9 +23293,9 @@
                         "provisionManagedTenant emits tenant.registered with managed_offering metadata; idempotent replay returns the cached response without appending a duplicate event. getEnterpriseSupportStatus is read-only posture metadata and intentionally emits no state-change event."
                     ],
                     "refs": [
-                        "internal/orchestrator/managed_offering.go",
+                        "ee/providerservices/managed_tenant.go",
                         "internal/api/enterprise_support.go",
-                        "internal/server/managed_offering_served_test.go",
+                        "ee/providerservices/managed_offering_served_test.go",
                         "internal/server/enterprise_support_served_test.go"
                     ]
                 },
@@ -22699,7 +23348,7 @@
                 "dependencies": [],
                 "side_effects": "mixed",
                 "secret_data_handling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-                "maturity": "partial_workflow",
+                "maturity": "complete_vertical_slice",
                 "stages": {
                     "discover": {
                         "status": "complete",
@@ -22721,12 +23370,19 @@
                         ]
                     },
                     "preview": {
-                        "status": "missing",
-                        "reason": "No exact, effect-free server preview is linked from this workflow."
+                        "status": "complete",
+                        "evidence": [
+                            "ee/web/src/pages/platform/ManagedTenantProvisioning.tsx",
+                            "ee/web/src/pages/platform/ManagedTenantProvisioning.test.tsx"
+                        ]
                     },
                     "execute": {
-                        "status": "missing",
-                        "reason": "No complete console execution path is proved for this capability."
+                        "status": "complete",
+                        "evidence": [
+                            "ee/web/src/pages/platform/ManagedTenantProvisioning.tsx",
+                            "ee/web/src/pages/platform/ManagedTenantProvisioning.test.tsx",
+                            "internal/server/managed_offering_served_test.go"
+                        ]
                     },
                     "observe": {
                         "status": "complete",
@@ -22738,13 +23394,13 @@
                         "status": "complete",
                         "evidence": [
                             "web/src/lib/navigation.ts",
-                            "internal/server/managed_offering_served_test.go"
+                            "ee/providerservices/managed_offering_served_test.go"
                         ]
                     },
                     "verify": {
                         "status": "complete",
                         "evidence": [
-                            "internal/server/managed_offering_served_test.go"
+                            "ee/providerservices/managed_offering_served_test.go"
                         ]
                     },
                     "automate": {
@@ -22781,7 +23437,7 @@
                 "owner": "platform",
                 "target_checkpoint": "frontend-convergence",
                 "candidate_sha": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-                "freshness": "2026-08-25"
+                "freshness": "2026-12-28"
             }
         },
         {
@@ -22793,7 +23449,7 @@
             "priority": 84,
             "served_state": "conditional",
             "backend_status": "conditional: served",
-            "current_frontend_mapping": "Platform at /platform - passive cross-cluster federation operating model with event-log import, durable peer cursor, RPO/RTO disclosure, and CAP-SCALE-02 regional issuance HA posture",
+            "current_frontend_mapping": "observe: Admin System at /admin/system shows whether the copy from another region keeps up, and the regional reference picture. Setting up and promoting a region happens on the servers.",
             "target_gui_mapping": "Passive-region operating panel with peer topology, replication cursor, projection lag, and documented failover RPO/RTO.",
             "acceptance_test": "Integration test proves two clusters share trust and replicate read state within the documented RPO/RTO; UI test asserts passive federation copy instead of roadmap copy.",
             "source_docs": [
@@ -22827,7 +23483,7 @@
                         "ee/federation/federation.go",
                         "internal/server/run.go",
                         "internal/events/events.go",
-                        "internal/store/federation.go"
+                        "ee/federation/checkpoints.go"
                     ],
                     "commands": [
                         "make test"
@@ -22927,7 +23583,7 @@
                 ],
                 "side_effects": "mixed",
                 "secret_data_handling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-                "maturity": "observe_only",
+                "maturity": "complete_vertical_slice",
                 "stages": {
                     "discover": {
                         "status": "complete",
@@ -22942,16 +23598,16 @@
                         ]
                     },
                     "configure": {
-                        "status": "missing",
-                        "reason": "No structured evidence proves an operator can configure every required prerequisite from this console journey."
+                        "status": "not_applicable",
+                        "reason": "Regions are added and promoted in the settings of each server, followed by a restart. That is a deployment act on the hosts, not a console action; the console says so beside the regional picture."
                     },
                     "preview": {
-                        "status": "missing",
-                        "reason": "No exact, effect-free server preview is linked from this workflow."
+                        "status": "not_applicable",
+                        "reason": "Regions are added and promoted in the settings of each server, followed by a restart. That is a deployment act on the hosts, not a console action; the console says so beside the regional picture. The product has no dry run of a promotion."
                     },
                     "execute": {
-                        "status": "missing",
-                        "reason": "No complete console execution path is proved for this capability."
+                        "status": "not_applicable",
+                        "reason": "Regions are added and promoted in the settings of each server, followed by a restart. That is a deployment act on the hosts, not a console action; the console says so beside the regional picture."
                     },
                     "observe": {
                         "status": "complete",
@@ -22967,8 +23623,12 @@
                         ]
                     },
                     "verify": {
-                        "status": "missing",
-                        "reason": "Durable or external-effect verification is not yet proved from this console journey."
+                        "status": "complete",
+                        "evidence": [
+                            "web/src/pages/Platform.tsx",
+                            "internal/server/system_readout.go",
+                            "internal/server/system_connections_test.go"
+                        ]
                     },
                     "automate": {
                         "status": "not_applicable",
@@ -22978,7 +23638,7 @@
                 "owner": "platform",
                 "target_checkpoint": "frontend-convergence",
                 "candidate_sha": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-                "freshness": "2026-08-25"
+                "freshness": "2026-12-28"
             }
         },
         {
@@ -22990,7 +23650,7 @@
             "priority": 85,
             "served_state": "served",
             "backend_status": "served signed WASM CA and connector plugins with provenance, digest pins, capability grants, and reference plugin source trees",
-            "current_frontend_mapping": "disclosure: Platform at /platform, /connectors - plugin provenance, digest pin, capability grant, conformance, runtime-status, and denial-reason disclosure for the served plugin surface",
+            "current_frontend_mapping": "observe: Connectors at /connectors lists each relay extension with publisher, digest, permissions and what an approval adds. Admin System and Connectors say where extensions are added and removed.",
             "target_gui_mapping": "Plugin admin UI for load/admit, provenance, signature, capability grants, conformance results, runtime status, and denial reasons.",
             "acceptance_test": "UI blocks unverified plugin activation and tests empty grants, denied capability, signature failure, and conformance failure states.",
             "source_docs": [
@@ -23141,7 +23801,7 @@
                 "dependencies": [],
                 "side_effects": "read_only",
                 "secret_data_handling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-                "maturity": "observe_only",
+                "maturity": "complete_vertical_slice",
                 "stages": {
                     "discover": {
                         "status": "complete",
@@ -23156,16 +23816,19 @@
                         ]
                     },
                     "configure": {
-                        "status": "missing",
-                        "reason": "The console describes grants and provenance but does not yet provide a complete plugin load, admission, or capability-grant configuration workflow."
+                        "status": "not_applicable",
+                        "reason": "Extensions are loaded from signed files on the server or relay that runs them, and approved there. A browser session must not be able to add code to a host; the console says where this is done."
                     },
                     "preview": {
-                        "status": "missing",
-                        "reason": "The console does not yet preview the exact signature, digest, capability, conformance, and runtime admission decision before activation."
+                        "status": "complete",
+                        "evidence": [
+                            "web/src/pages/Connectors.tsx",
+                            "web/src/__tests__/connectors.test.tsx"
+                        ]
                     },
                     "execute": {
-                        "status": "missing",
-                        "reason": "Plugin activation remains a disclosure instead of a guarded operator action."
+                        "status": "not_applicable",
+                        "reason": "Extensions are loaded from signed files on the server or relay that runs them, and approved there. A browser session must not be able to add code to a host; the console says where this is done."
                     },
                     "observe": {
                         "status": "complete",
@@ -23174,8 +23837,8 @@
                         ]
                     },
                     "recover": {
-                        "status": "missing",
-                        "reason": "The console does not yet provide disable, quarantine, rollback, or recovery controls for a failed admitted plugin."
+                        "status": "not_applicable",
+                        "reason": "An extension is taken away by deleting its files where it runs and restarting; the console says so under the relay extensions. No browser action removes code from a host."
                     },
                     "verify": {
                         "status": "complete",
@@ -23196,7 +23859,7 @@
                 "owner": "platform",
                 "target_checkpoint": "frontend-convergence",
                 "candidate_sha": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-                "freshness": "2026-08-25"
+                "freshness": "2026-12-28"
             }
         },
         {
@@ -23639,7 +24302,7 @@
                 ],
                 "side_effects": "mixed",
                 "secret_data_handling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-                "maturity": "partial_workflow",
+                "maturity": "complete_vertical_slice",
                 "stages": {
                     "discover": {
                         "status": "complete",
@@ -23667,8 +24330,12 @@
                         ]
                     },
                     "execute": {
-                        "status": "missing",
-                        "reason": "No complete console execution path is proved for this capability."
+                        "status": "complete",
+                        "evidence": [
+                            "web/src/pages/Assistant.tsx",
+                            "web/src/__tests__/assistant.test.tsx",
+                            "internal/server/aisurface_served_test.go"
+                        ]
                     },
                     "observe": {
                         "status": "complete",
@@ -23677,8 +24344,8 @@
                         ]
                     },
                     "recover": {
-                        "status": "missing",
-                        "reason": "Failure recovery, retry, or rollback is not yet proved from this console journey."
+                        "status": "not_applicable",
+                        "reason": "A question only reads, so there is nothing to undo. A refused or failed question shows why, and can be asked again."
                     },
                     "verify": {
                         "status": "complete",
@@ -23701,7 +24368,7 @@
                 "owner": "platform",
                 "target_checkpoint": "frontend-convergence",
                 "candidate_sha": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-                "freshness": "2026-08-25"
+                "freshness": "2026-12-28"
             }
         },
         {
@@ -23887,7 +24554,7 @@
                 ],
                 "side_effects": "mixed",
                 "secret_data_handling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-                "maturity": "partial_workflow",
+                "maturity": "complete_vertical_slice",
                 "stages": {
                     "discover": {
                         "status": "complete",
@@ -23908,12 +24575,19 @@
                         ]
                     },
                     "preview": {
-                        "status": "missing",
-                        "reason": "No exact, effect-free server preview is linked from this workflow."
+                        "status": "complete",
+                        "evidence": [
+                            "web/src/pages/Assistant.tsx",
+                            "web/src/__tests__/assistant.test.tsx"
+                        ]
                     },
                     "execute": {
-                        "status": "missing",
-                        "reason": "No complete console execution path is proved for this capability."
+                        "status": "complete",
+                        "evidence": [
+                            "web/src/pages/Assistant.tsx",
+                            "internal/server/aisurface_served_test.go",
+                            "web/src/__tests__/assistant.test.tsx"
+                        ]
                     },
                     "observe": {
                         "status": "complete",
@@ -23922,8 +24596,11 @@
                         ]
                     },
                     "recover": {
-                        "status": "missing",
-                        "reason": "Failure recovery, retry, or rollback is not yet proved from this console journey."
+                        "status": "complete",
+                        "evidence": [
+                            "web/src/pages/Assistant.tsx",
+                            "web/src/__tests__/assistant.test.tsx"
+                        ]
                     },
                     "verify": {
                         "status": "complete",
@@ -23946,7 +24623,7 @@
                 "owner": "platform",
                 "target_checkpoint": "frontend-convergence",
                 "candidate_sha": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-                "freshness": "2026-08-25"
+                "freshness": "2026-12-28"
             }
         },
         {
@@ -24123,7 +24800,7 @@
                 ],
                 "side_effects": "mixed",
                 "secret_data_handling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-                "maturity": "partial_workflow",
+                "maturity": "complete_vertical_slice",
                 "stages": {
                     "discover": {
                         "status": "complete",
@@ -24144,8 +24821,8 @@
                         ]
                     },
                     "preview": {
-                        "status": "missing",
-                        "reason": "No exact, effect-free server preview is linked from this workflow."
+                        "status": "not_applicable",
+                        "reason": "An investigation only reads records and changes nothing, so there is no effect to preview. What leaves for a model is shown under the runtime details."
                     },
                     "execute": {
                         "status": "complete",
@@ -24161,8 +24838,11 @@
                         ]
                     },
                     "recover": {
-                        "status": "missing",
-                        "reason": "Failure recovery, retry, or rollback is not yet proved from this console journey."
+                        "status": "complete",
+                        "evidence": [
+                            "web/src/pages/Assistant.tsx",
+                            "web/src/__tests__/assistant.test.tsx"
+                        ]
                     },
                     "verify": {
                         "status": "complete",
@@ -24181,7 +24861,7 @@
                 "owner": "platform",
                 "target_checkpoint": "frontend-convergence",
                 "candidate_sha": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-                "freshness": "2026-08-25"
+                "freshness": "2026-12-28"
             }
         },
         {
@@ -24357,7 +25037,7 @@
                 ],
                 "side_effects": "mixed",
                 "secret_data_handling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-                "maturity": "partial_workflow",
+                "maturity": "complete_vertical_slice",
                 "stages": {
                     "discover": {
                         "status": "complete",
@@ -24378,8 +25058,8 @@
                         ]
                     },
                     "preview": {
-                        "status": "missing",
-                        "reason": "No exact, effect-free server preview is linked from this workflow."
+                        "status": "not_applicable",
+                        "reason": "The console calls read tools only; a read has no effect to preview. Tools that change something are refused on this page."
                     },
                     "execute": {
                         "status": "complete",
@@ -24395,8 +25075,8 @@
                         ]
                     },
                     "recover": {
-                        "status": "missing",
-                        "reason": "Failure recovery, retry, or rollback is not yet proved from this console journey."
+                        "status": "not_applicable",
+                        "reason": "The console calls read tools only, so there is nothing to undo. A refused or rate-limited call shows why and when to try again."
                     },
                     "verify": {
                         "status": "complete",
@@ -24417,7 +25097,7 @@
                 "owner": "platform",
                 "target_checkpoint": "frontend-convergence",
                 "candidate_sha": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-                "freshness": "2026-08-25"
+                "freshness": "2026-12-28"
             }
         },
         {
@@ -24987,7 +25667,7 @@
                     "verify": {
                         "status": "blocked",
                         "evidence": [],
-                        "reason": "Native IAM/CloudTrail propagation, account quotas, and console Create/Retire actions require an owner-controlled AWS account and browser action-time confirmation; the local signed fixture contract is recorded in the test facet."
+                        "reason": "Creating, watching and retiring a decoy key is proved against a signed local stand-in for IAM and CloudTrail. How quickly a real AWS account shows the key and its use, and its quotas, can only be checked in an AWS account that the operator owns."
                     },
                     "automate": {
                         "status": "complete",

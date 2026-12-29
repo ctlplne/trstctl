@@ -1,3 +1,4 @@
+import { shortPath } from "@/lib/shortPath";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, ApiError, type GraphImpact, type GraphQueryResult, type GraphReachable, type GraphResponse, type GraphTrustStores } from "@/lib/api";
@@ -247,12 +248,12 @@ export function Graph() {
                     onChange={(event) => selectNode(event.target.value)}
                   >
                     {selected && !credentialNodes.some((node) => node.id === selected) ? (
-                      <option value={selected}>{nodeByID.get(selected)?.name || selected}</option>
+                      <option value={selected}>{shortPath(nodeByID.get(selected)?.name || selected)}</option>
                     ) : null}
                     {credentialNodes.length === 0 ? <option value="">{translateNow("operations.jobs.redemptions.none")}</option> : null}
                     {credentialChoices.map((node) => (
                       <option key={node.id} value={node.id}>
-                        {node.name || graphNodeKindLabel(node.kind)} · {graphNodeKindLabel(node.kind)}
+                        {shortPath(node.name) || graphNodeKindLabel(node.kind)} · {graphNodeKindLabel(node.kind)}
                         {(credentialNameCounts.get(node.name) ?? 0) > 1 ? t("graph.design.duplicateCredentialId", { id: node.id }) : ""}
                       </option>
                     ))}

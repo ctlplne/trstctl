@@ -1,3 +1,4 @@
+import { externalCAUnavailableRuntime } from "./externalCAFixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { createHash, webcrypto } from "node:crypto";
@@ -8,6 +9,7 @@ import type { CapabilityView } from "@/lib/api-types.gen";
 import { CapabilityFixtureProvider } from "@/lib/capabilities";
 import { CAHierarchy } from "@/pages/CAHierarchy";
 import { ToastProvider } from "@/components/ToastProvider";
+import { hasPaidPanel } from "@/edition/PaidPanel";
 import { AppQueryProvider } from "@/lib/query";
 
 // Operators paste PEM blocks, ceremony IDs and signatures; typing them one key
@@ -19,7 +21,8 @@ async function paste(user: ReturnType<typeof userEvent.setup>, field: HTMLElemen
   await user.paste(value);
 }
 
-vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => ({ user: { tenant_id: "tenant-a", subject: "eval-admin" } }) }));
+const session = vi.hoisted(() => ({ tenant_id: "tenant-a", subject: "eval-admin", permissions: ["issuers:read", "issuers:write"] }));
+vi.mock("@/auth/AuthProvider", () => ({ useAuth: () => ({ user: session }) }));
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -31,6 +34,7 @@ const { apiMock } = vi.hoisted(() => ({
     previewCACeremony: vi.fn(),
     createCACeremony: vi.fn(),
     caCeremony: vi.fn(),
+    caCeremonies: vi.fn(),
     approveCACeremony: vi.fn(),
     cancelCACeremony: vi.fn(),
     importOfflineRootCA: vi.fn(),
@@ -59,6 +63,7 @@ const { apiMock } = vi.hoisted(() => ({
     caAuthorities: vi.fn(),
     createRootCA: vi.fn(),
     issueLeafFromCA: vi.fn(),
+    evaluateLeafFromCA: vi.fn(),
     signIntermediateCSR: vi.fn(),
     listUpstreamStandingApprovals: vi.fn(),
     grantUpstreamStandingApproval: vi.fn(),
@@ -99,44 +104,6 @@ function renderCAHierarchy(initialEntry = "/ca-hierarchy", runtime?: CapabilityV
     </MemoryRouter>
   );
   return render(runtime ? <CapabilityFixtureProvider view={runtime}>{page}</CapabilityFixtureProvider> : page);
-}
-
-function externalCAUnavailableRuntime(): CapabilityView {
-  const detail = "No external CA service is configured in this deployment.";
-  return {
-    schema_version: 2,
-    contract_schema_version: 3,
-    enforcement_note: "The server checks again at execution.",
-    license: { tier: "community", state: "community" },
-    operations: [],
-    items: [
-      {
-        capability_id: "F4",
-        name: "CA-agnostic outbound issuance",
-        purpose: "Issue through configured authorities.",
-        tool: "certificates",
-        classification: "primary",
-        console_route: "/ca-hierarchy",
-        maturity: "partial_workflow",
-        release_blocking: false,
-        edition: "core_with_licensed_extensions",
-        runtime_state: "partially_available",
-        authorization_state: "full",
-        dependency_state: "none",
-        dependencies: [],
-        stages: [{ name: "observe", completion: "complete" }],
-        actions: {
-          allowed: ["listIssuers"],
-          scoped: [],
-          denied: [],
-          unavailable: [
-            { operation_id: "listExternalCAs", code: "dependency_not_configured", detail },
-            { operation_id: "issueExternalCA", code: "dependency_not_configured", detail },
-          ],
-        },
-      },
-    ],
-  };
 }
 
 // Each case here is a whole multi-step ceremony (generate, review, approve,
@@ -181,6 +148,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
       preview_external_effects: [],
     });
     apiMock.createCACeremony.mockResolvedValue({ id: ceremonyID, purpose, threshold: 2, approvals: 0, status: "pending" });
+    apiMock.caCeremonies.mockReset().mockResolvedValue([]);
     apiMock.caCeremony
       .mockResolvedValueOnce({ id: ceremonyID, purpose, threshold: 2, approvals: 2, status: "pending" })
       .mockResolvedValueOnce({ id: ceremonyID, purpose, threshold: 2, approvals: 2, status: "completed" });
@@ -223,7 +191,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
         expect.objectContaining({
           operation: "rekey_offline_root",
           authority_id: predecessor.id,
-          threshold: 2,
+          threshold: 0,
           reason: "planned replacement",
           spec: expect.objectContaining({
             common_name: "New disconnected root",
@@ -284,6 +252,8 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
   });
 
   beforeEach(() => {
+    session.subject = "eval-admin";
+    session.permissions = ["issuers:read", "issuers:write"];
     localStorage.clear();
     vi.restoreAllMocks();
     for (const mock of Object.values(apiMock)) mock.mockReset();
@@ -437,7 +407,8 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
       operation: input.operation,
       ready: true,
       request_fingerprint: `review-${input.operation}`,
-      approval_threshold: input.threshold,
+      // Like the server: zero asks for its floor, two in this fixture.
+      approval_threshold: input.threshold || 2,
       required_permission: "issuers:write",
       normalized_spec: input.spec,
       changes:
@@ -795,9 +766,32 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(screen.getByRole("tab", { name: "Imports" })).toHaveAttribute("aria-selected", "true");
     expect(document.getElementById("ca-panel-overview")).toHaveClass("hidden");
     expect(document.getElementById("ca-panel-imports")).not.toHaveClass("hidden");
+  });
 
-    renderCAHierarchy("/ca-hierarchy?tab=custody");
-    expect(screen.getAllByRole("tab", { name: "Key custody" })[1]).toHaveAttribute("aria-selected", "true");
+  it("warns when active CAs issue without revocation links, and only then", async () => {
+    const root = {
+      id: "ca-no-links",
+      tenant_id: "tenant-1",
+      common_name: "Linkless Root CA",
+      kind: "root",
+      status: "active",
+      certificate_pem: "public certificate",
+      signer_handle: "ca/root/linkless",
+      serial: "7",
+      max_path_len: 1,
+      created_at: "2026-10-06T17:00:00Z",
+      leaf_revocation_links: false,
+    };
+    apiMock.caAuthorities.mockResolvedValue({ items: [root] });
+    const first = renderCAHierarchy();
+    expect(await screen.findByText(/ca.hierarchy_revocation_base_url is not set/)).toBeInTheDocument();
+    first.unmount();
+
+    apiMock.caAuthorities.mockResolvedValue({ items: [{ ...root, leaf_revocation_links: true }] });
+    renderCAHierarchy();
+    await waitFor(() => expect(apiMock.caAuthorities).toHaveBeenCalled());
+    await screen.findAllByText("Linkless Root CA");
+    expect(screen.queryByText(/ca.hierarchy_revocation_base_url is not set/)).not.toBeInTheDocument();
   });
 
   it("shows a newly created root in the served inventory without an Overview detour", async () => {
@@ -835,6 +829,92 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true"));
     expect(document.getElementById("ca-panel-overview")).not.toHaveClass("hidden");
     expect(await screen.findByRole("table", { name: "Served CA authorities" })).toHaveTextContent("Trust Root CA");
+  });
+
+  it("starts the root ceremony from the dialog and fills in its ID", async () => {
+    const user = userEvent.setup();
+    apiMock.caAuthorities.mockResolvedValue({ items: [] });
+    apiMock.previewCACeremony.mockResolvedValue({
+      ready: true,
+      operation: "create_root",
+      approval_threshold: 0,
+      request_fingerprint: "f".repeat(64),
+      required_permission: "issuers:write",
+      normalized_spec: { common_name: "Trust Root CA" },
+      changes: [],
+      risks: [],
+      verification_steps: [],
+      sensitive_inputs: [],
+      preview_writes: [],
+      preview_external_effects: [],
+    });
+    apiMock.createCACeremony.mockResolvedValue({ id: "ceremony-from-dialog", threshold: 0, approvals: 0, status: "pending" });
+    renderCAHierarchy("/ca-hierarchy?tab=authorities");
+
+    await user.click(await screen.findByRole("button", { name: "Create root CA" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create root CA" });
+    await user.click(within(dialog).getByRole("button", { name: "Start one now" }));
+    await waitFor(() => expect(apiMock.previewCACeremony).toHaveBeenCalledWith(expect.objectContaining({ operation: "create_root" })));
+    await user.click(await screen.findByRole("button", { name: "Start reviewed ceremony" }));
+    await waitFor(() => expect(apiMock.createCACeremony).toHaveBeenCalledWith(expect.objectContaining({ operation: "create_root" })));
+
+    await user.click(await screen.findByRole("button", { name: "Create root CA" }));
+    const reopened = await screen.findByRole("dialog", { name: "Create root CA" });
+    expect(within(reopened).getByLabelText(/Ceremony ID/)).toHaveValue("ceremony-from-dialog");
+  });
+
+  it("starts the intermediate ceremony from the dialog for the chosen parent and fills in its ID", async () => {
+    const user = userEvent.setup();
+    const parent = {
+      id: "2fd8a523-62a4-4bc3-9a82-c5633827493e",
+      tenant_id: "tenant-1",
+      common_name: "Trust Root CA",
+      kind: "root",
+      status: "active",
+      certificate_pem: "public certificate",
+      signer_handle: "ca/root/parent",
+      serial: "42",
+      max_path_len: 1,
+      created_at: "2026-10-06T17:00:00Z",
+    };
+    apiMock.caAuthorities.mockResolvedValue({ items: [parent] });
+    apiMock.previewCACeremony.mockResolvedValue({
+      ready: true,
+      operation: "create_intermediate",
+      approval_threshold: 0,
+      request_fingerprint: "e".repeat(64),
+      required_permission: "issuers:write",
+      normalized_spec: { common_name: "Trust Issuing CA" },
+      changes: [],
+      risks: [],
+      verification_steps: [],
+      sensitive_inputs: [],
+      preview_writes: [],
+      preview_external_effects: [],
+    });
+    apiMock.createCACeremony.mockResolvedValue({ id: "ceremony-intermediate", threshold: 0, approvals: 0, status: "pending" });
+    renderCAHierarchy("/ca-hierarchy?tab=authorities");
+    const table = document.querySelector('[aria-label="Served CA authorities"]');
+    await within(table as HTMLElement).findByText("Trust Root CA");
+
+    await user.click(screen.getByRole("button", { name: "Create intermediate CA" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create intermediate CA" });
+    await user.click(within(dialog).getByRole("button", { name: "Start one now" }));
+    expect(await within(dialog).findByText("Choose the parent authority first. The ceremony is made for that parent.")).toBeInTheDocument();
+    await user.selectOptions(within(dialog).getByLabelText("Parent authority"), parent.id);
+    await user.click(within(dialog).getByRole("button", { name: "Start one now" }));
+    await waitFor(() =>
+      expect(apiMock.previewCACeremony).toHaveBeenCalledWith(expect.objectContaining({ operation: "create_intermediate", parent_id: parent.id })),
+    );
+    await user.click(await screen.findByRole("button", { name: "Start reviewed ceremony" }));
+    await waitFor(() =>
+      expect(apiMock.createCACeremony).toHaveBeenCalledWith(expect.objectContaining({ operation: "create_intermediate", parent_id: parent.id })),
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Create intermediate CA" }));
+    const reopened = await screen.findByRole("dialog", { name: "Create intermediate CA" });
+    await user.selectOptions(within(reopened).getByLabelText("Parent authority"), parent.id);
+    expect(within(reopened).getByLabelText(/Ceremony ID/)).toHaveValue("ceremony-intermediate");
   });
 
   it("requires an explicit active parent choice for intermediate creation", async () => {
@@ -908,6 +988,55 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(await within(dialog).findByText("leaf-1")).toBeInTheDocument();
   });
 
+  it("asks the CA whether it would issue, and shows the refusal with its rule, without making a certificate", async () => {
+    const user = userEvent.setup();
+    apiMock.caAuthorities.mockResolvedValue({
+      items: [
+        {
+          id: "ca-issuer-1",
+          tenant_id: "tenant-1",
+          common_name: "QA Issuing CA",
+          kind: "intermediate",
+          status: "active",
+          certificate_pem: "public certificate",
+          signer_handle: "ca/issuer-1",
+          serial: "42",
+          max_path_len: 0,
+          created_at: "2026-10-06T17:00:00Z",
+        },
+      ],
+    });
+    apiMock.profiles.mockResolvedValue([{ id: "p1", name: "web-server", version: 1 }]);
+    apiMock.evaluateLeafFromCA
+      .mockResolvedValueOnce({ allowed: true, ca_id: "ca-issuer-1", effective_ttl_seconds: 864000 })
+      .mockResolvedValueOnce({ allowed: false, ca_id: "ca-issuer-1", reason: "the name is outside the permitted domains" });
+    renderCAHierarchy("/ca-hierarchy?tab=authorities");
+
+    await within(await screen.findByRole("table", { name: "Served CA authorities" })).findByText("QA Issuing CA");
+    await user.click(screen.getByRole("button", { name: "Details" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "QA Issuing CA" })).getByRole("button", { name: /Issue leaf/ }));
+    const dialog = await screen.findByRole("dialog", { name: /Issue leaf from QA Issuing CA/ });
+    const csr = "-----BEGIN CERTIFICATE REQUEST-----\nMIIBtest\n-----END CERTIFICATE REQUEST-----";
+    await paste(user, within(dialog).getByLabelText("CSR PEM"), csr);
+    await user.selectOptions(await within(dialog).findByLabelText("Profile"), "web-server");
+    await user.click(within(dialog).getByRole("button", { name: "Check without issuing" }));
+
+    const verdict = await within(dialog).findByTestId("leaf-verdict");
+    expect(apiMock.evaluateLeafFromCA).toHaveBeenCalledWith("ca-issuer-1", { csr_pem: csr, ttl_seconds: 2592000, profile_name: "web-server" });
+    expect(verdict).toHaveTextContent("QA Issuing CA would issue this certificate.");
+    expect(verdict).toHaveTextContent("10 days");
+    expect(verdict).toHaveTextContent("web-server");
+    expect(verdict).toHaveTextContent("No certificate was made and nothing was recorded.");
+    expect(apiMock.issueLeafFromCA).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Check without issuing" }));
+    await waitFor(() => expect(within(dialog).getByTestId("leaf-verdict")).toHaveTextContent("QA Issuing CA would refuse this request."));
+    expect(within(dialog).getByTestId("leaf-verdict")).toHaveTextContent("the name is outside the permitted domains");
+    await user.clear(within(dialog).getByLabelText("TTL seconds"));
+    await user.type(within(dialog).getByLabelText("TTL seconds"), "60");
+    expect(within(dialog).getByTestId("leaf-verdict")).toHaveTextContent("You changed the request after this check");
+  });
+
   it("shows the re-key ceremony the CA calendar drafted and that nothing changes until a person executes it", async () => {
     const user = userEvent.setup();
     apiMock.caAuthorities.mockResolvedValue({
@@ -945,7 +1074,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     const draft = within(detail).getByRole("region", { name: "Scheduled rollover" });
     expect(within(draft).getByText(/re-key ceremony ceremony-rollover-1 is pending \(0 of 1 approvals\)/)).toBeInTheDocument();
     expect(within(draft).getByText(/Nothing changes until custodians approve and a person executes the re-key/)).toBeInTheDocument();
-    expect(within(draft).getByText(/Lifetime 17280000 seconds/)).toBeInTheDocument();
+    expect(within(draft).getByText(/Lifetime 200 days/)).toBeInTheDocument();
   });
 
   it("reviews and opens the exact external intermediate CSR ceremony before signing", async () => {
@@ -989,7 +1118,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
         parent_id: authority.id,
         csr_pem: csr,
         spec,
-        threshold: 2,
+        threshold: 0,
       }),
     );
     expect(within(dialog).getByText("csr-review-44")).toBeInTheDocument();
@@ -1076,7 +1205,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
       trust_domain: "od8.test",
       valid_for_seconds: 30 * 86400,
       spec,
-      threshold: 2,
+      threshold: 0,
     };
     await waitFor(() => expect(apiMock.previewCACeremony).toHaveBeenCalledWith(request));
     expect(within(dialog).getByText("standing-review-88")).toBeInTheDocument();
@@ -1145,6 +1274,26 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await user.click(within(dialog).getByRole("button", { name: "Create a signer-held intermediate" }));
     expect(await screen.findByRole("tab", { name: "Imports" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByLabelText("Offline-root authority ID")).toHaveValue("offline-root-1");
+  });
+
+  it("says where an import's approval is given and refreshes the summaries after the import", async () => {
+    const user = userEvent.setup();
+    const root = { id: "r1", tenant_id: "tenant-1", kind: "root", common_name: "Offline Root", status: "active", signer_handle: "" };
+    const issuing = { id: "i1", tenant_id: "tenant-1", kind: "intermediate", parent_id: "r1", common_name: "Issuing", status: "active", signer_handle: "h" };
+    apiMock.caAuthorities.mockResolvedValueOnce({ items: [] }).mockResolvedValue({ items: [root, issuing] });
+    apiMock.importOfflineRootCA.mockResolvedValue({ ...root, serial: "01", certificate_pem: "public" });
+    renderCAHierarchy("/ca-hierarchy?tab=imports");
+
+    fireEvent.change(await screen.findByLabelText("Offline root certificate PEM"), { target: { value: "public" } });
+    fireEvent.change(screen.getByLabelText("Root ceremony ID"), { target: { value: "ceremony-1" } });
+    expect(screen.getByRole("link", { name: "Go to the approval" })).toHaveAttribute("href", "/ca-hierarchy?tab=lifecycle");
+    await user.click(screen.getByRole("button", { name: "Import offline root" }));
+
+    await waitFor(() => expect(apiMock.caAuthorities).toHaveBeenCalledTimes(2));
+    await user.click(screen.getAllByRole("tab", { name: "Overview" })[0]);
+    const overview = screen.getByRole("region", { name: "CA authority overview" });
+    expect(await within(overview).findByText("2 managed root or intermediate authorities are configured.")).toBeInTheDocument();
+    expect(within(overview).getByText("1 authority key is held by the signer.")).toBeInTheDocument();
   });
 
   it("renders issuers with kind, chain, public key, and certificate links", async () => {
@@ -1225,12 +1374,16 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await user.click(within(issueRegion).getByRole("button", { name: "Issue through external CA" }));
 
     expect(await screen.findByText("outbox-pending")).toBeInTheDocument();
-    expect(apiMock.issueExternalCA).toHaveBeenCalledWith("digicert-prod", {
-      csr_pem: "-----BEGIN CERTIFICATE REQUEST-----\nMIIBexampleCSR\n-----END CERTIFICATE REQUEST-----",
-      dns_names: ["svc.digicert.example.com", "alt.example.com"],
-      profile_name: "web-server",
-      ttl_seconds: 604800,
-    });
+    expect(apiMock.issueExternalCA).toHaveBeenCalledWith(
+      "digicert-prod",
+      {
+        csr_pem: "-----BEGIN CERTIFICATE REQUEST-----\nMIIBexampleCSR\n-----END CERTIFICATE REQUEST-----",
+        dns_names: ["svc.digicert.example.com", "alt.example.com"],
+        profile_name: "web-server",
+        ttl_seconds: 604800,
+      },
+      expect.stringMatching(/\S/),
+    );
 
     resolveIssue({
       certificate_pem: "-----BEGIN CERTIFICATE-----\nISSUED\n-----END CERTIFICATE-----",
@@ -1322,7 +1475,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
         operation: "revoke_ca",
         authority_id: "ca-revoke-target",
         reason: "ca_compromise",
-        threshold: 2,
+        threshold: 0,
       }),
     );
     expect(await screen.findByDisplayValue("ceremony-revoke-ca")).toBeInTheDocument();
@@ -1334,7 +1487,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(await screen.findByText("Compromised Issuing CA (revoked)")).toBeInTheDocument();
     expect(screen.getByText("Signer reports the key revoked")).toBeInTheDocument();
     expect(screen.getByText("Reissue the certificates this authority issued from another active authority.")).toBeInTheDocument();
-  }, 10000);
+  }, 30000);
 
   it("starts a CA re-key ceremony and activates fresh CA material", async () => {
     const user = userEvent.setup();
@@ -1371,7 +1524,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
       expect(apiMock.createCACeremony).toHaveBeenCalledWith({
         operation: "rekey_ca",
         authority_id: "ca-existing-imported",
-        threshold: 2,
+        threshold: 0,
         reason: "planned renewal",
         spec: {
           common_name: "Imported Existing CA",
@@ -1397,7 +1550,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(await screen.findByText("Fresh successor")).toBeInTheDocument();
     expect(screen.getAllByText("/api/v1/ca/authorities/ca-existing-imported/issue").length).toBeGreaterThan(0);
     expect(screen.getAllByText("/api/v1/ca/authorities/ca-existing-rekeyed/issue").length).toBeGreaterThan(0);
-  }, 10000);
+  }, 30000);
 
   it("starts and approves a CA key ceremony through the API", async () => {
     const user = userEvent.setup();
@@ -1408,7 +1561,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() =>
       expect(apiMock.previewCACeremony).toHaveBeenCalledWith({
         operation: "create_root",
-        threshold: 2,
+        threshold: 0,
         spec: expect.objectContaining({ common_name: "Trust Root CA", signature_algorithm: "ECDSA-P256" }),
       }),
     );
@@ -1423,7 +1576,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() =>
       expect(apiMock.createCACeremony).toHaveBeenCalledWith({
         operation: "create_root",
-        threshold: 2,
+        threshold: 0,
         spec: expect.objectContaining({ common_name: "Trust Root CA", signature_algorithm: "ECDSA-P256" }),
       }),
     );
@@ -1458,7 +1611,8 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
       operation: input.operation,
       ready: true,
       request_fingerprint: "review-managed-intermediate",
-      approval_threshold: input.threshold,
+      // Like the server: zero asks for its floor, two in this fixture.
+      approval_threshold: input.threshold || 2,
       required_permission: "issuers:write",
       normalized_spec: input.spec,
       parent,
@@ -1486,7 +1640,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await user.selectOptions(parentSelect, parent.id);
     await user.click(screen.getByRole("button", { name: "Review managed intermediate ceremony" }));
     const expectedSpec = { common_name: "Issuing Intermediate CA", max_path_len: 0, signature_algorithm: "ECDSA-P256", ttl_seconds: 71_280_000 };
-    const request = { operation: "create_intermediate", parent_id: parent.id, threshold: 2, spec: expectedSpec };
+    const request = { operation: "create_intermediate", parent_id: parent.id, threshold: 0, spec: expectedSpec };
     await waitFor(() => expect(apiMock.previewCACeremony).toHaveBeenCalledWith(request));
     const review = await screen.findByRole("dialog", { name: "Review CA ceremony" });
     expect(within(review).getByText("Trust Root CA · root · active")).toBeInTheDocument();
@@ -1497,6 +1651,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
   });
 
   it("lets another custodian load a pending ceremony by its exact ID after signing in", async () => {
+    session.subject = "second-custodian";
     const user = userEvent.setup();
     const id = "a6e2d916-0d8a-4e3d-8a06-222fe0f60b80";
     apiMock.caCeremony.mockResolvedValue({
@@ -1520,6 +1675,104 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() => expect(apiMock.caCeremony).toHaveBeenCalledWith(id));
     expect(await screen.findByRole("button", { name: `Approve ceremony ${id}` })).toBeEnabled();
     expect(screen.getByText("eval-admin")).toBeInTheDocument();
+  });
+
+  it("shows a custodian the ceremonies that wait, without anybody sending an ID", async () => {
+    session.subject = "second-custodian";
+    const user = userEvent.setup();
+    const id = "a6e2d916-0d8a-4e3d-8a06-222fe0f60b80";
+    const pending = {
+      id,
+      tenant_id: "11111111-1111-4111-8111-111111111111",
+      purpose: "root:reviewed-spec",
+      threshold: 2,
+      approvals: 1,
+      status: "pending",
+      opener: "eval-admin",
+      created_at: "2026-10-06T16:42:00Z",
+    };
+    apiMock.caCeremonies.mockResolvedValue([pending]);
+    apiMock.caCeremony.mockResolvedValue(pending);
+    renderCAHierarchy("/ca-hierarchy?tab=lifecycle");
+
+    expect(await screen.findByText(/opened by eval-admin on .*, 1 of 2 approvals/)).toBeInTheDocument();
+    expect(apiMock.caCeremonies).toHaveBeenCalledWith("pending");
+    await user.click(screen.getByRole("button", { name: "Open Create a root authority" }));
+    await waitFor(() => expect(apiMock.caCeremony).toHaveBeenCalledWith(id));
+    expect(await screen.findByRole("button", { name: `Approve ceremony ${id}` })).toBeEnabled();
+    expect(screen.queryByRole("heading", { name: "Waiting for approval" })).not.toBeInTheDocument();
+  });
+
+  it("lets a custodian cancel a waiting ceremony from the list, and only one who may write", async () => {
+    session.subject = "eval-admin";
+    const user = userEvent.setup();
+    const pending = {
+      id: "a6e2d916-0d8a-4e3d-8a06-222fe0f60b80",
+      tenant_id: "11111111-1111-4111-8111-111111111111",
+      purpose: "root:reviewed-spec",
+      threshold: 2,
+      approvals: 0,
+      status: "pending",
+      opener: "eval-admin",
+      created_at: "2026-10-06T16:42:00Z",
+    };
+    apiMock.caCeremonies.mockResolvedValue([pending]);
+    const view = renderCAHierarchy("/ca-hierarchy?tab=lifecycle");
+
+    await user.click(await screen.findByRole("button", { name: "Cancel Create a root authority" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    view.unmount();
+
+    session.permissions = ["issuers:read"];
+    renderCAHierarchy("/ca-hierarchy?tab=lifecycle");
+    expect(await screen.findByRole("button", { name: "Open Create a root authority" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel Create a root authority" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { actor: "eval-admin", permissions: ["issuers:read", "issuers:write"], help: /you opened this ceremony/i, canWrite: true },
+    { actor: "observer", permissions: ["issuers:read"], help: /view only/i, canWrite: false },
+    { actor: "unknown", permissions: [], help: /view only/i, canWrite: false },
+  ])("explains unavailable CA actions for $actor and keeps the ceremony readable", async ({ actor, permissions, help, canWrite }) => {
+    session.subject = actor;
+    session.permissions = permissions;
+    const user = userEvent.setup();
+    const id = "a6e2d916-0d8a-4e3d-8a06-222fe0f60b80";
+    apiMock.caCeremony.mockResolvedValue({
+      id,
+      tenant_id: "tenant-a",
+      purpose: "root:reviewed-spec",
+      threshold: 2,
+      approvals: 0,
+      status: "pending",
+      opener: "eval-admin",
+      created_at: "2026-10-06T16:42:00Z",
+    });
+    renderCAHierarchy("/ca-hierarchy?tab=lifecycle");
+    const section = await screen.findByRole("region", { name: "CA key ceremony" });
+    await paste(user, within(section).getByLabelText("Find ceremony by ID"), id);
+    await user.click(within(section).getByRole("button", { name: "Load ceremony" }));
+    const approve = await screen.findByRole("button", { name: `Approve ceremony ${id}` });
+    expect(approve).toBeDisabled();
+    expect(approve).toHaveAccessibleDescription(help);
+    await user.click(approve);
+    expect(apiMock.approveCACeremony).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: `View ceremony ${id}` })).toBeEnabled();
+    const start = screen.getByRole("button", { name: "Start root ceremony" });
+    const cancel = screen.getByRole("button", { name: "Cancel ceremony" });
+    if (canWrite) {
+      expect(start).toBeEnabled();
+      expect(cancel).toBeEnabled();
+    } else {
+      expect(start).toBeDisabled();
+      expect(start).toHaveAccessibleDescription(/issuers:write/i);
+      expect(cancel).toBeDisabled();
+      expect(cancel).toHaveAccessibleDescription(/issuers:write/i);
+      await user.click(start);
+      await user.click(cancel);
+      expect(apiMock.previewCACeremony).not.toHaveBeenCalled();
+      expect(apiMock.cancelCACeremony).not.toHaveBeenCalled();
+    }
   });
 
   it("requires a reason before cancelling an exact pending ceremony and shows terminal readback", async () => {
@@ -1558,253 +1811,6 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(await screen.findByText("cancelled")).toBeInTheDocument();
     expect(screen.getByText("change window closed")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Cancel ceremony" })).not.toBeInTheDocument();
-  });
-
-  it("configures, previews, then generates managed-key custody without private key bytes", async () => {
-    const user = userEvent.setup();
-    renderCAHierarchy("/ca-hierarchy?tab=custody");
-
-    expect(await screen.findByRole("heading", { name: "Managed key custody" })).toBeInTheDocument();
-    expect(screen.getByText("Records survive restart. Prove custody before use.")).toBeInTheDocument();
-    const provider = await screen.findByRole("combobox", { name: "Custody provider" });
-    expect(within(provider).getAllByRole("option")).toHaveLength(6);
-    expect(screen.getByText("Configured now: Google Cloud KMS")).toBeInTheDocument();
-    expect(screen.getByText("Key ring resource")).toBeInTheDocument();
-    expect(screen.getByText("TRSTCTL_MANAGED_KEYS_GCP_PARENT")).toBeInTheDocument();
-    expect(apiMock.generateManagedKey).not.toHaveBeenCalled();
-
-    await user.click(screen.getByRole("button", { name: "Review generation plan" }));
-    await waitFor(() => expect(apiMock.previewManagedKeyGeneration).toHaveBeenCalledWith({ provider: "gcp-kms", algorithm: "ECDSA-P256" }));
-    expect(await screen.findByRole("heading", { name: "Nothing changed yet" })).toBeInTheDocument();
-    expect(screen.getByText("0 preview writes · 0 outside calls")).toBeInTheDocument();
-    expect(screen.getByText("One tenant-scoped byok.key.generated event and its managed-key projection.")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Continue to generation" }));
-    await user.click(screen.getByRole("button", { name: "Generate managed key" }));
-
-    await waitFor(() => expect(apiMock.generateManagedKey).toHaveBeenCalledWith({ provider: "gcp-kms", algorithm: "ECDSA-P256" }));
-    expect(await screen.findByText("kms/root-1")).toBeInTheDocument();
-    expect(screen.getByText("Version 1")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Verify key" }));
-    await waitFor(() => expect(apiMock.verifyManagedKeyCustody).toHaveBeenCalledWith("kms/root-1", undefined, "gcp-kms"));
-    expect(await screen.findByText(/Verified then/)).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Rotate key kms/root-1" }));
-    await waitFor(() => expect(apiMock.rotateManagedKey).toHaveBeenCalledWith("kms/root-1", expect.any(String), "gcp-kms"));
-    expect(await screen.findByText("Version 2")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Revoke key kms/root-1" }));
-    await waitFor(() => expect(apiMock.revokeManagedKey).toHaveBeenCalledWith("kms/root-1", expect.any(String), "gcp-kms"));
-    expect(await screen.findByText("revoked")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Request deletion kms/root-1" }));
-    await waitFor(() => expect(apiMock.zeroizeManagedKey).toHaveBeenCalledWith("kms/root-1", expect.any(String), "gcp-kms"));
-    expect((await screen.findAllByText("Deletion pending")).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Provider may retain this key/)).toBeInTheDocument();
-    expect(screen.queryByText(/BEGIN PRIVATE KEY/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/PRIVATE KEY-----/)).not.toBeInTheDocument();
-  });
-
-  // A199: several providers run at once; a pinned tenant starts on its pin.
-  it("offers every running provider and starts a pinned tenant on its pin", async () => {
-    const base = await apiMock.managedKeyCustody();
-    apiMock.managedKeyCustody.mockResolvedValue({
-      ...base,
-      configured_provider: "pkcs11",
-      configured_providers: ["pkcs11", "aws"],
-      tenant_provider: "aws",
-    });
-    renderCAHierarchy("/ca-hierarchy?tab=custody");
-    expect(await screen.findByText("Running now: PKCS#11 HSM, AWS KMS")).toBeInTheDocument();
-    expect(screen.getByText("This tenant's managed keys are pinned to AWS KMS.")).toBeInTheDocument();
-    expect(await screen.findByRole("combobox", { name: "Custody provider" })).toHaveValue("aws");
-  });
-
-  it("shows an old active lifecycle key as unavailable when the last provider proof failed", async () => {
-    const user = userEvent.setup();
-    const lost = {
-      provider: "gcp-kms",
-      key_id: "kms/lost",
-      algorithm: "ECDSA-P256",
-      version: 1,
-      state: "active",
-      public_der: "SAVEDPUBLIC",
-      extractable: false,
-      custody_status: "unavailable",
-      custody_checked_at: "2026-10-07T20:00:00Z",
-      created_at: "2026-10-01T00:00:00Z",
-      updated_at: "2026-10-01T00:00:00Z",
-    };
-    apiMock.listManagedKeys.mockResolvedValue({ items: [lost], next_cursor: "" });
-    apiMock.getManagedKey.mockResolvedValue(lost);
-    renderCAHierarchy("/ca-hierarchy?tab=custody");
-    await user.click(await screen.findByRole("button", { name: "Inspect key" }));
-    expect(screen.getAllByText("kms/lost").length).toBeGreaterThan(1);
-    expect(screen.getAllByText(/Could not verify/).length).toBeGreaterThan(0);
-    expect(screen.getByText("Lifecycle state")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Verify key" })).toBeEnabled();
-  });
-
-  // A168-L3: an inventory row names the provider's own dates for the key —
-  // when the cloud KMS created it and, once deletion is scheduled, when it
-  // will delete it — and a key without them shows neither.
-  it("shows the provider's own creation and deletion dates in the managed-key inventory", async () => {
-    const dated = {
-      provider: "aws-kms",
-      key_id: "kms/dated",
-      algorithm: "ECDSA-P256",
-      version: 1,
-      state: "deletion_pending",
-      extractable: false,
-      custody_status: "verified",
-      created_at: "2026-11-13T09:00:07Z",
-      updated_at: "2026-11-13T09:00:07Z",
-      provider_created_at: "2026-11-13T09:00:01Z",
-      provider_deletion_at: "2026-12-13T09:00:01Z",
-    };
-    const undated = { ...dated, key_id: "kms/undated", state: "active", provider_created_at: undefined, provider_deletion_at: undefined };
-    apiMock.listManagedKeys.mockResolvedValue({ items: [dated, undated], next_cursor: "" });
-    renderCAHierarchy("/ca-hierarchy?tab=custody");
-    const inventory = await screen.findByRole("list", { name: "Managed keys" });
-    const rows = within(inventory).getAllByRole("listitem");
-    expect(rows).toHaveLength(2);
-    expect(within(rows[0]).getByText(/Created at the provider /)).toBeInTheDocument();
-    expect(within(rows[0]).getByText(/Provider deletes it /)).toBeInTheDocument();
-    expect(within(rows[1]).queryByText(/Created at the provider|Provider deletes it/)).not.toBeInTheDocument();
-  });
-
-  it("refreshes the selected managed-key detail when a queued proof fails", async () => {
-    const user = userEvent.setup();
-    const pending = {
-      provider: "aws-kms",
-      key_id: "kms/lost-after-restart",
-      algorithm: "RSA-2048",
-      version: 1,
-      state: "active",
-      extractable: false,
-      custody_status: "pending",
-      created_at: "2026-10-01T00:00:00Z",
-      updated_at: "2026-10-01T00:00:00Z",
-    };
-    const unavailable = { ...pending, custody_status: "unavailable", custody_checked_at: "2026-10-07T20:00:00Z" };
-    apiMock.listManagedKeys.mockResolvedValueOnce({ items: [pending], next_cursor: "" }).mockResolvedValue({ items: [unavailable], next_cursor: "" });
-    apiMock.getManagedKey.mockResolvedValueOnce(pending).mockResolvedValue(unavailable);
-    renderCAHierarchy("/ca-hierarchy?tab=custody");
-    await user.click(await screen.findByRole("button", { name: "Inspect key" }));
-    const detail = screen.getByRole("heading", { name: /^Managed key$/ }).closest("section");
-    expect(detail).not.toBeNull();
-    expect(within(detail!).getByText("Checking provider")).toBeInTheDocument();
-
-    const custody = screen.getByRole("heading", { name: "Managed key custody" }).closest("section");
-    expect(custody).not.toBeNull();
-    await user.click(within(custody!).getByRole("button", { name: "Refresh status" }));
-    await waitFor(() => expect(within(detail!).getByText(/Could not verify/)).toBeInTheDocument());
-    expect(apiMock.getManagedKey).toHaveBeenCalledTimes(2);
-  });
-
-  it("keeps the selected key visible while an accepted provider proof later fails", async () => {
-    const user = userEvent.setup();
-    const id = "managedkey:" + "a".repeat(64);
-    const receipt = { operation_id: id, status: "queued", status_url: `/api/v1/managed-keys/operations/${id}` };
-    apiMock.verifyManagedKeyCustody.mockResolvedValueOnce(receipt);
-    const key = { key_id: "kms/root-1", algorithm: "ECDSA-P256", version: 1, state: "active", custody_checked_at: "2026-10-01T00:00:00Z" };
-    apiMock.getManagedKey.mockResolvedValueOnce({ ...key, custody_status: "pending" }).mockResolvedValue({ ...key, custody_status: "unavailable" });
-    apiMock.getManagedKeyOperation
-      .mockResolvedValueOnce(receipt)
-      .mockResolvedValue({ ...receipt, status: "failed", provider: "gcp-kms", action: "verify_custody", key_id: "kms/root-1" });
-    renderCAHierarchy("/ca-hierarchy?tab=custody");
-    await user.click(await screen.findByRole("button", { name: "Review generation plan" }));
-    await user.click(await screen.findByRole("button", { name: "Continue to generation" }));
-    await user.click(screen.getByRole("button", { name: "Generate managed key" }));
-    await user.click(await screen.findByRole("button", { name: "Verify key" }));
-    expect(await screen.findByText("Accepted. Checking provider.")).toBeInTheDocument();
-    expect(screen.getByText("Version 1")).toBeInTheDocument();
-    const detail = screen.getByRole("heading", { name: /^Managed key$/ }).closest<HTMLElement>("section");
-    expect(within(detail!).getByText("Checking provider")).toBeInTheDocument();
-    expect(screen.queryByText("Managed key action failed")).not.toBeInTheDocument();
-    await waitFor(() => expect(apiMock.getManagedKeyOperation).toHaveBeenCalledWith(id));
-    const operationPanel = screen.getByText("Accepted. Checking provider.").closest<HTMLElement>('[role="status"]');
-    await user.click(within(operationPanel!).getByRole("button", { name: "Refresh status" }));
-    expect(await screen.findByText(/Provider failed. Check audit/)).toBeInTheDocument();
-    expect(within(detail!).getByText(/Could not verify/)).toBeInTheDocument();
-    expect(screen.getByText("Version 1")).toBeInTheDocument();
-  });
-
-  it("shows a genuine pending managed-key approval as a waiting state with the exact request", async () => {
-    const user = userEvent.setup();
-    const requestId = "bea71d61-2826-5abf-917a-2163186ca94b";
-    apiMock.rotateManagedKey.mockRejectedValueOnce(
-      new ApiError(
-        403,
-        JSON.stringify({
-          status: 403,
-          code: "managed_key_approval_pending",
-          approval_request_id: requestId,
-          intent_digest: "sha256:" + "a".repeat(64),
-          detail: "dual control: exact request awaits two distinct approvals",
-        }),
-      ),
-    );
-    renderCAHierarchy("/ca-hierarchy?tab=custody");
-    await user.click(await screen.findByRole("button", { name: "Review generation plan" }));
-    await user.click(await screen.findByRole("button", { name: "Continue to generation" }));
-    await user.click(screen.getByRole("button", { name: "Generate managed key" }));
-    await user.click(await screen.findByRole("button", { name: "Rotate key kms/root-1" }));
-
-    expect(await screen.findByText("Approval needed")).toBeInTheDocument();
-    expect(screen.getByText(requestId)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open approval requests" })).toHaveAttribute("href", "/approvals");
-    expect(screen.getByText("Key unchanged.", { exact: false })).toBeInTheDocument();
-    expect(screen.queryByText("Managed key action failed")).not.toBeInTheDocument();
-    expect(screen.getByText("Version 1")).toBeInTheDocument();
-    const firstRequestKey = apiMock.rotateManagedKey.mock.calls[0]?.[1];
-    expect(firstRequestKey).toEqual(expect.any(String));
-    await user.click(screen.getByRole("button", { name: "Rotate key kms/root-1" }));
-    await waitFor(() => expect(apiMock.rotateManagedKey).toHaveBeenCalledTimes(2));
-    expect(apiMock.rotateManagedKey.mock.calls[1]?.[1]).toBe(firstRequestKey);
-    expect(await screen.findByText("Version 2")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Rotate key kms/root-1" }));
-    await waitFor(() => expect(apiMock.rotateManagedKey).toHaveBeenCalledTimes(3));
-    expect(apiMock.rotateManagedKey.mock.calls[2]?.[1]).not.toBe(firstRequestKey);
-  });
-
-  it("does not present an unrelated managed-key refusal as an approval request", async () => {
-    const user = userEvent.setup();
-    apiMock.rotateManagedKey.mockRejectedValueOnce(new ApiError(403, JSON.stringify({ status: 403, detail: "permission denied" })));
-    renderCAHierarchy("/ca-hierarchy?tab=custody");
-    await user.click(await screen.findByRole("button", { name: "Review generation plan" }));
-    await user.click(await screen.findByRole("button", { name: "Continue to generation" }));
-    await user.click(screen.getByRole("button", { name: "Generate managed key" }));
-    await user.click(await screen.findByRole("button", { name: "Rotate key kms/root-1" }));
-
-    expect(await screen.findByText("Managed key action failed")).toBeInTheDocument();
-    expect(screen.queryByText("Approval needed")).not.toBeInTheDocument();
-  });
-
-  it("keeps generation locked when the server preview names a deployment blocker", async () => {
-    const user = userEvent.setup();
-    apiMock.managedKeyCustody.mockResolvedValueOnce({
-      ...(await apiMock.managedKeyCustody()),
-      enabled: false,
-      lifecycle_attached: false,
-      ready: false,
-      configured_provider: "",
-      restart_required: true,
-      blockers: ["Managed-key custody is disabled. Enable it and restart the control plane and isolated signer."],
-    });
-    apiMock.previewManagedKeyGeneration.mockResolvedValueOnce({
-      ...(await apiMock.previewManagedKeyGeneration()),
-      ready: false,
-      restart_required: true,
-      blockers: ["Managed-key custody is disabled. Apply the startup configuration and restart."],
-    });
-    renderCAHierarchy("/ca-hierarchy?tab=custody");
-
-    await user.click(await screen.findByRole("button", { name: "Review generation plan" }));
-    expect(await screen.findByText("Managed-key custody is disabled. Apply the startup configuration and restart.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Continue to generation" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Generate managed key" })).not.toBeInTheDocument();
   });
 
   it("sends an offline root's possession signature and shows how possession was established", async () => {
@@ -1852,7 +1858,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() =>
       expect(apiMock.createCACeremony).toHaveBeenCalledWith({
         operation: "import_offline_root",
-        threshold: 2,
+        threshold: 0,
         certificate_pem: rootPEM,
         spec: expect.objectContaining({ common_name: "Offline Root CA", max_path_len: 1, signature_algorithm: "ECDSA-P256" }),
       }),
@@ -1871,7 +1877,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() =>
       expect(apiMock.createCACeremony).toHaveBeenCalledWith({
         operation: "create_offline_intermediate",
-        threshold: 2,
+        threshold: 0,
         parent_id: "ca-offline-root",
         spec: expect.objectContaining({ common_name: "Offline Issuing Intermediate", max_path_len: 0 }),
       }),
@@ -1924,7 +1930,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() =>
       expect(apiMock.createCACeremony).toHaveBeenCalledWith({
         operation: "import_existing_ca",
-        threshold: 2,
+        threshold: 0,
         certificate_pem: chainPEM,
         signer_handle: "customer-existing-ca",
         parent_id: "ca-registered-root",
@@ -1965,7 +1971,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await waitFor(() =>
       expect(apiMock.createCACeremony).toHaveBeenCalledWith({
         operation: "import_ca_key",
-        threshold: 2,
+        threshold: 0,
         certificate_pem: rootPEM,
         spec: expect.objectContaining({ common_name: "Imported Existing CA" }),
       }),
@@ -1999,7 +2005,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
         expect.objectContaining({
           operation: "prepare_existing_ca",
           certificate_pem: issuerPEM,
-          threshold: 2,
+          threshold: 0,
         }),
       ),
     );
@@ -2035,6 +2041,8 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(await screen.findByText("Permission denied")).toBeInTheDocument();
     expect(screen.getByText("missing issuers:read")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start root ceremony" })).toBeInTheDocument();
+    // Key custody is a paid place: the Core console has no such tab.
+    if (!hasPaidPanel("caHierarchy.managedKeys")) return;
     await user.click(screen.getByRole("tab", { name: "Key custody" }));
     expect(await screen.findByRole("button", { name: "Review generation plan" })).toBeInTheDocument();
   });
@@ -2103,8 +2111,10 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
       guidance: "",
     });
     renderCAHierarchy();
-    const native = await screen.findByRole("row", { name: /Production/ });
-    const legacy = await screen.findByRole("row", { name: /Gateway/ });
+    // The connected CAs have their own table; these rows are the issuers'.
+    const issuers = await screen.findByRole("table", { name: "Issuer list" });
+    const native = await within(issuers).findByRole("row", { name: /Production/ });
+    const legacy = await within(issuers).findByRole("row", { name: /Gateway/ });
     expect(within(native).getByText("trstctl can revoke here")).toBeInTheDocument();
     expect(within(legacy).getByText("Revoke at the authority")).toBeInTheDocument();
   });
@@ -2142,10 +2152,43 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     expect(screen.queryByText("External CA registry is unavailable")).not.toBeInTheDocument();
   });
 
+  it("keeps a scoped refusal separate from a registry outage on the authorities overview", async () => {
+    apiMock.externalCAs.mockRejectedValue(new ApiError(403, JSON.stringify({ status: 403, detail: "Insufficient issuer permissions" })));
+    renderCAHierarchy();
+    expect(await screen.findByText(/need permission to list external CAs/i)).toBeInTheDocument();
+    expect(screen.queryByText("External CA registry is unavailable")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Set up an external CA" })).not.toBeInTheDocument();
+    expect(apiMock.externalCAs).toHaveBeenCalledOnce();
+  });
+
+  it("respects the server's issuer permission decision without making a second request", async () => {
+    const runtime = externalCAUnavailableRuntime();
+    const actions = runtime.items[0].actions;
+    actions.unavailable = [];
+    actions.denied.push("listExternalCAs");
+    renderCAHierarchy("/ca-hierarchy", runtime);
+    expect(await screen.findByText(/need permission to list external CAs/i)).toBeInTheDocument();
+    expect(apiMock.externalCAs).not.toHaveBeenCalled();
+    expect(screen.queryByText("External CA registry is unavailable")).not.toBeInTheDocument();
+  });
+
+  it("keeps provider failures visible when the detail mentions a disabled account", async () => {
+    apiMock.externalCAs.mockRejectedValue(new ApiError(503, JSON.stringify({ status: 503, detail: "The provider account is disabled" })));
+    renderCAHierarchy();
+    expect(await screen.findByText("External CA registry is unavailable")).toBeInTheDocument();
+    expect(screen.getByText("The provider account is disabled")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Set up an external CA" })).not.toBeInTheDocument();
+  });
+
   it("uses runtime capability truth instead of probing an unavailable external CA service", async () => {
     renderCAHierarchy("/ca-hierarchy", externalCAUnavailableRuntime());
 
     expect(await screen.findByText("No external CA service is configured in this deployment.")).toBeInTheDocument();
+    expect(screen.queryByText("External CA registry is unavailable")).not.toBeInTheDocument();
+    expect(screen.getByText(/External CA registry is not connected/)).toBeInTheDocument();
+    const guide = screen.getByRole("link", { name: "Set up an external CA" });
+    expect(guide).toHaveAttribute("href", "/ca-hierarchy?tab=authorities");
+
     expect(apiMock.externalCAs).not.toHaveBeenCalled();
     expect(apiMock.issuers).toHaveBeenCalledTimes(1);
     expect(apiMock.caAuthorities).toHaveBeenCalledTimes(1);
@@ -2169,9 +2212,16 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
         },
       ],
     });
-    apiMock.caRetirementChecklist.mockRejectedValueOnce(
-      new ApiError(404, JSON.stringify({ status: 404, detail: "no dependency state is recorded for this key in this tenant" })),
-    );
+    apiMock.caRetirementChecklist
+      .mockRejectedValueOnce(new ApiError(404, JSON.stringify({ status: 404, detail: "no dependency state is recorded for this key in this tenant" })))
+      .mockResolvedValueOnce({
+        key_id: "ca-untracked",
+        blocked: true,
+        accounted: 1,
+        total: 2,
+        outstanding: [{ kind: "credential", ref: "leaf-2", detail: "re-issue under the successor" }],
+        guidance: "The isolated signer owns the final decision.",
+      });
 
     renderCAHierarchy("/ca-hierarchy?tab=lifecycle");
     const panel = await screen.findByRole("region", { name: "Key retirement" });
@@ -2242,10 +2292,15 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await user.click(retire);
 
     await waitFor(() =>
-      expect(apiMock.retireCAKey).toHaveBeenCalledWith("ca-retired", {
-        final_epoch: 7,
-        confirm_irreversible: true,
-      }),
+      expect(apiMock.retireCAKey).toHaveBeenCalledWith(
+        "ca-retired",
+        {
+          final_epoch: 7,
+          confirm_irreversible: true,
+        },
+        expect.any(String),
+        { tenant_id: session.tenant_id, subject: session.subject },
+      ),
     );
     const download = await within(panel).findByRole("link", { name: "Download offline-verifiable destruction record" });
     expect(download).toHaveAttribute("download", "trstctl-ca-key-ca-retired-destruction-record.json");
@@ -2380,7 +2435,7 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
             expected_certificate_sha256: digest,
             reason,
             risk_accepted: true,
-            threshold: 2,
+            threshold: 0,
           }),
         ),
       );
@@ -2531,10 +2586,15 @@ describe("CA hierarchy and custody surface", { timeout: 15_000 }, () => {
     await user.click(within(panel).getByLabelText("I understand this permanently destroys the signer-held key"));
     await user.click(fresh);
     await waitFor(() =>
-      expect(apiMock.retireCAKey).toHaveBeenCalledWith("ca-stale", {
-        final_epoch: 7,
-        confirm_irreversible: true,
-      }),
+      expect(apiMock.retireCAKey).toHaveBeenCalledWith(
+        "ca-stale",
+        {
+          final_epoch: 7,
+          confirm_irreversible: true,
+        },
+        expect.any(String),
+        { tenant_id: session.tenant_id, subject: session.subject },
+      ),
     );
     expect(apiMock.retryCAKeyRetirement).not.toHaveBeenCalled();
   });

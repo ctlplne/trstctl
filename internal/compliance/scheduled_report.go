@@ -8,9 +8,11 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 // ScheduledReportFormat is the manifest format every scheduled report run is
@@ -62,8 +64,18 @@ func VerifyScheduledReport(artifact, pinnedKeyDER []byte) (ScheduledReport, erro
 		Signature    []byte          `json:"signature"`
 		PublicKeyDER []byte          `json:"public_key_der"`
 	}
-	if err := json.Unmarshal(artifact, &envelope); err != nil {
+	if err := inputtext.SavedFile(artifact, "manifest"); err != nil {
+		return ScheduledReport{}, fmt.Errorf("compliance: read the report: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(artifact))
+	// The signature covers the manifest. Anything else in the file is not signed, so there may
+	// be nothing else.
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&envelope); err != nil {
 		return ScheduledReport{}, fmt.Errorf("compliance: decode signed report: %w", err)
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return ScheduledReport{}, errors.New("compliance: the file holds more than the signed report: it was changed")
 	}
 	if len(envelope.Manifest) == 0 || len(envelope.Signature) == 0 {
 		return ScheduledReport{}, errors.New("compliance: the file carries no signed manifest")

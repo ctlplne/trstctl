@@ -16,6 +16,7 @@ import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { api, type SSHRevokeCertificateRequest, type SSHStatus } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { useCapabilityExecution } from "@/lib/capabilities";
+import { sshReachMessage } from "@/lib/sshReach";
 
 const revocationSchema = z
   .object({
@@ -202,6 +203,11 @@ export function SSHRevocationWorkflow({
               {t("sshTrust.revoke.published")}
             </h3>
             <p>{t("sshTrust.revoke.nextSteps")}</p>
+            {published.revocation_reach ? (
+              <p role="status" className="font-medium">
+                {sshReachMessage(published.revocation_reach)}
+              </p>
+            ) : null}
             <dl className="grid gap-3 sm:grid-cols-2">
               <div>
                 <dt className="text-caption text-muted-foreground">{t("source.krl.version.2381c27676")}</dt>

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,17 +48,20 @@ func TestAUD67ServedCanonicalRiskSummaryAndAlert(t *testing.T) {
 		Provenance: "manual:shadow-inventory", Fingerprint: "aud67-served-fingerprint", RiskScore: 96,
 		Metadata: json.RawMessage(`{"display_name":"CI admin token","owner_status":"orphaned"}`),
 	}
-	first, err := h.srv.orch.RecordDiscoveryFinding(ctx, h.tenant, finding)
+	_, err := h.srv.orch.RecordDiscoveryFinding(ctx, h.tenant, finding)
 	if err != nil {
 		t.Fatalf("record critical discovery: %v", err)
 	}
 	if _, err := h.srv.orch.RecordDiscoveryFinding(ctx, h.tenant, finding); err != nil {
 		t.Fatalf("replay critical discovery: %v", err)
 	}
+	if err := h.srv.orch.CompleteDiscoveryRun(ctx, h.tenant, store.DiscoveryRun{ID: runID, Status: "succeeded", Targets: 1, Discovered: 1}); err != nil {
+		t.Fatalf("end the scan: %v", err)
+	}
 
 	token := seedScopedToken(t, h.store, h.tenant, "risk:read", "notifications:read", "certs:read", "identities:read", "discovery:read", "access:read")
 	status, body := secretsReq(t, h, http.MethodGet, "/api/v1/risk/credentials", token, nil)
-	if status != http.StatusOK || string(body) != `{"credentials":[]}` {
+	if status != http.StatusOK || string(body) != `{"credentials":[],"total":0,"critical":0,"high":0}` {
 		t.Fatalf("base credential risk = %d %s, want an honestly empty projection", status, body)
 	}
 	status, body = secretsReq(t, h, http.MethodGet, "/api/v1/risk/contextual-priorities", token, nil)
@@ -103,13 +107,13 @@ func TestAUD67ServedCanonicalRiskSummaryAndAlert(t *testing.T) {
 		t.Fatalf("decode notification inbox: %v (%s)", err, body)
 	}
 	if len(inbox.Items) != 1 || inbox.Items[0].Destination != notify.DestinationRisk || inbox.Items[0].Kind != notify.KindUrgentRisk ||
-		inbox.Items[0].Subject != "CI admin token" || inbox.Items[0].Severity != notify.AlertSeverityCritical {
+		!strings.Contains(inbox.Items[0].Subject, "found 1 urgent risk") || inbox.Items[0].Severity != notify.AlertSeverityCritical {
 		t.Fatalf("canonical risk inbox = %+v", inbox.Items)
 	}
 	var outboxCount int
 	if err := h.store.SystemPool().QueryRow(ctx,
 		`SELECT count(*) FROM outbox WHERE tenant_id = $1 AND idempotency_key = $2`,
-		h.tenant, "urgent-risk:"+first.ID).Scan(&outboxCount); err != nil {
+		h.tenant, "urgent-risk-run:"+runID+":none").Scan(&outboxCount); err != nil {
 		t.Fatal(err)
 	}
 	if outboxCount != 1 {

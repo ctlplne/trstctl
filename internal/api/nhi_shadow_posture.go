@@ -110,7 +110,7 @@ func (a *API) nhiShadowPosture(ctx context.Context, tenantID string) (nhiShadowP
 
 	after := store.ZeroUUID
 	for {
-		rows, err := a.store.ListDiscoveryFindingsPage(ctx, tenantID, "", after, maxNHIInventoryRowsPerSource)
+		rows, err := a.store.ListDiscoveryFindingsPage(ctx, tenantID, "", after, nhiInventoryPageRows)
 		if err != nil {
 			return out, err
 		}
@@ -170,7 +170,7 @@ func (a *API) nhiShadowPosture(ctx context.Context, tenantID string) (nhiShadowP
 				out.Summary.Low++
 			}
 		}
-		if len(rows) < maxNHIInventoryRowsPerSource {
+		if len(rows) < nhiInventoryPageRows {
 			break
 		}
 		after = rows[len(rows)-1].ID

@@ -25,7 +25,9 @@ import (
 
 // A210: after containment stopped a listener, a replacement preview asks the
 // host, through a read-only agent job, whether its profile pins an action that
-// brings the listener back and what the listener serves now.
+// brings the listener back and what the listener serves now. The same check
+// before an incident says whether the host could stop the listener at all
+// (endpoint_host_readiness.go).
 
 type endpointRecoveryCheckRequest struct {
 	IdentityID string `json:"identity_id"`
@@ -280,8 +282,16 @@ func (a *API) requestEndpointRecoveryCheck(w http.ResponseWriter, r *http.Reques
 			return 0, nil, err
 		}
 		if len(contained) == 0 {
-			return 0, nil, errStatus(http.StatusConflict,
-				"this identity has no containment of this target; a recovery check follows a containment")
+			// Nothing was stopped yet: the check then says whether the host could
+			// stop the certificate it serves now, and bring its listener back.
+			serves, err := a.servesIdentity(ctx, tenantID, target.ID, request.IdentityID, target.Config)
+			if err != nil {
+				return 0, nil, err
+			}
+			if !serves {
+				return 0, nil, errStatus(http.StatusConflict,
+					"this target neither serves this identity's certificate nor was contained for it; there is nothing for the host to check")
+			}
 		}
 		var revoked []string
 		for _, receipt := range contained {

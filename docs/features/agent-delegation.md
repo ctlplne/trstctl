@@ -9,9 +9,8 @@ the signer checks the whole chain before any agent key is generated.
 The agent key is generated inside the signer for that one credential and is
 zeroized as soon as the credential is signed; the signer keeps no agent keys.
 
-Agent delegation is part of the core (`internal/agentid`, since 2026-09-20). Its
-`/api/v1/agent-delegation/*` routes attach in every build through
-`cmd/trstctl/attach_families.go` and appear in the running server's OpenAPI document.
+Agent delegation is part of the core. Its `/api/v1/agent-delegation/*` routes are
+in every build and appear in the running server's OpenAPI document.
 The free single-hop attested workload credential path
 ([Workload identity](workload-identity.md), including the AI-agent broker at
 `POST /api/v1/broker/agent-identities`) is separate and unchanged.
@@ -231,8 +230,8 @@ Content-Type: application/json
   "agent_id": "agent:payments-reconciler",
   "trust_anchor_ref": "root-key-1",
   "designated_class": "agent-worker",
-  "chain": "<base64 encoded preconditions body>",
-  "agent_stack_repr": "<base64 encoded agent-stack JSON representation>",
+  "chain": "<see The request formats below>",
+  "agent_stack_repr": "<see The request formats below>",
   "attestation": "<base64 encoded evidence>",
   "attestation_method": "tpm",
   "scopes": ["read:invoices"],
@@ -300,6 +299,7 @@ trstctl-cli --idempotency-key root-qa-1 agent-delegation roots register -f root-
 trstctl-cli agent-delegation attestors list
 trstctl-cli --idempotency-key attestor-qa-1 agent-delegation attestors register -f attestor.json
 trstctl-cli --idempotency-key issue-qa-1 agent-delegation issue -f issuance.json
+trstctl-cli agent-delegation issuance wait --issuance_id '<issuance_id from the 202 receipt>'
 trstctl-cli agent-delegation issuance get --issuance_id '<issuance_id from the 202 receipt>'
 trstctl-cli agent-delegation credential get --credential_id '<credential_id from the issued result>'
 trstctl-cli agent-delegation credential status --credential_id '<credential_id from the issued result>'
@@ -338,44 +338,363 @@ its operator-installed public verdict key and durably spends its nonce before
 minting. A direct signer peer without that proof receives a signed refusal.
 If the projection or proof custody is unavailable, issuance fails closed.
 
+## A complete example, from the first key to the receiving service
+
+`trstctl-cli agent-delegation build` signs the chain and writes the body of
+`agent-delegation issue`. It runs offline. Here the person `maria` delegates to a
+planner agent, and the planner delegates a smaller part to a reconciler agent.
+
+### 1. Make the keys
+
+Each delegator has an ECDSA P-256 key. In production the root key lives where the
+person's approval does, and each agent makes and keeps its own.
+
+<!-- delegation-example: keys -->
+```sh
+for who in maria planner reconciler; do
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$who.key.pem"
+  openssl pkey -in "$who.key.pem" -pubout -out "$who.pub.pem"
+done
+printf 'You reconcile payments. Use only the tools you are given.\n' > system-prompt.txt
+```
+
+Register `maria.pub.pem` as the root anchor `maria-key` as shown under
+[Use it](#use-it): first on the signer, then through the API.
+
+### 2. Describe the chain
+
+Save this as `delegation.json` and put your tenant ID in `tenant_id`. File names
+are relative to this file.
+
+<!-- delegation-example: spec -->
+```json
+{
+  "tenant_id": "11111111-1111-1111-1111-111111111111",
+  "trust_anchor_ref": "maria-key",
+  "designated_class": "agent-worker",
+  "hops": [
+    {
+      "delegator_id": "user:maria",
+      "delegator_key_id": "maria-key",
+      "delegator_public_key_file": "maria.pub.pem",
+      "delegator_private_key_file": "maria.key.pem",
+      "delegate_id": "agent:planner",
+      "delegate_public_key_file": "planner.pub.pem",
+      "lifetime": "40m",
+      "authority": {
+        "scopes": ["read"],
+        "tools": ["search"],
+        "authority_classes": ["agent-worker"],
+        "resources": [{"kind": "path", "value": "/data"}],
+        "spend": {"amount": 100, "currency": "usd"},
+        "rate": {"limit": 100, "per": "minute"},
+        "depth": 2
+      }
+    },
+    {
+      "delegator_id": "agent:planner",
+      "delegator_key_id": "planner-key",
+      "delegator_public_key_file": "planner.pub.pem",
+      "delegator_private_key_file": "planner.key.pem",
+      "delegate_id": "agent:reconciler",
+      "delegate_public_key_file": "reconciler.pub.pem",
+      "lifetime": "30m",
+      "authority": {
+        "scopes": ["read"],
+        "tools": ["search"],
+        "authority_classes": ["agent-worker"],
+        "resources": [{"kind": "path", "value": "/data"}],
+        "spend": {"amount": 50, "currency": "usd"},
+        "rate": {"limit": 50, "per": "minute"},
+        "depth": 1
+      }
+    }
+  ],
+  "agent_private_key_file": "reconciler.key.pem",
+  "agent_stack": {
+    "system_prompt_file": "system-prompt.txt",
+    "tools": ["search"],
+    "model": {"form": 2, "provider_model_id": "example/model-1", "model_version": "2026-01-01"}
+  },
+  "scopes": ["read"],
+  "ttl_seconds": 1200
+}
+```
+
+A hop may give less than its parent gave, never more. The exception is an
+[audience](#audiences), which a hop may not leave out. `lifetime` sets the window
+of one hop from now.
+
+### 3. Build and submit
+
+<!-- delegation-example: build -->
+```sh
+trstctl-cli agent-delegation build -f delegation.json --out issuance.json
+```
+
+Submit within ten minutes, because the reconciler's proof of its key expires:
+
+```sh
+trstctl-cli --idempotency-key reconcile-1 agent-delegation issue -f issuance.json
+trstctl-cli agent-delegation issuance wait --issuance_id '<issuance_id>'
+trstctl-cli agent-delegation credential get --credential_id '<credential_id>'
+```
+
+#### When the answer is no
+
+What can be known when you ask is answered at once: `agent-delegation issue`
+fails with status 422 and a sentence that names the hop and what is wrong, and
+nothing is queued. For example:
+
+```text
+hop 2 (agent:planner to agent:reconciler): it asks for the tool "invoices.delete", which hop 1 does not hold
+```
+
+This covers a hop that asks for more than its parent holds, a parent that was
+withdrawn, a root key that is not registered, a delegation that has ended, and
+an `agent_id` that is not the last delegate.
+
+What turns out later, such as a withdrawal while the request waits, ends the
+request with status `refused` and a `reason`. It is not tried again, and it does
+not hold up other requests. `agent-delegation issuance wait` exits with 0 when
+the credential was issued and with 3 when the request was refused. Each refusal
+leaves one record in the audit log (`agent.identity.refused`, or
+`agent.refusal.recorded` when the signer refused). Repeated refusals are bounded
+to a few records a minute.
+
+### 4. Check at the receiving service
+
+The receiving service needs four files. It reads the CA and the root keys once
+and keeps them, the chain once for each credential, and the status before it
+acts:
+
+```sh
+trstctl-cli agent-delegation issuing-ca get > ca.json
+trstctl-cli agent-delegation roots list > roots.json
+trstctl-cli agent-delegation credential get --credential_id '<credential_id>' > credential.json
+trstctl-cli agent-delegation chain get --credential_id '<credential_id>' > chain.json
+trstctl-cli agent-delegation credential status --credential_id '<credential_id>' > status.json
+```
+
+Then one command decides:
+
+```sh
+trstctl-cli --tenant "$TRSTCTL_TENANT" agent-delegation verify \
+  --credential credential.json --chain chain.json --issuing-ca ca.json \
+  --roots roots.json --status status.json --scope read --caller agent:reconciler
+```
+
+It prints whether the call may be honored, why, and who is behind it
+(`behind_the_call`, from the person to the agent). It exits with 0 only when the
+call may be honored, with 3 when it is refused, and with 1 or 2 when it could not
+check. A status older than one minute (`--max-status-age`) counts as not known.
+[Relying services](#relying-services) has the other ways and the exact rules.
+
+### 5. Revoke the first link
+
+```sh
+echo '{"subject":"user:maria","reason":"compromise"}' > revocation.json
+trstctl-cli --idempotency-key revoke-maria-1 --force agent-delegation revoke -f revocation.json
+```
+
+Everything that follows from a chain through `user:maria` ends: the status of the
+reconciler's credential turns to `revoked`, and a new issuance along the same
+chain is refused.
+
+### Keys in a KMS or HSM
+
+Give a hop `signature_file` instead of `delegator_private_key_file`, and a fixed
+window in `authority.validity` (`not_before` and `not_after`, Unix seconds)
+instead of `lifetime`. The first run writes `<signature_file>.tosign`. Sign those
+bytes with ECDSA P-256 and SHA-256, save the DER signature as `<signature_file>`,
+and run the command again; it verifies the signature before it uses it. For
+example, `openssl dgst -sha256 -sign key.pem -out hop1.sig hop1.sig.tosign`, or
+the `sign` operation of your KMS or PKCS#11 tool with its ASN.1 (DER) output.
+The agent's own proof takes a key file (`agent_private_key_file`); leave
+`delegate_public_key_file` out of the last hop when the agent's key cannot be in
+a file.
+
+## The request formats
+
+`agent-delegation build` writes these. Write them yourself only if you build
+your own client. Byte fields in JSON are standard base64.
+
+**`chain`** is base64 of this JSON:
+
+| Field | Meaning |
+| --- | --- |
+| `chain` | The hops, root first. Each is `{"record": {...}, "delegator_public_der": "<PKIX>"}`. |
+| `designated_class` | The authority class the last record grants and the credential claims. |
+| `declared_tools` | Every tool in the agent's stack; the last record must grant each. |
+| `head_key_proof` | base64 JSON `{"public_key","issued_at","nonce","signature"}`; needed when the last record commits to a key. |
+| `envelope` | Optional signed task envelope. |
+
+A `record` has `tenant_id`, `delegator_id`, `delegator_key` (`id`,
+`algorithm`, such as `ECDSA-P256`), `delegate_id`, `delegate_key_thumbprint` (SHA-256 of the
+delegate's PKIX public key), `authority`, `depth_remaining`, `validity`
+(`not_before`, `not_after`), `root_anchor` on the first or `parent_digest` on the
+others, optional `task_digest`, and `signature`.
+
+**What is signed.** The signature is ECDSA with SHA-256 (DER) over the record's
+canonical bytes, and `parent_digest` is the SHA-256 of the parent's canonical
+bytes. In the notation below, `str(x)` is the length of `x` as 8 bytes, big
+endian, then `x`; `u64` and `i64` are 8 bytes big endian; a name such as
+`"scopes"` is written with `str`. The record is:
+
+```text
+"agid/delegation/record/v1"            (no length prefix)
+str(lower(trim(tenant_id))) str(delegator_id) str(delegator_key.id)
+str(delegator_key.algorithm) str(delegate_id)
+"delegate_key_thumbprint" str(thumbprint)
+"authority" u64(length of A) A
+"depth_remaining" u64  "validity" i64(not_before) i64(not_after)
+"linkage" then str("root"), or str("parent") str(parent_digest)
+"task_digest" str(task_digest)
+```
+
+`A`, the authority, is below. Scopes, tools, classes and authority classes are
+trimmed, lower-cased, sorted and without repeats; resources are sorted by kind
+and value.
+
+```text
+"agid/authority/v1"                    (no length prefix)
+"scopes" u64(n) str...   "tools" u64(n) str...
+"resources" u64(n) then str(kind) str(value) for each
+"classes" u64(n) str...
+"authority_classes" u64(n) str...      (left out when empty)
+"spend" str(currency) u64(amount)      "rate" str(per) u64(limit)
+"depth" u64   "validity" i64(not_before) i64(not_after)
+```
+
+The head key proof signs the JSON object with these members in this order and no
+spaces: `domain` (`trstctl.agentid.head-key-proof.v1`), `tenant_id`,
+`head_digest`, `subject_repr_sha256` (SHA-256 of the `agent_stack_repr` bytes),
+`issued_at`, `nonce` (32 random bytes).
+
+**`agent_stack_repr`** is base64 of this JSON:
+
+```json
+{
+  "system_prompt_digest": "<base64>",
+  "tool_manifest_digest": "<base64>",
+  "model": {"form": 2, "provider_model_id": "example/model-1", "model_version": "2026-01-01"},
+  "orchestrator": "optional",
+  "runtime": "optional"
+}
+```
+
+`model.form` is `1` with `weights_digest`, or `2` with `provider_model_id` and
+`model_version`. `system_prompt_digest` is SHA-256 of
+`"agid/agentstack/system-prompt/v1"` followed by `str(prompt bytes)`.
+`tool_manifest_digest` is SHA-256 of `"agid/agentstack/tool-manifest/v1"`,
+`u64(n)` and `str(tool)` for each declared tool, trimmed, lower-cased, sorted and
+without repeats.
+
+An agent ID that the agent broker holds for a workload cannot get a chain-bound
+credential: an ID belongs to one workload. Use another ID, or release it
+(`trstctl-cli broker agents release`).
+
 ## Relying services
 
 A relying service is whatever an agent calls with its credential: a tool
-server, an API, another agent. It decides each call itself, from material it
-pinned and two reads:
+server, an API, another agent. The agent presents its credential (X.509, DER)
+and the credential ID. The service decides each call in one of three ways:
 
-1. **Pin the tenant's issuing CA.** `GET /api/v1/agent-delegation/issuing-ca`
-   returns the certificate of the CA that certifies this tenant's agent
-   credentials, and its `spki_sha256`. Each tenant has its own CA, so a pinned
-   CA never honors another tenant's credentials. Its key is held by the signer
-   and survives restarts; the certificate is re-issued over the same key before
-   it expires, so `spki_sha256` is the durable pin. Pin the tenant's root
-   anchors (`GET /api/v1/agent-delegation/root-anchors`) too.
-2. **Verify offline.** Check the presented credential (X.509 DER) against the
-   pinned CA with trstctl's relying-party verifier
-   (`internal/agentid/verify`): it confirms the signature, that the bound agent
-   stack is one you approved, that the requested tool is in the bound tool
-   manifest, and that the bound authority class may perform the operation.
-3. **Bind the credential to the caller.** The credential's key stays in the
-   signer, so it is not a proof of possession. Authenticate the agent with its
-   own identity (an X.509-SVID from the agent identity broker, over mutual
-   TLS), read the credential's chain once
-   (`GET /api/v1/agent-delegation/chain`), verify it hop by hop from a pinned
-   root to the chain head the credential binds, and require its final delegate
-   to be the authenticated agent. Require **every signed hop's `tenant_id`** to
-   equal the tenant of the pinned issuing CA; the same root public key can be
-   deliberately installed in more than one tenant. The signer enforces this
-   tenant match before minting, and `/issuances` refuses a visible mismatch
-   before it queues work. `internal/agentid/verify` checks the credential and
-   local policy; the caller's separate chain walk must perform this record
-   check when it consumes the chain endpoint.
-4. **Check status.** `GET /api/v1/agent-delegation/credential-status` reports
-   `active`, `revoked` (a revocation's cascade recorded a job against the
-   credential; `revocation_evidenced` turns true once the job's effect is
-   recorded with signed evidence), `expired`, or `unknown`. Honor only
-   `active`, and compare `credential_sha256` with the credential presented.
-   The answer is never cached by HTTP (`Cache-Control: no-store`); reuse it for
-   a bounded window you choose.
+- **On the command line or in a script:** `trstctl-cli agent-delegation verify`,
+  as in [step 4](#4-check-at-the-receiving-service). It asks no server.
+- **Online:** `POST /api/v1/agent-delegation/verify`
+  (`trstctl-cli agent-delegation check-call -f call.json`) with `credential`
+  (base64 DER), `credential_id` and, when you want them checked, `scope`,
+  `tool`, `audience` and `caller`. It answers like the command. Give the service
+  an access key with the right `agents:verify` only: that key can check calls
+  and read nothing else. A request is at most 64 KiB, and the request limit of
+  your organization applies.
+- **In your own code:** follow the rules below.
+
+### Keep the CA and the root keys
+
+Read `GET /api/v1/agent-delegation/issuing-ca` once over a connection you
+trust, and keep `certificate_pem` and `spki_sha256` in the service's
+configuration. Each organization has its own CA, so a pinned CA never honors
+another organization's credentials. The certificate is issued again over the
+same key before it ends: when a credential no longer verifies, read it again and
+accept it only if `spki_sha256` is the one you kept. Keep the `public_der` of
+each root anchor you honor from `GET /api/v1/agent-delegation/root-anchors` in
+the same way. Never take either from the caller.
+
+### How an agent's names fit together
+
+| Name | Where it is used |
+| --- | --- |
+| Delegation party, such as `agent:reconciler` | `delegator_id` and `delegate_id` in the chain, `agent_id` of the request, `--caller` of the check. |
+| Broker agent ID, such as `reconciler` | The agent's own certificate from the identity broker, used for mutual TLS. |
+
+One ID belongs to one workload, so the two differ: an ID that the broker holds
+cannot also get a delegated credential. The service keeps the mapping (for
+example "certificate of broker agent `reconciler` is party `agent:reconciler`")
+and passes the party name as `caller`.
+
+The credential's key stays in the signer, so presenting it proves nothing about
+the caller. Authenticate the agent with its own certificate, map it to its party
+name, and pass it as `caller`.
+
+### Audiences
+
+To limit a delegation to some services, give the hops resources of kind
+`audience`, one for each service:
+`"resources": [{"kind": "audience", "value": "invoice-tools"}]`. A service then
+passes `--audience invoice-tools`. A delegation that names audiences is refused
+by every other service, and one that names none is refused by a service that
+asks for one.
+
+An audience is a limit, so it holds for every hop after the one that names it. A
+later hop may name fewer of the audiences. It may not leave them out: the
+request is refused with a sentence that names the hop, and a service refuses a
+chain that does.
+
+### The rules, for your own implementation
+
+Honor a call only when every line holds:
+
+1. The credential is signed by the pinned issuing CA, and now is inside its
+   `notBefore` and `notAfter`.
+2. Its extension with OID `1.3.6.1.4.1.58888.4.1` holds an ASN.1 OCTET STRING
+   with the binding as JSON. `chain_head_digest` (base64) is not empty.
+3. The chain records, root first, are JSON objects
+   `{"record": {...}, "delegator_public_der": "<base64 PKIX>"}`, at least one.
+4. For each record: `tenant_id` is your organization's; the signature verifies
+   over the record's canonical bytes (see [What is signed](#the-request-formats))
+   with `delegator_public_der`; `now` is inside `validity` and
+   `authority.validity` (a bound of 0 is no bound).
+5. The first record has `root_anchor` true and no `parent_digest`, and its
+   `delegator_public_der` is one of the root keys you pinned.
+6. Every other record has `parent_digest` equal to the SHA-256 of the previous
+   record's canonical bytes, `delegator_id` equal to its `delegate_id`, and
+   SHA-256(`delegator_public_der`) equal to its `delegate_key_thumbprint`, which
+   must not be empty. When the previous record names `audience` resources, it
+   names at least one too. Its authority is within the previous one: no scope, tool,
+   class, authority class or resource that the parent lacks (a `path` resource
+   is within a parent path on a `/` boundary), the same spend currency and rate
+   period with no larger amount, no larger depth, and a window inside the
+   parent's.
+7. The SHA-256 of the last record's canonical bytes equals `chain_head_digest`.
+8. The last record's `delegate_id` is the party that your connection proved.
+9. Scopes and tools are compared trimmed and in lower case with the last
+   record's authority.
+10. When the last record names `audience` resources, your name is one of them.
+    When you require an audience, it names yours.
+11. `GET /api/v1/agent-delegation/credential-status` answers `active`, and
+    `credential_sha256` is the SHA-256 of the credential you were given. An
+    answer you could not read is a refusal. Read it again after at most the time
+    for which you accept that a withdrawal is not seen.
+
+A test vector is in
+[agent-delegation-vector.json](../examples/agent-delegation-vector.json): one
+credential with its CA, root key and chain, and cases with the answer each must
+give. A case that has its own `chain_records`, `credential_der` or
+`status_credential_sha256` uses it instead of the one at the top. Run your
+implementation against every case. Its lifetime is ten years so
+that you can run it at any time; a real credential lives for less than an hour.
 
 A revoked delegation stops working at a relying service within the time the
 revocation's cascade takes to reach the credential (the outbox dispatcher sweeps
@@ -383,15 +702,6 @@ once a second, so normally a second or two) plus that service's status reuse
 window. Without a status check, an outstanding credential stays usable until it
 expires, at most its sub-hour TTL. The relying service needs a token scoped
 only to `agents:read`.
-
-Two reference integrations do all of the above with open-source agent
-frameworks, unmodified: an MCP tool server on the MCP Go SDK and an agent on the
-Agent Development Kit for Go, under `test/interop/agentframeworks`. Their lab
-test runs them against the real signer: the in-scope call is honored, an
-out-of-scope call and the same credential presented by another agent are
-refused, a revocation stops calls within the two-second status window the lab
-configures, and the tool server's audit log records the delegation path behind
-every decision.
 
 ### Agents calling agents (A2A)
 
@@ -412,21 +722,17 @@ agent's certificate key.
   be delegated to the connected agent, and its status must be `active`. A refusal
   is A2A's authorization error.
 
-The reference pair (`cmd/a2aagent` in `test/interop/agentframeworks`, on the
-official A2A Go SDK) runs in the integration suite against the real signer: the
-task within scope completes; an out-of-scope skill, another agent presenting the
-credential, an agent from an untrusted CA, and a caller that reached a different
-agent than it meant to are refused. Finding A2A endpoints is not part of this.
+Finding A2A endpoints is not part of this.
 
 ## Pitfalls & limits
 
 A delegated edge CA's name constraints cover DNS, IP, email and URI names only; reconcile now flags a reported leaf that carries any other name form (an otherName or directoryName identity), and a relying party that authorizes by subject or otherName should not trust edge-issued leaves.
 
-- The agent-delegation routes stay available (including revocation) after a commercial licence lapses, and the signer's attestation-only path refuses a designated authority class its policy does not name (C0022, C0055).
+- The agent-delegation routes stay available (including revocation) after a commercial license lapses, and the signer's attestation-only path refuses a designated authority class its policy does not name (C0022, C0055).
 - The offline relying-party verifier requires an expiry on every carriage form: a signed
   token or workload document without `exp` (or with a malformed `nbf`/`exp`) is refused,
   and a caller-supplied window can only narrow the credential's own.
-- Chain-bound issuance is evaluated by the built-in default-allow policy engine unless the server supplies a lifecycle policy engine in the licensed outbox dependencies (`LicensedOutboxDeps.PolicyEngine`, C0052), and not by tenant policy versions otherwise, and the broker policy now also sees the attested subject, selectors and requester (C0052, N0252). A credential recorded while a revocation directive was being written gets its own revocation job once its events are appended (C0284). A revocation request also records a pending-revocation marker in the same transaction that queues the cascade, so new issuance for that subject is refused as soon as the request returns, before the cascade worker has run; the marker is permanent. A background sweep, once a minute, re-checks every revocation made within the last hour (the longest an agent credential can live), including ones with no jobs or already finished, and gives any credential recorded since its own revocation job (C0284).
+- Chain-bound issuance is evaluated by the built-in default-allow policy engine unless the server supplies a lifecycle policy engine in the outbox dependencies (`LicensedOutboxDeps.PolicyEngine`, C0052), and not by tenant policy versions otherwise, and the broker policy now also sees the attested subject, selectors and requester (C0052, N0252). A credential recorded while a revocation directive was being written gets its own revocation job once its events are appended (C0284). A revocation request also records a pending-revocation marker in the same transaction that queues the cascade, so new issuance for that subject is refused as soon as the request returns, before the cascade worker has run; the marker is permanent. A background sweep, once a minute, re-checks every revocation made within the last hour (the longest an agent credential can live), including ones with no jobs or already finished, and gives any credential recorded since its own revocation job (C0284).
 - Provisioning-gated: the routes attach in every build, but a chain-bound request
   is refused until the signer trust floors above are provisioned.
 - A chain-bound request must name the head record's delegate as `agent_id`, and any
@@ -469,7 +775,7 @@ A delegated edge CA's name constraints cover DNS, IP, email and URI names only; 
   where the control-plane process can write the signer keystore cannot make
   that guarantee, including a single-node same-UID layout.
 - An issuance POST is only a queue acknowledgement. Follow its `status_url`
-  until status is `issued`, then use the returned `credential_id` for the public
+  (or `agent-delegation issuance wait`) until status is `issued` or `refused`, then use the returned `credential_id` for the public
   credential and chain. `pending` can be retried, `failed` needs operator
   recovery, and `result_unavailable` means delivery or the immutable result
   exists but the exact public credential is not readable. The status read never
@@ -485,6 +791,7 @@ A delegated edge CA's name constraints cover DNS, IP, email and URI names only; 
   `.../credential-status?credential_id=`, `.../chain?credential_id=`, `.../issuing-ca`,
   `.../revocations/incomplete-jobs?directive_id=`, `.../revocations/evidence?directive_id=`,
   `.../revocations/evidence-key`.
+- **Check a received call:** `POST .../verify` (right `agents:verify`, changes nothing).
 - **Outbox job:** `agentid.issue-chain-bound`; signer calls: `GatedIssue`,
   `GetAgentIssuingCA`.
 - **Trust floors:** the key-store layout above; all tenant-scoped storage is
@@ -496,4 +803,4 @@ A delegated edge CA's name constraints cover DNS, IP, email and URI names only; 
 AI-agent broker) · [Signing service design](../design/signing-service.md) ·
 [Editions](../editions.md) · [Current limitations](../limitations.md)
 
-While an operator role change is pending for an agent, HTTP certificate renewal is refused with a conflict and the agent renews over the agent channel, which signs the granted roles; one presented certificate yields one successor on either channel.
+While an operator role change is pending for an agent, HTTP certificate renewal is refused with a conflict and the agent renews over the agent channel, which signs the granted roles; one presented certificate has one standing successor on either channel.

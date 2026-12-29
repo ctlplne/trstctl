@@ -65,6 +65,13 @@ type StaticRotationProvider interface {
 	VerifyStaticCredential(ctx context.Context, backendRef string, credential []byte) (string, error)
 }
 
+// StaticRotationValueFormer names the form of the secret value a static
+// rotation writes: connection_url, mysql_dsn or json. An empty answer means the
+// provider writes a value whose form trstctl does not check.
+type StaticRotationValueFormer interface {
+	StaticRotationValueForm(role string) string
+}
+
 // StaticRotationReferenceOwner checks provider-local evidence for a role's
 // own principal. A fixed principal requires this match even when an earlier
 // rotation recorded a reference under the same provider ID.

@@ -13,11 +13,12 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"trstctl.com/trstctl/internal/eventstest"
 
 	"github.com/google/uuid"
 
+	"trstctl.com/trstctl/ee/providerservices"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/eventstest"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 )
@@ -400,12 +401,12 @@ func TestProviderRMMActionsMSP9(t *testing.T) {
 	if len(queue.calls) != 1 {
 		t.Fatalf("a refused request reached core: %q", queue.calls)
 	}
-	queue.err = orchestrator.ErrRMMDeviceUnknown
+	queue.err = providerservices.ErrRMMDeviceUnknown
 	if rec := post(customer, "ninja", "2001", "Bearer billing-admin", "act-unknown-"+suffix, install); rec.Code != http.StatusNotFound ||
 		!strings.Contains(rec.Body.String(), "rmm_device_unknown") {
 		t.Fatalf("a device the customer's inventory lacks = %d %s", rec.Code, rec.Body.String())
 	}
-	queue.err = orchestrator.ErrRMMActionInFlight
+	queue.err = providerservices.ErrRMMActionInFlight
 	if rec := post(customer, "ninja", "1003", "Bearer billing-admin", "act-busy-"+suffix, `{"action":"upgrade"}`); rec.Code != http.StatusConflict ||
 		!strings.Contains(rec.Body.String(), "rmm_action_in_flight") {
 		t.Fatalf("an action in flight = %d %s", rec.Code, rec.Body.String())

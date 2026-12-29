@@ -20,15 +20,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-	"trstctl.com/trstctl/internal/auditsink"
-	"trstctl.com/trstctl/internal/hostaccounts"
-	"trstctl.com/trstctl/internal/servicedependents"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -37,20 +36,24 @@ import (
 	"trstctl.com/trstctl/internal/agent/enroll"
 	"trstctl.com/trstctl/internal/agent/transport"
 	agidstore "trstctl.com/trstctl/internal/agentid/delegation/store"
+	fleet "trstctl.com/trstctl/internal/agentupgrade"
 	"trstctl.com/trstctl/internal/aimodel"
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/audit"
+	"trstctl.com/trstctl/internal/auditsink"
 	"trstctl.com/trstctl/internal/authmethod"
 	"trstctl.com/trstctl/internal/backup"
 	"trstctl.com/trstctl/internal/breakglass"
 	"trstctl.com/trstctl/internal/broker"
 	"trstctl.com/trstctl/internal/bulkhead"
+	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/cloudauth"
 	"trstctl.com/trstctl/internal/codesign"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/tlsprobe"
 	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/decommission/release"
@@ -58,6 +61,7 @@ import (
 	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/egress"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/hostaccounts"
 	"trstctl.com/trstctl/internal/idemgc"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/lifecycle"
@@ -69,6 +73,8 @@ import (
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/outboundcred"
 	"trstctl.com/trstctl/internal/outboxgc"
+	"trstctl.com/trstctl/internal/pamdiscovery"
+	"trstctl.com/trstctl/internal/policy"
 	"trstctl.com/trstctl/internal/privacy"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/protocols/acme"
@@ -79,12 +85,14 @@ import (
 	"trstctl.com/trstctl/internal/safefile"
 	"trstctl.com/trstctl/internal/secretscan/validity"
 	"trstctl.com/trstctl/internal/secretsync"
+	"trstctl.com/trstctl/internal/servicedependents"
 	"trstctl.com/trstctl/internal/signing"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/telemetry"
 	"trstctl.com/trstctl/internal/tenancy"
 	"trstctl.com/trstctl/internal/tenantnames"
 	"trstctl.com/trstctl/internal/tenantseal"
+	"trstctl.com/trstctl/internal/tenantsignin"
 	transitpkg "trstctl.com/trstctl/internal/transit"
 	"trstctl.com/trstctl/internal/webui"
 )
@@ -117,16 +125,32 @@ type FederationHoldReporter interface {
 	HeldTenantCount() int
 }
 
-// FederationCheckpointStore is the core checkpoint seam federation consumes.
-// store.Store implements it, but the worker construction remains outside core.
+// FederationCheckpointStore is what core hands the licensed federation worker
+// for its peer cursors. store.Store implements it; the cursor queries and the
+// worker are outside core.
 type FederationCheckpointStore interface {
-	EnsureFederationCheckpoint(ctx context.Context, peerID string) error
-	FederationCheckpoint(ctx context.Context, peerID string) (uint64, error)
-	AdvanceFederationCheckpoint(ctx context.Context, peerID string, seq uint64) error
-	FederationTenantHolds(ctx context.Context, peerID string) ([]store.FederationTenantHold, error)
-	HoldFederationTenant(ctx context.Context, peerID, tenantID string, resumeSeq uint64, cause string) error
-	AdvanceFederationTenantHold(ctx context.Context, peerID, tenantID string, resumeSeq uint64) error
-	ReleaseFederationTenantHold(ctx context.Context, peerID, tenantID string) error
+	SystemPool() *pgxpool.Pool
+	// An imported event's external work is never queued on this cluster.
+	AdvanceOutboxReconciliationCheckpoint(ctx context.Context, seq uint64) error
+}
+
+// FederationReadinessReporter is implemented by a federation worker that says
+// in /readyz that an import is not keeping this cluster current.
+type FederationReadinessReporter interface {
+	ImportReadiness(context.Context) error
+}
+
+// FederationLagReporter is implemented by a federation worker that can say how
+// far this cluster is behind its peers.
+type FederationLagReporter interface {
+	Behind() (events uint64, lasting time.Duration)
+}
+
+// FederationStatusReporter is implemented by a federation worker that can say,
+// peer by peer, how far this cluster is behind and which organizations it passes
+// over, and why.
+type FederationStatusReporter interface {
+	PeerStatus(context.Context) []api.SystemRegionPeer
 }
 
 // FederationFactory constructs the licensed federation worker from the server
@@ -150,6 +174,13 @@ type IdempotencyResultMigrator interface {
 }
 
 type Deps struct {
+	// ApplianceHSM is the licensed handling of keys in an appliance's HSM.
+	ApplianceHSM ApplianceHSM
+
+	// RehearsalCopy serves a restored copy that is only looked at: the console
+	// says so and every change is refused.
+	RehearsalCopy bool
+
 	localAgent                      LocalAgent              // optional companion owned by this running installation
 	eventProtection                 *eventProtectionRuntime // owned by the opened source, never recreated by Build
 	FIPSRequired                    bool                    // resolved, fail-closed control-plane startup assertion
@@ -157,6 +188,8 @@ type Deps struct {
 	ManagedOfferingProviderTenantID string                  // trusted Provider tenant for core hosted-tenant registration
 	// TenantAuthFactory is supplied only by the licensed tenant-auth attach seam.
 	TenantAuthFactory editionseam.TenantAuthFactory
+	// PAMRecordingSearchFactory is attached only for licensed recording search.
+	PAMRecordingSearchFactory editionseam.PAMRecordingSearchFactory
 	// AuditComplianceFactory is attached only for licensed audit compliance.
 	AuditComplianceFactory editionseam.AuditComplianceFactory
 	// CBOMTLSProbeOpenSSL is a trusted local startup path, never tenant-authored.
@@ -182,6 +215,8 @@ type Deps struct {
 	// nil means this host's own (dpkg's status file and apk's installed
 	// database). A trusted startup or test setting, never tenant-authored.
 	CBOMPackageDatabases []string
+	// UpgradeRecoveryMode identifies which preflight instructions apply.
+	UpgradeRecoveryMode string
 	// BackupDirectory is the full-backup directory the served DR posture
 	// reports on (epic J2). Empty means none is configured, which the API
 	// serves as such rather than reporting an invented path as a missing
@@ -262,6 +297,10 @@ type Deps struct {
 	// refuses mutating HTTP requests for a licensed feature that is read-only
 	// at request time (C0431).
 	CommercialWriteGates []CommercialWriteGate
+	// OfflineHSMCustody is supplied only by the tagged EE attach seam when the
+	// license grants keys held in an HSM, and answers whether a new one may be
+	// set up. Nil refuses an offline site that keeps its CA key in an HSM.
+	OfflineHSMCustody func() bool
 	// CodeSigning enables the served code-signing surface (CLM-06/F50): key-backed
 	// artifact signing through a compile-time key resolver (PKCS#11/HSM when supplied,
 	// software keys otherwise), keyless/Sigstore signing through configured Fulcio-style
@@ -273,9 +312,6 @@ type Deps struct {
 	ServiceNowBindings     []api.ServiceNowBinding
 	ApplicationTickets     []config.ApplicationTicketBinding
 	CMDBCertificateExports []config.CMDBCertificateExportBinding
-	// BillingSync names the Provider's billing targets (MSP-2); queued usage
-	// periods are delivered only to a target still configured here.
-	BillingSync config.ProviderBillingSync
 	// AlertObservers see every alert on the notification surface before its
 	// channels (MSP-3: the Provider's PSA tickets). Core attaches none.
 	AlertObservers []AlertObserver
@@ -296,20 +332,18 @@ type Deps struct {
 	// Enterprise audit-compliance feature is licensed. Nil keeps compliance evidence
 	// routes unmounted; plain history export and privacy mechanisms stay core.
 	GovernanceFactory GovernanceFactory
-	// BrokerIssuancePrecondition is supplied only by the tagged EE attach seam when
-	// the Enterprise agent-delegation feature is licensed. It is the feature-neutral
+	// BrokerIssuancePrecondition is supplied by the core attach seam (AGID). It is the feature-neutral
 	// chain-bound issuance precondition attached to the broker via
 	// broker.WithIssuancePrecondition; the broker consults it ONLY on its chain-bound
 	// issuance path. Nil leaves the seam inert, so the free single-hop attested badge
-	// (broker.Issue) is unaffected and Community/core-only deployments run no
-	// chain-bound precondition (INV-A10 zero removal). AGID-07b consumes this when it
+	// (broker.Issue) is unaffected (INV-A10 zero removal). AGID-07b consumes this when it
 	// wires the broker.
 	BrokerIssuancePrecondition broker.IssuancePrecondition
-	// BrokerTaskEnvelopeGate is supplied only by the tagged EE attach seam
-	// (B-7). It verifies an AGID-05 task envelope as a precondition of broker
-	// issuance and returns the digest the credential binds. Nil in Community /
-	// core-only builds, where a request carrying an envelope is REFUSED rather
-	// than silently issued unscoped.
+	// BrokerTaskEnvelopeGate is supplied by the core attach seam (B-7).
+	// It verifies an AGID-05 task envelope as a precondition of broker
+	// issuance and returns the digest the credential binds. When nil,
+	// a request carrying an envelope is REFUSED rather than silently issued
+	// unscoped.
 	BrokerTaskEnvelopeGate BrokerTaskEnvelopeGate
 	// IssuanceAdmission is a feature-neutral pre-mint policy seam for served issuance
 	// and renewal side effects. Nil leaves core behavior unchanged; tagged edition
@@ -328,6 +362,9 @@ type Deps struct {
 	ProviderHandlerFactory func(*orchestrator.Orchestrator, api.ProviderTenantServices) (http.Handler, error)
 	// TenantServiceCheck admits current tenant work across API, agent, protocol and outbox entry points.
 	TenantServiceCheck tenancy.ServiceCheck
+	// ProviderWorkGate is supplied by the Provider seam: whether an operator may still work in a
+	// customer.
+	ProviderWorkGate api.ProviderWorkGate
 	// TelemetryReporter is the opt-in usage reporter (COMP-04). Nil means telemetry
 	// is off; Run only wires it when telemetry.enabled is explicitly true, and the
 	// reporter payload is fixed to anonymized, bucketed, non-PII fields.
@@ -338,15 +375,19 @@ type Deps struct {
 	EnablePCAS                bool                 // PCAS: proof-carrying algorithm succession (internal/succession); the succession API/orchestrator wiring keys off this
 	LicensedAPIOptionsFactory LicensedAPIOptionsFactory
 	LicensedOutboxFactory     LicensedOutboxFactory
-	// PQC host posture keeps edition logic outside the core agent channel.
+	// PQC host posture keeps migration logic outside the core agent channel.
 	// Nil callbacks refuse the job instead of accepting an unverifiable effect.
-	PQCPostureJobOpen                    func(context.Context, string, string, string, []byte) ([]byte, error)
-	PQCPostureJobResult                  func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
-	PQCCertificateJobResult              func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
-	PQCCertificateRenewalJobResult       func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
-	PQCCertificateRollbackJobResult      func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
-	PQCCertificateRollbackCandidates     func() []PQCRollbackLifecycleCandidate
-	LicensedBackgroundWorkers            []BackgroundWorker
+	PQCPostureJobOpen                func(context.Context, string, string, string, []byte) ([]byte, error)
+	PQCPostureJobResult              func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
+	PQCCertificateJobResult          func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
+	PQCCertificateRenewalJobResult   func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
+	PQCCertificateRollbackJobResult  func(context.Context, string, string, store.AgentJobResultClaim, *transport.ReportJobResultRequest, string, string) error
+	PQCCertificateRollbackCandidates func() []PQCRollbackLifecycleCandidate
+	LicensedBackgroundWorkers        []BackgroundWorker
+	// ADCSForestPages records one page of a forest read that a relay returned.
+	// Nil means this installation has no migration across forests, and a page is
+	// refused.
+	ADCSForestPages                      ADCSForestPageRecorder
 	LicensedProjectionOptions            []projections.Option
 	LicensedLeafSigner                   LicensedLeafSigner
 	PreparedSubjectLeafSigner            PreparedSubjectLeafSigner
@@ -355,11 +396,17 @@ type Deps struct {
 	LicensedSPIFFESVIDFactory            LicensedSPIFFESVIDFactory
 	SignTimeout                          time.Duration // per-issuance signer deadline (slow → fail closed)
 	CACommonName                         string
-	CACertFile                           string             // authoritative persisted issuing-CA cert path; reused across restarts so the CA is stable (R3.2)
-	CAPublicCertFile                     string             // optional certificate-only mirror for clients outside the private data volume
-	TenantDNSNamespaces                  tenantnames.Grants // deployment-owned DNS names the platform CA may certify for each tenant
-	LeafProfile                          crypto.LeafProfile // served-leaf RFC 5280/BR profile: CDP/AIA/policy + constraints (PKIGOV-001/002)
+	CACertFile                           string              // authoritative persisted issuing-CA cert path; reused across restarts so the CA is stable (R3.2)
+	CAPublicCertFile                     string              // optional certificate-only mirror for clients outside the private data volume
+	TenantDNSNamespaces                  tenantnames.Grants  // deployment-owned DNS names the platform CA may certify for each tenant
+	RecordedNames                        tenantnames.Source  // names recorded at run time beside them; nil without a source
+	SignInSource                         tenantsignin.Source // sign-ins recorded at run time beside the settings file; nil without a source
+	LeafProfile                          crypto.LeafProfile  // served-leaf RFC 5280/BR profile: CDP/AIA/policy + constraints (PKIGOV-001/002)
 	HierarchyRevocationBaseURL           string
+	PublicationBaseURL                   string   // explicit origin for the built-in issuing CA only
+	PublicationHTTPAddr                  string   // plain-HTTP listener for CRL, OCSP and CA certificates only
+	RevocationNotices                    []string // what to tell an operator whose certificates name no revocation address
+	RecordingNotices                     []string // what to tell an operator whose privileged sessions cannot be recorded
 	CAHierarchyRequireRevocationPointers bool
 	// RegulatedGovernance is ca.governance_mode: regulated. The tenant
 	// single-operator setting cannot be turned on under it.
@@ -479,6 +526,8 @@ type Deps struct {
 	// verification edge. Zero disables it for source-compatible embedders; the
 	// shipped Run composition always supplies the validated config value.
 	OwnershipAttestationCadence time.Duration
+	// OwnershipLapseStopsRenewal is lifecycle.ownership_lapse: stop.
+	OwnershipLapseStopsRenewal bool
 	// AgentClaimableJobKinds are the estate-touching job kinds agents may claim
 	// over the channel (A1). Empty — the default — means the job ledger is served
 	// but hands nothing out, which is correct until an agent-side executor for a
@@ -496,6 +545,9 @@ type Deps struct {
 	// AgentUpgradePublisherKeyFile pins the Ed25519 public key every upgrade artifact
 	// must be signed with (A68); empty accepts the sha256 pin alone.
 	AgentUpgradePublisherKeyFile string
+	// AgentReleasesDir holds the official agent releases to serve; empty means
+	// the packaged folder, when it exists.
+	AgentReleasesDir string
 	// LifecycleLeafValidity is the reference leaf lifetime the CA calendar (H5)
 	// measures a parent authority's remaining horizon against, so it can say
 	// "this parent can no longer issue a full-length leaf" before anyone notices
@@ -519,7 +571,9 @@ type Deps struct {
 	// NotificationChannels are the operator-configured served notification sinks
 	// (NOTIF-01/F29). They are driven only by notification.* outbox rows; the
 	// scheduler never calls a channel directly, preserving AN-6 at-least-once delivery.
-	NotificationChannels []notify.Notifier
+	NotificationChannels      []notify.Notifier
+	CertificateOwnerNotices   bool
+	CertificateResponseWindow time.Duration
 	// NotificationTenantEgress is operator-owned configuration, never tenant input.
 	NotificationTenantEgress []config.TenantPrivateEgress
 	// notificationChannelOwner follows production-created channel credentials from
@@ -527,6 +581,7 @@ type Deps struct {
 	// successful Build transfers ownership to the notification Dispatcher, while
 	// every earlier failure closes through this one token.
 	notificationChannelOwner *notificationChannelOwnership
+	notificationTestBindings notify.ChannelTestBindings
 	Logger                   *slog.Logger    // structured access log sink (R2.2); nil discards
 	TraceExporter            observ.Exporter // completed-span sink (R2.2); nil is a no-op
 	OTLPExporter             *otlp.Exporter
@@ -719,6 +774,10 @@ type Deps struct {
 	// Kubernetes SAT, AWS IAM, GCP, Azure, OIDC, and JWT. Empty keeps those methods
 	// off while preserving the HMAC token method when SecretsAuthSecret is configured.
 	MachineAuthMethods func(tenantID string) []authmethod.Method
+	// UnboundedMachineAuth are the configured oidc and jwt methods that accept
+	// every subject of their issuer: warned about at start and shown on the
+	// system page.
+	UnboundedMachineAuth []config.MachineAuthMethod
 	// MachineCredentialUseLimit is each tenant's limit of live single-use
 	// records the token exchange keeps (M4-L2; 0 means the default). The
 	// login methods carry theirs from withMachineCredentialReplayGuardLimit.
@@ -792,6 +851,13 @@ type Deps struct {
 	// ScopedSyncReconcileInterval is how often the leader reconciles auto
 	// scoped secret syncs (A237). Zero uses the production default.
 	ScopedSyncReconcileInterval time.Duration
+	// SecretRotationSchedulerOff stops the leader from running due rotation
+	// schedules itself; an operator then calls run-due from their own
+	// scheduler. The overdue gauge is still sampled.
+	SecretRotationSchedulerOff bool
+	// SecretRotationSchedulerInterval is how often the leader looks for due
+	// rotation schedules. Zero uses the production default.
+	SecretRotationSchedulerInterval time.Duration
 
 	// EnableAISurface turns on the served AI / RCA / NL-query / MCP surface (SURFACE-003;
 	// F75/F76/F77/F78) under /api/v1/ai/* and /api/v1/mcp/*. OFF by default (fail closed):
@@ -849,6 +915,9 @@ type Deps struct {
 	// control-plane TLS policy that listener reuses for its own server identity.
 	ESTMTLSAddr string
 	ServerTLS   config.TLS
+	// SignerPeer names the public certificate files of a signer reached over a network. The
+	// system page reads their expiry; the keys beside them are never read.
+	SignerPeer SignerPeerFiles
 	// AgentCACertFile is where the agent CA certificate is persisted, so the agent CA
 	// (whose key lives in the signer) is stable across restarts — an agent's pinned CA
 	// does not change on a restart (WIRE-004; the AN-4 deviation the audit flagged).
@@ -859,6 +928,9 @@ type Deps struct {
 	// AgentClockSkewWarning is how far an agent's clock may be from the control
 	// plane's before it is flagged (A194). Zero selects the default (2m).
 	AgentClockSkewWarning time.Duration
+	// AgentRenewExpiredFor is how long after its end an agent certificate may still be
+	// renewed over the channel, and used for nothing else. Zero refuses it.
+	AgentRenewExpiredFor time.Duration
 	// AgentChannelServerName is the DNS SAN the agent-channel server certificate
 	// carries (the service name agents set as --server-name). Loopback is always added
 	// so a co-located agent / the acceptance test can verify a localhost connection.
@@ -867,6 +939,10 @@ type Deps struct {
 
 // Server is the assembled control plane.
 type Server struct {
+	// claimableJobKinds are the job kinds that agents are handed.
+	claimableJobKinds map[string]bool
+	// rehearsalCopy delivers nothing, also at its stop.
+	rehearsalCopy bool
 	// firstRun is the leader-only first-run step; nil when first run is off.
 	firstRun *firstRunner
 	// ticketStatusCursors holds each ServiceNow schedule's place in its waiting
@@ -877,21 +953,25 @@ type Server struct {
 	tenantServices      deferredTenantServices
 	store               *store.Store
 	log                 *events.Log
-	audit               *audit.Service
-	reportArchive       reportarchive.Archive
-	reportSweepMu       sync.Mutex
-	reportTenantOffset  int
-	reportRetention     time.Duration           // the opt-in report retention (A206); zero keeps reports
-	reportExpiry        *complianceReportExpiry // removes reports under the report retention (A206)
-	archiveHolds        *archiveLegalHoldDelivery
-	outbox              *orchestrator.Outbox
-	outboxWake          chan struct{}
-	outboxDrainers      atomic.Int64
-	outboxSubmitters    atomic.Int64
-	outboxChanges       atomic.Uint64     // committed enqueue notifications and completed event-key cleanups
-	idemGC              *idemgc.Sweeper   // bounds idempotency_keys via the background retention sweep (SPINE-002)
-	outboxGC            *outboxgc.Sweeper // bounds the outbox via the background delivered-row purge (SPINE-003)
-	obHandler           orchestrator.Handler
+	// unboundedLogins are the login methods without subject or claim bounds.
+	unboundedLogins  []api.UnboundedLoginMethod
+	audit            *audit.Service
+	reportArchive    reportarchive.Archive
+	reportsFactory   func(editionseam.ScheduledReportDeps) editionseam.ScheduledReports
+	reports          editionseam.ScheduledReports // the licensed report worker
+	archiveHolds     *archiveLegalHoldDelivery
+	outbox           *orchestrator.Outbox
+	outboxWake       chan struct{}
+	outboxDrainers   atomic.Int64
+	outboxSubmitters atomic.Int64
+	outboxChanges    atomic.Uint64     // committed enqueue notifications and completed event-key cleanups
+	idemGC           *idemgc.Sweeper   // bounds idempotency_keys via the background retention sweep (SPINE-002)
+	outboxGC         *outboxgc.Sweeper // bounds the outbox via the background delivered-row purge (SPINE-003)
+	// blockedRenewalsSeen is where the last sweep over the renewals under way stopped.
+	blockedRenewalsSeen atomic.Pointer[store.UnfinishedRenewal]
+	// readDestination queues the read-only test of a destination.
+	readDestination api.ConnectorTestEnqueuer
+	obHandler       orchestrator.Handler
 
 	tenantPrivateEgressCeiling []string
 	allowTestCTLogLoopbackHTTP bool
@@ -966,26 +1046,44 @@ type Server struct {
 	// when the agent channel is disabled or no signer is available — fail closed.
 	agentCASigner  crypto.DigestSigner
 	agentCACertDER []byte
-	agentSvc       agentChannelService
+	// ownCertificates feeds the metric for certificates the deployment signs for itself.
+	ownCertificates ownCertificates
+	agentSvc        agentChannelService
 	// edgeDelegations is the edge delegation service the API serves, kept so a
 	// host's edge journal from the agent channel reconciles through it (A219).
-	edgeDelegations         *edgeDelegationService
-	agentChannelAddr        string
-	agentHTTPRenewalAddr    string
-	estMTLSAddr             string
-	serverTLS               config.TLS
+	edgeDelegations      *edgeDelegationService
+	agentChannelAddr     string
+	agentHTTPRenewalAddr string
+	// publication is the public revocation and issuer-certificate routes alone,
+	// for the plain-HTTP listener at publicationHTTPAddr (publication_http.go).
+	publication *http.ServeMux
+	// publicationOrigin is ca.publication_base_url; spiffeRevoc publishes the
+	// status of the Workload API CA's certificates.
+	publicationOrigin   string
+	spiffeRevoc         *revocationService
+	publicationHTTPAddr string
+	estMTLSAddr         string
+	serverTLS           config.TLS
+	signerPeer          SignerPeerFiles
+	// serving and agentServing hold the certificates the two listeners present now.
+	serving                 atomic.Pointer[mtls.ServerCert]
+	agentServing            atomic.Pointer[mtls.RenewingServerCertificate]
 	agentHTTPRenewalHandler http.Handler
 	agentChannelServerName  string        // SAN the agent verifies (server-name); from config
 	agentHeartbeatInterval  time.Duration // next-beat hint and stale-heartbeat threshold base
 	agentClockSkewWarning   time.Duration // A194: clock drift that flags an agent
+	agentRenewExpiredFor    time.Duration
 	// probeScannedCertificates has the revocation scheduler probe certificates
 	// known only from scans (A211, agent_channel.probe_scanned_certificates).
 	probeScannedCertificates bool
 	// agentUpgradePublisherKeyDER is the pinned upgrade publisher key (A68), loaded
 	// from Deps.AgentUpgradePublisherKeyFile; nil accepts the sha256 pin alone.
 	agentUpgradePublisherKeyDER []byte
-	agentMetrics                *agentChannelMetrics
-	agentEnroll                 *enroll.Authority // the agent bootstrap-enrollment authority (signs through the agent CA when the channel is on)
+	agentReleases               fleet.Releases
+	// upgradeVerifyGrace overrides campaignVerifyGrace in tests.
+	upgradeVerifyGrace time.Duration
+	agentMetrics       *agentChannelMetrics
+	agentEnroll        *enroll.Authority // the agent bootstrap-enrollment authority (signs through the agent CA when the channel is on)
 
 	// revoc is the served revocation surface (EXC-REVOKE-01): the OCSP responder,
 	// the CRL endpoint, and the CRL freshness scheduler, all signing through the
@@ -1002,6 +1100,8 @@ type Server struct {
 	// through the SAME orchestrator + idempotency the API mint uses.
 	orch *orchestrator.Orchestrator
 	idem *orchestrator.Idempotency
+	// recovery is what the start and the periodic sweep left waiting.
+	recovery recoveryWaits
 	// defaultProfile is the served certificate-profile binding (PKIGOV-002) the
 	// protocol issuer enforces, mirroring the API mint.
 	defaultProfile string
@@ -1044,7 +1144,7 @@ type Server struct {
 	// the served path mints. The zero value preserves the legacy leaf shape (plus an
 	// always-present Subject Key Identifier).
 	leafProfile               crypto.LeafProfile
-	tenantDNSNamespaces       tenantnames.Grants
+	dnsNames                  tenantnames.Book
 	licensedLeafSigner        LicensedLeafSigner
 	preparedSubjectLeafSigner PreparedSubjectLeafSigner
 	licensedCSRInspector      LicensedCSRInspector
@@ -1075,6 +1175,8 @@ type Server struct {
 	// outbox rows to operator-configured channels; nil preserves the prior no-channel
 	// behavior for notification rows while still letting producers enqueue intents.
 	notifications *notify.Dispatcher
+	// channelInSettings says that the process settings bring a notification channel.
+	channelInSettings bool
 	// slack is trstctl's Slack app (N8); nil when it is not configured.
 	slack *slackAppServer
 	// notificationTenantChannels resolves tenant-authored channels at delivery
@@ -1113,15 +1215,21 @@ type Server struct {
 	secretMoveClosureInterval time.Duration
 	// scopedSyncReconcileInterval paces RunScopedSyncReconciler (A237).
 	scopedSyncReconcileInterval time.Duration
-	scopedSyncReconcileState    api.ScopedSyncReconcileState
-	scopedSyncReconcileMu       sync.Mutex
+	// secretRotationScheduler* pace and gate RunSecretRotationScheduler.
+	secretRotationSchedulerOff      bool
+	secretRotationSchedulerInterval time.Duration
+	mRotationSchedulesOverdue       *observ.Gauge
+	scopedSyncReconcileState        api.ScopedSyncReconcileState
+	scopedSyncReconcileMu           sync.Mutex
 
 	logger    *slog.Logger
 	registry  *observ.Registry
 	tracer    *observ.Tracer
 	readiness *observ.Readiness
 	// startedAt stamps process start for the B-5 system readout's uptime.
-	startedAt  time.Time
+	startedAt time.Time
+	// replica is this process among the replicas of its deployment.
+	replica    replicaRole
 	bulk       *bulkhead.Set
 	mBulkheads *observ.BulkheadMetrics
 	otlp       *otlp.Exporter
@@ -1131,14 +1239,16 @@ type Server struct {
 	federation FederationWorker
 
 	// Audit retention worker (R4.4); nil unless retention + archive are configured.
-	retention    editionseam.AuditRetentionWorker
-	anchoring    *auditAnchoring
-	mRetRuns     *observ.Counter
-	mRetArchived *observ.Counter
-	mRetPruned   *observ.Counter
-	mRetRetained *observ.Counter
-	mRetFailures *observ.Counter
-	mRetLastOK   *observ.Gauge
+	retention editionseam.AuditRetentionWorker
+	anchoring editionseam.AuditAnchoring
+	// anchorOffReason is set when anchoring is licensed; see auditAnchoringStatus.
+	anchorOffReason *string
+	mRetRuns        *observ.Counter
+	mRetArchived    *observ.Counter
+	mRetPruned      *observ.Counter
+	mRetRetained    *observ.Counter
+	mRetFailures    *observ.Counter
+	mRetLastOK      *observ.Gauge
 
 	// Non-audit personal-data retention worker (PRIVACY-003); nil unless enabled.
 	privacyRetention         *orchestrator.PrivacyRetentionWorker
@@ -1151,6 +1261,8 @@ type Server struct {
 	// Signer telemetry (SF.3): the out-of-process signer can't serve its own
 	// /metrics (AN-4), so the control plane samples its health/restarts here.
 	mSigner *observ.SignerMetrics
+	// signerSample is the monitor's last sample; only its goroutine uses it.
+	signerSample signerSample
 
 	// Per-feature telemetry (COVER-009): served issuance/revocation/deployment/
 	// discovery/ingest operations emit a non-sensitive feature/action/outcome signal,
@@ -1189,6 +1301,8 @@ type Server struct {
 	// visible in /readyz and /metrics.
 	mEventLogReplicasDesired *observ.Gauge
 	mEventLogReplicasActual  *observ.Gauge
+	mEventLogStorage         *observ.GaugeVec
+	mEventLogStorageLimit    *observ.GaugeVec
 
 	// proj is the projector the snapshot worker writes read-model snapshots through
 	// (SPINE-007 / EXC-SCALE-01), retained from Build so RunSnapshotWorker can capture
@@ -1202,6 +1316,7 @@ type Server struct {
 	// so the snapshot cadence is observable.
 	mSnapshots        *observ.Counter
 	mSnapshotFailures *observ.Counter
+	mSnapshotTooLarge *observ.Gauge
 	mSnapshotLastOK   *observ.Gauge
 
 	// CRL freshness scheduler telemetry (EXC-REVOKE-01): CRLs regenerated by the
@@ -1230,6 +1345,7 @@ type Server struct {
 	restoreDrillRPO      time.Duration
 	restoreDrillRTO      time.Duration
 	restoreDrillSigner   *jose.SigningKey
+	auditResultSigner    *jose.SigningKey // signs a completed access review's result
 	restoreDrillRunMu    sync.Mutex
 	restoreDrillMu       sync.Mutex
 	lastRestoreDrill     *backup.DrillAttestation
@@ -1239,8 +1355,23 @@ type Server struct {
 	maintenanceWindows lifecycle.WindowSet
 	mLifecycleQueued   *observ.Counter
 	mLifecycleAlerts   *observ.Counter
+	// revokedInServiceUntil is the Unix time up to which revocations have been announced.
+	revokedInServiceUntil atomic.Int64
+	// expiredInServiceUntil is the same for certificates that expired in service.
+	expiredInServiceUntil atomic.Int64
+	// endedInServiceUntil is the same for certificates in service that ended unannounced.
+	endedInServiceUntil atomic.Int64
+	// sweepPositions is where each bounded sweep of a tenant stopped (sweepPage).
+	sweepPositions     sync.Map
 	mLifecycleFailures *observ.Counter
 	mLifecycleLastOK   *observ.Gauge
+	mRenewalsFailing   *observ.Gauge
+	mUninstalled       *observ.Gauge
+	mTokensEnding      *observ.Gauge
+	mCAClientExpiry    *observ.GaugeVec
+	caClientCerts      map[string]string // files of the certificates shown to external CAs, by CA
+	mRenewalsOverdue   *observ.Gauge
+	mServedExpired     *observ.Gauge
 
 	// Fleet-health telemetry (OPS-002): aggregate, low-cardinality gauges/counters
 	// for enrollment, heartbeat, and missed-heartbeat thresholds.
@@ -1287,6 +1418,10 @@ func resolveSignTokenProvider(d Deps) signing.SignTokenProvider {
 func Build(ctx context.Context, d Deps) (_ *Server, err error) {
 	notificationOwner := ensureNotificationChannelOwnership(&d)
 	defer notificationOwner.closeOnError(&err)
+	if d.RehearsalCopy {
+		// No agent may lease or claim work of the original installation.
+		d.EnableAgentChannel = false
+	}
 	if d.CBOMTLSProbeOpenSSL != "" {
 		if err := tlsprobe.ValidateOpenSSLExecutable(d.CBOMTLSProbeOpenSSL); err != nil {
 			return nil, fmt.Errorf("server: CBOM native TLS probe: %w", err)
@@ -1395,6 +1530,10 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 		return nil, errors.New("server: store and log are required")
 	}
 	licensedTenantCheck := d.TenantServiceCheck
+	d.notificationTestBindings, err = notificationOwner.bindTests(d.KEK)
+	if err != nil {
+		return nil, fmt.Errorf("server: bind shared notification destinations: %w", err)
+	}
 	d.TenantServiceCheck = func(ctx context.Context, tenantID string) error {
 		if err := d.Store.RequireLiveTenantService(ctx, tenantID); err != nil {
 			return err
@@ -1421,14 +1560,21 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 			c.SetTenantApprovalProvider(d.TenantApprovalProvider)
 		}
 	}
+	// Every service built below keeps the logger it is given, so it is set
+	// before any of them.
+	logger := d.Logger
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
 	s = &Server{
+		logger:                    logger,
+		rehearsalCopy:             d.RehearsalCopy,
 		metricsTokenDigest:        append([]byte(nil), d.MetricsTokenDigest...),
 		tenantServiceCheck:        d.TenantServiceCheck,
 		machineCredentialUseLimit: d.MachineCredentialUseLimit,
 		store:                     d.Store,
 		log:                       d.Log,
 		reportArchive:             reportarchive.Archive{Dir: reportarchive.Dir{Root: d.AuditArchiveDir}, Objects: d.ArchiveObjectStore},
-		reportRetention:           d.ComplianceReportRetention,
 		outboxWake:                make(chan struct{}, 1),
 		signer:                    d.Signer,
 		signerTopology:            d.SignerMode,
@@ -1438,7 +1584,7 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 		obHandler:                 d.OutboxHandler,
 		caKeyRetirementState:      d.CAKeyRetirementState,
 		leafProfile:               d.LeafProfile,
-		tenantDNSNamespaces:       d.TenantDNSNamespaces,
+		dnsNames:                  platformNames(d.TenantDNSNamespaces, d.RecordedNames),
 		licensedLeafSigner:        d.LicensedLeafSigner,
 		preparedSubjectLeafSigner: d.PreparedSubjectLeafSigner,
 		licensedCSRInspector:      d.LicensedCSRInspector,
@@ -1453,9 +1599,11 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 		cloudTokenMinter:          d.CloudTokenMinter,
 		tenantCrypto:              d.TenantCrypto,
 		kek:                       d.KEK,
-		restoreDrillSigner:        d.AuditSigningKey, deploymentKEK: d.DeploymentKEK,
+		restoreDrillSigner:        d.AuditSigningKey, auditResultSigner: d.AuditSigningKey, deploymentKEK: d.DeploymentKEK,
 		decoyLoginWatchInterval: d.DecoyLoginWatchInterval, deletedSecretRetention: d.DeletedSecretRetention, decoyWatchGapGrace: d.DecoyLoginWatchGapGrace, dynamicSecretAccessInterval: d.DynamicSecretAccessInterval, secretMoveClosureInterval: d.SecretMoveClosureInterval, scopedSyncReconcileInterval: d.ScopedSyncReconcileInterval,
+		secretRotationSchedulerOff: d.SecretRotationSchedulerOff, secretRotationSchedulerInterval: d.SecretRotationSchedulerInterval,
 	}
+	s.warnUnboundedLogins(d.UnboundedMachineAuth)
 	s.tenantPrivateEgressCeiling = append([]string(nil), d.TenantPrivateEgressCIDRs...)
 	s.allowTestCTLogLoopbackHTTP = d.allowTestCTLogLoopbackHTTP
 	s.agentMetrics = newAgentChannelMetrics(s.registry)
@@ -1519,7 +1667,7 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := reconcileCrashFences(ctx, d, a, orch); err != nil {
+	if err := reconcileCrashFences(ctx, d, a, orch, &s.recovery); err != nil {
 		return nil, err
 	}
 	if err := s.configureKMIPSurface(ctx, d, kmipClientDirectory(orch)); err != nil {
@@ -1528,7 +1676,11 @@ func buildAdmitted(ctx context.Context, d Deps) (_ *Server, err error) {
 	if err := s.configureIssuanceSurfaces(ctx, d, orch, idem); err != nil {
 		return nil, err
 	}
-	a.AttachProtocolProfileControl(s.protocolProfile)
+	// A nil concrete pointer inside the API interface would advertise a
+	// control that returns 404 on a server with explicit protocol toggles.
+	if s.protocolProfile != nil {
+		a.AttachProtocolProfileControl(s.protocolProfile)
+	}
 	if err := s.configureObservability(ctx, d, proj, auditSvc, orch); err != nil {
 		return nil, err
 	}
@@ -1575,135 +1727,160 @@ func configureProviderCommandSurface(d *Deps, orch *orchestrator.Orchestrator, s
 	return nil
 }
 
+// startRecoveryMayWait says whether a recovery step that failed may be left to the periodic sweep.
+// What it could not finish stays as a crash left it: access stays denied and the command stays
+// reserved. A control plane that does not start renews nothing for anybody, so only a fault that
+// concerns all of it, such as a database or an event log that does not answer, stops the start.
+func startRecoveryMayWait(err error) bool {
+	return errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) || errors.Is(err, store.ErrIdempotencyConflict)
+}
+
 // reconcileCrashFences is the startup stage that heals commands a crash left
 // fenced between append and project: application-secret mutations first, then
-// approved certificate and code-signing targets. A custody block or an active
-// privacy erasure preparation leaves the affected commands fenced and is
-// logged, not fatal; any other failure stops Build.
-func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchestrator.Orchestrator) error {
-	if _, err := orch.ReconcileCloudMachineChanges(ctx); err != nil {
-		return fmt.Errorf("server: recover cloud machine changes: %w", err)
+// approved certificate and code-signing targets. A custody block, an active
+// privacy erasure preparation or a command that contradicts its record leaves
+// only the affected commands fenced and is logged, not fatal; any other failure stops Build.
+func reconcileCrashFences(ctx context.Context, d Deps, a *api.API, orch *orchestrator.Orchestrator, waits *recoveryWaits) error {
+	_, err := orch.ReconcileCloudMachineChanges(ctx)
+	if err = waits.settle(d.Logger, "cloud_machine_changes", err); err != nil {
+		if !startRecoveryMayWait(err) {
+			return fmt.Errorf("server: recover cloud machine changes: %w", err)
+		}
+		if d.Logger != nil {
+			d.Logger.Warn("cloud machine changes could not be finished at the start; they are tried again", slog.String("error", err.Error()))
+		}
 	}
 
-	if healed, err := orch.ReconcilePendingAgentRemovals(ctx); err != nil {
-		if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+	healed, err := orch.ReconcilePendingAgentRemovals(ctx)
+	if err = waits.settle(d.Logger, "agent_removals", err); err != nil {
+		if !startRecoveryMayWait(err) {
 			return fmt.Errorf("server: reconcile agent removal commands: %w", err)
 		}
 		if d.Logger != nil {
-			d.Logger.Warn("agent removal recovery is blocked by active privacy erasure; certificates remain denied")
+			d.Logger.Warn("the removal of an agent could not be finished at the start; its certificates remain denied", slog.String("error", err.Error()))
 		}
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled agent removal commands missed by an append/project crash", slog.Int("healed", healed))
 	}
-	if healed, err := orch.ReconcilePendingTenantMemberOffboards(ctx); err != nil {
-		if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+	healed, err = orch.ReconcilePendingTenantMemberOffboards(ctx)
+	if err = waits.settle(d.Logger, "member_removals", err); err != nil {
+		if !startRecoveryMayWait(err) {
 			return fmt.Errorf("server: reconcile member offboard commands: %w", err)
 		}
 		if d.Logger != nil {
-			d.Logger.Warn("member offboard recovery is blocked by active privacy erasure; subjects remain denied")
+			d.Logger.Warn("the removal of a person could not be finished at the start; the person remains denied", slog.String("error", err.Error()))
 		}
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled member offboard commands missed by an append/project crash", slog.Int("healed", healed))
 	}
-	if healed, err := orch.ReconcilePendingTenantMemberUpserts(ctx); err != nil {
-		if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+	healed, err = orch.ReconcilePendingTenantMemberUpserts(ctx)
+	if err = waits.settle(d.Logger, "member_changes", err); err != nil {
+		if !startRecoveryMayWait(err) {
 			return fmt.Errorf("server: reconcile member upsert commands: %w", err)
 		}
 		if d.Logger != nil {
-			d.Logger.Warn("member role recovery is blocked by active privacy erasure; cookie grants remain fenced")
+			d.Logger.Warn("the change of a person's role could not be finished at the start; sign-ins of that person wait for it", slog.String("error", err.Error()))
 		}
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled member upsert commands missed by an append/project crash", slog.Int("healed", healed))
 	}
-	if healed, err := orch.ReconcilePendingMachineAuthMethodCommands(ctx); err != nil {
-		if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+	healed, err = orch.ReconcilePendingMachineAuthMethodCommands(ctx)
+	if err = waits.settle(d.Logger, "machine_sign_in_methods", err); err != nil {
+		if !startRecoveryMayWait(err) {
 			return fmt.Errorf("server: reconcile machine-auth method commands: %w", err)
 		}
 		if d.Logger != nil {
-			d.Logger.Warn("machine-auth method recovery is blocked by active privacy erasure; logins remain denied")
+			d.Logger.Warn("the change of a machine sign-in method could not be finished at the start; its logins remain denied", slog.String("error", err.Error()))
 		}
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled machine-auth method commands missed by an append/project crash", slog.Int("healed", healed))
 	}
-	if healed, err := orch.ReconcilePendingAPITokenRevocations(ctx); err != nil {
-		if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+	healed, err = orch.ReconcilePendingAPITokenRevocations(ctx)
+	if err = waits.settle(d.Logger, "api_token_revocations", err); err != nil {
+		if !startRecoveryMayWait(err) {
 			return fmt.Errorf("server: reconcile API-token revocation commands: %w", err)
 		}
 		if d.Logger != nil {
-			d.Logger.Warn("API-token revocation recovery is blocked by active privacy erasure; bearers remain denied")
+			d.Logger.Warn("the revocation of an API token could not be finished at the start; the token remains denied", slog.String("error", err.Error()))
 		}
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled API-token revocations missed by an append/project crash", slog.Int("healed", healed))
 	}
 	if d.Store != nil && d.Log != nil {
-		if healed, err := release.NewCoordinator(d.Store, d.Log).ReconcilePending(ctx); err != nil {
-			if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+		healed, err = release.NewCoordinator(d.Store, d.Log).ReconcilePending(ctx)
+		if err = waits.settle(d.Logger, "ca_dependent_releases", err); err != nil {
+			if !startRecoveryMayWait(err) {
 				return fmt.Errorf("server: reconcile CA dependent-release commands: %w", err)
 			}
 			if d.Logger != nil {
-				d.Logger.Warn("CA dependent-release recovery is blocked by active privacy erasure; ceremonies remain fenced")
+				d.Logger.Warn("the release of a CA's dependents could not be finished at the start; the ceremony stays reserved", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && d.Logger != nil {
 			d.Logger.Warn("reconciled CA dependent releases missed by an append/project crash", slog.Int("healed", healed))
 		}
-		if healed, err := reconcilePendingCACeremonyCancels(ctx, d.Store, d.Log); err != nil {
-			if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+		healed, err = reconcilePendingCACeremonyCancels(ctx, d.Store, d.Log)
+		if err = waits.settle(d.Logger, "ca_ceremony_cancellations", err); err != nil {
+			if !startRecoveryMayWait(err) {
 				return fmt.Errorf("server: reconcile CA ceremony cancellation commands: %w", err)
 			}
 			if d.Logger != nil {
-				d.Logger.Warn("CA ceremony cancellation recovery is blocked by active privacy erasure; ceremonies remain fenced")
+				d.Logger.Warn("the cancellation of a CA ceremony could not be finished at the start; the ceremony stays reserved", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && d.Logger != nil {
 			d.Logger.Warn("reconciled CA ceremony cancellations missed by an append/project crash", slog.Int("healed", healed))
 		}
-		if healed, err := reconcilePendingWorkloadAttesterTrustCommands(ctx, d.Store, d.Log); err != nil {
-			if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+		healed, err = reconcilePendingWorkloadAttesterTrustCommands(ctx, d.Store, d.Log)
+		if err = waits.settle(d.Logger, "attester_trust", err); err != nil {
+			if !startRecoveryMayWait(err) {
 				return fmt.Errorf("server: reconcile attester trust commands: %w", err)
 			}
 			if d.Logger != nil {
-				d.Logger.Warn("attester trust recovery is blocked by active privacy erasure; old trust remains denied")
+				d.Logger.Warn("a change of attester trust could not be finished at the start; the old trust remains denied", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && d.Logger != nil {
 			d.Logger.Warn("reconciled attester trust commands missed by an append/project crash", slog.Int("healed", healed))
 		}
-		if healed, err := reconcilePendingIdentityTerminals(ctx, d.Store, d.Log); err != nil {
-			if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+		healed, err = reconcilePendingIdentityTerminals(ctx, d.Store, d.Log)
+		if err = waits.settle(d.Logger, "identity_ends", err); err != nil {
+			if !startRecoveryMayWait(err) {
 				return fmt.Errorf("server: reconcile terminal identity commands: %w", err)
 			}
 			if d.Logger != nil {
-				d.Logger.Warn("terminal identity recovery is blocked by active privacy erasure; signing remains denied")
+				d.Logger.Warn("the end of an identity could not be finished at the start; signing for it remains denied", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && d.Logger != nil {
 			d.Logger.Warn("reconciled terminal identity commands missed by an append/project crash", slog.Int("healed", healed))
 		}
-		if healed, err := reconcilePendingCertificateRevocationAuthority(ctx, d.Store, d.Log); err != nil {
-			if !errors.Is(err, store.ErrPrivacySubjectErasurePreparationActive) {
+		healed, err = reconcilePendingCertificateRevocationAuthority(ctx, d.Store, d.Log)
+		if err = waits.settle(d.Logger, "certificate_revocations", err); err != nil {
+			if !startRecoveryMayWait(err) {
 				return fmt.Errorf("server: reconcile certificate revocation authority: %w", err)
 			}
 			if d.Logger != nil {
-				d.Logger.Warn("certificate revocation recovery is blocked by active privacy erasure; OCSP and CRL remain fenced")
+				d.Logger.Warn("a revocation could not be finished at the start; the status answers of its authority wait for it", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && d.Logger != nil {
 			d.Logger.Warn("reconciled certificate revocation authority missed by an append/project crash", slog.Int("healed", healed))
 		}
 	}
 	if healed, reconcileErr := a.ReconcileApplicationSecretMutationFences(ctx); reconcileErr != nil {
-		if !errors.Is(reconcileErr, api.ErrApplicationSecretMutationReconcileBlocked) {
+		if !errors.Is(reconcileErr, api.ErrApplicationSecretMutationReconcileBlocked) && !startRecoveryMayWait(reconcileErr) {
 			return fmt.Errorf("server: reconcile application-secret mutation fences: %w", reconcileErr)
 		}
 		if d.Logger != nil {
-			d.Logger.Warn("application-secret crash recovery is custody-blocked; affected commands remain fenced and readiness will be degraded",
+			d.Logger.Warn("the start could not complete some earlier changes of secrets; each holds its own secret and is tried again",
 				slog.Int("blocked", a.ApplicationSecretMutationReconcileBlockedCount()))
 		}
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled application-secret commands missed by an append/project crash", slog.Int("healed", healed))
 	}
-	if healed, reconcileErr := reconcileApprovedTargetEventFences(ctx, d.Store, d.Log, orch); reconcileErr != nil {
-		if !errors.Is(reconcileErr, store.ErrPrivacySubjectErasurePreparationActive) {
+	healed, reconcileErr := reconcileApprovedTargetEventFences(ctx, d.Store, d.Log, d.KEK, orch)
+	if reconcileErr = waits.settle(d.Logger, "approved_commands", reconcileErr); reconcileErr != nil {
+		if !startRecoveryMayWait(reconcileErr) {
 			return fmt.Errorf("server: reconcile approved target event fences: %w", reconcileErr)
 		}
 		if d.Logger != nil {
-			d.Logger.Warn("approved-target crash recovery is blocked by an active privacy erasure preparation; commands remain fenced")
+			d.Logger.Warn("an approved certificate or code-signing command could not be finished at the start; it stays reserved", slog.String("error", reconcileErr.Error()))
 		}
 	} else if healed > 0 && d.Logger != nil {
 		d.Logger.Warn("reconciled approved certificate/code-signing commands missed by an append/project crash",
@@ -1760,6 +1937,9 @@ func catchUpReadModel(ctx context.Context, d Deps) (*projections.Projector, erro
 	if _, err := proj.RestoreFromSnapshot(ctx, d.Log); err != nil {
 		return nil, fmt.Errorf("server: restore read model from snapshot: %w", err)
 	}
+	if err := liftReadableQuarantines(ctx, proj, d.Log, d.Logger); err != nil {
+		return nil, err
+	}
 	if err := proj.ProjectCatchUp(ctx, d.Log); err != nil {
 		if errors.Is(err, store.ErrPendingEventKeyDestructionResidue) {
 			return nil, fmt.Errorf("server: project event log: %w; preserve PostgreSQL and NATS and follow docs/troubleshooting.md#pending-event-key-destruction-replay-recovery (external datastores: trstctl --rebuild)", err)
@@ -1768,6 +1948,9 @@ func catchUpReadModel(ctx context.Context, d Deps) (*projections.Projector, erro
 			return nil, fmt.Errorf("server: project event log: %w; preserve PostgreSQL and NATS and follow docs/troubleshooting.md#audit-feed-batch-replay-recovery (external datastores: trstctl --rebuild)", err)
 		}
 		return nil, fmt.Errorf("server: project event log: %w", err)
+	}
+	if err := logStoppedOrganizations(ctx, d.Store, d.Logger); err != nil {
+		return nil, fmt.Errorf("server: read stopped organizations: %w", err)
 	}
 	if err := d.Store.ValidateSecretRotationScheduleStartupAuthority(ctx,
 		func(resolveCtx context.Context, tenantID string) (string, uint64, error) {
@@ -1814,14 +1997,20 @@ func (s *Server) configureMutationSpine(
 		"Outbox circuit breaker state transitions, per destination family.",
 		[]string{"destination", "from", "to"},
 	)
-	s.outbox = orchestrator.NewOutbox(d.Store,
+	outboxOptions := []orchestrator.Option{
 		orchestrator.WithExcludedDestinations(store.EventKeyPreparationDestination, store.EventKeyDestructionDestination),
+		orchestrator.WithAgentOnlyDestinations(agentOnlyDestinations()...),
 		// Each listed destination runs wholly inside the handler call, so a
 		// returned error proves it stopped. See callBoundedOutboxDestinations
 		// for the one-line reason per destination.
 		orchestrator.WithCallBoundedDestinations(callBoundedOutboxDestinationNames()...),
 		orchestrator.WithTenantServiceCheck(d.TenantServiceCheck),
+		// An order whose worker dies before it asks for a certificate goes on by itself.
+		orchestrator.WithResumableDestinations(ca.DestinationExternalCAIssue),
 		orchestrator.WithDeliveryTimeout(d.OutboxDeliveryTimeout),
+		// Both have worker pools of their own, so a long run delays no other work.
+		orchestrator.WithDestinationDeliveryTimeout("discovery.run", discoveryRunDeadline),
+		orchestrator.WithDestinationDeliveryTimeout(pamdiscovery.ScanDestination, pamDiscoveryTimeout+30*time.Second),
 		orchestrator.WithDeliveryTimeoutObserver(func(m orchestrator.Message) {
 			s.recordOutboxDeliveryTimeoutMetric(m.Destination)
 		}),
@@ -1838,7 +2027,21 @@ func (s *Server) configureMutationSpine(
 					slog.Int("failures", tr.Failures), slog.Time("open_until", tr.OpenUntil))
 			}
 		}),
-	)
+	}
+	if d.OutboxDeliveryTimeout <= 0 {
+		for _, destination := range callBoundedOutboxDestinationNames() {
+			outboxOptions = append(outboxOptions, orchestrator.WithDestinationDeliveryTimeout(destination, callBoundedDeliveryTimeout))
+		}
+	}
+	if d.OutboxDeliveryTimeout <= 0 && slices.ContainsFunc(d.ExternalCAs, func(c ExternalCA) bool { return c.UpstreamDNS01 }) {
+		// The delivery waits for DNS before it asks the CA.
+		outboxOptions = append(outboxOptions, orchestrator.WithDestinationDeliveryTimeout(ca.DestinationExternalCAIssue, externalCAValidationDeliveryTimeout),
+			orchestrator.WithWaitingDestination(ca.DestinationExternalCAIssue, externalCAOrdersPerAuthority, externalCAOrdersPerTenant, externalCAWorkingDeliveries))
+	}
+	if d.RehearsalCopy {
+		outboxOptions = append(outboxOptions, orchestrator.WithDeliveryRefused())
+	}
+	s.outbox = orchestrator.NewOutbox(d.Store, outboxOptions...)
 	orchOptions := historyRewriteOrchestratorOptions(d.Store, d.AuditSigningKey)
 	if d.eventProtection != nil {
 		orchOptions = append(orchOptions, orchestrator.WithEventProtectionSourcePolicy(&d.eventProtection.policy), orchestrator.WithEventProtectionDestructionAuthority(d.eventProtection.authority))
@@ -1852,6 +2055,9 @@ func (s *Server) configureMutationSpine(
 	}
 	if d.OwnershipAttestationCadence > 0 {
 		orchOptions = append(orchOptions, orchestrator.WithOwnershipAttestationCadence(d.OwnershipAttestationCadence))
+		if d.OwnershipLapseStopsRenewal {
+			orchOptions = append(orchOptions, orchestrator.WithOwnershipLapseStoppingRenewal())
+		}
 	}
 	// Stamp each connector side effect's per-row agent-role demand from the
 	// shipped vantage census at enqueue (epic A3), and from the relay plugin
@@ -1881,6 +2087,7 @@ func (s *Server) configureMutationSpine(
 		// signer under its own pqc-readiness-report key (M1, A28/A29).
 		orchOptions = append(orchOptions, orchestrator.WithPQCPilotReportSigner(pqcPilotReportSigner(d.Signer)))
 	}
+	orchOptions = append(orchOptions, orchestrator.WithTwoPersonRules(d.RequireApproval))
 	orch := orchestrator.NewOrchestrator(
 		d.Log,
 		d.Store,
@@ -1926,6 +2133,7 @@ func (s *Server) configureAgentEnrollment(ctx context.Context, d Deps) error {
 			return errors.New("server: agent channel enabled but the agent CA could not be provisioned")
 		}
 	}
+	s.agentReleases = releaseFolders(d.AgentReleasesDir, fleet.PackagedReleasesDir)
 	if d.AgentUpgradePublisherKeyFile != "" {
 		raw, err := os.ReadFile(d.AgentUpgradePublisherKeyFile) // #nosec G304 -- operator-configured key file path (CWE-22)
 		if err != nil {
@@ -1940,9 +2148,9 @@ func (s *Server) configureAgentEnrollment(ctx context.Context, d Deps) error {
 	var authority *enroll.Authority
 	var err error
 	if s.agentCASigner != nil && len(s.agentCACertDER) > 0 {
-		authority, err = enroll.NewAuthorityWithIssuer(agentCAIssuer{caSigner: s.agentCASigner, caCertDER: s.agentCACertDER}, storeTokenStore{st: d.Store}, enroll.WithTenantServiceCheck(d.TenantServiceCheck), enroll.WithTenantServiceWork(d.Store.BeginTenantService), enroll.WithClientCertificateBinding(agentCertificateBinding(d.Store, d.Log)), enroll.WithCertificateRecorded(agentCertificateRecorded(d.Store, d.Log)), enroll.WithSubjectKeyGuard(agentKeyGuard(d.Store)), enroll.WithPinRequiredNames(spiffeEntryPinRequired(d.Protocols.SPIFFE)))
+		authority, err = enroll.NewAuthorityWithIssuer(agentCAIssuer{caSigner: s.agentCASigner, caCertDER: s.agentCACertDER}, storeTokenStore{st: d.Store, workGate: d.ProviderWorkGate}, enroll.WithTenantServiceCheck(d.TenantServiceCheck), enroll.WithTenantServiceWork(d.Store.BeginTenantService), enroll.WithClientCertificateBinding(agentCertificateBinding(d.Store, d.Log)), enroll.WithCertificateRecorded(agentCertificateRecorded(d.Store, d.Log)), enroll.WithSubjectKeyGuard(agentKeyGuard(d.Store)), enroll.WithPinRequiredNames(spiffeEntryPinRequired(d.Protocols.SPIFFE)))
 	} else {
-		authority, err = enroll.NewAuthority("trstctl Agent Enrollment CA", storeTokenStore{st: d.Store}, enroll.WithTenantServiceCheck(d.TenantServiceCheck), enroll.WithTenantServiceWork(d.Store.BeginTenantService), enroll.WithClientCertificateBinding(agentCertificateBinding(d.Store, d.Log)), enroll.WithCertificateRecorded(agentCertificateRecorded(d.Store, d.Log)), enroll.WithSubjectKeyGuard(agentKeyGuard(d.Store)), enroll.WithPinRequiredNames(spiffeEntryPinRequired(d.Protocols.SPIFFE)))
+		authority, err = enroll.NewAuthority("trstctl Agent Enrollment CA", storeTokenStore{st: d.Store, workGate: d.ProviderWorkGate}, enroll.WithTenantServiceCheck(d.TenantServiceCheck), enroll.WithTenantServiceWork(d.Store.BeginTenantService), enroll.WithClientCertificateBinding(agentCertificateBinding(d.Store, d.Log)), enroll.WithCertificateRecorded(agentCertificateRecorded(d.Store, d.Log)), enroll.WithSubjectKeyGuard(agentKeyGuard(d.Store)), enroll.WithPinRequiredNames(spiffeEntryPinRequired(d.Protocols.SPIFFE)))
 	}
 	if err != nil {
 		return fmt.Errorf("server: create enrollment authority: %w", err)
@@ -1952,7 +2160,8 @@ func (s *Server) configureAgentEnrollment(ctx context.Context, d Deps) error {
 }
 
 func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Orchestrator, idem *orchestrator.Idempotency) (*api.API, *audit.Service, error) {
-	ea := enrollAuthority{a: s.agentEnroll, peerCheck: agentRenewalPeerCheck(d.Store, d.Log)}
+	lineage := agentLineage{store: d.Store, log: d.Log, orch: orch, outbox: s.outbox, logger: s.logger}
+	ea := enrollAuthority{a: s.agentEnroll, peerCheck: agentRenewalPeerCheck(lineage), lineage: lineage}
 	// Per-feature telemetry (COVER-009): register the feature metrics on the shared
 	// registry (set in Build before this runs) and wire the served API to emit a
 	// non-sensitive feature/action/outcome signal on each high-risk feature operation.
@@ -1967,7 +2176,9 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 		return nil, nil, err
 	}
 	s.slack = slackApp
+	s.claimableJobKinds = AgentClaimableJobKinds(d.AgentClaimableJobKinds)
 	defaults := s.baseAPIOptions(d, ea)
+	defaults = append(defaults, api.WithOrderedRolloutAgents(s))
 	defaults = append(defaults, api.WithCloudMachineChanges(s))
 	if d.AuditSigningKey != nil {
 		defaults = append(defaults, api.WithPQCCampaignClosureSigner(d.AuditSigningKey))
@@ -1990,11 +2201,13 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 			AGIDRootAnchors:     s.agidRootAnchors(),
 			AGIDAttestors:       s.agidAttestors(),
 			AGIDIssuingCA:       s.agidIssuingCA(),
-			DefaultProfile:      d.DefaultProfile,
-			KEMCustody:          s.kemCustody(), PCASLeafIssuer: pcasLeafIssuer,
+			DefaultProfile:      d.DefaultProfile, RequiredApprovals: d.RequiredApprovals,
+			KEMCustody: s.kemCustody(), PCASLeafIssuer: pcasLeafIssuer,
 			TLSPostureDeployer: d.ConnectorRegistry,
 			OutboxIntegrityKey: d.KEK,
 			TenantCrypto:       d.TenantCrypto,
+			ArtifactSigner:     artifactSigner(d), PrivateEgressCeiling: d.TenantPrivateEgressCIDRs,
+			PAMRecordings: pamRecordingsSeam{srv: s}, RegulatedGovernance: d.RegulatedGovernance,
 		})
 		if err != nil {
 			return nil, nil, err
@@ -2031,6 +2244,9 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 	if mac, ok := d.KEK.(secretCommandMAC); ok {
 		defaults = append(defaults, api.WithCommandMAC(mac.KeyedDigest))
 	}
+	if s.proj != nil {
+		defaults = append(defaults, api.WithProjector(s.proj))
+	}
 	if d.EnableSecretsAPI {
 		if d.KEK == nil {
 			return nil, nil, errors.New("server: secrets API enabled but no KEK provided (envelope encryption at rest is required)")
@@ -2061,6 +2277,9 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 		defaults = append(defaults, api.WithCTSubmission(ctSubmit))
 	}
 	if hierarchySvc != nil {
+		if managed, ok := hierarchySvc.(*caHierarchyService); ok {
+			managed.publishLastList = s.publishLastAuthorityCRL
+		}
 		defaults = append(defaults, api.WithCAHierarchy(hierarchySvc))
 	}
 	if edgeSvc := s.buildEdgeDelegationService(d, orch); edgeSvc != nil {
@@ -2104,7 +2323,11 @@ func (s *Server) configureAPI(ctx context.Context, d Deps, orch *orchestrator.Or
 		s.firstRun = newFirstRunner(d)
 		defaults = append(defaults, api.WithSetupStatus(s.firstRun.Status))
 	}
-	defaults = append(defaults, api.WithManagedOfferingProviderTenantID(d.ManagedOfferingProviderTenantID))
+	defaults = append(defaults, api.WithPlatformCACertificate(func() []byte { return s.caCertDER }))
+	defaults = append(defaults, api.WithManagedOfferingProviderTenantID(d.ManagedOfferingProviderTenantID), api.WithDefaultProfileName(d.DefaultProfile), api.WithRevocationNotices(d.RevocationNotices), api.WithRecordingNotices(d.RecordingNotices), api.WithWorkloadIdentities(s))
+	defaults = append(defaults, api.WithTenantAdmission(func(ctx context.Context, allowUnassignedNames bool) error {
+		return admitSecondTenant(ctx, d.Store, platformNames(d.TenantDNSNamespaces, d.RecordedNames), allowUnassignedNames)
+	}))
 	defaults = append(defaults, api.WithComplianceReportArchive(d.AuditArchiveDir), api.WithComplianceReportObjectStore(d.ArchiveObjectStore))
 	defaults = append(defaults, api.WithFirstIssuanceRetry(s), eventProtectionAPIOption(d, orch), s.auditArchiveAPIOption(d, orch), secretScanHooksAPIOption(d), secretScanHookCloneCredentialsAPIOption(d), api.WithSecretRepoPrivateEgressCeiling(d.SecretRepoPrivateEgressCIDRs), api.WithTenantPrivateEgressCeiling(d.TenantPrivateEgressCIDRs))
 	if d.allowTestLoopbackTenantEgress {
@@ -2151,23 +2374,22 @@ func (s *Server) appendAuditAPIOptions(d Deps, options *[]api.Option) *audit.Ser
 	s.audit = auditSvc
 	*options = append(*options, api.WithAudit(auditSvc), api.WithAssurance(s.assuranceAssembler(d.Store, auditSvc)))
 	anchorInterval, anchorOff := auditAnchorCadence(d)
-	var anchoring editionseam.AuditAnchorWorker
 	if d.AuditComplianceFactory != nil {
 		runtime := d.AuditComplianceFactory(editionseam.AuditComplianceDeps{
 			Audit: auditSvc, Log: d.Log, Signer: d.AuditSigningKey, Checkpoints: d.Store,
 			Timestamper: auditTimestamper{srv: s}, Retention: d.AuditRetention, ArchiveDir: d.AuditArchiveDir,
 			ArchiveStore: d.ArchiveObjectStore, AnchorInterval: anchorInterval, Tenants: d.Store,
+			AnchorOffReason: anchorOff, Registry: s.registry, Logger: s.logger,
 		})
 		s.retention = runtime.Retention
-		anchoring = runtime.Anchoring
+		s.anchoring, s.anchorOffReason, s.reportsFactory = runtime.Anchoring, &anchorOff, runtime.Reports
 		*options = append(*options, api.WithAuditAnchor(runtime.Anchor))
 	}
-	s.anchoring = newAuditAnchoring(s.registry, anchoring, d.AuditComplianceFactory != nil, anchorInterval, anchorOff)
 	var anchors api.AuditAnchorReader
 	if d.Store != nil {
 		anchors = d.Store
 	}
-	*options = append(*options, api.WithAuditAnchoring(s.anchoring.status, anchors))
+	*options = append(*options, api.WithAuditAnchoring(s.auditAnchoringStatus, anchors))
 	return auditSvc
 }
 
@@ -2175,6 +2397,7 @@ func (s *Server) appendAuditAPIOptions(d Deps, options *[]api.Option) *audit.Ser
 // one named startup stage instead of growing configureAPI for every protocol.
 func (s *Server) appendProtocolQualificationOptions(d Deps, options *[]api.Option) {
 	s.appendCMPQualificationOption(d, options)
+	s.appendSCEPIssuerOption(d, options)
 	s.appendTSAQualificationOption(d, options)
 	// A145: TSA certificate rotation and revocation resolve the served TSA at
 	// call time, like auditTimestamper; protocols mount after the API.
@@ -2188,6 +2411,8 @@ func (s *Server) appendProtocolQualificationOptions(d Deps, options *[]api.Optio
 func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 	return []api.Option{
 		api.WithTenantServiceCheck(d.TenantServiceCheck),
+		api.WithProviderWorkGate(d.ProviderWorkGate),
+		api.WithPlatformNames(platformNames(d.TenantDNSNamespaces, d.RecordedNames), d.RecordedNames),
 		// J2: the DR posture surface reports on this directory. An empty value
 		// is meaningful — the API then serves "not configured" rather than
 		// reporting a path nobody chose as a missing backup.
@@ -2204,7 +2429,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 				return nil, fmt.Errorf("read the upgrade plan: %w", err)
 			}
 			now := time.Now()
-			return EvaluateUpgradePreflight(plan, upgradeBackupState(d.BackupDirectory, now, d.BackupVerifier), now), nil
+			return servedUpgradePreflight(plan, d.UpgradeRecoveryMode, d.BackupDirectory, d.BackupVerifier, now), nil
 		}),
 		// J2: the last drill's attestation, or nil when none has run. The API
 		// distinguishes the two; a zero attestation would read as a perfect one.
@@ -2216,6 +2441,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		api.WithAgentClockSkewWarning(s.clockSkewWarning()),
 		api.WithAgentClaimQuota(d.AgentMaxLiveClaimsPerAgent),
 		api.WithAgentUpgradePublisherKey(s.agentUpgradePublisherKeyDER),
+		api.WithAgentReleases(s.agentReleases),
 		api.WithAgentEnroller(ea), api.WithAgentEnrollmentObserver(s.observeAgentEnrollment),
 		api.WithAttestedIssuer(s),
 		api.WithAttestationPrincipalResolver(s),
@@ -2223,6 +2449,7 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		api.WithApplicationTickets(s.applicationTickets),
 		api.WithCMDBCertificateExports(s.cmdbExports),
 		api.WithSSHWorkflow(s),
+		api.WithSSHUserCertificateRules(d.Protocols.SSHUserCertificateRules),
 		api.WithSSHTrustFleet(sshTrustFleetSurface(d, s.orch)),
 		s.slackAPIOption(),
 		api.WithADCSDecisions(s),
@@ -2233,25 +2460,47 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		api.WithWorkloadJWTKeys(s),
 		api.WithPKISecretLeafRecovery(s),
 		api.WithManagedCALeafRecovery(s),
+		api.WithCertificateTakeBack(s),
 		api.WithBroker(s),
 		api.WithCertificateRevocationAuthority(s.certificateRevocationAuthority),
+		api.WithHierarchyRevocationLinks(d.HierarchyRevocationBaseURL != ""),
+		api.WithPlatformPublication(d.PublicationBaseURL != "" || len(d.LeafProfile.IssuingCertificateURL) > 0,
+			d.PublicationBaseURL != "" || len(d.LeafProfile.CRLDistributionPoints)+len(d.LeafProfile.OCSPServers) > 0),
 		api.WithEphemeralIssuer(s),
 		api.WithPAM(s),
+		s.pamRecordingSearchOption(d),
+		api.WithAccessReviewResults(s),
 		api.WithEventLog(d.Log),
 		api.WithLicense(d.License),
 		api.WithFIPSRequired(d.FIPSRequired),
 		api.WithRegulatedGovernance(d.RegulatedGovernance),
+		api.WithApprovalsRequired(twoPersonApprovals(d.RequiredApprovals, d.RegulatedGovernance)),
 		api.WithFeatureObserver(s.featureMetrics.Hook()),
 		api.WithCBOM(s.buildCBOMService(d)),
 		api.WithNotificationChannels(notificationChannelNames(d.NotificationChannels)...),
+		api.WithNotificationTestBindings(d.notificationTestBindings),
 		api.WithNotificationEndpointValidator(s.tenantNotificationEgress.validate),
 		api.WithNotificationOutbox(s.outbox),
+		api.WithExpiryOwners(func() *notify.ExpiryOwners {
+			if s.notifications == nil {
+				return nil
+			}
+			return s.notifications.ExpiryOwners()
+		}),
+		api.WithContactResolver(func() *notify.ExpiryOwners {
+			if s.notifications == nil {
+				return notify.NewContactResolver(s.store, nil)
+			}
+			return s.notifications.ContactResolver(s.store)
+		}),
 		api.WithServiceNowBindings(d.ServiceNowBindings...),
 		api.WithOutboundEnvCredentialBindings(s.outboundCredentials),
-		api.WithACMEDNS01CAAResolver(acme.DefaultCAAResolver()),
+		api.WithACMEDNS01CAAResolver(validationDNSFor(d.Protocols.ACMEValidation).caa),
 		api.WithACMEDNS01PrivateEgressCeiling(d.ACMEDNS01PrivateEgressCIDRs),
-		api.WithACMEDNS01TXTResolver(net.DefaultResolver),
+		api.WithACMEDNS01TXTResolver(validationDNSFor(d.Protocols.ACMEValidation).net),
+		api.WithACMEDNS01CNAMEResolver(validationDNSFor(d.Protocols.ACMEValidation).net),
 		api.WithACMEARIPosture(s.ACMEARIPosture),
+		api.WithACMEARIRefresher(s.RefreshExternalARI),
 		api.WithLifecycleAutomationPlan(s),
 		api.WithPlatformIssuingCAID(IssuingCAID()),
 		api.WithOperationsHealth(s),
@@ -2261,6 +2510,8 @@ func (s *Server) baseAPIOptions(d Deps, ea enrollAuthority) []api.Option {
 		api.WithDeploymentKEK(s.deploymentKEKAPI(d)),
 		api.WithTenantCrypto(d.TenantCrypto),
 		api.WithOwnershipAttestationCadence(d.OwnershipAttestationCadence),
+		api.WithPublicOrigin(d.PublicOrigin),
+		api.WithOwnershipLapseStopsRenewal(d.OwnershipLapseStopsRenewal),
 		api.WithAPITokenMaxLifetime(apiTokenMaxLifetime(d)),
 	}
 }
@@ -2288,7 +2539,7 @@ func (s *Server) appendOperationalReadModels(d Deps, defaults *[]api.Option) {
 	}
 	// B-4: signing operations joined to their transparency-log state.
 	if d.Store != nil {
-		*defaults = append(*defaults, api.WithCodeSigningIdentities(s.CodeSigningIdentities), api.WithCodeSigningRekorBundles(s.CodeSigningRekorBundle))
+		*defaults = append(*defaults, api.WithCodeSigningIdentities(s.CodeSigningIdentities), api.WithCodeSigningCounts(s.CodeSigningCounts), api.WithCodeSigningRekorBundles(s.CodeSigningRekorBundle))
 	}
 	// B-2: the SSH fleet view over discovered standing keys.
 	if d.Store != nil {
@@ -2337,11 +2588,12 @@ func (s *Server) appendOperationalReadModels(d Deps, defaults *[]api.Option) {
 	// local answer rather than queueing work nothing will claim.
 	*defaults = append(*defaults, api.WithADCSPosture(s.adcsPostureView))
 	*defaults = append(*defaults, api.WithADCSDrift(s.adcsDriftView))
-	*defaults = append(*defaults, api.WithConnectorTestEnqueuer(
-		s.connectorTestEnqueuer(AgentClaimableJobKinds(d.AgentClaimableJobKinds))))
+	s.readDestination = s.connectorTestEnqueuer(AgentClaimableJobKinds(d.AgentClaimableJobKinds))
+	*defaults = append(*defaults, api.WithConnectorTestEnqueuer(s.readDestination))
 	// B-5: the console's system readout reuses the same probes as /readyz, so
 	// the two can never disagree about whether the spine can serve trustworthy
 	// projected state.
+	*defaults = append(*defaults, api.WithTrustSourceTester(testTrustSourceProof))
 	*defaults = append(*defaults, api.WithSystemReadout(func() api.SystemReadout {
 		return s.systemReadout(context.Background())
 	}))
@@ -2531,6 +2783,9 @@ func (s *Server) configurePolicyGate(d Deps, orch *orchestrator.Orchestrator, de
 	}
 	s.mBulkheads = observ.NewBulkheadMetrics(s.registry)
 	gate, approvals, err := buildMutationGate(d, s.bulk, s.outbox, orch)
+	if engine, ok := gate.Policy.(*policy.LiveEngine); ok && d.Store != nil {
+		engine.SetInputCompleter(policyInputCompleter(d.Store, orch, d.DefaultProfile))
+	}
 	if err != nil {
 		return err
 	}
@@ -2572,8 +2827,21 @@ func (s *Server) configureIssuanceSurfaces(ctx context.Context, d Deps, orch *or
 	if err != nil {
 		return err
 	}
+	if d.PublicationBaseURL != "" {
+		if s.revoc == nil {
+			return errors.New("ca.publication_base_url requires a built-in signing and revocation service")
+		}
+		if err := s.configurePlatformPublication(ctx, d.PublicationBaseURL); err != nil {
+			return err
+		}
+	}
 	if d.Store != nil && d.Log != nil && s.outbox != nil {
 		s.acmeDNS01 = newServedACMEDNS01Automation(d.Store, d.Log, s.outbox, d.KEK, s.plugins, d.TenantCrypto)
+		dns := validationDNSFor(d.Protocols.ACMEValidation)
+		s.acmeDNS01.cnameResolver, s.acmeDNS01.caaResolver = dns.net, dns.caa
+		s.acmeDNS01.txtResolvers = []acme.Resolver{dns.net}
+		s.acmeDNS01.zones = &acme.AuthoritativeDNS{Resolver: strings.TrimSpace(d.Protocols.ACMEValidation.Resolver)}
+		s.acmeDNS01.resolverNamed = s.acmeDNS01.zones.Resolver != ""
 		s.acmeDNS01.privateEgressCeiling = append([]string(nil), d.ACMEDNS01PrivateEgressCIDRs...)
 		if d.Protocols.ACMEEmail.From != "" {
 			s.acmeEmail = &servedACMEEmailMailer{store: d.Store, outbox: s.outbox, wake: s.wakeOutbox, cfg: d.Protocols.ACMEEmail,
@@ -2597,6 +2865,11 @@ func (s *Server) configureIssuanceSurfaces(ctx context.Context, d Deps, orch *or
 	if err := s.configureOutboxHandler(d, orch, idem, ensureCRL, publishCRL); err != nil {
 		return err
 	}
+	// Enrollment and the control-plane TLS identity are independent of
+	// the optional agent channel and its separate signing authority.
+	s.estMTLSAddr = strings.TrimSpace(d.ESTMTLSAddr)
+	s.serverTLS = d.ServerTLS
+	s.signerPeer = d.SignerPeer
 	if err := s.configureProtocolSurfaces(ctx, d); err != nil {
 		return err
 	}
@@ -2644,6 +2917,8 @@ func (s *Server) configureRevocationSurface(ctx context.Context, d Deps) (func(c
 			s.revoc.fullCRLURLs = func(tenantID string) []string {
 				return platformFullCRLScopes(s.leafProfile, tenantID)
 			}
+			root := crypto.IsSelfSignedCA(s.caCertDER)
+			s.revoc.wholeFullList = func() bool { return root && s.builtInCAIsOneOrganizations() }
 		}
 	}
 	if s.revoc == nil {
@@ -2654,8 +2929,12 @@ func (s *Server) configureRevocationSurface(ctx context.Context, d Deps) (func(c
 		// These trusted writers commit certificate.revoked and its CA ledger
 		// before publication. Rebuilding unrelated projections here can consume
 		// every outbox attempt while the public CRL still omits that revocation.
-		_, err := s.revoc.generateCRLFromCurrentProjection(ctx, tenantID)
-		return err
+		if err := s.revoc.publishDueCRL(ctx, tenantID); err != nil {
+			return err
+		}
+		// A publication queued by a certificate's recording is also the first
+		// chance to provision the responder that the certificate names.
+		return s.revoc.ensureOCSPResponder(ctx, tenantID)
 	}
 	return ensureCRL, publishCRL, nil
 }
@@ -2665,14 +2944,22 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 		return err
 	}
 	if len(d.NotificationChannels) > 0 || d.Store != nil {
+		s.channelInSettings = len(d.NotificationChannels) > 0
 		s.notifications = notify.NewDispatcher(d.NotificationChannels...)
+		s.notifications.SetPublicOrigin(d.PublicOrigin)
+		s.notifications.SetChannelTestBindings(d.notificationTestBindings)
 		if d.Store != nil {
 			s.notifications.SetPolicyResolver(notify.NewStorePolicyResolver(d.Store))
+			s.notifications.SetOwnerDirectory(d.Store)
+			s.notifications.SetNames(d.Store, s.api.ReaderSight)
+			if d.CertificateOwnerNotices {
+				s.notifications.EnableExpiryOwnersWithRoles(d.Store, d.OwnershipAttestationCadence, d.CertificateResponseWindow, s.api.ExpiryRoleRegistry())
+			}
 			tenantChannels := notify.NewStoreChannelResolver(d.Store)
 			tenantChannelSeal := integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}
 			tenantChannels.SetCredentialResolver(tenantChannelSeal)
 			tenantChannels.SetEndpointOpener(tenantChannelSeal)
-			tenantChannels.SetChannelFactory(s.tenantNotificationEgress.factory(d.EgressGuard))
+			tenantChannels.SetChannelFactory(s.tenantNotificationEgress.factory(d.EgressGuard, orch))
 			s.notificationTenantChannels = tenantChannels
 			s.notifications.SetChannelResolver(tenantChannels)
 			s.notifications.SetThresholdDedupLedger(notify.NewStoreThresholdDedupLedger(d.Store, d.Log))
@@ -2693,6 +2980,11 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 		licensed, err = d.LicensedOutboxFactory(LicensedOutboxDeps{
 			PolicyEngine: licensedPolicy,
 			Store:        d.Store, Log: d.Log, Idempotency: idem, DefaultProfile: d.DefaultProfile,
+			Orchestrator:          orch,
+			OutboundHTTPClient:    outboundEndpointClient(d.EgressGuard),
+			AgentEnrollment:       licensedAgentEnrollment(s.agentEnroll),
+			AgentServer:           d.AgentChannelPublicAddress,
+			AgentServerName:       d.AgentChannelServerName,
 			IssueProtocolLeaf:     s.protocolLeafIssuer(d, orch, idem, ensureCRL, publishCRL),
 			TLSPostureDeployer:    d.ConnectorRegistry,
 			OutboxIntegrityKey:    d.KEK,
@@ -2718,6 +3010,7 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 		dynamicProviders:         d.TenantDynamicSecretProviders,
 		attachProviders:          s.attachSSHCertificateProviders,
 		awsHoneyAccounts:         d.TenantAWSHoneyAccounts,
+		recordAWSHoney:           orch.CreateAWSHoneyToken,
 		fallbackDynamicProviders: d.DynamicSecretProviders,
 		syncTargets:              d.TenantSecretSyncTargets,
 		fallbackSyncTargets:      d.SecretSyncTargets,
@@ -2728,9 +3021,15 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 		idem:                     idem,
 	}
 	if s.api != nil {
+		secretIntegrations.scheduleLeaseExpiry = s.api.ScheduleDynamicLeaseExpiry
 		secretIntegrations.staticRotation = s.api.AdvanceStaticSecretRotation
 		secretIntegrations.staticRotationFailure = s.api.FailStaticSecretRotation
 		secretIntegrations.observeMovedSecretDelivery = s.api.ObserveMovedSecretDelivery
+	}
+	secretIntegrations.wakePAMRevocations = func() {
+		if s.pam != nil {
+			s.pam.wakeRevocations()
+		}
 	}
 	secretIntegrations.discoveryScan = func(ctx context.Context, m orchestrator.Message) error {
 		if s.pam == nil {
@@ -2771,15 +3070,15 @@ func (s *Server) configureOutboxHandler(d Deps, orch *orchestrator.Orchestrator,
 	if d.Store != nil {
 		credentials := integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}
 		s.observerEvents = newObserverEventDelivery(d.Store, credentials.ResolveConfiguredTenantCredential)
-		s.reportExpiry = &complianceReportExpiry{store: d.Store, orch: orch, archive: s.reportArchive}
+		s.attachScheduledReports(d, orch)
 		s.archiveHolds = &archiveLegalHoldDelivery{orch: orch, objects: d.ArchiveObjectStore}
 	}
 	switch {
 	case s.obHandler != nil:
 	case s.caSigner != nil:
-		s.obHandler = &issuanceDispatcher{cloudStorePropagationWindow: d.MigrationCloudStorePropagationWindow, decoyValues: s.api.DecoySecretValues, movedSecretValues: s.api.MovedSecretValues, pamSignIns: s.collectPAMSignIns, applicationTickets: s.applicationTickets, cmdbExports: s.cmdbExports, observerEvents: s.observerEvents, reportExpiry: s.reportExpiry, archiveHolds: s.archiveHolds, parseSubjectCSR: s.licensedCSRParser, inspectHybridSubjectCSR: s.licensedCSRInspector, issue: s.issueLeafWithValidity, authorityIssue: authorityIssue, chainPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.caCertDER}), orch: orch, idem: idem, outbox: s.outbox, store: d.Store, caKeyRetirementState: d.CAKeyRetirementState, revocationProbeNow: s.queueRevocationProbeNow, audit: s.audit, admission: d.IssuanceAdmission, log: d.Log, defaultProfile: d.DefaultProfile, leafProfile: s.leafProfile, ensureCRL: ensureCRL, publishCRL: publishCRL, publishAuthorityCRL: s.publishManagedAuthorityCRL, plugins: connectorPlugins, connectorRegistry: s.connectorRegistry, connectorRightSize: d.ConnectorRightSize, rightSizeBindings: rightSizeBindingMap(d.ConnectorRightSizeBindings), connectorPayloadKey: d.KEK, tenantCrypto: d.TenantCrypto, externalCAs: s.externalCAs, notifications: s.notifications, slackApprovals: s.slackApprovalPoster(), transparency: d.CodeSigning.TransparencyHandler, codeSign: s.codeSign, secretRepoScanner: secretScannerFromDeps(d), repoCredentials: integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}.resolve, repoHookClones: repositoryHookClones(d.SecretScanWebhooks), repoPrivateEgressCeiling: append([]string(nil), d.SecretRepoPrivateEgressCIDRs...), dns01: s.acmeDNS01, acmeEmail: s.acmeEmail, licensed: licensed, cloudReplacementPrepare: s.api.PrepareCloudReplacement, attackPathEndpoints: s.api.AttackPathEndpoints, secretIntegrations: secretIntegrations, tenantKeyDomains: tenantKeyDomains, scimWriteback: s.scimWriteback, ldapWriteback: s.ldapWriteback, validity: d.SecretValidity, egress: d.EgressGuard, outboundCredentials: s.outboundCredentials, serviceNowBindings: s.serviceNowBindings, billingSync: d.BillingSync, alertObservers: d.AlertObservers, agentEnroll: s.agentEnroll, agentServer: d.AgentChannelPublicAddress, agentServerName: d.AgentChannelServerName}
+		s.obHandler = &issuanceDispatcher{logger: s.logger, cloudStorePropagationWindow: d.MigrationCloudStorePropagationWindow, decoyValues: s.api.DecoySecretValues, movedSecretValues: s.api.MovedSecretValues, pamSignIns: s.collectPAMSignIns, applicationTickets: s.applicationTickets, cmdbExports: s.cmdbExports, observerEvents: s.observerEvents, reportExpiry: &reportExpiryDelivery{s.reports}, archiveHolds: s.archiveHolds, parseSubjectCSR: s.licensedCSRParser, inspectHybridSubjectCSR: s.licensedCSRInspector, issue: s.issueLeafWithValidity, authorityIssue: authorityIssue, chainPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.caCertDER}), orch: orch, idem: idem, outbox: s.outbox, store: d.Store, caKeyRetirementState: d.CAKeyRetirementState, revocationProbeNow: s.queueRevocationProbeNow, audit: s.audit, admission: d.IssuanceAdmission, log: d.Log, defaultProfile: d.DefaultProfile, leafProfile: s.leafProfile, ensureCRL: ensureCRL, publishCRL: publishCRL, publishAuthorityCRL: s.publishManagedAuthorityCRL, plugins: connectorPlugins, connectorRegistry: s.connectorRegistry, connectorRightSize: d.ConnectorRightSize, rightSizeBindings: rightSizeBindingMap(d.ConnectorRightSizeBindings), connectorPayloadKey: d.KEK, tenantCrypto: d.TenantCrypto, externalCAs: s.externalCAs, notifications: s.notifications, ticketChannels: s.notificationTenantChannels, slackApprovals: s.slackApprovalPoster(), transparency: d.CodeSigning.TransparencyHandler, codeSign: s.codeSign, secretRepoScanner: secretScannerFromDeps(d), repoCredentials: integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}.resolve, repoHookClones: repositoryHookClones(d.SecretScanWebhooks), repoPrivateEgressCeiling: append([]string(nil), d.SecretRepoPrivateEgressCIDRs...), dns01: s.acmeDNS01, acmeEmail: s.acmeEmail, licensed: licensed, cloudReplacementPrepare: s.api.PrepareCloudReplacement, attackPathEndpoints: s.api.AttackPathEndpoints, secretIntegrations: secretIntegrations, tenantKeyDomains: tenantKeyDomains, scimWriteback: s.scimWriteback, ldapWriteback: s.ldapWriteback, validity: d.SecretValidity, egress: d.EgressGuard, outboundCredentials: s.outboundCredentials, serviceNowBindings: s.serviceNowBindings, alertObservers: d.AlertObservers}
 	default:
-		s.obHandler = &issuanceDispatcher{cloudStorePropagationWindow: d.MigrationCloudStorePropagationWindow, decoyValues: s.api.DecoySecretValues, movedSecretValues: s.api.MovedSecretValues, pamSignIns: s.collectPAMSignIns, applicationTickets: s.applicationTickets, cmdbExports: s.cmdbExports, observerEvents: s.observerEvents, reportExpiry: s.reportExpiry, archiveHolds: s.archiveHolds, parseSubjectCSR: s.licensedCSRParser, inspectHybridSubjectCSR: s.licensedCSRInspector, authorityIssue: authorityIssue, orch: orch, idem: idem, outbox: s.outbox, store: d.Store, caKeyRetirementState: d.CAKeyRetirementState, revocationProbeNow: s.queueRevocationProbeNow, audit: s.audit, admission: d.IssuanceAdmission, log: d.Log, publishAuthorityCRL: s.publishManagedAuthorityCRL, plugins: connectorPlugins, connectorRegistry: s.connectorRegistry, connectorRightSize: d.ConnectorRightSize, rightSizeBindings: rightSizeBindingMap(d.ConnectorRightSizeBindings), connectorPayloadKey: d.KEK, tenantCrypto: d.TenantCrypto, externalCAs: s.externalCAs, notifications: s.notifications, slackApprovals: s.slackApprovalPoster(), transparency: d.CodeSigning.TransparencyHandler, codeSign: s.codeSign, secretRepoScanner: secretScannerFromDeps(d), repoCredentials: integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}.resolve, repoHookClones: repositoryHookClones(d.SecretScanWebhooks), repoPrivateEgressCeiling: append([]string(nil), d.SecretRepoPrivateEgressCIDRs...), dns01: s.acmeDNS01, acmeEmail: s.acmeEmail, licensed: licensed, cloudReplacementPrepare: s.api.PrepareCloudReplacement, attackPathEndpoints: s.api.AttackPathEndpoints, secretIntegrations: secretIntegrations, tenantKeyDomains: tenantKeyDomains, scimWriteback: s.scimWriteback, ldapWriteback: s.ldapWriteback, validity: d.SecretValidity, egress: d.EgressGuard, outboundCredentials: s.outboundCredentials, serviceNowBindings: s.serviceNowBindings, billingSync: d.BillingSync, alertObservers: d.AlertObservers, agentEnroll: s.agentEnroll, agentServer: d.AgentChannelPublicAddress, agentServerName: d.AgentChannelServerName}
+		s.obHandler = &issuanceDispatcher{logger: s.logger, cloudStorePropagationWindow: d.MigrationCloudStorePropagationWindow, decoyValues: s.api.DecoySecretValues, movedSecretValues: s.api.MovedSecretValues, pamSignIns: s.collectPAMSignIns, applicationTickets: s.applicationTickets, cmdbExports: s.cmdbExports, observerEvents: s.observerEvents, reportExpiry: &reportExpiryDelivery{s.reports}, archiveHolds: s.archiveHolds, parseSubjectCSR: s.licensedCSRParser, inspectHybridSubjectCSR: s.licensedCSRInspector, authorityIssue: authorityIssue, orch: orch, idem: idem, outbox: s.outbox, store: d.Store, caKeyRetirementState: d.CAKeyRetirementState, revocationProbeNow: s.queueRevocationProbeNow, audit: s.audit, admission: d.IssuanceAdmission, log: d.Log, publishAuthorityCRL: s.publishManagedAuthorityCRL, plugins: connectorPlugins, connectorRegistry: s.connectorRegistry, connectorRightSize: d.ConnectorRightSize, rightSizeBindings: rightSizeBindingMap(d.ConnectorRightSizeBindings), connectorPayloadKey: d.KEK, tenantCrypto: d.TenantCrypto, externalCAs: s.externalCAs, notifications: s.notifications, ticketChannels: s.notificationTenantChannels, slackApprovals: s.slackApprovalPoster(), transparency: d.CodeSigning.TransparencyHandler, codeSign: s.codeSign, secretRepoScanner: secretScannerFromDeps(d), repoCredentials: integrationCredentialResolver{store: d.Store, kek: d.KEK, crypto: d.TenantCrypto}.resolve, repoHookClones: repositoryHookClones(d.SecretScanWebhooks), repoPrivateEgressCeiling: append([]string(nil), d.SecretRepoPrivateEgressCIDRs...), dns01: s.acmeDNS01, acmeEmail: s.acmeEmail, licensed: licensed, cloudReplacementPrepare: s.api.PrepareCloudReplacement, attackPathEndpoints: s.api.AttackPathEndpoints, secretIntegrations: secretIntegrations, tenantKeyDomains: tenantKeyDomains, scimWriteback: s.scimWriteback, ldapWriteback: s.ldapWriteback, validity: d.SecretValidity, egress: d.EgressGuard, outboundCredentials: s.outboundCredentials, serviceNowBindings: s.serviceNowBindings, alertObservers: d.AlertObservers}
 	}
 	if dispatcher, ok := s.obHandler.(*issuanceDispatcher); ok {
 		dispatcher.driftRoots = append([]string(nil), d.DriftRoots...)
@@ -2857,7 +3156,7 @@ func (s *Server) gatedDestruction() GatedDestruction {
 }
 
 // issuanceGate returns the out-of-process signer as an AGID chain-bound issuance gate for
-// the licensed-outbox seam (AGID-INT-WIRE), or nil when no signer is configured — in which
+// the outbox seam (AGID-INT-WIRE), or nil when no signer is configured — in which
 // case the AGID chain-bound path fails closed (brokerstore.ErrNoSignerGate) and mints
 // nothing. The control plane never obtains key material: the gated issuance crosses the
 // signer transport (the signer verifies the chain and mints inside the boundary; only
@@ -2887,7 +3186,7 @@ func (s *Server) protocolLeafIssuer(d Deps, orch *orchestrator.Orchestrator, ide
 			tenantCrypto: d.TenantCrypto, upstream: s.protocolUpstream,
 			hierarchy: s.caHierarchy, managedStatus: s.managedCARevocationService,
 		}
-		return issuer.issueProtocolLeafWithOrigin(ctx, tenantID, protocol, idempotencyKey, csrDER, protocolLeafTTL, origin)
+		return issuer.issueProtocolLeafWithOrigin(ctx, tenantID, protocol, idempotencyKey, csrDER, 0, origin)
 	}
 }
 
@@ -2930,7 +3229,7 @@ func (s *Server) configurePluginSurface(ctx context.Context, d Deps) error {
 func (s *Server) configureAttestedIssuanceSurface(d Deps, idem *orchestrator.Idempotency) error {
 	svc, err := newAttestedIssuerService(attestedIssuerDeps{
 		Config: d.AttestedIssuance, Store: d.Store, Log: d.Log, Orch: s.orch,
-		CASigner: s.caSigner, CACertDER: s.caCertDER, CAID: IssuingCAID(),
+		CASigner: s.caSigner, CACertDER: s.caCertDER, CAID: IssuingCAID(), LeafProfile: s.leafProfile,
 		Idempotency: idem,
 		Audit:       attestedIssuanceAuditor(d.Log),
 	})
@@ -2943,11 +3242,11 @@ func (s *Server) configureAttestedIssuanceSurface(d Deps, idem *orchestrator.Ide
 
 func (s *Server) configureAgentBrokerSurface(d Deps) error {
 	svc, err := newAgentBrokerService(agentBrokerDeps{
-		Config: d.AgentBroker, Store: d.Store, Log: d.Log, Orch: s.orch,
-		CASigner: s.caSigner, CACertDER: s.caCertDER, CAID: IssuingCAID(),
+		Config: d.AgentBroker, Store: d.Store, Log: d.Log, Orch: s.orch, RegulatedGovernance: d.RegulatedGovernance,
+		CASigner: s.caSigner, CACertDER: s.caCertDER, CAID: IssuingCAID(), LeafProfile: s.leafProfile,
 		Audit: brokerAuditor(d.Log),
-		// Feature-neutral: forward the chain-bound issuance precondition the EE attach
-		// seam may have set. Nil in Community / core-only, leaving the broker's
+		// Feature-neutral: forward the chain-bound issuance precondition the attach
+		// seam may have set. Nil leaves the broker's
 		// chain-bound seam inert and the free single-hop badge unaffected (INV-A10).
 		IssuancePrecondition: d.BrokerIssuancePrecondition,
 		TaskEnvelopeGate:     d.BrokerTaskEnvelopeGate,
@@ -2963,8 +3262,8 @@ func (s *Server) configureEphemeralIssuanceSurface(d Deps, idem *orchestrator.Id
 	svc, err := newEphemeralIssuerService(ephemeralIssuerDeps{
 		Config: d.EphemeralIssuance, Store: d.Store, Log: d.Log, Orch: s.orch,
 		Idem: idem, Outbox: s.outbox,
-		CASigner: s.caSigner, CACertDER: s.caCertDER, CAID: IssuingCAID(),
-		Audit: attestedIssuanceAuditor(d.Log),
+		CASigner: s.caSigner, CACertDER: s.caCertDER, CAID: IssuingCAID(), LeafProfile: s.leafProfile,
+		Audit: attestedIssuanceAuditor(d.Log), RegulatedGovernance: d.RegulatedGovernance,
 	})
 	if err != nil {
 		return err
@@ -2990,6 +3289,8 @@ func (s *Server) configurePAMSurface(d Deps) error {
 		WindowsDependentInventoryEnabled:    AgentClaimableJobKinds(d.AgentClaimableJobKinds)[servicedependents.InventoryDestination],
 		WindowsLocalAccountInventoryEnabled: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[hostaccounts.InventoryDestination],
 		Config:                              d.PAM, Store: d.Store, Log: d.Log, Orch: s.orch, SSHCA: sshCA, SSHProtocol: sshSurface,
+		SSHWorkflowAvailable: s.SSHWorkflowAvailable,
+
 		CommandRuleJobKinds: map[string]bool{accessgateway.KindSessionClickHouseRules: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionClickHouseRules] && s.bulk.Pool(bulkhead.SubsystemGatewayCommands) != nil, accessgateway.KindSessionMongoRules: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionMongoRules] && s.bulk.Pool(bulkhead.SubsystemGatewayCommands) != nil, accessgateway.KindSessionRedisRules: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionRedisRules] && s.bulk.Pool(bulkhead.SubsystemGatewayCommands) != nil, accessgateway.KindSessionMySQLRules: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionMySQLRules] && s.bulk.Pool(bulkhead.SubsystemGatewayCommands) != nil, accessgateway.KindSessionRules: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionRules] && s.bulk.Pool(bulkhead.SubsystemGatewayCommands) != nil, accessgateway.KindSessionSSHRules: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionSSHRules] && s.bulk.Pool(bulkhead.SubsystemGatewayCommands) != nil, accessgateway.KindSessionNetDeviceRules: AgentClaimableJobKinds(d.AgentClaimableJobKinds)[accessgateway.KindSessionNetDeviceRules] && s.bulk.Pool(bulkhead.SubsystemGatewayCommands) != nil},
 		Audit:               attestedIssuanceAuditor(d.Log), Providers: d.TenantDynamicSecretProviders,
 		KEK: d.KEK, Outbox: s.outbox, WakeOutbox: s.wakeOutbox, TenantCrypto: d.TenantCrypto,
@@ -3021,6 +3322,19 @@ func (s *Server) configurePAMSurface(d Deps) error {
 				}
 				return s.api.QueueVaultedAccountRotation(ctx, tenantID, providerID, key, currentAccount, requestID, revealedAt, revealedVersion)
 			},
+			retire: func(ctx context.Context, tenantID, commandID string) error {
+				if s.api == nil {
+					return errors.New("server: the secrets API is not served")
+				}
+				_, err := s.api.RetryStaticRotationRetirement(ctx, tenantID, commandID)
+				return err
+			},
+			reaches: func(ctx context.Context, tenantID, providerID, key, currentAccount, shown string) (bool, string) {
+				if s.api == nil {
+					return true, ""
+				}
+				return s.api.VaultedRotationReaches(ctx, tenantID, providerID, key, currentAccount, shown)
+			},
 			native: func(tenantID, providerID, role string) bool {
 				return s.api != nil && s.api.NativeWindowsAccountBound(tenantID, providerID, role)
 			},
@@ -3048,26 +3362,27 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 		s.agentChannelAddr = ":9443"
 	}
 	s.agentHTTPRenewalAddr = d.AgentHTTPRenewalAddr
-	s.estMTLSAddr = strings.TrimSpace(d.ESTMTLSAddr)
-	s.serverTLS = d.ServerTLS
 	if s.agentHTTPRenewalAddr == "" {
 		s.agentHTTPRenewalAddr = ":9444"
 	}
 	s.agentChannelServerName = d.AgentChannelServerName
 	s.agentHeartbeatInterval = d.AgentHeartbeatInterval
 	s.agentClockSkewWarning = d.AgentClockSkewWarning
+	s.agentRenewExpiredFor = d.AgentRenewExpiredFor
 	s.probeScannedCertificates = d.ProbeScannedCertificates
 	agentSvc := &agentService{
+		applianceHSM:       d.ApplianceHSM,
 		tenantServiceCheck: d.TenantServiceCheck,
 		logger:             s.logger,
 		store:              d.Store, log: d.Log, orch: s.orch, idem: idem, caSigner: s.agentCASigner,
-		caCertDER: s.agentCACertDER, beatInterval: d.AgentHeartbeatInterval,
+		caCertDER: s.agentCACertDER, beatInterval: d.AgentHeartbeatInterval, renewExpiredFor: d.AgentRenewExpiredFor,
 		clockSkewWarning: s.clockSkewWarning(),
 		metrics:          s.agentMetrics,
 		// A1: nothing is claimable until an operator enables a kind AND an
 		// agent-side executor for it exists. Empty is the honest default.
-		claimableJobKinds: AgentClaimableJobKinds(d.AgentClaimableJobKinds),
+		claimableJobKinds: s.claimableJobKinds,
 		maxLiveClaims:     d.AgentMaxLiveClaimsPerAgent,
+		recordGrace:       resultRecordGrace,
 		outbox:            s.outbox,
 		// The redemption resolver seals with the SAME KEK and tenant custody the
 		// issuance dispatcher sealed with — constructed from the same Deps, so
@@ -3102,7 +3417,9 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 		recordCMDBSyncFailure:                   s.recordCMDBSyncFailure,
 		recordMDMSync:                           s.recordMDMSync,
 		recordADCSDatabase:                      s.recordADCSDatabase,
+		adcsForestPages:                         d.ADCSForestPages,
 		recordSSHCollection:                     s.recordSSHCollection,
+		recordInspectionDiscovery:               s.recordInspectionDiscovery,
 		recordDiscoveryScan:                     s.recordDiscoveryScan,
 		recordTicketSync:                        s.recordTicketSync,
 		recordTicketSyncFailure:                 s.recordTicketSyncFailure,
@@ -3112,11 +3429,19 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 		// through the SAME issuance dispatcher the control plane's own mints go
 		// through, so the profile gate, the CA and the certificate record cannot
 		// diverge for agent-originated requests.
+		platformCADER:         s.caCertDER,
 		signSubjectCSR:        s.signAgentSubjectCSR,
 		recoverJobCertificate: s.recoverAgentJobCertificate,
 		completeHostRenewal:   s.completeHostRenewal,
+		keyHomeSigned:         s.keyHomeSigned,
+		rolloutJobReport:      s.rolloutJobReport,
+		parkKeyHomeJob:        s.parkKeyHomeJob,
+		keyHomeFailed:         s.keyHomeFailed,
+		handOutSealedCopy:     s.handOutSealedCopy,
+		claimedRolloutJob:     s.claimedRolloutJob,
 		// B3: the Workload API moved to the hosts; this is the node API it calls.
-		issueWorkloadSVID: s.issueWorkloadSVID,
+		issueWorkloadSVID:   s.issueWorkloadSVID,
+		syncWorkloadEntries: s.syncWorkloadEntries,
 		// A219: a host's edge journal reconciles through the edge delegation
 		// service the reconcile route uses.
 		reconcileEdgeJournal: s.reconcileEdgeJournal,
@@ -3131,10 +3456,6 @@ func (s *Server) configureAgentChannelSurface(d Deps, idem *orchestrator.Idempot
 }
 
 func (s *Server) configureObservability(ctx context.Context, d Deps, proj *projections.Projector, auditSvc *audit.Service, orch *orchestrator.Orchestrator) error {
-	s.logger = d.Logger
-	if s.logger == nil {
-		s.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	}
 	if s.registry == nil {
 		s.registry = observ.NewRegistry()
 	}
@@ -3148,6 +3469,7 @@ func (s *Server) configureObservability(ctx context.Context, d Deps, proj *proje
 	s.mAuditAppendFailures.Add(float64(s.mAuditAppendFailuresObserved))
 	s.mIdemPurged = s.registry.CounterVec("trstctl_idempotency_keys_purged_total", "Completed idempotency keys reclaimed by the retention sweep.", nil).WithLabelValues()
 	s.mOutboxPurged = s.registry.CounterVec("trstctl_outbox_delivered_purged_total", "Delivered outbox rows reclaimed by the retention sweep.", nil).WithLabelValues()
+	s.publishOwnCertificates(s.registry)
 	s.mProtocolRAExpiry = s.registry.Gauge("trstctl_protocol_ra_certificate_expiry_timestamp_seconds", "Unix time at which the earliest SCEP/CMP RA certificate in use expires. Zero when neither protocol is served.")
 	s.mProjLag = s.registry.Gauge("trstctl_projection_lag_events", "Number of events the read model is behind the head of the event log.")
 	s.mReadinessShed = s.registry.GaugeVec("trstctl_readiness_probe_shed", "1 while a datastore-reading readiness probe is being shed by load (readiness answers degraded, still 200); 0 otherwise.", []string{"check"})
@@ -3161,9 +3483,14 @@ func (s *Server) configureObservability(ctx context.Context, d Deps, proj *proje
 	s.outboxDeadLetterSeen = map[string][2]string{}
 	s.mEventLogReplicasDesired = s.registry.Gauge("trstctl_event_log_replicas_desired", "Configured JetStream replica count required for the source-of-truth event stream.")
 	s.mEventLogReplicasActual = s.registry.Gauge("trstctl_event_log_replicas_actual", "Observed JetStream replica count on the source-of-truth event stream.")
+	// Absent until NATS has answered: a limit of zero would read as a full log.
+	s.mEventLogStorage = s.registry.GaugeVec("trstctl_event_log_storage_bytes", "Disk that the event log and the indexes beside it take on the NATS server.", nil)
+	s.mEventLogStorageLimit = s.registry.GaugeVec("trstctl_event_log_storage_limit_bytes", "Disk that the event log may take. Absent when the NATS server names no limit for trstctl's account.", nil)
 	s.mAgentsTotal = s.registry.Gauge("trstctl_agents_total", "Total agents currently known to the control plane.")
 	s.mAgentsStale = s.registry.Gauge("trstctl_agents_stale_total", "Agents whose last heartbeat is older than two heartbeat intervals.")
 	s.mAgentsSkewed = s.registry.Gauge("trstctl_agents_clock_skewed_total", "Agents whose newest heartbeat carried a clock reading further from the control plane's than agent_channel.clock_skew_warning.")
+	s.recovery.observe(s.registry.GaugeVec("trstctl_recovery_commands_waiting",
+		"Stored commands that recovery left as they were, by step. What each protects stays denied or reserved.", []string{"step"}))
 	s.mApplicationSecretReconcileBlocked = s.registry.Gauge(
 		"trstctl_application_secret_reconcile_blocked",
 		"Durable application-secret commands whose crash recovery is blocked by tenant cryptographic custody.")
@@ -3179,6 +3506,9 @@ func (s *Server) configureObservability(ctx context.Context, d Deps, proj *proje
 	if err := s.sampleEventLogReplicas(ctx); err != nil {
 		s.logger.Warn("event-log replica metrics sample failed", slog.String("error", err.Error()))
 	}
+	if err := s.sampleEventLogStorage(ctx); err != nil {
+		s.logger.Info("this NATS account may not read its own storage use, so trstctl_event_log_storage_bytes is not published", slog.String("error", err.Error()))
+	}
 	if err := s.sampleOutboxReconciliationLag(ctx); err != nil {
 		s.logger.Warn("outbox reconciliation lag metrics sample failed", slog.String("error", err.Error()))
 	}
@@ -3186,8 +3516,15 @@ func (s *Server) configureObservability(ctx context.Context, d Deps, proj *proje
 		s.logger.Warn("agent fleet-health metrics sample failed", slog.String("error", err.Error()))
 	}
 	s.proj = proj
+	if proj != nil {
+		rereads := s.registry.CounterVec("trstctl_projection_history_rereads_total",
+			"Catch-ups of the read model that read the whole event log again, because what the process had kept of it could not be trusted.",
+			[]string{"reason"})
+		proj.OnCatchUpReread(func(reason string) { rereads.WithLabelValues(reason).Inc() })
+	}
 	s.mSnapshots = s.registry.CounterVec("trstctl_read_model_snapshots_written_total", "Read-model snapshots written by the periodic snapshot worker.", nil).WithLabelValues()
 	s.mSnapshotLastOK = s.registry.Gauge("trstctl_read_model_snapshot_last_success_timestamp_seconds", "Unix timestamp of the last successful read-model snapshot.")
+	s.mSnapshotTooLarge = s.registry.Gauge("trstctl_read_model_snapshot_too_large", "1 while the read model is too large for a snapshot, so that a rebuild replays the whole event log.")
 	s.mSnapshotFailures = s.registry.CounterVec("trstctl_read_model_snapshot_failures_total", "Read-model snapshot attempts that failed.", nil).WithLabelValues()
 	s.mCRLRegen = s.registry.CounterVec("trstctl_crl_regenerated_total", "CRLs regenerated by the served CRL freshness scheduler.", nil).WithLabelValues()
 	s.mCRLLastOK = s.registry.Gauge("trstctl_crl_last_regenerated_timestamp_seconds", "Unix timestamp of the last successful CRL regeneration.")
@@ -3211,6 +3548,26 @@ func (s *Server) configureObservability(ctx context.Context, d Deps, proj *proje
 	s.mLifecycleAlerts = s.registry.CounterVec("trstctl_lifecycle_expiry_alerts_queued_total", "Expiry notifications queued by the lifecycle scheduler.", nil).WithLabelValues()
 	s.mLifecycleLastOK = s.registry.Gauge("trstctl_lifecycle_scheduler_last_success_timestamp_seconds", "Unix timestamp of the last successful lifecycle scheduler sweep.")
 	s.mLifecycleFailures = s.registry.CounterVec("trstctl_lifecycle_scheduler_failures_total", "Lifecycle scheduler sweeps that failed.", nil).WithLabelValues()
+	s.mRenewalsFailing = s.registry.Gauge("trstctl_lifecycle_renewals_failing", "Managed certificates whose last renewal failed.")
+	s.mUninstalled = s.registry.Gauge("trstctl_installations_failed", "Sites where an agent could not install the new certificate, as Home lists them.")
+	s.mTokensEnding = s.registry.Gauge("trstctl_api_tokens_ending", "API tokens to replace now: they end within 14 days, or a quarter of their life if that is shorter.")
+	for _, external := range d.ExternalCAs {
+		if external.ClientCertFile != "" {
+			if s.caClientCerts == nil {
+				s.caClientCerts = map[string]string{}
+				s.mCAClientExpiry = s.registry.GaugeVec("trstctl_external_ca_client_certificate_expiry_timestamp_seconds", "Unix time at which the certificate that this deployment shows to an external CA ends.", []string{"external_ca"})
+			}
+			s.caClientCerts[external.ID] = external.ClientCertFile
+		}
+	}
+	if d.License != nil {
+		if end := d.License.Info().ExpiresAt; end != nil {
+			s.registry.Gauge("trstctl_license_expiry_timestamp_seconds", "Unix time at which the license ends.").Set(float64(end.Unix()))
+		}
+	}
+	s.mRotationSchedulesOverdue = s.registry.Gauge("trstctl_secret_rotation_schedules_overdue", "Enabled secret rotation schedules, across tenants, whose due time passed more than ten minutes ago without a run.")
+	s.mRenewalsOverdue = s.registry.Gauge("trstctl_lifecycle_renewals_overdue", "Managed certificates in service with under a sixth of their lifetime left and no replacement.")
+	s.mServedExpired = s.registry.Gauge("trstctl_lifecycle_certificates_expired", "Managed certificates that have expired and are still in service.")
 	s.configureAuditRetentionMetrics()
 	s.configurePrivacyRetentionWorker(d, orch)
 	s.readiness = observ.NewReadiness(s.tracer, s.readinessChecks(ctx, d)...)
@@ -3288,11 +3645,18 @@ func (s *Server) readinessChecks(ctx context.Context, d Deps) []observ.Check {
 		// up — the SSH revocation list and audit history reads.
 		{Name: "ssh_krl", Probe: s.probeSSHKRL},
 		{Name: "audit_read", Probe: s.probeAuditRead},
+		{Name: "organizations", Probe: readyDespiteBackpressure("organizations", stoppedOrganizationsProbe(d.Store,
+			s.registry.Gauge("trstctl_projection_quarantined_tenants", "Organizations stopped because a record of their history cannot be applied.")), s.readinessShedGauge("organizations"))},
 	}
 	if d.FederationFactory != nil {
 		// The worker is built after these checks, so the probe asks for it
 		// when it runs.
-		checks = append(checks, federationImportCheck(func() FederationWorker { return s.federation }))
+		checks = append(checks, observ.Check{Name: "federation_import", Probe: func(ctx context.Context) error {
+			if reporter, ok := s.federation.(FederationReadinessReporter); ok {
+				return reporter.ImportReadiness(ctx)
+			}
+			return nil
+		}})
 	}
 	if d.eventProtection != nil {
 		checks = append(checks, observ.Check{Name: "event_key_custody", Probe: d.eventProtection.probeCurrentCustody})
@@ -3306,9 +3670,13 @@ func (s *Server) readinessChecks(ctx context.Context, d Deps) []observ.Check {
 		return checks
 	}
 	checks = append(checks, observ.Check{Name: "signer", Probe: func(ctx context.Context) error {
+		// A hung signer held /readyz for the 10-second RPC
+		// limit. Readiness answers within its own bound.
+		hctx, cancel := context.WithTimeout(ctx, signerReadinessTimeout)
+		defer cancel()
 		c := d.Signer.Client()
-		if c == nil || !c.Healthy(ctx) {
-			return errors.New("signer unreachable")
+		if c == nil || !c.Healthy(hctx) {
+			return errors.New("signer unreachable or not answering")
 		}
 		return nil
 	}}, managedKeyProvidersCheck(d.Signer))
@@ -3318,6 +3686,7 @@ func (s *Server) readinessChecks(ctx context.Context, d Deps) []observ.Check {
 }
 
 func (s *Server) configureRootMux(d Deps, a *api.API) {
+	s.publicationHTTPAddr = d.PublicationHTTPAddr
 	apiLimit := clientLimitForPool(s.bulk, bulkhead.SubsystemAPI)
 	publicLimit := clientLimitForPool(s.bulk, bulkhead.SubsystemPublicHTTP)
 	revocationLimit := clientLimitForPool(s.bulk, bulkhead.SubsystemRevocationHTTP)
@@ -3332,7 +3701,11 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 		cbomHandler = bulkheadHandler(s.bulk, bulkhead.SubsystemCBOM, a)
 	}
 	mux := http.NewServeMux()
-	consoleHandler := webui.Handler(webui.Assets())
+	consoleAssets := webui.Assets()
+	if d.RehearsalCopy {
+		consoleAssets = webui.MarkRehearsalCopy(consoleAssets)
+	}
+	consoleHandler := webui.Handler(consoleAssets)
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /readyz", s.readiness.Handler())
 	mux.Handle("GET /metrics", publicLimit.wrap(bulkheadHandler(s.bulk, bulkhead.SubsystemPublicHTTP, s.metricsHandler())))
@@ -3353,6 +3726,10 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 	mux.Handle("POST /api/v1/switching/imports", switchingImports)
 	mux.Handle("/api/", apiHandler)
 	mux.Handle("/v1/", apiHandler)
+	// Agent builds are large and slow to fetch, so they have places of their
+	// own and never keep a sign-in or a token exchange waiting.
+	mux.Handle("GET "+fleet.ReleasePath+"{version}/{file}", agentDownloads(s.bulk,
+		releaseDownloads(s.agentReleases, downloadMinBytesPerSecond, downloadGrace)))
 	mux.Handle("/auth/", publicHandler)
 	// Only the status route: /setup itself is the console page that claims the install.
 	mux.Handle("GET /setup/status", publicHandler)
@@ -3364,10 +3741,18 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 		if s.revoc != nil {
 			s.revoc.routes(revMux)
 		}
+		if s.spiffeRevoc != nil {
+			s.spiffeRevoc.spiffeRoutes(revMux)
+		}
 		s.managedCARoutes(revMux)
 		revHandler := revocationLimit.wrap(bulkheadHandler(s.bulk, bulkhead.SubsystemRevocationHTTP, revMux))
 		mux.Handle("/ocsp/", revHandler)
 		mux.Handle("/crl/", revHandler)
+		mux.Handle("/aia/", revHandler)
+		s.publication = http.NewServeMux()
+		s.publication.Handle("/ocsp/", revHandler)
+		s.publication.Handle("/crl/", revHandler)
+		s.publication.Handle("/aia/", revHandler)
 	}
 	// Public like /crl/ and /ocsp/: each agent's current public keys, for the
 	// customer's authorization server to check the agent's client assertions.
@@ -3388,11 +3773,15 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 	if s.protocols != nil {
 		s.protocols.routes(mux, s.bulk)
 	}
+	if s.publication != nil {
+		s.protocols.routesSCEPPlainHTTP(s.publication, s.bulk)
+	}
 	registerProtocolNamespaceFallbacks(mux, s.protocols)
 	if d.ProviderHandler != nil {
 		mux.Handle("/provider/", apiLimit.wrap(bulkheadHandler(s.bulk, bulkhead.SubsystemAPI, d.ProviderHandler)))
 	} else {
-		mux.HandleFunc("/provider/", http.NotFound)
+		// The API says whether the provider plane needs a license or is not there.
+		mux.Handle("/provider/", apiHandler)
 	}
 	// Exact /provider is the provider console SPA entry. Its child namespace is
 	// a separate API plane and remains dark unless the licensed handler above is
@@ -3417,7 +3806,7 @@ func (s *Server) configureRootMux(d Deps, a *api.API) {
 	// The client behind each request is resolved once, before anything keys a
 	// limit or a usage record on it (M1-L1).
 	s.agentHTTPRenewalHandler = securityHeadersMiddleware(d.SecurityHeaders, mw.Handler(d.TrustedProxies.Middleware(bulkheadHandler(s.bulk, bulkhead.SubsystemAPI, a.AgentRenewalHandler()))))
-	s.handler = securityHeadersMiddleware(d.SecurityHeaders, mw.Handler(d.TrustedProxies.Middleware(wrapCommercialWriteGates(mux, d.CommercialWriteGates))))
+	s.handler = securityHeadersMiddleware(d.SecurityHeaders, mw.Handler(d.TrustedProxies.Middleware(compressLargeAnswers(wrapRehearsalCopy(wrapCommercialWriteGates(mux, d.CommercialWriteGates), d.RehearsalCopy)))))
 }
 
 // issuingCAHandle is the stable signer handle for the issuing CA key. Using a
@@ -3460,8 +3849,9 @@ func (s *Server) provisionCA(ctx context.Context, c *signing.Client, cn, caCertF
 	// constraint (SIGNER-002/003) is satisfied across a restart.
 	remote, handleErr := s.signerForPrivilegedHandle(ctx, c, issuingCAHandle, signing.PurposeCASign)
 	if handleErr == nil && len(persistedDER) > 0 {
-		if err := crypto.VerifyCertificateSigner(persistedDER, remote.Public()); err != nil {
-			return fmt.Errorf("issuing CA certificate %q does not match signer handle %q; refusing trust rotation: %w", caCertFile, issuingCAHandle, err)
+		persistedDER, err := s.ownCACertificate(ctx, "issuing CA", issuingCAHandle, caCertFile, remote, persistedDER)
+		if err != nil {
+			return err
 		}
 		s.caSigner = remote
 		s.caCertDER = persistedDER
@@ -3471,7 +3861,7 @@ func (s *Server) provisionCA(ctx context.Context, c *signing.Client, cn, caCertF
 		return fmt.Errorf("inspect signer-held issuing CA handle %q: %w", issuingCAHandle, handleErr)
 	}
 	if handleErr == nil {
-		return fmt.Errorf("signer handle %q exists but issuing CA certificate %q is missing; refusing implicit trust replacement: restore the certificate or perform an explicit CA rotation", issuingCAHandle, caCertFile)
+		return fmt.Errorf("signer handle %q exists but issuing CA certificate %q is missing; refusing implicit trust replacement: restore the certificate. If this is a further replica of a running deployment, copy the files the replicas share from the first one (docs/operations.md, section \"What replicas share\"). Rotate the CA only if the certificate is lost", issuingCAHandle, caCertFile)
 	}
 	if len(persistedDER) > 0 {
 		return fmt.Errorf("issuing CA certificate %q exists but signer handle %q is missing; refusing to generate a replacement key: restore signer custody or perform an explicit CA rotation", caCertFile, issuingCAHandle)
@@ -3487,7 +3877,7 @@ func (s *Server) provisionCA(ctx context.Context, c *signing.Client, cn, caCertF
 	if err != nil {
 		return err
 	}
-	caDER, err := crypto.SelfSignedCACert(remote, cn, 90*24*time.Hour)
+	caDER, err := s.newOwnCACertificate(ctx, "issuing CA", issuingCAHandle, cn, remote)
 	if err != nil {
 		return err
 	}
@@ -3619,12 +4009,8 @@ func (s *Server) issueLeafWithValidity(ctx context.Context, csrDER []byte, ttl t
 	leafProfile.RefuseTimeStamping = true
 	// The signer must be reachable and serving before we attempt to sign.
 	if s.signer != nil {
-		c := s.signer.Client()
-		hctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		healthy := c != nil && c.Healthy(hctx)
-		cancel()
-		if !healthy {
-			return crypto.IssuedLeaf{}, errors.New("server: signer unavailable (fail closed)")
+		if err := s.signerAnswers(ctx); err != nil {
+			return crypto.IssuedLeaf{}, err
 		}
 	}
 	// Bound the signing operation so a slow signer fails closed instead of
@@ -3643,7 +4029,7 @@ func (s *Server) issueLeafWithValidity(ctx context.Context, csrDER []byte, ttl t
 	}()
 	select {
 	case <-time.After(s.signTO):
-		return crypto.IssuedLeaf{}, errors.New("server: signer timed out (fail closed)")
+		return crypto.IssuedLeaf{}, errSignTimeout
 	case <-ctx.Done():
 		return crypto.IssuedLeaf{}, ctx.Err()
 	case r := <-ch:
@@ -3672,20 +4058,16 @@ func (s *Server) IssueLicensedLeafWithProfile(ctx context.Context, csrDER []byte
 	if err := s.admitPlatformCSR(ctx, csrDER); err != nil {
 		return nil, err
 	}
-	// Licensed algorithms share the same issuer-time boundary as core issuance.
-	// The edition seam may change the leaf algorithm, never CA validity rules.
+	// Post-quantum algorithms share the same issuer-time boundary as classical
+	// issuance. The attach seam may change the leaf algorithm, never CA validity rules.
 	leafProfile.ClampTTLToIssuer = true
 	leafProfile.RefuseTimeStamping = true // CR-052, as in issueLeafWithValidity
 	if s.licensedLeafSigner == nil {
 		return nil, errors.New("server: licensed issuance unavailable — no licensed signer extension (fail closed)")
 	}
 	if s.signer != nil {
-		c := s.signer.Client()
-		hctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		healthy := c != nil && c.Healthy(hctx)
-		cancel()
-		if !healthy {
-			return nil, errors.New("server: signer unavailable (fail closed)")
+		if err := s.signerAnswers(ctx); err != nil {
+			return nil, err
 		}
 	}
 	type result struct {
@@ -3699,7 +4081,7 @@ func (s *Server) IssueLicensedLeafWithProfile(ctx context.Context, csrDER []byte
 	}()
 	select {
 	case <-time.After(s.signTO):
-		return nil, errors.New("server: signer timed out (fail closed)")
+		return nil, errSignTimeout
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case r := <-ch:
@@ -3767,19 +4149,10 @@ func (s *Server) RegenerateDueCRLs(ctx context.Context) (int, error) {
 	return s.revoc.regenerateDue(ctx)
 }
 
-// health reports readiness: the API is up; if a signer is configured it must be
-// reachable.
-func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	if s.signer != nil {
-		c := s.signer.Client()
-		hctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		ok := c != nil && c.Healthy(hctx)
-		cancel()
-		if !ok {
-			http.Error(w, `{"status":"degraded","signer":"unavailable"}`, http.StatusServiceUnavailable)
-			return
-		}
-	}
+// health is the liveness answer: the process serves requests. It says nothing about the
+// signer, PostgreSQL or NATS. Those are readiness: an orchestrator that restarts the
+// control plane because one of them is down adds a second outage and heals nothing.
+func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(`{"status":"ok"}`))
 }
@@ -3802,7 +4175,9 @@ var outboxDispatchFamilies = func() []outboxDispatchFamily {
 		{pool: bulkhead.SubsystemOutboxPAMDiscovery, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"pam.discovery."}}},
 		{pool: bulkhead.SubsystemOutboxDiscovery, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"discovery."}}},
 		{pool: bulkhead.SubsystemOutboxCloudMachine, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"cloud.machine."}}},
-		{pool: bulkhead.SubsystemOutboxExternalCA, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"external-ca."}}},
+		{pool: bulkhead.SubsystemOutboxExternalCAIssue, scope: orchestrator.DestinationScope{IncludeDestinations: []string{ca.DestinationExternalCAIssue}}},
+		{pool: bulkhead.SubsystemOutboxExternalCA, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"external-ca."},
+			ExcludeDestinations: []string{ca.DestinationExternalCAIssue}}},
 		{pool: bulkhead.SubsystemOutboxConnectors, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"connector."}}},
 		{pool: bulkhead.SubsystemOutboxSecrets, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"dynsecret."}}},
 		{pool: bulkhead.SubsystemOutboxSecretSync, scope: orchestrator.DestinationScope{IncludePrefixes: []string{"secret.sync"}}},
@@ -3843,11 +4218,19 @@ func (s *Server) RunDispatcher(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.dispatchOnce(ctx)
+			s.sweepOutbox(ctx)
 		case <-s.outboxWake:
 			s.dispatchOnce(ctx)
 		}
 	}
+}
+
+// sweepOutbox is the periodic sweep. A sweep is a claim for every worker of every
+// family, some sixty transactions a second in an idle deployment, so it first asks once
+// whether there is anything to claim.
+func (s *Server) sweepOutbox(ctx context.Context) {
+	open, err := s.outbox.HasOpenWork(ctx)
+	s.dispatchFamilies(ctx, open || err != nil)
 }
 
 // wakeOutbox asks the normal bounded dispatcher worker to sweep promptly after a
@@ -3873,7 +4256,11 @@ func (s *Server) wakeOutbox() {
 // Older embedded compositions and focused tests may provide only the legacy
 // SubsystemOutbox pool. In that case retain the old one-task/unscoped behavior;
 // production Configs always installs every family pool.
-func (s *Server) dispatchOnce(ctx context.Context) {
+func (s *Server) dispatchOnce(ctx context.Context) { s.dispatchFamilies(ctx, true) }
+
+// dispatchFamilies is dispatchOnce, or with claim false only what the families do
+// besides claiming: event-key destruction cleans up after its deliveries.
+func (s *Server) dispatchFamilies(ctx context.Context, claim bool) {
 	// While Drain owns the family sweeps, more ticks would only refill the live
 	// pools with duplicate searches. Count a submission that crossed its start
 	// so the drain can still wait for any work it hands to a pool.
@@ -3883,6 +4270,9 @@ func (s *Server) dispatchOnce(ctx context.Context) {
 		return
 	}
 	if !s.hasOutboxFamilyPool() && s.eventKeyDelivery == nil {
+		if !claim {
+			return
+		}
 		run := func() { _, _ = s.outbox.Dispatch(ctx, s.obHandler) }
 		if s.bulk == nil || s.bulk.Pool(bulkhead.SubsystemOutbox) == nil {
 			run()
@@ -3894,11 +4284,24 @@ func (s *Server) dispatchOnce(ctx context.Context) {
 
 	for _, family := range outboxDispatchFamilies {
 		family := family
-		for range s.outboxFamilyConcurrency(family) {
+		sweeps := s.outboxFamilyConcurrency(family)
+		if family.pool == bulkhead.SubsystemOutboxExternalCAIssue && s.bulk.Pool(family.pool) != nil {
+			sweeps = 1 // each claim starts the next sweep
+		}
+		if !claim {
+			sweeps = 0
+			if family.eventKeyKind == 2 {
+				sweeps = 1
+			}
+		}
+		for range sweeps {
 			run := func() { _, _ = s.dispatchOutboxFamily(ctx, family) }
 			pool := family.pool
 			if s.bulk.Pool(pool) == nil {
 				pool = bulkhead.SubsystemOutbox
+			}
+			if family.pool == bulkhead.SubsystemOutboxExternalCAIssue && s.bulk.Pool(pool) != nil {
+				run = s.fanOutExternalIssue(ctx, family, pool)
 			}
 			if s.bulk.Pool(pool) == nil {
 				run()
@@ -3907,6 +4310,20 @@ func (s *Server) dispatchOnce(ctx context.Context) {
 			_ = s.bulk.Submit(pool, run)
 		}
 	}
+}
+
+// fanOutExternalIssue is one sweep of the external CA orders, which starts
+// another for each row it claims: an order may wait for hours, and the sweeps
+// that would otherwise all look at once are more than the pool usually needs.
+func (s *Server) fanOutExternalIssue(ctx context.Context, family outboxDispatchFamily, pool string) func() {
+	var run func()
+	run = func() {
+		_, _ = s.outbox.DispatchScopedFanOut(ctx, s.obHandler, family.scope, func() {
+			// A full pool has sweeps queued already.
+			_ = s.bulk.Submit(pool, run)
+		})
+	}
+	return run
 }
 
 // outboxFamilyConcurrency is the single source of truth for live and shutdown
@@ -4029,39 +4446,45 @@ func (s *Server) RunApplicationSecretMutationReconciler(ctx context.Context) {
 
 func (s *Server) reconcileApplicationSecretMutationsOnce(ctx context.Context) {
 	if s.orch != nil {
-		if _, err := s.orch.ReconcileCloudMachineChanges(ctx); err != nil && s.logger != nil {
+		_, err := s.orch.ReconcileCloudMachineChanges(ctx)
+		if err = s.recovery.settle(s.logger, "cloud_machine_changes", err); err != nil && s.logger != nil {
 			s.logger.Warn("cloud machine change recovery incomplete", slog.String("error", err.Error()))
 		}
 
-		if healed, err := s.orch.ReconcilePendingAgentRemovals(ctx); err != nil {
+		healed, err := s.orch.ReconcilePendingAgentRemovals(ctx)
+		if err = s.recovery.settle(s.logger, "agent_removals", err); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("agent removal recovery sweep incomplete", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && s.logger != nil {
 			s.logger.Warn("reconciled pending agent removals", slog.Int("healed", healed))
 		}
-		if healed, err := s.orch.ReconcilePendingTenantMemberOffboards(ctx); err != nil {
+		healed, err = s.orch.ReconcilePendingTenantMemberOffboards(ctx)
+		if err = s.recovery.settle(s.logger, "member_removals", err); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("member offboard recovery sweep incomplete", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && s.logger != nil {
 			s.logger.Warn("reconciled pending member offboards", slog.Int("healed", healed))
 		}
-		if healed, err := s.orch.ReconcilePendingTenantMemberUpserts(ctx); err != nil {
+		healed, err = s.orch.ReconcilePendingTenantMemberUpserts(ctx)
+		if err = s.recovery.settle(s.logger, "member_changes", err); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("member role recovery sweep incomplete", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && s.logger != nil {
 			s.logger.Warn("reconciled pending member role commands", slog.Int("healed", healed))
 		}
-		if healed, err := s.orch.ReconcilePendingMachineAuthMethodCommands(ctx); err != nil {
+		healed, err = s.orch.ReconcilePendingMachineAuthMethodCommands(ctx)
+		if err = s.recovery.settle(s.logger, "machine_sign_in_methods", err); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("machine-auth method recovery sweep incomplete", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && s.logger != nil {
 			s.logger.Warn("reconciled pending machine-auth method commands", slog.Int("healed", healed))
 		}
-		if healed, err := s.orch.ReconcilePendingAPITokenRevocations(ctx); err != nil {
+		healed, err = s.orch.ReconcilePendingAPITokenRevocations(ctx)
+		if err = s.recovery.settle(s.logger, "api_token_revocations", err); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("API-token revocation recovery sweep incomplete", slog.String("error", err.Error()))
 			}
@@ -4069,14 +4492,16 @@ func (s *Server) reconcileApplicationSecretMutationsOnce(ctx context.Context) {
 			s.logger.Warn("reconciled pending API-token revocations", slog.Int("healed", healed))
 		}
 		if s.caHierarchy != nil {
-			if healed, err := release.NewCoordinator(s.caHierarchy.store, s.caHierarchy.log).ReconcilePending(ctx); err != nil {
+			healed, err = release.NewCoordinator(s.caHierarchy.store, s.caHierarchy.log).ReconcilePending(ctx)
+			if err = s.recovery.settle(s.logger, "ca_dependent_releases", err); err != nil {
 				if s.logger != nil {
 					s.logger.Warn("CA dependent-release recovery sweep incomplete", slog.String("error", err.Error()))
 				}
 			} else if healed > 0 && s.logger != nil {
 				s.logger.Warn("reconciled pending CA dependent releases", slog.Int("healed", healed))
 			}
-			if healed, err := reconcilePendingCACeremonyCancels(ctx, s.caHierarchy.store, s.caHierarchy.log); err != nil {
+			healed, err = reconcilePendingCACeremonyCancels(ctx, s.caHierarchy.store, s.caHierarchy.log)
+			if err = s.recovery.settle(s.logger, "ca_ceremony_cancellations", err); err != nil {
 				if s.logger != nil {
 					s.logger.Warn("CA ceremony cancellation recovery sweep incomplete", slog.String("error", err.Error()))
 				}
@@ -4084,21 +4509,24 @@ func (s *Server) reconcileApplicationSecretMutationsOnce(ctx context.Context) {
 				s.logger.Warn("reconciled pending CA ceremony cancellations", slog.Int("healed", healed))
 			}
 		}
-		if healed, err := reconcilePendingWorkloadAttesterTrustCommands(ctx, s.store, s.log); err != nil {
+		healed, err = reconcilePendingWorkloadAttesterTrustCommands(ctx, s.store, s.log)
+		if err = s.recovery.settle(s.logger, "attester_trust", err); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("attester trust recovery sweep incomplete", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && s.logger != nil {
 			s.logger.Warn("reconciled pending attester trust commands", slog.Int("healed", healed))
 		}
-		if healed, err := reconcilePendingIdentityTerminals(ctx, s.store, s.log); err != nil {
+		healed, err = reconcilePendingIdentityTerminals(ctx, s.store, s.log)
+		if err = s.recovery.settle(s.logger, "identity_ends", err); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("terminal identity recovery sweep incomplete", slog.String("error", err.Error()))
 			}
 		} else if healed > 0 && s.logger != nil {
 			s.logger.Warn("reconciled pending terminal identity commands", slog.Int("healed", healed))
 		}
-		if healed, err := reconcilePendingCertificateRevocationAuthority(ctx, s.store, s.log); err != nil {
+		healed, err = reconcilePendingCertificateRevocationAuthority(ctx, s.store, s.log)
+		if err = s.recovery.settle(s.logger, "certificate_revocations", err); err != nil {
 			if s.logger != nil {
 				s.logger.Warn("certificate revocation authority recovery sweep incomplete", slog.String("error", err.Error()))
 			}
@@ -4256,11 +4684,18 @@ func (s *Server) RunOutboxReceiptReconciliation(ctx context.Context) {
 		return
 	}
 	const interval = time.Second
+	// What a stopped replica left unanswered changes rarely.
+	const settleEvery = 15
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	for {
+	for tick := 0; ; tick++ {
 		if _, err := s.outbox.ReconcileObservedReceipts(ctx); err != nil && ctx.Err() == nil {
 			s.logger.Warn("outbox source receipt reconciliation failed", slog.String("error", err.Error()))
+		}
+		if tick%settleEvery == 0 && s.orch != nil {
+			if _, err := s.orch.SettleRecordedIssuances(ctx); err != nil && ctx.Err() == nil {
+				s.logger.Warn("settling recorded certificate requests failed", slog.String("error", err.Error()))
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -4338,6 +4773,9 @@ func (s *Server) sampleFederationStalls(ctx context.Context, reporter Federation
 	held := s.registry.Gauge("trstctl_federation_tenants_held",
 		"Source tenants a federation import is passing over because their events cannot be read on this cluster.")
 	holds, _ := reporter.(FederationHoldReporter)
+	lag, _ := reporter.(FederationLagReporter)
+	behind := s.registry.Gauge("trstctl_federation_events_behind",
+		"Events that federation peers hold and this cluster has not imported yet.")
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
@@ -4346,6 +4784,10 @@ func (s *Server) sampleFederationStalls(ctx context.Context, reporter Federation
 		breached.Set(float64(late))
 		if holds != nil {
 			held.Set(float64(holds.HeldTenantCount()))
+		}
+		if lag != nil {
+			events, _ := lag.Behind()
+			behind.Set(float64(events))
 		}
 		select {
 		case <-ctx.Done():
@@ -4411,6 +4853,10 @@ func (s *Server) probeEventLog(ctx context.Context) error {
 	if sampleErr := s.sampleEventLogReplicas(ctx); sampleErr != nil && err == nil {
 		err = sampleErr
 	}
+	if err == nil {
+		// Reading the account is a separate NATS permission that serving does not need.
+		_ = s.sampleEventLogStorage(ctx)
+	}
 	if sampleErr := s.sampleOutboxReconciliationLag(ctx); sampleErr != nil && err == nil {
 		err = sampleErr
 	}
@@ -4464,6 +4910,23 @@ func (s *Server) sampleEventLogReplicas(ctx context.Context) error {
 	}
 	if s.mEventLogReplicasActual != nil {
 		s.mEventLogReplicasActual.Set(float64(status.Actual))
+	}
+	return nil
+}
+
+// sampleEventLogStorage publishes how full the event log's storage is. The log keeps
+// every event for good and trstctl changes nothing once it is full.
+func (s *Server) sampleEventLogStorage(ctx context.Context) error {
+	if s.log == nil || s.mEventLogStorage == nil {
+		return nil
+	}
+	use, err := s.log.StorageUse(ctx)
+	if err != nil {
+		return err
+	}
+	s.mEventLogStorage.WithLabelValues().Set(float64(use.Bytes))
+	if use.LimitBytes > 0 {
+		s.mEventLogStorageLimit.WithLabelValues().Set(float64(use.LimitBytes))
 	}
 	return nil
 }
@@ -4547,6 +5010,87 @@ func (s *Server) RunAgentFleetMonitor(ctx context.Context) {
 	}
 }
 
+// renewalHealthInterval is how often the renewal gauges are read. A large
+// estate waits longer between reads, so they take a few percent of one
+// connection's time at most.
+const (
+	renewalHealthInterval = 30 * time.Second
+	renewalHealthDuty     = 30
+	endingTokensInterval  = 10 * time.Minute
+)
+
+func (s *Server) sampleEndingTokens(ctx context.Context) error {
+	if s.store == nil || s.mTokensEnding == nil {
+		return nil
+	}
+	count, err := s.store.APITokensEndingSoon(ctx, time.Now())
+	if err != nil {
+		return err
+	}
+	s.mTokensEnding.Set(float64(count))
+	return nil
+}
+
+func (s *Server) sampleRenewalHealth(ctx context.Context) error {
+	if s.store == nil || s.mRenewalsFailing == nil {
+		return nil
+	}
+	health, err := s.store.RenewalHealth(ctx, time.Now())
+	if err != nil {
+		return err
+	}
+	s.mRenewalsFailing.Set(float64(health.Failing))
+	s.mUninstalled.Set(float64(health.Uninstalled))
+	s.mRenewalsOverdue.Set(float64(health.Overdue))
+	s.mServedExpired.Set(float64(health.Expired))
+	return nil
+}
+
+// sampleExternalCAClients notes when the certificates end that this deployment shows to
+// external CAs. Their operator replaces the files; the next request uses the new one.
+func (s *Server) sampleExternalCAClients() (err error) {
+	for ca, file := range s.caClientCerts {
+		der, found, readErr := readCertPEM(file)
+		if readErr == nil && !found {
+			readErr = fmt.Errorf("%s: %w", file, os.ErrNotExist)
+		}
+		if readErr == nil {
+			var end time.Time
+			if _, end, readErr = crypto.CertValidity(der); readErr == nil {
+				s.mCAClientExpiry.WithLabelValues(ca).Set(float64(end.Unix()))
+			}
+		}
+		if readErr != nil {
+			err = errors.Join(err, fmt.Errorf("client certificate for external CA %q: %w", ca, readErr))
+		}
+	}
+	return err
+}
+
+// RunRenewalHealthMonitor keeps the renewal gauges fresh on every replica, so
+// an alert does not depend on which one leads or on the scheduler running. It
+// also looks, less often, at the credentials that people have to replace.
+func (s *Server) RunRenewalHealthMonitor(ctx context.Context) {
+	var tokensCounted time.Time
+	for {
+		start := time.Now()
+		if err := s.sampleRenewalHealth(ctx); err != nil && ctx.Err() == nil && s.logger != nil {
+			s.logger.Warn("renewal-health metrics sample failed", slog.String("error", err.Error()))
+		}
+		if start.Sub(tokensCounted) >= endingTokensInterval {
+			tokensCounted = start
+			if err := errors.Join(s.sampleEndingTokens(ctx), s.sampleExternalCAClients()); err != nil && ctx.Err() == nil && s.logger != nil {
+				s.logger.Warn("looking for credentials that end soon failed", slog.String("error", err.Error()))
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(max(renewalHealthInterval, renewalHealthDuty*time.Since(start))):
+		}
+	}
+}
+
 // SetSnapshotInterval configures how often RunSnapshotWorker writes a read-model
 // snapshot (SPINE-007). Run calls it from config.HA.SnapshotInterval; <=0 disables
 // the worker. It is a plain setter so the production composition and a test can both
@@ -4561,34 +5105,61 @@ func (s *Server) SetSnapshotInterval(d time.Duration) { s.snapshotInterval = d }
 // captures cannot race. It is a no-op when the interval is <=0 (snapshots disabled).
 // A capture error is logged and the next tick retries (same pattern as the other
 // background workers). It is meant to run in its own goroutine.
+//
+// A capture holds back projection while it reads every row. On a large installation it
+// therefore comes less often than the interval, and where the read model no longer fits
+// into a snapshot, once a day.
 func (s *Server) RunSnapshotWorker(ctx context.Context) {
 	if s.proj == nil || s.snapshotInterval <= 0 {
 		return
 	}
-	t := time.NewTicker(s.snapshotInterval)
-	defer t.Stop()
+	wait := s.snapshotInterval
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
-			s.snapshotOnce(ctx)
+		case <-time.After(wait):
+		}
+		start := time.Now()
+		if s.snapshotOnce(ctx) {
+			wait = max(s.snapshotInterval, snapshotDuty*time.Since(start))
+		} else {
+			wait = max(s.snapshotInterval, snapshotTooLargeRetry)
 		}
 	}
 }
 
+const (
+	// snapshotDuty is how many times longer than a capture the worker waits after it.
+	snapshotDuty = 50
+	// snapshotTooLargeRetry is long because an installation rarely becomes small again.
+	snapshotTooLargeRetry = 24 * time.Hour
+)
+
 // snapshotOnce writes one read-model snapshot and records the count. Errors are
 // logged, not returned: the log is the source of truth (AN-2), so a failed snapshot
 // only forgoes the boot accelerator — the next tick retries and boot still falls back
-// to a full catch-up if no snapshot is available.
-func (s *Server) snapshotOnce(ctx context.Context) {
+// to a full catch-up if no snapshot is available. It reports false when the read model
+// is too large for a snapshot.
+func (s *Server) snapshotOnce(ctx context.Context) bool {
 	n, err := s.proj.Snapshot(ctx)
+	if s.mSnapshotTooLarge != nil {
+		s.mSnapshotTooLarge.Set(0)
+	}
+	if errors.Is(err, store.ErrSnapshotTooLarge) {
+		if s.mSnapshotTooLarge != nil {
+			s.mSnapshotTooLarge.Set(1)
+		}
+		s.logger.Warn("this installation is too large for a snapshot of its read model; nothing is lost, but a rebuild of the read model replays the whole event log",
+			slog.String("detail", err.Error()), slog.Duration("next_attempt_in", snapshotTooLargeRetry))
+		return false
+	}
 	if err != nil {
 		if s.mSnapshotFailures != nil {
 			s.mSnapshotFailures.Inc()
 		}
 		s.logger.Warn("read-model snapshot failed", slog.String("error", err.Error()))
-		return
+		return true
 	}
 	if n > 0 {
 		if s.mSnapshots != nil {
@@ -4599,6 +5170,7 @@ func (s *Server) snapshotOnce(ctx context.Context) {
 		}
 		s.logger.Info("read-model snapshot written", slog.Int("tenants", n))
 	}
+	return true
 }
 
 // RunCRLScheduler runs the served CRL freshness scheduler until ctx is canceled
@@ -4652,6 +5224,14 @@ func (s *Server) RunCRLScheduler(ctx context.Context) {
 			}
 		}()
 	}
+	if s.spiffeRevoc != nil {
+		spiffeDone := make(chan struct{})
+		go func() {
+			defer close(spiffeDone)
+			s.spiffeRevoc.runScheduler(ctx, report)
+		}()
+		defer func() { <-spiffeDone }()
+	}
 	if s.revoc != nil {
 		s.revoc.runScheduler(ctx, report)
 	} else {
@@ -4667,6 +5247,7 @@ const (
 	lifecycleARIRenewalReasonPrefix         = "scheduled renewal from ARI window "
 	lifecycleUpstreamARIRenewalReasonPrefix = "scheduled renewal from upstream ARI window "
 	lifecycleFixedRenewalReasonPrefix       = "scheduled renewal before "
+	lifecycleRevokedRenewalReasonPrefix     = "scheduled replacement of a revoked certificate that is still served: "
 	lifecycleTransitionOriginScheduler      = "lifecycle_scheduler"
 )
 
@@ -4691,15 +5272,21 @@ func (s *Server) RunLifecycleScheduler(ctx context.Context) {
 	if s.orch == nil || s.store == nil {
 		return
 	}
-	_, _ = s.RunLifecycleOnce(ctx)
-	t := time.NewTicker(s.lifecycleSweepInterval())
-	defer t.Stop()
+	if s.federation != nil {
+		// A cluster that imports from a peer is passive: the peer renews and
+		// delivers. Turning federation off promotes it.
+		s.logger.Warn("automatic renewal is held while this cluster imports from a federation peer; to promote this cluster, set federation.enabled=false and restart")
+		return
+	}
 	for {
+		started := time.Now()
+		_, _ = s.RunLifecycleOnce(ctx)
+		next := time.NewTimer(s.nextLifecycleSweep(ctx, started))
 		select {
 		case <-ctx.Done():
+			next.Stop()
 			return
-		case <-t.C:
-			_, _ = s.RunLifecycleOnce(ctx)
+		case <-next.C:
 		}
 	}
 }
@@ -4740,6 +5327,21 @@ func (s *Server) runLifecycleOnceAt(ctx context.Context, renewalAt time.Time) (i
 		if _, err := s.orch.ReconcileStoppedIdentityWork(ctx, tenant, now); err != nil {
 			sweepErrors = append(sweepErrors, fmt.Errorf("stopped identity work tenant %s: %w", tenant, err))
 		}
+	}
+	// Before renewals: a site that was taken back is renewed by its original again.
+	if err := s.settleReplacements(ctx, now); err != nil {
+		sweepErrors = append(sweepErrors, err)
+	}
+	if err := s.failUnfinishedRenewals(ctx, now); err != nil {
+		sweepErrors = append(sweepErrors, err)
+	}
+	if err := s.holdBlockedRenewals(ctx); err != nil {
+		sweepErrors = append(sweepErrors, err)
+	}
+	// Before renewals: the warning is about the certificate installed now.
+	unconfirmed, err := s.runUnconfirmedInstallNoticesAt(ctx, now)
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("unconfirmed installations: %w", err))
 	}
 	queued := 0
 	if s.lifecycleRenewBefore > 0 {
@@ -4797,6 +5399,52 @@ func (s *Server) runLifecycleOnceAt(ctx context.Context, renewalAt time.Time) (i
 	if err != nil {
 		sweepErrors = append(sweepErrors, fmt.Errorf("expiry alerts: %w", err))
 	}
+	recovered, err := s.runRenewalRecoveryNoticesAt(ctx, time.Now().UTC())
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("renewal recovery notices: %w", err))
+	}
+	alerted += recovered + unconfirmed
+	if err := s.runTicketSweepAt(ctx, time.Now().UTC()); err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("tickets: %w", err))
+	}
+	reminded, err := s.runFailingRenewalRemindersAt(ctx, time.Now().UTC())
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("failing renewal reminders: %w", err))
+	}
+	alerted += reminded
+	leftRecords, err := s.runLeftValidationRecordNoticesAt(ctx, time.Now().UTC())
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("validation record notices: %w", err))
+	}
+	alerted += leftRecords
+	offline, err := s.runOfflineAgentNoticesAt(ctx, time.Now().UTC())
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("offline agent notices: %w", err))
+	}
+	alerted += offline
+	ended, err := s.runEndedInServiceNoticesAt(ctx, time.Now().UTC())
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("ended certificates: %w", err))
+	}
+	alerted += ended
+	served, err := s.runRevokedInServiceNoticesAt(ctx, time.Now().UTC())
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("revoked certificates in service: %w", err))
+	}
+	alerted += served
+	if err := s.startIncidentTracking(ctx); err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("incident tracking: %w", err))
+	}
+	compromised, err := s.runKeyCompromiseNoticesAt(ctx, time.Now().UTC())
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("key compromise notices: %w", err))
+	}
+	alerted += compromised
+	expired, err := s.runExpiredInServiceNoticesAt(ctx, time.Now().UTC())
+	if err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("expired certificates in service: %w", err))
+	}
+	alerted += expired
 	// The CA calendar runs on the same sweep but its own clock: leaf expiry is
 	// measured in days, a trust anchor's in months (H5). Its alerts count toward
 	// the same metric so a stalled horizon sweep is as visible as a stalled leaf
@@ -4814,6 +5462,9 @@ func (s *Server) runLifecycleOnceAt(ctx context.Context, renewalAt time.Time) (i
 	ownershipAlerts, err := s.runOwnershipReattestationOnce(ctx)
 	if err != nil {
 		sweepErrors = append(sweepErrors, fmt.Errorf("ownership reattestation: %w", err))
+	}
+	if _, err := s.runOwnerRoleRemindersOnce(ctx, now); err != nil {
+		sweepErrors = append(sweepErrors, fmt.Errorf("ownership acceptance reminders: %w", err))
 	}
 	s.runRiskAcceptanceExpiryOnce(ctx, now)
 	s.runProfilePostureOnce(ctx)
@@ -4850,101 +5501,173 @@ func (s *Server) lifecycleTenantError(stage, tenant string, err error) error {
 // tenant: it queues a renewal for each managed identity whose served certificate
 // is due before cutoff (fixed window or ARI), and returns how many it queued. The
 // caller records the sweep metric, including on error.
+//
+// An identity that cannot be renewed is reported and the ones after it are still
+// renewed: a sweep that ended there would let every certificate behind it run out.
 func (s *Server) queueTenantLifecycleRenewals(ctx context.Context, tenant string, cutoff, now time.Time) (int, error) {
 	candidates, err := s.store.ListRenewalIdentityCandidates(ctx, tenant, cutoff, now)
 	if err != nil {
 		return 0, err
 	}
 	queued := 0
+	var failures store.RowFailures
 	seen := make(map[string]struct{}, len(candidates))
 	for _, candidate := range candidates {
-		ident := candidate.Identity
-		if _, ok := seen[ident.ID]; ok {
+		if _, ok := seen[candidate.Identity.ID]; ok {
 			continue
 		}
-		seen[ident.ID] = struct{}{}
-		// Resolve the certificate actually served by this identity before
-		// applying ARI or the fixed renewal window.
-		servedCertificate, eligible, resolveErr := s.lifecycleServedRenewalCertificate(ctx, tenant, candidate)
-		if resolveErr != nil {
-			return queued, resolveErr
-		}
-		if !eligible {
-			continue
-		}
-		// B4-8: an operator rollback holds automatic renewal on that target until
-		// an operator resumes it; alerts still fire, nothing redeploys on its own.
-		if pausedTarget, paused := orchestrator.RenewalPausedTarget(ident); paused {
-			s.logger.Info("lifecycle renewal held: paused by an operator rollback", slog.String("tenant_id", tenant), slog.String("identity_id", ident.ID), slog.String("target_id", pausedTarget))
-			continue
-		}
-		candidate.Certificate = servedCertificate
-		reason, due, decisionErr := s.lifecycleRenewalReasonForCertificate(ctx, tenant, candidate.Certificate, now, cutoff)
-		if decisionErr != nil {
-			return queued, decisionErr
-		}
-		if !due {
-			continue
-		}
-		payload, err := json.Marshal(transitionTrigger{
-			IdentityID:             ident.ID,
-			To:                     string(orchestrator.StateRenewing),
-			Reason:                 reason,
-			Origin:                 lifecycleTransitionOriginScheduler,
-			PredecessorFingerprint: candidate.Certificate.Fingerprint,
-		})
+		seen[candidate.Identity.ID] = struct{}{}
+		done, err := s.queueLifecycleRenewal(ctx, tenant, candidate, cutoff, now)
 		if err != nil {
-			return queued, err
-		}
-		if err := s.orch.TransitionWithSideEffectPayload(ctx, tenant, ident.ID, orchestrator.StateRenewing, reason, payload); err != nil {
-			if errors.Is(err, store.ErrIdentityEnrollmentConflict) {
-				s.logger.Warn("lifecycle renewal held by destination binding conflict", slog.String("tenant_id", tenant), slog.String("identity_id", ident.ID), slog.String("reason", err.Error()))
-				continue
+			if stop := failures.Keep(ctx, "identity "+candidate.Identity.ID, err); stop != nil {
+				return queued, stop
 			}
-			if errors.Is(err, orchestrator.ErrInvalidTransition) || errors.Is(err, orchestrator.ErrRenewalWorkPending) {
-				continue
-			}
-			return queued, err
+			continue
 		}
-		queued++
+		if done {
+			queued++
+		}
 	}
-	return queued, nil
+	return queued, failures.Err()
+}
+
+// queueLifecycleRenewal queues the renewal of one identity when it is due and
+// nothing holds it, and says whether it did.
+func (s *Server) queueLifecycleRenewal(ctx context.Context, tenant string, candidate store.RenewalIdentityCandidate, cutoff, now time.Time) (bool, error) {
+	ident := candidate.Identity
+	// Resolve the certificate actually served by this identity before
+	// applying ARI or the fixed renewal window.
+	servedCertificate, predecessor, eligible, err := s.lifecycleServedRenewalCertificate(ctx, tenant, candidate)
+	if err != nil || !eligible {
+		return false, err
+	}
+	// A run of an ordered rollout that was taken back holds automatic renewal
+	// until a person starts one.
+	rollout, ordered, err := s.store.OrderedRolloutForIdentity(ctx, tenant, ident.ID)
+	if err != nil || (ordered && rollout.HeldWhy != "") {
+		return false, err
+	}
+	// B4-8: an operator rollback holds automatic renewal on that target until
+	// an operator resumes it; alerts still fire, nothing redeploys on its own.
+	if pausedTarget, paused := orchestrator.RenewalPausedTarget(ident); paused {
+		s.logger.Info("lifecycle renewal held: paused by an operator rollback", slog.String("tenant_id", tenant), slog.String("identity_id", ident.ID), slog.String("target_id", pausedTarget))
+		return false, nil
+	}
+	reason, due, err := s.lifecycleRenewalReasonForCertificate(ctx, tenant, servedCertificate, now, cutoff)
+	if err == nil && !due && ordered {
+		reason, due, err = orderedRolloutRenewalReason(rollout, servedCertificate, now)
+	}
+	if err != nil || !due {
+		return false, err
+	}
+	// A renewal that nothing can carry out is not started: the owner hears why.
+	if block, err := s.renewalBlock(ctx, tenant, ident); err != nil || block.Blocked() {
+		if err == nil {
+			if store.IsKeyStorageBlock(block.Code) {
+				s.readKeyStorageAgain(ctx, tenant, ident, time.Now())
+			}
+			err = s.warnBlockedRenewal(ctx, tenant, ident, servedCertificate, block)
+		}
+		return false, err
+	}
+	if waits, err := s.failedRenewalWaits(ctx, tenant, ident, servedCertificate, now); err != nil || waits {
+		return false, err
+	}
+	if waits, err := s.readKeyStorageBeforeOrder(ctx, tenant, ident, servedCertificate.Fingerprint); err != nil || waits {
+		return false, err
+	}
+	payload, err := json.Marshal(transitionTrigger{
+		IdentityID:             ident.ID,
+		To:                     string(orchestrator.StateRenewing),
+		Reason:                 reason,
+		Origin:                 lifecycleTransitionOriginScheduler,
+		PredecessorFingerprint: predecessor,
+	})
+	if err != nil {
+		return false, err
+	}
+	err = s.orch.TransitionWithSideEffectPayload(ctx, tenant, ident.ID, orchestrator.StateRenewing, reason, payload)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, store.ErrIdentityEnrollmentConflict):
+		s.logger.Warn("lifecycle renewal held by destination binding conflict", slog.String("tenant_id", tenant), slog.String("identity_id", ident.ID), slog.String("reason", err.Error()))
+		return false, nil
+	case errors.Is(err, store.ErrOwnershipNotReady):
+		s.logger.Warn("lifecycle renewal held: nobody confirmed the owner record in time and lifecycle.ownership_lapse is stop", slog.String("tenant_id", tenant), slog.String("identity_id", ident.ID), slog.String("reason", err.Error()))
+		return false, nil
+	case errors.Is(err, orchestrator.ErrInvalidTransition), errors.Is(err, orchestrator.ErrRenewalWorkPending):
+		return false, nil
+	}
+	return false, err
 }
 
 // lifecycleServedRenewalCertificate uses the signed connector timeline when
 // one exists. The legacy owner/SAN match is allowed only for identities with
 // no delivery history; a failed or unverified rollout never becomes the
 // unattended renewal predecessor.
-func (s *Server) lifecycleServedRenewalCertificate(ctx context.Context, tenant string, candidate store.RenewalIdentityCandidate) (store.Certificate, bool, error) {
+//
+// It returns the certificate in service, whose dates decide whether a renewal is
+// due, and the fingerprint the renewal replaces in the inventory. The two differ
+// only when the last host renewal was signed but ended before its host changed.
+func (s *Server) lifecycleServedRenewalCertificate(ctx context.Context, tenant string, candidate store.RenewalIdentityCandidate) (served store.Certificate, predecessor string, eligible bool, err error) {
+	none := store.Certificate{}
 	identityID := candidate.Identity.ID
 	fingerprint, deployed, err := s.store.LatestDeployedCertificateFingerprintForIdentity(ctx, tenant, identityID)
 	if err != nil {
-		return store.Certificate{}, false, err
+		return none, "", false, err
 	}
-	if !deployed {
+	// What was installed last and never confirmed is what runs out on that host,
+	// so it is what the next renewal replaces.
+	site, unconfirmed, err := s.unconfirmedInstallation(ctx, tenant, identityID)
+	if err != nil {
+		return none, "", false, err
+	}
+	if unconfirmed {
+		eligible = candidate.Certificate.Fingerprint == site.Fingerprint
+		return candidate.Certificate, site.Fingerprint, eligible, nil
+	}
+	// The query selects a revoked certificate only while its endpoint serves it.
+	revoked := candidate.Certificate.Status == "revoked"
+	// A certificate that waits to be delivered is the one wanted at the target: it is renewed at
+	// its own time, so an outage does not stop renewal and does not renew at every check.
+	waiting, isWaiting, err := s.store.IdentityWaitingDelivery(ctx, tenant, identityID)
+	if err != nil {
+		return none, "", false, err
+	}
+	if isWaiting {
+		return candidate.Certificate, waiting.Fingerprint, candidate.Certificate.Fingerprint == waiting.Fingerprint, nil
+	}
+	uninstalled, found := store.UninstalledRenewal{}, false
+	if !deployed && !revoked {
 		hasHistory, err := s.store.HasConnectorDeliveryHistoryForIdentity(ctx, tenant, identityID)
 		if err != nil {
-			return store.Certificate{}, false, err
+			return none, "", false, err
 		}
 		if hasHistory {
-			return store.Certificate{}, false, nil
+			if uninstalled, found, err = s.store.UninstalledRenewalForIdentity(ctx, tenant, identityID); err != nil || !found {
+				return none, "", false, err
+			}
 		}
 	}
 	unverified, err := s.store.HasUnverifiedConnectorDeliveryAfterConfirmedServe(ctx, tenant, identityID)
-	if err != nil {
-		return store.Certificate{}, false, err
+	if err != nil || unverified {
+		return none, "", false, err
 	}
-	if unverified {
-		return store.Certificate{}, false, nil
+	if revoked {
+		return candidate.Certificate, candidate.Certificate.Fingerprint, true, nil
+	}
+	if found {
+		return uninstalled.Served, uninstalled.Signed.Fingerprint, true, nil
 	}
 	if !deployed || fingerprint == candidate.Certificate.Fingerprint {
-		return candidate.Certificate, true, nil
+		return candidate.Certificate, candidate.Certificate.Fingerprint, true, nil
 	}
 	certificate, err := s.store.GetCertificateByFingerprint(ctx, tenant, fingerprint)
 	if err != nil {
-		return store.Certificate{}, false, err
+		return none, "", false, err
 	}
-	return certificate, true, nil
+	return certificate, certificate.Fingerprint, true, nil
 }
 
 // runOwnershipReattestationOnce is bounded twice: tenant discovery selects only
@@ -4978,20 +5701,67 @@ func (s *Server) runOwnershipReattestationOnce(ctx context.Context) (int, error)
 			}
 			continue
 		}
+		var failures store.RowFailures
+		var stop error
 		for _, owner := range owners {
 			inserted, err := s.orch.QueueOwnershipReattestation(ctx, tenantID, owner.ID, s.ownershipAttestationCadence)
 			if err != nil {
-				if tenantErr := s.lifecycleTenantError("ownership reattestation", tenantID, err); tenantErr != nil {
-					errs = append(errs, tenantErr)
+				if stop = failures.Keep(ctx, "owner "+owner.ID, err); stop != nil {
+					break
 				}
-				break
+				continue
 			}
 			if inserted {
 				queued++
 			}
 		}
+		if stop == nil {
+			stop = failures.Err()
+		}
+		if stop != nil {
+			if tenantErr := s.lifecycleTenantError("ownership reattestation", tenantID, stop); tenantErr != nil {
+				errs = append(errs, tenantErr)
+			}
+		}
 	}
 	return queued, errors.Join(errs...)
+}
+
+// runOwnerRoleRemindersOnce repeats, once, each request to accept a role in an owner record
+// that nobody answered for three days. Each tenant page is capped; the reminder is recorded in
+// the same transaction that queues it, so a second leader asks nobody twice.
+func (s *Server) runOwnerRoleRemindersOnce(ctx context.Context, now time.Time) (int, error) {
+	if s.store == nil || s.orch == nil || s.outbox == nil {
+		return 0, nil
+	}
+	tenants, err := s.store.TenantsWithUnansweredRoles(ctx, now.Add(-orchestrator.OwnerRoleReminderAfter))
+	if err != nil {
+		return 0, err
+	}
+	resolver := notify.NewContactResolver(s.store, nil)
+	if s.notifications != nil {
+		resolver = s.notifications.ContactResolver(s.store)
+	}
+	reminded := 0
+	var errs []error
+	for _, tenantID := range tenants {
+		ready, err := s.lifecycleTenantReady(ctx, tenantID, "ownership acceptance reminders")
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !ready {
+			continue
+		}
+		n, err := s.orch.RemindOwnerRoles(ctx, tenantID, now, resolver)
+		reminded += n
+		if err != nil {
+			if tenantErr := s.lifecycleTenantError("ownership acceptance reminders", tenantID, err); tenantErr != nil {
+				errs = append(errs, tenantErr)
+			}
+		}
+	}
+	return reminded, errors.Join(errs...)
 }
 
 // runCAHorizonAlertsOnce sweeps every tenant's CA authorities for year-scale
@@ -5036,15 +5806,18 @@ func (s *Server) runCAHorizonAlertsOnce(ctx context.Context) (int, error) {
 }
 
 func (s *Server) runLifecycleAlertsOnce(ctx context.Context) (int, error) {
+	return s.runLifecycleAlertsAt(ctx, time.Now().UTC())
+}
+
+func (s *Server) runLifecycleAlertsAt(ctx context.Context, now time.Time) (int, error) {
 	if s.lifecycleAlertBefore <= 0 || s.notifications == nil || s.store == nil || s.outbox == nil || s.log == nil {
 		return 0, nil
 	}
-	now := time.Now().UTC()
 	tenants, err := s.store.TenantsWithAlertableCertificates(ctx, now, now.Add(s.lifecycleAlertBefore))
 	if err != nil {
 		return 0, err
 	}
-	m := lifecycle.NewManager(s.store, nil, s.outbox, s.idem, s.log, lifecycle.Config{AlertBefore: s.lifecycleAlertBefore})
+	m := lifecycle.NewManager(s.store, nil, s.outbox, s.idem, s.log, lifecycle.Config{AlertBefore: s.lifecycleAlertBefore, RenewBefore: s.lifecycleRenewBefore, ExpiryOwners: s.notifications.ExpiryOwners()})
 	alerted := 0
 	var errs []error
 	for _, tenant := range tenants {
@@ -5056,7 +5829,24 @@ func (s *Server) runLifecycleAlertsOnce(ctx context.Context) (int, error) {
 		if !ready {
 			continue
 		}
-		n, err := m.AlertExpiring(ctx, tenant)
+		if err := s.orch.RecheckExpiryRecoveries(ctx, tenant, now); err != nil {
+			if tenantErr := s.lifecycleTenantError("expiry recovery", tenant, err); tenantErr != nil {
+				errs = append(errs, tenantErr)
+			}
+		}
+		if owners := s.notifications.ExpiryOwners(); owners != nil {
+			if err := m.ResolveExpiryContacts(ctx, tenant, now); err != nil {
+				if tenantErr := s.lifecycleTenantError("first expiry contacts", tenant, err); tenantErr != nil {
+					errs = append(errs, tenantErr)
+				}
+			}
+			if err := s.orch.EscalateExpiryResponsesWithRoles(ctx, tenant, owners, now, s.api.ExpiryRoleRegistry()); err != nil {
+				if tenantErr := s.lifecycleTenantError("expiry responses", tenant, err); tenantErr != nil {
+					errs = append(errs, tenantErr)
+				}
+			}
+		}
+		n, err := m.AlertExpiringAt(ctx, tenant, now)
 		if err != nil {
 			if tenantErr := s.lifecycleTenantError("expiry alerts", tenant, err); tenantErr != nil {
 				errs = append(errs, tenantErr)
@@ -5179,6 +5969,40 @@ func (s *Server) sampleSigner(ctx context.Context) {
 		restarts = r.Restarts()
 	}
 	s.mSigner.Observe(up, restarts)
+	s.logSignerChange(up, restarts)
+}
+
+// signerSample is the last signer sample the monitor logged a change from.
+type signerSample struct {
+	seen     bool
+	up       bool
+	restarts uint64
+}
+
+// logSignerChange writes one line when the signer stops answering, answers
+// again or was restarted. Nothing can be signed while it is down, so these
+// belong in the log an operator reads after a failed issuance, not only in the
+// metrics.
+func (s *Server) logSignerChange(up bool, restarts uint64) {
+	last := s.signerSample
+	s.signerSample = signerSample{seen: true, up: up, restarts: restarts}
+	if s.logger == nil || !last.seen {
+		return
+	}
+	if restarts > last.restarts {
+		attrs := []any{slog.Uint64("restarts", restarts)}
+		if r, ok := s.signer.(interface{ LastExit() signing.ExitSummary }); ok {
+			exit := r.LastExit()
+			attrs = append(attrs, slog.String("kind", string(exit.Kind)), slog.String("cause", exit.Summary), slog.Time("stopped_at", exit.At))
+		}
+		s.logger.Warn("signer process stopped and was restarted; interrupted signing requests are retried", attrs...)
+	}
+	switch {
+	case last.up && !up:
+		s.logger.Error("signer is not answering; nothing can be signed until it does")
+	case !last.up && up:
+		s.logger.Info("signer is answering again")
+	}
 }
 
 func (s *Server) sampleBulkheads() {
@@ -5541,6 +6365,25 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return s.shutdown(ctx, true)
 }
 
+// wakeWaitingNotices sends the notices that waited for a channel when this control plane
+// has one in its settings.
+func (s *Server) wakeWaitingNotices(ctx context.Context) {
+	if s.outbox == nil || !s.channelInSettings {
+		return
+	}
+	if err := s.outbox.WakeNoReceiverWaits(ctx); err != nil && ctx.Err() == nil {
+		s.logger.Warn("notices that waited for a notification channel go out within ten minutes", "error", err.Error())
+	}
+}
+
+// endLongReads ends the requests that wait for something to happen, so that
+// stopping the HTTP server does not wait for them.
+func (s *Server) endLongReads() {
+	if s.pam != nil && s.pam.browser != nil {
+		s.pam.browser.stop()
+	}
+}
+
 // shutdownForRun leaves the datastore open until Run has settled and released
 // its lifetime restore-admission session. Run closes the store immediately
 // after that outer callback returns.
@@ -5550,6 +6393,9 @@ func (s *Server) shutdownForRun(ctx context.Context) error {
 
 func (s *Server) shutdown(ctx context.Context, closeStore bool) error {
 	var errs []error
+	if s.api != nil {
+		s.api.Stop()
+	}
 	// Drain the outbox BEFORE closing the pools, not after.
 	//
 	// Pool.Close does more than stop accepting work: it closes the queue and waits
@@ -5563,9 +6409,16 @@ func (s *Server) shutdown(ctx context.Context, closeStore bool) error {
 	// the pools to itself. Closing them after the sweep still satisfies the AN-7
 	// graceful drain — it just does the draining first, which is the order the
 	// comment here always claimed.
-	if err := s.Drain(ctx); err != nil {
-		errs = append(errs, fmt.Errorf("drain outbox: %w", err))
+	// An order that waits for DNS goes on after the start instead.
+	s.outbox.StopWaiting()
+	// What could not be delivered stays queued, so the stop is still clean.
+	if !s.rehearsalCopy {
+		if err := s.Drain(ctx); err != nil && s.logger != nil {
+			s.logger.Warn("drain outbox: stopped before everything queued was delivered; the rest is delivered after the next start", "error", err.Error())
+		}
 	}
+	// After the drain, which records what it delivered.
+	s.completeReadModel(ctx)
 	if s.bulk != nil {
 		s.bulk.Close()
 	}
@@ -5648,34 +6501,24 @@ func (s *Server) recordRenewalDeferral(ctx context.Context, now time.Time, reaso
 	}
 }
 
-// attachLDAPWriteback wires LDAP directory writeback (A83): member changes
-// in the tenants the licensed LDAP config names are queued by the
-// orchestrator and applied to the directory's role groups by the worker.
+// attachLDAPWriteback wires LDAP directory writeback (A83): the licensed config
+// queues member changes and its worker applies them to the directory's role
+// groups.
 func (s *Server) attachLDAPWriteback(d Deps, cfg *api.LDAPWritebackConfig) {
-	if cfg == nil || cfg.NewWriteback == nil || len(cfg.BaseDNByTenant) == 0 {
+	if cfg == nil || cfg.NewWriteback == nil {
 		return
 	}
-	s.orch.EnableLDAPWriteback(cfg.BaseDNByTenant)
+	s.orch.OnMemberChange(cfg.MemberChanged)
 	s.ldapWriteback = cfg.NewWriteback(api.LDAPWritebackDeps{Store: d.Store, Orchestrator: s.orch})
 }
 
-// attachSCIMWriteback wires directory writeback (A73): tokens that name a
-// directory endpoint write local member changes back; the orchestrator queues
-// the rows, the licensed worker delivers them.
+// attachSCIMWriteback wires directory writeback (A73): the licensed config
+// queues the rows and its worker delivers them.
 func (s *Server) attachSCIMWriteback(d Deps, scimConfig *api.SCIMConfig) {
 	if scimConfig == nil || scimConfig.NewWriteback == nil {
 		return
 	}
-	var tenants []string
-	for _, tok := range scimConfig.Tokens {
-		if strings.TrimSpace(tok.WritebackEndpoint) != "" {
-			tenants = append(tenants, tok.TenantID)
-		}
-	}
-	if len(tenants) == 0 {
-		return
-	}
-	s.orch.EnableSCIMWriteback(tenants)
+	s.orch.OnMemberChange(scimConfig.MemberChanged)
 	s.scimWriteback = scimConfig.NewWriteback(api.SCIMWritebackDeps{Store: d.Store, Orchestrator: s.orch, HTTPClient: d.AuthHTTPClient})
 }
 
@@ -5689,4 +6532,16 @@ func (s *Server) tenantKeyDomainPolicy(d Deps) api.TenantKeyDomainPolicy {
 		policy.TenantCountUpToTwo = s.store.TenantCountUpToTwo
 	}
 	return policy
+}
+
+// signerReadinessTimeout bounds the signer's readiness probe, so /readyz
+// reports a hung signer promptly instead of after the signer RPC limit.
+const signerReadinessTimeout = 2 * time.Second
+
+// artifactSigner is the audit evidence key as a licensed route may use it, or nil.
+func artifactSigner(d Deps) api.PQCCampaignClosureSigner {
+	if d.AuditSigningKey == nil {
+		return nil
+	}
+	return d.AuditSigningKey
 }

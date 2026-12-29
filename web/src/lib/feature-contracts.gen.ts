@@ -1881,7 +1881,7 @@ export const canonicalCapabilities = [
           "status": "complete",
           "evidence": [
             "GET /api/v1/managed-keys/custody returns the configured provider, lifecycle attachment, exact blockers, and secret-free environment-variable/file-reference requirements for all six providers.",
-            "web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx"
+            "ee/web/src/pages/cahierarchy/CAHierarchyCustodyParts.tsx"
           ]
         },
         "preview": {
@@ -3617,7 +3617,7 @@ export const canonicalCapabilities = [
       "dependencies": [
         "Issuance: configured broker, enabled tenant attestation trust, scope policy, trust domain and isolated signer-backed CA.",
         "History: certs:read and the shared certificate projection; broker issuance may be disabled independently.",
-        "Optional task envelope: attached licensed verification gate; absence refuses the envelope rather than dropping its restriction."
+        "Optional task envelope: attached verification gate; absence refuses the envelope rather than dropping its restriction."
       ],
       "sideEffects": "mixed",
       "secretDataHandling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
@@ -4136,7 +4136,7 @@ export const canonicalCapabilities = [
         "/posture"
       ],
       "permissionAuthority": "internal/api route registry and feature authorization manifest",
-      "edition": "core_with_licensed_extensions",
+      "edition": "core",
       "dependencies": [],
       "sideEffects": "mixed",
       "secretDataHandling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
@@ -4199,7 +4199,7 @@ export const canonicalCapabilities = [
             "internal/server/crypto_agility_served_test.go",
             "The served crypto-agility test proves unsupported profile algorithms are rejected and classical labels are accepted through the internal crypto boundary.",
             "internal/pqcmigration",
-            "Licensed migration tests prove re-issuance and rollback behind the editions boundary.",
+            "Migration tests prove re-issuance and rollback.",
             "A live run proves exact g138 API and native CLI agreement, independent saved-row readback, stable IDs, idempotent replay, controlled restart, and post-restart persistence.",
             "A live browser run proves the live served verification copy, exact saved IDs and migration targets, desktop/mobile rendering, zero console errors, and strict HTTPS persistence after browser cleanup."
           ]
@@ -4248,7 +4248,7 @@ export const canonicalCapabilities = [
         "/posture"
       ],
       "permissionAuthority": "internal/api route registry and feature authorization manifest",
-      "edition": "core_with_licensed_extensions",
+      "edition": "core",
       "dependencies": [
         "One or more lifecycle or console stages remain incomplete and are shown in the stage ledger."
       ],
@@ -4440,6 +4440,7 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: bindIdentityConnectorTarget",
             "OpenAPI operationId: listConnectorDeliveries",
             "OpenAPI operationId: getConnectorDelivery",
+            "OpenAPI operationId: retryHostDelivery",
             "OpenAPI operationId: listOutboxCircuits",
             "OpenAPI operationId: listEndpointVerifications",
             "OpenAPI operationId: getEndpointVerification",
@@ -4449,6 +4450,8 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: proveEnrollmentDiagnosticFixed",
             "OpenAPI operationId: getDRPosture",
             "OpenAPI operationId: getUpgradePreflight",
+            "OpenAPI operationId: getRestoreNotice",
+            "OpenAPI operationId: acknowledgeRestoreNotice",
             "CLI command: connectors catalog",
             "CLI command: connector target list",
             "CLI command: connector target get",
@@ -4461,6 +4464,7 @@ export const canonicalCapabilities = [
             "CLI command: connector target rollback",
             "CLI command: connectors deliveries list",
             "CLI command: connectors deliveries get",
+            "CLI command: connectors deliveries retry",
             "CLI command: connectors outbox-circuits",
             "CLI command: endpoints verifications",
             "CLI command: endpoints verifications get",
@@ -4469,7 +4473,10 @@ export const canonicalCapabilities = [
             "CLI command: enrollment diagnostics support-addendum",
             "CLI command: enrollment diagnostics prove-fixed",
             "CLI command: platform dr-posture",
-            "CLI command: platform upgrade-preflight"
+            "CLI command: platform upgrade-preflight",
+            "CLI command: platform restore-notice",
+            "CLI command: platform restore-notice acknowledge",
+            "CLI command: revocation compare"
           ]
         }
       },
@@ -4812,7 +4819,7 @@ export const canonicalCapabilities = [
         "/incidents"
       ],
       "permissionAuthority": "internal/api route registry and feature authorization manifest",
-      "edition": "core_with_licensed_extensions",
+      "edition": "core",
       "dependencies": [
         "Configuration, deployment, or edition prerequisite is named by the served capability evidence."
       ],
@@ -5007,6 +5014,9 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: pauseFleetReissuance",
             "OpenAPI operationId: resumeFleetReissuance",
             "OpenAPI operationId: rollbackFleetReissuance",
+            "OpenAPI operationId: takeBackFleetReissuance",
+            "OpenAPI operationId: removeFleetReissuanceAnchors",
+            "OpenAPI operationId: revokeReplacedFleetReissuance",
             "OpenAPI operationId: exportFleetReissuanceEvidence",
             "CLI command: incidents fleet-reissuance start",
             "CLI command: incidents fleet-reissuance list",
@@ -5014,6 +5024,9 @@ export const canonicalCapabilities = [
             "CLI command: incidents fleet-reissuance pause",
             "CLI command: incidents fleet-reissuance resume",
             "CLI command: incidents fleet-reissuance rollback",
+            "CLI command: incidents fleet-reissuance take-back",
+            "CLI command: incidents fleet-reissuance remove-anchors",
+            "CLI command: incidents fleet-reissuance revoke-replaced",
             "CLI command: incidents fleet-reissuance evidence"
           ]
         }
@@ -5116,12 +5129,15 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: listApprovalRequests",
             "OpenAPI operationId: approveApprovalRequest",
             "OpenAPI operationId: denyApprovalRequest",
+            "OpenAPI operationId: withdrawApprovalRequest",
             "OpenAPI operationId: approveIdentityAction",
             "OpenAPI operationId: transitionIdentity",
             "OpenAPI operationId: issueEphemeralCredential",
             "OpenAPI operationId: approveEphemeralCredential",
             "OpenAPI operationId: requestPAMSession",
             "OpenAPI operationId: getPAMRequestProgress",
+            "OpenAPI operationId: listPAMOwnRequests",
+            "OpenAPI operationId: withdrawPAMRequest",
             "OpenAPI operationId: openPAMSession",
             "OpenAPI operationId: listPAMSessions",
             "OpenAPI operationId: getPAMSession",
@@ -5131,6 +5147,7 @@ export const canonicalCapabilities = [
             "CLI command: approval-requests list",
             "CLI command: approval-requests approve",
             "CLI command: approval-requests deny",
+            "CLI command: approval-requests withdraw",
             "CLI command: identities approve",
             "CLI command: identities approve issue",
             "CLI command: identities approve rotate",
@@ -5140,6 +5157,8 @@ export const canonicalCapabilities = [
             "CLI command: ephemeral approve",
             "CLI command: access sessions request",
             "CLI command: access sessions request-status",
+            "CLI command: access sessions requests",
+            "CLI command: access sessions withdraw",
             "CLI command: access sessions open",
             "CLI command: access sessions list",
             "CLI command: access sessions get"
@@ -6576,6 +6595,12 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: issuePKISecret",
             "OpenAPI operationId: listOwnershipAttribution",
             "OpenAPI operationId: assignOwnership",
+            "OpenAPI operationId: getOwnerResponsibility",
+            "OpenAPI operationId: answerOwnerRole",
+            "OpenAPI operationId: askOwnerRoles",
+            "OpenAPI operationId: listOwnerRoleRequests",
+            "OpenAPI operationId: getExpiryCoverage",
+            "OpenAPI operationId: changeExpiryCoverage",
             "OpenAPI operationId: attestOwner",
             "OpenAPI operationId: listOwnershipExceptions",
             "OpenAPI operationId: grantOwnershipException",
@@ -6604,6 +6629,12 @@ export const canonicalCapabilities = [
             "CLI command: secrets pki",
             "CLI command: owners attribution",
             "CLI command: owners assign",
+            "CLI command: owners responsibility",
+            "CLI command: owners respond",
+            "CLI command: owners ask",
+            "CLI command: owners requests",
+            "CLI command: owners expiry-coverage show",
+            "CLI command: owners expiry-coverage set",
             "CLI command: owners attest",
             "CLI command: owners exceptions list",
             "CLI command: owners exceptions grant",
@@ -6728,6 +6759,9 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: listNotifications",
             "OpenAPI operationId: getNotification",
             "OpenAPI operationId: markNotificationRead",
+            "OpenAPI operationId: acceptExpiryNotice",
+            "OpenAPI operationId: handOffExpiryNotice",
+            "OpenAPI operationId: resolveExpiryNotice",
             "OpenAPI operationId: requeueNotification",
             "OpenAPI operationId: previewNotificationRouting",
             "CLI command: notifications channels",
@@ -6745,6 +6779,9 @@ export const canonicalCapabilities = [
             "CLI command: notifications list",
             "CLI command: notifications get",
             "CLI command: notifications read",
+            "CLI command: notifications accept",
+            "CLI command: notifications handoff",
+            "CLI command: notifications resolve",
             "CLI command: notifications requeue",
             "CLI command: notifications routing-preview"
           ]
@@ -6923,7 +6960,7 @@ export const canonicalCapabilities = [
       "dependencies": [],
       "sideEffects": "mixed",
       "secretDataHandling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-      "maturity": "partial_workflow",
+      "maturity": "complete_vertical_slice",
       "stages": {
         "discover": {
           "status": "complete",
@@ -6945,12 +6982,23 @@ export const canonicalCapabilities = [
           ]
         },
         "preview": {
-          "status": "missing",
-          "reason": "No exact, effect-free server preview is linked from this workflow."
+          "status": "complete",
+          "evidence": [
+            "web/src/pages/access/RoleChange.tsx",
+            "web/src/pages/access/CustomRoleDialog.tsx",
+            "web/src/pages/AdminAccessJourney.tsx",
+            "internal/server/access_admin_served_test.go",
+            "web/src/__tests__/capability_ways.test.tsx"
+          ]
         },
         "execute": {
-          "status": "missing",
-          "reason": "No complete console execution path is proved for this capability."
+          "status": "complete",
+          "evidence": [
+            "web/src/pages/AdminAccessJourney.tsx",
+            "web/src/pages/access/CustomRoleDialog.tsx",
+            "internal/server/access_admin_served_test.go",
+            "web/src/__tests__/capability_ways.test.tsx"
+          ]
         },
         "observe": {
           "status": "complete",
@@ -6959,12 +7007,19 @@ export const canonicalCapabilities = [
           ]
         },
         "recover": {
-          "status": "missing",
-          "reason": "Failure recovery, retry, or rollback is not yet proved from this console journey."
+          "status": "complete",
+          "evidence": [
+            "web/src/pages/AdminAccessJourney.tsx",
+            "web/src/pages/access/CustomRoleDialog.tsx",
+            "web/src/__tests__/capability_ways.test.tsx"
+          ]
         },
         "verify": {
-          "status": "missing",
-          "reason": "Durable or external-effect verification is not yet proved from this console journey."
+          "status": "complete",
+          "evidence": [
+            "web/src/pages/AdminAccessJourney.tsx",
+            "internal/server/access_admin_served_test.go"
+          ]
         },
         "automate": {
           "status": "complete",
@@ -6978,6 +7033,7 @@ export const canonicalCapabilities = [
             "OpenAPI operationId: getOIDCMappingStatus",
             "OpenAPI operationId: listMembers",
             "OpenAPI operationId: upsertMember",
+            "OpenAPI operationId: updateOwnProfile",
             "OpenAPI operationId: offboardMember",
             "OpenAPI operationId: listCapabilities",
             "CLI command: owners list",
@@ -7014,7 +7070,10 @@ export const canonicalCapabilities = [
             "CLI command: access oidc-mapping",
             "CLI command: access members list",
             "CLI command: access members upsert",
+            "CLI command: access profile set",
             "CLI command: access members offboard",
+            "CLI command: access members signed-in",
+            "CLI command: access members end-sessions",
             "CLI command: capabilities list"
           ]
         }
@@ -7022,7 +7081,7 @@ export const canonicalCapabilities = [
       "owner": "platform",
       "targetCheckpoint": "frontend-convergence",
       "candidateSHA": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-      "freshness": "2026-08-25"
+      "freshness": "2026-12-28"
     }
   },
   {
@@ -7458,7 +7517,7 @@ export const canonicalCapabilities = [
       ],
       "sideEffects": "mixed",
       "secretDataHandling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-      "maturity": "partial_workflow",
+      "maturity": "complete_vertical_slice",
       "stages": {
         "discover": {
           "status": "complete",
@@ -7483,8 +7542,12 @@ export const canonicalCapabilities = [
           ]
         },
         "preview": {
-          "status": "missing",
-          "reason": "No exact, effect-free server preview is linked from this workflow."
+          "status": "complete",
+          "evidence": [
+            "web/src/components/TenantSignInPanel.tsx",
+            "ee/provider/take_on_served_test.go",
+            "web/src/__tests__/capability_ways.test.tsx"
+          ]
         },
         "execute": {
           "status": "complete",
@@ -7500,8 +7563,12 @@ export const canonicalCapabilities = [
           ]
         },
         "recover": {
-          "status": "missing",
-          "reason": "Failure recovery, retry, or rollback is not yet proved from this console journey."
+          "status": "complete",
+          "evidence": [
+            "web/src/components/TenantSignInPanel.tsx",
+            "ee/provider/take_on_served_test.go",
+            "web/src/__tests__/capability_ways.test.tsx"
+          ]
         },
         "verify": {
           "status": "complete",
@@ -7517,7 +7584,7 @@ export const canonicalCapabilities = [
       "owner": "platform",
       "targetCheckpoint": "frontend-convergence",
       "candidateSHA": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-      "freshness": "2026-08-25"
+      "freshness": "2026-12-28"
     }
   },
   {
@@ -7623,7 +7690,7 @@ export const canonicalCapabilities = [
       "dependencies": [],
       "sideEffects": "read_only",
       "secretDataHandling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-      "maturity": "partial_workflow",
+      "maturity": "complete_vertical_slice",
       "stages": {
         "discover": {
           "status": "complete",
@@ -7650,8 +7717,13 @@ export const canonicalCapabilities = [
           "reason": "This workflow reads tenant-scoped state and performs no product mutation."
         },
         "observe": {
-          "status": "missing",
-          "reason": "The console still has a platform-status gap and does not prove the active HTTPS, agent mTLS, signer transport, issuer, and expiry posture from served runtime data."
+          "status": "complete",
+          "evidence": [
+            "web/src/components/ConnectionsPanel.tsx",
+            "internal/server/system_connections.go",
+            "internal/server/system_connections_test.go",
+            "web/src/__tests__/capability_ways.test.tsx"
+          ]
         },
         "recover": {
           "status": "not_applicable",
@@ -7671,7 +7743,7 @@ export const canonicalCapabilities = [
       "owner": "platform",
       "targetCheckpoint": "frontend-convergence",
       "candidateSHA": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-      "freshness": "2026-08-25"
+      "freshness": "2026-12-28"
     }
   },
   {
@@ -7696,7 +7768,7 @@ export const canonicalCapabilities = [
       "dependencies": [],
       "sideEffects": "mixed",
       "secretDataHandling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-      "maturity": "partial_workflow",
+      "maturity": "complete_vertical_slice",
       "stages": {
         "discover": {
           "status": "complete",
@@ -7718,12 +7790,19 @@ export const canonicalCapabilities = [
           ]
         },
         "preview": {
-          "status": "missing",
-          "reason": "No exact, effect-free server preview is linked from this workflow."
+          "status": "complete",
+          "evidence": [
+            "ee/web/src/pages/platform/ManagedTenantProvisioning.tsx",
+            "ee/web/src/pages/platform/ManagedTenantProvisioning.test.tsx"
+          ]
         },
         "execute": {
-          "status": "missing",
-          "reason": "No complete console execution path is proved for this capability."
+          "status": "complete",
+          "evidence": [
+            "ee/web/src/pages/platform/ManagedTenantProvisioning.tsx",
+            "ee/web/src/pages/platform/ManagedTenantProvisioning.test.tsx",
+            "internal/server/managed_offering_served_test.go"
+          ]
         },
         "observe": {
           "status": "complete",
@@ -7735,13 +7814,13 @@ export const canonicalCapabilities = [
           "status": "complete",
           "evidence": [
             "web/src/lib/navigation.ts",
-            "internal/server/managed_offering_served_test.go"
+            "ee/providerservices/managed_offering_served_test.go"
           ]
         },
         "verify": {
           "status": "complete",
           "evidence": [
-            "internal/server/managed_offering_served_test.go"
+            "ee/providerservices/managed_offering_served_test.go"
           ]
         },
         "automate": {
@@ -7778,7 +7857,7 @@ export const canonicalCapabilities = [
       "owner": "platform",
       "targetCheckpoint": "frontend-convergence",
       "candidateSHA": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-      "freshness": "2026-08-25"
+      "freshness": "2026-12-28"
     }
   },
   {
@@ -7805,7 +7884,7 @@ export const canonicalCapabilities = [
       ],
       "sideEffects": "mixed",
       "secretDataHandling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-      "maturity": "observe_only",
+      "maturity": "complete_vertical_slice",
       "stages": {
         "discover": {
           "status": "complete",
@@ -7820,16 +7899,16 @@ export const canonicalCapabilities = [
           ]
         },
         "configure": {
-          "status": "missing",
-          "reason": "No structured evidence proves an operator can configure every required prerequisite from this console journey."
+          "status": "not_applicable",
+          "reason": "Regions are added and promoted in the settings of each server, followed by a restart. That is a deployment act on the hosts, not a console action; the console says so beside the regional picture."
         },
         "preview": {
-          "status": "missing",
-          "reason": "No exact, effect-free server preview is linked from this workflow."
+          "status": "not_applicable",
+          "reason": "Regions are added and promoted in the settings of each server, followed by a restart. That is a deployment act on the hosts, not a console action; the console says so beside the regional picture. The product has no dry run of a promotion."
         },
         "execute": {
-          "status": "missing",
-          "reason": "No complete console execution path is proved for this capability."
+          "status": "not_applicable",
+          "reason": "Regions are added and promoted in the settings of each server, followed by a restart. That is a deployment act on the hosts, not a console action; the console says so beside the regional picture."
         },
         "observe": {
           "status": "complete",
@@ -7845,8 +7924,12 @@ export const canonicalCapabilities = [
           ]
         },
         "verify": {
-          "status": "missing",
-          "reason": "Durable or external-effect verification is not yet proved from this console journey."
+          "status": "complete",
+          "evidence": [
+            "web/src/pages/Platform.tsx",
+            "internal/server/system_readout.go",
+            "internal/server/system_connections_test.go"
+          ]
         },
         "automate": {
           "status": "not_applicable",
@@ -7856,7 +7939,7 @@ export const canonicalCapabilities = [
       "owner": "platform",
       "targetCheckpoint": "frontend-convergence",
       "candidateSHA": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-      "freshness": "2026-08-25"
+      "freshness": "2026-12-28"
     }
   },
   {
@@ -7881,7 +7964,7 @@ export const canonicalCapabilities = [
       "dependencies": [],
       "sideEffects": "read_only",
       "secretDataHandling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-      "maturity": "observe_only",
+      "maturity": "complete_vertical_slice",
       "stages": {
         "discover": {
           "status": "complete",
@@ -7896,16 +7979,19 @@ export const canonicalCapabilities = [
           ]
         },
         "configure": {
-          "status": "missing",
-          "reason": "The console describes grants and provenance but does not yet provide a complete plugin load, admission, or capability-grant configuration workflow."
+          "status": "not_applicable",
+          "reason": "Extensions are loaded from signed files on the server or relay that runs them, and approved there. A browser session must not be able to add code to a host; the console says where this is done."
         },
         "preview": {
-          "status": "missing",
-          "reason": "The console does not yet preview the exact signature, digest, capability, conformance, and runtime admission decision before activation."
+          "status": "complete",
+          "evidence": [
+            "web/src/pages/Connectors.tsx",
+            "web/src/__tests__/connectors.test.tsx"
+          ]
         },
         "execute": {
-          "status": "missing",
-          "reason": "Plugin activation remains a disclosure instead of a guarded operator action."
+          "status": "not_applicable",
+          "reason": "Extensions are loaded from signed files on the server or relay that runs them, and approved there. A browser session must not be able to add code to a host; the console says where this is done."
         },
         "observe": {
           "status": "complete",
@@ -7914,8 +8000,8 @@ export const canonicalCapabilities = [
           ]
         },
         "recover": {
-          "status": "missing",
-          "reason": "The console does not yet provide disable, quarantine, rollback, or recovery controls for a failed admitted plugin."
+          "status": "not_applicable",
+          "reason": "An extension is taken away by deleting its files where it runs and restarting; the console says so under the relay extensions. No browser action removes code from a host."
         },
         "verify": {
           "status": "complete",
@@ -7936,7 +8022,7 @@ export const canonicalCapabilities = [
       "owner": "platform",
       "targetCheckpoint": "frontend-convergence",
       "candidateSHA": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-      "freshness": "2026-08-25"
+      "freshness": "2026-12-28"
     }
   },
   {
@@ -8056,7 +8142,7 @@ export const canonicalCapabilities = [
       ],
       "sideEffects": "mixed",
       "secretDataHandling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-      "maturity": "partial_workflow",
+      "maturity": "complete_vertical_slice",
       "stages": {
         "discover": {
           "status": "complete",
@@ -8084,8 +8170,12 @@ export const canonicalCapabilities = [
           ]
         },
         "execute": {
-          "status": "missing",
-          "reason": "No complete console execution path is proved for this capability."
+          "status": "complete",
+          "evidence": [
+            "web/src/pages/Assistant.tsx",
+            "web/src/__tests__/assistant.test.tsx",
+            "internal/server/aisurface_served_test.go"
+          ]
         },
         "observe": {
           "status": "complete",
@@ -8094,8 +8184,8 @@ export const canonicalCapabilities = [
           ]
         },
         "recover": {
-          "status": "missing",
-          "reason": "Failure recovery, retry, or rollback is not yet proved from this console journey."
+          "status": "not_applicable",
+          "reason": "A question only reads, so there is nothing to undo. A refused or failed question shows why, and can be asked again."
         },
         "verify": {
           "status": "complete",
@@ -8118,7 +8208,7 @@ export const canonicalCapabilities = [
       "owner": "platform",
       "targetCheckpoint": "frontend-convergence",
       "candidateSHA": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-      "freshness": "2026-08-25"
+      "freshness": "2026-12-28"
     }
   },
   {
@@ -8145,7 +8235,7 @@ export const canonicalCapabilities = [
       ],
       "sideEffects": "mixed",
       "secretDataHandling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-      "maturity": "partial_workflow",
+      "maturity": "complete_vertical_slice",
       "stages": {
         "discover": {
           "status": "complete",
@@ -8166,12 +8256,19 @@ export const canonicalCapabilities = [
           ]
         },
         "preview": {
-          "status": "missing",
-          "reason": "No exact, effect-free server preview is linked from this workflow."
+          "status": "complete",
+          "evidence": [
+            "web/src/pages/Assistant.tsx",
+            "web/src/__tests__/assistant.test.tsx"
+          ]
         },
         "execute": {
-          "status": "missing",
-          "reason": "No complete console execution path is proved for this capability."
+          "status": "complete",
+          "evidence": [
+            "web/src/pages/Assistant.tsx",
+            "internal/server/aisurface_served_test.go",
+            "web/src/__tests__/assistant.test.tsx"
+          ]
         },
         "observe": {
           "status": "complete",
@@ -8180,8 +8277,11 @@ export const canonicalCapabilities = [
           ]
         },
         "recover": {
-          "status": "missing",
-          "reason": "Failure recovery, retry, or rollback is not yet proved from this console journey."
+          "status": "complete",
+          "evidence": [
+            "web/src/pages/Assistant.tsx",
+            "web/src/__tests__/assistant.test.tsx"
+          ]
         },
         "verify": {
           "status": "complete",
@@ -8204,7 +8304,7 @@ export const canonicalCapabilities = [
       "owner": "platform",
       "targetCheckpoint": "frontend-convergence",
       "candidateSHA": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-      "freshness": "2026-08-25"
+      "freshness": "2026-12-28"
     }
   },
   {
@@ -8231,7 +8331,7 @@ export const canonicalCapabilities = [
       ],
       "sideEffects": "mixed",
       "secretDataHandling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-      "maturity": "partial_workflow",
+      "maturity": "complete_vertical_slice",
       "stages": {
         "discover": {
           "status": "complete",
@@ -8252,8 +8352,8 @@ export const canonicalCapabilities = [
           ]
         },
         "preview": {
-          "status": "missing",
-          "reason": "No exact, effect-free server preview is linked from this workflow."
+          "status": "not_applicable",
+          "reason": "An investigation only reads records and changes nothing, so there is no effect to preview. What leaves for a model is shown under the runtime details."
         },
         "execute": {
           "status": "complete",
@@ -8269,8 +8369,11 @@ export const canonicalCapabilities = [
           ]
         },
         "recover": {
-          "status": "missing",
-          "reason": "Failure recovery, retry, or rollback is not yet proved from this console journey."
+          "status": "complete",
+          "evidence": [
+            "web/src/pages/Assistant.tsx",
+            "web/src/__tests__/assistant.test.tsx"
+          ]
         },
         "verify": {
           "status": "complete",
@@ -8289,7 +8392,7 @@ export const canonicalCapabilities = [
       "owner": "platform",
       "targetCheckpoint": "frontend-convergence",
       "candidateSHA": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-      "freshness": "2026-08-25"
+      "freshness": "2026-12-28"
     }
   },
   {
@@ -8316,7 +8419,7 @@ export const canonicalCapabilities = [
       ],
       "sideEffects": "mixed",
       "secretDataHandling": "Tenant-scoped operational metadata only; secret values and private-key bytes never enter this contract or its reports.",
-      "maturity": "partial_workflow",
+      "maturity": "complete_vertical_slice",
       "stages": {
         "discover": {
           "status": "complete",
@@ -8337,8 +8440,8 @@ export const canonicalCapabilities = [
           ]
         },
         "preview": {
-          "status": "missing",
-          "reason": "No exact, effect-free server preview is linked from this workflow."
+          "status": "not_applicable",
+          "reason": "The console calls read tools only; a read has no effect to preview. Tools that change something are refused on this page."
         },
         "execute": {
           "status": "complete",
@@ -8354,8 +8457,8 @@ export const canonicalCapabilities = [
           ]
         },
         "recover": {
-          "status": "missing",
-          "reason": "Failure recovery, retry, or rollback is not yet proved from this console journey."
+          "status": "not_applicable",
+          "reason": "The console calls read tools only, so there is nothing to undo. A refused or rate-limited call shows why and when to try again."
         },
         "verify": {
           "status": "complete",
@@ -8376,7 +8479,7 @@ export const canonicalCapabilities = [
       "owner": "platform",
       "targetCheckpoint": "frontend-convergence",
       "candidateSHA": "73b871089f46e4cc9e95ca10473b9ae5872a53cd",
-      "freshness": "2026-08-25"
+      "freshness": "2026-12-28"
     }
   },
   {
@@ -8581,7 +8684,7 @@ export const canonicalCapabilities = [
         "verify": {
           "status": "blocked",
           "evidence": [],
-          "reason": "Native IAM/CloudTrail propagation, account quotas, and console Create/Retire actions require an owner-controlled AWS account and browser action-time confirmation; the local signed fixture contract is recorded in the test facet."
+          "reason": "Creating, watching and retiring a decoy key is proved against a signed local stand-in for IAM and CloudTrail. How quickly a real AWS account shows the key and its use, and its quotas, can only be checked in an AWS account that the operator owns."
         },
         "automate": {
           "status": "complete",

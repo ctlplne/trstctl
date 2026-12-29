@@ -369,6 +369,15 @@ func TestKeyCompromiseConsumesDistinctApprovalAndReplaysOnlyExactHostIntent(t *t
 	if err != nil || receipt.Status != "containment_queued" {
 		t.Fatalf("approved compound command: %+v %v", receipt, err)
 	}
+	// The answer to the command reads both effects back, and so does its status later. The event of an
+	// approved command has another ID than that of one that needed no approval.
+	ca, host, err := orch.KeyCompromiseStatus(ctx, tenantA, identity.ID, key)
+	if err != nil || host.ID != receipt.ID || ca.Destination != "revocation.publish" {
+		t.Fatalf("status after the approved command = %+v %+v %v", ca, host, err)
+	}
+	if _, _, err := orch.KeyCompromiseStatus(ctx, tenantA, identity.ID, "another-key"); !errors.Is(err, orchestrator.ErrKeyCompromiseCommandNotFound) {
+		t.Fatalf("status under another key = %v, want not found", err)
+	}
 	before, err := log.LastSequence(ctx)
 	if err != nil {
 		t.Fatal(err)

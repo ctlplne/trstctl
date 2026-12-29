@@ -53,6 +53,7 @@ func (s *Store) GetSubjectStandingAuthority(ctx context.Context, tenantID, subje
 		 FROM api_tokens AS t CROSS JOIN LATERAL unnest(t.scopes) AS scope
 		 WHERE t.tenant_id = $1 AND t.subject = $2 AND t.revoked_at IS NULL
 		   AND NOT COALESCE(t.delegated, false)
+		   AND t.token_hash NOT LIKE 'assistant:%'
 		   AND (t.expires_at IS NULL OR t.expires_at > $3)
 		   AND NOT EXISTS (SELECT 1 FROM api_token_revocation_commands AS c
 		                   WHERE c.tenant_id = t.tenant_id AND c.token_id = t.id)

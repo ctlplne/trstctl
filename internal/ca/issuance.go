@@ -20,7 +20,9 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/dependents"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/projections"
@@ -42,7 +44,11 @@ type IssuanceService struct {
 	outboxAuthorityID string
 	wakeOutbox        func()
 	dependentRecorder dependents.Recorder
+	refused           RefusedCertificateHandler
 	externalReplay    ExternalIssueReplaySafety
+	// signingMarkedByIssuer says that the CA calls BeginSigning itself.
+	signingMarkedByIssuer bool
+	issuerLifetime        *issuerLifetime
 
 	// lifetimeLogger and lifetimeWarnBelow surface a certificate whose whole
 	// remaining lifetime is shorter than the tenant's expiry alert window. An
@@ -95,6 +101,13 @@ func WithOutboxIssueWorker(authorityID string, wake func()) Option {
 	}
 }
 
+// WithSigningMarkedByIssuer is for a CA that calls BeginSigning before the
+// request that can create a certificate. Without it every request to the CA
+// counts as that step.
+func WithSigningMarkedByIssuer() Option {
+	return func(s *IssuanceService) { s.signingMarkedByIssuer = true }
+}
+
 // WithExternalIssueReplaySafety attaches the provider adapter's audited replay
 // contract. Unknown values fail closed to at-most-once.
 func WithExternalIssueReplaySafety(safety ExternalIssueReplaySafety) Option {
@@ -110,6 +123,16 @@ func WithExternalIssueReplaySafety(safety ExternalIssueReplaySafety) Option {
 // the tagged attach seam without making core import the edition package.
 func WithDependentRecorder(rec dependents.Recorder) Option {
 	return func(s *IssuanceService) { s.dependentRecorder = rec }
+}
+
+// RefusedCertificateHandler is told of a certificate that the CA issued and the
+// rule refuses: the operation it was made for, and what the CA sent and the rule
+// wants in one sentence. The certificate is valid at the CA until revoked.
+type RefusedCertificateHandler func(ctx context.Context, operationKey string, req IssueRequest, cert Certificate, sentence string) error
+
+// WithRefusedCertificateHandler attaches that handler.
+func WithRefusedCertificateHandler(handler RefusedCertificateHandler) Option {
+	return func(s *IssuanceService) { s.refused = handler }
 }
 
 // NewIssuanceService wires an issuance service over a CA and the platform's
@@ -190,20 +213,27 @@ var ErrExternalProfileRefused = errors.New("ca: certificate profile refused issu
 // issuance. It carries the full provider request so the outbox worker, not the
 // request handler, owns issue/poll/download side effects.
 type ExternalIssuePayload struct {
-	ProfileRevision        *ExternalProfileRevision `json:"profile_revision,omitempty"`
-	AuthorityID            string                   `json:"authority_id"`
-	TenantID               string                   `json:"tenant_id"`
-	CSR                    []byte                   `json:"csr_der"`
-	DNSNames               []string                 `json:"dns_names,omitempty"`
-	TTLNanos               int64                    `json:"ttl_nanos"`
-	ProviderIdempotencyKey string                   `json:"provider_idempotency_key"`
-	ProfileName            string                   `json:"profile_name,omitempty"`
-	Protocol               string                   `json:"protocol,omitempty"`
-	RequestedEKUs          []string                 `json:"requested_ekus,omitempty"`
-	RequestBinding         string                   `json:"request_binding"`
+	ProfileRevision *ExternalProfileRevision `json:"profile_revision,omitempty"`
+	AuthorityID     string                   `json:"authority_id"`
+	TenantID        string                   `json:"tenant_id"`
+	CSR             []byte                   `json:"csr_der"`
+	DNSNames        []string                 `json:"dns_names,omitempty"`
+	TTLNanos        int64                    `json:"ttl_nanos"`
+	// A provider TTL accounts for issuer backdating. Keep the reviewed request
+	// intact for conflict detection, including commands queued before this field.
+	ProviderTTLNanos       int64    `json:"provider_ttl_nanos,omitempty"`
+	ProviderIdempotencyKey string   `json:"provider_idempotency_key"`
+	ProfileName            string   `json:"profile_name,omitempty"`
+	Protocol               string   `json:"protocol,omitempty"`
+	RequestedEKUs          []string `json:"requested_ekus,omitempty"`
+	RequestBinding         string   `json:"request_binding"`
 	// KeyOrigin travels with the queued intent so a crash-recovered issue
 	// records the custody its caller stated (A121); older intents carry none.
 	KeyOrigin string `json:"key_origin,omitempty"`
+	// OwnerID is the owner that the request named or took over from the certificate it replaces,
+	// settled when the request was accepted so that a delivery after a restart records the same one.
+	OwnerID    string `json:"owner_id,omitempty"`
+	IdentityID string `json:"identity_id,omitempty"`
 }
 
 func externalIssueResultKey(idempotencyKey string) string {
@@ -237,23 +267,49 @@ func newExternalIssuePayload(authorityID string, req IssueRequest) ExternalIssue
 		RequestedEKUs:          append([]string(nil), req.RequestedEKUs...),
 		RequestBinding:         req.RequestBinding,
 		KeyOrigin:              req.KeyOrigin,
+		OwnerID:                req.OwnerID,
+		IdentityID:             req.IdentityID,
 	}
 }
 
 func (p ExternalIssuePayload) IssueRequest() IssueRequest {
+	ttl := time.Duration(p.TTLNanos)
+	if p.ProviderTTLNanos > 0 {
+		ttl = time.Duration(p.ProviderTTLNanos)
+	}
 	return IssueRequest{
 		profileRevision:        p.ProfileRevision,
 		TenantID:               p.TenantID,
 		CSR:                    append([]byte(nil), p.CSR...),
 		DNSNames:               append([]string(nil), p.DNSNames...),
-		TTL:                    time.Duration(p.TTLNanos),
+		TTL:                    ttl,
 		ProviderIdempotencyKey: p.ProviderIdempotencyKey,
 		ProfileName:            p.ProfileName,
 		Protocol:               p.Protocol,
 		RequestedEKUs:          append([]string(nil), p.RequestedEKUs...),
 		RequestBinding:         p.RequestBinding,
 		KeyOrigin:              p.KeyOrigin,
+		OwnerID:                p.OwnerID,
+		IdentityID:             p.IdentityID,
 	}
+}
+
+// EndpointIssueKey binds an endpoint signing operation to its accepted
+// transition. Approval reads use the same key as the issuing worker.
+func EndpointIssueKey(transitionKey string) string {
+	return "endpoint-binding:" + transitionKey
+}
+
+// ExternalIssueKey scopes the durable signing operation to the selected CA.
+func ExternalIssueKey(operationKey, authorityID string) string {
+	return operationKey + ":external-ca:" + authorityID
+}
+
+// ExternalCertificateID is the id under which the certificate of one order is
+// kept, known from the moment the order is made: an order that the CA fills
+// later is read there.
+func ExternalCertificateID(tenantID, orderKey string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(tenantID+"\x00external-ca\x00"+orderKey)).String()
 }
 
 // ProviderIdempotencyKey derives a provider-safe token from trstctl's
@@ -273,6 +329,20 @@ func ProviderIdempotencyKey(idempotencyKey string) string {
 // Preparation may have performed receiver I/O; this is deliberately distinct from
 // orchestrator.DefiniteNoEffect, which proves that no receiver I/O began.
 var ErrIssuanceNotSubmitted = errors.New("ca: certificate signing was not submitted")
+
+// issueTraced asks the CA for one certificate. When the attempt failed before
+// any HTTP request byte left (the CA's name did not resolve, its connection was
+// refused, TLS or the outbound policy stopped it), nothing was submitted, so the
+// at-most-once claim is released and the job's next attempt asks again. Without
+// that, one failed connection ended an unattended renewal.
+func (s *IssuanceService) issueTraced(ctx context.Context, req IssueRequest) (Certificate, error) {
+	traced, sent := netsec.TraceSend(ctx)
+	cert, err := s.ca.Issue(traced, req)
+	if sent.BeforeSend(err) && !errors.Is(err, ErrIssuanceNotSubmitted) {
+		return Certificate{}, fmt.Errorf("%w: %w", ErrIssuanceNotSubmitted, err)
+	}
+	return cert, err
+}
 
 // ValidateRequestedDNSNames refuses a requested DNS name that an upstream CA
 // adapter could read as more than one name or as something other than a name
@@ -314,6 +384,9 @@ func (s *IssuanceService) Issue(ctx context.Context, req IssueRequest, idempoten
 	if req.ProviderIdempotencyKey == "" {
 		req.ProviderIdempotencyKey = ProviderIdempotencyKey(idempotencyKey)
 	}
+	if err := s.inheritReplacedOwner(ctx, &req); err != nil {
+		return Certificate{}, err
+	}
 	if s.outboxAuthorityID != "" {
 		return s.issueViaOutbox(ctx, req, idempotencyKey)
 	}
@@ -324,7 +397,7 @@ func (s *IssuanceService) Issue(ctx context.Context, req IssueRequest, idempoten
 		return Certificate{}, err
 	}
 	raw, err := s.idem.DoAtMostOnceEffect(ctx, req.TenantID, idempotencyKey, func(ctx context.Context) ([]byte, error) {
-		cert, err := s.ca.Issue(ctx, req)
+		cert, err := s.issueTraced(ctx, req)
 		if err != nil {
 			if errors.Is(err, ErrIssuanceNotSubmitted) {
 				return nil, orchestrator.ConfirmedNoMutation(err)
@@ -346,7 +419,7 @@ func (s *IssuanceService) Issue(ctx context.Context, req IssueRequest, idempoten
 	}
 	// Cache the returned provider result before local recording. A projection
 	// failure can then replay this exact certificate without signing again.
-	if err := s.record(ctx, req.TenantID, idempotencyKey, req.RequestBinding, req.KeyOrigin, req.Protocol, cert); err != nil {
+	if err := s.record(ctx, req.TenantID, idempotencyKey, req.RequestBinding, req.KeyOrigin, req.Protocol, issuedOwner(req), cert); err != nil {
 		return Certificate{}, err
 	}
 	if err := s.recordDependentOnce(ctx, req, idempotencyKey, cert); err != nil {
@@ -370,7 +443,11 @@ func (s *IssuanceService) issueViaOutbox(ctx context.Context, req IssueRequest, 
 			return Certificate{}, err
 		}
 	}
-	payload, err := json.Marshal(newExternalIssuePayload(s.outboxAuthorityID, req))
+	cmd, err := s.providerPayload(req)
+	if err != nil {
+		return Certificate{}, err
+	}
+	payload, err := json.Marshal(cmd)
 	if err != nil {
 		return Certificate{}, err
 	}
@@ -385,6 +462,7 @@ func (s *IssuanceService) issueViaOutbox(ctx context.Context, req IssueRequest, 
 			IdempotencyKey: idempotencyKey,
 			Payload:        payload,
 			EffectLane:     DestinationExternalCAIssue + ":authority:" + s.outboxAuthorityID,
+			NotBefore:      orchestrator.UrgentAt(req.NeededBy),
 		}); err != nil {
 			return err
 		}
@@ -462,10 +540,10 @@ func (s *IssuanceService) waitForExternalIssue(ctx context.Context, tenantID, id
 		// Keep its request binding and provider idempotency key while the
 		// dispatcher retries; only exhausted delivery is terminal.
 		if record.Status == "failed" {
-			return Certificate{}, fmt.Errorf("%w: worker attempt failed", ErrExternalIssueIncomplete)
+			return Certificate{}, observedIssueError(record.LastError, fmt.Errorf("%w: worker attempt failed", ErrExternalIssueIncomplete))
 		}
 		if record.Status == "pending" && record.Attempts > initialAttempts && record.LastError != "" {
-			return Certificate{}, ErrExternalIssuePending
+			return Certificate{}, observedIssueError(record.LastError, ErrExternalIssuePending)
 		}
 		select {
 		case <-waitCtx.Done():
@@ -490,13 +568,65 @@ func (s *IssuanceService) observeLifetime(tenantID string, cert Certificate) {
 	if remaining >= s.lifetimeWarnBelow {
 		return
 	}
-	s.lifetimeLogger.Warn("external CA issued a certificate whose whole lifetime is inside the expiry alert window; the authority chose the lifetime because trstctl does not request an ACME profile yet — expect an immediate expiry alert",
+	s.lifetimeLogger.Warn("external CA issued a certificate whose whole lifetime is inside the expiry alert window; expect an immediate expiry alert, or check the certificate rule and the lifetime that the CA allows",
 		slog.String("tenant_id", tenantID), slog.String("authority_id", s.outboxAuthorityID),
 		slog.Duration("remaining_lifetime", remaining.Round(time.Minute)), slog.Duration("alert_before", s.lifetimeWarnBelow),
 		slog.String("finding", "DP2-032"))
 }
 
 func (s *IssuanceService) DeliverExternalIssue(ctx context.Context, m orchestrator.Message) error {
+	if m.VaultRecoverySHA256 != "" {
+		return errors.New("ca: a Vault readback cannot enter a signing path")
+	}
+	return s.deliverExternalIssue(ctx, m, nil, nil)
+}
+
+// VaultReadback may fetch an already signed leaf, never submit a CSR.
+type VaultReadback func(context.Context, IssueRequest, string, string) (Certificate, error)
+
+// DeliverVaultReadback shares the normal policy checks, certificate recording
+// and dependent notifications. It cannot release or replace the original claim.
+func (s *IssuanceService) DeliverVaultReadback(ctx context.Context, m orchestrator.Message, read VaultReadback) error {
+	if read == nil || len(m.VaultRecoverySHA256) != 64 || s.externalReplay != ExternalIssueAtMostOnce {
+		return errors.New("ca: missing Vault readback grant")
+	}
+	return s.deliverExternalIssue(ctx, m, read, nil)
+}
+
+// DeliverVaultSecondReadback can only inspect the outcome of a separately
+// claimed attempt. Never treat an absent slot as a reason to submit a request.
+func (s *IssuanceService) DeliverVaultSecondReadback(ctx context.Context, m orchestrator.Message, read VaultReadback) error {
+	if read == nil {
+		return errors.New("ca: no Vault retry readback")
+	}
+	second := VaultResubmissionKey(m.IdempotencyKey)
+	return s.DeliverVaultReadback(ctx, m, func(ctx context.Context, req IssueRequest, binding, payloadHash string) (Certificate, error) {
+		_, err := s.idem.Result(ctx, m.TenantID, second)
+		if err != nil && !errors.Is(err, orchestrator.ErrInProgress) && !errors.Is(err, orchestrator.ErrEffectIndeterminate) {
+			return Certificate{}, err
+		}
+		req.ProviderIdempotencyKey = ProviderIdempotencyKey(second)
+		return read(ctx, req, binding, payloadHash)
+	})
+}
+
+// VaultResubmissionKey reserves a single additional effect for a command.
+// Changing the receipt, reason, event, request token or worker must never
+// create a fresh signing slot.
+func VaultResubmissionKey(original string) string {
+	return "external-ca.issue:vault-resubmit-v1:" + crypto.SHA256Hex([]byte(original))
+}
+
+type VaultRefusalCheck func(context.Context, IssueRequest, string, string) error
+
+func (s *IssuanceService) DeliverAfterVaultRefusal(ctx context.Context, m orchestrator.Message, verify VaultRefusalCheck) error {
+	if verify == nil || len(m.VaultRecoverySHA256) != 64 || s.externalReplay != ExternalIssueAtMostOnce {
+		return errors.New("ca: no Vault refusal grant")
+	}
+	return s.deliverExternalIssue(ctx, m, nil, verify)
+}
+
+func (s *IssuanceService) deliverExternalIssue(ctx context.Context, m orchestrator.Message, read VaultReadback, verify VaultRefusalCheck) error {
 	if m.Destination != DestinationExternalCAIssue {
 		return orchestrator.NoRequestSent(fmt.Errorf("ca: unsupported external issue destination %q", m.Destination))
 	}
@@ -506,6 +636,9 @@ func (s *IssuanceService) DeliverExternalIssue(ctx context.Context, m orchestrat
 	}
 	if payload.AuthorityID != s.outboxAuthorityID {
 		return orchestrator.NoRequestSent(fmt.Errorf("ca: external issue for authority %q delivered to %q", payload.AuthorityID, s.outboxAuthorityID))
+	}
+	if payload.ProviderTTLNanos < 0 || payload.ProviderTTLNanos > 0 && (payload.ProfileRevision == nil || payload.ProfileName == "" || payload.TTLNanos > 0 && payload.ProviderTTLNanos > payload.TTLNanos) {
+		return orchestrator.NoRequestSent(errors.New("ca: invalid provider lifetime in external issuance"))
 	}
 	req := payload.IssueRequest()
 	if req.TenantID == "" {
@@ -535,7 +668,25 @@ func (s *IssuanceService) DeliverExternalIssue(ctx context.Context, m orchestrat
 	// durable certificate projection closes crash-after-record for all adapters;
 	// only adapters whose receiver actually enforces that token may re-enter the
 	// provider after an ambiguous pre-record failure.
-	effect := func(ctx context.Context) ([]byte, error) {
+	// The idempotency claim keeps only the class of a failed effect. What the CA
+	// said about this order is taken before that and put back on the result.
+	var answer string
+	var validationRefused, interrupted bool
+	var comeBack time.Time
+	var begin func(context.Context) error // set for a resumable claim
+	effect := func(ctx context.Context) (result []byte, effectErr error) {
+		defer func() {
+			validationRefused = errors.Is(effectErr, ErrValidationRefused)
+			// Neither counts as an attempt, and only while nothing was signed.
+			notSubmitted := errors.Is(effectErr, ErrIssuanceNotSubmitted)
+			interrupted = notSubmitted && errors.Is(effectErr, orchestrator.ErrDeliveryStopped)
+			if notSubmitted {
+				comeBack = comeBackAt(effectErr)
+			}
+			if text := AnswerText(effectErr); text != "" {
+				answer = text
+			}
+		}()
 		if recovered, found, err := s.recoverExternalIssue(ctx, m.TenantID, m.IdempotencyKey, req.RequestBinding); err != nil {
 			return nil, err
 		} else if found {
@@ -553,7 +704,46 @@ func (s *IssuanceService) DeliverExternalIssue(ctx context.Context, m orchestrat
 				return nil, orchestrator.ConfirmedNoMutation(err)
 			}
 		}
-		cert, err := s.ca.Issue(ctx, req)
+		var cert Certificate
+		var err error
+		// What creates a certificate has to say so first (BeginSigning). An
+		// issuer that does not is taken to create one with its first request.
+		if begin != nil {
+			if s.signingMarkedByIssuer {
+				ctx = context.WithValue(ctx, signingGateKey{}, begin)
+			} else if err := begin(ctx); err != nil {
+				return nil, orchestrator.ConfirmedNoMutation(err)
+			}
+		}
+		if read != nil {
+			cert, err = read(ctx, req, m.VaultRecoverySHA256, crypto.SHA256Hex(m.Payload))
+		} else if verify != nil {
+			// Verify the evidence before taking the second claim. Timeouts and
+			// unsupported errors can only cause another verification attempt.
+			if err := verify(ctx, req, m.VaultRecoverySHA256, crypto.SHA256Hex(m.Payload)); err != nil {
+				return nil, err
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			second := VaultResubmissionKey(m.IdempotencyKey)
+			return s.idem.DoAtMostOnceEffect(ctx, m.TenantID, second, func(ctx context.Context) ([]byte, error) {
+				next := req
+				next.ProviderIdempotencyKey = ProviderIdempotencyKey(second)
+				cert, err := s.issueTraced(ctx, next)
+				if err != nil {
+					safe := preserveOrClassifyExternalIssueError("external_ca_provider_failed", "Vault signing after verified refusal failed", err)
+					if errors.Is(err, ErrIssuanceNotSubmitted) {
+						return nil, orchestrator.ConfirmedNoMutation(safe)
+					}
+					return nil, safe
+				}
+				s.observeLifetime(m.TenantID, cert)
+				return json.Marshal(cert)
+			})
+		} else {
+			cert, err = s.issueTraced(ctx, req)
+		}
 		if err != nil {
 			// The CA holds the request for a manager's approval: record its
 			// request id, the handle that resumes this issuance once the request
@@ -563,7 +753,7 @@ func (s *IssuanceService) DeliverExternalIssue(ctx context.Context, m orchestrat
 					err = errors.Join(err, recordErr)
 				}
 			}
-			safe := preserveOrClassifyExternalIssueError("external_ca_provider_failed", "external CA provider issuance failed", err)
+			safe := preserveOrClassifyExternalIssueError("external_ca_provider_failed", "external CA provider issuance failed", classifyRefusal(err))
 			if errors.Is(err, ErrIssuanceNotSubmitted) {
 				return nil, orchestrator.ConfirmedNoMutation(safe)
 			}
@@ -578,32 +768,101 @@ func (s *IssuanceService) DeliverExternalIssue(ctx context.Context, m orchestrat
 	}
 	var raw []byte
 	var err error
-	if s.externalReplay == ExternalIssueReconciled {
+	if read != nil || verify != nil {
+		if _, e := s.idem.Result(ctx, m.TenantID, externalIssueResultKey(m.IdempotencyKey)); !errors.Is(e, orchestrator.ErrInProgress) {
+			return errors.New("ca: Vault readback requires an unresolved original effect")
+		}
+		raw, err = effect(ctx)
+	} else if s.externalReplay == ExternalIssueReconciled {
 		raw, err = s.idem.DoDurableEffectBound(ctx, m.TenantID, externalIssueResultKey(m.IdempotencyKey), req.RequestBinding, effect)
 	} else {
 		// The durable certificate check above closes crash-after-record. If the
 		// provider returned ambiguously before record, retain an indeterminate
 		// at-most-once claim rather than risking a second certificate.
-		raw, err = s.idem.DoAtMostOnceEffect(ctx, m.TenantID, externalIssueResultKey(m.IdempotencyKey), effect)
+		// Until the issuer begins to sign, a worker that dies has done nothing
+		// to reconcile, and the next delivery goes on.
+		raw, err = s.idem.DoResumableEffect(ctx, m, externalIssueResultKey(m.IdempotencyKey),
+			func(ctx context.Context, mark func(context.Context) error) ([]byte, error) {
+				begin = mark
+				return effect(ctx)
+			})
 	}
 	if err != nil {
-		return preserveOrClassifyExternalIssueError("external_ca_idempotency_failed", "external CA idempotency finalization failed", err)
+		failed := preserveOrClassifyExternalIssueError("external_ca_idempotency_failed", "external CA idempotency finalization failed", err)
+		if answer != "" {
+			failed = Answered(failed, answer)
+		}
+		if interrupted {
+			return orchestrator.DeferDeliveryUntil(failed, time.Now().Add(interruptedRetryDelay))
+		}
+		if !comeBack.IsZero() {
+			return orchestrator.DeferDeliveryUntil(failed, comeBack)
+		}
+		if validationRefused {
+			failed = orchestrator.RetryNoSoonerThan(failed, validationRetryDelay(m.Attempts))
+		}
+		return failed
 	}
 	var cert Certificate
 	if err := json.Unmarshal(raw, &cert); err != nil {
 		return safeExternalIssueError("external_ca_result_decode_failed", "external CA result decoding failed", err)
 	}
 	if err := s.validateIssuedCertificate(ctx, req, cert); err != nil {
-		return safeExternalIssueError("external_ca_profile_refused", "external CA certificate violates the pinned profile", err)
+		if s.refused != nil && errors.Is(err, ErrExternalProfileRefused) {
+			if handleErr := s.refused(ctx, m.IdempotencyKey, req, cert, DescribeRefusedCertificate(req, cert, err)); handleErr != nil {
+				return safeExternalIssueError("external_ca_record_failed", "external CA refused certificate recording failed", handleErr)
+			}
+		}
+		return safeExternalIssueError(enrollmentdiag.SignedProfileRefused, "external CA certificate violates the pinned profile", err)
 	}
 	// The upstream effect is complete once its exact response is durably
 	// cached. Recording can now retry locally without calling the CA again.
 	// No served response is successful until recording/notification commits.
-	if err := s.record(ctx, m.TenantID, m.IdempotencyKey, req.RequestBinding, req.KeyOrigin, req.Protocol, cert); err != nil {
+	if err := s.record(ctx, m.TenantID, m.IdempotencyKey, req.RequestBinding, req.KeyOrigin, req.Protocol, issuedOwner(req), cert); err != nil {
 		return safeExternalIssueError("external_ca_record_failed", "external CA certificate recording failed", err)
 	}
 	if err := s.recordDependentOnce(ctx, req, m.IdempotencyKey, cert); err != nil {
 		return safeExternalIssueError("external_ca_observation_failed", "external CA issuance observation failed", err)
+	}
+	return nil
+}
+
+// interruptedRetryDelay is when an order that a stop interrupted is due again.
+const interruptedRetryDelay = 10 * time.Second
+
+// validationRetryDelay spaces the attempts after a CA refused a domain
+// validation: 10 minutes, then twice as long each time, at most 6 hours. A
+// public CA allows only a few failed validations an hour.
+func validationRetryDelay(attempts int) time.Duration {
+	const first, longest = 10 * time.Minute, 6 * time.Hour
+	delay := first
+	for ; attempts > 1 && delay < longest; attempts-- {
+		delay *= 2
+	}
+	return min(delay, longest)
+}
+
+// Preserve a bounded signing diagnosis on the parent command. A stored error
+// may predate the allowlist, so its text must never be returned directly.
+func observedIssueError(lastError string, state error) error {
+	if code := enrollmentdiag.ExternalSigningClass(lastError); code != "" {
+		return safeExternalIssueError(code, state.Error(), state)
+	}
+	return state
+}
+
+// ExternalIssueObservation rebuilds a safe wait result without retaining an
+// upstream error or passing its text through a public API.
+func ExternalIssueObservation(err error) error {
+	var receipt *externalIssueSafeError
+	if !errors.As(err, &receipt) || enrollmentdiag.ExternalSigningClass(receipt.class) == "" {
+		return nil
+	}
+	switch {
+	case errors.Is(err, ErrExternalIssuePending):
+		return observedIssueError(receipt.class, ErrExternalIssuePending)
+	case errors.Is(err, ErrExternalIssueIncomplete):
+		return observedIssueError(receipt.class, ErrExternalIssueIncomplete)
 	}
 	return nil
 }
@@ -699,7 +958,9 @@ func (s *IssuanceService) resumeProfiledIntent(ctx context.Context, req IssueReq
 		return Certificate{}, false, store.ErrIdempotencyConflict
 	}
 	var pinned struct {
-		Revision *ExternalProfileRevision `json:"profile_revision"`
+		Revision         *ExternalProfileRevision `json:"profile_revision"`
+		ProviderTTLNanos int64                    `json:"provider_ttl_nanos"`
+		IdentityID       string                   `json:"identity_id"`
 	}
 	if err := json.Unmarshal(stored, &pinned); err != nil {
 		return Certificate{}, false, err
@@ -709,6 +970,8 @@ func (s *IssuanceService) resumeProfiledIntent(ctx context.Context, req IssueReq
 	}
 	cmd := newExternalIssuePayload(s.outboxAuthorityID, req)
 	cmd.ProfileRevision = pinned.Revision
+	cmd.ProviderTTLNanos = pinned.ProviderTTLNanos
+	cmd.IdentityID = pinned.IdentityID
 	raw, err := json.Marshal(cmd)
 	if err != nil {
 		return Certificate{}, false, err
@@ -779,6 +1042,11 @@ func resolveExternalProfile(req *IssueRequest, record store.ProfileRecord) error
 				return fmt.Errorf("%w: CSR usage %q is outside the requested usages", ErrExternalProfileRefused, eku)
 			}
 		}
+	}
+	if req.TTL <= 0 && prof.DefaultValidity > 0 {
+		// The authority may still shorten it; the signed result is checked
+		// against the pinned profile.
+		req.TTL = time.Duration(prof.DefaultValidity)
 	}
 	if err := prof.Validate(profile.Request{
 		KeyAlgorithm: info.KeyAlgorithm, KeyBits: info.KeyBits, RequestedEKUs: usages,
@@ -878,7 +1146,38 @@ func (s *IssuanceService) auditDecision(ctx context.Context, req IssueRequest, v
 // record appends the public issued-certificate fact and projects inventory before
 // writing the downstream ca.issue notification. The event is the reconstructable
 // source of truth (AN-2); idempotency_keys is only a bounded response cache.
-func (s *IssuanceService) record(ctx context.Context, tenantID, key, requestBinding, keyOrigin, protocol string, cert Certificate) error {
+// inheritReplacedOwner gives a request that names no owner the owner of the certificate that it
+// replaces, when the protocol proved which one that is.
+func (s *IssuanceService) inheritReplacedOwner(ctx context.Context, req *IssueRequest) error {
+	if req.OwnerID != "" || len(req.RenewsLeafDER) == 0 || s.store == nil {
+		return nil
+	}
+	prior, err := s.store.GetCertificateByFingerprint(ctx, req.TenantID, crypto.SHA256Hex(req.RenewsLeafDER))
+	if store.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if prior.OwnerID != nil {
+		req.OwnerID = *prior.OwnerID
+	}
+	return nil
+}
+
+// issuedOwner is the owner the issued certificate is recorded with: the one the request carries,
+// or else the default owner of the profile that it was issued under.
+func issuedOwner(req IssueRequest) string {
+	if req.OwnerID != "" {
+		return req.OwnerID
+	}
+	if req.resolvedProfile != nil {
+		return req.resolvedProfile.DefaultOwnerID
+	}
+	return ""
+}
+
+func (s *IssuanceService) record(ctx context.Context, tenantID, key, requestBinding, keyOrigin, protocol, ownerID string, cert Certificate) error {
 	if s.log != nil {
 		info, err := certinfo.Inspect(cert.CertificatePEM)
 		if err != nil {
@@ -903,8 +1202,8 @@ func (s *IssuanceService) record(ctx context.Context, tenantID, key, requestBind
 			return err
 		}
 		payload, err := json.Marshal(projections.CertificateRecorded{
-			ID:   uuid.NewSHA1(uuid.NameSpaceOID, []byte(tenantID+"\x00external-ca\x00"+key)).String(),
-			CAID: caID, Subject: info.Subject, SANs: append([]string(nil), info.DNSNames...),
+			ID:   ExternalCertificateID(tenantID, key),
+			CAID: caID, OwnerID: optionalOwner(ownerID), Subject: info.Subject, SANs: info.Names(),
 			Issuer: info.Issuer, Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint,
 			KeyAlgorithm: info.KeyAlgorithm, NotBefore: &notBefore, NotAfter: &notAfter,
 			Source: "external-ca:" + s.outboxAuthorityID, CertificateDER: leafDER,
@@ -992,4 +1291,11 @@ func (s *IssuanceService) recordDependent(ctx context.Context, req IssueRequest,
 			"serial": cert.Serial,
 		},
 	})
+}
+
+func optionalOwner(id string) *string {
+	if id == "" {
+		return nil
+	}
+	return &id
 }

@@ -30,33 +30,38 @@ https://login.microsoftonline.com/<tenant-id>/v2.0
 
 ## trstctl Settings
 
-Store the Entra client secret in the encrypted tenant-scoped credential store under
-`(tenant-prod, auth.oidc, entra-prod, client_secret)`. Then configure:
+[Store the Entra client secret](index.md#store-the-client-secret) as `sso/entra`
+in the encrypted, tenant-scoped credential store (the workspace's secret store).
+Then configure:
 
 ```sh
 export TRSTCTL_AUTH_OIDC_ENABLED=true
 export TRSTCTL_AUTH_OIDC_ISSUER=https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0
-export TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED=true
 export TRSTCTL_AUTH_OIDC_CLIENT_ID=11111111-1111-1111-1111-111111111111
-export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=tenant-prod
-export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=entra-prod
-export TRSTCTL_AUTH_OIDC_AUTH_ENDPOINT=https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/oauth2/v2.0/authorize
-export TRSTCTL_AUTH_OIDC_TOKEN_ENDPOINT=https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/oauth2/v2.0/token
+export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=11111111-1111-1111-1111-111111111111 # your workspace ID
+export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=secret://sso/entra
 export TRSTCTL_AUTH_OIDC_REDIRECT_URI=https://trstctl.example.com/auth/callback
-export TRSTCTL_AUTH_OIDC_JWKS_FILE=/etc/trstctl/oidc/entra-jwks.json
-export TRSTCTL_AUTH_OIDC_SESSION_SECRET_FILE=/var/lib/trstctl/oidc-session.key
-export TRSTCTL_AUTH_OIDC_TENANT_CLAIM=tid
-export TRSTCTL_AUTH_OIDC_GROUPS_CLAIM=groups
+# Everyone who may use this application signs in to one workspace, and may read it
+# until an administrator gives them a role.
+export TRSTCTL_AUTH_OIDC_DEFAULT_TENANT=11111111-1111-1111-1111-111111111111 # your workspace ID
+export TRSTCTL_AUTH_OIDC_ALLOW_DEFAULT_TENANT=true
+export TRSTCTL_AUTH_OIDC_DEFAULT_ROLES=viewer
 ```
 
-Use `TRSTCTL_AUTH_OIDC_TENANT_CLAIM=tid` only when the Entra tenant ID is mapped to
-the correct trstctl tenant. Otherwise use explicit subject or group mappings.
+trstctl reads the endpoints and signing keys from the issuer's discovery document at
+the first sign-in, and follows the keys when they are replaced. A provider behind a
+private CA also needs [its CA certificate](index.md#the-providers-certificate-and-an-installation-without-access-to-it).
+
+To give people a workspace and roles by their groups instead, set
+`TRSTCTL_AUTH_OIDC_GROUPS_CLAIM=groups` and
+[map the groups](index.md#map-users-to-a-workspace). The mapping exists only in the
+settings file; the variable alone gives nobody a role.
 
 ## Verification
 
 Start `/auth/login`. Entra receives an authorization-code request with PKCE S256,
-state, and nonce. After `/auth/callback`, trstctl validates the ID token, checks the
-authorization response `iss`, and maps the `groups` object IDs to tenant roles.
+state, and nonce. After `/auth/callback`, trstctl validates the ID token and signs you
+in to the workspace.
 
 For back-channel logout, Entra posts to `/auth/oidc/back-channel-logout` when the
 feature is enabled. trstctl verifies the logout token using the same issuer, client
@@ -72,3 +77,7 @@ ID, and JWKS used for ID tokens.
   has no trailing slash after it.
 
 See the shared [OIDC runbook index](index.md) for the common hardening model.
+
+## When a person leaves
+
+Microsoft Entra ID gives a refresh token only when `offline_access` is in `auth.oidc.scopes`. Without it, trstctl can ask only while the access token lives. See [When a person leaves](../../features/platform-and-api.md#when-a-person-leaves).

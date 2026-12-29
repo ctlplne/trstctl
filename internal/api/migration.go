@@ -5,10 +5,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -16,6 +18,7 @@ import (
 	guuid "github.com/google/uuid"
 
 	"trstctl.com/trstctl/internal/agent/relay"
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
@@ -25,6 +28,7 @@ import (
 	"trstctl.com/trstctl/internal/graph"
 	"trstctl.com/trstctl/internal/migration"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -50,6 +54,12 @@ type migrationAssessRequest struct {
 	// RevokePredecessors assesses a planned switch (P3-L4): the assessment
 	// also lists the certificate each member's switch would revoke.
 	RevokePredecessors bool `json:"revoke_predecessors"`
+	// With the new issuer and each member's agent and trust file, the
+	// assessment also reports everything the start would refuse.
+	NewAuthorityID    string                 `json:"new_authority_id,omitempty"`
+	NewExternalCAID   string                 `json:"new_external_ca_id,omitempty"`
+	NewTrustAnchorPEM string                 `json:"new_trust_anchor_pem,omitempty"`
+	MemberBindings    []migrationStartMember `json:"member_bindings,omitempty"`
 }
 
 type migrationStartRequest struct {
@@ -74,6 +84,8 @@ type migrationStartWave struct {
 	ID      string                 `json:"id"`
 	Ordinal int                    `json:"ordinal"`
 	Members []migrationStartMember `json:"members"`
+	// Confirm holds the run before this wave until a person resumes it.
+	Confirm bool `json:"confirm,omitempty"`
 }
 
 type migrationStartMember struct {
@@ -93,7 +105,9 @@ type migrationActionRequest struct {
 // Idempotency-Key.
 type migrationStartPending struct {
 	Status            string `json:"status"`
+	Code              string `json:"code"`
 	ApprovalRequestID string `json:"approval_request_id"`
+	ApprovalStatus    string `json:"approval_status"`
 	IntentDigest      string `json:"intent_digest"`
 	RequiredApprovals int    `json:"required_approvals"`
 	Disposition       string `json:"approval_disposition"`
@@ -112,6 +126,8 @@ type migrationGatedMember struct {
 	PredecessorCertificateID string
 	PredecessorFingerprint   string
 	Issuance                 store.OperationApprovalIssuanceBinding
+	// ProtectedBy says which rule asks for a second person because of a name.
+	ProtectedBy string
 }
 
 // migrationStartApprovalIntent is the immutable intent reviewers approve for a
@@ -122,19 +138,26 @@ type migrationGatedMember struct {
 // they describe one binding, and a run may gate several.
 func migrationStartApprovalIntent(tenantID, principal, planID, authorityID, requestDigest string, gated []migrationGatedMember) ApprovalIntent {
 	refs := []string{"migration-intent:" + requestDigest, "authority:" + authorityID}
+	var why []string
 	for _, member := range gated {
 		b := member.Issuance
-		refs = append(refs, fmt.Sprintf("member:%s:issuer:%s/%s:target:%s:revision:%s:predecessor:%s/%s:profile:%s:profile-id:%s:profile-version:%d:profile-spec-digest:%s:ttl:%d/%d",
-			member.IdentityID, member.IssuingAuthoritySource, member.IssuingAuthorityID,
-			member.TargetID, member.TargetRevision, member.PredecessorCertificateID, member.PredecessorFingerprint,
+		refs = append(refs, fmt.Sprintf("%sissuer:%s/%s:target:%s:revision:%s%sprofile:%s:profile-id:%s:profile-version:%d:profile-spec-digest:%s:ttl:%d/%d",
+			migration.ApprovedMember(member.IdentityID), member.IssuingAuthoritySource, member.IssuingAuthorityID,
+			member.TargetID, member.TargetRevision, migration.ApprovedPredecessor(member.PredecessorCertificateID, member.PredecessorFingerprint),
 			b.ProfileName, b.ProfileID, b.ProfileVersion, b.ProfileSpecDigest, b.RequestedTTLSeconds, b.EffectiveTTLSeconds))
+		if member.ProtectedBy != "" && !slices.Contains(why, member.ProtectedBy) {
+			why = append(why, member.ProtectedBy)
+		}
 	}
 	sort.Strings(refs[2:])
+	sort.Strings(why)
+	var facts approvalresource.Asked
+	facts.Add("why a second person", strings.Join(why, " "))
 	return ApprovalIntent{
 		TenantID: tenantID, ResourceKind: "migration_run", ResourceID: planID, ResourceName: planID,
 		Action: "start", Requester: principal,
 		Reason:       "start migration plan " + planID + " whose members issue under an approval-required certificate profile",
-		EvidenceRefs: refs,
+		EvidenceRefs: refs, Facts: facts,
 	}
 }
 
@@ -156,6 +179,31 @@ func migrationApprovalUse(authority ApprovalAuthority) *migration.ApprovalUse {
 	return use
 }
 
+// The native route and its MCP projection must agree on the plan being assessed.
+func (req migrationAssessRequest) validatedPlan() (migration.Plan, error) {
+	plan := migration.Plan{
+		ID: req.PlanID, RequireFullTrust: req.RequireFullTrust,
+		MinTrustPercent: req.MinTrustPercent,
+	}
+	for _, wv := range req.Waves {
+		plan.Waves = append(plan.Waves, migration.Wave{
+			ID: wv.ID, Ordinal: wv.Ordinal, Members: wv.Members, Phase: migration.PhasePlanned,
+		})
+	}
+	if err := migration.ValidatePlan(plan); err != nil {
+		return migration.Plan{}, errStatusFrom(http.StatusBadRequest, err)
+	}
+	for _, wave := range plan.Waves {
+		for _, member := range wave.Members {
+			parsed, err := guuid.Parse(member)
+			if err != nil || parsed.String() != member {
+				return migration.Plan{}, errStatus(http.StatusBadRequest, "assessment members must be canonical identity UUIDs")
+			}
+		}
+	}
+	return plan, nil
+}
+
 // assessMigration enumerates what a migration would touch, mutating nothing.
 func (a *API) assessMigration(w http.ResponseWriter, r *http.Request) {
 	tenantID, ok := a.tenant(r)
@@ -168,27 +216,10 @@ func (a *API) assessMigration(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "invalid JSON body: "+err.Error()))
 		return
 	}
-	plan := migration.Plan{
-		ID: req.PlanID, RequireFullTrust: req.RequireFullTrust,
-		MinTrustPercent: req.MinTrustPercent,
-	}
-	for _, wv := range req.Waves {
-		plan.Waves = append(plan.Waves, migration.Wave{
-			ID: wv.ID, Ordinal: wv.Ordinal, Members: wv.Members, Phase: migration.PhasePlanned,
-		})
-	}
-	if err := migration.ValidatePlan(plan); err != nil {
-		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
+	plan, err := req.validatedPlan()
+	if err != nil {
+		a.writeError(w, err)
 		return
-	}
-	for _, wave := range plan.Waves {
-		for _, member := range wave.Members {
-			parsed, err := guuid.Parse(member)
-			if err != nil || parsed.String() != member {
-				a.writeError(w, errStatus(http.StatusBadRequest, "assessment members must be canonical identity UUIDs"))
-				return
-			}
-		}
 	}
 	release, admitted := a.acquireMigrationAssessment(tenantID)
 	if !admitted {
@@ -205,6 +236,7 @@ func (a *API) assessMigration(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	a.addMigrationStartRefusals(ctx, tenantID, req, facts)
 	if req.RevokePredecessors {
 		a.writeJSON(w, http.StatusOK, migration.AssessSwitch(plan, facts))
 		return
@@ -284,6 +316,7 @@ func (a *API) migrationFacts(r *http.Request, tenantID string, plan migration.Pl
 				f.HasDeploymentTarget = true
 				f.HasVerifyAddress = targetHasVerifyAddress(t.Config)
 				f.TrustStoresObserved = observedMigrationTrustStores(g, t)
+				f.Host, f.Needs = a.migrationNeeds(r.Context(), tenantID, t)
 			}
 			if switching {
 				f.Predecessor = a.switchPredecessorFacts(r.Context(), tenantID, ident)
@@ -369,6 +402,9 @@ func (a *API) startMigrationRun(w http.ResponseWriter, r *http.Request) {
 			if err := requireMigrationIssuePermission(ctx, tenantID); err != nil {
 				return 0, nil, err
 			}
+			if waitsForConfirmation(req.Waves) {
+				return 0, nil, errStatus(http.StatusBadRequest, "confirm holds a wave of a compromise response only; pause this run instead")
+			}
 			run, gated, err := a.buildMigrationRun(ctx, tenantID, idempotencyKey, req)
 			if err != nil {
 				return 0, nil, errStatusFrom(http.StatusBadRequest, err)
@@ -402,12 +438,15 @@ func (a *API) startMigrationRun(w http.ResponseWriter, r *http.Request) {
 						return 0, nil, errStatus(http.StatusConflict, fmt.Sprintf("migration start approval request %s (%s) is %s: %s; a new plan start creates a new request",
 							authority.RequestID, authority.IntentDigest, authority.Disposition, reason))
 					}
-					return http.StatusAccepted, migrationStartPending{
-						Status: "pending_approval", ApprovalRequestID: authority.RequestID, IntentDigest: authority.IntentDigest,
+					// The answer is not recorded under the key: after the approval the same start,
+					// under the same key, runs.
+					return 0, nil, &waitingAnswer{status: http.StatusAccepted, body: migrationStartPending{
+						Status: "pending_approval", Code: "migration_approval_required",
+						ApprovalRequestID: authority.RequestID, ApprovalStatus: string(authority.Disposition), IntentDigest: authority.IntentDigest,
 						RequiredApprovals: authority.RequiredApprovals, Disposition: string(authority.Disposition),
-						Detail: "members issue under an approval-required certificate profile; approve request " + authority.RequestID +
-							" with its intent digest, then post this exact start again under a new Idempotency-Key",
-					}, nil
+						Detail: "a member needs a second person; approve request " + authority.RequestID +
+							" with its intent digest, then post this exact start again with the same Idempotency-Key",
+					}}
 				}
 				run.Approval = migrationApprovalUse(authority)
 			}
@@ -424,18 +463,44 @@ func (a *API) startMigrationRun(w http.ResponseWriter, r *http.Request) {
 		})
 }
 
+func waitsForConfirmation(waves []migrationStartWave) bool {
+	return slices.ContainsFunc(waves, func(wave migrationStartWave) bool { return wave.Confirm })
+}
+
 func (a *API) buildMigrationRun(ctx context.Context, tenantID, idempotencyKey string, req migrationStartRequest) (migration.Run, []migrationGatedMember, error) {
 	req.PlanID = strings.TrimSpace(req.PlanID)
 	req.NewAuthorityID = strings.TrimSpace(req.NewAuthorityID)
 	if req.NewExternalCAID = strings.TrimSpace(req.NewExternalCAID); req.NewExternalCAID != "" {
-		return a.buildExternalMigrationRun(ctx, tenantID, idempotencyKey, req)
-	}
-	if req.PlanID == "" || len(req.Waves) == 0 || guuid.Validate(req.NewAuthorityID) != nil {
+		if req.PlanID == "" || len(req.Waves) == 0 || req.NewAuthorityID != "" {
+			return migration.Run{}, nil, errors.New("plan_id, new_external_ca_id (without new_authority_id), and at least one wave are required")
+		}
+	} else if req.PlanID == "" || len(req.Waves) == 0 || guuid.Validate(req.NewAuthorityID) != nil {
 		return migration.Run{}, nil, errors.New("plan_id, new_authority_id, and at least one wave are required")
 	}
-	authority, err := a.store.GetCAAuthority(ctx, tenantID, req.NewAuthorityID)
+	issuer, err := a.migrationIssuer(ctx, tenantID, req.NewAuthorityID, req.NewExternalCAID, req.NewTrustAnchorPEM)
+	if err != nil {
+		return migration.Run{}, nil, err
+	}
+	return a.assembleMigrationRun(ctx, tenantID, idempotencyKey, req, issuer)
+}
+
+// migrationNewIssuer is who signs a run's successors and the anchor hosts trust.
+type migrationNewIssuer struct {
+	id, source        string
+	anchorPEM         []byte
+	anchorFingerprint string
+}
+
+// migrationIssuer resolves a run's new issuer: a trstctl CA authority, or an
+// external CA of the registry with the root the caller supplies.
+func (a *API) migrationIssuer(ctx context.Context, tenantID, authorityID, externalCAID, externalAnchor string) (migrationNewIssuer, error) {
+	if externalCAID != "" {
+		return a.externalMigrationIssuer(ctx, tenantID, externalCAID, externalAnchor)
+	}
+	var none migrationNewIssuer
+	authority, err := a.store.GetCAAuthority(ctx, tenantID, authorityID)
 	if err != nil || authority.Status != "active" {
-		return migration.Run{}, nil, errors.New("new_authority_id must name an active CA authority in this tenant")
+		return none, errors.New("new_authority_id must name an active CA authority in this tenant")
 	}
 	// The named authority is the anchor hosts will trust. It is also the
 	// issuer, unless it is an imported offline root (A36): that key never
@@ -445,82 +510,125 @@ func (a *API) buildMigrationRun(ctx context.Context, tenantID, idempotencyKey st
 	if strings.TrimSpace(authority.SignerHandle) == "" {
 		authorities, err := a.store.ListCAAuthorities(ctx, tenantID)
 		if err != nil {
-			return migration.Run{}, nil, err
+			return none, err
 		}
 		if issuer, err = migrationIssuingAuthority(authority, authorities); err != nil {
-			return migration.Run{}, nil, err
+			return none, err
 		}
 	}
-	anchorPEM := []byte(strings.TrimSpace(authority.CertificatePEM))
-	if len(anchorPEM) == 0 || len(anchorPEM) > 64<<10 {
-		return migration.Run{}, nil, errors.New("new_authority_id has no bounded public CA certificate")
-	}
-	anchor, err := certinfo.Inspect(anchorPEM)
+	// A client has to trust the root above the CA, and a trust file takes one
+	// certificate, so only the top of the authority's chain is distributed.
+	anchorPEM, anchor, err := topOfChain([]byte(authority.CertificatePEM))
 	if err != nil || !anchor.IsCA {
-		return migration.Run{}, nil, errors.New("new_authority_id has no parseable CA certificate")
+		return none, errors.New("new_authority_id has no parseable CA certificate")
 	}
-	return a.assembleMigrationRun(ctx, tenantID, idempotencyKey, req, issuer.ID, "", anchorPEM, anchor.SHA256Fingerprint)
+	return migrationNewIssuer{id: issuer.ID, anchorPEM: anchorPEM, anchorFingerprint: anchor.SHA256Fingerprint}, nil
 }
 
-// buildExternalMigrationRun builds a switch to a vendor CA (P3-L2): the
+// topOfChain returns the last certificate of a CA's stored chain, its root.
+func topOfChain(chainPEM []byte) ([]byte, certinfo.Info, error) {
+	if len(chainPEM) == 0 || len(chainPEM) > 64<<10 {
+		return nil, certinfo.Info{}, errors.New("no bounded public CA certificate")
+	}
+	rest, err := certinfo.CanonicalCertificateChainPEM(chainPEM)
+	if err != nil {
+		return nil, certinfo.Info{}, err
+	}
+	var top *pem.Block
+	for {
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil {
+			break
+		}
+		top = block
+	}
+	if top == nil {
+		return nil, certinfo.Info{}, errors.New("no public CA certificate")
+	}
+	anchorPEM := pem.EncodeToMemory(top)
+	anchor, err := certinfo.Inspect(anchorPEM)
+	return anchorPEM, anchor, err
+}
+
+// migrationTrustHeld says why a host needs no new anchor: the certificate it
+// serves now chains to the same root, or its agent has reported that root in the
+// system's trust store. It is empty when the root has to be distributed.
+func (a *API) migrationTrustHeld(ctx context.Context, tenantID string, predecessor store.Certificate, rootFingerprint, agentID string) (string, error) {
+	rootFingerprint = cleanMigrationFingerprint(rootFingerprint)
+	if caID, err := a.store.ExactIssuedCertificateAuthority(ctx, tenantID, predecessor.Serial); err == nil && caID != "" {
+		authority, err := a.store.GetCAAuthority(ctx, tenantID, caID)
+		if err != nil && !store.IsNotFound(err) {
+			return "", err
+		}
+		if _, root, chainErr := topOfChain([]byte(authority.CertificatePEM)); err == nil && chainErr == nil &&
+			cleanMigrationFingerprint(root.SHA256Fingerprint) == rootFingerprint {
+			return "the certificate this service has now chains to the same root, so its clients trust it already", nil
+		}
+	}
+	held, err := a.store.HostTrustStoreHolds(ctx, tenantID, agentID, rootFingerprint)
+	if err != nil || !held {
+		return "", err
+	}
+	return "the host's last inventory shows the root in the system trust store", nil
+}
+
+// externalMigrationIssuer resolves a switch to a vendor CA (P3-L2): the
 // external CA registry's authority signs each host member's CSR, and the
 // vendor root the request supplies is distributed and read back first.
-func (a *API) buildExternalMigrationRun(ctx context.Context, tenantID, idempotencyKey string, req migrationStartRequest) (migration.Run, []migrationGatedMember, error) {
-	if req.PlanID == "" || len(req.Waves) == 0 || req.NewAuthorityID != "" {
-		return migration.Run{}, nil, errors.New("plan_id, new_external_ca_id (without new_authority_id), and at least one wave are required")
-	}
+func (a *API) externalMigrationIssuer(ctx context.Context, tenantID, externalCAID, externalAnchor string) (migrationNewIssuer, error) {
+	var none migrationNewIssuer
 	if a.externalCAs == nil {
-		return migration.Run{}, nil, errors.New("new_external_ca_id needs the external CA registry, which this deployment does not serve")
+		return none, errors.New("new_external_ca_id needs the external CA registry, which this deployment does not serve")
 	}
 	cas, err := a.externalCAs.ListExternalCAs(ctx, tenantID)
 	if err != nil {
-		return migration.Run{}, nil, err
+		return none, err
 	}
 	known := false
 	for _, c := range cas {
-		if c.ID == req.NewExternalCAID {
+		if c.ID == externalCAID {
 			known = c.Status == "available"
 		}
 	}
 	if !known {
-		return migration.Run{}, nil, errors.New("new_external_ca_id must name an available external CA in this tenant")
+		return none, errors.New("new_external_ca_id must name an available external CA in this tenant")
 	}
-	if raw := strings.TrimSpace(req.NewTrustAnchorPEM); raw == "" || len(raw) > 64<<10 {
-		return migration.Run{}, nil, errors.New("new_trust_anchor_pem must be the external CA's root certificate (at most 64 KiB)")
+	if raw := strings.TrimSpace(externalAnchor); raw == "" || len(raw) > 64<<10 {
+		return none, errors.New("new_trust_anchor_pem must be the external CA's root certificate (at most 64 KiB)")
 	}
 	// Hosts write this anchor to a file. Only the certificate goes on: text
 	// around the PEM block, PEM headers and further blocks are refused, and the
 	// run carries the re-encoded certificate, not the request's bytes.
-	anchorPEM, canonicalErr := certinfo.CanonicalCertificatePEM([]byte(req.NewTrustAnchorPEM))
+	anchorPEM, canonicalErr := certinfo.CanonicalCertificatePEM([]byte(externalAnchor))
 	if canonicalErr != nil {
-		return migration.Run{}, nil, errors.New("new_trust_anchor_pem must be exactly one CA certificate PEM block, with no other text, headers or blocks")
+		return none, errors.New("new_trust_anchor_pem must be exactly one CA certificate PEM block, with no other text, headers or blocks")
 	}
 	anchor, err := certinfo.Inspect(anchorPEM)
 	if err != nil || !anchor.IsCA {
-		return migration.Run{}, nil, errors.New("new_trust_anchor_pem is not a parseable CA certificate")
+		return none, errors.New("new_trust_anchor_pem is not a parseable CA certificate")
 	}
-	return a.assembleMigrationRun(ctx, tenantID, idempotencyKey, req, req.NewExternalCAID, "external", anchorPEM, anchor.SHA256Fingerprint)
+	return migrationNewIssuer{id: externalCAID, source: "external", anchorPEM: anchorPEM, anchorFingerprint: anchor.SHA256Fingerprint}, nil
 }
 
 // assembleMigrationRun builds a run's waves and members under one issuer and
 // public anchor.
 func (a *API) assembleMigrationRun(ctx context.Context, tenantID, idempotencyKey string, req migrationStartRequest,
-	issuerID, issuerSource string, anchorPEM []byte, anchorFingerprint string) (migration.Run, []migrationGatedMember, error) {
+	issuer migrationNewIssuer) (migration.Run, []migrationGatedMember, error) {
 	run := migration.Run{ID: orchestrator.MigrationRunID(tenantID, idempotencyKey), PlanID: req.PlanID,
 		RequireObservedTraffic: req.RequireObservedTraffic, ObservedTrafficWindowSeconds: req.ObservedTrafficWindowSeconds,
 		RevokePredecessors: req.RevokePredecessors}
 	var gated []migrationGatedMember
 	for _, requestedWave := range req.Waves {
-		wave := migration.RunWave{ID: strings.TrimSpace(requestedWave.ID), Ordinal: requestedWave.Ordinal}
+		wave := migration.RunWave{ID: strings.TrimSpace(requestedWave.ID), Ordinal: requestedWave.Ordinal, Confirm: requestedWave.Confirm}
 		for _, requestedMember := range requestedWave.Members {
-			member, gatedMember, err := a.buildMigrationMember(ctx, tenantID, issuerID, anchorPEM, anchorFingerprint,
+			member, gatedMember, err := a.buildMigrationMember(ctx, tenantID, issuer.id, issuer.anchorPEM, issuer.anchorFingerprint,
 				requestedMember.IdentityID, requestedMember.AgentID, requestedMember.TrustAnchorPath)
 			if err != nil {
 				return migration.Run{}, nil, err
 			}
-			member.Binding.IssuingAuthoritySource = issuerSource
+			member.Binding.IssuingAuthoritySource = issuer.source
 			if gatedMember != nil {
-				gatedMember.IssuingAuthoritySource = issuerSource
+				gatedMember.IssuingAuthoritySource = issuer.source
 				gated = append(gated, *gatedMember)
 			}
 			wave.Members = append(wave.Members, member)
@@ -653,27 +761,12 @@ func (a *API) buildMigrationMember(
 	if ident.Status != string(orchestrator.StateDeployed) {
 		return migration.RunMember{}, nil, errors.New("migration members must already be deployed")
 	}
-	profileRequirement, err := a.orch.ProfileApprovalRequirement(ctx, tenantID, identityID)
+	// A move to another CA is a new issuance, not a renewal.
+	profileRequirement, err := a.issuanceProfileRequirement(ctx, tenantID, identityID, a.gate.Profile, "", "")
 	if err != nil {
 		return migration.RunMember{}, nil, err
 	}
-	if profileRequirement.ProfileName == "" && a.gate.Profile != "" {
-		profileRequirement, err = a.orch.ProfileApprovalRequirementByName(ctx, tenantID, a.gate.Profile)
-		if err != nil {
-			return migration.RunMember{}, nil, err
-		}
-	}
 	issuance := profileRequirement.IssuanceBinding()
-	var gated *migrationGatedMember
-	if a.gate.RequireApproval || profileRequirement.RequiresApproval {
-		// A40: not a refusal any more. The member is admitted and the start
-		// itself becomes the approved operation; the frozen issuance binding
-		// travels in the approval intent so a profile edit cannot slip in.
-		if issuance == nil {
-			return migration.RunMember{}, nil, errors.New("migration member profile requires distinct issuance approval but has no frozen issuance binding")
-		}
-		gated = &migrationGatedMember{IdentityID: identityID, Issuance: *issuance}
-	}
 	targetID := targetIDFromIdentityAttrs(ident.Attributes)
 	if targetID == "" {
 		return migration.RunMember{}, nil, errors.New("migration member has no deployment target binding")
@@ -698,6 +791,29 @@ func (a *API) buildMigrationMember(
 	if err != nil {
 		return migration.RunMember{}, nil, err
 	}
+	// The new certificate asks for every name of the one before, not only for the identity's.
+	// They were judged when that one was issued for this identity, and otherwise not.
+	names := profile.AskedFromNames(slices.Concat([]string{subjectCommonName}, subjectDNSNames, subjectIPAddresses, subjectEmailAddresses, subjectURIs)...)
+	held, err := orchestrator.HoldsNames(ctx, a.store, tenantID, ident.ID, names, predecessor.ID)
+	if err != nil {
+		return migration.RunMember{}, nil, err
+	}
+	if !held {
+		names.Add(ident.Name)
+		if err := a.protectNames(ctx, tenantID, &profileRequirement, names, false); err != nil {
+			return migration.RunMember{}, nil, err
+		}
+	}
+	var gated *migrationGatedMember
+	if a.gate.RequireApproval || profileRequirement.RequiresApproval {
+		// A40: not a refusal any more. The member is admitted and the start
+		// itself becomes the approved operation; the frozen issuance binding
+		// travels in the approval intent so a profile edit cannot slip in.
+		if issuance == nil {
+			return migration.RunMember{}, nil, errors.New("migration member profile requires distinct issuance approval but has no frozen issuance binding")
+		}
+		gated = &migrationGatedMember{IdentityID: identityID, Issuance: *issuance, ProtectedBy: profileRequirement.ProtectedBy}
+	}
 	verifyAddress, verifyServerName := migrationVerifyTarget(target.Config)
 	if verifyAddress == "" && executionModel != migration.ExecutionCloudStore {
 		return migration.RunMember{}, nil, errors.New("migration member target must configure verify_address")
@@ -718,6 +834,12 @@ func (a *API) buildMigrationMember(
 			return migration.RunMember{}, nil, err
 		}
 	}
+	trustHeld := ""
+	if executionModel == migration.ExecutionHost {
+		if trustHeld, err = a.migrationTrustHeld(ctx, tenantID, predecessor, anchorFingerprint, agentID); err != nil {
+			return migration.RunMember{}, nil, err
+		}
+	}
 	member := migration.RunMember{IdentityID: identityID, Binding: migration.MemberBinding{
 		IssuingAuthorityID: authorityID,
 		Issuance: &migration.IssuanceBinding{
@@ -734,6 +856,8 @@ func (a *API) buildMigrationMember(
 		SubjectEmailAddresses: subjectEmailAddresses, SubjectURIs: subjectURIs,
 		PredecessorCertificateID: predecessor.ID,
 		PredecessorFingerprint:   cleanMigrationFingerprint(predecessor.Fingerprint),
+		PredecessorNotAfter:      predecessor.NotAfter,
+		TrustAlreadyHeld:         trustHeld,
 		PredecessorSource:        predecessor.Source,
 		PredecessorExternalCAID:  predecessor.IssuingExternalCAID,
 		ExecutionModel:           executionModel,
@@ -1039,11 +1163,36 @@ func (a *API) listMigrationRuns(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	items := make([]migration.Run, 0, len(rows))
+	items := make([]migrationRunView, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, row.Run)
+		view, err := a.migrationRunViewFor(r.Context(), tenantID, row.Run)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		items = append(items, view)
 	}
-	a.writeJSON(w, http.StatusOK, listResponse{Items: items})
+	counts, err := a.store.CountMigrationRuns(r.Context(), tenantID)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeJSON(w, http.StatusOK, migrationRunListResponse{
+		Items:   items,
+		Summary: migrationRunSummary{Total: counts.Total, Active: counts.Active, Attention: counts.Attention},
+	})
+}
+
+// migrationRunSummary counts every run, not only the newest 100 listed.
+type migrationRunSummary struct {
+	Total     int `json:"total"`
+	Active    int `json:"active"`
+	Attention int `json:"attention"`
+}
+
+type migrationRunListResponse struct {
+	Items   []migrationRunView  `json:"items"`
+	Summary migrationRunSummary `json:"summary"`
 }
 
 func (a *API) getMigrationRun(w http.ResponseWriter, r *http.Request) {
@@ -1057,7 +1206,15 @@ func (a *API) getMigrationRun(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, run.Run)
+	view, err := a.migrationRunViewFor(r.Context(), tenantID, run.Run)
+	if err == nil {
+		view.RollbackPreview, err = a.migrationRollbackPreviewFor(r.Context(), tenantID, run.Run)
+	}
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeJSON(w, http.StatusOK, view)
 }
 
 //trstctl:mutation
@@ -1068,6 +1225,11 @@ func (a *API) pauseMigrationRun(w http.ResponseWriter, r *http.Request) {
 //trstctl:mutation
 func (a *API) resumeMigrationRun(w http.ResponseWriter, r *http.Request) {
 	a.mutateMigrationRun(w, r, r.Header.Get("Idempotency-Key"), "resume")
+}
+
+//trstctl:mutation
+func (a *API) endMigrationRun(w http.ResponseWriter, r *http.Request) {
+	a.mutateMigrationRun(w, r, r.Header.Get("Idempotency-Key"), "end")
 }
 
 //trstctl:mutation
@@ -1099,7 +1261,7 @@ func (a *API) mutateMigrationRun(w http.ResponseWriter, r *http.Request, idempot
 		// Resume can release a retained trust-gate receipt and immediately
 		// publish successor issuance. Starting the run required certs:issue;
 		// resuming it must not become a lower-privilege route around that gate.
-		if operation == "resume" {
+		if operation == "resume" || operation == "end" {
 			if err := requireMigrationIssuePermission(ctx, tenantID); err != nil {
 				return 0, nil, err
 			}
@@ -1113,6 +1275,14 @@ func (a *API) mutateMigrationRun(w http.ResponseWriter, r *http.Request, idempot
 		if err := refuseIncidentMigrationMutation(held.Run); err != nil {
 			return 0, nil, err
 		}
+		// A host keeps one earlier certificate. A service that a later change touched stays
+		// on its certificate and the rest of the run goes back.
+		var kept map[string]string
+		if operation == "rollback" {
+			if kept, err = a.membersTheHostCannotRestore(ctx, tenantID, held.Run); err != nil {
+				return 0, nil, err
+			}
+		}
 		updated, err := a.orch.UpdateMigrationRun(ctx, tenantID, runID,
 			orchestrator.MigrationEventID(tenantID, runID, operation+":"+idempotencyKey),
 			func(current migration.Run) (migration.Run, []migration.Action, error) {
@@ -1123,13 +1293,20 @@ func (a *API) mutateMigrationRun(w http.ResponseWriter, r *http.Request, idempot
 				case "resume":
 					return migration.ResumeRun(current)
 				case "rollback":
-					return migration.StartRollback(current)
+					return migration.StartRollback(migration.KeepSuccessors(current, kept), time.Now().UTC())
+				case "end":
+					next, err := migration.EndRun(current, req.Reason)
+					return next, nil, err
 				default:
 					return current, nil, errors.New("unsupported migration operation")
 				}
 			})
 		if err != nil {
-			return 0, nil, errStatusFrom(http.StatusConflict, err)
+			refusal := errStatusFrom(http.StatusConflict, err)
+			if guidance := migration.Guidance(held.Run); guidance != "" && !strings.Contains(err.Error(), "irreversible") {
+				refusal.detail += ". " + guidance
+			}
+			return 0, nil, refusal
 		}
 		return http.StatusOK, updated.Run, nil
 	})

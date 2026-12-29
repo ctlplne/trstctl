@@ -160,6 +160,15 @@ class SliceTests(unittest.TestCase):
             with self.subTest(index=index, count=count), self.assertRaises(ValueError):
                 runner.slice_census(names, index, count)
 
+    def test_long_tests_are_dealt_out_before_the_rest(self):
+        long = {runner.LONG_CASE, *runner.AGENT_CASES, *runner.BUILDER_CASES}
+        names = sorted(long | {f'TestServedCase{n:04d}' for n in range(3600)})
+        slices = [runner.slice_census(names, index, 8) for index in range(8)]
+        self.assertEqual(sorted(name for part in slices for name in part), names)
+        self.assertTrue(all(len(long.intersection(part)) <= 1 for part in slices))
+        self.assertTrue(all(part == sorted(part) for part in slices))
+        self.assertLessEqual(max(map(len, slices)) - min(map(len, slices)), 1)
+
     def test_runners_agree_on_a_census_listed_at_different_times(self):
         def listing(stamp):
             return [{'Time': stamp, 'Action': 'output', 'Output': name + '\n'} for name in ('TestB', 'TestA', 'TestFairness')]
@@ -223,6 +232,58 @@ class SliceTests(unittest.TestCase):
         for action in ('skip', 'fail'):
             with self.subTest(action=action):
                 self.assertEqual(receipt(events + [{'Test': 'TestAccess/other', 'Action': action}]), [])
+
+
+    @mock.patch.object(runner, 'REQUIRED_ACCESS_CASES', {'TestAccess'})
+    def test_replay_requires_the_matching_part_logs_and_discloses_nested_skips(self):
+        names = ['TestAccess', 'TestOptional', 'TestModes']
+        events = [('TestAccess', 'run'), ('TestAccess', 'pass'),
+                  ('TestOptional', 'run'), ('TestOptional', 'skip'),
+                  ('TestModes', 'run'), ('TestModes/fixture-id', 'run'),
+                  ('TestModes/fixture-id', 'skip'), ('TestModes', 'pass')]
+        with tempfile.TemporaryDirectory(prefix='server-proof-') as directory:
+            result = Path(directory) / 'result.json'
+            log = result.with_name('part-0.ndjson')
+            def write(rows):
+                log.write_text(''.join(json.dumps({'Test': n, 'Action': a}) + '\n' for n, a in rows))
+                return hashlib.sha256(log.read_bytes()).hexdigest()
+
+            digest = write(events)
+            part = runner.complete_run(runner.read_events(log), names)
+            part.update(exit=0, coverage_valid=True, log='/untrusted/part-0.ndjson', log_sha256=digest)
+            record = dict(selected=names, partitions=[names], parts=[part], success=True,
+                          census=names, census_sha256=runner.census_digest(names))
+            result.write_text(json.dumps(record))
+            self.assertEqual(runner.verify_slices([result]), (3, 1))
+            self.assertEqual(runner.verify_execution([result]), (1, {'TestModes': 1}))
+
+            for label, updates in {
+                'access pass claimed twice': {'passed_access_cases': ['TestAccess', 'TestAccess']},
+                'skip hidden': {'skipped': []},
+                'missing digest': {'log_sha256': ''},
+                'nonzero exit': {'exit': 1},
+                'invalid coverage': {'coverage_valid': False},
+            }.items():
+                result.write_text(json.dumps(dict(record, parts=[dict(part, **updates)])))
+                with self.subTest(case=label), self.assertRaises(ValueError):
+                    runner.verify_execution([result])
+            for bad in ([], [names[:-1]], [names, ['TestModes']]):
+                result.write_text(json.dumps(dict(record, partitions=bad)))
+                with self.subTest(partitions=bad), self.assertRaises(ValueError):
+                    runner.verify_execution([result])
+
+            result.write_text(json.dumps(record))
+            write(events[:-1])
+            with self.assertRaisesRegex(ValueError, 'digest'):
+                runner.verify_execution([result])
+            for altered in (events[:-1], events + [('TestModes/child', 'fail')], events + [('', 'fail')]):
+                part['log_sha256'] = write(altered)
+                result.write_text(json.dumps(record))
+                with self.subTest(events=altered), self.assertRaises(ValueError):
+                    runner.verify_execution([result])
+            log.unlink()
+            with self.assertRaisesRegex(ValueError, 'missing'):
+                runner.verify_execution([result])
 
 
 class ProcessTests(unittest.TestCase):
@@ -353,6 +414,31 @@ class ProcessTests(unittest.TestCase):
         groups = runner.partition_selected(selected, 0, 1)
         self.assertTrue(any(set(agents + builders) <= set(g) for g in groups))
         self.assertCountEqual([n for g in groups for n in g], selected)
+
+    def test_cold_host_and_build_share_one_worker_with_room_for_the_remaining_cases(self):
+        # Reproduce the simultaneous full build and multi-restart job in
+        # slice 4 of run 50666072191. Every selected name remains mandatory.
+        build = 'TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase'
+        rollback = 'TestServedHostRollbackG1AutomaticAndManualAcrossAgentRestartsAUD32'
+        for shift in (0, 1):
+            selected = sorted([build, rollback] + [f'TestServedCase{n:03d}' for n in range(225)]
+                              + [f'TestCase{n:03d}' for n in range(184 + shift)])
+            groups = runner.partition_selected(selected, 4, 8)
+            self.assertEqual(len(groups), 2)
+            self.assertEqual(groups, runner.partition_selected(selected, 4, 8))
+            self.assertCountEqual([name for group in groups for name in group], selected)
+            self.assertTrue(all(group == sorted(group) for group in groups))
+            cold, other = sorted(groups, key=lambda group: rollback not in group)
+            self.assertIn(build, cold)
+            self.assertIn(rollback, cold)
+            self.assertLess(len(cold), len(other))
+            # Use the observed costs of the two expensive tests and the
+            # approximate averages for the remaining two classes.
+            def budget(group):
+                return sum(404 if n == rollback else 262 if n == build else
+                           5 if n.startswith('TestServed') else 2 for n in group)
+            self.assertLess(abs(budget(cold) - budget(other)), 30)
+            self.assertLess(max(map(budget, groups)), 1320)
 
     def test_long_served_case_gets_its_own_full_wall_without_losing_any_test(self):
         long_case = 'TestServedLargeSealedManifestExecutesEveryDependentA267'

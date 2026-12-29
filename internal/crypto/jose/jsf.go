@@ -80,7 +80,7 @@ func (k *SigningKey) signJSF(payload []byte) (string, error) {
 	var sig []byte
 	switch {
 	case k.signer != nil:
-		sig, err = k.signer.SignDigest(sum[:], boundarycrypto.SignOptions{
+		sig, err = boundarycrypto.SignDigestOfMessage(k.signer, canonical, sum[:], boundarycrypto.SignOptions{
 			Hash:       boundarycrypto.SHA256,
 			RSAPadding: boundarycrypto.RSAPKCS1v15,
 		})

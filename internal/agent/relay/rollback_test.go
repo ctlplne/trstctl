@@ -350,7 +350,13 @@ func indexFold(haystack, needle string) int {
 // against a fake channel that hands back whatever jobs the test seeded
 // regardless of what was asked for. Two lists that must agree, with nothing
 // checking, is the shape of that failure — so this checks.
+// attachedHSM stands for the code for keys in an appliance's HSM.
+type attachedHSM struct{ relay.ApplianceHSM }
+
 func TestEveryShippedKindIsActuallyClaimed(t *testing.T) {
+	// The removal of HSM keys is asked for only by an agent with that code.
+	relay.AttachApplianceHSM(attachedHSM{})
+	defer relay.AttachApplianceHSM(nil)
 	claimed := map[string]bool{}
 	for _, kind := range relay.ClaimableKinds() {
 		claimed[kind] = true

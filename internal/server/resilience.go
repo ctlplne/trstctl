@@ -24,6 +24,12 @@ const requestHistoryOperationWaitLimit = 15 * time.Second
 // exhaust the capacity another (liveness, readiness, metrics, the signer) depends
 // on. The pools are isolated, so saturating the API never starves them.
 func bulkheadHandler(set *bulkhead.Set, subsystem string, next http.Handler) http.Handler {
+	return bulkheadHandlerRetryAfter(set, subsystem, "1", next)
+}
+
+// bulkheadHandlerRetryAfter is bulkheadHandler for a pool whose places free up
+// slowly, which asks the caller to wait longer.
+func bulkheadHandlerRetryAfter(set *bulkhead.Set, subsystem, retryAfter string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		done := make(chan struct{})
 		returned := false
@@ -38,7 +44,7 @@ func bulkheadHandler(set *bulkhead.Set, subsystem string, next http.Handler) htt
 		if err != nil {
 			var rej *bulkhead.Rejected
 			if errors.As(err, &rej) && rej.Retryable() {
-				w.Header().Set("Retry-After", "1")
+				w.Header().Set("Retry-After", retryAfter)
 			}
 			_ = problem.New(http.StatusServiceUnavailable, "server overloaded: the "+subsystem+" subsystem is saturated").Write(w)
 			return
@@ -69,18 +75,26 @@ func newClientConcurrencyLimit(perClient int) *clientConcurrencyLimit {
 }
 
 func (l *clientConcurrencyLimit) wrap(next http.Handler) http.Handler {
+	limited := l.wrapEvery(next, "1")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+			limited.ServeHTTP(w, r)
 		default:
 			next.ServeHTTP(w, r)
-			return
 		}
-		client := netsec.ClientIP(r)
+	})
+}
+
+// wrapEvery limits every request, for a route where a read holds a place as
+// long as its reader likes.
+func (l *clientConcurrencyLimit) wrapEvery(next http.Handler, retryAfter string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		client := netsec.ClientLimiterKey(r)
 		l.mu.Lock()
 		if l.active[client] >= l.perClient {
 			l.mu.Unlock()
-			w.Header().Set("Retry-After", "1")
+			w.Header().Set("Retry-After", retryAfter)
 			_ = problem.New(http.StatusTooManyRequests, "too many in-flight requests from this client").Write(w)
 			return
 		}

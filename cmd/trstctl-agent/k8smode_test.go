@@ -57,3 +57,14 @@ func TestCSRApproverNeedsARequesterListC0048(t *testing.T) {
 		t.Fatalf("requesters without approver: %v", err)
 	}
 }
+
+func TestTheSignerTokensEndIsLoggedOnceADay(t *testing.T) {
+	var log strings.Builder
+	notice := signerTokenEndNotice("/run/token", &log)
+	end := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
+	notice(end)
+	notice(end)
+	if got := log.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "/run/token ends 2027-03-01T12:00:00Z") {
+		t.Fatalf("log = %q, want one line with the file and the end", got)
+	}
+}

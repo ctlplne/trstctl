@@ -5,11 +5,24 @@ package store
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 )
+
+// CertificateSourceProtocolRA is the Source of the installation's own SCEP and
+// CMP registration-authority certificates. trstctl owns and rotates them.
+const CertificateSourceProtocolRA = "protocol-ra"
+
+// CertificateSourceCASigned is the Source of a CA certificate that a managed CA
+// signed for a key held outside trstctl. Every query that treats Source "issued" as
+// a certificate that trstctl renews and delivers must not take it: trstctl cannot
+// do either for a key it does not hold.
+const CertificateSourceCASigned = "ca-signed"
 
 // Certificate is an inventoried certificate's metadata (F1). It is keyed within a
 // tenant by its fingerprint, so re-ingesting the same certificate refreshes the
@@ -27,8 +40,12 @@ type Certificate struct {
 	Serial       string
 	Fingerprint  string
 	KeyAlgorithm string
-	NotBefore    *time.Time
-	NotAfter     *time.Time
+	// KeyBits is the public key size (the RSA modulus, the curve, 256 for Ed25519) and
+	// SignatureAlgorithm the one the issuer signed with. Zero and empty mean unknown.
+	KeyBits            int
+	SignatureAlgorithm string
+	NotBefore          *time.Time
+	NotAfter           *time.Time
 	// ValidityAnchor is the actual clock selected when the issuing crypto
 	// boundary constructed this leaf. Nil means unknown; CreatedAt cannot
 	// substitute for it. It survives later observations of this fingerprint.
@@ -71,6 +88,21 @@ type Certificate struct {
 	// was kept, or observed or imported rather than enrolled here. The first
 	// recorded path stays.
 	EnrollmentProtocol string
+	// Imported marks a certificate that a person imported. It is written by the projection
+	// and stays set, so that a later scan of the same certificate does not take it away.
+	Imported bool
+	// IssuanceProfile is the certificate profile that the enrollment protocol applied. Empty
+	// means unknown.
+	IssuanceProfile string
+	// ReplacedAtAddress, ReplacedAt and ReplacedByFingerprint say that a scan read another
+	// certificate at the address where this one was served, so this one is not served there any
+	// more. They stay empty for a certificate that trstctl replaced itself.
+	ReplacedAtAddress     string
+	ReplacedAt            *time.Time
+	ReplacedByFingerprint string
+	// ProposedOwnerID is the owner of the certificate that this one replaced at an address. It
+	// is a proposal until a person accepts it; the certificate has no owner meanwhile.
+	ProposedOwnerID *string
 	// ObservedBy, ObservedKind and LastSeenAt are provenance (epic C3): which
 	// source last confirmed this certificate exists, of what kind, and when.
 	//
@@ -87,8 +119,12 @@ type Certificate struct {
 	// Lifecycle bookkeeping (S4.5). Status is one of active, superseded,
 	// revoked. ReplacesID links a rotation's successor to the credential it
 	// supersedes. The timestamps make renewal and alerting idempotent.
-	Status           string
-	ReplacesID       *string
+	Status     string
+	ReplacesID *string
+	// RetiresIDs names earlier certificates that this recording retires with its
+	// predecessor: ones signed for a host that never installed them. The event carries
+	// them, not the row, so a replay retires the same certificates.
+	RetiresIDs       []string
 	RevokedAt        *time.Time
 	RevocationReason string
 	RenewedAt        *time.Time
@@ -122,15 +158,24 @@ type CertificateHealthSnapshot struct {
 type CertificateHealthSummary struct {
 	Total  int
 	Active int
-	// ExpectedEphemeral counts active lifecycle records whose immutable JIT
-	// issuance key marks expiry as the intended outcome, not renewal work.
+	// ExpectedEphemeral counts active lifecycle records whose immutable
+	// issuance key marks expiry as the intended outcome, not renewal work
+	// (CertificateExpectedEphemeralExpiry).
 	ExpectedEphemeral int
 	Revoked           int
 	Superseded        int
-	Expired           int
-	Expiring7d        int
-	Expiring30d       int
-	Expiring90d       int
+	// NotFound counts certificates that no scan finds any more and TrustAnchor the roots that
+	// hosts trust. Neither is in Active.
+	NotFound    int
+	TrustAnchor int
+	Expired     int
+	Expiring7d  int
+	Expiring30d int
+	// Expiring7dRenewing and Expiring30dRenewing are the part of those counts that renews
+	// by itself and is not late, so nobody has to act on it.
+	Expiring7dRenewing  int
+	Expiring30dRenewing int
+	Expiring90d         int
 	// Long-horizon counts (H5). The dashboard used to stop at 90 days and call
 	// everything past it "later", which is the right resolution for a leaf and
 	// useless for a CA: a root expiring in 30 months reads identically to one
@@ -275,27 +320,30 @@ func (s *Store) CertificateHealth(ctx context.Context, tenantID string, now time
 			{Name: "expected_ephemeral"},
 		},
 	}
+	lasting := lastingSQL("certificates")
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx,
 			`SELECT
 			    COUNT(*),
 			    COUNT(*) FILTER (WHERE status = 'active'),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key LIKE 'ephemeral-issue:%'),
+			    COUNT(*) FILTER (WHERE status = 'active' AND NOT `+lasting+`),
 			    COUNT(*) FILTER (WHERE status = 'revoked'),
 			    COUNT(*) FILTER (WHERE status = 'superseded'),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after < $2),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $3),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $4),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $5),
+			    COUNT(*) FILTER (WHERE status = 'not_found'),
+			    COUNT(*) FILTER (WHERE status = 'trust_anchor'),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after < $2),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $3),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $4),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $5),
 			    COUNT(*) FILTER (WHERE COALESCE(source, '') <> 'issued'),
 			    COUNT(*) FILTER (WHERE COALESCE(source, '') IN ('import', 'manual', 'manual-ui') OR source LIKE 'switching:%'),
 			    COUNT(*) FILTER (WHERE COALESCE(source, '') LIKE 'discovery:%'),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NULL),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $6),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $7),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $8),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $9),
-			    COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $9)
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NULL),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $6),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $7),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $8),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $9),
+			    COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $9)
 			   FROM certificates
 			  WHERE tenant_id = $1`,
 			tenantID, now, soon7, soon30, soon90, soon180, soon1y, soon2y, soon3y).
@@ -305,6 +353,8 @@ func (s *Store) CertificateHealth(ctx context.Context, tenantID string, now time
 				&snap.Summary.ExpectedEphemeral,
 				&snap.Summary.Revoked,
 				&snap.Summary.Superseded,
+				&snap.Summary.NotFound,
+				&snap.Summary.TrustAnchor,
 				&snap.Summary.Expired,
 				&snap.Summary.Expiring7d,
 				&snap.Summary.Expiring30d,
@@ -319,6 +369,16 @@ func (s *Store) CertificateHealth(ctx context.Context, tenantID string, now time
 				&snap.Summary.Expiring3y,
 				&snap.ExpiryBuckets[8].Count,
 			); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `
+			WITH `+needsActionWithSQL(2, estateWide)+`, active AS (
+			  SELECT c.not_after, (served.fingerprint IS NOT NULL OR `+clientRenewedSQL+`) AS renews, `+certificateNeedsActionSQL(2)+` AS needs_action
+			    FROM certificates c `+certificateRenewalJoinSQL+`
+			   WHERE c.tenant_id = $1 AND c.status = 'active' AND `+lastingSQL("c")+` AND c.not_after >= $2 AND c.not_after < $4)
+			SELECT count(*) FILTER (WHERE renews AND NOT needs_action AND not_after < $3), count(*) FILTER (WHERE renews AND NOT needs_action)
+			  FROM active`, tenantID, now, soon7, soon30).
+			Scan(&snap.Summary.Expiring7dRenewing, &snap.Summary.Expiring30dRenewing); err != nil {
 			return err
 		}
 		// Each bucket is the slice between its boundary and the previous one, so
@@ -343,8 +403,8 @@ func (s *Store) CertificateHealth(ctx context.Context, tenantID string, now time
 		rows, err := tx.Query(ctx,
 			`SELECT COALESCE(NULLIF(source, ''), 'unknown') AS source,
 			        COUNT(*),
-			        COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after < $2),
-			        COUNT(*) FILTER (WHERE status = 'active' AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%' AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $3)
+			        COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after < $2),
+			        COUNT(*) FILTER (WHERE status = 'active' AND `+lasting+` AND not_after IS NOT NULL AND not_after >= $2 AND not_after < $3)
 			   FROM certificates
 			  WHERE tenant_id = $1
 			  GROUP BY COALESCE(NULLIF(source, ''), 'unknown')
@@ -370,7 +430,7 @@ func (s *Store) CertificateHealth(ctx context.Context, tenantID string, now time
 			`SELECT `+certificateColumns+`
 			   FROM certificates
 			  WHERE tenant_id = $1 AND status = 'active'
-			    AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+			    AND `+lasting+`
 			    AND not_after IS NOT NULL AND not_after < $2
 			  ORDER BY not_after, certificates.id LIMIT $3`,
 			tenantID, soon90, expiringLimit)
@@ -395,12 +455,29 @@ func certificateSourceExternal(source string) bool {
 	return source == "" || source != "issued"
 }
 
-// CertificateExpectedEphemeralExpiry follows the issuance command rather than
+// CertificateExpectedEphemeralExpiry reports whether a certificate is meant to end: a
+// just-in-time one, one that a workload got after it proved itself, or a brokered agent's
+// credential (endingIssuance). It follows the issuance command rather than
 // mutable observation source. A later scan must not turn an intentionally
-// expiring JIT credential into renewal work, nor can a user-supplied source
+// expiring credential into renewal work, nor can a user-supplied source
 // label suppress a normal certificate's expiry alarm.
 func CertificateExpectedEphemeralExpiry(c Certificate) bool {
-	return strings.HasPrefix(c.IssuanceIdempotencyKey, "ephemeral-issue:")
+	return hasKeyPrefix(c.IssuanceIdempotencyKey, endingIssuance)
+}
+
+// ImportStart recovers the start of a CSV or JSON leaf from its exact public
+// bytes. Older imports retained the signed leaf and expiry but omitted its
+// start. Never infer one from the import date or from a different certificate.
+func (c Certificate) ImportStart() *time.Time {
+	if c.NotBefore != nil || len(c.CertificateDER) == 0 || !strings.HasPrefix(c.Source, "switching:") {
+		return c.NotBefore
+	}
+	info, err := certinfo.InspectDER(c.CertificateDER)
+	if err != nil || info.SHA256Fingerprint != c.Fingerprint ||
+		(c.NotAfter != nil && !c.NotAfter.Equal(info.NotAfter)) {
+		return nil
+	}
+	return &info.NotBefore
 }
 
 // certificateColumns is every column scanCertificate reads, in its order.
@@ -417,10 +494,18 @@ const certificateColumns = `id::text, tenant_id::text, owner_id::text, subject, 
         status, replaces_id::text, revoked_at, revocation_reason, renewed_at, alerted_at,
         key_origin, key_storage, key_exportable, key_generated_by,
         observed_by, observed_kind, last_seen_at, issuance_request_binding, broker_issuance, issuance_event_id, validity_anchor, issuing_external_ca_id,
-        key_origin_derivation, key_origin_proof_event_id, enrollment_protocol`
+        key_origin_derivation, key_origin_proof_event_id, enrollment_protocol,
+        key_bits, signature_algorithm, issuance_profile,
+        replaced_at_address, replaced_at, replaced_by_fingerprint, proposed_owner_id::text`
+
+// certificateListColumns is certificateColumns for a page of the inventory. No list answer
+// carries the PEM text, the largest column of a row; FillLeafFacts reads it only where the
+// row holds no DER, so it travels for those rows alone.
+var certificateListColumns = strings.Replace(certificateColumns, "certificate_pem,",
+	"CASE WHEN octet_length(certificate_der) > 0 THEN NULL ELSE certificate_pem END,", 1)
 
 func scanCertificate(row pgx.Row, c *Certificate) error {
-	return row.Scan(&c.ID, &c.TenantID, &c.OwnerID, &c.Subject, &c.SANs, &c.Issuer, &c.Serial,
+	if err := row.Scan(&c.ID, &c.TenantID, &c.OwnerID, &c.Subject, &c.SANs, &c.Issuer, &c.Serial,
 		&c.Fingerprint, &c.KeyAlgorithm, &c.NotBefore, &c.NotAfter, &c.DeploymentLocation, &c.Source,
 		&c.CertificateDER, &c.IssuanceIdempotencyKey, &c.CertificatePEM, &c.CreatedAt,
 		&c.Status, &c.ReplacesID, &c.RevokedAt, &c.RevocationReason, &c.RenewedAt, &c.AlertedAt,
@@ -435,7 +520,44 @@ func scanCertificate(row pgx.Row, c *Certificate) error {
 		// issuance event, and the rule and event that prove it.
 		&c.KeyOriginDerivation, &c.KeyOriginProofEventID,
 		// A244-L4: the enrollment path that issued it.
-		&c.EnrollmentProtocol)
+		&c.EnrollmentProtocol,
+		&c.KeyBits, &c.SignatureAlgorithm, &c.IssuanceProfile,
+		&c.ReplacedAtAddress, &c.ReplacedAt, &c.ReplacedByFingerprint, &c.ProposedOwnerID); err != nil {
+		return err
+	}
+	c.FillLeafFacts()
+	return nil
+}
+
+// FillLeafFacts takes the names, the key size and the signature algorithm from the
+// retained leaf for what the row does not hold, so a row recorded before they were
+// kept answers like a new one. It changes nothing when the row holds no leaf.
+func (c *Certificate) FillLeafFacts() {
+	// The size and the algorithm are kept together with the names, so a row that has
+	// both was filled already. A certificate without names is not read again each time.
+	if c.KeyBits > 0 && c.SignatureAlgorithm != "" {
+		return
+	}
+	raw := c.CertificateDER
+	if len(raw) == 0 {
+		raw = c.CertificatePEM
+	}
+	if len(raw) == 0 {
+		return
+	}
+	info, err := certinfo.Inspect(raw)
+	if err != nil || !strings.EqualFold(info.SHA256Fingerprint, c.Fingerprint) {
+		return
+	}
+	if c.KeyBits == 0 {
+		c.KeyBits = info.PublicKeyBits
+	}
+	if c.SignatureAlgorithm == "" {
+		c.SignatureAlgorithm = info.SignatureAlgorithm
+	}
+	if len(c.SANs) == 0 {
+		c.SANs = info.Names()
+	}
 }
 
 // GetCertificate loads a certificate in its tenant context.
@@ -488,7 +610,7 @@ func (s *Store) ListActiveIssuedCertificatesForIdentity(ctx context.Context, ten
 			   FROM certificates
 			  WHERE tenant_id = $1 AND owner_id = $2 AND $3 = ANY(sans)
 			    AND (source = 'issued' OR issuance_idempotency_key <> '') AND status = 'active'
-			  ORDER BY created_at`,
+			  ORDER BY created_at, id`,
 			tenantID, ownerID, name)
 		if err != nil {
 			return err
@@ -569,6 +691,21 @@ func (s *Store) ListCertificatesByIssuanceIdempotencyKey(ctx context.Context, te
 	return out, err
 }
 
+// IssuedCertificateRecorded reports whether the certificate with this serial was
+// recorded under this issuance key.
+func (s *Store) IssuedCertificateRecorded(ctx context.Context, tenantID, key, serial string) (bool, error) {
+	if key == "" || serial == "" {
+		return false, nil
+	}
+	var recorded bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM certificates
+			WHERE tenant_id = $1 AND issuance_idempotency_key = $2 AND issuance_idempotency_key <> '' AND serial = $3)`,
+			tenantID, key, serial).Scan(&recorded)
+	})
+	return recorded, err
+}
+
 // GetIssuedCertificateRecovery returns the single projected result for an
 // issuance key. More than one row fails closed because a supposedly idempotent
 // command cannot have two authoritative certificates.
@@ -624,28 +761,138 @@ func (s *Store) ListCertificatesPage(ctx context.Context, tenantID, afterID stri
 // preserves the existing unfiltered and expiry-index query plans. Public
 // certificate material, custody receipts and issuance responses are not searched.
 func (s *Store) SearchCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string) ([]Certificate, error) {
-	return s.SearchOrderedCertificatesPage(ctx, tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, "")
+	return s.SearchOrderedCertificatesPage(ctx, tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, "", nil, "")
 }
 
-// SearchOrderedCertificatesPage applies the same literal search and expiry
-// bounds to each order. Only the legacy expiry cursor carries a timestamp.
-func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string, order CertificateOrder) ([]Certificate, error) {
+// opensslLabel matches the words that openssl prints before a serial number or
+// a fingerprint, such as "serial=" and "sha256 Fingerprint=".
+var opensslLabel = regexp.MustCompile(`(?i)^\s*(serial|(sha-?(1|224|256|384|512)|md5)\s+fingerprint)\s*=\s*`)
+
+// NormalizeCertificateQuery trims a certificate search and drops the label that
+// openssl prints in front of a serial number or a fingerprint, so that a pasted
+// line finds the certificate. Colons and case are handled by the search itself.
+func NormalizeCertificateQuery(query string) string {
 	query = strings.TrimSpace(query)
-	searchClause := func(position int) string {
-		if query == "" {
-			return ""
-		}
-		// The only formatted value is a parameter position, never operator input.
-		// strpos treats percent, underscore, quotes and backslashes literally.
-		return fmt.Sprintf(` AND (
+	if stripped := opensslLabel.ReplaceAllString(query, ""); stripped != query {
+		return strings.TrimSpace(stripped)
+	}
+	return query
+}
+
+// validCertificateStatusFilter accepts no filter or one stored certificate status.
+func validCertificateStatusFilter(status string) bool {
+	switch status {
+	case "", "active", "superseded", "revoked", CertificateNotFound, CertificateTrustAnchor:
+		return true
+	}
+	return false
+}
+
+// certificateSearchClause is the search condition on the query at the parameter
+// position. The only formatted value is that position, never operator input. strpos
+// treats percent, underscore, quotes and backslashes literally. openssl prints a
+// serial number in whole bytes, which can begin with a zero that is not stored, and
+// both it and a fingerprint with colons.
+//
+// The last two terms find a certificate by the machine: the name of a deployment target
+// that it was delivered to, and the name, agent or address of a listener where a check
+// saw it. They read the evidence that the certificate's page shows, within the tenant
+// of the statement (its parameter $1), and each runs once for the whole statement.
+func certificateSearchClause(position int) string {
+	return fmt.Sprintf(` AND (
    strpos(lower(subject), lower($%[1]d)) > 0 OR
    EXISTS (SELECT 1 FROM unnest(sans) AS name WHERE strpos(lower(name), lower($%[1]d)) > 0) OR
    strpos(lower(issuer), lower($%[1]d)) > 0 OR
    strpos(lower(serial), lower($%[1]d)) > 0 OR
-   strpos(lower(fingerprint), lower($%[1]d)) > 0 OR
+   strpos(lower(serial), nullif(ltrim(replace(lower($%[1]d), ':', ''), '0'), '')) > 0 OR
+   strpos(lower(fingerprint), nullif(replace(lower($%[1]d), ':', ''), '')) > 0 OR
    strpos(lower(status), lower($%[1]d)) > 0 OR
    strpos(lower(deployment_location), lower($%[1]d)) > 0 OR
-   id::text = lower($%[1]d))`, position)
+   id::text = lower($%[1]d) OR
+   fingerprint IN (SELECT r.fingerprint FROM connector_delivery_receipts r
+                    WHERE r.tenant_id = $1 AND r.fingerprint <> ''
+                      AND r.destination IN ('connector.deploy', 'endpoint.renew') AND r.status IN ('delivered', 'verified')
+                      AND (strpos(lower(r.target), lower($%[1]d)) > 0 OR strpos(lower(r.connector), lower($%[1]d)) > 0)) OR
+   fingerprint IN (SELECT ev.observed_fingerprint FROM endpoint_verifications ev
+                    WHERE ev.tenant_id = $1 AND ev.reached AND ev.observed_fingerprint <> ''
+                      AND (strpos(lower(ev.address), lower($%[1]d)) > 0 OR strpos(lower(ev.endpoint_id), lower($%[1]d)) > 0
+                           OR strpos(lower(ev.agent_common_name), lower($%[1]d)) > 0)))`, position)
+}
+
+// CountMatchingCertificates counts the certificates that the same search, status and
+// expiry window select, whatever the page size, so a page can say how many
+// more exist.
+func (s *Store) CountMatchingCertificates(ctx context.Context, tenantID string, expiringFrom, expiringBefore *time.Time, query string, needsActionAt *time.Time, status string, heldBy ...string) (int, error) {
+	query = NormalizeCertificateQuery(query)
+	if !validCertificateStatusFilter(status) {
+		return 0, fmt.Errorf("certificate status filter %q is not supported", status)
+	}
+	clauses := ""
+	args := []any{tenantID}
+	if status != "" {
+		clauses += " AND status = '" + status + "'"
+	}
+	if expiringBefore != nil {
+		clauses += fmt.Sprintf(` AND status = 'active' AND not_after < $%d
+		 AND %s
+		 AND not_after >= COALESCE($%d::timestamptz, '-infinity'::timestamptz)`, len(args)+1, lastingSQL("certificates"), len(args)+2)
+		args = append(args, *expiringBefore, expiringFrom)
+	}
+	if needsActionAt != nil {
+		clauses += needsActionClause(len(args) + 1)
+		args = append(args, *needsActionAt)
+	}
+	if query != "" {
+		args = append(args, query)
+		clauses += certificateSearchClause(len(args))
+	}
+	if len(heldBy) > 0 && heldBy[0] != "" {
+		args = append(args, heldBy[0])
+		clauses += heldByClause(len(args))
+	}
+	var total int
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM certificates WHERE tenant_id = $1`+clauses, args...).Scan(&total)
+	})
+	return total, err
+}
+
+// SearchOrderedCertificatesPage applies the same literal search and expiry
+// bounds to each order. Only the legacy expiry cursor carries a timestamp. needsActionAt
+// keeps, in an ordered page, the certificates that a person has to look at at that time.
+func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string, order CertificateOrder, needsActionAt *time.Time, status string, heldBy ...string) ([]Certificate, error) {
+	return s.searchCertificates(ctx, certificateColumns, tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, order, needsActionAt, status, heldBy...)
+}
+
+// SearchCertificateListPage is SearchOrderedCertificatesPage for an inventory answer:
+// the records come without the PEM text where they hold the DER.
+func (s *Store) SearchCertificateListPage(ctx context.Context, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string, order CertificateOrder, needsActionAt *time.Time, status string, heldBy ...string) ([]Certificate, error) {
+	return s.searchCertificates(ctx, certificateListColumns, tenantID, afterID, afterNotAfter, limit, expiringFrom, expiringBefore, query, order, needsActionAt, status, heldBy...)
+}
+
+func (s *Store) searchCertificates(ctx context.Context, columns, tenantID, afterID string, afterNotAfter *time.Time, limit int, expiringFrom, expiringBefore *time.Time, query string, order CertificateOrder, needsActionAt *time.Time, status string, heldBy ...string) ([]Certificate, error) {
+	query = NormalizeCertificateQuery(query)
+	if !validCertificateStatusFilter(status) {
+		return nil, fmt.Errorf("certificate status filter %q is not supported", status)
+	}
+	// The status is one of a fixed set checked above, never operator text.
+	statusClause := ""
+	if status != "" {
+		statusClause = " AND status = '" + status + "'"
+	}
+	held := ""
+	if len(heldBy) > 0 {
+		held = heldBy[0]
+	}
+	if held != "" {
+		// The clause is written when the position of its parameter is known.
+		statusClause += "{held}"
+	}
+	searchClause := func(position int) string {
+		if query == "" {
+			return ""
+		}
+		return certificateSearchClause(position)
 	}
 	searchArgs := func(args ...any) []any {
 		if query != "" {
@@ -653,67 +900,69 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 		}
 		return args
 	}
-	var out []Certificate
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		var rows pgx.Rows
-		var qerr error
-		switch {
-		case order != "":
-			seek, by, err := order.pageSQL(afterID == ZeroUUID)
-			if err != nil {
-				return err
-			}
-			args := []any{tenantID, afterID, limit}
-			bounds := ""
-			if expiringBefore != nil {
-				bounds = ` AND status = 'active' AND not_after < $4
-             AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+	var sql string
+	var args []any
+	switch {
+	case order != "":
+		seek, by, err := order.pageSQL(afterID == ZeroUUID)
+		if err != nil {
+			return nil, err
+		}
+		args = []any{tenantID, afterID, limit}
+		bounds := ""
+		if expiringBefore != nil {
+			bounds = ` AND status = 'active' AND not_after < $4
+             AND ` + lastingSQL("certificates") + `
              AND not_after >= COALESCE($5::timestamptz, '-infinity'::timestamptz)`
-				args = append(args, *expiringBefore, expiringFrom)
-			}
-			rows, qerr = tx.Query(ctx, `SELECT `+certificateColumns+`
-     FROM certificates WHERE tenant_id = $1 AND `+seek+bounds+searchClause(len(args)+1)+`
-     ORDER BY `+by+` LIMIT $3`, searchArgs(args...)...)
-		case expiringBefore != nil && afterNotAfter != nil:
-			// Expiry-ordered keyset (subsequent pages): walk (not_after, id) in order so
-			// the composite expiry index (tenant_id, not_after, id) serves both the
-			// filter and the ordering. The row-value comparison (not_after, id) >
-			// (afterNotAfter, afterID) is the keyset. not_after is nullable, but a NULL
-			// never satisfies "< expiringBefore", so only non-NULL rows are returned and
-			// the comparison is well-defined.
-			rows, qerr = tx.Query(ctx,
-				`SELECT `+certificateColumns+`
+			args = append(args, *expiringBefore, expiringFrom)
+		}
+		if needsActionAt != nil {
+			bounds += needsActionClause(len(args) + 1)
+			args = append(args, *needsActionAt)
+		}
+		sql = `SELECT ` + columns + `
+     FROM certificates WHERE tenant_id = $1 AND ` + seek + bounds + statusClause + searchClause(len(args)+1) + `
+     ORDER BY ` + by + ` LIMIT $3`
+	case expiringBefore != nil && afterNotAfter != nil:
+		// Expiry-ordered keyset (subsequent pages): walk (not_after, id) in order so
+		// the composite expiry index (tenant_id, not_after, id) serves both the
+		// filter and the ordering. The row-value comparison (not_after, id) >
+		// (afterNotAfter, afterID) is the keyset. not_after is nullable, but a NULL
+		// never satisfies "< expiringBefore", so only non-NULL rows are returned and
+		// the comparison is well-defined.
+		sql = `SELECT ` + columns + `
 				   FROM certificates
 				  WHERE tenant_id = $1 AND status = 'active' AND not_after < $2
-				    AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
+				    AND ` + lastingSQL("certificates") + `
 				    AND not_after >= COALESCE($6::timestamptz, '-infinity'::timestamptz)
-				    AND (not_after, id) > ($3, $4)`+searchClause(7)+`
-				  ORDER BY not_after, certificates.id LIMIT $5`,
-				searchArgs(tenantID, *expiringBefore, *afterNotAfter, afterID, limit, expiringFrom)...)
-		case expiringBefore != nil:
-			// Expiry-ordered first page: no keyset lower bound yet, just the filter,
-			// ordered by (not_after, id) so it rides the same composite index.
-			rows, qerr = tx.Query(ctx,
-				`SELECT `+certificateColumns+`
+				    AND (not_after, id) > ($3, $4)` + statusClause + searchClause(7) + `
+				  ORDER BY not_after, certificates.id LIMIT $5`
+		args = []any{tenantID, *expiringBefore, *afterNotAfter, afterID, limit, expiringFrom}
+	case expiringBefore != nil:
+		// Expiry-ordered first page: no keyset lower bound yet, just the filter,
+		// ordered by (not_after, id) so it rides the same composite index.
+		sql = `SELECT ` + columns + `
 				   FROM certificates
 				  WHERE tenant_id = $1 AND status = 'active' AND not_after < $2
-				    AND issuance_idempotency_key NOT LIKE 'ephemeral-issue:%'
-				    AND not_after >= COALESCE($4::timestamptz, '-infinity'::timestamptz)`+searchClause(5)+`
-				  ORDER BY not_after, certificates.id LIMIT $3`,
-				searchArgs(tenantID, *expiringBefore, limit, expiringFrom)...)
-		default:
-			// Plain page: keyset on id alone, riding the primary key.
-			rows, qerr = tx.Query(ctx,
-				`SELECT `+certificateColumns+`
+				    AND ` + lastingSQL("certificates") + `
+				    AND not_after >= COALESCE($4::timestamptz, '-infinity'::timestamptz)` + statusClause + searchClause(5) + `
+				  ORDER BY not_after, certificates.id LIMIT $3`
+		args = []any{tenantID, *expiringBefore, limit, expiringFrom}
+	default:
+		// Plain page: keyset on id alone, riding the primary key.
+		sql = `SELECT ` + columns + `
 				   FROM certificates
-				  WHERE tenant_id = $1 AND id > $2`+searchClause(4)+`
-				  ORDER BY certificates.id LIMIT $3`,
-				searchArgs(tenantID, afterID, limit)...)
-		}
-		if qerr != nil {
-			return qerr
-		}
-		defer rows.Close()
+				  WHERE tenant_id = $1 AND id > $2` + statusClause + searchClause(4) + `
+				  ORDER BY certificates.id LIMIT $3`
+		args = []any{tenantID, afterID, limit}
+	}
+	args = searchArgs(args...)
+	if held != "" {
+		args = append(args, held)
+		sql = strings.Replace(sql, "{held}", heldByClause(len(args)), 1)
+	}
+	var out []Certificate
+	err := s.tenantReads(ctx, tenantID, readStep{TenantRead{sql: sql, args: args}, func(rows pgx.Rows) error {
 		for rows.Next() {
 			var c Certificate
 			if err := scanCertificate(rows, &c); err != nil {
@@ -722,7 +971,7 @@ func (s *Store) SearchOrderedCertificatesPage(ctx context.Context, tenantID, aft
 			out = append(out, c)
 		}
 		return rows.Err()
-	})
+	}})
 	return out, err
 }
 
@@ -754,4 +1003,11 @@ func CountCurrentCertificatesTx(ctx context.Context, tx pgx.Tx, tenantID string,
 	err := tx.QueryRow(ctx, `SELECT count(*) FROM certificates
 		  WHERE tenant_id = $1 AND status = 'active' AND (not_after IS NULL OR not_after > $2)`, tenantID, at).Scan(&n)
 	return n, err
+}
+
+// IssuedByTrstctl reports whether trstctl issued the certificate, as opposed to finding it: a
+// lifecycle issuance has an event of its own, and an enrollment protocol keeps the key of the
+// request that asked for it.
+func (c Certificate) IssuedByTrstctl() bool {
+	return c.IssuanceEventID != "" || (c.EnrollmentProtocol != "" && strings.HasPrefix(c.IssuanceIdempotencyKey, "protocol-issue:"))
 }

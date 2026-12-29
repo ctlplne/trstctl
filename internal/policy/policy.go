@@ -65,6 +65,8 @@ type Input struct {
 	// NHI carries one NHI inventory row's posture for an nhi_posture rule;
 	// metadata only, never a credential value.
 	NHI *NHIFacts `json:"nhi,omitempty"`
+	// Request is what a certificate request holds (input.request).
+	Request *RequestFacts `json:"request,omitempty"`
 }
 
 // CertificateFacts is the input.certificate object posture rules see.
@@ -215,8 +217,14 @@ allow if {
 	input.action == "revoke"
 }
 
+# A code-signing command is gated by the signing permission, the key's own
+# state and the approval it needs; a certificate profile does not apply to it.
+allow if {
+	input.action == "code_sign"
+}
+
 reason := "issuance and deployment require a bound certificate profile" if {
-	input.action != "revoke"
+	input.action in {"issue", "deploy"}
 	object.get(input, "profile", "") == ""
 }
 `
@@ -265,7 +273,32 @@ type LiveEngine struct {
 	log      *events.Log
 	boot     compiledModule
 	resolve  ModuleResolver
+	complete InputCompleter
 	byTenant map[string]compiledModule
+}
+
+// InputCompleter adds to a decision input what the store knows about the request. Every
+// decision of the engine passes through it, so every caller gives a rule the same input. An
+// error denies.
+type InputCompleter func(context.Context, *Input) error
+
+// SetInputCompleter binds the completer during server construction.
+func (l *LiveEngine) SetInputCompleter(complete InputCompleter) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.complete = complete
+}
+
+// Complete returns in as a rule reads it.
+func (l *LiveEngine) Complete(ctx context.Context, in Input) (Input, error) {
+	l.mu.RLock()
+	complete := l.complete
+	l.mu.RUnlock()
+	if complete == nil {
+		return in, nil
+	}
+	err := complete(ctx, &in)
+	return in, err
 }
 
 // NewLive compiles the boot policy. The served API binds the event-derived tenant
@@ -329,7 +362,11 @@ func (l *LiveEngine) active(ctx context.Context, tenantID string) (compiledModul
 // Evaluate uses only this request's resolved tenant policy. A slower compile can
 // replace a cache entry, but cannot replace another request's selected authority.
 func (l *LiveEngine) Evaluate(ctx context.Context, in Input) (Decision, error) {
-	active, err := l.active(ctx, in.TenantID)
+	in, err := l.Complete(ctx, in)
+	var active compiledModule
+	if err == nil {
+		active, err = l.active(ctx, in.TenantID)
+	}
 	if err != nil {
 		denied := Decision{Allow: false, Reason: "active tenant policy unavailable"}
 		if auditErr := l.boot.engine.audit(ctx, in, denied, err); auditErr != nil {
@@ -338,6 +375,20 @@ func (l *LiveEngine) Evaluate(ctx context.Context, in Input) (Decision, error) {
 		return denied, err
 	}
 	return active.engine.Evaluate(ctx, in)
+}
+
+// Preview is Evaluate without a record of the decision: the same input and the
+// tenant's active rules, for a page that says beforehand what would be refused.
+func (l *LiveEngine) Preview(ctx context.Context, in Input) (Decision, error) {
+	in, err := l.Complete(ctx, in)
+	if err != nil {
+		return Decision{Reason: "active tenant policy unavailable"}, err
+	}
+	active, err := l.active(ctx, in.TenantID)
+	if err != nil {
+		return Decision{Reason: "active tenant policy unavailable"}, err
+	}
+	return active.engine.Preview(ctx, in)
 }
 
 // PrepareModule validates authoring and activation without changing authority.
@@ -409,6 +460,12 @@ func (e *Engine) Evaluate(ctx context.Context, in Input) (Decision, error) {
 		return Decision{Reason: "policy decision audit unavailable"}, errors.Join(err, fmt.Errorf("%w: %w", ErrDecisionAuditUnavailable, auditErr))
 	}
 	return d, err
+}
+
+// Preview answers what Evaluate would decide and records no decision. It is for
+// a review that must change nothing; a command that acts uses Evaluate.
+func (e *Engine) Preview(ctx context.Context, in Input) (Decision, error) {
+	return e.run(ctx, in)
 }
 
 func (e *Engine) run(ctx context.Context, in Input) (Decision, error) {
@@ -592,18 +649,25 @@ func (e *Engine) audit(ctx context.Context, in Input, d Decision, evalErr error)
 	if e.log == nil {
 		return nil
 	}
-	payload, err := json.Marshal(struct {
-		Action  Action `json:"action"`
-		Profile string `json:"profile,omitempty"`
-		Actor   string `json:"actor,omitempty"`
-		Allow   bool   `json:"allow"`
-		Reason  string `json:"reason,omitempty"`
-		Error   string `json:"error,omitempty"`
-	}{in.Action, in.Profile, in.Actor, d.Allow, d.Reason, errString(evalErr)})
+	payload, err := json.Marshal(DecisionRecord{Action: in.Action, Profile: in.Profile, Actor: in.Actor, Allow: d.Allow,
+		Reason: d.Reason, Error: errString(evalErr), Subject: in.Subject, Request: in.Request})
 	if err != nil {
 		return err
 	}
 	return appendDecisionAudit(ctx, e.log, "policy.decision", in.TenantID, payload)
+}
+
+// DecisionRecord is the policy.decision event. Subject and Request are what a rule read, so
+// that a later rule can be tried on the same request; decisions recorded without them say less.
+type DecisionRecord struct {
+	Action  Action        `json:"action"`
+	Profile string        `json:"profile,omitempty"`
+	Actor   string        `json:"actor,omitempty"`
+	Allow   bool          `json:"allow"`
+	Reason  string        `json:"reason,omitempty"`
+	Error   string        `json:"error,omitempty"`
+	Subject string        `json:"subject,omitempty"`
+	Request *RequestFacts `json:"request,omitempty"`
 }
 
 func appendDecisionAudit(ctx context.Context, log *events.Log, eventType, tenantID string, payload []byte) error {

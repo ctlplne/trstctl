@@ -10,7 +10,9 @@ import (
 	"encoding/asn1"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
+	"slices"
 	"time"
 
 	"golang.org/x/crypto/ocsp"
@@ -105,6 +107,18 @@ func IsValidRevocationReason(reason string) bool {
 // revocation, so it cannot accompany a lifecycle revocation command.
 func IsRevocationActionReason(reason string) bool {
 	return reason != string(RevocationReasonRemoveFromCRL) && IsValidRevocationReason(reason)
+}
+
+// RevocationActionReasons names every reason IsRevocationActionReason accepts, in the
+// order of their RFC 5280 codes.
+func RevocationActionReasons() []string {
+	var out []string
+	for _, code := range slices.Sorted(maps.Values(ValidRevocationReasons)) {
+		if name := string(revocationReasonsByCode[code]); IsRevocationActionReason(name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // CRLReasonCode maps a named revocation reason to its RFC 5280 CRL reason code.
@@ -253,7 +267,7 @@ func SignOCSPResponseWithNonce(caCertDER []byte, caSigner DigestSigner, status, 
 		encoding := *caCert
 		encoding.PublicKey = adapter.Public()
 		caCert = &encoding
-	} else if adapter, err = newX509Signer(caSigner); err != nil {
+	} else if adapter, err = newX509Signer(unsignedResponse{caSigner}); err != nil {
 		return nil, err
 	}
 	extra, err := ocspNonceExtensions(nonce)
@@ -278,10 +292,8 @@ func SignOCSPResponseWithNonce(caCertDER []byte, caSigner DigestSigner, status, 
 	if err != nil {
 		return nil, fmt.Errorf("crypto: sign OCSP response: %w", err)
 	}
-	if pure {
-		if der, err = resignPureOCSPResponse(caSigner, der); err != nil {
-			return nil, fmt.Errorf("crypto: sign OCSP response: %w", err)
-		}
+	if der, err = signOCSPResponseData(caSigner, der); err != nil {
+		return nil, fmt.Errorf("crypto: sign OCSP response: %w", err)
 	}
 	return der, nil
 }

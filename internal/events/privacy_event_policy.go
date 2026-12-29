@@ -103,6 +103,7 @@ type privacyPayloadShapeNode struct {
 	nullable       bool
 	fields         map[string]*privacyPayloadShapeNode
 	requiredFields map[string]struct{}
+	bytes          bool // a []byte field: opaque material, base64 on the wire
 	element        *privacyPayloadShapeNode
 }
 
@@ -491,7 +492,7 @@ func clonePrivacyPayloadShapeNode(node *privacyPayloadShapeNode) *privacyPayload
 		return nil
 	}
 	cloned := &privacyPayloadShapeNode{
-		kind: node.kind, scalar: node.scalar, nullable: node.nullable,
+		kind: node.kind, scalar: node.scalar, nullable: node.nullable, bytes: node.bytes,
 		element: clonePrivacyPayloadShapeNode(node.element),
 	}
 	if node.fields != nil {
@@ -583,7 +584,7 @@ func privacyPayloadShapeForType(typ reflect.Type, visiting map[reflect.Type]bool
 		if typ.Elem().Kind() == reflect.Uint8 {
 			return &privacyPayloadShapeNode{
 				kind: privacyPayloadShapeScalar, scalar: privacyPayloadScalarString,
-				nullable: nullable || typ.Kind() == reflect.Slice,
+				nullable: nullable || typ.Kind() == reflect.Slice, bytes: true,
 			}
 		}
 		return &privacyPayloadShapeNode{
@@ -1907,6 +1908,20 @@ func subjectTokenBoundaryAfter(value string, index int) bool {
 	return !isSubjectTokenRune(r)
 }
 
+// PrivacyTokenBoundaries returns where a complete subject token can begin and end in value, for a
+// reader that knows the erased subject only by its reference.
+func PrivacyTokenBoundaries(value string) (starts, ends []int) {
+	for index := range value {
+		if subjectTokenBoundaryBefore(value, index) {
+			starts = append(starts, index)
+		}
+		if index > 0 && subjectTokenBoundaryAfter(value, index) {
+			ends = append(ends, index)
+		}
+	}
+	return starts, append(ends, len(value))
+}
+
 // isSubjectTokenRune reports whether r can sit INSIDE a subject token, i.e. does
 // not terminate it. Separators are excluded so a subject joined to a prefix or
 // suffix by one is still a complete token.
@@ -1924,4 +1939,60 @@ func subjectTokenBoundaryAfter(value string, index int) bool {
 // would let a SHORT subject match a fragment of an unrelated value.
 func isSubjectTokenRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_' || r == '.' || r == '@'
+}
+
+// PrivacyPayloadField is one named field of a registered event payload.
+type PrivacyPayloadField struct {
+	EventType     string
+	SchemaVersion int
+	Name          string
+	Path          string
+	Bytes         bool
+	// Text says that the field itself holds a word or a sentence.
+	Text bool
+	// Mode is what an erasure does with the field or with the object around it; empty
+	// where no rule speaks of it.
+	Mode PrivacyFieldMode
+}
+
+// PrivacyPayloadFields lists every field of every registered payload, so that a
+// rule about what a view may show can be checked against all of them.
+func PrivacyPayloadFields() []PrivacyPayloadField {
+	privacyEventPolicies.RLock()
+	defer privacyEventPolicies.RUnlock()
+	var out []PrivacyPayloadField
+	for key, policy := range privacyEventPolicies.values {
+		modeAt := func(path []string, inherited PrivacyFieldMode) PrivacyFieldMode {
+			for _, rule := range policy.Rules {
+				if privacyPathMatches(parsePrivacyPath(rule.Path), path) {
+					return rule.Mode
+				}
+			}
+			return inherited
+		}
+		var walk func(node *privacyPayloadShapeNode, path []string, inherited PrivacyFieldMode)
+		walk = func(node *privacyPayloadShapeNode, path []string, inherited PrivacyFieldMode) {
+			if node == nil {
+				return
+			}
+			for name, child := range node.fields {
+				at := appendPrivacyPath(path, name)
+				mode := modeAt(at, inherited)
+				element, inside := child, at
+				for element.element != nil {
+					element, inside = element.element, appendPrivacyPath(inside, "*")
+					mode = modeAt(inside, mode)
+				}
+				out = append(out, PrivacyPayloadField{EventType: key.eventType, SchemaVersion: key.schemaVersion,
+					Name: name, Path: "/" + strings.Join(at, "/"), Bytes: child.bytes, Mode: mode,
+					Text: element.scalar == privacyPayloadScalarString && len(element.fields) == 0 && !child.bytes})
+				walk(child, at, modeAt(at, inherited))
+			}
+			walk(node.element, appendPrivacyPath(path, "*"), modeAt(appendPrivacyPath(path, "*"), inherited))
+		}
+		for _, root := range privacyPayloadShapeRoots(policy.PayloadShape) {
+			walk(root, nil, modeAt(nil, ""))
+		}
+	}
+	return out
 }

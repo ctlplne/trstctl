@@ -114,3 +114,33 @@ func (s *Store) ListStaticRotationSpansOverlapping(ctx context.Context, tenantID
 	})
 	return out, err
 }
+
+// PAMAccountUser is one person who held or asked for a session on a brokered
+// account, with the start of their newest one.
+type PAMAccountUser struct {
+	TargetType  string
+	TargetID    string
+	Who         string
+	LastStarted time.Time
+}
+
+// ListPAMAccountUsers lists who used each brokered account between from and to,
+// the newest user of each account first. It has one row a person and account, so
+// no number of sessions hides anybody.
+func (s *Store) ListPAMAccountUsers(ctx context.Context, tenantID string, from, to time.Time) (out []PAMAccountUser, err error) {
+	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT u.target_type, u.target_id, u.who, max(u.started_at)
+			FROM (SELECT p.target_type, p.target_id, x.who, p.started_at FROM pam_sessions p
+			       CROSS JOIN LATERAL (VALUES (p.subject), (p.requested_by)) x(who)
+			      WHERE p.tenant_id = $1 AND p.started_at <= $3 AND COALESCE(p.ended_at, p.expires_at) >= $2) u
+			WHERE u.who <> ''
+			GROUP BY u.target_type, u.target_id, u.who
+			ORDER BY u.target_type, u.target_id, max(u.started_at) DESC, u.who`, tenantID, from.UTC(), to.UTC())
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, pgx.RowToStructByPos[PAMAccountUser])
+		return err
+	})
+	return out, err
+}

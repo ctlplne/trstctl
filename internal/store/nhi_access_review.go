@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"trstctl.com/trstctl/internal/authz"
 )
 
 var ErrNHIReviewItemAlreadyDecided = errors.New("nhi access review item already decided")
@@ -101,8 +103,20 @@ func (s *Store) CheckNHIReviewDecisionAuthorityTx(ctx context.Context, tx pgx.Tx
 	if err != nil {
 		return err
 	}
-	if actor == "" || actor == requester || (assigned != NHIReviewAnyDistinctReviewer && actor != assigned) {
+	// The requester decides only a campaign they named themself the reviewer
+	// of as the tenant's only operator, and only while that standing holds.
+	sole := actor != "" && actor == requester && assigned == requester
+	if actor == "" || (actor == requester && !sole) || (assigned != NHIReviewAnyDistinctReviewer && actor != assigned) {
 		return ErrNHIReviewReviewerUnauthorized
+	}
+	if sole {
+		standing, err := s.SingleOperatorStandingTx(ctx, tx, tenantID, actor, authz.ApprovalAccessReviews)
+		if err != nil {
+			return err
+		}
+		if !standing {
+			return ErrApprovalSoleOperatorUnavailable
+		}
 	}
 	if campaignStatus != "open" || itemStatus != "pending" {
 		return fmt.Errorf("%w: item %s is %s", ErrNHIReviewItemAlreadyDecided, itemID, itemStatus)

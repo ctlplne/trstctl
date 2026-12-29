@@ -32,6 +32,7 @@ spec:
         app.kubernetes.io/name: trstctl-issuer-controller
     spec:
       serviceAccountName: trstctl-issuer-controller
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -79,6 +80,7 @@ spec:
             - "--k8s-trust-namespaces="
             - "--bridge-signer-url=$(TRSTCTL_BRIDGE_SIGNER_URL)"
             - "--bridge-signer-token-file=/var/run/trstctl/cert-manager/token"
+            - "--bridge-signer-token-secret=trstctl-agents/trstctl-cert-manager-issuer/token"
           env:
             - name: POD_NAME
               valueFrom:
@@ -114,12 +116,14 @@ spec:
             capabilities:
               drop: ["ALL"]
           resources:
+            # A stand-in cluster OOM-killed the controller at 128 Mi with no log
+            # line while it watched Certificates and Secrets; 512 Mi ran stably.
             requests:
               cpu: 25m
-              memory: 32Mi
+              memory: 64Mi
             limits:
               cpu: 200m
-              memory: 128Mi
+              memory: 512Mi
       volumes:
         - name: bootstrap-token
           secret:

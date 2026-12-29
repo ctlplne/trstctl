@@ -66,7 +66,7 @@ type custodyAwareIssuanceKeyOp interface {
 }
 
 // ErrNoIssuanceKeyOp is returned by the GatedIssue path when no issuance key op is
-// attached (core-only build, or an unlicensed signer). It fails closed with this, mirroring
+// attached. It fails closed with this, mirroring
 // ErrNoMinter for the succession path.
 var ErrNoIssuanceKeyOp = errors.New("signing: no issuance key op attached")
 
@@ -105,7 +105,7 @@ func (s *Server) bindIssuanceKeyOpCustody() {
 // encoded record.
 //
 // Fail-closed behavior mirrors MintSuccessor:
-//   - no IssuanceGate attached  => ErrNoIssuanceGate  => UNIMPLEMENTED (core-only build).
+//   - no IssuanceGate attached  => ErrNoIssuanceGate  => UNIMPLEMENTED.
 //   - gate refuses              => Approved:false + signed RefusalRecord, ZERO key ops.
 //   - approved but no key op     => ErrNoIssuanceKeyOp => UNIMPLEMENTED (cannot mint).
 //   - key op error              => Internal.

@@ -4,6 +4,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -77,6 +78,24 @@ def verify(repo, tag, assets, work):
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(download, downloads))
+    # Both guide commands omit the tag. The installer resolves the release
+    # landing page with HEAD, independently of the four latest/download URLs.
+    for delay in (0, 2, 5):
+        if delay:
+            time.sleep(delay)
+        try:
+            latest = subprocess.run([
+                "curl", "-q", "--silent", "--show-error", "--fail", "--location",
+                "--proto", "=https", "--proto-redir", "=https", "--max-time", "20",
+                "--head", "--output", os.devnull, "--write-out", "%{url_effective}", base + "latest",
+            ], env=env, check=True, stdout=subprocess.PIPE)
+        except subprocess.CalledProcessError:
+            continue
+        if latest.stdout == (base + "tag/" + tag).encode():
+            break
+    else:
+        raise RuntimeError(f"public releases/latest did not resolve to {repo} tag {tag}")
+
     model = results[downloads.index((f"download/{tag}", manifest))]
     services = model["services"]
     # The signer and initialization services share the control-plane image.
@@ -87,10 +106,13 @@ def verify(repo, tag, assets, work):
         not re.fullmatch(re.escape(prefix) + r"[0-9a-f]{64}", image) for image in images
     ):
         raise ValueError("expected three distinct images pinned to this project's registry")
-    for image in sorted(images):
+    # An unqualified pull verifies only the runner's host architecture.
+    # Finish with amd64 for the native Ubuntu installer that follows.
+    for platform, image in product(("linux/arm64", "linux/amd64"), sorted(images)):
         for delay in (2, 5, 0):
             try:
-                subprocess.run(["docker", "pull", "--quiet", image], env=env, check=True, stderr=subprocess.PIPE)
+                subprocess.run(["docker", "pull", "--quiet", "--platform", platform, image],
+                               env=env, check=True, stderr=subprocess.PIPE)
                 break
             except subprocess.CalledProcessError as err:
                 # Retry only an interrupted GHCR read, never a denial or failed integrity check.
@@ -98,10 +120,10 @@ def verify(repo, tag, assets, work):
                     rb'(Get|Head) "https://ghcr[.]io/(token[?]|v2/)[^"]*": (unexpected )?EOF$',
                     (err.stderr or b"").rstrip(),
                 ):
-                    raise RuntimeError(f"anonymous image pull failed for {image}") from err
+                    raise RuntimeError(f"anonymous image pull failed for {platform} {image}") from err
                 print(f"Registry connection closed during pull. Retrying in {delay} seconds.", flush=True)
                 time.sleep(delay)
-    print(f"{tag}: verified {len(assets)} public assets, four README archive links and three anonymous image pulls")
+    print(f"{tag}: verified {len(assets)} public assets, four README archive links and three anonymous image pulls on each of linux/amd64 and linux/arm64")
 
 
 if __name__ == "__main__":

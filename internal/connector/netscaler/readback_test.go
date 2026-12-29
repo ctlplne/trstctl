@@ -15,13 +15,13 @@ import (
 // resolves to and whether any SSL virtual server uses the certkey: a certkey
 // no vserver is bound to is installed and serves nothing.
 func TestNetScalerReadbackReportsTheCertkeyAndItsVserverBinding(t *testing.T) {
-	srv := netscalertest.New(user, pass)
+	srv := netscalertest.New(user, pass, certkey)
 	defer srv.Close()
 	c := netscaler.New(srv.URL(), user, []byte(pass))
 	ops := connector.NewHTTPOps(srv.Client())
 	ctx := context.Background()
 
-	if got, err := connector.RunReadback(ctx, c, ops, certkey); err != nil || connector.ClassifyReadback(got, "") != connector.ReadbackAbsent {
+	if got, err := connector.RunReadback(ctx, c, ops, "no-such-certkey"); err != nil || connector.ClassifyReadback(got, "") != connector.ReadbackAbsent {
 		t.Fatalf("readback of a certkey that does not exist = %+v %v, want absent", got, err)
 	}
 	first := connector.NewDeployment(certkey, nsPredecessor, sampleKey)

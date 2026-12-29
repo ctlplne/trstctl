@@ -27,16 +27,16 @@ func (o *Orchestrator) RecordConnectorRollbackResult(ctx context.Context, tenant
 	if r.Status != "rolled_back" && r.Status != "rollback_failed" && r.Status != "rollback_refused" {
 		return errors.New("orchestrator: rollback result has an invalid status")
 	}
-	return o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
+	if err := o.withTenantCommand(ctx, tenantID, func(ctx context.Context, tx pgx.Tx) error {
 		var status, lane string
 		var currentAttempt int
-		var completed, released bool
+		var completed, released, claimed bool
 		err := tx.QueryRow(ctx, `SELECT status, claim_attempts,
     claim_completed_at IS NOT NULL,
-    claimed_by_agent_id IS NULL AND last_error IS NOT NULL, created_at, effect_lane
+    claimed_by_agent_id IS NULL AND last_error IS NOT NULL, claimed_by_agent_id IS NOT NULL, created_at, effect_lane
    FROM outbox WHERE tenant_id=$1 AND id=$2 AND destination=$3 AND idempotency_key=$4
    FOR UPDATE`, tenantID, *r.OutboxID, DestinationConnectorRollback, jobKey).
-			Scan(&status, &currentAttempt, &completed, &released, &r.CommandQueuedAt, &lane)
+			Scan(&status, &currentAttempt, &completed, &released, &claimed, &r.CommandQueuedAt, &lane)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -47,7 +47,10 @@ func (o *Orchestrator) RecordConnectorRollbackResult(ctx context.Context, tenant
 		// claim increments that counter. Both boundaries invalidate the old result.
 		terminal := completed && (status == "delivered" || status == "failed")
 		retryFailure := status == "pending" && released && r.Status != "rolled_back"
-		if currentAttempt != attempt || (!terminal && !retryFailure) || (r.Status == "rolled_back" && status != "delivered") {
+		// A signed result is recorded while its attempt still holds the job, before the
+		// claim is retired: a result that could not be stored leaves the job open.
+		held := status == "pending" && claimed && !completed
+		if currentAttempt != attempt || (!terminal && !retryFailure && !held) || (r.Status == "rolled_back" && status != "delivered" && !held) {
 			return nil
 		}
 		if r.ID == "" {
@@ -74,5 +77,17 @@ func (o *Orchestrator) RecordConnectorRollbackResult(ctx context.Context, tenant
 			return err
 		}
 		return o.proj.ApplyTx(ctx, tx, ev)
-	})
+	}); err != nil {
+		return err
+	}
+	// The report is repeated until it is accepted, so a stop between the receipt and this
+	// record is made good by the next one.
+	if r.Status == "rolled_back" && r.IdentityID != nil && r.Fingerprint != "" {
+		if err := o.RecordRestoredByRollback(ctx, tenantID, *r.IdentityID, r.Target, r.Fingerprint); err != nil {
+			return err
+		}
+	}
+	// A restored original takes its site back at once. The sweep does the same, so a
+	// failure here only delays it.
+	return o.EndRestoredReplacements(ctx, tenantID)
 }

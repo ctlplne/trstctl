@@ -69,7 +69,7 @@ func TestServedSecretPromotionAppliesReviewedPlanAndFailsClosedA236(t *testing.T
 		return path
 	}
 	if code, out := cliRun(admin, "secrets", "projects", "create", "-f", bodyFile("p.json", map[string]any{
-		"slug": "orders", "environments": []map[string]any{{"slug": "dev"}, {"slug": "stage"}, {"slug": "vault", "restricted": true}},
+		"slug": "orders", "admins": []string{"promo-admin"}, "environments": []map[string]any{{"slug": "dev"}, {"slug": "stage"}, {"slug": "vault", "restricted": true}},
 	})); code != 0 {
 		t.Fatalf("create project: %s", out)
 	}

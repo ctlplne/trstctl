@@ -31,7 +31,7 @@ func newSVIDFixture(t *testing.T, name string) svidFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(leaf.Destroy)
-	svid, err := SignSVID(caDER, ca, leaf.Public().DER, "spiffe://example.org/payments", time.Hour)
+	svid, err := SignSVID(caDER, ca, leaf.Public().DER, "spiffe://example.org/payments", time.Hour, RevocationPointers{})
 	if err != nil {
 		t.Fatal(err)
 	}

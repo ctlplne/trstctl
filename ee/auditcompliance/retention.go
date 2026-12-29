@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -85,6 +86,11 @@ type RetentionWorker struct {
 	signer      *jose.SigningKey
 	retention   time.Duration
 	now         func() time.Time
+	// The partitions seen so far and the position they were read through, so
+	// that a later run reads only what was appended since.
+	seenMu      sync.Mutex
+	seen        map[string]bool
+	seenThrough uint64
 }
 
 // Keep an archive signing request well below the signer's 1 MiB gRPC ceiling.
@@ -147,25 +153,45 @@ func (w *RetentionWorker) RunOnce(ctx context.Context) (audit.Summary, error) {
 	return sum, errors.Join(tenantErrors...)
 }
 
-// liveTenants returns the distinct tenants that currently have events in the log.
+// liveTenants returns the distinct tenants that have events in the log. It
+// remembers them and the position it read through; a history that is now shorter
+// is read again from the start.
 func (w *RetentionWorker) liveTenants(ctx context.Context) ([]string, error) {
-	seen := map[string]bool{}
-	var out []string
-	err := w.log.Replay(ctx, 0, func(e events.Event) error {
-		if e.TenantID == "" {
-			return errors.New("audit retention: event has no partition")
+	w.seenMu.Lock()
+	defer w.seenMu.Unlock()
+	err := w.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
+		head, err := w.log.LastSequence(readCtx)
+		if err != nil {
+			return err
 		}
-		if _, err := uuid.Parse(e.TenantID); err != nil && !events.IsLegacyProviderGlobalAudit(e) {
-			return fmt.Errorf("audit retention: unsupported non-UUID event partition at sequence %d", e.Sequence)
+		if w.seen == nil || head < w.seenThrough {
+			w.seen, w.seenThrough = map[string]bool{}, 0
 		}
-		if !seen[e.TenantID] {
-			seen[e.TenantID] = true
-			out = append(out, e.TenantID)
+		if head == w.seenThrough {
+			return nil
 		}
+		err = w.log.ReplayThrough(readCtx, w.seenThrough+1, head, func(e events.Event) error {
+			if e.TenantID == "" {
+				return errors.New("audit retention: event has no partition")
+			}
+			if _, err := uuid.Parse(e.TenantID); err != nil && !events.IsLegacyProviderGlobalAudit(e) {
+				return fmt.Errorf("audit retention: unsupported non-UUID event partition at sequence %d", e.Sequence)
+			}
+			w.seen[e.TenantID] = true
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		w.seenThrough = head
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	out := make([]string, 0, len(w.seen))
+	for tenant := range w.seen {
+		out = append(out, tenant)
 	}
 	sort.Strings(out)
 	return out, nil

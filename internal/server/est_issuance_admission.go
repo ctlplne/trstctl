@@ -10,8 +10,33 @@ import (
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
+	"trstctl.com/trstctl/internal/policy"
+	"trstctl.com/trstctl/internal/profile"
 	"trstctl.com/trstctl/internal/protocols/est"
+	"trstctl.com/trstctl/internal/store"
 )
+
+// The HTTP response deliberately hides profile and issuer details. Use
+// typed, server-side evidence for the tenant's diagnostic, never error prose.
+func protocolRefusalCause(err error) enrollmentdiag.Cause {
+	var refusal *profile.Refusal
+	switch {
+	case errors.Is(err, profile.ErrApprovalRequired):
+		return enrollmentdiag.CauseApprovalRequired
+	case errors.Is(err, errProtocolProfileBinding):
+		return enrollmentdiag.CauseProfileBinding
+	case errors.As(err, &refusal):
+		if refusal.Identifier {
+			return enrollmentdiag.CauseNameNotPermitted
+		}
+		return enrollmentdiag.CauseProfileRefused
+	case crypto.IsLeafValidityViolation(err):
+		return enrollmentdiag.CauseValidityNotPermitted
+	default:
+		return enrollmentdiag.CauseUnknown
+	}
+}
 
 // estEnrollmentAdmission binds the verified enrollment principal and CSR to
 // the served issuance gate before local or upstream signing begins.
@@ -99,9 +124,35 @@ func (s *Server) estEnrollmentAdmission(tenantID string, issuer *protocolIssuer,
 			}
 			principal = fresh.Principal
 		}
-		if err := s.protocolGate.CheckProtocolIssue(ctx, principal, tenantID, subject, issuerID,
-			selectedProfile, requirement.RequiresApproval); err != nil {
+		asked := policy.RequestFrom(ctx)
+		asked.SetCSR(csrInfo)
+		asked.Issuer = &policy.IssuerFacts{Source: store.PlatformIssuerSource, ID: issuerID}
+		switch {
+		case route.external != "":
+			asked.Issuer.Source = "external"
+		case route.managed != "":
+			asked.Issuer.Source = "private"
+		default:
+			// The name an identity of the platform CA has in the lifecycle rule's input.
+			asked.Issuer.ID = store.PlatformIssuerID
+		}
+		ctx = context.WithValue(ctx, protocolRequesterKey{}, principal.Subject)
+		ctx = context.WithValue(ctx, previousLeafKey{}, clientLeafDER)
+		judge := &protocolIssuer{store: s.store}
+		verdict, err := judge.nameVerdict(ctx, tenantID, selectedProfile, protocolAskedNames(csrInfo))
+		if err != nil {
 			return nil, err
+		}
+		if verdict.Rule != "" {
+			return nil, &profile.NameProtectedError{Verdict: verdict, By: principal.Subject}
+		}
+		if err := s.protocolGate.CheckProtocolIssue(policy.WithRequest(ctx, asked), principal, tenantID, subject, issuerID,
+			selectedProfile, verdict.RequiresApproval(requirement.RequiresApproval)); err != nil {
+			return nil, err
+		}
+		if len(clientLeafDER) > 0 {
+			ctx = withRenewalSlot(ctx, "est-renewal:"+crypto.SHA256Hex(clientLeafDER), crypto.SHA256Hex(csrDER))
+			ctx = withDeviceRenewal(ctx, tenantID, "est", issuerID, clientLeafDER, csrDER)
 		}
 		return context.WithValue(ctx, admittedEnrollmentRoute{}, route), nil
 	}

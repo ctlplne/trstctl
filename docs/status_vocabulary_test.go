@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"trstctl.com/trstctl/internal/servedstatus"
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 var servedVerdictFields = map[string]bool{
@@ -109,7 +110,11 @@ func TestEveryServedVerdictHasAnEvidenceBinding(t *testing.T) {
 	if err := json.Unmarshal([]byte(read(t, "../internal/api/testdata/openapi.golden.json")), &doc); err != nil {
 		t.Fatalf("decode generated OpenAPI status census: %v", err)
 	}
+	paid := repotree.HasPaidCode(t)
 	for _, failure := range validateServedEvidenceBindings(doc, servedEvidenceBindings) {
+		if !paid && strings.Contains(failure, `missing production writer "ee/`) {
+			continue // the commercial code writes it, and this copy does not have it
+		}
 		t.Error(failure)
 	}
 }

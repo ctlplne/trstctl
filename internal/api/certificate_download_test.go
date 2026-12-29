@@ -53,3 +53,27 @@ func TestCertificateDownloadRetainsHistoricalLeafAndRejectsConflicts(t *testing.
 		})
 	}
 }
+
+// A certificate that an enrollment protocol issued keeps the request that asked for it, not a
+// lifecycle event, and its leaf is offered for download all the same.
+func TestCertificateDownloadOffersAnEnrollmentLeaf(t *testing.T) {
+	issued := time.Date(2026, 12, 24, 5, 0, 0, 0, time.UTC)
+	der, err := certtest.TLSLeaf("device.example.test", issued, issued.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := certinfo.Inspect(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := store.Certificate{EnrollmentProtocol: "est", IssuanceIdempotencyKey: "protocol-issue:est:abc", Source: "protocol:est",
+		CertificateDER: der, Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint}
+	state, got, err := certificateDownload(c)
+	if err != nil || state != "leaf_only" || !bytes.Equal(got, crypto.EncodeCertificatePEM(der)) {
+		t.Fatalf("enrollment leaf: state=%q err=%v", state, err)
+	}
+	c.IssuanceIdempotencyKey = ""
+	if state, _, err := certificateDownload(c); err == nil || state != "unavailable" {
+		t.Fatalf("a certificate that only claims a protocol must not be offered: state=%q err=%v", state, err)
+	}
+}

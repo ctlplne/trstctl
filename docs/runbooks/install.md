@@ -43,6 +43,9 @@ proves it before it takes traffic. The options behind each step are in
     trstctl --full-backup-dir="$TRSTCTL_BACKUP_DIRECTORY"
     ```
 
+    On Kubernetes the control plane's pod cannot take it (it has no key store and no shell). Turn on `backup.enabled` and run the
+    job, as [Backup and restore on Kubernetes](../disaster-recovery.md#backup-and-restore-on-kubernetes) says.
+
 6. Let the scheduled restore drill run (`TRSTCTL_BACKUP_DRILL_INTERVAL`, daily
    by default) and read **Deployment health** on the Operations page: backup
    freshness and restore proof both `ok`.

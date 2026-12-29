@@ -84,6 +84,8 @@ func TestHostRenewalFailuresReachTheLocalDeploymentHistory(t *testing.T) {
 				action.Command = exe
 				action.Args = []string{"-test.run=^TestRenewalDiagnosticAction$", "--", "relay-test-diagnostic", tc.stage}
 				action.PassArgs = true
+				// The switch a profile sets for a program that prints secrets.
+				action.HideOutput = true
 			}
 			job := renewJob(t, intent)
 			job.Attempt = i + 1
@@ -114,6 +116,9 @@ func TestHostRenewalFailuresReachTheLocalDeploymentHistory(t *testing.T) {
 			}
 			if tc.stage != "verify" && !strings.Contains(entry.Reason, "permission denied") {
 				t.Error("missing local permission hint")
+			}
+			if tc.stage == "configuration" && !strings.Contains(entry.Reason, "nginx -t") {
+				t.Error("missing the command that shows the service's own message")
 			}
 			if strings.Contains(entry.Reason+output.String()+ch.reports[0].detail, "local-only-test-path") {
 				t.Error("private command output escaped")
@@ -171,8 +176,12 @@ func TestDeploymentRetryKeepsFailedAttemptInLocalHistory(t *testing.T) {
 		if len(ch.reports) != 1 || ch.reports[0].outcome != want {
 			t.Fatalf("expected one %s report for attempt %d", want, attempt)
 		}
-		if attempt == 1 && ch.reports[0].detail != "connector deploy failed against the target" {
-			t.Fatal("local details crossed the receipt boundary")
+		if attempt == 1 {
+			// The phrase stays fixed; what the action wrote follows it for the console.
+			phrase, said := transport.SplitHostDetail(ch.reports[0].detail)
+			if phrase != "connector deploy failed against the target" || !strings.Contains(strings.Join(said, "\n"), "local-only-test-path") {
+				t.Fatalf("failed delivery detail = %q", ch.reports[0].detail)
+			}
 		}
 		entries, err := relay.ReadExistingDeployFailures(history.Path())
 		if err != nil || len(entries) != 1 {

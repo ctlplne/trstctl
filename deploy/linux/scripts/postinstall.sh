@@ -57,8 +57,31 @@ if [ "$systemd_up" = 1 ]; then
 	fi
 fi
 
+# The owner's consent to upgrades, given at installation: TRSTCTL_AGENT_UPGRADES=yes
+# in the environment, or /etc/trstctl-agent/upgrade.conf put there beforehand. Without
+# it nothing changes on this host.
+if [ "$kind" = agent ]; then
+	consent=/etc/trstctl-agent/upgrade.conf
+	if { [ "$upgrade" = 0 ] && [ "${TRSTCTL_AGENT_UPGRADES:-}" = yes ]; } ||
+		grep -Eq '^allow=yes' "$consent" 2>/dev/null; then
+		key=""
+		if [ -f "$consent" ]; then key="$(sed -n 's/^publisher_key_file=//p' "$consent" | head -n 1)"; fi
+		if [ -z "$key" ]; then key="${TRSTCTL_AGENT_UPGRADE_KEY:-}"; fi
+		/usr/bin/trstctl-agent upgrade-setup --allow ${key:+--key "$key"} ||
+			echo "trstctl: upgrades are not set up; run: sudo trstctl-agent upgrade-setup --allow" >&2
+	elif [ "$upgrade" = 0 ]; then
+		echo "Upgrades from the control plane are off. To allow signed releases to replace this"
+		echo "agent: sudo trstctl-agent upgrade-setup --allow"
+	fi
+fi
+
 if [ "$upgrade" = 0 ]; then
 	echo "trstctl $kind installed and enabled, not started. Configure $conf, then:"
 	echo "  sudo systemctl start $unit"
+	# Only the control plane with the evaluation database downloads anything.
+	if [ "$kind" != agent ] && ! grep -Eq '^TRSTCTL_POSTGRES_MODE=external' "$conf" 2>/dev/null; then
+		echo "The first start downloads the bundled PostgreSQL (once) and keeps it in /var/cache/$user."
+		echo "Without internet, put the pinned archive in /var/cache/$user/trstctl-pg-bin first: see \"Offline bundled PostgreSQL\" in docs/configuration.md."
+	fi
 fi
 exit 0

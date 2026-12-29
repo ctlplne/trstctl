@@ -27,7 +27,9 @@ real migrations, inserts representative tenant rows, reads
 `SyncAlways`, and reads the committed served live-load resource counters. The live
 artifact is valid only when it carries component counters for the control plane,
 signer, PostgreSQL, and JetStream. The capacity rows above use these measured units
-with 30 days of event retention and a 1.35x headroom multiplier.
+with 30 days of events and a 1.35x headroom multiplier. The event log keeps every event
+for good, so the JetStream column is also about how much each further 30 days add
+([Room for the event log](operations.md#room-for-the-event-log)).
 
 | Artifact ID | Unit | Measured value | Measurement source | Why it matters |
 | --- | --- | ---: | --- | --- |
@@ -94,6 +96,52 @@ Move from `CAP-MEDIUM` to `CAP-LARGE` when any of these becomes true:
 - The served live-load `peak` phase misses any p99, max-latency, or throughput SLO.
 - Signer CPU is the limiting resource while control-plane API workers still have
   headroom. The signer scales separately by design.
+
+## One Tenant With Many Endpoints
+
+How long an operator waits depends on the size of one tenant. How the parts of the
+product behave there:
+
+- **The scheduler.** The search for certificates to renew, to warn about and to verify
+  takes time in proportion to the number of endpoints: about 50 ms for 20,000 of them. A
+  test in the store package fails when one of these queries grows faster than the fleet.
+- **The console.** Its counts and charts come from the server, which counts every
+  certificate. Lists are read one page at a time. The renewal plan lists the 500
+  certificates that expire first and counts all of them.
+- **The API.** Lists have pages of up to 100 rows, and of up to 1,000 rows for identities,
+  agents, owners and issuers, which scripts and pickers read to the end. The reports that
+  are not paged (`/api/v1/risk/credentials`, `/api/v1/risk/contextual-priorities`,
+  `/api/v1/nhi/inventory` and `/api/v1/ownership/attribution`) take a `limit`. Their
+  counts cover every row whatever the limit is. Each request counts against
+  [the tenant's rate limit](configuration.md#rate-limiting), so prefer a larger page to more of them.
+- **The network.** Answers of more than 64 KiB are compressed for a client that accepts
+  gzip, except those of the routes that return secrets.
+
+### Read-Model Snapshots
+
+Every five minutes the leader saves the read model, so that a rebuild of it replays only
+the events since then. A tenant's snapshot is one JSON document in PostgreSQL, and
+PostgreSQL ends such a document at 256 MB. A tenant with more than about 30,000 to 50,000
+certificate records, renewed and expired ones included, does not fit. trstctl then writes
+no snapshots, says so in its log, sets `trstctl_read_model_snapshot_too_large` to 1 and
+tries again once a day.
+
+Nothing is lost by that. PostgreSQL keeps the read model itself, so neither a restart nor
+a failover needs a snapshot, and a backup of PostgreSQL contains the rows. Only a rebuild
+takes longer: it replays the whole event log, at about 9,000 events a second in the
+measured profile above. Plan the
+[recovery time](disaster-recovery.md) of a large installation with that number.
+
+Where snapshots fit but take long, they come less often than
+`TRSTCTL_HA_SNAPSHOT_INTERVAL` says: the pause after one is at least 50 times as long as
+the capture, because a capture holds back other updates of the read model.
+
+## What An Agent Needs
+
+An agent that reports a host or a Kubernetes cluster stays near 10 MiB of memory. One that
+installs certificates (`--relay-claim`) keeps the sandbox for its deployment jobs ready and
+uses 120 to 180 MiB; plan 256 MiB for it. Between reports and jobs an agent uses no
+noticeable processor time. The network carries one short report every 30 seconds.
 
 ## Artifact Contract
 

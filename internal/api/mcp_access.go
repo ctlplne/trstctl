@@ -15,19 +15,37 @@ import (
 // permissions and report partial coverage when unavailable.
 func mcpNativePermissions(name string) []authz.Permission {
 	switch name {
-	case "query_credentials", "get_blast_radius", "explain_incident", "compliance_status":
+	case "query_credentials":
+		return []authz.Permission{authz.IdentitiesRead}
+	case "get_blast_radius":
+		// The graph holds who has which token, session and lease: access:read data.
+		return []authz.Permission{authz.GraphRead, authz.AccessRead}
+	case "explain_incident":
+		return []authz.Permission{authz.GraphRead, authz.AccessRead, authz.AuditRead}
+	case "compliance_status":
 		return []authz.Permission{authz.GraphRead}
 	case "posture_findings":
 		return []authz.Permission{authz.NHIRead}
 	case "weak_key_exposure", "distrust_exposure", "assurance_record", "revocation_status":
 		return []authz.Permission{authz.CertsRead}
 	case "crypto_inventory":
-		return []authz.Permission{authz.RiskRead}
+		return []authz.Permission{authz.RiskRead, authz.DiscoveryRead}
 	case "issue_certificate", "rotate_certificate":
 		return []authz.Permission{authz.CertsIssue, authz.IdentitiesWrite}
 	default:
 		return nil
 	}
+}
+
+// mcpTransitionReview is the review of an identity's lifecycle transition, the route that
+// the certificate write tools enter.
+func (a *API) mcpTransitionReview(p authz.Principal) (*mcpReview, error) {
+	for _, tool := range mcpRESTTools(a.routes()) {
+		if tool.OperationID == "transitionIdentity" {
+			return &mcpReview{route: tool, subject: p.Subject, tenant: p.TenantID}, nil
+		}
+	}
+	return nil, errStatus(http.StatusServiceUnavailable, "independent review is unavailable")
 }
 
 // mcpVisibleTools filters the catalog at the current caller's scope. Descriptions
@@ -67,6 +85,9 @@ func (a *API) mcpVisibleTools(r *http.Request, p authz.Principal, srv *mcpserver
 		if write && p.Delegated && p.RunID == "" {
 			continue
 		}
+		if name == "crypto_inventory" && a.cbom == nil {
+			continue
+		}
 		perms := mcpNativePermissions(name)
 		scoped := false
 		if tool, ok := srv.RESTTool(name); ok {
@@ -84,6 +105,11 @@ func (a *API) mcpVisibleTools(r *http.Request, p authz.Principal, srv *mcpserver
 				scoped = true
 			default:
 				continue
+			}
+			for _, extra := range rt.alsoRequires {
+				if extra.tenantRequired {
+					perms = append(perms, extra.Permission)
+				}
 			}
 		}
 		show := scoped || len(perms) > 0
@@ -118,11 +144,15 @@ func (a *API) requireMCPNativeAccess(w http.ResponseWriter, r *http.Request, p a
 	for _, perm := range perms {
 		if !p.Can(perm, target) {
 			w.Header().Set("X-Trstctl-Audit-Status", a.denialAudit.record(r, p, perm))
-			a.writeProblem(w, deniedRoutePermission(perm))
+			if a.auditMCPDenial(w, r, p, name, "forbidden") {
+				a.writeProblem(w, deniedRoutePermission(perm))
+			}
 			return false
 		}
 		if err := a.checkABAC(r.Context(), r, p, perm, target); err != nil {
-			a.writeError(w, err)
+			if a.auditMCPDenial(w, r, p, name, "policy") {
+				a.writeError(w, err)
+			}
 			return false
 		}
 	}
@@ -130,7 +160,7 @@ func (a *API) requireMCPNativeAccess(w http.ResponseWriter, r *http.Request, p a
 }
 
 func (a *API) mcpToolOptions(routes []route) []mcpserver.Option {
-	opts := []mcpserver.Option{mcpserver.WithRESTTools(mcpRESTTools(routes), a.ai.be.MCPWriteTools), mcpserver.WithEvidenceTools(mcpEvidenceTools)}
+	opts := []mcpserver.Option{mcpserver.WithRESTTools(mcpRESTTools(routes), a.ai.be.MCPWriteTools), mcpserver.WithEvidenceTools(mcpEvidenceTools())}
 	if a.ai.be.MCPWriteTools {
 		opts = append(opts, mcpserver.WithWriteTools())
 	}

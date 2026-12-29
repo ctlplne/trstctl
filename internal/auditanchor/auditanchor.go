@@ -98,12 +98,16 @@ func AnchorHead(ctx context.Context, ts Timestamper, chainHead string) (Anchor, 
 		// as evidence about something.
 		return Anchor{Kind: KindNone, Detail: "the chain is empty, so there is no head to anchor"}, nil
 	}
+	unconfigured := Anchor{Kind: KindNone, ChainHead: chainHead,
+		Detail: "no timestamp authority is configured, so this head rests on this system's " +
+			"own record of when it was written"}
 	if ts == nil {
-		return Anchor{Kind: KindNone, ChainHead: chainHead,
-			Detail: "no timestamp authority is configured, so this head rests on this system's " +
-				"own record of when it was written"}, ErrNoTimestamper
+		return unconfigured, ErrNoTimestamper
 	}
 	tok, err := ts.Timestamp(ctx, headImprint(chainHead))
+	if errors.Is(err, ErrNoTimestamper) {
+		return unconfigured, err
+	}
 	if err != nil {
 		return Anchor{Kind: KindNone, ChainHead: chainHead,
 				Detail: "the timestamp authority did not answer, so this export is unanchored"},

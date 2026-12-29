@@ -285,5 +285,5 @@ func (b *backend) get(ctx context.Context, url string, out any) error {
 }
 
 func apiError(status int, _ []byte) error {
-	return fmt.Errorf("venafi: api error %d", status)
+	return ca.WithStatus(status, fmt.Errorf("venafi: api error %d", status))
 }

@@ -6,6 +6,7 @@
 package caevent
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -31,13 +32,28 @@ const (
 	// EventCACertificateInventoryRecovered gives a historical PKI-secret leaf
 	// the inventory row its v1/v2 mint never projected (A111). It is not a
 	// mint: the original event stays the issuance authority.
-	EventCACertificateInventoryRecovered      = "ca.certificate.inventory_recovered"
+	EventCACertificateInventoryRecovered = "ca.certificate.inventory_recovered"
+	// EventCACertificateTakenBack records again a certificate that one of the
+	// installation's CAs signed and that the inventory no longer knew, for
+	// example after a restore from an older backup.
+	EventCACertificateTakenBack               = "ca.certificate.taken_back"
 	CAAuthorityCreatedEventSchemaVersion      = 2
 	CAIssuedCertificateEvidenceSchemaVersion  = 2
 	CASecretInventorySchemaVersion            = 3
 	CAEndEntityInventorySchemaVersion         = 3
 	CAEndEntityApprovedInventorySchemaVersion = 4
 )
+
+// SignedIntermediateKeepsCertificate reports a ca.intermediate_csr.issued record that
+// keeps the public CA certificate signed for a key held outside trstctl. Older records
+// keep only its subject, serial and the digest of the request. The certificate is an
+// optional field: the last release reads the record and skips it.
+func SignedIntermediateKeepsCertificate(data []byte) bool {
+	var signed struct {
+		CertificateDER []byte `json:"certificate_der"`
+	}
+	return json.Unmarshal(data, &signed) == nil && len(signed.CertificateDER) > 0
+}
 
 // ManagedLeafInventoryVersion recognizes both inventory-bearing managed-leaf
 // shapes. The approved shape adds one-use issuance authority to the same public

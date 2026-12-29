@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +31,7 @@ import (
 	"trstctl.com/trstctl/internal/connector/elasticsearch"
 	"trstctl.com/trstctl/internal/connector/envoy"
 	"trstctl.com/trstctl/internal/connector/f5"
+	"trstctl.com/trstctl/internal/connector/files"
 	"trstctl.com/trstctl/internal/connector/fortigate"
 	"trstctl.com/trstctl/internal/connector/gcpcm"
 	"trstctl.com/trstctl/internal/connector/haproxy"
@@ -55,6 +57,9 @@ type Target struct {
 
 	CertPath   string `json:"cert_path,omitempty"`
 	KeyPath    string `json:"key_path,omitempty"`
+	ChainPath  string `json:"chain_path,omitempty"`
+	BundlePath string `json:"bundle_path,omitempty"`
+	TestAction string `json:"test_action,omitempty"`
 	CRTPath    string `json:"crt_path,omitempty"`
 	ConfigPath string `json:"config_path,omitempty"`
 
@@ -74,32 +79,38 @@ type Target struct {
 	Format              string `json:"format,omitempty"`
 	ReloadAction        string `json:"reload_action,omitempty"`
 
-	Endpoint         string `json:"endpoint,omitempty"`
-	SecretName       string `json:"secret_name,omitempty"`
-	Username         string `json:"username,omitempty"`
-	PasswordRef      string `json:"password_ref,omitempty"`
-	TokenRef         string `json:"token_ref,omitempty"`
-	APIKeyRef        string `json:"api_key_ref,omitempty"`
-	ObjectName       string `json:"object_name,omitempty"`
-	ClientSSLProfile string `json:"client_ssl_profile,omitempty"`
-	FileLocation     string `json:"file_location,omitempty"`
-	BindTo           string `json:"bind_to,omitempty"`
-	SSLTLSProfile    string `json:"ssl_tls_profile,omitempty"`
-	CommitAdmin      string `json:"commit_admin,omitempty"`
+	Endpoint          string `json:"endpoint,omitempty"`
+	SecretName        string `json:"secret_name,omitempty"`
+	Username          string `json:"username,omitempty"`
+	PasswordRef       string `json:"password_ref,omitempty"`
+	TokenRef          string `json:"token_ref,omitempty"`
+	APIKeyRef         string `json:"api_key_ref,omitempty"`
+	ObjectName        string `json:"object_name,omitempty"`
+	ClientSSLProfile  string `json:"client_ssl_profile,omitempty"`
+	CertKeyChainName  string `json:"cert_key_chain_name,omitempty"`
+	ConfigurationSave string `json:"configuration_save,omitempty"`
+	FileLocation      string `json:"file_location,omitempty"`
+	CSRCountry        string `json:"csr_country,omitempty"`
+	CSRState          string `json:"csr_state,omitempty"`
+	CSROrganization   string `json:"csr_organization,omitempty"`
+	BindTo            string `json:"bind_to,omitempty"`
+	SSLTLSProfile     string `json:"ssl_tls_profile,omitempty"`
+	CommitAdmin       string `json:"commit_admin,omitempty"`
 	// NodeHostname and CertificateRoles select the cisco connector's ISE mode
 	// (A122): role-bound, fingerprint-named system certificates.
 	NodeHostname     string   `json:"node_hostname,omitempty"`
 	CertificateRoles []string `json:"certificate_roles,omitempty"`
 
-	Region             string `json:"region,omitempty"`
-	AccessKeyID        string `json:"access_key_id,omitempty"`
-	SecretAccessKeyRef string `json:"secret_access_key_ref,omitempty"`
-	SessionTokenRef    string `json:"session_token_ref,omitempty"`
-	Project            string `json:"project,omitempty"`
-	Location           string `json:"location,omitempty"`
-	BearerTokenRef     string `json:"bearer_token_ref,omitempty"`
-	APIVersion         string `json:"api_version,omitempty"`
-	PollInterval       string `json:"poll_interval,omitempty"`
+	Region              string `json:"region,omitempty"`
+	AccessKeyID         string `json:"access_key_id,omitempty"`
+	SecretAccessKeyRef  string `json:"secret_access_key_ref,omitempty"`
+	SessionTokenRef     string `json:"session_token_ref,omitempty"`
+	Project             string `json:"project,omitempty"`
+	Location            string `json:"location,omitempty"`
+	BearerTokenRef      string `json:"bearer_token_ref,omitempty"`
+	OAuthCredentialsRef string `json:"oauth_credentials_ref,omitempty"`
+	APIVersion          string `json:"api_version,omitempty"`
+	PollInterval        string `json:"poll_interval,omitempty"`
 	// CertificateMapEntry ("map/entry") makes gcp-certificate-manager deploys
 	// fingerprint-named and bound, which is what makes the target
 	// rollback-capable (A58).
@@ -131,44 +142,98 @@ func fields(names ...string) map[string]bool {
 
 // targetFields is each family's closed schema.
 var targetFields = map[string]map[string]bool{
-	"nginx":                   fields("profile", "cert_path", "key_path"),
-	"apache":                  fields("profile", "cert_path", "key_path"),
-	"caddy":                   fields("profile", "cert_path", "key_path"),
-	"iis":                     fields("profile", "binding", "store", "app_id", "import_dir"),
-	"haproxy":                 fields("profile", "crt_path", "config_path"),
-	"postfix":                 fields("profile", "postfix_cert_path", "postfix_key_path", "dovecot_cert_path", "dovecot_key_path"),
-	"traefik":                 fields("profile", "cert_path", "key_path"),
-	"java-keystore":           fields("profile", "keystore_path", "keystore_password_ref", "alias", "format", "reload_action"),
-	"postgresql":              fields("profile", "cert_path", "key_path"),
-	"mysql":                   fields("profile", "cert_path", "key_path"),
-	"rabbitmq":                fields("profile", "cert_path", "key_path"),
-	"elasticsearch":           fields("profile", "cert_path", "key_path"),
-	"tomcat":                  fields("profile", "cert_path", "key_path"),
-	"envoy":                   fields("endpoint", "secret_name", "vantage", "token_ref"),
-	"a10":                     fields("endpoint", "username", "password_ref"),
-	"f5":                      fields("endpoint", "client_ssl_profile", "object_name", "username", "password_ref"),
-	"netscaler":               fields("endpoint", "username", "password_ref", "file_location"),
+	"nginx":         fields("profile", "cert_path", "key_path"),
+	"apache":        fields("profile", "cert_path", "key_path"),
+	"caddy":         fields("profile", "cert_path", "key_path"),
+	"iis":           fields("profile", "binding", "store", "app_id", "import_dir"),
+	"haproxy":       fields("profile", "crt_path", "config_path"),
+	"postfix":       fields("profile", "postfix_cert_path", "postfix_key_path", "dovecot_cert_path", "dovecot_key_path"),
+	"traefik":       fields("profile", "cert_path", "key_path"),
+	"java-keystore": fields("profile", "keystore_path", "keystore_password_ref", "alias", "format", "reload_action"),
+	"postgresql":    fields("profile", "cert_path", "key_path"),
+	"mysql":         fields("profile", "cert_path", "key_path"),
+	"rabbitmq":      fields("profile", "cert_path", "key_path"),
+	"elasticsearch": fields("profile", "cert_path", "key_path"),
+	"tomcat":        fields("profile", "cert_path", "key_path"),
+	"files":         fields("profile", "cert_path", "key_path", "chain_path", "bundle_path", "test_action", "reload_action"),
+	"envoy":         fields("endpoint", "secret_name", "vantage", "token_ref"),
+	"a10":           fields("endpoint", "username", "password_ref", "configuration_save"),
+	"f5": fields("endpoint", "client_ssl_profile", "cert_key_chain_name", "configuration_save", "object_name", "username", "password_ref",
+		// A destination whose keys are made in the device's HSM.
+		connector.SettingKeyStorage, connector.SettingHSMVendor, connector.SettingHSMPartition, connector.SettingHSMKey,
+		connector.SettingHSMDeviceGroup, connector.SettingHSMOverlapDays, connector.SettingHSMDeviceCommands),
+	"netscaler": fields("endpoint", "username", "password_ref", "file_location", "configuration_save",
+		"csr_country", "csr_state", "csr_organization"),
 	"kemp":                    fields("endpoint", "token_ref"),
 	"cisco":                   fields("endpoint", "username", "password_ref", "node_hostname", "certificate_roles"),
 	"fortigate":               fields("endpoint", "token_ref"),
 	"paloalto":                fields("endpoint", "api_key_ref"),
 	"aws-acm":                 fields("endpoint", "region", "access_key_id", "secret_access_key_ref", "session_token_ref", "listener_arn", "elb_endpoint"),
-	"azure-keyvault":          fields("endpoint", "bearer_token_ref", "api_version"),
-	"gcp-certificate-manager": fields("endpoint", "project", "location", "bearer_token_ref", "poll_interval", "certificate_map_entry"),
+	"azure-keyvault":          fields("endpoint", "bearer_token_ref", "oauth_credentials_ref", "api_version"),
+	"gcp-certificate-manager": fields("endpoint", "project", "location", "bearer_token_ref", "oauth_credentials_ref", "poll_interval", "certificate_map_entry"),
+}
+
+// platformFields are the keys trstctl itself reads from any target, whichever
+// connector delivers to it: the listener it checks after a deploy, how strictly,
+// the private ranges that check may reach, where an observer sees the endpoint,
+// and the remote object's name (connector.RouteConfigKeys). The connector has no
+// use for them, so DecodeTarget passes over them.
+var platformFields = fields(append(connector.RouteConfigKeys(),
+	"verify_address", "verify_server_name", "verify_protocol", "verify_private_egress_cidrs", "strict_chain", "observed_addresses")...)
+
+// assignmentFields say which agent carries a target's work. The control plane
+// never honors them, so DecodeTarget refuses them; a saved target may hold them.
+var assignmentFields = fields("executor", "required_agent_id", "required_agent_role")
+
+// UnknownField returns the first key of config that neither family's connector
+// nor trstctl reads, with the keys the connector takes. It answers for the
+// families the control plane can carry itself, whose schema is closed.
+func UnknownField(family string, config map[string]any) (field string, accepted []string) {
+	allowed := targetFields[family]
+	if allowed == nil || !connector.ControlPlaneCarriesNatively(family) {
+		return "", nil
+	}
+	for name := range config {
+		if !allowed[name] && !platformFields[name] && !assignmentFields[name] && (field == "" || name < field) {
+			field = name
+		}
+	}
+	if field == "" {
+		return "", nil
+	}
+	for name := range allowed {
+		accepted = append(accepted, name)
+	}
+	slices.Sort(accepted)
+	return field, accepted
 }
 
 // DecodeTarget decodes and validates family's closed target schema: a field
-// another family uses, or an unknown field, is refused.
+// another family uses, or an unknown field, is refused. Every refusal is a
+// connector.TargetConfigError.
 func DecodeTarget(family string, raw json.RawMessage) (Target, error) {
+	target, err := decodeTarget(family, raw)
+	return target, connector.RefuseTargetConfig(err)
+}
+
+func decodeTarget(family string, raw json.RawMessage) (Target, error) {
 	var object map[string]json.RawMessage
 	if len(raw) == 0 || json.Unmarshal(raw, &object) != nil || object == nil {
 		return Target{}, fmt.Errorf("connector: %s target_config must be a JSON object", family)
 	}
 	allowed := targetFields[family]
 	for field := range object {
+		if allowed != nil && platformFields[field] {
+			delete(object, field)
+			continue
+		}
 		if !allowed[field] {
 			return Target{}, fmt.Errorf("connector: %s target_config field %q is not allowed", family, field)
 		}
+	}
+	raw, err := json.Marshal(object)
+	if err != nil {
+		return Target{}, fmt.Errorf("connector: encode %s target_config: %w", family, err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -247,7 +312,23 @@ func validateSecondaryURL(field, raw string) error {
 	return nil
 }
 
+func validateSavePolicy(name, policy string) error {
+	if policy == "" {
+		return nil
+	}
+	if (name != "f5" && name != "netscaler" && name != "a10") || (policy != "manual" && policy != "exclusive_device") {
+		return fmt.Errorf("connector: configuration_save must be manual or exclusive_device on f5, netscaler or a10")
+	}
+	return nil
+}
+
 func validateTarget(name string, target Target) error {
+	if err := validateCloudAuthorization(name, target); err != nil {
+		return err
+	}
+	if err := validateSavePolicy(name, target.ConfigurationSave); err != nil {
+		return err
+	}
 	require := func(values ...string) bool {
 		for _, value := range values {
 			if strings.TrimSpace(value) == "" {
@@ -260,6 +341,13 @@ func validateTarget(name string, target Target) error {
 	case "nginx", "apache", "caddy", "traefik", "postgresql", "mysql", "rabbitmq", "elasticsearch", "tomcat":
 		if !require(target.Profile, target.CertPath, target.KeyPath) {
 			return fmt.Errorf("connector: %s requires profile, cert_path, and key_path", name)
+		}
+	case "files":
+		if !require(target.Profile) {
+			return fmt.Errorf("connector: files requires profile")
+		}
+		if err := filesConnector(target).Validate(); err != nil {
+			return err
 		}
 	case "iis":
 		if !require(target.Profile, target.Binding, target.ImportDir) {
@@ -306,6 +394,9 @@ func validateTarget(name string, target Target) error {
 		if !require(target.Endpoint, target.ClientSSLProfile, target.Username, target.PasswordRef) {
 			return fmt.Errorf("connector: f5 requires endpoint, client_ssl_profile, username, and password_ref")
 		}
+		if err := f5.ValidateCertKeyChainName(target.CertKeyChainName); err != nil {
+			return err
+		}
 		if err := validateSecondaryURL("f5 peer_endpoint", target.PeerEndpoint); err != nil {
 			return err
 		}
@@ -335,12 +426,12 @@ func validateTarget(name string, target Target) error {
 			return fmt.Errorf("connector: aws-acm elb_endpoint needs a listener_arn")
 		}
 	case "azure-keyvault":
-		if !require(target.Endpoint, target.BearerTokenRef) {
-			return fmt.Errorf("connector: azure-keyvault requires endpoint and bearer_token_ref")
+		if target.OAuthCredentialsRef == "" && !require(target.Endpoint, target.BearerTokenRef) {
+			return fmt.Errorf("connector: azure-keyvault requires endpoint and bearer_token_ref or oauth_credentials_ref")
 		}
 	case "gcp-certificate-manager":
-		if !require(target.Endpoint, target.Project, target.Location, target.BearerTokenRef) {
-			return fmt.Errorf("connector: gcp-certificate-manager requires endpoint/project/location/bearer_token_ref")
+		if target.OAuthCredentialsRef == "" && !require(target.Endpoint, target.Project, target.Location, target.BearerTokenRef) {
+			return fmt.Errorf("connector: gcp-certificate-manager requires endpoint/project/location and bearer_token_ref or oauth_credentials_ref")
 		}
 		if _, err := gcpcm.ParseCertificateMapEntry(target.CertificateMapEntry); err != nil {
 			return err
@@ -360,6 +451,12 @@ type Require func(ref, label string) ([]byte, error)
 // credential material the connector owns; the caller runs them, with the
 // connector's own Close if it has one, when the attempt ends.
 func Build(family string, target Target, require Require) (connector.Connector, []interface{ Destroy() }, error) {
+	if err := validateCloudAuthorization(family, target); err != nil {
+		return nil, nil, err
+	}
+	if err := validateSavePolicy(family, target.ConfigurationSave); err != nil {
+		return nil, nil, err
+	}
 	if built, ok := buildLocal(family, target); ok {
 		return built, nil, nil
 	}
@@ -381,6 +478,9 @@ func Build(family string, target Target, require Require) (connector.Connector, 
 		}
 		return java, nil, nil
 	case "aws-acm", "azure-keyvault", "gcp-certificate-manager":
+		if target.OAuthCredentialsRef != "" {
+			return buildRenewable(family, target, require)
+		}
 		return buildCloud(family, target, require)
 	}
 	built, err := buildAppliance(family, target, require)
@@ -440,8 +540,15 @@ func buildLocal(family string, target Target) (connector.Connector, bool) {
 		return elasticsearch.New(target.CertPath, target.KeyPath), true
 	case "tomcat":
 		return tomcat.New(target.CertPath, target.KeyPath), true
+	case "files":
+		return filesConnector(target), true
 	}
 	return nil, false
+}
+
+func filesConnector(target Target) *files.Connector {
+	return files.New(files.Paths{Cert: target.CertPath, Key: target.KeyPath, Chain: target.ChainPath, Bundle: target.BundlePath},
+		files.WithTestAction(target.TestAction), files.WithReloadAction(target.ReloadAction))
 }
 
 // credential resolves one reference, naming the credential in its error.
@@ -473,13 +580,23 @@ func buildAppliance(family string, target Target, require Require) (connector.Co
 		if err != nil {
 			return nil, err
 		}
-		return a10.New(target.Endpoint, target.Username, password), nil
+		options := []a10.Option{}
+		if target.ConfigurationSave == "exclusive_device" {
+			options = append(options, a10.WithExclusiveDeviceSave())
+		}
+		return a10.New(target.Endpoint, target.Username, password, options...), nil
 	case "f5":
+		if err := f5.ValidateCertKeyChainName(target.CertKeyChainName); err != nil {
+			return nil, err
+		}
 		password, err := credential(require, target.PasswordRef, "f5 password")
 		if err != nil {
 			return nil, err
 		}
-		options := []f5.Option{f5.WithBasicAuthBytes(target.Username, password)}
+		options := []f5.Option{f5.WithBasicAuthBytes(target.Username, password), f5.WithCertKeyChainName(target.CertKeyChainName)}
+		if target.ConfigurationSave == "exclusive_device" {
+			options = append(options, f5.WithExclusiveDeviceSave())
+		}
 		if target.ObjectName != "" {
 			options = append(options, f5.WithName(target.ObjectName))
 		}
@@ -489,7 +606,10 @@ func buildAppliance(family string, target Target, require Require) (connector.Co
 		}
 		// HA pair: the standby shares the synced admin credential (E1), and
 		// both peers must converge.
-		peerOptions := []f5.Option{f5.WithBasicAuthBytes(target.Username, password)}
+		peerOptions := []f5.Option{f5.WithBasicAuthBytes(target.Username, password), f5.WithCertKeyChainName(target.CertKeyChainName)}
+		if target.ConfigurationSave == "exclusive_device" {
+			peerOptions = append(peerOptions, f5.WithExclusiveDeviceSave())
+		}
 		peerName := target.ObjectName
 		if target.PeerObjectName != "" {
 			peerName = target.PeerObjectName
@@ -504,9 +624,15 @@ func buildAppliance(family string, target Target, require Require) (connector.Co
 			return nil, err
 		}
 		options := []netscaler.Option{}
+		if target.ConfigurationSave == "exclusive_device" {
+			options = append(options, netscaler.WithExclusiveDeviceSave())
+		}
 		if target.FileLocation != "" {
 			options = append(options, netscaler.WithFileLocation(target.FileLocation))
 		}
+		options = append(options, netscaler.WithRequestSubject(netscaler.Subject{
+			Country: target.CSRCountry, State: target.CSRState, Organization: target.CSROrganization,
+		}))
 		return netscaler.New(target.Endpoint, target.Username, password, options...), nil
 	case "kemp":
 		token, err := credential(require, target.TokenRef, "kemp token")

@@ -151,6 +151,9 @@ func TestServedLifecycleAutomationPlanListsDueWorkWithoutTenantLeakage(t *testin
 		plan.Items[0].RenewalSource != "unverified_delivery" || len(plan.Items[0].Blockers) == 0 {
 		t.Fatalf("HTTP plan hid a failed destination or offered it for renewal: %+v", plan)
 	}
+	if advice := strings.Join(plan.Items[0].Blockers, " "); !strings.Contains(advice, "Retry delivery") || strings.Contains(advice, "retry the renewal") {
+		t.Fatalf("a failed listener check should direct the operator to the existing delivery: %q", advice)
+	}
 	if queued, err := h.srv.runLifecycleOnceAt(t.Context(), cert.ValidityAnchor.Add(21*24*time.Hour)); err != nil || queued != 0 {
 		t.Fatalf("scheduler renewed an unverified destination: queued=%d err=%v", queued, err)
 	}

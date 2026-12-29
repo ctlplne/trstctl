@@ -45,8 +45,9 @@ func (refusingDiagnosticADCS) Issue(context.Context, ca.IssueRequest) (ca.Certif
 	}
 }
 
-// The served listener retains EST's exact diagnostic while leaving an
-// unauthenticated SCEP request out of tenant device evidence.
+// The served listener retains EST's exact diagnostic. An unknown SCEP challenge
+// leaves one shared row and a denial record, and no device evidence: the sender
+// proved nothing about the device it names.
 func TestServedEnrollmentDiagnosticsRequireVerifiedDeviceIdentity(t *testing.T) {
 	intuneCfg, _ := servedSCEPIntuneChallenge(t, "unused-valid-device")
 	h := newOperatingServedHarness(t, config.Protocols{
@@ -104,8 +105,8 @@ func TestServedEnrollmentDiagnosticsRequireVerifiedDeviceIdentity(t *testing.T) 
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Items) != 1 {
-		t.Fatalf("served diagnostics = %+v, want one EST refusal", got.Items)
+	if len(got.Items) != 2 {
+		t.Fatalf("served diagnostics = %+v, want the EST refusal and one shared SCEP challenge row", got.Items)
 	}
 	byProtocol := map[string]api.EnrollmentDiagnostic{}
 	for _, item := range got.Items {
@@ -116,9 +117,15 @@ func TestServedEnrollmentDiagnosticsRequireVerifiedDeviceIdentity(t *testing.T) 
 		estDiagnostic.EndpointRef == "" || estDiagnostic.VerificationAddress != "" {
 		t.Fatalf("served EST evidence = %+v, want exact operation/principal/refused listener and no guessed deployment", estDiagnostic)
 	}
-	if h.hasEvent(t, "protocol.scep.request.observed") || h.hasEvent(t, "protocol.scep.issuance.observed") ||
-		h.hasEvent(t, "protocol.scep.enroll") || h.hasEvent(t, "mdm.intune_scep_challenge") {
-		t.Fatal("unverified SCEP request entered tenant event history")
+	scepRow := byProtocol["scep"]
+	if scepRow.Cause != string(enrollmentdiag.CauseChallengeRejected) || scepRow.OperationRef != "scep:challenge" || scepRow.IdentityRef != "" {
+		t.Fatalf("served SCEP row = %+v, want the shared challenge row without a device identity", scepRow)
+	}
+	if h.hasEvent(t, "protocol.scep.request.observed") || h.hasEvent(t, "protocol.scep.issuance.observed") {
+		t.Fatal("an unverified SCEP request entered the tenant's device attempt history")
+	}
+	if !h.hasEvent(t, "protocol.scep.enroll") || !h.hasEvent(t, "mdm.intune_scep_challenge") {
+		t.Fatal("the refused challenge left no audit decision and no challenge decision event")
 	}
 	status, body = secretsReq(t, h, http.MethodGet, "/api/v1/enrollment/diagnostics/support-addendum", readToken, nil)
 	if status != http.StatusOK {
@@ -133,8 +140,8 @@ func TestServedEnrollmentDiagnosticsRequireVerifiedDeviceIdentity(t *testing.T) 
 	if err := json.Unmarshal(body, &addendum); err != nil {
 		t.Fatal(err)
 	}
-	if len(addendum.Rows) != 1 || addendum.SchemaVersion != 1 {
-		t.Fatalf("diagnostic support addendum = %+v, want one typed aggregate row", addendum)
+	if len(addendum.Rows) != 2 || addendum.SchemaVersion != 1 {
+		t.Fatalf("diagnostic support addendum = %+v, want one typed aggregate row per protocol", addendum)
 	}
 }
 

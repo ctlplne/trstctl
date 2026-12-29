@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
@@ -44,22 +45,15 @@ func TestServedKubernetesDecoyOnKindQ6O2(t *testing.T) {
 	registerServedTenant(t, h, "q6o2-kind")
 	operator := seedServedAPIToken(t, ctx, h.store, h.tenant, "decoy-planter", []string{"secrets:write"})
 	webhook := seedServedAPIToken(t, ctx, h.store, h.tenant, "system:apiserver-audit", []string{"decoys:events.report"})
-	const cluster, clusterName = "q6o2-kind", "trstctl-build-q6o2"
+	const cluster = "q6o2-kind"
 
-	code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/secrets/honeytokens/kubernetes", operator, "q6o2-kind-register",
-		map[string]any{"cluster": cluster, "namespace": "ci", "service_account": "ci-deployer", "name": "ci deployer token", "placement": "ci namespace"})
-	if code != http.StatusCreated {
-		t.Fatalf("register: %d %s", code, body)
-	}
-	var registered struct {
-		ID          string `json:"id"`
-		Manifest    string `json:"manifest"`
-		AuditPolicy string `json:"audit_policy"`
-	}
-	if err := json.Unmarshal(body, &registered); err != nil {
+	// Boot from the operator's policy example. During startup an API server
+	// can list Secrets across the whole cluster. That should still alert for
+	// any live decoy, so install the webhook before registering this one.
+	example, err := os.ReadFile("../../docs/examples/kubernetes-decoy-audit-rules.yaml")
+	if err != nil {
 		t.Fatal(err)
 	}
-
 	work := t.TempDir()
 	audit := filepath.Join(work, "audit")
 	if err := os.MkdirAll(audit, 0o755); err != nil { // #nosec G301 -- the kind node reads the lab's audit configuration
@@ -73,7 +67,7 @@ func TestServedKubernetesDecoyOnKindQ6O2(t *testing.T) {
 	}
 	// The registration's rules, then nothing else: the cluster's own policy
 	// would keep its rules after these.
-	rules := strings.Join(strings.Split(strings.TrimSpace(registered.AuditPolicy), "\n")[1:], "\n")
+	rules := strings.Join(strings.Split(strings.TrimSpace(string(example)), "\n")[1:], "\n")
 	write(filepath.Join(audit, "policy.yaml"), "apiVersion: audit.k8s.io/v1\nkind: Policy\nomitStages: [\"RequestReceived\"]\nrules:\n"+rules+"\n- level: None\n", 0o644)
 	// The API server reaches the served control plane through a TLS
 	// pass-through that keeps what it sent: the path, whether a bearer came
@@ -144,7 +138,7 @@ nodes:
         readOnly: true
         pathType: Directory
 `, 0o644)
-	run := func(stdin string, name string, args ...string) (string, error) {
+	runIn := func(ctx context.Context, stdin string, name string, args ...string) (string, error) {
 		cmd := exec.CommandContext(ctx, name, args...) // #nosec G204 G702 -- kind and kubectl with the lab's own arguments (CWE-78)
 		var out bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &out
@@ -154,13 +148,24 @@ nodes:
 		err := cmd.Run()
 		return out.String(), err
 	}
-	_, _ = run("", "kind", "delete", "cluster", "--name", clusterName)
-	t.Cleanup(func() { _ = exec.Command("kind", "delete", "cluster", "--name", clusterName).Run() }) // #nosec G204 -- the lab's own cluster (CWE-78)
+	run := func(stdin string, name string, args ...string) (string, error) {
+		return runIn(ctx, stdin, name, args...)
+	}
+	// A concurrent operator may own a cluster with the old fixed lab name.
+	// Only clean up the unique name after our own successful creation.
+	clusterName := "trstctl-q6o2-" + crypto.SHA256Hex([]byte(work))[:16]
 	admin := filepath.Join(work, "admin.kubeconfig")
 	if out, err := run("", "kind", "create", "cluster", "--name", clusterName, "--image", image, "--config", filepath.Join(work, "kind.yaml"),
 		"--kubeconfig", admin, "--wait", "180s"); err != nil {
 		t.Fatalf("create the kind cluster: %v\n%s", err, out)
 	}
+	t.Cleanup(func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer stop()
+		if _, err := runIn(cleanup, "", "kind", "delete", "cluster", "--name", clusterName, "--kubeconfig", admin); err != nil {
+			t.Errorf("remove owned kind cluster %s: %v", clusterName, err)
+		}
+	})
 	kubectl := func(stdin string, args ...string) string {
 		t.Helper()
 		out, err := run(stdin, "kubectl", append([]string{"--kubeconfig", admin}, args...)...)
@@ -170,6 +175,23 @@ nodes:
 		return out
 	}
 	kubectl("", "create", "namespace", "ci")
+	code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/secrets/honeytokens/kubernetes", operator, "q6o2-kind-register",
+		map[string]any{"cluster": cluster, "namespace": "ci", "service_account": "ci-deployer", "name": "ci deployer token", "placement": "ci namespace"})
+	if code != http.StatusCreated {
+		t.Fatalf("register: %d %s", code, body)
+	}
+	var registered struct {
+		ID          string `json:"id"`
+		Manifest    string `json:"manifest"`
+		AuditPolicy string `json:"audit_policy"`
+	}
+	if err := json.Unmarshal(body, &registered); err != nil {
+		t.Fatal(err)
+	}
+
+	if registered.AuditPolicy != string(example) {
+		t.Fatal("the returned audit rules differ from the installed example")
+	}
 	kubectl(registered.Manifest, "apply", "-f", "-")
 
 	alerts := func() []string {
@@ -268,8 +290,13 @@ current-context: default
 	seenMu.Lock()
 	answered := strings.Join(seen, "\n")
 	seenMu.Unlock()
-	if !strings.Contains(answered, "bearer=true -> 200") || strings.Contains(answered, "bearer=false") {
-		t.Fatalf("the API server's webhook requests:\n%s\nwant each with its bearer, answered 200", answered)
+	if answered == "" {
+		t.Fatal("the cluster sent no audit requests")
+	}
+	for _, answer := range strings.Split(answered, "\n") {
+		if answer != "POST /api/v1/secrets/honeytokens/kubernetes/clusters/"+cluster+"/audit-events bearer=true -> 200" {
+			t.Fatalf("the API server's webhook requests:\n%s\nwant each with its bearer, answered 200", answered)
+		}
 	}
 	decoy, err := h.store.GetHoneyToken(ctx, h.tenant, registered.ID)
 	if err != nil || decoy.State != "triggered" || !strings.HasPrefix(decoy.TriggerSubject, "kubernetes-admin from ") || decoy.Readers != 2 {

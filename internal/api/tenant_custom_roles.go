@@ -27,6 +27,8 @@ import (
 type tenantCustomRoleRequest struct {
 	Description string   `json:"description"`
 	Permissions []string `json:"permissions"`
+	// Reason says why, where a second person decides a change that lets the holders decide.
+	Reason string `json:"reason,omitempty"`
 }
 
 // resolveRoles returns the roles the names grant in the tenant.
@@ -99,6 +101,10 @@ func (a *API) defineTenantCustomRole(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, errWithStatus(http.StatusBadRequest, err)
 		}
 		if err := requireHeldPermissions(ctx, tenantID, req.Permissions, "define"); err != nil {
+			return 0, nil, err
+		}
+		ctx, err := a.decideRoleRedefinition(ctx, tenantID, changeRequester(ctx), r.Header.Get("Idempotency-Key"), name, req.Permissions, req.Reason)
+		if err != nil {
 			return 0, nil, err
 		}
 		role, err := a.defineTenantCustomRoleGuarded(ctx, tenantID, projections.TenantCustomRoleUpserted{

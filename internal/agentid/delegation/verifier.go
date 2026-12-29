@@ -179,7 +179,7 @@ func (t *TrustStore) AnchorForTenant(tenantID, keyID string) (RootAnchor, bool) 
 }
 
 // Config constructs the gate with its dependencies so it is testable with software
-// crypto + fakes and wireable in cmd/trstctl-signer/ee_attach.go. Every dependency is
+// crypto + fakes and wireable in cmd/trstctl-signer/attach_families.go. Every dependency is
 // an interface or a value the caller supplies; the gate reaches out to nothing global.
 type Config struct {
 	// SignerID names this signer in signed refusals (non-secret).
@@ -264,7 +264,7 @@ type Gate struct {
 }
 
 // Compile-time assertion that Gate satisfies the core seam interface, so the attach
-// line in cmd/trstctl-signer/ee_attach.go type-checks.
+// line in cmd/trstctl-signer/attach_families.go type-checks.
 var _ signing.IssuanceGate = (*Gate)(nil)
 
 // Gate construction errors.
@@ -322,7 +322,7 @@ type verifyResult struct {
 func (g *Gate) VerifyIssuancePreconditions(_ context.Context, req signing.IssuancePreconditions) (signing.IssuanceDecision, error) {
 	// Free single-hop path: a request that asserts NO delegation preconditions, NO
 	// attestation, and NO agent-stack subject is the ungated single-hop issuance the
-	// control plane owns (license/policy gating is AGID-07, not the signer's). It is
+	// control plane owns (policy gating is AGID-07, not the signer's). It is
 	// approved with an empty binding so the signer's own key-op path mints it, exactly
 	// as the 04a placeholder did -- the 04b verifier ENGAGES only when delegation
 	// preconditions, attestation, or an agent-stack subject are actually present. This
@@ -601,7 +601,7 @@ func (g *Gate) verifyChain(tenantID string, chain []RecordEnvelope, now time.Tim
 		if i == 0 {
 			anchor, ok := g.cfg.Roots.AnchorForTenant(tenantID, rec.DelegatorKey.ID)
 			if !ok {
-				return refusal(CheckRootAnchor, 0, "root delegator key id is not a held anchor")
+				return refusal(CheckRootAnchor, 0, fmt.Sprintf("its root key %q is not a registered root anchor", rec.DelegatorKey.ID))
 			}
 			if !bytesEqual(anchor.PublicDER, env.DelegatorPublicDER) {
 				return refusal(CheckRootAnchor, 0, "root delegator key does not match the held anchor")
@@ -611,10 +611,10 @@ func (g *Gate) verifyChain(tenantID string, chain []RecordEnvelope, now time.Tim
 
 		// Validity: this hop's validity window must contain now (non-expiry / not-yet).
 		if !withinNow(rec.Validity, now) {
-			return refusal(CheckExpiry, i, "hop validity window does not contain the issuance time")
+			return refusal(CheckExpiry, i, "this delegation has ended or has not started")
 		}
 		if !withinNow(rec.Authority.Validity, now) {
-			return refusal(CheckExpiry, i, "conferred authority validity does not contain the issuance time")
+			return refusal(CheckExpiry, i, "the grant of this delegation has ended or has not started")
 		}
 
 		// Depth accounting: a child must have strictly less remaining depth than its
@@ -646,7 +646,7 @@ func (g *Gate) verifyChain(tenantID string, chain []RecordEnvelope, now time.Tim
 			return refusal(CheckRevocation, i, "revocation reader error")
 		}
 		if revoked {
-			return refusal(CheckRevocation, i, "hop is revoked")
+			return refusal(CheckRevocation, i, "this delegation was withdrawn")
 		}
 		// A newly signed descendant may not have a projection row yet. Check both
 		// identities in the signed hop so a revoked delegator cannot mint a new
@@ -658,7 +658,7 @@ func (g *Gate) verifyChain(tenantID string, chain []RecordEnvelope, now time.Tim
 					return refusal(CheckRevocation, i, "subject revocation reader error")
 				}
 				if revoked {
-					return refusal(CheckRevocation, i, "hop subject is revoked")
+					return refusal(CheckRevocation, i, fmt.Sprintf("%q was withdrawn", subjectID))
 				}
 			}
 		}
@@ -668,7 +668,7 @@ func (g *Gate) verifyChain(tenantID string, chain []RecordEnvelope, now time.Tim
 				return refusal(CheckRevocation, i, "delegator key revocation reader error")
 			}
 			if revoked {
-				return refusal(CheckRevocation, i, "delegator key is revoked")
+				return refusal(CheckRevocation, i, "the delegator's key was withdrawn")
 			}
 		}
 
@@ -678,8 +678,8 @@ func (g *Gate) verifyChain(tenantID string, chain []RecordEnvelope, now time.Tim
 }
 
 // verifyNarrowing re-checks the AGID-01 comparator monotonicity INSIDE the signer: each
-// hop's authority must be no broader than its parent's (child ⊑ parent). ANY widening in
-// ANY dimension is refused, naming the widening hop (INV-A2 enforcement half). This is
+// hop's authority must be no broader than its parent's (child ⊑ parent), and must keep an
+// audience that its parent names. ANY widening in ANY dimension is refused, naming the widening hop (INV-A2 enforcement half). This is
 // the property the card requires re-checked in the signer, not merely trusted from the
 // caller.
 func (g *Gate) verifyNarrowing(chain []RecordEnvelope) verifyResult {
@@ -687,8 +687,11 @@ func (g *Gate) verifyNarrowing(chain []RecordEnvelope) verifyResult {
 	for i := 1; i < len(chain); i++ {
 		child := chain[i].Record.Authority
 		parent := chain[i-1].Record.Authority
-		if !WithinParent(child, parent, reg) {
-			return refusal(CheckNarrowing, i, "hop widens authority beyond its parent")
+		if extra := Widening(child, parent, reg); extra != "" {
+			return refusal(CheckNarrowing, i, fmt.Sprintf("it asks for %s, which hop %d does not hold", extra, i))
+		}
+		if DropsAudience(child, parent) {
+			return refusal(CheckNarrowing, i, fmt.Sprintf("it leaves out the audience that hop %d names: name one or more of the same audiences", i))
 		}
 	}
 	return verifyResult{}

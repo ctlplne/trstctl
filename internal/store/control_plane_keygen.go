@@ -100,14 +100,21 @@ func (s *Store) ApplyControlPlaneKeygenSetTx(ctx context.Context, tx pgx.Tx, p C
 	return err
 }
 
+const controlPlaneKeygenSQL = `SELECT tenant_id::text, enabled, source, reason, set_by, set_at, evidence
+			FROM tenant_control_plane_keygen WHERE tenant_id = $1`
+
+// ControlPlaneKeygenRead is the question that ControlPlaneKeygenFor asks (WithUpcomingReads).
+func ControlPlaneKeygenRead(tenantID string) TenantRead {
+	return TenantRead{sql: controlPlaneKeygenSQL, args: []any{tenantID}}
+}
+
 // ControlPlaneKeygenFor reads the tenant's decision; found=false means the
 // tenant predates the switch and has not been decided yet (it keeps the
 // behavior it had: control-plane key generation allowed).
 func (s *Store) ControlPlaneKeygenFor(ctx context.Context, tenantID string) (ControlPlaneKeygenPolicy, bool, error) {
 	var out ControlPlaneKeygenPolicy
 	found := false
-	err := s.tenantQueryRow(ctx, tenantID, `SELECT tenant_id::text, enabled, source, reason, set_by, set_at, evidence
-			FROM tenant_control_plane_keygen WHERE tenant_id = $1`, []any{tenantID}, func(row pgx.Row) error {
+	err := s.tenantQueryRow(ctx, tenantID, controlPlaneKeygenSQL, []any{tenantID}, func(row pgx.Row) error {
 		var evidence []byte
 		err := row.Scan(&out.TenantID, &out.Enabled, &out.Source, &out.Reason, &out.SetBy, &out.SetAt, &evidence)
 		if errors.Is(err, pgx.ErrNoRows) {

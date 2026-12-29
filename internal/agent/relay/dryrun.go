@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"trstctl.com/trstctl/internal/connector"
 )
 
 // Dry-run: find out whether a deploy would work, without doing one (epic D5).
@@ -23,11 +25,9 @@ import (
 // had passed. This is the test.
 //
 // Zero writes is a structural property here, not a promise. A dry-run NEVER
-// calls connector.Run — it does not construct the connector's deploy path at
-// all. What it does is resolve everything a deploy would need and probe the
-// endpoint with a read-only request, then describe what a real deploy would
-// change. A connector's Deploy method is the only code that mutates a target,
-// and it is not on this path.
+// calls connector.Run. After the base reachability probe, it asks the connector
+// for a provider preview or reads its existing binding. Appliance authentication
+// can open a session. No deployment, configuration write or commit is allowed.
 
 // PlanStepStatus is the outcome of one dry-run step.
 type PlanStepStatus string
@@ -61,9 +61,12 @@ type Plan struct {
 	// mutation that could not happen would read as a plan rather than as a
 	// failure.
 	WouldMutate []string `json:"would_mutate,omitempty"`
-	// Ready is true when a real deploy would proceed. It is the single answer
-	// the console shows; the steps are why.
+	// Ready confirms that the checks in Steps passed. It cannot guarantee
+	// permission to change configuration or a future deployment result.
 	Ready bool `json:"ready"`
+	// KeyStorage is where the device says the key in use lives, for a family
+	// that tells.
+	KeyStorage *connector.KeyReading `json:"key_storage,omitempty"`
 }
 
 // dryRunProbeTimeout bounds the reachability check. A dry-run is an interactive
@@ -119,7 +122,8 @@ func DryRun(ctx context.Context, client *http.Client, intent DeployIntent, mater
 
 	// Credential resolution, using the SAME require semantics the executor uses,
 	// so a dry-run cannot pass on a credential set a deploy would reject.
-	if _, err := buildRelayConnector(intent.Connector, target, material); err != nil {
+	built, err := buildRelayConnector(intent.Connector, target, material)
+	if err != nil {
 		plan.Steps = append(plan.Steps, PlanStep{
 			Name: "credentials", Status: StepFailed,
 			// The error names which reference is missing, never a value.
@@ -132,6 +136,14 @@ func DryRun(ctx context.Context, client *http.Client, intent DeployIntent, mater
 		Detail: "every credential this connector needs was redeemed for this attempt",
 	})
 
+	defer closeBuilt(built, nil)
+	// Keep authenticated probes on the exact transport and destination. A
+	// redirect must never carry the appliance API key to another endpoint.
+	if client != nil {
+		probeClient := *client
+		probeClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &probeClient
+	}
 	// Reachability. A read-only request: the endpoint either answers or it does
 	// not, and either answer is information. A non-2xx response is NOT a failure
 	// — appliance management APIs routinely return 401 or 404 on a bare GET to
@@ -143,12 +155,128 @@ func DryRun(ctx context.Context, client *http.Client, intent DeployIntent, mater
 		return plan, nil
 	}
 
+	// A response from the base URL proves only reachability. Require the
+	// configured account to perform a specific read through the same sandbox.
+	checkCtx, cancel := context.WithTimeout(ctx, dryRunProbeTimeout)
+	defer cancel()
+	detail, effects, key, err := checkTargetAccess(checkCtx, client, built, intent, target)
+	if err != nil {
+		plan.Steps = append(plan.Steps, PlanStep{Name: "target-access", Status: StepFailed, Detail: err.Error()})
+		return plan, nil
+	}
+	plan.Steps = append(plan.Steps, PlanStep{Name: "target-access", Status: StepOK, Detail: detail})
+	if intent.NeedsApplianceHSM || connector.KeysInHSM(intent.TargetConfig) {
+		plan.KeyStorage = key
+		previewHSM(checkCtx, client, intent, target, material, &plan)
+		return plan, nil
+	}
+	if connector.KeyStorageFamily(intent.Connector) {
+		step := checkKeyStorage(checkCtx, client, built, intent, target, key, &plan)
+		plan.Steps = append(plan.Steps, step)
+		if step.Status == StepFailed {
+			return plan, nil
+		}
+	}
 	plan.Ready = true
-	plan.WouldMutate = wouldMutate(intent.Connector, target)
+	plan.WouldMutate = effects
 	return plan, nil
 }
 
-// probeEndpoint performs the one network call a dry-run makes. GET, no body, no
+// checkKeyStorage reads where the key in use lives, so that a key in hardware is
+// known before anything is planned for it.
+func checkKeyStorage(ctx context.Context, client *http.Client, built connector.Connector, intent DeployIntent, target TargetConfig, key *connector.KeyReading, plan *Plan) PlanStep {
+	step := PlanStep{Name: "key-storage", Status: StepOK}
+	// A provider preview does not read the key, so it is read now.
+	if key == nil {
+		current, err := connector.RunReadback(ctx, built, connector.NewHTTPOps(client), readbackName(intent, target))
+		if err != nil || current.Key == nil {
+			step.Status, step.Detail = StepFailed, "where the key in use lives could not be read"
+			return step
+		}
+		key = current.Key
+	}
+	plan.KeyStorage = key
+	switch {
+	case connector.CheckKeyStorage(*key, intent.SoftwareKeyAllowed) != nil:
+		step.Status, step.Detail = StepFailed, key.Words()
+	case key.Storage == connector.KeyUnknown:
+		step.Detail = "the device does not tell where the key in use lives; an administrator allowed a software key for this destination"
+	case key.Storage == connector.KeyNone:
+		step.Detail = "no key is bound, so none would be replaced"
+	default:
+		step.Detail = "the key in use is a software key"
+	}
+	return step
+}
+
+// readbackName is what a readback of this destination asks the device about.
+func readbackName(intent DeployIntent, target TargetConfig) string {
+	if intent.Connector == "f5" && strings.TrimSpace(target.ClientSSLProfile) != "" {
+		return strings.TrimSpace(target.ClientSSLProfile)
+	}
+	return intent.Target
+}
+
+// checkTargetAccess returns only closed diagnostics. Never put a remote
+// response, URL error or credential in the signed test receipt.
+func checkTargetAccess(ctx context.Context, client *http.Client, built connector.Connector, intent DeployIntent, target TargetConfig) (string, []string, *connector.KeyReading, error) {
+	if client == nil || requireApplianceHTTPS(target) != nil {
+		return "", nil, nil, errors.New("authenticated access needs a trusted HTTPS endpoint")
+	}
+	ops := connector.NewHTTPOps(client)
+	if _, ok := built.(connector.Previewer); ok {
+		preview, err := connector.RunPreview(ctx, built, ops, intent.Target)
+		if err != nil && intent.Connector == "netscaler" {
+			if errors.Is(err, connector.ErrSaveBlocked) {
+				return "", nil, nil, errors.New("check for pending changes and nsconfig read permission before saving")
+			}
+			return "", nil, nil, errors.New("check NetScaler credentials, certkey and virtual server binding")
+		}
+		if err != nil {
+			return "", nil, nil, errors.New("the provider read failed. Check the endpoint, credential lifetime and read permission")
+		}
+		return preview.Detail, preview.WouldMutate, nil, nil
+	}
+	name := intent.Target
+	if intent.Connector == "f5" {
+		name = strings.TrimSpace(target.ClientSSLProfile)
+		if name == "" {
+			return "", nil, nil, errors.New("name the Client SSL profile to check")
+		}
+	}
+	current, err := connector.RunReadback(ctx, built, ops, name)
+	if errors.Is(err, connector.ErrReadbackNotConfigured) || errors.Is(err, connector.ErrReadbackUnsupported) {
+		return "", nil, nil, errors.New("this target has no configured read-only check. Configure the binding before relying on a connection test")
+	}
+	if err != nil {
+		if intent.Connector == "f5" {
+			return "", nil, nil, errors.New("the management read failed. Check credentials, read permission and the Client SSL profile. Set cert_key_chain_name to one existing server slot on a shared profile")
+		}
+		return "", nil, nil, errors.New("the management read failed. Check the credentials, read permission and target binding")
+	}
+	if current.ObjectName == "" {
+		return "", nil, nil, errors.New("the configured target was not found. Check the object name and read permission")
+	}
+	if !current.Bound {
+		switch intent.Connector {
+		case "cisco":
+			return "", nil, nil, errors.New("check that one certificate holds all requested roles on the ISE node before replacing it")
+		case "fortigate":
+			return "", nil, nil, errors.New("check the existing FortiGate certificate for the selected administrator or SSL-VPN setting before replacing it")
+		}
+		return "", nil, nil, errors.New("verify the existing service binding on every device before replacing the certificate")
+	}
+	return "The management account read the configured target. Write access and live traffic still need verification.", wouldMutate(intent.Connector, target), current.Key, nil
+}
+
+func configurationSavePlan(target TargetConfig) string {
+	if target.ConfigurationSave == "exclusive_device" {
+		return "request a device-wide configuration save after binding verification. Exclude other administrators for the whole change"
+	}
+	return "review pending changes and save the configuration manually before reboot"
+}
+
+// probeEndpoint checks transport reachability. GET, no body, no
 // state: the request cannot change anything on the target even if the target
 // wanted it to.
 func probeEndpoint(ctx context.Context, client *http.Client, endpoint string) PlanStep {
@@ -224,10 +352,13 @@ func wouldMutate(connectorName string, target TargetConfig) []string {
 		if profile == "" {
 			profile = "the configured client-SSL profile"
 		}
+		if target.CertKeyChainName != "" {
+			profile += " slot " + target.CertKeyChainName
+		}
 		steps := []string{
 			"upload the certificate and key to /mgmt/shared/file-transfer as " + object,
 			"create or replace the sys crypto cert and key objects for " + object,
-			"point client-SSL profile " + profile + " at the new certificate",
+			"point client-SSL profile " + profile + " at the new certificate", configurationSavePlan(target),
 		}
 		if peer := strings.TrimSpace(target.PeerEndpoint); peer != "" {
 			// HA pair (E1): the same three changes happen on the standby too,
@@ -244,12 +375,12 @@ func wouldMutate(connectorName string, target TargetConfig) []string {
 		}
 		return []string{
 			"upload the certificate and key into " + location,
-			"update the sslcertkey binding for " + object,
+			"update the sslcertkey binding for " + object, configurationSavePlan(target),
 		}
 	case "a10":
 		return []string{
 			"upload the certificate and key to the device's certificate store",
-			"rebind " + object + " to the new certificate",
+			"rebind " + object + " to the new certificate", configurationSavePlan(target),
 		}
 	case "cisco":
 		if node := strings.TrimSpace(target.NodeHostname); node != "" {
@@ -262,9 +393,45 @@ func wouldMutate(connectorName string, target TargetConfig) []string {
 	case "kemp":
 		return []string{"replace the certificate on virtual service " + object}
 	case "fortigate":
-		return []string{"import the certificate as " + object + " and rebind the SSL profile"}
+		switch strings.TrimSpace(target.BindTo) {
+		case "admin":
+			return []string{"import a fingerprint-named certificate and key", "set admin-server-cert on the FortiGate administration interface"}
+		case "ssl-vpn":
+			return []string{"import a fingerprint-named certificate and key", "set servercert on the FortiGate SSL-VPN portal"}
+		}
+		return []string{"import the certificate and key as " + object + " without changing a service binding"}
 	case "paloalto":
-		return []string{"import the certificate as " + object + " and commit the candidate configuration"}
+		if rule := strings.TrimSpace(target.InspectionRule); rule != "" && target.Manager == "panorama" {
+			return []string{
+				"check the rule " + rule + " of device group " + target.DeviceGroup + " on Panorama and each firewall of the group, and change nothing",
+				"import the new certificate and key into the template and add the certificate to the rule beside the old one",
+				"commit only the changes of " + target.CommitAdmin + " on Panorama and push them to exactly those firewalls",
+				"ask each firewall whether its active configuration holds the certificate",
+				"after the server has the new certificate, look for it in the firewalls' decryption logs",
+				"after the overlap, take the old certificate out of the rule, commit and push again",
+			}
+		} else if rule != "" && target.PeerEndpoint != "" {
+			return []string{
+				"check the rule " + rule + " on both members of the pair and their synchronization, and change nothing",
+				"import the new certificate and key and add the certificate to the rule beside the old one, on the active member",
+				"commit only the changes of " + target.CommitAdmin + " and ask each member whether its active configuration holds the certificate",
+				"after the server has the new certificate, look for it in the decryption logs",
+				"after the overlap, take the old certificate out of the rule and commit again",
+			}
+		} else if rule != "" {
+			return []string{
+				"check the rule " + rule + ", its log settings, locks and uncommitted changes, and change nothing",
+				"import the new certificate and key and add the certificate to the rule " + rule + " beside the old one",
+				"commit only the changes of " + target.CommitAdmin + " and read the active configuration",
+				"after the server has the new certificate, look for it in the decryption log",
+				"after the overlap, take the old certificate out of the rule and commit again",
+			}
+		}
+		if target.SSLTLSProfile == "" {
+			return []string{"import the certificate as " + object + " and leave it staged for an operator commit"}
+		}
+		return []string{"import a fingerprint-named certificate and update shared profile " + target.SSLTLSProfile,
+			"request a partial commit of changes by " + target.CommitAdmin + ", wait for the job and check the active profile"}
 	default:
 		return []string{"replace the certificate bound to " + object}
 	}

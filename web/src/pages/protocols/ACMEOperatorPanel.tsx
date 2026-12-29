@@ -212,6 +212,7 @@ export function ACMEOperatorPanel() {
               </ul>
             </section>
           ) : null}
+          {plan.private_network_validation === false ? <p className="text-caption text-muted-foreground">{t("protocols.acmePlan.publicOnlyLimit")}</p> : null}
           {plan.warnings.length > 0 ? (
             <details className="text-sm">
               <summary className="cursor-pointer font-medium">{t("protocols.acmePlan.warnings")}</summary>

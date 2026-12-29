@@ -52,6 +52,10 @@ func TestTomcatReloadRequiresExactAcknowledgementAndNeverFollowsRedirects(t *tes
 			if !handled || (err == nil) != tc.ok || calls != 1 {
 				t.Fatalf("handled=%v err=%v calls=%d", handled, err, calls)
 			}
+			// The agent recognizes a refused password by this status and waits.
+			if tc.status == 401 && !strings.Contains(err.Error(), "HTTP 401") {
+				t.Fatalf("refused password not named: %v", err)
+			}
 			if err != nil && strings.Contains(err.Error(), "credentials-reflected") {
 				t.Fatal("Manager response leaked into error")
 			}

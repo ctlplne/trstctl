@@ -1,3 +1,4 @@
+import { useLifetimeText } from "@/components/issuance/Lifetime";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Eye, Loader2, Share2 } from "lucide-react";
 import { ErrorState } from "@/components/StatePrimitives";
@@ -7,11 +8,24 @@ import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { ApiError, api, type SharePreview, type ShareToken, type ShareValue } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { RevealPanel, SecretApprovalQueue, type SecretApprovalQueueItem } from "./SecretsPageParts";
+import { shareLink, shareTokenFrom } from "./shareLink";
 
 function newShareIdempotencyKey(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return `share-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
+
+// dateStyle and timeStyle cannot be combined with timeZoneName, so the fields are spelled out.
+const shareExpiryOptions: Intl.DateTimeFormatOptions = {
+  dateStyle: undefined,
+  timeStyle: undefined,
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
+};
 
 export default function SecretSharingWorkflow({
   approvalItems,
@@ -20,6 +34,7 @@ export default function SecretSharingWorkflow({
   onApprove,
   onRetryApproval,
   blocked,
+  linkToken = "",
 }: {
   approvalItems: SecretApprovalQueueItem[];
   approvalBusyKey: string | null;
@@ -27,8 +42,11 @@ export default function SecretSharingWorkflow({
   onApprove: (item: SecretApprovalQueueItem) => void;
   onRetryApproval: (item: SecretApprovalQueueItem) => void;
   blocked: boolean;
+  /** The token of the share link that opened this form. */
+  linkToken?: string;
 }) {
-  const { t } = useTranslation();
+  const { t, locale, timeZone } = useTranslation();
+  const lifetimeText = useLifetimeText();
   const [shareValueInput, setShareValueInput] = useState("");
   const [shareTTL, setShareTTL] = useState("300");
   const [sharePreview, setSharePreview] = useState<SharePreview | null>(null);
@@ -40,17 +58,18 @@ export default function SecretSharingWorkflow({
   const [shareBusy, setShareBusy] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
   const [shareToken, setShareToken] = useState<ShareToken | null>(null);
-  const [redeemToken, setRedeemToken] = useState("");
+  const [redeemToken, setRedeemToken] = useState(linkToken);
   const [redeemBusy, setRedeemBusy] = useState(false);
   const [redeemError, setRedeemError] = useState<string | null>(null);
   const [redeemed, setRedeemed] = useState<ShareValue | null>(null);
   const [redeemAmbiguous, setRedeemAmbiguous] = useState(false);
   const redeemRequest = useRef<{ token: string; key: string } | null>(null);
   const shareValueRef = useRef<HTMLInputElement>(null);
+  const redeemTokenRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    shareValueRef.current?.focus();
-  }, []);
+    (linkToken ? redeemTokenRef : shareValueRef).current?.focus();
+  }, [linkToken]);
 
   function invalidateSharePreview() {
     setSharePreview((current) => {
@@ -134,7 +153,7 @@ export default function SecretSharingWorkflow({
     event.preventDefault();
     // Consumption may have committed before a response was lost. Retain the
     // exact request only in memory so a retry can recover that original result.
-    const request = redeemRequest.current ?? { token: redeemToken, key: newShareIdempotencyKey() };
+    const request = redeemRequest.current ?? { token: shareTokenFrom(redeemToken), key: newShareIdempotencyKey() };
     redeemRequest.current = request;
     setRedeemError(null);
     setRedeemed(null);
@@ -216,7 +235,7 @@ export default function SecretSharingWorkflow({
               <dl className="grid gap-2 text-sm sm:grid-cols-2">
                 <div>
                   <dt className="text-muted-foreground">{t("secrets.share.lifetime")}</dt>
-                  <dd className="font-medium">{t("secrets.share.lifetimeValue", { seconds: sharePreview.effective_ttl_seconds })}</dd>
+                  <dd className="font-medium">{lifetimeText(sharePreview.effective_ttl_seconds)}</dd>
                 </div>
                 <div>
                   <dt className="text-muted-foreground">{t("secrets.share.permission")}</dt>
@@ -250,6 +269,7 @@ export default function SecretSharingWorkflow({
           <label className="grid gap-1 text-sm">
             <span className="font-medium">{translateNow("source.share.token.f3310a3b89")}</span>
             <input
+              ref={redeemTokenRef}
               className="rounded-md border border-border bg-background px-3 py-2"
               value={redeemToken}
               onChange={(event) => {
@@ -272,8 +292,8 @@ export default function SecretSharingWorkflow({
         </form>
       </div>
       {shareToken && (
-        <RevealPanel title={translateNow("source.one.time.share.token.20234cd9a0")} onDismiss={() => setShareToken(null)} value={shareToken.token}>
-          {t("secrets.share.tokenGuidance", { expiresAt: formatDate(shareToken.expires_at) })}
+        <RevealPanel title={t("secrets.share.linkTitle")} onDismiss={() => setShareToken(null)} value={shareLink(shareToken.token)}>
+          {t("secrets.share.tokenGuidance", { expiresAt: formatDate(shareToken.expires_at, { locale, timeZone }, shareExpiryOptions) })}
         </RevealPanel>
       )}
       {redeemed && (

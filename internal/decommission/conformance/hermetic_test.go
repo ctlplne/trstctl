@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // HERMETIC-001 - every test under ee/ must resolve its inputs from inside the
@@ -31,6 +33,7 @@ var (
 )
 
 func TestHermetic_EESourcesResolveInputsInsideModule(t *testing.T) {
+	repotree.NeedPaidCode(t)
 	root := moduleRoot(t)
 	eeDir := filepath.Join(root, "ee")
 	err := filepath.WalkDir(eeDir, func(path string, de os.DirEntry, err error) error {

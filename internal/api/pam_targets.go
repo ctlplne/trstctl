@@ -13,10 +13,10 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
-type pamTargetRequest struct {
+// pamTargetSettings is what a registration chooses and a later change may
+// replace. The ID and type name the target and never change.
+type pamTargetSettings struct {
 	AllowPersonalSessions bool     `json:"allow_personal_sessions,omitempty"`
-	ID                    string   `json:"id"`
-	TargetType            string   `json:"target_type"`
 	ProviderID            string   `json:"provider_id,omitempty"`
 	AllowedRoles          []string `json:"allowed_roles,omitempty"`
 	Host                  string   `json:"host,omitempty"`
@@ -35,6 +35,28 @@ type pamTargetRequest struct {
 	Web *accessweb.Route `json:"web,omitempty"`
 }
 
+type pamTargetRequest struct {
+	ID         string `json:"id"`
+	TargetType string `json:"target_type"`
+	pamTargetSettings
+}
+
+type pamTargetUpdateRequest struct {
+	Revision int64 `json:"revision"`
+	pamTargetSettings
+}
+
+func (s pamTargetSettings) target(targetType, id string) PAMTarget {
+	return PAMTarget{
+		AllowPersonalSessions: s.AllowPersonalSessions, ID: strings.TrimSpace(id), TargetType: strings.TrimSpace(targetType),
+		ProviderID: strings.TrimSpace(s.ProviderID), AllowedRoles: s.AllowedRoles,
+		Host: strings.TrimSpace(s.Host), Port: s.Port, Principals: s.Principals,
+		GatewayAgentID: strings.TrimSpace(s.GatewayAgentID), GatewayAddress: strings.TrimSpace(s.GatewayAddress),
+		HostKeyFingerprints: s.HostKeyFingerprints, AccountSecret: strings.TrimSpace(s.AccountSecret),
+		Folder: strings.TrimSpace(s.Folder), Web: s.Web,
+	}
+}
+
 //trstctl:mutation
 func (a *API) registerPAMTarget(w http.ResponseWriter, r *http.Request) {
 	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
@@ -49,22 +71,46 @@ func (a *API) registerPAMTarget(w http.ResponseWriter, r *http.Request) {
 		if principal.Subject == "" {
 			return 0, nil, errStatus(http.StatusUnauthorized, "authenticated registrar required")
 		}
-		if err := a.requirePAMTargetSecretScope(ctx, tenantID, body); err != nil {
+		target := body.target(body.TargetType, body.ID)
+		if err := a.requirePAMTargetSecretScope(ctx, tenantID, target); err != nil {
 			return 0, nil, err
 		}
-		created, err := a.pam.RegisterPAMTarget(ctx, tenantID, principal.Subject, PAMTarget{
-			AllowPersonalSessions: body.AllowPersonalSessions,
-			ID:                    strings.TrimSpace(body.ID), TargetType: strings.TrimSpace(body.TargetType),
-			ProviderID: strings.TrimSpace(body.ProviderID), AllowedRoles: body.AllowedRoles,
-			Host: strings.TrimSpace(body.Host), Port: body.Port, Principals: body.Principals,
-			GatewayAgentID: strings.TrimSpace(body.GatewayAgentID), GatewayAddress: strings.TrimSpace(body.GatewayAddress),
-			HostKeyFingerprints: body.HostKeyFingerprints, AccountSecret: strings.TrimSpace(body.AccountSecret),
-			Folder: strings.TrimSpace(body.Folder), Web: body.Web,
-		})
+		created, err := a.pam.RegisterPAMTarget(ctx, tenantID, principal.Subject, target)
 		if err != nil {
 			return 0, nil, err
 		}
 		return http.StatusCreated, created, nil
+	})
+}
+
+//trstctl:mutation
+func (a *API) updatePAMTarget(w http.ResponseWriter, r *http.Request) {
+	a.mutate(w, r, r.Header.Get("Idempotency-Key"), func(ctx context.Context, tenantID string) (int, any, error) {
+		updater, ok := a.pam.(PAMTargetUpdater)
+		if a.pam == nil || !ok {
+			return 0, nil, ErrPAMUnavailable
+		}
+		var body pamTargetUpdateRequest
+		if err := decodeJSON(r, &body); err != nil {
+			return 0, nil, errWithStatus(http.StatusBadRequest, err)
+		}
+		principal, _ := ctx.Value(principalCtxKey).(authz.Principal)
+		if principal.Subject == "" {
+			return 0, nil, errStatus(http.StatusUnauthorized, "authenticated registrar required")
+		}
+		target := body.target(r.PathValue("target_type"), r.PathValue("id"))
+		target.Revision = body.Revision
+		if err := a.requirePAMTargetSecretScope(ctx, tenantID, target); err != nil {
+			return 0, nil, err
+		}
+		updated, err := updater.UpdatePAMTarget(ctx, tenantID, principal.Subject, r.Header.Get("Idempotency-Key"), target)
+		if errors.Is(err, store.ErrPAMTargetNotFound) {
+			return 0, nil, errStatus(http.StatusNotFound, "PAM target not found")
+		}
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, updated, nil
 	})
 }
 
@@ -73,7 +119,7 @@ func (a *API) registerPAMTarget(w http.ResponseWriter, r *http.Request) {
 // check-outs, so the registrar must be able to read the secret and write the
 // provider where either sits in a restricted environment. Selecting the account
 // is a read of that secret even though this request returns no secret bytes.
-func (a *API) requirePAMTargetSecretScope(ctx context.Context, tenantID string, body pamTargetRequest) error {
+func (a *API) requirePAMTargetSecretScope(ctx context.Context, tenantID string, body PAMTarget) error {
 	if secret := strings.TrimSpace(body.AccountSecret); secret != "" {
 		if err := a.requireSecretReferencesRead(ctx, tenantID, "account_secret", "secret://"+secret); err != nil {
 			return err

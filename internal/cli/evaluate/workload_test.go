@@ -67,7 +67,7 @@ func newLabWorkloadAPI(t *testing.T) *labWorkloadAPI {
 		t.Fatal(err)
 	}
 	t.Cleanup(leaf.Destroy)
-	svid, err := crypto.SignSVID(caDER, ca, leaf.Public().DER, id, 10*time.Minute)
+	svid, err := crypto.SignSVID(caDER, ca, leaf.Public().DER, id, 10*time.Minute, crypto.RevocationPointers{})
 	if err != nil {
 		t.Fatal(err)
 	}

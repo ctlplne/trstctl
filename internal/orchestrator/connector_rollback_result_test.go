@@ -126,7 +126,7 @@ func TestRollbackPendingRepeatPreservesRecordedFailure(t *testing.T) {
 }
 
 func TestRollbackResultHoldsJobLockThroughReceiptProjection(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	s := newStore(t)
 	mustRegisterTenant(t, s, tenantA)

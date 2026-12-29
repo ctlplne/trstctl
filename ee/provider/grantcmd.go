@@ -17,6 +17,8 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/projections"
 	corestore "trstctl.com/trstctl/internal/store"
 )
 
@@ -32,11 +34,13 @@ func RunGrantCommand(ctx context.Context, dsn string, natsConfig config.NATS, ar
 	var (
 		operator   = fs.String("operator", "", "operator reference: signed IdP subject, SCIM userName, or canonical directory id")
 		customer   = fs.String("customer", "", "customer the grant is over: the tenant id, or the customer slug you will provision (its id is derived from the slug and printed)")
-		operations = fs.String("operations", "", "comma-separated operations: read,provision,suspend,resume,offboard,break-glass")
+		operations = fs.String("operations", "", "comma-separated operations: read,provision,suspend,resume,offboard,break-glass,work")
 		grantedBy  = fs.String("granted-by", "", "who issued this grant, recorded for audit")
 		revoke     = fs.Bool("revoke", false, "remove the named grants instead of adding them")
 		expiresAt  = fs.String("expires-at", "", "optional RFC3339 time after which the grant no longer authorizes anything (grants only)")
 		idemKey    = fs.String("idempotency-key", "", "required stable key; identical retry returns the original authority event")
+		reason     = fs.String("reason", "", "why; required for a customer that its own people hold, who read it")
+		dirCheck   = fs.Bool("directory-check", false, "list who holds grants without a matching directory account, and change nothing; run it before you switch SCIM on")
 	)
 	fs.Usage = func() {
 		_, _ = fmt.Fprintf(stderr, "usage: trstctl provider-grant -operator ID -customer TENANT -operations read,suspend\n\n"+
@@ -47,6 +51,14 @@ func RunGrantCommand(ctx context.Context, dsn string, natsConfig config.NATS, ar
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *dirCheck {
+		st, err := corestore.Open(ctx, dsn)
+		if err != nil {
+			return fmt.Errorf("provider-grant: open database: %w", err)
+		}
+		defer st.Close()
+		return printDirectoryCheck(ctx, st, stdout)
 	}
 	if strings.TrimSpace(*operator) == "" || strings.TrimSpace(*customer) == "" {
 		fs.Usage()
@@ -96,7 +108,7 @@ func RunGrantCommand(ctx context.Context, dsn string, natsConfig config.NATS, ar
 		events.WithAppendAdmission(func(admitCtx context.Context, candidate events.Event,
 			publish func(context.Context) (events.Event, error),
 		) (events.Event, error) {
-			if candidate.Type != EventDelegationGranted && candidate.Type != EventDelegationRevoked {
+			if candidate.Type != EventDelegationGranted && candidate.Type != EventDelegationRevoked && candidate.Type != projections.EventProviderHostAction {
 				return events.Event{}, fmt.Errorf("provider-grant: unexpected event type %q", candidate.Type)
 			}
 			var published events.Event
@@ -153,6 +165,13 @@ func RunGrantCommand(ctx context.Context, dsn string, natsConfig config.NATS, ar
 	if *revoke {
 		typ, verb = EventDelegationRevoked, "revoked"
 	}
+	held, err := heldCustomer(ctx, st, customerID)
+	if err != nil {
+		return fmt.Errorf("provider-grant: %w", err)
+	}
+	if held && strings.TrimSpace(*reason) == "" {
+		return errors.New("provider-grant: this customer's own people hold the workspace and read what is done here. Add -reason <why>")
+	}
 	now := time.Now().UTC()
 	canonical, err := runtime.Mutations.Append(ctx, strings.TrimSpace(*idemKey), typ, customerID,
 		AuthorityEvent{Delegations: mutations, EffectiveAt: now,
@@ -168,6 +187,13 @@ func RunGrantCommand(ctx context.Context, dsn string, natsConfig config.NATS, ar
 	operatorID, err = grantResultOperator(canonical)
 	if err != nil {
 		return err
+	}
+	if held {
+		action := projections.ProviderHostAction{Action: projections.HostActionGrant, By: strings.TrimSpace(*grantedBy),
+			Subject: operatorID, Scopes: grantScopes(verb, ops), Reason: strings.TrimSpace(*reason), At: now}
+		if err := recordGrantInCustomer(ctx, st, log, customerID, strings.TrimSpace(*idemKey), action); err != nil {
+			return fmt.Errorf("provider-grant: the grant was made, but the customer could not be told. Run the same command again: %w", err)
+		}
 	}
 	preposition := "to"
 	if *revoke {
@@ -259,4 +285,40 @@ func parseDelegatedOperations(raw string) ([]Operation, error) {
 			"authorizes nothing, and storing one would put a row in the table that reads like access")
 	}
 	return out, nil
+}
+
+// heldCustomer reports whether the customer's own people hold the workspace.
+func heldCustomer(ctx context.Context, st *corestore.Store, customerID string) (bool, error) {
+	customer, err := st.ProviderCustomer(ctx, customerID)
+	if err != nil || !customer {
+		return false, err
+	}
+	return st.TenantClaimed(ctx, customerID)
+}
+
+// grantScopes writes each granted or revoked operation as the customer reads it.
+func grantScopes(verb string, ops []Operation) []string {
+	out := make([]string, 0, len(ops))
+	for _, op := range ops {
+		out = append(out, verb+" "+string(op))
+	}
+	return out
+}
+
+// recordGrantInCustomer puts the host grant into the customer's history, once for a command key,
+// and tells the customer's administrators.
+func recordGrantInCustomer(ctx context.Context, st *corestore.Store, log *events.Log, customerID, key string, action projections.ProviderHostAction) error {
+	event, err := orchestrator.ProviderActionEvent(customerID, action)
+	if err != nil {
+		return err
+	}
+	event.ID = uuid.NewSHA1(providerMutationNamespace, []byte("host-grant\x00"+customerID+"\x00"+key)).String()
+	if _, found, err := log.EventByID(ctx, event.ID); err != nil {
+		return err
+	} else if !found {
+		if _, err := log.Append(ctx, event); err != nil {
+			return err
+		}
+	}
+	return orchestrator.QueueProviderNotice(ctx, st, orchestrator.NewOutbox(st), customerID, "host-grant:"+event.ID, orchestrator.HostActionSentence(action))
 }

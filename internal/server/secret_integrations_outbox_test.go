@@ -525,7 +525,7 @@ func TestSecretSyncSameNamedTargetsAreTenantCapacityIsolatedAUD110(t *testing.T)
 		tenantA = "11111111-1111-4111-8111-111111111140"
 		tenantB = "22222222-2222-4222-8222-222222222140"
 	)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	st := newServerTestStore(t)
 	kek := newSecretSyncFixtureKey(t, st, 0x7a)

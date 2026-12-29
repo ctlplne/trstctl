@@ -139,7 +139,7 @@ func (f int20PCASLeafIssuer) IssuePCASLeaf(ctx context.Context, tenantID, handle
 
 // TestINT20_FullStackPCASUserJourneys is the PCAS release-gate spine from
 // PCAS-WIRING-DESIGN §7: user-facing API requests write tenant-scoped Postgres
-// state, the licensed outbox factory drains real outbox rows, signing/KEM custody
+// state, the outbox factory drains real outbox rows, signing/KEM custody
 // crosses the actual trstctl-signer subprocess over UDS, and scheduled PCAS
 // workers consume embedded JetStream ledger state. Unit tests still cover the deep
 // edge cases; this test proves the mechanisms are wired together as a product path.
@@ -341,7 +341,7 @@ func startINT20StackWithDuplicateWindow(t *testing.T, duplicateWindow time.Durat
 		Store: cs, Log: log, Minter: signer, KEMCustody: signer, FeatureObserver: features.Observe,
 	})
 	if err != nil {
-		t.Fatalf("licensed outbox factory: %v", err)
+		t.Fatalf("outbox factory: %v", err)
 	}
 	// Test-only bridge exercises the API's extension routing over the real
 	// isolated signer. The served hierarchy test separately proves profile,
@@ -1422,7 +1422,7 @@ func startEmbeddedPostgres(t *testing.T) (string, func()) {
 	t.Helper()
 	dir := t.TempDir()
 	port := freeTCPPort(t)
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).
 		Port(port).
 		RuntimePath(filepath.Join(dir, "rt")).

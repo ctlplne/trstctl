@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/caevent"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
@@ -76,6 +77,21 @@ func (r *crlPublicationReplay) observe(e events.Event) error {
 		if issued.CAID != "" {
 			r.sources[crlPublicationKey(e.TenantID, e.ID, issued.CAID)] = crlPublicationSource{
 				tenantID: e.TenantID, caID: issued.CAID, sequence: e.Sequence,
+			}
+		}
+	case EventCAIntermediateCSRIssued:
+		if !caevent.SignedIntermediateKeepsCertificate(e.Data) {
+			return nil
+		}
+		var signed struct {
+			CAID string `json:"ca_id"`
+		}
+		if err := json.Unmarshal(e.Data, &signed); err != nil {
+			return fmt.Errorf("projections: decode CRL signed CA certificate source: %w", err)
+		}
+		if signed.CAID != "" {
+			r.sources[crlPublicationKey(e.TenantID, e.ID, signed.CAID)] = crlPublicationSource{
+				tenantID: e.TenantID, caID: signed.CAID, sequence: e.Sequence,
 			}
 		}
 	case EventEdgeDelegationIssued:

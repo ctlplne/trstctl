@@ -76,7 +76,7 @@ func TestEndpointReplacementServedPreservesSameOwnerAndExternalCA(t *testing.T) 
 		return value
 	}
 	owner := decodeID(create("/api/v1/owners", map[string]any{"kind": "workload", "name": "replacement owner"})["id"])
-	target := decodeID(create("/api/v1/connectors/targets", map[string]any{"name": arn, "connector": "aws-acm", "config": map[string]any{"target": arn, "credential_ref": "secret://connectors/aws-acm/replacement-test"}})["id"])
+	target := decodeID(create("/api/v1/connectors/targets", map[string]any{"name": arn, "connector": "aws-acm", "config": map[string]any{"target": arn, "secret_access_key_ref": "secret://connectors/aws-acm/replacement-test"}})["id"])
 	request := map[string]any{"owner_id": owner, "identity_name": "replace.served.test", "target_id": target,
 		"issuer": map[string]any{"source": "external", "id": "replacement-ca"}, "reason": "first enrollment"}
 	preview := func() map[string]json.RawMessage {

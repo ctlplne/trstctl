@@ -6,6 +6,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+# Lets the agent say under "systemctl status" that it has nothing to do.
+NotifyAccess=main
 User=trstctl-agent
 Group=trstctl-agent
 # The package ships /etc/trstctl-agent/agent.env as a configuration file that
@@ -15,6 +17,9 @@ WorkingDirectory=/var/lib/trstctl-agent
 ExecStart=/usr/bin/trstctl-agent $TRSTCTL_AGENT_ARGS
 Restart=on-failure
 RestartSec=5s
+# 78 means a setting that cannot be read: starting again would be refused again.
+# Every other failure can pass by itself and is tried again.
+RestartPreventExitStatus=78
 UMask=0077
 
 # Hardening. The agent keeps its identity key and certificate under
@@ -25,6 +30,8 @@ UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/var/lib/trstctl-agent
+# Where a signed build is handed to the upgrade guard, once the owner allows it.
+ReadWritePaths=-/var/lib/trstctl-agent-upgrade/inbox
 ProtectHome=read-only
 PrivateTmp=yes
 PrivateDevices=yes

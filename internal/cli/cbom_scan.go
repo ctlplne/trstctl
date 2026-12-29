@@ -80,7 +80,7 @@ func cbomScanImageUsage(w io.Writer) {
 	_, _ = fmt.Fprintln(w, "wrote is a CycloneDX CBOM with crypto in it, and writes it for 'cbom import --source image:<reference>'.")
 	_, _ = fmt.Fprintln(w, "trstctl never downloads the scanner; the arguments after -- go to it unchanged.")
 	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli cbom scan-image --scanner /usr/local/bin/cbomkit-theia --out app.cdx.json -- dir ./rootfs")
-	_, _ = fmt.Fprintln(w, "         trstctl cbom import --source image:registry.example/app:1.4 -f app.cdx.json")
+	_, _ = fmt.Fprintln(w, "         trstctl-cli cbom import --source image:registry.example/app:1.4 -f app.cdx.json")
 }
 
 func runCBOMScanImage(ctx context.Context, args []string, stdout, stderr io.Writer) int {

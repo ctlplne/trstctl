@@ -15,6 +15,7 @@ import (
 	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/notify/tenantchannel"
+	"trstctl.com/trstctl/internal/notify/ticket"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -38,7 +39,7 @@ func (p tenantNotificationEgress) validate(tenantID, endpoint string) error {
 	return nil
 }
 
-func (p tenantNotificationEgress) factory(guard *egress.Guard) notify.ChannelFactory {
+func (p tenantNotificationEgress) factory(guard *egress.Guard, tickets ticket.Ledger) notify.ChannelFactory {
 	return func(row store.NotificationChannel, credential *secret.Buffer, client notify.HTTPDoer) (notify.EphemeralNotifier, error) {
 		if client == nil {
 			if err := p.validate(row.TenantID, row.EndpointURL); err != nil {
@@ -49,7 +50,7 @@ func (p tenantNotificationEgress) factory(guard *egress.Guard) notify.ChannelFac
 			}
 			client = p.client(row.TenantID, guard)
 		}
-		return tenantchannel.Build(row, credential, client)
+		return tenantchannel.Build(row, credential, client, tickets)
 	}
 }
 

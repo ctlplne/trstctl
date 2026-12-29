@@ -56,8 +56,14 @@ type FirstRunSettings struct {
 	// Fingerprint is the server certificate's SHA-256 (hex, colon free); empty
 	// when the server does not use one.
 	Fingerprint string
+	// CertificateFile says that the certificate is the operator's own (server.tls.mode=file),
+	// not the built-in self-signed one.
+	CertificateFile bool
 	// PublicOrigin is server.public_origin: when set, the setup link names it.
 	PublicOrigin string
+	// PublishedPort is server.published_port: the port of the link when people reach
+	// the service by another one than it listens on.
+	PublishedPort string
 	// IsTerminal reports whether stderr is a terminal. Nil means the real check.
 	IsTerminal func() bool
 	// InContainer reports whether the process runs in a container or under an
@@ -76,7 +82,8 @@ func FirstRunSettingsFromConfig(cfg *config.Config) FirstRunSettings {
 		Setup:    cfg.Setup,
 		Eligible: cfg.Setup.FirstRunEnabled() && !cfg.Auth.IdentityProviderConfigured() && strings.TrimSpace(cfg.Server.ManagedOfferingProviderTenantID) == "",
 		BindAddr: cfg.Server.Addr, TLSEnabled: cfg.Server.TLS.Mode != config.TLSDisabled,
-		PublicOrigin: strings.TrimSpace(cfg.Server.PublicOrigin),
+		CertificateFile: cfg.Server.TLS.Mode == config.TLSFile,
+		PublicOrigin:    strings.TrimSpace(cfg.Server.PublicOrigin), PublishedPort: cfg.Server.PublishedPort,
 	}
 }
 
@@ -194,7 +201,7 @@ func (f *firstRunner) Run(ctx context.Context) error {
 				return fmt.Errorf("first run: read install state: %w", err)
 			}
 			if !found {
-				ours, err := f.registeredByFirstRun(ctx, tenantID)
+				ours, err := registeredByFirstRun(ctx, f.log, f.st, tenantID)
 				if err != nil {
 					return err
 				}
@@ -242,8 +249,8 @@ func (f *firstRunner) registerDefaultTenant(ctx context.Context) (string, error)
 // registeredByFirstRun reports whether the tenant's registration event names
 // the first-run actor: the way a restart after a crash between registration
 // and the first secret adopts its own tenant and no one else's.
-func (f *firstRunner) registeredByFirstRun(ctx context.Context, tenantID string) (bool, error) {
-	tenant, err := f.st.GetTenant(ctx, tenantID)
+func registeredByFirstRun(ctx context.Context, log *events.Log, st *store.Store, tenantID string) (bool, error) {
+	tenant, err := st.GetTenant(ctx, tenantID)
 	if err != nil {
 		return false, fmt.Errorf("first run: read tenant: %w", err)
 	}
@@ -251,8 +258,8 @@ func (f *firstRunner) registeredByFirstRun(ctx context.Context, tenantID string)
 		return false, nil
 	}
 	var ours bool
-	err = f.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
-		ev, found, err := f.log.EventAtSequence(readCtx, tenant.EventSeq)
+	err = log.WithHistoryRead(ctx, func(readCtx context.Context) error {
+		ev, found, err := log.EventAtSequence(readCtx, tenant.EventSeq)
 		if err != nil {
 			return err
 		}
@@ -263,36 +270,59 @@ func (f *firstRunner) registeredByFirstRun(ctx context.Context, tenantID string)
 	return ours, err
 }
 
-// Status answers GET /setup/status: only the install's state.
+// Status answers GET /setup/status: only the install's state. An install that was
+// claimed stays claimed when an identity provider is configured later; disabled means
+// that nobody can claim it.
 func (f *firstRunner) Status(ctx context.Context) (string, error) {
-	if !f.settings.Setup.FirstRunEnabled() || !f.settings.Eligible {
-		return SetupStatusDisabled, nil
-	}
 	tenantID, count, err := f.st.SoleTenantID(ctx)
 	if err != nil {
 		return "", err
 	}
+	claimable := f.settings.Setup.FirstRunEnabled() && f.settings.Eligible
 	switch {
-	case count == 0:
+	case count == 0 && claimable:
 		return SetupStatusUnclaimed, nil
 	case count > 1:
+		return f.statusWithSeveralOrganizations(ctx)
+	case count != 1:
 		return SetupStatusDisabled, nil
 	}
 	state, found, err := f.st.InstallStateFor(ctx, tenantID)
 	if err != nil {
 		return "", err
 	}
-	if !found {
-		ours, err := f.registeredByFirstRun(ctx, tenantID)
-		if err != nil || !ours {
-			return SetupStatusDisabled, err
-		}
+	switch {
+	case found && state.State == store.InstallClaimed:
+		return SetupStatusClaimed, nil
+	case !claimable:
+		return SetupStatusDisabled, nil
+	case found:
 		return SetupStatusUnclaimed, nil
 	}
-	if state.State == store.InstallClaimed {
-		return SetupStatusClaimed, nil
+	ours, err := registeredByFirstRun(ctx, f.log, f.st, tenantID)
+	if err != nil || !ours {
+		return SetupStatusDisabled, err
 	}
 	return SetupStatusUnclaimed, nil
+}
+
+// statusWithSeveralOrganizations answers once a second organization exists. An
+// install whose first organization was claimed stays claimed. Nothing else can
+// be claimed any more, so every other state is disabled; the claim route
+// refuses every code while more than one organization exists.
+func (f *firstRunner) statusWithSeveralOrganizations(ctx context.Context) (string, error) {
+	first, found, err := f.st.FirstTenantID(ctx)
+	if err != nil || !found {
+		return SetupStatusDisabled, err
+	}
+	state, found, err := f.st.InstallStateFor(ctx, first)
+	if err != nil {
+		return "", err
+	}
+	if found && state.State == store.InstallClaimed {
+		return SetupStatusClaimed, nil
+	}
+	return SetupStatusDisabled, nil
 }
 
 // issueAndDeliver supersedes any live setup secret, issues a new one and hands
@@ -407,7 +437,27 @@ func (f *firstRunner) buildLink(canonical []byte, expires time.Time) firstrun.Li
 	url = append(url, base...)
 	url = append(url, "/setup#code="...)
 	url = append(url, grouped...)
-	return firstrun.Link{URL: url, ExpiresAt: expires, Fingerprint: f.settings.Fingerprint}
+	return firstrun.Link{URL: url, ExpiresAt: expires, Fingerprint: f.settings.Fingerprint, Note: f.linkNote()}
+}
+
+// linkNote says which part of the link to replace when the service listens on every address
+// of its machine, as it does in a container: it cannot know by which one people reach it.
+// With server.public_origin the link already uses the right one.
+func (f *firstRunner) linkNote() string {
+	if o, err := config.ParsePublicOrigin(f.settings.PublicOrigin); f.settings.PublicOrigin != "" && err == nil && o.Host != "" {
+		return ""
+	}
+	_, port, wildcard := linkHostPort(f.settings.BindAddr)
+	if !wildcard {
+		return ""
+	}
+	otherPort := ", and " + port + " with the port that leads here if it is another one"
+	if f.settings.PublishedPort != "" {
+		otherPort = ""
+	}
+	return "The service listens on " + strings.TrimSpace(f.settings.BindAddr) + " and cannot know the address you reach it by: " +
+		"replace \"localhost\" in the link with this machine's name or address when you open it from another computer" +
+		otherPort + ". Set server.public_origin to get the right link."
 }
 
 // linkBase is the origin the links name: server.public_origin when set, else the
@@ -419,6 +469,9 @@ func (f *firstRunner) linkBase() string {
 		}
 	}
 	host, port, _ := linkHostPort(f.settings.BindAddr)
+	if f.settings.PublishedPort != "" {
+		port = f.settings.PublishedPort
+	}
 	scheme := "https"
 	if !f.settings.TLSEnabled {
 		scheme = "http"
@@ -441,7 +494,6 @@ func linkHostPort(addr string) (host, port string, wildcard bool) {
 }
 
 func (f *firstRunner) printLink(l firstrun.Link) {
-	_, _, wildcard := linkHostPort(f.settings.BindAddr)
 	// Preallocated and wiped through a closure: the buffer never grows, so the
 	// printed link lives in one array that is zeroed when the write is done.
 	b := bytes.NewBuffer(make([]byte, 0, len(l.URL)+2048))
@@ -452,19 +504,27 @@ func (f *firstRunner) printLink(l firstrun.Link) {
 	b.WriteString("\n\n")
 	if l.Fingerprint != "" {
 		b.WriteString("Server certificate SHA-256: " + l.Fingerprint + "\n")
-		b.WriteString("Your browser will warn about the certificate because the built-in certificate is self-signed; that is expected, and you can compare the fingerprint above with the one the browser shows.\n")
+		b.WriteString(certificateNote(f.settings.CertificateFile) + "\n")
 	}
-	if wildcard {
-		b.WriteString("The service listens on " + strings.TrimSpace(f.settings.BindAddr) + "; replace \"localhost\" in the link with this machine's name or address when you open it from another computer.\n")
+	if l.Note != "" {
+		b.WriteString(l.Note + "\n")
 	}
 	b.WriteString("This link is not written to the log. Restarting the service while the install is unclaimed issues a new link.\n\n")
 	_, _ = f.settings.Stderr.Write(b.Bytes())
 }
 
+// certificateNote says which certificate the fingerprint of a setup link names.
+func certificateNote(fromFile bool) string {
+	if fromFile {
+		return "This is the certificate in server.tls.cert_file. Behind a load balancer or proxy, the browser shows that one's certificate instead."
+	}
+	return "Your browser will warn about the certificate because the built-in certificate is self-signed; that is expected, and you can compare the fingerprint above with the one the browser shows."
+}
+
 // readPreseededSecret reads the operator-supplied secret from its file and
 // returns it in canonical form. The raw read is wiped.
 func readPreseededSecret(path string) ([]byte, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- operator-configured setup.secret_file path (CWE-22)
+	raw, err := os.ReadFile(path) // #nosec G304,G703 -- operator-configured setup.secret_file path (CWE-22)
 	if err != nil {
 		return nil, fmt.Errorf("first run: read setup.secret_file: %w", err)
 	}
@@ -508,7 +568,9 @@ func pemFingerprint(chain []byte) (string, error) {
 
 // firstRunSettingsForRun derives first-run settings without opening key files.
 func firstRunSettingsForRun(cfg *config.Config) *FirstRunSettings {
-	if !cfg.Setup.FirstRunEnabled() {
+	// A cluster that imports from a peer takes the peer's organizations; one of
+	// its own would stand beside them.
+	if !cfg.Setup.FirstRunEnabled() || cfg.Federation.Enabled {
 		return nil
 	}
 	s := FirstRunSettingsFromConfig(cfg)

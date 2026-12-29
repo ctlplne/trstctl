@@ -292,6 +292,18 @@ func (s *Store) ListOwnersPage(ctx context.Context, tenantID, afterID string, li
 	return out, err
 }
 
+// OwnerNames returns the names of the given owner records. One that no longer exists is missing.
+func (s *Store) OwnerNames(ctx context.Context, tenantID string, ids []string) (map[string]string, error) {
+	names := make(map[string]string, len(ids))
+	err := s.tenantQuery(ctx, tenantID, `SELECT id::text, name FROM owners WHERE tenant_id = $1 AND id::text = ANY($2::text[])`,
+		[]any{tenantID, ids}, func(rows pgx.Rows) error {
+			var id, name string
+			_, err := pgx.ForEachRow(rows, []any{&id, &name}, func() error { names[id] = name; return nil })
+			return err
+		})
+	return names, err
+}
+
 // ListOwnersByNames resolves only the owner names present in one bounded CMDB
 // page. The old reconcile loaded the first 500 owner UUIDs, so a matching owner
 // at UUID position 501 was permanently invisible no matter how many CMDB pages
@@ -349,30 +361,51 @@ func (s *Store) ListOwnersByNames(ctx context.Context, tenantID string, names []
 	return out, err
 }
 
-// GetOwner loads an owner in its tenant context.
-func (s *Store) GetOwner(ctx context.Context, tenantID, id string) (Owner, error) {
-	var (
-		o    Owner
-		kind string
-	)
-	err := s.tenantQueryRow(ctx, tenantID,
-		`SELECT id::text, tenant_id::text, kind, name, email, created_at,
+const ownerColumns = `id::text, tenant_id::text, kind, name, email, created_at,
 		        coalesce(application_id, ''), coalesce(service, ''),
 		        coalesce(business_unit, ''), coalesce(environment, ''),
 		        escalation_chain, ownership_verified_at,
 		        coalesce(ownership_verified_by, ''), coalesce(ownership_model_digest, ''),
 		        ownership_reattestation_requested_at, ownership_reattestation_requested_for,
 		        coalesce(ownership_source, ''), coalesce(ownership_source_ref, ''),
-		        ownership_source_observed_at
-		   FROM owners WHERE tenant_id = $1 AND id = $2`, []any{tenantID, id},
-		func(row pgx.Row) error {
-			return row.Scan(&o.ID, &o.TenantID, &kind, &o.Name, &o.Email, &o.CreatedAt,
-				&o.ApplicationID, &o.Service, &o.BusinessUnit, &o.Environment,
-				&o.EscalationChain, &o.OwnershipVerifiedAt, &o.OwnershipVerifiedBy, &o.OwnershipModelDigest,
-				&o.OwnershipReattestationRequestedAt, &o.OwnershipReattestationRequestedFor,
-				&o.OwnershipSource, &o.OwnershipSourceRef, &o.OwnershipSourceObservedAt)
-		})
+		        ownership_source_observed_at`
+
+const ownerByIDQuery = `SELECT ` + ownerColumns + `
+		   FROM owners WHERE tenant_id = $1 AND id = $2`
+
+func scanOwnerRecord(row pgx.Row, o *Owner) error {
+	var kind string
+	err := row.Scan(&o.ID, &o.TenantID, &kind, &o.Name, &o.Email, &o.CreatedAt,
+		&o.ApplicationID, &o.Service, &o.BusinessUnit, &o.Environment,
+		&o.EscalationChain, &o.OwnershipVerifiedAt, &o.OwnershipVerifiedBy, &o.OwnershipModelDigest,
+		&o.OwnershipReattestationRequestedAt, &o.OwnershipReattestationRequestedFor,
+		&o.OwnershipSource, &o.OwnershipSourceRef, &o.OwnershipSourceObservedAt)
 	o.Kind = OwnerKind(kind)
+	return err
+}
+
+// OwnerRead is the question that GetOwner asks (WithUpcomingReads).
+func OwnerRead(tenantID, id string) TenantRead {
+	return TenantRead{sql: ownerByIDQuery, args: []any{tenantID, id}}
+}
+
+// GetOwner loads an owner in its tenant context.
+func (s *Store) GetOwner(ctx context.Context, tenantID, id string) (Owner, error) {
+	var o Owner
+	err := s.tenantQueryRow(ctx, tenantID, ownerByIDQuery, []any{tenantID, id}, func(row pgx.Row) error { return scanOwnerRecord(row, &o) })
+	return o, err
+}
+
+// NamesPeople reports whether the record can name a person who answers for it: a user by address,
+// or anybody in the escalation chain. Most records of workloads name nobody.
+func (o Owner) NamesPeople() bool {
+	return o.Kind == OwnerUser || (len(o.EscalationChain) > 0 && string(o.EscalationChain) != "null" && string(o.EscalationChain) != "[]")
+}
+
+// GetOwnerTx reads one owner inside a transaction the caller holds.
+func (s *Store) GetOwnerTx(ctx context.Context, tx pgx.Tx, tenantID, id string) (Owner, error) {
+	var o Owner
+	err := scanOwnerRecord(tx.QueryRow(ctx, ownerByIDQuery, tenantID, id), &o)
 	return o, err
 }
 
@@ -437,6 +470,8 @@ func nullableJSON(v json.RawMessage) any {
 
 // UnownedIdentity is a managed identity with no usable ownership (epic I1).
 type UnownedIdentity struct {
+	OwnerID    string // Only an owner resolved by the tenant-scoped join.
+	CreatedAt  time.Time
 	IdentityID string
 	Name       string
 	Status     string
@@ -478,17 +513,32 @@ func (s *Store) ListUnownedIdentitiesAt(ctx context.Context, tenantID string, no
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
+	return s.ListUnownedPage(ctx, tenantID, now, cadence, OwnershipPage{Limit: limit})
+}
+
+// OwnershipPage positions reads by timestamp and UUID, even if an earlier
+// record was resolved between requests. Limit includes any lookahead row.
+type OwnershipPage struct {
+	Limit   int
+	AfterAt *time.Time
+	AfterID string
+}
+
+func (s *Store) ListUnownedPage(ctx context.Context, tenantID string, now time.Time, cadence time.Duration, p OwnershipPage) ([]UnownedIdentity, error) {
+	if p.Limit < 1 || p.Limit > 501 {
+		return nil, errors.New("invalid unowned page size")
+	}
 	if cadence <= 0 {
 		cadence = DefaultOwnershipAttestationCadence
 	}
 	now = now.UTC()
-	out := make([]UnownedIdentity, 0, 500)
+	out := make([]UnownedIdentity, 0, p.Limit)
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			// LEFT JOIN, so an identity whose owner row is missing entirely
 			// still appears. An INNER JOIN would silently drop exactly the worst
 			// case — an identity pointing at an owner that no longer exists.
-			`SELECT i.id::text, i.name, i.status,
+			`SELECT i.id::text, i.name, i.status, i.created_at, coalesce(o.id::text, ''),
 			        CASE
 			          WHEN o.id IS NULL THEN $2
 			          WHEN coalesce(o.application_id, '') = '' OR coalesce(o.environment, '') = '' THEN $3
@@ -507,17 +557,18 @@ func (s *Store) ListUnownedIdentitiesAt(ctx context.Context, tenantID string, no
 			         OR coalesce(o.ownership_verified_by, '') = ''
 			         OR coalesce(o.ownership_model_digest, '') = ''
 			         OR o.ownership_verified_at + make_interval(secs => $7) <= $6)
+			    AND ($9::timestamptz IS NULL OR (i.created_at,i.id) > ($9, NULLIF($10::text,'')::uuid))
 			  ORDER BY i.created_at, i.id
 			  LIMIT $8`,
 			tenantID, UnownedNoOwner, UnownedIncompleteOwner, UnownedUnattested, UnownedStale,
-			now, int(cadence/time.Second), limit)
+			now, int(cadence/time.Second), p.Limit, p.AfterAt, p.AfterID)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var u UnownedIdentity
-			if err := rows.Scan(&u.IdentityID, &u.Name, &u.Status, &u.Reason); err != nil {
+			if err := rows.Scan(&u.IdentityID, &u.Name, &u.Status, &u.CreatedAt, &u.OwnerID, &u.Reason); err != nil {
 				return err
 			}
 			out = append(out, u)
@@ -532,6 +583,13 @@ func (s *Store) ListOpenOwnershipConflicts(ctx context.Context, tenantID string,
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
+	return s.ListOpenOwnershipConflictsPage(ctx, tenantID, OwnershipPage{Limit: limit})
+}
+
+func (s *Store) ListOpenOwnershipConflictsPage(ctx context.Context, tenantID string, p OwnershipPage) ([]OwnershipConflict, error) {
+	if p.Limit < 1 || p.Limit > 501 {
+		return nil, errors.New("invalid ownership conflict page size")
+	}
 	var out []OwnershipConflict
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
@@ -540,8 +598,9 @@ func (s *Store) ListOpenOwnershipConflicts(ctx context.Context, tenantID string,
 			        incoming_ref, current_attested, detected_at
 			   FROM owner_ownership_conflicts
 			  WHERE tenant_id = $1 AND resolved_at IS NULL
-			  ORDER BY detected_at DESC
-			  LIMIT $2`, tenantID, limit)
+			    AND ($3::timestamptz IS NULL OR (detected_at,id) < ($3, NULLIF($4::text,'')::uuid))
+			  ORDER BY detected_at DESC, id DESC
+			  LIMIT $2`, tenantID, p.Limit, p.AfterAt, p.AfterID)
 		if err != nil {
 			return err
 		}

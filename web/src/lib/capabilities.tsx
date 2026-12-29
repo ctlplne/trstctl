@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
+import { useCan } from "@/components/rbac";
 import { bootstrapApi as api } from "@/lib/bootstrapApi";
 import type { Api } from "@/lib/api";
 import type { CapabilityRuntimeOperation, CapabilityUnavailableAction, CapabilityView, CapabilityViewItem } from "@/lib/api-types.gen";
@@ -56,7 +57,10 @@ interface CapabilityContextValue {
   view: CapabilityView | null;
   loading: boolean;
   error: boolean;
+  /** The workspace is suspended or offboarded: the page says so itself, and nothing more is wrong. */
+  workspaceStopped?: boolean;
   enabled: boolean;
+  restricted?: boolean;
   refetch: () => void;
 }
 
@@ -113,6 +117,11 @@ function isCapabilityRuntimeOperation(value: unknown): value is CapabilityRuntim
 /** Rejects malformed, partial, or stale capability projections before shell
  * chrome consumes them. A future contract must update the generated client and
  * this boundary together; an old browser never guesses from a new schema. */
+/** The server's refusal for a workspace whose service is stopped. */
+function workspaceStopped(error: unknown): boolean {
+  return error !== null && /tenant service is suspended or offboarded/.test(String(error instanceof Error ? error.message : error));
+}
+
 export function isCapabilityView(value: unknown): value is CapabilityView {
   if (!isRecord(value) || value.schema_version !== 2 || value.contract_schema_version !== 3 || !Array.isArray(value.items) || !Array.isArray(value.operations))
     return false;
@@ -150,7 +159,12 @@ export function capabilitySurfaceState(item: CapabilityViewItem): CapabilitySurf
 /** summarizeCapabilities is the shared route/tool truth reducer. Missing rows
  * remain unknown instead of being treated as either allowed or absent. */
 export function summarizeCapabilities(view: CapabilityView | null, capabilityIds: readonly CanonicalCapabilityID[]): CapabilitySurfaceSummary {
-  const ids = Array.from(new Set(capabilityIds));
+  // A capability with no operation of the server (the console or the command line, say) is
+  // nothing that can be ready or unavailable here.
+  const noService = new Set(
+    (isCapabilityView(view) ? view.items : []).filter((item) => item.runtime_state === "catalog_only").map((item) => item.capability_id),
+  );
+  const ids = Array.from(new Set(capabilityIds)).filter((id) => !noService.has(id));
   const counts = emptyCounts();
   if (!isCapabilityView(view)) {
     counts.unknown = ids.length;
@@ -238,9 +252,14 @@ export function capabilityLimitationReason(item: CapabilityViewItem): string | n
 
 export function CapabilityProvider({ children, enabled = true }: { children: ReactNode; enabled?: boolean }) {
   const hasQueryProvider = useHasAppQueryProvider();
+  const canRead = useCan("capabilities:read");
   const capabilityReader = (api as Partial<Api>).capabilities;
   if (!enabled || !hasQueryProvider || typeof capabilityReader !== "function") {
     return <CapabilityContext.Provider value={idleCapabilityContext}>{children}</CapabilityContext.Provider>;
+  }
+  // An unreadable catalog must never select the unenforced preview context.
+  if (!canRead) {
+    return <CapabilityContext.Provider value={{ ...idleCapabilityContext, enabled: true, restricted: true }}>{children}</CapabilityContext.Provider>;
   }
   return <LiveCapabilityProvider reader={capabilityReader.bind(api)}>{children}</LiveCapabilityProvider>;
 }
@@ -268,6 +287,7 @@ function LiveCapabilityProvider({ children, reader }: { children: ReactNode; rea
     view,
     loading: query.loading,
     error: query.error !== null || (query.data !== null && view === null),
+    workspaceStopped: workspaceStopped(query.error),
     enabled: true,
     refetch: query.refetch,
   };

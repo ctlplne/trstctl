@@ -183,6 +183,17 @@ func (s *pamService) gatewaySessionIntent(ctx context.Context, rec store.PAMSess
 	if dbdsn.GatewayDriver(rec.TargetType) != "" {
 		return accessgateway.SessionIntent{}, dbdsn.ErrGatewayRoute
 	}
+	// A recorded session's job must name the destination its reviewers saw.
+	if !rec.StartedAt.IsZero() {
+		if err := s.requireTargetUnchangedSince(ctx, rec.TenantID, rec.TargetType, rec.TargetID, rec.StartedAt); err != nil {
+			return accessgateway.SessionIntent{}, err
+		}
+	}
+	// A job written now must not turn a session that has to be recorded into
+	// one that is not.
+	if s.recordings == nil && !s.gatewayRecordingOptional {
+		return accessgateway.SessionIntent{}, fmt.Errorf("%w: recording is required: %s", api.ErrPAMInvalid, s.recordingGapText())
+	}
 	intent := accessgateway.SessionIntent{SessionID: rec.ID, TargetType: rec.TargetType, TargetID: rec.TargetID,
 		ExpiresAt: rec.ExpiresAt, TicketDigest: rec.GatewayTicketDigest, RequiredAgentID: rec.GatewayAgentID,
 		Record: s.recordings != nil, CommandPolicy: rec.CommandPolicy}
@@ -527,7 +538,8 @@ func (s *pamService) startGatewaySession(ctx context.Context, tenantID, idempote
 	agentID, address, err := s.chooseGateway(ctx, tenantID, start.agentID, start.address, needKind)
 	if err != nil {
 		start.undo()
-		return api.PAMSession{}, err
+		// Choosing a gateway only reads; nothing was handed out.
+		return api.PAMSession{}, &pamNotGranted{err: err}
 	}
 	start.agentID, start.address = agentID, address
 	session, payload := s.startedPayload(tenantID, idempotencyKey, requester, id, now, expiresAt, att, req, start.backendRef, start.sshKeyID, 0)
@@ -565,6 +577,9 @@ func (s *pamService) startGatewaySession(ctx context.Context, tenantID, idempote
 	}
 	if err != nil {
 		start.undo()
+		if req.TargetType == pamTargetSSH {
+			err = s.endUnservedSession(ctx, tenantID, id, requester, err)
+		}
 		return api.PAMSession{}, err
 	}
 	rec := store.PAMSession{TenantID: tenantID, ID: id, TargetType: req.TargetType, TargetID: req.TargetID, Role: req.Role, ExpiresAt: expiresAt,

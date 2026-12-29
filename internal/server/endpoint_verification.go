@@ -183,6 +183,17 @@ func (s *Server) recordEndpointVerificationSweep(ctx context.Context, tenantID, 
 	for _, res := range report.Results {
 		id := res.EndpointID
 		eventID := orchestrator.DiscoveryRelayEventID(tenantID, idempotencyKey, "endpoint-verification:"+id)
+		if intent.Vantage == transport.VantageLocal {
+			// The host may have renewed since it was asked. Its own delivery then says what
+			// the listener has to serve, and this answer is about an earlier certificate.
+			current, err := s.orch.LocalExpectationStands(ctx, tenantID, id, res.Transcript.ExpectedFingerprint, res.Transcript.Address)
+			if err != nil {
+				return err
+			}
+			if !current {
+				continue
+			}
+		}
 		if err := s.appendEndpointVerificationWithEventID(ctx, tenantID, agentName, id, res.Transcript, res.Detail, eventID); err != nil {
 			return err
 		}

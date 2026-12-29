@@ -6,13 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"trstctl.com/trstctl/internal/crypto/acmekey"
+	"trstctl.com/trstctl/internal/netsec"
+	"trstctl.com/trstctl/internal/orchestrator"
 	acme "trstctl.com/trstctl/internal/protocols/acme"
 )
 
@@ -152,12 +153,18 @@ func (s *upstreamACMEDNS01Solver) solvePersist(ctx context.Context, req acmekey.
 		return nil, nil
 	}
 	value := acme.DNSPersistRecordValue(issuer, accountRef, wildcard)
-	// The publish's retraction is dropped on purpose: the record is meant to
-	// stand. Removing it is the operator's act, and the next order then fails.
-	if _, err := s.automation.presentRecord(ctx, tenantID, cfg, identifier, recordName, value); err != nil {
-		return nil, err
+	// The record is meant to stand. Removing it is the operator's act, and the
+	// next order then fails.
+	present := func(ctx context.Context) error {
+		return s.automation.presentStanding(ctx, tenantID, cfg, identifier, recordName, value)
 	}
-	return nil, nil
+	return nil, orchestrator.WhileNothingIsAsked(ctx, func(ctx context.Context) error {
+		if err := present(ctx); err != nil {
+			return err
+		}
+		return s.automation.awaitRecord(ctx, publication{tenantID: tenantID, identifier: identifier, cfg: cfg,
+			recordName: recordName, value: value, standing: true}, present)
+	})
 }
 
 // persistResolver reads TXT the way the served ACME validator does.
@@ -165,5 +172,5 @@ func (s *upstreamACMEDNS01Solver) persistResolver() acme.Resolver {
 	if s.automation != nil && len(s.automation.txtResolvers) > 0 && s.automation.txtResolvers[0] != nil {
 		return s.automation.txtResolvers[0]
 	}
-	return net.DefaultResolver
+	return netsec.ExactResolver{}
 }

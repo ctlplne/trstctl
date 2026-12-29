@@ -58,7 +58,7 @@ func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(ci), &workflow); err != nil {
 		t.Fatal(err)
 	}
-	const want = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release_gates) && !inputs.beta_installers"
+	const want = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release_gates) && !inputs.beta_installers && !inputs.windows_agent_only"
 	manual := workflow.On.Dispatch.Inputs
 	full := manual["release_gates"]
 	if full.Type != "boolean" || full.Default == nil || *full.Default {
@@ -66,6 +66,11 @@ func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 	}
 	if _, ok := manual["release_gates_only"]; ok {
 		t.Fatal("manual endurance qualification must retain the complete CI suite")
+	}
+	// One manual input runs the Windows agent proofs alone; no other caller sets it.
+	const windowsOnly = "!inputs.windows_agent_only"
+	if only := manual["windows_agent_only"]; only.Type != "boolean" || only.Default == nil || *only.Default {
+		t.Fatal("manual CI must offer the Windows agent proofs alone, switched off by default")
 	}
 	env := workflow.Jobs["captured-soak"].Env
 	const shape = "${{ (github.event_name == 'schedule' || inputs.release_gates) && '%s' || '%s' }}"
@@ -116,9 +121,18 @@ func TestReleaseRunsTheLoadSensitiveGates(t *testing.T) {
 	gates := map[string]bool{"captured-soak": true, "spine-burst": true, "perf-live": true}
 	for id, job := range all.Jobs {
 		skips := strings.Contains(job.If, "!inputs.release_gates_only")
+		if id == windowsAgentOnlyJob {
+			if job.If != "${{ !inputs.release_gates_only }}" {
+				t.Errorf("the Windows agent proofs must run in ordinary and in Windows-only runs, got %s", job.If)
+			}
+			continue
+		}
+		if !strings.Contains(job.If, windowsOnly) {
+			t.Errorf("ci.yml job %s must carry %s in its if:, or a Windows-only run starts it", id, windowsOnly)
+		}
 		switch {
 		case id == "helm" || id == "compose-e2e":
-			if job.If != "${{ !inputs.release_gates_only || inputs.beta_installers }}" {
+			if job.If != "${{ (!inputs.release_gates_only || inputs.beta_installers) && !inputs.windows_agent_only }}" {
 				t.Errorf("installer or Compose lane %s must run on beta tags and ordinary CI, got %s", id, job.If)
 			}
 		case gates[id] && strings.Contains(job.If, "release_gates_only"):
@@ -246,13 +260,17 @@ func workflowJobNames(t *testing.T, rel string) map[string]bool {
 // not block pull-request merges. Every exemption needs a reason so a new job cannot
 // silently become "runs but does not protect main" by omission.
 var branchProtectionExemptCIJobs = map[string]string{
-	"branch protection / live policy drift":    "scheduled/manual-only drift verifier; it audits the live GitHub branch-protection settings outside the PR path",
-	"captured soak / leak gate":                "scheduled/manual-only endurance verifier; it publishes captured soak trend evidence outside the PR path and cannot be required on pull_request",
-	"spine burst / replay-outbox gate":         "scheduled/manual-only event-spine capacity verifier; it boots embedded datastores, publishes replay/outbox trend evidence, and cannot be required on pull_request",
-	"perf live / served hot-path load gate":    "scheduled/manual-only served-load verifier; too load-sensitive for shared per-PR runners. The release workflow runs it on the tagged commit",
-	"web storybook (workbench build)":          "advisory component-workbench build (S-C8): it verifies the stories compile against real tokens, and stays non-blocking while story coverage matures so a workbench regression cannot hold product merges",
-	"definition of done / arm64 proof profile": "runs the managed-key proof on a native arm64 runner; it joins the required set once it has run green there, which is the repository owner's branch-protection decision",
-	"ClusterFuzzLite / coverage (nightly)":     "scheduled/manual-only coverage recorder (CI-L32): it stores the coverage report that lets each push's code-change fuzzing pick the affected targets; it runs no gate of its own and cannot run on pull_request",
+	"core from source / build":                          "a part of the required check core from source (without ee/), which fails unless every part passed",
+	"core from source / vet and performance":            "a part of the required check core from source (without ee/), which fails unless every part passed",
+	"core from source / console":                        "a part of the required check core from source (without ee/), which fails unless every part passed",
+	"branch protection / live policy drift":             "scheduled/manual-only drift verifier; it audits the live GitHub branch-protection settings outside the PR path",
+	"captured soak / leak gate":                         "scheduled/manual-only endurance verifier; it publishes captured soak trend evidence outside the PR path and cannot be required on pull_request",
+	"spine burst / replay-outbox gate":                  "scheduled/manual-only event-spine capacity verifier; it boots embedded datastores, publishes replay/outbox trend evidence, and cannot be required on pull_request",
+	"perf live / served hot-path load gate":             "scheduled/manual-only served-load verifier; too load-sensitive for shared per-PR runners. The release workflow runs it on the tagged commit",
+	"web storybook (workbench build)":                   "advisory component-workbench build (S-C8): it verifies the stories compile against real tokens, and stays non-blocking while story coverage matures so a workbench regression cannot hold product merges",
+	"definition of done / arm64 proof profile":          "runs the managed-key proof on a native arm64 runner; it joins the required set once it has run green there, which is the repository owner's branch-protection decision",
+	"license states on the release archive and package": "new job on every push; it joins the required set once it has run green there, which is the repository owner's branch-protection decision",
+	"ClusterFuzzLite / coverage (nightly)":              "scheduled/manual-only coverage recorder (CI-L32): it stores the coverage report that lets each push's code-change fuzzing pick the affected targets; it runs no gate of its own and cannot run on pull_request",
 }
 
 // branchProtectionUmbrellaLanes names CI jobs, by job id, that block merge through
@@ -793,6 +811,25 @@ func TestBranchProtectionDriftCheckIsScheduled(t *testing.T) {
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("branch-protection.md must document %q for TEST-001 live enforcement evidence", want)
+		}
+	}
+}
+
+// The same commit must have both security checks before the main merge and on publication.
+func TestSecurityScansOnReleaseBranches(t *testing.T) {
+	var workflow struct {
+		On struct {
+			Push struct {
+				Branches []string `yaml:"branches"`
+			} `yaml:"push"`
+		} `yaml:"on"`
+	}
+	if err := yaml.Unmarshal([]byte(read(t, "../.github/workflows/security.yml")), &workflow); err != nil {
+		t.Fatal(err)
+	}
+	for _, branch := range []string{"main", "dev"} {
+		if !slices.Contains(workflow.On.Push.Branches, branch) {
+			t.Errorf("security scans must run on pushes to %s", branch)
 		}
 	}
 }

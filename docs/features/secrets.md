@@ -42,6 +42,20 @@ control.
 
 ## How it works
 
+### Revoke one access key
+
+Open **People and roles → Access keys** or **Secrets → Machine access**.
+Match the **Key ID** shown at creation. The ID is safe to compare with your
+deployment record. Keep the key value private. Two keys can have the same
+subject and scopes. Use **Load more access keys** if the row is on a later page.
+
+Move clients to a replacement first unless you must cut off access immediately.
+With permission to manage access, select **Revoke** on the matching row, check
+its ID, subject, creation time and scopes, then choose **Confirm revocation**.
+If verification is pending, reload the list and check the exact ID. Confirm
+the replacement can still perform its intended operation and the old key
+can no longer do so. Revocation cannot be undone.
+
 ### How every secret is encrypted at rest
 
 trstctl uses **[envelope encryption](../glossary.md)** through the single isolated
@@ -121,18 +135,23 @@ request, not a reservation: the create call rechecks authority and current state
 
 Every create, rotation, and recovery stores a row in `secret_store_versions` under
 PostgreSQL RLS and emits `secret.version.written` without plaintext.
-`GET /api/v1/secrets/store/history/{name}?version=N` reads a prior version, and
-`POST /api/v1/secrets/store/recover/{name}` with body `{"at":"2026-06-25T12:00:00Z"}`
-recovers whichever version was current then as the next monotonic version, keeping
-rollbacks auditable. `DELETE /api/v1/secrets/store/{name}` removes the secret from reads
+`GET /api/v1/secrets/store/history/{name}` (CLI `secrets store history`) lists every
+version with when it was written, by whom (`written_by`) and by what (`written_via`:
+`person`, `rotation`, `recovery`, `import`, `promotion`, `restore` or `undelete`), without
+values; a version from before the writer was kept shows none. With `?version=N` it reads
+that prior version. `POST /api/v1/secrets/store/recover/{name}` takes
+`{"version": 2}` or `{"at":"2026-06-25T12:00:00Z"}` (exactly one) and recovers that
+version, or whichever was current then, as the next monotonic version, keeping
+rollbacks auditable. The console's version history shows the same list with **Recover this
+version** on each row. `DELETE /api/v1/secrets/store/{name}` removes the secret from reads
 and listings; another tenant gets a 404 — every table is RLS-scoped.
 
 A deleted secret is kept, sealed with its version history, for
 `secrets.deleted_retention` (default 30 days; `0s` keeps none) so it can be restored
 (A236-L4). `GET /api/v1/secrets/deleted` lists what is kept, without values
-(`trstctl secrets deleted list`). `POST /api/v1/secrets/deleted/{name}` brings one back
-at the version it had, with its owner and history (`trstctl secrets deleted restore`).
-`DELETE /api/v1/secrets/deleted/{name}` purges it now (`trstctl secrets deleted purge
+(`trstctl-cli secrets deleted list`). `POST /api/v1/secrets/deleted/{name}` brings one back
+at the version it had, with its owner and history (`trstctl-cli secrets deleted restore`).
+`DELETE /api/v1/secrets/deleted/{name}` purges it now (`trstctl-cli secrets deleted purge
 --force`). A restore is a secret change like any other: it's idempotent, takes dual
 control when the tenant requires it, and answers `409` while a live secret holds the
 name. Deleting a secret again replaces what was kept, and the leader's hourly sweep
@@ -168,16 +187,20 @@ writes go through the path above.
 A **project** groups an application's secrets by environment over the same native
 store: a secret belongs to project `payments`, environment `stage` when its name starts
 with `payments/stage/` (the rest is its folder path and key), so references, history,
-recovery, sync and `trstctl run` work unchanged and nothing is copied to a second store.
+recovery, sync and `trstctl-cli run` work unchanged and nothing is copied to a second store.
 Set one up with slugs only:
 
 ```
-trstctl secrets projects create -f payments.json   # {"slug":"payments","environments":[{"slug":"dev"},{"slug":"stage","restricted":true}]}
-trstctl secrets projects members grant payments team-a-ci -f grant.json   # {"role":"developer","environments":["stage"]}
-trstctl secrets projects show payments
+trstctl-cli secrets projects create -f payments.json   # {"slug":"payments","environments":[{"slug":"dev"},{"slug":"stage","restricted":true}]}
+trstctl-cli secrets projects members grant payments team-a-ci -f grant.json   # {"role":"developer","environments":["stage"]}
+trstctl-cli secrets projects show payments
 ```
 
-An unrestricted environment behaves like any tenant secret. A **restricted** environment
+An environment that is **not restricted** behaves like any tenant secret: everybody in the
+workspace who holds `secrets:read` can read it, whether or not they are a project member.
+Mark an environment `"restricted": true` when only some people should see it; the console
+form starts every new environment restricted, and `projects create` and `projects
+environments add` leave an environment open unless the request says otherwise. A **restricted** environment
 is open only to the project's members granted it: `viewer` reads, and `developer` and
 `admin` read and write; a member with no `environments` list is granted every environment.
 The rule holds on every surface that reads or writes by name. That covers the native
@@ -220,16 +243,61 @@ granted prod.
 
 Projects and environments change under
 `access:write`, and either can be renamed there (A235-L3): the display name changes, and
-the slug, which every secret name in it begins with, stays. Membership changes under `access:write`, or under `secrets:write` by a
-member holding the project's `admin` role, within its own grant (A235-L1): an admin
+the slug, which every secret name in it begins with, stays. Who joins a project is for
+the project's own administrators to decide. Membership changes only by a member holding
+the project's `admin` role and `secrets:write`, within its own grant (A235-L1): an admin
 restricted to some environments grants only those, can't grant every environment, and
-can't change or revoke a member whose grant reaches past its own. So a `secrets:write`
-token still can't grant itself an environment. The member routes admit the computed
-`secrets:members.manage` predicate (`access:write` or `secrets:write`; no role or token
-can be granted it), and the tenant's ABAC policy is evaluated against the permission the
-caller acts under. A tenant
-administrator who needs a restricted value grants themselves membership, which is
-recorded.
+can't change or revoke a member whose grant reaches past its own. Holding `access:write`
+adds nothing here, so a person who manages access for the tenant, an Operator, a custom
+role, a group, a machine login, a token or a change set cannot put themselves or anyone
+else into another team's project. Every route that changes members takes the same
+decision: the members routes, change sets, the permissions a migration stages and the
+assistant's tools. A new project names its administrators when it is created
+(`"admins": ["alice"]` in the body of `secrets projects create`); the person who creates
+it is not one unless they name themselves.
+
+One exception exists, and it is visible. A project with no administrator (a project from
+before this rule, or one created without `admins`) keeps the members it has, and they
+keep their access. A tenant administrator names its first administrators, or other
+members, with a reason: `secrets projects members grant <project> <subject> -f grant.json`
+with `"reason": "..."` in the body (and `--reason` when revoking). The grant is marked
+`granted_via: tenant_admin_exception` with the reason on the project page and in its
+record. Once the project has an administrator, the exception is over and only the
+administrators decide. Somebody else who manages access asks an administrator of the
+project outside trstctl: the refusal of an attempt says that the project's administrators decide
+(`project_admin_required`), and the project page lists them for a member. The member
+routes admit the computed `secrets:members.manage` predicate (`access:write` or
+`secrets:write`; no role or token can be granted it), and the tenant's ABAC policy is
+evaluated against the permission the caller acts under.
+
+#### Two teams in one tenant
+
+To keep two teams' secrets apart in one tenant:
+
+1. Create one project for each team with its restricted environments and its
+   administrators: `secrets projects create -f payments.json` with
+   `"admins": ["payments-lead"]`.
+2. Give each person the role for their work. `secrets-developer` reads and writes secrets
+   and manages no access; `secrets-reader` only reads. Neither holds `access:write`, so
+   neither can join a project they were not given. Choose them in the invitation, on a
+   member's roles, or on a custom role's permission list (`secrets:read` and
+   `secrets:write`). `trstctl token create --list-scopes` explains each scope.
+3. The team's administrator adds the developers to the project, per environment:
+   `secrets projects members grant payments alice -f grant.json` with
+   `{"role": "developer", "environments": ["prod"]}`.
+4. Check what a person reaches with `secrets projects members access <project> <subject> --secret <name>`.
+
+A restricted environment is what keeps the teams apart: a person with `secrets:read` reads
+the secrets of an unrestricted environment and of names outside any project, so mark an
+environment `restricted` when it is for one team. Operators and administrators hold
+`access:write` for the whole tenant, but they too need to be members to read a restricted
+environment. Projects made before this rule keep their members; see the exception above for
+the ones with no administrator.
+
+Two limits to know. `audit:read` shows the names of restricted secrets and who read
+them (see [Who read a secret](#who-read-a-secret)), so grant it with the same care as
+the environment. And a project cannot be deleted; rename it, or revoke its members and
+leave it empty.
 
 Membership is one of the grants a secret answers to. The subject's own permission
 (`secrets:read` or `secrets:write`) is another, and on the Vault-compatible KV routes the
@@ -255,7 +323,7 @@ projects with their owners. "Unknown owner" is shown plainly, never guessed. A p
 opens to its environments, each marked open, restricted and granted to you, or
 restricted. A restricted environment you aren't granted shows no names. Each secret
 shows its key, version and owner, and the page lists the members, with grant and revoke
-for `access:write` holders and for the project's admins within their own grant. When the project has an owner, the **application view** also
+for the project's admins within their own grant, and for a tenant administrator (with a reason) when the project has no admin. Anyone else sees whose decision it is. When the project has an owner, the **application view** also
 shows how many certificates and identities that owner holds. It lists the soonest-expiring
 of each with its health (ok, expiring within 30 days, expired), so an application's
 certificates, workload identities and secrets read as one inventory. When the owner
@@ -263,6 +331,34 @@ record names a CMDB application (`application_id`, set by hand or by the CMDB
 reconcile), the view spans every owner of that application, not only the project's
 own (A235-L5), and says which application and how many owners. With no owner, the
 page says to set one instead of guessing.
+
+### Who read a secret
+
+Every read of a stored secret's value is recorded in the audit log as a
+`secret.read_recorded` event: the reader (API token or signed-in person), the
+secret's name, and the outcome: `read`, `denied` (a restricted environment the
+reader is not granted; the reader still sees "no such secret") or `not_found`.
+It covers the native read (`GET /api/v1/secrets/store/{name}`, with or without
+`?resolve=true`), a historical version (`.../history/{name}?version=N`) and the
+KV-compatible read (`GET /v1/{mount}/data/{name}`). The value is never part of
+the record.
+
+To keep the cost bounded, a reader's reads of one secret with one outcome are
+recorded the first time in each hour and again each time that hour's count
+doubles (2, 4, 8, ...), per control-plane replica; the highest `count` in an
+hour is that replica's read count rounded down to a power of two. A read that
+cannot be recorded (a full recorder queue, the event log unavailable) becomes a
+recorded usage gap, so missing records are never read as no reads.
+
+To answer "who read this secret and when", search the audit log by type and
+name: in the console's **Audit** page, or
+
+```bash
+trstctl-cli audit events --type secret.read_recorded --q payments/stage/db/password
+```
+
+or `GET /api/v1/audit/events?type=secret.read_recorded&q=payments/stage/db/password`.
+The records are part of the signed audit export.
 
 ### Promoting between environments (A236)
 
@@ -276,8 +372,8 @@ shows it, a source with no owner gives none, and an update keeps the target's ow
 Apply the plan by that digest:
 
 ```
-trstctl secrets projects promote preview payments -f promote.json   # {"from":"dev","to":"stage","folder":"db"}
-trstctl secrets projects promote apply payments -f apply.json       # the same body plus "plan_digest"
+trstctl-cli secrets projects promote preview payments -f promote.json   # {"from":"dev","to":"stage","folder":"db"}
+trstctl-cli secrets projects promote apply payments -f apply.json       # the same body plus "plan_digest"
 ```
 
 A reference into the source environment (`${secret.payments/dev/db/password}`) is
@@ -308,7 +404,8 @@ A promotion into a **restricted** environment needs four-eyes approval (A236-L1)
 first apply writes nothing and answers `403` naming the approval request
 (`dual control: approval_required:<project>/<environment> request_id=…`). Other members
 who hold write in that environment approve that exact plan in Approvals: the tenant's
-required number of distinct approvers, two by default. The requester can't approve its
+required number of distinct approvers (`ca.policy.required_approvals`: one by default, two
+under regulated governance). The requester can't approve its
 own promotion, and a member not granted the environment neither sees nor decides the
 request. The requester then applies again with the same body and `Idempotency-Key`. The
 versions and the approval are recorded together, so the approval is used once, and the
@@ -326,8 +423,8 @@ Like a promotion, the plan is value-free and applied by its digest, the whole fo
 changes in one batch or not at all, and a change after the preview makes the plan stale:
 
 ```
-trstctl secrets projects restore preview payments -f restore.json   # {"environment":"stage","folder":"db","at":"2026-11-01T10:00:00Z"}
-trstctl secrets projects restore apply payments -f apply.json       # the same body plus "plan_digest"
+trstctl-cli secrets projects restore preview payments -f restore.json   # {"environment":"stage","folder":"db","at":"2026-11-01T10:00:00Z"}
+trstctl-cli secrets projects restore apply payments -f apply.json       # the same body plus "plan_digest"
 ```
 
 A restore never brings back a dead credential silently. A version whose credential a
@@ -383,7 +480,7 @@ chain and resolves on read.
    for review. An environment the export restricted that is open in the project
    blocks its secrets unless you accept that explicitly
    (`accept_open_environments`). `secrets migrate permissions <id> -f body.json` applies the
-   translated grants and needs `access:write`; the body is `{"plan_digest": ...}` from
+   translated grants and needs the project's admin role (`secrets:write` as a member with the `admin` role; a tenant administrator, with a reason, only for a project that has no admin); the body is `{"plan_digest": ...}` from
    the run you reviewed, and a run re-assessed since is refused as `plan_stale`.
 3. **Stage** (`secrets migrate stage <id> -f bundle.json` with `plan_digest`)
    imports by the digest as new versions; a stale digest is refused. From now
@@ -512,7 +609,11 @@ TypeScript example, recovery steps, verification steps, and a server-keyed plan
 fingerprint. It does not change a secret or make an external call. An enabled
 ABAC overlay records its read decisions in the audit stream.
 
-Only a ready, unchanged plan enables **Run reviewed access test**. That test performs
+The console checks permission to preview separately from permission to read the
+value. When either permission changes, it discards the old plan and any pending
+result. Refresh and review the plan again after access is restored.
+
+Only a ready, unchanged plan with read access enables **Run reviewed access test**. That test performs
 the real served read, checks that the returned name and version still match the
 review, and renders a value-free receipt. A denied read can be retried with the same
 review. Changed inputs or a changed secret version invalidate the plan and require a
@@ -533,7 +634,7 @@ your program with them in the child environment, never writing the value to disk
 via the normal `GET /api/v1/secrets/store/{name}` RBAC path:
 
 ```sh
-trstctl-cli run --secret DB_PASSWORD=db/password -- env
+trstctl-cli run --secret DB_PASSWORD=db/password -- ./payments-api
 trstctl-cli run --resolve --secret DATABASE_URL=app/db/dsn -- ./payments-api
 ```
 
@@ -550,6 +651,187 @@ atomic request and prints the metadata receipt. The file contains secret values;
 use a private file, or `-f -` for standard input, and do not log its content.
 
 ### Dynamic secrets (F65) and PKI-as-a-secrets-engine (F67)
+
+**Connect a source in the console.** In **Automatic secret sources**, choose
+**Add source**. Select a source type and give it an ID. This opens the
+requirements for that provider on the running server. The guide reads only
+providers visible to your account. If a source is missing, check your tenant
+and environment access with the administrator before adding a second entry.
+
+**Guided setup on the server**
+
+Use **Add source** to prepare a PostgreSQL, MySQL, MongoDB, Redis or Kubernetes
+reader. Copy the command from the console for your tenant and source. Run it
+on the control plane host as the service account with the same environment
+and file mounts. Container operators should use the paths inside the service
+container and keep the proposed file on persistent storage.
+
+For example, a PostgreSQL reader on an installation with an active store uses
+
+```bash
+trstctl prepare-source --tenant 93000000-0000-4000-8000-000000000001 --type postgresql --id reports
+```
+
+1. Confirm that the tenant and source in the command match the intended
+   installation. If the store is off, the console includes `--enable-api`.
+   This enables the store across the installation. A service environment
+   override still takes precedence. For PostgreSQL, MySQL and MongoDB, only
+   include `--allow-static-rotation` when authorized to issue long-lived
+   credentials. The default grants only a temporary reader.
+2. Use the current `TRSTCTL_CONFIG_FILE`. If unset, enter the absolute path
+   when prompted. Type `new` only if the service currently runs without a
+   configuration file. The guide requires a private service-owned file up to
+   16 MiB and a protected directory. For a read-only deployment managed by
+   another system, use its private staging copy and deployment procedure.
+3. Enter the intended project/environment for restricted access. Leaving it
+   blank uses tenant scope. Follow the provider prompts. Enter absolute file
+   paths for credentials. Keep passwords, tokens and connection strings out
+   of the terminal, clipboard and browser. For PostgreSQL, enter the database
+   and schema, the issuer connection file and the private CA file if needed.
+   The grant applies to every table in the selected schema.
+   For Kubernetes, enter the HTTPS API origin. Press Enter at the private IP
+   prompt for a public cluster. For a private cluster, confirm the API IPs
+   with the cluster administrator. Enter individual addresses separated by
+   commas, without network prefixes. For example, an API URL of
+   `https://10.45.0.7:6443` requires exactly `10.45.0.7`. For an internal DNS
+   name, enter each approved address. The guide writes a separate `/32`
+   or `/128` entry for each address. TLS verification remains required.
+   The offline check does not resolve DNS. If the API moves, review the
+   new address and update the private rules before switching traffic.
+4. To set up several readers in one restart, type `add` at the output path
+   prompt. Enter the next source type and a new source ID. Each reader belongs
+   to the same tenant. Choose its scope, credentials and network settings
+   separately. Additional readers allow temporary access only. The optional
+   `--allow-static-rotation` flag applies only to the source named on the
+   command line.
+5. Choose an unused private output path. Review the source IDs, scopes,
+   lifetime limits and long-lived credential permissions before typing
+   `save`. Cancelling leaves all changes unsaved. Saving creates a **complete proposed service
+   configuration**, including the original settings, without overwriting the
+   input or restarting the service. If the input changes during review,
+   the command stops before saving. Treat the proposal as sensitive.
+6. Check the proposed file as shown below. If another person has changed the
+   service configuration in the meantime, prepare the proposal again from
+   the new version. Deploy the checked proposal through your normal service
+   configuration process. Keep the previous version for rollback. Restart
+   once on the same storage. Check that previous sources still work.
+   For each new reader, issue a short lease and test a permitted read with
+   the provider's own client. Confirm a read outside the approved scope fails.
+   Revoke the lease and verify the client loses access. File checks alone
+   cannot confirm live access.
+
+**Manual setup**
+
+If **Secret store is off** appears, **Add source** shows a configuration
+example without querying the disabled service. Enabling `secrets.enable_api`
+is an installation-wide host change. Merge the setting into the existing
+service configuration. On a new installation you can save the example in a
+private JSON file. PostgreSQL, MySQL, MongoDB, Redis and Kubernetes offer
+reader examples in this first step. Enter a new source ID to include the
+tenant's reader in the same restart. Each example includes the store setting.
+Check for duplicate IDs before merging. For other types, validate and restart
+as described below, then return to **Add source**. A missing route or
+insufficient permission needs separate investigation.
+
+For a manual edit, fill in all settings marked `REPLACE`. Append each new source
+object to the same `secret_integrations.dynamic_providers` array. Repeating
+a setting can hide one source behind another. Both startup and
+`--check-config` now reject repeated settings. Keep the working file for
+rollback.
+
+**Check either setup before restart**
+
+Replace the path below with the proposed file. Run as the service account.
+
+```bash
+TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config
+```
+
+The offline check flags sample values and inspects the metadata of local
+credential files. It checks for missing, empty or unsafe files without reading
+their contents, looking up stored credentials or contacting the provider.
+The service still checks custody at use time. After restart, use **Check
+running sources** for both the original and new IDs. A configured source
+means the service loaded its settings. Verify access by using a short-lived
+credential for a permitted action, confirming an out-of-scope action is
+denied and checking rejection again after revocation takes effect.
+
+For Kubernetes, create a dedicated namespace and a narrow `lease-reader`
+Role. Follow the [issuer permission and API configuration steps](../configuration.md)
+before applying the example. Replace the host, port, cluster audience and
+both file paths on the server. The example grants no private network access.
+For a private cluster, permit only the API server addresses. Keep issuer
+credentials on the server. Verify one permitted read and one forbidden read
+with the temporary token. After renewal switch the workload to the new token
+and lease ID, then check that the cluster rejects the old token. After
+revocation, refresh until the provider confirms removal and check rejection
+again.
+
+The provider catalog at `GET /api/v1/secrets/leases/providers` reports
+`minimum_ttl_seconds` and `maximum_ttl_seconds`. A zero maximum means
+the catalog specifies no upper bound. Preview checks the requested lifetime
+before issuance. Kubernetes requires at least 600 seconds and AWS STS requires
+at least 900. The console reserves time for renewal when possible. If the
+maximum equals the minimum, arrange a replacement before expiry. When
+renewing a token, the minimum applies to the remaining lifetime plus the
+extension.
+
+For PostgreSQL, start with the example for your tenant. Merge the new entry
+into `secret_integrations.dynamic_providers`, preserving the rest of the
+configuration. On the server, replace the database and schema names and the
+example paths. Keep the administrative connection string in a mode-0600 file
+owned by the service account. Use `sslmode=verify-full` with a matching
+server certificate. For a private CA, put the CA certificate in a separate
+mode-0600 file referenced by `tls_ca_ref` and omit `sslrootcert` from the
+connection string. With system roots, omit `tls_ca_ref`. The example grants
+a reader access to all tables in the chosen schema. Use a dedicated schema
+with only the tables that reader should see.
+
+The PostgreSQL issuer needs permission to create and administer temporary
+accounts and to grant database connection, schema usage and table access.
+Check the ability to terminate those accounts' sessions as well. On
+PostgreSQL 16 a role creator may administer a login without inheriting its
+privileges. In that case trstctl removes the grants it made directly.
+It does not grant itself extra privileges.
+
+Run `trstctl --check-config` as the service account with the intended
+`TRSTCTL_CONFIG_FILE`, environment and mounted files. Fix errors before
+restarting. Restart the control plane with the same storage. If it fails,
+restore the previous configuration and restart. Return to **Add source**,
+enter the same type and ID and choose **Check running sources**. Choose
+**Use this source** to continue with the matched provider.
+
+**Decide whether this PostgreSQL source should rotate stored credentials.**
+Issuing a temporary lease and replacing a stored database login grant different
+powers. In **Add source**, choose **PostgreSQL** and type the source ID. For a
+new source the example omits `allow_static_rotation`. Select **Include stored
+credential rotation** only if these roles should also issue long-lived logins.
+The temporary lease limit does not expire those logins. Changing the example
+does not change the service. For an existing source, review the allowed roles
+before setting `allow_static_rotation` on its existing entry. Do not add a
+second entry with the same ID. Use the same validation and restart steps above.
+
+Return to **Check running sources**. **Stored credential rotation** lists the
+roles this source currently permits. An empty `static_rotation_roles` list
+means no visible role permits it. If the server omits the field, the console
+cannot establish permission. The catalog does not prove database connectivity.
+In **Secrets → Rotate, schedule, or delete**, enter the source ID as Provider
+and the exact allowed role as Key. The store needs an initial value for that
+key. Use the current provider reference for Old reference. Use `none` only for
+a first transition with no live predecessor to retire. For an existing
+two-account configuration, supply the active account. Choose **Review rotation
+plan** before making any change.
+
+**Prove access and removal.** A configuration check and **Review without
+creating** do not contact the database. Create a reviewed short lease. Test
+a permitted read and a denied write on disposable data. Confirm the deadline
+on the database after renewal. Keep a session open, revoke the lease and
+verify both the session exit and a refused new connection. The PostgreSQL
+worker disables the generated login before ending sessions and removing
+grants. A failure can leave a disabled account or an open connection. Until
+the provider reports completion, inspect the target, repair permissions or
+unexpected dependencies and retry the same removal. A revoked lease record
+alone cannot prove that database access ended.
 
 A lease for a name-based provider (ClickHouse, Snowflake, ElastiCache and MemoryDB, SAP HANA, Oracle) records the server it was issued on, and revoking it against a provider re-pointed at another server is refused rather than reported as done.
 
@@ -753,6 +1035,26 @@ password and unlocks it, and if a grant fails the new user is dropped again. Onl
 the provider's issued-name shape (its prefix, the role, and the keyed lease suffix) are
 ever dropped.
 
+For an isolated Oracle Free Lite check on Linux ARM64 or Docker Desktop on
+Apple silicon, cache the official image below. From the repository root, run
+the lab with Go, Python 3 and local Docker. It needs the same PostgreSQL
+test bundle as the server tests.
+
+```sh
+docker pull container-registry.oracle.com/database/free@sha256:385337c62bf9f826f84eced4f3a6f4fc06192c845cacf40193bc19566a95a14d
+python3 -I scripts/ci/a239_oracle_lab.py
+```
+
+The lab creates and removes one disposable database. It checks that Oracle
+ends an existing session and refuses a new login, then pauses the database
+during a separate two-account rotation to test recovery. Both named tests
+must pass. It leaves the cached image in place.
+
+Keep Docker's `--init` when running the database through a wrapper. A
+launcher that never collects exited processes can leave sessions marked
+`KILLED` in `V$SESSION`. Oracle then refuses to drop the account with
+`ORA-01940`. A locked account alone does not prove deletion.
+
 The Couchbase backend creates one local user per lease through the cluster's
 management REST API, with a generated password and only its role's roles on the named
 buckets (`"bucket_full_access on orders"`). Couchbase's user PUT replaces an existing
@@ -837,6 +1139,70 @@ an x86 CI runner, since the image is x86 only; Azure SQL is exercised through SQ
 Server's contained database users, the same T-SQL Azure SQL Database runs, with no
 Azure proof yet.
 
+For a MongoDB or Redis reader, open **Automatic secret sources**, choose
+**Add source**, pick the database type and enter a new source ID. The example
+uses your current tenant and a 15-minute renewal ceiling. A disabled store
+also includes the setting that enables the API. Merge the entry into the host
+configuration without replacing other sources. Replace every placeholder.
+Keep credentials on the host in files readable only by the service account
+(mode `0600`). For a private CA, use a separate PEM file and give the
+application its own copy of the public CA certificate.
+
+- **MongoDB** uses `admin_dsn_ref` for the administrative URI. Use
+  `tls=true` and the correct `authSource` for the administrator. Set
+  `database` to the application database. The provider needs permission to
+  create users, grant the built-in `read` role and drop users there. Supply
+  `tls_ca_ref` for a private CA. If the connection address differs from the
+  certificate name, set `tls_server_name` to the verified name. Leave stored
+  rotation off for temporary readers.
+- **Redis** uses `addr` for the TLS host and port, `redis_tls_server_name`
+  for the certificate identity and `redis_tls_ca_ref` for a private CA.
+  Reference the password of the Redis `default` user in `password_ref`.
+  This provider authenticates with a password only. It needs `ACL SETUSER`,
+  `ACL DELUSER`, `ACL SAVE` and a writable ACL file to persist grants and
+  removals. Use a literal key prefix such as `orders:`. A lease can run
+  `GET` on matching keys and `PING`. It cannot write, change database or
+  read another namespace. This example uses database 0 and offers temporary
+  access only.
+
+Run `trstctl --check-config` with the service's configuration and environment.
+Restart with the same storage and check the running source in **Add source**.
+If the field list differs from the example, check the running version before
+changing the configuration. Choose **Use this source**, select `reader` and
+review before creating a credential. A preview should leave the database
+unchanged. Test the issued login with a TLS client, read a known record and
+confirm another scope is denied. After expiry or revocation, wait for the
+provider receipt and check the existing connection and a fresh login. A lease
+deadline can pass before the worker finishes removing the account.
+
+For a MySQL reader, open **Automatic secret sources**, choose **Add source**,
+select **MySQL / MariaDB** and enter a new source ID. The local example
+includes the store setting when the store is off. Merge the example on the
+control plane host, preserving existing entries. Leave stored rotation off for
+temporary access. If the running catalog lacks the fields in the example, use
+its requirements and check the server version before changing configuration.
+
+- Replace `database` and `addr` with the database and its reachable host and
+  port. Set `account_host` to the exact client address **as MySQL sees it**.
+  A proxy or network address translation can change that address.
+- Store the administrator connection string in a private file with mode
+  `0600` on the server. Use the form
+  `USER:PASSWORD@tcp(HOST:3306)/DATABASE?tls=true`. Point `admin_dsn_ref`
+  at it using `file:` and an absolute path. For a private CA, supply its PEM
+  certificate in a second `0600` file referenced by `tls_ca_ref`. For system
+  roots, omit that field. Configure the application to verify the database
+  certificate separately. The generated login does not install trust.
+- The dedicated MySQL 8 administrator needs `CREATE USER`, `SELECT` with
+  `GRANT OPTION` on that database, a direct global `PROCESS` grant to see
+  live sessions and `CONNECTION_ADMIN` to end them. These are powerful
+  permissions. Keep them off the issued reader. For MariaDB, check the
+  equivalent connection privileges for the deployed version.
+- Run `trstctl --check-config` with the service configuration, restart the
+  service and check the same ID. Request a short reader lease. Use a client
+  that verifies TLS to read a known row, check that writes fail and leave the
+  connection open. Revoke the lease, wait for provider completion, then check
+  both the open connection and a fresh login. Neither should still work.
+
 The MySQL backend requires an explicit `account_host` for every generated
 account. Wildcard host patterns need the separate
 `allow_wildcard_account_host` operator opt-in; omitting the host never creates a
@@ -852,11 +1218,34 @@ SCRAM-SHA-256 verifier for both create and rotate; a target configured with
 bytea encoding. Workload PostgreSQL clients must support SCRAM-SHA-256.
 
 If the page closes or a request times out, the database may still grant access.
+If your tab is still open and you want the credential, choose **Retry the exact
+request**. The console repeats the same operation with the original request
+key. Starting a different request can create a second login. If the response
+contains a saved request ID, use it to identify the original grant. A review
+marked ready before submission cannot establish that the provider issued it.
+
+After reopening **Automatic secret sources**, choose **Open temporary credential**.
 Open **My lease requests** under Temporary backend credentials or Dynamic secret
 leases. Find the provider, role and request time, then load the lease. A pending
 request can still finish. If you no longer need the access, revoke it once active
 and check that provider removal finishes. Leaving the form does not cancel the
 request. The history never displays a password.
+
+For a read-only check, open **Product help**, select **Use read-only tools**
+and find `rest_list_my_dynamic_secret_leases`. Copy the lease ID into
+`rest_get_dynamic_secret_lease` to compare the local state with provider
+removal. See the [MCP guide](graph-query-ai.md#the-trstctl-mcp-server-f78)
+for paging and permission requirements.
+
+After a revocation, open the lease to compare **Lease closed at** with the
+provider confirmation time. Closing the lease stops renewal. A database can
+refuse new logins while a previously opened connection still works. Check
+both. If the panel reports that confirmation arrived after the deadline, the
+interval describes when trstctl recorded the result. Only a check at the
+provider can establish when the last session actually stopped working.
+When removal is pending, refresh the status and check the provider's session
+permissions. For a failed removal, repair the cause and choose **Retry
+provider removal** on the same lease.
 
 The original form can retry the exact request with the same `Idempotency-Key`.
 After leaving the form, use the history to inspect the result. Starting a
@@ -865,13 +1254,13 @@ but timed out waiting for delivery, HTTP 504 includes `code=lease_request_pendin
 and `lease_id`. A proxy may discard the entire reply. A missing ID or an empty
 page does not prove cancellation. Refresh before deciding what to do next.
 
-- `trstctl secrets leases list --limit 10` calls `GET /api/v1/secrets/leases`
+- `trstctl-cli secrets leases list --limit 10` calls `GET /api/v1/secrets/leases`
   with `secrets:read`. It lists your own requests for currently visible providers
   in this tenant, newest first. The page size defaults to 20 and accepts 1 to 100.
   Pass `next_cursor` as `--cursor` to continue. Requests with no recorded requester
   or with a disconnected provider cannot be found here. Ask an administrator to
-  check them. Use `trstctl secrets leases get LEASE_ID` to inspect a result.
-- `GET /api/v1/secrets/leases/providers` returns fifty-six safe setup recipes (including the
+  check them. Use `trstctl-cli secrets leases get LEASE_ID` to inspect a result.
+- `GET /api/v1/secrets/leases/providers` returns the running version’s setup recipes (including the
   `aws-iam` compatibility name for `aws-sts`, and `auth0`, `unix`, `windows`, `iosxe`,
   `junos`, `eos`, `fortigate`, `bigip`, `redfish`, `esxi`, `vcenter-sso`, `okta-user`,
   `entra-user`, `google-workspace-user`, `okta` and `databricks`, which only rotate). Each states its `authority` (what a
@@ -881,7 +1270,7 @@ page does not prove cancellation. Refresh before deciding what to do next.
   expiry, as an AWS STS session or a TOTP code does. Each configured provider also
   states its own `revocation` (an OAuth provider is confirmed only with a revocation
   endpoint; an AWS STS provider with `revoke_with_deny_policy` is `deny_policy`), and the
-  console says it beside the connected provider ("When a lease is revoked"). The
+  console says it beside the configured provider ("When a lease is revoked"). The
   response also returns
   this tenant's real configured provider IDs, allowed roles, maximum TTLs, and
   runtime configuration revisions. It never returns endpoints, native bindings,
@@ -900,11 +1289,16 @@ page does not prove cancellation. Refresh before deciding what to do next.
   provider return `409` before a provider call. API clients may omit the fingerprint
   for backward compatibility.
 - `GET /api/v1/secrets/leases/{lease_id}` returns lease metadata only, never replaying
-  the credential after first issue. `expires_at` is the lease deadline: the expiry
-  worker queues revocation on its next pass (normally every 30 seconds), and provider
-  access can continue during delivery or retries. `hard_expires_at` is the original
-  renewal ceiling, not proof of native credential expiry. `revocation_status` is
-  `none`, `pending`, `completed`, or `failed`; only `completed` with
+  the credential after first issue. Renew before `expires_at`. The issuing
+  server schedules a check at that deadline. On restart the worker reads the
+  next active deadline for each configured tenant from PostgreSQL. A separate
+  sweep (normally every 30 seconds) catches missed updates from other replicas.
+  At expiry the worker queues removal and signals the dispatcher. Access can
+  continue during an outage, delivery or retries. Check the provider result. `hard_expires_at` is the original
+  renewal ceiling, not proof of native credential expiry. While a revocation waits
+  (the provider or its database cannot be reached), `leases get` shows
+  `revocation_attempts`, `revocation_last_cause` and `revocation_next_attempt_at`.
+  `revocation_status` is `none`, `pending`, `completed`, or `failed`; only `completed` with
   `revocation_completed_at` confirms the provider removal operation, or for AWS
   STS, that its session is denied through its role or its native session expiration
   has passed — `revocation_method` (`deny_policy` or `native_expiry`) says which. A
@@ -1049,10 +1443,26 @@ Native issuance returns `certificate_id` alongside the serial and public PEM.
 The event projects that exact leaf into tenant certificate inventory, records its
 subject-key origin, and queues its initial signed CRL publication. Use
 `POST /api/v1/certificates/bulk-revoke` with `certificate_ids: [certificate_id]`
-and a named RFC 5280 reason; then check the certificate row and signed CRL or
-OCSP response. That mutation requires `certs:issue` and `identities:write` in
-addition to `secrets:write` used for issuance. The console keeps a link to the
-exact revocation selection after its one-time certificate reveal is dismissed.
+and a named RFC 5280 reason, then check the certificate row and signed CRL or
+OCSP response. Both preview and issue require `secrets:write` and `certs:issue`.
+Revoking an exact leaf requires `identities:write` and `certs:revoke`. The
+`certs:issue` grant includes `certs:revoke`.
+
+**Confirm who will respond.** Issuing a certificate leaves a separate ownership
+check. Save the one-time result securely. In the legacy key mode, choose
+**Dismiss** to close the private-key panel before opening another page.
+**Verify result** retains the certificate ID and serial. With `owners:read` and
+`nhi:read`, open **Owners** from the receipt. Match `certificate/<id>` to the
+returned ID even when several certificates have the same name. Check who is
+responsible and verify the alert contact and escalation path. If a person is
+missing, an operator with `owners:write` can assign one and record a reason.
+Without directory access, give that operator just the ID and serial in this
+tenant. Keep the key private. A directory entry alone cannot prove delivery.
+
+With `certs:read`, the receipt also links to the exact leaf in **Certificates**
+under **Revocation**. If the receipt has no usable ID, keep the public
+certificate and serial for inventory verification. Issuing another leaf would
+create a separate credential.
 
 The console does not jump from those inputs straight to signing. Its three-step
 journey is **Configure certificate → Review exact plan → Verify result**. The review
@@ -1081,6 +1491,13 @@ than it is.
 
 ### Secret rotation (F37)
 
+To check a rotation from **Product help**, choose **Use read-only tools**
+and look up the rotation ID. Compare provider verification with the named
+applications' confirmations. Check the [delivery report](graph-query-ai.md#the-trstctl-mcp-server-f78)
+for the exact secret name. A finished job can leave an application behind.
+For example, if the store is at version 6 and an application last verified
+version 3, check its reload and health before declaring recovery.
+
 Provider rotation runs through durable commands: the request commits the command
 and returns queued, non-secret evidence; a bounded worker performs every provider
 effect and a restart resumes from the last persisted phase. Before execution,
@@ -1094,6 +1511,76 @@ execution effects, recovery steps, and explicit blockers. The console and
 changing console inputs invalidates the review. Only a ready, still-current review
 reveals the separate execution action.
 
+In **Secrets**, open **Rotate, schedule, or delete**. For a static provider:
+
+1. Enter the secret key, provider ID and previous reference. To continue from a
+   completed rotation, start with an empty form. Choose **View rotation history**,
+   open the job, then **Prepare next rotation**. Check the old reference against
+   the live provider. This copies the application labels and deadline into a
+   draft. It never carries over approval to interrupt service.
+2. To wait for application verification, enter one delivery label per line
+   (up to 32 distinct labels) and a deadline from 1 to 2,592,000 seconds. For
+   two-phase changes the old credential retires when all labels report the new
+   version or later, or when the deadline passes after verification, whichever
+   happens first. A deadline by itself delays retirement. Leaving both fields
+   blank permits retirement immediately after verification. Check the exact
+   deadline and time zone in the running job. A version delivered to an
+   application is still unconfirmed until the application proves it can use it.
+   Have each application register its own delivery label before relying on that
+   label. Use separate subjects for independent reports. Two read keys created
+   under one account still share that account's identity.
+3. Choose **Review rotation plan**. A provider reporting
+   `rotation_phase: single_phase` invalidates the current credential immediately.
+   A deadline cannot keep it working. Accept this interruption only if the
+   application can recover, then review again. The request fingerprint includes
+   the application labels, deadline and acceptance. It identifies the submitted
+   terms. Provider state and the available version can still change.
+4. Choose **Run reviewed rotation** once. If the reply is lost, first check
+   **View rotation history**. Retrying the same review in the same open form
+   reuses its request ID. A new page cannot recover that ID.
+5. After a reload, open the matching job and choose **Refresh rotation**.
+   Check the provider login and each application's verified version separately.
+   A completed job can still have applications waiting for the new version.
+   Repair the affected delivery, reload the application, test it with the new
+   credential, then record its verified version and check again. Check an
+   in-progress or failed rollback at the provider before starting another change.
+   Connector deliveries have separate delivery receipts.
+6. With audit read access, choose **View rotation audit history** on the job.
+   The search includes the job ID and filters for the request, changes of
+   phase and publication of the new version. The table uses one time zone.
+   Open an event to check its original timestamp. To confirm adoption
+   separately, compare each application's reported version and its
+   `secret.delivery.reported` record with the new version and a live login.
+   A job search alone cannot prove which applications switched.
+7. For a completed provider rotation with named applications, choose
+   **Compare application confirmations**. This requires audit read access.
+   The job shows the latest status, which may include later versions. The
+   comparison uses the exact version that this job published. Follow an event
+   number to inspect its timestamp and audit record. A write means the agent
+   put the file in place. Only a verification report records application
+   confirmation. A report received after completion can reflect a delayed
+   reply or a late reload. Check the running application to distinguish them.
+
+The comparison reads the earliest 100 matching records in each of two searches
+from the request time. It matches publication and completion to the job and
+delivery to the exact secret name, application and version. Audit sequence
+determines the order, even for identical timestamps. It stops at deletion or
+recreation of that name. A partial window or missing record cannot establish
+that the application failed. Check the retained history and any archive.
+
+If PostgreSQL refuses permission to end a session, the replacement may
+already work while a previous connection can still read or write. The job
+detail reports `retirement_issue: postgres_session_termination_denied`
+when the worker records that refusal. A rejected new login proves only that
+a new session cannot start. Ask the database operator to check the retiring
+account and active sessions at the target. Confirm the replacement login and
+its grants. Have the operator close the old sessions or correct the issuer's
+permission for that account. Keep the original job open while retries remain.
+If automatic retries have stopped, complete retirement at the provider and
+preserve evidence of the intervention. Check both that the old login is
+refused and that existing sessions have ended. An absent warning alone
+does not establish this.
+
 `POST /api/v1/secrets/rotations` accepts three provider modes. `connector:<target>`
 commits one application-secret event plus its sealed outbox intent before returning
 queued, non-secret evidence. Any other `provider` names a configured dynamic-secret
@@ -1105,15 +1592,21 @@ returns `queued:true` with a `command_id`. The secret-integrations outbox worker
 runs the phases, each recorded as an immutable `secret.static_rotation.advanced`
 event: **stage** mints a long-lived credential for role `key` at the provider, pinned
 to the command id so a retry after a crash replaces the same principal instead of
-leaking one; **cutover** publishes it as the next secret version through the same
+leaking one; for a two-phase provider the staged credential is proved to work before
+anything is published, so a failed proof publishes nothing, revokes the successor and ends
+the command as `failed` with readers never having seen the new value; **cutover** publishes it as the next secret version through the same
 fenced `secret.rotated` mutation every write uses and keeps the predecessor value
 sealed; **verify** opens a session with the staged credential (PostgreSQL, MySQL;
 AWS IAM has no side-effect-free proof and records `verify_mode: not_available`);
 **retire** revokes the predecessor at the provider. For a native provider, use the
 reference recorded for this secret's current version and provider, or a reference
 that the provider can tie to the role's configured account. Use `old_ref: none`
-to start managing a credential without retiring an earlier one. A two-account
-rotation requires the account that consumers currently use. An older command that
+to start managing a credential without retiring an earlier one. Once a rotation has
+made the account that is in use, a role that gets a new account each time refuses
+`none` and names the reference to use instead. A role that is rotated in place
+keeps accepting it, and a schedule made with `none` retires the account of the run
+before from its second run on. A two-account rotation requires the account that
+consumers currently use. An older command that
 already published its successor keeps that credential live and reports
 `retire_pending` if the worker lacks proof to retire the predecessor.
 Native commands bind the vault publication and the provider configuration at
@@ -1142,6 +1635,16 @@ domain between phases (AN-8). A verification that still fails on its third worke
 attempt rolls back: the predecessor is restored as a new version and the successor
 revoked (`rolled_back`); a restore that fails ends in `rollback_failed`; a retirement
 that exhausts the outbox budget leaves the successor live as `retire_pending`.
+Fix the cause at the target, then try the retirement again: **Try retirement again**
+in the rotation history, `trstctl-cli secrets rotations retire <id>`, or
+`POST /api/v1/secrets/rotations/{id}/retire`. It needs the same rights as starting a
+rotation, asks for no second review, and the worker calls the provider as it did the
+first time. It is refused when it could end a credential that is in use again: for an
+account that is rotated in place or one of a pair, once a newer rotation has run, and
+for any account when the secret holds the old credential again.
+A check-out ends the access only when the account that was shown is retired, or
+changed in place. Until then trstctl tries its pending retirement again at growing
+intervals and raises one critical alert that names the account.
 If an inverse succeeds and publication is interrupted, the worker resumes that
 vault write without repeating the inverse. If a restore fails before the worker
 authorizes publication, it releases its unused vault reservation so an authorized
@@ -1151,6 +1654,36 @@ active credential and the rotation record before reconciling it.
 `GET /api/v1/secrets/rotations/{id}` and `GET /api/v1/secrets/rotations?key=<name>`
 (CLI `secrets rotations get` / `list`) follow a command to its terminal phase; no
 response carries the credential.
+
+When a static rotation command cannot reach its next phase, the command view says why.
+`last_failure_cause` is one value from a closed set: `target_unreachable` (the control
+plane could not connect to the database or service), `target_certificate_untrusted`
+(the target's certificate did not pass the check, for example a private CA that
+`tls_ca_ref` does not name), `target_refused_sign_in` (the
+target refused the administrator login in `admin_dsn_ref`), `target_refused_change`
+(the target refused the password change or the retirement) or `awaiting_approval` (see
+below). A lease of the same provider that is still `pending` carries the same first four
+causes as `last_failure_cause` on the lease, in `GET /api/v1/secrets/leases/{id}`, in the
+list of your lease requests and in the `504` answer of the request that timed out. `attempts` counts the tries
+so far and `next_attempt_at` says when the worker tries again. The console shows all
+three on the command, and `trstctl-cli secrets rotations get <id>` and `secrets rotations
+list` print them. The cause never carries the target's own error text. Fix the named
+condition, such as the network path or the administrator's grants, and the next attempt
+continues from the saved phase.
+
+With `ca.policy.require_approval` on, a second person reviews a rotation once, before anything
+changes at the target. The command stays `queued` with `last_failure_cause: awaiting_approval`,
+and the request (asked by the person who queued it, or by the schedule) waits in the console
+under **Approvals**. The API for the decision is `POST /api/v1/secrets/store/approvals/{name}` with
+`action: rotate`, the request's `request_id` and its `intent_digest`. While it waits, the account and the
+stored secret stay as they are and go on working, and the secret can still be changed; a change
+ends the rotation, because it was asked for another version. After the approval the rotation goes
+on by itself within seconds, and its publication uses the approval up. Waiting spends no attempt.
+A request that is denied, that expires or that is withdrawn ends the rotation, the command's `error` says
+which, and nothing was changed. Restoring the predecessor after a failed verification needs no second review.
+A rotation that ends an access somebody was given (a check-in or the deadline of a check-out, the end of a
+console session, an approved action on an account) does not wait: the review of that access covers it, and a
+password that was shown must not stay valid for want of an approver.
 
 A PostgreSQL role can instead rotate between two accounts its database owner
 provisioned with the role's grants (A240): set `rotation_accounts`
@@ -1166,6 +1699,128 @@ same way, leaving the predecessor live. The served proof runs scheduled cycles
 against a real PostgreSQL target while an application keeps writing with the
 credential it last read, through a target that blocks retirement past the delivery
 deadline, a server restart mid-cycle and a successor the target refuses.
+
+#### Example: a PostgreSQL secret that rotates between two accounts
+
+This is the whole path for one database login that trstctl rotates every day.
+
+**1. Make two accounts.** The database owner creates two login roles and gives both
+the same privileges, for example through one group role. Neither is created or
+dropped by trstctl later, so both keep their grants.
+
+```sql
+CREATE ROLE orders_rw NOLOGIN;
+GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO orders_rw;
+CREATE ROLE orders_app_a LOGIN PASSWORD '<password a>' IN ROLE orders_rw;
+CREATE ROLE orders_app_b LOGIN PASSWORD '<password b>' IN ROLE orders_rw;
+```
+
+**2. Add the provider.** The administrator login named by `admin_dsn_ref` must be
+able to set a password on both accounts and end their sessions. The role name is the
+secret's name in the store (`db/orders`). Each `rotation_accounts` entry names exactly
+two accounts, and no account serves two roles. `role_access` gives an access class
+(`read` or `readwrite`) to any role that issues leases; a role served by
+`rotation_accounts` takes its grants from its two accounts and needs none.
+
+```yaml
+secret_integrations:
+  dynamic_providers:
+    - tenant_id: "<tenant-id>"
+      id: orders
+      type: postgresql
+      admin_dsn_ref: "file:/run/secrets/orders-admin-dsn"
+      allowed_roles: ["db/orders", "reports"]
+      role_access:
+        reports: read
+      rotation_accounts:
+        db/orders: [orders_app_a, orders_app_b]
+      allow_static_rotation: true
+      max_ttl: 1h
+```
+
+`allow_static_rotation` is off by default because a static credential has no native
+expiry. Restart the control plane after the change, and run `trstctl --check-config`
+first.
+
+**3. Seed the secret in the form the rotation writes.** A static PostgreSQL rotation
+writes the new secret value as a **complete connection URL**, not a bare password. It
+is built from the connection in `admin_dsn_ref`, with the user name and password
+replaced; the host, database and options (such as `sslmode`) stay. The account also
+changes: the rotation sets a password on the account `old_ref` does not name, so the
+user in the URL alternates between `orders_app_a` and `orders_app_b`. Seed the secret
+with a URL for the account consumers use now, and percent-encode any special
+character in the password.
+
+```sh
+umask 077
+jq -n --arg v "postgres://orders_app_a:${ORDERS_A_PASSWORD}@db.example.internal:5432/orders?sslmode=verify-full" \
+  '{name:"db/orders",value:$v}' > orders-secret.json
+trstctl-cli secrets store put -f orders-secret.json
+rm orders-secret.json
+```
+
+A secret that starts as a bare password changes form at the first rotation, and every
+consumer that read it as a password breaks. trstctl compares the form of the current
+value with the form the rotation writes. `POST /api/v1/secrets/rotations/preview`
+(`trstctl-cli secrets rotations preview`) returns:
+
+| Field | Meaning |
+|---|---|
+| `current_value_form` | The form of the stored value now. |
+| `new_value_form` | The form the rotation will write. |
+| `new_value_description` | The new form in words, with an example of its shape. |
+| `value_form_change` | `true` when the two differ. |
+| `blockers` | Names the form change as a blocker until you accept it. |
+
+The forms are `bare_value` (a password or token alone), `connection_url`
+(`postgres://user:password@host/db?...`), `connection_keywords` (`host=... user=...
+password=...`, written when `admin_dsn_ref` holds the keyword form), `mysql_dsn`
+(`user:password@tcp(host:3306)/db`) and `json`. The preview stays blocked until the
+run or the schedule request carries `"accept_value_form_change": true`
+(put it in the body file of `secrets rotations preview`, `secrets rotations run` and `secrets rotation-schedules create`). Accept it only after
+every consumer can read the new form. The console shows the same reason with a
+checkbox. When the secret was seeded as a connection URL, current and new forms match
+and there is nothing to accept.
+
+**4. Rotate.** `old_ref` is the account consumers use now.
+
+```sh
+cat > rotate.json <<'JSON'
+{"key":"db/orders","provider":"orders","old_ref":"orders_app_a"}
+JSON
+trstctl-cli secrets rotations preview -f rotate.json
+trstctl-cli secrets rotations run -f rotate.json   # queued: true, with a command_id
+trstctl-cli secrets rotations get <command_id>
+```
+
+The preview names the account it will set (`orders_app_b`) and the one it will retire
+(`orders_app_a`). The next rotation takes `old_ref: orders_app_b`. A request whose
+`old_ref` is neither account is refused.
+
+**5. Schedule it.** A schedule keeps `old_ref` for you: it names the account
+consumers use now, and after each run the schedule's `old_ref` moves to the other
+account.
+
+```sh
+cat > schedule.json <<'JSON'
+{"name":"orders-daily","key":"db/orders","provider":"orders","old_ref":"orders_app_a",
+ "interval_seconds":86400,"consumers":["orders-api"],"retire_after_seconds":3600}
+JSON
+trstctl-cli secrets rotation-schedules create -f schedule.json
+trstctl-cli secrets rotation-schedules list
+```
+
+**What the client does.** The value changes under the application, so the application
+must not keep the password it read at start-up.
+
+- Read the secret each time it opens a database connection (or each time a connection
+  attempt fails), with `trstctl-cli secrets store get db/orders` or the SDK.
+- Parse the user name and password out of the URL. Both change, and both are
+  percent-encoded.
+- Never cache the value across rotations. Until retirement both accounts work, so
+  connections opened before the rotation keep running; the retired account's sessions
+  end when it is retired. Name the application in `consumers` and have it report the
+  version it uses, so retirement waits for it.
 
 An LDAP role rotates the same way between two existing entries under `users_dn` that
 the directory's owner placed in the role's group (A240): `rotation_accounts` names
@@ -1341,7 +1996,10 @@ retired past at the deadline with adoption still pending.
 
 A provider rotates in one of two phase models (A240), and the command view shows
 which as `rotation_phase`. Two-phase providers (the database providers, AWS IAM) keep
-the predecessor working until retirement. A single-phase provider invalidates the
+the predecessor working until retirement, so they prove the new credential before they
+publish it. A single-phase provider has no such way: it publishes first and verifies after, and a failed
+verification restores the earlier value as a new version, so readers get a value that
+does not work until then (the preview says so). A single-phase provider invalidates the
 current credential the moment it issues the next, so consumers fail until they read
 the new version: the preview says so and stays blocked, and a rotation or schedule is
 refused (`400`), until the request sets `acknowledge_single_phase: true`; the command
@@ -1506,6 +2164,19 @@ longer configured to issue and verify its leases, is terminalized as
 advances `old_ref`; a connector whose local version committed before terminal
 delivery failure also advances to that committed version so later cadences cannot
 stale-loop.
+
+The leader runs due schedules by itself. Every `secrets.rotation_scheduler_interval`
+(default `1m`, from `10s` to `24h`; `TRSTCTL_SECRETS_ROTATION_SCHEDULER_INTERVAL`) it
+looks for schedules whose time has come, so a schedule needs no cron job of your own.
+Set `secrets.rotation_scheduler_enabled` to `false`
+(`TRSTCTL_SECRETS_ROTATION_SCHEDULER_ENABLED`) if you prefer to call
+`POST /api/v1/secrets/rotation-schedules/run-due` from your own scheduler. Both keys are
+in [Configuration](../configuration.md#secrets-credentials-at-rest). A schedule that
+missed several runs, for example while the control plane was down, runs once and then
+waits for its next regular time on its own grid; it does not run once for each missed
+edge. The gauge `trstctl_secret_rotation_schedules_overdue` counts schedules more than
+ten minutes past due, and the alert `TrstctlSecretRotationSchedulesOverdue` fires on
+it (see [Observability](../observability.md)).
 
 Hosted static rotation accepts `old_ref` when trstctl can tie the public
 management identifier to the role and the protected credential it replaces.
@@ -1697,6 +2368,8 @@ KMIP runtime posture;
 `.../keys/rotate` / `transit keys rotate` rotates it, and the same
 `POST /api/v1/transit/<op>` / `trstctl-cli transit <op>` pairing covers `encrypt`,
 `decrypt`, `rewrap`, `hmac`, `sign`, and `verify`.
+A key has one kind: `aead` (encrypt, decrypt, rewrap), `hmac` (HMAC) or `sign`
+(sign and verify). Any other kind is refused with the list of the three.
 New key names use 1–128 ASCII letters, digits, `.`, `_`, `-`, or `/`, starting
 with a letter or digit. A tenant may hold 64 named keys, each with at most 32
 retained versions; signing keys are additionally limited to 64 retained versions
@@ -1709,7 +2382,7 @@ retained versions. `POST /api/v1/transit/keys/delete` / `transit keys delete` wi
 `{"name":"payments","confirm_name":"payments"}` destroys the key and every version.
 Both are irreversible crypto-shredding, so they require the `keys:approve`
 authority rather than `keys:write`; rewrap data to the current version before a
-trim. A keyring saved before the limits existed still opens (up to 256 retained
+trim. The console offers both on the Transit page, after the key's name is typed. A keyring saved before the limits existed still opens (up to 256 retained
 signing versions) and can be trimmed back under them; until it is, creating and
 rotating its keys return HTTP 429.
 
@@ -1890,10 +2563,19 @@ not a conformance claim: use a stock KMIP client to prove the complete mTLS wire
 
 trstctl pushes secrets _outward_ via the durable outbox (journaled first, at-least-once,
 no half-writes). Operators first call `POST /api/v1/secrets/syncs/preview`. Preview
-checks only the tenant-scoped secret metadata and configured target catalog. It does
-not open the secret value, emit an event, write an outbox row, or contact the target.
+emits no event and writes no outbox row. Where the target can be read, it reads the key
+there and says whether it is `new`. It compares your value only when trstctl itself
+delivered what is there, from a secret that you may read, and then says `same` or
+`changed`. Otherwise it says `foreign`: the target holds a value that trstctl did not
+write, the same for an equal value and a different one. A sync without `overwrite` stops
+at such a value, also when it equals yours.
 For a ready plan it returns the exact secret version, destination, effects, recovery
 steps, verification steps, and a caller-bound request fingerprint.
+
+An operator declares each target in `secret_integrations.sync_targets`. The
+[sync target fields](../configuration.md#sync-target-fields-by-kind) list, for every
+kind, the required and optional fields, which ones are credential references, and how
+`allow_insecure_loopback` and `allow_private_endpoint` work, with one example each.
 
 `POST /api/v1/secrets/syncs` reads the stored secret only after the operator submits
 that reviewed fingerprint, writes a sealed
@@ -2039,7 +2721,7 @@ makes no token-exchange egress.
 
 An operator then creates a tenant source at
 `/api/v1/secrets/syncs/workload-identity-sources` (or with
-`trstctl-cli secrets syncs workload-identities create --body-file ...`). The source
+`trstctl-cli secrets syncs workload-identities create -f ...`). The source
 binds exactly one configured AWS target to an IAM role ARN, expected OIDC issuer
 trust source, audience, subject, allowed remote-key prefixes, and a `file:` or
 `secret://` proof reference. The API stores only this configuration and honest
@@ -2058,6 +2740,13 @@ The cloud-manager coverage and unvaulted-secret posture also count configured
 targets by their provider type. A custom target ID appears as the actual sync
 target in the coverage response; the built-in ID remains the example when that
 provider has no configured target.
+
+The source's `trust_source_id` names a workload trust source. Its `issuer` is the exact `iss`
+claim of the proof file, character for character: `https://token.actions.githubusercontent.com`
+for GitHub Actions, the cluster's `--service-account-issuer` (often
+`https://kubernetes.default.svc.cluster.local`) for a Kubernetes service account token. The
+cloud's own identity provider or federated credential has to name the same issuer, audience and
+subject. Read them from the token's claims rather than guessing.
 
 Only the bounded secret-sync outbox worker resolves the proof, validates its signature
 and exact issuer/audience/subject/expiry against the tenant's JWT/JWKS trust source,
@@ -2099,7 +2788,7 @@ key. The returned short-lived bearer goes through the existing hand-written
 `internal/secretsync` Azure Key Vault pusher. It replaces this sync target's
 static `token_ref`; the similarly named
 `TRSTCTL_MANAGED_KEYS_AZURE_BEARER_TOKEN(_FILE)` settings and
-`internal/kms/azurekv` are a separate managed-key child-signer path.
+`ee/kms/azurekv` are a separate managed-key child-signer path.
 
 Like the other two providers, Azure exchanges only during a bounded secret-sync
 outbox delivery. The request handler merely journals the work. Air-gapped mode records
@@ -2231,6 +2920,53 @@ exist (`trstctl-cli secrets deliveries report`). When the control plane can't be
 the last file keeps serving until `freshness` runs out. Then it's removed and the
 application reloaded, or kept if the template says `on_stale: keep`. The fetch time lives
 in a state file with no values, so the bound holds across an agent restart.
+
+If the application refuses a reload, the agent retries on the next successful
+fetch, even after an agent restart. Make the reload command safe to repeat.
+The agent can stop between the command succeeding and recording that result.
+Once the reload is recorded, a failed probe retries without another reload.
+The agent retries missing delivery reports in order and checks the application
+again before resending a pending verification. A newer write supersedes pending
+reports for the older file. Without a probe, delivery stops at `injected`.
+
+Upgrade while the control plane is reachable. Older state files lack a record
+of which destination the agent wrote. On the first successful fetch the agent
+rebuilds the file and runs its reload hook. Changes to the template, consumer,
+tenant or server also trigger a fresh write. During an outage the agent refuses
+to delete a destination it cannot match to its last write. If you move a file,
+check the old path separately and retire the old copy when it is safe.
+
+To check a rotation in the console, open the secret’s metadata in the native store
+and look under **Application delivery**. If a consumer wrote version 3 but last
+verified version 2, check the application reload and its verification probe.
+Refresh delivery after repair. Test the application with the new credential
+before retiring the previous version.
+
+The panel reads `GET /api/v1/secrets/deliveries?name=…` with `secrets:read` and
+the same access check for that secret. Opening it never requests a value.
+The agent reports the highest versions written and verified, with the times
+those versions were first reported. A past verification cannot detect a later
+rollback on its own. A missing consumer or an unavailable report leaves delivery
+unconfirmed.
+
+The first accepted report assigns a label to one reporting identity for
+that secret in this tenant. Competing first reports from other identities
+must use different labels. A writer can update an ordinary delivery on an
+application's behalf without taking its label. For existing histories,
+the reporter recorded at upgrade remains the starting owner.
+
+A [cloud key replacement](discovery-and-inventory.md) reserves the label
+when the reviewed change is queued. Only the approved workload can report
+under it while the change is active. On HTTP 403, check the identity the
+application authenticates as. A rejected batch updates none of its entries.
+Send the corrected report with a new request key.
+
+The console checks access to each scan, integration and delivery report separately.
+A team can have permission to inspect scans even when the native store is off.
+If you can read a secret’s metadata but cannot read the owner directory, an existing
+assignment appears as **Unknown owner**. Check the directory or ask its administrator
+before changing ownership. Bulk import requires the import operation and
+`secrets:write`.
 
 An agent running as root can give the file to the application's user: `owner` and `group`
 (names or numeric IDs, either or both) are given to the private temporary file before it is
@@ -2377,9 +3113,9 @@ delete keys, so one whose source is gone stays, `orphaned`). Define it once, the
 and apply:
 
 ```
-trstctl secrets scoped-syncs define -f sync.json   # {"name":"payments-prod","source_prefix":"payments/prod/","target":"vault","destination_prefix":"payments","delete_scope":"managed"}
-trstctl secrets scoped-syncs preview <id>
-trstctl secrets scoped-syncs apply <id> -f apply.json   # {"plan_digest":"…"}
+trstctl-cli secrets scoped-syncs define -f sync.json   # {"name":"payments-prod","source_prefix":"payments/prod/","target":"vault","destination_prefix":"payments","delete_scope":"managed"}
+trstctl-cli secrets scoped-syncs preview <id>
+trstctl-cli secrets scoped-syncs apply <id> -f apply.json   # {"plan_digest":"…"}
 ```
 
 Preview and apply bound destination discovery to 1,000 keys and a 30-second
@@ -2393,12 +3129,26 @@ The plan is value-free and lists every destination key with its action: `create`
 `update` (named drift when the destination changed outside the sync), `unchanged`
 (on a receipt-only target, when this source version's delivery job succeeded: the
 target can't show a change made outside the sync, and the plan says so),
-`delete`, `orphaned`, `unmanaged` or `blocked`. A key the sync didn't write is never
+`delete`, `orphaned`, `unmanaged` or `blocked`. AWS Secrets Manager is read back with
+`secretsmanager:ListSecrets` and `secretsmanager:GetSecretValue`. When the role lacks them, or the
+account holds more keys than a plan lists, a definition with `adopt_existing` and no deletion goes
+on from its delivery receipts, and the plan says `receipt-only`. A new secret there holds text in
+`SecretString`, and other bytes in `SecretBinary`; a secret that exists keeps its kind. A role that
+may not read writes `SecretBinary`. A key the sync didn't write is never
 touched: it's listed as `unmanaged`, and if a source maps onto it the item is blocked
 until the definition sets `adopt_existing`. Deletes follow the reviewed delete scope:
 `none` keeps a managed key whose source is gone (`orphaned`), `managed` deletes it,
 and `prefix` deletes every key under the destination prefix, including keys the sync
-didn't write. Two secrets on one key (`key_transform: env` maps `db-password` and
+didn't write. A delete removes the key at the target with its value. Where the target can
+be read, the plan reads each key that it deletes: a value that this sync did not deliver is named
+as drift, an automatic sync raises `secret.changed_outside`, and with `outside_change: hold` the
+key stays until a person applies the plan. The delete reads the key once more when it runs, also
+days later, for example after a missing right was given. It ends without deleting, and warns you,
+when the value is not the one that the plan read, when trstctl delivered the key again, or when
+the account does not let it read the value. What was delivered from a deleted secret is read from
+its kept history. With `secrets.deleted_retention: 0s`, or after that time, the plan says that it
+can't tell, and `outside_change: hold` then keeps the key until a person applies the plan. The account therefore needs the right to read as well
+as to delete. Two secrets on one key (`key_transform: env` maps `db-password` and
 `db_password` both to `DB_PASSWORD`), and a key that would also be a folder (`db` beside
 `db/password`), are blocked. The plan digest folds in a managed key's destination state
 only as a keyed MAC bound to the tenant, the sync and the key, so it changes when the
@@ -2408,7 +3158,9 @@ It then queues the durable per-secret sync jobs for the writes and one outbox co
 per delete. A source or destination that changed since the preview makes the plan
 stale (`409`, code `plan_stale`). A crash after a remote write is settled on retry by
 reading the destination back, so the value isn't written twice. `scoped-syncs show`
-lists the keys a sync manages with each delivery's status. A write or delete of a
+lists the keys a sync manages with each delivery's status. A key is `synced` only while
+the destination holds the source's newest version; when the source has a newer version
+or the delivery failed, the key reads `not_delivered` with the `newest_version`. A write or delete of a
 managed key that fails for good also raises a warning on the notification surface
 (`secret.scoped_sync.delivery_failed`, routed like other trust-operations alerts): it
 names the sync, the destination key, the target and the reason, never a value, and a
@@ -2420,8 +3172,47 @@ delete — to the subject's placeholder, in the scoped-sync events and in the sy
 records alike, so a rebuild reaches the same names (A237-L5). The definition's name, a
 slug, stays as written, and the subject's export lists each sync that names them.
 
+**A value somebody changed at the target.** When an automatic sync (`auto` or `approved`) finds a
+value that it did not write, it raises the alert `secret.changed_outside` with the target, the key
+and the time it was seen. For AWS targets the alert also says who wrote it, read from CloudTrail
+with the accounts under `secret_integrations.honey_aws_accounts` (CloudTrail can be some minutes
+late, and then the alert has no name). By default the sync then writes the source's value over it.
+Set `outside_change` to `hold` to keep the changed value: the plan shows the key as `held` to the
+control plane, the sync reads `blocked`, and it is written over only when a person applies the
+plan.
+
+Azure Key Vault and Google Secret Manager are read back as AWS Secrets Manager is. Their names
+are flat, so the destination prefix is a name prefix (`app-`), and a source name with a `/` below
+the source prefix is blocked. Key Vault names take letters, digits and `-`; Secret Manager names
+also take `_`. Hosted targets marked `receipt-only` cannot show a change.
+
+**A target that refuses.** A job, a sync key, a lease of AWS STS credentials and a retirement of
+an AWS access key that a target refuses stay waiting and show what the target answered, without
+any value, and when trstctl tries again. After the third refusal one `target.refused` alert goes
+out.
+
+**One-time sync and values of others.** Where the target can be read, a job stops if the key holds
+a value that is not the one trstctl delivered last; look at it there, then run it again with
+`overwrite`. The preview says whether the value is written as text or binary, and whether the key
+is new, the same or holds another value.
+
+**What trstctl put there.** `trstctl-cli cloud-footprint list` and **Secrets** list the secrets,
+certificates, decoy users and retired access keys that trstctl wrote. To remove a secret copy,
+preview it (`cloud-footprint preview`, with `target` and `name`), then remove it with the preview's
+digest (`cloud-footprint remove`); where two people decide, the removal waits for one approval. A
+value somebody else changed is not deleted. Removing deletes the key at the target, also if it
+existed there before trstctl. A removal can wait, for example for the right to delete. Before
+it deletes, trstctl reads the key again. It ends the removal, leaves the value and warns you if
+the value is not the one the preview saw, if trstctl delivered the key again, or if the account
+does not let it read the value.
+
+**To stop using trstctl for an account:** remove its scoped syncs, then list the footprint and
+remove each secret copy; retire decoys under **Decoys**; turn off and delete the deployment
+targets; activate or delete the access keys that trstctl set inactive. Certificates that trstctl
+delivered stay until you replace them, and they are not renewed once the target is gone.
+
 A definition is `manual` (it waits for a reviewed apply) or `auto`
-(`trstctl secrets scoped-syncs mode <id> -f mode.json` with `{"mode":"auto"}`, or
+(`trstctl-cli secrets scoped-syncs mode <id> -f mode.json` with `{"mode":"auto"}`, or
 `"mode":"auto"` at definition). On the leader, the control plane checks auto syncs every
 30 seconds. When a sync's source names or versions changed, or every 15 minutes for
 drift, it plans the sync again. A sync can set its own drift-check interval
@@ -2437,8 +3228,8 @@ does.
 
 A third mode, `approved`, is approval-gated convergence (A237-L1). The control plane
 plans an approved sync like an auto one. A plan with changes is applied only once the
-tenant's required number of distinct approvers approve that exact plan; two are required
-by default. The approvers are members who hold write in the source's environment, and the
+tenant's required number of distinct approvers approve that exact plan; one is required
+by default, two under regulated governance. The approvers are members who hold write in the source's environment, and the
 requester never approves its own request. Until then the definition reads
 `awaiting_approval`, naming the request (asked for by the sync's author). The next pass
 after the approval applies the plan, and the approval is used once. A manual apply of an
@@ -2447,13 +3238,20 @@ asks again. Leaving the `approved` mode, or removing an approved sync, needs
 `access:write`, so the members it gates can't lift the gate themselves.
 
 A definition is replaced in place, under the same ID and history (A237-L3), with `PUT
-/api/v1/secrets/scoped-syncs/{id}` (`trstctl secrets scoped-syncs replace <id> -f def.json`).
+/api/v1/secrets/scoped-syncs/{id}` (`trstctl-cli secrets scoped-syncs replace <id> -f def.json`).
 It takes the same body and checks as a new definition. A replacement that keeps the
 destination keeps the keys the sync manages there. One that moves it (another target,
 destination prefix or key transform) releases them: they stay where they are, as on
 removal, and the next plan writes the new place. A mode left out stays as it is. Taking a
 definition out of `approved` this way needs `access:write`, as switching does. The replacer
 becomes the definition's author, and a replacement that changes nothing records nothing.
+
+When a scoped sync's status or preview cannot read its target, it names the cause
+instead of a general failure: the target's credential is refused or missing, the target
+is unreachable, or its mount is missing. Fix that one thing (the `token_ref` file, the
+network path, or the mount on the target) and preview again; see
+[sync target fields](../configuration.md#sync-target-fields-by-kind) for what each kind
+needs.
 
 In the console, **Secrets → Sync** lists the scoped syncs. `secrets:write` holders can
 define new ones, preview and apply plans, edit a definition, and set a sync's mode:
@@ -2518,6 +3316,65 @@ secrets:
       allowed_accounts: ["123456789012"]
       scopes: ["secrets:read"]
 ```
+
+#### Name which workloads of an issuer may log in
+
+An issuer and an audience do not say which workload is calling. For `oidc` and `jwt`,
+limit the method with `bound_subjects`, `bound_claims` or both. The same limits hold for
+the token exchange at `/oauth2/token`.
+
+```yaml
+secrets:
+  machine_auth:
+    - name: oidc
+      tenant_id: 11111111-1111-1111-1111-111111111111
+      issuer: https://token.actions.githubusercontent.com
+      audience: trstctl
+      jwks_file: /etc/trstctl/github-jwks.json
+      scopes: ["secrets:read"]
+      bound_subjects: ["repo:your-org/your-repo:*"]
+      bound_claims:
+        ref: ["refs/heads/main", "refs/tags/v*"]
+```
+
+The token's subject claim must match one of `bound_subjects`. Every claim in
+`bound_claims` must match one of its values. `*` stands for any characters. A list claim
+matches when one of its entries does.
+
+A bound on `iss`, `aud` or a time claim limits nobody and does not count. A pattern of
+`*` alone admits everybody, also beside other patterns.
+
+For a shared issuer whose subject layout is known, a subject pattern with `*` must write
+out your own name up to its separator, or `bound_claims` must limit the method too:
+`repo:<owner>/` (GitHub Actions), `project_path:<group>/` (GitLab.com),
+`organization:<name>:` (HCP Terraform, Buildkite) and `org/<id>/` or `org:<id>:`
+(CircleCI). `repo:your-org*` would also admit `your-org-other`.
+
+For these issuers only a claim that names you counts as a bound, such as `repository_owner`,
+`repository` or `enterprise` (GitHub Actions), `namespace_path` or `project_path` (GitLab.com),
+`terraform_organization_name` or `organization_slug`, or `tid` or `oid` (Microsoft's common
+endpoints), with the same rule for `*`. A claim such as `ref` or `event_name` limits further,
+and every other customer carries it too.
+
+Some claims look like your own and are not. `job_workflow_ref` names a workflow, and a public
+reusable workflow runs for every repository that calls it. `azp` names an OAuth client, and
+every Google account that signs in to it carries it. Microsoft's `appid` (and `azp`) name the
+program that asks, and every organization that uses the program carries it. None of these
+counts alone; keep it beside a claim that names the caller. An `email` of `gmail.com`, `googlemail.com`,
+`developer.gserviceaccount.com`, `appspot.gserviceaccount.com` or
+`cloudservices.gserviceaccount.com` counts only written out in full, because those domains
+are everybody's or every project's.
+
+An issuer that many customers share (GitHub Actions, GitLab.com, Google, Microsoft's
+common endpoints, HCP Terraform, Buildkite, CircleCI) without a bound is refused by
+`--check-config` and at the start. Another issuer without one starts with a warning, and
+the system page names it.
+
+`principal_prefix` may hold letters, digits, dots, underscores, colons and dashes.
+
+The audit record `auth.rejected` of a refused login or exchange names the method and,
+where the token's signature holds, its issuer, subject and the claim that did not match.
+It never holds the token. The caller learns only that it was refused.
 
 The `/secrets/access` console turns that backend framework into one complete,
 review-first journey:
@@ -2588,7 +3445,7 @@ file or provide it through a protected pipe; do not put credentials in shell his
 trstctl-cli secrets login preview -f machine-login.json
 trstctl-cli --idempotency-key workload-login-20260902 secrets login -f machine-login.json
 trstctl-cli secrets sessions list
-trstctl-cli --idempotency-key revoke-synthetic-session-1 secrets sessions revoke SESSION_ID
+trstctl-cli --idempotency-key revoke-synthetic-session-1 secrets sessions revoke SESSION_ID --force
 TRSTCTL_TOKEN="$SESSION_TOKEN" trstctl-cli --idempotency-key end-ci-session-1 secrets sessions end
 ```
 
@@ -2599,6 +3456,112 @@ grants access. The session list/revoke and method enable/disable operations rema
 RBAC-protected. This preserves CA/provider agnosticism: the framework validates the
 credential against the configured authority but does not require trstctl to have
 issued it.
+
+A machine login needs the tenant, because the credential does not name one the server
+can trust on its own. Pass `--tenant <tenant-id>` or set `TRSTCTL_TENANT` for the CLI,
+or send the `X-Tenant-ID` header with `curl`. Without it the server answers `400`
+(`X-Tenant-ID is required for machine login`) and the CLI repeats how to give it.
+
+#### Example: the `jwt` method on one computer, from the key to a secret
+
+This walks through a complete `jwt` login with only `openssl`, `jq`, `xxd` and the CLI.
+The same steps work for a CI system once its signing key is the one in the JWKS.
+
+**1. Make the signing key and the JWKS.** The JWKS lists the public keys trstctl accepts.
+An ES256 key is a P-256 point, so the JWKS carries its two 32-byte coordinates in
+unpadded base64url.
+
+```sh
+umask 077
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+
+openssl ecparam -name prime256v1 -genkey -noout -out jwt-signer.key
+openssl ec -in jwt-signer.key -pubout -outform DER 2>/dev/null | tail -c 64 > xy.bin
+jq -n --arg x "$(head -c 32 xy.bin | b64url)" --arg y "$(tail -c 32 xy.bin | b64url)" \
+  '{keys:[{kty:"EC",crv:"P-256",alg:"ES256",use:"sig",kid:"ci-1",x:$x,y:$y}]}' > jwks.json
+rm xy.bin
+```
+
+Copy `jwks.json` to the control plane host. Keep `jwt-signer.key` private: whoever holds it
+can log in.
+
+**2. Configure the method.** The entry's `name` must be `jwt`. It needs `issuer`,
+`audience`, a JWKS (`jwks_file`, or `jwks_json` inline), one tenant source (`tenant_id`
+here; `tenant_claim` reads it from the token instead) and one permission source
+(`scopes` here). Restart the control plane after the change.
+
+```yaml
+secrets:
+  enable_api: true
+  machine_auth:
+    - name: jwt
+      tenant_id: "<tenant-id>"
+      issuer: https://ci.example.com
+      audience: trstctl
+      jwks_file: /etc/trstctl/ci-jwks.json
+      scopes: ["secrets:read"]
+```
+
+**3. Sign a short token.** It needs `iss` and `aud` equal to the configuration, a `sub`,
+an `exp` in the future and a `kid` header that names a JWKS key. Add a `jti`. Each
+token logs in once, so sign a new one for every login. openssl writes an ECDSA
+signature as DER; ES256 needs the raw `r` and `s`, 32 bytes each, so the script
+rebuilds it.
+
+```sh
+NOW=$(date +%s)
+HEADER=$(printf '{"alg":"ES256","typ":"JWT","kid":"ci-1"}' | b64url)
+CLAIMS=$(jq -cn --argjson now "$NOW" --arg jti "$(uuidgen)" \
+  '{iss:"https://ci.example.com",aud:"trstctl",sub:"orders-ci",iat:$now,exp:($now+300),jti:$jti}' | b64url)
+printf '%s.%s' "$HEADER" "$CLAIMS" > signing-input.txt
+openssl dgst -sha256 -sign jwt-signer.key -binary signing-input.txt > sig.der
+RS=$(openssl asn1parse -inform DER -in sig.der \
+  | awk -F: '/INTEGER/ {h=$NF; sub(/^00/, "", h); printf "%064s", h}' | tr ' ' 0)
+SIG=$(printf '%s' "$RS" | xxd -r -p | b64url)
+jq -n --arg c "$(cat signing-input.txt).$SIG" '{method:"jwt",credential:$c}' > login.json
+rm sig.der signing-input.txt
+```
+
+**4. Log in.** Preview shows the method's rules without sending the token.
+The login is public, so run it without an operator token. The answer holds the session
+ID and the `trst_` bearer once.
+
+```sh
+echo '{"method":"jwt"}' > login-preview.json
+trstctl-cli --tenant <tenant-id> secrets login preview -f login-preview.json
+env -u TRSTCTL_TOKEN trstctl-cli --tenant <tenant-id> secrets login -f login.json > session.json
+jq '{session_id, principal, scopes, expires_at}' session.json
+```
+
+The `principal` is `jwt:orders-ci`: the method name, a colon and the token's `sub`
+(`principal_prefix` changes the prefix). A different workload that sends the same `sub`
+through another method gets a different principal.
+
+**5. Read a secret.**
+
+```sh
+TRSTCTL_TOKEN="$(jq -r .token session.json)" trstctl-cli secrets store get payments/stage/db/password
+```
+
+A secret outside a project, or in an environment that is not restricted, answers at once.
+A secret in a **restricted** environment (here `stage` of project `payments`) answers
+`404` until an operator makes `jwt:orders-ci` a member of the project (`secrets:read`
+alone is not enough):
+
+```sh
+echo '{"role":"viewer","environments":["stage"]}' > grant.json
+trstctl-cli secrets projects members grant payments jwt:orders-ci -f grant.json
+```
+
+**6. Withdraw access.** Each step works alone; use all three to remove the workload.
+
+```sh
+trstctl-cli secrets sessions revoke "$(jq -r .session_id session.json)" --force   # the bearer stops at once
+trstctl-cli secrets projects members revoke payments jwt:orders-ci --force        # no restricted reads
+trstctl-cli secrets auth-methods disable jwt                                      # no new logins with this method
+```
+
+Delete `jwt-signer.key`, or remove its entry from the JWKS, to stop the key itself.
 
 ### Secret scanning bridge (F39) and sharing & approvals (F60)
 
@@ -2639,7 +3602,7 @@ the stored secret is indistinguishable from any other, and then registers it. Fr
 the CLI, create the secret yourself and register it:
 
 ```bash
-trstctl-cli secrets store create -f bait.json
+trstctl-cli secrets store put -f bait.json
 trstctl-cli secrets honeytokens secrets register -f decoy.json
 ```
 
@@ -2784,6 +3747,32 @@ the manifest to apply — the service account, which mounts no token, and its
 audit policy rules the cluster needs, ahead of any rule that would drop these requests.
 trstctl never holds the token. One service account has one live decoy (409).
 
+**Prepare the webhook before registering a live decoy.** On a new cluster,
+use the [audit rules example](../examples/kubernetes-decoy-audit-rules.yaml)
+to prepare the cluster's existing audit policy. Replace both occurrences of
+`ci` with the namespace and `ci-deployer` with the service account name.
+Insert the rules at the beginning of the existing `rules` list. Keep the
+other rules. The example contains only the rules to insert.
+Start the API server with the webhook configured, check that the receiver
+accepts its audit batches and then register the live decoy. Compare the
+returned rules with the installed ones before applying the manifest.
+
+Registration starts monitoring immediately. A cluster-wide list or watch
+can cover the decoy, even if its manifest has yet to be applied. On a local
+Kubernetes 1.31 cluster the API server itself listed all Secrets at startup.
+An alert about a list identifies a request whose scope included the Secret.
+It cannot prove that the response contained the token.
+
+Reporting audit events can record a decoy hit and queue an alert. The read-only
+MCP catalog omits this operation. With MCP writes enabled, reporting still
+requires `decoys:events.report`, an idempotency key and independent approval of
+the exact request. For a managed API client, supply a distinct `Idempotency-Key`
+per batch. Repeating that key with the same request returns the recorded report.
+Changing the batch under that key returns HTTP 409.
+
+The native Kubernetes audit webhook sends no such header. It keeps the existing
+per-reader alert deduplication described below.
+
 The cluster's API server sends its audit events to trstctl through its audit webhook
 (`--audit-webhook-config-file`): a kubeconfig whose server is
 `https://<trstctl>/api/v1/secrets/honeytokens/kubernetes/clusters/<cluster>/audit-events`
@@ -2801,15 +3790,21 @@ user agent) and its address. Each distinct reader raises one critical
 `notification.honeytoken` alert, for example `Decoy Kubernetes service account
 ci/ci-deployer on cluster prod-eu: token used: list pods (403) /api/v1/namespaces/ci/pods
 by kubectl/v1.35.0 (linux/amd64) from 203.0.113.9`; the decoy keeps its first reader and
-counts the readers and their reads. The token controller filling the Secret, cluster-wide
-informers and other namespaces never alert. `trstctl-cli secrets honeytokens kubernetes
+counts the readers and their reads. Lists and watches across all namespaces can trigger alerts, including
+requests by cluster services. A list restricted to another namespace cannot
+match this decoy. The token controller described above is exempt. `trstctl-cli secrets honeytokens kubernetes
 list` lists the decoys; `retire` stops alerting and leaves the service account and Secret
 in the cluster.
 
 #### AWS IAM decoy keys
 
-**Secrets → Automatic secret sources → Plant a decoy credential** also has an
-AWS IAM decoy workflow. An operator first attaches one AWS account to one tenant
+Go to **Secrets → Automatic secret sources** (`/secrets/engines`). With
+`secrets:read`, choose **Open decoy credentials** on **Plant a decoy credential**.
+With only `decoys:read`, the page opens directly to **AWS IAM decoy keys**.
+This lets a responder investigate decoy use without reading stored secrets.
+Creation, rearming and removal also require `decoys:write` or `secrets:write`.
+
+An operator first attaches one AWS account to one tenant
 with `secret_integrations.honey_aws_accounts`. The browser lists only the account
 ID, configured Regions, polling interval, and key lifetime limit. IAM writer and
 CloudTrail reader authority are separate `file:` or tenant `secret://` references;
@@ -2839,6 +3834,10 @@ Example attachment (substitute owned values and private file paths):
 }
 ```
 
+The settings that change where the two credentials are sent, each by name: `iam_endpoint`,
+`cloudtrail_endpoints` (a map from Region to URL), `allow_private_endpoint`,
+`allow_insecure_loopback` and `private_egress_cidrs`. Leave them out for AWS itself.
+
 The IAM writer needs narrowly scoped create/get/tag/policy/key/delete permissions
 under `/trstctl/honeytokens/`; the reader needs `cloudtrail:LookupEvents` in each
 listed Region. Grant those through independently assumed roles. trstctl checks
@@ -2850,6 +3849,27 @@ For an owned local IAM/CloudTrail fixture, set explicit loopback endpoints and
 `allow_private_endpoint`, `allow_insecure_loopback`, and a narrow
 `private_egress_cidrs` entry. Private overrides are operator-only; tenant webhooks
 retain their public HTTPS rule.
+
+Choose the attachment, enter a name, placement and lifetime, then select
+**Review AWS decoy creation**. Check the account number, Regions, deny-all
+policy step and monitoring scope. The preview makes no AWS calls. **Create
+AWS decoy key** performs the operation. Place the key securely before dismissing
+the one-time display. Closing the tab does not cancel an accepted request.
+The worker can finish creating the key and register it for monitoring after
+you disconnect. Reopen the decoy list and match the account, name and
+placement against the audit history. If the key is still pending, wait for
+the result. If you lost the one-time display, retire the unused key and
+confirm IAM removal before creating a replacement. API clients retrying the
+original request must reuse the same body and idempotency key.
+
+Open **Inspect use and coverage** for the exact access key ID. Compare event
+IDs, event times and detection times against CloudTrail and check for gaps in
+each Region. After investigating a use, **Rearm alarm** lets the next distinct
+use raise a new alarm. To remove the key, choose **Retire IAM key**, check
+the refreshed account and access key ID, then choose **Confirm IAM removal**.
+Use **Refresh incidents** in the investigation until IAM removal reads
+**completed**. If removal fails, resolve the reported problem and select
+**Retry IAM removal** to review the key again.
 
 `trstctl-cli secrets honeytokens aws accounts` lists attachments. Run
 `trstctl-cli secrets honeytokens aws preview -f request.json` to review the
@@ -2932,7 +3952,10 @@ The scanning bridge runs the pinned Gitleaks scanner from the served control pla
 recording redacted findings into [discovery](discovery-and-inventory.md), the
 [credential graph](graph-query-ai.md), and the risk view. `TRSTCTL_SECRETS_GITLEAKS_BIN`
 points at the Gitleaks `v8.27.2` binary from `tools/gitleaks/install.sh`, which
-checksums the release tarball before installing. Set it to an absolute path outside
+checksums the release tarball before installing. The script is in the source
+repository and is not in the release archive: with the archive, download that Gitleaks
+release for your platform from the Gitleaks project, check it against the checksum the
+project publishes, and point the setting at the file. Set it to an absolute path outside
 every scan root; served scans fail closed without that path (or an absolute
 `TRSTCTL_GITLEAKS_BIN`). CLI scans may also find the binary under
 `tools/bin/gitleaks` or on `PATH`, but the resolved executable must be outside
@@ -2956,8 +3979,15 @@ installed scanner, and additive rules without starting Git or Gitleaks, creating
 file, appending an event, or recording idempotency. Its keyed fingerprint is bound to
 the tenant, caller, normalized target, mode, rules path, and capabilities. `POST
 /api/v1/secrets/scans` may require that fingerprint and fails with `409` before the
-scanner starts if the reviewed command changed. Execution scans a repo or workspace
-with the pinned `213`-rule default set and trstctl's own `6` rules (above the 140-rule floor;
+scanner starts if the reviewed command changed. A served scan reads only paths inside
+`<root>/<tenant ID>/`, where `<root>` is an entry of `secrets.scan_roots` and `<tenant ID>`
+is the tenant's UUID. Name the directory or file by its absolute path, for example
+`{"path":"/var/lib/trstctl/scan/<tenant ID>/payments-api"}`. A path outside that
+directory, and a bare `{"path":"."}` (the server's own working directory), is refused
+with `path is outside the configured scan roots`. Copy or check out the code to scan under
+that directory first. Execution scans a repo or workspace
+with the pinned `213`-rule default set and trstctl's own `6` rules, so a default scan
+reports `rules_active: 219` (above the 140-rule floor;
 P14-L4): the formats the pinned defaults miss in a corpus of the tokens trstctl needs to catch —
 trstctl's API (`trst_`), opaque access (`trsto_`) and response-wrapping (`trstw_`) tokens, Doppler
 service, service account, CLI, SCIM and audit tokens, Infisical service tokens and Bitwarden Secrets
@@ -2972,14 +4002,14 @@ audit output.
 
 ```bash
 cat > secret-scan.json <<'JSON'
-{"path":"/scan/repos/payments","mode":"git_history","custom_rules_path":"/scan/rules/gitleaks-custom-rules.toml"}
+{"path":"/scan/<tenant ID>/repos/payments","mode":"git_history","custom_rules_path":"/scan/<tenant ID>/rules/gitleaks-custom-rules.toml"}
 JSON
 trstctl-cli secrets scans preview -f secret-scan.json
 # Copy request_fingerprint from the review into preview_fingerprint, then run.
 trstctl-cli --idempotency-key ci-secret-scan-1 secrets scans run -f reviewed-secret-scan.json
 ```
 
-A path inside an approved root scans the working tree by default. The `mode` and
+A path inside an approved root (here `secrets.scan_roots` holds `/scan`) scans the working tree by default. The `mode` and
 `custom_rules_path` above enable full Git-history scanning (`--log-opts --all`) and an additive
 `[[rules]]` TOML fragment wrapped with `[extend] useDefault = true` — never an
 allowlist or disabled-rule override. The rules fragment must be a regular file
@@ -3087,7 +4117,7 @@ command line.
 A leaked secret a scan found moves into the native store from the CLI (P6):
 
 ```
-trstctl secrets scans move <finding-id> --repo ./payments --name payments/slack-bot-token
+trstctl-cli secrets scans move <finding-id> --repo ./payments --name payments/slack-bot-token
 ```
 
 The served finding is redacted — it names the rule, the file and the line, never the
@@ -3098,14 +4128,14 @@ finding with `POST /api/v1/discovery/findings/{id}/secret-move` by the secret's 
 version only. The same local run lists every history commit that still holds the value;
 those locations (commit, file, line, rule — no value) are kept on the finding as
 `secret_move.history_residue`. The CLI prints the reference to use instead
-(`${secret.payments/slack-bot-token}`, or `trstctl run --secret ENV=payments/slack-bot-token`).
+(`${secret.payments/slack-bot-token}`, or `trstctl-cli run --secret ENV=payments/slack-bot-token`).
 The value appears in no finding, event or log.
 
 A leak a third-party scan found (in a Slack or Jira export, a CI log or a registry
 export) moves the same way from your copy of that export (P6-L7):
 
 ```
-trstctl secrets scans move <finding-id> --export ./slack-export --name deploys/slack-bot-token
+trstctl-cli secrets scans move <finding-id> --export ./slack-export --name deploys/slack-bot-token
 ```
 
 The finding names the file inside the export and the line; the CLI re-finds the value in
@@ -3353,6 +4383,25 @@ key only in memory after an ambiguous network/server error and offers **Retry sa
 redemption**. Changing the token or leaving the page discards this recovery key.
 This is authenticated token delivery, not an anonymous share URL. Individual share
 cancellation before consumption or expiry is not currently served.
+
+The create answer is a **token**. The console turns it into a **link** that opens the
+share page with the token filled in; the token follows the `#` in the link, which a browser never sends to a
+server, so it appears in no request line and no access log. That holds too when the recipient has to sign in
+first: the sign-in is told the page only. After a sign-in in the console itself the page fills the token
+in. After a sign-in at an identity provider it asks the recipient to open the link once more, because the
+browser keeps the token nowhere. Send the link, or the token, to the
+recipient over a channel you trust. The recipient signs in as themselves (a person or an API token with
+`secrets:read` in the same tenant), puts the token in a file, and redeems it with a new
+`Idempotency-Key` of their own, never the key used to create the share:
+
+```sh
+echo '{"token":"<token>"}' > redeem.json
+trstctl-cli --idempotency-key redeem-orders-1 secrets shares redeem -f redeem.json
+```
+
+The answer holds the value. A second redeem of the same token answers `404`. A retry
+with the same `Idempotency-Key` and the same token returns the first answer again, so a
+lost reply costs nothing; a new key does not.
 The `/secrets/sharing` console exposes the same configure → review → create → reveal →
 redeem/verify path, keeps the value out of the preview, and preserves each recovery key
 only in memory while an ambiguous request is retried. Neither value nor token is
@@ -3469,6 +4518,10 @@ curl -fsS -H "Authorization: Bearer $TRSTCTL_TOKEN" \
 
 ## Pitfalls & limits
 
+A signed audit export carries the sealed (encrypted) value of every secret version it
+includes, so treat an export as confidential. [Secrets in an export](../compliance.md#secrets-in-an-export)
+says how to leave those events out.
+
 A scanned repository's own `.gitleaks.toml` keeps its rules and their own allowlists but cannot drop the default rules, add a global allowlist or disable rules, a `.gitleaksignore` in it is not read, a process runs at most four repository clones at once, a clone that grows past 2 GiB is stopped, a service account key larger than 16 KiB is not checked for validity, and an artifact whose signature was verified can be re-checked after the scan with `ArtifactSignatureEvidence.ConfirmUnchanged`.
 
 - **Scope and bounds (C0347, C0349, C0355, C0356, C0359, C0384):** restricted environments also hide rotation commands, secret-sync jobs and scoped-sync definitions from non-members, applying a promotion or scoped sync needs secrets:read as well as secrets:write, served scans run at most four at a time, and Vault-compatible stock-client writes key off the secret's head version.
@@ -3493,7 +4546,11 @@ A scanned repository's own `.gitleaks.toml` keeps its rules and their own allowl
 - **Transit/KMIP boundaries:** appliance-specific templates are not shipped; tenants
   manage their own KMIP clients with client registrations — see
   [Current limitations](../limitations.md).
-- **Sync is push + drift-detect**, not a two-way merge — trstctl is the source of truth.
+- **Sync pushes one way**; trstctl is the source of truth. A scoped sync to a target that can be
+  read back detects a change made there. The target list marks each one `value`, `digest` or
+  `receipt-only`; a `receipt-only` target never shows its value, so a change made there is not
+  seen. A one-time sync job reads before it writes where it can, and does not look again after
+  it has delivered.
 
 ## Reference
 
@@ -3754,7 +4811,7 @@ qualify gMSA password rotation or a real multi-DC forest.
 
 ### Review and run an AD dependent rotation
 
-In **Account access → Discovery**, select the discovered AD account and open its
+In **Operations → People and roles → Privileged account discovery**, select the discovered AD account and open its
 host dependents. Enable each enrolled Windows host, then request a complete native
 inventory from every enabled host. Inventory-only permission authorizes reads;
 it does not authorize password changes or task execution.
@@ -3855,11 +4912,11 @@ The saved URL reopens that exact review or its already queued operation.
 The CLI follows the same contract:
 
 ```sh
-trstctl access discovery rotation preview ACCOUNT -f reconcile-preview.json
-trstctl access discovery rotation approval ACCOUNT -f reconcile-approval.json
-trstctl access discovery rotation review PLAN_ID
-trstctl access discovery rotation pending ACCOUNT PLAN_ID --approval-request-id APPROVAL_ID
-trstctl access discovery rotation queue ACCOUNT -f approved-reconcile.json
+trstctl-cli access discovery rotation preview ACCOUNT -f reconcile-preview.json
+trstctl-cli access discovery rotation approval ACCOUNT -f reconcile-approval.json
+trstctl-cli access discovery rotation review PLAN_ID
+trstctl-cli access discovery rotation pending ACCOUNT PLAN_ID --approval-request-id APPROVAL_ID
+trstctl-cli access discovery rotation queue ACCOUNT -f approved-reconcile.json
 ```
 
 The preview input sets `mode: "reconcile"` alongside `secret_name`, `order` and
@@ -3921,9 +4978,9 @@ forward work cannot be replaced this way.
 Headless operators use the same review and queue:
 
 ```sh
-trstctl access discovery rotation get ROTATION_ID
-trstctl access discovery rotation recovery-preview ROTATION_ID --step-id STEP_ID
-trstctl access discovery rotation recovery-queue ROTATION_ID --force -f recovery.json
+trstctl-cli access discovery rotation get ROTATION_ID
+trstctl-cli access discovery rotation recovery-preview ROTATION_ID --step-id STEP_ID
+trstctl-cli access discovery rotation recovery-queue ROTATION_ID --force -f recovery.json
 ```
 
 `recovery.json` contains `step_id`, `intent_digest`, `recovery_digest`, a bounded
@@ -3976,11 +5033,11 @@ control. Existing operations expose the same frozen pages to read-only operators
 The server rechecks authority when the exact sealed intent is queued.
 
 ```sh
-trstctl access discovery reviews open ACCOUNT_ID -f review.json
-trstctl access discovery reviews append REVIEW_ID 0 -f page-0.json
-trstctl access discovery reviews page REVIEW_ID 0
-trstctl access discovery reviews get REVIEW_ID
-trstctl access discovery reviews seal REVIEW_ID -f seal.json
+trstctl-cli access discovery reviews open ACCOUNT_ID -f review.json
+trstctl-cli access discovery reviews append REVIEW_ID 0 -f page-0.json
+trstctl-cli access discovery reviews page REVIEW_ID 0
+trstctl-cli access discovery reviews get REVIEW_ID
+trstctl-cli access discovery reviews seal REVIEW_ID -f seal.json
 ```
 
 A reconciliation uses the same sealed intent with `mode: "reconcile"`. Request
@@ -4038,7 +5095,20 @@ Linking a leaked-secret finding to a stored secret needs `secrets:read` as well 
 
 A secret sync's `remote_key` needs write access to that name's restricted environment when it differs from the source name, and a scoped sync stops exporting when its author is offboarded or no longer holds `secrets:read` (N0107, C0507).
 
-Issuing a PKI secret (native and Vault-compatible routes) needs certs:issue as well as secrets:write; new transit key names reject control and non-printable characters.
+PKI secret previews and issuance require both `secrets:write` and `certs:issue`.
+The native API and Vault-compatible issuance and signing routes check the
+tenant's attribute policy for both permissions. An explicit denial of either
+permission blocks the operation. MCP lists the preview only when the native
+service is enabled and the caller holds both permissions.
+
+Check `required_permissions` on the preview for the complete list. Older
+clients can still read the primary permission in `required_permission`.
+After issuance, match the certificate ID and serial to inventory. Check
+the assigned person and their backup under **Ownership**. A caller with
+issuance permission can be a machine account. Issuance alone establishes
+neither an owner nor a working alert channel.
+
+New transit key names reject control and non-printable characters.
 
 An ephemeral API key minted with a short-lived bearer expires no later than that bearer.
 

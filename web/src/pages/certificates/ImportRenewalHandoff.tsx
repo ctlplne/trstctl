@@ -7,6 +7,8 @@ import type { EndpointIssuer, SwitchingImportRowList, SwitchingWave, SwitchingWa
 import { hasPermission } from "@/lib/access";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { isAccessDenied, newIdempotencyKey } from "@/lib/apiTransport";
+import { forgetCommand, recallCommand, rememberCommand } from "@/lib/openCommands";
+import { pendingScope } from "@/lib/pendingEndpointBindings";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { HandoffForm } from "./HandoffForm";
 import { HandoffReceipt } from "./HandoffReceipt";
@@ -68,15 +70,23 @@ export function ImportRenewalHandoff({
   async function preview(input: SwitchingWaveRequest & { issuer: Submitted["input"]["issuer"] }) {
     await run(async (signal) => {
       const result = await api.previewSwitchingWave(importID, input, user.tenant_id, signal);
-      if (!signal.aborted) setReview({ input: { ...input, preview_digest: result.digest }, result, key: newIdempotencyKey() });
+      // A handover asked before a reload and never answered is sent again as it
+      // was, so that the certificates are not handed over twice.
+      const open = recallCommand(pendingScope(user), ["certificate-handover", importID, input]);
+      const reviewed = { ...input, preview_digest: open?.digest ?? result.digest };
+      if (!signal.aborted) setReview({ input: reviewed, result, key: open?.key ?? newIdempotencyKey() });
     });
   }
 
   async function apply(command: Submitted) {
     await run(async (signal) => {
       setPending(command);
+      const { preview_digest: digest, ...input } = command.input;
+      const asked = ["certificate-handover", importID, input];
+      rememberCommand(pendingScope(user), asked, { key: command.key, digest });
       try {
         const wave = await api.cutOverSwitchingWave(importID, command.input, command.key, user, signal);
+        forgetCommand(pendingScope(user), asked);
         if (signal.aborted) return;
         updateReceipt(wave);
         forget();
@@ -86,6 +96,9 @@ export function ImportRenewalHandoff({
         if (signal.aborted) return;
         void client.invalidateQueries({ queryKey });
         if (failure instanceof ApiError) {
+          // An answer, a wait for approval included, is kept by the server as a
+          // handover of its own; only a lost answer needs the key here.
+          if (failure.status < 500) forgetCommand(pendingScope(user), asked);
           if (failure.status === 409) {
             forget();
             setReview(null);

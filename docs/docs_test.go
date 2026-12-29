@@ -16,6 +16,7 @@ import (
 	"trstctl.com/trstctl/internal/cli"
 	"trstctl.com/trstctl/internal/license"
 	succapi "trstctl.com/trstctl/internal/succession/api"
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 // requiredPages are the documentation pages S7.6 must deliver, as paths relative
@@ -69,6 +70,40 @@ func read(t *testing.T, rel string) string {
 		t.Fatalf("read %s: %v", rel, err)
 	}
 	return string(b)
+}
+
+// The server selects JSON through the environment. The CLI run examples
+// pass actual credentials to the child even during a hands-on evaluation.
+func TestOperatorConfigurationAndSecretExamples(t *testing.T) {
+	for _, path := range []string{"getting-started.md", "journeys/manage-secrets.md"} {
+		guide := read(t, path)
+		if strings.Contains(guide, "`--config`") || !strings.Contains(guide, "TRSTCTL_CONFIG_FILE") || !strings.Contains(guide, "trstctl --check-config") {
+			t.Errorf("%s must select the same configuration file as the running server", path)
+		}
+	}
+	for _, path := range []string{"cli.md", "features/secrets.md", "journeys/manage-secrets.md"} {
+		guide := read(t, path)
+		examples := 0
+		for _, line := range strings.Split(guide, "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(line), "trstctl-cli run ") || !strings.Contains(line, "--secret ") {
+				continue
+			}
+			examples++
+			_, child, found := strings.Cut(line, " -- ")
+			fields := strings.Fields(child)
+			if !found || len(fields) == 0 {
+				t.Errorf("%s missing child process for secret injection", path)
+				continue
+			}
+			switch filepath.Base(fields[0]) {
+			case "env", "printenv", "set", "export":
+				t.Errorf("%s must not send injected secrets to an environment dump", path)
+			}
+		}
+		if examples == 0 {
+			t.Errorf("%s missing application injection example", path)
+		}
+	}
 }
 
 // requireOrderedTokens binds a reality guard to executable statements in their
@@ -275,7 +310,6 @@ func TestIACGitOpsPulumiGitLabDocsStayWired(t *testing.T) {
 		"deploy/iac/gitops/flux/kustomization.yaml",
 		"deploy/iac/pulumi/trstctl-resources",
 		"deploy/iac/gitlab/trstctl-iac.gitlab-ci.yml",
-		"testgitopsandpulumiexamplesprovisiontrstctlresources",
 		"/api/v1/profiles",
 		"/api/v1/secrets/pki",
 		"/api/v1/secrets/store",
@@ -302,10 +336,9 @@ func TestIACGitOpsPulumiGitLabDocsStayWired(t *testing.T) {
 	}
 	test := strings.ToLower(read(t, "../deploy/iac/iac_test.go"))
 	for _, want := range []string{
-		"testgitopsandpulumiexamplesprovisiontrstctlresources",
+		"testgitopsandpulumiexamplesdescribethesameresources",
 		"testgitopscontrollersandgitlabtemplatearewired",
-		"authorization",
-		"idempotency-key",
+		"testtheexamplessetfieldsthatexist",
 	} {
 		if !strings.Contains(test, want) {
 			t.Errorf("deploy/iac/iac_test.go missing %q", want)
@@ -526,7 +559,12 @@ func TestJavaSDKDocsStayWired(t *testing.T) {
 func webClaimFiles(t *testing.T) []string {
 	t.Helper()
 	var files []string
-	for _, root := range []string{"../web/src/pages", "../web/src/__tests__"} {
+	roots := []string{"../web/src/pages", "../web/src/__tests__"}
+	// The paid screens, when this checkout has them.
+	if _, err := os.Stat("../ee/web/src"); err == nil {
+		roots = append(roots, "../ee/web/src/pages", "../ee/web/src/__tests__")
+	}
+	for _, root := range roots {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -1075,7 +1113,7 @@ func TestOperationsRunbooksAreLinkedAndReal(t *testing.T) {
 	// The binary at the start of a command line or of inline code; "helm
 	// rollback trstctl --wait" names the release, not the binary.
 	flag := regexp.MustCompile("(?m)(?:^\\s*|`)trstctl (--[a-z][a-z-]+)")
-	for _, runbook := range []string{"install.md", "upgrade-rollback.md", "disaster-recovery-drill.md", "failover.md"} {
+	for _, runbook := range []string{"install.md", "upgrade-rollback.md", "compose-upgrade.md", "disaster-recovery-drill.md", "failover.md"} {
 		if !strings.Contains(ops, "(runbooks/"+runbook+")") {
 			t.Errorf("operations.md does not link runbooks/%s", runbook)
 		}
@@ -2617,7 +2655,7 @@ func committedFuzzTargets(t *testing.T) []string {
 	t.Helper()
 	re := regexp.MustCompile(`(?m)^func (Fuzz[A-Za-z0-9_]+)\(`)
 	found := map[string]bool{}
-	for _, root := range []string{"../internal", "../ee"} {
+	for _, root := range repotree.Trees(t, "../internal", "../ee") {
 		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
@@ -2706,10 +2744,9 @@ func TestHistoricalParserCrashGuardrailsStayConcrete(t *testing.T) {
 
 	estClient := read(t, "../clients/embedded/csrc/est_client.c")
 	for _, want := range []string{
-		"char resp[65536]",
-		"const size_t RESP_CAP = sizeof resp - 1",
-		"if (total >= RESP_CAP)",
-		"if (read(fd, &extra, 1) > 0) truncated = 1",
+		"#define RESPONSE_CAP (64 * 1024 - 1)",
+		"static char csr[4096], request[12 * 1024], resp[RESPONSE_CAP + 1]",
+		"if (total >= RESPONSE_CAP && SSL_read(ssl, &extra, 1) > 0)",
 		"refusing to decode a truncated certificate chain",
 	} {
 		if !strings.Contains(estClient, want) {
@@ -2719,7 +2756,7 @@ func TestHistoricalParserCrashGuardrailsStayConcrete(t *testing.T) {
 	estTests := read(t, "../clients/embedded/est_client_test.go")
 	for _, want := range []string{
 		"TestEmbeddedESTClientRejectsOversizedResponse",
-		"TestEmbeddedESTClientRejectsShellInjectionWorkdir",
+		"TestEmbeddedESTClientRunsNoOtherProgram",
 		"TestEmbeddedESTClientBuildsWithSanitizersWhenAvailable",
 		"-fsanitize=address,undefined",
 	} {
@@ -3581,14 +3618,18 @@ func TestSSOIncludesOIDCSAMLLDAPAndIsDisclosed(t *testing.T) {
 	if !strings.Contains(oidc, "saml xml signature verification via internal/crypto/samlsp") {
 		t.Error("internal/auth/oidc.go should state that SAML verification stays behind internal/crypto/samlsp")
 	}
-	if !strings.Contains(read(t, "../ee/enterpriseauth/builders.go"), "buildSAMLAuthConfig") {
-		t.Error("ee/enterpriseauth/builders.go should wire the served SAML auth config")
+	if !repotree.HasPaidCode(t) {
+		return // the sign-in ways themselves are under ee/
 	}
-	if !strings.Contains(read(t, "../ee/enterpriseauth/builders.go"), "buildLDAPAuthConfig") {
-		t.Error("ee/enterpriseauth/builders.go should wire the served LDAP auth config")
+	for _, build := range []string{"buildSAMLSignIn(", "buildLDAPSignIn("} {
+		if !strings.Contains(read(t, "../ee/enterpriseauth/builders.go"), build) {
+			t.Errorf("ee/enterpriseauth/builders.go should build the sign-in way with %s", build)
+		}
 	}
-	if !strings.Contains(read(t, "../internal/api/api.go"), `mux.HandleFunc("POST /auth/ldap/login"`) {
-		t.Error("internal/api/api.go should mount the served LDAP login route")
+	for file, route := range map[string]string{"signin_saml.go": `"POST /auth/saml/acs"`, "signin_ldap.go": `"POST /auth/ldap/login"`} {
+		if !strings.Contains(read(t, "../ee/enterpriseauth/"+file), route) {
+			t.Errorf("ee/enterpriseauth/%s should name the route %s", file, route)
+		}
 	}
 }
 
@@ -3617,6 +3658,19 @@ func TestSCIMProvisioningIsServedAndDisclosed(t *testing.T) {
 		}
 	}
 
+	server := read(t, "../internal/server/server.go")
+	if !strings.Contains(server, `mux.Handle("/scim/", publicHandler)`) ||
+		!strings.Contains(server, `publicHandler := publicLimit.wrap(bulkheadHandler(s.bulk, bulkhead.SubsystemPublicHTTP, a))`) {
+		t.Error("internal/server/server.go should forward /scim/ to the served API through its bounded public HTTP pool")
+	}
+	apiAuthorization := read(t, "../internal/api/api.go")
+	if !strings.Contains(apiAuthorization, "MemberSessionAuthority") ||
+		!strings.Contains(apiAuthorization, "mergeRoleNames(roleNames, roles)") {
+		t.Error("session RBAC should read projected tenant-member roles together with the pending role fence so SCIM group removal narrows served authorization")
+	}
+	if !repotree.HasPaidCode(t) {
+		return // the SCIM handler itself is under ee/
+	}
 	apiRoutes := read(t, "../ee/enterpriseauth/scim_handler.go")
 	for _, want := range []string{
 		`mux.HandleFunc("GET /scim/v2/ServiceProviderConfig"`,
@@ -3635,18 +3689,8 @@ func TestSCIMProvisioningIsServedAndDisclosed(t *testing.T) {
 			t.Errorf("ee/enterpriseauth/scim_handler.go should keep SCIM wired into RBAC membership via %q", want)
 		}
 	}
-	server := read(t, "../internal/server/server.go")
-	if !strings.Contains(server, `mux.Handle("/scim/", publicHandler)`) ||
-		!strings.Contains(server, `publicHandler := publicLimit.wrap(bulkheadHandler(s.bulk, bulkhead.SubsystemPublicHTTP, a))`) {
-		t.Error("internal/server/server.go should forward /scim/ to the served API through its bounded public HTTP pool")
-	}
 	if !strings.Contains(read(t, "../ee/enterpriseauth/scim_config.go"), "buildSCIMConfig") {
 		t.Error("ee/enterpriseauth/scim_config.go should load tenant-bound SCIM token files")
-	}
-	apiAuthorization := read(t, "../internal/api/api.go")
-	if !strings.Contains(apiAuthorization, "MemberSessionAuthority") ||
-		!strings.Contains(apiAuthorization, "mergeRoleNames(roleNames, roles)") {
-		t.Error("session RBAC should read projected tenant-member roles together with the pending role fence so SCIM group removal narrows served authorization")
 	}
 }
 
@@ -3660,12 +3704,14 @@ func TestTenantEnterpriseAuthCompositionBoundary(t *testing.T) {
 	}
 	checks := map[string][]string{
 		"../cmd/trstctl/ee_attach.go":          {"lic.Has(license.FeatureEnterpriseSSO)", "deps.TenantAuthFactory = eeenterpriseauth.Build"},
-		"../internal/server/auth.go":           {"buildOIDCAuthConfig", "d.TenantAuthFactory(", "mergeSAMLAuthConfig", "mergeLDAPAuthConfig", "newBrowserSessionIssuer(secret, ttl, d.Store)"},
+		"../internal/server/auth.go":           {"buildOIDCAuthConfig", "d.TenantAuthFactory(", "withSignInWays(oidcCfg, extra.Ways)", "newBrowserSessionIssuer(secret, ttl, d.Store)"},
 		"../internal/api/scim.go":              {"func WithSCIM(", "a.allowSpecialRouteRequest(", "a.scim.NewHandler("},
 		"../internal/api/api.go":               {`mux.Handle("/scim/v2/", handler)`},
+		"../internal/api/signin_way.go":        {"func (a *API) mountSignInWays(", "issueLoginSessionWithBindings("},
+		"../ee/enterpriseauth/builders.go":     {"out.Ways = append(out.Ways, saml.way())", "out.Ways = append(out.Ways, ldap.way())"},
 		"../ee/enterpriseauth/scim_handler.go": {"a.idem.DoBound(", "a.idem.LookupBound(", "a.allowRequest(w, r, tenantID, tokenKey)"},
 	}
-	for path, needles := range checks {
+	for path, needles := range repotree.DropPaid(t, checks) {
 		content := read(t, path)
 		for _, needle := range needles {
 			if !strings.Contains(content, needle) {
@@ -3893,7 +3939,7 @@ func TestSignerCAKeyDocumentedAsPersisted(t *testing.T) {
 // MPL-2.0 client libraries under clients/, and proprietary ee/ material gated
 // by the offline Ed25519-signed license model.
 func TestLicenseStatusIsConsistent(t *testing.T) {
-	for _, path := range []string{"../LICENSE", "../NOTICE", "../ee/LICENSE"} {
+	for _, path := range repotree.Trees(t, "../LICENSE", "../NOTICE", "../ee/LICENSE") {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("%s must exist for production packaging: %v", path, err)
 		}
@@ -3935,10 +3981,12 @@ func TestLicenseStatusIsConsistent(t *testing.T) {
 			t.Errorf("LICENSE missing %q", want)
 		}
 	}
-	eeLicense := flat(strings.ToLower(read(t, "../ee/LICENSE")))
-	for _, want := range []string{"licenseref-trstctl-ee", "proprietary", "offline ed25519", "not licensed under the mozilla public license 2.0", "post-quantum"} {
-		if !strings.Contains(eeLicense, want) {
-			t.Errorf("ee/LICENSE missing %q", want)
+	if repotree.HasPaidCode(t) {
+		eeLicense := flat(strings.ToLower(read(t, "../ee/LICENSE")))
+		for _, want := range []string{"licenseref-trstctl-ee", "proprietary", "offline ed25519", "not licensed under the mozilla public license 2.0", "post-quantum"} {
+			if !strings.Contains(eeLicense, want) {
+				t.Errorf("ee/LICENSE missing %q", want)
+			}
 		}
 	}
 	notice := flat(strings.ToLower(read(t, "../NOTICE")))
@@ -3998,7 +4046,7 @@ func TestLicenseStatusIsConsistent(t *testing.T) {
 	const copyrightHolder = "certctl LLC"
 	copyrightLine := regexp.MustCompile(`(?m)^Copyright \(c\) (\d{4}) ([^.]+)\.`)
 	holderLines := make(map[string]string, 2)
-	for _, path := range []string{"../NOTICE", "../ee/LICENSE"} {
+	for _, path := range repotree.Trees(t, "../NOTICE", "../ee/LICENSE") {
 		match := copyrightLine.FindStringSubmatch(read(t, path))
 		if match == nil {
 			t.Errorf("%s carries no dated copyright line; it must read %q",

@@ -143,6 +143,8 @@ func RunLiveLoadWithObservations(profile string, samples int, observations map[s
 		breakdown.DiskWriteFsyncMS, breakdown.DiskWriteBytes = ms(d), n
 	}
 	waits := map[string]WaitEventSample{}
+	databaseLog := openDatabaseLog(ctx, stack.store.SystemPool().Config().ConnConfig)
+	defer databaseLog.close(ctx)
 	for _, phase := range phases {
 		report.Summary.Phases = append(report.Summary.Phases, phase.Name)
 		for _, slo := range HotPaths() {
@@ -156,7 +158,11 @@ func RunLiveLoadWithObservations(profile string, samples int, observations map[s
 				sampler = startWaitEventSampler(ctx, stack.store.SystemPool().Config().ConnConfig, 20*time.Millisecond)
 			}
 			acceptance := liveAcceptanceSLO(profile, slo)
+			logBefore := databaseLog.position(ctx)
+			hostBefore, hostReadable := readHostCounters(procRoot)
 			result := measure(acceptance, op, phase.Samples, observations[slo.HotPath])
+			result.Window.Host = hostPressureSince(procRoot, hostBefore, hostReadable)
+			result.Window.DatabaseLog = logBefore.to(databaseLog.position(ctx))
 			result.MinThroughputPerSecond = acceptance.MinThroughputPerSecond
 			if sampler != nil {
 				waits[phase.Name] = sampler.finish()
@@ -354,6 +360,9 @@ func startLiveEvalStack(ctx context.Context, options ...func(*server.Deps)) (_ *
 	if err := stack.prepareSignerRPC(ctx); err != nil {
 		return nil, err
 	}
+	// Every caller measures the stack next, so what the build and this setup wrote
+	// must not reach the disk during a measurement.
+	flushSetupWrites()
 	return stack, nil
 }
 
@@ -561,13 +570,17 @@ func (s *liveEvalStack) measuredIssuance() error {
 		c.ObserveRPCs(func(_ string, d time.Duration) { s.breakdown.add(kindSignerRPC, d) })
 	}
 	s.breakdown.begin()
-	start := time.Now()
-	err := s.issueOverServedAPI()
-	s.breakdown.end(time.Since(start))
+	marks := issuanceMarks{start: time.Now()}
+	err := s.issueWithMarks(&marks)
+	s.breakdown.end(time.Since(marks.start), marks)
 	return err
 }
 
 func (s *liveEvalStack) issueOverServedAPI() error {
+	return s.issueWithMarks(&issuanceMarks{})
+}
+
+func (s *liveEvalStack) issueWithMarks(marks *issuanceMarks) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	n := s.next()
@@ -585,6 +598,7 @@ func (s *liveEvalStack) issueOverServedAPI() error {
 	if ident.ID == "" {
 		return fmt.Errorf("perf live: create identity returned empty id")
 	}
+	marks.created = time.Now()
 	requestKey := fmt.Sprintf("perf-live-issue-%d", n)
 	if err := s.doJSON(ctx, http.MethodPost, "/api/v1/identities/"+ident.ID+"/transitions", requestKey, map[string]any{
 		"to":     "issued",
@@ -592,10 +606,12 @@ func (s *liveEvalStack) issueOverServedAPI() error {
 	}, http.StatusOK, nil); err != nil {
 		return err
 	}
+	marks.submitted = time.Now()
 	_, err := s.srv.DispatchIssuanceOnce(ctx)
 	if err != nil {
 		return err
 	}
+	marks.dispatched = time.Now()
 	return s.waitForIssuedCertificate(ctx, ident.ID, requestKey)
 }
 

@@ -5,27 +5,20 @@ package api
 import (
 	"context"
 	"net/http"
-	"strconv"
-	"strings"
+	"net/url"
 	"time"
 
 	"trstctl.com/trstctl/internal/api/problem"
 	"trstctl.com/trstctl/internal/authz"
 )
 
-// A275: search across the tenant's session recordings — SSH commands and
-// output, SQL statements and results, remote desktop indexes — with masked
-// results; every search is recorded.
+// A275: search across the tenant's session recordings is an Enterprise
+// feature. Core keeps the route, its contract and the refusal; the search
+// itself is attached from outside and stays nil without a license.
 
-// PAMRecordingSearchQuery is one search: the text to find (3-200
-// characters, case-insensitive), when the sessions began, an optional
-// target, how many recordings to read and how many lines to return.
-type PAMRecordingSearchQuery struct {
-	Text                 string
-	Since, Until         time.Time
-	TargetType, TargetID string
-	Sessions, Limit      int
-}
+// PAMRecordingSearchUnlicensed is what every way into the search answers when
+// no license attached it.
+const PAMRecordingSearchUnlicensed = "Searching across session recordings needs an Enterprise license. Without one, open, replay, verify and export each recording."
 
 // PAMRecordingSearchHit is one matching line of a recording, masked.
 type PAMRecordingSearchHit struct {
@@ -49,10 +42,15 @@ type PAMRecordingSearchResult struct {
 	Truncated        bool                    `json:"truncated"`
 }
 
-// PAMRecordingSearchService searches recordings; the served broker
-// implements it.
+// PAMRecordingSearchService searches recordings. It reads the request's query
+// parameters itself.
 type PAMRecordingSearchService interface {
-	SearchPAMRecordings(ctx context.Context, tenantID, actor string, q PAMRecordingSearchQuery) (PAMRecordingSearchResult, error)
+	SearchPAMRecordings(ctx context.Context, tenantID, actor string, params url.Values) (PAMRecordingSearchResult, error)
+}
+
+// WithPAMRecordingSearch attaches the licensed search.
+func WithPAMRecordingSearch(svc PAMRecordingSearchService) Option {
+	return func(c *config) { c.pamRecordingSearch = svc }
 }
 
 func (a *API) pamRecordingSearchRoutes() []route {
@@ -72,9 +70,8 @@ func (a *API) pamRecordingSearchRoutes() []route {
 }
 
 func (a *API) searchPAMRecordings(w http.ResponseWriter, r *http.Request) {
-	svc, ok := a.pam.(PAMRecordingSearchService)
-	if a.pam == nil || !ok {
-		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "session recordings are not enabled"))
+	if a.pamRecordingSearch == nil {
+		a.writeProblem(w, problem.New(http.StatusForbidden, PAMRecordingSearchUnlicensed))
 		return
 	}
 	tenantID, ok := a.tenant(r)
@@ -82,47 +79,7 @@ func (a *API) searchPAMRecordings(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problemUnauthorized())
 		return
 	}
-	q := r.URL.Query()
-	query := PAMRecordingSearchQuery{Text: strings.TrimSpace(q.Get("q")), TargetType: strings.TrimSpace(q.Get("target_type")),
-		TargetID: strings.TrimSpace(q.Get("target_id")), Sessions: 50, Limit: 100}
-	if n := len([]rune(query.Text)); n < 3 || n > 200 {
-		a.writeError(w, errStatus(http.StatusBadRequest, "q must be 3-200 characters"))
-		return
-	}
-	for _, p := range []struct {
-		name     string
-		into     *int
-		min, max int
-	}{{"sessions", &query.Sessions, 1, 200}, {"limit", &query.Limit, 1, 500}} {
-		if raw := strings.TrimSpace(q.Get(p.name)); raw != "" {
-			n, err := strconv.Atoi(raw)
-			if err != nil || n < p.min || n > p.max {
-				a.writeError(w, errStatus(http.StatusBadRequest, p.name+" must be "+strconv.Itoa(p.min)+"-"+strconv.Itoa(p.max)))
-				return
-			}
-			*p.into = n
-		}
-	}
-	now := time.Now().UTC()
-	query.Since, query.Until = now.Add(-30*24*time.Hour), now
-	for _, p := range []struct {
-		name string
-		into *time.Time
-	}{{"since", &query.Since}, {"until", &query.Until}} {
-		if raw := strings.TrimSpace(q.Get(p.name)); raw != "" {
-			at, err := time.Parse(time.RFC3339, raw)
-			if err != nil {
-				a.writeError(w, errStatus(http.StatusBadRequest, p.name+" must be an RFC 3339 time"))
-				return
-			}
-			*p.into = at.UTC()
-		}
-	}
-	if !query.Since.Before(query.Until) {
-		a.writeError(w, errStatus(http.StatusBadRequest, "since must be before until"))
-		return
-	}
-	out, err := svc.SearchPAMRecordings(r.Context(), tenantID, principalSubject(r.Context()), query)
+	out, err := a.pamRecordingSearch.SearchPAMRecordings(r.Context(), tenantID, principalSubject(r.Context()), r.URL.Query())
 	if err != nil {
 		a.writeError(w, err)
 		return

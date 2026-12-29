@@ -188,7 +188,9 @@ func TestServedDiscoveryNumberedProviderFailuresKeepTransportStatus(t *testing.T
 			if status != http.StatusOK || json.Unmarshal(raw, &run) != nil || run.Status != "failed" {
 				t.Fatalf("run receipt status=%d run=%s", status, run.Status)
 			}
-			if !strings.Contains(run.Error, "provider 1: HTTP 403 Forbidden") || strings.Contains(run.Error, marker) || strings.Contains(run.Error, "429") {
+			// The status is the one of the transport, whatever number the provider's own words
+			// hold, and no credential is repeated.
+			if !strings.Contains(run.Error, "provider 1: HTTP 403 ") || strings.Contains(run.Error, "provider 1: HTTP 429") || strings.Contains(run.Error, "fixture-provider-credential") {
 				t.Errorf("run must retain the actual transport refusal class, got %q", run.Error)
 			}
 		})

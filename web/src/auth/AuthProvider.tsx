@@ -1,7 +1,14 @@
 import { bindFirstCertificatePrincipal } from "@/lib/firstCertificateMemory";
+import { withOrganization } from "@/lib/organizationSignIn";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { bootstrapApi as api, loginURL } from "@/lib/bootstrapApi";
-import { setAuthenticatedBrowserTenantID, setPreviewTransportIsolation, UnauthorizedError } from "@/lib/apiTransport";
+import {
+  sessionEndedEventName,
+  sessionResumedEventName,
+  setAuthenticatedBrowserTenantID,
+  setPreviewTransportIsolation,
+  UnauthorizedError,
+} from "@/lib/apiTransport";
 import type { Me } from "@/lib/api";
 
 /** The static demo build (demo.trstctl.com) sets VITE_TRSTCTL_DEMO=1 at
@@ -42,11 +49,16 @@ interface AuthState {
   localSetupAvailable: boolean;
   preview: boolean;
   previewAvailable: boolean;
+  /** Why the identity provider ended this browser's sign-in, as the server says it. */
+  signInEnded?: string;
   startPreview: () => void;
   logout: () => Promise<void>;
+  /** The server no longer knows this session; the page stays until the person signs in again. */
+  sessionEnded: boolean;
+  resumeSession: () => void;
 }
 
-type AuthCoreState = Omit<AuthState, "startPreview" | "logout">;
+type AuthCoreState = Omit<AuthState, "startPreview" | "logout" | "sessionEnded" | "resumeSession">;
 
 const previewUser: Me = {
   subject: "dev-preview",
@@ -73,6 +85,8 @@ const AuthContext = createContext<AuthState>({
   previewAvailable: false,
   startPreview: () => {},
   logout: async () => {},
+  sessionEnded: false,
+  resumeSession: () => {},
 });
 
 /** AuthProvider resolves the current session from /auth/me on mount. */
@@ -201,6 +215,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  // A 401 means the session is gone. The page stays, with what was typed into it, under a prompt
+  // to sign in again.
+  const [sessionEnded, setSessionEnded] = useState(false);
+  const resumeSession = useCallback(() => {
+    void api.me().then((user) => {
+      const signedIn = signedInRef.current;
+      // Another person signed in: nothing on this page is theirs.
+      if (!signedIn || user.subject !== signedIn.subject || user.tenant_id !== signedIn.tenant_id) {
+        window.location.reload();
+        return;
+      }
+      setAuthenticatedBrowserTenantID(user.tenant_id);
+      setSessionEnded(false);
+      window.dispatchEvent(new Event(sessionResumedEventName));
+    });
+  }, []);
+  const signedInRef = useRef<Me | null>(null);
+  signedInRef.current = state.user;
+
+  useEffect(() => {
+    if (demoBuild) return;
+    function onSessionEnded() {
+      if (previewRef.current || !signedInRef.current) return;
+      setSessionEnded(true);
+    }
+    window.addEventListener(sessionEndedEventName, onSessionEnded);
+    return () => window.removeEventListener(sessionEndedEventName, onSessionEnded);
+  }, []);
+
   useEffect(() => {
     if (demoBuild) return; // no session to resolve — preview is the session
     let active = true;
@@ -250,6 +293,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             localSetupAvailable: methods.local_setup ?? false,
             preview: false,
             previewAvailable: import.meta.env.DEV,
+            signInEnded: err.why,
           });
         } else {
           setState({
@@ -276,7 +320,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  return <AuthContext.Provider value={{ ...state, startPreview, logout }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ ...state, startPreview, logout, sessionEnded, resumeSession }}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthState {
@@ -290,7 +334,7 @@ export function beginLogin(returnTo?: string, options?: { reauth?: boolean }) {
   if (returnTo) params.set("return_to", returnTo);
   if (options?.reauth) params.set("reauth", "1");
   const query = params.toString();
-  window.location.assign(query ? `${loginURL}?${query}` : loginURL);
+  window.location.assign(withOrganization(query ? `${loginURL}?${query}` : loginURL));
 }
 
 /** beginKerberosLogin sends the browser to the Negotiate-challenged login route (A79). */

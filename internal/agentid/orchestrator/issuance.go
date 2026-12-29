@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/agentid/agentstack"
@@ -19,6 +20,8 @@ import (
 	"trstctl.com/trstctl/internal/agentid/reach"
 	reachengine "trstctl.com/trstctl/internal/agentid/reach/engine"
 	"trstctl.com/trstctl/internal/agentid/revoke"
+	"trstctl.com/trstctl/internal/audit"
+	"trstctl.com/trstctl/internal/auditsink"
 	"trstctl.com/trstctl/internal/broker"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
@@ -28,7 +31,7 @@ import (
 	corestore "trstctl.com/trstctl/internal/store"
 )
 
-// issuance.go is the PRODUCTION CALLER for the chain-bound issuance path — the paid
+// issuance.go is the PRODUCTION CALLER for the chain-bound issuance path — the
 // "chains of authority" feature. It turns an agentid.issue-chain-bound outbox message
 // into a real drive of the two mechanisms the AGID design attached but nothing invoked:
 //
@@ -91,6 +94,7 @@ type issuanceWorker struct {
 	// directiveIDs lists the directives naming a set of subjects. Together they let
 	// an issuance that straddled a revocation's watermark get a revocation job
 	// instead of waiting for a job delivery that may never come (C0284).
+	auditor      auditsink.Auditor
 	followOn     func(ctx context.Context, tenantID, directiveID string) error
 	directiveIDs func(ctx context.Context, tenantID string, subjects []string) ([]string, error)
 }
@@ -137,6 +141,7 @@ func newIssuanceWorker(core *corestore.Store, repo *agidstore.Repo, log *events.
 		registeredTools: registeredTools,
 		policyEngine:    policyEngine,
 		recorder:        brokerstore.New(core).WithEventLog(log),
+		auditor:         audit.NewAuditor(log),
 		signerGate:      signerGate,
 		verdictSigner:   verdictSigner,
 		verdictKey:      verdictKey,
@@ -173,14 +178,15 @@ func (w *issuanceWorker) deliver(ctx context.Context, m coreorch.Message) error 
 	// empty chain with an attestation; the gate decides acceptability, not this worker.
 	preBody, err := decodeChain(s.Chain)
 	if err != nil {
-		return fmt.Errorf("agentid issuance worker: decode chain: %w", err)
+		return w.refused(ctx, tenantID, s.AgentID, "the delegation chain cannot be read",
+			fmt.Errorf("agentid issuance worker: decode chain: %w", err))
 	}
 
 	// C0051/C0053: the request is bound to the verified chain head before any verdict or
 	// key operation. A chain-bound credential is issued for the head's delegate, and its
 	// reachability start set is the head's own resource selectors, never free request text.
 	if err := bindRequestToChainHead(&s, preBody); err != nil {
-		return err
+		return w.refused(ctx, tenantID, s.AgentID, plainReason(err), err)
 	}
 
 	// (1) Compute the SIGNED reachability verdict for the final record's authority against
@@ -209,7 +215,8 @@ func (w *issuanceWorker) deliver(ctx context.Context, m coreorch.Message) error 
 	// default empty registered set the check is inert (skipped) so it never spuriously
 	// refuses before the set is provisioned; once provisioned it is authoritative.
 	if manifestVerdict := w.compareToolManifest(s.DeclaredTools); !manifestVerdict.Accepted && len(w.registeredTools.Tools) > 0 {
-		return fmt.Errorf("agentid issuance worker: tool manifest exceeds registered set: %s", manifestVerdict.Reason)
+		err := fmt.Errorf("agentid issuance worker: tool manifest exceeds registered set: %s", manifestVerdict.Reason)
+		return w.refused(ctx, tenantID, s.AgentID, plainReason(err), err)
 	}
 
 	// Every outbox retry rechecks the full signed chain and the requested agent.
@@ -219,6 +226,9 @@ func (w *issuanceWorker) deliver(ctx context.Context, m coreorch.Message) error 
 	checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if err := checkRevocation(revoke.NewDirectiveRevocationReader(w.repo, checkCtx), tenantID, s.AgentID, preBody); err != nil {
+		if errors.Is(err, errWithdrawn) {
+			return w.refused(ctx, tenantID, s.AgentID, plainReason(err), err)
+		}
 		return err
 	}
 
@@ -236,11 +246,63 @@ func (w *issuanceWorker) deliver(ctx context.Context, m coreorch.Message) error 
 		RequestedTTL:        time.Duration(s.TTLSeconds) * time.Second,
 		PolicyAttrs:         map[string]any{"designated_class": s.DesignatedClass},
 	}
-	if err := w.driveChainBoundIssuance(ctx, tenantID, s, staged); err != nil {
-		return err
+	// The ID's fence is the broker's: neither path can take the ID while the
+	// other is issuing under it.
+	if err := w.core.WithBrokerAgent(ctx, tenantID, s.AgentID, func(ctx context.Context) error {
+		if err := coreorch.RefuseTakenAgentID(ctx, w.core, tenantID, s.AgentID); err != nil {
+			return fmt.Errorf("agentid issuance worker: %w", err)
+		}
+		return w.driveChainBoundIssuance(ctx, tenantID, s, staged)
+	}); err != nil {
+		return w.settle(ctx, tenantID, s.AgentID, err)
 	}
 	return w.chaseLateRevocation(ctx, tenantID, s.AgentID, preBody)
 }
+
+// settle ends a request that was refused for itself and leaves every other
+// failure to be tried again.
+func (w *issuanceWorker) settle(ctx context.Context, tenantID, agentID string, err error) error {
+	var signed *brokerstore.SignerRefusal
+	switch {
+	case errors.As(err, &signed):
+		// A refused revocation proof is about the way, not the request: the
+		// next attempt brings a new one. The signer has recorded its refusal.
+		if signed.Check == delegation.CheckRevocation && signed.HopIndex < 0 {
+			return err
+		}
+		return coreorch.EndRefused(err, strings.TrimPrefix(signed.Error(), brokerstore.ErrSignerRefused.Error()+": "))
+	case errors.Is(err, coreorch.ErrAgentIDTaken):
+		return w.refused(ctx, tenantID, agentID, err.Error(), err)
+	case errors.Is(err, brokerstore.ErrPolicyDenied):
+		// The policy step has recorded its own refusal.
+		return coreorch.EndRefused(err, "the issuance policy denied this agent")
+	case errors.Is(err, delegation.ErrTTLCeilingExceeded):
+		return w.refused(ctx, tenantID, agentID, "a delegation has ended, or the requested lifetime is longer than it allows", err)
+	case errors.Is(err, delegation.ErrAttestationReplay):
+		return w.refused(ctx, tenantID, agentID, "the attestation was already used", err)
+	default:
+		return err
+	}
+}
+
+// refused records why a queued request ends and ends it.
+func (w *issuanceWorker) refused(ctx context.Context, tenantID, agentID, reason string, cause error) error {
+	if auditsink.AdmitRefusal(tenantID, "agent.identity.refused", time.Now()) {
+		if err := auditsink.Emit(ctx, w.auditor, nil, "agent.identity.refused", tenantID,
+			auditsink.Object("agent_id", agentID, "reason", reason)); err != nil {
+			return fmt.Errorf("agentid issuance worker: record the refusal: %w", err)
+		}
+	}
+	return coreorch.EndRefused(cause, reason)
+}
+
+// plainReason is an error's text without the names of the packages it passed.
+func plainReason(err error) string {
+	return strings.TrimPrefix(err.Error(), "agentid issuance worker: ")
+}
+
+// errWithdrawn is a subject, key or delegation that a revocation directive names.
+var errWithdrawn = errors.New("withdrawn")
 
 // chaseLateRevocation closes the issuance side of the revocation race (C0284):
 // once the credential's events are recorded, any directive that now names the
@@ -326,7 +388,7 @@ func checkRevocation(reader revocationChecks, tenantID, agentID string, body del
 			return fmt.Errorf("agentid issuance worker: subject revocation check failed closed: %w", err)
 		}
 		if revoked {
-			return fmt.Errorf("agentid issuance worker: subject %q has a revocation directive; refusing chain-bound issuance", subjectID)
+			return withdrawn("subject %q has a revocation directive; refusing chain-bound issuance", subjectID)
 		}
 		return nil
 	}
@@ -346,7 +408,7 @@ func checkRevocation(reader revocationChecks, tenantID, agentID string, body del
 				return fmt.Errorf("agentid issuance worker: delegator key revocation check failed closed: %w", err)
 			}
 			if revoked {
-				return fmt.Errorf("agentid issuance worker: delegator key has a revocation directive; refusing chain-bound issuance")
+				return withdrawn("delegator key has a revocation directive; refusing chain-bound issuance")
 			}
 		}
 		digest, err := hop.Record.Digest(nil)
@@ -358,10 +420,20 @@ func checkRevocation(reader revocationChecks, tenantID, agentID string, body del
 			return fmt.Errorf("agentid issuance worker: hop revocation check failed closed: %w", err)
 		}
 		if revoked {
-			return fmt.Errorf("agentid issuance worker: delegation hop has a revocation directive; refusing chain-bound issuance")
+			return withdrawn("delegation hop has a revocation directive; refusing chain-bound issuance")
 		}
 	}
 	return nil
+}
+
+// withdrawnError is a finding of checkRevocation: it is errWithdrawn.
+type withdrawnError struct{ text string }
+
+func (e withdrawnError) Error() string        { return "agentid issuance worker: " + e.text }
+func (e withdrawnError) Is(target error) bool { return target == errWithdrawn }
+
+func withdrawn(format string, args ...any) error {
+	return withdrawnError{text: fmt.Sprintf(format, args...)}
 }
 
 // computeReachabilityVerdict calls the reach engine to produce a signed verdict for the

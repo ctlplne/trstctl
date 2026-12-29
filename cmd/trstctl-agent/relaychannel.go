@@ -5,6 +5,8 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -13,9 +15,11 @@ import (
 	"trstctl.com/trstctl/internal/agent/relay"
 	"trstctl.com/trstctl/internal/agent/reportstate"
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/custody"
+	"trstctl.com/trstctl/internal/orderedrollout"
 )
 
 // relayChannel adapts the transport client to the relay runtime's Channel
@@ -33,12 +37,49 @@ type relayChannel struct {
 	// identity mid-flight, which is why this is a function and not a value.
 	id func() *mtls.AgentIdentity
 	// now is injectable so the receipt's issued-at can be exercised.
-	now               func() time.Time
-	leaseSeconds      int
-	pending           *reportstate.Store
+	now          func() time.Time
+	leaseSeconds int
+	pending      *reportstate.Store
+	// setAside receives the notice that a refused report was set aside, for the heartbeat.
+	setAside          *atomic.Pointer[transport.ReportSetAside]
 	hostRollback      *relay.HostRollbackStore
 	connectorPrepared <-chan struct{}
+	// caBundle is the --ca-bundle file, which another agent's offer must chain to.
+	caBundle string
 }
+
+// RolloutIdentity is the identity that signs this agent's offer of a one-time key.
+func (r relayChannel) RolloutIdentity() *mtls.AgentIdentity {
+	if r.id == nil {
+		return nil
+	}
+	return r.id()
+}
+
+// AgentCABundle reads the CA bundle that the operator gave this agent.
+func (r relayChannel) AgentCABundle() ([]byte, error) {
+	if r.caBundle == "" {
+		return nil, errors.New("trstctl-agent: no --ca-bundle")
+	}
+	return os.ReadFile(r.caBundle) // #nosec G304 -- operator-configured CA bundle (CWE-22)
+}
+
+var _ relay.RolloutChannel = relayChannel{}
+
+// SignJobCSRWithKeyCopies sends a CSR with the new private key sealed for each
+// receiver that the job names.
+func (r relayChannel) SignJobCSRWithKeyCopies(ctx context.Context, jobID int64, attempt int, csrDER []byte, copies []transport.SealedKeyCopy, proof *transport.HeldKeyProof) ([]byte, []byte, string, error) {
+	resp, err := r.c.SignJobCSR(ctx, &transport.SignJobCSRRequest{
+		JobID: jobID, Attempt: attempt, CSRDER: csrDER, KeyCopies: copies, HeldKeyProof: proof,
+	})
+	if err != nil {
+		return nil, nil, "", err
+	}
+	noteSignedLifetime(resp.CertificatePEM, r.clock())
+	return resp.CertificatePEM, resp.ChainPEM, resp.Fingerprint, nil
+}
+
+var _ relay.KeyCopyCSRSigner = relayChannel{}
 
 func (r relayChannel) ExtendJobClaim(ctx context.Context, jobID int64, attempt int) (time.Time, error) {
 	lease := r.leaseSeconds
@@ -80,6 +121,11 @@ func (r relayChannel) RecordJobApplianceReference(ctx context.Context, jobID int
 
 var _ relay.ApplianceReferenceRecorder = relayChannel{}
 
+// RecoverPendingReport sends a report that the control plane has not taken yet.
+func (r relayChannel) RecoverPendingReport(ctx context.Context) error {
+	return r.recoverPendingReport(ctx)
+}
+
 func (r relayChannel) ClaimJobs(ctx context.Context, kinds []string, limit, leaseSeconds int) ([]relay.Job, error) {
 	if err := r.recoverPendingReport(ctx); err != nil {
 		return nil, err
@@ -101,7 +147,7 @@ func (r relayChannel) ClaimJobs(ctx context.Context, kinds []string, limit, leas
 			ready := make([]string, 0, len(kinds))
 			for _, kind := range kinds {
 				switch kind {
-				case "connector.deploy", relay.KindConnectorTest, relay.KindConnectorRollback, relay.KindEndpointRenew, relay.KindConnectorTakedown:
+				case orderedrollout.JobStep, "connector.deploy", relay.KindConnectorTest, relay.KindConnectorRollback, relay.KindEndpointRenew, relay.KindConnectorTakedown, connector.ApplianceHSMRemoveKind:
 				default:
 					ready = append(ready, kind)
 				}
@@ -155,22 +201,39 @@ func (r relayChannel) ReportJobResult(ctx context.Context, jobID int64, attempt 
 		defer value.Destroy()
 		return r.retainAndSendReport(ctx, value)
 	}
-	// The tenant and the name come off the agent's OWN certificate, not off
-	// config: the server rebuilds the signed statement from the certificate it
-	// verified, so anything else would produce a receipt that cannot verify —
-	// and an agent signing for a tenant it was not issued for.
-	id := r.id()
-	if id == nil {
-		return false, errors.New("trstctl-agent: cannot sign a job receipt before enrollment")
-	}
-	req, err := transport.SignedReport(id, id.TenantID(), id.CommonName(),
-		jobID, attempt, outcome, detail, evidenceDigest, r.clock().Unix())
+	req, err := r.signedReport(jobID, attempt, outcome, detail, evidenceDigest)
 	if err != nil {
 		return false, err
 	}
 	accepted, _, err := r.sendSignedReport(ctx, req)
 	return accepted, err
 }
+
+// signedReport signs a report in the name that the agent's OWN certificate
+// carries, not the one in its config: the server rebuilds the signed statement
+// from the certificate it verified, so anything else would produce a receipt
+// that cannot verify — and an agent signing for a tenant it was not issued for.
+func (r relayChannel) signedReport(jobID int64, attempt int, outcome, detail, evidenceDigest string) (*transport.ReportJobResultRequest, error) {
+	id := r.id()
+	if id == nil {
+		return nil, errors.New("trstctl-agent: cannot sign a job receipt before enrollment")
+	}
+	return transport.SignedReport(id, id.TenantID(), id.CommonName(),
+		jobID, attempt, outcome, detail, evidenceDigest, r.clock().Unix())
+}
+
+// ReportHandOver sends the report that hands an upgrade over, without keeping
+// it for later.
+func (r relayChannel) ReportHandOver(ctx context.Context, jobID int64, attempt int, detail string) (bool, error) {
+	req, err := r.signedReport(jobID, attempt, transport.JobOutcomeExecuted, detail, "")
+	if err != nil {
+		return false, err
+	}
+	accepted, _, err := r.sendSignedReport(ctx, req)
+	return accepted, err
+}
+
+var _ relay.HandOverReporter = relayChannel{}
 
 func (r relayChannel) ReportJobResultWithCustody(ctx context.Context, jobID int64, attempt int,
 	outcome, detail, evidenceDigest, credentialFingerprint string, record custody.Record) (bool, error) {
@@ -357,6 +420,7 @@ func (r relayChannel) SignJobCSR(ctx context.Context, jobID int64, attempt int, 
 	if err != nil {
 		return nil, nil, "", err
 	}
+	noteSignedLifetime(resp.CertificatePEM, r.clock())
 	return resp.CertificatePEM, resp.ChainPEM, resp.Fingerprint, nil
 }
 
@@ -370,10 +434,26 @@ func (r relayChannel) SignJobCSRWithKeyAttestation(ctx context.Context, jobID in
 	if err != nil {
 		return nil, nil, "", err
 	}
+	noteSignedLifetime(resp.CertificatePEM, r.clock())
 	return resp.CertificatePEM, resp.ChainPEM, resp.Fingerprint, nil
 }
 
 var _ relay.AttestedCSRSigner = relayChannel{}
+
+// SignJobCSRWithHeldKeyProof sends a CSR with this host's proof that it holds the key of
+// the certificate it reported.
+func (r relayChannel) SignJobCSRWithHeldKeyProof(ctx context.Context, jobID int64, attempt int, csrDER, keyAttestation []byte, proof transport.HeldKeyProof) ([]byte, []byte, string, error) {
+	resp, err := r.c.SignJobCSR(ctx, &transport.SignJobCSRRequest{
+		JobID: jobID, Attempt: attempt, CSRDER: csrDER, KeyAttestation: keyAttestation, HeldKeyProof: &proof,
+	})
+	if err != nil {
+		return nil, nil, "", err
+	}
+	noteSignedLifetime(resp.CertificatePEM, r.clock())
+	return resp.CertificatePEM, resp.ChainPEM, resp.Fingerprint, nil
+}
+
+var _ relay.HeldKeyCSRSigner = relayChannel{}
 
 // RecoverJobCertificate asks for the certificate the control plane already
 // signed for a job whose appliance installed it and kept no request to sign

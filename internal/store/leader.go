@@ -6,7 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -63,13 +68,69 @@ func (s *Store) WithCAProvisionLock(ctx context.Context, fn func(context.Context
 		return fmt.Errorf("store: acquire ca-provision-lock connection: %w", err)
 	}
 	defer conn.Release()
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", CAProvisionAdvisoryLockKey); err != nil {
+	if err := lockSessionSayingSo(ctx, conn, CAProvisionAdvisoryLockKey, "another control plane that is starting on this database"); err != nil {
 		return fmt.Errorf("store: acquire ca-provision lock: %w", err)
 	}
 	defer func() {
 		_, _ = conn.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", CAProvisionAdvisoryLockKey)
 	}()
 	return fn(ctx)
+}
+
+// lockWaitNotice is how long a wait for another control plane may last before the
+// log says what is being waited for. Without it a start that waits looks hung.
+const lockWaitNotice = 5 * time.Second
+
+// lockSessionSayingSo takes a session advisory lock on conn and logs a wait that
+// lasts.
+func lockSessionSayingSo(ctx context.Context, conn *pgxpool.Conn, key int64, waitingFor string) error {
+	started := time.Now()
+	notice := time.AfterFunc(lockWaitNotice, func() { slog.Info("waiting for " + waitingFor) })
+	defer notice.Stop()
+	_, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", key)
+	if waited := time.Since(started); err == nil && waited >= lockWaitNotice {
+		slog.Info("the wait is over", slog.String("waited", waited.Round(time.Second).String()))
+	}
+	return err
+}
+
+// leaderSessionPrefix marks the database session that holds the leader lock, so
+// that any replica can name the one that leads: "trstctl leader <unix time> <name>".
+const leaderSessionPrefix = "trstctl leader "
+
+// maxLeaderName keeps the marker within the 63 bytes PostgreSQL keeps of a
+// session's name.
+const maxLeaderName = 36
+
+// Leader is the replica that runs the continuous background workers.
+type Leader struct {
+	Name  string
+	Since time.Time
+}
+
+// CurrentLeader returns the replica that holds the leader lock now. found is false
+// while no replica leads, and when the one that does is too old to give its name.
+func (s *Store) CurrentLeader(ctx context.Context) (leader Leader, found bool, err error) {
+	var session string
+	key := uint64(LeaderAdvisoryLockKey)
+	//trstctl:system-query — the leader is one replica of the whole deployment, so this is a cross-tenant system lookup by design; it reads only pg_catalog lock and session rows, never a tenant's.
+	err = s.pool.QueryRow(ctx, `SELECT a.application_name FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+		WHERE l.locktype='advisory' AND l.granted AND l.objsubid=1 AND l.classid=$1::bigint::oid AND l.objid=$2::bigint::oid
+		  AND l.database=(SELECT oid FROM pg_database WHERE datname=current_database())
+		LIMIT 1`, int64(key>>32), int64(key&0xffffffff)).Scan(&session) // #nosec G115 -- each half of the key fits 32 bits (CWE-190)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Leader{}, false, nil
+	}
+	if err != nil {
+		return Leader{}, false, fmt.Errorf("store: read current leader: %w", err)
+	}
+	marker, marked := strings.CutPrefix(session, leaderSessionPrefix)
+	stamp, name, named := strings.Cut(marker, " ")
+	seconds, parseErr := strconv.ParseInt(stamp, 10, 64)
+	if !marked || !named || parseErr != nil {
+		return Leader{}, false, nil
+	}
+	return Leader{Name: name, Since: time.Unix(seconds, 0).UTC()}, true, nil
 }
 
 // LeaderLease is an acquired leadership grant: it owns a dedicated pooled connection
@@ -92,7 +153,9 @@ type LeaderLease struct {
 // and the lock frees deterministically on a graceful step-down. If the process dies
 // without releasing, PostgreSQL drops the session lock when the connection closes, so
 // a follower still recovers.
-func (s *Store) TryBecomeLeader(ctx context.Context) (*LeaderLease, error) {
+//
+// name, if it is not empty, is what CurrentLeader calls this replica.
+func (s *Store) TryBecomeLeader(ctx context.Context, name string) (*LeaderLease, error) {
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("store: acquire leader-lock connection: %w", err)
@@ -106,7 +169,15 @@ func (s *Store) TryBecomeLeader(ctx context.Context) (*LeaderLease, error) {
 		conn.Release()
 		return nil, ErrNotLeader
 	}
-	return &LeaderLease{conn: conn}, nil
+	lease := &LeaderLease{conn: conn}
+	if name != "" {
+		marker := fmt.Sprintf("%s%d %.*s", leaderSessionPrefix, time.Now().Unix(), maxLeaderName, name)
+		if _, err := conn.Exec(ctx, "SELECT set_config('application_name', $1, false)", marker); err != nil {
+			lease.Release()
+			return nil, fmt.Errorf("store: name the leader session: %w", err)
+		}
+	}
+	return lease, nil
 }
 
 // Healthy reports whether the lease's connection — and therefore the held lock — is
@@ -136,6 +207,7 @@ func (l *LeaderLease) Release() {
 	// ctx is done; if the connection is already dead this is a harmless no-op and the
 	// server has freed the lock anyway.
 	_, _ = l.conn.Exec(context.Background(), "SELECT pg_advisory_unlock($1)", LeaderAdvisoryLockKey)
+	_, _ = l.conn.Exec(context.Background(), "RESET application_name")
 	l.conn.Release()
 	l.conn = nil
 }

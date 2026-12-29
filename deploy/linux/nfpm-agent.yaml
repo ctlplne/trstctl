@@ -20,6 +20,12 @@ vendor: trstctl
 homepage: https://trstctl.com
 license: BUSL-1.1
 contents:
+  # License texts, third-party notices and the source address of these programs.
+  - src: ${PKG_STAGE}/licenses
+    dst: /usr/share/doc/trstctl-agent/licenses
+    type: tree
+    file_info:
+      mode: 0644
   - src: ${PKG_STAGE}/trstctl-agent
     dst: /usr/bin/trstctl-agent
     file_info:
@@ -28,6 +34,42 @@ contents:
     dst: /usr/lib/systemd/system/trstctl-agent.service
     file_info:
       mode: 0644
+  - src: ${PKG_STAGE}/trstctl-agent-upgrade.service
+    dst: /usr/lib/systemd/system/trstctl-agent-upgrade.service
+    file_info:
+      mode: 0644
+  - src: ${PKG_STAGE}/trstctl-agent-upgrade.path
+    dst: /usr/lib/systemd/system/trstctl-agent-upgrade.path
+    file_info:
+      mode: 0644
+  - src: ${PKG_STAGE}/agent-upgrade-guard.sh
+    dst: /usr/lib/trstctl-agent/upgrade-guard
+    file_info:
+      mode: 0755
+  - src: ${PKG_STAGE}/trstctl-agent-root.conf
+    dst: /usr/share/trstctl-agent/root.conf
+    file_info:
+      mode: 0644
+  - src: ${PKG_STAGE}/agent-enable-root.sh
+    dst: /usr/lib/trstctl-agent/enable-root
+    file_info:
+      mode: 0755
+  - src: ${PKG_STAGE}/agent-allow-service.sh
+    dst: /usr/lib/trstctl-agent/allow-service
+    file_info:
+      mode: 0755
+  - src: ${PKG_STAGE}/agent-service-action.sh
+    dst: /usr/lib/trstctl-agent/service-action
+    file_info:
+      mode: 0755
+  - src: ${PKG_STAGE}/agent-publish-postgresql.sh
+    dst: /usr/lib/trstctl-agent/publish-postgresql
+    file_info:
+      mode: 0755
+  - src: ${PKG_STAGE}/agent-check-postgresql.sh
+    dst: /usr/lib/trstctl-agent/check-postgresql
+    file_info:
+      mode: 0755
   - dst: /etc/trstctl-agent
     type: dir
     file_info:

@@ -92,6 +92,7 @@ func TestIngressWithLastRequestConnectionCommitsBothTokens(t *testing.T) {
 		}); err != nil {
 			return err
 		}
+		s.WaitTrailing()
 		checkPhases("terminal", "started")
 		return s.SettleCommandProjectionTx(owned, tx, tenant, eventID)
 	})
@@ -125,6 +126,9 @@ func TestIngressStartCommitsIngressAndProjectionTokensInOneTransaction(t *testin
 				if strings.Contains(q, "INSERT INTO trstctl_recovery.restore_activity_tokens") {
 					inserts++
 				}
+				if q == "commit" { // the token transaction carries its own
+					commitsBeforeCallback++
+				}
 			}
 			atCallback = tokenRows(t, s, tenant, eventID)
 			return nil
@@ -142,6 +146,7 @@ func TestIngressStartCommitsIngressAndProjectionTokensInOneTransaction(t *testin
 	if atCallback["ingress/event-append"] != "started" || atCallback["projection/command-apply"] != "started" {
 		t.Fatalf("tokens when the callback ran = %v; want both started and committed", atCallback)
 	}
+	s.WaitTrailing()
 	final := tokenRows(t, s, tenant, eventID)
 	if final["ingress/event-append"] != "terminal" || final["projection/command-apply"] != "terminal" {
 		t.Fatalf("final tokens = %v; want both terminal", final)

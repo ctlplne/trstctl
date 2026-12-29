@@ -47,6 +47,7 @@ it("reviews the exact revision and bounded human rule before saving any change",
   const view = mount(<PAMCommandRulesPanel canManage />);
   await user.click(await screen.findByRole("button", { name: "Add command rule" }));
   const dialog = screen.getByRole("dialog");
+  expect(dialog).toHaveClass("fixed", "bg-card", "overflow-y-auto");
   await user.selectOptions(within(dialog).getByRole("combobox", { name: "Access template" }), template.id);
   await user.type(within(dialog).getByRole("textbox", { name: "Rule name" }), "Review destructive maintenance");
   await user.click(within(dialog).getByRole("button", { name: "Next" }));

@@ -169,6 +169,23 @@ func (s *Store) ApplyAgentUpgradeCampaignOpenedTx(ctx context.Context, tx pgx.Tx
 	return err
 }
 
+// ApplyAgentUpgradeReportedTx records an agent's upgrade self-report.
+func (s *Store) ApplyAgentUpgradeReportedTx(ctx context.Context, tx pgx.Tx, tenantID, agentID string, report []byte) error {
+	_, err := tx.Exec(ctx, `UPDATE agents SET upgrade_report = $3 WHERE tenant_id = $1 AND id = $2`, tenantID, agentID, report)
+	return err
+}
+
+// ApplyAgentUpgradeCampaignPacingTx records how a campaign paces itself, as
+// its opening event says.
+func (s *Store) ApplyAgentUpgradeCampaignPacingTx(ctx context.Context, tx pgx.Tx, tenantID, id string, batch int, windows []byte, previous string) error {
+	_, err := tx.Exec(ctx,
+		`UPDATE agent_upgrade_campaigns
+		    SET batch_size = nullif($3, 0), windows = $4, previous_version = nullif($5, '')
+		  WHERE tenant_id = $1 AND id = $2`,
+		tenantID, id, batch, windows, previous)
+	return err
+}
+
 // ApplyAgentUpgradeCampaignAdvancedTx projects a campaign state change (A5).
 //
 // halted_at_ring is only ever SET, never cleared by an advance: it is the
@@ -192,6 +209,7 @@ func (s *Store) ApplyAgentUpgradeCampaignAdvancedTx(ctx context.Context, tx pgx.
 	_, err := tx.Exec(ctx,
 		`UPDATE agent_upgrade_campaigns
 		    SET status = $3, current_ring = $4,
+		        generation = CASE WHEN status = 'halted' AND $3 = 'running' THEN coalesce(dispatch_round, 0) + 1 ELSE generation END,
 		        halted_at_ring = CASE WHEN $5 <> '' THEN $5 ELSE halted_at_ring END,
 		        dispatched_ring = CASE WHEN $3 = 'running' AND NOT (current_ring IN ('', $4) AND status IN ($3, 'pending'))
 		                               THEN NULL ELSE dispatched_ring END,
@@ -226,9 +244,13 @@ func (s *Store) ApplyAgentUpgradeRingDispatchedTx(ctx context.Context, tx pgx.Tx
 	}
 	_, err := tx.Exec(ctx,
 		`UPDATE agent_upgrade_campaigns
-		    SET dispatch_round = $3, dispatched_ring = $4, status = 'running',
-		        current_ring = $4, updated_at = now()
-		  WHERE tenant_id = $1 AND id = $2 AND coalesce(dispatch_round, 0) < $3`,
+		    SET dispatch_round = $3, dispatched_ring = $4,
+		        -- Orders are leaving, so a recorded reason to wait is over.
+		        reason = '',
+		        status = CASE WHEN status = 'complete' THEN status ELSE 'running' END,
+		        current_ring = CASE WHEN status = 'complete' THEN current_ring ELSE $4 END,
+		        updated_at = CASE WHEN dispatch_round = $3 AND current_ring = $4 THEN updated_at ELSE now() END
+		  WHERE tenant_id = $1 AND id = $2 AND coalesce(dispatch_round, 0) <= $3`,
 		tenantID, campaignID, round, ring)
 	return err
 }
@@ -471,6 +493,7 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 	if err := validateBrokerIssuance(c); err != nil {
 		return err
 	}
+	c.FillLeafFacts()
 	sans := c.SANs
 	if sans == nil {
 		sans = []string{}
@@ -514,27 +537,33 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		         key_origin, key_storage, key_exportable, key_generated_by, validity_anchor, issuing_external_ca_id,
 		         key_origin_derivation, key_origin_proof_event_id,
 		         -- A244-L4: the enrollment path that issued it.
-		         enrollment_protocol)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
+		         enrollment_protocol, key_bits, signature_algorithm, issuance_profile, imported)
+		 -- The owner that the event names may be deleted by now, for example while the request
+		 -- waited at an external CA. The certificate is real either way: it is recorded without an
+		 -- owner and is listed as one that nobody answers for. The event keeps the owner it named.
+		 VALUES ($1, $2, (SELECT o.id FROM owners o WHERE o.tenant_id = $2 AND o.id = $3::uuid), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33)
 		 ON CONFLICT DO NOTHING`,
 		c.ID, c.TenantID, c.OwnerID, c.Subject, sans, c.Issuer, c.Serial, c.Fingerprint,
 		c.KeyAlgorithm, c.NotBefore, c.NotAfter, c.DeploymentLocation, c.Source, certDER, certPEM, issuanceResponse,
 		c.IssuanceIdempotencyKey, c.IssuanceRequestBinding, c.ReplacesID, c.CreatedAt,
 		c.KeyOrigin, c.KeyStorage, c.KeyExportable, c.KeyGeneratedBy, c.ValidityAnchor, c.IssuingExternalCAID,
-		c.KeyOriginDerivation, c.KeyOriginProofEventID, c.EnrollmentProtocol)
+		c.KeyOriginDerivation, c.KeyOriginProofEventID, c.EnrollmentProtocol, c.KeyBits, c.SignatureAlgorithm, c.IssuanceProfile, c.Imported)
 	if err != nil {
 		return err
 	}
 	// INSERT runs both metadata-order triggers and supplies all the scalar
 	// facts. Only a uniqueness conflict needs to merge into a retained row.
 	if tag.RowsAffected() == 1 {
-		return finishCertificateRecordingTx(ctx, tx, c)
+		return finishCertificateRecordingTx(ctx, tx, c, true)
 	}
 	tag, err = tx.Exec(ctx,
 		`UPDATE certificates
-		    SET owner_id = CASE WHEN $28::boolean THEN owner_id ELSE $2 END,
+		    SET owner_id = CASE WHEN $28::boolean THEN owner_id ELSE (SELECT o.id FROM owners o WHERE o.tenant_id = $1 AND o.id = $2::uuid) END,
+		        proposed_owner_id = CASE WHEN NOT $28::boolean AND $2::uuid IS NOT NULL THEN NULL ELSE proposed_owner_id END,
 		        subject = CASE WHEN $28::boolean THEN subject ELSE $3 END,
-		        sans = CASE WHEN $28::boolean THEN sans ELSE $4 END,
+		        -- An observation never replaces what is known, but it fills what a
+		        -- first record left empty: names, key size and signature algorithm.
+		        sans = CASE WHEN $28::boolean AND cardinality(sans) > 0 THEN sans ELSE $4 END,
 		        issuer = CASE WHEN $28::boolean THEN issuer ELSE $5 END,
 		        serial = CASE WHEN $28::boolean THEN serial ELSE $6 END,
 		        key_algorithm = CASE WHEN $28::boolean THEN key_algorithm ELSE $8 END,
@@ -545,7 +574,7 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		        -- location but never moves a recorded one.
 		        deployment_location = CASE WHEN $28::boolean AND issuance_idempotency_key <> '' AND deployment_location <> ''
 		          THEN deployment_location ELSE $11 END,
-		        source = CASE WHEN $28::boolean THEN source ELSE $12 END,
+		        source = CASE WHEN $28::boolean OR source = 'ca-signed' THEN source ELSE $12 END,
 		        certificate_der = CASE WHEN octet_length($13::bytea) > 0 THEN $13 ELSE certificate_der END,
 		        certificate_pem = CASE WHEN octet_length($14::bytea) > 0 THEN $14 ELSE certificate_pem END,
 		        issuance_response = CASE WHEN octet_length($15::bytea) > 0 THEN $15 ELSE issuance_response END,
@@ -578,7 +607,11 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		        issuing_external_ca_id = CASE WHEN issuing_external_ca_id = '' AND $24::text <> '' THEN $24 ELSE issuing_external_ca_id END,
 		        -- A244-L4: the first recorded enrollment path stays; a later
 		        -- record (an observation, a re-record) fills only an empty one.
-		        enrollment_protocol = CASE WHEN enrollment_protocol = '' AND $27::text <> '' THEN $27 ELSE enrollment_protocol END
+		        enrollment_protocol = CASE WHEN enrollment_protocol = '' AND $27::text <> '' THEN $27 ELSE enrollment_protocol END,
+		        key_bits = CASE WHEN key_bits = 0 THEN $29::integer ELSE key_bits END,
+		        signature_algorithm = CASE WHEN signature_algorithm = '' THEN $30::text ELSE signature_algorithm END,
+		        issuance_profile = CASE WHEN issuance_profile = '' AND $31::text <> '' THEN $31 ELSE issuance_profile END,
+		        imported = CASE WHEN $32::boolean THEN true ELSE imported END
 		  WHERE tenant_id = $1 AND fingerprint = $7
 		    AND (issuance_idempotency_key NOT LIKE 'broker-issue:%'
 		      OR (($16::text = '' OR issuance_idempotency_key = $16)
@@ -596,7 +629,8 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		c.KeyAlgorithm, c.NotBefore, c.NotAfter, c.DeploymentLocation, c.Source, certDER, certPEM, issuanceResponse,
 		c.IssuanceIdempotencyKey, c.IssuanceRequestBinding, c.ReplacesID,
 		c.KeyOrigin, c.KeyStorage, c.KeyExportable, c.KeyGeneratedBy, c.ValidityAnchor, c.IssuingExternalCAID,
-		c.KeyOriginDerivation, c.KeyOriginProofEventID, c.EnrollmentProtocol, c.ObservationOnly)
+		c.KeyOriginDerivation, c.KeyOriginProofEventID, c.EnrollmentProtocol, c.ObservationOnly,
+		c.KeyBits, c.SignatureAlgorithm, c.IssuanceProfile, c.Imported)
 	if err != nil {
 		return err
 	}
@@ -630,15 +664,32 @@ func (s *Store) ApplyCertificateRecordedTx(ctx context.Context, tx pgx.Tx, c Cer
 		}
 		return fmt.Errorf("certificate event reuses id %s outside tenant %s or references an unavailable row", c.ID, c.TenantID)
 	}
-	return finishCertificateRecordingTx(ctx, tx, c)
+	return finishCertificateRecordingTx(ctx, tx, c, false)
 }
 
 // Broker evidence and predecessor retirement share the recording transaction
-// for both a new certificate and a refreshed fingerprint.
-func finishCertificateRecordingTx(ctx context.Context, tx pgx.Tx, c Certificate) error {
+// for both a new certificate (added) and a refreshed fingerprint.
+func finishCertificateRecordingTx(ctx context.Context, tx pgx.Tx, c Certificate, added bool) error {
 	if err := applyBrokerIssuanceTx(ctx, tx, c); err != nil {
 		return err
 	}
+	if err := supersedeRenewedByClientTx(ctx, tx, c, added); err != nil {
+		return err
+	}
+	if added && c.Source == TrustStoreCertificateSource {
+		if _, err := tx.Exec(ctx, `UPDATE certificates SET status = '`+CertificateTrustAnchor+`'
+			 WHERE tenant_id = $1 AND id = $2 AND status = 'active'`, c.TenantID, c.ID); err != nil {
+			return err
+		}
+	}
+	if err := supersedePredecessorTx(ctx, tx, c); err != nil {
+		return err
+	}
+	return retireUnusedCertificatesTx(ctx, tx, c)
+}
+
+// supersedePredecessorTx retires the certificate that c replaces, if it names one.
+func supersedePredecessorTx(ctx context.Context, tx pgx.Tx, c Certificate) error {
 	if c.ReplacesID == nil || *c.ReplacesID == "" {
 		return nil
 	}
@@ -666,6 +717,22 @@ func finishCertificateRecordingTx(ctx context.Context, tx pgx.Tx, c Certificate)
 		return nil
 	}
 	return fmt.Errorf("certificate successor %s did not supersede predecessor %s in status %q", c.ID, *c.ReplacesID, status)
+}
+
+// retireUnusedCertificatesTx supersedes the certificates that the recording names as
+// signed for a host and never installed. It touches only this tenant's certificates
+// that are still active, so a revoked one stays revoked and a certificate that is
+// already superseded keeps its renewal time.
+func retireUnusedCertificatesTx(ctx context.Context, tx pgx.Tx, c Certificate) error {
+	if len(c.RetiresIDs) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx,
+		`UPDATE certificates
+		    SET status = 'superseded', renewed_at = $3
+		  WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND id <> $4 AND status = 'active'`,
+		c.TenantID, c.RetiresIDs, c.CreatedAt, c.ID)
+	return err
 }
 
 // ApplyCertificateCustodyAttestedTx projects a verified agent receipt onto the
@@ -841,6 +908,11 @@ func (s *Store) ListIdentityTransitions(ctx context.Context, tx pgx.Tx, tenantID
 	return scanIdentityTransitions(rows, identityID)
 }
 
+// IdentityTransitionsRead is the question that IdentityTransitions asks (WithUpcomingReads).
+func IdentityTransitionsRead(tenantID, identityID string) TenantRead {
+	return TenantRead{sql: identityTransitionsSQL, args: []any{tenantID, identityID}}
+}
+
 // IdentityTransitions is ListIdentityTransitions in a read-only tenant
 // transaction of its own, sent as one round trip.
 func (s *Store) IdentityTransitions(ctx context.Context, tenantID, identityID string) ([]IdentityTransition, error) {
@@ -882,7 +954,7 @@ func scanIdentityTransitions(rows pgx.Rows, identityID string) ([]IdentityTransi
 // backup-set manifest test (internal/backup) enforces that every persistent table
 // is classified one way or the other, so a new store cannot silently fall out of
 // the disaster-recovery plan (SF.4).
-var ReadModelTables = []string{"owners", "ownership_assignments", "issuers", "identities", "ownership_readiness_exceptions", "certificates", "acme_upstream_ari", "certificate_metadata_watermarks", "certificate_metadata_receipts", "crypto_assets", "pqc_migration_campaigns", "pqc_migration_campaign_findings", "pqc_pilots", "pqc_pilot_waves", "agents", "agent_certificate_bindings", "agent_lifecycle_receipts", "agent_cert_revocations", "agent_role_grants", "kmip_clients", "provider_access_policy", "provider_access_requests", "provider_access_consents", "tenant_control_plane_keygen", "tenant_acme_caa_policy", "tenant_single_operator", "install_state", "setup_secrets", "local_credentials", "local_passkey_accounts", "local_passkeys", "local_passkey_revocations", "administrator_invitations", "tenant_setup_preferences", "tenant_local_signin_policy", "tenant_provider_permissions", "kubernetes_controller_posture", "kubernetes_cluster_controllers", "kubernetes_trust_rollouts", "kubernetes_trust_rollout_clusters", "ssh_trust_fleet_rollouts", "ssh_trust_fleet_hosts", "audit_anchors", "tsa_certificates", "external_observers", "external_observations", "spiffe_upstream_jwt_keys", "ca_upstream_standing_approvals", "tenant_custom_roles", "archive_legal_holds", "endpoint_recovery_checks", "scanned_certificate_chains", "certificate_scts", "certificate_der_recoveries", "ca_rollover_drafts", "kubernetes_certificate_provenance", "tenants", "tenant_key_domains", "transit_key_facts", "identity_transitions", "compromised_subject_keys", "certificate_profiles", "acme_dns01_provider_configs", "acme_upstream_authorizations", "endpoint_verifications", "revocation_endpoint_health", "migration_runs", "mdm_scep_policies", "workload_attester_trust_sources", "secret_sync_workload_identity_sources", "projection_applied_event_receipts", "tenant_members", "ca_authorities", "ca_key_ceremonies", "ca_ceremony_approvals", "ca_cross_sign_receipts", "ca_offline_rekey_receipts", "breakglass_issue_receipts", "breakglass_authority_receipts", "ca_issued_certs", "ca_crls", "ca_crl_parts", "ca_ocsp_responders", "discovery_segments", "discovery_sources", "discovery_schedules", "discovery_runs", "discovery_findings", "discovery_coverage", "adcs_template_posture", "adcs_enrollment_service_posture", "notification_channels", "notification_routing_policies", "notification_reads", "notification_threshold_deliveries", "notification_test_operations", "notification_delivery_receipts", "connector_delivery_receipts", "lifecycle_rotation_runs", "outbox_reconciliation_conflicts", "incident_executions", "incident_fleet_reissuance_runs", "remediation_playbook_runs", "pam_sessions", "pam_targets", "pam_ssh_activations", "pam_session_approval_links", "compliance_report_schedules", "compliance_report_runs", "secret_rotation_schedules", "dynamic_secret_operations", "dynamic_secret_leases", "secret_sync_jobs", "managed_key_operations", "managed_keys", "code_signing_operations", "privacy_subject_erasures", "privacy_retention_runs", "privacy_archive_erasure_attestations", "nhi_access_review_campaigns", "nhi_access_review_items", "access_change_requests", "access_change_request_decisions", "machine_sessions", "machine_auth_method_overrides",
+var ReadModelTables = []string{"owners", "ownership_assignments", "ownership_role_answers", "issuers", "identities", "ownership_readiness_exceptions", "certificates", "acme_upstream_ari", "certificate_metadata_watermarks", "certificate_metadata_receipts", "crypto_assets", "pqc_migration_campaigns", "pqc_migration_campaign_findings", "pqc_pilots", "pqc_pilot_waves", "agents", "agent_certificate_bindings", "agent_lifecycle_receipts", "agent_cert_revocations", "agent_role_grants", "kmip_clients", "provider_access_policy", "provider_access_requests", "provider_access_consents", "tenant_control_plane_keygen", "tenant_personal_keys", "tenant_acme_caa_policy", "tenant_single_operator", "install_state", "setup_secrets", "local_credentials", "local_passkey_accounts", "local_passkeys", "local_passkey_revocations", "administrator_invitations", "tenant_setup_preferences", "tenant_local_signin_policy", "tenant_provider_permissions", "tenant_provider_work_changes", "kubernetes_controller_posture", "kubernetes_cluster_controllers", "kubernetes_trust_rollouts", "kubernetes_trust_rollout_clusters", "ssh_trust_fleet_rollouts", "ssh_trust_fleet_hosts", "audit_anchors", "tsa_certificates", "external_observers", "external_observations", "spiffe_upstream_jwt_keys", "ca_upstream_standing_approvals", "tenant_custom_roles", "archive_legal_holds", "endpoint_recovery_checks", "installation_checks", "scanned_certificate_chains", "certificate_scts", "certificate_der_recoveries", "ca_rollover_drafts", "kubernetes_certificate_provenance", "tenants", "tenant_key_domains", "transit_key_facts", "identity_transitions", "compromised_subject_keys", "certificate_profiles", "acme_dns01_provider_configs", "acme_upstream_authorizations", "endpoint_verifications", "revocation_endpoint_health", "migration_runs", "mdm_scep_policies", "workload_attester_trust_sources", "secret_sync_workload_identity_sources", "projection_applied_event_receipts", "tenant_members", "sso_people", "ca_authorities", "ca_key_ceremonies", "ca_ceremony_approvals", "ca_cross_sign_receipts", "ca_offline_rekey_receipts", "breakglass_issue_receipts", "breakglass_authority_receipts", "ca_issued_certs", "ca_crls", "ca_crl_parts", "ca_ocsp_responders", "discovery_segments", "discovery_sources", "discovery_schedules", "discovery_runs", "discovery_findings", "discovery_coverage", "adcs_template_posture", "adcs_enrollment_service_posture", "notification_channels", "notification_routing_policies", "notification_reads", "notification_responses", "expiry_interim_responders", "notification_threshold_deliveries", "notification_test_operations", "notification_delivery_receipts", "connector_delivery_receipts", "lifecycle_rotation_runs", "outbox_reconciliation_conflicts", "incident_executions", "incident_fleet_reissuance_runs", "remediation_playbook_runs", "pam_sessions", "pam_targets", "pam_ssh_activations", "pam_session_approval_links", "compliance_report_schedules", "compliance_report_runs", "secret_rotation_schedules", "dynamic_secret_operations", "dynamic_secret_leases", "secret_sync_jobs", "managed_key_operations", "managed_keys", "code_signing_operations", "privacy_subject_erasures", "privacy_retention_runs", "privacy_archive_erasure_attestations", "nhi_access_review_campaigns", "nhi_access_review_items", "access_change_requests", "access_change_request_decisions", "machine_sessions", "machine_auth_method_overrides",
 	// I2/AUD-46. Conflicts, the bounded CI inventory, and every schedule
 	// checkpoint/failure are projections of ownership/CMDB events. A rebuild
 	// therefore resumes the same page instead of manufacturing a new run.
@@ -916,7 +988,7 @@ var ReadModelTables = []string{"owners", "ownership_assignments", "issuers", "id
 	// discovery.finding.secret_consumer_read.
 	"discovery_finding_secret_moves",
 	// A235: projected from the secret.project.* events.
-	"secret_projects", "secret_project_environments", "secret_project_members",
+	"secret_projects", "secret_project_environments", "secret_project_members", "secret_project_removed_writers",
 	// A237: projected from the secret.scoped_sync.* events.
 	"secret_scoped_syncs", "secret_scoped_sync_keys", "secret_scoped_sync_deletes",
 	// A238: projected from secret.delivery.reported.
@@ -927,7 +999,7 @@ var ReadModelTables = []string{"owners", "ownership_assignments", "issuers", "id
 	"rehearsal_scenarios", "rehearsal_runs",
 	// A251: projected from the access.bundle.* events.
 	"access_bundles", "access_bundle_grants", "access_bundle_runs", "access_bundle_activity", "access_bundle_standing_approvals",
-	"switching_imports", "switching_import_rows", "switching_waves", "switching_wave_rows",
+	"switching_imports", "switching_import_rows", "switching_waves", "switching_wave_rows", "issuer_moves", "itsm_tickets", "broker_agents", "workload_identities",
 	"application_catalog_reviews",
 	"cbom_tls_coverage",
 	"ca_account_order_observations",
@@ -948,6 +1020,9 @@ var ReadModelTables = []string{"owners", "ownership_assignments", "issuers", "id
 	// N1-L1: projected from certificate.external_issue_held and
 	// certificate.external_issue_resumed.
 	"external_ca_held_issues",
+	// Projected from the external_ca.* events: what each external CA answered.
+	"external_ca_order_notes",
+	"external_ca_checks",
 	// N1-L2: projected from adcs.ca_database.ingested.
 	"adcs_ca_pending_requests",
 	// N9: projected from mdm.device.check_in_queued and mdm.device.checked_in.
@@ -955,16 +1030,29 @@ var ReadModelTables = []string{"owners", "ownership_assignments", "issuers", "id
 	// N9-L2: projected from mdm.device.check_in_wave_queued.
 	"mdm_check_in_waves",
 	// P9-L1: projected from codesign.certificate_attached.
-	"code_signing_key_certificates",
+	"code_signing_key_certificates", "code_signing_key_states", "code_signing_keys", "host_file_changes",
+	// Projected from revocations for compromise and from incident.declared.
+	"compromise_incidents", "compromise_incident_covers",
+	// Projected from breakglass.offline.recorded.
+	"breakglass_offline_receipts",
+	// Projected from the member and custom role events.
+	"tenant_removed_deciders",
 	"code_signing_transparency_entries",
 	// P12: projected from edge.factory_batch.created, edge.factory_birth.recorded
 	// and edge.factory_device.enrolled.
 	"factory_batches", "factory_birth_certificates",
 	// P13: projected from incident.execution.closed.
 	"incident_closures",
+	// Projected from tenant.sign_in_checks.set.
+	"tenant_sign_in_checks",
+	// Projected from the ordered_rollout events. The sealed copies of keys are no
+	// projection: they are working data that is deleted.
+	"ordered_rollouts", "ordered_rollout_runs", "ordered_rollout_units", "ordered_rollout_key_copies",
 	// A255: projected from pam.session.recording_chunk_stored and
 	// pam.session.recording_sealed.
 	"pam_session_recordings", "pam_session_recording_chunks",
+	// Projected from pam.session.recording_hold_added and _removed.
+	"pam_recording_holds",
 	// A258: projected from pam.account.health_checked, pam.template.*,
 	// pam.emergency.responders_set, pam.emergency.opened and
 	// pam.emergency.reviewed.

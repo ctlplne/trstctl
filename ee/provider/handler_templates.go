@@ -3,7 +3,6 @@
 package provider
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 )
@@ -19,7 +18,7 @@ func (h *handler) recordTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req TemplateRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeProviderBody(r, &req); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}
@@ -75,7 +74,7 @@ func (h *handler) templateRollout(w http.ResponseWriter, r *http.Request, previe
 	}
 	templateID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/provider/v1/templates/"), suffix)
 	var req RolloutRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeProviderBody(r, &req); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}
@@ -108,7 +107,7 @@ func (h *handler) applyTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	customerID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/provider/v1/tenants/"), "/template")
 	var req TemplateApplyRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeProviderBody(r, &req); err != nil {
 		writeProviderError(w, operatorInput(err))
 		return
 	}

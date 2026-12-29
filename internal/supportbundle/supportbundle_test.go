@@ -113,6 +113,8 @@ func TestCreateIncludesOnlyTypedRedactedEnrollmentDiagnosticAddendum(t *testing.
 		SchemaVersion: 1,
 		Rows: []EnrollmentDiagnosticAggregate{
 			{Protocol: "est", Cause: "template_acl_denied", Actionable: true, Count: 7},
+			{Protocol: "est", Cause: "profile_binding_required", Actionable: true, Count: 4},
+			{Protocol: "acme", Cause: "validity_not_permitted", Actionable: true, Count: 1},
 			{Protocol: "cmp", Cause: "capacity_full", Actionable: true, Count: 3},
 			{Protocol: "acme", Cause: "unknown", Actionable: false, Count: 2},
 		},
@@ -133,6 +135,7 @@ func TestCreateIncludesOnlyTypedRedactedEnrollmentDiagnosticAddendum(t *testing.
 	text := string(body)
 	for _, want := range []string{
 		`"protocol": "est"`, `"cause": "template_acl_denied"`, `"count": 7`,
+		`"cause": "profile_binding_required"`, `"cause": "validity_not_permitted"`,
 		`"protocol": "cmp"`, `"cause": "capacity_full"`, `"count": 3`,
 	} {
 		if !strings.Contains(text, want) {

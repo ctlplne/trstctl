@@ -1,3 +1,5 @@
+import { useIdentityNames } from "@/components/identityNames";
+import { RevokeCertificateInstead } from "@/pages/identities/RevokeCertificateInstead";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ShieldAlert } from "lucide-react";
@@ -15,9 +17,11 @@ import {
   type RevocationHealth,
 } from "@/lib/api";
 import { apiProblemContext } from "@/lib/apiProblem";
+import { certificateLifecycleActive, certificateSerial } from "@/lib/certificatePresentation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field } from "@/components/ui/field";
 import { QueuedCertificateRevocation } from "./QueuedCertificateRevocation";
 import { StepShell, type CarouselStep } from "@/components/wizard/StepShell";
@@ -25,12 +29,16 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { MessageKey } from "@/i18n/messages";
 import { graphNodeIdForIdentity, revocationReasons } from "@/lib/revocation";
 import { LifecycleApprovalRecovery } from "@/components/LifecycleApprovalRecovery";
+import { RevocationApprovalWait } from "@/components/RevocationApprovalWait";
+import { RevocationCommand, revocationApproval, type RevocationApproval } from "@/lib/revocationApproval";
 import { lifecycleApproval, lifecycleCommandKey, reviewedCommandKey, type LifecycleApproval } from "@/lib/lifecycleCommand";
 import { useApiQuery } from "@/lib/query";
 import { KeyCompromiseEffects } from "./KeyCompromiseEffects";
 import { KeyCompromiseRecovery } from "./KeyCompromiseRecovery";
+import { SigningKeyUse } from "@/pages/codesigning/CodeSigningCompromise";
 import { RevocationProbeNow } from "./RevocationProbeNow";
 import { RevocationRelayWaits } from "./RevocationRelayWaits";
+import { EndpointHostReadinessPanel } from "@/pages/connectors/EndpointHostReadinessPanel";
 
 type ReviewBase = {
   impact: GraphImpact | null;
@@ -43,9 +51,14 @@ type IdentityReview = ReviewBase & {
   plan: IdentityTransitionPreview;
 };
 
+// Whether trstctl puts a new certificate in the place of a revoked one: it follows, nothing
+// renews this one, the reason ends the service, or the reader may not see it.
+type Replacement = "follows" | "none" | "ended" | "unknown";
+
 type CertificateReview = ReviewBase & {
   certificate: Certificate;
   kind: "certificate";
+  replacement: Replacement;
 };
 
 type CompromiseReview = ReviewBase & {
@@ -55,7 +68,7 @@ type CompromiseReview = ReviewBase & {
 
 type ReviewState = CertificateReview | IdentityReview | CompromiseReview;
 type CompletedState =
-  | { certificate: Certificate; kind: "certificate"; queued?: boolean }
+  | { certificate: Certificate; kind: "certificate"; notice?: string; queued?: boolean; issuerConfirmed?: boolean }
   | { identity: Identity; kind: "identity" }
   | { identity: Identity; result: KeyCompromiseResult; requestKey: string; kind: "compromise" };
 type RevocationTarget =
@@ -71,6 +84,12 @@ export interface RevocationCenterProps {
     failed: boolean;
     loadingMore: boolean;
     loadMore?: () => void;
+    /** How many certificates the list shows now, and how many match in all (when the server said). */
+    loaded: number;
+    total?: number;
+    /** Whether superseded and revoked records are offered too; by default only active ones are. */
+    includeInactive: boolean;
+    onIncludeInactiveChange: (value: boolean) => void;
   };
   distributions: CRLDistribution[];
   health: RevocationHealth | null;
@@ -82,14 +101,29 @@ export interface RevocationCenterProps {
 }
 
 const revocableIdentityStates = new Set(["issued", "deployed", "renewing", "renewal_failed"]);
-const revocableCertificateStates = new Set<Certificate["status"]>(["active", "superseded"]);
+function revocableCertificate(c: Certificate): boolean {
+  return certificateLifecycleActive(c) || (c.status === "superseded" && (!c.lifecycle_status || c.lifecycle_status === "superseded"));
+}
 
 function certificateTargetKey(id: string): string {
   return `certificate:${id}`;
 }
 
 function certificateTargetName(certificate: Certificate): string {
-  return certificate.subject.trim() || certificate.id;
+  return certificate.sans?.[0]?.trim() || certificate.subject.trim() || certificate.id;
+}
+
+export function RevocationTime({ value }: { value?: string }) {
+  const { t, formatDateTime } = useTranslation();
+  const instant = value ? new Date(value) : null;
+  if (!instant || !Number.isFinite(instant.getTime()) || instant.getUTCFullYear() <= 1) {
+    return <span>{t("certificates.revocation.timeUnavailable")}</span>;
+  }
+  return (
+    <time dateTime={value} title={value}>
+      {formatDateTime(instant, undefined, { timeStyle: "long" })}
+    </time>
+  );
 }
 
 function reviewKey(targetKey: string, reason: string, hostTargetID: string): string {
@@ -101,6 +135,47 @@ function affectedCopy(impact: GraphImpact | null, error: string | null, t: (key:
   if (!impact) return t("certificates.revocation.impactLoading");
   const count = impact.affected.filter((node) => node.kind === "resource").length;
   return t(count === 1 ? "certificates.revocation.impactOne" : "certificates.revocation.impactMany", { count });
+}
+
+const outlookWithSites: Record<Replacement, MessageKey> = {
+  follows: "certificates.revocation.outlookRenews",
+  none: "certificates.revocation.outlookNoRenewal",
+  ended: "certificates.revocation.outlookEnded",
+  unknown: "certificates.revocation.outlookSites",
+};
+const outlookWithoutSites: Record<Replacement, MessageKey> = {
+  follows: "certificates.revocation.outlookNoSiteRenews",
+  none: "certificates.revocation.outlookNoSiteNoRenewal",
+  ended: "certificates.revocation.outlookNoSiteEnded",
+  unknown: "certificates.revocation.outlookNoSite",
+};
+
+// What the sites do after a certificate is revoked: they serve it until a new one is
+// installed, and a new one starts by itself only when something renews this certificate.
+function certificateOutlookCopy(
+  replacement: Replacement,
+  impact: GraphImpact | null,
+  t: (key: MessageKey, values?: Record<string, number | string>) => string,
+): string {
+  const sites = (impact?.affected ?? []).filter((node) => node.kind === "resource").map((node) => node.name || node.id);
+  if (sites.length === 0) return t(outlookWithoutSites[replacement]);
+  return t(outlookWithSites[replacement], { sites: sites.slice(0, 10).join(", ") + (sites.length > 10 ? "…" : "") });
+}
+
+// The server replaces a certificate that was revoked while a site serves it for a deployed
+// identity, unless the reason says that the service has ended or is on hold.
+async function readReplacement(certificate: Certificate, reason: BulkRevokeRequest["reason"]): Promise<Replacement> {
+  if (reason === "cessationOfOperation" || reason === "certificateHold") return "ended";
+  if (certificate.status !== "active") return "none";
+  let found: Replacement = "none";
+  for (const id of certificate.identity_ids ?? []) {
+    try {
+      if (["deployed", "renewing", "renewal_failed"].includes((await api.getIdentity(id)).status)) return "follows";
+    } catch {
+      found = "unknown";
+    }
+  }
+  return found;
 }
 
 async function readImpact(nodeID: string, t: (key: MessageKey, values?: Record<string, number | string>) => string) {
@@ -122,7 +197,7 @@ export function RevocationCenter({
   targetCertificateID,
   targetIdentityID,
 }: RevocationCenterProps) {
-  const { t } = useTranslation();
+  const { t, formatDate } = useTranslation();
   const linkedFailedCopy = t("certificates.revocation.linkedFailed");
   const linkedMismatchCopy = t("certificates.revocation.linkedMismatch");
   const [linkedCertificate, setLinkedCertificate] = useState<Certificate | null>(null);
@@ -139,6 +214,8 @@ export function RevocationCenter({
   const [executeLoading, setExecuteLoading] = useState(false);
   const [executeError, setExecuteError] = useState<string | null>(null);
   const [approvalNotice, setApprovalNotice] = useState<LifecycleApproval | null>(null);
+  const [certificateCommand] = useState(() => new RevocationCommand());
+  const [certificateApproval, setCertificateApproval] = useState<RevocationApproval | null>(null);
   const [approvalRestart, setApprovalRestart] = useState<{ fingerprint: string; requestId: string } | null>(null);
   const [completed, setCompleted] = useState<CompletedState | null>(null);
 
@@ -149,6 +226,7 @@ export function RevocationCenter({
     setConfirmName("");
     setExecuteError(null);
     setApprovalNotice(null);
+    setCertificateApproval(null);
     setApprovalRestart(null);
     setCompleted(null);
     setLinkedCertificate(null);
@@ -180,6 +258,7 @@ export function RevocationCenter({
     };
   }, [linkedFailedCopy, linkedMismatchCopy, targetCertificateID]);
 
+  const nameOf = useIdentityNames(identities);
   const searchingRecords = Boolean(recordSearch?.query.trim());
   const eligibleIdentities = useMemo(
     () =>
@@ -191,7 +270,8 @@ export function RevocationCenter({
     [identities, searchingRecords],
   );
   const certificateRecords = useMemo(() => {
-    const records = new Map(certificates.map((certificate) => [certificate.id, certificate]));
+    // Only certificates that trstctl issued can be revoked here; a certificate that was only found has no issuer to ask.
+    const records = new Map(certificates.filter((certificate) => certificate.issued_by_trstctl !== false).map((certificate) => [certificate.id, certificate]));
     if (linkedCertificate) records.set(linkedCertificate.id, linkedCertificate);
     return Array.from(records.values()).sort((left, right) => certificateTargetName(left).localeCompare(certificateTargetName(right)));
   }, [certificates, linkedCertificate]);
@@ -217,7 +297,11 @@ export function RevocationCenter({
     enabled: selected?.kind === "identity" && reason === "keyCompromise",
     retry: false,
   });
-  const selectedCanReview = selected?.kind === "identity" || (selected?.kind === "certificate" && revocableCertificateStates.has(selected.certificate.status));
+  const channels = useApiQuery(["notification-channels"], () => api.notificationChannels(), {
+    enabled: selected?.kind === "certificate",
+    retry: false,
+  });
+  const selectedCanReview = selected?.kind === "identity" || (selected?.kind === "certificate" && revocableCertificate(selected.certificate));
   const currentKey = reviewKey(targetKey, reason, reason === "keyCompromise" ? effectiveHostTargetID : "");
   const reviewCurrent = review?.key === currentKey;
   const reviewReady = reviewCurrent && (review.kind === "certificate" || review.plan.ready);
@@ -280,6 +364,7 @@ export function RevocationCenter({
     setReviewError(null);
     setExecuteError(null);
     setApprovalNotice(null);
+    setCertificateApproval(null);
     try {
       if (selected.kind === "identity") {
         if (reason === "keyCompromise") {
@@ -298,10 +383,10 @@ export function RevocationCenter({
       } else {
         const certificate = await api.getCertificate(selected.certificate.id);
         if (certificate.id !== selected.certificate.id) throw new Error(t("certificates.revocation.linkedMismatch"));
-        if (!revocableCertificateStates.has(certificate.status)) throw new Error(t("certificates.revocation.alreadyRevoked"));
-        const graph = await readImpact(`cert:${certificate.id}`, t);
+        if (!revocableCertificate(certificate)) throw new Error(t("certificates.revocation.alreadyRevoked"));
+        const [graph, replacement] = await Promise.all([readImpact(`cert:${certificate.id}`, t), readReplacement(certificate, reason)]);
         setLinkedCertificate(certificate);
-        setReview({ kind: "certificate", key: currentKey, certificate, ...graph });
+        setReview({ kind: "certificate", key: currentKey, certificate, replacement, ...graph });
       }
       setStep(1);
     } catch (error) {
@@ -317,6 +402,7 @@ export function RevocationCenter({
     setExecuteLoading(true);
     setExecuteError(null);
     setApprovalNotice(null);
+    setCertificateApproval(null);
     try {
       if (selected.kind === "identity" && review.kind === "compromise") {
         const plan = review.plan;
@@ -369,30 +455,38 @@ export function RevocationCenter({
           current.id !== review.certificate.id ||
           current.fingerprint !== review.certificate.fingerprint ||
           current.subject !== review.certificate.subject ||
-          current.status !== review.certificate.status
+          current.status !== review.certificate.status ||
+          !revocableCertificate(current)
         ) {
           throw new Error(t("certificates.revocation.reviewStale"));
         }
-        const result = await api.bulkRevokeCertificates({ certificate_ids: [current.id], reason });
+        const result = await api.bulkRevokeCertificates(
+          { certificate_ids: [current.id], reason },
+          certificateCommand.keyFor([current.id, current.fingerprint, reason].join("|")),
+        );
+        certificateCommand.renew();
+        setCertificateApproval(null);
         const item = result.items.find((candidate) => candidate.id === current.id);
         if (item?.status === "queued") {
-          setCompleted({ kind: "certificate", certificate: current, queued: true });
+          setCompleted({ kind: "certificate", certificate: current, notice: item.notice, queued: true });
           return;
         }
         if (!item || (item.status !== "revoked" && !(item.status === "skipped" && item.error === "already revoked"))) {
           throw new Error(item?.error || t("certificates.revocation.certificateVerifyFailed"));
         }
         const verified = await api.getCertificate(current.id);
-        if (verified.id !== current.id || verified.status !== "revoked") {
+        if (verified.id !== current.id || verified.fingerprint !== current.fingerprint || verified.status !== "revoked") {
           throw new Error(t("certificates.revocation.certificateVerifyFailed"));
         }
         setLinkedCertificate(verified);
-        setCompleted({ kind: "certificate", certificate: verified });
+        setCompleted({ kind: "certificate", certificate: verified, notice: item.notice });
         onCertificateRevoked?.(verified);
       }
     } catch (error) {
       setApprovalNotice(lifecycleApproval(error));
-      setExecuteError(apiProblemContext(error, t("certificates.revocation.executeFailed")));
+      const certificateWait = revocationApproval(error);
+      setCertificateApproval(certificateWait);
+      setExecuteError(certificateWait ? "" : apiProblemContext(error, t("certificates.revocation.executeFailed")));
     } finally {
       setExecuteLoading(false);
     }
@@ -407,7 +501,7 @@ export function RevocationCenter({
             {t("certificates.revocation.heading")}
           </h2>
         </div>
-        <p className="mt-1 text-sm text-muted-foreground">{t("certificates.revocation.description")}</p>
+        {!completed && <p className="mt-1 text-sm text-muted-foreground">{t("certificates.revocation.description")}</p>}
         <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
           <p className="rounded-control border border-border bg-muted/30 px-3 py-2">{propagationCopy}</p>
           <p className="rounded-control border border-border bg-muted/30 px-3 py-2">{crlCopy}</p>
@@ -463,6 +557,22 @@ export function RevocationCenter({
                 )}
               </Field>
             )}
+            {recordSearch && (
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox
+                  className="mt-0.5"
+                  checked={recordSearch.includeInactive}
+                  disabled={reviewLoading}
+                  onChange={(event) => {
+                    setTargetKey("");
+                    setHostTargetID("");
+                    invalidateReview();
+                    recordSearch.onIncludeInactiveChange(event.target.checked);
+                  }}
+                />
+                <span>{t("certificates.revocation.includeInactive")}</span>
+              </label>
+            )}
             <Field label={t("certificates.revocation.identityLabel")} controlId="revocation-center-identity">
               {(control) => (
                 <Select
@@ -478,21 +588,26 @@ export function RevocationCenter({
                   {linkedLoading && targetCertificateID ? (
                     <option value={certificateTargetKey(targetCertificateID)}>{t("certificates.revocation.linkedLoading")}</option>
                   ) : null}
-                  {eligibleIdentities.length > 0 ? (
-                    <optgroup label={t("certificates.revocation.lifecycleGroup")}>
-                      {eligibleIdentities.map((identity) => (
-                        <option key={identity.id} value={identity.id}>
-                          {identity.name} · {identity.status}
-                          {t("certificates.revocation.duplicateIdentitySuffix", { id: identity.id })}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ) : null}
                   {certificateRecords.length > 0 ? (
                     <optgroup label={t("certificates.revocation.recordsGroup")}>
                       {certificateRecords.map((certificate) => (
                         <option key={certificate.id} value={certificateTargetKey(certificate.id)}>
-                          {certificateTargetName(certificate)} · {certificate.status} · {t("certificates.revocation.recordOption")}
+                          {t(certificate.status === "active" ? "certificates.revocation.recordChoice" : "certificates.revocation.recordChoiceInactive", {
+                            name: certificateTargetName(certificate),
+                            server: certificate.deployment_location || t("certificates.revocation.recordSerial", { serial: certificate.serial ?? "-" }),
+                            date: certificate.not_after ? formatDate(certificate.not_after) : "-",
+                            status: certificate.status,
+                          })}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ) : null}
+                  {eligibleIdentities.length > 0 ? (
+                    <optgroup label={t("certificates.revocation.lifecycleGroup")}>
+                      {eligibleIdentities.map((identity) => (
+                        <option key={identity.id} value={identity.id}>
+                          {nameOf(identity.id, identity.name)} · {identity.status}
+                          {t("certificates.revocation.duplicateIdentitySuffix", { id: identity.id })}
                         </option>
                       ))}
                     </optgroup>
@@ -500,6 +615,13 @@ export function RevocationCenter({
                 </Select>
               )}
             </Field>
+            {recordSearch && recordSearch.total !== undefined && !recordSearch.loading && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {recordSearch.total > recordSearch.loaded
+                  ? t("certificates.revocation.matchesOfTotal", { loaded: String(recordSearch.loaded), total: String(recordSearch.total) })
+                  : t("certificates.revocation.matchesAll", { count: String(recordSearch.total) })}
+              </p>
+            )}
             {recordSearch?.loadMore && (
               <Button type="button" variant="outline" loading={recordSearch.loadingMore} disabled={reviewLoading} onClick={recordSearch.loadMore}>
                 {t("source.load.next.page.d31b4bf690")}
@@ -600,20 +722,40 @@ export function RevocationCenter({
                 <Fact label={t("connectors.containment.leaf")} mono>
                   {review.plan.target.expected_fingerprint}
                 </Fact>
+                {review.plan.target.host_readiness ? (
+                  <div className="sm:col-span-2 lg:col-span-4">
+                    <EndpointHostReadinessPanel
+                      readiness={review.plan.target.host_readiness}
+                      targetId={review.plan.target.target_id}
+                      identityId={review.plan.target.identity_id}
+                      onAsked={() => void loadReview()}
+                    />
+                  </div>
+                ) : null}
               </dl>
             ) : review.kind === "identity" ? (
-              <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <Fact label={t("certificates.revocation.owner")}>{review.plan.owner_name || review.plan.owner_id}</Fact>
-                <Fact label={t("certificates.revocation.reasonLabel")} mono>
-                  {reason}
-                </Fact>
-                <Fact label={t("certificates.revocation.version")} mono>
-                  {String(review.plan.expected_version)}
-                </Fact>
-                <Fact label={t("certificates.revocation.effect")} mono>
-                  {review.plan.side_effect_destination || t("certificates.revocation.noExternalEffect")}
-                </Fact>
-              </dl>
+              <>
+                <RevokeCertificateInstead certificateId={review.plan.ready ? review.plan.served_certificate_id : undefined} />
+                {(review.plan.warnings ?? []).length > 0 ? (
+                  <ul className="list-disc space-y-1 rounded-control border border-status-warning/30 bg-status-warning/5 p-3 ps-8 text-status-warning">
+                    {(review.plan.warnings ?? []).map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <Fact label={t("certificates.revocation.owner")}>{review.plan.owner_name || review.plan.owner_id}</Fact>
+                  <Fact label={t("certificates.revocation.reasonLabel")} mono>
+                    {reason}
+                  </Fact>
+                  <Fact label={t("certificates.revocation.version")} mono>
+                    {String(review.plan.expected_version)}
+                  </Fact>
+                  <Fact label={t("certificates.revocation.effect")} mono>
+                    {review.plan.side_effect_destination || t("certificates.revocation.noExternalEffect")}
+                  </Fact>
+                </dl>
+              </>
             ) : (
               <>
                 <p className="font-semibold">{t("certificates.revocation.recordTitle")}</p>
@@ -647,6 +789,36 @@ export function RevocationCenter({
                 </ul>
               ) : null}
             </div>
+            {review.kind === "certificate" ? <SigningKeyUse fingerprint={review.certificate.fingerprint} /> : null}
+            {review.kind === "certificate" ? (
+              <p className="rounded-control border border-status-warning/30 bg-status-warning/5 p-3 text-status-warning">
+                {certificateOutlookCopy(review.replacement, review.impact, t)}
+              </p>
+            ) : null}
+            {review.kind === "certificate" && channels.data ? (
+              <p className="rounded-control border border-border p-3">
+                {(() => {
+                  const names = channels.data.items.filter((channel) => channel.configured && channel.enabled).map((channel) => channel.label);
+                  return names.length ? (
+                    t("certificates.revocation.toldThrough", { channels: names.join(", ") })
+                  ) : (
+                    <>
+                      {t("certificates.revocation.toldNobody")}{" "}
+                      <Link className="text-link underline" to="/notifications">
+                        {t("certificates.revocation.setUpNotifications")}
+                      </Link>
+                    </>
+                  );
+                })()}
+              </p>
+            ) : null}
+            {review.kind === "identity" && review.plan.no_notification_channel ? (
+              <p>
+                <Link className="text-link underline" to="/notifications">
+                  {t("certificates.revocation.setUpNotifications")}
+                </Link>
+              </p>
+            ) : null}
             <div className="grid gap-4 lg:grid-cols-3">
               {review.kind === "compromise" ? (
                 <>
@@ -726,14 +898,44 @@ export function RevocationCenter({
                   certificate={completed.certificate}
                   onConfirmed={(certificate) => {
                     setLinkedCertificate(certificate);
-                    setCompleted({ kind: "certificate", certificate });
+                    setCompleted({ kind: "certificate", certificate, notice: completed.notice, issuerConfirmed: true });
                     onCertificateRevoked?.(certificate);
                   }}
                 />
               ) : (
-                <p role="status" className="font-semibold text-status-success">
-                  {t(completed.kind === "identity" ? "certificates.revocation.accepted" : "certificates.revocation.certificateAccepted")}
-                </p>
+                <>
+                  <p role="status" className="font-semibold text-status-success">
+                    {t(completed.kind === "identity" ? "certificates.revocation.accepted" : "certificates.revocation.certificateAccepted")}
+                  </p>
+                  {completed.kind === "certificate" ? (
+                    <>
+                      <dl className="mt-2 grid gap-2 text-xs sm:grid-cols-2">
+                        <div className="sm:col-span-2">
+                          <dt className="font-medium">{t("certificates.revocation.localTime")}</dt>
+                          <dd>
+                            <RevocationTime value={completed.certificate.revoked_at} />
+                          </dd>
+                        </div>
+                        {completed.certificate.issuer && (
+                          <div>
+                            <dt className="font-medium">{t("source.issuer.39e02c46a0")}</dt>
+                            <dd className="break-all">{completed.certificate.issuer}</dd>
+                          </div>
+                        )}
+                        {completed.certificate.serial && (
+                          <div>
+                            <dt className="font-medium">{t("source.serial.8ea0949377")}</dt>
+                            <dd className="break-all font-mono">{certificateSerial(completed.certificate.serial)}</dd>
+                          </div>
+                        )}
+                      </dl>
+                      {completed.notice && <p className="mt-2 font-medium text-status-warning">{completed.notice}</p>}
+                      <p className="mt-2">{t("certificates.revocation.verifyClient")}</p>
+                    </>
+                  ) : (
+                    <p className="mt-2">{t("certificates.revocation.checkLinkedCertificates")}</p>
+                  )}
+                </>
               )}
               <div className="mt-2 flex flex-wrap gap-3">
                 <Link
@@ -746,6 +948,11 @@ export function RevocationCenter({
                 >
                   {t("certificates.revocation.auditLink")}
                 </Link>
+                {completed.kind === "certificate" && completed.issuerConfirmed && completed.certificate.fingerprint ? (
+                  <Link className="text-primary underline" to={`/audit?type=certificate.revoked&q=${encodeURIComponent(completed.certificate.fingerprint)}`}>
+                    {t("certificates.revocation.issuerConfirmation")}
+                  </Link>
+                ) : null}
                 {completed.kind !== "certificate" && graphNodeIdForIdentity(completed.identity) ? (
                   <Link className="text-primary underline" to={`/graph?node=${encodeURIComponent(graphNodeIdForIdentity(completed.identity) ?? "")}`}>
                     {t("certificates.revocation.graphLink")}
@@ -766,6 +973,7 @@ export function RevocationCenter({
                 setTargetKey("");
                 invalidateReview();
                 setApprovalNotice(null);
+                setCertificateApproval(null);
                 setApprovalRestart(null);
                 setStep(0);
               }}
@@ -784,6 +992,14 @@ export function RevocationCenter({
                   ? t("certificates.revocation.compromiseIrreversibleBody", { identity: selected.name, target: review.plan.target.target_name })
                   : t("certificates.revocation.irreversibleBody", { identity: selected.name, reason })}
               </p>
+              {review.kind === "certificate" ? <p className="mt-2">{certificateOutlookCopy(review.replacement, review.impact, t)}</p> : null}
+              {review.kind === "identity" ? (
+                <ul className="mt-2 list-disc space-y-1 ps-5">
+                  {review.plan.execution_external_effects.map((effect) => (
+                    <li key={effect}>{effect}</li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
             <Field label={t("certificates.revocation.confirmName")} controlId="revocation-center-confirm-name">
               {(control) => <Input {...control} value={confirmName} onChange={(event) => setConfirmName(event.target.value)} placeholder={selected.name} />}
@@ -793,6 +1009,13 @@ export function RevocationCenter({
                 {executeError}
               </p>
             ) : null}
+            <RevocationApprovalWait
+              approval={certificateApproval}
+              onAskAgain={() => {
+                certificateCommand.renew();
+                setCertificateApproval(null);
+              }}
+            />
             <LifecycleApprovalRecovery
               approval={approvalNotice}
               onReviewNew={(requestId) => {
@@ -802,6 +1025,7 @@ export function RevocationCenter({
                   requestId,
                 });
                 setApprovalNotice(null);
+                setCertificateApproval(null);
                 setExecuteError(null);
                 void loadReview();
               }}
@@ -813,7 +1037,9 @@ export function RevocationCenter({
               disabled={selected.name.length === 0 || confirmName.trim() !== selected.name || executeLoading}
               onClick={() => void execute()}
             >
-              {t(review.kind === "compromise" ? "certificates.revocation.compromiseExecuteAction" : "certificates.revocation.executeAction")}
+              {certificateApproval && !certificateApproval.closed
+                ? t("revocationApproval.finish")
+                : t(review.kind === "compromise" ? "certificates.revocation.compromiseExecuteAction" : "certificates.revocation.executeAction")}
             </Button>
           </div>
         ) : null}

@@ -4,8 +4,14 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strings"
 	"time"
+
+	googleuuid "github.com/google/uuid"
+
+	"trstctl.com/trstctl/internal/store"
 )
 
 const (
@@ -64,6 +70,49 @@ func WithACMEARIPosture(provider ACMEARIPostureProvider) Option {
 	return func(c *config) { c.acmeARIPosture = provider }
 }
 
+// ACMEARIRefresher queues a read of one certificate's renewal window from its
+// CA now.
+type ACMEARIRefresher func(ctx context.Context, tenantID, certificateID, requestKey string) error
+
+// ErrACMEARIUnavailable means the certificate's CA offers no renewal window
+// that could be asked for.
+var ErrACMEARIUnavailable = errors.New("this certificate's CA offers no renewal information to ask for")
+
+// WithACMEARIRefresher wires the "ask the CA now" action.
+func WithACMEARIRefresher(refresh ACMEARIRefresher) Option {
+	return func(c *config) { c.acmeARIRefresh = refresh }
+}
+
+// ACMEARIRefresh names the certificate whose read was queued.
+type ACMEARIRefresh struct {
+	CertificateID string `json:"certificate_id"`
+}
+
+//trstctl:mutation
+func (a *API) refreshACMEARI(w http.ResponseWriter, r *http.Request) {
+	certificateID := strings.TrimSpace(r.PathValue("id"))
+	key := r.Header.Get("Idempotency-Key")
+	a.mutate(w, r, key, func(ctx context.Context, tenantID string) (int, any, error) {
+		if a.acmeARIRefresh == nil {
+			return 0, nil, errStatus(http.StatusServiceUnavailable, "ACME ARI is not assembled")
+		}
+		if _, err := googleuuid.Parse(certificateID); err != nil {
+			return 0, nil, errStatus(http.StatusBadRequest, "certificate id must be a UUID")
+		}
+		err := a.acmeARIRefresh(ctx, tenantID, certificateID, key)
+		if errors.Is(err, ErrACMEARIUnavailable) {
+			return 0, nil, errWithStatus(http.StatusConflict, err)
+		}
+		if store.IsNotFound(err) {
+			return 0, nil, errStatus(http.StatusNotFound, "no certificate with that id")
+		}
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusAccepted, ACMEARIRefresh{CertificateID: certificateID}, nil
+	})
+}
+
 type ACMEARIWindow struct {
 	Start time.Time `json:"start"`
 	End   time.Time `json:"end"`
@@ -95,11 +144,13 @@ type ACMEARICertificatePosture struct {
 	UpstreamErrorClass string     `json:"upstream_error_class,omitempty"`
 	UpstreamFetchedAt  *time.Time `json:"upstream_fetched_at,omitempty"`
 	UpstreamNextPollAt *time.Time `json:"upstream_next_poll_at,omitempty"`
-	SchedulerStatus    string     `json:"scheduler_status"`
-	SchedulerConsumed  bool       `json:"scheduler_consumed"`
-	SchedulerSource    string     `json:"scheduler_source"`
-	RotationRunID      string     `json:"rotation_run_id,omitempty"`
-	ConsumedAt         *time.Time `json:"consumed_at,omitempty"`
+	// UpstreamExplanationURL is the CA's own page about the window.
+	UpstreamExplanationURL string     `json:"upstream_explanation_url,omitempty"`
+	SchedulerStatus        string     `json:"scheduler_status"`
+	SchedulerConsumed      bool       `json:"scheduler_consumed"`
+	SchedulerSource        string     `json:"scheduler_source"`
+	RotationRunID          string     `json:"rotation_run_id,omitempty"`
+	ConsumedAt             *time.Time `json:"consumed_at,omitempty"`
 }
 
 // ACMEARIPosture separates three facts that must not be conflated:

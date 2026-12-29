@@ -23,7 +23,7 @@ func TestIssuanceRecorderSplitsRequests(t *testing.T) {
 		for k, d := range parts {
 			r.add(k, d)
 		}
-		r.end(total)
+		r.end(total, issuanceMarks{})
 	}
 	run(time.Hour, map[breakdownKind]time.Duration{kindSignerRPC: time.Minute}) // the warm-up
 	for i := 1; i <= 7; i++ {
@@ -36,7 +36,7 @@ func TestIssuanceRecorderSplitsRequests(t *testing.T) {
 	r.stopPhase()
 	r.begin() // after the phase: not recorded
 	r.add(kindSignerRPC, time.Minute)
-	r.end(time.Hour)
+	r.end(time.Hour, issuanceMarks{})
 
 	phases := r.phases()
 	if len(phases) != 1 || phases[0].Phase != "realistic" || phases[0].Requests != 7 {
@@ -112,7 +112,7 @@ func TestSlowestSoakIssuanceResetsAtEachWindow(t *testing.T) {
 	request := func(d time.Duration) {
 		rec.begin()
 		rec.add(kindSignerRPC, d/2)
-		rec.end(d)
+		rec.end(d, issuanceMarks{})
 	}
 	rec.startWindow()
 	request(time.Hour)
@@ -135,5 +135,34 @@ func TestSlowestSoakIssuanceResetsAtEachWindow(t *testing.T) {
 	request(time.Hour)
 	if got := rec.finishWindow(); got != nil {
 		t.Fatalf("warm-up alone produced a measured request: %+v", got)
+	}
+}
+
+// A concurrent COMMIT may accrue more time than the entire request.
+// Stage boundaries must still identify where the caller actually waited.
+func TestSoakIssuancePathIgnoresOverlappingObservers(t *testing.T) {
+	recorder := newIssuanceRecorder()
+	start := time.Unix(1, 0)
+	request := func(total time.Duration) {
+		recorder.begin()
+		recorder.add(kindPGCommit, time.Second)
+		recorder.end(total, issuanceMarks{start: start, created: start.Add(time.Millisecond), submitted: start.Add(4 * time.Millisecond), dispatched: start.Add(13 * time.Millisecond)})
+	}
+	recorder.startWindow()
+	request(time.Hour)
+	request(20 * time.Millisecond)
+	request(574 * time.Millisecond)
+	request(23 * time.Millisecond)
+	got := recorder.finishWindow()
+	want := SoakIssuancePath{Ordinal: 2, CreateIdentityMS: 1, SubmitTransitionMS: 3, DispatchMS: 9, ObserveDeliveryMS: 561}
+	if got == nil || got.TotalMS != 574 || got.PGCommitMS != 1000 || got.SoakPath != want {
+		t.Fatalf("slowest observation=%+v, want path=%+v", got, want)
+	}
+	recorder.startWindow()
+	request(time.Hour)
+	request(31 * time.Millisecond)
+	next := recorder.finishWindow()
+	if next == nil || next.SoakPath.Ordinal != 1 || next.SoakPath.ObserveDeliveryMS != 18 || got.SoakPath != want {
+		t.Fatalf("window carryover: first=%+v next=%+v", got, next)
 	}
 }

@@ -31,7 +31,7 @@ import (
 // exercised as refusals: an un-opted segment and an un-attested host get
 // nothing.
 func TestServedEdgeDelegationEndToEnd(t *testing.T) {
-	h := newOperatingServedHarness(t, config.Protocols{})
+	h := newOperatingServedHarness(t, config.Protocols{}, withLicensedHSMCustody)
 	ctx := context.Background()
 	operator := seedServedAPIToken(t, ctx, h.store, h.tenant, "edge-operator", []string{
 		"issuers:write", "issuers:read", "certs:issue",
@@ -285,7 +285,7 @@ func TestServedEdgeDelegationEndToEnd(t *testing.T) {
 		}
 		return parsed
 	}
-	if initial := readParentCRL(); protoContains(initial.RevokedSerials, minted.Serial) {
+	if initial := readParentCRL(); serialListed(initial.RevokedSerials, minted.Serial) {
 		t.Fatalf("initial edge parent CRL already revoked active delegation %s", minted.Serial)
 	}
 	if strings.Count(minted.CertificatePEM, "-----BEGIN CERTIFICATE-----") < 2 {
@@ -351,7 +351,7 @@ func TestServedEdgeDelegationEndToEnd(t *testing.T) {
 	}
 	// The delegated CA's serial is in the PARENT's issued ledger: OCSP answers
 	// for it and revocation will ride the existing CRL machinery.
-	if _, found, err := h.store.LookupIssuedCert(ctx, h.tenant, root.ID, minted.Serial); err != nil || !found {
+	if _, found, err := h.store.LookupIssuedCert(ctx, h.tenant, root.ID, store.StoredSerial(minted.Serial)); err != nil || !found {
 		t.Fatalf("delegation serial in parent ledger: found=%v err=%v", found, err)
 	}
 
@@ -521,7 +521,7 @@ func TestServedEdgeDelegationEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(body, &revoked); err != nil || revoked.Status != "revoked" {
 		t.Fatalf("revoke status = %+v err=%v", revoked, err)
 	}
-	issued, found, err := h.store.LookupIssuedCert(ctx, h.tenant, root.ID, minted.Serial)
+	issued, found, err := h.store.LookupIssuedCert(ctx, h.tenant, root.ID, store.StoredSerial(minted.Serial))
 	if err != nil || !found || !issued.Revoked() {
 		t.Fatalf("parent ledger after revoke: found=%v revoked=%v err=%v; revocation must ride "+
 			"the existing OCSP/CRL machinery", found, issued.Revoked(), err)
@@ -529,7 +529,7 @@ func TestServedEdgeDelegationEndToEnd(t *testing.T) {
 	if err := h.srv.Drain(ctx); err != nil {
 		t.Fatalf("publish revoked edge parent CRL: %v", err)
 	}
-	if published := readParentCRL(); !protoContains(published.RevokedSerials, minted.Serial) {
+	if published := readParentCRL(); !serialListed(published.RevokedSerials, minted.Serial) {
 		t.Fatalf("signed edge parent CRL omitted revoked delegation %s", minted.Serial)
 	}
 	code, _ = doBearer(t, h.ts, http.MethodPost, "/api/v1/edge/delegations/"+minted.ID+"/revoke", operator, "edge-revoke-again", map[string]any{})
@@ -546,7 +546,7 @@ func TestServedEdgeDelegationEndToEnd(t *testing.T) {
 	if got := exactRevocationOutboxCount(t, h); got != publications {
 		t.Fatalf("edge CRL publication intents after replay = %d, want original %d", got, publications)
 	}
-	if published := readParentCRL(); !protoContains(published.RevokedSerials, minted.Serial) {
+	if published := readParentCRL(); !serialListed(published.RevokedSerials, minted.Serial) {
 		t.Fatalf("replayed signed edge parent CRL omitted revoked delegation %s", minted.Serial)
 	}
 }

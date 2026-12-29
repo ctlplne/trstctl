@@ -6,11 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -61,6 +65,9 @@ type Store struct {
 	// tenantApprovalPinned reports whether a tenant runs zero-trust approval
 	// mode (see zero_trust_approval.go). Nil means no tenant does.
 	tenantApprovalPinned atomic.Pointer[func(tenantID string) bool]
+	// applianceHSMGate answers whether a renewal with a key made in an
+	// appliance's HSM may go ahead (see appliance_hsm.go).
+	applianceHSMGate atomic.Pointer[ApplianceHSMGate]
 	// probePool is a tiny dedicated pool for readiness/liveness probes, so a
 	// request-pool saturation (AN-7 backpressure: the main pool sheds load with a
 	// 503) can never make /readyz report PostgreSQL unreachable. It carries no
@@ -86,7 +93,9 @@ type Store struct {
 	// that can itself need the lock and request pools; sharing either pool
 	// would let a burst consume all connections before its nested work starts.
 	restorePool *pgxpool.Pool
-	sizes       PoolSizes
+	// trailing counts the bookkeeping that such a session finishes beside its caller.
+	trailing sync.WaitGroup
+	sizes    PoolSizes
 	// historyRewriteOperationGate admits only one local contender to the
 	// deployment-wide PostgreSQL operation lock. Without it, maxConns local
 	// waiters can each pin a session and starve the elected callback's cutover.
@@ -234,6 +243,12 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*Store, error) {
 	// caller forgot a context deadline. Long system operations (read-model
 	// rebuild/restore) explicitly widen it inside their own transactions.
 	cfg.ConnConfig.RuntimeParams["statement_timeout"] = strconv.FormatInt(options.statementTimeout.Milliseconds(), 10)
+	// PostgreSQL compiles a query whose estimated cost is high. The estimates of the reads
+	// over a whole estate are high and the reads are short: with ten thousand endpoints a
+	// check of 70 ms spent half a second, and several on a busy server, on compiling.
+	if _, set := cfg.ConnConfig.RuntimeParams["jit"]; !set {
+		cfg.ConnConfig.RuntimeParams["jit"] = "off"
+	}
 	// Every pool below copies this config. The rewrap cutover can then identify
 	// upgraded sessions by build while the old login role stays NOLOGIN.
 	cfg.ConnConfig.RuntimeParams["application_name"] = storeBuildApplicationName(buildinfo.Version(), buildinfo.Commit())
@@ -339,6 +354,13 @@ func Open(ctx context.Context, dsn string, opts ...OpenOption) (*Store, error) {
 	}
 	slog.Info("store: connection budget", slog.Int("request", int(sizes.Request)), slog.Int("probe", int(sizes.Probe)), slog.Int("reserved", int(sizes.Reserved)),
 		slog.Int("bookkeeping", int(sizes.Bookkeeping)), slog.Int("lock", int(sizes.Lock)), slog.Int("restore", int(sizes.Restore)), slog.Int("total_per_replica", int(sizes.Total())))
+	lossy, err := lossySettings(ctx, pool)
+	if err != nil {
+		slog.Warn("store: read PostgreSQL's durability settings", slog.String("error", err.Error()))
+	}
+	for _, setting := range lossy {
+		slog.Warn("PostgreSQL can lose a change that it has confirmed; turn this setting on", slog.String("setting", setting))
+	}
 	return &Store{
 		pool:                        pool,
 		rewrapFleetCutover:          options.rewrapFleetCutover,
@@ -395,6 +417,7 @@ func (s *Store) begin(ctx context.Context) (pgx.Tx, error) {
 // scheduler work snapshot) must choose the isolation level at BEGIN; PostgreSQL
 // rejects SET TRANSACTION after the backup-fence statement has already run.
 func (s *Store) beginTx(ctx context.Context, options pgx.TxOptions) (pgx.Tx, error) {
+	forgetUpcomingAnswers(ctx)
 	pool := s.poolFor(ctx)
 	if s.acquireTimeout <= 0 {
 		return pool.BeginTx(ctx, options)
@@ -412,14 +435,42 @@ func (s *Store) beginTx(ctx context.Context, options pgx.TxOptions) (pgx.Tx, err
 }
 
 // IsBusy reports whether err is a bounded-latency datastore failure a handler
-// should surface as a structured 503: a pool-acquire timeout or a statement
-// canceled by the server-side statement_timeout (SQLSTATE 57014).
+// should surface as a structured 503: a pool-acquire timeout, a statement
+// canceled by the server-side statement_timeout (SQLSTATE 57014), or a lock
+// that was not granted within lock_timeout (55P03).
 func IsBusy(err error) bool {
 	if errors.Is(err, ErrDatastoreBusy) {
 		return true
 	}
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "57014"
+	return errors.As(err, &pgErr) && (pgErr.Code == "57014" || pgErr.Code == "55P03")
+}
+
+// IsUnavailable reports whether err means the datastore could not be reached
+// or is restarting: a failed or closed connection, or PostgreSQL shutting down,
+// starting up or out of connections (SQLSTATE class 08, 57P01, 57P02, 57P03,
+// 53300). Nothing was decided, so a handler answers a retryable 503 rather
+// than treating the failure as the caller's (a 401 would read as a revoked
+// credential).
+func IsUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var connectErr *pgconn.ConnectError
+	if errors.As(err, &connectErr) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return strings.HasPrefix(pgErr.Code, "08") || pgErr.Code == "57P01" || pgErr.Code == "57P02" ||
+			pgErr.Code == "57P03" || pgErr.Code == "53300"
+	}
+	if pgconn.SafeToRetry(err) || pgconn.Timeout(err) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, net.ErrClosed)
 }
 
 // IsTransactionRollback reports whether PostgreSQL rolled the statement's
@@ -617,6 +668,7 @@ func (s *Store) withTenantTxOptions(ctx context.Context, tenantID string, option
 			tx, err = s.beginTenantTx(ctx, setup)
 			setUp = true
 		} else {
+			options.CommitQuery = s.admittedCommit(ctx)
 			tx, err = s.beginTx(ctx, options)
 		}
 		if err != nil {
@@ -655,10 +707,12 @@ func (s *Store) withTenantTxOptions(ctx context.Context, tenantID string, option
 	if err := fn(tx); err != nil {
 		return err
 	}
-	if err := s.AssertGlobalKeyStateAdmissionAlive(ctx); err != nil {
-		return err
+	if ownsExclusiveFence {
+		if err := s.AssertGlobalKeyStateAdmissionAlive(ctx); err != nil {
+			return err
+		}
 	}
-	return tx.Commit(ctx)
+	return s.commitAdmitted(ctx, tx)
 }
 
 // WithTenantProjection runs trusted event-derived state maintenance under the
@@ -704,6 +758,7 @@ func (s *Store) withTenantProjectionTxOptions(
 			tx, err = s.beginTenantTx(ctx, setup)
 			setUp = true
 		} else {
+			options.CommitQuery = s.admittedCommit(ctx)
 			tx, err = s.beginTx(ctx, options)
 		}
 	}
@@ -733,10 +788,12 @@ func (s *Store) withTenantProjectionTxOptions(
 	if err := fn(tx); err != nil {
 		return err
 	}
-	if err := s.AssertGlobalKeyStateAdmissionAlive(ctx); err != nil {
-		return err
+	if ownsExclusiveFence {
+		if err := s.AssertGlobalKeyStateAdmissionAlive(ctx); err != nil {
+			return err
+		}
 	}
-	return tx.Commit(ctx)
+	return s.commitAdmitted(ctx, tx)
 }
 
 // TruncateTenants empties the tenants read model (used when rebuilding a

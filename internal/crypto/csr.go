@@ -312,7 +312,7 @@ type CSRIdentifiers struct {
 // off a finalize CSR:
 //
 //  1. "does the requester hold this key?" — proof-of-possession, which the
-//     licensed issuer owns because it must handle subject algorithms the core
+//     attached issuer owns because it must handle subject algorithms the core
 //     toolchain cannot parse; and
 //  2. "is the requester allowed to be certified for THESE names?" —
 //     authorization, which is a set comparison against what the caller already

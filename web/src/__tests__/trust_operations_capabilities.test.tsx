@@ -161,4 +161,22 @@ describe("Operations cockpit capability preflight", () => {
 
     await waitFor(() => expect(apiMock.incidentExecutions).toHaveBeenCalledWith({ limit: 100 }));
   });
+
+  it("counts open incidents and failed alerts on every page and failed deliveries from the server", async () => {
+    apiMock.incidentExecutions.mockImplementation(async ({ cursor }: { cursor?: string }) =>
+      cursor ? { items: [{ status: "running" }] } : { items: [{ status: "completed" }], next_cursor: "p2" },
+    );
+    // One given up and one still being tried: both are failed deliveries on Alerts and delivery.
+    apiMock.notifications.mockImplementation(async ({ cursor }: { cursor?: string }) =>
+      cursor
+        ? { items: [{ status: "dead" }, { status: "pending", last_error: "notification_mail_refused" }, { status: "sent" }] }
+        : { items: [], next_cursor: "p2" },
+    );
+    apiMock.connectorDeliveries.mockResolvedValue({ items: [], total: 1, failed: 1 });
+    renderPage(true);
+
+    expect(await screen.findByText("1 open incident")).toBeInTheDocument();
+    expect(await screen.findByText("2 failed alert deliveries")).toBeInTheDocument();
+    expect(await screen.findByText("1 connector delivery failed")).toBeInTheDocument();
+  });
 });

@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -19,7 +20,7 @@ import (
 
 func main() {
 	// A257-L2: run as the helper that confines a launched command's network
-	// (trstctl access agent --confine-network re-runs this binary for it).
+	// (trstctl-cli access agent --confine-network re-runs this binary for it).
 	if len(os.Args) > 1 && os.Args[1] == netconfine.HelperArg {
 		os.Exit(netconfine.RunHelper(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
@@ -36,12 +37,20 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	timeout, err := cli.ParseTimeout(os.Getenv("TRSTCTL_TIMEOUT"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: TRSTCTL_TIMEOUT: %v\n", err)
+		os.Exit(2)
+	}
 	env := cli.Env{
+		Timeout:        timeout,
 		Server:         os.Getenv("TRSTCTL_SERVER"),
 		Token:          os.Getenv("TRSTCTL_TOKEN"),
+		TokenFile:      os.Getenv("TRSTCTL_TOKEN_FILE"),
 		Tenant:         os.Getenv("TRSTCTL_TENANT"),
 		CAFile:         os.Getenv("TRSTCTL_CA_FILE"),
 		IdempotencyKey: os.Getenv("TRSTCTL_IDEMPOTENCY_KEY"),
+		NoKeyMemory:    os.Getenv("TRSTCTL_NO_KEY_MEMORY") == "1",
 	}
 	os.Exit(cli.Run(ctx, os.Args[1:], env, os.Stdin, os.Stdout, os.Stderr))
 }

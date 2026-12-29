@@ -27,10 +27,10 @@ func (s *Store) TerminalIdentityWorkStopsTx(ctx context.Context, tx pgx.Tx, tena
 	 JOIN LATERAL (
 	   SELECT tr.seq, tr.occurred_at FROM identity_transitions tr
 	   WHERE tr.tenant_id=$1 AND tr.identity_id=i.id AND tr.to_state=i.status
-	     AND tr.event_type IN ('identity.revoked','identity.retired')
+	     AND tr.event_type IN ('identity.revoked','identity.retired','identity.handed_over')
 	   ORDER BY tr.seq DESC LIMIT 1
 	 ) stop ON true
-	 WHERE i.tenant_id=$1 AND i.status IN ('revoked','retired')
+	 WHERE i.tenant_id=$1 AND i.status IN ('revoked','retired','handed_over')
 	   AND ($2='' OR i.id::text=$2)
 	   AND (EXISTS (
 	     SELECT 1 FROM outbox job WHERE job.tenant_id=$1
@@ -117,10 +117,10 @@ func (s *Store) TenantsWithStoppedIdentityWork(ctx context.Context, now time.Tim
 		 ON job.tenant_id=i.tenant_id
 		 AND CASE WHEN job.destination IN ('ca.issue','ca.renew','endpoint.renew')
 		   THEN convert_from(job.payload,'UTF8')::jsonb->>'identity_id'=i.id::text ELSE false END
-		 WHERE i.status IN ('revoked','retired')
+		 WHERE i.status IN ('revoked','retired','handed_over')
 		   AND EXISTS (SELECT 1 FROM identity_transitions tr
 		     WHERE tr.tenant_id=i.tenant_id AND tr.identity_id=i.id AND tr.to_state=i.status
-		       AND tr.event_type IN ('identity.revoked','identity.retired'))
+		       AND tr.event_type IN ('identity.revoked','identity.retired','identity.handed_over'))
 		   AND ((job.status IN ('pending','processing')
 		     AND job.delivered_at IS NULL AND job.claim_completed_at IS NULL
 		     AND (job.status <> 'processing' OR job.lease_until IS NULL OR job.lease_until <= $1)

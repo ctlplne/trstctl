@@ -19,7 +19,7 @@ func sameFileOwner(a, b os.FileInfo) bool {
 // The open staging descriptor still has mode 0600. Never broaden an
 // inherited ACL mask when enabling the owning group's read bit.
 func grantServiceRead(f *os.File, gid int) error {
-	if _, err := unix.Fgetxattr(int(f.Fd()), "system.posix_acl_access", nil); !errors.Is(err, unix.ENODATA) {
+	if _, err := unix.Fgetxattr(int(f.Fd()), "system.posix_acl_access", nil); !errors.Is(err, unix.ENODATA) && !errors.Is(err, unix.ENOTSUP) {
 		if err != nil {
 			return err
 		}

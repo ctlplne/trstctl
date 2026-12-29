@@ -77,6 +77,9 @@ func (h *HAPair) Deploy(ctx context.Context, sb connector.Sandbox, dep connector
 	if len(h.peers) == 0 {
 		return fmt.Errorf("f5 ha: no peers configured")
 	}
+	if err := h.checkProfiles(ctx, sb, dep.SoftwareKeyAllowed); err != nil {
+		return err
+	}
 	for i, p := range h.peers {
 		if err := p.Deploy(ctx, sb, dep); err != nil {
 			return fmt.Errorf("f5 ha: peer %d (%s): %w", i, p.host, err)
@@ -91,6 +94,9 @@ func (h *HAPair) Deploy(ctx context.Context, sb connector.Sandbox, dep connector
 func (h *HAPair) Rollback(ctx context.Context, sb connector.Sandbox, rb connector.Rollback) error {
 	if len(h.peers) == 0 {
 		return fmt.Errorf("f5 ha: no peers configured")
+	}
+	if err := h.checkProfiles(ctx, sb, rb.SoftwareKeyAllowed); err != nil {
+		return err
 	}
 	for i, p := range h.peers {
 		if err := p.Rollback(ctx, sb, rb); err != nil {
@@ -114,10 +120,18 @@ func (h *HAPair) Readback(ctx context.Context, sb connector.Sandbox, target stri
 	if err != nil {
 		return connector.Installed{}, fmt.Errorf("f5 ha: peer 0 (%s): %w", h.peers[0].host, err)
 	}
+	keys := []connector.KeyReading{}
+	if first.Key != nil {
+		keys = append(keys, *first.Key)
+	}
+	diverged := false
 	for i := 1; i < len(h.peers); i++ {
 		got, err := h.peers[i].Readback(ctx, sb, target)
 		if err != nil {
 			return connector.Installed{}, fmt.Errorf("f5 ha: peer %d (%s): %w", i, h.peers[i].host, err)
+		}
+		if got.Key != nil {
+			keys = append(keys, *got.Key)
 		}
 		if got.Fingerprint != first.Fingerprint || got.Bound != first.Bound {
 			// The peers do not agree. Report the deployed-side fingerprint (so
@@ -125,14 +139,48 @@ func (h *HAPair) Readback(ctx context.Context, sb connector.Sandbox, target stri
 			// with Bound=false, which classifies as installed_not_bound — the
 			// verdict that says "the object may be present but the pair is not
 			// uniformly serving it", which is precisely true here.
-			return connector.Installed{
-				Fingerprint: first.Fingerprint,
-				ObjectName:  first.ObjectName + " (HA peer divergence)",
-				Bound:       false,
-			}, nil
+			diverged = true
 		}
 	}
+	// The unit whose key may not be replaced answers for the pair.
+	if len(keys) > 0 {
+		worst := connector.WorstKeyReading(keys...)
+		first.Key = &worst
+	}
+	if diverged {
+		first.ObjectName += " (HA peer divergence)"
+		first.Bound = false
+	}
 	return first, nil
+}
+
+// ReadKeyStorage asks both units and answers with the one whose key may not be
+// replaced.
+func (h *HAPair) ReadKeyStorage(ctx context.Context, sb connector.Sandbox, target string) (connector.KeyReading, error) {
+	var readings []connector.KeyReading
+	for i, p := range h.peers {
+		reading, err := p.ReadKeyStorage(ctx, sb, target)
+		if err != nil {
+			return connector.KeyReading{}, fmt.Errorf("f5 ha: peer %d (%s): %w", i, p.host, err)
+		}
+		readings = append(readings, reading)
+	}
+	return connector.WorstKeyReading(readings...), nil
+}
+
+// Reject an absent or ambiguous slot, and a key that may not be replaced on
+// either unit, before changing either member.
+func (h *HAPair) checkProfiles(ctx context.Context, sb connector.Sandbox, softwareAllowed bool) error {
+	for i, p := range h.peers {
+		state, err := p.readProfile(ctx, sb, p.profile)
+		if err == nil {
+			err = p.refuseKeyChange(ctx, sb, state, softwareAllowed)
+		}
+		if err != nil {
+			return fmt.Errorf("f5 ha: preflight peer %d (%s): %w", i, p.host, err)
+		}
+	}
+	return nil
 }
 
 // Close zeroizes every peer's held credential.

@@ -63,7 +63,7 @@ func (h *caHierarchyService) PrepareKeyImport(ctx context.Context, tenantID stri
 	}
 	client := h.signer.Client()
 	if client == nil {
-		return api.CAKeyImportOffer{}, api.ErrCAHierarchyUnavailable
+		return api.CAKeyImportOffer{}, errSignerAway
 	}
 	policy := crypto.CAKeyImportPolicy(tenantID, ceremonyID, expected)
 	policy.Handle = handle
@@ -97,7 +97,7 @@ func (h *caHierarchyService) ImportKey(ctx context.Context, tenantID string, req
 	}
 	client := h.signer.Client()
 	if client == nil {
-		return api.CAAuthority{}, api.ErrCAHierarchyUnavailable
+		return api.CAAuthority{}, errSignerAway
 	}
 	policy := crypto.CAKeyImportPolicy(tenantID, ceremonyID, expected)
 	policy.Handle = handle

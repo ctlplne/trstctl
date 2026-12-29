@@ -24,6 +24,11 @@ export function certificateProfile(certificate: Certificate): string {
   return firstString(certificate, ["profile_name", "profile", "certificate_profile_name", "certificate_profile_id"]);
 }
 
+/** The path that issued the certificate (api, acme, est, scep, cmp, agent); empty when it was not recorded. */
+export function certificateProtocol(certificate: Certificate): string {
+  return firstString(certificate, ["enrollment_protocol"]);
+}
+
 export function certificateEnvironment(certificate: Certificate): string {
   const explicit = firstString(certificate, ["environment", "env"]);
   if (explicit) return explicit;
@@ -53,8 +58,16 @@ export function ownerIsReachable(owner: Owner): boolean {
   return Boolean(owner.email?.trim() || owner.escalation_chain.some((entry) => entry.trim()));
 }
 
+/** A certificate that a newer one replaced. Its owner is who was responsible while it was in use. */
+export function replacedCertificate(certificate: Certificate): boolean {
+  return certificate.status === "superseded" || Boolean(certificate.replaced_by_id);
+}
+
 export function effectiveOwnershipLabel(owner: Owner): string {
-  if (!owner.ownership_complete) return translateNow("certificateCockpit.detail.incomplete");
+  if (!owner.ownership_complete) {
+    if (!owner.application_id?.trim() && !owner.environment?.trim()) return translateNow("certificateCockpit.detail.noApplicationOrEnvironment");
+    return translateNow(owner.application_id?.trim() ? "certificateCockpit.detail.noEnvironment" : "certificateCockpit.detail.noApplication");
+  }
   if (!owner.ownership_current) return translateNow("certificateCockpit.detail.notCurrent");
   if (!owner.ownership_attested) return translateNow("certificateCockpit.detail.notAttested");
   return translateNow("certificateCockpit.detail.current");
@@ -76,4 +89,10 @@ export function teamFacetOptions(
   }
   if (selected !== "all" && !options.has(selected)) options.set(selected, selected);
   return Array.from(options, ([value, label]) => ({ value, label })).sort((left, right) => left.label.localeCompare(right.label));
+}
+
+/** Retired from use with no successor recorded and nothing revoked: it still
+ * works until it ends. */
+export function retiredButValid(certificate: Certificate): boolean {
+  return certificate.status === "superseded" && !certificate.replaced_by_id && Date.parse(certificate.not_after ?? "") > Date.now();
 }

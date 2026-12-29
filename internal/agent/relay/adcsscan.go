@@ -119,7 +119,7 @@ func (l ldapSearcher) Search(ctx context.Context, request adcs.SearchRequest) ([
 		attrs := make(map[string][]string, len(entry.Attributes))
 		binaryAttrs := make(map[string][][]byte, 1)
 		for _, a := range entry.Attributes {
-			if strings.EqualFold(a.Name, "nTSecurityDescriptor") || strings.EqualFold(a.Name, "objectSid") {
+			if strings.EqualFold(a.Name, "nTSecurityDescriptor") || strings.EqualFold(a.Name, "objectSid") || strings.EqualFold(a.Name, "pKIExpirationPeriod") {
 				values := make([][]byte, 0, len(a.ByteValues))
 				for _, value := range a.ByteValues {
 					values = append(values, append([]byte(nil), value...))

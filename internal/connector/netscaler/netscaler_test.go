@@ -32,7 +32,7 @@ var (
 // Deploy uploads the renewed cert and key as system files, then rebinds the
 // existing SSL certkey to them — the full NetScaler renewal.
 func TestDeployUploadsAndRebinds(t *testing.T) {
-	srv := netscalertest.New(user, pass)
+	srv := netscalertest.New(user, pass, certkey)
 	defer srv.Close()
 
 	c := netscaler.New(srv.URL(), user, []byte(pass))
@@ -62,7 +62,7 @@ func TestDeployUploadsAndRebinds(t *testing.T) {
 // The session is opened and then closed: the connector logs in and logs out,
 // leaving no dangling session on the appliance.
 func TestDeployLogsInAndOut(t *testing.T) {
-	srv := netscalertest.New(user, pass)
+	srv := netscalertest.New(user, pass, certkey)
 	defer srv.Close()
 
 	c := netscaler.New(srv.URL(), user, []byte(pass))
@@ -84,7 +84,7 @@ func TestDeployLogsInAndOut(t *testing.T) {
 // Wrong credentials are rejected at login; the deploy fails and nothing is
 // uploaded or rebound.
 func TestDeployFailsOnBadCredentials(t *testing.T) {
-	srv := netscalertest.New(user, pass)
+	srv := netscalertest.New(user, pass, certkey)
 	defer srv.Close()
 
 	c := netscaler.New(srv.URL(), user, []byte("wrong-password"))
@@ -150,6 +150,8 @@ func TestDeployRedactsSecretsEchoedByAppliance(t *testing.T) {
 		switch r.URL.Path {
 		case "/nitro/v1/config/login":
 			_, _ = io.WriteString(w, `{"sessionid":"`+session+`","errorcode":0}`)
+		case "/nitro/v1/config/sslcertkey/" + certkey:
+			_, _ = io.WriteString(w, `{"errorcode":0,"sslcertkey":[{"certkey":"`+certkey+`","cert":"a.crt","key":"a.key"}]}`)
 		case "/nitro/v1/config/systemfile":
 			w.WriteHeader(http.StatusInternalServerError)
 			_, _ = w.Write(bytes.Join([][]byte{[]byte(pass), []byte(session), sampleCert, sampleKey}, []byte("|")))
@@ -190,7 +192,7 @@ func TestDeployRejectsLoginReadError(t *testing.T) {
 
 // Re-applying the same credential converges to the same appliance state.
 func TestDeployIsIdempotent(t *testing.T) {
-	srv := netscalertest.New(user, pass)
+	srv := netscalertest.New(user, pass, certkey)
 	defer srv.Close()
 
 	c := netscaler.New(srv.URL(), user, []byte(pass))
@@ -239,7 +241,7 @@ func TestCapabilitiesAreLeastPrivilege(t *testing.T) {
 // double. A generic empty-body HTTP double is not enough here: accepting that
 // would reintroduce the malformed-2xx login bug this connector must reject.
 func TestNetScalerPassesConformance(t *testing.T) {
-	srv := netscalertest.New(user, pass)
+	srv := netscalertest.New(user, pass, "conformance-target")
 	defer srv.Close()
 
 	c := netscaler.New(srv.URL(), user, []byte(pass))

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { StatTile } from "@/components/charts";
 import { DashboardGrid, SectionCard, AttentionList, AttentionRow } from "@/components/dashboard";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -145,25 +146,29 @@ function CertificatesNeedingWork({ certificates, effective }: { certificates: Va
   const needing = certificates
     .map((certificate) => ({ certificate, step: certificate.steps.find((step) => step.effective === effective) }))
     .filter((row) => row.step && row.step.verdict !== "renews");
+  const more = useShowMore(needing, 8);
   if (needing.length === 0) {
     return null;
   }
   return (
-    <AttentionList ariaLabel={translateNow("certificates.validityReadiness.needingWork")}>
-      {needing.slice(0, 8).map(({ certificate, step }) => (
-        <AttentionRow key={certificate.certificate_id}>
-          <span className="flex-1 truncate font-mono text-caption">{certificate.subject}</span>
-          <span className="hidden w-64 truncate text-caption text-muted-foreground md:inline">
-            {step!.reasons.map((reason) => translateNow(`certificates.validityReadiness.reason.${reason}`)).join("; ")}
-          </span>
-          <StatusBadge
-            value={step!.verdict}
-            label={translateNow(`certificates.validityReadiness.verdict.${step!.verdict}`)}
-            tone={verdictTone[step!.verdict]}
-          />
-        </AttentionRow>
-      ))}
-    </AttentionList>
+    <>
+      <AttentionList ariaLabel={translateNow("certificates.validityReadiness.needingWork")}>
+        {more.visible.map(({ certificate, step }, index) => (
+          <AttentionRow key={certificate.certificate_id} {...more.itemProps(index)}>
+            <span className="flex-1 truncate font-mono text-caption">{certificate.subject}</span>
+            <span className="hidden w-64 truncate text-caption text-muted-foreground md:inline">
+              {step!.reasons.map((reason) => translateNow(`certificates.validityReadiness.reason.${reason}`)).join("; ")}
+            </span>
+            <StatusBadge
+              value={step!.verdict}
+              label={translateNow(`certificates.validityReadiness.verdict.${step!.verdict}`)}
+              tone={verdictTone[step!.verdict]}
+            />
+          </AttentionRow>
+        ))}
+      </AttentionList>
+      <ShowMore state={more} />
+    </>
   );
 }
 

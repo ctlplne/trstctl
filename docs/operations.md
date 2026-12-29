@@ -12,6 +12,29 @@ down the rest: each subsystem runs in its own bounded lane and rejects fast when
 full. This page covers the resilience controls in the live path: bulkheads, the
 per-tenant rate limiter, graceful drain, and the fail-closed signer timeout.
 
+Which versions get fixes and what is tested is on [supported releases](supported-releases.md).
+
+## What an installation needs from people
+
+Almost everything in a deployment keeps itself going: the control plane's own
+certificates renew (see [the certificates trstctl signs for itself](#the-certificates-trstctl-signs-for-itself)),
+and so do the certificates it renews for your servers. A few things need a person. Each
+row says how often, who is told and how, what stops when nobody acts, and the command.
+
+| What | How often | Who is told, and how | What stops when nobody acts | What to run |
+| --- | --- | --- | --- | --- |
+| **Confirm each owner** (the application and environment it stands for) | Every 90 days: `TRSTCTL_LIFECYCLE_OWNERSHIP_ATTESTATION_CADENCE`, from `1h` to `8760h` | The owner is asked two weeks before the confirmation ends, when it ends and then every week, as a notification (`ownership.reattestation_requested`) on your channels, and the console shows it | Certificates in service go on being renewed, and each renewal event says that the confirmation was missing. The first deployment of a new certificate for that owner waits. Under `ca.governance_mode=regulated`, or with `TRSTCTL_LIFECYCLE_OWNERSHIP_LAPSE=stop`, renewals wait too, and the renewal alerts carry the cause | `trstctl-cli owners attest <owner-id>` |
+| **API tokens** | Each token ends at the latest 90 days after it was made (`TRSTCTL_AUTH_API_TOKEN_MAX_LIFETIME`) | `trstctl-cli` prints a note on its error output in the last 14 days; the metric `trstctl_api_tokens_ending` and the alert `TrstctlAPITokensEnding` count tokens to replace | Scripts that use the token get `401` | A person: `trstctl-cli access tokens create`. A machine: sign in with its machine login. On the host of the control plane: `trstctl token create --claimed --subject <name> --expires-in 2160h`, which needs no earlier token. Replace the token wherever it is used, then revoke the old one |
+| **Agents that were off for longer than their certificate lasts** (24 hours) | When it happens | A notice names the agent, how many sites wait for it, which ends first, and what to do. It comes when the agent has been quiet for longer than the shortest renewal lead of its sites, and never earlier than one hour. The Agents page shows the same | The sites that only this agent renews run to their end | **Agents → Enroll again**, or the commands in [An agent stays offline after its machine was off](troubleshooting.md#an-agent-stays-offline-after-its-machine-was-off). `TRSTCTL_AGENT_CHANNEL_RENEW_EXPIRED_FOR` (off by default, at most `720h`) lets agents renew a certificate that ended during an outage |
+| **Accounts and credentials at outside CAs** | When the CA says so | The certificate trstctl shows to an outside CA: the alert `TrstctlExternalCAClientCertificateExpiring` 30 days ahead. Other credentials of the CA are not watched: a refused renewal fails with the cause in its alert | Issuance and renewal at that CA fail | Get the new credential from the CA and replace the file that the `external_cas` setting names; the next request uses it |
+| **The license** (paid editions) | Before its end | The alert `TrstctlLicenseEnding`, 30 days ahead | After its end the license works 30 more days; then commercial features become read-only. The free core keeps working | Install the new file at `TRSTCTL_LICENSE_FILE` and restart the control plane |
+| **A backup you have restored** | The scheduled drill restores every 24 hours (`TRSTCTL_BACKUP_DRILL_INTERVAL`); you decide how often a person restores for real | A failed, skipped or too slow drill sends a notification (`notification.restore_drill`) | Nothing stops. A backup that was never restored may not restore | `trstctl-cli platform dr-posture` shows the last result; [disaster recovery](disaster-recovery.md) |
+| **The built-in CA's own end** | Every 10 years; 0.7.5 and earlier: 90 days after the first start | `trstctl_own_certificate_expiry_timestamp_seconds` and the alert `TrstctlOwnCertificateExpiring`, 60 days ahead | When it ends, the certificates that it signed are no longer trusted | Restart the control plane (it renews the CA for the same key), then give the new `issuing-ca.crt` to systems that verify its certificates |
+| **Software updates** | With each release; nothing updates itself | The release notes | Nothing stops. A release older than the fix you need keeps its faults | Read [what behaves differently](runbooks/upgrade-rollback.md#what-behaves-differently-after-075). Upgrade the control plane, then the agents ([packages](runbooks/upgrade-packages.md)) |
+
+While the control plane is off nothing renews and no warning goes out. A certificate that
+ended in that time is reported shortly after the next start, in one notice for each owner.
+
 ## Notification delivery evidence
 
 Open an alert in **Alerts and delivery** to see which channels accepted it and
@@ -66,6 +89,16 @@ the console does not choose the latest run as a substitute. The run detail refre
 every ten seconds while visible. A failed read displays an error and labels any
 previous result as the last successful read, rather than proof of current status.
 
+`GET /api/v1/lifecycle/rotation-runs?attention=true` and
+`GET /api/v1/connectors/deliveries?attention=true` answer what needs somebody now:
+the newest run of each identity (or the newest receipt of each identity, connector,
+target and destination) when it failed or is still queued or running. A failure that
+a later run or receipt repaired is history and is not listed. A first page (no
+`cursor`) also returns `total` (every such record) and `failed`. These lists take no
+`identity_id` or `idempotency_key`; the CLI flag is `--attention true`. Operations and
+Workloads use these two answers, so "no failed or waiting jobs" rests on the counts and
+not on one page of history.
+
 Alerts opens with the newest 100 notifications. Use **Older alerts** and
 **Newer alerts** to page through history, or **Latest alerts** to return to the
 current page. Counts and filters describe the displayed page, not the entire
@@ -75,7 +108,7 @@ New notifications do not shift an older page's ID cursor.
 
 ## One operations view: rotation, revocation and proof (A245)
 
-`GET /api/v1/operations/ledger` (`trstctl operations ledger`, the **Operations
+`GET /api/v1/operations/ledger` (`trstctl-cli operations ledger`, the **Operations
 ledger** on the Operations page) lists every certificate rotation, connector
 delivery, secret rotation and open approval, newest first, in one of nine
 states: reviewed, awaiting approval, queued, executing, delivered, verified,
@@ -90,7 +123,7 @@ failed, uncertain or recovered. The source's own status travels beside it.
   `credential_type` filter the normalized result (a filtered page may hold
   fewer items than `limit`; follow `next_cursor`).
 
-`GET /api/v1/operations/ledger/{id}` (`trstctl operations ledger get <id>`)
+`GET /api/v1/operations/ledger/{id}` (`trstctl-cli operations ledger get <id>`)
 shows one operation's causal chain — the request and what asked for it, the
 authority it ran under (the approval consumed for it, or the caller's
 permission), the external action's command and attempts, the receipt, the
@@ -98,7 +131,7 @@ consumer's observation, and for a revoked identity its revocation report — and
 the retry and rollback that apply to exactly it, each naming its scope and
 route, or why it does not apply.
 
-`GET /api/v1/identities/{id}/revocation-report` (`trstctl identities
+`GET /api/v1/identities/{id}/revocation-report` (`trstctl-cli identities
 revocation-report <id>`, the **Revocation report** in a revoked identity's
 detail) keeps four answers apart for each revoked certificate, each confirmed,
 pending, failed or not observed: the CA status (what OCSP and the CRL answer,
@@ -122,7 +155,21 @@ standing.
 
 ## Deployment health (A246)
 
-`GET /api/v1/operations/dashboard` (`trstctl operations dashboard`, **Deployment
+On **Jobs and queues**, **Needs attention** compares recent work (up to
+50 rotations, 50 connector deliveries and current approvals) with all
+background commands for your tenant. A failed command can remain in the
+queue history after a successful retry. Check the matching notification,
+connector receipt and live service before you retry. A stranded command
+is a running command whose worker lease expired.
+
+Agent counts cover the whole deployment when your account can view them.
+Some commands appear in both views. Do not add the two totals. For a
+waiting `endpoint.verify` job, check **Agents** for an online network
+agent allowed to reach the destination. Check **Worker pools and queue
+limits** for the queue, claim count and signed receipts. If counts are
+unavailable, ask a deployment operator to verify the queue.
+
+`GET /api/v1/operations/dashboard` (`trstctl-cli operations dashboard`, **Deployment
 health** at the top of the Operations page) answers six questions, each ok,
 warning, critical or unknown, with the numbers behind the answer:
 
@@ -154,9 +201,68 @@ without changing anything ([Database migrations & upgrades](migrations.md)).
 | --- | --- |
 | [Install](runbooks/install.md) | a production install, proven before it takes traffic |
 | [Upgrade and rollback](runbooks/upgrade-rollback.md) | the chart upgrade, the database preflight, both rollback methods |
+| [Compose evaluation](runbooks/compose-backup-restore.md) | backup and restore of the Compose stack, and its [upgrade and rollback](runbooks/compose-upgrade.md) |
+| [One-program installation](runbooks/upgrade-standalone.md) | upgrade without Docker, replacing the host agents, going back |
 | [Disaster recovery drill](runbooks/disaster-recovery-drill.md) | backup, restore into an isolated target, the read-back checks |
 | [Failover](runbooks/failover.md) | replica, leader, datastore and signer failover |
+| [Failover rehearsal](runbooks/failover-rehearsal.md) | two replicas and their signer on one computer, and the signing keys under a KMS |
 | [Poisoned historical event](runbooks/poisoned-event-quarantine.md) | a retained NUL/invalid-UTF-8 event, tenant quarantine, and safe recovery evidence |
+
+## Versions that work together
+
+Upgrade the control plane first, then the command line and the agents. The table is for the control plane that
+this documentation describes and for the last release, 0.7.5.
+
+| Control plane | Command line (`trstctl-cli`) | Agent |
+| --- | --- | --- |
+| This release | This release and 0.7.5 | This release and 0.7.5 |
+| 0.7.5 | 0.7.5; this release for the commands that 0.7.5 has | 0.7.5; this release after you went back |
+
+The command line of 0.7.5 keeps working with the new control plane because every operation and request field that it
+sends is still accepted. A script of your own that sends other fields is refused now: the control plane names the
+field and does nothing. Replace an agent of 0.7.5 soon: see [the certificates trstctl signs for
+itself](#the-certificates-trstctl-signs-for-itself).
+
+## What replicas share
+
+The Helm chart arranges all of this. If you run replicas another way, for example as
+services on two hosts, give each of them the same:
+
+| What | Setting | Where it is by default |
+| --- | --- | --- |
+| PostgreSQL and NATS | `TRSTCTL_POSTGRES_DSN`, `TRSTCTL_NATS_URL` | |
+| The key that authenticates events | `TRSTCTL_NATS_EVENT_AUTH_KEY_FILE` | |
+| The signer: one for all, or one each over the same key store and signer KEK | `TRSTCTL_SIGNER_SOCKET`, or the `TRSTCTL_SIGNER_MTLS_*` settings | |
+| The key for stored credentials | `TRSTCTL_SECRETS_KEK_FILE` | `data/secrets/kek.bin` |
+| The issuing CA's certificate | `TRSTCTL_CA_CERT_FILE` | `data/ca/issuing-ca.crt` |
+| The control plane's key that the signer trusts | `TRSTCTL_SIGNER_KEY_STORE_DIR` | `data/signer/keys/agid-control-plane/` (a full backup holds it; [see what else a host holds](disaster-recovery.md#what-each-file-on-a-replica-host-is-for)) |
+| The browser session secret | `TRSTCTL_AUTH_SESSION_SECRET_FILE` | `data/auth/session.secret` |
+| The license, for a paid edition | `TRSTCTL_LICENSE_FILE` | |
+
+Start the first replica alone, then give the files to the next one before it starts:
+over a shared volume, or as copies readable only by the service account. They are
+secrets, except for the CA certificate. A replica that misses one stops at startup and
+names it. Copy the file; never rotate the CA or approve another key to get past that
+message.
+
+Each replica has its own server certificate. The built-in one names only its own host,
+so replicas behind a load balancer need `TRSTCTL_SERVER_TLS_MODE=file` with a
+certificate for the shared name.
+
+Every replica serves requests. One of them, the leader, also runs the scheduled and
+background work. Ask any of them which one leads:
+
+```sh
+trstctl-cli platform system
+```
+
+`replica.name` answered, and `replica.leader` leads. The console shows the same under
+**Operations → Platform**. When the leader stops, another replica takes over within a
+few seconds; see [Failover](runbooks/failover.md). To see it on one computer first,
+follow [Rehearse failover](runbooks/failover-rehearsal.md).
+
+A replica starts in seconds from the shared state. If it waits for another replica's
+startup lock for longer than five seconds, its log says so.
 
 ## Bulkheads (isolation + backpressure)
 
@@ -186,9 +292,15 @@ within the acquire window (10 s by default, `TRSTCTL_POSTGRES_ACQUIRE_TIMEOUT`),
 or whose statement is canceled by the server-side statement deadline, or that
 runs into its own request deadline while the datastore is busy, is refused with
 **503** and a `Retry-After` header; the problem detail says so ("datastore is
-busy ... retry"). It is safe to retry such a request with the **same**
-`Idempotency-Key`: the mutation either never claimed the key (the retry executes
-it) or completed (the retry replays the recorded response).
+busy ... retry"). A lock that PostgreSQL does not grant within its lock timeout
+(SQLSTATE `55P03`) answers the same way. It is safe to retry such a request with
+the **same** `Idempotency-Key`: the mutation either never claimed the key (the
+retry executes it) or completed (the retry replays the recorded response).
+
+While PostgreSQL cannot be reached, or is restarting, every request answers
+**503** with `"code": "datastore_unavailable"` and `Retry-After: 5`, including a
+request whose API token or browser session could not be checked. It is never a
+`401`: the credential is still valid, so clients retry instead of discarding it.
 
 Two more answers are part of the idempotency contract under concurrency:
 
@@ -202,6 +314,43 @@ Two more answers are part of the idempotency contract under concurrency:
   walled rather than re-executed, because re-running could duplicate the effect.
   Inspect the resource and audit first; use a **new** key only after confirming
   the effect is missing and following the affected subsystem's recovery steps.
+
+### The certificates trstctl signs for itself
+
+A deployment has a few certificates of its own. Their keys stay in the signer, or sealed
+on disk. trstctl renews each one for the same key, so nobody has to trust a new key; only
+a system that keeps a *copy* of the certificate needs the new one, before the old one
+ends.
+
+| Certificate | File | Lasts | Who keeps a copy |
+| --- | --- | --- | --- |
+| Built-in issuing CA | `data/ca/issuing-ca.crt` | 10 years | Every system that verifies certificates it issued |
+| Agent CA | `data/ca/agent-ca.crt` | 10 years | Agents. Each learns the renewed certificate with its own next certificate, within 12 hours |
+| SPIFFE CA of a tenant | `<issuing CA file>.spiffe-<tenant ID>` | 10 years | Nobody: the Workload API hands out the current bundle |
+| Built-in HTTPS (`server.tls.mode=internal`) | `data/tls/internal-server.crt` | 1 year | Browsers, command lines and agents that you gave the file |
+| Timestamping authority | `data/protocols/tsa.crt` | 1 year | Nobody: each timestamp carries it |
+| SAML encryption | the sealed `sp_key_file` | 10 years | Your identity provider, which may keep using the old one |
+
+The renewal happens when a control plane starts: with less than two years left for a CA,
+half a year for timestamping and SAML, and one month for HTTPS. The HTTPS certificate is
+also renewed in its last month while the server runs. The log says which certificate was
+renewed and when the previous one ends. Replicas agree on one certificate through the
+database, and certificates issued before a renewal keep working.
+
+`trstctl_own_certificate_expiry_timestamp_seconds` shows when each CA and the timestamping
+certificate end; the alert `TrstctlOwnCertificateExpiring` fires 60 days before. Restart
+the control plane then.
+
+**Coming from 0.7.5 or earlier.** Those releases gave the three CAs 90 days and never
+renewed them: 90 days after its first start a deployment could no longer issue, and did
+not start again. The first start of a later release renews them. Then, within the 90 days:
+
+- Upgrade the agents. An agent of 0.7.5 or earlier does not learn the renewed agent CA and
+  loses the control plane on the old certificate's last day; it then needs the new
+  `agent-ca.crt` in its `--ca-bundle`. Keep the HTTPS certificate in that file too:
+  `trstctl agent-trust-bundle` prints both. Home counts these agents, names them and says the
+  day.
+- Give the new `issuing-ca.crt` to the systems that verify certificates of the built-in CA.
 
 ### Connection budget
 
@@ -258,12 +407,25 @@ command's result unrecorded and wall its key as "indeterminate" (bookkeeping
 pool), or convoy commands behind the projection lock in acquire-window steps
 (lock pool).
 
+### Durability
+
+trstctl tells a caller, a certificate authority or a device only what PostgreSQL has
+confirmed as written to disk. Leave `fsync`, `full_page_writes` and
+`synchronous_commit` on, as they are by default; if one is off, the server logs a
+warning that names it when it starts. For a failover that loses nothing, configure a
+synchronous standby: the same commits then wait for it too.
+
+Within one operation trstctl lets the commits between those points reach the disk
+together with the next one that matters. A PostgreSQL that crashes can lose such an
+intermediate step. Nobody outside has seen it, and the operation resumes from the last
+commit that was waited for.
+
 ### Readiness after a restart
 
 `ssh_krl` brings the served SSH revocation list up to the event log — the same
 step a KRL request takes — and fails while it cannot: behind by more than one
 request's replay page, or on a revocation generation this issuer has not
-reconciled (`trstctl ssh krl adopt`). Each probe advances one page, so a lagging
+reconciled (`trstctl-cli ssh krl adopt`). Each probe advances one page, so a lagging
 replica catches up and turns ready by itself. `audit_read` takes the history read
 an audit query takes and fails while history reads are refused, such as while a
 restored history awaits cutover. Both read **ok** on a deployment without the SSH
@@ -402,7 +564,11 @@ On `SIGTERM` the control plane drains **without losing in-flight work**: it stop
 accepting new connections, stops the outbox dispatcher, drains the per-subsystem
 worker pools (finishing queued and running tasks), runs a final outbox sweep so no
 enqueued external effect is lost (the journaled outbox guarantees at-least-once
-delivery), then closes the event log and datastore in order.
+delivery), then closes the event log and datastore in order. The whole stop takes at
+most 15 seconds for HTTP requests. Long-lived streams do not hold it: Workload API
+streams and the agent channel get 2 seconds to finish and are then closed, a client that
+keeps a stream open and ignores the close included, and a terminal read that waits for
+output ends at once. The host agent stops its Workload API the same way.
 
 ## Fail-closed signing
 
@@ -411,6 +577,42 @@ is **slow, unreachable, or stopped**, `IssueLeaf` **fails closed** — it
 returns an error within the timeout and **never** falls back to an in-process
 signature. This is exercised by fault injection (a deliberately slow signer) in
 the test suite.
+
+## Locked key memory
+
+Key material is held in locked, non-swappable memory (`mlock`). Every process
+that holds keys (the control plane, the signer and the agent) locks a little
+memory, and the operating system caps how much each user may lock. When the cap
+is reached, the error ends with "the process's locked-memory limit is
+exhausted": raise the limit (`ulimit -l`, `LimitMEMLOCK=` in the systemd unit,
+or the container runtime's `memlock` ulimit), or run fewer key-holding
+processes on that host. Several replicas and signers on one small host can reach
+the default cap together. The error is about the host's limit, not about the
+data being read when it happened.
+
+## Room for the event log
+
+The event log is the source of truth, so trstctl keeps every event for good. Its storage
+only grows, and when it is full every change is refused with `event_log_full`,
+certificate renewals among them. Reading still works.
+
+What fills it is work: each certificate renewed on a host leaves about 50 KB of events,
+their indexes included, and each agent about 7 KB a day. Agents and Kubernetes
+controllers report every 30 seconds, but a report that says nothing new only updates the
+row it is shown from. It is written to the log when something changed, and otherwise once
+a day. After a rebuild or a restore an agent can therefore show a last-seen time of up to
+a day before the true one, until its next report.
+
+`trstctl_event_log_storage_bytes` says how much is used and
+`trstctl_event_log_storage_limit_bytes` how much there is; the dashboard plots both, and
+two alerts fire when the present growth would fill it within 30 days and when it is 85%
+full. The embedded NATS server may use three quarters of the disk that was free when it
+started. An external server often tells trstctl no limit, so watch the disk under it as
+well.
+
+To give it more room, enlarge the disk or the volume and restart what reads its size: the
+control plane with the embedded server, the NATS server otherwise. Events cannot be
+deleted to make room; a backup holds them all, and a restore needs them all.
 
 ## What an operator should watch
 
@@ -452,13 +654,13 @@ through a `ca.certificate.inventory_recovered` event, and logs how many it
 recovered and how many it could not verify. An unverifiable leaf stays serial
 evidence: the issuing CA may have changed since it was minted. A version-1 mint
 kept only the serial; submit the leaf's public certificate with
-`trstctl certificates inventory-pki-secret -f leaf.pem` to give it the same
+`trstctl-cli certificates inventory-pki-secret -f leaf.pem` to give it the same
 inventory row once the issuing CA's signature and the recorded serial match.
 The same sweep recovers a managed-CA leaf recorded only in the version-2
 responder form of `ca.endentity.issued` when no other event inventoried it,
 checking it against that managed CA's stored certificate. A managed-CA leaf a
 version-1 `ca.endentity.issued` mint recorded by serial only joins inventory
 the same way once its public certificate is submitted with
-`trstctl certificates inventory-managed-ca -f leaf.pem`: the managed CA's
+`trstctl-cli certificates inventory-managed-ca -f leaf.pem`: the managed CA's
 stored certificate must have signed it and that CA's version-1 mint must have
 recorded its serial.

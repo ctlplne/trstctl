@@ -40,7 +40,7 @@ func (a *agentService) ReportDecoys(ctx context.Context, req *transport.DecoyRep
 	if a.orch == nil {
 		return nil, status.Error(codes.FailedPrecondition, "the decoy registry is not configured")
 	}
-	if _, err := a.store.GetAgent(ctx, info.TenantID, agentRowID(info.TenantID, info.CommonName)); err != nil {
+	if _, err := a.admittedAgent(ctx, info); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, status.Error(codes.FailedPrecondition, "send an authenticated heartbeat before a decoy report")
 		}

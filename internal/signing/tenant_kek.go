@@ -39,6 +39,9 @@ var (
 	// ErrTenantKEKWrapperUnknown means the signer holds no HSM wrapper key
 	// under the requested wrapper ID.
 	ErrTenantKEKWrapperUnknown = errors.New("signing: the signer holds no tenant KEK wrapper with that ID")
+	// ErrHeldKeyNotLicensed refuses a new managed key or tenant domain KEK in
+	// an HSM or under a cloud KMS key. Keys that exist keep working.
+	ErrHeldKeyNotLicensed = errors.New("a new key in an HSM, a cloud KMS or under your own master key needs an active Enterprise license; keys that already exist keep working")
 )
 
 const (
@@ -48,6 +51,22 @@ const (
 	tenantDataKeySize      = 32
 	maxWrappedTenantDEKLen = 256
 )
+
+// WithHeldKeyCreationGate makes gate decide whether a new key may be held
+// outside the signer: a managed key (generate or rotate) or a tenant domain
+// KEK. It is asked at request time, and never about a key that exists. The
+// Enterprise signer attach passes the license's answer.
+func WithHeldKeyCreationGate(gate func() error) ServerOption {
+	return func(s *Server) { s.heldKeyGate = gate }
+}
+
+// heldKeyRefusal is the status refusing a new held key, or nil.
+func (s *Server) heldKeyRefusal() error {
+	if s.heldKeyGate == nil || s.heldKeyGate() == nil {
+		return nil
+	}
+	return status.Error(codes.PermissionDenied, ErrHeldKeyNotLicensed.Error())
+}
 
 // WithTenantKEKCustody attaches the tenant domain KEK custody. The core build
 // never attaches one; the EE signer attach does so only under the BYOK license.
@@ -114,6 +133,9 @@ func (s *Server) CreateTenantDomainKEK(ctx context.Context, req *signerpb.Create
 	}
 	custody, err := s.tenantKEKCustody()
 	if err != nil {
+		return nil, err
+	}
+	if err := s.heldKeyRefusal(); err != nil {
 		return nil, err
 	}
 	wrapped, err := custody.CreateDomainKEK(ctx, req.GetWrapperId(), req.GetBinding())
@@ -246,6 +268,8 @@ func tenantKEKError(err error) error {
 	switch status.Code(err) {
 	case codes.Unimplemented:
 		return ErrNoTenantKEKCustody
+	case codes.PermissionDenied:
+		return ErrHeldKeyNotLicensed
 	case codes.NotFound:
 		return ErrTenantKEKWrapperUnknown
 	case codes.Unavailable, codes.ResourceExhausted:

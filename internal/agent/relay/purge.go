@@ -6,9 +6,13 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
@@ -148,6 +152,10 @@ func validPurgeIntent(intent PurgeIntent) bool {
 	return err == nil && len(fp) == 32 && len(intent.TargetConfig) > 0
 }
 
+// stagedLeftoverAge is past any delivery that runs now: a staged file is renamed
+// into place at once.
+const stagedLeftoverAge = time.Minute
+
 func runPurge(ctx context.Context, ch Channel, profile connector.LocalOpsConfig, hostRollback *HostRollbackStore, job Job) bool {
 	var intent PurgeIntent
 	if err := decodeJobPayload(job.Payload, &intent); err != nil || !validPurgeIntent(intent) {
@@ -199,53 +207,70 @@ func executePurge(profile connector.LocalOpsConfig, intent PurgeIntent, ledger *
 		report.State, report.Failure = PurgeFailed, "no exact file layout for this connector family: "+err.Error()
 		return report
 	}
-	certPEM, keyPEM, err := readInstalledHostPredecessor(profile, intent.Connector, target)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	// What an interrupted delivery left beside these files can hold the compromised key.
+	files := []string{layout.bundlePath, layout.certPath, layout.keyPath, layout.mirrorCertPath, layout.mirrorKeyPath}
+	if err := connector.RemoveStagedLeftoversBeside(profile, files, stagedLeftoverAge); err != nil {
+		report.State, report.Failure = PurgeFailed, "could not remove what an interrupted delivery left beside the files"
+		return report
+	}
+	// Each place of the destination is looked at by itself: a bundle that is gone says
+	// nothing about the certificate and key files beside it.
+	places := layout.purgePlaces()
+	var errRead error
+	for i := range places {
+		if errRead = places[i].inspect(profile); errRead != nil {
+			report.State, report.Failure = PurgeFailed, "installed material could not be read: "+errRead.Error()
+			return report
+		}
+	}
+	// A file that stays with another certificate keeps its key.
+	kept := map[string]bool{}
+	for _, place := range places {
+		if place.present && !place.holds(intent.ExpectedFingerprint) {
+			report.ObservedFingerprint = place.fingerprint
+			kept[place.keyPath], kept[place.certPath] = true, true
+		}
+	}
+	removed := false
+	for _, place := range places {
+		switch {
+		case place.present && place.holds(intent.ExpectedFingerprint):
+			// Overwrite every file before unlinking it, key first, so the key bytes do
+			// not survive in the freed blocks of a filesystem that would keep them.
+			for _, path := range []string{place.keyPath, place.certPath} {
+				if path == "" {
+					continue
+				}
+				if err := scrubAndRemoveLocalFile(profile, path); err != nil {
+					report.State, report.Failure = PurgeFailed, "could not remove "+path+": "+err.Error()
+					return report
+				}
+				if !slices.Contains(report.RemovedFiles, path) {
+					report.RemovedFiles = append(report.RemovedFiles, path)
+				}
+			}
+			removed, report.ObservedFingerprint = true, place.fingerprint
+		case !place.present && place.keyPath != "" && !kept[place.keyPath]:
+			// C0264: a key file left beside a missing certificate is orphaned
+			// compromised-key material; scrub it.
+			if err := scrubAndRemoveLocalFile(profile, place.keyPath); err != nil {
+				report.State, report.Failure = PurgeFailed, "could not scrub an orphaned key file: "+err.Error()
+				return report
+			}
+		}
+	}
+	if !removed {
 		report.State = PurgeAbsent
-		// C0264: a key file left beside a missing certificate is orphaned
-		// compromised-key material; scrub it. A key whose certificate is
-		// still present is never touched here, because that certificate has
-		// not been proven to be the compromised one.
-		if scrubErr := scrubOrphanedKeys(profile, layout); scrubErr != nil {
-			report.State, report.Failure = PurgeFailed, "could not scrub an orphaned key file: "+scrubErr.Error()
-			return report
+		if len(kept) > 0 {
+			// C0264: the usual incident order is contain, replace, purge, so the
+			// compromised leaf is now the ledger's retained predecessor. The
+			// installed files are left alone, but every ledger snapshot that
+			// carries the expected fingerprint is wiped; PurgeFingerprint selects
+			// slots by fingerprint, so the installed successor stays restorable.
+			report.State = PurgeDifferentLeaf
 		}
 		report.LedgerWiped = wipeLedgerFingerprint(ledger, intent, &report)
 		return report
-	case err != nil:
-		report.State, report.Failure = PurgeFailed, "installed material could not be read: "+err.Error()
-		return report
-	}
-	defer secret.Wipe(keyPEM)
-	info, err := certinfo.Inspect(certPEM)
-	if err != nil {
-		report.State, report.Failure = PurgeFailed, "installed certificate could not be parsed"
-		return report
-	}
-	report.ObservedFingerprint = strings.ToLower(info.SHA256Fingerprint)
-	if !sameHostRollbackFingerprint(info.SHA256Fingerprint, intent.ExpectedFingerprint) {
-		report.State = PurgeDifferentLeaf
-		// C0264: the usual incident order is contain, replace, purge, so the
-		// compromised leaf is now the ledger's retained predecessor. The
-		// installed files are left alone, but every ledger snapshot that
-		// carries the expected fingerprint is wiped; PurgeFingerprint selects
-		// slots by fingerprint, so the installed successor stays restorable.
-		report.LedgerWiped = wipeLedgerFingerprint(ledger, intent, &report)
-		return report
-	}
-	// The leaf is the compromised one. Overwrite every file the layout names
-	// before unlinking it, so the key bytes do not survive in the freed blocks
-	// of a filesystem that would otherwise leave them in place.
-	for _, path := range layout.paths() {
-		if path == "" {
-			continue
-		}
-		if err := scrubAndRemoveLocalFile(profile, path); err != nil {
-			report.State, report.Failure = PurgeFailed, "could not remove "+path+": "+err.Error()
-			return report
-		}
-		report.RemovedFiles = append(report.RemovedFiles, path)
 	}
 	report.LedgerWiped = wipeLedgerFingerprint(ledger, intent, &report)
 	if report.State == PurgeFailed {
@@ -262,32 +287,69 @@ func executePurge(profile connector.LocalOpsConfig, intent PurgeIntent, ledger *
 	return report
 }
 
-// scrubOrphanedKeys scrubs and removes a layout key file only when the
-// certificate it pairs with is missing.
-func scrubOrphanedKeys(profile connector.LocalOpsConfig, layout hostPredecessorFiles) error {
-	for _, pair := range [][2]string{{layout.keyPath, layout.certPath}, {layout.mirrorKeyPath, layout.mirrorCertPath}} {
-		keyPath, certPath := pair[0], pair[1]
-		if keyPath == "" || certPath == "" {
-			continue
-		}
-		cert, err := connector.ReadLocalFile(profile, certPath)
-		if err == nil {
-			secret.Wipe(cert)
-			continue
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		if err := scrubAndRemoveLocalFile(profile, keyPath); err != nil {
-			return err
+// purgePlace is one place of a destination that holds a certificate: a bundle of the
+// certificate and its key, or a certificate file with its key file.
+type purgePlace struct {
+	certPath    string
+	keyPath     string // empty for a bundle
+	present     bool
+	fingerprint string // of the first certificate there, or "" for a bundle without one
+}
+
+// purgePlaces lists every place the layout names.
+func (f hostPredecessorFiles) purgePlaces() []purgePlace {
+	var out []purgePlace
+	for _, place := range []purgePlace{{certPath: f.bundlePath}, {certPath: f.certPath, keyPath: f.keyPath},
+		{certPath: f.mirrorCertPath, keyPath: f.mirrorKeyPath}} {
+		if place.certPath != "" {
+			out = append(out, place)
 		}
 	}
+	return out
+}
+
+// inspect reads which certificate the place holds. A missing file holds none.
+func (p *purgePlace) inspect(profile connector.LocalOpsConfig) error {
+	raw, err := connector.ReadLocalFile(profile, p.certPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// A bundle holds the key as well.
+	defer secret.Wipe(raw)
+	certificate, hasKey := []byte(nil), false
+	for rest := raw; ; {
+		block, remaining := pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		rest = remaining
+		switch {
+		case block.Type == "CERTIFICATE" && certificate == nil:
+			certificate = block.Bytes
+		case strings.HasSuffix(block.Type, "PRIVATE KEY"):
+			hasKey = true
+			defer secret.Wipe(block.Bytes)
+		}
+	}
+	p.present = true
+	if certificate == nil && hasKey && p.keyPath == "" {
+		return nil
+	}
+	info, err := certinfo.Inspect(certificate)
+	if err != nil {
+		return fmt.Errorf("the certificate in %s could not be parsed", p.certPath)
+	}
+	p.fingerprint = strings.ToLower(info.SHA256Fingerprint)
 	return nil
 }
 
-// paths lists every file the layout names, in removal order (keys first).
-func (f hostPredecessorFiles) paths() []string {
-	return []string{f.keyPath, f.mirrorKeyPath, f.bundlePath, f.certPath, f.mirrorCertPath}
+// holds reports whether the place has the compromised certificate, or a key in a bundle
+// whose certificate is gone.
+func (p purgePlace) holds(fingerprint string) bool {
+	return p.fingerprint == "" || sameHostRollbackFingerprint(p.fingerprint, fingerprint)
 }
 
 func wipeLedgerFingerprint(ledger *HostRollbackStore, intent PurgeIntent, report *PurgeReport) bool {
@@ -303,21 +365,8 @@ func wipeLedgerFingerprint(ledger *HostRollbackStore, intent PurgeIntent, report
 // allowed roots with zeros of the same length, syncs it, then removes it. A
 // missing file is not an error: the material is already gone.
 func scrubAndRemoveLocalFile(profile connector.LocalOpsConfig, path string) error {
-	current, err := connector.ReadLocalFile(profile, path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer secret.Wipe(current)
-	ops, err := connector.NewLocalOps(profile)
-	if err != nil {
-		return err
-	}
-	zeros := make([]byte, len(current))
-	if err := ops.WriteFile(path, zeros); err != nil {
-		return err
-	}
-	return connector.RemoveLocalFile(profile, path, zeros)
+	// A service_read_groups entry reserves its file for installing. The file is
+	// being destroyed here, so the reservation must not keep the key on disk.
+	profile.ServiceReadGroups = nil
+	return connector.ScrubLocalFile(profile, path)
 }

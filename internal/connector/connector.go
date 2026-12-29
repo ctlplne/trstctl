@@ -47,6 +47,13 @@ type Deployment struct {
 	// Fingerprint is the SHA-256 of the certificate, used for idempotency and
 	// audit. NewDeployment fills it via the crypto boundary.
 	Fingerprint string
+	// Redelivery says an earlier attempt of this same delivery may have reached
+	// the target, so a connector whose import creates a new object looks for
+	// that attempt's object before it creates another.
+	Redelivery bool `json:",omitempty"`
+	// SoftwareKeyAllowed is an administrator's permission to replace a key whose
+	// place the device does not tell (see KeyStorage).
+	SoftwareKeyAllowed bool `json:",omitempty"`
 }
 
 // CertificateFingerprint returns the canonical certificate fingerprint used by
@@ -88,6 +95,34 @@ type Sandbox interface {
 	// the request host). It is the primitive for API-based connectors (F5, the
 	// cloud certificate stores). The caller closes the response body.
 	Request(req *http.Request) (*http.Response, error)
+}
+
+// FileWrite is one file of a set that is only valid together.
+type FileWrite struct {
+	Path string `json:"path"`
+	Data []byte `json:"data"`
+}
+
+// FileSetWriter is the optional capability of a Sandbox or an Ops to replace a
+// set of files at nearly the same moment.
+type FileSetWriter interface {
+	WriteFiles(files []FileWrite) error
+}
+
+// WriteFiles writes files that are only valid together, such as a certificate
+// and its key. On a host every file is prepared before the first one changes: a
+// file that cannot be written leaves the others as they were, and a service that
+// starts a process between two of them does not find a pair that does not match.
+func WriteFiles(sb Sandbox, files []FileWrite) error {
+	if set, ok := sb.(FileSetWriter); ok {
+		return set.WriteFiles(files)
+	}
+	for _, f := range files {
+		if err := sb.WriteFile(f.Path, f.Data); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Ops performs the raw deployment operations a Sandbox gates. Production wires
@@ -138,6 +173,16 @@ type sandbox struct {
 	// Keep the first failed host action in this deployment. The optional
 	// WASM round trip retains only text and a short list of sentinels.
 	activation *activationFailure
+	// refused keeps the first path refusal, which the module round trip would
+	// otherwise reduce to text.
+	refused error
+}
+
+func (s *sandbox) keepRefusal(err error) error {
+	if s.refused == nil && LocalPathDetail(err) != "" {
+		s.refused = err
+	}
+	return err
 }
 
 func (s *sandbox) Send(target string, payload []byte) error {
@@ -157,7 +202,8 @@ func (s *sandbox) ReadFile(path string) ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("connector: this target does not support file reads")
 	}
-	return r.ReadFile(path)
+	data, err := r.ReadFile(path)
+	return data, s.keepRefusal(err)
 }
 
 func (s *sandbox) WriteFile(path string, data []byte) error {
@@ -165,11 +211,31 @@ func (s *sandbox) WriteFile(path string, data []byte) error {
 		s.denied++
 		return ErrDenied
 	}
-	return s.ops.WriteFile(path, data)
+	return s.keepRefusal(s.ops.WriteFile(path, data))
+}
+
+func (s *sandbox) WriteFiles(files []FileWrite) error {
+	for _, f := range files {
+		if !s.grant.Allows(pluginhost.CapFSWrite, f.Path) {
+			s.denied++
+			return ErrDenied
+		}
+	}
+	if set, ok := s.ops.(FileSetWriter); ok {
+		return s.keepRefusal(set.WriteFiles(files))
+	}
+	for _, f := range files {
+		if err := s.ops.WriteFile(f.Path, f.Data); err != nil {
+			return s.keepRefusal(err)
+		}
+	}
+	return nil
 }
 
 func (s *sandbox) Exec(name string, args ...string) error {
-	if !s.grant.Has(CapExec) {
+	// The RabbitMQ CLI can evaluate arbitrary Erlang. The host authorizes
+	// exactly the cache operation even when a guest supplies the arguments.
+	if !s.grant.Has(CapExec) || name == "rabbitmqctl" && (len(args) != 2 || args[0] != "eval" || args[1] != "ssl:clear_pem_cache().") {
 		s.denied++
 		return ErrDenied
 	}
@@ -181,7 +247,7 @@ func (s *sandbox) Exec(name string, args ...string) error {
 				s.activation = failure
 			}
 		}
-		return err
+		return s.keepRefusal(err)
 	}
 	return s.ops.Exec(name, args)
 }
@@ -207,7 +273,7 @@ func Run(ctx context.Context, c Connector, ops Ops, dep Deployment) (Stats, erro
 	sb := &sandbox{ctx: ctx, grant: c.Capabilities(), ops: ops}
 	if local, ok := ops.(*localOps); ok {
 		switch c.Name() {
-		case "apache", "nginx", "haproxy":
+		case "apache", "nginx", "haproxy", "elasticsearch", "files":
 			// These connectors write a complete set, validate it at its
 			// configured paths, then activate it. Keep recovery in the host
 			// so even a failed guest can be unwound without granting reads.
@@ -217,4 +283,10 @@ func Run(ctx context.Context, c Connector, ops Ops, dep Deployment) (Stats, erro
 	}
 	err := c.Deploy(ctx, sb, dep)
 	return Stats{Denied: sb.denied}, sb.withLocalDiagnostic(err)
+}
+
+// NewSandbox binds ops to what c declares it needs, for code that asks a device
+// something outside Run and RunRollback.
+func NewSandbox(ctx context.Context, c Connector, ops Ops) Sandbox {
+	return &sandbox{ctx: ctx, grant: c.Capabilities(), ops: ops}
 }

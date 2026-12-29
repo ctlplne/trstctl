@@ -40,3 +40,25 @@ func TestDiscoveryFindingPageCursorBindsOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscoveryTotalsAreForTheFirstPageOnly(t *testing.T) {
+	cursor := encodeFindingCursor("", "12345678-1234-1234-1234-123456789abc")
+	for _, tc := range []struct {
+		query string
+		want  bool
+		bad   bool
+	}{
+		{query: ""},
+		{query: "totals=true", want: true},
+		{query: "totals=false"},
+		{query: "totals=true&cursor=" + cursor},
+		{query: "totals=1", bad: true},
+		{query: "totals=TRUE", bad: true},
+		{query: "totals=yes", bad: true},
+	} {
+		got, err := discoveryTotalsRequested(httptest.NewRequest("GET", "/?"+tc.query, nil))
+		if (err != nil) != tc.bad || got != tc.want {
+			t.Errorf("%q: got %v, %v; want %v, refused=%v", tc.query, got, err, tc.want, tc.bad)
+		}
+	}
+}

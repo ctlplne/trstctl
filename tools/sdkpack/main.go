@@ -5,8 +5,8 @@
 // program: scripts/release/sdk-packages.sh runs npm pack and the JDK, and
 // hands sdkpack their outputs.
 //
-//	sdkpack gomodule --files list --src clients/sdk/go --module trstctl.com/sdk/go --version v0.1.0 --out dir
-//	sdkpack wheel    --files list --src clients/sdk/python --version 0.1.0 --out dir
+//	sdkpack gomodule --files list --src clients/sdk/go --module trstctl.com/sdk/go --version v0.1.0 --legal dir --out dir
+//	sdkpack wheel    --files list --src clients/sdk/python --version 0.1.0 --legal dir --out dir
 //	sdkpack npm      --tarball trstctl-sdk-0.1.0.tgz --out dir
 //	sdkpack maven    --jar sdk.jar --pom sdk.pom --group com.trstctl --artifact trstctl-sdk --version 0.1.0 --out dir
 //	sdkpack serve    --dir dir --addr 127.0.0.1:8790
@@ -43,6 +43,7 @@ func run(args []string) error {
 	version := fs.String("version", "", "the package version")
 	at := fs.String("time", "", "the release time, RFC 3339 (default now)")
 	out := fs.String("out", "", "the registry directory to write")
+	legal := fs.String("legal", "", "a folder of license files that goes into a Go module or a wheel")
 	tarball := fs.String("tarball", "", "the npm pack tarball")
 	jar := fs.String("jar", "", "the built jar")
 	pom := fs.String("pom", "", "the jar's pom, with its version")
@@ -68,16 +69,25 @@ func run(args []string) error {
 	}
 	var pkg registry.Package
 	var err error
+	var notices map[string][]byte
+	if args[0] == "gomodule" || args[0] == "wheel" {
+		if *legal == "" {
+			return errors.New("--legal is required: a package is never built without its license files")
+		}
+		if notices, err = registry.ReadFolder(*legal); err != nil {
+			return err
+		}
+	}
 	switch args[0] {
 	case "gomodule":
 		var list []string
 		if list, err = files(); err == nil {
-			pkg, err = registry.GoModule(*repo, list, *src, *module, *version, when, *out)
+			pkg, err = registry.GoModule(*repo, list, *src, *module, *version, notices, when, *out)
 		}
 	case "wheel":
 		var list []string
 		if list, err = files(); err == nil {
-			pkg, err = registry.Wheel(*repo, list, *src, *version, *out)
+			pkg, err = registry.Wheel(*repo, list, *src, *version, notices, *out)
 		}
 	case "npm":
 		pkg, err = registry.NPM(*tarball, *out)

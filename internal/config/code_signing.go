@@ -25,6 +25,21 @@ type CodeSigning struct {
 	GitHubOIDCTenants  []CodeSigningGitHubOIDC `json:"github_oidc_tenants,omitempty"`
 	EphemeralAlgorithm string                  `json:"ephemeral_algorithm,omitempty"`
 	Rekor              CodeSigningRekor        `json:"rekor,omitempty"`
+	// Transparency is "required" (also when empty): every signature is published
+	// to the Rekor log below. "off" is for installations that have no log; each
+	// signature is then recorded as not logged. Regulated governance refuses it.
+	Transparency string `json:"transparency,omitempty"`
+}
+
+// The values of code_signing.transparency.
+const (
+	CodeSigningTransparencyRequired = "required"
+	CodeSigningTransparencyOff      = "off"
+)
+
+// TransparencyOff reports that signatures are not published to any log.
+func (c CodeSigning) TransparencyOff() bool {
+	return strings.TrimSpace(c.Transparency) == CodeSigningTransparencyOff
 }
 
 // CodeSigningKey binds one user-facing key id to one signer-local handle under
@@ -95,6 +110,7 @@ func applyCodeSigningEnv(getenv func(string) string, c *CodeSigning) {
 		return
 	}
 	setBool(getenv, "TRSTCTL_CODE_SIGNING_ENABLED", &c.Enabled)
+	setString(getenv, "TRSTCTL_CODE_SIGNING_TRANSPARENCY", &c.Transparency)
 	setString(getenv, "TRSTCTL_CODE_SIGNING_EPHEMERAL_ALGORITHM", &c.EphemeralAlgorithm)
 	setString(getenv, "TRSTCTL_CODE_SIGNING_REKOR_ENDPOINT", &c.Rekor.Endpoint)
 	setString(getenv, "TRSTCTL_CODE_SIGNING_REKOR_TIMEOUT", &c.Rekor.Timeout)
@@ -107,10 +123,8 @@ func validateCodeSigning(c CodeSigning) []error {
 	if !c.Enabled {
 		return nil
 	}
+	// No key is needed to start: keys are made later in the console or the API.
 	var errs []error
-	if len(c.Keys) == 0 && len(c.GitHubOIDCTenants) == 0 {
-		errs = append(errs, errors.New("code_signing requires at least one tenant key or GitHub OIDC trust source when enabled"))
-	}
 	seenIDs := map[string]bool{}
 	seenHandles := map[string]bool{}
 	for i, key := range c.Keys {
@@ -132,7 +146,7 @@ func validateCodeSigning(c CodeSigning) []error {
 			}
 			seenHandles[handle] = true
 		}
-		switch strings.TrimSpace(key.Algorithm) {
+		switch strings.ToLower(strings.TrimSpace(key.Algorithm)) {
 		case "", "ecdsa-p256", "rsa-2048", "rsa-3072", "rsa-4096":
 		default:
 			errs = append(errs, fmt.Errorf("%s.algorithm %q is invalid for SHA-256 code signing", where, key.Algorithm))
@@ -166,14 +180,25 @@ func validateCodeSigning(c CodeSigning) []error {
 	default:
 		errs = append(errs, fmt.Errorf("code_signing.ephemeral_algorithm %q is invalid (keyless supports ecdsa-p256)", c.EphemeralAlgorithm))
 	}
-	errs = append(errs, validateCodeSigningRekor(c.Rekor)...)
+	switch strings.TrimSpace(c.Transparency) {
+	case "", CodeSigningTransparencyRequired:
+		errs = append(errs, validateCodeSigningRekor(c.Rekor)...)
+	case CodeSigningTransparencyOff:
+		if strings.TrimSpace(c.Rekor.Endpoint) != "" || strings.TrimSpace(c.Rekor.LogPublicKeyFile) != "" {
+			errs = append(errs, errors.New("code_signing.transparency is off, so remove code_signing.rekor.endpoint and "+
+				"code_signing.rekor.log_public_key_file, or set code_signing.transparency to required to use that log"))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("code_signing.transparency %q must be required or off", c.Transparency))
+	}
 	return errs
 }
 
 func validateCodeSigningRekor(c CodeSigningRekor) []error {
 	var errs []error
 	if strings.TrimSpace(c.LogPublicKeyFile) == "" {
-		errs = append(errs, errors.New("code_signing.rekor.log_public_key_file is required to verify signed entry timestamps"))
+		errs = append(errs, errors.New("code_signing.rekor.log_public_key_file is required to verify signed entry timestamps; "+
+			"without any transparency log, set code_signing.transparency to off"))
 	}
 	timeout, err := c.TimeoutDuration()
 	if err != nil {

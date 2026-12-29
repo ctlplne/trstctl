@@ -57,6 +57,21 @@ func TestServesAssetWithContentType(t *testing.T) {
 	}
 }
 
+// A browser that kept nothing loaded the whole console again on every visit. A file under
+// assets/ never changes under its name. The page that names those files does.
+func TestBrowserKeepsAssetsAndAsksForThePageAgain(t *testing.T) {
+	for path, want := range map[string]string{
+		"/assets/app.js": "public, max-age=31536000, immutable",
+		"/":              "no-cache",
+		"/certificates":  "no-cache",
+		"/favicon.svg":   "no-cache",
+	} {
+		if res, _ := get(t, webui.Handler(fixtureFS()), path); res.Header.Get("Cache-Control") != want {
+			t.Errorf("Cache-Control of %s is %q; want %q", path, res.Header.Get("Cache-Control"), want)
+		}
+	}
+}
+
 // An unknown client-side route falls back to index.html so the SPA router can
 // handle it — this is what makes deep links work.
 func TestSPAFallback(t *testing.T) {
@@ -189,5 +204,22 @@ func TestEmbeddedUIIsARealBuild(t *testing.T) {
 	placeholder, idx := indexIsPlaceholder(t)
 	if placeholder {
 		t.Fatalf("TRSTCTL_REQUIRE_BUILT_UI is set but the embedded index.html is the placeholder (run `make web` to embed a real Vite bundle) (SURFACE-006):\n%s", idx)
+	}
+}
+
+func TestRehearsalCopyMarksEveryPage(t *testing.T) {
+	assets := fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html><head></head><body></body></html>")}}
+	for path, marked := range map[string]bool{"/": true, "/certificates": true} {
+		for _, rehearsal := range []bool{false, true} {
+			handler := webui.Handler(assets)
+			if rehearsal {
+				handler = webui.Handler(webui.MarkRehearsalCopy(assets))
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+			if got := strings.Contains(rec.Body.String(), "trstctl-rehearsal-copy"); got != (rehearsal && marked) {
+				t.Errorf("%s rehearsal=%t: marked %t", path, rehearsal, got)
+			}
+		}
 	}
 }

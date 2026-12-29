@@ -48,6 +48,8 @@ var orchestratorCommandEventTypes = []string{
 	eventledger.EventOwnerReattestationRequested,
 	eventledger.EventOwnershipExceptionGranted,
 	eventledger.EventOwnershipExceptionRevoked,
+	eventledger.EventOwnershipRoleAsked,
+	eventledger.EventOwnershipRoleAnswered,
 	eventledger.EventProfileCreated,
 	eventledger.EventProfileUpdated,
 	eventledger.EventTenantMemberUpserted,

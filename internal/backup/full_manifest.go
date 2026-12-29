@@ -66,9 +66,14 @@ type FullBackupEncryption struct {
 
 // FullManifest is the buyer/auditor-facing inventory of a full DR artifact.
 type FullManifest struct {
-	Format          string               `json:"format"`
-	Version         int                  `json:"version"`
-	CreatedAt       time.Time            `json:"created_at"`
+	Format    string    `json:"format"`
+	Version   int       `json:"version"`
+	CreatedAt time.Time `json:"created_at"`
+	// CutAt is the moment the event log and the database were read as one
+	// consistent cut. Whatever happened after it is not in the backup.
+	CutAt *time.Time `json:"cut_at,omitempty"`
+	// HeldWork is what a restore of this backup keeps for a person.
+	HeldWork        *HeldWork            `json:"held_work,omitempty"`
 	Artifacts       []Artifact           `json:"artifacts"`
 	Encryption      FullBackupEncryption `json:"encryption,omitempty"`
 	RecoveryClasses map[string][]string  `json:"recovery_classes"`

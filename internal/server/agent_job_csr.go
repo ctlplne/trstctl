@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net"
 	"strings"
 	"time"
@@ -13,7 +14,9 @@ import (
 	"google.golang.org/grpc/status"
 
 	"trstctl.com/trstctl/internal/agent/transport"
+	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/custody"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // Signing a CSR an agent generated for work it holds (epic B2).
@@ -57,6 +60,7 @@ func (a *agentService) SignJobCSR(ctx context.Context, req *transport.SignJobCSR
 	if req == nil || req.JobID <= 0 {
 		return nil, status.Error(codes.InvalidArgument, "job_id is required")
 	}
+	wireJobID := req.JobID // the number the agent knows the job by, which its proof names
 	if scoped, ok := agentJobRequest(info.TenantID, req, func(r *transport.SignJobCSRRequest) *int64 { return &r.JobID }); ok {
 		req = scoped
 	} else {
@@ -134,15 +138,46 @@ func (a *agentService) SignJobCSR(ctx context.Context, req *transport.SignJobCSR
 			"this renewal job names no subject, so there is nothing it authorizes")
 	}
 
-	resp, err := a.signSubjectCSR(ctx, info.TenantID, info.CommonName, job, req.JobID, req.CSRDER, req.KeyAttestation, permitted, job.ClaimAttempts)
+	checkedAgainst, err := a.checkHeldKey(ctx, info, job, req, wireJobID, permitted, permittedIPs)
 	if err != nil {
 		return nil, err
 	}
-	a.recordAgentJobEvent(ctx, info.TenantID, "agent.jobs.csr_signed", map[string]any{
+
+	resp, err := a.signSubjectCSR(ctx, info.TenantID, info.CommonName, job, req.JobID, req.CSRDER, req.KeyAttestation, permitted, job.ClaimAttempts)
+	if err != nil {
+		a.logUnsignedRequest(info, job, req.JobID, err)
+		return nil, err
+	}
+	// The key home of an ordered rollout gets the certificate at the switch.
+	if a.keyHomeSigned != nil {
+		if err := a.keyHomeSigned(ctx, info.TenantID, job.Payload, req.KeyCopies, resp); err != nil {
+			return nil, err
+		}
+	}
+	signed := map[string]any{
 		"agent": info.CommonName, "job_id": req.JobID,
 		"names": append(append(append(append([]string(nil), permitted...), permittedIPs...), permittedEmails...), permittedURIs...), "fingerprint": resp.Fingerprint,
-	})
+	}
+	if checkedAgainst != "" {
+		signed["old_certificate_checked_against"] = checkedAgainst
+	}
+	a.recordAgentJobEvent(ctx, info.TenantID, "agent.jobs.csr_signed", signed)
 	return resp, nil
+}
+
+// logUnsignedRequest writes why a host's certificate request was not signed. The
+// host only learns that it was not, so this line is where an operator finds a
+// signer that is down or an authority that refused. A request still waiting for
+// its authority is not a failure.
+func (a *agentService) logUnsignedRequest(info mtls.PeerCertInfo, job store.AgentJobForRedemption, jobID int64, err error) {
+	if _, pending := transport.CSRPendingRetryDelay(err); pending || a.logger == nil {
+		return
+	}
+	intent, _ := deployIntentForVerificationReceipt(job.Payload)
+	a.logger.Warn("host certificate request was not signed",
+		slog.String("tenant_id", info.TenantID), slog.String("agent", info.CommonName),
+		slog.String("identity_id", intent.IdentityID), slog.String("target_id", intent.TargetID),
+		slog.Int64("job_id", jobID), slog.Int("attempt", job.ClaimAttempts), slog.String("reason", status.Convert(err).Message()))
 }
 
 // SignJobCSR on the bulkhead wrapper dispatches into the agent-channel pool.

@@ -303,6 +303,7 @@ func (s *Server) buildSecretsBackend(d Deps) api.SecretsBackend {
 		AuthTokenScopes:    append([]string(nil), d.SecretsAuthTokenScopes...),
 		MachineAuthMethods: d.MachineAuthMethods,
 		CAID:               IssuingCAID(),
+		PKIRules:           servedPKIEngine{server: s},
 		// N0103: only where a relying party finds revocation and policy; the
 		// PKI-secret profile keeps its own names, usages and lifetime.
 		RevocationPointers: func(tenantID string) crypto.LeafProfile {
@@ -314,7 +315,7 @@ func (s *Server) buildSecretsBackend(d Deps) api.SecretsBackend {
 				CertificatePolicyOIDs: append([]string(nil), bound.CertificatePolicyOIDs...),
 			}
 		},
-		TenantDNSNamespaces: d.TenantDNSNamespaces,
+		DNSNames: platformNames(d.TenantDNSNamespaces, d.RecordedNames),
 		// Resolve the issuing CA lazily (the control plane provisions it AFTER the API
 		// is constructed): the dynamic PKI secret reaches s.caSigner/s.caCertDER once
 		// they are set, and reports issuance unavailable (fail closed) until then or if
@@ -369,6 +370,7 @@ func (s *Server) buildSecretsBackend(d Deps) api.SecretsBackend {
 	be.QueueSecretSync = func(ctx context.Context, tenantID, secretName string, secretVersion int, target, remoteKey, idempotencyKey, requestBinding string, value []byte) error {
 		return queueSecretSyncEvent(ctx, d.Store, d.Log, d.KEK, tenantID, secretName, secretVersion, target, remoteKey, idempotencyKey, requestBinding, value, d.TenantCrypto)
 	}
+	be.WhoChangedSecret = whoChangedSecret(d.TenantSecretSyncTargets, d.TenantAWSHoneyAccounts)
 	be.ReconcileSecretSync = func(ctx context.Context, tenantID, jobID string, operatorVerified bool, observed, actor string) (api.SecretSyncReconcileOutcome, error) {
 		if s.secretIntegrations == nil {
 			return api.SecretSyncReconcileOutcome{}, errors.New("server: secret-sync reconciliation is unavailable before the outbox receiver is assembled")

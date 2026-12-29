@@ -18,15 +18,16 @@ import (
 // to the predecessor that is still on the firewall and commits again.
 func TestRollbackRebindsTheSSLTLSProfileToThePredecessor(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 	c := paloalto.New(srv.URL(), testAPIKey, paloalto.WithSSLTLSProfile("web-profile", "trstctl"))
 	t.Cleanup(c.Close)
 	ops := connector.NewHTTPOps(srv.Client())
 
-	firstCert := []byte("-----BEGIN CERTIFICATE-----\npan-leaf-one\n-----END CERTIFICATE-----\n")
-	secondCert := []byte("-----BEGIN CERTIFICATE-----\npan-leaf-two\n-----END CERTIFICATE-----\n")
-	first := connector.NewDeployment("web", firstCert, sampleKey)
-	second := connector.NewDeployment("web", secondCert, sampleKey)
+	firstCert, firstKey := serverCertificate("web.example.test")
+	secondCert, secondKey := serverCertificate("web.example.test")
+	first := connector.NewDeployment("web", firstCert, firstKey)
+	second := connector.NewDeployment("web", secondCert, secondKey)
 	for _, dep := range []connector.Deployment{first, second} {
 		if _, err := connector.Run(context.Background(), c, ops, dep); err != nil {
 			t.Fatalf("deploy: %v", err)

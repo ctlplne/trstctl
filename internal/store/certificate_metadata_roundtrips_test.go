@@ -32,23 +32,23 @@ func TestCertificateMetadataReceiptAndOrderRoundTrips(t *testing.T) {
 		if err := s.WithCertificateMetadataEventTx(ctx, tx, event, apply, summary); err != nil {
 			return err
 		}
-		checkBatch := func(first, second string) {
+		checkBatch := func(want ...string) {
 			t.Helper()
 			sent := tracer.take()
 			statements := tracer.takeBatched()
-			if !slices.Equal(sent, []string{"[batch]"}) || len(statements) != 2 ||
-				!strings.Contains(statements[0], first) || !strings.Contains(statements[1], second) {
-				t.Errorf("expected one ordered batch for %s then %s, got %q with statements %q", first, second, sent, statements)
+			if !slices.Equal(sent, []string{"[batch]"}) || !slices.EqualFunc(statements, want, strings.Contains) {
+				t.Errorf("expected one ordered batch of %q, got %q with statements %q", want, sent, statements)
 			}
 		}
 		checkBatch("INSERT INTO certificate_metadata_receipts", "INSERT INTO certificate_metadata_watermarks")
 		if err := s.GuardCertificateRecordingMetadataTx(ctx, tx, tenantA, "unrecorded", nil, 0); !errors.Is(err, store.ErrCertificateRecordingRebuildRequired) {
 			t.Fatalf("zero head after a newer metadata event returned %v", err)
 		}
-		checkBatch("lock_certificate_metadata_order", "FROM certificate_metadata_watermarks")
+		checkBatch("lock_certificate_metadata_order", "FROM certificate_metadata_watermarks", "FOR UPDATE")
 		if err := s.WithCertificateMetadataEventTx(ctx, tx, event, apply, summary); err != nil {
 			return err
 		}
+		checkBatch("lock_certificate_metadata_order", "FROM certificate_metadata_receipts", "FROM certificate_metadata_watermarks")
 		if applied != 1 {
 			t.Errorf("exact metadata receipt replay applied the event %d times", applied)
 		}

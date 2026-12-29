@@ -60,6 +60,19 @@ func discoveryFindingFilterFromQuery(r *http.Request) (store.DiscoveryFindingFil
 			return filter, fmt.Errorf("%s must be a lowercase kind name", field.name)
 		}
 	}
+	text, err := searchText(r)
+	if err != nil {
+		return filter, err
+	}
+	filter.Text = text
+	filter.ExcludeKind = strings.TrimSpace(q.Get("exclude_kind"))
+	if filter.ExcludeKind != "" && !discoveryFilterKind.MatchString(filter.ExcludeKind) {
+		return filter, errors.New("exclude_kind must be a lowercase kind name")
+	}
+	filter.State = strings.TrimSpace(q.Get("state"))
+	if filter.State != "" && filter.State != "open" && filter.State != "closed" {
+		return filter, errors.New("state must be open or closed")
+	}
 	filter.DistrustEntry = strings.TrimSpace(q.Get("distrust_entry"))
 	if len(filter.DistrustEntry) > 256 {
 		return filter, errors.New("distrust_entry must be at most 256 characters")

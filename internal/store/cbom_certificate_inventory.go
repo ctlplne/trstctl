@@ -22,7 +22,13 @@ type CBOMCertificateKey struct {
 	Evidence      string `json:"evidence"`
 	Algorithm     string `json:"algorithm,omitempty"`
 	KeyBits       int    `json:"key_bits,omitempty"`
+	// SignatureAlgorithm is the algorithm the issuer signed this leaf with.
+	SignatureAlgorithm string `json:"signature_algorithm,omitempty"`
 }
+
+// CBOMEvidenceRecordedFacts says the key and its size were recorded when the
+// certificate was observed, and the leaf itself is not retained.
+const CBOMEvidenceRecordedFacts = "recorded_facts"
 
 // CBOMCertificateKeysPage reads a bounded page of the existing event projection.
 // This also covers certificates recorded before certificate-key reporting shipped.
@@ -37,7 +43,8 @@ func (s *Store) CBOMCertificateKeysPage(ctx context.Context, tenantID, afterID s
 	more := false
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT id::text, fingerprint, subject, status, CASE
-     WHEN octet_length(certificate_der)>0 THEN certificate_der ELSE certificate_pem END
+     WHEN octet_length(certificate_der)>0 THEN certificate_der ELSE certificate_pem END,
+     key_algorithm, key_bits, signature_algorithm
     FROM certificates WHERE tenant_id=$1 AND id>$2::uuid
     ORDER BY id LIMIT $3`, tenantID, afterID, limit+1)
 		if err != nil {
@@ -51,16 +58,24 @@ func (s *Store) CBOMCertificateKeysPage(ctx context.Context, tenantID, afterID s
 			}
 			var key CBOMCertificateKey
 			var leaf []byte
-			if err := rows.Scan(&key.CertificateID, &key.Fingerprint, &key.Subject, &key.Status, &leaf); err != nil {
+			var recordedAlgorithm string
+			if err := rows.Scan(&key.CertificateID, &key.Fingerprint, &key.Subject, &key.Status, &leaf,
+				&recordedAlgorithm, &key.KeyBits, &key.SignatureAlgorithm); err != nil {
 				return err
 			}
 			key.Evidence = "metadata_only"
+			if key.KeyBits > 0 && recordedAlgorithm != "" {
+				key.Algorithm, key.Evidence = recordedAlgorithm, CBOMEvidenceRecordedFacts
+			} else {
+				key.KeyBits, key.SignatureAlgorithm = 0, ""
+			}
 			if len(leaf) > 0 {
 				key.Evidence = "unverified_leaf"
 				info, err := certinfo.Inspect(leaf)
 				if err == nil && strings.EqualFold(info.SHA256Fingerprint, key.Fingerprint) {
 					key.Subject = info.Subject
 					key.Algorithm, key.KeyBits, key.Evidence = info.KeyAlgorithm, info.PublicKeyBits, "verified_leaf"
+					key.SignatureAlgorithm = info.SignatureAlgorithm
 				}
 			}
 			keys = append(keys, key)

@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
+	"syscall"
 	"testing"
 
 	"trstctl.com/trstctl/internal/agent/relay"
@@ -33,12 +33,12 @@ func TestHostServiceReadGroupActivation(t *testing.T) {
 	// true as a symlink. The host profile still rejects symlink commands.
 	check := trueAction("haproxy", false)
 	reload := trueAction("systemctl", false)
-	for _, step := range []string{"first", "refuse", "retry"} {
+	for _, step := range []string{"first", "without", "retry"} {
 		profile := map[string]any{"allowed_roots": []string{dir}, "actions": []map[string]any{
 			{"logical_name": check.LogicalName, "logical_args": []string{"-c", "-f", cfg}, "command": check.Command},
 			{"logical_name": reload.LogicalName, "logical_args": []string{"reload", "haproxy"}, "command": reload.Command},
 		}}
-		if step != "refuse" {
+		if step != "without" {
 			profile["service_read_groups"] = []map[string]any{{"connector": "haproxy", "path": bundle, "gid": gid}}
 		}
 		data, err := json.Marshal(profile)
@@ -52,33 +52,26 @@ func TestHostServiceReadGroupActivation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		old, _ := os.Stat(bundle)
 		plan, err := relay.DryRunOnHost(context.Background(), nil, loaded, intent, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		denied := false
 		for _, s := range plan.Steps {
-			if s.Name == "host-authority" && s.Status == relay.StepFailed && strings.Contains(s.Detail, "service_read_groups") {
-				denied = true
+			if s.Name == "host-authority" && s.Status == relay.StepFailed {
+				t.Fatalf("%s preflight: %+v", step, plan.Steps)
 			}
 		}
-		if denied != (step == "refuse") {
-			t.Fatalf("%s preflight: %+v", step, plan.Steps)
-		}
-		_, err = relay.ExecuteOnHost(context.Background(), loaded, intent, material)
-		if (err != nil) != (step == "refuse") {
+		if _, err = relay.ExecuteOnHost(context.Background(), loaded, intent, material); err != nil {
 			t.Fatalf("%s deployment: %v", step, err)
 		}
 		got, err := os.Stat(bundle)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Mode().Perm() != 0o640 {
-			t.Fatalf("%s mode %o", step, got.Mode().Perm())
-		}
-		if step == "refuse" && !os.SameFile(got, old) {
-			t.Fatal("refusal disturbed the previous file")
+		// Without the entry the replacement keeps what the file had.
+		stat := got.Sys().(*syscall.Stat_t)
+		if got.Mode().Perm() != 0o640 || int(stat.Gid) != gid {
+			t.Fatalf("%s: mode %o group %d", step, got.Mode().Perm(), stat.Gid)
 		}
 	}
 }

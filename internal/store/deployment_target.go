@@ -73,7 +73,17 @@ func (s *Store) ApplyDeploymentTargetUpsertedTx(ctx context.Context, tx pgx.Tx, 
 	if tag.RowsAffected() != 1 {
 		return fmt.Errorf("store: deployment target id is already owned by another tenant")
 	}
-	return nil
+	// A saved destination is read again, and a permission given for another
+	// address, profile or slot ends.
+	_, err = tx.Exec(ctx, `UPDATE deployment_targets SET key_storage = '', key_storage_said = '', key_storage_why = '',
+			key_storage_device = '', key_storage_binding = '', key_storage_object = '', key_storage_read_at = NULL,
+			software_key_allowed_by = CASE WHEN software_key_address_sha256 = $3 THEN software_key_allowed_by ELSE '' END,
+			software_key_approved_by = CASE WHEN software_key_address_sha256 = $3 THEN software_key_approved_by ELSE '' END,
+			software_key_reason = CASE WHEN software_key_address_sha256 = $3 THEN software_key_reason ELSE '' END,
+			software_key_allowed_at = CASE WHEN software_key_address_sha256 = $3 THEN software_key_allowed_at END,
+			software_key_address_sha256 = CASE WHEN software_key_address_sha256 = $3 THEN software_key_address_sha256 ELSE '' END
+		WHERE tenant_id = $1 AND id = $2`, d.TenantID, d.ID, TargetKeyAddress(d))
+	return err
 }
 
 // ApplyDeploymentTargetDeletedTx projects deployment_target.deleted.
@@ -171,6 +181,24 @@ func (s *Store) GetDeploymentTargetRevision(ctx context.Context, tenantID, targe
 	return d, err
 }
 
+// LastDeploymentTarget is GetDeploymentTarget, and for a deleted destination how it was last.
+// An identity keeps the ID of its destination, so a destination that is made again under the
+// same ID gets the identity's certificates.
+func (s *Store) LastDeploymentTarget(ctx context.Context, tenantID, id string) (DeploymentTarget, error) {
+	target, err := s.GetDeploymentTarget(ctx, tenantID, id)
+	if !IsNotFound(err) || !isUUIDText(id) {
+		return target, err
+	}
+	var revision string
+	if err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT revision_id FROM deployment_target_revisions
+			WHERE tenant_id = $1 AND target_id = $2 ORDER BY created_at DESC, revision_id DESC LIMIT 1`, tenantID, id).Scan(&revision)
+	}); err != nil {
+		return target, err
+	}
+	return s.GetDeploymentTargetRevision(ctx, tenantID, id, revision)
+}
+
 // PredecessorCertificate is the certificate the current one replaced.
 type PredecessorCertificate struct {
 	Serial      string
@@ -231,4 +259,77 @@ func (s *Store) ResolvePredecessorCertificateForFingerprint(ctx context.Context,
 		return PredecessorCertificate{}
 	}
 	return PredecessorCertificate{Serial: previous.Serial, Fingerprint: previous.Fingerprint}
+}
+
+// DeploymentTargetSummary excludes the target's name, configuration and
+// revision. A paged reader should not have to load any of these fields.
+type DeploymentTargetSummary struct {
+	ID, Connector string
+	Enabled       bool
+}
+
+// DeploymentTargetWindow uses the same immutable order as ListDeploymentTargets.
+// The window includes the anchor (if any) and one lookahead row. Reading both
+// in one statement avoids a check-then-delete race between two store calls.
+// An absent or foreign anchor gives an empty window, never the first page.
+func (s *Store) DeploymentTargetWindow(ctx context.Context, tenantID, anchor string, limit int) ([]DeploymentTargetSummary, error) {
+	if limit < 1 || limit > 100 {
+		return nil, fmt.Errorf("store: invalid deployment target window size")
+	}
+	take := limit + 1
+	if anchor != "" {
+		take++
+	}
+	var out []DeploymentTargetSummary
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id::text, type, enabled
+			FROM deployment_targets WHERE tenant_id = $1
+			AND ($2::text = '' OR (created_at, id) >= (
+				SELECT created_at, id FROM deployment_targets
+				WHERE tenant_id = $1 AND id = NULLIF($2::text, '')::uuid
+			))
+			ORDER BY created_at, id LIMIT $3`, tenantID, anchor, take)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var row DeploymentTargetSummary
+			if err := rows.Scan(&row.ID, &row.Connector, &row.Enabled); err != nil {
+				return err
+			}
+			out = append(out, row)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// DestinationsUsedOnlyBy maps each of the named identities to its deployment target, when no other
+// identity that is in service uses the target: closing the named ones leaves it without a use.
+func (s *Store) DestinationsUsedOnlyBy(ctx context.Context, tenantID string, identityIDs []string) (map[string]DeploymentTarget, error) {
+	out := map[string]DeploymentTarget{}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			WITH used_elsewhere AS (
+			  SELECT DISTINCT attributes->>'deployment_target_id' AS target_id FROM identities
+			   WHERE tenant_id = $1 AND status NOT IN ('retired','handed_over') AND attributes ? 'deployment_target_id' AND NOT (id = ANY($2::uuid[])))
+			SELECT i.id::text, t.id::text, t.name, t.type FROM identities i
+			  JOIN deployment_targets t ON t.tenant_id = i.tenant_id AND t.id::text = i.attributes->>'deployment_target_id'
+			 WHERE i.tenant_id = $1 AND i.id = ANY($2::uuid[]) AND t.id::text NOT IN (SELECT target_id FROM used_elsewhere)`, tenantID, identityIDs)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var identityID string
+			target := DeploymentTarget{TenantID: tenantID}
+			if err := rows.Scan(&identityID, &target.ID, &target.Name, &target.Type); err != nil {
+				return err
+			}
+			out[identityID] = target
+		}
+		return rows.Err()
+	})
+	return out, err
 }

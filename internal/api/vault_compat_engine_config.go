@@ -109,6 +109,10 @@ func (a *API) vaultEngineConfig(w http.ResponseWriter, r *http.Request) {
 	if strings.HasSuffix(r.URL.Path, "/config") || strings.Contains(r.URL.Path, "/config/") {
 		kind = "config"
 	}
+	if kind == "roles" && a.resolveVaultMount(r, "pki") == nil {
+		a.vaultPKIRoles(w, r, tenantID, name)
+		return
+	}
 	engine := ""
 	var providers []dynamicSecretConfiguredProvider
 	if a.secrets != nil {
@@ -194,8 +198,15 @@ func (a *API) vaultEngineConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 // vaultEngineConfigCubbyhole hands a path that is not a dynamic engine's to
-// the cubbyhole, unchanged.
+// the cubbyhole, with the permission that the cubbyhole's own routes ask for.
 func (a *API) vaultEngineConfigCubbyhole(w http.ResponseWriter, r *http.Request, kind, name string) {
+	permission := authz.SecretsWrite
+	if r.Method == http.MethodGet || r.Method == "LIST" {
+		permission = authz.SecretsRead
+	}
+	if !a.vaultAuthorizeOperation(w, r, permission) {
+		return
+	}
 	path := kind
 	if name != "" {
 		path += "/" + name

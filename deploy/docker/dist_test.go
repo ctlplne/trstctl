@@ -861,7 +861,8 @@ func binaryHelpFlags(t *testing.T, bin string) map[string]bool {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=readonly")
+	// The tags of this run stay: a Core build has no signer without them.
+	cmd.Env = append(os.Environ(), "GOFLAGS="+os.Getenv("GOFLAGS")+" -mod=readonly")
 	_ = cmd.Run()
 	re := regexp.MustCompile(`(?m)^\s+-([A-Za-z][\w-]*)`)
 	flags := map[string]bool{}
@@ -1456,7 +1457,7 @@ func TestDockerignoreKeepsContextSmall(t *testing.T) {
 	mustContainAll(t, "Docker context canary gate", script,
 		`install -d -m 0700 "$root/.sandbox-build"`,
 		".sandbox-build/docker-context-audit", "operator-secret.tmp",
-		"--target context-audit", "96 * 1024", "planted secret excluded",
+		"--target context-audit", "112 * 1024", "planted secret excluded",
 	)
 	makefile := repoFile(t, "Makefile")
 	mustContainAll(t, "Docker entrypoints run context gate", makefile,

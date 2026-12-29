@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
-	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto/certinfo"
@@ -18,11 +17,6 @@ import (
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tlsvalidity"
 )
-
-// clientRenewedIssuance are the issuance-key prefixes of certificates trstctl
-// issued to a client that renews them itself: served enrollment protocols,
-// in-cluster Kubernetes issuance, attested workloads and the agent broker.
-var clientRenewedIssuance = []string{"protocol-issue:", "k8s-auto:", "attested-issue:", "broker-issue:"}
 
 // certificateBindingPage is CertificateIdentityBindings' largest page.
 const certificateBindingPage = 1000
@@ -59,6 +53,15 @@ func (s *Server) ValidityReadiness(ctx context.Context, tenantID string, at time
 	if err != nil {
 		return tlsvalidity.Report{}, err
 	}
+	clients, err := s.store.ClientRenewalProtocols(ctx, tenantID, certs)
+	if err != nil {
+		return tlsvalidity.Report{}, err
+	}
+	shared, err := s.store.SharedTargets(ctx, tenantID)
+	if err != nil {
+		return tlsvalidity.Report{}, err
+	}
+	requirements := map[string]profileRequirement{}
 	scheduled := make(map[string]tlsvalidity.CertificateFacts)
 	facts := make([]tlsvalidity.CertificateFacts, 0, len(certs))
 	for _, cert := range certs {
@@ -84,7 +87,7 @@ func (s *Server) ValidityReadiness(ctx context.Context, tenantID string, at time
 		case identityID != "":
 			identity, ok := scheduled[identityID]
 			if !ok {
-				identity, err = s.validityScheduledIdentity(ctx, tenantID, renewable[identityID])
+				identity, err = s.validityScheduledIdentity(ctx, tenantID, renewable[identityID], shared, requirements)
 				if err != nil {
 					return tlsvalidity.Report{}, err
 				}
@@ -93,7 +96,7 @@ func (s *Server) ValidityReadiness(ctx context.Context, tenantID string, at time
 			f.Automation = tlsvalidity.AutomationScheduled
 			f.IdentityID, f.IdentityName, f.Deployment = identity.IdentityID, identity.IdentityName, identity.Deployment
 			f.Holds, f.ApprovalRequired, f.RenewalLifetime = identity.Holds, identity.ApprovalRequired, identity.RenewalLifetime
-		case clientRenewed(cert.IssuanceIdempotencyKey):
+		case clients[cert.ID] != "":
 			f.Automation = tlsvalidity.AutomationClient
 		}
 		facts = append(facts, f)
@@ -105,10 +108,16 @@ func (s *Server) ValidityReadiness(ctx context.Context, tenantID string, at time
 	return tlsvalidity.NewReport(at, scheduler, facts, profiles, truncated, store.ValidityReadinessLimit), nil
 }
 
+// profileRequirement is what one profile asks of a renewal, or why it cannot be read.
+type profileRequirement struct {
+	orchestrator.ProfileApprovalRequirement
+	err error
+}
+
 // validityScheduledIdentity is the scheduler's view of one renewable identity:
 // how its renewal reaches the endpoint, what holds it now, and what a renewal
 // requests. The holds are the ones the automation plan and scheduler apply.
-func (s *Server) validityScheduledIdentity(ctx context.Context, tenantID string, row store.LifecycleAutomationInventory) (tlsvalidity.CertificateFacts, error) {
+func (s *Server) validityScheduledIdentity(ctx context.Context, tenantID string, row store.LifecycleAutomationInventory, shared map[string]bool, requirements map[string]profileRequirement) (tlsvalidity.CertificateFacts, error) {
 	out := tlsvalidity.CertificateFacts{IdentityID: row.IdentityID, IdentityName: row.IdentityName, Holds: []string{}}
 	switch {
 	case row.DeliveryUnverified:
@@ -123,14 +132,10 @@ func (s *Server) validityScheduledIdentity(ctx context.Context, tenantID string,
 	if row.IdentityStatus == "renewal_failed" {
 		out.Holds = append(out.Holds, tlsvalidity.ReasonRenewalFailed)
 	}
-	identity, err := s.store.GetIdentity(ctx, tenantID, row.IdentityID)
-	if err != nil {
-		return tlsvalidity.CertificateFacts{}, err
-	}
-	if _, paused := orchestrator.RenewalPausedTarget(identity); paused {
+	if _, paused := orchestrator.RenewalPausedTarget(store.Identity{Attributes: row.Attributes}); paused {
 		out.Holds = append(out.Holds, tlsvalidity.ReasonRenewalPaused)
 	}
-	if row.TargetID != "" {
+	if shared[row.TargetID] {
 		conflicts, err := s.store.ConflictingTargetBindings(ctx, tenantID, row.TargetID, row.IdentityID, row.PredecessorID, false)
 		if err != nil {
 			return tlsvalidity.CertificateFacts{}, err
@@ -139,7 +144,15 @@ func (s *Server) validityScheduledIdentity(ctx context.Context, tenantID string,
 			out.Holds = append(out.Holds, tlsvalidity.ReasonTargetConflict)
 		}
 	}
-	requirement, err := s.orch.ProfileApprovalRequirement(ctx, tenantID, row.IdentityID)
+	name, err := s.orch.IdentityProfileName(ctx, tenantID, store.Identity{ID: row.IdentityID, Attributes: row.Attributes})
+	requirement, known := requirements[name]
+	if err == nil && !known {
+		requirement.ProfileApprovalRequirement, requirement.err = s.orch.ProfileApprovalRequirementByName(ctx, tenantID, name)
+		requirements[name] = requirement
+	}
+	if err == nil {
+		err = requirement.err
+	}
 	switch {
 	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
 		return tlsvalidity.CertificateFacts{}, err
@@ -197,15 +210,6 @@ func renewableIdentity(certificateID string, served map[string]string, bound []s
 	return ""
 }
 
-func clientRenewed(issuanceKey string) bool {
-	for _, prefix := range clientRenewedIssuance {
-		if strings.HasPrefix(issuanceKey, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
 // validityProfiles reads every active profile's public-TLS statement and
 // validity ceiling.
 func (s *Server) validityProfiles(ctx context.Context, tenantID string) ([]tlsvalidity.ProfileFacts, error) {
@@ -222,6 +226,7 @@ func (s *Server) validityProfiles(ctx context.Context, tenantID string) ([]tlsva
 		out = append(out, tlsvalidity.ProfileFacts{
 			Name: record.Name, Version: record.Version, PublicTLS: spec.PublicTLS,
 			ServerAuth: spec.AllowsServerAuth(), MaxValidity: time.Duration(spec.MaxValidity),
+			DefaultValidity: time.Duration(spec.DefaultValidity),
 		})
 	}
 	return out, nil

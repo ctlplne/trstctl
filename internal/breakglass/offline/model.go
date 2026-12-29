@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,6 +35,19 @@ type OfflinePolicy struct {
 	// digest and the kit's canonical bytes. Omitted (false) for every policy
 	// that predates it, which therefore serializes and verifies unchanged.
 	SingleCustodian bool `json:"single_custodian,omitempty"`
+	// Requesters names the people, beside the custodians, who may ask for an
+	// emergency certificate. A request from anybody else is not issued, so that
+	// "nobody approves their own request" compares two known names.
+	Requesters []string `json:"requesters,omitempty"`
+	// CRLURL, when set, is written into every emergency certificate as the address of the
+	// revocation list of the emergency CA.
+	CRLURL string `json:"crl_url,omitempty"`
+}
+
+// KnowsRequester says whether the policy names who asks: a custodian or one of
+// its requesters.
+func (p OfflinePolicy) KnowsRequester(name string) bool {
+	return slices.Contains(p.Requesters, name) || slices.ContainsFunc(p.Custodians, func(c OfflineCustodian) bool { return c.ID == name })
 }
 
 type OfflineCustodian struct {
@@ -122,6 +137,16 @@ func VerifyOfflineApprovals(policy OfflinePolicy, request OfflineRequest, approv
 	}); err != nil {
 		return fmt.Errorf("breakglass: offline identity policy: %w", err)
 	}
+	message, err := request.CanonicalBytes()
+	if err != nil {
+		return err
+	}
+	return verifyQuorum(policy, request.Requester, message, approvals)
+}
+
+// verifyQuorum checks that enough distinct custodians, none of them the requester, signed
+// exactly message.
+func verifyQuorum(policy OfflinePolicy, requester string, message []byte, approvals []OfflineApproval) error {
 	roster := make(map[string][]byte, len(policy.Custodians))
 	for _, custodian := range policy.Custodians {
 		roster[custodian.ID] = custodian.PublicKeyDER
@@ -129,14 +154,10 @@ func VerifyOfflineApprovals(policy OfflinePolicy, request OfflineRequest, approv
 	if len(approvals) < policy.Threshold || len(approvals) > len(roster) {
 		return errors.New("breakglass: offline custodian quorum not met")
 	}
-	message, err := request.CanonicalBytes()
-	if err != nil {
-		return err
-	}
 	seen := make(map[string]bool, len(approvals))
 	for _, approval := range approvals {
 		pub, allowed := roster[approval.CustodianID]
-		selfApproving := approval.CustodianID == request.Requester && !policy.SingleCustodian
+		selfApproving := approval.CustodianID == requester && !policy.SingleCustodian
 		if !allowed || seen[approval.CustodianID] || selfApproving {
 			return errors.New("breakglass: unauthorized, repeated or self-approving custodian")
 		}
@@ -177,6 +198,11 @@ func ValidateOfflinePolicy(policy OfflinePolicy) error {
 	}
 	if len(policy.PermittedDNSSuffixes)+len(policy.PermittedIPCIDRs)+len(policy.PermittedEmailDomains)+len(policy.PermittedURIPrefixes) == 0 {
 		return errors.New("breakglass: offline policy must bound at least one SAN identity type")
+	}
+	if policy.CRLURL != "" {
+		if address, err := url.Parse(policy.CRLURL); err != nil || (address.Scheme != "http" && address.Scheme != "https") || address.Host == "" {
+			return errors.New("breakglass: crl_url must be an http or https address")
+		}
 	}
 	roster := make(map[string][]byte, len(policy.Custodians))
 	keys := make(map[string]string, len(policy.Custodians))

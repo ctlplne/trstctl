@@ -3,15 +3,19 @@
 package api
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/pkisecret"
+	"trstctl.com/trstctl/internal/policy"
+	"trstctl.com/trstctl/internal/profile"
 )
 
 type pkiSecretPrerequisite struct {
@@ -32,11 +36,16 @@ type pkiSecretPreviewResponse struct {
 	RequestedTTLSeconds    int                     `json:"requested_ttl_seconds"`
 	EffectiveTTLSeconds    int64                   `json:"effective_ttl_seconds"`
 	Profile                string                  `json:"profile"`
+	Role                   string                  `json:"role,omitempty"`
+	RoleVersion            int                     `json:"role_version,omitempty"`
+	ApprovalRequired       bool                    `json:"approval_required"`
+	Warnings               []string                `json:"warnings,omitempty"`
 	CACertificateSHA256    string                  `json:"ca_certificate_sha256,omitempty"`
 	CSRSHA256              string                  `json:"csr_sha256,omitempty"`
 	SubjectKeyAlgorithm    string                  `json:"subject_key_algorithm"`
 	SubjectKeyBits         int                     `json:"subject_key_bits"`
-	RequiredPermission     string                  `json:"required_permission"`
+	RequiredPermission     string                  `json:"required_permission"` // primary route permission for older clients
+	RequiredPermissions    []string                `json:"required_permissions"`
 	RequestFingerprint     string                  `json:"request_fingerprint"`
 	VaultPath              string                  `json:"vault_path"`
 	Prerequisites          []pkiSecretPrerequisite `json:"prerequisites"`
@@ -138,6 +147,7 @@ func (a *API) previewPKISecret(w http.ResponseWriter, r *http.Request) {
 	}
 	req.CommonName = strings.TrimSpace(req.CommonName)
 	req.CSRPEM = strings.TrimSpace(req.CSRPEM)
+	req.Role = strings.TrimSpace(req.Role)
 	req.PreviewFingerprint = ""
 	if req.TTLSeconds < 0 {
 		a.writeError(w, errStatus(http.StatusBadRequest, "ttl_seconds cannot be negative"))
@@ -168,9 +178,39 @@ func (a *API) previewPKISecret(w http.ResponseWriter, r *http.Request) {
 	}
 	caCertDER, caSigner := a.secrets.resolveCA()
 	provider := a.secrets.pkiProvider(r.Context(), tenantID, caCertDER, caSigner, a.compromisedKeyGuard(tenantID))
-	plan, err := pkiSecretIssuancePlan(provider, req, csrDER)
+	role, err := a.pkiRoleFor(r.Context(), tenantID, req.Role)
 	if err != nil {
-		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
+		a.writeError(w, err)
+		return
+	}
+	plan, judged, err := a.pkiSecretPlan(r.Context(), tenantID, role, provider, req, csrDER)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	var warnings []string
+	roleName, roleVersion := "", 0
+	if role == nil {
+		warnings = []string{noCertificateRuleNote}
+	} else {
+		roleName, roleVersion = role.name, role.version
+		warnings = pkiLifetimeNote(role, pkiSecondsTTL(req.TTLSeconds), plan.EffectiveTTL)
+	}
+	asked := profile.AskedFromNames(plan.DNSNames...)
+	if names, ok := askedCSRNames(csrDER); ok {
+		asked = names
+	}
+	if len(asked.All()) == 0 {
+		asked.Add(plan.CommonName)
+	}
+	approvalRequired, _, err := a.pkiNeedsSecondPerson(r.Context(), tenantID, role, asked)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	policyRefusal, err := a.previewPKIPolicy(r.Context(), tenantID, principal, role, plan, judged, csrDER)
+	if err != nil {
+		a.writeError(w, err)
 		return
 	}
 
@@ -178,6 +218,7 @@ func (a *API) previewPKISecret(w http.ResponseWriter, r *http.Request) {
 		{ID: "secrets_api", Ready: true, Detail: "The tenant-scoped native secrets API is enabled."},
 		{ID: "issuing_ca", Ready: caSigner != nil && len(caCertDER) > 0, Detail: "An issuing CA certificate and signer must be connected.", Remediation: "Configure or restore the issuing CA, then preview again."},
 		{ID: "custody_input", Ready: true, Detail: "Exactly one custody mode is selected and its subject/key input passed profile validation."},
+		{ID: "policy", Ready: policyRefusal == "", Detail: "The policy engine must allow this issuance.", Remediation: policyRefusal},
 		{ID: "revocation_tracking", Ready: a.secrets.be.RevocationSink != nil, Detail: "Issued serials must be recorded on the tenant revocation pipeline.", Remediation: "Restore the revocation sink before issuing."},
 	}
 	if req.CSRPEM == "" {
@@ -210,8 +251,10 @@ func (a *API) previewPKISecret(w http.ResponseWriter, r *http.Request) {
 		Capability: "F67", Operation: "issue_certificate", Ready: len(blockers) == 0, EffectFree: true,
 		CustodyMode: pkiSecretCustodyMode(req), CommonName: plan.CommonName, DNSNames: plan.DNSNames,
 		RequestedTTLSeconds: req.TTLSeconds, EffectiveTTLSeconds: int64(plan.EffectiveTTL.Seconds()), Profile: plan.Profile,
+		Role: roleName, RoleVersion: roleVersion, ApprovalRequired: approvalRequired, Warnings: warnings,
 		CACertificateSHA256: caDigest, CSRSHA256: csrDigest, SubjectKeyAlgorithm: plan.KeyAlgorithm, SubjectKeyBits: plan.KeyBits,
-		RequiredPermission: "secrets:write", RequestFingerprint: fingerprint, VaultPath: pkiSecretVaultPath(req),
+		RequiredPermission: string(authz.SecretsWrite), RequiredPermissions: []string{string(authz.SecretsWrite), string(authz.CertsIssue)},
+		RequestFingerprint: fingerprint, VaultPath: pkiSecretVaultPath(req),
 		Prerequisites: prerequisites, Blockers: blockers, PreviewWrites: []string{}, PreviewExternalEffects: []string{},
 		ExecuteWrites: []string{
 			"record the public leaf in certificate inventory and the tenant revocation pipeline",
@@ -225,8 +268,50 @@ func (a *API) previewPKISecret(w http.ResponseWriter, r *http.Request) {
 		VerificationSteps: []string{
 			"Verify the returned certificate common name, public key, issuer, and lifetime match this plan.",
 			"Confirm certificate_id and serial identify the same leaf in tenant-scoped inventory and revocation tracking.",
+			"Check the owner and alert coverage for that certificate_id in Ownership. Assign a responsible person if the record has none.",
 		},
-		CLIArgv:      []string{"trstctl", "secrets", "pki", "-f", requestFile},
+		CLIArgv:      []string{"trstctl-cli", "secrets", "pki", "-f", requestFile},
 		DataHandling: "Preview parses only public CSR/subject data in transient memory. It never generates, receives, returns, logs, persists, signs with, or sends a subject private key; legacy execution returns a generated key once and is explicitly deprecated.",
 	})
+}
+
+// previewPKIPolicy says why the policy would refuse, without recording a decision.
+// It reads the same input as the request itself.
+func (a *API) previewPKIPolicy(ctx context.Context, tenantID, principal string, role *pkiRole, plan pkisecret.IssuancePlan, judged PKIRuleJudgement, csrDER []byte) (string, error) {
+	engine, ok := a.gate.Policy.(interface {
+		Preview(context.Context, policy.Input) (policy.Decision, error)
+	})
+	if !ok {
+		return "", nil
+	}
+	ask := pkiAsk{lifetime: plan.EffectiveTTL, issuer: pkiIssuerFacts(judged),
+		info: pkiGeneratedSubject(plan.CommonName, crypto.ECDSAP256)}
+	profileName := ""
+	if role != nil {
+		profileName = role.name
+		ask.info = pkiGeneratedSubject(plan.CommonName, pkiSubjectKey(role.spec))
+	}
+	if len(csrDER) > 0 {
+		info, err := crypto.InspectOpaqueCSR(csrDER)
+		if err != nil {
+			return "", errStatus(http.StatusBadRequest, "the certificate request does not parse")
+		}
+		ask.info = csrFacts(csrDER, info.Info)
+		if len(ask.info.DNSNames) == 0 {
+			ask.info.DNSNames = judged.DNSNames
+		}
+	}
+	decision, err := engine.Preview(pkiPolicyContext(ctx, ask), policy.Input{Action: policy.ActionIssue, TenantID: tenantID,
+		Profile: profileName, Subject: ask.issuer.ID, Actor: principal})
+	switch {
+	case err != nil:
+		return "The policy could not be evaluated, so the request would be refused.", nil
+	case !decision.Allow && role == nil && decision.Reason != "":
+		return "The policy refuses it: " + decision.Reason + noRuleForPolicyGuidance, nil
+	case !decision.Allow && decision.Reason != "":
+		return "The policy refuses it: " + decision.Reason, nil
+	case !decision.Allow:
+		return "The policy refuses it.", nil
+	}
+	return "", nil
 }

@@ -92,6 +92,7 @@ spec:
         app.kubernetes.io/name: trstctl-trust-csi
     spec:
       serviceAccountName: trstctl-trust-csi
+      enableServiceLinks: false
       securityContext:
         seccompProfile:
           type: RuntimeDefault

@@ -7,9 +7,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,6 +47,9 @@ type workloadAttesterTrustSourceRequest struct {
 	AllowedAccounts []string `json:"allowed_accounts,omitempty"`
 	// AllowedNamespaces optionally limits a k8s_sat source to these namespaces.
 	AllowedNamespaces []string `json:"allowed_namespaces,omitempty"`
+	// AllowedServiceAccounts optionally limits a k8s_sat source to these
+	// service accounts, each as namespace/name.
+	AllowedServiceAccounts []string `json:"allowed_service_accounts,omitempty"`
 	// MaxAgeSeconds bounds how old an aws_iid or azure_imds document may be
 	// (M0037). Zero or absent means no limit.
 	MaxAgeSeconds int `json:"max_age_seconds,omitempty"`
@@ -81,6 +86,7 @@ type workloadAttesterTrustSourceResponse struct {
 	AllowedAccounts        []string        `json:"allowed_accounts"`
 	AccountBindingRequired bool            `json:"account_binding_required"`
 	AllowedNamespaces      []string        `json:"allowed_namespaces"`
+	AllowedServiceAccounts []string        `json:"allowed_service_accounts"`
 	MaxAgeSeconds          int             `json:"max_age_seconds"`
 	Enabled                bool            `json:"enabled"`
 	ConfiguredEnabled      bool            `json:"configured_enabled"`
@@ -459,7 +465,8 @@ func (a *API) emitWorkloadAttesterTrustSource(ctx context.Context, tenantID, id,
 		SelfAuthenticating: req.SelfAuthenticating, AllowedOwners: req.AllowedOwners,
 		AllowedOwnerIDs: req.AllowedOwnerIDs, AllowedRepositoryIDs: req.AllowedRepositoryIDs,
 		AllowedAccounts: req.AllowedAccounts, AllowedNamespaces: req.AllowedNamespaces,
-		MaxAgeSeconds: req.MaxAgeSeconds,
+		AllowedServiceAccounts: req.AllowedServiceAccounts,
+		MaxAgeSeconds:          req.MaxAgeSeconds,
 	})
 	if err != nil {
 		return err
@@ -560,8 +567,8 @@ func decodeWorkloadAttesterTrustSourceRequest(r *http.Request) (workloadAttester
 		return workloadAttesterTrustSourceRequest{}, errStatus(http.StatusBadRequest, "workload attester trust sources accept public trust material and references, not inline secrets")
 	}
 	var req workloadAttesterTrustSourceRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return workloadAttesterTrustSourceRequest{}, errStatus(http.StatusBadRequest, "invalid workload attester trust-source request")
+	if err := decodeStrictRaw(r.Context(), raw, &req); err != nil {
+		return workloadAttesterTrustSourceRequest{}, errStatus(http.StatusBadRequest, "invalid workload attester trust-source request: "+err.Error())
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.Method = strings.TrimSpace(req.Method)
@@ -595,6 +602,9 @@ func decodeWorkloadAttesterTrustSourceRequest(r *http.Request) (workloadAttester
 		return workloadAttesterTrustSourceRequest{}, err
 	}
 	req.AllowedNamespaces = namespaces
+	if req.AllowedServiceAccounts, err = normalizeWorkloadAttesterServiceAccounts(req); err != nil {
+		return workloadAttesterTrustSourceRequest{}, err
+	}
 	if err := validateWorkloadAttesterMaxAge(req); err != nil {
 		return workloadAttesterTrustSourceRequest{}, err
 	}
@@ -675,10 +685,40 @@ func normalizeWorkloadAttesterNamespaces(req workloadAttesterTrustSourceRequest)
 	return out, nil
 }
 
+// normalizeWorkloadAttesterServiceAccounts validates the optional account list
+// of a k8s_sat source. Empty keeps any account of the allowed namespaces.
+func normalizeWorkloadAttesterServiceAccounts(req workloadAttesterTrustSourceRequest) ([]string, error) {
+	if req.Method != "k8s_sat" {
+		if req.AllowedServiceAccounts != nil {
+			return nil, errStatus(http.StatusBadRequest, "allowed_service_accounts applies to k8s_sat sources only")
+		}
+		return nil, nil
+	}
+	if len(req.AllowedServiceAccounts) > maxWorkloadAttesterAccounts {
+		return nil, errStatus(http.StatusBadRequest, "allowed_service_accounts accepts at most 256 entries")
+	}
+	var out []string
+	for _, value := range req.AllowedServiceAccounts {
+		value = strings.TrimSpace(value)
+		namespace, name, found := strings.Cut(value, "/")
+		if !found || !kubernetesNamespacePattern.MatchString(namespace) || !kubernetesServiceAccountPattern.MatchString(name) {
+			return nil, errStatus(http.StatusBadRequest, "allowed_service_accounts must list accounts as namespace/name")
+		}
+		if len(req.AllowedNamespaces) > 0 && !slices.Contains(req.AllowedNamespaces, namespace) {
+			return nil, errStatus(http.StatusBadRequest, "allowed_service_accounts names an account outside allowed_namespaces")
+		}
+		if !slices.Contains(out, value) {
+			out = append(out, value)
+		}
+	}
+	return out, nil
+}
+
 var (
-	awsAccountIDPattern        = regexp.MustCompile(`^[0-9]{12}$`)
-	gcpProjectIDPattern        = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
-	azureSubscriptionIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	kubernetesServiceAccountPattern = regexp.MustCompile(`^[a-z0-9]([-.a-z0-9]{0,251}[a-z0-9])?$`)
+	awsAccountIDPattern             = regexp.MustCompile(`^[0-9]{12}$`)
+	gcpProjectIDPattern             = regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`)
+	azureSubscriptionIDPattern      = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
 // normalizeWorkloadAttesterAccounts requires a cloud source to name the
@@ -782,8 +822,8 @@ func decodeWorkloadAttesterTrustSourceRotateRequest(r *http.Request, existing st
 		}
 	}
 	var req workloadAttesterTrustSourceRotateRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return workloadAttesterTrustSourceRotateRequest{}, errStatus(http.StatusBadRequest, "invalid workload attester trust-source rotation request")
+	if err := decodeStrictRaw(r.Context(), raw, &req); err != nil {
+		return workloadAttesterTrustSourceRotateRequest{}, errStatus(http.StatusBadRequest, "invalid workload attester trust-source rotation request: "+err.Error())
 	}
 	req.Issuer = coalesceTrimmed(req.Issuer, existing.Issuer)
 	req.Audience = coalesceTrimmed(req.Audience, existing.Audience)
@@ -927,7 +967,8 @@ func toWorkloadAttesterTrustSourceResponse(rec store.WorkloadAttesterTrustSource
 	}
 	out := workloadAttesterTrustSourceResponse{
 		AllowedNamespaces: namespaces, MaxAgeSeconds: rec.MaxAgeSeconds,
-		ID: rec.ID, TenantID: rec.TenantID, Name: rec.Name, Method: rec.Method,
+		AllowedServiceAccounts: append([]string{}, rec.AllowedServiceAccounts...),
+		ID:                     rec.ID, TenantID: rec.TenantID, Name: rec.Name, Method: rec.Method,
 		Issuer: rec.Issuer, Audience: rec.Audience, JWKS: jwks, RootCertsPEM: roots,
 		ExpectedNonceBase64: rec.ExpectedNonceBase64, Enabled: rec.Enabled,
 		ConfiguredEnabled:  rec.ConfiguredEnabled,
@@ -956,4 +997,19 @@ func (a *API) writeWorkloadAttesterTrustSourceError(w http.ResponseWriter, err e
 		return
 	}
 	a.writeError(w, err)
+}
+
+// ErrAttestedProofUsed is a proof that already got a certificate for another key
+// or command.
+var ErrAttestedProofUsed = errors.New("this proof was already used for another key or request. Each proof gets one certificate: obtain a new one, or repeat the first request with its own key")
+
+// AttestedProofAlreadyUsed is the refusal of a proof that already got a
+// certificate for another key or command. It is about the proof, not about the
+// request's Idempotency-Key.
+func AttestedProofAlreadyUsed(reference string) error {
+	err := error(ErrAttestedProofUsed)
+	if reference != "" {
+		err = fmt.Errorf("%w (look up %s in the audit log)", err, reference)
+	}
+	return errStatusFrom(http.StatusConflict, err)
 }

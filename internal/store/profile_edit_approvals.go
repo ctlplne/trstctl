@@ -21,6 +21,8 @@ type ProfileEditApprovalDecision struct {
 	// SoleOperator marks the requester's own approval under the tenant's
 	// single-operator mode. It stands for the whole required count.
 	SoleOperator bool `json:"sole_operator,omitempty"`
+	// Reason is why the request was refused or taken back.
+	Reason string `json:"reason,omitempty"`
 }
 
 // ProfileEditApproval is the projected row of a parked profile create/edit
@@ -40,22 +42,27 @@ type ProfileEditApproval struct {
 	RestoredFromVersion   int
 	RestoreReason         string
 	ExpectedActiveVersion int
-	CreatedAt             time.Time
-	ExpiresAt             time.Time
-	UpdatedAt             time.Time
+	// ActiveVersion is read in the same snapshot as the proposal. Zero
+	// means no rule of this name is active in this tenant.
+	ActiveVersion int
+	CreatedAt     time.Time
+	ExpiresAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // ErrProfileEditApprovalNotFound is returned for an unknown parked request.
 var ErrProfileEditApprovalNotFound = errors.New("store: profile edit approval request not found")
 
 const profileEditApprovalColumns = `tenant_id::text, id::text, name, spec, requester, required_approvals, approvals, state, profile_id,
-	restored_from_version, restore_reason, expected_active_version, created_at, expires_at, updated_at`
+	restored_from_version, restore_reason, expected_active_version, created_at, expires_at, updated_at,
+	COALESCE((SELECT p.version FROM certificate_profiles p
+	          WHERE p.tenant_id = $1 AND p.name = profile_edit_approvals.name AND p.active), 0)`
 
 func scanProfileEditApproval(row pgx.Row) (ProfileEditApproval, error) {
 	var r ProfileEditApproval
 	var approvals []byte
 	if err := row.Scan(&r.TenantID, &r.ID, &r.Name, &r.Spec, &r.Requester, &r.RequiredApprovals, &approvals, &r.State, &r.ProfileID,
-		&r.RestoredFromVersion, &r.RestoreReason, &r.ExpectedActiveVersion, &r.CreatedAt, &r.ExpiresAt, &r.UpdatedAt); err != nil {
+		&r.RestoredFromVersion, &r.RestoreReason, &r.ExpectedActiveVersion, &r.CreatedAt, &r.ExpiresAt, &r.UpdatedAt, &r.ActiveVersion); err != nil {
 		return ProfileEditApproval{}, err
 	}
 	if len(approvals) > 0 {
@@ -115,6 +122,21 @@ func (s *Store) ApplyProfileEditApprovalDecisionTx(ctx context.Context, tx pgx.T
 		       updated_at = GREATEST(updated_at, $5)
 		 WHERE tenant_id = $1 AND id = $2`,
 		tenantID, requestID, decision, probe, at.UTC())
+	return err
+}
+
+// ApplyProfileEditApprovalDeniedTx projects profile.edit_approval.denied: a request that
+// was not applied yet ends as denied and keeps who ended it and why.
+func (s *Store) ApplyProfileEditApprovalDeniedTx(ctx context.Context, tx pgx.Tx, tenantID, requestID string, denial ProfileEditApprovalDecision) error {
+	decision, err := json.Marshal([]ProfileEditApprovalDecision{denial})
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE profile_edit_approvals
+		   SET approvals = approvals || $3::jsonb, state = 'denied', updated_at = GREATEST(updated_at, $4)
+		 WHERE tenant_id = $1 AND id = $2 AND state IN ('awaiting_approval', 'approved')`,
+		tenantID, requestID, decision, denial.At)
 	return err
 }
 

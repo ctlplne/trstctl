@@ -72,7 +72,7 @@ func TestDestinations_MatchAPI(t *testing.T) {
 
 // TestDeliverLicensed_UnknownPassThrough asserts the composed handler returns handled=false
 // (no error) for a non-AGID destination, so the chained handler in cmd/trstctl can try the
-// next edition's handler. This path does not touch the workers, so it needs no substrate.
+// next handler. This path does not touch the workers, so it needs no substrate.
 func TestDeliverLicensed_UnknownPassThrough(t *testing.T) {
 	h := &handler{}
 	handled, err := h.DeliverLicensed(context.Background(), coreorch.Message{Destination: "some.other.feature.job"})

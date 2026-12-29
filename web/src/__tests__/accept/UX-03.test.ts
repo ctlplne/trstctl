@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { appRoutePaths, contextualRouteItems, navGroups, taskNavItems } from "@/lib/navigation";
-import { messages } from "@/i18n/messages";
+import { everyMessage } from "@/test/everyMessage";
 
 function basePath(to: string): string {
   return to.split("?")[0] || "/";
@@ -9,7 +9,8 @@ function basePath(to: string): string {
 describe("UX-03 task-based navigation", () => {
   it("keeps the sidebar compact and gives each grouped destination one row", () => {
     const groupedItems = navGroups.flatMap((group) => group.items.map((item) => ({ ...item, group: group.labelKey })));
-    const allSidebarItems = [...taskNavItems, ...groupedItems];
+    // A row that belongs to another one shows only while that page is open, so it takes no room.
+    const allSidebarItems = [...taskNavItems, ...groupedItems.filter((item) => !item.under)];
 
     // S-A1: the rail now shows every product surface (no contextual-only
     // routes), grouped into four question-shaped bands. Budget tracks the
@@ -30,8 +31,13 @@ describe("UX-03 task-based navigation", () => {
     // workspace across profiles, issuers, targets, members and owners, which
     // belongs to none of those pages alone. Ceiling: 43. A251 spends one row
     // on agent access (bundles, grants, runs, activity) beside Access. Ceiling: 44.
-    expect(allSidebarItems.length).toBeLessThanOrEqual(44);
-    expect(navGroups.map((group) => messages[group.labelKey].defaultMessage)).toEqual([
+    // One more row lists every identity that is no person, whatever kind it is,
+    // beside the certificates' own page. Ceiling: 45. The Enterprise picture of
+    // several installations is one more row of the paid console. Ceiling: 46.
+    // Privileged access has its own row. Inspected sites, the guided way for a firewall, has one too. Ceiling: 48. The other pages of the paid console
+    // belong to a row that is there already.
+    expect(allSidebarItems.length).toBeLessThanOrEqual(48);
+    expect(navGroups.map((group) => everyMessage[group.labelKey].defaultMessage)).toEqual([
       "Overview",
       "Inventory",
       "Issue & automate",
@@ -55,7 +61,7 @@ describe("UX-03 task-based navigation", () => {
     for (const item of groupedItems) {
       const route = basePath(item.to);
       if (!registered.has(route)) continue;
-      groupedRouteCounts.set(route, [...(groupedRouteCounts.get(route) ?? []), messages[item.labelKey].defaultMessage]);
+      groupedRouteCounts.set(route, [...(groupedRouteCounts.get(route) ?? []), everyMessage[item.labelKey].defaultMessage]);
     }
 
     for (const [route, labels] of groupedRouteCounts) {

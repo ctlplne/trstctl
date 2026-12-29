@@ -44,8 +44,10 @@ def run(phase, base_url, digest_file):
             raise RuntimeError(f"{route} returned different version or value")
 
     if phase == "seed":
+        # The project's own administrators decide who joins it, so the operator is one.
         call(operator, "POST", "/api/v1/secrets/projects", 201, {
-            "slug": "recovery", "environments": [{"slug": "production", "restricted": True}]})
+            "slug": "recovery", "admins": ["dr-project-operator"],
+            "environments": [{"slug": "production", "restricted": True}]})
         call(operator, "PUT", "/api/v1/secrets/projects/recovery/members/dr-secret-member", 200,
              {"role": "developer", "environments": ["production"]})
         value = secrets.token_hex(32)

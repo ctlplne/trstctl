@@ -10,6 +10,13 @@ acting, so the control plane keeps an **outcome-uncertain marker** on the queue 
 and refuses to erase or restore the tenant under it. Agent-claimed jobs behave the
 same way until each attempt has a verified signed receipt. No timer clears either.
 
+## What settles by itself
+
+A replica that stops during a certificate request leaves that attempt unanswered. When a later attempt has
+recorded the certificate, or handed a first issuance to the host's agent, the control plane clears the mark within
+a few seconds and writes `outbox.uncertain_delivery.settled` to the history. The work ended inside this
+installation, so there is nobody to ask. Everything else on this page still needs a person.
+
 ## Triage
 
 1. List what blocks: `trstctl-cli uncertain-deliveries list`. Note each row's `ref`,
@@ -24,8 +31,10 @@ same way until each attempt has a verified signed receipt. No timer clears eithe
    (`trstctl-cli approval-requests approve <approval_request_id> <intent_digest>`), or,
    for a one-person tenant with single-operator mode on, approve it yourself with the
    single-operator mark.
-5. Repeat step 3 with `--approval-request-id <id>`. A 409 saying the markers changed
-   means a new attempt added or resolved one: request a fresh review.
+5. Complete it: `trstctl-cli uncertain-deliveries release <ref> --approval-request-id <id>`. The reason and the
+   acknowledgment come from the request. In the console, **Operations** says "Approved. It waits for you to complete
+   it." to the person who asked, and **Complete release** does it; `uncertain-deliveries list` shows the same under
+   `release`. A 409 saying the markers changed means a new attempt added or resolved one: request a fresh review.
 6. Retry the suspend, offboard or restore.
 
 A provider operator follows the same steps through

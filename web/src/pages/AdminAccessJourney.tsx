@@ -1,15 +1,24 @@
+import { SecretValue } from "@/components/SecretValue";
+import { shellArg } from "@/lib/agentInstall";
 import { DesktopReplay } from "@/components/access/DesktopReplay";
+import { sshReachMessage } from "@/lib/sshReach";
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The four named overflow evidence regions must accept keyboard focus so users can scroll them; Route 040 axe tests enforce the resulting behavior. */
+import { OpenTerminals } from "@/components/access/OpenTerminals";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type SyntheticEvent } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { ChevronDown, History, KeyRound, Loader2, Pencil, Plus, RefreshCw, ShieldCheck, UserMinus, Users } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { AdministratorInvitation } from "@/components/AdministratorInvitation";
+import { AccessScopePicker } from "@/components/AccessScopePicker";
+import { existingScopes, giveableScopes, sortTypedScopes } from "@/lib/accessScopes";
 import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
 import { AdminHeaderActions } from "@/components/AdminHeaderActions";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
+import { AccessKeyLedger } from "@/components/AccessKeyLedger";
+import { KeyStanding } from "@/components/KeyStanding";
 import { Dialog } from "@/components/Dialog";
 import { PageHeader } from "@/components/PageHeader";
 import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
@@ -31,29 +40,48 @@ import {
   ApiError,
   api,
   type APIToken,
+  type Owner,
+  type APITokenList,
   type Member,
   type OIDCMappingStatus,
   type PAMApprovalRequest,
+  type PAMOwnRequest,
   type PAMSession,
   type PAMSessionRequest,
+  type Role,
   type RoleList,
   ReauthenticationRequiredError,
 } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
-import { useApiQuery } from "@/lib/query";
+import { isAccessDenied } from "@/lib/apiTransport";
+import { useCapabilities, useRuntimeOperationExecution } from "@/lib/capabilities";
+import { browserGrantState, hasSSHGateway, PAM_BROWSER_TYPES, sessionSummary } from "@/lib/pamSession";
+import { useApiQuery, useQueryClient } from "@/lib/query";
+import { useRetryKey } from "@/lib/useRetryKey";
 import { PAMAutoApprovalPanel } from "@/pages/PAMAutoApprovalPanel";
 import { PAMFoldersPanel } from "@/pages/PAMFoldersPanel";
 import { PAMGatewayPoolsPanel } from "@/pages/PAMGatewayPoolsPanel";
 import { PAMTargetsPanel } from "@/pages/PAMTargetsPanel";
+import { PAMTemplatesPanel } from "@/pages/PAMTemplates";
 import { PAMDiscoveryPanel } from "@/pages/PAMDiscoveryPanel";
 import { PAMCheckoutPanel } from "@/pages/PAMCheckoutPanel";
+import { OWN_REQUESTS_KEY, PAMOwnRequestsPanel, type OwnRequestActivation } from "@/pages/PAMOwnRequestsPanel";
 import { PAMBreakGlassPanel } from "@/pages/PAMBreakGlassPanel";
 import { PAMEmergencyRespondersPanel } from "@/pages/PAMEmergencyRespondersPanel";
 import { PAMSignInsPanel } from "@/pages/PAMSignInsPanel";
-import { PAMRecordingSearchPanel } from "@/pages/PAMRecordingSearchPanel";
+import { PaidPanel } from "@/edition/PaidPanel";
 import { PAMAccountFlagsPanel } from "@/pages/PAMAccountFlagsPanel";
 import { CustomRoleDialog } from "@/pages/access/CustomRoleDialog";
+import { MemberRoleSummary } from "@/pages/access/RoleChange";
+import { holdPAMRecording, releasePAMRecording, terminatePAMSession } from "@/lib/pamControlApi";
+import { TenantSignInPanel } from "@/components/TenantSignInPanel";
+import { OwnProfileDialog } from "@/pages/access/OwnProfileDialog";
+import { PersonalKeyRule } from "@/pages/access/PersonalKeyRule";
+import { SignInChecksPanel } from "@/pages/access/SignInChecksPanel";
+import { SSOPeoplePanel } from "@/pages/access/SSOPeoplePanel";
+import { listSSOPeople } from "@/lib/ssoPeopleApi";
 import type { StatusTone } from "@/lib/statusVocab";
+import { who } from "@/lib/people";
 
 // Every session type a request may name: the browser opens SSH, PostgreSQL
 // and Kubernetes sessions itself (A259); every other type is reached through
@@ -75,9 +103,14 @@ const PAM_SESSION_TYPES = [
   "netdevice",
   "webconsole",
 ] as const;
-const PAM_BROWSER_TYPES = new Set<string>(["postgres", "ssh", "kubernetes", "mysql", "mongodb", "redis"]);
 // A259-L5: the session types with a database console in the browser.
 const PAM_CONSOLE_TYPES = new Set<string>(["postgres", "mysql", "mongodb", "redis"]);
+// Use the issuer's minimum even if the form is submitted with Enter.
+function pamMinimumSeconds(kind: string) {
+  if (kind === "kubernetes") return 600;
+  if (kind === "aws" || kind === "aws-console") return 900;
+  return 1;
+}
 const pamFormSchema = z
   .object({
     target_type: z.enum(PAM_SESSION_TYPES),
@@ -106,8 +139,9 @@ const pamFormSchema = z
         ctx.addIssue({ code: "custom", path: ["method"], message: translateNow("admin.access.personal.methodHelp") });
       if (!value.payload_base64) ctx.addIssue({ code: "custom", path: ["payload_base64"], message: translateNow("admin.access.fieldRequired") });
     }
-    if (value.target_type === "ssh" && !value.browser && !value.ssh_public_key) {
-      ctx.addIssue({ code: "custom", path: ["ssh_public_key"], message: translateNow("admin.access.sshKeyRequired") });
+    const seconds = pamMinimumSeconds(value.target_type);
+    if (seconds > 1 && value.ttl_seconds && Number(value.ttl_seconds) < seconds) {
+      ctx.addIssue({ code: "custom", path: ["ttl_seconds"], message: translateNow("admin.access.minimumSessionTTL", { seconds }) });
     }
   });
 
@@ -132,7 +166,60 @@ const defaultPAMSessionForm: PAMSessionFormState = {
  * access-key reads are lazy so an unavailable expert integration cannot turn
  * the first screen into an error wall. */
 export function AdminAccess() {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
+  const { t } = useTranslation();
+  // Do not request a roster for an unresolved caller or reuse it across tenants.
+  if (!user) return loading ? <LoadingState>{t("admin.access.loadingOverview")}</LoadingState> : <p role="alert">{t("admin.access.loadFailed")}</p>;
+  return <PeopleOrPrivileged tenant={user.tenant_id} subject={user.subject} />;
+}
+
+/** Links made before privileged access had its own page named it on People and roles. */
+function PeopleOrPrivileged({ tenant, subject }: { tenant: string; subject: string }) {
+  const [searchParams] = useSearchParams();
+  const task = searchParams.get("task");
+  if (searchParams.has("session") || task === "pam" || task === "checkout" || task === "break-glass") {
+    return <Navigate to={`/admin/privileged-access?${searchParams}`} replace />;
+  }
+  return <AccessWorkspace key={JSON.stringify([tenant, subject])} view="people" />;
+}
+
+/** /admin/privileged-access — the systems, sessions, templates and emergency access. */
+export function PrivilegedAccess() {
+  const { user, loading } = useAuth();
+  const { t } = useTranslation();
+  if (!user) return loading ? <LoadingState>{t("admin.access.sessionsLoading")}</LoadingState> : <p role="alert">{t("admin.access.loadFailed")}</p>;
+  return <AccessWorkspace key={JSON.stringify([user.tenant_id, user.subject])} view="privileged" />;
+}
+
+function validMemberPage(rows: Member[], tenant: string | undefined, previous: Member[], cursor: string | undefined, seen: Set<string>) {
+  if (!Array.isArray(rows) || (cursor && (rows.length === 0 || seen.has(cursor)))) return false;
+  const names = new Set(previous.map((row) => row.subject));
+  for (const row of rows) {
+    if (!row?.subject || names.has(row.subject) || (tenant && row.tenant_id !== tenant)) return false;
+    names.add(row.subject);
+  }
+  return true;
+}
+
+function AccessWorkspace({ view }: { view: "people" | "privileged" }) {
+  const privileged = view === "privileged";
+  const { user, oidcAvailable, samlAvailable, ldapAvailable, kerberosAvailable, ntlmAvailable } = useAuth();
+  const queryClient = useQueryClient();
+  const memberKey = useRetryKey();
+  const tokenKey = useRetryKey();
+  const offboardKey = useRetryKey();
+  const providers = useRuntimeOperationExecution("listDynamicSecretProviders");
+  const capabilities = useCapabilities();
+  const providerAccess =
+    !hasPermission(user, "secrets:read") || providers.state === "denied"
+      ? "denied"
+      : capabilities.error || providers.checking
+        ? "unknown"
+        : providers.runnable
+          ? "available"
+          : providers.state === "unavailable"
+            ? "unavailable"
+            : "unknown";
   const { locale, timeZone, t } = useTranslation();
   const tRef = useRef(t);
   useEffect(() => {
@@ -141,6 +228,22 @@ export function AdminAccess() {
   const formatPolicy = useMemo<FormatPolicy>(() => ({ locale, timeZone }), [locale, timeZone]);
   const [roles, setRoles] = useState<RoleList | null>(null);
   const [members, setMembers] = useState<Member[]>([]);
+  // People who sign in through a provider have no member record and can act all the same.
+  const [providerPeople, setProviderPeople] = useState<{ count: number; more: boolean }>({ count: 0, more: false });
+  const [memberCursor, setMemberCursor] = useState<string>();
+  const [memberSearch, setMemberSearch] = useState("");
+  const [rosterShown, setRosterShown] = useState(false);
+  const [moreMembersBusy, setMoreMembersBusy] = useState(false);
+  const [moreMembersError, setMoreMembersError] = useState<"invalid" | "transport" | null>(null);
+  const memberPages = useRef(new Set<string>());
+  const rosterGeneration = useRef({ value: 0 });
+  const rosterTenant = user?.tenant_id;
+  const visibleMembers = useMemo(() => {
+    const query = memberSearch.trim().toLowerCase();
+    return query
+      ? members.filter((person) => [person.subject, person.display_name, person.email].some((value) => value?.toLowerCase().includes(query)))
+      : members;
+  }, [memberSearch, members]);
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -150,9 +253,9 @@ export function AdminAccess() {
   const [ssoLoaded, setSSOLoaded] = useState(false);
   const [ssoError, setSSOError] = useState<string | null>(null);
 
-  const [tokens, setTokens] = useState<APIToken[]>([]);
+  const [tokens, setTokens] = useState<APITokenList>({ items: [] });
   const [pamRows, setPAMRows] = useState<PAMSession[] | null>(null);
-  const [pamUnavailable, setPAMUnavailable] = useState<string | null>(null);
+  const [pamUnavailable, setPAMUnavailable] = useState<"disabled" | "unavailable" | "page" | null>(null);
   const [pamCursor, setPAMCursor] = useState<string | undefined>(undefined);
   const [sessionDetailsLoading, setSessionDetailsLoading] = useState(false);
   const [sessionDetailsLoaded, setSessionDetailsLoaded] = useState(false);
@@ -160,6 +263,10 @@ export function AdminAccess() {
   const [pamLoadingMore, setPAMLoadingMore] = useState(false);
 
   const [addPersonOpen, setAddPersonOpen] = useState(false);
+  // How the new person signs in comes first: with a passphrase kept here (an invitation) or through the identity provider.
+  const [addPersonWay, setAddPersonWay] = useState<"ask" | "invite" | null>(null);
+  // The private link is shown once: only the form's own button closes it, not a stray Escape.
+  const [inviteShown, setInviteShown] = useState(false);
   const [editingMember, setEditingMember] = useState<Member | null>(null);
   const [memberTokens, setMemberTokens] = useState<APIToken[]>([]);
   const memberTokensEpoch = useRef(0);
@@ -169,6 +276,9 @@ export function AdminAccess() {
   const editMemberTriggerRef = useRef<HTMLButtonElement | null>(null);
   const customRoleTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [customRoleOpen, setCustomRoleOpen] = useState(false);
+  const [editingRole, setEditingRole] = useState<Role | undefined>(undefined);
+  const [ownProfileOpen, setOwnProfileOpen] = useState(false);
+  const ownProfileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [roleNotice, setRoleNotice] = useState<string | null>(null);
   const [roleError, setRoleError] = useState<string | null>(null);
   const [accessKeyOpen, setAccessKeyOpen] = useState(false);
@@ -178,13 +288,18 @@ export function AdminAccess() {
   const [memberFormError, setMemberFormError] = useState<string | null>(null);
   const [tokenFormError, setTokenFormError] = useState<string | null>(null);
   const [offboardFormError, setOffboardFormError] = useState<string | null>(null);
-  const [revealedToken, setRevealedToken] = useState<string | null>(null);
+  const [revealedToken, setRevealedToken] = useState<{ id: string; token: string } | null>(null);
   const [memberSubject, setMemberSubject] = useState("");
   const [memberDisplayName, setMemberDisplayName] = useState("");
   const [memberEmail, setMemberEmail] = useState("");
+  const [memberReason, setMemberReason] = useState("");
   const [memberRoles, setMemberRoles] = useState<string[]>(["operator"]);
   const tokenSubject = user?.subject ?? "";
   const [tokenScopes, setTokenScopes] = useState("access:read");
+  const [forAssistant, setForAssistant] = useState(false);
+  const [assistantName, setAssistantName] = useState("");
+  const [assistantOwner, setAssistantOwner] = useState("");
+  const [assistantOwners, setAssistantOwners] = useState<Owner[]>([]);
   const [offboardSubject, setOffboardSubject] = useState("");
   const [offboardReason, setOffboardReason] = useState("");
 
@@ -235,6 +350,26 @@ export function AdminAccess() {
   // A275: a risk alert links a session's recording as ?session=<id>.
   const [searchParams, setSearchParams] = useSearchParams();
   const linkedSession = searchParams.get("session");
+  const { key: locationKey } = useLocation();
+  const sessionSection = useRef<HTMLDetailsElement>(null);
+  const privilegedSection = useRef<HTMLDivElement>(null);
+  const task = linkedSession ? null : searchParams.get("task");
+  const taskHeading =
+    task === "pam" ? "privileged-sessions-heading" : task === "checkout" ? "pam-checkout-heading" : task === "break-glass" ? "pam-breakglass-heading" : null;
+  useEffect(() => {
+    const section = privilegedSection.current;
+    // A disabled broker replaces checkout and emergency access with its setup instructions.
+    if (!taskHeading || !section || !sessionDetailsLoaded) return;
+    const heading = section.querySelector<HTMLElement>(`#${taskHeading}`) ?? section.querySelector<HTMLElement>("#privileged-sessions-heading");
+    heading?.focus();
+    heading?.scrollIntoView?.({ block: "center" });
+  }, [locationKey, taskHeading, sessionDetailsLoaded]);
+  // Search links straight to the access keys: open their fold.
+  useEffect(() => {
+    if (task !== "keys" || !sessionSection.current) return;
+    sessionSection.current.open = true;
+    sessionSection.current.scrollIntoView?.({ block: "start" });
+  }, [locationKey, task]);
   const [linkedSessionError, setLinkedSessionError] = useState<string | null>(null);
   useEffect(() => {
     if (!linkedSession) return;
@@ -264,6 +399,7 @@ export function AdminAccess() {
       );
     }
   }, [linkedSession, setPAMDetail, setSearchParams]);
+  const [keySaveCheck, setKeySaveCheck] = useState(false);
   const [pamFormOpen, setPAMFormOpen] = useState(false);
   const [pamBusy, setPAMBusy] = useState(false);
   const [pamFormError, setPAMFormError] = useState<string | null>(null);
@@ -288,7 +424,52 @@ export function AdminAccess() {
   const offboardTriggerRef = useRef<HTMLButtonElement>(null);
   const pamTriggerRef = useRef<HTMLButtonElement>(null);
   const roleRows = useMemo(() => roles?.items ?? [], [roles]);
-  const canWriteAccess = !!user?.permissions?.some((permission) => permission === "*" || permission === "access:write");
+  const canWriteAccess = hasPermission(user, "access:write");
+  const heldScopes = user?.permissions ? [...user.permissions].sort() : null;
+  // Both the HTTP route and memberAdmission check the caller. The server
+  // additionally checks the target and both sets of roles on every write.
+  const membershipScope = JSON.stringify([user?.tenant_id, user?.subject, user?.permissions]);
+  const [membershipCheck, setMembershipCheck] = useState<{ scope: string; permissions: string[] | null } | null>(null);
+  const membershipPermissions = membershipCheck?.scope === membershipScope ? membershipCheck.permissions : user?.permissions;
+  const [checkingMembership, setCheckingMembership] = useState(false);
+  const membershipRequest = useRef(0);
+  const grants = new Set(membershipPermissions ?? []);
+  // Mirror the four narrower permissions included by authz.Role.Allows.
+  if (grants.has("access:write")) grants.add("access:sessions.open");
+  if (grants.has("certs:issue")) grants.add("certs:revoke");
+  if (grants.has("secrets:read")) grants.add("decoys:read");
+  if (grants.has("secrets:write")) grants.add("decoys:write");
+  const unrestricted = grants.has("*");
+  // The scopes that exist are those that roles carry; the person may give the ones they hold.
+  const offeredScopes = useMemo(() => existingScopes(roleRows), [roleRows]);
+  const giveableTypes = useMemo(
+    () => giveableScopes(offeredScopes, (scope) => unrestricted || grants.has(scope)),
+    // grants is rebuilt every render from membershipPermissions.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [offeredScopes, unrestricted, membershipPermissions],
+  );
+  const typedScopes = csvList(tokenScopes);
+  const { unknown: unknownTyped, notHeld: notHeldTyped } =
+    offeredScopes.length > 0 ? sortTypedScopes(typedScopes, offeredScopes, giveableTypes) : { unknown: [], notHeld: [] };
+  const canManageMembers = unrestricted || (grants.has("access:write") && grants.has("access:role.assign"));
+  const assignableRoles = roleRows.filter((role) => unrestricted || role.permissions.every((permission) => grants.has(permission)));
+  const assignableNames = new Set(assignableRoles.map((role) => role.name));
+  const holdsExistingRoles = (member: Member) =>
+    member.subject !== user?.subject && (member.roles?.length ? member.roles.every((role) => assignableNames.has(role)) : unrestricted);
+  const permittedToOffboard = members.filter((member) => member.status === "active" && holdsExistingRoles(member));
+  const ownMember = members.find((member) => member.subject === user?.subject);
+  const existingPerson = members.find((member) => member.subject === memberSubject.trim());
+  const memberBlocked = memberSubject.trim() === user?.subject || (existingPerson && (!holdsExistingRoles(existingPerson) || existingPerson.source === "scim"));
+  const canSaveMember =
+    canManageMembers &&
+    !checkingMembership &&
+    !!memberSubject.trim() &&
+    !memberBlocked &&
+    memberRoles.length > 0 &&
+    memberRoles.every((role) => assignableNames.has(role));
+  // AccessWrite includes AccessSessionsOpen on the server. The latter only
+  // authorizes withdrawal of requests made by this principal.
+  const canRequestSession = canWriteAccess || hasPermission(user, "access:sessions.open");
   const activeMembers = useMemo(() => members.filter((member) => member.status !== "offboarded"), [members]);
   const pamColumns = useMemo<DataGridColumn<PAMSession>[]>(
     () => [
@@ -312,7 +493,7 @@ export function AdminAccess() {
       {
         id: "status",
         header: translateNow("source.status.920e413c7d"),
-        cell: (session) => <StatusBadge value={session.status} label={session.status} tone={pamStatusTone(session.status)} />,
+        cell: (session) => <PAMSessionStatus session={session} />,
       },
       { id: "expires", header: t("admin.access.expires"), cell: (session) => formatOptionalDate(session.expires_at, formatPolicy) },
     ],
@@ -320,22 +501,94 @@ export function AdminAccess() {
   );
 
   const loadOverview = useCallback(async () => {
+    // A new overview supersedes any outstanding continuation, including a
+    // page requested before a successful role change or offboarding.
+    const generation = ++rosterGeneration.current.value;
+    memberPages.current.clear();
+    setMemberCursor(undefined);
+    setMoreMembersError(null);
+    setMoreMembersBusy(false);
     setOverviewLoading(true);
     setOverviewError(null);
     try {
-      const [roleCatalog, memberPage] = await Promise.all([api.accessRoles(), api.members({ includeOffboarded: true, limit: 50 })]);
+      const [roleCatalog, page, provider] = await Promise.all([
+        api.accessRoles(),
+        api.members({ includeOffboarded: true, limit: 50 }),
+        // The list below says why it cannot be read; the count then shows member records alone.
+        Promise.resolve()
+          .then(() => listSSOPeople({ limit: 50 }))
+          .catch(() => null),
+      ]);
+      if (generation !== rosterGeneration.current.value) return;
+      if (!validMemberPage(page.items, rosterTenant, [], page.next_cursor, memberPages.current)) throw new Error("Invalid member page");
+      if (page.next_cursor) memberPages.current.add(page.next_cursor);
       setRoles(roleCatalog);
-      setMembers(memberPage.items ?? []);
+      setMembers(page.items);
+      setProviderPeople({
+        count: provider?.items?.filter((person) => !person.access_removed).length ?? 0,
+        more: Boolean(provider?.next_cursor),
+      });
+      setMemberCursor(page.next_cursor);
     } catch (err) {
+      if (generation !== rosterGeneration.current.value) return;
+      setMembers([]);
+      setRoles(null);
       setOverviewError(accessProblemMessage(err, tRef.current("admin.access.loadFailed")));
     } finally {
-      setOverviewLoading(false);
+      if (generation === rosterGeneration.current.value) setOverviewLoading(false);
     }
-  }, []);
+  }, [rosterTenant]);
 
   useEffect(() => {
-    void loadOverview();
-  }, [loadOverview]);
+    const generation = rosterGeneration.current;
+    if (!privileged) void loadOverview();
+    return () => {
+      generation.value++;
+    };
+  }, [loadOverview, privileged]);
+
+  async function loadMoreMembers() {
+    if (!memberCursor || overviewLoading || moreMembersBusy || moreMembersError === "invalid") return;
+    const generation = rosterGeneration.current.value;
+    setMoreMembersBusy(true);
+    setMoreMembersError(null);
+    try {
+      const page = await api.members({ includeOffboarded: true, limit: 50, cursor: memberCursor });
+      if (generation !== rosterGeneration.current.value) return;
+      if (!validMemberPage(page.items, rosterTenant, members, page.next_cursor, memberPages.current)) {
+        setMoreMembersError("invalid");
+        return;
+      }
+      if (page.next_cursor) memberPages.current.add(page.next_cursor);
+      setMembers([...members, ...page.items]);
+      setMemberCursor(page.next_cursor);
+    } catch {
+      if (generation === rosterGeneration.current.value) setMoreMembersError("transport");
+    } finally {
+      if (generation === rosterGeneration.current.value) setMoreMembersBusy(false);
+    }
+  }
+
+  async function refreshAccess() {
+    const request = ++membershipRequest.current;
+    setCheckingMembership(true);
+    const overview = loadOverview();
+    try {
+      const current = await api.me();
+      if (request !== membershipRequest.current) return;
+      const sameCaller = user && current.tenant_id === user.tenant_id && current.subject === user.subject;
+      setMembershipCheck({
+        scope: membershipScope,
+        permissions: sameCaller ? (current.permissions ?? []) : null,
+      });
+      capabilities.refetch();
+    } catch {
+      if (request === membershipRequest.current) setMembershipCheck({ scope: membershipScope, permissions: null });
+    } finally {
+      await overview;
+      if (request === membershipRequest.current) setCheckingMembership(false);
+    }
+  }
 
   async function deleteCustomRole(name: string) {
     setRoleNotice(null);
@@ -368,21 +621,38 @@ export function AdminAccess() {
     setSessionDetailsLoading(true);
     setSessionDetailsError(null);
     setPAMUnavailable(null);
-    const [tokenResult, pamResult] = await Promise.allSettled([api.apiTokens({ includeRevoked: true, limit: 50 }), api.pamSessions({ limit: 20 })]);
-    if (tokenResult.status === "fulfilled") setTokens(tokenResult.value.items ?? []);
-    else setSessionDetailsError(accessProblemMessage(tokenResult.reason, t("admin.access.sessionsFailed")));
-    if (pamResult.status === "fulfilled") {
-      setPAMRows(pamResult.value.items ?? []);
-      setPAMCursor(pamResult.value.next_cursor);
+    if (privileged) {
+      try {
+        const page = await api.pamSessions({ limit: 20 });
+        setPAMRows(page.items ?? []);
+        setPAMCursor(page.next_cursor);
+      } catch (err) {
+        setPAMRows(null);
+        setPAMUnavailable(disabledPAMBroker(err) ? "disabled" : "unavailable");
+        setPAMCursor(undefined);
+      }
     } else {
-      setPAMRows(null);
-      setPAMUnavailable(accessProblemMessage(pamResult.reason, t("admin.access.pamUnavailableTitle")));
+      try {
+        const page = await api.apiTokens({ includeRevoked: true, limit: 50 });
+        setTokens({ ...page, items: page.items ?? [] });
+      } catch (err) {
+        setTokens({ items: [] });
+        setSessionDetailsError(accessProblemMessage(err, t("admin.access.sessionsFailed")));
+      }
     }
     setSessionDetailsLoaded(true);
     setSessionDetailsLoading(false);
   }
 
+  // The page of privileged access is its sessions: it reads them at once.
+  useEffect(() => {
+    if (privileged) void loadSessionDetails();
+    // loadSessionDetails reads state that changes while it runs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [privileged]);
+
   function loadSSOWhenOpened(event: SyntheticEvent<HTMLDetailsElement>) {
+    setRosterShown(event.currentTarget.open);
     if (event.currentTarget.open) void loadSSODetails();
   }
 
@@ -393,12 +663,13 @@ export function AdminAccess() {
   async function loadMorePAMSessions() {
     if (!pamCursor) return;
     setPAMLoadingMore(true);
+    setPAMUnavailable(null);
     try {
       const page = await api.pamSessions({ limit: 20, cursor: pamCursor });
       setPAMRows((current) => [...(current ?? []), ...(page.items ?? [])]);
       setPAMCursor(page.next_cursor);
-    } catch (err) {
-      setPAMUnavailable(accessProblemMessage(err, t("admin.access.pamUnavailableTitle")));
+    } catch {
+      setPAMUnavailable("page");
     } finally {
       setPAMLoadingMore(false);
     }
@@ -406,26 +677,33 @@ export function AdminAccess() {
 
   async function onboardMember(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canSaveMember || busy) return;
     setBusy(true);
     setMemberFormError(null);
     setNotice(null);
     const subject = memberSubject.trim();
     try {
-      await api.upsertMember(subject, {
+      const body = {
+        edit_revision: editingMember?.edit_revision,
         display_name: memberDisplayName.trim(),
         email: memberEmail.trim(),
         roles: memberRoles,
-        source: "manual",
-      });
+        // A contact or role edit does not convert a local membership into a manual grant.
+        source: editingMember?.source === "local" ? ("local" as const) : ("manual" as const),
+        ...(memberReason.trim() ? { reason: memberReason.trim() } : {}),
+      };
+      await api.upsertMember(subject, body, memberKey.keyFor({ subject, body }));
+      memberKey.finish();
       await loadOverview();
       setNotice(t(editingMember ? "admin.access.rolesSavedNotice" : "admin.access.addedNotice", { subject }));
       setMemberSubject("");
       setMemberDisplayName("");
       setMemberEmail("");
+      setMemberReason("");
       setAddPersonOpen(false);
       setEditingMember(null);
     } catch (err) {
-      setMemberFormError(accessProblemMessage(err, t("admin.access.loadFailed")));
+      setMemberFormError(isAccessDenied(err) ? t("admin.access.membershipDenied") : accessProblemMessage(err, t("admin.access.changeFailed")));
     } finally {
       setBusy(false);
     }
@@ -438,36 +716,71 @@ export function AdminAccess() {
     setNotice(null);
     setRevealedToken(null);
     try {
-      const created = await api.createAPIToken({ subject: tokenSubject.trim(), scopes: csvList(tokenScopes) });
-      setRevealedToken(created.token);
+      const tokenRequest = forAssistant
+        ? { subject: assistantName.trim(), scopes: csvList(tokenScopes), assistant: true, owner_id: assistantOwner || undefined }
+        : { subject: tokenSubject.trim(), scopes: csvList(tokenScopes) };
+      const created = await api.createAPIToken(tokenRequest, tokenKey.keyFor(tokenRequest));
+      tokenKey.finish();
+      setRevealedToken({ id: created.id, token: created.token });
       const tokenPage = await api.apiTokens({ includeRevoked: true, limit: 50 });
-      setTokens(tokenPage.items ?? []);
+      setTokens({ ...tokenPage, items: tokenPage.items ?? [] });
       setNotice(t("admin.access.keyCreatedNotice", { subject: created.subject }));
     } catch (err) {
-      setTokenFormError(accessProblemMessage(err, t("admin.access.sessionsFailed")));
+      setTokenFormError(keyProblemMessage(err, t("admin.access.createKeyFailed")));
     } finally {
       setBusy(false);
     }
   }
 
+  // A key for an assistant starts with the read scopes; the person may take any away.
+  function chooseAssistant(on: boolean) {
+    setForAssistant(on);
+    // Only what this person may give is filled in.
+    const readable = offeredScopes.length > 0 ? assistantReadScopes.filter((scope) => giveableTypes.includes(scope)) : assistantReadScopes;
+    setTokenScopes(on ? readable.join(", ") : "access:read");
+    if (on) {
+      api
+        .owners()
+        .then(setAssistantOwners)
+        .catch(() => setAssistantOwners([]));
+    }
+  }
+
   async function offboardMember(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!offboardConfirmed) return;
+    if (!canManageMembers || checkingMembership || !offboardConfirmed || !permittedToOffboard.some((member) => member.subject === offboardSubject)) return;
     setBusy(true);
     setOffboardFormError(null);
     setNotice(null);
     const subject = offboardSubject.trim();
     try {
-      const result = await api.offboardMember(subject, { reason: offboardReason.trim() });
+      const offboardRequest = { reason: offboardReason.trim() };
+      const result = await api.offboardMember(subject, offboardRequest, offboardKey.keyFor({ subject, offboardRequest }));
+      offboardKey.finish();
       await loadOverview();
       if (sessionDetailsLoaded) await loadSessionDetails(true);
-      setNotice(t("admin.access.offboardedNotice", { subject: result.member.subject, count: result.revoked_token_count }));
+      const ended = t("admin.access.offboardedNotice", {
+        subject: result.member.subject,
+        count: result.revoked_token_count,
+        sessions: result.ended.pam_sessions,
+        certificates: result.ended.ssh_certificates,
+        requests: result.ended.approval_requests,
+        responders: result.ended.emergency_responders,
+        projects: result.ended.secret_projects,
+      });
+      const canceled = result.ended.certificate_requests ?? [];
+      const notes = [
+        ended,
+        canceled.length > 0 ? t("admin.access.offboardedRequests", { names: canceled.map((request) => request.subject).join(", ") }) : "",
+        result.ended.ssh_reach ? sshReachMessage(result.ended.ssh_reach) : "",
+      ];
+      setNotice(notes.filter(Boolean).join(" "));
       setOffboardSubject("");
       setOffboardReason("");
       setOffboardConfirmed(false);
       setOffboardOpen(false);
     } catch (err) {
-      setOffboardFormError(accessProblemMessage(err, t("admin.access.loadFailed")));
+      setOffboardFormError(isAccessDenied(err) ? t("admin.access.membershipDenied") : accessProblemMessage(err, t("admin.access.changeFailed")));
     } finally {
       setBusy(false);
     }
@@ -479,18 +792,22 @@ export function AdminAccess() {
     setMemberFormError(null);
   }
 
+  const providerSignIn = oidcAvailable || samlAvailable || ldapAvailable || kerberosAvailable || ntlmAvailable;
+  const canInvite = Boolean(user?.can_invite_administrator);
+  function startAddPerson() {
+    if (!canInvite) openAddPersonDialog();
+    else setAddPersonWay(providerSignIn ? "ask" : "invite");
+  }
+
   function openAddPersonDialog() {
     setEditingMember(null);
     setMemberSubject("");
     setMemberDisplayName("");
     setMemberEmail("");
-    const available = new Set(roleRows.map((role) => role.name));
-    setMemberRoles((current) => {
-      const stillAvailable = current.filter((role) => available.has(role));
-      if (stillAvailable.length) return stillAvailable;
-      const firstChoice = roleRows.find((role) => role.name === "operator") ?? roleRows[0];
-      return firstChoice ? [firstChoice.name] : [];
-    });
+    // A new person never inherits a previous editor's roles or the first
+    // catalog entry, which may be an administrator.
+    setMemberFormError(null);
+    setMemberRoles(assignableNames.has("operator") ? ["operator"] : []);
     setAddPersonOpen(true);
   }
 
@@ -509,15 +826,30 @@ export function AdminAccess() {
     setAccessKeyOpen(false);
     setTokenFormError(null);
     setRevealedToken(null);
+    setKeySaveCheck(false);
+  }
+
+  // The key is shown once, so closing its window asks first.
+  function requestAccessKeyClose() {
+    if (revealedToken) setKeySaveCheck(true);
+    else closeAccessKeyDialog();
   }
 
   function closeOffboardDialog() {
     setOffboardOpen(false);
+    setOffboardSubject("");
+    setOffboardReason("");
     setOffboardFormError(null);
     setOffboardConfirmed(false);
   }
 
+  // A response can arrive after Escape and even after another form opens.
+  // Retain the existence of a grant, but never send its credential to a different dialog.
+  const pamDialogEpoch = useRef(0);
   function closePAMDialog() {
+    pamDialogEpoch.current++;
+    void queryClient.invalidateQueries({ queryKey: OWN_REQUESTS_KEY });
+    setPAMBusy(false);
     setPAMFormOpen(false);
     setPAMFormError(null);
     setPAMReauth(null);
@@ -529,7 +861,17 @@ export function AdminAccess() {
     setPAMCopied(false);
   }
 
+  function recordPAMActivation(created: PAMSession, epoch: number) {
+    const summary = sessionSummary(created);
+    setPAMRows((current) => [summary, ...(current ?? []).filter((item) => item.id !== summary.id)]);
+    if (epoch === pamDialogEpoch.current) return true;
+    setNotice(t("admin.access.grantAfterClose", { id: summary.id }));
+    return false;
+  }
+
   async function requestPrivilegedSession(form: PAMSessionFormState) {
+    const epoch = pamDialogEpoch.current;
+    let sentRequestID = "";
     setPAMBusy(true);
     setPAMFormError(null);
     try {
@@ -547,20 +889,72 @@ export function AdminAccess() {
         ...(form.reason ? { reason: form.reason } : {}),
         ...(form.ttl_seconds ? { ttl_seconds: ttl } : {}),
         ...(form.target_type === "ssh" && form.ssh_principal ? { ssh_principal: form.ssh_principal } : {}),
-        ...(form.target_type === "ssh" && !form.browser ? { ssh_public_key: form.ssh_public_key } : {}),
+        ...(form.target_type === "ssh" && !form.browser && form.ssh_public_key ? { ssh_public_key: form.ssh_public_key } : {}),
       };
       if (!pamExact) setPAMBrowser(form.browser && PAM_BROWSER_TYPES.has(form.target_type));
       setPAMExact(input);
-      setPAMPending(await api.requestPAMSession(input, `pam-request-${requestID}`));
+      sentRequestID = input.request_id;
+      const pending = await api.requestPAMSession(input, `pam-request-${requestID}`);
+      void queryClient.invalidateQueries({ queryKey: OWN_REQUESTS_KEY });
+      if (epoch === pamDialogEpoch.current) setPAMPending(pending);
     } catch (err) {
+      if (epoch !== pamDialogEpoch.current) return;
       if (err instanceof ReauthenticationRequiredError) {
         setPAMReauth(err.maxAgeSeconds);
+      } else if (answerLost(err)) {
+        await recoverLostRequest(sentRequestID, err, epoch);
       } else {
         setPAMFormError(accessProblemMessage(err, t("admin.access.sessionOpenFailed")));
       }
     } finally {
-      setPAMBusy(false);
+      if (epoch === pamDialogEpoch.current) setPAMBusy(false);
     }
+  }
+
+  // A request the server recorded can still look failed to the browser: the
+  // answer was lost or the server was slow. Before offering a retry, ask the
+  // server whether the request exists, and continue with it if it does.
+  async function recoverLostRequest(requestID: string, cause: unknown, epoch: number) {
+    try {
+      const page = await api.pamOwnRequests({ limit: 20 });
+      const found = page.items.find((item) => item.request_id === requestID && item.status !== "superseded" && item.status !== "withdrawn");
+      if (found) {
+        setPAMPending(approvalFromOwnRequest(found, user?.subject ?? ""));
+        setPAMFormError(null);
+        void queryClient.invalidateQueries({ queryKey: OWN_REQUESTS_KEY });
+        return;
+      }
+      setPAMFormError(accessProblemMessage(cause, t("admin.access.sessionOpenFailed")));
+    } catch {
+      if (epoch === pamDialogEpoch.current) setPAMFormError(t("admin.access.myRequests.lookupFailed"));
+    }
+  }
+
+  // An approved request is activated from the list of one's own requests.
+  // The dialog continues the same path: the exact request, its approval and,
+  // where the server asks for one, a fresh sign-in.
+  function resumeOwnRequest(row: PAMOwnRequest, activation: OwnRequestActivation) {
+    const exact: PAMSessionRequest = {
+      request_id: row.request_id,
+      method: "browser_session",
+      payload_base64: "",
+      role: row.role,
+      target_id: row.target_id,
+      target_type: row.target_type as PAMSessionRequest["target_type"],
+      ...(row.reason ? { reason: row.reason } : {}),
+      ...(row.ttl_seconds ? { ttl_seconds: row.ttl_seconds } : {}),
+      ...(row.target_type === "ssh" && row.ssh_principal ? { ssh_principal: row.ssh_principal } : {}),
+      ...(row.target_type === "ssh" && activation.sshPublicKey ? { ssh_public_key: activation.sshPublicKey } : {}),
+    };
+    pamDialogEpoch.current++;
+    setPAMRequestID(row.request_id);
+    setPAMExact(exact);
+    setPAMBrowser(!!activation.browser);
+    setPAMPending(approvalFromOwnRequest(row, user?.subject ?? ""));
+    setPAMCreated(null);
+    setPAMFormError(null);
+    setPAMReauth(null);
+    setPAMFormOpen(true);
   }
 
   // A258: a named responder opens a session at once, without review; every
@@ -575,6 +969,7 @@ export function AdminAccess() {
       setPAMFormError(t("admin.access.emergency.noBrowser"));
       return;
     }
+    const epoch = pamDialogEpoch.current;
     setPAMBusy(true);
     setPAMFormError(null);
     setPAMReauth(null);
@@ -594,18 +989,19 @@ export function AdminAccess() {
         emergencyKey.current,
       );
       emergencyKey.current = crypto.randomUUID();
-      setPAMCreated(created);
-      setPAMRows((current) => [created, ...(current ?? []).filter((item) => item.id !== created.id)]);
+      if (recordPAMActivation(created, epoch)) setPAMCreated(created);
     } catch (err) {
+      if (epoch !== pamDialogEpoch.current) return;
       if (err instanceof ReauthenticationRequiredError) setPAMReauth(err.maxAgeSeconds);
       else setPAMFormError(accessProblemMessage(err, t("admin.access.sessionOpenFailed")));
     } finally {
-      setPAMBusy(false);
+      if (epoch === pamDialogEpoch.current) setPAMBusy(false);
     }
   }
 
   async function activatePrivilegedSession() {
     if (!pamPending || !pamExact) return;
+    const epoch = pamDialogEpoch.current;
     setPAMBusy(true);
     setPAMFormError(null);
     setPAMReauth(null);
@@ -619,14 +1015,16 @@ export function AdminAccess() {
         },
         `pam-activate-${pamExact.request_id}`,
       );
-      setPAMCreated(created);
-      setPAMRows((current) => [created, ...(current ?? []).filter((item) => item.id !== created.id)]);
+      void queryClient.invalidateQueries({ queryKey: OWN_REQUESTS_KEY });
+      if (!recordPAMActivation(created, epoch)) return;
+      setPAMCreated(pamBrowser ? sessionSummary(created) : created);
       setPAMExact(null);
     } catch (err) {
+      if (epoch !== pamDialogEpoch.current) return;
       if (err instanceof ReauthenticationRequiredError) setPAMReauth(err.maxAgeSeconds);
       else setPAMFormError(accessProblemMessage(err, t("admin.access.sessionOpenFailed")));
     } finally {
-      setPAMBusy(false);
+      if (epoch === pamDialogEpoch.current) setPAMBusy(false);
     }
   }
 
@@ -639,17 +1037,137 @@ export function AdminAccess() {
     }
   }
 
-  return (
-    <section aria-labelledby="admin-access-heading" className="grid gap-4">
-      <PageHeader
-        titleId="admin-access-heading"
-        title={t("platform.tabs.access")}
-        description={t("admin.access.description")}
-        technicalDetails={t("admin.access.technical")}
-        actions={<AdminHeaderActions />}
-      />
-      {linkedSessionError ? <ErrorState title={t("admin.access.linkedSessionUnavailable")}>{linkedSessionError}</ErrorState> : null}
+  const privilegedContent = (
+    <div ref={privilegedSection} className="grid gap-5">
+      {sessionDetailsLoading ? <LoadingState>{t("admin.access.sessionsLoading")}</LoadingState> : null}
+      {sessionDetailsLoaded ? (
+        <>
+          <section aria-labelledby="privileged-sessions-heading" className="grid gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 id="privileged-sessions-heading" tabIndex={-1} className="text-body font-semibold">
+                {t("admin.access.privilegedSessions")}
+              </h3>
+              {pamRows && canRequestSession ? (
+                <Button ref={pamTriggerRef} type="button" size="sm" variant="outline" onClick={() => setPAMFormOpen(true)}>
+                  <KeyRound className="h-4 w-4" aria-hidden="true" />
+                  {t("admin.access.openSession")}
+                </Button>
+              ) : null}
+            </div>
+            {pamRows && !canRequestSession ? <p className="text-sm text-muted-foreground">{t("admin.access.pamReadOnly")}</p> : null}
+            {pamRows?.length ? (
+              <DataGrid
+                ariaLabel={t("admin.access.privilegedSessions")}
+                rows={pamRows}
+                columns={pamColumns}
+                getRowId={(session) => session.id}
+                onRowOpen={(session) => setPAMDetail(session)}
+                rowActionLabel={() => t("admin.access.details")}
+                pagination={
+                  pamCursor ? (
+                    <Button type="button" size="sm" variant="outline" disabled={pamLoadingMore} onClick={() => void loadMorePAMSessions()}>
+                      {pamLoadingMore ? translateNow("source.loading.more.sessions.25d47273c8") : translateNow("source.load.more.sessions.e04b242241")}
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ) : null}
+            {pamRows && pamRows.length === 0 ? <UnavailableState title={t("admin.access.noSessions")} /> : null}
+            {pamUnavailable ? (
+              <UnavailableState title={t("admin.access.pamUnavailableTitle")}>
+                {pamUnavailable === "disabled" ? (
+                  <div className="grid gap-2 text-left">
+                    <p>{t("admin.access.pamUnavailableBody")}</p>
+                    <p>{t("admin.access.pamSetup")}</p>
+                    <pre className="whitespace-pre-wrap break-words rounded-control bg-muted p-2 text-xs">
+                      <code>{JSON.stringify({ pam: { enabled: true, allow_empty_targets: true, required_approvals: 2 } }, null, 2)}</code>
+                    </pre>
+                    <p>{t("admin.access.pamValidate")}</p>
+                    <pre className="whitespace-pre-wrap break-words rounded-control bg-muted p-2 text-xs">
+                      <code>{"TRSTCTL_CONFIG_FILE=/etc/trstctl/config.json trstctl --check-config"}</code>
+                    </pre>
+                    <p>{t("admin.access.pamRestart")}</p>
+                  </div>
+                ) : (
+                  <p>{t(pamUnavailable === "page" ? "admin.access.pamPageError" : "admin.access.pamReadFailure")}</p>
+                )}
+                {pamUnavailable !== "page" ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="mt-2"
+                    disabled={sessionDetailsLoading}
+                    onClick={() => void loadSessionDetails(true)}
+                  >
+                    {t("admin.access.pamReload")}
+                  </Button>
+                ) : null}
+              </UnavailableState>
+            ) : null}
+          </section>
+          {pamRows && canRequestSession ? <PAMOwnRequestsPanel onActivate={resumeOwnRequest} /> : null}
+          {pamRows ? (
+            <>
+              {/* CR-001: a rule approves in reviewers' place, so changing one needs access:approve as well as access:write. */}
+              <PAMAutoApprovalPanel
+                canManage={
+                  !!user?.permissions?.includes("*") || (!!user?.permissions?.includes("access:write") && !!user?.permissions?.includes("access:approve"))
+                }
+              />
+              <PAMTemplatesPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
+              <PAMFoldersPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
+              <PAMGatewayPoolsPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
+              <PAMTargetsPanel
+                canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")}
+                canReadProviders={providerAccess === "available"}
+                canReadOwners={hasPermission(user, "owners:read")}
+                canAssignOwner={hasPermission(user, "owners:write")}
+              />
+            </>
+          ) : null}
+          {pamRows ? (
+            <PAMDiscoveryPanel
+              providerAccess={providerAccess}
+              canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")}
+            />
+          ) : null}
+          {pamRows ? (
+            <PAMCheckoutPanel
+              subject={user?.subject ?? ""}
+              canRequest={canRequestSession}
+              canCheckInAny={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:write")}
+            />
+          ) : null}
+          {pamRows ? (
+            <PAMEmergencyRespondersPanel
+              canManage={
+                !!user?.permissions?.includes("*") ||
+                ["access:write", "access:approve", "access:targets.write"].every((permission) => user?.permissions?.includes(permission))
+              }
+            />
+          ) : null}
+          {pamRows ? (
+            <PAMBreakGlassPanel
+              subject={user?.subject ?? ""}
+              canRelease={canRequestSession}
+              canReview={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:approve")}
+            />
+          ) : null}
+          {pamRows ? <PAMSignInsPanel /> : null}
+          {pamRows ? (
+            <PAMAccountFlagsPanel canAct={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
+          ) : null}
+          {pamRows && user?.permissions?.some((permission) => permission === "*" || permission === "recordings:read") ? (
+            <PaidPanel place="access.recordingSearch" props={{}} />
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  );
 
+  const peopleContent = (
+    <>
       <section aria-labelledby="access-overview-heading" className="ui-panel grid gap-4 p-comfortable">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-3xl">
@@ -657,12 +1175,22 @@ export function AdminAccess() {
             <h2 id="access-overview-heading" className="mt-1 text-title font-semibold">
               {t("admin.access.overviewTitle")}
             </h2>
-            <p className="mt-2 text-sm text-muted-foreground">{t("admin.access.overviewBody")}</p>
+            <p className="mt-2 text-sm text-muted-foreground">
+              {t(
+                membershipPermissions === null
+                  ? "admin.access.membershipUnknown"
+                  : canManageMembers
+                    ? "admin.access.overviewBody"
+                    : "admin.access.membershipReadOnly",
+              )}
+            </p>
           </div>
-          <Button ref={addPersonTriggerRef} type="button" onClick={openAddPersonDialog}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            {t("admin.access.addPerson")}
-          </Button>
+          {canManageMembers ? (
+            <Button ref={addPersonTriggerRef} type="button" onClick={startAddPerson} disabled={checkingMembership}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              {t("admin.access.addPerson")}
+            </Button>
+          ) : null}
         </div>
 
         {overviewLoading ? <LoadingState>{t("admin.access.loadingOverview")}</LoadingState> : null}
@@ -678,9 +1206,13 @@ export function AdminAccess() {
           <dl className="grid gap-3 sm:grid-cols-3">
             <OverviewFact
               icon={<Users className="h-4 w-4" aria-hidden="true" />}
-              label={t("admin.access.people")}
-              value={<Num>{members.length}</Num>}
-              detail={t("admin.access.activePeople", { count: activeMembers.length })}
+              label={t(memberCursor || providerPeople.more ? "admin.access.loadedPeople" : "admin.access.people")}
+              value={<Num>{members.length + providerPeople.count}</Num>}
+              detail={
+                providerPeople.count > 0
+                  ? t("admin.access.peopleSources", { members: activeMembers.length, provider: providerPeople.count })
+                  : t("admin.access.activePeople", { count: activeMembers.length })
+              }
             />
             <OverviewFact
               icon={<ShieldCheck className="h-4 w-4" aria-hidden="true" />}
@@ -701,14 +1233,14 @@ export function AdminAccess() {
             />
           </dl>
         ) : null}
-        {!overviewLoading && !overviewError && members.length === 0 ? <UnavailableState title={t("admin.access.noPeople")} /> : null}
+        {!overviewLoading && !overviewError && members.length + providerPeople.count === 0 ? <UnavailableState title={t("admin.access.noPeople")} /> : null}
         {notice ? (
           <p role="status" className="rounded-control border border-status-success/30 bg-status-success/10 px-3 py-2 text-sm text-status-success">
             {notice}
           </p>
         ) : null}
         <div>
-          <Button type="button" size="sm" variant="ghost" onClick={() => void loadOverview()} disabled={overviewLoading}>
+          <Button type="button" size="sm" variant="ghost" onClick={() => void refreshAccess()} disabled={overviewLoading || checkingMembership}>
             <RefreshCw className={`h-4 w-4 ${overviewLoading ? "animate-spin" : ""}`} aria-hidden="true" />
             {t("admin.access.refresh")}
           </Button>
@@ -716,8 +1248,11 @@ export function AdminAccess() {
       </section>
 
       <div className="grid gap-3">
-        {user?.can_invite_administrator && <AdministratorInvitation />}
-        <AccessDisclosure title={t("admin.access.ssoSummary")} description={t("admin.access.ssoBody")} onToggle={loadSSOWhenOpened}>
+        <AccessDisclosure
+          title={t("admin.access.ssoSummary")}
+          description={t(canManageMembers ? "admin.access.ssoBody" : "admin.access.ssoReadOnly")}
+          onToggle={loadSSOWhenOpened}
+        >
           {user?.subject ? (
             <div className="rounded-control border border-border bg-background p-3 text-sm">
               <p className="font-medium">{t("admin.access.exactSignInSubject")}</p>
@@ -766,6 +1301,9 @@ export function AdminAccess() {
             </div>
           ) : null}
 
+          {rosterShown ? <TenantSignInPanel roles={roleRows.map((role) => role.name)} /> : null}
+          {rosterShown ? <SignInChecksPanel canManage={hasPermission(user, "access:write")} formatPolicy={formatPolicy} /> : null}
+
           <section aria-labelledby="role-catalog-heading" className="grid gap-2">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 id="role-catalog-heading" className="text-body font-semibold">
@@ -780,6 +1318,7 @@ export function AdminAccess() {
                   onClick={() => {
                     setRoleNotice(null);
                     setRoleError(null);
+                    setEditingRole(undefined);
                     setCustomRoleOpen(true);
                   }}
                 >
@@ -839,9 +1378,36 @@ export function AdminAccess() {
                       </td>
                       <td>
                         {role.custom && canWriteAccess ? (
-                          <Button type="button" size="sm" variant="ghost" onClick={() => void deleteCustomRole(role.name)}>
-                            {t("admin.access.deleteCustomRole", { name: role.name })}
-                          </Button>
+                          <div className="grid justify-items-start gap-1">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setRoleNotice(null);
+                                setRoleError(null);
+                                setEditingRole(role);
+                                setCustomRoleOpen(true);
+                              }}
+                            >
+                              {t("admin.access.changeCustomRole", { name: role.name })}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              disabled={(role.holders ?? 0) > 0}
+                              aria-describedby={(role.holders ?? 0) > 0 ? `role-held-${role.name}` : undefined}
+                              onClick={() => void deleteCustomRole(role.name)}
+                            >
+                              {t("admin.access.deleteCustomRole", { name: role.name })}
+                            </Button>
+                            {(role.holders ?? 0) > 0 ? (
+                              <p id={`role-held-${role.name}`} className="max-w-56 text-caption text-muted-foreground">
+                                {t("admin.access.deleteHeld", { count: String(role.holders) })}
+                              </p>
+                            ) : null}
+                          </div>
                         ) : null}
                       </td>
                     </tr>
@@ -856,18 +1422,48 @@ export function AdminAccess() {
               <h3 id="member-roster-heading" className="text-body font-semibold">
                 {t("admin.access.memberRoster")}
               </h3>
-              <Button
-                ref={offboardTriggerRef}
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setOffboardOpen(true)}
-                disabled={activeMembers.length === 0}
-              >
-                <UserMinus className="h-4 w-4" aria-hidden="true" />
-                {t("admin.access.offboardPerson")}
-              </Button>
+              {canManageMembers ? (
+                <Button
+                  ref={offboardTriggerRef}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setOffboardOpen(true)}
+                  disabled={checkingMembership || permittedToOffboard.length === 0}
+                >
+                  <UserMinus className="h-4 w-4" aria-hidden="true" />
+                  {t("admin.access.offboardPerson")}
+                </Button>
+              ) : null}
             </div>
+            {rosterShown ? (
+              <>
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="grid min-w-0 flex-1 gap-1 text-sm">
+                    {t("admin.access.searchPeople")}
+                    <Input type="search" value={memberSearch} onChange={(event) => setMemberSearch(event.target.value)} aria-describedby="member-search-help" />
+                  </label>
+                  {memberCursor && moreMembersError !== "invalid" ? (
+                    <Button type="button" size="sm" variant="outline" onClick={() => void loadMoreMembers()} disabled={moreMembersBusy || overviewLoading}>
+                      {t(moreMembersBusy ? "admin.access.loadingPeople" : "admin.access.morePeople")}
+                    </Button>
+                  ) : null}
+                </div>
+                <p id="member-search-help" className="text-sm text-muted-foreground">
+                  {t("admin.access.searchPeopleHint")} {memberCursor ? t("admin.access.peopleLimited") : null}
+                </p>
+                {moreMembersError ? (
+                  <p className="text-sm text-status-danger" role="alert">
+                    {t(moreMembersError === "invalid" ? "admin.access.rosterUnverified" : "admin.access.moreFailed")}
+                  </p>
+                ) : null}
+                {memberSearch.trim() && !visibleMembers.length && !moreMembersError && !overviewLoading && !overviewError ? (
+                  <p role="status" className="text-sm">
+                    {t(memberCursor ? "admin.access.noneLoaded" : "admin.access.noResults")}
+                  </p>
+                ) : null}
+              </>
+            ) : null}
             {/* A named horizontal overflow region needs a keyboard entry point; axe enforces this behavior. */}
             <div
               role="region"
@@ -887,11 +1483,14 @@ export function AdminAccess() {
                   </tr>
                 </thead>
                 <tbody>
-                  {members.map((member) => (
+                  {visibleMembers.map((member) => (
                     <tr key={member.subject} className="align-top">
                       <td>
                         <span className="font-medium">{member.display_name || member.subject}</span>
                         {member.display_name ? <span className="mt-1 block break-all font-mono text-xs text-muted-foreground">{member.subject}</span> : null}
+                        {member.email && member.email !== member.subject ? (
+                          <span className="mt-1 block break-all text-xs text-muted-foreground">{member.email}</span>
+                        ) : null}
                       </td>
                       <td className="font-mono text-xs">{(member.roles ?? []).join(", ") || "—"}</td>
                       <td>{member.status}</td>
@@ -914,12 +1513,13 @@ export function AdminAccess() {
                         )}
                       </td>
                       <td>
-                        {member.status === "active" && member.source !== "scim" && member.subject !== user?.subject ? (
+                        {canManageMembers && member.status === "active" && member.source !== "scim" && holdsExistingRoles(member) ? (
                           <Button
                             type="button"
                             size="sm"
                             variant="outline"
                             aria-label={t("admin.access.editRolesFor", { subject: member.subject })}
+                            disabled={checkingMembership}
                             onClick={(event) => openEditMemberDialog(member, event.currentTarget)}
                           >
                             <Pencil className="h-4 w-4" aria-hidden="true" />
@@ -928,16 +1528,36 @@ export function AdminAccess() {
                         ) : member.source === "scim" ? (
                           <span className="text-xs text-muted-foreground">{t("admin.access.scimRolesAtIdP")}</span>
                         ) : null}
+                        {member.subject === user?.subject && member.status === "active" && member.source !== "scim" ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={(event) => {
+                              ownProfileTriggerRef.current = event.currentTarget;
+                              setOwnProfileOpen(true);
+                            }}
+                          >
+                            <Pencil className="h-4 w-4" aria-hidden="true" />
+                            {t("admin.access.ownProfile.button")}
+                          </Button>
+                        ) : null}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            <SSOPeoplePanel canManage={canWriteAccess} formatPolicy={formatPolicy} onChanged={() => void loadOverview()} />
           </section>
         </AccessDisclosure>
 
-        <AccessDisclosure title={t("admin.access.sessionsSummary")} description={t("admin.access.sessionsBody")} onToggle={loadSessionsWhenOpened}>
+        <AccessDisclosure
+          elementRef={sessionSection}
+          title={t("admin.access.keysSummary")}
+          description={t("admin.access.keysBody")}
+          onToggle={loadSessionsWhenOpened}
+        >
           {sessionDetailsLoading ? <LoadingState>{t("admin.access.sessionsLoading")}</LoadingState> : null}
           {sessionDetailsError ? (
             <ErrorState title={t("admin.access.sessionsFailed")}>
@@ -954,134 +1574,36 @@ export function AdminAccess() {
                   <h3 id="access-keys-heading" className="text-body font-semibold">
                     {t("admin.access.accessKeys")}
                   </h3>
-                  <Button ref={accessKeyTriggerRef} type="button" size="sm" variant="outline" onClick={() => setAccessKeyOpen(true)}>
-                    <KeyRound className="h-4 w-4" aria-hidden="true" />
-                    {t("admin.access.createAccessKey")}
-                  </Button>
+                  {canWriteAccess ? (
+                    <Button ref={accessKeyTriggerRef} type="button" size="sm" variant="outline" onClick={() => setAccessKeyOpen(true)}>
+                      <KeyRound className="h-4 w-4" aria-hidden="true" />
+                      {t("admin.access.createAccessKey")}
+                    </Button>
+                  ) : null}
                 </div>
-                {tokens.length ? (
-                  <>
-                    {/* A named horizontal overflow region needs a keyboard entry point; axe enforces this behavior. */}
-                    <div
-                      role="region"
-                      aria-label={t("admin.access.accessKeysRegion")}
-                      tabIndex={0}
-                      className="max-w-full overflow-x-auto rounded-panel border border-border focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <table className="ui-table min-w-3xl">
-                        <thead>
-                          <tr>
-                            <th scope="col">{t("admin.access.keyId")}</th>
-                            <th scope="col">{translateNow("source.subject.6897128384")}</th>
-                            <th scope="col">{t("admin.access.keyMinter")}</th>
-                            <th scope="col">{translateNow("source.scopes.0d5644ff52")}</th>
-                            <th scope="col">{translateNow("source.status.920e413c7d")}</th>
-                            <th scope="col">{translateNow("source.created.d70b9e24bc")}</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {tokens.map((token) => (
-                            <tr key={token.id} className="align-top">
-                              <td className="font-mono text-xs">{token.id}</td>
-                              <td>{token.subject}</td>
-                              <td>{token.minted_by || "—"}</td>
-                              <td className="font-mono text-xs">{token.scopes.join(", ")}</td>
-                              <td>{token.revoked_at ? translateNow("source.revoked.4bb47f186d") : translateNow("source.active.9687961165")}</td>
-                              <td>{formatOptionalDate(token.created_at, formatPolicy)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </>
+                {tokens.items.length ? (
+                  <AccessKeyLedger
+                    key={JSON.stringify([user?.tenant_id, user?.subject])}
+                    admin
+                    page={tokens}
+                    renderRegion={(table) => (
+                      <div
+                        role="region"
+                        aria-label={t("admin.access.accessKeysRegion")}
+                        tabIndex={0}
+                        className="max-w-full overflow-x-auto rounded-panel border border-border focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {table}
+                      </div>
+                    )}
+                    canRevoke={canWriteAccess}
+                    onRefresh={setTokens}
+                    onAccepted={(id) => setRevealedToken((old) => (old?.id === id ? null : old))}
+                  />
                 ) : (
                   <UnavailableState title={t("admin.access.noAccessKeys")} />
                 )}
               </section>
-
-              <section aria-labelledby="privileged-sessions-heading" className="grid gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h3 id="privileged-sessions-heading" className="text-body font-semibold">
-                    {t("admin.access.privilegedSessions")}
-                  </h3>
-                  {pamRows ? (
-                    <Button ref={pamTriggerRef} type="button" size="sm" variant="outline" onClick={() => setPAMFormOpen(true)}>
-                      <KeyRound className="h-4 w-4" aria-hidden="true" />
-                      {t("admin.access.openSession")}
-                    </Button>
-                  ) : null}
-                </div>
-                {pamRows?.length ? (
-                  <DataGrid
-                    ariaLabel={t("admin.access.privilegedSessions")}
-                    rows={pamRows}
-                    columns={pamColumns}
-                    getRowId={(session) => session.id}
-                    onRowOpen={(session) => setPAMDetail(session)}
-                    rowActionLabel={() => t("admin.access.details")}
-                    pagination={
-                      pamCursor ? (
-                        <Button type="button" size="sm" variant="outline" disabled={pamLoadingMore} onClick={() => void loadMorePAMSessions()}>
-                          {pamLoadingMore ? translateNow("source.loading.more.sessions.25d47273c8") : translateNow("source.load.more.sessions.e04b242241")}
-                        </Button>
-                      ) : undefined
-                    }
-                  />
-                ) : null}
-                {pamRows && pamRows.length === 0 ? <UnavailableState title={t("admin.access.noSessions")} /> : null}
-                {pamUnavailable ? (
-                  <UnavailableState title={t("admin.access.pamUnavailableTitle")}>
-                    <p>{t("admin.access.pamUnavailableBody")}</p>
-                    {pamUnavailable === t("admin.access.pamUnavailableTitle") ? null : <p className="mt-1">{pamUnavailable}</p>}
-                  </UnavailableState>
-                ) : null}
-              </section>
-              {pamRows ? (
-                <>
-                  {/* CR-001: a rule approves in reviewers' place, so changing one needs access:approve as well as access:write. */}
-                  <PAMAutoApprovalPanel
-                    canManage={
-                      !!user?.permissions?.includes("*") || (!!user?.permissions?.includes("access:write") && !!user?.permissions?.includes("access:approve"))
-                    }
-                  />
-                  <PAMFoldersPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
-                  <PAMGatewayPoolsPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
-                  <PAMTargetsPanel
-                    canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")}
-                    canAssignOwner={!!user?.permissions?.some((permission) => permission === "*" || permission === "owners:write")}
-                  />
-                </>
-              ) : null}
-              {pamRows ? (
-                <PAMDiscoveryPanel canManage={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
-              ) : null}
-              {pamRows ? (
-                <PAMCheckoutPanel
-                  subject={user?.subject ?? ""}
-                  canRequest={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:sessions.open")}
-                  canCheckInAny={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:write")}
-                />
-              ) : null}
-              {pamRows ? (
-                <PAMEmergencyRespondersPanel
-                  canManage={
-                    !!user?.permissions?.includes("*") ||
-                    ["access:write", "access:approve", "access:targets.write"].every((permission) => user?.permissions?.includes(permission))
-                  }
-                />
-              ) : null}
-              {pamRows ? (
-                <PAMBreakGlassPanel
-                  subject={user?.subject ?? ""}
-                  canRelease={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:sessions.open")}
-                  canReview={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:approve")}
-                />
-              ) : null}
-              {pamRows ? <PAMSignInsPanel /> : null}
-              {pamRows ? (
-                <PAMAccountFlagsPanel canAct={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:targets.write")} />
-              ) : null}
-              {pamRows && user?.permissions?.some((permission) => permission === "*" || permission === "recordings:read") ? <PAMRecordingSearchPanel /> : null}
             </div>
           ) : null}
         </AccessDisclosure>
@@ -1105,10 +1627,25 @@ export function AdminAccess() {
           </div>
         </AccessDisclosure>
       </div>
+    </>
+  );
+
+  return (
+    <section aria-labelledby="admin-access-heading" className="grid gap-4">
+      <PageHeader
+        titleId="admin-access-heading"
+        title={t(privileged ? "nav.item.privilegedAccess" : "platform.tabs.access")}
+        description={t(privileged ? "admin.privileged.description" : "admin.access.description")}
+        technicalDetails={privileged ? undefined : t("admin.access.technical")}
+        actions={<AdminHeaderActions />}
+      />
+      {linkedSessionError ? <ErrorState title={t("admin.access.linkedSessionUnavailable")}>{linkedSessionError}</ErrorState> : null}
+      {privileged ? privilegedContent : peopleContent}
 
       {customRoleOpen ? (
         <CustomRoleDialog
           roles={roleRows}
+          editing={editingRole}
           returnFocusRef={customRoleTriggerRef}
           onClose={() => setCustomRoleOpen(false)}
           onDefined={(role) => {
@@ -1118,7 +1655,78 @@ export function AdminAccess() {
           }}
         />
       ) : null}
-      {addPersonOpen ? (
+      {addPersonWay === "ask" ? (
+        <Dialog
+          open
+          onClose={() => setAddPersonWay(null)}
+          titleId="add-person-way-heading"
+          returnFocusRef={addPersonTriggerRef}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          overlayClassName="absolute inset-0 bg-black/55"
+          panelClassName="relative max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto rounded-panel border border-border bg-card shadow-elevation2"
+        >
+          <header className="border-b border-border px-5 py-4">
+            <h2 id="add-person-way-heading" className="text-title font-semibold">
+              {t("admin.access.addPerson")}
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">{t("admin.access.wayQuestion")}</p>
+          </header>
+          <div className="grid gap-3 p-5">
+            <Button type="button" variant="outline" className="h-auto justify-start whitespace-normal py-3 text-left" onClick={() => setAddPersonWay("invite")}>
+              <span className="grid gap-1">
+                <span className="font-medium">{t("admin.access.wayInvite")}</span>
+                <span className="text-xs font-normal text-muted-foreground">{t("admin.access.wayInviteHelp")}</span>
+              </span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-auto justify-start whitespace-normal py-3 text-left"
+              onClick={() => {
+                setAddPersonWay(null);
+                openAddPersonDialog();
+              }}
+            >
+              <span className="grid gap-1">
+                <span className="font-medium">{t("admin.access.wayProvider")}</span>
+                <span className="text-xs font-normal text-muted-foreground">{t("admin.access.wayProviderHelp")}</span>
+              </span>
+            </Button>
+          </div>
+        </Dialog>
+      ) : null}
+      {addPersonWay === "invite" ? (
+        <Dialog
+          open
+          onClose={() => {
+            if (!inviteShown) setAddPersonWay(null);
+          }}
+          closeOnBackdropClick={false}
+          titleId="invite-person-heading"
+          returnFocusRef={addPersonTriggerRef}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          overlayClassName="absolute inset-0 bg-black/55"
+          panelClassName="relative max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto rounded-panel border border-border bg-card shadow-elevation2"
+        >
+          <header className="border-b border-border px-5 py-4">
+            <h2 id="invite-person-heading" className="text-title font-semibold">
+              {t("admin.access.addPerson")}
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">{t("admin.access.wayInviteHelp")}</p>
+          </header>
+          <div className="p-5">
+            <AdministratorInvitation
+              open
+              onIssued={() => setInviteShown(true)}
+              onClose={() => {
+                setInviteShown(false);
+                setAddPersonWay(null);
+              }}
+            />
+          </div>
+        </Dialog>
+      ) : null}
+      {canManageMembers && addPersonOpen ? (
         <Dialog
           open
           onClose={closeAddPersonDialog}
@@ -1139,8 +1747,8 @@ export function AdminAccess() {
           </header>
           <form onSubmit={(event) => void onboardMember(event)} className="grid gap-3 p-5">
             {memberFormError ? (
-              <ErrorState title={t("admin.access.loadFailed")}>
-                <ProblemDetail message={memberFormError} fallback={t("admin.access.loadFailed")} />
+              <ErrorState title={t("admin.access.changeFailed")}>
+                <ProblemDetail message={memberFormError} fallback={t("admin.access.changeFailed")} />
               </ErrorState>
             ) : null}
             <FormField label={translateNow("source.subject.6897128384")}>
@@ -1152,12 +1760,20 @@ export function AdminAccess() {
             <FormField label={translateNow("source.email.969ccbd3cf")}>
               <Input type="email" value={memberEmail} onChange={(event) => setMemberEmail(event.target.value)} />
             </FormField>
+            <FormField label={t("governance.role.reason")}>
+              <Input value={memberReason} onChange={(event) => setMemberReason(event.target.value)} />
+            </FormField>
             <fieldset className="grid gap-2 rounded-control border border-border p-3">
               <legend className="px-1 text-sm font-medium text-foreground">{translateNow("source.roles.c253370554")}</legend>
               <p className="text-xs text-foreground">{t("admin.access.rolesHint")}</p>
-              {roleRows.length ? (
+              {memberBlocked ? (
+                <p role="status" className="text-sm">
+                  {t("admin.access.targetBlocked")}
+                </p>
+              ) : null}
+              {assignableRoles.length ? (
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {roleRows.map((role) => (
+                  {assignableRoles.map((role) => (
                     <label key={role.name} className="flex items-center gap-2 rounded-control border border-border bg-background px-3 py-2 text-sm">
                       <Checkbox
                         checked={memberRoles.includes(role.name)}
@@ -1175,6 +1791,9 @@ export function AdminAccess() {
                 </p>
               )}
             </fieldset>
+            {editingMember ? (
+              <MemberRoleSummary catalog={roleRows} subject={editingMember.subject} before={editingMember.roles ?? []} after={memberRoles} />
+            ) : null}
             {editingMember ? (
               <section
                 aria-label={t("admin.access.memberKeysHeading", { subject: editingMember.subject })}
@@ -1201,6 +1820,7 @@ export function AdminAccess() {
                       <li key={token.id} className="break-all rounded-control border border-border p-2">
                         <span className="font-mono">{token.id}</span>
                         <span className="block">{token.scopes.join(", ")}</span>
+                        <KeyStanding effective={token.effective_scopes} rests={token.rests_because} />
                         <span className="block">
                           {t("admin.access.expires")}: {formatOptionalDate(token.expires_at, formatPolicy)}
                         </span>
@@ -1219,7 +1839,7 @@ export function AdminAccess() {
               <Button type="button" variant="ghost" onClick={closeAddPersonDialog}>
                 {translateNow("source.cancel.19766ed6cc")}
               </Button>
-              <Button type="submit" disabled={busy || !memberSubject.trim() || memberRoles.length === 0}>
+              <Button type="submit" disabled={busy || !canSaveMember}>
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
                 {t(editingMember ? "admin.access.saveRoles" : "admin.access.addPerson")}
               </Button>
@@ -1228,10 +1848,10 @@ export function AdminAccess() {
         </Dialog>
       ) : null}
 
-      {accessKeyOpen ? (
+      {accessKeyOpen && canWriteAccess ? (
         <Dialog
           open
-          onClose={closeAccessKeyDialog}
+          onClose={requestAccessKeyClose}
           titleId="create-key-heading"
           descriptionId="create-key-description"
           returnFocusRef={accessKeyTriggerRef}
@@ -1252,9 +1872,26 @@ export function AdminAccess() {
               <p role="status" className="font-medium">
                 {t("admin.access.revealOnce")}
               </p>
-              <code className="break-all rounded-control border border-status-warning/40 bg-status-warning/10 p-3 text-xs">{revealedToken}</code>
+              <p className="text-sm">
+                {t("admin.access.keyId")} <code className="break-all">{revealedToken.id}</code>
+              </p>
+              <SecretValue value={revealedToken.token} label={t("admin.access.createAccessKey")} />
+              {keySaveCheck ? (
+                <div role="alert" className="grid gap-2 rounded-control border border-status-warning/30 bg-status-warning/10 px-3 py-2 text-sm">
+                  <p className="font-medium">{t("admin.access.saveCheck.title")}</p>
+                  <p>{t("admin.access.saveCheck.keyBody")}</p>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <Button type="button" size="sm" variant="outline" onClick={() => setKeySaveCheck(false)}>
+                      {t("admin.access.saveCheck.back")}
+                    </Button>
+                    <Button type="button" size="sm" onClick={closeAccessKeyDialog}>
+                      {t("admin.access.saveCheck.saved")}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
               <div className="flex justify-end">
-                <Button type="button" variant="outline" onClick={closeAccessKeyDialog}>
+                <Button type="button" variant="outline" onClick={requestAccessKeyClose}>
                   {translateNow("source.close.7d9eb7acb1")}
                 </Button>
               </div>
@@ -1262,21 +1899,66 @@ export function AdminAccess() {
           ) : (
             <form onSubmit={(event) => void mintToken(event)} className="grid gap-3 p-5">
               {tokenFormError ? (
-                <ErrorState title={t("admin.access.sessionsFailed")}>
-                  <ProblemDetail message={tokenFormError} fallback={t("admin.access.sessionsFailed")} />
+                <ErrorState title={t("admin.access.createKeyFailed")}>
+                  <ProblemDetail message={tokenFormError} fallback={t("admin.access.createKeyFailed")} />
                 </ErrorState>
               ) : null}
-              <FormField label={translateNow("source.subject.6897128384")}>
-                <Input value={tokenSubject} readOnly required />
-              </FormField>
-              <FormField label={translateNow("source.scopes.0d5644ff52")}>
+              <label className="flex items-start gap-2 text-sm">
+                <Checkbox className="mt-0.5" checked={forAssistant} onChange={(event) => chooseAssistant(event.target.checked)} />
+                <span>{t("admin.access.keyForAssistant")}</span>
+              </label>
+              {forAssistant ? (
+                <>
+                  <FormField label={t("admin.access.assistantName")} hint={t("admin.access.assistantKeyLimits")}>
+                    <Input value={assistantName} onChange={(event) => setAssistantName(event.target.value)} required />
+                  </FormField>
+                  <FormField label={t("admin.access.assistantOwner")}>
+                    <Select value={assistantOwner} onChange={(event) => setAssistantOwner(event.target.value)}>
+                      <option value="">{t("admin.access.assistantOwnerSelf")}</option>
+                      {assistantOwners.map((owner) => (
+                        <option key={owner.id} value={owner.id}>
+                          {owner.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </FormField>
+                </>
+              ) : (
+                <FormField label={translateNow("source.subject.6897128384")}>
+                  <Input value={tokenSubject} readOnly required />
+                </FormField>
+              )}
+              <FormField
+                label={translateNow("source.scopes.0d5644ff52")}
+                hint={`${t("admin.access.keyScopesSeparate")} ${
+                  heldScopes?.includes("*")
+                    ? t("admin.access.keyScopesAny")
+                    : heldScopes
+                      ? t("admin.access.keyScopesHeld", { scopes: heldScopes.join(", ") })
+                      : ""
+                }`.trim()}
+              >
                 <Input value={tokenScopes} onChange={(event) => setTokenScopes(event.target.value)} required />
               </FormField>
+              {offeredScopes.length > 0 ? (
+                <AccessScopePicker typed={csvList(tokenScopes)} onChange={(scopes) => setTokenScopes(scopes.join(", "))} giveable={giveableTypes} />
+              ) : null}
+              {unknownTyped.length > 0 ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {t("admin.access.scopePicker.unknown", { scopes: unknownTyped.join(", ") })}
+                </p>
+              ) : null}
+              {notHeldTyped.length > 0 ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {t("admin.access.scopePicker.cannot", { scopes: notHeldTyped.join(", ") })}
+                </p>
+              ) : null}
+              {forAssistant ? null : <p className="text-sm text-muted-foreground">{t("admin.access.keyForOthers")}</p>}
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="ghost" onClick={closeAccessKeyDialog}>
                   {translateNow("source.cancel.19766ed6cc")}
                 </Button>
-                <Button type="submit" disabled={busy || !tokenSubject.trim()}>
+                <Button type="submit" disabled={busy || !(forAssistant ? assistantName : tokenSubject).trim() || unknownTyped.length > 0}>
                   {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <KeyRound className="h-4 w-4" aria-hidden="true" />}
                   {t("admin.access.createAccessKey")}
                 </Button>
@@ -1286,7 +1968,7 @@ export function AdminAccess() {
         </Dialog>
       ) : null}
 
-      {offboardOpen ? (
+      {canManageMembers && offboardOpen ? (
         <Dialog
           open
           role="alertdialog"
@@ -1309,21 +1991,32 @@ export function AdminAccess() {
           </header>
           <form onSubmit={(event) => void offboardMember(event)} className="grid gap-3 p-5">
             {offboardFormError ? (
-              <ErrorState title={t("admin.access.loadFailed")}>
-                <ProblemDetail message={offboardFormError} fallback={t("admin.access.loadFailed")} />
+              <ErrorState title={t("admin.access.changeFailed")}>
+                <ProblemDetail message={offboardFormError} fallback={t("admin.access.changeFailed")} />
               </ErrorState>
             ) : null}
             <FormField label={t("admin.access.person")}>
-              <Select value={offboardSubject} onChange={(event) => setOffboardSubject(event.target.value)} required>
+              <Select
+                value={offboardSubject}
+                onChange={(event) => {
+                  setOffboardSubject(event.target.value);
+                  setOffboardReason("");
+                  setOffboardFormError(null);
+                  setOffboardConfirmed(false);
+                }}
+                required
+              >
                 <option value="">{t("admin.access.person")}</option>
-                {activeMembers.map((member) => (
+                {permittedToOffboard.map((member) => (
                   <option key={member.subject} value={member.subject}>
-                    {member.display_name || member.email || member.subject}
+                    {member.display_name || member.email
+                      ? t("admin.access.personChoice", { name: member.display_name || member.email || "", subject: member.subject })
+                      : member.subject}
                   </option>
                 ))}
               </Select>
             </FormField>
-            {activeMembers.length === 0 ? <UnavailableState title={t("admin.access.noEligiblePeople")} /> : null}
+            {permittedToOffboard.length === 0 ? <UnavailableState title={t("admin.access.noEligiblePeople")} /> : null}
             <FormField label={translateNow("source.reason.f81ab834de")}>
               <Input value={offboardReason} onChange={(event) => setOffboardReason(event.target.value)} />
             </FormField>
@@ -1344,16 +2037,31 @@ export function AdminAccess() {
         </Dialog>
       ) : null}
 
+      {privileged ? null : <PersonalKeyRule />}
+
+      {ownProfileOpen && ownMember ? (
+        <OwnProfileDialog
+          member={ownMember}
+          returnFocusRef={ownProfileTriggerRef}
+          onClose={() => setOwnProfileOpen(false)}
+          onSaved={(saved) => {
+            setOwnProfileOpen(false);
+            setMembers((current) => current.map((item) => (item.subject === saved.subject ? { ...item, ...saved } : item)));
+            setNotice(t("admin.access.ownProfile.saved"));
+          }}
+        />
+      ) : null}
+
       {pamDetail ? (
         <PAMDetailDialog
           session={pamDetail}
           formatPolicy={formatPolicy}
-          canRevoke={!!user?.permissions?.some((permission) => permission === "*" || permission === "access:write")}
+          canRevoke={canWriteAccess || (canRequestSession && !!user?.subject && user.subject === pamDetail.requested_by)}
           onUpdate={updatePAMSession}
           onClose={closePAMDetail}
         />
       ) : null}
-      {pamFormOpen ? (
+      {pamFormOpen && canRequestSession ? (
         <PAMFormDialog
           locked={pamExact !== null}
           busy={pamBusy}
@@ -1361,12 +2069,14 @@ export function AdminAccess() {
           reauth={pamReauth}
           pending={pamPending}
           created={pamCreated}
+          onSessionUpdate={updatePAMSession}
+          canRead={hasPermission(user, "access:read")}
           browser={pamBrowser}
           copied={pamCopied}
           returnFocusRef={pamTriggerRef}
           onClose={closePAMDialog}
           onRequest={requestPrivilegedSession}
-          onEmergency={user?.permissions?.some((permission) => permission === "*" || permission === "access:sessions.open") ? openEmergencySession : undefined}
+          onEmergency={canRequestSession ? openEmergencySession : undefined}
           onRetry={() => requestPrivilegedSession(defaultPAMSessionForm)}
           onActivate={activatePrivilegedSession}
           onCopy={copyPAMSessionID}
@@ -1378,18 +2088,20 @@ export function AdminAccess() {
 }
 
 function AccessDisclosure({
+  elementRef,
   title,
   description,
   children,
   onToggle,
 }: {
+  elementRef?: React.RefObject<HTMLDetailsElement | null>;
   title: string;
   description: string;
   children: ReactNode;
   onToggle?: (event: SyntheticEvent<HTMLDetailsElement>) => void;
 }) {
   return (
-    <details className="group rounded-panel border border-border bg-card" onToggle={onToggle}>
+    <details ref={elementRef} className="group rounded-panel border border-border bg-card" onToggle={onToggle}>
       <summary className="flex cursor-pointer list-none items-start justify-between gap-4 p-comfortable marker:hidden">
         <span>
           <span className="block text-body font-semibold">{title}</span>
@@ -1415,6 +2127,27 @@ function OverviewFact({ icon, label, value, detail }: { icon?: ReactNode; label:
   );
 }
 
+// The scopes of a read-only key for an assistant, as `trstctl-cli ai questions` lists them.
+const assistantReadScopes = [
+  "certs:read",
+  "identities:read",
+  "owners:read",
+  "agents:read",
+  "issuers:read",
+  "lifecycle:read",
+  "discovery:read",
+  "notifications:read",
+  "audit:read",
+  "risk:read",
+  "nhi:read",
+  "graph:read",
+  "secrets:read",
+  "access:read",
+  "connectors:read",
+  "keys:read",
+  "profiles:read",
+];
+
 function FormField({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children: ReactNode }) {
   return (
     <label className="grid gap-1 text-sm">
@@ -1434,9 +2167,27 @@ function ProblemDetail({ message, fallback }: { message: string; fallback: strin
 // once none wait).
 function PAMRecordingRow({ sessionID }: { sessionID: string }) {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const canKeep = hasPermission(user, "recordings:export");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [holdError, setHoldError] = useState<string | null>(null);
   const recording = useApiQuery(["pam-recording", sessionID], () => api.pamRecording(sessionID), { retry: false, live: { intervalMs: 10_000 } });
   const rec = recording.data;
   if (!rec) return null;
+  async function change(action: () => Promise<unknown>) {
+    setBusy(true);
+    setHoldError(null);
+    try {
+      await action();
+      setReason("");
+      recording.refetch();
+    } catch (err) {
+      setHoldError(accessProblemMessage(err, t("admin.access.recordingHoldFailed")));
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <DetailRow term={t("admin.access.recording")}>
       {rec.status === "sealed" ? (
@@ -1454,6 +2205,42 @@ function PAMRecordingRow({ sessionID }: { sessionID: string }) {
       ) : (
         t("admin.access.recordingOpen", { chunks: rec.chunks })
       )}
+      {rec.legal_hold ? <p>{t("admin.access.recordingHeld", { reason: rec.legal_hold_reason ?? "" })}</p> : null}
+      {rec.status === "deleted" ? null : !canKeep ? (
+        <p className="text-muted-foreground">{t("admin.access.recordingHoldNoRight")}</p>
+      ) : rec.legal_hold ? (
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void change(() => releasePAMRecording(sessionID))}>
+          {t("admin.access.recordingRelease")}
+        </Button>
+      ) : (
+        <div className="mt-2 grid justify-items-start gap-1">
+          <label htmlFor="pam-hold-reason" className="font-medium">
+            {t("admin.access.recordingHoldReason")}
+          </label>
+          <Input id="pam-hold-reason" value={reason} maxLength={1000} onChange={(event) => setReason(event.target.value)} />
+          <p className="text-caption text-muted-foreground">{t("admin.access.recordingHoldHelp")}</p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy || !reason.trim()}
+            aria-describedby={reason.trim() ? undefined : "pam-hold-why"}
+            onClick={() => void change(() => holdPAMRecording(sessionID, reason.trim()))}
+          >
+            {t("admin.access.recordingHold")}
+          </Button>
+          {reason.trim() ? null : (
+            <p id="pam-hold-why" className="text-caption text-muted-foreground">
+              {t("admin.access.recordingHoldNeeds")}
+            </p>
+          )}
+        </div>
+      )}
+      {holdError ? (
+        <p role="alert" className="text-destructive">
+          {holdError}
+        </p>
+      ) : null}
     </DetailRow>
   );
 }
@@ -1472,6 +2259,9 @@ function PAMDetailDialog({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  // A gateway session of somebody else ends with access:terminate, without the right to revoke.
+  const canTerminate = !canRevoke && session.delivery === "gateway" && hasPermission(user, "access:terminate");
   const [revokeReason, setRevokeReason] = useState("");
   const [revokeBusy, setRevokeBusy] = useState(false);
   const [revokeError, setRevokeError] = useState<string | null>(null);
@@ -1494,7 +2284,7 @@ function PAMDetailDialog({
     try {
       const key =
         current.status === "revocation_failed" ? (retryKeyRef.current ??= `pam-revoke-${current.id}-${crypto.randomUUID()}`) : `pam-revoke-${current.id}`;
-      const next = await api.revokePAMSession(current.id, reason, key);
+      const next = canRevoke ? await api.revokePAMSession(current.id, reason, key) : await terminatePAMSession(current.id, reason, key);
       retryKeyRef.current = null;
       setMutated(next);
       onUpdate(next);
@@ -1528,7 +2318,7 @@ function PAMDetailDialog({
           {current.id}
         </DetailRow>
         <DetailRow term={translateNow("source.status.920e413c7d")}>
-          <StatusBadge value={current.status} label={current.status} tone={pamStatusTone(current.status)} />
+          <PAMSessionStatus session={current} />
         </DetailRow>
         <DetailRow term={translateNow("source.subject.6897128384")} mono>
           {current.subject}
@@ -1540,14 +2330,30 @@ function PAMDetailDialog({
         <DetailRow term={translateNow("source.reason.f81ab834de")}>{current.reason || "—"}</DetailRow>
         <DetailRow term={t("admin.access.started")}>{formatOptionalDate(current.started_at, formatPolicy)}</DetailRow>
         <DetailRow term={t("admin.access.expires")}>{formatOptionalDate(current.expires_at, formatPolicy)}</DetailRow>
-        {current.revocation_requested_by ? <DetailRow term={t("admin.access.revokeRequestedBy")}>{current.revocation_requested_by}</DetailRow> : null}
+        {current.revocation_requested_by ? (
+          <DetailRow term={t("admin.access.revokeRequestedBy")}>{who(current.revocation_requested_by, current.revocation_requested_by_person)}</DetailRow>
+        ) : null}
         {current.revocation_reason ? <DetailRow term={t("admin.access.revokeReason")}>{current.revocation_reason}</DetailRow> : null}
         {current.revocation_failure ? <DetailRow term={t("admin.access.revocationFailure")}>{current.revocation_failure}</DetailRow> : null}
         {current.revocation_failed_at ? (
           <DetailRow term={t("admin.access.revocationFailedAt")}>{formatOptionalDate(current.revocation_failed_at, formatPolicy)}</DetailRow>
         ) : null}
         {current.ended_at ? <DetailRow term={t("admin.access.ended")}>{formatOptionalDate(current.ended_at, formatPolicy)}</DetailRow> : null}
-        {current.delivery === "gateway" ? <PAMRecordingRow sessionID={current.id} /> : null}
+        {current.unrecorded_reason ? (
+          <DetailRow term={t("admin.access.recording")}>{t("admin.access.notRecordedWhy", { reason: current.unrecorded_reason })}</DetailRow>
+        ) : current.delivery === "gateway" ? (
+          <PAMRecordingRow sessionID={current.id} />
+        ) : null}
+        {current.gateway_end ? (
+          <DetailRow term={t("admin.access.gatewayEnded")}>
+            <span className="grid gap-1">
+              <span>{t(current.gateway_end.ended === "deadline" ? "admin.access.gatewayDeadline" : "admin.access.gatewayRecalled")}</span>
+              <time className="break-all font-mono text-xs" dateTime={current.gateway_end.ended_at}>
+                {current.gateway_end.ended_at}
+              </time>
+            </span>
+          </DetailRow>
+        ) : null}
         {current.gateway_lost ? (
           <DetailRow term={t("admin.access.gatewayLost")}>
             {t("admin.access.gatewayLostBody", { until: formatOptionalDate(current.uncertain_until, formatPolicy) })}
@@ -1567,12 +2373,22 @@ function PAMDetailDialog({
       {current.target_type === "rdp" ? <DesktopReplay sessionID={current.id} active={current.status === "active" || current.status === "revoking"} /> : null}
       {current.status === "revoking" ? (
         <p className="px-5 pb-3 text-sm" role="status">
-          {t("admin.access.revokingPending")}
+          {t(current.target_type === "ssh" ? "admin.access.krlPending" : "admin.access.revokingPending")}
         </p>
       ) : null}
-      {current.status === "revoked" ? (
+      {current.status === "revoked" && current.target_type === "ssh" ? (
+        <div className="grid gap-2 px-5 pb-3 text-sm" role="status">
+          <p>{t("admin.access.krlPublished")}</p>
+          <p>{t("admin.access.krlEnforcement")}</p>
+          {hasPermission(user, "certs:read") ? (
+            <Link to="/ssh#ssh-krl-fleet-heading" className="underline">
+              {t("admin.access.krlHosts")}
+            </Link>
+          ) : null}
+        </div>
+      ) : current.status === "revoked" && !current.gateway_end ? (
         <p className="px-5 pb-3 text-sm" role="status">
-          {t("admin.access.revokedConfirmed")}
+          {t(current.delivery === "gateway" ? "admin.access.gatewayRevocation" : "admin.access.revokedConfirmed")}
         </p>
       ) : null}
       {current.status === "revocation_failed" ? (
@@ -1580,14 +2396,23 @@ function PAMDetailDialog({
           {t("admin.access.revocationFailedHelp")}
         </p>
       ) : null}
-      {canRevoke && (current.status === "active" || current.status === "revocation_failed") ? (
+      {canRevoke && current.status === "active" ? (
+        <p className="border-t border-border px-5 py-3 text-sm text-muted-foreground">{t("admin.access.lostCredential")}</p>
+      ) : null}
+      {(canRevoke || canTerminate) && (current.status === "active" || current.status === "revocation_failed") ? (
         <div className="grid gap-2 border-t border-border px-5 py-4">
           <label htmlFor="pam-revoke-reason" className="text-sm font-medium">
             {t("admin.access.revokeReason")}
           </label>
           <Textarea id="pam-revoke-reason" value={revokeReason} maxLength={1000} onChange={(event) => setRevokeReason(event.target.value)} />
           <p className="text-xs text-muted-foreground">
-            {t(current.status === "revocation_failed" ? "admin.access.retryRevokeExplanation" : "admin.access.revokeExplanation")}
+            {t(
+              canTerminate
+                ? "admin.access.terminateExplanation"
+                : current.status === "revocation_failed"
+                  ? "admin.access.retryRevokeExplanation"
+                  : "admin.access.revokeExplanation",
+            )}
           </p>
           {revokeError ? (
             <ErrorState title={t("admin.access.revokeFailed")}>
@@ -1595,7 +2420,9 @@ function PAMDetailDialog({
             </ErrorState>
           ) : null}
           <Button type="button" variant="destructive" disabled={!revokeReason.trim() || revokeBusy} onClick={() => void revoke()}>
-            {revokeBusy ? t("admin.access.revoking") : t(current.status === "revocation_failed" ? "admin.access.retryRevoke" : "admin.access.revokeSession")}
+            {revokeBusy
+              ? t("admin.access.revoking")
+              : t(canTerminate ? "admin.access.terminate" : current.status === "revocation_failed" ? "admin.access.retryRevoke" : "admin.access.revokeSession")}
           </Button>
         </div>
       ) : null}
@@ -1612,6 +2439,8 @@ function PAMDetailDialog({
 }
 
 function PAMFormDialog({
+  canRead,
+  onSessionUpdate,
   locked,
   busy,
   error,
@@ -1629,6 +2458,8 @@ function PAMFormDialog({
   onCopy,
   formatPolicy,
 }: {
+  canRead: boolean;
+  onSessionUpdate: (session: PAMSession) => void;
   locked: boolean;
   busy: boolean;
   error: string | null;
@@ -1648,7 +2479,45 @@ function PAMFormDialog({
 }) {
   const { t } = useTranslation();
   const [showCredential, setShowCredential] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  const canReveal = !browser && !!(created?.postgres?.dsn || created?.ssh?.certificate || created?.gateway?.ticket);
+  // A credential is shown once. Closing the window ends the only chance to copy it,
+  // so the person confirms first.
+  function requestClose() {
+    if (canReveal) setConfirmClose(true);
+    else onClose();
+  }
+  const watchID = browser && canRead ? created?.id : undefined;
+  const grant = useApiQuery(
+    ["browser-pam-session", watchID],
+    async () => {
+      const session = await api.pamSession(watchID!);
+      if (session.id !== watchID) throw new Error("PAM session response mismatch");
+      return sessionSummary(session);
+    },
+    { enabled: !!watchID, retry: false, gcTime: 0, live: { intervalMs: 5000 } },
+  );
+  const snapshot = watchID && grant.data?.id === watchID ? grant.data : null;
+  useEffect(() => {
+    if (snapshot) onSessionUpdate(snapshot);
+  }, [snapshot, onSessionUpdate]);
+  const grantState = browser && created ? browserGrantState(snapshot ?? created) : "active";
+  const readFailed = !!watchID && !!grant.errorValue;
+  const denied = readFailed && isAccessDenied(grant.errorValue);
+  const showBrowser = browser && grantState === "active" && !denied;
+  const grantMessage = {
+    active: t("admin.access.sessionOpened"),
+    deadline: t("admin.access.grantDeadline"),
+    recalled: t("admin.access.grantRecalled"),
+    revoking: t("admin.access.revokingPending"),
+    failed: t("admin.access.grantRemovalFailed"),
+    revoked: t("admin.access.gatewayRevocation"),
+    expired: t("admin.access.grantExpired"),
+    lost: t("admin.access.grantLost"),
+    unknown: t("admin.access.grantUnknown"),
+  }[grantState];
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [resumeTerminalID, setResumeTerminalID] = useState<string | null>(null);
   const [emergencyConfirm, setEmergencyConfirm] = useState(false);
   const review = useApiQuery(["pam-request-progress", pending?.approval_request_id], () => api.pamRequestProgress(pending?.approval_request_id ?? ""), {
     enabled: !!pending && !created,
@@ -1667,9 +2536,24 @@ function PAMFormDialog({
           ? t("admin.access.sessionExpired")
           : reviewStatus === "superseded"
             ? t("admin.access.sessionSuperseded")
-            : reviewStatus === "consumed"
-              ? t("admin.access.sessionConsumed")
-              : t("admin.access.sessionAwaitingApproval");
+            : reviewStatus === "withdrawn"
+              ? t("admin.access.sessionWithdrawn")
+              : reviewStatus === "consumed"
+                ? t("admin.access.sessionConsumed")
+                : t("admin.access.sessionAwaitingApproval");
+  const catalog = useApiQuery(["pam-targets"], api.pamTargets, { enabled: !locked && !created, retry: false });
+  const available = catalog.error ? undefined : catalog.data;
+  const sessionSchema = useMemo(
+    () =>
+      pamFormSchema.transform((value, ctx) => {
+        if (value.target_type !== "ssh") return value;
+        // Drop a key typed for a previous direct target before either submit path.
+        if (value.browser || hasSSHGateway(available, value.target_id, value.personal)) return { ...value, ssh_public_key: "" };
+        if (!value.ssh_public_key) ctx.addIssue({ code: "custom", path: ["ssh_public_key"], message: translateNow("admin.access.sshKeyRequired") });
+        return value;
+      }),
+    [available],
+  );
   const {
     register,
     control,
@@ -1678,17 +2562,36 @@ function PAMFormDialog({
     setValue,
     formState: { errors },
   } = useForm<PAMSessionFormState>({
-    resolver: zodResolver(pamFormSchema),
+    resolver: zodResolver(sessionSchema),
     defaultValues: defaultPAMSessionForm,
   });
   const targetType = useWatch({ control, name: "target_type" });
+  const minimumSeconds = pamMinimumSeconds(targetType);
   const browserChosen = useWatch({ control, name: "browser" });
   const personal = useWatch({ control, name: "personal" });
   const targetID = useWatch({ control, name: "target_id" });
-  const catalog = useApiQuery(["pam-targets"], api.pamTargets, { enabled: personal && !locked && !created, retry: false });
+  const sshGateway = targetType === "ssh" && hasSSHGateway(available, targetID, personal);
+  useEffect(() => {
+    if (sshGateway) setValue("ssh_public_key", "");
+  }, [sshGateway, setValue]);
   const personalTargets = (catalog.data?.items ?? []).filter((target) => target.enabled && target.allow_personal_sessions && target.target_type === targetType);
   const selected = personalTargets.find((target) => target.id === targetID);
+  const destination = personal
+    ? selected
+    : catalog.data?.items.find((target) => target.enabled && target.target_type === targetType && target.id === targetID.trim());
+  const direct = !!destination && (targetType === "postgres" || targetType === "ssh") && !destination.gateway_agent_id;
+  const incompatibleBrowser = direct && browserChosen;
   const roles = selected ? (targetType === "ssh" ? ["user"] : (selected.allowed_roles ?? [])) : [];
+  // With one role there is nothing to choose: the person asks for it without a field.
+  const soleRole = personal && roles.length === 1 ? roles[0] : "";
+  const sshAccounts = personal && targetType === "ssh" ? (selected?.principals ?? []) : [];
+  useEffect(() => {
+    if (soleRole) setValue("role", soleRole);
+  }, [soleRole, setValue]);
+  const soleAccount = sshAccounts.length === 1 ? sshAccounts[0] : "";
+  useEffect(() => {
+    if (soleAccount) setValue("ssh_principal", soleAccount);
+  }, [soleAccount, setValue]);
   function resetDestination() {
     setValue("target_id", "");
     setValue("role", "");
@@ -1710,7 +2613,7 @@ function PAMFormDialog({
   return (
     <Dialog
       open
-      onClose={onClose}
+      onClose={requestClose}
       titleId="pam-open-heading"
       descriptionId="pam-open-description"
       returnFocusRef={returnFocusRef}
@@ -1728,14 +2631,34 @@ function PAMFormDialog({
       </header>
       {reauth !== null && !created ? (
         <div className="px-5 pt-4">
-          <ReauthenticationNotice maxAgeSeconds={reauth} />
+          <ReauthenticationNotice
+            maxAgeSeconds={reauth}
+            onSignedIn={() => {
+              // The sign-in window reports once: continue the step that asked for it.
+              if (busy) return;
+              if (pending) void onActivate();
+              else if (locked) void onRetry();
+            }}
+          />
         </div>
       ) : null}
       {created ? (
         <div className="grid gap-3 p-5 text-sm">
-          <p role="status" className="rounded-control border border-status-success/30 bg-status-success/10 px-3 py-2 text-status-success">
-            {t("admin.access.sessionOpened")}
+          <p
+            role="status"
+            className={
+              grantState === "active" && !readFailed
+                ? "rounded-control border border-status-success/30 bg-status-success/10 px-3 py-2 text-status-success"
+                : "rounded-control border border-border bg-muted px-3 py-2"
+            }
+          >
+            {readFailed && grantState === "active" ? t("admin.access.grantUnknown") : grantMessage}
           </p>
+          {watchID && !denied ? (
+            <Button type="button" size="sm" variant="outline" disabled={grant.fetching} onClick={grant.refetch}>
+              {t("admin.access.refreshSession")}
+            </Button>
+          ) : null}
           <DetailRow term={t("admin.access.sessionId")}>
             <span className="inline-flex flex-wrap items-center gap-2">
               <span className="break-all font-mono text-xs">{created.id}</span>
@@ -1745,7 +2668,13 @@ function PAMFormDialog({
             </span>
           </DetailRow>
           <DetailRow term={t("admin.access.expires")}>{formatOptionalDate(created.expires_at, formatPolicy)}</DetailRow>
-          {browser && created.target_type === "ssh" ? (
+          {showBrowser && (created.target_type === "ssh" || created.target_type === "kubernetes") && !resumeTerminalID ? (
+            <OpenTerminals sessionID={created.id} onReconnect={setResumeTerminalID} />
+          ) : null}
+          {showBrowser && resumeTerminalID ? (
+            <BrowserTerminal sessionID={created.id} resumeID={resumeTerminalID} onClose={() => setResumeTerminalID(null)} />
+          ) : null}
+          {showBrowser && created.target_type === "ssh" && !resumeTerminalID ? (
             created.command_policy?.rules.length ? (
               <SSHCommandConsole sessionID={created.id} />
             ) : terminalOpen ? (
@@ -1756,8 +2685,8 @@ function PAMFormDialog({
               </Button>
             )
           ) : null}
-          {browser && created.target_type === "kubernetes" ? <PodTerminal sessionID={created.id} /> : null}
-          {browser && PAM_CONSOLE_TYPES.has(created.target_type) ? (
+          {showBrowser && created.target_type === "kubernetes" ? <PodTerminal sessionID={created.id} /> : null}
+          {showBrowser && PAM_CONSOLE_TYPES.has(created.target_type) ? (
             terminalOpen ? (
               <SqlConsole
                 sessionID={created.id}
@@ -1771,15 +2700,17 @@ function PAMFormDialog({
               </Button>
             )
           ) : null}
-          <Button type="button" size="sm" variant="outline" onClick={() => setShowCredential((visible) => !visible)}>
-            {showCredential ? t("admin.access.hideCredential") : t("admin.access.revealCredential")}
-          </Button>
-          {showCredential && created.postgres ? (
+          {canReveal ? (
+            <Button type="button" size="sm" variant="outline" onClick={() => setShowCredential((visible) => !visible)}>
+              {showCredential ? t("admin.access.hideCredential") : t("admin.access.revealCredential")}
+            </Button>
+          ) : null}
+          {canReveal && showCredential && created.postgres ? (
             <DetailRow term={t("admin.access.postgresCredential")}>
               <code className="break-all font-mono text-xs">{created.postgres.dsn}</code>
             </DetailRow>
           ) : null}
-          {showCredential && created.ssh ? (
+          {canReveal && showCredential && created.ssh ? (
             <DetailRow term={t("admin.access.sshCertificate")}>
               <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">{created.ssh.certificate}</pre>
             </DetailRow>
@@ -1788,7 +2719,7 @@ function PAMFormDialog({
             <DetailRow term={t("admin.access.gatewayConnect")}>
               <span className="grid gap-1">
                 <span>{t(created.target_type === "webconsole" ? "admin.access.gatewayConnectWebHelp" : "admin.access.gatewayConnectHelp")}</span>
-                <code className="break-all font-mono text-xs">{t("admin.access.gatewayConnectCommand", { id: created.id })}</code>
+                <code className="break-all font-mono text-xs">{t("admin.access.gatewayConnectCommand", { id: shellArg(created.id) })}</code>
               </span>
             </DetailRow>
           ) : null}
@@ -1797,9 +2728,23 @@ function PAMFormDialog({
               <code className="break-all font-mono text-xs">{created.gateway.ticket}</code>
             </DetailRow>
           ) : null}
-          <p className="text-xs text-muted-foreground">{t("admin.access.credentialOnce")}</p>
+          {canReveal ? <p className="text-xs text-muted-foreground">{t("admin.access.credentialOnce")}</p> : null}
+          {confirmClose ? (
+            <div role="alert" className="grid gap-2 rounded-control border border-status-warning/30 bg-status-warning/10 px-3 py-2">
+              <p className="font-medium">{t("admin.access.saveCheck.title")}</p>
+              <p>{t("admin.access.saveCheck.body")}</p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button type="button" size="sm" variant="outline" onClick={() => setConfirmClose(false)}>
+                  {t("admin.access.saveCheck.back")}
+                </Button>
+                <Button type="button" size="sm" onClick={onClose}>
+                  {t("admin.access.saveCheck.saved")}
+                </Button>
+              </div>
+            </div>
+          ) : null}
           <div className="flex justify-end">
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={requestClose}>
               {translateNow("source.close.7d9eb7acb1")}
             </Button>
           </div>
@@ -1867,7 +2812,7 @@ function PAMFormDialog({
           </div>
         </div>
       ) : (
-        <form onSubmit={(event) => void handleSubmit(onRequest)(event)} className="grid gap-3 p-5">
+        <form onSubmit={(event) => (incompatibleBrowser ? event.preventDefault() : void handleSubmit(onRequest)(event))} className="grid gap-3 p-5">
           {error ? (
             <ErrorState title={t("admin.access.sessionOpenFailed")}>
               <ProblemDetail message={error} fallback={t("admin.access.sessionOpenFailed")} />
@@ -1948,20 +2893,22 @@ function PAMFormDialog({
                 <Input key="workload-target" {...register("target_id")} aria-invalid={Boolean(errors.target_id)} required />
               )}
             </FormField>
-            <FormField label={translateNow("source.role.14736a2eb9")} hint={errors.role?.message}>
-              {personal ? (
-                <Select key="personal-role" {...register("role")} required>
-                  <option value="">{t("admin.access.personal.selectRole")}</option>
-                  {roles.map((role) => (
-                    <option key={role} value={role}>
-                      {role}
-                    </option>
-                  ))}
-                </Select>
-              ) : (
-                <Input key="workload-role" {...register("role")} aria-invalid={Boolean(errors.role)} required />
-              )}
-            </FormField>
+            {soleRole ? null : (
+              <FormField label={translateNow("source.role.14736a2eb9")} hint={errors.role?.message}>
+                {personal ? (
+                  <Select key="personal-role" {...register("role")} required>
+                    <option value="">{t("admin.access.personal.selectRole")}</option>
+                    {roles.map((role) => (
+                      <option key={role} value={role}>
+                        {role}
+                      </option>
+                    ))}
+                  </Select>
+                ) : (
+                  <Input key="workload-role" {...register("role")} aria-invalid={Boolean(errors.role)} required />
+                )}
+              </FormField>
+            )}
             {!personal ? (
               <FormField label={translateNow("source.method.52a0f9b65b")} hint={errors.method?.message}>
                 <Input {...register("method")} aria-invalid={Boolean(errors.method)} required />
@@ -1970,24 +2917,47 @@ function PAMFormDialog({
             <FormField label={translateNow("source.reason.f81ab834de")} hint={errors.reason?.message}>
               <Input {...register("reason")} required={personal} aria-invalid={!!errors.reason} />
             </FormField>
-            <FormField label={translateNow("source.ttl.seconds.862d08de5a")} hint={errors.ttl_seconds?.message}>
-              <Input type="number" min={1} {...register("ttl_seconds")} aria-invalid={Boolean(errors.ttl_seconds)} />
+            <FormField
+              label={translateNow("source.ttl.seconds.862d08de5a")}
+              hint={errors.ttl_seconds?.message ?? (minimumSeconds > 1 ? t("admin.access.minimumSessionTTL", { seconds: minimumSeconds }) : undefined)}
+            >
+              <Input type="number" min={minimumSeconds} {...register("ttl_seconds")} aria-invalid={Boolean(errors.ttl_seconds)} />
             </FormField>
           </div>
-          {PAM_BROWSER_TYPES.has(targetType) && (!personal || selected?.gateway_agent_id) ? (
+          {direct ? (
+            <p role={incompatibleBrowser ? "alert" : "status"} className="text-xs text-muted-foreground">
+              {incompatibleBrowser
+                ? t("admin.access.browserNeedsGateway")
+                : t(targetType === "postgres" ? "admin.access.postgresDirect" : "admin.access.sshDirect")}
+            </p>
+          ) : null}
+          {PAM_BROWSER_TYPES.has(targetType) && (incompatibleBrowser || (!direct && (!personal || selected?.gateway_agent_id))) ? (
             <label className="flex items-center gap-2 text-sm">
               <Checkbox {...register("browser")} />
               {t("admin.access.openInBrowser")}
             </label>
-          ) : personal && !selected?.gateway_agent_id ? null : (
+          ) : direct || (personal && !selected?.gateway_agent_id) ? null : (
             <p className="text-xs text-muted-foreground">{t("admin.access.gatewayClientHint")}</p>
           )}
           {targetType === "ssh" ? (
             <>
               <FormField label={t("admin.access.sshPrincipal")}>
-                <Input {...register("ssh_principal")} />
+                {sshAccounts.length > 0 ? (
+                  <Select {...register("ssh_principal")} required>
+                    {sshAccounts.length > 1 ? <option value="">{t("admin.access.sshPrincipalChoose")}</option> : null}
+                    {sshAccounts.map((account) => (
+                      <option key={account} value={account}>
+                        {account}
+                      </option>
+                    ))}
+                  </Select>
+                ) : (
+                  <Input {...register("ssh_principal")} />
+                )}
               </FormField>
-              {browserChosen ? null : (
+              {sshAccounts.length > 0 ? null : <p className="text-xs text-muted-foreground">{t("admin.access.sshPrincipalHelp")}</p>}
+              {sshGateway ? <p className="text-xs text-muted-foreground">{t("admin.access.sshGatewayKey")}</p> : null}
+              {browserChosen || sshGateway ? null : (
                 <FormField label={translateNow("source.ssh.public.key.c9be6a369e")} hint={errors.ssh_public_key?.message}>
                   <Textarea className="min-h-24 font-mono text-xs" {...register("ssh_public_key")} aria-invalid={Boolean(errors.ssh_public_key)} />
                 </FormField>
@@ -2003,7 +2973,7 @@ function PAMFormDialog({
             <Button type="button" variant="ghost" onClick={onClose}>
               {translateNow("source.cancel.19766ed6cc")}
             </Button>
-            <Button type="submit" disabled={busy || (personal && (!selected || !!catalog.error))}>
+            <Button type="submit" disabled={busy || incompatibleBrowser || (personal && (!selected || !!catalog.error))}>
               {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
               {t("admin.access.openSessionSubmit")}
             </Button>
@@ -2072,7 +3042,7 @@ function JSONBlock({ value }: { value: unknown }) {
 
 function csvList(value: string): string[] {
   return value
-    .split(",")
+    .split(/[\s,]+/)
     .map((item) => item.trim())
     .filter(Boolean);
 }
@@ -2082,6 +3052,14 @@ function csvList(value: string): string[] {
  * diagnostics in restricted logs and show the route's scoped, actionable
  * fallback. Validation/conflict details and 429 retry guidance remain useful
  * to the operator and still use the shared problem renderer. */
+// keyProblemMessage says why a key was refused. The server's own reason (a scope
+// you do not hold, a subject that is not yours) is what the person needs; only
+// a failure that says nothing about the request gets the fallback.
+function keyProblemMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError && (error.status === 401 || error.status >= 500)) return fallback;
+  return apiProblemMessage(error, fallback);
+}
+
 function accessProblemMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status >= 500)) return fallback;
   return apiProblemMessage(error, fallback);
@@ -2089,6 +3067,55 @@ function accessProblemMessage(error: unknown, fallback: string): string {
 
 function formatOptionalDate(value: string | undefined, policy: FormatPolicy): string {
   return value ? formatDateTime(value, policy) : "—";
+}
+
+// Only an answer that never arrived, or a server failure, leaves the outcome
+// unknown. A refusal of the request itself is a clear answer.
+function answerLost(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
+}
+
+function approvalFromOwnRequest(row: PAMOwnRequest, subject: string): PAMApprovalRequest {
+  return {
+    request_id: row.request_id,
+    approval_request_id: row.approval_request_id,
+    intent_digest: row.intent_digest,
+    // The answer of a new request knows no withdrawal; the progress read says it.
+    status: row.status === "withdrawn" ? "superseded" : row.status,
+    subject,
+    target_type: row.target_type as PAMApprovalRequest["target_type"],
+    target_id: row.target_id,
+    role: row.role,
+    approval_count: row.approval_count,
+    required_approvals: row.required_approvals,
+    expires_at: row.expires_at,
+  };
+}
+
+function disabledPAMBroker(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 503) return false;
+  try {
+    return JSON.parse(error.body)?.code === "pam_broker_disabled";
+  } catch {
+    return false;
+  }
+}
+
+function PAMSessionStatus({ session }: { session: PAMSession }) {
+  const { t } = useTranslation();
+  const status =
+    session.target_type === "ssh" && session.status === "revoked" ? (
+      <StatusBadge value={session.status} label={t("admin.access.krlUnverified")} tone="warning" />
+    ) : (
+      <StatusBadge value={session.status} label={session.status} tone={pamStatusTone(session.status)} />
+    );
+  if (!session.unrecorded_reason) return status;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {status}
+      <StatusBadge value="not_recorded" label={t("admin.access.notRecorded")} tone="warning" />
+    </span>
+  );
 }
 
 function pamStatusTone(status: string): StatusTone {

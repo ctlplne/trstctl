@@ -195,6 +195,7 @@ func TestARenewalForAnAgentExecutedTargetQueuesHostWorkAndMintsNothing(t *testin
 	if before != 1 {
 		t.Fatalf("after initial issue certificates = %d, want 1", before)
 	}
+	reportFirstDelivery(t, h, ident.ID)
 	if current, err := h.store.GetIdentity(ctx, h.tenant, ident.ID); err != nil || current.Status != string(orchestrator.StateDeployed) {
 		t.Fatalf("initial issuance did not reach deployed: status=%s err=%v", current.Status, err)
 	}
@@ -632,6 +633,7 @@ func TestAHostRenewalNamesTheCertificateItReplaces(t *testing.T) {
 	if err := h.store.UpsertDeploymentTarget(ctx, target); err != nil {
 		t.Fatal(err)
 	}
+	reportFirstDelivery(t, h, ident.ID)
 	if current, err := h.store.GetIdentity(ctx, h.tenant, ident.ID); err != nil || current.Status != string(orchestrator.StateDeployed) {
 		t.Fatalf("initial issuance did not reach deployed: status=%s err=%v", current.Status, err)
 	}
@@ -827,5 +829,14 @@ func TestARefusedHostReportFailsTheJobInsteadOfReofferingIt(t *testing.T) {
 	// The detail names the job by the ID the tenant sees everywhere else (C0543).
 	if receiptStatus != "failed" || !strings.Contains(receiptDetail, "ownership") || !strings.Contains(receiptDetail, strconv.FormatInt(agentWireJobID(h.tenant, agentJobRow(h.tenant, job.JobID)), 10)) {
 		t.Fatalf("refusal receipt = %s/%s %q; want failed with the cause and the job id", receiptStatus, receiptReason, receiptDetail)
+	}
+}
+
+// reportFirstDelivery stands for the receipt of the queued first delivery, which
+// is what marks the identity deployed.
+func reportFirstDelivery(t *testing.T, h *issuanceDispatcherHarness, identityID string) {
+	t.Helper()
+	if err := followDelivery(t.Context(), h.orch, h.store, nil, h.tenant, deliveryOutcome{identityID: identityID, delivered: true}); err != nil {
+		t.Fatalf("report the first delivery: %v", err)
 	}
 }

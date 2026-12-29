@@ -64,6 +64,9 @@ func runCertificateVerifyAssuranceRecord(args []string, stdout, stderr io.Writer
 	_, _ = fmt.Fprintf(stdout, "  independently observed: %s\n", stageList(r.IndependentlyObserved))
 	_, _ = fmt.Fprintf(stdout, "  recorded by trstctl only: %s\n", stageList(r.RecordedOnly))
 	_, _ = fmt.Fprintf(stdout, "  no evidence: %s\n", stageList(r.Absent))
+	if verified.NameAdded {
+		_, _ = fmt.Fprintln(stdout, "  not signed: the name beside the requester, which was added for reading")
+	}
 	return 0
 }
 

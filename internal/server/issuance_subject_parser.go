@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/orchestrator"
 )
 
 type platformIssuanceTenantKey struct{}
@@ -42,40 +44,90 @@ func (s *Server) admitPlatformCSR(ctx context.Context, der []byte) error {
 	if err != nil {
 		return err
 	}
-	if count == 1 && len(s.tenantDNSNamespaces) == 0 {
-		return nil // one-tenant evaluation retains its existing CSR contract
-	}
 	if count == 0 {
 		return errors.New("server: platform CA requires a registered tenant")
+	}
+	tenantID := platformIssuanceTenant(ctx)
+	shared, err := s.builtInCASharedAmong(ctx, func(context.Context) (int, error) { return count, nil })
+	if err != nil {
+		return err
+	}
+	if !shared {
+		return nil // one-tenant evaluation retains its existing CSR contract
 	}
 	for _, raw := range info.URIs {
 		scheme, _, _ := strings.Cut(raw, ":")
 		if strings.EqualFold(scheme, "spiffe") {
-			return errors.New("server: shared platform CA refuses SPIFFE workload identities; use the tenant SPIFFE issuer")
+			return orchestrator.BuiltInCANamesRefused("tenants share it, so it signs no SPIFFE workload identity; use the tenant's SPIFFE issuer")
 		}
 	}
-	tenantID := platformIssuanceTenant(ctx)
 	if tenantID == "" {
 		return errors.New("server: shared platform CA issuance requires a tenant-bound command")
 	}
-	if len(s.tenantDNSNamespaces[tenantID]) == 0 {
-		return fmt.Errorf("server: tenant %s has no operator-owned platform CA DNS namespace", tenantID)
+	names := info.DNSNames
+	if info.CommonName != "" {
+		names = append([]string{info.CommonName}, names...)
 	}
-	if info.CommonName == "" && len(info.DNSNames) == 0 {
-		return errors.New("server: shared platform CA requires an operator-owned DNS identity")
-	}
-	if info.CommonName != "" && !s.tenantDNSNamespaces.Allows(tenantID, info.CommonName) {
-		return fmt.Errorf("server: platform CA common name %q is outside tenant %s's DNS namespace", info.CommonName, tenantID)
-	}
-	for _, name := range info.DNSNames {
-		if !s.tenantDNSNamespaces.Allows(tenantID, name) {
-			return fmt.Errorf("server: platform CA DNS name %q is outside tenant %s's DNS namespace", name, tenantID)
-		}
+	if err := s.builtInCANames(ctx, tenantID, names); err != nil {
+		return err
 	}
 	if len(info.IPAddresses)+len(info.EmailAddresses)+len(info.SmtpUTF8Mailboxes)+len(info.URIs) > 0 {
-		return errors.New("server: shared platform CA has no operator-owned IP, email, or URI namespace for this tenant")
+		return orchestrator.BuiltInCANamesRefused("tenants share it, so it signs DNS names only, no IP address, email address or URI; use a private or an external CA for them")
 	}
 	return nil
+}
+
+// builtInCANames refuses the names that are not assigned to the tenant.
+func (s *Server) builtInCANames(ctx context.Context, tenantID string, names []string) error {
+	assigned, err := s.dnsNames.For(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if !assigned.Assigned() && len(assigned.Withdrawn) == 0 {
+		return orchestrator.BuiltInCANamesRefused("more than one tenant shares it, and no DNS names are assigned to this organization. " +
+			"Ask your provider or the deployment operator (ca.tenant_dns_namespaces) for them, or issue from a private or an external CA")
+	}
+	if len(names) == 0 {
+		return orchestrator.BuiltInCANamesRefused("tenants share it, so the request needs a DNS name")
+	}
+	for _, name := range names {
+		if assigned.Allows(name) {
+			continue
+		}
+		if was := assigned.TakenAway(name); was != "" {
+			return orchestrator.BuiltInCANamesRefused(fmt.Sprintf("%q is below %q, which was taken away from the DNS names of this organization, "+
+				"so nothing more is issued or renewed for it. Ask your provider to permit it again", name, was))
+		}
+		return orchestrator.BuiltInCANamesRefused(fmt.Sprintf("%q is outside the DNS names assigned to this organization "+
+			"(by your provider or in ca.tenant_dns_namespaces)", name))
+	}
+	return nil
+}
+
+// builtInCAShared reports whether the built-in issuing CA signs only assigned names: with
+// more than one tenant, or as soon as any name is assigned.
+func (s *Server) builtInCAShared(ctx context.Context) (bool, error) {
+	return s.builtInCASharedAmong(ctx, s.store.TenantCountUpToTwo)
+}
+
+// builtInCASharedAmong is builtInCAShared for a caller that says how to count the tenants,
+// so that one which has just counted them does not ask a second time.
+func (s *Server) builtInCASharedAmong(ctx context.Context, tenants func(context.Context) (int, error)) (bool, error) {
+	assigned, err := s.dnsNames.Assigned(ctx)
+	if err != nil || assigned {
+		return assigned, err
+	}
+	count, err := tenants(ctx)
+	return count > 1, err
+}
+
+// builtInCAIsOneOrganizations is true only when the store says so: in doubt a list keeps
+// its scope.
+func (s *Server) builtInCAIsOneOrganizations() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	shared, err := s.builtInCAShared(ctx)
+	return err == nil && !shared
 }
 
 // inspectSubjectCSR verifies possession before returning any attributes used by

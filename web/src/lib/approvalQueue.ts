@@ -2,6 +2,26 @@ import type { Me, PendingApprovalRequest } from "@/lib/api";
 
 export type ApprovalActionKind = PendingApprovalRequest["action"];
 export type ApprovalQueueRow = PendingApprovalRequest;
+// Mirrors authz.ApprovalRights (a Go test compares them); an administrator holds them all. The
+// API still checks the right for each request.
+export const reviewPermissions = [
+  "policy:write",
+  "access:write",
+  "privacy:write",
+  "certs:issue",
+  "issuers:write",
+  "keys:approve",
+  "ssh:krl.adopt",
+  "access:approve",
+  "secrets:write",
+] as const;
+
+// A different reviewer can see a different set of pending and historical decisions.
+// Never retain a prior role's cached list, open review or draft denial.
+export function reviewScope(user: Me | null) {
+  return JSON.stringify([user?.tenant_id, user?.subject, user?.signed_in_at, [...(user?.permissions ?? [])].sort()]);
+}
+
 export const approvalRequestsQueryKey = ["approval-requests", { status: "pending" }] as const;
 export const approvalRequestHistoryQueryKey = ["approval-requests", { status: "all" }] as const;
 
@@ -34,6 +54,8 @@ export function approvalRows(requests: PendingApprovalRequest[]): ApprovalQueueR
 
 export function requesterMatchesPrincipal(row: ApprovalQueueRow, user: Me | null): boolean {
   if (!user) return false;
+  // The server also knows which API tokens the signed-in person created.
+  if (row.own_request) return true;
   const requester = row.requester.toLowerCase();
   if (!requester) return false;
   return requester === user.email?.toLowerCase() || requester === user.subject.toLowerCase();

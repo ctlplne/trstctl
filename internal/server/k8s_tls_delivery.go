@@ -91,6 +91,10 @@ func (d *issuanceDispatcher) deliverKubernetesTLSResource(ctx context.Context, t
 			ID: targetID, Name: "k8s:" + f.Namespace + "/" + f.TLSSecretName, Type: relay.KubernetesSecretConnector,
 			Config: rawConfig, Enabled: true, EnabledSet: true,
 		})
+		var undecided *orchestrator.PlaceUndecidedError
+		if errors.As(err, &undecided) {
+			return kubernetesTLSNotDelivered, k8stls.PlaceNeedsSecondPerson, nil
+		}
 		if err != nil {
 			return "", "", err
 		}
@@ -166,42 +170,6 @@ func (d *issuanceDispatcher) kubernetesTLSDeliveryProgress(ctx context.Context, 
 		break
 	}
 	return kubernetesTLSDeliveryQueued, "", nil
-}
-
-// kubernetesTLSHosts reads the hosts a Kubernetes TLS identity serves, or nil
-// when the identity records none or they do not validate.
-func kubernetesTLSHosts(raw json.RawMessage) []string {
-	if len(raw) == 0 {
-		return nil
-	}
-	var attrs map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &attrs); err != nil {
-		return nil
-	}
-	var recorded kubernetesTLSAttributes
-	if err := json.Unmarshal(attrs[kubernetesTLSAttributesKey], &recorded); err != nil {
-		return nil
-	}
-	hosts, err := k8stls.NormalizeHosts(recorded.Hosts)
-	if err != nil {
-		return nil
-	}
-	return hosts
-}
-
-// hostFirstIssuanceNames is the subject a host-executed first issuance asks
-// the agent to certify: the identity's name, and for a k8s_secret target every
-// host of the TLS block the Secret serves, because they share one certificate.
-// A certificate for only the first host would break TLS for the others.
-func hostFirstIssuanceNames(ident store.Identity, target store.DeploymentTarget) []string {
-	if target.Type != relay.KubernetesSecretConnector {
-		return []string{ident.Name}
-	}
-	hosts := kubernetesTLSHosts(ident.Attributes)
-	if len(hosts) == 0 || hosts[0] != ident.Name {
-		return []string{ident.Name}
-	}
-	return hosts
 }
 
 func sameJSONObject(a, b json.RawMessage) bool {

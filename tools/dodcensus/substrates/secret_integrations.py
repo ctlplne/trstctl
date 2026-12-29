@@ -219,6 +219,8 @@ class State:
         self.values: dict[str, bytes] = {}
         self.sync_operations: dict[str, tuple[str, bytes]] = {}
         self.sync_versions: dict[str, int] = {}
+        # Names of the AWS secrets whose value was written as text (SecretString).
+        self.text_values: set[str] = set()
         self.containers: set[str] = set()
         self.issued = False
         self.used = False
@@ -607,21 +609,22 @@ class Handler(BaseHTTPRequestHandler):
             self.send_body(404)
             return
         if self.state.entry_id == "secret_sync.gcp_secret_manager" and parsed.path.endswith("/versions/latest:access"):
-            if self.headers.get("Authorization") != "Bearer dod-gcp-sync-token" or not self.headers.get("Idempotency-Key"):
+            if self.headers.get("Authorization") != "Bearer dod-gcp-sync-token":
                 self.send_body(401); return
             key = unquote(parsed.path.split("/secrets/", 1)[1].split("/versions/", 1)[0])
             if key not in self.state.values:
                 self.send_body(404); return
-            self.state.reconciled = True
+            # Only the read of a delivery, which names its operation, settles a lost answer.
+            self.state.reconciled |= bool(self.headers.get("Idempotency-Key"))
             self.send_body(200, json.dumps({"payload": {"data": base64.b64encode(self.state.values[key]).decode()}}).encode())
             return
         if self.state.entry_id == "secret_sync.azure_key_vault" and "/secrets/" in parsed.path:
-            if self.headers.get("Authorization") != "Bearer dod-azure-sync-token" or not self.headers.get("Idempotency-Key"):
+            if self.headers.get("Authorization") != "Bearer dod-azure-sync-token":
                 self.send_body(401); return
             key = unquote(parsed.path.split("/secrets/", 1)[1])
             if key not in self.state.values:
                 self.send_body(404); return
-            self.state.reconciled = True
+            self.state.reconciled |= bool(self.headers.get("Idempotency-Key"))
             self.send_body(200, json.dumps({"value": base64.b64encode(self.state.values[key]).decode()}).encode())
             return
         self.send_body(404)
@@ -829,9 +832,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         with self.state.lock:
             self.state.requests.append(("GET", path))
+            # The path is there with a field of somebody else. A value in our own field that
+            # trstctl did not deliver would rightly stop the delivery.
             record = self.state.vault_records.setdefault(key, {
                 "version": 1,
-                "data": {"owner": b"platform", "value": b"preexisting-value"},
+                "data": {"owner": b"platform"},
             })
             if key in self.state.values and record["data"].get("value") == self.state.values[key]:
                 self.state.reconciled = True
@@ -1361,7 +1366,7 @@ class Handler(BaseHTTPRequestHandler):
                 # version 2, preserve the independently changed sibling field,
                 # and retry with cas=2.
                 record["version"] += 1
-                record["data"] = {"owner": b"concurrent-writer", "value": b"concurrent-value"}
+                record["data"] = {"owner": b"concurrent-writer"}
                 self.state.vault_race_injected.add(key)
                 self.state.cas_conflicts += 1
                 self.send_body(400, b'{"errors":["check-and-set parameter did not match current version"]}')
@@ -1387,9 +1392,29 @@ class Handler(BaseHTTPRequestHandler):
                 parsed, body, "AKIADODSYNC", "dod-aws-sync-secret", "us-east-1", "secretsmanager",
                 ("content-type", "x-amz-target")) or self.headers.get("Content-Type") != "application/x-amz-json-1.1":
             self.send_body(401); return
-        target = self.headers.get("X-Amz-Target", ""); payload = json.loads(body); key = payload.get("Name", "")
+        target = self.headers.get("X-Amz-Target", ""); payload = json.loads(body)
+        if target == "secretsmanager.GetSecretValue":
+            key = payload.get("SecretId", "")
+            if key not in self.state.values:
+                self.send_body(400, b'{"__type":"ResourceNotFoundException"}'); return
+            # A read of a value that is already there settles a delivery whose answer was lost.
+            self.state.reconciled = True
+            value = self.state.values[key]
+            held = {"SecretString": value.decode()} if key in self.state.text_values else {"SecretBinary": base64.b64encode(value).decode()}
+            self.send_body(200, json.dumps({"Name": key, **held}).encode(), "application/x-amz-json-1.1"); return
+        # As AWS does: PutSecretValue names the secret with SecretId (and has no
+        # Name); CreateSecret names it with Name.
+        if target.endswith("PutSecretValue"):
+            key = payload.get("SecretId", "")
+            if not key or "Name" in payload:
+                self.send_body(400, b'{"__type":"ValidationException","message":"Value null at \'secretId\' failed to satisfy constraint"}'); return
+        else:
+            key = payload.get("Name", "")
         operation = payload.get("ClientRequestToken", "")
-        value = base64.b64decode(payload.get("SecretBinary", ""))
+        text = "SecretString" in payload
+        if text == ("SecretBinary" in payload):
+            self.send_body(400, b'{"__type":"InvalidParameterException"}'); return
+        value = payload["SecretString"].encode() if text else base64.b64decode(payload["SecretBinary"])
         if not operation or self.headers.get("Idempotency-Key") != operation:
             self.send_body(400); return
         prior = self.state.sync_operations.get(operation)
@@ -1400,6 +1425,7 @@ class Handler(BaseHTTPRequestHandler):
         if target.endswith("PutSecretValue") and key not in self.state.values:
             self.send_body(400, b'{"__type":"ResourceNotFoundException"}'); return
         self.state.values[key] = value
+        (self.state.text_values.add if text else self.state.text_values.discard)(key)
         self.state.sync_operations[operation] = (key, value)
         self.state.sync_versions[key] = self.state.sync_versions.get(key, 0) + 1
         self.state.synced = True; self.send_body(200)
@@ -1477,10 +1503,16 @@ def _webhook_sync_impl(handler, body: bytes) -> None:
 def _parameter_store_sync_impl(handler, parsed, body: bytes) -> None:
     if (not handler._verify_sigv4(parsed, body, "AKIADODSSM", "dod-aws-ssm-secret", "us-east-1", "ssm", ("content-type", "x-amz-target"))
             or handler.headers.get("Content-Type") != "application/x-amz-json-1.1"
-            or handler.headers.get("X-Amz-Target") != "AmazonSSM.PutParameter"):
+            or handler.headers.get("X-Amz-Target") not in ("AmazonSSM.PutParameter", "AmazonSSM.GetParameter")):
         handler.send_body(401); return
     payload = json.loads(body)
     name = payload.get("Name", "")
+    if handler.headers.get("X-Amz-Target") == "AmazonSSM.GetParameter":
+        # A one-time delivery reads what is there before it writes.
+        if name[1:] not in handler.state.values or payload.get("WithDecryption") is not True:
+            handler.send_body(400, b'{"__type":"ParameterNotFound"}', "application/x-amz-json-1.1"); return
+        handler.send_body(200, json.dumps({"Parameter": {"Name": name, "Type": "SecureString",
+            "Value": handler.state.values[name[1:]].decode()}}).encode(), "application/x-amz-json-1.1"); return
     if not name.startswith("/") or payload.get("Type") != "SecureString" or payload.get("Overwrite") is not True:
         handler.send_body(400, b'{"__type":"ValidationException"}'); return
     key = name[1:]

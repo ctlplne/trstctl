@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/breakglass/offline"
@@ -22,17 +23,17 @@ import (
 const offlineFileLimit = 4 << 20
 
 func runOfflineBreakglass(initPolicy string, caTTL time.Duration, issueRequest, issueApprovals,
-	approveRequest, approveKey, approveCustodian, generateCustodian, custodianPrivateOut,
+	approveRequest, approveKey, approveCustodian, crlRequest, approveCRLRequest, generateCustodian, custodianPrivateOut,
 	custodianPublicOut, output, keystore, kekFile,
 	kmsProvider, kmsKeyRef, kmsWrapCommand string, kmsTimeout time.Duration) error {
 	modes := 0
-	for _, value := range []string{initPolicy, issueRequest, approveRequest, generateCustodian} {
+	for _, value := range []string{initPolicy, issueRequest, approveRequest, crlRequest, approveCRLRequest, generateCustodian} {
 		if value != "" {
 			modes++
 		}
 	}
 	if modes != 1 {
-		return errors.New("choose exactly one offline init, issue, approve or custodian-generation mode")
+		return errors.New("choose exactly one offline init, issue, list, approve or custodian-generation mode")
 	}
 	if generateCustodian != "" {
 		if custodianPrivateOut == "" || custodianPublicOut == "" || keystore != "" || output != "" {
@@ -56,22 +57,12 @@ func runOfflineBreakglass(initPolicy string, caTTL time.Duration, issueRequest, 
 		}
 		return writeOfflineOutput(custodianPublicOut, entry)
 	}
-	if approveRequest != "" {
+	if approveRequest != "" || approveCRLRequest != "" {
 		if approveKey == "" || approveCustodian == "" || output == "" ||
 			keystore != "" || issueApprovals != "" || initPolicy != "" {
 			return errors.New("offline approval requires --offline-approve-key, --offline-approve-custodian and --offline-output, without a CA keystore")
 		}
-		var request offline.OfflineRequest
-		if err := readOfflineJSON(approveRequest, &request); err != nil {
-			return err
-		}
-		if request.ID == "" || request.ExpiresAt.Before(time.Now()) {
-			return errors.New("offline request is empty or expired")
-		}
-		if _, err := offline.InspectEmergencyCSR(request.Subject, request.CSRDER); err != nil {
-			return err
-		}
-		message, err := request.CanonicalBytes()
+		message, err := offlineApprovalMessage(approveRequest, approveCRLRequest)
 		if err != nil {
 			return err
 		}
@@ -121,6 +112,9 @@ func runOfflineBreakglass(initPolicy string, caTTL time.Duration, issueRequest, 
 		fmt.Printf("kit=%s\nsha256=%s\n", kitPath, crypto.SHA256Hex(kitBytes))
 		return nil
 	}
+	if crlRequest != "" {
+		return signOfflineCRL(vault, crlRequest, issueApprovals, output)
+	}
 	if issueApprovals == "" || output == "" {
 		return errors.New("offline issuance requires --offline-issue-approvals and --offline-output")
 	}
@@ -147,6 +141,32 @@ func runOfflineBreakglass(initPolicy string, caTTL time.Duration, issueRequest, 
 		fmt.Fprintln(os.Stderr, "trstctl-signer: offline operation replayed from sealed journal")
 	}
 	return nil
+}
+
+// offlineApprovalMessage is what a custodian signs: the certificate request, or the list.
+func offlineApprovalMessage(certificateRequest, listRequest string) ([]byte, error) {
+	if listRequest != "" {
+		var request offline.CRLRequest
+		if err := readOfflineJSON(listRequest, &request); err != nil {
+			return nil, err
+		}
+		if request.ID == "" || request.ExpiresAt.Before(time.Now()) {
+			return nil, errors.New("offline list request is empty or expired")
+		}
+		fmt.Fprintf(os.Stderr, "trstctl-signer: you sign a list that revokes these serials: %s\n", strings.Join(request.Serials, ", "))
+		return request.CanonicalBytes()
+	}
+	var request offline.OfflineRequest
+	if err := readOfflineJSON(certificateRequest, &request); err != nil {
+		return nil, err
+	}
+	if request.ID == "" || request.ExpiresAt.Before(time.Now()) {
+		return nil, errors.New("offline request is empty or expired")
+	}
+	if _, err := offline.InspectEmergencyCSR(request.Subject, request.CSRDER); err != nil {
+		return nil, err
+	}
+	return request.CanonicalBytes()
 }
 
 func readOfflineJSON(path string, target any) error {
@@ -200,6 +220,80 @@ func writeOfflineOutput(path string, data []byte) error {
 	return fsatomic.SyncDirectory(filepath.Dir(path))
 }
 
+// runOfflinePrepareCRL writes the request for a list of the recovery CA that names serials.
+func runOfflinePrepareCRL(kitPath, serials, requester, reason string, validity time.Duration, output string) error {
+	if kitPath == "" || serials == "" || requester == "" || reason == "" || output == "" {
+		return errors.New("preparing a list requires kit, serials, requester, reason and output")
+	}
+	var kit signing.OfflineBreakglassKit
+	if err := readOfflineJSON(kitPath, &kit); err != nil {
+		return err
+	}
+	if err := signing.VerifyOfflineBreakglassKit(kit); err != nil {
+		return err
+	}
+	if !kit.Policy.KnowsRequester(requester) {
+		return errors.New("the requester must be one of the custodians or listed under requesters in the offline policy")
+	}
+	listed, err := offline.NormalizeSerials(strings.Split(serials, ","))
+	if err != nil {
+		return err
+	}
+	random, err := crypto.RandomBytes(16)
+	if err != nil {
+		return err
+	}
+	return writeOfflineJSON(output, offline.CRLRequest{ID: hex.EncodeToString(random), TenantID: kit.Policy.TenantID,
+		DeploymentID: kit.Policy.DeploymentID, Epoch: kit.Policy.Epoch, CAKeySHA256: crypto.SHA256Hex(kit.PublicKeyDER),
+		Requester: requester, Reason: reason, Serials: listed, ValiditySeconds: int64(validity / time.Second),
+		PreparedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Hour)})
+}
+
+// signOfflineCRL signs the approved list and says where it goes.
+func signOfflineCRL(vault *signing.OfflineBreakglassVault, requestPath, approvalsPath, output string) error {
+	if approvalsPath == "" || output == "" {
+		return errors.New("signing a list requires --offline-issue-approvals and --offline-output")
+	}
+	var request offline.CRLRequest
+	if err := readOfflineJSON(requestPath, &request); err != nil {
+		return err
+	}
+	var approvals []offline.OfflineApproval
+	if err := readOfflineJSON(approvalsPath, &approvals); err != nil {
+		return err
+	}
+	der, nextUpdate, dropped, err := vault.SignCRL(request, approvals)
+	if err != nil {
+		return err
+	}
+	if err := writeOfflineOutput(output, der); err != nil {
+		return err
+	}
+	kit, err := vault.LoadKit()
+	if err != nil {
+		return err
+	}
+	where := "give it to every program that trusts the emergency CA"
+	if kit.Policy.CRLURL != "" {
+		where = "publish it at " + kit.Policy.CRLURL + ", which every emergency certificate names"
+	}
+	fmt.Printf("list=%s\nserials=%d\nnext_update=%s\nNow %s. Sign a new list before %s.\n",
+		output, len(request.Serials), nextUpdate.Format(time.RFC3339), where, nextUpdate.Format(time.RFC3339))
+	if len(dropped) > 0 {
+		fmt.Printf("Warning: the last list revoked these serials and this one does not: %s\n"+
+			"Do not publish it unless that is meant; prepare a list that names them instead.\n", strings.Join(dropped, ", "))
+	}
+	return nil
+}
+
+func writeOfflineJSON(path string, value any) error {
+	encoded, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeOfflineOutput(path, encoded)
+}
+
 func runOfflinePrepare(kitPath, csrPath, requester, subject, reason string, ttl time.Duration, output string) error {
 	if kitPath == "" || csrPath == "" || requester == "" || subject == "" || reason == "" || output == "" {
 		return errors.New("offline preparation requires kit, CSR, requester, subject, reason and output")
@@ -210,6 +304,9 @@ func runOfflinePrepare(kitPath, csrPath, requester, subject, reason string, ttl 
 	}
 	if err := signing.VerifyOfflineBreakglassKit(kit); err != nil {
 		return err
+	}
+	if !kit.Policy.KnowsRequester(requester) {
+		return errors.New("the requester must be one of the custodians or listed under requesters in the offline policy")
 	}
 	raw, err := os.ReadFile(csrPath) // #nosec G304 -- operator-selected public CSR input file (CWE-22)
 	if err != nil {

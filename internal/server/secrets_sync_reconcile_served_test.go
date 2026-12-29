@@ -63,7 +63,7 @@ func (f *kvV2LossyFixture) handle(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		f.reads++
-		if f.failReads > 0 {
+		if f.failReads > 0 && f.writes > 0 {
 			f.failReads--
 			http.Error(w, "upstream unavailable", http.StatusBadGateway)
 			return

@@ -168,7 +168,7 @@ func TestServedHistoryResidueBecomesItsOwnFindingP6L6(t *testing.T) {
 	if code := cli.Run(t.Context(), []string{"--server", h.ts.URL, "--token", operator, "--tenant", h.tenant,
 		"secrets", "scans", "move", leakID, "--repo", origin, "--name", "billing/slack-bot-token", "--gitleaks-bin", bin},
 		cli.Env{HTTPClient: h.ts.Client()}, nil, &stdout, &stderr); code != 0 {
-		t.Fatalf("trstctl secrets scans move = %d: %s %s", code, stdout.String(), stderr.String())
+		t.Fatalf("trstctl-cli secrets scans move = %d: %s %s", code, stdout.String(), stderr.String())
 	}
 	if status, body := secretsReqKey(t, h, http.MethodPut, "/api/v1/secrets/store/billing/slack-bot-token", operator, "p6l6-rotate",
 		map[string]any{"value": "rotated-p6l6-value-not-a-token"}); status != http.StatusOK {

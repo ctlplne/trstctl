@@ -20,6 +20,12 @@ import (
 func assertServedIssuanceStatus(t *testing.T, h *servedHarness, id, want string) {
 	t.Helper()
 	tok := seedScopedTokenSubject(t, h.store, h.tenant, "issuance-reader-"+want, "*")
+	// A leaf whose delivery has not reported is issued, and its inventory says
+	// that the delivery is under way.
+	wantStatus := want
+	if want == "delivering" {
+		wantStatus = "issued"
+	}
 	type record struct {
 		ID        string
 		Status    string
@@ -51,15 +57,15 @@ func assertServedIssuanceStatus(t *testing.T, h *servedHarness, id, want string)
 	read("/"+id, &detail)
 	read("?include_summary=true", &list)
 	read("/"+id+"/application", &view)
-	if len(list.Items) != 1 || list.Summary.Total != 1 || list.Summary.Counts[want] != 1 || len(list.Summary.Counts) != 1 {
+	if len(list.Items) != 1 || list.Summary.Total != 1 || list.Summary.Counts[wantStatus] != 1 || len(list.Summary.Counts) != 1 {
 		t.Errorf("summary=%+v items=%d, want one %s", list.Summary, len(list.Items), want)
 	}
 	for _, r := range append(list.Items, detail, view.Identity) {
 		if (want == "issuance_failed" && r.Failure != "issuance_attempts_exhausted") || (want != "issuance_failed" && r.Failure != "") {
 			t.Errorf("unexpected failure code %q for %s", r.Failure, want)
 		}
-		if r.ID != id || r.Status != want || r.Inventory != want {
-			t.Errorf("status=%q inventory=%q, want %q for the exact identity", r.Status, r.Inventory, want)
+		if r.ID != id || r.Status != wantStatus || r.Inventory != want {
+			t.Errorf("status=%q inventory=%q, want %q %q for the exact identity", r.Status, r.Inventory, wantStatus, want)
 		}
 	}
 	if view.Inventory != want {
@@ -85,7 +91,7 @@ func TestServedFirstLeafTracksHostSigningToTheExactJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertServedIssuanceStatus(t, h, id, "issued")
+	assertServedIssuanceStatus(t, h, id, "delivering")
 	token := seedScopedToken(t, h.store, h.tenant, "certs:read")
 	code, raw := secretsReq(t, h, http.MethodGet, "/api/v1/identities/"+id+"/issuance-result?request_key=host-first-issuance", token, nil)
 	var result struct {
@@ -103,5 +109,5 @@ func TestServedFirstLeafTracksHostSigningToTheExactJob(t *testing.T) {
 	if code != http.StatusOK || !bytes.Equal(replay, raw) {
 		t.Fatalf("host issuance changed after rebuilding the read model, status=%d", code)
 	}
-	assertServedIssuanceStatus(t, h, id, "issued")
+	assertServedIssuanceStatus(t, h, id, "delivering")
 }

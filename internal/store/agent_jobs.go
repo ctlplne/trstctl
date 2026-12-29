@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,7 +108,7 @@ func (s *Store) hostDeployEvidence(ctx context.Context, tenantID, targetID strin
 			if err := tx.QueryRow(ctx, `SELECT EXISTS (
 				SELECT 1 FROM outbox WHERE tenant_id=$1 AND status='pending'
 				AND destination IN ('connector.deploy','endpoint.renew','connector.rollback')
-				AND required_agent_role='host' AND claimed_by_agent_id IS NOT NULL
+				AND required_agent_role IN ('host','host_led') AND claimed_by_agent_id IS NOT NULL
 				AND claim_completed_at IS NULL AND agent_recalled_at IS NULL
 				AND convert_from(payload,'UTF8')::jsonb->>'target_id'=$2)`,
 				tenantID, targetID).Scan(&changing); err != nil {
@@ -133,7 +134,7 @@ func (s *Store) hostDeployEvidence(ctx context.Context, tenantID, targetID strin
 			        AND job.destination IN ('connector.deploy', 'endpoint.renew')
 			        AND job.status = 'delivered'
 			        AND job.delivered_at IS NOT NULL
-			        AND job.required_agent_role = 'host'
+			        AND job.required_agent_role IN ('host', 'host_led')
 			        AND job.claimed_by_agent_id IS NOT NULL
 			        AND convert_from(job.payload, 'UTF8')::jsonb ->> 'target_id' = $2
 			 ), routed AS (
@@ -181,6 +182,13 @@ func (s *Store) hostDeployEvidence(ctx context.Context, tenantID, targetID strin
 		// install), the latest delivery by any host agent is used, because the
 		// agent adopts the pair it found installed before its first deploy
 		// (A45) and refuses the restore itself if it did not retain it.
+		// A replacement binding moves a destination to a new identity, for example
+		// when its certificate authority changes. What the replaced identity served
+		// there is what this host replaced, so it counts as this identity's own.
+		lineage, err := replacedIdentityLineageTx(ctx, tx, tenantID, out.IdentityID)
+		if err != nil {
+			return err
+		}
 		for _, agentPredicate := range []string{
 			"AND prior_job.claimed_by_agent_id = $4::uuid",
 			"AND prior_job.claimed_by_agent_id IS NOT NULL AND $4::uuid IS NOT NULL",
@@ -190,9 +198,9 @@ func (s *Store) hostDeployEvidence(ctx context.Context, tenantID, targetID strin
 			  FROM connector_delivery_receipts receipt
 			  JOIN outbox prior_job ON prior_job.tenant_id = $1 AND prior_job.id = receipt.outbox_id
 			  JOIN certificates cert ON cert.tenant_id = $1 AND cert.fingerprint = receipt.fingerprint
-			 WHERE receipt.tenant_id = $1 AND receipt.identity_id::text = $3
+			 WHERE receipt.tenant_id = $1 AND receipt.identity_id::text = ANY($3)
 			   `+agentPredicate+`
-			   AND prior_job.required_agent_role = 'host'
+			   AND prior_job.required_agent_role IN ('host', 'host_led')
 			   AND prior_job.status = 'delivered'
 			   AND (prior_job.delivered_at < $5
 			     OR (prior_job.delivered_at = $5 AND prior_job.id < $6))
@@ -200,14 +208,21 @@ func (s *Store) hostDeployEvidence(ctx context.Context, tenantID, targetID strin
 			   AND cert.status IN ('active', 'superseded')
 			   AND ((receipt.destination = 'connector.rollback' AND receipt.status = 'rolled_back')
 			     OR (receipt.destination = 'connector.deploy' AND receipt.status = 'delivered'
-			       AND receipt.reason IN ('agent_delivered', 'agent_delivered_and_verified')
-			       AND NOT EXISTS (SELECT 1 FROM connector_delivery_receipts failed
-			         WHERE failed.tenant_id = receipt.tenant_id
-			           AND failed.identity_id = receipt.identity_id
-			           AND failed.destination = 'connector.deploy' AND failed.status = 'verify_failed'
-			           AND failed.idempotency_key = receipt.idempotency_key || ':verified')))
+			       AND (receipt.reason IN ('agent_delivered', 'agent_delivered_and_verified')
+			         AND NOT EXISTS (SELECT 1 FROM connector_delivery_receipts failed
+			           WHERE failed.tenant_id = receipt.tenant_id
+			             AND failed.identity_id = receipt.identity_id
+			             AND failed.destination = 'connector.deploy' AND failed.status = 'verify_failed'
+			             AND failed.idempotency_key = receipt.idempotency_key || ':verified')
+			         -- A listener check that failed at first does not count once a later
+			         -- one found that certificate served.
+			         OR EXISTS (SELECT 1 FROM connector_delivery_receipts confirmed
+			           WHERE confirmed.tenant_id = receipt.tenant_id
+			             AND confirmed.identity_id = receipt.identity_id
+			             AND confirmed.fingerprint = receipt.fingerprint
+			             AND confirmed.destination = 'connector.deploy' AND confirmed.status = 'verified'))))
 			 ORDER BY prior_job.delivered_at DESC, prior_job.id DESC
-			 LIMIT 1`, tenantID, targetID, out.IdentityID, out.AgentID, deliveredAt, currentJobID).Scan(&out.PredecessorFingerprint)
+			 LIMIT 1`, tenantID, targetID, lineage, out.AgentID, deliveredAt, currentJobID).Scan(&out.PredecessorFingerprint)
 			if !errors.Is(err, pgx.ErrNoRows) {
 				break
 			}
@@ -236,6 +251,32 @@ func (s *Store) hostDeployEvidence(ctx context.Context, tenantID, targetID strin
 		return nil
 	})
 	return out, found, err
+}
+
+// maxReplacedIdentities bounds the walk back through the identities one replaced.
+const maxReplacedIdentities = 32
+
+// replacedIdentityLineageTx names the identity and every identity it replaced.
+func replacedIdentityLineageTx(ctx context.Context, tx pgx.Tx, tenantID, identityID string) ([]string, error) {
+	lineage := []string{identityID}
+	for next := identityID; next != "" && len(lineage) <= maxReplacedIdentities; {
+		var replaced string
+		// What the host served is history: a replacement that was taken back still replaced it.
+		err := tx.QueryRow(ctx, `SELECT coalesce(attributes->>'endpoint_replaces_identity_id', attributes->>'ended_replaces_identity_id', '')
+			FROM identities WHERE tenant_id = $1 AND id::text = $2`, tenantID, next).Scan(&replaced)
+		if errors.Is(err, pgx.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if next = replaced; next != "" && !slices.Contains(lineage, next) {
+			lineage = append(lineage, next)
+		} else {
+			break
+		}
+	}
+	return lineage, nil
 }
 
 // LastSuccessfulHostDeployAgentID is the narrow routing-only view retained for
@@ -273,6 +314,10 @@ func (s *Store) AgentJobClaimForResult(ctx context.Context, tenantID, agentID st
 	return out, found, err
 }
 
+// LedHostAgentRole is the role on a host job of a run that a person leads. A host agent's
+// claim carries it in this release; an older control plane gives it to nobody.
+const LedHostAgentRole = "host_led"
+
 // ClaimAgentJobs leases up to limit pending entries on the given destinations to
 // one agent, returning what it took.
 //
@@ -297,6 +342,9 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 	}
 	if roles == nil {
 		roles = []string{}
+	}
+	if slices.Contains(roles, "host") {
+		roles = append(slices.Clone(roles), LedHostAgentRole)
 	}
 	now = now.UTC()
 	expires := now.Add(lease)
@@ -331,14 +379,26 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 			           AND (c.claimed_by_agent_id IS NULL OR c.claim_expires_at < $5)
 			           AND (c.required_agent_role = '' OR c.required_agent_role = ANY($7::text[]))
 			           AND (c.required_agent_id IS NULL OR c.required_agent_id = $2::uuid)
+			           -- An upgrade order is fetched only while its rollout runs or
+			           -- has finished: a paused, halted or superseded one stays
+			           -- queued, also for a machine that returns later.
+			           AND (c.destination <> 'agent.upgrade' OR split_part(c.idempotency_key, ':', 2) = ANY(ARRAY(
+			                 SELECT newest.id::text FROM (
+			                        SELECT u.id, u.status FROM agent_upgrade_campaigns AS u
+			                         WHERE u.tenant_id = $1 ORDER BY u.created_at DESC, u.id DESC LIMIT 1) AS newest
+			                  WHERE newest.status IN ('running', 'complete'))))
+			           -- A job with keys in an appliance's HSM goes only to an agent
+			           -- that asks for their removal, which only one with that code does.
+			           AND CASE WHEN c.destination IN ('endpoint.renew','connector.rollback') AND NOT ('connector.hsm_remove' = ANY($3::text[]))
+			                    THEN convert_from(c.payload, 'UTF8')::jsonb ->> 'needs_appliance_hsm' END IS DISTINCT FROM 'true'
 			           -- Unassigned host work must never be won by an arbitrary machine.
 			           -- Retained legacy rows stay pending until explicitly recovered.
 			           AND (c.required_agent_id IS NOT NULL OR
-			                (c.required_agent_role <> 'host' AND c.destination <> 'endpoint.renew'))
+			                (c.required_agent_role NOT IN ('host', 'host_led') AND c.destination <> 'endpoint.renew'))
 			           AND NOT EXISTS (
 			                 SELECT 1 FROM identities AS i
 			                  WHERE i.tenant_id = c.tenant_id
-			                    AND i.status IN ('revoked', 'retired')
+			                    AND i.status IN ('revoked', 'retired', 'handed_over')
 			                    AND c.destination IN ('endpoint.renew','connector.deploy')
 			                    AND i.id::text = CASE WHEN c.destination IN ('endpoint.renew','connector.deploy')
 			                        THEN convert_from(c.payload, 'UTF8')::jsonb ->> 'identity_id' END
@@ -364,6 +424,23 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 			                             CASE WHEN c.destination = 'endpoint.renew'
 			                                  THEN convert_from(c.payload, 'UTF8')::jsonb->>'target_id' END))
 			           )
+			           -- A step or an offer of an ordered rollout goes out only while the
+			           -- destination that it names is there and switched on. The job that
+			           -- tells an agent to forget a run always does.
+			           AND CASE WHEN c.destination IN ('rollout.step','rollout.offer') THEN
+			                 CASE WHEN convert_from(c.payload, 'UTF8')::jsonb ->> 'forget' = 'true' THEN true
+			                 ELSE convert_from(c.payload, 'UTF8')::jsonb -> 'target' ->> 'target_id' = ANY(ARRAY(
+			                        SELECT on_target.id::text FROM deployment_targets AS on_target
+			                         WHERE on_target.tenant_id = $1 AND on_target.enabled)) END
+			               ELSE true END
+			           -- While a run of an ordered rollout is paused, no work of it is sent,
+			           -- also none that was queued before.
+			           AND CASE WHEN c.destination IN ('rollout.step','rollout.offer','rollout.observe','endpoint.renew') THEN
+			                 coalesce(coalesce(convert_from(c.payload, 'UTF8')::jsonb -> 'ref' ->> 'run_id',
+			                                   convert_from(c.payload, 'UTF8')::jsonb -> 'rollout' -> 'ref' ->> 'run_id')
+			                          <> ALL(ARRAY(SELECT paused.id::text FROM ordered_rollout_runs AS paused
+			                                        WHERE paused.tenant_id = $1 AND paused.status = 'paused')), true)
+			               ELSE true END
 			           AND NOT EXISTS (
 			                 SELECT 1
 			                   FROM outbox AS held
@@ -434,6 +511,13 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 			if !current {
 				continue
 			}
+			current, err = admitHostDeliveryRetryTx(ctx, tx, job)
+			if err != nil {
+				return err
+			}
+			if !current {
+				continue
+			}
 			admitted = append(admitted, job)
 			if _, err := tx.Exec(ctx, `INSERT INTO agent_job_attempt_bindings
 			 (tenant_id, job_id, attempt, agent_id, destination) VALUES ($1,$2,$3,$4,$5)`,
@@ -445,6 +529,33 @@ func (s *Store) ClaimAgentJobs(ctx context.Context, tenantID, agentID string, de
 		return nil
 	})
 	return out, err
+}
+
+// AgentUpgradeOrderStopped says whether an upgrade order belongs to a rollout
+// that no longer gives it out.
+func (s *Store) AgentUpgradeOrderStopped(ctx context.Context, tenantID string, jobID int64) (bool, error) {
+	var stopped bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		var err error
+		stopped, err = stoppedUpgradeOrderTx(ctx, tx, tenantID, jobID)
+		return err
+	})
+	return stopped, err
+}
+
+// stoppedUpgradeOrderTx says whether an upgrade order belongs to a rollout that
+// no longer gives it out: paused, halted or superseded.
+func stoppedUpgradeOrderTx(ctx context.Context, tx pgx.Tx, tenantID string, jobID int64) (bool, error) {
+	var stopped bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM outbox AS o
+		 WHERE o.tenant_id=$1 AND o.id=$2
+		   AND NOT split_part(o.idempotency_key, ':', 2) = ANY(ARRAY(
+		       SELECT newest.id::text FROM (
+		              SELECT u.id, u.status FROM agent_upgrade_campaigns AS u
+		               WHERE u.tenant_id=$1 ORDER BY u.created_at DESC, u.id DESC LIMIT 1) AS newest
+		        WHERE newest.status IN ('running', 'complete'))))`, tenantID, jobID).Scan(&stopped)
+	return stopped, err
 }
 
 // ExtendAgentJobClaim pushes a lease out while the agent is still working. It
@@ -465,6 +576,16 @@ func (s *Store) ExtendAgentJobClaim(ctx context.Context, tenantID, agentID strin
 		}
 		if err != nil {
 			return err
+		}
+		if destination == "agent.upgrade" {
+			// An agent holds its order while it downloads and, with maintenance
+			// windows, for days. A rollout that was paused or halted meanwhile
+			// takes it back: the claim is not extended, and the agent installs
+			// nothing.
+			stopped, err := stoppedUpgradeOrderTx(ctx, tx, tenantID, jobID)
+			if err != nil || stopped {
+				return err
+			}
 		}
 		if destination == "connector.rollback" {
 			// Lock identity/certificate before the outbox row, matching enqueue.
@@ -498,7 +619,9 @@ func (s *Store) ExtendAgentJobClaim(ctx context.Context, tenantID, agentID strin
 // entry becomes claimable after a bounded delay, by this agent or another.
 // Retry delay doubles from 5 seconds to a 60-second ceiling, with jitter between
 // half and all of that delay. Transient outages remain recoverable without a
-// tight signing/failure loop. The deadline is independent of dispatcher deferral.
+// tight signing/failure loop. A renewal waits at most a tenth of what is left of the
+// certificate it replaces, so that a repair in the last minutes still comes in time; once that
+// certificate has ended, the ordinary pace holds. The deadline is independent of dispatcher deferral.
 //
 // The persisted reason is a closed-set marker, never the agent's own words. An
 // agent executes against systems that may echo the credential it was just given
@@ -514,7 +637,12 @@ func (s *Store) ReleaseAgentJob(ctx context.Context, tenantID, agentID string, j
 			        claim_expires_at    = NULL,
 			        attempts            = attempts + 1,
 			        agent_next_attempt_at = $6::timestamptz +
-			            interval '1 second' * LEAST(60, 5 * power(2, LEAST(GREATEST(claim_attempts - 1, 0), 4))) * (0.5 + random() * 0.5),
+			            interval '1 second' * LEAST(60, 5 * power(2, LEAST(GREATEST(claim_attempts - 1, 0), 4)), (
+			              SELECT GREATEST(5, extract(epoch FROM replaced.not_after - $6::timestamptz) / 10) FROM certificates replaced
+			               WHERE replaced.tenant_id = $1 AND replaced.not_after > $6::timestamptz
+			                 AND replaced.id::text = CASE WHEN outbox.destination = 'endpoint.renew'
+			                   THEN convert_from(outbox.payload, 'UTF8')::jsonb->>'predecessor_certificate_id' END
+			            )) * (0.5 + random() * 0.5),
 			        last_error          = $4
 			  WHERE tenant_id = $1
 			    AND id = $3
@@ -718,7 +846,7 @@ func (s *Store) RedeemAgentJobCredential(
 			                  -- asked for: it chooses where the key is generated, and a
 			                  -- host target whose key the control plane generates
 			                  -- redeems that sealed key the same way.
-			                  AND ((o.required_agent_role <> 'host' AND $10::text = '') OR
+			                  AND ((o.required_agent_role NOT IN ('host', 'host_led') AND $10::text = '') OR
 			                       dt.config->>'required_agent_id' = o.claimed_by_agent_id::text)
 			                  AND ($7 <> 'connector.rollback' OR
 			                       dt.config - 'auto_rollback_on_verify_failure' =
@@ -727,7 +855,7 @@ func (s *Store) RedeemAgentJobCredential(
 			           AND NOT EXISTS (
 			               SELECT 1 FROM identities i
 			                WHERE i.tenant_id = $1 AND i.id::text = $13
-			                  AND i.status IN ('revoked', 'retired')
+			                  AND i.status IN ('revoked', 'retired', 'handed_over')
 			           )
 			   AND NOT EXISTS (
 			       SELECT 1 FROM identity_terminal_commands terminal
@@ -960,6 +1088,31 @@ func (s *Store) AgentJobSignedOtherCSR(ctx context.Context, tenantID string, job
 			 )`, tenantID, legacySegment, allowedKeys, refSegment).Scan(&signed)
 	})
 	return signed, err
+}
+
+// AgentJobBeganOtherCSR reports whether the signing of another request than the one of
+// idempotencyKey was begun for this job. A signing leaves its idempotency claim or its leaf
+// template before the certificate exists, and an external authority's request stays in the
+// queue until it answers; none of them has a certificate row yet.
+func (s *Store) AgentJobBeganOtherCSR(ctx context.Context, tenantID string, jobID int64, idempotencyKey string) (bool, error) {
+	legacy, ref := agentCSRJobSegments(tenantID, jobID)
+	jobs := []string{agentCSRKeyPrefix + legacy + ":"}
+	if ref != "" {
+		jobs = append(jobs, agentCSRKeyPrefix+agentCSRV2Tag+":"+ref+":")
+	}
+	begun := false
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT EXISTS (
+			    SELECT 1 FROM idempotency_keys k, unnest($2::text[]) AS job(prefix)
+			     WHERE k.tenant_id = $1 AND strpos(k.key, job.prefix) > 0 AND strpos(k.key, $3) = 0
+			 ) OR EXISTS (
+			    SELECT 1 FROM outbox o, unnest($2::text[]) AS job(prefix)
+			     WHERE o.tenant_id = $1 AND o.destination = 'external-ca.issue'
+			       AND strpos(o.idempotency_key, job.prefix) > 0 AND strpos(o.idempotency_key, $3) = 0
+			 )`, tenantID, jobs, idempotencyKey).Scan(&begun)
+	})
+	return begun, err
 }
 
 // AgentJobSignedRequestKey returns the idempotency key under which the control

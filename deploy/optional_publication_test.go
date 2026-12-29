@@ -57,14 +57,14 @@ func TestOptionalReleasePublication(t *testing.T) {
 	})
 	windows, _ := step("agent-windows", "Verify Windows downloads on the draft release")
 	pypi, _ := step("python-sdk", "Publish to PyPI when configured")
-	const assets = "trstctl-agent.exe\ntrstctl-agent.msi\nSHA256SUMS"
+	const assets = "trstctl-agent.exe\ntrstctl-agent.msi\ntrstctl-agent-windows-licenses.zip\nSHA256SUMS"
 	for _, tc := range []struct {
 		name, script, artifactList, password, signed, uploadExit, wantNote string
 	}{
 		{"Windows without signer", windows, "", "", "false", "", "unavailable"},
 		{"stale installer", windows, "trstctl-agent.msi", "", "false", "", ""},
 		{"complete signed downloads", windows, assets, "", "true", "", "verified Authenticode signatures"},
-		{"missing signed installer", windows, "trstctl-agent.exe\nSHA256SUMS", "", "true", "", ""},
+		{"missing signed installer", windows, "trstctl-agent.exe\ntrstctl-agent-windows-licenses.zip\nSHA256SUMS", "", "true", "", ""},
 		{"Python GitHub only", pypi, "", "", "", "97", "Install the wheel"},
 		{"PyPI acknowledged upload", pypi, "", "fixture", "", "0", "available on PyPI"},
 		{"PyPI refused upload", pypi, "", "fixture", "", "17", ""},

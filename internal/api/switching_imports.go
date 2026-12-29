@@ -270,30 +270,41 @@ func (a *API) previewSwitchingImport(w http.ResponseWriter, r *http.Request) {
 	a.writeJSON(w, http.StatusOK, view)
 }
 
+// checkedSwitchingImport validates the source, current inventory and exact
+// caller permissions both before MCP review and in the native mutation.
+// Execution always resolves a fresh report against the reviewed digest.
+func (a *API) checkedSwitchingImport(ctx context.Context, r *http.Request, tenantID string) (switchingImportRequest, switchkit.Report, error) {
+	var req switchingImportRequest
+	if err := decodeJSONWithLimit(r, &req, switchingImportBodyLimit); err != nil {
+		return req, switchkit.Report{}, errWithStatus(http.StatusBadRequest, err)
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" || len(req.Name) > 200 {
+		return req, switchkit.Report{}, errStatus(http.StatusBadRequest, "name is required (at most 200 characters)")
+	}
+	if req.PreviewDigest == "" {
+		return req, switchkit.Report{}, errStatus(http.StatusBadRequest, "preview_digest is required: preview the export, review it, then apply that digest")
+	}
+	report, err := a.switchingReport(ctx, tenantID, req)
+	if err != nil {
+		return req, switchkit.Report{}, err
+	}
+	if report.Digest != req.PreviewDigest {
+		return req, switchkit.Report{}, errStatus(http.StatusConflict,
+			"the export, its column map, the owners or the inventory changed since the preview; preview again and apply the new digest")
+	}
+	if err := requireOwnersWriteForSwitchingOwners(ctx, tenantID, report.Owners); err != nil {
+		return req, switchkit.Report{}, err
+	}
+	return req, report, nil
+}
+
 //trstctl:mutation
 func (a *API) applySwitchingImport(w http.ResponseWriter, r *http.Request) {
 	key := r.Header.Get("Idempotency-Key")
 	a.mutateWithBodyLimit(w, r, key, switchingImportBodyLimit, func(ctx context.Context, tenantID string) (int, any, error) {
-		var req switchingImportRequest
-		if err := decodeJSONWithLimit(r, &req, switchingImportBodyLimit); err != nil {
-			return 0, nil, errWithStatus(http.StatusBadRequest, err)
-		}
-		req.Name = strings.TrimSpace(req.Name)
-		if req.Name == "" || len(req.Name) > 200 {
-			return 0, nil, errStatus(http.StatusBadRequest, "name is required (at most 200 characters)")
-		}
-		if req.PreviewDigest == "" {
-			return 0, nil, errStatus(http.StatusBadRequest, "preview_digest is required: preview the export, review it, then apply that digest")
-		}
-		report, err := a.switchingReport(ctx, tenantID, req)
+		req, report, err := a.checkedSwitchingImport(ctx, r, tenantID)
 		if err != nil {
-			return 0, nil, err
-		}
-		if report.Digest != req.PreviewDigest {
-			return 0, nil, errStatus(http.StatusConflict,
-				"the export, its column map, the owners or the inventory changed since the preview; preview again and apply the new digest")
-		}
-		if err := requireOwnersWriteForSwitchingOwners(ctx, tenantID, report.Owners); err != nil {
 			return 0, nil, err
 		}
 		subject, err := requestPrincipalSubject(ctx)
@@ -305,7 +316,7 @@ func (a *API) applySwitchingImport(w http.ResponseWriter, r *http.Request) {
 		for _, m := range report.Items {
 			row := store.SwitchingImportRow{Row: m.Row, Outcome: m.Outcome, Gaps: m.Gaps, Reason: m.Reason, Fingerprint: m.Fingerprint,
 				CommonName: m.CommonName, SANs: m.SANs, KeyAlgorithm: m.KeyAlgorithm, Serial: m.Serial, Issuer: m.Issuer,
-				Folder: m.Folder, Application: m.Application, OwnerEmail: m.OwnerEmail, Endpoints: m.Endpoints, CertificateDER: m.DER,
+				Folder: m.Folder, Application: m.Application, Environment: m.Environment, OwnerEmail: m.OwnerEmail, Endpoints: m.Endpoints, CertificateDER: m.DER,
 				CutoverApprovalRequired: m.CutoverApprovalRequired, SourceRoute: m.SourceRoute}
 			if m.SANs == nil {
 				row.SANs = []string{}
@@ -535,13 +546,13 @@ func switchingImportSchemas() map[string]*Schema {
 	outcome := &Schema{Type: "string", Enum: []string{"mapped", "mapped_with_gaps", "duplicate", "unparseable", "expired", "withheld"}}
 	mapped := object(map[string]*Schema{"row": integer(), "outcome": outcome, "gaps": list(str()), "reason": str(),
 		"duplicate_of": integer(), "fingerprint_sha256": str(), "common_name": str(), "sans": list(str()), "serial": str(),
-		"issuer": str(), "not_after": ts(), "key_algorithm": str(), "folder": str(), "application": str(), "owner_email": str(),
+		"issuer": str(), "not_after": ts(), "key_algorithm": str(), "folder": str(), "application": str(), "environment": str(), "owner_email": str(),
 		"owner_name": str(), "owner_id": str(), "endpoints": list(str()), "renewal_window_days": integer(), "has_pem": boolean(),
 		"source_route": ref("SwitchingSourceRoute"), "cutover_approval_required": boolean(), "known_certificate_id": str(), "unmapped_count": integer(), "unmapped_columns": list(str())}, "row", "outcome", "has_pem")
 	folder := object(map[string]*Schema{"folder": str(), "profile": str(), "rows": integer(), "renewal_window_days": integer(),
 		"key_algorithm": str(), "conflicts": list(str())}, "folder", "profile", "rows")
-	owner := object(map[string]*Schema{"email": str(), "name": str(), "application": str(), "owner_id": str(), "create": boolean(),
-		"rows": integer()}, "email", "create", "rows")
+	owner := object(map[string]*Schema{"email": str(), "name": str(), "application": str(), "environment": str(), "owner_id": str(), "create": boolean(),
+		"rows": integer(), "missing": list(str())}, "email", "create", "rows")
 	watchStatus := &Schema{Type: "string", Enum: []string{"matched", "serves_other", "unreachable", "no_endpoint", "serves_trstctl",
 		"renewed_by_other_product"}}
 	watch := object(map[string]*Schema{"round": integer(), "pending": integer(), "allow_private_endpoint": boolean(),

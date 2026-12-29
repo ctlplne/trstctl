@@ -25,6 +25,7 @@ func TestServedProfileRestoreIsReviewedVersionedAndReplaySafe(t *testing.T) {
 	h := newServedHarness(t, config.Protocols{})
 	registerServedTenant(t, h, "profile recovery tenant")
 	admin := seedScopedToken(t, h.store, h.tenant, "profiles:read", "profiles:write")
+	reviewer := seedScopedTokenSubject(t, h.store, h.tenant, "profile-restore-reviewer", "profiles:read", "profiles:write")
 
 	v1 := createServedProfileVersion(t, h, admin, "web-tls", map[string]any{
 		"allowed_key_algorithms": []string{"ECDSA"},
@@ -32,7 +33,7 @@ func TestServedProfileRestoreIsReviewedVersionedAndReplaySafe(t *testing.T) {
 		"allowed_protocols":      []string{"api", "acme"},
 		"max_validity":           "24h",
 	})
-	v2 := createServedProfileVersion(t, h, admin, "web-tls", map[string]any{
+	v2 := createServedProfileVersionWithReview(t, h, admin, reviewer, "web-tls", map[string]any{
 		"allowed_key_algorithms": []string{"ECDSA"},
 		"allowed_ekus":           []string{"serverAuth"},
 		"allowed_protocols":      []string{"api"},
@@ -98,20 +99,22 @@ func TestServedProfileRestoreIsReviewedVersionedAndReplaySafe(t *testing.T) {
 	}
 
 	status, body = secretsReqKey(t, h, http.MethodPost, restorePath, admin, "f53-profile-restore-v1", req)
-	if status != http.StatusCreated {
-		t.Fatalf("profile restore status=%d body=%s, want 201", status, body)
+	if status != http.StatusAccepted {
+		t.Fatalf("profile restore status=%d body=%s, want 202", status, body)
 	}
-	var restored servedProfileVersion
-	if err := json.Unmarshal(body, &restored); err != nil {
+	approveServedProfileChange(t, h, reviewer, body)
+	active, err = h.store.GetActiveProfile(t.Context(), h.tenant, v1.Name)
+	if err != nil {
 		t.Fatal(err)
 	}
+	restored := servedProfileVersion{ID: active.ID, Name: active.Name, Version: active.Version, Active: active.Active, Spec: active.Spec}
 	if restored.Version != 3 || !restored.Active || restored.Name != v1.Name {
 		t.Fatalf("restored profile = %+v, want active v3", restored)
 	}
 	assertJSONValueEqual(t, restored.Spec, v1.Spec)
 
 	status, retryBody := secretsReqKey(t, h, http.MethodPost, restorePath, admin, "f53-profile-restore-v1", req)
-	if status != http.StatusCreated || string(retryBody) != string(body) {
+	if status != http.StatusAccepted || string(retryBody) != string(body) {
 		t.Fatalf("idempotent restore retry = status %d body %s, want original %s", status, retryBody, body)
 	}
 	if _, err := h.store.GetProfileVersion(t.Context(), h.tenant, v1.Name, 4); !store.IsNotFound(err) {
@@ -172,6 +175,21 @@ func createServedProfileVersion(t *testing.T, h *servedHarness, token, name stri
 		t.Fatal(err)
 	}
 	return result
+}
+
+func createServedProfileVersionWithReview(t *testing.T, h *servedHarness, requester, reviewer, name string, spec map[string]any) servedProfileVersion {
+	t.Helper()
+	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/profiles", requester,
+		"f53-reviewed-"+name+"-"+spec["max_validity"].(string), map[string]any{"name": name, "spec": spec})
+	if status != http.StatusAccepted {
+		t.Fatalf("profile revision %s status=%d body=%s, want 202", name, status, body)
+	}
+	approveServedProfileChange(t, h, reviewer, body)
+	active, err := h.store.GetActiveProfile(t.Context(), h.tenant, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return servedProfileVersion{ID: active.ID, Name: active.Name, Version: active.Version, Active: active.Active, Spec: active.Spec}
 }
 
 func assertJSONValueEqual(t *testing.T, left, right json.RawMessage) {

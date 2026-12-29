@@ -106,6 +106,9 @@ func (a *API) onDemandCryptoRiskReport(r *http.Request, limit int) (cryptorisk.R
 	}
 	in.Limit = limit
 	report := cryptorisk.Build(in)
+	if report.Items == nil {
+		report.Items = []cryptorisk.Item{}
+	}
 	if !withCertificates {
 		report.Coverage += " Certificates are not listed: this token may not read certificates."
 	}
@@ -174,7 +177,7 @@ func (a *API) cryptoRiskInputs(ctx context.Context, tenantID string, now time.Ti
 			v := rogueCertificateVerdict(c, discovered)
 			algorithm, bits := certificateKeySize(c)
 			cert := cryptorisk.Certificate{
-				ID: c.ID, Subject: c.Subject, Issuer: c.Issuer, Serial: c.Serial, Fingerprint: c.Fingerprint,
+				ID: c.ID, Subject: c.Subject, Issuer: c.Issuer, Serial: store.DisplaySerial(c.Serial), Fingerprint: c.Fingerprint,
 				Algorithm: algorithm, KeyBits: bits, WeakReasons: v.WeakReasons, Dependents: certificateDependents(g, c.ID),
 			}
 			if v.Distrusted() {

@@ -258,6 +258,9 @@ func (p *issueOutboxProvider) Generate(_ context.Context, req dynsecret.Generate
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.requests = append(p.requests, req)
+	if req.Role == "broken" {
+		return dynsecret.Credential{}, errors.New("role \"broken\" does not exist")
+	}
 	return dynsecret.Credential{BackendRef: "native-principal-for-" + req.LeaseID, Secret: []byte("issued-only-by-outbox-worker")}, nil
 }
 func (p *issueOutboxProvider) Revoke(_ context.Context, ref string) error {
@@ -1522,4 +1525,43 @@ func enqueueDynamicSecretOutboxTest(t *testing.T, ctx context.Context, st *store
 		t.Fatal(err)
 	}
 	return id
+}
+
+// One lane holds every role of a provider. A role that the provider refuses must
+// not open the circuit and hold back the lease of another role.
+func TestDynamicSecretRefusedRoleDoesNotPauseAnother(t *testing.T) {
+	const tenant = "11111111-1111-4111-8111-111111111131"
+	ctx := context.Background()
+	st, log, _, _, provider, dispatcher := newDynamicSecretOutboxTestStack(t, tenant)
+	outbox := orchestrator.NewOutbox(st, orchestrator.WithCircuitBreaker(1, time.Hour))
+	expires := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
+	for _, role := range []string{"broken", "reader"} {
+		data, err := json.Marshal(projections.DynamicSecretLeasePending{
+			ID: "lease-" + role, IdempotencyKey: "issue-" + role, RequestBinding: "sha256:" + role,
+			Provider: provider.name, Role: role, ExpiresAt: expires, HardExpiresAt: expires,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		event, err := log.Append(ctx, events.Event{Type: projections.EventDynamicSecretLeasePending, TenantID: tenant, Data: data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := secretIntegrationProjector(st, log, nil, nil).Apply(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := outbox.Dispatch(ctx, orchestrator.HandlerFunc(func(ctx context.Context, m orchestrator.Message) error {
+		_, err := dispatcher.Deliver(ctx, m)
+		return err
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if calls := provider.Requests(); len(calls) != 2 {
+		t.Fatalf("the provider was asked %d times; the refused role held back the other", len(calls))
+	}
+	record, err := st.GetDynamicSecretLease(ctx, tenant, "lease-reader")
+	if err != nil || record.State != store.DynamicSecretLeaseActive {
+		t.Fatalf("reader lease: %+v %v", record.State, err)
+	}
 }

@@ -20,8 +20,11 @@ import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/credref"
 	"trstctl.com/trstctl/internal/crypto/secret"
+	"trstctl.com/trstctl/internal/custody"
 	"trstctl.com/trstctl/internal/hostaccounts"
+	"trstctl.com/trstctl/internal/inspectiondiscovery"
 	"trstctl.com/trstctl/internal/orchestrator"
+	"trstctl.com/trstctl/internal/orderedrollout"
 	"trstctl.com/trstctl/internal/revocationhealth"
 	"trstctl.com/trstctl/internal/rightsize"
 	"trstctl.com/trstctl/internal/servicedependents"
@@ -89,6 +92,17 @@ func (r *relayCredentialResolver) resolveJobCredential(
 		return r.resolveServiceDependentRotation(ctx, tenantID, job)
 	case agentJobKindEndpointRenew:
 		return r.resolveHostRenewalReferences(ctx, tenantID, job)
+	case orderedrollout.JobStep:
+		var step orderedrollout.StepPayload
+		if err := json.Unmarshal(job.Payload, &step); err != nil {
+			return redeemedMaterial{}, err
+		}
+		// Also when it was switched off after the job went out.
+		if current, err := r.store.GetDeploymentTarget(ctx, tenantID, step.Target.TargetID); err != nil || !current.Enabled {
+			return redeemedMaterial{}, errors.New("the destination of this step is switched off or gone")
+		}
+		return r.resolveTargetReferenceNames(ctx, tenantID, step.Target.TargetID, step.Target.TargetRevision,
+			step.Target.Connector, step.Target.Config, step.Target.CredentialRefs)
 	case "connector.rollback":
 		var intent RelayRollbackIntent
 		if err := json.Unmarshal(job.Payload, &intent); err != nil {
@@ -104,13 +118,19 @@ func (r *relayCredentialResolver) resolveJobCredential(
 		// relay re-bind before it could contact the target.
 		return r.resolveTargetReferenceNames(ctx, tenantID, intent.TargetID, intent.TargetRevision,
 			intent.Connector, intent.TargetConfig, collectSecretRefs(intent.TargetConfig))
+	case inspectiondiscovery.Destination:
+		command, err := inspectiondiscovery.DecodeCommand(job.Payload)
+		if err != nil {
+			return redeemedMaterial{}, err
+		}
+		return r.resolveSourceReferenceNames(ctx, tenantID, command.SourceID, []string{command.APIKeyRef})
 	case sshcollection.Destination:
 		command, err := sshcollection.DecodeCommand(job.Payload)
 		if err != nil {
 			return redeemedMaterial{}, err
 		}
 		return r.resolveSourceReferenceNames(ctx, tenantID, command.SourceID, command.CredentialRefs())
-	case "adcs.inventory", "adcs.inventory.enrollment_groups", "adcs.inventory.endpoint_probe":
+	case "adcs.inventory", "adcs.inventory.enrollment_groups", "adcs.inventory.endpoint_probe", relay.KindADCSForestRead:
 		// F1: an AD CS inventory redeems a directory bind credential. Its
 		// payload is not a sealed connector deploy, so it resolves the
 		// secret:// references named in the job payload, under the source's
@@ -162,7 +182,7 @@ func (r *relayCredentialResolver) resolveJobCredential(
 		// The queued operation names only the tenant's connector; the binding
 		// (operator config) names the endpoint and the same-tenant secret.
 		return r.resolveRightSizeBinding(ctx, tenantID, job)
-	case "connector.takedown":
+	case "connector.takedown", connector.ApplianceHSMRemoveKind:
 		// A43: an appliance object removal redeems the same management
 		// credential a deploy would, resolved from the reviewed target
 		// configuration carried in the job; no certificate or key is sealed.
@@ -530,8 +550,11 @@ func (r *relayCredentialResolver) resolveHostRenewalReferences(ctx context.Conte
 	if err := json.Unmarshal(job.Payload, &intent); err != nil || intent.TargetID == "" || intent.Revision == "" {
 		return redeemedMaterial{}, errors.New("host management credentials require a reviewed target revision")
 	}
+	// A122: where the appliance makes the key, the renewal is carried out by the
+	// relay the destination pins, which needs the appliance's login.
+	appliance := custody.TargetGeneratesKeyOnAppliance(intent.Connector, intent.TargetConfig)
 	vantage, known := connector.ShippedTargetVantage(intent.Connector)
-	if !known || vantage != connector.VantageHostAgent || job.RequiredAgentID == "" {
+	if !known || (!appliance && vantage != connector.VantageHostAgent) || job.RequiredAgentID == "" {
 		return redeemedMaterial{}, errors.New("management credential job has no exact host target")
 	}
 	target, err := r.store.GetDeploymentTargetRevision(ctx, tenantID, intent.TargetID, intent.Revision)
@@ -544,7 +567,7 @@ func (r *relayCredentialResolver) resolveHostRenewalReferences(ctx context.Conte
 		return redeemedMaterial{}, errors.New("host management credential target does not match its reviewed revision")
 	}
 	assigned, err := connector.TargetHostAgentID(target.Config)
-	if err != nil || assigned != job.RequiredAgentID || !targetExecutorIsAgent(target.Config) {
+	if err != nil || assigned != job.RequiredAgentID || (!appliance && !targetExecutorIsAgent(target.Config)) {
 		return redeemedMaterial{}, errors.New("host management credential assignment differs from its reviewed revision")
 	}
 	current, err := r.store.GetDeploymentTarget(ctx, tenantID, intent.TargetID)
@@ -552,7 +575,7 @@ func (r *relayCredentialResolver) resolveHostRenewalReferences(ctx context.Conte
 		return redeemedMaterial{}, errors.New("host management credential target is unavailable or disabled")
 	}
 	currentAgent, err := connector.TargetHostAgentID(current.Config)
-	if err != nil || currentAgent != assigned || current.Type != target.Type || !targetExecutorIsAgent(current.Config) {
+	if err != nil || currentAgent != assigned || current.Type != target.Type || (!appliance && !targetExecutorIsAgent(current.Config)) {
 		return redeemedMaterial{}, errors.New("host management credential target was reassigned")
 	}
 	refs := collectSecretRefs(target.Config)
@@ -696,6 +719,11 @@ func collectSecretRefs(raw json.RawMessage) []string {
 // the estate, waiting for a future key compromise to make it readable. The
 // reference names are already visible to the tenant in its own target config.
 type RelayDeployIntent struct {
+	// NeedsApplianceHSM marks a job that only an agent with the code for keys
+	// in an HSM may claim. ApplianceHSM is added when the job is claimed.
+	NeedsApplianceHSM bool               `json:"needs_appliance_hsm,omitempty"`
+	ApplianceHSM      *connector.HSMPlan `json:"appliance_hsm,omitempty"`
+
 	Connector    string          `json:"connector"`
 	Target       string          `json:"target"`
 	TargetID     string          `json:"target_id,omitempty"`
@@ -731,6 +759,9 @@ type RelayDeployIntent struct {
 	// control plane re-reads them from this payload when the CSR comes back up
 	// and refuses any name outside the set. An agent may generate whatever key
 	// it likes; it may not choose what that key gets to be called.
+	// HeldKey is what the host has to prove about the certificate it reported
+	// before SignJobCSR signs a new one for it (internal/heldkey).
+	HeldKey *transport.HeldKeyDemand `json:"held_key,omitempty"`
 	// SubjectKeyAlgorithm pins the reviewed subject choice, independently of
 	// allowed profile algorithms. The signer refuses a different algorithm.
 	SubjectKeyAlgorithm string `json:"subject_key_algorithm,omitempty"`
@@ -764,12 +795,21 @@ type RelayDeployIntent struct {
 	//
 	// Empty on a first issuance, which genuinely replaces nothing.
 	PredecessorCertificateID string `json:"predecessor_certificate_id,omitempty"`
+	// NamesApproved says that a second person approved the command that queued this
+	// renewal and read every name of the certificate that it replaces.
+	NamesApproved bool `json:"names_approved,omitempty"`
+	// ReviewedRenewalOwners binds the application and responder at review time.
+	ReviewedRenewalOwners string `json:"reviewed_renewal_owners,omitempty"`
 	// EndedJobIDs names host renewal jobs for this target that have ended (A36
 	// heal): completed, failed or cancelled, all older than any job still
 	// pending. Its agent may wipe a key one of those jobs left unsigned; a key
 	// any open job holds is never touched. They are the job IDs agents see
 	// (M0067), which carry no order, so the jobs are listed, newest first.
 	EndedJobIDs []int64 `json:"ended_job_ids,omitempty"`
+	// RetiredJobIDs names ended host renewal jobs for this target whose identity
+	// left service (revoked or retired). Its agent may wipe a record one of them
+	// left even when the certificate was signed: nothing may install it.
+	RetiredJobIDs []int64 `json:"retired_job_ids,omitempty"`
 	// RotationRunID binds a renewal result to the server-created run. It is
 	// absent on first issuance and on jobs queued before result-bound runs.
 	RotationRunID          string `json:"rotation_run_id,omitempty"`
@@ -782,6 +822,8 @@ type RelayDeployIntent struct {
 	// not interpret it; the control plane re-reads this original job payload
 	// when the CSR returns and enforces the exact reviewed profile revision/TTL.
 	Issuance *store.OperationApprovalIssuanceBinding `json:"issuance,omitempty"`
+	// Rollout marks the renewal job of the key home of an ordered rollout.
+	Rollout *orderedrollout.RenewBlock `json:"rollout,omitempty"`
 }
 
 // verifyAddressKey and verifyServerNameKey are the deployment-target config

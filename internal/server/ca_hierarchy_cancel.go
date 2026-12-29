@@ -70,7 +70,7 @@ func reconcileCACeremonyCancel(ctx context.Context, s *store.Store, log *events.
 			}
 			if current.Event.ID != command.Event.ID || !bytes.Equal(current.Event.Data, command.Event.Data) ||
 				!reflect.DeepEqual(current.Event.Actor, command.Event.Actor) {
-				return errors.New("server: CA ceremony cancellation command changed during recovery")
+				return store.Contradiction(errors.New("server: CA ceremony cancellation command changed during recovery"))
 			}
 			var retained events.Event
 			var found bool
@@ -84,7 +84,7 @@ func reconcileCACeremonyCancel(ctx context.Context, s *store.Store, log *events.
 				if retained.TenantID != current.Event.TenantID || retained.Type != current.Event.Type ||
 					retained.SchemaVersion != current.Event.SchemaVersion || !retained.Time.Equal(current.Event.Time) ||
 					!bytes.Equal(retained.Data, current.Event.Data) || !reflect.DeepEqual(retained.Actor, current.Event.Actor) {
-					return errors.New("server: retained CA ceremony cancellation conflicts with first command")
+					return store.Contradiction(errors.New("server: retained CA ceremony cancellation conflicts with first command"))
 				}
 			} else {
 				retained, err = log.Append(barrierCtx, current.Event)
@@ -103,22 +103,27 @@ func reconcilePendingCACeremonyCancels(ctx context.Context, s *store.Store, log 
 		return 0, err
 	}
 	healed := 0
+	var pass store.RecoveryPass
 	for _, tenant := range tenants {
 		for {
-			pending, err := s.ListPendingCACeremonyCancels(ctx, tenant.TenantID, 100)
+			pending, err := s.ListPendingCACeremonyCancels(ctx, tenant.TenantID, 100, pass.Commands(tenant.TenantID)...)
+			unreadable, err := pass.Absorb(err)
 			if err != nil {
 				return healed, err
 			}
-			if len(pending) == 0 {
+			if len(pending) == 0 && unreadable == 0 {
 				break
 			}
 			for _, command := range pending {
 				if err := reconcileCACeremonyCancel(ctx, s, log, command, false); err != nil {
-					return healed, err
+					if err := pass.Keep(tenant.TenantID, command.Event.ID, err); err != nil {
+						return healed, err
+					}
+					continue
 				}
 				healed++
 			}
 		}
 	}
-	return healed, nil
+	return healed, pass.Err()
 }

@@ -51,6 +51,9 @@ type UpgradePlan struct {
 	InvalidIndexes []string
 	// LockHeld reports that another run holds the migration lock now.
 	LockHeld bool
+	// ReadModelThrough is the last record of the event log that the read model
+	// holds completely, or 0 for a database without a read model.
+	ReadModelThrough uint64
 }
 
 // PendingNames lists the plan's pending migrations by file name, in order.
@@ -309,5 +312,14 @@ func (s *Store) UpgradePlan(ctx context.Context) (UpgradePlan, error) {
 		}
 	}
 	out.LockHeld = !acquired
+	var readModel bool
+	if err := conn.QueryRow(ctx, "SELECT to_regclass('projection_checkpoint') IS NOT NULL").Scan(&readModel); err != nil {
+		return out, err
+	}
+	if readModel {
+		if out.ReadModelThrough, err = s.ProjectionCheckpoint(ctx); err != nil {
+			return out, err
+		}
+	}
 	return out, nil
 }

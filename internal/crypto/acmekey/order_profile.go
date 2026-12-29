@@ -18,6 +18,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,6 +51,21 @@ func (d *Driver) Profile() string {
 		return ""
 	}
 	return d.profile
+}
+
+// OfferedProfiles lists the profile names the authority's directory advertises,
+// each with its description, sorted by name.
+func (d *Driver) OfferedProfiles(ctx context.Context) ([]string, error) {
+	metadata, err := d.directoryProfileMetadata(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(metadata.Meta.Profiles))
+	for name := range metadata.Meta.Profiles {
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 // ErrProfileNotOffered means the directory authorizes neither public nor
@@ -101,6 +117,8 @@ func (d *Driver) httpClient() (*http.Client, error) {
 // authorizeOrder creates the order, with the requested profile when one is
 // set. The returned Order carries the URLs the rest of the flow needs.
 func (d *Driver) authorizeOrder(ctx context.Context, dnsNames []string) (*acme.Order, error) {
+	ctx, cancel := context.WithTimeout(ctx, authorityWait)
+	defer cancel()
 	if d.profile == "" {
 		return d.client.AuthorizeOrder(ctx, acme.DomainIDs(dnsNames...))
 	}

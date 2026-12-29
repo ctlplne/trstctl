@@ -217,7 +217,7 @@ func TestCMPTamperedProtectionRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusOK {
+	if body, _ := io.ReadAll(resp.Body); !refused(resp.StatusCode, body) {
 		t.Fatal("a tampered CMP message was accepted; protection not enforced")
 	}
 }

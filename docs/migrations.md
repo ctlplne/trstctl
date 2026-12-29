@@ -1,5 +1,7 @@
 # Database migrations & upgrades
 
+[Supported releases](supported-releases.md) says which versions get fixes.
+
 trstctl owns its PostgreSQL schema and applies migrations itself. This page is the
 operator runbook for upgrades: how migrations run, why concurrent instances are
 safe, the forward-only policy and its safeguard, and the step-by-step upgrade and
@@ -125,6 +127,13 @@ adds `ticket_source` and builds `issuance_requests_ticket_source_idx`
 concurrently. A database that already applied 0504 keeps its ledger row; it
 does not rebuild the index. Historical rows start with an empty source rather
 than an invented ticket origin.
+
+For pending migration 0635, the runner adds the recovery fields and starts
+enforcing the version check for new writes. It builds the partial index
+`notification_recovery_watch` concurrently before validating existing rows.
+This lets operators record decisions during index construction. A restart
+checks the exact column, constraint and index definitions before continuing.
+The SQL file and original checksum stay unchanged on upgraded installations.
 
 For pending migration 0530, the runner builds the notification routing policy
 `(tenant_id, id)` unique index concurrently and attaches it as the primary key
@@ -365,6 +374,19 @@ custody and retention policy; do not claim that this cutover erased them.
 
 ## Upgrade runbook
 
+First check **Upgrade readiness** under System → Dependency health. The
+console compares the database to the running build. A green result there
+does not qualify a different binary. The live API also returns
+`recovery_mode` without exposing storage paths or credentials.
+
+- For `standalone`, copy the offline commands before stopping the service.
+  Use the verified target binary in a separate directory and follow
+  [offline evaluation backup](disaster-recovery.md#offline-evaluation-backup).
+  Keep the recovery key separate and restore into a fresh directory.
+- For `custom` or an unknown mode, confirm the recovery plan covers every
+  storage location and the signer before upgrading.
+- For `external` PostgreSQL and NATS, follow the steps below.
+
 1. **Read the release notes** for the new version and note any migration callouts.
 2. **Run the preflight** with the new binary, against the database, before
    anything changes:
@@ -380,6 +402,28 @@ custody and retention policy; do not claim that this cutover erased them.
     # warning outside_transaction: 0377_example_index.sql run outside a transaction: ...
     ```
 
+   When that backup verifies, the preflight also restores it into a throwaway
+   database, event store and folder, the same way a real restore does, and drops them
+   again. `backup:` then says that the database takes every row, or why a restore fails
+   (a `backup_unusable` blocker), or that only signatures and digests were checked and
+   why: for example no backup key in `TRSTCTL_BACKUP_ENCRYPTION_KEY_FILE`, a database
+   user that may not create a database, or an external signer with a key of its own. The restore drill makes the same test on a schedule. A
+   rehearsal takes about as long as a restore; the running service is not touched.
+
+   The `rollback:` word says how to go back:
+
+    | `rollback:` | Meaning and way back |
+    | --- | --- |
+    | `none` | this release changes nothing in the database: start the previous programs |
+    | `redeploy_previous_binary` | every change is additive: start the previous programs on the same data |
+    | `restore_backup` | a change drops or rewrites data: restore the backup from before the upgrade, then start the previous programs |
+    | `rerun` | a new database: run the start again |
+
+   Going back to 0.7.5 also loses the plain-HTTP listener for CRL and OCSP
+   (`ca.publication_http_addr`): 0.7.5 ignores the setting and opens nothing, so the
+   addresses that certificates carry answer only while the newer release runs. Put a
+   forwarder on that port, or keep the newer release, if relying parties need them.
+
    It reads the migration ledger, this binary's migrations (core and every
    extension family), the database's indexes, the migration lock and the newest
    backup in `TRSTCTL_BACKUP_DIRECTORY` (re-hashed against its manifest), and
@@ -392,6 +436,7 @@ custody and retention policy; do not claim that this cutover erased them.
     | `checksum_mismatch` | an applied migration's file changed since it ran; the runner will not start (see "If a node refuses to start") |
     | `migration_running` | another run holds the migration lock; wait, then run the preflight again |
     | `backup_required` | a pending migration drops, renames, truncates or deletes data, changes a column's type or adds NOT NULL, and no verified backup from the last 26 hours is visible |
+    | `backup_unusable` | `TRSTCTL_BACKUP_DIRECTORY` names a folder that holds no complete backup whose files match its manifest; name one backup's own folder, take a new backup, or unset the variable if you keep backups elsewhere |
 
    Warnings do not block: `no_fresh_backup` (additive upgrade, no recent
    verified backup), `outside_transaction`, `invalid_index` (a failed concurrent
@@ -408,8 +453,8 @@ custody and retention policy; do not claim that this cutover erased them.
    it reads will not change meaning under that format name. The running control plane
    serves the same verdict for its own database at `GET
    /api/v1/platform/upgrade-preflight` (`access:read`; `trstctl-cli platform
-   upgrade-preflight`) and in **Upgrade readiness** on the console's Platform page,
-   beside the backup posture.
+   upgrade-preflight`) and in **Upgrade readiness** under System → Dependency health.
+   The API checks the running build. Use the target binary for the upgrade decision.
 
 3. **Back up** before applying anything (the gate). Use the full DR artifact so
    the event log, independent PostgreSQL state, signer key store (including the
@@ -567,6 +612,190 @@ reason and authenticated actor remain in the immutable `ownership.assigned` even
 Its bounded IDs and non-negative sequence constraints reject malformed projection
 rows, and deleting an otherwise-unreferenced owner removes only this current
 override; immutable history remains in the event log.
+
+Migration 0668 adds `ownership_role_answers`, the tenant-RLS current projection of the
+answers of the people an owner record names. Each row holds the owner record, the role (owner
+or backup), a person reference, the state (asked, accepted or declined), when it was asked
+and answered, and the reason of a decline. The immutable `ownership.role_asked` and
+`ownership.role_answered` events keep every request and answer. Rows are not created for
+owner records that exist at the upgrade: nobody is asked until an administrator chooses
+**Ask everybody who has not answered**.
+
+Migration 0670 lets a CA's ledger (`ca_issued_certs`) name `ca.intermediate_csr.issued` as the event
+that wrote a serial, and migration 0671 adds two partial indexes for the CA certificates a CA signed
+for keys held outside trstctl, built concurrently. They create no table. Certificates signed before the
+upgrade stay as they were: their event never kept the certificate, so they get no ledger row and no
+inventory row.
+
+Migration 0672 adds the column `defined_by_ref` to `secret_rotation_schedules`: a reference to the
+person who saved the schedule, so that this person is not accepted as the second person for its
+rotations. The control plane fills it from the event history when it starts after the upgrade; a
+schedule whose event names nobody keeps it empty.
+
+Migration 0673 adds `limit_authority_id` and `limit_profile_name` to `api_tokens`: the one certificate
+authority and the one rule that a token may issue under, projected from the `api_token.created` event. Both are
+empty for every token that exists at the upgrade, and such a token keeps what it had.
+
+Migration 0674 adds the nullable column `last_error_facts` to `outbox`: which channels failed at the last
+attempt, with the host and port in use and the receiver's short code. It holds nothing for the rows that
+exist at the upgrade. Migration 0675 adds a partial index for them, built concurrently.
+
+Migration 0676 adds a partial index over the names of the identities in service, built
+concurrently. It changes no row. With it, a page of the certificate inventory reads the
+identities of its own certificates instead of every identity of the organization.
+
+Migration 0677 adds four columns to `certificates`: where and when a scan read another
+certificate in place of one, which certificate that was, and the owner proposed for a
+certificate that took such a place. All are empty for the certificates that exist at the
+upgrade; the next scan of an address fills them.
+
+Migration 0678 adds `revision` and `updated_at` to `pam_targets`: how often the settings of a
+privileged target were saved, and when they last changed. A target that exists at the upgrade
+starts at revision 1 and counts as never changed.
+
+Migration 0679 creates the table `issuer_moves`: the moves of every certificate that one
+authority issued, each with its reviewed sites. It is a read model of the events
+`issuer.move.started` and `issuer.move.site_recorded`, and it is empty after the upgrade.
+
+Migration 0680 creates the table `itsm_tickets`: the tickets that trstctl has in ServiceNow
+and Jira, with the ID that the system gave each of them. It is a read model of the event
+`itsm.ticket.recorded`, and it is empty after the upgrade: a ticket from before is still
+found by the event that asked for it.
+
+Migration 0681 adds `retire_attempt` to `secret_static_rotation_commands`: how often the
+retirement of the previous account was tried again. It is 0 for every rotation that exists
+at the upgrade.
+
+Migration 0682 creates the tables `external_ca_order_notes` and `external_ca_checks`: what
+an external CA answered to an order that it refused, made wait or filled with a certificate
+that breaks the rule, and the last connection check of each CA. Both are read models of the
+`external_ca.*` events, and both are empty after the upgrade.
+
+Migration 0683 creates the table `broker_agents`: which workload each agent ID belongs to,
+with the limits of a registration. It is a read model of the `broker.agent.*` events. It is
+empty after the upgrade: an ID that has certificates already gets its row at its next
+request, or when a person registers it.
+
+Migration 0684 adds `allowed_service_accounts` to `workload_attester_trust_sources`. It is
+empty for the trust sources that exist at the upgrade, which then accept every service
+account as before.
+
+Migration 0685 adds an index on the deliveries whose check failed. It is built without
+blocking other work, and changes no row.
+
+Migration 0686 creates the table `projection_held_erasures`: the erasure of a customer that
+the database refused, which waits there and is tried again. It is empty after the upgrade.
+
+Migration 0687 adds `admin_since` to `sso_people` and `set_by_tenant` to
+`tenant_provider_permissions`. A person whose present roles include `admin` gets the time of
+the first sign-in. A row of permissions that exists at the upgrade has no value there and
+counts as set by the customer.
+
+Migration 0688 moves notices that were not sent on purpose (the approval was answered
+first, the site was closed, or a later reminder took over) from `failed` to `cancelled`,
+the end state that withdrawn commands have already. It changes only such rows and no
+delivery.
+
+Migrations 0689 to 0691 add the digest of the issuance key and the fingerprint of the
+evidence to the receipts of certificate events, with three indexes that are built without
+blocking other work. Receipts that exist at the upgrade are filled in the background from
+the event log. Until those of an organization are filled, a lookup reads its history as
+before.
+
+Migration 0692 adds an index on the destination of delivery receipts, built without
+blocking other work.
+
+Migration 0693 lets the notes on an order at an external CA record that the CA refused a
+revocation.
+
+Migration 0694 adds the record of Workload API identities: what each host was given, which
+identities are held, and which set of entries a host has taken. It starts empty and fills
+with the next certificates. Migration 0695 lets the record of use hold jobs that exchange a
+token.
+
+Migration 0696 lets a key ceremony keep up to 16,384 characters of the settings that its
+custodians read. It changes a constraint of `ca_key_ceremonies` and no row.
+
+Migration 0697 adds `work_roles`, `max_host_token_hours` and `work` to
+`tenant_provider_permissions`. No role is allowed until the tenant names one.
+
+Migration 0698 adds `provider_work_id` to `agent_bootstrap_tokens`, so an enrollment token made
+in a provider's work session ends with that session.
+
+Migration 0699 adds `facts` to `operation_approval_requests`: the plain words that a person
+reads beside a request whose evidence holds only digests. They are no part of what is
+approved.
+
+Migration 0700 marks the certificates that a person imported. A CA certificate that a host or
+a scan reported never vouches for another certificate. Rows from before the upgrade are marked
+where the record shows an import.
+
+Migration 0701 adds the trust source to `broker_agents`: two clusters can call themselves by the
+same issuer name. A binding from before takes the source of the workload's next proof.
+
+Migration 0702 lets the notes on an order at an external CA record that trstctl gave a
+revocation up.
+
+Migration 0703 lets a row of `idempotency_keys` say who runs its command now, and until when.
+It also lets a CA's record of a serial number name the event by which a certificate was taken
+back after a restore.
+
+Migration 0704 adds the certificate request to `operation_approval_requests`, so that a person
+can read what an approval is about.
+
+Migration 0705 lets a full restore put back rows that name something the restore rebuilds later.
+A secret with an owner, and the waiting retry of an account rotation, refused the whole backup.
+The owner check of secrets now passes inside the restore transaction, and the retry no longer
+refers to its session. No row changes.
+
+Migration 0706 adds `secret_project_removed_writers`: who took whom out of the writers of a
+restricted secrets environment. For 30 days that person goes on counting as a second one.
+
+Migration 0707 adds `tenant_personal_keys`: whether the people of an organization may make access
+keys for themselves, and how long such a key may last. Without a row they may, for 30 days.
+
+Migrations 0708 and 0709 let a host job carry the role `host_led`, for the steps of a run that a
+person leads, and index such jobs. An older control plane gives that role to no agent, so it
+cannot take a step of a run whose record it does not read.
+
+Migration 0710 adds `tenant_provider_work_changes`: every change that was made in a work session
+of the provider, one row each, for the customer to read. It fills from the event history.
+
+Migration 0711 adds `acme_upstream_ari.explanation_url`: the page where a CA says why it asks for a
+renewal at a certain time.
+
+Migration 0712 adds `host_file_changes`: installed files that a host agent found changed, with what
+was done about them. It fills from the event history.
+
+Migration 0713 adds `code_signing_keys`: the code-signing keys that were made through the API, and
+the ones that were exchanged. It fills from the event history.
+
+Migration 0714 adds `owner_id` to `api_tokens`: the owner record that answers for a key for an
+assistant. Every earlier token names none.
+
+Migration 0715 adds `refusals` and `refusal_reason` to `outbox`: what a receiver answered when it
+refused a command, and how often. It adds `hold_outside_change` to `secret_scoped_syncs`: whether a
+value that somebody changed at the target waits for a person. An earlier sync goes on writing.
+
+Migration 0716 adds `deleted_at` to `discovery_sources`, so that what a deleted source found can
+stay beside it.
+
+Migration 0717 adds `compromise_incidents` and `compromise_incident_covers`: the incidents of
+compromise, and each credential that one covers. `tenants.incidents_since` keeps from which event on
+a revocation opens one, so that revocations from before the upgrade open none, now or when the read
+model is rebuilt. Migration 0718 adds `breakglass_offline_receipts`: emergency certificates of a
+disconnected signer that were reconciled. All of it fills from the event history.
+
+Migration 0719 gives `agent_upgrade_campaigns` the pace of a rollout (`batch_size`, `windows`), the
+round that counts since a resume (`generation`) and the release to go back to
+(`previous_version`). Migration 0720 adds `upgrade_report` to `agents`: whether a machine allows
+upgrades, and what its upgrade guard last did. Release 0.7.5 does not know that report and leaves
+it out.
+
+Migration 940001 adds `provider_dns_names`, a table of the Provider plane: the DNS names that a
+provider recorded for a customer, the names it asked for, and the names taken away. It fills from
+the event history. Release 0.7.5 does not know the three events and leaves the names out: after
+going back, the built-in issuing CA signs only the names of the settings file.
 
 ## Bounded lock waits (OPS-MIG-LOCK-001)
 

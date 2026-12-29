@@ -71,6 +71,9 @@ type AuthenticationResult struct {
 	StatusCode int
 	Challenge  string
 	Principal  authz.Principal
+	// DenialCause is independent of the public challenge. Never parse a
+	// credential or a challenge string to infer why it was refused.
+	DenialCause enrollmentdiag.Cause
 }
 
 // Authenticator authorizes an enrolling client (RFC 7030 §3.2.3 HTTP auth, on top
@@ -102,6 +105,7 @@ type Server struct {
 	verifyCSR                    func([]byte) error
 	inspectCSR                   func([]byte) (crypto.CSRInfo, error)
 	onFailure                    func(context.Context, enrollmentdiag.Diagnosis)
+	refusalCause                 func(error) enrollmentdiag.Cause
 	authorizeEnrollment          func(context.Context, *http.Request, AuthenticationResult, []byte, string, string, []byte) (context.Context, error)
 	mux                          *http.ServeMux
 }
@@ -138,6 +142,9 @@ type Config struct {
 	// FailureDiagnosis receives every refusal as a typed, secret-free operator
 	// diagnosis. The served assembly persists it as a tenant event.
 	FailureDiagnosis func(context.Context, enrollmentdiag.Diagnosis)
+	// RefusalCause lets the issuer distinguish local profile and admission
+	// failures behind the same deliberately coarse HTTP refusal.
+	RefusalCause func(error) enrollmentdiag.Cause
 	// AuthorizeEnrollment applies the served issuance decision to a parsed CSR
 	// and the authenticated principal before the signer is reached.
 	AuthorizeEnrollment func(context.Context, *http.Request, AuthenticationResult, []byte, string, string, []byte) (context.Context, error)
@@ -153,6 +160,7 @@ func New(cfg Config) *Server {
 		auth: cfg.Auth, caChain: cfg.CAChainDER, resolveCAChain: cfg.ResolveCAChain, profile: cfg.ProfileName, pool: cfg.Pool, log: cfg.Log,
 		verifyCSR: cfg.CSRVerifier, inspectCSR: cfg.CSRInspector, onFailure: cfg.FailureDiagnosis,
 		authorizeEnrollment: cfg.AuthorizeEnrollment,
+		refusalCause:        cfg.RefusalCause,
 	}
 	if s.verifyCSR == nil {
 		s.verifyCSR = crypto.VerifyCertificateRequest
@@ -287,7 +295,13 @@ func parseEnrollBodyWithVerifier(r io.Reader, verify func([]byte) error) ([]byte
 	if err != nil {
 		return nil, errors.New("est: body is not valid base64 PKCS#10")
 	}
-	if verify == nil || verify(der) != nil {
+	if verify == nil {
+		return nil, errors.New("est: invalid CSR")
+	}
+	if verify(der) != nil {
+		if refusal := crypto.CSRKeyRefusal(der); refusal != nil {
+			return nil, fmt.Errorf("est: invalid CSR: %w", refusal)
+		}
 		return nil, errors.New("est: invalid CSR")
 	}
 	return der, nil
@@ -417,7 +431,7 @@ func (s *Server) enroll(opType string) http.HandlerFunc {
 			return s.enroller.Enroll(ctx, csrDER, s.profile, "est", idem)
 		})
 		if errors.Is(rerr, errMTLSClientCertificateNotActive) {
-			s.denyMTLSClientCertificate(w, r, opType, rerr)
+			s.denyMTLSClientCertificate(w, r, opType)
 			return
 		}
 		if errors.Is(rerr, bulkhead.ErrRejected) {
@@ -429,7 +443,7 @@ func (s *Server) enroll(opType string) http.HandlerFunc {
 			http.Error(w, "busy", http.StatusServiceUnavailable)
 			return
 		}
-		if detail := crypto.SubjectKeyRefusalDetail(rerr); detail != "" {
+		if detail := enrollmentdiag.KeyRefusalDetail(rerr); detail != "" {
 			s.emitFailure(r, enrollmentdiag.ClassifyEST(enrollmentdiag.StepIssue, http.StatusBadRequest, rerr),
 				estOperationRef(r, opType, csrDER), s.diagnosticIdentityRef(csrDER))
 			if !s.recordDecision(w, r, opType, "deny", detail) {
@@ -438,22 +452,26 @@ func (s *Server) enroll(opType string) http.HandlerFunc {
 			http.Error(w, "est: enrollment refused: "+detail, http.StatusBadRequest)
 			return
 		}
-		if errors.Is(rerr, context.DeadlineExceeded) || errors.Is(rerr, context.Canceled) {
-			// The request ran out of time (a busy datastore, a slow signer, a
-			// restart in progress): that is no verdict on the enrollment. A
-			// 403 here reads as a refusal, is recorded as a denial, and hides the
-			// real cause from the client; 503 tells it to retry.
+		if reason, retryAfter, undecided := enrollmentdiag.Undecided(rerr); undecided {
+			// A busy datastore, a signer that is slow or away, a restart in
+			// progress: that is no verdict on the enrollment. A 403 here reads
+			// as a refusal, is recorded as a denial, and hides the real cause
+			// from the client; 503 tells it to retry.
 			s.emitFailure(r, enrollmentdiag.ClassifyEST(enrollmentdiag.StepIssue, http.StatusServiceUnavailable, rerr),
 				estOperationRef(r, opType, csrDER), s.diagnosticIdentityRef(csrDER))
-			if !s.recordDecision(w, r, opType, "shed", "enrollment did not finish before its deadline") {
+			if !s.recordDecision(w, r, opType, "shed", reason) {
 				return
 			}
-			w.Header().Set("Retry-After", "1")
-			http.Error(w, "est: enrollment did not finish before its deadline; retry", http.StatusServiceUnavailable)
+			w.Header().Set("Retry-After", retryAfter)
+			http.Error(w, "est: "+reason+"; retry", http.StatusServiceUnavailable)
 			return
 		}
 		if rerr != nil {
-			s.emitFailure(r, enrollmentdiag.ClassifyEST(enrollmentdiag.StepAuthorize, http.StatusForbidden, rerr),
+			diagnosis := enrollmentdiag.ClassifyEST(enrollmentdiag.StepAuthorize, http.StatusForbidden, rerr)
+			if s.refusalCause != nil && diagnosis.Cause == enrollmentdiag.CauseTemplateACLDenied {
+				diagnosis = enrollmentdiag.Diagnose(enrollmentdiag.ProtocolEST, enrollmentdiag.StepAuthorize, s.refusalCause(rerr))
+			}
+			s.emitFailure(r, diagnosis,
 				estOperationRef(r, opType, csrDER), s.diagnosticIdentityRef(csrDER))
 			if !s.recordDecision(w, r, opType, "deny", rerr.Error()) {
 				return
@@ -588,6 +606,14 @@ func (s *Server) serverKeygenHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "busy", http.StatusServiceUnavailable)
 		return
 	}
+	if reason, retryAfter, undecided := enrollmentdiag.Undecided(rerr); undecided {
+		if !s.recordDecision(w, r, opType, "shed", reason) {
+			return
+		}
+		w.Header().Set("Retry-After", retryAfter)
+		http.Error(w, "est: "+reason+"; retry", http.StatusServiceUnavailable)
+		return
+	}
 	if rerr != nil {
 		if !s.recordDecision(w, r, opType, "deny", rerr.Error()) {
 			return
@@ -632,7 +658,7 @@ type limitedAuthenticator interface {
 // refuseMTLSEnrollment answers an enrollment or server-side keygen on the
 // mutual-TLS listener, which serves re-enrollment only (CR-059).
 func (s *Server) refuseMTLSEnrollment(w http.ResponseWriter, r *http.Request, opType string) {
-	s.emitFailure(r, enrollmentdiag.ClassifyEST(enrollmentdiag.StepAccount, http.StatusForbidden, nil),
+	s.emitFailure(r, enrollmentdiag.Diagnose(enrollmentdiag.ProtocolEST, enrollmentdiag.StepAccount, enrollmentdiag.CauseESTReenrollOnly),
 		r.Method+" "+r.URL.Path, "mtls:reenroll-only")
 	if !s.recordDecision(w, r, opType, "deny", "the mutual-TLS listener serves re-enrollment only") {
 		return
@@ -662,7 +688,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, opType string
 			err = s.mtlsClientCertificate(r.Context(), leafDER)
 		}
 		if err != nil {
-			s.denyMTLSClientCertificate(w, r, opType, err)
+			s.denyMTLSClientCertificate(w, r, opType)
 			return nil, AuthenticationResult{}, false
 		}
 		return leafDER, AuthenticationResult{Allowed: true}, true
@@ -692,16 +718,32 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, opType string
 		if challenge != "" && !strings.ContainsAny(challenge, "\r\n") {
 			setWWWAuthenticate(w, challenge)
 		}
-		s.emitFailure(r, enrollmentdiag.ClassifyEST(enrollmentdiag.StepAccount, status, nil),
-			r.Method+" "+r.URL.Path, "principal:unauthorized")
+		// The console and stock clients can first ask for a challenge
+		// without sending credentials or a CSR. Audit that exchange. A
+		// supplied credential or any body must still produce a diagnosis.
+		// Use server framing: HTTP/2 gives even an empty request a body
+		// reader. Unknown lengths and streamed requests remain failures.
+		if opType == estOpEnroll && result.DenialCause == enrollmentdiag.CauseESTKeyRequired &&
+			status == http.StatusUnauthorized && len(r.Header.Values("Authorization")) == 0 &&
+			r.ContentLength == 0 && len(r.TransferEncoding) == 0 {
+			if !s.recordDecision(w, r, opType, "challenge", "empty request for an EST Bearer challenge") {
+				return nil, AuthenticationResult{}, false
+			}
+		} else {
+			diagnosis := enrollmentdiag.ClassifyEST(enrollmentdiag.StepAccount, status, nil)
+			if result.DenialCause != "" {
+				diagnosis = enrollmentdiag.Diagnose(enrollmentdiag.ProtocolEST, enrollmentdiag.StepAccount, result.DenialCause)
+			}
+			s.emitFailure(r, diagnosis, r.Method+" "+r.URL.Path, "principal:unauthorized")
+		}
 		http.Error(w, "unauthorized", status)
 		return nil, AuthenticationResult{}, false
 	}
 	return nil, result, true
 }
 
-func (s *Server) denyMTLSClientCertificate(w http.ResponseWriter, r *http.Request, opType string, err error) {
-	s.emitFailure(r, enrollmentdiag.ClassifyEST(enrollmentdiag.StepAccount, http.StatusForbidden, err),
+func (s *Server) denyMTLSClientCertificate(w http.ResponseWriter, r *http.Request, opType string) {
+	s.emitFailure(r, enrollmentdiag.Diagnose(enrollmentdiag.ProtocolEST, enrollmentdiag.StepAccount, enrollmentdiag.CauseClientCertRejected),
 		r.Method+" "+r.URL.Path, "client-certificate:not-active")
 	if !s.recordDecision(w, r, opType, "deny", "mTLS client certificate is not an active certificate of this tenant") {
 		return

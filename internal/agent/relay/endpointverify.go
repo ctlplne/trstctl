@@ -5,6 +5,10 @@ package relay
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -38,6 +42,79 @@ import (
 // material and a claimed job would never be allowed to hold it.
 const KindEndpointVerify = "endpoint.verify"
 
+// KindEndpointLocalVerify is the same look, by a host's own agent, at a listener of its own
+// machine. An address such as 127.0.0.1:443 means another machine to every relay, so nobody
+// else can repeat the check that the agent made when it delivered. The host's agent looks at
+// nothing but its own machine, and its report says that it looked from there.
+const KindEndpointLocalVerify = "endpoint.local_verify"
+
+// LocalAddress reports whether address means the machine that looks at it.
+func LocalAddress(address string) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(address))
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+}
+
+// ownName reports whether every address behind a listener's name belongs to this machine,
+// so that looking there reaches no other one.
+func ownName(ctx context.Context, address string) bool {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(address))
+	if err != nil || host == "" {
+		return false
+	}
+	lookup, cancel := context.WithTimeout(ctx, verify.DefaultTimeout)
+	defer cancel()
+	found, err := net.DefaultResolver.LookupIPAddr(lookup, host)
+	if err != nil || len(found) == 0 {
+		return false
+	}
+	own, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, ip := range found {
+		if !interfaceAddress(own, ip.IP) {
+			return false
+		}
+	}
+	return true
+}
+
+func interfaceAddress(own []net.Addr, ip net.IP) bool {
+	return slices.ContainsFunc(own, func(a net.Addr) bool {
+		network, ok := a.(*net.IPNet)
+		return ok && network.IP.Equal(ip)
+	})
+}
+
+// ownMachineOnly refuses a connection that would leave this machine. It sees the address
+// that the socket connects to, whatever a name resolved to a moment before.
+func ownMachineOnly(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	host, _, _ = strings.Cut(host, "%")
+	ip := net.ParseIP(host)
+	if ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
+		return nil
+	}
+	own, err := net.InterfaceAddrs()
+	if err != nil {
+		return err
+	}
+	if ip == nil || !interfaceAddress(own, ip) {
+		return errors.New("a host checks only listeners of its own machine")
+	}
+	return nil
+}
+
 // EndpointVerifyIntent is the payload for one verification sweep.
 //
 // A LIST, because a sweep across a segment amortises one claim over many
@@ -45,6 +122,9 @@ const KindEndpointVerify = "endpoint.verify"
 // on the work.
 type EndpointVerifyIntent struct {
 	Endpoints []EndpointExpectation `json:"endpoints"`
+	// Vantage is local for a host's look at its own listeners (KindEndpointLocalVerify) and
+	// empty for a relay's sweep.
+	Vantage transport.Vantage `json:"vantage,omitempty"`
 	// TimeoutSeconds bounds each handshake. Zero uses the package default.
 	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
 	// Pilot names the PQC pilot wave this sweep is the probe for (A28). The
@@ -82,6 +162,8 @@ type EndpointExpectation struct {
 	// Connector selects a known application's TLS negotiation. Empty retains
 	// direct TLS for legacy jobs; PostgreSQL requires its SSLRequest exchange.
 	Connector string `json:"connector,omitempty"`
+	// Protocol is the destination's verify_protocol, when it has one.
+	Protocol string `json:"protocol,omitempty"`
 	// Fingerprint is the expected leaf SHA-256, hex.
 	Fingerprint string `json:"fingerprint"`
 	// DNSNames and ChainFingerprints are optional. Absent means NOT CHECKED —
@@ -147,13 +229,27 @@ func runEndpointVerify(ctx context.Context, ch Channel, job Job) bool {
 		return false
 	}
 
+	vantage := transport.VantageRelay
+	if job.Kind == KindEndpointLocalVerify {
+		vantage = transport.VantageLocal
+		for _, want := range intent.Endpoints {
+			if !LocalAddress(want.Address) && !ownName(ctx, want.Address) {
+				report(ctx, ch, job, OutcomeFailed, "a host checks only listeners of its own machine")
+				return false
+			}
+		}
+	}
+
 	timeout := verify.DefaultTimeout
 	if intent.TimeoutSeconds > 0 {
 		timeout = time.Duration(intent.TimeoutSeconds) * time.Second
 	}
 
 	var dialControl func(string, string, syscall.RawConn) error
-	if intent.Exposure != nil {
+	switch {
+	case job.Kind == KindEndpointLocalVerify:
+		dialControl = ownMachineOnly
+	case intent.Exposure != nil:
 		dialControl = netsec.SafeDialControl
 	}
 	out := EndpointVerifyReport{Results: make([]EndpointVerifyResult, 0, len(intent.Endpoints))}
@@ -161,9 +257,9 @@ func runEndpointVerify(ctx context.Context, ch Channel, job Job) bool {
 		res, err := verify.Endpoint(ctx, verify.Request{
 			Address:      want.Address,
 			ServerName:   want.ServerName,
-			Vantage:      transport.VantageRelay,
+			Vantage:      vantage,
 			Timeout:      timeout,
-			PreHandshake: connectorTLSNegotiation(want.Connector),
+			PreHandshake: listenerNegotiation(want.Connector, want.Address, want.Protocol),
 			DialControl:  egressControl(dialControl),
 			Expect: certinfo.Expectation{
 				SHA256Fingerprint: want.Fingerprint,
@@ -180,7 +276,7 @@ func runEndpointVerify(ctx context.Context, ch Channel, job Job) bool {
 				EndpointID: want.EndpointID,
 				Transcript: transport.ProbeTranscript{
 					Address:        addressOrPlaceholder(want.Address),
-					Vantage:        transport.VantageRelay,
+					Vantage:        vantage,
 					Error:          transport.SanitizeProbeError(err),
 					ObservedAtUnix: time.Now().UTC().Unix(),
 				},

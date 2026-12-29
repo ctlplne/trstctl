@@ -188,7 +188,7 @@ func TestServedGitHubSecretScanHookVerifiesSignaturesP6(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := cli.Run(t.Context(), []string{"--server", h.ts.URL, "secrets", "scans", "hooks", "test", "--hook", "gh-acme", "--secret-file", keyFile},
 		cli.Env{HTTPClient: h.ts.Client()}, nil, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), `"pong":true`) {
-		t.Fatalf("trstctl secrets scans hooks test = %d: %s %s", code, stdout.String(), stderr.String())
+		t.Fatalf("trstctl-cli secrets scans hooks test = %d: %s %s", code, stdout.String(), stderr.String())
 	}
 	t.Logf("P6_HOOK_OK run=%s target=%s", receipt.RunID, target)
 }

@@ -107,9 +107,10 @@ needs access, and gets a pass (an SVID) that expires in minutes.
    sequence: cert-manager (this step) when Kubernetes should own the TLS
    Secret, native CertificateSigningRequests (step 6) when you want the
    built-in API, SPIRE (step 7) when it is already your identity plane.
-   For cert-manager, install the trstctl cert-manager CRDs and agent
-   DaemonSet, then create a `ClusterIssuer` that points at a served trstctl
-   CA issue endpoint:
+   For cert-manager, [deploy the agent and its issuer controller](../install.md#kubernetes-agent),
+   then create a `ClusterIssuer` for the certificate authority that signs. Without
+   cert-manager, the same `ClusterIssuer` serves [trstctl's own `Certificate`
+   objects](../guides/kubernetes-agent.md#trstctl-native-certificate-api):
 
    ```yaml
    apiVersion: trstctl.com/v1alpha1
@@ -117,19 +118,30 @@ needs access, and gets a pass (an SVID) that expires in minutes.
    metadata:
      name: trstctl
    spec:
-     signerURL: https://trstctl:8443/api/v1/ca/authorities/<ca-authority-id>/issue
+     signerURL: https://trstctl.trstctl.svc:8443/api/v1/ca/authorities/<ca-authority-id>/issue
+     caAuthorityID: <ca-authority-id>
+     ttlSeconds: 86400
    ```
 
-   A cert-manager `Certificate` can then use that issuer:
+   A cert-manager `Certificate` can then use that issuer. It needs
+   [cert-manager installed](https://cert-manager.io/docs/installation/) first; the
+   [guide](../guides/kubernetes-agent.md#cert-manager-external-issuer) names the version
+   that trstctl tests. Its name differs from the `web` of trstctl's own example, so both
+   can exist, and its lifetime and key are the ones that the
+   [approval runbook](../runbooks/kubernetes-cert-manager-approval.md) allows:
 
    ```yaml
    apiVersion: cert-manager.io/v1
    kind: Certificate
    metadata:
-     name: web
+     name: web-cm
      namespace: apps
    spec:
-     secretName: web-tls
+     secretName: web-cm-tls
+     duration: 2h
+     privateKey:
+       algorithm: ECDSA
+       size: 256
      dnsNames:
        - web.apps.svc.cluster.local
      issuerRef:
@@ -140,7 +152,7 @@ needs access, and gets a pass (an SVID) that expires in minutes.
 
    You should see the trstctl `ClusterIssuer` become Ready, cert-manager create a
    `CertificateRequest`, the trstctl agent sign the CSR through the served issue
-   endpoint with an idempotency key, and cert-manager write `Secret/web-tls`.
+   endpoint with an idempotency key, and cert-manager write `Secret/web-cm-tls`.
    The token used by the agent lives in a mounted Kubernetes Secret file, not in
    command-line arguments.
 
@@ -179,7 +191,7 @@ needs access, and gets a pass (an SVID) that expires in minutes.
    UpstreamAuthority "trstctl" {
      plugin_cmd = "/opt/spire/plugins/trstctl-spire-upstream-authority"
      plugin_data {
-       endpoint = "https://trstctl:8443"
+       endpoint = "https://trstctl.trstctl.svc:8443"
        ca_bundle_file = "/run/secrets/trstctl-server-ca.pem"
        allow_private_cidrs = ["10.96.42.15/32"]
        ca_authority_id = "<ca-authority-id>"

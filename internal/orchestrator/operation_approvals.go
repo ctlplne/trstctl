@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -28,25 +29,96 @@ import (
 
 const defaultOperationApprovalTTL = time.Hour
 
+// ApprovalAlreadyGrantedError says that the requester already holds an approved,
+// unused and unexpired request for the same change. A new request would replace
+// it, so the command has to be repeated with the key of the first attempt.
+type ApprovalAlreadyGrantedError struct {
+	RequestID string
+}
+
+// ApprovalAlreadyGrantedCode is the problem code of that refusal.
+const ApprovalAlreadyGrantedCode = "approval_already_granted"
+
+func (e *ApprovalAlreadyGrantedError) Error() string {
+	return ApprovalAlreadyGrantedCode + ": request " + e.RequestID +
+		" is already approved and has not been used. Repeat the command with the Idempotency-Key of the first attempt; a new key would ask for a second approval. If you no longer have that key, withdraw the request (trstctl-cli approval-requests withdraw " + e.RequestID + ") and ask again"
+}
+
+// grantedApprovalBlocksReplacement finds an approved, unused, unexpired request for the very
+// same command under another Idempotency-Key. Whatever else differs, such as the target's
+// version, the profile's version or the reason, makes another command, which the granted
+// approval cannot authorize and which therefore replaces it.
+func grantedApprovalBlocksReplacement(active []store.OperationApprovalRequest, requestID string, intent OperationApprovalIntent, now time.Time) (string, bool) {
+	wanted := evidenceWithoutKey(intent.EvidenceRefs)
+	for _, current := range active {
+		if current.ID != requestID && approvalGranted(current, now) &&
+			current.TargetVersion == intent.TargetVersion && current.FromState == intent.FromState &&
+			current.ToState == intent.ToState && current.ResourceName == intent.ResourceName && current.Reason == intent.Reason &&
+			slices.Equal(evidenceWithoutKey(current.EvidenceRefs), wanted) {
+			return current.ID, true
+		}
+	}
+	return "", false
+}
+
+// approvalGranted reports that reviewers have given an approval which is not used and not
+// over. Such a request ends when it is used, withdrawn, refused or over its time: another
+// proposal stands beside it and never takes it away from the people who decided it.
+func approvalGranted(request store.OperationApprovalRequest, now time.Time) bool {
+	return request.Status == store.ApprovalStatusApproved && request.ApprovalCount >= request.RequiredApprovals &&
+		now.Before(request.ExpiresAt)
+}
+
+// approvalCommandSurface is the surface a command came in on ("native", "vault",
+// "rotation", "static-rotation"), or empty for a request that names none. A
+// newer request supersedes an older one only for the same kind of command: a
+// person's change to a secret and a rotation of it are different commands, each
+// with its own request, and one does not end the other.
+func approvalCommandSurface(refs []string) string {
+	for _, ref := range refs {
+		if surface, ok := strings.CutPrefix(ref, "surface:"); ok {
+			return surface
+		}
+	}
+	return ""
+}
+
+// evidenceWithoutKey is the sorted evidence of a command without the digest of its key.
+func evidenceWithoutKey(refs []string) []string {
+	out := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		if !strings.HasPrefix(ref, "idempotency-key-sha256:") {
+			out = append(out, ref)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // OperationApprovalIntent is the exact immutable command reviewers see. A
 // caller must supply the current target state/version; otherwise an approval
 // could silently slide onto a later version of the same resource.
 type OperationApprovalIntent struct {
-	ResourceKind      string
-	ResourceID        string
-	ResourceName      string
-	Action            string
-	Requester         string
-	FromState         string
-	ToState           string
-	TargetVersion     uint64
-	Reason            string
-	EvidenceRefs      []string
+	ResourceKind  string
+	ResourceID    string
+	ResourceName  string
+	Action        string
+	Requester     string
+	FromState     string
+	ToState       string
+	TargetVersion uint64
+	Reason        string
+	EvidenceRefs  []string
+	// Facts is what a reviewer reads beside the request; no part of its digest.
+	Facts             []string
 	RequiredApprovals int
 	TTL               time.Duration
 	// ExpiresAtNotAfter keeps a durable prior policy decision from gaining time on recovery.
 	// Zero preserves the existing request identity and lifetime behavior.
 	ExpiresAtNotAfter time.Time
+	// Admit is asked before a request that does not exist yet is recorded; its error
+	// refuses the request.
+	Admit func(context.Context) error
 }
 
 type OperationApprovalDecision struct {
@@ -61,12 +133,15 @@ type OperationApprovalDecision struct {
 	// SoleOperator asks to record the requester's own approval under the
 	// tenant's single-operator mode.
 	SoleOperator bool
+	// SignedIn says that the decision comes from the approver's browser session.
+	SignedIn bool
 }
 
 // EnsureOperationApprovalRequest returns the one event-sourced request for an
 // exact intent. It never creates authority from a reviewer decision. An earlier
-// live request over the same requester/resource/action is superseded before the
-// replacement becomes visible, so two digests cannot authorize concurrently.
+// live request over the same requester/resource/action and kind of command is
+// superseded before the replacement becomes visible, so two digests cannot
+// authorize concurrently. Requests of different kinds of command wait side by side.
 func (o *Orchestrator) EnsureOperationApprovalRequest(ctx context.Context, tenantID string, intent OperationApprovalIntent) (store.OperationApprovalRequest, error) {
 	intent = canonicalApprovalIntent(intent)
 	if strings.TrimSpace(tenantID) == "" || intent.ResourceKind == "" || intent.ResourceID == "" ||
@@ -92,6 +167,16 @@ func (o *Orchestrator) EnsureOperationApprovalRequest(ctx context.Context, tenan
 		canonicalRequest, err = validateCanonicalOperationApprovalRequestEvent(
 			retainedRequest, tenantID, intent, requestID,
 		)
+		if err != nil {
+			return store.OperationApprovalRequest{}, err
+		}
+	}
+
+	if intent.Admit != nil && !retainedRequestFound {
+		_, err := o.store.GetOperationApproval(ctx, tenantID, requestID)
+		if errors.Is(err, store.ErrApprovalRequestNotFound) {
+			err = intent.Admit(ctx)
+		}
 		if err != nil {
 			return store.OperationApprovalRequest{}, err
 		}
@@ -134,8 +219,13 @@ func (o *Orchestrator) EnsureOperationApprovalRequest(ctx context.Context, tenan
 		if err != nil {
 			return err
 		}
+		if !retainedRequestFound {
+			if grantedID, blocked := grantedApprovalBlocksReplacement(active, requestID, intent, now); blocked {
+				return &ApprovalAlreadyGrantedError{RequestID: grantedID}
+			}
+		}
 		for _, current := range active {
-			if current.ID == requestID {
+			if current.ID == requestID || approvalGranted(current, now) || approvalCommandSurface(current.EvidenceRefs) != approvalCommandSurface(intent.EvidenceRefs) {
 				continue
 			}
 			if err := o.changeOperationApprovalStatusTx(ctx, tx, tenantID, current,
@@ -153,8 +243,17 @@ func (o *Orchestrator) EnsureOperationApprovalRequest(ctx context.Context, tenan
 				FromState: intent.FromState, ToState: intent.ToState, TargetVersion: intent.TargetVersion,
 				Reason: intent.Reason, EvidenceRefs: append([]string(nil), intent.EvidenceRefs...),
 				RequiredApprovals: intent.RequiredApprovals, CreatedAt: now, ExpiresAt: expiresAt,
+				Facts: intent.Facts,
 			}
 			payload.IntentDigest, err = operationApprovalIntentDigest(tenantID, payload)
+			if err != nil {
+				return err
+			}
+			payload.IntakeStanding, err = o.store.SigningIntakeStandingTx(ctx, tx, store.OperationApprovalRequest{
+				TenantID: tenantID, ResourceKind: payload.ResourceKind, ResourceID: payload.ResourceID, Action: payload.Action,
+				Requester: payload.Requester, FromState: payload.FromState, EvidenceRefs: payload.EvidenceRefs,
+				RequiredApprovals: payload.RequiredApprovals,
+			})
 			if err != nil {
 				return err
 			}
@@ -224,6 +323,9 @@ func (o *Orchestrator) RecordOperationApprovalDecision(ctx context.Context, tena
 	decision.ExpectedResourceKind = strings.TrimSpace(decision.ExpectedResourceKind)
 	decision.ExpectedResourceID = strings.TrimSpace(decision.ExpectedResourceID)
 	decision.ExpectedAction = strings.TrimSpace(decision.ExpectedAction)
+	if err := authz.MayDecide(ctx, tenantID); err != nil {
+		return store.OperationApprovalRequest{}, err
+	}
 
 	// This first read is only a lock-order hint. Identity execution locks the target
 	// before the approval row, so the decision path does the same. Every field is read
@@ -312,11 +414,25 @@ func (o *Orchestrator) RecordOperationApprovalDecision(ctx context.Context, tena
 			if request.ResourceKind != preview.ResourceKind || request.ResourceID != preview.ResourceID {
 				return fmt.Errorf("%w: approval request identity changed", store.ErrIdempotencyConflict)
 			}
-			if err := validateOperationApprovalDecisionTarget(request, decision); err != nil {
+			own, err := o.store.OwnRequestTx(ctx, tx, tenantID, request.Requester, decision.Approver)
+			if err != nil {
 				return err
 			}
+			if err := validateOperationApprovalDecisionTarget(request, decision, own); err != nil {
+				return err
+			}
+			if !decision.SoleOperator && decision.Decision == store.ApprovalDecisionApprove {
+				why, err := o.store.GainsByChangeTx(ctx, tx, tenantID, store.ApprovalSubject{ResourceKind: request.ResourceKind,
+					ResourceID: request.ResourceID, ResourceName: request.ResourceName}, decision.Approver)
+				if err != nil {
+					return err
+				}
+				if why != "" {
+					return fmt.Errorf("%w: %s", store.ErrApprovalGains, why)
+				}
+			}
 			if decision.SoleOperator {
-				standing, err := o.store.SingleOperatorStandingTx(ctx, tx, tenantID, decision.Approver)
+				standing, err := o.store.RequestSingleOperatorStandingTx(ctx, tx, decision.Approver, request)
 				if err != nil {
 					return err
 				}
@@ -324,13 +440,6 @@ func (o *Orchestrator) RecordOperationApprovalDecision(ctx context.Context, tena
 					return store.ErrApprovalSoleOperatorUnavailable
 				}
 			} else {
-				minter, err := o.store.DelegatedTokenMinterMatchesTx(ctx, tx, tenantID, request.Requester, []string{decision.Approver})
-				if err != nil {
-					return err
-				}
-				if minter {
-					return store.ErrApprovalSelfDecision
-				}
 				if err := o.store.CheckSigningReviewerTx(ctx, tx, request, decision.Approver); err != nil {
 					return err
 				}
@@ -374,7 +483,7 @@ func (o *Orchestrator) RecordOperationApprovalDecision(ctx context.Context, tena
 				Approver: decision.Approver, Decision: decision.Decision, Reason: decision.Reason,
 				EventID: eventID, ExpectedResourceKind: decision.ExpectedResourceKind,
 				ExpectedResourceID: decision.ExpectedResourceID, ExpectedAction: decision.ExpectedAction,
-				SoleOperator: decision.SoleOperator,
+				SoleOperator: decision.SoleOperator, SignedIn: decision.SignedIn,
 			}
 			if replay, replayErr := o.store.MatchOperationApprovalDecisionCommandTx(ctx, tx, projectedDecision); replayErr != nil {
 				return replayErr
@@ -436,6 +545,9 @@ func (o *Orchestrator) RecordOperationApprovalDecision(ctx context.Context, tena
 				return nil
 			case store.ApprovalStatusSuperseded:
 				terminalErr = store.ErrApprovalSuperseded
+				if request.EndedReason == store.EndedReasonWithdrawn {
+					terminalErr = store.ErrApprovalWithdrawn
+				}
 				return nil
 			case store.ApprovalStatusConsumed:
 				terminalErr = store.ErrApprovalConsumed
@@ -546,16 +658,17 @@ func canonicalOperationApprovalTime(now time.Time) time.Time {
 	return now.UTC().Truncate(time.Microsecond)
 }
 
-func validateOperationApprovalDecisionTarget(request store.OperationApprovalRequest, decision OperationApprovalDecision) error {
+// own: see store.OwnRequestTx.
+func validateOperationApprovalDecisionTarget(request store.OperationApprovalRequest, decision OperationApprovalDecision, own bool) error {
 	if request.IntentDigest != decision.IntentDigest {
 		return store.ErrApprovalDigestMismatch
 	}
-	if request.RequiresIndependentDecision() && decision.SoleOperator {
-		return store.ErrApprovalSelfDecision
+	if decision.SoleOperator && !decision.SignedIn && request.RequiresSignedInPerson() {
+		return store.ErrApprovalNeedsSignedInPerson
 	}
-	if same := authz.SameApprovalPrincipal(request.Requester, decision.Approver); same && !decision.SoleOperator {
+	if own && !decision.SoleOperator {
 		return store.ErrApprovalSelfDecision
-	} else if !same && decision.SoleOperator {
+	} else if !own && decision.SoleOperator {
 		return store.ErrApprovalSoleOperatorNotRequester
 	}
 	if decision.SoleOperator && decision.Decision != store.ApprovalDecisionApprove {
@@ -625,6 +738,12 @@ func validateCanonicalOperationApprovalDecision(event events.Event, tenantID str
 }
 
 func (o *Orchestrator) changeOperationApprovalStatusTx(ctx context.Context, tx pgx.Tx, tenantID string, request store.OperationApprovalRequest, status, replacementID string, at time.Time) error {
+	return o.endOperationApprovalTx(ctx, tx, tenantID, request, status, replacementID, "", at)
+}
+
+// endOperationApprovalTx records a terminal status; endedReason says why when the
+// status alone does not.
+func (o *Orchestrator) endOperationApprovalTx(ctx context.Context, tx pgx.Tx, tenantID string, request store.OperationApprovalRequest, status, replacementID, endedReason string, at time.Time) error {
 	eventID := projections.OperationApprovalStatusEventID(tenantID,
 		request.ID, request.IntentDigest, status, replacementID)
 	retained, found, err := operationApprovalEventByID(ctx, o.log, eventID)
@@ -633,11 +752,11 @@ func (o *Orchestrator) changeOperationApprovalStatusTx(ctx context.Context, tx p
 	}
 	event := retained
 	if found {
-		if _, err := validateCanonicalOperationApprovalStatus(event, tenantID, request, status, replacementID, eventID); err != nil {
+		if _, err := validateCanonicalOperationApprovalStatus(event, tenantID, request, status, replacementID, endedReason, eventID); err != nil {
 			return err
 		}
 	} else {
-		next, err := operationApprovalStatusEvent(tenantID, request, status, replacementID, at)
+		next, err := operationApprovalStatusEvent(tenantID, request, status, replacementID, endedReason, at)
 		if err != nil {
 			return err
 		}
@@ -645,17 +764,17 @@ func (o *Orchestrator) changeOperationApprovalStatusTx(ctx context.Context, tx p
 		if err != nil {
 			return err
 		}
-		if _, err := validateCanonicalOperationApprovalStatus(event, tenantID, request, status, replacementID, eventID); err != nil {
+		if _, err := validateCanonicalOperationApprovalStatus(event, tenantID, request, status, replacementID, endedReason, eventID); err != nil {
 			return err
 		}
 	}
 	return o.proj.ApplyTx(ctx, tx, event)
 }
 
-func operationApprovalStatusEvent(tenantID string, request store.OperationApprovalRequest, status, replacementID string, at time.Time) (events.Event, error) {
+func operationApprovalStatusEvent(tenantID string, request store.OperationApprovalRequest, status, replacementID, endedReason string, at time.Time) (events.Event, error) {
 	payload, err := json.Marshal(projections.ApprovalStatusChanged{
 		RequestID: request.ID, IntentDigest: request.IntentDigest,
-		Status: status, ChangedAt: at, ReplacementID: replacementID,
+		Status: status, ChangedAt: at, ReplacementID: replacementID, EndedReason: endedReason,
 	})
 	if err != nil {
 		return events.Event{}, err
@@ -698,6 +817,7 @@ func validateCanonicalOperationApprovalRequestEvent(
 		Reason: intent.Reason, EvidenceRefs: append([]string(nil), intent.EvidenceRefs...),
 		RequiredApprovals: intent.RequiredApprovals,
 		CreatedAt:         canonical.CreatedAt, ExpiresAt: canonical.ExpiresAt,
+		IntakeStanding: canonical.IntakeStanding, Facts: canonical.Facts,
 	}
 	digest, err := operationApprovalIntentDigest(tenantID, expected)
 	if err != nil {
@@ -722,7 +842,7 @@ func validateCanonicalOperationApprovalStatus(
 	event events.Event,
 	tenantID string,
 	request store.OperationApprovalRequest,
-	status, replacementID, eventID string,
+	status, replacementID, endedReason, eventID string,
 ) (projections.ApprovalStatusChanged, error) {
 	if err := validateOperationApprovalEventEnvelope(event, tenantID, eventID,
 		projections.EventApprovalStatusChanged); err != nil {
@@ -737,7 +857,7 @@ func validateCanonicalOperationApprovalStatus(
 	}
 	expected, err := json.Marshal(projections.ApprovalStatusChanged{
 		RequestID: request.ID, IntentDigest: request.IntentDigest, Status: status,
-		ChangedAt: canonical.ChangedAt, ReplacementID: replacementID,
+		ChangedAt: canonical.ChangedAt, ReplacementID: replacementID, EndedReason: endedReason,
 	})
 	if err != nil {
 		return projections.ApprovalStatusChanged{}, err
@@ -799,9 +919,8 @@ func approvalRequestOutboxEntry(tenantID string, request projections.ApprovalReq
 	alert, err := json.Marshal(notify.Alert{
 		Kind: notify.KindApprovalRequest, TenantID: tenantID,
 		OperationID: "approval-" + request.ID, RequestBinding: request.IntentDigest,
-		Subject: request.ResourceID,
-		Detail: fmt.Sprintf("%s requested approval to %s %s %s", request.Requester,
-			request.Action, request.ResourceKind, request.ResourceID),
+		Subject:  request.ResourceID,
+		Detail:   approvalNoticeDetail(request),
 		Severity: notify.AlertSeverityWarning,
 	})
 	if err != nil {
@@ -809,7 +928,7 @@ func approvalRequestOutboxEntry(tenantID string, request projections.ApprovalReq
 	}
 	return Entry{
 		TenantID: tenantID, Destination: notify.DestinationApproval,
-		IdempotencyKey: "approval-request:" + request.ID,
+		IdempotencyKey: notify.ApprovalRequestPrefix + request.ID,
 		EffectLane:     notify.DestinationApproval + ":request:" + request.ID,
 		Payload:        alert,
 	}, nil
@@ -837,7 +956,8 @@ func operationApprovalRequestFromEvent(event events.Event) (projections.Approval
 	if err := validateOperationApprovalBoundActor(event.Actor, event.TenantID, request.Requester); err != nil {
 		return projections.ApprovalRequested{}, fmt.Errorf("%w: approval request event actor differs", err)
 	}
-	privacyShaped := privacy.IsPlaceholder(request.Requester) || strings.HasPrefix(request.Requester, "retained:")
+	privacyShaped := privacy.IsPlaceholder(request.Requester) || strings.HasPrefix(request.Requester, "retained:") ||
+		namesSomebodyErased(request)
 	if !privacyShaped {
 		digest, err := operationApprovalIntentDigest(event.TenantID, request)
 		if err != nil {
@@ -848,6 +968,20 @@ func operationApprovalRequestFromEvent(event events.Event) (projections.Approval
 		}
 	}
 	return request, nil
+}
+
+// erasedName is the placeholder an erasure writes in place of a name.
+var erasedName = regexp.MustCompile(`erased:[0-9a-f]{12}`)
+
+// namesSomebodyErased reports whether an erasure has rewritten what the request is about: a
+// request to give somebody a role, or to erase them, names a person who is not its requester.
+func namesSomebodyErased(request projections.ApprovalRequested) bool {
+	for _, text := range append([]string{request.ResourceID, request.ResourceName, request.Reason, request.FromState, request.ToState}, request.EvidenceRefs...) {
+		if erasedName.MatchString(text) {
+			return true
+		}
+	}
+	return false
 }
 
 func canonicalApprovalIntent(in OperationApprovalIntent) OperationApprovalIntent {
@@ -882,7 +1016,41 @@ func canonicalApprovalIntent(in OperationApprovalIntent) OperationApprovalIntent
 	}
 	sort.Strings(evidence)
 	in.EvidenceRefs = evidence
+	in.Facts = boundedApprovalFacts(in.Facts)
 	return in
+}
+
+// The most one request carries for its reader.
+const (
+	maxApprovalFactLines = 200
+	maxApprovalFactBytes = 64 << 10
+)
+
+// boundedApprovalFacts keeps the lines that fit and says, in a last line, how many more there
+// are. A request may name a great many members.
+func boundedApprovalFacts(facts []string) []string {
+	size := 0
+	for i, line := range facts {
+		size += len(line)
+		if i < maxApprovalFactLines && size <= maxApprovalFactBytes {
+			continue
+		}
+		// One line and its few bytes make room for the count.
+		kept := min(i, maxApprovalFactLines-1)
+		for kept > 0 && factBytes(facts[:kept]) > maxApprovalFactBytes-128 {
+			kept--
+		}
+		return append(slices.Clone(facts[:kept]), fmt.Sprintf("asks:more: %d more lines are not shown", len(facts)-kept))
+	}
+	return facts
+}
+
+func factBytes(lines []string) int {
+	size := 0
+	for _, line := range lines {
+		size += len(line)
+	}
+	return size
 }
 
 func operationApprovalRequestID(tenantID string, intent OperationApprovalIntent) (string, error) {
@@ -920,6 +1088,11 @@ func operationApprovalIntentDigest(tenantID string, request projections.Approval
 		projections.ApprovalRequested
 	}{TenantID: tenantID, ApprovalRequested: request}
 	bound.IntentDigest = ""
+	// The standing of an only operator is a fact about the moment, not part of what is approved.
+	bound.IntakeStanding = ""
+	// The facts are for the reader. A release that does not know the field must arrive at the
+	// same digest.
+	bound.Facts = nil
 	raw, err := json.Marshal(bound)
 	if err != nil {
 		return "", err
@@ -932,4 +1105,29 @@ func operationApprovalRequestedEventType(kind string) string {
 		return projections.EventPAMCommandApprovalRequested
 	}
 	return projections.EventApprovalRequested
+}
+
+// AttachApprovalCSR keeps the certificate request that an approval request was made for.
+// Repeating it appends nothing new.
+func (o *Orchestrator) AttachApprovalCSR(ctx context.Context, tenantID, requestID, csrPEM string) error {
+	payload, err := json.Marshal(projections.ApprovalCSRAttached{RequestID: requestID, CSRPEM: strings.TrimSpace(csrPEM)})
+	if err != nil {
+		return err
+	}
+	_, err = o.emitPrepared(ctx, events.Event{
+		ID:   uuid.NewSHA1(uuid.NameSpaceOID, []byte("approval-csr\x00"+tenantID+"\x00"+requestID)).String(),
+		Type: projections.EventApprovalCSRAttached, TenantID: tenantID, Data: payload,
+	})
+	return err
+}
+
+// RecordRefusedSelfApproval puts on record that a requester tried to approve their own
+// request at the gate of this path.
+func (o *Orchestrator) RecordRefusedSelfApproval(ctx context.Context, tenantID, approver, gate string, names []string) error {
+	payload, err := json.Marshal(projections.ApprovalSelfRefused{Approver: approver, Gate: gate, Names: names})
+	if err != nil {
+		return err
+	}
+	_, err = o.emit(ctx, projections.EventApprovalSelfRefused, tenantID, payload)
+	return err
 }

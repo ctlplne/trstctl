@@ -98,6 +98,9 @@ func inspectDERPrivateKey(der []byte) (PrivateKeyInfo, error) {
 func inspectPKCS8PrivateKey(der []byte, format string) (PrivateKeyInfo, error) {
 	key, err := x509.ParsePKCS8PrivateKey(der)
 	if err != nil {
+		if info, opaqueErr := inspectOpaquePKCS8(der, format); opaqueErr == nil {
+			return info, nil
+		}
 		return PrivateKeyInfo{}, err
 	}
 	defer wipeStdlibKey(key)
@@ -180,7 +183,7 @@ func classifyPrivateKey(key any) Algorithm {
 		if k.Curve != nil {
 			return Algorithm("ECDSA-" + strings.ReplaceAll(k.Curve.Params().Name, "-", ""))
 		}
-	case ed25519.PrivateKey:
+	case ed25519.PrivateKey, *ed25519.PrivateKey:
 		return Ed25519
 	}
 	return ""

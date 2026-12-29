@@ -28,7 +28,15 @@
         "BYOK",
         "governance",
         "tenant SAML/LDAP/SCIM (Enterprise SSO)",
-        "audit anchoring, retention and compliance packaging"
+        "audit anchoring, retention and compliance packaging",
+        "search across session recordings",
+        "one CBOM across several installations",
+        "continuous ServiceNow configuration database sync",
+        "cases for privileged access",
+        "recurring access reviews",
+        "central policy for several installations",
+        "migration across several Active Directory forests",
+        "Keys in an appliance's HSM"
       ],
       "rights": [
         "self-host"
@@ -45,6 +53,14 @@
         "governance",
         "tenant SAML/LDAP/SCIM (Enterprise SSO)",
         "audit anchoring, retention and compliance packaging",
+        "search across session recordings",
+        "one CBOM across several installations",
+        "continuous ServiceNow configuration database sync",
+        "cases for privileged access",
+        "recurring access reviews",
+        "central policy for several installations",
+        "migration across several Active Directory forests",
+        "Keys in an appliance's HSM",
         "Provider plane",
         "metering",
         "white label",
@@ -107,6 +123,78 @@
     {
       "feature": "audit_compliance",
       "name": "audit anchoring, retention and compliance packaging",
+      "tier": "enterprise",
+      "editions": [
+        "Enterprise",
+        "Provider / MSP"
+      ]
+    },
+    {
+      "feature": "pam_recording_search",
+      "name": "search across session recordings",
+      "tier": "enterprise",
+      "editions": [
+        "Enterprise",
+        "Provider / MSP"
+      ]
+    },
+    {
+      "feature": "estate_cbom",
+      "name": "one CBOM across several installations",
+      "tier": "enterprise",
+      "editions": [
+        "Enterprise",
+        "Provider / MSP"
+      ]
+    },
+    {
+      "feature": "cmdb_sync",
+      "name": "continuous ServiceNow configuration database sync",
+      "tier": "enterprise",
+      "editions": [
+        "Enterprise",
+        "Provider / MSP"
+      ]
+    },
+    {
+      "feature": "pam_cases",
+      "name": "cases for privileged access",
+      "tier": "enterprise",
+      "editions": [
+        "Enterprise",
+        "Provider / MSP"
+      ]
+    },
+    {
+      "feature": "access_campaigns",
+      "name": "recurring access reviews",
+      "tier": "enterprise",
+      "editions": [
+        "Enterprise",
+        "Provider / MSP"
+      ]
+    },
+    {
+      "feature": "policy_fleet",
+      "name": "central policy for several installations",
+      "tier": "enterprise",
+      "editions": [
+        "Enterprise",
+        "Provider / MSP"
+      ]
+    },
+    {
+      "feature": "adcs_forests",
+      "name": "migration across several Active Directory forests",
+      "tier": "enterprise",
+      "editions": [
+        "Enterprise",
+        "Provider / MSP"
+      ]
+    },
+    {
+      "feature": "appliance_hsm",
+      "name": "Keys in an appliance's HSM",
       "tier": "enterprise",
       "editions": [
         "Enterprise",

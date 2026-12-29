@@ -22,6 +22,13 @@ type localActivation struct {
 	*localOps
 	files     []*activationFile
 	published bool
+	failed    *failedAction
+}
+
+// failedAction is the host action that failed after the new files were in place.
+type failedAction struct {
+	name string
+	args []string
 }
 
 type activationFile struct {
@@ -37,21 +44,64 @@ func (o *localOps) activate(ctx context.Context, c Connector, sb *sandbox, dep D
 	sb.ops = batch
 	commit := false
 	defer func() {
-		if cleanup := batch.finish(commit); cleanup != nil {
+		cleanup := batch.finish(commit)
+		if cleanup != nil {
 			err = errors.Join(err, cleanup)
+		}
+		// A files destination can restart its service, so a failed action may
+		// have left it down. With the previous files back, run it once more.
+		if cleanup == nil && batch.family == "files" && batch.failed != nil {
+			if again := o.ExecContext(context.WithoutCancel(ctx), batch.failed.name, batch.failed.args); again != nil {
+				err = fmt.Errorf("%w (the previous files are back, and the action failed again with them: %v)", err, again)
+			} else {
+				err = fmt.Errorf("%w (the previous files are back, and the action succeeded with them)", err)
+			}
 		}
 	}()
 	if err := c.Deploy(ctx, sb, dep); err != nil {
 		return err
 	}
+	// A watched Elasticsearch pair has no activation command. Stage both
+	// files before the first rename. The host owns rollback even when the
+	// connector exits early. Zero writes means an unchanged pair. A files
+	// destination without actions is watched by its service in the same way.
+	if batch.family == "elasticsearch" || batch.family == "files" && !batch.published {
+		if len(batch.files) == 0 {
+			return nil
+		}
+		if err := batch.publish(ctx); err != nil {
+			return err
+		}
+	}
 	if !batch.published {
 		return errors.New("connector: missing local configuration check")
 	}
 	commit = true
+	if o.written != nil {
+		paths := make([]string, len(batch.files))
+		for i, f := range batch.files {
+			paths[i] = f.clean
+		}
+		o.written(paths)
+	}
 	return nil
 }
 
 func (a *localActivation) WriteFile(path string, data []byte) error {
+	return atPath(path, a.stage(path, data))
+}
+
+// WriteFiles stages each file like WriteFile; publish installs the whole set.
+func (a *localActivation) WriteFiles(files []FileWrite) error {
+	for _, f := range files {
+		if err := a.WriteFile(f.Path, f.Data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *localActivation) stage(path string, data []byte) error {
 	if a.published {
 		return errors.New("connector: unexpected write after configuration check")
 	}
@@ -76,6 +126,18 @@ func (a *localActivation) WriteFile(path string, data []byte) error {
 		if !f.prior.Mode().IsRegular() {
 			return refusedPath("connector: cannot replace non-regular file %q", clean)
 		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	} else {
+		f.prior = nil
+	}
+	// Decided before the first link or rename: the agent either can keep the
+	// owner of every file it replaces, or it replaces none.
+	access, err := a.stagedAccess(root, rel, clean, data, f.prior)
+	if err != nil {
+		return err
+	}
+	if f.prior != nil {
 		backup := filepath.Join(filepath.Dir(rel), ".trstctl-previous-"+uuid.NewString())
 		if err := root.Link(rel, backup); err != nil {
 			return fmt.Errorf("connector: preserve previous file: %w", err)
@@ -84,14 +146,8 @@ func (a *localActivation) WriteFile(path string, data []byte) error {
 		if err := f.check(backup, f.prior); err != nil {
 			return err
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
 	}
-	gid, err := a.serviceReadGID(a.family, clean, f.prior)
-	if err != nil {
-		return err
-	}
-	f.staged, err = stageCredential(root, rel, data, gid)
+	f.staged, err = stageCredential(root, rel, data, access)
 	if err != nil {
 		return err
 	}
@@ -117,6 +173,17 @@ func (f *activationFile) check(path string, expected os.FileInfo) error {
 }
 
 func (a *localActivation) ExecContext(ctx context.Context, name string, args []string) error {
+	if err := a.publish(ctx); err != nil {
+		return err
+	}
+	err := a.localOps.ExecContext(ctx, name, args)
+	if err != nil {
+		a.failed = &failedAction{name: name, args: append([]string(nil), args...)}
+	}
+	return err
+}
+
+func (a *localActivation) publish(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -125,23 +192,26 @@ func (a *localActivation) ExecContext(ctx context.Context, name string, args []s
 			return errors.New("connector: missing staged credentials")
 		}
 		for _, f := range a.files {
-			if err := f.check(f.rel, f.prior); err != nil {
+			if err := errors.Join(f.check(f.rel, f.prior), f.check(f.staged, f.next)); err != nil {
 				return err
 			}
-			if err := f.check(f.staged, f.next); err != nil {
-				return err
-			}
+		}
+		// Nothing slow between two renames: a service may read the files at any
+		// moment, and they are only valid together.
+		for _, f := range a.files {
 			if err := f.root.Rename(f.staged, f.rel); err != nil {
-				return err
+				return atPath(f.clean, err)
 			}
 			f.staged, f.installed = "", true
+		}
+		for _, f := range a.files {
 			if err := syncLocalDirectory(filepath.Dir(f.clean)); err != nil {
 				return err
 			}
 		}
 		a.published = true
 	}
-	return a.localOps.ExecContext(ctx, name, args)
+	return nil
 }
 
 func (a *localActivation) finish(commit bool) error {

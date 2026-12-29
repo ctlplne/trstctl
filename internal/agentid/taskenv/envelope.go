@@ -12,10 +12,8 @@
 // This package holds NO issuance key and mints nothing: it models the envelope, computes
 // a byte-stable canonical digest, and verifies a requester signature + non-expiry. All
 // hashing and signature verification route through the core internal/crypto AN-3
-// boundary; no crypto/* is imported here (AN-3). Like internal/agentid/delegation, this is
-// proprietary Enterprise/Provider material behind the ee/ fence; core never imports it,
-// and it imports nothing that would drag a datastore into the isolated signer (AN-4): it
-// depends only on internal/crypto.
+// boundary; no crypto/* is imported here (AN-3). It imports nothing that would drag
+// a datastore into the isolated signer (AN-4): it depends only on internal/crypto.
 //
 // The canonical serialization mirrors the length-prefixed, fixed-endian, sorted-set
 // discipline of internal/agentid/delegation/authority.go and record.go, so the envelope digest

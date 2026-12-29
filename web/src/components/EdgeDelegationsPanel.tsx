@@ -6,11 +6,13 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useAuth } from "@/auth/AuthProvider";
 import { translateNow } from "@/i18n/I18nProvider";
+import { formatDate } from "@/i18n/format";
 import { api } from "@/lib/api";
 import type { EdgeDelegationList, EdgeSegmentPolicyInput, EdgeSegmentPolicyList } from "@/lib/api-types.gen";
 import { hasPermission } from "@/lib/access";
 import { newIdempotencyKey } from "@/lib/apiTransport";
 import { useApiQuery, useQueryClient } from "@/lib/query";
+import { who } from "@/lib/people";
 
 const certificatePEM = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g;
 const keyProviders = ["tpm2", "pkcs11", "software"] as const;
@@ -314,7 +316,8 @@ export function EdgeDelegationsPanel() {
           ) : (
             <form
               onSubmit={form.handleSubmit((values) => {
-                setReviewed({ values, input: policyInput(values), declarationKey: newIdempotencyKey(), policyKey: newIdempotencyKey() });
+                const edit_revision = policies?.items?.find((policy) => policy.segment_id === values.segmentID)?.edit_revision;
+                setReviewed({ values, input: { ...policyInput(values), edit_revision }, declarationKey: newIdempotencyKey(), policyKey: newIdempotencyKey() });
                 setSaveError(null);
               })}
               className="grid gap-3 text-caption"
@@ -500,14 +503,16 @@ export function EdgeDelegationsPanel() {
                       >
                         {d.status}
                         {d.renewed_by ? (
-                          <span className="block text-xs text-muted-foreground">{translateNow("edge.delegation.renewedBy", { id: d.renewed_by })}</span>
+                          <span className="block text-xs text-muted-foreground">
+                            {translateNow("edge.delegation.renewedBy", { id: who(d.renewed_by, d.renewed_by_person) })}
+                          </span>
                         ) : null}
                         {d.renewed_from ? (
                           <span className="block text-xs text-muted-foreground">{translateNow("edge.delegation.renewedFrom", { id: d.renewed_from })}</span>
                         ) : null}
                       </td>
                       <td className="py-1 pr-4 font-mono text-xs">{(d.permitted_dns_domains ?? []).join(", ")}</td>
-                      <td className="py-1 pr-4 tabular-nums">{new Date(d.not_after).toISOString().slice(0, 10)}</td>
+                      <td className="py-1 pr-4 tabular-nums">{formatDate(d.not_after)}</td>
                       <td className="py-1 pr-4 font-mono text-xs">
                         {d.key_provider} · {d.key_storage} ·{" "}
                         {d.key_exportable ? translateNow("source.edge.exportable.aud2600021") : translateNow("source.edge.nonexportable.aud2600022")}

@@ -22,7 +22,7 @@ import (
 // targets, member role grants, and owners with their application model; and
 // (A248-L3) the lifecycle policy module, notification channels, report
 // schedules, agent role grants and secrets projects. It is
-// authored by form, API or GitOps (`trstctl changes plan|apply -f`), and every
+// authored by form, API or GitOps (`trstctl-cli changes plan|apply -f`), and every
 // author's set goes through the same plan.
 //
 // Planning checks each object as the operator's own request for it is checked,
@@ -100,6 +100,8 @@ type ChangePlanItem struct {
 	Approvals      []string `json:"approvals"`
 	Effects        []string `json:"effects"`
 	Verification   string   `json:"verification"`
+	// Fields says, for an update, which fields differ and both values.
+	Fields []ChangeField `json:"fields,omitempty"`
 }
 
 // ChangePlan is a reviewed change set's plan.
@@ -397,6 +399,28 @@ type changeStep struct {
 	restore func(current any, rb *ChangeSet) string
 }
 
+// mayWriteChangeSet refuses a whole set that holds something the caller may not write,
+// so that no part of it is applied first.
+func mayWriteChangeSet(ctx context.Context, tenantID string, cs ChangeSet) error {
+	for _, kind := range []struct {
+		present bool
+		what    string
+	}{
+		{len(cs.Members) > 0, "who is a member"},
+		{cs.Policy != nil, "the policy"},
+		{len(cs.AgentRoles) > 0, "what an agent may do"},
+		{len(cs.SecretProjects) > 0, "a secret project and who reads it"},
+	} {
+		if !kind.present {
+			continue
+		}
+		if err := authz.MayWrite(ctx, tenantID, kind.what); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (a *API) changeSteps(tenantID string, cs ChangeSet) []changeStep {
 	var steps []changeStep
 	name := strings.TrimSpace(cs.Name)
@@ -416,7 +440,7 @@ func (a *API) changeSteps(tenantID string, cs ChangeSet) []changeStep {
 		steps = append(steps, a.changeChannelStep(tenantID, x))
 	}
 	for _, x := range cs.Members {
-		steps = append(steps, a.changeMemberStep(tenantID, x))
+		steps = append(steps, a.changeMemberStep(tenantID, cs.Name, x))
 	}
 	for _, x := range cs.Owners {
 		steps = append(steps, a.changeOwnerStep(tenantID, x))
@@ -451,7 +475,7 @@ func (a *API) changeProfileStep(tenantID string, p BaselineProfile) changeStep {
 				return err
 			}
 			if gated {
-				item.Approvals = []string{"a second operator approves this profile version before it becomes active (requires_approval)"}
+				item.Approvals = []string{"a second operator approves this profile version before it becomes active"}
 				item.Effects = []string{projections.EventProfileEditApprovalRequested}
 			}
 			return nil
@@ -522,12 +546,9 @@ func (a *API) changeTargetStep(tenantID string, x BaselineDeploymentTarget) chan
 				return "", "", errWithStatus(http.StatusUnprocessableEntity, err)
 			}
 		}
-		if _, err := a.orch.UpsertDeploymentTarget(ctx, tenantID, store.DeploymentTarget{
+		return a.applyDestination(ctx, tenantID, current, store.DeploymentTarget{
 			ID: id, Name: req.Name, Type: req.Connector, Config: req.Config, Enabled: enabled, EnabledSet: true,
-		}); err != nil {
-			return "", "", err
-		}
-		return createdOrUpdated(current), "", nil
+		})
 	}
 	return changeStep{perm: authz.ConnectorsWrite, step: base,
 		disclose: func(ctx context.Context, state BaselineObjectState, current any, item *ChangePlanItem) error {
@@ -546,7 +567,11 @@ func (a *API) changeTargetStep(tenantID string, x BaselineDeploymentTarget) chan
 				return err
 			}
 			item.Identities = []string{fmt.Sprintf("%d identities deploy to this target", n)}
-			return nil
+			before, err := a.destinationBefore(ctx, tenantID, id)
+			if err == nil && before != nil {
+				item.Approvals, err = a.destinationApprovals(ctx, tenantID, *before, req.Connector, req.Config)
+			}
+			return err
 		},
 		restore: func(current any, rb *ChangeSet) string {
 			got, ok := current.(*store.DeploymentTarget)
@@ -596,7 +621,7 @@ func credentialReferences(config json.RawMessage) []string {
 
 // changeMemberStep grants a member's roles with the checks and the recorded
 // decision of the operator's own member request.
-func (a *API) changeMemberStep(tenantID string, x BaselineMember) changeStep {
+func (a *API) changeMemberStep(tenantID, name string, x BaselineMember) changeStep {
 	subject := strings.TrimSpace(x.Subject)
 	base := a.baselineMemberStep(tenantID, baselineOrigin{}, x)
 	base.apply = func(ctx context.Context, current any) (string, string, error) {
@@ -609,6 +634,10 @@ func (a *API) changeMemberStep(tenantID string, x BaselineMember) changeStep {
 		principal, err := requestAuthzPrincipal(ctx)
 		if err != nil {
 			return "", "", err
+		}
+		ctx, err = a.decideMemberStep(ctx, tenantID, "change set "+name, subject, x.Roles, current)
+		if err != nil {
+			return pendingStep(err)
 		}
 		if _, err := a.orch.UpsertTenantMemberWithAdmission(ctx, tenantID, store.TenantMember{
 			Subject: subject, DisplayName: x.DisplayName, Email: x.Email, Roles: x.Roles, Source: "change_set",
@@ -703,6 +732,9 @@ type plannedChange struct {
 // planChangeSet validates the set, checks principal may write every object,
 // and reads each one's current revision into the plan.
 func (a *API) planChangeSet(ctx context.Context, principal authz.Principal, tenantID string, cs ChangeSet) (ChangePlan, []plannedChange, error) {
+	if err := mayWriteChangeSet(ctx, tenantID, cs); err != nil {
+		return ChangePlan{}, nil, err
+	}
 	if err := a.validateChangeSet(cs); err != nil {
 		return ChangePlan{}, nil, err
 	}
@@ -751,6 +783,11 @@ func (a *API) planChangeSet(ctx context.Context, principal authz.Principal, tena
 				return ChangePlan{}, nil, err
 			}
 			item.Verification = fmt.Sprintf("after applying, %s %s reads back with digest %s", item.Kind, item.Key, item.ExpectedDigest)
+			if item.Action == ChangeUpdate && st.restore != nil {
+				var now ChangeSet
+				st.restore(current, &now)
+				item.Fields = changedFields(cs, now)
+			}
 		} else {
 			item.Verification = fmt.Sprintf("%s %s already reads back with digest %s; applying leaves it alone", item.Kind, item.Key, item.ExpectedDigest)
 		}
@@ -903,7 +940,8 @@ func changeSetSchemas() map[string]*Schema {
 		"agent_roles": list(agentRoles), "secret_projects": list(secretProject)}, "name")
 	notRestored := object(map[string]*Schema{"kind": str(), "key": str(), "object_id": str(), "reason": str()}, "kind", "key", "reason")
 	item := object(map[string]*Schema{"kind": str(), "key": str(), "object_id": str(), "action": {Type: "string", Enum: []string{ChangeCreate, ChangeUpdate, ChangeUnchanged}},
-		"expected_digest": str(), "actual_digest": str(), "detail": str(), "identities": list(str()), "credentials": list(str()), "grants": list(str()),
+		"expected_digest": str(), "actual_digest": str(), "detail": str(),
+		"fields": list(object(map[string]*Schema{"field": str(), "current": str(), "planned": str()}, "field", "current", "planned")), "identities": list(str()), "credentials": list(str()), "grants": list(str()),
 		"destinations": list(str()), "approvals": list(str()), "effects": list(str()), "verification": str()},
 		"kind", "key", "action", "expected_digest", "identities", "credentials", "grants", "destinations", "approvals", "effects", "verification")
 	result := object(map[string]*Schema{"kind": str(), "key": str(), "object_id": str(), "outcome": str(), "approval_request_id": str(), "verified": boolean(), "error": str()},

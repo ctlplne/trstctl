@@ -96,45 +96,73 @@ def census_digest(names):
     return hashlib.sha256("\n".join(names).encode()).hexdigest()
 
 
+# The served lifecycle that needs a wall of its own, the tests whose cold agents compile the
+# connector from scratch, and those that build the real programs.
+LONG_CASE = "TestServedLargeSealedManifestExecutesEveryDependentA267"
+AGENT_CASES = (
+    "TestServedHostRollbackG1AutomaticAndManualAcrossAgentRestartsAUD32",
+    "TestServedHostAgentOwnsDeployAndReloadsRemoteListenerAUD30",
+)
+BUILDER_CASES = (
+    "TestAutoTrustFirstBootOfTheRealBinariesNeedsNoManualStep",
+    "TestAutoTrustOffKeepsTheManualStep",
+    "TestFirstRunOfTheRealBinariesIssuesALinkAndSetupLinkPrintsIt",
+    "TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase",
+)
+
+
 def slice_census(names, index, count):
-    """This job's share of the census: every count-th name of the sorted census, from index."""
+    """This job's share of the census: the long tests dealt out first, then the rest, one to
+    each slice in turn. By census order alone, new tests moved most of the long ones into
+    one slice, whose part then reached the wall (CI run 52055665649, slice 6)."""
     if count < 1 or not 0 <= index < count:
         raise ValueError("--slice must be in [0, --slices)")
-    return names[index::count]
+    present = set(names)
+    long = [name for name in (AGENT_CASES[0], LONG_CASE, *BUILDER_CASES, AGENT_CASES[1]) if name in present]
+    dealt = set((long + [name for name in names if name not in set(long)])[index::count])
+    return [name for name in names if name in dealt]
 
 
 def partition_selected(selected, index, slices):
     """Start the long served lifecycle immediately in its own process."""
     if slices < 1 or not 0 <= index < slices:
         raise ValueError("--slice must be in [0, --slices)")
-    long_case = "TestServedLargeSealedManifestExecutesEveryDependentA267"
-    ordinary = [name for name in selected if name != long_case]
+    ordinary = [name for name in selected if name != LONG_CASE]
     # Each cold agent compiles the shipped WebAssembly connector from scratch.
     # In CI 49502873681 its first 90-second pass overlapped the full control
     # plane build in the other process. Keep those sequential Go tests in
-    # one process when their slice coincides. Preserve every other assignment,
-    # the original per-agent deadlines and the single wall for the whole slice.
-    agents = {
-        "TestServedHostAgentOwnsDeployAndReloadsRemoteListenerAUD30",
-        "TestServedHostRollbackG1AutomaticAndManualAcrossAgentRestartsAUD32",
-    }
-    builders = {
-        "TestAutoTrustFirstBootOfTheRealBinariesNeedsNoManualStep",
-        "TestAutoTrustOffKeepsTheManualStep",
-        "TestFirstRunOfTheRealBinariesIssuesALinkAndSetupLinkPrintsIt",
-        "TestFirstRunOfTheRealBinariesClaimsOverHTTPSAndSignsInWithThePassphrase",
-    }
-    if agents.intersection(ordinary) and builders.intersection(ordinary):
-        heavy = agents | builders
-        worker = next(i % 2 for i, name in enumerate(ordinary) if name in agents)
-        groups = [[], []]
-        for i, name in enumerate(ordinary):
-            groups[worker if name in heavy else i % 2].append(name)
+    # one process when their slice coincides. Keep the per-agent deadlines
+    # and the single wall for the whole slice.
+    agents, builders = set(AGENT_CASES), set(BUILDER_CASES)
+    cold = agents | builders
+    if cold.intersection(ordinary):
+        # CI 50666072191 spent 667 seconds in just two serialized tests.
+        # Reserve that work before distributing the rest. These are rounded
+        # scheduling weights from the two mixed slices, never test deadlines.
+
+        def weight(name):
+            if name in builders:
+                return 275
+            if name in agents:
+                return 400 if name.endswith("AUD32") else 55
+            return 5 if name.startswith("TestServed") else 2
+
+        first = {name for name in ordinary if name in cold}
+        loads = [sum(map(weight, first)), 0]
+        remaining = (name for name in ordinary if name not in cold)
+        for name in sorted(remaining, key=weight, reverse=True):
+            worker = 0 if loads[0] <= loads[1] else 1
+            loads[worker] += weight(name)
+            if worker == 0:
+                first.add(name)
+        # Preserve the census order within each process.
+        groups = [[name for name in ordinary if (name in first) == chosen]
+                  for chosen in (True, False)]
         groups = [group for group in groups if group]
     else:
         groups = [group for group in (ordinary[::2], ordinary[1::2]) if group]
-    if long_case in selected:
-        groups.append([long_case])
+    if LONG_CASE in selected:
+        groups.append([LONG_CASE])
     return groups
 
 
@@ -195,10 +223,48 @@ def complete_run(events, expected):
         "complete": collections.Counter(starts) == want == collections.Counter(terminal),
         "expected": len(expected), "started": len(starts), "terminal": len(terminal),
         "missing": sorted(set(expected) - set(terminal)),
+        "unfinished": sorted(set(starts) - set(terminal)),
         "unexpected": sorted((set(starts) | set(terminal)) - set(expected)),
         "failed": failed, "skipped": skipped,
         "passed_access_cases": sorted(name for name in passed_access if name.partition("/")[0] not in incomplete_access),
     }
+
+
+def verify_execution(paths):
+    """Check the published receipts against the test2json logs included in each slice."""
+    skipped = 0
+    skipped_children = collections.Counter()
+    for path in map(Path, paths):
+        record = json.loads(path.read_text())
+        groups, parts = record.get("partitions", []), record.get("parts", [])
+        selected = collections.Counter(name for group in groups for name in group)
+        if not groups or len(parts) != len(groups) or selected != collections.Counter(record["selected"]):
+            raise ValueError(f"{path}: execution partitions differ from the selected tests")
+        for index, (expected, part) in enumerate(zip(groups, parts)):
+            # Workers record their own absolute paths. Read only the sibling in
+            # this artifact, never a path supplied by another runner.
+            log = path.with_name(f"part-{index}.ndjson")
+            if log.is_symlink() or not log.is_file():
+                raise ValueError(f"{log}: missing execution log or unexpected symlink")
+            if hashlib.sha256(log.read_bytes()).hexdigest() != part.get("log_sha256"):
+                raise ValueError(f"{log}: execution log digest mismatch")
+            events = list(read_events(log))
+            observed = complete_run(events, expected)
+            if (part.get("exit") != 0 or part.get("coverage_valid") is not True
+                    or not observed["complete"] or any(part.get(k) != v for k, v in observed.items())):
+                raise ValueError(f"{log}: execution is incomplete or disagrees with the result")
+            skipped += len(observed["skipped"])
+            for event in events:
+                if event.get("Action") == "fail":
+                    raise ValueError(f"{log}: failure in a successful slice")
+                if event.get("Action") == "skip" and "/" in event.get("Test", ""):
+                    # Print only compiled Go test names. Subtest names can
+                    # contain fixture data and must stay in the private log.
+                    parent = event["Test"].split("/", 1)[0]
+                    if parent not in expected or not re.fullmatch(r"(?:Test|Example|Fuzz)\w*", parent):
+                        raise ValueError(f"{log}: skipped child outside the selected tests")
+                    skipped_children[parent] += 1
+    return skipped, skipped_children
 
 
 FAILURE_LINE = re.compile(r"\w\.go:\d+:|panic:|--- FAIL")
@@ -438,6 +504,8 @@ def run(args):
             part["coverage_valid"] = valid_profile(profile, require_rows=True)
             record["parts"].append(part)
             print(f">> server part: exit={child.returncode}, completed={part['terminal']}/{part['expected']}, failures={part['failed']}, log={logpath}", flush=True)
+            if part["unfinished"]:
+                print(f">> still running when the part ended: {', '.join(part['unfinished'])}", flush=True)
             # A CI log is often all there is of a failure: print each failed test's own output.
             for name, lines in failure_output(read_events(logpath), part["failed"]).items():
                 print(f"--- FAIL: {name} (last {len(lines)} output lines)", flush=True)
@@ -502,9 +570,14 @@ if __name__ == "__main__":
     if options.verify_slices:
         try:
             tests, slices = verify_slices(options.verify_slices)
+            skipped, children = verify_execution(options.verify_slices)
         except (OSError, ValueError, KeyError) as error:
             raise SystemExit("FAIL: server test slices: " + str(error))
-        print(f">> server census complete across {slices} slices: {tests} tests, each run exactly once")
+        print(f">> server census complete across {slices} slices: {tests} top-level tests, "
+              f"{tests - skipped} passed, {skipped} skipped")
+        print(f">> server subtests skipped: {sum(children.values())}")
+        for parent, count in sorted(children.items()):
+            print(f">> {parent}: {count} subtests skipped")
         print(f">> PAM and secret rotation: all {len(REQUIRED_ACCESS_CASES)} required cases passed")
         raise SystemExit(0)
     for name in ("coverpkg", "coverprofile", "skip"):

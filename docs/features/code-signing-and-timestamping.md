@@ -95,7 +95,7 @@ verifiable.
 
 ### In the console
 
-Open **Software Trust → Software signing**. The `/codesign` screen offers key-backed
+Open **Software Trust**. The `/codesign` screen offers key-backed
 and keyless (OIDC-bound) signing: it submits only
 the artifact digest and renders the returned signature receipt, so private keys and
 artifact bytes never enter the browser. See [The web console](../web-console.md).
@@ -186,7 +186,13 @@ signing mechanism, such as `pkcs11:CKM_ECDSA_SHA256` or `notation:ECDSA-SHA-256`
 digest and the idempotency key, and expires: a modified artifact, another signer, key or
 mechanism, a used approval, an expired one or another tenant's cannot sign. Repeating an
 approved request returns the recorded signature without signing again. The approval
-routes require `certs:issue`, the signing request `keys:write`.
+routes require `certs:issue`, the signing request `keys:sign`. A request that is denied
+answers 403 with the code `approval_denied`, the request ID, who denied it and the reviewer's
+reason, so a pipeline stops instead of waiting. Before it asks anybody to approve, trstctl
+refuses a request that cannot succeed: the policy denies it (`policy_denied`), or the
+certificate of the key has ended (`key_certificate_expired`), is not valid yet
+(`key_certificate_not_yet_valid`) or is revoked in trstctl (`key_certificate_revoked`). Each answer says
+what to do.
 
 For long-term validity, timestamp the returned signature through the TSA:
 
@@ -208,7 +214,7 @@ the public protocol endpoint `POST /tsa`.
 The equivalent headless operator command is:
 
 ```console
-trstctl protocols tsa qualify
+trstctl-cli protocols tsa qualify
 ```
 
 It calls that same read-only qualification surface. It sends no request body or
@@ -260,10 +266,10 @@ signature with the chain; permissions, policy and approvals apply to every signa
 
 ```bash
 cosign generate registry.example.com/app@sha256:<digest> > payload.json
-printf '{"key_id":"release-key","artifact_type":"oci-image","digest":"%s"}' \
-  "$(openssl dgst -sha256 -binary payload.json | base64)" > sign.json
+printf '{"key_id":"release-key","artifact_type":"oci-image","digest":"%s","payload":"%s","artifact_name":"app 1.0.0","reason":"release 1.0.0"}' \
+  "$(openssl dgst -sha256 -binary payload.json | base64)" "$(base64 < payload.json | tr -d '\n')" > sign.json
 trstctl-cli code-signing sign -f sign.json > signed.json
-jq -r .signature signed.json > payload.sig
+jq -j .signature signed.json > payload.sig
 # once the outbox has published the signature (code-signing identities shows it verified):
 trstctl-cli code-signing rekor-bundle "$(jq -r .operation_id signed.json)" | jq -r .cosign_bundle > rekor-bundle.json
 cosign attach signature --payload payload.json --signature payload.sig \
@@ -273,6 +279,11 @@ trstctl-cli code-signing keys certificate release-key | jq -r .public_key_der | 
 SIGSTORE_REKOR_PUBLIC_KEY=rekor.pub cosign verify --key release-key.pub --offline=true \
   registry.example.com/app@sha256:<digest>
 ```
+
+Where a second person approves, send `payload` as above: trstctl checks that `digest` is its
+SHA-256 and shows the approver the image repository and image digest read from it.
+`artifact_name` and `reason` are shown as the requester's words. Without `payload` the review
+says that which image is signed cannot be checked.
 
 trstctl publishes each signature to Rekor through the outbox and records the log's
 receipt only once it verifies (the entry binds the submitted digest, signature and key;
@@ -314,7 +325,7 @@ While a signing approval is pending, the Notation plugin, the PKCS #11 module an
 Windows provider hold the tool's request open — resending the same request, which is
 what the approver grants — for up to `TRSTCTL_APPROVAL_WAIT` (default `10m`; `0` does not wait), and the
 tool signs once the approval is granted. A request trstctl refuses — a missing
-`keys:write`, a policy denial, an approval that is denied or expired, or a wait that
+`keys:sign` (or `keys:write`, which includes it), a policy denial, an approval that is denied or expired, or a wait that
 runs out — stops the tool with trstctl's reason; Notation reports it as
 `ACCESS_DENIED`, the PKCS #11 module as `CKR_FUNCTION_REJECTED` and the Windows
 provider as `NTE_PERM`.
@@ -324,14 +335,14 @@ provider as `NTE_PERM`.
 Every certificate the TSA signs under is an entry of its issuing CA's ledger, so
 the CA's CRL (`/crl/<tenant>.crl`) and OCSP responder (`/ocsp/<tenant>`) answer
 for it like any other certificate the CA issued. **Protocols → TSA certificates**
-(or `trstctl protocols tsa certificates list`) shows each one as active, retired
+(or `trstctl-cli protocols tsa certificates list`) shows each one as active, retired
 or revoked.
 
 Rotate when the key must be replaced:
 
 ```console
 echo '{"revoke_previous_reason":"keyCompromise"}' > rotate.json
-trstctl protocols tsa certificates rotate -f rotate.json
+trstctl-cli protocols tsa certificates rotate -f rotate.json
 ```
 
 A new key is generated in the isolated signer under its own handle, certified by
@@ -339,13 +350,13 @@ the same CA, persisted to `protocols.tsa_cert_file`, and used for every later
 timestamp. With a reason, the outgoing certificate is revoked and the CRL is
 published again; without one it is retired and stays valid for the timestamps it
 signed. A certificate rotated out earlier can be revoked later with
-`trstctl protocols tsa certificates revoke <serial> -f reason.json`. The active
+`trstctl-cli protocols tsa certificates revoke <serial> -f reason.json`. The active
 certificate cannot be revoked in place — rotate instead, so the TSA never signs
 under a revoked certificate. Both changes need `issuers:write` and are served only
 to the TSA's own tenant.
 
 Audit exports carry the CA's OCSP answer for every TSA certificate their
-timestamps rely on, and `trstctl audit verify --tsa-root ...` checks it: a
+timestamps rely on, and `trstctl-cli audit verify --tsa-root ...` checks it: a
 certificate revoked for key or CA compromise refuses every timestamp it signed,
 one revoked for another reason refuses only the timestamps at or after its
 revocation, and `--tsa-crl` lets an auditor bring a fresher CRL.
@@ -391,7 +402,7 @@ body as `preview_fingerprint`; never put an OIDC proof in logs or evidence.
   service from `code_signing`, fails closed with `501` while that configuration is
   disabled, and fails closed at startup if an enabled configuration lacks an isolated
   signer, tenant-bound keys/attestors, or pinned Rekor log trust. Mutations require
-  `Idempotency-Key` and `keys:write`; policy and distinct-approver enforcement engage
+  `Idempotency-Key` and `keys:sign` (`keys:write` includes it); policy and distinct-approver enforcement engage
   when `ca.policy.enabled` / `ca.policy.require_approval` are set, otherwise RBAC plus
   signer purpose constraints are the authorization boundary. The TSA is served at
   `/tsa` when
@@ -429,8 +440,9 @@ body as `preview_fingerprint`; never put an OIDC proof in logs or evidence.
   `trstctl-cli code-signing keyless`, `Service.Sign`, `Service.SignKeyless`,
   `Verify`, `VerifyKeyless`.
 - **Timestamping:** `Authority.Timestamp`, `Verify`, `VerifyLongTermValidity` (RFC 3161).
-- **Events:** `codesign.commanded`, `codesign.completed`, `codesign.failed`,
-  `codesign.ephemeral.destroyed`, `codesign.signed`, `codesign.refused`,
+- **Events:** `codesign.commanded`, `codesign.completed`,
+  `codesign.completed_not_logged`, `codesign.failed`, `codesign.ephemeral.destroyed`,
+  `codesign.signed`, `codesign.refused`,
   `codesign.keyless.signed`, `codesign.csr_signed`, `attestation.verified`, and
   `tsa.timestamp.issued` for internal audit anchoring; worker
   execution uses `codesign.command`/`codesign.cleanup`, and Rekor publication uses the
@@ -455,4 +467,14 @@ A managed code-signing key's certificate request, certificate-chain attach and c
 
 `DELETE /api/v1/code-signing/keys/{key_id}/certificate` (`keys:write`; `trstctl-cli code-signing keys detach-certificate <key>`) removes the attached chain and records `codesign.certificate_detached`. The chain configured beside the key, if there is one, is served again; otherwise the key has no chain until one is attached.
 
+`GET /api/v1/code-signing/keys` (`keys:read`; `trstctl-cli code-signing keys list`) lists the keys of the tenant with their state, where each is held (`signer`, or the HSM or KMS provider), the certificate that names it (subject, issuer, fingerprint, end) and when it last signed. It reads the read models and does not ask the signer. `POST /api/v1/code-signing/keys/{key_id}/disable` and `.../enable` (`trstctl-cli code-signing keys disable|enable <key> --reason "..."`) switch a key off and on again and record `codesign.key_disabled` and `codesign.key_enabled`. Switching off is one person's act and takes effect at once, also with two-person control: `keys:write`, `keys:sign` (or `keys:sign:<key>` for that key), `keys:approve` or `certs:issue` is enough, and the approval channels are told. Stopping a key that is already off is recorded and told again, with the new reason and person, and an approval to switch it on that was given before counts for nothing. Sending the same request again with the same `Idempotency-Key` stays one stop. Switching on needs `keys:write` and, with two-person control, consumes an approval of that exact change. `GET /api/v1/code-signing/identities?key_id=<key>` (`--key_id`) lists what one key signed and counts all of it. A key that is off refuses to sign with `key_disabled` before anybody is asked to approve, and again when the worker signs; the worker also checks the key's certificate again (ended, not yet valid, revoked in trstctl). The last-signed time looks at the 2,000 newest completed signatures.
+
+`POST /api/v1/code-signing/keys/{key_id}/certificate-issuances` (`keys:write`; `trstctl-cli code-signing keys issue-certificate <key> --ca <id> --profile <name> [--common-name <name>] [--ttl 90d]`) gets the key's certificate from one of the tenant's own CAs in one command: the key signs a request in the signer, the CA issues under the profile through the same gate as `ca authorities issue`, and the chain is attached. The publisher name defaults to the one name the profile lists. Where two-person control is on, one approval (`issue_certificate`) covers the signed request and the attachment, and its review says what follows; the CA's own approval rule for the issuance still applies. The command records the signed request and the issued chain (`codesign.issuance_step`), so a repeat with the same Idempotency-Key after an interruption continues and never issues twice. The list of signatures (`GET /api/v1/code-signing/identities`) names the signed digest (`digest`, hex) of each one.
+
 `code_signing.keys[].allowed_issuer_sha256` pins the CAs an attached chain may come from: a list of SHA-256 fingerprints of issuing CA certificates. With a list set, an attach is refused unless the chain holds one of those certificates above its leaf. An empty list allows any issuer.
+
+`POST /api/v1/code-signing/keys` (`keys:write`; `trstctl-cli code-signing keys create --name <id> [--algorithm ecdsa-p256]`) makes a key in the signer, without editing the configuration, and `POST /api/v1/code-signing/keys/{key_id}/exchange` (`trstctl-cli code-signing keys exchange <id> --new-key <id> --reason "..." [--ca <id> --profile <name>]`) makes its successor, gets it a certificate and closes the old key for signing (`codesign.key_created`, `codesign.key_retired`). Where two-person control is on, each consumes an approval of the managed-keys kind. Keys from the configuration keep working and are listed with `source` `configuration`.
+
+The list's `state` is `active`, `disabled`, `revoked`, `retired`, `ended` or `not_yet_valid`; only an `active` key signs. A revoked or compromised key also shows when and why (`certificate_revoked_at`, `certificate_revocation_reason`, `compromised`), and `certificate_ends_soon` marks a certificate with 30 days or less left. A key recorded as compromised gets no certificate request and no new certificate.
+
+A request that can no longer be approved answers `approval_withdrawn`, `approval_expired` or `approval_ended` instead of `codesign_approval_required`, and an unknown `key_id` is refused with `404` before anybody is asked. A token with the scope `keys:sign:<key_id>` signs with that key only, cannot sign keyless, and reads only the signing records of its own signatures. Signing records and the `codesign.signed` audit event name the artifact as the caller named it, the serial number of the key's certificate, the requester and the approvers.

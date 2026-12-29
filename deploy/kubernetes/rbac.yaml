@@ -100,6 +100,10 @@ rules:
   - apiGroups: ["trstctl.com"]
     resources: ["issuers/status", "clusterissuers/status", "certificates/status", "trustbundles/status"]
     verbs: ["update", "patch"]
+  # An event on a Certificate says why it is not ready; kubectl describe shows it.
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

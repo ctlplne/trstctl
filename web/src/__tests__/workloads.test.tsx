@@ -18,6 +18,7 @@ const { apiMock } = vi.hoisted(() => ({
     brokerAgentIdentities: vi.fn(),
     kubernetesCSRSupport: vi.fn(),
     kubernetesCertManagerRequests: vi.fn(),
+    kubernetesCertificates: vi.fn(),
     kubernetesTrustBundles: vi.fn(),
     kubernetesTrustRollouts: vi.fn(),
     rotationRuns: vi.fn(),
@@ -82,6 +83,36 @@ describe("workload identity disclosure surface", () => {
         },
       ],
     });
+    apiMock.kubernetesCertificates.mockReset().mockResolvedValue({
+      capability: "native-certificates",
+      served: true,
+      generated_at: "2026-10-06T23:45:30Z",
+      last_sync: "2026-10-06T23:45:30Z",
+      summary: { controllers: 1, complete_controllers: 1, stale_controllers: 0, observed: 1, ready: 0, pending: 0, failed: 1 },
+      controllers: [],
+      objects: [
+        {
+          cluster_id: "sha256:cluster",
+          controller_id: "controller-1",
+          namespace: "shop",
+          name: "web",
+          uid: "native-uid",
+          resource_version: "9",
+          state: "failed",
+          reason: "secret_access_denied",
+        },
+        {
+          cluster_id: "sha256:cluster",
+          controller_id: "controller-1",
+          namespace: "shop",
+          name: "api",
+          uid: "native-uid-2",
+          resource_version: "10",
+          state: "failed",
+          reason: "token_refused",
+        },
+      ],
+    });
     apiMock.kubernetesTrustBundles.mockReset().mockResolvedValue(kubernetesTrustBundleFixture());
     apiMock.kubernetesTrustRollouts.mockReset().mockResolvedValue({ items: [] });
     apiMock.workloadAttesterTrustSources.mockReset().mockResolvedValue({ items: [] });
@@ -93,6 +124,15 @@ describe("workload identity disclosure surface", () => {
         name: "build-host-7",
         status: "offline",
         last_seen_at: new Date(Date.now() - 3_600_000).toISOString(),
+        workload_api: { state: "not_serving", svids_issued: 0, detail: "The host socket is off." },
+      },
+      {
+        // Healthy, and without a Workload API socket, which a host serves only when it is
+        // asked to. It used to count as needing attention.
+        id: "agent-2",
+        name: "certificates-only-host",
+        status: "active",
+        last_seen_at: new Date().toISOString(),
         workload_api: { state: "not_serving", svids_issued: 0, detail: "The host socket is off." },
       },
     ]);
@@ -185,6 +225,44 @@ describe("workload identity disclosure surface", () => {
     expect(await within(health).findByRole("link", { name: /4 standing SSH grants.*SSH certificates off/i })).toHaveAttribute("href", "/ssh");
     expect(apiMock.sshStatus).not.toHaveBeenCalled();
     expect(apiMock.sshFleet).toHaveBeenCalledTimes(1);
+    // A check that does not apply is not a failed check.
+    expect(screen.queryByText(/checks could not be read/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Machine and workload urgency is not fully known" })).not.toBeInTheDocument();
+  });
+
+  it("lists the connected clusters and their last contact at the start of the page, with the evidence still closed", async () => {
+    const current = await apiMock.kubernetesCertificates();
+    apiMock.kubernetesCertificates.mockResolvedValue({
+      ...current,
+      controllers: [
+        {
+          controller_id: "controller-1",
+          cluster_id: "sha256:cluster",
+          report_id: "r1",
+          reconcile_complete: true,
+          last_sync: "2026-10-06T23:45:30Z",
+          stale: false,
+          observed: 1,
+          ready: 0,
+          pending: 0,
+          failed: 1,
+        },
+      ],
+    });
+    renderWorkloads();
+
+    const clusters = await screen.findByRole("region", { name: "1 connected Kubernetes clusters" });
+    expect(within(clusters).getByText("sha256:cluster")).toBeInTheDocument();
+    expect(within(clusters).getByText(/Last contact/)).toBeInTheDocument();
+    expect(apiMock.kubernetesCSRSupport).not.toHaveBeenCalled();
+    await userEvent.setup().click(within(clusters).getByRole("button", { name: "Show controller evidence" }));
+    expect(await screen.findByText("Signer controller")).toBeInTheDocument();
+  });
+
+  it("shows no cluster list when no controller has reported", async () => {
+    renderWorkloads();
+    expect(await screen.findByRole("heading", { level: 1, name: "Workloads & Machines" })).toBeInTheDocument();
+    expect(screen.queryByText(/connected Kubernetes clusters/)).not.toBeInTheDocument();
   });
 
   it("opens as a served Machine and Workload cockpit and keeps unopened Kubernetes diagnostics quiet", async () => {
@@ -199,7 +277,7 @@ describe("workload identity disclosure surface", () => {
     expect(within(attention).getByRole("link", { name: "Review workload identity" })).toHaveAttribute("href", "/identities");
 
     const health = screen.getByRole("list", { name: "Machine and workload health" });
-    expect(within(health).getByRole("link", { name: "2 registered identities" })).toHaveAttribute("href", "/identities");
+    expect(within(health).getByRole("link", { name: "2 managed identities" })).toHaveAttribute("href", "/identities");
     expect(screen.getByRole("link", { name: "Browse issued certificates" })).toHaveAttribute("href", "/certificates");
     expect(within(health).getByRole("link", { name: /1 agent needs attention/i })).toHaveAttribute("href", "/agents");
     expect(within(health).getByRole("link", { name: /4 standing SSH grants/i })).toHaveAttribute("href", "/ssh");
@@ -209,10 +287,14 @@ describe("workload identity disclosure surface", () => {
     expect(apiMock.kubernetesTrustBundles).not.toHaveBeenCalled();
     expect(apiMock.kubernetesCertManagerRequests).not.toHaveBeenCalled();
     await user.click(screen.getByText("Kubernetes controller evidence"));
-    expect(await screen.findByText("CAP-K8S-04")).toBeInTheDocument();
+    expect(await screen.findByText("Signer controller")).toBeInTheDocument();
     expect(apiMock.kubernetesCSRSupport).toHaveBeenCalledTimes(1);
     expect(apiMock.kubernetesTrustBundles).toHaveBeenCalledTimes(1);
     expect(apiMock.kubernetesCertManagerRequests).toHaveBeenCalledTimes(1);
+    const native = await screen.findByRole("table", { name: "Observed objects for trstctl Certificates" });
+    expect(within(native).getByText("shop/web")).toBeInTheDocument();
+    expect(within(native).getByText(/The agent may not write this Secret/)).toBeInTheDocument();
+    expect(within(native).getByText(/The control plane refused the controller's issuer token/)).toBeInTheDocument();
   });
 
   it("bases SSH urgency on observed standing grants, not an unobserved CA posture", async () => {
@@ -240,8 +322,49 @@ describe("workload identity disclosure surface", () => {
     expect(within(trustObjects).getByText("qa-j5-agent-ca")).toBeInTheDocument();
     expect(within(trustObjects).getByText("distributed")).toBeInTheDocument();
     expect(within(trustObjects).getByText("324c0a9b75…82608f")).toBeInTheDocument();
-    expect(screen.getAllByText("1 of 1 controllers completed their last reported pass.")).toHaveLength(3);
-    expect(screen.getAllByText("Stale controllers:")).toHaveLength(3);
+    expect(screen.getAllByText("1 of 1 controllers completed their last reported pass.")).toHaveLength(4);
+    expect(screen.getAllByText("Stale controllers:")).toHaveLength(4);
+  });
+
+  it("says when a controller lists only part of a cluster", async () => {
+    const base = await apiMock.kubernetesCertManagerRequests();
+    apiMock.kubernetesCertManagerRequests.mockResolvedValue({
+      ...base,
+      controllers: [
+        {
+          controller_id: "controller-1",
+          cluster_id: "sha256:cluster",
+          report_id: "report-1",
+          reconcile_complete: false,
+          failure_code: "too_many",
+          total: 5000,
+          last_sync: "2026-10-06T23:45:30Z",
+          stale: false,
+          observed: 2000,
+          ready: 2000,
+          pending: 0,
+          failed: 0,
+        },
+      ],
+    });
+    renderWorkloads();
+    await userEvent.setup().click(screen.getByText("Kubernetes controller evidence"));
+
+    expect(await screen.findByText(/A cluster holds 5000 of these objects\. The controller lists 2000 in each report/)).toBeInTheDocument();
+  });
+
+  it("says that a cert-manager request waits for an approver", async () => {
+    const base = await apiMock.kubernetesCertManagerRequests();
+    apiMock.kubernetesCertManagerRequests.mockResolvedValue({
+      ...base,
+      summary: { ...base.summary, ready: 0, pending: 1 },
+      objects: [{ ...base.objects[0], state: "pending", reason: "approval_pending", public_hash: undefined }],
+    });
+    renderWorkloads();
+    await userEvent.setup().click(screen.getByText("Kubernetes controller evidence"));
+
+    const table = await screen.findByRole("table", { name: "Observed objects for cert-manager CertificateRequests" });
+    expect(within(table).getByText(/No approver has approved this request yet/)).toBeInTheDocument();
   });
 
   it("opens the exact cert-manager request from a certificate link", async () => {
@@ -293,9 +416,26 @@ describe("workload identity disclosure surface", () => {
     renderWorkloads();
 
     expect(await screen.findByRole("heading", { name: "Machine and workload urgency is not fully known" })).toBeInTheDocument();
+    expect(screen.getByText("These checks could not be read: identities. Retry before treating this workspace as healthy.")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "No urgent machine or workload work" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Identity health unavailable" })).toHaveAttribute("href", "/identities");
     expect(screen.getByRole("link", { name: "0 agents need attention" })).toBeInTheDocument();
+  });
+
+  it("asks for the current failures and says unread only when that read fails", async () => {
+    renderWorkloads();
+    await screen.findByRole("heading", { name: /need attention|No urgent|not fully known/ });
+    expect(apiMock.connectorDeliveries).toHaveBeenCalledWith({ limit: 100, attention: true });
+    expect(apiMock.rotationRuns).toHaveBeenCalledWith({ limit: 100, attention: true });
+  });
+
+  it("does not call the workspace healthy when the failures read fails", async () => {
+    apiMock.connectorDeliveries.mockReset().mockRejectedValue(new Error("deliveries unavailable"));
+
+    renderWorkloads();
+
+    expect(await screen.findByText(/one or more checks could not be read, so this may not be the full list/)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "No urgent machine or workload work" })).not.toBeInTheDocument();
   });
 
   it("opens only a blank review workflow from an attested replacement link", async () => {
@@ -323,8 +463,8 @@ describe("workload identity disclosure surface", () => {
     expect(screen.queryByText(/Issuance stays disabled until then/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Set up workload identity" })).toHaveAttribute("aria-expanded", "false");
     await user.click(screen.getByText("Kubernetes controller evidence"));
-    expect(await screen.findByText("CAP-K8S-04")).toBeInTheDocument();
-    expect(await screen.findByText("CAP-K8S-07")).toBeInTheDocument();
+    expect(await screen.findByText("Signer controller")).toBeInTheDocument();
+    expect(await screen.findByText("Trust bundle controller")).toBeInTheDocument();
     expect(screen.getByText("trustbundles/status: update, patch")).toBeInTheDocument();
     expect(screen.getByText("ConfigMap ca-bundle.pem in each target namespace")).toBeInTheDocument();
     expect(screen.getByText("trstctl.com/trstctl")).toBeInTheDocument();

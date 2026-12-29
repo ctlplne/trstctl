@@ -141,7 +141,7 @@ func legacyAgentSerials(ctx context.Context, log *events.Log, tenantID, agentID 
 		return allowed, false, nil
 	}
 	ambiguous := false
-	err = log.ReplayTenantTypesThrough(ctx, tenantID, from, head,
+	err = log.ReplayTenantTailThrough(ctx, tenantID, from, head,
 		[]string{projections.EventAgentHeartbeat, projections.EventAgentCertRenewed}, func(e events.Event) error {
 			var fact struct {
 				ID         string `json:"id"`

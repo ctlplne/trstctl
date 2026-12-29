@@ -12,7 +12,7 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
 import { tenantSetupQueryKey } from "@/lib/onboardingState";
-import type { Certificate, IdentityIssuanceResult, IssuanceRequest } from "@/lib/api-types.gen";
+import type { Certificate, IssuanceRequest } from "@/lib/api-types.gen";
 import { useApiQuery } from "@/lib/query";
 import { hasJourneyMark, readJourneyMarks, toggleJourneyMark } from "@/lib/journeyProgress";
 import { journeyCensus } from "@/lib/journeyCensus.gen";
@@ -73,9 +73,9 @@ const detectorDefinitions: Record<JourneyDetector, DetectorDefinition> = {
 
 type DetectorResult = { state: "done" | "pending" | "blocked" | "error"; reason?: string };
 type DetectorState = Partial<Record<JourneyDetector, DetectorResult>>;
-type ExactProof = { request: IssuanceRequest | null; result: IdentityIssuanceResult | null; certificate: Certificate | null; inventoryError: boolean };
+type ExactProof = { request: IssuanceRequest | null; certificate: Certificate | null; inventoryError: boolean };
 type JourneyEvidence = ExactProof & { guideComplete: boolean };
-const emptyExactProof: ExactProof = { request: null, result: null, certificate: null, inventoryError: false };
+const emptyExactProof: ExactProof = { request: null, certificate: null, inventoryError: false };
 const requestIDPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function independentDecision(request: IssuanceRequest | null): boolean {
@@ -91,20 +91,73 @@ function independentDecision(request: IssuanceRequest | null): boolean {
 function exactStepDone(step: JourneyStep, proof: ExactProof): boolean {
   if (step.id === "request") return Boolean(proof.request);
   if (step.id === "approve") return independentDecision(proof.request);
-  if (step.id === "inventory") {
-    return Boolean(
-      independentDecision(proof.request) &&
-      proof.request?.status === "issued" &&
-      proof.request.identity_id &&
-      proof.result?.state === "issued" &&
-      proof.result.identity_id === proof.request.identity_id &&
-      proof.result.request_key === `issuance-request-issue:${proof.request.id}` &&
-      proof.result.certificate?.id &&
-      proof.certificate?.id === proof.result.certificate.id &&
-      proof.certificate.identity_ids?.includes(proof.request.identity_id),
-    );
-  }
+  if (step.id === "inventory") return independentDecision(proof.request) && !!proof.certificate;
   return false;
+}
+
+// A successful issuance is historical. Always take the current status from
+// the inventory record for that exact issuance, never from its original receipt.
+async function readExactRequest(requestID: string, tenantID?: string): Promise<ExactProof> {
+  const request = await api.issuanceRequest(requestID);
+  if (request.id.toLowerCase() !== requestID || (tenantID && request.tenant_id && tenantID !== request.tenant_id)) {
+    throw new Error(translateNow("journeys.fc.exactRequest.unavailable"));
+  }
+  if (request.status !== "issued" || !request.identity_id) return { ...emptyExactProof, request };
+  const missing = { ...emptyExactProof, request, inventoryError: true };
+  try {
+    const key = `issuance-request-issue:${request.id}`;
+    const result = await api.identityIssuanceResult(request.identity_id, key);
+    const issued = result.certificate;
+    if (
+      result.state !== "issued" ||
+      result.identity_id !== request.identity_id ||
+      result.request_key !== key ||
+      !issued?.id ||
+      (issued.tenant_id && issued.tenant_id !== request.tenant_id)
+    )
+      return missing;
+    const certificate = await api.getCertificate(issued.id);
+    if (
+      certificate.id !== issued.id ||
+      !certificate.identity_ids?.includes(request.identity_id) ||
+      certificate.tenant_id !== request.tenant_id ||
+      (issued.fingerprint && issued.fingerprint.toLowerCase() !== certificate.fingerprint?.toLowerCase())
+    )
+      return missing;
+    return { request, certificate, inventoryError: false };
+  } catch {
+    return missing;
+  }
+}
+
+function certificateMessage(leaf: Certificate) {
+  if (leaf.status === "revoked" || leaf.lifecycle_status === "revoked" || leaf.revoked_at) return "journeys.fc.exactRequest.revoked";
+  if (leaf.revocation_pending) return "journeys.fc.exactRequest.pending";
+  if (leaf.status === "superseded" || leaf.lifecycle_status === "superseded") return "journeys.fc.exactRequest.superseded";
+  if (leaf.status === "expired") return "journeys.fc.exactRequest.expired";
+  if (leaf.status === "not_yet_valid") return "journeys.fc.exactRequest.future";
+  if (leaf.status === "active") return "journeys.fc.exactRequest.active";
+  return "journeys.fc.exactRequest.unmatched";
+}
+
+function TrackedCertificate({ proof }: { proof: ExactProof }) {
+  const { t } = useTranslation();
+  if (proof.request?.status !== "issued") return null;
+  const leaf = proof.certificate;
+  const key = leaf ? certificateMessage(leaf) : "journeys.fc.exactRequest.unmatched";
+  const active = key === "journeys.fc.exactRequest.active";
+  return (
+    <div className="grid gap-1 text-body">
+      <p role={active ? "status" : "alert"} className={active ? "text-foreground" : "text-status-danger"}>
+        {t(key)}
+      </p>
+      {leaf && /^[a-f0-9]{64}$/i.test(leaf.fingerprint) && (
+        <Link className="w-fit text-primary underline" to={`/certificates?fingerprint=${encodeURIComponent(leaf.fingerprint)}`}>
+          {t("journeys.fc.exactRequest.inspect")}
+        </Link>
+      )}
+    </div>
+  );
 }
 
 /** The checklist separates exact first-certificate evidence, broad tenant
@@ -129,31 +182,28 @@ export function Journeys() {
   const capabilities = useCapabilities();
   const [searchParams, setSearchParams] = useSearchParams();
   const active = journeyById(searchParams.get("j"));
-  const requestID = searchParams.get("request") ?? "";
+  const { user, preview } = useAuth();
+  const requestID = (searchParams.get("request") ?? "").toLowerCase();
   const [requestDraft, setRequestDraft] = useState(requestID);
   const exactQuery = useApiQuery(
-    ["journeys", "issuance-request", requestID],
-    async (): Promise<ExactProof> => {
-      const request = await api.issuanceRequest(requestID);
-      if (request.status !== "issued" || !request.identity_id) return { ...emptyExactProof, request };
-      try {
-        const result = await api.identityIssuanceResult(request.identity_id, `issuance-request-issue:${requestID}`);
-        const certificate = result.state === "issued" && result.certificate?.id ? await api.getCertificate(result.certificate.id) : null;
-        return { request, result, certificate, inventoryError: false };
-      } catch {
-        return { ...emptyExactProof, request, inventoryError: true };
-      }
-    },
-    { enabled: requestIDPattern.test(requestID) },
+    ["journeys", "issuance-request", user?.tenant_id, user?.subject, user?.permissions, requestID],
+    () => readExactRequest(requestID, user?.tenant_id),
+    { enabled: requestIDPattern.test(requestID), gcTime: 0 },
   );
-  const { user, preview } = useAuth();
+  const selectedRequest = requestIDPattern.test(requestID) && requestDraft.trim().toLowerCase() === requestID;
+  // The query keeps its last result during a refetch. Issuance is historical,
+  // but an earlier "active" status cannot speak for a lookup still in flight.
+  const checkingRequest = selectedRequest && exactQuery.fetching;
   const readSetup = !preview && Boolean(user?.tenant_id) && hasPermission(user, "access:read");
   const setup = useApiQuery(tenantSetupQueryKey(user?.tenant_id), () => api.tenantSetupChecklist(), { enabled: readSetup, retry: false });
   // A completed guide is tenant evidence for step one only. A setup certificate
   // cannot stand in for the selected request or its independent review.
   const checklist = readSetup && !setup.error ? setup.data : null;
   const guideComplete = checklist?.guide_complete === true;
-  const exactProof = useMemo<JourneyEvidence>(() => ({ ...(exactQuery.data ?? emptyExactProof), guideComplete }), [exactQuery.data, guideComplete]);
+  const exactProof = useMemo<JourneyEvidence>(
+    () => ({ ...(selectedRequest && !exactQuery.error && exactQuery.data ? exactQuery.data : emptyExactProof), guideComplete }),
+    [selectedRequest, exactQuery.data, exactQuery.error, guideComplete],
+  );
   const [detected, setDetected] = useState<DetectorState>({});
   const [marks, setMarks] = useState<Set<string>>(() => readJourneyMarks());
   const [checking, setChecking] = useState(false);
@@ -249,7 +299,11 @@ export function Journeys() {
   );
   const current = active.steps[step];
   const currentDone = current ? stepDone(active, current, detected, marks, exactProof) : false;
-  const exactError = active.id === "first-certificate" && Boolean(exactQuery.error || (current?.id === "inventory" && exactProof.inventoryError));
+  const exactError =
+    active.id === "first-certificate" &&
+    selectedRequest &&
+    !checkingRequest &&
+    Boolean(exactQuery.error || (current?.id === "inventory" && exactProof.inventoryError));
   const currentDetector = current?.detect
     ? detected[current.detect]
     : exactError && current?.id !== "wizard"
@@ -277,7 +331,9 @@ export function Journeys() {
         <span className="text-body font-semibold">{t(journey.titleKey)}</span>
         <span className="text-caption leading-snug text-muted-foreground">{t(journey.descriptionKey)}</span>
         <span className="text-caption font-medium tabular-nums text-brand-accent">
-          {formatMessage("journeys.progress", { done: progress.done, total: progress.total })}
+          {journey.id === "first-certificate" && checkingRequest
+            ? t("journeys.fc.exactRequest.checking")
+            : formatMessage("journeys.progress", { done: progress.done, total: progress.total })}
         </span>
       </button>
     );
@@ -314,9 +370,12 @@ export function Journeys() {
         }
       />
 
+      {readSetup && setup.error ? <ErrorState title={t("journeys.detector.checkFailed")}>{setup.error}</ErrorState> : null}
+
       <div className="grid gap-6 lg:grid-cols-[minmax(15rem,19rem)_minmax(0,1fr)]">
         <nav aria-label={t("journeys.listLabel")} className="min-w-0 border-y border-border lg:border-e lg:border-y-0 lg:pe-5">
           <p className="px-3 pb-2 pt-3 text-caption font-semibold text-muted-foreground">{t("journeys.startHere")}</p>
+          <p className="px-3 pb-2 text-caption text-muted-foreground">{t("journeys.progressHelp")}</p>
           <div className="divide-y divide-border">{recommendedJourneys.map(renderJourneyChoice)}</div>
           <details className="group border-t border-border">
             <summary className="cursor-pointer list-none px-3 py-3 text-caption font-medium text-muted-foreground marker:hidden hover:text-foreground">
@@ -336,7 +395,11 @@ export function Journeys() {
               className="grid max-w-2xl gap-2 rounded-panel border border-border p-4"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!requestIDPattern.test(requestDraft.trim())) return;
+                if (checkingRequest || !requestIDPattern.test(requestDraft.trim())) return;
+                if (selectedRequest) {
+                  exactQuery.refetch();
+                  return;
+                }
                 setSearchParams((current) => {
                   const next = new URLSearchParams(current);
                   next.set("request", requestDraft.trim());
@@ -358,15 +421,22 @@ export function Journeys() {
                   autoComplete="off"
                   spellCheck={false}
                 />
-                <Button type="submit" disabled={!requestIDPattern.test(requestDraft.trim())}>
+                <Button type="submit" loading={checkingRequest} disabled={!requestIDPattern.test(requestDraft.trim())}>
                   {t("journeys.fc.exactRequest.check")}
                 </Button>
               </div>
-              {requestID && exactQuery.error && (
-                <p role="alert" className="text-caption text-status-danger">
-                  {t("journeys.fc.exactRequest.unavailable")}
-                </p>
-              )}
+              {selectedRequest &&
+                (checkingRequest ? (
+                  <p role="status" className="text-body">
+                    {t("journeys.fc.exactRequest.wait")}
+                  </p>
+                ) : exactQuery.error ? (
+                  <p role="alert" className="text-caption text-status-danger">
+                    {t("journeys.fc.exactRequest.unavailable")}
+                  </p>
+                ) : (
+                  <TrackedCertificate proof={exactProof} />
+                ))}
             </form>
           )}
           <StepShell
@@ -417,13 +487,10 @@ export function Journeys() {
                 )}
                 <div className="flex flex-wrap items-center gap-3">
                   {current.to && (
-                    <>
-                      <Link to={current.to} className={buttonVariants()}>
-                        {t("journeys.open")}
-                        <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-                      </Link>
-                      <span className="font-mono text-caption text-muted-foreground">{current.to}</span>
-                    </>
+                    <Link to={current.to} className={buttonVariants()}>
+                      {t("journeys.open")}
+                      <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                    </Link>
                   )}
                   {!current.detect && (active.id !== "first-certificate" || (current.id === "wizard" && !guideComplete)) && (
                     <Button

@@ -15,7 +15,7 @@ import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePr
 // member that stops reporting is lost, its sessions end, and new ones go to
 // the others. Draining a member stops new sessions on it.
 
-type Draft = { name: string; members: string; revision: number };
+type Draft = { name: string; members: string; revision: number; editRevision?: string };
 
 const HEALTH_TONE = { healthy: "success", draining: "warning", lost: "critical", offboarded: "neutral" } as const;
 const HEALTH_LABEL = {
@@ -70,7 +70,7 @@ export function PAMGatewayPoolsPanel({ canManage }: { canManage: boolean }) {
 
   const save = (pool: PAMGatewayPool, members: { agent_id: string; address: string; draining?: boolean }[], message: string) =>
     act(async () => {
-      await api.savePAMGatewayPool(pool.name, { members, revision: pool.revision }, crypto.randomUUID());
+      await api.savePAMGatewayPool(pool.name, { members, revision: pool.revision, edit_revision: pool.edit_revision }, crypto.randomUUID());
       return message;
     });
   const toggleDrain = (pool: PAMGatewayPool, member: PAMGatewayMember) =>
@@ -93,7 +93,8 @@ export function PAMGatewayPoolsPanel({ canManage }: { canManage: boolean }) {
       return;
     }
     void act(async () => {
-      await api.savePAMGatewayPool(draft.name.trim(), { members, ...(draft.revision ? { revision: draft.revision } : {}) }, crypto.randomUUID());
+      const read = { ...(draft.revision ? { revision: draft.revision } : {}), edit_revision: draft.editRevision };
+      await api.savePAMGatewayPool(draft.name.trim(), { members, ...read }, crypto.randomUUID());
       setDraft(null);
       return t("admin.access.gatewayPools.saved", { pool: draft.name.trim() });
     });
@@ -136,7 +137,12 @@ export function PAMGatewayPoolsPanel({ canManage }: { canManage: boolean }) {
                   disabled={busy}
                   aria-label={t("admin.access.gatewayPools.editFor", { pool: pool.name })}
                   onClick={() =>
-                    setDraft({ name: pool.name, members: pool.members.map((m) => `${m.agent_id} ${m.address}`).join("\n"), revision: pool.revision })
+                    setDraft({
+                      name: pool.name,
+                      members: pool.members.map((m) => `${m.agent_id} ${m.address}`).join("\n"),
+                      revision: pool.revision,
+                      editRevision: pool.edit_revision,
+                    })
                   }
                 >
                   {t("admin.access.gatewayPools.edit")}

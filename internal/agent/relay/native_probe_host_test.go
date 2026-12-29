@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -161,18 +162,30 @@ func TestHostProfileReadsPQCListenerDuringPreflight(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "service.crt")); !os.IsNotExist(err) {
 		t.Fatal("read-only preflight changed the target")
 	}
-	// A remote target cannot turn on local process authority without the profile.
+	// Without an OpenSSL in the profile the agent reads the listener itself. A program that a
+	// remote target names is never run: only the local profile gives that authority.
+	marker := filepath.Join(t.TempDir(), "ran")
+	named, script := filepath.Join(t.TempDir(), "openssl"), "#!/bin/sh\n: > '"+marker+"'\n"
+	if runtime.GOOS == "windows" {
+		named, script = named+".cmd", "@type nul > \""+marker+"\"\r\n"
+	}
+	if err := os.WriteFile(named, []byte(script), 0o700); err != nil { // #nosec G306 -- fixture program that must not be run by this test (CWE-276)
+		t.Fatal(err)
+	}
 	without, err := LoadHostProfile(nativeHostProfileJSON(t, root, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, err = json.Marshal(map[string]string{"cert_path": filepath.Join(root, "service.crt"), "key_path": filepath.Join(root, "service.key"), "tls_probe_openssl": executable})
+	target, err = json.Marshal(map[string]string{"cert_path": filepath.Join(root, "service.crt"), "key_path": filepath.Join(root, "service.key"), "tls_probe_openssl": named})
 	if err != nil {
 		t.Fatal(err)
 	}
 	intent.TargetConfig = target
 	plan, err = DryRunOnHost(t.Context(), http.DefaultClient, without, intent, nil)
-	if err != nil || plan.Ready {
+	if err != nil || !plan.Ready {
+		t.Fatalf("the agent could not read the served ML-DSA certificate itself: %+v %v", plan, err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("tenant target selected the native executable")
 	}
 }

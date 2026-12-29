@@ -87,7 +87,7 @@ describe("Route 037 Connect other tools hierarchy", () => {
 
     await user.click(screen.getByText("GitOps declarations and drift", { exact: true }));
     await waitFor(() => expect(apiMock.profiles).toHaveBeenCalledTimes(1));
-    expect(apiMock.discoverySources).toHaveBeenCalledWith({ limit: 50 });
+    expect(apiMock.discoverySources).toHaveBeenCalledWith({ limit: 100 });
     expect(apiMock.notificationRoutingPolicies).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole("table", { name: "GitOps drift comparison" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "GitOps drift comparison scroll area" })).toHaveAttribute("tabindex", "0");

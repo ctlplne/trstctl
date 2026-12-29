@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/graph"
+	"trstctl.com/trstctl/internal/keyposture"
 	"trstctl.com/trstctl/internal/store"
 )
 
@@ -24,11 +26,18 @@ type CredentialRisk struct {
 	Sensitivity  Sensitivity    `json:"sensitivity"`
 	Exposure     int            `json:"exposure"`
 	OwnerActive  bool           `json:"owner_active"`
-	ExpiresAt    time.Time      `json:"expires_at"`
+	ExpiresAt    time.Time      `json:"expires_at,omitzero"`
 	Score        float64        `json:"score"`
 	Components   Components     `json:"components"`
-	GraphNodeID  string         `json:"-"`
-	EvidenceRefs []string       `json:"-"`
+	// KeyFindings says why the certificate's key itself must be replaced: it is
+	// weak (too small, a known defect) or on the distrust list. It raises Score
+	// to the floor every other posture view gives the same key, whatever the six
+	// factors say.
+	KeyFindings  []string `json:"key_findings,omitempty"`
+	GraphNodeID  string   `json:"-"`
+	EvidenceRefs []string `json:"-"`
+	// Facts are the places and key verdicts the contextual ranking reads.
+	Facts Facts `json:"-"`
 }
 
 // ScoreInventory builds the tenant's credential graph (F21) and scores every
@@ -41,6 +50,10 @@ func ScoreInventory(ctx context.Context, st *store.Store, tenantID string) ([]Cr
 	}
 	g := &reachOnce{g: built}
 	now := time.Now()
+	use, err := loadInventoryUse(ctx, st, tenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	var out []CredentialRisk
 	after := store.ZeroUUID
@@ -53,7 +66,10 @@ func ScoreInventory(ctx context.Context, st *store.Store, tenantID string) ([]Cr
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			out = append(out, scoreCertificate(g, c, now))
+			if !use.inUse(c) {
+				continue
+			}
+			out = append(out, scoreCertificate(g, c, now, use.ownCA(c)))
 		}
 		if len(page) < pageSize {
 			break
@@ -65,16 +81,99 @@ func ScoreInventory(ctx context.Context, st *store.Store, tenantID string) ([]Cr
 	return out, nil
 }
 
+// inventoryUse says which certificate rows are credentials someone acts on. A
+// superseded certificate was replaced by its renewal, unless a rollback put it back
+// into service. A revoked one is no longer trusted, one that no scan finds any more is
+// gone, and a root that a host trusts is no credential of anyone here: none of these is
+// ranked. The tenant's own CA certificates are custodied by the
+// CA hierarchy: they are not orphaned, and their rotation starts at issuance.
+type inventoryUse struct {
+	restored map[string]bool
+	ownCAs   map[string]bool
+	// renewing holds the certificates that end soon and are renewed in time by themselves.
+	renewing map[string]bool
+}
+
+func loadInventoryUse(ctx context.Context, st *store.Store, tenantID string) (inventoryUse, error) {
+	restored, err := st.CertificateFingerprintsRestoredByRollback(ctx, tenantID)
+	if err != nil {
+		return inventoryUse{}, err
+	}
+	authorities, err := st.ListCAAuthorities(ctx, tenantID)
+	if err != nil {
+		return inventoryUse{}, err
+	}
+	ownCAs := make(map[string]bool, len(authorities))
+	for _, authority := range authorities {
+		info, err := certinfo.Inspect([]byte(authority.CertificatePEM))
+		if err != nil || !info.IsCA {
+			continue
+		}
+		ownCAs[strings.ToLower(info.SHA256Fingerprint)] = true
+	}
+	renewing, err := st.CertificatesRenewing(ctx, tenantID, time.Now())
+	if err != nil {
+		return inventoryUse{}, err
+	}
+	return inventoryUse{restored: restored, ownCAs: ownCAs, renewing: renewing}, nil
+}
+
+func (u inventoryUse) inUse(c store.Certificate) bool {
+	switch c.Status {
+	case "revoked", store.CertificateNotFound, store.CertificateTrustAnchor:
+		return false
+	case "superseded":
+		return u.restored[c.Fingerprint]
+	default:
+		return true
+	}
+}
+
+func (u inventoryUse) ownCA(c store.Certificate) bool {
+	return u.ownCAs[strings.ToLower(c.Fingerprint)] || c.Source == store.CertificateSourceProtocolRA
+}
+
+// keyVerdict rates the certificate's key and chain from its bytes, or from the
+// recorded names when the row kept none.
+func keyVerdict(c store.Certificate) keyposture.Verdict {
+	raw := c.CertificatePEM
+	if len(raw) == 0 {
+		raw = c.CertificateDER
+	}
+	if len(raw) > 0 {
+		if v, err := keyposture.RateCertificateBytes(raw); err == nil {
+			return v
+		}
+	}
+	return keyposture.RateRecordedFacts(c.Issuer, c.KeyAlgorithm, c.KeyBits, c.SignatureAlgorithm)
+}
+
+func keyFindings(v keyposture.Verdict) []string {
+	var out []string
+	if v.Weak() {
+		out = append(out, "weak key: "+strings.Join(v.WeakReasons, "; "))
+	}
+	if v.Distrusted() {
+		finding := "distrusted: " + v.DistrustEntry
+		if v.DistrustReason != "" {
+			finding += " (" + v.DistrustReason + ")"
+		}
+		out = append(out, finding)
+	}
+	return out
+}
+
 // scoreCertificate derives a certificate's signals (exposure from the graph, the
-// rest from the inventory row) and scores it.
-func scoreCertificate(g reacher, c store.Certificate, now time.Time) CredentialRisk {
+// rest from the inventory row) and scores it. ownCA marks a certificate the
+// installation custodies itself: a tenant CA or its protocol RA.
+func scoreCertificate(g reacher, c store.Certificate, now time.Time, ownCA bool) CredentialRisk {
 	exposure := credentialExposure(g, "cert:"+c.ID)
 	priv := inferPrivilege(c, exposure)
 	sens := inferSensitivity(c)
-	ownerActive := c.OwnerID != nil && *c.OwnerID != ""
+	ownerActive := ownCA || (c.OwnerID != nil && *c.OwnerID != "")
 
 	lastRotated := deref(c.RenewedAt)
-	if lastRotated.IsZero() && managedIssuanceSource(c.Source) {
+	if lastRotated.IsZero() && (ownCA || managedIssuanceSource(c.Source)) {
 		// First issuance is the start of the current credential generation. A
 		// certificate trstctl just issued is not infinitely stale. Imported and
 		// discovered certificates remain unknown until renewal evidence exists.
@@ -94,17 +193,21 @@ func scoreCertificate(g reacher, c store.Certificate, now time.Time) CredentialR
 		OwnerActive: ownerActive,
 		Sensitivity: sens,
 	})
+	verdict := keyVerdict(c)
 	return CredentialRisk{
 		CredentialID: c.ID, Subject: c.Subject, Kind: "certificate",
 		Privilege: priv, Sensitivity: sens, Exposure: exposure,
 		OwnerActive: ownerActive, ExpiresAt: deref(c.NotAfter),
-		Score: sc.Total, Components: sc.Components,
+		Score: max(sc.Total, float64(verdict.RiskFloor())), Components: sc.Components,
+		KeyFindings: keyFindings(verdict),
 		GraphNodeID: "cert:" + c.ID, EvidenceRefs: []string{"credential:" + c.ID},
+		Facts: Facts{Distrusted: verdict.DistrustEntry, DistrustWhy: verdict.DistrustReason,
+			NeedsRenewal: !ownCA && !store.CertificateExpectedEphemeralExpiry(c)},
 	}
 }
 
 func managedIssuanceSource(source string) bool {
-	return source == "issued" || source == "lifecycle" || strings.HasPrefix(source, "protocol:") || strings.HasPrefix(source, "broker:") || strings.HasPrefix(source, "attested:")
+	return source == "issued" || source == store.CertificateSourceCASigned || source == "lifecycle" || strings.HasPrefix(source, "protocol:") || strings.HasPrefix(source, "broker:") || strings.HasPrefix(source, "attested:")
 }
 
 // credentialExposure counts the resources reachable from a credential node in
@@ -140,7 +243,8 @@ func (r *reachOnce) Reach(id string) graph.Impact {
 // reaches many resources grants the most; a broadly-scoped one is standard.
 func inferPrivilege(c store.Certificate, exposure int) PrivilegeClass {
 	switch {
-	case isWildcard(c) || exposure >= 8:
+	// Everything below a CA certificate stops validating with it.
+	case c.Source == store.CertificateSourceCASigned || isWildcard(c) || exposure >= 8:
 		return PrivilegeHigh
 	case len(c.SANs) > 3 || exposure >= 2:
 		return PrivilegeStandard
@@ -153,7 +257,7 @@ func inferPrivilege(c store.Certificate, exposure int) PrivilegeClass {
 // covers a whole namespace (high); several names is medium.
 func inferSensitivity(c store.Certificate) Sensitivity {
 	switch {
-	case isWildcard(c):
+	case c.Source == store.CertificateSourceCASigned || isWildcard(c):
 		return SensitivityHigh
 	case len(c.SANs) > 1:
 		return SensitivityMedium

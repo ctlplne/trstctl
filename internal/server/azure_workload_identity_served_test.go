@@ -41,7 +41,7 @@ func TestServedAzureFederatedOutboxTenantIsolationTokenRedaction(t *testing.T) {
 	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/syncs",
 		token, "azure-wif-outbox-operation", map[string]any{
 			"name": servedAzureFederatedSecretName, "target": servedAzureFederatedTargetID,
-			"remote_key": "prod/payments/db-password",
+			"remote_key": "prod-payments-db-password",
 		})
 	if status != http.StatusOK {
 		t.Fatalf("queue federated Azure sync: status=%d body=%s", status, body)
@@ -58,8 +58,9 @@ func TestServedAzureFederatedOutboxTenantIsolationTokenRedaction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("drain federated Azure sync: %v", err)
 	}
-	if fixture.tokenCalls.Load() != 1 || fixture.vaultCalls.Load() != 2 {
-		t.Fatalf("outbox delivery calls: token=%d vault=%d, want 1/2",
+	// Two reads, whose value stands there and whether it is this one already, and one write.
+	if fixture.tokenCalls.Load() != 1 || fixture.vaultCalls.Load() != 3 {
+		t.Fatalf("outbox delivery calls: token=%d vault=%d, want 1/3",
 			fixture.tokenCalls.Load(), fixture.vaultCalls.Load())
 	}
 	if got := fixture.value(); got != "azure-federated-sync-value" {
@@ -72,7 +73,7 @@ func TestServedAzureFederatedOutboxTenantIsolationTokenRedaction(t *testing.T) {
 	}
 	source, err := h.store.GetSecretSyncWorkloadIdentitySource(t.Context(), h.tenant, sourceID)
 	if err != nil || source.Status != store.SecretSyncWorkloadIdentityActive ||
-		source.StatusReason != "credential_exchanged" || source.TokenExpiresAt == nil ||
+		source.StatusReason != "credential_cache_hit" || source.TokenExpiresAt == nil ||
 		source.Provider != "azure" || source.AzureTenantID != servedAzureTenantID ||
 		source.ClientID != servedAzureClientID || source.TargetScope != servedAzureTargetScope {
 		t.Fatalf("federated Azure source status = %+v err=%v", source, err)
@@ -127,7 +128,7 @@ func TestServedAzureFederatedAirGapIsTerminalWithoutNetwork(t *testing.T) {
 	status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/syncs",
 		token, "azure-wif-airgap-operation", map[string]any{
 			"name": servedAzureFederatedSecretName, "target": servedAzureFederatedTargetID,
-			"remote_key": "prod/payments/db-password",
+			"remote_key": "prod-payments-db-password",
 		})
 	if status != http.StatusOK {
 		t.Fatalf("queue air-gap federated Azure sync: status=%d body=%s", status, body)
@@ -230,7 +231,7 @@ func configureServedAzureFederatedSource(t *testing.T, h *servedHarness, token s
 			"target_scope": servedAzureTargetScope,
 			"audience":     "trstctl", "subject": servedAzureFederatedSubject,
 			"target_id":                   servedAzureFederatedTargetID,
-			"allowed_remote_key_prefixes": []string{"prod/payments/"},
+			"allowed_remote_key_prefixes": []string{"prod-payments-"},
 			"workload_proof_ref":          "secret://" + servedAzureFederatedProofName,
 			"trust_source_id":             trustResponse.ID,
 		})

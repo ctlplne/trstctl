@@ -13,6 +13,7 @@ import (
 
 func TestN0141ProfileAndAdminAreHeldToTheObjectNameAlphabet(t *testing.T) {
 	srv := paloaltotest.New(testAPIKey)
+	noKeyReads(t, srv)
 	defer srv.Close()
 	ops := connector.NewHTTPOps(srv.Client())
 	for _, tc := range []struct{ profile, admin string }{

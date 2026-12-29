@@ -171,7 +171,7 @@ func signUnderLegacyKey(t *testing.T, ctx context.Context, h *roleHarness, job t
 		if !record {
 			return nil, errors.New("crashed after signing, before recording")
 		}
-		return d.recordAgentCSRMaterial(ctx, h.tenant, h.identity.Identity().CommonName(), legacy, intent, material)
+		return d.recordAgentCSRMaterial(ctx, h.tenant, h.identity.Identity().CommonName(), legacy, 0, intent, material)
 	})
 	if record && err != nil {
 		t.Fatal(err)

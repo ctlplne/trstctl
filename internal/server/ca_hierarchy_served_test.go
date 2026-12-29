@@ -91,6 +91,12 @@ func TestServedManagedCALeafConsumesReviewedIssuanceAuthority(t *testing.T) {
 		"/api/v1/approval-requests?status=pending", reviewer, "", nil); code != http.StatusOK ||
 		!strings.Contains(string(body), request.ID) {
 		t.Fatalf("reviewer queue omitted managed CA request = %d body=%s", code, body)
+	} else {
+		for _, fact := range []string{"reviewed managed CA", "leaf.svc.example.test", "1 hour"} {
+			if !strings.Contains(string(body), fact) {
+				t.Errorf("the reviewer is not shown %q: %s", fact, body)
+			}
+		}
 	}
 	if code, body := doBearer(t, h.ts, http.MethodPost,
 		"/api/v1/approval-requests/"+request.ID+"/approvals", reviewer,
@@ -603,6 +609,11 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 		"signature_algorithm":   "ecdsa-p256",
 	}
 	rootCeremony := createCACeremony(t, h, openerToken, "create_root", "", rootSpec, 2, "root-ceremony")
+	if review := rootCeremony.Review; review == nil || review.Operation != "create_root" || review.CommonName != "trstctl customer root" ||
+		review.KeyAlgorithm != "ecdsa-p256" || review.TTLSeconds != int64((365*24*time.Hour).Seconds()) ||
+		review.MaxPathLen == nil || *review.MaxPathLen != 1 || !slices.Equal(review.PermittedDNSDomains, []string{"svc.example.test"}) {
+		t.Fatalf("a custodian cannot see what the root ceremony asks for: %+v", review)
+	}
 
 	code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/authorities/roots", openerToken, "root-before-quorum", map[string]any{
 		"ceremony_id": rootCeremony.ID,
@@ -614,6 +625,9 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 	code, body = doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/ceremonies/"+rootCeremony.ID+"/approvals", openerToken, "root-self-approval", nil)
 	if code != http.StatusConflict {
 		t.Fatalf("root self-approval = %d body=%s; want 409 separation-of-duties refusal", code, body)
+	}
+	if !bytes.Contains(body, []byte("another custodian")) || bytes.Contains(body, []byte("store:")) || bytes.Contains(body, []byte("api:")) {
+		t.Errorf("self-approval must give a next step without exposing implementation errors: %s", body)
 	}
 	approveCACeremony(t, h, approverOne, rootCeremony.ID, 1, "root-approval-one")
 	code, body = doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/authorities/roots", openerToken, "root-one-approval", map[string]any{
@@ -640,6 +654,9 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 		"signature_algorithm":   "ecdsa-p256",
 	}
 	interCeremony := createCACeremony(t, h, openerToken, "create_intermediate", root.ID, interSpec, 2, "intermediate-ceremony")
+	if review := interCeremony.Review; review == nil || review.Parent != "trstctl customer root" || review.CommonName != "trstctl customer issuing intermediate" {
+		t.Fatalf("a custodian cannot see the parent of the intermediate: %+v", review)
+	}
 	approveCACeremony(t, h, approverOne, interCeremony.ID, 1, "intermediate-approval-one")
 	approveCACeremony(t, h, approverTwo, interCeremony.ID, 2, "intermediate-approval-two")
 	inter := createIntermediateCA(t, h, openerToken, interCeremony.ID, root.ID, interSpec, "intermediate-create")
@@ -708,7 +725,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 	if _, err := h.store.GetCertificateByFingerprint(t.Context(), "11111111-1111-4111-8111-111111111112", info.SHA256Fingerprint); !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatalf("another tenant read the managed CA leaf: %v", err)
 	}
-	if rec, found, err := h.store.LookupIssuedCert(context.Background(), h.tenant, inter.ID, issued.Serial); err != nil {
+	if rec, found, err := h.store.LookupIssuedCert(context.Background(), h.tenant, inter.ID, store.StoredSerial(issued.Serial)); err != nil {
 		t.Fatalf("lookup hierarchy issued serial: %v", err)
 	} else if !found || rec.Revoked() {
 		t.Fatalf("hierarchy issued serial row = found %v %+v, want active ca_issued_certs row", found, rec)
@@ -773,7 +790,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 			t.Fatalf("initial public managed CA CRL = HTTP %d read %v", response.StatusCode, readErr)
 		}
 		parsed, err := crypto.ParseCRL(der, interDER)
-		if err != nil || protoContains(parsed.RevokedSerials, issued.Serial) {
+		if err != nil || serialListed(parsed.RevokedSerials, issued.Serial) {
 			t.Fatalf("initial signed managed CA CRL revoked an active leaf: %+v, %v", parsed, err)
 		}
 		response, err = http.Post(h.ts.URL+"/ocsp/"+h.tenant+"/authorities/"+inter.ID,
@@ -787,7 +804,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 			t.Fatalf("initial public managed CA OCSP = HTTP %d read %v", response.StatusCode, readErr)
 		}
 		status, err := crypto.ParseOCSPResponse(der, interDER)
-		if err != nil || status.Status != crypto.OCSPGood || status.Serial != issued.Serial {
+		if err != nil || status.Status != crypto.OCSPGood || !serialListed([]string{status.Serial}, issued.Serial) {
 			t.Fatalf("initial signed managed CA OCSP did not report exact active leaf: %+v, %v", status, err)
 		}
 	}
@@ -836,7 +853,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 		t.Fatalf("public managed CA CRL = HTTP %d type %q read %v", response.StatusCode, response.Header.Get("Content-Type"), readErr)
 	}
 	publicCRLInfo, err := crypto.ParseCRL(publicCRL, interDER)
-	if err != nil || !protoContains(publicCRLInfo.RevokedSerials, issued.Serial) {
+	if err != nil || !serialListed(publicCRLInfo.RevokedSerials, issued.Serial) {
 		t.Fatalf("public managed CA CRL omitted exact revoked serial: %+v, %v", publicCRLInfo, err)
 	}
 	statusCode, distributionBody := doBearer(t, h.ts, http.MethodGet, "/api/v1/revocation/crls", openerToken, "", nil)
@@ -871,7 +888,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 		t.Fatalf("public managed CA OCSP = HTTP %d type %q read %v", response.StatusCode, response.Header.Get("Content-Type"), readErr)
 	}
 	publicStatus, err := crypto.ParseOCSPResponse(publicOCSP, interDER)
-	if err != nil || publicStatus.Status != crypto.OCSPRevoked || publicStatus.Serial != issued.Serial {
+	if err != nil || publicStatus.Status != crypto.OCSPRevoked || !serialListed([]string{publicStatus.Serial}, issued.Serial) {
 		t.Fatalf("public managed CA OCSP omitted exact revoked serial: %+v, %v", publicStatus, err)
 	}
 	response, err = http.Get(h.ts.URL + "/crl/11111111-1111-4111-8111-111111111112/authorities/" + inter.ID)
@@ -882,7 +899,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 	if response.StatusCode != http.StatusNotFound {
 		t.Fatalf("cross-tenant managed CA CRL = HTTP %d, want 404", response.StatusCode)
 	}
-	if rec, found, err := h.store.LookupIssuedCert(context.Background(), h.tenant, inter.ID, issued.Serial); err != nil {
+	if rec, found, err := h.store.LookupIssuedCert(context.Background(), h.tenant, inter.ID, store.StoredSerial(issued.Serial)); err != nil {
 		t.Fatalf("lookup revoked hierarchy serial: %v", err)
 	} else if !found || !rec.Revoked() {
 		t.Fatalf("revoked hierarchy serial row = found %v %+v, want revoked ca_issued_certs row", found, rec)
@@ -906,7 +923,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse hierarchy CRL: %v", err)
 	}
-	if !protoContains(crlInfo.RevokedSerials, issued.Serial) {
+	if !serialListed(crlInfo.RevokedSerials, issued.Serial) {
 		t.Fatalf("hierarchy CRL revoked serials = %v, want %s", crlInfo.RevokedSerials, issued.Serial)
 	}
 	if !h.hasEvent(t, "ca.root.created") || !h.hasEvent(t, "ca.intermediate.created") || !h.hasEvent(t, "ca.endentity.issued") {
@@ -919,7 +936,7 @@ func TestServedCAHierarchyCeremonyAndLeafIssuance(t *testing.T) {
 	if err != nil || replayed.ID != inventoried.ID || replayed.IssuanceEventID != inventoried.IssuanceEventID {
 		t.Fatalf("rebuild changed the exact managed leaf inventory identity: %+v, %v", replayed, err)
 	}
-	if rec, found, err := h.store.LookupIssuedCert(t.Context(), h.tenant, inter.ID, issued.Serial); err != nil || !found || !rec.Revoked() {
+	if rec, found, err := h.store.LookupIssuedCert(t.Context(), h.tenant, inter.ID, store.StoredSerial(issued.Serial)); err != nil || !found || !rec.Revoked() {
 		t.Fatalf("rebuild lost the authority's revoked serial: found=%v record=%+v error=%v", found, rec, err)
 	}
 	pcasExtension, err := pcasissuer.AuthorityEpochExtension("int20-served-issuer", 2, 7)
@@ -1960,11 +1977,13 @@ func TestServedCAExistingImportPendingCSRReadDoesNotPublish(t *testing.T) {
 }
 
 type servedCACeremony struct {
-	ID        string `json:"id"`
-	Purpose   string `json:"purpose"`
-	Threshold int    `json:"threshold"`
-	Status    string `json:"status"`
-	Approvals int    `json:"approvals"`
+	Review    *api.CACeremonyReview `json:"review"`
+	ID        string                `json:"id"`
+	Purpose   string                `json:"purpose"`
+	Threshold int                   `json:"threshold"`
+	Status    string                `json:"status"`
+	Approvals int                   `json:"approvals"`
+	QuorumMet bool                  `json:"quorum_met"`
 }
 
 type servedCAAuthority struct {
@@ -2188,6 +2207,11 @@ func approveCACeremony(t *testing.T, h *servedHarness, token, ceremonyID string,
 	if err := json.Unmarshal(raw, &got); err != nil || got.Approvals != wantApprovals {
 		t.Fatalf("decode approval count: %v got=%+v body=%s", err, got, raw)
 	}
+	// A ceremony stays pending until its operation runs, so the answer has to
+	// say when no further approval is needed.
+	if want := got.Status == "pending" && got.Approvals >= got.Threshold; got.QuorumMet != want {
+		t.Fatalf("approval %d of %d reads quorum_met=%t; want %t", got.Approvals, got.Threshold, got.QuorumMet, want)
+	}
 }
 
 func hierarchyLeafCSR(t *testing.T, dnsName string) []byte {
@@ -2293,7 +2317,57 @@ func TestServedOfflineRootImportReviewsAnyVerifiableKeyAlgorithm(t *testing.T) {
 			"common_name": "signer p384 root", "max_path_len": 1, "ttl_seconds": 86400 * 365, "signature_algorithm": "ecdsa-p384",
 		},
 	})
-	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "served signer path") {
-		t.Fatalf("signer-backed root with P-384 = %d %s; want 422 naming the signer path", code, body)
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "cannot be created here") ||
+		!strings.Contains(string(body), "ecdsa-p256 (the default) or ML-DSA") {
+		t.Fatalf("signer-backed root with P-384 = %d %s; want 422 naming what a created CA may use", code, body)
+	}
+}
+
+// A ceremony that needs more people than can approve now is refused, and its review says why.
+// With the second person there, it opens.
+func TestServedCACeremonySaysWhenItNeedsMorePeopleThanAreKnown(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{})
+	operatorToken := seedServedAPIToken(t, context.Background(), h.store, h.tenant, "ca-custodian-operator", []string{
+		"issuers:write", "issuers:read", "certs:issue",
+	})
+	member := func(n int) {
+		t.Helper()
+		if err := h.store.WithTenant(context.Background(), h.tenant, func(tx pgx.Tx) error {
+			_, err := tx.Exec(context.Background(),
+				`INSERT INTO tenant_members (tenant_id, subject, display_name, roles, source, status, created_at, updated_at)
+				 VALUES ($1, 'person-' || $2::int, 'Person ' || $2::int, ARRAY['admin'], 'test', 'active', now(), now())`, h.tenant, n)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	member(1)
+	spec := map[string]any{
+		"common_name": "two people root", "max_path_len": 1, "ttl_seconds": int64((365 * 24 * time.Hour).Seconds()),
+		"permitted_dns_domains": []string{"people.example.test"}, "extended_key_usages": []string{"serverAuth"},
+		"signature_algorithm": "ecdsa-p256",
+	}
+	const want = "1 can approve this now (person-1)"
+	command := map[string]any{"operation": "create_root", "threshold": 2, "spec": spec}
+	var preview struct {
+		Ready bool     `json:"ready"`
+		Risks []string `json:"risks"`
+	}
+	code, body := doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/ceremonies/preview", operatorToken, "", command)
+	if code != http.StatusOK || json.Unmarshal(body, &preview) != nil || preview.Ready || len(preview.Risks) == 0 || !strings.Contains(preview.Risks[0], want) {
+		t.Fatalf("preview = %d %s; want not ready, with who can approve first", code, body)
+	}
+	code, body = doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/ceremonies", operatorToken, "custodians-three", command)
+	if code != http.StatusUnprocessableEntity || !strings.Contains(string(body), want) {
+		t.Fatalf("ceremony = %d %s; want it refused with who can approve", code, body)
+	}
+	member(2)
+	var ceremony struct {
+		Status string `json:"status"`
+		Notice string `json:"notice"`
+	}
+	code, body = doBearer(t, h.ts, http.MethodPost, "/api/v1/ca/ceremonies", operatorToken, "custodians-four", command)
+	if code != http.StatusCreated || json.Unmarshal(body, &ceremony) != nil || ceremony.Status != "pending" || ceremony.Notice != "" {
+		t.Fatalf("ceremony with enough people = %d %s; want it open without a notice", code, body)
 	}
 }

@@ -143,6 +143,8 @@ func (s *service) RegisterRootAnchor(ctx context.Context, tenantID string, req R
 	if err := crypto.ValidatePublicKeyDER(publicDER); err != nil {
 		return RootAnchorResponse{}, fmt.Errorf("root-anchor public key is invalid (%v): %w", err, ErrInvalidRootAnchorRequest)
 	}
+	// The date is the one of the event that registered the key, on a retry too.
+	var registered time.Time
 	if s.repo != nil {
 		if err := s.repo.CheckRootAnchorFirstWriter(ctx, tenantID, agidstore.RootAnchor{
 			KeyID: req.KeyID, PublicDER: publicDER, AuthRef: req.AuthRef,
@@ -176,6 +178,7 @@ func (s *service) RegisterRootAnchor(ctx context.Context, tenantID string, req R
 		if err := s.repo.ApplyRootAnchorEvent(ctx, recorded); err != nil {
 			return RootAnchorResponse{}, err
 		}
+		registered = recorded.Time.UTC()
 	}
 	if err := s.anchorProvisioner.ProvisionAgentRootAnchor(ctx, tenantID, req.KeyID, publicDER, req.AuthRef); err != nil {
 		return RootAnchorResponse{}, fmt.Errorf("agentid api: provision signer root anchor: %w", err)
@@ -191,12 +194,13 @@ func (s *service) RegisterRootAnchor(ctx context.Context, tenantID string, req R
 		KeyID:       req.KeyID,
 		PublicDER:   publicDER,
 		AuthRef:     req.AuthRef,
+		CreatedAt:   registered,
 		Provisioned: true,
 	}, nil
 }
 
 // ListRootAnchors returns the tenant's registered root anchors. When no store is wired
-// (for example an unlicensed/core-only shape in tests), it fails soft with an empty list.
+// (as in some tests), it fails soft with an empty list.
 func (s *service) ListRootAnchors(ctx context.Context, tenantID string) (RootAnchorsResponse, error) {
 	resp := RootAnchorsResponse{Anchors: []RootAnchorResponse{}}
 	if s.repo == nil {
@@ -247,6 +251,14 @@ func (s *service) IssueChainBound(ctx context.Context, tenantID string, req Issu
 				return IssueChainBoundResponse{}, ErrChainTenantMismatch
 			}
 		}
+	}
+	if s.store != nil {
+		if err := orchestrator.RefuseTakenAgentID(ctx, s.store, tenantID, req.AgentID); err != nil {
+			return IssueChainBoundResponse{}, err
+		}
+	}
+	if err := s.precheck(ctx, tenantID, req); err != nil {
+		return IssueChainBoundResponse{}, err
 	}
 	issuanceID := events.NewID()
 	payload, err := json.Marshal(issuanceJob{IssuanceID: issuanceID, IssueChainBoundRequest: req})
@@ -314,12 +326,12 @@ func (s *service) GetIssuance(ctx context.Context, tenantID, issuanceID string) 
 			return resp, nil
 		}
 	}
-	var delivery string
+	var delivery, refusal string
 	err := s.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT status, attempts FROM outbox
+		return tx.QueryRow(ctx, `SELECT status, attempts, refusal_reason FROM outbox
 			WHERE tenant_id = current_setting('trstctl.tenant_id')::uuid
 			  AND destination = $1 AND idempotency_key = $2`,
-			IssuanceRequestDestination, issuanceID).Scan(&delivery, &resp.Attempts)
+			IssuanceRequestDestination, issuanceID).Scan(&delivery, &resp.Attempts, &refusal)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return resp, nil
@@ -333,6 +345,9 @@ func (s *service) GetIssuance(ctx context.Context, tenantID, issuanceID string) 
 		resp.Status = "pending"
 	case "failed":
 		resp.Status = "failed"
+		if refusal != "" {
+			resp.Status, resp.Reason = IssuanceStatusRefused, refusal
+		}
 	case "delivered":
 		// Historical rows may predate receipt-bound result events. Do not infer
 		// a credential ID from a shared subject or call delivery an issuance.

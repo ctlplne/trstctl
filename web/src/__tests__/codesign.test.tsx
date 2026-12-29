@@ -20,6 +20,13 @@ const { apiMock } = vi.hoisted(() => ({
   },
 }));
 
+const { keyList } = vi.hoisted(() => ({ keyList: vi.fn() }));
+vi.mock("@/lib/heldActionsApi", async (original) => ({
+  ...(await original<typeof import("@/lib/heldActionsApi")>()),
+  listCodeSigningKeys: keyList,
+  listSigningsByKey: () => Promise.resolve({ enabled: true, items: [], total: 4, verified_count: 4, not_published_count: 0, failed_count: 0 }),
+}));
+
 vi.mock("@/lib/api", async (orig) => {
   const actual = await orig<typeof import("@/lib/api")>();
   return { ...actual, api: { ...actual.api, ...apiMock } };
@@ -77,6 +84,7 @@ beforeEach(() => {
     public_key_der: "BASE64DER",
     signature: "BASE64SIG",
   });
+  keyList.mockReset().mockResolvedValue({ items: [] });
   apiMock.codeSigningIdentities.mockResolvedValue({
     total: 2,
     verified_count: 1,
@@ -296,6 +304,40 @@ describe("code signing console", () => {
     expect(await screen.findByText("Signature receipt")).toBeInTheDocument();
   });
 
+  it("finishes an approved signing with the key of the first attempt and starts over after a denial", async () => {
+    const user = userEvent.setup();
+    const waiting = (status: string) =>
+      new ApiError(403, JSON.stringify({ code: "approval_required:codesign", detail: "waits", approval_request_id: "r1", approval_status: status }));
+    apiMock.signCode
+      .mockRejectedValueOnce(waiting("pending"))
+      .mockRejectedValueOnce(waiting("pending"))
+      .mockRejectedValueOnce(waiting("denied"))
+      .mockResolvedValueOnce({ algorithm: "ECDSA-P256", artifact_type: "container", key_id: "key-1", public_key_der: "D", signature: "S" });
+    renderPage();
+    await user.type(screen.getByLabelText("Artifact digest"), "0".repeat(64));
+    await user.type(screen.getByLabelText("Managed key id"), "key-1");
+    await user.click(screen.getByRole("button", { name: "Review signing plan" }));
+    await user.click(await screen.findByRole("button", { name: "Sign this reviewed digest" }));
+    await waitFor(() => expect(apiMock.signCode).toHaveBeenCalledTimes(1));
+
+    // Reviewing again, as an operator does after the approval, keeps the key.
+    await user.click(await screen.findByRole("button", { name: "Previous" }));
+    await user.click(screen.getByRole("button", { name: "Review signing plan" }));
+    await user.click(await screen.findByRole("button", { name: "Sign this reviewed digest" }));
+    await waitFor(() => expect(apiMock.signCode).toHaveBeenCalledTimes(2));
+    expect(apiMock.signCode.mock.calls[1]?.[1]).toBe(apiMock.signCode.mock.calls[0]?.[1]);
+
+    await user.click(await screen.findByRole("button", { name: "Previous" }));
+    await user.click(screen.getByRole("button", { name: "Review signing plan" }));
+    await user.click(await screen.findByRole("button", { name: "Sign this reviewed digest" }));
+    await waitFor(() => expect(apiMock.signCode).toHaveBeenCalledTimes(3));
+    await user.click(await screen.findByRole("button", { name: "Previous" }));
+    await user.click(screen.getByRole("button", { name: "Review signing plan" }));
+    await user.click(await screen.findByRole("button", { name: "Sign this reviewed digest" }));
+    await waitFor(() => expect(apiMock.signCode).toHaveBeenCalledTimes(4));
+    expect(apiMock.signCode.mock.calls[3]?.[1]).not.toBe(apiMock.signCode.mock.calls[2]?.[1]);
+  });
+
   it("binds a keyless identity proof in preview without rendering the proof", async () => {
     const user = userEvent.setup();
     renderPage();
@@ -321,14 +363,38 @@ describe("code signing console", () => {
     expect(screen.getByText("1 signing or transparency failure")).toBeInTheDocument();
     expect(screen.getByText("1 signing approval waiting")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Timestamping is serving" })).toHaveAttribute("href", "/protocols");
-    expect(screen.getByRole("link", { name: "Managed-key inventory is not exposed by this read model" })).toHaveAttribute("href", "/ca-hierarchy");
-    expect(within(health).getByText("2 recent signing operations")).toBeInTheDocument();
+    expect(within(health).getByText("0 signing keys")).toBeInTheDocument();
+    expect(within(health).getByText("2 signing operations")).toBeInTheDocument();
 
     const outcomes = screen.getByRole("table", { name: "Recent software-signing outcomes" });
     expect(within(outcomes).getByText("sign-failed")).toBeInTheDocument();
     expect(within(outcomes).getByText("Managed key")).toBeInTheDocument();
     expect(within(outcomes).getByText("Transparency failed")).toBeInTheDocument();
     expect(within(outcomes).getByText("Rekor publication failed")).toBeInTheDocument();
+  });
+
+  it("counts failed signing operations and the total from the server, not the newest rows", async () => {
+    apiMock.codeSigningIdentities.mockResolvedValue({
+      total: 5000,
+      verified_count: 4990,
+      not_published_count: 0,
+      failed_count: 9,
+      items: [
+        {
+          operation_id: "sign-ok",
+          request_hash: "c".repeat(64),
+          mode: "managed",
+          status: "completed",
+          transparency: "verified",
+          created_at: "2026-08-24T09:00:00Z",
+          updated_at: "2026-08-24T09:01:00Z",
+        },
+      ],
+    });
+    renderPage();
+
+    expect(await screen.findByText("9 signing or transparency failures")).toBeInTheDocument();
+    expect(screen.getByText("5000 signing operations")).toBeInTheDocument();
   });
 
   it("shows an unknown history mode honestly instead of calling it keyless", async () => {
@@ -365,6 +431,16 @@ describe("code signing console", () => {
     expect(scrollBoundary).toHaveClass("min-w-0", "overflow-x-auto");
   });
 
+  it("says that code signing is off instead of offering forms that fail", async () => {
+    apiMock.codeSigningIdentities.mockResolvedValue({ enabled: false, items: [], total: 0, verified_count: 0, not_published_count: 0, failed_count: 0 });
+    renderPage();
+
+    expect(await screen.findByRole("heading", { name: "Code signing is off" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "How to turn on code signing" })).toHaveAttribute("href", "https://docs.trstctl.com/configuration/#code-signing");
+    expect(screen.queryByRole("heading", { name: "Signing keys" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
   it("fails closed when the signing ledger cannot be read", async () => {
     apiMock.codeSigningIdentities.mockRejectedValue(new Error("ledger unavailable"));
     renderPage();
@@ -389,5 +465,75 @@ describe("code signing console", () => {
     renderPage(codeSigningRuntime());
 
     await waitFor(() => expect(apiMock.approvalRequests).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("code signing after a key compromise", () => {
+  const compromised = {
+    key_id: "release-key",
+    state: "revoked",
+    algorithm: "ECDSA-P256",
+    location: "signer",
+    compromised: true,
+    certificate_revoked_at: new Date().toISOString(),
+    certificate_revocation_reason: "keyCompromise",
+  };
+
+  it("says what is left to do instead of saying that nothing needs attention", async () => {
+    keyList.mockResolvedValue({ items: [compromised] });
+    apiMock.codeSigningIdentities.mockResolvedValue({ total: 4, verified_count: 4, not_published_count: 0, failed_count: 0, items: [] });
+    apiMock.approvalRequests.mockResolvedValue([]);
+    renderPage();
+
+    const left = await screen.findByRole("region", { name: "After a key compromise" });
+    expect(within(left).getByText(/release-key is recorded as stolen or exposed/)).toBeInTheDocument();
+    expect(within(left).getByText(/Make a new key/)).toBeInTheDocument();
+    expect(within(left).getByText(/Tell everyone who verifies/)).toBeInTheDocument();
+    expect(await within(left).findByRole("link", { name: /4 signatures/ })).toHaveAttribute("href", "/codesign?signed_by=release-key");
+    expect(screen.queryByText("No Software Trust work needs attention")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Managed-key inventory is not exposed/)).not.toBeInTheDocument();
+  });
+});
+
+describe("code signing without a transparency log", () => {
+  it("says what is missing while code signing is off, with settings that start as they stand", async () => {
+    apiMock.codeSigningIdentities.mockResolvedValue({ enabled: false, total: 0, verified_count: 0, not_published_count: 0, failed_count: 0, items: [] });
+    renderPage(codeSigningRuntime());
+
+    const settings = await screen.findByLabelText("Settings to turn on code signing without a log");
+    expect(JSON.parse(settings.textContent ?? "")).toEqual({
+      code_signing: {
+        enabled: true,
+        transparency: "off",
+        keys: [{ tenant_id: "TENANT_ID", id: "release", algorithm: "ecdsa-p256", create_if_missing: true }],
+      },
+    });
+    expect(screen.getByLabelText("Settings for your own transparency log")).toHaveTextContent("allow_private_cidrs");
+  });
+
+  it("says that a signature is not logged and offers no log entry for it", async () => {
+    apiMock.codeSigningIdentities.mockResolvedValue({
+      enabled: true,
+      total: 1,
+      verified_count: 0,
+      not_published_count: 1,
+      failed_count: 0,
+      items: [
+        {
+          operation_id: "sign-offline",
+          request_hash: "c".repeat(64),
+          mode: "managed",
+          status: "completed",
+          transparency: "not_logged",
+          created_at: "2026-08-24T09:00:00Z",
+          updated_at: "2026-08-24T09:01:00Z",
+        },
+      ],
+    });
+    renderPage(codeSigningRuntime());
+
+    const table = await screen.findByRole("table", { name: "Recent software-signing outcomes" });
+    expect(within(table).getByText("Not logged")).toBeInTheDocument();
+    expect(within(table).queryByRole("button")).not.toBeInTheDocument();
   });
 });

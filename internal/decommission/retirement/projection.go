@@ -69,6 +69,11 @@ func (p *Projection) Apply(ctx context.Context, ev eventspec.Event) error {
 	if p == nil || p.store == nil {
 		return ErrProjectionMissing
 	}
+	switch ev.Type {
+	case TypeRetirementRequested, TypeRetirementRetryRequested, TypeRetirementRefused, TypeDestructionRecorded, projections.EventTenantOffboarded:
+	default:
+		return nil // a start-up replays every event there is, and few concern a key's retirement
+	}
 	tx, err := p.store.SystemPool().Begin(ctx)
 	if err != nil {
 		return err

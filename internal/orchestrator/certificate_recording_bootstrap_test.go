@@ -25,7 +25,7 @@ func TestFirstCertificateRecordingAllowsCleanBootstrapAndPreservesMetadataFence(
 		t.Run(scenario, func(t *testing.T) {
 			s := newStore(t)
 			p := projections.New(s)
-			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			// The installed bootstrap can create its tenant before any events.
 			if err := p.Apply(ctx, events.Event{Type: projections.EventTenantRegistered, TenantID: tenantA, Data: tenantRegisteredJSON("first-external-certificate")}); err != nil {

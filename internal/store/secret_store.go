@@ -56,6 +56,24 @@ var ErrApplicationSecretTenantEpochMismatch = errors.New("store: application-sec
 // see the enclosing ErrIdempotencyConflict.
 var ErrApplicationSecretMutationInFlight = errors.New("store: application-secret mutation is already in flight")
 
+// ApplicationSecretInFlight is that error for a command which met another one of the same
+// secret. RequestID is the approval that the other command waits for, if it waits for one.
+type ApplicationSecretInFlight struct{ Name, RequestID string }
+
+func (e *ApplicationSecretInFlight) Error() string {
+	return ErrApplicationSecretMutationInFlight.Error() + " for " + e.Name
+}
+
+func (e *ApplicationSecretInFlight) Is(target error) bool {
+	return target == ErrApplicationSecretMutationInFlight || target == ErrIdempotencyConflict
+}
+
+// ErrApplicationSecretMutationSettled means that the very command was carried out between
+// the caller's look for its receipt and this claim. An approved change is finished by the
+// recovery sweep, so a person who sends it again right after the approval meets this. The
+// receipt answers the request; a second claim under the same event could never be completed.
+var ErrApplicationSecretMutationSettled = errors.New("store: application-secret command is already carried out")
+
 // ErrApplicationSecretLiveVersionMoved reports that a guarded mutation's
 // expected live secret publication is no longer present.
 var ErrApplicationSecretLiveVersionMoved = errors.New("store: application-secret live version changed")
@@ -85,6 +103,11 @@ type SecretVersion struct {
 	Sealed               []byte
 	WrittenAt            time.Time
 	RecoveredFromVersion *int
+	// WrittenBy is the subject that wrote the version and WrittenVia the means
+	// ("person", "rotation", "recovery", "import", "promotion", "restore" or
+	// "undelete"). Both are empty for a version written before they were kept.
+	WrittenBy  string
+	WrittenVia string
 }
 
 // ApplicationSecretTenantEpoch returns the durable lifecycle namespace used in
@@ -95,7 +118,17 @@ func (s *Store) ApplicationSecretTenantEpoch(ctx context.Context, tenantID strin
 		return "", errors.New("store: application-secret tenant epoch requires a tenant id")
 	}
 	var epoch string
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+	// A live tenant keeps its epoch, and the event that uses it validates it again
+	// under the lifecycle lock (ValidateApplicationSecretTenantEpochTx). Only the
+	// tenant's first secret has one to create.
+	err := s.tenantQueryRow(ctx, tenantID, `
+			SELECT e.epoch_id::text
+			  FROM application_secret_tenant_epochs e JOIN tenants t ON t.tenant_id = e.tenant_id
+			 WHERE e.tenant_id = $1`, []any{tenantID}, func(row pgx.Row) error { return row.Scan(&epoch) })
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return epoch, err
+	}
+	err = s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		if err := lockLiveTenantRegistrationTx(ctx, tx, tenantID); err != nil {
 			return err
 		}
@@ -180,7 +213,11 @@ type ApplicationSecretMutation struct {
 	OccurredAt       time.Time
 	ApprovalFrom     string
 	ApprovalTo       string
-	Approval         *OperationApprovalUse
+	// WrittenBy and WrittenVia say who wrote the version this mutation makes and by
+	// what means; see SecretVersion.
+	WrittenBy  string
+	WrittenVia string
+	Approval   *OperationApprovalUse
 	// VerifyReceiptContainers authenticates the current event's sealed fields
 	// before a v2-only replay may borrow an older independently backed-up
 	// receipt. It must use the tenant's current key state and exact field AAD.
@@ -322,9 +359,8 @@ func validateApplicationSecretMutationFence(f ApplicationSecretMutationFence) er
 	return nil
 }
 
-func scanApplicationSecretMutationFence(row pgx.Row) (ApplicationSecretMutationFence, error) {
+func scanApplicationSecretMutationFence(row pgx.Row) (out ApplicationSecretMutationFence, failed error) {
 	var (
-		out      ApplicationSecretMutationFence
 		approval []byte
 		actor    []byte
 	)
@@ -334,15 +370,16 @@ func scanApplicationSecretMutationFence(row pgx.Row) (ApplicationSecretMutationF
 		&out.PayloadDigest, &out.EventTime, &approval, &actor, &out.ActorSubjectRef, &out.CreatedAt,
 		&out.RollbackPublicationAuthorized)
 	if err != nil {
-		return ApplicationSecretMutationFence{}, err
+		return out, err
 	}
+	defer func() { failed = Contradiction(failed) }()
 	if len(out.PayloadDigest) != 64 || crypto.SHA256Hex(out.Payload) != out.PayloadDigest {
-		return ApplicationSecretMutationFence{}, errors.New("store: application-secret mutation fence payload digest mismatch")
+		return out, errors.New("store: application-secret mutation fence payload digest mismatch")
 	}
 	if len(approval) > 0 {
 		var capability ApplicationSecretFenceApproval
 		if err := json.Unmarshal(approval, &capability); err != nil {
-			return ApplicationSecretMutationFence{}, fmt.Errorf("store: decode application-secret fence approval: %w", err)
+			return out, fmt.Errorf("store: decode application-secret fence approval: %w", err)
 		}
 		out.Approval = &capability
 	}
@@ -352,14 +389,14 @@ func scanApplicationSecretMutationFence(row pgx.Row) (ApplicationSecretMutationF
 			if err == nil {
 				err = errors.New("actor subject is empty")
 			}
-			return ApplicationSecretMutationFence{}, fmt.Errorf("store: decode application-secret fence actor: %w", err)
+			return out, fmt.Errorf("store: decode application-secret fence actor: %w", err)
 		}
 		if out.ActorSubjectRef != "" &&
 			out.ActorSubjectRef != privacy.SubjectRef(out.TenantID, eventActor.Subject) {
-			return ApplicationSecretMutationFence{}, errors.New("store: application-secret fence actor privacy selector mismatch")
+			return out, errors.New("store: application-secret fence actor privacy selector mismatch")
 		}
 		if !applicationSecretActorRolesAreCanonical(eventActor.Roles) {
-			return ApplicationSecretMutationFence{}, errors.New("store: application-secret fence actor roles are not canonical")
+			return out, errors.New("store: application-secret fence actor roles are not canonical")
 		}
 		out.Actor = &eventActor
 	}
@@ -404,14 +441,10 @@ func (s *Store) ListApplicationSecretMutationFences(ctx context.Context, tenantI
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
-			fence, err := scanApplicationSecretMutationFence(rows)
-			if err != nil {
-				return err
-			}
-			out = append(out, fence)
-		}
-		return rows.Err()
+		found, err := scanCommands(rows, scanApplicationSecretMutationFence,
+			func(f ApplicationSecretMutationFence) (string, string) { return f.TenantID, f.EventID })
+		out = append(out, found...)
+		return err
 	})
 	return out, err
 }
@@ -465,6 +498,28 @@ func (s *Store) claimApplicationSecretMutationFenceUnbarriered(
 		}
 		if importReserved {
 			return fmt.Errorf("%w: application-secret name is reserved by a batch import", ErrApplicationSecretMutationInFlight)
+		}
+		// The projection that writes a receipt and removes the claim holds this name's lock too, so
+		// a command that was finished before this statement shows its receipt here.
+		if settled, err := applicationSecretMutationSettledTx(ctx, tx, candidate.TenantID, candidate.EventID); err != nil {
+			return err
+		} else if settled {
+			return ErrApplicationSecretMutationSettled
+		}
+		// The creation fence may outlive this process. Keep the owner
+		// available until the sealed command materializes or is released.
+		if candidate.Operation == "create" {
+			var binding struct {
+				OwnerID string `json:"owner_id"`
+			}
+			if err := json.Unmarshal(candidate.Payload, &binding); err != nil {
+				return err
+			}
+			if binding.OwnerID != "" {
+				if err := s.LockOwnerBindingTx(ctx, tx, candidate.TenantID, binding.OwnerID); err != nil {
+					return err
+				}
+			}
 		}
 		if candidate.Tombstone != nil {
 			if err := requireApplicationSecretTombstoneTx(ctx, tx, candidate.TenantID, candidate.Name, *candidate.Tombstone); err != nil {
@@ -534,6 +589,13 @@ func (s *Store) claimApplicationSecretMutationFenceUnbarriered(
 			if err != nil {
 				return err
 			}
+			if !replaceable && canonical.EventID != candidate.EventID {
+				other := &ApplicationSecretInFlight{Name: candidate.Name}
+				if canonical.Approval != nil {
+					other.RequestID = canonical.Approval.RequestID
+				}
+				return other
+			}
 			if !replaceable {
 				return fmt.Errorf("%w: %w for %s", ErrIdempotencyConflict, ErrApplicationSecretMutationInFlight, candidate.Name)
 			}
@@ -565,6 +627,35 @@ func (s *Store) claimApplicationSecretMutationFenceUnbarriered(
 		return nil
 	})
 	return canonical, err
+}
+
+func applicationSecretMutationSettledTx(ctx context.Context, tx pgx.Tx, tenantID, eventID string) (bool, error) {
+	var settled bool
+	err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM application_secret_mutation_receipts WHERE tenant_id = $1 AND event_id = $2)`,
+		tenantID, eventID).Scan(&settled)
+	return settled, err
+}
+
+// RetireSettledApplicationSecretMutationFence removes a claim whose command has a receipt, and says
+// whether it did. The receipt proves that the event was recorded and projected, so nothing of the
+// command is left to do; a claim made for the same event afterwards would hold the secret for ever.
+func (s *Store) RetireSettledApplicationSecretMutationFence(ctx context.Context, tenantID, name, eventID string) (bool, error) {
+	var retired bool
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := lockApplicationSecretImportNameTx(ctx, tx, tenantID, name); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx,
+			`DELETE FROM application_secret_mutation_fences f
+			  WHERE f.tenant_id = $1 AND f.secret_name = $2 AND f.event_id = $3
+			    AND EXISTS (SELECT 1 FROM application_secret_mutation_receipts r
+			                 WHERE r.tenant_id = f.tenant_id AND r.event_id = f.event_id)`,
+			tenantID, name, eventID)
+		retired = err == nil && tag.RowsAffected() == 1
+		return err
+	})
+	return retired, err
 }
 
 func pseudonymizeApplicationSecretActor(
@@ -1182,6 +1273,58 @@ func (s *Store) GetSecretVersion(ctx context.Context, tenantID, name string, ver
 	return out, err
 }
 
+// KeptSecretValue returns the sealed value of one version of a secret, also of a deleted
+// secret whose history is still kept.
+func (s *Store) KeptSecretValue(ctx context.Context, tenantID, name string, version int) ([]byte, bool, error) {
+	var sealed []byte
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT sealed FROM (
+			  SELECT sealed, 0 AS deleted FROM secret_store_versions WHERE tenant_id = $1 AND name = $2 AND version = $3
+			  UNION ALL
+			  SELECT sealed, 1 FROM secret_store_tombstone_versions WHERE tenant_id = $1 AND name = $2 AND version = $3
+			) AS kept ORDER BY deleted LIMIT 1`, tenantID, name, version).Scan(&sealed)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	return sealed, err == nil, err
+}
+
+// ListSecretVersions returns every stored version of a secret, newest first,
+// without the sealed value: when each was written, by whom and by what, and
+// the version a recovery copied. A secret without versions is not found.
+func (s *Store) ListSecretVersions(ctx context.Context, tenantID, name string) ([]SecretVersion, error) {
+	var out []SecretVersion
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`SELECT version, written_at, recovered_from_version, written_by, written_via
+			   FROM secret_store_versions
+			  WHERE tenant_id = $1 AND name = $2
+			  ORDER BY version DESC`, tenantID, name)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			v := SecretVersion{TenantID: tenantID, Name: name}
+			var recovered sql.NullInt64
+			if err := rows.Scan(&v.Version, &v.WrittenAt, &recovered, &v.WrittenBy, &v.WrittenVia); err != nil {
+				return err
+			}
+			if recovered.Valid {
+				from := int(recovered.Int64)
+				v.RecoveredFromVersion = &from
+			}
+			out = append(out, v)
+		}
+		return rows.Err()
+	})
+	if err == nil && len(out) == 0 {
+		return nil, ErrSecretNotFound
+	}
+	return out, err
+}
+
 // GetSecretVersionAt returns the immutable source a point-in-time recovery would
 // choose, without changing the current secret. The eventual mutation rechecks the
 // exact version and written timestamp under the current-row lock.
@@ -1431,7 +1574,7 @@ func (s *Store) ApplyApplicationSecretMutationTx(ctx context.Context, tx pgx.Tx,
 			return err
 		}
 		if err := insertSecretVersion(ctx, tx, mutation.TenantID, mutation.Name, 1,
-			mutation.Sealed, mutation.OccurredAt, nil); err != nil {
+			mutation.Sealed, mutation.OccurredAt, nil, mutation.WrittenBy, mutation.WrittenVia); err != nil {
 			return err
 		}
 		if err := insertApplicationSecretMutationReceiptTx(ctx, tx, mutation, mutation.OccurredAt); err != nil {
@@ -1540,7 +1683,7 @@ func (s *Store) ApplyApplicationSecretMutationTx(ctx context.Context, tx pgx.Tx,
 		return ErrApprovalDrifted
 	}
 	if err := insertSecretVersion(ctx, tx, mutation.TenantID, mutation.Name,
-		mutation.ResultVersion, mutation.Sealed, mutation.OccurredAt, recoveredFrom); err != nil {
+		mutation.ResultVersion, mutation.Sealed, mutation.OccurredAt, recoveredFrom, mutation.WrittenBy, mutation.WrittenVia); err != nil {
 		return err
 	}
 	mutation.OwnerID = current.OwnerID
@@ -1571,8 +1714,8 @@ func tombstoneApplicationSecretTx(ctx context.Context, tx pgx.Tx, mutation Appli
 	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO secret_store_tombstone_versions
-		        (tenant_id, name, version, sealed, written_at, recovered_from_version)
-		 SELECT tenant_id, name, version, sealed, written_at, recovered_from_version
+		        (tenant_id, name, version, sealed, written_at, recovered_from_version, written_by, written_via)
+		 SELECT tenant_id, name, version, sealed, written_at, recovered_from_version, written_by, written_via
 		   FROM secret_store_versions
 		  WHERE tenant_id = $1 AND name = $2`,
 		mutation.TenantID, mutation.Name); err != nil {
@@ -1644,8 +1787,8 @@ func undeleteApplicationSecretTx(ctx context.Context, tx pgx.Tx, mutation Applic
 		return ErrApprovalDrifted
 	}
 	if _, err := tx.Exec(ctx,
-		`INSERT INTO secret_store_versions (tenant_id, name, version, sealed, written_at, recovered_from_version)
-		 SELECT tenant_id, name, version, sealed, written_at, recovered_from_version
+		`INSERT INTO secret_store_versions (tenant_id, name, version, sealed, written_at, recovered_from_version, written_by, written_via)
+		 SELECT tenant_id, name, version, sealed, written_at, recovered_from_version, written_by, written_via
 		   FROM secret_store_tombstone_versions
 		  WHERE tenant_id = $1 AND name = $2`,
 		mutation.TenantID, mutation.Name); err != nil {
@@ -1721,10 +1864,10 @@ func (s *Store) ListSecretNames(ctx context.Context, tenantID string, limit int)
 	return out, err
 }
 
-func insertSecretVersion(ctx context.Context, tx pgx.Tx, tenantID, name string, version int, sealed []byte, writtenAt time.Time, recoveredFromVersion *int) error {
+func insertSecretVersion(ctx context.Context, tx pgx.Tx, tenantID, name string, version int, sealed []byte, writtenAt time.Time, recoveredFromVersion *int, writtenBy, writtenVia string) error {
 	_, err := tx.Exec(ctx,
-		`INSERT INTO secret_store_versions (tenant_id, name, version, sealed, written_at, recovered_from_version)
-		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		tenantID, name, version, sealed, writtenAt.UTC(), recoveredFromVersion)
+		`INSERT INTO secret_store_versions (tenant_id, name, version, sealed, written_at, recovered_from_version, written_by, written_via)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		tenantID, name, version, sealed, writtenAt.UTC(), recoveredFromVersion, writtenBy, writtenVia)
 	return err
 }

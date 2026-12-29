@@ -16,22 +16,55 @@ import (
 // IdentityEndpointIssuer records the authority explicitly reviewed for an
 // endpoint enrollment. It contains public metadata, never CA credentials.
 type IdentityEndpointIssuer struct {
+	// Profile is the certificate profile an identity that has none takes when it
+	// is put under management; empty leaves the identity's policy as it is.
+	Profile             string `json:"profile_name,omitempty"`
 	SubjectKeyAlgorithm string `json:"subject_key_algorithm,omitempty"`
 	OwnerID             string `json:"owner_id"`
 	Source              string `json:"source"`
 	ID                  string `json:"id"`
 	Name                string `json:"name"`
 	PreviewFingerprint  string `json:"preview_fingerprint"`
+	// WildcardAcknowledged records that somebody accepted the reach of a
+	// wildcard name.
+	WildcardAcknowledged bool `json:"wildcard_blast_radius_acknowledged,omitempty"`
+}
+
+// AddWildcardAttributes writes what a wildcard identity must say about itself:
+// that its reach was accepted, and that it is proven through DNS.
+func (i IdentityEndpointIssuer) AddWildcardAttributes(attributes map[string]any) {
+	if i.WildcardAcknowledged {
+		attributes["wildcard_blast_radius_acknowledged"], attributes["validation_method"] = true, "dns-01"
+	}
+}
+
+// CertificateNameCovers reports whether a listener that is checked under
+// serverName proves a certificate for name: the same name, or one label under a
+// wildcard.
+func CertificateNameCovers(name, serverName string) bool {
+	name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
+	serverName = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(serverName)), ".")
+	if name == serverName {
+		return true
+	}
+	suffix, wildcard := strings.CutPrefix(name, "*")
+	if !wildcard || !strings.HasPrefix(suffix, ".") {
+		return false
+	}
+	label, under := strings.CutSuffix(serverName, suffix)
+	return under && label != "" && !strings.ContainsAny(label, ".*")
 }
 
 var ErrIdentityEnrollmentConflict = errors.New("identity cannot be enrolled with this owner and issuer")
 
 // ValidateEndpointReplacementSource requires the exact managed listener. A
-// replacement retains the DNS name but is a separate credential lifecycle.
-func ValidateEndpointReplacementSource(identity Identity, name, targetID string) error {
+// replacement retains the DNS name but is a separate credential lifecycle. unconfirmed says
+// that the identity still reads issued although its certificate is installed.
+func ValidateEndpointReplacementSource(identity Identity, name, targetID string, unconfirmed bool) error {
 	if (identity.Kind != KindX509Certificate && identity.Kind != "x509") ||
-		(identity.Status != "deployed" && identity.Status != "renewal_failed" && identity.Status != "revoked") {
-		return fmt.Errorf("%w: replacement requires a deployed, renewal_failed, or revoked X.509 identity", ErrIdentityEnrollmentConflict)
+		(identity.Status != "deployed" && identity.Status != "renewal_failed" && identity.Status != "revoked" &&
+			(identity.Status != "issued" || !unconfirmed)) {
+		return fmt.Errorf("%w: replacement requires an X.509 identity that is deployed, renewal_failed, revoked or installed and not confirmed", ErrIdentityEnrollmentConflict)
 	}
 	var attrs struct {
 		TargetID string `json:"deployment_target_id"`
@@ -149,6 +182,10 @@ func ValidateIdentityEndpointIssuer(identity Identity, issuer IdentityEndpointIs
 		return err
 	}
 	// The served identity API also accepts the historical "x509" spelling.
+	if x509 := identity.Kind == KindX509Certificate || identity.Kind == "x509"; x509 && identity.Status != "requested" {
+		return fmt.Errorf("%w: %s is set up already as identity %s (%s). Open it under Machine identities. To change its owner, CA, rule or key, replace that managed certificate on the Destinations page; to serve the same name from another host, add a server there; a plain renewal needs neither",
+			ErrIdentityEnrollmentConflict, identity.Name, identity.ID, identity.Status)
+	}
 	if (identity.Kind != KindX509Certificate && identity.Kind != "x509") || identity.Status != "requested" || identity.OwnerID != issuer.OwnerID {
 		return fmt.Errorf("%w: existing identity %s has kind %s, status %s and owner %s; enrollment requires a requested X.509 identity with the selected owner", ErrIdentityEnrollmentConflict, identity.ID, identity.Kind, identity.Status, identity.OwnerID)
 	}
@@ -213,7 +250,9 @@ func (s *Store) BindIdentityEndpointIssuerTx(ctx context.Context, tx pgx.Tx, ten
 			'issuing_authority_source', $3::text, 'issuing_authority_id', $4::text,
 			'issuing_authority_name', $5::text, 'endpoint_preview_sha256', $6::text)
             || CASE WHEN $7::text = '' THEN '{}'::jsonb ELSE jsonb_build_object('subject_key_algorithm', $7::text) END
-		WHERE tenant_id = $1 AND id = $2`, tenantID, identityID, issuer.Source, issuer.ID, issuer.Name, issuer.PreviewFingerprint, issuer.SubjectKeyAlgorithm)
+            || CASE WHEN $8::text = '' OR jsonb_exists(attributes, 'profile_name') THEN '{}'::jsonb ELSE jsonb_build_object('profile_name', $8::text) END
+            || CASE WHEN $9::boolean THEN jsonb_build_object('wildcard_blast_radius_acknowledged', true, 'validation_method', 'dns-01') ELSE '{}'::jsonb END
+		WHERE tenant_id = $1 AND id = $2`, tenantID, identityID, issuer.Source, issuer.ID, issuer.Name, issuer.PreviewFingerprint, issuer.SubjectKeyAlgorithm, issuer.Profile, issuer.WildcardAcknowledged)
 	return err
 }
 
@@ -265,6 +304,18 @@ func (s *Store) IdentityHoldingCertificateOnTarget(ctx context.Context, tenantID
 	return holder, err
 }
 
+// ApplyIdentityProfileChangedTx makes profile the one the identity's issuance and
+// renewals follow.
+func (s *Store) ApplyIdentityProfileChangedTx(ctx context.Context, tx pgx.Tx, tenantID, identityID, profile string) error {
+	if strings.TrimSpace(identityID) == "" || strings.TrimSpace(profile) == "" {
+		return fmt.Errorf("store: a profile change names an identity and a profile")
+	}
+	_, err := tx.Exec(ctx, `UPDATE identities
+		SET attributes = (COALESCE(attributes, '{}'::jsonb) - 'profile') || jsonb_build_object('profile_name', $3::text)
+		WHERE tenant_id = $1 AND id = $2`, tenantID, identityID, profile)
+	return err
+}
+
 // IdentityRenewalPause records why automatic renewal of an identity on one
 // target is held (B4-8): an operator rolled that target back, and until an
 // operator resumes it the control plane must not redeploy there on its own.
@@ -289,6 +340,42 @@ func IdentityRenewalPauses(attributes json.RawMessage) map[string]IdentityRenewa
 	return attrs.Paused
 }
 
+// PausedIdentityIDsOnTarget filters for active holds before listing IDs.
+// A target may serve many more identities than the bounded rollback search.
+// A failed read is not evidence that automatic renewal has resumed.
+func (s *Store) PausedIdentityIDsOnTarget(ctx context.Context, tenantID, targetID string) ([]string, error) {
+	var paused []string
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id::text, attributes -> $3::text
+    FROM identities
+    WHERE tenant_id = $1 AND kind IN ('x509_certificate','x509')
+      AND status IN ('issued','deployed','renewing','renewal_failed')
+      AND attributes->>'deployment_target_id' = $2
+      AND jsonb_exists(attributes -> $3::text, $2)
+    ORDER BY id`, tenantID, targetID, identityRenewalPausedAttribute)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var holds map[string]IdentityRenewalPause
+			if err := rows.Scan(&id, &holds); err != nil {
+				return err
+			}
+			if _, exists := holds[targetID]; !exists {
+				return fmt.Errorf("store: invalid target renewal pause")
+			}
+			paused = append(paused, id)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return paused, nil
+}
+
 // ApplyIdentityRenewalPauseTx projects identity.renewal_paused / resumed: the
 // pause is added under its target id with the time and reason, or removed.
 func (s *Store) ApplyIdentityRenewalPauseTx(ctx context.Context, tx pgx.Tx, tenantID, identityID, targetID string, paused bool, reason string, at time.Time) error {
@@ -308,4 +395,31 @@ func (s *Store) ApplyIdentityRenewalPauseTx(ctx context.Context, tx pgx.Tx, tena
 		      COALESCE(attributes -> $3::text, '{}'::jsonb) - $4::text)
 		WHERE tenant_id = $1 AND id = $2`, tenantID, identityID, identityRenewalPausedAttribute, targetID)
 	return err
+}
+
+// ReplacingIdentities names, for each of ids whose site now serves the certificate of an
+// identity that replaced it, that successor (see handedOverSQL).
+func (s *Store) ReplacingIdentities(ctx context.Context, tenantID string, ids []string) (map[string]string, error) {
+	out := make(map[string]string)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT attributes->>'endpoint_replaces_identity_id', id::text FROM identities
+			WHERE tenant_id = $1 AND attributes->>'endpoint_replaces_identity_id' = ANY($2::text[])
+			  AND status IN ('deployed', 'renewing', 'renewal_failed') ORDER BY created_at, id`, tenantID, ids)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var old, successor string
+			if err := rows.Scan(&old, &successor); err != nil {
+				return err
+			}
+			out[old] = successor
+		}
+		return rows.Err()
+	})
+	return out, err
 }

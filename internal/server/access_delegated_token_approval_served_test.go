@@ -39,7 +39,7 @@ func TestServedApprovalRequiresAReviewerIndependentOfTheBundleRun(t *testing.T) 
 		name, resource, requester, token, reason string
 	}{
 		{"owner reviews run", "code-signing/run-fixture", orchestrator.BundleRunSubjectPrefix + owner, ownerToken, "own request"},
-		{"run reviews owner", "code-signing/owner-fixture", owner, run.Token, "minted"},
+		{"run reviews owner", "code-signing/owner-fixture", owner, run.Token, "this is the key of an access run"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			request, err := h.srv.orch.EnsureOperationApprovalRequest(ctx, h.tenant, orchestrator.OperationApprovalIntent{

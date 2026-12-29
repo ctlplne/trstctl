@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/config"
@@ -94,7 +95,10 @@ func TestServedSectigoSCMAccountRefresh(t *testing.T) {
 	}))
 	const ref = "env:SCM_TEST_INVENTORY"
 	t.Setenv("SCM_TEST_INVENTORY", t.Name())
-	h := newOperatingServedHarness(t, config.Protocols{}, bindOutboundEnvCredentialRefs("cloud_certificate", []string{account.URL}, ref))
+	h := newOperatingServedHarness(t, config.Protocols{}, bindOutboundEnvCredentialRefs("cloud_certificate", []string{account.URL}, ref),
+		// Reading an account may take longer than one message to a receiver. Cut short,
+		// the run would start over and ask the provider for everything again.
+		func(d *Deps) { d.OutboxDeliveryTimeout = 100 * time.Millisecond })
 	token := seedScopedToken(t, h.store, h.tenant, "discovery:read", "discovery:write", string(authz.PrivateEgress))
 	call := func(method, path string, body any, want int) map[string]any {
 		t.Helper()

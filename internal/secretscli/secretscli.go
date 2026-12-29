@@ -46,9 +46,19 @@ func New(tenantID string, client Client, audit auditsink.Auditor) *CLI {
 	return &CLI{tenantID: tenantID, client: client, audit: audit}
 }
 
+// DropsTokenEnv reports whether an inherited variable would hand a launched
+// command a control-plane token or the file that holds one (TRSTCTL_TOKEN,
+// TRSTCTL_TOKEN_FILE, TRSTCTL_ADMIN_TOKEN, ...). Every launcher drops these:
+// the command gets the credentials it was granted, not the caller's own.
+func DropsTokenEnv(name string) bool {
+	upper := strings.ToUpper(name)
+	return strings.HasPrefix(upper, "TRSTCTL_") && strings.Contains(upper, "TOKEN")
+}
+
 // WithoutEnv returns a copy of c whose children also lose every inherited
-// environment variable drop names, beside TRSTCTL_TOKEN, which they always
-// lose. The agent launcher (A257) drops every control-plane token this way.
+// environment variable drop names, beside the variables DropsTokenEnv names,
+// which they always lose. The agent launcher (A257) drops host-socket variables
+// this way.
 func (c *CLI) WithoutEnv(drop func(name string) bool) *CLI {
 	out := *c
 	out.dropEnv = drop
@@ -113,7 +123,7 @@ func (c *CLI) InjectIO(ctx context.Context, secrets map[string][]byte, argv []st
 	env := make([]string, 0, len(parentEnv)+len(secrets))
 	for _, entry := range parentEnv {
 		name, _, _ := strings.Cut(entry, "=")
-		if name == "TRSTCTL_TOKEN" || (c.dropEnv != nil && c.dropEnv(name)) {
+		if DropsTokenEnv(name) || (c.dropEnv != nil && c.dropEnv(name)) {
 			continue
 		}
 		env = append(env, entry)

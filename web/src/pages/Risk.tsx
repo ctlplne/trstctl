@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
+import { readAllDiscoverySources } from "@/lib/discoverySources";
 import { Info } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "@/auth/AuthProvider";
@@ -16,6 +17,7 @@ import {
   type NHIPolicyCompliance,
   type NHIStaticPosture,
   type NHIStalePosture,
+  type NHIStaleHandoffResult,
   type RiskQuery,
 } from "@/lib/api";
 import { CryptoReadinessPanel } from "@/components/CryptoReadinessPanel";
@@ -35,10 +37,16 @@ import { Num } from "@/components/typography";
 import { riskBand } from "@/lib/statusVocab";
 import { hasPermission } from "@/lib/access";
 import { useApiQuery } from "@/lib/query";
+import { plainCapability, plainDays, plainValue, plainValueList } from "@/lib/plainValues";
+import { useCan } from "@/components/rbac";
+import { Checkbox } from "@/components/ui/checkbox";
+import { StaleHandoffDialog, StaleHandoffReceipt, maxStaleHandoff } from "@/components/risk/StaleHandoffDialog";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { formatDate as formatDatePolicy } from "@/i18n/format";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 
 const privilegeLabel = ["Low", "Standard", "High", "Critical"];
+const privilegeNames = ["low", "standard", "high", "critical"] as const;
 const sensitivityLabel = ["Public", "Internal", "Confidential", "Restricted"];
 const factorKeys = ["age", "rotation", "privilege", "exposure", "owner", "sensitivity"] as const;
 const riskThresholds = [
@@ -74,8 +82,8 @@ export function Risk() {
     direction: "desc",
   });
   const [minScore, setMinScore] = useState("");
-  const [privilege, setPrivilege] = useState("");
-  const [owner, setOwner] = useState(searchParams.get("owner") ?? "");
+  const [privilege, setPrivilege] = useState<RiskQuery["privilege"] | "">("");
+  const [owner, setOwner] = useState<RiskQuery["owner"] | "">("");
   const [search, setSearch] = useState(searchParams.get("q") ?? "");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [nhiPosture, setNHIPosture] = useState<NHIOverPrivilegePosture | null>(null);
@@ -87,6 +95,7 @@ export function Risk() {
   const [nhiStalePosture, setNHIStalePosture] = useState<NHIStalePosture | null>(null);
   const [nhiStalePostureLoading, setNHIStalePostureLoading] = useState(true);
   const [nhiStalePostureError, setNHIStalePostureError] = useState<string | null>(null);
+  const [nhiStaleReload, setNHIStaleReload] = useState(0);
   const [nhiStaticPosture, setNHIStaticPosture] = useState<NHIStaticPosture | null>(null);
   const [nhiStaticPostureLoading, setNHIStaticPostureLoading] = useState(true);
   const [nhiStaticPostureError, setNHIStaticPostureError] = useState<string | null>(null);
@@ -251,7 +260,7 @@ export function Risk() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [nhiStaleReload]);
 
   useEffect(() => {
     let active = true;
@@ -309,12 +318,11 @@ export function Risk() {
   function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const parsedMinScore = Number(minScore);
-    const parsedPrivilege = Number(privilege);
     setQuery((current) => ({
       ...current,
       minScore: minScore.trim() && Number.isFinite(parsedMinScore) ? parsedMinScore : undefined,
-      privilege: privilege !== "" && Number.isFinite(parsedPrivilege) ? parsedPrivilege : undefined,
-      owner: owner.trim() || undefined,
+      privilege: privilege || undefined,
+      owner: owner || undefined,
     }));
   }
 
@@ -393,12 +401,17 @@ export function Risk() {
           <span className="mt-2 block text-xs text-muted-foreground group-open:hidden">{t("risk.supporting.open")}</span>
           <span className="mt-2 hidden text-xs text-muted-foreground group-open:block">{t("risk.supporting.close")}</span>
         </summary>
-        <div className="grid min-w-0 gap-5 border-t border-border p-4">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-5 border-t border-border p-4">
           <RiskPosture summary={contextualRisk?.urgent_summary ?? null} loading={contextualRiskLoading} error={contextualRiskError} />
           <CryptoReadinessPanel />
           <NHIPolicyCompliancePanel posture={nhiPolicyCompliance} loading={nhiPolicyComplianceLoading} error={nhiPolicyComplianceError} />
           <NHIOverPrivilegePanel posture={nhiPosture} loading={nhiPostureLoading} error={nhiPostureError} />
-          <NHIStalePanel posture={nhiStalePosture} loading={nhiStalePostureLoading} error={nhiStalePostureError} />
+          <NHIStalePanel
+            posture={nhiStalePosture}
+            loading={nhiStalePostureLoading}
+            error={nhiStalePostureError}
+            onHandedOver={() => setNHIStaleReload((count) => count + 1)}
+          />
           <NHIStaticPanel posture={nhiStaticPosture} loading={nhiStaticPostureLoading} error={nhiStaticPostureError} />
           <NHIExposurePanel posture={nhiExposurePosture} loading={nhiExposurePostureLoading} error={nhiExposurePostureError} />
           <MisuseFindingsPanel />
@@ -478,7 +491,8 @@ function ContextualRiskPanel({
   topReviewRef: RefObject<HTMLButtonElement | null>;
 }) {
   const { t } = useTranslation();
-  const topPriorities = priorities?.priorities?.slice(0, 5) ?? [];
+  const prioritiesMore = useShowMore(priorities?.priorities ?? [], 5);
+  const topPriorities = prioritiesMore.visible;
   return (
     <section aria-labelledby="contextual-risk-heading" className="min-w-0 w-full max-w-full border-b border-border pb-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -486,10 +500,15 @@ function ContextualRiskPanel({
           <h2 id="contextual-risk-heading" className="text-title font-semibold">
             {t("risk.contextual.heading")}
           </h2>
-          {priorities && <p className="mt-1 text-sm text-muted-foreground">{t("risk.contextual.decisionSummary", { count: topPriorities.length })}</p>}
+          {priorities && <p className="mt-1 text-sm text-muted-foreground">{t("risk.contextual.decisionSummary", { count: prioritiesMore.total })}</p>}
         </div>
         {priorities && (
-          <p className="text-caption text-muted-foreground">{t("risk.contextual.analyzedSummary", { count: priorities.summary.total_analyzed })}</p>
+          <p className="text-caption text-muted-foreground">
+            {t("risk.contextual.analyzedSummary", {
+              count: priorities.summary.total_analyzed,
+              certificates: priorities.summary.certificates_analyzed,
+            })}
+          </p>
         )}
       </div>
 
@@ -516,10 +535,16 @@ function ContextualRiskPanel({
               {topPriorities.map((priority, index) => {
                 const subject = riskPrioritySubject(priority);
                 return (
-                  <tr key={priority.credential_id} aria-current={reviewedID === priority.credential_id ? "true" : undefined}>
+                  <tr
+                    key={priority.credential_id}
+                    {...prioritiesMore.itemProps(index)}
+                    aria-current={reviewedID === priority.credential_id ? "true" : undefined}
+                  >
                     <td>
                       <p className="font-medium">{subject}</p>
                       <p className="text-caption text-muted-foreground">{humanCredentialKind(priority.kind)}</p>
+                      {priority.reason && <p className="mt-1 text-caption">{priority.reason}</p>}
+                      <KeyFindings findings={priority.key_findings} />
                     </td>
                     <td>
                       <div className="flex flex-wrap items-center gap-2">
@@ -529,6 +554,9 @@ function ContextualRiskPanel({
                             {contextualReasonLabel(reason)}
                           </span>
                         ))}
+                        {priority.priority_reasons.length > 3 && (
+                          <span className="text-caption text-muted-foreground">{t("showMore.andMore", { count: priority.priority_reasons.length - 3 })}</span>
+                        )}
                       </div>
                     </td>
                     <td>{priority.blast_radius}</td>
@@ -551,6 +579,7 @@ function ContextualRiskPanel({
           </table>
         </div>
       )}
+      {!loading && !error && <ShowMore state={prioritiesMore} />}
     </section>
   );
 }
@@ -585,7 +614,7 @@ function ContextualRiskReview({ priority, context }: { priority: ContextualRiskP
             <RiskFact label={t("risk.review.rawKind")} value={priority.kind} mono />
             <RiskFact label={t("risk.review.contextualScore")} value={priority.contextual_score.toFixed(1)} />
             <RiskFact label={t("risk.review.baseScore")} value={priority.base_score.toFixed(1)} />
-            <RiskFact label={t("risk.review.model")} value={context.capability} mono />
+            <RiskFact label={t("risk.review.model")} value={plainCapability(context.capability) || "-"} mono />
             <RiskFact label={t("risk.review.generatedAt")} value={context.generated_at} mono />
             <RiskFact label={t("risk.review.projectionCoverage")} value={context.coverage.join(", ")} mono />
             <RiskFact label={t("risk.review.includedProjections")} value={context.urgent_summary.included_projections.join(", ")} mono />
@@ -654,6 +683,8 @@ function contextualReasonLabel(reason: string): string {
     case "high_blast_radius":
     case "resource_blast_radius":
       return translateNow("risk.reason.wideImpact");
+    case "replace_key":
+      return translateNow("risk.reason.replaceKey");
     case "weak_crypto_context":
       return translateNow("risk.reason.weakCrypto");
     case "orphaned_owner":
@@ -672,7 +703,8 @@ function contextualReasonLabel(reason: string): string {
 
 function NHIPolicyCompliancePanel({ posture, loading, error }: { posture: NHIPolicyCompliance | null; loading: boolean; error: string | null }) {
   const { t } = useTranslation();
-  const topFindings = posture?.findings?.slice(0, 5) ?? [];
+  const findingsMore = useShowMore(posture?.findings ?? [], 5);
+  const topFindings = findingsMore.visible;
   return (
     <section aria-labelledby="nhi-policy-heading" className="mb-4 border-y border-border py-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -722,12 +754,12 @@ function NHIPolicyCompliancePanel({ posture, loading, error }: { posture: NHIPol
               </tr>
             </thead>
             <tbody>
-              {topFindings.map((finding) => (
-                <tr key={finding.inventory_id}>
+              {topFindings.map((finding, index) => (
+                <tr key={finding.inventory_id} {...findingsMore.itemProps(index)}>
                   <td>
                     <p className="font-medium">{finding.display_name}</p>
                     <p className="text-caption text-muted-foreground">
-                      {finding.kind} · {finding.source}
+                      {plainValue("identityKind", finding.kind)} · {plainValue("nhiSource", finding.source)}
                     </p>
                   </td>
                   <td>
@@ -749,13 +781,15 @@ function NHIPolicyCompliancePanel({ posture, loading, error }: { posture: NHIPol
           </table>
         </div>
       )}
+      {!loading && !error && <ShowMore state={findingsMore} />}
     </section>
   );
 }
 
 function NHIStaticPanel({ posture, loading, error }: { posture: NHIStaticPosture | null; loading: boolean; error: string | null }) {
   const { t } = useTranslation();
-  const topFindings = posture?.findings?.slice(0, 5) ?? [];
+  const findingsMore = useShowMore(posture?.findings ?? [], 5);
+  const topFindings = findingsMore.visible;
   return (
     <section aria-labelledby="nhi-static-heading" className="mb-4 border-b border-border pb-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -802,25 +836,25 @@ function NHIStaticPanel({ posture, loading, error }: { posture: NHIStaticPosture
               </tr>
             </thead>
             <tbody>
-              {topFindings.map((finding) => (
-                <tr key={finding.inventory_id}>
+              {topFindings.map((finding, index) => (
+                <tr key={finding.inventory_id} {...findingsMore.itemProps(index)}>
                   <td>
                     <p className="font-medium">{finding.display_name}</p>
                     <p className="text-caption text-muted-foreground">
-                      {finding.kind} · {finding.source}
+                      {plainValue("identityKind", finding.kind)} · {plainValue("nhiSource", finding.source)}
                     </p>
                   </td>
                   <td>
                     <div className="flex flex-wrap items-center gap-2">
                       <StatusBadge vocabulary="risk" value={finding.severity} />
-                      <span>{finding.finding_types.join(", ")}</span>
+                      <span>{plainValueList("findingType", finding.finding_types)}</span>
                     </div>
                   </td>
                   <td>
-                    {t("risk.nhiStatic.lifetimeValue", {
-                      age: finding.credential_age_days,
+                    {t(finding.ttl_days > 0 ? "risk.nhiStatic.lifetimeValue" : "risk.nhiStatic.lifetimeNoExpiry", {
+                      age: plainDays(finding.credential_age_days),
                       ttl: finding.ttl_days,
-                      rotation: finding.rotation_age_days,
+                      rotation: plainDays(finding.rotation_age_days),
                     })}
                   </td>
                   <td>{finding.recommendation}</td>
@@ -830,6 +864,7 @@ function NHIStaticPanel({ posture, loading, error }: { posture: NHIStaticPosture
           </table>
         </div>
       )}
+      {!loading && !error && <ShowMore state={findingsMore} />}
     </section>
   );
 }
@@ -898,12 +933,13 @@ function NHIExposurePanel({ posture, loading, error }: { posture: NHIExposurePos
   const [probing, setProbing] = useState(false);
   const [probe, setProbe] = useState<NHIExposureProbeResult | null>(null);
   const [probeError, setProbeError] = useState<string | null>(null);
-  const topFindings = posture?.findings?.slice(0, 5) ?? [];
+  const findingsMore = useShowMore(posture?.findings ?? [], 5);
+  const topFindings = findingsMore.visible;
   const probeable = (posture?.findings ?? []).some((finding) => finding.public_endpoints.length + finding.callback_urls.length > 0);
   // A167: validation reads a cloud account through a cloud_network_path
   // source, so it is offered only where one is configured.
-  const sourcesQuery = useApiQuery(["risk", "attack-path-sources"], () => api.discoverySources({ limit: 100 }), { retry: false, enabled: canProbe });
-  const pathSources = (sourcesQuery.data?.items ?? []).filter((source) => source.kind === "cloud_network_path");
+  const sourcesQuery = useApiQuery(["risk", "attack-path-sources"], () => readAllDiscoverySources(api.discoverySources), { retry: false, enabled: canProbe });
+  const pathSources = (sourcesQuery.data ?? []).filter((source) => source.kind === "cloud_network_path");
   const [pathSourceID, setPathSourceID] = useState("");
   const [validating, setValidating] = useState(false);
   const [pathResult, setPathResult] = useState<NHIAttackPathResult | null>(null);
@@ -1057,18 +1093,18 @@ function NHIExposurePanel({ posture, loading, error }: { posture: NHIExposurePos
               </tr>
             </thead>
             <tbody>
-              {topFindings.map((finding) => (
-                <tr key={finding.inventory_id}>
+              {topFindings.map((finding, index) => (
+                <tr key={finding.inventory_id} {...findingsMore.itemProps(index)}>
                   <td>
                     <p className="font-medium">{finding.display_name}</p>
                     <p className="text-caption text-muted-foreground">
-                      {finding.kind} · {finding.source}
+                      {plainValue("identityKind", finding.kind)} · {plainValue("nhiSource", finding.source)}
                     </p>
                   </td>
                   <td>
                     <div className="flex flex-wrap items-center gap-2">
                       <StatusBadge vocabulary="risk" value={finding.severity} />
-                      <span>{finding.finding_types.join(", ")}</span>
+                      <span>{plainValueList("findingType", finding.finding_types)}</span>
                     </div>
                   </td>
                   <td>
@@ -1094,6 +1130,7 @@ function NHIExposurePanel({ posture, loading, error }: { posture: NHIExposurePos
           </table>
         </div>
       )}
+      {!loading && !error && <ShowMore state={findingsMore} />}
     </section>
   );
 }
@@ -1112,7 +1149,8 @@ const nhiAutomationActionKeys = {
 // grant, A170-L3: the finding's latest provider action of that kind).
 function NHIAutomationPanel({ plan, loading, error }: { plan: NHIPostureAutomation | null; loading: boolean; error: string | null }) {
   const { t } = useTranslation();
-  const items = plan?.items?.slice(0, 8) ?? [];
+  const itemsMore = useShowMore(plan?.items ?? [], 8);
+  const items = itemsMore.visible;
   return (
     <section aria-labelledby="nhi-automation-heading" className="mb-4 border-b border-border pb-4">
       <div>
@@ -1154,8 +1192,8 @@ function NHIAutomationPanel({ plan, loading, error }: { plan: NHIPostureAutomati
               </tr>
             </thead>
             <tbody>
-              {items.map((item) => (
-                <tr key={`${item.inventory_id}/${item.rule}`}>
+              {items.map((item, index) => (
+                <tr key={`${item.inventory_id}/${item.rule}`} {...itemsMore.itemProps(index)}>
                   <td>
                     <p className="font-medium">{item.display_name}</p>
                     <p className="text-caption text-muted-foreground">{item.posture.join(", ")}</p>
@@ -1178,6 +1216,7 @@ function NHIAutomationPanel({ plan, loading, error }: { plan: NHIPostureAutomati
           </table>
         </div>
       )}
+      {!loading && !error && <ShowMore state={itemsMore} />}
     </section>
   );
 }
@@ -1209,9 +1248,38 @@ function NHIStaleUsageCell({ usage }: { usage?: NHIStalePosture["findings"][numb
   );
 }
 
-function NHIStalePanel({ posture, loading, error }: { posture: NHIStalePosture | null; loading: boolean; error: string | null }) {
+function neverUsed(finding: NHIStalePosture["findings"][number]): boolean {
+  return finding.finding_types.includes("unused_no_activity") && !finding.usage?.last_used_at;
+}
+
+function NHIStalePanel({
+  posture,
+  loading,
+  error,
+  onHandedOver,
+}: {
+  posture: NHIStalePosture | null;
+  loading: boolean;
+  error: string | null;
+  onHandedOver: () => void;
+}) {
   const { t } = useTranslation();
-  const topFindings = posture?.findings?.slice(0, 5) ?? [];
+  const canHandOver = useCan("owners:write");
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [receipt, setReceipt] = useState<NHIStaleHandoffResult | null>(null);
+  const handoffButton = useRef<HTMLButtonElement>(null);
+  const owners = useApiQuery(["owners"], () => api.owners(), { enabled: canHandOver });
+  const selectedFindings = (posture?.findings ?? []).filter((finding) => selected.has(finding.inventory_id));
+  const toggle = (id: string) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else if (next.size < maxStaleHandoff) next.add(id);
+      return next;
+    });
+  const findingsMore = useShowMore(posture?.findings ?? [], 5);
+  const topFindings = findingsMore.visible;
   return (
     <section aria-labelledby="nhi-stale-heading" className="mb-4 border-b border-border pb-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1245,12 +1313,45 @@ function NHIStalePanel({ posture, loading, error }: { posture: NHIStalePosture |
         </div>
       )}
       {!loading && !error && posture && topFindings.length === 0 && <p className="mt-3 text-sm text-muted-foreground">{t("risk.nhiStale.empty")}</p>}
+      {receipt && (
+        <StaleHandoffReceipt
+          result={receipt}
+          ownerName={owners.data?.find((owner) => owner.id === receipt.owner_id)?.name ?? receipt.owner_id}
+          onDismiss={() => setReceipt(null)}
+        />
+      )}
+      {!loading && !error && posture && posture.findings.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-3" data-testid="stale-handoff-bar">
+          <Button
+            ref={handoffButton}
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!canHandOver || selectedFindings.length === 0}
+            onClick={() => setHandoffOpen(true)}
+          >
+            {t("risk.nhiHandoff.open", { count: selectedFindings.length })}
+          </Button>
+          <p className="text-caption text-muted-foreground" role="status">
+            {!canHandOver
+              ? t("risk.nhiHandoff.needsPermission")
+              : selectedFindings.length === 0
+                ? t("risk.nhiHandoff.pick", { max: maxStaleHandoff })
+                : selected.size >= maxStaleHandoff
+                  ? t("risk.nhiHandoff.limit", { max: maxStaleHandoff })
+                  : t("risk.nhiHandoff.selected", { count: selectedFindings.length })}
+          </p>
+        </div>
+      )}
       {!loading && !error && topFindings.length > 0 && (
         <div className="mt-3 overflow-x-auto">
           <table className="ui-table min-w-4xl">
             <caption className="sr-only">{t("risk.nhiStale.caption")}</caption>
             <thead>
               <tr>
+                <th scope="col" className="w-8">
+                  <span className="sr-only">{t("risk.nhiHandoff.selectColumn")}</span>
+                </th>
                 <th scope="col">{t("risk.nhiStale.nhi")}</th>
                 <th scope="col">{t("risk.nhiStale.finding")}</th>
                 <th scope="col">{t("risk.nhiStale.age")}</th>
@@ -1259,24 +1360,32 @@ function NHIStalePanel({ posture, loading, error }: { posture: NHIStalePosture |
               </tr>
             </thead>
             <tbody>
-              {topFindings.map((finding) => (
-                <tr key={finding.inventory_id}>
+              {topFindings.map((finding, index) => (
+                <tr key={finding.inventory_id} {...findingsMore.itemProps(index)}>
+                  <td>
+                    <Checkbox
+                      checked={selected.has(finding.inventory_id)}
+                      disabled={!canHandOver}
+                      onChange={() => toggle(finding.inventory_id)}
+                      aria-label={t("risk.nhiHandoff.selectRow", { name: finding.display_name })}
+                    />
+                  </td>
                   <td>
                     <p className="font-medium">{finding.display_name}</p>
                     <p className="text-caption text-muted-foreground">
-                      {finding.kind} · {finding.owner_status}
+                      {plainValue("identityKind", finding.kind)} · {plainValue("ownerStatus", finding.owner_status)}
                     </p>
                   </td>
                   <td>
                     <div className="flex flex-wrap items-center gap-2">
                       <StatusBadge vocabulary="risk" value={finding.severity} />
-                      <span>{finding.finding_types.join(", ")}</span>
+                      <span>{plainValueList("findingType", finding.finding_types)}</span>
                     </div>
                   </td>
                   <td>
-                    {t("risk.nhiStale.ageValue", {
-                      activity: finding.activity_age_days,
-                      created: finding.created_age_days,
+                    {t(neverUsed(finding) ? "risk.nhiStale.ageNever" : "risk.nhiStale.ageValue", {
+                      activity: plainDays(finding.activity_age_days),
+                      created: plainDays(finding.created_age_days),
                     })}
                   </td>
                   <td>
@@ -1289,13 +1398,30 @@ function NHIStalePanel({ posture, loading, error }: { posture: NHIStalePosture |
           </table>
         </div>
       )}
+      {!loading && !error && <ShowMore state={findingsMore} />}
+      {handoffOpen && (
+        <StaleHandoffDialog
+          findings={selectedFindings}
+          onClose={() => {
+            setHandoffOpen(false);
+            handoffButton.current?.focus();
+          }}
+          onDone={(result) => {
+            setHandoffOpen(false);
+            setSelected(new Set());
+            setReceipt(result);
+            onHandedOver();
+          }}
+        />
+      )}
     </section>
   );
 }
 
 function NHIOverPrivilegePanel({ posture, loading, error }: { posture: NHIOverPrivilegePosture | null; loading: boolean; error: string | null }) {
   const { t } = useTranslation();
-  const topFindings = posture?.findings?.slice(0, 5) ?? [];
+  const findingsMore = useShowMore(posture?.findings ?? [], 5);
+  const topFindings = findingsMore.visible;
   return (
     <section aria-labelledby="nhi-overprivilege-heading" className="mb-4 border-y border-border py-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1336,12 +1462,12 @@ function NHIOverPrivilegePanel({ posture, loading, error }: { posture: NHIOverPr
               </tr>
             </thead>
             <tbody>
-              {topFindings.map((finding) => (
-                <tr key={finding.inventory_id}>
+              {topFindings.map((finding, index) => (
+                <tr key={finding.inventory_id} {...findingsMore.itemProps(index)}>
                   <td>
                     <p className="font-medium">{finding.display_name}</p>
                     <p className="text-caption text-muted-foreground">
-                      {finding.kind} · {finding.source}
+                      {plainValue("identityKind", finding.kind)} · {plainValue("nhiSource", finding.source)}
                     </p>
                   </td>
                   <td>
@@ -1355,6 +1481,7 @@ function NHIOverPrivilegePanel({ posture, loading, error }: { posture: NHIOverPr
           </table>
         </div>
       )}
+      {!loading && !error && <ShowMore state={findingsMore} />}
     </section>
   );
 }
@@ -1369,11 +1496,11 @@ function RiskFilterForm({
   onSubmit,
 }: {
   minScore: string;
-  privilege: string;
-  owner: string;
+  privilege: RiskQuery["privilege"] | "";
+  owner: RiskQuery["owner"] | "";
   onMinScore: (value: string) => void;
-  onPrivilege: (value: string) => void;
-  onOwner: (value: string) => void;
+  onPrivilege: (value: RiskQuery["privilege"] | "") => void;
+  onOwner: (value: RiskQuery["owner"] | "") => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   return (
@@ -1394,11 +1521,11 @@ function RiskFilterForm({
         <select
           className="min-h-9 rounded-control border border-border bg-background px-2 text-sm"
           value={privilege}
-          onChange={(event) => onPrivilege(event.target.value)}
+          onChange={(event) => onPrivilege(event.target.value as RiskQuery["privilege"] | "")}
         >
           <option value="">{translateNow("source.any.privilege.9e7167aefa")}</option>
           {privilegeLabel.map((label, index) => (
-            <option key={label} value={index}>
+            <option key={label} value={privilegeNames[index]}>
               {label}
             </option>
           ))}
@@ -1406,12 +1533,15 @@ function RiskFilterForm({
       </label>
       <label className="grid gap-1 text-sm font-medium">
         {translateNow("source.owner.4b1b8aa360")}
-        <input
-          className="min-h-9 w-36 rounded-control border border-border bg-background px-2 text-sm"
+        <select
+          className="min-h-9 rounded-control border border-border bg-background px-2 text-sm"
           value={owner}
-          onChange={(event) => onOwner(event.target.value)}
-          placeholder={translateNow("source.owner.id.768c061c71")}
-        />
+          onChange={(event) => onOwner(event.target.value as RiskQuery["owner"] | "")}
+        >
+          <option value="">{translateNow("risk.filter.ownerAny")}</option>
+          <option value="active">{translateNow("risk.filter.ownerActive")}</option>
+          <option value="inactive">{translateNow("risk.filter.ownerInactive")}</option>
+        </select>
       </label>
       <Button type="submit" size="sm" variant="outline">
         {translateNow("source.apply.risk.filters.8d00abcce9")}
@@ -1595,7 +1725,19 @@ export function rankedRiskFactors(risk: CredentialRisk, limit = 2): Array<{ fact
     .slice(0, limit);
 }
 
+// Why the key itself must be replaced, in the server's words.
+function KeyFindings({ findings }: { findings?: string[] }) {
+  if (!findings?.length) return null;
+  return (
+    <p className="text-caption text-destructive" data-testid="risk-key-findings">
+      {findings.join(" · ")}
+    </p>
+  );
+}
+
 function RiskFactorChips({ risk }: { risk: CredentialRisk }) {
+  // A key finding sets the score by itself; the factors no longer explain it.
+  if (risk.key_findings?.length) return <KeyFindings findings={risk.key_findings} />;
   const ranked = rankedRiskFactors(risk);
   if (ranked.length === 0) return <span className="text-caption text-muted-foreground">{translateNow("risk.factorChips.none")}</span>;
   return (

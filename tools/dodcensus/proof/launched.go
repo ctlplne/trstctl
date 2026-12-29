@@ -40,7 +40,8 @@ import (
 	"trstctl.com/trstctl/internal/netsec"
 )
 
-const maxShippedBinaryBytes = 256 << 20
+// The control plane with its symbols passed 256 MiB on 2026-12-28.
+const maxShippedBinaryBytes = 384 << 20
 
 const (
 	runtimePrivilegeDropper     = "/usr/bin/setpriv"
@@ -534,7 +535,7 @@ type companionProductionFile struct {
 // validateCompanionFDIsolationSource is the test/default entry point. The
 // shipped build passes its already-pinned Go tool, tags, platform, and exact
 // binary roots to validateCompanionFDIsolationClosure below.
-func validateCompanionFDIsolationSource(repo string) error {
+func validateCompanionFDIsolationSource(repo string, tags ...string) error {
 	modulePath, err := sourceAuditModulePath(repo)
 	if err != nil {
 		return err
@@ -547,6 +548,7 @@ func validateCompanionFDIsolationSource(repo string) error {
 		repo: repo, modulePath: modulePath, goTool: goTool,
 		packagePaths: []string{"./cmd/trstctl", "./cmd/trstctl-signer"},
 		environment:  companionSourceAuditEnvironment(os.Environ()),
+		tags:         tags,
 	})
 }
 

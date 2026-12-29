@@ -16,6 +16,13 @@ certificates, secrets, transit keys, and managed keys. This directory's compose
 file stays blank by design so operators can evaluate the real external
 PostgreSQL/NATS wiring without demo fixtures.
 
+## The image needs an external PostgreSQL
+
+The container image carries the control plane alone. Its default mode, the bundled evaluation
+database, cannot run in it, and a start without a database setting ends with a message that says
+so. Run the image with `TRSTCTL_POSTGRES_MODE=external` and `TRSTCTL_POSTGRES_DSN`, or use the
+Compose evaluation below, which brings its own PostgreSQL.
+
 ## Evaluate with Docker Compose
 
 ```bash
@@ -99,38 +106,28 @@ again after upgrading.
 
 ## Back up the evaluation stack
 
-The full backup must see the signer's sealed key-store volume as well as the
-control-plane data, PostgreSQL and JetStream. Run the opt-in backup worker from
-the exact local image; the continuously serving control plane keeps its narrower
-mounts. A backup refuses to publish a manifest if either the issuing-CA or audit
-signing handle is absent from the worker's key-store view.
-
-Create an owner-readable `0600` environment file with these five variables:
-
-| Variable | Value |
-| --- | --- |
-| `TRSTCTL_DR_IMAGE` | Exact locally loaded trstctl image reference; defaults to `trstctl-eval:local`. |
-| `TRSTCTL_DR_POSTGRES_DSN` | DSN for this evaluation stack's PostgreSQL service. |
-| `TRSTCTL_DR_NATS_URL` | URL for this evaluation stack's NATS service. |
-| `TRSTCTL_DR_BACKUP_KEY_FILE` | Absolute path to a separate, owner-readable raw backup encryption key file. |
-| `TRSTCTL_DR_OUTPUT_DIR` | Absolute path to a private, writable host directory for the artifact. |
-
-With the seven evaluation services already running, use the same Compose project
-name and files that started them. For the default project:
+The stack has a `backup` service and a `restore` service (each behind a Compose profile, so
+`up` never starts them). Make a key file once and keep it somewhere other than this folder:
 
 ```bash
-docker compose --env-file /secure/trstctl-dr.env \
-  -f deploy/docker/docker-compose.yml \
-  -f deploy/docker/docker-compose.backup.yml \
-  --profile dr run --rm --no-deps dr-backup \
-  --full-backup-dir=/backups/trstctl-eval-2026-10-06
+openssl rand -out /safe/place/backup.key 32
+docker compose -f deploy/docker/docker-compose.yml run --rm -T backup < /safe/place/backup.key
 ```
 
-The backup overlay pulls no image, publishes no port, and mounts signer custody
-read-only into that short-lived worker. Keep the key outside the artifact
-directory. Verify the manifest and perform an isolated full restore before
-treating the artifact as a recovery point; see [Backup and disaster
-recovery](../../docs/disaster-recovery.md).
+The backup is a folder in `deploy/docker/backups` (or `TRSTCTL_BACKUP_DIR`). It holds the database,
+the event log, the signer's key store, the control plane's keys and the stack's own keys, all
+encrypted with your key. To restore after `docker compose down --volumes`:
+
+```bash
+docker compose -f deploy/docker/docker-compose.yml run --rm -T restore < /safe/place/backup.key
+docker compose -f deploy/docker/docker-compose.yml up --detach --wait
+```
+
+The control plane's own HTTPS certificate is part of the backup, so what trusts it keeps
+working. The installer's stack has the same two commands without `-f`. The
+[runbook](../../docs/runbooks/compose-backup-restore.md) says what a backup does not hold. The
+older overlay `docker-compose.backup.yml` backs up from a source checkout against a database that
+you name; it saves neither the stack's keys nor the control plane's keys, and has no restore.
 
 > **Not for production (OPS-007).** The Compose stack bakes a static Postgres
 > password (`trstctl`/`trstctl`) and connects with `sslmode=disable` so it comes
@@ -190,7 +187,7 @@ or outbox waves.
   create a container and measure `docker export | wc -c` so retained layers do
   not inflate the result on a particular Docker builder.
 - **Contents:** `trstctl`, `trstctl-signer`, `trstctl-agent`,
-  and `trstctl-operator`, with the embedded web UI (the signer's KMS wrap adapter
+  `trstctl-operator` and `trstctl-authority` (the [approval authority](../../docs/approval-authority.md)), with the embedded web UI (the signer's KMS wrap adapter
   is `trstctl-signer kms-wrap`, the signer running its own executable again as a
   separate child process). In single-node mode the
   control plane supervises the signer as a child process (AN-4); shipping both in
@@ -202,12 +199,16 @@ or outbox waves.
 - **cgo variants:** two capabilities need `dlopen`, so they ship as separate
   glibc images rather than widening this one. `Dockerfile.signer-hsm` builds
   `trstctl-signer-hsm` for PKCS#11/YubiHSM key custody and for tenant domain
-  KEKs kept under an HSM key (`--tenant-kek-config`).
+  KEKs kept under an HSM key (`--tenant-kek-config`). Both are Enterprise and
+  need a license. The agent image can keep an offline site's CA key in an HSM,
+  which the control plane allows only with a license.
   `Dockerfile.agent-pkcs11` builds the agent with cgo plus SoftHSM and OpenSC
   modules (`ghcr.io/ctlplne/trstctl-agent-pkcs11`, `make agent-pkcs11-image`)
   so one DaemonSet image swap turns on `--inventory-pkcs11-module` token
   inventory; the binary path, flags, uid 65532 and identity directory are the
-  same as the default image, and vendor modules are mounted in.
+  same as the default image, and vendor modules are mounted in. A copy of
+  the source without `ee/` builds this image with
+  `--build-arg EDITION_TAGS=trstctl_core`, which `make agent-pkcs11-image` sets there.
 
 ## Release pipeline
 

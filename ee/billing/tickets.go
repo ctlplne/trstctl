@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"trstctl.com/trstctl/ee/providerservices"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/notify"
-	"trstctl.com/trstctl/internal/orchestrator"
 	corestore "trstctl.com/trstctl/internal/store"
 )
 
@@ -26,7 +26,7 @@ import (
 
 // TicketQueuer is the core command side tickets drive.
 type TicketQueuer interface {
-	QueuePSATicketAlert(ctx context.Context, tenantID string, a orchestrator.PSATicketAlert) (string, error)
+	QueuePSATicketAlert(ctx context.Context, tenantID string, a providerservices.PSATicketAlert) (string, error)
 	QueuePSATicketClose(ctx context.Context, tenantID, targetID, alertKey string, generation int, reason string) (bool, error)
 }
 
@@ -104,8 +104,10 @@ func TicketText(a notify.Alert) (summary, note string) {
 // TicketObserver turns a mapped customer's alerts into ticket work. It is an
 // alert observer of the core notification surface.
 type TicketObserver struct {
-	Store   *corestore.Store
-	Targets []config.ProviderBillingTarget
+	// Writable reports whether the license lets new work be queued; nil means yes.
+	Writable func() bool
+	Store    *corestore.Store
+	Targets  []config.ProviderBillingTarget
 
 	queuer atomic.Pointer[ticketQueuerBox]
 }
@@ -123,7 +125,7 @@ func (o *TicketObserver) Bind(q TicketQueuer) {
 func (o *TicketObserver) ObserveAlert(ctx context.Context, tenantID, alertRef string, alert notify.Alert) error {
 	key := TicketAlertKey(alert)
 	box := o.queuer.Load()
-	if key == "" || box == nil || o.Store == nil {
+	if key == "" || box == nil || o.Store == nil || !writable(o.Writable) {
 		return nil
 	}
 	summary, note := TicketText(alert)
@@ -138,7 +140,7 @@ func (o *TicketObserver) ObserveAlert(ctx context.Context, tenantID, alertRef st
 		if !mapped {
 			continue
 		}
-		if _, err := box.q.QueuePSATicketAlert(ctx, tenantID, orchestrator.PSATicketAlert{TargetID: target.ID, AlertKey: key,
+		if _, err := box.q.QueuePSATicketAlert(ctx, tenantID, providerservices.PSATicketAlert{TargetID: target.ID, AlertKey: key,
 			Kind: alert.Kind, ExternalCompanyID: company, Summary: summary, Note: note, AlertRef: alertRef}); err != nil {
 			return err
 		}
@@ -152,6 +154,8 @@ const ticketMaxClosesPerSweep = 500
 // TicketCloser is the leader worker that closes tickets whose condition
 // cleared.
 type TicketCloser struct {
+	// Writable reports whether the license lets new work be queued; nil means yes.
+	Writable func() bool
 	Store    *corestore.Store
 	Targets  []config.ProviderBillingTarget
 	Interval time.Duration
@@ -196,7 +200,7 @@ func (c *TicketCloser) Run(ctx context.Context) error {
 // reports how many it queued.
 func (c *TicketCloser) Sweep(ctx context.Context) (int, error) {
 	box := c.queuer.Load()
-	if box == nil || c.Store == nil {
+	if box == nil || c.Store == nil || !writable(c.Writable) {
 		return 0, nil
 	}
 	limit := c.MaxClosesPerSweep

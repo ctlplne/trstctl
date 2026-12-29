@@ -49,7 +49,20 @@ type SupportRow struct {
 	// the surface cannot quietly imply otherwise. When a family gains a real
 	// device in CI this flips and the docs page regenerates.
 	HardwareTested bool
+	// ProvenAgainst says what the family's tests run against.
+	ProvenAgainst string
 }
+
+// What a family is proven against.
+const (
+	// ProvenOnStock is the vendor's own program, run by the tests.
+	ProvenOnStock = "stock software"
+	// ProvenOnStandIn is a stand-in written from the vendor's documentation.
+	ProvenOnStandIn = "stand-in from vendor documents"
+	// ProvenOnOwnContract is a stand-in of a contract that no vendor document
+	// describes.
+	ProvenOnOwnContract = "stand-in without vendor documents"
+)
 
 // supportMatrix is the attested surface, one row per accepted E1 family. The
 // exact-denominator guard in support_matrix_test.go cross-checks this table
@@ -57,22 +70,27 @@ type SupportRow struct {
 // because its relay migration has not been implemented.
 var supportMatrix = []SupportRow{
 	{
-		Family:      "a10",
-		APIContract: "A10 Thunder aXAPI v3",
+		Family:        "a10",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "A10 Thunder aXAPI v3",
 		ProvenOperations: []string{
 			"deploy: upload certificate and key, then bind to the client-SSL template",
 			"rollback: re-bind the template to a previously installed certificate",
-			"appliance key (key_generation=appliance): pki create makes an ECDSA P-256 key file and a CSR " +
-				"file named for the renewal job, the signed certificate is uploaded and bound to the template " +
-				"with that key, and a rollback re-binds a predecessor with its own key file, which is never read",
 		},
 		KnownLimits: []string{
-			"partition-aware deploys are not modeled; the double serves a single partition",
+			"a client-SSL template that sets hsm-type or template-hsm is never given another key; the hint works one way only: A10 documents no property that says where one key is held, so a template without them is delivered to as before",
+			"memory is written only with configuration_save=exclusive_device; without it, save the configuration before the appliance restarts",
+			"both members of a high availability pair are not reached: one management address is changed, and configuration synchronization between members is the operator's",
+			"proven against a stand-in written from the ACOS 6.0.2 aXAPI reference; no Thunder has confirmed it",
+			"a client-ssl template with several certificates must already hold one installed by the destination, or only the one to renew",
+			"a10 cannot generate the key on the appliance: the reference gives no way to put subject alternative names in a request",
+			"partition-aware deploys are not modeled",
 		},
 	},
 	{
-		Family:      "aws-acm",
-		APIContract: "AWS Certificate Manager (AWS JSON 1.1) and Elastic Load Balancing v2 listeners (Query API), SigV4",
+		Family:        "aws-acm",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "AWS Certificate Manager (AWS JSON 1.1) and Elastic Load Balancing v2 listeners (Query API), SigV4",
 		ProvenOperations: []string{
 			"deploy: import an externally issued certificate and key into a new or existing ACM ARN",
 			"listener target (listener_arn): import each deploy as a new certificate tagged with its fingerprint and point the listener's default certificate at it (A166-L2)",
@@ -81,6 +99,7 @@ var supportMatrix = []SupportRow{
 			"request contract: sign the exact AWS JSON 1.1 and Query API requests with SigV4 through the connector sandbox",
 		},
 		KnownLimits: []string{
+			"AWS documents no customer HSM for a certificate that ACM holds, so there is nothing to check before an import",
 			"a target without listener_arn re-imports in place under one certificate ARN, which keeps no previous " +
 				"version, so it can neither roll back nor read back",
 			"a listener target re-points the listener's default certificate only; SNI certificates added to the " +
@@ -89,15 +108,19 @@ var supportMatrix = []SupportRow{
 		},
 	},
 	{
-		Family:      "azure-keyvault",
-		APIContract: "Azure Key Vault Certificates and Secrets REST API v7.4 (import, versions, version secret)",
+		Family:        "azure-keyvault",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "Azure Key Vault Certificates and Secrets REST API v7.4 (import, versions, version secret)",
 		ProvenOperations: []string{
 			"deploy: import a PEM certificate and an exportable key as a new version of a named vault certificate",
 			"rollback: find the predecessor's version by fingerprint, read that version's retained secret and import it as the newest version (A166-L1)",
 			"readback: the fingerprint of the version the vault serves by name",
-			"authentication contract: acquire and wipe an Entra ID bearer token per operation",
+			"authentication: obtain a Key Vault access token from Microsoft Entra using the stored oauth_credentials_ref application grant, or use bearer_token_ref",
 		},
 		KnownLimits: []string{
+			"nothing is imported over a certificate whose current key or policy is RSA-HSM or EC-HSM; reading the key needs the keys/get permission, and without it the policy of an imported certificate decides. trstctl does not have the vault make the next HSM key and hand out its CSR",
+			"a PEM key is imported as PKCS #8",
+			"automatic access token renewal requires a public Azure vault and a valid application secret. An external process must update bearer_token_ref",
 			"rollback re-imports the predecessor's key from the vault's own copy, so it needs that version's key to be " +
 				"exportable and the identity to be allowed to read secrets; consumers that read a certificate by version, " +
 				"not by name, are not re-pointed",
@@ -105,11 +128,12 @@ var supportMatrix = []SupportRow{
 		},
 	},
 	{
-		Family: "cisco",
+		Family:        "cisco",
+		ProvenAgainst: ProvenOnStandIn,
 		APIContract: "Cisco ISE OpenAPI system certificates (import, per-node list, role update) for targets " +
 			"with node_hostname and certificate_roles; the legacy certificate-import call (HTTP Basic, JSON) otherwise",
 		ProvenOperations: []string{
-			"deploy (node_hostname and certificate_roles): import the certificate and key as a system certificate " +
+			"deploy (node_hostname and certificate_roles): import the certificate and the password-protected key as a system certificate " +
 				"on the node under a fingerprint-derived friendly name, bound to the named roles; the predecessor " +
 				"stays in the node's system store",
 			"rollback: move the roles back to a previously imported fingerprint-named system certificate, uploading " +
@@ -122,6 +146,9 @@ var supportMatrix = []SupportRow{
 				"signed certificate is bound to the request under its fingerprint name with the target's roles",
 		},
 		KnownLimits: []string{
+			"Cisco documents no way to tell whether an ISE certificate's key is held in hardware, so trstctl cannot check it before it replaces the certificate",
+			"proven against a stand-in written from the field list of the vendor's SDK; no ISE has confirmed it",
+			"the legacy import of a target without node_hostname appears in no Cisco document and is not expected to work on a device; set node_hostname and certificate_roles",
 			"a target without node_hostname imports in place under the target name; its rollback and readback are " +
 				"refused as not configured rather than reported done",
 			"an ISE role belongs to one system certificate per node, so a deploy or rollback takes the role from the " +
@@ -132,8 +159,9 @@ var supportMatrix = []SupportRow{
 		},
 	},
 	{
-		Family:      "envoy",
-		APIContract: "Envoy SDS management HTTP resource (v3 Secret payload)",
+		Family:        "envoy",
+		ProvenAgainst: ProvenOnOwnContract,
+		APIContract:   "a trstctl HTTP contract for a secret-serving endpoint (v3 Secret payload); it is not an Envoy API",
 		ProvenOperations: []string{
 			"deploy: read the current SDS secret and push the desired v3 Secret only when it differs",
 			"compensation: re-push the previous SDS secret when an update fails after current-state read",
@@ -141,6 +169,7 @@ var supportMatrix = []SupportRow{
 				"same connector (targets with vantage network only)",
 		},
 		KnownLimits: []string{
+			"Envoy itself pulls secrets and takes no push: the endpoint at this address is a service you provide",
 			"the default target is a co-resident loopback SDS endpoint and executes on a host agent; a target " +
 				"that declares vantage network is driven by a network relay against a remote SDS endpoint",
 			"no rollback: SDS replaces the secret in place, so no predecessor object survives to re-bind",
@@ -149,12 +178,13 @@ var supportMatrix = []SupportRow{
 		},
 	},
 	{
-		Family:      "f5",
-		APIContract: "F5 BIG-IP iControl REST",
+		Family:        "f5",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "F5 BIG-IP iControl REST",
 		ProvenOperations: []string{
 			"deploy: upload, crypto-install, and bind to a Client SSL profile",
 			"rollback: re-bind the profile to a previously installed crypto object",
-			"readback: report the certificate the Client SSL profile is bound to",
+			"readback: report the selected Client SSL certificate. Deploy and rollback preserve the other slots and verify the complete binding list",
 			"HA-peer sync: deploy, rollback, and readback reach BOTH peers when a peer " +
 				"endpoint is configured — a pair whose certificate stores do not replicate " +
 				"is treated as one target, and a readback reports serving only when both " +
@@ -164,36 +194,49 @@ var supportMatrix = []SupportRow{
 				"profile bound to it with that key, and a rollback re-binds a predecessor with its own key",
 		},
 		KnownLimits: []string{
+			"the intermediates of each certificate are installed as their own object and set as the profile's chain; an operator's chain object is not deleted",
+			"uploaded files are removed from /var/config/rest/downloads after the install, also after a failure; an account that may not run rm overwrites them with one byte instead, and if both fail the deployment fails and names the rm command",
+			"a key that the BIG-IP holds in its FIPS card or a network HSM (securityType fips or nethsm) is never replaced: nothing is changed. Where the device does not tell, only an administrator's permission for the destination allows a software key",
+			"proven against a stand-in; no BIG-IP has confirmed it",
 			"an HA pair keeps control-plane keys: each BIG-IP keeps its own crypto objects, so each peer " +
 				"would generate a different key for one certificate",
 			"the HA peer shares the pair's synced admin credential; a pair with per-peer " +
 				"credentials is not modeled",
+			"a shared profile requires cert_key_chain_name. Use existing, uniquely named slots without protected keys or unsupported settings. Serialize profile edits when the device lacks conditional writes",
+			"configuration_save defaults to manual. exclusive_device requests a device-wide save and verifies each peer separately. Keep other writers out for the entire change",
 			"partition (folder) routing is not modeled beyond the default",
 		},
 	},
 	{
-		Family:      "fortigate",
-		APIContract: "FortiOS CMDB REST (vpn.certificate/local, system/global, vpn.ssl/settings)",
+		Family:        "fortigate",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "FortiOS REST (monitor vpn-certificate/local/import; CMDB vpn.certificate/local, system/global, vpn.ssl/settings)",
 		ProvenOperations: []string{
-			"deploy: upsert the local-certificate object carrying certificate and key; with bind_to " +
-				"(admin or ssl-vpn) the object is fingerprint-named and the admin-server-cert or " +
-				"SSL-VPN servercert setting is pointed at it",
+			"deploy: import the certificate and key as a new local certificate, or change an existing one " +
+				"in place; with bind_to (admin or ssl-vpn) the object is fingerprint-named and the " +
+				"admin-server-cert or SSL-VPN servercert setting is pointed at it",
 			"rollback: re-point the bound setting at a previously installed fingerprint-named " +
 				"local certificate (targets with bind_to only)",
 			"readback: report the local certificate the bound setting points at (targets with " +
 				"bind_to only)",
 		},
 		KnownLimits: []string{
+			"a certificate in certificate hsm-local is never replaced; a key that a TPM or a network HSM protects in any other way is not reported per certificate and is not seen",
+			"FortiOS saves a change made through the API unless cfg-save is set to manual or revert; on such a device, save it yourself",
+			"proven against a stand-in written from the FortiOS administration guide; no FortiGate has confirmed it, and the full API reference was not read",
+			"changing an existing certificate in place (a target without bind_to) is described by no page that was read; prefer bind_to",
+			"FortiWeb has another API and is not supported",
 			"a target without bind_to deploys in place under the target name, so no predecessor " +
 				"survives and its rollback is refused as not configured rather than reported done",
 			"FortiOS caps a local-certificate name at 35 characters; a fingerprint-named deploy " +
 				"needs a target name of 22 characters or fewer",
-			"VDOM routing is not modeled; the double serves the root VDOM",
+			"VDOM routing is not modeled; the certificate is made in the VDOM of the API user",
 		},
 	},
 	{
-		Family:      "gcp-certificate-manager",
-		APIContract: "Google Cloud Certificate Manager certificates and certificateMapEntries REST API",
+		Family:        "gcp-certificate-manager",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "Google Cloud Certificate Manager certificates and certificateMapEntries REST API",
 		ProvenOperations: []string{
 			"deploy: patch a self-managed certificate and private key with updateMask=self_managed; with " +
 				"certificate_map_entry the deploy instead creates a fingerprint-named certificate and points " +
@@ -203,8 +246,11 @@ var supportMatrix = []SupportRow{
 				"project no longer holds fails rather than reporting success",
 			"readback: report the certificate the map entry points at (targets with certificate_map_entry only)",
 			"completion: poll the returned long-running operation until it succeeds or reaches a bounded failure",
+			"authentication: renew access with the stored oauth_credentials_ref Google offline grant, or use bearer_token_ref",
 		},
 		KnownLimits: []string{
+			"a self-managed Google certificate is uploaded with its key and Google documents no hardware option, so there is nothing to check before an upload",
+			"automatic token renewal requires a Google OAuth client with offline access for the configured project and location. An external process must update bearer_token_ref",
 			"a target without certificate_map_entry patches the target-named certificate in place, so no " +
 				"predecessor survives and its rollback is refused as not configured",
 			"objects accumulate one certificate per deploy on a map-entry target and nothing prunes them",
@@ -214,19 +260,27 @@ var supportMatrix = []SupportRow{
 		},
 	},
 	{
-		Family:      "kemp",
-		APIContract: "Kemp LoadMaster RESTful API",
+		Family:        "kemp",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "Kemp LoadMaster API in JSON form (POST /accessv2 with an API key)",
 		ProvenOperations: []string{
-			"deploy: upload the certificate set and bind it to a virtual service",
-			"rollback: re-bind the virtual service to a previously installed certificate",
+			"deploy: upload the certificate and key, add missing intermediates, and put the certificate on " +
+				"the virtual service while keeping the other certificates of its list",
+			"rollback: put a previously installed certificate back on the virtual service",
+			"readback: report the certificate the virtual service holds",
 		},
 		KnownLimits: []string{
-			"certificate-set naming collisions across virtual services are not modeled",
+			"no LoadMaster document that could be read says where a certificate's key is held, so trstctl cannot check it before it replaces the certificate",
+			"a change made through the API is assumed to be kept over a restart and synchronized to the second unit of a pair; no page read says so",
+			"needs firmware 7.2.50 or later with the API interface and session management enabled; token_ref holds a LoadMaster API key",
+			"the target names the virtual service by index, address:port or nickname",
+			"proven against a stand-in written from the vendor's API reference; no LoadMaster has confirmed it",
 		},
 	},
 	{
-		Family:      "mysql",
-		APIContract: "host-local MySQL TLS files plus a fixed mysql-tls-reload action for ALTER INSTANCE RELOAD TLS",
+		Family:        "mysql",
+		ProvenAgainst: ProvenOnStock,
+		APIContract:   "host-local MySQL TLS files plus a fixed mysql-tls-reload action for ALTER INSTANCE RELOAD TLS",
 		ProvenOperations: []string{
 			"deploy: replace the configured certificate and key files and run the exact allowlisted reload",
 			"rollback: restore the encrypted predecessor bundle on the exact host agent, reload, and reverify",
@@ -238,22 +292,32 @@ var supportMatrix = []SupportRow{
 		},
 	},
 	{
-		Family:      "netscaler",
-		APIContract: "Citrix NetScaler NITRO REST",
+		Family:        "netscaler",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "Citrix NetScaler NITRO REST",
 		ProvenOperations: []string{
-			"deploy: upload, create the certkey, and bind it to the SSL virtual server",
-			"rollback: re-bind the virtual server to a previously created certkey",
+			"deploy: upload the certificate and key files, then update an existing SSL certkey to use them",
+			"rollback: point that certkey back to its predecessor files",
+			"readback: check the certificate file on the certkey and whether any SSL virtual server is bound to it",
 			"appliance key (key_generation=appliance): the NetScaler generates an ECDSA P-256 key file and a " +
 				"CSR named for the renewal job, the certkey binds the signed certificate to that key, and a " +
 				"rollback re-binds a predecessor with its own key file, which is never read",
 		},
 		KnownLimits: []string{
+			"a certkey that names a fipskey or an hsmkey is never given another key",
+			"each intermediate is added as a certkey named trstctl-ic-<fingerprint> and linked; a link an administrator made between two certkeys of their own stays",
+			"key_generation=appliance needs csr_country, csr_state and csr_organization, which the NetScaler requires in a request",
+			"the private key files stay in the appliance's SSL directory: the certkey uses the current one and rollback the earlier ones; take down a certificate to remove its files",
+			"proven against a stand-in written from the vendor's NITRO client library and documentation; no NetScaler has confirmed it",
+			"create the SSL certkey and bind it to the intended virtual server before deployment. A binding to any virtual server does not prove which listener serves the certificate",
+			"configuration_save defaults to manual. exclusive_device checks for pending changes, verifies the certkey files and saves only the current partition. A busy or unreadable configuration blocks the change",
 			"cluster and HA-pair propagation is not performed; one NSIP is addressed",
 		},
 	},
 	{
-		Family:      "paloalto",
-		APIContract: "PAN-OS XML API (certificate import, config set, partial commit)",
+		Family:        "paloalto",
+		ProvenAgainst: ProvenOnStandIn,
+		APIContract:   "PAN-OS XML API (certificate import, config set, partial commit)",
 		ProvenOperations: []string{
 			"deploy: import the certificate and the private key as separate calls, in order; with " +
 				"ssl_tls_profile the objects are fingerprint-named, the shared SSL/TLS service " +
@@ -261,7 +325,7 @@ var supportMatrix = []SupportRow{
 				"pushes only that administrator's changes",
 			"rollback: set the SSL/TLS service profile back to a previously imported " +
 				"fingerprint-named certificate and partial-commit it (targets with ssl_tls_profile only)",
-			"readback: report the certificate the SSL/TLS service profile is set to (targets with " +
+			"readback: check the active profile after the partial commit job succeeds (targets with " +
 				"ssl_tls_profile only)",
 			"appliance key (key_generation=appliance, targets with ssl_tls_profile): the firewall generates an " +
 				"ECDSA P-256 key and a CSR for an external authority in a certificate object named for the " +
@@ -270,18 +334,20 @@ var supportMatrix = []SupportRow{
 				"back to a predecessor's object after checking it holds that certificate",
 		},
 		KnownLimits: []string{
+			"a certificate object marked private-key-on-hsm is never replaced by an imported or generated key, in an ordered rollout or outside one; a destination without ssl_tls_profile is checked at delivery, not by the connection test",
 			"a target without ssl_tls_profile imports in place under the target name and issues no " +
 				"commit, leaving the candidate configuration to the operator's own commit policy; " +
 				"its rollback is refused as not configured rather than reported done",
-			"the partial commit is scoped to commit_admin; other administrators' staged changes " +
-				"are never pushed, and a profile outside the shared location is not modeled",
+			"configure a dedicated commit_admin. A partial commit can include other staged changes by the same administrator",
+			"the connector addresses a firewall directly and supports shared profiles. Panorama pushes are outside this contract",
 			"PAN-OS keeps no CSR once the certificate for it is imported, so an appliance-key renewal " +
 				"reclaimed after that import stops and says so instead of requesting a second signature",
 		},
 	},
 	{
-		Family:      "postgresql",
-		APIContract: "host-local PostgreSQL TLS files plus allowlisted pg_ctl reload",
+		Family:        "postgresql",
+		ProvenAgainst: ProvenOnStock,
+		APIContract:   "host-local PostgreSQL TLS files plus allowlisted pg_ctl reload",
 		ProvenOperations: []string{
 			"deploy: replace the configured certificate and key files and run the exact allowlisted reload",
 			"live reload: a bundled PostgreSQL server started with ssl=on serves the renewed certificate " +

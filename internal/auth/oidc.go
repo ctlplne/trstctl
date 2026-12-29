@@ -11,17 +11,19 @@ package auth
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
-
-	"trstctl.com/trstctl/internal/crypto/jose"
 )
 
 // Claims are the verified, relevant fields of an OIDC id_token.
 type Claims struct {
 	Subject string
 	SID     string
+	// Name is the person's display name as the provider gave it, or "".
+	Name string
 	// SAMLNameID and SAMLSessionIndex come only from a verified SAML assertion
 	// (A78): the NameID even when subject_attribute overrides Subject, and the
 	// AuthnStatement's SessionIndex, so sign-out can name the IdP session.
@@ -56,6 +58,10 @@ type Claims struct {
 	// it (A277): an OIDC id_token's auth_time, or the moment a directory
 	// password was verified. Zero when the sign-in path cannot say.
 	AuthTime int64
+	// GroupsPresent says the answer carried the groups claim at all.
+	GroupsPresent bool
+	// Hold is set when the source of this sign-in can be asked again.
+	Hold *ProviderHold
 }
 
 type idTokenClaims struct {
@@ -64,9 +70,12 @@ type idTokenClaims struct {
 	Sub   string `json:"sub"`
 	SID   string `json:"sid"`
 	Email string `json:"email"`
-	Nonce string `json:"nonce"`
-	Exp   int64  `json:"exp"`
-	Iat   int64  `json:"iat"`
+	Name  string `json:"name"`
+	// PreferredUsername names the person when the provider sends no name.
+	PreferredUsername string `json:"preferred_username"`
+	Nonce             string `json:"nonce"`
+	Exp               int64  `json:"exp"`
+	Iat               int64  `json:"iat"`
 	// Nbf/Jti are validated (GAP-002/003) when present; not surfaced in Claims.
 	Nbf int64  `json:"nbf"`
 	Jti string `json:"jti"`
@@ -75,11 +84,17 @@ type idTokenClaims struct {
 	AuthTime int64 `json:"auth_time"`
 }
 
+// TokenKeys verifies a compact JWS with an identity provider's signing keys and
+// returns its payload.
+type TokenKeys interface {
+	Verify(token string) ([]byte, error)
+}
+
 // OIDCVerifier verifies id_tokens from a configured provider.
 type OIDCVerifier struct {
 	Issuer   string
 	ClientID string
-	Keys     *jose.JWKSet
+	Keys     TokenKeys
 	Now      func() time.Time
 	// TenantClaim, when set, names the id_token claim whose value scopes the
 	// authenticated user to a tenant (e.g. "tenant", "org_id", "https://trstctl/tenant").
@@ -102,22 +117,64 @@ func (v OIDCVerifier) now() time.Time {
 // Verify checks an id_token's signature (against the provider JWKS) and its
 // issuer, audience, expiry, and nonce, returning the claims.
 func (v OIDCVerifier) Verify(rawIDToken, expectedNonce string) (Claims, error) {
+	c, payload, err := v.verified(rawIDToken)
+	if err != nil {
+		return Claims{}, err
+	}
+	// The nonce is mandatory: an empty expected nonce is a rejection, not a skip
+	// (closing the replay window). The token must carry a nonce that matches.
+	if expectedNonce == "" {
+		return Claims{}, fmt.Errorf("auth: id_token verification requires a nonce")
+	}
+	if c.Nonce != expectedNonce {
+		return Claims{}, fmt.Errorf("auth: id_token nonce mismatch")
+	}
+	return v.claims(c, payload)
+}
+
+// VerifyRefreshed checks an id_token that a refresh returned. It carries no
+// nonce of a sign-in (OpenID Connect Core 12.2); everything else must hold.
+func (v OIDCVerifier) VerifyRefreshed(rawIDToken string) (Claims, error) {
+	c, payload, err := v.verified(rawIDToken)
+	if err != nil {
+		return Claims{}, err
+	}
+	return v.claims(c, payload)
+}
+
+// UserinfoClaims reads the answer of a userinfo endpoint. It is not signed: its
+// authority is the https connection to the address the provider publishes.
+func (v OIDCVerifier) UserinfoClaims(body io.Reader) (Claims, error) {
+	payload, err := io.ReadAll(body)
+	if err != nil {
+		return Claims{}, fmt.Errorf("auth: userinfo answer: %w", err)
+	}
+	var c idTokenClaims
+	if err := json.Unmarshal(payload, &c); err != nil || c.Sub == "" {
+		return Claims{}, fmt.Errorf("auth: userinfo answer names no subject")
+	}
+	c.Iss = v.Issuer
+	return v.claims(c, payload)
+}
+
+// verified checks everything about an id_token but its nonce.
+func (v OIDCVerifier) verified(rawIDToken string) (idTokenClaims, []byte, error) {
 	payload, err := v.Keys.Verify(rawIDToken)
 	if err != nil {
-		return Claims{}, fmt.Errorf("auth: id_token signature: %w", err)
+		return idTokenClaims{}, nil, fmt.Errorf("auth: id_token signature: %w", err)
 	}
 	var c idTokenClaims
 	if err := json.Unmarshal(payload, &c); err != nil {
-		return Claims{}, fmt.Errorf("auth: id_token claims: %w", err)
+		return idTokenClaims{}, nil, fmt.Errorf("auth: id_token claims: %w", err)
 	}
 	if c.Iss != v.Issuer {
-		return Claims{}, fmt.Errorf("auth: id_token issuer %q is not %q", c.Iss, v.Issuer)
+		return idTokenClaims{}, nil, fmt.Errorf("auth: id_token issuer %q is not %q", c.Iss, v.Issuer)
 	}
 	if c.Sub == "" {
-		return Claims{}, fmt.Errorf("auth: id_token missing subject")
+		return idTokenClaims{}, nil, fmt.Errorf("auth: id_token missing subject")
 	}
 	if !audienceMatches(c.Aud, v.ClientID) {
-		return Claims{}, fmt.Errorf("auth: id_token audience does not include %q", v.ClientID)
+		return idTokenClaims{}, nil, fmt.Errorf("auth: id_token audience does not include %q", v.ClientID)
 	}
 	now := v.now().Unix()
 	// Temporal validity (GAP-002/003), with a small clock-skew leeway so a benign
@@ -129,38 +186,34 @@ func (v OIDCVerifier) Verify(rawIDToken, expectedNonce string) (Claims, error) {
 	//     "later than now+leeway" indicates a forged/мis-clocked issuer).
 	const leeway = 60 // seconds
 	if c.Exp == 0 {
-		return Claims{}, fmt.Errorf("auth: id_token missing exp")
+		return idTokenClaims{}, nil, fmt.Errorf("auth: id_token missing exp")
 	}
 	if c.Exp+leeway <= now {
-		return Claims{}, fmt.Errorf("auth: id_token has expired")
+		return idTokenClaims{}, nil, fmt.Errorf("auth: id_token has expired")
 	}
 	if c.Nbf != 0 && now+leeway < c.Nbf {
-		return Claims{}, fmt.Errorf("auth: id_token is not yet valid (nbf)")
+		return idTokenClaims{}, nil, fmt.Errorf("auth: id_token is not yet valid (nbf)")
 	}
 	if c.Iat == 0 {
-		return Claims{}, fmt.Errorf("auth: id_token missing iat")
+		return idTokenClaims{}, nil, fmt.Errorf("auth: id_token missing iat")
 	}
 	if c.Iat > now+leeway {
-		return Claims{}, fmt.Errorf("auth: id_token issued in the future (iat)")
+		return idTokenClaims{}, nil, fmt.Errorf("auth: id_token issued in the future (iat)")
 	}
 	// A277: an authentication time in the future is a forged or mis-clocked
 	// token, never a fresh sign-in.
 	if c.AuthTime > now+leeway {
-		return Claims{}, fmt.Errorf("auth: id_token authenticated in the future (auth_time)")
+		return idTokenClaims{}, nil, fmt.Errorf("auth: id_token authenticated in the future (auth_time)")
 	}
-	// The nonce is mandatory: an empty expected nonce is a rejection, not a skip
-	// (closing the replay window). The token must carry a nonce that matches.
-	if expectedNonce == "" {
-		return Claims{}, fmt.Errorf("auth: id_token verification requires a nonce")
-	}
-	if c.Nonce != expectedNonce {
-		return Claims{}, fmt.Errorf("auth: id_token nonce mismatch")
-	}
+	return c, payload, nil
+}
+
+func (v OIDCVerifier) claims(c idTokenClaims, payload []byte) (Claims, error) {
 	if ReservedSubject(c.Sub) {
 		return Claims{}, ErrReservedSubject
 	}
 	out := Claims{
-		Subject: c.Sub, SID: c.SID, Email: c.Email, Issuer: c.Iss, Audience: v.ClientID, Method: "oidc",
+		Subject: c.Sub, SID: c.SID, Email: c.Email, Name: displayName(c.Name, c.PreferredUsername), Issuer: c.Iss, Audience: v.ClientID, Method: "oidc",
 		Nonce: c.Nonce, ExpiresAt: c.Exp, IssuedAt: c.Iat, AuthTime: c.AuthTime,
 	}
 	// Per-user → tenant mapping inputs (TENANT-004): extract the configured tenant /
@@ -175,6 +228,7 @@ func (v OIDCVerifier) Verify(rawIDToken, expectedNonce string) (Claims, error) {
 			out.Tenant = stringClaim(raw[v.TenantClaim])
 		}
 		if v.GroupsClaim != "" {
+			_, out.GroupsPresent = raw[v.GroupsClaim]
 			out.Groups = stringsClaim(raw[v.GroupsClaim])
 		}
 	}
@@ -226,14 +280,21 @@ func audienceMatches(aud any, clientID string) bool {
 
 // AuthCodeURL builds an OIDC authorization-code request URL for redirecting the
 // user agent to the provider. PKCE-S256 is mandatory: callers must provide the
-// S256 challenge derived from a verifier stored in the pre-login state.
-func AuthCodeURL(authEndpoint, clientID, redirectURI, state, nonce, pkceChallenge string) (string, error) {
+// S256 challenge derived from a verifier stored in the pre-login state. Some providers put
+// a claim into the token only for a scope of its own, which moreScopes asks for.
+func AuthCodeURL(authEndpoint, clientID, redirectURI, state, nonce, pkceChallenge string, moreScopes ...string) (string, error) {
 	if pkceChallenge == "" {
 		return "", fmt.Errorf("auth: PKCE S256 code_challenge is required")
 	}
+	scopes := []string{"openid", "email", "profile"}
+	for _, scope := range moreScopes {
+		if !slices.Contains(scopes, scope) {
+			scopes = append(scopes, scope)
+		}
+	}
 	q := url.Values{}
 	q.Set("response_type", "code")
-	q.Set("scope", "openid email profile")
+	q.Set("scope", strings.Join(scopes, " "))
 	q.Set("client_id", clientID)
 	q.Set("redirect_uri", redirectURI)
 	q.Set("state", state)
@@ -247,8 +308,8 @@ func AuthCodeURL(authEndpoint, clientID, redirectURI, state, nonce, pkceChalleng
 // prompt=login and max_age=0 ask the provider to authenticate the person
 // again rather than reuse its session, and a provider asked for max_age MUST
 // return auth_time, which the callback then checks.
-func ReauthenticationCodeURL(authEndpoint, clientID, redirectURI, state, nonce, pkceChallenge string) (string, error) {
-	u, err := AuthCodeURL(authEndpoint, clientID, redirectURI, state, nonce, pkceChallenge)
+func ReauthenticationCodeURL(authEndpoint, clientID, redirectURI, state, nonce, pkceChallenge string, moreScopes ...string) (string, error) {
+	u, err := AuthCodeURL(authEndpoint, clientID, redirectURI, state, nonce, pkceChallenge, moreScopes...)
 	if err != nil {
 		return "", err
 	}
@@ -267,4 +328,11 @@ var ErrReservedSubject = fmt.Errorf("auth: subject starts with the reserved %q p
 // system-actor namespace.
 func ReservedSubject(subject string) bool {
 	return strings.HasPrefix(strings.TrimSpace(subject), ReservedSubjectPrefix)
+}
+
+func displayName(name, preferred string) string {
+	if name != "" {
+		return name
+	}
+	return preferred
 }

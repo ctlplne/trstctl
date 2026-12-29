@@ -53,6 +53,24 @@ func (s *servedCodeSigningService) KeyCertificate(ctx context.Context, tenantID,
 	return describeCodeSigningChain(keyID, signer, chain, "configured", "", nil)
 }
 
+// keyLeaf is the certificate that names the key, the attached one or else the configured one,
+// or nothing. It asks neither the signer nor a provider for the key.
+func (s *servedCodeSigningService) keyLeaf(ctx context.Context, tenantID, keyID string) ([]byte, error) {
+	if s.store != nil {
+		attached, err := s.store.GetCodeSigningKeyCertificate(ctx, tenantID, keyID)
+		if err == nil && len(attached.ChainDER) > 0 {
+			return attached.ChainDER[0], nil
+		}
+		if err != nil && !store.IsNotFound(err) {
+			return nil, err
+		}
+	}
+	if chain := s.cfg.KeyCertificates[codeSigningKeyIdentity(tenantID, keyID)]; len(chain) > 0 {
+		return chain[0], nil
+	}
+	return nil, nil
+}
+
 func describeCodeSigningChain(keyID string, signer crypto.DigestSigner, chain [][]byte, source, attachedBy string, attachedAt *time.Time) (api.CodeSigningKeyCertificate, error) {
 	leaf, err := certinfo.Inspect(chain[0])
 	if err != nil {
@@ -79,12 +97,26 @@ const maxCodeSigningChainCertificates = 10
 // as codesign.certificate_attached and read from the next request on. The
 // idempotency key names the attachment, so a retried request records it once.
 func (s *servedCodeSigningService) AttachKeyCertificate(ctx context.Context, tenantID, principal, keyID, chainPEM, idempotencyKey string) (api.CodeSigningKeyCertificate, error) {
+	return s.attachKeyCertificate(ctx, tenantID, principal, keyID, chainPEM, idempotencyKey, false)
+}
+
+// attachKeyCertificate attaches the chain. approvedAlready says that an approval of a larger
+// command, which names the attachment, already covers it.
+func (s *servedCodeSigningService) attachKeyCertificate(ctx context.Context, tenantID, principal, keyID, chainPEM, idempotencyKey string, approvedAlready bool) (api.CodeSigningKeyCertificate, error) {
 	signer, err := s.codeSigningKey(tenantID, keyID)
 	if err != nil {
 		return api.CodeSigningKeyCertificate{}, err
 	}
 	if s.store == nil || s.log == nil {
 		return api.CodeSigningKeyCertificate{}, errors.New("codesign: attaching a chain needs the store and the event log")
+	}
+	compromised, err := s.compromisedKey(ctx, tenantID, keyID)
+	if err != nil {
+		return api.CodeSigningKeyCertificate{}, err
+	}
+	if compromised {
+		return api.CodeSigningKeyCertificate{}, fmt.Errorf("%w: key %s is recorded as stolen or exposed; move to a new key with code-signing keys exchange",
+			api.ErrCodeSigningChainInvalid, keyID)
 	}
 	chain, err := loadCodeSigningKeyChain([]byte(chainPEM), signer)
 	if err != nil {
@@ -105,12 +137,16 @@ func (s *servedCodeSigningService) AttachKeyCertificate(ctx context.Context, ten
 	}
 	fingerprint := strings.ToLower(leaf.SHA256Fingerprint)
 	attachment := codeSigningOperationID(tenantID, "certificate:"+keyID+":"+idempotencyKey)
-	approval, done, err := s.authorizeKeyAdmin(ctx, tenantID, principal, keyID, idempotencyKey,
-		projections.CodeSigningKeyActionAttach, projections.EventCodeSigningCertificateAttached, attachment,
-		"attach a certificate chain to code-signing key "+keyID,
-		[]string{"leaf-sha256:" + fingerprint, "chain-sha256:" + crypto.SHA256Hex([]byte(chainPEM))})
-	if err != nil {
-		return api.CodeSigningKeyCertificate{}, err
+	var approval *store.OperationApprovalUse
+	done := false
+	if !approvedAlready {
+		approval, done, err = s.authorizeKeyAdmin(ctx, tenantID, principal, keyID, idempotencyKey,
+			projections.CodeSigningKeyActionAttach, projections.EventCodeSigningCertificateAttached, attachment,
+			"attach a certificate chain to code-signing key "+keyID,
+			[]string{"leaf-sha256:" + fingerprint, "chain-sha256:" + crypto.SHA256Hex([]byte(chainPEM))})
+		if err != nil {
+			return api.CodeSigningKeyCertificate{}, err
+		}
 	}
 	if !done {
 		if err := s.appendKeyAdminEvent(ctx, tenantID, projections.EventCodeSigningCertificateAttached, attachment, approval != nil,
@@ -211,11 +247,14 @@ func (s *servedCodeSigningService) authorizeKeyAdmin(ctx context.Context, tenant
 				return nil, true, nil
 			}
 		}
+		if authority.Disposition == api.ApprovalDispositionDenied {
+			return nil, false, codeSigningApprovalDenied(authority, why)
+		}
 		if why == "" {
 			why = "this exact code-signing key change awaits a second member's approval"
 		}
-		return nil, false, fmt.Errorf("codesign: approval_required:%s request_id=%s intent_digest=%s: %s",
-			resourceID, authority.RequestID, authority.IntentDigest, why)
+		return nil, false, &api.ApprovalRequiredError{Resource: resourceID, RequestID: authority.RequestID,
+			IntentDigest: authority.IntentDigest, Reason: why, Disposition: authority.Disposition, Withdrawn: authority.Withdrawn}
 	}
 	return &store.OperationApprovalUse{
 		RequestID: authority.RequestID, IntentDigest: authority.IntentDigest,
@@ -245,7 +284,7 @@ func (s *servedCodeSigningService) appendKeyAdminEvent(ctx context.Context, tena
 	if err != nil {
 		return err
 	}
-	return projections.New(s.store).Apply(ctx, event)
+	return s.projector().Apply(ctx, event)
 }
 
 // checkCodeSigningIssuerPins holds an attached chain to the key's issuer
@@ -273,6 +312,10 @@ func checkCodeSigningIssuerPins(chain [][]byte, pins []string) error {
 func (s *servedCodeSigningService) KeyCSR(ctx context.Context, tenantID, principal, keyID string, req api.CodeSigningKeyCSRRequest, idempotencyKey string) ([]byte, error) {
 	signer, err := s.codeSigningKey(tenantID, keyID)
 	if err != nil {
+		return nil, err
+	}
+	// A closed key signs nothing, a certificate request included.
+	if err := s.refuseClosedKey(ctx, tenantID, keyID); err != nil {
 		return nil, err
 	}
 	// C0374: under dual control one approval covers one request for one

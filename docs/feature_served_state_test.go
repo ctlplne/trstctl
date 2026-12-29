@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"trstctl.com/trstctl/internal/secretsync"
+	"trstctl.com/trstctl/internal/testutil/repotree"
 )
 
 type featureMapLedger struct {
@@ -113,7 +114,7 @@ func TestFeatureServedStateClassifiesRuntimeConditionsAndResiduals(t *testing.T)
 		"F3":  "conditional", // agent_channel.enabled gates the actual agent transport
 		"F4":  "served",      // built-in and external CA issuance and the Kubernetes posture routes are all census-proven
 		"F5":  "conditional", // protocols.acme.enabled
-		"F7":  "conditional", // all 24 native connectors are assembled when their immutable targets are configured
+		"F7":  "conditional", // all 25 native connectors are assembled when their immutable targets are configured
 		"F13": "conditional", // browser SSO needs operator IdP configuration
 		"F16": "partial",     // classical agility is served; PQC residual remains
 		"F22": "conditional", // protocols.est.enabled
@@ -134,7 +135,7 @@ func TestFeatureServedStateClassifiesRuntimeConditionsAndResiduals(t *testing.T)
 		"F54": "conditional", // agent_channel.enabled gates embedded-client renewal
 		"F55": "conditional", // protocols.cmp.enabled
 		"F56": "conditional", // live MDM enrollment depends on configured SCEP
-		"F57": "partial",     // licensed PQC spine exists; end-to-end residuals remain
+		"F57": "partial",     // PQC spine exists; end-to-end residuals remain
 		"F58": "conditional", // secrets.enable_api
 		"F60": "conditional", // secrets.enable_api
 		"F62": "conditional", // Enterprise governance/evidence-pack license
@@ -232,8 +233,8 @@ func TestReadmeCapabilityInventoryCountsMatchCode(t *testing.T) {
 			connectors++
 		}
 	}
-	if connectors != 24 {
-		t.Fatalf("connector package inventory=%d, want 24", connectors)
+	if connectors != 25 {
+		t.Fatalf("connector package inventory=%d, want 25", connectors)
 	}
 
 	dynamicSource := read(t, "../internal/dynsecret/providers.go")
@@ -246,20 +247,23 @@ func TestReadmeCapabilityInventoryCountsMatchCode(t *testing.T) {
 		t.Fatalf("secret-sync provider catalog inventory=%d, want 47", got)
 	}
 
-	kmsEntries, err := os.ReadDir(filepath.FromSlash("../internal/kms"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	// Shared client plumbing (kmsconn) and the signer key store's wrap adapter
-	// (wrapadapter) sit beside the backends but are not backends.
+	// (wrapadapter) sit beside the backends but are not backends. The HSM and
+	// cloud KMS backends live under ee/; the TPM stays in the core.
 	notBackends := map[string]bool{"kmsconn": true, "wrapadapter": true}
 	kms := 0
-	for _, entry := range kmsEntries {
-		if entry.IsDir() && !notBackends[entry.Name()] {
-			kms++
+	for _, dir := range repotree.Trees(t, "../internal/kms", "../ee/kms") {
+		kmsEntries, err := os.ReadDir(filepath.FromSlash(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range kmsEntries {
+			if entry.IsDir() && !notBackends[entry.Name()] {
+				kms++
+			}
 		}
 	}
-	if kms != 6 {
+	if repotree.HasPaidCode(t) && kms != 6 {
 		t.Fatalf("HSM/KMS package inventory=%d, want 6", kms)
 	}
 }

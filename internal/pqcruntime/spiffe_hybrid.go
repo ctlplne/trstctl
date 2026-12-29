@@ -18,16 +18,19 @@ const SPIFFEHybridMLDSAHint = "trstctl-hybrid-ml-dsa-65"
 type spiffeHybridIssuer struct {
 	caCertDER []byte
 	caSigner  boundarycrypto.DigestSigner
+	// status are the addresses of the list and the responder that the CA's
+	// certificates name, so that the second certificate can be revoked too.
+	status boundarycrypto.RevocationPointers
 }
 
 // NewSPIFFEHybridSVIDIssuer is the tagged-attach factory for the second half of
 // a hybrid Workload API response. Core sees only the feature-neutral
 // AdditionalX509SVIDIssuer interface.
-func NewSPIFFEHybridSVIDIssuer(caCertDER []byte, caSigner boundarycrypto.DigestSigner) (spiffe.AdditionalX509SVIDIssuer, error) {
+func NewSPIFFEHybridSVIDIssuer(caCertDER []byte, caSigner boundarycrypto.DigestSigner, status boundarycrypto.RevocationPointers) (spiffe.AdditionalX509SVIDIssuer, error) {
 	if len(caCertDER) == 0 || caSigner == nil {
 		return nil, errors.New("pqcruntime: SPIFFE hybrid issuer requires signer-backed CA")
 	}
-	return &spiffeHybridIssuer{caCertDER: append([]byte(nil), caCertDER...), caSigner: caSigner}, nil
+	return &spiffeHybridIssuer{caCertDER: append([]byte(nil), caCertDER...), caSigner: caSigner, status: status}, nil
 }
 
 func (s *spiffeHybridIssuer) IssueAdditionalX509SVID(_ context.Context, spiffeID string, expiresAt time.Time) (spiffe.AdditionalX509SVID, error) {
@@ -60,7 +63,9 @@ func (s *spiffeHybridIssuer) IssueAdditionalX509SVID(_ context.Context, spiffeID
 		},
 		SubjectPublicKeyInfoDER: spki,
 		SignatureOnly:           true,
-	}, ttl, boundarycrypto.LeafProfile{AllowedExtKeyUsage: []string{"serverAuth", "clientAuth"}})
+	}, ttl, boundarycrypto.LeafProfile{AllowedExtKeyUsage: []string{"serverAuth", "clientAuth"},
+		CRLDistributionPoints: s.status.CRLDistributionPoints, OCSPServers: s.status.OCSPServers,
+		IssuingCertificateURL: s.status.IssuingCertificateURL})
 	if err != nil {
 		return spiffe.AdditionalX509SVID{}, err
 	}

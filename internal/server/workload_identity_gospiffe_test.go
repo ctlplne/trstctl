@@ -136,7 +136,7 @@ func TestServedWorkloadIdentitiesVerifyWithStockSPIFFE(t *testing.T) {
 			request["method"] = method
 			request["payload_base64"] = base64.StdEncoding.EncodeToString([]byte(proof))
 			subject = githubSubject
-			path = "trstctl-hex-7265706f3a6f7267/trstctl-hex-70726f6a6563743a7265663a72656673/heads/main"
+			path = "esc.repo_3aorg/esc.project_3aref_3arefs/heads/main"
 		}
 		for _, surface := range []string{"broker", "attested"} {
 			route, namespace := "/api/v1/broker/agent-identities", "/broker/agent/agent-7/"
@@ -144,6 +144,13 @@ func TestServedWorkloadIdentitiesVerifyWithStockSPIFFE(t *testing.T) {
 				route, namespace = "/api/v1/workloads/attested-issuance", "/attested/"
 				delete(request, "agent_id")
 				delete(request, "scopes")
+			} else if method == "github_oidc" {
+				// The ID belongs to the Kubernetes workload until it is released.
+				admin := seedScopedTokenSubject(t, h.store, h.tenant, "agent-admin", "access:write", "certs:revoke")
+				if status, raw := secretsReqKey(t, h, http.MethodPost, "/api/v1/broker/agents/agent-7/release", admin,
+					"stock-identity-release", map[string]any{"reason": "affiliationChanged"}); status != http.StatusOK {
+					t.Fatalf("release the agent ID: HTTP %d %s", status, raw)
+				}
 			}
 			status, raw := secretsReqKey(t, h, http.MethodPost, route, owner, "stock-identity-"+surface+"-"+method, request)
 			var response struct {

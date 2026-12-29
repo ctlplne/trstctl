@@ -5,11 +5,13 @@ package auditcompliance_test
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/ee/provider"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/eventstest/serving"
@@ -18,7 +20,8 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
-var auditDatabases serving.Databases
+// The Provider plane's tables are here too: its projection starts over with the read model.
+var auditDatabases = serving.Databases{ExtraMigrations: []fs.FS{provider.MigrationsFS()}}
 
 func TestMain(m *testing.M) { os.Exit(auditDatabases.Run(m)) }
 

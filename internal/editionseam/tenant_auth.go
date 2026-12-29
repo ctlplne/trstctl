@@ -8,12 +8,14 @@ import (
 	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/auth"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/store"
 )
 
 // TenantAuthFactory is attached once by the commercial composition root. OIDC,
 // session persistence and HTTP authentication hooks remain core-owned.
 type TenantAuthFactory func(TenantAuthDeps) (TenantAuthConfig, error)
 type TenantAuthDeps struct {
+	Store            *store.Store
 	SAML             config.SAML
 	LDAP             config.LDAP
 	Kerberos         config.Kerberos
@@ -29,11 +31,10 @@ type TenantAuthDeps struct {
 	SAMLEncryptionKeyPKCS8 []byte
 }
 type TenantAuthConfig struct {
-	SAML     *api.AuthConfig
-	LDAP     *api.AuthConfig
-	Kerberos *api.AuthConfig
-	NTLM     *api.AuthConfig
-	SCIM     *api.SCIMConfig
+	// Ways are the added sign-in ways, in the order their settings win when
+	// several share a session: SAML, LDAP, Kerberos, NTLM.
+	Ways []api.SignInWay
+	SCIM *api.SCIMConfig
 	// LDAPWriteback attaches LDAP directory writeback (A83); nil when off.
 	LDAPWriteback *api.LDAPWritebackConfig
 }

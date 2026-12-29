@@ -7,11 +7,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/api"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/license/licensetest"
 )
@@ -38,17 +41,18 @@ func TestServedEnterpriseSupportCAPMODEL04EndToEnd(t *testing.T) {
 	}
 	if !communityStatus.Served || communityStatus.Capability != "CAP-MODEL-04" ||
 		communityStatus.Tier != string(license.TierCommunity) || communityStatus.SupportMode != string(license.ModeOff) ||
-		len(communityStatus.SupportTiers) != 2 {
+		len(communityStatus.SupportTiers) != 0 {
 		t.Fatalf("community enterprise support status = %+v", communityStatus)
 	}
-	for _, tier := range communityStatus.SupportTiers {
-		if tier.LicenseMode != string(license.ModeOff) {
-			t.Fatalf("community support tier %s license_mode = %q, want off", tier.ID, tier.LicenseMode)
-		}
+	if !strings.Contains(string(body), api.EnterpriseSupportUnlicensed) {
+		t.Fatalf("community support posture does not say that contracted support needs a license: %s", body)
 	}
 
 	enterprise := newOperatingServedHarness(t, config.Protocols{}, func(d *Deps) {
 		d.License = testEnterpriseSupportLicenseManager(t)
+		d.LicensedAPIOptionsFactory = func(editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			return []api.Option{api.WithEnterpriseSupportCatalog(stubSupportCatalog)}, nil
+		}
 	})
 	enterpriseToken := seedScopedToken(t, enterprise.store, enterprise.tenant, "access:read")
 	status, body = doBearer(t, enterprise.ts, http.MethodGet, "/api/v1/support/enterprise", enterpriseToken, "", nil)
@@ -100,79 +104,20 @@ func TestServedEnterpriseSupportCAPMODEL04EndToEnd(t *testing.T) {
 	if served.ContractBoundary == "" || len(served.EvidenceRefs) < 4 {
 		t.Fatalf("enterprise support contract/evidence missing: %+v", served)
 	}
-	assertEnterpriseSupportTier(t, served.SupportTiers, "business-hours")
-	assertEnterpriseSupportTier(t, served.SupportTiers, "24x7-production")
-	assertEnterpriseSLATarget(t, served.SLATargets, "P1")
-	assertEnterpriseSLATarget(t, served.SLATargets, "P2")
-	assertEnterpriseSLATarget(t, served.SLATargets, "P3")
-	assertProfessionalService(t, served.ProfessionalServices, "deployment-architecture")
-	assertProfessionalService(t, served.ProfessionalServices, "migration-readiness")
-	assertProfessionalService(t, served.ProfessionalServices, "incident-retainer")
+	// The catalog's content is checked beside it; here, that core serves what
+	// the license attached, under the license's mode.
+	if len(served.SupportTiers) != 1 || served.SupportTiers[0].ID != "stub" || served.SupportTiers[0].LicenseMode != string(license.ModeEnabled) ||
+		len(served.SLATargets) != 1 || len(served.ProfessionalServices) != 1 {
+		t.Fatalf("attached support catalog not served: %+v", served)
+	}
 }
 
-func assertEnterpriseSupportTier(t *testing.T, tiers []struct {
-	ID                 string `json:"id"`
-	Name               string `json:"name"`
-	Coverage           string `json:"coverage"`
-	InitialResponseSLA string `json:"initial_response_sla"`
-	UpdateCadenceSLA   string `json:"update_cadence_sla"`
-	Escalation         string `json:"escalation"`
-	LicenseMode        string `json:"license_mode"`
-	ContractBoundary   string `json:"contract_boundary"`
-}, id string) {
-	t.Helper()
-	for _, tier := range tiers {
-		if tier.ID != id {
-			continue
-		}
-		if tier.Name == "" || tier.Coverage == "" || tier.InitialResponseSLA == "" || tier.UpdateCadenceSLA == "" ||
-			tier.Escalation == "" || tier.LicenseMode != string(license.ModeEnabled) || tier.ContractBoundary == "" {
-			t.Fatalf("support tier %s incomplete: %+v", id, tier)
-		}
-		return
+func stubSupportCatalog(mode license.Mode) api.EnterpriseSupportCatalog {
+	return api.EnterpriseSupportCatalog{
+		Tiers:                []api.EnterpriseSupportTier{{ID: "stub", LicenseMode: mode}},
+		SLATargets:           []api.EnterpriseSupportSLATarget{{Severity: "P1"}},
+		ProfessionalServices: []api.EnterpriseProfessionalService{{ID: "stub"}},
 	}
-	t.Fatalf("support tier %s missing from %+v", id, tiers)
-}
-
-func assertEnterpriseSLATarget(t *testing.T, targets []struct {
-	Severity           string `json:"severity"`
-	AppliesTo          string `json:"applies_to"`
-	InitialResponseSLA string `json:"initial_response_sla"`
-	UpdateCadenceSLA   string `json:"update_cadence_sla"`
-	TargetRestore      string `json:"target_restore"`
-	Escalation         string `json:"escalation"`
-}, severity string) {
-	t.Helper()
-	for _, target := range targets {
-		if target.Severity != severity {
-			continue
-		}
-		if target.AppliesTo == "" || target.InitialResponseSLA == "" || target.UpdateCadenceSLA == "" ||
-			target.TargetRestore == "" || target.Escalation == "" {
-			t.Fatalf("SLA target %s incomplete: %+v", severity, target)
-		}
-		return
-	}
-	t.Fatalf("SLA target %s missing from %+v", severity, targets)
-}
-
-func assertProfessionalService(t *testing.T, services []struct {
-	ID              string   `json:"id"`
-	Name            string   `json:"name"`
-	EngagementModel string   `json:"engagement_model"`
-	Deliverables    []string `json:"deliverables"`
-}, id string) {
-	t.Helper()
-	for _, service := range services {
-		if service.ID != id {
-			continue
-		}
-		if service.Name == "" || service.EngagementModel == "" || len(service.Deliverables) < 3 {
-			t.Fatalf("professional service %s incomplete: %+v", id, service)
-		}
-		return
-	}
-	t.Fatalf("professional service %s missing from %+v", id, services)
 }
 
 func testEnterpriseSupportLicenseManager(t *testing.T) *license.Manager {

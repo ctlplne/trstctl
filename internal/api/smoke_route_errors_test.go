@@ -111,10 +111,16 @@ func TestWriteErrorAnswersForeignKeyViolationAsConflict(t *testing.T) {
 }
 
 func TestDeleteOwnerWithIdentitiesIsAConflictThatCounts(t *testing.T) {
-	err := deleteOwnerError(&orchestrator.OwnerHasIdentitiesError{Identities: 3})
+	err := deleteOwnerError(&orchestrator.OwnerHasIdentitiesError{Identities: 5, Open: 3})
 	code, p, body := smokeWriteError(t, err)
 	if code != http.StatusConflict || p.Code != "owner_has_identities" || !strings.Contains(p.Detail, "owns 3 identities") {
 		t.Fatalf("owner with identities = %d %s", code, body)
+	}
+	// Retiring the identities does not free the owner, so the answer must not advise it.
+	code, p, body = smokeWriteError(t, deleteOwnerError(&orchestrator.OwnerHasIdentitiesError{Identities: 1}))
+	if code != http.StatusConflict || p.Code != "owner_has_identities" || !strings.Contains(p.Detail, "history of 1 closed identity") ||
+		!strings.Contains(body, `"open_identities":0`) {
+		t.Fatalf("owner with closed identities only = %d %s", code, body)
 	}
 	if got := deleteOwnerError(pgx.ErrNoRows); !errors.Is(got, pgx.ErrNoRows) {
 		t.Fatalf("an unrelated error was rewritten: %v", got)

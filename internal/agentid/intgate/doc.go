@@ -8,7 +8,7 @@
 // code, test files, test helpers, and test-only build tags do not satisfy it.
 // Seam checks require those caller chains to start at the unconditional
 // cmd/trstctl/attach_families.go or cmd/trstctl-signer/attach_families.go assembly.
-// These are ordinary package tests; no commercial license gate attaches AGID.
+// These are ordinary package tests.
 //
 // The optional strong check constructs a whole-program RTA graph from the binary
 // main functions. Run it with:

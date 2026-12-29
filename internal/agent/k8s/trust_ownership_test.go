@@ -160,7 +160,7 @@ func TestSecretOperationsRejectInvalidCoordinatesBeforeRequest(t *testing.T) {
 		installErr := dst.Install(t.Context(), credential)
 		_, readErr := dst.InstallAndRead(t.Context(), credential)
 		_, statusErr := dst.Status(t.Context())
-		_, nativeErr := controller.secretPresent(t.Context(), coords[0], coords[1])
+		_, _, nativeErr := controller.secretLeaf(t.Context(), coords[0], coords[1])
 		if installErr == nil || readErr == nil || statusErr == nil || nativeErr == nil || requests.Load() != 0 {
 			t.Errorf("invalid coordinates issued %d requests, errors = [%v, %v, %v, %v]", requests.Load(), installErr, readErr, statusErr, nativeErr)
 		}

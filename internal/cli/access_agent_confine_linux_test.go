@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// A257-L2 Done-when (Linux): trstctl access agent --confine-network runs the
+// A257-L2 Done-when (Linux): trstctl-cli access agent --confine-network runs the
 // command in a network of its own. Its first account's address is
 // 127.0.0.1:30001, which it can open (the helper carries it to the launcher's
 // tunnel); the host's own address is unreachable from it; it holds no

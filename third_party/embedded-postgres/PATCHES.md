@@ -36,6 +36,11 @@ Version/digest cache identity and verified publication prevent stale extracted
 binaries from being accepted on a later start. Existing data and legacy caches
 are preserved. Failure cleanup removes only resources created by this path.
 
+Standalone upgrade checks set `OfflineArchiveSources` on the verified
+database. Only a missing cache entry permits consulting those local files.
+Acquisition and startup both verify the digest and refuse network fallback,
+even if the cached archive disappears between those operations.
+
 The macOS Intel and Apple silicon 16.16.0 JARs wrap the same universal archive
 with an 8 MiB XZ dictionary. The server and verified loader share a platform
 check. Apple silicon builds with cgo stream this archive through Apple's
@@ -68,3 +73,20 @@ and Maven Central has answered 404 for one and 200 minutes later. Other statuses
 oversized responses and transport errors (a refused or unreachable network) fail at
 once, so an offline host still fails fast. Many hosts starting together, such as a CI run's parallel
 jobs, otherwise turned one rate-limited response from the mirror into a failed start.
+
+New clusters default to `--locale=C --encoding=UTF8`. Upstream leaves both
+unset, so `initdb` inherits the caller's locale: a service started without
+`LANG` (a service manager, a container, cron) created a SQL_ASCII cluster that
+stores unvalidated bytes and rejects JSON Unicode escapes above U+007F. The
+served bundled path also sets both explicitly. Existing data directories are
+unchanged because `initdb` runs only for a new cluster.
+
+`pg_ctl start` and `pg_ctl stop` wait as long as the caller's start timeout allows
+(`-t`), at least pg_ctl's own 60 seconds. A stop that gave up earlier left the server
+running and the next start waited for it. The readiness check pauses a tenth of a
+second between two attempts. Upstream asks without a pause, which takes the processor
+from a server that recovers.
+
+`Config.Ephemeral()` starts a server that does not force its writes to disk (`fsync=off`,
+`full_page_writes=off`, `initdb --no-sync`). It is for the databases of tests, which live as
+long as one test run. The served path never uses it.

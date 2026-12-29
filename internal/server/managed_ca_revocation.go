@@ -6,8 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,8 +24,11 @@ import (
 // redirect predecessor revocations to the successor: both keep their own serial
 // ledger, signing key, responder and publication URL.
 func (s *Server) managedCARevocationService(ctx context.Context, tenantID, caID string, provision bool) (*revocationService, error) {
-	if s.caHierarchy == nil || s.signer == nil || s.signer.Client() == nil {
+	if s.caHierarchy == nil || s.signer == nil {
 		return nil, api.ErrCAHierarchyUnavailable
+	}
+	if s.signer.Client() == nil {
+		return nil, errSignerAway
 	}
 	if _, err := uuid.Parse(tenantID); err != nil {
 		return nil, pgx.ErrNoRows
@@ -53,7 +56,7 @@ func (s *Server) managedCARevocationService(ctx context.Context, tenantID, caID 
 	}
 	caSigner, err := s.caHierarchy.signerForAuthority(ctx, authority)
 	if err != nil {
-		return nil, err
+		return nil, caSignerError(err)
 	}
 	var ocspSigner crypto.DigestSigner
 	if provision {
@@ -74,14 +77,7 @@ func (s *Server) managedCARevocationService(ctx context.Context, tenantID, caID 
 	if authority.ParentID != nil {
 		service.managedParentID = *authority.ParentID
 	}
-	if urls, _ := s.caHierarchy.authorityStatusURLs(tenantID, caID); len(urls) != 0 {
-		service.fullCRLURLs = func(requestTenant string) []string {
-			if requestTenant != tenantID {
-				return nil
-			}
-			return append([]string(nil), urls...)
-		}
-	}
+	s.scopeManagedCRL(service, tenantID)
 	if s.revoc != nil {
 		service.ocspMetrics = s.revoc.ocspMetrics
 	}
@@ -109,10 +105,12 @@ func (s *Server) publishManagedAuthorityCRL(ctx context.Context, tenantID, caID 
 	// of that row is the responder provisioned below, so the status endpoints
 	// answer honestly (CRL not published yet) instead of 502 until the first
 	// leaf's publication lands.
-	if _, err := service.generateCRLFromCurrentProjection(ctx, tenantID); err != nil && !errors.Is(err, errNoCRLSurface) {
+	// Every certificate that this authority issues queues one too, so publish only what
+	// the published list lacks.
+	if err := service.publishDueCRL(ctx, tenantID); err != nil && !errors.Is(err, errNoCRLSurface) {
 		return err
 	}
-	if _, err = service.activeOCSPResponder(ctx, tenantID); err != nil {
+	if err = service.ensureOCSPResponder(ctx, tenantID); err != nil {
 		return err
 	}
 	// The parent's creation intent may have finished before this child
@@ -163,7 +161,7 @@ func (s *Server) regenerateDueManagedCRLs(ctx context.Context) (int, error) {
 				failures = append(failures, fmt.Errorf("tenant %s authority %s revocation service: %w", tenant.TenantID, caID, err))
 				continue
 			}
-			if _, err := service.activeOCSPResponder(ctx, tenant.TenantID); err != nil {
+			if err := service.ensureOCSPResponder(ctx, tenant.TenantID); err != nil {
 				failures = append(failures, fmt.Errorf("tenant %s authority %s responder: %w", tenant.TenantID, caID, err))
 				continue
 			}
@@ -189,34 +187,59 @@ func (s *Server) managedCARoutes(mux *http.ServeMux) {
 	if s.caHierarchy == nil {
 		return
 	}
-	wrap := func(handler func(*revocationService) http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			service, err := s.managedCARevocationService(r.Context(), r.PathValue("tenant"), r.PathValue("ca"), false)
-			if err != nil {
-				if store.IsNotFound(err) {
-					http.NotFound(w, r)
-					return
-				}
-				if errors.Is(err, api.ErrCAHierarchyUnavailable) {
-					http.Error(w, "revocation: authority is unavailable", http.StatusServiceUnavailable)
-					return
-				}
-				// B5-4: the cause used to vanish here; an operator saw only a 502. The
-				// usual one is a responder not yet provisioned on a fresh authority.
-				if s.logger != nil {
-					s.logger.Warn("managed CA revocation status unavailable",
-						slog.String("tenant_id", r.PathValue("tenant")), slog.String("ca_id", r.PathValue("ca")), slog.String("error", err.Error()))
-				}
-				http.Error(w, "revocation: authority cannot serve status", http.StatusBadGateway)
-				return
-			}
-			handler(service)(w, r)
+	ocsp := func(w http.ResponseWriter, r *http.Request) {
+		service, err := s.managedCARevocationService(r.Context(), r.PathValue("tenant"), r.PathValue("ca"), false)
+		switch {
+		case err == nil:
+			service.ocspHandler()(w, r)
+		case store.IsNotFound(err):
+			http.NotFound(w, r)
+		case errors.Is(err, errCAKeyGone):
+			writeOCSPCannotAnswer(w)
+		case errors.Is(err, api.ErrCAHierarchyUnavailable) || errors.Is(err, crypto.ErrSignerUnavailable):
+			http.Error(w, "revocation: authority is unavailable", http.StatusServiceUnavailable)
+		default:
+			// B5-4: the cause used to vanish here; an operator saw only a 502. The
+			// usual one is a responder not yet provisioned on a fresh authority.
+			s.logManagedStatusFailure(r, err)
+			http.Error(w, "revocation: authority cannot serve status", http.StatusBadGateway)
 		}
 	}
-	mux.HandleFunc("POST /ocsp/{tenant}/authorities/{ca}", wrap((*revocationService).ocspHandler))
-	mux.HandleFunc("GET /ocsp/{tenant}/authorities/{ca}/{b64request}", wrap((*revocationService).ocspHandler))
-	mux.HandleFunc("GET /crl/{tenant}/authorities/{ca}/manifest.json", wrap((*revocationService).crlManifestHandler))
-	mux.HandleFunc("GET /crl/{tenant}/authorities/{ca}/shards/{shard}", wrap((*revocationService).crlShardHandler))
-	mux.HandleFunc("GET /crl/{tenant}/authorities/{ca}/delta/{base}", wrap((*revocationService).crlDeltaHandler))
-	mux.HandleFunc("GET /crl/{tenant}/authorities/{ca}", wrap((*revocationService).crlHandler))
+	mux.HandleFunc("POST /ocsp/{tenant}/authorities/{ca}", ocsp)
+	mux.HandleFunc("GET /ocsp/{tenant}/authorities/{ca}/{b64request}", ocsp)
+	mux.HandleFunc("GET /crl/{tenant}/authorities/{ca}/manifest.json", s.storedCRLRoute((*revocationService).crlManifestHandler))
+	mux.HandleFunc("GET /crl/{tenant}/authorities/{ca}/shards/{shard}", s.storedCRLRoute((*revocationService).crlShardHandler))
+	mux.HandleFunc("GET /crl/{tenant}/authorities/{ca}/delta/{base}", s.storedCRLRoute((*revocationService).crlDeltaHandler))
+	mux.HandleFunc("GET /crl/{tenant}/authorities/{ca}", s.storedCRLRoute((*revocationService).crlHandler))
+	mux.HandleFunc("GET /aia/{tenant}/authorities/{file}", s.managedCACertificate)
+}
+
+// managedCACertificate serves a private CA's certificate at the address its leaves name. It
+// needs the store only, so a chain can be completed while the signer is away.
+func (s *Server) managedCACertificate(w http.ResponseWriter, r *http.Request) {
+	tenant, tenantErr := uuid.Parse(r.PathValue("tenant"))
+	caID, named := strings.CutSuffix(r.PathValue("file"), ".cer")
+	authority, caErr := uuid.Parse(caID)
+	if !named || tenantErr != nil || caErr != nil {
+		http.NotFound(w, r)
+		return
+	}
+	ca, err := s.store.GetCAAuthority(r.Context(), tenant.String(), authority.String())
+	if store.IsNotFound(err) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, "publication: the authority cannot be read", http.StatusServiceUnavailable)
+		return
+	}
+	der, err := firstCertDER(ca.CertificatePEM)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/pkix-cert")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	_, _ = w.Write(der)
 }

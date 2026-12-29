@@ -29,44 +29,34 @@ The issuer is the realm URL:
 https://keycloak.example.com/realms/platform-prod
 ```
 
-The authorization and token endpoints are the realm protocol endpoints:
-
-```text
-https://keycloak.example.com/realms/platform-prod/protocol/openid-connect/auth
-https://keycloak.example.com/realms/platform-prod/protocol/openid-connect/token
-```
-
 ## trstctl Settings
 
-First store the Keycloak client secret in the encrypted tenant-scoped credential store
-under `(tenant-prod, auth.oidc, keycloak-prod, client_secret)`. Then configure
-the control plane:
+First [store the Keycloak client secret](index.md#store-the-client-secret) as
+`sso/keycloak` in the encrypted, tenant-scoped credential store (the workspace's
+secret store). Then configure the control plane:
 
 ```sh
 export TRSTCTL_AUTH_OIDC_ENABLED=true
 export TRSTCTL_AUTH_OIDC_ISSUER=https://keycloak.example.com/realms/platform-prod
-export TRSTCTL_AUTH_OIDC_AUTHORIZATION_RESPONSE_ISS_PARAMETER_SUPPORTED=true
 export TRSTCTL_AUTH_OIDC_CLIENT_ID=trstctl-web
-export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=tenant-prod
-export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=keycloak-prod
-export TRSTCTL_AUTH_OIDC_AUTH_ENDPOINT=https://keycloak.example.com/realms/platform-prod/protocol/openid-connect/auth
-export TRSTCTL_AUTH_OIDC_TOKEN_ENDPOINT=https://keycloak.example.com/realms/platform-prod/protocol/openid-connect/token
+export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_TENANT=11111111-1111-1111-1111-111111111111 # your workspace ID
+export TRSTCTL_AUTH_OIDC_CLIENT_SECRET_REF=secret://sso/keycloak
 export TRSTCTL_AUTH_OIDC_REDIRECT_URI=https://trstctl.example.com/auth/callback
-export TRSTCTL_AUTH_OIDC_JWKS_FILE=/etc/trstctl/oidc/keycloak-jwks.json
-export TRSTCTL_AUTH_OIDC_SESSION_SECRET_FILE=/var/lib/trstctl/oidc-session.key
-export TRSTCTL_AUTH_OIDC_TENANT_CLAIM=tenant
-export TRSTCTL_AUTH_OIDC_GROUPS_CLAIM=groups
+# Everyone who may use this application signs in to one workspace, and may read it
+# until an administrator gives them a role.
+export TRSTCTL_AUTH_OIDC_DEFAULT_TENANT=11111111-1111-1111-1111-111111111111 # your workspace ID
+export TRSTCTL_AUTH_OIDC_ALLOW_DEFAULT_TENANT=true
+export TRSTCTL_AUTH_OIDC_DEFAULT_ROLES=viewer
 ```
 
-Download the JWKS from:
+trstctl reads the endpoints and signing keys from the issuer's discovery document at
+the first sign-in, and follows the keys when they are replaced. A provider behind a
+private CA also needs [its CA certificate](index.md#the-providers-certificate-and-an-installation-without-access-to-it).
 
-```text
-https://keycloak.example.com/realms/platform-prod/protocol/openid-connect/certs
-```
-
-Set `TRSTCTL_AUTH_OIDC_TENANT_CLAIM` only if Keycloak stamps the real trstctl
-tenant id into the token. Otherwise map Keycloak subjects or groups in the auth
-tenant mapping table. Group-based mapping is the usual production shape.
+To give people a workspace and roles by their groups instead, set
+`TRSTCTL_AUTH_OIDC_GROUPS_CLAIM=groups` and
+[map the groups](index.md#map-users-to-a-workspace). The mapping exists only in the
+settings file; the variable alone gives nobody a role.
 
 ## Verification
 
@@ -87,8 +77,12 @@ audience, and JWKS.
   `TRSTCTL_AUTH_OIDC_REDIRECT_URI` byte for byte.
 - If every user lands in a no-tenant or no-role failure, decode the ID token and check
   the `groups` claim. The mapper must emit simple group names, not `/full/path`.
-- If key rotation breaks login, refresh the file pointed at by
-  `TRSTCTL_AUTH_OIDC_JWKS_FILE` from the Keycloak certs endpoint and restart or reload
-  the deployment according to your operations runbook.
+- If login breaks when Keycloak replaces its keys, the installation pins them:
+  refresh the file `TRSTCTL_AUTH_OIDC_JWKS_FILE` names and restart, or leave that
+  setting out so that trstctl follows the keys itself.
 
 See the shared [OIDC runbook index](index.md) for the common hardening model.
+
+## When a person leaves
+
+While the person is signed in, trstctl asks Keycloak again with the refresh token: deleting or disabling the account, ending their sessions, or removing the group takes effect within 15 minutes and before any change. Keep refresh tokens enabled for the client. Without an open session nothing asks: see [When a person leaves](../../features/platform-and-api.md#when-a-person-leaves).

@@ -232,15 +232,22 @@ func (s *Store) ActiveArchiveLegalHoldFor(ctx context.Context, tenantID, object 
 }
 
 // ListArchiveLegalHolds returns the tenant's holds, newest first, at most limit.
-func (s *Store) ListArchiveLegalHolds(ctx context.Context, tenantID string, limit int) ([]ArchiveLegalHold, error) {
-	if limit < 1 || limit > 500 {
-		return nil, errors.New("store: archive legal hold list limit must be 1-500")
+// With afterID it returns the holds that follow that hold in the same order, so
+// a caller that was told there are more can read on. A hold the list does not
+// know yields no rows rather than the first page again.
+func (s *Store) ListArchiveLegalHolds(ctx context.Context, tenantID, afterID string, limit int) ([]ArchiveLegalHold, error) {
+	// One more than a 500-hold page lets a caller tell whether more follow.
+	if limit < 1 || limit > 501 {
+		return nil, errors.New("store: archive legal hold list limit must be 1-501")
 	}
 	var out []ArchiveLegalHold
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
-			`SELECT `+archiveLegalHoldColumns+` FROM archive_legal_holds WHERE tenant_id = $1
-			  ORDER BY placed_at DESC, id LIMIT $2`, tenantID, limit)
+			`SELECT `+archiveLegalHoldColumns+` FROM archive_legal_holds h WHERE tenant_id = $1
+			  AND ($2 = '' OR EXISTS (
+			        SELECT 1 FROM archive_legal_holds a WHERE a.tenant_id = $1 AND a.id::text = $2
+			           AND (h.placed_at < a.placed_at OR (h.placed_at = a.placed_at AND h.id > a.id))))
+			  ORDER BY placed_at DESC, id LIMIT $3`, tenantID, afterID, limit)
 		if err != nil {
 			return err
 		}

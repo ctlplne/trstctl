@@ -18,14 +18,19 @@ import (
 	"trstctl.com/trstctl/internal/revcacheposture"
 )
 
+// AgentStatusEnrolled is the status of an agent that has a certificate and has
+// not yet sent a heartbeat.
+const AgentStatusEnrolled = "enrolled"
+
 // Agent is an in-network agent that performs discovery, deployment, and drift
 // detection on behalf of the control plane.
 type Agent struct {
-	ID       string
-	TenantID string
-	Name     string
-	Status   string
-	Version  string
+	ID          string
+	TenantID    string
+	Name        string
+	Status      string
+	Version     string
+	UpgradeRing string
 	// Roles is the capability grant projected from the agent's certificate SANs
 	// (epic A2). Display only: the certificate is what the claim path reads, so
 	// editing this column grants nothing.
@@ -93,6 +98,13 @@ type Agent struct {
 	// heartbeat was recorded; nil means the agent has never sent a reading.
 	ClockSkewMillis     *int64
 	ClockSkewObservedAt *time.Time
+	// HeartbeatDigest says what the agent's newest recorded heartbeat reported and
+	// HeartbeatRecordedAt when it was recorded. A heartbeat that reports the same is
+	// not recorded again until that is a day old; it only moves this row
+	// (RefreshAgentHeartbeat), so LastSeenAt is newer than HeartbeatRecordedAt then.
+	// Read by GetAgent; the list reads leave them empty.
+	HeartbeatDigest     string
+	HeartbeatRecordedAt *time.Time
 	CreatedAt           time.Time
 	OffboardedAt        *time.Time
 	OffboardedBy        string
@@ -146,9 +158,36 @@ func (s *Store) UpsertAgent(ctx context.Context, a Agent) error {
 	})
 }
 
+// RefreshAgentHeartbeat moves an agent's row to a heartbeat that was not recorded
+// because it reports what the recorded one did: when the agent was last seen, its clock,
+// its counters and the newest signature over each of its reports. It leaves the digest
+// and the time of the recorded heartbeat alone. A rebuild takes the row back to the
+// recorded heartbeat and the agent's next one makes it current again, so this commit
+// does not wait for the disk either.
+func (s *Store) RefreshAgentHeartbeat(ctx context.Context, a Agent) error {
+	a.HeartbeatDigest, a.HeartbeatRecordedAt = "", nil
+	return s.WithTenant(ctx, a.TenantID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, leaveFlushSQL); err != nil {
+			return err
+		}
+		return applyAgentHeartbeatRowTx(ctx, tx, a)
+	})
+}
+
 // ApplyAgentHeartbeatTx projects an agent.heartbeat event into the agents read
 // model on the caller's tenant-scoped transaction.
 func (s *Store) ApplyAgentHeartbeatTx(ctx context.Context, tx pgx.Tx, a Agent) error {
+	if err := applyAgentHeartbeatRowTx(ctx, tx, a); err != nil {
+		return err
+	}
+	seenAt := a.CreatedAt
+	if a.LastSeenAt != nil {
+		seenAt = *a.LastSeenAt
+	}
+	return recordAgentLifecycleReceiptTx(ctx, tx, a.TenantID, a.ID, seenAt, nil)
+}
+
+func applyAgentHeartbeatRowTx(ctx context.Context, tx pgx.Tx, a Agent) error {
 	plugins := a.RelayPlugins
 	if plugins == nil {
 		plugins = []plugincensus.Entry{}
@@ -202,14 +241,15 @@ func (s *Store) ApplyAgentHeartbeatTx(ctx context.Context, tx pgx.Tx, a Agent) e
 		                     executors, executors_reported_at,
 		                     ssh_krl, ssh_krl_statement, ssh_krl_signature,
 		                     ssh_krl_signer_fingerprint, ssh_krl_reported_at,
-		                     clock_skew_ms, clock_skew_observed_at)
+		                     clock_skew_ms, clock_skew_observed_at,
+		                     heartbeat_digest, heartbeat_recorded_at)
 		 VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $7, $8, $9, $10,
 		         $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
 		         $23::jsonb, $24, $25, $26, $27,
 		         $28::jsonb, $29, $30, $31, $32,
 		         $33::jsonb, $34,
 		         $35::jsonb, $36, $37, $38, $39,
-		         $40, $41)
+		         $40, $41, NULLIF($42, ''), $43)
 		 ON CONFLICT (tenant_id, id) DO UPDATE
 		    SET name = CASE WHEN agents.status = 'offboarded' THEN agents.name ELSE EXCLUDED.name END,
 		        first_heartbeat_at = CASE WHEN agents.status = 'offboarded' THEN agents.first_heartbeat_at
@@ -351,7 +391,14 @@ func (s *Store) ApplyAgentHeartbeatTx(ctx context.Context, tx pgx.Tx, a Agent) e
 		        clock_skew_observed_at = CASE
 		            WHEN EXCLUDED.clock_skew_observed_at IS NULL OR agents.status = 'offboarded' THEN agents.clock_skew_observed_at
 		            WHEN agents.clock_skew_observed_at IS NOT NULL AND EXCLUDED.clock_skew_observed_at <= agents.clock_skew_observed_at THEN agents.clock_skew_observed_at
-		            ELSE EXCLUDED.clock_skew_observed_at END
+		            ELSE EXCLUDED.clock_skew_observed_at END,
+		        -- An unrecorded heartbeat carries neither and leaves both.
+		        heartbeat_digest = CASE
+		            WHEN EXCLUDED.heartbeat_recorded_at IS NULL OR agents.status = 'offboarded' THEN agents.heartbeat_digest
+		            ELSE EXCLUDED.heartbeat_digest END,
+		        heartbeat_recorded_at = CASE
+		            WHEN EXCLUDED.heartbeat_recorded_at IS NULL OR agents.status = 'offboarded' THEN agents.heartbeat_recorded_at
+		            ELSE EXCLUDED.heartbeat_recorded_at END
 		  WHERE agents.tenant_id = EXCLUDED.tenant_id`,
 		a.ID, a.TenantID, a.Name, a.Status, a.Version, agentRoleArray(a.Roles), a.LastSeenAt,
 		a.WorkloadAPIServed, a.WorkloadAPISVIDs, a.WorkloadAPIReportedAt,
@@ -366,15 +413,9 @@ func (s *Store) ApplyAgentHeartbeatTx(ctx context.Context, tx pgx.Tx, a Agent) e
 		executors, a.ExecutorsReportedAt,
 		sshKRL, a.SSHKRLStatement, a.SSHKRLSignature,
 		a.SSHKRLSignerFingerprint, a.SSHKRLReportedAt,
-		a.ClockSkewMillis, a.ClockSkewObservedAt)
-	if err != nil {
-		return err
-	}
-	seenAt := a.CreatedAt
-	if a.LastSeenAt != nil {
-		seenAt = *a.LastSeenAt
-	}
-	return recordAgentLifecycleReceiptTx(ctx, tx, a.TenantID, a.ID, seenAt, nil)
+		a.ClockSkewMillis, a.ClockSkewObservedAt,
+		a.HeartbeatDigest, a.HeartbeatRecordedAt)
+	return err
 }
 
 // agentRoleArray keeps a nil grant out of a NOT NULL text[] column.
@@ -412,6 +453,23 @@ func recordAgentLifecycleReceiptTx(ctx context.Context, tx pgx.Tx, tenantID, age
 		  WHERE agent_lifecycle_receipts.tenant_id = EXCLUDED.tenant_id`,
 		tenantID, agentID, seenAt.UTC(), offboardedAt)
 	return err
+}
+
+// ApplyAgentEnrolledTx lists an agent from the moment its certificate is issued,
+// so an agent that never connects can still be found, revoked or enrolled again.
+// A row that exists already (a re-enrollment) keeps what its heartbeats reported.
+func (s *Store) ApplyAgentEnrolledTx(ctx context.Context, tx pgx.Tx, a Agent) error {
+	if a.ID == "" || strings.TrimSpace(a.Name) == "" {
+		return nil
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO agents (id, tenant_id, name, status, version, created_at)
+		 VALUES ($1, $2, $3, $4, '', $5)
+		 ON CONFLICT (tenant_id, id) DO NOTHING`,
+		a.ID, a.TenantID, a.Name, AgentStatusEnrolled, a.CreatedAt); err != nil {
+		return err
+	}
+	return recordAgentLifecycleReceiptTx(ctx, tx, a.TenantID, a.ID, a.CreatedAt, nil)
 }
 
 func (s *Store) ApplyAgentCertRenewedTx(ctx context.Context, tx pgx.Tx, a Agent) error {
@@ -618,7 +676,7 @@ func (s *Store) GetAgent(ctx context.Context, tenantID, id string) (Agent, error
 	var relayPlugins, revocationCaches []byte
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`SELECT id::text, tenant_id::text, name, status, version, roles, last_seen_at, first_heartbeat_at, created_at,
+			`SELECT id::text, tenant_id::text, name, status, version, coalesce(upgrade_ring, ''), roles, last_seen_at, first_heartbeat_at, created_at,
 			        offboarded_at, COALESCE(offboarded_by, ''), COALESCE(offboard_reason, ''),
 			        workload_api_served, workload_api_svids, workload_api_reported_at,
 			        enrollment_proxy_serving, enrollment_proxy_segment, enrollment_proxy_public_url,
@@ -629,9 +687,10 @@ func (s *Store) GetAgent(ctx context.Context, tenantID, id string) (Agent, error
 			        relay_plugins_signer_fingerprint, relay_plugins_reported_at,
 			        revocation_caches, revocation_caches_statement, revocation_caches_signature,
 			        revocation_caches_signer_fingerprint, revocation_caches_reported_at,
-			        executors, executors_reported_at, clock_skew_ms, clock_skew_observed_at
+			        executors, executors_reported_at, clock_skew_ms, clock_skew_observed_at,
+			        COALESCE(heartbeat_digest, ''), heartbeat_recorded_at
 			   FROM agents WHERE tenant_id = $1 AND id = $2`, tenantID, id).
-			Scan(&a.ID, &a.TenantID, &a.Name, &a.Status, &a.Version, &a.Roles, &a.LastSeenAt, &a.FirstHeartbeatAt, &a.CreatedAt,
+			Scan(&a.ID, &a.TenantID, &a.Name, &a.Status, &a.Version, &a.UpgradeRing, &a.Roles, &a.LastSeenAt, &a.FirstHeartbeatAt, &a.CreatedAt,
 				&a.OffboardedAt, &a.OffboardedBy, &a.OffboardReason,
 				&a.WorkloadAPIServed, &a.WorkloadAPISVIDs, &a.WorkloadAPIReportedAt,
 				&a.EnrollmentProxyServing, &a.EnrollmentProxySegment, &a.EnrollmentProxyPublicURL,
@@ -642,7 +701,8 @@ func (s *Store) GetAgent(ctx context.Context, tenantID, id string) (Agent, error
 				&a.RelayPluginsSignerFingerprint, &a.RelayPluginsReportedAt,
 				&revocationCaches, &a.RevocationCachesStatement, &a.RevocationCachesSignature,
 				&a.RevocationCachesSignerFingerprint, &a.RevocationCachesReportedAt,
-				&a.Executors, &a.ExecutorsReportedAt, &a.ClockSkewMillis, &a.ClockSkewObservedAt)
+				&a.Executors, &a.ExecutorsReportedAt, &a.ClockSkewMillis, &a.ClockSkewObservedAt,
+				&a.HeartbeatDigest, &a.HeartbeatRecordedAt)
 	})
 	if err == nil {
 		err = json.Unmarshal(relayPlugins, &a.RelayPlugins)
@@ -709,11 +769,27 @@ func (s *Store) AgentSSHKRLReportedAt(ctx context.Context, tenantID, agentID str
 	return reported, err
 }
 
+// CountAgentsWithRole counts the agents that hold the role and reported at or after since.
+func (s *Store) CountAgentsWithRole(ctx context.Context, tenantID, role string, since time.Time) (int, error) {
+	var n int
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM agents
+			WHERE tenant_id = $1 AND $2 = ANY(roles) AND last_seen_at >= $3 AND offboarded_at IS NULL`,
+			tenantID, role, since).Scan(&n)
+	})
+	return n, err
+}
+
 // ListAgentsPage returns up to limit agents after the (created_at, id) cursor.
 // Pass nil/ZeroUUID for the first page. The composite keyset matches
 // agents_tenant_created_id_idx, so large fleets page without sorting or loading the
 // full tenant inventory.
 func (s *Store) ListAgentsPage(ctx context.Context, tenantID string, afterCreatedAt *time.Time, afterID string, limit int) ([]Agent, error) {
+	return s.SearchAgentsPage(ctx, tenantID, "", afterCreatedAt, afterID, limit)
+}
+
+// SearchAgentsPage is ListAgentsPage of the agents whose name contains text, whatever its case.
+func (s *Store) SearchAgentsPage(ctx context.Context, tenantID, text string, afterCreatedAt *time.Time, afterID string, limit int) ([]Agent, error) {
 	var out []Agent
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		var (
@@ -722,7 +798,7 @@ func (s *Store) ListAgentsPage(ctx context.Context, tenantID string, afterCreate
 		)
 		if afterCreatedAt != nil {
 			rows, err = tx.Query(ctx,
-				`SELECT id::text, tenant_id::text, name, status, version, roles, last_seen_at, first_heartbeat_at, created_at,
+				`SELECT id::text, tenant_id::text, name, status, version, coalesce(upgrade_ring, ''), roles, last_seen_at, first_heartbeat_at, created_at,
 				        offboarded_at, COALESCE(offboarded_by, ''), COALESCE(offboard_reason, ''),
 				        workload_api_served, workload_api_svids, workload_api_reported_at,
 				        enrollment_proxy_serving, enrollment_proxy_segment, enrollment_proxy_public_url,
@@ -736,12 +812,13 @@ func (s *Store) ListAgentsPage(ctx context.Context, tenantID string, afterCreate
 				        executors, executors_reported_at, clock_skew_ms, clock_skew_observed_at
 				   FROM agents
 				  WHERE tenant_id = $1 AND (created_at, id) > ($2, $3)
+				    AND ($5::text = '' OR position(lower($5) IN lower(name)) > 0)
 				  ORDER BY created_at, id
 				  LIMIT $4`,
-				tenantID, *afterCreatedAt, afterID, limit)
+				tenantID, *afterCreatedAt, afterID, limit, text)
 		} else {
 			rows, err = tx.Query(ctx,
-				`SELECT id::text, tenant_id::text, name, status, version, roles, last_seen_at, first_heartbeat_at, created_at,
+				`SELECT id::text, tenant_id::text, name, status, version, coalesce(upgrade_ring, ''), roles, last_seen_at, first_heartbeat_at, created_at,
 				        offboarded_at, COALESCE(offboarded_by, ''), COALESCE(offboard_reason, ''),
 				        workload_api_served, workload_api_svids, workload_api_reported_at,
 				        enrollment_proxy_serving, enrollment_proxy_segment, enrollment_proxy_public_url,
@@ -755,9 +832,10 @@ func (s *Store) ListAgentsPage(ctx context.Context, tenantID string, afterCreate
 				        executors, executors_reported_at, clock_skew_ms, clock_skew_observed_at
 				   FROM agents
 				  WHERE tenant_id = $1
+				    AND ($3::text = '' OR position(lower($3) IN lower(name)) > 0)
 				  ORDER BY created_at, id
 				  LIMIT $2`,
-				tenantID, limit)
+				tenantID, limit, text)
 		}
 		if err != nil {
 			return err
@@ -766,7 +844,7 @@ func (s *Store) ListAgentsPage(ctx context.Context, tenantID string, afterCreate
 		for rows.Next() {
 			var a Agent
 			var relayPlugins, revocationCaches []byte
-			if err := rows.Scan(&a.ID, &a.TenantID, &a.Name, &a.Status, &a.Version, &a.Roles, &a.LastSeenAt, &a.FirstHeartbeatAt, &a.CreatedAt,
+			if err := rows.Scan(&a.ID, &a.TenantID, &a.Name, &a.Status, &a.Version, &a.UpgradeRing, &a.Roles, &a.LastSeenAt, &a.FirstHeartbeatAt, &a.CreatedAt,
 				&a.OffboardedAt, &a.OffboardedBy, &a.OffboardReason,
 				&a.WorkloadAPIServed, &a.WorkloadAPISVIDs, &a.WorkloadAPIReportedAt,
 				&a.EnrollmentProxyServing, &a.EnrollmentProxySegment, &a.EnrollmentProxyPublicURL,

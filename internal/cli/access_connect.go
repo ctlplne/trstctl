@@ -18,12 +18,13 @@ import (
 	"strings"
 	"sync"
 
+	"trstctl.com/trstctl/internal/connector/native/fileaccess"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
 
-// runAccessConnect is "trstctl access sessions connect <session-id>" (A254):
+// runAccessConnect is "trstctl-cli access sessions connect <session-id>" (A254):
 // it reads a gateway-delivered session, listens on a loopback address, and
 // carries each local connection to the session's gateway over TLS verified
 // against the gateway's agent certificate, opening with the session's ticket.
@@ -32,6 +33,10 @@ import (
 // first learns the gateway's SSH host key through that verified tunnel and
 // writes it to a known_hosts file for the ssh command it prints.
 func runAccessConnect(ctx context.Context, args []string, env Env, stdout, stderr io.Writer, server, token, tenant, caFile string) int {
+	if commandHelpRequested(args) {
+		_, _ = fmt.Fprintln(stdout, "usage: trstctl-cli access sessions connect <session-id> --ticket-file FILE [--listen 127.0.0.1:PORT]")
+		return 0
+	}
 	fs := flag.NewFlagSet("access sessions connect", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	ticketFile := fs.String("ticket-file", "", "file holding the session's one-time ticket (from the open)")
@@ -116,7 +121,8 @@ func runAccessConnect(ctx context.Context, args []string, env Env, stdout, stder
 	if line != "" {
 		_, _ = fmt.Fprintln(stdout, line)
 	}
-	go func() { <-ctx.Done(); _ = ln.Close() }()
+	stopAccept := context.AfterFunc(ctx, func() { _ = ln.Close() })
+	defer stopAccept()
 	var wg sync.WaitGroup
 	for {
 		local, err := ln.Accept()
@@ -163,7 +169,7 @@ func gatewayClientLine(targetType string, local *net.TCPAddr, hostKey, knownHost
 		if err := os.WriteFile(knownHosts, []byte(entry), 0o600); err != nil {
 			return "", fmt.Errorf("write known_hosts: %w", err)
 		}
-		return fmt.Sprintf("ssh -p %d -o UserKnownHostsFile=%s -o StrictHostKeyChecking=yes %s", local.Port, knownHosts, local.IP), nil
+		return fmt.Sprintf("ssh -p %d -o UserKnownHostsFile=%s -o StrictHostKeyChecking=yes %s", local.Port, fileaccess.ShellWord(knownHosts), local.IP), nil
 	case "postgres":
 		// The gateway signs in as the session's login; the client's user
 		// name is ignored and it sends no password.
@@ -186,7 +192,7 @@ func gatewayClientLine(targetType string, local *net.TCPAddr, hostKey, knownHost
 		if scopes[0].localArtifacts != nil {
 			*scopes[0].localArtifacts = append(*scopes[0].localArtifacts, kubeconfig)
 		}
-		return fmt.Sprintf("kubectl --kubeconfig %s get pods", kubeconfig), nil
+		return fmt.Sprintf("kubectl --kubeconfig %s get pods", fileaccess.ShellWord(kubeconfig)), nil
 	case "aws":
 		if len(scopes) != 1 || (scopes[0].AWSService != "s3" && scopes[0].AWSService != "sts") || !awsGatewayCLIRegion.MatchString(scopes[0].AWSRegion) {
 			return "", errors.New("AWS session signing scope is unavailable; retry reading the reviewed session")
@@ -346,6 +352,10 @@ func probeGatewayHostKey(ctx context.Context, delivery gatewayDelivery, sessionI
 		return "", fmt.Errorf("gateway: %w", err)
 	}
 	defer func() { _ = remote.Close() }()
+	// DialContext stops tracking the connection once TLS is established.
+	// A stalled host-key reply must not keep the CLI running after cancellation.
+	stopProbe := context.AfterFunc(ctx, func() { _ = remote.Close() })
+	defer stopProbe()
 	if _, err := fmt.Fprintf(remote, "TRSTCTL-GATEWAY/1 %s %s\n", sessionID, ticket); err != nil {
 		return "", err
 	}
@@ -372,6 +382,13 @@ func tunnelToGateway(ctx context.Context, local net.Conn, delivery gatewayDelive
 		return fmt.Errorf("gateway: %w", err)
 	}
 	defer func() { _ = remote.Close() }()
+	// Closing the listener stops new connections only. Interrupt this tunnel's
+	// pending ticket exchange or idle copies without closing any other session.
+	stopTunnel := context.AfterFunc(ctx, func() {
+		_ = local.Close()
+		_ = remote.Close()
+	})
+	defer stopTunnel()
 	if _, err := fmt.Fprintf(remote, "TRSTCTL-GATEWAY/1 %s %s\n", sessionID, ticket); err != nil {
 		return err
 	}

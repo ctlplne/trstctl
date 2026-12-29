@@ -23,6 +23,7 @@ const { apiMock, discoveryUser } = vi.hoisted(() => ({
     previewDiscoveryPlan: vi.fn(),
     preflightDiscoverySource: vi.fn(),
     identities: vi.fn(),
+    getIdentity: vi.fn(),
     owners: vi.fn(),
     createIdentity: vi.fn(),
     claimDiscoveryFinding: vi.fn(),
@@ -133,6 +134,7 @@ function seedDiscoveryMocks() {
       wizardCapability("cloud_machine_entitlement"),
       wizardCapability("gcp_machine_identity"),
       wizardCapability("azure_machine_identity"),
+      wizardCapability("tls_inspection"),
       wizardCapability("ssh"),
       wizardCapability("ssh_trust"),
       wizardCapability("adcs"),
@@ -528,6 +530,14 @@ function seedDiscoveryMocks() {
   });
 }
 
+// The page asks for its totals separately, so a test about the pages it
+// read leaves those calls out.
+function findingsPages() {
+  const pages = vi.fn();
+  for (const [options] of apiMock.discoveryFindings.mock.calls) if (!options?.totals) pages(options);
+  return pages;
+}
+
 describe("discovery control-plane surface", () => {
   beforeEach(() => {
     discoveryUser.permissions = ["*"];
@@ -572,6 +582,12 @@ describe("discovery control-plane surface", () => {
     const detail = screen.getByRole("heading", { name: "Finding detail" }).closest("aside");
     expect(detail).toBeTruthy();
     expect(within(detail as HTMLElement).getByRole("button", { name: "Claim" })).toBeInTheDocument();
+    // A long unbroken value, such as a serial number, wraps inside its own column and not over the next one.
+    const fact = within(detail as HTMLElement)
+      .getByText("Reference")
+      .closest("div");
+    expect(fact).toHaveClass("min-w-0");
+    expect(fact?.querySelector("dd")).toHaveClass("wrap-anywhere");
     const exactFinding = within(detail as HTMLElement)
       .getByText("Exact finding evidence")
       .closest("details");
@@ -611,19 +627,19 @@ describe("discovery control-plane surface", () => {
     expect(screen.getByText(low.ref)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Load more findings" }));
     expect(await screen.findByText(tail.ref)).toBeInTheDocument();
-    expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, cursor: "next", runId: "run-1" });
+    expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, cursor: "next", runId: "run-1" });
     expect(screen.queryByText("different-run")).not.toBeInTheDocument();
     expect(within(screen.getByRole("table", { name: "Discovery findings" })).getAllByText(high.ref)).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Load more findings" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Risk" }));
-    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, order: "risk_asc", runId: "run-1" }));
+    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, order: "risk_asc", runId: "run-1" }));
     await user.click(await screen.findByRole("button", { name: "Risk" }));
-    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, order: "risk_desc", runId: "run-1" }));
+    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, order: "risk_desc", runId: "run-1" }));
     const grid = await screen.findByRole("table", { name: "Discovery findings" });
     await waitFor(() => expect(within(grid).getAllByRole("row")[1]).toHaveTextContent(tail.ref));
     expect(within(grid).getByRole("columnheader", { name: "Risk" })).toHaveAttribute("aria-sort", "descending");
     await user.click(within(grid).getByRole("button", { name: "Credential" }));
-    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, order: "ref_asc", runId: "run-1" }));
+    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, order: "ref_asc", runId: "run-1" }));
   });
 
   it("keeps a slow continuation out of a new ordering and retains the fingerprint scope", async () => {
@@ -645,11 +661,42 @@ describe("discovery control-plane surface", () => {
     await user.click(screen.getByRole("button", { name: "Credential" }));
     const sorted = within(await screen.findByRole("table", { name: "Discovery findings" }));
     expect(await sorted.findByText(second.ref)).toBeInTheDocument();
-    expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, fingerprint: "abc", order: "ref_asc" });
+    expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, fingerprint: "abc", order: "ref_asc" });
     finish({ items: [first] });
     await slow;
     await waitFor(() => expect(sorted.queryByText(first.ref)).not.toBeInTheDocument());
     expect(sorted.getByText(second.ref)).toBeInTheDocument();
+  });
+
+  it("shows the server's totals for the whole estate when 50 findings are loaded", async () => {
+    const seeded = await apiMock.discoveryFindings();
+    const totals = { findings: 5200, unmanaged: 5000, high_risk: 1234, kinds: 7, drift: 321 };
+    apiMock.discoveryFindings.mockReset().mockImplementation(async (options?: { totals?: boolean }) => ({
+      items: seeded.items,
+      next_cursor: "next",
+      ...(options?.totals ? { totals } : {}),
+    }));
+    renderDiscovery();
+    const hero = (await screen.findByText("High risk")).closest("section") as HTMLElement;
+    await waitFor(() => expect(within(hero).getByText("5000")).toBeInTheDocument());
+    expect(within(hero).getByText("1234")).toBeInTheDocument();
+    expect(within(hero).getByText("7")).toBeInTheDocument();
+    expect(apiMock.discoveryFindings).toHaveBeenCalledWith({ limit: 1, totals: true, state: "open", excludeKind: "trust-store" });
+    expect(screen.getByText(/Filters cover the \d+ loaded so far/)).toBeInTheDocument();
+    expect(screen.queryByText(/Counts and filters cover/)).not.toBeInTheDocument();
+    expect(await screen.findByText("321")).toBeInTheDocument();
+  });
+
+  it("counts the loaded rows when the server gives no totals", async () => {
+    const seeded = await apiMock.discoveryFindings();
+    apiMock.discoveryFindings.mockReset().mockImplementation(async (options?: { totals?: boolean }) => {
+      if (options?.totals) throw new Error("older server");
+      return { items: seeded.items, next_cursor: "next" };
+    });
+    renderDiscovery();
+    expect(await screen.findByText(/Counts and filters cover the \d+ loaded so far/)).toBeInTheDocument();
+    const hero = screen.getByText("High risk").closest("section") as HTMLElement;
+    expect(within(hero).queryByText("5000")).not.toBeInTheDocument();
   });
 
   it("keeps a secret-scan discovery handoff scoped to the exact run until the operator clears it", async () => {
@@ -668,7 +715,7 @@ describe("discovery control-plane surface", () => {
 
     await user.click(screen.getByRole("button", { name: "Show all findings" }));
     await waitFor(() => expect(screen.getByLabelText("location search")).toHaveTextContent(""));
-    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50 }));
+    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, state: "open", excludeKind: "trust-store" }));
     expect(await screen.findByText("10.0.0.10:443")).toBeInTheDocument();
   });
 
@@ -687,10 +734,10 @@ describe("discovery control-plane surface", () => {
     await user.click(within(row as HTMLTableRowElement).getByRole("button", { name: "Review finding" }));
     await user.click(screen.getByRole("button", { name: "Show every finding with this fingerprint" }));
     expect(await screen.findByText("Showing every finding that names this fingerprint, whatever its kind.")).toBeInTheDocument();
-    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, fingerprint }));
+    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, fingerprint }));
 
     await user.click(screen.getByRole("button", { name: "Show all findings" }));
-    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50 }));
+    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, state: "open", excludeKind: "trust-store" }));
   });
 
   // A172-L1: a leaked secret that holds a stored credential lists, from its
@@ -723,7 +770,7 @@ describe("discovery control-plane surface", () => {
     const row = (await screen.findByText("gitlab-pat@ci/deploy.env")).closest("tr");
     await user.click(within(row as HTMLTableRowElement).getByRole("button", { name: "Review finding" }));
     await user.click(screen.getByRole("button", { name: "Show where this credential is stored" }));
-    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenLastCalledWith({ limit: 50, fingerprint: credentialFingerprint }));
+    await waitFor(() => expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, fingerprint: credentialFingerprint }));
     expect(await screen.findByText("vault://ci/gitlab#token")).toBeInTheDocument();
   });
 
@@ -824,6 +871,25 @@ describe("discovery control-plane surface", () => {
     expect(within(leak).queryByText(/Known decoy/)).not.toBeInTheDocument();
   });
 
+  // A certificate file can hold a leaf and its issuer under one path: the
+  // subject and a CA marker tell the two findings apart.
+  it("tells a leaf and its CA from the same certificate file apart", async () => {
+    const seeded = await apiMock.discoveryFindings();
+    const path = "/etc/nginx/tls/payments.crt";
+    apiMock.discoveryFindings.mockReset().mockResolvedValue({
+      items: [
+        { ...seeded.items[0], id: "file-leaf", ref: path, fingerprint: "a".repeat(64), metadata: { subject: "CN=payments.svc", is_ca: "false" } },
+        { ...seeded.items[0], id: "file-ca", ref: path, fingerprint: "b".repeat(64), metadata: { subject: "CN=Trust Root CA", is_ca: "true" } },
+      ],
+    });
+    renderDiscovery();
+    const leaf = (await screen.findByText("Subject CN=payments.svc")).closest("tr") as HTMLTableRowElement;
+    expect(within(leaf).queryByText("CA certificate")).not.toBeInTheDocument();
+    const ca = screen.getByText("Subject CN=Trust Root CA").closest("tr") as HTMLTableRowElement;
+    expect(within(ca).getByText("CA certificate")).toBeInTheDocument();
+    expect(within(ca).getAllByText(path).length).toBeGreaterThan(0);
+  });
+
   // N10-L2: a CT finding for a certificate issued to an IP address lists the
   // address with its names and says which watch entry it matched.
   it("shows a CT finding's IP address names and the watch entry it matched", async () => {
@@ -853,6 +919,30 @@ describe("discovery control-plane surface", () => {
     expect(within(names).getByText("edge.example.com, 203.0.113.9")).toBeInTheDocument();
     const matched = screen.getByText("Matched watch entry").parentElement as HTMLElement;
     expect(within(matched).getByText("203.0.113.0/24")).toBeInTheDocument();
+  });
+
+  it("says what an inspection rule finding is, where it was read and what does not fit", async () => {
+    const seeded = await apiMock.discoveryFindings();
+    apiMock.discoveryFindings.mockReset().mockResolvedValue({
+      items: [
+        {
+          ...seeded.items[0],
+          id: "rule-1",
+          kind: "tls_inspection_certificate",
+          ref: "panos://0071/vsys1/inbound-web/shop",
+          metadata: { firewall: "fw-1", vsys: "vsys1", rule: "inbound-web", servers: ["web-1"], findings: ["certificate_ends_soon"] },
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    renderDiscovery();
+    const row = (await screen.findByText("panos://0071/vsys1/inbound-web/shop")).closest("tr") as HTMLTableRowElement;
+    expect(within(row).getByText("Certificate in an inspection rule")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Review finding" }));
+    const fact = async (label: string) => (await screen.findByText(label)).parentElement as HTMLElement;
+    expect(within(await fact("Firewall and rule")).getByText("fw-1, rule inbound-web (vsys1)")).toBeInTheDocument();
+    expect(within(await fact("Server")).getByText("web-1")).toBeInTheDocument();
+    expect(within(await fact("What does not fit")).getByText("Ends soon.")).toBeInTheDocument();
   });
 
   it("retains historical certificate evidence outside the open count and prevents claiming a missing file", async () => {
@@ -941,7 +1031,7 @@ describe("discovery control-plane surface", () => {
     expect(within(monitoring as HTMLElement).getByText("/api/v1/discovery/findings?run_id=run-1")).toBeInTheDocument();
     const shadow = screen.getByRole("heading", { name: "Shadow NHI posture" }).closest("section");
     expect(shadow).toBeTruthy();
-    expect(within(shadow as HTMLElement).getByText("CAP-NHI-05")).toBeInTheDocument();
+    expect(within(shadow as HTMLElement).queryByText("CAP-NHI-05")).not.toBeInTheDocument();
     expect(within(shadow as HTMLElement).getByText("Unregistered")).toBeInTheDocument();
     expect(within(shadow as HTMLElement).getByText("github:user/payments-ci/pat")).toBeInTheDocument();
     expect(screen.queryByText("RAW-TOKEN-VALUE")).not.toBeInTheDocument();
@@ -1030,6 +1120,183 @@ describe("discovery control-plane surface", () => {
     await waitFor(() => expect(calls).toHaveLength(3));
     expect(calls[2]).toEqual(calls[1]);
     expect(await form.findByText("2 of 2 findings claimed")).toBeInTheDocument();
+  });
+
+  it("opens only the finding named by an alert even if the server returns another record for the same path", async () => {
+    const { managed, foreign } = await seedHostKeys();
+    const id = "ae343794-bbf2-566a-a7bb-053cccf85c98";
+    apiMock.discoveryFindings.mockResolvedValue({ items: [managed, { ...foreign, id, ref: managed.ref, risk_score: 85 }], next_cursor: "irrelevant" });
+    const user = userEvent.setup();
+    renderDiscovery(["/discovery?finding_id=" + id]);
+    const row = (await screen.findByText("/etc/demo/key.pem")).closest("tr")!;
+    expect(apiMock.discoveryFindings).toHaveBeenCalledWith({ limit: 50, id });
+    expect(within(row).getByText("Unmanaged")).toBeVisible();
+    expect(within(row).getByText("85")).toBeVisible();
+    expect(screen.getByText("Showing the finding linked to this alert.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Load more findings" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show all findings" }));
+    await waitFor(() => expect(screen.getAllByText("/etc/demo/key.pem")).toHaveLength(2));
+    expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, state: "open", excludeKind: "trust-store" });
+  });
+
+  it("takes an alert finding out of view if refreshing loses access and recovers after a successful read", async () => {
+    const { foreign } = await seedHostKeys();
+    const id = "ae343794-bbf2-566a-a7bb-053cccf85c98";
+    apiMock.discoveryFindings.mockResolvedValue({ items: [{ ...foreign, id }] });
+    const user = userEvent.setup();
+    renderDiscovery(["/discovery?finding_id=" + id]);
+    expect(await screen.findByText("/etc/other/key.pem")).toBeVisible();
+    apiMock.discoveryFindings.mockRejectedValueOnce(new ApiError(403, JSON.stringify({ detail: "missing discovery:read" })));
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(apiMock.discoveryFindings).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText("/etc/other/key.pem")).not.toBeInTheDocument());
+    expect(screen.queryByText("Showing the finding linked to this alert.")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("/etc/other/key.pem")).toBeVisible();
+    expect(findingsPages()).toHaveBeenLastCalledWith({ limit: 50, id });
+  });
+
+  it("does not widen a missing alert finding to unrelated matches", async () => {
+    await seedHostKeys();
+    renderDiscovery(["/discovery?finding_id=ae343794-bbf2-566a-a7bb-053cccf85c98"]);
+    expect(await screen.findByText("The linked finding is unavailable.")).toBeVisible();
+    expect(screen.queryByText("Showing the finding linked to this alert.")).not.toBeInTheDocument();
+    expect(screen.queryByText("/etc/demo/key.pem")).not.toBeInTheDocument();
+    expect(screen.queryByText("No discovery findings")).not.toBeInTheDocument();
+  });
+
+  it.each(["", "bad", "ae343794-bbf2-566a-a7bb-053cccf85c98&finding_id=ae343794-bbf2-566a-a7bb-053cccf85c97"])(
+    "does not fetch the whole inventory for a malformed or ambiguous link %s",
+    async (value) => {
+      await seedHostKeys();
+      const user = userEvent.setup();
+      renderDiscovery(["/discovery?finding_id=" + value]);
+      expect(await screen.findByText("The alert link is invalid.")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Refresh" }));
+      expect(apiMock.discoveryFindings).not.toHaveBeenCalled();
+      expect(screen.queryByText("/etc/demo/key.pem")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Show all findings" }));
+      expect(await screen.findByText("/etc/demo/key.pem")).toBeVisible();
+    },
+  );
+
+  async function seedHostKeys() {
+    const sample = (await apiMock.discoveryFindings()).items[0];
+    const managed = {
+      ...sample,
+      id: "host-1",
+      kind: "private_key",
+      ref: "/etc/demo/key.pem",
+      managed_identity_id: "identity-1",
+      triage_status: "managed",
+      metadata: {},
+    };
+    const foreign = {
+      ...sample,
+      id: "host-2",
+      kind: "private_key",
+      ref: "/etc/other/key.pem",
+      triage_status: "unmanaged",
+      metadata: { managed_identity_id: "identity-1", identity_id: "identity-1" },
+    };
+    apiMock.discoveryFindings.mockReset().mockResolvedValue({ items: [managed, foreign] });
+    return { managed, foreign };
+  }
+
+  it("shows the server-linked private key owner and identity in the row, detail and URL filter", async () => {
+    await seedHostKeys();
+    const user = userEvent.setup();
+    renderDiscovery();
+    const row = (await screen.findByText("/etc/demo/key.pem")).closest("tr")!;
+    expect(await within(row).findByText("platform")).toBeVisible();
+    expect(within(row).getByText("Private key")).toBeVisible();
+    const other = screen.getByText("/etc/other/key.pem").closest("tr")!;
+    expect(within(other).queryByText("platform")).not.toBeInTheDocument();
+    expect(within(other).getByText("Private key")).toBeVisible();
+    await user.click(within(row).getByRole("button", { name: "Review finding" }));
+    const detail = within(screen.getByRole("heading", { name: "Finding detail" }).closest("aside")!);
+    expect(detail.getByText("payments-api certificate")).toBeVisible();
+    expect(detail.getByText("platform")).toBeVisible();
+    expect(detail.getByText("Private key")).toBeVisible();
+    await user.click(detail.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    const filter = screen.getByRole("option", { name: "platform" }).closest("select")!;
+    await user.selectOptions(filter, "platform");
+    expect(screen.getByLabelText("location search")).toHaveTextContent("owner=platform");
+    expect(screen.queryByText("/etc/other/key.pem")).not.toBeInTheDocument();
+    expect(screen.getByText("/etc/demo/key.pem")).toBeVisible();
+  });
+
+  it("shows the latest observation and does not offer a second claim on a managed private key", async () => {
+    const { managed } = await seedHostKeys();
+    const first = "2026-11-02T08:40:00Z";
+    const last = "2026-12-18T07:23:21Z";
+    apiMock.discoveryFindings.mockResolvedValue({ items: [{ ...managed, first_seen_at: first, discovered_at: first, last_seen_at: last, seen_count: 3 }] });
+    const user = userEvent.setup();
+    renderDiscovery();
+    const row = (await screen.findByText("/etc/demo/key.pem")).closest("tr")!;
+    expect(row.querySelector("time")).toHaveAttribute("datetime", last);
+    await user.click(within(row).getByRole("button", { name: "Review finding" }));
+    const detail = within(screen.getByRole("heading", { name: "Finding detail" }).closest("aside")!);
+    expect(detail.getByText("Sightings").nextElementSibling).toHaveTextContent("3");
+    expect(detail.getByText("First seen").nextElementSibling).toHaveTextContent("Nov 2, 2026");
+    expect(detail.getByText("Last seen").nextElementSibling).toHaveTextContent("Dec 18, 2026");
+    expect(detail.getByRole("button", { name: "Claim" })).toBeDisabled();
+    expect(detail.getByText("This finding is already managed.")).toBeVisible();
+  });
+
+  it("does not let source metadata replace a linked owner, including behind the first identity page", async () => {
+    const { managed } = await seedHostKeys();
+    apiMock.discoveryFindings.mockResolvedValue({ items: [{ ...managed, metadata: { owner: "unverified label" } }] });
+    const identity = (await apiMock.identities())[0];
+    apiMock.identities.mockResolvedValue([]);
+    apiMock.getIdentity.mockResolvedValue(identity);
+    renderDiscovery(["/discovery?owner=platform"]);
+    const row = (await screen.findByText("/etc/demo/key.pem")).closest("tr")!;
+    expect(within(row).getByText("platform")).toBeVisible();
+    expect(within(row).queryByText("unverified label")).not.toBeInTheDocument();
+    expect(apiMock.getIdentity).toHaveBeenCalledTimes(1);
+    expect(apiMock.getIdentity.mock.calls[0][0]).toBe("identity-1");
+  });
+
+  it.each([["discovery:read"], ["discovery:read", "identities:read"]])("does not read an unauthorized owner directory for %s", async (...permissions) => {
+    discoveryUser.permissions = permissions;
+    await seedHostKeys();
+    renderDiscovery();
+    const row = (await screen.findByText("/etc/demo/key.pem")).closest("tr")!;
+    expect(await within(row).findByText("Owner unavailable")).toBeVisible();
+    await userEvent.click(within(row).getByRole("button", { name: "Review finding" }));
+    const detail = within(screen.getByRole("heading", { name: "Finding detail" }).closest("aside")!);
+    expect(detail.getByRole("button", { name: "Claim" })).toBeDisabled();
+    expect(apiMock.owners).not.toHaveBeenCalled();
+    if (!permissions.includes("identities:read")) expect(apiMock.identities).not.toHaveBeenCalled();
+    expect(apiMock.getIdentity).not.toHaveBeenCalled();
+    expect(within(row).queryByText("platform")).not.toBeInTheDocument();
+  });
+
+  it("drops a previously resolved owner after a failed directory refresh", async () => {
+    await seedHostKeys();
+    const user = userEvent.setup();
+    renderDiscovery();
+    const row = (await screen.findByText("/etc/demo/key.pem")).closest("tr")!;
+    expect(await within(row).findByText("platform")).toBeVisible();
+    apiMock.owners.mockRejectedValue(new ApiError(403, "access revoked"));
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    const current = () => within(screen.getByText("/etc/demo/key.pem").closest("tr")!);
+    await waitFor(() => expect(current().getByText("Owner unavailable")).toBeVisible());
+    expect(current().queryByText("platform")).not.toBeInTheDocument();
+  });
+
+  it("reads the owners again when the claim dialog opens, so an owner created meanwhile is offered", async () => {
+    await seedHostKeys();
+    const user = userEvent.setup();
+    renderDiscovery();
+    const row = (await screen.findByText("/etc/other/key.pem")).closest("tr")!;
+    await user.click(within(row).getByRole("button", { name: "Review finding" }));
+    const before = apiMock.owners.mock.calls.length;
+    const detail = within(screen.getByRole("heading", { name: "Finding detail" }).closest("aside")!);
+    await user.click(detail.getByRole("button", { name: "Claim" }));
+    await waitFor(() => expect(apiMock.owners.mock.calls.length).toBeGreaterThan(before));
   });
 
   it("claims and dismisses findings while keeping owner and tag filters URL-addressable", async () => {

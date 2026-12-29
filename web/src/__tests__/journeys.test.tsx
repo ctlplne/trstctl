@@ -9,7 +9,7 @@ import { appRoutePaths } from "@/lib/navigation";
 import { journeyDocUrl, journeys } from "@/lib/journeys";
 import { journeyCensus, journeyCensusProof } from "@/lib/journeyCensus.gen";
 import { AppQueryProvider } from "@/lib/query";
-import { messages } from "@/i18n/messages";
+import { everyMessage } from "@/test/everyMessage";
 
 const { apiMock } = vi.hoisted(() => ({
   apiMock: {
@@ -117,8 +117,8 @@ describe("journey definitions stay wired end to end", () => {
     for (const journey of journeys) {
       expect(journey.id).toMatch(/^[a-z0-9-]+$/);
       expect(journeyDocUrl(journey)).toBe(`https://docs.trstctl.com/journeys/${journey.id}/`);
-      expect(messages[journey.titleKey], `missing ${journey.titleKey}`).toBeDefined();
-      expect(messages[journey.descriptionKey], `missing ${journey.descriptionKey}`).toBeDefined();
+      expect(everyMessage[journey.titleKey], `missing ${journey.titleKey}`).toBeDefined();
+      expect(everyMessage[journey.descriptionKey], `missing ${journey.descriptionKey}`).toBeDefined();
       const census = journeyCensusProof.journeys[journey.id];
       expect(census.status).toBe("served");
       for (const row of census.census_rows) {
@@ -126,8 +126,8 @@ describe("journey definitions stay wired end to end", () => {
         expect(row.enforcement, `${journey.id}/${row.id} is not required`).toBe("required");
       }
       for (const step of journey.steps) {
-        expect(messages[step.titleKey], `missing ${step.titleKey}`).toBeDefined();
-        expect(messages[step.bodyMessage], `missing ${step.bodyMessage}`).toBeDefined();
+        expect(everyMessage[step.titleKey], `missing ${step.titleKey}`).toBeDefined();
+        expect(everyMessage[step.bodyMessage], `missing ${step.bodyMessage}`).toBeDefined();
         // Every step guides somewhere: a console page, a command, or both.
         expect(Boolean(step.to || step.command), `${journey.id}/${step.id} has neither a link nor a command`).toBe(true);
       }
@@ -417,6 +417,177 @@ describe("journeys hub", () => {
     expect(screen.getByRole("heading", { name: "Complete the first-use guide" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Mark reviewed locally" }));
     expect(within(card).getByText("4 of 4 steps checked")).toBeInTheDocument();
+  });
+
+  const tracked = "11111111-1111-4111-8111-111111111114";
+  const leaf = { id: "leaf-1", identity_ids: ["identity-1"], status: "active", fingerprint: "a".repeat(64) };
+  function trackIssued() {
+    apiMock.issuanceRequest.mockResolvedValue({
+      id: tracked,
+      status: "issued",
+      requester: "alice",
+      decided_by: "bob",
+      decided_at: "2026-10-07T00:00:00Z",
+      identity_id: "identity-1",
+    });
+    apiMock.identityIssuanceResult.mockResolvedValue({
+      state: "issued",
+      identity_id: "identity-1",
+      request_key: `issuance-request-issue:${tracked}`,
+      certificate: leaf,
+    });
+    apiMock.getCertificate.mockResolvedValue(leaf);
+  }
+
+  it.each([
+    [{ status: "revoked" }, "This certificate was revoked."],
+    [{ lifecycle_status: "revoked", status: "expired" }, "This certificate was revoked."],
+    [{ status: "expired" }, "This certificate has expired."],
+    [{ status: "superseded" }, "This certificate was replaced."],
+    [{ status: "not_yet_valid" }, "This certificate is not valid yet."],
+    [{ revocation_pending: true }, "Revocation is pending."],
+  ] as const)("keeps issuance history and warns about the current certificate for %o", async (details, text) => {
+    trackIssued();
+    apiMock.getCertificate.mockResolvedValue({ ...leaf, ...details });
+    renderJourneys(`/journeys?j=first-certificate&request=${tracked}`);
+    expect(await screen.findByText(text, { exact: false })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Inspect this certificate" })).toHaveAttribute("href", "/certificates?fingerprint=" + leaf.fingerprint);
+    expect(within(screen.getByRole("button", { name: /First certificate/ })).getByText("3 of 4 steps checked")).toBeVisible();
+    expect(screen.queryByText(/Inventory lists this certificate as active/)).not.toBeInTheDocument();
+  });
+
+  it("shows a pending request instead of zero progress and lets the operator switch IDs before the first reply", async () => {
+    const user = userEvent.setup();
+    trackIssued();
+    let finish!: (value: unknown) => void;
+    apiMock.issuanceRequest.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const other = "11111111-1111-4111-8111-111111111115";
+    renderJourneys(`/journeys?j=first-certificate&request=${other}`);
+    const card = screen.getByRole("button", { name: /First certificate/ });
+    const button = screen.getByRole("button", { name: "Track request" });
+    await waitFor(() => expect(apiMock.issuanceRequest).toHaveBeenCalledWith(other));
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(await screen.findByText(/Checking this request and its certificate/)).toHaveAttribute("role", "status");
+    expect(within(card).queryByText("0 of 4 steps checked")).not.toBeInTheDocument();
+    const field = screen.getByLabelText("Track one issuance request");
+    await user.clear(field);
+    await user.type(field, tracked);
+    expect(button).toBeEnabled();
+    expect(screen.queryByText(/Checking this request and its certificate/)).not.toBeInTheDocument();
+    await user.click(button);
+    expect(await screen.findByText(/Inventory lists this certificate as active/)).toBeVisible();
+    await act(async () => finish({ id: other, status: "requested", requester: "prior" }));
+    expect(await within(card).findByText("3 of 4 steps checked")).toBeVisible();
+    expect(field).toHaveValue(tracked);
+    expect(screen.getByRole("link", { name: "Inspect this certificate" })).toHaveAttribute("href", `/certificates?fingerprint=${leaf.fingerprint}`);
+    expect(apiMock.issuanceRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["Track request", "Refresh status"])("withdraws stale active status until the inventory read finishes via %s", async (action) => {
+    const user = userEvent.setup();
+    trackIssued();
+    renderJourneys(`/journeys?j=first-certificate&request=${tracked}`);
+    expect(await screen.findByText(/Inventory lists this certificate as active/)).toBeVisible();
+    let finish!: (value: unknown) => void;
+    apiMock.getCertificate.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: action }));
+    await waitFor(() => expect(apiMock.getCertificate).toHaveBeenCalledTimes(2));
+    const button = screen.getByRole("button", { name: "Track request" });
+    expect(screen.queryByText(/Inventory lists this certificate as active/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Inspect this certificate" })).not.toBeInTheDocument();
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(await screen.findByText(/Checking this request and its certificate/)).toHaveAttribute("role", "status");
+    await act(async () => finish({ ...leaf, status: "revoked" }));
+    expect(await screen.findByText(/This certificate was revoked/)).toBeVisible();
+    expect(screen.queryByText(/Checking this request and its certificate/)).not.toBeInTheDocument();
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAttribute("aria-busy");
+    expect(apiMock.issuanceRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes a tracked leaf after revocation and clears stale evidence if a request read fails", async () => {
+    const user = userEvent.setup();
+    trackIssued();
+    renderJourneys(`/journeys?j=first-certificate&request=${tracked}`);
+    expect(await screen.findByText(/Inventory lists this certificate as active/)).toBeVisible();
+    apiMock.getCertificate.mockResolvedValue({ ...leaf, status: "revoked" });
+    await user.click(screen.getByRole("button", { name: "Refresh status" }));
+    expect(await screen.findByText(/This certificate was revoked/)).toBeVisible();
+    apiMock.issuanceRequest.mockRejectedValue(new Error("temporarily unavailable"));
+    await user.click(screen.getByRole("button", { name: "Refresh status" }));
+    expect(await screen.findByText(/This request could not be read/)).toBeVisible();
+    expect(screen.queryByText(/This certificate was revoked/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Inspect this certificate" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: /First certificate/ })).getByText("0 of 4 steps checked")).toBeVisible();
+  });
+
+  it("refuses to send an operator to another certificate if the fingerprint changed", async () => {
+    trackIssued();
+    apiMock.getCertificate.mockResolvedValue({ ...leaf, fingerprint: "b".repeat(64) });
+    renderJourneys(`/journeys?j=first-certificate&request=${tracked}`);
+    expect(await screen.findByText(/Could not match this request to a certificate/)).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Inspect this certificate" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: /First certificate/ })).getByText("2 of 4 steps checked")).toBeVisible();
+  });
+
+  it("does not count a response naming a different request", async () => {
+    trackIssued();
+    apiMock.issuanceRequest.mockResolvedValue({ id: "different", status: "issued", identity_id: "identity-1" });
+    renderJourneys(`/journeys?j=first-certificate&request=${tracked}`);
+    expect(await screen.findByText(/This request could not be read/)).toBeVisible();
+    expect(apiMock.identityIssuanceResult).not.toHaveBeenCalled();
+    expect(within(screen.getByRole("button", { name: /First certificate/ })).getByText("0 of 4 steps checked")).toBeVisible();
+  });
+
+  it("rejects a response from another tenant before reading its issuance", async () => {
+    trackIssued();
+    apiMock.issuanceRequest.mockResolvedValue({ id: tracked, tenant_id: "another-company", status: "issued", identity_id: "identity-1" });
+    renderJourneys(`/journeys?j=first-certificate&request=${tracked}`);
+    expect(await screen.findByText(/This request could not be read/)).toBeVisible();
+    expect(apiMock.identityIssuanceResult).not.toHaveBeenCalled();
+  });
+  it.each([{ request_key: "another-command" }, { identity_id: "another-identity" }, { certificate: { ...leaf, tenant_id: "other" } }])(
+    "rejects a conflicting result before reading inventory for %o",
+    async (details) => {
+      trackIssued();
+      apiMock.identityIssuanceResult.mockResolvedValue({
+        state: "issued",
+        identity_id: "identity-1",
+        request_key: `issuance-request-issue:${tracked}`,
+        certificate: leaf,
+        ...details,
+      });
+      renderJourneys(`/journeys?j=first-certificate&request=${tracked}`);
+      expect(await screen.findByText(/Could not match this request to a certificate/)).toBeVisible();
+      expect(apiMock.getCertificate).not.toHaveBeenCalled();
+      expect(screen.queryByRole("link", { name: "Inspect this certificate" })).not.toBeInTheDocument();
+    },
+  );
+
+  it("does not offer an old certificate link while entering a different ID and rechecks a repeated ID", async () => {
+    const user = userEvent.setup();
+    trackIssued();
+    renderJourneys(`/journeys?j=first-certificate&request=${tracked}`);
+    const field = screen.getByLabelText("Track one issuance request");
+    expect(await screen.findByText(/Inventory lists this certificate as active/)).toBeVisible();
+    await user.clear(field);
+    expect(screen.queryByRole("link", { name: "Inspect this certificate" })).not.toBeInTheDocument();
+    await user.type(field, tracked);
+    apiMock.getCertificate.mockRejectedValue(new Error("could not read inventory"));
+    await user.click(screen.getByRole("button", { name: "Track request" }));
+    expect(await screen.findByText(/Could not match this request to a certificate/)).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Inspect this certificate" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: /First certificate/ })).getByText("2 of 4 steps checked")).toBeVisible();
   });
 
   it("refuses to count self approval or an unrelated inventory certificate", async () => {

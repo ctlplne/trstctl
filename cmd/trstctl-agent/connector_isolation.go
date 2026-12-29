@@ -11,13 +11,17 @@ import (
 	connectorwasm "trstctl.com/trstctl/internal/connector/wasm/host"
 )
 
-// applyConnectorIsolation sets how this agent runs the shipped connector
-// families and, for the sandbox, starts compiling the embedded module so the
-// first job does not wait for it.
-func applyConnectorIsolation(mode string) (<-chan struct{}, error) {
+// applyConnectorIsolation sets how this agent runs the shipped connector families. For
+// an agent that claims jobs it starts compiling the embedded sandbox module, so the first
+// job does not wait for it. The compiled module stays in memory and needs more than 100
+// MiB, so an agent without jobs, such as the one on each Kubernetes node, never loads it.
+func applyConnectorIsolation(mode string, claimsJobs bool) (<-chan struct{}, error) {
 	switch mode {
 	case connector.IsolationWASM:
 		relay.SetConnectorsInProcess(false)
+		if !claimsJobs {
+			return nil, nil
+		}
 		prepared := make(chan struct{})
 		go func() {
 			defer close(prepared)

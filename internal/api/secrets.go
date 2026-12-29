@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -116,10 +115,12 @@ type SecretsBackend struct {
 	RevocationSink pkisecret.RevocationSink
 	// CAID is the issuing CA id the revocation records are scoped under (AN-1).
 	CAID string
-	// TenantDNSNamespaces are deployment-owned platform-CA name grants. The
-	// secrets PKI provider checks these before signing; tenant-written profiles
-	// cannot widen them.
-	TenantDNSNamespaces tenantnames.Grants
+	// PKIRules judges and signs a PKI request under a certificate rule, with the
+	// code that every other issuance uses. Without it an organization that has
+	// certificate rules gets no PKI secret.
+	PKIRules PKIRuleEngine
+	// DNSNames says which names the platform CA may certify for each tenant.
+	DNSNames tenantnames.Book
 	// AuthSecret is the HMAC key the served machine-login token method verifies
 	// against (authmethod.TokenMethod). When empty, the login route reports the method
 	// is not configured unless MachineAuthMethods contributes another method. It is
@@ -184,6 +185,9 @@ type SecretsBackend struct {
 	// write. Nil makes the served mutation fail closed: every HTTP command must
 	// create the event-backed job/order pair enforced by migration 0153.
 	QueueSecretSync func(ctx context.Context, tenantID, secretName string, secretVersion int, target, remoteKey, idempotencyKey, requestBinding string, value []byte) error
+	// WhoChangedSecret says who last wrote a key at a target since a time, from
+	// the account's trail where one is read, or "".
+	WhoChangedSecret func(ctx context.Context, tenantID, target, remoteKey string, since time.Time) string
 	// ReconcileSecretSync resolves one sync command whose receiver outcome is
 	// unproven: it reads the receiver back where the target can, or records an
 	// operator's attestation where it cannot. It never sends the value again.
@@ -199,7 +203,8 @@ type SecretsBackend struct {
 // One-time share links are durable rows in PostgreSQL, not process memory, so valid
 // shares survive an API restart.
 type secretsService struct {
-	be SecretsBackend
+	be        SecretsBackend
+	deadlines *leaseDeadlines
 
 	mu     sync.Mutex
 	leases map[string]dynsecret.Lifecycle // tenant -> dynamic lease lifecycle
@@ -236,25 +241,6 @@ func (s *secretsService) withTenantCipher(ctx context.Context, tenantID string, 
 	return fn(legacySecretsCipher{wrapper: s.be.KEK})
 }
 
-// tenantCipherLease is the shared tenant-domain fence a guarded request holds.
-type tenantCipherLease struct {
-	tenantID string
-	cipher   tenantseal.Cipher
-	active   atomic.Bool
-}
-
-// RequestTenantCipher returns the cipher of the shared fence the guarded
-// request in ctx already holds for tenantID, while the request is in flight.
-// A handler's service layer borrows it instead of taking a second fence, which
-// would hold a second pooled connection for the same request.
-func RequestTenantCipher(ctx context.Context, tenantID string) (tenantseal.Cipher, bool) {
-	lease, ok := ctx.Value(tenantCipherLeaseCtxKey).(*tenantCipherLease)
-	if !ok || lease == nil || lease.tenantID != tenantID || !lease.active.Load() {
-		return nil, false
-	}
-	return lease.cipher, true
-}
-
 // guardTenantCrypto holds one shared tenant-domain fence across the complete
 // authenticated secrets request, including its store work and idempotency-result
 // commit. A concurrent seal therefore either waits for this request to finish or
@@ -271,17 +257,22 @@ func (a *API) guardTenantCrypto(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		err := a.tenantCrypto.WithTenant(r.Context(), tenantID, func(cipher tenantseal.Cipher) error {
-			ctx := context.WithValue(r.Context(), tenantCipherCtxKey, cipher)
-			lease := &tenantCipherLease{tenantID: tenantID, cipher: cipher}
-			lease.active.Store(true)
-			defer lease.active.Store(false)
-			ctx = context.WithValue(ctx, tenantCipherLeaseCtxKey, lease)
-			next(w, r.WithContext(ctx))
+			ctx, end := tenantseal.HoldCipher(r.Context(), a.tenantCrypto, tenantID, cipher)
+			defer end()
+			next(w, r.WithContext(context.WithValue(ctx, tenantCipherCtxKey, cipher)))
 			return nil
 		})
 		if err != nil {
 			a.writeError(w, err)
 		}
+	}
+}
+
+// keyDomainAhead says that the request holds the key domain as guardTenantCrypto does, so that
+// admitting it takes the lock along.
+func keyDomainAhead(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		next(w, r.WithContext(store.WithKeyDomainAhead(r.Context())))
 	}
 }
 
@@ -328,7 +319,7 @@ func (c legacySecretsCipher) Open(container, aad []byte) ([]byte, error) {
 func WithSecrets(be SecretsBackend) Option {
 	return func(c *config) {
 		c.secrets = &secretsService{
-			be: be, leases: map[string]dynsecret.Lifecycle{},
+			be: be, leases: map[string]dynsecret.Lifecycle{}, deadlines: newLeaseDeadlines(),
 		}
 		if c.tenantCrypto == nil {
 			c.tenantCrypto = be.TenantCrypto
@@ -349,14 +340,44 @@ func (a *API) RunDynamicLeaseWorker(ctx context.Context) {
 		interval = a.secrets.be.DynamicLeaseWorkerInterval
 	}
 	apiTokenWorker := leaseworker.New(apiTokenLeaseEngine{orch: a.orch}, interval)
+	var deadlines *leaseDeadlines
+	var changed <-chan struct{}
 	if a.secrets != nil {
-		a.secrets.ensureDynamicLifecycleTenants()
+		deadlines = a.secrets.deadlines
+		if deadlines != nil {
+			changed = deadlines.changed
+		}
 		a.secrets.tickDynamicLeases(ctx)
 	}
+	// Keep the periodic sweep for peer writes, missed wakes and API tokens.
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	alarm := time.NewTimer(interval)
+	alarm.Stop()
+	defer alarm.Stop()
 	for {
+		var due <-chan time.Time
+		if deadlines != nil {
+			if at := deadlines.next(); !at.IsZero() {
+				alarm.Reset(time.Until(at))
+				due = alarm.C
+			}
+		}
 		select {
+		case <-changed:
+			continue
+		case <-due:
+			for _, tenant := range deadlines.ready(time.Now()) {
+				if ctx.Err() != nil {
+					break
+				}
+				engine, err := a.secrets.dynamicLeaseEngine(tenant)
+				if err != nil {
+					deadlines.offer(tenant, time.Now().Add(time.Second))
+					continue
+				}
+				a.secrets.tickDynamicLease(ctx, tenant, engine)
+			}
 		case <-ctx.Done():
 			if a.secrets != nil {
 				for _, engine := range a.secrets.dynamicLeaseEngines() {
@@ -384,6 +405,9 @@ func sealAAD(tenantID, name string) []byte {
 	return []byte(tenantID + "/" + secretStoreScope + "/" + name)
 }
 
+// SecretStoreAAD binds a stored secret's sealed value to its tenant and name.
+func SecretStoreAAD(tenantID, name string) []byte { return sealAAD(tenantID, name) }
+
 // ---- secret store: CRUD + rotation -----------------------------------------
 
 type secretWriteRequest struct {
@@ -406,6 +430,9 @@ type secretMetaResponse struct {
 	Version   int       `json:"version"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Environment is the project environment the name belongs to
+	// ("<project>/<environment>/..."), empty for a name outside the projects.
+	Environment string `json:"environment,omitempty"`
 }
 
 func toSecretMeta(s store.Secret) secretMetaResponse {
@@ -423,7 +450,10 @@ type secretValueResponse struct {
 func (r secretValueResponse) wipeSecrets() { r.Value.wipe() }
 
 type secretRecoverRequest struct {
-	At time.Time `json:"at"`
+	// At recovers the version that was current at that time; Version recovers
+	// that version. Exactly one is given.
+	At      time.Time `json:"at,omitempty"`
+	Version int       `json:"version,omitempty"`
 }
 
 type secretRotationRequest struct {
@@ -441,21 +471,32 @@ type secretRotationRequest struct {
 	// AcknowledgeSinglePhase accepts a provider that invalidates the current
 	// credential when it issues the next (A240).
 	AcknowledgeSinglePhase bool `json:"acknowledge_single_phase,omitempty"`
+	// AcceptValueFormChange accepts that a static rotation writes the secret's
+	// value in another form than the current one (a bare password becomes a
+	// connection URL).
+	AcceptValueFormChange bool `json:"accept_value_form_change,omitempty"`
 }
 
 type secretRotationPreviewResponse struct {
-	Capability             string   `json:"capability"`
-	Ready                  bool     `json:"ready"`
-	EffectFree             bool     `json:"effect_free"`
-	Provider               string   `json:"provider"`
-	Key                    string   `json:"key"`
-	OldRef                 string   `json:"old_ref"`
-	Target                 string   `json:"target,omitempty"`
-	RemoteKey              string   `json:"remote_key,omitempty"`
-	CurrentVersion         int      `json:"current_version,omitempty"`
-	NextVersion            int      `json:"next_version,omitempty"`
-	RequiredPermission     string   `json:"required_permission"`
-	RequestFingerprint     string   `json:"request_fingerprint"`
+	RotationPhase      string `json:"rotation_phase,omitempty"`
+	Capability         string `json:"capability"`
+	Ready              bool   `json:"ready"`
+	EffectFree         bool   `json:"effect_free"`
+	Provider           string `json:"provider"`
+	Key                string `json:"key"`
+	OldRef             string `json:"old_ref"`
+	Target             string `json:"target,omitempty"`
+	RemoteKey          string `json:"remote_key,omitempty"`
+	CurrentVersion     int    `json:"current_version,omitempty"`
+	NextVersion        int    `json:"next_version,omitempty"`
+	RequiredPermission string `json:"required_permission"`
+	RequestFingerprint string `json:"request_fingerprint"`
+	// The forms of the current value and of the value the rotation writes,
+	// and a plain description of the new one; no secret is shown.
+	CurrentValueForm       string   `json:"current_value_form,omitempty"`
+	NewValueForm           string   `json:"new_value_form,omitempty"`
+	NewValueDescription    string   `json:"new_value_description,omitempty"`
+	ValueFormChange        bool     `json:"value_form_change"`
 	Blockers               []string `json:"blockers"`
 	PreviewWrites          []string `json:"preview_writes"`
 	PreviewExternalEffects []string `json:"preview_external_effects"`
@@ -494,6 +535,7 @@ type secretRotationScheduleRequest struct {
 	Consumers              []string   `json:"consumers,omitempty"`
 	RetireAfterSeconds     int        `json:"retire_after_seconds,omitempty"`
 	AcknowledgeSinglePhase bool       `json:"acknowledge_single_phase,omitempty"`
+	AcceptValueFormChange  bool       `json:"accept_value_form_change,omitempty"`
 	// TTLSeconds is the lease lifetime each scheduled dynamic-lease rotation
 	// issues (A201-L1); required for dynamic-lease:<provider>, refused otherwise.
 	TTLSeconds *int `json:"ttl_seconds,omitempty"`
@@ -519,6 +561,7 @@ type secretRotationScheduleResponse struct {
 	Consumers               []string `json:"consumers,omitempty"`
 	RetireAfterSeconds      int      `json:"retire_after_seconds,omitempty"`
 	SinglePhaseAcknowledged bool     `json:"single_phase_acknowledged,omitempty"`
+	ValueFormAccepted       bool     `json:"value_form_accepted,omitempty"`
 	// TTLSeconds is the lease lifetime of a dynamic-lease schedule (A201-L1).
 	TTLSeconds int       `json:"ttl_seconds,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
@@ -624,7 +667,7 @@ func (a *API) createSecret(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.mutateBound(w, r, idempotencyKey, requestBinding, func(ctx context.Context, tenantID string) (int, any, error) {
+	a.mutateBound(w, r, idempotencyKey, requestBinding, a.orSettled(req.Name, "create", keyDigest, requestBinding, http.StatusCreated, func(ctx context.Context, tenantID string) (int, any, error) {
 		if tenantID != bindingTenantID {
 			return 0, nil, errors.New("api: application-secret binding tenant changed")
 		}
@@ -709,7 +752,7 @@ func (a *API) createSecret(w http.ResponseWriter, r *http.Request) {
 			a.auditSecretVersion(ctx, tenantID, rec, nil)
 			return http.StatusCreated, toSecretMeta(rec), nil
 		})
-	})
+	}))
 }
 
 // The Provider edition supplies a cross-replica PostgreSQL lock. Core builds
@@ -743,13 +786,16 @@ func (a *API) getSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	if a.writeSecretScopeError(w, a.requireSecretRead(r.Context(), tenantID, name)) {
+	if a.writeSecretScopeError(w, a.requireSecretReadNoted(r, tenantID, name)) {
 		return
 	}
 	if r.URL.Query().Get("resolve") == "true" {
 		resolveCtx, opened := withDecoyReadCollector(r.Context())
 		value, version, err := a.resolveSecretValue(resolveCtx, tenantID, name, nil)
 		if err != nil {
+			if errors.Is(err, store.ErrSecretNotFound) {
+				a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeNotFound)
+			}
 			a.writeSecretReferenceError(w, err)
 			return
 		}
@@ -760,6 +806,7 @@ func (a *API) getSecret(w http.ResponseWriter, r *http.Request) {
 		}
 		a.observeMovedSecretRead(r, tenantID, name, version)
 		a.observeMigratedSecretRead(r, tenantID, name, version)
+		a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeRead)
 		resp := secretValueResponse{Name: name, Value: secretJSONBytes(value), Version: version}
 		a.writeJSON(w, http.StatusOK, resp)
 		secret.Wipe(value)
@@ -780,6 +827,7 @@ func (a *API) getSecret(w http.ResponseWriter, r *http.Request) {
 	value, err := client.Get(r.Context(), name)
 	if err != nil {
 		if errors.Is(err, store.ErrSecretNotFound) {
+			a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeNotFound)
 			a.writeProblem(w, problem.New(http.StatusNotFound, "no such secret"))
 			return
 		}
@@ -793,6 +841,7 @@ func (a *API) getSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	a.observeMovedSecretRead(r, tenantID, name, version)
 	a.observeMigratedSecretRead(r, tenantID, name, version)
+	a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeRead)
 	resp := secretValueResponse{Name: name, Value: secretJSONBytes(value), Version: version}
 	a.writeJSON(w, http.StatusOK, resp)
 	secret.Wipe(value)
@@ -812,7 +861,11 @@ func (a *API) getSecretVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	if a.writeSecretScopeError(w, a.requireSecretRead(r.Context(), tenantID, name)) {
+	if a.writeSecretScopeError(w, a.requireSecretReadNoted(r, tenantID, name)) {
+		return
+	}
+	if r.URL.Query().Get("version") == "" {
+		a.listSecretHistory(w, r, tenantID, name)
 		return
 	}
 	version, err := strconv.Atoi(r.URL.Query().Get("version"))
@@ -823,6 +876,7 @@ func (a *API) getSecretVersion(w http.ResponseWriter, r *http.Request) {
 	rec, err := a.secrets.be.Store.GetSecretVersion(r.Context(), tenantID, name, version)
 	if err != nil {
 		if errors.Is(err, store.ErrSecretNotFound) {
+			a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeNotFound)
 			a.writeProblem(w, problem.New(http.StatusNotFound, "no such secret version"))
 			return
 		}
@@ -841,6 +895,7 @@ func (a *API) getSecretVersion(w http.ResponseWriter, r *http.Request) {
 	}
 	a.observeMovedSecretRead(r, tenantID, name, rec.Version)
 	a.observeMigratedSecretRead(r, tenantID, name, rec.Version)
+	a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeRead)
 	resp := secretValueResponse{Name: name, Value: secretJSONBytes(value), Version: rec.Version}
 	a.writeJSON(w, http.StatusOK, resp)
 	secret.Wipe(value)
@@ -900,7 +955,10 @@ func (a *API) rotateApplicationSecret(w http.ResponseWriter, r *http.Request, na
 		a.writeError(w, err)
 		return
 	}
-	a.mutateBound(w, r, idempotencyKey, requestBinding, func(ctx context.Context, tenantID string) (int, any, error) {
+	// The sealed version is one event, and nothing else leaves PostgreSQL before the
+	// result is recorded.
+	r = r.WithContext(store.LeaveFlushToCompletion(r.Context()))
+	a.mutateBound(w, r, idempotencyKey, requestBinding, a.orSettled(name, "rotate", keyDigest, requestBinding, http.StatusOK, func(ctx context.Context, tenantID string) (int, any, error) {
 		if tenantID != bindingTenantID {
 			return 0, nil, errors.New("api: application-secret binding tenant changed")
 		}
@@ -972,7 +1030,7 @@ func (a *API) rotateApplicationSecret(w http.ResponseWriter, r *http.Request, na
 		rec := applicationSecretResultMeta(current, event, canonical)
 		a.auditSecretVersion(ctx, tenantID, rec, nil)
 		return http.StatusOK, toSecretMeta(rec), nil
-	})
+	}))
 }
 
 // recoverSecretAt republishes the version that was current at req.At as a new
@@ -996,8 +1054,8 @@ func (a *API) recoverSecretAt(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errWithStatus(http.StatusBadRequest, err))
 		return
 	}
-	if req.At.IsZero() {
-		a.writeError(w, errStatus(http.StatusBadRequest, "at is required"))
+	if req.At.IsZero() == (req.Version == 0) || req.Version < 0 {
+		a.writeError(w, errStatus(http.StatusBadRequest, "give exactly one of at (a time) or version (a positive version number)"))
 		return
 	}
 	principal, err := requestPrincipalSubject(r.Context())
@@ -1020,7 +1078,7 @@ func (a *API) recoverSecretAt(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.mutateBound(w, r, idempotencyKey, requestBinding, func(ctx context.Context, tenantID string) (int, any, error) {
+	a.mutateBound(w, r, idempotencyKey, requestBinding, a.orSettled(name, "recover", keyDigest, requestBinding, http.StatusOK, func(ctx context.Context, tenantID string) (int, any, error) {
 		if tenantID != bindingTenantID {
 			return 0, nil, errors.New("api: application-secret binding tenant changed")
 		}
@@ -1048,7 +1106,7 @@ func (a *API) recoverSecretAt(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, err
 		}
 		if !prepared {
-			source, sourceErr := a.secrets.be.Store.GetSecretVersionAt(ctx, tenantID, name, req.At)
+			source, sourceErr := a.recoverySource(ctx, tenantID, name, req)
 			if sourceErr != nil {
 				if errors.Is(sourceErr, store.ErrSecretNotFound) {
 					return 0, nil, errStatus(http.StatusNotFound, "no such secret version")
@@ -1098,7 +1156,7 @@ func (a *API) recoverSecretAt(w http.ResponseWriter, r *http.Request) {
 		srcVersion := canonical.SourceVersion
 		a.auditSecretVersion(ctx, tenantID, rec, &srcVersion)
 		return http.StatusOK, toSecretMeta(rec), nil
-	})
+	}))
 }
 
 // rotateStaticSecret queues a rotation through one metadata-only route: a
@@ -1213,6 +1271,9 @@ func (a *API) rotateStaticSecret(w http.ResponseWriter, r *http.Request) {
 		a.mutateWithReferenceView(w, r, idempotencyKey, requestBinding, func(ctx context.Context, tenantID string) (int, any, error) {
 			if tenantID != bindingTenantID {
 				return 0, nil, errors.New("api: static rotation binding tenant changed")
+			}
+			if err := a.refuseStaticValueFormChange(ctx, tenantID, req, req.AcceptValueFormChange); err != nil {
+				return 0, nil, err
 			}
 			if _, _, err := a.staticRotationProvider(tenantID, req.Provider, req.Key); err == nil && req.TTLSeconds != nil {
 				// A configured provider refuses the compatibility TTL field like
@@ -1375,6 +1436,9 @@ func (a *API) createSecretRotationSchedule(w http.ResponseWriter, r *http.Reques
 			if err := checkStaticRotationPhase(staticProvider, key, req.AcknowledgeSinglePhase); err != nil {
 				return 0, nil, err
 			}
+			if err := a.refuseStaticValueFormChange(ctx, tenantID, rotationRequest, req.AcceptValueFormChange); err != nil {
+				return 0, nil, err
+			}
 		}
 		enabled := true
 		if req.Enabled != nil {
@@ -1388,7 +1452,7 @@ func (a *API) createSecretRotationSchedule(w http.ResponseWriter, r *http.Reques
 			Name: name, Provider: provider, Key: key, OldRef: oldRef, ReferenceProviderType: referenceProviderType,
 			IntervalSeconds: req.IntervalSeconds, Enabled: enabled, NextRunAt: nextRunAt,
 			Consumers: req.Consumers, RetireAfterSeconds: req.RetireAfterSeconds,
-			SinglePhaseAcknowledged: req.AcknowledgeSinglePhase, TTLSeconds: ttlSeconds,
+			SinglePhaseAcknowledged: req.AcknowledgeSinglePhase, ValueFormAccepted: req.AcceptValueFormChange, TTLSeconds: ttlSeconds,
 		})
 		if err != nil {
 			return 0, nil, err
@@ -1723,6 +1787,16 @@ func (a *API) deleteSecret(w http.ResponseWriter, r *http.Request) {
 // for each secret it created (A243). A replay answers from the command's
 // receipt; a missing secret is 404.
 func (a *API) executeSecretDelete(ctx context.Context, tenantID, name, idempotencyKey, keyDigest, requestBinding string) (int, error) {
+	status, err := a.deleteSecretOnce(ctx, tenantID, name, idempotencyKey, keyDigest, requestBinding)
+	if err != nil {
+		if _, done := a.settledApplicationSecret(ctx, tenantID, name, "delete", keyDigest, requestBinding, "delete"); done {
+			return a.deletedSecretKept(ctx, tenantID, name)
+		}
+	}
+	return status, err
+}
+
+func (a *API) deleteSecretOnce(ctx context.Context, tenantID, name, idempotencyKey, keyDigest, requestBinding string) (int, error) {
 	tenantEpoch, epochErr := a.applicationSecretTenantEpoch(ctx, tenantID)
 	if epochErr != nil {
 		return 0, epochErr
@@ -1813,6 +1887,11 @@ func (a *API) listSecrets(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, errStatusFrom(http.StatusBadRequest, err))
 		return
 	}
+	text, err := searchText(r)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	hidden, err := a.hiddenSecretPrefixes(r.Context(), tenantID)
 	if err != nil {
 		a.writeError(w, err)
@@ -1827,7 +1906,7 @@ func (a *API) listSecrets(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	recs, err := a.secrets.be.Store.ListSecretNamesAfter(r.Context(), tenantID, after, hidden, limit+1)
+	recs, err := a.secrets.be.Store.ListSecretNamesAfter(r.Context(), tenantID, after, text, hidden, limit+1)
 	if err != nil {
 		a.writeError(w, err)
 		return
@@ -1837,9 +1916,16 @@ func (a *API) listSecrets(w http.ResponseWriter, r *http.Request) {
 		recs = recs[:limit]
 		next = encodeCursor("inventory:" + recs[limit-1].Name)
 	}
+	environments, err := a.store.SecretProjectEnvironmentSlugs(r.Context(), tenantID)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
 	items := make([]secretMetaResponse, 0, len(recs))
 	for _, rec := range recs {
-		items = append(items, toSecretMeta(rec))
+		meta := toSecretMeta(rec)
+		meta.Environment = secretNameEnvironment(rec.Name, environments)
+		items = append(items, meta)
 	}
 	// Writers may have secrets:read without access:read. Report the
 	// effective host policy alongside the inventory they can already see.
@@ -1887,7 +1973,8 @@ func toSecretRotationScheduleResponse(s store.SecretRotationSchedule) secretRota
 		LastRunStatus: s.LastRunStatus, LastNewRef: s.LastNewRef,
 		LastError: lastError,
 		Consumers: s.Consumers, RetireAfterSeconds: s.RetireAfterSeconds, SinglePhaseAcknowledged: s.SinglePhaseAcknowledged,
-		TTLSeconds: s.TTLSeconds, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
+		ValueFormAccepted: s.ValueFormAccepted,
+		TTLSeconds:        s.TTLSeconds, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 	}
 }
 
@@ -2079,4 +2166,75 @@ func (r pkiSecretResponse) wipeSecrets() {
 
 func (f fetcherFunc) Fetch(ctx context.Context, path string) ([]byte, time.Time, error) {
 	return f(ctx, path)
+}
+
+// requireSecretReadNoted is requireSecretRead, recording a refused read as
+// denied in the secret read audit (B4-04). The caller still sees "no such
+// secret", so a refusal does not reveal that the secret exists.
+func (a *API) requireSecretReadNoted(r *http.Request, tenantID, name string) error {
+	ok, err := a.secretScopeAllows(r.Context(), tenantID, name, false)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeDenied)
+		return errSecretScopeRead
+	}
+	return nil
+}
+
+// recoverySource is the stored version a recovery copies: the one a request
+// names, or the one that was current at the time it names.
+func (a *API) recoverySource(ctx context.Context, tenantID, name string, req secretRecoverRequest) (store.SecretVersion, error) {
+	if req.Version > 0 {
+		return a.secrets.be.Store.GetSecretVersion(ctx, tenantID, name, req.Version)
+	}
+	return a.secrets.be.Store.GetSecretVersionAt(ctx, tenantID, name, req.At)
+}
+
+// secretVersionEntry is one stored version in a secret's history: no value.
+type secretVersionEntry struct {
+	Version              int       `json:"version"`
+	WrittenAt            time.Time `json:"written_at"`
+	WrittenBy            string    `json:"written_by,omitempty"`
+	WrittenVia           string    `json:"written_via,omitempty"`
+	RecoveredFromVersion *int      `json:"recovered_from_version,omitempty"`
+}
+
+// secretHistoryResponse is the answer to a history read that names no version.
+type secretHistoryResponse struct {
+	Name     string               `json:"name"`
+	Versions []secretVersionEntry `json:"versions"`
+}
+
+// listSecretHistory answers a history read that names no version with when each
+// version was written, by whom and by what; it carries no value. A version
+// from before the origin was kept has none.
+func (a *API) listSecretHistory(w http.ResponseWriter, r *http.Request, tenantID, name string) {
+	versions, err := a.secrets.be.Store.ListSecretVersions(r.Context(), tenantID, name)
+	if err != nil {
+		if errors.Is(err, store.ErrSecretNotFound) {
+			a.noteSecretRead(r, tenantID, name, projections.SecretReadOutcomeNotFound)
+			a.writeProblem(w, problem.New(http.StatusNotFound, "no such secret"))
+			return
+		}
+		a.writeError(w, err)
+		return
+	}
+	out := secretHistoryResponse{Name: name, Versions: make([]secretVersionEntry, 0, len(versions))}
+	for _, v := range versions {
+		out.Versions = append(out.Versions, secretVersionEntry{Version: v.Version, WrittenAt: v.WrittenAt.UTC(), WrittenBy: v.WrittenBy,
+			WrittenVia: v.WrittenVia, RecoveredFromVersion: v.RecoveredFromVersion})
+	}
+	a.writeJSON(w, http.StatusOK, out)
+}
+
+// secretNameEnvironment is the project environment a name belongs to, or empty
+// when its first two segments are not a project and one of its environments.
+func secretNameEnvironment(name string, environments map[string]map[string]bool) string {
+	parts := strings.SplitN(name, "/", 3)
+	if len(parts) == 3 && environments[parts[0]][parts[1]] {
+		return parts[1]
+	}
+	return ""
 }

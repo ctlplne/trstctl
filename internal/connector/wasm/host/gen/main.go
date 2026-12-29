@@ -8,7 +8,8 @@
 // freshness test fails until the committed module matches.
 //
 // The whole pipeline is reproducible: the build uses -trimpath, no VCS stamping
-// and fixed flags, and the gzip stream carries no name or timestamp.
+// and no Go action ID. Edits to unused dependencies can change that ID even
+// when the module code is identical. The gzip stream has no name or timestamp.
 package main
 
 import (

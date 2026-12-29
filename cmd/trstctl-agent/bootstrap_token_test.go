@@ -55,7 +55,7 @@ func TestKubernetesControllerPostureWireConversionIsMetadataOnly(t *testing.T) {
 			Name: "corp-roots", UID: "bundle-uid", ResourceVersion: "9", State: "failed", Reason: "controller_error",
 		}}},
 	}
-	wire := transportKubernetesPostureReport(report)
+	wire := transportKubernetesPostureReport(report, false)
 	if wire.ReportID != report.ReportID || wire.CertificateSigning.Resources[0].ResourceVersion != "17" || wire.TrustBundles.FailureCode != "reconcile_failed" {
 		t.Fatalf("wire report = %+v", wire)
 	}
@@ -68,6 +68,18 @@ func TestKubernetesControllerPostureWireConversionIsMetadataOnly(t *testing.T) {
 		if strings.Contains(body, forbidden) {
 			t.Fatalf("metadata-only Kubernetes report contains %q: %s", forbidden, raw)
 		}
+	}
+}
+
+func TestKubernetesPostureWireSaysReconcileFailedToAnOlderControlPlane(t *testing.T) {
+	report := k8s.ControllerPostureReport{
+		NativeCertificates: k8s.PostureSection{FailureCode: k8s.FailureTooMany, Total: 2500},
+	}
+	if wire := transportKubernetesPostureReport(report, false); wire.NativeCertificates.FailureCode != "too_many" || wire.NativeCertificates.Total != 2500 {
+		t.Fatalf("a current control plane must hear too_many with the total: %+v", wire.NativeCertificates)
+	}
+	if wire := transportKubernetesPostureReport(report, true); wire.NativeCertificates.FailureCode != "reconcile_failed" || wire.NativeCertificates.Total != 0 {
+		t.Fatalf("an older control plane must hear a code it knows: %+v", wire.NativeCertificates)
 	}
 }
 
@@ -131,7 +143,7 @@ func TestBootstrapTokenFileNotRequiredAfterIdentityPersisted(t *testing.T) {
 		tokenFile: filepath.Join(dir, "deleted-after-first-boot-token"),
 		keyPath:   keyPath,
 		certPath:  certPath,
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("persisted identity should not require bootstrap token file: %v", err)
 	}
@@ -142,7 +154,8 @@ func TestBootstrapTokenFileNotRequiredAfterIdentityPersisted(t *testing.T) {
 
 func TestAgentK8sIdentityFlagsAreExposed(t *testing.T) {
 	cmd := exec.Command("go", "run", ".", "--help")
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=readonly")
+	// The caller's flags stay: a copy without ee/ builds only with its tag.
+	cmd.Env = append(os.Environ(), "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -mod=readonly"))
 	out, _ := cmd.CombinedOutput()
 	help := string(out)
 	for _, want := range []string{
@@ -187,15 +200,16 @@ func TestAgentBootstrapPinsCABundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client, err := enrollmentHTTPClient(serverCert.TrustPEM)
+	path := filepath.Join(t.TempDir(), "ca.pem")
+	client, err := enrollmentHTTPClientFromFile(path, serverCert.TrustPEM)
 	if err != nil {
-		t.Fatalf("enrollmentHTTPClient(valid CA): %v", err)
+		t.Fatalf("enrollmentHTTPClientFromFile(valid CA): %v", err)
 	}
 	if client.Transport == nil {
-		t.Fatal("enrollmentHTTPClient returned client without explicit transport")
+		t.Fatal("enrollmentHTTPClientFromFile returned a client without its own transport")
 	}
-	if _, err := enrollmentHTTPClient([]byte("not a certificate")); err == nil {
-		t.Fatal("enrollmentHTTPClient accepted an invalid CA bundle")
+	if _, err := enrollmentHTTPClientFromFile(path, []byte("not a certificate")); err == nil {
+		t.Fatal("enrollmentHTTPClientFromFile accepted an invalid CA bundle")
 	}
 }
 
@@ -266,6 +280,14 @@ func TestAgentInventoryReportsMetadataOnlyAcrossSources(t *testing.T) {
 	}
 	if got := channel.requests[0]; got.SourceKind != agentdiscovery.SourceFilesystem || len(got.Findings) != 1 {
 		t.Fatalf("filesystem report = %+v", got)
+	}
+	for _, report := range channel.requests[:2] {
+		for _, f := range report.Findings {
+			start, err := time.Parse(time.RFC3339, f.Metadata["not_before"])
+			if err != nil || start.IsZero() || (f.Metadata["is_ca"] != "true" && f.Metadata["is_ca"] != "false") {
+				t.Fatal("missing certificate validity start or CA classification")
+			}
+		}
 	}
 	if got := channel.requests[1]; got.SourceKind != agentdiscovery.SourceTrustStore || len(got.Findings) != 3 {
 		t.Fatalf("trust-store report = %+v", got)

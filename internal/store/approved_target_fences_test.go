@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -438,5 +439,75 @@ func TestApprovedTargetFenceUsesEventHistoryPrivacyRewriteAndDefersRetention(t *
 		tenantA, candidate.Actor, current.Requester, &hostile, subject,
 	); !errors.Is(err, store.ErrApprovalDrifted) {
 		t.Fatalf("reordered privacy actor roles error = %v, want ErrApprovalDrifted", err)
+	}
+}
+
+// A request that found no claim can make its own after the recovery sweep has
+// finished the same command and removed the sweep's claim. The new claim would
+// never be completed.
+func TestApprovedTargetFenceIsNotClaimedAgainAfterItWasCompleted(t *testing.T) {
+	s := newOperationApprovalStore(t)
+	ctx := context.Background()
+	request := operationApprovalRequest("77000000-0000-4000-8000-000000000861", tenantA)
+	request.IntentDigest = "sha256:" + strings.Repeat("6", 64)
+	request.RequiredApprovals = 1
+	if err := applyOperationApprovalRequest(ctx, s, request); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyOperationApprovalDecision(ctx, s,
+		operationApprovalDecision(request, "bob", "77000000-0000-4000-8000-000000000862")); err != nil {
+		t.Fatal(err)
+	}
+	use := operationApprovalUse(request)
+	candidate := store.ApprovedTargetFence{
+		TenantID: tenantA, TargetKind: store.ApprovedTargetCodeSigningCommand,
+		CommandKey: "codesign-settled", RequestBinding: strings.Repeat("7", 64),
+		EventID: "77000000-0000-4000-8000-000000000863", EventType: "codesign.commanded",
+		SchemaVersion: 2, EventTime: operationApprovalBaseTime.Add(20 * time.Minute),
+		Payload: []byte(`{"sealed_command":"settled"}`), SemanticDigest: strings.Repeat("8", 64),
+	}
+	if _, _, err := s.ClaimApprovedTargetFence(ctx, candidate, use); err != nil {
+		t.Fatal(err)
+	}
+	// The sweep projects the command, which removes the claim.
+	if _, err := s.SystemPool().Exec(ctx, `DELETE FROM approved_target_event_fences
+		WHERE tenant_id = $1 AND command_key = $2`, tenantA, candidate.CommandKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.ClaimApprovedTargetFence(ctx, candidate, use); !errors.Is(err, store.ErrApprovedTargetSettled) {
+		t.Fatalf("claim of a finished command = %v, want ErrApprovedTargetSettled", err)
+	}
+	if _, err := s.GetApprovedTargetFence(ctx, tenantA, candidate.TargetKind, candidate.CommandKey); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("a second claim stayed behind: %v", err)
+	}
+}
+
+// A claim of a secret change whose stored digest differs must not hide the
+// claims of other secrets from the recovery sweep.
+func TestOneDriftedSecretClaimDoesNotHideTheOthers(t *testing.T) {
+	s := newOperationApprovalStore(t)
+	ctx := context.Background()
+	names := []string{"drifted-claim/a", "drifted-claim/b"}
+	for index, name := range names {
+		if _, err := s.ClaimApplicationSecretMutationFence(ctx, store.ApplicationSecretMutationFence{
+			TenantID: tenantA, Name: name, Operation: "create",
+			EventID: "77000000-0000-4000-8000-00000000087" + strconv.Itoa(index), EventType: "secret.created",
+			SchemaVersion: 2, RequestBinding: strings.Repeat("b", 64), Payload: []byte(`{"action":"create"}`),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() {
+		_, _ = s.SystemPool().Exec(context.Background(),
+			`DELETE FROM application_secret_mutation_fences WHERE tenant_id = $1 AND secret_name = ANY($2)`, tenantA, names)
+	}()
+	if _, err := s.SystemPool().Exec(ctx, `UPDATE application_secret_mutation_fences
+		SET payload_sha256 = $3 WHERE tenant_id = $1 AND secret_name = $2`, tenantA, names[0], strings.Repeat("0", 64)); err != nil {
+		t.Fatal(err)
+	}
+	fences, err := s.ListApplicationSecretMutationFences(ctx, tenantA)
+	var waiting *store.WaitingCommandsError
+	if !errors.As(err, &waiting) || len(waiting.Commands) != 1 || len(fences) != 1 || fences[0].Name != names[1] {
+		t.Fatalf("list = %d claims, %v", len(fences), err)
 	}
 }

@@ -120,7 +120,7 @@ func (a *scimHandler) scimServiceProviderConfig(w http.ResponseWriter, r *http.R
 	}
 	writeSCIM(w, http.StatusOK, map[string]any{
 		"schemas":          []string{scim.SchemaSPConfig},
-		"documentationUri": "https://docs.trstctl.local/configuration/#scim-provisioning",
+		"documentationUri": "https://trstctl.com/docs/configuration/#scim-provisioning",
 		"patch":            map[string]any{"supported": true},
 		"bulk":             map[string]any{"supported": true, "maxOperations": scimBulkMaxOperations, "maxPayloadSize": scimMaxBody},
 		"filter":           map[string]any{"supported": true, "maxResults": 200},
@@ -291,10 +291,10 @@ func (a *scimHandler) applySCIMUserLocked(ctx context.Context, tok scimToken, su
 	if currentErr != nil && !store.IsNotFound(currentErr) {
 		return store.TenantMember{}, currentErr
 	}
-	if currentErr == nil && !scimMemberVisible(tok, current) {
+	if currentErr == nil && !scimMemberInScope(tok, current) {
 		return store.TenantMember{}, scimHTTPError{status: http.StatusConflict, detail: "subject is managed outside this SCIM token"}
 	}
-	if store.IsNotFound(currentErr) && !in.Active {
+	if store.IsNotFound(currentErr) && !bool(in.Active) {
 		activeTokens, err := a.store.CountActiveAPITokensForSubject(ctx, tenantID, subject)
 		if err != nil {
 			return store.TenantMember{}, err
@@ -309,6 +309,9 @@ func (a *scimHandler) applySCIMUserLocked(ctx context.Context, tok scimToken, su
 	if auth.ReservedSubject(subject) {
 		// C0448: a provisioned user may not take the control plane's own namespace.
 		return store.TenantMember{}, scimHTTPError{status: http.StatusBadRequest, scimType: "invalidValue", detail: "subjects starting with " + auth.ReservedSubjectPrefix + " are reserved"}
+	}
+	if a.lapsed() && bool(in.Active) && (currentErr != nil || current.Status != "active") {
+		return store.TenantMember{}, scimLapsedRefusal()
 	}
 	identity := &store.SCIMIdentity{UserName: strings.TrimSpace(in.UserName), ExternalID: strings.TrimSpace(in.ExternalID), SubjectAttribute: tok.SubjectAttribute}
 	exists, err := a.store.TenantMemberSCIMUserNameExists(ctx, tenantID, identity.UserName, subject)
@@ -332,10 +335,7 @@ func (a *scimHandler) applySCIMUserLocked(ctx context.Context, tok scimToken, su
 	if currentErr == nil && current.Status == "active" {
 		roles = append(roles, current.Roles...)
 	}
-	displayName := in.DisplayName
-	if displayName == "" && in.Name != nil {
-		displayName = in.Name.Formatted
-	}
+	displayName := in.FullName()
 	email := in.PrimaryEmail()
 	if email == "" {
 		email = in.UserName
@@ -454,9 +454,25 @@ func (a *scimHandler) scimDeleteGroup(w http.ResponseWriter, r *http.Request) {
 // addRoleToMember runs under the same projection lock as removeRoleFromMember,
 // so a concurrent removal for the same member cannot be undone by this
 // read-modify-write of the whole role list (C0212).
-func (a *scimHandler) addRoleToMember(ctx context.Context, tok scimToken, subject, roleName string) error {
+func (a *scimHandler) addRoleToMember(ctx context.Context, tok scimToken, group, subject, roleName string) error {
 	if strings.TrimSpace(subject) == "" {
 		return nil
+	}
+	if a.lapsed() {
+		member, err := a.store.GetTenantMember(ctx, tok.TenantID, strings.TrimSpace(subject))
+		if err == nil && member.Status == "active" && slices.Contains(member.Roles, roleName) && scimMemberVisible(tok, member) {
+			return nil
+		}
+		if err != nil && !store.IsNotFound(err) {
+			return err
+		}
+		return scimLapsedRefusal()
+	}
+	// Where two people decide, a group gives a role that decides or administers only after
+	// two people approved that mapping.
+	ctx, err := a.decideRole(ctx, tok.TenantID, tok.Name, strings.TrimSpace(group), strings.TrimSpace(subject), roleName)
+	if err != nil {
+		return err
 	}
 	return a.store.WithProjectionLock(ctx, func(locked context.Context) error {
 		return a.addRoleToMemberLocked(locked, tok, subject, roleName)
@@ -516,8 +532,9 @@ func (a *scimHandler) removeRoleFromMemberLocked(ctx context.Context, tok scimTo
 		return err
 	}
 	// Offboarding already removes all effective permissions. A delayed group
-	// removal must remain a no-op, not emit the active-member upsert below.
-	if !scimMemberVisible(tok, member) {
+	// removal must remain a no-op, not emit the active-member upsert below, also
+	// for a person whom the directory deleted first.
+	if !scimMemberInScope(tok, member) {
 		return scimHTTPError{status: http.StatusNotFound, detail: "bound SCIM user not found"}
 	}
 	if member.Status == "offboarded" {
@@ -695,6 +712,11 @@ func readSCIMBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 		writeSCIMError(w, http.StatusBadRequest, "invalidValue", "SCIM body contains unsafe text")
 		return nil, false
 	}
+	if err := inputtext.OneSpelling(raw); errors.Is(err, inputtext.ErrSecondSpelling) {
+		secret.Wipe(raw)
+		writeSCIMError(w, http.StatusBadRequest, "invalidSyntax", err.Error())
+		return nil, false
+	}
 	return raw, true
 }
 
@@ -819,6 +841,9 @@ func scimMappedError(err error) (int, string, string) {
 	if errors.Is(err, store.ErrTenantMemberOffboarded) {
 		return http.StatusConflict, "invalidValue", "member offboarding is in progress; retry explicit activation after recovery"
 	}
+	if errors.Is(err, orchestrator.ErrDecisionRequired) {
+		return http.StatusForbidden, "", err.Error()
+	}
 	if errors.As(err, &scimErr) {
 		return scimErr.status, scimErr.scimType, scimErr.detail
 	}
@@ -835,7 +860,7 @@ func writeSCIMError(w http.ResponseWriter, status int, scimType, detail string) 
 }
 
 func userToSCIM(m store.TenantMember, base string) scim.User {
-	active := m.Status != "offboarded"
+	active := scim.Flag(m.Status != "offboarded")
 	u := scim.User{
 		Schemas:     []string{scim.SchemaUser},
 		ID:          m.Subject,
@@ -953,7 +978,16 @@ func scimNonLegacySubjectAttribute(tok scimToken) string {
 	return ""
 }
 
+// scimMemberVisible reports whether the directory still has this person as a resource.
+// One that it deleted answers 404 from then on and can be created again (RFC 7644
+// section 3.6); one that it only deactivated stays readable as inactive.
 func scimMemberVisible(tok scimToken, member store.TenantMember) bool {
+	deleted := member.Status == "offboarded" && member.OffboardReason == store.SCIMDeletedReason
+	return !deleted && scimMemberInScope(tok, member)
+}
+
+// scimMemberInScope reports whether a member belongs to this token's directory.
+func scimMemberInScope(tok scimToken, member store.TenantMember) bool {
 	if member.Source != "scim" {
 		return false
 	}
@@ -994,11 +1028,11 @@ func NewSCIMHandler(cfg api.SCIMConfig, d api.SCIMHandlerDeps) http.Handler {
 	if len(tokens) == 0 {
 		return nil
 	}
-	return newSCIMHandler(staticSCIMTokens(tokens), d)
+	return newSCIMHandler(staticSCIMTokens(tokens), d, cfg.Writable)
 }
 
-func newSCIMHandler(tokens *scimTokenSet, d api.SCIMHandlerDeps) http.Handler {
-	h := &scimHandler{store: d.Store, orch: d.Orchestrator, idem: d.Idempotency, roles: d.Roles, scimTokens: tokens, allowRequest: d.AllowRequest}
+func newSCIMHandler(tokens *scimTokenSet, d api.SCIMHandlerDeps, writable func() bool) http.Handler {
+	h := &scimHandler{writable: writable, store: d.Store, orch: d.Orchestrator, idem: d.Idempotency, roles: d.Roles, scimTokens: tokens, allowRequest: d.AllowRequest, decideRole: d.DecideDirectoryRole}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /scim/v2/ServiceProviderConfig", h.scimServiceProviderConfig)
 	mux.HandleFunc("POST /scim/v2/Bulk", h.scimBulk)
@@ -1023,6 +1057,18 @@ type scimHandler struct {
 	roles        *authz.Registry
 	scimTokens   *scimTokenSet
 	allowRequest func(http.ResponseWriter, *http.Request, string, string) bool
+	decideRole   func(ctx context.Context, tenantID, token, group, subject, role string) (context.Context, error)
+	// writable is false when the license ran out; nil means no limit.
+	writable func() bool
+}
+
+func (a *scimHandler) lapsed() bool { return a.writable != nil && !a.writable() }
+
+// scimLapsedRefusal answers what a directory may not do after the license ran out.
+func scimLapsedRefusal() error {
+	return scimHTTPError{status: http.StatusForbidden, scimType: "mutability", detail: "The Enterprise license has run out: " +
+		"the directory can still delete and deactivate people and take them out of groups, but it cannot add or reactivate " +
+		"a person or add to a group. Renew the license to do that."}
 }
 
 // Preserve the persisted idempotency wire envelope across the package move.
@@ -1098,7 +1144,7 @@ func (a *scimHandler) opDeleteUser(ctx context.Context, tok scimToken, subject s
 		if identity == nil {
 			identity = &store.SCIMIdentity{UserName: subject, SubjectAttribute: "userName"}
 		}
-		_, _, err = a.orch.OffboardSCIMTenantMember(locked, tok.TenantID, subject, "scim delete", identity)
+		_, _, err = a.orch.OffboardSCIMTenantMember(locked, tok.TenantID, subject, store.SCIMDeletedReason, identity)
 		if errors.Is(err, store.ErrSCIMMemberOutOfScope) {
 			return scimHTTPError{status: http.StatusNotFound, detail: "user not found"}
 		}
@@ -1185,7 +1231,7 @@ func (a *scimHandler) opCreateGroup(ctx context.Context, tok scimToken, base str
 		if strings.TrimSpace(m.Value) == "" {
 			continue
 		}
-		if err := a.addRoleToMember(ctx, tok, m.Value, roleName); err != nil {
+		if err := a.addRoleToMember(ctx, tok, group, m.Value, roleName); err != nil {
 			return 0, nil, "", err
 		}
 	}
@@ -1208,6 +1254,21 @@ func (a *scimHandler) opPatchGroup(ctx context.Context, tok scimToken, base, gro
 	if parseErr != nil {
 		return 0, nil, scimHTTPError{status: http.StatusBadRequest, scimType: "invalidValue", detail: "invalid group patch"}
 	}
+	remove := func() error {
+		for _, m := range gp.Remove {
+			if err := a.removeRoleFromMember(ctx, tok, m, roleName); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// A refused addition must not keep a removal of the same push from happening.
+	if a.lapsed() {
+		if err := remove(); err != nil {
+			return 0, nil, err
+		}
+		gp.Remove = nil
+	}
 	if gp.ReplaceAll != nil {
 		current, err := a.store.ListTenantMembersByRole(ctx, tok.TenantID, roleName)
 		if err != nil {
@@ -1227,20 +1288,18 @@ func (a *scimHandler) opPatchGroup(ctx context.Context, tok scimToken, base, gro
 			}
 		}
 		for m := range want {
-			if err := a.addRoleToMember(ctx, tok, m, roleName); err != nil {
+			if err := a.addRoleToMember(ctx, tok, group, m, roleName); err != nil {
 				return 0, nil, err
 			}
 		}
 	}
 	for _, m := range gp.Add {
-		if err := a.addRoleToMember(ctx, tok, m, roleName); err != nil {
+		if err := a.addRoleToMember(ctx, tok, group, m, roleName); err != nil {
 			return 0, nil, err
 		}
 	}
-	for _, m := range gp.Remove {
-		if err := a.removeRoleFromMember(ctx, tok, m, roleName); err != nil {
-			return 0, nil, err
-		}
+	if err := remove(); err != nil {
+		return 0, nil, err
 	}
 	g, err := a.groupToSCIM(ctx, tok, group, roleName, base)
 	if err != nil {

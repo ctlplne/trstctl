@@ -86,13 +86,13 @@ func closeBuilt(built connector.Connector, destroy []interface{ Destroy() }) {
 func relayTarget(t TargetConfig) native.Target {
 	return native.Target{
 		Endpoint: t.Endpoint, Username: t.Username, PasswordRef: t.PasswordRef, TokenRef: t.TokenRef,
-		APIKeyRef: t.APIKeyRef, ObjectName: t.ObjectName, ClientSSLProfile: t.ClientSSLProfile,
-		FileLocation: t.FileLocation, SecretName: t.SecretName, BindTo: t.BindTo,
+		APIKeyRef: t.APIKeyRef, ObjectName: t.ObjectName, ClientSSLProfile: t.ClientSSLProfile, CertKeyChainName: t.CertKeyChainName,
+		ConfigurationSave: t.ConfigurationSave, FileLocation: t.FileLocation, CSRCountry: t.CSRCountry, CSRState: t.CSRState, CSROrganization: t.CSROrganization, SecretName: t.SecretName, BindTo: t.BindTo,
 		SSLTLSProfile: t.SSLTLSProfile, CommitAdmin: t.CommitAdmin,
 		NodeHostname: t.NodeHostname, CertificateRoles: append([]string(nil), t.CertificateRoles...),
 		PeerEndpoint: t.PeerEndpoint, PeerObjectName: t.PeerObjectName,
 		Region: t.Region, AccessKeyID: t.AccessKeyID, SecretAccessKeyRef: t.SecretAccessKeyRef,
-		SessionTokenRef: t.SessionTokenRef, BearerTokenRef: t.BearerTokenRef, APIVersion: t.APIVersion,
+		SessionTokenRef: t.SessionTokenRef, BearerTokenRef: t.BearerTokenRef, OAuthCredentialsRef: t.OAuthCredentialsRef, APIVersion: t.APIVersion,
 		Project: t.Project, Location: t.Location, PollInterval: t.PollInterval,
 		CertificateMapEntry: t.CertificateMapEntry, Vantage: t.Vantage,
 	}
@@ -108,5 +108,6 @@ func hostTarget(t HostTargetConfig) native.Target {
 		DovecotCertPath: t.DovecotCertPath, DovecotKeyPath: t.DovecotKeyPath,
 		KeystorePath: t.KeystorePath, KeystorePasswordRef: t.KeystorePasswordRef, Alias: t.Alias,
 		Format: t.Format, ReloadAction: t.ReloadAction,
+		ChainPath: t.ChainPath, BundlePath: t.BundlePath, TestAction: t.TestAction,
 	}
 }

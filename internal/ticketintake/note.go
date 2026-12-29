@@ -12,6 +12,8 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
+
+	"trstctl.com/trstctl/internal/itsm"
 )
 
 // P13-L1: every trstctl decision on a request that ServiceNow intake opened
@@ -171,7 +173,7 @@ func NoteBody(intent NoteIntent) ([]byte, error) {
 	if err := ValidateNoteIntent(intent); err != nil {
 		return nil, err
 	}
-	return json.Marshal(map[string]string{"work_notes": strings.TrimSpace(intent.Text) + "\n" + IntentMarker(intent)})
+	return json.Marshal(map[string]string{"work_notes": itsm.PlainNotes(strings.TrimSpace(intent.Text)) + "\n" + IntentMarker(intent)})
 }
 
 // NoteAlreadyPresent reports whether a ticket's work notes, as the read returned

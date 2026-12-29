@@ -11,10 +11,13 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"trstctl.com/trstctl/internal/ca"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/events"
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
 	"trstctl.com/trstctl/internal/store"
@@ -61,6 +64,7 @@ func (d *issuanceDispatcher) handleRevoke(ctx context.Context, m orchestrator.Me
 	if err != nil {
 		return err
 	}
+	askedExternal := false // whether this pass asked another authority to revoke
 	_, err = d.idem.Do(ctx, m.TenantID, "revoke:"+m.IdempotencyKey, func(ctx context.Context) ([]byte, error) {
 		page, err := d.identityRevocationPage(ctx, m.TenantID, trigger.IdentityID, 100)
 		if err != nil {
@@ -79,6 +83,7 @@ func (d *issuanceDispatcher) handleRevoke(ctx context.Context, m orchestrator.Me
 		for _, member := range page.members {
 			cert, origin := member.certificate, member.origin
 			if origin.ExternalID != "" {
+				askedExternal = true
 				if err := d.revokeExternalCertificate(ctx, m.TenantID, origin.ExternalID, cert, reason,
 					externalRevocationID(m.TenantID, m.IdempotencyKey, cert.Fingerprint)); err != nil {
 					// A refused predecessor must not prevent the live successor
@@ -114,6 +119,11 @@ func (d *issuanceDispatcher) handleRevoke(ctx context.Context, m orchestrator.Me
 	}
 	if localSurface {
 		err = errors.Join(err, d.publishTenantCRL(ctx, m.TenantID))
+	}
+	if err != nil && !askedExternal {
+		// This pass used only the signer, the database and the event log: nothing outside
+		// can still be at work, and an outage of these is waited for.
+		return orchestrator.NoRequestSent(orchestrator.WaitForOwnSystems(err))
 	}
 	if err != nil {
 		return err
@@ -369,19 +379,20 @@ func (d *issuanceDispatcher) certificateRevocationOriginsWithUnresolved(ctx cont
 		}
 		return record(cert, origin, fact.CertificateDER, fact.Serial)
 	}
-	// Pin the source generation across the head read and typed replay. A
-	// certificate recorded by another replica before this cut is considered;
-	// later appends belong to the next retry, never to a partial authority view.
-	err := d.log.WithHistoryRead(ctx, func(readCtx context.Context) error {
-		head, err := d.log.LastSequence(readCtx)
-		if err != nil {
-			return err
-		}
-		return d.log.ReplayTenantTypesThrough(readCtx, tenantID, 1, head,
-			[]string{projections.EventCertificateRecorded, projections.EventCAEndEntityIssued}, apply)
-	})
+	fingerprints := make([]string, 0, len(selected))
+	for fingerprint := range selected {
+		fingerprints = append(fingerprints, fingerprint)
+	}
+	types := []string{projections.EventCertificateRecorded, projections.EventCAEndEntityIssued}
+	complete, err := replayCertificateEvidence(ctx, d.store, d.log, tenantID, fingerprints, types, apply)
 	if err != nil {
 		return nil, nil, err
+	}
+	if !complete && len(origins) < len(selected) {
+		clear(origins)
+		if err := replayTenantTypes(ctx, d.log, tenantID, types, apply); err != nil {
+			return nil, nil, err
+		}
 	}
 	for _, cert := range certs {
 		if _, ok := origins[cert.Fingerprint]; !ok {
@@ -413,10 +424,47 @@ func (d *issuanceDispatcher) revokeExternalCertificate(ctx context.Context, tena
 	if errors.Is(err, ca.ErrRevocationUnsupported) {
 		return fmt.Errorf("%w; use its issuing CA", errExternalRevocationUnsupported)
 	}
+	if answer := ca.AnswerText(err); answer != "" {
+		if noteErr := d.noteRevocationRefused(ctx, tenantID, authorityID, cert, answer); noteErr != nil {
+			return noteErr
+		}
+		return orchestrator.KeepTrying(fmt.Errorf("server: external certificate revocation refused: %s", answer))
+	}
 	if err != nil {
 		return fmt.Errorf("server: external certificate revocation not confirmed: %s", externalCAUpstreamDetail(err))
 	}
 	return nil
+}
+
+// noteRevocationRefused keeps what a CA said when it refused to revoke, so that
+// the certificate shows it, and warns once.
+func (d *issuanceDispatcher) noteRevocationRefused(ctx context.Context, tenantID, authorityID string, cert store.Certificate, answer string) error {
+	if d.orch == nil || d.store == nil || d.outbox == nil {
+		return nil
+	}
+	if err := d.orch.RecordExternalCAOrderNoted(ctx, tenantID, projections.ExternalCAOrderNoted{
+		AuthorityID: authorityID, OperationKey: store.ExternalCARevocationKey(cert.Fingerprint),
+		Kind: store.ExternalCARevocationRefused, Detail: answer, Serial: cert.Serial}, nil); err != nil {
+		return err
+	}
+	key := "revocation-refused:" + cert.Fingerprint
+	payload, err := json.Marshal(notify.Alert{Kind: notify.KindRevocationRefused, TenantID: tenantID, OperationID: key,
+		CertificateID: cert.ID, CertificateFingerprint: cert.Fingerprint, Subject: notify.CertificateName(cert.Subject, cert.SANs), Serial: cert.Serial,
+		Severity: notify.AlertSeverityWarning,
+		Detail: "The CA refused to revoke the certificate with serial " + cert.Serial + ", which is therefore still trusted: " + answer +
+			". trstctl keeps asking. Give the account that right at the CA, or revoke the certificate there."})
+	if err != nil {
+		return err
+	}
+	return d.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		done, err := d.store.OutboxKeyQueuedTx(ctx, tx, tenantID, key)
+		if err != nil || done {
+			return err
+		}
+		_, err = d.outbox.EnqueueIfAbsent(ctx, tx, orchestrator.Entry{TenantID: tenantID,
+			Destination: notify.DestinationRevocation, IdempotencyKey: key, Payload: payload})
+		return err
+	})
 }
 
 // caKeyRevoked reports whether a managed CA authority's key was

@@ -29,3 +29,7 @@ export const setSecretScopedSyncMode = (id: string, input: SecretScopedSyncModeR
 
 export const applySecretScopedSync = (id: string, input: SecretScopedSyncApplyRequest, idempotencyKey?: string) =>
   mutate<SecretScopedSyncReceipt>("POST", `/api/v1/secrets/scoped-syncs/${encodeURIComponent(id)}/apply`, input, idempotencyKey);
+
+// Removing a definition leaves the copies at the destination and ends the upkeep of them.
+export const removeSecretScopedSync = (id: string, idempotencyKey?: string) =>
+  mutate<void>("DELETE", `/api/v1/secrets/scoped-syncs/${encodeURIComponent(id)}`, undefined, idempotencyKey);

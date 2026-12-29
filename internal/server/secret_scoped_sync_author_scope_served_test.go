@@ -62,10 +62,8 @@ func TestServedScopedSyncReconcilerReadsAsTheAuthorA237L6(t *testing.T) {
 		}
 		return raw
 	}
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", "a237l6-project", map[string]any{"slug": "a237l6vault", "environments": []any{
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", "a237l6-project", map[string]any{"admins": []string{"a237l6-admin"}, "slug": "a237l6vault", "environments": []any{
 		map[string]any{"slug": "dev"}, map[string]any{"slug": "prod", "restricted": true}}}, http.StatusCreated)
-	call(admin, http.MethodPut, "/api/v1/secrets/projects/a237l6vault/members/a237l6-admin", "a237l6-grant-admin",
-		map[string]any{"role": "developer", "environments": []string{"prod"}}, http.StatusOK)
 	call(admin, http.MethodPut, "/api/v1/secrets/projects/a237l6vault/members/a237l6-author", "a237l6-grant",
 		map[string]any{"role": "developer", "environments": []string{"prod"}}, http.StatusOK)
 	call(admin, http.MethodPost, "/api/v1/secrets/store", "a237l6-dev-api", map[string]any{"name": "a237l6vault/dev/api", "value": "dev-api-a237l6"}, http.StatusCreated)

@@ -1,18 +1,23 @@
-import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { FailedInstallations } from "@/components/certs/FailedInstallations";
+import { shellArg } from "@/lib/agentInstall";
+import { ChangedHostFiles } from "@/components/ChangedHostFiles";
+import { useIdentityNames } from "@/components/identityNames";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Dialog } from "@/components/Dialog";
 import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { CredentialChip } from "@/components/CredentialChip";
 import { Num } from "@/components/typography";
 import { PageHeader } from "@/components/PageHeader";
+import { useCan } from "@/components/rbac";
+import { KeyInUsePanel } from "@/pages/connectors/KeyInUsePanel";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
-import { describeStatus, type StatusTone } from "@/lib/statusVocab";
+import { connectorReceiptStatus, describeStatus, type StatusTone } from "@/lib/statusVocab";
 import { useToast } from "@/components/ToastProvider";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/select";
-import { formatDateTime } from "@/i18n/format";
 import {
   api,
   type ConnectorCatalogItem,
@@ -24,17 +29,19 @@ import {
   type Identity,
   type OutboxCircuit,
 } from "@/lib/api";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { OrderedRolloutsFor } from "@/pages/ordered/OrderedRolloutsFor";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { endpointBindingDefaultsFromSearch } from "@/lib/endpointBindingDefaults";
 import { EndpointBindingWorkflow } from "@/pages/connectors/EndpointBindingWorkflow";
+import { PendingEndpointRequests } from "@/pages/connectors/PendingEndpointRequests";
+import { HostDeliveryRecovery, retryableDelivery } from "@/pages/connectors/HostDeliveryRecovery";
 import { RecoveryResult } from "@/pages/connectors/RecoveryResult";
 import { EndpointContainment } from "@/pages/connectors/EndpointContainment";
 import { EndpointPurge } from "@/pages/connectors/EndpointPurge";
 import { VerificationAddressSuggestions } from "@/pages/connectors/VerificationAddressSuggestions";
-import { DestinationHostField } from "@/pages/connectors/DestinationHostField";
 import { ModuleSetupFields } from "@/pages/connectors/ModuleSetupFields";
-import { ApplianceKeyGenerationField } from "@/pages/connectors/ApplianceKeyGenerationField";
+import { DestinationFields } from "@/pages/connectors/DestinationFields";
 import { defaultTargetConfig } from "@/lib/connectorTargetTemplates";
 
 // VantageBadge names where a connector's deploy work executes (epic A3), read
@@ -70,8 +77,9 @@ function executorMessageKey(executor?: string): string | null {
 }
 
 export function Connectors() {
+  const canWriteDestinations = useCan("connectors:write");
   const deployAttempt = useRef<{ body: string; key: string } | null>(null);
-  const { locale, timeZone, t } = useTranslation();
+  const { formatDateTime, timeZone, t } = useTranslation();
   const [catalog, setCatalog] = useState<ConnectorCatalogItem[] | null>(null);
   const [relayPlugins, setRelayPlugins] = useState<RelayPluginRuntime[] | null>(null);
   const [relayPluginsCursor, setRelayPluginsCursor] = useState<string | undefined>(undefined);
@@ -102,12 +110,16 @@ export function Connectors() {
   const [targetReadiness, setTargetReadiness] = useState<DeploymentTarget["rollback_readiness"] | null>(null);
   // B4-8: the same read lists identities whose automatic renewal an operator
   // rollback holds on this target.
+  const [targetRevision, refreshTarget] = useReducer((revision: number) => revision + 1, 0);
   const [targetRenewalPaused, setTargetRenewalPaused] = useState<string[]>([]);
+  const [targetDetail, setTargetDetail] = useState<DeploymentTarget | null>(null);
   const [targetActionBusy, setTargetActionBusy] = useState<"bind" | "test" | "deploy" | "rollback" | "cancel" | null>(null);
-  const [targetName, setTargetName] = useState("edge/prod/payments");
+  const [targetName, setTargetName] = useState("");
   const [connectorName, setConnectorName] = useState("nginx");
   const [targetConfig, setTargetConfig] = useState(() => defaultTargetConfig("nginx"));
-  const [selectedTarget, setSelectedTarget] = useState("");
+  const [searchParams] = useSearchParams();
+  // A link from an ordered rollout names the destination to open.
+  const [selectedTarget, setSelectedTarget] = useState(() => searchParams.get("target") ?? "");
   const [selectedIdentity, setSelectedIdentity] = useState("");
   const [reason, setReason] = useState("");
   const [targetEnabled, setTargetEnabled] = useState(false);
@@ -128,7 +140,6 @@ export function Connectors() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [destinationOpen, setDestinationOpen] = useState(false);
-  const [searchParams] = useSearchParams();
   const bindingDefaults = useMemo(() => endpointBindingDefaultsFromSearch(searchParams), [searchParams]);
   // A link carrying an application's reusable defaults (A244) opens the destination form.
   const [open, setOpen] = useState({ destinations: Boolean(bindingDefaults), health: false, capabilities: false });
@@ -284,14 +295,21 @@ export function Connectors() {
   const selectedTargetRecord = useMemo(() => (targets ?? []).find((target) => target.id === selectedTarget), [selectedTarget, targets]);
   useEffect(() => {
     let cancelled = false;
-    setTargetReadiness(null);
+    setTargetReadiness(undefined);
     setTargetRenewalPaused([]);
+    setTargetDetail(null);
     if (!selectedTarget) return;
     void (async () => {
       try {
         const detail = await api.connectorTarget(selectedTarget);
-        if (!cancelled) setTargetReadiness(detail?.rollback_readiness ?? null);
-        if (!cancelled) setTargetRenewalPaused(detail?.renewal_paused_identities ?? []);
+        if (cancelled) return;
+        if (detail?.id !== selectedTarget || detail.tenant_id !== selectedTargetRecord?.tenant_id) {
+          setTargetReadiness(null);
+          return;
+        }
+        setTargetRenewalPaused(detail.renewal_paused_identities ?? []);
+        setTargetDetail(detail);
+        setTargetReadiness(detail.enabled && detail.revision_id === selectedTargetRecord?.revision_id ? (detail.rollback_readiness ?? null) : null);
       } catch {
         if (!cancelled) setTargetReadiness(null);
         if (!cancelled) setTargetRenewalPaused([]);
@@ -300,11 +318,21 @@ export function Connectors() {
     return () => {
       cancelled = true;
     };
-  }, [selectedTarget]);
+  }, [selectedTarget, selectedTargetRecord?.tenant_id, selectedTargetRecord?.revision_id, targetRevision]);
+  const reviewRollback = () => {
+    // A deploy can complete while the operator is choosing an identity.
+    // Do not reuse the destination's original read to approve a restore.
+    setTargetReadiness(undefined);
+    refreshTarget();
+    setRollbackReviewOpen(true);
+  };
+  const restoreIdentityMismatch = Boolean(targetReadiness?.identity_id && targetReadiness.identity_id !== selectedIdentity);
+  const restoreReady = Boolean(targetReadiness?.ready && targetReadiness.identity_id === selectedIdentity && targetReadiness.predecessor_fingerprint?.trim());
   const selectedConnectorRecord = useMemo(
     () => (catalog ?? []).find((connector) => connector.name === selectedTargetRecord?.connector),
     [catalog, selectedTargetRecord],
   );
+  const nameOf = useIdentityNames(identities);
   const selectedIdentityRecord = useMemo(() => identities.find((identity) => identity.id === selectedIdentity), [identities, selectedIdentity]);
   const intendedConnector = useMemo(() => {
     const value = selectedIdentityRecord?.attributes?.intended_connector;
@@ -335,7 +363,7 @@ export function Connectors() {
       .map((receipt) => ({
         id: `delivery:${receipt.id}`,
         stage: receipt.destination,
-        status: receipt.status,
+        status: connectorReceiptStatus(receipt),
         at: receipt.updated_at || receipt.created_at,
         detail: receipt.detail || receipt.reason || receipt.rollback_ref || "",
         actor: "",
@@ -371,7 +399,7 @@ export function Connectors() {
     if (!selectedTarget || targetActionBlocked || targetActionBusy) return;
     if (action !== "test" && identityActionBlocked) return;
     if ((action === "deploy" || action === "rollback" || action === "cancel") && !reason.trim()) return;
-    if (action === "rollback" && !selectedConnectorRecord?.executes_rollback) return;
+    if (action === "rollback" && (!selectedConnectorRecord?.executes_rollback || !restoreReady)) return;
     setTargetActionBusy(action);
     setError(null);
     try {
@@ -471,6 +499,7 @@ export function Connectors() {
         connector: editConnector.trim(),
         config,
         enabled: editEnabled,
+        edit_revision: editTarget.edit_revision,
       });
       setEditTarget(null);
       setEditError(null);
@@ -548,12 +577,17 @@ export function Connectors() {
         description={t("connectors.design.answer")}
         technicalDetails={t("connectors.design.technicalDetails")}
         actions={
-          <Button type="button" onClick={() => setDestinationOpen(true)}>
-            {t("connectors.design.add")}
-          </Button>
+          canWriteDestinations ? (
+            <Button type="button" onClick={() => setDestinationOpen(true)}>
+              {t("connectors.design.add")}
+            </Button>
+          ) : undefined
         }
       />
 
+      {/* A link from an ordered rollout lands here: the way back stands at the top. */}
+      <OrderedRolloutsFor targetId={selectedTarget} />
+      <FailedInstallations />
       {error && <ErrorState title={translateNow("source.connector.workflow.failed.9b83125cd7")}>{error}</ErrorState>}
       {(!catalog || !targets) && !error ? (
         <LoadingState>{t("connectors.design.checking")}</LoadingState>
@@ -580,7 +614,7 @@ export function Connectors() {
               {verifiedTargetCount > 0 && (
                 <p>
                   {t("connectors.design.recordedCheckBoundary", {
-                    checked: oldestMatchTime === null ? t("connectors.design.unknownCheckTime") : formatDateTime(oldestMatchTime, { locale, timeZone }),
+                    checked: oldestMatchTime === null ? t("connectors.design.unknownCheckTime") : formatDateTime(oldestMatchTime),
                   })}
                 </p>
               )}
@@ -589,6 +623,8 @@ export function Connectors() {
           )}
         </div>
       ) : null}
+
+      <PendingEndpointRequests onComplete={(binding) => refresh(binding.identity.id)} />
 
       <ConnectorDetails
         title={t("connectors.design.disclosure.destinations")}
@@ -631,6 +667,7 @@ export function Connectors() {
                 targets={targets}
                 identities={identities}
                 defaults={bindingDefaults}
+                onTargetEnabled={() => refresh()}
                 onComplete={async (binding, bindingReason) => {
                   setActionResult(null);
                   setSelectedTarget(binding.target.id);
@@ -675,12 +712,16 @@ export function Connectors() {
                             <td>{formatDateTime(target.created_at)}</td>
                             <td>
                               <div className="flex flex-wrap gap-2">
-                                <Button type="button" size="sm" variant="outline" onClick={() => openEdit(target)}>
-                                  {translateNow("source.edit.value1.b3cfc66057", { value1: target.name })}
-                                </Button>
-                                <Button type="button" size="sm" variant="destructive-outline" onClick={() => openDelete(target)}>
-                                  {translateNow("source.delete.value1.ff5250d441", { value1: target.name })}
-                                </Button>
+                                {canWriteDestinations ? (
+                                  <>
+                                    <Button type="button" size="sm" variant="outline" onClick={() => openEdit(target)}>
+                                      {translateNow("source.edit.value1.b3cfc66057", { value1: target.name })}
+                                    </Button>
+                                    <Button type="button" size="sm" variant="destructive-outline" onClick={() => openDelete(target)}>
+                                      {translateNow("source.delete.value1.ff5250d441", { value1: target.name })}
+                                    </Button>
+                                  </>
+                                ) : null}
                               </div>
                             </td>
                           </tr>
@@ -737,7 +778,7 @@ export function Connectors() {
                       <option value="">{translateNow("source.select.identity.1b8c8195aa")}</option>
                       {identities.map((identity) => (
                         <option key={identity.id} value={identity.id}>
-                          {identity.name}
+                          {nameOf(identity.id, identity.name)}
                           {t("connectors.targetReadiness.optionQualifier", { value: describeStatus("lifecycle", identity.status).label })}
                           {t("connectors.targetReadiness.optionQualifier", { value: identity.id })}
                           {typeof identity.attributes?.intended_connector === "string"
@@ -765,7 +806,7 @@ export function Connectors() {
                     role="status"
                     className="rounded-control border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-sm text-foreground md:col-span-3"
                   >
-                    {deployStateMessage}
+                    {deployStateMessage} {t("connectors.retry.guide")}
                   </p>
                 ) : null}
                 <div className="flex flex-wrap gap-2 md:col-span-3">
@@ -797,7 +838,7 @@ export function Connectors() {
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => setRollbackReviewOpen(true)}
+                    onClick={reviewRollback}
                     disabled={reasonActionBlocked || !selectedConnectorRecord?.executes_rollback || Boolean(targetActionBusy)}
                   >
                     {t("connectors.recovery.review")}
@@ -817,11 +858,20 @@ export function Connectors() {
                 {selectedTargetRecord && selectedConnectorRecord?.target_vantage === "host_agent" && (
                   <EndpointPurge key={`purge-${selectedTargetRecord.id}`} target={selectedTargetRecord} reason={reason} />
                 )}
+                {selectedTargetRecord && <ChangedHostFiles filter={{ target_id: selectedTargetRecord.id }} />}
                 {selectedTargetRecord && <VerificationAddressSuggestions key={`verify-${selectedTargetRecord.id}`} target={selectedTargetRecord} />}
+                {targetDetail?.id === selectedTarget ? <KeyInUsePanel key={`key-${targetDetail.id}`} target={targetDetail} onChanged={refreshTarget} /> : null}
                 {targetRenewalPaused.length > 0 ? (
                   <p role="status" className="text-sm text-status-warning md:col-span-3">
                     {t("connectors.renewal.pausedOnTarget", { count: String(targetRenewalPaused.length) })}{" "}
-                    <code className="break-all text-xs">{targetRenewalPaused.join(", ")}</code>
+                    {targetRenewalPaused.map((id) => {
+                      const name = identities.find((item) => item.id === id)?.name;
+                      return (
+                        <Link className="block break-all underline" key={id} to={`/identities?identity=${encodeURIComponent(id)}`}>
+                          {name ? t("connectors.renewal.heldIdentity", { name, id }) : id}
+                        </Link>
+                      );
+                    })}
                   </p>
                 ) : null}
                 {actionResult && <output className="font-mono text-xs text-muted-foreground md:col-span-3">{actionResult}</output>}
@@ -869,7 +919,7 @@ export function Connectors() {
                   </section>
                 ) : null}
                 {recoveryReceipt && recoveryReceipt.targetId === selectedTarget && recoveryReceipt.identityId === selectedIdentity ? (
-                  <RecoveryResult key={recoveryReceipt.receipt.id} initial={recoveryReceipt.receipt} />
+                  <RecoveryResult key={recoveryReceipt.receipt.id} initial={recoveryReceipt.receipt} onRestored={refreshTarget} />
                 ) : null}
               </div>
               {selectedTargetRecord ? (
@@ -899,7 +949,7 @@ export function Connectors() {
                                 {translateNow("source.agent.11b39c9377")}: {item.actor}
                               </p>
                             ) : null}
-                            <p>{item.detail || "-"}</p>
+                            <p className="whitespace-pre-line">{item.detail || "-"}</p>
                           </div>
                         </li>
                       ))}
@@ -1097,11 +1147,12 @@ export function Connectors() {
                   {translateNow("connectors.relayPlugins.title")}
                 </h2>
                 <p className="mt-1 max-w-4xl text-caption text-muted-foreground">{translateNow("connectors.relayPlugins.help")}</p>
+                <p className="mt-1 max-w-4xl text-caption text-muted-foreground">{translateNow("connectors.module.manage")}</p>
               </div>
               {relayPlugins.length === 0 ? (
                 <EmptyState title={translateNow("connectors.relayPlugins.emptyTitle")}>{translateNow("connectors.relayPlugins.emptyBody")}</EmptyState>
               ) : (
-                <ScrollableTableRegion label={translateNow("connectors.relayPlugins.title")}>
+                <ScrollableTableRegion label={t("grid.scrollableColumns", { label: translateNow("connectors.relayPlugins.title") })}>
                   <table className="ui-table min-w-304">
                     <caption className="sr-only">{translateNow("connectors.relayPlugins.title")}</caption>
                     <thead>
@@ -1169,7 +1220,7 @@ export function Connectors() {
                                         {translateNow("connectors.module.pending")}: {(plugin.module.pending_permissions ?? []).join("; ")}
                                       </span>
                                       <span className="mt-1 block text-muted-foreground">
-                                        {translateNow("connectors.module.approveHint", { name: plugin.name })}
+                                        {translateNow("connectors.module.approveHint", { name: shellArg(plugin.name) })}
                                       </span>
                                     </>
                                   ) : null}
@@ -1310,7 +1361,7 @@ export function Connectors() {
                            estate red teaches operators to ignore the color. */
                                 <span className="text-muted-foreground">{translateNow("source.key.origin.control.plane.b2cus00009")}</span>
                               )}
-                              <span className="mt-1 block text-xs text-muted-foreground">{row.detail}</span>
+                              <span className="mt-1 block whitespace-pre-line text-xs text-muted-foreground">{row.detail}</span>
                             </td>
                             {/* Who last DID it, not who is responsible for it. A
                             target is not bound to a named agent — claiming is by
@@ -1378,7 +1429,7 @@ export function Connectors() {
                                     : translateNow("source.diverged.d2ver00013")}
                                 </span>
                               )}
-                              {row.detail ? <span className="mt-1 block text-xs text-muted-foreground">{row.detail}</span> : null}
+                              {row.detail ? <span className="mt-1 block whitespace-pre-line text-xs text-muted-foreground">{row.detail}</span> : null}
                             </td>
                             {/* What was actually compared. A "verified" that only
                         matched a fingerprint is a narrower claim than one that
@@ -1397,28 +1448,28 @@ export function Connectors() {
                         recently", and it reads as one. */}
                             <td>
                               {row.last_good_at ? (
-                                formatDateTime(row.last_good_at, { locale, timeZone })
+                                formatDateTime(row.last_good_at)
                               ) : (
                                 <span className="font-medium text-destructive">{translateNow("source.never.verified.d2ver00017")}</span>
                               )}
                             </td>
-                            <td className="text-muted-foreground">{row.last_checked_at ? formatDateTime(row.last_checked_at, { locale, timeZone }) : "-"}</td>
+                            <td className="text-muted-foreground">{row.last_checked_at ? formatDateTime(row.last_checked_at) : "-"}</td>
                             {/* X3-L1: a replaced endpoint waits for real clients
                         on the wire, not only for the probe. */}
                             <td>
                               {row.traffic === "observed" && row.traffic_observed_at ? (
                                 <span className="text-status-success">
-                                  {translateNow("source.wire.observed.x3l100003", { value1: formatDateTime(row.traffic_observed_at, { locale, timeZone }) })}
+                                  {translateNow("source.wire.observed.x3l100003", { value1: formatDateTime(row.traffic_observed_at) })}
                                 </span>
                               ) : row.traffic === "unobserved" && row.traffic_unobserved_since ? (
                                 <span className="font-medium text-status-warning">
                                   {translateNow("source.wire.unobserved.x3l100004", {
-                                    value1: formatDateTime(row.traffic_unobserved_since, { locale, timeZone }),
+                                    value1: formatDateTime(row.traffic_unobserved_since),
                                   })}
                                 </span>
                               ) : row.traffic === "awaiting" && row.replaced_at ? (
                                 <span className="text-muted-foreground">
-                                  {translateNow("source.wire.awaiting.x3l100002", { value1: formatDateTime(row.replaced_at, { locale, timeZone }) })}
+                                  {translateNow("source.wire.awaiting.x3l100002", { value1: formatDateTime(row.replaced_at) })}
                                 </span>
                               ) : (
                                 <span className="text-muted-foreground">{translateNow("source.wire.none.x3l100005")}</span>
@@ -1436,6 +1487,7 @@ export function Connectors() {
                 <h2 id="delivery-receipts-heading" className="text-title font-semibold">
                   {translateNow("source.recent.delivery.receipts.a9cb8f42a9")}
                 </h2>
+                <p className="mt-1 text-caption text-muted-foreground">{t("connectors.receipt.zone", { zone: timeZone })}</p>
               </div>
               {deliveries.length === 0 ? (
                 <EmptyState title={translateNow("source.no.connector.delivery.receipts.b8aaf68b4d")}>
@@ -1469,7 +1521,7 @@ export function Connectors() {
               {circuits.length === 0 ? (
                 <EmptyState title={t("parity.noOutboxCircuitBreakers_b8a7be")}>{t("parity.noOutboxDestinationHasRecordedCircuit_1c248f")}</EmptyState>
               ) : (
-                <ScrollableTableRegion label={t("parity.outboxCircuitBreakers_278ec6")}>
+                <ScrollableTableRegion label={t("grid.scrollableColumns", { label: t("parity.outboxCircuitBreakers_278ec6") })}>
                   <table className="ui-table min-w-3xl">
                     <caption className="sr-only">{t("parity.outboxCircuitBreakers_278ec6")}</caption>
                     <thead>
@@ -1528,6 +1580,7 @@ export function Connectors() {
               ref={destinationNameRef}
               className="ui-input font-normal"
               value={targetName}
+              placeholder={t("connectors.design.namePlaceholder")}
               onChange={(event) => setTargetName(event.target.value)}
               required
               autoComplete="off"
@@ -1573,12 +1626,12 @@ export function Connectors() {
               <span className="mt-1 block text-muted-foreground">{t("connectors.targetReadiness.enableNowHelp")}</span>
             </span>
           </label>
-          {catalog?.find((item) => item.name === connectorName)?.target_vantage === "host_agent" && (
-            <DestinationHostField config={targetConfig} onChange={setTargetConfig} required={targetEnabled} />
-          )}
-          {catalog?.find((item) => item.name === connectorName)?.appliance_key_generation && (
-            <ApplianceKeyGenerationField connector={connectorName} config={targetConfig} onChange={setTargetConfig} required={targetEnabled} />
-          )}
+          <DestinationFields
+            item={catalog?.find((item) => item.name === connectorName)}
+            config={targetConfig}
+            onChange={setTargetConfig}
+            required={targetEnabled}
+          />
           {(loadedModules.get(connectorName)?.inputs ?? []).length > 0 && (
             <ModuleSetupFields inputs={loadedModules.get(connectorName)?.inputs ?? []} config={targetConfig} onChange={setTargetConfig} />
           )}
@@ -1660,12 +1713,12 @@ export function Connectors() {
                 <span className="mt-1 block text-muted-foreground">{t("connectors.targetReadiness.enableNowHelp")}</span>
               </span>
             </label>
-            {catalog?.find((item) => item.name === editConnector)?.target_vantage === "host_agent" && (
-              <DestinationHostField config={editConfig} onChange={setEditConfig} required={editEnabled} />
-            )}
-            {catalog?.find((item) => item.name === editConnector)?.appliance_key_generation && (
-              <ApplianceKeyGenerationField connector={editConnector} config={editConfig} onChange={setEditConfig} required={editEnabled} />
-            )}
+            <DestinationFields
+              item={catalog?.find((item) => item.name === editConnector)}
+              config={editConfig}
+              onChange={setEditConfig}
+              required={editEnabled}
+            />
             {editError && (
               <p role="alert" className="text-sm text-destructive">
                 {editError}
@@ -1750,15 +1803,25 @@ export function Connectors() {
               {translateNow("source.delivery.receipt.value1.0b61c0292f", { value1: deliveryDetail.id })}
             </h2>
             <p id="delivery-detail-description" className="mt-1 text-sm text-muted-foreground">
-              {t("parity.fullConnectorDeliveryReceiptEvidenceIncluding_080df5")}
+              {t("parity.fullConnectorDeliveryReceiptEvidenceIncluding_080df5")} {t("connectors.receipt.zone", { zone: timeZone })}
             </p>
           </header>
+          {retryableDelivery(deliveryDetail) && (
+            <HostDeliveryRecovery
+              key={deliveryDetail.id + ":" + deliveryDetail.attempts}
+              initial={deliveryDetail}
+              onResult={(row) => {
+                setDeliveryDetail((selected) => (selected?.id === row.id && selected.attempts < row.attempts ? row : selected));
+                void refresh();
+              }}
+            />
+          )}
           <dl className="grid gap-2 p-5 text-sm">
             <ConnectorDetailRow term="ID" mono>
               {deliveryDetail.id}
             </ConnectorDetailRow>
             <ConnectorDetailRow term="Status">
-              <StatusBadge value={deliveryDetail.status} vocabulary="delivery" tone={deliveryStatusTone(deliveryDetail.status)} />
+              <DeliveryBadge receipt={deliveryDetail} />
             </ConnectorDetailRow>
             <ConnectorDetailRow term="Connector">{deliveryDetail.connector}</ConnectorDetailRow>
             <ConnectorDetailRow term="Target">{deliveryDetail.target}</ConnectorDetailRow>
@@ -1822,27 +1885,37 @@ export function Connectors() {
             </ConnectorDetailRow>
             <ConnectorDetailRow term={translateNow("source.reason.f81ab834de")}>{reason}</ConnectorDetailRow>
           </dl>
+          <RestoredCertificateEnd notAfter={targetReadiness?.predecessor_not_after} />
           <p className="mx-5 rounded-control border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-sm">
             {t("connectors.recovery.dialogBoundary")}
           </p>
-          {targetReadiness ? (
-            <p
-              role="status"
-              className={`mx-5 mt-2 rounded-control border px-3 py-2 text-sm ${targetReadiness.ready ? "border-status-success/40 bg-status-success/10" : "border-destructive/40 bg-destructive/10 text-destructive"}`}
-            >
-              {targetReadiness.ready
-                ? t("connectors.rollbackReadiness.ready", { fingerprint: targetReadiness.predecessor_fingerprint ?? "" })
-                : t("connectors.rollbackReadiness.blocked", { reason: targetReadiness.reason ?? "" })}
-            </p>
-          ) : null}
+          <p
+            role="status"
+            className={`mx-5 mt-2 min-w-0 rounded-control border px-3 py-2 text-sm wrap-anywhere ${restoreReady ? "border-status-success/40 bg-status-success/10" : "border-status-warning/40 bg-status-warning/10"}`}
+          >
+            {targetReadiness === undefined
+              ? t("connectors.rollbackReadiness.checking")
+              : restoreIdentityMismatch
+                ? t("connectors.rollbackReadiness.differentIdentity")
+                : restoreReady
+                  ? t("connectors.rollbackReadiness.ready", { fingerprint: targetReadiness?.predecessor_fingerprint ?? "" })
+                  : targetReadiness?.reason
+                    ? t("connectors.rollbackReadiness.blocked", { reason: targetReadiness.reason })
+                    : t("connectors.rollbackReadiness.unavailable")}
+          </p>
           <div className="flex flex-wrap justify-end gap-2 border-t border-border px-5 py-4">
+            {!restoreReady && targetReadiness !== undefined && (
+              <Button type="button" variant="outline" onClick={reviewRollback} disabled={Boolean(targetActionBusy)}>
+                {t("connectors.rollbackReadiness.recheck")}
+              </Button>
+            )}
             <Button type="button" variant="ghost" onClick={() => setRollbackReviewOpen(false)}>
               {translateNow("source.cancel.19766ed6cc")}
             </Button>
             <Button
               type="button"
               onClick={() => void runTargetAction("rollback")}
-              disabled={Boolean(targetActionBusy) || (targetReadiness ? !targetReadiness.ready : false)}
+              disabled={Boolean(targetActionBusy) || reasonActionBlocked || !restoreReady}
               loading={targetActionBusy === "rollback"}
             >
               {t("connectors.recovery.confirm")}
@@ -1885,19 +1958,34 @@ function ConnectorDetailRow({ children, mono = false, term }: { term: string; ch
   return (
     <div className="grid gap-1 sm:grid-cols-[11rem_1fr] sm:gap-2">
       <dt className="font-medium text-muted-foreground">{term}</dt>
-      <dd className={mono ? "break-all font-mono text-xs" : "wrap-break-word"}>{children}</dd>
+      <dd className={mono ? "break-all font-mono text-xs" : "whitespace-pre-line wrap-break-word"}>{children}</dd>
     </div>
   );
 }
 
+function DeliveryBadge({ receipt }: { receipt: ConnectorDelivery }) {
+  const status = connectorReceiptStatus(receipt);
+  return <StatusBadge value={status} vocabulary="delivery" tone={deliveryStatusTone(status)} />;
+}
+
 function ConnectorDeliveryReceiptTable({ receipts, onDetails }: { receipts: ConnectorDelivery[]; onDetails: (receipt: ConnectorDelivery) => void }) {
-  const { t } = useTranslation();
+  const { t, formatDateTime } = useTranslation();
   const columns = useMemo<DataGridColumn<ConnectorDelivery>[]>(
     () => [
       {
         id: "status",
         header: t("source.status.920e413c7d"),
-        cell: (receipt) => <StatusBadge value={receipt.status} vocabulary="delivery" tone={deliveryStatusTone(receipt.status)} />,
+        cell: (receipt) => <DeliveryBadge receipt={receipt} />,
+      },
+      { id: "target", header: t("source.target.978354db0c"), cell: (receipt) => receipt.target },
+      {
+        id: "actions",
+        header: t("source.actions.ff8059dc67"),
+        cell: (receipt) => (
+          <Button type="button" size="sm" variant="outline" onClick={() => onDetails(receipt)}>
+            {t("parity.details_dc3dec")}
+          </Button>
+        ),
       },
       {
         id: "updated",
@@ -1914,7 +2002,6 @@ function ConnectorDeliveryReceiptTable({ receipts, onDetails }: { receipts: Conn
       },
       { id: "connector", header: t("source.connector.8f0d706fff"), cell: (receipt) => receipt.connector },
       { id: "destination", header: t("source.destination.293d404a50"), cell: (receipt) => <Num>{receipt.destination}</Num> },
-      { id: "target", header: t("source.target.978354db0c"), cell: (receipt) => receipt.target },
       { id: "attempts", header: t("source.attempts.06e70139fc"), cell: (receipt) => <Num>{receipt.attempts}</Num> },
       {
         id: "fingerprint",
@@ -1923,17 +2010,8 @@ function ConnectorDeliveryReceiptTable({ receipts, onDetails }: { receipts: Conn
       },
       { id: "reason", header: t("source.reason.f81ab834de"), cell: (receipt) => receipt.reason || receipt.detail || "-" },
       { id: "rollback", header: t("source.rollback.c591f55749"), cell: (receipt) => receipt.rollback_ref || "-" },
-      {
-        id: "actions",
-        header: t("source.actions.ff8059dc67"),
-        cell: (receipt) => (
-          <Button type="button" size="sm" variant="outline" onClick={() => onDetails(receipt)}>
-            {t("parity.details_dc3dec")}
-          </Button>
-        ),
-      },
     ],
-    [onDetails, t],
+    [formatDateTime, onDetails, t],
   );
   return (
     <DataGrid
@@ -1966,4 +2044,19 @@ function circuitStateTone(state: OutboxCircuit["state"]) {
   if (state === "closed") return "success";
   if (state === "open") return "critical";
   return "warning";
+}
+
+/** When the certificate that a restore brings back ends, with a warning when that is soon or past. */
+function RestoredCertificateEnd({ notAfter }: { notAfter?: string }) {
+  const { t, formatDateTime } = useTranslation();
+  const [now] = useState(() => Date.now());
+  if (!notAfter) return null;
+  const left = Date.parse(notAfter) - now;
+  const date = formatDateTime(notAfter);
+  if (left > 14 * 24 * 60 * 60 * 1000) return <p className="mx-5 mb-2 text-sm">{t("connectors.recovery.endsOn", { date })}</p>;
+  return (
+    <p role="alert" className="mx-5 mb-2 rounded-control border border-status-warning/40 bg-status-warning/10 px-3 py-2 text-sm font-medium">
+      {t(left > 0 ? "connectors.recovery.endsSoon" : "connectors.recovery.ended", { date })}
+    </p>
+  );
 }

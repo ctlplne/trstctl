@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/auditsink"
@@ -116,19 +117,49 @@ func (v *IntuneChallengeValidator) Validate(ctx context.Context, req IntuneChall
 // policy whose trust anchor and audience authenticated it. Empty means the
 // configured static bootstrap anchor, which uses the SCEP endpoint default.
 func (v *IntuneChallengeValidator) ValidateProfile(ctx context.Context, req IntuneChallengeRequest) (string, error) {
+	profile, nonce, err := v.validateProfile(ctx, req)
+	if err != nil {
+		return "", &RefusalError{Err: err, Nonce: nonce}
+	}
+	v.emit(ctx, req, "allow", "", nonce)
+	return profile, nil
+}
+
+// RefusalError is a challenge that was not accepted. The enrollment server
+// decides whether to record it, because a refusal can come from anyone who
+// can reach the endpoint; RecordRefusal writes the decision.
+type RefusalError struct {
+	Err   error
+	Nonce string
+}
+
+func (e *RefusalError) Error() string { return e.Err.Error() }
+func (e *RefusalError) Unwrap() error { return e.Err }
+
+// RecordRefusal writes the decision event for a refused challenge: a challenge
+// that was already used counts as a replay, every other refusal as a denial.
+func RecordRefusal(ctx context.Context, log *events.Log, tenantID string, req IntuneChallengeRequest, err error) {
+	var refusal *RefusalError
+	nonce := ""
+	if errors.As(err, &refusal) {
+		nonce = refusal.Nonce
+	}
+	(&IntuneChallengeValidator{tenantID: tenantID, log: log}).recordRefusal(ctx, req, err, nonce)
+}
+
+func (v *IntuneChallengeValidator) validateProfile(ctx context.Context, req IntuneChallengeRequest) (profile, nonce string, err error) {
 	if req.TenantID == "" || req.TenantID != v.tenantID {
-		return "", ErrIntuneChallengeTenant
+		return "", "", ErrIntuneChallengeTenant
 	}
 	now := v.now()
 	claim, profile, err := v.validateAgainstTrustConfigs(ctx, req, now)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err := v.consumeOnce(ctx, req.TenantID, claim.Nonce, claim.ExpiresAt); err != nil {
-		return "", err
+		return "", claim.Nonce, err
 	}
-	v.emit(ctx, req, "allow", "", claim.Nonce)
-	return profile, nil
+	return profile, claim.Nonce, nil
 }
 
 func (v *IntuneChallengeValidator) validateAgainstTrustConfigs(ctx context.Context, req IntuneChallengeRequest, now time.Time) (crypto.IntuneChallengeClaim, string, error) {
@@ -222,6 +253,31 @@ func (v *IntuneChallengeValidator) consumeOnce(ctx context.Context, tenantID, no
 	return nil
 }
 
+// recordRefusal writes the decision for a challenge that was not accepted. A
+// challenge that was already used is a replay and counts under its own event
+// type; every other refusal is a plain denial. The reason is bounded and holds
+// no challenge text.
+func (v *IntuneChallengeValidator) recordRefusal(ctx context.Context, req IntuneChallengeRequest, err error, nonce string) {
+	eventType := "mdm.intune_scep_challenge"
+	if errors.Is(err, ErrIntuneChallengeReplay) {
+		eventType += ".replay_rejected"
+	}
+	v.emitEvent(ctx, eventType, req, "deny", refusalReason(err), nonce)
+}
+
+func refusalReason(err error) string {
+	reason := strings.Map(func(r rune) rune {
+		if r < ' ' {
+			return ' '
+		}
+		return r
+	}, err.Error())
+	if len(reason) > 200 {
+		reason = reason[:200]
+	}
+	return reason
+}
+
 func (v *IntuneChallengeValidator) emit(ctx context.Context, req IntuneChallengeRequest, decision, reason, nonce string) {
 	v.emitEvent(ctx, "mdm.intune_scep_challenge", req, decision, reason, nonce)
 }
@@ -252,4 +308,20 @@ func cloneDERSet(in [][]byte) [][]byte {
 		out = append(out, append([]byte(nil), der...))
 	}
 	return out
+}
+
+// RefusalKind sorts a challenge refusal for the enrollment server: "reused"
+// for a challenge that was already consumed, "expired", "unavailable" when the
+// single-use fence could not be read, and "unknown" for every challenge this
+// tenant did not issue or that fails its checks.
+func RefusalKind(err error) string {
+	switch {
+	case errors.Is(err, ErrIntuneChallengeReplay):
+		return "reused"
+	case errors.Is(err, ErrDynamicChallengeExpired), errors.Is(err, crypto.ErrIntuneChallengeExpired):
+		return "expired"
+	case errors.Is(err, ErrIntuneChallengeNonceStoreUnavailable):
+		return "unavailable"
+	}
+	return "unknown"
 }

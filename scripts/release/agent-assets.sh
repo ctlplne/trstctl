@@ -14,8 +14,10 @@ esac
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 commit="$(git rev-parse HEAD)"
-date="$(git show -s --format=%cI "$commit")"
+date="$(git log -1 --format=%cI "$commit")"
 ldflags="-s -w -buildid= -X trstctl.com/trstctl/internal/buildinfo.version=${version_input} -X trstctl.com/trstctl/internal/buildinfo.commit=${commit} -X trstctl.com/trstctl/internal/buildinfo.date=${date}"
+# The official agent release publisher, which official agents trust.
+ldflags="${ldflags} -X trstctl.com/trstctl/internal/agentupgrade.officialPublisherKeysB64=${AGENT_RELEASE_PUBLIC_KEY_B64:-}"
 platforms="${TRSTCTL_AGENT_PLATFORMS:-linux_amd64 linux_arm64 darwin_amd64 darwin_arm64}"
 
 mkdir -p "$out"
@@ -37,9 +39,11 @@ for platform in $platforms; do
 		go build -trimpath -buildvcs=false -ldflags "$ldflags" \
 		-o "${stage}/trstctl-agent" ./cmd/trstctl-agent
 	archive="trstctl-agent_${version}_${platform}.tar.gz"
+	scripts/release/legal-files.sh "$version_input" "${stage}/licenses" "${stage}/trstctl-agent"
 	python3 - "${stage}/trstctl-agent" "${out}/${archive}" <<'PYEOF'
 import gzip, os, sys, tarfile
 source, destination = sys.argv[1:]
+licenses = os.path.join(os.path.dirname(source), "licenses")
 with open(destination, "wb") as raw:
     with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
         with tarfile.open(fileobj=gz, mode="w", format=tarfile.GNU_FORMAT) as tf:
@@ -50,6 +54,14 @@ with open(destination, "wb") as raw:
             info.mode = 0o755
             with open(source, "rb") as binary:
                 tf.addfile(info, binary)
+            for legal in sorted(os.listdir(licenses)):
+                path = os.path.join(licenses, legal)
+                entry = tf.gettarinfo(path, arcname="licenses/" + legal)
+                entry.mtime = entry.uid = entry.gid = 0
+                entry.uname = entry.gname = ""
+                entry.mode = 0o644
+                with open(path, "rb") as handle:
+                    tf.addfile(entry, handle)
 PYEOF
 	artifacts+=("$archive")
 done

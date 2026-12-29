@@ -50,6 +50,8 @@ type Server struct {
 	// authenticated signer transport; provider credentials and key operations
 	// therefore never enter the HTTP/control-plane address space (AN-4).
 	managedKeys *managedKeyRuntime
+	// heldKeyGate refuses new keys held outside the signer (WithHeldKeyCreationGate).
+	heldKeyGate func() error
 	// readiness reports managed-key providers' workload identity exchanges
 	// (A169-L2).
 	readiness *managedKeyReadiness
@@ -57,16 +59,15 @@ type Server struct {
 	// minter, when non-nil, is the attached generic successor-minting extension
 	// (WithSuccessionMinter). The core defines only the seam; the concrete
 	// succession semantics (commitment forming, dual-signing, epoch discipline)
-	// live in an edition implementation. nil = the signer mints no successions
-	// (core-only build).
+	// live in the attached implementation. nil = the signer mints no successions.
 	minter          SuccessionMinter
 	delegationStore DelegationStore
 
 	// issuanceGate, when non-nil, is the attached generic issuance-precondition
 	// extension (WithIssuanceGate). The core defines only the seam; the concrete
-	// precondition semantics live in an edition implementation and are opaque to
-	// core. nil = the signer gates no issuance and the gatedIssue path fails closed
-	// with ErrNoIssuanceGate (core-only build). Guarded by mu, like minter.
+	// precondition semantics live in the attached implementation and are opaque
+	// here. nil = the signer gates no issuance and the gatedIssue path fails closed
+	// with ErrNoIssuanceGate. Guarded by mu, like minter.
 	issuanceGate IssuanceGate
 	// agentRootAnchors is the signer-local, first-writer public AGID trust floor.
 	// The control plane reaches it only over the authenticated signer transport.
@@ -79,8 +80,8 @@ type Server struct {
 	// APPROVED gated issuance -- generating the agent credential key here and certifying it
 	// under the signer-held issuing CA -- and returns only public material (the credential
 	// public key + the opaque encoded record). The core defines only the seam; the concrete
-	// certify/binding semantics live in an edition implementation and are opaque to core.
-	// nil = the GatedIssue RPC fails closed with UNIMPLEMENTED (core-only build). Guarded by
+	// certify/binding semantics live in the attached implementation and are opaque here.
+	// nil = the GatedIssue RPC fails closed with UNIMPLEMENTED. Guarded by
 	// mu, like minter/issuanceGate. INV-A1 holds by construction: gatedIssue runs this ONLY
 	// after the gate approved.
 	issuanceKeyOp IssuanceKeyOp
@@ -164,8 +165,8 @@ func WithAuthorizer(a *crypto.SignAuthorizer) ServerOption {
 }
 
 // WithKeyFactory installs the compile-time key factory for this signer process.
-// Core passes none and receives only MPL algorithms. The EE signer attach seam
-// may pass a factory for proprietary algorithms without importing ee/ into core.
+// Without one the signer has only classical algorithms. The attach seam passes
+// the PQC factory without this package importing it.
 func WithKeyFactory(factory KeyFactory) ServerOption {
 	return func(s *Server) {
 		if factory != nil {
@@ -521,7 +522,7 @@ func (s *Server) Sign(ctx context.Context, req *signerpb.SignRequest) (*signerpb
 }
 
 // SignArtifact signs an opaque artifact through the attached signer-side
-// extension. It fails closed in core-only builds where no extension is attached.
+// extension. It fails closed where no extension is attached.
 func (s *Server) SignArtifact(ctx context.Context, req *signerpb.SignArtifactRequest) (*signerpb.SignArtifactResponse, error) {
 	areq, err := artifactSignRequestFromProto(req)
 	if err != nil {
@@ -538,7 +539,7 @@ func (s *Server) SignArtifact(ctx context.Context, req *signerpb.SignArtifactReq
 }
 
 // VerifyOperation verifies an opaque public operation request through the
-// attached signer-side gate. It fails closed in core-only builds where no gate is
+// attached signer-side gate. It fails closed where no gate is
 // attached.
 func (s *Server) VerifyOperation(ctx context.Context, req *signerpb.OperationRequest) (*signerpb.OperationResponse, error) {
 	oreq, err := operationRequestFromProto(req)
@@ -557,7 +558,7 @@ func (s *Server) VerifyOperation(ctx context.Context, req *signerpb.OperationReq
 
 // GatedDestroy verifies opaque destruction evidence through the attached
 // signer-side gate, then destroys the signer-local key handle only after the gate
-// approves. It fails closed in core-only builds where no gate is attached. The
+// approves. It fails closed where no gate is attached. The
 // free DestroyKey RPC below is deliberately separate and remains ungated.
 func (s *Server) GatedDestroy(ctx context.Context, req *signerpb.GatedDestroyRequest) (*signerpb.GatedDestroyResponse, error) {
 	greq, err := gatedDestroyRequestFromProto(req)

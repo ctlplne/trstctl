@@ -7,6 +7,26 @@ import (
 	"testing"
 )
 
+func TestParseProfileBinding(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		raw, name string
+		version   int
+	}{
+		{"", "", 0}, {" legacy ", "legacy", 0}, {" app:internal:24 ", "app:internal", 24},
+		{"fleet:2147483647", "fleet", 2147483647},
+	} {
+		if n, v, err := ParseProfileBinding(tc.raw); err != nil || n != tc.name || v != tc.version {
+			t.Errorf("binding %q resolved to %q:%d, %v", tc.raw, n, v, err)
+		}
+	}
+	for _, binding := range []string{"app:", "app:0", "app:-1", "app:1.1", "app:2147483648", "app:v1"} {
+		if _, _, err := ParseProfileBinding(binding); err == nil {
+			t.Errorf("accepted invalid binding %q", binding)
+		}
+	}
+}
+
 // A closed request must stay closed.
 //
 // Without this, a denied request can be approved by a second reviewer who did

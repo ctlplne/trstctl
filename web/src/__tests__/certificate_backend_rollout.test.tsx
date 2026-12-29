@@ -115,6 +115,12 @@ function setup(): LifecycleCockpitProps {
       expiring: [],
       expiry_buckets: [],
       source_breakdown: [],
+      key_algorithms: [],
+      recorded_by_day: [],
+      expiring_by_day: [],
+      expiring_by_15_days: [],
+      without_owner: 0,
+      renewal: { automatic: 0, manual: 0, manual_expiring_47d: 0, needs_action: 0 },
       expiring_path: "/certificates",
       inventory_path: "/certificates",
       summary: {
@@ -176,7 +182,7 @@ describe("Certificate rotation and the reviewed backend set", () => {
       expect(scope.getByText("Still presenting the previous certificate")).toBeInTheDocument();
       expect(scope.queryByText("Automation verified")).not.toBeInTheDocument();
     }
-    expect(table.getByText(/Checked .*11:58 AM by relay/)).toBeInTheDocument();
+    expect(table.getByText(/Checked .*11:58 AM \S+ by relay/)).toBeInTheDocument();
     expect(table.getByRole("link", { name: "Backend verification" })).toHaveAttribute("href", "/identities?identity=jobs#backend-verification");
     expect(read).toHaveBeenCalledExactlyOnceWith("jobs");
   });

@@ -103,6 +103,7 @@ func interruptDependentQueueProjection(t *testing.T, h *roleHarness, root, token
 		}
 	}
 	cancelRequest()
+	h.srv.api.Stop() // a change outlives its client, so the server's own stop is what cuts it off here
 	select {
 	case value := <-done:
 		if value.status == http.StatusAccepted {

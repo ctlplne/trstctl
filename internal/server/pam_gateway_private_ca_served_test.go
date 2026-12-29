@@ -65,7 +65,7 @@ func startPAMPostgresPrivateCA(t *testing.T) privateCAPostgres {
 			t.Fatal(err)
 		}
 	}
-	db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
+	db := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().Ephemeral().
 		Version(embeddedpostgres.V16).
 		Username("postgres").Password("postgres").Database("postgres").
 		Port(uint32(port)).RuntimePath(runtime).DataPath(data).BinariesPath(bin). // #nosec G115 -- bounded fixture/corpus value packing inside a test (CWE-190)
@@ -127,7 +127,8 @@ func TestServedGatewaySignsInToAPrivateCAPostgresWithoutARootFileA256L1(t *testi
 	h := newRoleHarnessWithDeps(t, []string{mtls.AgentRoleGateway}, []string{relay.KindAccessGatewaySession}, func(d *Deps) {
 		wirePAMPostgresProvider(d, adminDSNRef, time.Minute, filepath.Dir(pg.caFile))
 		d.PAM = PAMConfig{
-			Enabled: true, DefaultTTL: 30 * time.Second, MaxTTL: time.Minute, ExpiryInterval: 50 * time.Millisecond,
+			GatewayRecordingOptional: true,
+			Enabled:                  true, DefaultTTL: 30 * time.Second, MaxTTL: time.Minute, ExpiryInterval: 50 * time.Millisecond,
 			Attestors: []attest.Attestor{servedPAMAttestor{}},
 			PostgresTargets: []PAMPostgresTarget{{TenantID: servedTestTenant, ID: "pg-private-ca", ProviderID: "pam-pg-provider",
 				AllowedRoles: []string{"readonly"}, GatewayAgentID: gatewayID, GatewayAddress: gatewayAddr}},

@@ -57,22 +57,12 @@ func relayLoopFor(o agentOptions, a *agent.Agent, conn *grpc.ClientConn) (*time.
 	// job. An operator who mistyped a path finds out when they start the agent,
 	// not an hour later when a renewal fails on a machine they are not watching.
 	if o.hostExecProfile != "" {
-		loaded, err := relay.LoadHostProfile(o.hostExecProfile)
+		loaded, err := loadHostExecProfile(o, conn)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "trstctl-agent: host exec profile could not be loaded:", err)
-			fmt.Fprintln(os.Stderr, "trstctl-agent: file and reload deploys will not be claimed on this host")
-		} else {
-			hostProfile = loaded
-			if trust := hostProfile.CertificateTrust; trust != nil && len(trust.ApproverKeysPEM) != 0 {
-				// The host demands the tenant's own approval of each certificate.
-				// The receipt is fetched over the agent channel and verified
-				// against the approver key in the host's own file.
-				receipts := transport.NewAgentClient(conn, transport.WithAgentVersion(buildinfo.Version()))
-				trust.FetchReceipt = receipts.FetchTenantSignReceipt
-			}
-			fmt.Printf("trstctl-agent: host exec profile loaded (%d allowed roots, %d permitted commands, %d Kubernetes namespaces)\n",
-				len(hostProfile.AllowedRoots), len(hostProfile.Actions), len(hostProfile.KubernetesSecretNamespaces))
+			fmt.Fprintln(os.Stderr, "trstctl-agent: file and reload deploys will not be claimed until it loads; the agent tries again by itself")
 		}
+		hostProfile = loaded
 	}
 	roles := a.Roles()
 	hasNetwork, hasHost := false, false
@@ -105,7 +95,7 @@ func relayLoopFor(o agentOptions, a *agent.Agent, conn *grpc.ClientConn) (*time.
 	if !hasNetwork {
 		fmt.Fprintf(os.Stderr,
 			"trstctl-agent: --relay-claim was set but this agent's certificate carries roles %v, not %q; "+
-				"relay work will not be claimed. An operator can grant it the network role (trstctl agents roles grant); the agent takes it at its next renewal.\n",
+				"relay work will not be claimed. An operator can grant it the network role (trstctl-cli agents roles grant); the agent takes it at its next renewal.\n",
 			roles, mtls.AgentRoleNetwork)
 		if o.selfUpgrade {
 			// The relay grant is missing but the self-upgrade opt-in stands on
@@ -291,4 +281,39 @@ func (t *relayCATransport) Status() *transport.RelayCABundleReport {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return &transport.RelayCABundleReport{SHA256: t.sha256, LoadedAt: t.loadedAt, Error: t.lastErr}
+}
+
+// loadHostExecProfile reads the host exec profile and wires what a job needs from it. An
+// error gives an empty profile, which grants nothing.
+func loadHostExecProfile(o agentOptions, conn *grpc.ClientConn) (connector.LocalOpsConfig, error) {
+	loaded, err := relay.LoadHostProfile(o.hostExecProfile)
+	if err != nil {
+		return connector.LocalOpsConfig{}, err
+	}
+	if trust := loaded.CertificateTrust; trust != nil && len(trust.ApproverKeysPEM) != 0 {
+		// The host demands the tenant's own approval of each certificate. The receipt is
+		// fetched over the agent channel and verified against the approver key in the
+		// host's own file.
+		receipts := transport.NewAgentClient(conn, transport.WithAgentVersion(buildinfo.Version()))
+		trust.FetchReceipt = receipts.FetchTenantSignReceipt
+	}
+	fmt.Printf("trstctl-agent: host exec profile loaded (%d allowed roots, %d permitted commands, %d Kubernetes namespaces)\n",
+		len(loaded.AllowedRoots), len(loaded.Actions), len(loaded.KubernetesSecretNamespaces))
+	return loaded, nil
+}
+
+// hostProfileUnread says that a host exec profile was named and cannot be read.
+func hostProfileUnread(o agentOptions) bool {
+	if o.hostExecProfile == "" {
+		return false
+	}
+	_, err := relay.LoadHostProfile(o.hostExecProfile)
+	return err != nil
+}
+
+// retryHostExecProfile reads a profile that could not be read before. The second result says
+// that it still cannot.
+func retryHostExecProfile(o agentOptions, conn *grpc.ClientConn) (connector.LocalOpsConfig, bool) {
+	loaded, err := loadHostExecProfile(o, conn)
+	return loaded, err != nil
 }

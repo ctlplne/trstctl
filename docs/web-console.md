@@ -78,6 +78,12 @@ Alert channel and routing-policy authoring, test delivery, failures, and history
 live on `/notifications` in Trust Operations. A summary on Home is not proof that a
 notification was delivered.
 
+The setup list on Home asks for a second administrator only while independent
+approvals are not arranged. It stops asking once you chose **Just me** in the setup, and
+once two active members could take over everything, which means they may hand out roles
+(an administrator, an operator or a custom role with `access:role.assign`). Members who only
+view, audit, handle secrets or act as registration officers do not count.
+
 ### Journeys (`/journeys`)
 
 Journeys is the guided-onboarding hub: pick a journey (first certificate, respond to
@@ -112,6 +118,16 @@ superseded rows remain in inventory without creating new expiry warnings. The
 metric links apply that filter when the workspace is already open, including
 after back/forward navigation.
 
+The weekly outcomes chart on the inventory tab shows six bars of seven calendar days
+each. The last bar ends today, so today's results stand in it, and each bar is labeled
+with the days it covers, such as "Dec 17 – 23".
+
+The revocation center's certificate list searches the server, so any certificate can be
+found by name, serial number or fingerprint, and a line copied from `openssl x509`
+(`serial=06AE...` or `sha256 Fingerprint=AA:BB:...`) works as typed. The list offers active
+certificates, sorted by name, with name, serial number and end date. A superseded or revoked
+certificate appears only after you tick **Also show superseded and revoked certificates**.
+
 The revocation center makes an operator choose a managed X.509 identity and RFC
 5280 reason, then reads an effect-free, version-bound server plan before typed
 confirmation unlocks execution.
@@ -125,12 +141,46 @@ deployed before renewal. A deployed identity, or a failed renewal that can be
 retried, can offer **Renew**. A certificate's details also expose **Review revocation**
 without requiring the operator to find a protocol acronym in navigation.
 
+In **Application view**, compare **Issuer named in the active certificate** with
+**CA for future issuance**. The first comes from the certificate. The second
+shows the authority saved on this identity. A plan can propose the platform
+CA even when no authority has been saved. Check the CA in the issue preview.
+**Use these defaults for another certificate** starts a separate enrollment.
+It can carry over an available owner and profile. If there is no saved CA,
+choose one on the new form. The original identity stays unchanged.
+
+If you supplied a certificate signing request (CSR), the private key remains
+where you created it. Open **Certificates**, select the certificate and download
+the public chain. Install it alongside that key and verify the fingerprint on
+the running service. The generic **Deploy** action cannot perform this step
+for you. Its preview explains why and submission returns HTTP 409 without
+queuing delivery. Manual installation by itself leaves the identity issued.
+To prove the installation and start automatic renewal on the same identity, use
+**Installed on the service?** in the certificate's review panel. Choose the
+destination, bind the certificate to it if needed, choose whether renewals keep
+your key or let the host agent create a new one, review the check and run it.
+The enrolled host agent confirms the installed certificate, its key and the
+chain served on three fresh connections. A verified check marks the inventory
+served; with a host-generated key choice the identity becomes deployed and
+renews on schedule. See [Hand an installed certificate to managed
+renewal](features/deployment-connectors.md#hand-an-installed-certificate-to-managed-renewal).
+
 Certificate list and detail responses include `identity_ids` only when retained
 issuance or successful delivery records establish the relationship. The console
 does not match a certificate to an identity by common name, owner, or row order.
 Missing or multiple bindings cannot authorize an automatic identity selection.
 Graph links use `cert:<certificate-id>` for the leaf and `id:<identity-id>` for
 the lifecycle identity; incident response receives the actual managing identity.
+
+When a local revocation completes, compare the exact certificate's serial,
+fingerprint and local revocation time with the issuer's signed evidence.
+**Refresh** reads the last published lists and relay reports. A full list
+signed before the local change may still show the old count. Check the
+issuer's signed list time (`thisUpdate`) and next update due (`nextUpdate`).
+The count alone cannot establish whether your serial is present. Verify that
+the signed CRL or OCSP response covers the exact certificate and test a new
+connection with client revocation checks enabled.
+
 The same workspace also contains the tenant CRL distribution panel (full CRL, shard
 count, delta base, freshness window), a Certificate Transparency queueing form (each log
 line may carry the log's public key after its URL), and a per-certificate renewal-history
@@ -150,8 +200,15 @@ and the [47-day journey](journeys/crypto-agility-pqc.md). Backed by
 `/api/v1/certificates/{id}/assurance-record`, `/api/v1/revocation/crls`,
 `/api/v1/revocation/health`, `/api/v1/revocation/ct-submissions`,
 `/api/v1/identities/{id}/transitions/preview`, `/api/v1/identities/{id}/transitions`,
-`/api/v1/graph/nodes/{id}/blast-radius`, `/api/v1/lifecycle/rotation-runs`, and
+`/api/v1/graph/blast-radius/{id}`, `/api/v1/lifecycle/rotation-runs`, and
 `/api/v1/connectors/deliveries`.
+
+The detail of a certificate that was found in Azure Key Vault has **Disable in Azure Key
+Vault** (`identities:write`). The confirmation names the vault, the certificate name and
+the version, and says what stops: applications that read that version from the vault stop
+getting it. It is not a revocation; the certificate stays valid until it expires or its CA
+revokes it. The history under it shows each request and what the vault read back, or why it
+failed.
 
 ### Identities & NHI governance (`/identities`)
 
@@ -173,6 +230,18 @@ Its `summary.total` and `summary.by_status` count the complete authenticated
 tenant, independent of the returned page and any search filter. If the summary
 read fails, the console shows an unavailable state and a retry control rather
 than presenting the first page as the complete estate.
+A revoked identity that had a destination and that nothing has replaced offers
+**Authorize a new certificate**. It opens the endpoint lifecycle form for the same
+destination and name with the replacement set, so preview, consent and creation take
+the normal path. An identity whose setup stopped before a certificate was requested
+(status requested, destination bound, nothing waiting for an approval, nothing
+queued) says that nothing will happen by itself and offers **Finish setting up**: the
+same form, filled in, whose preview continues with the existing identity.
+An identity that only waits for an approval or for queued work gets neither message.
+The lifecycle automation panel's **Need attention** count and the alert page count only
+what still needs a person: a failed renewal of an identity that has since recovered, and an
+expiry warning about a certificate that a newer one has replaced, no longer count. Those
+warnings stay in History.
 The lifecycle automation panel may list a due identity outside the inventory's
 current cursor page. Its review button reads that exact identity by ID before
 opening the effect-free transition preview; a failed or mismatched read is
@@ -272,6 +341,14 @@ the same result. An impossible future heartbeat fails closed as clock skew. Flee
 heartbeat, service-report, queue-measurement, revocation, and offboarding times use
 the console's selected time zone; API timestamps remain exact UTC values.
 
+In the fleet and agent details, **Enrollment** tells you whether the agent
+is still registered. **Connection** reports the server's assessment of its
+heartbeat. An active enrollment can be offline. Expand the last-seen time for
+the reason and check the host and network before retrying delivery. **Unknown**
+means the available evidence cannot establish a connection. An agent that is
+not online offers **Enroll again**: a token for the same name, for an agent whose
+[one-day certificate has ended](troubleshooting.md#an-agent-stays-offline-after-its-machine-was-off).
+
 The only default action is **Add agent**. It opens a viewport-bounded dialog that
 chooses host and/or network-relay capability, mints one bootstrap token, and shows
 the install command. The role is signed into the enrolled client certificate; it
@@ -311,8 +388,53 @@ Exact work remains in three closed disclosures:
   compiled census (including build-dependent sources) and remain metadata-only;
   the console does not receive private-key bytes.
 
+#### Change an agent rollout safely
+
+Choose **Agents → Versions, queues, and diagnostics → Staged agent upgrades**.
+An agent reader can see rollout status and group counts. The job ledger
+requires `access:read` separately. A missing count is unresolved evidence.
+
+1. **Assign a ring** to place an agent in canary, early or broad. Check its
+   exact name and ID. An unassigned agent does not join a rollout. If three
+   or more agents are unassigned, **Assign unassigned agents** can divide the
+   eligible set when the server receives the request. It prefers recent
+   heartbeats, then the longest enrollment. It leaves existing assignments
+   in place. The console checks the returned counts and each named canary.
+   If assignments changed during review, reload before trying again.
+2. **Start a rollout** only after every group has an agent. Observation mode
+   follows an external upgrade. To deliver signed builds, configure the
+   [publisher key and agent job channel](configuration.md), then enter a build
+   per platform with its URL, SHA-256 digest and publisher signature. Use an
+   address without a password or temporary query token. Check the target
+   version and how many seconds each group must stay healthy before continuing.
+3. **Review pause** stops new dispatches. Previously queued work may still
+   run. If the system halts, examine the reason, failing group and functional
+   checks. Repair any missing membership or failed build before **Review resume**.
+   A pause before the first dispatch restarts at canary. A later pause
+   restarts at its current group even if an earlier group had failed.
+4. Use **Refresh diagnostics** after a change or an interrupted request.
+   Verify the campaign ID, state, ring, version spread and check results.
+   Saving a rollout proves only that the controller recorded the change.
+   Check agent receipts and running versions before declaring success.
+
+All rollout controls require `agents:read` in the console. Pausing also
+requires `agents:write`. Assigning groups, starting and resuming require
+`agents:relay.grant`. The browser sends `X-Tenant-ID` and the percent-encoded
+`X-Trstctl-Expected-Subject` of the reviewing operator. It passes the exact
+`review_revision` from the active campaign GET as `expected_revision` on pause
+and resume. A changed review returns HTTP 409. A failed count or functional
+check lookup returns HTTP 503. Load a new review before a new command.
+Before the first group starts, a pause records no running group. To resume
+from that state, every client must send the current `expected_revision`.
+This starts the canary group. While no group was sent, **Review cancel of rollout** ends the
+rollout so that another one can start. For a later stop at a recorded group,
+authenticated clients without a browser session can opt into the same guard.
+Reuse the original `Idempotency-Key` only for an identical command.
+
 Backed by `/api/v1/agents`, `/api/v1/agents/enrollment-tokens`,
-`/api/v1/agents/upgrade-campaign`, `/api/v1/operations/jobs`,
+`/api/v1/agents/upgrade-campaign`, its `/pause`, `/resume` and `/cancel` actions,
+`/api/v1/agents/upgrade-ring`, `/api/v1/agents/upgrade-rings/auto-assign`,
+`/api/v1/operations/jobs`,
 `/api/v1/agents/{id}/offboard`, `/api/v1/agents/{id}/cert-revocations`, and
 `/api/v1/agents/{id}/roles`.
 
@@ -457,6 +579,12 @@ greatest real-world risk. Human-readable reasons explain why each item matters, 
 versioned `CAP-POST-05` model contract, score inputs, evidence IDs, generation time,
 and projection coverage remain available under **Exact score and evidence**.
 
+The worklist ranks credentials in use. A certificate replaced by its renewal, or a
+revoked one, is left out unless a rollback put it back into service. Your own CA
+certificates count as custodied by the CA hierarchy, with rotation measured from their
+issuance. A discovery finding counts only while it is open, that is unmanaged or under
+investigation, and while the newest complete scan of the same directories still sees it.
+
 The full certificate score projection and NHI posture panels for policy compliance,
 over-privilege, stale/static credentials, exposure, and the automatic NHI posture actions
 the tenant's `nhi_posture` rules ask for (each match's action and last automatic run)
@@ -490,7 +618,10 @@ an explicit deprecated key-returning mode linked to its Audit receipts, and the
 Transit console for safe key-metadata readback, typed key creation/selection/rotation,
 and encrypt/decrypt/rewrap/HMAC/sign operations (`/api/v1/transit/*`). Key material
 never enters the browser; a decrypted value appears only in the dismissible reveal
-panel.
+panel. A separate **Destroy old versions or a key** card (`keys:approve`) destroys the
+versions below a chosen version, or the whole key. Both end the ability to decrypt or
+verify what was made under the destroyed versions, so each asks for the key's name
+to be typed and shows the server's refusal and its reason when it declines.
 **One-time secret sharing** (`/secrets/sharing`) covers authenticated token delivery and
 separate ephemeral API keys. A share is configured, reviewed without sending its
 value, created from the server-keyed plan, revealed once, and then redeemed/verified.
@@ -528,6 +659,14 @@ continuation notice says which bound was reached and directs the operator to run
 again from the durable fair cursor. A typed partial `503` keeps that tick's fresh
 receipt visible; a generic or malformed error clears older receipt and limit text
 so stale success cannot look current.
+
+**Access keys** (**People and roles**) are made for the person who is
+signed in, with scopes that person holds; the form lists them, and a refusal names the
+reason (a scope you do not hold, or a subject that is not yours). A key for a machine is
+not made here for another subject. Give the machine its own sign-in under **Machine
+access** (`/secrets/access`), or have an administrator of the host run
+`trstctl token create --subject <name> --scopes ...`. A key for another person is made by
+that person when they sign in.
 
 **Machine access** (`/secrets/access`) is the machine-auth console: grant a
 workload a scoped credential (standing token or TTL-bound ephemeral key) with a
@@ -600,18 +739,49 @@ Selecting or removing a channel requires a fresh review. A schedule can also ope
 a ServiceNow ticket for each completed run. The review lists those
 announcements under **After each completed run**, the schedule list shows
 **Announced on**, and each signed run says where it was announced or why its ticket
-was skipped.
+was skipped. **Run now** (`audit:write`, enabled schedules only) asks for confirmation,
+then makes the schedule due immediately; the report worker makes the signed run on its
+next pass, so the run appears under **Signed runs** a little later. **Download signing
+key** (`audit:read`), beside the signed runs, saves the public key every scheduled report
+is signed with as a PEM file and shows its SHA-256 for comparison over another channel.
 
 **Change history** opens with the newest 50 matching tenant events and answers who
 changed what, when, and whether the last event shown records a result. It does not
 call that window the complete history. **Search activity** opens the filters, event rows, and
-exact event detail. Signatures and export, plus collector delivery, remain in two
+exact event detail. The **About** filter takes a name, identity ID, certificate ID, serial or
+fingerprint and shows every event about it, also the events that name it only by ID, such as
+a revocation or the start of a renewal; the search box finds only events that contain its
+text. The page says how many identifiers the selection covers, or that nothing by that text
+is known, and the signed export carries the same statement. Signatures and export, reports on demand, and collector delivery remain in three
 separate closed sections until requested. This keeps the default page calm without
 removing tenant-scoped evidence or operational controls.
+
+**Reports on demand** reads one report in the page and saves it as a file. The customer
+assurance report takes a number of days (1 to 366, default 30) and the five evidence
+reports take a first and last day in UTC (default the last 7 days, at most 92). The
+cryptographic risk report needs `risk:read`; the others need `audit:read`. The page
+shows counts, tables, what the report could not observe, and says when a list or the
+risk table was cut short. **Download JSON** saves the report as served; the risk report
+also offers **Download CSV**, and the assurance report **Download HTML**. The server's
+HTML is only ever saved, never shown in the console. A feature that is switched off
+reads as not available on this installation, not as an error.
+
+Under **Signatures and export**, **Archive legal holds** lists every hold with the state
+the bucket read back (`audit:read`), newest first, 500 at a time; **Show more holds**
+reads the next page when there are more. With `audit:write`, **Review hold** shows the exact
+object and reason before **Place hold**, and each row's **Release** asks again before it
+sends the request. A hold that belongs to a report run is released from that run.
 
 The tool chip is a server-side filter, not a word search. Workloads & Machines
 includes trust configuration, attestation, issuance, SPIFFE, SSH, agents, and
 related workload-certificate lifecycle events; it does not mean “contains ssh.”
+
+The **Certificates** filter follows X.509 identity changes and their approval
+requests, decisions and status. Use **Open affected identity** on a linked
+request and **Open affected certificate** on the recorded or revoked leaf.
+When comparing filtered and complete history, match the tenant, sequence and
+original timestamp. The chain hash depends on the events in the selection.
+
 For a certificate revocation batch, the summary counts the recorded `revoked`,
 `queued`, `skipped`, and `failed` items separately. `queued` means an external
 authority still has work to do; an audit count alone is not CRL or relying-party
@@ -654,7 +824,9 @@ and [Compliance](compliance.md). Backed by
 `/api/v1/audit/export`, and `/api/v1/audit/feeds[/{id}]`. A schedule can announce
 each completed run on notification channels or in a ServiceNow ticket; the notice
 names the run, its digest and its download route, never the report body. Native
-audit-feed delivery is a separate served workflow.
+audit-feed delivery is a separate served workflow. Report schedules need
+`audit.archive_dir` or `audit.archive_object_store`, where the signed runs are
+kept; see [Compliance](compliance.md#evidence-report-templates).
 
 ### Evidence privacy (`/privacy`)
 
@@ -688,6 +860,18 @@ remain UTC.
   bulkheads. Its route-safety statement is derived from the served channel and
   routing-policy APIs; it never claims that a human received an alert.
 
+- **Failure rehearsals** (Incidents → Failure rehearsals) — save a failure to
+  rehearse (approval resumption, target outage, renewal failure, revoked credential,
+  stale policy, restore or retry), choose its candidate and data set from what the
+  console already lists, and replay it in one of four modes. A new scenario starts
+  from the steps the server proposes for its kind; a revision keeps earlier runs on
+  the revision they replayed. A run is read as expected against observed, step by
+  step, with the source of each observation and the server's own label, so a
+  mocked success reads `mocked: matched` and never looks live. Starting a run asks
+  for a confirmation and needs `incidents:game-day` (a sandbox run also needs
+  `connectors:write`); saving needs `incidents:write`. Backed by
+  `/api/v1/rehearsals/scenarios` and `/api/v1/rehearsals/runs/{id}`.
+
 - **Incidents** — the response console: compromise → blast radius →
   replacement-before-revoke → automated revoke/rotate/right-size playbooks →
   Splunk/Jira/Slack/ServiceNow dispatch → evidence, plus break-glass online m-of-n
@@ -700,6 +884,13 @@ remain UTC.
   `/api/v1/incidents/outbox-reconciliation-conflicts`: source sequence, old outbox
   row, lanes, agent demands, and SHA-256 command identities are visible, while the
   executable payloads are never returned to the browser.
+  Each execution's proof opens with **Closing this incident**: an open incident has
+  **Close this incident** (`incidents:write`), which asks for the resolution and, if you
+  tick **Also resolve the ServiceNow incident that the response opened**, for the address
+  and token name of the ServiceNow connection an administrator approved; any other pair is
+  refused. A closed incident shows who closed it, when, the resolution, and the state of
+  the ServiceNow resolution (waiting, resolved, or failed with ServiceNow's reason).
+  An incident can be closed once.
 - **Code signing** — a preview-first signing console (managed key and
   keyless/Fulcio). The first step submits only a SHA-256 digest plus signer metadata
   to an effect-free readiness oracle. Review shows exact execution effects,
@@ -710,7 +901,27 @@ remain UTC.
   keyless identity proof is never rendered after input
   (`/api/v1/code-signing/preview`, `/api/v1/code-signing/keyless/preview`,
   `/api/v1/code-signing/sign`, `/api/v1/code-signing/keyless`).
-- **CA hierarchy** — the m-of-n key ceremony flow, existing-CA-chain import,
+  Each recent signing operation has **Show log entry** (`certs:read`): the transparency log
+  index, entry and log identifiers and times, with **Download the bundle**, the file stock
+  signing tools use to check the entry offline. **Certificate request for a managed key**
+  (`keys:write`; with dual control also `keys:approve`) asks the signer to sign a request
+  with a managed key, for a name of up to 64 characters, and offers **Copy** and **Download**.
+  The private key never leaves the signer, and each request is recorded as a use of the key.
+  **Signing keys** (`keys:write` to change) has **Make a key**, and per key **Switch off** and
+  **Exchange**, which makes the successor, gets it a certificate and closes the old key. A key
+  whose certificate is revoked or ended, or that was exchanged, says so instead of **On**, with
+  when and why.
+- **Held requests at a Windows CA** (CA hierarchy → **Held for CA approval**) — each
+  request that a Windows CA (AD CS) holds for a manager has **Decide** (`certs:issue`).
+  Choose approve or deny and give a reason of up to 200 characters; a second person
+  approves it on **Approvals**; then **Approve request N at the CA** or **Deny request N at
+  the CA** sends exactly that decision, and the CA acts only while it still holds the
+  request as pending. **Decisions sent to this CA** lists each one with the CA's answer
+  (disposition and serial) or the reason it failed.
+- **CA hierarchy** — the m-of-n key ceremony flow (a custodian who did not open a
+  ceremony finds it under **Lifecycle**, **Waiting for approval**, without being
+  given its ID; a completed ceremony keeps showing that its quorum was met),
+  existing-CA-chain import,
   offline-root import/intermediate-CSR workflow, and HSM/KMS managed-key custody
   (generate, list, inspect, rotate, revoke, zeroize), guarded by RBAC. The
   Imports workspace also re-keys an active offline root from one public
@@ -732,8 +943,10 @@ remain UTC.
   issuance. Key inventory comes from the durable tenant projection and survives refresh and
   restart; a key from a detached provider stays visible but cannot be changed
   until that provider is restored. The issuer catalog has
-  schema-driven config forms for built-in and upstream issuer types, sensitive-field
-  masking, and per-issuer **Test connection** actions.
+  a settings example for each kind of external CA, made from what you type (file
+  references for secrets, never the secrets), and **Test connection**, which
+  checks the address, the TLS trust and the credential without issuing.
+  **Connected CAs** shows what trstctl can do with each and when it last answered.
   The issuer table shows each chain's certificate count; open **Chain** on a row
   to inspect the full public PEM in a readable dialog.
 
@@ -751,6 +964,20 @@ RFC 3161 wire proof. A DNS-01 provider
 catalog and provider-config table (preflight, edit, delete; configs are provisioned
 outside the console) support ACME's DNS-01 challenge; an MDM/SCEP panel does the same
 for Intune-style SCEP, plus challenge rotation and allow/deny telemetry.
+
+Under **Operations**, each device of the **MDM devices** list has **Check in now**
+(`certs:write`). It asks the MDM to have that one device check in, so it fetches a new
+or renewed certificate profile without waiting. A second person approves the request on
+**Approvals**, then you run exactly what they approved; the list under **Check-ins asked
+of** the MDM shows each one with what the MDM answered. A Jamf mobile device is read for
+renewal tracking and is refused here with the reason.
+
+The **CAA issuer for ACME orders** panel shows and sets the one issuer name the
+tenant's ACME server checks live CAA records against before it finalizes any order
+(`GET` and `PUT /api/v1/acme/caa-policy`, `issuers:read` and `issuers:write`). It says
+that an order whose names carry CAA records for another CA, or whose records cannot
+be read, is refused with the ACME `caa` error. A change is reviewed before it is
+sent; an empty name turns the tenant-wide check off.
 
 The read-only **ARI posture** panel calls `GET /api/v1/acme/ari/posture` with
 `lifecycle:read`. It separates trstctl's own ACME publication from external CA
@@ -786,6 +1013,16 @@ key-based revocation publishing an updated KRL, and host retirement. See
 `/api/v1/ssh/trust-rollouts`, `/api/v1/ssh/attested-user-certs`,
 `/api/v1/ssh/certificates/revoke`, and `/api/v1/ssh/hosts/retire`.
 
+Under **Remove**, **Adopt the revocation list of a previous control plane**
+(`ssh:krl.adopt`) is for moving hosts from another control plane to this one. Choose the
+binary list the old control plane served (at most 4 MiB); the page shows its SHA-256 and
+asks for a confirmation, because adopted revocations are permanent. With a second
+administrator, that person approves on **Approvals** and you send the same list again; an
+installation with one administrator types the list's SHA-256 to adopt alone. **Adopted
+lists** shows each list; **Open** shows its release list (downloadable) and, with
+`ssh:krl.reset` (administrators only), takes the list out again with a reset signed offline
+with a key your hosts pin, after a confirmation that names the list. See [SSH](features/ssh.md).
+
 ### Connect other tools (`/integrate`)
 
 Connect other tools first explains the direction of each connection: devices and
@@ -795,7 +1032,15 @@ repeatable. Its single **Add integration** action is a chooser, not a fake form.
 links to the real destination, alert/webhook, secret-sync, CA, or runnable-API
 configuration screen.
 
-The detailed enrollment and developer surfaces remain available in three closed
+The **External observers** section registers the monitors outside trstctl that
+report what an endpoint serves (`notifications:write`; name, events address, the
+signing secret chosen from the tenant's secrets, enabled), and lists the latest
+observations (`discovery:read`) with the verdict in plain words, filtered by observer
+or endpoint. A mismatch links to the certificate trstctl deployed at that endpoint.
+It sits here because an observer is a connection to an outside system that sends
+reports in and receives events out, like the other things this page connects.
+
+The detailed enrollment and developer surfaces remain available in closed
 sections. They preserve copyable ACME/EST/SCEP URLs, the Go, TypeScript, Python,
 and Java SDKs, Terraform provider, cert-manager issuer, SPIRE upstream authority,
 live GitOps manifest generation, policy dry-run, and drift comparison. The GitOps
@@ -887,7 +1132,7 @@ the API keeps RFC 3339 UTC timestamps for exact evidence exchange.
 Three closed evidence sections keep the default page calm. **Channels and webhooks**
 shows every supported family from `GET /api/v1/notification-channels` (email, Slack,
 Teams, SMS, SIEM, and more) and whether each is ready; a tenant authors its own Slack,
-Teams, webhook, PagerDuty, OpsGenie, or SIEM channel there, each delivered in that
+Teams, webhook, PagerDuty, OpsGenie, SIEM, ServiceNow or Jira channel there, each delivered in that
 family's format with the credential its `secret://` reference names, while email and
 SMS are the operator's to configure on the server. **Routing rules and templates**
 maps event severity to ready destinations, records an accountable owner, and queues a
@@ -951,15 +1196,44 @@ offers requeue only for failed delivery. Toasts report real success and failure.
   separately scoped administration pages. Historical tab-query deep links still
   redirect to their matching page. **People and roles** (`/admin/access`) covers
   members, roles, OIDC mapping, tokens,
-  offboarding, and JIT sessions. Its SSO disclosure shows the current session's
+  and offboarding. **Privileged access** (`/admin/privileged-access`) covers
+  target systems, sessions, access templates and emergency access; older
+  `/admin/access?task=` and `?session=` links open it. The SSO disclosure shows the current session's
   exact sign-in subject so an operator can bind SCIM `userName` or `externalId`
-  to that value before provisioning. **System health** (`/admin/system`) answers
+  to that value before provisioning. Under **Sign-in and roles**, an administrator of
+  an organization that a provider keeps can save its own identity provider as a draft,
+  open one test sign-in, **Switch on** the tested draft and **Switch off** the live one.
+  Elsewhere the panel says that the server settings decide. **Change** on a custom role,
+  and editing a person's roles, show what the change adds, takes away and how many
+  people it reaches before you save; a role that people hold cannot be deleted.
+  **System health** (`/admin/system`) answers
   whether the control plane is securely configured. Open **Dependency health** to
-  see the readiness of PostgreSQL, NATS, the read model and the signer. After
+  see the readiness of PostgreSQL, NATS, the read model and the signer, and, in a
+  follower region, whether the copy from the other region keeps up.
+  **Encrypted connections** shows how the web and API, agent and signer connections
+  are protected and when their certificates end. After
   restoring a service, select **Refresh health** to run the probes again. A failed
   read clears the previous results and offers **Try again**. Configuration
   evidence, exceptions, packaging, tenant, transport, scale and support details
   remain available on demand.
+  In **Configuration evidence**, members with `access:read` can compare
+  **Managed provider permissions** with **Provider emergency access**.
+  The first panel shows the effective choices for routine provider actions.
+  An administrator with `*` can change one class, review the tenant and
+  proposed choice, and select **Confirm provider change**. The console checks
+  the saved permission with a new read. Other classes keep their existing
+  choices or defaults.
+
+  For emergency access, a member with `access:write` as well can review a
+  proposed change to the tenant consent rule. The Provider’s own two-person
+  safeguard still applies. Choose **Review decisions** on a current grant to
+  see who voted, when and why. Compare the operator, reason and deadline
+  before voting. Each person can decide only once. A denial requires a
+  reason that the Provider can read. Keep credentials out of it. To check a
+  closed grant, enter its **Grant ID** and choose **Look up past decisions**.
+  This lookup cannot cast a vote. If the result is unclear, refresh the
+  request and verify the recorded decisions before trying again.
+
   **Plan and license** (`/admin/editions`) answers which signed features are enabled
   and when the license expires, with one **Add license** operator guide. Signature
   verification, the exact feature table, and entitlement evidence start closed.
@@ -980,6 +1254,8 @@ offers requeue only for failed delivery. Toasts report real success and failure.
   verify, or suggests the `host:port` where a discovery scan saw a certificate
   delivered there, with the findings; **Use this address** sets it only after the
   operator confirms.
+  Extensions are added, approved and removed on the server or relay that runs them,
+  never from the browser; **Verified relay plugins** says how.
 - **Wizard** (`/wizard`) is the onboarding carousel: connect an issuer, enable the
   evaluation enrollment profile, issue a first certificate, optionally prove a
   configured connector/upstream-CA/dynamic-secret backend, enroll an agent, then
@@ -994,6 +1270,14 @@ runtime or load the Model Context Protocol (MCP) tool catalog until the operator
 the corresponding workspace or detail. A server with Product help disabled therefore
 shows a calm overview instead of an unrelated availability error before the user asks
 for help.
+
+In **System health**, with the support terms, **Download support addendum** (`certs:read`) saves
+the aggregate, redacted enrollment diagnostics (failure counts by protocol and cause)
+to add to a support bundle. The console does not build the bundle itself; that stays
+`trstctl support-bundle` on the command line.
+
+When a model is configured and a cause investigation comes back as the cited records
+alone, the console says that the model wrote no summary.
 
 After **Ask a question**, the default form accepts plain language and reads only
 certificates, owners, dependency links, cryptography inventory, and change-history
@@ -1016,6 +1300,20 @@ remain fail-closed when the surface is disabled. The route is backed by
 
 ## Cross-cutting console capabilities
 
+**What you type is not lost or overwritten.** If somebody else saved the same record after you
+opened it, your save is refused: a dialog says who changed it and when, shows their value and
+yours side by side, and saves the values that you choose. If your session ended, the page stays
+with everything in it under **Sign in again**; send the form yourself after signing in. Closing a
+dialog or leaving a wizard with typed input asks first, and Back inside a wizard goes one step
+back. Lengths of time take `90d`, `12w`, `10y` or `36h`.
+
+**Creating a CA.** **CA hierarchy** asks for the name, organization, kind of key, life, DNS names
+and levels below, and shows the certificate before you ask for approval (**Expert view** holds the
+same settings as JSON). Once the ceremony has its approvals, **Create the CA now**, or the matching
+button for another ceremony, carries out what was approved. Ceremonies that need something made
+outside the console, such as an offline signature or a sealed key, are finished in their own forms
+under **Imports**.
+
 - Bulk operations: fan an idempotent mutation (renew/revoke/rotate) across selected
   inventory rows and read a per-row result, so a partial failure is visible row by
   row.
@@ -1024,9 +1322,18 @@ remain fail-closed when the surface is disabled. The route is backed by
   pull it as CSV on demand; scheduled exports are not served.
 - CTA empty states: first-run pages use action-shaped empty states that point to the
   next served workflow, such as issuing a certificate or connecting an issuer.
-- Command palette: Cmd+K has local commands plus debounced server-side record search
-  across certificates, issuers, and identities, and quick actions for served
-  workflows.
+- Open the command palette with Cmd+K or Ctrl+K. It combines local task
+  shortcuts with server-side record search across certificates, issuers,
+  identities, agents and secret metadata. The search covers the whole inventory; it
+  shows five records of each kind, and **More matches** opens the list with the same
+  search. A serial number can be typed as another tool prints it, with colons or
+  leading zeros. Search for **import** to
+  review certificate imports, **CBOM** for cryptographic inventory, or
+  **issue a certificate** to open the request form. Under People and roles,
+  **PAM**, **checkout** and **break-glass** lead directly to the corresponding
+  sections. These shortcuts only open pages your role can read. Requesting
+  access, releasing an account or applying an import requires separate
+  permission and an explicit action.
 - Accessibility & theming: keyboard-navigable, screen-reader-labeled,
   reduced-motion aware, light/dark, and RTL-capable; theme preference is the only
   thing the SPA keeps in browser storage.
@@ -1073,6 +1380,7 @@ remain fail-closed when the surface is disabled. The route is backed by
 | `/integrate`        | Connect other tools             |
 | `/integrate/api`    | API playground                  |
 | `/admin/access`     | Access admin                    |
+| `/admin/privileged-access` | Privileged access        |
 | `/admin/system`     | System health                   |
 | `/admin/editions`   | Plan and license                |
 | `/assistant`        | Product help                    |
@@ -1087,7 +1395,7 @@ open https://trstctl.example.com/
 
 # It is the same served control plane the CLI drives:
 trstctl-cli certificates list --limit 50
-trstctl-cli privacy retention run
+trstctl-cli privacy retention run --force
 ```
 
 ## Pitfalls & limits

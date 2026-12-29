@@ -3,9 +3,14 @@
 package crypto
 
 import (
+	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"errors"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +18,60 @@ import (
 	"github.com/smallstep/pkcs7"
 	"trstctl.com/trstctl/internal/crypto/secret"
 )
+
+func TestSCEPRenewalCommonNameEncoding(t *testing.T) {
+	// An independent client sends a UTF8String even when the built-in
+	// issuer encodes the same ASCII name as a PrintableString.
+	const name = "router.devices.example.test"
+	cn := func(tag int, value string) pkix.AttributeTypeAndValue {
+		return pkix.AttributeTypeAndValue{Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: asn1.RawValue{Tag: tag, Bytes: []byte(value)}}
+	}
+	encode := func(seq pkix.RDNSequence) []byte {
+		t.Helper()
+		b, err := asn1.Marshal(seq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	signer := &x509.Certificate{Subject: pkix.Name{CommonName: name}, Raw: []byte("verified signer")}
+	signer.RawSubject = encode(signer.Subject.ToRDNSequence())
+	utf := cn(asn1.TagUTF8String, name)
+	request := &SCEPRequest{MessageType: SCEPMessageRenewalReq, signerCert: signer}
+	for _, tc := range []struct {
+		label    string
+		subject  pkix.RDNSequence
+		extraDNS bool
+		permit   bool
+	}{
+		{"same bytes", signer.Subject.ToRDNSequence(), false, true},
+		{"different encoding", pkix.RDNSequence{{utf}}, false, true},
+		{"other case", pkix.RDNSequence{{cn(asn1.TagUTF8String, "Router.devices.example.test")}}, false, false},
+		{"other tag", pkix.RDNSequence{{cn(asn1.TagIA5String, name)}}, false, false},
+		{"another attribute", pkix.RDNSequence{{utf}, {{Type: asn1.ObjectIdentifier{2, 5, 4, 10}, Value: "Tenant"}}}, false, false},
+		{"duplicate CN", pkix.RDNSequence{{utf, utf}}, false, false},
+		{"extra name", pkix.RDNSequence{{utf}}, true, false},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			info := CSRInfo{CommonName: name, identity: enrollmentIdentity{subject: encode(tc.subject)}}
+			if tc.extraDNS {
+				var err error
+				info.identity.san, err = asn1.Marshal([]asn1.RawValue{{Class: asn1.ClassContextSpecific, Tag: 2, Bytes: []byte("other.devices.example.test")}})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := request.RenewalSignerDER(func([]byte) (CSRInfo, error) { return info, nil })
+			if tc.permit {
+				if err != nil || !bytes.Equal(got, signer.Raw) {
+					t.Fatalf("same name refused: %v", err)
+				}
+			} else if err == nil || got != nil {
+				t.Fatal("unrelated identity admitted")
+			}
+		})
+	}
+}
 
 func TestSCEPBoundsSignerSetBeforeVerification(t *testing.T) {
 	signer, err := GenerateLockedKey(RSA2048)
@@ -59,6 +118,41 @@ func TestSCEPBoundsSignerSetBeforeVerification(t *testing.T) {
 		if _, err := ParseSCEPRequest(wire, nil, nil); err == nil || !strings.Contains(err.Error(), "bounded signer set") {
 			t.Fatalf("signer set of size %d = %v, want bounded-set refusal", count, err)
 		}
+	}
+}
+
+// A device whose signing key is too short hears which key it is: the refusal comes before the
+// signature is checked, so it needs no secret of the server.
+func TestSCEPRequestSignedWithAShortKeyNamesTheKey(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 1024) // #nosec G403 -- deliberately weak, to prove that it is refused by name
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "old device"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sd, err := pkcs7.NewSignedData([]byte("request payload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sd.SetDigestAlgorithm(pkcs7.OIDDigestAlgorithmSHA256)
+	if err := sd.AddSigner(cert, key, pkcs7.SignerInfoConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	wire, err := sd.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ParseSCEPRequest(wire, nil, nil)
+	if !errors.Is(err, ErrUnsupportedSubjectKey) || !strings.Contains(SubjectKeyRefusalDetail(err), "RSA-1024, below the 2048 bits") {
+		t.Fatalf("refusal = %v, want one that names RSA-1024 and the smallest size", err)
 	}
 }
 

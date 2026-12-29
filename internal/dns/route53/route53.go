@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -145,35 +146,170 @@ func (p *Provider) Capabilities() pluginhost.Grant {
 		WithPathPrefix(pluginhost.CapNetDial, p.host)
 }
 
-// PresentTXT publishes (or refreshes) the TXT record name=value via an UPSERT, which
-// is idempotent: presenting the same record twice is a no-op (AN-5).
+// PresentTXT adds value to the TXT record set of name and keeps the values that
+// are there already: an UPSERT replaces the whole set. Presenting a value twice
+// changes nothing (AN-5).
 func (p *Provider) PresentTXT(ctx context.Context, name, value string) error {
-	return p.change(ctx, "UPSERT", name, value)
+	return again(func() error { return p.present(ctx, name, value) })
 }
 
-// CleanupTXT removes the TXT record name=value via a DELETE. Removing an absent
-// record is treated as a no-op, so a retried cleanup never errors and never leaves
-// the zone in an inconsistent state (AN-5).
-func (p *Provider) CleanupTXT(ctx context.Context, name, value string) error {
-	if err := p.change(ctx, "DELETE", name, value); err != nil && !isNotFound(err) {
+// again repeats a change that Route 53 refused because the set was no longer the one
+// that was read; the next attempt reads it anew.
+func again(change func() error) error {
+	err := change()
+	for range 2 {
+		if !errors.Is(err, errSetChanged) {
+			break
+		}
+		err = change()
+	}
+	return err
+}
+
+func (p *Provider) present(ctx context.Context, name, value string) error {
+	set, found, err := p.read(ctx, name)
+	if err != nil && !mayNotRead(err) {
 		return err
 	}
-	return nil
+	if err != nil {
+		// Nothing was read, so there is nothing to name as a condition.
+		return p.change(ctx, name, txtChange{"UPSERT", txtTTL, []string{quote(value)}})
+	}
+	if found && slices.Contains(set.values(), quote(value)) {
+		return nil
+	}
+	if !found {
+		return p.replace(ctx, name, nil, txtChange{"CREATE", txtTTL, []string{quote(value)}})
+	}
+	return p.replace(ctx, name, &txtChange{"DELETE", set.TTL, set.values()},
+		txtChange{"CREATE", set.TTL, append(set.values(), quote(value))})
 }
 
-func (p *Provider) change(ctx context.Context, action, name, value string) error {
-	body, err := xml.Marshal(changeRequest{
-		Xmlns: xmlns,
-		ChangeBatch: changeBatch{Changes: []change{{
-			Action: action,
-			ResourceRecordSet: resourceRecordSet{
-				Name:            name,
-				Type:            "TXT",
-				TTL:             txtTTL,
-				ResourceRecords: []resourceRecord{{Value: quote(value)}},
-			},
-		}}},
-	})
+// CleanupTXT removes value from the TXT record set of name and leaves every other
+// value. A value that is already gone is a no-op, so a retried cleanup never
+// errors (AN-5).
+func (p *Provider) CleanupTXT(ctx context.Context, name, value string) error {
+	return again(func() error { return p.cleanup(ctx, name, value) })
+}
+
+func (p *Provider) cleanup(ctx context.Context, name, value string) error {
+	set, found, err := p.read(ctx, name)
+	if mayNotRead(err) {
+		return p.deleteSet(ctx, name, txtTTL, []string{quote(value)})
+	}
+	if err != nil || !found || !slices.Contains(set.values(), quote(value)) {
+		return err
+	}
+	rest := slices.DeleteFunc(set.values(), func(v string) bool { return v == quote(value) })
+	if len(rest) != 0 {
+		return p.replace(ctx, name, &txtChange{"DELETE", set.TTL, set.values()}, txtChange{"CREATE", set.TTL, rest})
+	}
+	return p.deleteSet(ctx, name, set.TTL, set.values())
+}
+
+// deleteSet removes a whole set. Route 53 does that only when the request names
+// exactly what the set holds.
+func (p *Provider) deleteSet(ctx context.Context, name string, ttl int, values []string) error {
+	err := p.change(ctx, name, txtChange{"DELETE", ttl, values})
+	if isNotFound(err) {
+		return nil
+	}
+	return asSetChanged(err)
+}
+
+// errSetChanged means that Route 53 refused a change that named the content the set
+// had when it was read.
+var errSetChanged = errors.New("route53: the record set changed since it was read")
+
+func asSetChanged(err error) error {
+	var refused *apiError
+	if errors.As(err, &refused) && refused.status == http.StatusBadRequest {
+		return fmt.Errorf("%w: %w", errSetChanged, err)
+	}
+	return err
+}
+
+// replace writes a set on the condition that it is still what was read: one batch
+// deletes exactly the old set and creates the new one, and Route 53 refuses the whole
+// batch if the old set differs or, without one, if a set is there already. A policy
+// that admits UPSERT and DELETE only gets the unconditional write.
+func (p *Provider) replace(ctx context.Context, name string, old *txtChange, next txtChange) error {
+	changes := []txtChange{next}
+	if old != nil {
+		changes = []txtChange{*old, next}
+	}
+	err := p.change(ctx, name, changes...)
+	if mayNotRead(err) {
+		next.action = "UPSERT"
+		return p.change(ctx, name, next)
+	}
+	if isNotFound(err) {
+		return fmt.Errorf("%w: %w", errSetChanged, err)
+	}
+	return asSetChanged(err)
+}
+
+// mayNotRead reports that the credential may write the zone and not read it. Such a
+// credential sets and removes its own value alone, as it always did.
+func mayNotRead(err error) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.status == http.StatusForbidden
+}
+
+func (s resourceRecordSet) values() []string {
+	values := make([]string, 0, len(s.ResourceRecords))
+	for _, record := range s.ResourceRecords {
+		values = append(values, record.Value)
+	}
+	return values
+}
+
+// read returns the TXT record set of name. The listing starts at the name and may
+// begin with a later one, so the answer is matched by name and type.
+func (p *Provider) read(ctx context.Context, name string) (resourceRecordSet, bool, error) {
+	query := url.Values{"name": {name}, "type": {"TXT"}, "maxitems": {"1"}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.endpoint+"/"+apiVersion+"/hostedzone/"+p.zoneID+"/rrset?"+query, nil)
+	if err != nil {
+		return resourceRecordSet{}, false, err
+	}
+	raw, err := cloudhttp.Bytes(p.doer, req, cloudhttp.WithSigner(p.sigV4Signer()), cloudhttp.WithStatusMapper(mapRoute53Status))
+	if err != nil {
+		return resourceRecordSet{}, false, fmt.Errorf("route53: read %s: %w", name, err)
+	}
+	var listed struct {
+		Sets []resourceRecordSet `xml:"ResourceRecordSets>ResourceRecordSet"`
+	}
+	if err := xml.Unmarshal(raw, &listed); err != nil {
+		return resourceRecordSet{}, false, fmt.Errorf("route53: read %s: the answer is not a record set list: %w", name, err)
+	}
+	for _, set := range listed.Sets {
+		if set.Type == "TXT" && strings.EqualFold(strings.TrimSuffix(set.Name, "."), strings.TrimSuffix(name, ".")) {
+			return set, true, nil
+		}
+	}
+	return resourceRecordSet{}, false, nil
+}
+
+// txtChange is one change of the TXT record set of a name.
+type txtChange struct {
+	action string
+	ttl    int
+	values []string
+}
+
+// change sends changes as one batch, which Route 53 applies completely or not at all.
+func (p *Provider) change(ctx context.Context, name string, changes ...txtChange) error {
+	batch := make([]change, 0, len(changes))
+	for _, next := range changes {
+		records := make([]resourceRecord, 0, len(next.values))
+		for _, value := range next.values {
+			records = append(records, resourceRecord{Value: value})
+		}
+		batch = append(batch, change{Action: next.action, ResourceRecordSet: resourceRecordSet{
+			Name: name, Type: "TXT", TTL: next.ttl, ResourceRecords: records,
+		}})
+	}
+	body, err := xml.Marshal(changeRequest{Xmlns: xmlns, ChangeBatch: changeBatch{Changes: batch}})
 	if err != nil {
 		return fmt.Errorf("route53: encode change: %w", err)
 	}
@@ -197,7 +333,7 @@ func (p *Provider) change(ctx context.Context, action, name, value string) error
 	if err := cloudhttp.JSON(p.doer, req, nil,
 		cloudhttp.WithSigner(p.sigV4Signer()),
 		cloudhttp.WithStatusMapper(mapRoute53Status)); err != nil {
-		return fmt.Errorf("route53: %s %s: %w", action, name, err)
+		return fmt.Errorf("route53: %s %s: %w", changes[len(changes)-1].action, name, err)
 	}
 	return nil
 }
@@ -224,7 +360,11 @@ func (p *Provider) signV4(req *http.Request, body []byte, t time.Time) {
 		req.Header.Set("X-Amz-Security-Token", secrettext.String(p.creds.SessionToken))
 	}
 
-	signed := []string{"content-type", "host", "x-amz-date"}
+	signed := []string{"host", "x-amz-date"}
+	// A signed header must be on the request: a read has no body and no type.
+	if req.Header.Get("Content-Type") != "" {
+		signed = append(signed, "content-type")
+	}
 	if len(p.creds.SessionToken) > 0 {
 		signed = append(signed, "x-amz-security-token")
 	}
@@ -243,7 +383,7 @@ func (p *Provider) signV4(req *http.Request, body []byte, t time.Time) {
 	canonicalRequest := strings.Join([]string{
 		req.Method,
 		req.URL.EscapedPath(),
-		"", // no query
+		req.URL.Query().Encode(),
 		canonHeaders.String(),
 		signedHeaders,
 		crypto.SHA256Hex(body),

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Package mcpserver exposes trstctl as grounded MCP tools (F78, S19b.4) an external
-// AI agent can call within strict bounds. Read tools are always investigation-only:
-// query_credentials, get_blast_radius, explain_incident, compliance_status. Write
+// AI agent can call within strict bounds. The native investigation tools are
+// get_blast_radius, explain_incident and compliance_status. The served API adds
+// the structured query_credentials inventory tool. Write
 // tools are fail-closed by default and appear only when the served API explicitly
 // enables them; the API layer then enforces RBAC/policy, idempotency, and audit before
 // any mutation. Every call is tenant-scoped via SF.7, rate-limited and
@@ -107,6 +108,7 @@ type Server struct {
 	writes   map[string]string // explicit write tool -> description
 	evidence map[string]string // evidence tool (answered by the API layer) -> description
 	rest     map[string]RESTTool
+	subjects SubjectResolver
 }
 
 // Option customizes the MCP tool surface.
@@ -123,7 +125,7 @@ func WithWriteTools() Option {
 			s.writes = make(map[string]string)
 		}
 		s.writes["issue_certificate"] = "issue a lifecycle identity's certificate through the lifecycle gate; under dual control it is proposed for approval"
-		s.writes["rotate_certificate"] = "renew a deployed lifecycle identity's certificate through the lifecycle gate"
+		s.writes["rotate_certificate"] = "renew a deployed lifecycle identity's certificate through the lifecycle gate; under dual control it is proposed for approval, as issue_certificate is"
 	}
 }
 
@@ -237,7 +239,6 @@ func New(tenantID string, p *rca.Pipeline, s *rca.Synthesizer, rate *RateLimiter
 	srv := &Server{
 		tenantID: tenantID, pipeline: p, synth: s, rate: rate, audit: audit, identity: identity,
 		tools: map[string]string{
-			"query_credentials": "summarize the credentials for",
 			"get_blast_radius":  "what is the blast radius of",
 			"explain_incident":  "reconstruct what happened to",
 			"compliance_status": "what is the compliance gap for",
@@ -250,6 +251,10 @@ func New(tenantID string, p *rca.Pipeline, s *rca.Synthesizer, rate *RateLimiter
 	}
 	return srv
 }
+
+// UseSubjectResolver makes the tools that take a subject resolve it to one
+// object of the tenant before they answer. Without it they search by text.
+func (s *Server) UseSubjectResolver(r SubjectResolver) { s.subjects = r }
 
 // Identity returns the broker-issued identity of this MCP server.
 func (s *Server) Identity() string { return s.identity }
@@ -278,7 +283,6 @@ func (s *Server) Tools() []string {
 
 // readToolDescriptions says what each investigation tool answers.
 var readToolDescriptions = map[string]string{
-	"query_credentials": "summarize what the records say about a subject (an identity, certificate, owner or workload), cited",
 	"get_blast_radius":  "what depends on a subject in the credential graph, cited",
 	"explain_incident":  "reconstruct what happened to a subject from the event log, cited",
 	"compliance_status": "compliance gaps for a subject from the crypto inventory, cited",
@@ -346,6 +350,9 @@ func (s *Server) Call(ctx context.Context, caller, tenantID, tool, subject strin
 			return ToolResult{}, fmt.Errorf("%w: %w", ErrAuditUnavailable, err)
 		}
 		return ToolResult{}, ErrRateLimited
+	}
+	if s.subjects != nil && subjectTools[tool] {
+		return s.callResolved(ctx, caller, tool, q, subject)
 	}
 	ev, err := s.pipeline.Gather(ctx, tenantID, subject, q+" "+subject)
 	if err != nil {

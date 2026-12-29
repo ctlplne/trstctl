@@ -29,6 +29,12 @@ import (
 	"trstctl.com/trstctl/internal/store"
 )
 
+// OtherOrganizationSignInAdvice says how the people of a further organization
+// get a console sign-in: local sign-in belongs to the installation's first
+// organization, and the others use an identity provider that maps people to them.
+const OtherOrganizationSignInAdvice = "People of an organization other than the installation's first one sign in through an identity provider (OIDC, SAML or LDAP), not with a local user name and passphrase. " +
+	"How to map the provider's group to that organization and its administrator role: docs/journeys/onboard-a-team.md, \"A second organization, from its first token to its first administrator in the console\"."
+
 // This file serves the first-administrator claim (POST /setup/claim) and the
 // local sign-in (POST /auth/local/login). Both are public, pre-session routes
 // registered outside the route registry, like /auth/*. They are the only way a
@@ -188,18 +194,22 @@ func (l *localSignIn) withSlot(fn func()) bool {
 }
 
 // localSecret carries a passphrase or setup code as wiped bytes, decoded
-// without a Go string (see ldapPassword).
-type localSecret = ldapPassword
+// without a Go string (see SignInPassword).
+type localSecret = SignInPassword
 
 type setupClaimRequest struct {
 	Code       localSecret `json:"code"`
 	Username   string      `json:"username"`
 	Passphrase localSecret `json:"passphrase"`
+	// Email is where notices that name the first administrator go. It may be left out.
+	Email string `json:"email,omitempty"`
 }
 
 type localLoginRequest struct {
-	Username   string      `json:"username"`
-	Passphrase localSecret `json:"passphrase"`
+	// Organization names a tenant whose provider made its first administrator's link.
+	Organization string      `json:"organization"`
+	Username     string      `json:"username"`
+	Passphrase   localSecret `json:"passphrase"`
 }
 
 type localSignInResponse struct {
@@ -520,14 +530,14 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req setupClaimRequest
-	if err := decodeLDAPAuthBody(w, r, &req); err != nil {
-		req.Code.wipe()
-		req.Passphrase.wipe()
-		a.writeError(w, errStatus(http.StatusBadRequest, "invalid setup request"))
+	if err := DecodeSignInBody(w, r, &req); err != nil {
+		req.Code.Wipe()
+		req.Passphrase.Wipe()
+		a.writeError(w, errStatus(http.StatusBadRequest, "invalid setup request: it takes code, username, passphrase and, if you want, email, and nothing else"))
 		return
 	}
-	defer req.Code.wipe()
-	defer req.Passphrase.wipe()
+	defer req.Code.Wipe()
+	defer req.Passphrase.Wipe()
 	idemKey := r.Header.Get("Idempotency-Key")
 	if !idempotencyKeyOK(idemKey) {
 		a.writeError(w, errStatus(http.StatusBadRequest, "Idempotency-Key header is required"))
@@ -540,6 +550,11 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := checkPassphrase(req.Passphrase, username); err != nil {
 		a.writeError(w, errStatusFrom(http.StatusUnprocessableEntity, err))
+		return
+	}
+	email := strings.TrimSpace(req.Email)
+	if !invitationEmailOK(email) {
+		a.writeError(w, errStatus(http.StatusUnprocessableEntity, "that is not one mail address; correct it or leave the field empty"))
 		return
 	}
 	if count != 1 {
@@ -571,7 +586,7 @@ func (a *API) setupClaim(w http.ResponseWriter, r *http.Request) {
 	}
 	defer secret.Wipe(sealed.SealedHash)
 	err = a.orch.ClaimInstall(ctx, orchestrator.ClaimInstallInput{
-		TenantID: tenantID, Username: username, Presented: req.Code,
+		TenantID: tenantID, Username: username, Email: email, Presented: req.Code,
 		Credential: sealed, ClaimDigest: digest, Now: l.now,
 	})
 	switch {
@@ -649,6 +664,27 @@ func (a *API) claimOnClaimedInstall(ctx context.Context, w http.ResponseWriter, 
 	// Not the claim's own retry: the same body as a wrong, expired or consumed
 	// code, so a caller learns nothing about which it was.
 	failed()
+}
+
+// localReauthentication binds a fresh sign-in to the local principal already
+// in the browser. An ordinary login has no prior identity constraint. Neither
+// path gets a new session without completing credential verification.
+func (a *API) localReauthentication(w http.ResponseWriter, r *http.Request, tenant, policyID string) (auth.Session, bool) {
+	values := r.Header.Values("X-Trstctl-Reauthenticate")
+	if len(values) == 0 {
+		return auth.Session{}, true
+	}
+	if !a.enforceCSRFAnyMethod(w, r) {
+		return auth.Session{}, false
+	}
+	session, ok := a.sessionFrom(r)
+	if len(values) != 1 || values[0] != "1" || hasTokenAuthHeader(r) || !ok ||
+		session.Source != "local" || session.Subject == "" || session.ID == "" ||
+		session.TenantID != tenant || session.LocalPolicyID != policyID {
+		a.writeProblem(w, problem.New(http.StatusUnauthorized, localLoginFailureDetail))
+		return auth.Session{}, false
+	}
+	return session, true
 }
 
 // issueLocalSession mints the browser session of a verified local sign-in
@@ -752,14 +788,14 @@ func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req localLoginRequest
-	if err := decodeLDAPAuthBody(w, r, &req); err != nil {
-		req.Passphrase.wipe()
+	if err := DecodeSignInBody(w, r, &req); err != nil {
+		req.Passphrase.Wipe()
 		a.writeError(w, errStatus(http.StatusBadRequest, "invalid sign-in request"))
 		return
 	}
-	defer req.Passphrase.wipe()
+	defer req.Passphrase.Wipe()
 	username, nameOK := localUsername(req.Username)
-	tenantID, tenantOK, err := a.store.LocalSignInTenant(ctx)
+	tenantID, tenantOK, err := a.localAccountsTenant(ctx, a.namedOrganization(r, req.Organization))
 	if err != nil {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
 		return
@@ -768,12 +804,25 @@ func (a *API) authLocalLogin(w http.ResponseWriter, r *http.Request) {
 		a.writeProblem(w, problem.New(http.StatusUnauthorized, localLoginFailureDetail))
 		return
 	}
+	// A stopped organization refuses every passphrase, so say why before one is checked.
+	if err := a.store.ProjectionTenantStopped(ctx, tenantID); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	policy, err := a.store.LocalSigninPolicyFor(ctx, tenantID)
 	if err != nil {
 		a.writeProblem(w, problem.New(http.StatusServiceUnavailable, "sign-in is unavailable"))
 		return
 	}
 	if !policy.Enabled {
+		a.writeProblem(w, problem.New(http.StatusUnauthorized, localLoginFailureDetail))
+		return
+	}
+	prior, allowed := a.localReauthentication(w, r, tenantID, policy.LastDisabledID)
+	if !allowed {
+		return
+	}
+	if prior.Subject != "" && (!nameOK || prior.Subject != username) {
 		a.writeProblem(w, problem.New(http.StatusUnauthorized, localLoginFailureDetail))
 		return
 	}

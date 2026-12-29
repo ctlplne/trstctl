@@ -4,13 +4,16 @@ package api
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/bulkhead"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/policy"
 	"trstctl.com/trstctl/internal/store"
@@ -71,19 +74,24 @@ type ApprovalChecker interface {
 // TargetVersion is the current event-projected revision, not a caller-controlled
 // counter. EvidenceRefs contain identifiers/digests only, never secret values.
 type ApprovalIntent struct {
-	TenantID          string
-	ResourceKind      string
-	ResourceID        string
-	ResourceName      string
-	Action            string
-	Requester         string
-	FromState         string
-	ToState           string
-	TargetVersion     uint64
-	Reason            string
-	EvidenceRefs      []string
+	TenantID      string
+	ResourceKind  string
+	ResourceID    string
+	ResourceName  string
+	Action        string
+	Requester     string
+	FromState     string
+	ToState       string
+	TargetVersion uint64
+	Reason        string
+	EvidenceRefs  []string
+	// Facts is what a reviewer reads beside the request; no part of its digest.
+	Facts             []string
 	RequiredApprovals int
 	TTL               time.Duration
+	// Admit is asked before a new request is recorded, and refuses it with its error. No
+	// part of the request's digest.
+	Admit func(context.Context) error
 }
 
 type ApprovalAuthority struct {
@@ -105,6 +113,108 @@ type ApprovalAuthority struct {
 	EvidenceRefs      []string
 	Issuance          *store.OperationApprovalIssuanceBinding
 	Disposition       ApprovalDisposition
+	// DeniedBy and DenialReason say who denied the request and why, for the
+	// requester of a denied authority. They are empty for any other state.
+	DeniedBy     string
+	DenialReason string
+	// Withdrawn says that the requester took a superseded request back.
+	Withdrawn bool
+}
+
+// ApprovalDeniedCode is the problem code of every refusal that answers a
+// denied approval request, whichever command asked for it. A waiting request
+// answers with the command's own approval-required code instead.
+const ApprovalDeniedCode = "approval_denied"
+
+// ApprovalDeniedError is a command refused because a reviewer denied its exact
+// approval request. The detail already names the request, the reviewer when
+// known, and their reason.
+type ApprovalDeniedError struct {
+	RequestID, DeniedBy, Reason, Detail string
+}
+
+func (e *ApprovalDeniedError) Error() string { return ApprovalDeniedCode + ": " + e.Detail }
+
+// problem renders the 403 a pipeline reads by its code.
+func (e *ApprovalDeniedError) problem() *apiError {
+	refusal := errStatusFrom(http.StatusForbidden, e)
+	refusal.ext = approvalRefusalExtension(ApprovalDeniedCode, &ApprovalAuthority{
+		RequestID: e.RequestID, Disposition: ApprovalDispositionDenied, DeniedBy: e.DeniedBy, DenialReason: e.Reason,
+	}, nil)
+	return refusal
+}
+
+// CodeSigningApprovalCode is the problem code of a code-signing command that waits for a second
+// member's approval.
+const CodeSigningApprovalCode = "codesign_approval_required"
+
+// ApprovalRequiredError is a code-signing command that waits for the exact approval of a second
+// member. Its text keeps the form that clients of the signing route read.
+type ApprovalRequiredError struct {
+	Resource, RequestID, IntentDigest, Reason string
+	Disposition                               ApprovalDisposition
+	// Withdrawn says that the requester took the request back.
+	Withdrawn bool
+}
+
+// The codes of an approval request that nobody can approve any more. A pipeline stops
+// waiting on them; the same command under a new idempotency key asks again.
+const (
+	ApprovalWithdrawnCode = "approval_withdrawn"
+	ApprovalExpiredCode   = "approval_expired"
+	ApprovalEndedCode     = "approval_ended"
+)
+
+// code is the problem code of the refusal.
+func (e *ApprovalRequiredError) code() string {
+	switch {
+	case e.Withdrawn:
+		return ApprovalWithdrawnCode
+	case e.Disposition == ApprovalDispositionExpired:
+		return ApprovalExpiredCode
+	case e.Disposition.Terminal():
+		return ApprovalEndedCode
+	}
+	return CodeSigningApprovalCode
+}
+
+func (e *ApprovalRequiredError) Error() string {
+	if e.code() != CodeSigningApprovalCode {
+		return fmt.Sprintf("codesign: request_id=%s: %s. Nobody can approve this request any more; to ask again, send the command with a new idempotency key", e.RequestID, e.Reason)
+	}
+	return fmt.Sprintf("codesign: approval_required:%s request_id=%s intent_digest=%s: %s", e.Resource, e.RequestID, e.IntentDigest, e.Reason)
+}
+
+// problem renders the 403 with the members that name the waiting request.
+func (e *ApprovalRequiredError) problem() *apiError {
+	refusal := errStatusFrom(http.StatusForbidden, e)
+	refusal.ext = approvalRefusalExtension(e.code(),
+		&ApprovalAuthority{RequestID: e.RequestID, Disposition: e.Disposition}, map[string]any{"intent_digest": e.IntentDigest})
+	return refusal
+}
+
+// approvalRefusalExtension is the problem extension of a refusal that carries
+// an approval authority. A denied authority has its own code, so a pipeline
+// stops instead of waiting for a reviewer who has already answered.
+func approvalRefusalExtension(waitingCode string, authority *ApprovalAuthority, extra map[string]any) map[string]any {
+	if authority == nil || authority.RequestID == "" {
+		return nil
+	}
+	ext := map[string]any{"code": waitingCode,
+		"approval_request_id": authority.RequestID, "approval_status": authority.Disposition}
+	for k, v := range extra {
+		ext[k] = v
+	}
+	if authority.Disposition == ApprovalDispositionDenied {
+		ext["code"] = ApprovalDeniedCode
+		if authority.DeniedBy != "" {
+			ext["denied_by"] = authority.DeniedBy
+		}
+		if authority.DenialReason != "" {
+			ext["denial_reason"] = authority.DenialReason
+		}
+	}
+	return ext
 }
 
 // ApprovalDisposition is the closed-set requester-side state of an exact
@@ -171,6 +281,12 @@ type MutationGate struct {
 	// RequireApproval is true.
 	Checker ApprovalChecker
 }
+
+// missingProfileGuidance follows a policy refusal of a request that carries no
+// certificate profile: the default policy refuses exactly that, and the refusal
+// alone named no way forward (B8-03).
+const missingProfileGuidance = ". This request has no certificate profile: set profile_name in the identity's attributes when you create it, " +
+	"or ask an administrator to set ca.default_profile (TRSTCTL_CA_DEFAULT_PROFILE) for every request without one"
 
 // CheckProtocolIssue applies the same issuance permission, ABAC, policy and
 // approval decision used by served API mutations to an authenticated protocol
@@ -259,6 +375,60 @@ func (g MutationGate) checkWithApprovalScope(ctx context.Context, p authz.Princi
 	return g.checkWithApprovalScopeAttrs(ctx, p, tenantID, identityID, to, resource, intent, target, nil)
 }
 
+// policyRequestContext says who asks and through which way (input.request.requester_roles and
+// .source). Every check of this gate passes through it.
+func policyRequestContext(ctx context.Context, p authz.Principal, resource map[string]string) context.Context {
+	facts := policy.RequestFrom(ctx)
+	facts.Requester = principalRoles(p)
+	if facts.Source == "" {
+		facts.Source = resource["protocol"]
+	}
+	if facts.Source == "" {
+		facts.Source, _ = ctx.Value(requestSourceKey).(string)
+	}
+	return policy.WithRequest(ctx, facts)
+}
+
+// contextWithCSR puts the names and key of the CSR in a call into the policy input. A CSR that
+// does not parse says nothing; the command that signs it refuses it.
+func contextWithCSR(ctx context.Context, csr []byte) context.Context {
+	if block, _ := pem.Decode(csr); block != nil {
+		csr = block.Bytes
+	}
+	info, err := crypto.InspectCSR(csr)
+	if err != nil {
+		return ctx
+	}
+	facts := policy.RequestFrom(ctx)
+	facts.SetCSR(info)
+	return policy.WithRequest(ctx, facts)
+}
+
+// csrFacts names the key of a request that was read without regard to its algorithm, which
+// that reading leaves unknown: a rule on the key has to see it on every way in. A key that
+// cannot be read stays unknown.
+func csrFacts(der []byte, opaque crypto.CSRInfo) crypto.CSRInfo {
+	if info, err := crypto.InspectCSR(der); err == nil {
+		opaque.KeyAlgorithm, opaque.KeyBits = info.KeyAlgorithm, info.KeyBits
+	}
+	return opaque
+}
+
+// separationRefusal is the RA separation check: certs:issue is required to issue and
+// certs:revoke (which certs:issue includes) to revoke. The requester scope (certs:request) is
+// deliberately insufficient — a requester cannot self-issue (SEC-002, RED-004).
+func separationRefusal(p authz.Principal, to orchestrator.State, target authz.Scope) *gateError {
+	action, privileged, ok := privilegedActionFor(to)
+	if !ok {
+		return nil
+	}
+	if required := privilegedPermission(action); privileged && !p.Can(required, target) {
+		return &gateError{status: http.StatusForbidden,
+			detail: "forbidden: a privileged " + string(action) + " requires the " + string(required) + " authority (the requester scope cannot self-issue)"}
+	}
+	return nil
+}
+
 func (g MutationGate) checkWithApprovalScopeAttrs(ctx context.Context, p authz.Principal, tenantID, identityID string, to orchestrator.State, resource map[string]string, intent *ApprovalIntent, target authz.Scope, attrs map[string]any) (*ApprovalAuthority, error) {
 	action, privileged, ok := privilegedActionFor(to)
 	if !ok {
@@ -269,20 +439,16 @@ func (g MutationGate) checkWithApprovalScopeAttrs(ctx context.Context, p authz.P
 
 	permission := permissionForPolicyAction(action)
 
-	// (1) RA separation: certs:issue is required to issue and certs:revoke
-	// (which certs:issue includes) to revoke. The requester scope
-	// (certs:request) is deliberately insufficient — a requester cannot
-	// self-issue (SEC-002, RED-004).
-	if required := privilegedPermission(action); privileged && !p.Can(required, target) {
-		return nil, &gateError{status: http.StatusForbidden,
-			detail: "forbidden: a privileged " + string(action) + " requires the " + string(required) + " authority (the requester scope cannot self-issue)"}
+	// (1) RA separation.
+	if refusal := separationRefusal(p, to, target); refusal != nil {
+		return nil, refusal
 	}
 
 	// (2) ABAC deny overlay. RBAC has allowed the principal; ABAC can only narrow
 	// that decision, never widen it.
 	if g.ABAC != nil {
 		in := g.abacInput(p, tenantID, identityID, action, permission, resource)
-		d, err := g.ABAC.EvaluateDeny(ctx, in)
+		d, err := evaluateDeny(ctx, g.ABAC, in, permission)
 		switch {
 		case errors.Is(err, bulkhead.ErrRejected), errors.Is(err, policy.ErrPolicyEvaluationBusy), errors.Is(err, context.DeadlineExceeded):
 			return nil, &gateError{status: http.StatusServiceUnavailable, detail: "ABAC engine busy; retry"}
@@ -302,6 +468,7 @@ func (g MutationGate) checkWithApprovalScopeAttrs(ctx context.Context, p authz.P
 	// (3) Policy default-deny. The engine is fail-closed, audited (AN-2), and
 	// bulkheaded (AN-7) internally; we translate its outcome to allow/deny here.
 	if g.Policy != nil {
+		ctx = policyRequestContext(ctx, p, resource)
 		in := policy.Input{
 			Action:   action,
 			TenantID: tenantID,
@@ -325,40 +492,49 @@ func (g MutationGate) checkWithApprovalScopeAttrs(ctx context.Context, p authz.P
 			if reason == "" {
 				reason = "denied by policy"
 			}
+			if g.Profile == "" && action != policy.ActionRevoke {
+				reason += missingProfileGuidance
+			}
 			return nil, &gateError{status: http.StatusForbidden, detail: "denied by policy: " + reason}
 		}
 	}
 
 	// (4) Dual control (distinct approver) for privileged actions, when enabled.
 	if privileged && g.RequireApproval {
-		if g.Checker == nil {
-			// Misconfiguration must fail closed, never silently allow a privileged mint.
-			return nil, &gateError{status: http.StatusForbidden, detail: "dual control required but no approval store is configured"}
-		}
-		exact, ok := g.Checker.(ExactApprovalChecker)
-		if !ok || intent == nil {
-			return nil, &gateError{status: http.StatusForbidden, exactApprovalRequired: true,
-				detail: "dual control: exact request ID, intent digest, target version, and evidence are required"}
-		}
-		bound := *intent
-		bound.TenantID = tenantID
-		bound.ResourceID = identityID
-		bound.Action = string(action)
-		bound.Requester = p.Subject
-		authority, approved, reason := exact.AuthorizeApproval(ctx, bound)
-		if authority.Failure != nil {
-			return nil, authority.Failure
-		}
-		if !approved {
-			if reason == "" {
-				reason = "a distinct approver must approve this " + string(action) + " (dual control)"
-			}
-			return nil, &gateError{status: http.StatusForbidden, detail: "dual control: " + reason, approval: &authority}
-		}
-		return &authority, nil
+		return g.requireApproval(ctx, p, tenantID, identityID, action, intent)
 	}
 
 	return nil, nil
+}
+
+// requireApproval is the dual-control step alone: it asks for the exact approval of
+// intent, which the command then spends. It does not run the other checks.
+func (g MutationGate) requireApproval(ctx context.Context, p authz.Principal, tenantID, resourceID string, action policy.Action, intent *ApprovalIntent) (*ApprovalAuthority, error) {
+	if g.Checker == nil {
+		// Misconfiguration must fail closed, never silently allow a privileged mint.
+		return nil, &gateError{status: http.StatusForbidden, detail: "dual control required but no approval store is configured"}
+	}
+	exact, ok := g.Checker.(ExactApprovalChecker)
+	if !ok || intent == nil {
+		return nil, &gateError{status: http.StatusForbidden, exactApprovalRequired: true,
+			detail: "dual control: exact request ID, intent digest, target version, and evidence are required"}
+	}
+	bound := *intent
+	bound.TenantID = tenantID
+	bound.ResourceID = resourceID
+	bound.Action = string(action)
+	bound.Requester = p.Subject
+	authority, approved, reason := exact.AuthorizeApproval(ctx, bound)
+	if authority.Failure != nil {
+		return nil, authority.Failure
+	}
+	if !approved {
+		if reason == "" {
+			reason = "a distinct approver must approve this " + string(action) + " (dual control)"
+		}
+		return nil, &gateError{status: http.StatusForbidden, detail: "dual control: " + reason, approval: &authority}
+	}
+	return &authority, nil
 }
 
 func gateWithProfileApproval(g MutationGate, req orchestrator.ProfileApprovalRequirement) MutationGate {
@@ -380,17 +556,13 @@ func privilegedPermission(action policy.Action) authz.Permission {
 	return authz.CertsIssue
 }
 
-// permissionForPolicyAction is the permission named in ABAC input. Revocation
-// keeps certs:issue there so deny rules written for it still apply.
+// permissionForPolicyAction is the permission that the deny rules are asked
+// about for a lifecycle action; evaluateDeny adds those that include it.
 func permissionForPolicyAction(action policy.Action) authz.Permission {
-	switch action {
-	case policy.ActionIssue, policy.ActionRevoke:
-		return authz.CertsIssue
-	case policy.ActionDeploy:
+	if action == policy.ActionDeploy {
 		return authz.IdentitiesWrite
-	default:
-		return ""
 	}
+	return privilegedPermission(action)
 }
 
 func (g MutationGate) abacInput(p authz.Principal, tenantID, identityID string, action policy.Action, perm authz.Permission, resource map[string]string) policy.ABACInput {

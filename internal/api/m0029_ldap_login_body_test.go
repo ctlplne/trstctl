@@ -17,9 +17,12 @@ func TestM0029LDAPLoginBodyMustBeOneJSONValue(t *testing.T) {
 		if contentType != "" {
 			r.Header.Set("Content-Type", contentType)
 		}
-		var req ldapLoginRequest
-		err := decodeLDAPAuthBody(httptest.NewRecorder(), r, &req)
-		req.Password.wipe()
+		var req struct {
+			Username string         `json:"username"`
+			Password SignInPassword `json:"password"`
+		}
+		err := DecodeSignInBody(httptest.NewRecorder(), r, &req)
+		req.Password.Wipe()
 		return err
 	}
 	if err := try("application/json; charset=utf-8", body); err != nil {
@@ -33,19 +36,6 @@ func TestM0029LDAPLoginBodyMustBeOneJSONValue(t *testing.T) {
 	} {
 		if try(c[0], c[1]) == nil {
 			t.Errorf("%s was accepted", name)
-		}
-	}
-}
-
-// TestM0029SAMLACSRefusesNonFormBody proves a SAML ACS POST that is not a
-// urlencoded form (a cross-site text/plain form) never reaches verification.
-func TestM0029SAMLACSRefusesNonFormBody(t *testing.T) {
-	if !isSAMLFormContentType("application/x-www-form-urlencoded; charset=UTF-8") {
-		t.Fatal("a urlencoded form was refused")
-	}
-	for _, ct := range []string{"", "text/plain", "application/json", "multipart/form-data; boundary=x"} {
-		if isSAMLFormContentType(ct) {
-			t.Errorf("content type %q was accepted", ct)
 		}
 	}
 }

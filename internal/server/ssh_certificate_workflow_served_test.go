@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"testing"
@@ -15,6 +16,59 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/events"
 )
+
+func TestServedSSHPrincipalStatus(t *testing.T) {
+	for _, tc := range []struct {
+		label string
+		hosts bool
+		users bool
+	}{
+		{"neither", false, false},
+		{"host", true, false},
+		{"user", false, true},
+		{"both", true, true},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			cfg := config.Protocols{SSH: config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant}}
+			if tc.hosts {
+				cfg.SSHHostPrincipals = []string{"private-host.internal"}
+			}
+			if tc.users {
+				cfg.SSHUserPrincipals = []string{"private-user"}
+			}
+			h := newOperatingServedHarness(t, cfg)
+			token := seedScopedToken(t, h.store, h.tenant, "certs:read")
+			code, body := secretsReq(t, h, http.MethodGet, "/api/v1/ssh/status", token, nil)
+			var status struct {
+				Hosts *bool `json:"host_principals_configured"`
+				Users *bool `json:"user_principals_configured"`
+			}
+			if code != http.StatusOK || json.Unmarshal(body, &status) != nil || status.Hosts == nil || status.Users == nil ||
+				*status.Hosts != tc.hosts || *status.Users != tc.users {
+				t.Fatalf("SSH status %d did not distinguish the configured host and user policies", code)
+			}
+			if bytes.Contains(body, []byte("private-host.internal")) || bytes.Contains(body, []byte("private-user")) {
+				t.Fatal("SSH status disclosed principal names to a reader")
+			}
+			// Someone who may issue is told which names they may ask for.
+			issuer := seedScopedToken(t, h.store, h.tenant, "certs:read", "certs:issue")
+			code, body = secretsReq(t, h, http.MethodGet, "/api/v1/ssh/status", issuer, nil)
+			if code != http.StatusOK || bytes.Contains(body, []byte("private-host.internal")) != tc.hosts ||
+				bytes.Contains(body, []byte("private-user")) != tc.users {
+				t.Fatalf("SSH status for an issuer = %d %s", code, body)
+			}
+			if tc.users {
+				status, refusal := secretsReq(t, h, http.MethodPost, "/api/v1/ssh/certificates/preview", issuer, map[string]any{
+					"certificate_type": "user", "public_key": string(genSSHKey(t, filepath.Join(t.TempDir(), "user_key"))),
+					"key_id": "person", "principals": []string{"deployer"}, "ttl_seconds": 60,
+				})
+				if status == http.StatusOK || !bytes.Contains(refusal, []byte("protocols.ssh_user_principals. Allowed: private-user.")) {
+					t.Fatalf("refusal = %d %s", status, refusal)
+				}
+			}
+		})
+	}
+}
 
 // TestServedSSHCertificatePreviewAndIssueF43 proves the product API exposes the
 // signer-backed SSH CA as a reviewable workflow. Preview validates and
@@ -128,6 +182,9 @@ func TestServedSSHCertificatePreviewAndIssueF43(t *testing.T) {
 	if !ok || cert.CertType != xssh.HostCert || len(cert.ValidPrincipals) != 2 {
 		t.Fatalf("issued key = %#v, want host certificate with two principals", parsed)
 	}
+	if len(cert.Extensions) != 0 {
+		t.Fatalf("host certificate acquired user permissions: %v", cert.Extensions)
+	}
 	if got := countSSHWorkflowEvents(t, h, "ssh.cert.issued"); got != issuedBefore+1 {
 		t.Fatalf("issue event count=%d, want %d", got, issuedBefore+1)
 	}
@@ -150,7 +207,10 @@ func TestServedSSHCertificatePreviewAndIssueF43(t *testing.T) {
 			"source-address": "10.0.0.19/24,10.0.0.0/24",
 			"force-command":  "/usr/local/bin/deploy",
 		},
-		"extensions": map[string]string{"permit-X11-forwarding": ""},
+		"extensions": map[string]string{
+			"permit-X11-forwarding": "", "permit-agent-forwarding": "",
+			"permit-port-forwarding": "", "permit-user-rc": "",
+		},
 	}
 	status, body = secretsReq(t, h, http.MethodPost, "/api/v1/ssh/certificates/preview", token, userRequest)
 	if status != http.StatusOK {
@@ -189,6 +249,75 @@ func TestServedSSHCertificatePreviewAndIssueF43(t *testing.T) {
 	}
 	if got := countSSHWorkflowEvents(t, h, "ssh.cert.issued"); got != issuedBefore+2 {
 		t.Fatalf("host and user issue event count=%d, want %d", got, issuedBefore+2)
+	}
+	if !maps.Equal(userCert.Extensions, userPreview.Extensions) || !maps.Equal(userCert.Extensions, issued.Extensions) {
+		t.Fatalf("explicit grants differ between preview, response and signed certificate: %v %v %v", userPreview.Extensions, issued.Extensions, userCert.Extensions)
+	}
+}
+
+func checkSSHUserPermissions(t *testing.T, signed string, want map[string]string) {
+	t.Helper()
+	key, _, _, _, err := xssh.ParseAuthorizedKey([]byte(signed))
+	if err != nil {
+		t.Fatalf("parse SSH user certificate: %v", err)
+	}
+	cert, ok := key.(*xssh.Certificate)
+	if !ok || cert.CertType != xssh.UserCert {
+		t.Fatal("expected a signed SSH user certificate")
+	}
+	if !maps.Equal(cert.Extensions, want) {
+		t.Fatalf("signed SSH user permissions = %v, want %v", cert.Extensions, want)
+	}
+}
+
+func TestServedSSHUserPermissionsRequireExplicitForwarding(t *testing.T) {
+	h := newOperatingServedHarness(t, config.Protocols{
+		SSH:               config.ProtocolToggle{Enabled: true, TenantID: servedTestTenant},
+		SSHUserPrincipals: []string{"ops"},
+	})
+	token := seedScopedToken(t, h.store, h.tenant, "certs:issue", "certs:read")
+	publicKey := string(genSSHKey(t, filepath.Join(t.TempDir(), "user")))
+	for _, tc := range []struct {
+		name        string
+		extra, want map[string]string
+	}{
+		{"omitted", nil, map[string]string{"permit-pty": ""}},
+		{"empty", map[string]string{}, map[string]string{"permit-pty": ""}},
+		{"x11-only", map[string]string{"permit-X11-forwarding": ""}, map[string]string{"permit-pty": "", "permit-X11-forwarding": ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := map[string]any{
+				"certificate_type": "user", "public_key": publicKey, "key_id": tc.name,
+				"principals": []string{"ops"}, "ttl_seconds": 900,
+			}
+			if tc.extra != nil {
+				request["extensions"] = tc.extra
+			}
+			for _, phase := range []string{"preview", "issue"} {
+				var status int
+				var body []byte
+				wantStatus := http.StatusOK
+				if phase == "preview" {
+					status, body = secretsReq(t, h, http.MethodPost, "/api/v1/ssh/certificates/preview", token, request)
+				} else {
+					wantStatus = http.StatusCreated
+					status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/ssh/certificates", token, "ssh-grants-"+tc.name, request)
+				}
+				var result struct {
+					Certificate string            `json:"certificate"`
+					Extensions  map[string]string `json:"extensions"`
+				}
+				if status != wantStatus || json.Unmarshal(body, &result) != nil {
+					t.Fatalf("%s status %d, expected %d and valid JSON", phase, status, wantStatus)
+				}
+				if !maps.Equal(result.Extensions, tc.want) {
+					t.Errorf("%s permissions = %v, want %v", phase, result.Extensions, tc.want)
+				}
+				if phase == "issue" {
+					checkSSHUserPermissions(t, result.Certificate, tc.want)
+				}
+			}
+		})
 	}
 }
 

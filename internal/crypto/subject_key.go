@@ -43,14 +43,38 @@ func (e *WeakKeyError) Is(target error) bool { return target == ErrWeakKey }
 // recorded compromised, so a front door can answer with its own bad-request
 // shape rather than a server error.
 func RefusedSubjectKey(err error) bool {
-	return errors.Is(err, ErrWeakKey) || errors.Is(err, ErrCompromisedKey)
+	return errors.Is(err, ErrWeakKey) || errors.Is(err, ErrCompromisedKey) || errors.Is(err, ErrUnsupportedSubjectKey)
+}
+
+// ErrUnsupportedSubjectKey marks a request whose key is of a type this server
+// does not issue for, such as a curve it does not support.
+var ErrUnsupportedSubjectKey = errors.New("crypto: unsupported subject key type")
+
+// UnsupportedKeyError says which key type of a request is not supported.
+type UnsupportedKeyError struct{ Detail string }
+
+func (e *UnsupportedKeyError) Error() string { return e.Detail }
+
+// Is makes errors.Is(err, ErrUnsupportedSubjectKey) hold.
+func (e *UnsupportedKeyError) Is(target error) bool { return target == ErrUnsupportedSubjectKey }
+
+// CSRKeyRefusal returns the refusal of a request that did not parse because its
+// key type is unsupported, or nil when the request is malformed in another way.
+func CSRKeyRefusal(csrDER []byte) error {
+	if detail := UnsupportedCSRKeyDetail(csrDER); detail != "" {
+		return &UnsupportedKeyError{Detail: detail}
+	}
+	return nil
 }
 
 // SubjectKeyRefusalDetail renders a subject-key refusal as one sentence
 // naming the failed check, or "" when err is no such refusal.
 func SubjectKeyRefusalDetail(err error) string {
 	var weak *WeakKeyError
+	var unsupported *UnsupportedKeyError
 	switch {
+	case errors.As(err, &unsupported):
+		return unsupported.Detail
 	case errors.As(err, &weak):
 		return "the subject key fails the weak-key check " + strings.Join(weak.Checks, ", ") + ": " + weak.Reasons
 	case errors.Is(err, ErrCompromisedKey):
@@ -137,4 +161,49 @@ func (e *subjectKeyRefusal) Unwrap() []error { return []error{e.leafProfileError
 
 func newSubjectKeyRefusal(cause error) error {
 	return &subjectKeyRefusal{leafProfileError: &leafProfileError{msg: cause.Error()}, cause: cause}
+}
+
+// namedCurveOIDs are curves a request may name that this server does not issue for.
+var namedCurveOIDs = map[string]string{
+	"1.2.840.10045.3.1.1":   "P-192",
+	"1.3.132.0.33":          "P-224",
+	"1.3.132.0.10":          "secp256k1",
+	"1.3.36.3.3.2.8.1.1.7":  "brainpoolP256r1",
+	"1.3.36.3.3.2.8.1.1.11": "brainpoolP384r1",
+	"1.3.36.3.3.2.8.1.1.13": "brainpoolP512r1",
+}
+
+// UnsupportedCSRKeyDetail names the key type of a request that failed to parse
+// because its public key is of a type this server does not issue for, such as
+// "the key type P-192 is not supported". It returns "" when the request is
+// malformed in another way.
+func UnsupportedCSRKeyDetail(csrDER []byte) string {
+	var request struct {
+		TBS struct {
+			Raw     asn1.RawContent
+			Version int
+			Subject asn1.RawValue
+			PKInfo  opaquePublicKeyInfo
+		}
+	}
+	if _, err := asn1.Unmarshal(csrDER, &request); err != nil {
+		return ""
+	}
+	algorithm := request.TBS.PKInfo.Algorithm
+	if algorithm.Algorithm.Equal(oidSubjectKeyEC) {
+		var curve asn1.ObjectIdentifier
+		if _, err := asn1.Unmarshal(algorithm.Parameters.FullBytes, &curve); err != nil {
+			return ""
+		}
+		name, known := namedCurveOIDs[curve.String()]
+		if !known {
+			name = "curve " + curve.String()
+		}
+		switch name {
+		case "P-256", "P-384", "P-521":
+			return ""
+		}
+		return "the key type " + name + " is not supported"
+	}
+	return ""
 }

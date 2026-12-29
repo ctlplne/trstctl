@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -78,8 +77,11 @@ func (d *issuanceDispatcher) handleCloudKeyAction(ctx context.Context, m orchest
 				"IAM set the key Inactive; replaced by short-lived credentials from "+in.Replacement(), now)
 		case errors.As(err, &status) && status.Status == http.StatusNotFound:
 			continue // not this account's key
+		case errors.As(err, &status) && status.Status == http.StatusForbidden:
+			// A right can be granted, so the key stays queued for retirement.
+			return d.waitForKeyRight(ctx, m, in, status, now)
 		case errors.As(err, &status) && status.Status != http.StatusTooManyRequests && status.Status < 500:
-			return fail(fmt.Sprintf("IAM refused UpdateAccessKey: status %d", status.Status))
+			return fail("IAM refused UpdateAccessKey: " + status.ProviderReason())
 		default:
 			return err // IAM out of reach, throttling or failing: retry
 		}
@@ -89,4 +91,16 @@ func (d *issuanceDispatcher) handleCloudKeyAction(ctx context.Context, m orchest
 	}
 	return d.orch.RecordCloudKeyAction(ctx, m.TenantID, in, orchestrator.OAuthActionAlreadyAbsent,
 		"IAM no longer has the key or its user", now)
+}
+
+// waitForKeyRight keeps a refused retirement queued, records what IAM said and when the
+// next try is on the finding, and tells the people who watch at the third refusal.
+func (d *issuanceDispatcher) waitForKeyRight(ctx context.Context, m orchestrator.Message, in orchestrator.CloudKeyActionIntent, cause *awsiamkeys.StatusError, now time.Time) error {
+	next := now.Add(deliveryPause(m.Attempts, time.Time{}, now))
+	detail := "IAM refused UpdateAccessKey: " + cause.ProviderReason() + ". trstctl tries again at " + next.Format(time.RFC3339) + "."
+	if err := d.orch.RecordCloudKeyWait(ctx, m.TenantID, in, m.Attempts, detail); err != nil {
+		return err
+	}
+	return refusedByTarget(ctx, d.store, m, "deactivating the access key "+in.AccessKeyID+" of "+in.User,
+		orchestrator.WaitForTarget(cause, next))
 }

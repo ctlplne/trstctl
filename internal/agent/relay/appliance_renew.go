@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
@@ -105,21 +106,44 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 		return false
 	}
 	defer destroyManagement()
-	built, err := buildRelayConnector(intent.Connector, target, management)
+	var (
+		built connector.Connector
+		done  *connector.HSMReport
+	)
+	if intent.NeedsApplianceHSM {
+		h, refusal := hsmJob(intent.Connector, intent.ApplianceHSM)
+		if refusal != "" {
+			report(ctx, ch, job, OutcomeFailed, refusal)
+			return false
+		}
+		done = &connector.HSMReport{}
+		ctx = connector.WithHSMReport(ctx, done)
+		var closeBuiltHSM func()
+		if built, closeBuiltHSM, err = hsmConnector(h, target, management, *intent.ApplianceHSM, done); err == nil {
+			defer closeBuiltHSM()
+		}
+	} else if connector.KeysInHSM(intent.TargetConfig) {
+		report(ctx, ch, job, OutcomeFailed, connector.SoftwareKeyToHSMRefusal)
+		return false
+	} else {
+		built, err = buildRelayConnector(intent.Connector, target, management)
+		if closer, ok := built.(interface{ Close() }); ok && err == nil {
+			defer closer.Close()
+		}
+	}
 	if err != nil {
 		report(ctx, ch, job, OutcomeFailed, "the appliance connector could not be built: "+strings.TrimPrefix(err.Error(), "relay: "))
 		return false
 	}
-	if closer, ok := built.(interface{ Close() }); ok {
-		defer closer.Close()
-	}
 	ops := connector.NewHTTPOps(client)
+	allowed, note := softwareKeyFor(intent.Connector, intent.TargetConfig, intent.SoftwareKeyAllowed, intent.SoftwareKeyObject, intent.Target)
 
 	key, stats, err := connector.RunApplianceKey(ctx, built, ops, connector.ApplianceKeyRequest{
 		ObjectName: object, CommonName: intent.SubjectCommonName,
 		DNSNames: intent.SubjectDNSNames, IPAddresses: intent.SubjectIPAddresses,
-		Reference: job.ApplianceReference,
+		Reference: job.ApplianceReference, Target: intent.Target, SoftwareKeyAllowed: allowed,
 	})
+	note(err)
 	if stats.Denied > 0 {
 		report(ctx, ch, job, OutcomeFailed, "connector attempted an operation outside its declared capabilities")
 		return false
@@ -145,7 +169,7 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 		return false
 	case err != nil:
 		log.Printf("trstctl-agent: job %d attempt %d: appliance key generation failed: %v", job.JobID, job.Attempt, err)
-		report(ctx, ch, job, OutcomeFailed, "the appliance did not generate a key and CSR")
+		report(ctx, ch, job, OutcomeFailed, hsmFailurePhrase(done, applianceFailurePhrase(err, "the appliance did not generate a key and CSR")))
 		return false
 	default:
 		var ok bool
@@ -174,15 +198,20 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 	}
 	installIntent := intent
 	installIntent.Fingerprint = fingerprint
-	stats, err = connector.RunApplianceInstall(ctx, built, ops, connector.Deployment{
-		Target: intent.Target, CertPEM: servingPEM, Fingerprint: fingerprint,
-	}, key)
+	install := connector.Deployment{Target: intent.Target, CertPEM: servingPEM, Fingerprint: fingerprint,
+		SoftwareKeyAllowed: allowed}
+	if err := connector.CheckDeployment(intent.Connector, install, time.Now()); err != nil {
+		failDeploy(ctx, ch, job, intent, DeployStepConnector, "the issued certificate could not be assembled for installation", err, nil)
+		return false
+	}
+	stats, err = connector.RunApplianceInstall(ctx, built, ops, install, key)
+	note(err)
 	if stats.Denied > 0 {
 		report(ctx, ch, job, OutcomeFailed, "connector attempted an operation outside its declared capabilities")
 		return false
 	}
 	if err != nil {
-		failDeploy(ctx, ch, job, intent, DeployStepConnector, "the certificate was issued but the appliance did not install it against its key", nil, nil)
+		failDeploy(ctx, ch, job, intent, DeployStepConnector, hsmFailurePhrase(done, applianceFailurePhrase(err, "the certificate was issued but the appliance did not install it against its key")), nil, nil)
 		return false
 	}
 
@@ -195,7 +224,7 @@ func runApplianceRenew(ctx context.Context, ch Channel, client *http.Client, job
 	}
 	recordInstallVerification(job, installIntent, outcome)
 	accepted, reportErr := custodyReporter.ReportJobResultWithCustody(ctx, job.JobID, job.Attempt,
-		outcome, detail, evidence, fingerprint, ApplianceRenewCustody(""))
+		outcome, connector.AppendHSMReport(detail, done), evidence, fingerprint, applianceCustody(intent))
 	logReportOutcome(job, outcome, accepted, reportErr)
 	return outcome != OutcomeFailed && outcome != transport.OutcomeVerifyFailed
 }
@@ -225,6 +254,10 @@ func signApplianceRequest(ctx context.Context, ch Channel, signer CSRSigner, job
 	}
 	certPEM, chainPEM, fingerprint, err := signHostCSR(ctx, signer, job, block.Bytes, csrRetryPolicy{maintained: maintained})
 	if err != nil {
+		if transport.RolloutHeld(err) {
+			// The appliance keeps the request; the job is offered again.
+			return nil, nil, "", false
+		}
 		if transport.IsCSRValidityRefusal(err) {
 			report(ctx, ch, job, OutcomeFailed, transport.CSRValidityRefusalDetail)
 			return nil, nil, "", false

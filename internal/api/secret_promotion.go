@@ -18,6 +18,7 @@ import (
 	googleuuid "github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"trstctl.com/trstctl/internal/approvalresource"
 	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
@@ -116,7 +117,7 @@ func (a *API) secretPromotionRoutes() []route {
 			summary: "Apply a reviewed promotion plan by its digest as one batch of new versions; a secret changed since the preview makes it stale",
 			handler: a.applySecretPromotion, pathParams: project, reqSchema: "SecretPromotionRequest",
 			resSchema: "SecretVersionBatchReceipt", successCode: "201", mutation: true, perm: authz.SecretsWrite,
-			alsoRequires: []conditionalPermission{{Permission: authz.SecretsRead, When: "always; a stale or blocked answer carries the plan, so it is refused with 403 without it"}}},
+			alsoRequires: []conditionalPermission{{Permission: authz.SecretsRead, When: "always; a stale or blocked answer carries the plan, so it is refused with 403 without it", tenantRequired: true}}},
 	}
 }
 
@@ -256,7 +257,7 @@ func (a *API) applySecretPromotion(w http.ResponseWriter, r *http.Request) {
 // secretPromotionApprovalKind is the approval request kind of a promotion
 // into a restricted environment (A236-L1); its resource is
 // "<project>/<environment>".
-const secretPromotionApprovalKind = "secret_promotion"
+const secretPromotionApprovalKind = approvalresource.PromotionKind
 
 // secretPromotionApproval is four-eyes for a promotion into a restricted
 // environment (A236-L1): an exact single-use approval of this plan, decided by
@@ -304,12 +305,22 @@ func (a *API) authorizeSecretPromotion(ctx context.Context, tenantID, project st
 	if folder != "" {
 		name += " (folder " + folder + ")"
 	}
+	plan, err := a.planSecretPromotion(ctx, tenantID, project, req)
+	if err != nil {
+		return nil, err
+	}
+	defer plan.wipe()
+	// The words that a person reads must be those of the plan that they approve.
+	if err := plan.staleAgainst(req.PlanDigest); err != nil {
+		return nil, err
+	}
 	intent := ApprovalIntent{
 		TenantID: tenantID, ResourceKind: secretPromotionApprovalKind, ResourceID: project + "/" + req.To,
 		ResourceName: name, Action: "promote", Requester: principal.Subject,
 		FromState: "plan:" + req.PlanDigest, ToState: req.To, TargetVersion: 1,
 		Reason:       "promote " + name + " by the reviewed plan " + req.PlanDigest,
 		EvidenceRefs: []string{"plan_digest:" + req.PlanDigest},
+		Facts:        promotionAsked(plan.plan.Items),
 	}
 	authority, approved, reason := exact.AuthorizeApproval(ctx, intent)
 	if authority.Failure != nil {
@@ -343,6 +354,16 @@ func (a *API) authorizeSecretPromotion(ctx context.Context, tenantID, project st
 type secretPromotionPlanned struct {
 	plan   secretPromotionPlan
 	values map[string][]byte // target name → promoted plaintext (references rewritten)
+}
+
+// staleAgainst refuses a digest that is not this plan's, and shows the plan of now.
+func (p *secretPromotionPlanned) staleAgainst(digest string) error {
+	if p.plan.PlanDigest == digest {
+		return nil
+	}
+	return &apiError{status: http.StatusConflict,
+		detail: "the plan changed since the preview: review the new plan and apply its digest",
+		ext:    map[string]any{"code": "plan_stale", "plan": p.plan}}
 }
 
 func (p *secretPromotionPlanned) wipe() {
@@ -684,10 +705,8 @@ func (a *API) sealSecretPromotion(
 		return nil, 0, err
 	}
 	defer planned.wipe()
-	if planned.plan.PlanDigest != req.PlanDigest {
-		return nil, 0, &apiError{status: http.StatusConflict,
-			detail: "the plan changed since the preview: review the new plan and apply its digest",
-			ext:    map[string]any{"code": "plan_stale", "plan": planned.plan}}
+	if err := planned.staleAgainst(req.PlanDigest); err != nil {
+		return nil, 0, err
 	}
 	if planned.plan.Blocked > 0 {
 		return nil, 0, &apiError{status: http.StatusConflict,
@@ -847,7 +866,7 @@ func (a *API) executeApprovedSecretVersionBatch(
 			if err != nil {
 				return err
 			}
-			projector := projections.New(a.secrets.be.Store)
+			projector := a.eventProjector()
 			return a.secrets.be.Store.WithTenant(barrierCtx, tenantID, func(tx pgx.Tx) error {
 				return projector.ApplyTx(barrierCtx, tx, event)
 			})

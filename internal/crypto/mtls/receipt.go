@@ -9,6 +9,9 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net/url"
+	"slices"
+	"time"
 )
 
 // Detached statement signatures for the agent channel (epic A1).
@@ -98,4 +101,36 @@ func statementDigest(statement []byte) [32]byte {
 	var out [32]byte
 	copy(out[:], h.Sum(nil))
 	return out
+}
+
+// VerifyAgentStatement checks a statement that another agent of this
+// installation signed: certDER must be a client certificate that a CA of
+// caPEM, which the caller's own operator gave it, had issued and that was valid
+// at the time at. It returns the tenant and the agent name that the certificate
+// names. The CA belongs to the control plane, so this says who enrolled, not
+// that the control plane is honest.
+func VerifyAgentStatement(caPEM, certDER, statement, signature []byte, at time.Time) (tenantID, agent string, err error) {
+	cert, err := x509.ParseCertificate(certDER)
+	if err != nil {
+		return "", "", errors.New("mtls: the agent certificate cannot be read")
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(caPEM) {
+		return "", "", errors.New("mtls: no CA certificate to check the agent certificate against")
+	}
+	if _, err := cert.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: at, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		return "", "", fmt.Errorf("mtls: the agent certificate is not one of this installation: %w", err)
+	}
+	if err := VerifyStatement(certDER, statement, signature); err != nil {
+		return "", "", err
+	}
+	tenantID, err = TenantFromClientCert(certDER)
+	if err != nil {
+		return "", "", err
+	}
+	name := cert.Subject.CommonName
+	if ValidateAgentCommonName(name) != nil || !slices.ContainsFunc(cert.URIs, func(u *url.URL) bool { return u.String() == AgentSPIFFEID(tenantID, name) }) {
+		return "", "", errors.New("mtls: the certificate names no agent")
+	}
+	return tenantID, name, nil
 }

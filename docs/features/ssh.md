@@ -56,14 +56,34 @@ contract and issues exactly one certificate behind an `Idempotency-Key`; a stabl
 returns the first result instead of signing again. The protocol routes
 `POST /ssh/issue/user`, `POST /ssh/issue/host` and `POST /ssh/revoke` run the same
 workflow under the same guard: they need an `Idempotency-Key`, ABAC deny rules and the
-per-tenant rate limit apply, issuance needs `certs:issue`, revocation needs `certs:write`,
-and errors come back as `application/problem+json`.
+per-tenant rate limit apply, direct issuance needs `certs:issue`, attested issuance needs
+only `certs:attest`, revocation needs `certs:write`, and errors come back as
+`application/problem+json`.
 
 Direct user certificates may carry only the login names listed in
 `protocols.ssh_user_principals` (`TRSTCTL_PROTOCOLS_SSH_USER_PRINCIPALS`,
 comma-separated). Matching is exact, so `root` is allowed only if you list it. With the
 list empty, direct user certificates are refused with a message saying how to enable
 them. The eval profile defaults the user list to `eval-user`.
+
+A job that proves its identity needs no `certs:issue`. Give it `certs:attest` alone:
+that scope opens the attested routes and nothing else, so without its proof the job gets
+no certificate.
+
+`protocols.ssh_user_certificate_rules`
+(`TRSTCTL_PROTOCOLS_SSH_USER_CERTIFICATE_RULES`, a JSON list) says who may ask the direct
+route for which login names and for how long:
+
+```json
+[{"roles": ["operator"], "principals": ["deploy"], "max_ttl": "1h"},
+ {"subjects": ["provisioner"], "principals": ["oncall"], "max_ttl": "8h"}]
+```
+
+`subjects` are exact caller names and `roles` are role names; every name in `principals`
+also has to be in the list above. Once there is one rule, a direct user certificate needs
+a rule that names the caller for every login it asks for, within the rule's `max_ttl`.
+With no rule, whoever holds `certs:issue` may ask for any listed name for up to 24 hours,
+as before.
 
 A PAM SSH target registered through the API answers to the same list: its principals must all be listed there, when the target is registered and again when a session certificate is signed.
 
@@ -74,6 +94,29 @@ that list. An empty list disables host issuance. OpenSSH pattern syntax such as
 `*`, `?`, brackets, `!`, commas and backslashes is refused even if it appears
 in the configured list. Approve the exact DNS names or IP addresses that this
 CA is allowed to certify before using either the product or raw host route.
+
+Before entering a public key, open **SSH access**. The page checks the CA and
+revocation list separately from the two principal lists. If a list is empty,
+open **Review SSH setup**. An administrator can prepare only the missing settings,
+compare them with the host configuration and restart the service. Check again
+after the restart. A populated list still requires a preview for the exact names.
+
+`GET /api/v1/ssh/status` returns `host_principals_configured` and
+`user_principals_configured` without disclosing individual hostnames or logins.
+An older server may omit these fields. In that case the operator must confirm
+the configuration through the exact request preview.
+
+New SSH user certificates allow a terminal (`permit-pty`) by default. Direct PAM
+sessions also grant only a terminal. For a direct user certificate, request
+`permit-agent-forwarding`, `permit-port-forwarding`, `permit-X11-forwarding` or
+`permit-user-rc` individually when needed. In **Extra user permissions**, enter
+one name per line. In the API, set an empty value for each requested extension,
+for example `"extensions": {"permit-port-forwarding": ""}`. Check the effective
+permissions, source addresses and forced command before signing. The host can
+further restrict access. Run `ssh-keygen -Lf user-cert.pub` to inspect the
+signed permissions. Previously issued certificates retain their original grants
+until expiry or enforced revocation. For a narrower grant, issue a replacement
+and distribute the revocation for the old certificate to the relying hosts.
 
 The direct user-certificate path allowlists only `source-address` and `force-command`
 critical options plus known OpenSSH session extensions. Host certificates reject all
@@ -87,6 +130,29 @@ empty revocation list. Before answering `GET /ssh/krl`, each replica catches up 
 event log (at most once every two seconds), so a revocation recorded on any replica is
 listed within about two seconds. If it cannot catch up, it answers 503 and the host keeps
 its last KRL.
+
+`GET /ssh/krl/signed` returns the same list with a signature made with the SSH CA key, which
+stays in the isolated signer. A host that pins the CA key can check who made the list, as the
+timer job below does. The list at `/ssh/krl` carries no signature, because agents of earlier
+versions refuse a signed one. OpenSSH reads either list; versions before 10 also refuse one
+whose signature is wrong, and `ssh-keygen` cannot write one. The version of a list never goes
+backwards: a
+replica whose version would fall below one that it already signed answers 503 instead. The
+digest that the console and `trstctl-cli ssh krl receipts` show is that of the list without a
+signature.
+
+Use `ssh-keygen -Qlf trstctl.krl` to inspect the list version and generation time.
+The time comes from the event that published that version. A later download or
+restart preserves the same bytes. Version zero is the empty bootstrap list and
+has no publication time. OpenSSH may display the Unix epoch for that empty list.
+
+When upgrading from an undated list, the first SSH startup records
+`ssh.krl.timestamps.enabled` once per tenant. An existing nonzero list advances
+one version with the same denials and a publication time. An agent can then
+install the new file without accepting a different file at the same version.
+Upgrade the replicas serving a tenant together. An older replica cannot replay
+the new publication event. Keep the latest installed list during the upgrade
+and confirm the version and digest on each host before declaring it current.
 
 ### SSH deployment & trust configuration (F44)
 
@@ -120,6 +186,11 @@ independent recovery session and backup until both existing and certificate-base
 access have been verified. Durable crash rollback and automatic audit delivery
 are not provided by this one-shot command.
 
+The agent does not write through a symbolic link: it refuses and names the file that
+the link points at. Name that file with `--ssh-trust-sshd-config` or
+`--ssh-trust-keys-file`, or make the change with the tool that manages the link. A file
+that it replaces keeps its owner and mode.
+
 The one-shot requires `--ssh-trust-ca-key` and `--ssh-trust-tenant`; enrollment
 flags do not enroll this operation. Set `--ssh-trust-keys-file` to the first
 global `TrustedUserCAKeys` path, including directives loaded through `Include`. The
@@ -138,7 +209,7 @@ verified fleet receipts.
 
 ### Approved fleet trust changes (A226)
 
-The **Fleet SSH trust changes** panel in **SSH access → Trust rollout** previews
+The **Fleet SSH trust changes** panel in **Workloads & Machines → SSH access** previews
 an exact roster, requests independent approval, starts the approved change, and
 shows each signed host receipt. The matching API is
 `/api/v1/ssh/trust-fleet/{preview,approvals,rollouts}`; the CLI is
@@ -150,8 +221,8 @@ paths and validation, reload, and health commands. The remote job carries none
 of those commands or paths and cannot turn local confirmation on. Preview keeps
 opted-out, stale, missing, or misconfigured hosts visible as skipped. Approval
 binds the exact public key, host policies, roster, and deadline; a changed ready
-host requires another preview and approval. The default quorum is two distinct
-reviewers, with no self-approval.
+host requires another preview and approval. The default quorum is one reviewer
+besides the requester (two under regulated governance), with no self-approval.
 
 A dedicated one-worker host loop executes `ssh.trust.apply`. It serializes local
 SSH changes with KRL installation, adds trust, validates, reloads, and checks
@@ -181,7 +252,7 @@ and it reports, for each configuration, the fingerprints of the CAs in its
 `TrustedUserCAKeys` file, its `RevokedKeys` list (KRL version and digest, a plain key
 list, or a missing file), each `HostCertificate` it presents with the signing CA, key
 ID, principals and validity (the CA signature is verified on the host), and
-`AuthorizedKeysFile`. `GET /api/v1/ssh/fleet` (`trstctl ssh fleet`) judges every
+`AuthorizedKeysFile`. `GET /api/v1/ssh/fleet` (`trstctl-cli ssh fleet`) judges every
 reporting host under `host_trust`, and **SSH access** shows it as **Hosts under this
 SSH CA**:
 
@@ -213,8 +284,9 @@ key is listed in `protocols.ssh_attested_principal_claims`
 `k8s_sat:sa` permits the verified Kubernetes service-account name to supply a
 login if that login is also approved. An empty claim-key list permits only an
 approved exact subject. Names such as a Kubernetes pod or a cloud instance name
-are never implicit login authority. The authenticated `certs:issue` caller is
-recorded as the issuer and must differ from the attested subject. This request
+are never implicit login authority. The authenticated caller, which needs
+`certs:attest` (`certs:issue` includes it), is recorded as the issuer and must
+differ from the attested subject. This request
 does not collect a second person's approval. It rejects unbound principals,
 supports OpenSSH `source-address` and `force-command` critical
 options, fails closed on attestation failure, defaults to a 15-minute TTL (capped by the
@@ -224,7 +296,7 @@ keys.
 
 Review the exact request first with
 `POST /api/v1/ssh/attested-user-certs/preview` or
-`trstctl ssh preview-attested-user`. The preview reads tenant trust, validates and
+`trstctl-cli ssh preview-attested-user`. The preview reads tenant trust, validates and
 normalizes the public key, authenticated issuer, principals, lifetime, source addresses, and
 forced command, then returns proof and key fingerprints, the isolated-signer action,
 and recovery instructions. It performs no proof verification, write, external call,
@@ -311,7 +383,7 @@ or a different credential.
 
 Preview/preflight only validates the plan; it makes no SSH connection and queues
 no job. Save it, then use the source's Run action, the existing
-`trstctl discovery plans preview`, `sources create`, `sources preflight`,
+`trstctl-cli discovery plans preview`, `sources create`, `sources preflight`,
 `runs start` and `runs get` commands, or the discovery source/run API.
 The immutable command and same-transaction outbox bind the exact source, relay,
 targets and reference names. Redemption needs that relay's authenticated live
@@ -341,6 +413,26 @@ even when the collection job successfully records that failure. Host-agent
 inventory continues through its existing signed report path.
 
 ## Use it
+
+When SSH is off, open **SSH access** and follow **Open setup guidance**.
+The same screen is under How machines request credentials → SSH CA → View setup.
+It checks this workspace and the running server before offering a change.
+
+- For a staged evaluation, review all seven protocols before confirming activation.
+  This opens ACME, EST, SCEP, CMP, SSH, TSA and SPIFFE together. Activation
+  needs `issuers:write` and survives a restart. If you need SSH alone, use the
+  individual server settings instead. A missing reply can mean the change
+  was recorded. Check setup again before retrying.
+- For a server managed at startup, review the workspace ID and enter approved
+  logins or host names. Copy the reviewed settings into the service environment.
+  Each supplied list replaces that setting. An omitted list preserves existing
+  configuration. Keep the previous settings and a separate recovery login.
+  Run `trstctl --check-config` in the same environment before restarting.
+  Restore the previous settings and restart if verification fails.
+- Select **Check SSH setup again**. Compare the public authority key with the
+  trusted fingerprint and check the revocation list version. A response alone
+  cannot prove issuance or host access. On an isolated test host, verify that
+  an approved certificate works and that a new connection fails after revocation.
 
 Stand up the SSH CA, distribute its public key to hosts via the agent, then issue
 short-lived user certificates. The CA's public key goes into a host's trust config like
@@ -383,27 +475,19 @@ A user certificate is then issued with an attestation-bound principal and a shor
 against the trusted CA without any stored key.
 
 ```sh
-trstctl ssh status
-trstctl ssh preview \
-  --type host \
-  --public-key "$(cat /etc/ssh/ssh_host_ed25519_key.pub)" \
-  --key-id edge-1.internal \
-  --principals edge-1.internal,edge-1 \
-  --ttl-seconds 86400
-trstctl ssh issue \
-  --type host \
-  --public-key "$(cat /etc/ssh/ssh_host_ed25519_key.pub)" \
-  --key-id edge-1.internal \
-  --principals edge-1.internal,edge-1 \
-  --ttl-seconds 86400
-trstctl ssh trust-rollout \
-  --hosts edge-1.internal \
-  --ca-fingerprint SHA256:... \
-  --reload-cmd 'systemctl reload sshd' \
-  --health-cmd 'ssh -o BatchMode=yes localhost true' \
-  --rollback-plan 'restore backup, reload sshd' \
-  --status health_passed \
-  --confirm
+trstctl-cli ssh status
+cat > host-cert.json <<JSON
+{"certificate_type": "host", "public_key": "$(cat /etc/ssh/ssh_host_ed25519_key.pub)",
+ "key_id": "edge-1.internal", "principals": ["edge-1.internal", "edge-1"], "ttl_seconds": 86400}
+JSON
+trstctl-cli ssh preview -f host-cert.json
+trstctl-cli ssh issue -f host-cert.json
+cat > trust-rollout.json <<'JSON'
+{"target_hosts": ["edge-1.internal"], "candidate_ca_fingerprint": "SHA256:...",
+ "reload_command": "systemctl reload sshd", "health_command": "ssh -o BatchMode=yes localhost true",
+ "rollback_plan": "restore backup, reload sshd", "status": "health_passed", "confirmed": true}
+JSON
+trstctl-cli ssh trust-rollout -f trust-rollout.json
 umask 077
 python3 - <<'PY'
 import base64, json, pathlib
@@ -421,10 +505,12 @@ request = {
 with pathlib.Path('ssh-attested-user.json').open('x') as out:
     json.dump(request, out)
 PY
-trstctl ssh preview-attested-user -f ssh-attested-user.json
-trstctl ssh issue-attested-user -f ssh-attested-user.json
-trstctl ssh revoke --serial 42 --reason 'revoked'
-trstctl ssh retire-host --host edge-1.internal --reason 'replaced'
+trstctl-cli ssh preview-attested-user -f ssh-attested-user.json
+trstctl-cli ssh issue-attested-user -f ssh-attested-user.json
+echo '{"serial": 42, "reason": "revoked"}' > revoke.json
+trstctl-cli ssh revoke -f revoke.json --force
+echo '{"host": "edge-1.internal", "reason": "replaced"}' > retire-host.json
+trstctl-cli ssh retire-host -f retire-host.json
 ```
 
 Run the attested example where the projected token and requester key are
@@ -432,6 +518,101 @@ available. The CLI refuses a group- or world-readable request file on Unix,
 and `-f` keeps the proof out of process arguments. The `approver` response
 field names the authenticated issuer; callers cannot name somebody else.
 Use a separate approval workflow if your policy requires two people.
+
+### A revocation list for a host that cannot reach the control plane
+
+The watcher (`--ssh-krl-watch`) needs a path from the host to the control plane's
+HTTPS address. A host in an isolated network does not have one, so carry the list
+to it instead. The list is public and carries its own digest, so the copy can
+travel on a jump host, a ticket attachment or removable media:
+
+1. On a machine that reaches the control plane, download the list and write down
+   its digest and version:
+
+   ```sh
+   curl -fsS --cacert "$TRSTCTL_CA_FILE" "$TRSTCTL_URL/ssh/krl" -o trstctl.krl
+   sha256sum trstctl.krl
+   ssh-keygen -Qlf trstctl.krl
+   ```
+
+2. Copy `trstctl.krl` to the host. On the host, apply it with the one-shot
+   operation, which pins the digest, checks sshd's effective `RevokedKeys` path,
+   keeps the old list and rolls back if the known-good login fails:
+
+   ```sh
+   trstctl-agent --ssh-krl-apply --ssh-krl-confirm \
+     --ssh-krl-file "$PWD/trstctl.krl" --ssh-krl-sha256 '<digest from step 1>' \
+     --ssh-krl-target /etc/ssh/revoked_keys --ssh-krl-sshd-config /etc/ssh/sshd_config \
+     --ssh-krl-rollback-dir /var/lib/trstctl/ssh-krl-rollback \
+     --ssh-krl-reload-cmd 'systemctl reload sshd' \
+     --ssh-krl-health-cmd '/usr/local/bin/check-known-good-ssh-login'
+   ```
+
+3. Repeat after every revocation that matters, and check the result from the
+   control plane's side with `trstctl-cli ssh krl receipts`. A host that cannot
+   report is listed as stale, which is the true state: its list may be old. Until
+   the list arrives, a revoked certificate still works on that host until its
+   short lifetime ends, so keep lifetimes for isolated hosts short.
+
+### A revocation list for a host without an agent
+
+A host that runs no agent can fetch the list on a timer. The job is a short shell script, its
+settings, a systemd service and a timer, and `trstctl-cli ssh krl host-job --out ./ssh-krl`
+writes them. It needs `curl`, `openssl` and the standard `od` and `dd` on the host. Each run
+fetches the list, then installs it only when
+
+- the key that signed it is one of the SSH CA keys you pinned on the host (the same public keys
+  `TrustedUserCAKeys` uses), and the signature matches the list;
+- its version is not older than the list in place; and
+- OpenSSH reads it.
+
+The new file replaces the old one in a single rename, so `sshd` never reads half a list. It
+is the list without the signature, which every version of OpenSSH reads.
+A list that fails a check is dropped, the file in place stays, and the job exits with an
+error that names the check. The script handles the ECDSA P-256 key the control plane
+creates for its SSH CA. It does not compare what two lists revoke: unlike the agent, it
+trusts the pinned key and the version order.
+
+1. Save the control plane's SSH CA public key on the host. `trstctl-cli ssh status` prints it
+   as `authority_key`; the settings expect it in `/etc/ssh/trstctl_user_ca.pub`. That file may
+   hold more than one key, and the job accepts a list signed by any ECDSA P-256 key of it, in
+   any order. Two keys in the file is the normal case while you change the CA: the old and the
+   new key stay there until every certificate of the old CA has expired.
+2. Write the files with `trstctl-cli ssh krl host-job --out ./ssh-krl`. Read `ssh-krl.conf` and
+   change the paths if sshd's `RevokedKeys` file or the CA certificate are elsewhere. When the
+   `RevokedKeys` file is outside `/etc/ssh`, change `ReadWritePaths` in the service too.
+3. Copy the folder to the host and run the commands that the program printed. The list is then
+   checked every minute.
+
+A host without an agent does not report back. Check what it holds with
+`ssh-keygen -Qlf /etc/ssh/revoked_keys`, and plan for a revoked certificate to work on it
+until its next check.
+
+### Clock skew and the start of a certificate
+
+A certificate trstctl signs starts one minute in the past. `ssh-keygen -L` shows
+`Valid: from` a minute before the time you issued it. The minute absorbs a host
+clock that runs slightly behind the control plane, so a certificate works at once
+instead of being refused as "not yet valid". A host whose clock is more than a
+minute behind still refuses a new certificate; fix that clock (time
+synchronization), not the certificate. The end time is the requested lifetime
+counted from the real issue time.
+
+### A locked account fails the health check
+
+The trust change and the revocation-list update each run a health command that
+logs in as a known account and rolls the change back if the login fails. sshd
+refuses every login, with a key as well, to an account whose password field in
+`/etc/shadow` starts with `!`. Some minimal images (Alpine, for example) create
+service accounts that way, so the health command fails and the change is rolled
+back with `Permission denied (publickey)` even though nothing is wrong with the
+certificate. Put a `*` there instead: password logins stay impossible, and sshd
+accepts keys and certificates again. Then run the trust change once more.
+
+```sh
+getent shadow probe | cut -d: -f2    # a value that starts with ! means locked
+usermod -p '*' probe
+```
 
 ## Pitfalls & limits
 
@@ -464,7 +645,7 @@ Use a separate approval workflow if your policy requires two people.
   digest and version read back from its `RevokedKeys` file and how its latest
   attempt ended, which the control plane checks against the agent's
   certificate before recording. `GET /api/v1/ssh/krl/receipts`
-  (`trstctl ssh krl receipts`) places each reporting host against the served
+  (`trstctl-cli ssh krl receipts`) places each reporting host against the served
   list as current, behind, refusing (with what the served list would drop),
   failing, or stale; **SSH access** shows the same view under **Revocation
   list on hosts**. Existing SSH sessions are not
@@ -481,7 +662,7 @@ Use a separate approval workflow if your policy requires two people.
   for any CA keeps one scoped to a single CA). The installed list stays in
   force and the refusal counts what the served list would drop. To move hosts
   to a restored or replacement control plane, adopt the list they hold there:
-  `POST /api/v1/ssh/krl/adoptions` (needs `ssh:krl.adopt`, held by `admin` and grantable in a custom role, because adopted revocations are permanent; `trstctl ssh krl adopt -f old.krl`; a predecessor serial range wider than 2^32 serials is refused) takes
+  `POST /api/v1/ssh/krl/adoptions` (needs `ssh:krl.adopt`, held by `admin` and grantable in a custom role, because adopted revocations are permanent; `trstctl-cli ssh krl adopt -f old.krl`; a predecessor serial range wider than 2^32 serials is refused) takes
   the predecessor's binary KRL as served or as a host installed it, records
   every revocation it holds (serials and serial ranges, key IDs, revoked keys
   and key hashes; a revocation the predecessor scoped to one CA stays under
@@ -499,7 +680,7 @@ Use a separate approval workflow if your policy requires two people.
   request (`POST /api/v1/approval-requests/{id}/approvals`, or the Approvals
   page; the requester cannot approve their own), and the requester sends the
   same list again with `approval_request_id=<id>`
-  (`trstctl ssh krl adopt -f old.krl --approval-request-id <id>`). The
+  (`trstctl-cli ssh krl adopt -f old.krl --approval-request-id <id>`). The
   approval covers that exact list, is used once, and lapses after 24 hours.
   A tenant with one admin has no second person, so that operator adopts alone
   by repeating the list's SHA-256: `confirm_sha256=<sha256 of old.krl>`. The
@@ -519,15 +700,15 @@ Use a separate approval workflow if your policy requires two people.
      `TRSTCTL_PROTOCOLS_SSH_KRL_RESET_KEYS_FILE`). The file holds one or more
      ECDSA P-256 or P-384 `PUBLIC KEY` blocks. A host with no pinned key
      accepts no reset, ever; a control plane with none records none.
-  2. `trstctl ssh krl adoptions` lists what was adopted;
-     `trstctl ssh krl adoption <id>` (the id is the adopted file's SHA-256)
+  2. `trstctl-cli ssh krl adoptions` lists what was adopted;
+     `trstctl-cli ssh krl adoption <id>` (the id is the adopted file's SHA-256)
      returns its release list, an OpenSSH KRL holding exactly what that
      adoption added, and its `release_sha256`. Read it with
      `ssh-keygen -Q -l -f` before signing.
   3. Offline: `trstctl-agent --ssh-krl-reset-sign <release_sha256> --ssh-krl-reset-key reset.key --ssh-krl-tenant <tenant id>`
      prints the reset. It names the tenant and that one release list and
      lapses after `--ssh-krl-reset-lifetime` (default 30 days, at most 90).
-  4. `trstctl ssh krl reset <id> -f reset.json` (body `{"reset": "<base64>"}`;
+  4. `trstctl-cli ssh krl reset <id> -f reset.json` (body `{"reset": "<base64>"}`;
      `POST /api/v1/ssh/krl/adoptions/{id}/reset`) needs `ssh:krl.reset`, which
      only `admin` holds and no custom role can grant. The control plane checks
      the signature against its pinned keys, records `ssh.krl.adoption.reset`,
@@ -552,9 +733,9 @@ Use a separate approval workflow if your policy requires two people.
   `POST /api/v1/ssh/attested-user-certs`,
   `POST /api/v1/ssh/certificates/revoke`, `POST /api/v1/ssh/krl/adoptions`,
   `GET /api/v1/ssh/krl/adoptions`, `GET /api/v1/ssh/krl/adoptions/{id}`,
-  `POST /api/v1/ssh/krl/adoptions/{id}/reset`, `GET /ssh/krl/resets` (public),
+  `POST /api/v1/ssh/krl/adoptions/{id}/reset`, `GET /ssh/krl`, `GET /ssh/krl/signed` and `GET /ssh/krl/resets` (public),
   `GET /api/v1/ssh/krl/receipts`, `POST /api/v1/ssh/hosts/retire`;
-  `trstctl ssh preview|issue|status|trust-rollout|preview-attested-user|issue-attested-user|revoke|krl adopt|krl adoptions|krl adoption|krl reset|krl receipts|retire-host`.
+  `trstctl-cli ssh preview|issue|status|trust-rollout|preview-attested-user|issue-attested-user|revoke|krl adopt|krl adoptions|krl adoption|krl reset|krl receipts|retire-host`.
 - **Agent config:** `SSHDConfigPath`, `TrustedUserCAKeysPath`,
   `AllowUnconfirmedRemoval` (default false).
 - **Attested issuance:** `AttestedUserCertIssuer.Issue` (method+payload → cert).

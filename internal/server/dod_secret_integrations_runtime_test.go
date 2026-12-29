@@ -946,7 +946,7 @@ func dodSecretIntegrationToken(t *testing.T, st *store.Store) string {
 		t.Fatal(err)
 	}
 	if _, err := st.CreateAPIToken(context.Background(), store.APITokenRecord{
-		TenantID: dodSecretIntegrationTenant, TokenHash: hash, Subject: "dod-secret-integrations",
+		TenantID: dodSecretIntegrationTenant, TokenHash: hash, Subject: "dod-secret-integrations", MintedBy: "dod-secret-integrations",
 		Scopes: []string{string(authz.SecretsRead), string(authz.SecretsWrite)},
 	}); err != nil {
 		secret.Wipe(raw)
@@ -1470,8 +1470,9 @@ func dodCreateSyncSource(t *testing.T, srv *Server, token, name string, value []
 func dodProveSecretSync(t *testing.T, entryID string, external *proof.ExternalSubstrate, srv *Server, token string, target dodSecretIntegrationTarget, sourceValue []byte) {
 	t.Helper()
 	remoteKey := "DOD_" + strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(target.entryID))
-	if target.kind == "kubernetes" {
-		// N0107: a Kubernetes remote key is a Secret name, a DNS-1123 subdomain.
+	if target.kind == "kubernetes" || target.kind == "azure" {
+		// N0107: a Kubernetes remote key is a Secret name, a DNS-1123 subdomain. A Key
+		// Vault name has letters, digits and hyphens.
 		remoteKey = "dod-" + strings.ReplaceAll(strings.ReplaceAll(target.entryID, ".", "-"), "_", "-")
 	}
 	body, _ := json.Marshal(map[string]string{"name": "dod/sync/source", "target": target.id, "remote_key": remoteKey})

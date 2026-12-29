@@ -55,27 +55,27 @@ coverage ledger applies to assets, applied to weaknesses.
 
 | CWE | Waived sites | Register section |
 |---|---|---|
-| CWE-22 | 1146 | [cwe-register.md](cwe-register.md) |
-| CWE-798 | 989 | [cwe-register.md](cwe-register.md) |
-| CWE-190 | 655 | [cwe-register.md](cwe-register.md) |
-| CWE-78 | 558 | [cwe-register.md](cwe-register.md) |
-| CWE-276 | 313 | [cwe-register.md](cwe-register.md) |
-| CWE-? | 104 | [cwe-register.md](cwe-register.md) |
-| CWE-200 | 75 | [cwe-register.md](cwe-register.md) |
-| CWE-1004 | 58 | [cwe-register.md](cwe-register.md) |
-| CWE-918 | 58 | [cwe-register.md](cwe-register.md) |
-| CWE-79 | 45 | [cwe-register.md](cwe-register.md) |
+| CWE-22 | 1377 | [cwe-register.md](cwe-register.md) |
+| CWE-798 | 1070 | [cwe-register.md](cwe-register.md) |
+| CWE-190 | 740 | [cwe-register.md](cwe-register.md) |
+| CWE-78 | 619 | [cwe-register.md](cwe-register.md) |
+| CWE-276 | 360 | [cwe-register.md](cwe-register.md) |
+| CWE-? | 110 | [cwe-register.md](cwe-register.md) |
+| CWE-918 | 95 | [cwe-register.md](cwe-register.md) |
+| CWE-200 | 77 | [cwe-register.md](cwe-register.md) |
+| CWE-1004 | 61 | [cwe-register.md](cwe-register.md) |
+| CWE-79 | 49 | [cwe-register.md](cwe-register.md) |
+| CWE-338 | 48 | [cwe-register.md](cwe-register.md) |
 | CWE-328 | 42 | [cwe-register.md](cwe-register.md) |
-| CWE-338 | 38 | [cwe-register.md](cwe-register.md) |
-| CWE-367 | 25 | [cwe-register.md](cwe-register.md) |
-| CWE-400 | 25 | [cwe-register.md](cwe-register.md) |
+| CWE-367 | 34 | [cwe-register.md](cwe-register.md) |
+| CWE-400 | 27 | [cwe-register.md](cwe-register.md) |
 | CWE-88 | 15 | [cwe-register.md](cwe-register.md) |
-| CWE-295 | 9 | [cwe-register.md](cwe-register.md) |
-| CWE-118 | 7 | [cwe-register.md](cwe-register.md) |
-| CWE-601 | 7 | [cwe-register.md](cwe-register.md) |
-| CWE-326 | 5 | [cwe-register.md](cwe-register.md) |
-| CWE-664 | 3 | [cwe-register.md](cwe-register.md) |
-| CWE-502 | 1 | [cwe-register.md](cwe-register.md) |
+| CWE-295 | 10 | [cwe-register.md](cwe-register.md) |
+| CWE-601 | 9 | [cwe-register.md](cwe-register.md) |
+| CWE-118 | 8 | [cwe-register.md](cwe-register.md) |
+| CWE-326 | 6 | [cwe-register.md](cwe-register.md) |
+| CWE-664 | 4 | [cwe-register.md](cwe-register.md) |
+| CWE-502 | 3 | [cwe-register.md](cwe-register.md) |
 
 Every waived site carries its reason inline in source and in the register;
 the dominant classes are test fixtures and operator-configured paths, which

@@ -271,8 +271,9 @@ func eventProtectionInterruptedStartup(t *testing.T, mode string) {
 	digest := crypto.SHA256Hex(before.Bytes())
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := srv.Shutdown(canceled); err == nil {
-		t.Fatal("canceled shutdown unexpectedly drained incomplete work")
+	// A stop with no time left delivers nothing more: the work waits for the next start.
+	if err := srv.Shutdown(canceled); err != nil {
+		t.Fatalf("a stop with no time left: %v", err)
 	}
 	stopped = true
 	if err := runtime.Close(); err != nil {

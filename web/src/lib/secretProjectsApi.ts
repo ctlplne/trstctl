@@ -15,8 +15,9 @@ import type {
 // A235: the secrets workspace. A project groups an application's secrets by
 // environment over the same native store; a restricted environment is open
 // only to the members granted it. Reads list names, owners and versions —
-// never values. Managing projects needs access:write; members change under
-// access:write or by the project's admin holding secrets:write (A235-L1).
+// never values. Managing projects needs access:write; members change only by
+// the project's admin holding secrets:write, or by a tenant administrator for
+// a project without an admin, with a reason (A235-L1).
 
 export const listSecretProjects = () => req<SecretProjectList>("/api/v1/secrets/projects");
 
@@ -51,8 +52,11 @@ export const explainSecretProjectMemberAccess = (project: string, subject: strin
     `/api/v1/secrets/projects/${encodeURIComponent(project)}/members/${encodeURIComponent(subject)}/access?secret=${encodeURIComponent(secret)}&action=${action}`,
   );
 
-export const deleteSecretProjectMember = (project: string, subject: string) =>
-  mutate<SecretProject>("DELETE", `/api/v1/secrets/projects/${encodeURIComponent(project)}/members/${encodeURIComponent(subject)}`);
+export const deleteSecretProjectMember = (project: string, subject: string, reason?: string) =>
+  mutate<SecretProject>(
+    "DELETE",
+    `/api/v1/secrets/projects/${encodeURIComponent(project)}/members/${encodeURIComponent(subject)}${reason ? `?reason=${encodeURIComponent(reason)}` : ""}`,
+  );
 
 // A236: promotion and restore apply a reviewed plan by its digest as one
 // batch of new versions. Their previews are read-only POSTs (api.ts).

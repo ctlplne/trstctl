@@ -29,8 +29,7 @@ const identityTerminalColumns = `tenant_id::text,identity_id::text,event_id::tex
 	event_type,event_time,event_schema_version,event_payload,payload_sha256,
 	request_binding,target_state,status,projected_sequence`
 
-func scanIdentityTerminalCommand(row pgx.Row) (IdentityTerminalCommand, error) {
-	var command IdentityTerminalCommand
+func scanIdentityTerminalCommand(row pgx.Row) (command IdentityTerminalCommand, failed error) {
 	var payload []byte
 	var digest *string
 	var sequence *int64
@@ -40,6 +39,7 @@ func scanIdentityTerminalCommand(row pgx.Row) (IdentityTerminalCommand, error) {
 		&command.Status, &sequence); err != nil {
 		return command, err
 	}
+	defer func() { failed = Contradiction(failed) }()
 	command.Event.Data = payload
 	switch command.Status {
 	case "pending":
@@ -145,11 +145,18 @@ func (s *Store) ClaimIdentityTerminalCommand(ctx context.Context, candidate Iden
 	return canonical, err
 }
 
+const identityTerminalStateSQL = `SELECT target_state,status FROM identity_terminal_commands
+			WHERE tenant_id=$1 AND identity_id=$2`
+
+// IdentityTerminalStateRead is the question that IdentityTerminalState asks (WithUpcomingReads).
+func IdentityTerminalStateRead(tenantID, identityID string) TenantRead {
+	return TenantRead{sql: identityTerminalStateSQL, args: []any{tenantID, identityID}}
+}
+
 // IdentityTerminalState is a bounded, tenant-scoped admission read. A pending
 // command is already authoritative even if the projected identity is stale.
 func (s *Store) IdentityTerminalState(ctx context.Context, tenantID, identityID string) (state string, pending bool, found bool, err error) {
-	err = s.tenantQueryRow(ctx, tenantID, `SELECT target_state,status FROM identity_terminal_commands
-			WHERE tenant_id=$1 AND identity_id=$2`, []any{tenantID, identityID}, func(row pgx.Row) error {
+	err = s.tenantQueryRow(ctx, tenantID, identityTerminalStateSQL, []any{tenantID, identityID}, func(row pgx.Row) error {
 		var status string
 		readErr := row.Scan(&state, &status)
 		if errors.Is(readErr, pgx.ErrNoRows) {
@@ -224,7 +231,7 @@ func (s *Store) CompleteIdentityTerminalCommandTx(ctx context.Context, tx pgx.Tx
 	}
 	if command.Status == "completed" {
 		if command.Event.Sequence != event.Sequence {
-			return errors.New("store: terminal receipt sequence drifted")
+			return Contradiction(errors.New("store: terminal receipt sequence drifted"))
 		}
 		return nil
 	}

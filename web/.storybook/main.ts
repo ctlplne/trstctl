@@ -1,8 +1,6 @@
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { StorybookConfig } from "@storybook/react-vite";
-
-const configDir = path.dirname(fileURLToPath(import.meta.url));
+import { consoleAliases, consoleEdition, paidSourceRoot, resolvePaidDependencies, scanPaidStyles } from "../edition.mjs";
 
 /** S-C8: the component workbench. Stories live beside their components
  * (src/[**]/*.stories.tsx) and render against the real tokens — preview.ts
@@ -10,15 +8,13 @@ const configDir = path.dirname(fileURLToPath(import.meta.url));
  * runs axe on every story. `npm run storybook` to develop,
  * `npm run storybook:build` for the static workbench. */
 const config: StorybookConfig = {
-  stories: ["../src/**/*.stories.tsx"],
+  stories: ["../src/**/*.stories.tsx", ...(consoleEdition() === "official" ? [path.join(paidSourceRoot, "**/*.stories.tsx")] : [])],
   addons: ["@storybook/addon-a11y"],
   framework: { name: "@storybook/react-vite", options: {} },
   viteFinal: (viteConfig) => {
     viteConfig.resolve = viteConfig.resolve ?? {};
-    viteConfig.resolve.alias = {
-      ...(viteConfig.resolve.alias ?? {}),
-      "@": path.resolve(configDir, "../src"),
-    };
+    viteConfig.resolve.alias = { ...(viteConfig.resolve.alias ?? {}), ...consoleAliases() };
+    viteConfig.plugins = [...(viteConfig.plugins ?? []), resolvePaidDependencies(), scanPaidStyles()];
     return viteConfig;
   },
 };

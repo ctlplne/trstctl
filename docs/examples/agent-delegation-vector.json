@@ -1,0 +1,107 @@
+{
+  "comment": "Made by go test ./internal/agentid/receiver -run TestTheGuidesTestVector -update-vector. Check the cases at the time now + seconds_later. Its lifetime is ten years so that it can be tried at any time; a real agent credential lives for less than an hour. Every key behind it was thrown away.",
+  "tenant_id": "11111111-1111-1111-1111-111111111111",
+  "now": 1798481150,
+  "credential_der": "MIIC0DCCAnegAwIBAgIQb4oG7udql9VrqHTIZQ15qDAKBggqhkjOPQQDAjAjMSEwHwYDVQQDExhFeGFtcGxlIGFnZW50IGlzc3VpbmcgQ0EwHhcNMjYxMjI4MTgwMDUxWhcNMzYxMjI1MTgwNTUxWjAbMRkwFwYDVQQDExBhZ2VudDpyZWNvbmNpbGVyMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEj6/kSynyy4mN+3HJSRfFnQFGMrjuPqO/Z5w1NjOEeWdAhtfXXq4DlvDsg7LX02sZzIeov/sJ0T6hL6MfBKajNKOCAZMwggGPMA4GA1UdDwEB/wQEAwIFoDAdBgNVHSUEFjAUBggrBgEFBQcDAQYIKwYBBQUHAwIwDAYDVR0TAQH/BAIwADAdBgNVHQ4EFgQULza9lREbCGlwclAyTKhWOpjs9VowHwYDVR0jBBgwFoAUZtvyEU5SLQatul9ryUhAUCIBANkwggEOBgorBgEEAYPMCAQBBIH/BIH8eyJjaGFpbl9oZWFkX2RpZ2VzdCI6IktqSHQrbG5HRmdPQUw1TFlrZ2gvMVlxekdYcHU2ZW5pS1M0MXdNbW9PNlE9IiwiZGVzaWduYXRlZF9jbGFzcyI6ImFnZW50LXdvcmtlciIsInZlcmlmaWVkX2hlYWRfc2NvcGVzIjpbImludm9pY2VzLnJlYWQiXSwidmVyaWZpZWRfaGVhZF90b29scyI6WyJzZWFyY2giXSwidmVyaWZpZWRfaGVhZF9hdXRob3JpdHlfY2xhc3NlcyI6WyJhZ2VudC13b3JrZXIiXSwiY29tcGFyYXRvcl92ZXJzaW9uIjoiMSJ9MAoGCCqGSM49BAMCA0cAMEQCIBNVQpD+lIHUPsRzooiGXJ+sV72LhiyilU5txhXTu1k3AiBzMUPjsKbgQR2DLfykz3IFldgkunwvdXmTnPlM45Spig==",
+  "issuing_ca_der": "MIIBijCCATCgAwIBAgIRALpPO3kTl8OYQwJX9fMTTtAwCgYIKoZIzj0EAwIwIzEhMB8GA1UEAxMYRXhhbXBsZSBhZ2VudCBpc3N1aW5nIENBMB4XDTI2MTIyODE4MDA1MFoXDTQ2MTIyMzE4MDU1MFowIzEhMB8GA1UEAxMYRXhhbXBsZSBhZ2VudCBpc3N1aW5nIENBMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAET6Yvsv74zJu5si7NtwnSggT9uqTo3Y1Uoii0UGkHw971WQzhbV4oSdKQn3WIok2WUfWHXJhlpT/3xxxFbNx8ZKNFMEMwDgYDVR0PAQH/BAQDAgGGMBIGA1UdEwEB/wQIMAYBAf8CAQAwHQYDVR0OBBYEFGbb8hFOUi0Grbpfa8lIQFAiAQDZMAoGCCqGSM49BAMCA0gAMEUCIQDhH1yGP7riOAv3jb8uuk5TT3F8iFTP/IqNTWltBq3AewIgEC6FYSEI+uHy76js8vf4QicBLgNV/XZ6okoelqvs34Y=",
+  "root_public_keys": [
+    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAES9Mss5b1JK/hathUNTRzy2/+OI+H3pVBvJ+At4HULt5d0IoDmNfKlld9tfzaXDgXHpGmw4HFq9oK+Pi/I4q6/g=="
+  ],
+  "chain_records": [
+    "eyJyZWNvcmQiOnsidGVuYW50X2lkIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwiZGVsZWdhdG9yX2lkIjoicGVyc29uOm1hcmlhIiwiZGVsZWdhdG9yX2tleSI6eyJpZCI6Im1hcmlhLWtleSIsImFsZ29yaXRobSI6IkVDRFNBLVAyNTYifSwiZGVsZWdhdGVfaWQiOiJhZ2VudDpwbGFubmVyIiwiZGVsZWdhdGVfa2V5X3RodW1icHJpbnQiOiI5VDg0eFNwR09VWkR4NkdSbUVWNU9ycFRjS3ljdlkxdlB0OFREdG9DV2VvPSIsImF1dGhvcml0eSI6eyJzY29wZXMiOlsiaW52b2ljZXMuYXBwcm92ZSIsImludm9pY2VzLnJlYWQiXSwidG9vbHMiOlsic2VhcmNoIl0sInJlc291cmNlcyI6W3sia2luZCI6ImF1ZGllbmNlIiwidmFsdWUiOiJ0b29sLXNlcnZlciJ9LHsia2luZCI6ImF1ZGllbmNlIiwidmFsdWUiOiJiaWxsaW5nIn1dLCJhdXRob3JpdHlfY2xhc3NlcyI6WyJhZ2VudC13b3JrZXIiXSwic3BlbmQiOnsiYW1vdW50IjowLCJjdXJyZW5jeSI6InVzZCJ9LCJyYXRlIjp7ImxpbWl0IjoxMCwicGVyIjoibWludXRlIn0sImRlcHRoIjoyLCJ2YWxpZGl0eSI6eyJub3RfYmVmb3JlIjoxNzk4NDgxMDkwLCJub3RfYWZ0ZXIiOjIxMTQxMDAzNTB9fSwiZGVwdGhfcmVtYWluaW5nIjoyLCJ2YWxpZGl0eSI6eyJub3RfYmVmb3JlIjoxNzk4NDgxMDkwLCJub3RfYWZ0ZXIiOjIxMTQxMDAzNTB9LCJyb290X2FuY2hvciI6dHJ1ZSwic2lnbmF0dXJlIjoiTUVRQ0lIVC9zSkVnRk5iWHhBenBZejJWOS9TTGg5WWtnTzlDc2NYUEZUN25rZGhWQWlBNzEzZDMvQkhtdFF4SzJKUXpweFdkbjZsZmp0a0htWU4xU0p4QXZXSXZMQT09In0sImRlbGVnYXRvcl9wdWJsaWNfZGVyIjoiTUZrd0V3WUhLb1pJemowQ0FRWUlLb1pJemowREFRY0RRZ0FFUzlNc3M1YjFKSy9oYXRoVU5UUnp5Mi8rT0krSDNwVkJ2SitBdDRIVUx0NWQwSW9EbU5mS2xsZDl0ZnphWERnWEhwR213NEhGcTlvSytQaS9JNHE2L2c9PSJ9",
+    "eyJyZWNvcmQiOnsidGVuYW50X2lkIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwiZGVsZWdhdG9yX2lkIjoiYWdlbnQ6cGxhbm5lciIsImRlbGVnYXRvcl9rZXkiOnsiaWQiOiJwbGFubmVyLWtleSIsImFsZ29yaXRobSI6IkVDRFNBLVAyNTYifSwiZGVsZWdhdGVfaWQiOiJhZ2VudDpyZWNvbmNpbGVyIiwiZGVsZWdhdGVfa2V5X3RodW1icHJpbnQiOiJ4U2E2OHBzUmEwR2cyclIyR3VISzU3SFNqSVhtOTZ3QnEwN3ZIUnMrL2lZPSIsImF1dGhvcml0eSI6eyJzY29wZXMiOlsiaW52b2ljZXMucmVhZCJdLCJ0b29scyI6WyJzZWFyY2giXSwicmVzb3VyY2VzIjpbeyJraW5kIjoiYXVkaWVuY2UiLCJ2YWx1ZSI6InRvb2wtc2VydmVyIn1dLCJhdXRob3JpdHlfY2xhc3NlcyI6WyJhZ2VudC13b3JrZXIiXSwic3BlbmQiOnsiYW1vdW50IjowLCJjdXJyZW5jeSI6InVzZCJ9LCJyYXRlIjp7ImxpbWl0IjoxMCwicGVyIjoibWludXRlIn0sImRlcHRoIjoxLCJ2YWxpZGl0eSI6eyJub3RfYmVmb3JlIjoxNzk4NDgxMDkwLCJub3RfYWZ0ZXIiOjIxMTQxMDAzNTB9fSwiZGVwdGhfcmVtYWluaW5nIjoxLCJ2YWxpZGl0eSI6eyJub3RfYmVmb3JlIjoxNzk4NDgxMDkwLCJub3RfYWZ0ZXIiOjIxMTQxMDAzNTB9LCJwYXJlbnRfZGlnZXN0IjoiZi9zQk5xM1AxeTNOVk9uVDczSXNXTno3MlpGdTBJV2d4cVBMc201L1djZz0iLCJzaWduYXR1cmUiOiJNRVFDSUZFUDBGQ24xcmUzWWk3bk5BZXNVeURtZzRJV0xyV0ZsNnJZM2pKblZpRDhBaUFxOEFseVN4OWY4UWVna0VRWTNRM2V4SzNyMGtjeDRWWS9Lbyt5N21hMS93PT0ifSwiZGVsZWdhdG9yX3B1YmxpY19kZXIiOiJNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVFRkpUNytTSFBJTHoyZGtGSTBjL0JERWpuTlVZSThnZnJkekY2SUljWE5YdTA1OW9oNFdCSW4vL3hkMVVucXc4RktqMVRkendwTUFiUFBZWGZlUmlYUT09In0="
+  ],
+  "status": "active",
+  "status_credential_sha256": "7c2e5e7dacca6da7dd790f4374168240e35181801df8f29bcaa873f59af75f4c",
+  "cases": [
+    {
+      "name": "within the limits",
+      "scope": "invoices.read",
+      "tool": "search",
+      "audience": "tool-server",
+      "caller": "agent:reconciler",
+      "allowed": true,
+      "behind_the_call": [
+        "person:maria",
+        "agent:planner",
+        "agent:reconciler"
+      ]
+    },
+    {
+      "name": "a scope the last link does not hold",
+      "scope": "invoices.approve",
+      "audience": "tool-server",
+      "allowed": false,
+      "reason_contains": "not delegated"
+    },
+    {
+      "name": "a tool that is not delegated",
+      "tool": "shell",
+      "audience": "tool-server",
+      "allowed": false,
+      "reason_contains": "not delegated"
+    },
+    {
+      "name": "another service",
+      "scope": "invoices.read",
+      "audience": "billing",
+      "allowed": false,
+      "reason_contains": "not for this service"
+    },
+    {
+      "name": "a service that gives no name",
+      "scope": "invoices.read",
+      "allowed": false,
+      "reason_contains": "not for this service"
+    },
+    {
+      "name": "another caller",
+      "scope": "invoices.read",
+      "audience": "tool-server",
+      "caller": "agent:planner",
+      "allowed": false,
+      "reason_contains": "not to the connected agent"
+    },
+    {
+      "name": "after the end",
+      "scope": "invoices.read",
+      "audience": "tool-server",
+      "seconds_later": 346896000,
+      "allowed": false,
+      "reason_contains": "ended"
+    },
+    {
+      "name": "withdrawn",
+      "scope": "invoices.read",
+      "audience": "tool-server",
+      "status": "revoked",
+      "allowed": false,
+      "reason_contains": "revoked"
+    },
+    {
+      "name": "a link that leaves the audience out",
+      "credential_der": "MIIC0jCCAnegAwIBAgIQK5QhPEQgvkk6JWAmULVotzAKBggqhkjOPQQDAjAjMSEwHwYDVQQDExhFeGFtcGxlIGFnZW50IGlzc3VpbmcgQ0EwHhcNMjYxMjI4MTgwMDUxWhcNMzYxMjI1MTgwNTUxWjAbMRkwFwYDVQQDExBhZ2VudDpyZWNvbmNpbGVyMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEj6/kSynyy4mN+3HJSRfFnQFGMrjuPqO/Z5w1NjOEeWdAhtfXXq4DlvDsg7LX02sZzIeov/sJ0T6hL6MfBKajNKOCAZMwggGPMA4GA1UdDwEB/wQEAwIFoDAdBgNVHSUEFjAUBggrBgEFBQcDAQYIKwYBBQUHAwIwDAYDVR0TAQH/BAIwADAdBgNVHQ4EFgQULza9lREbCGlwclAyTKhWOpjs9VowHwYDVR0jBBgwFoAUZtvyEU5SLQatul9ryUhAUCIBANkwggEOBgorBgEEAYPMCAQBBIH/BIH8eyJjaGFpbl9oZWFkX2RpZ2VzdCI6IjRyZ3BncTNBbGt5V1pSUHZhSngzNnpQUGJkQk5yeE03c21Gam9TSGtaWm89IiwiZGVzaWduYXRlZF9jbGFzcyI6ImFnZW50LXdvcmtlciIsInZlcmlmaWVkX2hlYWRfc2NvcGVzIjpbImludm9pY2VzLnJlYWQiXSwidmVyaWZpZWRfaGVhZF90b29scyI6WyJzZWFyY2giXSwidmVyaWZpZWRfaGVhZF9hdXRob3JpdHlfY2xhc3NlcyI6WyJhZ2VudC13b3JrZXIiXSwiY29tcGFyYXRvcl92ZXJzaW9uIjoiMSJ9MAoGCCqGSM49BAMCA0kAMEYCIQCj1IC4FYdyRpifogs7iKBhTxSlAqmbsVXF70j9LXyEbAIhAItIbgFGLoWXUc7GEVnTopwrSCGI1QQNVkY78P66G4JC",
+      "chain_records": [
+        "eyJyZWNvcmQiOnsidGVuYW50X2lkIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwiZGVsZWdhdG9yX2lkIjoicGVyc29uOm1hcmlhIiwiZGVsZWdhdG9yX2tleSI6eyJpZCI6Im1hcmlhLWtleSIsImFsZ29yaXRobSI6IkVDRFNBLVAyNTYifSwiZGVsZWdhdGVfaWQiOiJhZ2VudDpwbGFubmVyIiwiZGVsZWdhdGVfa2V5X3RodW1icHJpbnQiOiI5VDg0eFNwR09VWkR4NkdSbUVWNU9ycFRjS3ljdlkxdlB0OFREdG9DV2VvPSIsImF1dGhvcml0eSI6eyJzY29wZXMiOlsiaW52b2ljZXMuYXBwcm92ZSIsImludm9pY2VzLnJlYWQiXSwidG9vbHMiOlsic2VhcmNoIl0sInJlc291cmNlcyI6W3sia2luZCI6ImF1ZGllbmNlIiwidmFsdWUiOiJ0b29sLXNlcnZlciJ9LHsia2luZCI6ImF1ZGllbmNlIiwidmFsdWUiOiJiaWxsaW5nIn1dLCJhdXRob3JpdHlfY2xhc3NlcyI6WyJhZ2VudC13b3JrZXIiXSwic3BlbmQiOnsiYW1vdW50IjowLCJjdXJyZW5jeSI6InVzZCJ9LCJyYXRlIjp7ImxpbWl0IjoxMCwicGVyIjoibWludXRlIn0sImRlcHRoIjoyLCJ2YWxpZGl0eSI6eyJub3RfYmVmb3JlIjoxNzk4NDgxMDkwLCJub3RfYWZ0ZXIiOjIxMTQxMDAzNTB9fSwiZGVwdGhfcmVtYWluaW5nIjoyLCJ2YWxpZGl0eSI6eyJub3RfYmVmb3JlIjoxNzk4NDgxMDkwLCJub3RfYWZ0ZXIiOjIxMTQxMDAzNTB9LCJyb290X2FuY2hvciI6dHJ1ZSwic2lnbmF0dXJlIjoiTUVRQ0lIVC9zSkVnRk5iWHhBenBZejJWOS9TTGg5WWtnTzlDc2NYUEZUN25rZGhWQWlBNzEzZDMvQkhtdFF4SzJKUXpweFdkbjZsZmp0a0htWU4xU0p4QXZXSXZMQT09In0sImRlbGVnYXRvcl9wdWJsaWNfZGVyIjoiTUZrd0V3WUhLb1pJemowQ0FRWUlLb1pJemowREFRY0RRZ0FFUzlNc3M1YjFKSy9oYXRoVU5UUnp5Mi8rT0krSDNwVkJ2SitBdDRIVUx0NWQwSW9EbU5mS2xsZDl0ZnphWERnWEhwR213NEhGcTlvSytQaS9JNHE2L2c9PSJ9",
+        "eyJyZWNvcmQiOnsidGVuYW50X2lkIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwiZGVsZWdhdG9yX2lkIjoiYWdlbnQ6cGxhbm5lciIsImRlbGVnYXRvcl9rZXkiOnsiaWQiOiJwbGFubmVyLWtleSIsImFsZ29yaXRobSI6IkVDRFNBLVAyNTYifSwiZGVsZWdhdGVfaWQiOiJhZ2VudDpyZWNvbmNpbGVyIiwiZGVsZWdhdGVfa2V5X3RodW1icHJpbnQiOiJ4U2E2OHBzUmEwR2cyclIyR3VISzU3SFNqSVhtOTZ3QnEwN3ZIUnMrL2lZPSIsImF1dGhvcml0eSI6eyJzY29wZXMiOlsiaW52b2ljZXMucmVhZCJdLCJ0b29scyI6WyJzZWFyY2giXSwiYXV0aG9yaXR5X2NsYXNzZXMiOlsiYWdlbnQtd29ya2VyIl0sInNwZW5kIjp7ImFtb3VudCI6MCwiY3VycmVuY3kiOiJ1c2QifSwicmF0ZSI6eyJsaW1pdCI6MTAsInBlciI6Im1pbnV0ZSJ9LCJkZXB0aCI6MSwidmFsaWRpdHkiOnsibm90X2JlZm9yZSI6MTc5ODQ4MTA5MCwibm90X2FmdGVyIjoyMTE0MTAwMzUwfX0sImRlcHRoX3JlbWFpbmluZyI6MSwidmFsaWRpdHkiOnsibm90X2JlZm9yZSI6MTc5ODQ4MTA5MCwibm90X2FmdGVyIjoyMTE0MTAwMzUwfSwicGFyZW50X2RpZ2VzdCI6ImYvc0JOcTNQMXkzTlZPblQ3M0lzV056NzJaRnUwSVdneHFQTHNtNS9XY2c9Iiwic2lnbmF0dXJlIjoiTUVVQ0lRQ3lNSjN2SmpPOG1zUkUvMmVDdk9yYlh0RnJGRVQrcHlDeUJCazJCMlJNcndJZ2UrOTlxQk81SFp6c1ZsUUxROTFuTThKK09oTUpmaUhldERXWnBNc2VWTmM9In0sImRlbGVnYXRvcl9wdWJsaWNfZGVyIjoiTUZrd0V3WUhLb1pJemowQ0FRWUlLb1pJemowREFRY0RRZ0FFRUZKVDcrU0hQSUx6MmRrRkkwYy9CREVqbk5VWUk4Z2ZyZHpGNklJY1hOWHUwNTlvaDRXQkluLy94ZDFVbnF3OEZLajFUZHp3cE1BYlBQWVhmZVJpWFE9PSJ9"
+      ],
+      "status_credential_sha256": "16bdd0b7f3fc7b17470114ee9d6421d0df853c2c7a36824a673c744e8276e68d",
+      "scope": "invoices.read",
+      "audience": "tool-server",
+      "allowed": false,
+      "reason_contains": "leaves out the audience"
+    },
+    {
+      "name": "a link that leaves the audience out, at a service that gives no name",
+      "credential_der": "MIIC0jCCAnegAwIBAgIQK5QhPEQgvkk6JWAmULVotzAKBggqhkjOPQQDAjAjMSEwHwYDVQQDExhFeGFtcGxlIGFnZW50IGlzc3VpbmcgQ0EwHhcNMjYxMjI4MTgwMDUxWhcNMzYxMjI1MTgwNTUxWjAbMRkwFwYDVQQDExBhZ2VudDpyZWNvbmNpbGVyMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEj6/kSynyy4mN+3HJSRfFnQFGMrjuPqO/Z5w1NjOEeWdAhtfXXq4DlvDsg7LX02sZzIeov/sJ0T6hL6MfBKajNKOCAZMwggGPMA4GA1UdDwEB/wQEAwIFoDAdBgNVHSUEFjAUBggrBgEFBQcDAQYIKwYBBQUHAwIwDAYDVR0TAQH/BAIwADAdBgNVHQ4EFgQULza9lREbCGlwclAyTKhWOpjs9VowHwYDVR0jBBgwFoAUZtvyEU5SLQatul9ryUhAUCIBANkwggEOBgorBgEEAYPMCAQBBIH/BIH8eyJjaGFpbl9oZWFkX2RpZ2VzdCI6IjRyZ3BncTNBbGt5V1pSUHZhSngzNnpQUGJkQk5yeE03c21Gam9TSGtaWm89IiwiZGVzaWduYXRlZF9jbGFzcyI6ImFnZW50LXdvcmtlciIsInZlcmlmaWVkX2hlYWRfc2NvcGVzIjpbImludm9pY2VzLnJlYWQiXSwidmVyaWZpZWRfaGVhZF90b29scyI6WyJzZWFyY2giXSwidmVyaWZpZWRfaGVhZF9hdXRob3JpdHlfY2xhc3NlcyI6WyJhZ2VudC13b3JrZXIiXSwiY29tcGFyYXRvcl92ZXJzaW9uIjoiMSJ9MAoGCCqGSM49BAMCA0kAMEYCIQCj1IC4FYdyRpifogs7iKBhTxSlAqmbsVXF70j9LXyEbAIhAItIbgFGLoWXUc7GEVnTopwrSCGI1QQNVkY78P66G4JC",
+      "chain_records": [
+        "eyJyZWNvcmQiOnsidGVuYW50X2lkIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwiZGVsZWdhdG9yX2lkIjoicGVyc29uOm1hcmlhIiwiZGVsZWdhdG9yX2tleSI6eyJpZCI6Im1hcmlhLWtleSIsImFsZ29yaXRobSI6IkVDRFNBLVAyNTYifSwiZGVsZWdhdGVfaWQiOiJhZ2VudDpwbGFubmVyIiwiZGVsZWdhdGVfa2V5X3RodW1icHJpbnQiOiI5VDg0eFNwR09VWkR4NkdSbUVWNU9ycFRjS3ljdlkxdlB0OFREdG9DV2VvPSIsImF1dGhvcml0eSI6eyJzY29wZXMiOlsiaW52b2ljZXMuYXBwcm92ZSIsImludm9pY2VzLnJlYWQiXSwidG9vbHMiOlsic2VhcmNoIl0sInJlc291cmNlcyI6W3sia2luZCI6ImF1ZGllbmNlIiwidmFsdWUiOiJ0b29sLXNlcnZlciJ9LHsia2luZCI6ImF1ZGllbmNlIiwidmFsdWUiOiJiaWxsaW5nIn1dLCJhdXRob3JpdHlfY2xhc3NlcyI6WyJhZ2VudC13b3JrZXIiXSwic3BlbmQiOnsiYW1vdW50IjowLCJjdXJyZW5jeSI6InVzZCJ9LCJyYXRlIjp7ImxpbWl0IjoxMCwicGVyIjoibWludXRlIn0sImRlcHRoIjoyLCJ2YWxpZGl0eSI6eyJub3RfYmVmb3JlIjoxNzk4NDgxMDkwLCJub3RfYWZ0ZXIiOjIxMTQxMDAzNTB9fSwiZGVwdGhfcmVtYWluaW5nIjoyLCJ2YWxpZGl0eSI6eyJub3RfYmVmb3JlIjoxNzk4NDgxMDkwLCJub3RfYWZ0ZXIiOjIxMTQxMDAzNTB9LCJyb290X2FuY2hvciI6dHJ1ZSwic2lnbmF0dXJlIjoiTUVRQ0lIVC9zSkVnRk5iWHhBenBZejJWOS9TTGg5WWtnTzlDc2NYUEZUN25rZGhWQWlBNzEzZDMvQkhtdFF4SzJKUXpweFdkbjZsZmp0a0htWU4xU0p4QXZXSXZMQT09In0sImRlbGVnYXRvcl9wdWJsaWNfZGVyIjoiTUZrd0V3WUhLb1pJemowQ0FRWUlLb1pJemowREFRY0RRZ0FFUzlNc3M1YjFKSy9oYXRoVU5UUnp5Mi8rT0krSDNwVkJ2SitBdDRIVUx0NWQwSW9EbU5mS2xsZDl0ZnphWERnWEhwR213NEhGcTlvSytQaS9JNHE2L2c9PSJ9",
+        "eyJyZWNvcmQiOnsidGVuYW50X2lkIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwiZGVsZWdhdG9yX2lkIjoiYWdlbnQ6cGxhbm5lciIsImRlbGVnYXRvcl9rZXkiOnsiaWQiOiJwbGFubmVyLWtleSIsImFsZ29yaXRobSI6IkVDRFNBLVAyNTYifSwiZGVsZWdhdGVfaWQiOiJhZ2VudDpyZWNvbmNpbGVyIiwiZGVsZWdhdGVfa2V5X3RodW1icHJpbnQiOiJ4U2E2OHBzUmEwR2cyclIyR3VISzU3SFNqSVhtOTZ3QnEwN3ZIUnMrL2lZPSIsImF1dGhvcml0eSI6eyJzY29wZXMiOlsiaW52b2ljZXMucmVhZCJdLCJ0b29scyI6WyJzZWFyY2giXSwiYXV0aG9yaXR5X2NsYXNzZXMiOlsiYWdlbnQtd29ya2VyIl0sInNwZW5kIjp7ImFtb3VudCI6MCwiY3VycmVuY3kiOiJ1c2QifSwicmF0ZSI6eyJsaW1pdCI6MTAsInBlciI6Im1pbnV0ZSJ9LCJkZXB0aCI6MSwidmFsaWRpdHkiOnsibm90X2JlZm9yZSI6MTc5ODQ4MTA5MCwibm90X2FmdGVyIjoyMTE0MTAwMzUwfX0sImRlcHRoX3JlbWFpbmluZyI6MSwidmFsaWRpdHkiOnsibm90X2JlZm9yZSI6MTc5ODQ4MTA5MCwibm90X2FmdGVyIjoyMTE0MTAwMzUwfSwicGFyZW50X2RpZ2VzdCI6ImYvc0JOcTNQMXkzTlZPblQ3M0lzV056NzJaRnUwSVdneHFQTHNtNS9XY2c9Iiwic2lnbmF0dXJlIjoiTUVVQ0lRQ3lNSjN2SmpPOG1zUkUvMmVDdk9yYlh0RnJGRVQrcHlDeUJCazJCMlJNcndJZ2UrOTlxQk81SFp6c1ZsUUxROTFuTThKK09oTUpmaUhldERXWnBNc2VWTmM9In0sImRlbGVnYXRvcl9wdWJsaWNfZGVyIjoiTUZrd0V3WUhLb1pJemowQ0FRWUlLb1pJemowREFRY0RRZ0FFRUZKVDcrU0hQSUx6MmRrRkkwYy9CREVqbk5VWUk4Z2ZyZHpGNklJY1hOWHUwNTlvaDRXQkluLy94ZDFVbnF3OEZLajFUZHp3cE1BYlBQWVhmZVJpWFE9PSJ9"
+      ],
+      "status_credential_sha256": "16bdd0b7f3fc7b17470114ee9d6421d0df853c2c7a36824a673c744e8276e68d",
+      "scope": "invoices.read",
+      "allowed": false,
+      "reason_contains": "leaves out the audience"
+    }
+  ]
+}

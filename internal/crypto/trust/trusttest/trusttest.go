@@ -291,3 +291,40 @@ func Install(t *testing.T, listJSON []byte) {
 	}
 	t.Cleanup(func() { _ = trust.SetOperator(nil) })
 }
+
+// PrivateCAServerTLS is a private CA and a 127.0.0.1 server certificate it
+// signed, for a test server a client trusts only through CAPEM. Listen serves
+// TLS from the first byte; Upgrade turns an accepted plaintext connection into
+// the TLS server side, as StartTLS does.
+type PrivateCAServerTLS struct {
+	CAPEM  []byte
+	config *tls.Config
+}
+
+// NewPrivateCAServerTLS creates the CA and server certificate.
+func NewPrivateCAServerTLS(t *testing.T) *PrivateCAServerTLS {
+	t.Helper()
+	caPEM, certPEM, keyPEM, err := certtest.PrivateCAServer("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &PrivateCAServerTLS{CAPEM: caPEM, config: &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}}
+}
+
+// Listen wraps inner so every accepted connection is TLS.
+func (p *PrivateCAServerTLS) Listen(inner net.Listener) net.Listener {
+	return tls.NewListener(inner, p.config)
+}
+
+// Upgrade completes the TLS server handshake on conn.
+func (p *PrivateCAServerTLS) Upgrade(conn net.Conn) (net.Conn, error) {
+	server := tls.Server(conn, p.config)
+	if err := server.Handshake(); err != nil {
+		return nil, err
+	}
+	return server, nil
+}

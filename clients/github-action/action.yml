@@ -4,7 +4,7 @@
 # github_oidc attestor verifies the token against GitHub's JWKS (issuer,
 # audience, expiry, and — when configured — the allowed repository owners) and
 # only then signs. The pipeline never holds a CA credential: the API token it
-# carries is scoped to certs:issue, and the OIDC attestation is what says
+# carries is scoped to certs:attest, and the OIDC attestation is what says
 # WHICH workflow, repository and ref asked.
 #
 # With a self-authenticating github_oidc trust source on the server (A84) the
@@ -26,7 +26,7 @@ inputs:
     required: true
   token:
     description: >-
-      trstctl API token scoped to certs:issue (store it as a repository secret).
+      trstctl API token scoped to certs:attest (store it as a repository secret).
       Leave it empty to issue on the OIDC attestation alone and set 'tenant' instead.
     required: false
     default: ""
@@ -111,7 +111,7 @@ runs:
         # One of the two credential shapes must be named: an API token, or the
         # tenant whose self-authenticating trust source admits this owner.
         if [ -z "${TRSTCTL_TOKEN:-}" ] && [ -z "${TRSTCTL_TENANT:-}" ]; then
-          echo "::error::set 'token' (an API token scoped to certs:issue) or 'tenant' (the trstctl tenant ID whose self-authenticating github_oidc trust source admits this repository)" >&2
+          echo "::error::set 'token' (an API token scoped to certs:attest) or 'tenant' (the trstctl tenant ID whose self-authenticating github_oidc trust source admits this repository)" >&2
           exit 1
         fi
 

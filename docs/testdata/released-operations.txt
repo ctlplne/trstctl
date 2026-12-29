@@ -1,0 +1,882 @@
+GET /api/v1/access/account-flags
+POST /api/v1/access/account-flags/scan
+POST /api/v1/access/account-flags/{target_type}/{id}/actions action,approval_request_id,intent_digest,owner_id,reason,request_id,rotation_old_ref
+POST /api/v1/access/account-flags/{target_type}/{id}/actions/apply action,approval_request_id,intent_digest,owner_id,reason,request_id,rotation_old_ref
+GET /api/v1/access/accounts
+GET /api/v1/access/activity
+GET /api/v1/access/activity/export
+GET /api/v1/access/api-tokens
+POST /api/v1/access/api-tokens expires_at,scopes,subject
+DELETE /api/v1/access/api-tokens/{id}
+POST /api/v1/access/attestation-challenges method
+GET /api/v1/access/authority
+GET /api/v1/access/auto-approval-rules
+DELETE /api/v1/access/auto-approval-rules/{id}
+PUT /api/v1/access/auto-approval-rules/{id} applies_to,enabled,folders,max_ttl_seconds,name,requester_roles,revision,single_operator,target_ids,target_types,ticket_pattern,window
+GET /api/v1/access/bundles
+POST /api/v1/access/bundles access_targets,audiences,description,max_run_ttl_seconds,name,permissions,revision
+DELETE /api/v1/access/bundles/{id}
+GET /api/v1/access/bundles/{id}
+PUT /api/v1/access/bundles/{id} access_targets,audiences,description,max_run_ttl_seconds,name,permissions,revision
+POST /api/v1/access/bundles/{id}/grants expires_at,principal,principal_type
+DELETE /api/v1/access/bundles/{id}/grants/{grant_id}
+GET /api/v1/access/bundles/{id}/standing-approvals
+POST /api/v1/access/bundles/{id}/standing-approvals expires_at,reason,role,single_operator,target_id,target_type
+POST /api/v1/access/bundles/{id}/standing-approvals/{approval_id}/revoke reason
+GET /api/v1/access/checkouts
+POST /api/v1/access/checkouts reason,request_id,target_id,target_type,template_id,ttl_seconds
+GET /api/v1/access/checkouts/{request_id}
+POST /api/v1/access/checkouts/{request_id}/checkin
+POST /api/v1/access/checkouts/{request_id}/reveal approval_request_id,intent_digest
+GET /api/v1/access/discovery/accounts
+GET /api/v1/access/discovery/accounts/{account_id}/dependents
+POST /api/v1/access/discovery/accounts/{account_id}/dependents/reviews mode,secret_name
+POST /api/v1/access/discovery/accounts/{account_id}/dependents/rotations acknowledge_single_phase,approval_intent_digest,approval_request_id,intent,intent_digest
+POST /api/v1/access/discovery/accounts/{account_id}/dependents/rotations/approval intent,intent_digest,reason
+POST /api/v1/access/discovery/accounts/{account_id}/dependents/rotations/preview mode,order,probes,secret_name
+GET /api/v1/access/discovery/accounts/{account_id}/dependents/rotations/reviews/{id}
+PUT /api/v1/access/discovery/accounts/{account_id}/dependents/{agent_id} enabled
+POST /api/v1/access/discovery/accounts/{account_id}/dependents/{agent_id}/runs
+POST /api/v1/access/discovery/accounts/{id}/dismiss reason
+GET /api/v1/access/discovery/dependent-reviews/{id}
+GET /api/v1/access/discovery/dependent-reviews/{id}/pages/{page}
+PUT /api/v1/access/discovery/dependent-reviews/{id}/pages/{page} entries,header_digest,hosts,previous_digest
+POST /api/v1/access/discovery/dependent-reviews/{id}/seal header_digest,tail_digest
+GET /api/v1/access/discovery/dependent-rotations/{id}
+POST /api/v1/access/discovery/dependent-rotations/{id}/recoveries acknowledge_original_outcome,intent_digest,reason,recovery_digest,step_id
+GET /api/v1/access/discovery/dependent-rotations/{id}/recoveries/preview
+GET /api/v1/access/discovery/dependent-rotations/{id}/steps
+GET /api/v1/access/discovery/dependent-runs/{id}
+POST /api/v1/access/discovery/imports account_ids,approval_request_id,folder,intent_digest,reason,request_id,template_id
+POST /api/v1/access/discovery/imports/{request_id}/apply account_ids,approval_request_id,folder,intent_digest,reason,request_id,template_id
+GET /api/v1/access/discovery/reconciliation-reviews/{id}
+GET /api/v1/access/discovery/reconciliation-reviews/{id}/pages/{page}
+GET /api/v1/access/discovery/runs
+GET /api/v1/access/discovery/runs/{id}
+GET /api/v1/access/discovery/sources
+DELETE /api/v1/access/discovery/sources/{provider_id}
+PUT /api/v1/access/discovery/sources/{provider_id} interval_seconds
+POST /api/v1/access/discovery/sources/{provider_id}/runs
+GET /api/v1/access/discovery/windows-hosts
+GET /api/v1/access/discovery/windows-hosts/{agent_id}/local-administrators/runs
+POST /api/v1/access/discovery/windows-hosts/{agent_id}/local-administrators/runs
+GET /api/v1/access/discovery/windows-hosts/{agent_id}/local-administrators/runs/{id}
+POST /api/v1/access/emergency-checkouts reason,request_id,target_id,target_type,template_id,ttl_seconds
+GET /api/v1/access/emergency-sessions
+POST /api/v1/access/emergency-sessions method,payload_base64,reason,role,ssh_principal,ssh_public_key,target_id,target_type,ttl_seconds
+POST /api/v1/access/emergency-sessions/{id}/review notes,outcome,single_operator
+GET /api/v1/access/emergency/responders
+PUT /api/v1/access/emergency/responders single_operator,subjects
+GET /api/v1/access/folders
+DELETE /api/v1/access/folders/{name}
+PUT /api/v1/access/folders/{name} description,revision,template_id
+GET /api/v1/access/gateway-pools
+DELETE /api/v1/access/gateway-pools/{name}
+PUT /api/v1/access/gateway-pools/{name} members,revision
+GET /api/v1/access/members
+PUT /api/v1/access/members/{subject} display_name,email,roles,scim_identity,source
+POST /api/v1/access/members/{subject}/offboard reason
+GET /api/v1/access/oidc-mapping
+GET /api/v1/access/recordings/search
+GET /api/v1/access/requests
+POST /api/v1/access/requests change_ref,change_system,change_url,display_name,entitlement,evidence_refs,id,nhi_id,nhi_kind,owner_ref,reason,requested_action,requester_subject,required_approvals,resource,risk
+GET /api/v1/access/requests/{id}
+POST /api/v1/access/requests/{id}/decisions approver_subject,decision,decision_evidence_refs,reason,single_operator
+GET /api/v1/access/reviews
+POST /api/v1/access/reviews due_at,items,name,reviewer_subject,scope
+POST /api/v1/access/reviews/generate due_at,name,older_than_days,reviewer_subject,source,target
+GET /api/v1/access/reviews/{id}
+POST /api/v1/access/reviews/{id}/items/{item_id}/decision decision,decision_evidence_refs,next_review_days,reason,reviewer_subject
+POST /api/v1/access/reviews/{id}/items/{item_id}/revocation-retry reason
+GET /api/v1/access/reviews/{id}/result
+GET /api/v1/access/roles
+DELETE /api/v1/access/roles/{name}
+PUT /api/v1/access/roles/{name} description,permissions
+GET /api/v1/access/runs
+POST /api/v1/access/runs bundle_ids,label,permissions,principal,ttl_seconds
+POST /api/v1/access/runs/{id}/revoke
+POST /api/v1/access/session-requests method,payload_base64,reason,request_id,role,ssh_principal,ssh_public_key,target_id,target_type,template_id,ttl_seconds
+GET /api/v1/access/session-requests/{id}
+GET /api/v1/access/sessions
+POST /api/v1/access/sessions approval_request_id,browser,intent_digest,method,payload_base64,reason,request_id,role,ssh_principal,ssh_public_key,target_id,target_type,template_id,ttl_seconds
+GET /api/v1/access/sessions/{id}
+GET /api/v1/access/sessions/{id}/actions
+GET /api/v1/access/sessions/{id}/pods
+POST /api/v1/access/sessions/{id}/queries command,sql
+GET /api/v1/access/sessions/{id}/recording
+GET /api/v1/access/sessions/{id}/recording/export
+GET /api/v1/access/sessions/{id}/recording/frames
+GET /api/v1/access/sessions/{id}/recording/index
+DELETE /api/v1/access/sessions/{id}/recording/legal-hold
+POST /api/v1/access/sessions/{id}/recording/legal-hold reason
+GET /api/v1/access/sessions/{id}/recording/verify
+POST /api/v1/access/sessions/{id}/revoke reason
+POST /api/v1/access/sessions/{id}/terminals cols,command,container,namespace,pod,rows,ssh_command
+DELETE /api/v1/access/sessions/{id}/terminals/{terminal_id}
+POST /api/v1/access/sessions/{id}/terminals/{terminal_id}/input data
+GET /api/v1/access/sessions/{id}/terminals/{terminal_id}/output
+POST /api/v1/access/sessions/{id}/terminals/{terminal_id}/resize cols,command,container,namespace,pod,rows,ssh_command
+POST /api/v1/access/sessions/{id}/terminate reason
+GET /api/v1/access/signins
+GET /api/v1/access/targets
+POST /api/v1/access/targets account_secret,allow_personal_sessions,allowed_roles,folder,gateway_address,gateway_agent_id,host,host_key_fingerprints,id,port,principals,provider_id,target_type,web
+GET /api/v1/access/targets/{target_type}/{id}
+POST /api/v1/access/targets/{target_type}/{id}/disable reason
+POST /api/v1/access/targets/{target_type}/{id}/folder folder
+POST /api/v1/access/targets/{target_type}/{id}/health-check
+GET /api/v1/access/templates
+POST /api/v1/access/templates command_rules,desktop_clipboard,max_ttl_seconds,name,reason,reauthenticate_within_seconds,require_recording,required_approvals,revision,web_sign_in
+DELETE /api/v1/access/templates/{id}
+GET /api/v1/access/templates/{id}
+PUT /api/v1/access/templates/{id} command_rules,desktop_clipboard,max_ttl_seconds,name,reason,reauthenticate_within_seconds,require_recording,required_approvals,revision,web_sign_in
+GET /api/v1/acme/accounts
+POST /api/v1/acme/accounts/{id}/deactivate
+GET /api/v1/acme/accounts/{id}/orders
+GET /api/v1/acme/ari/posture
+GET /api/v1/acme/caa-policy
+PUT /api/v1/acme/caa-policy issuer_domain
+POST /api/v1/acme/dns-01/preflight config_id,domain,expected_txt,method_override,observed_cname,observed_txt,port80_reachable
+GET /api/v1/acme/dns-01/provider-configs
+POST /api/v1/acme/dns-01/provider-configs allow_private_endpoint,allow_upstream_dv,allow_wildcards,allowed_methods,caa_issuer_domain,challenge_domain,config,credential_refs,delegation_target,name,persist_delegation_target,private_egress_cidrs,provider,zone
+DELETE /api/v1/acme/dns-01/provider-configs/{id}
+GET /api/v1/acme/dns-01/provider-configs/{id}
+PUT /api/v1/acme/dns-01/provider-configs/{id} allow_private_endpoint,allow_upstream_dv,allow_wildcards,allowed_methods,caa_issuer_domain,challenge_domain,config,credential_refs,delegation_target,name,persist_delegation_target,private_egress_cidrs,provider,zone
+GET /api/v1/acme/dns-01/provider-configs/{id}/qualification-runs
+POST /api/v1/acme/dns-01/provider-configs/{id}/qualification-runs domain
+POST /api/v1/acme/dns-01/provider-configs/{id}/qualification/preview domain
+GET /api/v1/acme/dns-01/providers
+POST /api/v1/acme/dns-01/qualification-runs/{run_id}/retry-cleanup
+GET /api/v1/acme/dns-01/upstream-authorizations
+GET /api/v1/acme/eab-credentials
+POST /api/v1/acme/eab-credentials/{kid}/disable
+POST /api/v1/acme/eab-credentials/{kid}/enable
+PUT /api/v1/acme/eab-credentials/{kid}/policy allowed_identifiers,max_orders,not_after,profile
+POST /api/v1/acme/eab-credentials/{kid}/rotate hmac_key_ref,successor_key_id
+GET /api/v1/acme/operator-plan
+GET /api/v1/adcs/ca-database
+POST /api/v1/adcs/ca-database/collect ca_config,relay_agent_id
+POST /api/v1/adcs/ca-database/ingest ca_config,last_error,rows,source
+GET /api/v1/adcs/issuers/health
+GET /api/v1/agents
+POST /api/v1/agents/enrollment-tokens allowed_identity,require_unused_identity,roles
+POST /api/v1/agents/enrollment-tokens/preview allowed_identity,require_unused_identity,roles
+GET /api/v1/agents/upgrade-campaign
+POST /api/v1/agents/upgrade-campaign artifacts,soak_seconds,target_version
+POST /api/v1/agents/upgrade-campaign/pause
+POST /api/v1/agents/upgrade-campaign/resume
+POST /api/v1/agents/upgrade-ring agent_id,ring
+POST /api/v1/agents/upgrade-rings/auto-assign canary_count,early_percent
+POST /api/v1/agents/{id}/cert-revocations agent,fingerprint,reason,serial
+POST /api/v1/agents/{id}/offboard reason
+POST /api/v1/agents/{id}/roles reason,roles
+POST /api/v1/ai/query limit,question,subject,surfaces
+POST /api/v1/ai/rca question,subject
+GET /api/v1/ai/status
+GET /api/v1/approval-requests
+POST /api/v1/approval-requests/{id}/approvals intent_digest,single_operator
+POST /api/v1/approval-requests/{id}/denials intent_digest,reason
+GET /api/v1/archives/legal-holds
+POST /api/v1/archives/legal-holds object,reason
+DELETE /api/v1/archives/legal-holds/{id}
+GET /api/v1/audit/anchors
+GET /api/v1/audit/archives
+GET /api/v1/audit/archives/{id}
+GET /api/v1/audit/events
+GET /api/v1/audit/export
+GET /api/v1/audit/feeds
+PUT /api/v1/audit/feeds/{id} allow_private_endpoint,auth_scheme,batch_size,client_cert_ref,enabled,endpoint_url,interval_seconds,name,private_egress_cidrs,provider,token_ref
+POST /api/v1/audit/feeds/{id}/preview allow_private_endpoint,auth_scheme,batch_size,client_cert_ref,enabled,endpoint_url,interval_seconds,name,private_egress_cidrs,provider,token_ref
+GET /api/v1/audit/verification-keys
+POST /api/v1/auth/local/passphrase current_passphrase,new_passphrase
+GET /api/v1/brand
+GET /api/v1/breakglass/authority-receipts
+GET /api/v1/breakglass/authority-receipts/{id}
+POST /api/v1/breakglass/cross-sign ceremony_id,certificate_pem
+POST /api/v1/breakglass/cross-sign-ceremonies ceremony_id,certificate_pem
+POST /api/v1/breakglass/issue ceremony_id,csr_der,reason,request_id,subject,ttl_seconds
+POST /api/v1/breakglass/issue-ceremonies csr_der,reason,request_id,subject,ttl_seconds
+POST /api/v1/breakglass/issue-ceremonies/preview csr_der,reason,request_id,subject,ttl_seconds
+GET /api/v1/breakglass/issues
+GET /api/v1/breakglass/issues/{id}
+POST /api/v1/breakglass/reconcile bundles
+POST /api/v1/breakglass/rotate ceremony_id,reason,ttl_seconds
+POST /api/v1/breakglass/rotation-ceremonies reason,ttl_seconds
+GET /api/v1/broker/agent-identities
+POST /api/v1/broker/agent-identities agent_id,method,payload_base64,public_key_pem,scopes,task_envelope_base64,ttl_seconds
+POST /api/v1/broker/agent-identities/preview agent_id,method,payload_base64,public_key_pem,scopes,task_envelope_base64,ttl_seconds
+GET /api/v1/broker/agent-identities/{id}
+POST /api/v1/broker/agent-identities/{id}/revoke reason
+GET /api/v1/ca/authorities
+POST /api/v1/ca/authorities/imported ceremony_id,certificate_pem,parent_id,signer_handle,spec
+POST /api/v1/ca/authorities/imported/csr ceremony_id,certificate_pem,parent_id,spec
+GET /api/v1/ca/authorities/imported/csr/{ceremony_id}
+POST /api/v1/ca/authorities/imported/key ceremony_id,certificate_pem,parent_id,sealed_key_v2,spec
+POST /api/v1/ca/authorities/imported/key-offer ceremony_id,certificate_pem,parent_id,spec
+POST /api/v1/ca/authorities/intermediates ceremony_id,parent_id,spec
+POST /api/v1/ca/authorities/offline-roots ceremony_id,certificate_pem,possession_signature,spec
+POST /api/v1/ca/authorities/roots ceremony_id,spec
+POST /api/v1/ca/authorities/{id}/cross-sign ceremony_id,certificate_pem
+POST /api/v1/ca/authorities/{id}/intermediates/csr ceremony_id,csr_pem,spec
+POST /api/v1/ca/authorities/{id}/issue csr_pem,ttl_seconds
+POST /api/v1/ca/authorities/{id}/issue/evaluate csr_pem,ttl_seconds
+POST /api/v1/ca/authorities/{id}/offline-cross-signs ceremony_id,cross_certificate_pem,target_certificate_pem
+POST /api/v1/ca/authorities/{id}/offline-intermediates ceremony_id,certificate_pem,spec
+POST /api/v1/ca/authorities/{id}/offline-intermediates/csr ceremony_id,spec
+POST /api/v1/ca/authorities/{id}/offline-rekey ceremony_id,new_signed_by_previous_pem,previous_signed_by_new_pem,reason,spec,successor_certificate_pem
+POST /api/v1/ca/authorities/{id}/rekey ceremony_id,reason,ttl_seconds
+POST /api/v1/ca/authorities/{id}/revoke ceremony_id,reason
+POST /api/v1/ca/authorities/{id}/rotate reason,successor_id
+POST /api/v1/ca/authorities/{id}/rotate/preview reason,successor_id
+GET /api/v1/ca/authorities/{id}/upstream-standing-approvals
+POST /api/v1/ca/authorities/{id}/upstream-standing-approvals ceremony_id,principal,spec,trust_domain,valid_for_seconds
+POST /api/v1/ca/authorities/{id}/upstream-standing-approvals/{approval_id}/revoke reason
+POST /api/v1/ca/ceremonies authority_id,certificate_pem,cross_certificate_pem,csr_pem,dependent_id,expected_certificate_sha256,find_existing_root,operation,parent_id,principal,reason,reverse_cross_certificate_pem,risk_accepted,signer_handle,spec,target_certificate_pem,threshold,trust_domain,valid_for_seconds
+POST /api/v1/ca/ceremonies/preview authority_id,certificate_pem,cross_certificate_pem,csr_pem,dependent_id,expected_certificate_sha256,find_existing_root,operation,parent_id,principal,reason,reverse_cross_certificate_pem,risk_accepted,signer_handle,spec,target_certificate_pem,threshold,trust_domain,valid_for_seconds
+GET /api/v1/ca/ceremonies/{id}
+POST /api/v1/ca/ceremonies/{id}/approvals single_operator
+POST /api/v1/ca/ceremonies/{id}/cancel reason
+GET /api/v1/ca/cross-signs/{id}
+GET /api/v1/ca/discovery
+GET /api/v1/ca/keys/{id}/retirement
+GET /api/v1/ca/offline-rekeys/{id}
+GET /api/v1/capabilities
+GET /api/v1/cbom/application
+POST /api/v1/cbom/application/compare application_id,complete,observed_at,revision,services,source,tenant_id,valid_until,version
+GET /api/v1/cbom/application/export
+POST /api/v1/cbom/application/reviews application_id,complete,observed_at,revision,services,source,tenant_id,valid_until,version
+GET /api/v1/cbom/application/tickets
+POST /api/v1/cbom/application/tickets action,application_id,case_id,review_id,scope_digest
+GET /api/v1/cbom/assets
+GET /api/v1/cbom/export/cyclonedx
+POST /api/v1/cbom/imports
+POST /api/v1/cbom/scans allow_private_endpoint,host_configs,private_egress_cidrs,tls_endpoints
+POST /api/v1/cbom/scans/preview allow_private_endpoint,host_configs,private_egress_cidrs,tls_endpoints
+GET /api/v1/certificates
+POST /api/v1/certificates deployment_location,owner_id,pem,source
+POST /api/v1/certificates/bulk-revoke certificate_ids,identity_ids,ids,issuer_id,kind,owner_id,reason,status
+GET /api/v1/certificates/by-fingerprint
+GET /api/v1/certificates/health
+POST /api/v1/certificates/managed-ca-recoveries
+POST /api/v1/certificates/pki-secret-recoveries
+GET /api/v1/certificates/validity-readiness
+GET /api/v1/certificates/validity-readiness/export
+GET /api/v1/certificates/{id}
+GET /api/v1/certificates/{id}/assurance-record
+POST /api/v1/certificates/{id}/der-recovery allow_private_endpoint,method,private_egress_cidrs
+GET /api/v1/certificates/{id}/key-attestation
+POST /api/v1/certificates/{id}/key-vault-disable reason
+GET /api/v1/certificates/{id}/key-vault-disables
+POST /api/v1/changes/apply change_set,plan_digest
+POST /api/v1/changes/draft request
+POST /api/v1/changes/plan agent_roles,deployment_targets,description,issuers,members,name,notification_channels,owners,policy,profiles,report_schedules,secret_projects
+GET /api/v1/cloud-entitlements/changes
+POST /api/v1/cloud-entitlements/changes access_key_id,action,consumer,consumer_subject,evaluation_index,finding_id,reason,replacement_provider_id,replacement_role,replacement_role_finding_id,required_approvals,ttl_seconds,writer_session_file_ref
+GET /api/v1/cloud-entitlements/changes/{id}
+POST /api/v1/cloud-entitlements/changes/{id}/execute
+GET /api/v1/code-signing/identities
+GET /api/v1/code-signing/identities/{operation_id}/rekor-bundle
+POST /api/v1/code-signing/keyless artifact_type,digest,fulcio_issuer,fulcio_san,identity_method,identity_payload,preview_fingerprint
+POST /api/v1/code-signing/keyless/preview artifact_type,digest,fulcio_issuer,fulcio_san,identity_method,identity_payload,preview_fingerprint
+DELETE /api/v1/code-signing/keys/{key_id}/certificate
+GET /api/v1/code-signing/keys/{key_id}/certificate
+PUT /api/v1/code-signing/keys/{key_id}/certificate chain_pem
+POST /api/v1/code-signing/keys/{key_id}/csr common_name
+POST /api/v1/code-signing/preview artifact_type,digest,key_id,preview_fingerprint
+POST /api/v1/code-signing/sign artifact_type,digest,key_id,preview_fingerprint
+GET /api/v1/compliance/evidence-packs/{framework}
+GET /api/v1/compliance/inventory-report
+GET /api/v1/compliance/nhi-report
+GET /api/v1/compliance/report-runs/{id}
+GET /api/v1/compliance/report-runs/{id}/artifact
+DELETE /api/v1/compliance/report-runs/{id}/legal-hold
+POST /api/v1/compliance/report-runs/{id}/legal-hold reason
+POST /api/v1/compliance/report-runs/{id}/requeue
+GET /api/v1/compliance/report-schedules
+POST /api/v1/compliance/report-schedules delivery,dispatch,enabled,framework,interval_seconds,name,recipient_ref,report_type
+POST /api/v1/compliance/report-schedules/preview delivery,dispatch,enabled,framework,interval_seconds,name,recipient_ref,report_type
+POST /api/v1/compliance/report-schedules/{id}/pause
+POST /api/v1/compliance/report-schedules/{id}/resume
+GET /api/v1/compliance/report-schedules/{id}/runs
+GET /api/v1/compliance/report-signing-key
+GET /api/v1/connectors/catalog
+GET /api/v1/connectors/deliveries
+GET /api/v1/connectors/deliveries/{id}
+GET /api/v1/connectors/outbox-circuits
+GET /api/v1/connectors/targets
+POST /api/v1/connectors/targets config,connector,enabled,name
+DELETE /api/v1/connectors/targets/{id}
+GET /api/v1/connectors/targets/{id}
+PUT /api/v1/connectors/targets/{id} config,connector,enabled,name
+POST /api/v1/connectors/targets/{id}/cancel identity_id,reason
+POST /api/v1/connectors/targets/{id}/contain expected_fingerprint,identity_id,preview_fingerprint,reason,required_agent_id,target_revision
+GET /api/v1/connectors/targets/{id}/contain/preview
+POST /api/v1/connectors/targets/{id}/deploy identity_id,reason
+GET /api/v1/connectors/targets/{id}/impact
+POST /api/v1/connectors/targets/{id}/purge expected_fingerprint,identity_id,preview_fingerprint,reason,required_agent_id,target_revision
+GET /api/v1/connectors/targets/{id}/purge/preview
+GET /api/v1/connectors/targets/{id}/recovery-check
+POST /api/v1/connectors/targets/{id}/recovery-check identity_id
+POST /api/v1/connectors/targets/{id}/rollback identity_id,reason
+POST /api/v1/connectors/targets/{id}/test
+POST /api/v1/connectors/targets/{id}/verification-address address,server_name,target_revision
+GET /api/v1/connectors/targets/{id}/verification-suggestions
+GET /api/v1/discovery/capabilities
+GET /api/v1/discovery/coverage
+GET /api/v1/discovery/coverage/candidates
+GET /api/v1/discovery/ct-monitoring
+PUT /api/v1/discovery/ct-monitoring allow_private_endpoint,dry_run,logs,max_batch,name,private_egress_cidrs,run_now,source_id,watched_domains
+GET /api/v1/discovery/drift-remediation
+POST /api/v1/discovery/drift-remediation/{id}/decision decision,managed_identity_id,owner,reason,tags,team
+GET /api/v1/discovery/findings
+POST /api/v1/discovery/findings/{id}/annotate reason
+POST /api/v1/discovery/findings/{id}/claim expected_run_id,managed_identity_id,owner,reason,tags,team
+POST /api/v1/discovery/findings/{id}/cloud-key/replace provider,reason,role
+POST /api/v1/discovery/findings/{id}/dismiss expected_run_id,managed_identity_id,owner,reason,tags,team
+POST /api/v1/discovery/findings/{id}/oauth-grant/block reason
+POST /api/v1/discovery/findings/{id}/oauth-grant/revoke reason
+POST /api/v1/discovery/findings/{id}/oauth-grant/unblock reason
+POST /api/v1/discovery/findings/{id}/remove-distrusted-root anchor_path,fingerprint,reason
+POST /api/v1/discovery/findings/{id}/resolution action,assignee,due_at,evidence_ref,expires_at,reason
+POST /api/v1/discovery/findings/{id}/secret-move history_residue,secret_name,secret_version
+GET /api/v1/discovery/monitoring
+POST /api/v1/discovery/plans/preview config,kind,name
+GET /api/v1/discovery/runs
+POST /api/v1/discovery/runs dry_run,schedule_id,source_id
+GET /api/v1/discovery/runs/{id}
+POST /api/v1/discovery/runs/{id}/retry
+GET /api/v1/discovery/schedules
+POST /api/v1/discovery/schedules enabled,interval_seconds,name,source_id
+GET /api/v1/discovery/schedules/{id}
+POST /api/v1/discovery/schedules/{id}/pause
+POST /api/v1/discovery/schedules/{id}/resume
+POST /api/v1/discovery/schedules/{id}/retire
+POST /api/v1/discovery/segments excluded,exclusion_reason,name,ranges,staleness_hours
+GET /api/v1/discovery/sources
+POST /api/v1/discovery/sources config,kind,name
+GET /api/v1/discovery/sources/{id}/preflight
+POST /api/v1/discovery/weak-key-audit/runs
+GET /api/v1/edge/delegations
+POST /api/v1/edge/delegations attestation_credential_json,ca_id,common_name,csr_der,host,key_provider,pkcs11_attestation_chain_der,segment_id,smartcard_hsm_attestation,ttl_seconds
+GET /api/v1/edge/delegations/{id}
+POST /api/v1/edge/delegations/{id}/reconcile certificates_pem,host
+POST /api/v1/edge/delegations/{id}/revoke reason
+GET /api/v1/edge/factory-batches
+POST /api/v1/edge/factory-batches birth_ttl_seconds,delegation_id,device_attestation_roots_pem,label,operational_profile,quota
+GET /api/v1/edge/factory-batches/{id}
+GET /api/v1/edge/factory-batches/{id}/manifest
+POST /api/v1/edge/factory-batches/{id}/reconcile attestations,batch_id,certificates_pem,host
+GET /api/v1/edge/segments
+PUT /api/v1/edge/segments/{segmentID} allowed_key_providers,attestation_roots_pem,enabled,excluded_dns_domains,permitted_dns_domains,pkcs11_attestation_roots_pem,renewal_enabled,renewal_window_days,require_pkcs11_attestation,segment_id
+GET /api/v1/editions
+GET /api/v1/endpoints/key-custody
+GET /api/v1/endpoints/verifications
+GET /api/v1/endpoints/verifications/{id}
+GET /api/v1/enrollment/diagnostics
+GET /api/v1/enrollment/diagnostics/support-addendum
+POST /api/v1/enrollment/diagnostics/{id}/prove-fixed
+POST /api/v1/ephemeral method,payload_base64,public_key_pem,request_id,ttl_seconds
+POST /api/v1/ephemeral/api-keys preview_fingerprint,scopes,subject,ttl_seconds
+POST /api/v1/ephemeral/api-keys/preview preview_fingerprint,scopes,subject,ttl_seconds
+POST /api/v1/ephemeral/attestation-challenges method
+POST /api/v1/ephemeral/preview method,payload_base64,public_key_pem,request_id,ttl_seconds
+POST /api/v1/ephemeral/{id}/approvals action,intent_digest,request_id,single_operator
+GET /api/v1/external-cas
+GET /api/v1/external-cas/{id}/adcs-decisions
+GET /api/v1/external-cas/{id}/adcs-requests
+POST /api/v1/external-cas/{id}/adcs-requests/{request_id}/approval-requests decision,reason
+POST /api/v1/external-cas/{id}/adcs-requests/{request_id}/decisions approval_intent_digest,approval_request_id
+GET /api/v1/external-cas/{id}/held-issues
+POST /api/v1/external-cas/{id}/held-issues/{request_id}/resume
+POST /api/v1/external-cas/{id}/issue csr_pem,dns_names,profile_name,requested_ekus,ttl_seconds
+GET /api/v1/graph
+GET /api/v1/graph/blast-radius/{id}
+GET /api/v1/graph/crypto-readiness
+POST /api/v1/graph/crypto-readiness/actions deadline,finding_ids,id,name,owner,readiness_criteria,wave
+GET /api/v1/graph/crypto-readiness/export
+GET /api/v1/graph/path
+POST /api/v1/graph/query query
+GET /api/v1/graph/reachable/{id}
+GET /api/v1/graph/reachers/{id}
+GET /api/v1/graph/trust-stores/{id}
+GET /api/v1/identities
+POST /api/v1/identities attributes,issuer_id,kind,name,owner_id
+POST /api/v1/identities/bulk-revoke certificate_ids,identity_ids,ids,issuer_id,kind,owner_id,reason,status
+GET /api/v1/identities/{id}
+GET /api/v1/identities/{id}/application
+GET /api/v1/identities/{id}/application/alerts
+GET /api/v1/identities/{id}/application/approvals
+POST /api/v1/identities/{id}/application/backends backends,previous_review_id
+POST /api/v1/identities/{id}/application/backends/verify expected_fingerprint,review_id
+GET /api/v1/identities/{id}/application/cbom
+POST /api/v1/identities/{id}/approvals action,intent_digest,request_id,single_operator
+GET /api/v1/identities/{id}/compromise
+POST /api/v1/identities/{id}/compromise connector,expected_fingerprint,expected_version,identity_id,preview_fingerprint,required_agent_id,target_id,target_name,target_revision
+POST /api/v1/identities/{id}/compromise/preview target_id
+POST /api/v1/identities/{id}/compromise/retry effect,request_key
+POST /api/v1/identities/{id}/connector-target target_id
+GET /api/v1/identities/{id}/deployment-evidence
+GET /api/v1/identities/{id}/issuance-result
+POST /api/v1/identities/{id}/issuance-retry reason,request_key
+GET /api/v1/identities/{id}/ownership-exceptions
+POST /api/v1/identities/{id}/ownership-exceptions expires_at,reason
+POST /api/v1/identities/{id}/ownership-exceptions/{exception_id}/revoke reason
+POST /api/v1/identities/{id}/renewal/resume target_id
+GET /api/v1/identities/{id}/revocation-report
+POST /api/v1/identities/{id}/transitions expected_version,preview_fingerprint,reason,selected_certificate_id,subject_csr_pem,to
+POST /api/v1/identities/{id}/transitions/preview expected_version,preview_fingerprint,reason,selected_certificate_id,subject_csr_pem,to
+GET /api/v1/incidents/executions
+POST /api/v1/incidents/executions connector,delivery_rollback_ref,identity_id,reason,replacement_name,target
+GET /api/v1/incidents/executions/{id}
+POST /api/v1/incidents/executions/{id}/close resolution,servicenow
+GET /api/v1/incidents/executions/{id}/closure
+GET /api/v1/incidents/fleet-reissuance-runs
+POST /api/v1/incidents/fleet-reissuance-runs cohorts,issuer_id,mode,reason,replacement_authority_id,rollback_ref
+POST /api/v1/incidents/fleet-reissuance-runs/preview cohorts,issuer_id,mode,reason,replacement_authority_id,rollback_ref
+GET /api/v1/incidents/fleet-reissuance-runs/{id}
+GET /api/v1/incidents/fleet-reissuance-runs/{id}/evidence
+POST /api/v1/incidents/fleet-reissuance-runs/{id}/pause reason,rollback_ref
+POST /api/v1/incidents/fleet-reissuance-runs/{id}/resume reason,rollback_ref
+POST /api/v1/incidents/fleet-reissuance-runs/{id}/rollback reason,rollback_ref
+GET /api/v1/incidents/outbox-reconciliation-conflicts
+POST /api/v1/incidents/response-integrations/dispatch correlation_id,destinations,evidence_refs,incident_id,remediation_run_id,severity,summary,title
+GET /api/v1/integrations/cmdb/certificate-export-bindings
+POST /api/v1/integrations/cmdb/certificate-exports binding_id,certificate_id
+GET /api/v1/integrations/cmdb/certificate-exports/{id}
+DELETE /api/v1/integrations/slack
+GET /api/v1/integrations/slack
+PUT /api/v1/integrations/slack/approval-channel channel_id
+GET /api/v1/integrations/slack/channels
+POST /api/v1/integrations/slack/install
+POST /api/v1/integrations/slack/link-codes
+GET /api/v1/integrations/slack/links
+DELETE /api/v1/integrations/slack/links/{slack_user_id}
+GET /api/v1/issuance-requests
+POST /api/v1/issuance-requests csr_pem,issuer,justification,origin,owner_id,profile,subject,ticket_ref
+DELETE /api/v1/issuance-requests/intake-schedule
+GET /api/v1/issuance-requests/intake-schedule
+PUT /api/v1/issuance-requests/intake-schedule allow_private_endpoint,enabled,instance_url,interval_seconds,jira_project,justification_field,name,owner_field,private_egress_cidrs,profile_field,query,requester_field,sn_table,subject_field,system,token_ref
+GET /api/v1/issuance-requests/intake-schedules
+GET /api/v1/issuance-requests/issuers
+POST /api/v1/issuance-requests/preview csr_pem,issuer,justification,origin,owner_id,profile,subject,ticket_ref
+GET /api/v1/issuance-requests/{id}
+POST /api/v1/issuance-requests/{id}/approve identity_id,reason,single_operator
+POST /api/v1/issuance-requests/{id}/cancel
+POST /api/v1/issuance-requests/{id}/complete
+POST /api/v1/issuance-requests/{id}/deny identity_id,reason,single_operator
+POST /api/v1/issuance-requests/{id}/prepare
+GET /api/v1/issuers
+POST /api/v1/issuers chain,internal,kind,name,public_key
+GET /api/v1/issuers/capabilities
+GET /api/v1/issuers/{id}
+POST /api/v1/itsm/servicenow/tickets allow_private_endpoint,category,correlation_id,description,impact,instance_url,short_description,table,token_ref,urgency
+GET /api/v1/kmip/clients
+POST /api/v1/kmip/clients name
+DELETE /api/v1/kmip/clients/{id}
+POST /api/v1/kmip/clients/{id}/enrollment
+GET /api/v1/kubernetes/cert-manager-certificate-requests
+GET /api/v1/kubernetes/certificate-signing-requests
+GET /api/v1/kubernetes/trust-bundles
+GET /api/v1/kubernetes/trust-rollouts
+POST /api/v1/kubernetes/trust-rollouts ca_bundle_pem,clusters,config_map_name,key,name,namespaces
+GET /api/v1/kubernetes/trust-rollouts/{id}
+POST /api/v1/kubernetes/trust-rollouts/{id}/pause
+POST /api/v1/kubernetes/trust-rollouts/{id}/resume
+GET /api/v1/lifecycle/automation-plan
+POST /api/v1/lifecycle/endpoint-bindings identity_name,issuer,owner_id,preview_fingerprint,profile_name,reason,replace_identity_id,subject_key_algorithm,target,target_id
+POST /api/v1/lifecycle/endpoint-bindings/preview identity_name,issuer,owner_id,profile_name,reason,replace_identity_id,subject_key_algorithm,target,target_id
+GET /api/v1/lifecycle/rotation-runs
+GET /api/v1/lifecycle/rotation-runs/{id}
+GET /api/v1/managed-keys
+POST /api/v1/managed-keys algorithm,provider
+POST /api/v1/managed-keys/approvals action,intent_digest,key_id,request_id,single_operator
+GET /api/v1/managed-keys/custody
+GET /api/v1/managed-keys/operations/{operation_id}
+POST /api/v1/managed-keys/preview algorithm,provider
+POST /api/v1/managed-keys/revoke key_id,provider
+POST /api/v1/managed-keys/rotate key_id,provider
+POST /api/v1/managed-keys/verify-custody key_id,provider
+POST /api/v1/managed-keys/zeroize key_id,provider
+GET /api/v1/managed-keys/{provider}/{key_id}
+GET /api/v1/managed-offering/status
+POST /api/v1/managed-offering/tenants data_residency,name,plan,region,slo_tier,support_tier,tenant_id
+GET /api/v1/mcp/tools
+POST /api/v1/mcp/tools/{tool} authority_id,csr_pem,identity_id,previous_serial,reason,subject,ttl_seconds
+GET /api/v1/mdm/devices
+GET /api/v1/mdm/poll-schedule
+PUT /api/v1/mdm/poll-schedule base_url,client_credentials,enabled,execution,filter,interval_seconds,jamf_api_client,jamf_mobile_devices,mdm,renewal_window_days,required_agent_id,token_ref
+GET /api/v1/mdm/scep/policies
+POST /api/v1/mdm/scep/policies challenge_credential_ref,challenge_mode,enabled,expected_audience,name,profile_guidance,provider,scep_endpoint,scep_profile,trust_anchor_refs
+POST /api/v1/mdm/scep/policies/preview challenge_credential_ref,challenge_mode,enabled,expected_audience,name,profile_guidance,provider,scep_endpoint,scep_profile,trust_anchor_refs
+DELETE /api/v1/mdm/scep/policies/{id}
+GET /api/v1/mdm/scep/policies/{id}
+PUT /api/v1/mdm/scep/policies/{id} challenge_credential_ref,challenge_mode,enabled,expected_audience,name,profile_guidance,provider,scep_endpoint,scep_profile,trust_anchor_refs
+POST /api/v1/mdm/scep/policies/{id}/preview challenge_credential_ref,challenge_mode,enabled,expected_audience,name,profile_guidance,provider,scep_endpoint,scep_profile,trust_anchor_refs
+POST /api/v1/mdm/scep/policies/{id}/rotate-challenge
+POST /api/v1/mdm/scep/policies/{id}/rotate-challenge/preview
+GET /api/v1/mdm/scep/status
+GET /api/v1/mdm/{mdm}/check-in-waves
+POST /api/v1/mdm/{mdm}/check-in-waves approval_intent_digest,approval_request_id,device_ids
+POST /api/v1/mdm/{mdm}/check-in-waves/approval-requests device_ids,reason
+GET /api/v1/mdm/{mdm}/check-ins
+POST /api/v1/mdm/{mdm}/devices/{id}/check-in/approval-requests reason
+POST /api/v1/mdm/{mdm}/devices/{id}/check-ins approval_intent_digest,approval_request_id
+GET /api/v1/mdm/{mdm}/devices/{id}/trace
+POST /api/v1/migrations/assess min_trust_percent,plan_id,require_full_trust,revoke_predecessors,waves
+GET /api/v1/migrations/cohort-plan
+GET /api/v1/migrations/runs
+POST /api/v1/migrations/runs new_authority_id,new_external_ca_id,new_trust_anchor_pem,observed_traffic_window_seconds,plan_id,require_observed_traffic,revoke_predecessors,waves
+GET /api/v1/migrations/runs/{id}
+POST /api/v1/migrations/runs/{id}/pause reason
+POST /api/v1/migrations/runs/{id}/resume reason
+POST /api/v1/migrations/runs/{id}/rollback reason
+POST /api/v1/nhi/decommission reason,revocation_reason,signals
+GET /api/v1/nhi/inventory
+GET /api/v1/nhi/policy/compliance
+GET /api/v1/nhi/posture/automation
+GET /api/v1/nhi/posture/exposure
+POST /api/v1/nhi/posture/exposure/attack-paths inventory_ids,source_id
+POST /api/v1/nhi/posture/exposure/probe inventory_ids
+GET /api/v1/nhi/posture/overprivilege
+GET /api/v1/nhi/posture/shadow
+GET /api/v1/nhi/posture/stale
+POST /api/v1/nhi/posture/stale/handoff inventory_ids,owner_id,reason
+GET /api/v1/nhi/posture/static-credentials
+GET /api/v1/notification-channels
+POST /api/v1/notification-channels channel_type,credential_ref,enabled,endpoint_url,id,label
+DELETE /api/v1/notification-channels/{id}
+GET /api/v1/notification-channels/{id}
+PUT /api/v1/notification-channels/{id} channel_type,credential_ref,enabled,endpoint_url,id,label
+POST /api/v1/notification-channels/{id}/test credential_ref,detail,owner_email,routing_policy_id,severity,subject
+GET /api/v1/notification-routing-policies
+POST /api/v1/notification-routing-policies channels_by_severity,default_channels,digest_interval_seconds,digest_timezone,id,name,owner_email,owner_ref,scope_kind,scope_ref
+POST /api/v1/notification-routing-policies/preview channels_by_severity,default_channels,digest_interval_seconds,digest_timezone,id,name,owner_email,owner_ref,scope_kind,scope_ref
+DELETE /api/v1/notification-routing-policies/{id}
+GET /api/v1/notification-routing-policies/{id}
+PUT /api/v1/notification-routing-policies/{id} channels_by_severity,default_channels,digest_interval_seconds,digest_timezone,id,name,owner_email,owner_ref,scope_kind,scope_ref
+GET /api/v1/notification-routing-preview
+GET /api/v1/notifications
+GET /api/v1/notifications/{id}
+POST /api/v1/notifications/{id}/read
+POST /api/v1/notifications/{id}/requeue
+GET /api/v1/observations
+POST /api/v1/observations chain_fingerprints,detail,endpoint,health,observed_at,observer_id,reachable,served_fingerprint,vantage
+GET /api/v1/observers
+POST /api/v1/observers credential_ref,enabled,events_url,name
+PUT /api/v1/observers/{id} credential_ref,enabled,events_url,name
+GET /api/v1/operations/bulkheads
+GET /api/v1/operations/dashboard
+GET /api/v1/operations/jobs
+GET /api/v1/operations/ledger
+GET /api/v1/operations/ledger/{id}
+GET /api/v1/operations/renewal-slo
+GET /api/v1/owners
+POST /api/v1/owners application_id,business_unit,email,environment,escalation_chain,kind,name,service
+GET /api/v1/owners/cmdb-schedule
+PUT /api/v1/owners/cmdb-schedule allow_private_endpoint,ci_query,enabled,execution,instance_url,interval_seconds,token_ref
+POST /api/v1/owners/cmdb-schedule/run
+POST /api/v1/owners/import
+GET /api/v1/owners/ownership-conflicts
+POST /api/v1/owners/ownership-conflicts/{id}/resolve resolution
+GET /api/v1/owners/unowned
+DELETE /api/v1/owners/{id}
+GET /api/v1/owners/{id}
+PUT /api/v1/owners/{id} application_id,business_unit,email,environment,escalation_chain,kind,name,service
+POST /api/v1/owners/{id}/attest
+POST /api/v1/ownership/assignments inventory_ids,owner_id,reason
+GET /api/v1/ownership/attribution
+GET /api/v1/platform/deployment-kek
+POST /api/v1/platform/deployment-kek/rotate wrapper_id,wrapper_kind
+GET /api/v1/platform/distribution
+GET /api/v1/platform/dr-posture
+GET /api/v1/platform/system
+GET /api/v1/platform/tenant-key-domain
+POST /api/v1/platform/tenant-key-domain/migrate wrapper_id,wrapper_kind
+POST /api/v1/platform/tenant-key-domain/rotate wrapper_id,wrapper_kind
+POST /api/v1/platform/tenant-key-domain/seal
+POST /api/v1/platform/tenant-key-domain/unseal
+GET /api/v1/platform/upgrade-preflight
+POST /api/v1/policy/dry-run input,kind,module,trace_limit
+GET /api/v1/policy/versions
+POST /api/v1/policy/versions change_ref,description,evidence_refs,id,kind,module
+POST /api/v1/policy/versions/{id}/activate evidence_refs,reason
+POST /api/v1/policy/versions/{id}/rollback evidence_refs,reason
+GET /api/v1/posture/adcs
+GET /api/v1/posture/adcs/drift
+POST /api/v1/posture/adcs/templates/modernize dns_suffix,domain,key_algorithms,max_validity_days,min_rsa_bits,profile_name,template
+POST /api/v1/posture/adcs/templates/modernize/preview dns_suffix,domain,key_algorithms,max_validity_days,min_rsa_bits,profile_name,template
+GET /api/v1/pqc/campaigns
+POST /api/v1/pqc/campaigns deadline,finding_ids,id,name,owner,readiness_criteria,wave
+GET /api/v1/pqc/campaigns/{id}
+PUT /api/v1/pqc/campaigns/{id} deadline,owner,readiness_criteria,readiness_evidence_refs,readiness_status,wave
+POST /api/v1/pqc/campaigns/{id}/close closed_by
+GET /api/v1/pqc/campaigns/{id}/evidence
+POST /api/v1/pqc/campaigns/{id}/findings/{finding_id}/disposition disposition,evidence_digests,evidence_refs,method,reason
+POST /api/v1/pqc/campaigns/{id}/readiness evidence_refs,status
+GET /api/v1/pqc/pilots
+POST /api/v1/pqc/pilots authority_id,id,name,observed_traffic_window_seconds,require_observed_traffic,timeout_seconds,waves
+GET /api/v1/pqc/pilots/{id}
+GET /api/v1/privacy/archive-erasure-attestations
+POST /api/v1/privacy/archive-erasure-attestations action,artifact_type,artifact_uri,evidence_refs,held_until,reason,subject
+GET /api/v1/privacy/catalog
+GET /api/v1/privacy/event-protection
+POST /api/v1/privacy/event-protection registration_identity,retention
+POST /api/v1/privacy/event-protection/preview registration_identity,retention
+GET /api/v1/privacy/retention-runs
+POST /api/v1/privacy/retention-runs
+POST /api/v1/privacy/retention-runs/preview
+GET /api/v1/privacy/subject-erasures
+POST /api/v1/privacy/subject-erasures reason,reviewed_fingerprint,subject
+POST /api/v1/privacy/subject-erasures/preview reason,reviewed_fingerprint,subject
+POST /api/v1/privacy/subject-exports subject
+GET /api/v1/profiles
+POST /api/v1/profiles name,spec
+GET /api/v1/profiles/approvals
+GET /api/v1/profiles/approvals/{id}
+POST /api/v1/profiles/approvals/{id}/approvals reason,single_operator
+GET /api/v1/profiles/impact/{name}
+GET /api/v1/profiles/{name}/versions/{version}
+POST /api/v1/profiles/{name}/versions/{version}/restore expected_active_version,reason
+POST /api/v1/profiles/{name}/versions/{version}/restore/preview expected_active_version,reason
+POST /api/v1/protocols/cmp/qualification
+POST /api/v1/protocols/spiffe/qualification
+GET /api/v1/protocols/tsa/certificates
+POST /api/v1/protocols/tsa/certificates/rotate revoke_previous_reason
+POST /api/v1/protocols/tsa/certificates/{serial}/revoke reason
+POST /api/v1/protocols/tsa/qualification
+GET /api/v1/provider-access/consents/{id}
+POST /api/v1/provider-access/consents/{id} approve,reason
+GET /api/v1/provider-access/policy
+PUT /api/v1/provider-access/policy approvals,require_tenant_consent
+GET /api/v1/provider-access/requests
+GET /api/v1/rehearsals/runs/{id}
+GET /api/v1/rehearsals/scenarios
+POST /api/v1/rehearsals/scenarios candidate,data_set,kind,name,steps
+GET /api/v1/rehearsals/scenarios/{id}
+PUT /api/v1/rehearsals/scenarios/{id} candidate,data_set,kind,name,steps
+GET /api/v1/rehearsals/scenarios/{id}/runs
+POST /api/v1/rehearsals/scenarios/{id}/runs mode
+GET /api/v1/remediation/owner-actions
+POST /api/v1/remediation/owner-actions/{id}/accept connector,reason,recommended_scopes,remove_scopes,rollback_ref,target
+GET /api/v1/remediation/playbook-runs
+GET /api/v1/remediation/playbook-runs/{id}
+GET /api/v1/remediation/playbooks
+POST /api/v1/remediation/playbooks/{id}/runs connector,inventory_id,reason,recommended_scopes,remove_scopes,replacement_name,revocation_reason,rollback_ref,target,target_identity_id,verification_timeout_seconds
+GET /api/v1/reports/assurance
+GET /api/v1/reports/crypto-risk
+GET /api/v1/reports/crypto-risk/export
+GET /api/v1/reports/evidence/{kind}
+GET /api/v1/revocation/caches
+GET /api/v1/revocation/crls
+POST /api/v1/revocation/ct-submissions allow_private_endpoint,certificate_pem,chain_pem,log_public_keys,logs,operator_correlation_ref,precertificate_pem,private_egress_cidrs,submission_profile
+GET /api/v1/revocation/health
+POST /api/v1/revocation/health/probe
+GET /api/v1/revocation/relay-waits
+GET /api/v1/revocation/rogue-certificates
+POST /api/v1/revocation/rogue-certificates/revoke authority_id,discovery_id,reason
+POST /api/v1/revocation/rogue-certificates/takedown fingerprint,reason,target_id
+GET /api/v1/risk/contextual-priorities
+GET /api/v1/risk/credentials
+GET /api/v1/scale/ha-issuance
+GET /api/v1/scale/orchestration
+POST /api/v1/secrets/access/preview env_var,name,resolve
+GET /api/v1/secrets/auth-methods
+POST /api/v1/secrets/auth-methods/{name}/disable
+POST /api/v1/secrets/auth-methods/{name}/enable
+GET /api/v1/secrets/cloud-secret-managers
+GET /api/v1/secrets/deleted
+DELETE /api/v1/secrets/deleted/{name}
+POST /api/v1/secrets/deleted/{name}
+GET /api/v1/secrets/deliveries
+POST /api/v1/secrets/deliveries consumer,secrets,state
+GET /api/v1/secrets/honeytokens
+POST /api/v1/secrets/honeytokens name,placement
+GET /api/v1/secrets/honeytokens/aws
+POST /api/v1/secrets/honeytokens/aws account_id,name,placement,preview_fingerprint,ttl_seconds
+GET /api/v1/secrets/honeytokens/aws/accounts
+POST /api/v1/secrets/honeytokens/aws/preview account_id,name,placement,preview_fingerprint,ttl_seconds
+GET /api/v1/secrets/honeytokens/aws/{id}
+POST /api/v1/secrets/honeytokens/aws/{id}/rearm
+POST /api/v1/secrets/honeytokens/aws/{id}/retire
+GET /api/v1/secrets/honeytokens/databases
+POST /api/v1/secrets/honeytokens/databases name,placement,provider,ttl_seconds
+POST /api/v1/secrets/honeytokens/databases/{id}/retire
+GET /api/v1/secrets/honeytokens/files
+POST /api/v1/secrets/honeytokens/files/{id}/retire
+GET /api/v1/secrets/honeytokens/kubernetes
+POST /api/v1/secrets/honeytokens/kubernetes cluster,name,namespace,placement,secret_name,service_account
+POST /api/v1/secrets/honeytokens/kubernetes/clusters/{cluster}/audit-events items
+POST /api/v1/secrets/honeytokens/kubernetes/{id}/retire
+GET /api/v1/secrets/honeytokens/secrets
+POST /api/v1/secrets/honeytokens/secrets name,placement,secret_name
+GET /api/v1/secrets/honeytokens/secrets/{id}
+POST /api/v1/secrets/honeytokens/secrets/{id}/retire
+GET /api/v1/secrets/honeytokens/{id}
+POST /api/v1/secrets/honeytokens/{id}/revoke
+GET /api/v1/secrets/kubernetes-operator
+GET /api/v1/secrets/leases
+POST /api/v1/secrets/leases preview_fingerprint,provider,role,ttl_seconds
+POST /api/v1/secrets/leases/preview preview_fingerprint,provider,role,ttl_seconds
+GET /api/v1/secrets/leases/providers
+POST /api/v1/secrets/leases/providers/{provider}/totp-seed code,seed
+GET /api/v1/secrets/leases/{lease_id}
+POST /api/v1/secrets/leases/{lease_id}/renew extend_seconds
+POST /api/v1/secrets/leases/{lease_id}/revoke
+POST /api/v1/secrets/login credential,method,preview_fingerprint,replaces
+POST /api/v1/secrets/login/preview method
+GET /api/v1/secrets/migrations
+POST /api/v1/secrets/migrations/assess accept_open_environments,consumers,migration_id,permissions,plan_digest,project,sources
+GET /api/v1/secrets/migrations/{id}
+POST /api/v1/secrets/migrations/{id}/cutover no_consumers
+POST /api/v1/secrets/migrations/{id}/permissions plan_digest
+POST /api/v1/secrets/migrations/{id}/reissue names
+POST /api/v1/secrets/migrations/{id}/rollback
+POST /api/v1/secrets/migrations/{id}/stage accept_open_environments,consumers,migration_id,permissions,plan_digest,project,sources
+POST /api/v1/secrets/pki common_name,csr_pem,preview_fingerprint,ttl_seconds
+POST /api/v1/secrets/pki/preview common_name,csr_pem,preview_fingerprint,ttl_seconds
+GET /api/v1/secrets/projects
+POST /api/v1/secrets/projects environments,name,owner_id,slug
+GET /api/v1/secrets/projects/{project}
+POST /api/v1/secrets/projects/{project}/environments name,restricted,slug
+POST /api/v1/secrets/projects/{project}/environments/{environment}/rename name
+DELETE /api/v1/secrets/projects/{project}/members/{subject}
+PUT /api/v1/secrets/projects/{project}/members/{subject} environments,role
+GET /api/v1/secrets/projects/{project}/members/{subject}/access
+POST /api/v1/secrets/projects/{project}/promotions folder,from,plan_digest,to
+POST /api/v1/secrets/projects/{project}/promotions/preview folder,from,plan_digest,to
+POST /api/v1/secrets/projects/{project}/rename name
+POST /api/v1/secrets/projects/{project}/restores at,environment,folder,plan_digest
+POST /api/v1/secrets/projects/{project}/restores/preview at,environment,folder,plan_digest
+GET /api/v1/secrets/rotation-schedules
+POST /api/v1/secrets/rotation-schedules acknowledge_single_phase,consumers,enabled,interval_seconds,key,name,next_run_at,old_ref,provider,retire_after_seconds,ttl_seconds
+POST /api/v1/secrets/rotation-schedules/run-due
+GET /api/v1/secrets/rotation-schedules/{id}
+POST /api/v1/secrets/rotation-schedules/{id}/pause
+POST /api/v1/secrets/rotation-schedules/{id}/resume
+POST /api/v1/secrets/rotation-schedules/{id}/retire
+GET /api/v1/secrets/rotations
+POST /api/v1/secrets/rotations acknowledge_single_phase,consumers,key,old_ref,provider,remote_key,retire_after_seconds,target,ttl_seconds
+POST /api/v1/secrets/rotations/preview acknowledge_single_phase,consumers,key,old_ref,provider,remote_key,retire_after_seconds,target,ttl_seconds
+GET /api/v1/secrets/rotations/{id}
+POST /api/v1/secrets/scans custom_rules_path,mode,path,preview_fingerprint
+POST /api/v1/secrets/scans/hooks/{hook_id}
+POST /api/v1/secrets/scans/preview custom_rules_path,mode,path,preview_fingerprint
+GET /api/v1/secrets/scans/repositories
+POST /api/v1/secrets/scans/repositories/{provider}/webhook allow_private_clone,annotation,checkout_path,clone_url,commit_sha,credential_ref,credential_username,event,private_egress_cidrs,ref,repository
+GET /api/v1/secrets/scans/third-party
+POST /api/v1/secrets/scans/third-party/{provider}/ingest annotation,artifact_kind,artifact_path,collect,credential_ref,delete_artifact_after_scan,event,require_signature,signature_path,signer_public_key_pem,source
+GET /api/v1/secrets/scoped-syncs
+POST /api/v1/secrets/scoped-syncs adopt_existing,delete_scope,destination_prefix,key_transform,mode,name,reconcile_interval,source_prefix,target
+DELETE /api/v1/secrets/scoped-syncs/{id}
+GET /api/v1/secrets/scoped-syncs/{id}
+PUT /api/v1/secrets/scoped-syncs/{id} adopt_existing,delete_scope,destination_prefix,key_transform,mode,name,reconcile_interval,source_prefix,target
+POST /api/v1/secrets/scoped-syncs/{id}/apply plan_digest
+PUT /api/v1/secrets/scoped-syncs/{id}/mode mode
+POST /api/v1/secrets/scoped-syncs/{id}/preview
+GET /api/v1/secrets/sessions
+POST /api/v1/secrets/sessions/self/revoke
+POST /api/v1/secrets/sessions/{id}/revoke
+POST /api/v1/secrets/shares preview_fingerprint,ttl_seconds,value
+POST /api/v1/secrets/shares/preview ttl_seconds
+POST /api/v1/secrets/shares/redeem token
+GET /api/v1/secrets/store
+POST /api/v1/secrets/store name,owner_id,value
+POST /api/v1/secrets/store/approvals/{name} action,intent_digest,request_id,single_operator
+GET /api/v1/secrets/store/history/{name}
+POST /api/v1/secrets/store/import prefix,values
+POST /api/v1/secrets/store/preview name,owner_id,value
+POST /api/v1/secrets/store/recover/{name} at
+DELETE /api/v1/secrets/store/{name}
+GET /api/v1/secrets/store/{name}
+PUT /api/v1/secrets/store/{name} value
+POST /api/v1/secrets/syncs name,preview_fingerprint,remote_key,target
+POST /api/v1/secrets/syncs/preview name,preview_fingerprint,remote_key,target
+GET /api/v1/secrets/syncs/targets
+GET /api/v1/secrets/syncs/workload-identity-sources
+POST /api/v1/secrets/syncs/workload-identity-sources allowed_remote_key_prefixes,audience,azure_tenant_id,client_id,enabled,name,provider,role_arn,service_account,subject,target_id,target_scope,trust_source_id,workload_proof_ref
+DELETE /api/v1/secrets/syncs/workload-identity-sources/{id}
+GET /api/v1/secrets/syncs/workload-identity-sources/{id}
+PUT /api/v1/secrets/syncs/workload-identity-sources/{id} allowed_remote_key_prefixes,audience,azure_tenant_id,client_id,enabled,name,provider,role_arn,service_account,subject,target_id,target_scope,trust_source_id,workload_proof_ref
+GET /api/v1/secrets/syncs/{id}
+POST /api/v1/secrets/syncs/{id}/reconcile observed,operator_verified
+GET /api/v1/secrets/unvaulted
+GET /api/v1/secrets/workload-injection
+GET /api/v1/setup/checklist
+PUT /api/v1/setup/checklist/completion completed
+PUT /api/v1/setup/checklist/issuer id,source
+POST /api/v1/setup/key-backup/confirm confirmed
+GET /api/v1/setup/protocols
+POST /api/v1/setup/protocols/activate
+GET /api/v1/spiffe/upstream-jwt-keys
+POST /api/v1/spiffe/upstream-jwt-keys ca_authority_id,expires_at,key_id,public_key,tainted
+POST /api/v1/spiffe/upstream-jwt-keys/revoke key_id,reason
+POST /api/v1/ssh/attested-user-certs approver,force_command,key_id,method,payload_base64,principals,public_key,source_addresses,ttl_seconds
+POST /api/v1/ssh/attested-user-certs/preview approver,force_command,key_id,method,payload_base64,principals,public_key,source_addresses,ttl_seconds
+POST /api/v1/ssh/certificates certificate_type,critical_options,extensions,key_id,principals,public_key,ttl_seconds
+POST /api/v1/ssh/certificates/preview certificate_type,critical_options,extensions,key_id,principals,public_key,ttl_seconds
+POST /api/v1/ssh/certificates/revoke key_id,reason,serial
+GET /api/v1/ssh/fleet
+POST /api/v1/ssh/hosts/retire host,identity_id,reason,run_id,source_id
+GET /api/v1/ssh/krl/adoptions
+POST /api/v1/ssh/krl/adoptions
+GET /api/v1/ssh/krl/adoptions/{id}
+POST /api/v1/ssh/krl/adoptions/{id}/reset reset
+GET /api/v1/ssh/krl/receipts
+GET /api/v1/ssh/status
+POST /api/v1/ssh/trust-fleet/approvals plan,plan_digest
+POST /api/v1/ssh/trust-fleet/preview agent_ids,name,public_ca_key,reason
+GET /api/v1/ssh/trust-fleet/rollouts
+POST /api/v1/ssh/trust-fleet/rollouts approval_intent_digest,approval_request_id,plan,plan_digest
+GET /api/v1/ssh/trust-fleet/rollouts/{id}
+POST /api/v1/ssh/trust-rollouts candidate_ca_fingerprint,confirmed,health_command,reload_command,rollback_plan,source_id,status,target_hosts
+GET /api/v1/support/enterprise
+GET /api/v1/switching/export
+GET /api/v1/switching/imports
+POST /api/v1/switching/imports account_order,column_map,export,name,preview_digest,public_certificate
+POST /api/v1/switching/imports/preview account_order,column_map,export,name,preview_digest,public_certificate
+GET /api/v1/switching/imports/{id}
+GET /api/v1/switching/imports/{id}/rows
+POST /api/v1/switching/imports/{id}/watch allow_private_endpoint,private_egress_cidrs
+GET /api/v1/switching/imports/{id}/waves
+POST /api/v1/switching/imports/{id}/waves assignments,issuer,issuer_id,name,preview_digest
+POST /api/v1/switching/imports/{id}/waves/preview assignments,issuer,issuer_id,name,preview_digest
+GET /api/v1/switching/waves/{id}
+POST /api/v1/switching/waves/{id}/resume preview_digest
+POST /api/v1/switching/waves/{id}/rollback reason
+GET /api/v1/tenant/key-generation
+PUT /api/v1/tenant/key-generation enabled,reason
+GET /api/v1/tenant/local-signin
+PUT /api/v1/tenant/local-signin enabled
+PUT /api/v1/tenant/name name
+GET /api/v1/tenant/provider-permissions
+PUT /api/v1/tenant/provider-permissions operations
+GET /api/v1/tenant/single-operator
+PUT /api/v1/tenant/single-operator enabled
+POST /api/v1/transit/decrypt aad,ciphertext,key
+POST /api/v1/transit/encrypt aad,key,plaintext
+POST /api/v1/transit/hmac data,key
+GET /api/v1/transit/keys
+POST /api/v1/transit/keys kind,name
+POST /api/v1/transit/keys/delete confirm_name,name
+POST /api/v1/transit/keys/rotate name
+POST /api/v1/transit/keys/trim min_available_version,name
+GET /api/v1/transit/keys/{name}/versions
+POST /api/v1/transit/rewrap aad,ciphertext,key
+POST /api/v1/transit/sign key,message
+GET /api/v1/transit/status
+POST /api/v1/transit/verify message,public_der,signature
+GET /api/v1/uncertain-deliveries
+POST /api/v1/uncertain-deliveries/{ref}/release acknowledge,approval_request_id,reason
+POST /api/v1/workloads/attestation-challenges method
+POST /api/v1/workloads/attested-issuance method,payload_base64,public_key_pem,ttl_seconds
+POST /api/v1/workloads/attested-issuance/preview method,payload_base64,public_key_pem,ttl_seconds
+GET /api/v1/workloads/attester-trust-sources
+POST /api/v1/workloads/attester-trust-sources allowed_accounts,allowed_namespaces,allowed_owner_ids,allowed_owners,allowed_repository_ids,audience,enabled,expected_nonce_base64,issuer,jwks,max_age_seconds,method,name,root_certs_pem,self_authenticating
+DELETE /api/v1/workloads/attester-trust-sources/{id}
+GET /api/v1/workloads/attester-trust-sources/{id}
+PUT /api/v1/workloads/attester-trust-sources/{id} allowed_accounts,allowed_namespaces,allowed_owner_ids,allowed_owners,allowed_repository_ids,audience,enabled,expected_nonce_base64,issuer,jwks,max_age_seconds,method,name,root_certs_pem,self_authenticating
+POST /api/v1/workloads/attester-trust-sources/{id}/revoke reason
+POST /api/v1/workloads/attester-trust-sources/{id}/rotate audience,expected_nonce_base64,issuer,jwks,reason,root_certs_pem
+GET /api/v1/workloads/jwt-keys
+POST /api/v1/workloads/jwt-keys/rotate publish_ahead_seconds,retain_seconds
+GET /api/v1/workloads/oidc-issuer
+POST /api/v1/workloads/tokens/introspect

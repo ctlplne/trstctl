@@ -1,6 +1,9 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { KeyRound, Loader2 } from "lucide-react";
+import { useAuth } from "@/auth/AuthProvider";
+import { hasPermission } from "@/lib/access";
+import { invalidateAppQueryKeys } from "@/lib/query";
 import { ErrorState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -10,7 +13,7 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { StepShell } from "@/components/wizard/StepShell";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
-import { api, type PKISecret, type PKISecretPreview, type PKISecretRequest } from "@/lib/api";
+import { api, type Me, type PKISecret, type PKISecretPreview, type PKISecretRequest } from "@/lib/api";
 import { apiProblemMessage } from "@/lib/apiProblem";
 import { RevealPanel, formatCommandArgv } from "./SecretsPageParts";
 
@@ -31,7 +34,24 @@ function requestKey(request: PKISecretRequest | null): string {
   return request ? JSON.stringify(request) : "";
 }
 
+function requiredPermissions(plan: PKISecretPreview & { required_permissions?: string[] }) {
+  // Older previews name only the secrets grant. Both grants are mandatory.
+  const advertised = Array.isArray(plan.required_permissions) ? plan.required_permissions : [plan.required_permission];
+  return [...new Set(["secrets:write", "certs:issue", ...advertised.filter(Boolean)])].join(", ");
+}
+
 export function PKISecretWorkflow({ loadBlocked }: { loadBlocked: boolean }) {
+  const { user } = useAuth();
+  const { t } = useTranslation();
+  if (!user?.tenant_id || !user.subject || !hasPermission(user, "secrets:write") || !hasPermission(user, "certs:issue")) {
+    return <p className="text-sm text-muted-foreground">{t("secrets.pki.access")}</p>;
+  }
+  // Scope the plan, one-time key and all late replies to this operator's grants.
+  const scope = JSON.stringify([user.tenant_id, user.subject, [...(user.roles ?? [])].sort(), [...(user.permissions ?? [])].sort()]);
+  return <ScopedPKISecret key={scope} user={user} loadBlocked={loadBlocked} />;
+}
+
+function ScopedPKISecret({ user, loadBlocked }: { user: Me; loadBlocked: boolean }) {
   const { t } = useTranslation();
   const [step, setStep] = useState(0);
   const [mode, setMode] = useState<CustodyMode>("csr");
@@ -46,6 +66,10 @@ export function PKISecretWorkflow({ loadBlocked }: { loadBlocked: boolean }) {
   const [issueError, setIssueError] = useState<string | null>(null);
   const [bundle, setBundle] = useState<PKISecret | null>(null);
   const [issuedRecord, setIssuedRecord] = useState<{ id: string; serial: string } | null>(null);
+
+  useEffect(() => {
+    if (issuedRecord) invalidateAppQueryKeys([["ownership-attribution"], ["nhi-inventory"]]);
+  }, [issuedRecord]);
 
   const request = useMemo(() => requestFor(mode, commonName, csr, ttl), [mode, commonName, csr, ttl]);
   const currentRequestKey = requestKey(request);
@@ -63,7 +87,7 @@ export function PKISecretWorkflow({ loadBlocked }: { loadBlocked: boolean }) {
   }
 
   async function preview() {
-    if (!request) return;
+    if (!request || reviewBusy || issueBusy || loadBlocked || step !== 0) return;
     setReviewBusy(true);
     setReviewError(null);
     setIssueError(null);
@@ -83,6 +107,7 @@ export function PKISecretWorkflow({ loadBlocked }: { loadBlocked: boolean }) {
 
   async function issue(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (step !== 1 || reviewBusy || issueBusy || loadBlocked) return;
     if (!request || !reviewedPlan?.ready) {
       setIssueError(t("secrets.pki.reviewRequired"));
       return;
@@ -144,11 +169,11 @@ export function PKISecretWorkflow({ loadBlocked }: { loadBlocked: boolean }) {
         nextDisabled={!configureReady || reviewBusy}
         nextLabel={reviewBusy ? t("secrets.pki.reviewing") : t("secrets.pki.reviewAction")}
         onNext={step === 0 ? () => void preview() : undefined}
-        onPrevious={step > 0 ? () => setStep(step - 1) : undefined}
+        onPrevious={step === 1 && !issueBusy ? () => setStep(0) : undefined}
         progressLabel={t("secrets.pki.progress")}
       >
         {step === 0 && (
-          <div className="grid gap-4 md:grid-cols-2">
+          <fieldset disabled={reviewBusy} className="grid gap-4 md:grid-cols-2">
             <Field label={t("secrets.pki.custodyLabel")} description={t("secrets.pki.custodyHelp")} required>
               {(control) => (
                 <Select {...control} value={mode} onChange={(event) => invalidateReview(() => setMode(event.target.value as CustodyMode))}>
@@ -199,9 +224,11 @@ export function PKISecretWorkflow({ loadBlocked }: { loadBlocked: boolean }) {
             {mode === "legacy" && (
               <p className="text-sm text-status-warning md:col-span-2">
                 {t("secrets.pki.legacyWarning")}{" "}
-                <Link className="underline" to="/audit?type=issuance.server_side_keygen">
-                  {t("secrets.pki.auditLink")}
-                </Link>
+                {hasPermission(user, "audit:read") && (
+                  <Link className="underline" to="/audit?type=issuance.server_side_keygen">
+                    {t("secrets.pki.auditLink")}
+                  </Link>
+                )}
               </p>
             )}
             {reviewStale && <p className="text-sm text-status-warning md:col-span-2">{t("secrets.pki.reviewStale")}</p>}
@@ -210,7 +237,7 @@ export function PKISecretWorkflow({ loadBlocked }: { loadBlocked: boolean }) {
                 <ErrorState title={t("secrets.pki.reviewFailed")}>{reviewError}</ErrorState>
               </div>
             )}
-          </div>
+          </fieldset>
         )}
 
         {step === 1 && reviewedPlan && (
@@ -255,7 +282,7 @@ export function PKISecretWorkflow({ loadBlocked }: { loadBlocked: boolean }) {
               </div>
               <div>
                 <dt className="text-muted-foreground">{t("secrets.pki.permission")}</dt>
-                <dd className="font-mono text-xs">{reviewedPlan.required_permission}</dd>
+                <dd className="font-mono text-xs">{requiredPermissions(reviewedPlan)}</dd>
               </div>
               <div>
                 <dt className="text-muted-foreground">{t("secrets.pki.vaultPath")}</dt>
@@ -329,9 +356,7 @@ export function PKISecretWorkflow({ loadBlocked }: { loadBlocked: boolean }) {
                 {bundle.private_key ? t("secrets.pki.legacyResult") : t("secrets.pki.csrResult")}
               </RevealPanel>
             )}
-            <Link className="w-fit text-sm text-brand-accent underline" to={`/certificates?tab=crlct&certificate_id=${encodeURIComponent(issuedRecord.id)}`}>
-              {t("secrets.pki.exactRevocation")}
-            </Link>
+            <CertificateHandoff id={issuedRecord.id} serial={issuedRecord.serial} user={user} keyVisible={!!bundle?.private_key} />
             <PlanList title={t("secrets.pki.verification")} items={reviewedPlan?.verification_steps ?? []} />
           </section>
         )}
@@ -350,6 +375,43 @@ export function PKISecretWorkflow({ loadBlocked }: { loadBlocked: boolean }) {
         )}
       </div>
     </form>
+  );
+}
+
+function CertificateHandoff({ id, serial, user, keyVisible }: { id: string; serial: string; user: Me; keyVisible: boolean }) {
+  const { t } = useTranslation();
+  // The server returns a UUID after inventory readback. A subject or serial
+  // alone is ambiguous across CAs and cannot select an ownership record.
+  if (typeof id !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id) || id === "00000000-0000-0000-0000-000000000000" || !serial?.trim()) {
+    return <p className="text-sm text-status-warning">{t("secrets.pki.noInventoryID")}</p>;
+  }
+  const canReview = hasPermission(user, "nhi:read") && hasPermission(user, "owners:read");
+  const canAssign = canReview && hasPermission(user, "owners:write");
+  return (
+    <section aria-label={t("secrets.pki.ownership")} className="grid gap-2 rounded-control border border-border p-3 text-sm">
+      <h4 className="font-medium">{t("secrets.pki.ownership")}</h4>
+      <p>{t("secrets.pki.ownershipStep")}</p>
+      <p>
+        {t("secrets.pki.certificateID")} <code className="break-all">{id}</code>
+      </p>
+      {keyVisible ? (
+        <p className="text-status-warning">{t("secrets.pki.retainFirst")}</p>
+      ) : (
+        <>
+          {!canAssign && <p>{t(canReview ? "secrets.pki.readOnlyOwner" : "secrets.pki.shareID")}</p>}
+          {canReview && (
+            <Link className="w-fit text-brand-accent underline" to={`/owners?certificate=${encodeURIComponent(id)}`}>
+              {t(canAssign ? "secrets.pki.assignOwner" : "secrets.pki.reviewOwner")}
+            </Link>
+          )}
+          {hasPermission(user, "certs:read") && (
+            <Link className="w-fit text-brand-accent underline" to={`/certificates?tab=crlct&certificate_id=${encodeURIComponent(id)}`}>
+              {t(hasPermission(user, "identities:write") ? "secrets.pki.exactRevocation" : "secrets.pki.readCertificate")}
+            </Link>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 

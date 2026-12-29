@@ -64,11 +64,15 @@ RUN --network=none apk add --no-network /tmp/trstctl-seed-packages/*.apk \
     && rm -rf /usr/local/lib/node_modules /opt/yarn-* \
     && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
         /usr/local/bin/yarn /usr/local/bin/yarnpkg /usr/local/bin/pnpm /usr/local/bin/pnpx
-RUN install -d -o 65532 -g 65532 -m 0700 /seed-state
+RUN install -d -o 65532 -g 65532 -m 0700 /seed-state && install -d -m 0755 /demo
 # The image's trust store: Mozilla's current websites roots and nothing on the
 # distrust list, built by the trust stage above.
 COPY --from=trust /out/trust/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 ENV NODE_OPTIONS=--use-openssl-ca
 COPY --from=build /out/trstctl /usr/local/bin/trstctl
-COPY deploy/demo/seed.mjs /demo/seed.mjs
+# BuildKit preserves the checkout mode. Keep this static program readable
+# by the nonroot seed process even when the builder uses umask 077.
+COPY --chmod=0444 deploy/demo/seed.mjs /demo/seed.mjs
+USER 65532:65532
+RUN --network=none test -r /demo/seed.mjs && test ! -w /demo/seed.mjs
 ENTRYPOINT ["node", "/demo/seed.mjs"]

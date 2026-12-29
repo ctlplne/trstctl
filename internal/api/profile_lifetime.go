@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -32,12 +33,74 @@ func validateProfileSigningLifetime(name string, maximum time.Duration, issuerSo
 	return nil
 }
 
+// renewalHeadStart is how long a new certificate may take from its request to the
+// endpoint that serves it: the host's agent asks, the certificate authority signs, the
+// service is tested and reloaded.
+const renewalHeadStart = 30 * time.Second
+
+// minBackdateSkew is the least lifecycle.not_before_skew that the configuration accepts.
+const minBackdateSkew = 30 * time.Second
+
+// shortestRenewableLifetime is the shortest signed lifetime that renews without a gap when each
+// certificate starts backdate in the past.
+func shortestRenewableLifetime(backdate time.Duration) time.Duration {
+	return max(3*renewalHeadStart, (backdate+renewalHeadStart)*3/2)
+}
+
+// profileLifetimeWarnings tells the author of a profile when no destination can use its certificates:
+// the endpoint binding refuses a profile whose lifetime is shorter than this, so the author hears it
+// when the profile is saved and not when the first site is set up. A profile for an outside CA is not
+// judged, because that CA decides the backdate.
+func profileLifetimeWarnings(spec json.RawMessage) []string {
+	var p profile.CertificateProfile
+	if json.Unmarshal(spec, &p) != nil || p.MaxValidity <= 0 {
+		return nil
+	}
+	backdate := crypto.IssuanceBackdateSkew()
+	shortest := shortestRenewableLifetime(backdate)
+	if maximum := time.Duration(p.MaxValidity); maximum < shortest {
+		return []string{fmt.Sprintf(
+			"No destination can use this profile: its certificates live at most %s, and a destination needs at least %s. trstctl renews in the last third of the lifetime, and each certificate starts %s in the past (lifecycle.not_before_skew). Raise max_validity, or lower that setting.",
+			maximum, shortest, backdate)}
+	}
+	return nil
+}
+
+// validateUnattendedRenewalLifetime refuses a profile whose certificates cannot be
+// renewed without a gap. A renewal starts in the last third of the signed lifetime, and
+// the backdate is part of that lifetime: below one and a half times both together, each
+// certificate would be due before it is a moment old, or too late to be replaced in time.
+func validateUnattendedRenewalLifetime(name string, maximum time.Duration, issuerSource string) error {
+	backdate := time.Duration(0)
+	if issuerSource == endpointIssuerPlatform || issuerSource == endpointIssuerPrivate {
+		backdate = crypto.IssuanceBackdateSkew()
+	}
+	shortest := shortestRenewableLifetime(backdate)
+	if maximum <= 0 || maximum >= shortest {
+		return nil
+	}
+	remedy := fmt.Sprintf("use at least %s", shortest)
+	if backdate > minBackdateSkew {
+		remedy += fmt.Sprintf(", or lower lifecycle.not_before_skew (TRSTCTL_LIFECYCLE_NOT_BEFORE_SKEW, now %s, least %s) and restart", backdate, minBackdateSkew)
+	}
+	refusal := errStatus(http.StatusUnprocessableEntity, fmt.Sprintf(
+		"certificate profile %q allows a lifetime of %s, too short to renew without a gap: trstctl renews in the last third of the signed lifetime, which starts %s in the past; %s; nothing was queued", name, maximum, backdate, remedy))
+	refusal.ext = map[string]any{"retryable": false, "recovery_required": "new_issuance_request"}
+	return refusal
+}
+
 // validateIdentityProfileLifetime checks the parts of the eventual signing
 // request that are already known before a lifecycle event is appended. The
 // worker still validates the final CSR, but an ACME-only or name-constrained
 // profile must not leave an identity claiming to be issued with no certificate.
 func (a *API) validateIdentityProfileLifetime(ctx context.Context, tenantID string, identity store.Identity, requirement orchestrator.ProfileApprovalRequirement, transitionCSR string) error {
-	if (identity.Kind != store.KindX509Certificate && identity.Kind != "x509") || requirement.ProfileName == "" {
+	if identity.Kind != store.KindX509Certificate && identity.Kind != "x509" {
+		return nil
+	}
+	if err := orchestrator.ValidatePreparedIssuanceProfile(identity, requirement.IssuanceBinding()); err != nil {
+		return lifecyclePreviewAPIError(err)
+	}
+	if requirement.ProfileName == "" {
 		return nil
 	}
 	var attrs map[string]json.RawMessage
@@ -65,39 +128,17 @@ func (a *API) validateIdentityProfileLifetime(ctx context.Context, tenantID stri
 		return err
 	}
 	policy.Name, policy.Version = record.Name, record.Version
-	if err := validateProfileSigningLifetime(record.Name, time.Duration(policy.MaxValidity), source); err != nil {
+	if err := validateProfileSigningLifetime(record.Name, time.Duration(requirement.EffectiveTTLSeconds)*time.Second, source); err != nil {
 		return err
 	}
-	request := profile.Request{Protocol: "api", TTL: time.Duration(requirement.EffectiveTTLSeconds) * time.Second}
-	csr := strings.TrimSpace(transitionCSR)
-	if csr == "" {
-		if raw, ok := attrs["subject_csr_pem"]; ok {
-			if err := json.Unmarshal(raw, &csr); err != nil {
-				return errStatus(http.StatusUnprocessableEntity, "identity subject CSR is invalid; nothing was queued")
-			}
-			csr = strings.TrimSpace(csr)
+	// The orchestrator's admission check is the one the mint repeats: protocol,
+	// lifetime, names, key algorithm and size, and usages, from the CSR of the
+	// transition or the one stored with the identity.
+	if err := a.orch.IssuanceAdmissionRefusal(ctx, tenantID, identity, transitionCSR, requirement.IssuanceBinding()); err != nil {
+		if errors.Is(err, orchestrator.ErrIssuanceProfileRefused) {
+			return fmt.Errorf("%w; no identity transition or CA issuance was queued", err)
 		}
-	}
-	if csr != "" {
-		_, info, err := crypto.ParsePublicCSRPEMWithInspector([]byte(csr), crypto.InspectCSR)
-		if err != nil {
-			return errWithStatus(http.StatusBadRequest, err)
-		}
-		request.DNSNames = info.DNSNames
-		if len(request.DNSNames) == 0 && strings.TrimSpace(info.CommonName) != "" {
-			request.DNSNames = []string{info.CommonName}
-		}
-		request.IPAddresses = info.IPAddresses
-		request.EmailAddresses = info.EmailAddresses
-		request.URIs = info.URIs
-	}
-	if len(request.DNSNames) == 0 {
-		request.DNSNames = []string{identity.Name}
-	}
-	if err := policy.ValidateRequestMetadata(request); err != nil {
-		// The same key-free refusal the admission check makes, so the preview
-		// reports it in its plan and execution answers 409 profile_refused.
-		return orchestrator.IssuanceProfileRefused(fmt.Errorf("%w; no identity transition or CA issuance was queued", err))
+		return err
 	}
 	return nil
 }

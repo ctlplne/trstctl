@@ -137,7 +137,7 @@ func TestServedRehearsalsRecordWhatTheyReplayedA247(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := cli.Run(t.Context(), []string{"--server", h.ts.URL, "--token", lead, "--tenant", h.tenant, "rehearsals", "runs", "list", saved.ID},
 		cli.Env{HTTPClient: h.ts.Client()}, nil, &stdout, &stderr); code != 0 {
-		t.Fatalf("trstctl rehearsals runs list: %s%s", stdout.String(), stderr.String())
+		t.Fatalf("trstctl-cli rehearsals runs list: %s%s", stdout.String(), stderr.String())
 	}
 	for _, want := range []string{"mocked: matched", "preview: matched", "preview: diverged"} {
 		if !strings.Contains(stdout.String(), want) {

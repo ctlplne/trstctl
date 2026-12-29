@@ -195,6 +195,20 @@ func (s *Store) HasIssuedCerts(ctx context.Context, tenantID, caID string) (bool
 	return ok, err
 }
 
+// LiveCertificatesOfCA counts the tenant's certificates from caID that are active and not
+// expired.
+func (s *Store) LiveCertificatesOfCA(ctx context.Context, tenantID, caID string) (int, error) {
+	var live int
+	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT count(*) FROM ca_issued_certs AS issued
+			   JOIN certificates AS c ON c.tenant_id = issued.tenant_id AND c.serial = issued.serial
+			  WHERE issued.tenant_id = $1 AND issued.ca_id = $2 AND issued.revoked_at IS NULL
+			    AND c.status = 'active' AND c.not_after > now()`, tenantID, caID).Scan(&live)
+	})
+	return live, err
+}
+
 // ListRevokedCerts returns a CA's revoked certificates (for CRL generation).
 // ListIssuedCerts returns every certificate the internal CA issuance ledger
 // records for the tenant, across all of its CAs, revoked or not. This is the
@@ -294,13 +308,21 @@ type OCSPResponder struct {
 	CreatedAt         time.Time
 }
 
-// NextCRLNumber returns the next CRL number for a CA (1 + the highest published).
+// NextCRLNumber returns the next CRL number for a CA: one above the highest
+// this database holds, and never below the clock in milliseconds.
+//
+// The database alone cannot say what was published. A restore from backup takes
+// it back in time, and lists with higher numbers are already with relying
+// parties, which may keep them and refuse a lower number (RFC 5280, 5.2.3). A
+// counter cannot have run ahead of the clock, so a number taken from the clock
+// is above all of them, also after a restore that an older release made and
+// recorded nowhere.
 func (s *Store) NextCRLNumber(ctx context.Context, tenantID, caID string) (int64, error) {
 	var n int64
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`SELECT COALESCE(max(crl_number), 0) + 1 FROM ca_crls WHERE tenant_id = $1 AND ca_id = $2`,
-			tenantID, caID).Scan(&n)
+			`SELECT GREATEST(COALESCE(max(crl_number), 0) + 1, $3::bigint) FROM ca_crls WHERE tenant_id = $1 AND ca_id = $2`,
+			tenantID, caID, time.Now().UnixMilli()).Scan(&n)
 	})
 	return n, err
 }
@@ -417,25 +439,29 @@ func normalizeCRL(c CRL) CRL {
 	return c
 }
 
+const activeOCSPResponderSQL = `SELECT tenant_id::text, ca_id::text, serial, responder_cert_der, not_before, not_after, rotated_from_serial, created_at
+			   FROM ca_ocsp_responders
+			  WHERE tenant_id = $1 AND ca_id = $2`
+
+// ActiveOCSPResponderRead is the question that ActiveOCSPResponder asks (WithUpcomingReads).
+func ActiveOCSPResponderRead(tenantID, caID string) TenantRead {
+	return TenantRead{sql: activeOCSPResponderSQL, args: []any{tenantID, caID}}
+}
+
 // ActiveOCSPResponder returns the current delegated responder certificate for
 // tenantID/caID, if one has been projected.
 func (s *Store) ActiveOCSPResponder(ctx context.Context, tenantID, caID string) (OCSPResponder, bool, error) {
 	var r OCSPResponder
 	found := true
-	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		row := tx.QueryRow(ctx,
-			`SELECT tenant_id::text, ca_id::text, serial, responder_cert_der, not_before, not_after, rotated_from_serial, created_at
-			   FROM ca_ocsp_responders
-			  WHERE tenant_id = $1 AND ca_id = $2`,
-			tenantID, caID)
-		switch err := row.Scan(&r.TenantID, &r.CAID, &r.Serial, &r.CertDER, &r.NotBefore, &r.NotAfter, &r.RotatedFromSerial, &r.CreatedAt); {
-		case IsNotFound(err):
-			found = false
-			return nil
-		default:
+	err := s.tenantQueryRow(ctx, tenantID, activeOCSPResponderSQL,
+		[]any{tenantID, caID}, func(row pgx.Row) error {
+			err := row.Scan(&r.TenantID, &r.CAID, &r.Serial, &r.CertDER, &r.NotBefore, &r.NotAfter, &r.RotatedFromSerial, &r.CreatedAt)
+			if IsNotFound(err) {
+				found = false
+				return nil
+			}
 			return err
-		}
-	})
+		})
 	return r, found, err
 }
 
@@ -493,6 +519,21 @@ func (s *Store) TenantsWithIssuedCerts(ctx context.Context, caID string) ([]stri
 	return out, rows.Err()
 }
 
+const crlDueSQL = `SELECT CASE WHEN latest.next_update <= $3 THEN true
+		ELSE EXISTS (SELECT 1 FROM ca_issued_certs
+			WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at IS NOT NULL AND revoked_at > latest.this_update)
+		OR (SELECT count(*) FROM ca_issued_certs
+			WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at IS NOT NULL) <> COALESCE(latest.revoked_count, 0)
+		END
+		FROM (SELECT this_update, next_update, revoked_count FROM ca_crls
+			WHERE tenant_id = $1 AND ca_id = $2 AND COALESCE(crl_kind, 'full') = 'full'
+			ORDER BY crl_number DESC LIMIT 1) latest`
+
+// CRLDueForRegenerationRead is the question that CRLDueForRegeneration asks (WithUpcomingReads).
+func CRLDueForRegenerationRead(tenantID, caID string, now time.Time, lead time.Duration) TenantRead {
+	return TenantRead{sql: crlDueSQL, args: []any{tenantID, caID, now.Add(lead)}}
+}
+
 // CRLDueForRegeneration checks the latest full list and the projected revoked
 // serials in one tenant snapshot. A missing or expiring list is due. A newer
 // revocation or a count mismatch also requires repair, including a revocation
@@ -501,15 +542,7 @@ func (s *Store) TenantsWithIssuedCerts(ctx context.Context, caID string) ([]stri
 // revocation index even when a CA has issued thousands of unrevoked serials.
 func (s *Store) CRLDueForRegeneration(ctx context.Context, tenantID, caID string, now time.Time, lead time.Duration) (bool, error) {
 	var due bool
-	err := s.tenantQueryRow(ctx, tenantID, `SELECT CASE WHEN latest.next_update <= $3 THEN true
-		ELSE EXISTS (SELECT 1 FROM ca_issued_certs
-			WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at IS NOT NULL AND revoked_at > latest.this_update)
-		OR (SELECT count(*) FROM ca_issued_certs
-			WHERE tenant_id = $1 AND ca_id = $2 AND revoked_at IS NOT NULL) <> COALESCE(latest.revoked_count, 0)
-		END
-		FROM (SELECT this_update, next_update, revoked_count FROM ca_crls
-			WHERE tenant_id = $1 AND ca_id = $2 AND COALESCE(crl_kind, 'full') = 'full'
-			ORDER BY crl_number DESC LIMIT 1) latest`,
+	err := s.tenantQueryRow(ctx, tenantID, crlDueSQL,
 		[]any{tenantID, caID, now.Add(lead)}, func(row pgx.Row) error {
 			err := row.Scan(&due)
 			if IsNotFound(err) {
@@ -521,18 +554,25 @@ func (s *Store) CRLDueForRegeneration(ctx context.Context, tenantID, caID string
 	return due, err
 }
 
+const latestCRLSQL = `SELECT tenant_id::text, ca_id::text, crl_number, crl_der, this_update, next_update, created_at,
+			        COALESCE(crl_kind, 'full'), COALESCE(shard_index, 0), COALESCE(shard_count, 1),
+			        delta_base_number, parent_crl_number, COALESCE(revoked_count, 0)
+			   FROM ca_crls
+			  WHERE tenant_id = $1 AND ca_id = $2 AND COALESCE(crl_kind, 'full') = 'full'
+			  ORDER BY crl_number DESC LIMIT 1`
+
+// LatestCRLRead is the question that LatestCRL asks (WithUpcomingReads).
+func LatestCRLRead(tenantID, caID string) TenantRead {
+	return TenantRead{sql: latestCRLSQL, args: []any{tenantID, caID}}
+}
+
 // LatestCRL returns the most recently published CRL for a CA and whether one
 // exists.
 func (s *Store) LatestCRL(ctx context.Context, tenantID, caID string) (CRL, bool, error) {
 	var c CRL
 	found := true
 	err := s.tenantQueryRow(ctx, tenantID,
-		`SELECT tenant_id::text, ca_id::text, crl_number, crl_der, this_update, next_update, created_at,
-			        COALESCE(crl_kind, 'full'), COALESCE(shard_index, 0), COALESCE(shard_count, 1),
-			        delta_base_number, parent_crl_number, COALESCE(revoked_count, 0)
-			   FROM ca_crls
-			  WHERE tenant_id = $1 AND ca_id = $2 AND COALESCE(crl_kind, 'full') = 'full'
-			  ORDER BY crl_number DESC LIMIT 1`,
+		latestCRLSQL,
 		[]any{tenantID, caID}, func(row pgx.Row) error {
 			switch err := scanCRL(row, &c); {
 			case IsNotFound(err):

@@ -50,11 +50,13 @@ type pqcMigrationService struct {
 	log            *events.Log
 	outbox         *orchestrator.Outbox
 	defaultProfile string
-	deployer       connector.TLSPostureDeployer
-	progress       *ProgressProjection
-	projector      *projections.Projector
-	integrityKey   seal.KeyWrapper
-	tenantCrypto   tenantseal.Access
+	// requiredApprovals is the number that the installation sets, or 0 for the default.
+	requiredApprovals int
+	deployer          connector.TLSPostureDeployer
+	progress          *ProgressProjection
+	projector         *projections.Projector
+	integrityKey      seal.KeyWrapper
+	tenantCrypto      tenantseal.Access
 }
 
 func (s *pqcMigrationService) eventProjector() *projections.Projector {
@@ -851,7 +853,7 @@ func (s *pqcMigrationService) replayRollbackEvidence(ctx context.Context, tenant
 		if err != nil {
 			return err
 		}
-		return s.log.ReplayTenantTypesThrough(readCtx, tenantID,
+		return s.log.ReplayTenantTailThrough(readCtx, tenantID,
 			s.progress.RunStartSequence(tenantID, runID), head,
 			[]string{
 				projections.EventLicensedCryptoMigrationStarted,
@@ -1623,7 +1625,7 @@ func (h *outboxHandler) replayTLSFindingReceipts(ctx context.Context, tenantID, 
 		if err != nil {
 			return err
 		}
-		return h.log.ReplayTenantTypesThrough(readCtx, tenantID,
+		return h.log.ReplayTenantTailThrough(readCtx, tenantID,
 			h.progress.RunStartSequence(tenantID, runID), head, []string{eventType}, apply)
 	})
 }

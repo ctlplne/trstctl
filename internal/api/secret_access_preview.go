@@ -86,7 +86,7 @@ func secretAccessStorePath(name string, resolve bool) string {
 }
 
 func secretAccessCLIArgv(req secretAccessPreviewRequest) []string {
-	argv := []string{"trstctl", "run", "--secret", req.EnvVar + "=" + req.Name}
+	argv := []string{"trstctl-cli", "run", "--secret", req.EnvVar + "=" + req.Name}
 	if req.Resolve {
 		argv = append(argv, "--resolve")
 	}
@@ -265,7 +265,7 @@ func (a *API) previewSecretAccess(w http.ResponseWriter, r *http.Request) {
 		BulkImport: secretAccessBulkImport{
 			Available: true,
 			Reason:    "Atomic batch import reserves each name, appends one sealed event, and returns a secret-free receipt for every item.",
-			SafePath:  "Review names and values locally, then use trstctl secrets store import -f <private-file> with one Idempotency-Key. Existing names fail the whole batch.",
+			SafePath:  "Review names and values locally, then use trstctl-cli secrets store import -f <private-file> with one Idempotency-Key. Existing names fail the whole batch.",
 		},
 		DataHandling: "Preview opens the value only in transient wipeable server memory. The plan contains names, version, commands, and policy metadata only; it never returns, logs, persists, or sends the secret value.",
 	})

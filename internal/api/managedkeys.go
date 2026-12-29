@@ -275,7 +275,7 @@ func (a *API) ManagedKeysServed() bool { return a.managedKeys != nil }
 
 func managedKeysDisabledProblem() *apiError {
 	return errStatus(http.StatusNotImplemented,
-		"managed-key lifecycle is not enabled (configure a KMS/HSM custody backend)")
+		"Managed keys need an Enterprise license, and a KMS or HSM configured under managed_keys.")
 }
 
 const (
@@ -530,11 +530,29 @@ type managedKeyRecordResponse struct {
 	// for the key (A168-L3), when it reported them.
 	ProviderCreatedAt  *time.Time `json:"provider_created_at,omitempty"`
 	ProviderDeletionAt *time.Time `json:"provider_deletion_at,omitempty"`
+	// Compromised says that a certificate for this key was revoked, or is being revoked, for
+	// keyCompromise: nothing certifies the key again.
+	Compromised bool `json:"compromised,omitempty"`
 }
 
 type managedKeyRecordListResponse struct {
 	Items      []managedKeyRecordResponse `json:"items"`
 	NextCursor string                     `json:"next_cursor"`
+}
+
+// managedKeyRecord is a key as the reads answer it, with what the tenant's revocations say
+// about it.
+func (a *API) managedKeyRecord(ctx context.Context, tenantID string, key store.ManagedKey) (managedKeyRecordResponse, error) {
+	record := toManagedKeyRecordResponse(key)
+	if len(key.PublicDER) == 0 {
+		return record, nil
+	}
+	err := orchestrator.RefuseCompromisedSubjectKeyIn(ctx, a.store, tenantID, key.PublicDER)
+	if errors.Is(err, crypto.ErrCompromisedKey) {
+		record.Compromised = true
+		return record, nil
+	}
+	return record, err
 }
 
 func toManagedKeyRecordResponse(key store.ManagedKey) managedKeyRecordResponse {
@@ -603,7 +621,12 @@ func (a *API) listManagedKeys(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]managedKeyRecordResponse, 0, len(keys))
 	for _, key := range keys {
-		items = append(items, toManagedKeyRecordResponse(key))
+		item, err := a.managedKeyRecord(r.Context(), tenantID, key)
+		if err != nil {
+			a.writeError(w, err)
+			return
+		}
+		items = append(items, item)
 	}
 	a.writeJSON(w, http.StatusOK, managedKeyRecordListResponse{Items: items, NextCursor: next})
 }
@@ -632,7 +655,12 @@ func (a *API) getManagedKey(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
-	a.writeJSON(w, http.StatusOK, toManagedKeyRecordResponse(key))
+	record, err := a.managedKeyRecord(r.Context(), tenantID, key)
+	if err != nil {
+		a.writeError(w, err)
+		return
+	}
+	a.writeJSON(w, http.StatusOK, record)
 }
 
 func (a *API) getManagedKeyOperation(w http.ResponseWriter, r *http.Request) {
@@ -898,7 +926,7 @@ func (a *API) approveManagedKeyAction(w http.ResponseWriter, r *http.Request) {
 	a.mutateWithRecorder(w, r, idempotencyKey, binding, func(ctx context.Context, tenantID string) (int, any, error) {
 		record, recordErr := a.approvals.RecordApproval(ctx, tenantID, command)
 		if recordErr != nil {
-			return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, recordErr)
+			return 0, nil, a.approvalAPIErrorFor(ctx, tenantID, command.kind(), recordErr)
 		}
 		return http.StatusOK, managedKeyApprovalResponse{
 			Resource: req.KeyID, Action: canonicalAction, Approver: approver, Approvals: record.ApprovalCount,

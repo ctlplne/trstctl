@@ -44,6 +44,33 @@ const (
 	FeatureGovernance      Feature = "governance"
 	FeatureEnterpriseSSO   Feature = "enterprise_sso"
 	FeatureAuditCompliance Feature = "audit_compliance"
+	// FeaturePAMRecordingSearch is search across session recordings. Opening,
+	// replaying, verifying, exporting and holding one recording stay free.
+	FeaturePAMRecordingSearch Feature = "pam_recording_search"
+	// FeatureEstateCBOM is one picture of the cryptography of several
+	// installations. The CBOM of one installation is free.
+	FeatureEstateCBOM Feature = "estate_cbom"
+	// FeatureCMDBSync keeps ServiceNow's configuration database up to date
+	// after every lifecycle change. The certificate export and the reading of
+	// owners stay free.
+	FeatureCMDBSync Feature = "cmdb_sync"
+	// FeaturePAMCases is the investigation of privileged access as a case.
+	// Opening, verifying, exporting and holding a recording stay in Community.
+	FeaturePAMCases Feature = "pam_cases"
+	// FeatureAccessCampaigns is access reviews that come back on a schedule, with
+	// reviewers by rule, exceptions and proof of withdrawal. A review that
+	// somebody starts by hand is free.
+	FeatureAccessCampaigns Feature = "access_campaigns"
+	// FeaturePolicyFleet brings one set of rules to several installations.
+	// Change sets, their preview and approval inside one installation are free.
+	FeaturePolicyFleet Feature = "policy_fleet"
+	// FeatureADCSForests migrates the certificates of several Active Directory
+	// forests in approved waves. Discovery, template modernization and migration
+	// inside one forest are free.
+	FeatureADCSForests Feature = "adcs_forests"
+	// FeatureApplianceHSM renews certificates with keys made in the HSM of an
+	// appliance. Refusing to replace such a key with a software key is free.
+	FeatureApplianceHSM    Feature = "appliance_hsm"
 	FeatureProviderPlane   Feature = "provider_plane"
 	FeatureMetering        Feature = "metering"
 	FeatureWhiteLabel      Feature = "white_label"
@@ -54,7 +81,7 @@ const (
 // families (PCAS, AGID, XREC, VDEC) and PQC are not features: they ship in the
 // BSL core and attach in every build (cmd/trstctl/attach_families.go).
 var tierFeatures = map[Tier][]Feature{
-	TierEnterprise: {FeatureFIPS, FeatureHASupport, FeatureBYOK, FeatureGovernance, FeatureEnterpriseSSO, FeatureAuditCompliance},
+	TierEnterprise: {FeatureFIPS, FeatureHASupport, FeatureBYOK, FeatureGovernance, FeatureEnterpriseSSO, FeatureAuditCompliance, FeaturePAMRecordingSearch, FeatureEstateCBOM, FeatureCMDBSync, FeaturePAMCases, FeatureAccessCampaigns, FeaturePolicyFleet, FeatureADCSForests, FeatureApplianceHSM},
 	TierProvider:   {FeatureProviderPlane, FeatureMetering, FeatureWhiteLabel, FeatureSiloedIsolation},
 }
 

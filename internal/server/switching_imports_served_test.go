@@ -247,6 +247,14 @@ func TestServedSwitchingImportA265(t *testing.T) {
 				if err != nil || c.NotAfter == nil || !c.NotAfter.Before(now) || c.IssuanceIdempotencyKey != "" {
 					t.Fatalf("expired row %d has no expired observation or acquired renewal authority: %v", r.Row, err)
 				}
+				var item struct {
+					Status    string `json:"status"`
+					Lifecycle string `json:"lifecycle_status"`
+					Owner     string `json:"owner_id"`
+				}
+				if err := json.Unmarshal(call(http.MethodGet, "/api/v1/certificates/"+r.CertificateID, "", nil, http.StatusOK), &item); err != nil || item.Status != "expired" || item.Lifecycle != "active" || item.Owner != r.OwnerID {
+					t.Fatalf("expired row %d returned %+v, owner %q: %v", r.Row, item, r.OwnerID, err)
+				}
 			case !usable && (r.Reason == "" || r.CertificateID != ""):
 				t.Fatalf("row %d is %s with reason %q and certificate %q", r.Row, r.Outcome, r.Reason, r.CertificateID)
 			case usable && r.CertificateID == "":
@@ -390,6 +398,10 @@ func TestServedSwitchingImportA265(t *testing.T) {
 	}
 	if !bytes.Equal(withPEM.CertificateDER, der) || len(withPEM.SANs) != 2 || withPEM.Source != orchestrator.SwitchingImportSource(jsonImport.ID) {
 		t.Fatalf("PEM row recorded as %+v", withPEM)
+	}
+	info, err := certinfo.InspectDER(der)
+	if err != nil || withPEM.NotBefore == nil || !withPEM.NotBefore.Equal(info.NotBefore) || withPEM.NotAfter == nil || !withPEM.NotAfter.Equal(info.NotAfter) {
+		t.Fatalf("certificate dates lost during import: %v to %v, inspect error %v", withPEM.NotBefore, withPEM.NotAfter, err)
 	}
 	withMeta, err := h.store.GetCertificateByFingerprint(ctx, h.tenant, metaFP)
 	if err != nil {

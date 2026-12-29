@@ -37,7 +37,6 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -108,6 +107,10 @@ func New(url string, secret []byte, opts ...Option) *Channel {
 // Name identifies the channel.
 func (c *Channel) Name() string { return "webhook" }
 
+func (c *Channel) TestDestination() (notify.TestDestination, error) {
+	return notify.IdentifyTestDestination(c.secret, c.url), nil
+}
+
 // Notify delivers the alert as a signed JSON POST. It marshals the Alert, computes
 // sig := hex(HMAC-SHA256(secret, body)) over the exact bytes it sends (routed through
 // the crypto boundary, AN-3), attaches it as X-Trstctl-Signature: sha256=<sig>, and
@@ -144,8 +147,8 @@ func (c *Channel) Notify(ctx context.Context, alert notify.Alert) error {
 	if err != nil {
 		// A transport error from net/http can embed the request URL in its text, so it
 		// is not surfaced here; only a fixed, URL-free message is returned (AN-8).
-		if errors.Is(err, netsec.ErrSSRFBlocked) {
-			return fmt.Errorf("webhook: post alert: %w", netsec.ErrSSRFBlocked)
+		if refusal := notify.RedactedPolicyRefusal(err); refusal != nil {
+			return fmt.Errorf("webhook: post alert: %w", refusal)
 		}
 		return fmt.Errorf("webhook: post alert: transport error")
 	}
@@ -179,3 +182,6 @@ func (e *postError) Error() string {
 // DeliverySettled reports that the receiver answered with an error status, so
 // nothing is still running on its side (notification outcome rule).
 func (e *postError) DeliverySettled() bool { return true }
+
+// HTTPStatus is the status the receiver answered with, for the delivery failure class.
+func (e *postError) HTTPStatus() int { return e.status }

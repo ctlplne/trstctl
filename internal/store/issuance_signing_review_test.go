@@ -102,7 +102,7 @@ func TestIssuanceSigningRechecksRecordedVotesAndQueueAfterUpgrade(t *testing.T) 
 	}
 	checkList(store.ApprovalStatusPending, false)
 	approved, err := s.ListOperationApprovalsPage(ctx, tenantA, store.OperationApprovalListOptions{
-		Status: store.ApprovalStatusApproved, AfterCreatedAt: &newer.CreatedAt, AfterID: newer.ID, Limit: 1, Visibility: store.AllOperationApprovalDomains(),
+		Status: store.ApprovalStatusApproved, AfterCreatedAt: &newer.CreatedAt, AfterID: newer.ID, Limit: 1, Visibility: store.AllOperationApprovals(),
 	})
 	if err != nil || len(approved) != 1 || approved[0].ID != r.ID || approved[0].Status != store.ApprovalStatusApproved || approved[0].ApprovalCount != 1 {
 		t.Fatalf("approved page after replacement has %d rows, err=%v", len(approved), err)

@@ -113,7 +113,7 @@ activation gate, issuing profile, EAB admission state, and DNS-01 configuration.
 also names the one next step and the safe recovery steps. Loading the plan performs
 no writes and contacts no external system.
 
-Headless operators get the identical JSON plan with `trstctl acme readiness`. It is
+Headless operators get the identical JSON plan with `trstctl-cli acme readiness`. It is
 an authenticated `GET`; it sends no body or idempotency key and performs no mutation.
 
 Below the readiness plan, the **ACME accounts and orders** panel is the admin
@@ -125,7 +125,7 @@ through the governed certificate revocation path, and **Deactivate**, which refu
 further requests under the account key and cancels its pending orders while leaving
 issued certificates alone. The same views are `GET /api/v1/acme/accounts`,
 `GET /api/v1/acme/accounts/{id}/orders` and `POST /api/v1/acme/accounts/{id}/deactivate`
-(`trstctl acme accounts list|orders|deactivate`). Accounts are named by the public
+(`trstctl-cli acme accounts list|orders|deactivate`). Accounts are named by the public
 thumbprint of their key; nothing served carries key material.
 
 In the evaluation profile, an operator with `issuers:write` can activate the already
@@ -147,7 +147,7 @@ accepted that method. The same rows rebuild after restart from `acme.order.creat
 `acme.challenge.validated`, and `acme.certificate.issued` events.
 
 If setup is blocked, repair each named prerequisite and reload the effect-free plan.
-If a client begins an order but fails, open **Enrollment diagnostics** on the same
+If a client begins an order but fails, open **Enrollment failures** on the same
 page; it shows the refused step and safe retry guidance. Retrying must not mean
 weakening domain validation, tenant binding, EAB scope, or the issuing profile.
 
@@ -279,25 +279,80 @@ it to propagate, and hands back a cleanup function; the **validator** looks it u
 checks it equals `base64url(SHA-256(keyAuthorization))` — a value computed inside the
 single isolated cryptography path, so the publish side and verify side can never drift.
 
-Two reliability features matter in practice. A **propagation checker** polls every
-configured resolver until they all see the record (or a budget expires), because DNS is
-eventually-consistent and a too-early check fails spuriously. The **preflight** checks
-policy and currently observed DNS without publishing a TXT record; it does contact DNS
-and records a sanitized audit event. The separate, effect-free **qualification review**
-names what a test would change. The confirmed **provider qualification** then publishes
-a server-generated throwaway probe during
-onboarding, verifies it through the same resolver used by served ACME, and removes it.
-That proves the real provider path before a 3 a.m. renewal. The validator **fails
-closed**: a lookup error, missing record, or mismatch is a failure, never a pass.
+Before trstctl asks an external CA, or a vendor, to check a record, it waits until the CA
+can see it. The **preflight** checks policy and currently observed DNS without publishing a
+TXT record; it does contact DNS and records a sanitized audit event. The separate,
+effect-free **qualification review** names what a test would change. The confirmed
+**provider qualification** then publishes a server-generated throwaway probe during
+onboarding, looks for it the way an order does, and removes it. That proves the real
+provider path before a 3 a.m. renewal. The validator **fails closed**: a lookup error,
+missing record, or mismatch is a failure, never a pass.
 
-A DigiCert or Sectigo validation record is waited for the same way (A165-L4): after the
-provider takes the record, trstctl asks its DNS view until the record shows, within the
-provider config's propagation budget (`config.propagation_timeout_seconds`, 1–3600,
-120 seconds when unset), and only then asks the vendor to check; a record that never
-shows is retracted and the issuance is not completed. The vendor is then checked with
-backoff (starting at the authority's `poll_interval`, doubling to 30 seconds) until it
-reports the domain validated or the authority's `dcv_timeout` runs out (10s–1h, 10
-minutes when unset).
+**How the wait works.** It is the same for an ACME order, a dns-persist-01 record that
+trstctl publishes, and a DigiCert or Sectigo validation.
+
+- trstctl finds the zone of the record and asks each of its name servers directly, without
+  recursion (UDP, TCP for a cut answer). Every server that answers has to show the value. A
+  server that never answers is passed over. A CNAME or a delegation of
+  `_acme-challenge` is followed to the zone where the record is. A resolver is asked only
+  where the zone is: `protocols.acme_validation.resolver`, or the system's.
+- If no name server can be asked directly, for example because outbound port 53 is closed,
+  trstctl asks the resolver. A resolver that remembers "no such name" is first asked after
+  one minute, then every 30 seconds, and its "no" is never final before the time is up. A
+  resolver that serves the zone itself is asked every 2 seconds.
+- If the value disappears during the wait, because another order for the same name wrote
+  the record set anew, trstctl publishes it again.
+- The longest wait is the DNS provider's `config.propagation_timeout_seconds` (1–3600,
+  120 when unset). A record is kept at least 10 minutes longer than that before trstctl
+  removes it on its own.
+
+**When the record never shows.** Without `protocols.acme_validation.resolver`, the CA is
+asked all the same, because its view decides. The order keeps a sentence that names the
+record, how long trstctl waited and where it looked. This happens where your DNS answers
+public names with an internal view. If the CA then accepts, trstctl waits only 15 seconds
+for that DNS provider at the next orders, until it sees a record there, the provider changes
+or the control plane restarts. With `protocols.acme_validation.resolver` set, a record that
+is never seen is removed, the CA is not asked, and the order says why.
+
+**Waiting does not hold other orders up.** With a CA that validates by DNS, up to 8 orders
+for one CA and 16 for one organization run at once, and a waiting order holds no database
+session. A stop of the control plane does not wait for DNS: the order's record is removed,
+no attempt is spent, and the order continues after the start. The exception is DigiCert,
+which has the order before it names the record: an order stopped while it waits there shows
+as an uncertain delivery. trstctl never sends a question to a name server address on this
+machine, a link-local network (the cloud metadata service included), multicast or
+broadcast. It asks a name server at a private address only where the DNS provider entry has
+`allow_private_endpoint` and lists that network in `private_egress_cidrs`, so add the
+networks of an internal zone's name servers there. Without that, it asks the resolver. It
+asks at most four addresses of a server, and a look ends when the time is up. Where an alias
+leads into another zone, the sentence with the order does not name that zone's servers.
+
+**Suspending or erasing an organization** does not wait for DNS: an order that waits for
+a record gives way, and it goes on only if the organization is active again. From the
+request that can create a certificate on, a running delivery or an uncertain one blocks
+both until it has finished or an administrator has released it.
+
+**When the control plane dies.** A crash, a power loss or an out-of-memory stop during the
+wait needs nobody. Until trstctl sends the request that can create a certificate (the ACME
+finalize request, or Sectigo's enrollment), another worker takes the order up as soon as the
+dead one's lease ends, about half a minute later. No attempt is spent, and the old record is
+removed by the removal that was queued with it. From that request on, a lost answer is an
+uncertain delivery that needs evidence or an audited release, unless the CA answered with a
+refusal that says no certificate was made, such as a rate limit. DigiCert and the other CAs
+receive the order with their first request, so a crash after that request stays uncertain.
+
+**When the CA says "come back later".** A rate limit or a maintenance answer with a long
+`Retry-After` ends the attempt at once. The order shows the CA's words and when trstctl
+tries again, no sooner than the CA asked and within 24 hours. It does not count as a failed
+attempt.
+
+**When the CA says no.** The CA's own words are shown with the order. The next attempt waits
+10 minutes, then twice as long each time, up to 6 hours, so that a public CA's limit on
+failed validations is not used up.
+
+For a vendor, after the wait trstctl asks it to check with backoff (starting at the
+authority's `poll_interval`, doubling to 30 seconds) until it reports the domain validated
+or the authority's `dcv_timeout` runs out (10s–1h, 10 minutes when unset).
 
 Both vendors' validation is proven through the assembled server against stand-ins of
 their APIs (DigiCert in A165, Sectigo in A165-L1): with no DNS-01 provider config that
@@ -337,7 +392,7 @@ live CAA, method policy, and wildcard policy against one of those configs and re
 `_acme-challenge` record itself (five-second budget) and the response's
 `txt_observation` says what it saw; a caller-supplied `observed_txt` is still
 accepted and labeled as such. An empty answer or a lookup error fails the check. The matching CLI commands are
-`trstctl acme dns-01 provider-configs ...` and `trstctl acme dns-01 preflight`.
+`trstctl-cli acme dns-01 provider-configs ...` and `trstctl-cli acme dns-01 preflight`.
 
 The Protocols page also provides a review-before-run provider test:
 
@@ -350,8 +405,8 @@ The Protocols page also provides a review-before-run provider test:
 2. **Publish, verify, and clean up** calls
    `POST /api/v1/acme/dns-01/provider-configs/{id}/qualification-runs`. The server
    creates the TXT probe, sends publish and cleanup through the production outbox and
-   provider implementation, and verifies propagation through the served ACME
-   resolver. Reusing the same idempotency key returns the original result rather than
+   provider implementation, looks for the probe the way an order does (for at most two
+   minutes), and says where it looked. Reusing the same idempotency key returns the original result rather than
    publishing twice.
 3. **History** calls `GET` on that same `qualification-runs` path. The response is
    rebuilt from tenant-filtered outbox evidence and contains only the provider,
@@ -361,10 +416,32 @@ The Protocols page also provides a review-before-run provider test:
    recovers the original cleanup request from tenant-scoped storage and never asks the
    browser or CLI to resend it.
 
+**Records do not stay behind.** The removal of a challenge record is queued
+together with its publication, so it also runs after a refused or cut-off order
+and after a restart, at the latest 15 minutes after the publication (later for a provider
+with a long `propagation_timeout_seconds`). trstctl
+removes only the value that it wrote; other values under the same name stay. For
+that, it reads the TXT record set before it writes: give the credential the right to
+read as well (Route 53 `route53:ListResourceRecordSets`, Azure DNS
+`Microsoft.Network/dnsZones/TXT/read`, Google Cloud DNS `dns.resourceRecordSets.list`,
+read access for NS1, Akamai and UltraDNS). A credential that may only write goes on
+working, and then sets and removes the whole record set of the name, as earlier
+versions did. A
+removal that fails is retried for two weeks with the provider config's current
+settings, so repairing a credential finishes it, and after a day it raises a
+warning that names the record.
+
+trstctl publishes and removes in a zone one at a time. With Route 53 and Azure
+DNS the write also holds only if the set is still what was read. NS1, Akamai and
+UltraDNS offer no such condition: trstctl reads the set again after writing and
+repeats its own change if another writer undid it, but a value that another
+client adds between the read and the write can be lost. Do not let another tool
+change the same record name at the same time there.
+
 Headless operators have identical commands:
-`trstctl acme dns-01 provider-configs qualification preview <id> -f request.json`,
+`trstctl-cli acme dns-01 provider-configs qualification preview <id> -f request.json`,
 `... qualification run`, `... qualification history`, and
-`trstctl acme dns-01 qualification retry-cleanup <run-id>`. The request file contains
+`trstctl-cli acme dns-01 qualification retry-cleanup <run-id>`. The request file contains
 only `{"domain":"example.com"}`. Qualification responses never return provider
 tokens, secret-reference values, raw provider configuration, the TXT probe,
 idempotency keys, raw outbox payloads, or raw worker errors. Cleanup uses an independent
@@ -396,7 +473,7 @@ if the governing CAA set denies that issuer or cannot be read.
 
 A tenant can also name one CAA issuer for all of its ACME orders:
 `PUT /api/v1/acme/caa-policy` with `{"issuer_domain": "ca.example.com"}`
-(`trstctl acme caa-policy set`). With an issuer set, every order is checked
+(`trstctl-cli acme caa-policy set`). With an issuer set, every order is checked
 against live CAA records just before it is finalized, whichever challenge
 validated it and whether or not a managed zone covers the name. Server
 certificates read the `issue` or `issuewild` property; S/MIME orders read
@@ -404,7 +481,7 @@ certificates read the `issue` or `issuewild` property; S/MIME orders read
 when the records name another CA or cannot be read. A name with no CAA record
 anywhere up its tree is not restricted. An empty `issuer_domain` turns the
 tenant-wide check off, which is also the state of a tenant that never set one.
-The console has no page for this setting yet; use the API or the CLI.
+The console shows and sets it on Protocols, beside the other ACME settings.
 
 When the
 provider config sets `delegation_target`, the outbox worker verifies the live
@@ -492,6 +569,68 @@ probe in the validation zone, verifies DNS visibility, cleans the probe up, and 
 the sanitized result. A failed run stays visibly unproved and gives the shortest safe
 repair/retry path; it never asks the browser for a TXT value or provider credential.
 
+#### A worked example
+
+You want certificates for `www.corp.example`, and trstctl may write only in the
+zone `validation.example`.
+
+1. In the production zone, add one record and leave it there:
+
+   ```text
+   _acme-challenge.www.corp.example. 300 IN CNAME www.validation.example.
+   ```
+
+2. Create the DNS provider for the validation zone. `zone` covers the names you
+   order; `delegation_target` is the name in the validation zone that the CNAME
+   points at, and the only place trstctl writes:
+
+   ```json
+   {
+     "name": "validation-zone",
+     "provider": "rfc2136",
+     "zone": "corp.example",
+     "delegation_target": "www.validation.example",
+     "config": {"server": "10.20.0.53:53", "zone": "validation.example", "tsig_key_name": "trstctl-key"},
+     "credential_refs": {"tsig_secret_ref": "secret://dns/trstctl-key"},
+     "allowed_methods": ["dns-01"],
+     "allow_upstream_dv": true,
+     "allow_private_endpoint": true,
+     "private_egress_cidrs": ["10.20.0.53/32"]
+   }
+   ```
+
+3. Check it before you order. The answer shows what the validation resolver
+   read for the CNAME:
+
+   ```sh
+   echo '{"config_id": "THE ID", "domain": "www.corp.example"}' > preflight.json
+   trstctl-cli acme dns-01 preflight -f preflight.json
+   ```
+
+One provider names one target, so each delegated name has its own provider.
+
+#### RFC 2136 fields
+
+| Field | Where it goes | Value |
+|---|---|---|
+| `server` | `config` (Provider config JSON) | The DNS server that takes updates, `host` or `host:port`. |
+| `zone` | `config`, or the provider's own `zone` | The zone that is updated. |
+| `tsig_key_name` | `config` | The key's name, as in `key "trstctl-key" { ... }`. |
+| `ttl` | `config` | TTL of the challenge record, in seconds. Default 60. |
+| `tsig_secret_ref` | `credential_refs` (Credential references) | A `secret://` reference to the stored secret. |
+
+Make the key with `tsig-keygen -a hmac-sha256 trstctl-key`, store the text
+between the quotes after `secret` as a trstctl secret, and reference that
+secret. trstctl reads it as base64. A secret that is not valid base64 is used as
+the key bytes, and the provider test says which of the two it did and how long
+the key is. A key name without a secret, or a secret without a key name, is
+refused: trstctl never sends an unsigned update. Only `hmac-sha256` is supported.
+
+Upgrading: releases up to 0.7.5 used the stored characters as the key. A plain-text
+secret that also happens to be valid base64, such as `mysecretkey1`, is now
+decoded, so the server refuses its signature. Store the value from the key's
+`secret "..."` line instead.
+
 ### Who's allowed to issue: CAA (F72)
 
 A **CAA record** (Certification Authority Authorization, RFC 8659) is a DNS record where
@@ -506,7 +645,7 @@ order-time denial stops before any `acme.dns01.present` outbox row or DNS provid
 The check runs before the CA is asked to sign, so a CAA violation surfaces with a clear
 reason instead of a confusing downstream rejection. RFC 8659.
 
-The **Protocols → DNS-01 preflight** turns that gate into a complete operator workflow.
+The **Certificates → How machines request credentials → Propagation preflight** turns that gate into a complete operator workflow.
 It reads authoritative DNS live and shows the DNS name that sets the rule, every public
 CAA record in that governing set, the issuers parsed from the relevant `issue` or
 `issuewild` properties, and the issuer configured in trstctl. It leads with one of five
@@ -541,9 +680,10 @@ human-readable *rationale* string that is recorded in the tamper-evident audit t
 it **never silently degrades**. The dispatcher that runs the chosen validator fails closed
 on any unknown or unconfigured method — there is no accept-everything path.
 
-HTTP-01 and TLS-ALPN-01 probe only public resolved addresses. A private or
-loopback identifier needs DNS-01 validation; a TLS-ALPN-01 failure returned to
-an ACME account has one generic detail so internal port state is not exposed.
+By default HTTP-01 and TLS-ALPN-01 connect only to public addresses, so a
+private or loopback name needs DNS-01. A company's own network is the common
+case for a private ACME server, so two settings, both off by default, change
+that. See [ACME for a private network](#acme-for-a-private-network).
 
 Tenant DNS-01 provider configs also carry an `allowed_methods` policy for each managed
 zone. Operators manage that policy through the served provider-config API, CLI, and
@@ -555,6 +695,182 @@ allowed. The policy may name `http-01`, `dns-01`, `tls-alpn-01` and, where
 `protocols.acme_dns_persist` names this CA, `dns-persist-01` (P1); a wildcard under a
 policy validates over DNS only, with `dns-01` or with `dns-persist-01` whose standing
 record carries `policy=wildcard`.
+
+### ACME for a private network
+
+Most installations of a private ACME server validate internal names on private
+addresses. Two operator settings allow it. They apply to HTTP-01 and TLS-ALPN-01
+(the resolver also to the DNS-01 lookup) and change nothing else.
+
+| Setting | Environment variable | Meaning |
+| --- | --- | --- |
+| `protocols.acme_validation.private_cidrs` | `TRSTCTL_PROTOCOLS_ACME_VALIDATION_PRIVATE_CIDRS` | Comma-separated private or loopback networks that validation may connect to, for example `172.28.0.0/24`. A range must lie inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`, `fc00::/7` or `::1/128`, and must be a network address (`10.1.2.3/8` is refused). Empty (the default) keeps public addresses only. |
+| `protocols.acme_validation.resolver` | `TRSTCTL_PROTOCOLS_ACME_VALIDATION_RESOLVER` | A DNS server (`host:port`, for example `172.28.0.53:53`) that answers every DNS lookup of validation and of the preflight (challenge TXT, the CNAME of a delegation, CAA, HTTP-01 host names), for a network whose names the control plane's own resolver does not know. CAA is read from the name up to its top-level domain, and a lookup that fails (timeout, SERVFAIL, REFUSED) refuses the order, so use a resolver that answers for the parent zones too. Empty uses the system resolver. |
+
+Validation asks DNS for exactly the name in the order and leaves out the search domains of the
+host. Otherwise a service `example` in a Kubernetes namespace `com` could answer for
+`app.example.com`. A name of one label, such as `fileserver`, exists only in a search domain, so
+it is still looked up there.
+
+Everything outside the listed networks stays refused: other private ranges,
+loopback, link-local (which includes the cloud metadata address `169.254.169.254`),
+carrier-grade NAT and multicast. The check is on the address the connection
+actually uses, so a public name that points at a private address is refused unless
+you listed that network. A redirect is checked by the same rule, and validation
+follows only a redirect to the same host. The control plane must be able to reach
+**port 80** of the name's address for HTTP-01 (port 443 for TLS-ALPN-01); the
+client's web server, or `certbot --standalone`, listens there. These ports are fixed:
+no setting moves HTTP-01 to another port, and a redirect to another port is not
+followed. On a shared lab host, a NAT or a machine where port 80 is taken, forward
+port 80 of the name's address to the client (a one-line rule in the firewall or a
+reverse proxy), or use DNS-01, which needs no listening port on the client: the control
+plane reads the `_acme-challenge` record instead.
+
+When validation fails, **Protocols → Enrollment failures** and
+`trstctl-cli enrollment diagnostics` have the full cause: the challenge type, the name,
+the address that was refused and the setting that allows it, the connection error, or the
+answer that was wrong. The ACME client hears what a public address answered. For a name
+without a public address, and always while validation may reach your own network, it hears
+one sentence that points to you: whoever may order certificates must not learn through
+them which internal names exist and which of their ports answer.
+
+The **Protocols** page and `trstctl-cli acme readiness` report the limit next to
+**Ready for ACME clients**: while `private_cidrs` is empty, HTTP-01 and TLS-ALPN-01
+for names on a private network are off.
+
+#### Lab: certbot, HTTP-01 and an EAB account on one machine
+
+This lab orders, renews and revokes a certificate for `app.lab.test` on one workstation.
+The control plane is the [bare binary](../getting-started.md#bare-binary-first-boot); a
+small DNS server and certbot run in containers whose ports are published on the
+workstation's loopback address. So the control plane asks that DNS server, gets
+`127.0.0.1`, and finds certbot on port 80. It needs a free port 80. The commands are for a
+disposable installation.
+
+1. In a new directory, a DNS server that knows one name:
+
+   ```sh
+   mkdir -p acme-lab/dns acme-lab/certbot && cd acme-lab
+   cat > dns/Corefile <<'EOF'
+   .:53 {
+     hosts {
+       127.0.0.1 app.lab.test
+     }
+   }
+   EOF
+   docker run -d --name lab-dns -p 127.0.0.1:55353:53/udp -p 127.0.0.1:55353:53/tcp \
+     -v "$PWD/dns:/etc/coredns:ro" coredns/coredns:1.12.0 -conf /etc/coredns/Corefile
+   dig +short @127.0.0.1 -p 55353 app.lab.test
+   ```
+
+   The last line prints `127.0.0.1`.
+
+2. A key for the client's External Account Binding, 32 random bytes, and the form of it
+   that certbot takes:
+
+   ```sh
+   (umask 077 && head -c 32 /dev/urandom > acme-eab-lab.key)
+   EAB_HMAC=$(openssl base64 -A -in acme-eab-lab.key | tr '+/' '-_' | tr -d '=')
+   ```
+
+3. Stop the control plane, add these settings to its environment, and start it again in
+   its own directory. `ORGANIZATION_ID` is the ID under your name in the console's
+   account menu; `trstctl token create` prints it too. The first line gives the server's
+   certificate the name by which a container reaches the workstation. The server renews its
+   certificate for that name when it starts, so replace a copy that you made before:
+
+   ```sh
+   export TRSTCTL_SERVER_TLS_INTERNAL_NAMES=host.docker.internal
+   export TRSTCTL_PROTOCOLS_ACME_ENABLED=true
+   export TRSTCTL_PROTOCOLS_ACME_TENANT_ID=ORGANIZATION_ID
+   export TRSTCTL_PROTOCOLS_ACME_VALIDATION_PRIVATE_CIDRS=127.0.0.1/32
+   export TRSTCTL_PROTOCOLS_ACME_VALIDATION_RESOLVER=127.0.0.1:55353
+   export TRSTCTL_PROTOCOLS_ACME_EAB_REQUIRED=true
+   export TRSTCTL_PROTOCOLS_ACME_EAB_KEY_ID=lab-key
+   export TRSTCTL_PROTOCOLS_ACME_EAB_HMAC_KEY_FILE=/path/to/acme-lab/acme-eab-lab.key
+   ```
+
+   `trstctl-cli acme readiness` now answers `"ready": true` and
+   `"private_network_validation": true`.
+
+4. Order a certificate, back in `acme-lab`. `ca.pem` is a copy of the server's public
+   certificate, `data/tls/internal-server.crt` in the control plane's directory:
+
+   ```sh
+   cp /path/to/trstctl-eval/data/tls/internal-server.crt ca.pem
+   certbot_lab() {
+     docker run --rm -p 127.0.0.1:80:80 -v "$PWD/certbot:/etc/letsencrypt" \
+       -v "$PWD/ca.pem:/ca.pem:ro" -e REQUESTS_CA_BUNDLE=/ca.pem \
+       certbot/certbot:v3.0.1 "$@"
+   }
+   certbot_lab certonly --standalone --preferred-challenges http -n \
+     --server https://host.docker.internal:8443/directory \
+     --eab-kid lab-key --eab-hmac-key "$EAB_HMAC" \
+     -d app.lab.test -m you@example.test --agree-tos --no-eff-email
+   openssl x509 -in certbot/live/app.lab.test/cert.pem -noout -issuer -serial -ext subjectAltName
+   ```
+
+   On Linux, add `--add-host host.docker.internal:host-gateway` to `docker run`, and let
+   the control plane listen on an address that the container reaches
+   (`TRSTCTL_SERVER_ADDR=0.0.0.0:8443` on a workstation that nobody else can reach).
+
+5. Renew it. A forced renewal repeats the challenge, so it proves validation again.
+   `certbot renew` waits a random time of up to about eight minutes before it starts unless
+   it is told not to, which is long in a lab:
+
+   ```sh
+   certbot_lab renew --force-renewal --no-random-sleep-on-renew -n
+   ```
+
+6. Revoke it with the account's key:
+
+   ```sh
+   certbot_lab revoke --cert-name app.lab.test --reason keycompromise --no-delete-after-revoke -n
+   ```
+
+   **Certificates** shows it as revoked, and the CRL and OCSP answers carry it.
+
+7. Remove the lab: `docker rm -f lab-dns`, delete `acme-lab`, and take the settings of step 3
+   away again.
+
+**With the control plane in a container (Docker Desktop).** HTTP-01 is checked on port 80 of the
+client's address, and a container on Docker Desktop is not reachable from the host. So the
+control plane, the DNS server and certbot must all be containers on one user-defined network
+with fixed addresses. Create it once, then start the three on it:
+
+```sh
+docker network create --subnet 172.31.34.0/24 acme-lab-net
+# DNS server: 172.31.34.53, answering app.lab.test with the certbot container's address.
+# Control plane: any address on the network, with
+#   TRSTCTL_PROTOCOLS_ACME_VALIDATION_PRIVATE_CIDRS=172.31.34.0/24
+#   TRSTCTL_PROTOCOLS_ACME_VALIDATION_RESOLVER=172.31.34.53:53
+# certbot: --server https://<control plane name>:8443/acme/directory, REQUESTS_CA_BUNDLE=<CA file>
+```
+
+List that network in `private_cidrs`. Use the control plane's name on the network, and a
+certificate for that name, in the directory URL; `localhost` inside the certbot container is
+the certbot container.
+
+If an order fails, read **Protocols → Enrollment failures**. A refused address means that
+the network is not in `private_cidrs`; a failed lookup means that the resolver does not
+know the name; a connection that could not be made means that port 80 of that address is
+not reachable from the control plane.
+
+In the settings file, an external account key has these field names:
+
+```json
+{"protocols": {"acme_eab": {"required": true, "keys": [
+  {"key_id": "eab-servers", "hmac_key_file": "/etc/trstctl/eab-servers.key", "profile": "servers-short"}
+]}}}
+```
+
+`key_id` is the `kid` the client sends. A field called `kid` is not a setting, and the start
+warns that it has no effect. Use `hmac_key` only for a single-node evaluation.
+
+The EAB key file holds the key bytes themselves, not base64: the control plane
+trims surrounding whitespace and uses the rest as the HS256 key. The client takes
+the **base64url encoding of the same bytes, without padding** (`--eab-hmac-key` in
+certbot), which is what the `openssl base64` line above makes.
 
 ### Wildcards (F74)
 
@@ -866,8 +1182,10 @@ tenant cannot read another tenant's certificate identifiers or rotation evidence
 
 - **DNS-01 needs a provider credential** scoped to the (validation) zone; prefer CNAME
   delegation so trstctl never holds production DNS keys.
-- **Propagation takes time.** Use the propagation checker and the preflight so renewals
-  don't fail on a too-early lookup.
+- **Propagation takes time.** An order at an external CA waits for the record, so a slow
+  DNS service makes each order slow; up to 8 orders per CA wait side by side. Raise
+  `propagation_timeout_seconds` for a service that needs more than two minutes, and set
+  `protocols.acme_validation.resolver` where your own DNS shows an internal view.
 - **Wildcards require DNS-01, profile/provider opt-in, and blast-radius acknowledgment**
   — this is deliberate, not a bug.
 - **CAA fails closed** on lookup errors: if your DNS is unreachable, issuance is

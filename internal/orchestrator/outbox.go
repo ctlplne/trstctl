@@ -5,10 +5,12 @@ package orchestrator
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -19,8 +21,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"trstctl.com/trstctl/internal/auditsink"
 	trstcrypto "trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/netsec"
+	"trstctl.com/trstctl/internal/notify"
 	"trstctl.com/trstctl/internal/store"
 	"trstctl.com/trstctl/internal/tenancy"
 )
@@ -29,14 +34,17 @@ import (
 // dispatcher hands it to a Handler; the IdempotencyKey lets the receiver collapse
 // at-least-once redeliveries to a single effect (the AN-5 ↔ AN-6 bridge).
 type Message struct {
-	ID             int64
-	QueuedAt       time.Time
-	TenantID       string
-	Destination    string
-	IdempotencyKey string
-	Payload        []byte
-	Attempts       int
-	EffectLane     string
+	// VaultRecoverySHA256 binds the original child payload to an issuer-admin
+	// evidence snapshot. This delivery can only read back an existing result.
+	VaultRecoverySHA256 string
+	ID                  int64
+	QueuedAt            time.Time
+	TenantID            string
+	Destination         string
+	IdempotencyKey      string
+	Payload             []byte
+	Attempts            int
+	EffectLane          string
 	// RequiredAgentRole is copied from the durable row into the delivery
 	// attempt. Reservation cannot constrain a control-plane handler unless that
 	// handler can see which executor owns the row.
@@ -72,6 +80,10 @@ type Entry struct {
 	// letting any fleet member claim it would hand agent A the order meant for
 	// agent B. Empty means no per-agent demand.
 	RequiredAgentID string
+	// NotBefore places a new row in its queue. Zero is now; an earlier time
+	// (see UrgentAt) goes ahead of ordinary work. It is no part of the
+	// command's identity.
+	NotBefore time.Time
 }
 
 // OutboxCommandConflictError identifies both sides of a receiver-key collision
@@ -124,16 +136,83 @@ type claimedOutboxEntry struct {
 	msg               Message
 	attempts          int
 	retryAttemptLimit int
+	// outageAttempts are the earlier attempts that ended at an outage of this
+	// installation's own systems. They are part of attempts and not of the budget.
+	outageAttempts int
 	// claimedAt is when this worker took the row; holdClaim never keeps its
 	// lease past claimedAt + the delivery deadline + one lease (A98-L1).
 	claimedAt time.Time
 }
 
-func (c claimedOutboxEntry) attemptLimit(automaticLimit int) int {
+// budgetSpent reports whether this attempt was the last. An operator's explicit retry is a
+// grant of exactly one attempt, whatever ends it.
+func (c claimedOutboxEntry) budgetSpent(automaticLimit int) bool {
 	if c.retryAttemptLimit > 0 {
-		return c.retryAttemptLimit
+		return c.attempts >= c.retryAttemptLimit
 	}
-	return automaticLimit
+	return c.attempts-c.outageAttempts >= automaticLimit
+}
+
+// waitsForOwnSystems reports whether the attempt ended at an outage of the signer or the
+// event log, so the work waits for the end of it instead of using up its budget.
+func (c claimedOutboxEntry) waitsForOwnSystems(err error) bool {
+	return c.retryAttemptLimit == 0 && isOwnOutage(err)
+}
+
+// A changed destination invalidates the operator's test. Retrying it
+// could send the old command if an administrator restores that address.
+// Keep ordinary receiver failures and ambiguous effects on their usual budget.
+func (c claimedOutboxEntry) terminalFailure(limit int, err error) bool {
+	if err == nil || IsDeliveryDeferred(err) || c.waitsForOwnSystems(err) || isReceiverWait(err) {
+		return false
+	}
+	if _, waits := targetWaitOf(err); waits && c.retryAttemptLimit == 0 {
+		return false
+	}
+	if c.retryAttemptLimit == 0 && keepsTrying(err) && !c.msg.QueuedAt.IsZero() && time.Since(c.msg.QueuedAt) < keepTryingFor {
+		return false
+	}
+	if c.budgetSpent(limit) || isEndedRefusal(err) {
+		return true
+	}
+	reason := persistedDeliveryError(err)
+	// A certificate that the rule refuses is kept as the order's answer: the
+	// same command can only read it again, so it ends and waits for a person.
+	if reason == enrollmentdiag.SignedProfileRefused {
+		return true
+	}
+	if !IsDefiniteNoEffect(err) {
+		return false
+	}
+	// A refusal of the profile or of the names, proven before any signature,
+	// repeats on every retry of the same command: end the job at once with its
+	// reason (B4-03).
+	if reason == "certificate_profile_refused" || reason == store.BuiltInCANamesRefusedClass || reason == store.SignedBeforeRestoreClass ||
+		reason == store.NoRenewalCertificateClass {
+		return true
+	}
+	// A target whose certificate is not trusted, or that refuses the provider's
+	// own sign-in, says the same on every retry; trying again only adds
+	// refused sign-ins toward a lockout.
+	if c.msg.Destination == "dynsecret.issue" &&
+		(reason == store.StaticRotationClassUntrusted || reason == store.StaticRotationClassRefusedSignIn) {
+		return true
+	}
+	return c.notNeeded(err) ||
+		(c.msg.Destination == "notification.test" && reason == "notification_test_destination_changed") ||
+		(strings.HasPrefix(c.msg.Destination, "notification.") && reason == store.NotificationNoChannelExpired)
+}
+
+// notNeeded reports a notice that is not sent on purpose: its approval was answered, its
+// site was closed or its reminder was overtaken. It ends as canceled, not as failed.
+func (c claimedOutboxEntry) notNeeded(err error) bool {
+	if err == nil || !IsDefiniteNoEffect(err) || !strings.HasPrefix(c.msg.Destination, "notification.") {
+		return false
+	}
+	reason := persistedDeliveryError(err)
+	return store.InactiveExpiryReminder(c.msg.Destination, c.msg.IdempotencyKey, reason) ||
+		(c.msg.Destination == notify.DestinationApproval && reason == notify.ApprovalInactive) ||
+		reason == store.ClosedSiteNotification
 }
 
 // CircuitState is the worker-side circuit breaker state for one tenant/destination.
@@ -220,6 +299,33 @@ type HandlerFunc func(ctx context.Context, m Message) error
 
 // Deliver calls f.
 func (f HandlerFunc) Deliver(ctx context.Context, m Message) error { return f(ctx, m) }
+
+// delayedRetryError is a failed attempt whose next one must not come before a
+// given time has passed.
+type delayedRetryError struct {
+	cause   error
+	atLeast time.Duration
+}
+
+func (e *delayedRetryError) Error() string { return e.cause.Error() }
+func (e *delayedRetryError) Unwrap() error { return e.cause }
+
+// RetryNoSoonerThan marks a failure that the receiver counts against a limit of
+// its own: the attempt is used up, and the next one waits at least atLeast.
+func RetryNoSoonerThan(err error, atLeast time.Duration) error {
+	if err == nil {
+		return nil
+	}
+	return &delayedRetryError{cause: err, atLeast: atLeast}
+}
+
+func minimumRetryDelay(err error) time.Duration {
+	var delayed *delayedRetryError
+	if errors.As(err, &delayed) {
+		return delayed.atLeast
+	}
+	return 0
+}
 
 // DeliveryDeferredError means the worker could not start its receiver effect
 // because a local operator-controlled prerequisite is temporarily closed. ELI5:
@@ -364,6 +470,16 @@ func IsDefiniteNoEffect(err error) bool {
 	return errors.As(err, &definite)
 }
 
+// Expedite makes a command that is waiting for its time due now.
+func (o *Outbox) Expedite(ctx context.Context, tenantID, idempotencyKey string) error {
+	return o.store.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE outbox SET next_attempt_at = $3
+			WHERE tenant_id = $1 AND idempotency_key = $2 AND status = 'pending' AND next_attempt_at > $3`,
+			tenantID, idempotencyKey, o.clockNow())
+		return err
+	})
+}
+
 // Outbox implements AN-6: external calls are recorded in the same transaction as
 // the state change that triggers them (Enqueue), and a separate worker performs
 // them (Dispatch). This gives at-least-once delivery; an idempotent Handler makes
@@ -372,9 +488,11 @@ func IsDefiniteNoEffect(err error) bool {
 // outside this repository package because it is a deliberate cross-tenant system
 // operation, like the idempotency-key GC.
 type Outbox struct {
+	refused                   bool
 	activeDeliveries          atomic.Int64
 	finishedDeliveries        atomic.Uint64
 	excludedDestinations      []string
+	agentOnlyDestinations     []string
 	callBoundedDestinations   map[string]bool
 	tenantServiceCheck        tenancy.ServiceCheck
 	store                     *store.Store
@@ -384,8 +502,11 @@ type Outbox struct {
 	maxAttempts               int
 	leaseTTL                  time.Duration
 	deliveryTimeout           time.Duration
+	destinationTimeouts       map[string]time.Duration
 	deliveryTimeoutObserver   func(Message)
 	maxInFlightPerDestination int
+	waiting                   *waitingDestination
+	resumableDestinations     []string
 	maxInFlightPerTenant      int
 	workerID                  string
 
@@ -394,6 +515,28 @@ type Outbox struct {
 	circuitFailureThreshold int
 	circuitOpenDuration     time.Duration
 	circuitObserver         func(CircuitTransition)
+
+	noReceiverMu     sync.Mutex
+	noReceiverLogged map[string]time.Time // tenant: when the log last said that it has no channel
+}
+
+// noReceiverLogInterval is how often the log says that a tenant's notifications have no
+// channel. Every waiting notice asks again every few minutes, and a tenant that never
+// adds a channel filled the log with thousands of lines an hour.
+const noReceiverLogInterval = time.Hour
+
+func (o *Outbox) saysNoReceiver(tenantID string) bool {
+	o.noReceiverMu.Lock()
+	defer o.noReceiverMu.Unlock()
+	now := o.clockNow()
+	if last, said := o.noReceiverLogged[tenantID]; said && now.Sub(last) < noReceiverLogInterval {
+		return false
+	}
+	if o.noReceiverLogged == nil {
+		o.noReceiverLogged = map[string]time.Time{}
+	}
+	o.noReceiverLogged[tenantID] = now
+	return true
 }
 
 // Option configures an Outbox.
@@ -404,6 +547,13 @@ type Option func(*Outbox)
 // It does not prevent another independently admitted box from owning that work.
 func WithExcludedDestinations(destinations ...string) Option {
 	return func(o *Outbox) { o.excludedDestinations = append([]string(nil), destinations...) }
+}
+
+// WithAgentOnlyDestinations leaves these pending jobs for agent claims.
+// Keep lease recovery active so a crash during an upgrade cannot strand a
+// job claimed by an earlier control-plane worker in the processing state.
+func WithAgentOnlyDestinations(destinations ...string) Option {
+	return func(o *Outbox) { o.agentOnlyDestinations = append([]string(nil), destinations...) }
 }
 
 // IsCallBounded reports whether destination was declared call-bounded on this
@@ -479,6 +629,13 @@ func WithLeaseTTL(n time.Duration) Option {
 	}
 }
 
+// WithDeliveryRefused makes an Outbox that claims and delivers nothing, whoever
+// asks. A rehearsal copy holds the work of another installation: what waits in it
+// stays as it is.
+func WithDeliveryRefused() Option {
+	return func(o *Outbox) { o.refused = true }
+}
+
 // WithDeliveryTimeout sets the per-message deadline for the external call made
 // by Dispatch. A non-positive value leaves the production default.
 func WithDeliveryTimeout(n time.Duration) Option {
@@ -487,6 +644,34 @@ func WithDeliveryTimeout(n time.Duration) Option {
 			o.deliveryTimeout = n
 		}
 	}
+}
+
+// WithDestinationDeliveryTimeout gives one destination its own deadline, for work
+// that takes long by nature, such as reading every certificate of an account. The
+// claim's lease follows the delivery, so another replica takes over a worker that
+// died within one lease, whatever the deadline.
+func WithDestinationDeliveryTimeout(destination string, n time.Duration) Option {
+	return func(o *Outbox) {
+		if n > 0 {
+			if o.destinationTimeouts == nil {
+				o.destinationTimeouts = map[string]time.Duration{}
+			}
+			o.destinationTimeouts[destination] = n
+		}
+	}
+}
+
+// DeliveryTimeout is how long a delivery to destination may take, so that the wiring of a
+// server can be checked.
+func (o *Outbox) DeliveryTimeout(destination string) time.Duration {
+	return o.deliveryTimeoutFor(destination)
+}
+
+func (o *Outbox) deliveryTimeoutFor(destination string) time.Duration {
+	if n, ok := o.destinationTimeouts[destination]; ok {
+		return n
+	}
+	return o.deliveryTimeout
 }
 
 // WithDeliveryTimeoutObserver records delivery deadline expirations without
@@ -600,10 +785,25 @@ func defaultOutboxJitter(base time.Duration) time.Duration {
 
 func (o *Outbox) clockNow() time.Time { return o.now().UTC() }
 
+// placeInQueue moves a new row to the queue position its entry asks for.
+func placeInQueue(ctx context.Context, tx pgx.Tx, e Entry) error {
+	if e.NotBefore.IsZero() {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE outbox SET next_attempt_at = $3 WHERE tenant_id = $1 AND idempotency_key = $2`,
+		e.TenantID, e.IdempotencyKey, e.NotBefore.UTC()); err != nil {
+		return fmt.Errorf("orchestrator: place outbox row: %w", err)
+	}
+	return nil
+}
+
 // Enqueue records an outbox entry on the caller's transaction, so the intent is
 // durable iff the state change it accompanies commits (AN-6). It returns the new
 // entry's id.
 func (o *Outbox) Enqueue(ctx context.Context, tx pgx.Tx, e Entry) (int64, error) {
+	if err := refuseBesideOrderedRollout(ctx, tx, e); err != nil {
+		return 0, err
+	}
 	lane := effectiveOutboxLane(e.Destination, e.EffectLane)
 	var id int64
 	err := tx.QueryRow(ctx,
@@ -613,6 +813,9 @@ func (o *Outbox) Enqueue(ctx context.Context, tx pgx.Tx, e Entry) (int64, error)
 		e.TenantID, e.Destination, e.Payload, e.IdempotencyKey, lane, e.RequiredAgentRole, e.RequiredAgentID).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("orchestrator: enqueue outbox: %w", err)
+	}
+	if err := placeInQueue(ctx, tx, e); err != nil {
+		return 0, err
 	}
 	return id, nil
 }
@@ -627,35 +830,58 @@ func (o *Outbox) Enqueue(ctx context.Context, tx pgx.Tx, e Entry) (int64, error)
 // atomic within the caller's transaction, so two concurrent reconcilers cannot both
 // insert the same key. It runs under the tenant's RLS context, like Enqueue.
 func (o *Outbox) EnqueueIfAbsent(ctx context.Context, tx pgx.Tx, e Entry) (inserted bool, err error) {
+	if err := refuseBesideOrderedRollout(ctx, tx, e); err != nil {
+		return false, err
+	}
 	lane := effectiveOutboxLane(e.Destination, e.EffectLane)
+	if e.ReservedID < 0 {
+		return false, fmt.Errorf("orchestrator: negative reserved outbox id")
+	}
 	// READ COMMITTED does not make INSERT ... WHERE NOT EXISTS safe when two
 	// transactions start together: each snapshot can see "absent" and both can
 	// insert. Serialize only this tenant/key pair for the lifetime of the caller's
 	// transaction. The tenant is part of the lock identity, preserving AN-1 while
 	// allowing the same receiver key in different tenants to proceed independently.
-	if _, err := tx.Exec(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-		"outbox-enqueue-if-absent\x1f"+e.TenantID+"\x1f"+e.IdempotencyKey); err != nil {
-		return false, fmt.Errorf("orchestrator: lock enqueue-if-absent outbox: %w", err)
-	}
-	if e.ReservedID < 0 {
-		return false, fmt.Errorf("orchestrator: negative reserved outbox id")
+	// The lock and the insert share one round trip: they stay two statements, so the
+	// insert takes its snapshot only after the lock is granted.
+	// Build the queries at the send site. The batch cannot escape to a pool
+	// or another connection, even when the caller reserves the row ID.
+	lock := &pgx.QueuedQuery{
+		SQL:       `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+		Arguments: []any{"outbox-enqueue-if-absent\x1f" + e.TenantID + "\x1f" + e.IdempotencyKey},
 	}
 	args := []any{e.TenantID, e.Destination, e.Payload, e.IdempotencyKey, lane, e.RequiredAgentRole, e.RequiredAgentID}
-	var tag pgconn.CommandTag
+	var results pgx.BatchResults
 	if e.ReservedID != 0 {
-		tag, err = tx.Exec(ctx, `INSERT INTO outbox (id, tenant_id, destination, payload, idempotency_key, effect_lane, required_agent_role, required_agent_id)
+		results = tx.SendBatch(ctx, &pgx.Batch{QueuedQueries: []*pgx.QueuedQuery{
+			lock,
+			{SQL: `INSERT INTO outbox (id, tenant_id, destination, payload, idempotency_key, effect_lane, required_agent_role, required_agent_id)
 		 OVERRIDING SYSTEM VALUE
 		 SELECT $8, $1, $2, $3, $4, $5, $6, nullif($7, '')::uuid
 		 WHERE NOT EXISTS (
 		     SELECT 1 FROM outbox WHERE tenant_id = $1 AND idempotency_key = $4
-		 )`, append(args, e.ReservedID)...)
+		 )`, Arguments: append(args, e.ReservedID)},
+		}})
 	} else {
-		tag, err = tx.Exec(ctx, `INSERT INTO outbox (tenant_id, destination, payload, idempotency_key, effect_lane, required_agent_role, required_agent_id)
+		results = tx.SendBatch(ctx, &pgx.Batch{QueuedQueries: []*pgx.QueuedQuery{
+			lock,
+			{SQL: `INSERT INTO outbox (tenant_id, destination, payload, idempotency_key, effect_lane, required_agent_role, required_agent_id)
 		 SELECT $1, $2, $3, $4, $5, $6, nullif($7, '')::uuid
 		 WHERE NOT EXISTS (
 		     SELECT 1 FROM outbox WHERE tenant_id = $1 AND idempotency_key = $4
-		 )`, args...)
+		 )`, Arguments: args},
+		}})
+	}
+	if _, lockErr := results.Exec(); lockErr != nil {
+		_ = results.Close()
+		return false, fmt.Errorf("orchestrator: lock enqueue-if-absent outbox: %w", lockErr)
+	}
+	tag, err := results.Exec()
+	if closeErr := results.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil && tag.RowsAffected() > 0 {
+		err = placeInQueue(ctx, tx, e)
 	}
 	if err != nil {
 		return false, fmt.Errorf("orchestrator: enqueue-if-absent outbox: %w", err)
@@ -814,6 +1040,13 @@ func (o *Outbox) Dispatch(ctx context.Context, h Handler) (int, error) {
 // per-tenant in-flight count, and half-open circuit reservation is scoped to the
 // same family, so a saturated connector lane cannot suppress another lane.
 func (o *Outbox) DispatchScoped(ctx context.Context, h Handler, scope DestinationScope) (int, error) {
+	return o.DispatchScopedFanOut(ctx, h, scope, nil)
+}
+
+// DispatchScopedFanOut is DispatchScoped that calls claimed, when set, before
+// each delivery. A family whose deliveries wait for hours starts its next
+// sweep there, so that one waiting row does not hold back the rows behind it.
+func (o *Outbox) DispatchScopedFanOut(ctx context.Context, h Handler, scope DestinationScope, claimed func()) (int, error) {
 	var err error
 	if scope, err = o.constrainScope(scope); err != nil {
 		return 0, err
@@ -823,11 +1056,11 @@ func (o *Outbox) DispatchScoped(ctx context.Context, h Handler, scope Destinatio
 	seenTenantLanes := make(map[string]bool)
 	processed := 0
 	for {
-		claim, claimed, err := o.claimOne(ctx, cutoff, seenTenants, seenTenantLanes, scope)
+		claim, found, err := o.claimOne(ctx, cutoff, seenTenants, seenTenantLanes, scope)
 		if err != nil {
 			return processed, err
 		}
-		if !claimed {
+		if !found {
 			if len(seenTenants) == 0 && len(seenTenantLanes) == 0 {
 				break
 			}
@@ -839,6 +1072,9 @@ func (o *Outbox) DispatchScoped(ctx context.Context, h Handler, scope Destinatio
 		seenTenants[claim.msg.TenantID] = true
 		seenTenantLanes[tenantEffectiveOutboxLaneKey(claim.msg.TenantID, claim.msg.Destination, claim.msg.EffectLane)] = true
 		processed++
+		if claimed != nil {
+			claimed()
+		}
 		if err := o.dispatchClaim(ctx, h, claim); err != nil {
 			return processed, err
 		}
@@ -862,6 +1098,22 @@ func (o *Outbox) DispatchOneScoped(ctx context.Context, h Handler, scope Destina
 	return true, o.dispatchClaim(ctx, h, claim)
 }
 
+// HasOpenWork reports whether a sweep of any family could find something to claim: a
+// row that waits for delivery, or one whose worker let its lease run out.
+func (o *Outbox) HasOpenWork(ctx context.Context) (open bool, err error) {
+	batch := &pgx.Batch{}
+	batch.Queue(
+		//trstctl:system-query — the dispatcher serves every tenant, cross-tenant by design; it learns only whether any row is open (AN-1 exemption).
+		`SELECT EXISTS (SELECT 1 FROM outbox WHERE status = 'pending')
+		     OR EXISTS (SELECT 1 FROM outbox WHERE status = 'processing' AND lease_until <= $1)`, o.clockNow())
+	if err := o.store.WithSystemBatch(ctx, batch, func(results pgx.BatchResults) error {
+		return results.QueryRow().Scan(&open)
+	}); err != nil {
+		return false, fmt.Errorf("orchestrator: look for open outbox work: %w", err)
+	}
+	return open, nil
+}
+
 // DeliveryActivity distinguishes a worker handling a claimed row from a worker
 // checking an empty queue. A handler can enqueue work in a different family
 // before it finishes. Its completion invalidates older empty scans.
@@ -875,9 +1127,21 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 		o.finishedDeliveries.Add(1)
 		o.activeDeliveries.Add(-1)
 	}()
+	// The lease follows this worker while it waits for a place among the working
+	// deliveries, so that the wait spends no attempt.
+	releaseWaiting := func() {}
+	if o.Waits(claim.msg.Destination) {
+		releaseWaiting = o.holdClaim(ctx, claim)
+	}
+	ctx, leave, refused := o.admitWaiting(ctx, claim)
+	defer leave()
+	releaseWaiting()
 	// The lease follows this worker while it delivers (A98-L1), so load that
 	// slows the delivery past one lease does not hand the row to a second
-	// delivery.
+	// delivery. After a wait for a place its deadline counts from now.
+	if o.Waits(claim.msg.Destination) && !claim.claimedAt.IsZero() {
+		claim.claimedAt = o.clockNow()
+	}
 	releaseHold := o.holdClaim(ctx, claim)
 	defer releaseHold()
 	// A probe belongs to this delivery attempt, not its SQL finalization.
@@ -888,18 +1152,33 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 			o.releaseUnclaimedHalfOpenProbes(map[circuitKey]*circuitProbe{probe.key: probe}, circuitKey{}, o.clockNow(), 0)
 		}()
 	}
-	workCtx, release, admissionErr := o.store.BeginTenantService(ctx, claim.msg.TenantID)
+	admitting := ctx
+	if o.callBoundedDestinations[claim.msg.Destination] {
+		admitting = store.WithKeyDomainAhead(ctx) // signing holds it from start to end
+	}
 	var deliverErr error
+	attemptID := "" // set when this attempt's hold is released with its delivery
 	admission := ""
-	if admissionErr != nil {
+	var workCtx context.Context
+	var release func()
+	var admissionErr error
+	if refused == nil {
+		workCtx, release, admissionErr = o.store.BeginTenantService(admitting, claim.msg.TenantID)
+	}
+	if refused != nil {
+		deliverErr = refused
+	} else if admissionErr != nil {
 		deliverErr = DeferDelivery(admissionErr)
 		admission = tenantAdmissionRefusalClass(admissionErr)
 	} else {
 		defer release()
 		ctx = workCtx
-		deliverErr = o.deliver(ctx, h, claim)
+		attemptID, deliverErr = o.deliver(ctx, h, claim)
 		if errors.Is(deliverErr, errPublicationCancelled) {
 			return nil
+		}
+		if o.callBoundedDestinations[claim.msg.Destination] {
+			deliverErr = WaitForOwnSystems(deliverErr)
 		}
 	}
 	if errors.Is(deliverErr, errOutboxClaimLost) {
@@ -907,7 +1186,8 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 		// must neither contact the receiver nor finalize another worker's claim.
 		return deliverErr
 	}
-	if deliverErr != nil && !IsDeliveryDeferred(deliverErr) && claim.attempts >= claim.attemptLimit(o.maxAttempts) {
+	deliverErr = expireNoReceiverWait(deliverErr, claim.msg.QueuedAt, o.clockNow())
+	if claim.terminalFailure(o.maxAttempts, deliverErr) {
 		if terminal, ok := h.(TerminalFailureHandler); ok {
 			if err := terminal.DeliverTerminalFailure(ctx, claim.msg, deliverErr); IsDeliveryDeferred(err) {
 				// The domain knows this failure is ambiguous. Keep the durable
@@ -920,7 +1200,7 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 			}
 		}
 	}
-	finalizeErr := o.finalizeClaim(ctx, claim, deliverErr)
+	finalizeErr := o.finalizeClaim(ctx, claim, attemptID, deliverErr)
 	if deliverErr != nil {
 		// Delivery errors may contain credential bytes or provider responses.
 		// Use the same closed class as durable storage at every level.
@@ -931,11 +1211,35 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 		if admission != "" {
 			attrs = append(attrs, "admission", admission)
 		}
-		if class == "notification_receiver_not_configured" {
+		if cause := ownDeliveryCause(deliverErr); cause != "" {
+			attrs = append(attrs, "cause", cause)
+		}
+		if facts, ok := notify.ChannelFailureFacts(deliverErr); ok {
+			// The host and port the installation is set to use, and the code the receiver answered
+			// with. The address of a webhook, a token and the answer's body never get here.
+			attrs = append(attrs, "channel", facts.Channel)
+			if facts.Target != "" {
+				attrs = append(attrs, "target", facts.Target)
+			}
+			if facts.Detail != "" {
+				attrs = append(attrs, "detail", facts.Detail)
+			}
+		}
+		switch {
+		case claim.notNeeded(deliverErr):
+			logger.Info("notification not sent: it is no longer needed", attrs...)
+		case class == "notification_receiver_not_configured":
 			// Nothing is broken: the tenant simply has no notification channel yet.
 			// The notice stays pending and delivers once one is configured.
-			logger.Info("outbox delivery waiting: no notification channel is configured", attrs...)
-		} else {
+			if o.saysNoReceiver(claim.msg.TenantID) {
+				logger.Info("notifications wait: this tenant has no channel for them; add one under Notifications", append(attrs, "tenant_id", claim.msg.TenantID)...)
+			}
+		case claim.waitsForOwnSystems(deliverErr) && claim.halfOpenProbe != nil:
+			// The lane's first attempts said so, and it asks every few seconds.
+			logger.Debug("outbox delivery still waits for a system of this installation", attrs...)
+		case claim.waitsForOwnSystems(deliverErr):
+			logger.Warn("outbox delivery waits for a system of this installation and goes on when it answers", attrs...)
+		default:
 			logger.Warn("outbox delivery failed", attrs...)
 		}
 		logger.Debug("outbox delivery error", "destination", claim.msg.Destination, "attempt", claim.attempts, "class", class)
@@ -944,24 +1248,31 @@ func (o *Outbox) dispatchClaim(ctx context.Context, h Handler, claim claimedOutb
 	return finalizeErr
 }
 
-func (o *Outbox) deliver(ctx context.Context, h Handler, claim claimedOutboxEntry) error {
+// deliver hands one claimed row to its handler. After a success it returns the
+// attempt whose hold is still in place, for finalizeClaim to release in the statement
+// that records the delivery; every other outcome settles its hold here.
+func (o *Outbox) deliver(ctx context.Context, h Handler, claim claimedOutboxEntry) (held string, err error) {
 	attemptID := uuid.NewString()
 	if err := o.beginRemoteDelivery(ctx, claim, attemptID); err != nil {
-		return err
+		return "", err
 	}
 	// Check authority after the durable handoff, outside its transaction. The
 	// token now blocks a lifecycle transition even if the session disappears.
 	// A transition that finished before the handoff is observed here. Keeping
 	// this separate also permits a one-connection request pool.
 	if err := o.tenantServiceCheck.Check(ctx, claim.msg.TenantID); err != nil {
-		return DeferDelivery(errors.Join(err, o.completeRemoteDelivery(ctx, claim, attemptID)))
+		return "", DeferDelivery(errors.Join(err, o.completeRemoteDelivery(ctx, claim, attemptID)))
 	}
 	deliverCtx := ctx
 	cancel := func() {}
-	if o.deliveryTimeout > 0 {
-		deliverCtx, cancel = context.WithTimeout(ctx, o.deliveryTimeout)
+	timeout := o.deliveryTimeoutFor(claim.msg.Destination)
+	if timeout > 0 {
+		deliverCtx, cancel = context.WithTimeout(ctx, timeout)
 	}
 	claim.msg.ReceiverAttemptID = attemptID
+	if held, _ := ctx.Value(waiterKey{}).(*waiter); held != nil {
+		held.claim, held.attemptID = claim, attemptID
+	}
 	// Trace every net/http request this attempt makes. A failure that returns
 	// before any request byte was written is proof the receiver did nothing,
 	// whichever client the handler used (connect, DNS, TLS and egress-policy
@@ -980,15 +1291,19 @@ func (o *Outbox) deliver(ctx context.Context, h Handler, claim claimedOutboxEntr
 	var existingClaim existingAtMostOnceClaimError
 	// A call-bounded handler has stopped once Deliver returns, whatever it
 	// returned, so its own token can be released; no other invocation's is touched.
-	if deliverErr == nil || IsDefiniteNoEffect(deliverErr) || IsDeliveryDeferred(deliverErr) || errors.As(deliverErr, &existingClaim) ||
+	if deliverErr == nil {
+		cancel()
+		return attemptID, nil
+	}
+	if IsDefiniteNoEffect(deliverErr) || IsDeliveryDeferred(deliverErr) || errors.As(deliverErr, &existingClaim) ||
 		IsReceiverReplied(deliverErr) || IsNoRequestSent(deliverErr) || o.callBoundedDestinations[claim.msg.Destination] {
 		if err := o.completeRemoteDelivery(ctx, claim, attemptID); err != nil {
 			cancel()
 			destroyDeliveryError(deliverErr)
-			return err
+			return "", err
 		}
 	}
-	timedOut := o.deliveryTimeout > 0 &&
+	timedOut := timeout > 0 &&
 		ctx.Err() == nil &&
 		errors.Is(deliverCtx.Err(), context.DeadlineExceeded) &&
 		errors.Is(deliverErr, context.DeadlineExceeded)
@@ -997,9 +1312,9 @@ func (o *Outbox) deliver(ctx context.Context, h Handler, claim claimedOutboxEntr
 		if o.deliveryTimeoutObserver != nil {
 			o.deliveryTimeoutObserver(claim.msg)
 		}
-		return fmt.Errorf("outbox delivery timed out after %s: %w", o.deliveryTimeout, deliverErr)
+		return "", fmt.Errorf("outbox delivery timed out after %s: %w", timeout, deliverErr)
 	}
-	return deliverErr
+	return "", deliverErr
 }
 
 var errOutboxClaimLost = errors.New("orchestrator: outbox delivery claim is no longer current")
@@ -1010,15 +1325,17 @@ var errOutboxClaimLost = errors.New("orchestrator: outbox delivery claim is no l
 // connections while the network is blocked. An explicit recovery grant consumed
 // before a worker crash is failed, not refunded through lease reclamation.
 func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, seenTenantLanes map[string]bool, scope DestinationScope) (claimedOutboxEntry, bool, error) {
-	tx, err := o.store.SystemPool().Begin(ctx)
-	if err != nil {
-		return claimedOutboxEntry{}, false, err
+	if o.refused {
+		return claimedOutboxEntry{}, false, nil
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
 	now := o.clockNow()
 	blockedCircuitKeys, reservedHalfOpen := o.reserveHalfOpenProbes(now, scope)
-	if _, err := tx.Exec(ctx,
+	batch := &pgx.Batch{}
+	resumable := scope.resumable(o.resumableDestinations)
+	batch.Queue(
+		//trstctl:system-query — cross-tenant by design: lease recovery serves every tenant's rows, and joins each row to its own tenant's claim.
+		recoverUnsentDeliveries, now, resumable)
+	batch.Queue(
 		//trstctl:system-query — lease recovery is a cross-tenant system worker path; expired rows return to their family queue unless their explicit recovery grant was consumed.
 		`UPDATE outbox o
 		    SET status = CASE WHEN o.retry_attempt_limit > 0 AND o.attempts >= o.retry_attempt_limit THEN 'failed' ELSE 'pending' END,
@@ -1041,14 +1358,11 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		    AND NOT EXISTS (
 		        SELECT 1 FROM unnest($5::text[]) AS excluded(destination)
 		         WHERE o.destination = excluded.destination
-		    )`, now, scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations); err != nil {
-		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)
-		return claimedOutboxEntry{}, false, fmt.Errorf("orchestrator: recover expired outbox leases: %w", err)
-	}
+		    )`, now, scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations)
 
 	leaseUntil := now.Add(o.leaseTTL)
-	var claim claimedOutboxEntry
-	err = tx.QueryRow(ctx,
+	waitingName, waitingPerLane, waitingPerTenant := o.waitingClaimLimits()
+	batch.Queue(
 		//trstctl:system-query — the dispatcher fairly drains every tenant's due entries; tenant_id is read back and carried in the Message. Cross-tenant by design (AN-1 exemption).
 		`WITH candidate AS (
 		     SELECT o.id
@@ -1067,7 +1381,11 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		        -- sweep it on every tick into a handler that does not exist —
 		        -- the exact stamped-but-unenforced defect E1 documented for
 		        -- required_agent_role.
-		        AND o.required_agent_id IS NULL
+		        AND (o.required_agent_id IS NULL OR o.required_agent_id = '`+LedRunControlPlaneID+`'::uuid)
+		        -- Leave agent-only work pending even when a caller names its
+		        -- destination explicitly. Agent authorization and retry timing
+		        -- are enforced separately by ClaimAgentJobs.
+		        AND o.destination <> ALL(COALESCE($15::text[], '{}'))
 		        AND o.tenant_id::text <> ALL($7::text[])
 		        AND (o.tenant_id::text || chr(31) || COALESCE(NULLIF(o.effect_lane, ''), o.destination)) <> ALL($8::text[])
 		        AND (o.tenant_id::text || chr(31) || COALESCE(NULLIF(o.effect_lane, ''), o.destination)) <> ALL($9::text[])
@@ -1157,7 +1475,7 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		               AND p.tenant_id = o.tenant_id
 		               AND COALESCE(NULLIF(p.effect_lane, ''), p.destination) = COALESCE(NULLIF(o.effect_lane, ''), o.destination)
 		               AND p.lease_until > $2
-		        ) < $3
+		        ) < CASE WHEN o.destination = $18::text AND COALESCE(o.vault_recovery_sha256,'') = '' THEN $19::int ELSE $3::int END
 		        AND (
 		            SELECT count(*)
 		              FROM outbox p
@@ -1180,7 +1498,7 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		                   SELECT 1 FROM unnest($13::text[]) AS excluded(destination)
 		                    WHERE p.destination = excluded.destination
 		               )
-		        ) < $4
+		        ) < CASE WHEN o.destination = $18::text AND COALESCE(o.vault_recovery_sha256,'') = '' THEN $20::int ELSE $4::int END
 		        AND (
 		            -- Secret sync has an immutable event-sequence fence above. Its
 		            -- SQL ids can be reversed when two projections commit out of
@@ -1194,7 +1512,8 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		                   AND older.next_attempt_at <= $1
 		                   AND older.tenant_id = o.tenant_id
 		                   AND COALESCE(NULLIF(older.effect_lane, ''), older.destination) = COALESCE(NULLIF(o.effect_lane, ''), o.destination)
-		                   AND (older.next_attempt_at, older.id) < (o.next_attempt_at, o.id)
+		                   AND (CASE WHEN older.destination = ANY($17::text[]) THEN older.attempts ELSE 0 END, older.next_attempt_at, older.id)
+		                     < (CASE WHEN o.destination = ANY($17::text[]) THEN o.attempts ELSE 0 END, o.next_attempt_at, o.id)
 		            )
 		        )
 		      ORDER BY o.next_attempt_at, o.id
@@ -1206,25 +1525,42 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 		       attempts = o.attempts + 1,
 		       worker_id = $5,
 		       lease_until = $6,
-		       last_error = NULL
+		       last_error = CASE WHEN o.last_error = ANY($16::text[])
+		                               OR (o.destination IN ('external-ca.issue','ca.issue')
+		                                   AND o.last_error = ANY($14::text[])) THEN o.last_error END
 		  FROM candidate
 		 WHERE o.id = candidate.id
 		 RETURNING o.id, o.tenant_id::text, o.destination, o.payload, o.idempotency_key, o.attempts,
 		           COALESCE(NULLIF(o.effect_lane, ''), o.destination),
-		           COALESCE(o.required_agent_role, ''),o.retry_attempt_limit,o.created_at`,
+		           COALESCE(o.required_agent_role, ''),o.retry_attempt_limit,o.created_at,COALESCE(o.vault_recovery_sha256,''),o.outage_attempts`,
 		cutoff, now, o.maxInFlightPerDestination, o.maxInFlightPerTenant,
 		o.workerID, leaseUntil, mapKeys(seenTenants), mapKeys(seenTenantLanes), blockedCircuitKeys,
-		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations).
-		Scan(&claim.id, &claim.msg.TenantID, &claim.msg.Destination, &claim.msg.Payload, &claim.msg.IdempotencyKey, &claim.attempts, &claim.msg.EffectLane, &claim.msg.RequiredAgentRole, &claim.retryAttemptLimit, &claim.msg.QueuedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)
-		return claimedOutboxEntry{}, false, tx.Commit(ctx)
-	}
-	if err != nil {
-		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)
-		return claimedOutboxEntry{}, false, fmt.Errorf("orchestrator: claim outbox: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
+		scope.IncludePrefixes, scope.ExcludePrefixes, scope.IncludeDestinations, scope.ExcludeDestinations, enrollmentdiag.ExternalSigningClasses(), o.agentOnlyDestinations, store.WaitingClasses(), freshFirstDestinations,
+		waitingName, waitingPerLane, waitingPerTenant)
+	// Nothing the worker learns from the claim would stop its commit, so the recovery,
+	// the claim and COMMIT are one round trip.
+	var claim claimedOutboxEntry
+	claimed := false
+	//
+	// Nor does it wait for the disk: before the claim is acted on, the attempt is
+	// retained by a commit that does (beginRemoteDelivery).
+	err := o.store.WithSystemBatch(store.LeaveFlushToDelivery(ctx), batch, func(results pgx.BatchResults) error {
+		for range 2 {
+			if _, err := results.Exec(); err != nil {
+				return fmt.Errorf("orchestrator: recover expired outbox leases: %w", err)
+			}
+		}
+		err := results.QueryRow().Scan(&claim.id, &claim.msg.TenantID, &claim.msg.Destination, &claim.msg.Payload, &claim.msg.IdempotencyKey, &claim.attempts, &claim.msg.EffectLane, &claim.msg.RequiredAgentRole, &claim.retryAttemptLimit, &claim.msg.QueuedAt, &claim.msg.VaultRecoverySHA256, &claim.outageAttempts)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("orchestrator: claim outbox: %w", err)
+		}
+		claimed = true
+		return nil
+	})
+	if err != nil || !claimed {
 		o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, circuitKey{}, now, circuitUnclaimedProbeBackoff)
 		return claimedOutboxEntry{}, false, err
 	}
@@ -1235,6 +1571,25 @@ func (o *Outbox) claimOne(ctx context.Context, cutoff time.Time, seenTenants, se
 	claim.halfOpenProbe = reservedHalfOpen[key]
 	o.releaseUnclaimedHalfOpenProbes(reservedHalfOpen, key, now, circuitUnclaimedProbeBackoff)
 	return claim, true, nil
+}
+
+// TakeOverLocalWork ends the leases of other workers on work that ends inside this
+// installation, and returns how many there were. A new leader calls it: only the leader
+// delivers, so the worker of such a row has gone, and until its lease ran out the row would
+// hold its lane, and with it every other certificate request of the tenant. Should that worker
+// still finish, nothing happens twice, see WithCallBoundedDestinations. A delivery to a
+// receiver outside keeps its lease.
+func (o *Outbox) TakeOverLocalWork(ctx context.Context) (int64, error) {
+	destinations := mapKeys(o.callBoundedDestinations)
+	tag, err := o.store.ExecSystem(ctx,
+		//trstctl:system-query — cross-tenant by design: the new leader serves the interrupted work of every tenant; no row is read.
+		`UPDATE outbox SET lease_until = $1
+		  WHERE status = 'processing' AND lease_until > $1 AND worker_id <> $2 AND destination = ANY($3::text[])`,
+		o.clockNow(), o.workerID, destinations)
+	if err != nil {
+		return 0, fmt.Errorf("orchestrator: take over interrupted local work: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }
 
 func mapKeys(m map[string]bool) []string {
@@ -1252,28 +1607,53 @@ func mapKeys(m map[string]bool) []string {
 // Each outcome is one UPDATE in a system transaction whose BEGIN travels with
 // it in one round trip; COMMIT follows only once the update is seen to hold
 // the lease (CI-L37 d′).
-func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, deliverErr error) error {
+func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, attemptID string, deliverErr error) error {
 	if deliverErr != nil {
 		deferred := IsDeliveryDeferred(deliverErr)
 		status := "pending"
-		if !deferred && claim.attempts >= claim.attemptLimit(o.maxAttempts) {
+		if claim.terminalFailure(o.maxAttempts, deliverErr) {
 			status = "failed"
+			if claim.notNeeded(deliverErr) {
+				status = store.OutboxCanceled
+			}
 		}
+		waits := claim.waitsForOwnSystems(deliverErr)
 		now := o.clockNow()
-		next := now.Add(o.retryDelay(claim.attempts))
+		delay := max(o.retryDelay(claim.attempts-claim.outageAttempts), minimumRetryDelay(deliverErr))
+		if waits {
+			delay = min(delay, ownOutageRecheck)
+		}
+		// A notice with no channel yet is not a failure: its attempt is given back,
+		// like a deferred one, and it looks again when a channel is added.
+		receiverWait := isReceiverWait(deliverErr)
+		if receiverWait {
+			delay = noReceiverRecheck
+		}
+		next := now.Add(delay)
+		resume, forTarget := targetWaitOf(deliverErr)
+		if forTarget {
+			next = resume
+		}
 		if deferred && deferredResumeAt(deliverErr).After(next) {
 			next = deferredResumeAt(deliverErr)
 		}
 		err := o.store.WithSystemFirst(ctx,
 			`UPDATE outbox
 			    SET attempts = CASE WHEN $7 THEN GREATEST(attempts - 1, 0) ELSE attempts END,
+			        outage_attempts = outage_attempts + CASE WHEN $9 THEN 1 ELSE 0 END,
 			        last_error = CASE
+			          WHEN destination IN ('external-ca.issue','ca.issue') AND last_error = ANY($8::text[])
+			           AND ($9 OR $4 IN ('external_delivery_failed','external_delivery_timeout','external_delivery_canceled','delivery_deferred'))
+			          THEN last_error
 			          WHEN last_error LIKE 'external_ca_%'
 			           AND last_error <> 'external_ca_idempotency_failed'
 			           AND $4 = 'external_ca_idempotency_failed'
 			          THEN last_error
 			          ELSE $4
 			        END,
+			        last_error_facts = $10::jsonb,
+			        refusals = refusals + CASE WHEN $11 = '' THEN 0 ELSE 1 END,
+			        refusal_reason = CASE WHEN $11 = '' THEN refusal_reason ELSE $11 END,
 			        next_attempt_at = $5,
 			        status = $6,
 			        worker_id = NULL,
@@ -1282,7 +1662,8 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, de
 			    AND tenant_id = $2
 			    AND status = 'processing'
 			    AND worker_id = $3`,
-			[]any{claim.id, claim.msg.TenantID, o.workerID, persistedDeliveryError(deliverErr), next, status, deferred},
+			[]any{claim.id, claim.msg.TenantID, o.workerID, persistedDeliveryError(deliverErr), next, status, deferred || receiverWait, enrollmentdiag.ExternalSigningClasses(), waits || forTarget,
+				failureFactsJSON(deliverErr), refusalOf(deliverErr)},
 			func(tag pgconn.CommandTag, err error, _ store.TxStatements) error {
 				if err != nil {
 					return fmt.Errorf("orchestrator: record failure: %w", err)
@@ -1301,39 +1682,53 @@ func (o *Outbox) finalizeClaim(ctx context.Context, claim claimedOutboxEntry, de
 			// retry budget. It made no new receiver call, so release any probe
 			// reservation without recording either success or another failure.
 			// dispatchClaim releases only the reservation this attempt owns.
-		} else if !deferred && !IsDefiniteNoEffect(deliverErr) {
+		} else if answered, marked := commandFailureOf(deliverErr); marked {
+			// The failure is this command's own. A reply shows the receiver
+			// works, which ends a probe; no reply says nothing either way.
+			if answered {
+				o.recordCircuitSuccess(claim.msg, now)
+			}
+		} else if !forTarget && !deferred && !IsDefiniteNoEffect(deliverErr) && (waits || !o.callBoundedDestinations[claim.msg.Destination]) {
 			// A definite no-effect failure returned before any receiver I/O
 			// (a local refusal, a missing configuration, a policy gate), so it
 			// says nothing about the receiver's health; counting it would let
 			// one refused message open the circuit for every other message of
 			// the tenant's destination. Its own retry budget still bounds it.
+			//
+			// Work that ends inside this installation has no receiver at all. What fails
+			// there is this one command, so the next one is not kept waiting for it: three
+			// renewals that ran out of time on a busy host held up every other renewal of the
+			// tenant for half a minute, over and over, until certificates expired.
 			o.recordCircuitFailure(claim.msg, deliverErr, now)
 		}
 		return nil
 	}
 
-	err := o.store.WithSystemFirst(ctx,
+	// The delivery and the release of its hold are one fact, so one statement.
+	tag, err := o.store.ExecSystem(ctx,
 		`UPDATE outbox
 		    SET status = 'delivered',
 		        delivered_at = now(),
 		        last_error = NULL,
+		        refusal_reason = '',
 		        worker_id = NULL,
-		        lease_until = NULL
+		        lease_until = NULL,
+		        receiver_pending_ids = array_remove(receiver_pending_ids, nullif($4, '')::uuid)
 		  WHERE id = $1
 		    AND tenant_id = $2
 		    AND status = 'processing'
 		    AND worker_id = $3`,
-		[]any{claim.id, claim.msg.TenantID, o.workerID},
-		func(tag pgconn.CommandTag, err error, _ store.TxStatements) error {
-			if err != nil {
-				return fmt.Errorf("orchestrator: record delivery: %w", err)
-			}
-			if tag.RowsAffected() != 1 {
-				return fmt.Errorf("orchestrator: finalize outbox delivery: lease for row %d was lost", claim.id)
-			}
-			return nil
-		})
+		claim.id, claim.msg.TenantID, o.workerID, attemptID)
 	if err != nil {
+		err = fmt.Errorf("orchestrator: record delivery: %w", err)
+	} else if tag.RowsAffected() != 1 {
+		err = fmt.Errorf("orchestrator: finalize outbox delivery: lease for row %d was lost", claim.id)
+	}
+	if err != nil {
+		if attemptID != "" {
+			// The receiver answered, whatever became of the row.
+			err = errors.Join(err, o.completeRemoteDelivery(ctx, claim, attemptID))
+		}
 		return err
 	}
 	o.recordCircuitSuccess(claim.msg, o.clockNow())
@@ -1530,18 +1925,48 @@ func safePersistableDeliveryClass(err error) (string, bool) {
 	if trstcrypto.IsLeafValidityViolation(err) {
 		return "certificate_profile_validity_refused", true
 	}
+	// B4-03: the refusal prose names the profile's rules, not a secret, but it
+	// stays in the audit record of the profile decision; the job records the
+	// fixed class.
+	if errors.Is(err, ErrIssuanceProfileRefused) {
+		return "certificate_profile_refused", true
+	}
+	if errors.Is(err, ErrNoRenewalCertificate) {
+		return store.NoRenewalCertificateClass, true
+	}
+	if errors.Is(err, ErrBuiltInCANamesRefused) {
+		return store.BuiltInCANamesRefusedClass, true
+	}
+	if errors.Is(err, ErrSignedBeforeRestore) {
+		return store.SignedBeforeRestoreClass, true
+	}
 	// A subsystem may attach one of these closed, credential-free classes while
 	// retaining its raw cause only in short-lived memory. Accept only this local
 	// allowlist: an untrusted connector can implement the same method, but it
 	// cannot choose arbitrary text that would become a durable secret leak.
 	var classified interface{ SafeDeliveryClass() string }
 	if errors.As(err, &classified) {
-		switch class := classified.SafeDeliveryClass(); class {
+		class := classified.SafeDeliveryClass()
+		if safe := enrollmentdiag.ExternalSigningClass(class); safe != "" {
+			return safe, true
+		}
+		switch class {
 		case "external_ca_account_failed", "external_ca_order_failed", "external_ca_finalize_failed", "external_ca_protocol_failed",
 			"external_ca_provider_failed", "external_ca_record_failed", "external_ca_result_encode_failed",
 			"external_ca_idempotency_failed", "external_ca_result_decode_failed", "external_ca_observation_failed",
-			"external_ca_dns01_unconfigured", "notification_receiver_not_configured", "notification_receipt_binding_conflict",
-			"report_removal_refused", "report_removal_kept", "report_removal_unconfirmed":
+			"external_ca_dns01_unconfigured", "external_delivery_timeout", "notification_receiver_not_configured", store.NotificationNoChannelExpired, "notification_test_destination_changed", "notification_destination_blocked", "notification_expiry_contact_changed", "notification_receipt_binding_conflict", store.ExpiryReopeningInactive, notify.ApprovalInactive, store.ClosedSiteNotification,
+			ProviderLicenseWaitClass,
+			"postgres_session_termination_denied",
+			store.NotificationMailUnreachable, store.NotificationMailNameNotFound, store.NotificationMailTLSRefused,
+			store.NotificationMailSignInRefused, store.NotificationMailRecipientRefused, store.NotificationMailRefused,
+			store.NotificationChannelUnreachable, store.NotificationChannelNameNotFound, store.NotificationChannelTLSRefused,
+			store.NotificationChannelSignInRefused, store.NotificationChannelRefused,
+			store.StaticRotationClassUnreachable, store.StaticRotationClassUntrusted, store.StaticRotationClassRefusedSignIn, store.StaticRotationClassRefusedChange, store.StaticRotationClassAwaitingApproval,
+			"report_removal_refused", "report_removal_kept", "report_removal_unconfirmed",
+			"rekor_address_private", "rekor_connection_failed", "rekor_answer_refused", "rekor_receipt_not_matched":
+			return class, true
+		}
+		if slices.Contains(auditsink.FailureReasons(), class) {
 			return class, true
 		}
 	}
@@ -1566,6 +1991,12 @@ func tenantAdmissionRefusalClass(err error) string {
 }
 
 func persistedDeliveryError(err error) string {
+	if class := ownOutageClass(err); class != "" {
+		return class
+	}
+	if _, waits := targetWaitOf(err); waits {
+		return TargetWaitClass
+	}
 	if class, ok := safePersistableDeliveryClass(err); ok {
 		return class
 	}
@@ -1691,13 +2122,21 @@ func (o *Outbox) recordCircuitFailure(m Message, err error, now time.Time) {
 	circuit.lastError = persistedDeliveryError(err)
 	circuit.updatedAt = now
 	circuit.failedAt = now
-	circuit.quietProbe = false
+	// A lane that waits for a system of this installation asks again every few seconds.
+	// Only its first opening is reported, not each of these probes.
+	waits := isOwnOutage(err)
+	reported := waits && circuit.quietProbe
+	circuit.quietProbe = waits
 	if circuit.state == CircuitHalfOpen || circuit.failures >= o.circuitFailureThreshold {
 		circuit.probe = nil
 		circuit.state = CircuitOpen
-		circuit.openUntil = now.Add(o.circuitOpenDuration)
+		openFor := o.circuitOpenDuration
+		if waits {
+			openFor = min(openFor, ownOutageRecheck)
+		}
+		circuit.openUntil = now.Add(openFor)
 	}
-	if from != circuit.state {
+	if from != circuit.state && !reported {
 		transition = &CircuitTransition{
 			TenantID: key.tenantID, Destination: circuit.family, Lane: key.destination,
 			From: from, To: circuit.state, Failures: circuit.failures, OpenUntil: circuit.openUntil,
@@ -1906,4 +2345,42 @@ func (o *Outbox) capTenantCircuitsLocked() {
 			delete(o.circuits, evictable[i])
 		}
 	}
+}
+
+// failureFactsJSON is the list of channels that failed, each with the host and port it is set to
+// use and the receiver's short code. It is nil, and so NULL, when the error names no channel.
+func failureFactsJSON(err error) []byte {
+	all := notify.AllChannelFailureFacts(err)
+	var answered *deliveryAnswer
+	if len(all) == 0 && errors.As(err, &answered) {
+		raw, _ := json.Marshal([]map[string]string{{"channel": "receiver", "detail": answered.text}})
+		return raw
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	type fact struct {
+		Channel string `json:"channel"`
+		Class   string `json:"class,omitempty"`
+		Target  string `json:"target,omitempty"`
+		Detail  string `json:"detail,omitempty"`
+	}
+	out := make([]fact, 0, len(all))
+	for _, f := range all {
+		out = append(out, fact{Channel: f.Channel, Class: f.Class, Target: f.Target, Detail: f.Detail})
+	}
+	raw, _ := json.Marshal(out)
+	return raw
+}
+
+// ReceiverAnswer is the sentence that WithAnswer kept in a row's failure facts.
+func ReceiverAnswer(facts []byte) string {
+	var kept []struct {
+		Channel string `json:"channel"`
+		Detail  string `json:"detail"`
+	}
+	if json.Unmarshal(facts, &kept) != nil || len(kept) != 1 || kept[0].Channel != "receiver" {
+		return ""
+	}
+	return kept[0].Detail
 }

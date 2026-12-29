@@ -76,6 +76,9 @@ func TestHandlerReportsLoopErrorAsServiceFailure(t *testing.T) {
 	if code := <-result; code == 0 {
 		t.Fatal("loop error reported a successful service exit; SCM recovery would not run")
 	}
+	if h.failure == nil {
+		t.Fatal("the loop's error was dropped, so nobody can say why the service ended")
+	}
 }
 
 func TestHandlerReportsOperatorStopAsCleanExit(t *testing.T) {

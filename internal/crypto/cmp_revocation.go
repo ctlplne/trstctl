@@ -10,6 +10,19 @@ import (
 	"time"
 )
 
+// CheckCMPCRLWindowAndScope checks completeness and freshness only. A real
+// enrollment must also verify the signature and coverage against the device
+// chain using VerifyCMPProtectionCRLs.
+func CheckCMPCRLWindowAndScope(info CRLInfo, now time.Time) error {
+	if info.HasDeltaCRLIndicator || len(info.IssuingDistributionPointURLs) > 0 {
+		return errors.New("cmp: scoped or delta CRL cannot prove complete protection status")
+	}
+	if info.ThisUpdate.After(now) || !info.NextUpdate.After(now) || !info.NextUpdate.After(info.ThisUpdate) {
+		return errors.New("cmp: protection CRL is not current")
+	}
+	return nil
+}
+
 // VerifyCMPProtectionCRLs checks every certificate below an external trust
 // anchor against a current CRL signed by its actual issuer. chainDER must be
 // the path returned by X.509 verification, leaf first. A direct anchor pin has
@@ -53,11 +66,8 @@ func VerifyCMPProtectionCRLs(chainDER, crlsDER [][]byte, now time.Time) error {
 			if err != nil {
 				return fmt.Errorf("cmp: verify protection CRL: %w", err)
 			}
-			if info.HasDeltaCRLIndicator || len(info.IssuingDistributionPointURLs) > 0 {
-				return errors.New("cmp: scoped or delta CRL cannot prove complete protection status")
-			}
-			if info.ThisUpdate.After(now) || !info.NextUpdate.After(now) || !info.NextUpdate.After(info.ThisUpdate) {
-				return errors.New("cmp: protection CRL is not current")
+			if err := CheckCMPCRLWindowAndScope(info, now); err != nil {
+				return err
 			}
 			for _, revoked := range info.RevokedSerials {
 				if revoked == child.SerialNumber.Text(16) {

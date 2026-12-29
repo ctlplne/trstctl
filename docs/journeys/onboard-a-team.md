@@ -35,6 +35,13 @@ group on a shared trstctl deployment.
 
 ## Steps
 
+If the teams will use the built-in issuing CA, assign the DNS names of each team first,
+the one that is already there included, and restart the control plane:
+[Tenant names under the platform CA](../configuration.md#tenant-names-under-the-platform-ca).
+With two tenants that CA signs only assigned names, and step 1 is refused while existing
+certificates would stop renewing. Teams with their own private or external CA need no
+assignment.
+
 1. Pick a tenant id for the team and mint a tenant-scoped token. Isolation between
    tenants is enforced by the database itself, so one team can never read another's
    data — see [Platform & API](../features/platform-and-api.md).
@@ -57,23 +64,16 @@ group on a shared trstctl deployment.
    only on that team's data.
 
 2. Wire browser sign-in to your identity provider. For OIDC, set the issuer, client
-   id, and redirect URI. For SAML, set the SP entity ID, metadata URL, ACS URL, and
+   id, redirect URI and, for a confidential client, its
+   [secret](../operator/oidc-runbooks/index.md#store-the-client-secret). For SAML, set
+   the SP entity ID, metadata URL, ACS URL, and
    IdP metadata file. For LDAP / Active Directory, set the directory URL, user lookup
-   or direct-bind template, group search, and session-secret file. The callback
+   or direct-bind template, and group search. The callback
    verifies the OIDC id_token, SAML signature, or LDAP bind before minting an
    `HttpOnly` session cookie. See [Platform & API](../features/platform-and-api.md).
 
-   ```yaml
-   auth:
-     oidc:
-       enabled: true
-     saml:
-       enabled: false
-     ldap:
-       enabled: false
-   ```
-
    ```sh
+   export TRSTCTL_AUTH_OIDC_ENABLED=true
    export TRSTCTL_AUTH_OIDC_ISSUER=https://login.example.com/
    export TRSTCTL_AUTH_OIDC_CLIENT_ID=trstctl-web
    export TRSTCTL_AUTH_OIDC_REDIRECT_URI=https://trstctl.example.com/auth/callback
@@ -120,8 +120,14 @@ group on a shared trstctl deployment.
    ```yaml
    auth:
      oidc:
-       tenant_claim: "tenant"
+       groups_claim: groups
+       tenant_mappings:
+         - group: payments-team
+           tenant_id: 22222222-2222-2222-2222-222222222222
+           roles: [operator]
    ```
+
+   The settings file (`TRSTCTL_CONFIG_FILE`) is YAML or JSON.
 
    -> each browser session is confined to its mapped tenant; cross-team leakage is
    denied at the database layer.
@@ -158,8 +164,11 @@ group on a shared trstctl deployment.
    disabling the user must keep access denied.
 
 5. Decide who can do what with roles. trstctl ships `admin`, `operator`, `viewer`,
-   `auditor`, and `ra-officer` (which can request but not self-issue certificates).
-   The required permission is checked on every route and returns `403` on failure. See
+   `auditor`, and `ra-officer` (which can request but not self-issue certificates). For
+   people who only work with secrets, `secrets-developer` (reads and writes secrets, no
+   management of access) and `secrets-reader` (reads them) keep one team's developers out
+   of another team's restricted projects; see "Two teams in one tenant" in
+   [Secrets](../features/secrets.md#two-teams-in-one-tenant). The required permission is checked on every route and returns `403` on failure. See
    [Policy & governance](../features/policy-and-governance.md).
 
    -> a `viewer` can read inventory but not mint or read secret values; an
@@ -255,11 +264,17 @@ group on a shared trstctl deployment.
 
    A minimal default-deny policy:
 
-   ```text
+   ```rego
    package trstctl.policy
-   default allow = false
-   allow { input.action == "revoke" }
-   allow { input.action == "issue"; input.profile != "" }
+
+   default allow := false
+
+   allow if input.action == "revoke"
+
+   allow if {
+   	input.action == "issue"
+   	input.profile != ""
+   }
    ```
 
    -> issuance now requires both a bound profile and a second person, and an approval is
@@ -304,6 +319,116 @@ group on a shared trstctl deployment.
 
    -> you can show exactly who did what, when, and that the record was not altered
    (any tampering breaks the chain).
+
+## A second organization, from its first token to its first administrator in the console
+
+Local sign-in (a user name and a passphrase) belongs to the installation's first
+organization. People of every further organization sign in through an identity provider
+(OIDC, SAML or LDAP) that maps them to it. There is no local sign-in for them:
+an invitation needs a session of the organization it is for, `trstctl admin local-signin
+reset` needs an existing passphrase, and `trstctl setup-link` ends once the installation is
+set up. This example takes a second organization, `payments`, from nothing to its first
+administrator in the console. It assumes two control-plane replicas that read one settings
+file (see [What replicas share](../operations.md#what-replicas-share)), the first
+organization already set up, and an OIDC provider whose id token carries a claim or a
+group that names the people of `payments`. Every `trstctl` command below reads that
+same file; run them with the same environment as the replicas.
+
+1. **Name the organizations.** The first organization's ID is on the line that
+   `trstctl token create --claimed` prints on standard error. Make an ID for the new one.
+
+   ```sh
+   trstctl token create --claimed --subject ops 2>&1 >/dev/null | head -1
+   second="$(uuidgen | tr 'A-Z' 'a-z')"; echo "$second"
+   ```
+
+2. **Assign each organization its DNS names, and map the provider's people.** With two
+   organizations the built-in CA signs only the names that are assigned
+   ([Tenant names under the platform CA](../configuration.md#tenant-names-under-the-platform-ca)),
+   and `token create` refuses the second organization while the first has live
+   certificates from that CA and no names are assigned. `redirect_uri` is part of the
+   settings file, because the host commands read the same file and refuse an enabled
+   provider without one.
+
+   ```yaml
+   ca:
+     tenant_dns_namespaces:
+       <first organization ID>: [apps.example.com]
+       <second organization ID>: [payments.example.com]
+   auth:
+     oidc:
+       enabled: true
+       issuer: https://login.example.com/
+       client_id: trstctl-web
+       client_secret_ref: file:/etc/trstctl/oidc/client-secret
+       redirect_uri: https://trstctl.example.com/auth/callback
+       groups_claim: groups
+       tenant_mappings:
+         - {group: payments-admins, tenant_id: <second organization ID>, roles: [admin]}
+   ```
+
+   The secret file must be readable by the trstctl user only (mode `0600`); a looser
+   one is refused when somebody signs in. Some providers send the groups only when they
+   are asked for: add `scopes: [groups]`. For a provider whose token carries a claim
+   instead of groups, set `tenant_claim: tenant` and use a row such as
+   `{claim: payments, tenant_id: <second organization ID>, roles: [admin]}`.
+   A subject row (`{subject: <the provider's exact sub>, ...}`) names one person.
+   The row gives its roles to everyone it matches, so use a group that holds only the
+   people who should administer the organization, then narrow the role later in
+   **Operations → People and roles**.
+
+3. **Restart one replica after the other.** Stop `a`, start it, wait until it is
+   ready, and only then do the same to `b`. The other replica serves meanwhile, and
+   browser sessions stay valid because the replicas share the session secret.
+
+   ```sh
+   trstctl --ready-check   # on the replica that was restarted; repeat until it succeeds
+   trstctl-cli platform system | jq .replica   # both replicas name the same leader
+   ```
+
+4. **Check that the names are in force.** `trstctl --check-config` lists the names of
+   each organization, one line each. It cannot tell whether an organization is
+   registered, because that is in the database; compare the list with the IDs you
+   made in step 1.
+
+   ```sh
+   trstctl --check-config | sed -n '/ca.tenant_dns_namespaces/,/^postgres/p'
+   ```
+
+5. **Make the organization's first token.** The command prints one more line on
+   standard error: the people of this organization sign in through an identity
+   provider.
+
+   ```sh
+   umask 077
+   trstctl token create --tenant "$second" --tenant-name "Payments" --subject payments-bootstrap --scopes '*' > payments-token
+   ```
+
+   Now a request for a name that is not assigned to the organization is refused when it is
+   made, with the code `builtin_ca_names_refused`:
+
+   ```sh
+   export TRSTCTL_TOKEN="$(cat payments-token)"
+   trstctl-cli identities transition "$id" --csr apps.csr   # a name under apps.example.com: 409
+   ```
+
+6. **Sign in as the first administrator.** Open the console's sign-in page and choose
+   **Continue with SSO**. A person of `payments-admins` lands in the new organization
+   with the `admin` role; `GET /auth/me` in that session names the organization and the
+   role. A person who matches no row returns to sign-in with
+   `tenant_access_not_configured`, and the server log names the subject and the issuer.
+   From here the administrator adds people in **Operations → People and roles**,
+   and no further local account is needed.
+
+   A reader who asks the other way sees the same pointer: the invitation route
+   refuses a session of this organization, and `trstctl admin local-signin reset`
+   refuses a name that has no local passphrase, with the line from step 5.
+
+7. **With one administrator, turn on single-operator approval before the first certificate.** A certificate rule
+   that asks for approval needs a second person, and a request waits until one decides. While the organization has
+   only one person who can decide, that administrator opens **Approvals**, turns on **single-operator mode** and
+   approves their own request with **Approve as the only operator**. The audit record says so. Add a second
+   administrator when you can, and turn the mode off again.
 
 ## Where next
 

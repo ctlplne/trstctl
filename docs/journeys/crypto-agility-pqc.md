@@ -125,9 +125,9 @@ post-quantum target.
    actually served at its `location`. Register an enabled host-agent connector
    target with `cert_path`, `key_path`, `verify_address` equal to that location,
    `verify_server_name` equal to the certificate DNS name, and an enrolled
-   `required_agent_id`. The host execution profile must allow both file paths
-   and, for an ML-DSA TLS listener, name a local OpenSSL 3.5 executable through
-   `tls_probe_openssl`.
+   `required_agent_id`. The host execution profile must allow both file paths.
+   The service must run with OpenSSL 3.5 or later; the agent checks the served
+   ML-DSA certificate itself.
 
    Create an active certificate profile allowing `ML-DSA-65`, `serverAuth`,
    the DNS suffix, and the `api` protocol. Create an X.509 identity in
@@ -136,8 +136,10 @@ post-quantum target.
    `issuing_authority_source`, and `issuing_authority_id`; bind it to the target
    with `POST /api/v1/identities/{id}/connector-target`. The selected issuing
    authority must be the platform CA or a signer-backed managed private CA.
-   A profile requiring distinct issuance approval needs its own approved
-   operation before use; migration start will not bypass that control.
+   When this profile requires an approval, or a rule protects the name, the
+   start waits for a second person: it answers `pending_approval` with the
+   request to approve. Send the same start again, with a new
+   `Idempotency-Key`, once it is approved.
 
    Pick the observed asset ID from `GET /api/v1/cbom/assets`, then send the
    same exact target and identity binding to plan and start:

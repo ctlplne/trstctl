@@ -82,8 +82,7 @@ const workloadAttesterTrustCommandColumns = `tenant_id::text,source_id::text,
 	event_id::text,event_type,event_schema_version,event_time,event_actor,event_payload,payload_sha256,
 	binding_sha256,request_binding,target_disabled,status,projected_sequence`
 
-func scanWorkloadAttesterTrustCommand(row pgx.Row) (WorkloadAttesterTrustCommand, error) {
-	var command WorkloadAttesterTrustCommand
+func scanWorkloadAttesterTrustCommand(row pgx.Row) (command WorkloadAttesterTrustCommand, failed error) {
 	var actor, payload []byte
 	var digest *string
 	var sequence *int64
@@ -93,6 +92,7 @@ func scanWorkloadAttesterTrustCommand(row pgx.Row) (WorkloadAttesterTrustCommand
 		&command.TargetDisabled, &command.Status, &sequence); err != nil {
 		return command, err
 	}
+	defer func() { failed = Contradiction(failed) }()
 	command.Event.Data = payload
 	if len(actor) != 0 {
 		var a events.Actor
@@ -311,14 +311,14 @@ func (s *Store) CompleteWorkloadAttesterTrustCommandTx(ctx context.Context, tx p
 	}
 	if command.Status == "completed" {
 		if command.Event.Sequence != event.Sequence {
-			return errors.New("store: attester trust completion sequence drifted")
+			return Contradiction(errors.New("store: attester trust completion sequence drifted"))
 		}
 		return nil
 	}
 	if command.Event.Type != event.Type || command.Event.SchemaVersion != event.SchemaVersion ||
 		!command.Event.Time.Equal(event.Time) || !bytes.Equal(command.Event.Data, event.Data) ||
 		!reflect.DeepEqual(command.Event.Actor, event.Actor) {
-		return errors.New("store: attester trust event differs from first command")
+		return Contradiction(errors.New("store: attester trust event differs from first command"))
 	}
 	var snapshot []byte
 	if event.Type != "workload.attester_trust_source.deleted" {
@@ -328,7 +328,7 @@ func (s *Store) CompleteWorkloadAttesterTrustCommandTx(ctx context.Context, tx p
 			        root_certs_pem,expected_nonce_base64,enabled,revoked_at,revoked_reason,
 			        rotation_version,last_rotated_at,created_at,updated_at,
 			        self_authenticating,allowed_owners,allowed_owner_ids,allowed_repository_ids,
-			        allowed_accounts,allowed_namespaces,max_age_seconds,admin_review_required
+			        allowed_accounts,allowed_namespaces,max_age_seconds,admin_review_required,allowed_service_accounts
 			   FROM workload_attester_trust_sources WHERE tenant_id=$1 AND id=$2`,
 			event.TenantID, sourceID), &source); err != nil {
 			return err

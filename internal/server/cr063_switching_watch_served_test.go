@@ -131,7 +131,7 @@ func TestCR063SwitchingWatchRequiresPrivateEgressGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	admin := seedScopedTokenSubject(t, h.store, h.tenant, "cr063-access-admin", "access:read", "access:write")
+	admin := seedScopedTokenSubject(t, h.store, h.tenant, "cr063-access-admin", "*") // only an administrator revokes a key of broader authority
 	code, body = doBearer(t, h.ts, http.MethodDelete, "/api/v1/access/api-tokens/"+record.ID, admin,
 		"cr063-revoke-granter", nil)
 	if code != http.StatusNoContent {

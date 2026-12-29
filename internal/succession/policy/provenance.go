@@ -3,7 +3,7 @@
 // Package policy adds PCAS provenance around the PCAS-claim-23 policy decision that the
 // signer already verifies (PCAS-claims-24, 40; supports INV-15's "no path bypasses
 // auditability"). The core internal/policy OPA engine remains the decision engine;
-// this package records and chains its outputs, in ee/.
+// this package records and chains its outputs.
 //
 //   - PCAS-claim-24: the signed policy decision is RECORDED (ledger event / translog
 //     commitment) and the commitment's policy_ref is the DIGEST of that recorded

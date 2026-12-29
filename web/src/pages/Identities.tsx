@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
+import { Can, useCan } from "@/components/rbac";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Link, useSearchParams } from "react-router-dom";
+import type { MessageKey } from "@/i18n/messages";
 import {
   api,
   ApiError,
@@ -23,6 +26,7 @@ import { useApiQuery, useQueryClient } from "@/lib/query";
 import { useAuth } from "@/auth/AuthProvider";
 import { hasPermission } from "@/lib/access";
 import { useRuntimeOperationExecution } from "@/lib/capabilities";
+import { useLifecycleAccess } from "@/lib/useLifecycleAccess";
 import { apiProblemContext, apiProblemMessage } from "@/lib/apiProblem";
 import { Dialog } from "@/components/Dialog";
 import { IssuancePipeline } from "@/components/issuance";
@@ -30,18 +34,33 @@ import { DataGrid, type DataGridColumn } from "@/components/DataGrid";
 import { DetailDrawer } from "@/components/DetailDrawer";
 import { IdentityActivityEvidence } from "@/pages/identities/IdentityActivityEvidence";
 import { IdentityCertificateEvidence } from "@/pages/identities/IdentityCertificateEvidence";
+import { connectorReceiptStatus, lifecycleStatus } from "@/lib/statusVocab";
+import { unresolvedIssuance } from "@/lib/issuanceRequestRecovery";
 import { IdentityApplicationPanel } from "@/pages/identities/IdentityApplicationPanel";
+import { useLinkedSearch } from "@/lib/linkedSearch";
 import { IdentityRevocationReport } from "@/pages/identities/IdentityRevocationReport";
+import { RevokeCertificateInstead } from "@/pages/identities/RevokeCertificateInstead";
 import { IdentityIssuerEvidence } from "@/pages/identities/IdentityIssuerEvidence";
 import { IdentityRenewalHold } from "@/pages/identities/IdentityRenewalHold";
+import { IdentityInstallationCheck } from "@/pages/identities/IdentityInstallationCheck";
+import { PlannedRenewal } from "@/components/certs/PlannedRenewal";
 import { IdentityRenewalFailure } from "@/pages/identities/IdentityRenewalFailure";
+import { HeldByAgentLink } from "@/components/HeldByAgentLink";
+import { ChangeProfileDialog } from "@/pages/identities/ChangeProfileDialog";
+import { CloseSitesDialog, type SiteToClose } from "@/pages/identities/CloseSitesDialog";
+import { HandOverDialog } from "@/pages/identities/HandOverDialog";
+import { HandedOverSites } from "@/pages/identities/HandedOverSites";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { RevocationApprovalWait } from "@/components/RevocationApprovalWait";
+import { RevocationCommand, revocationApproval, type RevocationApproval } from "@/lib/revocationApproval";
 import { EmptyState } from "@/components/EmptyState";
 import { ErrorState, LoadingState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
 import { PageHeader } from "@/components/PageHeader";
 import { formatDateTime as formatDateTimePolicy } from "@/i18n/format";
+import { OtherIdentitiesNotice } from "@/components/OtherIdentitiesNotice";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
+import { useLifetimeText } from "@/components/issuance/Lifetime";
 import { graphNodeIdForIdentity, revocationReasons } from "@/lib/revocation";
 import { LifecycleAutomationPanel } from "@/pages/identities/LifecycleAutomationPanel";
 import { LifecycleApprovalRecovery } from "@/components/LifecycleApprovalRecovery";
@@ -77,6 +96,7 @@ type BlastRadiusState = {
 };
 
 type PendingTransition = {
+  status: string;
   id: string;
   name: string;
   to: TransitionTo;
@@ -91,6 +111,10 @@ type TransitionPreviewState = {
   loading: boolean;
   error: string | null;
 };
+
+// Restricted streams are empty, never loading. Keep the reference stable for memoized summaries.
+const noDeliveries: ConnectorDelivery[] = [];
+const noRotations: RotationRun[] = [];
 
 const emptyBlastRadiusState: BlastRadiusState = {
   error: null,
@@ -177,13 +201,15 @@ function errorMessage(err: unknown): string {
 /** actionsFor returns the lifecycle actions valid from a state — the UI mirror
  * of the orchestrator's transition table (issue → deploy → renew, revoke, and
  * retire). */
-function actionsFor(state: string): Action[] {
+function actionsFor(state: string, unconfirmed = false): Action[] {
   switch (state) {
     case "requested":
       return [{ label: translateNow("source.issue.48dc76dfa2"), to: "issued" }];
     case "issued":
       return [
-        { label: translateNow("source.deploy.4c236daafb"), to: "deployed" },
+        // A certificate that is installed and not confirmed can be renewed at any time.
+        // It is on its server already: Deploy would only mark it deployed unchecked.
+        unconfirmed ? { label: translateNow("source.renew.90c1689b0b"), to: "renewing" } : { label: translateNow("source.deploy.4c236daafb"), to: "deployed" },
         { label: translateNow("source.revoke.87e6d00bbf"), to: "revoked" },
       ];
     case "deployed":
@@ -208,11 +234,14 @@ function actionsFor(state: string): Action[] {
   }
 }
 
-function actionForTarget(state: string, target: TransitionTo): Action | undefined {
-  return actionsFor(state).find((a) => a.to === target);
+function actionForTarget(state: string, target: TransitionTo, unconfirmed = false): Action | undefined {
+  return actionsFor(state, unconfirmed).find((a) => a.to === target);
 }
 
 function terminalMessage(state: string): string | null {
+  if (state === "handed_over") {
+    return translateNow("handOver.terminal");
+  }
   if (state === "revocation_pending" || state === "retirement_pending") {
     return translateNow("identities.lifecycle.terminalProjectionPending");
   }
@@ -254,12 +283,14 @@ function shortFingerprint(value?: string): string {
   return value.length <= 16 ? value : `${value.slice(0, 12)}...${value.slice(-8)}`;
 }
 
-function deliverySummary(identity: Identity, delivery?: ConnectorDelivery, rotation?: RotationRun): string {
+function deliverySummary(identity: Identity, delivery: ConnectorDelivery | undefined, rotation: RotationRun | undefined, canReadDeliveries: boolean): string {
   const state = identityState(identity);
   // Historical work can remain pending after issuance has been stopped. Keep
   // that evidence available, but never describe a terminal identity as active.
   if (state === "revoked") return translateNow("identities.delivery.revoked");
   if (state === "retired") return translateNow("identities.delivery.retired");
+  if (identity.inventory_state === "verify_failed") return translateNow("identities.application.state.verifyFailed");
+  if (delivery && connectorReceiptStatus(delivery) === "verify_failed") return translateNow("identities.delivery.failed");
   if (rotation?.status === "running") return translateNow("identities.delivery.rotating");
   if (rotation?.status === "failed") return translateNow("identities.delivery.rotationFailed");
   if (rotation?.status === "succeeded" && !delivery) return translateNow("identities.delivery.rotationSucceeded");
@@ -267,8 +298,9 @@ function deliverySummary(identity: Identity, delivery?: ConnectorDelivery, rotat
   if (delivery?.status === "failed" && delivery.reason === "plugin_surface_unconfigured") {
     return translateNow("identities.delivery.connectorSetup");
   }
-  if (delivery?.status === "failed" || delivery?.status === "verify_failed") return translateNow("identities.delivery.failed");
+  if (delivery?.status === "failed") return translateNow("identities.delivery.failed");
   if (delivery) return translateNow("identities.delivery.waiting");
+  if (!canReadDeliveries) return translateNow("identities.evidence.deliveryRestricted");
   switch (state) {
     case "requested":
       return translateNow("identities.delivery.awaitingIssue");
@@ -337,16 +369,22 @@ function displayValue(value: unknown): string {
 }
 
 function attributeRows(identity: Identity): Array<[string, string]> {
-  return Object.entries(identity.attributes ?? {})
-    .slice(0, 8)
-    .map(([key, value]) => [key, displayValue(value)]);
+  return (
+    Object.entries(identity.attributes ?? {})
+      // The typed hold section already names the target, time and reason. Keep
+      // the raw attribute only for responses that lack the structured field.
+      .filter(([key]) => key !== "renewal_paused" || !Array.isArray(identity.renewal_paused))
+      .map(([key, value]) => [key, displayValue(value)])
+  );
 }
 
 export function Identities() {
   const { t } = useTranslation();
+  const lifetimeText = useLifetimeText();
   const { user } = useAuth();
   const createAuthority = useRuntimeOperationExecution("createIdentity");
   const transitionAuthority = useRuntimeOperationExecution("transitionIdentity");
+  const { transitionReason, selectionReason } = useLifecycleAccess();
   const requestAuthority = useRuntimeOperationExecution("openIssuanceRequest");
   // Direct issuance creates an identity and then requests its issuance. The
   // authenticated shell must prove both operations and their combined rights.
@@ -357,6 +395,8 @@ export function Identities() {
   const canRequest = requestAuthority.runnable && (!requestAuthority.enforced || hasPermission(user, "certs:request"));
   const queryClient = useQueryClient();
   const [actionError, setError] = useState<string | null>(null);
+  // Whether the person chose to end the identity, when its certificate could be replaced instead.
+  const [endChosen, setEndChosen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [deniedTransitions, setDeniedTransitions] = useState<Record<string, string>>({});
@@ -375,7 +415,6 @@ export function Identities() {
   );
   // Acceptance and outbox completion are different moments. Keep the inventory,
   // open drawer and projected receipts live, using the shared visible-tab gate.
-  const inventory = useApiQuery(["identities"], api.identities, { live: { intervalMs: 10_000 } });
   const statusSummary = useApiQuery(
     ["identity-status-summary", user?.tenant_id, user?.subject, (user?.permissions ?? []).join("|")],
     api.identityStatusSummary,
@@ -384,25 +423,37 @@ export function Identities() {
       live: { intervalMs: 30_000 },
     },
   );
-  const ownerQuery = useApiQuery(["owners"], api.owners);
-  const deliveries = useApiQuery(["connector-deliveries", { limit: 50 }], () => api.connectorDeliveries({ limit: 50 }), {
+  // The whole list, for names and for what needs attention. The grid below reads its own
+  // page every ten seconds, so more than one page of these can wait a minute.
+  const inventory = useApiQuery(["identities"], () => api.identities(), {
+    live: { intervalMs: (statusSummary.data?.total ?? 0) > 1000 ? 60_000 : 10_000 },
+  });
+  const canReadOwners = useCan("owners:read");
+  const canReadDeliveries = useCan("connectors:read");
+  const canReadRotations = useCan("lifecycle:read");
+  const ownerQuery = useApiQuery(["owners"], api.owners, { enabled: canReadOwners });
+  const deliveryQuery = useApiQuery(["connector-deliveries", { limit: 50 }], () => api.connectorDeliveries({ limit: 50 }), {
+    enabled: canReadDeliveries,
     live: { intervalMs: 10_000 },
   });
-  const rotations = useApiQuery(["rotation-runs", { limit: 50 }], () => api.rotationRuns({ limit: 50 }), { live: { intervalMs: 10_000 } });
+  const rotationQuery = useApiQuery(["rotation-runs", { limit: 50 }], () => api.rotationRuns({ limit: 50 }), {
+    enabled: canReadRotations,
+    live: { intervalMs: 10_000 },
+  });
   const identityDetail = useApiQuery(["identity", selectedId], () => api.getIdentity(selectedId!), {
     enabled: selectedId !== null,
     live: { intervalMs: 10_000 },
   });
   const items = inventory.data;
-  const owners = ownerQuery.data;
+  const owners = canReadOwners ? ownerQuery.data : null;
   const error = actionError ?? inventory.error;
-  const deliveryReceipts = deliveries.data?.items ?? null;
-  const rotationRuns = rotations.data?.items ?? null;
-  const evidenceError = deliveries.error ?? rotations.error;
-  const evidencePartial = Boolean(deliveries.data?.next_cursor || rotations.data?.next_cursor);
+  const deliveryReceipts = canReadDeliveries ? (deliveryQuery.data?.items ?? null) : noDeliveries;
+  const rotationRuns = canReadRotations ? (rotationQuery.data?.items ?? null) : noRotations;
+  const evidenceError = (canReadDeliveries ? deliveryQuery.error : null) ?? (canReadRotations ? rotationQuery.error : null);
+  const evidencePartial = Boolean((canReadDeliveries && deliveryQuery.data?.next_cursor) || (canReadRotations && rotationQuery.data?.next_cursor));
   const evidenceNotice = evidenceError
     ? translateNow("source.delivery.evidence.failed.to.load.2625e33346")
-    : !deliveries.data || !rotations.data
+    : !deliveryReceipts || !rotationRuns
       ? translateNow("source.loading.delivery.evidence.7f2cdadedd")
       : evidencePartial
         ? translateNow("identities.evidence.partialSummary")
@@ -420,17 +471,29 @@ export function Identities() {
   // A requester's own CSR for an issue, so the key never has to be generated
   // in the control plane (and must not be, when the tenant turned that off).
   const [pendingCSR, setPendingCSR] = useState("");
+  const previewRequestRef = useRef(0);
   const [transitionPreview, setTransitionPreview] = useState<TransitionPreviewState>({ key: "", plan: null, loading: false, error: null });
   const [approvalNotice, setApprovalNotice] = useState<LifecycleApproval | null>(null);
   const [approvalRestart, setApprovalRestart] = useState<{ fingerprint: string; requestId: string } | null>(null);
   const [query, setQuery] = useState("");
+  useLinkedSearch(searchParams, setQuery);
   const [settledQuery, setSettledQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [pageCursors, setPageCursors] = useState<string[]>([""]);
+  const agentFilter = searchParams.get("agent") ?? "";
+  const attentionFilter = ["ended", "failed", "held", "unconfirmed", "undelivered", "revoked", "lapsed"].includes(searchParams.get("attention") ?? "")
+    ? (searchParams.get("attention") ?? "")
+    : "";
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
+  const [closingSites, setClosingSites] = useState<SiteToClose[] | null>(null);
+  const [handingOver, setHandingOver] = useState<SiteToClose[] | null>(null);
+  // A window opened from the identity's page has to sit inside that page's drawer, or the drawer covers it.
+  const [closingInDrawer, setClosingInDrawer] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkReason, setBulkReason] = useState<BulkRevokeRequest["reason"]>("keyCompromise");
+  const [bulkCommand] = useState(() => new RevocationCommand());
+  const [bulkApproval, setBulkApproval] = useState<RevocationApproval | null>(null);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [bulkResult, setBulkResult] = useState<BulkRevokeResult | null>(null);
   const [bulkResultNames, setBulkResultNames] = useState<Record<string, string>>({});
@@ -448,6 +511,7 @@ export function Identities() {
   const decommissionSelector = useWatch({ control: decommissionControl, name: "selector" });
   const [decommissionBusy, setDecommissionBusy] = useState(false);
   const [decommissionResult, setDecommissionResult] = useState<NHIDecommissionResponse | null>(null);
+  const decommissionMore = useShowMore(decommissionResult?.items ?? [], 5);
   const [pendingImpact, setPendingImpact] = useState<BlastRadiusState>(emptyBlastRadiusState);
   const pendingConfirmRef = useRef<HTMLInputElement>(null);
   const pendingReturnFocusRef = useRef<HTMLButtonElement | null>(null);
@@ -460,13 +524,27 @@ export function Identities() {
   const searchWaiting = query.trim() !== settledQuery;
   const searchCursor = pageCursors[pageCursors.length - 1] ?? "";
   const searchPage = useApiQuery(
-    ["identity-search", user?.tenant_id, user?.subject, (user?.permissions ?? []).join("|"), settledQuery, kindFilter, searchCursor],
+    [
+      "identity-search",
+      user?.tenant_id,
+      user?.subject,
+      (user?.permissions ?? []).join("|"),
+      settledQuery,
+      kindFilter,
+      searchCursor,
+      agentFilter,
+      attentionFilter,
+    ],
     ({ signal }) =>
       api.identityPage({
         limit: 50,
         cursor: searchCursor || undefined,
-        query: settledQuery || undefined,
-        kind: kindFilter === "all" ? undefined : kindFilter,
+        // The server answers a list by agent alone, without a search or a kind.
+        ...(attentionFilter
+          ? { attention: attentionFilter }
+          : agentFilter
+            ? { agent: agentFilter }
+            : { query: settledQuery || undefined, kind: kindFilter === "all" ? undefined : kindFilter }),
         signal,
       }),
     { enabled: !searchWaiting, live: { intervalMs: 10_000 } },
@@ -583,8 +661,10 @@ export function Identities() {
    * which is first parked in `pending` so the user must confirm it in a dialog that
    * names the credential (SURFACE-007). */
   function clearPending() {
+    setEndChosen(false);
     const returnTarget = pendingReturnFocusRef.current;
     impactRequestRef.current += 1;
+    previewRequestRef.current += 1;
     setPending(null);
     setPendingConfirmName("");
     setPendingReason("");
@@ -636,6 +716,9 @@ export function Identities() {
   }, []);
 
   const reviewTransition = useCallback(async (transition: PendingTransition, reason: string, subjectCSRPEM = "") => {
+    // Closing and reopening can reuse an identical command key. Only the
+    // latest read may describe the signing outcome in the active dialog.
+    const requestID = ++previewRequestRef.current;
     const key = transitionPreviewKey(transition.id, transition.to, reason, subjectCSRPEM);
     setTransitionPreview({ key, plan: null, loading: true, error: null });
     setApprovalNotice(null);
@@ -645,8 +728,10 @@ export function Identities() {
       const plan = csr
         ? await api.previewIdentityTransition(transition.id, transition.to, reasonText, csr)
         : await api.previewIdentityTransition(transition.id, transition.to, reasonText);
+      if (previewRequestRef.current !== requestID) return;
       setTransitionPreview({ key, plan, loading: false, error: null });
     } catch (err) {
+      if (previewRequestRef.current !== requestID) return;
       setTransitionPreview({
         key,
         plan: null,
@@ -666,7 +751,7 @@ export function Identities() {
             ? requestedReason
             : "unspecified"
           : requestedReason || (to === "retired" ? "operator requested retirement" : `${to} via UI`);
-      const transition: PendingTransition = { id: identity.id, name: identity.name, to, label, reason: reviewedReason, destructive };
+      const transition: PendingTransition = { status: identity.status, id: identity.id, name: identity.name, to, label, reason: reviewedReason, destructive };
       // LifecycleAutomationPanel can start this review without the identity
       // drawer already being open. The reviewed-action dialog is intentionally
       // owned by that drawer, so bind the exact row before setting `pending`;
@@ -700,7 +785,12 @@ export function Identities() {
     setBulkResult(null);
     setBulkResultNames({});
     try {
-      const result = await api.bulkRevokeIdentities({ identity_ids: ids, reason: bulkReason });
+      const result = await api.bulkRevokeIdentities(
+        { identity_ids: ids, reason: bulkReason },
+        bulkCommand.keyFor([...ids].sort().join(",") + "|" + bulkReason),
+      );
+      bulkCommand.renew();
+      setBulkApproval(null);
       // Preserve the exact reviewed ID/name pair. A refresh after the mutation
       // can return a different cursor page, so it cannot label this result.
       setBulkResultNames(namesByID);
@@ -710,7 +800,9 @@ export function Identities() {
       await load();
       await loadEvidence();
     } catch (err) {
-      setBulkError(apiProblemMessage(err, "Bulk revoke failed"));
+      const approval = revocationApproval(err);
+      setBulkApproval(approval);
+      setBulkError(approval ? null : apiProblemMessage(err, "Bulk revoke failed"));
     } finally {
       setBulkBusy(false);
     }
@@ -759,6 +851,22 @@ export function Identities() {
           <span className="grid gap-0.5">
             <span className="font-medium">{identity.name}</span>
             <span className="text-xs text-muted-foreground">{identityKindLabel(identity.kind)}</span>
+            {identity.install_refusal ? (
+              <span className="text-xs font-medium text-foreground">
+                {translateNow(identity.install_refusal.renewal ? "identities.renewalNotInstalled" : "identities.notInstalledYet", {
+                  detail: identity.install_refusal.detail,
+                })}
+              </span>
+            ) : (
+              identity.installed_on && (
+                <span className="text-xs text-muted-foreground">
+                  {translateNow("identities.installedOn", {
+                    place: [identity.installed_on.server, identity.installed_on.destination, identity.installed_on.address].filter(Boolean).join(" · "),
+                  })}
+                </span>
+              )
+            )}
+            <PlannedRenewal identityId={identity.id} />
           </span>
         ),
       },
@@ -770,7 +878,13 @@ export function Identities() {
           const environment = ownerEnvironment(owner);
           return (
             <span className="grid gap-0.5">
-              <span className="font-medium">{identity.owner_id ? ownerLabel(owner) : translateNow("identities.owner.unassigned")}</span>
+              <span className="font-medium">
+                {identity.owner_id
+                  ? canReadOwners
+                    ? ownerLabel(owner)
+                    : translateNow("identities.owner.restricted")
+                  : translateNow("identities.owner.unassigned")}
+              </span>
               {environment && <span className="text-xs text-muted-foreground">{environment}</span>}
             </span>
           );
@@ -791,10 +905,19 @@ export function Identities() {
         header: "Delivery evidence",
         cell: (identity) => (
           <span className="text-muted-foreground">
-            {["x509_certificate", "x509"].includes(identity.kind) && identity.inventory_state && (
-              <StatusBadge className="me-2" vocabulary="inventory" value={identity.inventory_state} />
+            {identity.replaced_by_identity_id && <span className="block font-medium text-foreground">{t("identities.replacedByAnother")}</span>}
+            {["x509_certificate", "x509"].includes(identity.kind) && identity.inventory_state && !identity.replaced_by_identity_id && (
+              <>
+                <StatusBadge className="me-2" vocabulary="inventory" value={identity.inventory_state} />{" "}
+              </>
             )}
-            {evidenceNotice ?? deliverySummary(identity, latestDelivery.get(identity.id), latestRotation.get(identity.id))}
+            {evidenceNotice ?? deliverySummary(identity, latestDelivery.get(identity.id), latestRotation.get(identity.id), canReadDeliveries)}
+            {identity.installation_check && (
+              <span className="block text-xs font-medium text-foreground">{translateNow("identities.installationCheck.row")}</span>
+            )}
+            {(!canReadDeliveries || !canReadRotations) && (
+              <span className="block text-xs text-muted-foreground">{translateNow("identities.evidence.limited")}</span>
+            )}
           </span>
         ),
       },
@@ -808,8 +931,40 @@ export function Identities() {
         ),
       },
     ],
-    [evidenceNotice, latestDelivery, latestRotation, openDetail, ownerByID],
+    [canReadOwners, canReadDeliveries, canReadRotations, evidenceNotice, latestDelivery, latestRotation, openDetail, ownerByID, t],
   );
+
+  const observedSigning = transitionPreview.plan?.observed_status ?? pending?.status;
+  const signingUnresolved = observedSigning && unresolvedIssuance(observedSigning);
+  // A revocation of an identity whose site keeps running asks first what the person wants.
+  const choosingEnd = Boolean(pending?.to === "revoked" && transitionPreview.plan?.ready && transitionPreview.plan.served_certificate_id && !endChosen);
+  function closeSitesDialog(inDrawer: boolean) {
+    if (handingOver && closingInDrawer === inDrawer) {
+      return (
+        <HandOverDialog
+          sites={handingOver}
+          onClose={() => setHandingOver(null)}
+          onChanged={() => {
+            setSelectedIds(new Set());
+            void load();
+            void loadEvidence();
+          }}
+        />
+      );
+    }
+    if (!closingSites || closingInDrawer !== inDrawer) return null;
+    return (
+      <CloseSitesDialog
+        sites={closingSites}
+        onClose={() => setClosingSites(null)}
+        onChanged={() => {
+          setSelectedIds(new Set());
+          void load();
+          void loadEvidence();
+        }}
+      />
+    );
+  }
 
   return (
     <section aria-labelledby="identities-heading">
@@ -823,6 +978,9 @@ export function Identities() {
             <a className={buttonVariants()} href="#identity-search">
               {t("identities.find.action")}
             </a>
+            <Link className={buttonVariants({ variant: "outline" })} to="/identities/all">
+              {t("allIdentities.title")}
+            </Link>
             {canIssue ? (
               <Button type="button" variant="outline" onClick={() => setShowForm((visible) => !visible)}>
                 {t("identities.add.action")}
@@ -849,7 +1007,24 @@ export function Identities() {
         <LoadingState>{t("identities.health.loading")}</LoadingState>
       )}
 
-      <LifecycleAutomationPanel onReviewRenewal={(identity, label, reason) => request(identity, "renewing", label, reason)} />
+      <Can permission="lifecycle:read" fallback={<p className="mb-4 text-sm text-muted-foreground">{t("identities.automation.restricted")}</p>}>
+        <LifecycleAutomationPanel
+          transitionReason={transitionReason}
+          selectionReason={selectionReason}
+          onAccepted={async (identity) => {
+            await acceptIdentity(identity);
+            await Promise.all([load(), loadEvidence()]);
+          }}
+          failedIssuance={
+            items?.find((item) => item.inventory_state === "issuance_failed") ?? filteredItems.find((item) => item.inventory_state === "issuance_failed")
+          }
+          hasFailedIssuance={(statusSummary.data?.by_status.issuance_failed ?? 0) > 0}
+          failedCheck={
+            items?.find((item) => item.inventory_state === "verify_failed") ?? filteredItems.find((item) => item.inventory_state === "verify_failed")
+          }
+          onReviewRenewal={(identity, label, reason) => request(identity, "renewing", label, reason)}
+        />
+      </Can>
 
       {showForm && canIssue && (
         <NewIdentityForm
@@ -893,11 +1068,37 @@ export function Identities() {
           >
             {translateNow("source.bulk.revoke.selected.53f4891ce3")}
           </Button>
+          <Can permission="identities:write">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setClosingInDrawer(false);
+                setClosingSites(selectedRows.map((identity) => ({ id: identity.id, name: identity.name })));
+              }}
+            >
+              {t("closeSites.actionMany")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setClosingInDrawer(false);
+                setHandingOver(selectedRows.map((identity) => ({ id: identity.id, name: identity.name })));
+              }}
+            >
+              {t("handOver.actionMany")}
+            </Button>
+          </Can>
           <Button type="button" size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
             {translateNow("source.clear.selection.cea4d2e010")}
           </Button>
         </div>
       )}
+
+      {closeSitesDialog(false)}
 
       {bulkConfirmOpen && (
         <Dialog
@@ -918,6 +1119,7 @@ export function Identities() {
             {translateNow("source.this.submits.a.single.bulk.revocation.requ.ab3df219e2")} {selectedRows.length} selected identities; the server reports
             revoked, skipped, and failed per item. Connector and downstream delivery still complete asynchronously through the outbox.
           </p>
+          <p className="mt-2">{translateNow("identities.revocation.ends.bulk")}</p>
           <label className="mt-3 grid gap-1 text-sm font-medium text-destructive" htmlFor="identity-bulk-revoke-reason">
             {translateNow("source.revocation.reason.b11670420f")}
             <select
@@ -934,9 +1136,16 @@ export function Identities() {
             </select>
           </label>
           {bulkError && <p className="mt-3 text-sm font-medium text-risk-critical">{bulkError}</p>}
+          <RevocationApprovalWait
+            approval={bulkApproval}
+            onAskAgain={() => {
+              bulkCommand.renew();
+              setBulkApproval(null);
+            }}
+          />
           <div className="mt-3 flex gap-2">
             <Button ref={bulkConfirmRef} type="button" size="sm" variant="destructive" loading={bulkBusy} onClick={() => void runBulkRevoke()}>
-              {translateNow("source.confirm.bulk.revoke.d613327838")}
+              {bulkApproval && !bulkApproval.closed ? t("revocationApproval.finish") : translateNow("source.confirm.bulk.revoke.d613327838")}
             </Button>
             <Button type="button" size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setBulkConfirmOpen(false)}>
               {translateNow("source.cancel.19766ed6cc")}
@@ -972,7 +1181,7 @@ export function Identities() {
 
       {items && items.length === 0 && !(showForm && canIssue) && (
         <EmptyState
-          title={translateNow("source.no.identities.yet.c8697bd1bc")}
+          title={t("identities.emptyTitle")}
           ctaTo={canIssue ? "/wizard" : canRequest ? "/request" : undefined}
           ctaLabel={canIssue ? "Set up your first certificate" : canRequest ? t("nav.item.requestCredential") : undefined}
         >
@@ -984,8 +1193,26 @@ export function Identities() {
         </EmptyState>
       )}
 
+      {items && <OtherIdentitiesNotice shown={items.length} />}
+
       {items && items.length > 0 && (
         <div id="manual-lifecycle-transitions" className="space-y-3">
+          {attentionFilter && (
+            <p role="status" className="flex flex-wrap items-center gap-2 rounded-control border border-border bg-muted/30 px-3 py-2 text-sm">
+              <span>{t(`identities.attentionFilter.${attentionFilter}` as MessageKey)}</span>
+              <Link to="/identities" className="font-medium text-brand-accent underline">
+                {t("identities.agentFilter.clear")}
+              </Link>
+            </p>
+          )}
+          {agentFilter && (
+            <p role="status" className="flex flex-wrap items-center gap-2 rounded-control border border-border bg-muted/30 px-3 py-2 text-sm">
+              <span>{t("identities.agentFilter", { agent: agentFilter })}</span>
+              <Link to="/identities" className="font-medium text-brand-accent underline">
+                {t("identities.agentFilter.clear")}
+              </Link>
+            </p>
+          )}
           <DataGrid
             ariaLabel="Credential identities and their lifecycle state"
             rows={filteredItems}
@@ -1194,21 +1421,29 @@ export function Identities() {
           {decommissionResult && decommissionResult.summary.total_matched > 0 && (
             <div role="status" className="mt-3 border-s-2 border-status-success ps-3 text-sm">
               <p className="font-medium">
-                {translateNow("source.cap.gov.04.matched.d376577cb5")} {decommissionResult.summary.total_matched}; revoked {decommissionResult.summary.revoked};
-                retired {decommissionResult.summary.retired}; refused {decommissionResult.summary.refused}; failed {decommissionResult.summary.failed}
+                {translateNow("identities.decommission.summary", {
+                  matched: decommissionResult.summary.total_matched,
+                  revoked: decommissionResult.summary.revoked,
+                  retired: decommissionResult.summary.retired,
+                  refused: decommissionResult.summary.refused,
+                  failed: decommissionResult.summary.failed,
+                })}
               </p>
               <ul className="mt-2 space-y-1">
-                {decommissionResult.items.slice(0, 5).map((item) => (
-                  <li key={item.identity_id}>
+                {decommissionMore.visible.map((item, index) => (
+                  <li key={item.identity_id} {...decommissionMore.itemProps(index)}>
                     {item.name} {item.action} {translateNow("source.via.4d327af41f")} {item.signal_type}
                     {item.error && <span className="ms-1 text-status-warning">{item.error}</span>}
                   </li>
                 ))}
               </ul>
+              <ShowMore state={decommissionMore} />
             </div>
           )}
         </details>
       </section>
+
+      <HandedOverSites />
 
       <DetailDrawer
         open={!!selectedId}
@@ -1218,15 +1453,31 @@ export function Identities() {
       >
         <IdentityDetailPanel
           identity={detail}
+          identities={items ?? null}
           owner={detail ? ownerByID.get(detail.owner_id) : undefined}
           loading={detailLoading}
           error={detailError}
           busy={busyId === selectedId}
           deniedTransitions={deniedTransitions}
+          transitionReason={transitionReason}
           reason={selectedId ? (transitionReasons[selectedId] ?? "") : ""}
           onReasonChange={(value) => {
             if (!selectedId) return;
             setTransitionReasons((current) => ({ ...current, [selectedId]: value }));
+          }}
+          onCloseSite={() => {
+            if (!detail) return;
+            setClosingInDrawer(true);
+            setClosingSites([{ id: detail.id, name: detail.name }]);
+          }}
+          onHandOver={() => {
+            if (!detail) return;
+            setClosingInDrawer(true);
+            setHandingOver([{ id: detail.id, name: detail.name }]);
+          }}
+          onProfileChanged={() => {
+            void load();
+            void loadEvidence();
           }}
           onTransition={(to, label, returnFocus) => {
             if (!detail) return;
@@ -1234,6 +1485,7 @@ export function Identities() {
             request(detail, to, label, transitionReasons[detail.id]);
           }}
         />
+        {closeSitesDialog(true)}
         {pending && (
           <Dialog
             open
@@ -1252,7 +1504,9 @@ export function Identities() {
             </h2>
             <p id="confirm-desc" className={`mt-1 text-sm ${pending.destructive ? "text-destructive" : "text-muted-foreground"}`}>
               {pending.to === "revoked"
-                ? translateNow("identities.lifecycle.revokeReview", { identity: pending.name })
+                ? signingUnresolved
+                  ? translateNow("identities.application.revokeUnconfirmed")
+                  : translateNow("identities.lifecycle.revokeReview", { identity: pending.name })
                 : pending.to === "retired"
                   ? translateNow("source.retiring.value1.discards.the.credential.re.7f368527a3", { value1: pending.name })
                   : translateNow("identities.lifecycle.reviewIntro")}
@@ -1266,85 +1520,98 @@ export function Identities() {
             {transitionPreview.error && (
               <div role="alert" className="mt-4 rounded-control border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
                 <p>{transitionPreview.error}</p>
+                <HeldByAgentLink message={transitionPreview.error} />
                 <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => void reviewTransition(pending, pendingReason, pendingCSR)}>
                   {translateNow("identities.lifecycle.reviewRetry")}
                 </Button>
               </div>
             )}
             {transitionPreview.plan && (
-              <section aria-labelledby="lifecycle-preview-heading" className="mt-4 grid gap-4 rounded-panel border border-border bg-muted/20 p-4 text-sm">
-                <div>
-                  <p className="text-caption font-semibold text-status-success">{translateNow("identities.lifecycle.reviewNoChanges")}</p>
-                  <h3 id="lifecycle-preview-heading" className="mt-1 font-semibold">
-                    {transitionPreview.plan.from} → {transitionPreview.plan.to}
-                  </h3>
-                  <p className="mt-1 text-muted-foreground">{transitionPreview.plan.guidance}</p>
-                </div>
-                <dl className="grid gap-3 sm:grid-cols-2">
-                  <div>
-                    <dt className="text-caption text-muted-foreground">{translateNow("identities.lifecycle.reviewOwner")}</dt>
-                    <dd className="font-medium">{transitionPreview.plan.owner_name || transitionPreview.plan.owner_id}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-caption text-muted-foreground">{translateNow("identities.lifecycle.reviewEffect")}</dt>
-                    <dd className="font-medium">{transitionPreview.plan.side_effect_destination || translateNow("identities.lifecycle.reviewNoEffect")}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-caption text-muted-foreground">{translateNow("identities.lifecycle.reviewVersion")}</dt>
-                    <dd className="font-medium">{transitionPreview.plan.expected_version}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-caption text-muted-foreground">{translateNow("identities.lifecycle.reviewPermission")}</dt>
-                    <dd className="font-medium">{transitionPreview.plan.required_permission}</dd>
-                  </div>
-                </dl>
-                <div className="grid gap-4 md:grid-cols-3">
-                  <div>
-                    <h4 className="font-semibold">{translateNow("identities.lifecycle.reviewBefore")}</h4>
-                    <ul className="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
-                      {transitionPreview.plan.prerequisites.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div>
-                    <h4 className="font-semibold">{translateNow("identities.lifecycle.reviewWrites")}</h4>
-                    <ul className="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
-                      {transitionPreview.plan.execution_writes.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                      {transitionPreview.plan.execution_external_effects.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div>
-                    <h4 className="font-semibold">{translateNow("identities.lifecycle.reviewProof")}</h4>
-                    <ul className="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
-                      {transitionPreview.plan.verification_steps.map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-                {(transitionPreview.plan.warnings ?? []).length > 0 && (
-                  <ul className="list-disc space-y-1 rounded-control border border-status-warning/30 bg-status-warning/5 p-3 ps-8 text-status-warning">
-                    {(transitionPreview.plan.warnings ?? []).map((warning) => (
-                      <li key={warning}>{warning}</li>
-                    ))}
-                  </ul>
+              <section
+                aria-labelledby="lifecycle-preview-heading"
+                className="mt-4 grid min-w-0 gap-4 wrap-anywhere rounded-panel border border-border bg-muted/20 p-4 text-sm"
+              >
+                <RevokeCertificateInstead
+                  certificateId={transitionPreview.plan.ready ? transitionPreview.plan.served_certificate_id : undefined}
+                  ended={endChosen}
+                  onEnd={() => setEndChosen(true)}
+                />
+                {!choosingEnd && (
+                  <>
+                    <div>
+                      <p className="text-caption font-semibold text-status-success">{translateNow("identities.lifecycle.reviewNoChanges")}</p>
+                      <h3 id="lifecycle-preview-heading" className="mt-1 font-semibold">
+                        {signingUnresolved ? lifecycleStatus[observedSigning].label : transitionPreview.plan.from} → {transitionPreview.plan.to}
+                      </h3>
+                      <p className="mt-1 text-muted-foreground">{transitionPreview.plan.guidance}</p>
+                    </div>
+                    <dl className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <dt className="text-caption text-muted-foreground">{translateNow("identities.lifecycle.reviewOwner")}</dt>
+                        <dd className="font-medium">{transitionPreview.plan.owner_name || transitionPreview.plan.owner_id}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-caption text-muted-foreground">{translateNow("identities.lifecycle.reviewEffect")}</dt>
+                        <dd className="font-medium">{transitionPreview.plan.side_effect_destination || translateNow("identities.lifecycle.reviewNoEffect")}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-caption text-muted-foreground">{translateNow("identities.lifecycle.reviewVersion")}</dt>
+                        <dd className="font-medium">{transitionPreview.plan.expected_version}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-caption text-muted-foreground">{translateNow("identities.lifecycle.reviewPermission")}</dt>
+                        <dd className="font-medium">{transitionPreview.plan.required_permission}</dd>
+                      </div>
+                    </dl>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div>
+                        <h4 className="font-semibold">{translateNow("identities.lifecycle.reviewBefore")}</h4>
+                        <ul className="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
+                          {transitionPreview.plan.prerequisites.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div>
+                        <h4 className="font-semibold">{translateNow("identities.lifecycle.reviewWrites")}</h4>
+                        <ul className="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
+                          {transitionPreview.plan.execution_writes.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                          {transitionPreview.plan.execution_external_effects.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <h4 className="font-semibold">{translateNow("identities.lifecycle.reviewProof")}</h4>
+                        <ul className="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
+                          {transitionPreview.plan.verification_steps.map((item) => (
+                            <li key={item}>{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                    {(transitionPreview.plan.warnings ?? []).length > 0 && (
+                      <ul className="list-disc space-y-1 rounded-control border border-status-warning/30 bg-status-warning/5 p-3 ps-8 text-status-warning">
+                        {(transitionPreview.plan.warnings ?? []).map((warning) => (
+                          <li key={warning}>{warning}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {pending.to === "revoked" &&
+                      pendingReason === "keyCompromise" &&
+                      transitionPreview.plan.identity_kind === "x509_certificate" &&
+                      !transitionPreview.plan.ready && (
+                        <Link
+                          to={`/certificates?tab=crlct&identity_id=${encodeURIComponent(pending.id)}`}
+                          className={buttonVariants({ variant: "outline", size: "sm" })}
+                        >
+                          {translateNow("identities.lifecycle.compoundCompromiseAction")}
+                        </Link>
+                      )}
+                  </>
                 )}
-                {pending.to === "revoked" &&
-                  pendingReason === "keyCompromise" &&
-                  transitionPreview.plan.identity_kind === "x509_certificate" &&
-                  !transitionPreview.plan.ready && (
-                    <Link
-                      to={`/certificates?tab=crlct&identity_id=${encodeURIComponent(pending.id)}`}
-                      className={buttonVariants({ variant: "outline", size: "sm" })}
-                    >
-                      {translateNow("identities.lifecycle.compoundCompromiseAction")}
-                    </Link>
-                  )}
               </section>
             )}
 
@@ -1358,6 +1625,18 @@ export function Identities() {
                     </Link>
                   </div>
                 )}
+                {transitionPreview.plan?.effective_ttl_seconds ? (
+                  <p className="text-sm" data-testid="issue-lifetime">
+                    {translateNow("identities.lifecycle.lifetime", { effective: lifetimeText(transitionPreview.plan.effective_ttl_seconds) })}
+                    {transitionPreview.plan.lifetime_reason
+                      ? " " +
+                        translateNow("identities.lifecycle.lifetimeShortened", {
+                          requested: lifetimeText(transitionPreview.plan.requested_ttl_seconds),
+                          reason: transitionPreview.plan.lifetime_reason,
+                        })
+                      : ""}
+                  </p>
+                ) : null}
                 {transitionPreview.plan?.keygen_refused && (
                   <div role="status" className="rounded-control border border-status-warning/30 bg-status-warning/5 p-3 text-sm text-status-warning">
                     <p>{translateNow("identities.lifecycle.keygenRefused")}</p>
@@ -1380,7 +1659,7 @@ export function Identities() {
               </div>
             )}
 
-            {pending.destructive && (
+            {pending.destructive && !choosingEnd && (
               <>
                 <BlastRadiusImpactPanel state={pendingImpact} />
                 <div className="mt-3 grid gap-3">
@@ -1402,7 +1681,11 @@ export function Identities() {
                     <select
                       id="destructive-reason"
                       value={pendingReason}
-                      onChange={(event) => setPendingReason(event.target.value)}
+                      onChange={(event) => {
+                        // The review follows the reason; it writes nothing.
+                        setPendingReason(event.target.value);
+                        void reviewTransition(pending, event.target.value, pendingCSR);
+                      }}
                       className="rounded-control border border-destructive/40 bg-background px-3 py-2 text-sm text-foreground"
                     >
                       {revocationReasons.map((reason) => (
@@ -1444,12 +1727,34 @@ export function Identities() {
                 void reviewTransition(pending, pendingReason, pendingCSR);
               }}
             />
+            {transitionReason && (
+              <p id="transition-access" role="status" className="mt-3 text-sm text-status-warning">
+                {transitionReason}
+              </p>
+            )}
+            {!transitionReason &&
+              transitionPreview.plan &&
+              transitionPreview.key !== transitionPreviewKey(pending.id, pending.to, pendingReason, pendingCSR) && (
+                <p id="transition-blocked" role="status" className="mt-3 text-sm text-status-warning">
+                  {translateNow("identities.lifecycle.reviewStale")}
+                </p>
+              )}
+            {!transitionReason &&
+              transitionPreview.key === transitionPreviewKey(pending.id, pending.to, pendingReason, pendingCSR) &&
+              pending.destructive &&
+              pendingConfirmName.trim() !== pending.name && (
+                <p id="transition-blocked" role="status" className="mt-3 text-sm text-muted-foreground">
+                  {translateNow("identities.lifecycle.typeNameToConfirm", { name: pending.name })}
+                </p>
+              )}
             <div className="mt-3 flex gap-2">
               <Button
                 type="button"
                 size="sm"
                 variant={pending.destructive ? "destructive" : "default"}
+                aria-describedby={transitionReason ? "transition-access" : "transition-blocked"}
                 disabled={
+                  Boolean(transitionReason) ||
                   busyId === pending.id ||
                   !transitionPreview.plan?.ready ||
                   transitionPreview.key !== transitionPreviewKey(pending.id, pending.to, pendingReason, pendingCSR) ||
@@ -1499,11 +1804,15 @@ function DeliveryEvidencePanel({
   partial: boolean;
   notice: string | null;
 }) {
+  const canReadDeliveries = useCan("connectors:read");
+  const canReadRotations = useCan("lifecycle:read");
   const { locale, timeZone } = useTranslation();
   const formatDate = (value?: string) => formatDateTimePolicy(value, { locale, timeZone });
   const loading = (!deliveries || !rotations) && !error;
-  const loadedDeliveries = (deliveries ?? []).slice(0, 5);
-  const loadedRotations = (rotations ?? []).slice(0, 5);
+  const deliveriesMore = useShowMore(deliveries ?? [], 5);
+  const rotationsMore = useShowMore(rotations ?? [], 5);
+  const loadedDeliveries = deliveriesMore.visible;
+  const loadedRotations = rotationsMore.visible;
   const identityByID = new Map(identities.map((identity) => [identity.id, identity]));
 
   return (
@@ -1514,6 +1823,8 @@ function DeliveryEvidencePanel({
         </h2>
         <p className="mt-1 max-w-3xl text-sm text-muted-foreground">{translateNow("source.the.console.reads.projected.connector.deli.091ecd8115")}</p>
       </div>
+      {!canReadDeliveries && <p className="mb-3 text-sm text-muted-foreground">{translateNow("identities.evidence.deliveryRestricted")}</p>}
+      {!canReadRotations && <p className="mb-3 text-sm text-muted-foreground">{translateNow("identities.evidence.rotationRestricted")}</p>}
       {partial && (
         <p role="status" className="mb-3 text-sm text-muted-foreground">
           {translateNow("identities.evidence.globalPartial")}
@@ -1521,91 +1832,102 @@ function DeliveryEvidencePanel({
       )}
       {loading && <LoadingState>{translateNow("source.loading.delivery.evidence.7f2cdadedd")}</LoadingState>}
       {error && <ErrorState title={translateNow("source.delivery.evidence.failed.to.load.2625e33346")}>{error}</ErrorState>}
-      {!loading && !error && !notice && loadedDeliveries.length === 0 && loadedRotations.length === 0 && (
+      {canReadDeliveries && canReadRotations && !loading && !error && !notice && loadedDeliveries.length === 0 && loadedRotations.length === 0 && (
         <EmptyState title={translateNow("source.no.delivery.or.rotation.receipts.yet.21fb574bf8")}>
           {translateNow("source.issue.deploy.or.renew.an.identity.to.produ.722d26ac6c")}
         </EmptyState>
       )}
       {(loadedDeliveries.length > 0 || loadedRotations.length > 0) && (
-        <div className="grid gap-4 xl:grid-cols-2">
-          <div className="ui-panel overflow-x-auto">
-            <table className="ui-table min-w-2xl">
-              <caption className="sr-only">{translateNow("source.recent.connector.delivery.receipts.3a2bf7db18")}</caption>
-              <thead>
-                <tr>
-                  <th scope="col">{translateNow("source.status.920e413c7d")}</th>
-                  <th scope="col">{translateNow("source.connector.8f0d706fff")}</th>
-                  <th scope="col">{translateNow("source.target.978354db0c")}</th>
-                  <th scope="col">{translateNow("source.fingerprint.ba7af0b704")}</th>
-                  <th scope="col">{translateNow("source.reason.f81ab834de")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loadedDeliveries.length === 0 ? (
+        <div className={canReadDeliveries && canReadRotations ? "grid gap-4 xl:grid-cols-2" : "grid gap-4"}>
+          {canReadDeliveries && (
+            <div className="ui-panel overflow-x-auto">
+              <table className="ui-table min-w-2xl">
+                <caption className="sr-only">{translateNow("source.recent.connector.delivery.receipts.3a2bf7db18")}</caption>
+                <thead>
                   <tr>
-                    <td colSpan={5} className="text-muted-foreground">
-                      {notice ?? translateNow("source.no.connector.receipts.86d1a1527d")}
-                    </td>
+                    <th scope="col">{translateNow("source.status.920e413c7d")}</th>
+                    <th scope="col">{translateNow("source.connector.8f0d706fff")}</th>
+                    <th scope="col">{translateNow("source.target.978354db0c")}</th>
+                    <th scope="col">{translateNow("source.fingerprint.ba7af0b704")}</th>
+                    <th scope="col">{translateNow("source.reason.f81ab834de")}</th>
                   </tr>
-                ) : (
-                  loadedDeliveries.map((receipt) => (
-                    <tr key={receipt.id} className="align-top">
-                      <td className="font-mono text-xs">{receipt.status}</td>
-                      <td>{receipt.connector}</td>
-                      <td>{receipt.target}</td>
-                      <td className="break-all font-mono text-xs">{shortFingerprint(receipt.fingerprint)}</td>
-                      <td>
-                        <span>{connectorReasonSummary(receipt.reason, receipt.detail)}</span>
-                        {(receipt.reason || receipt.detail) && (
-                          <details className="mt-1 text-xs text-muted-foreground">
-                            <summary className="cursor-pointer">{translateNow("identities.evidence.showExactReason")}</summary>
-                            <code className="break-all">{receipt.reason || receipt.detail}</code>
-                          </details>
-                        )}
+                </thead>
+                <tbody>
+                  {loadedDeliveries.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="text-muted-foreground">
+                        {notice ?? translateNow("source.no.connector.receipts.86d1a1527d")}
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-          <div className="ui-panel overflow-x-auto">
-            <table className="ui-table min-w-2xl">
-              <caption className="sr-only">{translateNow("source.recent.lifecycle.rotation.runs.4de11752b6")}</caption>
-              <thead>
-                <tr>
-                  <th scope="col">{translateNow("identities.evidence.identity")}</th>
-                  <th scope="col">{translateNow("source.status.920e413c7d")}</th>
-                  <th scope="col">{translateNow("source.trigger.8b9c643731")}</th>
-                  <th scope="col">{translateNow("source.successor.d29e68e27e")}</th>
-                  <th scope="col">{translateNow("source.rollback.c591f55749")}</th>
-                  <th scope="col">{translateNow("source.completed.22a970d2e5")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loadedRotations.length === 0 ? (
+                  ) : (
+                    loadedDeliveries.map((receipt, index) => (
+                      <tr key={receipt.id} {...deliveriesMore.itemProps(index)} className="align-top">
+                        <td className="font-mono text-xs">
+                          {connectorReceiptStatus(receipt) === "verify_failed" ? translateNow("operations.status.verificationFailed") : receipt.status}
+                        </td>
+                        <td>{receipt.connector}</td>
+                        <td>{receipt.target}</td>
+                        <td className="break-all font-mono text-xs">{shortFingerprint(receipt.fingerprint)}</td>
+                        <td>
+                          <span>{connectorReasonSummary(receipt.reason, receipt.detail)}</span>
+                          {receipt.status === "failed" && receipt.detail && (
+                            <p className="mt-1 whitespace-pre-line wrap-break-word text-xs">{receipt.detail}</p>
+                          )}
+                          {(receipt.reason || receipt.detail) && (
+                            <details className="mt-1 text-xs text-muted-foreground">
+                              <summary className="cursor-pointer">{translateNow("identities.evidence.showExactReason")}</summary>
+                              <code className="break-all">{receipt.reason || receipt.detail}</code>
+                            </details>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+              <ShowMore state={deliveriesMore} className="p-3" />
+            </div>
+          )}
+          {canReadRotations && (
+            <div className="ui-panel overflow-x-auto">
+              <table className="ui-table min-w-2xl">
+                <caption className="sr-only">{translateNow("source.recent.lifecycle.rotation.runs.4de11752b6")}</caption>
+                <thead>
                   <tr>
-                    <td colSpan={6} className="text-muted-foreground">
-                      {notice ?? translateNow("source.no.rotation.runs.cf68af2637")}
-                    </td>
+                    <th scope="col">{translateNow("identities.evidence.identity")}</th>
+                    <th scope="col">{translateNow("source.status.920e413c7d")}</th>
+                    <th scope="col">{translateNow("source.trigger.8b9c643731")}</th>
+                    <th scope="col">{translateNow("source.successor.d29e68e27e")}</th>
+                    <th scope="col">{translateNow("source.rollback.c591f55749")}</th>
+                    <th scope="col">{translateNow("source.completed.22a970d2e5")}</th>
                   </tr>
-                ) : (
-                  loadedRotations.map((run) => (
-                    <tr key={run.id} className="align-top">
-                      <td className="break-all font-medium">{identityByID.get(run.identity_id)?.name || run.identity_id}</td>
-                      <td>
-                        <StatusBadge value={run.status} />
+                </thead>
+                <tbody>
+                  {loadedRotations.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="text-muted-foreground">
+                        {notice ?? translateNow("source.no.rotation.runs.cf68af2637")}
                       </td>
-                      <td>{run.trigger}</td>
-                      <td className="break-all font-mono text-xs">{shortFingerprint(run.successor_fingerprint)}</td>
-                      <td>{run.rollback_ref || run.error || "-"}</td>
-                      <td>{formatDate(run.completed_at || run.updated_at)}</td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  ) : (
+                    loadedRotations.map((run, index) => (
+                      <tr key={run.id} {...rotationsMore.itemProps(index)} className="align-top">
+                        <td className="break-all font-medium">{identityByID.get(run.identity_id)?.name || run.identity_id}</td>
+                        <td>
+                          <StatusBadge value={run.status} />
+                        </td>
+                        <td>{run.trigger}</td>
+                        <td className="break-all font-mono text-xs">{shortFingerprint(run.successor_fingerprint)}</td>
+                        <td>{run.rollback_ref || run.error || "-"}</td>
+                        <td>{formatDate(run.completed_at || run.updated_at)}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+              <ShowMore state={rotationsMore} className="p-3" />
+            </div>
+          )}
         </div>
       )}
     </section>
@@ -1670,32 +1992,45 @@ function BlastRadiusImpactPanel({ state }: { state: BlastRadiusState }) {
 
 function IdentityDetailPanel({
   identity,
+  identities,
   owner,
   loading,
   error,
   busy,
   deniedTransitions,
+  transitionReason,
   reason,
   onReasonChange,
   onTransition,
+  onCloseSite,
+  onHandOver,
+  onProfileChanged,
 }: {
   identity: Identity | null;
+  /** The whole list, to tell whether anything has taken a revoked identity's place. */
+  identities: Identity[] | null;
   owner?: Owner;
   loading: boolean;
   error: string | null;
   busy: boolean;
   deniedTransitions: Record<string, string>;
+  transitionReason?: string;
   reason: string;
   onReasonChange: (value: string) => void;
   onTransition: (to: TransitionTo, label: string, returnFocus?: HTMLButtonElement) => void;
+  onCloseSite: () => void;
+  onHandOver: () => void;
+  onProfileChanged: () => void;
 }) {
   const { locale, timeZone } = useTranslation();
+  const [changingProfile, setChangingProfile] = useState(false);
   const formatDate = (value?: string) => formatDateTimePolicy(value, { locale, timeZone });
   const state = identity ? identityState(identity) : "";
   const kind = identity?.kind ? kindCopy[identity.kind] : null;
   const terminal = terminalMessage(state);
   const rows = identity ? attributeRows(identity) : [];
-  const availableActions = actionsFor(state);
+  const unconfirmed = Boolean(identity?.installation_check) || (state === "issued" && identity?.inventory_state === "delivery_failed");
+  const availableActions = actionsFor(state, unconfirmed);
 
   return (
     <section aria-labelledby="identity-detail-content-heading" className="text-sm">
@@ -1707,6 +2042,11 @@ function IdentityDetailPanel({
           </h2>
         </div>
         {loading && <p role="status">{translateNow("source.loading.identity.detail.0d1feafcee")}</p>}
+        {identity && (
+          <a className="shrink-0 text-brand-accent underline" href={`/identities/${encodeURIComponent(identity.id)}`}>
+            {translateNow("identities.detail.ownLink")}
+          </a>
+        )}
       </div>
 
       {error && (
@@ -1723,7 +2063,9 @@ function IdentityDetailPanel({
             </h3>
             <p className="mt-1 text-muted-foreground">{kind?.description ?? translateNow("source.a.non.human.identity.bound.to.this.tenant.f58740df6d")}</p>
             {terminal && <p className="mt-2 rounded-md bg-muted px-3 py-2 text-xs font-medium text-foreground">{terminal}</p>}
+            <IdentityInstallationCheck identity={identity} />
             <IdentityRenewalFailure identity={identity} />
+            <PlannedRenewal identityId={identity.id} />
           </section>
 
           <dl className="grid gap-3 md:grid-cols-2">
@@ -1760,14 +2102,16 @@ function IdentityDetailPanel({
             <div>
               <dt className="font-medium text-muted-foreground">{translateNow("source.owner.4b1b8aa360")}</dt>
               <dd>
-                <a className="text-primary underline" href={`/owners?owner=${encodeURIComponent(identity.owner_id)}`}>
-                  {ownerLabel(owner)}
-                </a>
-                {ownerEnvironment(owner) && <span className="ms-2 text-xs text-muted-foreground">{ownerEnvironment(owner)}</span>}
-                <details className="mt-1 text-xs text-muted-foreground">
-                  <summary className="cursor-pointer">{translateNow("identities.owner.showId")}</summary>
-                  <code className="break-all">{identity.owner_id}</code>
-                </details>
+                <Can permission="owners:read" fallback={translateNow("identities.owner.restricted")}>
+                  <a className="text-primary underline" href={`/owners?owner=${encodeURIComponent(identity.owner_id)}`}>
+                    {ownerLabel(owner)}
+                  </a>
+                  {ownerEnvironment(owner) && <span className="ms-2 text-xs text-muted-foreground">{ownerEnvironment(owner)}</span>}
+                  <details className="mt-1 text-xs text-muted-foreground">
+                    <summary className="cursor-pointer">{translateNow("identities.owner.showId")}</summary>
+                    <code className="break-all">{identity.owner_id}</code>
+                  </details>
+                </Can>
               </dd>
             </div>
             <IdentityIssuerEvidence identity={identity} />
@@ -1777,10 +2121,10 @@ function IdentityDetailPanel({
             </div>
           </dl>
 
-          {["x509_certificate", "x509"].includes(identity.kind) && <IdentityCertificateEvidence key={identity.id} identityId={identity.id} />}
+          {["x509_certificate", "x509"].includes(identity.kind) && <IdentityCertificateEvidence key={`certificate-${identity.id}`} identityId={identity.id} />}
           {["x509_certificate", "x509"].includes(identity.kind) && <IdentityApplicationPanel key={`application-${identity.id}`} identityId={identity.id} />}
           {["x509_certificate", "x509"].includes(identity.kind) && ["revoked", "retired"].includes(identity.status) && (
-            <IdentityRevocationReport key={`revocation-${identity.id}`} identityId={identity.id} />
+            <IdentityRevocationReport key={`revocation-${identity.id}`} identity={identity} identities={identities} />
           )}
 
           <section aria-labelledby="identity-attributes-heading" className="mt-4">
@@ -1803,7 +2147,7 @@ function IdentityDetailPanel({
 
           <IdentityRenewalHold key={`renewal-hold-${identity.id}`} identity={identity} />
 
-          <IdentityActivityEvidence key={identity.id} identity={identity} />
+          <IdentityActivityEvidence key={`activity-${identity.id}`} identity={identity} />
 
           <section aria-labelledby="identity-lifecycle-heading" className="mt-5 border-t border-border pt-4">
             <h3 id="identity-lifecycle-heading" className="font-semibold">
@@ -1823,7 +2167,8 @@ function IdentityDetailPanel({
             {availableActions.length > 0 ? (
               <div className="mt-3 flex flex-wrap gap-2">
                 {availableActions.map((action) => {
-                  const denied = deniedTransitions[deniedKey(identity.id, action.to)];
+                  const denied =
+                    transitionReason || deniedTransitions[deniedKey(identity.id, action.to)] || (busy && translateNow("identities.lifecycle.busy"));
                   return (
                     <div key={action.to} className="max-w-xs space-y-1">
                       <Button
@@ -1846,6 +2191,28 @@ function IdentityDetailPanel({
                 })}
               </div>
             ) : null}
+            {["x509_certificate", "x509"].includes(identity.kind) && state !== "retired" && (
+              <Can permission="identities:write">
+                <div className="mt-3">
+                  <Button type="button" size="sm" variant="outline" onClick={onCloseSite}>
+                    {translateNow("closeSites.action")}
+                  </Button>
+                  <p className="mt-1 max-w-xs text-xs text-muted-foreground">{translateNow("closeSites.actionHelp")}</p>
+                </div>
+                <div className="mt-3">
+                  <Button type="button" size="sm" variant="outline" onClick={onHandOver}>
+                    {translateNow("handOver.action")}
+                  </Button>
+                  <p className="mt-1 max-w-xs text-xs text-muted-foreground">{translateNow("handOver.actionHelp")}</p>
+                </div>
+                <div className="mt-3">
+                  <Button type="button" size="sm" variant="outline" onClick={() => setChangingProfile(true)}>
+                    {translateNow("identityProfile.action")}
+                  </Button>
+                  {changingProfile && <ChangeProfileDialog identity={identity} onClose={() => setChangingProfile(false)} onChanged={onProfileChanged} />}
+                </div>
+              </Can>
+            )}
 
             <details className="group mt-4 border-t border-border pt-3">
               <summary className="cursor-pointer text-sm font-medium text-muted-foreground marker:text-muted-foreground">
@@ -1854,8 +2221,9 @@ function IdentityDetailPanel({
               <p className="mt-2 text-xs text-muted-foreground">{translateNow("source.only.valid.next.states.are.enabled.disable.643c38f3f4")}</p>
               <div className="mt-3 flex flex-wrap gap-2">
                 {lifecycleTargets.map((target) => {
-                  const action = actionForTarget(state, target);
-                  const denied = deniedTransitions[deniedKey(identity.id, target)];
+                  const action = actionForTarget(state, target, unconfirmed);
+                  const denied =
+                    deniedTransitions[deniedKey(identity.id, target)] || (action && (transitionReason || (busy && translateNow("identities.lifecycle.busy"))));
                   const disabled = busy || !action || Boolean(denied);
                   const reasonId = `state-machine-${identity.id}-${target}-reason`;
                   return (

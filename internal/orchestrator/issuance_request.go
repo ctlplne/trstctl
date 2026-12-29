@@ -3,12 +3,12 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -70,6 +70,32 @@ func IssuanceRequestIssueIdempotencyKey(id string) string {
 // identity derived by the guarded requested->issued transition.
 func IssuanceRequestCertificateIdempotencyKey(id string) string {
 	return "issue:transition:" + IssuanceRequestIssueIdempotencyKey(id)
+}
+
+// ValidatePreparedIssuanceProfile checks the initial rule selected by an
+// approved request against the exact revision about to be signed. Renewals
+// follow the current revision and completed first issues retain their history.
+func ValidatePreparedIssuanceProfile(identity store.Identity, binding *store.OperationApprovalIssuanceBinding) error {
+	if identity.Status != string(StateRequested) || !bytes.Contains(identity.Attributes, []byte(`"issuance_request_id"`)) {
+		return nil
+	}
+	var prepared struct {
+		RequestID string `json:"issuance_request_id"`
+		Name      string `json:"profile_name"`
+		Version   int    `json:"profile_version"`
+	}
+	if err := json.Unmarshal(identity.Attributes, &prepared); err != nil {
+		return fmt.Errorf("%w: cannot read the prepared certificate rule, submit a new request", ErrIssuanceRequestNotReady)
+	}
+	if prepared.RequestID == "" || (prepared.Name == "" && prepared.Version == 0) {
+		// Compatibility requests may leave the profile to the deployment.
+		return nil
+	}
+	if binding == nil || prepared.Name == "" || prepared.Version <= 0 ||
+		prepared.Name != binding.ProfileName || prepared.Version != binding.ProfileVersion {
+		return fmt.Errorf("%w: the certificate rule changed after preparation, submit a new request for the current rule", ErrIssuanceRequestNotReady)
+	}
+	return nil
 }
 
 // validateIssuanceRequestTransition keeps the request's approved public CSR
@@ -200,6 +226,18 @@ func (o *Orchestrator) DecideIssuanceRequest(ctx context.Context, tenantID, id, 
 // nothing changes. Only this authenticated path takes the mark: a decision
 // arriving from a ticket system never does.
 func (o *Orchestrator) DecideIssuanceRequestAs(ctx context.Context, tenantID, id, to, decidedBy, reason, identityID string, soleOperator bool) (store.IssuanceRequest, error) {
+	// Serialize the read and decision with profile activation. Otherwise a
+	// reviewer could approve a retired version between the read and append.
+	var result store.IssuanceRequest
+	err := o.store.WithProjectionLock(ctx, func(lockCtx context.Context) error {
+		var err error
+		result, err = o.decideIssuanceRequestLocked(lockCtx, tenantID, id, to, decidedBy, reason, identityID, soleOperator)
+		return err
+	})
+	return result, err
+}
+
+func (o *Orchestrator) decideIssuanceRequestLocked(ctx context.Context, tenantID, id, to, decidedBy, reason, identityID string, soleOperator bool) (store.IssuanceRequest, error) {
 	current, err := o.store.GetIssuanceRequest(ctx, tenantID, id)
 	if err != nil {
 		return store.IssuanceRequest{}, err
@@ -217,6 +255,11 @@ func (o *Orchestrator) DecideIssuanceRequestAs(ctx context.Context, tenantID, id
 	}
 	// Expiry is the one transition with no decider: nobody chose it, time ran
 	// out. Every other decision needs a principal who is not the requester.
+	if to == issuancerequest.StateApproved || to == issuancerequest.StateDenied {
+		if err := authz.MayDecide(ctx, tenantID); err != nil {
+			return store.IssuanceRequest{}, err
+		}
+	}
 	if to != issuancerequest.StateExpired && to != issuancerequest.StateIssued {
 		if soleOperator {
 			if err := o.checkIssuanceSoleOperator(ctx, tenantID, current.Requester, decidedBy, to); err != nil {
@@ -233,9 +276,13 @@ func (o *Orchestrator) DecideIssuanceRequestAs(ctx context.Context, tenantID, id
 	} else if soleOperator {
 		return store.IssuanceRequest{}, fmt.Errorf("%w: a single-operator decision is an approval", store.ErrApprovalSoleOperatorUnavailable)
 	}
-	// Canceling is the requester's own right, and only theirs.
-	if to == issuancerequest.StateCancelled && decidedBy != current.Requester {
+	// Canceling is the requester's own right, and only theirs, until the
+	// requester is taken off.
+	if to == issuancerequest.StateCancelled && decidedBy != current.Requester && !requesterRemoved(ctx) {
 		return store.IssuanceRequest{}, ErrIssuanceRequestWrongRequester
+	}
+	if to == issuancerequest.StateApproved && current.ProfileInactive {
+		return store.IssuanceRequest{}, fmt.Errorf("%w: profile %s is no longer active; submit a new request for the current rule", ErrIssuanceRequestNotReady, current.Profile)
 	}
 	identityID = strings.TrimSpace(identityID)
 	if identityID != "" {
@@ -266,6 +313,7 @@ func (o *Orchestrator) DecideIssuanceRequestAs(ctx context.Context, tenantID, id
 	payload, err := json.Marshal(projections.IssuanceRequestDecided{
 		ID: id, Status: to, DecidedBy: decidedBy, Reason: reason,
 		IdentityID: identityID, DecidedAt: at, CSRSHA256: csrDigest, SoleOperator: soleOperator,
+		Names: o.issuanceRequestNames(current),
 	})
 	if err != nil {
 		return store.IssuanceRequest{}, err
@@ -285,13 +333,17 @@ func (o *Orchestrator) DecideIssuanceRequestAs(ctx context.Context, tenantID, id
 }
 
 // checkIssuanceSoleOperator admits a requester approving their own issuance
-// request: the decider is the requester (by subject or by their member record),
-// the decision is an approval, and the tenant has single-operator standing.
+// request: the decider is the requester (by subject, by their member record or as
+// the one who created the requesting token), the decision is an approval, and the
+// tenant has single-operator standing.
 func (o *Orchestrator) checkIssuanceSoleOperator(ctx context.Context, tenantID, requester, decidedBy, to string) error {
 	if to != issuancerequest.StateApproved {
 		return fmt.Errorf("%w: a single-operator decision is an approval; withdraw the request instead", store.ErrApprovalSoleOperatorUnavailable)
 	}
-	isRequester := authz.SameApprovalPrincipal(requester, decidedBy)
+	isRequester, err := o.store.OwnRequest(ctx, tenantID, requester, decidedBy)
+	if err != nil {
+		return err
+	}
 	if !isRequester {
 		member, err := o.store.GetTenantMember(ctx, tenantID, decidedBy)
 		if err != nil && !store.IsNotFound(err) {
@@ -304,7 +356,7 @@ func (o *Orchestrator) checkIssuanceSoleOperator(ctx context.Context, tenantID, 
 	if !isRequester {
 		return store.ErrApprovalSoleOperatorNotRequester
 	}
-	standing, err := o.store.SingleOperatorStanding(ctx, tenantID, decidedBy)
+	standing, err := o.store.SingleOperatorStanding(ctx, tenantID, decidedBy, authz.ApprovalCertificates)
 	if err != nil {
 		return err
 	}
@@ -463,22 +515,9 @@ func (o *Orchestrator) ResolveIssuanceRequestProfileBinding(ctx context.Context,
 }
 
 func parseIssuanceRequestProfileBinding(binding string) (string, int, error) {
-	binding = strings.TrimSpace(binding)
-	if binding == "" {
-		return "", 0, nil
-	}
-	name := binding
-	version := 0
-	if split := strings.LastIndex(binding, ":"); split > 0 {
-		parsed, err := strconv.Atoi(binding[split+1:])
-		if err != nil || parsed <= 0 {
-			return "", 0, fmt.Errorf("%w: request profile %q must end in a positive version",
-				ErrIssuanceRequestNotReady, binding)
-		}
-		name, version = strings.TrimSpace(binding[:split]), parsed
-	}
-	if name == "" {
-		return "", 0, fmt.Errorf("%w: request profile name is empty", ErrIssuanceRequestNotReady)
+	name, version, err := issuancerequest.ParseProfileBinding(binding)
+	if err != nil {
+		return "", 0, fmt.Errorf("%w: %v", ErrIssuanceRequestNotReady, err)
 	}
 	return name, version, nil
 }

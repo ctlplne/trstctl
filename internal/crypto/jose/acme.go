@@ -16,6 +16,7 @@ import (
 	"hash"
 	"math/big"
 	"strings"
+	"trstctl.com/trstctl/internal/crypto/jsonkeys"
 )
 
 // This file adds the JOSE primitives the built-in ACME server (RFC 8555) needs:
@@ -47,6 +48,15 @@ type ACMEMessage struct {
 	signatureB64 string
 }
 
+// oneACMESpelling refuses a part of a request in which a field stands twice (RFC 7515,
+// section 4, for the header). What is not JSON is left to whoever reads that part.
+func oneACMESpelling(part []byte) error {
+	if err := jsonkeys.OneSpelling(part); errors.Is(err, jsonkeys.ErrSecondSpelling) {
+		return err
+	}
+	return nil
+}
+
 // ParseACMEJWS parses a flattened-JSON ACME JWS body without verifying it.
 func ParseACMEJWS(body []byte) (*ACMEMessage, error) {
 	var raw struct {
@@ -54,11 +64,17 @@ func ParseACMEJWS(body []byte) (*ACMEMessage, error) {
 		Payload   string `json:"payload"`
 		Signature string `json:"signature"`
 	}
+	if err := oneACMESpelling(body); err != nil {
+		return nil, fmt.Errorf("jose: parse acme jws: %w", err)
+	}
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, fmt.Errorf("jose: parse acme jws: %w", err)
 	}
 	phJSON, err := b64.DecodeString(raw.Protected)
 	if err != nil {
+		return nil, fmt.Errorf("jose: acme protected header: %w", err)
+	}
+	if err := oneACMESpelling(phJSON); err != nil {
 		return nil, fmt.Errorf("jose: acme protected header: %w", err)
 	}
 	var ph ACMEProtected
@@ -68,6 +84,9 @@ func ParseACMEJWS(body []byte) (*ACMEMessage, error) {
 	var payload []byte
 	if raw.Payload != "" {
 		if payload, err = b64.DecodeString(raw.Payload); err != nil {
+			return nil, fmt.Errorf("jose: acme payload: %w", err)
+		}
+		if err := oneACMESpelling(payload); err != nil {
 			return nil, fmt.Errorf("jose: acme payload: %w", err)
 		}
 	}

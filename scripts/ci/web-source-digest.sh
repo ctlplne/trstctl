@@ -13,6 +13,10 @@
 # the contents>\n"; the digest is the sha256 hex of that stream. Dotfiles
 # (.DS_Store and friends) are excluded on both sides.
 #
+# The stream starts with the console's edition, as web/edition.mjs decides it:
+# "official" with the paid screens of ee/web/src, "core" without that folder or
+# with TRSTCTL_CONSOLE_EDITION=core. A dist of one edition is stale for the other.
+#
 # Usage: scripts/ci/web-source-digest.sh            print the digest
 #        scripts/ci/web-source-digest.sh --write    write internal/webui/SOURCE_DIGEST
 #        scripts/ci/web-source-digest.sh --check    exit 1 when the stamp is stale
@@ -22,12 +26,14 @@ cd "$repo"
 stamp="internal/webui/SOURCE_DIGEST"
 if command -v sha256sum >/dev/null 2>&1; then sum() { sha256sum "$1" | cut -d' ' -f1; }
 else sum() { shasum -a 256 "$1" | cut -d' ' -f1; }; fi
+edition=core
+if [[ -d ee/web/src && "${TRSTCTL_CONSOLE_EDITION:-}" != core ]]; then edition=official; fi
 inputs() {
-  local dirs=(web/src); [[ -d web/public ]] && dirs+=(web/public)
-  { find "${dirs[@]}" -type f ! -name '.*'; for f in web/index.html web/package.json web/package-lock.json web/vite.config.ts web/tsconfig.json web/tsconfig.build.json; do [[ -f "$f" ]] && printf '%s\n' "$f"; done; } | LC_ALL=C sort -u
+  local dirs=(web/src); [[ -d web/public ]] && dirs+=(web/public); [[ "$edition" == official ]] && dirs+=(ee/web/src)
+  { find "${dirs[@]}" -type f ! -name '.*'; for f in web/index.html web/package.json web/package-lock.json web/vite.config.ts web/tsconfig.json web/tsconfig.build.json web/tsconfig.core.json web/tsconfig.build.core.json web/edition.mjs web/scripts/build-report.mjs web/scripts/catalog-keys.mjs web/scripts/typecheck.mjs web/postcss.config.js; do [[ -f "$f" ]] && printf '%s\n' "$f"; done; } | LC_ALL=C sort -u
 }
 digest() {
-  while IFS= read -r f; do printf '%s\n%s\n' "$f" "$(sum "$f")"; done < <(inputs) | { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
+  { printf 'edition\n%s\n' "$edition"; while IFS= read -r f; do printf '%s\n%s\n' "$f" "$(sum "$f")"; done < <(inputs); } | { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
 }
 case "${1:-}" in
   "") digest ;;

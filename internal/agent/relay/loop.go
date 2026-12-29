@@ -17,6 +17,7 @@ import (
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/custody"
+	"trstctl.com/trstctl/internal/orderedrollout"
 )
 
 // Channel is the slice of the agent channel a relay uses. It is an interface
@@ -99,9 +100,17 @@ const (
 // receives host-local or network-relay work; the executor then independently
 // refuses a connector it cannot run.
 func ClaimableKinds() []string {
+	kinds := claimableKinds()
+	if attachedApplianceHSM() != nil {
+		kinds = append(kinds, connector.ApplianceHSMRemoveKind)
+	}
+	return kinds
+}
+
+func claimableKinds() []string {
 	return []string{
 		"connector.deploy", "connector.test", KindConnectorRollback, KindWindowsLocalAccountsInventory, KindWindowsLocalAccountRotation, KindWindowsLocalAccountRestore, KindWindowsDependentInventory, KindWindowsDependentRotation,
-		KindRevocationProbe, KindDiscoveryRun, KindADCSInventory, KindADCSNestedGroups, KindADCSEndpointProbe, KindSSHTrustCollect, KindEndpointVerify,
+		KindRevocationProbe, KindDiscoveryRun, KindADCSInventory, KindADCSNestedGroups, KindADCSEndpointProbe, KindSSHTrustCollect, KindInspectionDiscover, KindEndpointVerify,
 		// I2: the CMDB read. Network-vantage work like the sweeps above; the
 		// server's role gate refuses it to host agents.
 		KindCMDBSync,
@@ -111,6 +120,8 @@ func ClaimableKinds() []string {
 		// A162: the CA database read through certutil on a domain-joined
 		// Windows relay; counts return, rows stay on the relay.
 		KindADCSDatabase,
+		// One page of a forest read for a migration across forests.
+		KindADCSForestRead,
 		// A162: AD CS revocation through certutil on the issuer's relay.
 		KindADCSRevoke,
 		// N1: approve or deny a pending AD CS request through certutil on the
@@ -133,9 +144,14 @@ func ClaimableKinds() []string {
 		// for it is refused and the reach recorded, exactly as it already is for
 		// the three network-only kinds above when a host agent asks.
 		KindEndpointRenew,
+		// The agent's part of an ordered rollout: a one-time key to receive a
+		// copy, one phase at one destination, and one connection from here.
+		orderedrollout.JobOffer, orderedrollout.JobStep, orderedrollout.JobObserve,
 		KindEndpointContain,
 		KindEndpointPurge,
 		KindEndpointRecoveryCheck,
+		KindEndpointInstallationCheck,
+		KindEndpointLocalVerify,
 		KindConnectorTakedown,
 		KindPQCPosture, KindPQCPostureRollback,
 		// A64: an entitlement right-size whose binding names a network relay.
@@ -221,9 +237,12 @@ func RunOnceSelfUpgradeOnly(ctx context.Context, ch Channel, selfUp *SelfUpgrade
 	}
 	// A71: the post-upgrade self-check is claimed beside the upgrade itself,
 	// so the same agent that took the order answers whether it still works.
-	jobs, err := ch.ClaimJobs(ctx, []string{KindAgentUpgrade, KindAgentSelfCheck}, limit, leaseSeconds)
+	jobs, handed, err := claimBesideFetch(ctx, ch, selfUp, []string{KindAgentUpgrade, KindAgentSelfCheck}, limit, leaseSeconds)
 	if err != nil {
 		return 0, fmt.Errorf("relay: claim: %w", err)
+	}
+	if handed {
+		return 1, nil
 	}
 	executed := 0
 	for _, job := range jobs {
@@ -295,7 +314,8 @@ func RunOnceWithRoles(
 		// A host with no exec profile may still manage its co-resident Envoy
 		// posture. Do not claim file/exec work it cannot perform — but it
 		// still answers its post-upgrade self-check (A71).
-		kinds = []string{KindPQCPosture, KindPQCPostureRollback, KindAgentSelfCheck}
+		// The one connection from the clients' side needs no host authority either.
+		kinds = []string{KindPQCPosture, KindPQCPostureRollback, KindAgentSelfCheck, orderedrollout.JobObserve}
 		if len(hostProfile.WindowsLocalAccountWrites) > 0 {
 			kinds = append(kinds, KindWindowsLocalAccountRotation, KindWindowsLocalAccountRestore)
 		}
@@ -312,9 +332,12 @@ func RunOnceWithRoles(
 	if selfUp != nil {
 		kinds = append(kinds, KindAgentUpgrade)
 	}
-	jobs, err := ch.ClaimJobs(ctx, kinds, limit, leaseSeconds)
+	jobs, handed, err := claimBesideFetch(ctx, ch, selfUp, kinds, limit, leaseSeconds)
 	if err != nil {
 		return 0, fmt.Errorf("relay: claim: %w", err)
+	}
+	if handed {
+		return 1, nil
 	}
 	executed := 0
 	for _, job := range jobs {
@@ -333,6 +356,26 @@ func RunOnceWithRoles(
 // from a slow one, and the difference matters to whoever is waiting for the
 // certificate to land.
 func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile connector.LocalOpsConfig, plugins *PluginRuntime, selfUp *SelfUpgrade, hostRollback *HostRollbackStore, job Job) bool {
+	if hostRollback == nil {
+		return dispatchJob(ctx, ch, client, hostProfile, plugins, selfUp, nil, job)
+	}
+	files := job
+	if job.Kind == orderedrollout.JobStep {
+		files = stepFiles(job)
+	}
+	var destination jobFiles
+	_ = json.Unmarshal(files.Payload, &destination)
+	hostProfile = hostRollback.destination(hostProfile, destination.Connector, destination.TargetID)
+	switch job.Kind {
+	case KindConnectorDeploy, KindEndpointRenew, KindConnectorRollback, connector.ApplianceHSMRemoveKind, KindPQCPosture, KindPQCPostureRollback, KindEndpointPurge, KindConnectorTakedown, orderedrollout.JobStep:
+		return runWatched(hostProfile, hostRollback, files, func(profile connector.LocalOpsConfig) bool {
+			return dispatchJob(ctx, ch, client, profile, plugins, selfUp, hostRollback, job)
+		})
+	}
+	return dispatchJob(ctx, ch, client, hostProfile, plugins, selfUp, hostRollback, job)
+}
+
+func dispatchJob(ctx context.Context, ch Channel, client *http.Client, hostProfile connector.LocalOpsConfig, plugins *PluginRuntime, selfUp *SelfUpgrade, hostRollback *HostRollbackStore, job Job) bool {
 	// A5: a self-upgrade redeems nothing — the artifact URL travels in the
 	// payload and its sha256 is the trust anchor. Routed first because it is
 	// the one kind whose executor is about to replace this process.
@@ -364,6 +407,9 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	// A segment sweep needs no credential either — it reads what hosts serve
 	// publicly. Routing it before the deploy path keeps it from redeeming
 	// material it has no use for (C2).
+	if job.Kind == KindInspectionDiscover {
+		return runInspectionDiscovery(ctx, ch, client, job)
+	}
 	if job.Kind == KindSSHTrustCollect {
 		return runSSHTrustCollection(ctx, ch, job)
 	}
@@ -373,7 +419,7 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	// A verification sweep reads what listeners publicly present, so like the
 	// two above it redeems nothing and is routed before the credential step
 	// (D2).
-	if job.Kind == KindEndpointVerify {
+	if job.Kind == KindEndpointVerify || job.Kind == KindEndpointLocalVerify {
 		return runEndpointVerify(ctx, ch, job)
 	}
 	// I2: the CMDB read manages its own redemption — the token reference it
@@ -391,6 +437,10 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	// redeemed, so the read routes before the credential step.
 	if job.Kind == KindADCSDatabase {
 		return runADCSDatabase(ctx, ch, job)
+	}
+	// A forest read redeems its directory password itself, on its first page.
+	if job.Kind == KindADCSForestRead {
+		return runADCSForestRead(ctx, ch, job)
 	}
 	if job.Kind == KindADCSRevoke {
 		return runADCSRevoke(ctx, ch, job)
@@ -419,6 +469,14 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	// renewal that fell through to the deploy path would burn the attempt's one
 	// redemption asking for material the control plane deliberately does not
 	// hold.
+	switch job.Kind {
+	case orderedrollout.JobOffer:
+		return runRolloutOffer(ctx, ch, hostRollback, job)
+	case orderedrollout.JobStep:
+		return runRolloutStep(ctx, ch, client, hostProfile, hostRollback, job)
+	case orderedrollout.JobObserve:
+		return runRolloutObserve(ctx, ch, job)
+	}
 	if job.Kind == KindEndpointRenew {
 		return runHostRenew(ctx, ch, client, hostProfile, hostRollback, job)
 	}
@@ -428,8 +486,14 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	if job.Kind == KindEndpointPurge {
 		return runPurge(ctx, ch, hostProfile, hostRollback, job)
 	}
+	if job.Kind == KindEndpointInstallationCheck {
+		return runInstallationCheck(ctx, ch, hostProfile, job)
+	}
 	if job.Kind == KindEndpointRecoveryCheck {
 		return runRecoveryCheck(ctx, ch, hostProfile, job)
+	}
+	if job.Kind == connector.ApplianceHSMRemoveKind {
+		return runHSMRemove(ctx, ch, client, job)
 	}
 	if job.Kind == KindConnectorTakedown {
 		return runTakedown(ctx, ch, client, job)
@@ -440,7 +504,7 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	// H2: trust distribution is public anchor material and host-local I/O. It
 	// redeems no credential, and routing it before deploy is what enforces that.
 	if job.Kind == KindTrustDistribute {
-		return runTrustDistribution(ctx, ch, hostProfile, job)
+		return runTrustDistribution(ctx, ch, hostProfile, hostRollback, job)
 	}
 	if job.Kind == KindPQCPosture || job.Kind == KindPQCPostureRollback {
 		return runHostPQCPosture(ctx, ch, client, hostRollback, hostProfile.TLSProbeOpenSSL, job)
@@ -560,9 +624,12 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	var stats connector.Stats
 	// A45: before this agent's first deploy to a host target, keep what the
 	// host already serves so a rollback can restore it. Read only; the bytes
-	// are adopted into the ledger after the deploy and its record succeed.
-	adopted := readAdoptablePredecessor(hostProfile, hostRollback, hostJob, intent)
+	// are saved alongside the active generation after a successful deploy.
+	adopted := readAdoptablePredecessor(ctx, hostProfile, hostRollback, hostJob, intent)
 	defer adopted.wipe()
+	if hostJob && ctx.Err() != nil {
+		return false
+	}
 
 	var execErr error
 	var deployStarted time.Time
@@ -578,6 +645,7 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 		deployStarted = time.Now()
 		stats, execErr = ExecuteOnHost(ctx, hostProfile, intent, material, client)
 	} else {
+		intent.Redelivery = job.Attempt > 1
 		stats, execErr = Execute(ctx, client, intent, material)
 	}
 	var moduleFailure *ModuleFailure
@@ -597,10 +665,14 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 		// relay reports a closed phrase and keeps the step and the scrubbed
 		// detail in its own failure log.
 		if hostJob && !pluginJob && hostInstallFailurePhrase(execErr) != transport.RenewInstallFailed {
-			recordHostInstallFailure(job, intent, execErr)
-			report(ctx, ch, job, OutcomeFailed, "connector deploy failed against the target")
+			detail := recordHostInstallFailure(job, intent, execErr, material)
+			phrase := "connector deploy failed against the target"
+			if errors.Is(execErr, connector.ErrSignInRefused) {
+				phrase = transport.RenewInstallSignInRefused
+			}
+			report(ctx, ch, job, OutcomeFailed, transport.JoinHostDetail(phrase, detail))
 		} else {
-			failDeploy(ctx, ch, job, intent, DeployStepConnector, "connector deploy failed against the target", execErr, material)
+			failDeploy(ctx, ch, job, intent, DeployStepConnector, applianceFailurePhrase(execErr, "connector deploy failed against the target"), execErr, material)
 		}
 		return false
 	}
@@ -617,22 +689,13 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 			failDeploy(ctx, ch, job, intent, DeployStepPredecessor, "host predecessor state could not be assembled", servingErr, material)
 			return false
 		}
-		if err := hostRollback.RecordDeploy(intent.Connector, intent.TargetID, intent.Fingerprint,
-			servingCertPEM, material["credential.key_pem"]); err != nil {
+		if err := hostRollback.recordHostDeploy(intent.Connector, intent.TargetID, intent.Fingerprint,
+			servingCertPEM, material["credential.key_pem"], adopted, job); err != nil {
 			// The target changed but its predecessor could not be retained. Do not
 			// claim a complete deploy: a retry is idempotent and gets another chance
 			// to durably bind the rollback state before verification is reported.
 			failDeploy(ctx, ch, job, intent, DeployStepPredecessor, "host predecessor state could not be committed", err, material)
 			return false
-		}
-		if adopted.ok {
-			if err := hostRollback.AdoptPredecessor(intent.Connector, intent.TargetID, adopted.fingerprint,
-				adopted.certPEM, adopted.keyPEM); err != nil {
-				// The deploy landed and its own record is durable; an adoption
-				// that fails loses only the pre-trstctl predecessor. Log it rather
-				// than fail a deploy that happened.
-				log.Printf("trstctl-agent: job %d: installed predecessor could not be adopted into the rollback ledger: %v", job.JobID, err)
-			}
 		}
 	}
 	// D2: the deploy applied. Whether the listener is SERVING it is a different
@@ -649,6 +712,7 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 		// the certificate this deploy replaced.
 		detail, evidence = withListenerSessions(intent, detail, evidence, deployStarted)
 	}
+	detail = hostProfile.Notes.AppendTo(detail)
 
 	// E2: and whether the APPLIANCE agrees. The handshake says what a client
 	// gets; this says what the device thinks it has, and the two together
@@ -685,9 +749,9 @@ func runJob(ctx context.Context, ch Channel, client *http.Client, hostProfile co
 	if deployClaim != nil {
 		deployClaim.reporting.Store(true)
 	}
-	if adopted.ok {
+	if adopted.retained {
 		if adoptive, ok := ch.(AdoptionReceiptChannel); ok {
-			accepted, err := adoptive.ReportJobResultWithAdoption(ctx, job.JobID, job.Attempt, outcome, detail, evidence, adopted.fingerprint, adopted.certPEM)
+			accepted, err := adoptive.ReportJobResultWithAdoption(ctx, job.JobID, job.Attempt, outcome, detail, evidence, adopted.fingerprint, adopted.leafPEM)
 			logReportOutcome(job, outcome, accepted, err)
 			return outcome != transport.OutcomeVerifyFailed
 		}
@@ -873,6 +937,12 @@ func runRollback(ctx context.Context, ch Channel, client *http.Client, hostProfi
 			for ref, value := range management {
 				material[ref] = value
 			}
+			if hostRollback.Files() != nil {
+				if path := hostRollback.Files().linkedFolder(intent.TargetID); path != "" {
+					return false, fmt.Errorf("the folder of %s is now a link: nothing was written. Restore the folder, or hand the file over", path)
+				}
+				hostRollback.Files().reapplyAccess(hostProfile, intent.TargetID)
+			}
 			stats, execErr := ExecuteOnHost(ctx, hostProfile, DeployIntent{
 				Connector: intent.Connector, Target: intent.Target, TargetID: intent.TargetID,
 				Fingerprint: intent.PredecessorFingerprint, TargetConfig: intent.TargetConfig,
@@ -880,6 +950,10 @@ func runRollback(ctx context.Context, ch Channel, client *http.Client, hostProfi
 			}, material, client)
 			if execErr != nil {
 				return false, execErr
+			}
+			if hostRollback.Files() != nil {
+				// A file that was gone is new now: give it the owner it had.
+				hostRollback.Files().reapplyAccess(hostProfile, intent.TargetID)
 			}
 			if stats.Denied > 0 {
 				denied = true
@@ -954,6 +1028,9 @@ func runRollback(ctx context.Context, ch Channel, client *http.Client, hostProfi
 	}
 	defer destroy()
 
+	if intent.NeedsApplianceHSM {
+		return runHSMRollback(ctx, ch, client, job, intent, material)
+	}
 	stats, result, execErr := RollbackWithResult(ctx, client, intent, material)
 	switch {
 	case errors.Is(execErr, connector.ErrNoPredecessorInstalled):
@@ -964,7 +1041,7 @@ func runRollback(ctx context.Context, ch Channel, client *http.Client, hostProfi
 	case execErr != nil:
 		// The connector's error can carry whatever the appliance echoed,
 		// including the credential. Never forwarded.
-		report(ctx, ch, job, OutcomeFailed, transport.RollbackFailedAtTarget)
+		report(ctx, ch, job, OutcomeFailed, applianceFailurePhrase(execErr, transport.RollbackFailedAtTarget))
 		return false
 	}
 	if stats.Denied > 0 {
@@ -980,6 +1057,22 @@ func runRollback(ctx context.Context, ch Channel, client *http.Client, hostProfi
 	}
 	report(ctx, ch, job, OutcomeExecuted, "")
 	return true
+}
+
+func applianceFailurePhrase(err error, fallback string) string {
+	var refusal *connector.KeyStorageError
+	switch {
+	case errors.Is(err, errSoftwareKeyToHSM):
+		return connector.SoftwareKeyToHSMRefusal
+	case errors.As(err, &refusal):
+		return connector.KeyRefusalDetail(refusal.Reading)
+	case errors.Is(err, connector.ErrSaveUnconfirmed):
+		return transport.DeviceSaveUnconfirmed
+	case errors.Is(err, connector.ErrSaveBlocked):
+		return transport.DeviceSaveBlocked
+	default:
+		return fallback
+	}
 }
 
 // Ask immediately before opening local predecessor material or redeeming an
@@ -1014,6 +1107,7 @@ func reportWithEvidence(ctx context.Context, ch Channel, job Job, outcome, detai
 	// The shipping channel performs bounded retries of the same signed terminal
 	// report. Log any remaining failure: lease expiry may re-offer the work, but
 	// does not prove that the original external effect stopped or was recorded.
+	detail = connector.AppendHSMReport(detail, connector.HSMReportFrom(ctx))
 	accepted, err := ch.ReportJobResult(ctx, job.JobID, job.Attempt, outcome, detail, evidence)
 	logReportOutcome(job, outcome, accepted, err)
 }
@@ -1021,9 +1115,9 @@ func reportWithEvidence(ctx context.Context, ch Channel, job Job, outcome, detai
 func logReportOutcome(job Job, outcome string, accepted bool, err error) {
 	switch {
 	case err != nil:
-		log.Printf("trstctl-agent: job %d attempt %d outcome %s: control plane rejected the report: %v", job.JobID, job.Attempt, outcome, err)
+		log.Printf("trstctl-agent: job %d attempt %d outcome %s: the control plane did not take the report: %v. This is no fault of the host. If it repeats, check that the control plane is reachable; the job is offered again when the report does not arrive", job.JobID, job.Attempt, outcome, err)
 	case !accepted:
-		log.Printf("trstctl-agent: job %d attempt %d outcome %s: report not accepted (claim no longer held); the work may be re-offered", job.JobID, job.Attempt, outcome)
+		log.Printf("trstctl-agent: job %d attempt %d outcome %s: the control plane did not take the report because this agent no longer holds the job; nothing is wrong. The job is offered again, and the next attempt finishes it", job.JobID, job.Attempt, outcome)
 	}
 }
 

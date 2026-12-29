@@ -147,7 +147,7 @@ func TestServedTOTPSeedIsReplacedThroughTheAPIA239L5(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := cli.Run(t.Context(), []string{"--server", h.ts.URL, "--token", admin, "--tenant", h.tenant,
 		"secrets", "leases", "totp-seed", "mfa", "-f", body}, cli.Env{HTTPClient: h.ts.Client()}, nil, &stdout, &stderr); code != 0 {
-		t.Fatalf("trstctl secrets leases totp-seed: %s%s", stdout.String(), stderr.String())
+		t.Fatalf("trstctl-cli secrets leases totp-seed: %s%s", stdout.String(), stderr.String())
 	}
 	if v := version(); v != 3 {
 		t.Fatalf("the seed's version after the CLI = %d, want 3", v)

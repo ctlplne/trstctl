@@ -63,7 +63,7 @@ func TestServedSmokeFindingsAnswerClientMistakesAsClientErrors(t *testing.T) {
 	if status != http.StatusCreated || json.Unmarshal(raw, &identity) != nil {
 		t.Fatalf("create identity: %d %s", status, raw)
 	}
-	if p := call(http.MethodDelete, "/api/v1/owners/"+owner.ID, http.StatusConflict, nil); !strings.Contains(p.Detail, "owns 1 identities") || p.Code != "owner_has_identities" {
+	if p := call(http.MethodDelete, "/api/v1/owners/"+owner.ID, http.StatusConflict, nil); !strings.Contains(p.Detail, "owns 1 identity ") || p.Code != "owner_has_identities" {
 		t.Errorf("owner with identities: %+v; want the count and its code", p)
 	}
 

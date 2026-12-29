@@ -127,8 +127,9 @@ func TestManifestsDeclareTrstctlIssuerAndCertificateCRDs(t *testing.T) {
 				t.Errorf("%s does not require an explicit signerURL", tc.name)
 			}
 			fields := spec["properties"].(map[string]any)
-			if _, exists := fields["profileName"]; exists {
-				t.Errorf("%s still exposes profileName without a served configuration path", tc.name)
+			rule, exists := fields["profileName"].(map[string]any)
+			if !exists || rule["type"] != "string" {
+				t.Errorf("%s does not take profileName, the certificate rule of the issuer", tc.name)
 			}
 		}
 		if tc.kind == "Certificate" {
@@ -563,6 +564,24 @@ func TestRenderIssuerControllerRequiresImmutableDigest(t *testing.T) {
 	}
 }
 
+// A test cluster gets the image it was given by tag. It takes a word that says so.
+func TestRenderTakesALocalImageOnlyWhenAsked(t *testing.T) {
+	render := func(args ...string) (string, error) {
+		cmd := exec.Command("bash", append([]string{filepath.Join("scripts", "release", "render-kubernetes-agent-daemonset.sh")}, args...)...) // #nosec G204 -- test runs the repository's fixed renderer
+		cmd.Dir = filepath.Join("..", "..")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := render("--local", "trstctl:dev"); err != nil || !strings.Contains(out, "image: trstctl:dev") || strings.Contains(out, "RELEASE_DIGEST_REQUIRED") {
+		t.Fatalf("render a local image: %v\n%s", err, out)
+	}
+	for _, refused := range [][]string{{"trstctl:dev"}, {"--local"}, {"--local", "trstctl"}, {"--local", "trstctl:latest"}, {"--local", "trstctl:dev; true"}} {
+		if out, err := render(refused...); err == nil {
+			t.Errorf("render %q was accepted:\n%s", refused, out)
+		}
+	}
+}
+
 func TestAgentBootstrapDocsMintSecretAndEnableChannel(t *testing.T) {
 	body, err := os.ReadFile("README.md")
 	if err != nil {
@@ -595,6 +614,34 @@ func TestAgentBootstrapDocsMintSecretAndEnableChannel(t *testing.T) {
 	}
 	if strings.Contains(doc, "--from-literal=token=\"$TOKEN\"") {
 		t.Error("deploy/kubernetes/README.md still creates one shared single-use bootstrap token for the whole DaemonSet")
+	}
+}
+
+// dedicatedIssuerToken is the step that makes the controller's own token, which can only issue.
+const dedicatedIssuerToken = "issuer_token=\"$(in_trstctl token create --claimed --subject cluster-issuer --scopes certs:issue \\\n    --ca \"$authority\" --profile cluster-leaf)\"" // #nosec G101 -- a documented command line, no credential (CWE-798)
+
+// The installation guide on the documentation site and this directory's README give the same
+// commands. They had drifted: one of them mounted the operator's own token.
+func TestAgentStepsAreTheSameInTheInstallationGuide(t *testing.T) {
+	steps := func(path string) string {
+		t.Helper()
+		body, err := os.ReadFile(path) // #nosec G304 -- two fixed files of this repository (CWE-22)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, after, found := strings.Cut(string(body), "<!-- agent-steps:start -->\n")
+		text, _, ended := strings.Cut(after, "<!-- agent-steps:end -->")
+		if !found || !ended {
+			t.Fatalf("%s has no marked steps", path)
+		}
+		return strings.ReplaceAll(text, "../../docs/", "")
+	}
+	here, guide := steps("README.md"), steps(filepath.Join("..", "..", "docs", "install.md"))
+	if here != guide {
+		t.Fatal("the steps in README.md and in docs/install.md differ; change both")
+	}
+	if !strings.Contains(here, dedicatedIssuerToken) || !strings.Contains(here, `--from-literal=token="$issuer_token"`) || strings.Contains(here, `token="$TRSTCTL_TOKEN"`) {
+		t.Fatal("the controller must get a token of its own")
 	}
 }
 
@@ -644,7 +691,8 @@ func agentBinaryFlags(t *testing.T) map[string]bool {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
-	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=readonly")
+	// The caller's flags stay: a copy without ee/ builds only with its tag.
+	cmd.Env = append(os.Environ(), "GOFLAGS="+strings.TrimSpace(os.Getenv("GOFLAGS")+" -mod=readonly"))
 	_ = cmd.Run()
 	re := regexp.MustCompile(`(?m)^\s+-([A-Za-z][\w-]*)`)
 	flags := map[string]bool{}
@@ -1250,7 +1298,46 @@ func TestC0205IssuerSecretNeverCarriesOperatorToken(t *testing.T) {
 	if strings.Contains(doc, `--from-literal=token="$TRSTCTL_TOKEN"`) {
 		t.Fatal("README writes the operator token into the issuer Secret")
 	}
-	if !strings.Contains(doc, `--from-literal=token="$TRSTCTL_ISSUER_TOKEN"`) || !strings.Contains(doc, "Never reuse the operator") {
+	if !strings.Contains(doc, dedicatedIssuerToken) || !strings.Contains(doc, `--from-literal=token="$issuer_token"`) || !strings.Contains(doc, "Never reuse the operator") {
 		t.Fatal("README must use the dedicated issuer token and say never to reuse the operator token")
+	}
+}
+
+// Control-plane nodes carry the cluster's own certificates, so the node agent has to run on
+// them, and the page that says every node reads online has to say how to leave them out.
+func TestDaemonSetRunsOnControlPlaneNodesAndTheReadmeSaysHowToLeaveThemOut(t *testing.T) {
+	podSpec := daemonSet(t)["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+	tolerated := false
+	for _, raw := range podSpec["tolerations"].([]any) {
+		toleration := raw.(map[string]any)
+		if toleration["key"] == "node-role.kubernetes.io/control-plane" && toleration["effect"] == "NoSchedule" && toleration["operator"] == "Exists" {
+			tolerated = true
+		}
+	}
+	if !tolerated {
+		t.Fatal("the DaemonSet does not tolerate the control-plane NoSchedule taint, so those nodes have no agent")
+	}
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(readme), "leave the control-plane nodes out") {
+		t.Fatal("README does not say how to leave the control-plane nodes out")
+	}
+}
+
+// The controller names the Secret that holds its token in what it tells the operator. The
+// name it is given has to be the one that the manifest mounts, and it may create events.
+func TestControllerNamesTheSecretThatItMountsForItsToken(t *testing.T) {
+	body, err := os.ReadFile("issuer-controller.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `--bridge-signer-token-secret=trstctl-agents/trstctl-cert-manager-issuer/token`) ||
+		!strings.Contains(string(body), "secretName: trstctl-cert-manager-issuer") {
+		t.Fatal("the controller is not told which Secret holds its token")
+	}
+	if !hasClusterRoleRule(clusterRole(t), "", "events", "create") {
+		t.Fatal("the controller may not create the events that say why a Certificate is not ready")
 	}
 }

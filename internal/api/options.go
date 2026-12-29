@@ -4,6 +4,8 @@ package api
 
 import (
 	"context"
+	fleet "trstctl.com/trstctl/internal/agentupgrade"
+	"trstctl.com/trstctl/internal/projections"
 
 	"net"
 	"net/http"
@@ -46,7 +48,7 @@ func WithAuditAnchor(anchor AuditAnchorFunc) Option {
 	return func(c *config) { c.auditAnchor = anchor }
 }
 
-// WithRetirementChecklist wires the licensed VDEC source for the CA-key
+// WithRetirementChecklist wires the VDEC source for the CA-key
 // retirement checklist (epic H4).
 //
 // Optional, and its absence FAILS CLOSED at the route rather than yielding an
@@ -170,6 +172,12 @@ func WithAgentClaimQuota(quota int) Option {
 	return func(c *config) { c.agentClaimQuota = quota }
 }
 
+// WithAgentReleases names the folder of official agent releases that the
+// control plane serves and campaigns may roll out.
+func WithAgentReleases(releases fleet.Releases) Option {
+	return func(c *config) { c.agentReleases = releases }
+}
+
 // WithAgentUpgradePublisherKey pins the Ed25519 public key (PKIX DER) every
 // staged-upgrade artifact must be signed with (A68). Nil accepts the sha256 pin
 // alone.
@@ -231,6 +239,14 @@ func WithCommandMAC(fn func(domain, material []byte) ([]byte, error)) Option {
 	return func(c *config) { c.commandMAC = fn }
 }
 
+// WithProjector wires the deployment's projector, the one built with the
+// protected receipt key. An event with sealed values that the event ingress
+// staged under that key is recorded only by a projector that has it, so a
+// handler that records one asks eventProjector, never projections.New.
+func WithProjector(p *projections.Projector) Option {
+	return func(c *config) { c.projector = p }
+}
+
 // WithRateLimiter wires a per-tenant rate limiter onto the guarded routes. When
 // unset, no rate limiting is applied.
 func WithRateLimiter(rl RateLimiter) Option {
@@ -264,8 +280,20 @@ func WithCALeafValidity(d time.Duration) Option {
 
 // WithOwnershipAttestationCadence keeps the owner read model and the lifecycle
 // admission wall on the same clock. A non-positive value uses the core default.
+// WithPublicOrigin tells the API the address people reach the console at (server.public_origin),
+// so the pages can say whether the links in mails and chat messages lead anywhere.
+func WithPublicOrigin(origin string) Option {
+	return func(c *config) { c.consoleOrigin = strings.TrimSpace(origin) }
+}
+
 func WithOwnershipAttestationCadence(d time.Duration) Option {
 	return func(c *config) { c.ownershipAttestationCadence = d }
+}
+
+// WithOwnershipLapseStopsRenewal tells Home which of the two happens when an owner record's
+// confirmation ends: nothing of its sites renews, or they renew and a person is asked again.
+func WithOwnershipLapseStopsRenewal(stops bool) Option {
+	return func(c *config) { c.ownershipLapseStopsRenewal = stops }
 }
 
 // WithSSHFleet wires the standing-SSH-key fleet inventory (B-2): the hosts
@@ -286,6 +314,12 @@ func WithCodeSigningIdentities(fn CodeSigningIdentityProvider) Option {
 	return func(c *config) { c.codeSigningIdentities = fn }
 }
 
+// WithCodeSigningCounts wires the counts of every signing operation, so the
+// list's totals do not stop at the newest rows it returns.
+func WithCodeSigningCounts(fn CodeSigningCountsProvider) Option {
+	return func(c *config) { c.codeSigningCounts = fn }
+}
+
 // WithFeatureObserver wires per-feature telemetry (COVER-009). The hook is called
 // once per served high-risk feature operation (issuance, revocation, deployment,
 // discovery, certificate ingest) with closed-set, non-sensitive labels — the feature
@@ -296,8 +330,9 @@ func WithFeatureObserver(fn func(feature, action, outcome string, seconds float6
 	return func(c *config) { c.featureObserver = fn }
 }
 
-// LicensedRoute lets proprietary edition packages mount their own guarded API
-// routes without making the core import ee/. The route metadata is still fed
+// LicensedRoute lets attached packages mount their own guarded API routes
+// without this package importing them. They are licensed features and, through
+// WithCoreRoutes, free ones. The route metadata is still fed
 // through the shared OpenAPI/RBAC/idempotency machinery.
 type LicensedRoute struct {
 	Method            string
@@ -332,7 +367,8 @@ func PathStringParam(name, desc string) RouteParam {
 	return RouteParam{Name: name, Type: "string", Description: desc}
 }
 
-// WithLicensedRoutes appends proprietary edition routes to this API instance.
+// WithLicensedRoutes appends attached routes to this API instance. A lapsed
+// commercial license turns them read-only; free features use WithCoreRoutes.
 func WithLicensedRoutes(routes ...LicensedRoute) Option {
 	return func(c *config) { c.licensedRoutes = append(c.licensedRoutes, routes...) }
 }
@@ -371,6 +407,11 @@ func WithLicense(m *license.Manager) Option {
 // there: the mode requires distinct approvers.
 func WithRegulatedGovernance(regulated bool) Option {
 	return func(c *config) { c.regulatedGovernance = regulated }
+}
+
+// WithApprovalsRequired reports how many people besides the requester decide a request.
+func WithApprovalsRequired(required int) Option {
+	return func(c *config) { c.approvalsRequired = required }
 }
 
 // WithFIPSRequired reports the assertion that already passed the startup POST.
@@ -470,3 +511,9 @@ func apiTokenMaxLifetimeFrom(configured *time.Duration) time.Duration {
 
 // defaultAPITokenMaxLifetime matches config.DefaultAPITokenMaxLifetime: 90 days.
 const defaultAPITokenMaxLifetime = 90 * 24 * time.Hour
+
+// WithACMEDNS01CNAMEResolver wires the resolver the DNS-01 preflight reads a
+// delegation's CNAME from.
+func WithACMEDNS01CNAMEResolver(resolver acmesrv.CNAMEResolver) Option {
+	return func(c *config) { c.acmeCNAMEResolver = resolver }
+}

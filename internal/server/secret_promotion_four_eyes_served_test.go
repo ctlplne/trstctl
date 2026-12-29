@@ -38,7 +38,7 @@ func TestServedPromotionIntoARestrictedEnvironmentNeedsFourEyesA236L1(t *testing
 		return raw
 	}
 	const project = "/api/v1/secrets/projects/pay236"
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", "a236l1-project", map[string]any{"slug": "pay236", "environments": []any{
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", "a236l1-project", map[string]any{"admins": []string{"a236l1-admin"}, "slug": "pay236", "environments": []any{
 		map[string]any{"slug": "dev"}, map[string]any{"slug": "stage"}, map[string]any{"slug": "prod", "restricted": true},
 	}}, http.StatusCreated)
 	for member, grant := range map[string]map[string]any{
@@ -185,7 +185,7 @@ func TestServedRestrictedSecretApprovalsKeepToTheEnvironmentA236L1(t *testing.T)
 		}
 		return raw
 	}
-	call(admin, http.MethodPost, "/api/v1/secrets/projects", "a236l1b-project", map[string]any{"slug": "pay237", "environments": []any{
+	call(admin, http.MethodPost, "/api/v1/secrets/projects", "a236l1b-project", map[string]any{"admins": []string{"a236l1b-admin"}, "slug": "pay237", "environments": []any{
 		map[string]any{"slug": "prod", "restricted": true},
 	}}, http.StatusCreated)
 	for _, member := range []string{"a236l1b-alice", "a236l1b-bob"} {

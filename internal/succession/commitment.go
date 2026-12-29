@@ -186,7 +186,7 @@ func (f CommitmentFields) encodeV2(predID, succID uint64) []byte {
 }
 
 // Commit returns the commitment digest H(encode(fields)), hashing through the
-// core AN-3 crypto boundary (SHA-256). ee/ never imports crypto/* directly.
+// core AN-3 crypto boundary (SHA-256).
 func Commit(f CommitmentFields) ([]byte, error) {
 	enc, err := f.encode()
 	if err != nil {

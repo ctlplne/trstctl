@@ -350,7 +350,7 @@ func ntlmClaims(account, pinnedDomain string) (auth.Claims, bool) {
 	return auth.Claims{Subject: subject, Issuer: domain, Method: "ntlm", IssuedAt: time.Now().Unix()}, true
 }
 
-func buildNTLMAuthConfig(n config.NTLM, secure bool, newSessionIssuer func([]byte, time.Duration) *auth.SessionIssuer) (*api.AuthConfig, error) {
+func buildNTLMSignIn(n config.NTLM, secure bool, newSessionIssuer func([]byte, time.Duration) *auth.SessionIssuer) (*negotiatedSignIn, error) {
 	if !n.Enabled {
 		return nil, nil
 	}
@@ -404,17 +404,19 @@ func buildNTLMAuthConfig(n config.NTLM, secure bool, newSessionIssuer func([]byt
 		}
 	}
 	verifier := &NTLMVerifier{Helper: helper, Domain: strings.TrimSpace(n.Domain), Binding: binding, MappedSubjects: mapped}
-	return &api.AuthConfig{
-		NTLMEnabled:        true,
-		NTLMLogin:          verifier.Login,
-		ResolveNTLMTenant:  mapper.ResolveTenant,
-		TenantMappings:     ntlmMappingsForAPI(n),
-		AllowDefaultTenant: n.AllowDefaultTenant,
-		DefaultTenant:      n.DefaultTenant,
-		DefaultRoles:       n.DefaultRoles,
-		Sessions:           newSessionIssuer(secret, ttl),
-		LoginRedirect:      n.LoginRedirect,
-		Secure:             secure,
+	return &negotiatedSignIn{
+		method: "ntlm",
+		base: api.AuthConfig{
+			TenantMappings:     ntlmMappingsForAPI(n),
+			AllowDefaultTenant: n.AllowDefaultTenant,
+			DefaultTenant:      n.DefaultTenant,
+			DefaultRoles:       n.DefaultRoles,
+			Sessions:           newSessionIssuer(secret, ttl),
+			LoginRedirect:      n.LoginRedirect,
+			Secure:             secure,
+		},
+		login:         verifier.Login,
+		resolveTenant: mapper.ResolveTenant,
 	}, nil
 }
 

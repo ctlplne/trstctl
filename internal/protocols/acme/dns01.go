@@ -6,10 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"strings"
 
 	"trstctl.com/trstctl/internal/crypto"
+	"trstctl.com/trstctl/internal/netsec"
 )
 
 // ErrNoDNS01ProviderConfig is returned when an ACME order needs a DNS-01 record
@@ -75,7 +75,7 @@ func (v DNS01Validator) Validate(ctx context.Context, challengeType, domain, tok
 	}
 	resolver := v.Resolver
 	if resolver == nil {
-		resolver = net.DefaultResolver
+		resolver = netsec.ExactResolver{}
 	}
 	name := DNS01RecordName(domain)
 	want := crypto.SHA256Base64URL([]byte(keyAuth))

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"trstctl.com/trstctl/internal/agent/decoy"
 	"trstctl.com/trstctl/internal/crypto/certinfo"
@@ -208,4 +209,30 @@ func trustStoreLocation(kind, ref string) string {
 		return kind
 	}
 	return kind + "/" + ref
+}
+
+// osTrustStorePrefixes are the places where an operating system keeps the roots it trusts. A
+// scan of the certificate files of a host leaves them to the trust store source: a root in a
+// bundle is no certificate that a service of the host uses.
+var osTrustStorePrefixes = []string{
+	"/etc/ssl/certs/",
+	"/etc/ssl/cert.pem",
+	"/etc/ssl/ca-bundle.pem",
+	"/etc/pki/tls/certs/ca-bundle",
+	"/etc/pki/tls/cert.pem",
+	"/etc/pki/ca-trust/",
+	"/usr/share/ca-certificates/",
+	"/etc/ca-certificates/",
+}
+
+// osTrustStoreFile tells whether path is a file of the operating system's own trust store.
+func osTrustStoreFile(path string) bool {
+	path = filepath.ToSlash(filepath.Clean(path))
+	path = strings.TrimPrefix(path, "/private") // macOS keeps /etc under /private/etc
+	for _, prefix := range osTrustStorePrefixes {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
 }

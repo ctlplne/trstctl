@@ -97,7 +97,7 @@ func (p *PGBillingCompanyStore) BillingCompanies(ctx context.Context, customerID
 	if p == nil || p.store == nil || strings.TrimSpace(customerID) == "" {
 		return nil, errors.New("provider: durable billing company store or customer is unavailable")
 	}
-	var out []BillingCompany
+	out := []BillingCompany{}
 	err := p.store.WithTenant(ctx, customerID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT tenant_id::text, target_id, external_company_id, mapped_by, mapped_at
 			FROM provider_billing_companies WHERE tenant_id = $1 ORDER BY target_id`, customerID)
@@ -173,7 +173,7 @@ func (s *Service) billingTarget(id string) (BillingTarget, bool) {
 
 // BillingTargets lists the configured targets, sorted by ID.
 func (s *Service) BillingTargets() []BillingTarget {
-	out := append([]BillingTarget(nil), s.billingTargets...)
+	out := append([]BillingTarget{}, s.billingTargets...)
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }

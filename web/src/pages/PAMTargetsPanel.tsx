@@ -1,9 +1,12 @@
 /* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The named table overflow region needs keyboard focus for horizontal scrolling. */
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
-import { api, type PAMTarget, type PAMTargetRequest } from "@/lib/api";
+import { api, type PAMAccessTemplate, type PAMTarget, type PAMTargetRequest } from "@/lib/api";
+import { useRetryKey } from "@/lib/useRetryKey";
+import { PAMTargetReadiness } from "@/pages/PAMTargetReadiness";
+import { PAMTemplateDialog, useTemplateSummary } from "@/pages/PAMTemplates";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
 import { formatDateTime, type FormatPolicy } from "@/i18n/format";
@@ -17,8 +20,30 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog } from "@/components/Dialog";
 import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
 
+// The binding decides delivery. A personal sign-in only changes who can request it.
+function postgresConnection(agent?: string, address?: string): "direct" | "gateway" | "incomplete" {
+  const hasAgent = Boolean(agent?.trim());
+  const hasAddress = Boolean(address?.trim());
+  if (hasAgent !== hasAddress) return "incomplete";
+  return hasAgent ? "gateway" : "direct";
+}
+
+const postgresConnectionKey = {
+  direct: "admin.access.postgresDirect",
+  gateway: "admin.access.postgresGateway",
+  incomplete: "admin.access.postgresIncomplete",
+} as const;
+
+function sshHostFingerprints(text: string) {
+  return text
+    .split(/\r?\n/)
+    .map((pin) => pin.trim())
+    .filter(Boolean);
+}
+
 const targetSchema = z
   .object({
+    account_secret: z.string().trim(),
     allow_personal_sessions: z.boolean(),
     folder: z.string().trim(),
     id: z
@@ -47,6 +72,7 @@ const targetSchema = z
     host: z.string().trim(),
     port: z.string().trim(),
     principals: z.string().trim(),
+    host_key_fingerprints: z.string().trim(),
     web_url: z.string().trim(),
     web_ca_pem: z.string().trim(),
     web_server_name: z.string().trim(),
@@ -71,12 +97,19 @@ const targetSchema = z
       const roles = splitList(value.allowed_roles);
       if ((value.target_type === "rdp" || value.target_type === "netdevice" || isCheckoutAccount(value.target_type)) && roles.length !== 1)
         ctx.addIssue({ code: "custom", path: ["allowed_roles"], message: translateNow("admin.access.desktop.oneAccount") });
-      if (roles.length === 0 || (value.target_type === "postgres" && roles.some((role) => role !== "readonly" && role !== "writer")))
+      if (roles.length === 0 || (value.target_type === "postgres" && roles.some((role) => role !== "reader" && role !== "readonly" && role !== "writer")))
         ctx.addIssue({
           code: "custom",
           path: ["allowed_roles"],
           message: translateNow(value.target_type === "postgres" ? "admin.access.rolesHelp" : "admin.access.providerRolesRequired"),
         });
+      if (value.target_type === "postgres" && postgresConnection(value.gateway_agent_id, value.gateway_address) === "incomplete") {
+        ctx.addIssue({
+          code: "custom",
+          path: [value.gateway_agent_id ? "gateway_address" : "gateway_agent_id"],
+          message: translateNow("admin.access.postgresPairRequired"),
+        });
+      }
       if (
         value.target_type === "snowflake" ||
         value.target_type === "aws" ||
@@ -95,10 +128,23 @@ const targetSchema = z
       if (!Number.isInteger(port) || port < 1 || port > 65535) ctx.addIssue({ code: "custom", path: ["port"], message: translateNow("admin.access.portHelp") });
       if (splitList(value.principals).length === 0)
         ctx.addIssue({ code: "custom", path: ["principals"], message: translateNow("admin.access.principalsRequired") });
+      if (value.gateway_agent_id && value.gateway_address) {
+        const pins = sshHostFingerprints(value.host_key_fingerprints);
+        // Match validateSSHGatewayPins and config.ValidSSHHostKeyFingerprint.
+        if (pins.length < 1 || pins.length > 8 || pins.some((pin) => !/^SHA256:[A-Za-z0-9+/]{43}$/.test(pin)))
+          ctx.addIssue({ code: "custom", path: ["host_key_fingerprints"], message: translateNow("admin.access.sshPinsRequired") });
+      } else if (value.gateway_agent_id || value.gateway_address) {
+        ctx.addIssue({
+          code: "custom",
+          path: [value.gateway_agent_id ? "gateway_address" : "gateway_agent_id"],
+          message: translateNow("admin.access.gatewayRequired"),
+        });
+      }
     }
   });
 type TargetForm = z.infer<typeof targetSchema>;
 const emptyTarget: TargetForm = {
+  account_secret: "",
   allow_personal_sessions: false,
   folder: "",
   id: "",
@@ -110,6 +156,7 @@ const emptyTarget: TargetForm = {
   host: "",
   port: "22",
   principals: "",
+  host_key_fingerprints: "",
   web_url: "",
   web_ca_pem: "",
   web_server_name: "",
@@ -135,6 +182,7 @@ const healthKey: Record<HealthStatus, MessageKey> = {
   expired: "admin.access.health.expired",
   locked: "admin.access.health.locked",
   unreachable: "admin.access.health.unreachable",
+  untrusted: "admin.access.health.untrusted",
   error: "admin.access.health.error",
   not_supported: "admin.access.health.notSupported",
   lockout_risk: "admin.access.health.lockoutRisk",
@@ -142,6 +190,31 @@ const healthKey: Record<HealthStatus, MessageKey> = {
 function isCheckoutAccount(targetType: string): boolean {
   return targetType in CHECKOUT_PROVIDER_TYPES;
 }
+// The form holding a registered target's current settings, for a change.
+function formOf(target: PAMTarget): TargetForm {
+  return {
+    ...emptyTarget,
+    account_secret: target.account_secret ?? "",
+    allow_personal_sessions: !!target.allow_personal_sessions,
+    folder: target.folder ?? "",
+    id: target.id,
+    target_type: target.target_type as TargetForm["target_type"],
+    provider_id: target.provider_id ?? "",
+    gateway_agent_id: target.gateway_agent_id ?? "",
+    gateway_address: target.gateway_address ?? "",
+    allowed_roles: (target.allowed_roles ?? []).join(", "),
+    host: target.host ?? "",
+    port: String(target.port || 22),
+    principals: (target.principals ?? []).join(", "),
+    host_key_fingerprints: (target.host_key_fingerprints ?? []).join("\n"),
+    web_url: target.web?.url ?? "",
+    web_ca_pem: target.web?.ca_pem ?? "",
+    web_server_name: target.web?.server_name ?? "",
+    web_sign_in_url: target.web?.sign_in_url ?? "",
+    web_sign_in_ca_pem: target.web?.sign_in_ca_pem ?? "",
+  };
+}
+const rowID = (target: { target_type: string; id: string }) => `pam-target-${target.target_type}-${target.id}`;
 function splitList(value: string): string[] {
   return value
     .split(",")
@@ -154,19 +227,51 @@ function errorMessage(err: unknown): string {
 
 /** Tenant target registration is separate from the requester form. A caller
  * with access:write can request a session but cannot change its destination. */
-export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canManage: boolean; canAssignOwner?: boolean }) {
+export function PAMTargetsPanel({
+  canManage,
+  canAssignOwner = false,
+  canReadOwners = false,
+  canReadProviders = false,
+}: {
+  canManage: boolean;
+  canAssignOwner?: boolean;
+  canReadOwners?: boolean;
+  canReadProviders?: boolean;
+}) {
+  const allowAssignment = canReadOwners && canAssignOwner;
   const { locale, timeZone, t } = useTranslation();
   const policy = useMemo<FormatPolicy>(() => ({ locale, timeZone }), [locale, timeZone]);
   const [formOpen, setFormOpen] = useState(false);
   const query = useApiQuery(["pam-targets"], api.pamTargets, { retry: false });
   // A276: every brokered account has an accountable owner, assigned to its
   // inventory record pam-account/<type>/<id>.
-  const owners = useApiQuery(["owners"], api.owners, { enabled: !!query.data?.items.length, retry: false });
-  const ownerName = (id?: string) => (id ? (owners.data?.find((owner) => owner.id === id)?.name ?? id) : "");
+  const owners = useApiQuery(["owners"], api.owners, { enabled: canReadOwners && !!query.data?.items.length, retry: false });
+  const directory = canReadOwners ? owners.data : null;
+  const ownerName = (id?: string) => (id ? (directory?.find((owner) => owner.id === id)?.name ?? id) : "");
   const [ownerTarget, setOwnerTarget] = useState<PAMTarget | null>(null);
   const [ownerChoice, setOwnerChoice] = useState({ owner: "", reason: "" });
+  const [editing, setEditing] = useState<PAMTarget | null>(null);
+  const [makingTemplate, setMakingTemplate] = useState(false);
+  const [shown, setShown] = useState<string | null>(null);
+  const templateSummary = useTemplateSummary();
   const folders = useApiQuery(["pam-folders"], api.pamFolders, { enabled: formOpen, retry: false });
-  const providers = useApiQuery(["dynamic-secret-providers"], api.dynamicSecretProviders, { enabled: formOpen, retry: false });
+  const templates = useApiQuery(["pam-templates"], api.pamTemplates, { enabled: formOpen, retry: false });
+  const providers = useApiQuery(["dynamic-secret-providers"], api.dynamicSecretProviders, { enabled: formOpen && canReadProviders, retry: false });
+  const availableProviders = canReadProviders && !providers.error ? providers.data?.configured_providers : undefined;
+  const pgRoles = useMemo(
+    () => new Map(availableProviders?.filter((p) => p.type === "postgresql" && p.ready).map((p) => [p.id, p.allowed_roles] as const)),
+    [availableProviders],
+  );
+  const registrationSchema = useMemo(
+    () =>
+      targetSchema.superRefine((value, ctx) => {
+        if (value.target_type !== "postgres") return;
+        const roles = pgRoles.get(value.provider_id);
+        if (roles && splitList(value.allowed_roles).some((role) => !roles.includes(role)))
+          ctx.addIssue({ code: "custom", path: ["allowed_roles"], message: translateNow("admin.access.providerRoleMismatch") });
+      }),
+    [pgRoles],
+  );
   const queryClient = useQueryClient();
   const [disableTarget, setDisableTarget] = useState<PAMTarget | null>(null);
   const [disableReason, setDisableReason] = useState("");
@@ -175,20 +280,72 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
   const [notice, setNotice] = useState<string | null>(null);
   const [checking, setChecking] = useState<string | null>(null);
   const [checkError, setCheckError] = useState<string | null>(null);
-  const submitKey = useRef(crypto.randomUUID());
-  const disableKey = useRef(crypto.randomUUID());
+  const submitKey = useRetryKey();
+  const disableKey = useRetryKey();
+  const folderKey = useRetryKey();
   const {
     register,
     control,
     handleSubmit,
+    setValue,
     reset,
     formState: { errors },
   } = useForm<TargetForm>({
-    resolver: zodResolver(targetSchema),
+    resolver: zodResolver(registrationSchema),
     defaultValues: emptyTarget,
   });
   const targetType = useWatch({ control, name: "target_type" });
+  const chosenFolder = useWatch({ control, name: "folder" });
+  const chosenTemplate = templates.data?.items.find((item) => item.id === folders.data?.items.find((folder) => folder.name === chosenFolder)?.template_id);
   const providerID = useWatch({ control, name: "provider_id" });
+  const [gatewayAgent, gatewayAddress] = useWatch({ control, name: ["gateway_agent_id", "gateway_address"] });
+  const gatewayError = targetType === "postgres" ? t("admin.access.postgresPairRequired") : t("admin.access.gatewayRequired");
+
+  const optionalGateway = targetType === "postgres" || targetType === "ssh";
+
+  // A prior host's approval cannot be reused after changing the destination.
+  function resetPins() {
+    if (targetType === "ssh") setValue("host_key_fingerprints", "");
+  }
+
+  function openForm(target: PAMTarget | null) {
+    setError(null);
+    setEditing(target);
+    reset(target ? formOf(target) : emptyTarget);
+    setFormOpen(true);
+  }
+
+  function closeForm() {
+    if (busy) return;
+    setFormOpen(false);
+    setEditing(null);
+    reset(emptyTarget);
+  }
+
+  // Once a saved target is on the page, bring the person to it.
+  useEffect(() => {
+    if (!shown || formOpen) return;
+    const row = document.getElementById(shown);
+    row?.scrollIntoView?.({ block: "nearest" });
+    row?.focus();
+  }, [shown, formOpen, query.data]);
+
+  // A target takes a template through a folder, so a template made here gets
+  // a folder of the same name and the target goes into it.
+  async function adoptTemplate(template: PAMAccessTemplate) {
+    setMakingTemplate(false);
+    setError(null);
+    try {
+      const input = { template_id: template.id, revision: 0, description: "" };
+      await api.savePAMFolder(template.name, input, folderKey.keyFor([template.name, input]));
+      folderKey.finish();
+      await Promise.all([["pam-folders"], ["pam-templates"]].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+      setValue("folder", template.name, { shouldDirty: true });
+    } catch (err) {
+      await queryClient.invalidateQueries({ queryKey: ["pam-templates"] });
+      setError(t("admin.access.templates.folderFailed", { name: template.name, reason: errorMessage(err) }));
+    }
+  }
 
   async function createTarget(form: TargetForm) {
     const input: PAMTargetRequest =
@@ -212,19 +369,28 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
           : { id: form.id, target_type: "ssh", host: form.host, port: Number(form.port), principals: splitList(form.principals) };
     if (form.target_type === "rdp" || form.target_type === "netdevice" || form.target_type === "webconsole" || isCheckoutAccount(form.target_type))
       input.account_secret = splitList(form.allowed_roles)[0];
+    else if (form.target_type !== "ssh" && form.account_secret) input.account_secret = form.account_secret;
+    // A change keeps the parts of a web route that this form does not show.
+    if (editing?.web?.sign_in_server_name && input.web?.sign_in_url) input.web.sign_in_server_name = editing.web.sign_in_server_name;
     if (form.allow_personal_sessions && !isCheckoutAccount(form.target_type)) input.allow_personal_sessions = true;
     if (form.folder) input.folder = form.folder;
+    if (form.target_type === "ssh" && form.gateway_agent_id && form.gateway_address) {
+      input.host_key_fingerprints = sshHostFingerprints(form.host_key_fingerprints);
+    }
     if (form.gateway_agent_id && !isCheckoutAccount(form.target_type)) input.gateway_agent_id = form.gateway_agent_id;
     if (form.gateway_address && !isCheckoutAccount(form.target_type)) input.gateway_address = form.gateway_address;
     setBusy(true);
     setError(null);
     try {
-      const created = await api.registerPAMTarget(input, submitKey.current);
-      await queryClient.invalidateQueries({ queryKey: ["pam-targets"] });
-      setNotice(t("admin.access.targetRegistered", { id: created.id }));
+      const saved = editing ? await change(editing, input) : await api.registerPAMTarget(input, submitKey.keyFor(input));
+      submitKey.finish();
+      // Close first: the person sees the saved target while the list reloads.
       setFormOpen(false);
+      setEditing(null);
       reset(emptyTarget);
-      submitKey.current = crypto.randomUUID();
+      setNotice(t(editing ? "admin.access.targetChanged" : "admin.access.targetRegistered", { id: saved.id }));
+      setShown(rowID(saved));
+      await queryClient.invalidateQueries({ queryKey: ["pam-targets"] });
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -232,8 +398,14 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
     }
   }
 
+  function change(target: PAMTarget, input: PAMTargetRequest) {
+    const { id, target_type, ...settings } = input;
+    const update = { ...settings, revision: target.revision ?? 1, edit_revision: target.edit_revision };
+    return api.updatePAMTarget(target_type, id, update, submitKey.keyFor([target_type, id, update]));
+  }
+
   async function assignOwner() {
-    if (!ownerTarget || !ownerChoice.owner || !ownerChoice.reason.trim()) return;
+    if (!allowAssignment || !ownerTarget || !ownerChoice.owner || !ownerChoice.reason.trim()) return;
     setBusy(true);
     setError(null);
     try {
@@ -275,12 +447,17 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
     setBusy(true);
     setError(null);
     try {
-      const updated = await api.disablePAMTarget(disableTarget.target_type, disableTarget.id, disableReason.trim(), disableKey.current);
+      const updated = await api.disablePAMTarget(
+        disableTarget.target_type,
+        disableTarget.id,
+        disableReason.trim(),
+        disableKey.keyFor([disableTarget.target_type, disableTarget.id, disableReason.trim()]),
+      );
       await queryClient.invalidateQueries({ queryKey: ["pam-targets"] });
       setNotice(t("admin.access.targetDisabled", { id: updated.id }));
       setDisableTarget(null);
       setDisableReason("");
-      disableKey.current = crypto.randomUUID();
+      disableKey.finish();
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -295,15 +472,7 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
           {t("admin.access.targetsHeading")}
         </h3>
         {canManage ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setError(null);
-              setFormOpen(true);
-            }}
-          >
+          <Button type="button" size="sm" variant="outline" onClick={() => openForm(null)}>
             {t("admin.access.registerTarget")}
           </Button>
         ) : null}
@@ -328,6 +497,7 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
         </ErrorState>
       ) : null}
       {query.data?.items.length === 0 ? <UnavailableState title={t("admin.access.noTargets")} /> : null}
+      {query.data?.items.length ? <PAMTargetReadiness targets={query.data.items} canManage={canManage} onEdit={openForm} /> : null}
       {query.data?.items.length ? (
         <div role="region" aria-label={t("admin.access.targetsTable")} tabIndex={0} className="max-w-full overflow-x-auto rounded-panel border border-border">
           <table className="ui-table min-w-184">
@@ -344,13 +514,24 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
             </thead>
             <tbody>
               {query.data.items.map((target) => (
-                <tr key={`${target.target_type}:${target.id}`}>
+                <tr
+                  key={`${target.target_type}:${target.id}`}
+                  id={rowID(target)}
+                  tabIndex={-1}
+                  aria-current={shown === rowID(target) ? "true" : undefined}
+                  className={shown === rowID(target) ? "bg-muted" : undefined}
+                >
                   <td className="font-mono text-xs">
                     {target.target_type}/{target.id}
                     {target.allow_personal_sessions ? <p className="font-sans text-xs text-muted-foreground">{t("admin.access.personal.enabled")}</p> : null}
                   </td>
                   <td className="font-mono text-xs">
                     {target.target_type === "ssh" ? t("admin.access.hostPort", { host: target.host ?? "", port: target.port ?? 0 }) : target.provider_id}
+                    {target.target_type === "postgres" ? (
+                      <p className="font-sans text-xs text-muted-foreground">
+                        {t(postgresConnectionKey[postgresConnection(target.gateway_agent_id, target.gateway_address)])}
+                      </p>
+                    ) : null}
                   </td>
                   <td>{target.target_type === "ssh" ? target.principals?.join(", ") : target.allowed_roles?.join(", ")}</td>
                   <td>{target.source === "tenant" ? t("admin.access.sourceTenant") : t("admin.access.sourceOperator")}</td>
@@ -362,6 +543,9 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
                         <span className="block text-muted-foreground">
                           {t("admin.access.health.checkedAt", { at: formatDateTime(target.health.checked_at, policy) })}
                         </span>
+                        {target.health.status === "untrusted" ? (
+                          <span className="block text-muted-foreground">{t("admin.access.health.untrustedHelp")}</span>
+                        ) : null}
                         {target.health.status === "lockout_risk" ? (
                           <span className="block text-muted-foreground">{t("admin.access.health.lockoutRiskHelp")}</span>
                         ) : null}
@@ -371,7 +555,7 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
                   </td>
                   <td>{target.owner_id ? ownerName(target.owner_id) : <span className="text-status-warning">{t("admin.access.targetNoOwner")}</span>}</td>
                   <td className="flex flex-wrap gap-2">
-                    {canAssignOwner ? (
+                    {allowAssignment ? (
                       <Button
                         type="button"
                         variant="outline"
@@ -403,6 +587,17 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
                         type="button"
                         variant="outline"
                         size="sm"
+                        aria-label={t("admin.access.editTargetFor", { id: target.id })}
+                        onClick={() => openForm(target)}
+                      >
+                        {t("admin.access.editTarget")}
+                      </Button>
+                    ) : null}
+                    {canManage && target.source === "tenant" && target.enabled ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
                         onClick={() => {
                           setError(null);
                           setDisableTarget(target);
@@ -420,18 +615,16 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
       ) : null}
       <Dialog
         open={formOpen}
-        onClose={() => {
-          if (!busy) setFormOpen(false);
-        }}
+        onClose={closeForm}
         titleId="pam-register-target-heading"
         className="fixed inset-0 z-50 flex items-center justify-center p-4"
         overlayClassName="absolute inset-0 bg-black/55"
         panelClassName="relative max-h-[calc(100vh-2rem)] w-full max-w-xl overflow-y-auto rounded-panel border border-border bg-card p-5 shadow-elevation2"
       >
         <h2 id="pam-register-target-heading" className="text-title font-semibold">
-          {t("admin.access.registerTarget")}
+          {editing ? t("admin.access.editTargetFor", { id: editing.id }) : t("admin.access.registerTarget")}
         </h2>
-        <p className="mt-2 text-sm text-muted-foreground">{t("admin.access.targetImmutableHelp")}</p>
+        <p className="mt-2 text-sm text-muted-foreground">{t(editing ? "admin.access.editTargetHelp" : "admin.access.targetImmutableHelp")}</p>
         <form
           className="mt-4 grid gap-3"
           onSubmit={(event) => {
@@ -445,12 +638,12 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
           ) : null}
           <label className="grid gap-1 text-sm">
             {t("admin.access.targetId")}
-            <Input {...register("id")} aria-invalid={!!errors.id} />
+            <Input {...register("id", { onChange: resetPins })} aria-invalid={!!errors.id} readOnly={!!editing} />
             {errors.id ? <span role="alert">{t("admin.access.targetIdHelp")}</span> : null}
           </label>
           <label className="grid gap-1 text-sm">
             {t("admin.access.targetType")}
-            <Select {...register("target_type")}>
+            <Select {...register("target_type", { onChange: resetPins })} disabled={!!editing}>
               <option value="postgres">{t("admin.access.postgresql")}</option>
               <option value="ssh">{t("admin.access.ssh")}</option>
               <option value="snowflake">{t("admin.access.snowflake")}</option>
@@ -488,6 +681,16 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
               ))}
             </Select>
           </label>
+          <div className="grid justify-items-start gap-1">
+            <p className="text-caption text-muted-foreground">
+              {chosenTemplate
+                ? t("admin.access.templates.applies", { name: chosenTemplate.name, rules: templateSummary(chosenTemplate) })
+                : t("admin.access.templates.noneChosen")}
+            </p>
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setMakingTemplate(true)}>
+              {t("admin.access.templates.make")}
+            </Button>
+          </div>
           {targetType === "webconsole" ? (
             <>
               <label className="grid gap-1 text-sm">
@@ -514,8 +717,8 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
               </label>
               <p className="text-caption text-muted-foreground">{t("admin.access.webconsole.rotationProviderHelp")}</p>
               <datalist id="pam-webconsole-rotation-providers">
-                {providers.data?.configured_providers
-                  .filter((provider) => (CHECKOUT_PROVIDER_TYPES.account ?? []).includes(provider.type) && provider.ready)
+                {availableProviders
+                  ?.filter((provider) => (CHECKOUT_PROVIDER_TYPES.account ?? []).includes(provider.type) && provider.ready)
                   .map((provider) => (
                     <option key={provider.id} value={provider.id}>
                       {provider.label}
@@ -540,8 +743,8 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
                 {errors.provider_id ? <span role="alert">{t("admin.access.providerRequired")}</span> : null}
               </label>
               <datalist id="pam-postgres-providers">
-                {providers.data?.configured_providers
-                  .filter(
+                {availableProviders
+                  ?.filter(
                     (provider) =>
                       (targetType === "rdp"
                         ? ["unix", "windows", "ldap"].includes(provider.type)
@@ -575,16 +778,33 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
                 <Input
                   list={targetType === "rdp" || targetType === "netdevice" || isCheckoutAccount(targetType) ? "pam-desktop-accounts" : undefined}
                   {...register("allowed_roles")}
+                  aria-describedby={targetType === "postgres" ? "pam-postgres-role-guide" : undefined}
                   aria-invalid={!!errors.allowed_roles}
                 />
-                {errors.allowed_roles ? (
-                  <span role="alert">{t(targetType === "postgres" ? "admin.access.rolesHelp" : "admin.access.providerRolesRequired")}</span>
-                ) : null}
+                {errors.allowed_roles ? <span role="alert">{errors.allowed_roles.message}</span> : null}
               </label>
+              {targetType === "postgres" ? (
+                <div className="grid justify-items-start gap-1">
+                  <p id="pam-postgres-role-guide" className="text-sm">
+                    {t("admin.access.postgresRoleGuide")}
+                  </p>
+                  {pgRoles.get(providerID.trim())?.includes("reader") ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => setValue("allowed_roles", "reader", { shouldDirty: true, shouldValidate: true })}
+                    >
+                      {t("admin.access.useReader")}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
               {targetType === "rdp" || targetType === "netdevice" || isCheckoutAccount(targetType) ? (
                 <datalist id="pam-desktop-accounts">
-                  {providers.data?.configured_providers
-                    .find((p) => p.id === providerID)
+                  {availableProviders
+                    ?.find((p) => p.id === providerID)
                     ?.allowed_roles.map((role) => (
                       <option key={role} value={role} />
                     ))}
@@ -595,12 +815,12 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
             <>
               <label className="grid gap-1 text-sm">
                 {t("admin.access.sshHost")}
-                <Input {...register("host")} aria-invalid={!!errors.host} />
+                <Input {...register("host", { onChange: resetPins })} aria-invalid={!!errors.host} />
                 {errors.host ? <span role="alert">{t("admin.access.hostRequired")}</span> : null}
               </label>
               <label className="grid gap-1 text-sm">
                 {t("admin.access.sshPort")}
-                <Input {...register("port")} aria-invalid={!!errors.port} />
+                <Input {...register("port", { onChange: resetPins })} aria-invalid={!!errors.port} />
                 {errors.port ? <span role="alert">{t("admin.access.portHelp")}</span> : null}
               </label>
               <label className="grid gap-1 text-sm">
@@ -610,6 +830,11 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
               </label>
             </>
           )}
+          {targetType === "postgres" ? (
+            <Field label={t("admin.access.vaultedSecret")} description={t("admin.access.vaultedSecretHelp")}>
+              {(control) => <Input {...control} {...register("account_secret")} />}
+            </Field>
+          ) : null}
           {targetType === "rdp" ? <p>{t("admin.access.desktop.proof")}</p> : null}
           {targetType === "netdevice" ? <p>{t("admin.access.netdevice.proof")}</p> : null}
           {targetType === "webconsole" ? <p>{t("admin.access.webconsole.proof")}</p> : null}
@@ -617,6 +842,7 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
           {targetType === "account" ? <p>{t("admin.access.inPlaceAccount.proof")}</p> : null}
           {targetType === "breakglass" ? <p>{t("admin.access.breakglass.proof")}</p> : null}
           {targetType === "postgres" ? <p>{t("admin.access.postgresTLSProof")}</p> : null}
+          {targetType === "ssh" ? <p className="text-sm">{t("admin.access.sshGatewayHelp")}</p> : null}
           {targetType === "snowflake" ? <p>{t("admin.access.snowflakeProof")}</p> : null}
           {targetType === "aws" ? <p>{t("admin.access.awsAPIProof")}</p> : null}
           {targetType === "aws-console" ? <p>{t("admin.access.awsConsoleProof")}</p> : null}
@@ -626,6 +852,7 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
             <>
               <Field
                 label={t("admin.access.gatewayAgent")}
+                description={targetType === "postgres" ? t("admin.access.postgresDirectHelp") : undefined}
                 required={
                   targetType === "snowflake" ||
                   targetType === "aws" ||
@@ -634,12 +861,15 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
                   targetType === "aws-console" ||
                   targetType === "rdp"
                 }
-                error={errors.gateway_agent_id ? t("admin.access.gatewayRequired") : undefined}
+                error={errors.gateway_agent_id ? gatewayError : undefined}
               >
-                {(control) => <Input {...control} {...register("gateway_agent_id")} />}
+                {(control) => (
+                  <Input {...control} {...register("gateway_agent_id", { deps: optionalGateway ? "gateway_address" : undefined, onChange: resetPins })} />
+                )}
               </Field>
               <Field
                 label={t("admin.access.gatewayAddress")}
+                description={targetType === "postgres" ? t("admin.access.postgresGatewayHelp") : undefined}
                 required={
                   targetType === "snowflake" ||
                   targetType === "aws" ||
@@ -648,25 +878,43 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
                   targetType === "aws-console" ||
                   targetType === "rdp"
                 }
-                error={errors.gateway_address ? t("admin.access.gatewayRequired") : undefined}
+                error={errors.gateway_address ? gatewayError : undefined}
               >
-                {(control) => <Input {...control} {...register("gateway_address")} />}
+                {(control) => (
+                  <Input {...control} {...register("gateway_address", { deps: optionalGateway ? "gateway_agent_id" : undefined, onChange: resetPins })} />
+                )}
               </Field>
+              {targetType === "ssh" && gatewayAgent.trim() && gatewayAddress.trim() ? (
+                <Field
+                  label={t("admin.access.sshPins")}
+                  description={t("admin.access.sshPinsHelp")}
+                  required
+                  error={errors.host_key_fingerprints ? t("admin.access.sshPinsRequired") : undefined}
+                >
+                  {(control) => <Textarea {...control} {...register("host_key_fingerprints")} rows={3} spellCheck={false} autoComplete="off" />}
+                </Field>
+              ) : null}
+              {targetType === "postgres" ? (
+                <p role="status" className="text-sm font-medium">
+                  {t(postgresConnectionKey[postgresConnection(gatewayAgent, gatewayAddress)])}
+                </p>
+              ) : null}
             </>
           )}
-          <p className="text-caption text-muted-foreground">{t("admin.access.targetRetryHelp")}</p>
+          <p className="text-caption text-muted-foreground">{t(editing ? "admin.access.editRetryHelp" : "admin.access.targetRetryHelp")}</p>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>
+            <Button type="button" variant="ghost" onClick={closeForm}>
               {translateNow("source.cancel.19766ed6cc")}
             </Button>
             <Button type="submit" disabled={busy}>
-              {t("admin.access.registerTarget")}
+              {t(editing ? "admin.access.saveTarget" : "admin.access.registerTarget")}
             </Button>
           </div>
         </form>
       </Dialog>
+      {formOpen && makingTemplate ? <PAMTemplateDialog onClose={() => setMakingTemplate(false)} onSaved={adoptTemplate} /> : null}
       <Dialog
-        open={ownerTarget !== null}
+        open={allowAssignment && ownerTarget !== null}
         onClose={() => {
           if (!busy) setOwnerTarget(null);
         }}
@@ -688,7 +936,7 @@ export function PAMTargetsPanel({ canManage, canAssignOwner = false }: { canMana
           {t("admin.access.targetOwner")}
           <Select value={ownerChoice.owner} onChange={(event) => setOwnerChoice({ ...ownerChoice, owner: event.target.value })}>
             <option value="">{t("admin.access.chooseTargetOwner")}</option>
-            {(owners.data ?? []).map((owner) => (
+            {(directory ?? []).map((owner) => (
               <option key={owner.id} value={owner.id}>
                 {owner.name}
               </option>

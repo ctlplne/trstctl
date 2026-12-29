@@ -3,6 +3,7 @@
 package scep
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +53,11 @@ type AttemptEvidence struct {
 	CertificateNotAfter    time.Time `json:"certificate_not_after,omitempty"`
 }
 
+// ErrRenewalSignerRejected identifies a refused device credential. Other
+// admission failures, including missing configuration, have no such proof.
+var ErrRenewalSignerRejected = errors.New("scep: previous device certificate not accepted")
+var errRenewalAdmission = errors.New("scep: renewal authorization unavailable")
+
 // Enroller brokers a SCEP enrollment to the platform issuance path: it validates the CSR
 // against profileName (S8.1) and mints a certificate idempotently (AN-5/AN-6). Same
 // contract as the EST Enroller; a real implementation wraps the issuance service, tests
@@ -66,6 +73,29 @@ type ChallengeRequest struct {
 	CSRDER        []byte
 	TransactionID string
 }
+
+// ChallengeRefusal says why a challenge validator refused a challenge.
+type ChallengeRefusal string
+
+const (
+	ChallengeReused      ChallengeRefusal = "reused"
+	ChallengeUnknown     ChallengeRefusal = "unknown"
+	ChallengeExpired     ChallengeRefusal = "expired"
+	ChallengeUnavailable ChallengeRefusal = "unavailable"
+)
+
+// ChallengeError is a challenge refusal with its kind. A validator that returns
+// any other error is recorded as ChallengeUnknown.
+type ChallengeError struct {
+	Kind ChallengeRefusal
+	Err  error
+	// Record writes the refusal's decision event. The server calls it only
+	// for a refusal it is willing to retain.
+	Record func(context.Context)
+}
+
+func (e *ChallengeError) Error() string { return e.Err.Error() }
+func (e *ChallengeError) Unwrap() error { return e.Err }
 
 // ChallengeValidator validates a SCEP challengePassword before issuance.
 type ChallengeValidator func(context.Context, ChallengeRequest) error
@@ -90,12 +120,15 @@ type Server struct {
 	deviceWindow     time.Duration
 	deviceLimiter    *deviceWindowCounter
 	messageFailures  *failureWindow
+	challengeRecords *failureWindow
 	onFailure        func(context.Context, enrollmentdiag.Diagnosis)
 	onRefusal        func(string)
+	refusalCause     func(error) enrollmentdiag.Cause
 	verifyCSR        func([]byte) error
 	inspectCSR       func([]byte) (crypto.CSRInfo, error)
 	identity         func() *Identity
 	enrollmentChain  func(context.Context) ([][]byte, error)
+	admitRenewal     func(context.Context, string, *crypto.SCEPRequest) (context.Context, error)
 	mux              *http.ServeMux
 }
 
@@ -139,13 +172,16 @@ func (id *Identity) signReply(leaf []byte, req *crypto.SCEPRequest) ([]byte, err
 // enters the signer process. The served composition persists this identity sealed at
 // rest so SCEP clients can cache GetCACert material across restarts/replicas.
 type Config struct {
-	Enroller    Enroller
-	CAChainDER  [][]byte
-	RACertDER   []byte
-	RAKeyPKCS8  []byte
-	ProfileName string
-	Pool        *bulkhead.Pool // AN-7; nil runs inline
-	Log         *events.Log    // AN-2; nil disables audit
+	// AdmitRenewal checks the CMS signer and CSR after challenge validation
+	// and before signing. The served mount binds the original local issuer.
+	AdmitRenewal func(context.Context, string, *crypto.SCEPRequest) (context.Context, error)
+	Enroller     Enroller
+	CAChainDER   [][]byte
+	RACertDER    []byte
+	RAKeyPKCS8   []byte
+	ProfileName  string
+	Pool         *bulkhead.Pool // AN-7; nil runs inline
+	Log          *events.Log    // AN-2; nil disables audit
 	// ChallengeValidator, when set, validates the SCEP challengePassword (from the CSR)
 	// before issuance — the Intune/JAMF MDM gate (S8.5). nil means no challenge required.
 	ChallengeValidator ChallengeValidator
@@ -160,6 +196,9 @@ type Config struct {
 	// FailureDiagnosis receives typed refusal evidence for tenant-scoped durable
 	// projection by the served assembly.
 	FailureDiagnosis func(context.Context, enrollmentdiag.Diagnosis)
+	// RefusalCause lets the issuer name a typed profile or name refusal behind
+	// the coarse HTTP answer.
+	RefusalCause func(error) enrollmentdiag.Cause
 	// RefusalCount observes fixed preauthorization stages without retaining
 	// caller-supplied transaction or device identifiers.
 	RefusalCount func(string)
@@ -186,10 +225,11 @@ func New(cfg Config) *Server {
 		raKeyPKCS8: cfg.RAKeyPKCS8, profile: cfg.ProfileName, pool: cfg.Pool, log: cfg.Log,
 		challenge: cfg.ChallengeValidator, challengeProfile: cfg.ChallengeProfileValidator,
 		deviceLimit:  cfg.MaxEnrollmentsPerDevice,
-		deviceWindow: cfg.DeviceRateLimitWindow, deviceLimiter: newDeviceWindowCounter(nil), messageFailures: newFailureWindow(nil), onFailure: cfg.FailureDiagnosis,
-		onRefusal: cfg.RefusalCount,
+		deviceWindow: cfg.DeviceRateLimitWindow, deviceLimiter: newDeviceWindowCounter(nil), messageFailures: newFailureWindow(nil), challengeRecords: newFailureWindow(nil), onFailure: cfg.FailureDiagnosis,
+		onRefusal: cfg.RefusalCount, refusalCause: cfg.RefusalCause,
 		verifyCSR: cfg.CSRVerifier, inspectCSR: cfg.CSRInspector, identity: cfg.Identity,
 		enrollmentChain: cfg.EnrollmentChain,
+		admitRenewal:    cfg.AdmitRenewal,
 	}
 	if s.inspectCSR == nil {
 		s.inspectCSR = crypto.InspectCSR
@@ -238,7 +278,7 @@ func (s *Server) getCACert(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "scep: CA unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		chain = append(chain[:len(chain):len(chain)], issuers...)
+		chain = withoutRepeats(append(chain[:len(chain):len(chain)], issuers...))
 	}
 	switch len(chain) {
 	case 0:
@@ -257,6 +297,18 @@ func (s *Server) getCACert(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// withoutRepeats drops a certificate that an earlier one in the list repeats:
+// the identity and the profile can both name the issuing CA.
+func withoutRepeats(chain [][]byte) [][]byte {
+	out := make([][]byte, 0, len(chain))
+	for _, der := range chain {
+		if !slices.ContainsFunc(out, func(seen []byte) bool { return bytes.Equal(seen, der) }) {
+			out = append(out, der)
+		}
+	}
+	return out
+}
+
 func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 	body, err := readPKIMessage(r)
 	if err != nil {
@@ -270,7 +322,7 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	// A source that keeps sending messages that fail is refused before the RA
 	// key is used again (C0153, C0156).
-	source := tenantFromCtx(r.Context()) + "|" + netsec.ClientIP(r)
+	source := tenantFromCtx(r.Context()) + "|" + netsec.ClientLimiterKey(r)
 	if s.messageFailures.blocked(source) {
 		s.countRefusal("message_rate")
 		http.Error(w, "scep: too many failed requests; retry later", http.StatusTooManyRequests)
@@ -287,6 +339,21 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.messageFailures.record(source)
 		s.countRefusal("message")
+		// A message that cannot be read leaves no record, so an unauthenticated sender cannot
+		// fill the tenant's history. A message that was read far enough to see that its signing
+		// key is too weak is a device with a settings problem, and the operator hears about it.
+		if detail := enrollmentdiag.KeyRefusalDetail(err); detail != "" {
+			// Anyone can sign a message with a key of their own, so these records share one row
+			// and a few of them a minute, whatever the number of senders.
+			if window := tenantFromCtx(r.Context()) + "|anyone"; !s.challengeRecords.blocked(window) {
+				s.challengeRecords.record(window)
+				s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepOrder, "badRequest", err), "scep:pkiOperation", "")
+			} else {
+				s.countRefusal("challenge_unrecorded")
+			}
+			http.Error(w, "scep: bad request: "+detail, http.StatusBadRequest)
+			return
+		}
 		http.Error(w, "scep: bad request", http.StatusBadRequest)
 		return
 	}
@@ -321,6 +388,7 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		}
 		if cerr != nil {
 			s.countRefusal("challenge")
+			s.recordChallengeRefusal(r, req.TransactionID, identityRef, cerr)
 			http.Error(w, "scep: challenge rejected", http.StatusForbidden)
 			return
 		}
@@ -330,6 +398,10 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 	requestEvidence := baseEvidence
 	requestEvidence.Outcome = "ok"
 	requestEvidence.Detail = "The SCEP request was authorized and bound to this transaction and device serial."
+	needsRenewal := req.RequiresRenewalAdmission()
+	if needsRenewal {
+		requestEvidence.Detail = "The renewal request passed the initial request checks. The previous device certificate still needs verification."
+	}
 	s.emitAttempt(r.Context(), EventRequestObserved, requestEvidence)
 	allowed, err := s.allowDeviceEnrollment(r.Context(), req.CSRDER, profile)
 	if err != nil {
@@ -338,7 +410,7 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		failed.Outcome = "failed"
 		failed.Detail = "The certificate request did not satisfy the device enrollment checks."
 		s.emitAttempt(r.Context(), EventIssuanceObserved, failed)
-		s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepAuthorize, "badRequest", err),
+		s.emitFailure(r, enrollmentdiag.Diagnose(enrollmentdiag.ProtocolSCEP, enrollmentdiag.StepOrder, enrollmentdiag.CauseRequestMalformed),
 			"scep:"+req.TransactionID, identityRef)
 		http.Error(w, "scep: bad request", http.StatusBadRequest)
 		return
@@ -356,6 +428,19 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	issuedEvidence := baseEvidence
 	reply, rerr := s.runBounded(r.Context(), func(ctx context.Context) ([]byte, error) {
+		if needsRenewal {
+			if s.admitRenewal == nil {
+				return nil, errRenewalAdmission
+			}
+			admitted, err := s.admitRenewal(ctx, profile, req)
+			if errors.Is(err, ErrRenewalSignerRejected) {
+				return nil, ErrRenewalSignerRejected
+			}
+			if err != nil || admitted == nil {
+				return nil, errRenewalAdmission
+			}
+			ctx = admitted
+		}
 		// The transaction id makes a retried enrollment idempotent (AN-5).
 		leaf, err := s.enroller.Enroll(ctx, req.CSRDER, profile, "scep", scepIdempotencyKey(req))
 		if err != nil {
@@ -372,6 +457,7 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		issuedEvidence.CertificateNotAfter = info.NotAfter.UTC()
 		return identity.signReply(leaf, req)
 	})
+	reason, retryAfter, undecided := enrollmentdiag.Undecided(rerr)
 	switch {
 	case errors.Is(rerr, bulkhead.ErrRejected):
 		_ = s.auditProfile(r.Context(), "shed", "bulkhead full", req.TransactionID, profile)
@@ -382,17 +468,50 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepIssue, "badRequest", rerr),
 			"scep:"+req.TransactionID, identityRef)
 		http.Error(w, "busy", http.StatusServiceUnavailable)
+	case undecided:
+		_ = s.auditProfile(r.Context(), "shed", reason, req.TransactionID, profile)
+		failed := baseEvidence
+		failed.Outcome = "failed"
+		failed.Detail = "Nothing was decided: " + reason + ". Retry this same transaction."
+		s.emitAttempt(r.Context(), EventIssuanceObserved, failed)
+		s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepIssue, "", rerr),
+			"scep:"+req.TransactionID, identityRef)
+		w.Header().Set("Retry-After", retryAfter)
+		http.Error(w, "scep: "+reason+"; retry", http.StatusServiceUnavailable)
+	case errors.Is(rerr, ErrRenewalSignerRejected), errors.Is(rerr, errRenewalAdmission):
+		_ = s.auditProfile(r.Context(), "deny", rerr.Error(), req.TransactionID, profile)
+		failed := baseEvidence
+		failed.Outcome = "failed"
+		failed.Detail = "Renewal authorization was unavailable. Check the enrollment profile and issuer before retrying."
+		cause := enrollmentdiag.CauseUnknown
+		if errors.Is(rerr, ErrRenewalSignerRejected) {
+			failed.Detail = "The renewal certificate was refused. Check the device names, original issuer, validity and revocation status before retrying."
+			cause = enrollmentdiag.CauseClientCertRejected
+		}
+		s.emitAttempt(r.Context(), EventIssuanceObserved, failed)
+		s.emitFailure(r, enrollmentdiag.Diagnose(enrollmentdiag.ProtocolSCEP, enrollmentdiag.StepAuthorize, cause), "scep:"+req.TransactionID, identityRef)
+		http.Error(w, "scep: enrollment refused", http.StatusForbidden)
 	case rerr != nil:
 		_ = s.auditProfile(r.Context(), "deny", rerr.Error(), req.TransactionID, profile)
 		failed := baseEvidence
 		failed.Outcome = "failed"
 		failed.Detail = "The signer-backed issuance path refused this request; inspect the profile and signer evidence before retrying."
-		if detail := crypto.SubjectKeyRefusalDetail(rerr); detail != "" {
-			failed.Detail = "The subject key was refused: " + detail + "."
+		keyDetail := enrollmentdiag.KeyRefusalDetail(rerr)
+		if keyDetail != "" {
+			failed.Detail = "The subject key was refused: " + keyDetail + "."
 		}
 		s.emitAttempt(r.Context(), EventIssuanceObserved, failed)
-		s.emitFailure(r, enrollmentdiag.ClassifySCEP(enrollmentdiag.StepIssue, "badRequest", rerr),
-			"scep:"+req.TransactionID, identityRef)
+		diagnosis := enrollmentdiag.ClassifySCEP(enrollmentdiag.StepIssue, "badRequest", rerr)
+		if s.refusalCause != nil && diagnosis.Cause == enrollmentdiag.CauseUnknown {
+			if cause := s.refusalCause(rerr); cause != enrollmentdiag.CauseUnknown {
+				diagnosis = enrollmentdiag.Diagnose(enrollmentdiag.ProtocolSCEP, enrollmentdiag.StepAuthorize, cause)
+			}
+		}
+		s.emitFailure(r, diagnosis, "scep:"+req.TransactionID, identityRef)
+		if keyDetail != "" {
+			http.Error(w, "scep: enrollment refused: "+keyDetail, http.StatusForbidden)
+			return
+		}
 		http.Error(w, "scep: enrollment refused", http.StatusForbidden)
 	default:
 		// M0085: like EST, withhold the reply when the allow decision cannot be
@@ -405,6 +524,38 @@ func (s *Server) pkiOperation(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-pki-message")
 		_, _ = w.Write(reply)
 	}
+}
+
+// recordChallengeRefusal leaves the audit event and the enrollment failure row
+// for a challenge that was not accepted. The row says whether the challenge
+// was used before, has expired, or is not one this tenant issued.
+func (s *Server) recordChallengeRefusal(r *http.Request, txid, identityRef string, err error) {
+	kind := ChallengeUnknown
+	var refusal *ChallengeError
+	if errors.As(err, &refusal) {
+		kind = refusal.Kind
+	}
+	// A challenge that verified, then was reused or had expired, came from a
+	// sender that holds a real one, so its record names the transaction and
+	// device. Any other refusal comes from anyone who can reach the endpoint,
+	// and those share one row. Neither may fill the tenant's history: whatever
+	// the number of senders, a few refusals of each kind a minute leave a
+	// record, and the metric counts the others.
+	operationRef, sender := "scep:"+txid, "holder"
+	if kind != ChallengeReused && kind != ChallengeExpired {
+		operationRef, identityRef, sender = "scep:challenge", "", "anyone"
+	}
+	window := tenantFromCtx(r.Context()) + "|" + sender
+	if s.challengeRecords.blocked(window) {
+		s.countRefusal("challenge_unrecorded")
+		return
+	}
+	s.challengeRecords.record(window)
+	if refusal != nil && refusal.Record != nil {
+		refusal.Record(r.Context())
+	}
+	_ = s.auditProfile(r.Context(), "deny", "challenge "+string(kind), txid, s.profile)
+	s.emitFailure(r, enrollmentdiag.ChallengeRefused(string(kind)), operationRef, identityRef)
 }
 
 func (s *Server) countRefusal(stage string) {

@@ -13,6 +13,7 @@ import (
 
 	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/crypto/jose"
+	"trstctl.com/trstctl/internal/inputtext"
 )
 
 const EvidenceEnvelopeSchemaVersion = 1
@@ -101,6 +102,9 @@ func verifySignedEvidenceEnvelope(raw []byte, keys *jose.JWKSet) (audit.Bundle, 
 	if len(bundle.Records) > maxArtifactRecords {
 		return audit.Bundle{}, EvidenceEnvelope{}, fmt.Errorf("auditanchor: signed bundle exceeds the %d-record limit", maxArtifactRecords)
 	}
+	if err := bundle.Query.About.Check(); err != nil {
+		return audit.Bundle{}, EvidenceEnvelope{}, err
+	}
 	if bundle.Count != len(bundle.Records) || bundle.TenantID == "" || bundle.Query.TenantID != bundle.TenantID {
 		return audit.Bundle{}, EvidenceEnvelope{}, errors.New("auditanchor: signed bundle count or tenant scope does not match its records")
 	}
@@ -130,7 +134,8 @@ func verifyEvidenceAnchor(bundle audit.Bundle, anchor Anchor, tsaRootDER []byte,
 }
 
 func decodeExactJSON(raw []byte, out any) error {
-	if err := rejectDuplicateJSONKeys(raw); err != nil {
+	// The names inside a record's data are those of the event.
+	if err := inputtext.SavedFile(raw, "data"); err != nil {
 		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -148,70 +153,6 @@ func decodeExactJSON(raw []byte, out any) error {
 	return nil
 }
 
-func rejectDuplicateJSONKeys(raw []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	if err := scanJSONValue(dec); err != nil {
-		return err
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		if err == nil {
-			return errors.New("multiple JSON values")
-		}
-		return err
-	}
-	return nil
-}
-
-func scanJSONValue(dec *json.Decoder) error {
-	token, err := dec.Token()
-	if err != nil {
-		return err
-	}
-	delim, ok := token.(json.Delim)
-	if !ok {
-		return nil
-	}
-	switch delim {
-	case '{':
-		seen := map[string]struct{}{}
-		for dec.More() {
-			keyToken, err := dec.Token()
-			if err != nil {
-				return err
-			}
-			key, ok := keyToken.(string)
-			if !ok {
-				return errors.New("object key is not a string")
-			}
-			if _, duplicate := seen[key]; duplicate {
-				return fmt.Errorf("duplicate object key %q", key)
-			}
-			seen[key] = struct{}{}
-			if err := scanJSONValue(dec); err != nil {
-				return err
-			}
-		}
-		closeToken, err := dec.Token()
-		if err != nil || closeToken != json.Delim('}') {
-			return errors.New("unterminated JSON object")
-		}
-	case '[':
-		for dec.More() {
-			if err := scanJSONValue(dec); err != nil {
-				return err
-			}
-		}
-		closeToken, err := dec.Token()
-		if err != nil || closeToken != json.Delim(']') {
-			return errors.New("unterminated JSON array")
-		}
-	default:
-		return fmt.Errorf("unexpected JSON delimiter %q", delim)
-	}
-	return nil
-}
-
 func newestRecordTime(records []audit.Record) time.Time {
 	var newest time.Time
 	for _, record := range records {
@@ -220,4 +161,14 @@ func newestRecordTime(records []audit.Record) time.Time {
 		}
 	}
 	return newest
+}
+
+// SignedRecords returns the records of a saved signed export after checking the audit key's
+// signature over them, for a check that compares them with another copy.
+func SignedRecords(raw []byte, keys *jose.JWKSet) (audit.Bundle, error) {
+	if keys == nil {
+		return audit.Bundle{}, errors.New("auditanchor: a separately pinned audit JWK set is required")
+	}
+	bundle, _, err := verifySignedEvidenceEnvelope(raw, keys)
+	return bundle, err
 }

@@ -16,7 +16,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
+	internalcrypto "trstctl.com/trstctl/internal/crypto"
 	dodproof "trstctl.com/trstctl/tools/dodcensus/proof"
 )
 
@@ -162,7 +164,12 @@ func dockerInstructionsContain(instructions []string, fragment string) bool {
 
 type linuxRuntimeExecutor struct {
 	mu     sync.Mutex
-	images map[string]string
+	images map[string]runtimeRunnerImage
+}
+
+type runtimeRunnerImage struct {
+	tag string
+	id  string
 }
 
 const runtimeRunnerPreflightScript = `import hashlib
@@ -399,11 +406,17 @@ if (not stat.S_ISSOCK(socket_metadata.st_mode) or
 daemon = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 daemon.settimeout(5)
 try:
+    import http.client
     daemon.connect("/var/run/docker.sock")
     daemon.sendall(b"GET /_ping HTTP/1.0\r\n\r\n")
-    reply = daemon.recv(4096)
-    if b"200 OK" not in reply or not reply.rstrip().endswith(b"OK"):
-        raise RuntimeError("mounted Docker daemon did not answer _ping")
+    # Stream reads can split the status, headers and two-byte body.
+    # Check the actual status and keep even an unframed body bounded.
+    with http.client.HTTPResponse(daemon) as response:
+        response.begin()
+        if (response.status != 200 or response.reason != "OK" or
+                response.getheader("Content-Length") not in (None, "2") or
+                response.read(3) != b"OK"):
+            raise RuntimeError("mounted Docker daemon did not answer _ping")
 finally:
     daemon.close()
 
@@ -423,7 +436,7 @@ var reviewedHostDockerCommands = map[string]bool{
 }
 
 func newLinuxRuntimeExecutor() *linuxRuntimeExecutor {
-	return &linuxRuntimeExecutor{images: map[string]string{}}
+	return &linuxRuntimeExecutor{images: map[string]runtimeRunnerImage{}}
 }
 
 func (r *linuxRuntimeExecutor) prepare(ctx context.Context, repo string, profile BuildProfile) (string, error) {
@@ -432,15 +445,23 @@ func (r *linuxRuntimeExecutor) prepare(ctx context.Context, repo string, profile
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if image := r.images[profile.RuntimeRunner.Identity]; image != "" {
-		return image, nil
+	key := profile.RuntimeRunner.Identity + "/" + profile.RuntimeRunner.Platform
+	if image, ok := r.images[key]; ok {
+		return image.id, nil
 	}
 	baseReference, err := runtimeRunnerBaseReference(repo)
 	if err != nil {
 		return "", err
 	}
 	identityDigest := strings.TrimPrefix(profile.RuntimeRunner.Identity[strings.LastIndex(profile.RuntimeRunner.Identity, "@")+1:], "sha256:")
-	tag := "trstctl-dod-runtime-runner:" + identityDigest[:16]
+	// Concurrent invocations can build different image indexes from the
+	// same pinned inputs. Keep a private reference alive until the last
+	// group finishes. Execution and receipts still use only the image ID.
+	nonce, err := internalcrypto.RandomBytes(12)
+	if err != nil {
+		return "", fmt.Errorf("create runtime runner tag: %w", err)
+	}
+	tag := fmt.Sprintf("trstctl-dod-runtime-runner:%s-%x", identityDigest[:16], nonce)
 	built := runHostCommand(ctx, repo, "docker", "build", "--platform", profile.RuntimeRunner.Platform,
 		"-f", profile.RuntimeRunner.Dockerfile, "--build-arg", "BASE_IMAGE="+baseReference, "-t", tag, ".")
 	if built.Err != nil {
@@ -458,8 +479,32 @@ func (r *linuxRuntimeExecutor) prepare(ctx context.Context, repo string, profile
 	if err != nil {
 		return "", fmt.Errorf("runtime runner image: %w", err)
 	}
-	r.images[profile.RuntimeRunner.Identity] = image
+	r.images[key] = runtimeRunnerImage{tag: tag, id: image}
 	return image, nil
+}
+
+// release removes only this invocation's tags. Never force removal of
+// an image ID, which may also back a different run or a local build.
+func (r *linuxRuntimeExecutor) release(repo string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var errs []error
+	for key, image := range r.images {
+		current := runHostCommand(ctx, repo, "docker", "image", "inspect", "--format={{.Id}}", image.tag)
+		if current.Err != nil || strings.TrimSpace(current.Stdout) != image.id {
+			errs = append(errs, fmt.Errorf("cannot verify ownership of runtime runner tag %s (%s)", image.tag, image.id))
+			continue
+		}
+		removed := runHostCommand(ctx, repo, "docker", "image", "rm", "--no-prune", image.tag)
+		if removed.Err != nil {
+			errs = append(errs, fmt.Errorf("release runtime runner tag %s: %w: %s", image.tag, removed.Err, strings.TrimSpace(removed.Stderr)))
+			continue
+		}
+		delete(r.images, key)
+	}
+	return errors.Join(errs...)
 }
 
 func (r *linuxRuntimeExecutor) run(ctx context.Context, repo, cacheDir string, profile BuildProfile, args []string) (result commandResult) {

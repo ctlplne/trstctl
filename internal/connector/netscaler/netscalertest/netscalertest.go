@@ -44,6 +44,10 @@ type Server struct {
 	tokens   map[string]bool   // valid session tokens
 	files    map[string][]byte // filename -> decoded content
 	bindings map[string]Binding
+	links    map[string]string // certkey -> the certkey it is linked to
+	// hardware is where a certkey says its key is: fipskey and hsmkey.
+	hardware map[string][2]string
+	changes  []string            // requests that change something, as "METHOD path"
 	vservers map[string][]string // certkey -> SSL vservers bound to it
 	// deviceKeys are keys the appliance generated (A122): key file -> key.
 	deviceKeys     map[string]*crypto.LockedSigner
@@ -53,8 +57,9 @@ type Server struct {
 	nextTok        int
 }
 
-// New starts a fake NetScaler that accepts the given NITRO credentials.
-func New(user, pass string) *Server {
+// New starts a fake NetScaler that accepts the given NITRO credentials and has
+// the named SSL certkeys, which an operator creates before the first deploy.
+func New(user, pass string, certkeys ...string) *Server {
 	s := &Server{
 		user: user, pass: pass,
 		tokens:   map[string]bool{},
@@ -62,7 +67,12 @@ func New(user, pass string) *Server {
 		bindings: map[string]Binding{},
 		vservers: map[string][]string{},
 
+		links:      map[string]string{},
+		hardware:   map[string][2]string{},
 		deviceKeys: map[string]*crypto.LockedSigner{},
+	}
+	for _, name := range certkeys {
+		s.bindings[name] = Binding{}
 	}
 	s.srv = httptest.NewServer(http.HandlerFunc(s.handle))
 	return s
@@ -114,7 +124,27 @@ func (s *Server) Binding(certkey string) (Binding, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, ok := s.bindings[certkey]
-	return b, ok
+	return b, ok && b.Cert != ""
+}
+
+// Chain returns the certkeys certkey is linked to, nearest first.
+func (s *Server) Chain(certkey string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for name := s.links[certkey]; name != "" && len(out) < 10; name = s.links[name] {
+		out = append(out, name)
+	}
+	return out
+}
+
+// AddIssuer installs an issuer certkey with its certificate file, as an
+// administrator would.
+func (s *Server) AddIssuer(certkey string, certPEM []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.files[certkey+".crt"] = append([]byte(nil), certPEM...)
+	s.bindings[certkey] = Binding{Cert: certkey + ".crt"}
 }
 
 // Logins and Logouts report how many sessions were opened and closed.
@@ -160,8 +190,31 @@ func (s *Server) RemoveFile(name string) {
 	s.mu.Unlock()
 }
 
+// SeedCertkey puts files on a certkey as an operator does, with its key in the
+// FIPS card (fipskey) or an external HSM (hsmkey) when one of them is named.
+func (s *Server) SeedCertkey(certkey, cert, key, fipskey, hsmkey string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.files[cert], s.files[key] = []byte(cert), []byte(key)
+	s.bindings[certkey] = Binding{Cert: cert, Key: key}
+	s.hardware[certkey] = [2]string{fipskey, hsmkey}
+}
+
+// Changes lists the requests that change something, without sign-in and
+// sign-out.
+func (s *Server) Changes() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.changes...)
+}
+
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
+	if r.Method != http.MethodGet && !strings.HasSuffix(r.URL.Path, "/login") && !strings.HasSuffix(r.URL.Path, "/logout") {
+		s.mu.Lock()
+		s.changes = append(s.changes, r.Method+" "+r.URL.Path)
+		s.mu.Unlock()
+	}
 	switch {
 	case r.URL.Path == "/nitro/v1/config/login" && r.Method == http.MethodPost:
 		s.login(w, body)
@@ -222,16 +275,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/nitro/v1/config/sslcertkey/") && r.Method == http.MethodGet:
 		s.requireSession(w, r, func() {
 			name, _ := url.PathUnescape(strings.TrimPrefix(r.URL.Path, "/nitro/v1/config/sslcertkey/"))
-			s.mu.Lock()
-			b, ok := s.bindings[name]
-			s.mu.Unlock()
-			if !ok {
-				s.fail(w, http.StatusNotFound, 258, "no such resource")
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"errorcode": 0, "message": "Done",
-				"sslcertkey": []map[string]string{{"certkey": name, "cert": b.Cert, "key": b.Key}}})
+			s.listCertkeys(w, name)
 		})
 	case strings.HasPrefix(r.URL.Path, "/nitro/v1/config/sslcertkey_sslvserver_binding/") && r.Method == http.MethodGet:
 		s.requireSession(w, r, func() {
@@ -250,8 +294,22 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(out)
 		})
-	case r.URL.Path == "/nitro/v1/config/sslcertkey" && r.Method == http.MethodPut:
+	// Changing a certkey's files is the "change" operation; a PUT takes only
+	// the expiry monitor settings.
+	case r.URL.Path == "/nitro/v1/config/sslcertkey" && r.Method == http.MethodPost && r.URL.RawQuery == "action=update":
 		s.requireSession(w, r, func() { s.sslcertkey(w, body) })
+	case r.URL.Path == "/nitro/v1/config/sslcertkey" && r.Method == http.MethodPost && r.URL.RawQuery == "":
+		s.requireSession(w, r, func() { s.addCertkey(w, body) })
+	case r.URL.Path == "/nitro/v1/config/sslcertkey" && r.Method == http.MethodPost && r.URL.RawQuery == "action=link":
+		s.requireSession(w, r, func() { s.link(w, body, true) })
+	case r.URL.Path == "/nitro/v1/config/sslcertkey" && r.Method == http.MethodPost && r.URL.RawQuery == "action=unlink":
+		s.requireSession(w, r, func() { s.link(w, body, false) })
+	case r.URL.Path == "/nitro/v1/config/sslcertkey" && r.Method == http.MethodGet:
+		s.requireSession(w, r, func() { s.listCertkeys(w, "") })
+	case strings.HasPrefix(r.URL.Path, "/nitro/v1/config/sslcertkey/") && r.Method == http.MethodDelete:
+		s.requireSession(w, r, func() { s.deleteCertkey(w, strings.TrimPrefix(r.URL.Path, "/nitro/v1/config/sslcertkey/")) })
+	case r.URL.Path == "/nitro/v1/config/sslcertkey" && r.Method == http.MethodPut:
+		s.requireSession(w, r, func() { s.fail(w, http.StatusBadRequest, 1092, "invalid argument for update") })
 	default:
 		s.fail(w, http.StatusNotFound, 258, "no such resource")
 	}
@@ -304,6 +362,11 @@ func (s *Server) systemfile(w http.ResponseWriter, body []byte) {
 		return
 	}
 	s.mu.Lock()
+	if _, exists := s.files[in.Systemfile.Filename]; exists {
+		s.mu.Unlock()
+		s.fail(w, http.StatusConflict, 273, "resource already exists")
+		return
+	}
 	s.files[in.Systemfile.Filename] = content
 	s.mu.Unlock()
 	w.WriteHeader(http.StatusCreated)
@@ -324,6 +387,10 @@ func (s *Server) sslcertkey(w http.ResponseWriter, body []byte) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, exists := s.bindings[in.Sslcertkey.Certkey]; !exists {
+		s.fail(w, http.StatusNotFound, 258, "no such resource")
+		return
+	}
 	if key, device := s.deviceKeys[in.Sslcertkey.Key]; device {
 		// The appliance refuses a certificate whose public key is not the
 		// key file's.
@@ -368,14 +435,18 @@ func (s *Server) createKey(w http.ResponseWriter, body []byte) {
 func (s *Server) createCertReq(w http.ResponseWriter, body []byte) {
 	var in struct {
 		Sslcertreq struct {
-			Reqfile        string `json:"reqfile"`
-			Keyfile        string `json:"keyfile"`
-			Commonname     string `json:"commonname"`
-			Subjectaltname string `json:"subjectaltname"`
+			Reqfile          string `json:"reqfile"`
+			Keyfile          string `json:"keyfile"`
+			Countryname      string `json:"countryname"`
+			Statename        string `json:"statename"`
+			Organizationname string `json:"organizationname"`
+			Commonname       string `json:"commonname"`
+			Subjectaltname   string `json:"subjectaltname"`
 		} `json:"sslcertreq"`
 	}
-	if err := json.Unmarshal(body, &in); err != nil || in.Sslcertreq.Reqfile == "" || in.Sslcertreq.Keyfile == "" {
-		s.fail(w, http.StatusBadRequest, 1096, "reqfile and keyfile are required")
+	if err := json.Unmarshal(body, &in); err != nil || in.Sslcertreq.Reqfile == "" || in.Sslcertreq.Keyfile == "" ||
+		len(in.Sslcertreq.Countryname) != 2 || in.Sslcertreq.Statename == "" || in.Sslcertreq.Organizationname == "" {
+		s.fail(w, http.StatusBadRequest, 1096, "reqfile, keyfile, countryname, statename and organizationname are required")
 		return
 	}
 	tmpl := crypto.CertificateRequestTemplate{CommonName: in.Sslcertreq.Commonname}
@@ -438,4 +509,122 @@ func (s *Server) fail(w http.ResponseWriter, status, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"errorcode": code, "message": msg, "severity": "ERROR"})
+}
+
+// addCertkey adds a certkey for a certificate file, once per certificate.
+func (s *Server) addCertkey(w http.ResponseWriter, body []byte) {
+	var in struct {
+		Sslcertkey struct {
+			Certkey string `json:"certkey"`
+			Cert    string `json:"cert"`
+		} `json:"sslcertkey"`
+	}
+	if err := json.Unmarshal(body, &in); err != nil || in.Sslcertkey.Certkey == "" || len(in.Sslcertkey.Certkey) > 31 {
+		s.fail(w, http.StatusBadRequest, 1096, "certkey and cert are required")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	info, err := certinfo.Inspect(s.files[in.Sslcertkey.Cert])
+	if err != nil {
+		s.fail(w, http.StatusBadRequest, 1540, "certificate file not found")
+		return
+	}
+	for name, b := range s.bindings {
+		other, err := certinfo.Inspect(s.files[b.Cert])
+		if name == in.Sslcertkey.Certkey || (err == nil && other.SHA256Fingerprint == info.SHA256Fingerprint) {
+			s.fail(w, http.StatusConflict, 273, "resource already exists")
+			return
+		}
+	}
+	s.bindings[in.Sslcertkey.Certkey] = Binding{Cert: in.Sslcertkey.Cert}
+	s.ok(w)
+}
+
+// link joins a certkey to the certkey of its issuer, or takes the link away.
+func (s *Server) link(w http.ResponseWriter, body []byte, join bool) {
+	var in struct {
+		Sslcertkey struct {
+			Certkey string `json:"certkey"`
+			Link    string `json:"linkcertkeyname"`
+		} `json:"sslcertkey"`
+	}
+	_ = json.Unmarshal(body, &in)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	from, exists := s.bindings[in.Sslcertkey.Certkey]
+	if !exists {
+		s.fail(w, http.StatusNotFound, 258, "no such resource")
+		return
+	}
+	if !join {
+		if s.links[in.Sslcertkey.Certkey] == "" {
+			s.fail(w, http.StatusBadRequest, 1800, "the certkey is not linked")
+			return
+		}
+		delete(s.links, in.Sslcertkey.Certkey)
+		s.ok(w)
+		return
+	}
+	to, exists := s.bindings[in.Sslcertkey.Link]
+	if !exists || s.links[in.Sslcertkey.Certkey] != "" {
+		s.fail(w, http.StatusBadRequest, 1800, "no such issuer, or the certkey is linked already")
+		return
+	}
+	leaf, leafErr := certinfo.Inspect(s.files[from.Cert])
+	issuer, issuerErr := certinfo.Inspect(s.files[to.Cert])
+	if leafErr == nil && issuerErr == nil && leaf.Issuer != issuer.Subject {
+		s.fail(w, http.StatusBadRequest, 1800, "the certificate was not issued by that certificate")
+		return
+	}
+	s.links[in.Sslcertkey.Certkey] = in.Sslcertkey.Link
+	s.ok(w)
+}
+
+func (s *Server) listCertkeys(w http.ResponseWriter, only string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []map[string]string
+	for name, b := range s.bindings {
+		// A certkey with no files yet is shown when it is asked for, and is not
+		// in the list.
+		if (only != "" && name != only) || (only == "" && b.Cert == "") {
+			continue
+		}
+		entry := map[string]string{"certkey": name, "cert": b.Cert, "key": b.Key, "linkcertkeyname": s.links[name]}
+		// The NITRO sslcertkey resource returns fipskey and hsmkey.
+		if held := s.hardware[name]; held[0] != "" {
+			entry["fipskey"] = held[0]
+		} else if held[1] != "" {
+			entry["hsmkey"] = held[1]
+		}
+		if info, err := certinfo.Inspect(s.files[b.Cert]); err == nil {
+			entry["serial"] = strings.ToUpper(info.SerialNumber)
+		}
+		out = append(out, entry)
+	}
+	if only != "" && len(out) == 0 {
+		s.fail(w, http.StatusNotFound, 258, "no such resource")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"errorcode": 0, "message": "Done", "sslcertkey": out})
+}
+
+func (s *Server) deleteCertkey(w http.ResponseWriter, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, to := range s.links {
+		if to == name {
+			s.fail(w, http.StatusConflict, 1540, "the certkey is linked")
+			return
+		}
+	}
+	if _, exists := s.bindings[name]; !exists {
+		s.fail(w, http.StatusNotFound, 258, "no such resource")
+		return
+	}
+	delete(s.bindings, name)
+	delete(s.links, name)
+	s.ok(w)
 }

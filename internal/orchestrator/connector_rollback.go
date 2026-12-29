@@ -77,6 +77,9 @@ type ConnectorRollbackRequest struct {
 	// RequiredAgentRole is derived here and recorded in the request transcript;
 	// callers cannot relocate the operation by choosing it.
 	RequiredAgentRole string `json:"required_agent_role,omitempty"`
+	// NeedsApplianceHSM is set on the queued command of a destination whose
+	// keys are made in an HSM: only an agent with that code may claim it.
+	NeedsApplianceHSM bool `json:"needs_appliance_hsm,omitempty"`
 }
 
 // ConnectorRollbackQueued describes the queued job.
@@ -193,7 +196,9 @@ func (o *Orchestrator) requestConnectorRollback(ctx context.Context, tenantID st
 	default:
 		return ConnectorRollbackQueued{}, connector.ErrRollbackUnsupported
 	}
-	if connector.ApplianceKeyFamily(req.Connector) {
+	// Where the keys are made in an HSM, the earlier one is named by the record
+	// of that feature when a relay takes the job.
+	if connector.ApplianceKeyFamily(req.Connector) && !connector.KeysInHSM(req.TargetConfig) {
 		object, err := o.applianceKeyObjectFor(ctx, tenantID, req.TargetID, req.PredecessorFingerprint)
 		if err != nil {
 			return ConnectorRollbackQueued{}, err
@@ -218,6 +223,9 @@ func (o *Orchestrator) requestConnectorRollback(ctx context.Context, tenantID st
 	// credential against, not to the closed-shape request event.
 	eventRequest := req
 	eventRequest.TargetRevision = ""
+	// The name of the appliance's key object belongs to the command for the
+	// relay; the recorded request's shape does not hold it.
+	eventRequest.PredecessorKeyObject = ""
 	payload, err := json.Marshal(eventRequest)
 	if err != nil {
 		return ConnectorRollbackQueued{}, err
@@ -225,6 +233,7 @@ func (o *Orchestrator) requestConnectorRollback(ctx context.Context, tenantID st
 	command := req
 	command.Reason = ""
 	command.RequestedBy = ""
+	command.NeedsApplianceHSM = command.Connector == "f5" && connector.KeysInHSM(command.TargetConfig)
 	commandPayload, err := json.Marshal(command)
 	if err != nil {
 		return ConnectorRollbackQueued{}, err

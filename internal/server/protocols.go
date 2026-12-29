@@ -24,6 +24,7 @@ import (
 	"trstctl.com/trstctl/internal/crypto/certinfo"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/custody"
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/profile"
@@ -34,10 +35,12 @@ import (
 	"trstctl.com/trstctl/internal/tenantseal"
 )
 
-// protocolLeafTTL is the platform ceiling for the lifetime selected by the served
-// issuance adapters (ACME/EST/SCEP/CMP). The bound certificate profile may shorten
-// it further. The signer separately clamps expiry to the issuing CA's lifetime.
-const protocolLeafTTL = 30 * 24 * time.Hour
+// protocolLeafTTL is the lifetime of a certificate the served issuance adapters
+// (ACME/EST/SCEP/CMP) sign when neither the client nor the bound certificate profile
+// names one, and the longest a client may name under a profile with no maximum and
+// no default. The profile's default_validity and max_validity move both limits. The
+// signer separately clamps expiry to the issuing CA's lifetime.
+const protocolLeafTTL = profile.DefaultLifetime
 
 // protocolIssuer is the single seam every served HTTP/gRPC issuance protocol
 // (ACME, EST, SCEP, CMP, SPIFFE, SSH) mints through. It is the EXC-WIRE-02 wire-in
@@ -199,15 +202,17 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 		// shared/blank tenant. Fail closed.
 		return nil, nil, errors.New("server: protocol issuance requires a tenant (AN-1)")
 	}
-	if ttl <= 0 || ttl > protocolLeafTTL {
-		ttl = protocolLeafTTL
-	}
+	// Zero means the client named no lifetime; the bound profile decides it.
+	ttl = max(ttl, 0)
 	if idempotencyKey == "" {
 		// Derive a deterministic key from the CSR so a retried enrollment without an
 		// explicit key still dedupes (AN-5). The fingerprint is over the request bytes.
 		idempotencyKey = protocolName + ":" + fingerprintOf(csrDER)
 	}
 	idemKey := "protocol-issue:" + idempotencyKey
+	if previous := renewedLeaf(ctx, tenantID, protocolName, csrDER); previous != nil {
+		ctx = context.WithValue(ctx, previousLeafKey{}, previous)
+	}
 	route, err := p.profileRoute(ctx, tenantID, selectedProfile)
 	if err != nil {
 		return nil, nil, err
@@ -263,7 +268,7 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 		// PKIGOV-002 served profile gate: validate before signing, fail closed, and
 		// record the decision (AN-2). An unbound mount still applies the
 		// tenant's sole active certificate profile.
-		leafProfile, selectedTTL, err := p.enforceRoutedProfile(ctx, tenantID, protocolName, selectedProfile, csrInfo, dnsNames, ttl, &route)
+		leafProfile, selectedTTL, applied, err := p.enforceRoutedProfileUse(ctx, tenantID, protocolName, selectedProfile, csrInfo, dnsNames, ttl, &route)
 		if err != nil {
 			return nil, err
 		}
@@ -282,9 +287,9 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 		if err := refuseCompromisedCSRKey(ctx, p.store, tenantID, csrDER); err != nil {
 			return nil, err
 		}
-		// Sign through the signer (AN-3/AN-4). Proprietary CSR formats are recognized
-		// only by the licensed attach seam; core sees a boolean and never imports the
-		// proprietary implementation.
+		// Sign through the signer (AN-3/AN-4). Post-quantum CSR formats are recognized
+		// only through the attach seam; the server sees a boolean and does not import
+		// the implementation.
 		var certDER []byte
 		if route.managed != "" {
 			leaf, _, err := p.hierarchy.signLeafForExactAuthority(ctx, tenantID, issuerID, csrDER, selectedTTL, leafProfile, origin, exactAuthorityLeafOptions{})
@@ -329,11 +334,17 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 		// projection, so a protocol-issued cert is visible, auditable, and survives a
 		// read-model rebuild. Bound to the tenant (AN-1).
 		nb, na := info.NotBefore, info.NotAfter
-		if _, err := p.orch.RecordCertificate(ctx, tenantID, store.Certificate{
+		recordCtx := ctx
+		if previous, ok := ctx.Value(acmeRenewsLeafKey{}).([]byte); ok {
+			recordCtx = withDeviceRenewal(ctx, tenantID, protocolName, issuerID, previous, csrDER)
+		}
+		record := store.Certificate{
 			CAID: issuerID, Subject: info.Subject, SANs: sansOf(info), Issuer: info.Issuer,
 			Serial: info.SerialNumber, Fingerprint: info.SHA256Fingerprint,
 			KeyAlgorithm: info.KeyAlgorithm, NotBefore: &nb, NotAfter: &na,
 			Source: "protocol:" + protocolName, CertificateDER: append([]byte(nil), certDER...),
+			OwnerID:                optionalOwner(applied.DefaultOwnerID),
+			IssuanceProfile:        applied.Name,
 			IssuanceIdempotencyKey: idemKey, IssuanceRequestBinding: requestBinding,
 			// The enrollment adapter knows whether it received a client CSR.
 			// That establishes neither storage nor exportability nor an actor.
@@ -341,7 +352,13 @@ func (p *protocolIssuer) issueProtocolLeafChainForProfile(ctx context.Context, t
 			// A244-L4: the enrollment path that issued it, which stays when a
 			// later observation changes the source.
 			EnrollmentProtocol: protocolName,
-		}); err != nil {
+		}
+		if fromPKIEngine(ctx) {
+			// The secret store's engine is a way to ask over the API, not an
+			// enrollment protocol, and its certificates are listed as issued, as before.
+			record.Source, record.EnrollmentProtocol = "issued", ""
+		}
+		if err := p.recordEnrollmentCertificate(recordCtx, tenantID, csrDER, record); err != nil {
 			return nil, err
 		}
 		// Emit a protocol-specific issuance event so the served protocol path is
@@ -406,6 +423,7 @@ func (p *protocolIssuer) issueUpstream(ctx context.Context, tenantID, protocolNa
 	issued, err := registry.IssueExternalCA(ctx, tenantID, upstream, idemKey, crypto.SHA256Hex(binding), api.ExternalCAIssueRequest{
 		CSRDER: append([]byte(nil), csrDER...), DNSNames: append([]string(nil), dnsNames...), TTLSeconds: int64(ttl / time.Second),
 		ProfileName: selectedProfile, KeyOrigin: string(origin), Protocol: protocolName,
+		RenewsLeafDER: renewedLeaf(ctx, tenantID, protocolName, csrDER),
 	})
 	if err != nil {
 		return nil, nil, err
@@ -420,7 +438,7 @@ func (p *protocolIssuer) issueUpstream(ctx context.Context, tenantID, protocolNa
 
 // inspectCSR is the one served parser decision for every enrollment protocol.
 // Core verifies algorithms it implements first. Only when that fails may the
-// tagged licensed parser claim and verify the request; unrecognized requests
+// attached parser claim and verify the request; unrecognized requests
 // retain the original core failure.
 func (p *protocolIssuer) inspectCSR(csrDER []byte) (crypto.CSRInfo, bool, error) {
 	info, coreErr := crypto.InspectCSR(csrDER)
@@ -573,6 +591,20 @@ func (p *protocolIssuer) enforceProfile(ctx context.Context, tenantID, protocolN
 }
 
 func (p *protocolIssuer) enforceRoutedProfile(ctx context.Context, tenantID, protocolName, selectedProfile string, csrInfo crypto.CSRInfo, dnsNames []string, ttl time.Duration, expected *enrollmentRoute) (crypto.LeafProfile, time.Duration, error) {
+	leaf, ttl, _, err := p.enforceRoutedProfileUse(ctx, tenantID, protocolName, selectedProfile, csrInfo, dnsNames, ttl, expected)
+	return leaf, ttl, err
+}
+
+// appliedProfile is what a certificate records of the profile that admitted it.
+type appliedProfile struct {
+	// Name is the profile's name, empty when no profile applied.
+	Name string
+	// DefaultOwnerID is the team the profile names as owner of what it issues, or empty.
+	DefaultOwnerID string
+}
+
+// enforceRoutedProfileUse is enforceRoutedProfile that also returns the profile that applied.
+func (p *protocolIssuer) enforceRoutedProfileUse(ctx context.Context, tenantID, protocolName, selectedProfile string, csrInfo crypto.CSRInfo, dnsNames []string, ttl time.Duration, expected *enrollmentRoute) (crypto.LeafProfile, time.Duration, appliedProfile, error) {
 	var rec store.ProfileRecord
 	var err error
 	if selectedProfile == "" {
@@ -581,10 +613,10 @@ func (p *protocolIssuer) enforceRoutedProfile(ctx context.Context, tenantID, pro
 			if errors.Is(err, errProtocolProfileBinding) {
 				p.auditProfileDecision(ctx, tenantID, protocolName, rec.Name, rec.Version, "deny", err.Error())
 			}
-			return crypto.LeafProfile{}, 0, err
+			return crypto.LeafProfile{}, 0, appliedProfile{}, err
 		}
 		if rec.Name == "" {
-			return tenantBoundPlatformRevocationProfile(p.leafProfile, tenantID), ttl, nil
+			return tenantBoundPlatformRevocationProfile(p.leafProfile, tenantID), profile.CertificateProfile{}.LifetimeFor(ttl).Effective, appliedProfile{}, nil
 		}
 		selectedProfile = rec.Name
 	} else {
@@ -594,69 +626,67 @@ func (p *protocolIssuer) enforceRoutedProfile(ctx context.Context, tenantID, pro
 		if store.IsNotFound(err) {
 			msg := fmt.Sprintf("served profile %q not found", selectedProfile)
 			p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, 0, "deny", msg)
-			return crypto.LeafProfile{}, 0, fmt.Errorf("server: %s (fail closed)", msg)
+			return crypto.LeafProfile{}, 0, appliedProfile{}, fmt.Errorf("server: %s (fail closed)", msg)
 		}
-		return crypto.LeafProfile{}, 0, err
+		return crypto.LeafProfile{}, 0, appliedProfile{}, err
 	}
 	var prof profile.CertificateProfile
 	if err := json.Unmarshal(rec.Spec, &prof); err != nil {
-		return crypto.LeafProfile{}, 0, fmt.Errorf("server: decode profile %q: %w", selectedProfile, err)
+		return crypto.LeafProfile{}, 0, appliedProfile{}, fmt.Errorf("server: decode profile %q: %w", selectedProfile, err)
 	}
 	actual, err := enrollmentRouteFor(prof)
 	if err != nil {
-		return crypto.LeafProfile{}, 0, err
+		return crypto.LeafProfile{}, 0, appliedProfile{}, err
 	}
 	if expected != nil && actual != *expected {
 		p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", "issuer changed")
-		return crypto.LeafProfile{}, 0, errors.New("server: certificate profile issuer changed before signing")
+		return crypto.LeafProfile{}, 0, appliedProfile{}, errors.New("server: certificate profile issuer changed before signing")
 	}
-	if actual.managed != "" && prof.RequiresApproval {
-		p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", "exact approval intent required")
-		return crypto.LeafProfile{}, 0, errors.New("server: managed enrollment requires an exact approval intent")
-	}
-	// EST has no exact approval intent to consume. Recheck the profile version
-	// used for signing so an approval requirement activated after admission
-	// still stops issuance.
-	if protocolName == "est" && prof.RequiresApproval {
-		p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", "exact approval intent required")
-		return crypto.LeafProfile{}, 0, errors.New("server: EST profile requires an exact approval intent")
+	// No enrollment adapter carries an approval bound to the exact request.
+	// Check the profile version used for signing on every issuer route, even
+	// when the profile changed after the device or account authenticated.
+	// A rule that protects a name asks here too, whichever rule this request goes under.
+	if !approvedPKIRule(ctx, rec.Name, rec.Version) {
+		asked := protocolAskedNames(csrInfo)
+		asked.Add(dnsNames...)
+		verdict, err := p.nameVerdict(ctx, tenantID, rec.Name, asked)
+		if err != nil {
+			return crypto.LeafProfile{}, 0, appliedProfile{}, err
+		}
+		if verdict.RequiresApproval(prof.RequiresApproval) {
+			p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", "exact approval intent required")
+			if verdict.Rule == "" {
+				return crypto.LeafProfile{}, 0, appliedProfile{}, profile.ErrApprovalRequired
+			}
+			return crypto.LeafProfile{}, 0, appliedProfile{}, &profile.NameProtectedError{Verdict: verdict, By: protocolRequester(ctx)}
+		}
 	}
 	prof.Name, prof.Version = rec.Name, rec.Version
-	if maximum := time.Duration(prof.MaxValidity); maximum > 0 && ttl > maximum {
-		ttl = maximum
-	}
-	requestedEKUs := intendedProfileEKUs(csrInfo.RequestedEKUs, prof.AllowedEKUs)
-	preq := profile.Request{
-		KeyAlgorithm:   csrInfo.KeyAlgorithm,
-		KeyBits:        csrInfo.KeyBits,
-		RequestedEKUs:  requestedEKUs,
-		DeploymentEKUs: p.leafProfile.AllowedExtKeyUsage,
+	lifetime := prof.LifetimeFor(ttl)
+	ttl = lifetime.Effective
+	preq := prof.RequestFromCSR(csrInfo, dnsNames, profile.RequestContext{
+		Protocol: protocolName, TTL: ttl, DeploymentEKUs: p.leafProfile.AllowedExtKeyUsage,
 		// Without an upstream external CA the platform issuing CA signs.
-		PlatformCA:     actual == (enrollmentRoute{}),
-		TTL:            ttl,
-		DNSNames:       profileDNSNames(csrInfo, dnsNames),
-		IPAddresses:    csrInfo.IPAddresses,
-		EmailAddresses: csrInfo.EmailAddresses,
-		URIs:           csrInfo.URIs,
-		Protocol:       protocolName,
-	}
+		PlatformCA: actual == (enrollmentRoute{}),
+	})
+	requestedEKUs := preq.RequestedEKUs
 	if len(prof.AllowedDNSSuffixes) > 0 {
 		// C0461: the profile's suffix match is not a syntax check. A DNS identity
 		// under a suffix-constrained profile must be a plain hostname.
 		for _, name := range preq.DNSNames {
 			if !hostnameSyntaxOK(name) {
-				verr := fmt.Errorf("server: DNS name %q is not a valid hostname", name)
+				verr := profile.RefusedNames(fmt.Errorf("server: DNS name %q is not a valid hostname", name))
 				p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", verr.Error())
-				return crypto.LeafProfile{}, 0, verr
+				return crypto.LeafProfile{}, 0, appliedProfile{}, verr
 			}
 		}
 	}
 	if verr := prof.Validate(preq); verr != nil {
 		p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "deny", verr.Error())
-		return crypto.LeafProfile{}, 0, verr
+		return crypto.LeafProfile{}, 0, appliedProfile{}, verr
 	}
-	p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "allow", "")
-	return tenantBoundPlatformRevocationProfile(leafProfileForCertificateProfile(p.leafProfile, prof, requestedEKUs), tenantID), ttl, nil
+	p.auditProfileDecision(ctx, tenantID, protocolName, selectedProfile, rec.Version, "allow", lifetime.Reason)
+	return tenantBoundPlatformRevocationProfile(leafProfileForCertificateProfile(p.leafProfile, prof, requestedEKUs), tenantID), ttl, appliedProfile{Name: rec.Name, DefaultOwnerID: prof.DefaultOwnerID}, nil
 }
 
 // hostnameSyntaxOK reports whether name is a dot-separated sequence of LDH labels
@@ -710,6 +740,12 @@ func (a protocolCAAdapter) Issue(ctx context.Context, req ca.IssueRequest) (ca.C
 	selectedProfile := a.issuer.defaultProfile
 	if strings.TrimSpace(req.ProfileName) != "" {
 		selectedProfile = strings.TrimSpace(req.ProfileName)
+	}
+	if len(req.RenewsLeafDER) > 0 {
+		ctx = context.WithValue(ctx, acmeRenewsLeafKey{}, req.RenewsLeafDER)
+	}
+	if req.Requester != "" {
+		ctx = context.WithValue(ctx, protocolRequesterKey{}, req.Requester)
 	}
 	leafDER, upstreamChain, err := a.issuer.issueProtocolLeafChainWithOriginProfile(ctx, tenant, "acme", issuanceKey, req.CSR, req.TTL, custody.OriginRequester, selectedProfile)
 	if err != nil {
@@ -791,7 +827,9 @@ func (e enrollerAdapter) Enroll(ctx context.Context, csrDER []byte, profileName,
 	}
 	// This adapter receives the client CSR for simple enrollment. EST server
 	// key generation has a separate interface and does not take this path.
-	return e.issuer.issueProtocolLeafWithOriginProfile(ctx, tenant, protocol, idempotencyKey, csrDER, protocolLeafTTL, custody.OriginRequester, selectedProfile)
+	return inRenewalSlot(ctx, e.issuer.idem, tenant, func(ctx context.Context) ([]byte, error) {
+		return e.issuer.issueProtocolLeafWithOriginProfile(ctx, tenant, protocol, idempotencyKey, csrDER, 0, custody.OriginRequester, selectedProfile)
+	})
 }
 
 // servedEnrollAuth is the EST §3.2.3 HTTP authenticator for the served EST endpoint:
@@ -807,6 +845,8 @@ type servedEnrollAuth struct {
 	store              *store.Store
 	tenantID           string
 	perm               authz.Permission
+	// authority is what a token may do now: no more than its person may.
+	authority func(context.Context, store.APITokenRecord) (authz.Principal, error)
 }
 
 // requiredPermission returns the authority this endpoint demands, defaulting to
@@ -853,7 +893,7 @@ func (a servedEnrollAuth) Authenticate(r *http.Request) est.AuthenticationResult
 		return servedESTBearerDenial(http.StatusUnauthorized, "invalid_token")
 	}
 	// AN-1: the token's tenant must match the endpoint's tenant, then AN-5/S8.1
-	// authz requires enrollment authority. A valid token without certs:request is
+	// authz requires enrollment authority. A valid token without certs:issue is
 	// authenticated but not authorized to mint via EST.
 	if a.tenantID != "" && rec.TenantID != a.tenantID {
 		return servedESTBearerDenial(http.StatusUnauthorized, "invalid_token")
@@ -862,12 +902,16 @@ func (a servedEnrollAuth) Authenticate(r *http.Request) est.AuthenticationResult
 	if tenantID == "" {
 		tenantID = rec.TenantID
 	}
-	principal := auth.APIToken{TenantID: rec.TenantID, Subject: rec.Subject, Scopes: rec.Scopes}.Principal()
+	var principal authz.Principal
 	if _, isRun := orchestrator.BundleRunPrincipal(rec.Subject); isRun {
 		principal, err = api.BundleRunTokenPrincipal(r.Context(), a.store, rec, time.Now())
-		if err != nil {
-			return servedESTBearerDenial(http.StatusUnauthorized, "invalid_token")
-		}
+	} else if a.authority != nil {
+		principal, err = a.authority(r.Context(), rec)
+	} else {
+		err = errors.New("server: token authority is unavailable")
+	}
+	if err != nil {
+		return servedESTBearerDenial(http.StatusUnauthorized, "invalid_token")
 	}
 	if !principal.Can(a.requiredPermission(), authz.Scope{TenantID: tenantID}) {
 		return servedESTBearerDenial(http.StatusForbidden, "insufficient_scope")
@@ -877,7 +921,7 @@ func (a servedEnrollAuth) Authenticate(r *http.Request) est.AuthenticationResult
 		if errors.Is(err, tenancy.ErrServiceUnavailable) {
 			code = http.StatusForbidden
 		}
-		return est.AuthenticationResult{StatusCode: code}
+		return est.AuthenticationResult{StatusCode: code, DenialCause: enrollmentdiag.CauseUnknown}
 	}
 	return est.AuthenticationResult{Allowed: true, Principal: principal}
 }
@@ -915,7 +959,14 @@ func servedESTBearerDenial(status int, code string) est.AuthenticationResult {
 		challenge += `, error="` + code + `"`
 	}
 	challenge += `, scope="certs:issue"`
-	return est.AuthenticationResult{StatusCode: status, Challenge: challenge}
+	cause := enrollmentdiag.CauseESTKeyRejected
+	switch code {
+	case "":
+		cause = enrollmentdiag.CauseESTKeyRequired
+	case "insufficient_scope":
+		cause = enrollmentdiag.CauseESTScopeDenied
+	}
+	return est.AuthenticationResult{StatusCode: status, Challenge: challenge, DenialCause: cause}
 }
 
 // auditIssued emits the served protocol issuance as an AN-2 event so a

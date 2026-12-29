@@ -26,12 +26,24 @@ type PostureResource struct {
 	// records that exact UID. It is never inferred from a shared DNS name.
 	ParentUID  string
 	ParentName string
+
+	// revision and created order the requests of one Certificate. They are not reported.
+	revision int64
+	created  string
+	// recheck is how long until the controller must look at this object again without a change to it.
+	recheck time.Duration
 }
+
+// FailureTooMany is the failure code of a section that lists only part of its objects.
+const FailureTooMany = "too_many"
 
 type PostureSection struct {
 	Complete    bool
 	FailureCode string
 	Resources   []PostureResource
+	// Total is how many objects the section holds when FailureCode is too_many and
+	// Resources lists only part of them.
+	Total int
 }
 
 type ControllerPostureReport struct {
@@ -40,6 +52,7 @@ type ControllerPostureReport struct {
 	ReconcileIntervalSeconds int
 	CertificateSigning       PostureSection
 	CertificateRequests      PostureSection
+	NativeCertificates       PostureSection
 	TrustBundles             PostureSection
 }
 
@@ -66,10 +79,15 @@ func (r IssuerReconcileResult) PostureReport(clusterID string, reconcileEvery ti
 	if !r.CertificateRequestComplete && requestFailure == "" {
 		requestFailure = "not_reconciled"
 	}
+	nativeFailure := r.NativeCertificateFailureCode
+	if !r.NativeCertificateComplete && nativeFailure == "" {
+		nativeFailure = "not_reconciled"
+	}
 	return ControllerPostureReport{
 		ReportID: uuid.NewString(), ClusterID: clusterID, ReconcileIntervalSeconds: seconds,
 		CertificateSigning:  PostureSection{Complete: r.KubernetesCSRComplete, FailureCode: csrFailure, Resources: r.KubernetesCSRPosture},
 		CertificateRequests: PostureSection{Complete: r.CertificateRequestComplete, FailureCode: requestFailure, Resources: r.CertificateRequestPosture},
+		NativeCertificates:  PostureSection{Complete: r.NativeCertificateComplete, FailureCode: nativeFailure, Resources: r.NativeCertificatePosture},
 		TrustBundles:        PostureSection{Complete: r.TrustBundleComplete, FailureCode: bundleFailure, Resources: r.TrustBundlePosture},
 	}
 }

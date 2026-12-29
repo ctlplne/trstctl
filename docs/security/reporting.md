@@ -37,6 +37,7 @@ already-compromised host or administrator are normally outside the primary threa
 boundary, but report them when the practical impact is material. The running build's
 [Current limitations](../limitations.md) remains the authority for what is served.
 
-trstctl is pre-1.0. Security fixes target the latest `main`; no long-term-support
-branches are promised yet. [Vulnerability management](vulnerability-management.md)
+trstctl is pre-1.0. Security fixes land on `main` and reach you in the newest release
+(see [supported releases](../supported-releases.md)); no long-term-support branches
+are promised. [Vulnerability management](vulnerability-management.md)
 defines triage, patch targets, advisories, and retest evidence.

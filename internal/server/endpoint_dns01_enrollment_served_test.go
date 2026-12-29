@@ -52,7 +52,7 @@ func TestEndpointDNS01EnrollmentSurvivesDurableReviewAndRechecksConsent(t *testi
 	}
 	owner := request(http.MethodPost, "/api/v1/owners", "dns01-owner", map[string]any{"kind": "workload", "name": "DNS-01 enrollment owner"}, http.StatusCreated)
 	target := request(http.MethodPost, "/api/v1/connectors/targets", "dns01-target", map[string]any{
-		"name": "dns01-enrollment", "connector": "aws-acm", "enabled": true,
+		"name": "arn:aws:acm:us-east-1:123456789012:certificate/dns01-enrollment", "connector": "aws-acm", "enabled": true,
 		"config": map[string]any{"region": "us-east-1", "access_key_id": "AKIDTESTONLY", "secret_access_key_ref": "secret://connectors/dns01-test"},
 	}, http.StatusCreated)
 	dns := map[string]any{"name": "DNS-01 enrollment zone", "provider": "webhook", "zone": "dns01-enrollment.test", "config": map[string]any{"endpoint": "http://127.0.0.1:8056"}, "allowed_methods": []string{"dns-01"}, "allow_upstream_dv": true,
@@ -76,7 +76,7 @@ func TestEndpointDNS01EnrollmentSurvivesDurableReviewAndRechecksConsent(t *testi
 	// Use a distinct destination: the first identity already owns its target,
 	// and the endpoint ownership guard must not mask the consent check.
 	secondTarget := request(http.MethodPost, "/api/v1/connectors/targets", "dns01-target-second", map[string]any{
-		"name": "dns01-enrollment-second", "connector": "aws-acm", "enabled": true,
+		"name": "arn:aws:acm:us-east-1:123456789012:certificate/dns01-enrollment-second", "connector": "aws-acm", "enabled": true,
 		"config": map[string]any{"region": "us-east-1", "access_key_id": "AKIDTESTONLY", "secret_access_key_ref": "secret://connectors/dns01-test"},
 	}, http.StatusCreated)
 	body["target_id"] = text(secondTarget["id"])

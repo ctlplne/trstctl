@@ -71,12 +71,14 @@ type TenantReportReader interface {
 type ProviderTenantServices interface {
 	TenantBaselineService
 	TenantReportReader
+	ProviderWorkService
+	ProviderInvitationService
 }
 
 var (
 	// ErrReportSignerUnavailable: no licensed governance signer is attached,
 	// so no scheduled report is signed and there is no key to pin.
-	ErrReportSignerUnavailable = errors.New("compliance: the licensed, isolated governance report signer is not attached")
+	ErrReportSignerUnavailable = errors.New("compliance: scheduled reports need an Enterprise license")
 	// ErrReportRunNotFound: the tenant has no completed customer assurance
 	// report run with that ID.
 	ErrReportRunNotFound = errors.New("compliance: no completed customer assurance report run has that id")
@@ -138,6 +140,9 @@ func (a *API) customerAssuranceReport(ctx context.Context, tenantID string, now,
 	if a.assurance == nil {
 		in.RecordsNote = "Credential assurance records are not available on this deployment, so changed credentials are not classified by how they were verified."
 	} else if in.Records, in.RecordsTruncated, err = a.assurance.Recent(ctx, tenantID, from, through); err != nil {
+		return assurance.CustomerReport{}, err
+	}
+	if err := a.addIncidentEvidence(ctx, &in, tenantID); err != nil {
 		return assurance.CustomerReport{}, err
 	}
 	return assurance.BuildCustomerReport(in)
@@ -234,13 +239,17 @@ func (a *API) previousScheduledReport(ctx context.Context, tenantID, scheduleID,
 	return envelope.Manifest.Payload, newest.ID, ""
 }
 
-// ReportSigningKey is the governance key scheduled reports are signed with.
-func (a *API) ReportSigningKey() (ReportSigningKey, error) {
+func (a *API) reportSigningPublicKeyDER() []byte {
 	signer, ok := a.complianceEvidence.(ComplianceScheduledSigner)
 	if !ok {
-		return ReportSigningKey{}, ErrReportSignerUnavailable
+		return nil
 	}
-	der := signer.ScheduledVerificationKeyDER()
+	return signer.ScheduledVerificationKeyDER()
+}
+
+// ReportSigningKey is the governance key scheduled reports are signed with.
+func (a *API) ReportSigningKey() (ReportSigningKey, error) {
+	der := a.reportSigningPublicKeyDER()
 	if len(der) == 0 {
 		return ReportSigningKey{}, ErrReportSignerUnavailable
 	}
@@ -252,11 +261,50 @@ func (a *API) ReportSigningKey() (ReportSigningKey, error) {
 
 func (a *API) getReportSigningKey(w http.ResponseWriter, _ *http.Request) {
 	key, err := a.ReportSigningKey()
+	if errors.Is(err, ErrReportSignerUnavailable) {
+		err = errStatus(http.StatusServiceUnavailable, scheduledReportsNeedLicense)
+	}
 	if err != nil {
-		a.writeError(w, errStatusFrom(http.StatusServiceUnavailable, err))
+		a.writeError(w, err)
 		return
 	}
 	a.writeJSON(w, http.StatusOK, key)
+}
+
+// customerActionNames says in a customer's words what each recorded act was.
+var customerActionNames = map[string]string{
+	actDeclared: "An incident was opened", actClosed: "An incident was closed",
+	actCeremonyOpened: "Revoking a certificate authority was asked for", actCeremonyApproved: "Revoking a certificate authority was approved",
+	actCeremonyCancelled: "A request to revoke a certificate authority was withdrawn", actRevokedCA: "A certificate authority was revoked",
+	actStartApproved: "A move to another authority was approved", actStarted: "A move to another authority was started",
+	actStopped: "The move was stopped", actWentOn: "The move went on", actTookBack: "Services were put back on their earlier certificates",
+	actTookAllBack: "The move was taken back", actRevokedReplaced: "The replaced certificates were revoked",
+	actRemovedTrust: "Trust in the old authority was removed", actEnded: "The move was ended",
+	actRevokedCerts: "Certificates were revoked as compromised", actSecretMoved: "A leaked secret was moved into the secret store",
+	actEmergencyOpened: "Emergency access was opened", actEmergencyReviewed: "Emergency access was reviewed",
+	actEmergencyIssued: "An emergency certificate was issued", actEmergencyAsked: "An emergency certificate was asked for",
+	actEmergencyApproved: "An emergency certificate was approved", actEmergencyToRevoke: "Revoking an emergency certificate was asked for", actRevokedSSH: "An SSH certificate was revoked",
+	actDisabledSigning: "A code-signing key was switched off", actRevokedAgent: "An agent's certificate was revoked",
+}
+
+// addIncidentEvidence adds the period's exposure and decisions from the incident evidence,
+// without the names of people.
+func (a *API) addIncidentEvidence(ctx context.Context, in *assurance.CustomerInputs, tenantID string) error {
+	if a.log == nil {
+		return nil
+	}
+	report, err := a.buildEvidenceReport(ctx, tenantID, incidentResponseEvidenceReportType, in.From, in.Through)
+	if err != nil {
+		return err
+	}
+	for _, seen := range report.Exposure {
+		in.Exposure = append(in.Exposure, assurance.CustomerExposure{Site: seen.Site, Address: seen.Address, DeclaredAt: seen.DeclaredAt,
+			StoppedAt: seen.StoppedAt, ExposedSeconds: seen.ExposedSeconds})
+	}
+	for _, decision := range report.Decisions {
+		in.Actions = append(in.Actions, assurance.CustomerAction{At: decision.At, Action: customerActionNames[decision.Action]})
+	}
+	return nil
 }
 
 // CustomerAssuranceRuns lists the tenant's completed customer assurance
@@ -349,7 +397,8 @@ func customerAssuranceSchemas() map[string]*Schema {
 				"ownership_coverage_percent": count("Rounded down; absent with no active certificate."),
 				"unowned":                    {Type: "array", Items: ref("CustomerAssuranceCertificate"), Description: "Unowned certificates, soonest expiry first, at most 10."},
 				"crypto_assets":              count(""), "discovery_inventory_rows": count(""),
-			}, "active_certificates", "owned_certificates", "unowned", "crypto_assets", "discovery_inventory_rows"),
+				"crypto_assets_unknown_algorithm": count("Keys among crypto_assets whose algorithm could not be read."),
+			}, "active_certificates", "owned_certificates", "unowned", "crypto_assets", "crypto_assets_unknown_algorithm", "discovery_inventory_rows"),
 			"credentials": object(map[string]*Schema{
 				"expiring_within_days": count(""), "expiring": count(""),
 				"expiring_soonest": {Type: "array", Items: ref("CustomerAssuranceCertificate"), Description: "At most 10, soonest first."},
@@ -360,7 +409,11 @@ func customerAssuranceSchemas() map[string]*Schema {
 					"kind": {Type: "string", Enum: []string{"renewal", "delivery"}}, "id": uuid(), "subject": str(), "via": str(),
 					"status": str(), "reason": str(), "at": timestamp(),
 				}, "kind", "id", "subject", "status", "at"), Description: "At most 10, newest first."},
-			}, "expiring_within_days", "expiring", "expiring_soonest", "expired_active", "added", "renewed", "revoked", "failed_renewals", "failed_deliveries", "failures"),
+				"replaced": count("Certificates another one took over from in the period, renewals included."),
+				"replacements": {Type: "array", Items: object(map[string]*Schema{
+					"id": uuid(), "subject": str(), "site": str(), "from": str(), "to": str(), "at": timestamp(),
+				}, "id", "subject", "from", "at"), Description: "At most 10, newest first."},
+			}, "expiring_within_days", "expiring", "expiring_soonest", "expired_active", "added", "renewed", "revoked", "failed_renewals", "failed_deliveries", "failures", "replaced", "replacements"),
 			"verification": object(map[string]*Schema{
 				"verified_deliveries": count(""), "endpoint_observations": count("The latest observation per endpoint and vantage."),
 				"endpoints_matching": count(""), "endpoints_mismatched": count(""), "endpoints_unreachable": count(""),
@@ -372,6 +425,7 @@ func customerAssuranceSchemas() map[string]*Schema {
 				"note": str(),
 			}, "verified_deliveries", "endpoint_observations", "endpoints_matching", "endpoints_mismatched", "endpoints_unreachable", "endpoints_checked_in_period", "changed_credentials", "independently_verified", "recorded_only", "not_verified"),
 			"incidents": object(map[string]*Schema{
+				"compromised_certificates": count("Certificates revoked for compromise in the period."), "compromised_authorities": count("CA authorities revoked for compromise in the period."),
 				"in_period": count("Incident runs open or updated in the period."), "opened_in_period": count(""), "open": count(""),
 				"items": {Type: "array", Items: object(map[string]*Schema{
 					"kind": {Type: "string", Enum: []string{"credential_compromise", "issuer_compromise"}}, "id": uuid(),
@@ -379,6 +433,10 @@ func customerAssuranceSchemas() map[string]*Schema {
 					"evidence_format": str(), "evidence_sha256": str(),
 					"evidence": {Type: "string", Description: "The incident's evidence bundle when it is at most 64 KiB."},
 				}, "kind", "id", "status", "phase", "opened_at", "updated_at"), Description: "At most 10, newest first."},
+				"exposure": {Type: "array", Description: "Checked sites that presented a compromised certificate after it was declared.", Items: object(map[string]*Schema{
+					"site": str(), "address": str(), "declared_at": timestamp(), "stopped_at": timestamp(), "exposed_seconds": count("")}, "address", "declared_at", "exposed_seconds")},
+				"actions": {Type: "array", Description: "What was done in incidents, without the names of people.", Items: object(map[string]*Schema{
+					"at": timestamp(), "action": str()}, "at", "action")},
 			}, "in_period", "opened_in_period", "open", "items"),
 			"changes": object(map[string]*Schema{
 				"comparable": {Type: "boolean"}, "note": str(),

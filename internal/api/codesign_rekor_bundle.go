@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"trstctl.com/trstctl/internal/authz"
 )
 
 // A signature's transparency-log entry as a cosign bundle (P9-L2). trstctl
@@ -59,6 +61,10 @@ func (a *API) getCodeSigningRekorBundle(w http.ResponseWriter, r *http.Request) 
 		a.writeError(w, codeSigningDisabledProblem())
 		return
 	}
+	if err := a.refuseOthersSigningRecord(r, tenantID, operationID); err != nil {
+		a.writeError(w, err)
+		return
+	}
 	bundle, err := a.codeSigningRekorBundles(r.Context(), tenantID, operationID)
 	if errors.Is(err, ErrCodeSigningTransparencyNotRecorded) {
 		a.writeError(w, errStatusFrom(http.StatusNotFound, err))
@@ -69,4 +75,25 @@ func (a *API) getCodeSigningRekorBundle(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	a.writeJSON(w, http.StatusOK, bundle)
+}
+
+// refuseOthersSigningRecord keeps a token bound to keys to the records of its own
+// signatures, as the list of them does. Another's record answers like an unknown one.
+func (a *API) refuseOthersSigningRecord(r *http.Request, tenantID, operationID string) error {
+	principal, _ := r.Context().Value(principalCtxKey).(authz.Principal)
+	if principal.SigningKeys == nil {
+		return nil
+	}
+	if a.codeSigningIdentities != nil {
+		items, err := a.codeSigningIdentities(r.Context(), tenantID, "")
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			if item.OperationID == operationID && ownSigningRecord(principal, item) {
+				return nil
+			}
+		}
+	}
+	return errStatus(http.StatusNotFound, "no signature of yours has this operation id")
 }

@@ -50,6 +50,8 @@ type Rollback struct {
 	// the fingerprint; empty means the key was installed by a deploy under the
 	// fingerprint-derived name.
 	PredecessorKeyObject string
+	// SoftwareKeyAllowed is as in Deployment.
+	SoftwareKeyAllowed bool `json:",omitempty"`
 	// Reason is operator-facing context recorded with the transcript. It never
 	// reaches the appliance.
 	Reason string
@@ -242,7 +244,7 @@ func RollbackUnsupportedReason(name string) string {
 // re-bind census above: appliances restore by naming an object already on the
 // device; hosts restore bytes that never went back to the control plane.
 var hostRollbackCapableFamilies = []string{
-	"apache", "caddy", "elasticsearch", "envoy", "haproxy", "iis", "java-keystore",
+	"apache", "caddy", "elasticsearch", "envoy", "files", "haproxy", "iis", "java-keystore",
 	"k8s_secret", "mysql", "nginx", "postfix", "postgresql", "rabbitmq", "tomcat", "traefik",
 }
 

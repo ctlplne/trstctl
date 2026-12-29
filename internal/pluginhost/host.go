@@ -135,6 +135,13 @@ func (p *Plugin) Close(ctx context.Context) error {
 	return p.runtime.Close(ctx)
 }
 
+// moduleConfig names one instance and runs the start function its toolchain
+// gave it: _start of a command module, or _initialize of a reactor module,
+// without which a TinyGo or Rust module has no usable heap.
+func moduleConfig(name string) wazero.ModuleConfig {
+	return wazero.NewModuleConfig().WithName(name).WithStartFunctions("_start", "_initialize")
+}
+
 // instantiateUnverified instantiates a WASM plugin in its own runtime, exposing only the host
 // functions its grant permits. The guest has no ambient capabilities — no
 // filesystem, network, or syscalls — beyond those host functions.
@@ -195,7 +202,7 @@ func (h *Host) instantiate(ctx context.Context, wasm []byte, grant Grant, limits
 	}
 	probeCtx, cancelProbe := context.WithTimeout(probeBase, probeTimeout)
 	defer cancelProbe()
-	probe, err := rt.InstantiateModule(probeCtx, compiled, wazero.NewModuleConfig().WithName("load-probe"))
+	probe, err := rt.InstantiateModule(probeCtx, compiled, moduleConfig("load-probe"))
 	if err != nil {
 		sb.close()
 		_ = rt.Close(ctx)
@@ -273,7 +280,7 @@ func guestBytes(m api.Module, ptr, size, limit uint32) ([]byte, bool) {
 // memory, then let the sandbox decide and perform the write.
 func (s *sandbox) hostWrite(ctx context.Context, m api.Module, pathPtr, pathLen, dataPtr, dataLen uint32) uint32 {
 	if inv := invocationFrom(ctx); inv != nil && (inv.ReadOnly || inv.noEffects) {
-		return s.refuse(errReadOnly)
+		return s.refuseAt(ctx, "write a file", "", errReadOnly)
 	}
 	p, ok := guestBytes(m, pathPtr, pathLen, maxPathBytes)
 	if !ok {
@@ -283,13 +290,16 @@ func (s *sandbox) hostWrite(ctx context.Context, m api.Module, pathPtr, pathLen,
 	if !ok {
 		return s.refuse(errBadGuestPointer)
 	}
-	return s.writeFile(string(p), data)
+	if status := s.writeFile(string(p), data); status != statusOK {
+		return s.note(ctx, "write a file", string(p), status)
+	}
+	return statusOK
 }
 
 // hostRead implements cap_read: on success the bytes are copied into the guest's
 // buffer at out_ptr and the length is written as a little-endian u32 at
 // out_len_ptr, so the guest never has to guess how much it got.
-func (s *sandbox) hostRead(_ context.Context, m api.Module, pathPtr, pathLen, outPtr, outCap, outLenPtr uint32) uint32 {
+func (s *sandbox) hostRead(ctx context.Context, m api.Module, pathPtr, pathLen, outPtr, outCap, outLenPtr uint32) uint32 {
 	p, ok := guestBytes(m, pathPtr, pathLen, maxPathBytes)
 	if !ok {
 		return s.refuse(errBadGuestPointer)
@@ -299,7 +309,7 @@ func (s *sandbox) hostRead(_ context.Context, m api.Module, pathPtr, pathLen, ou
 	}
 	data, status := s.readFile(string(p), int(outCap))
 	if status != statusOK {
-		return status
+		return s.note(ctx, "read a file", string(p), status)
 	}
 	// The read is bounded by outCap, itself capped at maxReadBytes above, so this
 	// cannot truncate. The check is written out rather than argued in a comment,
@@ -320,13 +330,16 @@ func (s *sandbox) hostRead(_ context.Context, m api.Module, pathPtr, pathLen, ou
 // hostDial implements cap_dial.
 func (s *sandbox) hostDial(ctx context.Context, m api.Module, addrPtr, addrLen uint32) uint32 {
 	if inv := invocationFrom(ctx); inv != nil && inv.noEffects {
-		return s.refuse(errReadOnly)
+		return s.refuseAt(ctx, "dial", "", errReadOnly)
 	}
 	a, ok := guestBytes(m, addrPtr, addrLen, maxPathBytes)
 	if !ok {
 		return s.refuse(errBadGuestPointer)
 	}
-	return s.dial(ctx, string(a))
+	if status := s.dial(ctx, string(a)); status != statusOK {
+		return s.note(ctx, "dial", string(a), status)
+	}
+	return statusOK
 }
 
 // maxPluginCallDuration caps a single guest invocation when the caller supplied
@@ -383,7 +396,7 @@ func (h *Host) Invoke(ctx context.Context, p *Plugin, fn string) (uint64, error)
 		// the connector for later calls, and one call's teardown shares no
 		// module state with a concurrent call's execution.
 		name := fmt.Sprintf("call-%d", p.nameSeq.Add(1))
-		mod, err := p.runtime.InstantiateModule(callCtx, p.compiled, wazero.NewModuleConfig().WithName(name))
+		mod, err := p.runtime.InstantiateModule(callCtx, p.compiled, moduleConfig(name))
 		if err != nil {
 			ch <- result{err: fmt.Errorf("%w: %w", errCallInstance, err)}
 			return

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//go:build pkcs11cgo && cgo
+//go:build pkcs11cgo && cgo && trstctl_agent_hsm
 
 package main
 

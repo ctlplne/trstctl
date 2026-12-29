@@ -16,7 +16,9 @@ import (
 	"trstctl.com/trstctl/internal/cloudentitlements/awsiam"
 	"trstctl.com/trstctl/internal/cloudentitlements/awspolicy"
 	"trstctl.com/trstctl/internal/config"
+	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
 
 func TestServedApprovedCloudKeyRevocationA264(t *testing.T) {
@@ -102,15 +104,70 @@ func TestServedApprovedCloudKeyRevocationA264(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("distinct cloud approval: %d %s", status, body)
 	}
-	// Inject a database rollback after the queue event is durable. No native
-	// effect may happen before approval consumption and outbox intent commit.
+	// Exercise both sides of the publication boundary. A failed preview
+	// must leave nothing to recover. A failed commit after publication must
+	// leave exactly one queue event but no consumed approval or outbox row.
+	checkQueue := func(retained, committed int) {
+		t.Helper()
+		var queued []string
+		if err := h.log.Replay(t.Context(), 0, func(e events.Event) error {
+			if e.TenantID != h.tenant || e.Type != projections.EventCloudMachineChangeProgressed {
+				return nil
+			}
+			var p projections.CloudMachineChangeProgressed
+			if err := json.Unmarshal(e.Data, &p); err != nil {
+				return err
+			}
+			if p.ID == change.ID && p.State == cloudchange.Queued {
+				if p.Approval == nil || p.Approval.RequestID != change.ApprovalRequestID || p.Approval.IntentDigest != change.IntentDigest {
+					t.Fatal("wrong retained queue authority")
+				}
+				queued = append(queued, e.ID)
+			}
+			return nil
+		}); err != nil || len(queued) != retained {
+			t.Fatalf("retained queues=%d want=%d err=%v", len(queued), retained, err)
+		}
+		approval, err := h.store.GetOperationApproval(t.Context(), h.tenant, change.ApprovalRequestID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if committed == 0 {
+			if approval.Status != store.ApprovalStatusApproved || approval.ConsumedEventID != "" {
+				t.Fatal("a failed queue attempt consumed approval")
+			}
+		} else if approval.Status != store.ApprovalStatusConsumed || approval.ConsumedEventID != queued[0] {
+			t.Fatal("recovery did not consume the exact queue authority")
+		}
+		var count int
+		if err := h.store.WithTenant(t.Context(), h.tenant, func(tx pgx.Tx) error {
+			return tx.QueryRow(t.Context(), `SELECT count(*) FROM outbox WHERE tenant_id=$1 AND destination=$2 AND idempotency_key=$3`, h.tenant, cloudchange.Destination, "cloud-change:"+change.ID).Scan(&count)
+		}); err != nil || count != committed {
+			t.Fatalf("queue intents=%d want=%d err=%v", count, committed, err)
+		}
+	}
+
 	if _, err := h.store.SystemPool().Exec(t.Context(), `CREATE FUNCTION cloud_change_queue_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.state='queued' THEN RAISE EXCEPTION 'owned cloud queue rollback'; END IF; RETURN NEW; END $$; CREATE TRIGGER cloud_change_queue_fault BEFORE UPDATE ON cloud_machine_changes FOR EACH ROW EXECUTE FUNCTION cloud_change_queue_fault()`); err != nil {
 		t.Fatal(err)
 	}
-	status, body = secretsReqKey(t, h, http.MethodPost, "/api/v1/cloud-entitlements/changes/"+change.ID+"/execute", operator, "a264-lost-queue-commit", nil)
-	if status < 400 {
-		t.Fatalf("queue fault not exercised: %d %s", status, body)
+	failQueue := func(key string) {
+		t.Helper()
+		status, body := secretsReqKey(t, h, http.MethodPost, "/api/v1/cloud-entitlements/changes/"+change.ID+"/execute", operator, key, nil)
+		if status != http.StatusInternalServerError || bytes.Contains(body, []byte("owned cloud queue rollback")) || bytes.Contains(body, []byte("SQLSTATE")) {
+			t.Fatalf("queue fault must return a safe server error, got %d", status)
+		}
 	}
+	failQueue("a264-refused-queue-preview")
+	checkQueue(0, 0)
+	if healed, err := h.srv.orch.ReconcileCloudMachineChanges(t.Context()); err != nil || healed != 0 {
+		t.Fatalf("recovery acted before publication: %d %v", healed, err)
+	}
+	if _, err := h.store.SystemPool().Exec(t.Context(), `DROP TRIGGER cloud_change_queue_fault ON cloud_machine_changes;
+ CREATE CONSTRAINT TRIGGER cloud_change_queue_fault AFTER UPDATE ON cloud_machine_changes DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cloud_change_queue_fault()`); err != nil {
+		t.Fatal(err)
+	}
+	failQueue("a264-lost-queue-commit")
+	checkQueue(1, 0)
 	plan, err := h.store.GetCloudMachineChange(t.Context(), h.tenant, change.ID)
 	if err != nil || plan.State != "awaiting_approval" {
 		t.Fatalf("partial queued state committed: %+v %v", plan, err)
@@ -125,6 +182,7 @@ func TestServedApprovedCloudKeyRevocationA264(t *testing.T) {
 	if status != http.StatusAccepted {
 		t.Fatalf("approved cloud enqueue: %d %s", status, body)
 	}
+	checkQueue(1, 1)
 	if err := h.srv.Drain(t.Context()); err != nil {
 		t.Fatal(err)
 	}

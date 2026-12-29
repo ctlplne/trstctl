@@ -201,7 +201,7 @@ func TestCR331ConcurrentReplicasCannotMintDifferentKeysFromOneProof(t *testing.T
 		switch {
 		case got.err == nil && got.issued.CredentialID != "":
 			issued++
-		case errors.Is(got.err, orchestrator.ErrIdempotencyConflict):
+		case errors.Is(got.err, api.ErrAttestedProofUsed):
 			refused++
 		default:
 			t.Errorf("unexpected concurrent result: %v", got.err)

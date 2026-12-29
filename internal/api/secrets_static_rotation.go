@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
+	"trstctl.com/trstctl/internal/authz"
 	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/dynsecret"
@@ -39,9 +41,14 @@ const (
 	staticRotationInFlightDetail            = "a static rotation for this secret is still in flight"
 	staticRotationVersionMovedDetail        = "secret version changed before cutover; nothing was published"
 	staticRotationVerifyFailedDetail        = "verification failed; predecessor restored"
+	staticRotationUnpublishedVerifyDetail   = "verification failed before the new value was published; nothing was published and the successor is revoked"
+	staticRotationUnpublishedRevokeDetail   = "verification failed before the new value was published; nothing was published, and the successor could not be revoked: revoke it at the provider"
 	staticRotationVerifyFailedRevokeDetail  = "verification failed; predecessor restored; successor revocation pending"
 	staticRotationRestoreFailedDetail       = "verification failed and the predecessor could not be restored"
 	staticRotationRetryExhaustedDetail      = "external delivery exhausted its retry budget"
+	staticRotationReviewDeniedDetail        = "a reviewer denied this rotation; nothing was changed"
+	staticRotationReviewExpiredDetail       = "nobody approved this rotation in time; nothing was changed"
+	staticRotationReviewEndedDetail         = "the review of this rotation was withdrawn or replaced; nothing was changed"
 	staticRotationRetireExhaustedDetail     = "successor is live; predecessor retirement exhausted its retry budget"
 	staticRotationUnresolvedDetail          = "the previous static rotation could not restore its predecessor; resolve that command before scheduling another"
 	staticRotationTwoUserOldRefDetail       = "a two-user rotation's old_ref must name the account its consumers use now: %s or %s"
@@ -118,6 +125,10 @@ func staticRotationAAD(tenantID, commandID, part string) []byte {
 }
 
 func staticRotationEventID(cmd store.SecretStaticRotationCommand, phase string) string {
+	// Each later try of a retirement ends with events of its own.
+	if cmd.RetireAttempt > 0 && (phase == store.SecretStaticRotationCompleted || phase == store.SecretStaticRotationRetirePending) {
+		phase += "#" + strconv.Itoa(cmd.RetireAttempt)
+	}
 	return applicationSecretMutationEventID(cmd.TenantID, cmd.TenantEpoch, cmd.Key, "static-rotation:"+phase, cmd.ID)
 }
 
@@ -196,6 +207,10 @@ func (a *API) queueStaticSecretRotationUnderCatalog(
 	if err != nil {
 		return store.SecretStaticRotationCommand{}, err
 	}
+	if err := checkReviewedRotation(ctx, tenantID, current.ID, current.Version); err != nil {
+		return store.SecretStaticRotationCommand{}, err
+	}
+
 	if latest, found, err := a.store.LatestSecretStaticRotationCommandForKey(ctx, tenantID, req.Key); err != nil {
 		return store.SecretStaticRotationCommand{}, err
 	} else if found && !latest.Terminal() {
@@ -203,6 +218,9 @@ func (a *API) queueStaticSecretRotationUnderCatalog(
 	}
 	receiverAuthority, err := resolveStaticRotationReceiverAuthority(ctx, provider)
 	if err != nil {
+		return store.SecretStaticRotationCommand{}, err
+	}
+	if err := a.refuseForgottenStaticPredecessor(ctx, tenantID, current, provider, req.OldRef, receiverAuthority); err != nil {
 		return store.SecretStaticRotationCommand{}, err
 	}
 	oldRef, err := a.admitStaticRotationPredecessor(ctx, tenantID, epoch, current, provider, req.OldRef, receiverAuthority)
@@ -221,6 +239,7 @@ func (a *API) queueStaticSecretRotationUnderCatalog(
 		ExpectedVersion: current.Version, IdempotencyKeyDigest: keyDigest, RequestBinding: requestBinding,
 		ScheduleID: scheduleID, Consumers: req.Consumers, RetireAfterSeconds: req.RetireAfterSeconds, RetireApprovedBy: approvedBy,
 		SinglePhaseAcknowledged: req.AcknowledgeSinglePhase && staticRotationPhase(provider, req.Key) == dynsecret.RotationSinglePhase,
+		ReviewedAs:              rotationReviewedAs(ctx),
 	}
 	var eventPayload any = payload
 	// Prepared native rotation agents bind the original queue envelope and its
@@ -280,15 +299,164 @@ func (a *API) appendAndProjectStaticRotation(ctx context.Context, tenantID, even
 	if err != nil {
 		return err
 	}
-	return projections.New(a.store).Apply(ctx, canonical)
+	return a.eventProjector().Apply(ctx, canonical)
 }
 
 func (a *API) advanceStaticRotation(ctx context.Context, cmd store.SecretStaticRotationCommand, adv projections.SecretStaticRotationAdvanced) error {
 	adv.ID = cmd.ID
 	adv.TenantEpoch = cmd.TenantEpoch
 	adv.FromPhase = cmd.Phase
+	adv.RetireAttempt = cmd.RetireAttempt
 	return a.appendAndProjectStaticRotation(ctx, cmd.TenantID, staticRotationEventID(cmd, adv.Phase), projections.EventSecretStaticRotationAdvanced, adv)
 }
+
+// staticRotationOrigin is what the queued command says about who asked for it.
+type staticRotationOrigin struct {
+	requester  string // a person, or the schedule's own authority
+	provider   string
+	reviewedAs string // SecretStaticRotationQueued.ReviewedAs, or the check-out that relies on it
+	adopted    bool   // the check-out came after the rotation was queued
+}
+
+type staticRotationOriginKey struct{}
+
+func staticRotationOriginFrom(ctx context.Context) staticRotationOrigin {
+	origin, _ := ctx.Value(staticRotationOriginKey{}).(staticRotationOrigin)
+	return origin
+}
+
+// withStaticRotationOrigin remembers who queued the command. The review of the
+// change is then asked for in that name, so it goes to someone else. Without a
+// review there is nothing to ask and the context stays as it is.
+func (a *API) withStaticRotationOrigin(ctx context.Context, tenantID, commandID string) (context.Context, error) {
+	if !a.gate.RequireApproval || a.log == nil {
+		return ctx, nil
+	}
+	event, found, err := a.log.EventByID(ctx, commandID)
+	if err != nil {
+		return ctx, err
+	}
+	if !found || event.TenantID != tenantID || event.Type != projections.EventSecretStaticRotationQueued {
+		return ctx, nil
+	}
+	var queued projections.SecretStaticRotationQueued
+	if err := json.Unmarshal(event.Data, &queued); err != nil {
+		return ctx, err
+	}
+	origin := staticRotationOrigin{provider: queued.Provider, reviewedAs: queued.ReviewedAs}
+	if event.Actor != nil {
+		origin.requester = event.Actor.Subject
+	}
+	if origin.reviewedAs == "" {
+		// A check-out that ended meanwhile relies on this rotation to retire the password it
+		// showed. That access had its own review, and its end waits for nobody.
+		ends, err := a.store.CheckoutEndsWithRotation(ctx, tenantID, commandID)
+		if err != nil {
+			return ctx, err
+		}
+		if ends {
+			origin.reviewedAs, origin.adopted = "pam-checkout", true
+		}
+	}
+	return context.WithValue(ctx, staticRotationOriginKey{}, origin), nil
+}
+
+// asStaticRotationRequester acts, for one step, as the subject that queued the
+// command.
+func asStaticRotationRequester(ctx context.Context, tenantID string) context.Context {
+	subject := staticRotationOriginFrom(ctx).requester
+	if subject == "" {
+		return ctx
+	}
+	ctx = context.WithValue(ctx, principalCtxKey, authz.Principal{TenantID: tenantID, Subject: subject})
+	return events.ContextWithActor(ctx, events.Actor{Subject: subject})
+}
+
+type rotationReviewedAsKey struct{}
+
+// withRotationReviewedAs marks the rotations queued under ctx as the end of an
+// access that has its own review (SecretStaticRotationQueued.ReviewedAs).
+func withRotationReviewedAs(ctx context.Context, what string) context.Context {
+	return context.WithValue(ctx, rotationReviewedAsKey{}, what)
+}
+
+func rotationReviewedAs(ctx context.Context) string {
+	what, _ := ctx.Value(rotationReviewedAsKey{}).(string)
+	return what
+}
+
+// reviewStaticRotation asks for the one review of a rotation, before its first
+// effect at the target. A provider with a single phase ends the old credential
+// when it makes the new one: a review that came only before the publication
+// would leave every reader of the secret with a credential that no longer works
+// for as long as nobody decides. The approval names the command and is used up
+// by the publication of the new version.
+func (a *API) reviewStaticRotation(ctx context.Context, cmd store.SecretStaticRotationCommand) error {
+	origin := staticRotationOriginFrom(ctx)
+	if !a.gate.RequireApproval || origin.reviewedAs != "" && !origin.adopted {
+		return nil
+	}
+	if origin.adopted {
+		return a.endAdoptedRotationReview(ctx, cmd, origin.requester)
+	}
+	current, err := a.secrets.be.Store.GetSecret(ctx, cmd.TenantID, cmd.Key)
+	if err != nil {
+		return err
+	}
+	if current.Version != cmd.ExpectedVersion {
+		return a.advanceStaticRotation(ctx, cmd, projections.SecretStaticRotationAdvanced{Phase: store.SecretStaticRotationFailed, Error: staticRotationVersionMovedDetail})
+	}
+	change, err := a.staticRotationPublication(cmd, "cutover", cmd.ExpectedVersion)
+	if err != nil {
+		return err
+	}
+	change.Sealed = []byte("no value yet") // an approval never covers the value, only the command
+	_, err = a.authorizeRequiredApplicationSecretMutation(asStaticRotationRequester(ctx, cmd.TenantID), cmd.TenantID, change)
+	if !errors.Is(err, errTerminalApplicationSecretApproval) {
+		return err
+	}
+	detail := staticRotationReviewEndedDetail
+	var refusal *apiError
+	if errors.As(err, &refusal) {
+		switch refusal.ext["approval_status"] {
+		case ApprovalDispositionDenied:
+			detail = staticRotationReviewDeniedDetail
+		case ApprovalDispositionExpired:
+			detail = staticRotationReviewExpiredDetail
+		}
+	}
+	return a.advanceStaticRotation(ctx, cmd, projections.SecretStaticRotationAdvanced{Phase: store.SecretStaticRotationFailed, Error: detail})
+}
+
+// endAdoptedRotationReview takes the review of a rotation out of the queue that the rotation
+// no longer waits for, because a check-out relies on it.
+func (a *API) endAdoptedRotationReview(ctx context.Context, cmd store.SecretStaticRotationCommand, requester string) error {
+	change, err := a.staticRotationPublication(cmd, "cutover", cmd.ExpectedVersion)
+	if err != nil {
+		return err
+	}
+	change.Sealed = []byte("no value yet")
+	_, result, _, err := projections.ApplicationSecretApprovalBinding(change) // names the exact command
+	if err != nil {
+		return err
+	}
+	open, err := a.store.ListOpenOperationApprovalsRequestedBy(ctx, cmd.TenantID, requester, 500)
+	if err != nil {
+		return err
+	}
+	for _, request := range open {
+		if request.ResourceID == secretApprovalResource(cmd.Key) && request.Action == change.Action && request.ToState == result {
+			if err := a.orch.SupersedeOperationApproval(ctx, cmd.TenantID, request.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// staticRotationReviewRecheck is how long a rotation waits before it looks again
+// whether its review is decided.
+const staticRotationReviewRecheck = 10 * time.Second
 
 // AdvanceStaticSecretRotation runs every remaining phase of one command. It is
 // the secret-integrations outbox's handler for the command's single outbox
@@ -302,6 +470,10 @@ func (a *API) AdvanceStaticSecretRotation(ctx context.Context, tenantID, command
 		return errors.New("api: secrets are disabled")
 	}
 	ctx = events.ContextWithActor(ctx, events.Actor{Subject: "static-rotation:" + commandID, Roles: []string{"worker"}})
+	ctx, err := a.withStaticRotationOrigin(ctx, tenantID, commandID)
+	if err != nil {
+		return err
+	}
 	for {
 		cmd, err := a.store.GetSecretStaticRotationCommand(ctx, tenantID, commandID)
 		if err != nil {
@@ -363,6 +535,14 @@ func (a *API) AdvanceStaticSecretRotation(ctx context.Context, tenantID, command
 		}
 		switch cmd.Phase {
 		case store.SecretStaticRotationQueued:
+			if err = a.reviewStaticRotation(ctx, cmd); err != nil {
+				break
+			}
+			if current, e := a.store.GetSecretStaticRotationCommand(ctx, cmd.TenantID, cmd.ID); e != nil {
+				return e
+			} else if current.Phase != cmd.Phase {
+				continue
+			}
 			if cmd.ProviderBinding != "" {
 				err = a.prepareStaticNativeRotation(ctx, cmd, provider)
 			} else {
@@ -409,7 +589,7 @@ func (a *API) AdvanceStaticSecretRotation(ctx context.Context, tenantID, command
 				}
 
 			} else {
-				err = a.cutoverStaticRotation(ctx, cmd, provider)
+				err = a.cutoverStaticRotation(ctx, cmd, provider, verifier, attempt)
 			}
 		case store.SecretStaticRotationCutover:
 			err = a.verifyStaticRotation(ctx, cmd, provider, verifier, attempt)
@@ -417,6 +597,18 @@ func (a *API) AdvanceStaticSecretRotation(ctx context.Context, tenantID, command
 			err = a.retireStaticRotation(ctx, cmd, provider)
 		default:
 			return fmt.Errorf("api: static rotation command %s has unknown phase %q", cmd.ID, cmd.Phase)
+		}
+		if errors.Is(err, errPendingApplicationSecretApproval) {
+			// The review exists and waits for a second person. Waiting spends no
+			// attempt, and the command names the wait.
+			return orchestrator.DeferDeliveryUntil(&staticRotationCauseError{class: store.StaticRotationClassAwaitingApproval, err: err},
+				time.Now().Add(staticRotationReviewRecheck))
+		}
+		if errors.Is(err, store.ErrApplicationSecretMutationInFlight) {
+			// Another change of this secret holds it while it waits for its review. This
+			// rotation waits too, without spending an attempt, and goes on when that change
+			// is done; if that change moved the secret, the rotation then says so.
+			return orchestrator.DeferDeliveryUntil(err, time.Now().Add(staticRotationReviewRecheck))
 		}
 		if err != nil {
 			return err
@@ -434,6 +626,10 @@ func (a *API) FailStaticSecretRotation(ctx context.Context, tenantID, commandID 
 		return errors.New("api: secrets are disabled")
 	}
 	ctx = events.ContextWithActor(ctx, events.Actor{Subject: "static-rotation:" + commandID, Roles: []string{"worker"}})
+	ctx, err := a.withStaticRotationOrigin(ctx, tenantID, commandID)
+	if err != nil {
+		return err
+	}
 	cmd, err := a.store.GetSecretStaticRotationCommand(ctx, tenantID, commandID)
 	if err != nil {
 		return err
@@ -532,7 +728,7 @@ func (a *API) stageStaticRotation(ctx context.Context, cmd store.SecretStaticRot
 	}
 	cred, err := provider.Generate(ctx, dynsecret.GenerateRequest{Role: cmd.Key, LeaseID: cmd.ID, Static: true, Predecessor: predecessor, TenantEpoch: cmd.TenantEpoch})
 	if err != nil {
-		return fmt.Errorf("api: static rotation stage: %w", err)
+		return fmt.Errorf("api: static rotation stage: %w", withStaticRotationCause(err))
 	}
 	defer secret.Wipe(cred.Secret)
 	if cred.BackendRef == "" || len(cred.Secret) == 0 {
@@ -559,8 +755,11 @@ func (a *API) stageStaticRotation(ctx context.Context, cmd store.SecretStaticRot
 }
 
 // cutoverStaticRotation publishes the successor as the next secret version and
-// keeps the predecessor value sealed for a possible rollback.
-func (a *API) cutoverStaticRotation(ctx context.Context, cmd store.SecretStaticRotationCommand, provider dynsecret.Provider) error {
+// keeps the predecessor value sealed for a possible rollback. A provider with
+// two phases keeps the predecessor valid while the successor is staged, so the
+// successor is proved before it is published: readers never see a value that
+// does not work.
+func (a *API) cutoverStaticRotation(ctx context.Context, cmd store.SecretStaticRotationCommand, provider dynsecret.Provider, verifier dynsecret.StaticRotationProvider, attempt int) error {
 	if recovered, err := a.recoverPublishedStaticRotationCutover(ctx, cmd, false); err != nil || recovered {
 		return err
 	}
@@ -569,6 +768,18 @@ func (a *API) cutoverStaticRotation(ctx context.Context, cmd store.SecretStaticR
 		return err
 	}
 	defer secret.Wipe(value)
+	if staticRotationPhase(provider, cmd.Key) == dynsecret.RotationTwoPhase && verifier != nil {
+		if _, verifyErr := verifier.VerifyStaticCredential(ctx, cmd.NewRef, value); verifyErr != nil {
+			if attempt < staticRotationVerifyAttempts {
+				return fmt.Errorf("api: static rotation verify before publishing (attempt %d): %w", attempt, withStaticRotationCause(verifyErr))
+			}
+			detail := staticRotationUnpublishedVerifyDetail
+			if revokeErr := a.revokeStaticRotationReference(ctx, cmd, provider, false); revokeErr != nil {
+				detail = staticRotationUnpublishedRevokeDetail
+			}
+			return a.advanceStaticRotation(ctx, cmd, projections.SecretStaticRotationAdvanced{Phase: store.SecretStaticRotationFailed, Error: detail})
+		}
+	}
 	current, err := a.secrets.be.Store.GetSecret(ctx, cmd.TenantID, cmd.Key)
 	if err != nil {
 		return err
@@ -681,6 +892,7 @@ func (a *API) verifyStaticRotation(ctx context.Context, cmd store.SecretStaticRo
 		mode = "authenticated"
 	} else {
 		mode, verifyErr = verifier.VerifyStaticCredential(ctx, cmd.NewRef, valueHeld.Bytes())
+		verifyErr = withStaticRotationCause(verifyErr)
 	}
 	valueHeld.Destroy()
 	if verifyErr == nil {
@@ -849,6 +1061,15 @@ func (a *API) retireStaticRotation(ctx context.Context, cmd store.SecretStaticRo
 	if err := a.holdStaticRotationRetirement(ctx, cmd); err != nil {
 		return err
 	}
+	if cmd.RetireAttempt > 0 {
+		// Things may have changed since this try was asked for.
+		var refused *apiError
+		if err := a.checkStaticRetirementRetry(ctx, cmd); errors.As(err, &refused) {
+			return a.advanceStaticRotation(ctx, cmd, projections.SecretStaticRotationAdvanced{Phase: store.SecretStaticRotationRetirePending, Error: refused.detail})
+		} else if err != nil {
+			return err
+		}
+	}
 	_, nativeHost := provider.(dynsecret.PreparedHostStaticRotationProvider)
 	coordinatedInPlace := cmd.DependentChangeID != ""
 	if coordinatedInPlace {
@@ -895,22 +1116,29 @@ func (a *API) writeStaticRotationSecretVersion(ctx context.Context, cmd store.Se
 // ---- served views ---------------------------------------------------------
 
 type secretStaticRotationView struct {
-	ID              string     `json:"id"`
-	Provider        string     `json:"provider"`
-	ProviderType    string     `json:"provider_type,omitempty"`
-	Key             string     `json:"key"`
-	OldRef          string     `json:"old_ref"`
-	NewRef          string     `json:"new_ref"`
-	Phase           string     `json:"phase"`
-	Terminal        bool       `json:"terminal"`
-	ExpectedVersion int        `json:"expected_version"`
-	ResultVersion   int        `json:"result_version"`
-	RestoredVersion int        `json:"restored_version"`
-	VerifyMode      string     `json:"verify_mode,omitempty"`
-	Error           string     `json:"error,omitempty"`
-	ScheduleID      string     `json:"schedule_id,omitempty"`
-	TTLSeconds      int        `json:"ttl_seconds,omitempty"`
-	NewExpiresAt    *time.Time `json:"new_expires_at,omitempty"`
+	RetirementIssue string `json:"retirement_issue,omitempty"`
+	// LastFailureCause is why the last delivery attempt stopped, from a closed
+	// set: target_unreachable, target_refused_sign_in or target_refused_change.
+	// Attempts counts the attempts and NextAttemptAt says when the next comes.
+	LastFailureCause string     `json:"last_failure_cause,omitempty"`
+	Attempts         int        `json:"attempts,omitempty"`
+	NextAttemptAt    *time.Time `json:"next_attempt_at,omitempty"`
+	ID               string     `json:"id"`
+	Provider         string     `json:"provider"`
+	ProviderType     string     `json:"provider_type,omitempty"`
+	Key              string     `json:"key"`
+	OldRef           string     `json:"old_ref"`
+	NewRef           string     `json:"new_ref"`
+	Phase            string     `json:"phase"`
+	Terminal         bool       `json:"terminal"`
+	ExpectedVersion  int        `json:"expected_version"`
+	ResultVersion    int        `json:"result_version"`
+	RestoredVersion  int        `json:"restored_version"`
+	VerifyMode       string     `json:"verify_mode,omitempty"`
+	Error            string     `json:"error,omitempty"`
+	ScheduleID       string     `json:"schedule_id,omitempty"`
+	TTLSeconds       int        `json:"ttl_seconds,omitempty"`
+	NewExpiresAt     *time.Time `json:"new_expires_at,omitempty"`
 	// The retirement gate (A240): credential_valid is the successor's own
 	// verification; consumer_adoption is the named consumers' evidence.
 	Consumers          []string                      `json:"consumers,omitempty"`
@@ -968,6 +1196,9 @@ func toStaticSecretRotationResponse(cmd store.SecretStaticRotationCommand) secre
 		if cmd.NewRef != "" {
 			resp.FailedPhase = "cutover"
 		}
+		if cmd.Error == staticRotationUnpublishedVerifyDetail || cmd.Error == staticRotationUnpublishedRevokeDetail {
+			resp.FailedPhase = "verify"
+		}
 	case store.SecretStaticRotationRetirePending:
 		resp.FailedPhase = "retire"
 	}
@@ -1005,7 +1236,34 @@ func (a *API) getStaticSecretRotation(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, err)
 		return
 	}
+	// Read the exact worker receipt only for an authorized detail request.
+	// Lists stay bounded and a historical success never inherits a later failure.
+	if cmd.OutboxID > 0 && (cmd.Phase == store.SecretStaticRotationVerified || cmd.Phase == store.SecretStaticRotationRetirePending) {
+		attempt, err := a.store.GetOutboxAttemptByKey(r.Context(), tenantID, store.SecretStaticRotationDestination, cmd.OutboxKey())
+		if err != nil && !store.IsNotFound(err) {
+			a.writeError(w, err)
+			return
+		}
+		if err == nil {
+			view.RetirementIssue = staticSessionRetirementIssue(cmd, attempt)
+		}
+	}
 	a.writeJSON(w, http.StatusOK, view)
+}
+
+// Never return raw provider or outbox errors to the client.
+func staticSessionRetirementIssue(cmd store.SecretStaticRotationCommand, attempt store.OutboxAttempt) string {
+	const denied = "postgres_session_termination_denied"
+	// Command and worker receipt are read separately. Suppress an inconsistent
+	// pair rather than promising a retry that has just stopped.
+	retrying := cmd.Phase == store.SecretStaticRotationVerified && attempt.Status == "pending"
+	stopped := cmd.Phase == store.SecretStaticRotationRetirePending && attempt.Status == "failed"
+	if (retrying || stopped) &&
+		cmd.OutboxID > 0 && cmd.OutboxID == attempt.ID && attempt.Destination == store.SecretStaticRotationDestination &&
+		attempt.Attempts > 0 && attempt.LastError == denied {
+		return denied
+	}
+	return ""
 }
 
 // listStaticSecretRotations pages commands newest first, optionally for one
@@ -1144,7 +1402,8 @@ func (a *API) CheckVaultedAccountRotation(ctx context.Context, tenantID, provide
 // QueueVaultedAccountRotation queues the static rotation that retires a
 // check-out's revealed credential (A261 part 2), at its check-in or deadline,
 // and returns the command's ID. The check-out names the command: a retry, or
-// the deadline racing a check-in, finds the one command already queued.
+// the deadline racing a check-in, finds the one command already queued. When
+// that command ended without retiring the credential, another one follows it.
 //
 // Another rotation of the account may already be in flight when the check-out
 // ends: one an operator or a schedule queued after the reveal (a reveal is
@@ -1175,13 +1434,22 @@ func (a *API) queueVaultedAccountRotation(ctx context.Context, tenantID, provide
 	if err != nil {
 		return "", err
 	}
-	id := applicationSecretMutationEventID(tenantID, epoch, key, "static-rotate", crypto.SHA256Hex([]byte(idempotencyKey)))
-	if existing, err := a.store.GetSecretStaticRotationCommand(ctx, tenantID, id); err == nil {
-		return existing.ID, nil
-	} else if !errors.Is(err, store.ErrSecretStaticRotationCommandNotFound) {
-		return "", err
+	for {
+		id := applicationSecretMutationEventID(tenantID, epoch, key, "static-rotate", crypto.SHA256Hex([]byte(idempotencyKey)))
+		existing, err := a.store.GetSecretStaticRotationCommand(ctx, tenantID, id)
+		if errors.Is(err, store.ErrSecretStaticRotationCommandNotFound) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		if !existing.Terminal() || existing.Phase == store.SecretStaticRotationCompleted {
+			return existing.ID, nil
+		}
+		// This one ended and the credential still signs in: the next one follows it.
+		idempotencyKey += ":after:" + existing.ID
 	}
-	if adopted, ok, err := a.inFlightRotationRetiringReveal(ctx, tenantID, providerID, key, revealedAt, revealedVersion); err != nil {
+	if adopted, ok, err := a.inFlightRotationRetiringReveal(ctx, tenantID, providerID, key, currentAccount, revealedAt, revealedVersion); err != nil {
 		return "", err
 	} else if ok {
 		return adopted, nil
@@ -1196,7 +1464,8 @@ func (a *API) queueVaultedAccountRotation(ctx context.Context, tenantID, provide
 	if err != nil {
 		return "", err
 	}
-	cmd, err := a.queueStaticSecretRotation(ctx, tenantID, idempotencyKey, binding, "", req)
+	// The credential was shown to somebody. Its end waits for nobody.
+	cmd, err := a.queueStaticSecretRotation(withRotationReviewedAs(ctx, principal), tenantID, idempotencyKey, binding, "", req)
 	if err != nil {
 		return "", err
 	}
@@ -1207,8 +1476,9 @@ func (a *API) queueVaultedAccountRotation(ctx context.Context, tenantID, provide
 // inFlightRotationRetiringReveal finds the account's rotation still in flight
 // that retires what a check-out revealed (A261-L1): queued at or after the
 // reveal, by the account's own provider, replacing exactly the revealed
-// version. Anything else is not adopted, and the in-flight refusal stands.
-func (a *API) inFlightRotationRetiringReveal(ctx context.Context, tenantID, providerID, key string,
+// version, and retiring the account that was shown. Anything else is not
+// adopted, and the in-flight refusal stands.
+func (a *API) inFlightRotationRetiringReveal(ctx context.Context, tenantID, providerID, key, currentAccount string,
 	revealedAt time.Time, revealedVersion int) (string, bool, error) {
 	if revealedAt.IsZero() || revealedVersion <= 0 {
 		return "", false, nil
@@ -1219,6 +1489,10 @@ func (a *API) inFlightRotationRetiringReveal(ctx context.Context, tenantID, prov
 	}
 	if latest.Provider != providerID || latest.ExpectedVersion != revealedVersion || latest.CreatedAt.Before(revealedAt) {
 		return "", false, nil
+	}
+	ends, err := a.staticRotationEndsShownAccess(ctx, latest, currentAccount, revealedAt, revealedVersion)
+	if err != nil || !ends {
+		return "", false, err
 	}
 	return latest.ID, true, nil
 }

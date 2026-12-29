@@ -83,17 +83,42 @@ beforeEach(() => {
   });
 });
 
-function mount(canManage: boolean) {
+function mount(canManage: boolean, providerAccess: "available" | "denied" | "unavailable" | "unknown" = "available") {
   return render(
     <AppQueryProvider>
       <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
         <MemoryRouter>
-          <PAMDiscoveryPanel canManage={canManage} />
+          <PAMDiscoveryPanel canManage={canManage} providerAccess={providerAccess} />
         </MemoryRouter>
       </IntlProvider>
     </AppQueryProvider>,
   );
 }
+
+it.each(["denied", "unavailable", "unknown"] as const)("does not ask for the secret catalog when access is %s", async (state) => {
+  mount(true, state);
+  expect(await screen.findByRole("table", { name: "Discovery sources" })).toBeInTheDocument();
+  expect(apiMock.dynamicSecretProviders).not.toHaveBeenCalled();
+  expect(screen.queryByRole("combobox", { name: "Provider" })).not.toBeInTheDocument();
+  expect(
+    screen.getByText(
+      state === "denied"
+        ? /read access to the secret provider catalog/
+        : state === "unavailable"
+          ? /The secret provider catalog is disabled/
+          : /Cannot confirm access to the secret provider catalog/,
+    ),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Scan orders-pg now" })).toBeEnabled();
+});
+
+it("does not turn a catalog failure into an empty selector", async () => {
+  apiMock.dynamicSecretProviders.mockRejectedValue(new Error("internal source description"));
+  mount(true);
+  expect(await screen.findByText(/Could not load the secret provider catalog/)).toBeInTheDocument();
+  expect(screen.queryByText(/internal source description/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Provider" })).not.toBeInTheDocument();
+});
 
 it("scans a source, imports selected accounts after review and dismisses one", async () => {
   const user = userEvent.setup();

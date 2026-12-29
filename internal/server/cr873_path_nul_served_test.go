@@ -28,7 +28,7 @@ func TestServedTextAdmissionRejectsInvalidPathValues(t *testing.T) {
 
 	// Fixtures and controls (clean requests).
 	if st, b := secretsReqKey(t, h, http.MethodPost, "/api/v1/secrets/projects", admin, "vl174-fx-proj",
-		map[string]any{"slug": "vl174", "environments": []any{map[string]any{"slug": "dev"}}}); st != http.StatusCreated {
+		map[string]any{"slug": "vl174", "admins": []string{"vl174-admin"}, "environments": []any{map[string]any{"slug": "dev"}}}); st != http.StatusCreated {
 		t.Fatalf("project fixture: %d %s", st, b)
 	}
 	if st, b := secretsReqKey(t, h, http.MethodPut, "/api/v1/access/members/vl174-clean", admin, "vl174-ctl-member",

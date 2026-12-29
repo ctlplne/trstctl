@@ -3,6 +3,7 @@ import { api } from "@/lib/api";
 import { useApiQuery, useQueryClient } from "@/lib/query";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { Button } from "@/components/ui/button";
+import { OwnAddressPrompt } from "@/components/OwnAddressPrompt";
 import { ErrorState, LoadingState, UnavailableState } from "@/components/StatePrimitives";
 
 // A258: the named responders who may open emergency access — an emergency
@@ -23,6 +24,7 @@ export function PAMEmergencyRespondersPanel({ canManage }: { canManage: boolean 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const saveKey = useRef(crypto.randomUUID());
+  const opened = useRef<string | undefined>(undefined);
   const subjects = responders.data?.subjects ?? [];
 
   async function save() {
@@ -35,7 +37,7 @@ export function PAMEmergencyRespondersPanel({ canManage }: { canManage: boolean 
         .split("\n")
         .map((line) => line.trim())
         .filter(Boolean);
-      await api.setPAMEmergencyResponders({ subjects: next }, saveKey.current);
+      await api.setPAMEmergencyResponders({ subjects: next, edit_revision: opened.current }, saveKey.current);
       saveKey.current = crypto.randomUUID();
       setDraft(null);
       setNotice(t("admin.access.responders.saved", { count: next.length }));
@@ -55,6 +57,7 @@ export function PAMEmergencyRespondersPanel({ canManage }: { canManage: boolean 
         </h3>
         <p className="text-sm text-muted-foreground">{t("admin.access.responders.description")}</p>
       </div>
+      <OwnAddressPrompt context="emergency" />
       {notice ? (
         <p role="status" className="text-sm text-status-success">
           {notice}
@@ -75,7 +78,16 @@ export function PAMEmergencyRespondersPanel({ canManage }: { canManage: boolean 
       {canManage ? (
         draft === null ? (
           <div>
-            <Button type="button" size="sm" variant="outline" disabled={busy || !!responders.error} onClick={() => setDraft(subjects.join("\n"))}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy || !!responders.error}
+              onClick={() => {
+                setDraft(subjects.join("\n"));
+                opened.current = responders.data?.edit_revision;
+              }}
+            >
               {t("admin.access.responders.edit")}
             </Button>
           </div>

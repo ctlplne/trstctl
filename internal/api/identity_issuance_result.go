@@ -11,13 +11,14 @@ import (
 )
 
 type identityIssuanceResultResponse struct {
-	IdentityID     string                            `json:"identity_id"`
-	RequestKey     string                            `json:"request_key"`
-	State          string                            `json:"state"`
-	Certificate    *certificateResponse              `json:"certificate,omitempty"`
-	CertificatePEM string                            `json:"certificate_pem,omitempty"` // Public certificates only.
-	Delivery       *identityIssuanceDeliveryResponse `json:"delivery,omitempty"`
-	Retry          *FirstIssuanceRetryReadiness      `json:"retry,omitempty"`
+	IssuanceFailureCode string                            `json:"issuance_failure_code,omitempty"`
+	IdentityID          string                            `json:"identity_id"`
+	RequestKey          string                            `json:"request_key"`
+	State               string                            `json:"state"`
+	Certificate         *certificateResponse              `json:"certificate,omitempty"`
+	CertificatePEM      string                            `json:"certificate_pem,omitempty"` // Public certificates only.
+	Delivery            *identityIssuanceDeliveryResponse `json:"delivery,omitempty"`
+	Retry               *FirstIssuanceRetryReadiness      `json:"retry,omitempty"`
 }
 
 type identityIssuanceDeliveryResponse struct {
@@ -47,6 +48,9 @@ func (a *API) getIdentityIssuanceResult(w http.ResponseWriter, r *http.Request) 
 	}
 	out := identityIssuanceResultResponse{IdentityID: result.IdentityID, RequestKey: result.RequestKey, State: "unavailable"}
 	if delivery := result.Delivery; delivery != nil {
+		if result.Certificate == nil {
+			out.IssuanceFailureCode = delivery.FailureCode
+		}
 		out.Delivery = &identityIssuanceDeliveryResponse{Status: delivery.Status, Attempts: delivery.Attempts}
 		// A completed receiver without a leaf or a pending child job has
 		// nothing left to poll. Preserve its receipt and report uncertainty.
@@ -75,6 +79,9 @@ func (a *API) getIdentityIssuanceResult(w http.ResponseWriter, r *http.Request) 
 		readiness, err := a.firstIssuanceRetry.FirstIssuanceRetryReadiness(r.Context(), tenantID, result.IdentityID, result.RequestKey)
 		if err != nil {
 			readiness = FirstIssuanceRetryReadiness{Reason: "Recovery evidence could not be checked. Refresh after restoring service health."}
+		}
+		if readiness.VaultRefusalSHA256 != "" && !canRetryVaultSigning(r.Context(), tenantID) {
+			readiness = FirstIssuanceRetryReadiness{Reason: "A new signing attempt needs both identity write and certificate issuance permissions. Ask an authorized operator to verify the Vault refusal."}
 		}
 		out.Retry = &readiness
 	}

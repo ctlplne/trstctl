@@ -1,16 +1,25 @@
+import { shortPath } from "@/lib/shortPath";
+import { findingWords, inspectionFindings } from "@/lib/orderedRolloutView";
+import { useIdentityNames } from "@/components/identityNames";
 import { useAuth } from "@/auth/AuthProvider";
+import { SourceEdit, editableSource } from "./discovery/SourceEdit";
+import { plainValue } from "@/lib/plainValues";
+import { CapabilityTag } from "@/components/CapabilityTag";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { hasPermission } from "@/lib/access";
+import { discoveryAlertScope } from "@/lib/discoveryAlert";
 import { ReviewedFindingClaims, canReviewClaim } from "./discovery/ReviewedFindingClaims";
 import { AzureMachineFindingParts } from "./discovery/AzureMachineFindingParts";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, FormEvent, RefObject } from "react";
 import { CheckCircle2, Activity, ClipboardList, Code2, Play, Plus, RefreshCw, Search, ShieldCheck, Sparkles, Tag, Trash2, Upload, XCircle } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { moveCertificatesPath } from "@/lib/issuerMovesApi";
 import { EmptyState } from "@/components/EmptyState";
 import { PageTabs, tabPanelProps } from "@/components/PageTabs";
 import { ErrorState, LoadingState, PermissionDeniedState } from "@/components/StatePrimitives";
 import { StatusBadge } from "@/components/StatusBadge";
-import { SourceActivityCell, SourceFindingsCell, sourceActivityByID, type SourceActivity } from "./discovery/DiscoveryPageParts";
+import { SourceActivityCell, SourceFindingsCell, sourceActivityByID, useFindingDirectory, type SourceActivity } from "./discovery/DiscoveryPageParts";
 import { ADCSSourceFields, parseADCSEnrollmentEndpoints, parseADCSPrivateEgressCIDRs } from "./discovery/ADCSSourceFields";
 import { PAMSignInSourceFields } from "./discovery/PAMSignInSourceFields";
 import { KubernetesDeliveryFields, emptyKubernetesDelivery, kubernetesDeliveryConfig, type KubernetesDelivery } from "./discovery/KubernetesDeliveryFields";
@@ -26,17 +35,18 @@ import { FindingSecretMove } from "./discovery/FindingSecretMove";
 import { CoverageCandidatesPanel } from "./discovery/CoverageCandidatesPanel";
 import { DiscoveryScheduleTable } from "./discovery/DiscoveryScheduleTableParts";
 import { RunTable } from "./discovery/DiscoveryRunTableParts";
-import { SourceSetup } from "./discovery/SourceSetup";
+
 import { suggestedIdentityName } from "./discovery/identityName";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/PageHeader";
-import { useDiscoveryFindings } from "./discovery/useDiscoveryFindings";
+import { useDiscoveryFindings, type FindingView } from "./discovery/useDiscoveryFindings";
 import { DataGrid, type DataGridColumn, type DataGridSort, type DataGridToolbarControls } from "@/components/DataGrid";
 import { DataGridToolbar } from "@/components/DataGridToolbar";
 import { DiscoveryHero, CTMonitoringPanel, DriftPanel } from "@/components/discovery";
 import { useTranslation, translateNow } from "@/i18n/I18nProvider";
+import { apiProblemMessage } from "@/lib/apiProblem";
 import {
   api,
   ApiError,
@@ -71,6 +81,14 @@ function knownDecoyName(finding: DiscoveryFinding): string {
   const decoy = metadata?.known_decoy as { name?: unknown } | undefined;
   return typeof decoy?.name === "string" ? decoy.name : "";
 }
+// A certificate file can hold a leaf and its issuer chain under one path. The
+// subject and a CA marker tell those findings apart.
+function certificateIdentity(finding: DiscoveryFinding): { subject: string; ca: boolean } {
+  if (finding.kind !== "x509_certificate") return { subject: "", ca: false };
+  const metadata = finding.metadata as Record<string, unknown> | undefined;
+  const subject = typeof metadata?.subject === "string" ? metadata.subject : "";
+  return { subject, ca: metadata?.is_ca === "true" || metadata?.is_ca === true };
+}
 type FindingTriageFilter = "all" | "removed" | FindingTriageStatus;
 type FindingFacetFilter = string;
 type FindingFilters = { triage: FindingTriageFilter; owner: FindingFacetFilter; team: FindingFacetFilter; tag: FindingFacetFilter };
@@ -91,6 +109,13 @@ function distrustedRootRemoval(finding: DiscoveryFinding): DistrustedRootRemoval
     return null;
   }
   return { anchorPath: finding.ref.slice("os/".length), fingerprint: finding.fingerprint, entry: text("distrust_entry"), host: text("host") };
+}
+
+// An encrypted key file rates below a plain one, and the number says why.
+function riskLabel(t: ReturnType<typeof useTranslation>["t"], finding: DiscoveryFinding): string {
+  const score = String(finding.risk_score ?? 0);
+  const locked = finding.kind === "private_key" && (finding.metadata ?? {})["encrypted"] === "true";
+  return locked ? t("discovery.findings.riskNeedsPassphrase", { score }) : score;
 }
 
 // A172-L1: a leaked secret that holds a credential a secret store also holds
@@ -119,6 +144,7 @@ const sourceKindLabels: Record<SourceKind, string> = {
   network: "Network",
   ssh: "SSH",
   ssh_trust: translateNow("discovery.setup.sshCollection.label"),
+  tls_inspection: translateNow("discovery.sourceKind.tlsInspection"),
   adcs: translateNow("source.adcs.heading.f1adcs0001"),
   cloud_certificate: "Cloud certificates",
   cloud_network_path: translateNow("discovery.sourceKind.cloudNetworkPath"),
@@ -645,6 +671,10 @@ function initialStructuredJSONImports(): Record<StructuredSourceKind, string> {
 /** Findings render on the default tab; sources, schedules, and runs each get
  * their own workspace tab with the matching create form (audit P0: the page
  * previously stacked four KPI strips, two inline forms, and four tables). */
+// Following an alert only needs the inventory. Fetch provider forms and
+// their validation schemas when an operator opens Sources.
+const SourceSetup = lazy(() => import("./discovery/SourceSetup").then(({ SourceSetup }) => ({ default: SourceSetup })));
+
 type DiscoveryTab = "findings" | "sources" | "schedules" | "runs";
 const discoveryTabIds: readonly DiscoveryTab[] = ["findings", "sources", "schedules", "runs"];
 
@@ -661,18 +691,29 @@ function DiscoveryWorkspace() {
   const { formatDateTime, t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedRunID = searchParams.get("run_id")?.trim() ?? "";
+  const requestedFindingID = discoveryAlertScope(searchParams);
   // A172-L2: a deep link (or a finding's detail) narrows the list to one fingerprint.
   const requestedFingerprint = searchParams.get("fingerprint")?.trim() ?? "";
   const [tab, setTab] = useState<DiscoveryTab>(() => discoveryTabFromSearchParam(searchParams.get("tab")));
   const [pendingFocus, setPendingFocus] = useState<"source" | "schedule" | "run" | null>(null);
   const [sources, setSources] = useState<DiscoverySource[]>([]);
+  const [deletingSource, setDeletingSource] = useState<DiscoverySource | null>(null);
+  const [editingSource, setEditingSource] = useState<DiscoverySource | null>(null);
   const [schedules, setSchedules] = useState<DiscoverySchedule[]>([]);
   const [runs, setRuns] = useState<DiscoveryRun[]>([]);
   const [runCursor, setRunCursor] = useState("");
   const [runsLoadingMore, setRunsLoadingMore] = useState(false);
   const { user } = useAuth();
-  const inventory = useDiscoveryFindings([user?.tenant_id, user?.subject, user?.permissions], requestedRunID, requestedFingerprint);
+  const [findingView, setFindingView] = useState<FindingView>("open");
+  const inventory = useDiscoveryFindings(
+    [user?.tenant_id, user?.subject, user?.permissions],
+    requestedRunID,
+    requestedFingerprint,
+    requestedFindingID,
+    findingView,
+  );
   const { findings, refresh: refreshFindings } = inventory;
+  const directory = useFindingDirectory(findings, tab === "findings" && findings.length > 0);
   const [monitoring, setMonitoring] = useState<DiscoveryMonitoring | null>(null);
   const [monitoringLoadingMore, setMonitoringLoadingMore] = useState(false);
   const [coverageReport, setCoverageReport] = useState<DiscoveryCoverage | null>(null);
@@ -774,9 +815,9 @@ function DiscoveryWorkspace() {
   }, [loadWorkspace, refreshFindings]);
 
   const refreshAll = useCallback(async () => {
-    await load();
+    await Promise.all([load(), directory.refresh()]);
     setCTRefreshToken((current) => current + 1);
-  }, [load]);
+  }, [load, directory]);
 
   const loadOlderRuns = useCallback(async () => {
     if (!runCursor || runsLoadingMore) return;
@@ -843,8 +884,11 @@ function DiscoveryWorkspace() {
     }),
     [searchParams],
   );
-  const findingFacetOptions = useMemo(() => findingFacets(findings), [findings]);
-  const filteredFindings = useMemo(() => applyFindingFilters(findings, findingFilters), [findings, findingFilters]);
+  const findingFacetOptions = useMemo(() => findingFacets(findings, directory.linkedOwner), [findings, directory.linkedOwner]);
+  const filteredFindings = useMemo(
+    () => applyFindingFilters(findings, findingFilters, directory.linkedOwner),
+    [findings, findingFilters, directory.linkedOwner],
+  );
 
   function setFindingFilter(key: keyof FindingFilters, value: string) {
     setSearchParams(
@@ -1123,11 +1167,13 @@ function DiscoveryWorkspace() {
         }
       />
 
-      {!inventory.loading && (!inventory.error || findings.length > 0) && <DiscoveryHero findings={findings} />}
+      {requestedFindingID === null && !inventory.loading && (!inventory.error || findings.length > 0) && findingView === "open" && (
+        <DiscoveryHero findings={findings} totals={inventory.totals} />
+      )}
       {inventory.error && renderNotice(noticeForError(inventory.error, t("discovery.findings.loadError")))}
       {inventory.more && (
         <p role="status" className="text-sm text-muted-foreground">
-          {t("discovery.findings.partial", { count: findings.length })}
+          {t(inventory.totals ? "discovery.findings.partialFilters" : "discovery.findings.partial", { count: findings.length })}
         </p>
       )}
 
@@ -1154,6 +1200,33 @@ function DiscoveryWorkspace() {
             <h2 id="findings-heading" className="text-title font-semibold">
               {t("discovery.findings.heading")}
             </h2>
+            {requestedFindingID !== null ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-control border border-border bg-muted/40 px-3 py-2 text-sm">
+                {requestedFindingID === "" && <span>{t("discovery.findings.alertInvalid")}</span>}
+                {filteredFindings.length > 0 && <span>{t("discovery.findings.alertScope")}</span>}
+                <span className="wrap-anywhere">{requestedFindingID}</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    setSearchParams(
+                      (current) => {
+                        const next = new URLSearchParams(current);
+                        next.delete("finding_id");
+                        return next;
+                      },
+                      { replace: true },
+                    )
+                  }
+                >
+                  {t("discovery.findings.clearRunScope")}
+                </Button>
+              </div>
+            ) : null}
+            {requestedRunID === "" && requestedFingerprint === "" && requestedFindingID === null && (
+              <FindingViewSwitch view={findingView} onChange={setFindingView} roots={inventory.trustStoreRoots} />
+            )}
             {requestedRunID ? (
               <DiscoveryRunScopeNotice
                 runId={requestedRunID}
@@ -1184,7 +1257,11 @@ function DiscoveryWorkspace() {
                 }}
               />
             ) : null}
-            {inventory.error && findings.length === 0 ? null : !loading && !inventory.loading && findings.length === 0 ? (
+            {requestedFindingID === "" || (inventory.error && findings.length === 0) ? null : requestedFindingID &&
+              !inventory.loading &&
+              findings.length === 0 ? (
+              <ErrorState title={t("discovery.findings.alertMissing")}>{t("discovery.findings.alertMissingHelp")}</ErrorState>
+            ) : !loading && !inventory.loading && findings.length === 0 ? (
               <EmptyState
                 icon={<Search className="h-5 w-5" aria-hidden="true" />}
                 title={translateNow("source.no.discovery.findings.7c8b4f0e23")}
@@ -1195,6 +1272,7 @@ function DiscoveryWorkspace() {
               </EmptyState>
             ) : (
               <FindingTable
+                directory={directory}
                 sort={inventory.sort}
                 onSort={inventory.setSort}
                 pending={inventory.loading}
@@ -1216,32 +1294,36 @@ function DiscoveryWorkspace() {
             )}
           </section>
 
-          <details className="group overflow-hidden rounded-panel border border-border bg-card">
-            <summary className="cursor-pointer list-none px-4 py-3 marker:hidden hover:bg-muted/40">
-              <span className="block text-sm font-semibold">{t("discovery.evidence.title")}</span>
-              <span className="mt-0.5 block text-caption text-muted-foreground">{t("discovery.evidence.description")}</span>
-              <span className="mt-2 block text-xs text-muted-foreground group-open:hidden">{t("discovery.evidence.open")}</span>
-              <span className="mt-2 hidden text-xs text-muted-foreground group-open:block">{t("discovery.evidence.close")}</span>
-            </summary>
-            <div className="grid gap-6 border-t border-border p-4">
-              <CTMonitoringPanel refreshToken={ctRefreshToken} onRunTerminal={load} />
-              <DriftPanel findings={findings} sources={sources} />
-              <MonitoringPanel monitoring={monitoring} onCreateSource={focusSourceForm} onLoadMore={loadMoreMonitoring} loadingMore={monitoringLoadingMore} />
-              <ShadowPosturePanel posture={shadowPosture} />
-            </div>
-          </details>
+          {requestedFindingID === null && (
+            <details className="group overflow-hidden rounded-panel border border-border bg-card">
+              <summary className="cursor-pointer list-none px-4 py-3 marker:hidden hover:bg-muted/40">
+                <span className="block text-sm font-semibold">{t("discovery.evidence.title")}</span>
+                <span className="mt-0.5 block text-caption text-muted-foreground">{t("discovery.evidence.description")}</span>
+                <span className="mt-2 block text-xs text-muted-foreground group-open:hidden">{t("discovery.evidence.open")}</span>
+                <span className="mt-2 hidden text-xs text-muted-foreground group-open:block">{t("discovery.evidence.close")}</span>
+              </summary>
+              <div className="grid gap-6 border-t border-border p-4">
+                <CTMonitoringPanel refreshToken={ctRefreshToken} onRunTerminal={load} />
+                <DriftPanel findings={findings} sources={sources} totals={inventory.totals} />
+                <MonitoringPanel monitoring={monitoring} onCreateSource={focusSourceForm} onLoadMore={loadMoreMonitoring} loadingMore={monitoringLoadingMore} />
+                <ShadowPosturePanel posture={shadowPosture} />
+              </div>
+            </details>
+          )}
         </>
       )}
 
       {tab === "sources" && (
         <div {...tabPanelProps("discovery", "sources")} className="grid gap-6">
-          <SourceSetup
-            onCreated={async (created) => {
-              setScheduleSourceID(created.id);
-              setNotice({ kind: "success", message: `Source ${created.name} was saved. No scan has run yet.` });
-              await load();
-            }}
-          />
+          <Suspense fallback={<LoadingState>{translateNow("source.loading.discovery.records.da1c8fab87")}</LoadingState>}>
+            <SourceSetup
+              onCreated={async (created) => {
+                setScheduleSourceID(created.id);
+                setNotice({ kind: "success", message: `Source ${created.name} was saved. No scan has run yet.` });
+                await load();
+              }}
+            />
+          </Suspense>
           <form aria-labelledby="source-form-heading" className="ui-panel grid gap-4 p-comfortable" onSubmit={createSource}>
             <div className="flex items-center gap-2">
               <Search className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
@@ -1467,8 +1549,38 @@ function DiscoveryWorkspace() {
               {translateNow("source.add.a.network.cloud.ct.log.nhi.oauth.servi.1798feb274")}
             </EmptyState>
           ) : (
-            <SourceTable sources={sources} busy={busy} onStart={startRun} activity={sourceActivity} firstRunButtonRef={firstRunButtonRef} />
+            <SourceTable
+              sources={sources}
+              busy={busy}
+              onStart={startRun}
+              activity={sourceActivity}
+              firstRunButtonRef={firstRunButtonRef}
+              onEdit={hasPermission(user, "discovery:write") ? setEditingSource : undefined}
+              onDelete={hasPermission(user, "discovery:write") ? setDeletingSource : undefined}
+            />
           )}
+          {deletingSource ? (
+            <SourceDelete
+              key={deletingSource.id}
+              source={deletingSource}
+              onCancel={() => setDeletingSource(null)}
+              onDeleted={async () => {
+                setDeletingSource(null);
+                await load();
+              }}
+            />
+          ) : null}
+          {editingSource ? (
+            <SourceEdit
+              key={editingSource.id}
+              source={editingSource}
+              onCancel={() => setEditingSource(null)}
+              onSaved={async () => {
+                setEditingSource(null);
+                await load();
+              }}
+            />
+          ) : null}
           <section aria-labelledby="coverage-heading" className="grid gap-3">
             <h3 id="coverage-heading" className="text-title font-semibold">
               {t("discovery.coverage.heading")}
@@ -1901,10 +2013,11 @@ function StructuredSourceField({
 
 function ShadowPosturePanel({ posture }: { posture: NHIShadowPosture | null }) {
   const { t } = useTranslation();
+  const findingsMore = useShowMore(posture?.findings ?? [], 4);
   if (!posture) return null;
   const kindCounts = topRecordEntries(posture.summary.kind_counts, 4);
   const surfaceCounts = topRecordEntries(posture.summary.surface_counts, 4);
-  const findings = posture.findings.slice(0, 4);
+  const findings = findingsMore.visible;
   return (
     <section aria-labelledby="shadow-posture-heading" className="grid gap-3 border-y border-border py-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1914,7 +2027,7 @@ function ShadowPosturePanel({ posture }: { posture: NHIShadowPosture | null }) {
             {t("discovery.shadow.heading")}
           </h2>
         </div>
-        <code className="text-xs text-muted-foreground">{posture.capability}</code>
+        <CapabilityTag value={posture.capability} className="text-xs text-muted-foreground" />
       </div>
       <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-6">
         <ShadowMetric label={t("discovery.shadow.metricFindings")} value={posture.summary.findings} />
@@ -1949,10 +2062,12 @@ function ShadowPosturePanel({ posture }: { posture: NHIShadowPosture | null }) {
                   </td>
                 </tr>
               ) : (
-                findings.map((finding) => (
-                  <tr key={finding.finding_id} className="align-top">
-                    <td className="font-medium">{finding.ref}</td>
-                    <td>{finding.kind}</td>
+                findings.map((finding, index) => (
+                  <tr key={finding.finding_id} {...findingsMore.itemProps(index)} className="align-top">
+                    <td className="font-medium wrap-anywhere" title={finding.ref}>
+                      {shortPath(finding.ref)}
+                    </td>
+                    <td>{plainValue("identityKind", finding.kind)}</td>
                     <td>{finding.surface || "-"}</td>
                     <td>
                       <StatusBadge vocabulary="risk" value={finding.severity} />
@@ -1963,6 +2078,7 @@ function ShadowPosturePanel({ posture }: { posture: NHIShadowPosture | null }) {
               )}
             </tbody>
           </table>
+          <ShowMore state={findingsMore} className="p-3" />
         </div>
       </div>
     </section>
@@ -2053,6 +2169,7 @@ function MonitoringPanel({
         <div>
           <StatusBadge vocabulary="lifecycle" value={source.last_run_status || "queued"} />
           <div className="mt-1 text-xs text-muted-foreground">{formatDateTime(source.last_run_completed_at)}</div>
+          {source.last_run_waiting_for && <div className="mt-1 max-w-xs text-xs text-muted-foreground">{source.last_run_waiting_for}</div>}
         </div>
       ),
     },
@@ -2132,13 +2249,52 @@ function MonitoringMetric({ label, value }: { label: string; value: number }) {
   );
 }
 
+function SourceDelete({ source, onCancel, onDeleted }: { source: DiscoverySource; onCancel: () => void; onDeleted: () => unknown }) {
+  const { t } = useTranslation();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function remove(findings: "keep" | "delete") {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteDiscoverySource(source.id, findings);
+      await onDeleted();
+    } catch (cause) {
+      setError(apiProblemMessage(cause, t("discovery.sources.deleteFailed")));
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="ui-panel grid gap-2 p-comfortable text-sm" aria-label={source.name}>
+      <p className="font-medium">{source.name}</p>
+      <p>{t("discovery.sources.deleteHelp")}</p>
+      {error ? <p role="alert">{error}</p> : null}
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" disabled={busy} onClick={() => void remove("keep")}>
+          {t("discovery.sources.deleteKeep")}
+        </Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => void remove("delete")}>
+          {t("discovery.sources.deleteAll")}
+        </Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+          {t("discovery.sources.cancel")}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 function SourceTable({
   sources,
   busy,
   onStart,
   activity,
   firstRunButtonRef,
+  onEdit,
+  onDelete,
 }: {
+  onEdit?: (source: DiscoverySource) => void;
+  onDelete?: (source: DiscoverySource) => void;
   sources: DiscoverySource[];
   busy: string | null;
   onStart: (sourceID: string, dryRun?: boolean) => void;
@@ -2227,6 +2383,16 @@ function SourceTable({
           >
             {translateNow("source.dry.run.d5da154d9f")}
           </Button>
+          {onEdit && editableSource(source) ? (
+            <Button type="button" size="sm" variant="outline" onClick={() => onEdit(source)}>
+              {translateNow("discovery.sourceEdit.open")}
+            </Button>
+          ) : null}
+          {onDelete ? (
+            <Button type="button" size="sm" variant="outline" onClick={() => onDelete(source)}>
+              {translateNow("discovery.sources.delete")}
+            </Button>
+          ) : null}
         </div>
       ),
     },
@@ -2245,6 +2411,7 @@ function SourceTable({
 }
 
 function FindingTable({
+  directory,
   sort,
   onSort,
   pending,
@@ -2262,6 +2429,7 @@ function FindingTable({
   onSort: (sort: DataGridSort) => void;
   pending: boolean;
   findings: DiscoveryFinding[];
+  directory: ReturnType<typeof useFindingDirectory>;
   allFindings: DiscoveryFinding[];
   sourceByID: Map<string, DiscoverySource>;
   filters: FindingFilters;
@@ -2289,9 +2457,7 @@ function FindingTable({
   const [reason, setReason] = useState("");
   const [managedIdentityID, setManagedIdentityID] = useState("");
   const [identitySearch, setIdentitySearch] = useState("");
-  const [identityRoster, setIdentityRoster] = useState<Identity[]>([]);
-  const [ownerRoster, setOwnerRoster] = useState<Owner[]>([]);
-  const [identityRosterError, setIdentityRosterError] = useState(false);
+  const { identities: identityRoster, owners: ownerRoster, byOwner: ownerByID, error: identityRosterError } = directory;
   const [showIdentityCreate, setShowIdentityCreate] = useState(false);
   const [createIdentityName, setCreateIdentityName] = useState("");
   const [createIdentityKind, setCreateIdentityKind] = useState<Identity["kind"]>("x509_certificate");
@@ -2323,7 +2489,10 @@ function FindingTable({
       live = false;
     };
   }, [awsKeySelected]);
-  const ownerByID = useMemo(() => new Map(ownerRoster.map((item) => [item.id, item])), [ownerRoster]);
+  const linkedIdentity = selected?.managed_identity_id ? directory.byIdentity.get(selected.managed_identity_id) : undefined;
+  const displayOwner = (item: DiscoveryFinding) =>
+    resolvedFindingOwner(item, directory.linkedOwner) || (item.managed_identity_id ? t("discovery.findings.ownerUnavailable") : "-");
+  const nameOf = useIdentityNames(identityRoster);
   const selectedIdentity = identityRoster.find((identity) => identity.id === managedIdentityID) ?? null;
   const normalizedIdentitySearch = identitySearch.trim().toLowerCase();
   const filteredIdentities = identityRoster.filter((identity) => {
@@ -2331,30 +2500,6 @@ function FindingTable({
     const identityOwner = ownerByID.get(identity.owner_id)?.name ?? "";
     return [identity.name, identity.kind, identity.status, identityOwner].some((value) => value.toLowerCase().includes(normalizedIdentitySearch));
   });
-
-  useEffect(() => {
-    let active = true;
-    setIdentityRosterError(false);
-    void api
-      .identities()
-      .then((items) => {
-        if (active) setIdentityRoster(items);
-      })
-      .catch(() => {
-        if (active) setIdentityRosterError(true);
-      });
-    void api
-      .owners()
-      .then((items) => {
-        if (active) setOwnerRoster(items);
-      })
-      .catch(() => {
-        if (active) setIdentityRosterError(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   useEffect(() => {
     if (action !== "claim" || !selected || createIdentityOwnerID || ownerRoster.length === 0) return;
@@ -2386,6 +2531,8 @@ function FindingTable({
     setManagedIdentityID(finding.managed_identity_id ?? "");
     setIdentitySearch("");
     setShowIdentityCreate(false);
+    // An owner created while this page was open is offered in the dialog.
+    void directory.refresh();
     setCreateIdentityName(suggestedIdentityName(finding));
     setCreateIdentityKind(identityKindForFinding(finding.kind));
     const findingOwnerName = findingOwner(finding).trim().toLowerCase();
@@ -2408,7 +2555,7 @@ function FindingTable({
           discovery_source_id: selected.source_id,
         },
       });
-      setIdentityRoster((current) => [created, ...current.filter((item) => item.id !== created.id)]);
+      directory.remember(created);
       setManagedIdentityID(created.id);
       setIdentitySearch("");
       setShowIdentityCreate(false);
@@ -2638,6 +2785,13 @@ function FindingTable({
           <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             {!finding.removed_at && <TriagePill status={findingTriageStatus(finding)} />}
             <span>{discoveryFindingKindLabel(t, finding.kind)}</span>
+            {finding.kind === "ssh_key" && metadataString(finding.metadata, ["comment"]) ? (
+              <span>{t("discovery.findings.keyCommentInList", { comment: metadataString(finding.metadata, ["comment"]) })}</span>
+            ) : null}
+            {certificateIdentity(finding).ca ? <span className="font-medium">{t("discovery.findings.certificateAuthority")}</span> : null}
+            {certificateIdentity(finding).subject ? (
+              <span>{t("discovery.findings.certificateSubject", { subject: certificateIdentity(finding).subject })}</span>
+            ) : null}
             {knownDecoyName(finding) ? (
               <span className="font-medium text-muted-foreground">{t("discovery.findings.knownDecoy", { name: knownDecoyName(finding) })}</span>
             ) : null}
@@ -2662,7 +2816,7 @@ function FindingTable({
     {
       id: "owner",
       header: t("discovery.findings.columnOwner"),
-      cell: (finding) => findingOwner(finding) || "-",
+      cell: displayOwner,
     },
     {
       id: "team",
@@ -2682,7 +2836,9 @@ function FindingTable({
       cell: (finding) => (
         <span className="grid gap-0.5">
           <span>{sourceByID.get(finding.source_id)?.name ?? t("discovery.findings.unknownSource")}</span>
-          <span className="text-xs text-muted-foreground">{formatDateTime(finding.discovered_at)}</span>
+          <time className="text-xs text-muted-foreground" dateTime={finding.last_seen_at || finding.discovered_at}>
+            {t("discovery.findings.lastSeenAt", { at: formatDateTime(finding.last_seen_at || finding.discovered_at) })}
+          </time>
         </span>
       ),
     },
@@ -2690,7 +2846,7 @@ function FindingTable({
       id: "risk",
       sortable: true,
       header: t("discovery.findings.columnRisk"),
-      cell: (finding) => finding.risk_score ?? 0,
+      cell: (finding) => riskLabel(t, finding),
     },
   ];
 
@@ -2789,14 +2945,18 @@ function FindingTable({
               label={t(selected.removed_at ? "discovery.findings.previousTriage" : "discovery.findings.columnStatus")}
               value={triageStatusLabel(t, findingTriageStatus(selected))}
             />
-            <FindingDetail label={t("discovery.findings.columnOwner")} value={findingOwner(selected) || "-"} />
+            {linkedIdentity && <FindingDetail label={t("discovery.findings.managedIdentity")} value={linkedIdentity.name} />}
+            <FindingDetail label={t("discovery.findings.columnOwner")} value={displayOwner(selected)} />
             <FindingDetail label={t("discovery.findings.columnTeam")} value={findingTeam(selected) || "-"} />
             <FindingDetail
               label={t("discovery.findings.columnSource")}
               value={sourceByID.get(selected.source_id)?.name ?? t("discovery.findings.unknownSource")}
             />
             <FindingDetail label={t("discovery.findings.triageReason")} value={selected.triage_reason || "-"} />
-            <FindingDetail label={t("discovery.findings.columnRisk")} value={String(selected.risk_score ?? 0)} />
+            <FindingDetail label={t("discovery.findings.columnRisk")} value={riskLabel(t, selected)} />
+            <FindingDetail label={t("discovery.findings.firstSeen")} value={formatDateTime(selected.first_seen_at || selected.discovered_at)} />
+            <FindingDetail label={t("discovery.findings.lastSeen")} value={formatDateTime(selected.last_seen_at || selected.discovered_at)} />
+            {selected.seen_count != null && <FindingDetail label={t("discovery.findings.sightings")} value={String(selected.seen_count)} />}
           </dl>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -2817,6 +2977,12 @@ function FindingTable({
           <FindingAnnotation finding={selected} busy={actionBusy} onAnnotate={() => annotateAtProvider(selected)} />
           <FindingSecretMove finding={selected} />
           <FindingHistoryResidue finding={selected} />
+
+          {selected.kind !== "trust-store" && typeof selected.metadata?.distrust_entry === "string" && selected.metadata.distrust_entry ? (
+            <Link className="text-sm text-link underline" to={moveCertificatesPath({ distrust_entry: selected.metadata.distrust_entry })}>
+              {t("move.fromDistrust")}
+            </Link>
+          ) : null}
 
           {(() => {
             const removal = distrustedRootRemoval(selected);
@@ -2863,10 +3029,19 @@ function FindingTable({
 
           {!action && (
             <div className="flex flex-wrap items-start gap-2 border-t border-border pt-4">
-              <Button type="button" size="sm" onClick={() => openAction(selected, "claim")} disabled={actionBusy || !!selected.removed_at}>
+              <Button type="button" size="sm" onClick={() => openAction(selected, "claim")} disabled={actionBusy || !canClaim || !canReviewClaim(selected)}>
                 <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                 {t("discovery.findings.claim")}
               </Button>
+              {!selected.removed_at && (!canClaim || !canReviewClaim(selected)) && (
+                <p className="text-sm text-muted-foreground">
+                  {selected.triage_status === "managed"
+                    ? t("discovery.findings.alreadyManaged")
+                    : !canClaim
+                      ? t("discovery.findings.claimPermission")
+                      : t("discovery.findings.claimState")}
+                </p>
+              )}
               <details className="group min-w-52">
                 <summary className="inline-flex min-h-9 cursor-pointer list-none items-center rounded-control border border-border bg-background px-3 text-sm font-medium marker:hidden hover:bg-muted/60">
                   {t("discovery.findings.moreActions")}
@@ -2941,7 +3116,13 @@ function FindingTable({
                     <ClipboardList className="h-4 w-4" aria-hidden="true" />
                     {t("discovery.findings.remediate")}
                   </Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => openAction(selected, "dismiss")} disabled={actionBusy}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => openAction(selected, "dismiss")}
+                    disabled={actionBusy || !hasPermission(user, "discovery:write") || !canReviewClaim(selected)}
+                  >
                     <XCircle className="h-4 w-4" aria-hidden="true" />
                     {t("discovery.findings.dismiss")}
                   </Button>
@@ -2984,6 +3165,7 @@ function FindingTable({
                   setFindingSearchParams((current) => {
                     const next = new URLSearchParams(current);
                     next.set("tab", "findings");
+                    next.delete("finding_id");
                     next.set("fingerprint", selected.fingerprint);
                     return next;
                   })
@@ -3003,6 +3185,7 @@ function FindingTable({
                   setFindingSearchParams((current) => {
                     const next = new URLSearchParams(current);
                     next.set("tab", "findings");
+                    next.delete("finding_id");
                     next.set("fingerprint", leakedCredentialFingerprint(selected));
                     return next;
                   })
@@ -3041,7 +3224,7 @@ function FindingTable({
                         {managedIdentityID && !selectedIdentity && <option value={managedIdentityID}>{t("discovery.findings.identityUnavailable")}</option>}
                         {filteredIdentities.map((identity) => (
                           <option key={identity.id} value={identity.id}>
-                            {identityOptionLabel(t, identity, ownerByID.get(identity.owner_id))}
+                            {identityOptionLabel(t, identity, nameOf(identity.id, identity.name), ownerByID.get(identity.owner_id))}
                           </option>
                         ))}
                       </select>
@@ -3152,6 +3335,21 @@ function FindingTable({
   );
 }
 
+// inspectionFacts is what was read in a firewall's decryption rule: where, whose
+// server it is and what does not fit.
+function inspectionFacts(finding: DiscoveryFinding): Array<{ label: string; value: string }> {
+  const [row] = inspectionFindings([{ ...finding, removed_at: undefined }]);
+  return [
+    {
+      label: translateNow("discovery.inspection.place"),
+      value: translateNow("discovery.inspection.placeValue", { firewall: row.firewall, rule: row.rule, vsys: row.vsys }),
+    },
+    { label: translateNow("rollout.rule.names"), value: row.names.join(", ") },
+    { label: translateNow("rollout.rule.server"), value: row.servers.join(", ") || translateNow("rollout.rule.noServer") },
+    { label: translateNow("rollout.rule.notes"), value: row.findings.map((f) => (f in findingWords ? translateNow(findingWords[f]) : f)).join(" ") },
+  ].filter((fact) => fact.value);
+}
+
 // observedCertificateDetails surfaces what a discovery finding actually observed
 // — the certificate's subject, issuer, validity window, SANs and key — from the
 // finding metadata, so the evidence panel answers "what is this?" and not only
@@ -3163,6 +3361,7 @@ function observedCertificateDetails(finding: DiscoveryFinding): Array<{ label: s
     const value = metadataString(metadata, keys);
     if (value) out.push({ label, value });
   };
+  if (finding.kind.startsWith("tls_inspection_certificate")) return inspectionFacts(finding);
   push(translateNow("discovery.findings.observedSubject"), ["subject", "common_name", "cn"]);
   push(translateNow("discovery.findings.observedIssuer"), ["issuer", "issuer_cn"]);
   const notBefore = metadataString(metadata, ["not_before", "valid_from"]);
@@ -3187,14 +3386,15 @@ function observedCertificateDetails(finding: DiscoveryFinding): Array<{ label: s
     });
   }
   push(translateNow("discovery.findings.observedLocation"), ["location", "address", "endpoint"]);
+  if (finding.kind === "ssh_key") push(translateNow("discovery.findings.keyComment"), ["comment"]);
   return out;
 }
 
 function FindingDetail({ label, value }: { label: string; value: string }) {
   return (
-    <div className="grid gap-1">
+    <div className="grid min-w-0 gap-1">
       <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="wrap-break-word text-sm font-medium">{value}</dd>
+      <dd className="wrap-anywhere text-sm font-medium">{value}</dd>
     </div>
   );
 }
@@ -3247,6 +3447,12 @@ function discoveryFindingKindLabel(t: (key: MessageKey) => string, kind: string)
       return t("discovery.kind.workloadIdentity");
     case "trust_store":
       return t("discovery.kind.trustStoreRoot");
+    case "tls_inspection_certificate":
+      return t("discovery.kind.inspectionCertificate");
+    case "tls_inspection_certificate_missing":
+      return t("discovery.kind.inspectionMissing");
+    case "private_key":
+      return t("discovery.kind.privateKey");
     case "weak_key":
       return t("discovery.kind.weakKey");
     default:
@@ -3292,8 +3498,8 @@ function identityKindLabel(t: (key: MessageKey) => string, kind: Identity["kind"
   }
 }
 
-function identityOptionLabel(t: (key: MessageKey) => string, identity: Identity, owner?: Owner): string {
-  return `${identity.name} — ${identityKindLabel(t, identity.kind)} — ${identity.status} — ${owner?.name ?? t("discovery.findings.identityOwnerUnknown")}`;
+function identityOptionLabel(t: (key: MessageKey) => string, identity: Identity, name: string, owner?: Owner): string {
+  return `${name} — ${identityKindLabel(t, identity.kind)} — ${identity.status} — ${owner?.name ?? t("discovery.findings.identityOwnerUnknown")}`;
 }
 
 function identitySelectionSummary(t: (key: MessageKey, values?: Record<string, string>) => string, identity: Identity, owner?: Owner): string {
@@ -3322,23 +3528,29 @@ function triageStatusLabel(t: (key: MessageKey) => string, status: FindingTriage
   return t(triageStatusLabelKeys[status]);
 }
 
-function applyFindingFilters(findings: DiscoveryFinding[], filters: FindingFilters): DiscoveryFinding[] {
+// A linked finding belongs to the identity's owner. The scanner's optional
+// owner tag is only a hint for unlinked findings. Keep that tag separate in edits.
+function resolvedFindingOwner(finding: DiscoveryFinding, linked: ReadonlyMap<string, string>): string {
+  return finding.managed_identity_id ? (linked.get(finding.managed_identity_id) ?? "") : findingOwner(finding);
+}
+
+function applyFindingFilters(findings: DiscoveryFinding[], filters: FindingFilters, linked: ReadonlyMap<string, string>): DiscoveryFinding[] {
   return findings.filter((finding) => {
     const current = finding.removed_at ? "removed" : findingTriageStatus(finding);
     if (filters.triage !== "all" && current !== filters.triage) return false;
-    if (filters.owner !== "all" && findingOwner(finding) !== filters.owner) return false;
+    if (filters.owner !== "all" && resolvedFindingOwner(finding, linked) !== filters.owner) return false;
     if (filters.team !== "all" && findingTeam(finding) !== filters.team) return false;
     if (filters.tag !== "all" && !findingTags(finding).includes(filters.tag)) return false;
     return true;
   });
 }
 
-function findingFacets(findings: DiscoveryFinding[]): { owners: string[]; teams: string[]; tags: string[] } {
+function findingFacets(findings: DiscoveryFinding[], linked: ReadonlyMap<string, string>): { owners: string[]; teams: string[]; tags: string[] } {
   const owners = new Set<string>();
   const teams = new Set<string>();
   const tags = new Set<string>();
   for (const finding of findings) {
-    const owner = findingOwner(finding);
+    const owner = resolvedFindingOwner(finding, linked);
     const team = findingTeam(finding);
     if (owner) owners.add(owner);
     if (team) teams.add(team);
@@ -3358,15 +3570,10 @@ function findingTeam(finding: DiscoveryFinding): string {
 function findingTags(finding: DiscoveryFinding): string[] {
   const raw = finding.metadata.tags ?? finding.metadata.labels;
   if (Array.isArray(raw)) {
-    return raw
-      .map((value) => (typeof value === "string" ? value.trim() : ""))
-      .filter(Boolean)
-      .slice(0, 8);
+    return raw.map((value) => (typeof value === "string" ? value.trim() : "")).filter(Boolean);
   }
   if (raw && typeof raw === "object") {
-    return Object.entries(raw)
-      .flatMap(([key, value]) => (value === true ? [key] : typeof value === "string" ? [`${key}:${value}`] : []))
-      .slice(0, 8);
+    return Object.entries(raw).flatMap(([key, value]) => (value === true ? [key] : typeof value === "string" ? [`${key}:${value}`] : []));
   }
   return [];
 }
@@ -3645,6 +3852,7 @@ function relayBinding(source: DiscoverySource): string {
   if (source.kind === "k8s_ingress_gateway" && typeof source.config.cluster_agent_id === "string") {
     return `${translateNow("discovery.run.controlPlane")} · ${translateNow("discovery.source.clusterAgentShort", { id: shortID(source.config.cluster_agent_id) })}`;
   }
+  if (source.kind === "agent") return translateNow("discovery.run.onHost");
   if (source.kind !== "network" && source.kind !== "ssh") return translateNow("discovery.run.controlPlane");
   const segment = typeof source.config.segment === "string" ? source.config.segment : translateNow("discovery.run.unbound");
   const relay = typeof source.config.relay_agent_id === "string" ? ` · ${shortID(source.config.relay_agent_id)}` : "";
@@ -3690,4 +3898,36 @@ function maskFingerprint(value: string): string {
 
 function formatDateTime(value?: string): string {
   return formatDateTimePolicy(value);
+}
+
+/** Open findings come first. Closed ones, and the roots that the hosts trust, are a choice away. */
+function FindingViewSwitch({ view, onChange, roots }: { view: FindingView; onChange: (view: FindingView) => void; roots?: number }) {
+  const { t, formatNumber } = useTranslation();
+  const choices: { id: FindingView; label: string }[] = [
+    { id: "open", label: t("discovery.view.open") },
+    { id: "closed", label: t("discovery.view.closed") },
+  ];
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+      <div role="group" aria-label={t("discovery.view.label")} className="flex gap-2">
+        {choices.map((choice) => (
+          <Button
+            key={choice.id}
+            type="button"
+            size="sm"
+            variant={view === choice.id ? "default" : "outline"}
+            aria-pressed={view === choice.id}
+            onClick={() => onChange(choice.id)}
+          >
+            {choice.label}
+          </Button>
+        ))}
+      </div>
+      {roots !== undefined && roots > 0 && (
+        <Button type="button" size="sm" variant={view === "roots" ? "default" : "ghost"} aria-pressed={view === "roots"} onClick={() => onChange("roots")}>
+          {t("discovery.view.roots", { count: formatNumber(roots) })}
+        </Button>
+      )}
+    </div>
+  );
 }

@@ -48,7 +48,7 @@ func endpointVerificationAlertEntry(tenantID string, v projections.EndpointVerif
 	payload, err := json.Marshal(notify.Alert{
 		Kind: kind, TenantID: tenantID, OperationID: key, Severity: severity,
 		EndpointAddress: v.Address, Vantage: v.Vantage, Mismatch: v.Mismatch,
-		LastGoodAt: v.AlertLastGoodAt, Subject: v.Address, Detail: detail,
+		LastGoodAt: v.AlertLastGoodAt, Subject: v.Address, Place: v.EndpointName, Detail: detail,
 	})
 	if err != nil {
 		return Entry{}, err

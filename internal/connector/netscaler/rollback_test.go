@@ -22,7 +22,7 @@ import (
 var nsPredecessor = []byte("-----BEGIN CERTIFICATE-----\nns-previous\n-----END CERTIFICATE-----\n")
 
 func TestNetScalerRollbackRepointsTheCertkeyAtThePredecessorFiles(t *testing.T) {
-	srv := netscalertest.New(user, pass)
+	srv := netscalertest.New(user, pass, certkey)
 	defer srv.Close()
 	c := netscaler.New(srv.URL(), user, []byte(pass))
 	ops := connector.NewHTTPOps(srv.Client())
@@ -54,7 +54,7 @@ func TestNetScalerRollbackRepointsTheCertkeyAtThePredecessorFiles(t *testing.T) 
 }
 
 func TestNetScalerRollbackRefusesWhenThePredecessorFileIsGone(t *testing.T) {
-	srv := netscalertest.New(user, pass)
+	srv := netscalertest.New(user, pass, certkey)
 	defer srv.Close()
 	c := netscaler.New(srv.URL(), user, []byte(pass))
 	ops := connector.NewHTTPOps(srv.Client())
@@ -102,7 +102,7 @@ func TestNetScalerIsInTheRollbackCensus(t *testing.T) {
 // fingerprint whose hex happens to contain "404" turned an unreachable appliance
 // into a definitive, non-retryable verdict. Roughly one in four hundred.
 func TestNetScalerTransportFailureIsNotReportedAsPredecessorGone(t *testing.T) {
-	srv := netscalertest.New(user, pass)
+	srv := netscalertest.New(user, pass, certkey)
 	c := netscaler.New(srv.URL(), user, []byte(pass))
 	ops := connector.NewHTTPOps(srv.Client())
 	// Close the appliance: every call now fails at the transport, and the URL in

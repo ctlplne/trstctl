@@ -5,6 +5,8 @@ package projections
 import (
 	"fmt"
 	"strings"
+
+	"trstctl.com/trstctl/internal/enrollmentdiag"
 )
 
 func validateEnrollmentDiagnosticObserved(diagnostic EnrollmentDiagnosticObserved) error {
@@ -17,10 +19,7 @@ func validateEnrollmentDiagnosticObserved(diagnostic EnrollmentDiagnosticObserve
 	if !diagnosticOneOf(diagnostic.Step, "account", "order", "challenge", "validation", "authorize", "issue", "chain_build", "revocation", "unknown") {
 		return fmt.Errorf("projections: enrollment diagnostic step %q is not known", diagnostic.Step)
 	}
-	if !diagnosticOneOf(diagnostic.Cause,
-		"challenge_not_visible", "challenge_wrong_value", "template_acl_denied",
-		"eab_unauthorized", "client_cert_rejected", "responder_unreachable",
-		"chain_incomplete", "name_not_permitted", "validity_not_permitted", "rate_limited", "capacity_full", "unknown") {
+	if !enrollmentdiag.KnownCause(diagnostic.Cause) {
 		return fmt.Errorf("projections: enrollment diagnostic cause %q is not known", diagnostic.Cause)
 	}
 	if strings.TrimSpace(diagnostic.Summary) == "" {

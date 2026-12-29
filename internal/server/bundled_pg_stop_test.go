@@ -6,7 +6,8 @@ package server
 import (
 	"bufio"
 	"context"
-	"net/url"
+	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -81,52 +82,6 @@ func postmasterPIDOf(t *testing.T, dataDir string) int {
 	return owner.pid
 }
 
-// A postmaster that outlived its owner (killed, crashed, host restart) must not
-// make the next start of the same data directory fail.
-func TestBundledPostgresRecoversPostmasterLeftByEarlierRun(t *testing.T) {
-	if testing.Short() {
-		t.Skip("starts an embedded PostgreSQL; skipped in -short")
-	}
-	dataDir := t.TempDir()
-	port := freeTCPPort(t)
-	firstDSN, firstBinaries, _, err := startBundledPostgresWith(config.Postgres{Mode: config.PostgresBundled, DataDir: dataDir, Port: port}, nil)
-	if err != nil {
-		t.Fatalf("first start: %v", err)
-	}
-	// The first owner never runs its stop function (that is the crash being
-	// simulated, and calling it later would stop the second server, which shares
-	// the data directory). Remove its private leftovers when the test ends.
-	t.Cleanup(func() {
-		if u, err := url.Parse(firstDSN); err == nil {
-			_ = os.RemoveAll(u.Query().Get("host"))
-		}
-		_ = os.RemoveAll(filepath.Dir(firstBinaries))
-	})
-	orphan := postmasterPIDOf(t, dataDir)
-	if orphan == 0 || !processAlive(orphan) {
-		t.Fatalf("first postmaster not running (pid %d)", orphan)
-	}
-	// The first owner "dies" without stopping its database: firstStop is never
-	// called before the second start.
-	_, secondStop, err := startBundledPostgres(config.Postgres{Mode: config.PostgresBundled, DataDir: dataDir, Port: port})
-	if err != nil {
-		t.Fatalf("second start of the same data directory failed instead of recovering: %v", err)
-	}
-	if processAlive(orphan) {
-		t.Errorf("previous postmaster %d still running after the second start", orphan)
-	}
-	current := postmasterPIDOf(t, dataDir)
-	if current == 0 || current == orphan || !processAlive(current) {
-		t.Errorf("second postmaster not running (pid %d, previous %d)", current, orphan)
-	}
-	if err := secondStop(); err != nil {
-		t.Fatalf("stop: %v", err)
-	}
-	if processAlive(current) || postmasterPIDOf(t, dataDir) != 0 {
-		t.Errorf("postmaster %d remains after stop", current)
-	}
-}
-
 const shutdownHelperEnv = "TRSTCTL_TEST_BUNDLED_SHUTDOWN_HELPER"
 
 // The helper is the operator's process in miniature: bundled PostgreSQL and the
@@ -161,17 +116,9 @@ func TestBundledShutdownHelperProcess(t *testing.T) {
 	<-ctx.Done()
 }
 
-// TestSIGTERMStopsBundledPostgres stops a running bundled-datastore process the
-// way an operator does (SIGTERM) and requires that no postmaster for its data
-// directory remains and that the directory starts again. It guards the embedded
-// NATS server's own SIGTERM handler, which calls os.Exit(0) and so skipped every
-// deferred shutdown, leaving the postmaster behind.
-func TestSIGTERMStopsBundledPostgres(t *testing.T) {
-	if testing.Short() {
-		t.Skip("starts an embedded PostgreSQL; skipped in -short")
-	}
-	root := t.TempDir()
-	port := freeTCPPort(t)
+// startShutdownHelper starts that process and waits until it is ready.
+func startShutdownHelper(t *testing.T, root string, port int) (*exec.Cmd, <-chan error) {
+	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestBundledShutdownHelperProcess$", "-test.timeout=5m") // #nosec G204,G702 -- re-executes this test binary with fixed arguments (CWE-78)
 	cmd.Env = append(os.Environ(), shutdownHelperEnv+"="+root, shutdownHelperEnv+"_PORT="+strconv.Itoa(port))
 	out, err := cmd.StdoutPipe()
@@ -209,6 +156,151 @@ func TestSIGTERMStopsBundledPostgres(t *testing.T) {
 	case <-time.After(4 * time.Minute):
 		t.Fatal("helper never became ready")
 	}
+	return cmd, exited
+}
+
+// removePostmasterFiles removes the private socket and binaries of a server whose owner was
+// killed, when the test ends.
+func removePostmasterFiles(t *testing.T, dataDir string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dataDir, "db", "postmaster.pid")) // #nosec G304 -- the pid file of the scratch data directory this test created (CWE-22)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := parsePostmasterPID(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(owner.pid)).Output() // #nosec G204 -- a fixed program and a number (CWE-78)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.RemoveAll(owner.socketDir) // #nosec G703 -- the private folder of the server that this test started (CWE-22)
+		for dir := strings.Fields(string(command))[0]; len(dir) > 1; dir = filepath.Dir(dir) {
+			if strings.HasPrefix(filepath.Base(dir), "trstctl-pg-verified-") {
+				_ = os.RemoveAll(dir)
+				return
+			}
+		}
+	})
+}
+
+// A postmaster that outlived its owner (killed, crashed, host restart) must not
+// make the next start of the same data directory fail.
+func TestBundledPostgresRecoversPostmasterLeftByEarlierRun(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts an embedded PostgreSQL; skipped in -short")
+	}
+	root := t.TempDir()
+	port := freeTCPPort(t)
+	owner, exited := startShutdownHelper(t, root, port)
+	dataDir := filepath.Join(root, "pg")
+	removePostmasterFiles(t, dataDir)
+	orphan := postmasterPIDOf(t, dataDir)
+	if err := owner.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	<-exited
+	if orphan == 0 || !processAlive(orphan) {
+		t.Fatalf("no postmaster outlived its owner (pid %d)", orphan)
+	}
+	_, stop, err := startBundledPostgres(config.Postgres{Mode: config.PostgresBundled, DataDir: dataDir, Port: port})
+	if err != nil {
+		t.Fatalf("the next start of the same data directory failed instead of recovering: %v", err)
+	}
+	if processAlive(orphan) {
+		t.Errorf("previous postmaster %d still running after the next start", orphan)
+	}
+	current := postmasterPIDOf(t, dataDir)
+	if current == 0 || current == orphan || !processAlive(current) {
+		t.Errorf("new postmaster not running (pid %d, previous %d)", current, orphan)
+	}
+	if err := stop(); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if processAlive(current) || postmasterPIDOf(t, dataDir) != 0 {
+		t.Errorf("postmaster %d remains after stop", current)
+	}
+}
+
+// While a control plane runs, another start in its directory is refused, and the command that
+// prints the installation's ID asks the running database. Neither stops it.
+func TestASecondStartLeavesTheRunningDatabaseAlone(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts an embedded PostgreSQL; skipped in -short")
+	}
+	ctx := t.Context()
+	cfg := config.Default()
+	cfg.Postgres.Mode, cfg.Postgres.DataDir, cfg.Postgres.Port = config.PostgresBundled, filepath.Join(t.TempDir(), "pg"), freeTCPPort(t)
+	cfg.Migrate.Auto = true
+	st, stop, err := openMigratedStore(ctx, cfg, slog.New(slog.DiscardHandler), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		st.Close()
+		if err := stop(); err != nil {
+			t.Error(err)
+		}
+	})
+	running := postmasterPIDOf(t, cfg.Postgres.DataDir)
+	ids := map[string]bool{}
+	for range 2 {
+		id, err := RunLicenseInstallID(ctx, cfg)
+		if err != nil || id == "" {
+			t.Fatalf("installation ID = %q, %v", id, err)
+		}
+		ids[id] = true
+	}
+	if len(ids) != 1 {
+		t.Fatalf("two answers for one installation: %v", ids)
+	}
+	if _, again, err := startBundledPostgres(cfg.Postgres); !errors.Is(err, errBundledInUse) {
+		if err == nil {
+			_ = again()
+		}
+		t.Fatalf("second start = %v, want the refusal %v", err, errBundledInUse)
+	}
+	if now := postmasterPIDOf(t, cfg.Postgres.DataDir); now != running || !processAlive(running) {
+		t.Fatalf("the running database was stopped (pid %d, was %d)", now, running)
+	}
+	if _, err := st.SystemPool().Exec(ctx, `SELECT 1`); err != nil {
+		t.Fatalf("the running control plane lost its database: %v", err)
+	}
+}
+
+// Release 0.7.5 locks only its event store. A start beside it is refused by that lock, before the
+// database is touched.
+func TestAStartBesideAnOlderServerTouchesNoDatabase(t *testing.T) {
+	cfg := config.Default()
+	cfg.Postgres.Mode, cfg.Postgres.DataDir = config.PostgresBundled, filepath.Join(t.TempDir(), "pg")
+	cfg.NATS.Mode, cfg.NATS.StoreDir = config.NATSEmbedded, filepath.Join(t.TempDir(), "nats")
+	older, err := events.Open(t.Context(), config.NATS{Mode: config.NATSEmbedded, StoreDir: cfg.NATS.StoreDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = older.Close() })
+	if _, _, err := openDatastore(cfg, slog.New(slog.DiscardHandler)); !errors.Is(err, errBundledInUse) {
+		t.Fatalf("a start beside a running server = %v, want %v", err, errBundledInUse)
+	}
+	if _, err := os.Stat(cfg.Postgres.DataDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the refused start touched the database directory: %v", err)
+	}
+}
+
+// TestSIGTERMStopsBundledPostgres stops a running bundled-datastore process the
+// way an operator does (SIGTERM) and requires that no postmaster for its data
+// directory remains and that the directory starts again. It guards the embedded
+// NATS server's own SIGTERM handler, which calls os.Exit(0) and so skipped every
+// deferred shutdown, leaving the postmaster behind.
+func TestSIGTERMStopsBundledPostgres(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts an embedded PostgreSQL; skipped in -short")
+	}
+	root := t.TempDir()
+	port := freeTCPPort(t)
+	cmd, exited := startShutdownHelper(t, root, port)
 	postmaster := postmasterPIDOf(t, filepath.Join(root, "pg"))
 	if postmaster == 0 || !processAlive(postmaster) {
 		t.Fatalf("no running postmaster to stop (pid %d)", postmaster)

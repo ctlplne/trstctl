@@ -12,15 +12,15 @@ import (
 	"trstctl.com/trstctl/internal/crypto"
 )
 
-// DOC-O2: a renewal whose certificate was signed and whose successor was then
-// rolled back, before the agent freed such a slot itself, keeps its target's
-// pending record; every later renewal for the target is refused as another
-// job's, and the control plane's "ended through" release leaves a signed
-// record alone. The runbook (docs/runbooks/stuck-host-renewal.md) removes the
-// one record named by SHA-256 of tenant, connector and target, joined by NUL
-// bytes, plus ".renew", in the host rollback directory; this proves that name
-// is the record's and that removing it frees the slot.
-func TestTheRunbooksManualReleaseFreesASignedPendingHostKeyDOCO2(t *testing.T) {
+// DOC-O2: the control plane names every renewal job of a target that has ended,
+// and the agent releases the slot such a job holds. A job the control plane does
+// not know (it was queued after the backup the control plane was restored from)
+// is in no list, so its record keeps the slot and every later renewal for the
+// target is refused. The runbook (docs/runbooks/stuck-host-renewal.md) removes
+// the one record named by SHA-256 of tenant, connector and target, joined by NUL
+// bytes, plus ".renew", in the host rollback directory; this proves that name is
+// the record's and that removing it frees the slot.
+func TestTheRunbooksManualReleaseFreesAnUnknownJobsPendingHostKeyDOCO2(t *testing.T) {
 	root := t.TempDir()
 	const (
 		tenant    = "11111111-1111-1111-1111-111111111111"
@@ -44,10 +44,10 @@ func TestTheRunbooksManualReleaseFreesASignedPendingHostKeyDOCO2(t *testing.T) {
 	}
 
 	if _, err := store.LoadHostRenewPending(connector, target, 9, newBinding); err == nil {
-		t.Fatal("a later renewal adopted the rolled-back job's signed record")
+		t.Fatal("a later renewal adopted the unknown job's record")
 	}
-	if released, err := store.ReleaseEndedHostRenewPending(connector, target, []int64{8, 5}, 9); err != nil || released {
-		t.Fatalf("the ended-through release = (%v, %v), want a signed record left alone", released, err)
+	if released, err := store.ReleaseEndedHostRenewPending(connector, target, []int64{8, 4}, 9); err != nil || released {
+		t.Fatalf("the ended-job release = (%v, %v), want an unknown job's record left alone", released, err)
 	}
 
 	name := crypto.SHA256Hex([]byte(tenant + "\x00" + connector + "\x00" + target))

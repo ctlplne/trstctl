@@ -7,6 +7,8 @@ import { useTranslation } from "@/i18n/I18nProvider";
 import type { KubernetesCSRSupport, KubernetesCertManagerRequests, KubernetesTrustBundleDistribution } from "@/lib/api";
 import type { KubernetesPostureObject } from "@/lib/api-types.gen";
 
+const kubernetesGuideURL = "https://docs.trstctl.com/guides/kubernetes-agent/";
+
 type Report = KubernetesCSRSupport | KubernetesCertManagerRequests | KubernetesTrustBundleDistribution;
 
 // A 200 response alone does not mean the controller finished its last pass.
@@ -26,12 +28,15 @@ export function KubernetesControllerState({
   loading,
   onRefresh,
   requestUID,
+  failed = false,
 }: {
-  kind: "csr" | "cert-manager" | "trust-bundle";
+  kind: "csr" | "cert-manager" | "native" | "trust-bundle";
   report: Report | null;
   loading: boolean;
   onRefresh: () => void;
   requestUID?: string;
+  /** The read failed; the caller says why, and this offers to try again. */
+  failed?: boolean;
 }) {
   const { t, formatDateTime } = useTranslation();
   const summary = report?.summary;
@@ -45,10 +50,22 @@ export function KubernetesControllerState({
   const reasonLabel = (reason: string) => {
     if (reason === "issuer_binding_mismatch") return t("workloads.kubernetesLive.issuerBindingMismatch");
     if (reason === "invalid_signer_name") return t("workloads.kubernetesLive.invalidSignerName");
+    if (reason === "secret_access_denied") return t("workloads.kubernetesLive.secretAccessDenied");
+    if (reason === "token_refused") return t("workloads.kubernetesLive.tokenRefused");
+    if (reason === "issuer_not_found") return t("workloads.kubernetesLive.issuerNotFound");
+    if (reason === "approval_pending") return t("workloads.kubernetesLive.approvalPending");
     return reason;
   };
-  const label =
-    kind === "csr" ? t("workloads.kubernetesCSR.heading") : kind === "cert-manager" ? t("workloads.certManager.heading") : t("workloads.trustBundles.heading");
+  const label = t(
+    (
+      {
+        csr: "workloads.kubernetesCSR.heading",
+        "cert-manager": "workloads.certManager.heading",
+        native: "workloads.nativeCertificates.heading",
+        "trust-bundle": "workloads.trustBundles.heading",
+      } as const
+    )[kind],
+  );
   const columns: Array<DataGridColumn<KubernetesPostureObject>> = [
     {
       id: "object",
@@ -77,6 +94,30 @@ export function KubernetesControllerState({
     },
   ];
 
+  if (failed) {
+    return (
+      <div>
+        <Button type="button" variant="outline" size="sm" onClick={onRefresh} disabled={loading}>
+          {t("workloads.kubernetesLive.tryAgain")}
+        </Button>
+      </div>
+    );
+  }
+  if (report?.reason === "no_cluster") {
+    return (
+      <div className="grid justify-items-start gap-2" aria-label={t("workloads.kubernetesLive.evidenceFor", { name: label })}>
+        <h3 className="text-sm font-semibold">{t("workloads.kubernetesLive.noCluster")}</h3>
+        <p className="text-sm text-muted-foreground">{t("workloads.kubernetesLive.noClusterDetail")}</p>
+        <a className="text-sm text-link underline" href={kubernetesGuideURL} target="_blank" rel="noopener noreferrer">
+          {t("workloads.kubernetesLive.noClusterGuide")}
+        </a>
+        <Button type="button" variant="outline" size="sm" onClick={onRefresh} disabled={loading}>
+          {t("workloads.kubernetesLive.refresh")}
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <div className="grid gap-3" aria-label={t("workloads.kubernetesLive.evidenceFor", { name: label })}>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -90,6 +131,13 @@ export function KubernetesControllerState({
                 })
               : t("workloads.kubernetesLive.noReport")}
           </p>
+          {report?.controllers
+            ?.filter((item) => item.failure_code === "too_many" && item.total)
+            .map((item) => (
+              <p key={item.cluster_id} className="mt-1 text-sm text-muted-foreground">
+                {t("workloads.kubernetesLive.tooMany", { total: String(item.total), listed: String(item.observed) })}
+              </p>
+            ))}
           {lastSync && <p className="mt-1 text-xs text-muted-foreground">{t("workloads.kubernetesLive.lastSync", { time: formatDateTime(lastSync) })}</p>}
         </div>
         <Button type="button" variant="outline" size="sm" onClick={onRefresh} disabled={loading}>

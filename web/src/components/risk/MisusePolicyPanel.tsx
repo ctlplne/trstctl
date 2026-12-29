@@ -9,6 +9,7 @@ import { MisuseAccess } from "./MisuseAccess";
 import { useRuntimeOperationExecution } from "@/lib/capabilities";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { ApiError, api, type MisusePolicyThresholds } from "@/lib/api";
+import { who } from "@/lib/people";
 
 const fields = [
   { key: "normal_days", messageKey: "risk.misusePolicy.normalDays", min: 1, max: 30 },
@@ -63,7 +64,7 @@ function PolicyContent() {
       {policy.data ? (
         <p className="text-sm text-muted-foreground">
           {policy.data.custom && policy.data.updated_at
-            ? t("risk.misusePolicy.custom", { who: policy.data.set_by || "-", when: formatDateTime(policy.data.updated_at) })
+            ? t("risk.misusePolicy.custom", { who: who(policy.data.set_by, policy.data.set_by_person) || "-", when: formatDateTime(policy.data.updated_at) })
             : t("risk.misusePolicy.defaults")}
         </p>
       ) : null}

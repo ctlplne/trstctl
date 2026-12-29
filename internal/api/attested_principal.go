@@ -53,7 +53,7 @@ func WithAttestationPrincipalResolver(r AttestationPrincipalResolver) Option {
 // granted to anyone: it exists only on the principal the resolver built.
 const AttestedWorkloadRoleName = "attested-workload"
 
-var attestedWorkloadRole = authz.Role{Name: AttestedWorkloadRoleName, Permissions: []authz.Permission{authz.CertsIssue}}
+var attestedWorkloadRole = authz.Role{Name: AttestedWorkloadRoleName, Permissions: []authz.Permission{authz.CertsAttest}}
 
 var errAttestationBearerNeedsTenant = errors.New("api: a self-authenticating attestation bearer requires X-Tenant-ID")
 

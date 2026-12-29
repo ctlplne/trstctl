@@ -34,7 +34,7 @@ const (
 	defaultKMIPAuthority     = "kmip"
 )
 
-// RuntimeConfig supplies core-owned substrate to the EE XREC assembly. The
+// RuntimeConfig supplies core-owned substrate to the XREC assembly. The
 // fields are generic core seams; no XREC type is added to core.
 type RuntimeConfig struct {
 	Store       *corestore.Store
@@ -81,7 +81,7 @@ type RuntimeConfig struct {
 	QuarantineOverrideKeys map[string]crypto.PublicKey
 }
 
-// Runtime is the XREC object graph mounted by cmd/trstctl/ee_attach.go. The
+// Runtime is the XREC object graph mounted by cmd/trstctl/attach_families.go. The
 // "trstctl-self" and "trstctl-ca" authorities are store-backed (epic C4); the
 // vault, kmip and cloud-kms reducers keep nil sources — fail-closed — until
 // operator config supplies external credentials and endpoints.
@@ -293,7 +293,7 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 
 	quarantineState := quarantine.NewMemoryState()
 	// XREC containment must survive a restart. NewRuntime IS the restart path
-	// (cmd/trstctl/ee_attach.go calls it on every boot) and it previously
+	// (cmd/trstctl/attach_families.go calls it on every boot) and it previously
 	// allocated an empty map and loaded nothing, so every quarantined tenant was
 	// admitted again. The quarantine read model is a projection of
 	// xrec.quarantine.entered / xrec.quarantine.released (AN-2), registered below

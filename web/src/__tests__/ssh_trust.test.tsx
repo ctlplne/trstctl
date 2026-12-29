@@ -30,9 +30,21 @@ vi.mock("@/lib/api", async () => {
   return { ...actual, api: { ...actual.api, ...apiMock } };
 });
 
-function renderSSHTrust() {
+// The forms start empty: a test says which names and limits it asks for.
+async function nameHostCertificate(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(screen.getByLabelText("Certificate name"), "edge-1.internal");
+  await user.type(screen.getByLabelText("Allowed hostnames or users"), "edge-1.internal");
+}
+
+async function limitAttestedCertificate(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(screen.getByLabelText("Bound principals"), "web");
+  await user.type(screen.getByLabelText("Source addresses"), "10.0.0.0/24");
+  await user.type(screen.getByLabelText("Force command"), "/usr/local/bin/deploy");
+}
+
+function renderSSHTrust(entry = "/ssh") {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[entry]}>
       <AppQueryProvider>
         <SSHTrust />
       </AppQueryProvider>
@@ -177,6 +189,7 @@ describe("SSH trust served workflow surface", () => {
       krl_version: 8,
       revoked_count: 3,
       attestors: ["k8s_sat"],
+      revocation_reach: { list_version: 8, hosts_with_list: 1, hosts_without_list: ["web-7"], no_agent_keeps_list: false },
     });
     apiMock.retireSSHHost.mockResolvedValue({
       id: "evt-retire",
@@ -185,6 +198,20 @@ describe("SSH trust served workflow surface", () => {
       status: "retired",
       recorded_at: "2026-06-27T10:20:00Z",
     });
+  });
+
+  it("lands on host evidence when a PAM operator follows the revocation link", async () => {
+    renderSSHTrust("/ssh#ssh-krl-fleet-heading");
+    const heading = await screen.findByRole("heading", { name: "Revocation list on hosts" });
+    await waitFor(() => expect(heading).toHaveFocus());
+  });
+  it("reports missing host evidence on a direct link even when SSH status is healthy", async () => {
+    apiMock.sshKRLFleet.mockRejectedValue(new Error("upstream.private"));
+    renderSSHTrust("/ssh#ssh-krl-fleet-heading");
+    const warning = await screen.findByText(/SSH host reports are unavailable/);
+    await waitFor(() => expect(warning).toHaveFocus());
+    expect(screen.queryByText(/upstream.private/)).not.toBeInTheDocument();
+    expect(screen.queryByText("SSH workflow failed")).not.toBeInTheDocument();
   });
 
   it("keeps independent SSH inventory when signing is off without reporting a service failure", async () => {
@@ -248,6 +275,7 @@ describe("SSH trust served workflow surface", () => {
     await user.click(within(chooser).getByRole("button", { name: "Plan SSH trust rollout" }));
     expect(screen.getByRole("button", { name: "Record trust rollout" })).toBeDisabled();
 
+    await user.type(screen.getByLabelText("Target hosts"), "edge-1.internal");
     await user.click(screen.getByLabelText("Confirm high-blast-radius SSH trust rollout evidence"));
     expect(screen.getByRole("button", { name: "Record trust rollout" })).toBeDisabled();
     await user.type(screen.getByLabelText("Candidate CA fingerprint"), "SHA256:reviewed-canary-ca");
@@ -302,7 +330,7 @@ describe("SSH trust served workflow surface", () => {
     expect(within(table).getByText("Refusing")).toBeInTheDocument();
     expect(within(table).getByText(/would drop revocations it holds \(serials: 3 · key IDs: 1 · keys: 0\)/)).toBeInTheDocument();
     expect(within(table).getByText("Could not fetch the current list; keeps its installed list")).toBeInTheDocument();
-    expect(within(panel).getByText(/adopt the list the host holds with trstctl ssh krl adopt/)).toBeInTheDocument();
+    expect(within(panel).getByText(/adopt the list the host holds with trstctl-cli ssh krl adopt/)).toBeInTheDocument();
   });
 
   it("judges each host's sshd trust against this tenant's CA (A115)", async () => {
@@ -474,6 +502,56 @@ describe("SSH trust served workflow surface", () => {
     expect(screen.queryByText("1 standing grants")).not.toBeInTheDocument();
   });
 
+  it.each(["host", "user"] as const)("blocks a missing %s policy before preview and keeps the other request available", async (missing) => {
+    apiMock.sshStatus.mockResolvedValue({
+      served: true,
+      tenant_id: "tenant-1",
+      authority_key: "ssh-ed25519 QA",
+      host_principals_configured: missing !== "host",
+      user_principals_configured: missing !== "user",
+      krl_version: 0,
+      revoked_count: 0,
+    });
+    const user = userEvent.setup();
+    renderSSHTrust();
+    expect(await screen.findByText(missing === "host" ? /No hostnames have been approved/ : /No login names have been approved/)).toBeVisible();
+    expect(screen.getByRole("link", { name: "Review SSH setup" })).toHaveAttribute("href", "/protocols?setup=ssh");
+    const chooser = screen.getByRole("heading", { name: "Choose what you want to do" }).closest("section")!;
+    await user.click(within(chooser).getByRole("button", { name: "Issue host or user certificate" }));
+    const select = screen.getByRole("combobox", { name: "Certificate type" });
+    await user.selectOptions(select, missing);
+    await user.type(screen.getByLabelText("SSH public key"), "ssh-ed25519 AAATEST unit");
+    const submit = screen.getByRole("button", { name: "Review exact plan" });
+    expect(submit).toBeDisabled();
+    await user.click(submit);
+    expect(apiMock.previewSSHCertificate).not.toHaveBeenCalled();
+    await user.selectOptions(select, missing === "host" ? "user" : "host");
+    await nameHostCertificate(user);
+    expect(submit).toBeEnabled();
+    expect(apiMock.issueSSHCertificate).not.toHaveBeenCalled();
+  });
+
+  it("names the logins a user certificate may carry and the setting that adds one", async () => {
+    apiMock.sshStatus.mockResolvedValue({
+      served: true,
+      tenant_id: "tenant-1",
+      authority_key: "ssh-ed25519 QA",
+      host_principals_configured: true,
+      user_principals_configured: true,
+      user_principals: ["ops", "deployer"],
+      krl_version: 0,
+      revoked_count: 0,
+    });
+    const user = userEvent.setup();
+    renderSSHTrust();
+    const chooser = (await screen.findByRole("heading", { name: "Choose what you want to do" })).closest("section") as HTMLElement;
+    await user.click(within(chooser).getByRole("button", { name: "Issue host or user certificate" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Certificate type" }), "user");
+    expect(screen.getByLabelText("Allowed hostnames or users")).toHaveAccessibleDescription(
+      /Allowed login names: ops, deployer\. .*protocols\.ssh_user_principals/,
+    );
+  });
+
   it("previews the exact host-certificate plan before issuing and hides raw material by default", async () => {
     const user = userEvent.setup();
     renderSSHTrust();
@@ -556,11 +634,36 @@ describe("SSH trust served workflow surface", () => {
     const chooser = (await screen.findByRole("heading", { name: "Choose what you want to do" })).closest("section") as HTMLElement;
     await user.click(within(chooser).getByRole("button", { name: "Issue host or user certificate" }));
     await user.type(screen.getByLabelText("SSH public key"), "ssh-ed25519 AAAATEST edge-1");
+    await nameHostCertificate(user);
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
 
     expect(await screen.findByRole("heading", { name: "Ready to issue" })).toBeInTheDocument();
     expect(screen.getByText("1 hour")).toBeInTheDocument();
     expect(screen.queryByText("1 hours")).not.toBeInTheDocument();
+  });
+
+  it("keeps a pending user review labelled as a user and refuses a mismatched host preview", async () => {
+    let finish!: (value: unknown) => void;
+    const hostPreview = { certificate_type: "host", ready: true, effect_free: true };
+    apiMock.previewSSHCertificate.mockResolvedValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const user = userEvent.setup();
+    renderSSHTrust();
+    const chooser = (await screen.findByRole("heading", { name: "Choose what you want to do" })).closest("section") as HTMLElement;
+    await user.click(within(chooser).getByRole("button", { name: "Issue host or user certificate" }));
+    await user.selectOptions(screen.getByLabelText("Certificate type"), "user");
+    await user.type(screen.getByLabelText("SSH public key"), "ssh-ed25519 AAAAUSER ops");
+    await nameHostCertificate(user);
+    await user.click(screen.getByRole("button", { name: "Review exact plan" }));
+    expect(screen.getByRole("button", { name: "Issue SSH user certificate" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Issue SSH host certificate" })).not.toBeInTheDocument();
+    finish(hostPreview);
+    expect(await screen.findByText(/certificate type does not match/i)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Issue SSH user certificate" })).toBeDisabled();
+    expect(apiMock.issueSSHCertificate).not.toHaveBeenCalled();
   });
 
   it("reveals user-only restrictions and sends them in the exact preview", async () => {
@@ -578,7 +681,7 @@ describe("SSH trust served workflow surface", () => {
       public_key_fingerprint: "SHA256:subject",
       authority_fingerprint: "SHA256:authority",
       critical_options: { "source-address": "10.0.0.0/24", "force-command": "/usr/local/bin/deploy" },
-      extensions: { "permit-X11-forwarding": "" },
+      extensions: { "permit-X11-forwarding": "", "permit-pty": "" },
       preview_writes: [],
       preview_external_effects: [],
       preview_signer_calls: [],
@@ -598,6 +701,7 @@ describe("SSH trust served workflow surface", () => {
     await user.type(screen.getByLabelText("Allowed source addresses"), "10.0.0.0/24");
     await user.type(screen.getByLabelText("Forced command"), "/usr/local/bin/deploy");
     await user.type(screen.getByLabelText("Extra user permissions"), "permit-X11-forwarding");
+    await nameHostCertificate(user);
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
 
     await waitFor(() =>
@@ -609,6 +713,11 @@ describe("SSH trust served workflow surface", () => {
         }),
       ),
     );
+    expect(await screen.findByText("permit-X11-forwarding")).toBeVisible();
+    expect(screen.getByText("permit-pty")).toBeVisible();
+    expect(screen.getByText("10.0.0.0/24")).toBeVisible();
+    expect(screen.getByText("/usr/local/bin/deploy")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Issue SSH user certificate" })).toBeEnabled();
   });
 
   it("explains when the SSH workflow is not enabled", async () => {
@@ -621,7 +730,7 @@ describe("SSH trust served workflow surface", () => {
     expect(await screen.findByText("SSH workflow failed")).toBeInTheDocument();
     expect(screen.getByText("ssh workflow is not enabled")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "SSH trust is not configured yet" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open setup guidance" })).toHaveAttribute("href", "/protocols");
+    expect(screen.getByRole("link", { name: "Open setup guidance" })).toHaveAttribute("href", "/protocols?setup=ssh");
     expect(screen.queryByRole("form", { name: "Record SSH trust rollout" })).not.toBeInTheDocument();
   });
 
@@ -663,6 +772,9 @@ describe("SSH trust served workflow surface", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Revocation entries: 3 · Proof methods: 1")).toBeInTheDocument();
+    expect(
+      screen.getByText("Ended here. 1 host has the new revocation list. A host without it still accepts the certificate; these do not have it yet: web-7."),
+    ).toBeInTheDocument();
   });
 
   it.each(["key_id", "both"])("makes %s revocation scope explicit and omits unselected fields", async (scope) => {
@@ -736,6 +848,7 @@ describe("SSH trust served workflow surface", () => {
     await user.click(within(chooser).getByRole("button", { name: "Request SSH access" }));
     await user.type(screen.getByLabelText("Attestation payload base64"), "eyJzdWIiOiJzYSJ9");
     await user.type(screen.getByLabelText("SSH public key"), "ssh-ed25519 AAAATEST user@example.test");
+    await limitAttestedCertificate(user);
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
 
     await waitFor(() =>
@@ -785,6 +898,7 @@ describe("SSH trust served workflow surface", () => {
     await user.click(screen.getByRole("button", { name: "Revoke and publish KRL" }));
 
     await waitFor(() => expect(apiMock.revokeSSHCertificate).toHaveBeenCalledWith({ serial: 42, reason: "operator requested revocation" }, expect.any(String)));
+    await user.type(within(screen.getByRole("form", { name: "Retire SSH host" })).getByLabelText("Host"), "edge-1.internal");
     await user.click(screen.getByRole("button", { name: "Record host retired" }));
     await waitFor(() =>
       expect(apiMock.retireSSHHost).toHaveBeenCalledWith(
@@ -820,6 +934,7 @@ describe("SSH trust served workflow surface", () => {
     await user.click(within(chooser).getByRole("button", { name: "Request SSH access" }));
     await user.type(screen.getByLabelText("Attestation payload base64"), "eyJzdWIiOiJzYSJ9");
     await user.type(screen.getByLabelText("SSH public key"), "ssh-ed25519 AAAATEST user@example.test");
+    await limitAttestedCertificate(user);
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
     await user.click(await screen.findByRole("button", { name: "Verify proof and issue SSH certificate" }));
 
@@ -859,6 +974,7 @@ describe("SSH trust served workflow surface", () => {
     await user.click(within(chooser).getByRole("button", { name: "Request SSH access" }));
     await user.type(screen.getByLabelText("Attestation payload base64"), "eyJzdWIiOiJzYSJ9");
     await user.type(screen.getByLabelText("SSH public key"), "ssh-ed25519 AAAATEST user@example.test");
+    await limitAttestedCertificate(user);
     await user.click(screen.getByRole("button", { name: "Review exact plan" }));
 
     expect(await screen.findByRole("heading", { name: "Ready to verify and issue" })).toBeInTheDocument();

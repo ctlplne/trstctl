@@ -16,10 +16,9 @@ describe("preview transport isolation", () => {
     vi.stubGlobal("fetch", fetchSpy);
     setPreviewTransportIsolation(true);
 
-    const firstCertificates = await api.certificates();
-    firstCertificates[0]!.subject = "mutated by test";
+    const first = await api.certificatePage();
+    first.items[0]!.subject = "mutated by test";
 
-    await expect(api.certificates()).resolves.toEqual(expect.arrayContaining([expect.objectContaining({ subject: "api.preview-lab.example" })]));
     await expect(api.certificatePage()).resolves.toEqual(
       expect.objectContaining({ items: expect.arrayContaining([expect.objectContaining({ subject: "api.preview-lab.example" })]) }),
     );
@@ -59,9 +58,9 @@ describe("preview transport isolation", () => {
     vi.stubGlobal("fetch", fetchSpy);
 
     setPreviewTransportIsolation(true);
-    await expect(api.certificates()).resolves.toHaveLength(3);
+    await expect(api.owners()).resolves.toHaveLength(2);
     setPreviewTransportIsolation(false);
-    await expect(api.certificates()).resolves.toEqual([]);
+    await expect(api.owners()).resolves.toEqual([]);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 });

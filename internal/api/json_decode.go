@@ -4,6 +4,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,12 +17,13 @@ import (
 	"trstctl.com/trstctl/internal/inputtext"
 )
 
+// decodeJSON reads a request of trstctl's own API. It refuses a field v does not have.
 func decodeJSON(r *http.Request, v any) error {
 	return decodeJSONWithLimit(r, v, defaultRESTJSONBodyLimit)
 }
 
 func decodeJSONWithLimit(r *http.Request, v any, limit int64) error {
-	return decodeJSONWithLimitOptions(r, v, limit, false)
+	return decodeJSONWithLimitOptions(r, v, limit, true)
 }
 
 func decodeJSONWithLimitOptions(r *http.Request, v any, limit int64, strict bool) error {
@@ -31,7 +33,7 @@ func decodeJSONWithLimitOptions(r *http.Request, v any, limit int64, strict bool
 // decodeOptionalJSON keeps the same size limit and malformed-body checks as
 // decodeJSON, but accepts a truly empty wire body for optional request bodies.
 func decodeOptionalJSON(r *http.Request, v any) error {
-	return decodeJSONWithLimitOptionsEmpty(r, v, defaultRESTJSONBodyLimit, false, true)
+	return decodeJSONWithLimitOptionsEmpty(r, v, defaultRESTJSONBodyLimit, true, true)
 }
 
 func decodeJSONWithLimitOptionsEmpty(r *http.Request, v any, limit int64, strict, allowEmpty bool) error {
@@ -61,11 +63,20 @@ func decodeJSONWithLimitOptionsEmpty(r *http.Request, v any, limit int64, strict
 	if err := inputtext.ValidateJSONStrings(body); err != nil {
 		return errStatus(http.StatusBadRequest, "JSON body contains unsafe text: "+err.Error())
 	}
+	// Before anything is made of the request: of a field that stands twice, a reader of the
+	// decoded document sees the second copy, and encoding/json adds it to the first.
+	if err := oneSpelling(v, body); err != nil {
+		return errStatus(http.StatusBadRequest, "invalid JSON body: "+err.Error())
+	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	if strict {
 		dec.DisallowUnknownFields()
 	}
-	if err := dec.Decode(v); err != nil {
+	err = dec.Decode(v)
+	if name, unknown := unknownJSONField(err); unknown {
+		err = refuseUnknownField(r.Context(), body, v, name)
+	}
+	if err != nil {
 		return errStatus(http.StatusBadRequest, fmt.Sprintf("invalid JSON body: %v", err))
 	}
 	var extra json.RawMessage
@@ -77,6 +88,58 @@ func decodeJSONWithLimitOptionsEmpty(r *http.Request, v any, limit int64, strict
 		return errStatus(http.StatusBadRequest, fmt.Sprintf("invalid JSON body: %v", err))
 	}
 	return nil
+}
+
+// freeKeyRequest is a request with members whose keys are the sender's own names, such as
+// the names of secrets. Below them two keys in different letter case are two entries.
+type freeKeyRequest interface{ freeKeys() []string }
+
+// otherSenderDocument is a document of another program that carries its names at any depth,
+// such as the labels of a cluster object.
+type otherSenderDocument interface{ namesOfItsOwn() }
+
+// oneSpelling refuses a request in which a field stands twice. What is not JSON is left to
+// the decoder, which says what is wrong with it.
+func oneSpelling(v any, body []byte) error {
+	var err error
+	switch document := v.(type) {
+	case otherSenderDocument:
+		err = inputtext.OneKey(body)
+	case freeKeyRequest:
+		err = inputtext.OneSpelling(body, document.freeKeys()...)
+	default:
+		err = inputtext.OneSpelling(body)
+	}
+	if errors.Is(err, inputtext.ErrSecondSpelling) {
+		return err
+	}
+	return nil
+}
+
+// readOneSpelling reads at most limit bytes of a body for a handler with a decoder of its
+// own and refuses a field that stands twice in it. The caller wipes what it gets.
+func readOneSpelling(body io.Reader, v any, limit int64) ([]byte, error) {
+	raw, err := io.ReadAll(io.LimitReader(body, limit))
+	if err == nil {
+		err = oneSpelling(v, raw)
+	}
+	return raw, err
+}
+
+// decodeStrictRaw decodes a body that a handler read whole first, to look for inline
+// secrets or to see which fields were written. It refuses a field v does not have, as
+// decodeJSON does: encoding/json ignores DisallowUnknownFields for a raw message.
+func decodeStrictRaw(ctx context.Context, raw []byte, v any) error {
+	if err := oneSpelling(v, raw); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(v)
+	if name, unknown := unknownJSONField(err); unknown {
+		return refuseUnknownField(ctx, raw, v, name)
+	}
+	return err
 }
 
 func jsonBodyStringField(r *http.Request, field string) (string, error) {

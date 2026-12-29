@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -34,6 +35,10 @@ type backupWriteFenceContextKey struct{}
 type pooledConnTx struct {
 	pgx.Tx
 	conn *pgxpool.Conn
+	// proven says that COMMIT carries an admission's proof (Store.admittedCommit).
+	proven bool
+	// opened is what the transaction of an event took in its BEGIN (event_tx_opening.go).
+	opened eventTxOpening
 }
 
 func (tx *pooledConnTx) Commit(ctx context.Context) error {
@@ -188,7 +193,7 @@ func (s *Store) WithBackupWriteFence(
 		}
 		conn.Release()
 	}()
-	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", BackupWriteFenceAdvisoryLockKey); err != nil {
+	if err := acquireBackupWriteFence(ctx, conn); err != nil {
 		// A canceled/failed round trip can make it ambiguous whether PostgreSQL
 		// granted the session lock before the client saw the error. Never return
 		// that session to the pool: closing it makes either state safe.
@@ -216,6 +221,48 @@ func (s *Store) WithBackupWriteFence(
 		lease.revokeAndWait()
 	}()
 	return fn(fenceCtx)
+}
+
+// A waiting exclusive request makes every later writer queue behind it, so one long write
+// would hold up all of them for as long as it takes. The backup therefore waits a short while
+// at a time and lets writers pass in between; after backupFencePoliteFor it stays in the queue.
+const (
+	backupFenceTurn      = 500 * time.Millisecond
+	backupFencePoliteFor = time.Minute
+)
+
+func acquireBackupWriteFence(ctx context.Context, conn *pgxpool.Conn) error {
+	lock := func() error {
+		_, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", BackupWriteFenceAdvisoryLockKey)
+		return err
+	}
+	if _, err := conn.Exec(ctx, "SELECT set_config('lock_timeout', $1, false)", backupFenceTurn.String()); err != nil {
+		return err
+	}
+	for deadline := time.Now().Add(backupFencePoliteFor); ; {
+		err := lock()
+		var refused *pgconn.PgError
+		busy := errors.As(err, &refused) && refused.Code == "55P03"
+		if busy && time.Now().Before(deadline) {
+			// Not granted, so the session holds nothing and can ask again.
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(backupFenceTurn):
+			}
+			continue
+		}
+		if err != nil && !busy {
+			return err
+		}
+		if _, resetErr := conn.Exec(ctx, "RESET lock_timeout"); resetErr != nil {
+			return resetErr
+		}
+		if err != nil {
+			return lock()
+		}
+		return nil
+	}
 }
 
 func releaseBackupWriteFence(conn *pgxpool.Conn) error {

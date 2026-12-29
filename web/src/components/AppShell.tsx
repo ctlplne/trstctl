@@ -1,3 +1,4 @@
+import { ProviderWorkBanner } from "@/components/ProviderWorkBanner";
 import { LocalPasskeyAction } from "@/components/LocalPasskeyAction";
 import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -41,23 +42,28 @@ import { BrandMark } from "@/components/BrandMark";
 import { Dialog } from "@/components/Dialog";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
-import { hasAnyPermission } from "@/lib/access";
+import { hasAnyPermission, hasPermission } from "@/lib/access";
 import { navGroups, navSpaces, permissionAnyForPath, primaryNavItems, spaceForRoute, taskNavItems, type NavIcon, type NavSpace } from "@/lib/navigation";
 import { persistCollapsedGroups, readCollapsedGroups } from "@/lib/navPreferences";
 import { Eyebrow } from "@/components/typography";
 import { cn } from "@/lib/utils";
 import type { Me } from "@/lib/api";
+import { useCan } from "@/components/rbac";
 import { bootstrapApi as api } from "@/lib/bootstrapApi";
 import { useApiQuery, useHasAppQueryProvider } from "@/lib/query";
 import { meaningfulAttention } from "@/lib/notificationAttention";
 import { useTranslation, type I18nContextValue, translateNow } from "@/i18n/I18nProvider";
 import { localeLabelKeys, productionLocales, supportedLocales, type Locale, type MessageKey } from "@/i18n/messages";
-import { CapabilityNavStatus, CapabilityRouteNotice, CapabilityToolSummary } from "@/components/CapabilityTruth";
+import { CapabilityNavStatus, CapabilityRouteNotice } from "@/components/CapabilityTruth";
+import { RestoreNoticeBanner } from "@/components/RestoreNoticeBanner";
+import { NoRoleYet } from "@/components/NoRoleYet";
 import { PoweredByTrstctl } from "@/components/PoweredByTrstctl";
 import { usePublicBrand } from "@/lib/usePublicBrand";
 
 // Fetch optional overlays only after the operator opens one. Mounting a lazy
 // component with open=false would still fetch it during initial navigation.
+const LocalPassphraseDialog = lazy(() => import("@/components/LocalPassphraseDialog").then((module) => ({ default: module.LocalPassphraseDialog })));
+const MyAccessKeysDialog = lazy(() => import("@/components/MyAccessKeysDialog").then((module) => ({ default: module.MyAccessKeysDialog })));
 const CommandPalette = lazy(() => import("@/components/CommandPalette").then((module) => ({ default: module.CommandPalette })));
 const ShortcutsHelp = lazy(() => import("@/components/ShortcutsHelp").then((module) => ({ default: module.ShortcutsHelp })));
 
@@ -263,10 +269,14 @@ function PrimaryNav({ className, id, onNavigate, user }: PrimaryNavProps) {
   const activeSpaceId = spaceForRoute(location.pathname);
   const activeSpace = (activeSpaceId && activeSpaceId !== "home" ? navSpaces.find((space) => space.id === activeSpaceId) : null) ?? null;
 
+  // A row that belongs to another one is there while one of the two pages is open.
+  const openItem = navGroups.flatMap((group) => group.items).find((item) => navBasePath(item.to) === location.pathname);
+  const belongsHere = (under: string) => openItem?.under === under || location.pathname === under;
+
   const visibleGroups = (activeSpace?.groups ?? [])
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => hasAnyPermission(user, permissionAnyForPath(item.to))),
+      items: group.items.filter((item) => (!item.under || belongsHere(item.under)) && hasAnyPermission(user, permissionAnyForPath(item.to))),
     }))
     .filter((group) => group.items.length > 0);
 
@@ -356,7 +366,6 @@ function PrimaryNav({ className, id, onNavigate, user }: PrimaryNavProps) {
             <div className="border-b border-sidebar-active/55 px-3 pb-3 pt-0.5">
               <p className="text-sm font-bold text-sidebar-foreground">{t(activeSpace.labelKey)}</p>
               <p className="mt-1 text-caption leading-relaxed text-sidebar-foreground/75">{t(activeSpace.questionKey)}</p>
-              <CapabilityToolSummary featureIds={Array.from(new Set(activeSpace.groups.flatMap((group) => group.items.flatMap((item) => item.featureIds))))} />
             </div>
           </li>
         )}
@@ -377,14 +386,16 @@ function PrimaryNav({ className, id, onNavigate, user }: PrimaryNavProps) {
               </button>
               <ul id={contentId} hidden={collapsed} className="space-y-1">
                 {group.items.map((item) => {
-                  const { to, labelKey, icon, end } = item;
+                  const { to, labelKey, icon, under } = item;
+                  // Two pages are never the current one: a row with rows below it is that only for its own page.
+                  const end = item.end || group.items.some((other) => other.under === to);
                   const label = t(labelKey);
                   const Icon = iconMap[icon];
                   const suppressed = activeWorklist != null && navBasePath(activeWorklist.to) === navBasePath(to);
                   return (
                     <li key={`${group.labelKey}-${to}-${labelKey}`}>
-                      <NavLink to={to} end={end} onClick={onNavigate} className={({ isActive }) => navItemClass(isActive && !suppressed)}>
-                        <Icon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />
+                      <NavLink to={to} end={end} onClick={onNavigate} className={({ isActive }) => cn(navItemClass(isActive && !suppressed), under && "ml-7")}>
+                        {!under && <Icon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" />}
                         <span className="min-w-0 flex-1 wrap-break-word">{label}</span>
                         <CapabilityNavStatus featureIds={item.featureIds} />
                       </NavLink>
@@ -427,6 +438,7 @@ function routeLabel(pathname: string, t: (key: MessageKey) => string): string {
   if (pathname === "/") return t("nav.item.dashboard");
   if (pathname === "/wizard") return t("source.set.up.trstctl.b56c208e41");
   if (pathname === "/styleguide") return "Design system";
+  if (pathname === "/ca-compromise") return t("compromise.title");
   for (const item of primaryNavItems) {
     const base = item.to.split("?")[0];
     if (base === pathname) return t(item.labelKey);
@@ -511,6 +523,13 @@ export function AppShell() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [passphraseFor, setPassphraseFor] = useState<Me | null>(null);
+  const [ownKeysOpen, setOwnKeysOpen] = useState(false);
+  const readable = useCan("capabilities:read");
+  const localAccount =
+    readable && !preview && user?.local_reauthentication && user.subject && user.tenant_id && hasPermission(user, "capabilities:read") ? user : null;
+  // Without a role every page is refused, so say what to do instead of showing one.
+  const noRole = !preview && user?.permissions?.length === 0 ? user : null;
   const [logoutPending, setLogoutPending] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const mobileNavId = "mobile-primary-nav";
@@ -672,7 +691,37 @@ export function AppShell() {
                       <span className="sr-only">{t("shell.tenant")}: </span>
                       {user.tenant_id}
                     </span>
+                    {user.email && user.subject && user.email !== user.subject ? (
+                      <span className="mt-2 block text-caption text-muted-foreground">
+                        {t("shell.userId")}
+                        <code className="block select-all break-all text-foreground">{user.subject}</code>
+                      </span>
+                    ) : null}
                   </div>
+                  {localAccount && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setAccountOpen(false);
+                        setPassphraseFor(localAccount);
+                      }}
+                    >
+                      {t("auth.change.heading")}
+                    </Button>
+                  )}
+                  {!preview && user.subject && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setAccountOpen(false);
+                        setOwnKeysOpen(true);
+                      }}
+                    >
+                      {t("ownKeys.title")}
+                    </Button>
+                  )}
                   {user.passkey_enrollment === "available" && <LocalPasskeyAction purpose="register" />}
                   {user.passkey_enrollment === "server_name_required" && <p className="text-caption text-muted-foreground">{t("auth.passkey.nameRequired")}</p>}
                   <label className="grid gap-1 text-caption font-medium text-muted-foreground">
@@ -740,6 +789,7 @@ export function AppShell() {
       )}
 
       {!preview ? <SeededDemoBanner user={user} /> : null}
+      {!preview ? <RestoreNoticeBanner /> : null}
 
       {!isDesktop && (
         <Dialog
@@ -777,6 +827,7 @@ export function AppShell() {
           />
         )}
 
+        <ProviderWorkBanner />
         <main id="main" ref={mainRef} className="mx-auto min-w-0 w-full max-w-[104rem] flex-1 p-4 md:p-7" tabIndex={-1}>
           {/* S-C3: pages are lazy chunks; the boundary announces while loading. */}
           <Suspense
@@ -786,8 +837,14 @@ export function AppShell() {
               </p>
             }
           >
-            <CapabilityRouteNotice />
-            <Outlet />
+            {noRole ? (
+              <NoRoleYet user={noRole} />
+            ) : (
+              <>
+                <CapabilityRouteNotice />
+                <Outlet />
+              </>
+            )}
           </Suspense>
         </main>
       </div>
@@ -798,6 +855,16 @@ export function AppShell() {
       <div aria-live="polite" aria-atomic="true" className="sr-only" data-testid="route-announcer">
         {routeAnnouncement}
       </div>
+      {localAccount && passphraseFor === localAccount && (
+        <Suspense fallback={<OverlayLoading onCancel={() => setPassphraseFor(null)} returnFocusRef={accountButtonRef} />}>
+          <LocalPassphraseDialog onClose={() => setPassphraseFor(null)} returnFocusRef={accountButtonRef} />
+        </Suspense>
+      )}
+      {ownKeysOpen && user && !preview && (
+        <Suspense fallback={<OverlayLoading onCancel={() => setOwnKeysOpen(false)} returnFocusRef={accountButtonRef} />}>
+          <MyAccessKeysDialog onClose={() => setOwnKeysOpen(false)} returnFocusRef={accountButtonRef} />
+        </Suspense>
+      )}
       {commandPaletteOpen && (
         <Suspense
           fallback={<OverlayLoading onCancel={() => setCommandPaletteOpen(false)} returnFocusRef={isDesktop ? commandButtonRef : mobileCommandButtonRef} />}
@@ -860,16 +927,21 @@ function LiveHeaderAlertIndicator() {
   const { t } = useTranslation();
   const query = useApiQuery(["header-alerts"], () => api.notifications({ limit: 100 }), { live: { intervalMs: 30_000 } });
   const count = meaningfulAttention(query.data?.items ?? []).length;
+  // Only the newest 100 alerts are read here. With more behind them, a count
+  // is a lower bound and "nothing urgent" cannot be said.
+  const more = Boolean(query.data?.next_cursor);
   const label =
     count > 0
-      ? t("notifications.center.headerCount", { count })
+      ? t("notifications.center.headerCount", { count: more ? t("common.countOrMore", { count }) : count })
       : query.error
         ? t("notifications.center.headerUnavailable")
-        : t("notifications.center.headerClear");
-  return <HeaderAlertLink label={label} count={count} />;
+        : more
+          ? t("nav.item.notifications")
+          : t("notifications.center.headerClear");
+  return <HeaderAlertLink label={label} count={count} more={more} />;
 }
 
-function HeaderAlertLink({ label, count = 0 }: { label: string; count?: number }) {
+function HeaderAlertLink({ label, count = 0, more = false }: { label: string; count?: number; more?: boolean }) {
   return (
     <Link
       to="/notifications"
@@ -883,7 +955,7 @@ function HeaderAlertLink({ label, count = 0 }: { label: string; count?: number }
           className="absolute -inset-e-1 -top-1 min-w-4 rounded-control bg-risk-critical px-1 text-center text-2xs font-semibold leading-4 text-white"
           aria-hidden="true"
         >
-          {count > 99 ? "99+" : count}
+          {count > 99 ? "99+" : more ? [count, "+"].join("") : count}
         </span>
       ) : null}
     </Link>

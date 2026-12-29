@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -92,6 +93,22 @@ func (c *Connector) Name() string { return "envoy" }
 func (c *Connector) Capabilities() pluginhost.Grant {
 	return pluginhost.NewGrant(pluginhost.CapNetDial).
 		WithPathPrefix(pluginhost.CapNetDial, c.host)
+}
+
+// Preview reads the existing SDS resource using the configured transport.
+// A missing secret cannot prove that a future write would be accepted.
+func (c *Connector) Preview(ctx context.Context, sb connector.Sandbox, _ string) (connector.Preview, error) {
+	if err := c.validate(); err != nil {
+		return connector.Preview{}, err
+	}
+	_, found, err := c.current(ctx, sb)
+	if err != nil {
+		return connector.Preview{}, err
+	}
+	if !found {
+		return connector.Preview{}, errors.New("envoy: the configured SDS resource was not found")
+	}
+	return connector.Preview{Endpoint: c.secretURL(), Detail: "The relay read the configured SDS resource. Write permission is unverified.", WouldMutate: []string{"update the SDS resource " + c.secretName + " if its certificate differs"}}, nil
 }
 
 // Deploy pushes dep as an Envoy SDS Secret. A matching current secret is a no-op;

@@ -14,7 +14,7 @@ import (
 // AUD-1: the XREC rounds worker registered, hit a len(Schedules)==0 guard on its
 // first tick, and blocked for the life of the process. Zero rounds ever ran, no
 // witness was ever raised, and the served agreement report answered "0 open
-// witnesses" forever — while a licensed operator watched a healthy worker sit in
+// witnesses" forever — while an operator watched a healthy worker sit in
 // the runtime roster. There was no config key to populate schedules at all.
 
 func TestReconcileSchedulesComeFromOperatorConfig(t *testing.T) {

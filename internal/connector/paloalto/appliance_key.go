@@ -46,6 +46,10 @@ func (c *Connector) GenerateApplianceKey(ctx context.Context, sb connector.Sandb
 	if commonName == "" {
 		return connector.ApplianceKey{}, errors.New("paloalto: an appliance key request names nothing to certify")
 	}
+	// The key made here is kept on the firewall, not in an HSM.
+	if err := c.refuseKeyChange(ctx, sb, req.Target, req.SoftwareKeyAllowed); err != nil {
+		return connector.ApplianceKey{}, err
+	}
 	present, err := c.certificateEntryExists(ctx, sb, object)
 	if err != nil {
 		return connector.ApplianceKey{}, fmt.Errorf("paloalto: look up certificate object %q: %w", object, err)
@@ -94,10 +98,13 @@ func (c *Connector) InstallWithApplianceKey(ctx context.Context, sb connector.Sa
 	if len(dep.CertPEM) == 0 {
 		return errors.New("paloalto: an appliance-key install needs a certificate")
 	}
-	if err := c.importPart(ctx, sb, categoryCertificate, object, dep.CertPEM); err != nil {
+	if err := c.refuseKeyChange(ctx, sb, dep.Target, dep.SoftwareKeyAllowed); err != nil {
+		return err
+	}
+	if err := c.importCertificate(ctx, sb, importTarget{Name: object}, dep.CertPEM, nil); err != nil {
 		return fmt.Errorf("paloalto: import certificate into %q: %w", object, err)
 	}
-	if err := c.bindAndCommit(ctx, sb, object); err != nil {
+	if err := c.bindAndCommit(ctx, sb, object, dep.SoftwareKeyAllowed); err != nil {
 		return fmt.Errorf("paloalto: bind SSL/TLS service profile %q to %q: %w", c.sslTLSProfile, object, err)
 	}
 	return nil
@@ -107,7 +114,7 @@ func (c *Connector) InstallWithApplianceKey(ctx context.Context, sb connector.Sa
 // job-named object the predecessor's key was generated into, which holds the
 // predecessor certificate beside that key, and commits (A122). The object must
 // still exist and hold that certificate; the key is not exported.
-func (c *Connector) rollbackToApplianceKey(ctx context.Context, sb connector.Sandbox, object, fingerprint string) error {
+func (c *Connector) rollbackToApplianceKey(ctx context.Context, sb connector.Sandbox, object, fingerprint string, softwareAllowed bool) error {
 	if !connector.IsApplianceKeyObjectName(object) {
 		return fmt.Errorf("paloalto: %q is not the name of an object a job's key was generated into", object)
 	}
@@ -126,7 +133,7 @@ func (c *Connector) rollbackToApplianceKey(ctx context.Context, sb connector.San
 		return fmt.Errorf("paloalto: predecessor appliance key %q does not hold the predecessor certificate: %w",
 			object, connector.ErrNoPredecessorInstalled)
 	}
-	if err := c.bindAndCommit(ctx, sb, object); err != nil {
+	if err := c.bindAndCommit(ctx, sb, object, softwareAllowed); err != nil {
 		return fmt.Errorf("paloalto: re-bind SSL/TLS service profile %q to predecessor %q: %w", c.sslTLSProfile, object, err)
 	}
 	return nil

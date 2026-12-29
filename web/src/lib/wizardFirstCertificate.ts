@@ -403,7 +403,13 @@ export async function retryWizardFirstIssuance(
 ): Promise<FirstIssuanceRetry> {
   const checked = checkWizardPublicResult(result, attempt);
   const input = wizardIssuanceRetryForm.parse({ reason });
-  if (!attempt.transitionDispatched || !attempt.issuance?.identityId || checked.delivery?.status !== "failed" || checked.retry?.allowed !== true)
+  if (
+    !attempt.transitionDispatched ||
+    !attempt.issuance?.identityId ||
+    checked.delivery?.status !== "failed" ||
+    checked.retry?.allowed !== true ||
+    checked.retry.vault_refusal_sha256 !== undefined
+  )
     throw new Error("retry_not_available");
   const op = operation(attempt.principal, signal, WIZARD_SUBMISSION_MS);
   try {

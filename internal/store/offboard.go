@@ -49,41 +49,66 @@ func (s *Store) TenantOffboardPending(ctx context.Context, tenantID string) (boo
 // authorize an old credential. This is independent of editions and does not
 // replace the operation lifetime that excludes concurrent lifecycle changes.
 func (s *Store) RequireLiveTenantService(ctx context.Context, tenantID string) error {
+	if fence, _ := ctx.Value(tenantServiceFenceKey{}).(*tenantServiceFence); fence.answersLive(s, tenantID) {
+		return nil
+	}
 	// The five conditions are read in one statement, in a read-only
 	// transaction of its own sent as one round trip, and refused in the order
 	// they always were, each naming its own reason.
-	//
+	return s.tenantQueryRow(ctx, tenantID, liveTenantServiceSQL, []any{tenantID}, func(row pgx.Row) error {
+		var state tenantServiceState
+		if err := state.scan(row); err != nil {
+			return err
+		}
+		return state.refusal()
+	})
+}
+
+// liveTenantServiceSQL reads a tenantServiceState.
+const liveTenantServiceSQL = `SELECT EXISTS (SELECT 1 FROM tenants WHERE tenant_id=$1),
+			EXISTS (SELECT 1 FROM provider_tenants WHERE tenant_id=$1 AND status IS DISTINCT FROM 'active'),
+			` + providerSuspendCommandActiveSQL + `,
+			` + tenantOffboardReceiverExistsSQL + `,
+			COALESCE((SELECT first_failed_seq FROM projection_tenant_quarantines WHERE tenant_id=$1), 0),
+			COALESCE((SELECT reason_code FROM projection_tenant_quarantines WHERE tenant_id=$1), '')`
+
+type tenantServiceState struct {
+	registered, restricted, suspended, erasing bool
+	// stoppedAt is the record that stopped the organization, or zero.
+	stoppedAt     int64
+	stoppedReason string
+}
+
+func (t *tenantServiceState) scan(row pgx.Row) error {
+	if err := row.Scan(&t.registered, &t.restricted, &t.suspended, &t.erasing, &t.stoppedAt, &t.stoppedReason); err != nil {
+		return fmt.Errorf("store: inspect live tenant service: %w", err)
+	}
+	return nil
+}
+
+// refusal says why the tenant's service is not live, or nil when it is.
+func (t *tenantServiceState) refusal() error {
 	// The provider_tenants registry is retained during core-only rebuild
 	// and in PostgreSQL backups. Removing an edition must not restore a
 	// suspended or legacy offboarded customer's access. Ordinary core
 	// tenants have no row there; only an explicit active row is
 	// unrestricted when a row does exist.
-	return s.tenantQueryRow(ctx, tenantID, `SELECT EXISTS (SELECT 1 FROM tenants WHERE tenant_id=$1),
-			EXISTS (SELECT 1 FROM provider_tenants WHERE tenant_id=$1 AND status IS DISTINCT FROM 'active'),
-			`+providerSuspendCommandActiveSQL+`,
-			`+tenantOffboardReceiverExistsSQL+`,
-			EXISTS (SELECT 1 FROM projection_tenant_quarantines WHERE tenant_id=$1)`,
-		[]any{tenantID}, func(row pgx.Row) error {
-			var registered, restricted, suspended, erasing, quarantined bool
-			if err := row.Scan(&registered, &restricted, &suspended, &erasing, &quarantined); err != nil {
-				return fmt.Errorf("store: inspect live tenant service: %w", err)
-			}
-			// Each refusal reads as ErrServiceUnavailable, as it always did, so
-			// no caller's answer changes; the reason rides on it for the server.
-			switch {
-			case !registered:
-				return tenancy.Refused("the tenant is not registered")
-			case restricted:
-				return tenancy.Refused("the tenant's provider record is not active")
-			case suspended:
-				return tenancy.Refused("a provider suspension is pending or in force")
-			case erasing:
-				return tenancy.Refused("the tenant's erasure is pending")
-			case quarantined:
-				return tenancy.Refused("the tenant's projection is quarantined")
-			}
-			return nil
-		})
+	//
+	// Each refusal reads as ErrServiceUnavailable, as it always did, so no caller's
+	// answer changes; the reason rides on it for the server.
+	switch {
+	case !t.registered && t.stoppedAt == 0:
+		return tenancy.Refused("the tenant is not registered")
+	case t.restricted:
+		return tenancy.Refused("the tenant's provider record is not active")
+	case t.suspended:
+		return tenancy.Refused("a provider suspension is pending or in force")
+	case t.erasing:
+		return tenancy.Refused("the tenant's erasure is pending")
+	case t.stoppedAt > 0:
+		return stoppedRefusal(uint64(t.stoppedAt), t.stoppedReason) // #nosec G115 -- a stored event sequence is never negative (CWE-190)
+	}
+	return nil
 }
 
 // The reserved prefix is fixed for every request. Keeping it in the statement
@@ -111,6 +136,7 @@ var TenantScopedTables = []string{
 	// This operational denial belongs to the tenant's lifecycle and must be
 	// erased before a later registration can start a fresh epoch for the UUID.
 	"projection_tenant_quarantines",
+	"projection_held_erasures",
 	"policy_version_tenant_locks",
 	"projection_applied_event_receipts",
 	"attestations",
@@ -120,6 +146,7 @@ var TenantScopedTables = []string{
 	"ca_account_order_observations",
 	"discovery_findings",
 	"notification_reads",
+	"notification_responses", "expiry_interim_responders",
 	"notification_threshold_deliveries",
 	"notification_delivery_receipts",
 	"notification_test_operations",
@@ -170,7 +197,7 @@ var TenantScopedTables = []string{
 	// A208: archive objects' legal holds.
 	"archive_legal_holds",
 	// A210: contained targets' recovery checks.
-	"endpoint_recovery_checks",
+	"endpoint_recovery_checks", "installation_checks",
 	// A211: issuer certificates scans kept.
 	"scanned_certificate_chains",
 	// A213: CT logs' SCTs and inclusion proofs.
@@ -201,6 +228,14 @@ var TenantScopedTables = []string{
 	"certificates",
 	"certificate_metadata_watermarks", "certificate_metadata_receipts",
 	"identity_transitions",
+	"ownership_role_answers",
+	"host_file_changes",
+	"compromise_incident_covers",
+	"compromise_incidents",
+	"breakglass_offline_receipts",
+	"tenant_removed_deciders",
+	// Ordered rollouts: no foreign keys.
+	"ordered_rollout_sealed_copies", "ordered_rollout_key_copies", "ordered_rollout_units", "ordered_rollout_runs", "ordered_rollouts",
 	"ownership_readiness_exceptions",
 	"identities",
 	"ca_ceremony_approvals",
@@ -276,7 +311,7 @@ var TenantScopedTables = []string{
 	// P6: leaked-secret findings moved into the native store; no foreign keys.
 	"discovery_finding_secret_moves",
 	// A235: the secrets workspace; no foreign keys.
-	"secret_projects", "secret_project_environments", "secret_project_members",
+	"secret_projects", "secret_project_environments", "secret_project_members", "secret_project_removed_writers",
 	// A237: scoped syncs; keys reference their definition, so they go first.
 	"secret_scoped_sync_keys", "secret_scoped_sync_deletes", "secret_scoped_syncs",
 	// A238: secret delivery reports; no foreign keys.
@@ -302,11 +337,14 @@ var TenantScopedTables = []string{
 	"provider_doc_records",
 	// A265: wave rows, then waves (which reference their import), then the
 	// import's rows, then imports.
-	"switching_wave_rows", "switching_waves", "switching_import_rows", "switching_imports",
+	"workload_identities", "broker_agents", "issuer_moves", "itsm_tickets", "switching_wave_rows", "switching_waves", "switching_import_rows", "switching_imports",
 	// N1: AD CS request decisions; no foreign keys.
 	"adcs_request_decisions",
 	// N1-L1: issuances an external CA holds for approval; no foreign keys.
 	"external_ca_held_issues",
+	// External CA answers; no foreign keys.
+	"external_ca_order_notes",
+	"external_ca_checks",
 	// N1-L2: AD CS CAs' pending requests; no foreign keys.
 	"adcs_ca_pending_requests",
 	// N9: MDM device check-ins; no foreign keys.
@@ -314,14 +352,14 @@ var TenantScopedTables = []string{
 	// N9-L2: MDM check-in waves; no foreign keys.
 	"mdm_check_in_waves",
 	// P9-L1: code-signing key chains attached through the API; no foreign keys.
-	"code_signing_key_certificates",
+	"code_signing_key_certificates", "code_signing_key_states", "code_signing_keys",
 	"code_signing_transparency_entries",
 	// P12: factory birth certificates, then their batches; no foreign keys.
 	"factory_birth_certificates", "factory_batches",
 	// P13: incident closures; no foreign keys.
 	"incident_closures",
 	// A255: session recording chunks, then their recordings; no foreign keys.
-	"pam_session_recording_chunks", "pam_session_recordings",
+	"pam_session_recording_chunks", "pam_session_recordings", "pam_recording_holds",
 	// A258: credential health, templates, responders and emergency grants;
 	// no foreign keys.
 	"pam_account_health", "pam_account_health_checks", "pam_access_templates", "pam_emergency_responders", "pam_emergency_grants",
@@ -384,6 +422,10 @@ var TenantScopedTables = []string{
 	"provider_access_consents",
 	// Owner decision 2026-10-24: the tenant's control-plane key generation decision.
 	"tenant_control_plane_keygen",
+	// The organization's rule for personal access keys.
+	"tenant_personal_keys",
+	// How often the source of a sign-in is asked again, and what it said.
+	"tenant_sign_in_checks", "sign_in_answers", "sign_in_tokens",
 	// M0084: the tenant's CAA issuer setting.
 	"tenant_acme_caa_policy",
 	// The tenant's single-operator setting.
@@ -403,7 +445,7 @@ var TenantScopedTables = []string{
 	"local_credential_recovery_receipts",
 	"webauthn_challenges",
 	// The tenant's provider permissions.
-	"tenant_provider_permissions",
+	"tenant_provider_permissions", "tenant_provider_work_changes",
 	// N0220: the tenant's subject-reference key salt. Deleting it destroys the
 	// key, so references left in backups and exports can no longer be matched.
 	"tenant_privacy_ref_keys",
@@ -437,6 +479,7 @@ var TenantScopedTables = []string{
 	"adcs_enrollment_service_posture",
 	"policy_bindings",
 	"tenant_members",
+	"sso_people",
 	"api_tokens",
 	"api_token_revocation_commands",
 	"ca_ceremony_cancel_commands",
@@ -521,6 +564,9 @@ var TenantScopedTables = []string{
 	// are provider-bound replay/cutoff authority and outlive one customer.
 	"oidc_session_locators",
 	"oidc_logout_receipts",
+	// Short-lived sign-in starts in the same fixed partition; a customer
+	// offboard finds none of them, and they expire in minutes.
+	"oidc_prelogin_states",
 	// Fixed signer-claim partition: customer ownership is scrubbed under the
 	// lifecycle fence, while handle digests remain as denial tombstones.
 	"ca_signer_handle_claims",
@@ -941,6 +987,10 @@ func (s *Store) OffboardTenantTx(ctx context.Context, tx pgx.Tx, tenantID string
 	if _, err := tx.Exec(ctx, `SELECT set_config('trstctl.tenant_id',$1,true),
 		set_config('search_path',$2,true)`, priorTenant, priorSearchPath); err != nil {
 		return att, fmt.Errorf("store: restore tenant offboard scope: %w", err)
+	}
+
+	if err := eraseFamilyTablesTx(ctx, tx, tenantID, &att); err != nil {
+		return att, err
 	}
 
 	// Verification pass: in the same transaction (and same tenant RLS context),

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -17,24 +18,37 @@ import (
 	"time"
 
 	_ "trstctl.com/trstctl/ee"
+	eeaccessreviews "trstctl.com/trstctl/ee/accessreviews"
+	eeadcsforests "trstctl.com/trstctl/ee/adcsforests"
+	eeappliancehsm "trstctl.com/trstctl/ee/appliancehsm"
 	eeauditcompliance "trstctl.com/trstctl/ee/auditcompliance"
 	eebilling "trstctl.com/trstctl/ee/billing"
+	eecmdbsync "trstctl.com/trstctl/ee/cmdbsync"
 	eeenterpriseauth "trstctl.com/trstctl/ee/enterpriseauth"
+	eeestate "trstctl.com/trstctl/ee/estate"
 	eefederation "trstctl.com/trstctl/ee/federation"
 	eegovernance "trstctl.com/trstctl/ee/governance"
 	eemisuse "trstctl.com/trstctl/ee/governance/misuse"
 	eemanagedkeys "trstctl.com/trstctl/ee/managedkeys"
+	eepamcases "trstctl.com/trstctl/ee/pamcases"
+	eepamsearch "trstctl.com/trstctl/ee/pamsearch"
+	eepolicyfleet "trstctl.com/trstctl/ee/policyfleet"
 	eeprovider "trstctl.com/trstctl/ee/provider"
+	"trstctl.com/trstctl/ee/providerservices"
+	"trstctl.com/trstctl/ee/providersettings"
 	eesilo "trstctl.com/trstctl/ee/silo"
+	eesupport "trstctl.com/trstctl/ee/support"
 	eewhitelabel "trstctl.com/trstctl/ee/whitelabel"
 	agidstore "trstctl.com/trstctl/internal/agentid/delegation/store"
 	"trstctl.com/trstctl/internal/api"
+	"trstctl.com/trstctl/internal/audit"
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto"
 	cryptosamlsp "trstctl.com/trstctl/internal/crypto/samlsp"
 	"trstctl.com/trstctl/internal/crypto/seal"
 	"trstctl.com/trstctl/internal/crypto/secret"
 	"trstctl.com/trstctl/internal/crypto/secretfile"
+	"trstctl.com/trstctl/internal/editionseam"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/license"
 	"trstctl.com/trstctl/internal/netsec"
@@ -88,6 +102,13 @@ func eeLocalCommand(ctx context.Context, args []string, getenv func(string) stri
 		eeprovider.GrantCommandOptions{RequireDirectory: cfg.Provider.SCIM.Enabled})
 }
 
+// eeMigrationSources are the paid planes' own tables.
+func eeMigrationSources() []fs.FS {
+	return []fs.FS{eeprovider.MigrationsFS(), eeestate.MigrationsFS(), eecmdbsync.MigrationsFS(), eepamcases.MigrationsFS(),
+		eeaccessreviews.MigrationsFS(), eepolicyfleet.MigrationsFS(), eeadcsforests.MigrationsFS(),
+		eeappliancehsm.MigrationsFS()}
+}
+
 // attachEEProjectionOptions is the one-shot recovery twin of attachEE's
 // projection wiring. It is passed only from the tagged composition root; core
 // remains feature-neutral and the trstctl_core twin returns no options.
@@ -102,6 +123,27 @@ func attachEEProjectionOptions(
 		return nil, err
 	}
 	coreOptions := agentRootRecoveryProjectionOptions(st)
+	if lic != nil && lic.Has(license.FeatureEstateCBOM) && st != nil {
+		coreOptions = append(coreOptions, projections.WithEventProjection(eeestate.NewProjection(st)))
+	}
+	if lic != nil && lic.Has(license.FeatureCMDBSync) && st != nil {
+		coreOptions = append(coreOptions, projections.WithEventProjection(eecmdbsync.NewProjection(st)))
+	}
+	if lic != nil && lic.Has(license.FeaturePAMCases) && st != nil {
+		coreOptions = append(coreOptions, projections.WithEventProjection(eepamcases.NewProjection(st)))
+	}
+	if lic != nil && lic.Has(license.FeatureAccessCampaigns) && st != nil {
+		coreOptions = append(coreOptions, projections.WithEventProjection(eeaccessreviews.NewProjection(st)))
+	}
+	if lic != nil && lic.Has(license.FeaturePolicyFleet) && st != nil {
+		coreOptions = append(coreOptions, projections.WithEventProjection(eepolicyfleet.NewProjection(st)))
+	}
+	if lic != nil && lic.Has(license.FeatureADCSForests) && st != nil {
+		coreOptions = append(coreOptions, projections.WithEventProjection(eeadcsforests.NewProjection(st)))
+	}
+	if lic != nil && lic.Has(license.FeatureApplianceHSM) && st != nil {
+		coreOptions = append(coreOptions, projections.WithEventProjection(eeappliancehsm.NewProjection(st)))
+	}
 	if lic == nil || !lic.Has(license.FeatureProviderPlane) {
 		return coreOptions, nil
 	}
@@ -115,7 +157,21 @@ func attachEEProjectionOptions(
 	return append(coreOptions, runtime.ProjectionOptions...), nil
 }
 
+// eeCheckSettings checks the settings that paid services read.
+func eeCheckSettings(cfg *config.Config) error {
+	if cfg == nil {
+		return nil
+	}
+	if errs := providersettings.Validate(cfg.Provider.BillingSync); len(errs) > 0 {
+		return fmt.Errorf("configuration: %w", errors.Join(errs...))
+	}
+	return nil
+}
+
 func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *license.Manager, deps *server.Deps) error {
+	if cfg != nil && len(cfg.Provider.BillingSync.Targets) > 0 && (lic == nil || !lic.Has(license.FeatureProviderPlane)) && log != nil {
+		log.Warn("provider.billing_sync needs a Provider license, and this installation has none: nothing is sent to these systems")
+	}
 	if lic != nil && lic.Has(license.FeatureAuditCompliance) {
 		deps.AuditComplianceFactory = eeauditcompliance.Build
 		deps.GovernanceFactory = eegovernance.NewFactory()
@@ -123,8 +179,19 @@ func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *li
 	}
 	if lic != nil && lic.Has(license.FeatureEnterpriseSSO) {
 		deps.TenantAuthFactory = eeenterpriseauth.Build
-		deps.CommercialWriteGates = append(deps.CommercialWriteGates, enterpriseSSOWriteGates(lic)...)
+		deps.TenantAuthFactory = licensedProvisioning(lic, deps.TenantAuthFactory)
 	}
+	// Search only reads, so it stays attached after the license expires.
+	if lic != nil && lic.Has(license.FeaturePAMRecordingSearch) {
+		deps.PAMRecordingSearchFactory = eepamsearch.Build
+	}
+	attachEEEstate(log, lic, deps)
+	attachEECMDBSync(log, lic, deps)
+	attachEEPAMCases(log, lic, deps)
+	attachEEAccessReviews(log, lic, deps)
+	attachEEPolicyFleet(log, lic, deps)
+	attachEEADCSForests(cfg, log, lic, deps)
+	attachEEApplianceHSM(log, lic, deps)
 	if err := requireTenantAuthAttachment(cfg, deps); err != nil {
 		return err
 	}
@@ -133,6 +200,13 @@ func attachEE(ctx context.Context, cfg *config.Config, log *slog.Logger, lic *li
 		if err := attachFederation(ctx, cfg, log, deps); err != nil {
 			return err
 		}
+		deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+			func(editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+				return []api.Option{api.WithEnterpriseSupportCatalog(eesupport.Catalog)}, nil
+			})
+	} else if cfg != nil && cfg.Federation.Enabled {
+		// Starting without the worker would look like a healthy passive region.
+		return errors.New("federation.enabled needs a license with the ha_support feature, and this installation has none: install the license or set federation.enabled=false")
 	}
 	return attachEEProviderPlane(ctx, cfg, log, lic, deps)
 }
@@ -165,6 +239,7 @@ func attachEEProviderBYOK(cfg *config.Config, log *slog.Logger, lic *license.Man
 		return
 	}
 	deps.CommercialWriteGates = append(deps.CommercialWriteGates, byokWriteGates(lic)...)
+	deps.OfflineHSMCustody = featureWritable(lic, license.FeatureBYOK)
 	managedKeysConfig := attachConfig(cfg).ManagedKeys
 	if managedKeysConfig.Enabled {
 		// Provider constructors and credentials live in trstctl-signer; the
@@ -257,6 +332,11 @@ func attachEEProviderAPI(
 	}
 	// Delegations and durable stores fail closed when PostgreSQL is unavailable.
 	delegations := eeprovider.NewPGDelegationSource(deps.Store)
+	var directory eeprovider.OperatorDirectory
+	if cfg.Provider.SCIM.Enabled {
+		directory = access
+	}
+	deps.ProviderWorkGate = eeprovider.WorkGate(delegations, directory)
 	var authorityRuntime *eeprovider.AuthorityRuntime
 	if deps.Store != nil && deps.Log != nil {
 		authorityRuntime = eeprovider.NewAuthorityRuntime(deps.Store, deps.Log)
@@ -297,21 +377,34 @@ func attachEEProviderAPI(
 	if deps.RestoreDrill != nil {
 		deps.RestoreDrill = server.RestoreDrillRunnerWithMigrations(cfg, extraMigrationSources(), attachEEProjectionOptions)
 	}
+	// Names recorded for customers are read with a current and with a lapsed license alike,
+	// so that a renewal never stops because of the license.
+	names := eeprovider.NewDNSNames(deps.Store, authorityMutations, lic, cfg.CA.TenantDNSNamespaces, server.IssuingCAID())
+	// A customer's recorded sign-in is read the same way, so that a lapsed license never
+	// locks its people out.
+	signIns := eeprovider.NewSignIns(deps.Store, authorityMutations, lic, cfg.Auth.OIDC, cfg.Provider.OIDC.Issuer)
+	if deps.Store != nil {
+		deps.RecordedNames = names
+		deps.SignInSource = signIns
+	}
 	providerConfig := eeprovider.Config{
+		Names:                    names,
+		SignIns:                  signIns,
 		License:                  lic,
-		Store:                    eeprovider.NewPGStore(deps.Store),
+		Store:                    eeprovider.NewPGStore(deps.Store).WithAgentHeartbeat(deps.AgentHeartbeatInterval),
 		Audit:                    eeprovider.NewEventLogAuditSink(deps.Log),
 		Mutations:                authorityMutations,
 		Activity:                 eeprovider.NewEventLogActivitySource(deps.Log),
 		Idempotency:              providerIdempotency,
 		Offboarding:              eeprovider.NewTenantOffboarder(deps.Store, deps.Log, nil, nil),
+		ReceiptKey:               deps.AuditSigningKey,
 		Authenticator:            operatorAuth,
 		Delegations:              delegations,
 		Access:                   access,
 		SAML:                     samlAuth,
 		OIDCLogin:                oidcLogin,
 		SCIM:                     providerSCIM,
-		Telemetry:                eeprovider.NewPGStore(deps.Store),
+		Telemetry:                eeprovider.NewPGStore(deps.Store).WithAgentHeartbeat(deps.AgentHeartbeatInterval),
 		TenantConsent:            eeprovider.NewPGStore(deps.Store),
 		TenantPermissions:        eeprovider.NewPGStore(deps.Store),
 		AuditStreams:             deps.Log,
@@ -329,13 +422,21 @@ func attachEEProviderAPI(
 		RMMDevices:               deps.Store,
 		DocRecords:               deps.Store,
 	}
+	// A lapsed license queues no new work, and work already accepted waits.
+	servicesWritable := featureWritable(lic, license.FeatureProviderPlane)
+	metering := featureWritable(lic, license.FeatureMetering)
+	billingWritable := func() bool { return servicesWritable() && metering() }
+	// Registering a managed customer is Provider code; Core's route refuses without it.
+	deps.APIOptions = append(deps.APIOptions, api.WithManagedTenantProvisioner(providerservices.ProvisionManagedTenant))
+	deps.LicensedOutboxFactory = appendOutboxFactory(deps.LicensedOutboxFactory, providerservices.OutboxFactory(providerservices.Options{
+		Sync: cfg.Provider.BillingSync, BillingWritable: billingWritable, ServicesWritable: servicesWritable}))
 	// MSP-2: the billing-sync sweep runs on the leader once metering and at
 	// least one billing target are attached; it queues through the
 	// orchestrator, bound below when the spine is assembled.
 	var billingSweeper *eebilling.SyncSweeper
 	if len(cfg.Provider.BillingSync.Targets) > 0 && billingEvidence.deps.Reader != nil {
 		billingSweeper = &eebilling.SyncSweeper{Store: deps.Store, Evidence: billingEvidence.deps,
-			Targets: cfg.Provider.BillingSync.Targets, Log: log}
+			Targets: cfg.Provider.BillingSync.Targets, Writable: billingWritable, Log: log}
 		deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, billingSweeper)
 	}
 	// MSP-3: a target that opens tickets turns a mapped customer's alerts
@@ -345,8 +446,8 @@ func attachEEProviderAPI(
 	var ticketObserver *eebilling.TicketObserver
 	var ticketCloser *eebilling.TicketCloser
 	if ticketTargets := eebilling.TicketTargets(cfg.Provider.BillingSync); len(ticketTargets) > 0 {
-		ticketObserver = &eebilling.TicketObserver{Store: deps.Store, Targets: ticketTargets}
-		ticketCloser = &eebilling.TicketCloser{Store: deps.Store, Targets: ticketTargets, Log: log}
+		ticketObserver = &eebilling.TicketObserver{Store: deps.Store, Targets: ticketTargets, Writable: servicesWritable}
+		ticketCloser = &eebilling.TicketCloser{Store: deps.Store, Targets: ticketTargets, Writable: servicesWritable, Log: log}
 		deps.AlertObservers = append(deps.AlertObservers, ticketObserver)
 		deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, ticketCloser)
 	}
@@ -355,7 +456,7 @@ func attachEEProviderAPI(
 	// bound to the orchestrator with the sweep.
 	var rmmSweeper *eebilling.RMMSweeper
 	if rmmTargets := eebilling.RMMTargets(cfg.Provider.BillingSync); len(rmmTargets) > 0 {
-		rmmSweeper = &eebilling.RMMSweeper{Store: deps.Store, Targets: rmmTargets, Log: log}
+		rmmSweeper = &eebilling.RMMSweeper{Store: deps.Store, Targets: rmmTargets, Writable: servicesWritable, Log: log}
 		deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, rmmSweeper)
 	}
 	// MSP-14: documentation targets get one record sync per interval for
@@ -363,35 +464,44 @@ func attachEEProviderAPI(
 	// orchestrator with the sweeps.
 	var docSweeper *eebilling.DocSweeper
 	if docTargets := eebilling.DocTargets(cfg.Provider.BillingSync); len(docTargets) > 0 {
-		docSweeper = &eebilling.DocSweeper{Store: deps.Store, Targets: docTargets, Log: log}
+		docSweeper = &eebilling.DocSweeper{Store: deps.Store, Targets: docTargets, Writable: servicesWritable, Log: log}
 		deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, docSweeper)
 	}
 	// Preserve the authenticated surface during assembly, but keep destructive
 	// commands unavailable until core supplies its fully assembled projector.
 	deps.ProviderHandler = eeprovider.NewHandler(providerConfig)
+	if authorityRuntime != nil {
+		deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers,
+			&eeprovider.AccessEndRecorder{Store: providerConfig.Store, Mutations: authorityRuntime.Mutations, Log: log},
+			&eeprovider.DNSProofChecker{Names: names, Store: providerConfig.Store, Log: log})
+	}
 	deps.ProviderHandlerFactory = func(orch *orchestrator.Orchestrator, services api.ProviderTenantServices) (http.Handler, error) {
 		if authorityRuntime == nil || orch == nil {
 			return nil, errors.New("provider command surface requires the assembled mutation spine")
 		}
+		commands := providerservices.Commands{Orchestrator: orch}
 		if billingSweeper != nil {
-			billingSweeper.Bind(orch)
+			billingSweeper.Bind(commands)
 		}
 		if ticketObserver != nil {
-			ticketObserver.Bind(orch)
-			ticketCloser.Bind(orch)
+			ticketObserver.Bind(commands)
+			ticketCloser.Bind(commands)
 		}
 		if rmmSweeper != nil {
-			rmmSweeper.Bind(orch)
+			rmmSweeper.Bind(commands)
 		}
 		if docSweeper != nil {
-			docSweeper.Bind(orch)
+			docSweeper.Bind(commands)
 		}
 		configured := providerConfig
 		configured.Offboarding = eeprovider.NewTenantOffboarder(deps.Store, deps.Log, orch, authorityRuntime.Mutations)
 		configured.Templates.Baselines, configured.Templates.RegisterTenant = services, orch.RegisterTenant
 		configured.Reports = services
-		// MSP-9: agent actions on customers' RMM devices queue through core.
-		configured.RMMActions = orch
+		configured.Work = services
+		configured.Invitations = services
+		configured.Notices = orch
+		// MSP-9: agent actions on customers' RMM devices queue through the outbox.
+		configured.RMMActions = commands
 		// Uncertain deliveries: the provider asks, the customer's approval rule decides.
 		configured.UncertainDeliveries = uncertain.New(orch)
 		return eeprovider.NewHandler(configured), nil
@@ -811,9 +921,187 @@ func auditComplianceWriteGates(lic *license.Manager) []server.CommercialWriteGat
 	}
 }
 
-func enterpriseSSOWriteGates(lic *license.Manager) []server.CommercialWriteGate {
-	return []server.CommercialWriteGate{{
-		Prefixes: []string{"/scim/v2"},
-		Writable: featureWritable(lic, license.FeatureEnterpriseSSO),
-	}}
+// licensedProvisioning tells SCIM whether the license is current. It gets no write gate: after it ran out the directory
+// still has to be able to take people away, which the method does not tell.
+func licensedProvisioning(lic *license.Manager, build func(editionseam.TenantAuthDeps) (editionseam.TenantAuthConfig, error)) func(editionseam.TenantAuthDeps) (editionseam.TenantAuthConfig, error) {
+	return func(d editionseam.TenantAuthDeps) (editionseam.TenantAuthConfig, error) {
+		out, err := build(d)
+		if out.SCIM != nil {
+			out.SCIM.Writable = featureWritable(lic, license.FeatureEnterpriseSSO)
+		}
+		return out, err
+	}
+}
+
+// attachEEAccessReviews wires access reviews that come back on a schedule.
+// After the license expires it stays attached, so that open rounds are finished,
+// read and exported; nothing new starts.
+func attachEEAccessReviews(log *slog.Logger, lic *license.Manager, deps *server.Deps) {
+	if lic == nil || !lic.Has(license.FeatureAccessCampaigns) {
+		return
+	}
+	worker := &eeaccessreviews.Worker{}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(eeaccessreviews.NewProjection(deps.Store)))
+	deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, worker)
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service := &eeaccessreviews.Service{Store: d.Store, Log: d.Log, Outbox: d.Outbox, Signer: d.ArtifactSigner,
+				Logger: log, Mode: func() license.Mode { return lic.Mode(license.FeatureAccessCampaigns) }}
+			worker.Use(service)
+			return []api.Option{api.WithAccessCampaigns(service)}, nil
+		})
+	if log != nil {
+		log.Info("Enterprise recurring access reviews attached", slog.String("feature", string(license.FeatureAccessCampaigns)))
+	}
+}
+
+// attachEEEstate wires one CBOM across several installations. After the license
+// expires it stays attached, so that what exists is read, exported and ended.
+func attachEEEstate(log *slog.Logger, lic *license.Manager, deps *server.Deps) {
+	if lic == nil || !lic.Has(license.FeatureEstateCBOM) {
+		return
+	}
+	collector := &eeestate.Collector{}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(eeestate.NewProjection(deps.Store)))
+	deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, collector)
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service := &eeestate.Service{Store: d.Store, Log: d.Log, Crypto: d.TenantCrypto, Signer: d.ArtifactSigner,
+				Ceiling: d.PrivateEgressCeiling, Logger: log, Mode: func() license.Mode { return lic.Mode(license.FeatureEstateCBOM) }}
+			collector.Use(service)
+			return []api.Option{api.WithEstate(service)}, nil
+		})
+	if log != nil {
+		log.Info("Enterprise estate CBOM attached", slog.String("feature", string(license.FeatureEstateCBOM)))
+	}
+}
+
+// attachEECMDBSync wires the continuous update of ServiceNow. After the license
+// expires it stays attached, so that the records are read and instances are
+// switched off; the service writes nothing then.
+func attachEECMDBSync(log *slog.Logger, lic *license.Manager, deps *server.Deps) {
+	if lic == nil || !lic.Has(license.FeatureCMDBSync) {
+		return
+	}
+	runner := &eecmdbsync.Runner{}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(eecmdbsync.NewProjection(deps.Store)))
+	deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, runner)
+	deps.LicensedOutboxFactory = appendOutboxFactory(deps.LicensedOutboxFactory,
+		func(editionseam.LicensedOutboxDeps) (editionseam.LicensedOutboxHandler, error) { return runner, nil })
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service := &eecmdbsync.Service{Store: d.Store, Log: d.Log, Outbox: d.Outbox, Crypto: d.TenantCrypto,
+				Ceiling: d.PrivateEgressCeiling, Egress: deps.EgressGuard, Logger: log,
+				Mode: func() license.Mode { return lic.Mode(license.FeatureCMDBSync) }}
+			runner.Use(service)
+			return []api.Option{api.WithCMDBSync(service)}, nil
+		})
+	if log != nil {
+		log.Info("Enterprise ServiceNow sync attached", slog.String("feature", string(license.FeatureCMDBSync)))
+	}
+}
+
+// attachEEPAMCases wires cases for privileged access. After the license expires
+// it stays attached, so that what exists is read, finished and exported.
+func attachEEPAMCases(log *slog.Logger, lic *license.Manager, deps *server.Deps) {
+	if lic == nil || !lic.Has(license.FeaturePAMCases) {
+		return
+	}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(eepamcases.NewProjection(deps.Store)))
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service := &eepamcases.Service{Store: d.Store, Log: d.Log, Outbox: d.Outbox, Signer: d.ArtifactSigner, Recordings: d.PAMRecordings,
+				Regulated: d.RegulatedGovernance, Mode: func() license.Mode { return lic.Mode(license.FeaturePAMCases) },
+				Audit: audit.NewService(d.Log, nil, audit.WithCheckpoints(d.Store), audit.WithPrivacyErasures(d.Store))}
+			return []api.Option{api.WithPAMCases(service)}, nil
+		})
+	if log != nil {
+		log.Info("Enterprise privileged-access cases attached", slog.String("feature", string(license.FeaturePAMCases)))
+	}
+}
+
+// attachEEPolicyFleet wires one set of rules for several installations. After the
+// license expires it stays attached, so that what was started is read, finished,
+// taken back and ended; nothing new starts.
+func attachEEPolicyFleet(log *slog.Logger, lic *license.Manager, deps *server.Deps) {
+	if lic == nil || !lic.Has(license.FeaturePolicyFleet) {
+		return
+	}
+	runner := &eepolicyfleet.Runner{}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(eepolicyfleet.NewProjection(deps.Store)))
+	deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, runner)
+	deps.LicensedOutboxFactory = appendOutboxFactory(deps.LicensedOutboxFactory,
+		func(editionseam.LicensedOutboxDeps) (editionseam.LicensedOutboxHandler, error) { return runner, nil })
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service := &eepolicyfleet.Service{Store: d.Store, Log: d.Log, Outbox: d.Outbox, Crypto: d.TenantCrypto, Signer: d.ArtifactSigner,
+				Ceiling: d.PrivateEgressCeiling, Logger: log,
+				Mode: func() license.Mode { return lic.Mode(license.FeaturePolicyFleet) }}
+			runner.Use(service)
+			return []api.Option{api.WithPolicyFleet(service)}, nil
+		})
+	if log != nil {
+		log.Info("Enterprise central policy attached", slog.String("feature", string(license.FeaturePolicyFleet)))
+	}
+}
+
+// attachEEADCSForests wires the migration across Active Directory forests.
+// After the license expires it stays attached, so that what exists is read,
+// finished, taken back and exported; the service starts nothing new then.
+func attachEEADCSForests(cfg *config.Config, log *slog.Logger, lic *license.Manager, deps *server.Deps) {
+	if lic == nil || !lic.Has(license.FeatureADCSForests) {
+		return
+	}
+	reader := &eeadcsforests.Reader{}
+	var claimable []string
+	if cfg != nil {
+		claimable = cfg.AgentChannel.ClaimableJobKinds
+	}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(eeadcsforests.NewProjection(deps.Store)))
+	deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, reader)
+	deps.ADCSForestPages = reader.RecordPage
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service := &eeadcsforests.Service{Store: d.Store, Log: d.Log, Outbox: d.Outbox, Signer: d.ArtifactSigner,
+				Claimable: claimable, Logger: log, Mode: func() license.Mode { return lic.Mode(license.FeatureADCSForests) }}
+			reader.Use(service)
+			return []api.Option{api.WithADCSForests(service)}, nil
+		})
+	if log != nil {
+		log.Info("Enterprise forest migration attached", slog.String("feature", string(license.FeatureADCSForests)))
+	}
+}
+
+// attachEEApplianceHSM wires renewal with keys made in an appliance's HSM.
+// After the license expires it stays attached, so that what is installed can be
+// rolled back and old keys are removed; no new renewal of this kind starts.
+func attachEEApplianceHSM(log *slog.Logger, lic *license.Manager, deps *server.Deps) {
+	if lic == nil || !lic.Has(license.FeatureApplianceHSM) {
+		return
+	}
+	worker := &eeappliancehsm.Worker{Logger: log}
+	service := &eeappliancehsm.Service{Store: deps.Store, Log: deps.Log, Logger: log,
+		Mode: func() license.Mode { return lic.Mode(license.FeatureApplianceHSM) },
+		Ends: func() (time.Time, bool) {
+			at := lic.Info().ReadOnlyAt
+			if at == nil {
+				return time.Time{}, false
+			}
+			return *at, true
+		}}
+	deps.LicensedProjectionOptions = append(deps.LicensedProjectionOptions, projections.WithEventProjection(eeappliancehsm.NewProjection(deps.Store)))
+	deps.LicensedBackgroundWorkers = append(deps.LicensedBackgroundWorkers, worker)
+	deps.ApplianceHSM = service
+	if deps.Store != nil {
+		deps.Store.SetApplianceHSMGate(service.Gate)
+	}
+	deps.LicensedAPIOptionsFactory = appendAPIFactory(deps.LicensedAPIOptionsFactory,
+		func(d editionseam.LicensedAPIOptionsDeps) ([]api.Option, error) {
+			service.Outbox = d.Outbox
+			worker.Use(service)
+			return []api.Option{api.WithApplianceHSM(service)}, nil
+		})
+	if log != nil {
+		log.Info("Enterprise keys in appliance HSMs attached", slog.String("feature", string(license.FeatureApplianceHSM)))
+	}
 }

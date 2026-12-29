@@ -68,6 +68,9 @@ func (s signerTenantKEK) UnwrapTenantDataKey(ctx context.Context, wrapperID stri
 }
 
 func signerTenantKEKError(err error) error {
+	if errors.Is(err, signing.ErrHeldKeyNotLicensed) {
+		return fmt.Errorf("%w: %w", tenantseal.ErrHeldKeyNotLicensed, err)
+	}
 	if errors.Is(err, signing.ErrNoTenantKEKCustody) || errors.Is(err, signing.ErrTenantKEKWrapperUnknown) {
 		return fmt.Errorf("%w: %w", tenantseal.ErrWrapperNotConfigured, err)
 	}

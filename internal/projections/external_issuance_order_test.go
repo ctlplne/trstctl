@@ -5,15 +5,19 @@ package projections_test
 import (
 	"context"
 	"encoding/json"
+	"net"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"trstctl.com/trstctl/internal/ca"
+	"trstctl.com/trstctl/internal/crypto"
 	"trstctl.com/trstctl/internal/events"
 	"trstctl.com/trstctl/internal/orchestrator"
 	"trstctl.com/trstctl/internal/projections"
+	"trstctl.com/trstctl/internal/store"
 )
 
 type observedIssuingCA struct {
@@ -117,5 +121,50 @@ func TestExternalIssuanceCannotAppendAheadOfCertificateMetadataFence(t *testing.
 			}
 			return
 		}
+	}
+}
+
+// The inventory has every name of a certificate that an external authority signed, not only its
+// DNS names, so a search for an address finds it.
+func TestExternalIssuanceRecordsEveryName(t *testing.T) {
+	s, log := newStore(t), openLog(t)
+	ctx := t.Context()
+	event, err := log.Append(ctx, events.Event{Type: projections.EventTenantRegistered, TenantID: tenantA, Data: tenantRegistered("external-names")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := projections.New(s).Apply(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(key.Destroy)
+	csr, err := crypto.CreateCertificateRequest(crypto.CertificateRequestTemplate{CommonName: "node.example.test", DNSNames: []string{"node.example.test"},
+		IPAddresses: []net.IP{net.IPv4(192, 0, 2, 7)}}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	builtin, err := ca.NewBuiltin("names-external-ca")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := ca.NewIssuanceService(builtin, orchestrator.NewIdempotency(s), orchestrator.NewOutbox(s), s,
+		ca.WithAuditLog(log), ca.WithOutboxIssueWorker("names-external-ca", nil))
+	payload, err := json.Marshal(ca.ExternalIssuePayload{AuthorityID: "names-external-ca", TenantID: tenantA, CSR: csr,
+		TTLNanos: int64(time.Hour), ProviderIdempotencyKey: ca.ProviderIdempotencyKey("names"), RequestBinding: "names-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.DeliverExternalIssue(ctx, orchestrator.Message{TenantID: tenantA, Destination: ca.DestinationExternalCAIssue, IdempotencyKey: "names", Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	found, err := s.SearchCertificatesPage(ctx, tenantA, store.ZeroUUID, nil, 10, nil, nil, "192.0.2.7")
+	if err != nil || len(found) != 1 {
+		t.Fatalf("a search for the address finds %d certificates, %v; want 1", len(found), err)
+	}
+	if want := []string{"node.example.test", "192.0.2.7"}; !slices.Equal(found[0].SANs, want) {
+		t.Errorf("recorded names %v; want %v", found[0].SANs, want)
 	}
 }

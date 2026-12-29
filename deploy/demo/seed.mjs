@@ -77,13 +77,13 @@ function buildDemoHistory() {
     { key: "security", body: { kind: "team", name: "Security Engineering", email: "security@acme.example", application_id: "app-security", service: "security-operations", business_unit: "Security", environment: "production", escalation_chain: ["secops-analyst", "demo-admin"] }, daysAgo: 38 },
   ];
   const profiles = [
-    { key: "service-mtls-30d", name: "service-mtls-30d", spec: { max_validity: "720h", eku: ["serverAuth", "clientAuth"], san_policy: "internal-dns" }, daysAgo: 179 },
-    { key: "humanless-api-key-1h", name: "humanless-api-key-1h", spec: { max_validity: "1h", rotation: "forced", audience: "automation" }, daysAgo: 172 },
-    { key: "pqc-hybrid-lab", name: "pqc-hybrid-lab", spec: { algorithm: "Hybrid-ML-DSA-44-ECDSA-P256", status: "lab-only" }, daysAgo: 130 },
+    { key: "service-mtls-30d", name: "service-mtls-30d", spec: { max_validity: "720h", allowed_ekus: ["serverAuth", "clientAuth"] }, daysAgo: 179 },
+    { key: "humanless-api-key-1h", name: "humanless-api-key-1h", spec: { max_validity: "1h", allowed_protocols: ["api"] }, daysAgo: 172 },
+    { key: "pqc-hybrid-lab", name: "pqc-hybrid-lab", spec: { allowed_key_algorithms: ["MLDSA44-ECDSA-P256-SHA256"] }, daysAgo: 130 },
     { key: "acme-trust-authenticated-90d", name: "acme-trust-authenticated-90d", spec: { max_validity: "2160h", allowed_protocols: ["acme"], acme_auth_mode: "trust_authenticated" }, daysAgo: 104 },
-    { key: "est-serverkeygen-iot-24h", name: "est-serverkeygen-iot-24h", spec: { max_validity: "24h", est: { serverkeygen: true, tls_unique_binding: "tls-server-end-point" } }, daysAgo: 79 },
-    { key: "scep-intune-mobile-7d", name: "scep-intune-mobile-7d", spec: { max_validity: "168h", scep: { challenge: "intune-jws", replay_cache: "required" } }, daysAgo: 52 },
-    { key: "ssh-host-12h", name: "ssh-host-12h", spec: { max_validity: "12h", ssh: { principals: "hostnames", renewal: "agent" } }, daysAgo: 23 },
+    { key: "est-serverkeygen-iot-24h", name: "est-serverkeygen-iot-24h", spec: { max_validity: "24h", allowed_protocols: ["est", "api"] }, daysAgo: 79 },
+    { key: "scep-intune-mobile-7d", name: "scep-intune-mobile-7d", spec: { max_validity: "168h", allowed_protocols: ["scep", "api"] }, daysAgo: 52 },
+    { key: "internal-web-90d", name: "internal-web-90d", spec: { max_validity: "2160h", allowed_key_algorithms: ["ECDSA"], allowed_dns_suffixes: ["demo.trstctl.local"] }, daysAgo: 23 },
   ];
   // These are truthful, non-secret setup records for the presenter path. They
   // deliberately do not fabricate an agent, a contacted target, or a successful
@@ -142,14 +142,17 @@ function buildDemoHistory() {
       daysAgo: 31,
     },
   ];
+  // The seed holds each requester key itself and runs no connector, so it
+  // records these certificates as issued. Claiming deployed would show a
+  // delivery that never happened; the product refuses a requester-key deploy.
   const managedIdentities = [
-    { key: "payments-api", ownerKey: "payments", name: "payments-api.demo.trstctl.local", targetState: "deployed", profile: "service-mtls-30d", protocol: "acme", deployment: "k8s/payments/deployment/payments-api", connector: "envoy", daysAgo: 168 },
-    { key: "edge-gateway", ownerKey: "edge", name: "edge-gateway.demo.trstctl.local", targetState: "deployed", profile: "service-mtls-30d", protocol: "acme", deployment: "edge/traefik/gateway", connector: "traefik", daysAgo: 151 },
-    { key: "release-bot", ownerKey: "release", name: "release-bot.demo.trstctl.local", targetState: "deployed", profile: "humanless-api-key-1h", protocol: "api", deployment: "github-actions/release", connector: "api-token", daysAgo: 132 },
+    { key: "payments-api", ownerKey: "payments", name: "payments-api.demo.trstctl.local", targetState: "issued", profile: "service-mtls-30d", protocol: "acme", deployment: "k8s/payments/deployment/payments-api", connector: "envoy", daysAgo: 168 },
+    { key: "edge-gateway", ownerKey: "edge", name: "edge-gateway.demo.trstctl.local", targetState: "issued", profile: "service-mtls-30d", protocol: "acme", deployment: "edge/traefik/gateway", connector: "traefik", daysAgo: 151 },
+    { key: "release-bot", ownerKey: "release", name: "release-bot.demo.trstctl.local", targetState: "issued", profile: "humanless-api-key-1h", protocol: "api", deployment: "github-actions/release", connector: "api-token", daysAgo: 132 },
     { key: "legacy-vpn", ownerKey: "platform", name: "legacy-vpn.demo.trstctl.local", targetState: "revoked", profile: "service-mtls-30d", protocol: "manual", deployment: "vpn-appliance-02:/etc/ssl/vpn.crt", connector: "manual", daysAgo: 118, revocationReason: "cessationOfOperation" },
-    { key: "mobile-mdm", ownerKey: "mobile", name: "mdm-scep.demo.trstctl.local", targetState: "deployed", profile: "scep-intune-mobile-7d", protocol: "scep", deployment: "intune/profile/mobile-mdm", connector: "intune", daysAgo: 84 },
-    { key: "iot-est-gateway", ownerKey: "iot", name: "iot-est-gateway.demo.trstctl.local", targetState: "deployed", profile: "est-serverkeygen-iot-24h", protocol: "est", deployment: "factory-floor/gateway-17", connector: "caddy", daysAgo: 63 },
-    { key: "warehouse-mtls", ownerKey: "data", name: "warehouse-mtls.demo.trstctl.local", targetState: "deployed", profile: "service-mtls-30d", protocol: "acme", deployment: "warehouse/envoy/mtls", connector: "envoy", daysAgo: 41 },
+    { key: "mobile-mdm", ownerKey: "mobile", name: "mdm-scep.demo.trstctl.local", targetState: "issued", profile: "scep-intune-mobile-7d", protocol: "scep", deployment: "intune/profile/mobile-mdm", connector: "intune", daysAgo: 84 },
+    { key: "iot-est-gateway", ownerKey: "iot", name: "iot-est-gateway.demo.trstctl.local", targetState: "issued", profile: "est-serverkeygen-iot-24h", protocol: "est", deployment: "factory-floor/gateway-17", connector: "caddy", daysAgo: 63 },
+    { key: "warehouse-mtls", ownerKey: "data", name: "warehouse-mtls.demo.trstctl.local", targetState: "issued", profile: "service-mtls-30d", protocol: "acme", deployment: "warehouse/envoy/mtls", connector: "envoy", daysAgo: 41 },
     // The seed issues every identity through the API, so each is bound to a
     // profile that permits API enrollment; acme-trust-authenticated-90d
     // permits ACME only and refuses it (v4).
@@ -203,6 +206,9 @@ function buildDemoHistory() {
     add("managed certificates", `identity requested: ${identity.name}`, identity.daysAgo, { protocol: identity.protocol });
     add("managed certificates", `certificate issued: ${identity.name}`, Math.max(identity.daysAgo - 1, 0), { profile: identity.profile });
     if (identity.targetState === "deployed") add("deploys", `certificate deployed: ${identity.name}`, Math.max(identity.daysAgo - 2, 0), { connector: identity.connector });
+    // A requester-held key is installed by its holder; the demo shows the
+    // certificate as ready to install rather than inventing a delivery.
+    else if (identity.targetState === "issued" && identity.connector) add("deploys", `certificate ready to install through ${identity.connector}: ${identity.name}`, Math.max(identity.daysAgo - 2, 0), { connector: identity.connector });
     if (identity.targetState === "revoked") add("audit", `certificate revoked: ${identity.name}`, Math.max(identity.daysAgo - 3, 0), { reason: identity.revocationReason });
   }
   for (const cert of importedCertificates) add("discovered certificates", `certificate observed: ${cert.commonName}`, cert.observedDaysAgo, { source: cert.source });
@@ -246,8 +252,6 @@ function plannedAPICalls(history) {
     "POST /api/v1/transit/sign",
     "POST /api/v1/transit/verify",
     "POST /api/v1/managed-keys",
-    "POST /api/v1/managed-keys/approvals",
-    "POST /api/v1/managed-keys/approvals",
     "POST /api/v1/managed-keys/rotate",
     "POST /api/v1/access/api-tokens",
     "POST /api/v1/ephemeral/api-keys",
@@ -403,6 +407,22 @@ export async function apiAsSubject(subject, method, path, body, idem, request = 
     throw new Error("demo token request subject must match its authenticated actor");
   }
   return request(method, path, body, idem, [], tokenFor(subject));
+}
+
+// Attesting an owner is a person's decision. This is the key that demo-person made while signed
+// in as the demo's administrator; it signs in once this seed has registered the organization.
+async function personKey() {
+  const file = process.env.TRSTCTL_DEMO_PERSON_KEY_FILE || "/seed-state/person.token";
+  for (let second = 0; ; second += 1) {
+    try {
+      return readFileSync(file, "utf8").trim();
+    } catch (error) {
+      if (error.code !== "ENOENT" || second >= 180) {
+        throw new Error(`the demo administrator's access key is not at ${file}; see the log of demo-person`);
+      }
+    }
+    await sleep(1000);
+  }
 }
 
 async function api(method, path, body, idem, okStatuses = [], actorBearer = bearer) {
@@ -646,10 +666,7 @@ async function ensureMember(member, members) {
     assertFields({ ...existing, roles: [...(existing.roles || [])].sort() }, expected, `member ${member.subject}`);
     return existing;
   }
-  const created = await api("PUT", `/api/v1/access/members/${member.subject}`, {
-    ...member.body,
-    demo_observed_at: daysAgo(member.daysAgo),
-  }, stableKey(`member-${member.key}`));
+  const created = await api("PUT", `/api/v1/access/members/${member.subject}`, member.body, stableKey(`member-${member.key}`));
   members.push(created);
   return created;
 }
@@ -699,6 +716,8 @@ async function ensureOwner(owner, ownerItems) {
       `/api/v1/owners/${resolved.id}/attest`,
       undefined,
       stableKey(`owner-${owner.key}-attest`),
+      [],
+      await personKey(),
     );
   }
   if (!resolved.ownership_complete || !resolved.ownership_current) {
@@ -726,7 +745,7 @@ async function ensureProfile(profile, profileItems) {
   }
   const created = await api("POST", "/api/v1/profiles", {
     name: profile.name,
-    spec: { ...profile.spec, demo_observed_at: daysAgo(profile.daysAgo) },
+    spec: profile.spec,
   }, stableKey(`profile-${profile.key}`));
   profileItems.push(created);
   return created;
@@ -1364,6 +1383,7 @@ async function main() {
   }, stableKey("secret-share-breakglass"));
   const dbClientCSR = subjectCSR("db-client.demo.trstctl.local");
   await api("POST", "/api/v1/secrets/pki", {
+    role: "service-mtls-30d",
     csr_pem: dbClientCSR,
     ttl_seconds: 3600,
   }, csrKey("secret-pki-db-client", dbClientCSR));
@@ -1413,43 +1433,12 @@ async function main() {
   if (managedKey?.key_id) {
     const rotateBody = { key_id: managedKey.key_id };
     const rotateKey = stableKey("managed-key-rsa-rotate");
-    // The first attempt opens the request and proves that destructive key actions
-    // fail closed. Two separately authenticated principals then approve the exact
-    // key/action pair before the original requester retries it.
-    const rotateAttempt = await api("POST", "/api/v1/managed-keys/rotate", {
-      key_id: managedKey.key_id,
-    }, rotateKey, [403]);
-    if (rotateAttempt?.status === 403) {
-      const queue = await api("GET", "/api/v1/approval-requests?status=pending&limit=100");
-      const matchingRequests = (queue?.items || []).filter((request) =>
-        request.resource_kind === "managed_key" &&
-        request.resource_id === managedKey.key_id &&
-        request.action === "managedkey:rotate" &&
-        request.requester === "demo-seeder"
-      );
-      if (matchingRequests.length !== 1 || !matchingRequests[0].id || !matchingRequests[0].intent_digest) {
-        throw new Error("managed-key rotate did not expose one exact immutable approval request");
-      }
-      const approvalRequest = matchingRequests[0];
-      const approvalBody = {
-        key_id: managedKey.key_id,
-        action: "rotate",
-        request_id: approvalRequest.id,
-        intent_digest: approvalRequest.intent_digest,
-      };
-      for (const [index, subject] of ["demo-key-custodian-one", "demo-key-custodian-two"].entries()) {
-        const approverBearer = mintBootstrapToken(subject);
-        await api(
-          "POST",
-          "/api/v1/managed-keys/approvals",
-          approvalBody,
-          stableKey(`managed-key-rsa-rotate-approval-${index + 1}`),
-          [],
-          approverBearer,
-        );
-      }
+    // The first attempt opens a request: a key action waits for a second person. The seed
+    // job's own token is no person, so it leaves the request for whoever signs in to decide.
+    const rotate = await api("POST", "/api/v1/managed-keys/rotate", rotateBody, rotateKey, [403]);
+    if (rotate?.status === 403) {
+      console.log("A managed-key rotation waits for a second person. Sign in and decide it under Policy, Approvals.");
     }
-    await api("POST", "/api/v1/managed-keys/rotate", rotateBody, rotateKey);
   }
 
   const apiTokenItems = await listAll("/api/v1/access/api-tokens?subject=ci-release-bot");

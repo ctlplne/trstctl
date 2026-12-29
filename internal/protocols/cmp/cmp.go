@@ -42,7 +42,9 @@ type Server struct {
 	inspectCSR                 func([]byte) (crypto.CSRInfo, error)
 	checkProtectionCertificate func(context.Context, *crypto.CMPRequest) (context.Context, error)
 	onFailure                  func(context.Context, enrollmentdiag.Diagnosis)
+	refusalCause               func(error) enrollmentdiag.Cause
 	responseIdentity           func() (certDER []byte, signer crypto.DigestSigner)
+	responseChain              func() [][]byte
 	mux                        *http.ServeMux
 
 	// clientAnchors is the PRE-PARSED trust-anchor set a PKIMessage's
@@ -99,11 +101,19 @@ type Config struct {
 	// served assembly's tenant-scoped durable projection. It never receives a
 	// request body, CSR, certificate, key, or raw parser error.
 	FailureDiagnosis func(context.Context, enrollmentdiag.Diagnosis)
+	// RefusalCause identifies typed issuer policy failures for the operator
+	// without returning policy details on the client connection.
+	RefusalCause func(error) enrollmentdiag.Cause
 	// ResponseIdentity, when set, supplies per response the certificate and
 	// signer that protect it, and replaces CACertDER and CAKeyPKCS8 (C0153,
 	// C0156). The served composition returns a CA-issued certificate whose
 	// key the signer holds. A nil signer answers "unavailable".
 	ResponseIdentity func() (certDER []byte, signer crypto.DigestSigner)
+	// ResponseChain, when set, supplies the certificates that follow the
+	// response-signing certificate in extraCerts: the CA that issued it and
+	// the CAs above that one, so a client that trusts only a root can check
+	// the response.
+	ResponseChain func() [][]byte
 }
 
 // New builds the CMP server. The trust anchors are parsed ONCE here rather
@@ -119,7 +129,9 @@ func New(cfg Config) *Server {
 		inspectCSR:                 cfg.CSRInspector,
 		checkProtectionCertificate: cfg.CheckProtectionCertificate,
 		onFailure:                  cfg.FailureDiagnosis,
+		refusalCause:               cfg.RefusalCause,
 		responseIdentity:           cfg.ResponseIdentity,
+		responseChain:              cfg.ResponseChain,
 		clientAnchors:              anchors,
 		anchorsErr:                 anchorsErr,
 		bindPolicy:                 crypto.CMPBindCSRToProtectionIdentity,
@@ -141,6 +153,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.Serve
 
 const maxCMPBody = 1 << 18 // 256 KiB
 
+// ErrRenewalPathDenied is returned only after the served issuer checks
+// the protection certificate against its own tenant and issuance ledger.
+var ErrRenewalPathDenied = errors.New("cmp: enrollment path not allowed for CMP renewal")
+
 var errCMPProtectionNotStanding = errors.New("cmp: protection certificate is not in good standing")
 
 func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
@@ -151,14 +167,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	body, err := bodylimit.ReadAll(r.Body, maxCMPBody)
 	if errors.Is(err, bodylimit.ErrTooLarge) {
 		s.audit(r.Context(), "deny", "request body too large", "")
-		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepOrder, enrollmentdiag.CMPReasonUnknown, err),
+		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepOrder, enrollmentdiag.CMPReasonBadRequest, err),
 			r.Method+" "+r.URL.Path, "")
 		http.Error(w, "cmp: request body too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 	if err != nil || len(body) == 0 {
 		s.audit(r.Context(), "deny", "empty body", "")
-		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepOrder, enrollmentdiag.CMPReasonUnknown, err),
+		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepOrder, enrollmentdiag.CMPReasonBadRequest, err),
 			r.Method+" "+r.URL.Path, "")
 		http.Error(w, "cmp: empty PKIMessage", http.StatusBadRequest)
 		return
@@ -167,7 +183,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		// The configured anchors did not parse at construction; guessing per
 		// message would be worse than refusing.
 		s.audit(r.Context(), "deny", "invalid client trust anchors", "")
-		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepAccount, enrollmentdiag.CMPReasonUnknown, s.anchorsErr),
+		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepAccount, enrollmentdiag.CMPReasonTrustInvalid, s.anchorsErr),
 			r.Method+" "+r.URL.Path, "")
 		http.Error(w, "cmp: enrollment unavailable", http.StatusServiceUnavailable)
 		return
@@ -175,40 +191,26 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	if s.clientAnchors.Empty() && !s.allowAnonymous {
 		// Fail closed rather than enroll anyone who can compose a PKIMessage.
 		s.audit(r.Context(), "deny", "no client trust anchors configured", "")
-		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepAccount, enrollmentdiag.CMPReasonUnknown, nil),
+		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepAccount, enrollmentdiag.CMPReasonTrustMissing, nil),
 			r.Method+" "+r.URL.Path, "")
 		http.Error(w, "cmp: enrollment unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	req, err := crypto.ParseCMPRequestWithTrustInspector(body, s.verifyCSR, s.inspectCSR, s.clientAnchors, s.bindPolicy)
-	if errors.Is(err, crypto.ErrCMPCSRNotBound) {
-		// Authenticated, but asking for someone else's names (H1/V22). The
-		// refusal is distinct in the audit trail so an operator can tell a
-		// cross-identity attempt from a malformed message.
-		s.audit(r.Context(), "deny", "csr not bound to protection identity", "")
-		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepAuthorize, enrollmentdiag.CMPReasonIdentityMismatch, err),
-			cmpMessageRef(body), "")
-		http.Error(w, "cmp: csr not authorized for protection identity", http.StatusForbidden)
+	var unsupported *crypto.CMPUnsupportedBodyError
+	if errors.As(err, &unsupported) {
+		s.refuseBodyType(w, r, body, unsupported)
 		return
 	}
 	if err != nil {
-		s.audit(r.Context(), "deny", "malformed pkiMessage", "")
-		reason := enrollmentdiag.CMPReasonUnknown
-		step := enrollmentdiag.StepOrder
-		if errors.Is(err, crypto.ErrCMPProtectionRejected) {
-			reason = enrollmentdiag.CMPReasonProtectionRejected
-			step = enrollmentdiag.StepAccount
-		}
-		s.emitFailure(r, enrollmentdiag.ClassifyCMP(step, reason, err),
-			cmpMessageRef(body), "")
-		http.Error(w, "cmp: bad request", http.StatusBadRequest)
+		s.refuseParsed(w, r, body, err)
 		return
 	}
 	// C0403: the transactionID is part of the issuance key, so an absent or
 	// tiny one is refused rather than letting requests collapse onto it.
 	if len(req.TransactionID) < minTransactionIDBytes {
 		s.audit(r.Context(), "deny", "transactionID missing or too short", "")
-		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepOrder, enrollmentdiag.CMPReasonUnknown, errors.New("cmp: transactionID missing or too short")),
+		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepOrder, enrollmentdiag.CMPReasonBadRequest, errors.New("cmp: transactionID missing or too short")),
 			cmpMessageRef(body), "")
 		http.Error(w, "cmp: bad request", http.StatusBadRequest)
 		return
@@ -234,40 +236,145 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			if signer == nil {
 				return nil, errors.New("cmp: response identity unavailable")
 			}
-			return crypto.BuildCMPResponseWithSigner(leaf, certDER, signer, req)
+			return crypto.BuildCMPResponseWithSigner(leaf, certDER, signer, req, s.chain()...)
 		}
 		return crypto.BuildCMPResponse(leaf, s.caCertDER, s.caKeyPKCS8, req)
 	})
+	reason, retryAfter, undecided := enrollmentdiag.Undecided(rerr)
 	switch {
 	case errors.Is(rerr, bulkhead.ErrRejected):
 		s.audit(r.Context(), "shed", "bulkhead full", txid)
 		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepIssue, enrollmentdiag.CMPReasonCapacityRejected, rerr),
 			"cmp:"+txid, cmpIdentityRef(req))
 		http.Error(w, "busy", http.StatusServiceUnavailable)
+	case undecided:
+		s.audit(r.Context(), "shed", reason, txid)
+		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepIssue, enrollmentdiag.CMPReasonUnknown, rerr),
+			"cmp:"+txid, cmpIdentityRef(req))
+		w.Header().Set("Retry-After", retryAfter)
+		http.Error(w, "cmp: "+reason+"; retry", http.StatusServiceUnavailable)
 	case errors.Is(rerr, errCMPProtectionNotStanding):
-		s.audit(r.Context(), "deny", "protection certificate not in good standing", txid)
-		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepAuthorize, enrollmentdiag.CMPReasonProtectionRejected, rerr),
-			cmpMessageRef(body), cmpIdentityRef(req))
-		http.Error(w, "cmp: protection certificate not authorized", http.StatusForbidden)
-	case crypto.RefusedSubjectKey(rerr):
-		detail := crypto.SubjectKeyRefusalDetail(rerr)
+		reason := "protection certificate not in good standing"
+		diagnosis := enrollmentdiag.ClassifyCMP(enrollmentdiag.StepAuthorize, enrollmentdiag.CMPReasonProtectionRejected, rerr)
+		if errors.Is(rerr, ErrRenewalPathDenied) {
+			reason = "renewal enrollment path denied"
+			diagnosis = enrollmentdiag.Diagnose(enrollmentdiag.ProtocolCMP, enrollmentdiag.StepAuthorize, enrollmentdiag.CauseCMPRenewalPath)
+		}
+		s.audit(r.Context(), "deny", reason, txid)
+		s.emitFailure(r, diagnosis, cmpMessageRef(body), cmpIdentityRef(req))
+		s.refuse(w, textProtectionRefused, crypto.CMPFailSignerNotTrusted, http.StatusForbidden, req.Pvno, req.TransactionID, req.SenderNonce)
+	case enrollmentdiag.RefusedKey(rerr):
+		detail := enrollmentdiag.KeyRefusalDetail(rerr)
 		s.audit(r.Context(), "deny", detail, txid)
 		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepIssue, enrollmentdiag.CMPReasonUnknown, rerr),
 			"cmp:"+txid, cmpIdentityRef(req))
-		http.Error(w, "cmp: enrollment refused: "+detail, http.StatusBadRequest)
+		s.refuse(w, "cmp: enrollment refused: "+detail, crypto.CMPFailBadRequest, http.StatusBadRequest, req.Pvno, req.TransactionID, req.SenderNonce)
 	case rerr != nil:
-		s.audit(r.Context(), "deny", rerr.Error(), txid)
-		// The Enroller contract intentionally does not expose whether an
-		// arbitrary failure came from policy, the signer, persistence, or
-		// response encoding. Keep it unknown instead of guessing from prose.
-		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepIssue, enrollmentdiag.CMPReasonUnknown, rerr),
-			"cmp:"+txid, cmpIdentityRef(req))
-		http.Error(w, "cmp: enrollment refused", http.StatusForbidden)
+		// Unclassified issuer errors can contain private data. Record only
+		// a closed code, never infer a policy refusal from the error string.
+		diagnosis := enrollmentdiag.ClassifyCMP(enrollmentdiag.StepIssue, enrollmentdiag.CMPReasonUnknown, rerr)
+		if s.refusalCause != nil && diagnosis.Cause == enrollmentdiag.CauseUnknown {
+			if cause := s.refusalCause(rerr); cause != enrollmentdiag.CauseUnknown {
+				diagnosis = enrollmentdiag.Diagnose(enrollmentdiag.ProtocolCMP, enrollmentdiag.StepAuthorize, cause)
+			}
+		}
+		s.audit(r.Context(), "deny", string(diagnosis.Cause), txid)
+		s.emitFailure(r, diagnosis, "cmp:"+txid, cmpIdentityRef(req))
+		s.refuse(w, "cmp: enrollment refused", crypto.CMPFailNotAuthorized, http.StatusForbidden, req.Pvno, req.TransactionID, req.SenderNonce)
 	default:
 		s.audit(r.Context(), "allow", "", txid)
 		w.Header().Set("Content-Type", "application/pkixcmp")
 		_, _ = w.Write(reply)
 	}
+}
+
+// refuseBodyType answers a PKIMessage of a type this server does not serve
+// with a CMP error message that names the type it serves, so the client
+// prints the reason instead of a bare HTTP failure.
+func (s *Server) refuseBodyType(w http.ResponseWriter, r *http.Request, body []byte, unsupported *crypto.CMPUnsupportedBodyError) {
+	s.audit(r.Context(), "deny", "unsupported body type "+unsupported.Name, "")
+	s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepOrder, enrollmentdiag.CMPReasonBadRequest, unsupported),
+		cmpMessageRef(body), "")
+	text := "this server answers p10cr requests only (a PKCS#10 certificate request protected with a certificate); " +
+		unsupported.Name + " is not served yet. To renew, send a p10cr protected with the certificate being renewed."
+	s.refuse(w, text, crypto.CMPFailBadRequest, http.StatusBadRequest, unsupported.Pvno, unsupported.TransactionID, unsupported.SenderNonce)
+}
+
+// What a device is told when it is refused. The text is the same for every
+// cause behind it: the operator reads the cause in the enrollment failures.
+const (
+	textProtectionRefused = "cmp: protection certificate not authorized"
+	textIdentityRefused   = "cmp: CSR identity is not bound to the authenticated certificate"
+)
+
+// refuseParsed records and answers a request whose header parsed but whose
+// protection certificate, name or CSR was refused.
+func (s *Server) refuseParsed(w http.ResponseWriter, r *http.Request, body []byte, err error) {
+	var header *crypto.CMPRefusedError
+	pvno, txid, nonce := 0, []byte(nil), []byte(nil)
+	if errors.As(err, &header) {
+		pvno, txid, nonce = header.Pvno, header.TransactionID, header.SenderNonce
+	}
+	if errors.Is(err, crypto.ErrCMPCSRNotBound) {
+		// Authenticated, but asking for someone else's names (H1/V22). The
+		// refusal is distinct in the audit trail so an operator can tell a
+		// cross-identity attempt from a malformed message.
+		s.audit(r.Context(), "deny", "csr not bound to protection identity", "")
+		s.emitFailure(r, enrollmentdiag.ClassifyCMP(enrollmentdiag.StepAuthorize, enrollmentdiag.CMPReasonIdentityMismatch, err),
+			cmpMessageRef(body), "")
+		s.refuse(w, textIdentityRefused, crypto.CMPFailNotAuthorized, http.StatusForbidden, pvno, txid, nonce)
+		return
+	}
+	s.audit(r.Context(), "deny", "malformed pkiMessage", "")
+	reason, step, text, fail, status := enrollmentdiag.CMPReasonBadRequest, enrollmentdiag.StepOrder, "cmp: bad request", crypto.CMPFailBadRequest, http.StatusBadRequest
+	if errors.Is(err, crypto.ErrCMPProtectionRejected) {
+		reason, step, text, fail = enrollmentdiag.CMPReasonProtectionRejected, enrollmentdiag.StepAccount, textProtectionRefused, crypto.CMPFailSignerNotTrusted
+		switch {
+		case errors.Is(err, crypto.ErrCMPNoProtectionCertificate):
+			reason = enrollmentdiag.CMPReasonProtectionMissing
+		case errors.Is(err, crypto.ErrCMPIncompleteChain):
+			reason = enrollmentdiag.CMPReasonChainIncomplete
+		}
+	}
+	s.emitFailure(r, enrollmentdiag.ClassifyCMP(step, reason, err), cmpMessageRef(body), "")
+	s.refuse(w, text, fail, status, pvno, txid, nonce)
+}
+
+// refuse answers with a signed CMP error message that echoes the request's
+// transaction ID and nonce, as RFC 9810 asks, so the client prints the reason.
+// A request whose header did not parse, or a server without a response
+// identity, gets the plain HTTP status instead.
+func (s *Server) refuse(w http.ResponseWriter, text string, fail crypto.CMPFailInfo, status, pvno int, txid, nonce []byte) {
+	if len(txid) == 0 && len(nonce) == 0 && pvno == 0 {
+		http.Error(w, text, status)
+		return
+	}
+	var reply []byte
+	var err error
+	if s.responseIdentity != nil {
+		certDER, signer := s.responseIdentity()
+		if signer == nil {
+			http.Error(w, text, status)
+			return
+		}
+		reply, err = crypto.BuildCMPRefusal(text, fail, certDER, signer, pvno, txid, nonce, s.chain()...)
+	} else {
+		reply, err = crypto.BuildCMPRefusalWithKey(text, fail, s.caCertDER, s.caKeyPKCS8, pvno, txid, nonce)
+	}
+	if err != nil {
+		http.Error(w, text, status)
+		return
+	}
+	w.Header().Set("Content-Type", "application/pkixcmp")
+	_, _ = w.Write(reply)
+}
+
+// chain returns the certificates that follow the response-signing certificate.
+func (s *Server) chain() [][]byte {
+	if s.responseChain == nil {
+		return nil
+	}
+	return s.responseChain()
 }
 
 // cmpMessageRef correlates a refusal with the exact bounded PKIMessage without

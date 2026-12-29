@@ -125,6 +125,9 @@ func (s *Store) claimApplicationSecretVersionBatchUnbarriered(
 				return err
 			}
 		}
+		if err := requireUnsettledApplicationSecretImportTx(ctx, tx, batch.TenantID, batch.EventID); err != nil {
+			return err
+		}
 		for _, fence := range fences {
 			var reserved bool
 			if err := tx.QueryRow(ctx, `
@@ -278,7 +281,7 @@ func (s *Store) ApplyApplicationSecretVersionBatchTx(
 			return err
 		}
 		if err := insertSecretVersion(ctx, tx, batch.TenantID, item.Name, item.ResultVersion,
-			item.Sealed, at, item.RecoveredFrom); err != nil {
+			item.Sealed, at, item.RecoveredFrom, batchActorSubject(batch.Actor), batchVia(batch.Operation)); err != nil {
 			return err
 		}
 		result = append(result, rec)
@@ -326,14 +329,14 @@ func (s *Store) SecretVersionCredentialState(ctx context.Context, tenantID, name
 		err := tx.QueryRow(ctx, `
 			SELECT id::text, phase, updated_at FROM secret_static_rotation_commands
 			 WHERE tenant_id = $1 AND secret_key = $2
-			   AND ((expected_version = $3 AND phase IN ('completed', 'retire_pending'))
+			   AND ((expected_version = $3 AND (phase IN ('completed', 'retire_pending') OR phase = 'verified' AND retire_attempt > 0))
 			     OR (result_version = $3 AND phase = 'rolled_back'))
 			 ORDER BY updated_at DESC, id LIMIT 1`, tenantID, name, version).Scan(&id, &phase, &at)
 		switch {
 		case err == nil:
 			out = SecretCredentialState{State: SecretCredentialRetired, CommandID: id, At: at}
 			switch phase {
-			case SecretStaticRotationRetirePending:
+			case SecretStaticRotationRetirePending, SecretStaticRotationVerified:
 				out.State = SecretCredentialRetiring
 			case SecretStaticRotationRolledBack:
 				out.State = SecretCredentialRevoked

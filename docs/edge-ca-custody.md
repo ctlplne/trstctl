@@ -174,6 +174,13 @@ itself still only grows, and the CLI and console reconcile keep working.
 
 ## PKCS#11 alternative
 
+Keeping an offline site's CA key in an HSM is
+[Enterprise](editions.md#keys-in-an-hsm-a-cloud-kms-or-under-your-own-master-key).
+Only the `trstctl-agent-pkcs11` image can do it; other agents refuse and say so.
+The control plane checks the license when it delegates a CA to such a site.
+After a license lapses, sites already delegated keep issuing and renewing, and
+no new site is set up. A TPM or a protected file needs no license.
+
 Set `--edge-key-provider pkcs11` and configure
 `--edge-pkcs11-module`, `--edge-pkcs11-token`, and
 `--edge-pkcs11-pin-file` for both CSR creation and issuance. The shipping module
@@ -182,8 +189,8 @@ creates persistent RSA-2048 private objects with `CKA_SENSITIVE=true` and
 `allowed_key_providers`.
 
 The default static artifact has CGO disabled and therefore refuses this lane.
-Build the agent with CGO enabled on the token host so it can load the vendor's
-native PKCS#11 module; a static artifact never substitutes software custody.
+Use the `trstctl-agent-pkcs11` image on the token host, which loads the vendor's
+native PKCS#11 module; no agent substitutes software custody for it.
 
 The host TPM attestation still authenticates the host and binds the request to
 the CSR, but it cannot attest a different PKCS#11 object. Without more, evidence
@@ -366,11 +373,11 @@ above, and lets each device turn that birth certificate into an operational
 certificate on its first boot.
 
 1. Create the batch on an active delegation: `POST /api/v1/edge/factory-batches`
-   (`trstctl edge factory-batches create -f batch.json`) with `delegation_id`,
+   (`trstctl-cli edge factory-batches create -f batch.json`) with `delegation_id`,
    `label`, `quota` (how many birth certificates the line may make) and
    `birth_ttl_seconds`, and optionally the `operational_profile` first boot
    issues under. Fetch the batch's manifest for the station:
-   `trstctl edge factory-batches manifest <batch>` (it names the batch, the
+   `trstctl-cli edge factory-batches manifest <batch>` (it names the batch, the
    delegation's fingerprint, the quota and the birth lifetime).
 2. On the line, the device makes its own key (in its TPM or secure element) and
    a CSR naming the device, inside the delegation's name constraints. The line's
@@ -389,7 +396,7 @@ certificate on its first boot.
    the manifest's, and takes a lock file so two runs never both fit under the
    quota. It holds no network listener and makes no network call.
 3. When the station reconnects, reconcile the journal:
-   `trstctl edge factory-batches reconcile <batch> -f factory-journal.json`. Each
+   `trstctl-cli edge factory-batches reconcile <batch> -f factory-journal.json`. Each
    birth certificate must chain to the batch's delegation; it goes into the edge
    ledger with its constraint check and is counted against the quota once. A
    birth certificate past the quota (a station whose journal or lock was
@@ -413,7 +420,7 @@ certificate on its first boot.
    revocation, or unknown certificate cannot renew again, even if its old key
    still signs the proof.
 
-`trstctl edge factory-batches show <batch>` lists each birth certificate with
+`trstctl-cli edge factory-batches show <batch>` lists each birth certificate with
 whether it is over the quota, enrolled, its current operational serial and its
 renewals.
 

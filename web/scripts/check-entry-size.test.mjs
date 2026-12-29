@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { measureEntry, measurePages } from "./check-entry-size.mjs";
+import { measureEntry, measurePages, pagesOverBudget } from "./check-entry-size.mjs";
 
 function fixture(t, files) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "trstctl-entry-size-"));
@@ -108,4 +108,17 @@ test("every page chunk is measured alone and the largest leads", (t) => {
   fs.writeFileSync(path.join(root, "assets/Big-BBBBBBBB.js"), filler(10));
   assert.throws(() => measurePages(root, ["Big"]), /2 chunks of its name/);
   assert.throws(() => measurePages(root, ["Login"]), /no page chunk/);
+});
+
+test("a page with its own ceiling is held to it, and every other page to the shared one", () => {
+  const pages = [
+    { page: "Big", bytes: 49_000 },
+    { page: "Small", bytes: 45_000 },
+  ];
+  const over = (budget) => pagesOverBudget(pages, budget).map((page) => page.page);
+  assert.deepEqual(over({ limit: "44 kB" }), ["Big", "Small"]);
+  assert.deepEqual(over({ limit: "44 kB", pages: { Big: "50 kB" } }), ["Small"]);
+  assert.deepEqual(over({ limit: "46 kB", pages: { Big: "48 kB" } }), ["Big"]);
+  assert.throws(() => over({ limit: "44 kB", pages: { Gone: "50 kB" } }), /no chunk of its own/);
+  assert.throws(() => over({ limit: "44" }), /unsupported page budget/);
 });

@@ -162,6 +162,7 @@ func TestProtectPERF005_DefaultSetRegistersIsolatedSubsystemPools(t *testing.T) 
 		bulkhead.SubsystemProjections,
 		bulkhead.SubsystemOutbox,
 		bulkhead.SubsystemOutboxExternalCA,
+		bulkhead.SubsystemOutboxExternalCAIssue,
 		bulkhead.SubsystemOutboxConnectors,
 		bulkhead.SubsystemOutboxSecrets,
 		bulkhead.SubsystemOutboxSecretSync,

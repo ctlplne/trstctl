@@ -58,6 +58,7 @@ func (a *API) secretSyncJobResponseFor(ctx context.Context, tenantID string, job
 		Attempts: job.Attempts, RequestedAt: job.RequestedAt.UTC().Format(time.RFC3339),
 		UpdatedAt: job.UpdatedAt.UTC().Format(time.RFC3339), LastError: job.LastError,
 	}
+	response.targetRefusal = a.jobRefusal(ctx, tenantID, job)
 	if job.DeliveredAt != nil {
 		response.DeliveredAt = job.DeliveredAt.UTC().Format(time.RFC3339)
 	}

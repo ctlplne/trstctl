@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"trstctl.com/trstctl/internal/crypto"
@@ -23,6 +25,19 @@ var identityIssuanceDigestOmits = []string{
 	"connector", "target",
 	"issuing_authority_source", "issuing_authority_id", "issuing_authority_name",
 	identityRenewalPausedAttribute,
+}
+
+// ApprovesIdentity reports whether this approval was given for what the identity puts into
+// its certificate now. An approval asked for before approvals bound that passes.
+func (u OperationApprovalUse) ApprovesIdentity(identity Identity) (bool, error) {
+	digest, err := IdentityIssuanceDigest(identity)
+	if err != nil {
+		return false, err
+	}
+	bound := slices.IndexFunc(u.EvidenceRefs, func(ref string) bool {
+		return strings.HasPrefix(ref, operationApprovalEvidenceIdentityDigestPrefix)
+	})
+	return bound < 0 || u.EvidenceRefs[bound] == operationApprovalEvidenceIdentityDigestPrefix+digest, nil
 }
 
 // IdentityIssuanceDigest is the hex SHA-256 of what an identity contributes

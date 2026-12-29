@@ -86,7 +86,15 @@ function ConfirmDemo() {
           Revoke certificate…
         </Button>
       </div>
-      <Dialog open={open} onClose={() => setOpen(false)} titleId="revoke-title" descriptionId="revoke-desc" role="alertdialog" returnFocusRef={openRef}>
+      <Dialog
+        open={open}
+        onClose={() => setOpen(false)}
+        titleId="revoke-title"
+        descriptionId="revoke-desc"
+        role="alertdialog"
+        returnFocusRef={openRef}
+        panelClassName="absolute inset-0"
+      >
         <div className="absolute inset-0 flex items-center justify-center p-6">
           <div className="w-full max-w-md rounded-panel border border-border bg-background p-6 shadow-elevation3">
             <h2 id="revoke-title" className="text-heading font-semibold">

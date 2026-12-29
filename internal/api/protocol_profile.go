@@ -15,6 +15,9 @@ var (
 	// ErrProtocolProfileTenantMismatch prevents a caller from activating a profile
 	// bound to any tenant other than the authenticated one (AN-1).
 	ErrProtocolProfileTenantMismatch = errors.New("protocol eval profile belongs to another tenant")
+	// ErrProtocolProfileNotReady means a protocol cannot start on this host. The
+	// profile stays inactive and the server keeps running.
+	ErrProtocolProfileNotReady = errors.New("the evaluation protocols cannot start on this host, so nothing was activated")
 )
 
 // ProtocolProfileStatus is the non-secret, tenant-scoped setup state shown by the
@@ -31,6 +34,9 @@ type ProtocolProfileStatus struct {
 // restart replays that event, so the wizard action is a real state change rather
 // than a cosmetic client toggle (AN-1/AN-2).
 type ProtocolProfileControl interface {
+	// AvailableForTenant checks the startup binding without activating the
+	// profile or replaying any events while the operator lists capabilities.
+	AvailableForTenant(tenantID string) bool
 	Status(ctx context.Context, tenantID string) (ProtocolProfileStatus, error)
 	Activate(ctx context.Context, tenantID, idempotencyKey string) (ProtocolProfileStatus, error)
 }
@@ -80,6 +86,9 @@ func (a *API) activateProtocolProfile(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, ErrProtocolProfileTenantMismatch) {
 			return 0, nil, errStatusFrom(http.StatusForbidden, err)
+		}
+		if errors.Is(err, ErrProtocolProfileNotReady) {
+			return 0, nil, errStatusFrom(http.StatusConflict, err)
 		}
 		if err != nil {
 			return 0, nil, err

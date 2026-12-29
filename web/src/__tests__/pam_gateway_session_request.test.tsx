@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AppQueryProvider } from "@/lib/query";
 import { IntlProvider } from "@/i18n/I18nProvider";
-import { AdminAccess } from "@/pages/AdminAccess";
+import { PrivilegedAccess } from "@/pages/AdminAccess";
 
 // A273 (and every gateway type): the privileged session dialog requests a
 // session to a web admin console like any other — reviewed, then activated —
@@ -23,6 +23,9 @@ const { apiMock } = vi.hoisted(() => ({
     pamRequestProgress: vi.fn(),
     openPAMSession: vi.fn(),
   },
+}));
+vi.mock("@/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { subject: "operator", tenant_id: "tenant-a", permissions: ["access:read", "access:sessions.open"] } }),
 }));
 vi.mock("@/lib/bootstrapApi", async (original) => {
   const actual = await original<typeof import("@/lib/bootstrapApi")>();
@@ -77,14 +80,13 @@ it("requests a reviewed web console session and shows how to connect, with its t
       <ThemeProvider>
         <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
           <MemoryRouter>
-            <AdminAccess />
+            <PrivilegedAccess />
           </MemoryRouter>
         </IntlProvider>
       </ThemeProvider>
     </AppQueryProvider>,
   );
-  await screen.findByRole("heading", { level: 1, name: "People and roles" });
-  await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+  await screen.findByRole("heading", { level: 1, name: "Privileged access" });
   await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
   const dialog = screen.getByRole("dialog", { name: "Request privileged session" });
   await user.selectOptions(within(dialog).getByRole("combobox", { name: "Target type" }), "webconsole");
@@ -100,11 +102,21 @@ it("requests a reviewed web console session and shows how to connect, with its t
   await user.click(await within(dialog).findByRole("button", { name: "Activate approved session" }));
   expect(await within(dialog).findByText("Session opened")).toBeInTheDocument();
   expect(apiMock.openPAMSession.mock.calls[0][0]).not.toHaveProperty("browser");
-  expect(within(dialog).getByText("trstctl access sessions connect 88888888-8888-4888-8888-888888888888 --ticket-file ticket.txt")).toBeInTheDocument();
+  expect(within(dialog).getByText("trstctl-cli access sessions connect 88888888-8888-4888-8888-888888888888 --ticket-file ticket.txt")).toBeInTheDocument();
+  expect(within(dialog).queryByText(/^trstctl access sessions connect /)).not.toBeInTheDocument();
   expect(within(dialog).getByText(/open the address it prints in your browser/)).toBeInTheDocument();
   expect(within(dialog).queryByText("one-time-gateway-ticket")).not.toBeInTheDocument();
   await user.click(within(dialog).getByRole("button", { name: "Reveal one-time credential" }));
   expect(within(dialog).getByText("one-time-gateway-ticket")).toBeInTheDocument();
+  // The ticket is shown once, so closing the window asks first.
+  await user.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(within(dialog).getByText("Did you save it?")).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Go back" }));
+  expect(within(dialog).queryByText("Did you save it?")).not.toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "Request privileged session" })).toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "Close" }));
+  await user.click(within(dialog).getByRole("button", { name: "I saved it. Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Request privileged session" })).not.toBeInTheDocument());
 });
 
 it("answers a high-risk template's step-up challenge with a fresh sign-in, then starts the session (A277)", async () => {
@@ -118,14 +130,13 @@ it("answers a high-risk template's step-up challenge with a fresh sign-in, then 
       <ThemeProvider>
         <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
           <MemoryRouter>
-            <AdminAccess />
+            <PrivilegedAccess />
           </MemoryRouter>
         </IntlProvider>
       </ThemeProvider>
     </AppQueryProvider>,
   );
-  await screen.findByRole("heading", { level: 1, name: "People and roles" });
-  await user.click(screen.getByText("Sessions and access keys", { exact: true }));
+  await screen.findByRole("heading", { level: 1, name: "Privileged access" });
   await user.click(await screen.findByRole("button", { name: "Request privileged session" }));
   const dialog = screen.getByRole("dialog", { name: "Request privileged session" });
   await user.selectOptions(within(dialog).getByRole("combobox", { name: "Target type" }), "webconsole");
@@ -143,8 +154,7 @@ it("answers a high-risk template's step-up challenge with a fresh sign-in, then 
   await user.click(within(dialog).getByRole("button", { name: "Sign in again" }));
   expect(open).toHaveBeenCalledWith("/login?reauth=1&return_to=%2Freauthenticated", "trstctl-reauthenticate", "popup,width=520,height=720");
   window.dispatchEvent(new MessageEvent("message", { data: { type: REAUTH_MESSAGE }, origin: window.location.origin }));
-  expect(await within(dialog).findByText("You signed in again. Try again now.")).toBeInTheDocument();
-  await user.click(within(dialog).getByRole("button", { name: "Activate approved session" }));
+  // One sign-in is enough: the step that asked for it continues by itself.
   expect(await within(dialog).findByText("Session opened")).toBeInTheDocument();
   // The retry is the same activation under the same key.
   expect(apiMock.openPAMSession).toHaveBeenCalledTimes(2);

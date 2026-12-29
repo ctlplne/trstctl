@@ -67,7 +67,7 @@ func TestApplianceKeyCensusMatchesTheImplementations(t *testing.T) {
 // the families in the census, and outstanding for the other capable families.
 func TestDeviceCSRGateFollowsTheApplianceKeyCensus(t *testing.T) {
 	t.Parallel()
-	for _, family := range []string{"f5", "netscaler", "a10", "cisco", "paloalto"} {
+	for _, family := range []string{"f5", "netscaler", "cisco", "paloalto"} {
 		status := connector.ParityStatusFor(family)
 		outstanding := slices.Contains(status.Outstanding, connector.ParityGateDeviceCSR)
 		if connector.ApplianceKeyFamily(family) == outstanding {

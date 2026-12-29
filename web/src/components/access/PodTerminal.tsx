@@ -20,26 +20,36 @@ import { apiProblemMessage } from "@/lib/apiProblem";
 
 const plain = { autoComplete: "off", spellCheck: false } as const;
 
-type Listing = { state: "listing" } | { state: "listed"; pods: PAMSessionPods } | { state: "failed"; error: unknown };
+type Listing =
+  | { state: "listing"; namespace?: string }
+  | { state: "unlisted" | "manual" | "mismatch" }
+  | { state: "listed"; pods: PAMSessionPods }
+  | { state: "failed"; error: unknown };
 
 export function PodTerminal({ sessionID }: { sessionID: string }) {
+  // A new grant must never inherit a target or an open terminal from the previous grant.
+  return <SessionPodTerminal key={sessionID} sessionID={sessionID} />;
+}
+
+function SessionPodTerminal({ sessionID }: { sessionID: string }) {
   const { t } = useTranslation();
   const ids = { namespace: useId(), pod: useId(), container: useId(), hint: useId() };
   const [namespace, setNamespace] = useState("");
-  // asked is the namespace the list is asked for (none: the session
-  // provider's); each ask lists again.
-  const [asked, setAsked] = useState<{ namespace?: string; n: number }>({ n: 0 });
   const [listing, setListing] = useState<Listing>({ state: "listing" });
   const [pod, setPod] = useState("");
   const [container, setContainer] = useState("");
   const [open, setOpen] = useState<PodExec | null>(null);
 
   useEffect(() => {
+    if (listing.state !== "listing") return;
     let cancelled = false;
-    setListing({ state: "listing" });
-    api.listPAMSessionPods(sessionID, asked.namespace).then(
+    api.listPAMSessionPods(sessionID, listing.namespace).then(
       (pods) => {
         if (cancelled) return;
+        if (listing.namespace && listing.namespace !== pods.namespace) {
+          setListing({ state: "mismatch" });
+          return;
+        }
         setListing({ state: "listed", pods });
         setNamespace(pods.namespace);
         setPod(pods.pods[0]?.name ?? "");
@@ -52,7 +62,13 @@ export function PodTerminal({ sessionID }: { sessionID: string }) {
     return () => {
       cancelled = true;
     };
-  }, [sessionID, asked]);
+  }, [sessionID, listing]);
+
+  function resetTarget(next: Listing) {
+    setListing(next);
+    setPod("");
+    setContainer("");
+  }
 
   if (open) return <BrowserTerminal sessionID={sessionID} exec={open} onClose={() => setOpen(null)} />;
   const listed = listing.state === "listed" ? listing.pods : null;
@@ -60,6 +76,8 @@ export function PodTerminal({ sessionID }: { sessionID: string }) {
   const name = namespace.trim();
   const podName = pod.trim();
   const containerName = container.trim();
+  const manual = listing.state === "failed" || listing.state === "manual";
+  const canOpen = Boolean(name && podName && (manual || (listed?.namespace === name && chosen?.containers.includes(containerName))));
   return (
     <form
       aria-labelledby={`pam-pod-${sessionID}`}
@@ -67,7 +85,7 @@ export function PodTerminal({ sessionID }: { sessionID: string }) {
       className="grid gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        if (name && podName) setOpen({ namespace: name, pod: podName, ...(containerName ? { container: containerName } : {}) });
+        if (canOpen) setOpen({ namespace: name, pod: podName, ...(containerName ? { container: containerName } : {}) });
       }}
     >
       <h3 id={`pam-pod-${sessionID}`} className="text-sm font-semibold">
@@ -79,18 +97,36 @@ export function PodTerminal({ sessionID }: { sessionID: string }) {
       <div className="flex flex-wrap items-end gap-2">
         <label htmlFor={ids.namespace} className="grid gap-1 text-sm">
           {t("admin.access.pod.namespace")}
-          <Input id={ids.namespace} value={namespace} onChange={(event) => setNamespace(event.target.value)} {...plain} required />
+          <Input
+            id={ids.namespace}
+            value={namespace}
+            onChange={(event) => {
+              setNamespace(event.target.value);
+              resetTarget({ state: manual ? "manual" : "unlisted" });
+            }}
+            {...plain}
+            required
+          />
         </label>
         <Button
           type="button"
           size="sm"
           variant="outline"
           disabled={!name || listing.state === "listing"}
-          onClick={() => setAsked((previous) => ({ namespace: name, n: previous.n + 1 }))}
+          onClick={() => resetTarget({ state: "listing", namespace: name })}
         >
           {t("admin.access.pod.list")}
         </Button>
       </div>
+      {listing.state === "unlisted" || listing.state === "manual" || listing.state === "mismatch" ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          {listing.state === "mismatch"
+            ? t("admin.access.pod.mismatch")
+            : listing.state === "manual"
+              ? t("admin.access.pod.manual")
+              : t("admin.access.pod.relist")}
+        </p>
+      ) : null}
       {listing.state === "listing" ? (
         <p role="status" className="text-sm text-muted-foreground">
           {t("admin.access.pod.listing")}
@@ -138,7 +174,7 @@ export function PodTerminal({ sessionID }: { sessionID: string }) {
           {listed.truncated ? <p className="text-xs text-muted-foreground md:col-span-2">{t("admin.access.pod.truncated")}</p> : null}
         </div>
       ) : null}
-      {listing.state === "failed" ? (
+      {manual ? (
         <div className="grid gap-2 md:grid-cols-2">
           <label htmlFor={ids.pod} className="grid gap-1 text-sm">
             {t("admin.access.pod.name")}
@@ -151,7 +187,7 @@ export function PodTerminal({ sessionID }: { sessionID: string }) {
         </div>
       ) : null}
       <div>
-        <Button type="submit" size="sm" disabled={!name || !podName}>
+        <Button type="submit" size="sm" disabled={!canOpen}>
           {t("admin.access.openTerminal")}
         </Button>
       </div>

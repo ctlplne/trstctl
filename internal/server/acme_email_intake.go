@@ -14,6 +14,7 @@ import (
 	"trstctl.com/trstctl/internal/config"
 	"trstctl.com/trstctl/internal/crypto/mtls"
 	"trstctl.com/trstctl/internal/dkim"
+	"trstctl.com/trstctl/internal/netsec"
 	"trstctl.com/trstctl/internal/observ"
 	"trstctl.com/trstctl/internal/protocols/acme"
 	"trstctl.com/trstctl/internal/spf"
@@ -83,8 +84,8 @@ func newACMEEmailIntake(cfg config.ACMEEmail) *acmeEmailIntake {
 	}
 	return &acmeEmailIntake{
 		addr: addr, host: from[strings.LastIndexByte(from, '@')+1:], from: from,
-		verifier:      dkim.Verifier{Lookup: net.DefaultResolver.LookupTXT, Pinned: cfg.DKIMKeys},
-		spf:           spf.Checker{Resolver: net.DefaultResolver, Pinned: cfg.SPFRecords},
+		verifier:      dkim.Verifier{Lookup: netsec.ExactResolver{}.LookupTXT, Pinned: cfg.DKIMKeys},
+		spf:           spf.Checker{Resolver: netsec.ExactResolver{}, Pinned: cfg.SPFRecords},
 		requireSPF:    cfg.RequireSPF,
 		relayNetworks: relayNetworks,
 		limits:        newACMEIntakeSources(cfg.IntakeSessionsPerSource, cfg.IntakeRepliesPerMinute),

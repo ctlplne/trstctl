@@ -89,11 +89,11 @@ func (d *SecretDestination) Preflight(ctx context.Context) error {
 	case http.StatusOK:
 		return d.checkOwnership(body)
 	case http.StatusForbidden, http.StatusUnauthorized:
-		return permanent(fmt.Errorf("k8s: the agent may not read Secret %s/%s (status %d); grant it Secret rights in this namespace", d.namespace, d.name, status))
+		return secretAccessDenied("k8s: the agent may not read Secret %s/%s (status %d); grant it Secret rights in this namespace", d.namespace, d.name, status)
 	case http.StatusNotFound:
 		allowed, known := d.canCreate(ctx)
 		if known && !allowed {
-			return permanent(fmt.Errorf("k8s: the agent may not create Secrets in namespace %s", d.namespace))
+			return secretAccessDenied("k8s: the agent may not create Secrets in namespace %s", d.namespace)
 		}
 		return nil
 	default:
@@ -315,9 +315,44 @@ func (d *SecretDestination) Status(ctx context.Context) (int, error) {
 	return status, err
 }
 
+// Certificate reads the certificate that the Secret holds, with the API server's HTTP
+// status. The private key beside it is neither decoded nor kept.
+func (d *SecretDestination) Certificate(ctx context.Context) (status int, certPEM []byte, err error) {
+	if err := d.validateCoordinates(); err != nil {
+		return 0, nil, err
+	}
+	status, body, err := d.client.request(ctx, http.MethodGet, d.itemPath(), nil)
+	defer secret.Wipe(body)
+	if err != nil || status/100 != 2 {
+		return status, nil, err
+	}
+	var object struct {
+		Data struct {
+			Certificate []byte `json:"tls.crt"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &object); err != nil {
+		return status, nil, fmt.Errorf("k8s: read Secret %s/%s: not a Secret", d.namespace, d.name)
+	}
+	return status, object.Data.Certificate, nil
+}
+
 func (d *SecretDestination) validateCoordinates() error {
 	if !kubetrust.ValidNamespace(d.namespace) || !kubetrust.ValidObjectName(d.name) {
 		return fmt.Errorf("k8s: invalid Secret namespace or name %q/%q", d.namespace, d.name)
 	}
 	return nil
+}
+
+// ErrSecretAccessDenied marks a Secret the controller's RBAC does not let it
+// read or create (C-05).
+var ErrSecretAccessDenied = errors.New("k8s: the controller may not use this Secret")
+
+type secretAccessError struct{ msg string }
+
+func (e *secretAccessError) Error() string        { return e.msg }
+func (e *secretAccessError) Is(target error) bool { return target == ErrSecretAccessDenied }
+
+func secretAccessDenied(format string, args ...any) error {
+	return &secretAccessError{msg: fmt.Sprintf(format, args...)}
 }

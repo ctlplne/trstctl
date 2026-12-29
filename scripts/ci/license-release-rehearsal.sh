@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: BUSL-1.1
+#
+# Build the standalone archive and the control plane's Linux package the way a
+# release builds them, with a license key that exists only during this run, and
+# put their programs through every state of a license.
+#
+# Usage: scripts/ci/license-release-rehearsal.sh
+# Env:   TRSTCTL_NFPM   the pinned nfpm (scripts/release/install-nfpm.sh)
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$root"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+chmod 700 "$work"
+
+go run ./cmd/trstctl-license gen-key --private-key "$work/test.key" --public-key "$work/test.pub" >/dev/null
+LICENSE_KEYS_B64="$(base64 <"$work/test.pub" | tr -d '\n')"
+export LICENSE_KEYS_B64
+platform="$(go env GOHOSTOS)_$(go env GOHOSTARCH)"
+python3 scripts/release/standalone-bundle.py v0.0.0 "$platform" "$work/archive"
+TRSTCTL_PKG_ARCHES="$(go env GOHOSTARCH)" TRSTCTL_PKG_PRODUCTS=server \
+	scripts/release/os-packages.sh v0.0.0 "$work/packages"
+scripts/ci/license-rehearsal.py --test-key "$work/test.key" \
+	--archive "$work/archive/trstctl_0.0.0_${platform}.tar.gz" \
+	--package "$work/packages/trstctl_0.0.0_$(go env GOHOSTARCH).deb"

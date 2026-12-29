@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Package kmip implements the served KMIP operation model (S18.2, F66) and a
-// bounded TTLV decoder/encoder for enterprise key-management clients. Operations
+// bounded TTLV decoder/encoder for the key-management clients that organizations run. Operations
 // are gated by verified TLS client-certificate authentication, tenant-scoped
 // (AN-1), audited through the event log (AN-2), and mounted by the server package
 // behind the protocols bulkhead (AN-7).
@@ -142,7 +142,7 @@ type ManagedObjectView struct {
 // Server is the KMIP server.
 type Server struct {
 	tenantServiceCheck tenancy.ServiceCheck
-	// writable reports whether the licensed feature may still change state
+	// writable reports whether the listener may still change state
 	// (C0431). Nil means always writable.
 	writable func() bool
 	tenantID string
@@ -361,7 +361,7 @@ func (s *Server) auditDenied(ctx context.Context, owner, op, id, reason string) 
 // release the audit log cannot record is refused (N0039).
 func (s *Server) auditRelease(ctx context.Context, owner, eventType string, fields string) error {
 	if err := auditsink.Emit(ctx, s.audit, nil, eventType, s.tenantID, auditObject(owner, fields)); err != nil {
-		return errAuditUnavailable
+		return fmt.Errorf("%w: %w", errAuditUnavailable, err)
 	}
 	return nil
 }

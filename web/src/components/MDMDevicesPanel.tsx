@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ShowMore, useShowMore } from "@/components/ShowMore";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
@@ -8,6 +9,8 @@ import { optionalApiCall } from "@/lib/optionalApi";
 import { translateNow } from "@/i18n/I18nProvider";
 import { useCan } from "@/components/rbac";
 import { Input } from "@/components/ui/input";
+import { MDMCheckInDialog, MDMCheckInHistory, type CheckInTarget } from "@/components/MDMCheckInActions";
+import type { MDMCheckInApproval } from "@/lib/api-types.gen";
 
 function readMDMDevices(): Promise<MDMDeviceList> {
   return optionalApiCall<MDMDeviceList>("mdmDevices", { items: [], failed: 0, unobserved: 0, guidance: "" });
@@ -117,7 +120,14 @@ export function MDMDevicesPanel() {
   const schedules = useApiQuery(["mdm-poll-schedules"], readMDMPollSchedules);
   const agents = useApiQuery<Agent[]>(["mdm-network-relays"], () => api.agents());
   const [selected, setSelected] = useState<{ mdm: string; id: string } | null>(null);
+  const canCheckIn = useCan("certs:write");
+  const [checkingIn, setCheckingIn] = useState<CheckInTarget | null>(null);
+  // The approval each check-in waits on, kept until it is run or dropped.
+  const [asked, setAsked] = useState<Record<string, MDMCheckInApproval>>({});
+  const [checkInNotice, setCheckInNotice] = useState<string | null>(null);
+  const [checkInReloads, setCheckInReloads] = useState(0);
   const [reviewed, setReviewed] = useState<MDMPollScheduleInput | null>(null);
+  const [opened, setOpened] = useState<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
   const [saved, setSaved] = useState(false);
@@ -125,11 +135,13 @@ export function MDMDevicesPanel() {
     enabled: selected !== null,
   });
   const items = devices.data?.items ?? [];
+  const more = useShowMore(items, 25);
   const scheduleItems = schedules.data?.items ?? [];
   const networkRelays = (agents.data ?? []).filter((agent) => agent.status !== "offboarded" && agent.roles.includes("network"));
 
   function selectScheduleProvider(mdm: "intune" | "jamf", selectedSchedule?: MDMPollSchedule) {
     const schedule = selectedSchedule ?? scheduleItems.find((item) => item.mdm === mdm);
+    setOpened(schedule?.edit_revision);
     form.reset({
       mdm,
       base_url: schedule?.base_url ?? "",
@@ -168,6 +180,7 @@ export function MDMDevicesPanel() {
       renewal_window_days: Number(values.renewal_window_days),
       enabled: values.enabled,
       execution: "relay",
+      edit_revision: opened,
       ...(values.mdm === "intune" && values.entra_client_id
         ? { client_credentials: { directory_tenant_id: values.entra_directory_tenant_id, client_id: values.entra_client_id } }
         : {}),
@@ -470,11 +483,14 @@ export function MDMDevicesPanel() {
         <>
           <p className="text-sm">
             {translateNow("source.mdm.devices.counts.i5mdm00002", {
-              value1: String(items.length),
+              value1: String(devices.data?.total ?? items.length),
               value2: String(devices.data?.failed ?? 0),
               value3: String(devices.data?.unobserved ?? 0),
             })}
           </p>
+          {devices.data?.counts_complete === false ? (
+            <p className="text-sm text-risk-critical">{translateNow("mdm.devices.countsPartial", { value1: String(devices.data.total ?? items.length) })}</p>
+          ) : null}
           {(devices.data?.renewal_at_risk ?? 0) > 0 ? (
             <p className="text-sm text-risk-critical">
               {translateNow("source.mdm.devices.renewalrisk.i5mdm00004", {
@@ -483,8 +499,12 @@ export function MDMDevicesPanel() {
             </p>
           ) : null}
           <ul className="space-y-2 text-sm">
-            {items.slice(0, 25).map((item) => (
-              <li key={`${item.mdm}:${item.mdm_device_id}:${item.transaction_id ?? ""}`} className="border-b border-border pb-2 last:border-0">
+            {more.visible.map((item, index) => (
+              <li
+                key={`${item.mdm}:${item.mdm_device_id}:${item.transaction_id ?? ""}`}
+                {...more.itemProps(index)}
+                className="border-b border-border pb-2 last:border-0"
+              >
                 <span className="font-mono text-xs">{item.device_name || item.mdm_device_id}</span>{" "}
                 <span className="text-caption text-muted-foreground">
                   {item.install_state === "unknown" ? translateNow("source.mdm.devices.unobserved.i5mdm00003") : item.install_state}
@@ -498,6 +518,19 @@ export function MDMDevicesPanel() {
                 >
                   {translateNow("source.view.details.d1bf045bb5")}
                 </button>
+                {canCheckIn ? (
+                  <button
+                    type="button"
+                    className="mt-1 block text-caption text-brand-accent underline"
+                    aria-label={translateNow("mdm.checkIn.openLabel", { name: item.device_name || item.mdm_device_id })}
+                    onClick={() => {
+                      setCheckInNotice(null);
+                      setCheckingIn({ mdm: item.mdm, deviceId: item.mdm_device_id, deviceName: item.device_name || item.mdm_device_id });
+                    }}
+                  >
+                    {translateNow(asked[`${item.mdm}:${item.mdm_device_id}`] ? "mdm.checkIn.continue" : "mdm.checkIn.open")}
+                  </button>
+                ) : null}
                 {selected?.mdm === item.mdm && selected.id === item.mdm_device_id && trace.data ? (
                   <div className="mt-2 rounded-control border border-border p-2" role="status">
                     <p>{trace.data.trace.summary}</p>
@@ -519,8 +552,45 @@ export function MDMDevicesPanel() {
               </li>
             ))}
           </ul>
+          <ShowMore state={more} serverTotal={devices.data?.total} />
           <p className="text-caption text-muted-foreground">{devices.data?.guidance}</p>
+          {!canCheckIn ? <p className="text-caption text-muted-foreground">{translateNow("mdm.checkIn.needsPermission")}</p> : null}
+          {checkInNotice ? (
+            <p role="status" className="text-sm">
+              {checkInNotice}
+            </p>
+          ) : null}
+          {[...new Set(items.map((item) => item.mdm))].map((mdm) => (
+            <MDMCheckInHistory key={mdm} mdm={mdm} reloadToken={checkInReloads} />
+          ))}
         </>
+      ) : null}
+      {checkingIn ? (
+        <MDMCheckInDialog
+          key={`${checkingIn.mdm}:${checkingIn.deviceId}`}
+          target={checkingIn}
+          asked={asked[`${checkingIn.mdm}:${checkingIn.deviceId}`] ?? null}
+          onAsked={(approval) =>
+            setAsked((current) => {
+              const next = { ...current };
+              const key = `${checkingIn.mdm}:${checkingIn.deviceId}`;
+              if (approval) next[key] = approval;
+              else delete next[key];
+              return next;
+            })
+          }
+          onClose={() => setCheckingIn(null)}
+          onDone={(done) => {
+            setAsked((current) => {
+              const next = { ...current };
+              delete next[`${done.mdm}:${done.device_id}`];
+              return next;
+            });
+            setCheckingIn(null);
+            setCheckInNotice(translateNow("mdm.checkIn.queuedNotice", { name: done.device_name || done.device_id }));
+            setCheckInReloads((count) => count + 1);
+          }}
+        />
       ) : null}
     </section>
   );

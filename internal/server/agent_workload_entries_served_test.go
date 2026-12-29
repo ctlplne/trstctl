@@ -73,10 +73,10 @@ func TestServedHostAgentObtainsAConfiguredWorkloadSVIDB8D1(t *testing.T) {
 		t.Fatalf("a workload the entry does not select = %v, want PermissionDenied naming the node scoping", err)
 	}
 
-	// The readiness check the console shows counts the default entry and the
-	// two configured ones.
-	if q := servedSPIFFEQualificationA85(t, h.servedHarness); q.RegistrationEntryCount != 3 {
-		t.Fatalf("the readiness check counts %d registration entries, want 3", q.RegistrationEntryCount)
+	// The readiness check the console shows counts the two configured entries. The
+	// control plane's default one stands in only where there are none.
+	if q := servedSPIFFEQualificationA85(t, h.servedHarness); q.RegistrationEntryCount != 2 {
+		t.Fatalf("the readiness check counts %d registration entries, want 2", q.RegistrationEntryCount)
 	}
 
 	local, err := h.srv.protocols.spiffe.wl.FetchX509SVIDs(ctx, key.Public().DER, []string{"unix", observed})

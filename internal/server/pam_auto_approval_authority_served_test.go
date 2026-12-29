@@ -262,7 +262,9 @@ func TestServedAutoApprovalRuleApprovesAloneOnlyWhereTheDeploymentAllowsCR001(t 
 		t.Errorf("where the deployment lets a rule approve alone, another requester's request = %s %d/%d, want approved 1/1",
 			got.Status, got.ApprovalCount, got.RequiredApprovals)
 	}
-	if got := ask(approver, "the rule's author"); got.Status != "pending" || got.ApprovalCount != 0 || got.RequiredApprovals != 2 {
-		t.Errorf("the rule approved its own author's request: %s %d/%d, want pending 0/2", got.Status, got.ApprovalCount, got.RequiredApprovals)
+	// The rule never approves its own author's request: the author asks and one
+	// independent person approves (the two-person default).
+	if got := ask(approver, "the rule's author"); got.Status != "pending" || got.ApprovalCount != 0 || got.RequiredApprovals != 1 {
+		t.Errorf("the rule approved its own author's request: %s %d/%d, want pending 0/1", got.Status, got.ApprovalCount, got.RequiredApprovals)
 	}
 }

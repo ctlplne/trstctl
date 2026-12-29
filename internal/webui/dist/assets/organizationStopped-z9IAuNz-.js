@@ -1,0 +1,1 @@
+async function n(n){if(503!==n.status)return null;const t=await n.json().catch(()=>null);return"organization_stopped"===t?.code?t.detail??null:null}export{n as t};

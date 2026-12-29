@@ -7,6 +7,7 @@ import { Select } from "@/components/ui/select";
 import { useTranslation } from "@/i18n/I18nProvider";
 import { api, type OperationLedgerItem } from "@/lib/api";
 import { useApiQuery } from "@/lib/query";
+import { useLoadMore } from "@/lib/useLoadMore";
 import { OperationActionRunner } from "./OperationActionRunner";
 
 const stateCopy = {
@@ -63,7 +64,13 @@ export function OperationsLedgerPanel() {
     retry: false,
     live: { intervalMs: 15_000 },
   });
-  const items = result.data?.items ?? [];
+  const paged = useLoadMore(
+    result.data,
+    state,
+    (item) => item.id,
+    (cursor) => api.operationLedger({ limit: 50, state: state || undefined, cursor }),
+  );
+  const items = paged.items;
   return (
     <section aria-labelledby="operations-ledger-heading" className="ui-panel grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 p-comfortable">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -114,6 +121,12 @@ export function OperationsLedgerPanel() {
           ))}
         </ul>
       )}
+      {paged.error ? <ErrorState title={t("operations.ledger.failed")}>{paged.error}</ErrorState> : null}
+      {paged.more ? (
+        <Button variant="outline" disabled={paged.busy} onClick={() => void paged.loadMore()}>
+          {t("common.loadMore")}
+        </Button>
+      ) : null}
     </section>
   );
 }

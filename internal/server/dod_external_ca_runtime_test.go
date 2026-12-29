@@ -680,7 +680,7 @@ func dodExternalCAAPIToken(t *testing.T, st *store.Store) string {
 		t.Fatal(err)
 	}
 	if _, err := st.CreateAPIToken(context.Background(), store.APITokenRecord{
-		TenantID: dodExternalCATenant, TokenHash: hash, Subject: "dod-external-ca-issuer",
+		TenantID: dodExternalCATenant, TokenHash: hash, Subject: "dod-external-ca-issuer", MintedBy: "dod-external-ca-issuer",
 		Scopes: []string{string(authz.CertsIssue), string(authz.IssuersRead)},
 	}); err != nil {
 		secret.Wipe(raw)

@@ -122,6 +122,40 @@ func TestOwnershipSourceWritesDescribeTheirRequestBodies(t *testing.T) {
 	}
 }
 
+func TestOpenAPIMCPReadContract(t *testing.T) {
+	schemas := fetchSpec(t)["components"].(map[string]any)["schemas"].(map[string]any)
+	input := schemas["MCPToolCall"].(map[string]any)["properties"].(map[string]any)
+	for _, field := range []string{"path_params", "query"} {
+		object, _ := input[field].(map[string]any)
+		values, _ := object["additionalProperties"].(map[string]any)
+		if object["type"] != "object" || values["type"] != "string" {
+			t.Errorf("missing string map for %s", field)
+		}
+	}
+	output := schemas["MCPToolResult"].(map[string]any)["properties"].(map[string]any)
+	cursor, _ := output["next_cursor"].(map[string]any)
+	if cursor["type"] != "string" {
+		t.Error("missing MCP continuation cursor")
+	}
+	props := schemas["MCPFinding"].(map[string]any)["properties"].(map[string]any)
+	observed := props["observed_at"].(map[string]any)
+	choices, _ := observed["oneOf"].([]any)
+	if len(choices) != 2 || choices[0].(map[string]any)["format"] != "date-time" || choices[1].(map[string]any)["type"] != "null" {
+		t.Error("evidence without a timestamp must be valid")
+	}
+}
+
+func TestOpenAPILifecycleRenewalSources(t *testing.T) {
+	schemas := fetchSpec(t)["components"].(map[string]any)["schemas"].(map[string]any)
+	item := schemas["LifecycleAutomationItem"].(map[string]any)["properties"].(map[string]any)
+	enum := item["renewal_source"].(map[string]any)["enum"].([]any)
+	for _, source := range []string{"ari", "fixed_deadline", "not_due", "in_flight", "target_conflict", "unverified_delivery", "paused_by_operator_rollback"} {
+		if !slices.Contains(enum, any(source)) {
+			t.Errorf("the served lifecycle plan can return %q but the API lists only %v", source, enum)
+		}
+	}
+}
+
 func TestOpenAPIExactCertificateRevocationExplainsBoundedSelection(t *testing.T) {
 	doc := fetchSpec(t)
 	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
@@ -495,10 +529,47 @@ func TestOpenAPISpecCoversImmutableApprovalQueueContract(t *testing.T) {
 	assertSchemaProperty(t, schemas, "EphemeralApproval", "id", "string", "uuid")
 }
 
+func TestOpenAPIRequiredPathParameters(t *testing.T) {
+	paths := fetchSpec(t)["paths"].(map[string]any)
+	placeholder := regexp.MustCompile("[{]([^{}]+)[}]")
+	for path, raw := range paths {
+		item := raw.(map[string]any)
+		for method, entry := range item {
+			op, ok := entry.(map[string]any)
+			if !ok || op["operationId"] == nil {
+				continue
+			}
+			declared := make(map[string]bool)
+			for _, source := range []map[string]any{item, op} {
+				params, _ := source["parameters"].([]any)
+				for _, value := range params {
+					p := value.(map[string]any)
+					if p["in"] == "path" {
+						declared[p["name"].(string)] = p["required"] == true
+					}
+				}
+			}
+			for _, match := range placeholder.FindAllStringSubmatch(path, -1) {
+				if !declared[match[1]] {
+					t.Errorf("%s %s missing required path parameter %q", method, path, match[1])
+				}
+				delete(declared, match[1])
+			}
+			for name := range declared {
+				t.Errorf("%s %s declares unused path parameter %q", method, path, name)
+			}
+		}
+	}
+}
+
 func TestOpenAPIPathParameterSchemas(t *testing.T) {
 	doc := fetchSpec(t)
 
 	assertPathParamSchema(t, doc, "get", "/api/v1/owners/{id}", "id", "string", "uuid")
+	assertPathParamSchema(t, doc, "get", "/api/v1/discovery/sources/{id}/preflight", "id", "string", "uuid")
+	assertPathParamSchema(t, doc, "get", "/api/v1/cloud-entitlements/changes/{id}", "id", "string", "uuid")
+	assertPathParamSchema(t, doc, "post", "/api/v1/cloud-entitlements/changes/{id}/execute", "id", "string", "uuid")
+	assertPathParamSchema(t, doc, "delete", "/api/v1/integrations/slack/links/{slack_user_id}", "slack_user_id", "string", "")
 	assertPathParamSchema(t, doc, "get", "/api/v1/profiles/{name}/versions/{version}", "name", "string", "")
 	assertPathParamSchema(t, doc, "get", "/api/v1/profiles/{name}/versions/{version}", "version", "integer", "")
 	assertPathParamSchema(t, doc, "get", "/api/v1/graph/reachable/{id}", "id", "string", "")

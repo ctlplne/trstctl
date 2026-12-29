@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { bootstrapApi } from "@/lib/bootstrapApi";
+import { AppQueryProvider } from "@/lib/query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
+import { RbacProvider } from "@/components/rbac";
 import { CapabilityNavStatus, CapabilityRouteNotice } from "@/components/CapabilityTruth";
 import { IntlProvider } from "@/i18n/I18nProvider";
-import { CapabilityFixtureProvider } from "@/lib/capabilities";
+import { CapabilityFixtureProvider, CapabilityProvider, useRuntimeOperationExecution } from "@/lib/capabilities";
 import type { CapabilityView, CapabilityViewItem } from "@/lib/api-types.gen";
 import { featureIdsForPath } from "@/lib/navigation";
 
@@ -81,6 +84,64 @@ function renderNotice(view: CapabilityView | null, options?: { error?: boolean; 
 }
 
 describe("capability truth UI", () => {
+  it("does not greet a role without capability access on Home", () => {
+    const reader = vi.spyOn(bootstrapApi, "capabilities").mockResolvedValue(runtime);
+    try {
+      render(
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <MemoryRouter initialEntries={["/"]}>
+            <AppQueryProvider>
+              <RbacProvider permissions={["identities:read"]}>
+                <CapabilityProvider>
+                  <CapabilityRouteNotice />
+                </CapabilityProvider>
+              </RbacProvider>
+            </AppQueryProvider>
+          </MemoryRouter>
+        </IntlProvider>,
+      );
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      reader.mockRestore();
+    }
+  });
+
+  it("explains a restricted catalog without fetching it or allowing unchecked operations", () => {
+    function Probe() {
+      const operation = useRuntimeOperationExecution("executeIncident");
+      return (
+        <button disabled={!operation.enforced || !operation.runnable} data-enforced={operation.enforced}>
+          Run
+        </button>
+      );
+    }
+    const reader = vi.spyOn(bootstrapApi, "capabilities").mockResolvedValue(runtime);
+    try {
+      render(
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <MemoryRouter initialEntries={["/incidents"]}>
+            <AppQueryProvider>
+              <RbacProvider permissions={["identities:read"]}>
+                <CapabilityProvider>
+                  <CapabilityRouteNotice />
+                  <Probe />
+                </CapabilityProvider>
+              </RbacProvider>
+            </AppQueryProvider>
+          </MemoryRouter>
+        </IntlProvider>,
+      );
+      expect(reader).not.toHaveBeenCalled();
+      expect(screen.getByRole("status")).toHaveTextContent("capabilities:read");
+      expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+      const button = screen.getByRole("button", { name: "Run" });
+      expect(button).toHaveAttribute("data-enforced", "true");
+      expect(button).toBeDisabled();
+    } finally {
+      reader.mockRestore();
+    }
+  });
+
   it("keeps unavailable federation on System health without blocking license inspection", async () => {
     const federation: CapabilityView = {
       ...runtime,
@@ -100,15 +161,15 @@ describe("capability truth UI", () => {
     expect(nav.container.querySelector("[data-capability-nav-state]")).toBeNull();
     nav.unmount();
     renderNotice(federation, { path: "/admin/system" });
-    await userEvent.setup().click(screen.getByText(/Review .* limitation/));
+    await userEvent.setup().click(screen.getByText(/need a setting or a permission/));
     expect(screen.getByText("Cross-cluster / multi-region federation · Unavailable")).toBeInTheDocument();
   });
 
   it("shows exact runtime limits without blocking the ready part of a route", async () => {
     const user = userEvent.setup();
     renderNotice(runtime);
-    expect(screen.getByRole("heading", { name: "2 of 3 capabilities on this page have ready actions" })).toBeInTheDocument();
-    await user.click(screen.getByText("Review 2 limitation(s)"));
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+    await user.click(screen.getByText("Some actions here need a setting or a permission (2)"));
     expect(screen.getByText("No response connector is configured.")).toBeInTheDocument();
     expect(screen.getByText("Fleet orchestration is not configured.")).toBeInTheDocument();
   });
@@ -136,11 +197,35 @@ describe("capability truth UI", () => {
     };
 
     renderNotice(developerAccess, { path: "/secrets/developer" });
-    expect(screen.getByRole("heading", { name: "1 of 1 capabilities on this page have ready actions" })).toBeInTheDocument();
-    expect(screen.getByText(/Use the ready actions now/i)).toBeInTheDocument();
     expect(screen.queryByText(/0 of 1 capabilities/i)).not.toBeInTheDocument();
-    await user.click(screen.getByText("Review 1 limitation(s)"));
+    await user.click(screen.getByText("Some actions here need a setting or a permission (1)"));
     expect(screen.getByText("Atomic bulk import is not implemented.")).toBeInTheDocument();
+  });
+
+  it("marks a menu entry only when nothing behind it can be used", () => {
+    const mark = (view: CapabilityView, path: string) => {
+      const nav = render(
+        <IntlProvider initialLocale="en-US" initialTimeZone="UTC">
+          <CapabilityFixtureProvider view={view}>
+            <CapabilityNavStatus featureIds={featureIdsForPath(path)} />
+          </CapabilityFixtureProvider>
+        </IntlProvider>,
+      );
+      const text = nav.container.textContent;
+      nav.unmount();
+      return text;
+    };
+    // Two of its three features have something that is not set up, and the page works.
+    expect(mark(runtime, "/incidents")).toBe("");
+    const nothing = { allowed: [], scoped: [], denied: ["listIncidents"], unavailable: [] };
+    const blocked = runtime.items.map((row) => ({ ...row, runtime_state: "available" as const, authorization_state: "none" as const, actions: nothing }));
+    expect(mark({ ...runtime, items: blocked }, "/incidents")).toBe("Permission needed");
+    expect(
+      mark(
+        { ...runtime, items: runtime.items.map((row) => ({ ...row, runtime_state: "unavailable" as const, actions: { ...nothing, denied: [] } })) },
+        "/incidents",
+      ),
+    ).toBe("Unavailable");
   });
 
   it("does not expose a raw read error while explaining the fail-closed boundary", () => {

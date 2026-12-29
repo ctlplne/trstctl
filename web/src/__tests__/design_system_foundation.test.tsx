@@ -12,6 +12,7 @@ import { DataGridToolbar } from "@/components/DataGridToolbar";
 import { DetailDrawer } from "@/components/DetailDrawer";
 import { StatusBadge } from "@/components/StatusBadge";
 import { describeStatus, expiryBandForDate, expiryBands, riskBand, validityBandForDates } from "@/lib/statusVocab";
+import { sourceFolders } from "@/test/consoleSources";
 
 const webRoot = process.cwd();
 const css = readFileSync(path.join(webRoot, "src/index.css"), "utf8");
@@ -196,6 +197,7 @@ describe("Clarity/Console design-system foundation", () => {
     // could see it because this suite guarded tokens, not classes. Any ui-*
     // class a component wears must have a rule in index.css.
     const referenced = new Set<string>();
+    const statusColors = new Set<string>();
     const walk = (dir: string) => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         if (entry.isDirectory()) {
@@ -204,12 +206,15 @@ describe("Clarity/Console design-system foundation", () => {
         }
         if (!/\.(ts|tsx)$/.test(entry.name)) continue;
         const source = readFileSync(path.join(dir, entry.name), "utf8");
+        for (const match of source.matchAll(/\b(?:text|bg|border|ring|fill|stroke)-(status-[a-z][a-z0-9-]*)/g)) {
+          statusColors.add(match[1]);
+        }
         for (const match of source.matchAll(/\bui-[a-z][a-z0-9-]*/g)) {
           referenced.add(match[0]);
         }
       }
     };
-    walk(path.join(webRoot, "src"));
+    sourceFolders().forEach(walk);
     // A rule is a class selector or, since Tailwind CSS 4, an @utility definition.
     const defined = new Set([...css.matchAll(/(?:\.|@utility\s+)(ui-[a-z][a-z0-9-]*)/g)].map((m) => m[1]));
     const missing = [...referenced].filter((name) => !defined.has(name)).sort();
@@ -233,8 +238,19 @@ describe("Clarity/Console design-system foundation", () => {
         if (phantomColor.test(source)) phantoms.push(path.join(dir, entry.name).slice(webRoot.length + 1));
       }
     };
-    walkPhantom(path.join(webRoot, "src"));
+    sourceFolders().forEach(walkPhantom);
     expect(phantoms).toEqual([]);
+
+    // A missing Tailwind color silently inherits ordinary body text. Check
+    // against the actual theme, including utilities with opacity modifiers.
+    const theme = tailwindTheme.slice(0, tailwindTheme.indexOf("}"));
+    const registered = new Set([...theme.matchAll(/--color-(status-[a-z0-9-]+):/g)].map((m) => m[1]));
+    expect(statusColors.has("status-danger")).toBe(true);
+    expect(statusColors.has("status-critical")).toBe(true);
+    expect([...statusColors].filter((name) => !registered.has(name)).sort()).toEqual([]);
+    for (const name of ["status-danger", "status-critical"]) {
+      expect(theme).toContain(`--color-${name}: hsl(var(--risk-critical));`);
+    }
   });
 
   it("ratchets raw form controls in pages toward the rule-14 primitives (R-02)", () => {
@@ -244,7 +260,7 @@ describe("Clarity/Console design-system foundation", () => {
     // useResource. This budget only goes DOWN. If this fails with a HIGHER
     // count, a new raw control was added: use the primitives. If it fails
     // with a LOWER count, you migrated some — lower the budget in this change.
-    const budget = { input: 239, select: 62, textarea: 66 };
+    const budget = { input: 224, select: 62, textarea: 66 };
     const counts = { input: 0, select: 0, textarea: 0 };
     const walkPages = (dir: string) => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -259,7 +275,7 @@ describe("Clarity/Console design-system foundation", () => {
         counts.textarea += (source.match(/<textarea\b/g) ?? []).length;
       }
     };
-    walkPages(path.join(webRoot, "src/pages"));
+    sourceFolders("pages").forEach(walkPages);
     for (const kind of ["input", "select", "textarea"] as const) {
       expect(counts[kind], `raw <${kind}> count in src/pages`).toBeLessThanOrEqual(budget[kind]);
     }
@@ -289,7 +305,7 @@ describe("Clarity/Console design-system foundation", () => {
         }
       }
     };
-    walkAll(path.join(webRoot, "src"));
+    sourceFolders().forEach(walkAll);
     expect(offenders).toEqual([]);
   });
 
@@ -342,6 +358,7 @@ describe("Clarity/Console design-system foundation", () => {
       const success = requireToken(tokens, "status-success");
       expect(contrastRatio(success, card), `${themeName} success text on card`).toBeGreaterThanOrEqual(4.5);
       const critical = requireToken(tokens, "risk-critical");
+      expect(contrastRatio(critical, requireToken(tokens, "background")), `${themeName} critical text on page`).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(critical, card), `${themeName} critical text on card`).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatioOnTint(critical, card, 0.1), `${themeName} critical text on 10% critical tint`).toBeGreaterThanOrEqual(4.5);
     }
@@ -392,6 +409,9 @@ describe("Clarity/Console design-system foundation", () => {
     expect(validityBandForDates(new Date(Date.now() + 120 * day).toISOString(), new Date(Date.now() + 180 * day).toISOString())).toBe("pending");
     expect(validityBandForDates(new Date(Date.now() - day).toISOString(), new Date(Date.now() + 180 * day).toISOString())).toBe("healthy");
     expect(validityBandForDates(undefined, new Date(Date.now() - day).toISOString())).toBe("expired");
+    expect(expiryBandForDate(new Date(Date.now() - 1_000).toISOString())).toBe("expired");
+    expect(describeStatus("certificate", "not_yet_valid")).toMatchObject({ label: "Not yet valid" });
+    expect(describeStatus("certificate", "expired")).toMatchObject({ label: "Expired", tone: "critical" });
     expect(expiryBands.pending.label).toBe("Not yet valid");
 
     const results = await axe(container);

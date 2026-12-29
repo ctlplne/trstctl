@@ -74,22 +74,37 @@ const (
 // revocationService answers served OCSP queries and generates/serves CRLs for the
 // served issuing CA's leaves, signing through the signer (AN-4).
 type revocationService struct {
-	store           revocationStore
-	managedStatus   statusReader
+	store         revocationStore
+	managedStatus statusReader
+	// tenants, when set, names whose lists the scheduler keeps fresh.
+	tenants         func(context.Context) ([]string, error)
 	managedParentID string
 	log             *events.Log
 	proj            *projections.Projector
 	caID            string
 	caSigner        crypto.DigestSigner // the CA key in the signer (a *signing.RemoteSigner)
 	caCertDER       []byte
-	ocspSigner      crypto.DigestSigner // delegated responder key in the signer
-	ocspCache       *ocspResponseCache
-	ocspMetrics     *observ.OCSPMetrics
-	now             func() time.Time
+	// issuerPaths serves the platform CA's certificates by exact fingerprint, when the
+	// deployment publishes them: the current one and those that earlier leaves name.
+	issuerPaths map[string][]byte
+	ocspSigner  crypto.DigestSigner // delegated responder key in the signer
+	ocspCache   *ocspResponseCache
+	ocspMetrics *observ.OCSPMetrics
+	now         func() time.Time
 	// fullCRLURLs returns this tenant/authority's signed full-CRL scopes.
 	// Where leaves have a tenant CDP, its URL is included. Without one, a
 	// tenant-specific URN prevents this partial list looking issuer-wide.
 	fullCRLURLs func(tenantID string) []string
+	// rootFullList leaves the scope off the complete list of a root. A root certificate names
+	// no distribution point, and OpenSSL 3 refuses a scoped list for it when it checks every
+	// list of a chain. Parts and deltas keep their scope.
+	rootFullList bool
+	// wholeFullList says whether the complete list of the installation's own CA covers
+	// everything it ever signed, which is so while one organization uses it. Such a list of a
+	// root carries no scope either: LibreSSL, and with it the curl of macOS, checks the root
+	// too and refuses a scoped list for it. A list that covers one of several organizations
+	// keeps its scope.
+	wholeFullList func() bool
 
 	// catchUpMu/lastCatchUp debounce the projection catch-up on the OCSP serving
 	// path. See catchUp.
@@ -322,13 +337,23 @@ func (s *revocationService) observeOCSPNonce(result string) {
 }
 
 func (s *revocationService) activeOCSPResponder(ctx context.Context, tenantID string) (store.OCSPResponder, error) {
-	if err := s.catchUp(ctx); err != nil {
-		return store.OCSPResponder{}, err
-	}
 	var active store.OCSPResponder
 	refresh := func(ctx context.Context) error {
 		now := s.now().UTC()
 		current, found, err := s.store.ActiveOCSPResponder(ctx, tenantID, s.caID)
+		if err != nil {
+			return err
+		}
+		if found && s.ocspResponderCurrent(current, now) {
+			active = current
+			return nil
+		}
+		// A rotation can be in the log and not yet in the table. Apply it
+		// before deciding that a new responder is needed.
+		if err := s.applyUnprojectedResponder(ctx, tenantID); err != nil {
+			return err
+		}
+		current, found, err = s.store.ActiveOCSPResponder(ctx, tenantID, s.caID)
 		if err != nil {
 			return err
 		}
@@ -351,6 +376,18 @@ func (s *revocationService) activeOCSPResponder(ctx context.Context, tenantID st
 		return store.OCSPResponder{}, err
 	}
 	return active, nil
+}
+
+// applyUnprojectedResponder projects the tenant's responder rotations above the
+// projection checkpoint. It is what a catch-up would do for this decision,
+// without reading anybody's history: provisioning runs while a certificate or
+// an OCSP client waits.
+func (s *revocationService) applyUnprojectedResponder(ctx context.Context, tenantID string) error {
+	st, ok := s.store.(*store.Store)
+	if !ok || st == nil || s.log == nil || s.proj == nil {
+		return nil
+	}
+	return s.proj.ApplyUnprojected(ctx, s.log, tenantID, projections.EventOCSPResponderRotated)
 }
 
 func (s *revocationService) ocspResponderCurrent(active store.OCSPResponder, now time.Time) bool {
@@ -391,6 +428,9 @@ func (s *revocationService) rotateOCSPResponder(ctx context.Context, tenantID, p
 // listing all of that tenant's revoked serials under the issuing CA. The signature
 // is produced by the signer (AN-4); the publication emits a ca.crl.published event
 // (AN-2). Tenant-scoped under RLS (AN-1).
+// crlUntilKey carries the next update of a last revocation list into its generation.
+type crlUntilKey struct{}
+
 func (s *revocationService) generateCRL(ctx context.Context, tenantID string) ([]byte, error) {
 	if err := s.catchUp(ctx); err != nil {
 		return nil, err
@@ -469,12 +509,16 @@ func (s *revocationService) generateCRLLocked(ctx context.Context, tenantID stri
 	}
 	now := s.now()
 	nextUpdate := now.Add(crlValidity)
+	if until, ok := ctx.Value(crlUntilKey{}).(time.Time); ok && until.After(nextUpdate) {
+		nextUpdate = until
+	}
 	var fullURLs []string
 	if s.fullCRLURLs != nil {
 		fullURLs = s.fullCRLURLs(tenantID)
 	}
+	completeScope, _ := s.completeListScope(tenantID)
 	der, err := crypto.CreateCRLWithOptions(s.caCertDER, s.caSigner, entries, number, now, nextUpdate,
-		crypto.CRLOptions{IssuingDistributionPointURLs: fullURLs})
+		crypto.CRLOptions{IssuingDistributionPointURLs: completeScope})
 	if err != nil {
 		return nil, err
 	}
@@ -621,36 +665,60 @@ func crlDeltaEntries(entries []crypto.RevokedSerial, previous store.CRL, issuerD
 }
 
 func (s *revocationService) ensureCRL(ctx context.Context, tenantID string) error {
-	if s.ocspSigner != nil {
-		// Issuance only needs a usable delegated responder. The public key,
-		// issuer and rotation window are checked against this tenant's row.
-		// A missing or unusable row still goes through recovery and the
-		// locked recheck before any responder is minted.
-		current, found, err := s.store.ActiveOCSPResponder(ctx, tenantID, s.caID)
-		if err != nil {
-			return err
-		}
-		if !found || !s.ocspResponderCurrent(current, s.now()) {
-			if _, err := s.activeOCSPResponder(ctx, tenantID); err != nil {
-				return err
-			}
-		}
+	now := s.now()
+	if st, ok := s.store.(*store.Store); ok {
+		ctx = st.WithUpcomingReads(ctx, tenantID, store.ActiveOCSPResponderRead(tenantID, s.caID),
+			store.CRLDueForRegenerationRead(tenantID, s.caID, now, crlRefreshLead), store.LatestCRLRead(tenantID, s.caID))
 	}
-	due, err := s.store.CRLDueForRegeneration(ctx, tenantID, s.caID, s.now(), crlRefreshLead)
+	if err := s.ensureOCSPResponder(ctx, tenantID); err != nil {
+		return err
+	}
+	return s.publishDueCRLAt(ctx, tenantID, now)
+}
+
+// ensureOCSPResponder makes sure that a usable delegated responder exists. Every issued
+// certificate asks for it, so a current one costs a read: its public key, issuer and
+// rotation window are checked against this tenant's row. A missing or unusable row goes
+// through recovery, which first brings the whole read model up to date, and through the
+// locked recheck before any responder is minted.
+func (s *revocationService) ensureOCSPResponder(ctx context.Context, tenantID string) error {
+	if s.ocspSigner == nil {
+		return nil
+	}
+	current, found, err := s.store.ActiveOCSPResponder(ctx, tenantID, s.caID)
 	if err != nil {
 		return err
 	}
-	if !due {
-		due, err = s.scopeRefreshDue(ctx, tenantID)
-		if err != nil {
-			return err
-		}
-	}
-	if !due {
+	if found && s.ocspResponderCurrent(current, s.now()) {
 		return nil
+	}
+	_, err = s.activeOCSPResponder(ctx, tenantID)
+	return err
+}
+
+// publishDueCRL signs and publishes the tenant's list when the published one is missing,
+// is about to expire, or lacks a revocation. Each publication signs the whole list, once
+// more in shards, and the event log keeps all of it for good, so an issuance must not
+// cost one, nor each of many revocations that a single list already carries.
+func (s *revocationService) publishDueCRL(ctx context.Context, tenantID string) error {
+	return s.publishDueCRLAt(ctx, tenantID, s.now())
+}
+
+func (s *revocationService) publishDueCRLAt(ctx context.Context, tenantID string, now time.Time) error {
+	due, err := s.crlDue(ctx, tenantID, now)
+	if err != nil || !due {
+		return err
 	}
 	_, err = s.generateCRLFromCurrentProjection(ctx, tenantID)
 	return err
+}
+
+func (s *revocationService) crlDue(ctx context.Context, tenantID string, now time.Time) (bool, error) {
+	due, err := s.store.CRLDueForRegeneration(ctx, tenantID, s.caID, now, crlRefreshLead)
+	if err != nil || due {
+		return due, err
+	}
+	return s.scopeRefreshDue(ctx, tenantID)
 }
 
 // servedCRL returns the latest published CRL for the tenant (DER). It is a public
@@ -773,27 +841,43 @@ func (s *revocationService) requireFreshFullCRL(ctx context.Context, tenantID st
 	return nil
 }
 
-func (s *revocationService) fullCRLScopeMatches(tenantID string, der []byte) bool {
+// completeListScope is the scope that the tenant's complete list carries, and whether this
+// authority has a rule about it at all.
+func (s *revocationService) completeListScope(tenantID string) ([]string, bool) {
 	if s.fullCRLURLs == nil {
-		return true
+		return nil, false
 	}
-	want := s.fullCRLURLs(tenantID)
-	if len(want) == 0 {
-		return true
+	urls := s.fullCRLURLs(tenantID)
+	if len(urls) == 0 {
+		return nil, false
 	}
+	if s.rootFullList || (s.wholeFullList != nil && s.wholeFullList()) {
+		return nil, true
+	}
+	return urls, true
+}
+
+func (s *revocationService) fullCRLScopeMatches(tenantID string, der []byte) bool {
+	want, ruled := s.completeListScope(tenantID)
+	return !ruled || s.fullCRLCarries(der, want)
+}
+
+// fullCRLCarries says whether der is a complete list with the scope want.
+func (s *revocationService) fullCRLCarries(der []byte, want []string) bool {
 	info, err := crypto.ParseCRL(der, s.caCertDER)
 	return err == nil && !info.HasDeltaCRLIndicator && slices.Equal(info.IssuingDistributionPointURLs, want)
 }
 
 func (s *revocationService) scopeRefreshDue(ctx context.Context, tenantID string) (bool, error) {
-	if s.fullCRLURLs == nil || len(s.fullCRLURLs(tenantID)) == 0 {
+	want, ruled := s.completeListScope(tenantID)
+	if !ruled {
 		return false, nil
 	}
 	latest, found, err := s.store.LatestCRL(ctx, tenantID, s.caID)
 	if err != nil {
 		return false, err
 	}
-	return !found || !s.fullCRLScopeMatches(tenantID, latest.DER), nil
+	return !found || !s.fullCRLCarries(latest.DER, want), nil
 }
 
 type crlManifestResponse struct {
@@ -889,7 +973,11 @@ func crlIfNoneMatch(header, etag string) bool {
 // regenerates CRLs that are missing or near expiry. It returns the number of
 // CRLs regenerated.
 func (s *revocationService) regenerateDue(ctx context.Context) (int, error) {
-	tenants, err := s.store.TenantsWithIssuedCerts(ctx, s.caID)
+	list := s.tenants
+	if list == nil {
+		list = func(ctx context.Context) ([]string, error) { return s.store.TenantsWithIssuedCerts(ctx, s.caID) }
+	}
+	tenants, err := list(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -900,7 +988,7 @@ func (s *revocationService) regenerateDue(ctx context.Context) (int, error) {
 		if err := ctx.Err(); err != nil {
 			return count, errors.Join(append(failures, err)...)
 		}
-		if _, err := s.activeOCSPResponder(ctx, tenantID); err != nil {
+		if err := s.ensureOCSPResponder(ctx, tenantID); err != nil {
 			failures = append(failures, fmt.Errorf("tenant %s responder: %w", tenantID, err))
 			continue
 		}
@@ -1231,6 +1319,18 @@ func (s *revocationService) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /crl/{tenant}/shards/{shard}", s.crlShardHandler())
 	mux.HandleFunc("GET /crl/{tenant}/delta/{base}", s.crlDeltaHandler())
 	mux.HandleFunc("GET /crl/{tenant}", s.crlHandler())
+	for path, der := range s.issuerPaths {
+		mux.HandleFunc("GET "+path, serveIssuerCertificate(der))
+	}
+}
+
+func serveIssuerCertificate(der []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/pkix-cert")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
+		_, _ = w.Write(der)
+	}
 }
 
 // runScheduler keeps tenant CRLs and delegated OCSP responders fresh until ctx

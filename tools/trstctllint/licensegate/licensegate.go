@@ -46,6 +46,7 @@ var allowedPaths = map[string]string{
 	"internal/api/capabilities.go":       "display only: the capabilities report states what the license entitles",
 	"internal/api/enterprise_support.go": "display only: reports the support entitlement; enforcement is at the attach seam",
 	"internal/api/managed_offering.go":   "display only: reports the managed-offering posture; enforcement is at the attach seam",
+	"internal/api/paid_addresses.go":     "display only: names the license that an address needs which nothing answers here; the routes are mounted at the attach seam",
 	"internal/api/api.go":                "requireWritableCommercialLicense: makes licensed (ee) routes read-only after expiry; core routes are outside it",
 	"internal/server/run.go":             "startup log line reporting the license tier and state; gates nothing",
 	"internal/editionledger/":            "display and evidence: records the edition posture for the ledger and gates nothing",

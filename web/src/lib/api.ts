@@ -12,6 +12,7 @@ import { lifecycleCommandKey } from "@/lib/lifecycleCommand";
 // `npm run gen:api`; `npm run build` runs `gen:api --check` first and fails on drift.
 import { bootstrapApi, type BootstrapApi } from "./bootstrapApi";
 import { createPreviewAwareApi, mutate, mutateForAuthenticatedBrowserTenant, newIdempotencyKey, req } from "./apiTransport";
+import { reqReceived } from "./receivedText";
 export {
   ApiError,
   ReauthenticationRequiredError,
@@ -31,19 +32,22 @@ import * as changeSets from "./changeSetsApi";
 import * as agentAccess from "./agentAccessApi";
 import * as decoy from "./decoyApi";
 import * as slack from "./slackApi";
-import * as brandApi from "./brandApi";
 import * as secretProjects from "./secretProjectsApi";
 import * as scopedSyncs from "./scopedSyncsApi";
+import * as cloud from "./cloudApi";
 import * as secretMigrations from "./secretMigrationsApi";
 import * as agentIdentity from "./agentIdentityApi";
 import * as accessReview from "./accessReviewApi";
 import * as endpointRecovery from "./endpointRecoveryApi";
+import * as installationChecks from "./installationCheckApi";
 import * as verificationAddress from "./verificationSuggestionsApi";
 import * as certificateImports from "./certificateImportsApi";
 import * as certificateBytes from "./certificateBytesApi";
 import { downloadAuditExport as downloadAuditExportImpl, downloadSameOriginFile } from "./auditExport";
 import { auditQueryParams, auditReadSignal } from "./auditQuery";
 import type {
+  FirstIssuanceRetry,
+  FirstIssuanceRetryRequest,
   CapabilityView,
   CryptoReadiness,
   CryptoReadinessExport,
@@ -71,9 +75,14 @@ import type {
   TicketIntakeScheduleList,
   TicketIntakeInput,
   AgentUpgradeCampaign,
+  AgentUpgradeCampaignInput,
+  AgentRingAutoAssignment,
+  AgentRingAutoAssignInput,
+  AgentRingInput,
   OwnershipConflictList,
   OwnershipImportResult,
   DRPosture,
+  RestoreNotice,
   UpgradePreflight,
   SecretRotationScheduleRun,
   MDMSCEPPolicyRequest,
@@ -101,6 +110,7 @@ import type {
   OperationsDashboard,
   IdentityRevocationReport,
   IssuerCapabilityMatrix,
+  RevocationNotices,
   ACMEDNS01Preflight,
   ACMEDNS01PreflightRequest,
   ACMEDNS01QualificationPreview,
@@ -137,6 +147,8 @@ import type {
   AgentList as GenAgentList,
   AgentCertRevocation,
   AgentCertRevocationRequest,
+  AgentJobEndRequest,
+  AgentJobEndResponse,
   AgentOffboardRequest,
   AgentOffboardResponse,
   AgentRoleGrantRequest,
@@ -147,6 +159,8 @@ import type {
   APITokenCreateRequest,
   APITokenCreateResponse,
   APITokenList,
+  OwnAPIKeyRequest,
+  PersonalKeySetting,
   Approval as GenApproval,
   ApprovalDecision as GenApprovalDecision,
   ApprovalRequestList as GenApprovalRequestList,
@@ -218,10 +232,12 @@ import type {
   CAIssuedLeaf,
   CAIssueIntermediateRequest,
   CAIssueLeafRequest,
+  CALeafEvaluation,
   CAOfflineRootRekey,
   CAOfflineRootRekeyRequest,
   CAOfflineCrossSignImportRequest,
   CAKeyCeremony,
+  CASignedIntermediateList,
   CAUpstreamStandingApproval,
   CAUpstreamStandingApprovalGrantRequest,
   CBOMAsset as GenCBOMAsset,
@@ -262,6 +278,8 @@ import type {
   ConnectorCatalog,
   ConnectorCatalogItem,
   ConnectorDelivery,
+  HostDeliveryRetry,
+  HostDeliveryRetryAccepted,
   ConnectorWorkCancellation,
   ConnectorDeliveryList,
   ConnectorTargetActionRequest,
@@ -271,6 +289,9 @@ import type {
   EndpointContainmentRequest,
   EndpointRecoveryCheck,
   EndpointRecoveryCheckRequest,
+  InstallationCheck,
+  InstallationCheckPreview,
+  InstallationCheckRequest,
   VerificationAddressConfirmation,
   VerificationSuggestions,
   EndpointRecoveryReadiness,
@@ -371,6 +392,7 @@ import type {
   EventProtectionStatus,
   ADCSPendingRequests,
   ExternalCA as GenExternalCA,
+  ExternalCACheck as GenExternalCACheck,
   ExternalCAHeldIssue,
   ExternalCAHeldIssueList,
   ExternalCAHeldIssueResume,
@@ -381,8 +403,10 @@ import type {
   FleetReissuanceEvidence,
   FleetReissuancePreview,
   FleetReissuanceRequest,
+  EvidenceReport,
   FleetReissuanceRun,
   FleetReissuanceRunList,
+  FleetReissuanceTakeBackRequest,
   GraphImpact,
   GraphTrustStores,
   MigrationAssessment,
@@ -455,6 +479,16 @@ import type {
   IdentityApplicationApprovalPage,
   IdentityApplicationView,
   IdentityTransitionPreview as GenIdentityTransitionPreview,
+  IdentityCloseItem,
+  IdentityCloseRequest,
+  IdentityCloseResult,
+  IdentityHandOverRequest,
+  IdentityHandOverResult,
+  IdentityTakeBackRequest,
+  IdentityTakeBackResult,
+  HandedOverList,
+  IdentityProfileRequest,
+  IdentityProfileResult,
   IdentityConnectorTargetRequest,
   IdentityRequest,
   IncidentExecution,
@@ -500,6 +534,7 @@ import type {
   MDMSCEPStatus,
   Member,
   MemberList,
+  MemberProfileRequest,
   MemberRequest,
   NHIComplianceReport,
   NHIDecommissionRequest,
@@ -518,6 +553,13 @@ import type {
   NHIExposureAttackPath,
   NHIPostureAutomation,
   NHIInventory,
+  BrokerAgent,
+  BrokerAgentList,
+  BrokerAgentRegistrationRequest,
+  BrokerAgentResult,
+  BrokerAgentWithdrawal,
+  BrokerAgentWithdrawalPreview,
+  WorkloadRevocationPlan,
   NHIInventoryItem,
   NHIOverPrivilegePosture,
   NHIPolicyCompliance,
@@ -529,10 +571,14 @@ import type {
   NHIReviewItem,
   NHIShadowPosture,
   NHIStalePosture,
+  NHIStaleHandoffRequest,
+  NHIStaleHandoffResult,
   NHIStaticPosture,
+  ExpiryResolutionRequest,
   Notification,
   NotificationChannel,
   NotificationChannelList,
+  HomeAttention,
   NotificationChannelRequest,
   NotificationChannelTest,
   NotificationChannelTestRequest,
@@ -548,11 +594,18 @@ import type {
   OutboxCircuit,
   OutboxCircuitList,
   Owner as GenOwner,
+  ExpiryCoverage,
+  ExpiryCoverageChange,
   OwnerRemediationAcceptRequest,
   OwnerRemediationQueue,
   OwnerRemediationRun,
   OwnershipAssignmentRequest,
   OwnershipAssignmentResult,
+  OwnerResponsibility,
+  OwnerRoleAnswerRequest,
+  OwnerRoleAnswerResult,
+  OwnerRoleAskResult,
+  OwnerRoleRequestList,
   OutboxReconciliationConflictList,
   OwnerRequest,
   OwnershipAttribution,
@@ -562,6 +615,8 @@ import type {
   OwnershipExceptionRequest,
   OwnershipExceptionRevokeRequest,
   PAMApprovalRequest,
+  PAMOwnRequest,
+  PAMOwnRequestList,
   PAMCommandAction,
   PAMCommandActionList,
   PAMCommandRule,
@@ -640,10 +695,12 @@ import type {
   PAMAccountActionRequest,
   PAMAccountActionReview,
   PAMTargetRequest,
+  PAMTargetUpdateRequest,
   PAMQueryRequest,
   PAMQueryResult,
   PAMSessionPods,
   PAMTerminal,
+  PAMTerminalList,
   PAMTerminalOutput,
   PAMTerminalRequest,
   PKISecret,
@@ -719,9 +776,11 @@ import type {
   SecretImportResponse,
   SecretApproval as GenSecretApproval,
   SecretApprovalRequest as GenSecretApprovalRequest,
+  SecretDeliveries,
   SecretMeta,
   SecretMetaList,
   SecretStoreCreatePreview,
+  SecretHistory,
   SecretRecoverRequest,
   SecretRepositoryScanPosture,
   SecretRepositoryWebhookReceipt,
@@ -732,6 +791,8 @@ import type {
   SecretRotationDueRun,
   SecretRotationPreview,
   SecretRotationRequest,
+  SecretStaticRotation,
+  SecretStaticRotationList,
   SecretRotationSchedule,
   SecretRotationScheduleList,
   SecretRotationScheduleRequest,
@@ -818,6 +879,8 @@ import type {
   WorkloadAttesterTrustSourceRevokeRequest,
   WorkloadAttesterTrustSourceRotated,
   WorkloadAttesterTrustSourceRotateRequest,
+  WorkloadAttesterTrustSourceTestRequest,
+  WorkloadAttesterTrustSourceTestResult,
   OIDCIssuer,
   WorkloadJWTKeys,
   WorkloadJWTKeyRotateRequest,
@@ -841,6 +904,9 @@ import type {
   ControlPlaneKeygen,
   ControlPlaneKeygenInput,
   TenantLocalSigninPolicy,
+  Governance,
+  PolicyTry,
+  PolicyTryRequest,
   SingleOperator,
   SingleOperatorInput,
   TenantSetupChecklist,
@@ -848,6 +914,11 @@ import type {
   UncertainDeliveryList,
   UncertainDeliveryRelease,
   UncertainDeliveryReleaseInput,
+  PKISecretLeafRecovery as PKISecretLeafRecoveryResult,
+  CertificateTakeBackRequest,
+  CertificateTakeBackResult,
+  CASerialRevocationRequest,
+  CASerialRevocation,
 } from "./api-types.gen";
 
 // Re-export the generated, contract-bound resource types under the names the SPA uses.
@@ -943,6 +1014,7 @@ export interface MisusePolicyThresholds {
 export interface MisusePolicy extends MisusePolicyThresholds {
   custom: boolean;
   set_by?: string;
+  set_by_person?: string;
   updated_at?: string;
 }
 
@@ -999,17 +1071,26 @@ export interface DiscoveryDashboardPageOptions {
 
 /** A105: server-side filters on the discovery findings list. */
 export interface DiscoveryFindingListOptions {
+  id?: string;
   order?: "ref_asc" | "ref_desc" | "risk_asc" | "risk_desc";
   limit?: number;
   cursor?: string;
   runId?: string;
   sourceKind?: string;
   kind?: string;
+  /** Leave out the findings of one kind, such as the roots that hosts trust. */
+  excludeKind?: string;
+  /** Only the findings that still need a decision, or only the others. */
+  state?: "open" | "closed";
   triageStatus?: DiscoveryTriageFilter;
   /** A172-L2: every finding that names one certificate or key fingerprint. */
   fingerprint?: string;
+  /** Part of the finding's reference or of the comment on an SSH key. */
+  query?: string;
+  /** The first page also returns totals: the counts of every finding the other filters match. */
+  totals?: boolean;
 }
-export type { DRPosture, DRDrill } from "./api-types.gen";
+export type { DRPosture, DRDrill, RestoreNotice, PKISecretLeafRecovery, CertificateTakeBackRequest, CertificateTakeBackResult } from "./api-types.gen";
 export type { UpgradePreflight } from "./api-types.gen";
 export type { MDMCheckInWave, MDMCheckInWaveApproval, MDMCheckInWaveRequest, MDMCheckInWaveStart } from "./api-types.gen";
 export type { ChangeApplication, ChangeApplyRequest, ChangeDraft, ChangeDraftRequest, ChangePlan, ChangeSet } from "./api-types.gen";
@@ -1028,6 +1109,7 @@ export type {
 export type { AccessActivityFilter } from "./agentAccessApi";
 export type { CryptoReadiness, CryptoReadinessAction, CryptoReadinessExport, CryptoReadinessRow, CryptoDependent } from "./api-types.gen";
 export type { CertificateAssuranceRecord, AssuranceRecord } from "./api-types.gen";
+export type { Governance, PolicyTry, PolicyTryRequest, NHIReviewItemRequest } from "./api-types.gen";
 export type { KMIPClient, KMIPClientEnrollment, KMIPClientList, KMIPClientRegisterRequest } from "./api-types.gen";
 export type { GraphAccessGrant, GraphAccessLink } from "./api-types.gen";
 export type { DecoySecret, DecoySecretList, DecoySecretRegisterRequest } from "./api-types.gen";
@@ -1093,6 +1175,7 @@ export type { CertificateKeyAttestation } from "./api-types.gen";
 
 /** A95: the customer's Provider-access policy. */
 export interface ProviderAccessPolicy {
+  edit_revision?: string;
   configured: boolean;
   require_tenant_consent: boolean;
   approvals: number;
@@ -1145,6 +1228,8 @@ export type Owner = GenOwner;
 export type { OwnershipException, OwnershipExceptionRequest, OwnershipExceptionRevokeRequest } from "./api-types.gen";
 export type Issuer = GenIssuer;
 export type ExternalCA = GenExternalCA;
+export type ExternalCACheck = GenExternalCACheck;
+export { newIdempotencyKey };
 export type CADiscovery = CADiscoveryInventory;
 export type Identity = GenIdentity;
 export type IdentityTransitionPreview = GenIdentityTransitionPreview;
@@ -1407,6 +1492,7 @@ export type {
   OperationsDashboard,
   IdentityRevocationReport,
   IssuerCapabilityMatrix,
+  RevocationNotices,
   ACMEDNS01Preflight,
   ACMEDNS01PreflightRequest,
   ACMEDNS01ProviderCatalog,
@@ -1428,6 +1514,8 @@ export type {
   APITokenCreateRequest,
   APITokenCreateResponse,
   APITokenList,
+  OwnAPIKeyRequest,
+  PersonalKeySetting,
   AuditAnchoringStatus,
   AuditArchiveDownload,
   AuditArchiveSegment,
@@ -1482,10 +1570,12 @@ export type {
   CAIssuedLeaf,
   CAIssueIntermediateRequest,
   CAIssueLeafRequest,
+  CALeafEvaluation,
   CAOfflineRootRekey,
   CAOfflineRootRekeyRequest,
   CAOfflineCrossSignImportRequest,
   CAKeyCeremony,
+  CASignedIntermediateList,
   CAUpstreamStandingApproval,
   CAUpstreamStandingApprovalGrantRequest,
   CBOMImport,
@@ -1520,6 +1610,8 @@ export type {
   ConnectorCatalog,
   ConnectorCatalogItem,
   ConnectorDelivery,
+  HostDeliveryRetry,
+  HostDeliveryRetryAccepted,
   ConnectorDeliveryList,
   ConnectorTargetActionRequest,
   CoverageCandidate,
@@ -1528,6 +1620,9 @@ export type {
   EndpointContainmentRequest,
   EndpointRecoveryCheck,
   EndpointRecoveryCheckRequest,
+  InstallationCheck,
+  InstallationCheckPreview,
+  InstallationCheckRequest,
   VerificationAddressConfirmation,
   VerificationSuggestions,
   EndpointRecoveryReadiness,
@@ -1616,8 +1711,10 @@ export type {
   FleetReissuanceEvidence,
   FleetReissuancePreview,
   FleetReissuanceRequest,
+  EvidenceReport,
   FleetReissuanceRun,
   FleetReissuanceRunList,
+  FleetReissuanceTakeBackRequest,
   GraphImpact,
   GraphTrustStores,
   MigrationAssessment,
@@ -1635,6 +1732,16 @@ export type {
   GraphReachable,
   GraphReachers,
   GraphResponse,
+  IdentityCloseItem,
+  IdentityCloseRequest,
+  IdentityCloseResult,
+  IdentityHandOverRequest,
+  IdentityHandOverResult,
+  IdentityTakeBackRequest,
+  IdentityTakeBackResult,
+  HandedOverList,
+  IdentityProfileRequest,
+  IdentityProfileResult,
   IdentityConnectorTargetRequest,
   IncidentExecution,
   IncidentExecutionList,
@@ -1673,6 +1780,7 @@ export type {
   MDMSCEPStatus,
   Member,
   MemberList,
+  MemberProfileRequest,
   MemberRequest,
   NHIComplianceReport,
   NHIDecommissionRequest,
@@ -1691,6 +1799,13 @@ export type {
   NHIExposureAttackPath,
   NHIPostureAutomation,
   NHIInventory,
+  BrokerAgent,
+  BrokerAgentList,
+  BrokerAgentRegistrationRequest,
+  BrokerAgentResult,
+  BrokerAgentWithdrawal,
+  BrokerAgentWithdrawalPreview,
+  WorkloadRevocationPlan,
   NHIInventoryItem,
   NHIOverPrivilegePosture,
   NHIPolicyCompliance,
@@ -1702,10 +1817,14 @@ export type {
   NHIReviewItem,
   NHIShadowPosture,
   NHIStalePosture,
+  NHIStaleHandoffRequest,
+  NHIStaleHandoffResult,
   NHIStaticPosture,
   Notification,
   NotificationChannel,
   NotificationChannelList,
+  HomeAttention,
+  NotificationChannelRequest,
   NotificationChannelTest,
   NotificationChannelTestRequest,
   NotificationList,
@@ -1724,9 +1843,16 @@ export type {
   OwnerRemediationRun,
   OwnershipAssignmentRequest,
   OwnershipAssignmentResult,
+  OwnerResponsibility,
+  OwnerRoleAnswerRequest,
+  OwnerRoleAnswerResult,
+  OwnerRoleAskResult,
+  OwnerRoleRequestList,
   OwnershipAttribution,
   OwnershipAttributionItem,
   PAMApprovalRequest,
+  PAMOwnRequest,
+  PAMOwnRequestList,
   PAMCommandAction,
   PAMCommandActionList,
   PAMCommandRule,
@@ -1790,10 +1916,12 @@ export type {
   PAMAccountActionRequest,
   PAMAccountActionReview,
   PAMTargetRequest,
+  PAMTargetUpdateRequest,
   PAMQueryRequest,
   PAMQueryResult,
   PAMSessionPods,
   PAMTerminal,
+  PAMTerminalList,
   PAMTerminalOutput,
   PAMTerminalRequest,
   PKISecret,
@@ -1845,9 +1973,11 @@ export type {
   SecretAccessPreviewRequest,
   SecretImportRequest,
   SecretImportResponse,
+  SecretDeliveries,
   SecretMeta,
   SecretMetaList,
   SecretStoreCreatePreview,
+  SecretHistory,
   SecretRecoverRequest,
   SecretRepositoryScanPosture,
   SecretRepositoryWebhookReceipt,
@@ -1858,6 +1988,8 @@ export type {
   SecretRotationDueRun,
   SecretRotationPreview,
   SecretRotationRequest,
+  SecretStaticRotation,
+  SecretStaticRotationList,
   SecretRotationSchedule,
   SecretRotationScheduleList,
   SecretRotationScheduleRequest,
@@ -1943,6 +2075,8 @@ export type {
   WorkloadAttesterTrustSourceRevokeRequest,
   WorkloadAttesterTrustSourceRotated,
   WorkloadAttesterTrustSourceRotateRequest,
+  WorkloadAttesterTrustSourceTestRequest,
+  WorkloadAttesterTrustSourceTestResult,
 };
 // TransitionTo is the set of lifecycle targets the served contract accepts; the UI's
 // transition actions are typed against it so an invalid target fails the build.
@@ -1953,7 +2087,11 @@ export type TransitionTo = TransitionRequest["to"];
 // is hand-written here rather than generated — and stays minimal by design (subject +
 // tenant; no token/secret ever crosses to the client; SURFACE-I01).
 export interface Me {
+  local_reauthentication?: boolean;
+  signed_in_at?: string;
   can_invite_administrator?: boolean;
+  /** Set in a provider's work session: whose workspace this is and until when. */
+  provider_work?: { workspace: string; role: string; expires_at: string };
   passkey_enrollment?: "available" | "server_name_required";
   subject: string;
   tenant_id: string;
@@ -1997,15 +2135,24 @@ export interface AuditQuery {
   until?: string;
   asOf?: number;
   q?: string;
-  limit?: number;
+  /** A name, identity ID, certificate ID, serial or fingerprint: every record about it. */
+  about?: string;
+  /** "all" is for an export, which holds every matching event and not one page of the list. */
+  limit?: number | "all";
   window?: "earliest" | "latest";
+  /** Where a numbered part of a large export starts, and the chain head that it continues. */
+  after?: number;
+  chainFrom?: string;
 }
 
 export interface RiskQuery {
   sort?: "score" | "expiry";
   minScore?: number;
-  privilege?: number;
-  owner?: string;
+  /** The least privilege to list. */
+  privilege?: "low" | "standard" | "high" | "critical";
+  owner?: "active" | "inactive";
+  /** Rows to return. The counts of the answer cover all rows. */
+  limit?: number;
 }
 
 export interface ProtocolRuntimeStatus {
@@ -2057,6 +2204,14 @@ export interface SCEPQualificationResult {
   checked_at: string;
   passed: boolean;
   checks: SCEPQualificationCheck[];
+}
+
+/** Which CA answers SCEP clients: the managed CA that signs the devices, or the built-in issuing CA. */
+export interface SCEPIssuer {
+  served: boolean;
+  ca: "managed" | "built_in";
+  fallback?: string;
+  detail: string;
 }
 
 export interface CMPQualificationCheck {
@@ -2113,6 +2268,20 @@ export interface SPIFFEQualificationCheck {
   recovery?: string;
 }
 
+export interface SPIFFEHostCertificate {
+  serial: string;
+  not_after: string;
+  agent: string;
+  issued_at: string;
+}
+
+export interface SPIFFEHostEntry {
+  spiffe_id: string;
+  agent: string;
+  agent_serving: boolean;
+  last_certificate?: SPIFFEHostCertificate;
+}
+
 export interface SPIFFEQualification {
   checked_at: string;
   ready: boolean;
@@ -2126,6 +2295,8 @@ export interface SPIFFEQualification {
   local_socket_deprecated: boolean;
   local_workloads_served: boolean;
   supported_operations: string[];
+  host_agents_serving: number;
+  host_entries: SPIFFEHostEntry[];
   checks: SPIFFEQualificationCheck[];
   preview_writes: string[];
   preview_external_effects: string[];
@@ -2224,7 +2395,24 @@ export interface EditionsInfo {
 // AUD-42: this licensed command is intentionally typed beside the shared HTTP
 // client. Community builds can still compile the thin client, but an unlicensed
 // server has no POST route and therefore fails closed before any command exists.
+export interface CARetirementStatementRequest {
+  final_epoch: number;
+  operator: string;
+  not_after: number;
+}
+export interface CARetirementStatement {
+  statement: string;
+  statement_sha256: string;
+  key_class: string;
+}
+export interface CARetirementApproval {
+  operator: string;
+  not_after: number;
+  signature: string;
+}
+
 export interface CARetirementRequest {
+  approvals?: CARetirementApproval[];
   final_epoch: number;
   confirm_irreversible: true;
 }
@@ -2330,8 +2518,8 @@ function enrollmentTokenRequest(input?: EnrollmentTokenRequest): EnrollmentToken
 
 /** postRead sends a read-only POST. These endpoints accept structured bodies but do
  * not mutate state, so they deliberately do not carry Idempotency-Key. */
-function postRead<T>(path: string, body?: unknown): Promise<T> {
-  return req<T>(path, {
+function postRead<T>(path: string, body?: unknown, send: <U>(path: string, init?: RequestInit) => Promise<U> = req): Promise<T> {
+  return send<T>(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -2380,6 +2568,8 @@ export interface Api {
   platformSystem(): Promise<SystemReadout>;
   /** J2: when the backup last VERIFIED, and what the last restore drill found. */
   drPosture(): Promise<DRPosture>;
+  restoreNotice(): Promise<RestoreNotice>;
+  acknowledgeRestoreNotice(idempotencyKey?: string): Promise<RestoreNotice>;
   upgradePreflight(): Promise<UpgradePreflight>;
   tenantKeyDomain(): Promise<TenantKeyDomainStatus>;
   migrateTenantKeyDomain(input: TenantKeyDomainMigrateRequest): Promise<TenantKeyDomainStatus>;
@@ -2397,7 +2587,6 @@ export interface Api {
     idempotencyKey?: string,
     expectedPrincipal?: Pick<Me, "tenant_id" | "subject">,
   ): Promise<ManagedTenant>;
-  certificates(): Promise<Certificate[]>;
   certificatePage(options?: {
     order?: CertificateOrder;
     limit?: number;
@@ -2405,6 +2594,10 @@ export interface Api {
     expiringFrom?: string;
     expiringBefore?: string;
     query?: string;
+    /** Only certificates in this state. */
+    status?: "active" | "superseded" | "revoked";
+    /** Only those that a person has to look at, by expiry. */
+    needsAction?: boolean;
     signal?: AbortSignal;
   }): Promise<CertificatePage>;
   certificateHealth(signal?: AbortSignal): Promise<CertificateHealthDashboard>;
@@ -2435,7 +2628,7 @@ export interface Api {
   cryptoReadiness(): Promise<CryptoReadiness>;
   cryptoReadinessExport(): Promise<CryptoReadinessExport>;
   /** I2: ownership an import refused to overwrite, and changes it made and recorded. */
-  ownershipConflicts(): Promise<OwnershipConflictList>;
+  ownershipConflicts(page?: { limit: number; cursor?: string }): Promise<OwnershipConflictList>;
   importOwnership(csv: string, idempotencyKey: string): Promise<OwnershipImportResult>;
   /** I2: close a disagreement. The reason is required — see the route's own guard. */
   resolveOwnershipConflict(id: string, resolution: string): Promise<unknown>;
@@ -2445,22 +2638,31 @@ export interface Api {
   putControlPlaneKeygen(input: ControlPlaneKeygenInput, idempotencyKey?: string): Promise<ControlPlaneKeygen>;
   /** Whether the only operator of this tenant may approve their own requests; changing it needs an administrator. */
   tenantSetupChecklist(): Promise<TenantSetupChecklist>;
-  renameTenant(name: string, idempotencyKey?: string): Promise<TenantSetupChecklist>;
+  renameTenant(name: string, idempotencyKey?: string, edit_revision?: string): Promise<TenantSetupChecklist>;
   setSetupGuideCompletion(completed: boolean, idempotencyKey?: string): Promise<TenantSetupChecklist>;
   selectSetupIssuer(input: SetupIssuerSelection, idempotencyKey?: string): Promise<TenantSetupChecklist>;
   confirmSetupKeyBackup(idempotencyKey?: string): Promise<TenantSetupChecklist>;
   tenantLocalSignin(): Promise<TenantLocalSigninPolicy>;
-  setTenantLocalSignin(enabled: boolean, idempotencyKey: string): Promise<TenantLocalSigninPolicy>;
+  setTenantLocalSignin(enabled: boolean, idempotencyKey: string, edit_revision?: string): Promise<TenantLocalSigninPolicy>;
   singleOperator(): Promise<SingleOperator>;
   putSingleOperator(input: SingleOperatorInput, idempotencyKey?: string): Promise<SingleOperator>;
   uncertainDeliveries(): Promise<UncertainDeliveryList>;
   releaseUncertainDelivery(ref: number, input: UncertainDeliveryReleaseInput, idempotencyKey?: string): Promise<UncertainDeliveryRelease>;
   /** A95: the customer's side of Provider emergency access. */
   providerAccessPolicy(): Promise<ProviderAccessPolicy>;
-  putProviderAccessPolicy(input: { require_tenant_consent: boolean; approvals?: number }, idempotencyKey?: string): Promise<ProviderAccessPolicy>;
+  putProviderAccessPolicy(
+    input: { require_tenant_consent: boolean; approvals?: number },
+    idempotencyKey?: string,
+    expectedPrincipal?: Pick<Me, "tenant_id" | "subject">,
+  ): Promise<ProviderAccessPolicy>;
   providerAccessRequests(): Promise<ProviderAccessRequest[]>;
   providerAccessConsents(grantId: string): Promise<ProviderAccessConsent[]>;
-  consentProviderAccess(grantId: string, input: { approve: boolean; reason?: string }, idempotencyKey?: string): Promise<ProviderAccessConsent>;
+  consentProviderAccess(
+    grantId: string,
+    input: { approve: boolean; reason?: string },
+    idempotencyKey?: string,
+    expectedPrincipal?: Pick<Me, "tenant_id" | "subject">,
+  ): Promise<ProviderAccessConsent>;
   cmdbSchedule(): Promise<CMDBReconcileSchedule>;
   putCMDBSchedule(input: CMDBReconcileScheduleInput, idempotencyKey?: string): Promise<CMDBReconcileSchedule>;
   /** A87: start a sweep now as the scheduler's own durable relay job. */
@@ -2469,6 +2671,12 @@ export interface Api {
   issuanceRequests(): Promise<IssuanceRequestList>;
   issuanceRequest(id: string): Promise<IssuanceRequest>;
   identityIssuanceResult(id: string, requestKey: string): Promise<IdentityIssuanceResult>;
+  retryFirstIssuance(
+    id: string,
+    input: FirstIssuanceRetryRequest,
+    key: string,
+    reviewedBy: { tenant_id: string; subject: string },
+  ): Promise<FirstIssuanceRetry>;
   issuanceRequestIssuers(): Promise<IssuanceRequestIssuerList>;
   /** I3/AUD-78: open a request without pretending it is already an identity. */
   createIssuanceRequest(input: IssuanceRequestInput): Promise<IssuanceRequest>;
@@ -2505,9 +2713,17 @@ export interface Api {
   /** I5: evidence-backed requested/issued/installed/renewing trace for one device. */
   mdmDeviceTrace(mdm: string, id: string): Promise<MDMDeviceTrace>;
   /** A5: staged rollout state, ring assignment, and the fleet version histogram. */
-  agentUpgradeCampaign(): Promise<AgentUpgradeCampaign>;
+  agentUpgradeCampaign(page?: { holding_state?: string; holding_offset?: number; holding_limit?: number }): Promise<AgentUpgradeCampaign>;
+  openAgentUpgradeCampaign(input: AgentUpgradeCampaignInput, key: string, account: Me, signal: AbortSignal): Promise<AgentUpgradeCampaign>;
+  pauseAgentUpgradeCampaign(revision: string, key: string, account: Me, signal: AbortSignal): Promise<AgentUpgradeCampaign>;
+  resumeAgentUpgradeCampaign(revision: string, key: string, account: Me, signal: AbortSignal): Promise<AgentUpgradeCampaign>;
+  cancelAgentUpgradeCampaign(revision: string, key: string, account: Me, signal: AbortSignal): Promise<AgentUpgradeCampaign>;
+  assignAgentUpgradeRing(input: AgentRingInput, key: string, account: Me, signal: AbortSignal): Promise<AgentRingInput>;
+  autoAssignAgentUpgradeRings(input: AgentRingAutoAssignInput, key: string, account: Me, signal: AbortSignal): Promise<AgentRingAutoAssignment>;
   updateCTMonitoring(input: CTMonitoringRequest): Promise<CTMonitoring>;
   acmeARIPosture(options?: { limit?: number; cursor?: string }): Promise<ACMEARIPosture>;
+  /** Ask the certificate's CA for its renewal window now. */
+  refreshACMEARI(certificateID: string): Promise<{ certificate_id: string }>;
   /** F5: server-owned, effect-free ACME readiness, next action, and recovery plan. */
   acmeOperatorPlan(): Promise<ACMEOperatorPlan>;
   /** A52: the served ACME server's accounts, secret-free. */
@@ -2532,7 +2748,7 @@ export interface Api {
   enrollmentDiagnostics(): Promise<EnrollmentDiagnosticList>;
   /** I4/AUD-49: queue one network relay to re-check the exact failed target. */
   proveEnrollmentDiagnosticFixed(id: string): Promise<EnrollmentDiagnosticVerification>;
-  getCertificate(id: string, options?: { includePublicChain?: boolean; signal?: AbortSignal }): Promise<Certificate>;
+  getCertificate(id: string, options?: { includePublicChain?: boolean; signal?: AbortSignal; review?: true }): Promise<Certificate>;
   getCertificateByFingerprint(sha256: string): Promise<Certificate>;
   previewSwitchingImport: typeof certificateImports.previewSwitchingImport;
   applySwitchingImport: typeof certificateImports.applySwitchingImport;
@@ -2551,23 +2767,31 @@ export interface Api {
   certificateAssuranceRecord(id: string): Promise<CertificateAssuranceRecord>;
   ingestCertificate(input: CertificateIngestRequest): Promise<Certificate>;
   owners(init?: RequestInit): Promise<Owner[]>;
-  createOwner(input: OwnerRequest): Promise<Owner>;
+  createOwner(input: OwnerRequest, idempotencyKey?: string, expectedPrincipal?: Pick<Me, "tenant_id" | "subject">): Promise<Owner>;
+  expiryCoverage(init?: RequestInit): Promise<ExpiryCoverage>;
+  changeExpiryCoverage(input: ExpiryCoverageChange, key: string, reviewedBy: Pick<Me, "tenant_id" | "subject">): Promise<ExpiryCoverage>;
   assignOwnership(
     input: OwnershipAssignmentRequest,
     idempotencyKey?: string,
     expectedPrincipal?: Pick<Me, "tenant_id" | "subject">,
   ): Promise<OwnershipAssignmentResult>;
-  attestOwner(id: string): Promise<Owner>;
+  attestOwner(id: string, idempotencyKey?: string, expectedPrincipal?: Pick<Me, "tenant_id" | "subject">): Promise<Owner>;
+  ownerResponsibility(id: string, signal?: AbortSignal): Promise<OwnerResponsibility>;
+  answerOwnerRole(id: string, input: OwnerRoleAnswerRequest, idempotencyKey?: string): Promise<OwnerRoleAnswerResult>;
+  askOwnerRoles(ownerId?: string, idempotencyKey?: string): Promise<OwnerRoleAskResult>;
+  ownerRoleRequests(signal?: AbortSignal): Promise<OwnerRoleRequestList>;
   ownershipExceptions(identityId: string): Promise<OwnershipException[]>;
   grantOwnershipException(identityId: string, input: OwnershipExceptionRequest): Promise<OwnershipException>;
   revokeOwnershipException(identityId: string, exceptionId: string, input: OwnershipExceptionRevokeRequest): Promise<OwnershipException>;
   issuers(): Promise<Issuer[]>;
   issuerCapabilities(): Promise<IssuerCapabilityMatrix>;
+  revocationNotices(): Promise<RevocationNotices>;
   createIssuer(input: IssuerRequest): Promise<Issuer>;
   protocolProfileStatus(): Promise<ProtocolProfileStatus>;
   activateProtocolProfile(): Promise<ProtocolProfileStatus>;
+  checkExternalCA(id: string, idempotencyKey: string): Promise<ExternalCACheck>;
   externalCAs(init?: Pick<RequestInit, "headers" | "signal">): Promise<ExternalCA[]>;
-  issueExternalCA(id: string, input: ExternalCAIssueRequest): Promise<ExternalCAIssuedCertificate>;
+  issueExternalCA(id: string, input: ExternalCAIssueRequest, idempotencyKey?: string): Promise<ExternalCAIssuedCertificate>;
   /** N1-L1: issuances an AD CS authority holds for a CA manager's approval. */
   externalCAHeldIssues(id: string): Promise<ExternalCAHeldIssue[]>;
   /** N1-L1: reads a held request back by its CA request id and finishes its issuance once approved. */
@@ -2577,20 +2801,35 @@ export interface Api {
   caDiscoveryInventory(): Promise<CADiscovery>;
   identities(): Promise<Identity[]>;
   identityStatusSummary(): Promise<IdentityStatusCounts>;
-  identityPage(options?: { limit?: number; cursor?: string; query?: string; kind?: string; signal?: AbortSignal }): Promise<IdentityList>;
+  identityPage(options?: {
+    limit?: number;
+    cursor?: string;
+    query?: string;
+    kind?: string;
+    agent?: string;
+    attention?: string;
+    signal?: AbortSignal;
+  }): Promise<IdentityList>;
+  homeAttention(): Promise<HomeAttention>;
   /** AUD-77: real pending intents only; lifecycle inventory is not an approval queue. */
   approvalRequests(): Promise<PendingApprovalRequest[]>;
   /** One newest-first page across all statuses; a completed decision stays visible after it leaves the pending queue. */
   approvalRequestHistory(options: { cursor: string; limit: number }): Promise<PendingApprovalRequestList>;
+  /** How many requests wait that only an administrator may see and decide. */
+  approvalsForAdministrators(): Promise<number>;
   /** AUD-77: bind the vote to both the immutable request id and its intent digest. */
   approveApprovalRequest(id: string, intentDigest: string, options?: SingleOperatorApprovalOptions): Promise<ApprovalRequestDecision>;
   /** AUD-77: deny the immutable request itself; never mutate its target resource. */
   denyApprovalRequest(id: string, intentDigest: string, reason: string): Promise<ApprovalRequestDecision>;
-  nhiInventory(): Promise<NHIInventory>;
+  /** The requester takes back a request that nobody has used. */
+  withdrawApprovalRequest(id: string): Promise<PendingApprovalRequest>;
+  /** With a limit, that many rows. The summaries always count all of them. */
+  nhiInventory(options?: { limit?: number }): Promise<NHIInventory>;
   nhiShadowPosture(): Promise<NHIShadowPosture>;
   nhiPolicyCompliance(): Promise<NHIPolicyCompliance>;
   nhiOverPrivilegePosture(): Promise<NHIOverPrivilegePosture>;
   nhiStalePosture(): Promise<NHIStalePosture>;
+  handOffStaleNHIs(input: NHIStaleHandoffRequest, idempotencyKey?: string): Promise<NHIStaleHandoffResult>;
   nhiStaticPosture(): Promise<NHIStaticPosture>;
   nhiExposurePosture(): Promise<NHIExposurePosture>;
   /** A102: queue a live reachability probe of exposed NHI endpoints on a network relay. */
@@ -2598,10 +2837,11 @@ export interface Api {
   validateNHIAttackPaths(input: NHIAttackPathRequest, idempotencyKey?: string): Promise<NHIAttackPathResult>;
   nhiPostureAutomation(): Promise<NHIPostureAutomation>;
   decommissionNHI(input: NHIDecommissionRequest): Promise<NHIDecommissionResponse>;
-  ownershipAttribution(): Promise<OwnershipAttribution>;
+  /** With match, only the records with one of these IDs, references or names. The summary counts all. */
+  ownershipAttribution(options?: { limit?: number; match?: string[] }): Promise<OwnershipAttribution>;
   getIdentity(id: string): Promise<Identity>;
   identityDeploymentEvidence(id: string): Promise<IdentityDeploymentEvidence>;
-  identityApplication(id: string): Promise<IdentityApplicationView>;
+  identityApplication(id: string, signal?: AbortSignal): Promise<IdentityApplicationView>;
   exportApplicationCBOM(id: string, version?: CBOMCycloneDXExport["spec_version"]): Promise<CBOMCycloneDXExport>;
   verifyApplicationBackends(id: string, input: ApplicationRecheckRequest, idempotencyKey: string): Promise<ApplicationRecheckReceipt>;
   reviewApplicationBackends(id: string, input: ApplicationBackendReviewRequest, idempotencyKey: string): Promise<ApplicationBackendReview>;
@@ -2641,19 +2881,26 @@ export interface Api {
    * action use: it ensures an owner, creates the identity, and issues it. */
   issueCertificate(input: IssueCertificateInput): Promise<Identity>;
   agents(name?: string): Promise<Agent[]>;
-  agentPage(options?: { limit?: number; cursor?: string }): Promise<AgentList>;
+  agentPage(options?: { limit?: number; cursor?: string; query?: string }): Promise<AgentList>;
   previewEnrollmentPlan(input?: EnrollmentTokenRequest): Promise<EnrollmentPlanPreview>;
   createEnrollmentToken(input?: EnrollmentTokenRequest): Promise<EnrollmentToken>;
   offboardAgent(id: string, input: AgentOffboardRequest): Promise<AgentOffboardResponse>;
+  /** Ends a job that the agent holds and will not report. */
+  endAgentJob(id: string, jobID: number, input: AgentJobEndRequest, idempotencyKey?: string): Promise<AgentJobEndResponse>;
   /** grantAgentRoles records the roles an agent's next certificate carries;
    * its next renewal signs them (needs agents:relay.grant). */
   grantAgentRoles(id: string, input: AgentRoleGrantRequest): Promise<Agent>;
   discoveryCapabilities(): Promise<DiscoveryCapabilityCatalog>;
   previewDiscoveryPlan(input: DiscoverySourceRequest): Promise<DiscoveryPlanPreview>;
   preflightDiscoverySource(id: string): Promise<DiscoveryPlanPreview>;
+  deleteDiscoverySource: typeof cloud.deleteDiscoverySource;
+  cloudFootprint: typeof cloud.cloudFootprint;
+  previewCloudRemoval: typeof cloud.previewCloudRemoval;
+  removeCloudCopy: typeof cloud.removeCloudCopy;
   createDiscoverySegment(input: DiscoverySegmentRequest, idempotencyKey?: string): Promise<DiscoverySegment>;
   discoverySources(options?: { limit?: number; cursor?: string }): Promise<DiscoverySourceList>;
   createDiscoverySource(input: DiscoverySourceRequest): Promise<DiscoverySource>;
+  updateDiscoverySource(id: string, input: DiscoverySourceRequest): Promise<DiscoverySource>;
   discoverySchedules(options?: { limit?: number; cursor?: string }): Promise<DiscoveryScheduleList>;
   createDiscoverySchedule(input: DiscoveryScheduleRequest): Promise<DiscoverySchedule>;
   getDiscoverySchedule(id: string): Promise<DiscoverySchedule>;
@@ -2699,7 +2946,7 @@ export interface Api {
   replaceCloudAccessKey(id: string, input: CloudKeyReplaceRequest): Promise<CloudKeyActionResult>;
   connectorCatalog(options?: { limit?: number; cursor?: string }): Promise<ConnectorCatalog>;
   connectorTargets(init?: Pick<RequestInit, "headers" | "signal">): Promise<DeploymentTargetList>;
-  createConnectorTarget(input: DeploymentTargetRequest): Promise<DeploymentTarget>;
+  createConnectorTarget(input: DeploymentTargetRequest, idempotencyKey?: string): Promise<DeploymentTarget>;
   previewEndpointBinding(input: EndpointBindingPlanRequest): Promise<EndpointBindingPreview>;
   createEndpointBinding(input: EndpointBindingRequest, idempotencyKey?: string): Promise<EndpointBinding>;
   bindIdentityConnectorTarget(id: string, input: IdentityConnectorTargetRequest): Promise<Identity>;
@@ -2708,19 +2955,32 @@ export interface Api {
   deployConnectorTarget(id: string, input: ConnectorTargetActionRequest, idempotencyKey?: string): Promise<Identity>;
   rollbackConnectorTarget(id: string, input: ConnectorTargetActionRequest): Promise<ConnectorDelivery>;
   cancelConnectorTargetWork(id: string, input: ConnectorTargetActionRequest, idempotencyKey?: string): Promise<ConnectorWorkCancellation>;
+  allowSoftwareKey(id: string, input: { reason: string }): Promise<DeploymentTarget>;
+  withdrawSoftwareKey(id: string): Promise<DeploymentTarget>;
   previewEndpointContainment(id: string): Promise<EndpointContainmentPreview>;
   previewEndpointPurge(id: string): Promise<EndpointContainmentPreview>;
   purgeEndpoint(id: string, input: EndpointContainmentRequest, idempotencyKey?: string): Promise<ConnectorDelivery>;
   containEndpoint(id: string, input: EndpointContainmentRequest, idempotencyKey?: string): Promise<ConnectorDelivery>;
   requestEndpointRecoveryCheck(targetId: string, input: EndpointRecoveryCheckRequest, idempotencyKey?: string): Promise<EndpointRecoveryCheck>;
   getEndpointRecoveryCheck(targetId: string): Promise<EndpointRecoveryCheck>;
+  previewInstallationCheck(identityId: string, targetId: string, renewalKey: InstallationCheckRequest["renewal_key"]): Promise<InstallationCheckPreview>;
+  requestInstallationCheck(identityId: string, input: InstallationCheckRequest, idempotencyKey?: string): Promise<InstallationCheck>;
+  getInstallationCheck(identityId: string): Promise<InstallationCheck>;
   verificationSuggestions(targetId: string): Promise<VerificationSuggestions>;
   confirmVerificationAddress(targetId: string, input: VerificationAddressConfirmation, idempotencyKey?: string): Promise<DeploymentTarget>;
-  connectorDeliveries(options?: { limit?: number; cursor?: string; identityId?: string; idempotencyKey?: string }): Promise<ConnectorDeliveryList>;
+  /** With attention, only the current failed or unfinished deliveries; a first page also carries total and failed. */
+  connectorDeliveries(options?: {
+    limit?: number;
+    cursor?: string;
+    identityId?: string;
+    idempotencyKey?: string;
+    attention?: boolean;
+  }): Promise<ConnectorDeliveryList>;
   lifecycleAutomationPlan(): Promise<LifecycleAutomationPlan>;
   validityReadiness(): Promise<ValidityReadinessReport>;
   validityReadinessExport(): Promise<ValidityReadinessExport>;
-  rotationRuns(options?: { limit?: number; cursor?: string; identityId?: string }): Promise<RotationRunList>;
+  /** With attention, only identities whose newest run failed or is under way; a first page also carries total and failed. */
+  rotationRuns(options?: { limit?: number; cursor?: string; identityId?: string; attention?: boolean }): Promise<RotationRunList>;
   executeIncident(input: IncidentExecutionRequest): Promise<IncidentExecution>;
   dispatchResponseIntegrations(input: ResponseIntegrationDispatchRequest): Promise<ResponseIntegrationDispatch>;
   createServiceNowTicket(input: ServiceNowTicketRequest): Promise<ITSMTicket>;
@@ -2737,9 +2997,14 @@ export interface Api {
   startFleetReissuance(input: FleetReissuanceRequest): Promise<FleetReissuanceRun>;
   fleetReissuanceRuns(options?: { limit?: number; cursor?: string; issuerId?: string }): Promise<FleetReissuanceRunList>;
   getFleetReissuanceRun(id: string): Promise<FleetReissuanceRun>;
+  incidentEvidenceReport(from: string): Promise<EvidenceReport>;
   pauseFleetReissuance(id: string, input: FleetReissuanceActionRequest): Promise<FleetReissuanceRun>;
   resumeFleetReissuance(id: string, input: FleetReissuanceActionRequest): Promise<FleetReissuanceRun>;
   rollbackFleetReissuance(id: string, input: FleetReissuanceActionRequest): Promise<FleetReissuanceRun>;
+  takeBackFleetReissuance(id: string, input: FleetReissuanceTakeBackRequest): Promise<FleetReissuanceRun>;
+  revokeReplacedFleetReissuance(id: string, input: FleetReissuanceActionRequest): Promise<FleetReissuanceRun>;
+  removeFleetReissuanceAnchors(id: string, input: FleetReissuanceActionRequest): Promise<FleetReissuanceRun>;
+  followFleetReissuanceRun(id: string): Promise<FleetReissuanceRun>;
   exportFleetReissuanceEvidence(id: string): Promise<FleetReissuanceEvidence>;
   previewBreakglassIssue(input: BreakglassIssueIntentRequest): Promise<BreakglassIssuePlanPreview>;
   startBreakglassIssueCeremony(input: BreakglassIssueIntentRequest): Promise<BreakglassCeremony>;
@@ -2761,11 +3026,15 @@ export interface Api {
   codeSigningKeyCertificate(keyID: string): Promise<CodeSigningKeyCertificate>;
   attachCodeSigningKeyCertificate(keyID: string, chainPEM: string, idempotencyKey?: string): Promise<CodeSigningKeyCertificate>;
   risk(options?: RiskQuery): Promise<CredentialRisk[]>;
-  contextualRiskPriorities(): Promise<ContextualRiskPriorities>;
+  /** The list together with the counts of all credentials that the filters let through. */
+  riskRanking(options?: RiskQuery): Promise<CredentialRiskList>;
+  /** With a limit, the first rows. Both summaries always count all of them. */
+  contextualRiskPriorities(options?: { limit?: number }): Promise<ContextualRiskPriorities>;
   profiles(init?: Pick<RequestInit, "headers" | "signal">): Promise<Profile[]>;
   profileEditApprovals(): Promise<ProfileEditApprovalList>;
   getProfileEditApproval(id: string): Promise<ProfileEditApprovalRecord>;
   approveProfileEditApproval(id: string, options?: SingleOperatorApprovalOptions): Promise<ProfileEditApprovalRecord>;
+  denyProfileEditApproval(id: string, reason: string): Promise<ProfileEditApprovalRecord>;
   getProfileVersion(name: string, version: number): Promise<Profile>;
   createProfile(input: ProfileRequest): Promise<ProfileMutationResult>;
   previewProfileRestore(name: string, version: number, input: ProfileRestoreRequest): Promise<ProfileRestorePreview>;
@@ -2802,8 +3071,10 @@ export interface Api {
   deleteTenantCustomRole(name: string): Promise<void>;
   oidcMappingStatus(): Promise<OIDCMappingStatus>;
   members(options?: { limit?: number; cursor?: string; includeOffboarded?: boolean }): Promise<MemberList>;
-  upsertMember(subject: string, input: MemberRequest): Promise<Member>;
-  offboardMember(subject: string, input: OffboardMemberRequest): Promise<OffboardMemberResponse>;
+  upsertMember(subject: string, input: MemberRequest, idempotencyKey?: string): Promise<Member>;
+  offboardMember(subject: string, input: OffboardMemberRequest, idempotencyKey?: string): Promise<OffboardMemberResponse>;
+  /** Set one's own display name and mail address; roles are not part of it. */
+  updateOwnProfile(input: MemberProfileRequest, idempotencyKey?: string): Promise<Member>;
   accessChangeRequests(options?: { limit?: number; cursor?: string }): Promise<AccessChangeRequestList>;
   createAccessChangeRequest(input: AccessChangeRequestCreateRequest): Promise<AccessChangeRequest>;
   getAccessChangeRequest(id: string): Promise<AccessChangeRequest>;
@@ -2814,7 +3085,20 @@ export interface Api {
   decideNHIReviewItem(campaignId: string, itemId: string, input: NHIReviewDecisionRequest): Promise<NHIReviewCampaign>;
   retryNHIReviewRevocation(campaignId: string, itemId: string, input: NHIReviewRevocationRetryRequest, idempotencyKey?: string): Promise<NHIReviewCampaign>;
   apiTokens(options?: { limit?: number; cursor?: string; subject?: string; includeRevoked?: boolean }): Promise<APITokenList>;
-  createAPIToken(input: APITokenCreateRequest): Promise<APITokenCreateResponse>;
+  createAPIToken(input: APITokenCreateRequest, idempotencyKey?: string): Promise<APITokenCreateResponse>;
+  ownAPIKeys(): Promise<APITokenList>;
+  createOwnAPIKey(input: OwnAPIKeyRequest, idempotencyKey?: string): Promise<APITokenCreateResponse>;
+  revokeOwnAPIKey(id: string): Promise<void>;
+  personalKeys(): Promise<PersonalKeySetting>;
+  setPersonalKeys(input: PersonalKeySetting, idempotencyKey?: string): Promise<PersonalKeySetting>;
+  brokerAgents(cursor?: string): Promise<BrokerAgentList>;
+  registerBrokerAgent(agentID: string, input: BrokerAgentRegistrationRequest, idempotencyKey: string): Promise<BrokerAgentResult>;
+  releaseBrokerAgent(agentID: string, reason: string, idempotencyKey: string): Promise<BrokerAgentResult>;
+  previewBrokerAgentWithdrawal(agentID: string, requester?: string): Promise<BrokerAgentWithdrawalPreview>;
+  withdrawBrokerAgent(agentID: string, input: { reason: string; also_agent_ids?: string[] }, idempotencyKey: string): Promise<BrokerAgentWithdrawal>;
+  previewWorkloadRevocation(spiffeID: string): Promise<WorkloadRevocationPlan>;
+  revokeWorkloadIdentity(spiffeID: string, reason: string, idempotencyKey: string): Promise<WorkloadRevocationPlan>;
+  releaseWorkloadIdentity(spiffeID: string, reason: string, idempotencyKey: string): Promise<void>;
   revokeAPIToken(id: string): Promise<void>;
   erasePrivacySubject(input: PrivacySubjectErasureRequest): Promise<PrivacySubjectErasure>;
   previewPrivacySubjectErasure(input: PrivacySubjectErasureRequest): Promise<PrivacySubjectErasurePreview>;
@@ -2853,9 +3137,10 @@ export interface Api {
   complianceReportRun(id: string): Promise<ComplianceReportRun>;
   requeueComplianceReportRun(id: string): Promise<ComplianceReportRun>;
   placeComplianceReportLegalHold(id: string, body: { reason: string }): Promise<ComplianceReportRun>;
-  releaseComplianceReportLegalHold(id: string): Promise<ComplianceReportRun>;
+  releaseComplianceReportLegalHold(id: string, reason?: string): Promise<ComplianceReportRun>;
   downloadScheduledReport(id: string): Promise<string>;
   policyVersions(): Promise<PolicyVersionList>;
+  policyVersion(id: string): Promise<PolicyVersion>;
   createPolicyVersion(input: PolicyVersionRequest): Promise<PolicyVersion>;
   activatePolicyVersion(id: string, input: PolicyVersionActionRequest): Promise<PolicyVersion>;
   rollbackPolicyVersion(id: string, input: PolicyVersionActionRequest): Promise<PolicyVersion>;
@@ -2893,11 +3178,14 @@ export interface Api {
   pauseMigrationRun(id: string, request?: MigrationRunActionRequest): Promise<MigrationRun>;
   resumeMigrationRun(id: string): Promise<MigrationRun>;
   rollbackMigrationRun(id: string, request?: MigrationRunActionRequest): Promise<MigrationRun>;
+  /** Ends a halted run with a reason; what it changed on the hosts stays. */
+  endMigrationRun(id: string, request: MigrationRunActionRequest): Promise<MigrationRun>;
   // I1: managed identities whose ownership cannot answer an incident question.
-  unownedIdentities(): Promise<UnownedQueue>;
+  unownedIdentities(page?: { limit: number; cursor?: string }): Promise<UnownedQueue>;
   // H4: what blocks a CA key's destruction.
   caRetirementChecklist(keyId: string): Promise<RetirementChecklist>;
-  retireCAKey(keyId: string, input: CARetirementRequest): Promise<CARetirementReceipt>;
+  caRetirementStatement(keyId: string, input: CARetirementStatementRequest, reviewer: Pick<Me, "tenant_id" | "subject">): Promise<CARetirementStatement>;
+  retireCAKey(keyId: string, input: CARetirementRequest, key: string, reviewer: Pick<Me, "tenant_id" | "subject">): Promise<CARetirementReceipt>;
   retryCAKeyRetirement(keyId: string, input: CARetirementRetryRequest): Promise<CARetirementRetryReceipt>;
   releaseCAKeyDependent(keyId: string, input: CAKeyDependentReleaseRequest): Promise<CAKeyDependentReleaseReceipt>;
   previewCAKeyReprotectionPlan(keyId: string, input: CAReprotectionSelection): Promise<CAReprotectionPreview>;
@@ -2923,10 +3211,13 @@ export interface Api {
   deletePAMGatewayPool(name: string, revision: number, idempotencyKey?: string): Promise<unknown>;
   pamTemplates(): Promise<PAMAccessTemplateList>;
   updatePAMTemplate(id: string, input: PAMAccessTemplateRequest, idempotencyKey?: string): Promise<PAMAccessTemplate>;
+  createPAMTemplate(input: PAMAccessTemplateRequest, idempotencyKey?: string): Promise<PAMAccessTemplate>;
+  deletePAMTemplate(id: string, idempotencyKey?: string): Promise<unknown>;
   pamTargets(): Promise<PAMTargetList>;
   pamTarget(targetType: string, id: string): Promise<PAMTarget>;
   registerPAMTarget(input: PAMTargetRequest, idempotencyKey?: string): Promise<PAMTarget>;
   disablePAMTarget(targetType: string, id: string, reason: string, idempotencyKey?: string): Promise<PAMTarget>;
+  updatePAMTarget(targetType: string, id: string, input: PAMTargetUpdateRequest, idempotencyKey?: string): Promise<PAMTarget>;
   checkPAMTargetHealth(targetType: string, id: string, idempotencyKey?: string): Promise<PAMTarget>;
   pamDiscoverySources(): Promise<PAMDiscoverySourceList>;
   savePAMDiscoverySource(providerID: string, intervalSeconds: number, idempotencyKey?: string): Promise<PAMDiscoverySource>;
@@ -3016,6 +3307,10 @@ export interface Api {
   pamSession(id: string): Promise<PAMSession>;
   requestPAMSession(input: PAMSessionRequest, idempotencyKey?: string): Promise<PAMApprovalRequest>;
   pamRequestProgress(approvalId: string): Promise<PAMRequestProgress>;
+  /** The caller's own privileged access requests, newest first. */
+  pamOwnRequests(options?: { limit?: number; cursor?: string }): Promise<PAMOwnRequestList>;
+  /** Take back one's own request that nobody has used yet. */
+  withdrawPAMRequest(approvalId: string, idempotencyKey?: string): Promise<PAMRequestProgress>;
   openPAMSession(input: PAMSessionActivationRequest, idempotencyKey?: string): Promise<PAMSession>;
   revokePAMSession(id: string, reason: string, idempotencyKey?: string): Promise<PAMSession>;
   openPAMTerminal(sessionID: string, request: PAMTerminalRequest, idempotencyKey?: string, signal?: AbortSignal): Promise<PAMTerminal>;
@@ -3024,6 +3319,8 @@ export interface Api {
   writePAMTerminal(sessionID: string, terminalID: string, data: string, idempotencyKey?: string): Promise<PAMTerminal>;
   resizePAMTerminal(sessionID: string, terminalID: string, size: { cols: number; rows: number }, idempotencyKey?: string): Promise<PAMTerminal>;
   closePAMTerminal(sessionID: string, terminalID: string, idempotencyKey?: string): Promise<PAMTerminal>;
+  /** The terminals you still have open on a session. */
+  pamTerminals(sessionID: string): Promise<PAMTerminalList>;
   runPAMQuery(sessionID: string, query: PAMQueryRequest, idempotencyKey?: string, signal?: AbortSignal): Promise<PAMQueryResult>;
   acmeDNS01ProviderConfig(id: string): Promise<ACMEDNS01ProviderConfig>;
   createACMEDNS01ProviderConfig(input: ACMEDNS01ProviderConfigRequest): Promise<ACMEDNS01ProviderConfig>;
@@ -3036,6 +3333,7 @@ export interface Api {
   retryACMEDNS01QualificationCleanup(id: string): Promise<ACMEDNS01QualificationRun>;
   revokeAgentCert(id: string, input: AgentCertRevocationRequest): Promise<AgentCertRevocation>;
   caCeremony(id: string): Promise<CAKeyCeremony>;
+  caCeremonies(status?: "pending" | "completed" | "cancelled"): Promise<CAKeyCeremony[]>;
   caAuthorities(init?: Pick<RequestInit, "headers" | "signal">): Promise<CAAuthorityList>;
   edgeSegmentPolicies(): Promise<EdgeSegmentPolicyList>;
   setEdgeSegmentPolicy(id: string, input: EdgeSegmentPolicyInput, idempotencyKey?: string): Promise<EdgeSegmentPolicy>;
@@ -3058,12 +3356,25 @@ export interface Api {
   createRootCA(input: CACreateRootRequest, idempotencyKey?: string): Promise<CAAuthority>;
   createIntermediateCA(input: CACreateIntermediateRequest): Promise<CAAuthority>;
   signIntermediateCSR(id: string, input: CAIssueIntermediateRequest): Promise<CAIssuedIntermediate>;
+  listCASignedIntermediates(id: string, cursor?: string): Promise<CASignedIntermediateList>;
   listUpstreamStandingApprovals(id: string): Promise<CAUpstreamStandingApproval[]>;
   grantUpstreamStandingApproval(id: string, input: CAUpstreamStandingApprovalGrantRequest): Promise<CAUpstreamStandingApproval>;
   revokeUpstreamStandingApproval(id: string, approvalID: string, reason: string): Promise<CAUpstreamStandingApproval>;
   issueLeafFromCA(id: string, input: CAIssueLeafRequest): Promise<CAIssuedLeaf>;
-  bulkRevokeCertificates(input: BulkRevokeRequest): Promise<BulkRevokeResult>;
-  bulkRevokeIdentities(input: BulkRevokeRequest): Promise<BulkRevokeResult>;
+  /** Gives a certificate the inventory lacks its row, from its public PEM. `source` names where it was issued. */
+  recoverCertificateFromPEM(source: "managed_ca" | "pki_secret", pem: string, idempotencyKey: string): Promise<PKISecretLeafRecoveryResult>;
+  takeBackCertificates(input: CertificateTakeBackRequest, idempotencyKey: string): Promise<CertificateTakeBackResult>;
+  revokeCASerial(caID: string, input: CASerialRevocationRequest, idempotencyKey: string): Promise<CASerialRevocation>;
+  /** Asks the CA whether it would issue, by the checks issuance makes, without signing or recording anything. */
+  evaluateLeafFromCA(id: string, input: CAIssueLeafRequest): Promise<CALeafEvaluation>;
+  bulkRevokeCertificates(input: BulkRevokeRequest, idempotencyKey?: string): Promise<BulkRevokeResult>;
+  bulkRevokeIdentities(input: BulkRevokeRequest, idempotencyKey?: string): Promise<BulkRevokeResult>;
+  /** Takes sites out of service; with `preview` it only says what would happen. */
+  closeIdentities(input: IdentityCloseRequest, idempotencyKey?: string): Promise<IdentityCloseResult>;
+  handOverIdentities(input: IdentityHandOverRequest, idempotencyKey?: string): Promise<IdentityHandOverResult>;
+  takeBackIdentities(input: IdentityTakeBackRequest, idempotencyKey?: string): Promise<IdentityTakeBackResult>;
+  handedOverIdentities(): Promise<HandedOverList>;
+  changeIdentityProfile(id: string, input: IdentityProfileRequest, idempotencyKey?: string): Promise<IdentityProfileResult>;
   connectorTarget(id: string): Promise<DeploymentTarget>;
   connectorTargetImpact(id: string): Promise<ChangeImpact>;
   profileImpact(name: string): Promise<ChangeImpact>;
@@ -3078,6 +3389,7 @@ export interface Api {
   operationLedgerItem(id: string): Promise<OperationLedgerDetail>;
   operationsDashboard(): Promise<OperationsDashboard>;
   connectorDelivery(id: string): Promise<ConnectorDelivery>;
+  retryHostDelivery(id: string, input: HostDeliveryRetry, idempotencyKey?: string): Promise<HostDeliveryRetryAccepted>;
   previewEphemeralCredential(input: EphemeralCredentialRequest): Promise<EphemeralCredentialPreview>;
   requestEphemeralCredential(input: EphemeralCredentialRequest): Promise<EphemeralCredential>;
   approveEphemeralCredential(id: string, input: EphemeralApprovalRequest): Promise<EphemeralApproval>;
@@ -3091,16 +3403,19 @@ export interface Api {
   deleteMDMSCEPPolicy(id: string): Promise<void>;
   previewMDMSCEPChallengeRotation(id: string): Promise<MDMSCEPChallengeRotationPreview>;
   rotateMDMSCEPChallenge(id: string): Promise<MDMSCEPChallengeRotated>;
-  notification(id: string): Promise<Notification>;
-  owner(id: string): Promise<Owner>;
-  updateOwner(id: string, input: OwnerRequest): Promise<Owner>;
+  notification(id: string, options?: { include_renewal_path?: boolean }): Promise<Notification>;
+  owner(id: string, signal?: AbortSignal): Promise<Owner>;
+  updateOwner(id: string, input: OwnerRequest, idempotencyKey?: string, expectedPrincipal?: Pick<Me, "tenant_id" | "subject">): Promise<Owner>;
   deleteOwner(id: string): Promise<void>;
   platformDistribution(): Promise<PlatformDistributionStatus>;
   privacyArchiveAttestations(options?: { limit?: number; cursor?: string; subjectRef?: string }): Promise<PrivacyArchiveErasureAttestationList>;
   recordPrivacyArchiveAttestation(input: PrivacyArchiveErasureAttestationRequest): Promise<PrivacyArchiveErasureAttestation>;
   remediationOwnerActions(ownerId?: string): Promise<OwnerRemediationQueue>;
   previewSecretRotation(input: SecretRotationRequest): Promise<SecretRotationPreview>;
-  runSecretRotation(input: SecretRotationRequest): Promise<SecretRotation>;
+  runSecretRotation(input: SecretRotationRequest, idempotencyKey?: string): Promise<SecretRotation>;
+  secretRotations(options?: { limit?: number; cursor?: string }): Promise<SecretStaticRotationList>;
+  secretRotation(id: string): Promise<SecretStaticRotation>;
+  retrySecretRotationRetirement(id: string, idempotencyKey: string): Promise<SecretStaticRotation>;
   createSecretRotationSchedule(input: SecretRotationScheduleRequest): Promise<SecretRotationSchedule>;
   secretRotationSchedules(options?: { limit?: number; cursor?: string }): Promise<SecretRotationScheduleList>;
   getSecretRotationSchedule(id: string): Promise<SecretRotationSchedule>;
@@ -3153,8 +3468,11 @@ export interface Api {
   revokeBrokerAgentIdentity(id: string, input: BrokerAgentIdentityRevokeRequest, idempotencyKey?: string): Promise<BulkRevokeResult>;
   generateNHIReviewCampaign: typeof accessReview.generateNHIReviewCampaign;
   nhiReviewResult: typeof accessReview.nhiReviewResult;
+  governance(): Promise<Governance>;
+  tryPolicyOnPastRequests(input: PolicyTryRequest): Promise<PolicyTry>;
   workloadAttesterTrustSources(): Promise<WorkloadAttesterTrustSourceList>;
   createWorkloadAttesterTrustSource(input: WorkloadAttesterTrustSourceRequest): Promise<WorkloadAttesterTrustSource>;
+  testWorkloadAttesterTrustSource(id: string, input: WorkloadAttesterTrustSourceTestRequest): Promise<WorkloadAttesterTrustSourceTestResult>;
   updateWorkloadAttesterTrustSource(id: string, input: WorkloadAttesterTrustSourceRequest): Promise<WorkloadAttesterTrustSource>;
   rotateWorkloadAttesterTrustSource(id: string, input: WorkloadAttesterTrustSourceRotateRequest): Promise<WorkloadAttesterTrustSourceRotated>;
   revokeWorkloadAttesterTrustSource(id: string, input: WorkloadAttesterTrustSourceRevokeRequest): Promise<WorkloadAttesterTrustSourceRevoked>;
@@ -3181,15 +3499,19 @@ export interface Api {
   estQualification(): Promise<ESTQualificationResult>;
   /** F23: effect-free proof of public SCEP capabilities, CA material, and the empty-message refusal wall. */
   scepQualification(): Promise<SCEPQualificationResult>;
+  /** Which CA answers SCEP clients, and why the built-in one does when a managed CA was wanted. */
+  scepIssuer(): Promise<SCEPIssuer>;
   /** F55: server-owned, tenant-scoped CMP gate qualification with no PKIMessage, signer call, external call, or write. */
   cmpQualification(): Promise<CMPQualification>;
   /** F51: server-owned, tenant-scoped TSA readiness with no TimeStampReq, signer call, filesystem read, or write. */
   tsaQualification(): Promise<TSAQualification>;
   /** F24: server-owned SPIFFE UDS posture without dialing the socket, requesting an SVID, calling the signer, or writing. */
   spiffeQualification(): Promise<SPIFFEQualification>;
+  spiffeHosts(): Promise<Pick<SPIFFEQualification, "host_agents_serving" | "host_entries">>;
   mdmSCEPStatus(): Promise<MDMSCEPStatus>;
   mdmSCEPPolicies(): Promise<MDMSCEPPolicyList>;
-  secretPage(options?: { limit?: number; cursor?: string }): Promise<SecretMetaList>;
+  secretPage(options?: { limit?: number; cursor?: string; query?: string }): Promise<SecretMetaList>;
+  secretDeliveries(name: string, signal?: AbortSignal): Promise<SecretDeliveries>;
   previewSecretAccess(input: SecretAccessPreviewRequest): Promise<SecretAccessPreview>;
   previewSecretCreate(input: SecretCreateRequest): Promise<SecretStoreCreatePreview>;
   createSecret(input: SecretCreateRequest): Promise<SecretMeta>;
@@ -3199,6 +3521,8 @@ export interface Api {
    * to the browser's human session cookie. The caller must discard the value. */
   getSecretWithToken(name: string, token: string): Promise<SecretValue>;
   getSecretVersion(name: string, version: number): Promise<SecretValue>;
+  /** Every stored version with when it was written, by whom and by what; no values. */
+  secretHistory(name: string): Promise<SecretHistory>;
   recoverSecret(name: string, input: SecretRecoverRequest): Promise<SecretMeta>;
   rotateSecret(name: string, input: SecretRotateRequest, idempotencyKey?: string): Promise<SecretMeta>;
   deleteSecret(name: string, idempotencyKey?: string): Promise<void>;
@@ -3227,6 +3551,7 @@ export interface Api {
   deleteSecretSyncWorkloadIdentitySource(id: string): Promise<void>;
   kubernetesCSRSupport(): Promise<KubernetesCSRSupport>;
   kubernetesCertManagerRequests(): Promise<KubernetesCertManagerRequests>;
+  kubernetesCertificates(): Promise<KubernetesCertManagerRequests>;
   kubernetesTrustBundles(): Promise<KubernetesTrustBundleDistribution>;
   kubernetesTrustRollouts(): Promise<KubernetesTrustRolloutList>;
   startKubernetesTrustRollout(input: KubernetesTrustRolloutRequest): Promise<KubernetesTrustRollout>;
@@ -3268,7 +3593,7 @@ export interface Api {
   createSecretProject(input: SecretProjectCreateRequest, idempotencyKey?: string): Promise<SecretProject>;
   addSecretProjectEnvironment(project: string, input: SecretProjectEnvironmentRequest, idempotencyKey?: string): Promise<SecretProject>;
   putSecretProjectMember(project: string, subject: string, input: SecretProjectMemberRequest, idempotencyKey?: string): Promise<SecretProject>;
-  deleteSecretProjectMember(project: string, subject: string): Promise<SecretProject>;
+  deleteSecretProjectMember(project: string, subject: string, reason?: string): Promise<SecretProject>;
   explainSecretProjectMemberAccess(project: string, subject: string, secret: string, action: "read" | "write"): Promise<SecretAccessExplain>;
   renameSecretProject(project: string, input: SecretProjectRenameRequest, idempotencyKey?: string): Promise<SecretProject>;
   renameSecretProjectEnvironment(project: string, environment: string, input: SecretProjectRenameRequest, idempotencyKey?: string): Promise<SecretProject>;
@@ -3337,7 +3662,14 @@ export interface Api {
   rewrapTransit(input: TransitRewrapRequest): Promise<TransitCiphertext>;
   signTransit(input: TransitSignRequest): Promise<TransitSignature>;
   verifyTransit(input: TransitVerifyRequest): Promise<TransitVerify>;
-  notifications(options?: { limit?: number; cursor?: string; status?: Notification["status"]; order?: "asc" | "desc" }): Promise<NotificationList>;
+  notifications(options?: {
+    limit?: number;
+    cursor?: string;
+    status?: Notification["status"];
+    order?: "asc" | "desc";
+    includeNextReply?: boolean;
+    expiryCase?: string;
+  }): Promise<NotificationList>;
   notificationChannels(): Promise<NotificationChannelList>;
   createNotificationChannel(input: NotificationChannelRequest): Promise<NotificationChannel>;
   getNotificationChannel(id: string): Promise<NotificationChannel>;
@@ -3355,6 +3687,9 @@ export interface Api {
   updateNotificationRoutingPolicy(id: string, input: NotificationRoutingPolicyRequest): Promise<NotificationRoutingPolicy>;
   deleteNotificationRoutingPolicy(id: string): Promise<void>;
   testNotificationChannel(id: string, input: NotificationChannelTestRequest): Promise<NotificationChannelTest>;
+  resolveExpiryNotice(id: string, input: ExpiryResolutionRequest): Promise<Notification>;
+  acceptExpiryNotice(id: string): Promise<Notification>;
+  handOffExpiryNotice(id: string): Promise<Notification>;
   markNotificationRead(id: string): Promise<Notification>;
   requeueNotification(id: string): Promise<Notification>;
 }
@@ -3378,24 +3713,24 @@ async function allPendingApprovalRequests(): Promise<PendingApprovalRequest[]> {
   return items;
 }
 
-// Owner pickers and the Ownership directory need a complete tenant directory.
-// A single GET silently hid every owner after the API's first 20 UUIDs, so an
-// operator could not edit or remove a newly created record in a populated tenant.
-async function allOwners(init?: RequestInit): Promise<Owner[]> {
-  const owners: Owner[] = [];
+// Pickers, counts and lookups by ID need the whole list. One GET returns 20 rows, and
+// what came after them was missing without a word: an owner that nobody could edit, an
+// agent fleet of 20, a certificate without its Renew button.
+async function wholeList<T>(path: string, init?: RequestInit): Promise<T[]> {
+  const rows: T[] = [];
   const seen = new Set<string>();
   let cursor = "";
   do {
-    const query = new URLSearchParams({ limit: "100" });
+    const query = new URLSearchParams({ limit: "1000" });
     if (cursor) query.set("cursor", cursor);
-    const page = await req<{ items: Owner[]; next_cursor?: string }>(`/api/v1/owners?${query.toString()}`, init);
-    owners.push(...(page.items ?? []));
+    const page = await req<{ items?: T[]; agents?: T[]; next_cursor?: string }>(`${path}?${query.toString()}`, init);
+    rows.push(...(page.items ?? page.agents ?? []));
     const next = page.next_cursor ?? "";
-    if (next && seen.has(next)) throw new Error("owner directory returned a repeated cursor");
+    if (next && seen.has(next)) throw new Error("the server returned the same page twice");
     if (next) seen.add(next);
     cursor = next;
   } while (cursor);
-  return owners;
+  return rows;
 }
 
 // A199: the key's provider rides along so a handle that exists under two
@@ -3418,7 +3753,9 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   // the last restore drill established. Both, because they answer different
   // questions: verification says the bytes still match, a drill says they
   // reproduce state.
-  drPosture: () => req<DRPosture>("/api/v1/platform/dr-posture"),
+  drPosture: () => reqReceived<DRPosture>("/api/v1/platform/dr-posture"),
+  restoreNotice: () => req<RestoreNotice>("/api/v1/platform/restore-notice"),
+  acknowledgeRestoreNotice: (idempotencyKey) => mutate<RestoreNotice>("POST", "/api/v1/platform/restore-notice/acknowledge", {}, idempotencyKey),
   // A246-L1: the upgrade preflight against this deployment's database.
   upgradePreflight: () => req<UpgradePreflight>("/api/v1/platform/upgrade-preflight"),
   authorityAgreement: () => req<AuthorityAgreementReport>("/api/v1/reconcile/agreement"),
@@ -3441,8 +3778,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   closeMisuseIncident: (id, input, idempotencyKey = newIdempotencyKey()) =>
     mutate<MisuseIncident>("POST", `/api/v1/misuse/incidents/${encodeURIComponent(id)}/close`, input, idempotencyKey),
   cryptoReadiness: () => req<CryptoReadiness>("/api/v1/graph/crypto-readiness"),
-  cryptoReadinessExport: () => req<CryptoReadinessExport>("/api/v1/graph/crypto-readiness/export"),
-  ownershipConflicts: () => req<OwnershipConflictList>("/api/v1/owners/ownership-conflicts"),
+  cryptoReadinessExport: () => reqReceived<CryptoReadinessExport>("/api/v1/graph/crypto-readiness/export"),
+  ownershipConflicts: (page) => req<OwnershipConflictList>("/api/v1/owners/ownership-conflicts" + pageQueryString(page)),
   importOwnership: (csv, idempotencyKey) =>
     req<OwnershipImportResult>("/api/v1/owners/import", {
       method: "POST",
@@ -3460,35 +3797,51 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   controlPlaneKeygen: () => req<ControlPlaneKeygen>("/api/v1/tenant/key-generation"),
   putControlPlaneKeygen: (input, idempotencyKey) => mutate<ControlPlaneKeygen>("PUT", "/api/v1/tenant/key-generation", input, idempotencyKey),
   tenantSetupChecklist: () => req<TenantSetupChecklist>("/api/v1/setup/checklist"),
-  renameTenant: (name, idempotencyKey) => mutate<TenantSetupChecklist>("PUT", "/api/v1/tenant/name", { name }, idempotencyKey),
+  renameTenant: (name, idempotencyKey, edit_revision) => mutate<TenantSetupChecklist>("PUT", "/api/v1/tenant/name", { name, edit_revision }, idempotencyKey),
   setSetupGuideCompletion: (completed, idempotencyKey) =>
     mutate<TenantSetupChecklist>("PUT", "/api/v1/setup/checklist/completion", { completed }, idempotencyKey),
   selectSetupIssuer: (input, idempotencyKey) => mutate<TenantSetupChecklist>("PUT", "/api/v1/setup/checklist/issuer", input, idempotencyKey),
   confirmSetupKeyBackup: (idempotencyKey) => mutate<TenantSetupChecklist>("POST", "/api/v1/setup/key-backup/confirm", { confirmed: true }, idempotencyKey),
   tenantLocalSignin: () => req<TenantLocalSigninPolicy>("/api/v1/tenant/local-signin"),
-  setTenantLocalSignin: (enabled, idempotencyKey) => mutate<TenantLocalSigninPolicy>("PUT", "/api/v1/tenant/local-signin", { enabled }, idempotencyKey),
+  setTenantLocalSignin: (enabled, idempotencyKey, edit_revision) =>
+    mutate<TenantLocalSigninPolicy>("PUT", "/api/v1/tenant/local-signin", { enabled, edit_revision }, idempotencyKey),
   singleOperator: () => req<SingleOperator>("/api/v1/tenant/single-operator"),
+  governance: () => req<Governance>("/api/v1/tenant/governance"),
+  tryPolicyOnPastRequests: (input) => postRead<PolicyTry>("/api/v1/policy/try-past", input),
   putSingleOperator: (input, idempotencyKey) => mutate<SingleOperator>("PUT", "/api/v1/tenant/single-operator", input, idempotencyKey),
   uncertainDeliveries: () => req<UncertainDeliveryList>("/api/v1/uncertain-deliveries?limit=100"),
   releaseUncertainDelivery: (ref, input, idempotencyKey) =>
     mutate<UncertainDeliveryRelease>("POST", `/api/v1/uncertain-deliveries/${encodeURIComponent(String(ref))}/release`, input, idempotencyKey),
-  providerAccessPolicy: () => req<ProviderAccessPolicy>("/api/v1/provider-access/policy"),
-  putProviderAccessPolicy: (input, idempotencyKey) => mutate<ProviderAccessPolicy>("PUT", "/api/v1/provider-access/policy", input, idempotencyKey),
+  providerAccessPolicy: () => req<ProviderAccessPolicy>("/api/v1/provider-access/policy", { cache: "no-store", mode: "same-origin", redirect: "error" }),
+  putProviderAccessPolicy: (input, idempotencyKey, expectedPrincipal) =>
+    mutate<ProviderAccessPolicy>("PUT", "/api/v1/provider-access/policy", input, idempotencyKey, expectedPrincipal),
   providerAccessRequests: async () => {
-    const out = await req<{ items: ProviderAccessRequest[] | null }>("/api/v1/provider-access/requests");
-    return out.items ?? [];
+    const out = await req<{ items: ProviderAccessRequest[] | null }>("/api/v1/provider-access/requests", {
+      cache: "no-store",
+      mode: "same-origin",
+      redirect: "error",
+    });
+    if (!Array.isArray(out.items)) throw new Error("Missing provider access records");
+    return out.items;
   },
   providerAccessConsents: async (grantId) => {
-    const out = await req<{ items: ProviderAccessConsent[] | null }>(`/api/v1/provider-access/consents/${encodeURIComponent(grantId)}`);
-    return out.items ?? [];
+    const out = await req<{ items: ProviderAccessConsent[] | null }>(`/api/v1/provider-access/consents/${encodeURIComponent(grantId)}`, {
+      cache: "no-store",
+      mode: "same-origin",
+      redirect: "error",
+    });
+    if (!Array.isArray(out.items)) throw new Error("Missing provider access records");
+    return out.items;
   },
-  consentProviderAccess: (grantId, input, idempotencyKey) =>
-    mutate<ProviderAccessConsent>("POST", `/api/v1/provider-access/consents/${encodeURIComponent(grantId)}`, input, idempotencyKey),
+  consentProviderAccess: (grantId, input, idempotencyKey, expectedPrincipal) =>
+    mutate<ProviderAccessConsent>("POST", `/api/v1/provider-access/consents/${encodeURIComponent(grantId)}`, input, idempotencyKey, expectedPrincipal),
   cmdbSchedule: () => req<CMDBReconcileSchedule>("/api/v1/owners/cmdb-schedule"),
   putCMDBSchedule: (input, idempotencyKey) => mutate<CMDBReconcileSchedule>("PUT", "/api/v1/owners/cmdb-schedule", input, idempotencyKey),
   runCMDBScheduleNow: (idempotencyKey) => mutate<CMDBReconcileRunNow>("POST", "/api/v1/owners/cmdb-schedule/run", undefined, idempotencyKey),
   issuanceRequests: () => req<IssuanceRequestList>("/api/v1/issuance-requests"),
   issuanceRequest: (id) => req<IssuanceRequest>(`/api/v1/issuance-requests/${encodeURIComponent(id)}`),
+  retryFirstIssuance: (id, input, key, reviewedBy) =>
+    mutate<FirstIssuanceRetry>("POST", `/api/v1/identities/${encodeURIComponent(id)}/issuance-retry`, input, key, reviewedBy),
   identityIssuanceResult: (id, requestKey) =>
     req<IdentityIssuanceResult>(`/api/v1/identities/${encodeURIComponent(id)}/issuance-result?request_key=${encodeURIComponent(requestKey)}`),
   issuanceRequestIssuers: () => req<IssuanceRequestIssuerList>("/api/v1/issuance-requests/issuers"),
@@ -3520,7 +3873,50 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   mdmPollSchedules: () => req<MDMPollScheduleList>("/api/v1/mdm/poll-schedule"),
   putMDMPollSchedule: (input) => mutate<MDMPollSchedule>("PUT", "/api/v1/mdm/poll-schedule", input),
   mdmDeviceTrace: (mdm, id) => req<MDMDeviceTrace>(`/api/v1/mdm/${encodeURIComponent(mdm)}/devices/${encodeURIComponent(id)}/trace`),
-  agentUpgradeCampaign: () => req<AgentUpgradeCampaign>("/api/v1/agents/upgrade-campaign"),
+  agentUpgradeCampaign: (page) =>
+    req<AgentUpgradeCampaign>(
+      "/api/v1/agents/upgrade-campaign" +
+        (page
+          ? "?" +
+            new URLSearchParams(
+              Object.entries(page)
+                .filter(([, value]) => value !== undefined && value !== "")
+                .map(([name, value]) => [name, String(value)]),
+            ).toString()
+          : ""),
+    ),
+  openAgentUpgradeCampaign: (input, key, account, signal) =>
+    mutate<AgentUpgradeCampaign>("POST", "/api/v1/agents/upgrade-campaign", input, key, account, signal),
+  pauseAgentUpgradeCampaign: (revision, key, account, signal) =>
+    mutate<AgentUpgradeCampaign>(
+      "POST",
+      "/api/v1/agents/upgrade-campaign/pause?expected_revision=" + encodeURIComponent(revision),
+      undefined,
+      key,
+      account,
+      signal,
+    ),
+  resumeAgentUpgradeCampaign: (revision, key, account, signal) =>
+    mutate<AgentUpgradeCampaign>(
+      "POST",
+      "/api/v1/agents/upgrade-campaign/resume?expected_revision=" + encodeURIComponent(revision),
+      undefined,
+      key,
+      account,
+      signal,
+    ),
+  cancelAgentUpgradeCampaign: (revision, key, account, signal) =>
+    mutate<AgentUpgradeCampaign>(
+      "POST",
+      "/api/v1/agents/upgrade-campaign/cancel?expected_revision=" + encodeURIComponent(revision),
+      undefined,
+      key,
+      account,
+      signal,
+    ),
+  assignAgentUpgradeRing: (input, key, account, signal) => mutate<AgentRingInput>("POST", "/api/v1/agents/upgrade-ring", input, key, account, signal),
+  autoAssignAgentUpgradeRings: (input, key, account, signal) =>
+    mutate<AgentRingAutoAssignment>("POST", "/api/v1/agents/upgrade-rings/auto-assign", input, key, account, signal),
   tenantKeyDomain: () => req<TenantKeyDomainStatus>("/api/v1/platform/tenant-key-domain"),
   migrateTenantKeyDomain: (input) => mutate<TenantKeyDomainStatus>("POST", "/api/v1/platform/tenant-key-domain/migrate", input),
   sealTenantKeyDomain: () => mutate<TenantKeyDomainSealReceipt>("POST", "/api/v1/platform/tenant-key-domain/seal"),
@@ -3539,12 +3935,13 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     if (options?.expiringFrom) qs.set("expiring_from", options.expiringFrom);
     if (options?.order) qs.set("order", options.order);
     if (options?.query) qs.set("q", options.query);
+    if (options?.status) qs.set("status", options.status);
+    if (options?.needsAction) qs.set("needs_action", "true");
     const suffix = qs.toString();
     return req<CertificatePage>(`/api/v1/certificates${suffix ? `?${suffix}` : ""}`, {
       signal: options?.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
     });
   },
-  certificates: () => api.certificatePage().then((r) => r.items ?? []),
   certificateHealth: (signal) =>
     req<CertificateHealthDashboard>("/api/v1/certificates/health", {
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
@@ -3570,6 +3967,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   acmeOperatorPlan: () => req<ACMEOperatorPlan>("/api/v1/acme/operator-plan"),
   acmeAccounts: () => req<ACMEAccountList>("/api/v1/acme/accounts"),
   acmeAccountOrders: (accountID) => req<ACMEOrderList>(`/api/v1/acme/accounts/${encodeURIComponent(accountID)}/orders`),
+  refreshACMEARI: (certificateID) =>
+    mutate<{ certificate_id: string }>("POST", `/api/v1/acme/ari/certificates/${encodeURIComponent(certificateID)}/refresh`, {}),
   deactivateACMEAccount: (accountID) => mutate<ACMEAccount>("POST", `/api/v1/acme/accounts/${encodeURIComponent(accountID)}/deactivate`, {}),
   acmeEABCredentials: () => req<ACMEEABPosture>("/api/v1/acme/eab-credentials"),
   setACMEEABCredentialDisabled: (kid, disabled) =>
@@ -3589,18 +3988,30 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   getCertificate: (id, options) =>
     req<Certificate>(`/api/v1/certificates/${encodeURIComponent(id)}${options?.includePublicChain ? "?include_public_chain=true" : ""}`, {
       signal: options?.signal,
+      ...(options?.review ? ({ cache: "no-store", mode: "same-origin", redirect: "error" } as const) : {}),
     }),
   getCertificateByFingerprint: (sha256) => req<Certificate>(`/api/v1/certificates/by-fingerprint?sha256=${encodeURIComponent(sha256)}`),
   ...certificateImports,
   recoverCertificateDER: certificateBytes.recoverCertificateDER,
-  certificateKeyAttestation: (id) => req<CertificateKeyAttestation>(`/api/v1/certificates/${encodeURIComponent(id)}/key-attestation`),
-  certificateAssuranceRecord: (id) => req<CertificateAssuranceRecord>(`/api/v1/certificates/${encodeURIComponent(id)}/assurance-record`),
+  certificateKeyAttestation: (id) => reqReceived<CertificateKeyAttestation>(`/api/v1/certificates/${encodeURIComponent(id)}/key-attestation`),
+  certificateAssuranceRecord: (id) => reqReceived<CertificateAssuranceRecord>(`/api/v1/certificates/${encodeURIComponent(id)}/assurance-record`),
   ingestCertificate: (input) => mutate<Certificate>("POST", "/api/v1/certificates", input),
-  owners: allOwners,
-  createOwner: (input) => mutate<Owner>("POST", "/api/v1/owners", input),
+  owners: (init) => wholeList<Owner>("/api/v1/owners", init),
+  createOwner: (input, idempotencyKey, expectedPrincipal) => mutate<Owner>("POST", "/api/v1/owners", input, idempotencyKey, expectedPrincipal),
+  expiryCoverage: (init) => req<ExpiryCoverage>("/api/v1/ownership/expiry-coverage", init),
+  changeExpiryCoverage: (input, key, expected) => mutate<ExpiryCoverage>("PUT", "/api/v1/ownership/expiry-coverage", input, key, expected),
   assignOwnership: (input, idempotencyKey, expectedPrincipal) =>
     mutate<OwnershipAssignmentResult>("POST", "/api/v1/ownership/assignments", input, idempotencyKey, expectedPrincipal),
-  attestOwner: (id) => mutate<Owner>("POST", `/api/v1/owners/${encodeURIComponent(id)}/attest`, {}),
+  ownerResponsibility: (id, signal) =>
+    req<OwnerResponsibility>(`/api/v1/owners/${encodeURIComponent(id)}/responsibility`, { signal, cache: "no-store", mode: "same-origin", redirect: "error" }),
+  answerOwnerRole: (id, input, idempotencyKey) =>
+    mutate<OwnerRoleAnswerResult>("POST", `/api/v1/owners/${encodeURIComponent(id)}/responsibility/answer`, input, idempotencyKey),
+  askOwnerRoles: (ownerId, idempotencyKey) =>
+    mutate<OwnerRoleAskResult>("POST", "/api/v1/ownership/responsibility/ask", ownerId ? { owner_id: ownerId } : {}, idempotencyKey),
+  ownerRoleRequests: (signal) =>
+    req<OwnerRoleRequestList>("/api/v1/ownership/responsibility/requests", { signal, cache: "no-store", mode: "same-origin", redirect: "error" }),
+  attestOwner: (id, idempotencyKey, expectedPrincipal) =>
+    mutate<Owner>("POST", `/api/v1/owners/${encodeURIComponent(id)}/attest`, {}, idempotencyKey, expectedPrincipal),
   ownershipExceptions: (identityId) =>
     req<OwnershipExceptionList>(`/api/v1/identities/${encodeURIComponent(identityId)}/ownership-exceptions`).then((result) => result.items ?? []),
   grantOwnershipException: (identityId, input) =>
@@ -3611,19 +4022,21 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       `/api/v1/identities/${encodeURIComponent(identityId)}/ownership-exceptions/${encodeURIComponent(exceptionId)}/revoke`,
       input,
     ),
-  issuers: () => req<{ items: Issuer[] }>("/api/v1/issuers").then((r) => r.items ?? []),
+  issuers: () => wholeList<Issuer>("/api/v1/issuers"),
   issuerCapabilities: () => req<IssuerCapabilityMatrix>("/api/v1/issuers/capabilities"),
+  revocationNotices: () => req<RevocationNotices>("/api/v1/certificates/revocation-notices"),
   createIssuer: (input) => mutate<Issuer>("POST", "/api/v1/issuers", input),
   protocolProfileStatus: () => req<ProtocolProfileStatus>("/api/v1/setup/protocols"),
   activateProtocolProfile: () => mutate<ProtocolProfileStatus>("POST", "/api/v1/setup/protocols/activate"),
+  checkExternalCA: (id, key) => mutate<ExternalCACheck>("POST", `/api/v1/external-cas/${encodeURIComponent(id)}/check`, undefined, key),
   externalCAs: (init) => req<ExternalCAList>("/api/v1/external-cas", init).then((r) => r.items ?? []),
-  issueExternalCA: (id, input) => mutate<ExternalCAIssuedCertificate>("POST", `/api/v1/external-cas/${encodeURIComponent(id)}/issue`, input),
+  issueExternalCA: (id, input, key) => mutate<ExternalCAIssuedCertificate>("POST", `/api/v1/external-cas/${encodeURIComponent(id)}/issue`, input, key),
   externalCAHeldIssues: (id) => req<ExternalCAHeldIssueList>(`/api/v1/external-cas/${encodeURIComponent(id)}/held-issues`).then((r) => r.items ?? []),
   adcsPendingRequests: (id) => req<ADCSPendingRequests>(`/api/v1/external-cas/${encodeURIComponent(id)}/adcs-requests`),
   resumeExternalCAHeldIssue: (id, requestID) =>
     mutate<ExternalCAHeldIssueResume>("POST", `/api/v1/external-cas/${encodeURIComponent(id)}/held-issues/${encodeURIComponent(String(requestID))}/resume`),
   caDiscoveryInventory: () => req<CADiscovery>("/api/v1/ca/discovery"),
-  identities: () => req<{ items: Identity[] }>("/api/v1/identities").then((r) => r.items ?? []),
+  identities: () => wholeList<Identity>("/api/v1/identities"),
   identityStatusSummary: async () => {
     const page = await req<IdentityList>("/api/v1/identities?limit=1&include_summary=true", { signal: AbortSignal.timeout(15_000) });
     const summary = page.summary;
@@ -3641,10 +4054,15 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     return { total: summary.total, by_status: byStatus };
   },
   identityPage: (options) =>
-    req<IdentityList>(`/api/v1/identities${pageQueryString(options)}`, {
-      signal: options?.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
-    }),
+    req<IdentityList>(
+      `/api/v1/identities${options?.attention ? pageQueryString(options, options.attention, "attention") : pageQueryString(options, options?.agent, "agent")}`,
+      {
+        signal: options?.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
+      },
+    ),
   approvalRequests: allPendingApprovalRequests,
+  approvalsForAdministrators: () =>
+    req<PendingApprovalRequestList>("/api/v1/approval-requests?status=pending&limit=1").then((page) => page.awaiting_administrator ?? 0),
   approvalRequestHistory: ({ cursor, limit }) => {
     const query = new URLSearchParams({ limit: String(limit) });
     if (cursor) query.set("cursor", cursor);
@@ -3660,23 +4078,27 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       intent_digest: intentDigest,
       reason,
     }),
-  nhiInventory: () => req<NHIInventory>("/api/v1/nhi/inventory"),
+  withdrawApprovalRequest: (id) => mutate<PendingApprovalRequest>("POST", `/api/v1/approval-requests/${encodeURIComponent(id)}/withdrawals`, {}),
+  nhiInventory: (options) => req<NHIInventory>(`/api/v1/nhi/inventory${topRowsQueryString(options)}`),
   nhiShadowPosture: () => req<NHIShadowPosture>("/api/v1/nhi/posture/shadow"),
   nhiPolicyCompliance: () => req<NHIPolicyCompliance>("/api/v1/nhi/policy/compliance"),
   nhiOverPrivilegePosture: () => req<NHIOverPrivilegePosture>("/api/v1/nhi/posture/overprivilege"),
   nhiStalePosture: () => req<NHIStalePosture>("/api/v1/nhi/posture/stale"),
+  handOffStaleNHIs: (input, idempotencyKey) => mutate<NHIStaleHandoffResult>("POST", "/api/v1/nhi/posture/stale/handoff", input, idempotencyKey),
   nhiStaticPosture: () => req<NHIStaticPosture>("/api/v1/nhi/posture/static-credentials"),
   nhiExposurePosture: () => req<NHIExposurePosture>("/api/v1/nhi/posture/exposure"),
   probeNHIExposure: (input, idempotencyKey) => mutate<NHIExposureProbeResult>("POST", "/api/v1/nhi/posture/exposure/probe", input, idempotencyKey),
   validateNHIAttackPaths: (input, idempotencyKey) => mutate<NHIAttackPathResult>("POST", "/api/v1/nhi/posture/exposure/attack-paths", input, idempotencyKey),
   nhiPostureAutomation: () => req<NHIPostureAutomation>("/api/v1/nhi/posture/automation"),
   decommissionNHI: (input) => mutate<NHIDecommissionResponse>("POST", "/api/v1/nhi/decommission", input),
-  ownershipAttribution: () => req<OwnershipAttribution>("/api/v1/ownership/attribution"),
+  ownershipAttribution: (options) => req<OwnershipAttribution>(`/api/v1/ownership/attribution${topRowsQueryString(options)}`),
   getIdentity: (id) => req<Identity>(`/api/v1/identities/${encodeURIComponent(id)}`),
   identityDeploymentEvidence: (id) => req<IdentityDeploymentEvidence>(`/api/v1/identities/${encodeURIComponent(id)}/deployment-evidence`),
-  identityApplication: (id) => req<IdentityApplicationView>(`/api/v1/identities/${encodeURIComponent(id)}/application`),
+  identityApplication: (id, signal) => req<IdentityApplicationView>(`/api/v1/identities/${encodeURIComponent(id)}/application`, { signal }),
   exportApplicationCBOM: (id, version) =>
-    req<CBOMCycloneDXExport>(`/api/v1/identities/${encodeURIComponent(id)}/application/cbom` + (version ? "?spec_version=" + encodeURIComponent(version) : "")),
+    reqReceived<CBOMCycloneDXExport>(
+      `/api/v1/identities/${encodeURIComponent(id)}/application/cbom` + (version ? "?spec_version=" + encodeURIComponent(version) : ""),
+    ),
   verifyApplicationBackends: (id, input, key) =>
     mutate<ApplicationRecheckReceipt>("POST", `/api/v1/identities/${encodeURIComponent(id)}/application/backends/verify`, input, key),
   reviewApplicationBackends: (id, input, key) =>
@@ -3750,7 +4172,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       input.subjectCSRPEM,
     );
   },
-  agents: (name) => req<{ agents: Agent[] }>(name ? `/api/v1/agents?name=${encodeURIComponent(name)}` : "/api/v1/agents").then((r) => r.agents ?? []),
+  agents: (name) =>
+    name ? req<{ agents: Agent[] }>(`/api/v1/agents?name=${encodeURIComponent(name)}`).then((r) => r.agents ?? []) : wholeList<Agent>("/api/v1/agents"),
   agentPage: (options) => req<AgentList>(`/api/v1/agents${pageQueryString(options)}`),
   previewEnrollmentPlan: (input) =>
     req<EnrollmentPlanPreview>("/api/v1/agents/enrollment-tokens/preview", {
@@ -3760,6 +4183,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     }),
   createEnrollmentToken: (input) => mutate<EnrollmentToken>("POST", "/api/v1/agents/enrollment-tokens", enrollmentTokenRequest(input)),
   offboardAgent: (id, input) => mutate<AgentOffboardResponse>("POST", `/api/v1/agents/${encodeURIComponent(id)}/offboard`, input),
+  endAgentJob: (id, jobID, input, idempotencyKey) =>
+    mutate<AgentJobEndResponse>("POST", `/api/v1/agents/${encodeURIComponent(id)}/jobs/${jobID}/end`, input, idempotencyKey),
   grantAgentRoles: (id, input) => mutate<Agent>("POST", `/api/v1/agents/${encodeURIComponent(id)}/roles`, input),
   discoveryCapabilities: () => req<DiscoveryCapabilityCatalog>("/api/v1/discovery/capabilities"),
   previewDiscoveryPlan: (input) => mutate<DiscoveryPlanPreview>("POST", "/api/v1/discovery/plans/preview", input),
@@ -3767,6 +4192,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   createDiscoverySegment: (input, idempotencyKey) => mutate<DiscoverySegment>("POST", "/api/v1/discovery/segments", input, idempotencyKey),
   discoverySources: (options) => req<DiscoverySourceList>(`/api/v1/discovery/sources${pageQueryString(options)}`),
   createDiscoverySource: (input) => mutate<DiscoverySource>("POST", "/api/v1/discovery/sources", input),
+  updateDiscoverySource: (id, input) => mutate<DiscoverySource>("PUT", `/api/v1/discovery/sources/${encodeURIComponent(id)}`, input),
   discoverySchedules: (options) => req<DiscoveryScheduleList>(`/api/v1/discovery/schedules${pageQueryString(options)}`),
   createDiscoverySchedule: (input) => mutate<DiscoverySchedule>("POST", "/api/v1/discovery/schedules", input),
   getDiscoverySchedule: (id) => req<DiscoverySchedule>(`/api/v1/discovery/schedules/${encodeURIComponent(id)}`),
@@ -3802,14 +4228,19 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     mutate<DriftRemediationDecision>("POST", `/api/v1/discovery/drift-remediation/${encodeURIComponent(id)}/decision`, input),
   discoveryFindings: (options) => {
     const qs = new URLSearchParams();
+    if (options?.id) qs.set("id", options.id);
     if (options?.order) qs.set("order", options.order);
     if (options?.limit != null) qs.set("limit", String(options.limit));
     if (options?.cursor) qs.set("cursor", options.cursor);
     if (options?.runId) qs.set("run_id", options.runId);
     if (options?.sourceKind) qs.set("source_kind", options.sourceKind);
     if (options?.kind) qs.set("kind", options.kind);
+    if (options?.excludeKind) qs.set("exclude_kind", options.excludeKind);
+    if (options?.state) qs.set("state", options.state);
     if (options?.triageStatus) qs.set("triage_status", options.triageStatus);
     if (options?.fingerprint) qs.set("fingerprint", options.fingerprint);
+    if (options?.query) qs.set("q", options.query);
+    if (options?.totals) qs.set("totals", "true");
     const suffix = qs.toString();
     return req<DiscoveryFindingList>(`/api/v1/discovery/findings${suffix ? `?${suffix}` : ""}`);
   },
@@ -3828,7 +4259,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   replaceCloudAccessKey: (id, input) => mutate<CloudKeyActionResult>("POST", `/api/v1/discovery/findings/${encodeURIComponent(id)}/cloud-key/replace`, input),
   connectorCatalog: (options) => req<ConnectorCatalog>("/api/v1/connectors/catalog" + pageQueryString(options)),
   connectorTargets: (init) => req<DeploymentTargetList>("/api/v1/connectors/targets", init),
-  createConnectorTarget: (input) => mutate<DeploymentTarget>("POST", "/api/v1/connectors/targets", input),
+  createConnectorTarget: (input, key) => mutate<DeploymentTarget>("POST", "/api/v1/connectors/targets", input, key),
   previewEndpointBinding: (input) => postRead<EndpointBindingPreview>("/api/v1/lifecycle/endpoint-bindings/preview", input),
   createEndpointBinding: (input, key) => mutate<EndpointBinding>("POST", "/api/v1/lifecycle/endpoint-bindings", input, key),
   bindIdentityConnectorTarget: (id, input) => mutate<Identity>("POST", `/api/v1/identities/${encodeURIComponent(id)}/connector-target`, input),
@@ -3838,10 +4269,15 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   rollbackConnectorTarget: (id, input) => mutate<ConnectorDelivery>("POST", `/api/v1/connectors/targets/${encodeURIComponent(id)}/rollback`, input),
   cancelConnectorTargetWork: (id, input, key) =>
     mutate<ConnectorWorkCancellation>("POST", `/api/v1/connectors/targets/${encodeURIComponent(id)}/cancel`, input, key),
+  allowSoftwareKey: (id, input) => mutate<DeploymentTarget>("POST", `/api/v1/connectors/targets/${encodeURIComponent(id)}/software-key-permission`, input),
+  withdrawSoftwareKey: (id) => mutate<DeploymentTarget>("DELETE", `/api/v1/connectors/targets/${encodeURIComponent(id)}/software-key-permission`),
   previewEndpointContainment: (id) => req<EndpointContainmentPreview>(`/api/v1/connectors/targets/${encodeURIComponent(id)}/contain/preview`),
   containEndpoint: (id, input, key) => mutate<ConnectorDelivery>("POST", `/api/v1/connectors/targets/${encodeURIComponent(id)}/contain`, input, key),
   requestEndpointRecoveryCheck: endpointRecovery.requestEndpointRecoveryCheck,
   getEndpointRecoveryCheck: endpointRecovery.getEndpointRecoveryCheck,
+  previewInstallationCheck: installationChecks.previewInstallationCheck,
+  requestInstallationCheck: installationChecks.requestInstallationCheck,
+  getInstallationCheck: installationChecks.getInstallationCheck,
   verificationSuggestions: verificationAddress.verificationSuggestions,
   confirmVerificationAddress: verificationAddress.confirmVerificationAddress,
   previewEndpointPurge: (id) => req<EndpointContainmentPreview>(`/api/v1/connectors/targets/${encodeURIComponent(id)}/purge/preview`),
@@ -3849,12 +4285,16 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   connectorDeliveries: (options) => {
     const query = new URLSearchParams(pageQueryString(options, options?.identityId));
     if (options?.idempotencyKey) query.set("idempotency_key", options.idempotencyKey);
+    if (options?.attention) query.set("attention", "true");
     return req<ConnectorDeliveryList>(`/api/v1/connectors/deliveries${query.size ? `?${query}` : ""}`);
   },
   lifecycleAutomationPlan: () => req<LifecycleAutomationPlan>("/api/v1/lifecycle/automation-plan"),
   validityReadiness: () => req<ValidityReadinessReport>("/api/v1/certificates/validity-readiness"),
   validityReadinessExport: () => req<ValidityReadinessExport>("/api/v1/certificates/validity-readiness/export"),
-  rotationRuns: (options) => req<RotationRunList>(`/api/v1/lifecycle/rotation-runs${pageQueryString(options, options?.identityId)}`),
+  rotationRuns: (options) => {
+    const query = pageQueryString(options, options?.identityId);
+    return req<RotationRunList>(`/api/v1/lifecycle/rotation-runs${options?.attention ? `${query ? `${query}&` : "?"}attention=true` : query}`);
+  },
   executeIncident: (input) => mutate<IncidentExecution>("POST", "/api/v1/incidents/executions", input),
   dispatchResponseIntegrations: (input) => mutate<ResponseIntegrationDispatch>("POST", "/api/v1/incidents/response-integrations/dispatch", input),
   createServiceNowTicket: (input) => mutate<ITSMTicket>("POST", "/api/v1/itsm/servicenow/tickets", input),
@@ -3874,22 +4314,31 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   fleetReissuanceRuns: (options) =>
     req<FleetReissuanceRunList>(`/api/v1/incidents/fleet-reissuance-runs${pageQueryString(options, options?.issuerId, "issuer_id")}`),
   getFleetReissuanceRun: (id) => req<FleetReissuanceRun>(`/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}`),
+  incidentEvidenceReport: (from) => req<EvidenceReport>(`/api/v1/reports/evidence/incident_response_evidence?from=${encodeURIComponent(from)}`),
   pauseFleetReissuance: (id, input) => mutate<FleetReissuanceRun>("POST", `/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/pause`, input),
   resumeFleetReissuance: (id, input) => mutate<FleetReissuanceRun>("POST", `/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/resume`, input),
   rollbackFleetReissuance: (id, input) =>
     mutate<FleetReissuanceRun>("POST", `/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/rollback`, input),
-  exportFleetReissuanceEvidence: (id) => req<FleetReissuanceEvidence>(`/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/evidence`),
+  takeBackFleetReissuance: (id, input) =>
+    mutate<FleetReissuanceRun>("POST", `/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/take-back`, input),
+  revokeReplacedFleetReissuance: (id, input) =>
+    mutate<FleetReissuanceRun>("POST", `/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/revoke-replaced`, input),
+  removeFleetReissuanceAnchors: (id, input) =>
+    mutate<FleetReissuanceRun>("POST", `/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/remove-anchors`, input),
+  followFleetReissuanceRun: (id) => req<FleetReissuanceRun>(`/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}?estate=false`),
+  exportFleetReissuanceEvidence: (id) => reqReceived<FleetReissuanceEvidence>(`/api/v1/incidents/fleet-reissuance-runs/${encodeURIComponent(id)}/evidence`),
   previewBreakglassIssue: (input) => postRead<BreakglassIssuePlanPreview>("/api/v1/breakglass/issue-ceremonies/preview", input),
   startBreakglassIssueCeremony: (input) => mutate<BreakglassCeremony>("POST", "/api/v1/breakglass/issue-ceremonies", input),
   breakglassIssue: (input) => mutate<BreakglassIssueResponse>("POST", "/api/v1/breakglass/issue", input),
   breakglassIssues: (options) => req<BreakglassIssueReceiptList>(`/api/v1/breakglass/issues${pageQueryString(options)}`),
-  getBreakglassIssue: (ceremonyId) => req<BreakglassIssueReceipt>(`/api/v1/breakglass/issues/${encodeURIComponent(ceremonyId)}`),
+  getBreakglassIssue: (ceremonyId) => reqReceived<BreakglassIssueReceipt>(`/api/v1/breakglass/issues/${encodeURIComponent(ceremonyId)}`),
   startBreakglassRotationCeremony: (input) => mutate<BreakglassCeremony>("POST", "/api/v1/breakglass/rotation-ceremonies", input),
   rotateBreakglass: (input) => mutate<BreakglassRotation>("POST", "/api/v1/breakglass/rotate", input),
   startBreakglassCrossSignCeremony: (input) => mutate<BreakglassCeremony>("POST", "/api/v1/breakglass/cross-sign-ceremonies", input),
   crossSignBreakglass: (input) => mutate<BreakglassCrossSign>("POST", "/api/v1/breakglass/cross-sign", input),
   breakglassAuthorityReceipts: (options) => req<BreakglassAuthorityReceiptList>(`/api/v1/breakglass/authority-receipts${pageQueryString(options)}`),
-  getBreakglassAuthorityReceipt: (ceremonyId) => req<BreakglassAuthorityReceipt>(`/api/v1/breakglass/authority-receipts/${encodeURIComponent(ceremonyId)}`),
+  getBreakglassAuthorityReceipt: (ceremonyId) =>
+    reqReceived<BreakglassAuthorityReceipt>(`/api/v1/breakglass/authority-receipts/${encodeURIComponent(ceremonyId)}`),
   breakglassReconcile: (input) => mutate<BreakglassReconcileResponse>("POST", "/api/v1/breakglass/reconcile", input),
   previewCode: (input) => postRead<CodeSigningPreview>("/api/v1/code-signing/preview", input),
   previewCodeKeyless: (input) => postRead<CodeSigningPreview>("/api/v1/code-signing/keyless/preview", input),
@@ -3904,8 +4353,9 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       { chain_pem: chainPEM },
       idempotencyKey,
     ),
-  risk: (options) => req<CredentialRiskList>(`/api/v1/risk/credentials${riskQueryString(options)}`).then((r) => r.credentials ?? []),
-  contextualRiskPriorities: () => req<ContextualRiskPriorities>("/api/v1/risk/contextual-priorities"),
+  risk: (options) => api.riskRanking(options).then((r) => r.credentials ?? []),
+  riskRanking: (options) => req<CredentialRiskList>(`/api/v1/risk/credentials${riskQueryString(options)}`),
+  contextualRiskPriorities: (options) => req<ContextualRiskPriorities>(`/api/v1/risk/contextual-priorities${topRowsQueryString(options)}`),
   profiles: (init) => req<{ items: Profile[] }>("/api/v1/profiles", init).then((r) => r.items ?? []),
   profileEditApprovals: () => req<ProfileEditApprovalList>("/api/v1/profiles/approvals"),
   getProfileEditApproval: (id) => req<ProfileEditApprovalRecord>(`/api/v1/profiles/approvals/${encodeURIComponent(id)}`),
@@ -3915,6 +4365,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       `/api/v1/profiles/approvals/${encodeURIComponent(id)}/approvals`,
       options?.singleOperator ? { single_operator: true } : {},
     ),
+  denyProfileEditApproval: (id, reason) =>
+    mutate<ProfileEditApprovalRecord>("POST", `/api/v1/profiles/approvals/${encodeURIComponent(id)}/denials`, { reason }),
   getProfileVersion: (name, version) => req<Profile>(`/api/v1/profiles/${encodeURIComponent(name)}/versions/${version}`),
   createProfile: (input) => mutate<ProfileMutationResult>("POST", "/api/v1/profiles", input),
   previewProfileRestore: (name, version, input) =>
@@ -3965,8 +4417,9 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   deleteTenantCustomRole: (name) => mutate<void>("DELETE", `/api/v1/access/roles/${encodeURIComponent(name)}`),
   oidcMappingStatus: () => req<OIDCMappingStatus>("/api/v1/access/oidc-mapping"),
   members: (options) => req<MemberList>(`/api/v1/access/members${accessMembersQueryString(options)}`),
-  upsertMember: (subject, input) => mutate<Member>("PUT", `/api/v1/access/members/${encodeURIComponent(subject)}`, input),
-  offboardMember: (subject, input) => mutate<OffboardMemberResponse>("POST", `/api/v1/access/members/${encodeURIComponent(subject)}/offboard`, input),
+  upsertMember: (subject, input, idempotencyKey) => mutate<Member>("PUT", `/api/v1/access/members/${encodeURIComponent(subject)}`, input, idempotencyKey),
+  offboardMember: (subject, input, idempotencyKey) =>
+    mutate<OffboardMemberResponse>("POST", `/api/v1/access/members/${encodeURIComponent(subject)}/offboard`, input, idempotencyKey),
   accessChangeRequests: (options) => req<AccessChangeRequestList>(`/api/v1/access/requests${pageQueryString(options)}`),
   createAccessChangeRequest: (input) => mutate<AccessChangeRequest>("POST", "/api/v1/access/requests", input),
   getAccessChangeRequest: (id) => req<AccessChangeRequest>(`/api/v1/access/requests/${encodeURIComponent(id)}`),
@@ -3984,12 +4437,34 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       idempotencyKey,
     ),
   apiTokens: (options) => req<APITokenList>(`/api/v1/access/api-tokens${apiTokensQueryString(options)}`),
-  createAPIToken: (input) => mutate<APITokenCreateResponse>("POST", "/api/v1/access/api-tokens", input),
+  updateOwnProfile: (input, idempotencyKey) => mutate<Member>("PUT", "/api/v1/access/profile", input, idempotencyKey),
+  createAPIToken: (input, idempotencyKey) => mutate<APITokenCreateResponse>("POST", "/api/v1/access/api-tokens", input, idempotencyKey),
+  ownAPIKeys: () => req<APITokenList>("/api/v1/access/own-api-keys"),
+  createOwnAPIKey: (input, idempotencyKey) => mutate<APITokenCreateResponse>("POST", "/api/v1/access/own-api-keys", input, idempotencyKey),
+  revokeOwnAPIKey: (id) => mutate<void>("DELETE", `/api/v1/access/own-api-keys/${encodeURIComponent(id)}`),
+  personalKeys: () => req<PersonalKeySetting>("/api/v1/access/personal-keys"),
+  setPersonalKeys: (input, idempotencyKey) => mutate<PersonalKeySetting>("PUT", "/api/v1/access/personal-keys", input, idempotencyKey),
+  brokerAgents: (cursor) => req<BrokerAgentList>(`/api/v1/broker/agents${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),
+  registerBrokerAgent: (agentID, input, idempotencyKey) =>
+    mutate<BrokerAgentResult>("PUT", `/api/v1/broker/agents/${encodeURIComponent(agentID)}`, input, idempotencyKey),
+  releaseBrokerAgent: (agentID, reason, idempotencyKey) =>
+    mutate<BrokerAgentResult>("POST", `/api/v1/broker/agents/${encodeURIComponent(agentID)}/release`, { reason }, idempotencyKey),
+  previewBrokerAgentWithdrawal: (agentID, requester) =>
+    req<BrokerAgentWithdrawalPreview>(
+      `/api/v1/broker/agents/${encodeURIComponent(agentID)}/withdrawal${requester ? `?requester=${encodeURIComponent(requester)}` : ""}`,
+    ),
+  withdrawBrokerAgent: (agentID, input, idempotencyKey) =>
+    mutate<BrokerAgentWithdrawal>("POST", `/api/v1/broker/agents/${encodeURIComponent(agentID)}/withdraw`, input, idempotencyKey),
+  previewWorkloadRevocation: (spiffeID) => postRead<WorkloadRevocationPlan>("/api/v1/workloads/identities/revocation-preview", { spiffe_id: spiffeID }),
+  revokeWorkloadIdentity: (spiffeID, reason, idempotencyKey) =>
+    mutate<WorkloadRevocationPlan>("POST", "/api/v1/workloads/identities/revoke", { spiffe_id: spiffeID, reason }, idempotencyKey),
+  releaseWorkloadIdentity: (spiffeID, reason, idempotencyKey) =>
+    mutate<void>("POST", "/api/v1/workloads/identities/release", { spiffe_id: spiffeID, reason }, idempotencyKey),
   revokeAPIToken: (id) => mutate<void>("DELETE", `/api/v1/access/api-tokens/${encodeURIComponent(id)}`),
   erasePrivacySubject: (input) => mutate<PrivacySubjectErasure>("POST", "/api/v1/privacy/subject-erasures", input),
   previewPrivacySubjectErasure: (input) => postRead<PrivacySubjectErasurePreview>("/api/v1/privacy/subject-erasures/preview", input),
   privacySubjectErasures: (options) => req<PrivacySubjectErasureList>(`/api/v1/privacy/subject-erasures${pageQueryString(options)}`),
-  exportPrivacySubject: (input) => postRead<PrivacySubjectExport>("/api/v1/privacy/subject-exports", input),
+  exportPrivacySubject: (input) => postRead<PrivacySubjectExport>("/api/v1/privacy/subject-exports", input, reqReceived),
   enforcePrivacyRetention: () => mutate<PrivacyRetentionRun>("POST", "/api/v1/privacy/retention-runs"),
   previewPrivacyRetention: () => postRead<PrivacyRetentionPreview>("/api/v1/privacy/retention-runs/preview"),
   privacyRetentionRuns: (options) => req<PrivacyRetentionRunList>(`/api/v1/privacy/retention-runs${pageQueryString(options)}`),
@@ -4002,7 +4477,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   auditWindow: (options, signal) => req<AuditWindow>(`/api/v1/audit/events${auditQueryString(options)}`, { signal: auditReadSignal(signal) }),
   auditArchives: () => req<AuditArchiveSegmentList>("/api/v1/audit/archives"),
   downloadAuditArchive: (id) => req<AuditArchiveDownload>(`/api/v1/audit/archives/${encodeURIComponent(id)}`),
-  exportAudit: (options, signal) => req<AuditBundle>(`/api/v1/audit/export${auditQueryString(options)}`, { signal: auditReadSignal(signal) }),
+  exportAudit: (options, signal) => reqReceived<AuditBundle>(`/api/v1/audit/export${auditQueryString(options)}`, { signal: auditReadSignal(signal) }),
   auditFeeds: () => req<AuditFeedList>("/api/v1/audit/feeds"),
   auditAnchors: () => req<AuditAnchoringStatus>("/api/v1/audit/anchors"),
   tsaCertificates: () => req<TSACertificateList>("/api/v1/protocols/tsa/certificates"),
@@ -4013,7 +4488,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   previewAuditFeed: (id, input) => postRead<AuditFeedPreview>(`/api/v1/audit/feeds/${encodeURIComponent(id)}/preview`, input),
   putAuditFeed: (id, input) => mutate<AuditFeed>("PUT", `/api/v1/audit/feeds/${encodeURIComponent(id)}`, input),
   downloadAuditExport: (options, format, signal) => downloadAuditExportImpl(options, format, signal),
-  complianceEvidencePack: (framework) => req<ComplianceEvidencePack>(`/api/v1/compliance/evidence-packs/${encodeURIComponent(framework)}`),
+  complianceEvidencePack: (framework) => reqReceived<ComplianceEvidencePack>(`/api/v1/compliance/evidence-packs/${encodeURIComponent(framework)}`),
   complianceInventoryReport: () => req<ComplianceInventoryReport>("/api/v1/compliance/inventory-report"),
   nhiComplianceReport: () => req<NHIComplianceReport>("/api/v1/compliance/nhi-report"),
   complianceReportSchedules: (options) => req<ComplianceReportScheduleList>(`/api/v1/compliance/report-schedules${pageQueryString(options)}`),
@@ -4027,9 +4502,14 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   requeueComplianceReportRun: (id) => mutate<ComplianceReportRun>("POST", `/api/v1/compliance/report-runs/${encodeURIComponent(id)}/requeue`),
   placeComplianceReportLegalHold: (id, body) =>
     mutate<ComplianceReportRun>("POST", `/api/v1/compliance/report-runs/${encodeURIComponent(id)}/legal-hold`, body),
-  releaseComplianceReportLegalHold: (id) => mutate<ComplianceReportRun>("DELETE", `/api/v1/compliance/report-runs/${encodeURIComponent(id)}/legal-hold`),
+  releaseComplianceReportLegalHold: (id, reason) =>
+    mutate<ComplianceReportRun>(
+      "DELETE",
+      `/api/v1/compliance/report-runs/${encodeURIComponent(id)}/legal-hold${reason ? `?reason=${encodeURIComponent(reason)}` : ""}`,
+    ),
   downloadScheduledReport: (id) => downloadSameOriginFile(`/api/v1/compliance/report-runs/${encodeURIComponent(id)}/artifact`, `trstctl-report-${id}.json`),
   policyVersions: () => req<PolicyVersionList>("/api/v1/policy/versions"),
+  policyVersion: (id) => req<PolicyVersion>(`/api/v1/policy/versions/${encodeURIComponent(id)}`),
   createPolicyVersion: (input) => mutate<PolicyVersion>("POST", "/api/v1/policy/versions", input),
   activatePolicyVersion: (id, input) => mutate<PolicyVersion>("POST", `/api/v1/policy/versions/${encodeURIComponent(id)}/activate`, input),
   rollbackPolicyVersion: (id, input) => mutate<PolicyVersion>("POST", `/api/v1/policy/versions/${encodeURIComponent(id)}/rollback`, input),
@@ -4041,8 +4521,9 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   coverageCandidates: estate.coverageCandidates,
   graphBlastRadius: estate.graphBlastRadius,
   graphTrustStores: estate.graphTrustStores,
-  unownedIdentities: estate.unownedIdentities,
+  unownedIdentities: (page) => estate.unownedIdentities(pageQueryString(page)),
   caRetirementChecklist: estate.caRetirementChecklist,
+  caRetirementStatement: estate.caRetirementStatement,
   retireCAKey: estate.retireCAKey,
   retryCAKeyRetirement: estate.retryCAKeyRetirement,
   releaseCAKeyDependent: estate.releaseCAKeyDependent,
@@ -4077,6 +4558,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   pauseMigrationRun: estate.pauseMigrationRun,
   resumeMigrationRun: estate.resumeMigrationRun,
   rollbackMigrationRun: estate.rollbackMigrationRun,
+  endMigrationRun: estate.endMigrationRun,
   graphQuery: (query) => postRead<GraphQueryResult>("/api/v1/graph/query", { query }),
   // CLI parity (S3.3): console flows for every remaining core API operation.
   pamSessions: (options) => req<PAMSessionList>(`/api/v1/access/sessions${pageQueryString(options)}`),
@@ -4097,11 +4579,15 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   deletePAMGatewayPool: (name, revision, idempotencyKey) =>
     mutate("DELETE", `/api/v1/access/gateway-pools/${encodeURIComponent(name)}?revision=${revision}`, undefined, idempotencyKey),
   pamTemplates: () => req<PAMAccessTemplateList>("/api/v1/access/templates"),
+  createPAMTemplate: (input, idempotencyKey) => mutate<PAMAccessTemplate>("POST", "/api/v1/access/templates", input, idempotencyKey),
+  deletePAMTemplate: (id, idempotencyKey) => mutate("DELETE", `/api/v1/access/templates/${encodeURIComponent(id)}`, undefined, idempotencyKey),
   updatePAMTemplate: (id, input, idempotencyKey) =>
     mutate<PAMAccessTemplate>("PUT", `/api/v1/access/templates/${encodeURIComponent(id)}`, input, idempotencyKey),
   pamTargets: () => req<PAMTargetList>("/api/v1/access/targets"),
   pamTarget: (targetType, id) => req<PAMTarget>(`/api/v1/access/targets/${encodeURIComponent(targetType)}/${encodeURIComponent(id)}`),
   registerPAMTarget: (input, idempotencyKey) => mutate<PAMTarget>("POST", "/api/v1/access/targets", input, idempotencyKey),
+  updatePAMTarget: (targetType, id, input, idempotencyKey) =>
+    mutate<PAMTarget>("PUT", `/api/v1/access/targets/${encodeURIComponent(targetType)}/${encodeURIComponent(id)}`, input, idempotencyKey),
   disablePAMTarget: (targetType, id, reason, idempotencyKey) =>
     mutate<PAMTarget>("POST", `/api/v1/access/targets/${encodeURIComponent(targetType)}/${encodeURIComponent(id)}/disable`, { reason }, idempotencyKey),
   checkPAMTargetHealth: (targetType, id, idempotencyKey) =>
@@ -4278,6 +4764,9 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   pamSession: (id) => req<PAMSession>(`/api/v1/access/sessions/${encodeURIComponent(id)}`),
   requestPAMSession: (input, idempotencyKey) => mutate<PAMApprovalRequest>("POST", "/api/v1/access/session-requests", input, idempotencyKey),
   pamRequestProgress: (approvalId) => req<PAMRequestProgress>(`/api/v1/access/session-requests/${encodeURIComponent(approvalId)}`),
+  pamOwnRequests: (options) => req<PAMOwnRequestList>(`/api/v1/access/session-requests${pageQueryString(options)}`),
+  withdrawPAMRequest: (approvalId, idempotencyKey) =>
+    mutate<PAMRequestProgress>("POST", `/api/v1/access/session-requests/${encodeURIComponent(approvalId)}/withdrawals`, undefined, idempotencyKey),
   openPAMSession: (input, idempotencyKey) => mutate<PAMSession>("POST", "/api/v1/access/sessions", input, idempotencyKey),
   revokePAMSession: (id, reason, idempotencyKey) =>
     mutate<PAMSession>("POST", `/api/v1/access/sessions/${encodeURIComponent(id)}/revoke`, { reason }, idempotencyKey),
@@ -4315,6 +4804,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       body: JSON.stringify(query),
       signal,
     }),
+  pamTerminals: (sessionID) => req<PAMTerminalList>(`/api/v1/access/sessions/${encodeURIComponent(sessionID)}/terminals`),
   closePAMTerminal: (sessionID, terminalID, idempotencyKey) =>
     mutate<PAMTerminal>(
       "DELETE",
@@ -4335,6 +4825,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   retryACMEDNS01QualificationCleanup: (id) =>
     mutate<ACMEDNS01QualificationRun>("POST", `/api/v1/acme/dns-01/qualification-runs/${encodeURIComponent(id)}/retry-cleanup`),
   revokeAgentCert: (id, input) => mutate<AgentCertRevocation>("POST", `/api/v1/agents/${encodeURIComponent(id)}/cert-revocations`, input),
+  caCeremonies: (status) => req<{ items: CAKeyCeremony[] }>(`/api/v1/ca/ceremonies${status ? `?status=${status}` : ""}`).then((answer) => answer.items ?? []),
   caCeremony: (id) => req<CAKeyCeremony>(`/api/v1/ca/ceremonies/${encodeURIComponent(id)}`),
   caAuthorities: (init) => req<CAAuthorityList>("/api/v1/ca/authorities", init),
   edgeSegmentPolicies: () => req<EdgeSegmentPolicyList>("/api/v1/edge/segments"),
@@ -4359,6 +4850,10 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   createRootCA: (input, key) => mutate<CAAuthority>("POST", "/api/v1/ca/authorities/roots", input, key),
   createIntermediateCA: (input) => mutate<CAAuthority>("POST", "/api/v1/ca/authorities/intermediates", input),
   signIntermediateCSR: (id, input) => mutate<CAIssuedIntermediate>("POST", `/api/v1/ca/authorities/${encodeURIComponent(id)}/intermediates/csr`, input),
+  listCASignedIntermediates: (id, cursor) =>
+    req<CASignedIntermediateList>(
+      `/api/v1/ca/authorities/${encodeURIComponent(id)}/signed-intermediates?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+    ),
   listUpstreamStandingApprovals: async (id) =>
     (await req<{ items: CAUpstreamStandingApproval[] }>(`/api/v1/ca/authorities/${encodeURIComponent(id)}/upstream-standing-approvals`)).items ?? [],
   grantUpstreamStandingApproval: (id, input) =>
@@ -4369,9 +4864,25 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       `/api/v1/ca/authorities/${encodeURIComponent(id)}/upstream-standing-approvals/${encodeURIComponent(approvalID)}/revoke`,
       { reason },
     ),
+  recoverCertificateFromPEM: (source, pem, idempotencyKey) =>
+    req<PKISecretLeafRecoveryResult>(`/api/v1/certificates/${source === "managed_ca" ? "managed-ca-recoveries" : "pki-secret-recoveries"}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-pem-file", "Idempotency-Key": idempotencyKey },
+      body: pem,
+    }),
+  takeBackCertificates: (input, idempotencyKey) => mutate<CertificateTakeBackResult>("POST", "/api/v1/certificates/take-back", input, idempotencyKey),
+  revokeCASerial: (caID, input, idempotencyKey) =>
+    mutate<CASerialRevocation>("POST", `/api/v1/ca/authorities/${encodeURIComponent(caID)}/serial-revocations`, input, idempotencyKey),
+  evaluateLeafFromCA: (id, input) => postRead<CALeafEvaluation>(`/api/v1/ca/authorities/${encodeURIComponent(id)}/issue/evaluate`, input),
   issueLeafFromCA: (id, input) => mutate<CAIssuedLeaf>("POST", `/api/v1/ca/authorities/${encodeURIComponent(id)}/issue`, input),
-  bulkRevokeCertificates: (input) => mutate<BulkRevokeResult>("POST", "/api/v1/certificates/bulk-revoke", input),
-  bulkRevokeIdentities: (input) => mutate<BulkRevokeResult>("POST", "/api/v1/identities/bulk-revoke", input),
+  bulkRevokeCertificates: (input, idempotencyKey) => mutate<BulkRevokeResult>("POST", "/api/v1/certificates/bulk-revoke", input, idempotencyKey),
+  bulkRevokeIdentities: (input, idempotencyKey) => mutate<BulkRevokeResult>("POST", "/api/v1/identities/bulk-revoke", input, idempotencyKey),
+  closeIdentities: (input, idempotencyKey) => mutate<IdentityCloseResult>("POST", "/api/v1/identities/close", input, idempotencyKey),
+  handOverIdentities: (input, idempotencyKey) => mutate<IdentityHandOverResult>("POST", "/api/v1/identities/hand-over", input, idempotencyKey),
+  takeBackIdentities: (input, idempotencyKey) => mutate<IdentityTakeBackResult>("POST", "/api/v1/identities/take-back", input, idempotencyKey),
+  handedOverIdentities: () => req<HandedOverList>("/api/v1/identities/handed-over"),
+  changeIdentityProfile: (id, input, idempotencyKey) =>
+    mutate<IdentityProfileResult>("POST", `/api/v1/identities/${encodeURIComponent(id)}/profile`, input, idempotencyKey),
   connectorTarget: (id) => req<DeploymentTarget>(`/api/v1/connectors/targets/${encodeURIComponent(id)}`),
   connectorTargetImpact: (id) => req<ChangeImpact>(`/api/v1/connectors/targets/${encodeURIComponent(id)}/impact`),
   profileImpact: (name) => req<ChangeImpact>(`/api/v1/profiles/impact/${encodeURIComponent(name)}`),
@@ -4390,6 +4901,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     const suffix = query.toString();
     return req<OperationLedgerPage>(`/api/v1/operations/ledger${suffix ? `?${suffix}` : ""}`);
   },
+  retryHostDelivery: (id, input, key) => mutate<HostDeliveryRetryAccepted>("POST", `/api/v1/connectors/deliveries/${encodeURIComponent(id)}/retry`, input, key),
   connectorDelivery: (id) => req<ConnectorDelivery>(`/api/v1/connectors/deliveries/${encodeURIComponent(id)}`),
   previewEphemeralCredential: (input) => postRead<EphemeralCredentialPreview>("/api/v1/ephemeral/preview", input),
   requestEphemeralCredential: (input) => mutate<EphemeralCredential>("POST", "/api/v1/ephemeral", input),
@@ -4405,9 +4917,11 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   previewMDMSCEPChallengeRotation: (id) =>
     postRead<MDMSCEPChallengeRotationPreview>(`/api/v1/mdm/scep/policies/${encodeURIComponent(id)}/rotate-challenge/preview`),
   rotateMDMSCEPChallenge: (id) => mutate<MDMSCEPChallengeRotated>("POST", `/api/v1/mdm/scep/policies/${encodeURIComponent(id)}/rotate-challenge`),
-  notification: (id) => req<Notification>(`/api/v1/notifications/${encodeURIComponent(id)}`),
-  owner: (id) => req<Owner>(`/api/v1/owners/${encodeURIComponent(id)}`),
-  updateOwner: (id, input) => mutate<Owner>("PUT", `/api/v1/owners/${encodeURIComponent(id)}`, input),
+  notification: (id, options) =>
+    req<Notification>(`/api/v1/notifications/${encodeURIComponent(id)}${options?.include_renewal_path ? "?include_renewal_path=true" : ""}`),
+  owner: (id, signal) => req<Owner>(`/api/v1/owners/${encodeURIComponent(id)}`, { signal, cache: "no-store", mode: "same-origin", redirect: "error" }),
+  updateOwner: (id, input, idempotencyKey, expectedPrincipal) =>
+    mutate<Owner>("PUT", `/api/v1/owners/${encodeURIComponent(id)}`, input, idempotencyKey, expectedPrincipal),
   deleteOwner: (id) => mutate<void>("DELETE", `/api/v1/owners/${encodeURIComponent(id)}`),
   platformDistribution: () => req<PlatformDistributionStatus>("/api/v1/platform/distribution"),
   privacyArchiveAttestations: (options) =>
@@ -4416,7 +4930,11 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   remediationOwnerActions: (ownerId) =>
     req<OwnerRemediationQueue>(`/api/v1/remediation/owner-actions${ownerId ? `?owner_id=${encodeURIComponent(ownerId)}` : ""}`),
   previewSecretRotation: (input) => postRead<SecretRotationPreview>("/api/v1/secrets/rotations/preview", input),
-  runSecretRotation: (input) => mutate<SecretRotation>("POST", "/api/v1/secrets/rotations", input),
+  runSecretRotation: (input, idempotencyKey) => mutate<SecretRotation>("POST", "/api/v1/secrets/rotations", input, idempotencyKey),
+  secretRotations: (options) => req<SecretStaticRotationList>(`/api/v1/secrets/rotations${pageQueryString(options)}`, { cache: "no-store" }),
+  secretRotation: (id) => req<SecretStaticRotation>(`/api/v1/secrets/rotations/${encodeURIComponent(id)}`, { cache: "no-store" }),
+  retrySecretRotationRetirement: (id, idempotencyKey) =>
+    mutate<SecretStaticRotation>("POST", `/api/v1/secrets/rotations/${encodeURIComponent(id)}/retire`, undefined, idempotencyKey),
   createSecretRotationSchedule: (input) => mutate<SecretRotationSchedule>("POST", "/api/v1/secrets/rotation-schedules", input),
   secretRotationSchedules: (options) => req<SecretRotationScheduleList>(`/api/v1/secrets/rotation-schedules${pageQueryString(options)}`),
   getSecretRotationSchedule: (id) => req<SecretRotationSchedule>(`/api/v1/secrets/rotation-schedules/${encodeURIComponent(id)}`),
@@ -4437,12 +4955,12 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
       body: document,
     }),
   getApplicationEstate: (applicationID, signal, reviewID) =>
-    req<ApplicationEstate>(
+    reqReceived<ApplicationEstate>(
       "/api/v1/cbom/application?application_id=" + encodeURIComponent(applicationID) + (reviewID ? "&review_id=" + encodeURIComponent(reviewID) : ""),
       { signal },
     ),
   exportApplicationCoverage: (applicationID, reviewID, signal, version) =>
-    req<CBOMCycloneDXExport>(
+    reqReceived<CBOMCycloneDXExport>(
       "/api/v1/cbom/application/export?application_id=" +
         encodeURIComponent(applicationID) +
         "&review_id=" +
@@ -4463,13 +4981,14 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     ),
   // Send the original JSON. Re-encoding in the browser would silently collapse repeated fields.
   compareApplicationEstate: (catalogJSON, signal) =>
-    req<ApplicationEstate>("/api/v1/cbom/application/compare", {
+    reqReceived<ApplicationEstate>("/api/v1/cbom/application/compare", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: catalogJSON,
       signal,
     }),
-  exportCBOMCycloneDX: (version) => req<CBOMCycloneDXExport>("/api/v1/cbom/export/cyclonedx" + (version ? "?spec_version=" + encodeURIComponent(version) : "")),
+  exportCBOMCycloneDX: (version) =>
+    reqReceived<CBOMCycloneDXExport>("/api/v1/cbom/export/cyclonedx" + (version ? "?spec_version=" + encodeURIComponent(version) : "")),
   previewCBOMScan: (input) => postRead<CBOMScanPreview>("/api/v1/cbom/scans/preview", input),
   startCBOMScan: (input) => mutate<CBOMScan>("POST", "/api/v1/cbom/scans", input),
   pqcCampaigns: (options) => req<PQCMigrationCampaignList>(`/api/v1/pqc/campaigns${pageQueryString(options)}`),
@@ -4483,7 +5002,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   closePQCCampaign: (id, input) => mutate<PQCMigrationCampaign>("POST", `/api/v1/pqc/campaigns/${encodeURIComponent(id)}/close`, input),
   pqcCampaignEvidence: (id) => req<PQCMigrationCampaignClosure>(`/api/v1/pqc/campaigns/${encodeURIComponent(id)}/evidence`),
   pqcPilots: (options) => req<PQCPilotList>(`/api/v1/pqc/pilots${pageQueryString(options)}`),
-  pqcPilot: (id) => req<PQCPilot>(`/api/v1/pqc/pilots/${encodeURIComponent(id)}`),
+  pqcPilot: (id) => reqReceived<PQCPilot>(`/api/v1/pqc/pilots/${encodeURIComponent(id)}`),
   startPQCPilot: (input) => mutate<PQCPilot>("POST", "/api/v1/pqc/pilots", input),
   planPQCMigration: (input) => postRead<PQCMigrationPlan>("/api/v1/pqc/migrations/plan", input),
   startPQCMigration: (input) => mutate<PQCMigrationRun>("POST", "/api/v1/pqc/migrations", input),
@@ -4503,6 +5022,8 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   nhiReviewResult: accessReview.nhiReviewResult,
   workloadAttesterTrustSources: () => req<WorkloadAttesterTrustSourceList>("/api/v1/workloads/attester-trust-sources"),
   createWorkloadAttesterTrustSource: (input) => mutate<WorkloadAttesterTrustSource>("POST", "/api/v1/workloads/attester-trust-sources", input),
+  testWorkloadAttesterTrustSource: (id, input) =>
+    postRead<WorkloadAttesterTrustSourceTestResult>(`/api/v1/workloads/attester-trust-sources/${encodeURIComponent(id)}/test`, input),
   updateWorkloadAttesterTrustSource: (id, input) =>
     mutate<WorkloadAttesterTrustSource>("PUT", `/api/v1/workloads/attester-trust-sources/${encodeURIComponent(id)}`, input),
   rotateWorkloadAttesterTrustSource: (id, input) =>
@@ -4533,16 +5054,20 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   protocolStatuses: () => import("./protocolProbes").then((module) => module.protocolStatuses()),
   estQualification: () => import("./protocolProbes").then((module) => module.estQualification()),
   scepQualification: () => import("./protocolProbes").then((module) => module.scepQualification()),
+  scepIssuer: () => req<SCEPIssuer>("/api/v1/protocols/scep/issuer"),
   cmpQualification: () => postRead<CMPQualification>("/api/v1/protocols/cmp/qualification"),
   tsaQualification: () => postRead<TSAQualification>("/api/v1/protocols/tsa/qualification"),
   spiffeQualification: () => postRead<SPIFFEQualification>("/api/v1/protocols/spiffe/qualification"),
+  spiffeHosts: () => req("/api/v1/protocols/spiffe/hosts"),
   secretPage: (options) => {
     const qs = new URLSearchParams();
     if (options?.limit != null) qs.set("limit", String(options.limit));
     if (options?.cursor) qs.set("cursor", options.cursor);
+    if (options?.query) qs.set("q", options.query);
     const suffix = qs.toString();
     return req<SecretMetaList>(`/api/v1/secrets/store${suffix ? `?${suffix}` : ""}`);
   },
+  secretDeliveries: (name, signal) => req<SecretDeliveries>(`/api/v1/secrets/deliveries?${new URLSearchParams({ name })}`, { signal }),
   previewSecretAccess: (input) => postRead<SecretAccessPreview>("/api/v1/secrets/access/preview", input),
   previewSecretCreate: (input) => postRead<SecretStoreCreatePreview>("/api/v1/secrets/store/preview", input),
   createSecret: (input) => mutate<SecretMeta>("POST", "/api/v1/secrets/store", input),
@@ -4560,6 +5085,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     }),
   getSecretVersion: (name, version) =>
     req<SecretValue>(`/api/v1/secrets/store/history/${encodeURIComponent(name)}?version=${encodeURIComponent(String(version))}`),
+  secretHistory: (name) => req<SecretHistory>(`/api/v1/secrets/store/history/${encodeURIComponent(name)}`),
   recoverSecret: (name, input) => mutate<SecretMeta>("POST", `/api/v1/secrets/store/recover/${encodeURIComponent(name)}`, input),
   rotateSecret: (name, input, idempotencyKey) => mutate<SecretMeta>("PUT", `/api/v1/secrets/store/${encodeURIComponent(name)}`, input, idempotencyKey),
   deleteSecret: (name, idempotencyKey) => mutate<void>("DELETE", `/api/v1/secrets/store/${encodeURIComponent(name)}`, undefined, idempotencyKey),
@@ -4589,6 +5115,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   deleteSecretSyncWorkloadIdentitySource: (id) => mutate<void>("DELETE", `/api/v1/secrets/syncs/workload-identity-sources/${encodeURIComponent(id)}`),
   kubernetesCSRSupport: () => req<KubernetesCSRSupport>("/api/v1/kubernetes/certificate-signing-requests"),
   kubernetesCertManagerRequests: () => req<KubernetesCertManagerRequests>("/api/v1/kubernetes/cert-manager-certificate-requests"),
+  kubernetesCertificates: () => req<KubernetesCertManagerRequests>("/api/v1/kubernetes/certificates"),
   kubernetesTrustBundles: () => req<KubernetesTrustBundleDistribution>("/api/v1/kubernetes/trust-bundles"),
   kubernetesTrustRollouts: () => req<KubernetesTrustRolloutList>("/api/v1/kubernetes/trust-rollouts"),
   startKubernetesTrustRollout: (input) => mutate<KubernetesTrustRollout>("POST", "/api/v1/kubernetes/trust-rollouts", input),
@@ -4610,7 +5137,6 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   getHoneyToken: (id) => req<HoneyToken>(`/api/v1/secrets/honeytokens/${encodeURIComponent(id)}`),
   revokeHoneyToken: (id) => mutate<HoneyToken>("POST", `/api/v1/secrets/honeytokens/${encodeURIComponent(id)}/revoke`),
   registerDecoySecret: decoy.registerDecoySecret,
-  getPublicBrand: brandApi.getPublicBrand,
   getSlackApp: slack.getSlackApp,
   startSlackInstall: slack.startSlackInstall,
   listSlackChannels: slack.listSlackChannels,
@@ -4649,6 +5175,10 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   previewSecretScopedSync: (id) => postRead<SecretScopedSyncPlan>(`/api/v1/secrets/scoped-syncs/${encodeURIComponent(id)}/preview`),
   applySecretScopedSync: scopedSyncs.applySecretScopedSync,
   listDecoySecrets: decoy.listDecoySecrets,
+  deleteDiscoverySource: cloud.deleteDiscoverySource,
+  cloudFootprint: cloud.cloudFootprint,
+  previewCloudRemoval: cloud.previewCloudRemoval,
+  removeCloudCopy: cloud.removeCloudCopy,
   retireDecoySecret: decoy.retireDecoySecret,
   createDatabaseDecoy: decoy.createDatabaseDecoy,
   listDatabaseDecoys: decoy.listDatabaseDecoys,
@@ -4708,6 +5238,7 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
   signTransit: (input) => mutate<TransitSignature>("POST", "/api/v1/transit/sign", input),
   verifyTransit: (input) => mutate<TransitVerify>("POST", "/api/v1/transit/verify", input),
   notificationChannels: () => req<NotificationChannelList>("/api/v1/notification-channels"),
+  homeAttention: () => req<HomeAttention>("/api/v1/home/attention"),
   createNotificationChannel: (input) => mutate<NotificationChannel>("POST", "/api/v1/notification-channels", input),
   getNotificationChannel: (id) => req<NotificationChannel>(`/api/v1/notification-channels/${encodeURIComponent(id)}`),
   updateNotificationChannel: (id, input) => mutate<NotificationChannel>("PUT", `/api/v1/notification-channels/${encodeURIComponent(id)}`, input),
@@ -4725,6 +5256,9 @@ const liveApi: Omit<Api, keyof BootstrapApi> = {
     mutate<NotificationRoutingPolicy>("PUT", `/api/v1/notification-routing-policies/${encodeURIComponent(id)}`, input),
   deleteNotificationRoutingPolicy: (id) => mutate<void>("DELETE", `/api/v1/notification-routing-policies/${encodeURIComponent(id)}`),
   testNotificationChannel: (id, input) => mutate<NotificationChannelTest>("POST", `/api/v1/notification-channels/${encodeURIComponent(id)}/test`, input),
+  resolveExpiryNotice: (id, input) => mutate<Notification>("POST", `/api/v1/notifications/${encodeURIComponent(id)}/resolve`, input),
+  acceptExpiryNotice: (id) => mutate<Notification>("POST", `/api/v1/notifications/${encodeURIComponent(id)}/accept`),
+  handOffExpiryNotice: (id) => mutate<Notification>("POST", `/api/v1/notifications/${encodeURIComponent(id)}/handoff`),
   markNotificationRead: (id) => mutate<Notification>("POST", `/api/v1/notifications/${encodeURIComponent(id)}/read`),
   requeueNotification: (id) => mutate<Notification>("POST", `/api/v1/notifications/${encodeURIComponent(id)}/requeue`),
 };
@@ -4735,12 +5269,21 @@ function auditQueryString(options?: AuditQuery): string {
   return `?${auditQueryParams(options).toString()}`;
 }
 
+function topRowsQueryString(options?: { limit?: number; match?: string[] }): string {
+  const qs = new URLSearchParams();
+  if (options?.limit != null) qs.set("limit", String(options.limit));
+  for (const name of options?.match ?? []) qs.append("match", name);
+  const suffix = qs.toString();
+  return suffix ? `?${suffix}` : "";
+}
+
 function riskQueryString(options?: RiskQuery): string {
   const qs = new URLSearchParams();
   if (options?.sort) qs.set("sort", options.sort);
   if (options?.minScore != null) qs.set("min_score", String(options.minScore));
-  if (options?.privilege != null) qs.set("privilege", String(options.privilege));
+  if (options?.privilege) qs.set("privilege", options.privilege);
   if (options?.owner) qs.set("owner", options.owner);
+  if (options?.limit != null) qs.set("limit", String(options.limit));
   const suffix = qs.toString();
   return suffix ? `?${suffix}` : "";
 }

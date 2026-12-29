@@ -11,7 +11,7 @@ var ErrEnterpriseSSORequired error = enterpriseSSORequiredError{}
 type enterpriseSSORequiredError struct{}
 
 func (enterpriseSSORequiredError) Error() string {
-	return "SAML, LDAP and SCIM login require an Enterprise licence."
+	return "SAML, LDAP and SCIM login require an Enterprise license."
 }
 
 func requireTenantAuthAttachment(d Deps) error {

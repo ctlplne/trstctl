@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"trstctl.com/trstctl/internal/agent/transport"
 	"trstctl.com/trstctl/internal/connector"
 	"trstctl.com/trstctl/internal/crypto"
 )
@@ -85,6 +86,66 @@ func TestTrustDistributionInstallsVerifiesAndRemovesExactAnchorAUD40(t *testing.
 	}
 	if _, err := ExecuteTrustDistribution(context.Background(), profile, remove); err != nil {
 		t.Fatalf("idempotent remove: %v", err)
+	}
+}
+
+// A trust file that cannot be installed says why in one closed phrase, and removing a file from a
+// folder that does not exist has nothing to do.
+func TestTrustJobSaysWhyTheFileCouldNotBeInstalled(t *testing.T) {
+	root := t.TempDir()
+	key, err := crypto.GenerateLockedKey(crypto.ECDSAP256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(key.Destroy)
+	der, err := crypto.SelfSignedCACert(key, "successor root", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	occupied := filepath.Join(root, "occupied.pem")
+	if err := os.WriteFile(occupied, []byte("something else"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(operation, path string, roots ...string) trustTestReport {
+		t.Helper()
+		payload, err := json.Marshal(TrustDistributionIntent{
+			RunID: "run", WaveID: "w1", IdentityID: "leaf", Operation: operation, AnchorPath: path,
+			AnchorPEM: crypto.EncodeCertificatePEM(der), AnchorFingerprint: crypto.SHA256Hex(der),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ch := &trustTestChannel{jobs: []Job{{JobID: 1, Attempt: 1, Kind: KindTrustDistribute, Payload: payload}}}
+		if _, err := RunOnceWithHost(context.Background(), ch, nil, connector.LocalOpsConfig{AllowedRoots: roots}, 1, 30); err != nil {
+			t.Fatal(err)
+		}
+		if len(ch.reports) != 1 {
+			t.Fatalf("reports = %+v", ch.reports)
+		}
+		return ch.reports[0]
+	}
+	for _, tc := range []struct {
+		name, path, want string
+		roots            []string
+	}{
+		{"no folder", filepath.Join(root, "missing", "ca.pem"), transport.TrustFileNoFolder, []string{root}},
+		{"outside the roots", filepath.Join(t.TempDir(), "ca.pem"), transport.TrustFileRefusedPath, []string{root}},
+		{"another file", occupied, transport.TrustFileOccupied, []string{root}},
+		{"no profile", filepath.Join(root, "ca.pem"), transport.HostRenewNoExecProfileDetail, nil},
+	} {
+		got := run(TrustInstall, tc.path, tc.roots...)
+		if got.outcome != OutcomeFailed || got.detail != tc.want {
+			t.Errorf("%s: report = %+v, want %q", tc.name, got, tc.want)
+		}
+		if cause, unchanged := transport.TrustFileCause(got.detail); cause != tc.want || !unchanged {
+			t.Errorf("%s: cause %q unchanged %v", tc.name, cause, unchanged)
+		}
+	}
+	if got := run(TrustRemove, filepath.Join(root, "missing", "ca.pem"), root); got.outcome != OutcomeExecuted {
+		t.Errorf("removal from a folder that does not exist = %+v, want executed", got)
+	}
+	if cause, _ := transport.TrustFileCause("text of an agent"); cause != "" {
+		t.Errorf("an agent's own words passed as the cause: %q", cause)
 	}
 }
 

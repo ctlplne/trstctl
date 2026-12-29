@@ -107,27 +107,32 @@ type Result struct {
 type Error struct {
 	Message string   `json:"message"`
 	Is      []string `json:"is,omitempty"`
+	// KeyStorage is the answer behind a connector.KeyStorageError.
+	KeyStorage *connector.KeyReading `json:"key_storage,omitempty"`
 }
 
 // Sandbox operations a guest may ask the host to perform.
 const (
-	SandboxSend      = "send"
-	SandboxReadFile  = "read_file"
-	SandboxWriteFile = "write_file"
-	SandboxExec      = "exec"
-	SandboxHTTP      = "http"
+	SandboxSend       = "send"
+	SandboxReadFile   = "read_file"
+	SandboxWriteFile  = "write_file"
+	SandboxWriteFiles = "write_files"
+	SandboxExec       = "exec"
+	SandboxHTTP       = "http"
 )
 
 // SandboxOp is one Sandbox operation the connector made inside the guest.
 type SandboxOp struct {
-	Op      string       `json:"op"`
-	Target  string       `json:"target,omitempty"`
-	Payload []byte       `json:"payload,omitempty"`
-	Path    string       `json:"path,omitempty"`
-	Data    []byte       `json:"data,omitempty"`
-	Name    string       `json:"name,omitempty"`
-	Args    []string     `json:"args,omitempty"`
-	Request *HTTPRequest `json:"request,omitempty"`
+	Op      string `json:"op"`
+	Target  string `json:"target,omitempty"`
+	Payload []byte `json:"payload,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Data    []byte `json:"data,omitempty"`
+	// Files is the set of write_files.
+	Files   []connector.FileWrite `json:"files,omitempty"`
+	Name    string                `json:"name,omitempty"`
+	Args    []string              `json:"args,omitempty"`
+	Request *HTTPRequest          `json:"request,omitempty"`
 }
 
 // HTTPRequest is the part of an *http.Request a connector controls.
@@ -176,6 +181,8 @@ var sentinels = map[string]error{
 	"rollback_not_configured":      connector.ErrRollbackNotConfigured,
 	"takedown_unsupported":         connector.ErrTakedownUnsupported,
 	"takedown_object_bound":        connector.ErrTakedownObjectBound,
+	"save_unconfirmed":             connector.ErrSaveUnconfirmed,
+	"save_blocked":                 connector.ErrSaveBlocked,
 	"takedown_not_installed":       connector.ErrTakedownNotInstalled,
 	"appliance_key_unsupported":    connector.ErrApplianceKeyUnsupported,
 	"appliance_key_already_placed": connector.ErrApplianceKeyAlreadyInstalled,
@@ -193,6 +200,11 @@ func Encode(err error) *Error {
 		}
 	}
 	sort.Strings(out.Is)
+	var refusal *connector.KeyStorageError
+	if errors.As(err, &refusal) {
+		reading := refusal.Reading
+		out.KeyStorage = &reading
+	}
 	return out
 }
 
@@ -209,12 +221,26 @@ func (e *Error) Decode() error {
 			is = append(is, sentinel)
 		}
 	}
-	return &crossedError{message: e.Message, is: is}
+	crossed := &crossedError{message: e.Message, is: is}
+	if e.KeyStorage != nil && e.KeyStorage.Valid() {
+		crossed.refusal = &connector.KeyStorageError{Reading: *e.KeyStorage}
+		crossed.is = append(crossed.is, connector.ErrKeyStorageRefused)
+	}
+	return crossed
 }
 
 type crossedError struct {
 	message string
 	is      []error
+	refusal *connector.KeyStorageError
+}
+
+func (e *crossedError) As(target any) bool {
+	out, ok := target.(**connector.KeyStorageError)
+	if ok && e.refusal != nil {
+		*out = e.refusal
+	}
+	return ok && e.refusal != nil
 }
 
 func (e *crossedError) Error() string { return e.message }

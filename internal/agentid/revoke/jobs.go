@@ -12,7 +12,7 @@ import (
 // Outbox destinations for the cascade. The cascade job source is a FEATURE-NEUTRAL
 // outbox seam: these are plain destination strings on the AN-6 outbox (the outbox
 // names "jobs"/destinations, not "revocation"), so `make editions-gate` stays green
-// and the core outbox carries no edition-specific concept. The downstream trust-plane
+// and the core outbox carries no feature-specific concept. The downstream trust-plane
 // publication (AGID-claim-19) is just another destination.
 const (
 	// DestinationRevocationJob is the per-descendant cascade job: the executor claims

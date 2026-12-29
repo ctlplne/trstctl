@@ -94,3 +94,61 @@ func runComplianceReportRunVerify(args []string, stdout, stderr io.Writer) int {
 	}
 	return 0
 }
+
+func complianceEvidencePackVerifyUsage(w io.Writer) {
+	_, _ = fmt.Fprintln(w, "Usage: trstctl-cli compliance evidence-pack verify --pack <file> --public-key <file> [--manifest <file>]")
+	_, _ = fmt.Fprintln(w, "\nVerifies a framework evidence pack saved from 'compliance evidence-pack <framework>' offline: the signature")
+	_, _ = fmt.Fprintln(w, "over the exact manifest in its signed_export, with the key in --public-key (the PEM or DER key from")
+	_, _ = fmt.Fprintln(w, "'compliance report-signing-key', pinned separately; the pack's own public_key_der is never trusted).")
+	_, _ = fmt.Fprintln(w, "--manifest writes the verified manifest, the authoritative copy of every field the pack repeats outside")
+	_, _ = fmt.Fprintln(w, "its signature. Nothing is sent anywhere.")
+	_, _ = fmt.Fprintln(w, "\nExample: trstctl-cli compliance evidence-pack verify --pack soc2-pack.json --public-key report-signing-key.pem")
+}
+
+func runComplianceEvidencePackVerify(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("compliance evidence-pack verify", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	packFile := fs.String("pack", "", "a file saved from 'compliance evidence-pack <framework>'")
+	keyFile := fs.String("public-key", "", "the evidence signing key you pinned separately (PEM or DER)")
+	manifestFile := fs.String("manifest", "", "write the verified signed manifest to this file")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *packFile == "" || *keyFile == "" {
+		_, _ = fmt.Fprintln(stderr, "error: --pack and --public-key are required")
+		return 2
+	}
+	pack, err := os.ReadFile(*packFile) // #nosec G304 -- operator-named local file (CWE-22)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: read pack: %v\n", err)
+		return 1
+	}
+	rawKey, err := os.ReadFile(*keyFile) // #nosec G304 -- operator-named local file (CWE-22)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: read public key: %v\n", err)
+		return 1
+	}
+	key, err := compliance.ParsePublicKey(rawKey)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	verified, err := compliance.VerifyEvidencePack(pack, key)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	_, _ = fmt.Fprintf(stdout, "verified: %s evidence pack for tenant %s, generated %s\n", verified.Framework, verified.TenantID,
+		verified.GeneratedAt.UTC().Format("2006-01-02T15:04:05Z"))
+	_, _ = fmt.Fprintf(stdout, "  evidence window %s to %s\n", verified.From.UTC().Format("2006-01-02T15:04:05Z"), verified.Through.UTC().Format("2006-01-02T15:04:05Z"))
+	_, _ = fmt.Fprintf(stdout, "  %d controls: %d evidenced, %d gaps, %d unknown\n", verified.Controls, verified.Evidenced, verified.Gaps, verified.Unknown)
+	_, _ = fmt.Fprintf(stdout, "  signed by the pinned key sha256:%s\n", verified.KeySHA256)
+	if *manifestFile != "" {
+		if err := os.WriteFile(*manifestFile, verified.Manifest, 0o600); err != nil {
+			_, _ = fmt.Fprintf(stderr, "error: write manifest: %v\n", err)
+			return 1
+		}
+		_, _ = fmt.Fprintf(stdout, "  signed manifest written to %s\n", *manifestFile)
+	}
+	return 0
+}

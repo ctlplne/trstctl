@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -29,8 +30,26 @@ import (
 // tenant-scoped (AN-1, the store enforces RLS), fail-closed, and — for policy —
 // audited (AN-2) on the policy bulkhead (AN-7).
 
-// defaultRequiredApprovals is the dual-control default (matches internal/approval).
+// defaultRequiredApprovals applies only where a caller wires no count. A
+// deployment resolves the issuance count from configuration
+// (config.CA.EffectiveRequiredApprovals: one approver, the two-person way,
+// unless set or raised by regulated governance).
 const defaultRequiredApprovals = 2
+
+// twoPersonApprovals is a gate's approval count: the configured count, or else
+// the two-person way, the requester plus one approver. Regulated governance
+// keeps at least two approvers. Single-operator mode works on top of either:
+// the lone operator's marked approval stands for the whole count.
+func twoPersonApprovals(configured int, regulated bool) int {
+	n := configured
+	if n <= 0 {
+		n = 1
+	}
+	if regulated && n < 2 {
+		n = 2
+	}
+	return n
+}
 
 // buildMutationGate constructs the served mutation gate and (when dual control is
 // on) its approval recorder from Deps. It returns a permissive zero gate and a nil
@@ -140,13 +159,15 @@ func (c storeApprovalChecker) AuthorizeApproval(ctx context.Context, intent api.
 		ResourceKind: intent.ResourceKind, ResourceID: intent.ResourceID,
 		ResourceName: intent.ResourceName, Action: intent.Action, Requester: intent.Requester,
 		FromState: intent.FromState, ToState: intent.ToState, TargetVersion: intent.TargetVersion,
-		Reason: intent.Reason, EvidenceRefs: intent.EvidenceRefs,
-		RequiredApprovals: required, TTL: intent.TTL,
+		Reason: intent.Reason, EvidenceRefs: intent.EvidenceRefs, Facts: intent.Facts,
+		RequiredApprovals: required, TTL: intent.TTL, Admit: intent.Admit,
 	})
 	if err != nil {
 		// Keep the public denial generic. The operator log identifies the failed
 		// storage step without printing the request body, token, or key material.
-		if c.logger != nil {
+		var granted *orchestrator.ApprovalAlreadyGrantedError
+		var short *api.TooFewDecidersError
+		if c.logger != nil && !errors.As(err, &granted) && !errors.As(err, &short) {
 			c.logger.Error("approval request persistence failed", slog.String("error", err.Error()))
 		}
 		return api.ApprovalAuthority{Failure: err}, false, "could not record the immutable approval request"
@@ -164,8 +185,20 @@ func (c storeApprovalChecker) AuthorizeApproval(ctx context.Context, intent api.
 		Reason: request.Reason, EvidenceRefs: append([]string(nil), request.EvidenceRefs...),
 		Issuance:    use.Issuance,
 		Disposition: operationApprovalDisposition(request, time.Now().UTC()),
+		Withdrawn:   request.Status == store.ApprovalStatusSuperseded && request.EndedReason == store.EndedReasonWithdrawn,
 	}
-	if reason := operationApprovalRequesterDenialReason(request, time.Now().UTC()); reason != "" {
+	if authority.Disposition == api.ApprovalDispositionDenied {
+		// The requester may learn who denied the request and why: the answer
+		// is theirs, and a pipeline needs it to stop and report.
+		by, why, found, err := c.store.OperationApprovalDenial(ctx, intent.TenantID, request.ID)
+		if err != nil {
+			return api.ApprovalAuthority{Failure: err}, false, "could not read the denial of the approval request"
+		}
+		if found {
+			authority.DeniedBy, authority.DenialReason = by, why
+		}
+	}
+	if reason := operationApprovalRequesterDenialReason(request, authority.DeniedBy, authority.DenialReason, time.Now().UTC()); reason != "" {
 		return authority, false, reason
 	}
 	return authority, true, ""
@@ -196,15 +229,18 @@ func operationApprovalDisposition(request store.OperationApprovalRequest, now ti
 // whether waiting could help (pending) or whether they must create a new exact
 // intent (expired/superseded/denied/consumed). The request ID and digest make the
 // message traceable without revealing tenant or secret material.
-func operationApprovalRequesterDenialReason(request store.OperationApprovalRequest, now time.Time) string {
+func operationApprovalRequesterDenialReason(request store.OperationApprovalRequest, deniedBy, denialReason string, now time.Time) string {
 	prefix := fmt.Sprintf("approval request %s (%s)", request.ID, request.IntentDigest)
 	switch request.Status {
 	case store.ApprovalStatusConsumed:
 		return prefix + " already consumed"
 	case store.ApprovalStatusSuperseded:
+		if request.EndedReason == store.EndedReasonWithdrawn {
+			return prefix + " was withdrawn by its requester"
+		}
 		return prefix + " superseded because its target or immutable intent drifted"
 	case store.ApprovalStatusDenied:
-		return prefix + " denied"
+		return deniedText(prefix, deniedBy, denialReason)
 	case store.ApprovalStatusExpired:
 		return prefix + " expired"
 	}
@@ -222,6 +258,19 @@ func operationApprovalRequesterDenialReason(request store.OperationApprovalReque
 		return fmt.Sprintf("%s awaits %d distinct approval(s)", prefix, remaining)
 	}
 	return fmt.Sprintf("%s cannot authorize while status is %s", prefix, request.Status)
+}
+
+// deniedText says that a reviewer refused the request, who it was when known,
+// and the reason they gave. The text opens with the code a pipeline reads.
+func deniedText(prefix, deniedBy, denialReason string) string {
+	text := api.ApprovalDeniedCode + ": " + prefix + " was denied"
+	if deniedBy != "" {
+		text += " by " + deniedBy
+	}
+	if denialReason != "" {
+		text += ": " + denialReason
+	}
+	return text
 }
 
 // storeApprovalRecorder implements api.ApprovalRecorder over the store's issuance
@@ -280,12 +329,7 @@ func (r storeApprovalRecorder) ValidateApprovalRequest(ctx context.Context, tena
 func (r storeApprovalRecorder) ListApprovalRequests(ctx context.Context, tenantID string, options api.ApprovalRequestListOptions) ([]api.ApprovalRequestRecord, error) {
 	rows, err := r.store.ListOperationApprovalsPage(ctx, tenantID, store.OperationApprovalListOptions{
 		Status: options.Status, AfterCreatedAt: options.AfterCreatedAt, AfterID: options.AfterID, Limit: options.Limit,
-		Visibility: store.OperationApprovalDomainVisibility{
-			CertificateOperations: options.CertificateOperations,
-			SecretOperations:      options.SecretOperations,
-			ManagedKeyOperations:  options.ManagedKeyOperations,
-			PAMOperations:         options.PAMOperations,
-		},
+		Visibility: options.Visibility,
 	})
 	if err != nil {
 		return nil, err
@@ -297,13 +341,34 @@ func (r storeApprovalRecorder) ListApprovalRequests(ctx context.Context, tenantI
 	return out, nil
 }
 
+// WithdrawApprovalRequest ends a request of the caller that nobody has used. A request
+// of somebody else is reported as not found.
+func (r storeApprovalRecorder) WithdrawApprovalRequest(ctx context.Context, tenantID, requestID string, isOwn func(requester string) (bool, error)) (api.ApprovalRequestRecord, error) {
+	request, err := r.store.GetOperationApproval(ctx, tenantID, requestID)
+	if err != nil {
+		return api.ApprovalRequestRecord{}, err
+	}
+	own, err := isOwn(request.Requester)
+	if err != nil {
+		return api.ApprovalRequestRecord{}, err
+	}
+	if !own {
+		return api.ApprovalRequestRecord{}, store.ErrApprovalRequestNotFound
+	}
+	row, err := r.orch.WithdrawOperationApproval(ctx, tenantID, requestID, request.Requester)
+	if err != nil {
+		return api.ApprovalRequestRecord{}, err
+	}
+	return approvalRequestRecord(row), nil
+}
+
 func (r storeApprovalRecorder) RecordApproval(ctx context.Context, tenantID string, decision api.ApprovalDecisionCommand) (api.ApprovalRequestRecord, error) {
 	row, err := r.orch.RecordOperationApprovalDecision(ctx, tenantID, orchestrator.OperationApprovalDecision{
 		RequestID: decision.RequestID, IntentDigest: decision.IntentDigest,
 		Approver: decision.Approver, Decision: decision.Decision, Reason: decision.Reason,
 		ExpectedResourceKind: decision.ExpectedResourceKind,
 		ExpectedResourceID:   decision.ExpectedResourceID, ExpectedAction: decision.ExpectedAction,
-		SoleOperator: decision.SoleOperator,
+		SoleOperator: decision.SoleOperator, SignedIn: decision.SignedIn,
 	})
 	if err != nil {
 		return api.ApprovalRequestRecord{}, err
@@ -318,8 +383,9 @@ func approvalRequestRecord(row store.OperationApprovalRequest) api.ApprovalReque
 		Action: row.Action, Requester: row.Requester, FromState: row.FromState,
 		ToState: row.ToState, TargetVersion: strconv.FormatUint(row.TargetVersion, 10),
 		Reason: row.Reason, EvidenceRefs: append([]string(nil), row.EvidenceRefs...),
+		Facts:         append([]string(nil), row.Facts...),
 		ApprovalCount: row.ApprovalCount, RequiredApprovals: row.RequiredApprovals,
-		Status: row.Status, CreatedAt: row.CreatedAt.UTC().Format(time.RFC3339Nano),
+		Status: row.Status, EndedReason: row.EndedReason, CreatedAt: row.CreatedAt.UTC().Format(time.RFC3339Nano),
 		ExpiresAt: row.ExpiresAt.UTC().Format(time.RFC3339Nano),
 	}
 }

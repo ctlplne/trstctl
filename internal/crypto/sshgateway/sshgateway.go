@@ -219,8 +219,16 @@ func serve(ctx context.Context, client net.Conn, host *HostKey, auth []ssh.AuthM
 	go ssh.DiscardRequests(requests) // global requests: no forwarding of any kind
 	upstream, err := dialUpstream(ctx, up, auth)
 	if err != nil {
+		reason := "the access gateway could not sign in to the target"
+		var refused *UpstreamError
+		if errors.As(err, &refused) {
+			reason += ": " + refused.Reason
+			if rec != nil {
+				rec.Request(0, "gateway", "upstream-refused", []byte(refused.Reason))
+			}
+		}
 		for nc := range channels {
-			_ = nc.Reject(ssh.ConnectionFailed, "the access gateway could not sign in to the target")
+			_ = nc.Reject(ssh.ConnectionFailed, reason)
 		}
 		return err
 	}
@@ -261,10 +269,57 @@ func serve(ctx context.Context, client net.Conn, host *HostKey, auth []ssh.AuthM
 	return nil
 }
 
+// hostKeyAlgorithmGroups are the host key types the gateway offers a target,
+// tried one group at a time. An SSH server presents one host key per
+// connection, the first type of its own preference that the client lists, so a
+// client that lists every type may be shown a key the operator did not pin.
+// Asking for one type at a time reaches the pinned key when the server has it.
+var hostKeyAlgorithmGroups = [][]string{
+	{ssh.CertAlgoED25519v01, ssh.KeyAlgoED25519},
+	{ssh.CertAlgoECDSA256v01, ssh.KeyAlgoECDSA256},
+	{ssh.CertAlgoECDSA384v01, ssh.KeyAlgoECDSA384},
+	{ssh.CertAlgoECDSA521v01, ssh.KeyAlgoECDSA521},
+	{ssh.CertAlgoRSASHA512v01, ssh.KeyAlgoRSASHA512, ssh.CertAlgoRSASHA256v01, ssh.KeyAlgoRSASHA256},
+}
+
+// UpstreamError is a failure to sign in to the target whose reason is safe to
+// show the client and to keep in the session's record.
+type UpstreamError struct{ Reason string }
+
+func (e *UpstreamError) Error() string { return "sshgateway: " + e.Reason }
+
+var errTargetUnreachable = &UpstreamError{Reason: "the target is unreachable"}
+
 func dialUpstream(ctx context.Context, up Upstream, auth []ssh.AuthMethod) (*ssh.Client, error) {
 	if up.Address == "" || up.User == "" || len(up.HostKeyFingerprints) == 0 {
 		return nil, errors.New("sshgateway: a target address, principal and host key pin are required")
 	}
+	var unpinned []string
+	for _, algorithms := range hostKeyAlgorithmGroups {
+		pin := &hostKeyPins{fingerprints: up.HostKeyFingerprints}
+		client, err := dialUpstreamWith(ctx, up, auth, algorithms, pin)
+		switch {
+		case err == nil:
+			return client, nil
+		case errors.Is(err, errTargetUnreachable):
+			return nil, err
+		case pin.accepted:
+			// The pinned key was shown and trusted; what failed is the sign-in.
+			return nil, fmt.Errorf("sshgateway: sign in to the target: %w", err)
+		case pin.offered != "":
+			if !slices.Contains(unpinned, pin.offered) {
+				unpinned = append(unpinned, pin.offered)
+			}
+		}
+	}
+	if len(unpinned) > 0 {
+		return nil, &UpstreamError{Reason: "the target's host key is not pinned: it offers " + strings.Join(unpinned, ", ") +
+			"; pin every host key type the server offers in the target's host_key_fingerprints"}
+	}
+	return nil, &UpstreamError{Reason: "the target offers no host key type the access gateway can verify"}
+}
+
+func dialUpstreamWith(ctx context.Context, up Upstream, auth []ssh.AuthMethod, algorithms []string, pin *hostKeyPins) (*ssh.Client, error) {
 	dial := up.Dial
 	if dial == nil {
 		d := &net.Dialer{Timeout: 10 * time.Second}
@@ -274,42 +329,50 @@ func dialUpstream(ctx context.Context, up Upstream, auth []ssh.AuthMethod) (*ssh
 	defer cancel()
 	conn, err := dial(dialCtx, "tcp", up.Address)
 	if err != nil {
-		return nil, errors.New("sshgateway: the target is unreachable")
+		return nil, errTargetUnreachable
 	}
 	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 	config := &ssh.ClientConfig{
-		User:            up.User,
-		Auth:            auth,
-		HostKeyCallback: pinnedHostKey(up.HostKeyFingerprints),
-		Timeout:         15 * time.Second,
+		User:              up.User,
+		Auth:              auth,
+		HostKeyCallback:   pin.check,
+		HostKeyAlgorithms: algorithms,
+		Timeout:           15 * time.Second,
 	}
 	c, channels, requests, err := ssh.NewClientConn(conn, up.Address, config)
 	if err != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("sshgateway: sign in to the target: %w", err)
+		return nil, err
 	}
 	_ = conn.SetDeadline(time.Time{})
 	return ssh.NewClient(c, channels, requests), nil
 }
 
-// pinnedHostKey accepts only a pinned host key, or a host certificate that is
-// pinned itself or certifies a pinned key.
-func pinnedHostKey(fingerprints []string) ssh.HostKeyCallback {
-	return func(_ string, _ net.Addr, key ssh.PublicKey) error {
-		offered := key
-		if cert, ok := key.(*ssh.Certificate); ok {
-			if cert.CertType != ssh.HostCert {
-				return errors.New("sshgateway: the target presented no host identity")
-			}
-			if !slices.Contains(fingerprints, ssh.FingerprintSHA256(cert)) {
-				offered = cert.Key
-			}
+// hostKeyPins accepts only a pinned host key, or a host certificate that is
+// pinned itself or certifies a pinned key. It remembers what the target
+// offered and whether that was accepted.
+type hostKeyPins struct {
+	fingerprints []string
+	offered      string
+	accepted     bool
+}
+
+func (p *hostKeyPins) check(_ string, _ net.Addr, key ssh.PublicKey) error {
+	offered := key
+	if cert, ok := key.(*ssh.Certificate); ok {
+		if cert.CertType != ssh.HostCert {
+			return errors.New("sshgateway: the target presented no host identity")
 		}
-		if !slices.Contains(fingerprints, ssh.FingerprintSHA256(offered)) {
-			return errors.New("sshgateway: the target's host key is not one its pins name")
+		if !slices.Contains(p.fingerprints, ssh.FingerprintSHA256(cert)) {
+			offered = cert.Key
 		}
-		return nil
 	}
+	p.offered = ssh.FingerprintSHA256(offered)
+	if !slices.Contains(p.fingerprints, p.offered) {
+		return errors.New("sshgateway: the target's host key is not one its pins name")
+	}
+	p.accepted = true
+	return nil
 }
 
 // relaySession bridges one client session channel to a new upstream one: the

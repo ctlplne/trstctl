@@ -34,8 +34,7 @@ const agentRemovalCommandColumns = `tenant_id::text, agent_id::text, kind,
     serial, fingerprint, event_id::text, event_time, event_actor,
     event_payload, payload_sha256, status`
 
-func scanAgentRemovalCommand(row pgx.Row) (AgentRemovalCommand, error) {
-	var c AgentRemovalCommand
+func scanAgentRemovalCommand(row pgx.Row) (c AgentRemovalCommand, failed error) {
 	var actor, payload []byte
 	var digest *string
 	if err := row.Scan(&c.TenantID, &c.AgentID, &c.Kind, &c.Serial,
@@ -43,6 +42,7 @@ func scanAgentRemovalCommand(row pgx.Row) (AgentRemovalCommand, error) {
 		&digest, &c.Status); err != nil {
 		return c, err
 	}
+	defer func() { failed = Contradiction(failed) }()
 	c.Event.TenantID = c.TenantID
 	c.Event.SchemaVersion = events.DefaultSchemaVersion
 	c.Event.Data = payload
@@ -205,7 +205,7 @@ func (s *Store) CompleteAgentRemovalCommandTx(ctx context.Context, tx pgx.Tx, ev
 		!reflect.DeepEqual(c.Event.Actor, event.Actor) || c.Event.Type != event.Type ||
 		c.Event.SchemaVersion != event.SchemaVersion ||
 		event.Sequence == 0 || event.Sequence > 1<<63-1 {
-		return errors.New("store: agent removal event differs from durable first command")
+		return Contradiction(errors.New("store: agent removal event differs from durable first command"))
 	}
 	_, err = tx.Exec(ctx, `UPDATE agent_removal_commands
 		 SET status='completed', event_actor=NULL, event_payload=NULL,
@@ -214,26 +214,22 @@ func (s *Store) CompleteAgentRemovalCommandTx(ctx context.Context, tx pgx.Tx, ev
 	return err
 }
 
-func (s *Store) ListPendingAgentRemovals(ctx context.Context, tenantID string, limit int) ([]AgentRemovalCommand, error) {
+func (s *Store) ListPendingAgentRemovals(ctx context.Context, tenantID string, limit int, except ...string) ([]AgentRemovalCommand, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
 	var out []AgentRemovalCommand
 	err := s.WithTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+agentRemovalCommandColumns+` FROM agent_removal_commands
-		 WHERE tenant_id=$1 AND status='pending' ORDER BY updated_at, agent_id, kind LIMIT $2`, tenantID, limit)
+		 WHERE tenant_id=$1 AND status='pending' AND event_id::text <> ALL($3::text[])
+			 ORDER BY updated_at, agent_id, kind LIMIT $2`, tenantID, limit, exceptCommands(except))
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		for rows.Next() {
-			c, err := scanAgentRemovalCommand(rows)
-			if err != nil {
-				return err
-			}
-			out = append(out, c)
-		}
-		return rows.Err()
+		out, err = scanCommands(rows, scanAgentRemovalCommand,
+			func(c AgentRemovalCommand) (string, string) { return c.TenantID, c.Event.ID })
+		return err
 	})
 	return out, err
 }
